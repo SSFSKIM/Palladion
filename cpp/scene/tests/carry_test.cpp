@@ -1287,7 +1287,7 @@ TEST(SceneCarry, TheExactStrokeReadersGiveWhatTheStrokeFunctionsGiveOnAWholeCopy
     EXPECT_EQ(bits(detail::stroke_width(r, detail::Reader::W7)), bits(eval::stroke_width(whole))) << "node " << i;
     const eval::SourcePrep& drawn = impl.nodes[i].drawn(n);
     EXPECT_EQ(bits(detail::stroke_reach(drawn, r, detail::Reader::W2)), bits(eval::stroke_reach(whole, drawn)));
-    const auto hr = detail::drawn_half_extents(impl, r, detail::Reader::W2), hw = eval::drawn_half_extents(impl, whole, i);
+    const auto hr = detail::drawn_half_extents(impl, r, detail::Reader::W2), hw = eval::drawn_half_extents(impl, whole, drawn);
     EXPECT_EQ(bits(hr[0]), bits(hw[0])) << "node " << i;
     EXPECT_EQ(bits(hr[1]), bits(hw[1])) << "node " << i;
     strokes += n[P::StrokeWidth][0] != 0;

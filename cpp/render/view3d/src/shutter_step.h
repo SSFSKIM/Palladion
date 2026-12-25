@@ -9,6 +9,7 @@
 
 #include "palladion/graph/exec.h"
 #include "palladion/graph/today.h"
+#include "palladion/render/regions/composite.h"
 #include "palladion/render/regions/context.h"
 #include "palladion/render/view3d/raster_step.h"
 #include "palladion/render/view3d/shutter.h"
@@ -19,12 +20,15 @@ using U = std::uint32_t;
 using Address = std::uint64_t;
 
 inline constexpr U kViews = 2;
-inline constexpr U kTile = 16, kMost = 8, kGiven = 64, kKinds = 5, kLists = 2 * 2;  // lists a tile: of layer and view, near and far
+inline constexpr U kTile = 16, kMost = 8, kGiven = 64, kKinds = 7, kLists = 2 * 2;  // lists a tile: of layer and view, near and far
 // MotionLists: `kLists` lists a tile, then `kOwn` lists of a tile's own.
 inline constexpr Address kOwn = 2 * kViews;
 inline constexpr U kGeneral = 2, kGlass = 3;  // the kinds of tile that search
 inline constexpr Address kList = 8 + 4 * kMost;
 inline constexpr U kOverlays = 8;  // the most that a shutter has
+constexpr bool overlays_fit(std::size_t n) { return n < 3 || n == 4 || n == kOverlays; }
+// Two: the frame is described at its views' own instants (scene/moments.h).
+constexpr bool steps_fit(U n) { return n == 2 || (n && n % 4 == 0); }
 inline constexpr Address kOverlayRef = 16;
 struct Params {
   U width, height, tiles_across, tiles_down;
@@ -42,7 +46,7 @@ struct Push {
   Address picture = 0;
 };
 struct OverlayPush { Address to = 0, pixels = 0, tiles = 0; };
-inline constexpr U kUnder = 8, kDisplayGlass = 16, kKept = 64;  // flags
+inline constexpr U kUnder = 8, kDisplayGlass = 16, kKept = 64, kCards = 128;  // flags
 // A given view's ViewRef.
 struct GivenRef {
   float at = 0, from = 0, until = 0, none = 0;
@@ -101,15 +105,14 @@ struct Moved {
   Address draws, chunks, rest, own;
   U width, height;
   float scale, tolerance, depth[2];
-  U perspective, layers;
-  Address tiles;
+  U flags, count;  // 1: in perspective; from bit 1 on how many layers. How many chunks are the set's and the cards'
+  Address tiles, copies;
   Address k, s, more, near, motion, shapes;
 };
-static_assert(sizeof(Moved) == 120);
+static_assert(sizeof(Moved) == 128);
 
 inline U tiles(U pixels) { return (pixels + kTile - 1) / kTile; }
 // The widest margin of a view, 256 px at 4K, in whole tiles, and what one has that a surface of unknown extent is in.
-inline U most_margin(U height) { return tiles((128 * height + 1079) / 1080) * kTile; }
 inline U usual_margin(U height) { return tiles((48 * height + 1079) / 1080) * kTile; }
 inline float tolerance(U height) { return 4 * float(height) / 2160; }  // px between motions that count as one
 // Whether a pixel's light fits one texture, the rest of it being background (shutter.slang's ONE_LIGHT).
@@ -120,24 +123,28 @@ inline bool has_layer(const scene::Scene3& s) {
 }
 // Whether some transparent surface or card is display-referred.
 bool display_glass(const void* frame);
-// Whether a surface given as a formula has another shape at another step.
+// Whether its motion follows from no matrix: a surface given as a formula that has another shape at another step, or copies whose
+// rows place them otherwise then.
 bool changes(const scene::Draw3&);
 std::uint64_t changing_shapes(const scene::Scene3&);  // how many do
 
-// A view's half of the shutter. Step s stands at (s + 1/2) / steps, so with a multiple of four of them none is in the
-// middle of a half: the first view takes the one after it and the second the one before, as far from the shutter's middle
-// (graph::view_step).
-// The half's first and last steps are half a step inside its ends: what moves goes on to them as it went between the two.
+// A view's half of the shutter. Step s stands at (s + 1/2) / steps: of two steps each is in the middle of its half, and of
+// a multiple of four none is, so the first view takes the one after its half's middle and the second the one before
+// (graph::view_step). The half's first and last steps are half a step inside its ends: what moves goes on to them as it went between the two.
 struct Part {
   U step, from, to;
   float scale, at, begin, end;
   // The longer of its ways from its instant to its half's ends, of the whole half.
   float reach() const { return std::max(at - begin, end - at) / (end - begin); }
 };
+constexpr U step_of(U view, U steps) { return view ? steps - 1 - steps / 4 : steps / 4; }
 inline Part part(U view, U steps) {
   const U half = steps / 2, step = graph::view_step(view, steps);
-  return {step, view * half, view * half + half - 1, float(half) / float(half - 1),
-          (float(step) + .5f) / float(steps), float(view) / 2, float(view + 1) / 2};
+  const float at = (float(step) + .5f) / float(steps), begin = float(view) / 2, end = float(view + 1) / 2;
+  // prepare_motions() finds where the half's ends have a thing; what changes its shape goes as far as between the views.
+  if (steps == 2) return {step, 0, 1, 1.f, at, begin, end};
+  if (steps == 3) return {1, 0, 2, 1.f, .5f, 0, 1};  // one view in the middle of the whole (scene::with_middle)
+  return {step, view * half, view * half + half - 1, float(half) / float(half - 1), at, begin, end};
 }
 // A step's camera; and what draw_code.slang's depths of it are made with: of a range that begins at the eye, as fine as
 // one 10,000 times as long as it is far away.
@@ -153,23 +160,40 @@ Address motion_bytes(const ShutterData&, U view);
 void put_motions(const ShutterData&, U view, std::array<U, 2> extent, std::span<std::byte> to);
 
 // The pass that draws the motion of the draws that change their shape, those that are `translucent` or the others. Its uses
-// in this order: the shapes and their depth, the motions, each different surface given as a formula,
-// and for `under` the texture of each pixel's nearest draw: its code (1), or one more than it (2).
-void record_shapes(graph::RecordContext&, gpu::Pipeline*, U view, U steps, U width, U height, bool translucent, U under = 0);
-void shape_uses(graph::PassTemplate&, const graph::NodeShape&);  // the surfaces', after the first three
-gpu::RenderPipelineDesc shape_pipeline();
+// in this order: the shapes and their depth, the motions, its table, each different surface given as a formula and the copies,
+// and for `under` the texture of each pixel's nearest draw: its code (1), or one more than it (2). For one view in the
+// middle of the shutter (3 steps), which no frame with copies has, the shapes are two textures, fsShapeWays' of shape.slang,
+// and the surfaces' pipeline is that one's.
+void record_shapes(graph::RecordContext&, gpu::Pipeline* surfaces, gpu::Pipeline* copies, U view, U steps, U width, U height, bool translucent, U under = 0);
+void shape_uses(graph::PassTemplate&, const graph::NodeShape&, U stage = gpu::kStageVertex | gpu::kStageIndirect);  // the surfaces', after the first four
+gpu::RenderPipelineDesc shape_pipeline(bool ways = false), shape_copies_pipeline();
+/// Of a frame's copies, where the chunks are that follow `count` others in the triangles' numbers. All there are where nothing is copied.
+struct CopiedChunks {
+  U count = ~0u;
+  Address chunks = 0;
+};
+CopiedChunks copied_chunks(const graph::RecordContext&, const gpu::PassEncoder&);
+/// Bytes of the table that record_shapes writes: where the meshes are.
+Address shape_meshes(const FrameData&);
 
-/// A pass's uses by what they name.
+/// A pass's slots by their names: one that it doesn't name, or that isn't there, fails the recording (RecordContext::use).
 struct Named {
   const graph::RecordContext& c;
   gpu::PassEncoder* e = nullptr;
-  U use(graph::SlotRef s) const {
-    const auto it = std::ranges::find(c.tmpl.uses, s, &graph::UseTemplate::slot);
-    const auto i = std::size_t(it - c.tmpl.uses.begin());
-    return it == c.tmpl.uses.end() || c.uses[i].empty() ? ~0u : c.uses[i][0];
+  U use(graph::SlotRef s) const { return c.use(s); }
+  Address address(graph::SlotRef s) const { return c.address(*e, s); }
+  Address handle(graph::SlotRef s) const { return c.handle(*e, s); }
+  /// For a block that many passes push: 0 where this one doesn't name the slot. That its kernel doesn't read it either,
+  /// nothing here checks.
+  Address if_named(graph::SlotRef s) const { return c.names(s) ? address(s) : 0; }
+  /// Of an element of `port`, an overlay in a pass that shows it: its pixels, or 0 where it is empty, and with them the tiles
+  /// of a tiled one.
+  Address overlay(U port, U element, U component) const {
+    const auto of = [&](U k) { return graph::SlotRef::input(port, std::int32_t(element), k); };
+    if (c.nodes.front()->inputs[port].size() <= element || (component == regions::OverlayTiles && !c.names(of(component)))) return 0;
+    const graph::SlotAsk maybe{.may_be_missing = true};
+    return component != regions::OverlayTiles || c.use(of(regions::OverlayPixels), maybe) == c.kNoUse ? c.address(*e, of(component), maybe) : address(of(component));
   }
-  Address address(graph::SlotRef s) const { const U u = use(s); return u == ~0u ? 0 : e->address(u); }
-  Address handle(graph::SlotRef s) const { const U u = use(s); return u == ~0u ? 0 : e->handle(u); }
 };
 
 }  // namespace palladion::render::view3d::shutter_step

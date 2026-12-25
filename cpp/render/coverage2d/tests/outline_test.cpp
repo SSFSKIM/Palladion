@@ -153,13 +153,13 @@ std::vector<std::vector<curve::Point>> contours(const curve::Path& p) {
   return out;
 }
 
-// The pair draws what the renderer's own outline draws, where the closing distance has no say: the
-// two lie within what each may miss of the true one.
-TEST(StrokeOutline, ThePairIsTodaysOutline) {
+// A kept outline under its camera is the outline that the stroker makes in the output's own pixels, where the closing
+// distance has no say: the two lie within what each may miss of the true one.
+TEST(StrokeOutline, ThePairIsTheOutlineMadeInPixels) {
   struct Case {
     const char* name;
     OverlayHeader camera;
-    float tolerance;  // today's, at which the two flatten alike
+    float tolerance;  // the stroker's, at which the two flatten alike
   };
   for (const Case& c : {Case{"still", camera(1, 0, .1, .2), .05f}, Case{"turned", camera(1, 1.1, .1, .2), .05f},
                         Case{"zoomed", camera(2, .3, -.4, .2), .05f},
@@ -175,14 +175,14 @@ TEST(StrokeOutline, ThePairIsTodaysOutline) {
     const auto local = testing::curve_path(*d.geometry.path);
     std::vector<curve::Point> device;
     for (auto q : local.points()) device.push_back(to_px.apply(q));
-    const auto today = curve::stroke_draw(local, {u[0], u[1], u[2], u[3], u[4], u[5]}, curve::Path::from(local.verbs(), device),
+    const auto made = curve::stroke_draw(local, {u[0], u[1], u[2], u[3], u[4], u[5]}, curve::Path::from(local.verbs(), device),
                                           {composed_width(d, c.camera) * 135, curve::Cap::Round, curve::Join::Miter, 4}, c.tolerance);
-    EXPECT_LT(ours.points.size(), today.points().size() / 2);
+    EXPECT_LT(ours.points.size(), made.points().size() / 2);
     std::vector<curve::Point> placed;
     for (auto q : ours.points) placed.push_back(p.to_px.apply({q[0], q[1]}));
     std::vector<curve::Verb> verbs;
     for (auto v : ours.verbs) verbs.push_back(curve::Verb(v));
-    const auto a = contours(curve::Path::from(verbs, placed)), b = contours(today);
+    const auto a = contours(curve::Path::from(verbs, placed)), b = contours(made);
     EXPECT_EQ(a.size(), b.size());
     EXPECT_LT(apart(a, b), .04);
     EXPECT_LT(apart(b, a), .04);

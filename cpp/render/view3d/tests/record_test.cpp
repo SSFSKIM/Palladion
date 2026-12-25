@@ -92,13 +92,13 @@ void check_fold(const Instance& instance, const Plan& plan, U carried_views) {
     for (U j = 0; j < desc.useCount; ++j) {
       const auto& use = u.graph.uses[desc.firstUse + j];
       const auto& slot = u.slots[use.slot];
-      if (slot.role != SlotSite::Role::Product || plan.products[slot.index].form != kY10) continue;
+      if (slot.role != SlotSite::Role::Product || plan.products[slot.index].form != kStoredView) continue;
       EXPECT_EQ(use.access, gpu::Access::Read);
       EXPECT_EQ(slot.node, views[next].node) << "step " << next;
       EXPECT_EQ(u.graph.slots[use.slot].carried, next < carried_views);
       mask |= 1u << slot.component;
     }
-    EXPECT_EQ(mask, 0b10111u);  // OW, S, edge and store, not depth
+    EXPECT_EQ(mask, 0b1111u);  // all of it
     if (++next == views.size()) {
       row += band.height;
       next = 0;
@@ -127,7 +127,7 @@ void check_fold(const Instance& instance, const Plan& plan, U carried_views) {
     for (U i = 0; i < pass.useCount; ++i) {
       const auto& use = u.graph.uses.at(pass.firstUse + i);
       const auto& slot = u.slots.at(use.slot);
-      if (slot.role != SlotSite::Role::Product || plan.products.at(slot.index).form != kY10) continue;
+      if (slot.role != SlotSite::Role::Product || plan.products.at(slot.index).form != kStoredView) continue;
       if (fold) {
         if (step >= views.size() || site.tmpl != step || use.access != gpu::Access::Read ||
             producer[use.slot] != views.at(step).node)
@@ -138,7 +138,7 @@ void check_fold(const Instance& instance, const Plan& plan, U carried_views) {
       }
     }
     if (!fold) continue;
-    if (mask != 0b10111u || site.region.y != rows.at(step))
+    if (mask != 0b1111u || site.region.y != rows.at(step))
       return ::testing::AssertionFailure() << "missing component or band at fold " << step;
     rows[step] += site.region.height;
     if (rows[step] == work.height) ++step;
@@ -155,13 +155,13 @@ void check_recycled(const Instance& instance, const Plan& plan) {
   U mask = 0, pieces = 0;
   for (U i = 0; i < u.slots.size(); ++i) {
     const auto& slot = u.slots[i];
-    if (slot.role != SlotSite::Role::Product || plan.products.at(slot.index).form != kY10) continue;
+    if (slot.role != SlotSite::Role::Product || plan.products.at(slot.index).form != kStoredView) continue;
     EXPECT_FALSE(u.graph.slots[i].kept || u.graph.slots[i].carried);
     mask |= 1u << slot.component;
     ++pieces;
   }
-  ASSERT_EQ(pieces, 5u);
-  ASSERT_EQ(mask, 31u);
+  ASSERT_EQ(pieces, 4u);
+  ASSERT_EQ(mask, 15u);
   ASSERT_TRUE(ordered_views(instance, plan));
 }
 
@@ -228,7 +228,7 @@ void check_other_reader(InstanceContext ctx, const scene::FrameDescription& desc
     ++pieces;
     EXPECT_TRUE(u.graph.slots[i].kept);
   }
-  EXPECT_EQ(pieces, 5u);
+  EXPECT_EQ(pieces, 4u);
 }
 
 enum class Fault { NodeAndEdge, Edge, Queue, Deferred };
@@ -239,6 +239,7 @@ struct Pools {
   U failed = UINT32_MAX, nodes = 0, edges = 0, tickets = 0;
   U carried = 3;  // the views a stored retry carries (check_replay's carried_views)
   U after = 0;    // bytes, after the records
+  U chunks = 0, copied = 0;  // the last of them
 
   void inject(gpu::trace::TraceDevice& trace, gpu::Recording& rec, const Instance& instance,
               const PreparedView& view, bool replay) {
@@ -269,8 +270,10 @@ struct Pools {
           ASSERT_EQ(initial.size(), sizeof report);
           std::memcpy(report.data(), initial.data(), sizeof report);
         } else if (role == "step" || role == "draws") {
+          StepUniforms uniforms = view.steps[k];
+          uniforms.chunks = chunks, uniforms.copied = copied, uniforms.more = U((view.record_count * sizeof(DrawRecord) + after) / sizeof(U));
           const auto expected = role == "step"
-              ? std::as_bytes(std::span(view.steps).subspan(k, 1))
+              ? std::as_bytes(std::span(&uniforms, 1))
               : std::as_bytes(std::span(view.records).subspan(std::size_t(k) * view.record_count, view.record_count));
           const auto actual = trace.bytes(rec, i);
           ASSERT_EQ(actual.size(), expected.size() + (role == "draws" ? after : 0));
@@ -300,7 +303,7 @@ struct Pools {
       U stores = 0;
       for (U i = 0; i < u.slots.size(); ++i) {
         const auto& slot = u.slots[i];
-        if (slot.role == SlotSite::Role::Product && (restart || slot.node == work.node) && slot.component == 4) {
+        if (slot.role == SlotSite::Role::Product && (restart || slot.node == work.node) && slot.component == 3) {
           ++stores;
           EXPECT_EQ(u.graph.slots[i].bytes, std::uint64_t(report[5]) * sizeof(U)) << "edge store, step " << k;
         }
@@ -1318,13 +1321,13 @@ TEST(View3dRecord, NativePressureFitsTimestampStorageIncludingTheComposite) {
           if (cls == gpu::DeviceClass::AppleTile && draws == 64)
             EXPECT_GE(site.estimate_ps, 9'959'000u) << "M2 Pro 64-sheet argument writer";
         }
-        EXPECT_EQ(renders, 2u) << "a render split can spill attachments between encoders";
+        EXPECT_EQ(renders, cls == gpu::DeviceClass::VulkanCore ? 3u : 2u) << "beside the films, a render split can spill attachments between encoders";
         EXPECT_EQ(writers, 1u);
         for (const auto& p : unit.graph.passes) {
           if (p.kind == gpu::PassKind::Compute || p.kind == gpu::PassKind::Render) ++dispatches;
           if (p.kind == gpu::PassKind::Timestamp) ++stamps;
         }
-        EXPECT_GE(dispatches, 4u);  // two rasters, resolve and opening pick
+        EXPECT_GE(dispatches, 4u);  // the rasters, resolve and opening pick
         EXPECT_EQ(stamps, 2 * dispatches);
         // Native Vulkan answers 64 per list; check even the one-list case.
         EXPECT_LE(stamps, cls == gpu::DeviceClass::AppleTile ? 256u : 64u);
@@ -1431,8 +1434,8 @@ void check_rows(const Instance& instance, std::uint64_t bound_ps, bool split, bo
     const auto& work = instance.works[judge.work];
     ASSERT_EQ(work.sizes.link_output_bytes.size(), 1u);
     EXPECT_EQ(work.sizes.link_output_bytes.front(), work.sizes.output_bytes);
-    ASSERT_EQ(work.sizes.output_bytes.at(0).size(), 5u);
-    EXPECT_GT(work.sizes.output_bytes[0][4], 0u);
+    ASSERT_EQ(work.sizes.output_bytes.at(0).size(), 4u);
+    EXPECT_GT(work.sizes.output_bytes[0][3], 0u);
     U rasters = 0, reports = 0, chunks = 0;
     std::uint64_t row = 0, longest = 0, most = 0;
     for (const auto& site : unit.passes) {
@@ -1490,7 +1493,7 @@ void check_rows(const Instance& instance, std::uint64_t bound_ps, bool split, bo
         ++reports;
       }
     }
-    EXPECT_EQ(rasters, 2u);
+    EXPECT_EQ(rasters, vulkan ? 3u : 2u);  // opaque, see-through and, on Vulkan, films
     EXPECT_EQ(reports, 1u);
     EXPECT_EQ(row, work.height);
     EXPECT_EQ(chunks > 1, split);
@@ -1772,6 +1775,7 @@ void check_replay(Fault fault, Schedule schedule = Schedule::Default, bool contr
       const U display = U(view.record_count * sizeof(DrawRecord) + view.display.size() * sizeof(U));
       pools.after = (display + 15) / 16 * 16 - U(view.record_count * sizeof(DrawRecord)) + view.step_places * U(sizeof(abi::Place)) +
                     U(view.looks.size() * sizeof(abi::Look) + data.triangle_ids().chunks * sizeof(abi::Chunk));
+      pools.chunks = data.triangle_ids().chunks, pools.copied = data.chunk_count();
       EXPECT_TRUE(data.kept.empty());
     }
     for (bool replay : {false, true}) {

@@ -15,11 +15,11 @@ namespace {
 /// A floor, a camera above it that looks down, and a sky.
 struct Room : Package {
   Spans span{*this, {}};
-  std::uint32_t eye, floor;
+  std::uint32_t eye, floor, sky;
   Room() {
     eye = camera();
     base(eye, P::Translation, constant({0, 0, 10}));
-    base(light(0, S::LightKind::Sky), P::Illuminance, constant({1000}));
+    base(sky = light(0, S::LightKind::Sky), P::Illuminance, constant({1000}));
     floor = thing(0, 0, 0, 20);
   }
   std::uint32_t thing(double x, double y, double z, double size = 1) {
@@ -65,6 +65,20 @@ std::vector<std::shared_ptr<const FrameDescription>> all(const std::shared_ptr<c
     EXPECT_TRUE(out.back() && out.back()->around) << messages(d);
   }
   return out;
+}
+
+TEST(SceneAround, ASkyThatCastsNoShadowsIsDarkenedOnlyBesideAFill) {
+  for (const bool filled : {false, true}) {
+    Room r;
+    r.pkg->composition->nodes[r.sky]->kind.AsLight()->casts_shadows = false;
+    if (filled) r.light(0, S::LightKind::Fill);
+    const auto o = r.open(2);
+    ASSERT_TRUE(o);
+    ir::Diagnostics d;
+    const auto f = Worker(o).describe(0, {}, d);
+    ASSERT_TRUE(f) << messages(d);
+    EXPECT_EQ(f->around != nullptr, filled);
+  }
 }
 
 // Of a scene that rests, one key view, whatever else its frames show.
@@ -127,35 +141,79 @@ TEST(SceneAround, AThingIsStillWhileItRests) {
   EXPECT_NE(d[0]->around->keys[0].seen->digest, d[179]->around->keys[0].seen->digest) << "it stands elsewhere";
 }
 
+/// A floor and a thing with an image on it, all of whose texels say `value`; `wanders`: the image goes over it from frame 60 to 120.
+std::vector<std::shared_ptr<const FrameDescription>> with_image(S::SurfaceMapKind kind, std::uint8_t value, bool wanders) {
+  Room s;
+  const auto n = s.thing(-3, 0, 1);
+  flatbuffers::FlatBufferBuilder fb;
+  const std::vector<double> p{-1, -1, 0, 1, -1, 0, 0, 1, 0}, uv{0, 0, 1, 0, 0, 1};
+  const std::vector<std::uint32_t> at{0, 1, 2};
+  fb.Finish(S::CreateMeshDataDirect(fb, &p, nullptr, &uv, &at));
+  S::MeshResourceT m;
+  m.data = std::make_unique<S::ResourceRef>(s.ref({fb.GetBufferPointer(), fb.GetBufferPointer() + fb.GetSize()}));
+  s.pkg->composition->nodes[n]->kind.AsSurface()->source.Set(std::move(m));
+  S::ImagePaintT i;
+  i.data = std::make_unique<S::ResourceRef>(s.ref(image_data(2, 1, std::vector<std::uint8_t>(8, value))));
+  S::NodeKindUnion q;
+  q.Set(std::move(i));
+  auto map = std::make_unique<S::SurfaceMapT>();
+  map->kind = kind;
+  map->paint = std::make_unique<S::PaintUseT>();
+  map->paint->node = s.add(std::move(q), 0, "ImagePaint");
+  const auto image = map->paint->node;
+  auto& to = *s.pkg->composition->nodes[n]->kind.AsSurface();
+  to.maps.push_back(std::move(map));
+  if (kind == S::SurfaceMapKind::Cut) to.cut = .5;
+  if (wanders) s.slide(image, 60, 60, {0, 0, 0}, {1, 0, 0});
+  return all(s.open(180));
+}
+
 // A thing is still where what lets light through it is: holes that wander over it move it, another picture does not.
 TEST(SceneAround, HolesThatWanderMoveAThing) {
   for (const auto kind : {S::SurfaceMapKind::Cut, S::SurfaceMapKind::Color}) {
-    Room s;
-    const auto n = s.thing(-3, 0, 1);
-    flatbuffers::FlatBufferBuilder fb;
-    const std::vector<double> p{-1, -1, 0, 1, -1, 0, 0, 1, 0}, uv{0, 0, 1, 0, 0, 1};
-    const std::vector<std::uint32_t> at{0, 1, 2};
-    fb.Finish(S::CreateMeshDataDirect(fb, &p, nullptr, &uv, &at));
-    S::MeshResourceT m;
-    m.data = std::make_unique<S::ResourceRef>(s.ref({fb.GetBufferPointer(), fb.GetBufferPointer() + fb.GetSize()}));
-    auto& surface = *s.pkg->composition->nodes[n]->kind.AsSurface();
-    surface.source.Set(std::move(m));
-    S::ImagePaintT i;
-    i.data = std::make_unique<S::ResourceRef>(s.ref(image_data(2, 1, std::vector<std::uint8_t>(8, 200))));
-    S::NodeKindUnion q;
-    q.Set(std::move(i));
-    auto map = std::make_unique<S::SurfaceMapT>();
-    map->kind = kind;
-    map->paint = std::make_unique<S::PaintUseT>();
-    map->paint->node = s.add(std::move(q), 0, "ImagePaint");
-    const auto image = map->paint->node;
-    auto& to = *s.pkg->composition->nodes[n]->kind.AsSurface();
-    to.maps.push_back(std::move(map));
-    if (kind == S::SurfaceMapKind::Cut) to.cut = .5;
-    s.slide(image, 60, 60, {0, 0, 0}, {1, 0, 0});
-    const auto d = all(s.open(180));
+    const auto d = with_image(kind, 200, true);
     EXPECT_EQ(d[0]->around->still, (std::vector<std::uint8_t>{1, 1}));
     EXPECT_EQ(d[90]->around->still, (std::vector<std::uint8_t>{1, kind == S::SurfaceMapKind::Color}));
+    if (kind == S::SurfaceMapKind::Color) EXPECT_EQ(keys_of(*d[90]->around), keys_of(*d[0]->around)) << "a colour that wanders is another key view";
+  }
+}
+
+// An edit of a colour lights no key view again; one of a hole does.
+TEST(SceneAround, AnotherColourIsNoOtherKeyView) {
+  for (const auto kind : {S::SurfaceMapKind::Cut, S::SurfaceMapKind::Color}) {
+    const auto a = with_image(kind, 200, false), b = with_image(kind, 60, false);
+    EXPECT_NE(a[0]->digest, b[0]->digest);
+    EXPECT_EQ(keys_of(*a[0]->around) == keys_of(*b[0]->around), kind == S::SurfaceMapKind::Color);
+  }
+}
+
+// A key view costs many frames' time, so whatever changes, however often, there is none for each frame of it: things that come
+// one after another, a book whose leaf is another surface in every frame, a camera that goes in jerks, one that leaps about.
+TEST(SceneAround, NothingAsksForAKeyViewInEveryFrame) {
+  for (const int what : {0, 1, 2, 3}) {
+    Room s;
+    for (std::int64_t k = 0; k < 90; ++k) {
+      if (what == 0) s.slide(s.thing(double(k % 10), double(k / 10), 1), 30 + k, 20, {double(k % 10), 0, -5}, {double(k % 10), 0, 1});
+      if (what == 1)
+        for (int i = 0; i < 4; ++i) {
+          const auto n = s.thing(i, 0, 1);
+          s.base(n, P::Visible, constant({0}));
+          s.tween(n, P::Visible, s.span(30 + k, 1), constant({1}), constant({1}));
+          s.tween(n, P::Visible, s.span(31 + k, 1), constant({0}), constant({0}));
+        }
+      if (what == 2 && k % 2 == 0) s.slide(s.eye, 30 + k, 1, {double(k), 0, 10}, {double(k + 2), 0, 10});
+      if (what == 3) s.slide(s.eye, 30 + k, 1, {k % 2 ? 0. : 40., 0, 10}, {k % 2 ? 40. : 0., 0, 10});
+    }
+    const auto d = all(s.open(150));
+    std::size_t made = 0;
+    std::vector<ir::Hash> had;
+    for (const auto& f : d) {
+      const auto now = keys_of(*f->around);
+      for (const ir::Hash& h : now) made += std::ranges::find(had, h) == had.end();
+      had = now;
+    }
+    EXPECT_GE(made, 1u) << what;
+    EXPECT_LE(made, 150u / 12 + (what == 3 ? 150u / 12 : 0) + 3) << what;
   }
 }
 

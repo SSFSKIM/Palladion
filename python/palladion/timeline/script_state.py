@@ -545,7 +545,10 @@ class ScriptState:
         self._schedule: list = []  # (the play, the item) of each updater item, in order
         self.replaced: dict[int, _Unknown] = {}  # datasets invalidated by a drawing replacement
         self.worn: set[int] = set()  # ids of the sources whose shadow is a copy of their target
+        self.drawn: dict = {}  # id(handle) -> `mobject.pose.Drawn`, of what a play or a line drew as another object
+        self._inside: dict[int, object] = {}  # id(a part of such a source) -> the source, whose shadow has other parts
         self.redrawn: set[int] = set()  # ids of what a play gave another outline, so that its node stands otherwise than its shadow's
+        self.outlines: dict = {}  # what the outline of each path that follows values depends on (`mapped._joined`)
         self.plays = 0  # the plays applied
         self.line = 0  # where the last one stands in the order the script made things (`making_order`)
         self.frame = None  # the camera's frame after them, `((x, y), height)`; None: as authored
@@ -686,13 +689,14 @@ class ScriptState:
                     stack.append(read.node)
         return False
 
-    def resolve_controls(self, roots, writing=None):
+    def resolve_controls(self, roots, writing=None, known=None):
         """Fold only tracker components proved constant at this cut. Like
         the compiler, follow the read, even for an implicit tracker with
         no explicit handle on stage. An updater can write a different
         handle through a closure: before admission there is no write set.
         A lowered play supplies the affected node IDs in writing (possibly
-        empty); a plain read supplies no such authority."""
+        empty); a plain read supplies no such authority. `known`, a dictionary the caller keeps, carries what was found from
+        one call to the next at the same cut."""
         from palladion import expr as X
         from palladion.core import Tracker
         from palladion.mobject.handle import Mobject, take
@@ -700,7 +704,7 @@ class ScriptState:
 
         if self._updater_seen or self.updated:
             return roots
-        held = {}
+        held = {} if known is None else known.setdefault("held", {})
         from_read = writing is None
         if from_read:
             writing = ()
@@ -737,7 +741,7 @@ class ScriptState:
             held[key] = v
             return v
 
-        return X.replace_leaves(roots, resolve)
+        return X.replace_leaves(roots, resolve, done=None if known is None else known.setdefault("done", {}))
 
     def mark_unknown(self, h, item, why: str, *, reads=None, remedy: str = "") -> None:
         """`h`'s family, and every owner above it, end the play in a state not known here
@@ -779,6 +783,8 @@ class ScriptState:
             if h.node is None and (shadow := self.memo.pop(id(h), None)) is not None:
                 vars(h).update(_style=dict(shadow._style), _background=dict(shadow._background), _z_index=shadow._z_index,
                                _visible=vars(shadow).get("_visible", True))
+                self.worn.discard(id(h))  # it answers by its members again, each of which that play left unknown
+                self.drawn.pop(id(h), None)
         self.facts.members.rename(old)
         self._answers.clear()
         self._standing.clear()
@@ -956,6 +962,8 @@ class ScriptState:
             for leaf in unit:
                 leaf.held = self._held(leaf, holds, order)
                 self._fits_now(leaf, waiting)
+                if self._inside and leaf.decision.kind != _NOOP:
+                    self._apart_from_its_whole(leaf.item)
             self.along.before(unit)
             if len(unit) < 2 or not self._from_one_start(unit, writing):
                 for leaf in unit:
@@ -1478,8 +1486,6 @@ class ScriptState:
     def _tangle(self, leaf, other, why: str, remedy: str) -> None:
         """A leaf that shares an object with `other` and no order: what it writes is unknown,
         but for the geometry of an object only painted."""
-        from palladion.mobject.membership import reachable
-
         what = _written(other.item)
         d = leaf.decision
         paint = _paints_only(leaf.item) or (d.kind == _PARTIAL and d.reads == _PAINT)
@@ -1628,8 +1634,10 @@ class ScriptState:
         from palladion.animation.rotation import Rotate, Rotating
         from palladion.animation.specialized import Broadcast
         from palladion.animation.transform import FadeToColor, ScaleInPlace
+        from palladion.animation.typewriter import AddTextLetterByLetter, TypeWithCursor
         from palladion.layout.avoidance import Rechoose
         from palladion.mobject.animate import AnimationBuilder
+        from palladion.mobject.world import Stand
         from palladion.morph.kin import TransformFromCopy
         from palladion.morph.transform import Transform
         from palladion.plot.bars import GrowBars
@@ -1642,8 +1650,13 @@ class ScriptState:
         # Nothing to end: a wait, an add (on screen as it stands), a statement between plays
         # (an edit of a handle's base inside it is refused: test_play_form's base-edit test).
         # Cases "wait", "add".
-        if kind in (Wait, Hold, _add.Add, _add._Say, _remove.Remove, _do.Do, Attach):
+        if kind in (Wait, Hold, _add.Add, _add._Say, Stand, _remove.Remove, _do.Do, Attach):
             return _NOOP_DECISION
+        if "_placements" in vars(item):
+            from palladion.mobject.pose import unsettled
+
+            if why := unsettled(item):
+                return _Decision.unknown(why)
         # A re-choice writes no authored translation: where its label stands is the
         # build's, and a read of that is refused as any read of a placed object is (`_placed`).
         if kind is Rechoose:
@@ -1744,6 +1757,14 @@ class ScriptState:
                 return _uncovered(r, (1,))
             return _Decision.partial(_touched(item), _PAINT, "sets its members' opacity as it shows them, which this "
                                                              "build does not follow at the script's line")
+        if isinstance(item, AddTextLetterByLetter):
+            # A text typed whole, or taken off, is as it was; its cursor is where the last letter left it.
+            r = _ends(item, 1.0, end, rate_only=True)
+            if r not in (0.0, 1.0):
+                return _uncovered(r, (0, 1))
+            if not item.remover and r == (1.0 if item.reverse_rate_function else 0.0):
+                return _Decision.partial(_touched(item), _PAINT, "leaves letters of it hidden")
+            return _Decision.edit(item.cursor, [item.mobjects[0]]) if isinstance(item, TypeWithCursor) else _NOOP_DECISION
         if kind is Wiggle:
             # Scaled by there_and_back and turned by a wiggle of its progress, both 0 at
             # progress 0 and 1. Cases "wiggle", "wiggle_there_and_back".
@@ -1760,7 +1781,11 @@ class ScriptState:
             # "transform_from_copy", "transform_from_copy_there_and_back"; refused
             # "transform_from_copy_reversed" (the target left at the source, the source as it was).
             r = _ends(item, 0.0, None)
-            return _NOOP_DECISION if r == 0.0 else _partway(r)
+            if r != 0.0:
+                return _partway(r)
+            return _NOOP_DECISION
+        if hasattr(kind, "_leaves"):  # what the item says it leaves
+            return _Decision(_POINTS_MOVED, item.mobjects[0])
         if hasattr(kind, "_points_at_end"):  # the subject's own points, each where the item says
             r = _ends(item, 1.0, end)
             if r == 0.0:
@@ -1881,6 +1906,17 @@ class ScriptState:
             self.mark_unknown(d.subject, leaf.item, f"could not be followed at the script's line "
                                                     f"({type(e).__name__}: {e})")
 
+    def _apart_from_its_whole(self, item) -> None:
+        """An edit of a part alone, of what a play gave a form of other parts: which of these it moves or paints is known to
+        the build, so a read of the whole is not answered here from then on."""
+        from palladion.mobject.membership import reachable
+
+        its = {id(x) for h in _touched(item) for x in reachable([h])}
+        for whole in {id(w): w for k in its if (w := self._inside.get(k)) is not None and id(w) not in its}.values():
+            self._mark(whole, _Unknown(item, f"acts on a part of {whole!r} alone, whose parts are not those it was made with "
+                                             "since a play gave it another form", _PAINT if _paints_only(item) else None,
+                                       remedy=f"Read {whole!r} before that line, or act on the whole of it. "))
+
     def inner(self, h, node):
         """The shadow of `node`, one of the gradient of `h`'s."""
         from palladion.paint.node import alike, nodes_of
@@ -1952,8 +1988,11 @@ class ScriptState:
         follows = type(item).__name__ == "Follows"
         for h, now in pairs:
             new = made[id(now)]
+            self._inside.pop(id(h), None)
             if not follows:
                 self.redrawn.add(id(h))
+                if h.node is not None:
+                    self._drew(item, h, [new], False)
             lost = self._wears(h, new, item)
             if h.node is not None:
                 self.memo[id(h.node)] = new.node
@@ -1976,6 +2015,13 @@ class ScriptState:
             if numbers := _following(target):
                 raise _ShadowUnavailable(numbers[0]._copy_refusal())
         return target
+
+    def _drew(self, item, h, shapes: list, whole: bool) -> None:
+        """`h` is drawn as `shapes` from here on; said while its shadow is still what `item` finds."""
+        from palladion.mobject.pose import Drawn, own_after, place
+
+        by, was = item._made_seq, self.drawn.get(id(h))
+        self.drawn[id(h)] = Drawn(by, list(map(place, shapes)), whole, own_after(self, item, h, whole), by if "_read_at_line" not in vars(item) else was and was.of)
 
     def _wears(self, h, new, item) -> _Unknown | None:
         """`new` is `h`'s shadow from here on, in its groups too, and in the slot it has in a layout. What it was given
@@ -2016,10 +2062,12 @@ class ScriptState:
         source, target = item.mobjects[0], item.target_mobject
         with Off():
             worn = copy_placed(self._worn(item), {})
+        self._drew(item, source, worn._carriers(), True)
         mark = _Unknown(item, f"leaves {source!r} wearing {target!r}'s points, whose members and owners are not as "
                               f"they were: read {target!r}")
         for real in reachable([source])[1:]:
             self._mark(real, mark)
+            self._inside[id(real)] = source
         self._mark_above(source, mark)
         self.unknown.pop(id(source), None)  # what an earlier play left unknown of it is overwritten
         self._mark(source, _Unknown(item, f"leaves {source!r} wearing {target!r}'s points aligned to its own, which "
@@ -2371,7 +2419,8 @@ def _member_by_member(item, target) -> list | None:
 
 
 class _Moved:
-    """A path's own points at the places an animation leaves them, its paint as it was."""
+    """A path's own points at the places an animation leaves them, its paint as it was; or what the animation itself says it
+    leaves (`_leaves`)."""
 
     def __init__(self, state, subject, item):
         self.state, self.subject, self.item = state, subject, item
@@ -2385,6 +2434,8 @@ class _Moved:
         from palladion.mobject.plain_reads import Off
 
         with settling(), Off():
+            if (leaves := getattr(self.item, "_leaves", None)) is not None:
+                return leaves(self.state.touch)
             shadow, points = self.state.touch(self.subject), self.item._points_at_end()
             keep_laid_out_path(shadow.node)
             if (above := scene_affine(shadow)) is not None:  # drawn in a layout: in its coordinates

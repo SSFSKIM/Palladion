@@ -29,11 +29,13 @@ struct Compose {
     uint empties;    // tiles of the empty list, the first of the records' and the flat ids'
     uint flats;      // tiles of the flat list, which come next
     uint edged;      // the edged list's first word: its tiles are the records' last. 0 in the front passes, whose lists have
-                     // not counted them
+                     // not counted them: there `flats` is how many tiles across are drawn, 0 where all are, and `empties`
+                     // the first of them, x | y << 16
     uint points;     // the four 3D positions' samples, a byte each
     uint columns;    // groups in a row of the dispatch
     uint base;       // 1 + the row that the draws lie on; 0: on nothing. With PAINTS, whose kernels write the ids or not as
-                     // this says and are made once, the highest bit is that they do
+                     // this says and are made once, the highest bit is that they do,
+                     // and the next that colours are held lower than their alphas (paint_layout.h, ABOVE_BITS)
     uint ends;       // the groups' ends' first word in `paints`
     uint one;        // of the levels' kernels, not 0: the list's tiles have one value each, which goes to `records`, 256 tiles
                      // a group; and this is the word of `tiles` that says how many
@@ -81,7 +83,11 @@ void storeId(uint2 at, uint entity) {
 // the tiles' order (streams.h, `stored`); the front passes' where all tiles in
 // order would put them.
 uint placeOf(uint tile) {
-    if (g.edged == 0u) return 256u * tile;
+    if (g.edged == 0u) {
+        if (g.flats == 0u) return 256u * tile;
+        const uint across = columns();  // C_WINDOW's
+        return 256u * ((tile / across - (g.empties >> 16)) * g.flats + tile % across - (g.empties & 0xFFFFu));
+    }
     const uint tiles = columns() * ((g.height + 15u) / 16u);
     // One index: a pointer less a uint is a pointer plus nearly 2^32.
     const uint stored = g.edged - 2u * ((tiles + 31u) / 32u - tile / 32u);
@@ -102,10 +108,13 @@ Row rowOf(uint entry) {
     return Row(at[0], at[1]);
 }
 Drawn drawnAt<let RARE : bool>(Row row, uint2 pixel) { return drawnBy<RARE>(g.paints, g.places, g.products, row, pixel); }
-bool based() { return PAINTS != 0 && (g.base & 0x7FFFFFFFu) != 0u; }
+bool based() { return PAINTS != 0 && (g.base & 0x3FFFFFFFu) != 0u; }
+uint4 recordOf(uint4 c, float4 keep) {
+    return packY5(PAINTS != 0 && (g.base & COMPOSE_ABOVE) != 0u ? uint4(c.xyz << ABOVE_BITS, c.w) : c, keep);
+}
 uint4 baseColor() {
     if (!based()) return uint4(0u);
-    return rowOf((g.base & 0x7FFFFFFFu) - 1u).color;
+    return rowOf((g.base & 0x3FFFFFFFu) - 1u).color;
 }
 
 // What the draws so far leave at the four 3D positions, and the last draw
@@ -174,7 +183,7 @@ struct Flat {
 Flat flatAt(uint i) {
     if (i < g.empties) {
         const uint4 base = baseColor();
-        return Flat(g.tiles[i], based() ? packY5(base, float4(0.0f)) : uint4(0u), 0u);
+        return Flat(g.tiles[i], based() ? recordOf(base, float4(0.0f)) : uint4(0u), 0u);
     }
     let pair = g.tiles + g.list + 2u * (i - g.empties);
     let value = g.tiles + g.values + 5u * pair[1];
@@ -261,7 +270,7 @@ void edgedTile<let IDS : bool>(uint3 group, uint q) {
             if (hit != 1u) ++read;
 #endif
         }
-        if (inside(p)) store<IDS>(tile, q, p, packY5(c, at.keep), at.entity, opaqueTile(w.record));
+        if (inside(p)) store<IDS>(tile, q, p, recordOf(c, at.keep), at.entity, opaqueTile(w.record));
     }
 #ifdef COVERAGE2D_FOUND
     foundAdd(trips, read, read, 0u);
@@ -371,7 +380,7 @@ void complexTile<let IDS : bool>(uint3 group, uint lane) {
 #endif
             }
         }
-        if (inside(p)) store<IDS>(tile, q, p, packY5(f.mean(), at.keep), at.entity, opaqueTile(w.record));
+        if (inside(p)) store<IDS>(tile, q, p, recordOf(f.mean(), at.keep), at.entity, opaqueTile(w.record));
 #ifdef COVERAGE2D_FOUND
         read += here;
         most = max(most, here);

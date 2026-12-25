@@ -248,6 +248,20 @@ def test_what_follows_from_a_line_on_goes_on_as_what_followed_from_the_start(kin
         same(look(films[0], f), look(films[1], f))
 
 
+@pytest.mark.parametrize("fill", [P.RED, P.LinearGradient(P.RED, P.BLUE)], ids=["a colour", "a gradient"])
+def test_a_shape_goes_where_a_live_object_is_from_a_line_on(fill, pld_ir, tmp_path):
+    s = P.Scene(fps=10)
+    x, y = P.Square(1, key="x").set_fill(fill, 1), P.Dot(LEFT)
+    s.add(x, y)
+    s.wait(.1)
+    x.move_to(y.live)
+    s.play(y.animate(run_time=.2).shift(UP))
+    s.wait(.1)
+    ev = film(pld_ir, tmp_path, s)
+    np.testing.assert_allclose([_hex(ev.node("x", f)["world"])[12:14] for f in (0, 1, 2, 3)], [(0, 0), (-1, 0), (-1, .5), (-1, 1)], atol=1e-6)
+    assert ev.node("x", 0)["properties"].keys() == ev.node("x", 3)["properties"].keys()
+
+
 # -- a turn, a size and a place by a value, from a line on ---------------------------------------------
 BY_VALUE = {
     "turn": lambda x, v: x.rotate(.5 + .3 * v), "turn about": lambda x, v: x.rotate(.5 + .3 * v, about_point=(.5, -.3 + .4 * v, 0)),
@@ -543,6 +557,50 @@ def test_a_line_draws_each_member_of_a_group_anew_in_its_own_place(pld_ir, tmp_p
     wide = [[round(float(x1 - x0), 2) for (x0, _, x1, _), _ in look(ev, f)] for f in range(3)]
     assert wide[0] == [1., 1.2, 1.4] and wide[1][1] == 1.2 and wide[1][0] < wide[1][2]
     assert wide[2] == [wide[1][1], wide[1][2], wide[1][0]]
+
+
+def test_an_object_knows_the_parts_a_line_gave_it_by_their_names(pld_ir, tmp_path):
+    s, chart = P.Scene(fps=10), P.BarChart([1, 2, 3], y_range=(0, 5, 1), numbers=False)
+    line = P.NumberLine((0, 2, 1))
+    s.add(chart, line)
+    s.wait(.1)
+    chart.change_bar_values([3, 2, 1])
+    assert chart.bars is chart.submobjects[-1]
+    chart.bars[0].node.key = "first"
+    chart.bars[0].set_color(P.RED)
+    s.wait(.1)
+    ev = film(pld_ir, tmp_path, s)
+    assert not ev.visible("first", 0) and ev.visible("first", 1)
+    np.testing.assert_allclose(ev.prop("first", "fill_color", 1)[:3], P.RED[:3], atol=1e-5)
+
+
+@pytest.mark.parametrize("before", [True, False])
+def test_a_copy_knows_the_names_a_line_gave(before):
+    s, x = P.Scene(fps=10), P.SampleSpace()
+    s.add(x)
+    if before:
+        s.play(x.animate.shift(RIGHT))
+    else:
+        s.wait(1)
+    x.divide_vertically(.5)
+    x.said = "this"
+    s.play(x.animate.shift(UP))
+    y = x.copy()
+    assert y.vertical_parts is y.submobjects[0] is not x.vertical_parts and y.said == "this"
+    np.testing.assert_allclose(y[0].get_center(), [-.75 + before, 1, 0], atol=1e-6)
+
+
+def test_what_a_value_brings_along_at_a_line_joins(pld_ir, tmp_path):
+    s, x, v = P.Scene(fps=10), P.SampleSpace(), P.ValueTracker(.5)
+    s.add(v, x)
+    s.wait(.1)
+    x.divide_horizontally(v.value)
+    x[0].node.key = "part"
+    s.play(v.animate(run_time=.1).set_value(1))
+    s.wait(.1)
+    ev = film(pld_ir, tmp_path, s)
+    np.testing.assert_allclose([np.ptp(ev.points("part", f)[:, 1]) for f in (1, 2)], [1.5, 3], atol=1e-5)
+    assert not ev.visible("part", 0)
 
 
 def test_an_object_drawn_as_one_takes_more_parts_at_a_line(pld_ir, tmp_path):

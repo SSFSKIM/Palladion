@@ -23,9 +23,10 @@ from palladion.core.nodes import _Container
 from palladion.core.properties import PLACING
 from palladion.mobject.effects import cast_by, tie
 from palladion.mobject.frame import carried, inverse, is_live, matmul3
-from palladion.mobject.in_frame import _held, held_with
+from palladion.mobject.in_frame import held_with, is_held
 from palladion.mobject.membership import CARRIER, _is_root, register_owner
 from palladion.mobject.values import fold, is_expr
+from palladion.mobject.world import stands_by
 
 from .mapped import _apart, _numbers
 from .members import _said, each, which
@@ -129,8 +130,9 @@ class Carriers:
         def refuse(why: str):
             self._refuse(h, by, why, site)
 
-        if (at := _held(n)) is not _held(by.node):
-            refuse(f"the {'first' if at else 'second'} is held in the frame (`fix_in_frame`), and the other is not")
+        own = next((x for x in h.get_family() if x.node is n), h)
+        if is_held(n) is not is_held(by.node) or stands_by(own) is not stands_by(by):
+            refuse("each stands before the camera by itself (`at_distance`, `fix_in_frame`). Say that of a group of the two")
         if any(x is by.node for x in _above(n)):
             refuse("it is a part of that, and goes with it as it is")
         if isinstance(n.parent, _Container):

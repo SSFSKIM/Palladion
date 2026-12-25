@@ -10,6 +10,11 @@ take colours, in intervals that overlap as they fall. `Film` says what each fram
 - the way of a change of shape is such a move of the whole object, from the middle of the source to the target's, and
   what is left between the outlines is inside the leaf, so it turns with it;
 - a colour that is given meanwhile keeps the paint from where it begins.
+
+`Wide` scripts also fade an object and bring it back, edit it without time, act on one part alone (what a change of the
+whole drew beside that part stays the whole's), play accents, which leave a paint as they found it and play on what a
+change makes of it, let a paint start on a change's first frame, take the same few paints again and again, and have
+outlines that reach far out, as a graph with a pole does. A way goes between middles taken within `REACH` of the scene's.
 """
 
 import math
@@ -33,6 +38,7 @@ def smooth(t):
 
 
 RATES = {"linear": lambda t: t, "smooth": smooth}
+REACH = 1024.
 
 
 def contours(points):
@@ -82,9 +88,9 @@ def aligned(p, q):
     return tuple(np.concatenate(side).ravel() for side in out)
 
 
-def middle(outlines):
+def middle(outlines, reach=math.inf):
     ends = np.concatenate([o.reshape(-1, 4)[:, [0, 3]].ravel() for o in outlines])
-    return complex((ends.real.min() + ends.real.max()) / 2, (ends.imag.min() + ends.imag.max()) / 2)
+    return complex(*((np.clip(x.min(), -reach, reach) + np.clip(x.max(), -reach, reach)) / 2 for x in (ends.real, ends.imag)))
 
 
 class Span:
@@ -92,6 +98,8 @@ class Span:
         self.start, self.end, self.rate = start, start + frames, RATES[rate]
 
     def at(self, k, index=0, n=1, lag=0.):
+        if self.end == self.start:
+            return float(k >= self.start)
         t = min(max((k - self.start) / (self.end - self.start), 0.), 1.)
         return self.rate(min(max(t * ((n - 1) * lag + 1) - index * lag, 0.), 1.))
 
@@ -116,16 +124,22 @@ class Leaf:
 
     def __init__(self, points, paint):
         self.moves = []
+        self.fades = []  # (its span, whether it comes)
         self.pieces = [Piece(self, points, {p: [(-1, None, v)] for p, v in paint.items()})]
 
-    def chain(self, k, upto=None, of=None):
+    def shown(self, k):
+        """How much of it a fade leaves."""
+        span, comes = next((f for f in reversed(self.fades) if f[0].start <= k), (None, True))
+        return 1. if span is None else span.at(k) if comes else 1 - span.at(k) if k < span.end else 1.
+
+    def chain(self, k, upto=None, of=None, without=lambda m: False):
         """`(a, b)`: where z of its own coordinates stands at frame `k` is a z + b; by the moves before `upto`
         alone, and of these by those of all of `of`."""
         a, b = 1., 0.
         for m in self.moves:
             if m is upto:
                 break
-            if of is not None and not of <= m.of:
+            if of is not None and not of <= m.of or without(m):
                 continue
             grow, go = (1. if m.grow is None else m.grow(k)), m.go(k)
             pivot = m.pivot
@@ -146,6 +160,15 @@ class Piece:
     def __init__(self, leaf, points, paint):
         self.leaf, self.outlines, self.paint, self.until = leaf, [(-1, lambda k: points)], paint, None
         self.nothing = None  # the frame a change of shape leaves it as nothing
+        self.born, self.whose = -1, None  # of one that a change drew beside its leaf: when, and the leaves of that object
+        self.accents = []  # (its span, what goes there and back, to what)
+
+    def belongs(self, leaves):
+        return self.whose is None or self.whose <= {id(x) for x in leaves}
+
+    def stays_behind(self, move):
+        """Whether `move` is one of its leaf alone, which begins after a change of the whole drew it."""
+        return self.whose is not None and move.span.start >= self.born and not self.whose <= move.of
 
     def there(self, k):
         return (self.until is None or self.until[0] <= k < self.until[1]) and (self.nothing is None or k < self.nothing)
@@ -155,8 +178,11 @@ class Piece:
         return next(f for s, f in reversed(self.outlines) if s <= k)(k)
 
     def drawn(self, k):
-        a, b = self.leaf.chain(k)
+        a, b = self.place(k)
         return a * self.own(k) + b
+
+    def place(self, k):
+        return self.leaf.chain(k, without=self.stays_behind)
 
     def look(self, prop, k, writes=None):
         """`paint[prop]` lists `(first frame, its progress, what it goes to)`, each from what is there when it begins."""
@@ -166,6 +192,15 @@ class Piece:
             return np.asarray(to, float)
         r = progress(k)
         return (1 - r) * self.look(prop, start, its[:-1]) + r * np.asarray(to, float)
+
+    def seen(self, prop, k, fades=True):
+        """`look`, with the accents and fades that play on it."""
+        out = self.look(prop, k)
+        for span, p, to in self.accents:
+            if p == prop and span.start <= k < span.end:
+                r = smooth(1 - abs(2 * (k - span.start) / (span.end - span.start) - 1))
+                out = (1 - r) * out + r * np.asarray(to, float)
+        return out * self.leaf.shown(k) if fades and prop.endswith("opacity") else out
 
 
 class Film:
@@ -184,7 +219,7 @@ class Film:
             if k < first or last is not None and k >= last:
                 continue
             for p in (p for leaf in leaves for p in leaf.pieces if p.there(k)):
-                look = np.concatenate([np.atleast_1d(p.look(q, k)) for q in PROPS])
+                look = np.concatenate([np.atleast_1d(p.seen(q, k)) for q in PROPS])
                 if look[3] > 1e-12 or look[7] > 1e-12 and look[8] > 1e-12:
                     out.append((p.drawn(k), look))
         return out
@@ -192,15 +227,36 @@ class Film:
     # -- what a script does
     def move(self, leaves, span, *, by=0., turn=0., size=1.):
         k = span.start
-        pivot = middle([p.drawn(k) for leaf in leaves for p in leaf.pieces if p.there(k)])
+        pivot = middle([p.drawn(k) for p in self.its(leaves, k)])
         grow = None if turn == 0 and size == 1 else \
             lambda k: np.exp(1j * turn * span.at(k)) * (1 + (size - 1) * span.at(k))
         move = Move(frozenset(map(id, leaves)), span, lambda k: span.at(k) * by, grow, pivot)
         for leaf in leaves:
             leaf.take(move)
 
+    @staticmethod
+    def its(leaves, k):
+        """What the object of `leaves` draws at frame `k`."""
+        return [p for leaf in leaves for p in leaf.pieces if p.there(k) and p.belongs(leaves)]
+
+    @staticmethod
+    def painted(leaves, k):
+        return [p for leaf in leaves for p in leaf.pieces if (p.until is None or p.until[1] > k) and p.belongs(leaves)]
+
+    def accent(self, leaves, span, paint):
+        for p in self.painted(leaves, span.start):
+            p.accents += [(span, prop, value) for prop, value in paint.items()]
+
+    def fade(self, leaves, span, comes):
+        for leaf in leaves:
+            leaf.fades.append((span, comes))
+        if comes:
+            self.show(leaves, span.start)
+        else:
+            next(o for o in reversed(self.on) if o[2] is leaves)[1] = span.end
+
     def colour(self, leaves, span, paint):
-        for p in (p for leaf in leaves for p in leaf.pieces if p.until is None or p.until[1] > span.start):
+        for p in self.painted(leaves, span.start):
             for prop, value in paint.items():
                 self.colours.append((p, prop, span))
                 self._write(p, prop, span.start, span.at, value)
@@ -213,22 +269,22 @@ class Film:
     def change(self, leaves, target, span, *, stays, arc=0., lag=0.):
         """`leaves` into `target` (a list of leaves, which stand still)."""
         s = span.start
-        sides = [p for leaf in leaves for p in leaf.pieces if p.there(s)], \
+        sides = self.its(leaves, s), \
             [p for leaf in target for p in leaf.pieces]
         n = max(map(len, sides))
         pairs = []
         for side in sides:
             which = np.arange(n) * len(side) // n
             pairs.append([(side[i], j > 0 and which[j - 1] == i) for j, i in enumerate(which)])
-        way = 0. if lag else middle([p.drawn(s) for p in sides[1]]) - middle([p.drawn(s) for p in sides[0]])
-        looks = [[{q: np.asarray(p.look(q, s)) * (0. if copy and q.endswith("opacity") else 1.) for q in PROPS}
+        way = 0. if lag else middle([p.drawn(s) for p in sides[1]], REACH) - middle([p.drawn(s) for p in sides[0]], REACH)
+        looks = [[{q: np.asarray(p.seen(q, s, False) if copy and stays else p.look(q, s)) * (0. if copy and q.endswith("opacity") else 1.) for q in PROPS}
                   for p, copy in side] for side in pairs]
         outlines = [aligned(a.drawn(s), b.drawn(s)) for (a, _), (b, _) in zip(*pairs, strict=True)]
         if stays:
             self._stop(leaves, s)
         for j in range(n):
             (host, copy), other_copy = pairs[not stays][j], pairs[stays][j][1]
-            a, b = host.leaf.chain(s)
+            a, b = host.place(s)
             p, q = ((z - b) / a for z in (outlines[j][0] + (0. if stays else way), outlines[j][1] - (way if stays else 0.)))
 
             def progress(k, j=j):
@@ -242,6 +298,8 @@ class Film:
             if copy:
                 piece = Piece(host.leaf, None, begins)
                 piece.until = s, math.inf if stays else span.end
+                piece.born, piece.whose = s, frozenset(map(id, leaves if stays else target))
+                piece.accents = [t for t in host.accents if t[0].start == s and stays]
                 for prop in PROPS:  # a colour that is given at this very instant is given to it too
                     piece.paint[prop] += [w for w in host.paint[prop] if w[0] == s and stays]
                 self.colours += [(piece, x, t) for c, x, t in self.colours if c is host and t.start == s and stays]
@@ -271,7 +329,7 @@ class Film:
 
     def replace(self, leaves, target, span, **kw):
         self.change(leaves, target, span, stays=False, **kw)
-        next(o for o in self.on if o[2] is leaves)[1] = span.start
+        next(o for o in reversed(self.on) if o[2] is leaves)[1] = span.start
         self.show(target, span.start)
 
 
@@ -304,24 +362,26 @@ def paint(rng):
 class Script:
     """One random script, said to the SDK and to the model at once."""
 
+    OBJECTS, PLAYS, PARTS = 3, (2, 6), (0, 0, 1, 2, 3)
+
     def __init__(self, seed, *, overlaps=False):
         self.rng = rng = random.Random(seed)
         self.film, self.scene, self.plays, self.said = Film(), P.Scene(fps=FPS), [], []
         self.overlaps = overlaps
-        self.objects = [self.new() for _ in range(rng.randint(1, 3))]  # [handle, leaves]: what is in its place now
+        self.objects = [self.new() for _ in range(rng.randint(1, self.OBJECTS))]  # [handle, leaves]: what is in its place now
         for _, leaves in self.objects:
             self.film.show(leaves)
         self.whole = P.VGroup(*(h for h, _ in self.objects)) if len(self.objects) > 1 else None
         self.scene.add(self.whole or self.objects[0][0])  # in it, what takes an object's place takes it in the group
         self.until = {}  # (what happens to it, object) -> the frame it is over
-        for start in sorted(rng.choices(range(1, FRAMES - 12), k=rng.randint(2, 6))):
+        for start in sorted(rng.choices(range(1, FRAMES - 12), k=rng.randint(*self.PLAYS))):
             self.act(start)
         self.scene.timeline = P.Parallel(P.Wait(FRAMES / FPS), *(
             P.Sequential(P.Wait(s / FPS), a) for s, a in self.plays))
 
     def new(self):
         rng = self.rng
-        at, n = complex(rng.uniform(-4, 4), rng.uniform(-2, 2)), rng.choice((0, 0, 1, 2, 3))
+        at, n = complex(rng.uniform(-4, 4), rng.uniform(-2, 2)), rng.choice(self.PARTS)
         handles, leaves = [], []
         for _ in range(max(n, 1)):
             z, look = outline(rng, at + complex(rng.uniform(-1, 1), rng.uniform(-1, 1))), paint(rng)
@@ -329,6 +389,9 @@ class Script:
             handles.append(m.set_points(np.stack([z.real, z.imag, 0 * z.real], axis=1)))
             leaves.append(Leaf(z, look))
         return [P.VGroup(*handles) if n else handles[0], leaves]
+
+    def free(self, what, its, start):
+        return True
 
     def act(self, start):
         rng = self.rng
@@ -343,6 +406,8 @@ class Script:
         def busy(*kinds):
             return any(self.until.get((kind, j), 0) > start for kind in kinds for j in its)
 
+        if not self.free(what, its, start):
+            return
         if not self.overlaps and what != "colour" and busy("move") or what == "colour" and busy("colour") or \
                 what == "replace" and busy("move", "colour", "transform") or not moves and (
                     busy("replace") or ("starts", i, start) in self.until):
@@ -382,6 +447,134 @@ class Script:
             self.film.colour(leaves, span, {"fill_color": rgb, "stroke_color": rgb})
 
 
+FEW = [(255, 80, 80), (70, 90, 255), (40, 200, 90)]
+
+
+class Wide(Script):
+    """Scripts of the other kinds of plays too, on few frames, so that plays start together and paints come again."""
+
+    OBJECTS, PLAYS, PARTS = 2, (8, 14), (0, 1, 2, 2, 3, 3)
+
+    def __init__(self, seed):
+        self.often = random.Random(seed).sample(range(1, FRAMES - 12), 4)
+        self.off = {}  # object -> the frame it goes off, until something puts it on again
+        self.nested = set()  # the objects a part of which is a family of its own now: `change` pairs a flat one
+        super().__init__(seed)
+
+    def new(self):
+        h, leaves = super().new()
+        rng = self.rng
+        for m, leaf in zip(h.submobjects or [h], leaves, strict=True):
+            (piece,) = leaf.pieces
+            if rng.random() < .6:
+                rgb = np.array(rng.choice(FEW)) / 255
+                m.set_color(code(rgb))
+                for prop in ("fill_color", "stroke_color"):
+                    piece.paint[prop] = [(-1, None, rgb)]
+            if rng.random() < .1:  # a spike, whose two handles and end lie far out
+                far, i = piece.own(0).copy(), 4 * rng.randrange(len(piece.own(0)) // 4)
+                far[i + 1:i + 4] += complex(0, rng.choice((-1, 1)) * 10 ** rng.uniform(3, 5))
+                if i + 4 < len(far):
+                    far[i + 4] = far[i + 3]
+                piece.outlines = [(-1, lambda k, far=far: far)]
+                m.set_points(np.stack([far.real, far.imag, 0 * far.real], axis=1))
+        return [h, leaves]
+
+    def busy(self, i, start, *kinds):
+        return any(self.until.get((kind, i), 0) > start for kind in kinds)
+
+    def free(self, what, its, start):
+        if what in ("transform", "replace") and not self.nested.isdisjoint(its):
+            return False
+        return not any(i in self.off and (self.off[i] <= start or what == "replace") for i in its) and not any(
+            self.busy(i, start, "accent", "fade") if what == "replace" else what == "colour" and self.busy(i, start, "accent")
+            or what == "transform" and ("jump", i, start) in self.until for i in its)
+
+    def act(self, start):
+        rng = self.rng
+        start = max([rng.choice(self.often) if rng.random() < .6 else start, *(s for s, _ in self.plays)])
+        what = rng.choice(("old",) * 7 + ("fade", "jump", "part", "part", "part", "part", "accent", "accent", "colour", "colour"))
+        i, frames = rng.randrange(len(self.objects)), rng.randint(3, 8)
+        if self.off.get(i, math.inf) <= start:
+            what = "fade"
+        if what == "old":
+            return super().act(start)
+        (handle, leaves), j = self.objects[i], None
+        if self.busy(i, start, "replace"):
+            return None
+        rgb = np.array(rng.choice(FEW)) / 255
+        paints = {"fill_color": rgb, "stroke_color": rgb}
+        if what == "fade":
+            comes = self.off.get(i, math.inf) <= start
+            if not comes and (i in self.off or self.busy(i, start, "fade")):
+                return None
+            span = Span(start, frames, "linear")
+            self.film.fade(leaves, span, comes)
+            self.until["fade", i], self.off[i] = span.end, span.end
+            if comes:
+                del self.off[i]
+            return self.say(span, i, "in" if comes else "out", (P.FadeIn if comes else P.FadeOut)(
+                handle, run_time=frames / FPS, rate_func=R.linear))
+        if i in self.off:
+            return None
+        if what == "accent":
+            if self.busy(i, start, "colour", "accent"):
+                return None
+            span = Span(start, frames, "linear")
+            self.until["accent", i] = span.end
+            self.film.accent(leaves, span, paints)
+            return self.say(span, i, what, handle.animate(run_time=frames / FPS, rate_func=R.there_and_back).set_color(code(rgb)))
+        if what == "part":
+            if len(leaves) < 2:
+                return None
+            j = rng.randrange(len(leaves))
+            handle, leaves = handle[j], [leaves[j]]
+            if leaves[0].pieces[0].nothing is not None:
+                return None
+        does = rng.choice(("shift", "size", "turn", "colour", "change", "change") if what == "part" else
+                          ("colour",) if what == "colour" else ("shift", "size", "turn", "to"))
+        if does in ("size", "turn") and what == "part" and len(leaves[0].pieces) > 1:
+            does = "shift"  # else refused by name: what the whole drew beside it would turn with it
+        if self.busy(i, start, "colour", "accent") if does == "colour" else self.busy(i, start, "move"):
+            return None
+        if does == "change" and (("starts", i, start) in self.until or self.busy(i, start, "colour", "accent")) or \
+                what == "jump" and ("starts", i, start) in self.until:
+            return None
+        span = Span(start, 0 if what == "jump" else frames, "linear")
+        kw = {"run_time": 0. if what == "jump" else frames / FPS, "rate_func": R.linear}
+        self.until["colour" if does == "colour" else "move", i] = max(span.end, start + 1)
+        if what == "jump":
+            self.until["jump", i, start] = 0
+        v = complex(rng.uniform(-2, 2), rng.uniform(-2, 2))
+        if does == "colour":
+            self.film.colour(leaves, span, paints)
+            play = handle.animate(**kw).set_color(code(rgb))
+        elif does == "change":
+            to, others = self.new()
+            if len(others) > 1 or to.submobjects:
+                self.nested.add(i)
+            self.until["starts", i, start], self.until["transform", i] = 0, span.end
+            self.film.change(leaves, others, span, stays=True)
+            play = P.Transform(handle, to, **kw)
+        elif does == "shift":
+            self.film.move(leaves, span, by=v)
+            play = handle.animate(**kw).shift((v.real, v.imag, 0.))
+        elif does == "to":
+            self.film.move(leaves, span, by=v - middle([p.drawn(start) for p in self.film.its(leaves, start)]))
+            play = handle.animate(**kw).move_to((v.real, v.imag, 0.))
+        elif does == "turn":
+            self.film.move(leaves, span, turn=v.real)
+            play = P.Rotate(handle, v.real, **kw)
+        else:
+            self.film.move(leaves, span, size=1.2 + .4 * v.real)
+            play = handle.animate(**kw).scale(1.2 + .4 * v.real)
+        return self.say(span, i, (what, does, j), play)
+
+    def say(self, span, i, what, play):
+        self.said.append((what, i, span.start, span.end))
+        self.plays.append((span.start, play))
+
+
 # -- the engine's side ---------------------------------------------------------------------------
 def drawn(ev, k):
     """What a frame draws: `(points as complex numbers, its paint)` of each outline whose ink is seen."""
@@ -407,7 +600,8 @@ def apart(got, want):
         return math.inf, math.inf
     left, worst = list(got), [0., 0.]
     for z, look in want:
-        d, i = min((np.abs(p - z).max() if len(p) == len(z) else math.inf, i) for i, (p, _) in enumerate(left))
+        far = max(1., np.abs(z).max() / 100)
+        d, i = min((np.abs(p - z).max() / far if len(p) == len(z) else math.inf, i) for i, (p, _) in enumerate(left))
         a = np.abs(left.pop(i)[1] - look)
         if look[3] <= 1e-12:
             a[:3] = 0.
@@ -417,9 +611,9 @@ def apart(got, want):
     return tuple(worst)
 
 
-def check(seed, pld_ir, tmp_path, **kw):
+def check(seed, pld_ir, tmp_path, kind=Script, **kw):
     """The script, and the worst of its frames: `(points, paint, frame)`."""
-    script = Script(seed, **kw)
+    script = kind(seed, **kw)
     ev = golden.Evaluated(pld_ir, script.scene, tmp_path)
     return script, max((*apart(drawn(ev, k), script.film.drawn(k)), -k) for k in range(FRAMES))
 
@@ -433,4 +627,10 @@ def test_a_random_script_draws_what_it_says(seed, pld_ir, tmp_path) -> None:
 @pytest.mark.parametrize("seed", range(36, 80))
 def test_and_one_whose_moves_overlap(seed, pld_ir, tmp_path) -> None:
     script, (points, look, k) = check(seed, pld_ir, tmp_path, overlaps=True)
+    assert points < 1e-9 and look < 1e-9, (-k, script.said)
+
+
+@pytest.mark.parametrize("seed", range(60))
+def test_and_one_of_every_kind_of_play(seed, pld_ir, tmp_path) -> None:
+    script, (points, look, k) = check(seed, pld_ir, tmp_path, Wide)
     assert points < 1e-9 and look < 1e-9, (-k, script.said)

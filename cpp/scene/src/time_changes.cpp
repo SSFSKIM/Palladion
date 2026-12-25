@@ -97,6 +97,15 @@ struct TimeChanges::Clock {
   }
 };
 
+bool holds_over(std::span<const TimeChange> changes, std::int64_t t0, std::int64_t t1, std::int64_t& from, std::int64_t& to) {
+  // The first change that is not over at t0.
+  const auto next = std::partition_point(changes.begin(), changes.end(), [&](const TimeChange& c) { return c.last <= t0; });
+  if (next != changes.end() && next->first <= t1) return false;
+  from = next == changes.begin() ? kMin : std::prev(next)->last;
+  to = next == changes.end() ? kMax : next->first;
+  return true;
+}
+
 TimeChanges::TimeChanges(const eval::Graph& graph, std::span<const eval::NodeFacts> facts, std::int64_t frame)
     : graph_(graph), facts_(facts), shortest_(kShortest * std::max<std::int64_t>(frame, 1)), made_(graph.nodes.size(), kUnmade), lists_(2) {
   lists_[kStill] = {{kMin, kMax}};
@@ -112,6 +121,15 @@ TimeChanges::Holds TimeChanges::meet(const Holds& a, const Holds& b) {
 }
 
 // Two that have an instant in common are one: both have the value it has there.
+void TimeChanges::join(std::vector<TimeChange>& changes) {
+  std::sort(changes.begin(), changes.end(), [](const TimeChange& a, const TimeChange& b) { return a.first < b.first; });
+  std::size_t n = 0;
+  for (const TimeChange& c : changes)
+    if (n > 0 && c.first <= changes[n - 1].last) changes[n - 1].last = std::max(changes[n - 1].last, c.last);
+    else changes[n++] = c;
+  changes.resize(n);
+}
+
 TimeChanges::Holds TimeChanges::join(Holds a, const Holds& b) {
   a.insert(a.end(), b.begin(), b.end());
   std::sort(a.begin(), a.end(), [](const Hold& x, const Hold& y) { return x.from < y.from; });

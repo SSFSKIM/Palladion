@@ -12,6 +12,7 @@
 #include "palladion/graph/instance.h"
 #include "palladion/render/coverage2d/layer.h"
 #include "palladion/render/exprnodes/form.h"
+#include "palladion/render/view3d/copies.h"
 #include "palladion/render/view3d/view.h"
 
 namespace palladion::render::view3d::testing {
@@ -41,7 +42,7 @@ inline gpu::Admission serial_admit(gpu::Device& d, const gpu::Reservation& r) {
 // Same binary, same allocator, same passes. Remove only the view's
 // lifetime declarations in a fresh registry for the trace control.
 inline void register_undeclared(graph::Registry& r) {
-  exprnodes::ensure_streams_form(r);
+  ensure_surface_forms(r);
   coverage2d::ensure_layer_form(r);
   graph::Registry source = r;
   register_view3d(source);
@@ -73,6 +74,7 @@ inline void check_scratch(const graph::Instance& instance, bool control, unsigne
     const auto& work = instance.works.at(site.work);
     const auto& pass = work.fragment->passes.at(site.tmpl);
     if (pass.name == "tail") rewrites_nodes |= pass.uses.at(3).access == gpu::Access::ReadWrite;
+    rewrites_nodes |= pass.name == "films";  // which add to the lists that the build began
     if (pass.name != "resolve") continue;
     ++views;
     const auto physical = [&](std::size_t use) {

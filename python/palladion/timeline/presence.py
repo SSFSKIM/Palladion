@@ -26,7 +26,8 @@ from contextlib import nullcontext
 from dataclasses import dataclass, field
 from functools import cached_property, cmp_to_key
 
-from palladion.core import Node, object_of
+from palladion.core import Node, Surface, object_of
+from palladion.core import tables as row_tables
 from palladion.core import timing as T
 from palladion.core.nodes import Group, outline_exprs
 from palladion.ir.diagnostics import DiagnosticError
@@ -785,6 +786,9 @@ class PresenceMixin:
                 elif len(comes) < len(nodes):  # some are there already: all in their own order
                     placements.remove(comes[id(n)])
                     placements.append(comes[id(n)])
+        def gone(n: Node) -> bool:
+            return id(n) in events and not events[id(n)].events[-1].value
+
         for item, start_iv, end_iv, start_order, end_order in self.presence_items:
             for h, source in of(item, "replaces"):  # the source leaves as the handle takes its slot
                 # a source drawn inside an owner leaves alone; the handle takes the owner's slot
@@ -813,9 +817,15 @@ class PresenceMixin:
                 introduce(h, item, start_iv, "start", start_order, source)
             for h in self._put_on(item):
                 for n in self._nodes_at(item, h):
-                    if not here_at(top_of(n), (self.item_of[id(start_iv)], "start", start_order)) or top_of(n) is not n \
-                            and id(n) in events and not events[id(n)].events[-1].value:
+                    if not here_at(top_of(n), (self.item_of[id(start_iv)], "start", start_order)) or top_of(n) is not n and gone(n):
                         introduce(n, item, start_iv, "start", start_order)
+                        continue
+                    stack = [*n.children]  # and what of it had been put away by itself
+                    while stack:
+                        if gone(m := stack.pop()):
+                            introduce(m, item, start_iv, "start", start_order)
+                        else:
+                            stack.extend(m.children)
             # what fades into another's place: what it brings on lies directly over that one, and leaves its order alone
             whose = getattr(item, "_takes_place_of", lambda: None)()
             brought = of(item, "introduces")
@@ -891,10 +901,11 @@ class PresenceMixin:
                     top.visible = 0.0
             targets[nid] = self.presence_target(n, authored[nid], id(n) in self.present or nid in with_owner)
         self._keep_ends()
-        # Members of a frame-only owner that nothing introduces stay off.
+        # Members of a frame-only owner that nothing introduces stay off; what a change of shape draws there goes by its
+        # choice (`Shapes.plan`).
         for oid in frame_only:
             for c in nodes[oid].children:
-                if id(c) not in own and id(c) not in self.present:
+                if id(c) not in own and id(c) not in self.present and c.type_name != "Unpaired":
                     c.visible = 0.0
         edges = self.__dict__["_presence_edges"] = {}  # node id -> its writes of presence (a trail's start)
         for nid in own:
@@ -1966,7 +1977,8 @@ class PresenceMixin:
 
     def trackers(self) -> None:
         """Puts on the scene every value tracker the scene reads or animates that is not on
-        it: a tracker has no geometry and no presence, and a read names a node of the scene.
+        it: a tracker has no geometry and no presence, and a read names a node of the scene. A
+        shader that a surface is made of is one.
         Then keeps every other node the scene reads that nothing puts on it, off
         (`_keep_read_node`)."""
         from palladion.core import Shader, Tracker
@@ -1974,17 +1986,21 @@ class PresenceMixin:
         view = self.s.__dict__.get("_view")  # the camera's group, put in only at the end (`view.py`)
         # its values (a followed centre); its clips are the camera's changes, already among extra_exprs
         mine = [] if view is None else _stated_exprs(view)
+        _bring_tables(self.core.root, self.extra_exprs + mine)
         if self.only is not None:  # those of what the frame reaches (`oneframe.py`)
-            stack = [r.node for r in self.only.reads()]
+            stack = [r.node for r in self.only.reads()] + _materials(self.only.reached.nodes.values())
         else:
             reads = _reads_in_scene(self.core.root, self.extra_exprs + mine)
-            stack = [r.node for r in reads] + [n for n, _ in self.touched.values()]
+            stack = [r.node for r in reads] + [n for n, _ in self.touched.values()] + _materials(_subtree(self.core.root))
         seen, others, trackers = set(), [], []
+        pane = self.s.__dict__.get("_glass")  # the frame in a value (`mobject/world.py`): a node of no tree
         while stack:
             n = stack.pop()
             if id(n) in seen:
                 continue
             seen.add(id(n))
+            if n is pane:
+                continue
             if not isinstance(n, Tracker):
                 others.append(n)
                 continue
@@ -2396,6 +2412,11 @@ def _changes(target, memo: dict) -> bool:
     return answer
 
 
+def _materials(nodes) -> list:
+    """The shaders that surfaces among `nodes` are made of."""
+    return [n.shader for n in nodes if isinstance(n, Surface) and n.shader is not None]
+
+
 def _reads_in_scene(root: Node, extra) -> list:
     """The read targets of every expression held by the nodes under `root` (their
     authored properties and geometry, and their clips: an updater's step clips read what
@@ -2419,7 +2440,34 @@ def _at_line(item) -> bool:
 def _stated_exprs(n: Node) -> list:
     """The expressions `n` holds as authored values: its properties' bases, and its
     geometry's (an expression path's points, a vector's components)."""
-    return [x for _, es in n.authored_exprs() for x in es] + list(outline_exprs(n))
+    return [x for _, es in n.authored_exprs() for x in es] + list(outline_exprs(n)) + (
+        list(n.expressions()) if isinstance(n, row_tables.Table) else [])
+
+
+def _bring_tables(root: Node, extra) -> None:
+    """Puts on the scene the tables that it reads or copies by, and those that they read: a table draws nothing."""
+    if not row_tables.made:
+        return
+    exprs, tables = list(extra), []
+    for n in _subtree(root):
+        exprs.extend(_stated_exprs(n))
+        if isinstance(n, row_tables.Copies):
+            tables.append(n.table)
+    seen: set[int] = set()
+    while exprs or tables:
+        tables.extend(row_tables.tables_in(exprs))
+        exprs = []
+        while tables:
+            t = tables.pop()
+            if id(t) in seen:
+                continue
+            seen.add(id(t))
+            top = t
+            while top.parent is not None:
+                top = top.parent
+            if top is not root:
+                root.add(top)
+            exprs.extend(t.expressions())
 
 
 def _read_targets(exprs) -> list:

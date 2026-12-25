@@ -193,7 +193,7 @@ def test_one_that_the_camera_moves_and_one_that_it_leaves() -> None:
     s.wait(.1)
     cup.attach_to(hand)
     s.wait(.1)
-    with pytest.raises(AttachRefused, match="held in the frame"):
+    with pytest.raises(AttachRefused, match="each stands before the camera by itself"):
         s.to_wire()
 
 

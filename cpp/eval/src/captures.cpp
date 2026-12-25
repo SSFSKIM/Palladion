@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <array>
 #include <atomic>
+#include <cmath>
 #include <cstdio>
 #include <cstdlib>
 #include <functional>
@@ -18,6 +19,7 @@
 #include "palladion/eval/time.h"
 #include "palladion/ir/self_check.h"
 #include "equal_steps.h"
+#include "node_marks.h"
 
 #include "scene_impl.h"
 
@@ -61,7 +63,39 @@ const char* kind_name(Memo::Kind k) {
     case Memo::Kind::Capture: return "its captures";
     case Memo::Kind::Places: return "what it takes at its start";
     case Memo::Kind::Outline: return "what it takes at its end";
+    case Memo::Kind::Layout: return "the place it is laid out in";
+    case Memo::Kind::Before: return "its distance just before";
   }
+}
+
+/// Per node, whether no instant shows it: its Visible, or that of a node it stands under, is 0 and nothing changes it.
+std::vector<char> never_shown(const S::Composition& comp) {
+  std::vector<char> tracked(comp.nodes()->size(), 0), out(tracked);
+  if (const auto* tracks = comp.tracks())
+    for (const S::Track* t : *tracks)
+      if (t->property() == S::PropertyId::Visible && t->clips() && t->clips()->size()) tracked[t->node()] = 1;
+  for (std::uint32_t i = 0; i < out.size(); ++i) {
+    const S::Node& n = *comp.nodes()->Get(i);
+    out[i] = n.parent() >= 0 && out[std::size_t(n.parent())];
+    if (const auto* props = n.properties(); props && !out[i] && !tracked[i])
+      for (const S::Property* p : *props)
+        if (const auto* v = p->id() == S::PropertyId::Visible ? p->value_as_Constant() : nullptr)
+          out[i] = v->values() && v->values()->size() == 1 && v->values()->Get(0) == 0;
+  }
+  return out;
+}
+
+/// The choice a value is, where it is a constant one that names an entry or plain flat; else -1.
+std::int32_t constant_choice(const Graph& graph, S::Value type, const void* v) {
+  double x = -1;
+  if (type == S::Value::Constant && v) {
+    const auto* values = static_cast<const S::Constant*>(v)->values();
+    if (values && values->size() == 1) x = values->Get(0);
+  } else if (type == S::Value::ExprRef && v) {
+    const auto* o = static_cast<const S::ExprRef*>(v)->outputs();
+    if (o && o->size() == 1 && o->Get(0) < graph.nodes.size() && graph.nodes[o->Get(0)].op == ExprOp::Const) x = graph.nodes[o->Get(0)].value;
+  }
+  return x >= 0 && x < 1e6 && x == std::floor(x) ? std::int32_t(x) : -1;
 }
 
 }  // namespace
@@ -94,6 +128,52 @@ ClipGraph::ClipGraph(const S::ScenePackage& pkg, const Graph& graph, ReadGraph s
     }
   };
   const auto* tracks = comp.tracks();
+  for (std::uint32_t i = 0; i < node_count; ++i) {
+    const S::Node& n = *comp.nodes()->Get(i);
+    if (!has_layers(n)) continue;
+    if (layer_of_.empty()) layer_of_.assign(node_count, -1);
+    layer_of_[i] = std::int32_t(layers_.size());
+    Layer& l = layers_.emplace_back();
+    l.node = i;
+    for (const S::WorldLayer* e : *n.world()) {
+      const S::TimeAnchor& at = *e->laid_out_at();  // checked at validation, as its index is
+      std::int64_t moment = 0;
+      if (at.kind() == S::TimeAnchorKind::Cue)
+        moment = FrameGrid(pkg.frame_rate()->num(), pkg.frame_rate()->den()).nearest_frame(comp.cues()->Get(at.index())->time());
+      else if (at.kind() != S::TimeAnchorKind::SceneStart && at.index() < solved.size())
+        moment = at.kind() == S::TimeAnchorKind::IntervalStart ? solved[at.index()].start() : solved[at.index()].end();
+      l.entries.push_back({moment, e->as_seen()});
+    }
+    std::int32_t base = 0;
+    if (const auto* props = n.properties())
+      for (const S::Property* p : *props)
+        if (p->id() == S::PropertyId::WorldChoice) base = constant_choice(graph, p->value_type(), p->value());
+    layer_base_.push_back(base);
+  }
+  if (!layers_.empty()) {
+    read_layers_.assign(reads ? reads->size() : 0, {-1, -1});
+    for (std::uint32_t r = 0; r < read_layers_.size(); ++r) {
+      const S::Read& read = *reads->Get(r);
+      const auto of = [&](std::uint32_t n) {
+        const std::int32_t l = layer_holding(comp, n);
+        return l < 0 ? -1 : layer_of_[std::size_t(l)];
+      };
+      if (read.channel() == S::ReadChannel::Seen) read_layers_[r] = {of(read.node()), -1};
+      if (read.channel() == S::ReadChannel::PlaceIn) read_layers_[r] = {of(read.node()), of(read.frame())};
+    }
+    const auto step = [&](std::uint32_t node, EvalStep::Kind kind, S::PropertyId p = {}) { eye_.push_back(steps_.position[step_index(node, kind, p)]); };
+    if (const std::int32_t c = first_camera(comp); c >= 0) {
+      step(std::uint32_t(c), EvalStep::Kind::Transform);
+      step(std::uint32_t(c), EvalStep::Kind::Property, S::PropertyId::VerticalFov);
+      step(std::uint32_t(c), EvalStep::Kind::Property, S::PropertyId::LensShift);
+    }
+    if (const std::uint32_t g = comp.view_group(); g < node_count) {
+      step(g, EvalStep::Kind::Transform);
+      // The stroke scale it gives, without the Paint steps, whose fades may follow what is seen.
+      for (std::int32_t m = std::int32_t(g); m >= 0; m = comp.nodes()->Get(std::uint32_t(m))->parent())
+        step(std::uint32_t(m), EvalStep::Kind::Property, S::PropertyId::StrokeScale);
+    }
+  }
   const EqualSteps equal_steps(comp);
   for (std::uint32_t t = 0; tracks && t < tracks->size(); ++t) {
     const S::Track& str = *tracks->Get(t);
@@ -128,6 +208,7 @@ ClipGraph::ClipGraph(const S::ScenePackage& pkg, const Graph& graph, ReadGraph s
       if (auto it = preds.find({t, c}); it != preds.end() && clip.from_current) clip.pred = it->second;
       split(roots_of(sc), &clip.live, &clip.captured);
       if (clip.kind == S::ClipContent::StepClip) clip.step_live = std::move(clip.live), clip.live.clear();
+      if (tr.property == S::PropertyId::WorldChoice && tw && tw->rate() == kNone) clip.holds = constant_choice(graph, tw->to_type(), tw->to());
       tr.clips.push_back(std::move(clip));
     }
     std::vector<std::int64_t> starts, ends;
@@ -198,10 +279,11 @@ ClipGraph::ClipGraph(const S::ScenePackage& pkg, const Graph& graph, ReadGraph s
 
   // The captured outlines without their bakes, and what each takes.
   std::vector<std::vector<std::uint32_t>> children;
+  std::vector<char> hidden;  // by node, with layers: never_shown
   each_captured(comp, [&](std::uint32_t node, std::uint32_t k, const S::OutlineCapture& c) {
     if (outline_bake(pkg, node, k)) return;
     if (children.empty()) children = content_of(comp);
-    Outline o{node, k, &c, 0, 0, {}, {}};
+    Outline o{node, k, &c, 0, 0, {}, {}, {kNone, kNone, kNone}};
     if (c.interval() < solved.size()) o.start = solved[c.interval()].start(), o.end = solved[c.interval()].end();
     Choosing& own = choosing_[std::size_t(choosing_of_[node])];
     own.alternates[k].outline = std::int32_t(outlines_.size());
@@ -238,6 +320,22 @@ ClipGraph::ClipGraph(const S::ScenePackage& pkg, const Graph& graph, ReadGraph s
         for (std::uint32_t card : {its, frame})
           if (card != kWorldFrame) o.at_start.steps.push_back(steps_.position[step_index(card, EvalStep::Kind::Transform)]);
     }
+    // How each is seen, of what lies in another layer than the node that draws it (outline_capture.cpp seen_elsewhere).
+    if (!layers_.empty() && hidden.empty()) hidden = never_shown(comp);
+    if (!layers_.empty() && !hidden[node]) {
+      const std::uint32_t asked[3] = {c.source()->node(), c.target()->node(), outline_place(node, c)};
+      for (std::size_t k = 0; k < 3; ++k) {
+        const std::uint32_t n = asked[k];
+        if (n == kNone || hidden[n] || layer_holding(comp, n) == layer_holding(comp, node)) continue;
+        o.held[k] = n;
+        for (Wants* w : {&o.at_start, k == 1 && layer_holding(comp, n) >= 0 ? &o.at_end : nullptr})
+          for (const std::uint32_t x : {n, node}) {
+            if (!w) continue;
+            wait(*w, read_dependencies(comp, {x, S::ReadChannel::Seen, S::PropertyId::Translation, kWorldFrame}, {}, {}));
+            if (const std::int32_t l = layer_holding(comp, x); l >= 0) w->layers.push_back(std::uint32_t(layer_of_[std::size_t(l)]));
+          }
+      }
+    }
     for (Wants* w : {&o.at_start, &o.at_end}) {
       std::sort(w->steps.begin(), w->steps.end());
       w->steps.erase(std::unique(w->steps.begin(), w->steps.end()), w->steps.end());
@@ -249,8 +347,110 @@ ClipGraph::ClipGraph(const S::ScenePackage& pkg, const Graph& graph, ReadGraph s
 bool ClipGraph::leaves_out(const Leave& leave, const Memo* reader, std::uint32_t t, std::uint32_t k) const {
   // As Activation's rule (scene_impl.h).
   const Clip& c = tracks_[t].clips[k];
-  return !leave.shows && ((leave.self && reader && !reader->of_outline() && reader->track == t && reader->clip == k) ||
+  return !leave.shows && ((leave.self && reader && reader->of_clip() && reader->track == t && reader->clip == k) ||
                           (c.start == leave.at && (leave.steps || c.end > c.start)));
+}
+
+void ClipGraph::layouts_needed(const std::set<std::int32_t>& asked, const Leave& leave, const Memo& reader,
+                               std::vector<Memo>& needs) const {
+  for (std::int32_t k : asked) {
+    if (k < 0) continue;
+    const std::int32_t choice = choice_in(std::uint32_t(k), leave, &reader);
+    for (std::uint32_t e = 0; e < layers_[std::size_t(k)].entries.size(); ++e)
+      if (choice < 0 || choice == std::int32_t(e) + 1) needs.push_back({Memo::Kind::Layout, std::uint32_t(k), e});
+  }
+}
+
+std::int32_t ClipGraph::choice_in(std::uint32_t layer, const Leave& leave, const Memo* reader) const {
+  const std::int32_t t = track_of(layers_[layer].node, S::PropertyId::WorldChoice);
+  if (t < 0) return layer_base_[layer];
+  const Track& tr = tracks_[std::size_t(t)];
+  const ClipIndex::Selection sel = tr.index.select(
+      tr.clips, leave.at, [&](std::uint32_t k) { return leaves_out(leave, reader, std::uint32_t(t), k); }, false);
+  if (sel.active >= 0 || !tr.index.additive.empty()) return -1;
+  return sel.held >= 0 ? tr.clips[std::size_t(sel.held)].holds : layer_base_[layer];
+}
+
+bool ClipGraph::asked_early(std::uint32_t layer, std::uint32_t entry, const Clip& by) const {
+  const std::vector<Layer::Entry>& entries = layers_[layer].entries;
+  const std::int64_t last = std::min(by.end, entries[entry].moment - 1);
+  if (last < by.start) return false;
+  const auto asks = [&](const Leave& leave) {
+    const std::int32_t choice = choice_in(layer, leave, nullptr);
+    if (choice < 0) return true;
+    std::uint32_t k = std::uint32_t(choice);  // back through those that each began as the one before was seen
+    while (k > entry + 1 && k <= entries.size() && entries[k - 1].as_seen) --k;
+    return k == entry + 1;
+  };
+  // The choice changes only where a clip of it starts or ends. At the first frame also as it is left, for the start.
+  if (asks({by.start, false, false, true}) || asks({by.start, false, false, false})) return true;
+  if (const std::int32_t t = track_of(layers_[layer].node, S::PropertyId::WorldChoice); t >= 0)
+    for (const Clip& c : tracks_[std::size_t(t)].clips)
+      for (const std::int64_t at : {c.start, c.end})
+        if (at > by.start && at <= last && asks({at, false, false, true})) return true;
+  return false;
+}
+
+std::optional<Memo> ClipGraph::later_layout(std::uint32_t track, std::uint32_t clip_at) const {
+  if (layers_.empty()) return std::nullopt;
+  // Every step `from` wait for, whatever clip is in force.
+  const auto closure = [&](std::vector<std::uint32_t> from) {
+    NodeMarks seen(steps_.order.size());
+    std::vector<std::uint32_t> out;
+    while (!from.empty()) {
+      const std::uint32_t s = from.back();
+      from.pop_back();
+      if (!seen.mark(s)) continue;
+      out.push_back(s);
+      from.insert(from.end(), steps_.waits[s].begin(), steps_.waits[s].end());
+    }
+    return out;
+  };
+  const auto track_at = [&](std::uint32_t s) {
+    const EvalStep& step = steps_.order[s];
+    return step.kind == EvalStep::Kind::Property ? track_of(step.node, step.property) : -1;
+  };
+  const Clip& c = clip(track, clip_at);
+  std::vector<std::uint32_t> reads = c.step_live, from;
+  for (std::uint32_t r : reads) from.insert(from.end(), steps_.read_steps[r].begin(), steps_.read_steps[r].end());
+  for (std::uint32_t s : closure(std::move(from))) {
+    reads.insert(reads.end(), steps_.order[s].reads.begin(), steps_.order[s].reads.end());
+    if (const std::int32_t t = track_at(s); t >= 0)
+      for (const Clip& k : tracks_[std::size_t(t)].clips) reads.insert(reads.end(), k.captured.begin(), k.captured.end());
+  }
+  // A read of one drawing takes what the points of that drawing read.
+  std::set<std::uint32_t> met, asked;
+  while (!reads.empty()) {
+    const std::uint32_t r = reads.back();
+    reads.pop_back();
+    if (!met.insert(r).second) continue;
+    for (const std::int32_t l : read_layers_[r])
+      if (l >= 0) asked.insert(std::uint32_t(l));
+    const auto named = named_.find(r);
+    if (named == named_.end()) continue;
+    const Choosing* chooses = choosing(named->second.of.node);
+    if (const auto* a = chooses && named->second.of.drawing >= 0 ? chooses->alternate(named->second.of.drawing) : nullptr)
+      reads.insert(reads.end(), a->reads.begin(), a->reads.end());
+  }
+  for (std::uint32_t l : asked)
+    for (std::uint32_t k = 0; k < layers_[l].entries.size(); ++k) {
+      const Memo m{Memo::Kind::Layout, l, k};
+      if (!asked_early(l, k, c)) continue;
+      for (std::uint32_t s : closure(layout_steps(m)))
+        if (const std::int32_t t = track_at(s); t >= 0 && std::any_of(tracks_[std::size_t(t)].clips.begin(), tracks_[std::size_t(t)].clips.end(),
+                                                                      [](const Clip& x) { return x.kind == S::ClipContent::StepClip; }))
+          return m;
+    }
+  return std::nullopt;
+}
+
+std::vector<std::uint32_t> ClipGraph::layout_steps(const Memo& m) const {
+  std::vector<std::uint32_t> out;
+  if (m.kind == Memo::Kind::Layout) out = eye_;
+  out.push_back(steps_.position[step_index(layers_[m.track].node, EvalStep::Kind::Property, S::PropertyId::Distance)]);
+  std::sort(out.begin(), out.end());
+  out.erase(std::unique(out.begin(), out.end()), out.end());
+  return out;
 }
 
 std::optional<std::int32_t> ClipGraph::drawn(std::uint32_t node, const Choosing& c, const Leave& leave,
@@ -336,6 +536,7 @@ struct ClipGraph::Walker {
   const Leave& leave;
   const Memo& reader;
   Walk& out;
+  std::vector<std::uint32_t>* taken;  // where not null, every read taken
   std::priority_queue<std::uint32_t> queue;
 
   void step(std::uint32_t node, EvalStep::Kind kind, S::PropertyId p = {}) {
@@ -344,6 +545,7 @@ struct ClipGraph::Walker {
   bool unplaced(std::uint32_t node) const { return !g.steps_.unplaced.empty() && g.steps_.unplaced[node]; }
 
   void read(std::uint32_t r) {
+    if (taken) taken->push_back(r);
     const auto named = g.named_.find(r);
     if (named == g.named_.end()) {
       for (std::uint32_t w : g.steps_.read_steps[r]) queue.push(w);
@@ -372,6 +574,7 @@ struct ClipGraph::Walker {
         if (transform) step(d.node, K::Transform);
         return;
       }
+      if (taken) taken->insert(taken->end(), g.steps_.order[at].reads.begin(), g.steps_.order[at].reads.end());
       const std::uint32_t own = g.steps_.position[step_index(d.node, K::Transform)];
       for (std::uint32_t w : g.steps_.waits[at])
         if (w != own || transform) queue.push(w);
@@ -404,6 +607,7 @@ struct ClipGraph::Walker {
       points({step.node, kShown, true}, !unplaced(step.node));
     } else if (step.kind != EvalStep::Kind::Property) {
       for (std::uint32_t w : g.steps_.waits[s]) queue.push(w);
+      if (taken) taken->insert(taken->end(), step.reads.begin(), step.reads.end());
     } else if (const std::int32_t t = g.track_of(step.node, step.property); t >= 0) {
       track(std::uint32_t(t), std::nullopt);
     } else {
@@ -419,7 +623,7 @@ std::shared_ptr<const ClipGraph::Walk> ClipGraph::walk(Wants wants, const Leave&
   if (wants.empty()) return nullptr;
   // Keyed by the reads (a box read's steps are its whole subtree), the node, the
   // state and, where it changes the state, the reader.
-  const Clip* const rc = reader.of_outline() ? nullptr : &clip(reader.track, reader.clip);
+  const Clip* const rc = reader.of_clip() ? &clip(reader.track, reader.clip) : nullptr;
   const bool by_reader = rc && leave.self && !leave.shows && !(rc->end > rc->start && rc->start == leave.at);
   std::vector<std::int64_t> key(reads.begin(), reads.end());
   key.insert(key.end(), {-1, wants.warp_of});
@@ -427,6 +631,8 @@ std::shared_ptr<const ClipGraph::Walk> ClipGraph::walk(Wants wants, const Leave&
   key.push_back(-2);
   for (const Drawing& d : wants.drawings) key.insert(key.end(), {std::int64_t(d.node), d.drawing, d.trimmed});
   key.push_back(-3);
+  key.insert(key.end(), wants.layers.begin(), wants.layers.end());
+  key.push_back(-4);
   const std::size_t closure_size = key.size();  // what the reads take with every clip in force
   key.insert(key.end(), {leave.at, leave.shows ? 2 : leave.steps ? 1 : 0, by_reader ? std::int64_t(reader.track) : -1,
                          by_reader ? std::int64_t(reader.clip) : -1});
@@ -435,7 +641,8 @@ std::shared_ptr<const ClipGraph::Walk> ClipGraph::walk(Wants wants, const Leave&
     if (auto it = walks_->by_key.find(key); it != walks_->by_key.end()) return it->second;
   }
   auto out = std::make_shared<Walk>();
-  Walker walker{*this, leave, reader, *out, {}};
+  std::vector<std::uint32_t> taken;  // with layers: the reads taken on the way, whose layouts the walk needs
+  Walker walker{*this, leave, reader, *out, layers_.empty() ? nullptr : &taken, {}};
   for (std::uint32_t r : reads) walker.read(r);
   if (wants.warp_of >= 0) {  // what the node's geometry step waits for, and its placement
     const std::uint32_t node = std::uint32_t(wants.warp_of);
@@ -502,10 +709,21 @@ std::shared_ptr<const ClipGraph::Walk> ClipGraph::walk(Wants wants, const Leave&
     out->stepped = out->stepped || closure->stepped;
     std::vector<std::uint32_t> in;
     for (const auto& [s, t] : closure->tracked) in_force(t, leave, &reader, std::nullopt, *out, in);
+    if (!layers_.empty()) {
+      taken.insert(taken.end(), in.begin(), in.end());
+      for (std::uint32_t s : *out->steps)
+        if (const EvalStep& step = steps_.order[s]; step.kind != EvalStep::Kind::Property || track_of(step.node, step.property) < 0)
+          taken.insert(taken.end(), step.reads.begin(), step.reads.end());
+    }
   } else {
     // A tracked property waits only for the reads in force, a node that chooses for what it draws; every other step
     // for all it waits for.
     out->steps = traverse(walker.queue, [&](std::uint32_t s) { walker.waits(s); });
+  }
+  if (!layers_.empty()) {
+    std::set<std::int32_t> asked(wants.layers.begin(), wants.layers.end());
+    for (std::uint32_t r : taken) asked.insert(read_layers_[r].begin(), read_layers_[r].end());
+    layouts_needed(asked, leave, reader, out->needs);
   }
   std::lock_guard lock(walks_->mutex);
   if (walks_->size > (std::size_t(1) << 22)) {  // a bound on what the cache holds
@@ -531,6 +749,14 @@ ClipGraph::Plan ClipGraph::plan(const Memo& m) const {
     }
     return out;
   }
+  if (m.of_layer()) {
+    const Layer::Entry& e = layers_[m.track].entries[m.clip];
+    out.leave = m.kind == Memo::Kind::Before ? Leave{e.moment, true, false, false} : Leave{e.moment, false, false, true};
+    if (m.kind == Memo::Kind::Layout && e.as_seen && m.clip > 0)
+      out.needs = {{Memo::Kind::Layout, m.track, m.clip - 1}, {Memo::Kind::Before, m.track, m.clip}};
+    out.walk = walk({{}, layout_steps(m), -1, {}, {}}, out.leave, m);
+    return out;
+  }
   const Track& tr = tracks_[m.track];
   const Clip& c = tr.clips[m.clip];
   switch (m.kind) {
@@ -540,19 +766,20 @@ ClipGraph::Plan ClipGraph::plan(const Memo& m) const {
         out.needs.push_back({Memo::Kind::End, m.track, std::uint32_t(c.pred)});
         return out;
       }
-      out.walk = walk({tr.base_live, {}, -1, {}}, out.leave, m);
+      out.walk = walk({tr.base_live, {}, -1, {}, {}}, out.leave, m);
       return out;
     case Memo::Kind::End:  // state 1 at its end; a step's, state 2
       out.leave = c.end > c.start ? Leave{c.end, true, false} : Leave{c.end, false, true};
       if (c.kind == S::ClipContent::StepClip) return out;  // its sample N
       if (c.from_current) out.needs.push_back({Memo::Kind::Start, m.track, m.clip});
       if (c.captures()) out.needs.push_back({Memo::Kind::Capture, m.track, m.clip});
-      if (c.kind != S::ClipContent::Spring) out.walk = walk({c.live, {}, -1, {}}, out.leave, m);  // a spring's is baked
+      if (c.kind != S::ClipContent::Spring) out.walk = walk({c.live, {}, -1, {}, {}}, out.leave, m);  // a spring's is baked
       return out;
-    default:  // Capture: state 2 at its start; a warp's, with its node's geometry then
+    case Memo::Kind::Capture:  // state 2 at its start; a warp's, with its node's geometry then
       out.leave = {c.start, false, true};
-      out.walk = walk({c.captured, {}, c.kind == S::ClipContent::WarpClip ? std::int64_t(tr.node) : -1, {}}, out.leave, m);
+      out.walk = walk({c.captured, {}, c.kind == S::ClipContent::WarpClip ? std::int64_t(tr.node) : -1, {}, {}}, out.leave, m);
       return out;
+    default: return out;  // an outline's or a layer's, above
   }
 }
 
@@ -571,7 +798,7 @@ std::vector<char> ClipGraph::outlines_after_steps() const {
   for (std::uint32_t k = 0; k < found.size(); ++k) {
     const Memo m = found[k];
     const Plan p = plan(m);
-    if ((!m.of_outline() && clip(m.track, m.clip).kind == S::ClipContent::StepClip) || (p.walk && p.walk->stepped)) {
+    if ((m.of_clip() && clip(m.track, m.clip).kind == S::ClipContent::StepClip) || (p.walk && p.walk->stepped)) {
       after.push_back(k);
       continue;
     }
@@ -593,7 +820,7 @@ std::vector<char> ClipGraph::outlines_after_steps() const {
 void ClipGraph::steps_reached(std::vector<std::uint32_t> reads, const Leave& leave, const Memo& reader,
                               std::vector<std::pair<std::uint32_t, std::uint32_t>>& out, bool starting,
                               std::vector<std::uint32_t> positions) const {
-  reach(walk({std::move(reads), std::move(positions), -1, {}}, leave, reader).get(), leave, reader, {}, starting, out);
+  reach(walk({std::move(reads), std::move(positions), -1, {}, {}}, leave, reader).get(), leave, reader, {}, starting, out);
 }
 
 void ClipGraph::steps_reached_from(const Memo& m, std::int64_t at,
@@ -629,10 +856,8 @@ void ClipGraph::reach(const Walk* first, const Leave& leave, const Memo& reader,
     const Memo m = memos.back();
     memos.pop_back();
     if (m.of_outline()) continue;  // the step stage refuses what draws one (step_bake.h)
-    const Clip& c = clip(m.track, m.clip);
-    if ((m.kind == Memo::Kind::End ? c.end : c.start) != at || !seen.insert({m.track, m.clip, int(m.kind)}).second)
-      continue;
-    if (m.kind == Memo::Kind::End && c.kind == S::ClipContent::StepClip) {  // its sample N, at this frame
+    if (instant(m) != at || !seen.insert({m.track, m.clip, int(m.kind)}).second) continue;
+    if (m.kind == Memo::Kind::End && clip(m.track, m.clip).kind == S::ClipContent::StepClip) {  // its sample N, at this frame
       out.emplace_back(m.track, m.clip);
       continue;
     }
@@ -651,14 +876,9 @@ bool ClipGraph::check(const S::ScenePackage& pkg, ir::Diagnostics& d) const {
   // follows the read graph (acyclic) and each within a track a predecessor (acyclic
   // too). Those, and the ends of positive length that read live (state 1), are
   // where a tie shows: depth first from each, along needs at the same instant; one
-  // on the path found again is a cycle. A captured outline is needed from its start on and needs its end, so a cycle
-  // with one can span instants: depth first from each, along every need.
+  // on the path found again is a cycle. A captured outline is needed from its start on and needs its end, and a layer's
+  // moment lies anywhere, so a cycle with either can span instants: depth first from each, along every need.
   const S::Composition& comp = *pkg.composition();
-  auto instant = [&](const Memo& m) {
-    if (m.of_outline()) return m.kind == Memo::Kind::Outline ? outlines_[m.track].end : outlines_[m.track].start;
-    const Clip& c = clip(m.track, m.clip);
-    return m.kind == Memo::Kind::End ? c.end : c.start;
-  };
   auto name = [&](std::uint32_t node) {
     const S::Node& nd = *comp.nodes()->Get(node);
     std::string s = nd.type_name() ? nd.type_name()->str() : "node";
@@ -671,15 +891,18 @@ bool ClipGraph::check(const S::ScenePackage& pkg, ir::Diagnostics& d) const {
       return name(o.node) + "'s captured outline " + std::to_string(o.alternate) + " [" + std::to_string(o.start) + ", " +
              std::to_string(o.end) + ")";
     }
+    if (m.of_layer())
+      return name(layers_[m.track].node) + "'s entry " + std::to_string(m.clip + 1) + ", laid out at frame " + std::to_string(instant(m));
     const Track& tr = tracks_[m.track];
     const Clip& c = tr.clips[m.clip];
     return name(tr.node) + "'s " + std::string(property_info(tr.property) ? property_info(tr.property)->name : "?") +
            " clip " + std::to_string(m.clip) + " [" + std::to_string(c.start) + ", " + std::to_string(c.end) + ")";
   };
   auto locate = [&](ir::Diagnostic& diag, const Memo& m, std::int64_t at) {
-    const S::Node& nd = *comp.nodes()->Get(m.of_outline() ? outlines_[m.track].node : tracks_[m.track].node);
+    const S::Node& nd =
+        *comp.nodes()->Get(m.of_outline() ? outlines_[m.track].node : m.of_layer() ? layers_[m.track].node : tracks_[m.track].node);
     diag.node_id = nd.id();
-    const auto* prov = m.of_outline() ? nullptr : comp.tracks()->Get(m.track)->clips()->Get(m.clip)->provenance();
+    const auto* prov = m.of_clip() ? comp.tracks()->Get(m.track)->clips()->Get(m.clip)->provenance() : nullptr;
     if (!prov) prov = nd.provenance();
     if (prov) {
       if (prov->file()) diag.file = prov->file()->str();
@@ -690,8 +913,11 @@ bool ClipGraph::check(const S::ScenePackage& pkg, ir::Diagnostics& d) const {
   };
   std::vector<std::uint32_t> first(tracks_.size() + 1, 0);
   for (std::size_t t = 0; t < tracks_.size(); ++t) first[t + 1] = first[t] + std::uint32_t(tracks_[t].clips.size());
+  std::vector<std::size_t> first_entry(layers_.size() + 1, 3 * std::size_t(first.back()) + 2 * outlines_.size());
+  for (std::size_t l = 0; l < layers_.size(); ++l) first_entry[l + 1] = first_entry[l] + 2 * layers_[l].entries.size();
   auto id = [&](const Memo& m) {
     if (m.of_outline()) return 3 * std::size_t(first.back()) + 2 * m.track + (m.kind == Memo::Kind::Outline);
+    if (m.of_layer()) return first_entry[m.track] + 2 * m.clip + (m.kind == Memo::Kind::Before);
     return std::size_t(first[m.track] + m.clip) * 3 + std::size_t(m.kind);
   };
   struct Frame {
@@ -713,7 +939,7 @@ bool ClipGraph::check(const S::ScenePackage& pkg, ir::Diagnostics& d) const {
     s.state[id(m)] = 1;
     Frame f{m, plan(m)};
     if (f.plan.walk && !s.checked.contains(f.plan.walk)) f.walk = f.plan.walk.get();
-    if (f.walk && (!s.across || m.of_outline()))
+    if (f.walk && (!s.across || !m.of_clip()))
       for (const auto& tie : f.walk->ties) {
         const Memo a{Memo::Kind::End, tie[0], tie[1]}, b{Memo::Kind::End, tie[0], tie[2]};
         const bool left_limit = f.plan.leave.steps;  // the end of a clip of positive length, or of an outline
@@ -743,7 +969,7 @@ bool ClipGraph::check(const S::ScenePackage& pkg, ir::Diagnostics& d) const {
         continue;
       }
       const Memo n = f.at(f.next++);
-      if (s.state[id(n)] == 2 || (!s.across && (n.of_outline() || instant(n) != instant(f.memo)))) continue;
+      if (s.state[id(n)] == 2 || (!s.across && (!n.of_clip() || instant(n) != instant(f.memo)))) continue;
       if (s.state[id(n)] == 0) {
         enter(s, path, n);
         continue;
@@ -769,7 +995,7 @@ bool ClipGraph::check(const S::ScenePackage& pkg, ir::Diagnostics& d) const {
       ok = false;
     }
   };
-  const std::size_t memos = 3 * std::size_t(first.back()) + 2 * outlines_.size();
+  const std::size_t memos = first_entry.back();
   Search clips{false, std::vector<char>(memos, 0), {}};
   for (std::uint32_t t = 0; t < tracks_.size() && ok; ++t)
     for (std::uint32_t k = 0; k < tracks_[t].clips.size() && ok; ++k) {
@@ -783,8 +1009,10 @@ bool ClipGraph::check(const S::ScenePackage& pkg, ir::Diagnostics& d) const {
         search(clips, {Memo::Kind::End, t, k});
       if (c.captures()) search(clips, {Memo::Kind::Capture, t, k});
     }
-  Search outlines{true, std::vector<char>(outlines_.empty() ? 0 : memos, 0), {}};
-  for (std::uint32_t o = 0; o < outlines_.size() && ok; ++o) search(outlines, {Memo::Kind::Outline, o, 0});
+  Search across{true, std::vector<char>(outlines_.empty() && layers_.empty() ? 0 : memos, 0), {}};
+  for (std::uint32_t o = 0; o < outlines_.size() && ok; ++o) search(across, {Memo::Kind::Outline, o, 0});
+  for (std::uint32_t l = 0; l < layers_.size() && ok; ++l)
+    for (std::uint32_t k = 0; k < layers_[l].entries.size() && ok; ++k) search(across, {Memo::Kind::Layout, l, k});
   return ok;
 }
 
@@ -797,6 +1025,7 @@ bool check_captures(const S::ScenePackage& pkg, std::span<const S::SolvedInterva
   if (const auto* tracks = comp->tracks())
     for (const S::Track* t : *tracks) any = any || t->property() == S::PropertyId::Geometry;
   each_captured(*comp, [&](auto, auto, const auto&) { any = true; });
+  for (std::uint32_t i = 0; comp->nodes() && i < comp->nodes()->size() && !any; ++i) any = has_layers(*comp->nodes()->Get(i));
   if (!any) return true;
   const Graph graph = from_schema(comp->expr());
   if (!order) {
@@ -933,6 +1162,8 @@ Memo SceneEvaluator::Impl::memo_of(const TrackEval& tr, const ClipEval& c, Memo:
 bool SceneEvaluator::Impl::made(const Memo& m) const {
   // The step stage makes none: what it draws of one refuses it (step_stage_impl.h met_late_outline).
   if (m.of_outline()) return step_stage || outlines[m.track]->made[m.kind == Memo::Kind::Outline].load(std::memory_order_acquire);
+  if (m.of_layer())
+    return layouts[entry_at[m.track] + m.clip]->made[m.kind == Memo::Kind::Before].load(std::memory_order_acquire);
   const ClipMemo* memo = tracks[m.track].clips[m.clip].memo.get();
   return !memo || memo->made[std::size_t(m.kind)].load(std::memory_order_acquire);
 }
@@ -980,6 +1211,13 @@ void SceneEvaluator::Impl::make(const Memo& m) const {
       made.store(true, std::memory_order_release);
     });
   };
+  if (m.of_layer()) {
+    LayoutMemo& memo = *layouts[entry_at[m.track] + m.clip];
+    const bool before = m.kind == Memo::Kind::Before;
+    once(before ? memo.before_once : memo.laid_once, memo.made[before],
+         [&] { before ? make_before(m.track, m.clip) : make_layout(m.track, m.clip); });
+    return;
+  }
   if (m.of_outline()) {
     OutlineMemo& memo = *outlines[m.track];
     if (m.kind == Memo::Kind::Places)
@@ -1002,7 +1240,8 @@ void SceneEvaluator::Impl::make(const Memo& m) const {
           make_end(tr, c);
       });
       return;
-    default: once(memo.capture_once, made, [&] { make_captures(tr, c); });
+    case Memo::Kind::Capture: once(memo.capture_once, made, [&] { make_captures(tr, c); }); return;
+    default: return;  // an outline's or a layer's, above
   }
 }
 
@@ -1016,9 +1255,7 @@ void SceneEvaluator::Impl::take_in_force(const TrackEval& tr, const ClipEval* c,
     take_reads(clip_graph->tracks()[t].base_live, scene, activation);
 }
 
-void SceneEvaluator::Impl::in_state(const Memo& m,
-                                    const std::function<void(EvaluatedScene&, const Activation&)>& take) const {
-  const ClipGraph::Plan plan = clip_graph->plan(m);
+void SceneEvaluator::Impl::ensure_needs(const ClipGraph::Plan& plan) const {
   for (const Memo& n : plan.needs) ensure(n);
   const ClipGraph::Walk* walk = plan.walk.get();
   if (walk && !walk->ensured.load(std::memory_order_acquire)) {  // a shared walk's needs, made once
@@ -1026,6 +1263,12 @@ void SceneEvaluator::Impl::in_state(const Memo& m,
     std::lock_guard lock(taken.mutex);
     if (!walk->ensured.exchange(true, std::memory_order_acq_rel)) taken.walks.push_back(plan.walk);
   }
+}
+
+void SceneEvaluator::Impl::in_state(const Memo& m,
+                                    const std::function<void(EvaluatedScene&, const Activation&)>& take) const {
+  const ClipGraph::Plan plan = clip_graph->plan(m);
+  ensure_needs(plan);
   const std::int64_t t = grid.frame_start(plan.leave.at);
   const ClipEval* const self = plan.leave.self ? &tracks[m.track].clips[m.clip] : nullptr;
   const Activation activation{t, self, plan.leave.steps};
@@ -1093,6 +1336,30 @@ thread_local std::uint64_t t_instants_dropped = 0;
 }  // namespace
 std::uint64_t instants_dropped() { return t_instants_dropped; }
 
+std::shared_ptr<const EvaluatedScene> SceneEvaluator::Impl::steps_at(std::int64_t t, const Activation& activation,
+                                                                     std::vector<std::uint32_t> stack) const {
+  const ReadGraph& graph = clip_graph->steps();
+  std::vector<std::uint32_t> steps;
+  {
+    NodeMarks seen(graph.order.size());
+    while (!stack.empty()) {
+      const std::uint32_t s = stack.back();
+      stack.pop_back();
+      if (!seen.mark(s)) continue;
+      if (order_of[s] >= 0) steps.push_back(std::uint32_t(order_of[s]));
+      stack.insert(stack.end(), graph.waits[s].begin(), graph.waits[s].end());
+    }
+  }
+  std::sort(steps.begin(), steps.end());
+  const auto lease = std::make_shared<Lease>(*this, t);
+  const StepScene view(lease->scene());
+  for (std::uint32_t s : steps) {
+    lease->touch(order[s].node);
+    run_step(view, s, t, activation);
+  }
+  return {lease, &lease->scene()};
+}
+
 void SceneEvaluator::Impl::recycle(std::shared_ptr<SharedState> st) const {
   // A state no longer kept, once no computation holds it: its scene back to the
   // free list.
@@ -1116,6 +1383,8 @@ void SceneEvaluator::Impl::forget_instants() {
   for (const Memo& m : taken.memos)
     if (m.of_outline())
       outlines[m.track] = std::make_shared<OutlineMemo>();
+    else if (m.of_layer())
+      layouts[entry_at[m.track] + m.clip] = std::make_shared<LayoutMemo>();
     else
       tracks[m.track].clips[m.clip].memo = std::make_shared<ClipMemo>();
   for (const auto& walk : taken.walks) walk->ensured.store(false, std::memory_order_release);
@@ -1126,6 +1395,180 @@ void SceneEvaluator::Impl::forget_instants() {
     kept.pop_back();
     recycle(std::move(st));
   }
+}
+
+// ------------------------------------------------------------------ how layers are laid out (package.fbs Node.world)
+
+const LayoutMemo& SceneEvaluator::Impl::layout_of(std::uint32_t layer, std::uint32_t entry) const {
+  ensure({Memo::Kind::Layout, layer, entry});
+  return *layouts[entry_at[layer] + entry];
+}
+
+void SceneEvaluator::Impl::at_moment(const Memo& m, const std::function<void(EvaluatedScene&)>& take) const {
+  const ClipGraph::Plan plan = clip_graph->plan(m);
+  ensure_needs(plan);
+  const std::int64_t t = grid.frame_start(plan.leave.at);
+  const Activation activation = plan.leave.shows ? Activation{} : Activation{t, nullptr, plan.leave.steps};
+  Lease lease(*this, t);
+  for (std::uint32_t pos : *plan.walk->steps)
+    if (const std::int32_t s = order_of[pos]; s >= 0) {
+      run_step(lease.scene(), std::size_t(s), t, activation);
+      lease.touch(order[std::size_t(s)].node);
+    }
+  take(lease.scene());
+}
+
+void SceneEvaluator::Impl::make_before(std::uint32_t layer, std::uint32_t entry) const {
+  at_moment({Memo::Kind::Before, layer, entry}, [&](EvaluatedScene& sc) {
+    layouts[entry_at[layer] + entry]->before = sc.nodes[layers[layer].node][S::PropertyId::Distance][0];
+  });
+}
+
+void SceneEvaluator::Impl::make_layout(std::uint32_t layer, std::uint32_t entry) const {
+  const LayerPrep::Entry& e = layers[layer].entries[entry];
+  LayoutMemo& memo = *layouts[entry_at[layer] + entry];
+  at_moment({Memo::Kind::Layout, layer, entry}, [&](EvaluatedScene& sc) {
+    const std::optional<SeeingCamera> camera = seeing(sc, memo.fault);
+    if (!camera) return;
+    const double distance = sc.nodes[layers[layer].node][S::PropertyId::Distance][0];
+    const auto stands = [&](S::Stands as, double at) {
+      if (as != S::Stands::World || (at > 0 && std::isfinite(at))) return true;
+      memo.fault = "its distance is " + std::to_string(at) + "; what stands in the world stands above 0 from the camera";
+      return false;
+    };
+    if (!stands(e.stands, distance)) return;
+    std::optional<LayerMap> before;
+    if (e.as_seen && entry == 0) before = camera->frame;
+    if (e.as_seen && entry > 0) {
+      const LayoutMemo& last = *layouts[entry_at[layer] + entry - 1];
+      if (!last.fault.empty()) {
+        memo.fault = "the entry before it, as which it begins, is laid out nowhere";
+        return;
+      }
+      if (!stands(last.laid.stands, memo.before)) return;
+      before = seen_by(last.laid, *camera, memo.before).map;
+    }
+    memo.laid = lay_out(e.stands, before, e.anchor, *camera, distance);
+  });
+}
+
+std::optional<SeeingCamera> SceneEvaluator::Impl::seeing(const StepScene& scene, std::string& why) const {
+  LayerMap frame;
+  if (view_group != kWorldFrame) {
+    frame.affine = affine2(scene.node(view_group).world);
+    std::vector<std::uint32_t> up;  // the group's inherited stroke scale, from the root down as its Paint step has it
+    for (std::int32_t m = std::int32_t(view_group); m >= 0; m = nodes[std::size_t(m)].parent) up.push_back(std::uint32_t(m));
+    frame.stroke = scene.node(up.back())[S::PropertyId::StrokeScale][0];
+    for (std::size_t k = up.size() - 1; k-- > 0;) frame.stroke *= scene.node(up[k])[S::PropertyId::StrokeScale][0];
+  }
+  if (!in_world) return SeeingCamera::flat(frame, frame_distance, why);
+  const EvaluatedNode& c = scene.node(std::uint32_t(camera));
+  const auto& shift = c[S::PropertyId::LensShift];
+  return SeeingCamera::of(c.world, c[S::PropertyId::VerticalFov][0], {shift[0], shift[1]}, frame_distance, frame_size[1], frame, why);
+}
+
+std::optional<std::uint32_t> SceneEvaluator::Impl::choice_of(std::uint32_t layer, const EvaluatedNode& n) const {
+  const double v = n[S::PropertyId::WorldChoice][0];
+  if (!(v >= 0 && v <= double(layers[layer].entries.size()) && v == std::floor(v))) return std::nullopt;
+  return std::uint32_t(v);
+}
+
+std::array<double, 7> SceneEvaluator::Impl::seen(std::uint32_t node, const StepScene& scene) const {
+  std::array<double, 7> out;
+  out.fill(std::numeric_limits<double>::quiet_NaN());
+  std::string why;
+  const std::optional<SeeingCamera> now = seeing(scene, why);
+  if (!now || (!masked.empty() && masked[node])) return out;
+  const auto is = [&](const std::array<double, 6>& map, double z) {
+    std::copy(map.begin(), map.end(), out.begin());
+    out[6] = z;
+    return out;
+  };
+  std::int32_t layer = layer_holding(*pkg->composition(), node);
+  if (layer >= 0) node = std::uint32_t(layer), layer = clip_graph->layer_of(node);
+  const std::optional<std::uint32_t> choice = layer < 0 ? 0 : choice_of(std::uint32_t(layer), scene.node(node));
+  if (!choice) return out;
+  if (*choice == 0) return is(now->frame.affine, now->frame_plane());
+  const LayoutMemo& memo = layout_of(std::uint32_t(layer), *choice - 1);
+  const double distance = scene.node(node)[S::PropertyId::Distance][0];
+  if (!memo.fault.empty() || (memo.laid.stands == S::Stands::World && !(distance > 0))) return out;
+  const SeenAt at = seen_by(memo.laid, *now, distance);
+  return is(at.map.affine, at.z);
+}
+
+std::array<double, 3> SceneEvaluator::Impl::place_in(std::uint32_t lamp, std::uint32_t part, const StepScene& scene,
+                                                     const Activation& activation) const {
+  constexpr double nan = std::numeric_limits<double>::quiet_NaN();
+  const S::Composition& comp = *pkg->composition();
+  struct Side {
+    S::Stands stands = S::Stands::Flat;
+    LaidPlane plane;  // of its layout, in the world, or of the layout or the frame itself
+    std::array<double, 6> own{};  // its own space in the layout's
+    std::int32_t layer = -1;      // the node
+  };
+  const auto side = [&](std::uint32_t n) -> std::optional<Side> {
+    Side s;
+    const std::uint32_t space = layout_space(comp, n);
+    s.own = affine2(relative(scene, n, space, activation));
+    s.layer = layer_holding(comp, n);
+    if (!masked.empty() && (masked[n] || (s.layer >= 0 && masked[std::size_t(s.layer)]))) return std::nullopt;
+    if (space == kWorldFrame && view_group != kWorldFrame) s.stands = S::Stands::Fixed;
+    if (s.layer < 0) return s;
+    const EvaluatedNode& l = scene.node(std::uint32_t(s.layer));
+    const std::uint32_t k = std::uint32_t(clip_graph->layer_of(std::uint32_t(s.layer)));
+    const std::uint32_t choice = choice_of(k, l).value_or(0);  // one shown with none is refused by its frame (FrameLayers)
+    if (choice == 0) return s;
+    const LayoutMemo& memo = layout_of(k, choice - 1);
+    if (!memo.fault.empty()) return std::nullopt;
+    s.stands = memo.laid.stands;
+    s.plane = laid_plane(memo.laid, l[S::PropertyId::Distance][0]);
+    return s;
+  };
+  std::optional<Side> from = side(lamp), to = side(part);
+  if (!from || !to) return {nan, nan, nan};
+  if (from->stands != to->stands) from->plane = to->plane = {};  // each as its layout has it, on one plane
+  // The lamp's own height over its layout: what each node adds, in the units of the one above it.
+  double height = 0;
+  const std::uint32_t space = layout_space(comp, lamp);
+  bool below = true;  // its layer
+  for (std::int32_t m = std::int32_t(lamp); m >= 0 && std::uint32_t(m) != space; m = nodes[std::size_t(m)].parent) {
+    const Mat4 local = local_of(scene.node(std::uint32_t(m)), std::uint32_t(m), scene.time, activation);
+    const bool layer = m == from->layer;
+    // The layer's own z counts of a lamp that is the layer itself; nothing above it does.
+    height = height * std::sqrt(std::fabs(local[0] * local[5] - local[1] * local[4])) +
+             (below && (!layer || std::uint32_t(m) == lamp) ? local[14] : 0);
+    below = below && !layer;
+  }
+  return place_between(from->plane, {from->own[4], from->own[5]}, height, to->plane, to->own);
+}
+
+bool SceneEvaluator::Impl::check_layouts(ir::Diagnostics& d) const {
+  bool ok = true;
+  for (std::uint32_t l = 0; l < layers.size(); ++l) {
+    const S::Node& n = *pkg->composition()->nodes()->Get(layers[l].node);
+    for (std::uint32_t k = 0; k < layers[l].entries.size(); ++k) {
+      const LayerPrep::Entry& e = layers[l].entries[k];
+      const auto refuse = [&](const std::string& what) {
+        ir::Diagnostic& x = d.add(ir::code("LAYER_INVALID"), "entry " + std::to_string(k + 1) + " of node " + std::to_string(layers[l].node) +
+                                                                 ", laid out at frame " + std::to_string(e.moment) + ": " + what);
+        x.node_id = n.id();
+        x.time_start = grid.frame_start(e.moment);
+        if (const auto* p = n.provenance()) {
+          if (p->file()) x.file = p->file()->str();
+          x.line = p->line();
+        }
+        ok = false;
+      };
+      if (const LayoutMemo& memo = layout_of(l, k); !memo.fault.empty()) refuse(memo.fault);
+      if (!e.as_seen || e.moment <= 0) continue;
+      const std::vector<std::uint32_t> at{
+          clip_graph->steps().position[step_index(layers[l].node, EvalStep::Kind::Property, S::PropertyId::WorldChoice)]};
+      const auto before = steps_at(grid.frame_start(e.moment - 1), {}, at);
+      if (const double v = before->nodes[layers[l].node][S::PropertyId::WorldChoice][0]; v != double(k))
+        refuse("it begins as the one before it is seen, but the frame before shows it by choice " + std::to_string(v) + " and not " + std::to_string(k));
+    }
+  }
+  return ok;
 }
 
 const Vec4& SceneEvaluator::Impl::start_of(const TrackEval& tr, const ClipEval& c) const {
@@ -1226,7 +1669,7 @@ bool SceneEvaluator::Impl::needed(const Memo& m) const {
 
 std::optional<ClipMemoValue> SceneEvaluator::clip_memo(const Memo& m, ir::Diagnostics& diagnostics) const {
   const Impl& e = *impl_;
-  if (m.of_outline() || m.track >= e.tracks.size() || m.clip >= e.tracks[m.track].clips.size() || !e.needed(m)) return std::nullopt;
+  if (!m.of_clip() || m.track >= e.tracks.size() || m.clip >= e.tracks[m.track].clips.size() || !e.needed(m)) return std::nullopt;
   const TrackEval& tr = e.tracks[m.track];
   const ClipEval& c = tr.clips[m.clip];
   if (!e.unbaked.empty()) {  // a value that reaches a missing bake is NaN: refused, not given

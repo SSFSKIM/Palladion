@@ -145,7 +145,7 @@ std::array<double, 2> drawn_half_extents(const eval::SceneEvaluator::Impl& e, co
     if (!r.exact) inexact_read(r.i, "stroke scale", reader);
     if (r.x) return exact_drawn_half_extents(e, r);
   }
-  return eval::drawn_half_extents(e, r.n, r.i);
+  return eval::drawn_half_extents(e, r.n, e.nodes[r.i].drawn(r.n));
 }
 /// eval::drawn_path. It reads the world and the stroke scale only for a clipped curve (its first
 /// branch returns any other node's path and local bounds as they are), so only a clipped curve's
@@ -156,8 +156,8 @@ std::shared_ptr<const eval::EvaluatedPath> drawn_path(const eval::SceneEvaluator
                                                       const curve::Affine& map, eval::Bounds* bounds,
                                                       std::vector<eval::CutSeam>* seams, Reader reader) {
   if constexpr (C) {
-    if (!r.exact && e.nodes[r.i].clipped_curve) inexact_read(r.i, "world transform", reader);
-    if (r.x && e.nodes[r.i].clipped_curve)
+    if (!r.exact && e.nodes[r.i].clipped(r.n)) inexact_read(r.i, "world transform", reader);
+    if (r.x && e.nodes[r.i].clipped(r.n))
       return eval::drawn_path(e, with_exact(r), r.i, map, bounds, seams);
   }
   return eval::drawn_path(e, r.n, r.i, map, bounds, seams);

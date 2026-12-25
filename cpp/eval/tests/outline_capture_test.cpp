@@ -904,21 +904,6 @@ TEST(GlyphOutlines, ALetterBecomesAnotherShapeAndComesBack) {
   EXPECT_EQ(root(still).overlay()->steps()->Get(0)->draws()->size(), root(later).overlay()->steps()->Get(0)->draws()->size());
 }
 
-TEST(GlyphOutlines, HaveNoPaintAndNoDrawingAtRestOfTheirOwn) {
-  for (const bool painted : {false, true}) {
-    const std::string said = refused([&](Film& f, std::uint32_t during, std::uint32_t, std::uint32_t triangle) {
-      auto& s = f.s;
-      const std::uint32_t letter = three_items(s, true, s.group()).glyphs[1];
-      auto next = std::make_unique<S::PathAlternateT>();
-      next->source = s.captured({letter, 0}, {triangle}, during, straight(s, progress(s, during)));
-      if (painted) next->fill_paint = std::make_unique<S::PaintUseT>();
-      else next->rest = 0;
-      s.pkg->composition->nodes[letter]->kind.AsGlyph()->outlines.push_back(std::move(next));
-    });
-    EXPECT_TRUE(has(said, "its outline 1 has a paint or a drawing at rest of its own")) << said;
-  }
-}
-
 // ------------------------------------------------------------------ warps
 
 TEST(WarpOfADrawing, StandsWhileChoiceKeepsTheValueItHadAtItsStart) {
@@ -1115,6 +1100,21 @@ TEST(OutlineCapture, WhatCannotBeAnEndIsRefusedByName) {
   EXPECT_TRUE(has(self, "EXPR_READ_CYCLE") || has(self, "CAPTURE_CYCLE") || has(self, "comes back to itself")) << self;
 }
 
+TEST(GlyphOutlines, HaveNoPaintAndNoDrawingAtRestOfTheirOwn) {
+  for (const bool painted : {false, true}) {
+    const std::string said = refused([&](Film& f, std::uint32_t during, std::uint32_t, std::uint32_t triangle) {
+      auto& s = f.s;
+      const std::uint32_t letter = three_items(s, true, s.group()).glyphs[1];
+      auto next = std::make_unique<S::PathAlternateT>();
+      next->source = s.captured({letter, 0}, {triangle}, during, straight(s, progress(s, during)));
+      if (painted) next->fill_paint = std::make_unique<S::PaintUseT>();
+      else next->rest = 0;
+      s.pkg->composition->nodes[letter]->kind.AsGlyph()->outlines.push_back(std::move(next));
+    });
+    EXPECT_TRUE(has(said, "its outline 1 has a paint or a drawing at rest of its own")) << said;
+  }
+}
+
 TEST(OutlineCapture, AnEndOnAnotherCardIsTakenOntoItsPlane) {
   // Two cards in one plane of the world: the triangle's points lie where they lay in the world. On a card out of the
   // plane, and between a card and the screen, it is refused.
@@ -1159,6 +1159,157 @@ TEST(OutlineCapture, AnEndOnAnotherCardIsTakenOntoItsPlane) {
     ASSERT_FALSE(got.empty());
     EXPECT_NEAR(got[0], want[0], 1e-9);
     EXPECT_NEAR(got[1], want[1], 1e-9);
+  }
+}
+
+// ------------------------------------------------------------------ layers (package.fbs Node.world)
+
+/// A change over frames 2 to 6 of what stands before a camera that travels 5 meanwhile, 20 ahead of the frame's plane.
+struct Depth {
+  Film f;
+  Package& s = f.s;
+  std::uint32_t camera, view, during;
+  Depth() {
+    camera = s.camera();
+    s.base(camera, P::VerticalFov, constant({2 * std::atan(4.0 / 20)}));
+    view = s.group();
+    s.pkg->composition->view_group = view;
+    during = f.span(2, 4);
+    s.tween(camera, P::Translation, f.span(0, 10), constant({0, 0, 20}), constant({0, 0, 15}));
+  }
+  /// A group at a distance, from frame `from` on.
+  std::uint32_t at_distance(double distance, std::int64_t from = 0, S::Stands stands = S::Stands::World) {
+    const auto g = s.group(view);
+    auto entry = std::make_unique<S::WorldLayerT>();
+    entry->stands = stands;
+    const std::uint32_t now = f.span(from, 0);
+    entry->laid_out_at = std::make_unique<S::TimeAnchor>(S::TimeAnchorKind::IntervalStart, now);
+    s.pkg->composition->nodes[g]->world.push_back(std::move(entry));
+    s.base(g, P::WorldChoice, constant({from ? 0.0 : 1.0}));
+    if (from) s.tween(g, P::WorldChoice, now, from_current(), constant({1}));
+    s.base(g, P::Distance, constant({distance}));
+    return g;
+  }
+  std::uint32_t shape(std::uint32_t parent, const curve::PathD& path) { return s.path(parent, bytes_of(path)); }
+  std::uint32_t change(std::uint32_t parent, const End& from, const End& to, std::uint32_t place = kNone) {
+    std::vector<S::PathSourceUnion> k;
+    k.push_back(s.captured(from, to, during, straight(s, progress(s, during)), S::MorphRule::Manim, place));
+    return object(s, parent, std::move(k));
+  }
+  std::string refused() {
+    f.finish(10);
+    ir::Diagnostics d;
+    EXPECT_FALSE(ir::build_package(s.wire(), d));
+    return messages(d);
+  }
+};
+
+TEST(OutlinesAndLayers, AnOutlineIsSeenAsItsNodeIsAndSoIsWhatItGoesFromAndTo) {
+  // The ends in the node's own layer, in others that stand as it does, and a flat target, which lends its shape.
+  for (const int way : {0, 1, 2, 3}) {
+    SCOPED_TRACE(way);
+    Depth w;
+    const auto near = w.at_distance(10), alike = way == 1 ? w.at_distance(10) : near;
+    w.s.base(near, P::Translation, constant({1, 0, 0}));
+    if (way == 1) w.s.base(alike, P::Translation, constant({1, 0, 0}));
+    const auto from = w.shape(alike, kSquare), to = w.shape(way == 2 ? w.view : way == 3 ? w.at_distance(10, 8) : alike, kTriangle);
+    const auto node = w.change(near, {from}, {to});
+    const auto built = w.f.built(10);
+    ASSERT_TRUE(built);
+    const auto e = evaluator(*built);
+    ASSERT_TRUE(e);
+    const EvaluatedScene start = e->evaluate(2 * w.s.frame);
+    const curve::Aligned want = curve::align(through(start.nodes[from].world, curve::manim_points(kSquare)),
+                                             through(start.nodes[to].world, curve::manim_points(kTriangle)), curve::MorphRule::Manim);
+    for (const auto& [frame, points] : {std::pair{2, &want.source}, std::pair{6, &want.target}}) {
+      const EvaluatedScene scene = e->evaluate(frame * w.s.frame);
+      EXPECT_LT(far_apart(through(scene.nodes[node].world, drawn(*e, scene.nodes[node]).path.points), *points), kStep) << frame;
+    }
+  }
+}
+
+TEST(OutlinesAndLayers, WhatIsSeenElsewhereIsNoEndOfIt) {
+  using R = std::uint32_t;
+  const std::string start = "does at the start of the change", end = "does at the end of the change";
+  const auto said = [](const std::function<void(Depth&)>& with) {
+    Depth w;
+    with(w);
+    return w.refused();
+  };
+  const auto expect = [](const std::string& got, const std::string& which, const std::string& when) {
+    EXPECT_TRUE(has(got, "'s " + which) && has(got, "stands before the camera in another way") && has(got, when)) << got;
+  };
+  expect(said([](Depth& w) { const R x = w.at_distance(10); w.change(x, {w.shape(w.at_distance(30), kSquare)}, {w.shape(x, kTriangle)}); }), "source", start);
+  expect(said([](Depth& w) { const R x = w.at_distance(10); w.change(x, {w.shape(w.view, kSquare)}, {w.shape(x, kTriangle)}); }), "source", start);
+  expect(said([](Depth& w) { const R x = w.at_distance(10); w.change(w.view, {w.shape(x, kSquare)}, {w.shape(w.view, kTriangle)}); }), "source", start);
+  expect(said([](Depth& w) { const R x = w.at_distance(10); w.change(x, {w.shape(x, kSquare)}, {w.shape(w.at_distance(30), kTriangle)}); }), "target", start);
+  expect(said([](Depth& w) { const R x = w.at_distance(10); w.change(w.view, {w.shape(w.view, kSquare)}, {w.shape(x, kTriangle)}); }), "target", start);
+  // At a distance from halfway through the change on: seen as the object is at its start, and not at its end.
+  expect(said([](Depth& w) { const R x = w.at_distance(30, 4); w.change(w.view, {w.shape(w.view, kSquare)}, {w.shape(x, kTriangle)}); }), "target", end);
+  expect(said([](Depth& w) {
+           const R x = w.at_distance(10);
+           w.change(x, {w.shape(x, kSquare)}, {w.shape(x, kTriangle)}, w.s.group(w.view));
+         }),
+         "place", start);
+}
+
+TEST(OutlinesAndLayers, WhatIsNeverShownHasItsPlaceInTheLayoutAlone) {
+  // Copies off stage, which something else reads the shape of: as an end, as the place, and as what draws the outline.
+  for (const int off : {0, 1, 2, 3}) {
+    SCOPED_TRACE(off);
+    Depth w;
+    const auto near = w.at_distance(10), away = w.s.group(w.view), hidden = w.s.group(away);
+    w.s.base(away, P::Visible, constant({0}));
+    w.s.base(hidden, P::Translation, constant({1, 2, 0}));
+    const auto from = w.shape(off == 1 ? hidden : near, kSquare), to = w.shape(near, kTriangle);
+    const auto node = w.change(off == 0 ? hidden : near, {from}, {to}, off == 2 ? hidden : kNone);
+    if (off == 3) {  // what a clip may show is held to it
+      w.s.tween(away, P::Visible, w.f.span(8, 0), constant({0}), constant({1}));
+      w.change(near, {w.shape(hidden, kSquare)}, {to});
+      EXPECT_TRUE(has(w.refused(), "MORPH_ENDPOINT"));
+      continue;
+    }
+    const auto built = w.f.built(10);
+    ASSERT_TRUE(built);
+    const auto e = evaluator(*built);
+    ASSERT_TRUE(e);
+    const EvaluatedScene start = e->evaluate(2 * w.s.frame);
+    const curve::Aligned want = curve::align(through(start.nodes[from].world, curve::manim_points(kSquare)),
+                                             through(start.nodes[to].world, curve::manim_points(kTriangle)), curve::MorphRule::Manim);
+    EXPECT_LT(far_apart(through(start.nodes[off == 2 ? hidden : node].world, drawn(*e, start.nodes[node]).path.points), want.source), kStep);
+  }
+}
+
+TEST(OutlinesAndLayers, ALayersPlaceMayFollowAnOutlineThatIsNotTakenByIt) {
+  // A layer whose distance is what the object draws, and 10 more: one the outline has nothing of, and the one it goes from,
+  // whose place it is held against.
+  for (const bool taken : {false, true}) {
+    SCOPED_TRACE(taken);
+    Depth w;
+    const auto near = w.at_distance(10), other = w.at_distance(10);
+    const auto from = w.shape(taken ? other : near, kSquare), to = w.shape(w.view, kTriangle);
+    const auto node = w.change(near, {from}, {to});
+    const auto side = [&](std::uint32_t k) { return read(w.s, node, C::AnchorBox, k, P::Translation, kAnyDrawing, w.view); };
+    std::erase_if(w.s.pkg->composition->nodes[other]->properties, [](const auto& p) { return p->id == P::Distance; });
+    w.s.base(other, P::Distance, expr({(side(3) - side(0) + 10.0).id}));
+    if (taken) {
+      const std::string said = w.refused();
+      EXPECT_TRUE(has(said, "EXPR_READ_CYCLE") && has(said, "A captured outline is made from what its ends draw")) << said;
+      continue;
+    }
+    w.shape(other, kRing);
+    const auto built = w.f.built(10);
+    ASSERT_TRUE(built);
+    const auto e = evaluator(*built);
+    ASSERT_TRUE(e);
+    const auto distance = [&](std::int64_t frame) { return e->evaluate(frame * w.s.frame).nodes[other][P::Distance][0]; };
+    const auto width = [](const curve::PathD& p) {
+      double lo = INFINITY, hi = -INFINITY;
+      for (std::size_t k = 0; k < p.points.size(); k += 2) lo = std::min(lo, p.points[k]), hi = std::max(hi, p.points[k]);
+      return hi - lo;
+    };
+    EXPECT_NEAR(distance(0), 10 + width(kSquare), 1e-9);
+    EXPECT_NEAR(distance(6), 10 + width(kTriangle), 1e-9);
   }
 }
 

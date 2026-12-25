@@ -26,6 +26,9 @@ of glyphs (a part of another equation, a text, a number) Manim repeats that grou
 run, and each glyph turns into all of them. Here the run faces the group's glyphs (`_same_depth`), one by
 one: `TransformFromCopy(line[2], MathTex("10"))` is `TransformFromCopy(line[2], MathTex("10")[0])`.
 
+Nor are two programs. A class that says how two of its kind pair (`_correspond`: a `Code`, by what the lines say) is asked,
+and gives each pair its share of the play (`End.when`).
+
 Nor is a plate. The rectangle `add_background_rectangle` puts behind an object is its first member, so
 where the letters differ in number Manim pairs it with letters. Here a plate faces the other side's plate, or,
 where that has none, a faded copy of itself, so it fades where it stands (`_plate`).
@@ -39,7 +42,7 @@ counts them all, and keeps a point in its owner's style.
 
 from __future__ import annotations
 
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 
 from palladion.ir.diagnostics import DiagnosticError
 from palladion.tex.matching import _distribute
@@ -50,23 +53,29 @@ class End:
     """One end of an aligned pair. `handle` is the leaf whose own points the end is (for
     a point, the handle whose centre and style it takes, None for a group an animation
     makes); `faded`: a faded copy, at opacity 0 (Manim's repeated member); `point`:
-    Manim's `get_point_mobject` of it."""
+    Manim's `get_point_mobject` of it. `when`: the share of the play its pair moves in, from
+    and to, None for the whole of it. `shows`: whose outline the handle wears since a `Transform`
+    of it, None for its own."""
 
     handle: object
     faded: bool = False
     point: bool = False
+    when: tuple[float, float] | None = None
+    shows: object = None
 
 
 @dataclass
 class _Mob:
     """A mobject of a family as `align_data` sees it: whose own points it draws, whether
-    it has any, its members, and whether it is a faded copy or a point."""
+    it has any, its members, and whether it is a faded copy or a point; `when`, `shows`: as its `End` has them."""
 
     handle: object
     points: bool
     kids: list = field(default_factory=list)
     faded: bool = False
     point: bool = False
+    when: tuple[float, float] | None = None
+    shows: object = None
 
 
 class DuplicateMember(DiagnosticError, ValueError):
@@ -122,13 +131,13 @@ def group(*kids: _Mob) -> _Mob:
 
 def _faded(m: _Mob) -> _Mob:
     """`m.copy().fade(1)`: the whole family at opacity 0."""
-    return _Mob(m.handle, m.points, [_faded(k) for k in m.kids], True, m.point)
+    return replace(m, kids=[_faded(k) for k in m.kids], faded=True)
 
 
 def _push(m: _Mob) -> None:
     """`push_self_into_submobjects`: a copy of its own points, with no members, is added
     last; it keeps no points."""
-    m.kids.append(_Mob(m.handle, True, [], m.faded, m.point))
+    m.kids.append(replace(m, kids=[]))
     m.points = False
 
 
@@ -180,7 +189,15 @@ def _plate(m: _Mob) -> _Mob | None:
     return m.kids[0] if rect is not None and len(m.kids) > 1 and m.kids[0].handle is rect else None
 
 
+def _spoken(m: _Mob):
+    """How the class of its object, or of what it stands for, pairs two of its kind, where that says it (a `Code`)."""
+    h = getattr(m.handle, "__dict__", {}).get("_projected", type(m.handle))
+    return getattr(h, "_correspond", None)
+
+
 def _align(m1: _Mob, m2: _Mob, what: str) -> None:
+    if (pairs := _spoken(m1)) is not None and _spoken(m2) is pairs and pairs(m1, m2, what):
+        return
     p1, p2 = _plate(m1), _plate(m2)
     if p1 is not None or p2 is not None:
         for m, p in ((m1, p1), (m2, p2)):
@@ -205,7 +222,7 @@ def _align(m1: _Mob, m2: _Mob, what: str) -> None:
 def _with_points(m: _Mob, out: list) -> list:
     """`family_members_with_points`, in Manim's order (pre-order)."""
     if m.points:
-        out.append(End(m.handle, m.faded, m.point))
+        out.append(End(m.handle, m.faded, m.point, m.when, m.shows))
     for k in m.kids:
         _with_points(k, out)
     return out

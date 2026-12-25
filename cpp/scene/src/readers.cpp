@@ -78,9 +78,10 @@ double exact_stroke_reach(const eval::SourcePrep& drawn, const NodeRef& r) {
 }
 
 std::array<double, 2> exact_drawn_half_extents(const eval::SceneEvaluator::Impl& e, const NodeRef& r) {
-  const std::array<double, 2> v = eval::drawn_half_extents(e, stroke_values(r), r.i);
+  const eval::SourcePrep& drawn = e.nodes[r.i].drawn(r.n);
+  const std::array<double, 2> v = eval::drawn_half_extents(e, stroke_values(r), drawn);
   if (r.x->check) {
-    const std::array<double, 2> w = eval::drawn_half_extents(e, with_exact(r), r.i);
+    const std::array<double, 2> w = eval::drawn_half_extents(e, with_exact(r), drawn);
     if (!same(v[0], w[0]) || !same(v[1], w[1])) stroke_differs(r, "drawn half extents");
   }
   return v;

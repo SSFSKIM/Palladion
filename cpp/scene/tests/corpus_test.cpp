@@ -325,6 +325,105 @@ TEST(SceneCorpus, LightFromAFormAndALamp) {
   }
 }
 
+// Soft edges (C2): on a plain fill, an image, a gradient and a drawing at rest; wider at one place than at another, one of
+// them following the time; colours by depth and grain; an edge that comes from nothing; and all of it zoomed in on.
+TEST(SceneCorpus, SoftEdges) {
+  for (const std::string name : {"edges", "edges-zoomed"}) {
+    Package s;
+    Spans span{s, {}};
+    const auto view = s.group();
+    if (name == "edges-zoomed") {
+      s.pkg->composition->view_group = view;
+      s.tween(view, P::Scale, span(0, 20), constant({1, 1, 1}), constant({3000, 3000, 1}));
+    }
+    const auto leaf = s.path(view, unit_square()), sky = s.path(view, unit_square()), arm = s.path(view, unit_square()), wall = s.path(view, unit_square());
+    for (const auto n : {leaf, sky, arm, wall}) styled(s, n);
+    const auto stops = s.stop_list({{0, {1, 1, 0.8}}, {0.5, {1, 0.5, 0.2}}, {1, {0.1, 0.1, 0.3}, 0}});
+    const auto grain = s.image_paint(eval::test::image_data(2, 1, {255, 0, 0, 255, 0, 0, 255, 255}));
+    const E zero = s.b.constant(0), one = s.b.constant(1), t = s.b.time();
+    const auto corners = eval::test::linear_data(4, {-1, 1, 1, -1, -1, -1, 1, 1});
+    const auto net = s.rest_mesh({-1, -1, 1, -1, 1, 1, -1, 1}, {0, 1, 2, 0, 2, 3}, {{corners, {one, zero, zero, one}}}, view);
+    const auto shared = s.edge(0.4, {{-1, 0, 0}, {1, 0, 1}}), plain = s.edge(0), rubbed = s.edge(0.2);
+    s.pkg->composition->nodes[shared + 1]->properties.clear();
+    s.base(shared + 1, P::Translation, expr({sin(t).id, zero.id, zero.id})), s.base(shared + 1, P::EdgeSoftness, constant({0}));
+    const std::array<double, 6> half{0.5, 0, 0, 0.5, 0, 0};
+    const auto held = [&](std::uint32_t n, std::uint32_t e, bool grained) {
+      S::EdgeT& edge = s.edge_with(n, e);
+      if (!grained || edge.grain) return;
+      edge.grain = std::make_unique<S::PaintUseT>();
+      edge.grain->node = grain;
+      edge.grain->place = std::make_unique<S::Affine2d>(flatbuffers::span<const double, 6>(half));
+      s.base(e, P::Grain, constant({0.5}));
+    };
+    held(leaf, shared, true);
+    const auto held_grain = std::make_unique<S::PaintUseT>(*s.pkg->composition->nodes[shared]->kind.AsEdge()->grain);
+    held(sky, shared, true), held(wall, plain, false), held(arm, rubbed, true);
+    s.pkg->composition->nodes[rubbed]->kind.AsEdge()->stops = stops;
+    const auto fade = s.gradient<S::LinearGradientT>(stops, {0, 0, 0}, {1, 0, 0});
+    s.paint_with(sky, true, fade);
+    auto& grains = s.pkg->composition->nodes[fade]->kind.AsLinearGradient()->grain;  // from nothing on
+    grains = std::make_unique<S::PaintUseT>(*held_grain);
+    s.tween(fade, P::Grain, span(6, 2), constant({0}), constant({0.75}));
+    s.lies_on(arm, net);
+    s.whole_picture(view, s.soft_picture(arm, {0.1, 0.1}));
+    s.tween(plain, P::EdgeSoftness, span(4, 4), constant({0}), constant({0.3}));
+    s.tween(shared + 2, P::EdgeSoftness, span(9, 2), constant({1}), constant({0.5}));
+    s.tween(rubbed, P::Grain, span(12, 2), constant({0.5}), constant({0}));
+    s.tween(leaf, P::Translation, span(15, 3), constant({0, 0, 0}), constant({2, 1, 0}));
+    span.finish(20);
+    auto built = build(s);
+    ASSERT_TRUE(built);
+    expect_same(name, *built);
+
+    ir::Diagnostics d;
+    const auto o = OpenedScene::open(built->file, d);
+    ASSERT_TRUE(o) << messages(d);
+    Worker w(o);
+    std::vector<decltype(w.describe(0, {1}, d))> kept;
+    const auto at = [&](std::int64_t f) {
+      auto& desc = kept.emplace_back(w.describe(f, {1}, d));
+      EXPECT_TRUE(desc) << messages(d);
+      std::vector<Draw2> out;
+      if (desc)
+        for (const Draw2* x : desc->overlay[0]->draws)
+          if (!x->stroke) out.push_back(*x);
+          else EXPECT_FALSE(x->edge);
+      return out;
+    };
+    if (name == "edges-zoomed") {  // where the geometry is re-based, so are the places and the grain
+      bool rebased = false;
+      for (const Draw2& x : at(19)) {
+        if (x.place != Place::Own || !x.edge || x.edge->places.empty()) continue;
+        rebased = true;
+        const EdgePlace& p = x.edge->places[1];
+        EXPECT_NEAR(x.transform[0] * p.at[0] + x.transform[2] * p.at[1] + x.transform[4], x.transform[0] * (x.entity == at(0)[0].entity ? 3 : 1), 1e-2);
+      }
+      EXPECT_TRUE(rebased);
+      continue;
+    }
+    const auto first = at(0), grown = at(8), last = at(19);
+    for (const auto* x : {&first, &grown, &last}) ASSERT_EQ(x->size(), 5u);
+    ASSERT_TRUE(first[4].picture && first[4].picture->soft);
+    EXPECT_FALSE(first[4].picture->soft->alpha);  // the colours across an edge are colours of the picture
+    EXPECT_FALSE(first[3].edge);  // of no width it is as any path's
+    ASSERT_TRUE(grown[3].edge);
+    EXPECT_NEAR(grown[3].edge->softness, 0.3, 1e-12);
+    EXPECT_EQ(first[0].edge->hash, first[1].edge->hash);
+    EXPECT_NE(first[0].edge->hash, grown[0].edge->hash);
+    EXPECT_EQ(first[0].edge->places[1].softness, 1);
+    EXPECT_NEAR(last[0].edge->places[1].softness, 0.5, 1e-12);
+    EXPECT_EQ(first[0].edge->grain.place, (Affine2d{0.25, 0, 0, -0.5, 0, 0.5}));
+    ASSERT_TRUE(first[2].rest);  // its fill is one colour, and its grain lies on the drawing
+    EXPECT_TRUE(first[2].edge->stops);
+    EXPECT_FALSE(last[2].rest);
+    EXPECT_TRUE(last[2].edge->grain.image.is_zero());
+    EXPECT_FALSE(first[1].rest);
+    EXPECT_TRUE(first[1].gradient->grain.image.is_zero());
+    EXPECT_EQ(grown[1].gradient->grain.strength, 0.75);
+    EXPECT_EQ(grown[1].gradient->grain.place, first[0].edge->grain.place);
+  }
+}
+
 // Paints on drawings at rest (C2): two shapes on one net that bends with a mark, one of them moved; a picture and a grain
 // there; a switch whose alternates bring their own net or paint; and all of it under a view group that zooms.
 TEST(SceneCorpus, PaintsOnADrawingAtRest) {
@@ -790,6 +889,86 @@ TEST(SceneCorpus, ObjectsThatChangeTheirShape) {
   auto built = build_typeset(s, [&](ir::PackageBuild& pb) { h.typeset(pb); });
   ASSERT_TRUE(built);
   expect_same("changes-of-shape", *built);
+}
+
+/// A plot with a pole whose shape changes from frame 3 to 7 (a line, and back at 9), and one that a line becomes then,
+/// beside one whose fill goes over those frames, at rest or under a group that moves: each is cut to the view where its own
+/// drawing is drawn without a fill, and whole while the change runs. Every frame equals the evaluator's in every order, so
+/// no record, cut or picture of one instant stays for another; with a view group too, where the deep zoom's form writes what
+/// a whole plot draws from points near the frame.
+TEST(SceneCorpus, APlotIsCutToTheViewOnlyWhileItStandsAtRest) {
+  for (const auto& [name, moving, camera] : {std::tuple{"plots-at-rest", false, false}, std::tuple{"plots-moved", true, false},
+                                             std::tuple{"plots-under-a-camera", true, true}}) {
+    SCOPED_TRACE(name);
+    Package s;
+    Spans span{s, {}};
+    const auto view = s.group();
+    if (camera) s.pkg->composition->view_group = view;
+    if (moving) s.tween(view, P::Translation, span(0, 14), constant({0, 0, 0}), constant({1, 2, 0}));
+    const E t = s.b.param(0), zero = s.b.constant(0);
+    const auto line = s.path(view, eval::test::path_data({V::MoveTo, V::LineTo}, {-1, 0, 1, 1}));
+    s.base(line, P::Visible, constant({0}));
+    const auto during = span(3, 4);
+    const auto pole = [&] {
+      S::ParametricCurveT c;
+      c.x = t.id, c.y = (1.0 / t).id, c.t_min = -4, c.t_max = 4;
+      S::PathSourceUnion u;
+      u.Set(std::move(c));
+      return u;
+    };
+    const auto choose = [&](std::uint32_t n, std::int64_t frame, double choice) {
+      s.tween(n, P::Choice, span(frame, 0), constant({choice}), constant({choice}));
+    };
+    for (const bool into : {false, true}) {
+      const auto n = std::uint32_t(s.pkg->composition->nodes.size());
+      const E a = read(s, n, C::Property, 0, P::Value);
+      std::vector<S::PathSourceUnion> k;
+      k.push_back(pole());
+      const Package::End plot{n, 1}, other{line};
+      k.push_back(s.captured(into ? other : plot, into ? plot : other, during, {1.0 - a, zero, zero, 1.0 - a, a, zero, zero, a}));
+      s.path_switch(view, std::move(k));
+      styled(s, n, 0.03, 0);
+      s.tween(n, P::Value, during, constant({0, 0}), constant({1, 0}));
+      s.base(n, P::Choice, constant({into ? 0.0 : 1.0}));
+      choose(n, 3, 2);
+      choose(n, into ? 7 : 9, 1);
+    }
+    const auto filled = s.curve(view, t, 1.0 / t, 0.0, 4);
+    styled(s, filled, 0.03, 0);
+    s.tween(filled, P::FillOpacity, during, constant({0.5}), constant({0}));
+    span.finish(14);
+    auto built = build(s);
+    ASSERT_TRUE(built);
+    expect_same(name, *built);
+    ir::Diagnostics d;
+    const auto o = OpenedScene::open(built->file, d);
+    ASSERT_TRUE(o) << messages(d);
+    Worker forth(o), back(o);
+    const auto reach = [&](Worker& w, std::int64_t f) {  // of each draw's points, the farthest
+      const auto desc = w.describe(f, {1}, d);
+      EXPECT_TRUE(desc) << messages(d);
+      std::vector<float> out;
+      for (const Draw2* x : desc->overlay[0]->draws) {
+        out.push_back(0);
+        for (const Vec2& p : x->geometry.path->points) out.back() = std::max(out.back(), std::fabs(p[1]));
+      }
+      return out;
+    };
+    std::vector<std::vector<float>> at(14);
+    for (std::int64_t f = 0; f < 14; ++f) at[std::size_t(f)] = reach(forth, f);
+    for (std::int64_t f = 13; f >= 0; --f) EXPECT_EQ(reach(back, f), at[std::size_t(f)]) << f;
+    if (camera) continue;
+    const auto cut = [](float y) { return y < 2000; };
+    for (std::size_t f = 0; f < 14; ++f) {
+      SCOPED_TRACE(f);
+      // In paint order: the one that becomes a line, the one a line becomes from frame 3 on, and the filled one's draws.
+      ASSERT_GE(at[f].size(), f < 3 ? 2u : 3u);
+      if (f < 3 || f >= 9) EXPECT_TRUE(cut(at[f][0]));
+      if (f > 3 && f < 7) EXPECT_FALSE(cut(at[f][0]) || cut(at[f][1]));
+      if (f >= 7) EXPECT_TRUE(cut(at[f][1]));
+      EXPECT_EQ(cut(at[f].back()), f < 3 || f >= 7);
+    }
+  }
 }
 
 TEST(SceneCorpus, AClipAndWhatAPictureIsOfThatChangeTheirShape) {
@@ -1973,9 +2152,10 @@ TEST(SceneCorpus, LampsASkyAndAFillThatMoveWithinTheShutter) {
   f.automatic = true;
   f.mean_color = std::make_unique<S::Vec3>(0.5, 0.4, 0.3);
   f.area = 12;
+  f.middle = std::make_unique<S::Vec3>(0.5, 0, 1), f.reach = 2;
   s.pkg->composition->look = S::Look::Vivid;
   span.finish(24);
-  auto built = build(s, {}, true);
+  auto built = build(s);
   ASSERT_TRUE(built);
   expect_same("lamps", *built);
 }
@@ -2848,7 +3028,7 @@ TEST(SceneCorpus, LightThatIsNotFiniteIsRefusedWithOneMessage) {
     s.mesh(0);
     light(s);
     span.finish(frames);
-    auto built = build(s, {}, true);
+    auto built = build(s);
     ASSERT_TRUE(built) << name;
     const auto results = expect_same(name, *built);
     ASSERT_FALSE(results.empty()) << name;
@@ -2893,7 +3073,7 @@ TEST(SceneCorpus, APaintWhoseColourIsNoNumberIsRefused) {
     const E t = s.b.time(), none = t / t;
     with(s, n, s.stop_list({{0, {1, 1, 0}}, {1, {1, 0, 0}, 0}}), {none.id, none.id, none.id});
     span.finish(3);
-    auto built = build(s, {}, true);
+    auto built = build(s);
     ASSERT_TRUE(built) << name;
     ir::Diagnostics d;
     const auto o = OpenedScene::open(built->file, d);

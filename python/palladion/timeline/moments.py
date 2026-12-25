@@ -44,11 +44,12 @@ def point_of(since):
     is, or seconds from the scene's start as a float."""
     from palladion.narration.narration import NarrationCue
 
-    from .animation import Item, TimePoint, _seconds
+    from .animation import Item, TimePoint, _seconds, told
 
     if isinstance(since, Item):
-        return since.start
+        since = since.start
     if isinstance(since, (TimePoint, NarrationCue)):
+        told(since)
         return since
     if isinstance(since, (int, float)) and not isinstance(since, bool):
         return float(_seconds(since, "time(since=...)"))

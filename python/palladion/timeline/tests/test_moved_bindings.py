@@ -8,6 +8,7 @@ from palladion.animation.tests.golden import Evaluated
 from palladion.animation.tests.ink import corners, outlines
 from palladion.animation.tests.test_transform_owned_build import _run
 from palladion.animation.tests.test_transform_typeset_build import daemon, release  # noqa: F401
+from palladion.core import PLACING
 
 
 def center(ev, key, frame):
@@ -326,6 +327,27 @@ def test_an_angle_that_follows_another_turns_once(pld_ir):
     ev = build()
     assert ev.prop("a", "angle", -1)[0] == pytest.approx(1.5)
     assert ev.prop("b", "angle", -1)[0] == pytest.approx(1.5)
+
+
+@pytest.mark.parametrize("first", [None, lambda g: g.shift(P.UP), lambda g: g.scale(1.5).rotate(.6)], ids=["", "moved", "turned"])
+@pytest.mark.parametrize("move", [lambda g: g.scale(.5).shift(P.UP), lambda g: g.rotate(1.), lambda g: g.stretch(2, 0)],
+                         ids=["size", "turn", "stretch"])
+def test_what_stands_and_turns_as_another_shape_does_stays_on_it_however_both_move(pld_ir, first, move):
+    shape, other = P.VGroup(P.Triangle(key="a"), P.Square(1.)).shift(2 * P.RIGHT), P.Square(.5).shift(3 * P.LEFT)
+    line = shape[0].copy()
+    line.node.key = "b"
+    for prop in PLACING:
+        setattr(line.node, prop, shape[0].node.read(prop) if prop == "angle" else tuple(
+            shape[0].node.read(prop, k) for k in range(getattr(type(line.node), prop).components)))
+    s, build = _played(pld_ir, P.ValueTracker(0.), shape, line, other)
+    if first is not None:
+        s.play(first(shape.animate), run_time=.3)
+    s.play(move(P.VGroup(shape, line, other).animate), run_time=.3)
+    s.wait(.1)
+    ev = build()
+    for f in range(len(ev.frames)):
+        np.testing.assert_allclose(ev.points("b", f), ev.points("a", f), atol=1e-5, err_msg=str(f))
+    assert np.abs(ev.points("a", -1) - ev.points("a", 0)).max() > .3
 
 
 @pytest.mark.parametrize("chain, want", [

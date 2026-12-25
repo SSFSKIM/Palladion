@@ -157,6 +157,14 @@ class TimePoint(_Anchor):
         return self._said(f"{type(self.item).__name__}.{self.which}")
 
 
+def told(point) -> None:
+    """Notes on the item that `point` names that something other than an item of the timeline asks when it is, so that
+    a frame's own timeline has it as the whole one has (`later.py`)."""
+    item = getattr(point, "item", None) or getattr(point, "narration", None)
+    if item is not None:
+        item.__dict__["_told"] = True
+
+
 def _seconds(v, what: str):
     if isinstance(v, bool) or not isinstance(v, (int, float, Fraction)):
         raise TypeError(f"{what}: seconds, not {type(v).__name__}")
@@ -482,7 +490,7 @@ class Change:
     # The writer (an animation) whose moves of this node stand still from this change's start, as far as they have come.
     stops: object = None
     # A turn written on `rotation` that is about OUT, of a node that lies untilted in untilted owners: it leaves the node
-    # untilted, so what a tilt would refuse may come after it.
+    # untilted, so what a tilt would refuse may come after it. And a lean that ends in the picture's plane.
     level: bool = False
     # What it is one property of (`mobject.form.Form`), where it is written at length if its node, or what that is drawn
     # inside, may be turned, stretched or leaned as the animation starts.

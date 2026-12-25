@@ -264,7 +264,13 @@ def main() -> int:
         # present renderer, and its chunks join with the loop's, in the 10 bits of a finished video too. On a Mac, where that
         # renderer's streams have 8, the whole film is made again with 8.
         if whole_by == "loop" and "PALLADION_FRAME_PATH" not in os.environ:
-            out_of([sys.executable, ROOT / "examples/expr_surface/scene.py", "--build", "--out", scratch / "curved"], env=env)
+            # Lit by a lamp that casts nothing: what has shadows is the loop's alone where the device traces rays.
+            (scratch / "curved").mkdir()
+            script = (ROOT / "examples/expr_surface/scene.py").read_text()
+            alone = script.replace(", Mobject(sky))", ")")
+            hold(alone != script and "casts_shadows=False" in alone, "the lit shot has no light that casts")
+            (scratch / "curved/scene.py").write_text(alone)
+            out_of([sys.executable, scratch / "curved/scene.py", "--build", "--out", scratch / "curved"], env={**env, "PYTHONPATH": str(ROOT / "python")})
             curved = shot("curved", scratch / "curved/scene.pldn", 0, 60)
             path, mixed = film("mixed", [quiet, curved, dense]), scratch / "mixed.mp4"
             tight = env | {"PALLADION_RUNTIME_DIR": str(runtime / "tight"), "PALLADION_CACHE_DIR": str(scratch / "tight")}

@@ -1278,11 +1278,11 @@ TEST(Roots, ANodeAskedForIdsIsAskedOfTheResolverAndItsIdsAreFrameLocal) {
 // ---- Which elements' ids a node reads ------------------------------------------------------------------------
 
 /// The hash of a plan's print without what a plan lowered before them did not print: the tuning fields `band_bytes`
-/// (L8) and `dispatch_ns`, and each pass's estimate and cut axis (Cost, CutAxis), printed at the end of its line. With
+/// (L8), `dispatch_ns` and `abreast_bytes`, and each pass's estimate and cut axis (Cost, CutAxis), printed at the end of its line. With
 /// no regional implementation registered and no bound on vulkan_core, nothing else of a plan changes with them.
 std::string hash_before_band_bytes(const Plan& p) {
   std::string s = p.print();
-  for (const char* field : {" band_bytes=", " dispatch_ns="}) {
+  for (const char* field : {" band_bytes=", " dispatch_ns=", " abreast_bytes="}) {
     const std::size_t at = s.find(field);
     if (at != std::string::npos) s.erase(at, s.find_first_of(" \n", at + 1) - at);
   }
@@ -1293,8 +1293,8 @@ std::string hash_before_band_bytes(const Plan& p) {
 
 /// The shape's hash and the plan's hash of each graph whose kinds read every element's ids, or whose ports read one
 /// element each: pinned at the commit before a kind could declare which elements' ids it reads. A compatibility test,
-/// which passes there as here (the plan's hash taken without band_bytes, dispatch_ns and the estimates, which came
-/// later).
+/// which passes there as here (the plan's hash taken without band_bytes, dispatch_ns, abreast_bytes and the
+/// estimates, which came later).
 /// Re-pinned when engine.view3d gained its list of surfaces: the hashes of a view, and of what reads one, moved. Re-pinned when
 /// engine.overlay2d gained its list of kept layers: the same for the overlay.
 TEST(IdsRead, EveryGraphWhoseKindsReadEveryElementPlansAsBefore) {
@@ -1595,6 +1595,7 @@ std::vector<FirstSameCase> first_same_cases() {
 /// Re-pinned with the look film as the presets' own view transform: the memo key's preset part moved, nothing else.
 /// Again with the look the frame's own, the presets' empty, and a parameter of engine.composite: the preset and the
 /// registry parts moved.
+/// And with y10.v2, a form more: the registry part alone.
 TEST(FirstSame, TheShapeHashMemoKeyAndPlanHashAreAsBefore) {
   std::vector<std::string> got;
   for (const FirstSameCase& c : first_same_cases()) {
@@ -1612,11 +1613,13 @@ TEST(FirstSame, TheShapeHashMemoKeyAndPlanHashAreAsBefore) {
   // registry (its part moved). The shape hashes and preset parts hold. Merged with the bound on one dispatch:
   // `dispatch_ns` joined the tuning and the registry's tuning names (the memo key's tuning and registry parts moved);
   // the plan hash is taken without it and without the passes' estimates, and holds, as do the shape and preset parts.
+  // `abreast_bytes` joined the tuning the same way.
+  // `engine.view3d`'s stored view without its depth is another form of the registry (its part moved).
   EXPECT_EQ(got, (std::vector<std::string>{
-                     "moving overlay, one view 207862e9f777753a key 207862e9ab33b9b77aa385d3db758f87 cf98db4399a58b59",
-                     "today 3d at eight steps 7e26f27936d3b3ca key 7e26f279ab33b9b77aa385d3db758f87 ea211508231d0596",
-                     "partial repeat 2ef71a6609c989cd key 2ef71a66ab33b9b77aa385d3db758f87 d99b6b570fa2a527",
-                     "other frames, still 373907566b37022b key 373907563f4f26fd7aa385d35691c4dc 839c7032862f8dd7",
+                     "moving overlay, one view 207862e9f777753a key 207862e9ab33b9b7a4681a600fc64b63 cf98db4399a58b59",
+                     "today 3d at eight steps 7e26f27936d3b3ca key 7e26f279ab33b9b7a4681a600fc64b63 ea211508231d0596",
+                     "partial repeat 2ef71a6609c989cd key 2ef71a66ab33b9b7a4681a600fc64b63 d99b6b570fa2a527",
+                     "other frames, still 373907566b37022b key 373907563f4f26fda4681a60f848a93c 839c7032862f8dd7",
                  }));
 }
 

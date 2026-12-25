@@ -36,11 +36,16 @@
 // selects in its state: the active clip's start and captures, the held clip's end, the
 // outline a node draws (ClipGraph::plan). Those of clips lead only backwards in time, so a
 // cycle of theirs lies at one instant, among its steps: steps that capture or read one another;
-// one of outlines can span instants. The build refuses one as EXPR_READ_CYCLE (check_captures),
-// naming its nodes and frame.
+// one of outlines or of layers can span instants. The build refuses one as EXPR_READ_CYCLE
+// (check_captures), naming its nodes and frame.
 //
 // A warp belongs to the drawing it began on (package.fbs PathSwitch): of a node that picks what it
 // draws by its Choice, a state selects among the warps that began while it drew what it draws there.
+//
+// A layer's layout (package.fbs WorldLayer; world_layers.h) is one more computation of this kind, made once per entry:
+// from the camera that the frame of its moment shows (state 3 there) and, where it begins as seen, from the entry before
+// it and the node's Distance in that instant's left limit. A Seen or a PlaceIn read needs the layout of the entry in force. A layout's
+// moment may lie later than the instant that asks.
 #pragma once
 #include <algorithm>
 #include <array>
@@ -50,6 +55,7 @@
 #include <memory>
 #include <mutex>
 #include <optional>
+#include <set>
 #include <span>
 #include <tuple>
 #include <vector>
@@ -62,13 +68,17 @@
 
 namespace palladion::eval {
 
-/// A computation the evaluator makes once per clip or captured outline (the header). An outline's (Places, what it takes
-/// at its start; Outline, the paired outline) has its place in ClipGraph::outlines() as its `track`.
+/// A computation the evaluator makes once per clip or captured outline (the header), or once per entry of a layer. An
+/// outline's (Places, what it takes at its start; Outline, the paired outline) has its place in ClipGraph::outlines() as
+/// its `track`; a layer's has the layer's place in ClipGraph::layers() there and the entry's, in its node's list, as its
+/// `clip` (Before is the node's Distance in the left limit of the entry's moment).
 struct Memo {
-  enum class Kind : std::uint8_t { Start, End, Capture, Places, Outline };
+  enum class Kind : std::uint8_t { Start, End, Capture, Places, Outline, Layout, Before };
   Kind kind = Kind::End;
   std::uint32_t track = 0, clip = 0;
+  bool of_clip() const { return kind <= Kind::Capture; }
   bool of_outline() const { return kind == Kind::Places || kind == Kind::Outline; }
+  bool of_layer() const { return kind >= Kind::Layout; }
 };
 
 /// In the place of one of a node's drawings (reads.h drawings_of): the one its Choice picks.
@@ -150,6 +160,7 @@ class ClipGraph {
     std::int64_t start = 0, end = 0;  // solved frames, half-open
     bool absolute = true;
     bool released = false;  // Clip.release: absent from its end, so its end is never needed
+    std::int32_t holds = -1;  // of a WorldChoice's: the choice it leaves, where it is a constant one
     std::int32_t equal_step = -1;  // eval/src/equal_steps.h: equal steps share an id
     schema::ClipContent kind = schema::ClipContent::NONE;
     bool from_current = false;  // starts from the current value: has a Start
@@ -184,6 +195,7 @@ class ClipGraph {
     std::vector<std::uint32_t> steps;  // more steps (positions in `steps().order`)
     std::int64_t warp_of = -1;         // a node whose warp begins: the points it draws, and their place in its embedding
     std::vector<Drawing> drawings;
+    std::vector<std::uint32_t> layers;  // places in layers(): how each is laid out, whose steps are among `steps`
     bool empty() const { return reads.empty() && steps.empty() && warp_of < 0 && drawings.empty(); }
   };
   /// A captured outline without its bake: alternate `alternate` of node `node` (package.fbs OutlineBake), what it takes
@@ -193,6 +205,19 @@ class ClipGraph {
     const schema::OutlineCapture* capture = nullptr;
     std::int64_t start = 0, end = 0;  // solved frames
     Wants at_start, at_end;
+    /// Its source, its target and its place, where it is to be seen as `node` is while in another layer (package.fbs
+    /// Node.world): both shown at some instant. Else kNone.
+    std::array<std::uint32_t, 3> held{kNone, kNone, kNone};
+  };
+
+  /// A node with entries (package.fbs Node.world).
+  struct Layer {
+    std::uint32_t node = 0;
+    struct Entry {
+      std::int64_t moment = 0;  // the frame whose camera it is laid out for
+      bool as_seen = false;
+    };
+    std::vector<Entry> entries;
   };
 
   /// From a package whose expressions validated (`graph` its expressions, `steps`
@@ -241,7 +266,7 @@ class ClipGraph {
   /// a read the package does not declare, by its read_dependencies (reads.h).
   std::shared_ptr<const Walk> walk_of(std::vector<std::uint32_t> reads, const Leave& leave, const Memo& reader,
                                       std::vector<std::uint32_t> positions = {}) const {
-    return walk({std::move(reads), std::move(positions), -1, {}}, leave, reader);
+    return walk({std::move(reads), std::move(positions), -1, {}, {}}, leave, reader);
   }
   /// The StepClips (C3 AD13) advancing at instant `leave.at` (running from before it, or
   /// ending there) that what `reads` take in that state can depend on: through the steps
@@ -267,11 +292,21 @@ class ClipGraph {
   /// through what it needs: those wait for the step stage.
   std::vector<char> outlines_after_steps() const;
 
+  const std::vector<Layer>& layers() const { return layers_; }
+  /// A node's place in layers(), or -1.
+  std::int32_t layer_of(std::uint32_t node) const { return layer_of_.empty() ? -1 : layer_of_[node]; }
   const std::vector<Track>& tracks() const { return tracks_; }
   const std::vector<Outline>& outlines() const { return outlines_; }
   /// The place in outlines() of the outline a node's drawing is, or -1.
   std::int32_t outline_of(std::uint32_t node, std::int32_t drawing) const;
   const Clip& clip(std::uint32_t track, std::uint32_t clip) const { return tracks_[track].clips[clip]; }
+  /// The frame a computation is made at, a clip's, an outline's or a layer's: whoever follows a plan's needs asks here.
+  std::int64_t instant(const Memo& m) const {
+    if (m.of_layer()) return layers_[m.track].entries[m.clip].moment;
+    if (m.of_outline()) return m.kind == Memo::Kind::Outline ? outlines_[m.track].end : outlines_[m.track].start;
+    const Clip& c = clip(m.track, m.clip);
+    return m.kind == Memo::Kind::End ? c.end : c.start;
+  }
   const ReadGraph& steps() const { return steps_; }
   /// The track of a property step (node, property), or -1.
   std::int32_t track_of(std::uint32_t node, schema::PropertyId property) const {
@@ -279,6 +314,10 @@ class ClipGraph {
                ? geometry_track_[node]
                : property_track_[step_index(node, EvalStep::Kind::Property, property)];
   }
+  /// Of StepClip `clip` of `track`: an entry whose layout its step may ask for (every clip on the way counted) before the
+  /// entry's moment, and which itself follows a StepClip. The step stage writes samples in the order of time, so it cannot
+  /// make that one.
+  std::optional<Memo> later_layout(std::uint32_t track, std::uint32_t clip) const;
 
  private:
   /// What a node that picks its drawing by its Choice may draw.
@@ -312,7 +351,25 @@ class ClipGraph {
   struct Walker;  // what a walk takes in one state
 
   ReadGraph steps_;
+  /// The layouts that the layers `asked` (places in layers()) need in the state `leave` names: of each, those of the entries
+  /// its choice may pick there (the one it picks, where the choice is a constant).
+  void layouts_needed(const std::set<std::int32_t>& asked, const Leave& leave, const Memo& reader, std::vector<Memo>& needs) const;
+  /// Every entry's layout is made from the scene the frame of its moment shows; what a layout needs of it.
+  std::vector<std::uint32_t> layout_steps(const Memo& m) const;
+  /// The entry of a layer that its WorldChoice picks in the state `leave` names, counted from 1, or 0 for plain flat; -1
+  /// where that is no constant.
+  std::int32_t choice_in(std::uint32_t layer, const Leave& leave, const Memo* reader) const;
+  /// Whether at a frame of clip `by` before the moment of `entry` its layout may be needed: by itself in force, or by one
+  /// after it that began as the ones before were seen.
+  bool asked_early(std::uint32_t layer, std::uint32_t entry, const Clip& by) const;
+
   std::vector<Track> tracks_;
+  std::vector<Layer> layers_;
+  std::vector<std::int32_t> layer_base_;  // by layer: its node's own WorldChoice where it is a constant, else -1
+  std::vector<std::int32_t> layer_of_;  // by node; empty without layers
+  // By read: the layers a Seen or a PlaceIn read asks of, places in layers(), else -1; empty without layers.
+  std::vector<std::array<std::int32_t, 2>> read_layers_;
+  std::vector<std::uint32_t> eye_;      // the steps that say what the camera shows (layout_steps), but the node's Distance
   std::vector<std::int32_t> property_track_;  // by step_index: the track of a property step, or -1
   std::vector<std::int32_t> geometry_track_;  // by node: its Geometry track, or -1
   std::vector<Choosing> choosing_;
@@ -348,8 +405,8 @@ class ClipGraph {
 };
 
 /// The build's check (resolve_tracks): EXPR_READ_CYCLE when clips need one
-/// another's captures or ends at one instant, or captured outlines one another. True, and nothing to do, for a
-/// package with no captured read, no WarpClip and no captured outline. `order` as resolve_tracks takes it: without
+/// another's captures or ends at one instant, or captured outlines or layouts one another at any. True, and nothing to
+/// do, for a package with no captured read, no WarpClip, no captured outline and no layer. `order` as resolve_tracks takes it: without
 /// it the reads are checked here, and their graph made.
 bool check_captures(const schema::ScenePackage& package, std::span<const schema::SolvedInterval> solved,
                     std::span<const Predecessor> predecessors, ir::Diagnostics& diagnostics,

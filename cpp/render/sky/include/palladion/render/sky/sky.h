@@ -9,13 +9,13 @@
 // own (kKeyLight) under a key of its own inputs: what stands still, the camera there, the sides and the rays. A frame
 // takes from the one before it and the one after, by plane and normal, and mixes the two by its time; where neither shows
 // a surface it asks for itself. What moves asks for itself too, and so do the still surfaces near it, for how much it takes
-// from them: in a node of its own (kSkyNow) at every second pixel each way, which the second view of a blurred frame takes
+// from them: in a node of its own (kSkyNow) at every second of a key view's pixels each way, which the second view of a blurred frame takes
 // from as well, each thing from where it was in the first. So a frame's light is a function of the frame, whoever draws it and whatever is still kept.
 //
 //   const Lit lit = Lit::of(description, preset, bytes);  // throws std::invalid_argument for one that cannot be drawn
 //   roots.around = [&](GraphBuilder& b, NodeRef surfaces, std::uint32_t step, bool whole, float opacity, bool nearest, const FirstView* first) { return lit.add(b, surfaces, step, whole, opacity, nearest, first); };
 //   ... build the graph, make the frame's data, then
-//   described.others = lit.contexts(graph, view, resources, formulas, kept);
+//   described.others = lit.contexts(graph, view, resources, formulas, rows, kept);
 //
 // The kinds are Vulkan's alone, on a device with rays.
 #pragma once
@@ -44,12 +44,12 @@ namespace palladion::render::sky {
 
 /// A key view's product. Inputs: the key view's surfaces (view3d::key_surfaces) and the structure of what stands still.
 ///   k      RG32Uint     a pixel's first surface, as engine.surfaces' k
-///   light  RGBA16Float  what arrives there, as view3d::kAroundForm's
-///   rest   words        by pixel, where its other surfaces begin; then those, k and light, four words each
+///   light, open, open 2  what arrives there, as view3d::kAroundForm's
+///   rest   words        by pixel, where its other surfaces begin; then those, k and all of that, six words each
 inline constexpr char kKeyLight[] = "engine.key_light";
-inline constexpr char kKeyForm[] = "key_light.v1";
-enum KeyComponent : std::uint32_t { KeyK, KeyLightPart, KeyRest };
-/// Of what moves in a view, in view3d::kAroundForm, its raster half the view's: what it takes from a still surface near it,
+inline constexpr char kKeyForm[] = "key_light.v3";
+enum KeyComponent : std::uint32_t { KeyK, KeyLightPart, KeyA, KeyB, KeyRest };
+/// Of what moves in a view, in view3d::kAroundForm, its raster half a key view's: what it takes from a still surface near it,
 /// or what arrives at a moving one, as the part of each light that an open surface there has. Inputs: the view's surfaces,
 /// and the structures of all that is in the light's way (rays::Casters::Choice::blockers), of what moves of it and of what
 /// does not.
@@ -66,9 +66,9 @@ inline constexpr char kSkyLight[] = "engine.sky_light";
 struct Quality {
   std::uint32_t lines, shared, own;
 };
-inline constexpr Quality kQualities[] = {{1080, 4, 16}, {1080, 4, 32}, {0, 4, 16}, {540, 4, 16}, {1080, 8, 64}, {1080, 2, 16}};
+inline constexpr Quality kQualities[] = {{1080, 4, 16}, {1080, 4, 32}, {0, 4, 16}, {540, 4, 16}, {1080, 8, 64}, {1080, 2, 16}, {1080, 8, 256}, {1080, 16, 256}, {1080, 32, 256}};
 /// A key view serves the many frames about it, and is worth more rays than what a frame asks for itself.
-inline constexpr Quality kKeyQuality = kQualities[1];
+inline constexpr Quality kKeyQuality = kQualities[6];
 std::string group_of(const Quality&);  // "1080.4.16"
 /// What the key views' sides are divided by under a preset.
 std::uint32_t divide_of(const graph::ResolvedPreset&);
@@ -91,14 +91,15 @@ class Lit {
   /// The node of a view over `surfaces`, an engine.surfaces or one of the like; none where nothing is in any light's way.
   /// `opacity`: the most of any of these surfaces: a thin veil asks fewer rays. `nearest`: they are a view's nearest see-through
   /// ones, which no key view shows: they take nothing from one.
-  /// `first`: the view of the same frame whose kSkyNow is to be taken from, for the second of a blurred one.
+  /// `first`: the view of the same frame whose kSkyNow is to be taken from, for the second of a blurred one. `copies`: of a
+  /// frame with copies, the view's engine.copies.
   std::optional<graph::NodeRef> add(graph::GraphBuilder&, graph::NodeRef surfaces, std::uint32_t step, bool whole, float opacity = 1, bool nearest = false,
-                                    const graph::TodayRoots::FirstView* first = nullptr);
+                                    const graph::TodayRoots::FirstView* first = nullptr, std::optional<graph::NodeRef> copies = {});
   /// The data of the nodes that are not made from the frame's own (loop::Described::others), once the graph is built.
-  /// `formulas`: the scene's, for the key views' own surfaces. `kept`: the key views' data by what they are of, for frames near one another to share.
+  /// `formulas`: the scene's, for the key views' own surfaces; `rows`: the values of the frame's tables, the key views' among them, or none. `kept`: the key views' data by what they are of, for frames near one another to share.
   using Contexts = std::map<ir::Hash, std::shared_ptr<const regions::FrameContext>>;
   Contexts contexts(const graph::Graph&, const std::shared_ptr<const view3d::FrameData>& view, const regions::ResourceFn&,
-                    const std::shared_ptr<const exprnodes::Package>& formulas, KeptViews&) const;
+                    const std::shared_ptr<const exprnodes::Package>& formulas, const std::shared_ptr<const rows::FrameData>& rows, KeptViews&) const;
 
  private:
   struct Key {

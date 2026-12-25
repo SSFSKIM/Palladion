@@ -42,9 +42,19 @@
 #     BlendMode.Atop. A SoftPicture's own Translation, Angle and Scale.
 # 52: BakedShader.passes: a shader that runs in several passes, and the rule that says how often.
 # 53: a fill's lean (snapshot.fbs FillLight.lean) and a 3D draw that lets light through wherever it is (Draw.glass).
-# 55: a change of shape inside the object: an outline the build captures and pairs (LinearPath.captured, OutlineCapture,
-#     OutlineEnd, Baked.outlines), among a Glyph's drawings too (Glyph.outlines), an alternate's own look (PathLook), a
-#     box of one drawing alone (Read.drawing), and a warp that belongs to the drawing it began on. Morph, MorphData,
-#     MorphBake and the property MorphProgress are gone.
-version = 55
-fingerprint = "0"
+# 54: layers in the world (WorldLayer, Stands, LayerShutter, Node.world, Camera.frame_distance; WorldChoice, Distance,
+#     Brightness, FocusDistance, Aperture, LensShift; ReadChannel.Seen, PlaceIn), and a snapshot's
+#     world and Draw2D.brightness.
+# 55: where the surfaces that an automatic fill reads lie (Light.middle, Light.reach).
+# 56: a fill's edge: Edge and its EdgePlaces (EdgeSoftness, Grain), Path2D.edge; LinearGradient.grain, RadialGradient.grain.
+# 57: copies of what a node's children draw, one for each row of a table: Copies.
+# 58: a surface's material by a shader: ShaderPoint.SurfaceMaterial and Surface.shader.
+# 59: numbers on a grid: SampledField with its FieldAxis, SampleTime, a shader's field that reads one (ShaderTexture.column,
+#     ShaderFieldType.Field1 to Field3), and columns of 16-bit floats (ColumnData.halves).
+#     A formula reads one (ExprOp.Field).
+# 60: a shape that turns into another inside the object, an outline the build captures and pairs
+#     (LinearPath.captured, OutlineCapture, OutlineEnd, Baked.outlines), among a Glyph's drawings too (Glyph.outlines), an
+#     alternate's own look (PathLook), a box of one drawing alone (Read.drawing), and a warp that belongs to the drawing it
+#     began on. Morph, MorphData, MorphBake and the property MorphProgress are gone.
+version = 60
+fingerprint = "cbeb42440f7d21d796f90a5d747235bddc583ae4517a2c2da3d9c01d7f57f626"

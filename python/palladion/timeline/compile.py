@@ -156,13 +156,17 @@ def wire(scene, *, for_build: bool = False, at=None, last: bool = False) -> byte
         with core.compiling(also=also, last=last), \
                 contextlib.nullcontext() if at is None else deferring():
             from palladion import light
+            from palladion.paint import edge, grain
             from palladion.mobject.effects import gather, settle_shadows
 
             light.place(core, compiler)
+            edge.place(core, compiler)
             compiler.compile()
 
             settle_shadows(core, compiler.shapes.in_place() if "shapes" in compiler.__dict__ else ())
             light.settle(core)
+            edge.settle(core)
+            grain.settle(core)
             from .view import emit
 
             emit(scene, compiler)
@@ -179,9 +183,12 @@ def wire(scene, *, for_build: bool = False, at=None, last: bool = False) -> byte
     except _Rollback as done:
         return done.wire
     finally:
-        for what in ("lens", "shapes"):
-            if compiler is not None and what in compiler.__dict__:
-                compiler.__dict__[what].close()
+        if compiler is not None:
+            for it in compiler.items:
+                vars(it).pop("_compiler", None)
+            for what in ("lens", "shapes"):
+                if what in compiler.__dict__:
+                    compiler.__dict__[what].close()
         scene._view = view  # a group made during the compile, its indexing included, goes with it
         _STAND_INS.reset(token)
 
@@ -621,6 +628,7 @@ class Compiler(PresenceMixin):
         self.touched: dict[int, tuple] = {}  # node id -> (node, the animation that writes it)
         self.stands = Stands(self)  # what every change of a turn, a lean and a size leaves a node as
         self.extra_exprs: list = []  # expressions of the clips written, for the trackers they read
+        self.stood_at: list = []  # (item, interval): from where an object stands otherwise before the camera
         if root is None:  # a still scene: what it reads must still be on it
             self._emit_base_warps()
             from palladion.mobject import constant_points
@@ -628,6 +636,7 @@ class Compiler(PresenceMixin):
             constant_points.check(self)  # the live reads of points served as constant geometry (V3)
             self._settle_forms()
             self._check_conditioning()
+            self._stand()
             self.trackers()
             if self.s._sounds:
                 raise ValueError("%s:%d: add_sound: the scene plays nothing, so it has no time for a sound: wait or play"
@@ -727,6 +736,7 @@ class Compiler(PresenceMixin):
         self._hooks("_check_placed")  # on the tree the wire writes (a morph's end another scene holds)
         if "lens" in self.__dict__ and self.lens.changers:
             Followers(self).go_over()
+        self._stand()
         self.trackers()
         if self.s._sounds and self.only is None:
             from palladion.sound import write_sounds
@@ -746,6 +756,12 @@ class Compiler(PresenceMixin):
     # The root's children (B2): the root `Sequential`'s, with every `Sequential` reached only
     # through `Sequential`s from the root flattened into them (plays in sequence); a root that
     # is not a `Sequential` is one child. Each as played.
+    def _stand(self) -> None:
+        """How each object stands before the camera, once every clip is written (`mobject/world.py`)."""
+        from palladion.mobject.world import place
+
+        place(self)
+
     def _root_children(self) -> tuple[list, set]:
         """`(children, flattened)`: the root children in order, and the ids of the root and
         of each `Sequential` flattened into them (as played)."""
@@ -1873,6 +1889,10 @@ class Compiler(PresenceMixin):
         if c.silent:
             return
         self._touch(node)
+        if c.prop in TRANSFORM and not (self._reshapes and self.shapes.gave_its_own(node, c.by or (self.current,))) and (
+                c := mapped.left_to(c, c.by or (self.current,), Node.base, self.held, self.__dict__.setdefault("_outlines", {})
+                                    if self.s._script is None else self.s._script.outlines)) is None:
+            return
         # A scale about a captured centre can write translation even for an
         # accent that never asked to move the object. Apply only the displacement
         # from the captured pose to the live binding. Do this after group
@@ -2267,6 +2287,8 @@ class Compiler(PresenceMixin):
         if planned is None or id(item) in planned:
             return
         planned.add(id(item))
+        if "_placements" in vars(item):
+            vars(item)["_compiler"] = self  # which says how what it puts back is written (`mobject.pose`), until `wire` ends
         if item.__dict__.get("_deferred"):
             self.lens.prepare(item)
         item._plan(self)
@@ -2476,7 +2498,8 @@ class Compiler(PresenceMixin):
         recs = [(leaf, end) for leaf, by, end, _ in self.written.get((id(node), prop), ())
                 if leaf is not at and by != (at,) and not self.before(at, leaf)]
         since = [r for r in recs if all(clock.le(b, _Pt(r[0], "start")) for _, clock, b, _ in steps)]
-        since.sort(key=lambda r: sum(1 for o in since if o is not r and self.before(o[0], r[0])))
+        # not `sort`, which empties the list its key reads
+        since = sorted(since, key=lambda r: sum(1 for o in since if o is not r and self.before(o[0], r[0])))
         chain = [*(r for r in recs if r not in since), *since, (at, None)]
         if not since or not all(self.before(r[0], since[0][0]) for r in chain[:-len(since) - 1]) or not all(
                 a[0] is b[0] or self.before(a[0], b[0]) for a, b in zip(since, chain[-len(since):])):
@@ -2495,7 +2518,7 @@ class Compiler(PresenceMixin):
         return ends[0] if ends[0] == ends[1] else None
 
     def held(self, node: Node, prop: str, *, at: Item, base=_current,
-             alongside: tuple = (), beyond: int = 0, later=None) -> tuple[float, ...] | None:
+             alongside: tuple = (), beyond: int = 0, later=None, frame: int | None = None) -> tuple[float, ...] | None:
         """The components `node.prop` holds when `at` starts, read from the clips written
         (in `Animation._check`): the base, then the end of each clip that ends
         before `at` starts (`before`), in that order. None when that is not a number known at compile:
@@ -2505,19 +2528,33 @@ class Compiler(PresenceMixin):
         `beyond` such clips are known to come after `at`, and so are those of the leaves of which `later(leaf)` holds.
         `at`'s own clips (and a group's clip `at` alone writes) are not before it, nor are
         those of the leaves `alongside`, which the tree proves start with `at`, when they
-        last (a warp's capture leaves those out; one of no length it takes).
+        last (a warp's capture leaves those out; one of no length it takes). `frame`: the one on which `at` starts,
+        where that is known: a clip that begins on a later one has no part in it, and clips go by their own frames where
+        the animations that wrote them overlap (one is cut short where the other begins).
         A caller whose starting value is not the node's authoring default passes its `base`."""
         recs = self.written.get((id(node), prop), [])
         p = getattr(type(node), prop)
         clips = node.clips(prop)
         if len(clips) != len(recs) + beyond:  # a clip this compile did not write
             return None
-        value = _numbers(node.base(prop) if base is _current else base, p.components)
+        first = value = _numbers(node.base(prop) if base is _current else base, p.components)
         if value is None:
             return None
+        # What the first records come to, as an earlier question found it, where they are all before `at` again.
+        kept, done = self.__dict__.setdefault("_held_first", {}), 0
+        if (got := kept.get((id(node), prop))) is not None and got[0] == first and recs[:len(got[1])] == got[1] and (
+                self.before(got[2], at) or None not in (frame, got[4]) and got[4][0] < frame >= got[4][1]):
+            done, value = len(got[1]), got[3]
         before = []
         own = (at, *alongside)
-        for k, (leaf, by, end, _) in enumerate(recs):
+        solved, spans = None if frame is None else self.__dict__.get("_solved"), {}
+        for k, (leaf, by, end, _) in enumerate(recs[done:], done):
+            spans[k] = span = solved and self._interval_frames(clips[k].interval, solved)
+            if span is not None and span[0] > frame:
+                continue
+            if span is not None and span[0] < frame >= span[1]:
+                before.append((k, leaf, end))
+                continue
             if alongside and clips[k].interval.max == 0 and (any(leaf is x for x in own) or
                                                              all(any(b is x for x in own) for b in by)):
                 return None  # in force at the instant the capture is taken: not proved
@@ -2528,20 +2565,37 @@ class Compiler(PresenceMixin):
                 before.append((k, leaf, end))
             elif not self.before(at, leaf) and not (later is not None and later(leaf)):
                 return None
-        for i, (k, a, _) in enumerate(before):  # each pair ordered: a chain, in the tree's order
-            for j, b, _ in before[i + 1:]:
-                if a is not b and not self.before(a, b) and not self.before(b, a):
-                    return None
-        before.sort(key=lambda r: sum(1 for o in before if o[1] is not r[1] and self.before(o[1], r[1])))
-        for _, _, end in before:
-            if end is None:
-                return None
+
+        def ordered(a, b) -> bool:
+            (i, x, _), (j, y, _) = a, b
+            s, t = spans[i], spans[j]
+            return x is y or (s[1] <= t[0] and s != t if s and t else self.before(x, y))
+
+        before.sort(key=cmp_to_key(lambda a, b: 0 if a[1] is b[1] else -1 if ordered(a, b) else 1))
+        if done and before:
+            spans[-1] = got[4]
+        chain = [*([(-1, got[2], None)] if done else ()), *before]
+        if any(not ordered(a, b) for a, b in zip(chain, chain[1:])):  # two in no order
+            return None
+
+        def left(end, stood):
+            """What a clip leaves of `stood`; of None, what is not known, where that has no part in it."""
             try:
-                value = _numbers(end(value), p.components)
+                ends = [_numbers(end(x), p.components) for x in ([stood] if stood is not None else
+                                                                 [(0.,) * p.components, (1.,) * p.components])]
             except (TypeError, ValueError, AttributeError, ArithmeticError):
                 return None  # a value that needs the engine's state, not numbers
-            if value is None:
-                return None
+            return ends[0] if ends[0] == ends[-1] else None
+
+        whole = sorted(k for k, *_ in before) == [*range(done, done + len(before))]
+        for k, _, end in before:
+            if clips[k].additive or clips[k].release:  # what it adds goes on, or goes when it ends
+                if end is None or (value := value and left(end, value)) is None:
+                    return None
+            else:
+                value = None if end is None else left(end, value)
+        if whole and before and value is not None:
+            kept[id(node), prop] = first, recs[:done + len(before)], before[-1][1], value, spans[before[-1][0]]
         return value
 
     def beside(self, node: Node, prop: str, *, at: Item) -> list[tuple[tuple, tuple | None, tuple | None]]:

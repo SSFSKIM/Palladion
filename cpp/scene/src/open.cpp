@@ -17,10 +17,12 @@
 
 #include "palladion/ir/container.h"
 #include "palladion/scene/frame_program.h"
+#include "frame_layers.h"
 #include "palladion/scene/rest.h"
 #include "around.h"
 #include "program.h"
 #include "shaders.h"
+#include "still.h"
 #include "writer.h"
 
 namespace palladion::scene {
@@ -185,6 +187,10 @@ std::vector<ir::Hash> OpenedScene::meshes() const {
 }
 
 bool OpenedScene::draws_3d() const { return impl_->evaluator->draws_3d(); }
+bool OpenedScene::has_world() const { return impl_->e->in_world; }
+bool OpenedScene::shows_world(std::int64_t frame) const {
+  return impl_->e->in_world && impl_->e->grid.frame_in_range(frame) && eval::FrameLayers(*impl_->e, frame, {}).world();
+}
 
 std::vector<OpenedScene::Formula> OpenedScene::formulas() const {
   std::vector<Formula> out;
@@ -193,7 +199,19 @@ std::vector<OpenedScene::Formula> OpenedScene::formulas() const {
     if (n.geometry.kind != eval::NodeGeometry::Kind::Kernel) continue;
     Formula f{n.kernel.hash, {n.kernel.outputs.begin(), n.kernel.outputs.end()}};
     if (seen.insert(f).second) out.push_back(std::move(f));
+    if (n.kernel.value == eval::kNone) continue;
+    Formula number{n.kernel.hash, {n.kernel.value, n.kernel.value, n.kernel.value}};
+    if (seen.insert(number).second) out.push_back(std::move(number));
   }
+  return out;
+}
+
+std::vector<std::shared_ptr<const eval::RowAsk>> OpenedScene::row_asks() const {
+  std::vector<std::shared_ptr<const eval::RowAsk>> out;
+  for (const auto& n : impl_->e->nodes)
+    if (n.copies)
+      for (const auto& ask : {n.copies->places, n.copies->looks})
+        if (ask) out.push_back(ask);
   return out;
 }
 
@@ -282,7 +300,7 @@ std::shared_ptr<const OpenedScene> OpenedScene::open(std::shared_ptr<const eval:
     return nullptr;
   }
 
-  if (e.effects) {
+  if (e.effects || e.materials) {
     auto plan = detail::shader_plan(e, diagnostics);
     if (!plan) return nullptr;
     o.shaders = std::make_shared<const detail::ShaderPlan>(std::move(*plan));
@@ -307,8 +325,13 @@ std::shared_ptr<const OpenedScene> OpenedScene::open(std::shared_ptr<const eval:
     if (p.card == std::int32_t(i)) o.card_roots.push_back(i);
     if (p.kind == schema::NodeKind::Light) o.lights.push_back(i);
   }
-  o.parts3.part(o.varies->nodes_varying());
+  const std::span<const char> varying = o.varies->nodes_varying();
+  std::vector<char> drawn_varying(varying.begin(), varying.end());  // what is copied, with the rows that it is copied for
+  for (const std::uint32_t i : o.parts3.nodes)
+    if (e.nodes[i].copied >= 0) drawn_varying[i] |= varying[std::size_t(e.nodes[i].copied)];
+  o.parts3.part(drawn_varying);
   o.varies->index_presence(o.resident, &o.parts3);
+  o.card_times = std::make_shared<const std::vector<detail::StillTimes>>(detail::card_times(o));
   o.stages.presence_ms = ms_since(t);
 
   t = Clock::now();
@@ -339,9 +362,10 @@ std::shared_ptr<const OpenedScene> OpenedScene::open(std::shared_ptr<const eval:
   o.draw_slot.assign(count, -1);
   o.geometry_slot.assign(count, -1);
   o.constant_geometry.assign(count, 0);
-  if (e.pictures) o.picture_slot.assign(count, -1);
-  for (std::uint32_t i = 0; e.pictures && i < count; ++i)
-    if (e.nodes[i].pictured) o.picture_slot[i] = std::int32_t(o.picture_slots++);
+  const bool contents = e.pictures || !e.layers.empty();
+  if (contents) o.picture_slot.assign(count, -1);
+  for (std::uint32_t i = 0; contents && i < count; ++i)
+    if (e.nodes[i].pictured || e.nodes[i].layered) o.picture_slot[i] = std::int32_t(o.picture_slots++);
   for (const eval::NodePrep& p : e.nodes) {
     if (!p.net || o.nets.contains(p.net)) continue;
     const auto& xy = *p.net->places();
@@ -350,7 +374,7 @@ std::shared_ptr<const OpenedScene> OpenedScene::open(std::shared_ptr<const eval:
     o.nets.emplace(p.net, make_rest_net(std::move(places), {p.net->triangles()->begin(), p.net->triangles()->end()}));
   }
   o.scene_map_at.assign(count, -1);
-  bool overlay_resident = o.order_static;
+  bool overlay_resident = o.order_static && e.layers.empty();
   for (std::uint32_t i = 0; i < count; ++i) {
     const eval::NodePrep& p = e.nodes[i];
     if (!p.draws_2d()) continue;
@@ -415,6 +439,8 @@ std::shared_ptr<const OpenedScene> OpenedScene::open(std::shared_ptr<const eval:
       for (std::int32_t m = std::int32_t(i); still && m >= 0 && std::uint32_t(m) != e.view_group;
            m = e.nodes[std::size_t(m)].parent)
         still = e.nodes[std::size_t(m)].layout.empty() && e.nodes[std::size_t(m)].travels.empty();
+      // Nor one beside another node, it or what holds it: what fades it there is not on its way up to the group.
+      for (std::int32_t m = std::int32_t(i); still && m >= 0; m = e.nodes[std::size_t(m)].parent) still = !e.nodes[std::size_t(m)].ordered;
       o.moves_only[i] = still;
     }
     for (std::uint32_t i = 0; i < count; ++i) {
@@ -434,6 +460,7 @@ std::shared_ptr<const OpenedScene> OpenedScene::open(std::shared_ptr<const eval:
     for (std::uint32_t s = 0; s < e.order.size(); ++s)
       if (e.order[s].kind == detail::EvalStep::Kind::Paint && o.varies->step_ever(s))
         visibility_varies[e.order[s].node] = 1;
+    for (const eval::LayerPrep& l : e.layers) visibility_varies[l.node] = 1;  // where it may stand apart its item is checked
     o.run_starts.push_back(0);
     auto flush = [&](std::uint32_t at) {
       if (o.run_nodes.size() == o.run_starts.back()) return;
@@ -459,7 +486,7 @@ std::shared_ptr<const OpenedScene> OpenedScene::open(std::shared_ptr<const eval:
           flush(run_at);
           open_checks.emplace_back(list[x].end, o.walk.size());
           o.walk.push_back({Impl::Walk::Kind::Check, i, 0, x});
-          continue;
+          if (!o.record_resident[i]) continue;  // a layer that holds still is a run's first node, below its item
         }
         if (!o.resident.nodes[i].visible) {  // hidden at every instant: its subtree never draws
           x = list[x].end - 1;
@@ -671,7 +698,8 @@ std::shared_ptr<const OpenedScene> OpenedScene::open(std::shared_ptr<const eval:
   for (std::uint32_t s = 0; s < e.order.size(); ++s) {
     const detail::EvalStep& step = e.order[s];
     if (step.kind == detail::EvalStep::Kind::Property && o.above_view[step.node] &&
-        (step.property == schema::PropertyId::Opacity || step.property == schema::PropertyId::Visible) &&
+        (step.property == schema::PropertyId::Opacity || step.property == schema::PropertyId::Visible ||
+         step.property == schema::PropertyId::Brightness) &&
         o.varies->step_ever(s))
       o.counts.group_opacity_varies = true;
   }
@@ -727,6 +755,7 @@ std::shared_ptr<const detail::ResidentHold> OpenedScene::Impl::hold(std::shared_
   epoch = resident_epoch.load(std::memory_order_relaxed);
   h->generation = resident_set;
   h->held3.resize(parts3.parts.size());
+  h->held_cards.resize(card_roots.size());
   resident_holds.push_back(h);
   return h;
 }
@@ -766,7 +795,7 @@ bool OpenedScene::holds_between(std::int64_t a, std::int64_t b, const eval::Shut
   if (!shutter.fault().empty() || !ev.grid().frame_in_range(a) || !ev.grid().frame_in_range(b)) return false;
   if (a > b) std::swap(a, b);
   // From the opening, where a frame of several steps has none but reads something: Varies::runs asks the same.
-  const std::int64_t from = ev.grid().frame_start(a), to = eval::step_time(ev.grid(), b, shutter, shutter.steps - 1);
+  const std::int64_t from = ev.grid().frame_start(a), to = eval::last_instant(*impl_->e, b, shutter);
   if (from == to) return true;  // one instant: nothing can change inside it
   detail::Varies::Scratch scratch = impl_->varies->scratch();
   return impl_->varies->holds(a, b, detail::Span{from, to}, scratch);

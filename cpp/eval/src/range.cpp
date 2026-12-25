@@ -432,6 +432,8 @@ const char* channel_name(S::ReadChannel c) {
     case S::ReadChannel::World: return "world transform";
     case S::ReadChannel::AnchorBox: return "anchor box";
     case S::ReadChannel::PointsBox: return "points box";
+    case S::ReadChannel::Seen: return "place before the camera";
+    case S::ReadChannel::PlaceIn: return "place in another node's space";
   }
   return "unknown channel";
 }
@@ -1065,7 +1067,11 @@ void RangeEvaluator::Impl::geometry(std::uint32_t i, const TypesetIndex& typeset
     case S::NodeKind::FormPaint:
     case S::NodeKind::FormLight:
     case S::NodeKind::RestMesh:
+    case S::NodeKind::Edge:
+    case S::NodeKind::EdgePlace:
     case S::NodeKind::Table:
+    case S::NodeKind::SampledField:
+    case S::NodeKind::Copies:
     case S::NodeKind::Camera:
     case S::NodeKind::Light:
       p.geo = Geo::None;
@@ -1692,6 +1698,8 @@ bool RangeEvaluator::Impl::instant_read(std::uint32_t r, const At& at, ir::Diagn
         return one && instant_drawing(e.node, *one, false, at, e.frame, d);
       }
       return instant_box(e.node, at, e.frame, d);
+    case S::ReadChannel::Seen: return unsupported(d, e.node, "where a layer is seen, by the camera, is not enclosed");
+    case S::ReadChannel::PlaceIn: return unsupported(d, e.node, "where one layer stands for another is not enclosed");
   }
   return invalid(d, e.node, "read " + std::to_string(r) + " has a channel or component this file does not know");
 }
@@ -1750,6 +1758,7 @@ bool RangeEvaluator::Impl::instant_property(std::uint32_t node, S::PropertyId id
     case S::PropertyId::BlurSigma:
     case S::PropertyId::ShaderElement:
     case S::PropertyId::ShaderReach:
+    case S::PropertyId::SampleTime:
     case S::PropertyId::FieldOffset:
     case S::PropertyId::FieldSoftness:
     case S::PropertyId::FieldWeight:
@@ -1758,6 +1767,14 @@ bool RangeEvaluator::Impl::instant_property(std::uint32_t node, S::PropertyId id
     case S::PropertyId::LightGain:
     case S::PropertyId::LightAt:
     case S::PropertyId::LightSoftness:
+    case S::PropertyId::WorldChoice:
+    case S::PropertyId::Distance:
+    case S::PropertyId::Brightness:
+    case S::PropertyId::FocusDistance:
+    case S::PropertyId::Aperture:
+    case S::PropertyId::LensShift:
+    case S::PropertyId::EdgeSoftness:
+    case S::PropertyId::Grain:
     case S::PropertyId::FillColor:
     case S::PropertyId::FillOpacity:
     case S::PropertyId::StrokeColor:
@@ -2084,6 +2101,7 @@ std::optional<Vec4i> RangeEvaluator::Impl::property(std::uint32_t node, S::Prope
     case S::PropertyId::BlurSigma:
     case S::PropertyId::ShaderElement:
     case S::PropertyId::ShaderReach:
+    case S::PropertyId::SampleTime:
     case S::PropertyId::FieldOffset:
     case S::PropertyId::FieldSoftness:
     case S::PropertyId::FieldWeight:
@@ -2092,6 +2110,14 @@ std::optional<Vec4i> RangeEvaluator::Impl::property(std::uint32_t node, S::Prope
     case S::PropertyId::LightGain:
     case S::PropertyId::LightAt:
     case S::PropertyId::LightSoftness:
+    case S::PropertyId::WorldChoice:
+    case S::PropertyId::Distance:
+    case S::PropertyId::Brightness:
+    case S::PropertyId::FocusDistance:
+    case S::PropertyId::Aperture:
+    case S::PropertyId::LensShift:
+    case S::PropertyId::EdgeSoftness:
+    case S::PropertyId::Grain:
     case S::PropertyId::FillColor:
     case S::PropertyId::FillOpacity:
     case S::PropertyId::StrokeColor:
@@ -2180,6 +2206,8 @@ std::optional<Interval> RangeEvaluator::Impl::read_range(std::uint32_t r, std::i
       if (!bx) return std::nullopt;
       return bx->components[e.component];
     }
+    case S::ReadChannel::Seen: return unsupported(d, e.node, "where a layer is seen, by the camera, is not enclosed"), std::nullopt;
+    case S::ReadChannel::PlaceIn: return unsupported(d, e.node, "where one layer stands for another is not enclosed"), std::nullopt;
   }
   return invalid(d, e.node, "read " + std::to_string(r) + " has a channel or component this file does not know"),
          std::nullopt;

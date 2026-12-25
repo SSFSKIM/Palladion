@@ -374,8 +374,12 @@ class Lens:
 
     def slots(self, item, h, itself: bool = False) -> tuple[tuple, frozenset]:
         """What is in `h` as `item` begins, and by which changes. `itself`: for what `item` means by its own name."""
-        places = self.members.places(h, self.moment(item), itself=itself)[0]
-        return tuple(p.h for p in places), frozenset(id(p.by) for p in places if p.by is not None or p.beside is not None)
+        when = self.moment(item)
+        return tuple(self.members.members(h, when, itself=itself)), self.members.changes(h, when)
+
+    def changes(self, item, h) -> frozenset:
+        """The changes that put into `h` what is in it as `item` begins."""
+        return self.members.changes(h, self.moment(item))
 
     def at(self, item, handle, *, itself: bool | None = None) -> Stands:
         """What `handle` stands for as `item` begins: itself, or a stand-in with what is in it then."""
@@ -504,7 +508,7 @@ class Lens:
             check(views[id(item.mobject)])
         with settling():
             replay = getattr(item, "_replay_views", None)
-            if replay is not None and (changed or item._fills_anew()):
+            if replay is not None and (changed or item._says_anew()):
                 replay(views)
             if changed:
                 operands = {k: v for k, v in old.items() if id(v) in views and views[id(v)] is not v}
@@ -530,6 +534,7 @@ class Lens:
         if not redrawn and not left:
             return
 
+        made = compiler.shapes.made if redrawn else lambda n: n
         consumers, points, stays = {}, {}, {}
         frames = compiler.model_frames() or {}
 
@@ -547,7 +552,7 @@ class Lens:
                 if read.drawing is not None:
                     continue  # a change of shape's, taken once as it begins
                 consumers.setdefault(id(read.node), []).append((node, item))
-                if read.channel != "world" or read.captured or hasattr(node, CARRIER) or any(n is read.node for n in _above(node)):
+                if read.channel != "world" or read.captured or hasattr(node, CARRIER) or any(made(n) is read.node for n in _above(node)):
                     continue
                 if (play := redrawn.get(id(read.node))) is not None and item is not play and not before(item, play):
                     points[id(node), id(play)] = node, read.node, play

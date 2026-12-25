@@ -17,12 +17,16 @@
 #include "palladion/render/loop/engine.h"
 #include "palladion/render/regions/composite.h"
 
+namespace palladion::render::rows { class Package; }
+
 namespace palladion::render::source {
 
 // A program's controls. Everything that ships takes them as they are.
 struct Parts {
   // ActiveTiles: the view's storage goes back tile by tile, and the folds read only what is there.
   regions::ViewReads reads = regions::ViewReads::Whole;
+  // On Apple's GPUs a view's transparent layers in tile memory (view3d::Layers::TileMemory).
+  bool tile_layers = false;
   // The nodes that a source with TodayRoots::two_views asks for (Vulkan alone).
   bool two_views = false;
   bool under = true;  // register_shutter's
@@ -43,6 +47,8 @@ struct Parts {
   // Whether "coverage2d" keeps pictures of what stands still in a space that moves (Vulkan alone). Off until
   // the owner's preview of one picture doesn't pay for it (docs/doperpowers/specs/2026-12-23-n5-kept-layers-design.md).
   bool layers = false;
+  // Of the one scene that a program draws (SceneWorkers::brought): add_rows' tables, null for none.
+  std::shared_ptr<const rows::Package> rows{};
 };
 
 // Every node, form and output a package's frames use on a device class, frozen. Of the surfaces given as a formula, only
@@ -58,6 +64,13 @@ std::shared_ptr<const graph::RegistrySnapshot> add_kernels(const graph::Registry
 // another render epoch (package::render_epoch).
 std::shared_ptr<const graph::RegistrySnapshot> add_shaders(const graph::RegistrySnapshot&,
                                                            std::shared_ptr<const package::Package> shaders);
+
+// The registry with what works out the rows of a scene's tables for its copies (SceneWorkers::brought).
+std::shared_ptr<const graph::RegistrySnapshot> add_rows(const graph::RegistrySnapshot&, std::shared_ptr<const rows::Package> tables);
+
+// The registry with the nodes that draw layers in the world (cpp/render/world2d), for a scene that may have some
+// (Brought::world), and with Parts::layers' own: those are read from kept pictures. All of them are Vulkan's.
+std::shared_ptr<const graph::RegistrySnapshot> add_world(const graph::RegistrySnapshot&);
 
 // The registry with the nodes that a source with TodayRoots::two_views asks for (Parts::two_views). What the two have in
 // common they share, their compiled pipelines too.

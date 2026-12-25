@@ -252,14 +252,19 @@ class Members:
         """What is in `h` then."""
         return [p.h for p in self.places(h, when, itself=itself)[0]]
 
-    def places(self, h, when, *, itself: bool = False) -> tuple[list[Place], list]:
-        """The places in `h` then, and `(what it holds, what took the place of that and more)` for each it holds in part."""
+    def changes(self, h, when) -> frozenset:
+        """The changes, by their ids, that put into `h` what is in it then."""
+        return frozenset(id(p.by) for p in self.places(h, when, names=False)[0] if p.by is not None or p.beside is not None)
+
+    def places(self, h, when, *, itself: bool = False, names: bool = True) -> tuple[list[Place], list]:
+        """The places in `h` then, and `(what it holds, what took the place of that and more)` for each it holds in part.
+        `names`: with what each name given there means then."""
         its, grown = members_now(h), self._grown.get(id(h))
         if not self.named or grown is None and all(id(m) not in self.named for m in its):
             return [Place(m) for m in its], []
         line = vars(h).get("_made_turn")
-        return self._after([Place(self.name(m, when, itself=itself), given=m) if self._went(m, line) else Place(m)
-                            for m in its], when, of=h if grown else None)
+        return self._after([Place(self.name(m, when, itself=itself) if names else m, given=m) if self._went(m, line)
+                            else Place(m) for m in its], when, of=h if grown else None)
 
     def _went(self, h, line: int | None) -> bool:
         """Whether the script had put another in the place of `h` by that line, so that `h`, given there, is a name."""

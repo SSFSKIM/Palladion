@@ -745,6 +745,35 @@ TEST(ExternalStep, Refusal4ALeftSideValueWithNoEndingPiece) {
   }
 }
 
+TEST(ExternalStep, Refusal4AlsoThroughTheLayoutThatAStartAsksFor) {
+  // M starts at 5 from the place of one layer for another, both laid out at 5 for a camera that follows N.
+  CutScene s;
+  Package& p = s.f.s;
+  const auto n = s.f.tracker(0, "N"), m = s.f.tracker(0, "M"), camera = p.camera(), view = p.group();
+  p.pkg->composition->view_group = view;
+  p.base(camera, P::VerticalFov, constant({0.4}));
+  p.base(camera, P::Translation, expr({s.f.read(s.f.read_index(n)).id, p.b.constant(0).id, p.b.constant(20).id}));
+  const auto at = s.f.instant(5);
+  std::uint32_t layers[2];
+  for (std::uint32_t& l : layers) {
+    l = p.group(view);
+    auto e = std::make_unique<S::WorldLayerT>();
+    e->laid_out_at = std::make_unique<S::TimeAnchor>(S::TimeAnchorKind::IntervalStart, at);
+    p.pkg->composition->nodes[l]->world.push_back(std::move(e));
+    p.base(l, P::WorldChoice, constant({1}));
+    p.base(l, P::Distance, constant({10}));
+  }
+  s.f.follow(m, s.f.read(s.f.declare({.node = layers[0], .channel = S::ReadChannel::PlaceIn, .property = P::Translation, .component = 0, .frame = layers[1]})));
+  p.tween(m, P::Value, s.f.span(5, 3), from_current(), constant({1, 0}));
+  s.f.piece(n, 5, 3);
+  Fake fake;
+  Stage r;
+  Marks mk(s.hb);
+  mk.entry = {{s.f.track(n), 0u}};
+  r.go(s.f, mk, fake);
+  EXPECT_TRUE(r.refused_with("STEP_EXTERNAL_REFUSED", {"refusal 4", "frame 5", "N.value"})) << messages(r.d);
+}
+
 TEST(ExternalStep, Refusal5AnAdditiveLayerUnderAnExternalClip) {
   // An additive layer in force at any of a piece's samples [f0, f1]: over its span (how 0), ended
   // before it without release, still adding its end value (1), written at its last sample alone

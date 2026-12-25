@@ -205,11 +205,17 @@ class AnimationBuilder(Animation):
         for v in self._views.views.values():  # it says again whether each has a fill
             v._real.__dict__.get("_fill_said", {}).pop(self._made_seq, None)
         real = operand(self.mobject)
+        for name, _, _ in self._calls:  # a method of its class, whose parts by name an earlier morph has made others
+            if not hasattr(type(real), name) and hasattr(type(self.mobject), name):
+                raise NotImplementedError(
+                    f"TRANSFORM_CONSUMER: `.animate.{name}(...)` at {self.site[0]}:{self.site[1]}, of {self.mobject!r}, which "
+                    f"an earlier play has left showing another object: that is no {type(self.mobject).__name__}, and has no "
+                    f"{name}. Use ReplacementTransform(mob, other) for the earlier play, and other.animate.{name}(...) here.")
         replay = AnimationBuilder(real)(lag_ratio=self.lag_ratio)
         vars(replay)["_made_seq"] = self._made_seq  # the author's line, where `fills` answers
         token = PLACED_AGAIN.set(tuple(self.__dict__.get("_placed_in", ())))
         if "_placements" in vars(self):  # where `set(placement=...)` found each is to go
-            vars(replay).update(_placements_again=self._placements, _placements_of=self.mobject)
+            vars(replay).update(_placements_again=(self._placements, self.__dict__.get("_compiler")), _placements_of=self.mobject)
         try:
             for name, args, kwargs in self._calls:
                 getattr(replay, name)(*operand(args), **{k: operand(v) for k, v in kwargs.items()})
@@ -222,9 +228,15 @@ class AnimationBuilder(Animation):
         if "_order" in vars(replay):
             self._order = replay._order
 
-    def _fills_anew(self) -> bool:
-        """Whether an object the chain gives an opacity has a fill where it was recorded as having none, or the
-        other way round: a `Transform` before it says, once its members are paired."""
+    def _says_anew(self) -> bool:
+        """Whether its calls say other things of the film than they did at the author's line: an object the chain gives an
+        opacity has a fill where it was recorded as having none, or the other way round (a `Transform` before it says,
+        once its members are paired), or it puts back what an earlier play drew as another object."""
+        if "_placements" in vars(self):
+            from . import pose
+
+            if pose.unlike_its_node(self):
+                return True
         return any(v.__dict__["_unfilled"] == fills(v._real, self._made_seq) for v in self._views.views.values()
                    if "_unfilled" in v.__dict__ and ("fill_opacity" not in v._paint or v.__dict__.get("_as_filled")))
 
@@ -242,7 +254,7 @@ class AnimationBuilder(Animation):
         if "_placements" in vars(self):
             from . import pose
 
-            pose.check(self)
+            pose.check(self, compiler)
         refuse_filled_since(compiler, self, self._left_unfilled(), "`.animate.set_opacity`", chain=True)
         for node in dict.fromkeys(self._ends_nodes):
             for w in compiler.writers(node, "geometry"):
@@ -2049,6 +2061,10 @@ class _View:
             if material:
                 name = MATERIAL_PAINT[name]
                 if name == "base_color":
+                    if self.node.shader is not None:
+                        from palladion.three_d.materials import refuse_beside
+
+                        refuse_beside(type(self).__name__, "color", self.node.shader)
                     if any(m.kind == "color" for m in self.node.maps):
                         raise NotImplementedError("a surface's colour is an image, which does not change into one colour yet: "
                                                   "show another surface in its place (`P.FadeTransform`), or `.set_color(...)` at once")

@@ -14,6 +14,7 @@
 #include <unordered_map>
 
 #include "palladion/render/coverage2d/image.h"
+#include "palladion/render/coverage2d/transfer.h"
 #include "palladion/render/tier0/fixed.h"
 #include "palladion/scene/compose.h"
 #include "palladion/scene/stop_colours.h"
@@ -245,7 +246,29 @@ std::shared_ptr<const ColourList> make_list(const scene::StopList& stops, schema
 }
 
 // ------------------------------------------------------------------ a gradient at a pixel
-C4 gradient_at(uint32_t what, const PlacedGradient& g, float opacity, float x, float y) {
+// The colour at t, a pixel covering `extent` of it, `light` being the grain's there: between its two stops t goes over in grain.
+F4 grained_at(const List& list, const PlacedGradient& g, uint32_t spread, float t, float extent, float light) {
+  float q = std::clamp(t, 0.f, 1.f);
+  if (spread == SPREAD_REPEAT) q = t - std::floor(t);
+  if (spread == SPREAD_REFLECT) {
+    q = t - 2.f * std::floor(.5f * t);
+    if (q > 1.f) q = 2.f - q;
+  }
+  uint32_t i = 0;
+  const uint32_t n = uint32_t(g.stops.size());
+  while (i < n && !(q < g.stops[i])) ++i;
+  const float from = i == 0 ? 1.f : g.stops[i - 1], to = i == n ? 0.f : g.stops[i], half = .5f * extent;
+  if (!(q - half >= from && q + half <= to)) return list.mean(spread, t, extent);  // over a stop, where it may jump
+  const float wide = to - from, per = inverse(wide), part = extent * per;
+  const float much = g.strength * (1.f - part), over = inverse(std::max(1.f - much, part));
+  const float f = std::clamp(.5f + (((q - from) * per - .5f) + much * (light - .5f)) * over, 0.f, 1.f);
+  List::Piece p;
+  const float at = std::min(from + f * wide, std::bit_cast<float>(std::bit_cast<uint32_t>(to) - 1));  // short of what may begin there
+  list.find(at, p);
+  return p.at(at);
+}
+
+C4 gradient_at(uint32_t what, const PlacedGradient& g, std::span<const PlacedPicture> pictures, float opacity, float x, float y) {
   const auto real = [&](size_t at) { return std::bit_cast<float>(g.place[at]); };
   const auto form = [&](float a, float b, float c) { return (a * x + b * y) + c; };
   const uint32_t spread = PAINT_SPREAD(what);
@@ -263,7 +286,7 @@ C4 gradient_at(uint32_t what, const PlacedGradient& g, float opacity, float x, f
   const List list{g.list->words.data(), g.list->entries(), PAINT_BITS(what)};
   F4 c;
   bool plain = false;
-  if (what & PLACE_PLAIN) {
+  if (what & PLACE_PLAIN && g.stops.empty()) {
     float q = std::clamp(t, 0.f, 1.f);
     if (spread == SPREAD_REPEAT) q = t - std::floor(t);
     if (spread == SPREAD_REFLECT) {
@@ -295,11 +318,16 @@ C4 gradient_at(uint32_t what, const PlacedGradient& g, float opacity, float x, f
       const float ex = g.form[0] + per(dx) * dx, ey = g.form[1] + per(dy) * dy, slope = (ex * ex + ey * ey) + 0x1p-60f;
       extent = std::min(slope * inverse_root(slope), extent);
     }
-    c = list.mean(spread, t, std::max(extent, 0x1p-20f));
+    extent = std::max(extent, 0x1p-20f);
+    if (!g.stops.empty()) {
+      const C4 of = image_at(pictures[g.grain], {1, 1, 1, 1}, x, y);
+      c = grained_at(list, g, spread, t, extent, float(((of[0] + of[1]) + of[2]) >> 4) * (1.f / 3145728));
+    } else c = list.mean(spread, t, extent);
   }
   const float alpha = what & PAINT_OPAQUE ? 1.f : std::clamp(c[3] * kWhole, 0.f, 1.f);
   C4 r;
-  for (size_t k = 0; k < 3; ++k) r[k] = fixed(std::clamp(c[k] * kWhole, 0.f, alpha) * opacity);
+  const float lit = opacity * g.light;
+  for (size_t k = 0; k < 3; ++k) r[k] = fixed(std::clamp(c[k] * kWhole, 0.f, alpha) * lit);
   r[3] = fixed(alpha * opacity);
   return r;
 }
@@ -446,14 +474,14 @@ std::shared_ptr<const ColourList> colour_list(const scene::StopList& stops, sche
 }
 
 bool Paints::plain() const {
-  return !base && std::ranges::all_of(draws, &Paint::plain);
+  return !base && !above && std::ranges::all_of(draws, &Paint::plain);
 }
 
-C4 base_colour(const scene::Vec3& encoded) {
+C4 base_colour(const scene::Vec3& encoded, bool above) {
   C4 c;
   for (size_t k = 0; k < 3; ++k) {
     if (!(encoded[k] >= 0 && encoded[k] <= 1)) throw std::invalid_argument("coverage2d: a background outside [0, 1]");
-    c[k] = tier0::to_fixed(encoded[k]);
+    c[k] = tier0::to_fixed(above ? encoded[k] / kAboveWhite : encoded[k]);
   }
   c[3] = kOne;
   return c;
@@ -520,6 +548,16 @@ Paint paint_of(const scene::Draw2& d, const scene::Affine2d& px, int width, int 
   placed.list = list;
   gradients.push_back(std::move(placed));
   return p;
+}
+
+void light_paint(Paint& p, std::vector<PlacedGradient>& gradients, float brightness, bool above) {
+  if (!(brightness >= 0 && (above || brightness <= 1))) throw std::invalid_argument("coverage2d: a brightness that is below 0, or above 1 in a step that stops at white");
+  float by = brightness == 1 ? 1.f : encode(brightness);
+  if (above) by = std::min(by, kAboveWhite) / kAboveWhite, p.what = (p.what & ~(15u << 4)) | BLEND_ABOVE(p.blend()) << 4;
+  if (by == 1) return;
+  if (p.kind() == PAINT_LINEAR || p.kind() == PAINT_RADIAL) gradients[p.gradient].light = by, p.what |= PAINT_PLACED | PAINT_RARE;
+  else
+    for (size_t k = 0; k < 3; ++k) p.color[k] *= by;
 }
 
 namespace {
@@ -658,7 +696,7 @@ std::array<float, 4> alphas(const PlacedPicture& p, uint32_t what, float x, floa
 }
 
 // coverage2d_field.slang.
-C4 field_at(uint32_t what, std::span<const PlacedPicture> sets, std::span<const PlacedPicture> all, float opacity, const RestPlace& at_rest) {
+C4 field_at(uint32_t what, std::span<const PlacedPicture> sets, std::span<const PlacedPicture> all, const std::array<float, 4>& by, const RestPlace& at_rest) {
   const auto [x, y, turn] = at_rest;
   const std::span<const uint32_t> head = sets[0].place;
   const auto real = [](std::span<const uint32_t> w, size_t at) { return std::bit_cast<float>(w[at]); };
@@ -713,8 +751,8 @@ C4 field_at(uint32_t what, std::span<const PlacedPicture> sets, std::span<const 
   const F4 c = edge_colour(list, {real(head, FIELD_PER), real(head, FIELD_START), real(head, FIELD_PLAIN)}, std::clamp(d * per, -0x1p20f, 0x1p20f), slope * per, grain);
   const float alpha = std::clamp(c[3] * kWhole, 0.f, 1.f);
   C4 out;
-  for (size_t k = 0; k < 3; ++k) out[k] = fixed(std::clamp(c[k] * kWhole, 0.f, alpha) * opacity);
-  out[3] = fixed(alpha * opacity);
+  for (size_t k = 0; k < 3; ++k) out[k] = fixed(std::clamp(c[k] * kWhole, 0.f, alpha) * by[k]);
+  out[3] = fixed(alpha * by[3]);
   return out;
 }
 
@@ -736,9 +774,8 @@ static RestPlace place_of(const Paint& p, const Paints& of, int x, int y) {
   return p.what & PAINT_BENT ? rest_at(of.nets[p.net - 1].words, x, y) : RestPlace{float(x), float(y)};
 }
 
-C4 colour_at(const Paint& p, const Paints& of, int px, int py) {
+static C4 paint_at(const Paint& p, const Paints& of, int px, int py, const RestPlace& at_rest) {
   C4 c;
-  const RestPlace at_rest = place_of(p, of, px, py);
   const auto [x, y, turn] = at_rest;
   if (p.kind() == PAINT_PICTURE) {
     const PlacedPicture& at = of.pictures[p.gradient];
@@ -752,15 +789,25 @@ C4 colour_at(const Paint& p, const Paints& of, int px, int py) {
     for (size_t k = 0; k < 4; ++k) c[k] = fixed(v[p.what & PICTURE_COLOUR ? k : 3] * p.color[k]);
     return c;
   }
-  if (p.kind() == PAINT_FIELD) return field_at(p.what, of.pictures.subspan(p.gradient), of.pictures, p.color[3], at_rest);
-  if (p.kind() == PAINT_FORM) return form_at(of.forms[p.gradient], of.pictures, p.what, p.color[3], px, py, at_rest);
+  if (p.kind() == PAINT_FIELD) return field_at(p.what, of.pictures.subspan(p.gradient), of.pictures, p.color, at_rest);
+  if (p.kind() == PAINT_FORM) return form_at(of.forms[p.gradient], of.pictures, p.what, p.color, px, py, at_rest);
   if (p.kind() == PAINT_IMAGE) return image_at(of.pictures[p.gradient], p.color, x, y);
   const auto gradients = of.gradients;
-  if (p.kind() == PAINT_SOLID) {
+  if (p.kind() == PAINT_SOLID || p.kind() == PAINT_SOFT) {
     for (size_t k = 0; k < 4; ++k) c[k] = tier0::to_fixed(p.color[k]);
     return c;
   }
-  return gradient_at(p.what, gradients[p.gradient], p.color[3], x, y);
+  return gradient_at(p.what, gradients[p.gradient], of.pictures, p.color[3], x, y);
+}
+
+C4 colour_at(const Paint& p, const Paints& of, int px, int py) {
+  const RestPlace at_rest = place_of(p, of, px, py);
+  C4 c = paint_at(p, of, px, py, at_rest);
+  if (p.what & PAINT_EDGE) {
+    const C4 by = edge_at(of.edges[p.edge - 1], of.pictures, px, py, at_rest);
+    for (size_t k = 0; k < 4; ++k) c[k] = mul_fixed(c[k], by[k]);
+  }
+  return c;
 }
 
 std::array<float, 4> keep_of(const Paint& p, const Paints& of, const C4& c, int px, int py) {
@@ -784,7 +831,9 @@ uint32_t isqrt(uint64_t v) {
 }
 }  // namespace
 
-C4 blend(uint32_t mode, const C4& d, const C4& s) {
+C4 blend(uint32_t named, const C4& d, const C4& s) {
+  const bool above = BLEND_IS_ABOVE(named);
+  const uint32_t mode = above ? named - 8 : named;
   C4 r;
   if (mode == BLEND_NORMAL) {
     tier0::blend_fixed(r.data(), d.data(), s.data());
@@ -802,12 +851,22 @@ C4 blend(uint32_t mode, const C4& d, const C4& s) {
   }
   const uint32_t as = s[3], ab = d[3], both = mul_fixed(as, ab);
   for (size_t k = 0; k < 3; ++k) {
+    uint32_t cs = s[k], cb = d[k], rest = 0, t = 0;
+    if (above && mode != BLEND_MULTIPLY) {
+      // The formulas are for what lies up to white. The rest of the colour is added to what they give, and the rest of the
+      // one below too: under these two as far as the colour above leaves it, or is itself. Split where nothing is rounded,
+      // so that what paints nothing leaves the colour below as it is.
+      const uint32_t over = cs, under = cb;
+      constexpr uint32_t kEven = ~((1u << ABOVE_BITS) - 1);
+      cs = std::min(over << ABOVE_BITS, as & kEven), cb = std::min(under << ABOVE_BITS, ab & kEven);
+      const uint32_t left = under - (cb >> ABOVE_BITS);
+      rest = over - (cs >> ABOVE_BITS) + (mode == BLEND_SCREEN ? left : mul_fixed(left, kOne - as + cs));
+    }
     // Below an added light the colour may be more than its alpha.
-    const uint32_t cs = s[k], cb = d[k], in = std::min(cb, ab), own = std::min(cs, as);
-    uint32_t t = 0;
+    const uint32_t in = std::min(cb, ab), own = std::min(cs, as);
     switch (mode) {
       case BLEND_SCREEN: t = mul_fixed(cs, ab) + mul_fixed(cb, as) - std::min(mul_fixed(cs, cb), mul_fixed(cb, as)); break;
-      case BLEND_MULTIPLY: t = mul_fixed(cs, cb); break;
+      case BLEND_MULTIPLY: t = mul_fixed(above ? cs << ABOVE_BITS : cs, cb); break;
       case BLEND_DARKEN: t = std::min(mul_fixed(cs, ab), mul_fixed(cb, as)); break;
       case BLEND_LIGHTEN: t = std::max(mul_fixed(cs, ab), mul_fixed(cb, as)); break;
       case BLEND_OVERLAY:
@@ -825,7 +884,9 @@ C4 blend(uint32_t mode, const C4& d, const C4& s) {
         t = mul_fixed(t, ab);
       }
     }
-    r[k] = std::min(t + mul_fixed(cs, kOne - ab) + mul_fixed(cb, kOne - as), kOne);
+    t = t + mul_fixed(cs, kOne - ab) + mul_fixed(cb, kOne - as);
+    if (above && mode != BLEND_MULTIPLY) t = ((t + (1u << ABOVE_BITS >> 1)) >> ABOVE_BITS) + rest;
+    r[k] = std::min(t, kOne);
   }
   r[3] = as + mul_fixed(kOne - as, ab);
   return r;
@@ -857,6 +918,13 @@ std::array<uint64_t, PLACE_ADDRESSES> PaintTable::addresses(size_t place, uint64
   return out;
 }
 
+// A row's PAINT_MORE.
+static uint32_t more_of(uint32_t kind, uint32_t gradient, uint32_t net, const PaintTable& t) {
+  if (kind == PAINT_FIELD) return t.pictures[gradient];
+  if (kind == PAINT_LINEAR || kind == PAINT_RADIAL) return t.at[gradient][0];
+  return kind == PAINT_FORM || !net ? 0 : t.nets[net - 1];
+}
+
 PaintTable paint_table(const Paints& paints, size_t row_words, const ResidentPlaces* resident) {
   PaintTable t;
   std::map<const ColourList*, uint32_t> named;
@@ -880,10 +948,17 @@ PaintTable paint_table(const Paints& paints, size_t row_words, const ResidentPla
   for (const auto& g : paints.gradients) {
     const uint32_t list = listed(*g.list);
     uint32_t at = std::bit_cast<uint32_t>(g.reach);
-    if (g.net || std::ranges::any_of(g.place, [](uint32_t w) { return w != 0; })) {  // a radial one's
+    const bool lit = g.light != 1 || !g.stops.empty();
+    if (g.net || lit || std::ranges::any_of(g.place, [](uint32_t w) { return w != 0; })) {  // a radial one's
       std::vector<uint32_t> words(g.place.begin(), g.place.end());
       words[PLACE_REACH] = at;
-      if (g.net) words.resize(PLACE_WORDS + 4), words[PLACE_NET] = t.nets[g.net - 1];
+      if (g.net || lit) words.resize(PLACE_WORDS + 4), words[PLACE_LIGHT] = std::bit_cast<uint32_t>(g.light);
+      if (g.net) words[PLACE_NET] = t.nets[g.net - 1];
+      if (!g.stops.empty()) {
+        words[PLACE_GRAIN] = g.grain * (PICTURE_WORDS / 4), words[PLACE_STOPS] = uint32_t(g.stops.size());
+        words.push_back(std::bit_cast<uint32_t>(g.strength));
+        for (const float s : g.stops) words.push_back(std::bit_cast<uint32_t>(s));
+      }
       at = put(words);
     }
     t.at.push_back({at, list});
@@ -920,28 +995,34 @@ PaintTable paint_table(const Paints& paints, size_t row_words, const ResidentPla
       t.sources.push_back(std::move(s));
     }
   }
+  for (const PlacedEdge& e : paints.edges) {
+    std::vector<uint32_t> words = e.words;
+    words[EDGE_MORE] = more_of(e.kind, e.gradient, e.net, t);
+    if (e.list) words[EDGE_COLOURS] = listed(*e.list);
+    t.edges.push_back(put(words));
+  }
   return t;
 }
 
 std::array<uint32_t, PAINT_WORDS> paint_row(const Paint& p, const Paints& of, const PaintTable& t) {
   std::array<uint32_t, PAINT_WORDS> r{};
-  if (p.kind() == PAINT_SOLID) {
+  if (p.kind() == PAINT_SOLID || p.kind() == PAINT_SOFT) {
     for (size_t k = 0; k < 4; ++k) r[k] = tier0::to_fixed(p.color[k]);
     r[PAINT_KEEP] = std::bit_cast<uint32_t>(1.f - p.color[3]);
   } else if (p.pictured()) {
     for (size_t k = 0; k < 4; ++k) r[k] = std::bit_cast<uint32_t>(p.color[k]);
     r[PAINT_AT] = t.pictures[p.gradient];
-    if (p.net) r[PAINT_MORE] = t.nets[p.net - 1];
   } else if (p.kind() == PAINT_FIELD) {
-    r[3] = std::bit_cast<uint32_t>(p.color[3]);
-    r[PAINT_AT] = t.lists[p.gradient], r[PAINT_MORE] = t.pictures[p.gradient];
+    for (size_t k = 0; k < 4; ++k) r[k] = std::bit_cast<uint32_t>(p.color[k]);
+    r[PAINT_AT] = t.lists[p.gradient];
   } else if (p.kind() == PAINT_FORM) {
-    r[3] = std::bit_cast<uint32_t>(p.color[3]);
+    for (size_t k = 0; k < 4; ++k) r[k] = std::bit_cast<uint32_t>(p.color[k]);
     r[PAINT_AT] = t.forms[p.gradient];
   } else {
     for (size_t k = 0; k < 4; ++k) r[k] = std::bit_cast<uint32_t>(k < 3 ? of.gradients[p.gradient].form[k] : p.color[3]);
-    r[PAINT_AT] = t.at[p.gradient][1], r[PAINT_MORE] = t.at[p.gradient][0];
+    r[PAINT_AT] = t.at[p.gradient][1];
   }
+  r[PAINT_MORE] = p.edge ? t.edges[p.edge - 1] : more_of(p.kind(), p.gradient, p.net, t);
   r[PAINT_ENTITY] = p.entity;
   r[PAINT_WHAT] = p.what;
   return r;

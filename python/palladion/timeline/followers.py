@@ -94,7 +94,7 @@ class Followers:
     def go_over(self) -> None:
         """Rewrites the reads of what something takes the place of. After presence: its clips are read too."""
         from .presence import _read_targets
-        from .view import _replace_reads
+        from .view import replace_reads
 
         if not self.members.moments:
             return
@@ -115,7 +115,7 @@ class Followers:
                         if self._seen_after(n, e.change.item):
                             raise
             if new:
-                _replace_reads(n, lambda e, new=new: new.get(e.owner) if e.op == X.Op.Read else None, alone=True)
+                replace_reads(n, lambda e, new=new: new.get(e.owner) if e.op == X.Op.Read else None, alone=True)
                 self._reads.pop(id(n), None)
 
     # -- what is read --------------------------------------------------------------------------------------

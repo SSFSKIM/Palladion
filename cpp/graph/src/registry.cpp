@@ -41,6 +41,7 @@ bool runs_too(const Executable& a, const std::shared_ptr<const gpu::ShaderModule
   const auto module = [](const auto& p) { return std::visit([](const auto& d) { return d.module; }, p); };
   const auto entries = [](const auto& p) -> std::pair<std::string, std::string> {
     if (const auto* c = std::get_if<gpu::ComputePipelineDesc>(&p)) return {c->entry, {}};
+    if (const auto* t = std::get_if<gpu::TilePipelineDesc>(&p)) return {t->entry, {}};
     const auto& r = std::get<gpu::RenderPipelineDesc>(p);
     return {r.vertex, r.fragment};
   };
@@ -457,6 +458,9 @@ void register_graph_tuning(Registry& r) {
   r.add_tuning({"no_reuse", constant(0), {0, 1}});
   r.add_tuning({"stream_steps", constant(0), {0, 1}});
   r.add_tuning({"timed", constant(0), {0, 1}});
+  // L4: the scratch that works ordered abreast (Fragment::abreast) may hold together; 0 orders none so. Of a step of 2D
+  // drawing it is 1 to 10 MB, and where it is much more the waits that are saved are little beside the work.
+  r.add_tuning({"abreast_bytes", constant(std::uint64_t(64) << 20), {0, std::uint64_t(1) << 20, std::uint64_t(64) << 20}});
   r.add_tuning({"lists_per_frame", constant(1), {1, 2, 3, 4}});
   r.add_tuning({"slot_bytes_limit", [](const gpu::DeviceFacts& f, gpu::DeviceClass) { return f.limits.maxSlotBytes; },
                 {std::uint64_t(1) << 16, std::uint64_t(1) << 20, std::uint64_t(1) << 24}});
