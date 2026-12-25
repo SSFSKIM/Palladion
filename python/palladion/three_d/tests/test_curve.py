@@ -95,6 +95,20 @@ def test_stretches_make_the_same_tube():
         assert s.shape[0][:, 2].min() > -0.03
 
 
+def test_a_stretch_that_is_half_drawn_lies_on_its_curve():
+    # A wide arc and a line that turns sideways between far points: drawn on, a piece is as short along z as it has come.
+    arc = 3 * np.stack([np.sin(np.linspace(0, 2, 60)), np.cos(np.linspace(0, 2, 60)), 0 * np.linspace(0, 2, 60)], 1)
+    _, _, pieces = tubes.stretches(arc, 0.007, 12)
+    assert 10 < len(pieces) < 60
+    for s in pieces:
+        for part in (0.1, 0.5, 0.9):
+            line = s.shape[0].reshape(-1, 3)[:-1] * (1, 1, part) @ s.turn.T + s.place
+            away = np.abs(np.linalg.norm(line, axis=1) - 3)
+            assert away.max() < 0.007 + 0.6 / 270, (s.first, part)
+    straight = np.linspace((0, 0, 0), (4, 1, 0), 50)
+    assert len(tubes.stretches(straight, 0.007, 12)[2]) == 1
+
+
 def surface(curve, values=()) -> np.ndarray:
     """The points of a formula's tube, by the values its trackers are given."""
     node = curve.node

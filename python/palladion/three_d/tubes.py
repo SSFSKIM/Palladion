@@ -14,6 +14,7 @@ from . import shapes
 _CORNER = math.radians(30)  # points whose line turns by more have a corner there, by less a bend
 _STEP = math.radians(15)  # of the rings that go round a corner
 _BEND = math.radians(15)  # of a piece that is drawn on
+_STRAY = 0.5  # pixels, as PIXELS_PER_UNIT has them, that such a piece's line may lie beside a straight one
 
 
 def _unit(v: np.ndarray) -> np.ndarray:
@@ -192,7 +193,9 @@ def tube(points: np.ndarray, radius: float, sides: int, closed: bool = False) ->
 
 
 class Stretch(NamedTuple):
-    """A piece of a tube, nearly straight, that starts at the origin and runs along its own z: drawn on by its size in z."""
+    """A piece of a tube, nearly straight, that starts at the origin and runs along its own z: drawn on by its size in z. How
+    far its line lies beside that axis stays the same however short it is, so a piece that is no straight line would stand off
+    the curve in a hook while it is drawn, and sweep a flap over the picture under a shutter."""
 
     first: float  # which point it starts at, and which it ends at
     last: float
@@ -202,21 +205,26 @@ class Stretch(NamedTuple):
 
 
 def stretches(points: np.ndarray, radius: float, sides: int, closed: bool = False) -> tuple:
-    """`tube` in pieces that turn by at most `_BEND` each, every one with a round end; the round start before them; and the
-    rest of the tube after that start, as one."""
+    """`tube` in pieces that turn by at most `_BEND` each and stray at most `_STRAY` from a straight line, every one with a
+    round end; the round start before them; and the rest of the tube after that start, as one."""
     at, middles, directions, out = _rings(points, sides, closed)
     lid = _lid(out[0], directions[0], -1.0)[::-1]
     start = shapes.Shape(*_skin(np.repeat(middles[:1], len(lid) + 1, 0), np.concatenate([lid, out[:1]]), radius))
     lid = _lid(out[-1], directions[-1], 1.0)
     about = np.concatenate([_about(points, at, directions, out, radius, closed), radius * lid])
     rest = shapes.Shape(*_skin(np.concatenate([middles, np.repeat(middles[-1:], len(lid), 0)]), np.concatenate([out, lid]), radius, about))
+
+    def strays(a, b):
+        chord, on = _unit(middles[b] - middles[a]), middles[a + 1:b] - middles[a]
+        return np.linalg.norm(on - (on @ chord)[:, None] * chord, axis=1).max(initial=0.0) * shapes.PIXELS_PER_UNIT > _STRAY
+
     found, a = [], 0
     while at[a] < at[-1]:
         b = a + 1
         while at[b] == at[a]:
             b += 1
         way = directions[b]
-        while b < len(at) - 1 and at[b + 1] != at[b] and directions[b + 1] @ way > math.cos(_BEND):
+        while b < len(at) - 1 and at[b + 1] != at[b] and directions[b + 1] @ way > math.cos(_BEND) and not strays(a, b + 1):
             b += 1
         chord = middles[b] - middles[a]
         q = quaternion_matrix(direction_turn(chord, float(np.linalg.norm(chord))))
