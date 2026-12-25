@@ -114,8 +114,9 @@ struct Closed3 {
   eval::Mat4 world{};
 };
 /// What frames share of a part (D21): its run, by draw of it what Around asks, where the scene has a light it is for, and
-/// its draws that shut a space in, with the box round each in the scene apart, as every frame looks through those.
+/// its draws that shut a space in, with a box in the scene round each kTogether of them, which every frame looks through.
 struct Shown3 {
+  static constexpr std::size_t kTogether = 16;
   std::shared_ptr<const Run3> run;
   std::vector<Drawn3> drawn;
   std::vector<eval::Bounds> around;

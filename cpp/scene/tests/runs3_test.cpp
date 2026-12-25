@@ -208,10 +208,10 @@ TEST(SceneRuns3, AFramesHashIsItsOwnWhoeverDescribesItAndInWhateverOrder) {
 }
 
 /// A camera that goes through things that shut a space in, in this node order:
-///   12 stones; a room it crosses; a room it passes close by; a room that is stated to be drawn from outside alone; a ball
+///   20 stones; a room it crosses; a room it passes close by; a room that is stated to be drawn from outside alone; a ball
 ///   round everything: a run that stands. A room that rides with the camera, and one that a clip takes over it.
 struct Rooms {
-  static constexpr std::uint32_t kStones = 12;
+  static constexpr std::uint32_t kStones = 20;
   std::uint32_t crossed = 0, passed = 0, outside = 0, ball = 0, riding = 0, falling = 0;  // entities
   std::unique_ptr<Built> built;
   std::shared_ptr<const OpenedScene> scene, whole;  // whole: every step taken as varying, so that no run is shared

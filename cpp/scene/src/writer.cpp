@@ -3270,7 +3270,8 @@ const Standing<Shown3>* Writer::shared_run3(std::uint32_t x) {
       if (boxes_) shown.drawn.push_back({i, node(sc, i).local_bounds});
       if (prep(i).closed && !d->copied) {
         shown.closed.push_back({std::uint32_t(draws.size()), node(sc, i).local_bounds, world(at(sc, i), Reader::W9)});
-        shown.around.push_back(eval::world_bounds(shown.closed.back().local, shown.closed.back().world));
+        if (shown.closed.size() % Shown3::kTogether == 1) shown.around.emplace_back();
+        hold(shown.around.back(), eval::world_bounds(shown.closed.back().local, shown.closed.back().world));
       }
       draws.push_back(std::move(*d));
     }
@@ -3282,11 +3283,12 @@ const Standing<Shown3>* Writer::shared_run3(std::uint32_t x) {
 
 std::shared_ptr<const Run3> Writer::seen_run3(std::uint32_t x, const Shown3& shown, std::shared_ptr<const Run3> run) {
   std::vector<std::uint32_t> in;
-  for (std::size_t k = 0; k < shown.around.size(); ++k)
-    if (eval::meet(shown.around[k], eye3_)) {
-      const Closed3& c = shown.closed[k];
-      if (std::ranges::any_of(eyes3_, [&](const eval::Bounds& eye) { return eval::holds_eye(c.local, c.world, eye); })) in.push_back(c.draw);
-    }
+  for (std::size_t b = 0; b < shown.around.size(); ++b)
+    if (eval::meet(shown.around[b], eye3_))
+      for (std::size_t k = b * Shown3::kTogether, end = std::min(k + Shown3::kTogether, shown.closed.size()); k < end; ++k) {
+        const Closed3& c = shown.closed[k];
+        if (std::ranges::any_of(eyes3_, [&](const eval::Bounds& eye) { return eval::holds_eye(c.local, c.world, eye); })) in.push_back(c.draw);
+      }
   if (in.empty()) return run;
   Inside3& held = ctx_.inside3[x];
   if (held.is(run->serial, in)) return held.run;
