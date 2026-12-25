@@ -234,7 +234,7 @@ void put_glass(const view3d::FrameData& view, Frame& f) {
   const scene::Scene3& s = *view.source->scene3;
   for (std::uint32_t i = 0; i < s.draw_count; ++i) {
     const scene::Draw3& d = s.draw(i);
-    if ((!d.translucent && !scene::has_holes(d)) || !rays::Casters::blocks(d, true)) continue;
+    if ((!d.translucent && !scene::has_holes(d)) || !rays::Casters::blocks(d)) continue;
     regions::Box local;  // of a formula surface's reach the CPU knows nothing
     local.lo.fill(float(-kFar)), local.hi.fill(float(kFar));
     if (d.kind == scene::Draw3::Kind::Mesh) local = view.mesh(i).bounds;
