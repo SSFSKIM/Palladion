@@ -2059,7 +2059,7 @@ class Surface(Node):
     ("flat" is what a mesh without any is). A mesh keeps its shape: what should bend or grow over time is a
     function that reads time() or a tracker.
 
-    `casts_shadows` False: it throws no shadow.
+    `casts_shadows` False: it keeps no light out, a lamp's or the sky's. It is seen, and lit, as any other.
 
     `maps`: the images on it (SurfaceMap), in the order of SURFACE_MAPS, each on an ImagePaint that is in the scene, as a
     child of the surface is. A mesh lies them by `uvs`, two numbers for each position, v upwards, or by `uvs2`; a normal's

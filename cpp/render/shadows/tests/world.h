@@ -77,7 +77,7 @@ struct Ask {
 
 inline Variant variant(const Ask& ask, const scene::FrameDescription& d, std::size_t scenes) {
   bool opaque = false;
-  d.scene3->each_draw([&](U, const scene::Draw3& w) { opaque |= rays::Casters::blocks(w, false) && !w.translucent && !scene::has_holes(w); });
+  d.scene3->each_draw([&](U, const scene::Draw3& w) { opaque |= rays::Casters::blocks(w) && !w.translucent && !scene::has_holes(w); });
   return {scenes == 2 || !opaque ? taken_by(*d.scene3) : view3d::Takes{}, ask.whole ? movers(d, ask.step) : Movers{}};
 }
 
