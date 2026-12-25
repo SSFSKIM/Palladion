@@ -7,6 +7,7 @@
 #include <cmath>
 #include <cstdlib>
 #include <mutex>
+#include <random>
 #include <sstream>
 #include <thread>
 
@@ -212,6 +213,43 @@ TEST(Images, DrawnSmaller) {
 }
 
 TEST(Agree, Images) { agree({.strokes = true, .gradients = false, .groups = false, .images = true}, 700001, 50, 12); }
+// A strip with a narrow soft edge on a floor that is seen as far as past its horizon: the edge's lines have an end back there.
+TEST(Tilts, ASoftEdgePastTheHorizon) {
+  std::mt19937_64 r(5);
+  std::uniform_real_distribution<double> unit(0, 1);
+  const std::function<double()> random = [&] { return unit(r); };
+  for (int k = 0; k < 16; k += testing::kShare) {
+    Picture f;
+    f.width = f.height = 12;
+    f.tilts.push_back({1, 0, 6, 0, 0, 1.5, 0, -0.1, 1});  // (x, y) to (6 + x / w, 1.5 / w), w = 1 - y / 10
+    const double x0 = -0.4 - k / 64.0, x1 = 0.7;
+    f.regions.push_back({{{{-30, -30}, {{1, {P2{30, -30}}}, {1, {P2{30, 40}}}, {1, {P2{-30, 40}}}}, true}}});
+    f.regions.back().tilt = 0;
+    Draw d;
+    d.tilt = 0;
+    d.paint.color = {1, 1, 1, 1};
+    auto e = std::make_shared<SoftEdge>();
+    e->outline = {{{{x0, -20}, {{1, {P2{x1, -20}}}, {1, {P2{x1, 35}}}, {1, {P2{x0, 35}}}}, true}}};
+    e->softness = 0.01;
+    d.edge = e;
+    f.draws.push_back(d);
+    const OverlayImage image = Overlay(f).draw(Ground::Nothing);
+    for (const auto& [x, j] : {std::pair(x0, 2), std::pair(x0, 4), std::pair(x1, 3), std::pair(x1, 5)}) {
+      const int i = int(std::floor(6 + x * (j + 0.5) / 1.5));
+      double sum = 0, squares = 0;
+      constexpr int sets = 16, side = 60;
+      for (int s = 0; s < sets; ++s) {
+        double part = 0;
+        for (int y = 0; y < side; ++y)
+          for (int u = 0; u < side; ++u) part += at_point(f, {i + (u + unit(r)) / side, j + (y + unit(r)) / side}, false, &random).a / (side * side);
+        sum += part, squares += part * part;
+      }
+      const double mean = sum / sets, error = std::sqrt(std::max(0.0, squares / sets - mean * mean) / (sets - 1));
+      const std::size_t v = std::size_t(j * 12 + i) * 4 + 3;
+      EXPECT_NEAR(255 * image.rgba[v], 255 * mean, 255 * 6 * error + double(image.error[v]) + 0.02) << k << " pixel " << i << "," << j << " stated " << image.error[v];
+    }
+  }
+}
 // Laid down as they were seen on a plane.
 TEST(Agree, Tilted) { agree({.strokes = true, .gradients = true, .groups = true, .tilts = true}, 2200001, 40, 12); }
 TEST(Agree, TiltedPaints) { agree({.strokes = true, .gradients = false, .groups = false, .images = true, .nets = true, .lit = true, .edges = true, .tilts = true}, 2300001, 20, 12); }
@@ -268,6 +306,80 @@ TEST(Blur, ABoxAlongOneAxis) {
               }
             }
         }
+}
+// What is thinner than a pixel across the one axis that a picture is blurred along: a stripe between two hard stops, a row
+// of an image, a needle on a shape's side, a soft edge's end, and the streaks of a source that is one itself, the other way.
+TEST(Blur, WhatIsThinAcrossAStreak) {
+  std::mt19937_64 r(3);
+  std::uniform_real_distribution<double> unit(0, 1);
+  const std::function<double()> random = [&] { return unit(r); };
+  const auto box = [](Picture& f, double x0, double y0, double x1, double y1) {
+    f.regions.push_back({{{{x0, y0}, {{1, {P2{x1, y0}}}, {1, {P2{x1, y1}}}, {1, {P2{x0, y1}}}}, true}}});
+    Draw d;
+    d.region = std::uint32_t(f.regions.size() - 1);
+    d.paint.color = {1, 1, 1, 1};
+    f.draws.push_back(d);
+    return &f.draws.back();
+  };
+  for (int kind = 0; kind < 6; ++kind)
+    for (int k = 0; k < 16; k += testing::kShare) {
+      const double at = 3 + (k + 0.3) / 16;
+      auto source = std::make_shared<Picture>();
+      if (kind < 2) {
+        Paint& p = box(*source, 1, 1, 9, 9)->paint;
+        p.kind = kind ? Paint::Kind::Radial : Paint::Kind::Linear;
+        const auto stop = [](double place, double c) { return Paint::Stop{place, {c, c, c, 1}}; };
+        const double tall = 0.04;
+        if (kind == 0) p.from = {5, 1, 0}, p.to = {5, 9, 0}, p.stops = {stop(0, 0), stop((at - 1) / 8, 0), stop((at - 1) / 8, 1), stop((at + tall - 1) / 8, 1), stop((at + tall - 1) / 8, 0), stop(1, 0)};
+        else p.from = {5, at + 30, 0}, p.to = {5, at + 30, 60}, p.stops = {stop(0, 0), stop(0.5 - tall / 60, 0), stop(0.5 - tall / 60, 1), stop(0.5, 1), stop(0.5, 0), stop(1, 0)};
+      } else if (kind == 2) {  // forty rows in two pixels, one of them white
+        auto image = std::make_shared<Pixels>();
+        image->width = 1, image->height = 40;
+        for (int n = 0; n < 40; ++n) image->rgba.insert(image->rgba.end(), {std::uint8_t(n == 17 ? 255 : 0), 0, 0, 255});
+        Paint& p = box(*source, 1, 1, 9, 9)->paint;
+        p.kind = Paint::Kind::Image, p.image = image, p.pixelated = true;
+        p.to_gradient = {0.1, 0, 0, 20, 0, 17 - 20 * at};
+      } else if (kind == 3) {
+        box(*source, -9, 1, 1, 9);
+        source->regions.back().contours[0].segments.insert(source->regions.back().contours[0].segments.begin() + 1, {{1, {P2{1, at}}}, {1, {P2{3, at + 0.02}}}, {1, {P2{1, at + 0.05}}}});
+      } else if (kind == 4) {
+        Draw& d = *box(*source, 0, 0, 10, 10);
+        auto e = std::make_shared<SoftEdge>();
+        e->outline = {{{{1, at}, {{1, {P2{9, at}}}, {1, {P2{9, 9}}}, {1, {P2{1, 9}}}}, true}}};
+        e->softness = 0.05;
+        d.edge = e;
+      } else {
+        auto inner = std::make_shared<Picture>();
+        box(*inner, 2, at, 4, at + 0.05);
+        Paint& p = box(*source, 0, 0, 10, 10)->paint;
+        p.kind = Paint::Kind::Soft, p.source = inner;
+        const double turn = 0.02;  // so that it isn't the outer one's axis
+        p.to_gradient = {std::cos(turn), std::sin(turn), -std::sin(turn), std::cos(turn), 0, 0};
+        if (k % 2) p.sigma = {1.5, 0};
+        else p.sigma = {0, 1.5};
+      }
+      Picture f;
+      f.width = f.height = 10;
+      Paint& p = box(f, 0, 0, 10, 10)->paint;
+      p.kind = Paint::Kind::Soft;
+      p.source = source;
+      p.sigma = {kind == 3 ? 5.0 : 1.0, 0};
+      const OverlayImage image = Overlay(f).draw(Ground::Nothing);
+      for (const auto& [i, j] : {std::pair(2, 3), std::pair(5, 3), std::pair(6, 3)}) {
+        double sum = 0, squares = 0;
+        constexpr int sets = 16, side = 40;
+        for (int s = 0; s < sets; ++s) {
+          double part = 0;
+          for (int y = 0; y < side; ++y)
+            for (int x = 0; x < side; ++x) part += at_point(f, {i + (x + unit(r)) / side, j + (y + unit(r)) / side}, false, &random).r / (side * side);
+          sum += part, squares += part * part;
+        }
+        const double mean = sum / sets, error = std::sqrt(std::max(0.0, squares / sets - mean * mean) / (sets - 1));
+        const std::size_t v = std::size_t(j * 10 + i) * 4;
+        EXPECT_NEAR(255 * image.rgba[v], 255 * mean, 255 * 6 * error + double(image.error[v]) + 0.02) << "kind " << kind << " at " << at << " pixel " << i << "," << j << " stated " << image.error[v];
+        EXPECT_LT(image.error[v], 0.25F) << "kind " << kind << " at " << at << " pixel " << i << "," << j;
+      }
+    }
 }
 // Blurred along one axis alone.
 TEST(Agree, Streaks) { agree({.strokes = true, .gradients = false, .groups = false, .blurs = true, .streaks = true}, 2500001, 20, 12); }

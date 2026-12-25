@@ -362,9 +362,9 @@ double Shader::paint_seams(P2 low, P2 high, int level, std::vector<Line>& lines,
     const auto [c, h] = box_in_paint(low, high);
     const double across = streak_->sigmas(c - h, c + h);
     std::vector<std::pair<P2, P2>> found;
-    const bool named = streak_->seams(c - h, c + h, level, found);
+    const double unnamed = streak_->seams(c - h, c + h, level, found);
     for (const auto& [p, q] : found) chords.emplace_back(to_pixels(p), to_pixels(q));
-    return std::max(across > 2 ? across / 10 : 0, named ? 0.0 : 2.0);
+    return std::max(across > 2 ? across / 10 : 0, unnamed);
   }
   if (field_ || image_) {
     const auto [c, h] = box_in_paint(low, high);

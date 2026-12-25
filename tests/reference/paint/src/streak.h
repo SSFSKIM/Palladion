@@ -22,9 +22,9 @@ class Streak {
   /// How many sigmas a box of the source's coordinates is long; 0 where it is seen to have one colour.
   double sigmas(P2 low, P2 high) const;
   bool reaches(P2 low, P2 high) const;
-  /// The lines in a box, from point to point, across which it jumps or goes over within less than the box; false where
-  /// they are too many to be named.
-  bool seams(P2 low, P2 high, int level, std::vector<std::pair<P2, P2>>& out) const;
+  /// The lines in a box, from point to point, across which it jumps or goes over within less than the box. Returns how many
+  /// periods of detail cross the box that they don't name (mix.h, seams), more than are drawn where it can't tell.
+  double seams(P2 low, P2 high, int level, std::vector<std::pair<P2, P2>>& out) const;
 
  private:
   struct Impl;

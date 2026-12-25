@@ -17,7 +17,8 @@ using area::operator*;
 
 constexpr double kReach = 6;   // sigmas; past them lies 2e-9 of the Gaussian
 constexpr int kFine = 3;       // the level past which the source's own paints come no nearer (area.h kFineInside)
-constexpr std::size_t kMost = 60;  // seams in a box
+constexpr std::size_t kMost = 60;       // seams in a box, of those that aren't level,
+constexpr std::size_t kMostLevel = 400;  // and of those that are
 
 double below(double z) { return 0.5 * std::erfc(-z / std::numbers::sqrt2); }  // of the Gaussian
 
@@ -34,9 +35,10 @@ struct Streak::Impl {
   P2 turned(P2 p) const { return axis == 0 ? p : P2{p.y, p.x}; }  // from the source's coordinates and back
   Rgba mean_of(const Rgba& c) const { return light ? area::as_light(c) : c; }
 
-  // A place across which it jumps: a level part of an outline, or where one turns back.
+  // A height across which it jumps or bends: a level part of an outline, where one turns back, or a corner of it.
   struct Flat {
     double u0, u1, v;
+    double slope = 0;  // of the more nearly level side of a corner, dv / du
   };
   struct Level {
     std::once_flag once;
@@ -71,17 +73,27 @@ struct Streak::Impl {
         struct Hash {
           std::size_t operator()(const std::array<double, 2>& p) const { return std::hash<double>{}(p[0]) * 1099511628211ull ^ std::hash<double>{}(p[1]); }
         };
-        std::unordered_map<std::array<double, 2>, std::array<int, 2>, Hash> ends;
+        struct End {
+          std::array<int, 2> open{};
+          std::array<P2, 2> way{};  // of the last edge that begins there, and that ends
+          int edges = 0;
+        };
+        std::unordered_map<std::array<double, 2>, End, Hash> ends;
         for (const Edge& e : edges) {
           const std::size_t way = e.dir > 0 ? 0 : 1;
-          ends[{e.xa, e.ya}][way] += e.dir;
-          ends[{e.xb, e.yb}][way] -= e.dir;
+          End &from = ends[{e.xa, e.ya}], &to = ends[{e.xb, e.yb}];
+          const P2 along{e.xb - e.xa, e.yb - e.ya};
+          from.open[way] += e.dir, from.way[0] = along, ++from.edges;
+          to.open[way] -= e.dir, to.way[1] = along, ++to.edges;
           l.edges.emplace_back(r, e);
           l.low = {std::min({l.low.x, e.xa, e.xb}), std::min(l.low.y, e.ya)};
           l.top = {std::max({l.top.x, e.xa, e.xb}), std::max(l.top.y, e.yb)};
         }
         for (const auto& [p, n] : ends)
-          if (n[0] != 0 || n[1] != 0) l.flats.push_back({p[0], p[0], p[1]});
+          if (n.open[0] != 0 || n.open[1] != 0 || n.edges != 2)
+            l.flats.push_back({p[0], p[0], p[1]});
+          else if (const P2 a = n.way[0], b = n.way[1]; std::fabs(cross(a, b)) > 0.1 * std::hypot(a.x, a.y) * std::hypot(b.x, b.y))
+            l.flats.push_back({p[0], p[0], p[1], std::min(a.y / std::max(std::fabs(a.x), 1e-300), b.y / std::max(std::fabs(b.x), 1e-300))});
       }
       std::sort(l.flats.begin(), l.flats.end(), [](const Flat& a, const Flat& b) { return a.v < b.v; });
       if (l.edges.empty()) return;
@@ -106,14 +118,14 @@ struct Streak::Impl {
     std::uint64_t serial = 0;
     int level = 0;
     double v = 0;
-    std::vector<Part> parts;
+    std::shared_ptr<const std::vector<Part>> parts;
   };
-  const std::vector<Part>& line(double v, int level) const {
+  std::shared_ptr<const std::vector<Part>> line(double v, int level) const {
     thread_local std::array<Line, 12> last;
     thread_local std::size_t next = 0;
     for (const Line& l : last)
       if (l.serial == serial && l.level == level && l.v == v) return l.parts;
-    Line made{serial, level, v, {}};
+    std::vector<Part> parts;
     struct Crossing {
       double u;
       std::uint32_t region;
@@ -146,17 +158,17 @@ struct Streak::Impl {
             if (const Draw& draw = picture.draws[d]; in(draw.region) && std::all_of(draw.clips.begin(), draw.clips.end(), in)) part.draws.push_back(d);
       if (part.draws.empty()) continue;
       std::sort(part.draws.begin(), part.draws.end());
-      if (!made.parts.empty() && made.parts.back().u1 == part.u0 && made.parts.back().draws == part.draws) {
-        made.parts.back().u1 = part.u1;
+      if (!parts.empty() && parts.back().u1 == part.u0 && parts.back().draws == part.draws) {
+        parts.back().u1 = part.u1;
         continue;
       }
       part.constant = std::all_of(part.draws.begin(), part.draws.end(), [&](std::uint32_t d) { return ready->shaders[d].constant(); });
       if (part.constant) part.color = mean_of(mixer(part.draws, 0, 0, false, 0));
-      made.parts.push_back(std::move(part));
+      parts.push_back(std::move(part));
     }
-    Line& mine = last[next++ % last.size()];
-    mine = std::move(made);
-    return mine.parts;
+    const auto made = std::make_shared<const std::vector<Part>>(std::move(parts));
+    last[next++ % last.size()] = {serial, level, v, made};
+    return made;
   }
 
   // Where the paints jump or bend on a line from (a, v) to (b, v); and the length that shows all else in them.
@@ -175,6 +187,14 @@ struct Streak::Impl {
       const double detail = shader.seams(p, q, level, level, lines, circles, chords);
       if (detail > 0) length = std::min(length, (b - a) / (5 * std::min(detail, 1000.0)));
       if (!chords.empty()) length = std::min(length, (b - a) / 16);
+      const P2 way = q - p;
+      for (const auto& [g, h] : chords) {
+        const double from = cross(way, g - p), to = cross(way, h - p), all = dot(way, way);
+        if (from == to || std::max(std::fabs(from), std::fabs(to)) <= 1e-12 * all)
+          take(dot(g - p, way) / all), take(dot(h - p, way) / all);
+        else if ((from <= 0) != (to <= 0))
+          take(dot(g + (from / (from - to)) * (h - g) - p, way) / all);
+      }
       for (const auto& l : lines) {
         const double from = l.a * p.x + l.b * p.y - l.c, to = l.a * q.x + l.b * q.y - l.c;
         if (from != to) take(from / (from - to));
@@ -204,7 +224,8 @@ struct Streak::Impl {
     const int painted = std::min(level, kFine);
     Rgba sum;
     std::optional<mix::Mixer> mixer;
-    const auto& parts = line(here.y, level);
+    const auto held = line(here.y, level);  // a streak in the source asks for others meanwhile
+    const std::vector<Part>& parts = *held;
     auto k = std::lower_bound(parts.begin(), parts.end(), here.x - kReach * sigma, [](const Part& s, double u) { return s.u1 < u; });
     for (; k != parts.end() && k->u0 < here.x + kReach * sigma; ++k) {
       if (k->constant) {
@@ -235,7 +256,7 @@ struct Streak::Impl {
       std::sort(ends.begin(), ends.end());
       for (std::size_t e = 0; e + 1 < ends.size(); ++e) {
         if (!(ends[e] < ends[e + 1])) continue;
-        const int n = std::max(1, int(std::ceil((ends[e + 1] - ends[e]) / length)));
+        const int n = std::max(1, int(std::ceil((ends[e + 1] - ends[e]) / length * (1 + 0.4 * level))));
         for (int i = 0; i < n; ++i)
           sum = sum + whole(whole, ends[e] + (ends[e + 1] - ends[e]) * i / n, ends[e] + (ends[e + 1] - ends[e]) * (i + 1) / n, 0);
       }
@@ -279,30 +300,100 @@ bool Streak::reaches(P2 low, P2 high) const {
   return hi.x > l.low.x - by && lo.x < l.top.x + by && hi.y > l.low.y - 2 * m.near && lo.y < l.top.y + 2 * m.near;
 }
 
-bool Streak::seams(P2 low, P2 high, int level, std::vector<std::pair<P2, P2>>& out) const {
+double Streak::seams(P2 low, P2 high, int level, std::vector<std::pair<P2, P2>>& out) const {
   const Impl& m = *impl_;
   const auto& l = m.made(std::min(level, 11));
   const P2 lo = m.turned(low), hi = m.turned(high);
   const double by = kReach * m.sigma, height = hi.y - lo.y;
-  const std::size_t before = out.size();
-  const auto put = [&](P2 a, P2 b) { out.emplace_back(m.turned(a), m.turned(b)); };
-  double last = NAN;
-  for (auto f = std::lower_bound(l.flats.begin(), l.flats.end(), lo.y, [](const Impl::Flat& a, double v) { return a.v < v; }); f != l.flats.end() && f->v <= hi.y; ++f) {
-    if (f->v == last || f->u1 < lo.x - by || f->u0 > hi.x + by) continue;
-    put({lo.x, f->v}, {hi.x, f->v});
-    last = f->v;
-  }
-  // It goes over across an outline within some sigmas along: within less than the box where that is nearly level.
-  l.between(lo.y, hi.y, [&](std::uint32_t, const Edge& e) {
-    if (out.size() - before > kMost || e.yb < lo.y || e.ya > hi.y || !(m.sigma * (e.yb - e.ya) < height * std::fabs(e.xb - e.xa))) return;
+  std::vector<double> flat;                   // heights that are named all across
+  std::vector<std::pair<P2, P2>> others;
+  double many = 0;
+  // It goes over across a line of the source within some sigmas along: within less than the box where that is nearly level.
+  const auto named = [&](P2 a, P2 b) {
+    const double rise = std::fabs(b.y - a.y), run = std::fabs(b.x - a.x);
+    if (std::max(a.y, b.y) < lo.y || std::min(a.y, b.y) > hi.y || std::max(a.x, b.x) < lo.x - by || std::min(a.x, b.x) > hi.x + by) return;
+    if (!(m.sigma * rise < height * run)) return;
+    if (rise <= 1e-9 * height) return flat.push_back(a.y);
     for (const double k : {-3.0, -1.5, 0.0, 1.5, 3.0}) {
-      const P2 a{e.xa + k * m.sigma, e.ya}, b{e.xb + k * m.sigma, e.yb};
-      if (std::max(a.x, b.x) >= lo.x && std::min(a.x, b.x) <= hi.x) put(a, b);
+      const P2 at{k * m.sigma, 0}, p = a + at, q = b + at;
+      if (others.size() <= kMost && std::max(p.x, q.x) >= lo.x && std::min(p.x, q.x) <= hi.x) others.emplace_back(p, q);
     }
-  });
-  if (out.size() - before <= kMost) return true;
-  out.resize(before);
-  return false;
+  };
+  for (auto f = std::lower_bound(l.flats.begin(), l.flats.end(), lo.y, [](const Impl::Flat& a, double v) { return a.v < v; }); f != l.flats.end() && f->v <= hi.y; ++f)
+    if (f->u1 >= lo.x - by && f->u0 <= hi.x + by && m.sigma * f->slope < height) flat.push_back(f->v);
+  l.between(lo.y, hi.y, [&](std::uint32_t, const Edge& e) { named({e.xa, e.ya}, {e.xb, e.yb}); });
+
+  // What the source's paints have across the blur stays as sharp.
+  if (!m.plain) {
+    const P2 from{lo.x - by, lo.y}, to{hi.x + by, hi.y};
+    const auto line = [&](double a, double b, double c) {  // a u + b v = c
+      if (b == 0) return;
+      named({from.x, (c - a * from.x) / b}, {to.x, (c - a * to.x) / b});
+    };
+    for (std::uint32_t d = 0; d < m.ready->shaders.size(); ++d) {
+      const mix::Shader& shader = m.ready->shaders[d];
+      if (shader.constant()) continue;
+      std::vector<mix::Shader::Line> lines;
+      std::vector<mix::Shader::Circle> circles;
+      std::vector<std::pair<P2, P2>> chords;
+      const auto in = [&](P2 a, P2 b) {
+        const P2 p = m.turned(a), q = m.turned(b);
+        return shader.seams(p, q, level, std::min(level, kFine), lines, circles, chords);
+      };
+      if (in(from, to) > 0) {
+        // Along the blur there is more than is named: what there is across it, at some places.
+        lines.clear(), circles.clear(), chords.clear();
+        constexpr int places = 5;
+        for (int k = 0; k < places; ++k) {
+          const double u = from.x + (to.x - from.x) * k / (places - 1);
+          many = std::max(many, in({u, from.y}, {u, to.y}));
+        }
+      }
+      for (const auto& s : lines) m.axis == 0 ? line(s.a, s.b, s.c) : line(s.b, s.a, s.c);
+      for (const auto& [p, q] : chords) named(m.turned(p), m.turned(q));
+      if (shader.squares())
+        for (const auto& s : shader.between_squares()) {
+          const double a = m.axis == 0 ? s.a : s.b, b = m.axis == 0 ? s.b : s.a;
+          if (!(m.sigma * std::fabs(a) < height * std::fabs(b))) continue;
+          const std::array<double, 4> at{a * from.x + b * from.y, a * to.x + b * from.y, a * from.x + b * to.y, a * to.x + b * to.y};
+          const double least = *std::min_element(at.begin(), at.end()) + s.c, most = *std::max_element(at.begin(), at.end()) + s.c;
+          if (most - least > double(kMostLevel)) many = std::max(many, most - least);
+          else
+            for (double n = std::max(std::floor(least) + 1, s.first); n < most && n <= s.last; ++n) line(a, b, n - s.c);
+        }
+      for (const auto& c : circles) {
+        // Its chords near where it is level, with those two places.
+        const auto place = [&](double turn) { return m.turned(c.of->to_pixels({c.centre.x + c.radius * std::cos(turn), c.centre.y + c.radius * std::sin(turn)})); };
+        const P2 o = m.turned(c.of->to_pixels(c.centre)), x = place(0) - o, y = place(0.5 * std::numbers::pi) - o;
+        const double top = std::atan2(y.y, x.y), wide = std::hypot(x.x, y.x);
+        for (const double at : {top, top + std::numbers::pi}) {
+          const P2 peak = place(at);
+          if (peak.y >= lo.y && peak.y <= hi.y && peak.x > from.x - wide && peak.x < to.x + wide) flat.push_back(peak.y);
+          const auto part = [&](const auto& self, double t0, double t1, P2 p, P2 q, int depth) -> void {
+            const double t = 0.5 * (t0 + t1);
+            const P2 middle = place(t), off = middle - 0.5 * (p + q);
+            const double bulge = 2 * std::hypot(off.x, off.y);
+            if (std::min(p.y, q.y) - bulge > hi.y || std::max(p.y, q.y) + bulge < lo.y || std::min(p.x, q.x) - bulge > to.x || std::max(p.x, q.x) + bulge < from.x) return;
+            if (depth < 24 && bulge > 0.02 * height && others.size() <= kMost) {
+              self(self, t0, t, p, middle, depth + 1);
+              self(self, t, t1, middle, q, depth + 1);
+              return;
+            }
+            named(p, q);
+          };
+          for (const double side : {-1.0, 1.0}) part(part, at, at + side * 0.5 * std::numbers::pi, peak, place(at + side * 0.5 * std::numbers::pi), 0);
+        }
+      }
+    }
+  }
+  std::sort(flat.begin(), flat.end());
+  flat.erase(std::unique(flat.begin(), flat.end()), flat.end());
+  std::erase_if(flat, [&](double v) { return !(v >= lo.y && v <= hi.y); });
+  if (flat.size() > kMostLevel) return 2 * area::kMostPeriods;  // nothing would be sure of these
+  for (double v : flat) out.emplace_back(m.turned({lo.x, v}), m.turned({hi.x, v}));
+  if (others.size() > kMost) return std::max(many, 2.0 + 0.7 * level);
+  for (const auto& [a, b] : others) out.emplace_back(m.turned(a), m.turned(b));
+  return many;
 }
 
 }  // namespace palladion::reference::soft

@@ -593,7 +593,14 @@ struct Window {
       }
       const auto put = [&](const std::vector<std::pair<P2, P2>>& chords) {
         w.near = w.near || !chords.empty();
-        for (const auto& [p, q] : chords) {
+        for (auto [p, q] : chords) {
+          if (forth != nullptr) {  // what of it lies before the horizon: past that it would come back from the other side
+            const Row far = row_of(*forth, 2);
+            const double a = at(far, p), b = at(far, q), least = 1e-9 * std::max(a, b);
+            if (!(least > 0)) continue;
+            if (a < least) p = q + ((b - least) / (b - a)) * (p - q);
+            if (b < least) q = p + ((a - least) / (a - b)) * (q - p);
+          }
           const auto cells = [&](P2 g) {
             const P2 at = (forth != nullptr ? on(*forth, g) : g) - corner;
             return P2{at.x / cell_size.x, at.y / cell_size.y};
