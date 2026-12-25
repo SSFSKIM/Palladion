@@ -116,7 +116,7 @@ def of_frame(core, at) -> Reached | None:
 
 def _at(e: Expr, seconds: float, frame: int = 0) -> float | None:
     """The number `e`, an expression of time, is at `seconds`, its parameter `frame`; None where it takes more to say."""
-    if X.holds(e, Op.Read, X.DRAWN, X.AT, X.SINCE):
+    if X.holds(e, Op.Read, *X.MOMENTS):
         return None
     v, = X.replace_leaves([e], lambda x: seconds if x.op == Op.Time else frame if x.op == Op.Param else None)
     got = float(v)
