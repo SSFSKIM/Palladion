@@ -227,7 +227,8 @@ struct Water : ISurfaceMaterial {
         float2 turns[5];    // cosine and sine
         float lengths[5];   // 0: no such tile
         float4 slope_lost[15];  // of each tile: what copies halved 0 to 9 times have lost of its mean square slope
-        float4 squeeze_all;     // of the four that fold, the variance of the squeeze
+        float4 squeeze_lost[8]; // of the four that fold: what copies halved 0 to 7 times have lost of the squeeze's variance
+        float2 adrift;      // how far a current has carried the waves
         float under;        // mean square slope of the waves that no tile holds
         // The sheet
         float2 foot, ahead;
@@ -245,6 +246,12 @@ struct Water : ISurfaceMaterial {
         float streaks;      // how far it draws old foam out
         int shaped;         // 1: the sheet has a form of the author's own under the waves
         float2 cells;       // a column's and a row's share of the sheet
+        float2 rain;        // how much of it falls, 0 to 1, and the seconds
+        // What lies under clear water: how high (below 0), over the rectangle of the sheet, and its picture.
+        Field2<float> ground;
+        [Color] Tex2D bed;
+        Sampler even;
+        float3 clear;       // how much of each colour a metre of the water takes away; the first below 0: no ground is seen
     };
     static const uint reads = kReadsUv;
 
@@ -302,7 +309,10 @@ struct Water : ISurfaceMaterial {
         float lost = 0.0;
         for (int i = 0; i < kFolding; ++i) {
             const float L = p.lengths[i == 3 ? 4 : i];
-            if (L > 0.0) lost += p.squeeze_all[i] * smoothstep(-0.5, 5.5, log2(max(width * float(kBox) / L, 1e-6)));
+            if (L <= 0.0) continue;
+            const float level = clamp(log2(max(width * float(kBox) / L, 1.0)), 0.0, 7.0);
+            const int a = min(int(level), 6);
+            lost += lerp(p.squeeze_lost[a][i], p.squeeze_lost[a + 1][i], level - float(a));
         }
         const float soft = sqrt(p.foam.y * p.foam.y + lost) * 1.6;
         float prev = 0.0, a = 0.0, b = 0.0;
@@ -334,12 +344,61 @@ struct Water : ISurfaceMaterial {
         return 0.92 * covered - (0.5 * lace.x + 0.3 * lace.y + 0.17 * lace.z + 0.12 * (lace.w - 0.5));
     }
 
+    // Rings that drops leave: the slopes at a place, of drops that fall one in a cell and a turn, at a place and a moment of its own.
+    static float2 rings(Params p, float2 x, uint seed) {
+        float2 up = 0.0;
+        for (int k = 0; k < 18; ++k) {
+            const int layer = k / 9;
+            const float cell = layer == 0 ? 0.21 : 0.13, turn = layer == 0 ? 0.7 : 0.45;
+            const float2 at = x / cell + float(layer) * 0.37;
+            const int2 c = int2(floor(at)) + int2(k % 3 - 1, (k / 3) % 3 - 1);
+            const float lag = random(seed, 40u + uint(layer), int3(c, 0)), since = p.rain.y / turn + lag;
+            const int n = int(floor(since));
+            if (random(seed, 42u + uint(layer), int3(c, n)) > p.rain.x) continue;
+            const float age = (since - float(n)) * turn;
+            const float2 d = (at - float2(c) - 0.15 - 0.7 * float2(random(seed, 44u, int3(c, n)), random(seed, 45u, int3(c, n)))) * cell;
+            const float r = length(d), far = r - 0.26 * age;
+            up += d / max(r, 1e-4) * (0.55 * cos(330.0 * far) * exp(-900.0 * far * far - 5.0 * age) * smoothstep(0.0, 0.02, age));
+        }
+        return up;
+    }
+
+    // The bed under clear water, as light brings it up: bent where it goes in, dimmed by the way through, gathered by the waves.
+    static float3 bedSeen(Params p, float2 x, float3 n, float3 toEye, float2 right, float2 below, float3 deep) {
+        if (p.within.z <= 0.0) return deep;
+        const float2 mid = p.within.xy, half = max(p.within.zw, 1e-3);
+        const float3 in_ = refract(-toEye, n, 0.75);
+        const float steep = max(-in_.z, 0.2);
+        float2 at = x;
+        float down = 0.0;
+        for (int k = 0; k < 3; ++k) {
+            down = max(-p.ground.mean(into(at - mid, p.within_turn), length(right) + length(below)), 0.0);
+            at = x + in_.xy / steep * down;
+        }
+        const float2 own = into(at - mid, p.within_turn), uv = 0.5 + 0.5 * own / half;
+        const float3 bed = p.bed.SampleGrad(p.even, float2(uv.x, 1.0 - uv.y), into(right, p.within_turn) * 0.5 / half, into(below, p.within_turn) * 0.5 / half).rgb;
+        // Where the slopes draw together the light through them does: brighter there, darker between.
+        const float e = max(0.12 + 0.06 * down, length(right) + length(below));
+        float gathers = 0.0;
+        for (int i = 0; i < 4; ++i) {
+            const float L = p.lengths[i];
+            if (L <= 0.0 || e > 0.25 * L) continue;
+            const float2 turn = p.turns[i], q = into(at - p.adrift, turn);
+            gathers += slopesOf(p, i).mean(q + float2(e, 0.0), e).x - slopesOf(p, i).mean(q - float2(e, 0.0), e).x
+                     + slopesOf(p, i).mean(q + float2(0.0, e), e).y - slopesOf(p, i).mean(q - float2(0.0, e), e).y;
+        }
+        const float net = 1.0 / clamp(1.0 + 0.25 * down * gathers / (2.0 * e), 0.35, 2.5);
+        const float3 way = exp(-p.clear * down * (1.0 / steep + 1.15));
+        return lerp(deep, bed * lerp(1.0, net, saturate(down * 2.0)), way);
+    }
+
     static Material eval(Params p, MaterialPoint at) {
         Sheet sheet;
         sheet.foot = p.foot; sheet.ahead = p.ahead; sheet.looks = p.looks; sheet.rows = p.rows; sheet.within = p.within; sheet.turn = p.within_turn;
-        const float2 x = sheet.place(at.uv), right = sheet.place(at.uv + at.uvX) - x, below = sheet.place(at.uv + at.uvY) - x;
+        const float2 stands = sheet.place(at.uv), right = sheet.place(at.uv + at.uvX) - stands, below = sheet.place(at.uv + at.uvY) - stands;
+        const float2 x = stands - p.adrift;  // among the waves
         // With a form of the author's own under the waves, once more over the mesh's cell: what the mesh leans beyond that is the form's.
-        const float2 across = p.shaped != 0 ? sheet.place(at.uv + float2(p.cells.x, 0.0)) - x : right, on = p.shaped != 0 ? sheet.place(at.uv + float2(0.0, p.cells.y)) - x : below;
+        const float2 across = p.shaped != 0 ? sheet.place(at.uv + float2(p.cells.x, 0.0)) - stands : right, on = p.shaped != 0 ? sheet.place(at.uv + float2(0.0, p.cells.y)) - stands : below;
         Seen seen = {}, mesh = {};
         for (int i = 0; i < 10; ++i) {
             if (i >= 5 && p.shaped == 0) break;
@@ -352,7 +411,13 @@ struct Water : ISurfaceMaterial {
         }
         float2 up = seen.up;
         const float3 squeeze = seen.squeeze, lift = seen.lift;
-        const float fine = seen.fine + p.under;
+        float fine = seen.fine + p.under;
+        const float narrow = min(length(right), length(below)), wide = max(length(right), length(below));
+        if (p.rain.x > 0.0) {
+            const float sharp = resolved(0.02, sqrt(narrow * wide));
+            if (sharp > 0.0) up += rings(p, stands, 7u) * sharp;
+            fine += 0.02 * p.rain.x * (1.0 - sharp * sharp);
+        }
         if (p.shaped != 0) {
             const float3 m = at.normal * (at.normal.z < 0.0 ? -1.0 : 1.0);
             up += clamp(-m.xy / max(m.z, 0.05), -8.0, 8.0) * max(1.0 + 0.5 * (mesh.squeeze.x + mesh.squeeze.y), 0.2) - mesh.up;
@@ -369,9 +434,9 @@ struct Water : ISurfaceMaterial {
         const float3 lit = p.through * p.sun_light * (0.09 * against * against * against * high * high * high * saturate(0.4 + 1.5 * length(n.xy)));
 
         // Foam.
-        const float narrow = min(length(right), length(below)), wide = max(length(right), length(below));
         float2 covered = p.foam.w > 0.0 ? foamed(p, x, max(narrow, 0.35 * wide)) : float2(0.0);
-        const Material water = metalRough(p.body, 0.0, 0.05);
+        const float3 deep_ = p.body, body_ = p.clear.x < 0.0 ? deep_ : bedSeen(p, stands, n, at.toEye, right, below, deep_);
+        const Material water = metalRough(body_, 0.0, 0.05);
         const float2 q = float2(dot(x, p.wind), dot(x, float2(-p.wind.y, p.wind.x)));
         const float texel = p.foam.w * 8.0 / 2048.0;
         if (p.foam.w > 0.0) {  // what a storm has drawn out along itself, and no foam is the same all over
@@ -387,11 +452,11 @@ struct Water : ISurfaceMaterial {
         const float t = deep.x;
         const float2 rise = deep.yz - t;
         const float detail = saturate(1.0 - log2(max(narrow / p.foam.w * 8.0, 1.0)) / 4.0);  // from far away its mean
-        const float share = lerp(saturate(1.5 * covered.x * covered.x), smoothstep(-0.01, 0.13, t), detail), body = smoothstep(0.0, 0.5, t) * detail;
+        const float share = lerp(covered.x * sqrt(covered.x), smoothstep(-0.01, 0.13, t), detail), body = smoothstep(0.0, 0.5, t) * detail;
         const float2 lean = (rise.x * p.wind + rise.y * float2(-p.wind.y, p.wind.x)) * (detail * 0.16 * p.foam.w / e);
         const float3 bumped = normalize(n + float3(-lean, 0.0) * share);
         // What the crest took down with it: milk under and round the foam.
-        const float3 under = lerp(p.body, p.through * 0.42, saturate(1.3 * covered.x) * (0.3 + 0.5 * covered.y));
+        const float3 under = lerp(body_, p.through * 0.42, saturate(1.3 * covered.x) * (0.3 + 0.5 * covered.y));
         const float3 colour = lerp(under, lerp(float3(0.34, 0.40, 0.41), 0.68, body), share * (0.72 + 0.28 * body));
         return metalRough(colour, 0.0, lerp(0.05, 0.85, share)).withNormal(bumped, lerp(fine, 0.25, share)).emitting(lit * (1.0 - share));
     }

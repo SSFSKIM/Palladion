@@ -46,5 +46,21 @@ elif what == "shape":
     s = scene((0, -40, 9), (0, 0, 0)); X = P.expr
     sea = Sea(wind=5, fetch=5e3, swell=0, shape_by=lambda x, y: 2.5 * X.exp(-(x * x + y * y) / 60) * X.cos(X.sqrt(x * x + y * y + .1) * .9 - 3 * X.time())); s.add(sea)
     s.wait(2)
+elif what == "lagoon":
+    import numpy as np
+    s = scene((-30, -60, 22), (10, 10, 0), fov=44, sun=(.3, .35, .8), light=(7, 6.7, 6.2), sky="#4a86c8", horizon="#b9d4e6")
+    ground = lambda x, y: -7 * (1 - np.exp(-((x - 20) ** 2 + (y - 20) ** 2) / 900)) + 1.6 * np.exp(-((x - 20) ** 2 + (y - 20) ** 2) / 260) - .5 + .5 * np.sin(x * .23) * np.cos(y * .19 + x * .05)
+    sea = Sea(wind=4, fetch=2e3, size=(300, 300), at=(20, 60), depth=6, ground=ground, ground_color="#e2d3a6")
+    n = np.linspace(-1, 1, 160); gx, gy = np.meshgrid(20 + 26 * n, 20 + 26 * n); gz = ground(gx, gy); i = np.arange(159 * 160).reshape(159, 160)[:, :-1].ravel()
+    land = P.Mesh(np.stack([gx, gy, gz], -1).reshape(-1, 3), np.concatenate([np.stack([i, i + 1, i + 161], 1), np.stack([i, i + 161, i + 160], 1)]), color="#e2d3a6")
+    s.add(sea, land); s.wait(3)
+elif what == "rain":
+    s = scene((0, -7, 1.7), (0, 0, 0), sun=(.5, .7, .45), light=(.6, .6, .6), sky="#8b949c", horizon="#a9b0b4", haze=120)
+    sea = Sea(wind=2.5, fetch=150, swell=0, rain=.8, color="#0c2422"); s.add(sea, P.Box(3, 1.4, 1, bevel=.2, color="#7a4a2a").shift((.5, 2, .2)).always.float_on(sea)); s.wait(3)
+elif what == "river":
+    s = scene((0, -30, 60), (0, 0, 0), fov=40, sun=(.5, .3, .6)); sea = Sea(wind=3, fetch=300, size=(30, 200), current=(0, 2.2), color="#1c2f22", depth=3)
+    bank = lambda k: P.Box(60, 200, 3, bevel=.8, color="#5f7440").shift((k * 43, 0, .2)); s.add(sea, bank(1), bank(-1)); s.wait(3)
+elif what == "alone":
+    s = P.Scene(); sea = Sea(wind=9); s.add(sea); s.wait(1)
 import atexit; atexit.register(lambda: print(sea.__dict__.get("report")))
 P.run(s)

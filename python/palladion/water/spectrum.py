@@ -6,6 +6,7 @@ Any function of that form is a sea. Those made here know more of themselves: `pe
 
 from __future__ import annotations
 
+import functools
 import math
 from collections.abc import Callable
 
@@ -72,10 +73,8 @@ class Spectrum:
         return Spectrum(lambda kx, ky: a(kx, ky) + b(kx, ky), a.peak if a.slopes >= b.slopes else b.peak, a.slopes + b.slopes)
 
 
-def wind_sea(speed: float, fetch: float, depth: float = math.inf, way: float = 0.0) -> Spectrum:
-    """What a wind of `speed` m/s, 10 m up, makes of `fetch` metres of open water: JONSWAP's spectrum (Hasselmann et al. 1973),
-    its waves spread as Hasselmann et al. (1980) found them, in shallow water as Bouws et al. (1985) did. The short waves are
-    as steep as Cox and Munk (1954) measured them."""
+def _form(speed: float, fetch: float, depth: float, way: float) -> Spectrum:
+    """JONSWAP's spectrum by its own numbers."""
     x = G * fetch / speed**2
     wp = 22.0 * G / speed * x ** (-1 / 3)
     grown = wp <= GROWN * G / speed
@@ -92,19 +91,32 @@ def wind_sea(speed: float, fetch: float, depth: float = math.inf, way: float = 0
         if math.isfinite(depth):
             h = w * math.sqrt(depth / G)
             e = e * np.where(h <= 1, .5 * h**2, np.where(h < 2, 1 - .5 * (2 - h) ** 2, 1.0))
-        off = np.arctan2(ky, kx) - way
         q = w / wp
         s = np.where(q <= 1, 6.97 * q**4.06, 9.77 * np.maximum(q, 1) ** (-2.33 - 1.45 * (speed * wp / G - 1.17)))
-        return np.where(there, e * _spread(off, np.maximum(s, .35)) * _rate(k, w, depth) / k * np.exp(-(k * .002) ** 2), 0.0)
+        spread = _spread(np.arctan2(ky, kx) - way, np.maximum(s, .35))
+        return np.where(there, e * spread * _rate(k, w, depth) / k * np.exp(-(k * .002) ** 2), 0.0)
 
-    k0 = _number(wp, depth)
-    raw = Spectrum(of, 2 * math.pi / k0)
-    k, e = raw.rings()
-    e = e * k**2 * np.gradient(k)
+    return Spectrum(of, 2 * math.pi / _number(wp, depth), 0.0)
+
+
+@functools.lru_cache(64)
+def _strength(speed: float, fetch: float) -> float:
+    """What the form is multiplied by to be as high over deep water as was measured, which its own numbers miss by up to a third."""
+    return ((min(.0016 * math.sqrt(G * fetch / speed**2), .22) * speed**2 / G) / _form(speed, fetch, math.inf, 0.0).height) ** 2
+
+
+def wind_sea(speed: float, fetch: float, depth: float = math.inf, way: float = 0.0) -> Spectrum:
+    """What a wind of `speed` m/s, 10 m up, makes of `fetch` metres of open water: JONSWAP's spectrum (Hasselmann et al. 1973),
+    its waves spread as Hasselmann et al. (1980) found them, in shallow water as Bouws et al. (1985) did. The short waves are
+    as steep as Cox and Munk (1954) measured them."""
+    form, high = _form(speed, fetch, depth, way), _strength(speed, fetch)
+    k0 = 2 * math.pi / form.peak
+    k, e = form.rings()
+    e = high * e * k**2 * np.gradient(k)
     short = 1 / (1 + (12 * k0 / k) ** 2)
     more = float(np.clip((.003 + .00512 * speed - e.sum()) / max((e * short).sum(), 1e-12), -.6, 5))
-    return Spectrum(lambda kx, ky: raw(kx, ky) * (1 + more / (1 + (12 * k0 / np.maximum(np.hypot(kx, ky), 1e-9)) ** 2)),
-                    raw.peak, float((e * (1 + more * short)).sum()))
+    return Spectrum(lambda kx, ky: high * form(kx, ky) * (1 + more / (1 + (12 * k0 / np.maximum(np.hypot(kx, ky), 1e-9)) ** 2)),
+                    form.peak, float((e * (1 + more * short)).sum()))
 
 
 def _number(w: float, depth: float) -> float:
@@ -147,7 +159,7 @@ def designed(height: float, length: float, way: float, at, tile: float, turn: fl
     q = np.sqrt(k / k0)
     s = np.where(k < 1e-6, 0.0, q**-5 * np.exp(-1.25 * q**-4) * 3.3 ** np.exp(-((q - 1) ** 2) / (2 * np.where(q < 1, .07, .09) ** 2)) * q**-1 / k)
     s = s * _spread(np.arctan2(wy, wx) - way, 18.0) * np.exp(-((k / (7 * k0)) ** 2))
-    return (height / 1.62 * s / s.sum() * np.exp(-1j * (wx * at[0] + wy * at[1]))).astype(np.complex64)
+    return (height / 1.41 * s / s.sum() * np.exp(-1j * (wx * at[0] + wy * at[1]))).astype(np.complex64)
 
 
 # ---- Tiles ---------------------------------------------------------------------------------------------------------------
@@ -256,9 +268,3 @@ def squeezed(cs: list, lengths, turns, chop: float) -> np.ndarray:
         u, v = math.cos(a), math.sin(a)
         q += np.array([u * u * xx + v * v * yy - 2 * u * v * xy, v * v * xx + u * u * yy + 2 * u * v * xy, u * v * (xx - yy) + (u * u - v * v) * xy])
     return 1 + .5 * (q[0] + q[1]) - np.sqrt(.25 * (q[0] - q[1]) ** 2 + q[2] ** 2)
-
-
-def squeeze_all(c: np.ndarray, length: float, chop: float) -> float:
-    """The variance of a tile's squeeze along one way."""
-    (kx, ky), _ = lattice(len(c), length)
-    return float((np.abs(c) ** 2 / 2 * (kx**2 + ky**2)).sum() * chop**2 / 2)

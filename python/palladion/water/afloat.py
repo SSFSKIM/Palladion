@@ -12,7 +12,9 @@ from palladion import expr as X
 
 from . import spectrum as W
 
-STRONGEST = 220  # of the waves, how many are summed: they hold about nine tenths of a sea's height, the more the longer they are
+MOST = 1600  # of the waves, how many are summed at the most
+LEFT = .012  # what share of the height's variance may be left out: a tenth of the height that a small thing sees
+FOLLOWED = 260  # of them, how many carry the water to and fro: the long ones
 ROUNDS = 4  # by which the water that has come to a place is found
 
 
@@ -33,14 +35,14 @@ class Waves:
         self.rows, self.chop, self.depth = rows, chop, depth
 
     @classmethod
-    def of(cls, tiles: W.Tiles, states: list, chop: float, depth: float, most: int = STRONGEST) -> Waves:
+    def of(cls, tiles: W.Tiles, states: list, chop: float, depth: float, most: int = MOST) -> Waves:
         """The strongest waves of a sea. `states`: for each of its states the waves of its tiles."""
         rows = np.concatenate([cls.of_tile(length, turn, [s[i] for s in states], chop, depth, most).rows
                                for i, (length, turn) in enumerate(zip(tiles.lengths, tiles.turns))])
         return cls(rows[np.argsort(-np.hypot(rows[:, 3::2], rows[:, 4::2]).max(1))[:most]], chop, depth)
 
     @classmethod
-    def of_tile(cls, length: float, turn: float, states: list, chop: float, depth: float, most: int = STRONGEST) -> Waves:
+    def of_tile(cls, length: float, turn: float, states: list, chop: float, depth: float, most: int = MOST) -> Waves:
         """The same of one tile, `length` long and turned by `turn`."""
         cs = np.stack([c.ravel() for c in states])
         pick = np.argsort(-np.abs(cs).max(0))[:most]
@@ -60,12 +62,16 @@ class Waves:
         for j in range(3, rows.shape[1], 2):
             v = (rows[:, j] + 1j * rows[:, j + 1]) * amount
             rows[:, j], rows[:, j + 1] = v.real, v.imag
-        return Waves(rows, self.chop, self.depth)
+        strong = np.hypot(rows[:, 3::2], rows[:, 4::2]).max(1) ** 2
+        rows = rows[order := np.argsort(-strong)]
+        held = np.cumsum(strong[order])
+        return Waves(rows[: max(int(np.searchsorted(held, held[-1] * (1 - LEFT))) + 1, 2)], self.chop, self.depth)
 
-    def summed(self, x, y, sets, *, lean: bool = False) -> tuple:
+    def summed(self, x, y, sets, *, lean: bool = False, most: int | None = None) -> tuple:
         """Of the water whose place at rest is (x, y): how far it is moved along x, along y, and up; with `lean` its slopes
         too. `sets`: (amount, seconds) for each."""
         n = len(self.rows)
+        some = n if most is None else min(n, most)
         k = np.maximum(np.hypot(self.rows[:, 0], self.rows[:, 1]), 1e-9)
         table = X.SampledTable(0.0, n - 1.0, np.column_stack([self.rows, self.chop / k]))
 
@@ -81,14 +87,14 @@ class Waves:
             more = (-im * chop * kx, -im * chop * ky, re, -im * kx, -im * ky)
             return tuple(v + m for v, m in zip(so_far, more))
 
-        return X.loop(n, (0.0,) * (5 if lean else 3), wave)
+        return X.loop(some, (0.0,) * (5 if lean else 3), wave)
 
 
 def carried(groups: list, x, y) -> tuple:
     """How the water that has come to (x, y) is moved there, along x, y and up, and its slopes along both. `groups`: Waves, each
     with its sets."""
     def moved(rx, ry, lean: bool = False) -> list:
-        each = [w.summed(rx, ry, sets, lean=lean) for w, sets in groups]
+        each = [w.summed(rx, ry, sets, lean=lean, most=None if lean else FOLLOWED) for w, sets in groups]
         return [sum(v[1:], v[0]) for v in zip(*each)]
 
     rx, ry = x, y
