@@ -136,7 +136,7 @@ Drawn drawn_flat(const LayerMap& seen) {
 
 LaidOut lay_on_plane(schema::LayerPlane plane, const std::optional<Drawn>& before, const Vec2d& anchor, const SeeingCamera& camera,
                      double distance, const std::array<double, 4>& turn) {
-  LaidOut l{schema::Stands::World, before.has_value(), anchor, camera, distance, {}, {}};
+  LaidOut l{schema::Stands::World, before.has_value(), anchor, camera, distance, {}, {}, {}};
   const Drawn d = drawn_by(before, camera);
   const Vec2d a = d.seen.at(anchor);
   l.plane = {d.seen, {}, d.width, across_of(camera, a, distance)};
@@ -152,7 +152,7 @@ LaidOut lay_on_plane(schema::LayerPlane plane, const std::optional<Drawn>& befor
 
 LaidOut lie_on_plane(schema::LayerPlane plane, const std::optional<Homography>& plan, const std::optional<Drawn>& before, const Vec2d& anchor,
                      const SeeingCamera& camera, const WorldPlane& ground) {
-  LaidOut l{schema::Stands::World, before.has_value(), anchor, camera, 0, {}, {}};
+  LaidOut l{schema::Stands::World, before.has_value(), anchor, camera, 0, {}, {}, {}};
   const Drawn d = drawn_by(before, camera);
   l.plane = {d.seen, {}, d.width, {}};
   if (plane == schema::LayerPlane::AsSeen) {
@@ -220,12 +220,40 @@ Vec2d SeeingCamera::across() const {
 
 LaidOut lay_out(schema::Stands stands, const std::optional<LayerMap>& before, const Vec2d& anchor, const SeeingCamera& camera,
                 double distance) {
-  LaidOut l{stands, before.has_value(), anchor, camera, distance, {}, {}};
+  LaidOut l{stands, before.has_value(), anchor, camera, distance, {}, {}, {}};
   if (before)
     l.seen = *before;
   else if (stands != schema::Stands::Fixed)
     l.seen = camera.frame;
   return l;
+}
+
+std::optional<LaidOut> lay_out(const Drawn& before, const Vec2d& anchor, const SeeingCamera& camera, double distance) {
+  const Vec3d a = before.seen(anchor);
+  if (!(a[2] > 0) || flattens(before.seen)) return std::nullopt;
+  const auto& h = before.seen.m;
+  std::array<double, 6> near{};  // by its slope there
+  for (std::size_t c = 0; c < 2; ++c)
+    for (std::size_t k = 0; k < 2; ++k) near[2 * c + k] = (h[3 * c + k] - a[k] / a[2] * h[3 * c + 2]) / a[2];
+  for (std::size_t k = 0; k < 2; ++k) near[4 + k] = a[k] / a[2] - near[k] * anchor[0] - near[2 + k] * anchor[1];
+  const double area = near[0] * near[3] - near[1] * near[2];
+  if (!(std::fabs(area) > 1e-12 * std::hypot(near[0], near[1]) * std::hypot(near[2], near[3]))) return std::nullopt;
+  const std::array<double, 6> back{near[3] / area, -near[1] / area, -near[2] / area, near[0] / area,
+                                   (near[2] * near[5] - near[3] * near[4]) / area, (near[1] * near[4] - near[0] * near[5]) / area};
+  LaidOut l{schema::Stands::World, true, anchor, camera, distance, {near, before.width}, {}, {}};
+  l.leans = {after(Homography::of(back), before.seen), before.width};
+  return l;
+}
+
+std::array<std::array<double, 4>, 3> facing(const Homography& seen, const SeeingCamera& camera, double z) {
+  const Eye eye = eye_of(camera);
+  std::array<std::array<double, 4>, 3> out;
+  for (std::size_t c = 0; c < 3; ++c) {
+    const double w = seen.m[3 * c + 2], x = (seen.m[3 * c] - eye.shift[0] * w) / eye.lens, y = (seen.m[3 * c + 1] - eye.shift[1] * w) / eye.lens;
+    for (std::size_t k = 0; k < 3; ++k) out[c][k] = eye.at[k] * w + z * (eye.right[k] * x + eye.up[k] * y + eye.ahead[k] * w);
+    out[c][3] = w;
+  }
+  return out;
 }
 
 SeenAt seen_by(const LaidOut& l, const SeeingCamera& now, double distance) {

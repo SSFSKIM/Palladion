@@ -684,7 +684,10 @@ class Writer {
   std::vector<SeenLayer> world_layers(const Scene& sc);
   std::shared_ptr<const OverlayStep> layer_content(std::uint32_t node, const Scene& sc);
   /// The layers on planes, which are the frame's cards, and the eye that sees them (camera_steps_).
+  void plane_eyes();
   void plane_layers(const Scene& sc);
+  /// A card more of planes_, unless it shows nothing.
+  bool add_plane(const eval::FrameLayers::Plane& p, const CardLayer& layer, const Scene& sc);
   std::shared_ptr<const CardContent> card_layer(const eval::FrameLayers::Plane& p, const Scene& sc);
   const Scene* picture_scene_ = nullptr;  // the scene of the draws being written, which their pictures read
   std::map<ir::Hash, std::weak_ptr<const StopList>> stop_lists_;  // those of the draws written

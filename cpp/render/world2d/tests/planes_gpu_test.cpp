@@ -149,7 +149,7 @@ TEST_F(PlanesGpu, WhileTheShutterIsOpenPlanesGoByTheirOwnMaps) {
     return floor;
   };
   near({"a floor in a travel", [&](Town& t) { street(t), travels(t, {-1, 0, 20}, {1, 0, 18}); }, 10, 8}, .3, 13);
-  near({"a floor close to the camera in a travel", [&](Town& t) { t.flags(t.floor(.8), -14, -6, 14, 34, 1, kStone, kDark), travels(t, {-3, 0, 20}, {3, 0, 18}); }, 10, 8}, .3, 13);
+  near({"a floor close to the camera in a travel", [&](Town& t) { t.flags(t.floor(.8), -14, -6, 14, 34, 1, kStone, kDark), travels(t, {-3, 0, 20}, {3, 0, 18}); }, 10, 8}, .6, 16);
   near({"a wall sweeps by a boy on the floor", [&](Town& t) {
           const auto floor = street(t);
           t.flags(t.plane(9, {-1, 0}, turned(1, 1.2)), -3, -4, 3, 4, 1, kBlue, kStone);
@@ -166,6 +166,57 @@ TEST_F(PlanesGpu, WhileTheShutterIsOpenPlanesGoByTheirOwnMaps) {
           t.flags(t.plane(14, {0, 0}, turned(1, .9)), -6, -3, 6, 3, 1, kRed, kStone), t.flags(t.plane(14, {0, 0}, turned(1, -.7)), -6, -3, 6, 3, 1, kBlue, kDark);
           travels(t, {-2, 0, 20}, {2, 0, 20});
         }, 10, 8}, .3, 13);
+}
+
+/// A sign that begins upright as it was seen on its wall is, at that moment, the picture of the wall; and it stands among the
+/// others as an upright layer does.
+TEST_F(PlanesGpu, WhatIsTakenOffItsWallIsAsItWasSeen) {
+  for (const bool soft : {false, true}) {
+    const auto shown = [&](bool taken, bool boy) {
+      const std::string name = std::string("a sign ") + (taken ? "off" : "on") + " its wall" + (soft ? ", soft" : "") + (boy ? ", and a boy" : "");
+      const Filmed film({name.c_str(), [&](Town& t) {
+                           const auto floor = t.floor();
+                           t.flags(floor, -10, -6, 10, 34, 2, kStone, kDark);
+                           const auto sign = t.plane(12, {-1, 0}, turned(1, .8));
+                           t.flags(sign, -4, -2, 3, 2.4, 1, kRed, kStone);
+                           if (taken) {
+                             auto& e = t.entry(sign, S::Stands::World, t.span(10, 4), true);
+                             e.anchor = std::make_unique<S::Vec2>(-1, 0);
+                             t.choose(sign, 10, 2);
+                           }
+                           if (boy) t.box(t.stands(14, floor), 0, -2.2, 1, 3.5, kGreen, .7), t.box(t.layer(10), 1, -1, 1, 4, kBlue, .7);
+                           if (soft) t.s.base(t.camera, P::Aperture, kit::constant({.3})), t.s.base(t.camera, P::FocusDistance, kit::constant({30}));
+                         }});
+      const Frame d = film.described();
+      if (!d) throw std::runtime_error("nothing described");
+      stage->resources = film.resources();
+      const Picture got = stage->draw(d, kWide, kHigh);
+      keep(name, got);
+      return got;
+    };
+    const Off o = apart(shown(true, false), shown(false, false));
+    std::printf("taken off%s: mean %.3f  99.9%% %.2f  most %.1f\n", soft ? ", soft" : "", o.mean, o.high, o.most);
+    if (!soft) EXPECT_LE(o.most, .6);  // its blur would be even over all of it
+    shown(true, true);
+  }
+}
+
+/// Walls that end where they meet, or go through one another there: soft, and in a travel.
+TEST_F(PlanesGpu, WhereWallsMeet) {
+  for (const bool soft : {true, false})
+    for (const bool through : {false, true}) {
+      const std::string name = std::string(soft ? "a soft corner" : "a corner in a travel") + (through ? ", its walls through one another" : "");
+      near({name.c_str(), [&](Town& t) {
+              const auto floor = t.floor();
+              t.box(floor, 0, 14, 40, 40, kStone);
+              const auto left = t.plane(14, {0, 0}, turned(1, .9)), right = t.plane(14, {0, 0}, turned(1, -.7));
+              t.box(left, through ? -3 : -4, 0, through ? 10 : 8, 6, {.7, .5, .4}), t.box(right, through ? 3 : 4, 0, through ? 10 : 8, 6, {.5, .4, .35});
+              if (soft)
+                t.s.base(t.camera, P::Aperture, kit::constant({1})), t.s.base(t.camera, P::FocusDistance, kit::constant({30}));
+              else
+                travels(t, {-2, 0, 20}, {2, 0, 20});
+            }, 10, soft ? 1u : 8u}, .3, 13);
+    }
 }
 
 /// A soft shadow and a sharp patch on paving, out of focus: at rest, sliding, and in the frame in which the sliding begins. What

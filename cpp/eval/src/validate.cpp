@@ -1267,10 +1267,10 @@ bool check_layers(const schema::ScenePackage& pkg, ir::Diagnostics& d) {
         // Back through those that each began as the one before was seen.
         std::uint32_t from = k;
         while (from > 0 && ways.Get(from)->as_seen() && ways.Get(from)->plane() == schema::LayerPlane::Upright) --from;
-        if (ways.Get(from)->plane() != schema::LayerPlane::Upright)
+        if (ways.Get(from)->plane() != schema::LayerPlane::Upright && e.stands() != schema::Stands::World)
           refuse(ir::code("LAYER_UNSUPPORTED"), i, entry + " begins as " + (from + 1 == k ? "the entry before it" : "entry " + std::to_string(from + 1)) +
-                                                       " is seen, on a plane, and leaves the plane; a drawing in perspective can't be taken "
-                                                       "off its plane yet. Lay it out anew there, or keep it on a plane");
+                                                       " is seen, on a plane, and leaves the world; a drawing in perspective can't be flat "
+                                                       "or fixed yet. Lay it out anew there, or keep it in the world");
       }
       if (e.anchor() && !(std::isfinite(e.anchor()->x()) && std::isfinite(e.anchor()->y())))
         refuse(ir::code("LAYER_INVALID"), i, entry + " has an anchor that is not finite");

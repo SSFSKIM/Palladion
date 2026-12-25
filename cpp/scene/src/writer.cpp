@@ -282,7 +282,11 @@ std::shared_ptr<FrameDescription> Writer::run(std::shared_ptr<const void> pin) {
       if (k == 0) overlay_first_ = incomplete_.size();
       const std::size_t v = unresolved_.size();
       overlay_at(k);
-      if (k == 0) world_ = world_layers(*sc), plane_layers(*sc);
+      if (k == 0) {
+        const auto kept = std::pair(camera_steps_, origin_);
+        plane_eyes(), world_ = world_layers(*sc), plane_layers(*sc);
+        if (planes_.empty()) std::tie(camera_steps_, origin_) = kept;
+      }
       gather(v, *sc);
       if (ctx_.layers) layer(k);
     }
@@ -1405,15 +1409,21 @@ std::vector<SeenLayer> Writer::world_layers(const Scene& sc) {
   if (!ctx_.stand) return out;
   for (eval::FrameLayers::Picture& p : ctx_.stand->pictures()) {
     SeenLayer l;
-    l.content = layer_content(p.node, sc);
-    if (l.content->draws.empty()) continue;
-    for (const Draw2* d : l.content->draws) finite_ = finite_ && finite_draws({d, 1});
+    if (p.leans) {
+      if (!add_plane(*p.leans, CardLayer{.nearest = f32(eval::nearest(e_.frame_distance)), .rank = p.rank}, sc)) continue;
+      l.leans = true;
+    } else {
+      l.content = layer_content(p.node, sc);
+      if (l.content->draws.empty()) continue;
+      for (const Draw2* d : l.content->draws) finite_ = finite_ && finite_draws({d, 1});
+    }
     for (const eval::LayerMap& m : p.seen) l.seen.push_back({m.affine, m.stroke});
     l.z = p.z, l.blur = p.blur, l.opacity = p.opacity, l.brightness = p.brightness;
     l.blend = prep(p.node).blend;
     l.entity = prep(p.node).entity;
     l.rank = p.rank, l.ground = p.ground, l.ends = p.ends;
-    if (ctx_.layers) {
+    if (ctx_.layers && p.leans) world_kept_.push_back(nullptr);
+    else if (ctx_.layers) {
       const KeptPicture& kept = ctx_.pictures[std::size_t(o_.picture_slot[p.node])];
       world_kept_.push_back(ctx_.layers->kept_content(p.node, p.laid, l, kept.listed, sc, ctx_.frame, ctx_.check));
     }
@@ -1442,11 +1452,27 @@ std::shared_ptr<const CardContent> Writer::card_layer(const eval::FrameLayers::P
   return kept->card;
 }
 
-void Writer::plane_layers(const Scene& sc) {
+bool Writer::add_plane(const eval::FrameLayers::Plane& p, const CardLayer& layer, const Scene& sc) {
+  Card c;
+  c.content = card_layer(p, sc);
+  if (c.content->draws.empty()) return false;
+  finite_ = finite_ && finite_draws(c.content->draws);
+  for (const eval::Mat4& m : p.map) {
+    eval::Mat4 at = m;  // from the origin, which counts as often as the last number says
+    for (std::size_t j = 0; j < 16; j += 4)
+      for (std::size_t k = 0; k < 3; ++k) at[j + k] = at[j + k] - origin_[k] * at[j + 3];
+    c.plane.push_back(mat4f(at));
+  }
+  collapse(c.plane);
+  c.layer = layer;
+  c.entity = prep(p.node).entity;
+  planes_.push_back(std::move(c));
+  return true;
+}
+
+void Writer::plane_eyes() {
   planes_.clear();
   if (!ctx_.stand || !ctx_.stand->any_plane()) return;
-  const std::vector<eval::FrameLayers::Plane> planes = ctx_.stand->planes();
-  if (planes.empty()) return;
   const std::vector<eval::FrameLayers::Seer> eyes = ctx_.stand->eyes();
   if (eyes.empty()) return;
   for (std::size_t k = 0; k < 3; ++k) origin_[k] = eyes[0].pose[12 + k];
@@ -1459,22 +1485,12 @@ void Writer::plane_layers(const Scene& sc) {
     step.shift = e.lens.shift, step.aperture = e.lens.aperture, step.focus = e.lens.focus;
     camera_steps_.push_back(step);
   }
-  for (const eval::FrameLayers::Plane& p : planes) {
-    Card c;
-    c.content = card_layer(p, sc);
-    if (c.content->draws.empty()) continue;
-    finite_ = finite_ && finite_draws(c.content->draws);
-    for (const eval::Mat4& m : p.map) {
-      eval::Mat4 at = m;  // from the origin, which counts as often as the last number says
-      for (std::size_t j = 0; j < 16; j += 4)
-        for (std::size_t k = 0; k < 3; ++k) at[j + k] = at[j + k] - origin_[k] * at[j + 3];
-      c.plane.push_back(mat4f(at));
-    }
-    collapse(c.plane);
-    c.layer = CardLayer{p.opacity, p.brightness, prep(p.node).blend, f32(eval::nearest(e_.frame_distance)), p.rank, p.ground};
-    c.entity = prep(p.node).entity;
-    planes_.push_back(std::move(c));
-  }
+}
+
+void Writer::plane_layers(const Scene& sc) {
+  if (!ctx_.stand || !ctx_.stand->any_plane()) return;
+  for (const eval::FrameLayers::Plane& p : ctx_.stand->planes())
+    add_plane(p, {p.opacity, p.brightness, prep(p.node).blend, f32(eval::nearest(e_.frame_distance)), p.rank, p.ground}, sc);
 }
 
 template <class R>

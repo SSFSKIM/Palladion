@@ -438,6 +438,63 @@ TEST(ScenePlanes, ANewEntryBeginsAsTheOneBeforeIsSeen) {
   for (const Card& c : later->scene3->cards) EXPECT_FLOAT_EQ(c.content->draws[1].stroke->width, 0.1f);
 }
 
+/// A sign taken off its wall as it was seen there: a card that faces the camera, which shows the wall's perspective for ever, and
+/// in the order an upright layer like any other. It is one again to whatever begins as it is seen.
+TEST(ScenePlanes, WhatIsTakenOffItsWallFacesTheCameraAsItWasSeen) {
+  Planes w;
+  const auto floor = w.floor(12), sign = w.layer(10), boy = w.layer(14);
+  w.on_plane(sign, S::LayerPlane::InPlan, 0, {0, 1});
+  w.s.base(sign, P::PlaneTurn, turn(1, 0.9));
+  w.square(floor), w.square(sign, 0.1), w.square(boy);
+  w.entry(sign, S::Stands::World, w.span(8, 4), true).anchor = std::make_unique<S::Vec2>(1, 1);
+  w.on(sign, floor, false, 1);
+  w.entry(sign, S::Stands::World, w.span(14, 1), true).anchor = std::make_unique<S::Vec2>(-1, 0);  // and as that is seen
+  w.choose(sign, 8, 2), w.choose(sign, 14, 3);
+  w.s.tween(w.camera, P::Translation, w.span(0, 16), constant({0, 0, 20}), constant({4, 0.5, 16}));
+  const Opened o = opened(w, 20);
+  const auto wall = [&](Point p) {  // where the wall has it, half a unit of the world for one
+    return std::array<double, 3>{p[0] / 2 * std::cos(0.9), 0.5 + (p[1] - 1) / 2, 10 - p[0] / 2 * std::sin(0.9)};
+  };
+  const auto eye = [](double f) { return std::array<double, 3>{4 * f / 16, 0.5 * f / 16, 20 - 4 * f / 16}; };
+  const auto card = [](const FrameDescription& d) -> const Card& { return *std::ranges::find_if(d.scene3->cards, [](const Card& c) { return !c.layer->ground; }); };
+  const auto anchored = [&](double f, double at, Point p, double ahead) {  // of a card laid out at frame f, seen at `at`, p's place in the frame then
+    const auto e = eye(f);
+    return project({(p[0] / 20) * ahead + e[0], (p[1] / 20) * ahead + e[1], e[2] - ahead}, eye(at));
+  };
+  for (const double f : {8., 11., 14., 16.}) {
+    const auto d = described(o, std::int64_t(f));
+    ASSERT_TRUE(d);
+    ASSERT_EQ(d->scene3->cards.size(), 2u);
+    ASSERT_EQ(d->world.size(), 2u);
+    const Card& c = card(*d);
+    const SeenLayer &back = d->world[0], &front = d->world[1];
+    EXPECT_FALSE(back.leans);
+    ASSERT_TRUE(front.leans);
+    EXPECT_FALSE(front.content);
+    EXPECT_EQ(front.rank, c.layer->rank);
+    EXPECT_EQ(front.ground, f < 14 ? d->scene3->cards[0].layer->ground : 0);
+    EXPECT_FLOAT_EQ(front.opacity, 1);
+    EXPECT_FLOAT_EQ(c.content->draws[1].stroke->width, 0.1f);
+    const double ahead = f < 14 ? 10 - (f - 8) / 4 : 10 - (f - 14) / 4;  // of what stands 10 from its layout's camera
+    EXPECT_NEAR(front.z, ahead, 1e-5);
+    for (const Point p : {Point{1, 1}, {-1, 0}, {3, 4}}) {
+      // As the wall was seen at frame 8, and that picture's places on the first card; then as that is seen at 14.
+      Point want = project(wall(p), eye(8));
+      want = anchored(8, std::min(f, 14.), want, 10);
+      if (f > 14) want = anchored(14, f, want, 10);
+      const Seen got = seen(*d, c, p);
+      EXPECT_NEAR(got.at[0], want[0], 2e-4) << f << " " << p[0];
+      EXPECT_NEAR(got.at[1], want[1], 2e-4) << f << " " << p[0];
+      EXPECT_NEAR(got.z, ahead, 1e-4);
+    }
+  }
+  // It has its shutter as others do.
+  const auto open = described(o, 10, 4);
+  ASSERT_TRUE(open);
+  EXPECT_EQ(card(*open).plane.size(), 4u);
+  EXPECT_NEAR(open->world[1].ends[0], 9.5, 2e-3);
+}
+
 TEST(ScenePlanes, WhatIsStretchedUnevenlyKeepsTheWidthOfItsStrokes) {
   Planes w;
   const auto even = w.floor(10), wide = w.floor(10), flat = w.floor(10);

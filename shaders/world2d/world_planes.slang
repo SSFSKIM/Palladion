@@ -46,8 +46,11 @@ float2 planeGain(uint4* P, uint end, float2 q) {
     if (!(w > 1e-3f)) return float2(0.0f);  // it isn't seen there then
     return float2(linear(asfloat(R[0].xyz), q), linear(asfloat(R[1].xyz), q)) * (1.0f / w) - q;
 }
-// A tile's word of a plane.
-uint foundPlane(uint p, uint2 tile) {
+// What a plane's picture is under a tile of the frame, while the shutter is open.
+struct LookedAt {
+    uint is;
+};
+LookedAt lookPlane(uint p, uint2 tile) {
     uint4* P = planeOf(p);
     float2 from = float2(16u * tile), to = from + 15.0f;
     if ((flagsOfPlane(P) & PLANE_IS_SMEARED) != 0u) {
@@ -60,7 +63,7 @@ uint foundPlane(uint p, uint2 tile) {
     }
     const int2 first = int2(floor(from * (1.0f / 16.0f))) - int2(P[0].xy) / 16, last = int2(floor(to * (1.0f / 16.0f))) - int2(P[0].xy) / 16;
     const int2 a = max(first, int2(0)), b = min(last, int2(P[0].zw) - 1), many = b - a + 1;
-    if (any(many <= 0)) return 0u;
+    if (any(many <= 0)) return {0u};
     uint is = 0u;
     if (many.x * many.y > 144) is = SEEN_SHOWS | SEEN_FINE;  // a long way across: read it
     else {
@@ -74,7 +77,14 @@ uint foundPlane(uint p, uint2 tile) {
         if (many.x * many.y > 1) is |= SEEN_FINE;
     }
     if (any(a != first) || any(b != last)) is &= ~SEEN_HIDES;
-    if ((is & SEEN_SHOWS) == 0u) return 0u;
+    return {(is & SEEN_SHOWS) != 0u ? is : 0u};
+}
+// A tile's word of a plane.
+uint foundPlane(uint p, uint2 tile) {
+    uint4* P = planeOf(p);
+    if ((flagsOfPlane(P) & PLANE_IS_LAYER) != 0u) return 0u;  // among the layers' own
+    const uint is = lookPlane(p, tile).is;
+    if (is == 0u) return 0u;
     uint low = P[PLANE_SLOT / 4].x, high = low;
     if ((flagsOfPlane(P) & PLANE_IS_LEVEL) == 0u) {
         const float3 far = asfloat(P[PLANE_FAR / 4]).xyz;
@@ -97,10 +107,16 @@ float discUpTo(float x) {
 struct MovingPlane : IMoves {
     uint4* P;
     uint set;
+    bool whole;  // its reads lie on its pixels
     float2 gains(uint end, float2 q) { return planeGain(P, end, q); }
     float4 at(float2 q) {
         const float2 p = q - float2(int2(P[0].xy)), low = floor(p), f = p - low;
         const int2 size = int2(16u * P[0].zw), c = int2(low);
+        if (whole) {
+            const int2 one = int2(floor(p + 0.5f));
+            if (any(one < 0) || any(one >= size)) return float4(0.0f);
+            return halves4(*(planeCells(planeProduct(P), P[0].zw) + (set * uint(size.y) + uint(one.y)) * uint(size.x) + uint(one.x)));
+        }
         if (any(c < -1) || any(c >= size)) return float4(0.0f);
         uint2* cells = planeCells(planeProduct(P), P[0].zw) + set * uint(size.x) * uint(size.y);
         float4 v = float4(0.0f);
@@ -112,6 +128,93 @@ struct MovingPlane : IMoves {
         return v;
     }
 };
+
+// The lines of flags are sharp across the way they go, and a read between two pixels would blur them there: twice, for a line of
+// reads along the way crosses the rows of pixels, and a pixel's own line lies between two of those. So the reads of what goes
+// nearly along the rows of the picture, or its columns, lie on its pixels, and a pixel goes from row to row on its way.
+static const float kStray = 6.0f;  // px that a half of the way may go across
+bool onPixels(MovingPlane m, float2 corner, float grain, inout Path p) {
+    if (grain >= 2.0f) return false;  // it has no sharp lines
+    const float2 ahead = abs(p.ahead.x) >= abs(p.ahead.y) ? float2(1.0f, 0.0f) : float2(0.0f, 1.0f), side = float2(-ahead.y, ahead.x);
+    float2 s = float2(1e9f, -1e9f), r = s;
+    float stray = 0.0f;
+    [ForceUnroll] for (uint i = 0u; i < 4u; ++i) {
+        const float2 o = float2((i & 1u) != 0u ? 7.5f : -7.5f, (i & 2u) != 0u ? 7.5f : -7.5f), q = p.centre + o;
+        const float2 a = m.gains(0u, q), b = m.gains(1u, q);
+        const float3 u = dot(o, ahead) + float3(dot(a, ahead), 0.0f, dot(b, ahead)), v = dot(o, side) + float3(dot(a, side), 0.0f, dot(b, side));
+        stray = max(stray, max(abs(dot(a, side)), abs(dot(b, side))));
+        s = float2(min(s.x, min(u.x, min(u.y, u.z))), max(s.y, max(u.x, max(u.y, u.z))));
+        r = float2(min(r.x, min(v.x, min(v.y, v.z))), max(r.y, max(v.x, max(v.y, v.z))));
+    }
+    if (stray > kStray) return false;
+    p.ahead = ahead;
+    const float across = dot(p.centre, side), at = dot(p.centre, ahead);
+    p.dr = 1.0f, p.r0 = floor(across + r.x + 0.01f) - 1.0f - across;
+    p.rows = uint(ceil(r.y - p.r0 - 0.01f)) + 3u;
+    const uint fits = min(kReads / p.rows, (kSums / p.rows - 1u) * kBlock);
+    p.ds = max(ceil((s.y - s.x) / float(fits - 3u)), 1.0f);
+    p.s0 = floor((at + s.x) / p.ds) * p.ds - 0.5f - at;  // a column is so many pixels
+    p.cols = min(uint(ceil((s.y - p.s0) / p.ds + 0.499f)), fits);
+    p.blocks = (p.cols + kBlock - 1u) / kBlock;
+    p.each = min(uint(p.ds), max(2u * kMostReads / (p.rows * p.cols), 1u));
+    p.shared = true;
+    return true;
+}
+// The mean over a half of the way of pixel q, from a to b.
+float4 halfWay(Path p, bool whole, float2 o, float2 a, float2 b) {
+    const float2 side = float2(-p.ahead.y, p.ahead.x);
+    const uint many = whole ? uint(clamp(ceil(abs(dot(b - a, side)) - 0.05f), 1.0f, kStray)) : 1u;
+    float4 v = float4(0.0f);
+    for (uint i = 0u; i < many; ++i)
+        v += meanOf(p, halfOf(p, o, lerp(a, b, float(i) / float(many)), lerp(a, b, float(i + 1u) / float(many))), 0.0f, 1.0f);
+    return v * (1.0f / float(many));
+}
+
+// What a plane's picture shows a pixel: its light and alpha, and of a coloured one what it covers of each colour. All of the
+// tile's lanes at once.
+void meanOfPlane<let SMEARS : bool>(uint p, uint2 pixel, uint2 corner, uint lane, out float4 cells[2]) {
+    uint4* P = planeOf(p);
+    const uint flags = flagsOfPlane(P);
+    const float4 disc = asfloat(P[PLANE_DISC / 4]);
+    const float2 q = float2(pixel);
+    cells[0] = cells[1] = float4(0.0f);
+    if (SMEARS && (flags & PLANE_IS_SMEARED) != 0u) {
+        const float least = max(abs(linear(disc.xyz, float2(corner) + 7.5f)) - 7.5f * (abs(disc.x) + abs(disc.y)), 0.0f);
+        MovingPlane moves;
+        moves.P = P, moves.set = 0u, moves.whole = false;
+        const float grain = max(0.5f * min(least, disc.w), 1.0f);
+        Path path = pathOf(moves, float2(corner), grain);
+        moves.whole = onPixels(moves, float2(corner), grain, path);
+        const float2 back = planeGain(P, 0u, q), on = planeGain(P, 1u, q);
+        [loop] for (uint set = 0u; set < ((flags & PLANE_IS_COLOURED) != 0u ? 2u : 1u); ++set) {
+            moves.set = set;
+            if (path.shared) {
+                readShared(moves, path, lane);
+                const float2 o = q - path.centre;
+                cells[set] = 0.5f * (halfWay(path, moves.whole, o, back, float2(0.0f)) + halfWay(path, moves.whole, o, float2(0.0f), on));
+            } else {
+                for (uint i = 0u; i < path.steps; ++i) cells[set] += (1.0f / float(path.steps)) * moves.at(along(q, back, on, (float(i) + 0.5f) / float(path.steps)));
+            }
+        }
+    } else {
+        const int2 own = int2(pixel) - int2(P[0].xy), size = int2(16u * P[0].zw);
+        if (any(own < 0) || any(own >= size)) return;  // of a layer; under a plane's own tile it lies in it
+        uint2* cell = planeCells(planeProduct(P), P[0].zw) + uint(own.y) * uint(size.x) + uint(own.x);
+        cells[0] = halves4(*cell);
+        if ((flags & PLANE_IS_COLOURED) != 0u) cells[1] = halves4(*(cell + uint(size.x) * uint(size.y)));
+    }
+}
+// How much a layer that leans covers there, by reads of this lane alone.
+float coverOfPlane<let SMEARS : bool>(uint p, float2 q) {
+    uint4* P = planeOf(p);
+    MovingPlane moves;
+    moves.P = P, moves.set = 0u, moves.whole = false;
+    if (!SMEARS || (flagsOfPlane(P) & PLANE_IS_SMEARED) == 0u) return moves.at(q).w;
+    const float2 back = planeGain(P, 0u, q), on = planeGain(P, 1u, q);
+    float a = 0.0f;
+    for (uint i = 0u; i < 16u; ++i) a += (1.0f / 16.0f) * moves.at(along(q, back, on, (float(i) + 0.5f) / 16.0f)).w;
+    return a;
+}
 
 static const uint kOpen = 6u;
 struct OpenPlane {
@@ -165,7 +268,8 @@ struct Planes {
             const uint4 head = L[WORLD_FLAGS / 4];
             if ((head.x & WORLD_IS_PLUS) != 0u) continue;
             float a = 0.0f;
-            if (SMEARS && (head.x & WORLD_IS_SMEARED) != 0u) {
+            if ((head.x & WORLD_IS_LEANING) != 0u) a = coverOfPlane<SMEARS>(head.y, q);
+            else if (SMEARS && (head.x & WORLD_IS_SMEARED) != 0u) {
                 const float2 back = gain(L, 0u, q), on = gain(L, 1u, q);
                 for (uint i = 0u; i < 16u; ++i) a += (1.0f / 16.0f) * throughLens<TURNS, BLURS, true>(L, head.x, along(q, back, on, (float(i) + 0.5f) / 16.0f)).w;
             } else a = throughLens<TURNS, BLURS, false>(L, head.x, q).w;
@@ -187,30 +291,8 @@ struct Planes {
         const float3 far = asfloat(P[PLANE_FAR / 4]).xyz;
         const float4 disc = asfloat(P[PLANE_DISC / 4]);
         const float2 q = float2(pixel);
-        float4 cells[2] = {float4(0.0f), float4(0.0f)};
-        if (SMEARS && (flags & PLANE_IS_SMEARED) != 0u) {
-            const float least = max(abs(linear(disc.xyz, float2(corner) + 7.5f)) - 7.5f * (abs(disc.x) + abs(disc.y)), 0.0f);
-            MovingPlane moves;
-            moves.P = P, moves.set = 0u;
-            const Path path = pathOf(moves, float2(corner), max(0.5f * min(least, disc.w), 1.0f));
-            const float2 back = planeGain(P, 0u, q), on = planeGain(P, 1u, q);
-            [loop] for (uint set = 0u; set < ((flags & PLANE_IS_COLOURED) != 0u ? 2u : 1u); ++set) {
-                moves.set = set;
-                if (path.shared) {
-                    readShared(moves, path, lane);
-                    const Half a = halfOf(path, q - path.centre, back, float2(0.0f)), b = halfOf(path, q - path.centre, float2(0.0f), on);
-                    cells[set] = 0.5f * (meanOf(path, a, 0.0f, 1.0f) + meanOf(path, b, 0.0f, 1.0f));
-                } else {
-                    for (uint i = 0u; i < path.steps; ++i) cells[set] += (1.0f / float(path.steps)) * moves.at(along(q, back, on, (float(i) + 0.5f) / float(path.steps)));
-                }
-            }
-        } else {
-            const uint2 own = pixel - P[0].xy;
-            const uint tiles = P[0].z * P[0].w;
-            uint2* cell = planeCells(planeProduct(P), P[0].zw) + own.y * 16u * P[0].z + own.x;
-            cells[0] = halves4(*cell);
-            if ((flags & PLANE_IS_COLOURED) != 0u) cells[1] = halves4(*(cell + 256u * tiles));
-        }
+        float4 cells[2];
+        meanOfPlane<SMEARS>(p, pixel, corner, lane, cells);
         if (all(cells[0] == 0.0f) && all(cells[1] == 0.0f)) return;
         if (many == kOpen) {  // more than are told apart: the first one is all laid
             s.left *= 1.0f - open[0].covers;

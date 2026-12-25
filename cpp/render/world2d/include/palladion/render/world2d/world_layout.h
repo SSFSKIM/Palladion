@@ -12,7 +12,7 @@
 #define WORLD_BACK 16     // what a pixel gains to where the middle of the shutter shows what it sees at the opening: by x, by y, and at (0, 0)
 #define WORLD_ON 22       // the same at the closing; between the three it goes along a parabola
 #define WORLD_FLAGS 28    // whole
-#define WORLD_PARTS 29    // whole: the word where the kept picture's parts begin, LAYER_PART_WORDS each, row after row
+#define WORLD_PARTS 29    // whole: the word where the kept picture's parts begin, LAYER_PART_WORDS each, row after row; or of one that leans, which of the planes' records its picture has
 #define WORLD_ALPHA 30    // the opacity
 #define WORLD_GAIN 31     // the opacity times the brightness
 #define WORLD_SHARE 32    // how much of the sharp picture shows beside the lens's copies
@@ -37,6 +37,7 @@
 #define WORLD_IS_SHARP 32    // it shows the picture itself
 #define WORLD_IS_COPY 64     // and the lens's first copy; twice that: the second
 #define WORLD_IS_WITH 256    // the layer behind it moves over the shutter just as it does; at most WORLD_TOGETHER in a row
+#define WORLD_IS_LEANING 512 // it is seen in perspective: its picture is a plane's, which is no other thing's, and nothing else of the record holds for it but how it is laid down
 #define WORLD_TOGETHER 32
 
 // All that lies in one plane, a picture by itself (engine.planes2d): a record each, behind the layers' parts.
@@ -59,6 +60,7 @@
 #define PLANE_IS_COLOURED 2 // it lets through more of one colour than of another
 #define PLANE_IS_GROUND 4   // a layer that is drawn stands on it
 #define PLANE_IS_SMEARED 8
+#define PLANE_IS_LAYER 16   // no plane, but the picture of a layer that leans
 // Its product: a word for each tile, as a layer's below, up to a multiple of four; then a cell for each pixel, row after row,
 // halves of its premultiplied light and its alpha, and as many times as the lens asks for the same of half as many each way,
 // by the mean of four. Of a coloured one all of those again, of one less what it lets through of each colour.

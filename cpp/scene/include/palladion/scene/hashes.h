@@ -213,6 +213,7 @@ Hash overlay_step_hash(const std::optional<OverlayHeader>& header, const Hash& l
 
 /// H("palladion.scene.seen-layer.v1", the content's hash as stored, vec(f64x6 transform, f64 stroke scale), f32 z,
 ///   f32 blur, f32 opacity, f32 brightness, u8 blend), and where it has a rank u32 rank, u32 ground, f32x2 ends.
+/// Of one that is a card (SeenLayer::leans), a hash of zeros and an empty vector.
 Hash seen_layer_hash(const SeenLayer& l, Bytes* preimage = nullptr);
 
 /// H("palladion.scene.shader-program.v1", source, u64-counted type name, module, u64-counted compiler): what decides the

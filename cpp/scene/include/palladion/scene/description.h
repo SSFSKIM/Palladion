@@ -533,7 +533,8 @@ struct CardLayer {
   /// painted first comes next. What something shown lies or stands on has one, shown or not.
   std::uint32_t rank = 0;
   /// Names its plane, which all in one plane at every step of the shutter share: the rank of the first ground there, its own
-  /// or another's, shown or not.
+  /// or another's, shown or not. 0: it lies on none, but is the picture of the upright layer of its rank (SeenLayer::leans),
+  /// which lays it down: all but `nearest` is then as if left out.
   std::uint32_t ground = 0;
   bool operator==(const CardLayer&) const = default;
 };
@@ -836,6 +837,10 @@ struct SeenLayer {
   /// of one that is sharp both are `z`.
   std::uint32_t rank = 0, ground = 0;
   std::array<float, 2> ends{};
+  /// Its drawing lies in perspective, as one does that was taken off a plane as it was seen there: it is the card of its rank,
+  /// which faces the camera at `z`. Here are no content and no maps then; and `opacity` doesn't hold how it fades before the
+  /// lens, which is by CardLayer::nearest.
+  bool leans = false;
   std::uint32_t entity = 0;  // the layer's node; in no hash
   Hash hash;
 };

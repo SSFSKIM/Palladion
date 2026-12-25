@@ -8,6 +8,7 @@
 #pragma once
 #include <array>
 #include <cstdint>
+#include <functional>
 #include <memory>
 #include <optional>
 #include <string>
@@ -47,24 +48,7 @@ class FrameLayers {
   };
   std::optional<Flat> flat(std::uint32_t node, std::int64_t t);
 
-  /// The pictures of the frame's world, from back to front (snapshot.fbs SeenLayer, but for what they show).
-  struct Picture {
-    std::uint32_t node = 0;
-    std::vector<LayerMap> seen;
-    LayerMap laid;  // its layout's, or that of the first of the layouts that each began as the one before was seen
-    float z = 0, blur = 0, opacity = 1, brightness = 1;
-    /// In a frame with a layer on a plane: its place among all the layers in paint order, from 1, but nothing before
-    /// what it lies on, whether that shows or not; and the plane that it stands on, as Plane::ground names it; 0 where it
-    /// stands by itself.
-    std::uint32_t rank = 0, ground = 0;
-    std::array<float, 2> ends{};  // there also `z` as the shutter opens and as it closes
-  };
-  std::vector<Picture> pictures();
-
-  /// The layers on planes, by `rank`. Such a frame is seen by eyes() at each of moments(), which are the shutter's where
-  /// one of them is smeared, else the middle alone.
-  bool any_plane() const { return planes_; }
-  const std::vector<std::int64_t>& moments() const { return moments_; }
+  /// A layer on a plane (planes()), or a drawing that lies unevenly on a card.
   struct Plane {
     std::uint32_t node = 0;
     /// At each of moments(): what takes a point (x, y, 0, 1) of the drawing into the world, the last number being the third
@@ -80,6 +64,29 @@ class FrameLayers {
     /// moments(), to one part in 10^6 of how far off they are.
     std::uint32_t ground = 0;
   };
+
+  /// The pictures of the frame's world, from back to front (snapshot.fbs SeenLayer, but for what they show).
+  struct Picture {
+    std::uint32_t node = 0;
+    std::vector<LayerMap> seen;
+    LayerMap laid;  // its layout's, or that of the first of the layouts that each began as the one before was seen
+    float z = 0, blur = 0, opacity = 1, brightness = 1;
+    /// In a frame with a layer on a plane: its place among all the layers in paint order, from 1, but nothing before
+    /// what it lies on, whether that shows or not; and the plane that it stands on, as Plane::ground names it; 0 where it
+    /// stands by itself.
+    std::uint32_t rank = 0, ground = 0;
+    std::array<float, 2> ends{};  // there also `z` as the shutter opens and as it closes
+    /// Where it stands on no plane but began as one on a plane was seen (LaidOut::leans): how its drawing lies on the card,
+    /// which faces the camera at each of moments(); `ground` is 0. Then it has no `seen`, and `opacity` doesn't hold how it
+    /// fades before the lens.
+    std::optional<Plane> leans;
+  };
+  std::vector<Picture> pictures();
+
+  /// The layers on planes, by `rank`. Such a frame, or one with a layer that Picture::leans, is seen by eyes() at each of
+  /// moments(), which are the shutter's where one of these is smeared, else the middle alone.
+  bool any_plane() const { return planes_; }
+  const std::vector<std::int64_t>& moments() const { return moments_; }
   std::vector<Plane> planes();
   struct Seer {
     Mat4 pose{};  // x right, y up, z back
@@ -97,8 +104,24 @@ class FrameLayers {
   const EvaluatedScene& at(std::int64_t t);
   const std::optional<SeeingCamera>& camera(std::int64_t t);
   void fault(std::uint32_t node, std::string what);
-  /// The map of layer l at `t` by its entry in force, and how far off it is.
-  std::optional<SeenAt> seen(std::uint32_t l, std::int64_t t);
+  /// The map of layer l at `t` by its entry in force, and how far off it is; of one that LaidOut::leans also the whole map,
+  /// of which `map` is what is close about its anchor.
+  struct Placed : SeenAt {
+    std::optional<Homography> whole;
+  };
+  std::optional<Placed> seen(std::uint32_t l, std::int64_t t);
+  /// Whether its entry in force began as one on a plane was seen, or as one that did, and stands on none.
+  bool leans(std::uint32_t l) const;
+  /// How a drawing is taken whose map is no even one: Plane::stretch and width, and the stretch undone. Nothing where it is
+  /// none, said where that is a fault.
+  struct Drawing {
+    std::optional<std::array<double, 6>> stretch;
+    double width = 1;
+    std::array<double, 6> back{1, 0, 0, 1, 0, 0};
+  };
+  std::optional<Drawing> drawing(std::uint32_t l, double width);
+  /// Plane::map from the places at each moment, or at the middle for one that is sharp.
+  std::vector<Mat4> over_the_shutter(bool sharp, const std::function<std::optional<Mat4>(std::int64_t)>& map_at);
 
   const SceneEvaluator::Impl& e_;
   const bool whole_;

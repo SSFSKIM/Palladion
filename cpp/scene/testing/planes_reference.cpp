@@ -48,13 +48,19 @@ std::vector<std::array<double, 3>> planes_reference(const FrameDescription& fram
   const std::vector<Spot> eyes = disc(settings.lens);
   std::vector<const Card*> cards;
   for (const Card& c : frame.scene3->cards)
-    if (c.layer) cards.push_back(&c);
+    if (c.layer && c.layer->ground) cards.push_back(&c);
   std::vector<std::vector<std::optional<PlaneSeen>>> seen;
   for (const Card* c : cards) {
     auto& at = seen.emplace_back();
     for (std::size_t s = 0; s < steps; ++s) at.push_back(plane_seen(*c, view, s));
   }
-  const std::size_t uprights = frame.world.size();
+  const std::size_t uprights = frame.world.size(), planes = cards.size();
+  std::vector<std::size_t> card_of(uprights);  // of one that leans
+  for (std::size_t k = 0; k < uprights; ++k) {
+    if (!frame.world[k].leans) continue;
+    const auto c = std::ranges::find_if(frame.scene3->cards, [&](const Card& c) { return c.layer && !c.layer->ground && c.layer->rank == frame.world[k].rank; });
+    card_of[k] = cards.size(), cards.push_back(&*c);
+  }
   std::vector<std::array<double, 3>> out;
   for (std::uint32_t row = 0; row < settings.height; ++row)
     for (std::uint32_t column = 0; column < settings.width; ++column) {
@@ -69,7 +75,7 @@ std::vector<std::array<double, 3>> planes_reference(const FrameDescription& fram
               for (const Spot& e : eyes) f(s, place(i, j), e);
       };
       // Each layer's own mean.
-      std::vector<LayerShare> shares(uprights + cards.size());
+      std::vector<LayerShare> shares(uprights + planes);
       for (std::size_t k = 0; k < shares.size(); ++k) {
         LayerShare& share = shares[k];
         Sum light, encoded;
@@ -80,7 +86,26 @@ std::vector<std::array<double, 3>> planes_reference(const FrameDescription& fram
         };
         double opacity = 0, brightness = 0;
         bool in_light = true;
-        if (k < uprights) {
+        const auto lying = [&](std::size_t of) {
+          const Card& c = *cards[of];
+          each([&](std::size_t s, const Spot& at, const Spot& e) {
+            const std::optional<PlaneSeen>& plane = seen[of][s];
+            if (!plane) return light.add({}), encoded.add({});
+            const Spot p = place_behind(*plane, lens, e, at);
+            const Map3& m = plane->from_picture;
+            const double third = m[6] * p[0] + m[7] * p[1] + m[8], near = plane->nearness.at(p[0], p[1]);
+            const double left = third > 0 ? near_share(*c.layer, near) : 0;
+            if (left > 0)
+              take(c.entity, (m[0] * p[0] + m[1] * p[1] + m[2]) / third, (m[3] * p[0] + m[4] * p[1] + m[5]) / third, left);
+            else
+              light.add({}), encoded.add({});
+          });
+        };
+        if (k < uprights && frame.world[k].leans) {
+          const SeenLayer& l = frame.world[k];
+          share.blend = l.blend, share.rank = l.rank, share.stands = l.ground, opacity = l.opacity, brightness = l.brightness;
+          lying(card_of[k]);
+        } else if (k < uprights) {
           const SeenLayer& l = frame.world[k];
           share.blend = l.blend, share.rank = l.rank, share.stands = l.ground;
           opacity = l.opacity, brightness = l.brightness, in_light = l.blur > 0 || l.seen.size() > 1;
@@ -95,18 +120,7 @@ std::vector<std::array<double, 3>> planes_reference(const FrameDescription& fram
           const Card& c = *cards[k - uprights];
           share.blend = c.layer->blend, share.rank = c.layer->rank, share.plane = c.layer->ground;
           opacity = c.layer->opacity, brightness = c.layer->brightness;
-          each([&](std::size_t s, const Spot& at, const Spot& e) {
-            const std::optional<PlaneSeen>& plane = seen[k - uprights][s];
-            if (!plane) return light.add({}), encoded.add({});
-            const Spot p = place_behind(*plane, lens, e, at);
-            const Map3& m = plane->from_picture;
-            const double third = m[6] * p[0] + m[7] * p[1] + m[8], near = plane->nearness.at(p[0], p[1]);
-            const double left = third > 0 ? near_share(*c.layer, near) : 0;
-            if (left > 0)
-              take(c.entity, (m[0] * p[0] + m[1] * p[1] + m[2]) / third, (m[3] * p[0] + m[4] * p[1] + m[5]) / third, left);
-            else
-              light.add({}), encoded.add({});
-          });
+          lying(k - uprights);
         }
         const std::array<double, 4>& mean = in_light ? light.of : encoded.of;
         const double alpha = mean[3] / light.count;

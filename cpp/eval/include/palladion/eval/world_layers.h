@@ -103,6 +103,13 @@ Homography see(const WorldPlane& plane, const SeeingCamera& camera);
 /// how far along it, times `frame`'s own third number, being the third. Nothing where the plane goes through the eye.
 std::optional<Homography> meet(const WorldPlane& plane, const SeeingCamera& camera, const Homography& frame, double unit);
 
+/// A drawing as something saw it: its coordinates to the frame's, and what multiplies the widths of its strokes, as at the
+/// last L that was a turn, a scale and a shift.
+struct Drawn {
+  Homography seen;
+  double width = 1;
+};
+
 /// An entry of Node.world at its moment.
 struct LaidOut {
   schema::Stands stands = schema::Stands::World;
@@ -110,7 +117,10 @@ struct LaidOut {
   Vec2d anchor{};
   SeeingCamera camera;    // at the moment
   double distance = 0;    // the node's Distance there; of one that stands in the world. Of one that lies, its anchor's
-  LayerMap seen;          // L, but for one that begins as an entry on a plane is seen
+  /// L. Of one that stands on no plane but begins as an entry on one is seen, in perspective: what L is close about its
+  /// anchor; and what comes before that, from the layout to itself, to make it L.
+  LayerMap seen;
+  std::optional<Drawn> leans;
 
   /// Of an entry on a plane, its own or its ground's.
   struct Plane {
@@ -130,7 +140,7 @@ struct LaidOut {
 
 /// Where a layer is seen at an instant.
 struct SeenAt {
-  LayerMap map;      // from the layout to the frame
+  LayerMap map;      // from the layout to the frame; of one with LaidOut::leans, after that
   double z = 0;      // how far ahead of the eye it stands, at its anchor
 };
 /// What is nearer to the eye than this isn't drawn, and a map is made as if it stood here: a fortieth of the frame's own
@@ -141,12 +151,11 @@ inline double nearest(double frame_distance) { return frame_distance / 40; }
 /// camera, where it begins as seen, else with the layout as the frame then shows it.
 LaidOut lay_out(schema::Stands stands, const std::optional<LayerMap>& before, const Vec2d& anchor, const SeeingCamera& camera,
                 double distance);
+/// One that stands in the world on no plane, and begins as an entry on a plane is seen, or one that began so. Nothing where
+/// it was seen from its edge at the anchor, or the anchor not at all.
+std::optional<LaidOut> lay_out(const Drawn& before, const Vec2d& anchor, const SeeingCamera& camera, double distance);
 /// An entry on a plane. `before`: L and the widths of its strokes where it begins as the entry before it is seen, else the
 /// layout as the frame then shows it. `turn`: the node's PlaneTurn then.
-struct Drawn {
-  Homography seen;
-  double width = 1;
-};
 LaidOut lay_on_plane(schema::LayerPlane plane, const std::optional<Drawn>& before, const Vec2d& anchor, const SeeingCamera& camera,
                      double distance, const std::array<double, 4>& turn);
 /// One that lies on its ground's plane, which stands at `ground` at that moment. `plan`: the ground's own layout's coordinates
@@ -155,6 +164,9 @@ LaidOut lie_on_plane(schema::LayerPlane plane, const std::optional<Homography>& 
                      const SeeingCamera& camera, const WorldPlane& ground);
 /// What an entry that begins as `l` was seen would take from it.
 Drawn drawn_flat(const LayerMap& seen);
+/// A card that faces the camera, `z` ahead of its eye: where a drawing, which `seen` takes to the frame, lies in the world, by
+/// columns for x, y and 1, and the fourth number of each `seen`'s own third.
+std::array<std::array<double, 4>, 3> facing(const Homography& seen, const SeeingCamera& camera, double z);
 
 /// `l` seen by `now`, its node's Distance being `distance` (of a layer in the world alone).
 ///

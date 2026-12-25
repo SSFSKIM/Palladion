@@ -551,6 +551,10 @@ class Integrity {
   }
 
   void world(const std::string& path, const SeenLayer& l) {
+    if (l.leans) {
+      if (l.content || !l.seen.empty() || !l.rank) fail(path, "with a content or a map beside the card that it is, or without that one's rank");
+      return stands(path, l);
+    }
     if (!l.content) return fail(path + ".content", "absent");
     const OverlayStep& c = *l.content;
     if (c.header || c.base || c.over_scene) fail(path + ".content", "with a header, a base or a mark, which a layer's content has none of");
@@ -577,6 +581,10 @@ class Integrity {
     for (const OverlayHeader& m : l.seen)
       if (!std::isfinite(m.stroke_scale) || !std::all_of(m.transform.begin(), m.transform.end(), [](double x) { return std::isfinite(x); }))
         fail(path + ".seen", "holds a number that is not finite");
+    stands(path, l);
+  }
+
+  void stands(const std::string& path, const SeenLayer& l) {
     if (!(l.z > 0 && std::isfinite(l.z))) fail(path + ".z", "not a number above 0");
     if (l.rank ? !(std::isfinite(l.ends[0]) && std::isfinite(l.ends[1])) : l.ground || l.ends != std::array<float, 2>{})
       fail(path + ".rank", "absent beside a ground or distances that it goes with, or these not finite");
@@ -594,7 +602,8 @@ class Integrity {
     if (l.blend != schema::BlendMode::Normal && l.blend != schema::BlendMode::Plus && l.blend != schema::BlendMode::Multiply)
       fail(path + ".blend", "a layer in the world is laid down by Normal, Plus or Multiply");
     if (!(l.nearest > 0 && std::isfinite(l.nearest))) fail(path + ".nearest", "not a number above 0");
-    if (!l.rank || !l.ground) fail(path, "without a rank, or on no plane");
+    if (!l.rank) fail(path, "without a rank");
+    if (!l.ground && (l.opacity != 1 || l.brightness != 1 || l.blend != schema::BlendMode::Normal)) fail(path, "with an opacity, a brightness or a blend, which its upright layer has");
   }
 
   void groups(const std::string& path, const OverlayStep& s) {
@@ -779,7 +788,11 @@ ir::Diagnostics validate_description(const FrameDescription& d, std::uint32_t sh
     else
       in.fail("tier1", "its lights do not name their values at the same shutter steps");
   }
-  for (std::size_t k = 0; k < d.world.size(); ++k) in.world("world[" + std::to_string(k) + "]", d.world[k]);
+  for (std::size_t k = 0; k < d.world.size(); ++k) {
+    in.world("world[" + std::to_string(k) + "]", d.world[k]);
+    if (d.world[k].leans && !(d.scene3 && std::ranges::any_of(d.scene3->cards, [&](const Card& c) { return c.layer && !c.layer->ground && c.layer->rank == d.world[k].rank; })))
+      in.fail("world[" + std::to_string(k) + "].leans", "without its card");
+  }
   for (std::size_t k = 0; k < d.effects.size(); ++k) in.shader("effects[" + std::to_string(k) + "]", d.effects[k].get(), Integrity::For::Effect);
   std::vector<Hash> steps;
   bool steps_whole = true;

@@ -87,6 +87,10 @@ uint found(uint k, uint2 tile) {
     uint4* L = (uint4*)g.table + WORLD_LAYER_WORDS / 4 * k;
     const uint4 head = L[WORLD_FLAGS / 4];
     const uint flags = head.x;
+    if ((flags & WORLD_IS_LEANING) != 0u) {
+        const uint is = lookPlane(head.y, tile).is;
+        return (flags & (WORLD_IS_PLUS | WORLD_IS_MULTIPLY)) == 0u && asfloat(head.z) == 1.0f ? is : is & ~SEEN_HIDES;
+    }
     const float2 a = float2(kTile * tile), b = min(a + float(kTile) - 1.0f, float2(float(g.width), float(g.height)) - 1.0f);
     float2 low = a, high = b;  // of the frame's pixels, where the middle of the shutter shows it
     if ((flags & WORLD_IS_SMEARED) != 0u)
@@ -237,7 +241,13 @@ void layTile<let TURNS : bool, let BLURS : bool, let SMEARS : bool, let PLANES :
             s.veil = planes.veil(standsOn(top));
         }
         const bool open = any(s.left > 0.0f) && s.mean > 0.0f, multiplies = (flags & WORLD_IS_MULTIPLY) != 0u;
-        if (!SMEARS || (flags & WORLD_IS_SMEARED) == 0u) {
+        if (PLANES && (flags & WORLD_IS_LEANING) != 0u) {
+            uint4* L = layerOf(top);
+            const uint4 head = L[WORLD_FLAGS / 4];
+            float4 v[2];
+            meanOfPlane<SMEARS>(head.y, pixel, corner, lane, v);
+            if (open) s.lay(float4(asfloat(head.w) * v[0].xyz, (flags & WORLD_IS_PLUS) != 0u ? 0.0f : asfloat(head.z) * v[0].w), multiplies);
+        } else if (!SMEARS || (flags & WORLD_IS_SMEARED) == 0u) {
             if (open) s.lay(together<TURNS, BLURS, false>(top, mask, q), multiplies);
         } else {
             uint4* L = layerOf(top);

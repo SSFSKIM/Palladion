@@ -152,6 +152,7 @@ struct Sight {
   std::array<Affine2d, 2> gains{};    // what a pixel gains to where the middle shows what it sees at the shutter's ends
   bool smeared = false;
   bool nears = false;  // or goes away, over the shutter
+  std::optional<std::uint32_t> plane;  // or which picture of the planes is this layer's (SeenLayer::leans), and nothing else here is
   Box looks{};      // the part of the plane of pixels that the frame sees while the shutter is open
   double disc = 0;  // px
 };
@@ -369,6 +370,10 @@ void Maker::layer(const Sight& at, double coarse) {
   w[WORLD_FLAGS] = l.blend == schema::BlendMode::Plus ? WORLD_IS_PLUS : l.blend == schema::BlendMode::Multiply ? WORLD_IS_MULTIPLY : 0;
   w[WORLD_ALPHA] = bits(l.opacity), w[WORLD_GAIN] = bits(double(l.opacity) * double(l.brightness));
   w[WORLD_GRAIN] = w[WORLD_SHARE] = bits(1);
+  if (at.plane) {
+    w[WORLD_FLAGS] |= WORLD_IS_LEANING, w[WORLD_PARTS] = *at.plane;
+    return;
+  }
   if (l.seen.size() == 3)
     for (std::size_t k = 0; k < 2; ++k) {
       const std::uint32_t to = k ? WORLD_ON : WORLD_BACK;
@@ -481,7 +486,7 @@ void Maker::places(const scene::FrameDescription& frame, std::span<const std::ui
   std::uint32_t name = 0;
   for (std::size_t n = 0; n < out.planes.pictures.size(); ++n) {
     const PlanePicture& p = out.planes.pictures[n];
-    if (n == 0 || p.number != out.planes.pictures[n - 1].number) name = std::uint32_t(n + 1);
+    if (n == 0 || p.leans || p.number != out.planes.pictures[n - 1].number) name = std::uint32_t(n + 1);
     std::array<std::uint32_t, PLANE_WORDS> w{};
     for (std::size_t i = 0; i < 2; ++i) w[PLANE_CORNER + i] = std::uint32_t(16 * p.shown_first[i]), w[PLANE_ACROSS + i] = p.shown_tiles[i];
     for (std::size_t i = 0; i < 3; ++i) w[PLANE_FAR + i] = bits(p.far[i]), w[PLANE_DISC + i] = bits(p.disc[i]);
@@ -491,13 +496,14 @@ void Maker::places(const scene::FrameDescription& frame, std::span<const std::ui
     if (p.smeared) w[PLANE_FLAGS] |= PLANE_IS_SMEARED, out.smeared = true;
     for (std::size_t i = 0; i < 9; ++i) w[PLANE_BACK + i / 3 * 4 + i % 3] = bits(p.ways[0][i]), w[PLANE_ON + i / 3 * 4 + i % 3] = bits(p.ways[1][i]);
     for (std::size_t i = 0; i < 3; ++i) w[PLANE_BACK + 4 * i + 3] = bits(p.gains[i]);
-    if (std::fabs(p.far[0]) * width + std::fabs(p.far[1]) * height <= 1e-6 * std::fabs(p.far[2]) &&
+    if (p.leans) w[PLANE_FLAGS] |= PLANE_IS_LAYER;
+    else if (std::fabs(p.far[0]) * width + std::fabs(p.far[1]) * height <= 1e-6 * std::fabs(p.far[2]) &&
         std::ranges::all_of(p.gains, [](double v) { return std::fabs(v) < 1e-12; })) {
       const std::uint32_t slot = slot_of(frame, p.far[2] + .5 * (p.far[0] * width + p.far[1] * height), p.number);
       w[PLANE_FLAGS] |= PLANE_IS_LEVEL, w[PLANE_SLOT] = std::uint32_t(std::ranges::lower_bound(of, slot) - of.begin());
     }
     for (std::size_t k = 0; k < records.size(); ++k)
-      if (frame.world[of[k]].ground == p.number) records[k][WORLD_STANDS] = name, w[PLANE_FLAGS] |= PLANE_IS_GROUND;
+      if (p.number && frame.world[of[k]].ground == p.number) records[k][WORLD_STANDS] = name, w[PLANE_FLAGS] |= PLANE_IS_GROUND;
     planes.insert(planes.end(), w.begin(), w.end());
     out.screens += 256. * p.shown_tiles[0] * p.shown_tiles[1] / (double(width) * height);
   }
@@ -589,14 +595,27 @@ std::shared_ptr<const FrameWorld> frame_world(const scene::FrameDescription& fra
     out->background[i] = float(v <= .04045 ? v / 12.92 : std::pow((v + .055) / 1.055, 2.4));
   }
   Maker make{width, height, float(width) / frame.view->frame_size[0], resources, cells, afresh, *out, {}, {}, {}, {}, {}, {}};
-  std::vector<Sight> seen;
-  for (const auto& l : frame.world)
-    if (const auto at = make.sight(l)) seen.push_back(*at);
   if (leans) out->planes = frame_planes(frame, width, height, resources, paths, soft);
+  std::vector<Sight> seen;
+  for (const auto& l : frame.world) {
+    if (!l.leans) {
+      if (const auto at = make.sight(l)) seen.push_back(*at);
+      continue;
+    }
+    const auto& all = out->planes.pictures;
+    const auto at = std::ranges::find_if(all, [&](const PlanePicture& p) { return p.leans == l.rank; });
+    if (at == all.end()) continue;
+    seen.emplace_back().layer = &l;
+    seen.back().plane = std::uint32_t(at - all.begin());
+  }
   // A frame's copies take about a gigabyte at most, half of a 24 GB device's room for what frames share beside the pictures:
   // counted by what the frame sees of them, so that a pan across the parts' grid changes nothing.
   std::vector<Blurred> blurred;
   for (const Sight& at : seen) {
+    if (at.plane) {
+      blurred.push_back({});
+      continue;
+    }
     const Box own = widened(mapped(at.m, at.box), .5 * at.disc, .5 * at.disc);
     const auto side = [&](std::size_t i) { return std::max(0., std::min(own[i + 2], at.looks[i + 2]) - std::max(own[i], at.looks[i])); };
     blurred.push_back({at.disc, side(0) * side(1), at.nears && at.disc < kStepped ? 2 : 1});
@@ -621,7 +640,7 @@ std::shared_ptr<const FrameWorld> frame_world(const scene::FrameDescription& fra
   // Neighbours that move alike, as all at one distance do.
   const auto between = [&](std::size_t k) {  // a plane may come between it and the one before it
     const Record &a = make.records[k], &b = make.records[k - 1];
-    return leans && (a[WORLD_NEAR] != b[WORLD_NEAR] || a[WORLD_NEARS] != b[WORLD_NEARS] || a[WORLD_STANDS] != b[WORLD_STANDS]);
+    return ((a[WORLD_FLAGS] | b[WORLD_FLAGS]) & WORLD_IS_LEANING) || leans && (a[WORLD_NEAR] != b[WORLD_NEAR] || a[WORLD_NEARS] != b[WORLD_NEARS] || a[WORLD_STANDS] != b[WORLD_STANDS]);
   };
   for (std::size_t front = std::max<std::size_t>(make.records.size(), 1) - 1, k = front; k > 0; --k) {
     if (front - k + 1 < WORLD_TOGETHER && !between(k) && move_alike(make.records[front], make.records[k - 1], width, height)) make.records[k][WORLD_FLAGS] |= WORLD_IS_WITH;

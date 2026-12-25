@@ -568,7 +568,11 @@ TEST(LayerPlanes, WhatIsNoPlaneIsRefusedByName) {
     on(b, g, S::OnLayer::Stands);
     w.s.pkg->composition->nodes[o]->blend = S::BlendMode::Multiply;
   });
-  expect("leaves the plane", [&](World& w, U g, U, W, W) { w.entry(g, S::Stands::World, start(w.after(5, 5)), true); });
+  for (const S::Stands as : {S::Stands::Flat, S::Stands::Fixed}) expect("leaves the world", [&](World& w, U g, U, W, W) { w.entry(g, as, start(w.after(5, 5)), true); });
+  expect("or is seen from its edge", [&](World& w, U g, U, W, W) {
+    w.entry(g, S::Stands::World, start(w.after(5, 5)), true);
+    w.s.base(g, P::PlaneTurn, constant({0, std::sqrt(0.5), 0, std::sqrt(0.5)}));
+  });
   expect("whose drawing is no plan", [&](World&, U g, U, W a, W b) {
     a.plane = S::LayerPlane::AsSeen;
     b.plane = S::LayerPlane::InPlan;

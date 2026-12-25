@@ -26,6 +26,7 @@ struct PlanePicture {
   double widest = 0;                   // held to this
   std::uint32_t number = 0;            // CardLayer::ground. What slides over its plane, and what lies on that, has a picture of
                                        // its own, laid after the lens: it is taken as if it were blurred by itself
+  std::uint32_t leans = 0;             // where that is 0: the rank of the upright layer whose picture this is (SeenLayer::leans)
   bool smeared = false;                // it moves while the shutter is open:
   std::array<std::array<double, 9>, 2> ways{};  // PLANE_BACK and PLANE_ON, by rows,
   std::array<double, 3> gains{};                // and what `far` gains

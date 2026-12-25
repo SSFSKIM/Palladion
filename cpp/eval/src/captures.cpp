@@ -1382,18 +1382,24 @@ void SceneEvaluator::Impl::make_layout(std::uint32_t layer, std::uint32_t entry)
         drawn = Drawn{after(see(memo.plane_before->plane, *camera), *memo.plane_before->place), last.laid.plane->width};
       } else if (stands(last.laid.stands, memo.before)) {
         before = seen_by(last.laid, *camera, memo.before).map;
+        if (last.laid.leans) drawn = Drawn{after(Homography::of(before->affine), last.laid.leans->seen), last.laid.leans->width};
       } else {
         return;
       }
     }
     if (e.plane == S::LayerPlane::Upright) {
-      if (drawn)
-        memo.fault = "it begins as an entry on a plane is seen, and stands on none itself";
-      else
+      if (!drawn) {
         memo.laid = lay_out(e.stands, before, e.anchor, *camera, distance);
+      } else if (e.stands != S::Stands::World) {
+        memo.fault = "it begins as an entry on a plane is seen, and stands on none itself, nor in the world";
+      } else if (std::optional<LaidOut> laid = lay_out(*drawn, e.anchor, *camera, distance)) {
+        memo.laid = std::move(*laid);
+      } else {
+        memo.fault = "the entry before it, as which it begins, shows nothing of its anchor there, or is seen from its edge";
+      }
       return;
     }
-    if (before) drawn = drawn_flat(*before);
+    if (before && !drawn) drawn = drawn_flat(*before);
     if (drawn && !(drawn->seen(e.anchor)[2] > 0)) {
       memo.fault = "its anchor lies behind the eye that saw it";
       return;
@@ -1467,6 +1473,12 @@ std::array<double, 10> SceneEvaluator::Impl::seen(std::uint32_t node, const Step
   const double distance = scene.node(node)[S::PropertyId::Distance][0];
   if (!memo.fault.empty() || (memo.laid.stands == S::Stands::World && !(distance > 0))) return out;
   const SeenAt at = seen_by(memo.laid, *now, distance);
+  if (memo.laid.leans) {
+    const Homography h = after(Homography::of(at.map.affine), memo.laid.leans->seen);
+    for (std::size_t c = 0; c < 3; ++c) out[2 * c] = h.m[3 * c], out[2 * c + 1] = h.m[3 * c + 1], out[7 + c] = h.m[3 * c + 2];
+    out[6] = at.z;
+    return out;
+  }
   return is(at.map.affine, at.z);
 }
 

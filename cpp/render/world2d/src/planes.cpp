@@ -227,12 +227,12 @@ FramePlanes frame_planes(const scene::FrameDescription& frame, int width, int he
                          coverage2d::bin::PathStore* paths, coverage2d::SoftStore* soft) {
   FramePlanes out;
   if (!frame.scene3) return out;
-  std::map<U, std::vector<const scene::Card*>> by;  // plane
+  std::map<std::pair<U, U>, std::vector<const scene::Card*>> by;  // plane; or 0, and the rank of an upright layer that is one
   for (const scene::Card& c : frame.scene3->cards)
-    if (c.layer) by[c.layer->ground].push_back(&c);
+    if (c.layer) by[{c.layer->ground, c.layer->ground ? 0 : c.layer->rank}].push_back(&c);
   std::vector<coverage2d::DrawnCard> drawn;
   std::vector<coverage2d::DrawnCards::Input> laid;
-  for (auto& [number, cards] : by) {
+  for (auto& [of, cards] : by) {
     std::ranges::sort(cards, {}, [](const scene::Card* c) { return c->layer->rank; });
     // Its distance and its disc are those of the first that is drawn, for all.
     std::optional<std::pair<std::array<double, 3>, std::array<double, 3>>> plane;
@@ -248,7 +248,7 @@ FramePlanes frame_planes(const scene::FrameDescription& frame, int width, int he
       if (made.empty() || !go_alike(made.back().p, *seen, width, height)) {
         Making& m = made.emplace_back();
         m.first = drawn.size();
-        m.p.far = plane->first, m.p.disc = plane->second, m.p.gains = gains, m.p.ways = seen->ways, m.p.number = number;
+        m.p.far = plane->first, m.p.disc = plane->second, m.p.gains = gains, m.p.ways = seen->ways, m.p.number = of.first, m.p.leans = of.second;
         m.p.widest = scene::layer_lens(*frame.view).widest * height / double(frame.view->frame_size[1]);
         m.past = around(m.p, width, height);
       }
