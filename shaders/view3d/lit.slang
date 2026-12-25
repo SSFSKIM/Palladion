@@ -14,7 +14,7 @@ struct Arriving : IArriving {
     bool leans;  // an image or a shader leans the surface from its normal
     ManyKnown known;
     uint2 lamps() { return (lit->kinds & kManyLit) != 0u && at.lit ? known.lamps : ~0u; }
-    float share(uint lamp) {
+    float2 share(uint lamp) {
         if ((lit->kinds & kManyLit) != 0u) return at.lit ? known.share(lamp) : 1.0;
         const uint place = lampPlace(lit->shares.where[lamp >> 2], lamp);
         if (place == 0u || !at.lit) return 1.0;

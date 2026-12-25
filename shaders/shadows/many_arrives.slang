@@ -9,11 +9,15 @@
 struct ManyTile {
     uint2 open;   // the lamps of which all arrives, a bit each
     uint2 part;   // those known by blocks
-    uint2 slots;  // the six kept by name, ten bits each: 1 + the lamp, or 0
+    uint2 slots;  // the six kept by name, ten bits each: 1 + the lamp, or 0; and in the two bits above it whose share of that
+                  // lamp it is: 0 a surface's matte and its mirrored light's alike, or 1 the matte's and in the slot after it, 2, the other's
     uint2 rest;   // more of them than six: those that share the last slot, which then has no name
 };
 static const uint kSlots = 6u, kLastSlot = 5u;
-uint slotLamp(uint2 slots, uint k) { return slots[k / 3u] >> (10u * (k % 3u)) & 127u; }  // from 1; 0: none
+// Compared and not indexed: what a kernel indexes by a value it worked out lies in its slowest memory.
+uint tenBits(uint2 v, uint k) { return (k < 3u ? v.x : v.y) >> (10u * (k < 3u ? k : k - 3u)) & 1023u; }
+uint slotLamp(uint2 slots, uint k) { return tenBits(slots, k) & 127u; }  // from 1; 0: none
+uint slotPart(uint2 slots, uint k) { return tenBits(slots, k) >> 7 & 3u; }
 uint2 lampBit(uint lamp) { return lamp < 32u ? uint2(1u << lamp, 0u) : uint2(0u, 1u << (lamp - 32u)); }
 uint nextLamp(inout uint2 lamps) {
     if (lamps.x != 0u) {
@@ -50,17 +54,27 @@ struct ManyKnown {
     uint2 lamps, open, slots, shares, rest;
     uint* near[4];  // the blocks about it
     float4 much;
-    float share(uint lamp) {
+    // Of its light that a surface scatters (x) and that it mirrors (y).
+    float2 share(uint lamp) {
         if (hasLamp(open, lamp)) return 1.0;
-        for (uint k = 0; k < kSlots; ++k)
-            if (slotLamp(slots, k) == lamp + 1u) return float(shares[k / 3u] >> (10u * (k % 3u)) & 1023u) * (1.0 / 1023.0);
+        float2 o = 0.0;
+        bool named = false;
+        [ForceUnroll] for (uint k = 0; k < kSlots; ++k)
+            if (slotLamp(slots, k) == lamp + 1u) {
+                const float v = float(tenBits(shares, k)) * (1.0 / 1023.0);
+                const uint part = slotPart(slots, k);
+                named = true;
+                if (part != 2u) o.x = v;
+                if (part != 1u) o.y = v;
+            }
+        if (named) return o;
         if (hasLamp(rest, lamp)) return float(shares.y >> 20 & 1023u) * (1.0 / 1023.0);
         float sum = 0.0, all = 0.0;
-        [ForceUnroll] for (uint c = 0; c < 4; ++c) {
-            if (much[c] <= 0.0) continue;
-            const uint v = near[c][2u + (lamp >> 3)] >> (4u * (lamp & 7u)) & 15u;
-            if (v != 0u) sum += much[c] * float(v - 1u), all += much[c];
-        }
+        [ForceUnroll] for (uint c = 0; c < 4; ++c)
+            if (much[c] > 0.0) {
+                const uint v = near[c][2u + (lamp >> 3)] >> (4u * (lamp & 7u)) & 15u;
+                if (v != 0u) sum += much[c] * float(v - 1u), all += much[c];
+            }
         return all > 0.0 ? sum / (all * 14.0) : 0.5;
     }
 };
@@ -103,7 +117,7 @@ ManyKnown manyAt(ManyShares v, SurfaceCamera camera, int2 p, Surface s, float3 a
         if (any(t.part != 0u)) blocksAbout((uint*)(uint64_t(v.tiles) + uint64_t(v.blocks)), camera, uint2(v.across, v.down) * 2u, p, at, s.flat, s.normal, camera.perspective != 0.0 ? camera.pixel * s.depth : camera.pixel, o.near, o.much);
     }
     o.lamps |= o.rest;
-    for (uint k = 0; k < kSlots; ++k) {
+    [ForceUnroll] for (uint k = 0; k < kSlots; ++k) {
         const uint name = slotLamp(o.slots, k);
         if (name != 0u) o.lamps |= lampBit(name - 1u);
     }

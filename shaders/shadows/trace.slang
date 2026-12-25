@@ -392,6 +392,10 @@ float3 widthBy(float3 narrow, float3 met) { return pow(narrow / met, -1.0 / kNar
 struct Asked {
     float arrived, sent;  // light, of what could arrive
     float width, met;     // of the edges of what stood in the way, narrowness(width) added up, and of how many rays
+#ifdef MANY
+    float shone, shines;  // of `arrived` and `sent` what the surface mirrors, and of its edges the widths' (as `width`)
+    float keen;
+#endif
     bool glass;           // of a kernel that cannot ask what is translucent (no GLASS): some ray met it, and should have
 };
 uint momentOf(CastPoint a) { return min(uint(a.moment * float(kMoments)), kMoments - 1u); }
@@ -415,7 +419,8 @@ void ask<let what : Asks = Asks::Both, let near : bool = true, let Look : bool =
 #ifdef MANY
     // By what this point brings to the eye, matte and mirrored together: the near end of a long lamp more than the far one, and
     // of a wide one the part that shines in the surface. The lobe is no narrower than four of the points about it.
-    weight *= sends(sSkin, way, .5 * max(l.halfU, l.halfV) * (l.kind == kCastSun ? 1.0 : 1.0 / max(far, 1e-12)));
+    const float2 parts = weight * sends(sSkin, way, .5 * max(l.halfU, l.halfV) * (l.kind == kCastSun ? 1.0 : 1.0 / max(far, 1e-12)));
+    weight = parts.x + parts.y;
     const bool solid = sSolid, sheer = sGlass;
 #else
     const bool solid = f->solid != 0u, sheer = true;
@@ -434,10 +439,21 @@ void ask<let what : Asks = Asks::Both, let near : bool = true, let Look : bool =
 #endif
     o.arrived += weight * v;
     o.sent += weight;
+#ifdef MANY
+    o.shone += parts.y * v, o.shines += parts.y;
+#endif
     if (hit > 0.0) {
         // A ball's light is as wide as it is at its middle; and a point's edge has a width too, or nobody would look for it.
         const float size = l.kind == kCastBall ? max(l.halfU, 1e-5 * far) : max(l.halfU, l.halfV), end = l.kind == kCastBall ? far + l.halfU : far;
-        o.width += narrowness(2.0 * hit * size * (l.kind == kCastSun ? 1.0 : 1.0 / max(end - hit, .01 * end)));
+        const float each = 2.0 * hit * (l.kind == kCastSun ? 1.0 : 1.0 / max(end - hit, .01 * end));
+#ifdef MANY
+        // In what it mirrors a surface sees no more of the lamp at once than its lobe is wide.
+        const float seen = min(size, 2.0 * sSkin.width * (l.kind == kCastSun ? 1.0 : end));
+        o.keen += narrowness(each * seen);
+        o.width += narrowness(each * lerp(size, seen, parts.y / max(weight, 1e-30)));
+#else
+        o.width += narrowness(each * size);
+#endif
         o.met += 1.0;
     }
 }

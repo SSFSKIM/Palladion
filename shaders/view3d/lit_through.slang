@@ -25,7 +25,7 @@ struct FrontArrives : IArriving {
     bool many;
     ManyKnown known;
     uint2 lamps() { return found && many && at.lit ? known.lamps : ~0u; }
-    float share(uint lamp) {
+    float2 share(uint lamp) {
         if (many) return found && at.lit ? known.share(lamp) : 1.0;
         const uint place = found ? lampPlace(front->shares[side].where[lamp >> 2], lamp) : 0u;
         if (place == 0u || !at.lit) return 1.0;

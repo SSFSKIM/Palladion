@@ -87,14 +87,14 @@ PixelOn pixelOn(Lit* lit, float3 at, float3 flat) {
 
 interface IArriving {
     uint2 lamps();  // those that give it any light, as far as is known
-    float share(uint lamp);
+    float2 share(uint lamp);  // of its light that the surface scatters (x) and that it mirrors (y)
 #ifdef VIEW_ALL_ROUND
     Round around(Lit* lit, float up);
 #endif
 }
 struct AllArrives : IArriving {
     uint2 lamps() { return ~0u; }
-    float share(uint lamp) { return 1.0; }
+    float2 share(uint lamp) { return 1.0; }
 #ifdef VIEW_ALL_ROUND
     Round around(Lit* lit, float up) { return allArrives(up); }
 #endif
@@ -146,7 +146,9 @@ float3 litLight<A : IArriving>(Lit* lit, Scattering s, float3 flat, float3 env, 
     while (any(mine != 0u)) {
         const uint k = nextLamp(mine);
         const LampLight one = lampLight<kLitLamps>(s, lobe, lamps[k], pixel);
-        if (one.cosine > 0.0) light += one.total() * arriving.share(k);
+        if (one.cosine <= 0.0) continue;
+        const float2 share = arriving.share(k);
+        light += share.x == share.y ? one.total() * share.x : one.diffusePart() * share.x + one.mirroredPart() * share.y;
     }
     return light;
 }

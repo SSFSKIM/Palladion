@@ -40,7 +40,7 @@ struct Gives {
   float cone[2];
 };
 struct Thing {
-  U lights[2], looks, pad;
+  U lights[2], looks, tint;
 };
 static_assert(sizeof(Many) == 48 && sizeof(Gives) == 16 && sizeof(Thing) == 16);
 constexpr A kRow = 8 * (2 * kSets + 1);  // many.slang's ManyScenes
@@ -210,7 +210,8 @@ Thing thing_of(const scene::Draw3& w, const scene::Scene3& s, U draw) {
   const bool told = w.maps.empty() && !w.shader && !w.color_by && !w.vertex_colors;
   const float grey = told ? luminance({m.base_color[0], m.base_color[1], m.base_color[2]}) : .5f, metal = m.metalness;
   const auto byte = [](float v) { return U(std::clamp(v, 0.f, 1.f) * 255 + .5f); };
-  return {{U(lights), U(lights >> 32)}, byte(grey * (1 - metal)) | byte(.04f + (grey - .04f) * metal) << 8 | byte(m.roughness) << 16, 0};
+  const float most = std::max({m.base_color[0], m.base_color[1], m.base_color[2]}), tint = told ? most > 0 ? 1 - std::min({m.base_color[0], m.base_color[1], m.base_color[2]}) / most : 0.f : .7f;
+  return {{U(lights), U(lights >> 32)}, byte(grey * (1 - metal)) | byte(.04f + (grey - .04f) * metal) << 8 | byte(m.roughness) << 16, byte(tint)};
 }
 
 void upload(const CpuContext& c, const Rays& rays) {

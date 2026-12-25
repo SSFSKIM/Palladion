@@ -24,7 +24,7 @@ struct ManyGives {
 struct ManyThing {
     uint2 lights;    // the lamps that light it
     uint looks;      // its matte part's brightness, how much it mirrors straight on, and its roughness: eight bits each
-    uint pad;
+    uint tint;       // how coloured the light is that it scatters, beside what it mirrors: 0 to 255
 };
 ManyLamps* manyOf(ShadowFrame* f) { return (ManyLamps*)(uint64_t(f) + uint64_t(f->many)); }
 ManyGives givesOf(ShadowFrame* f, uint lamp) { return ((ManyGives*)(uint64_t(f) + uint64_t(manyOf(f)->gives)))[lamp]; }
@@ -33,6 +33,7 @@ ManyGives givesOf(ShadowFrame* f, uint lamp) { return ((ManyGives*)(uint64_t(f) 
 struct Skin {
     float3 at, normal, toEye;
     float nv, matte, mirrors, width;  // `width`: the lobe's, the square of the roughness
+    float tint;
     uint2 lights;
 };
 Skin skinOf(ShadowFrame* f, Surface s, float3 at) {
@@ -45,17 +46,17 @@ Skin skinOf(ShadowFrame* f, Surface s, float3 at) {
     o.nv = max(dot(o.normal, o.toEye), 1e-3);
     o.matte = float(t.looks & 255u) * (1.0 / 255.0), o.mirrors = float(t.looks >> 8 & 255u) * (1.0 / 255.0);
     const float rough = float(t.looks >> 16 & 255u) * (1.0 / 255.0);
-    o.width = max(rough * rough, .002);
+    o.width = max(rough * rough, .002), o.tint = float(t.tint) * (1.0 / 255.0);
     o.lights = s.lit ? t.lights : 0u;
     return o;
 }
-// What it sends to the eye of light from `way`, for each unit of it: matte and mirrored. `wide`: how much of the unit
-// sphere's radius the light spreads over, which the lobe is widened by and lowered.
-float sends(Skin s, float3 way, float wide) {
+// What it sends to the eye of light from `way`, for each unit of it: scattered (x) and mirrored (y). `wide`: how much of the
+// unit sphere's radius the light spreads over, which the lobe is widened by and lowered.
+float2 sends(Skin s, float3 way, float wide) {
     const float3 h = normalize(way + s.toEye);
     const float a = saturate(s.width + .5 * wide), nh = saturate(dot(s.normal, h)), nl = saturate(dot(s.normal, way));
     const float d = nh * nh * (a * a - 1.0) + 1.0, g = 1.0 - saturate(dot(s.toEye, h)), g2 = g * g;
-    return .3183099 * (s.matte + s.width * s.width / (d * d) * .5 / max(lerp(2.0 * nl * s.nv, nl + s.nv, s.width), .01) * (s.mirrors + (1.0 - s.mirrors) * g2 * g2 * g));
+    return .3183099 * float2(s.matte, s.width * s.width / (d * d) * .5 / max(lerp(2.0 * nl * s.nv, nl + s.nv, s.width), .01) * (s.mirrors + (1.0 - s.mirrors) * g2 * g2 * g));
 }
 // What a cone lets go along `way` from its middle, unit.
 float lets(ManyGives g, float3 way, float3 axis) {
@@ -64,8 +65,9 @@ float lets(ManyGives g, float3 way, float3 axis) {
     const float t = saturate((g.cone.x - dot(off, off)) / max(g.cone.y, 1e-9));
     return t * t * (3.0 - 2.0 * t);
 }
-// Nearly what a lamp gives it towards the eye were nothing in its way, pre-exposed; 0 only where that is nothing.
-float mayGive(ShadowFrame* f, uint lamp, CastLamp l, Skin s) {
+// Nearly what a lamp gives it towards the eye were nothing in its way, pre-exposed, of the two each; 0 only where that is
+// nothing.
+float2 partsOf(ShadowFrame* f, uint lamp, CastLamp l, Skin s) {
     if (!hasLamp(s.lights, lamp)) return 0.0;
     const ManyGives g = givesOf(f, lamp);
     if (l.kind == kCastSun) {
@@ -93,6 +95,10 @@ float mayGive(ShadowFrame* f, uint lamp, CastLamp l, Skin s) {
     const float3 off = goes * (abs(t) / max(abs(along), .05 * abs(t) * one + 1e-4)) - to;
     const float3 near = to + l.u * clamp(dot(off, l.u), -l.halfU, l.halfU) + l.v * clamp(dot(off, l.v), -l.halfV, l.halfV);
     return g.light * area * leaves * one / square * min(up, 1.0) * sends(s, normalize(near), max(l.halfU, l.halfV) * one);
+}
+float mayGive(ShadowFrame* f, uint lamp, CastLamp l, Skin s) {
+    const float2 v = partsOf(f, lamp, l, s);
+    return v.x + v.y;
 }
 // The same of an even surface that is all matte: smooth from pixel to pixel, for what is counted in parts of it.
 float evenly(CastLamp l, float3 at, float3 normal) {
