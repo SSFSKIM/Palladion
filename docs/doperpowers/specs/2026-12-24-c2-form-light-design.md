@@ -47,6 +47,17 @@ For a light, `n` the form's normal (-slope, 1) / |..|, `P` the place with the fo
 
 **Strokes.** One image, read as numbers from its bytes, placed at rest or on the part: red and green are the way from a place to the middle of the stroke that covers it (128 is none, 127 more is `stroke_reach`, along the drawing's axes), blue is the hairs. An image with alpha is refused, since its holes would be numbers too. The normal that the lights read is (1 - `stroke_share`) of the place's own and `stroke_share` of the middle's (.55), as long as that comes out, a rim's `n.z` too: a stroke then has almost one light, and a border runs along strokes. `P`, and so the reach, is the place's own with its own height. Bent with the part's net, the way is turned with it, by the triangle that the place itself lies in, even where the middle lies in another: the middle's place now is the place and the turned way, and its place at rest, where a picture of heights is read, the place at rest and the way. Blue is every light's grain. Seen small, the image's own smoothing takes the way to 0 and the hairs to even, so a far figure is smooth and doesn't flicker. The colour that a stroke carries by itself is a draw of its own over the part, as paper grain is.
 
+**Torn borders.** A painter's border isn't soft: each stroke is on one side of it, in the light or in the shade, and the border is where the strokes change over. `torn` (0 to 1; 0 is all that is said above, to the bit) does that for every border of light on the form alike, the form's own and those of what casts on it. With `s = stroke_share + torn (1 - stroke_share)` in place of `stroke_share`, `w = 1 - .9 torn` and `h` the stroke's blue less a half:
+
+    light       t' = (t + grain h max(1 - 4 t^2, 0)) / w                                    in place of t with its grain
+    shadow      v = share taken - 1/2,    v' = (v + torn grain h (1 - 4 v^2)) / w,    taken' = clamp(v' + 1/2, 0, 1)
+
+- So one rule: **a mark reads the light at its own middle, moves its place in the border by a number of its own, and the border is w as wide as it was.** The shift is 0 at the border's two ends, so a torn border fills the width that `softness` gives it and scatters no marks beyond. It wants a mark's number the same over the mark (bristles may vary it a little) and spread over much of -.5 to .5.
+- **[binding] A mark flips once.** `t + g (1 - 4 t^2)` goes from -1/2 to 1/2 with one zero between, whatever `g` is, so as a lamp passes, a mark darkens once and brightens once. It lies on the figure, so nothing flickers but what the lamp makes flicker.
+- **[binding] It has no stairs.** A hard edge between marks can't be smoothed by the slope of `t`, since each mark has its own. The strokes' picture is read from a copy with two pixels to the output's, through a cubic B-spline, which over them is as wide as the pixel is, and gives the mean of the way and of `h` and the mean of `h^2`: from that the spread of `h` in the pixel, and `2.2 grain spread` more for the width over which the border's colours are averaged. Where marks grow smaller than pixels the spread takes the hardness back, and a far figure is as smooth as before.
+- What casts and is only partly there (opacity .5) takes as much in its torn shadow as in its smooth one: `share taken` is of what is there, and it is torn as a whole.
+- The strokes' picture should have a pixel for each of the output's where the figure is largest; with fewer, marks are as soft as its pixels.
+
 ## 3. How it is drawn
 
 A rare paint: record, list of pieces by cells of 16 pixels, and the lights, in the step's paint table. The CPU goes through a cell's pieces in their order with the least and the most that the height can be there: what comes in more than `m` under it is left out, and what comes in more than `m` over it takes all before it out. Both are exact, swells or not. A stroke's reach joins the lists of the cells it can lead to. The kernel goes through its cell's pieces twice, at the place and at the stroke's middle, then through the lights. Expected on the L4: about 100 operations a piece, 5 to 10 pieces a cell, about 60 a light: some 1,500 a pixel with strokes, 0.1 to 0.2 ms for a figure that covers a quarter of a 1080p frame. **Measured** (b0245590e, L4, clocks held): the scholar's frame 150, all parts with their lights and strokes, filling the frame: 0.78 ms for the whole 2D node at 1080p, 0.55 of it colouring, and 1.45 at 4K; six such figures, three near and three far, 2.2 and 3.7 ms. Frames without forms, painted at 4K with images and blurs, lose 0.2 of 4.9 ms in the kernel for rare paints, which now also holds nets, fields and forms (2 to 4 %, three runs in turn).
@@ -91,7 +102,7 @@ and a capsule the most of three: the balls at its two marks, and the one at the 
 - **[binding] The line is taken into the caster's own coordinates**, its heights divided by the capsule's flattening, since its bodies are round there: exact for a caster or a part that is squashed or turned by its scale. `w` goes across by sqrt |A|; `way` is measured in the part's drawing.
 - **[binding]** Lengths are the form's, as its marks' radii are, not pixels, so 1080p and 4K show the same shadow, each edge smoothed at its own size.
 - A light keeps `1 - shadowed x shadow` of its share. `shadowed` is a property of the light, base 0: the lamp's three lights are taken, the moon's is not.
-- With strokes the shadow is read `stroke_share` of the way to the stroke's middle, its height taken straight between the two that are known: one number says for every border how far a stroke decides as a whole. At 1 a stroke lies on one side of a border or on the other.
+- With strokes the shadow is read `stroke_share` of the way to the stroke's middle, its height taken straight between the two that are known: one number says for every border how far a stroke decides as a whole. At 1 a stroke lies on one side of a border or on the other. `torn` (section 2) makes that edge a hard one.
 - Pictures of height and swells cast nothing.
 
 ```
@@ -146,7 +157,7 @@ table FormLamp { kind:FormLampKind; }                       // properties LightG
 table FormPaint {                              // children: FormLight, in their order. Property Color: the base
   form:uint;                                   // a Form
   strokes:PaintUse;                            // an ImagePaint, unit User or Rest
-  stroke_reach:double; stroke_share:double;
+  stroke_reach:double; stroke_share:double; torn:double;
 }
 
 table FormLight {
