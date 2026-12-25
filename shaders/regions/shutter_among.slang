@@ -8,15 +8,36 @@
 #ifndef GIVEN  // such a frame's cards are all in its views
 
 // Where a part lies: the pixel's next card behind it, or `until` where there is none that is seen. So what no card of this
-// pixel lies between has one place.
+// pixel lies between has one place. Where cards lean, those are left out that have nothing at the pixel then: the cards' order
+// is that of what lies over one another, and says nothing of a floor and what is seen above its horizon.
 struct CardPlaces {
+    Cards* cards;
     uint* at;
+    uint2 pixel;
     uint words, until;
-    __init(Cards* cards, uint2 pixel, uint seen) {
+    bool still;
+    __init(Cards* all_, uint2 of, CardWord tile) {
+        cards = all_, pixel = of;
         at = cards->bins + cards->stride() * (pixel.y / 8u * ((cards->size.x + 7u) / 8u) + pixel.x / 8u);
-        words = cards->words, until = seen;
+        words = cards->words, until = tile.until(), still = tile.still();
     }
-    uint of(uint rank) {
+    bool has(uint k) { return (at[words == 1u ? 0u : 1u + k / 32u] >> (k & 31u) & 1u) != 0u; }
+    bool shows(uint k, float t) {
+        CardReader card = CardReader(cards, k);
+        return card.time(cards, pixel, still ? 0.5 : t, still).a > 0.0;
+    }
+    // At `t` of the shutter. `behind`: of the cards that lean those behind it.
+    uint of(uint rank, uint behind, float t) {
+        uint k = next(rank);
+        if (cards->leaningCount == 0u) return k;
+        [loop] while (k < until && (cards->of[k].leans != 0u || !shows(k, t))) k = next(k + 1u);
+        [loop] for (uint left = behind; left != 0u; left &= left - 1u) {
+            const uint own = cards->leaning[firstbitlow(left)].card;
+            if (own < k && has(own) && shows(own, t)) k = own;
+        }
+        return k;
+    }
+    uint next(uint rank) {
         if (rank >= until) return until;
         const uint word = rank / 32u, from = ~0u << (rank & 31u);
         if (words == 1u) {
@@ -71,7 +92,7 @@ struct Side {
     float3 display() { return goes > 1e-3 ? clamp(s / goes, lowS, highS) : float3(0); }
 };
 bool innermost(uint j) { return j == 5u || j == 6u || j == 9u || j == 10u; }  // of a cubic read's pixels, the four about the place
-void partsOf(Found found, uint v, CardPlaces places, out Parts to) {
+void partsOf(Found found, uint v, float t, CardPlaces places, out Parts to) {
     const ViewRef r = g.views[v];
     const CardsRef::View among = cardsRef()->views[v];
     Cards* cards = cardsOf();
@@ -79,24 +100,39 @@ void partsOf(Found found, uint v, CardPlaces places, out Parts to) {
     float near = found.near;
     if (found.over == Over.Own)
         for (uint j = 0; j < 4u; ++j) near = max(near, solidNear(r, texel(q, 5u + (j & 1u) + 4u * (j >> 1u))));
-    uint ranks[16], lowest = kRankMask, highest = 0u;
+    // For each pixel of the read the places of its two things, and how many of its samples have the nearer one, as its ranks.
+    uint pixels[16];
+    uint2 last = uint2(~0u);
+    uint its = 0u;
+    uint low = places.until, high = 0u;
     float front = found.over == Over.Found ? near : 0.0;
+    float2 there = found.sheet;
     for (uint j = 0; j < 16u; ++j) {
-        ranks[j] = ~0u;
+        pixels[j] = ~0u;
         if (abs(weight(q, j)) < 1.0 / 1024.0) continue;
         const int3 on = texel(q, j);
-        ranks[j] = among.ranks.Load(on);
-        if (innermost(j)) {  // the others only sharpen the read: they go with the one of those that is nearest among the cards
-            lowest = min(lowest, min(ranks[j] & kRankMask, ranks[j] >> kRankBits & kRankMask));
-            highest = max(highest, max(ranks[j] & kRankMask, ranks[j] >> kRankBits & kRankMask));
+        const uint2 kept = among.ranks.Load(on);
+        if (any(kept != last)) {
+            last = kept;
+            const uint one = kept.x & kRankMask, two = kept.x >> kRankBits & kRankMask, a = kept.y & 0xffffu, b = kept.y >> 16u;
+            its = places.of(one, a, t);
+            its |= (one == two && a == b ? its : places.of(two, b, t)) << kRankBits | kept.x >> 2u * kRankBits << 2u * kRankBits;
+        }
+        pixels[j] = its;
+        // The others only sharpen the read: they go with the one of these that is nearest among the cards.
+        if (innermost(j)) {
+            const uint one = its & kRankMask, two = its >> kRankBits & kRankMask;
+            low = min(low, min(one, two)), high = max(high, max(one, two));
         }
         if (found.over != Over.Own) continue;
-        const float its = r.near1.Load(on).x;
-        if (its > 0.0 && its < near) front = max(front, its);
+        const float sheetAt = r.near1.Load(on).x;
+        if (sheetAt > front && sheetAt < near) front = sheetAt, there = float2(on.xy) + 0.5;
     }
-    const uint low = places.of(lowest), high = lowest == highest ? low : places.of(highest);
     uint sheet = low;
-    if (front > 0.0) sheet = min(places.of(cardRankOf(cards, found.over == Over.Found ? found.seen : min(v, 1u), front)), high);
+    if (front > 0.0) {
+        const uint of = found.over == Over.Found ? found.seen : min(v, 1u);
+        sheet = min(places.of(cardRankOf(cards, of, front), cardsBehind(cards, of, there - 0.5, cardDepthOf(cards, of, front)), t), high);
+    }
     to.first = 2u;
     to.place[0] = sheet, to.place[1] = low, to.place[2] = high;
     to.of[0] = uint4(0u), to.of[1] = uint4(0u);
@@ -115,7 +151,8 @@ void partsOf(Found found, uint v, CardPlaces places, out Parts to) {
     float4 over = float4(0), most = float4(0);
     float3 overS = float3(0), mostS = float3(0);
     for (uint j = 0; j < 16u; ++j) {
-        if (ranks[j] == ~0u) continue;
+        if (pixels[j] == ~0u) continue;
+        const uint one = pixels[j] & kRankMask, two = pixels[j] >> kRankBits & kRankMask;
         const int3 on = texel(q, j);
         const float w = weight(q, j);
         const bool about = innermost(j);
@@ -135,18 +172,17 @@ void partsOf(Found found, uint v, CardPlaces places, out Parts to) {
             }
         }
         const float through = covered ? layer.through : 1.0;
-        const uint one = ranks[j] & kRankMask, two = ranks[j] >> kRankBits & kRankMask;
-        const uint placeOne = clamp(places.of(one), low, high), placeTwo = one == two ? placeOne : clamp(places.of(two), low, high);
+        const uint placeOne = clamp(one, low, high), placeTwo = clamp(two, low, high);
         const uint k1 = placeOne - low < high - placeOne || low == high ? 0u : 1u, k2 = placeTwo - low < high - placeTwo || low == high ? 0u : 1u;
         if (about && k1 == 1u) second = min(second, placeOne);
         if (about && k2 == 1u) second = min(second, placeTwo);
-        const float share = one != two ? 0.25 * float(ranks[j] >> 2u * kRankBits) : 0.0;
+        const float share = one != two ? 0.25 * float(pixels[j] >> 2u * kRankBits) : 0.0;
         if (covered) {
             const float under = between ? (k1 == 1u ? share : 0.0) + (k2 == 1u ? 1.0 - share : 0.0) : 1.0;
             over += w * under * layer.ow, overS += w * under * layer.s;
             if (under > 0.0) most = max(most, layer.ow), mostS = max(mostS, layer.s);
         }
-        if (one != two) {
+        if (share != 0.0) {
             const float4 f = among.front.Load(on);
             const float4 its = f.w > 0.0 ? float4(0, 0, 0, share) : float4(f.xyz, 0);
             const float3 itsS = f.w > 0.0 ? f.xyz : float3(0);
@@ -214,7 +250,7 @@ bool alongCards<let again : bool, L : ILight>(uint tile, uint2 xy, uint steps, i
     if (n > kMoments) n = (n + kMoments - 1u) / kMoments * kMoments;
     const uint each = min(n, kMoments), runs = n / each;
     const bool once = looks <= kMoments;
-    const CardPlaces places = CardPlaces(cards, pixel, word.until());
+    const CardPlaces places = CardPlaces(cards, pixel, word);
     Parts parts[kMoments];
     bool hidden = false;
     for (uint run = 0; run < runs; ++run) {
@@ -231,7 +267,7 @@ bool alongCards<let again : bool, L : ILight>(uint tile, uint2 xy, uint steps, i
                         continue;
                     }
                     [loop] for (uint v = 0; v < (again ? 3u : 2u); ++v)
-                        if (v == found.v) partsOf(found, v, places, parts[i]);
+                        if (v == found.v) partsOf(found, v, t, places, parts[i]);
                 }
             }
         }

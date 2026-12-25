@@ -919,7 +919,7 @@ void put_pictures(const FrameData& f, std::byte* to) {
     const auto& c = f.pictures->cards[i];
     abi::CardPicture p{{c.plane[0], c.plane[1], c.plane[2], c.plane[3]}, draws + c.card, f.card_id(i),
                        cards * U(sizeof p / 4) + c.table, U(table_words(f)), {}, {float(c.pixels[4]), float(c.pixels[5])},
-                       U(table_words(f) + f.pictures->products()), c.depth};
+                       U(table_words(f) + f.pictures->products()), c.leans ? abi::kLeaning : c.depth};
     for (int k = 0; k < 4; ++k) p.across[k] = float(c.pixels[std::size_t(k)]);
     std::memcpy(to, &p, sizeof p), to += sizeof p;
   }
@@ -1833,7 +1833,7 @@ void record_addresses(RecordContext& c, gpu::Pipeline* pipeline, bool lit, bool 
     for (std::size_t i = 0; i < kept; ++i) put(addr(use[i]));
     if (f.pictures->drawn)
       for (const auto& own : f.pictures->drawn->laid()) put(addr(use[kept]) + own.first);
-    put(6), put(0), put(0), put(bin_words(f) | Bytes(f.pictures->ordered) << 32);  // six vertices, no run yet; the bins' address comes with them
+    put(6), put(0), put(0), put(bin_words(f) | Bytes(f.pictures->ordered ? f.pictures->upright : 0) << 32);  // six vertices, no run yet; the bins' address comes with them
   }
   const abi::Addresses push{row.address, addr(0), U(row.bytes.size() / sizeof(Bytes)), 0};
   e->dispatch(pipeline, &push, sizeof push, (push.words + abi::kAddressWords - 1) / abi::kAddressWords);
