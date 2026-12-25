@@ -2,11 +2,13 @@
 // same frame from the evaluator's values, and shares nothing with the passes but those.
 #pragma once
 #include <functional>
+#include <map>
 #include <numbers>
 #include <random>
 
 #include "../../../scene/tests/world_scene.h"
 #include "palladion/reference/flat_frame.h"
+#include "palladion/scene/testing/planes_reference.h"
 #include "world_judge.h"
 
 namespace palladion::render::world2d::test {
@@ -26,6 +28,11 @@ constexpr double kDown = -std::numbers::pi / 2;  // about the first axis: a plan
 
 /// The camera is 20 units before the origin's plane, whose frame is 8 high there (world_scene.h).
 struct Town : kit::World {
+  struct Box {
+    double x, y, wide, high, opacity, angle;
+    Rgb of;
+  };
+  std::map<std::uint32_t, std::vector<Box>> boxes;  // by layer
   Town() { s.pkg->composition->background = std::make_unique<S::Vec3>(.2, .3, .5); }
   /// In plan, laid through what is seen at `anchor`, `distance` ahead.
   std::uint32_t plane(double distance, Point anchor, S::ValueUnion turn, S::LayerPlane as = S::LayerPlane::InPlan) {
@@ -57,6 +64,7 @@ struct Town : kit::World {
   void sharp(std::uint32_t l) { node(l).world[0]->shutter = S::LayerShutter::Sharp; }
   std::uint32_t box(std::uint32_t in, double x, double y, double wide, double high, Rgb c, double opacity = 1, double angle = 0) {
     const auto n = s.path(in, kit::unit_square());
+    boxes[in].push_back({x, y, wide, high, opacity, angle, c});
     s.base(n, P::Translation, kit::constant({x, y, 0}));
     s.base(n, P::Scale, kit::constant({wide / 2, high / 2, 1}));
     if (angle != 0) s.base(n, P::Angle, kit::constant({angle}));
@@ -86,10 +94,14 @@ struct Filmed {
   kit::Opened scene;
   std::int64_t frame;
   std::uint32_t steps;
+  std::map<std::uint32_t, std::vector<Town::Box>> boxes;  // by entity
   explicit Filmed(const Scenery& s) : frame(s.frame), steps(s.steps) {
     Town t;
     s.make(t);
     scene = kit::opened(t, 20);
+    const auto& entities = *scene.built->container->package()->entities();
+    for (std::uint32_t k = 1; k < entities.size(); ++k)
+      if (const auto of = t.boxes.find(entities.Get(k)->node()); of != t.boxes.end()) boxes[k] = std::move(of->second);
   }
   Frame described() const { return kit::described(scene, frame, steps, true); }
   coverage2d::CpuResources resources() const {
@@ -97,6 +109,28 @@ struct Filmed {
       if (const auto r = scene->evaluator().resource(h)) return r.value();
       throw std::runtime_error("a resource that the scene doesn't have");
     };
+  }
+  /// As a camera would take it: every ray with its own order and its own cover.
+  Picture by_rays(int width, int height, std::uint32_t rays = 600) const {
+    const Frame d = described();
+    const auto light = scene::planes_by_rays(*d, [&](std::uint32_t entity, double x, double y) -> std::array<double, 4> {
+      std::array<double, 4> v{};  // multiplied
+      const auto of = boxes.find(entity);
+      if (of == boxes.end()) throw std::logic_error("no layer of that entity");
+      for (const Town::Box& b : of->second) {
+        const double dx = x - b.x, dy = y - b.y, c = std::cos(b.angle), s = std::sin(b.angle);
+        if (std::fabs(c * dx + s * dy) > b.wide / 2 || std::fabs(c * dy - s * dx) > b.high / 2) continue;
+        for (std::size_t k = 0; k < 3; ++k) v[k] = v[k] * (1 - b.opacity) + b.of[k] * b.opacity;
+        v[3] = v[3] * (1 - b.opacity) + b.opacity;
+      }
+      if (v[3] > 0)
+        for (std::size_t k = 0; k < 3; ++k) v[k] /= v[3];
+      return v;
+    }, std::uint32_t(width), std::uint32_t(height), rays);
+    Picture p{width, height, std::vector<float>(std::size_t(width) * std::size_t(height) * 4, 1.f), {}};
+    for (std::size_t i = 0; i < light.size(); ++i)
+      for (std::size_t c = 0; c < 3; ++c) p.at[4 * i + c] = float(light[i][c]);
+    return p;
   }
   Picture exact(int width, int height, double codes = .1) const {
     ir::Diagnostics d;

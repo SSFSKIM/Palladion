@@ -22,4 +22,8 @@ struct PlanesReference {
 /// Linear light in rows from the top, over the view's background. The flat drawings are not in it.
 std::vector<std::array<double, 3>> planes_reference(const FrameDescription& frame, const LayerDrawing& drawing, const PlanesReference& settings);
 
+/// The same as a camera would take it: the mean over so many rays, each through a place in the pixel and one of the lens at a
+/// moment of the shutter, that meets every layer where it is and lays what it finds there. `drawing` is asked from many threads.
+std::vector<std::array<double, 3>> planes_by_rays(const FrameDescription& frame, const LayerDrawing& drawing, std::uint32_t width, std::uint32_t height, std::uint32_t rays);
+
 }  // namespace palladion::scene

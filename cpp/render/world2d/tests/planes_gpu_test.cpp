@@ -201,21 +201,71 @@ TEST_F(PlanesGpu, WhatIsTakenOffItsWallIsAsItWasSeen) {
   }
 }
 
-/// Walls that end where they meet, or go through one another there: soft, and in a travel.
-TEST_F(PlanesGpu, WhereWallsMeet) {
-  for (const bool soft : {true, false})
-    for (const bool through : {false, true}) {
-      const std::string name = std::string(soft ? "a soft corner" : "a corner in a travel") + (through ? ", its walls through one another" : "");
-      near({name.c_str(), [&](Town& t) {
-              const auto floor = t.floor();
-              t.box(floor, 0, 14, 40, 40, kStone);
-              const auto left = t.plane(14, {0, 0}, turned(1, .9)), right = t.plane(14, {0, 0}, turned(1, -.7));
-              t.box(left, through ? -3 : -4, 0, through ? 10 : 8, 6, {.7, .5, .4}), t.box(right, through ? 3 : 4, 0, through ? 10 : 8, 6, {.5, .4, .35});
-              if (soft)
-                t.s.base(t.camera, P::Aperture, kit::constant({1})), t.s.base(t.camera, P::FocusDistance, kit::constant({30}));
-              else
-                travels(t, {-2, 0, 20}, {2, 0, 20});
-            }, 10, soft ? 1u : 8u}, .3, 13);
+/// Where planes meet, against rays that each have their own order and their own cover: neither layer's mean is laid over the
+/// other's there as if they had nothing to do with one another.
+TEST_F(PlanesGpu, WherePlanesMeet) {
+  constexpr double kFloor = -1.5 / .7;  // of a wall 14 ahead
+  const Rgb a{.7, .5, .4}, b{.5, .4, .35};
+  struct Case {
+    const char* name;
+    std::function<void(Town&)> make;
+  };
+  const auto corner = [&](double left, double right, bool through, double opacity) {
+    return [=](Town& t) {
+      const auto l = t.plane(14, {0, 0}, turned(1, left)), r = t.plane(14, {0, 0}, turned(1, right));
+      t.box(l, through ? -3 : -4, 0, through ? 10 : 8, 6, a, opacity), t.box(r, through ? 3 : 4, 0, through ? 10 : 8, 6, b, opacity);
+    };
+  };
+  const std::vector<Case> cases{
+      {"an inner corner", corner(.9, -.7, false, 1)},
+      {"an outer corner", corner(-.7, .9, false, 1)},
+      {"walls through one another", corner(.9, -.7, true, 1)},
+      {"half-opaque walls that end there", corner(.9, -.7, false, .5)},
+      {"half-opaque walls through one another", corner(.9, -.7, true, .5)},
+      {"a wall on a floor",
+       [&](Town& t) {
+         t.box(t.floor(), 0, 14, 40, 40, kStone);
+         t.box(t.plane(14, {0, 0}, turned(1, .5)), 0, (kFloor + 2) / 2, 8, 2 - kFloor, a);
+       }},
+      {"a door ajar in its frame",
+       [&](Town& t) {
+         const auto wall = t.plane(14, {0, 0}, turned(1, .3));
+         t.box(wall, -4, 0, 6, 5, a), t.box(wall, 5, 0, 6, 5, a);
+         const double far = 14 - .7 * std::sin(.3), x = -20 * .7 * std::cos(.3) / far;  // the hinge
+         t.box(t.plane(far, {x, 0}, turned(1, 1.1)), x + 1.5, 0, 3, 5, b);
+       }},
+      {"a corner of a room",
+       [&](Town& t) {
+         t.box(t.floor(), 0, 14, 40, 40, kStone);
+         const auto l = t.plane(14, {0, 0}, turned(1, .9)), r = t.plane(14, {0, 0}, turned(1, -.7));
+         t.box(l, -4, (kFloor + 3) / 2, 8, 3 - kFloor, a), t.box(r, 4, (kFloor + 3) / 2, 8, 3 - kFloor, b);
+       }},
+      {"a corner of a room, all through one another",
+       [&](Town& t) {
+         t.box(t.floor(), 0, 14, 40, 40, kStone);
+         const auto l = t.plane(14, {0, 0}, turned(1, .9)), r = t.plane(14, {0, 0}, turned(1, -.7));
+         t.box(l, -3, 0, 10, 6, a), t.box(r, 3, 0, 10, 6, b);
+       }},
+  };
+  for (const Case& c : cases)
+    for (const char* how : {"sharp", "soft", "in a travel"}) {
+      const bool soft = how[1] == 'o', moves = how[0] == 'i';
+      const std::string name = std::string(c.name) + ", " + how;
+      SCOPED_TRACE(name);
+      const Filmed film({name.c_str(), [&](Town& t) {
+                           c.make(t);
+                           if (soft) t.s.base(t.camera, P::Aperture, kit::constant({1})), t.s.base(t.camera, P::FocusDistance, kit::constant({30}));
+                           if (moves) travels(t, {-4, 0, 20}, {4, 0, 19});
+                         }, 10, moves ? 16u : 1u});
+      const Frame d = film.described();
+      ASSERT_TRUE(d);
+      stage->resources = film.resources();
+      const Picture got = stage->draw(d, kWide, kHigh), want = film.by_rays(kWide, kHigh);
+      keep(name + "-gpu", got), keep(name + "-exact", want);
+      const Off o = apart(got, want);
+      std::printf("%-60s mean %6.3f  99.9%% %6.2f  most %6.1f\n", name.c_str(), o.mean, o.high, o.most);
+      EXPECT_LE(o.mean, .3);
+      EXPECT_LE(o.high, 13);
     }
 }
 

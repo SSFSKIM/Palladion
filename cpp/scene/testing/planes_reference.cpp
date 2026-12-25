@@ -4,6 +4,7 @@
 #include <cmath>
 #include <numbers>
 #include <optional>
+#include <thread>
 
 #include "palladion/scene/planes.h"
 
@@ -147,6 +148,92 @@ std::vector<std::array<double, 3>> planes_reference(const FrameDescription& fram
       for (double& v : pixel) v /= count;
       out.push_back(pixel);
     }
+  return out;
+}
+
+std::vector<std::array<double, 3>> planes_by_rays(const FrameDescription& frame, const LayerDrawing& drawing, std::uint32_t width, std::uint32_t height, std::uint32_t rays) {
+  const View& view = *frame.view;
+  const std::size_t steps = moving_steps(frame), uprights = frame.world.size();
+  const LayerLens lens = layer_lens(view);
+  std::vector<const Card*> cards;  // of the upright ones first, null of one that doesn't lean
+  for (const SeenLayer& l : frame.world) {
+    const auto c = l.leans ? std::ranges::find_if(frame.scene3->cards, [&](const Card& c) { return c.layer && !c.layer->ground && c.layer->rank == l.rank; }) : frame.scene3->cards.end();
+    cards.push_back(l.leans ? &*c : nullptr);
+  }
+  for (const Card& c : frame.scene3->cards)
+    if (c.layer && c.layer->ground) cards.push_back(&c);
+  std::vector<std::vector<std::optional<PlaneSeen>>> seen(cards.size());
+  for (std::size_t k = 0; k < cards.size(); ++k)
+    for (std::size_t s = 0; s < steps && cards[k]; ++s) seen[k].push_back(plane_seen(*cards[k], view, s));
+  struct Ray {
+    double x, y;
+    Spot lens;
+    std::size_t step;
+  };
+  std::vector<Ray> all;
+  for (std::uint32_t n = 0; n < rays; ++n) {
+    // Evenly over the five by multiples of the powers of one number, which is the root of x^6 = x + 1.
+    std::array<double, 5> u;
+    double power = 1;
+    for (double& v : u) power /= 1.1347241384015194, v = std::fmod(0.5 + (n + 1) * power, 1);
+    const double r = std::sqrt(u[2]), a = 2 * std::numbers::pi * u[3];
+    all.push_back({u[0], u[1], {r * std::cos(a), r * std::sin(a)}, std::min(std::size_t(u[4] * double(steps)), steps - 1)});
+  }
+  std::vector<std::array<double, 3>> out(std::size_t(width) * height);
+  const double scale = double(view.frame_size[1]) / height;
+  const auto rows = [&](std::uint32_t from, std::uint32_t by) {
+    std::vector<LayerShare> shares(cards.size());
+    for (std::size_t k = 0; k < cards.size(); ++k) {
+      if (k < uprights) shares[k].blend = frame.world[k].blend, shares[k].rank = frame.world[k].rank, shares[k].stands = frame.world[k].ground;
+      else shares[k].blend = cards[k]->layer->blend, shares[k].rank = cards[k]->layer->rank, shares[k].plane = cards[k]->layer->ground;
+    }
+    for (std::uint32_t row = from; row < height; row += by)
+      for (std::uint32_t column = 0; column < width; ++column) {
+        std::array<double, 3> sum{};
+        for (const Ray& ray : all) {
+          const Spot at{(column + ray.x - width / 2.) * scale, (height / 2. - row - ray.y) * scale};
+          for (std::size_t k = 0; k < cards.size(); ++k) {
+            LayerShare& share = shares[k];
+            share.alpha = 0, share.light = {};
+            const auto take = [&](std::uint32_t entity, double x, double y, double opacity, double brightness) {
+              const std::array<double, 4> v = drawing(entity, x, y);
+              share.alpha = v[3] * opacity;
+              for (std::size_t c = 0; c < 3; ++c) share.light[c] = decoded(v[c]) * share.alpha * brightness;
+            };
+            const double t = (double(ray.step) + 0.5) / double(steps);
+            if (k < uprights) {
+              const SeenLayer& l = frame.world[k];
+              share.nearness = 1 / (l.rank ? through(l.ends[0], l.z, l.ends[1], t) : l.z);
+              if (!l.leans) {
+                Affine2d m = l.seen[0].transform;
+                if (l.seen.size() == 3)
+                  for (std::size_t c = 0; c < 6; ++c) m[c] = through(l.seen[0].transform[c], l.seen[1].transform[c], l.seen[2].transform[c], t);
+                const double x = at[0] - ray.lens[0] * l.blur / 2 - m[4], y = at[1] - ray.lens[1] * l.blur / 2 - m[5], area = m[0] * m[3] - m[1] * m[2];
+                take(l.entity, (m[3] * x - m[2] * y) / area, (m[0] * y - m[1] * x) / area, l.opacity, l.brightness);
+                continue;
+              }
+            }
+            const std::optional<PlaneSeen>& plane = seen[k][ray.step];
+            if (!plane) continue;
+            const Spot p = place_behind(*plane, lens, ray.lens, at);
+            const Map3& m = plane->from_picture;
+            const double third = m[6] * p[0] + m[7] * p[1] + m[8], near = plane->nearness.at(p[0], p[1]);
+            if (k >= uprights) share.nearness = near;
+            const double left = third > 0 ? near_share(*cards[k]->layer, near) : 0;
+            const double opacity = k < uprights ? frame.world[k].opacity : cards[k]->layer->opacity, brightness = k < uprights ? frame.world[k].brightness : cards[k]->layer->brightness;
+            if (left > 0) take(cards[k]->entity, (m[0] * p[0] + m[1] * p[1] + m[2]) / third, (m[3] * p[0] + m[4] * p[1] + m[5]) / third, left * opacity, brightness);
+          }
+          const Laid laid = lay_down(shares, order_along(shares));
+          for (std::size_t c = 0; c < 3; ++c) sum[c] += laid.light[c] + laid.left[c] * decoded(view.background[c]);
+        }
+        for (double& v : sum) v /= rays;
+        out[std::size_t(row) * width + column] = sum;
+      }
+  };
+  std::vector<std::jthread> threads;
+  const std::uint32_t many = std::clamp(std::thread::hardware_concurrency(), 1u, 16u);
+  for (std::uint32_t k = 0; k < many; ++k) threads.emplace_back(rows, k, many);
+  threads.clear();
   return out;
 }
 
