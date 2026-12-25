@@ -28,10 +28,11 @@ using P = S::PropertyId;
 constexpr std::uint32_t kNode = 0xFFFFFFFFu;  // package.fbs: none
 constexpr double kBridge = 1;        // seconds in which no name shows that don't part a shot in two
 constexpr std::size_t kPoints = 1600;  // strewn over the thing that names keep clear of
-constexpr std::size_t kTried = 80;     // points of a part, of which its leader ends on one
-constexpr double kAbout = .6;          // about each of them: of how far what is seen of the part reaches from its middle
+constexpr std::size_t kTried = 140;    // points of a part, of which its leader ends on one
+constexpr double kAbout = .4;          // about each of them: of how far what is seen of the part reaches from its middle
 constexpr std::size_t kLooks = 24;     // instants at which they are looked at
 constexpr double kOtherPoint = .8;     // seconds that a point has to be seen longer than another to be changed for
+constexpr double kApart = 1.2, kCrowded = .5;  // nearer than this to another leader's end it costs up to so much
 constexpr double kJump = .6, kJumpOver = 5;  // a cut: units that places go in a frame, and how much more than in those about it
 constexpr std::size_t kWide = 96, kTall = 54;  // cells of the frame in which it is told what the thing covers
 
@@ -163,22 +164,29 @@ class NamesBake {
         if (p->node() != kNode) {
           ask.part.own = sight_->below(p->node());
           for (const std::uint32_t k : ask.part.own) ask.part.is_own[k] = 1;
-          const auto [low, high] = sight_->box(now, ask.part.own);
+          ask.part.copy = p->copy() == kNode ? -1 : std::int32_t(p->copy());
+          const auto [low, high] = sight_->box(now, ask.part.own, ask.part.copy);
           const double size = high[0] >= low[0] ? span_of(low, high) : 0;
           double unused;
           if (p->point()) ask.points = {{p->node(), {p->point()->x(), p->point()->y(), p->point()->z()}}};
           else {
-            ask.points = sight_->strewn(now, ask.part.own, kTried, false, unused);
+            ask.points = sight_->strewn(now, ask.part.own, kTried, false, unused, ask.part.copy);
             // Of a thing that is cut open, on its faces too: as they are in the middle of the shot, and at its end.
             for (const Seeing::Now* at : {&now, &end})
               for (const Spot& f : sight_->on_faces(*at, ask.part.own, kTried / 2)) ask.points.push_back(f);
-            if (const Mat4 inside = inverse(scene.nodes[p->node()].world); !ask.points.empty() && std::isfinite(inside[0] + inside[5] + inside[10] + inside[15])) {
+            if (ask.part.copy >= 0) {
+              // The copy may be one of several things that are copied: of the surface that a point was found on.
+              if (!ask.points.empty()) {
+                ask.points.insert(ask.points.begin(), sight_->of_copy(now, std::uint32_t(ask.points[0].copied), ask.points[0].row, between(low, high, .5)));
+                ask.middle = true;
+              }
+            } else if (const Mat4 inside = inverse(scene.nodes[p->node()].world); !ask.points.empty() && std::isfinite(inside[0] + inside[5] + inside[10] + inside[15])) {
               ask.points.insert(ask.points.begin(), {p->node(), through(inside, between(low, high, .5)), 0, -1, 0, true});
               ask.middle = true;
             }
           }
           if (ask.points.empty()) ask.points = {{p->node(), {0, 0, 0}}};
-          for (Spot& x : ask.points)
+          for (Spot& x : ask.points)  // of one of many copies: that one's
             x.size = x.copied < 0 || !now.copies[std::size_t(x.copied)] ? size : 2 * now.copies[std::size_t(x.copied)]->crowd.balls()[x.row].radius * sight_->grown_by(now, x);
         }
         s.places.back().push_back(std::move(ask));
@@ -221,15 +229,15 @@ class NamesBake {
     if (!any) return;
     const std::size_t looks = std::clamp<std::size_t>(std::size_t(std::ceil(double(instants) / rate_ * 3)), 2, kLooks);
     std::vector<std::vector<std::vector<double>>> costs(s.places.size());  // of each name and place, look by look
+    std::vector<std::vector<std::vector<Vec2>>> places(s.places.size());   // and where the points are
     for (std::size_t w = 0; w < s.places.size(); ++w)
-      for (const PlaceAsk& p : s.places[w]) costs[w].emplace_back(p.points.size() < 2 ? 0 : looks * p.points.size());
+      for (const PlaceAsk& p : s.places[w]) costs[w].emplace_back(looks * p.points.size()), places[w].emplace_back(looks * p.points.size());
     each(looks, [&](std::size_t l) {
       const std::int64_t f = s.first + std::int64_t(l * (instants - 1) / (looks - 1));
       const Seeing::Now now = sight_->now(f);
       for (std::size_t w = 0; w < s.places.size(); ++w)
         for (std::size_t q = 0; q < s.places[w].size(); ++q) {
           const PlaceAsk& p = s.places[w][q];
-          if (p.points.size() < 2) continue;
           std::vector<std::array<double, 3>> at;
           std::vector<char> seen;
           Vec2 middle{0, 0};
@@ -237,10 +245,12 @@ class NamesBake {
           for (const Spot& point : p.points) {
             const Vec3 x = sight_->where(now, point);
             at.push_back(now.eye.sees(x));
+            places[w][q][l * p.points.size() + at.size() - 1] = {at.back()[0], at.back()[1]};
             const bool in = at.back()[2] > 0 && inside(s.shot.area, at.back(), .2);
-            seen.push_back(in && sight_->open(now, p.part, point, x));
+            seen.push_back(in && p.points.size() > 1 && sight_->open(now, p.part, point, x));
             if (seen.back()) middle[0] += at.back()[0], middle[1] += at.back()[1], ++count;
           }
+          if (p.points.size() < 2) continue;
           double wide = 1e-9;
           for (std::size_t k = 0; k < at.size(); ++k)
             if (seen[k]) wide = std::max(wide, std::hypot(at[k][0] - middle[0] / count, at[k][1] - middle[1] / count));
@@ -263,11 +273,26 @@ class NamesBake {
         }
     });
     const double seconds = double(instants) / rate_ / double(looks);
+    std::vector<std::vector<Vec2>> ends;  // of each leader whose end is known, at each look
+    for (std::size_t w = 0; w < s.places.size(); ++w)
+      for (std::size_t q = 0; q < s.places[w].size(); ++q)
+        if (s.places[w][q].points.size() == 1 && s.places[w][q].said->node() != kNode) ends.push_back(places[w][q]);
     for (std::size_t w = 0; w < s.places.size(); ++w)
       for (std::size_t q = 0; q < s.places[w].size(); ++q) {
         PlaceAsk& p = s.places[w][q];
         if (p.points.size() < 2) continue;
-        const auto way = names::cheapest(costs[w][q], p.points.size(), kOtherPoint / seconds);
+        // Away from where the leaders before it end, and those of points that were given: a ring's not beside another's.
+        std::vector<double>& cost = costs[w][q];
+        for (std::size_t l = 0; l < looks; ++l)
+          for (const auto& at : ends)
+            for (std::size_t k = 0; k < p.points.size(); ++k) {
+              const Vec2& x = places[w][q][l * p.points.size() + k];
+              const double r = std::hypot(x[0] - at[l][0], x[1] - at[l][1]) / kApart;
+              if (r < 1) cost[l * p.points.size() + k] += kCrowded * (1 - r) * (1 - r);
+            }
+        const auto way = names::cheapest(cost, p.points.size(), kOtherPoint / seconds);
+        ends.emplace_back();
+        for (std::size_t l = 0; l < looks; ++l) ends.back().push_back(places[w][q][l * p.points.size() + way[l]]);
         for (std::size_t t = 0; t < instants; ++t) {
           p.chosen[t] = way[instants > 1 ? (t * (looks - 1) + (instants - 1) / 2) / (instants - 1) : 0];
           if (t && p.chosen[t] != p.chosen[t - 1]) s.shot.words[w].breaks.push_back(t);
@@ -583,6 +608,8 @@ bool check_names(const S::ScenePackage& pkg, ir::Diagnostics& d) {
         const std::string place = one + ".places[" + std::to_string(q) + "]";
         if ((p.node() != kNode) == (p.at() != kNode)) refuse(name.words(), place + " is given by a node or by a Tracker, one of the two");
         if (p.node() != kNode && p.node() >= count) refuse(name.words(), place + " names node " + std::to_string(p.node()) + ", which does not exist");
+        if (p.copy() != kNode && (p.point() || p.node() >= count || !nodes->Get(p.node())->kind_as_Copies()))
+          refuse(name.words(), place + " is one copy: of a node that is a Copies, and no point of it");
         if (p.point() && !(std::isfinite(p.point()->x()) && std::isfinite(p.point()->y()) && std::isfinite(p.point()->z())))
           refuse(name.words(), place + "'s point is not finite");
         if (p.at() != kNode) tracker(p.at(), place + ".at");

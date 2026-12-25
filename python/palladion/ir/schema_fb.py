@@ -10761,8 +10761,15 @@ class NamePlace(object):
             return self._tab.Get(flatbuffers.number_types.Uint32Flags, o + self._tab.Pos)
         return 4294967295
 
+    # NamePlace
+    def Copy(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(16))
+        if o != 0:
+            return self._tab.Get(flatbuffers.number_types.Uint32Flags, o + self._tab.Pos)
+        return 4294967295
+
 def NamePlaceStart(builder):
-    builder.StartObject(6)
+    builder.StartObject(7)
 
 def NamePlaceAddNode(builder, node):
     builder.PrependUint32Slot(0, node, 4294967295)
@@ -10781,6 +10788,9 @@ def NamePlaceAddEnd(builder, end):
 
 def NamePlaceAddSeen(builder, seen):
     builder.PrependUint32Slot(5, seen, 4294967295)
+
+def NamePlaceAddCopy(builder, copy):
+    builder.PrependUint32Slot(6, copy, 4294967295)
 
 def NamePlaceEnd(builder):
     return builder.EndObject()

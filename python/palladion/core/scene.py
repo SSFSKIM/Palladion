@@ -2163,6 +2163,8 @@ class _Emitter:
                     add(b, at(given, what))
             if p.point is not None:
                 fb.NamePlaceAddPoint(b, fb.CreateVec3(b, *map(float, p.point)))
+            if p.copy is not None:
+                fb.NamePlaceAddCopy(b, p.copy)
             return fb.NamePlaceEnd(b)
 
         def name(n: N.Name) -> int:

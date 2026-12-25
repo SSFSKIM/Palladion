@@ -60,6 +60,7 @@ struct Spot {
 struct Part {
   std::vector<std::uint32_t> own;  // surfaces, by their index; none for a point of the world
   std::vector<char> is_own;        // of all of those
+  std::int32_t copy = -1;          // of these, which are copied: the one row that is meant, not all
 };
 
 class Seeing {
@@ -119,10 +120,13 @@ class Seeing {
   bool open(const Now& now, const Part& part, const Spot& s, const Vec3& to) const;
 
   /// The corners of the box about surfaces, in the world; the first beyond the second for none.
-  std::pair<Vec3, Vec3> box(const Now& now, const std::vector<std::uint32_t>& surfaces) const;
+  /// `copy`: of copied ones only that row's.
+  std::pair<Vec3, Vec3> box(const Now& now, const std::vector<std::uint32_t>& surfaces, std::int32_t copy = -1) const;
   /// Points over surfaces, each by its share of the whole area, and how far one is from the next. `ends`: and their
   /// farthest ones.
-  std::vector<Spot> strewn(const Now& now, const std::vector<std::uint32_t>& surfaces, std::size_t count, bool ends, double& spacing) const;
+  std::vector<Spot> strewn(const Now& now, const std::vector<std::uint32_t>& surfaces, std::size_t count, bool ends, double& spacing, std::int32_t copy = -1) const;
+  /// A point of the world as one of the copy of a row, by a surface of it.
+  Spot of_copy(const Now& now, std::uint32_t surface, std::uint32_t row, const Vec3& at) const;
   /// Points on the faces that cutters leave of surfaces, about `count` of them.
   std::vector<Spot> on_faces(const Now& now, const std::vector<std::uint32_t>& surfaces, std::size_t count) const;
 

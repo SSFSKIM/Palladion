@@ -132,28 +132,31 @@ double first_of_cut(const Seeing::Barrier& b, const Vec3& from, const Vec3& to) 
   return found;
 }
 
-/// The share of the way at which a wall is first met, or anywhere for `any`; and how much gets by it, once for each copy.
-double first_of(const Seeing::Barrier& b, const Vec3& from, const Vec3& to) {
+/// The share of the way at which a wall is first met; of copies with `only`, the copy of that row.
+double first_of(const Seeing::Barrier& b, const Vec3& from, const Vec3& to, std::int32_t only) {
   if (!b.copies) return b.cuts.empty() ? b.body->first(through(b.inside, from), through(b.inside, to)) : first_of_cut(b, from, to);
   const Vec3 p = through(b.inside, from), q = through(b.inside, to);
   double found = 1;
-  b.copies->crowd.along(p, q, [&](std::uint32_t row) {
-    found = std::min(found, b.body->first(through(b.copies->inside[row], p), through(b.copies->inside[row], q)));
+  const auto meets = [&](std::uint32_t row) {
+    if (only < 0 || std::uint32_t(only) == row) found = std::min(found, b.body->first(through(b.copies->inside[row], p), through(b.copies->inside[row], q)));
     return false;
-  });
+  };
+  if (only >= 0) meets(std::uint32_t(only));
+  else b.copies->crowd.along(p, q, meets);
   return found;
 }
-/// `spared`: a point of the world, whose own copy, the one that stands right there, hides nothing.
-double gets_by(const Seeing::Barrier& b, const Vec3& from, const Vec3& to, const Vec3* spared) {
+/// How much gets by a wall on the way to `to`, and by a copy of the part's own, of row `own`, on the way to `to_own`.
+double gets_by(const Seeing::Barrier& b, const Vec3& from, const Vec3& to, std::int32_t own, const Vec3* to_own) {
   if (!b.copies) {
     const bool met = b.cuts.empty() ? b.body->meets(through(b.inside, from), through(b.inside, to)) : first_of_cut(b, from, to) < 1;
     return met ? b.lets_by : 1;
   }
-  const Vec3 p = through(b.inside, from), q = through(b.inside, to), own = spared ? through(b.inside, *spared) : Vec3{};
+  const Vec3 p = through(b.inside, from), q = through(b.inside, to), r = to_own ? through(b.inside, *to_own) : q;
   double by = 1;
   b.copies->crowd.along(p, q, [&](std::uint32_t row) {
-    if (spared && span_of(b.copies->origin[row], own) < 1e-3 * b.copies->crowd.balls()[row].radius) return false;
-    if (b.body->meets(through(b.copies->inside[row], p), through(b.copies->inside[row], q))) by *= b.lets_by;
+    const bool is_own = own >= 0 && std::uint32_t(own) == row;
+    if (is_own && !to_own) return false;
+    if (b.body->meets(through(b.copies->inside[row], p), through(b.copies->inside[row], is_own ? r : q))) by *= b.lets_by;
     return by <= kGetsBy;
   });
   return by;
@@ -389,28 +392,31 @@ bool Seeing::open(const Now& now, const Part& part, const Spot& s, const Vec3& t
     double front = 1, lets_by = 1;
     for (const Barrier& b : now.walls)
       if (part.is_own[b.surface])
-        if (const double at = first_of(b, from, beyond); at < front) front = at, lets_by = b.lets_by;
+        if (const double at = first_of(b, from, beyond, part.copy); at < front) front = at, lets_by = b.lets_by;
     if (front >= 1) return false;
     const Vec3 end = between(from, beyond, lets_by > kGetsBy ? 1 : front - kOnIt * size / std::max(far + size, 1e-9));
     for (const Barrier& b : now.walls)
-      if (!part.is_own[b.surface] && b.lets_by < 1 && (by *= gets_by(b, from, end, nullptr)) <= kGetsBy) return false;
+      if ((!part.is_own[b.surface] || part.copy >= 0) && b.lets_by < 1 && (by *= gets_by(b, from, end, part.is_own[b.surface] ? part.copy : -1, nullptr)) <= kGetsBy)
+        return false;
     return true;
   }
   const auto before = [&](double less) { return between(from, to, far > 0 ? std::max(0., 1 - std::max(less, 1e-4 * far) / far) : 0); };
   const Vec3 own = before(kNearIt * s.size), other = before(part.own.empty() ? kInSpace * far : kOnIt * s.size);
-  for (const Barrier& b : now.walls)
-    if (b.lets_by < 1 && (by *= gets_by(b, from, part.is_own[b.surface] ? own : other, part.own.empty() ? &to : nullptr)) <= kGetsBy) return false;
+  for (const Barrier& b : now.walls) {
+    const bool one = part.is_own[b.surface] && part.copy >= 0;
+    if (b.lets_by < 1 && (by *= gets_by(b, from, part.is_own[b.surface] && !one ? own : other, one ? part.copy : -1, one ? &own : nullptr)) <= kGetsBy) return false;
+  }
   return true;
 }
 
-std::pair<Vec3, Vec3> Seeing::box(const Now& now, const std::vector<std::uint32_t>& surfaces) const {
+std::pair<Vec3, Vec3> Seeing::box(const Now& now, const std::vector<std::uint32_t>& surfaces, std::int32_t copy) const {
   Vec3 low{1e300, 1e300, 1e300}, high{-1e300, -1e300, -1e300};
   for (const std::uint32_t k : surfaces) {
     const auto body = solid(k, now.scene);
     const bool copied = e_.nodes[things_[k].node].copied >= 0;
     const std::size_t rows = !copied ? 1 : now.copies[k] ? now.copies[k]->at.size() : 0;
     for (std::size_t r = 0; r < rows && !body->empty(); ++r)
-      for (int c = 0; c < 8; ++c) {
+      for (int c = 0; c < 8 && (!copied || copy < 0 || std::size_t(copy) == r); ++c) {
         const Vec3 q = where(now, {things_[k].node, {(c & 1 ? body->low() : body->high())[0], (c & 2 ? body->low() : body->high())[1], (c & 4 ? body->low() : body->high())[2]},
                                    0, copied ? std::int32_t(k) : -1, std::uint32_t(r)});
         if (!std::isfinite(q[0] + q[1] + q[2])) continue;
@@ -420,7 +426,7 @@ std::pair<Vec3, Vec3> Seeing::box(const Now& now, const std::vector<std::uint32_
   return {low, high};
 }
 
-std::vector<Spot> Seeing::strewn(const Now& now, const std::vector<std::uint32_t>& surfaces, std::size_t count, bool ends, double& spacing) const {
+std::vector<Spot> Seeing::strewn(const Now& now, const std::vector<std::uint32_t>& surfaces, std::size_t count, bool ends, double& spacing, std::int32_t copy) const {
   std::vector<Spot> out;
   std::vector<double> areas, sizes;
   std::vector<std::vector<std::uint32_t>> rows;  // of each copied surface, those that are there
@@ -433,7 +439,7 @@ std::vector<Spot> Seeing::strewn(const Now& now, const std::vector<std::uint32_t
     if (over < 0) area = by * by;
     else if (now.copies[k])
       for (std::uint32_t r = 0; r < now.copies[k]->at.size(); ++r)
-        if (const double g = grown(now.copies[k]->at[r]); std::isfinite(g)) area += g * g * by * by, rows.back().push_back(r);
+        if (const double g = grown(now.copies[k]->at[r]); std::isfinite(g) && (copy < 0 || std::uint32_t(copy) == r)) area += g * g * by * by, rows.back().push_back(r);
     total += areas.emplace_back(area * body->area());
   }
   for (std::size_t i = 0; i < surfaces.size(); ++i) {
@@ -469,6 +475,13 @@ std::vector<Spot> Seeing::strewn(const Now& now, const std::vector<std::uint32_t
   }
   spacing = std::sqrt(total / double(std::max<std::size_t>(count, 1)));
   return out;
+}
+
+Spot Seeing::of_copy(const Now& now, std::uint32_t surface, std::uint32_t row, const Vec3& at) const {
+  Spot s{things_[surface].node, {kNowhere, kNowhere, kNowhere}, 0, std::int32_t(surface), row, true};
+  if (const auto& copies = now.copies[surface]; copies && row < copies->inside.size())
+    s.at = through(copies->inside[row], through(inverse(now.scene.nodes[std::size_t(e_.nodes[s.node].copied)].world), at));
+  return s;
 }
 
 std::vector<Spot> Seeing::on_faces(const Now& now, const std::vector<std::uint32_t>& surfaces, std::size_t count) const {

@@ -83,6 +83,16 @@ def test_a_script_of_a_few_lines_asks_the_build_for_all_of_it() -> None:
     assert planned == want and len(want) == 8 + 10
 
 
+def test_one_copy_is_named_as_any_thing() -> None:
+    s = P.Scene()
+    field = P.Copies(P.Sphere(radius=.2), P.Rows(place=[(-1, 0, 0), (0, 0, 0), (1, 0, 0)]))
+    s.add(field, s.camera.labels({field[-1]: "This one", field: "All"}))
+    (entry,), c = asked(s)
+    one, every = (entry.Names(i).Places(0) for i in range(2))
+    assert one.Node() == every.Node() and c.Nodes(one.Node()).KindType() == fb.NodeKind.Copies
+    assert one.Copy() == 2 and every.Copy() == 0xFFFFFFFF and one.Point() is None
+
+
 def test_only_what_shows_is_asked_for_and_in_the_order_it_was_made() -> None:
     s = P.Scene()
     a, b, c = (P.Sphere(radius=.3).shift(x * P.RIGHT) for x in (-2, 0, 2))

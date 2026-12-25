@@ -87,7 +87,7 @@ class _Place:
     def __init__(self, of, camera, who: str):
         from .copies import Copy
 
-        self.node = self.point = self.at = self.there = self.whole = None
+        self.node = self.point = self.at = self.there = self.whole = self.copy = None
         self.given: list = []  # nodes of its own, which nothing else brings to the scene
         self.end, self.seen = Tracker(label="end"), Tracker(label="seen")
         on = getattr(of, "_on", None)
@@ -96,10 +96,14 @@ class _Place:
             self.node, self.point, self.whole = thing.node, own, _outermost(thing)
         elif getattr(of, "seen", None) is not None and not isinstance(of, Mobject):  # a town: what it is says when it is seen
             self._by_formula(of, of.seen, getattr(of, "room", 0.0))
-        elif isinstance(of, Copy) or _is_point(of):
-            p = of.get_center() if isinstance(of, Copy) else as_point(of, "what a name leads to")
+        elif isinstance(of, Copy):
+            copies = vars(of._copies).get("_real", of._copies)
+            self.node, self.copy, self.whole = copies.node, copies.rows._row(of._number), _outermost(copies)
+            if is_expr(self.copy):
+                _refuse(f"{who} leads to a copy whose number changes: a name stays with one, field[17]")
+        elif _is_point(of):
             self.node = GroupNode(type_name="Spot")
-            self.node.translation = tuple(p)
+            self.node.translation = tuple(as_point(of, "what a name leads to"))
             self.point = 0.0, 0.0, 0.0
             self.given.append(self.node)
         elif isinstance(of, Mobject):
@@ -125,7 +129,7 @@ class _Place:
         self.given += [self.at, self.there]
 
     def record(self) -> N.NamePlace:
-        return N.NamePlace(end=self.end, seen=self.seen, node=self.node, point=self.point, at=self.at, there=self.there)
+        return N.NamePlace(end=self.end, seen=self.seen, node=self.node, point=self.point, at=self.at, there=self.there, copy=self.copy)
 
 
 def _has_surface(node) -> bool:

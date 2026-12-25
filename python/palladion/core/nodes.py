@@ -1751,7 +1751,8 @@ class Tracker(Node):
 class NamePlace:
     """What a name leads to (package.fbs NamePlace): a point of `node` in the node's own space, or `node` alone, on whose
     surfaces the build finds one; or `at`, a tracker of x and y in the frame, with `there`, a tracker above 0 where that
-    can be seen. The build writes the trackers `end` and `seen`."""
+    can be seen. `copy`: of a `Copies` node the row whose copy is meant, else all of them. The build writes the trackers
+    `end` and `seen`."""
 
     end: Tracker
     seen: Tracker
@@ -1759,6 +1760,7 @@ class NamePlace:
     point: tuple | None = None
     at: Tracker | None = None
     there: Tracker | None = None
+    copy: int | None = None
 
 
 @dataclass(frozen=True)

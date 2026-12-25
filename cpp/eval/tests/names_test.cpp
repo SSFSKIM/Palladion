@@ -276,17 +276,23 @@ TEST(Names, CopiesHideAndAreNamed) {
   const std::uint32_t copies = s.add(std::move(l), 0, "Copies");
   s.box(copies, .5);
   s.entry().around = {copies};
-  const std::vector<std::array<double, 3>> points{{0, .1, -3}, {1.5, 0, -3}, {3, 0, 0}};
+  const std::vector<std::array<double, 3>> points{{0, .1, -3}, {1.5, 0, -3}};
   for (std::size_t n = 0; n < 4; ++n) {
     S::NamePlaceT& p = *s.entry().names[n]->places[0];
     p.node = copies, p.point = nullptr;
-    if (n == 3) continue;
+    if (n == 2) p.copy = 2;
+    if (n > 1) continue;
     S::NodeKindUnion g;
     g.Set(S::GroupT{});
     p.node = s.add(std::move(g), 0, "Spot"), p.point = std::make_unique<S::Vec3>(0, 0, 0);
     s.base(p.node, P::Translation, constant({points[n][0], points[n][1], points[n][2]}));
   }
   EXPECT_EQ(shown(s), (std::vector<bool>{false, true, true, true})) << "behind one, between two, a copy itself, and all of them";
+  const auto b = build(s);
+  const auto e = evaluator(*b);
+  EXPECT_NEAR(value(e->evaluate(e->grid().frame_start(30)), s.names[2].end)[0], 3 * 9.65 / 20, .1) << "the third";
+  s.entry().names[2]->places[0]->point = std::make_unique<S::Vec3>(0, 0, 0);
+  EXPECT_NE(refusal(s).find("one copy"), std::string::npos);
 }
 
 TEST(Names, APlaceByFormula) {
