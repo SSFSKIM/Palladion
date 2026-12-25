@@ -68,7 +68,7 @@ def run(job):
     if part == "needs":
         configs = [["lavapipe=1", *size, "most=4"] for size in SIZES]
         env |= {"PLD_CAPS_OUT": str(raw), "VK_DRIVER_FILES": env["PALLADION_LAVAPIPE_ICD"], "LP_NUM_THREADS": "8",
-                "LD_LIBRARY_PATH": env["PALLADION_LAVAPIPE_LIBRARY_PATH"] + ":" + env.get("LD_LIBRARY_PATH", "")}
+                "LD_LIBRARY_PATH": env.get("PALLADION_LAVAPIPE_LIBRARY_PATH", "") + ":" + env.get("LD_LIBRARY_PATH", "")}
     else:
         configs = list(globals()[part](name))
         env["PLD_CUTS_OUT"] = str(raw)
