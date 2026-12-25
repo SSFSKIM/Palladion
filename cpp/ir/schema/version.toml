@@ -61,4 +61,4 @@
 #     move (PathVerbs.widths), and time of its own for a node and all below it (Node.shown_frame, Node.own_time).
 #     What shades a part lies on it wherever it goes: FormCaster.lies, FormPaint.ground.
 version = 63
-fingerprint = "a77a14201ac12c68ea0fd0bb70b467144ed938923ff805fc4c3ca7e7690114b9"
+fingerprint = "f01af88ba8d701d434ec874fead072d05e894e7b007858bb122792b649b008e6"

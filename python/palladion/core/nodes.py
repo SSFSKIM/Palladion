@@ -1301,11 +1301,12 @@ class FormLamp(_Paint):
 class FormCaster:
     """What takes the lamps from a FormPaint (package.fbs FormCaster): the capsules of `form`, in `node`'s coordinates, or without
     one those of the form that `node`'s fill is lit by; `up` is added to their heights, which are over what they lie on where
-    it `lies`."""
+    it `lies`. `filled`: it is there as far as its fill is."""
 
     node: Node
     form: Form | None = None
     up: float = 0.0
+    filled: bool = False
     lies: bool = False
 
 

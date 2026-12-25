@@ -791,7 +791,8 @@ table FormCaster {
   node:uint = 4294967295 (id: 0);  // a node of 2D
   form:uint = 4294967295 (id: 1);  // a Form in that node's coordinates; none: that of the fill that the node now draws
   raise:double (id: 2);            // added to its marks' heights, in the units of the form that it casts on
-  lies:bool (id: 3);
+  filled:bool (id: 3);             // it is there as far as its fill is: times its FillOpacity. Only of a Path
+  lies:bool (id: 4);
 }
 
 /// A light of the FormPaint it lies under.

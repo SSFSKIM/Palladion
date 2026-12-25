@@ -1182,7 +1182,7 @@ bool Preparer::paints(std::uint32_t i) {
         const S::FormCaster& c = *g->casters()->Get(k);
         if (c.node() == i || c.form() == g->form()) continue;  // nothing shades itself
         NodePrep::PaintPrep::CasterPrep& one = out->casters.emplace_back();
-        one.node = c.node(), one.form = c.form(), one.raise = c.raise(), one.lies = c.lies();
+        one.node = c.node(), one.form = c.form(), one.raise = c.raise(), one.filled = c.filled(), one.lies = c.lies();
         one.common = common_above(i, c.node(), [&](std::uint32_t m) { return e_.nodes[m].parent; });
         one.apart = lie_apart(*comp_, i, c.node()), one.placed = placed(c.node());
         if (c.form() == kNone) continue;
@@ -2978,6 +2978,8 @@ std::optional<EvaluatedPaint::FormCaster> caster_of(const SceneEvaluator::Impl& 
   const NodePrep& p = e.nodes[c.node];
   if (!shows || !(shows->alpha > 0) || !p.chosen(scene.node(c.node))) return std::nullopt;
   out.alpha = shows->alpha;
+  if (c.filled) out.alpha *= std::clamp(scene.node(c.node)[S::PropertyId::FillOpacity][0], 0., 1.);
+  if (!(out.alpha > 0)) return std::nullopt;
   std::uint32_t form = c.form;
   std::array<double, 6> own{1, 0, 0, 1, 0, 0};
   if (c.pieces) {

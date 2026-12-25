@@ -105,7 +105,7 @@ def lying(path, number: Callable | None = None) -> Lying | None:
     from .parts import Carried, map_of
     from .posed import Posed
 
-    ones, held, by, bent, top = [], None, None, path._bent, path
+    ones, held, by, bent, top = [], None, None, getattr(path, "_bent", None), path
     while (top := owner_of(top)) is not None:
         if isinstance(top, One):
             ones.append(id(top))

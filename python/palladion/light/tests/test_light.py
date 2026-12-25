@@ -369,6 +369,14 @@ def test_another_lamp_shines_on_the_shapes_own_colour_under_a_palette(monkeypatc
     assert not isinstance(still[0], Expr) and isinstance(moves[0], Expr)
 
 
+def form_paints(scene) -> list:
+    out = []
+    for node in written(scene)[fb.NodeKind.FormPaint]:
+        out.append(fb.FormPaint())
+        out[-1].Init(node.Kind().Bytes, node.Kind().Pos)
+    return out
+
+
 def test_the_parts_of_a_drawing_take_the_lamp_from_one_another() -> None:
     lamps = P.Lamp((3, 3)), P.Lamp(direction=(-1, .5, .3))
 
@@ -381,17 +389,11 @@ def test_the_parts_of_a_drawing_take_the_lamp_from_one_another() -> None:
         """How many throw a shadow on each part, and how far the farthest reaches."""
         scene = P.Scene()
         scene.add(*(m.copy() for m in shown))
-        comp = fb.ScenePackage.GetRootAs(container.read(scene.to_wire()).ir, 0).Composition()
-        paints = []
-        for i in range(comp.NodesLength()):
-            if comp.Nodes(i).KindType() == fb.NodeKind.FormPaint:
-                t = comp.Nodes(i).Kind()
-                paints.append(fb.FormPaint())
-                paints[-1].Init(t.Bytes, t.Pos)
+        paints = form_paints(scene)
         return sorted(p.CastersLength() for p in paints), max(p.ShadowReach() for p in paints)
 
     figure = drawn().set_light(*lamps, shadow=.9)
-    limbs = figure[0].node.lit.body.limbs
+    limbs = figure[0].node.lit.body.limbs((0, 1, 2, 3))
     assert [bool(v) for v in limbs] == [True, False, True, True]  # the spot lies on the body: it is a marking
     assert all(on > 0 < up for way in limbs[2] for _, _, on, up, _ in way)  # they stand on the drawing's swell
     counts, reach = cast(figure)
@@ -407,6 +409,35 @@ def test_the_parts_of_a_drawing_take_the_lamp_from_one_another() -> None:
     before, behind = (P.Circle(.4, fill_opacity=1) for _ in "ab")  # what isn't lit with it throws one on what stands behind it
     figure.set_light(*lamps, shadow=1, casts=[before, behind])
     assert cast(P.VGroup(behind, figure, before))[0] == [1, 1, 1, 1] and cast(figure)[0] == [0, 0, 0, 0]
+
+    assert cast(drawn().set_light(lamps[1])) == ([0, 0, 0, 0], 0)  # a lamp far away throws none
+    far = P.VGroup(*(P.Circle(.2, fill_opacity=1).shift(3*k*P.RIGHT) for k in range(4)))
+    assert cast(far.set_light(*lamps))[0] == [0, 0, 0, 0]  # out of one another's reach
+    back = drawn()
+    back[1].set_z_index(1), back[0].set_z_index(-1)
+    assert cast(back.set_light(*lamps))[0] == [0, 0, 0, 2]  # as painted, not as listed: the spot lies over the arm now
+    late, scene = drawn().set_light(*lamps, shadow=0), P.Scene()
+    scene.add(late)
+    scene.play(late.light.shadow.animate.set_value(.9))
+    assert any(n.PropertiesLength() for n in written(scene)[fb.NodeKind.FormLight])
+    t, scene = P.ValueTracker(1.0), P.Scene()
+    dots = [P.ParametricFunction(lambda u, k=k: (k + t.value * np.cos(u), t.value * np.sin(u), 0), t_range=(0, 6.28, .5), fill_opacity=1) for k in (0, 1)]
+    scene.add(t, P.VGroup(*dots).set_light(*lamps, form=P.Form(P.Ball((0, 0, 0), 1))))
+    scene.to_wire()  # no outline to find a body in
+
+
+def test_a_part_takes_the_lamp_from_what_comes_near_it_and_no_other() -> None:
+    def shaded(change=lambda s, h: None, far=8) -> int:
+        two, scene = P.VGroup(P.Circle(1, fill_opacity=1), P.Rectangle(width=.4, height=2, fill_opacity=1).shift(far * P.RIGHT)), P.Scene()
+        scene.add(two.set_light(P.Lamp((2, 2))))
+        change(scene, two)
+        return sum(p.CastersLength() for p in form_paints(scene))
+
+    assert shaded(far=.5) == 1 and shaded() == 0
+    for change in (lambda s, h: s.play(h[1].animate.shift(8 * P.LEFT)), lambda s, h: s.play(P.Rotate(h[1], P.PI, about_point=4.5 * P.RIGHT)),
+                   lambda s, h: h[1].shift(7.5 * P.LEFT), lambda s, h: s.play(h[0].animate.scale(9))):
+        assert shaded(change) == 1
+    assert shaded(lambda s, h: h[1].shift(20 * P.RIGHT), far=.5) == 0
 
 
 def spread(h) -> np.ndarray:

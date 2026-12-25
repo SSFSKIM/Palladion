@@ -298,6 +298,7 @@ struct PaintPrep {
     double raise = 0;
     std::int32_t common = -1;  // the nearest node that is it or the user or above, and holds the other; -1 for none
     bool apart = false, placed = false;  // as a LightPrep's, and as below
+    bool filled = false;                 // its fill's opacity counts
     bool lies = false;                   // on `ground`
   };
   std::vector<CasterPrep> casters;
