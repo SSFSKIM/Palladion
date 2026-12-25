@@ -12,8 +12,9 @@ namespace palladion::media {
 
 class Converter {
 public:
-    // `pitch`: the row pitch in bytes of the buffer form's NV12 (a multiple of 4, at least the width).
-    Converter(rhi::Device&, const VideoFormat&, uint32_t pitch);
+    // `pitch`: the row pitch in bytes of the buffer form's NV12 (a multiple of 4, at least the width). `chromaLeft`: its
+    // chroma sits where a video of 10 bits has it (videoTags), which NVENC makes of these.
+    Converter(rhi::Device&, const VideoFormat&, uint32_t pitch, bool chromaLeft = false);
     ~Converter();
     Converter(const Converter&) = delete;
     Converter& operator=(const Converter&) = delete;

@@ -81,6 +81,29 @@
 
 namespace palladion::eval {
 
+/// Calls `visit(expression)` for every ExprGraph node that the points of a path are computed from: a Path2D's source,
+/// each of a PathSwitch's alternates (`path` then a PathAlternate). kNone where a ParametricCurve has no z.
+template <class Path, class F>
+void each_point_root(const Path& path, F&& visit) {
+  const auto ref = [&](const schema::ExprRef* r) {
+    if (r && r->outputs())
+      for (std::uint32_t o : *r->outputs()) visit(o);
+  };
+  if (const auto* c = path.source_as_ParametricCurve()) {
+    visit(c->x());
+    visit(c->y());
+    visit(c->z());
+  } else if (const auto* e = path.source_as_ExprPath()) {
+    ref(e->points());
+  } else if (const auto* l = path.source_as_LinearPath()) {
+    if (l->terms())
+      for (const auto* t : *l->terms()) ref(t->values());
+  } else if (const auto* s = path.source_as_PathSwitch()) {
+    if (s->alternates())
+      for (const auto* a : *s->alternates()) each_point_root(*a, visit);
+  }
+}
+
 /// Read.frame's default: the world (no frame).
 inline constexpr std::uint32_t kWorldFrame = 0xFFFFFFFFu;
 
@@ -95,7 +118,7 @@ struct ReadAt {
 };
 
 /// How many components a read channel has: a property's own count, 16 for a world
-/// transform, 6 for a box (min x, y, z, max x, y, z).
+/// transform, 6 for a box (min x, y, z, max x, y, z), 7 for how a layer is seen (its map, and how far ahead).
 std::uint32_t read_components(schema::ReadChannel channel, schema::PropertyId property);
 
 /// Graph facts with every Read leaf carrying the binding times of what it reads,
@@ -166,7 +189,7 @@ struct EvalStep {
   /// properties and the node's geometry; nothing but a Content step waits for it. Evaluation drops it on a node that uses
   /// none. One that uses a SoftPicture follows the Content step of its source too, and what places the source to it.
   /// Content: what the picture of a node and its subtree shows, in the node's own space. It computes nothing: it varies
-  /// where that does. Evaluation drops it on a node no SoftPicture names.
+  /// where that does. Evaluation drops it on a node that no SoftPicture names and that has no entries in Node.world.
   enum class Kind : std::uint8_t { Property, Transform, Paint, Geometry, Gradient, Content };
   Kind kind = Kind::Property;
   std::uint32_t node = 0;
@@ -199,7 +222,7 @@ struct ReadGraph {
   std::vector<std::vector<std::uint32_t>> reads_nodes;
   /// What each step of `order` waits for, and what each read (Composition.reads,
   /// captured ones included) waits for, as positions in `order`; and each step's
-  /// position by step_index. Empty when the package has no read, no Geometry
+  /// position by step_index. Empty when the package has no read, no layer in the world, no Geometry
   /// track, no Morph path and no external StepClip (the steps then run node by node,
   /// and nothing runs part of a scene: captures.h).
   StepLists waits;
@@ -263,18 +286,57 @@ void read_targets(const schema::Composition& comp, const schema::Read& read,
 /// A step's index in node-major order: per node, its properties by id, then its
 /// transform, paint and geometry (`property` counts for Kind::Property only).
 /// What a node's Gradient step reads of the gradient it uses, and of each stop of that one's list.
-inline constexpr schema::PropertyId kGradientProps[] = {schema::PropertyId::GradientFrom, schema::PropertyId::GradientTo};
-/// An ImagePaint's, which move it before a use's place.
+inline constexpr schema::PropertyId kGradientProps[] = {schema::PropertyId::GradientFrom, schema::PropertyId::GradientTo, schema::PropertyId::Grain};
+/// An ImagePaint's and a SoftPicture's, which move it before a use's place.
 inline constexpr schema::PropertyId kImageProps[] = {schema::PropertyId::Translation, schema::PropertyId::Angle, schema::PropertyId::Scale};
 inline constexpr schema::PropertyId kStopProps[] = {schema::PropertyId::StopOffset, schema::PropertyId::FillColor,
                                                     schema::PropertyId::Opacity};
-/// A shader of the package, or a value of one (package.fbs Shader).
-inline bool is_shader(schema::NodeKind k) { return k == schema::NodeKind::Shader || k == schema::NodeKind::ShaderValue; }
+/// The same of a FieldPaint, and of each FieldSet under it.
+inline constexpr schema::PropertyId kFieldProps[] = {schema::PropertyId::FieldOffset, schema::PropertyId::FieldSoftness};
+inline constexpr schema::PropertyId kSetProps[] = {schema::PropertyId::FieldWeight};
+/// The same of a FormPaint, of its Form (whose marks are its geometry step's), of each FormLight under it, and of a FormLamp.
+inline constexpr schema::PropertyId kFormPaintProps[] = {schema::PropertyId::FillColor, schema::PropertyId::Opacity};
+inline constexpr schema::PropertyId kFormProps[] = {schema::PropertyId::FormMelt};
+inline constexpr schema::PropertyId kLightProps[] = {schema::PropertyId::LightGain, schema::PropertyId::LightAt, schema::PropertyId::LightSoftness};
+inline constexpr schema::PropertyId kLampProps[] = {schema::PropertyId::LightGain, schema::PropertyId::LampReach};
+/// The same of an Edge and of each EdgePlace under it.
+inline constexpr schema::PropertyId kEdgeProps[] = {schema::PropertyId::EdgeSoftness, schema::PropertyId::Grain};
+inline constexpr schema::PropertyId kEdgePlaceProps[] = {schema::PropertyId::Translation, schema::PropertyId::EdgeSoftness};
+/// Light from a form (package.fbs Form, FormLamp, FormPaint, FormLight).
+inline bool is_form(schema::NodeKind k) {
+  return k == schema::NodeKind::Form || k == schema::NodeKind::FormLamp || k == schema::NodeKind::FormPaint || k == schema::NodeKind::FormLight;
+}
+/// What gives a shader its fields: a ShaderValue its numbers, a SampledField the moment along its samples.
+inline schema::PropertyId given_by(schema::NodeKind k) { return k == schema::NodeKind::SampledField ? schema::PropertyId::SampleTime : schema::PropertyId::ShaderElement; }
+inline constexpr schema::PropertyId kShaderProps[] = {schema::PropertyId::ShaderElement, schema::PropertyId::SampleTime};
+/// A shader of the package, or what gives one a field (package.fbs Shader).
+inline bool is_shader(schema::NodeKind k) { return k == schema::NodeKind::Shader || k == schema::NodeKind::ShaderValue || k == schema::NodeKind::SampledField; }
 /// A node that only what uses it sees (package.fbs LinearGradient).
 inline bool is_definition(schema::NodeKind k) {
   return k == schema::NodeKind::GradientStop || k == schema::NodeKind::StopList || k == schema::NodeKind::LinearGradient ||
          k == schema::NodeKind::RadialGradient || k == schema::NodeKind::SoftPicture || k == schema::NodeKind::ImagePaint ||
-         k == schema::NodeKind::Table || is_shader(k);
+          k == schema::NodeKind::FieldPaint || k == schema::NodeKind::FieldSet || k == schema::NodeKind::Table || k == schema::NodeKind::RestMesh || k == schema::NodeKind::Edge || k == schema::NodeKind::EdgePlace ||
+         is_shader(k) || is_form(k);
+}
+/// Whether a node stands before the camera in ways of its own (package.fbs Node.world): a layer.
+inline bool has_layers(const schema::Node& n) { return n.world() && n.world()->size() > 0; }
+/// The layer that holds node `n`, itself or the nearest above it, or -1. No layer lies in another.
+inline std::int32_t layer_holding(const schema::Composition& comp, std::uint32_t n) {
+  std::int32_t m = std::int32_t(n);
+  while (m >= 0 && !has_layers(*comp.nodes()->Get(std::uint32_t(m)))) m = comp.nodes()->Get(std::uint32_t(m))->parent();
+  return m;
+}
+/// The node whose space a 2D node is laid out in: the view group where that is above it, else the scene (0xFFFFFFFF).
+inline std::uint32_t layout_space(const schema::Composition& comp, std::uint32_t n) {
+  for (std::int32_t m = comp.nodes()->Get(n)->parent(); m >= 0; m = comp.nodes()->Get(std::uint32_t(m))->parent())
+    if (std::uint32_t(m) == comp.view_group()) return std::uint32_t(m);
+  return 0xFFFFFFFFu;
+}
+/// The Camera node a frame is seen by, the first, or -1.
+inline std::int32_t first_camera(const schema::Composition& comp) {
+  for (std::uint32_t i = 0; comp.nodes() && i < comp.nodes()->size(); ++i)
+    if (comp.nodes()->Get(i)->kind_type() == schema::NodeKind::Camera) return std::int32_t(i);
+  return -1;
 }
 /// Whether a node counts in its parent's box and layout (package.fbs Part).
 inline bool takes_room(schema::Part part) { return part == schema::Part::Content || part == schema::Part::Source; }
@@ -285,6 +347,12 @@ std::int32_t common_above(std::uint32_t user, std::uint32_t source, Parent&& par
   while (a != b) (a > b ? a : b) = parent(std::uint32_t(a > b ? a : b));
   return a;
 }
+/// The node that a lamp's place and its user's are taken under: as common_above, but above the lamp itself.
+template <class Parent>
+std::int32_t lit_above(std::uint32_t user, std::uint32_t lamp, Parent&& parent) {
+  const std::int32_t common = common_above(user, lamp, parent);
+  return common == std::int32_t(lamp) ? parent(lamp) : common;
+}
 /// A sibling's key in the 2D paint order (its ZIndex, then its PaintRank, a NaN as 0; ties by node order): a clip below
 /// its siblings and a mask above them, whatever they hold (package.fbs Part).
 inline std::pair<double, double> paint_key(schema::Part part, double z, double rank) {
@@ -293,29 +361,54 @@ inline std::pair<double, double> paint_key(schema::Part part, double z, double r
   if (part == schema::Part::Mask) return {inf, inf};
   return {std::isnan(z) ? 0.0 : z, std::isnan(rank) ? 0.0 : rank};
 }
-/// Whether a node paints with a definition (package.fbs PaintUse).
-inline bool uses_paint(const schema::Node& n) {
-  if (const schema::Surface* s = n.kind_as_Surface()) return s->maps() && s->maps()->size();
-  const schema::Path2D* path = n.kind_as_Path2D();
-  return path && (path->fill_paint() || path->stroke_paint());
+/// Calls `visit` with a path, which is drawn, and with each alternate it may draw in place of its own (package.fbs
+/// PathAlternate), all of which have a rest, a fill_paint and a stroke_paint.
+template <class F>
+void each_drawing(const schema::Path2D& path, F&& visit) {
+  visit(path);
+  const auto* s = path.source_as_PathSwitch();
+  if (s && s->alternates())
+    for (const schema::PathAlternate* a : *s->alternates()) visit(*a);
 }
-/// Those uses.
+/// The uses of definitions a node paints with (package.fbs PaintUse).
 inline std::vector<const schema::PaintUse*> paint_uses(const schema::Node& n) {
   std::vector<const schema::PaintUse*> out;
   if (const schema::Path2D* path = n.kind_as_Path2D())
-    for (const schema::PaintUse* use : {path->fill_paint(), path->stroke_paint()})
-      if (use) out.push_back(use);
+    each_drawing(*path, [&](const auto& drawing) {
+      for (const schema::PaintUse* use : {drawing.fill_paint(), drawing.stroke_paint()})
+        if (use) out.push_back(use);
+    });
   if (const schema::Surface* s = n.kind_as_Surface(); s && s->maps())
     for (const schema::SurfaceMap* m : *s->maps())
       if (m->paint()) out.push_back(m->paint());
   return out;
 }
-/// The StopList of a gradient node; 0xFFFFFFFF for none, and for any other node.
+/// The Shader node that gives a surface's material (package.fbs Surface.shader); 0xFFFFFFFF for none, and for any other node.
+inline std::uint32_t material_of(const schema::Node& n) {
+  const schema::Surface* s = n.kind_as_Surface();
+  return s ? s->shader() : 0xFFFFFFFFu;
+}
+/// The Edge of a path's fill; 0xFFFFFFFF for none, and for any other node.
+inline std::uint32_t edge_of(const schema::Node& n) {
+  const schema::Path2D* path = n.kind_as_Path2D();
+  return path ? path->edge() : 0xFFFFFFFFu;
+}
+/// Whether it has a definition to paint with, an edge, or a shader's material.
+inline bool uses_paint(const schema::Node& n) { return edge_of(n) != 0xFFFFFFFFu || material_of(n) != 0xFFFFFFFFu || !paint_uses(n).empty(); }
+/// The StopList of a gradient, a FieldPaint, a FormLight or an Edge; 0xFFFFFFFF for none, and for any other node.
 inline std::uint32_t stops_of(const schema::Node& n) {
   if (const auto* g = n.kind_as_LinearGradient()) return g->stops();
   if (const auto* g = n.kind_as_RadialGradient()) return g->stops();
+  if (const auto* f = n.kind_as_FieldPaint()) return f->stops();
+  if (const auto* f = n.kind_as_FormLight()) return f->stops();
+  if (const auto* e = n.kind_as_Edge()) return e->stops();
   return 0xFFFFFFFFu;
 }
+
+/// The nodes, over all instants, whose state a read of `node` on `channel` (in `frame`) takes, each with its ancestors; of a
+/// box the subtree is left to the asker. A Seen and a PlaceIn read take the layers they ask of, and the layouts of those,
+/// each made for the camera and the view group at a moment of its own: so both, also where the frame's are not in the read.
+std::vector<std::uint32_t> nodes_read(const schema::Composition& comp, std::uint32_t node, schema::ReadChannel channel, std::uint32_t frame);
 
 std::size_t step_index(std::uint32_t node, EvalStep::Kind kind, schema::PropertyId property = {});
 /// Why a read of `node` on `channel` (`property`, `component`, in `frame`) is malformed, or
@@ -393,10 +486,13 @@ struct LocalPath {
   std::span<const std::uint8_t> verbs;
   std::span<const double> points;
   std::span<const double> solid = {};  // a surface's points instead: x, y and z of each
+  /// A curve sampled in cubics (plot.h CurveForm): neither its handles nor where one cubic ends and the
+  /// next begins are its author's, so its box, of either kind, is of the line itself.
+  bool traced = false;
 };
 
 /// The box of node `node`'s subtree in `scene` (the header): over every control
-/// point, or only the anchors (the on-curve points), each carried through its node's
+/// point, or only the anchors (the on-curve points), or of a `traced` path its line, each carried through its node's
 /// world transform, or through `in_frame(m)` when it is given (R(m) of a read in a
 /// frame); min x, y, z then max x, y, z, and zeros when the subtree has no point.
 /// `children` lists each node's children; `path(i)` gives node i's path, or nothing

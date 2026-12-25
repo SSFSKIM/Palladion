@@ -1,4 +1,4 @@
-// A whole 2D video on the new core, as raw RGBA8 in memory: the third row of video.py. See video.md.
+// A whole 2D video on the new core, as raw RGBA8 in memory or as a finished file: the rows of video.py and encoded.py. See video.md.
 #include <algorithm>
 #include <bit>
 #include <charconv>
@@ -32,7 +32,6 @@
 #include "palladion/render/overlay2d/frame_data.h"
 #include "palladion/render/source/package.h"
 #include "palladion/render/source/setup.h"
-#include "pixels.h"
 
 namespace {
 using namespace palladion;
@@ -41,7 +40,7 @@ using namespace std::chrono_literals;
 namespace rate = source::rate;
 using U = std::uint32_t;
 
-constexpr U kRing = 16;  // frames kept, as in today's renderer's rows
+constexpr U kRing = 16;  // frames kept
 
 void require(bool ok, const std::string& message) {
   if (!ok) throw std::runtime_error(message);
@@ -92,7 +91,7 @@ class Counted final : public loop::JobSource {
   std::uint64_t builds_ = 0;
 };
 
-// Only draws.py asks for more than one: a video here is what every built-in preset draws, one step.
+// More than one only by hand: a video here is what every built-in preset draws, one step.
 U shutter_steps() {
   const char* steps = std::getenv("PLD_SHUTTER_STEPS");
   return steps ? number(steps) : 1;
@@ -116,7 +115,7 @@ loop::EngineJob prepare(gpu::Device& d, const media::VideoFormat& format, const 
 
 void run(gpu::Device& device, const std::shared_ptr<const scene::OpenedScene>& scene, const media::VideoFormat& format,
          U count, const std::filesystem::path& output, const std::string& asked, const ir::Hash& build, U pool, U window, U queueMs, U ahead,
-         const std::string& overlay, source::Positions positions, std::span<const ir::Hash> keys, rate::Pixels* pixels) {
+         const std::string& overlay, source::Positions positions, std::span<const ir::Hash> keys) {
   const bool passes = asked == "passes";  // a profile that also times every node, and so runs in another order
   const std::string mode = passes ? "profile" : asked;
   const bool verify = mode == "verify", profile = mode == "profile";
@@ -171,7 +170,7 @@ void run(gpu::Device& device, const std::shared_ptr<const scene::OpenedScene>& s
     else if (verify)
       raw.deliver = [&, counted](U pos, auto bytes) {
         counted->delivered(pos);
-        return capture.deliver(pos, bytes) && (!measured || !pixels || pixels->frame(bytes));
+        return capture.deliver(pos, bytes);
       };
     else
       raw.deliver = [&](U pos, auto bytes) {
@@ -221,14 +220,13 @@ void run(gpu::Device& device, const std::shared_ptr<const scene::OpenedScene>& s
                       ",\"positions\":\"" + (positions == source::Positions::Runs ? "runs" : "frames") + "\"" + used.json();
   if (facts) extra += facts->json(drawn, 0);
   if (verify) extra += ",\"overlay_builds\":" + std::to_string(builds);
-  if (pixels) extra += pixels->json();
   if (profile) times->finish(), extra += threads.json() + times->json();
   if (nodes) extra += nodes->json(drawn);
   measured.write(output, mode, "core", scene->package_hash().hex(), device.facts().adapter, window, engine.poolThreads(),
                  times ? times->busy() : 0, after.retries - before.retries, extra);
 }
 
-constexpr U kEncoderDepth = 16;  // today's sink's: what the encoder may hold beside the job's window
+constexpr U kEncoderDepth = 16;  // what the encoder may hold beside the job's window
 
 // The same video into a finished file, through the loop's own encoder: no frame passes through the CPU.
 void encode([[maybe_unused]] gpu::Device& device, [[maybe_unused]] const std::shared_ptr<const scene::OpenedScene>& scene,
@@ -236,7 +234,7 @@ void encode([[maybe_unused]] gpu::Device& device, [[maybe_unused]] const std::sh
             [[maybe_unused]] const std::filesystem::path& output, [[maybe_unused]] const std::string& mode,
             [[maybe_unused]] const ir::Hash& build, [[maybe_unused]] U pool, [[maybe_unused]] U window,
             [[maybe_unused]] U queueMs, [[maybe_unused]] U ahead, [[maybe_unused]] const std::string& overlay,
-            [[maybe_unused]] source::Positions positions, [[maybe_unused]] std::span<const ir::Hash> keys, [[maybe_unused]] bool cold, [[maybe_unused]] bool two, [[maybe_unused]] bool strips) {
+            [[maybe_unused]] source::Positions positions, [[maybe_unused]] std::span<const ir::Hash> keys, [[maybe_unused]] bool cold, [[maybe_unused]] bool two, [[maybe_unused]] bool cells) {
 #ifdef PLD_LOOP_ENCODER
   const auto movie = rate::movie_of(output), warming = rate::warm_of(output);
   for (const auto& path : {movie, warming}) require(!std::filesystem::exists(path), path.string() + " already exists");
@@ -248,7 +246,7 @@ void encode([[maybe_unused]] gpu::Device& device, [[maybe_unused]] const std::sh
   media::LoopEncoderOptions session;
   session.format = format;
   session.ring = window + kEncoderDepth;
-  session.strips = strips;
+  session.cells = cells;
   // The process's own, as a daemon keeps it: a cold video opens a session and no more.
   session.host = rate::Encoded::span(clock.open, [&] { return media::createLoopEncoderHost(device, &why); });
   require(session.host != nullptr, why);
@@ -268,7 +266,7 @@ void encode([[maybe_unused]] gpu::Device& device, [[maybe_unused]] const std::sh
 
   rate::Used used;
   media::LoopEncoderStats stats;  // both sessions' together
-  std::uint64_t starts = 0;  // starting the muxer, which today's sink does as it opens
+  std::uint64_t starts = 0;  // starting the muxer
   std::uint64_t collector = 0;  // the busier collecting thread on a CPU
   std::uint64_t held = 0;    // the second segment's bytes that waited for the first
   std::uint32_t retries = 0, drawn = 0;
@@ -344,8 +342,8 @@ void encode([[maybe_unused]] gpu::Device& device, [[maybe_unused]] const std::sh
         require(sinks[i]->failure().empty(), sinks[i]->failure());
         if (!measured) continue;
         const media::LoopEncoderStats s = sinks[i]->stats();
-        stats.equal += s.equal, stats.inStrips += s.inStrips, stats.strips += s.strips;
-        if (stats.stripsRefused.empty()) stats.stripsRefused = s.stripsRefused;
+        stats.equal += s.equal, stats.inCells += s.inCells, stats.cells += s.cells;
+        if (stats.cellsRefused.empty()) stats.cellsRefused = s.cellsRefused;
         stats.coded += s.coded, stats.bitstreamBytes += s.bitstreamBytes, stats.slotsNs += s.slotsNs;
         stats.submitNs += s.submitNs, stats.submitCpuNs += s.submitCpuNs, stats.collectCpuNs += s.collectCpuNs;
         collector = std::max(collector, s.collectCpuNs);
@@ -398,9 +396,9 @@ void encode([[maybe_unused]] gpu::Device& device, [[maybe_unused]] const std::sh
                   std::to_string(stats.submitNs) + ",\"submit_cpu_ns\":" + std::to_string(stats.submitCpuNs) +
                   ",\"collect_cpu_ns\":" + std::to_string(stats.collectCpuNs) + ",\"collector_cpu_ns\":" + std::to_string(collector) + ",\"wait_ns\":" + std::to_string(stats.waitNs) + ",\"write_ns\":" +
                   std::to_string(stats.writeNs) + ",\"most_queued\":" + std::to_string(stats.mostQueued) +
-                  ",\"coded\":" + std::to_string(stats.coded) + ",\"equal\":" + std::to_string(stats.equal) + ",\"in_strips\":" +
-                  std::to_string(stats.inStrips) + ",\"strips\":" + std::to_string(stats.strips) + ",\"strips_refused\":" +
-                  (stats.stripsRefused.empty() ? "false" : "true") + ",\"repeats_refused\":" +
+                  ",\"coded\":" + std::to_string(stats.coded) + ",\"equal\":" + std::to_string(stats.equal) + ",\"in_cells\":" +
+                  std::to_string(stats.inCells) + ",\"cells\":" + std::to_string(stats.cells) + ",\"cells_refused\":" +
+                  (stats.cellsRefused.empty() ? "false" : "true") + ",\"repeats_refused\":" +
                   (stats.repeatsRefused.empty() ? "false" : "true") + "}" + used.json());
 #else
   throw std::runtime_error("this build has no encoder for the frame loop");
@@ -416,15 +414,13 @@ int main(int argc, char** argv) try {
   if (bits == 10) how.remove_suffix(3);
   const bool encoding = mode == "encode" || mode == "encode-verify", validated = mode == "verify" || mode == "encode-verify";
   require((executor == "hardware" || executor == "cpu") && (encoding || bits == 8) &&
-              (how == "frames" || how == "runs" || (encoding && (how == "cold" || how == "two" || how == "cold-two" || how == "strips" || how == "cold-strips"))) &&
-              (argc == 14 || (argc == 15 && mode == "verify")) &&
+              (how == "frames" || how == "runs" || (encoding && (how == "cold" || how == "two" || how == "cold-two" || how == "cells" || how == "cold-cells"))) &&
+              argc == 14 &&
               (encoding || mode == "verify" || mode == "rate" || mode == "profile" || mode == "passes"),
           "usage: pld-source-2d PACKAGE OUTPUT COUNT WIDTH HEIGHT MODE hardware|cpu POOL_THREADS WINDOW QUEUE_MS AHEAD "
-          "tier0|coverage2d|coverage2d.front|coverage2d.records HOW [write:FD|compare:FD], where MODE is verify, rate, profile or passes and HOW "
-          "frames or runs, or MODE is encode or encode-verify and HOW those or cold, two, cold-two, strips or cold-strips, with "
+          "tier0|coverage2d|coverage2d.front|coverage2d.records HOW, where MODE is verify, rate, profile or passes and HOW "
+          "frames or runs, or MODE is encode or encode-verify and HOW those or cold, two, cold-two, cells or cold-cells, with "
           "-10 behind it for samples of 10 bits");
-  std::optional<rate::Pixels> pixels;
-  if (argc == 15) pixels.emplace(argv[14]);
   // A finished file draws a run of equal frames once and the writer repeats it, unless every frame is asked for.
   const auto positions = how == "frames" ? source::Positions::Frames : source::Positions::Runs;
   const U pool = number(argv[8]), window = number(argv[9]), queueMs = number(argv[10]), ahead = number(argv[11]);
@@ -467,8 +463,8 @@ int main(int argc, char** argv) try {
   try {
     if (encoding)
       encode(*d, scene, format, count, argv[2], mode, build, pool, window, queueMs, ahead, overlay, positions, keys, how.starts_with("cold"),
-             how.ends_with("two"), how.ends_with("strips"));
-    else run(*d, scene, format, count, argv[2], mode, build, pool, window, queueMs, ahead, overlay, positions, keys, pixels ? &*pixels : nullptr);
+             how.ends_with("two"), how.ends_with("cells"));
+    else run(*d, scene, format, count, argv[2], mode, build, pool, window, queueMs, ahead, overlay, positions, keys);
     d->wait(d->mark());
     require(!d->errorCount(), "GPU errors after teardown");
   } catch (...) {

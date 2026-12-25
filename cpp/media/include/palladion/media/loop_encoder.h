@@ -52,7 +52,7 @@ public:
     virtual ~LoopEncoderHost() = default;
     virtual std::string opened() = 0;  // waits; empty, or why there is none
     // How many encoders side by side, each on a segment of one video of this format, make it faster than one: 1 where one
-    // session already uses every engine of the card, or where the card does not say. Waits for the host, and the first
+    // keeps every engine of the card busy, or where the card does not say. Waits for the host, and the first
     // call opens a session to ask (about 30 ms): a process that keeps a host asks once as it starts.
     virtual uint32_t sessions(const VideoFormat&) = 0;
 };
@@ -75,12 +75,12 @@ struct LoopEncoderOptions {
     // run, and a commit whose rows are those of the commit before (Output::rows).
     // Off: every frame of a run is encoded, one after another from the run's one surface, which is slow for a long run.
     bool repeats = true;
-    // Encode only the strips of a picture whose rows changed, in the parts of a stream where that is worth it
-    // (docs/doperpowers/plans/2026-12-22-c12-n4-strips.md): for a picture of 1,080 lines or more, from commits that say
-    // what is in their rows (Output::rows). A stream without them is the whole pictures' with one more picture parameter
-    // set. It wants a ring of 32 or more: the choice looks at a quarter of it, up to eight pictures.
-    // NVENC only: VideoToolbox encodes whole pictures and says so in stripsRefused.
-    bool strips = false;
+    // Encode only the cells of a picture that changed, cut around what moves in each part of a stream where that is worth
+    // it (docs/doperpowers/plans/2026-12-25-c12-n4-cells.md): for a picture of 1,080 lines or more, from commits that say
+    // what they show (Output::rows). A stream without them is the whole pictures' with more picture parameter sets. It
+    // wants a ring of 32 or more: the choice looks at a quarter of it, up to eight pictures.
+    // NVENC only: VideoToolbox encodes whole pictures and says so in cellsRefused.
+    bool cells = false;
     std::shared_ptr<LoopEncoderHost> host;  // the device's; null: one of the encoder's own
 };
 
@@ -97,7 +97,8 @@ public:
     virtual ~LoopEncoder() = default;  // after every sink of it, and before the device
     // Waits until the session is open. Empty, or why it is not: every stream of this encoder then fails with that text.
     virtual std::string opened() = 0;
-    // Waits for nothing: a refusal known by now, of the session or of the strips' sessions. Another encoder may be luckier.
+    virtual bool ready() const = 0;  // whether opened() would answer at once
+    // Waits for nothing: a refusal known by now, of the session or of the cells' sessions. Another encoder may be luckier.
     virtual std::string refused() const = 0;
     virtual LoopEncoderOpening opening() const = 0;
     virtual const VideoFormat& format() const = 0;
@@ -123,21 +124,24 @@ struct LoopEncoderStats {
     uint64_t writeNs = 0;         // the collecting thread, writing to the file (the muxer's back-pressure included)
     uint64_t collectCpuNs = 0;    // the collecting thread on a CPU, over its life
     uint32_t mostQueued = 0;      // pictures the encoder held at once
-    uint64_t inStrips = 0;        // of `coded`, those made of strips
-    uint64_t strips = 0;          // the strips encoded for them
-    std::string stripsRefused;    // why the strips' sessions could not be had: the stream is one of whole pictures
-    uint64_t stripsOpenNs = 0;    // opening those sessions, behind the first one on the encoder's opening thread
-    uint64_t stripsWaitNs = 0;    // the commit that first needed them, waiting
+    uint64_t inCells = 0;         // of `coded`, those made of cells
+    uint64_t cells = 0;           // the cells encoded for them
+    std::string cellsRefused;     // why the cells' sessions could not be had: from there on the pictures are whole
+    uint64_t cellsOpenNs = 0;     // opening those sessions, behind the first one on the encoder's opening thread
+    uint64_t cellsWaitNs = 0;     // the commits that needed them, waiting
+    uint64_t cellsMoveNs = 0;     // giving each part's cells to the sessions, inside submitNs
 };
 
 class LoopEncoderSink : public render::loop::Sink {
 public:
     virtual LoopEncoderStats stats() const = 0;
+    // One part more, of so many frames, of a sink made with LoopEncoderSinkOptions::growing: from any thread, before the
+    // job learns of a position of it (Engine::extend).
+    virtual void addPart(uint32_t frames) = 0;
 };
 
 // One MP4 file (HEVC Main, 8-bit, or Main 10, 4:2:0, videoTags) from segments of its time, which several sinks write side by side,
-// each through an encoder of its own: at 1080p one session is one engine's speed and a card can have two, while one 4K
-// session already uses both. The caller cuts wherever it likes, since every sink's stream starts with a key frame and
+// each through an encoder of its own (LoopEncoderHost::sessions says how many pay). The caller cuts wherever it likes, since every sink's stream starts with a key frame and
 // refers to nothing before it: the segments' bitstreams joined in order are one stream. The muxer takes them in that
 // order as they come. What a later segment writes before its turn waits in memory, as a bitstream.
 //
@@ -181,6 +185,8 @@ struct LoopEncoderSinkOptions {
     // frames across a cut is encoded again after it. A part's bytes can differ a little with what came before it: NVENC's
     // motion search remembers. Empty: one part of any length.
     std::vector<uint32_t> parts;
+    // `parts` are the first ones, or none, and addPart() tells of more: the stream ends with its job (StreamSpec::open).
+    bool growing = false;
     // The stream's bytes as they are written, a picture at a time with its part, HEVC in Annex B; and each part of `parts`
     // once its last picture was: it is then good, whatever comes after it. Both on the collecting thread. Without `parts`
     // the bytes are good once finish() returned the job's length and failure() is empty.

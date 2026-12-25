@@ -1,8 +1,9 @@
 // What an author's shader is written against: `import palladion.shader;`. C12 N6
-// (docs/doperpowers/plans/2026-12-11-p1-c12-n6-package-shaders.md); the engine's side is palladion.graph.package.
+// (docs/doperpowers/plans/2026-12-11-p1-c12-n6-package-shaders.md); the engine's side is cpp/shaderc.
 //
 // An author writes a type that implements one of the interfaces below; the engine calls it. For all of them:
-//  - `Params` is a struct of numbers, vectors, matrices, arrays of them, and Tex2D and Sampler handles, in any order. The
+//  - `Params` is a struct of numbers, vectors, matrices, arrays of them, Tex2D and Sampler handles, and numbers on a grid
+//    (Field1, Field2, Field3), in any order. The
 //    scene gives each field its value, by its name; one that moves is animated there, so a shader never sees the time.
 //    [Color] marks a colour: an author gives it as any other colour, and it arrives as the point's own colours are. On a
 //    Tex2D it says that the picture holds colours, which arrive likewise, and not numbers, which arrive as stored.
@@ -58,6 +59,161 @@ public float3 linear(float3 encoded) {
     return sign(encoded) * select(v <= 0.04045, v / 12.92, pow((max(v, 0.04045) + 0.055) / 1.055, 2.4));
 }
 
+// ---- Numbers on a grid ------------------------------------------------------------------------------------------------
+
+// A temperature, the height of a map, the density of a gas: numbers on a regular grid of one, two or three axes, still or
+// over time, which a scene gives a field of Params (P.Field). `T` is float, float2, float3 or float4, as many as the
+// column has to a place; a column of colours arrives as light.
+//
+//     struct Params { Field2<float> heat; float3 cold, hot; }
+//     lerp(p.cold, p.hot, saturate(p.heat.at(at.own.xy) / 100.0))
+//
+// at(place) takes a place in the axes' own units, metres or degrees as the scene has them, and mixes the samples round it;
+// past the ends it goes on as the scene says. sample(index) is a sample itself. Both are of the frame's own moment. What
+// is steep (a colour, how much a gas glows) is worked out from the mixed numbers, not mixed itself.
+public interface IFieldValue { static This of(float4 v); }
+public extension float : IFieldValue { public static float of(float4 v) { return v.x; } }
+public extension float2 : IFieldValue { public static float2 of(float4 v) { return v.xy; } }
+public extension float3 : IFieldValue { public static float3 of(float4 v) { return v.xyz; } }
+public extension float4 : IFieldValue { public static float4 of(float4 v) { return v; } }
+
+public struct Field1<T : IFieldValue> {
+    internal FieldGrid grid;
+    public __init(FieldGrid grid) { this.grid = grid; }  // for the engine
+    public T at(float place) { return T.of(grid.at<1>(float3(place, 0.0, 0.0))); }
+    public T sample(int index) { return T.of(grid.sample<1>(int3(index, 0, 0))); }
+    public property int count { get { return grid.count.x; } }
+    public property float first { get { return grid.first.x; } }  // the place of sample 0
+    public property float step { get { return grid.step.x; } }    // from one to the next
+}
+public struct Field2<T : IFieldValue> {
+    internal FieldGrid grid;
+    public __init(FieldGrid grid) { this.grid = grid; }
+    public T at(float2 place) { return T.of(grid.at<2>(float3(place, 0.0))); }
+    public T sample(int2 index) { return T.of(grid.sample<2>(int3(index, 0))); }
+    public property int2 count { get { return grid.count.xy; } }
+    public property float2 first { get { return grid.first.xy; } }
+    public property float2 step { get { return grid.step.xy; } }
+}
+public struct Field3<T : IFieldValue> {
+    internal FieldGrid grid;
+    public __init(FieldGrid grid) { this.grid = grid; }
+    public T at(float3 place) { return T.of(grid.at<3>(place)); }
+    public T sample(int3 index) { return T.of(grid.sample<3>(index)); }
+    public property int3 count { get { return grid.count; } }
+    public property float3 first { get { return grid.first; } }
+    public property float3 step { get { return grid.step; } }
+}
+
+// For the engine: a column at a frame's moment, between two of its samples (cpp/scene's description.h FieldForm). It is
+// mixed here and not by a sampler, whose weights have 8 bits: steps show as soon as a camera goes in.
+public struct FieldGrid {
+    internal Tex2D now, next, from, to;
+    internal int3 count;
+    internal float3 first, step;
+    internal uint form;
+    internal float share, seconds;
+    internal int across;
+
+    public __init(uint4 countForm, uint4 firstShare, uint4 stepSeconds, uint across, Tex2D now, Tex2D next, Tex2D from, Tex2D to) {
+        this.count = int3(countForm.xyz);
+        this.form = countForm.w;
+        this.first = asfloat(firstShare.xyz);
+        this.share = asfloat(firstShare.w);
+        this.step = asfloat(stepSeconds.xyz);
+        this.seconds = asfloat(stepSeconds.w);
+        this.across = int(across);
+        this.now = now;
+        this.next = next;
+        this.from = from;
+        this.to = to;
+    }
+
+    static const uint kMixed = 1u, kCubic = 2u, kFollowed = 3u;  // of the two lowest bits
+    static const uint kNearest = 4u, kLight = 8u, kEncoded = 16u;
+    static const uint kNumbers = 0u;
+
+    // Sample `i` of `n` along an axis, whose ends are the scene's to say: 0 keeps the end's, 1 runs back, 2 starts again.
+    static int within(int i, int n, uint past) {
+        if (past == 0u) return clamp(i, 0, n - 1);
+        const int round = past == 2u ? n : max(2 * (n - 1), 1);
+        int r = i - i / round * round;  // `%` of a number below 0 is no fixed thing on Vulkan: an L4 takes it as unsigned
+        if (r < 0) r += round;
+        return past == 2u ? r : min(r, round - r);
+    }
+    int3 within<let D : int>(int3 i) {
+        int3 o = int3(within(i.x, count.x, form >> 5 & 3u), 0, 0);
+        if (D > 1) o.y = within(i.y, count.y, form >> 7 & 3u);
+        if (D > 2) o.z = within(i.z, count.z, form >> 9 & 3u);
+        return o;
+    }
+    // Where it lies (cpp/eval's tables.h GridTexture).
+    float4 load<let D : int>(Tex2D t, int3 i) {
+        int2 texel = i.xy;
+        if (D < 3 || count.z == 1) texel = int2(i.x & 16383, i.y & 16383) + int2(count.x * (i.y >> 14), count.y * (i.x >> 14));
+        else texel += count.xy * int2(i.z % across, i.z / across);
+        return t.Load(int3(texel, 0));
+    }
+    // A colour counts by its alpha.
+    static float4 weighed(float4 v, uint kind) { return (kind & kLight) != 0u ? float4(v.rgb * v.a, v.a) : v; }
+    static float4 between(float4 x, float4 y, float w) { return x + (y - x) * w; }
+
+    // At a place in samples from the first one, the numbers that `kind` says.
+    float4 mixed<let D : int>(Tex2D t, float3 place, uint kind) {
+        const float3 q = clamp(place, -1e9, 1e9);
+        if ((kind & kNearest) != 0u) return load<D>(t, within<D>(int3(floor(q + 0.5))));
+        const float3 low = floor(q), w = q - low;
+        const int3 a = within<D>(int3(low)), b = within<D>(int3(low) + 1);
+        float4 o = between(weighed(load<D>(t, a), kind), weighed(load<D>(t, int3(b.x, a.y, a.z)), kind), w.x);
+        if (D > 1) o = between(o, between(weighed(load<D>(t, int3(a.x, b.y, a.z)), kind), weighed(load<D>(t, int3(b.x, b.y, a.z)), kind), w.x), w.y);
+        if (D > 2) {
+            const float4 u = between(weighed(load<D>(t, int3(a.x, a.y, b.z)), kind), weighed(load<D>(t, int3(b.x, a.y, b.z)), kind), w.x);
+            const float4 v = between(weighed(load<D>(t, int3(a.x, b.y, b.z)), kind), weighed(load<D>(t, b), kind), w.x);
+            o = between(o, between(u, v, w.y), w.z);
+        }
+        return o;
+    }
+    float4 told(float4 v) {
+        if ((form & kLight) != 0u) v.rgb /= v.a > 0.0 ? v.a : 1.0;
+        if ((form & kEncoded) != 0u) v.rgb = linear(v.rgb);
+        return v;
+    }
+    // The cubic through x and y whose slopes there are a and b a second.
+    float4 curved(float4 x, float4 y, float4 a, float4 b) {
+        const float w = share;
+        return x + (y - x) * (w * w * (3.0 - 2.0 * w)) + w * (1.0 - w) * (a * seconds * (1.0 - w) - b * seconds * w);
+    }
+
+    [ForceInline] float4 at<let D : int>(float3 place) { return atSamples<D>((place - first) / step); }
+    [ForceInline] float4 atSamples<let D : int>(float3 q) {  // in samples from the first one
+        const uint mode = form & 3u;
+        float4 v;
+        if (mode == kFollowed) {
+            // What was at x a while ago, and what will be: each sample is carried along its own flow, then they are mixed.
+            const float3 was = mixed<D>(from, q, kNumbers).xyz, is = mixed<D>(to, q, kNumbers).xyz;
+            v = between(mixed<D>(now, q - was * (share * seconds) / step, form), mixed<D>(next, q + is * ((1.0 - share) * seconds) / step, form), share);
+        } else {
+            v = mixed<D>(now, q, form);
+            if (mode != 0u) {
+                const float4 y = mixed<D>(next, q, form);
+                v = mode == kCubic ? curved(v, y, mixed<D>(from, q, kNumbers), mixed<D>(to, q, kNumbers)) : between(v, y, share);
+            }
+        }
+        return told(v);
+    }
+    [ForceInline] float4 sample<let D : int>(int3 index) {
+        const int3 i = within<D>(index);
+        const uint mode = form & 3u;
+        if (mode == kFollowed) return atSamples<D>(float3(i));
+        float4 v = weighed(load<D>(now, i), form);
+        if (mode != 0u) {
+            const float4 y = weighed(load<D>(next, i), form);
+            v = mode == kCubic ? curved(v, y, load<D>(from, i), load<D>(to, i)) : between(v, y, share);
+        }
+        return told(v);
+    }
+}
+
 // ---- Data: one texel of a field, a generated texture, or a table of instances --------------------------------------
 
 // `Texel` is float, float2, float4, uint, uint2 or uint4; the engine rounds it to the texture it is stored in. A table of instances is `count` records of `k` texels each.
@@ -81,12 +237,24 @@ public struct FramePoint {
     public int2 pixel;       // from the upper left
     public int2 extent;      // the frame, in pixels
 
+    // Where it is for Picture.sample: (0, 0) to (1, 1) from the frame's upper left corner.
+    public property float2 uv {
+        get { return (float2(pixel) + 0.5) / float2(extent); }
+    }
+
     // For the engine: `height` is the frame's, in its units.
     public __init(int2 pixel, int2 extent, float height) {
         this.pixel = pixel;
         this.extent = extent;
         this.step = height / float(extent.y);
         this.position = (float2(pixel) + 0.5 - 0.5 * float2(extent)) * float2(step, -step);
+    }
+    // Of a pass whose picture has another size than the `frame`, and perhaps not quite its shape.
+    public __init(int2 pixel, int2 extent, int2 frame, float height) {
+        this.pixel = pixel;
+        this.extent = extent;
+        this.step = height / float(extent.y);
+        this.position = ((float2(pixel) + 0.5) / float2(extent) - 0.5) * height * float2(float(frame.x) / float(frame.y), -1.0);
     }
 }
 
@@ -119,6 +287,103 @@ public struct FrameIn {
 public interface IFrameFilter {
     associatedtype Params;
     static float4 eval(Params p, FramePoint at, FrameIn frame, uint seed);
+}
+
+// ---- Several passes -------------------------------------------------------------------------------------------------
+
+// A shader may run several times over, each pass reading what the pass before it wrote, all of it: a wide blur or a glow, a
+// flood of distances, a pattern that grows or flows. `passes` says how often, from the values and from the size of what
+// is made. The last pass gives the shader's result. What the others write is for the next one alone and may be
+// any finite number, as large as you like for "nothing yet": a texture's passes in 32 bits a number, a frame's in 16 (up to
+// 65504), which tell no two pixels apart past 2048, so there keep how far a thing is and not where.
+public static const int kMostPasses = 4096;
+
+public struct Pass {
+    public int index;  // from 0
+    public int count;
+    public property bool first { get { return index == 0; } }
+    public property bool last { get { return index == count - 1; } }
+    public __init(int index, int count) { this.index = index; this.count = count; }
+}
+
+// The frame, or what a pass before made of it.
+public struct Picture {
+    internal Tex2D texture;
+    public int2 extent;
+
+    // For the engine.
+    public __init(Tex2D texture, int2 extent) {
+        this.texture = texture;
+        this.extent = extent;
+    }
+    // Beyond the edge, the nearest pixel within.
+    public float4 load(int2 pixel) { return texture.Load(int3(clamp(pixel, int2(0), extent - 1), 0)); }
+    // Between pixels, (0, 0) to (1, 1) from the upper left corner: FramePoint.uv.
+    public float4 sample(Sampler sampler, float2 uv) { return texture.SampleLevel(sampler, uv, 0.0); }
+}
+
+// What the pass before wrote of a texture. In the first pass there is none: its extent is 0, and it reads as 0.
+public struct Texels<T : ITexelElement> {
+    internal DescriptorHandle<Texture2D<T>> texture;
+    public int2 extent;
+
+    // For the engine.
+    public __init(DescriptorHandle<Texture2D<T>> texture, int2 extent) {
+        this.texture = texture;
+        this.extent = extent;
+    }
+    // Beyond the edge, the nearest texel within.
+    public T load(int2 texel) {
+        T v = T(T.Element(0));
+        if (extent.x > 0) v = texture.Load(int3(clamp(texel, int2(0), extent - 1), 0));
+        return v;
+    }
+}
+// Between texels, where a texel's own middle is a half past its number: what flows to a texel came from between others.
+public extension Texels<float> {
+    public float between(float2 place) {
+        const float2 f = frac(place - 0.5);
+        const int2 q = int2(floor(place - 0.5));
+        return lerp(lerp(load(q), load(q + int2(1, 0)), f.x), lerp(load(q + int2(0, 1)), load(q + 1), f.x), f.y);
+    }
+}
+public extension Texels<float2> {
+    public float2 between(float2 place) {
+        const float2 f = frac(place - 0.5);
+        const int2 q = int2(floor(place - 0.5));
+        return lerp(lerp(load(q), load(q + int2(1, 0)), f.x), lerp(load(q + int2(0, 1)), load(q + 1), f.x), f.y);
+    }
+}
+public extension Texels<float4> {
+    public float4 between(float2 place) {
+        const float2 f = frac(place - 0.5);
+        const int2 q = int2(floor(place - 0.5));
+        return lerp(lerp(load(q), load(q + int2(1, 0)), f.x), lerp(load(q + int2(0, 1)), load(q + 1), f.x), f.y);
+    }
+}
+
+// The whole frame. `before` is the frame too in the first pass. It states no reach.
+public interface IFramePasses {
+    associatedtype Params;
+    // `extent` is the frame, in pixels, and `step` a pixel's side in the frame's units.
+    static int passes(Params p, int2 extent, float step);
+    static float4 eval(Params p, FramePoint at, Pass pass, Picture before, Picture frame, uint seed);
+}
+
+// A texture. `extent` is the pass's own.
+public interface IDataPasses {
+    associatedtype Params;
+    associatedtype Texel : ITexelElement;
+    static int passes(Params p, int2 extent);
+    static Texel eval(Params p, uint2 xy, uint2 extent, Pass pass, Texels<Texel> before, uint seed);
+}
+
+// Beside either: the size of what a pass writes, for one that shrinks a picture and grows it again. It is asked for all
+// but the last, whose size is the result's, `extent`; with it a shader has kMostSizedPasses at most.
+public static const int kMostSizedPasses = 64;
+public interface IPassSize {
+    associatedtype Params;
+    static int2 size(Params p, Pass pass, int2 extent);
 }
 
 // ---- A 2D paint --------------------------------------------------------------------------------------------------------
@@ -170,7 +435,7 @@ public struct MaterialPoint {
     public float3 own, ownX, ownY;                 // in the surface's own space: a pattern of it moves with the surface
     public float3 normal, normalX, normalY;        // unit, towards the viewer
     public float3 flatNormal;                      // the triangle's, likewise
-    public float3 toEye;                           // unit
+    public float3 toEye;                           // unit, back to who sees the point: the camera, or a mirror
     public bool front;                             // the side the triangle faces
     public float2 uv, uvX, uvY;                    // kReadsUv
     public float2 uv2, uv2X, uv2Y;                 // kReadsUv2
@@ -247,7 +512,7 @@ public struct Material {
         return withNormal(n);
     }
     // The share of the light from all sides (the sky, the fill) that arrives, where the mesh does not show what holds it
-    // back: a texture's occlusion. No lamp is darkened by it.
+    // back: a texture's occlusion. No lamp is darkened by it, nor light that is followed from surface to surface.
     public Material occluded(float share) {
         Material m = this;
         m.open = saturate(share);
@@ -294,6 +559,7 @@ public struct MaterialRecord {
     public float metal, roughness;
     public float3 emitted;  // radiance, pre-exposed
     public float3 normal;   // unit, in the scene, on whichever side the author left it; the point's own where it is kept
+    public bool bent;       // the author's
     public float spread;
     public float open;
 }
@@ -307,7 +573,8 @@ public MaterialRecord unpackMaterial(uint4 w, float3 normal) {
     o.spread = u.z * u.z;
     o.open = u.w;
     o.emitted = fromSharedExponent(w.z);
-    o.normal = (w.x >> 30 & kBends) != 0u ? fromOctahedral(w.w & 0xfffffffu) : normal;
+    o.bent = (w.x >> 30 & kBends) != 0u;
+    o.normal = o.bent ? fromOctahedral(w.w & 0xfffffffu) : normal;
     return o;
 }
 

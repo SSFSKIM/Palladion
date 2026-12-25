@@ -68,6 +68,7 @@ const char* name(Mutation m) {
     case Mutation::EraseBeforeDetach: return "erase-before-detach";
     case Mutation::KeepSupersededReads: return "keep-superseded-reads";
     case Mutation::AbandonAdoptions: return "abandon-adoptions";
+    case Mutation::AdoptsWhatStands: return "adopts-what-stands";
     case Mutation::KeepClaimWaiter: return "keep-claim-waiter";
     case Mutation::KeepParkedProduct: return "keep-taken-parked-product";
     case Mutation::SupersededVerdict: return "superseded-verdict";
@@ -195,6 +196,11 @@ const char* name(Mutation m) {
     case Mutation::WindowOpensAtOnce: return "window-opens-at-once";
     case Mutation::WindowOpensAtSubmit: return "window-opens-at-submit";
     case Mutation::WindowOpensAtRetry: return "window-opens-at-retry";
+    case Mutation::StartOpensAtOnce: return "start-opens-at-once";
+    case Mutation::StartOpensAtSubmit: return "start-opens-at-submit";
+    case Mutation::StartWaitsItsTurn: return "start-waits-its-turn";
+    case Mutation::StartRefusedIsPassed: return "start-refused-is-passed";
+    case Mutation::ExtendDropsStarts: return "extend-drops-starts";
     case Mutation::SecondWaits: return "second-waits";
     case Mutation::WaitsBesideEdit: return "waits-beside-edit";
     case Mutation::WaitsInQuiet: return "waits-in-quiet";
@@ -681,8 +687,8 @@ Resolved Core::resolve(AttemptId att, Key key) {
     return Resolved::Publish;
   };
   if (fresh || c.state == ClaimState::Failed || c.state == ClaimState::Abandoned) return claim();
-  // A claim it took over: produce it. The adoption stands until an instance of it stands (onInstantiated), so a
-  // restart of the winner never gives the claim back.
+  // A claim it adopted: produce it. The adoption stands until an instance of it stands (onInstantiated), so a restart
+  // of the winner never gives the claim back.
   if (c.producer == att && a && a->adopted.count(key)) return Resolved::Publish;
   if (c.producer == att) {
     // A retry of the producer itself: the product its earlier round published is read while it stands.
@@ -705,8 +711,7 @@ Resolved Core::resolve(AttemptId att, Key key) {
     }
     tally_.add(&CoreCounters::takeovers);
     const Resolved r = claim();
-    // Taken over at its resolve: kept across the winner's restarts as one taken over at a step (winnerClaims).
-    for (const auto& [k, g] : a->claims) a->adopted.insert(k);
+    adopt(*a);  // kept across the winner's restarts, as one taken over at a step (winnerClaims)
     return r;
   }
   if (a) a->reads.emplace_back(key, c.gen);
@@ -870,6 +875,16 @@ void Core::wakeWaiters(Claim& c) {
       if (c.state == ClaimState::Failed || c.state == ClaimState::Abandoned) r->reresolve = true;
     }
   c.waiters.clear();
+}
+
+// Keeps what the attempt has claimed and nobody has begun to make, for its next walk to publish. Only that: what an
+// earlier round of it made stands, and a retry reads it. Told to publish that, it would record a second producer of the
+// generation, which the layer refuses, and the job would end.
+void Core::adopt(Attempt& a) {
+  for (const auto& [key, gen] : a.claims)
+    if (const Claim& c = claims_.at(key);
+        (c.gen == gen && c.state == ClaimState::Claimed) || config_.mutation == Mutation::AdoptsWhatStands)
+      a.adopted.insert(key);
 }
 
 void Core::dropClaimsKeepingAdopted(Attempt& a) {
@@ -1474,6 +1489,7 @@ void Core::onAddJob(const Event& e) {
     st.positions.resize(e.spec.streams[s].positions);
     st.ring = e.spec.streams[s].ring;
     st.open = e.spec.streams[s].open;
+    st.starts = e.spec.streams[s].starts;
     st.surfaces.assign(st.ring, Stream::Surf::Free);
     st.surfaceOwner.assign(st.ring, 0);
     j.streams.push_back(std::uint32_t(streams_.size()));
@@ -1509,6 +1525,7 @@ void Core::onExtend(const Event& e) {
   Stream& st = streams_[it->second.streams[e.stream]];
   if (!st.open) return;
   if (e.value > st.positions.size()) {
+    if (config_.mutation != Mutation::ExtendDropsStarts) st.starts.insert(st.starts.end(), e.starts.begin(), e.starts.end());
     st.positions.resize(e.value);
     orderStands_ = false;
   }
@@ -1631,11 +1648,7 @@ void Core::onInstantiated(const Event& e) {
     a->productWait = e.req;
     a->productObstacle = e.obstacle;
     a->productRequest = e.value;
-    // The instance never stood: its own unproduced generations are still Publish on re-entry,
-    // not products the retry may read. Keep already trusted products of earlier rounds as reads.
-    for (const auto& [key, gen] : a->claims)
-      if (const auto& c = claims_.at(key); c.gen == gen && c.state == ClaimState::Claimed)
-        a->adopted.insert(key);
+    adopt(*a);  // the instance never stood: what it was to produce is still Publish on re-entry
     return;
   }
   if (a->death != Death::None) {
@@ -3649,6 +3662,7 @@ void Core::judge(Attempt& a) {
   }
   // Final. Frames whose work is done go back (an output's hold is apart); producers' trust reads are taken.
   a.phase = Phase::Final;
+  streams_[a.stream].positions[a.pos].shown = true;
   for (const Round& rr : a.rounds)
     for (const Unit& u : rr.units)
       if (u.frame)
@@ -5076,6 +5090,7 @@ bool Core::mastersMayWait() const {
 // Every unit of the round in one submission, in unit order, after one credit decision (S6); with packMax above one,
 // recorded rounds of other attempts join it.
 bool Core::submitUnits(Attempt& a) {
+  if (passedByStart(a)) return false;
   Round& r = round(a);
   const auto alone = [&](const Attempt& x) { return streams_[x.stream].positions[x.pos].alone; };
   const std::uint32_t packMax = config_.conservative || alone(a) ? 1 : config_.packMax;
@@ -5131,7 +5146,7 @@ bool Core::submitUnits(Attempt& a) {
     for (AttemptId id : priority()) {
       if (units >= packMax) break;
       Attempt* o = attempt(id);
-      if (o == &a || o->phase != Phase::Recorded || o->death != Death::None || alone(*o)) continue;
+      if (o == &a || o->phase != Phase::Recorded || o->death != Death::None || alone(*o) || passedByStart(*o)) continue;
       const std::uint64_t oc = chargeOf(*o);
       if (units + round(*o).units.size() > packMax) continue;
       if (!ledger_.fits(effClass(*o), charged + oc)) continue;
@@ -5299,6 +5314,40 @@ bool Core::windowOpen(const Stream& st, std::uint32_t end) const {
   return false;
 }
 
+// The nearest start alone counts: one behind another goes ahead beside it. One before the head is committed, so the head
+// never waits, and what waits has no attempt: it holds nothing that the start could need.
+bool Core::behindStart(const Stream& st, std::uint32_t pos) const {
+  const auto next = std::ranges::upper_bound(st.starts, pos);
+  if (next == st.starts.begin() || config_.mutation == Mutation::StartOpensAtOnce) return false;
+  const std::uint32_t start = next[-1];
+  if (start == pos || start < st.head || st.positions[start].shown) return false;
+  if (config_.mutation == Mutation::StartOpensAtSubmit)
+    if (const Attempt* a = attempt(st.positions[start].current); a && a->phase >= Phase::Submitted) return false;
+  return true;
+}
+
+bool Core::leadsShot(const Attempt& a) const {
+  const Stream& st = streams_[a.stream];
+  return std::ranges::binary_search(st.starts, a.pos) && !st.positions[a.pos].shown;
+}
+
+// The rounds a recorded start passes get no credit until it has some, though they would fit where it doesn't: a start's time
+// is not known, so it counts as T_q, and light frames taking each other's place would keep the backlog too long for it up to
+// its own turn. So it waits for what is outstanding and one round of the winner's, and the GPU has work meanwhile: with
+// Config::mastersAhead it is granted behind the last of that. Every stream's rounds count, since they share the backlog, but
+// only of its class: a master that an edit waits for may not wait for a start which that edit holds back.
+bool Core::passedByStart(const Attempt& a) const {
+  if (config_.mutation == Mutation::StartWaitsItsTurn || leadsShot(a) || isWinner(a)) return false;
+  return std::ranges::any_of(attempts_, [&](const auto& x) {
+    const Attempt& o = x.second;
+    if (o.death != Death::None || o.phase != Phase::Recorded || !leadsShot(o) || effClass(o) != effClass(a)) return false;
+    if (config_.mutation != Mutation::StartRefusedIsPassed) return true;
+    std::uint64_t cost = 0;
+    for (const Unit& u : o.rounds.back().units) cost += u.spec.estimate;
+    return ledger_.fits(effClass(o), cost) || mastersMayWait();
+  });
+}
+
 void Core::startAttempts() {
   // One position: described first, then given an attempt.
   const auto startAt = [&](JobId jid, std::uint32_t si, std::uint32_t p) {
@@ -5313,10 +5362,12 @@ void Core::startAttempts() {
         d.job = jid;
         d.stream = si;
         d.pos = p;
+        d.flag = behindStart(st, p);
         emit(d);
       }
       return;
     }
+    if (behindStart(st, p)) return;
     Attempt a;
     a.id = ++nextAttempt_;
     a.job = jid;
@@ -5519,10 +5570,8 @@ void Core::takeOver(Attempt& w, AttemptId victim) {
     std::erase(c.waiters, w.id);
     std::erase_if(w.reads, [&](const auto& kg) { return kg.first == key; });
     w.claims.emplace_back(key, c.gen);
-    w.adopted.insert(key);
   }
-  // It restarts to produce what it took over, keeping every claim it holds: a restart never hands one back.
-  for (const auto& [key, gen] : w.claims) w.adopted.insert(key);
+  adopt(w);  // it restarts to produce what it took over, and a restart never hands a claim back
   w.reresolve = true;
 }
 
@@ -5901,6 +5950,7 @@ void Core::digest(std::vector<std::uint64_t>& words, std::vector<std::size_t>& r
       if (p.exactReplay) h(0x105a0000ull);
       if (p.lastAsk) h(0x105b1000ull);
       if (p.tried) h(0x105d0000ull);
+      if (p.shown && !st.starts.empty()) h(0x105d1000ull);
       for (std::uint64_t r : p.noLoanUnits) h(r ^ 0x10590000ull);
       for (std::uint64_t r : p.holdNoLoan) h(r ^ 0x10560000ull);
     }

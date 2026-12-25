@@ -12,6 +12,7 @@
 #include "palladion/graph/today.h"
 #include "palladion/render/coverage2d/frame_data.h"
 #include "palladion/render/coverage2d/drawn_cards.h"
+#include "palladion/render/coverage2d/frame_parts.h"
 #include "palladion/render/coverage2d/layer.h"
 #include "palladion/render/coverage2d/node.h"
 #include "palladion/render/exprnodes/node.h"
@@ -20,11 +21,18 @@
 #include "palladion/render/loop/outputs.h"
 #include "palladion/render/overlay2d/node.h"
 #include "palladion/render/package/node.h"
+#include "palladion/render/rays/rays.h"
+#include "palladion/render/rows/rows.h"
+#include "palladion/render/shadows/shadows.h"
+#include "palladion/render/materials/materials.h"
+#include "palladion/render/sky/sky.h"
+#include "palladion/render/view3d/copies.h"
 #include "palladion/render/view3d/lit.h"
 #include "palladion/render/view3d/raster_outputs.h"
 #include "palladion/render/view3d/shutter.h"
 #include "palladion/render/view3d/surfaces.h"
 #include "palladion/render/view3d/view.h"
+#include "palladion/render/world2d/node.h"
 #include "palladion/scene/math_identity.h"
 
 namespace palladion::render::source {
@@ -40,14 +48,19 @@ void register_overlay(graph::Registry& r, const std::string& name, bool layers, 
   else if (name == coverage2d::kFront) n5.front_from = 0;
   else if (name != coverage2d::kGroup) throw std::runtime_error("no 2D function \"" + name + "\"");
   coverage2d::register_coverage2d(r, n5);
-  if (layers) coverage2d::register_layer2d(r, n5);
+  if (layers) coverage2d::register_layer2d(r, n5), coverage2d::register_parts2d(r, n5);
   if (layers && cards) coverage2d::register_cards2d(r, n5);
   std::string why;
   for (const gpu::DeviceClass c : {gpu::DeviceClass::AppleTile, gpu::DeviceClass::VulkanCore})
     if (!r.prefer(coverage2d::kKind, c, {coverage2d::kGroup}, &why)) throw std::logic_error(why);
-  for (const char* kind : {coverage2d::kLayerKind, coverage2d::kCardsKind})
+  for (const char* kind : {coverage2d::kLayerKind, coverage2d::kPartsKind, coverage2d::kCardsKind})
     if (layers && (cards || kind != coverage2d::kCardsKind))
       if (!r.prefer(kind, gpu::DeviceClass::VulkanCore, {coverage2d::kGroup}, &why)) throw std::logic_error(why);
+}
+
+void register_two_views(graph::Registry& r, const view3d::ShutterOptions& with) {
+  view3d::register_shutter(r, with);
+  if (r.kind(view3d::kWideLit)) view3d::register_shutter_lookup(r);
 }
 
 }  // namespace
@@ -58,14 +71,18 @@ std::shared_ptr<const graph::RegistrySnapshot> make_registry(gpu::DeviceClass cl
   exprnodes::register_kind(r);
   exprnodes::register_tape(r);
   package::register_kinds(r);
+  rows::register_kind(r);
+  view3d::register_copies_kind(r), view3d::register_copies(r);
   graph::register_engine_forms(r);
   graph::register_graph_tuning(r);
   view3d::register_view3d(r, parts.reads == regions::ViewReads::ActiveTiles ? view3d::ViewStorage::Recyclable
                                                                             : view3d::ViewStorage::Stored,
-                          view3d::CountLinks::Granted, view3d::TileResolve::PerFrame, parts.cards);
-  if (parts.lit) {
+                          view3d::CountLinks::Granted, view3d::TileResolve::PerFrame, parts.cards,
+                          parts.tile_layers ? view3d::Layers::TileMemory : view3d::Layers::Lists);
+  if (parts.lit && cls == gpu::DeviceClass::VulkanCore) {
     view3d::register_surfaces_kind(r), view3d::register_surfaces(r);
     view3d::register_lit_kind(r), view3d::register_lit(r);
+    if (parts.rays) rays::register_rays(r), shadows::register_shadows(r), view3d::register_key_surfaces(r), sky::register_sky(r);
   }
   if (parts.folds) {
     parts.folds(r);
@@ -75,7 +92,8 @@ std::shared_ptr<const graph::RegistrySnapshot> make_registry(gpu::DeviceClass cl
     regions::register_composite(r, parts.reads);
     if (cls != gpu::DeviceClass::AppleTile) regions::register_composite_views(r, parts.reads);
   }
-  if (parts.two_views) view3d::register_shutter(r, 64, parts.under);
+  const view3d::ShutterOptions shutter{.under = parts.under, .cards = parts.cards};
+  if (parts.two_views) register_two_views(r, shutter);
   register_overlay(r, parts.overlay, parts.layers, parts.cards);
   if (parts.outputs) {
     parts.outputs(r);
@@ -84,6 +102,8 @@ std::shared_ptr<const graph::RegistrySnapshot> make_registry(gpu::DeviceClass cl
     loop::register_fused_outputs(r);
     view3d::register_raster_outputs(r);
   }
+  if (parts.two_views) view3d::register_shutter_codes(r, shutter);
+  if (parts.rows) rows::add_rows(r, parts.rows);
   loop::register_mix(r);  // for whom it mixes nothing too: a film's shot and its passages then share what is stored
   return r.freeze();
 }
@@ -98,13 +118,34 @@ std::shared_ptr<const graph::RegistrySnapshot> add_kernels(const graph::Registry
 std::shared_ptr<const graph::RegistrySnapshot> add_shaders(const graph::RegistrySnapshot& base,
                                                            std::shared_ptr<const package::Package> shaders) {
   graph::Registry r(base);
-  package::add_shaders(r, std::move(shaders));
+  package::add_shaders(r, shaders);
+  materials::add_materials(r, std::move(shaders));
+  return r.freeze();
+}
+
+std::shared_ptr<const graph::RegistrySnapshot> add_rows(const graph::RegistrySnapshot& base, std::shared_ptr<const rows::Package> tables) {
+  graph::Registry r(base);
+  rows::add_rows(r, std::move(tables));
+  return r.freeze();
+}
+
+std::shared_ptr<const graph::RegistrySnapshot> add_world(const graph::RegistrySnapshot& base) {
+  graph::Registry r(base);
+  std::string why;
+  const auto prefer = [&](const char* kind) {
+    if (!r.prefer(kind, gpu::DeviceClass::VulkanCore, {coverage2d::kGroup}, &why)) throw std::logic_error(why);
+  };
+  if (!base.kind(coverage2d::kLayerKind)) coverage2d::register_layer2d(r), prefer(coverage2d::kLayerKind);
+  coverage2d::register_layers2d(r), prefer(coverage2d::kLayersKind);
+  world2d::register_world2d(r);
   return r.freeze();
 }
 
 std::shared_ptr<const graph::RegistrySnapshot> add_two_views(const graph::RegistrySnapshot& base) {
   graph::Registry r(base);
-  view3d::register_shutter(r);
+  const auto kinds = r.implemented_kinds();
+  const view3d::ShutterOptions with{.cards = std::ranges::find(kinds, coverage2d::kCardsKind) != kinds.end()};
+  register_two_views(r, with), view3d::register_shutter_codes(r, with);
   return r.freeze();
 }
 
@@ -158,7 +199,9 @@ ir::Hash render_epoch(const ir::Hash& build, const graph::RegistrySnapshot& regi
 loop::EngineJob make_job(gpu::Device& device, const ir::Hash& build, std::string_view preset,
                          const std::function<void(schema::PresetT&)>& change, const Parts& parts) {
   loop::EngineJob job;
-  job.registry = make_registry(device.deviceClass(), parts);
+  Parts with = parts;
+  with.rays = device.facts().rays.enabled;
+  job.registry = make_registry(device.deviceClass(), with);
   job.preset = make_preset(preset, *job.registry, device, change);
   job.pipelines = warm_pipelines(*job.registry, *job.preset, device);
   job.renderEpoch = render_epoch(build, *job.registry, device);

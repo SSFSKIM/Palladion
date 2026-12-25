@@ -180,32 +180,38 @@ TEST(OutputKinds, ModuleIsPinned) {
   const auto m = shaders::outputs();
   ASSERT_TRUE(m);
   EXPECT_TRUE(m->noContract) << "shaders/loop/outputs.slang must be built with NO_CONTRACT";
-  for (const char* entry : {"csRgba8", "csRgba32", "csNv12", "csPack32", "csPack10", "csPlanes", "csPlanes10"}) {
+  for (const char* entry : {"csRgba8", "csRgba32", "csNv12", "csPack32", "csPack10", "csPackWide", "csPlanes", "csPlanes10", "csPlanesWide"}) {
     EXPECT_TRUE(std::ranges::any_of(m->entries, [&](const gpu::ShaderEntry& e) { return e.name == entry; })) << entry;
     EXPECT_NE(gpu::pushBytesOf(*m, entry), gpu::kPushBytesUnknown) << entry;
   }
 }
 
-// A band's hash is the sum of its cells': a cell that changes changes its band's and no other, and the last band is short.
-TEST(OutputKinds, BandsAreTheSumsOfTheirCells) {
-  constexpr U width = 1366, height = 41;  // 11 cells across, 42 even rows: 11 down in bands of 4, 4 and 3
-  ASSERT_EQ(row_cells_bytes(kWideCells, width, height), 8u * 11 * 11);
-  std::vector<std::uint64_t> cells(121);
-  for (std::size_t i = 0; i < cells.size(); ++i) cells[i] = 0x9E3779B97F4A7C15ull * (i + 1);
-  const auto fold = [&] { return fold_row_cells(kWideCells, std::as_bytes(std::span(cells)), width, height); };
-  const RowHashes before = fold();
-  ASSERT_EQ(before.size(), 3u);
-  for (const std::size_t cell : {0u, 43u, 44u, 87u, 88u, 120u}) {
-    cells[cell] += 1ull << 40;
-    const RowHashes after = fold();
-    for (std::size_t b = 0; b < 3; ++b) EXPECT_EQ(after[b] != before[b], b == cell / 44) << cell << " band " << b;
-    cells[cell] -= 1ull << 40;
+// A place's hash is the sum of its cells': a cell that changes changes its place's and no other, and the last places are
+// short.
+TEST(OutputKinds, PlacesAreTheSumsOfTheirCells) {
+  constexpr U width = 1366, height = 41;  // 11 places across, the last of 86 px; 42 even rows: bands of 16, 16 and 10
+  for (const RowCells& of : kRowCells) {
+    SCOPED_TRACE(of.point);
+    const std::size_t across = (1366 + of.width - 1) / of.width, down = (42 + of.height - 1) / of.height;
+    std::vector<std::uint64_t> cells(across * down);
+    ASSERT_EQ(row_cells_bytes(of, width, height), 8 * cells.size());
+    for (std::size_t i = 0; i < cells.size(); ++i) cells[i] = 0x9E3779B97F4A7C15ull * (i + 1);
+    const auto fold = [&] { return fold_row_cells(of, std::as_bytes(std::span(cells)), width, height); };
+    const RowHashes before = fold();
+    ASSERT_EQ(before.size(), 33u);
+    for (std::size_t cell = 0; cell < cells.size(); ++cell) {
+      cells[cell] += 1ull << 40;
+      const RowHashes after = fold();
+      const std::size_t place = cell / across * of.height / 16 * 11 + cell % across * of.width / 128;
+      for (std::size_t p = 0; p < 33; ++p) ASSERT_EQ(after[p] != before[p], p == place) << cell << " place " << p;
+      cells[cell] -= 1ull << 40;
+    }
+    EXPECT_THROW(fold_row_cells(of, std::as_bytes(std::span(cells)).first(8 * cells.size() - 8), width, height), std::invalid_argument);
   }
-  EXPECT_THROW(fold_row_cells(kWideCells, std::as_bytes(std::span(cells).first(120)), width, height), std::invalid_argument);
 }
 
-// Two passes with groups of other shapes give a picture one hash: a band's is the sum of its blocks' parts.
-TEST(OutputKinds, ABandsHashIsTheSameInEveryShapeOfCells) {
+// Two passes with groups of other shapes give a picture the same hashes: a place's is the sum of its blocks' parts.
+TEST(OutputKinds, APlacesHashIsTheSameInEveryShapeOfCells) {
   constexpr U width = 1366, height = 41;
   for (const U bits : {8u, 10u}) {
     std::vector<std::uint8_t> plane(linear_surface_bytes(width, height, bits));
@@ -226,7 +232,8 @@ TEST(OutputKinds, GroupSizesAreTheKernels) {
   const struct { const gpu::ShaderModule* module; const char* name; const U* group; } kernels[] = {
       {outputs.get(), "csRgba8", abi::kRgba8Group},           {outputs.get(), "csRgba32", abi::kWideGroup},
       {outputs.get(), "csNv12", abi::kNv12Group},             {outputs.get(), "csPack32", abi::kWideGroup},
-      {outputs.get(), "csPack10", abi::kWideGroup},          {bytes.get(), "csFusedBlocks10", abi::kFusedWideGroup},
+      {outputs.get(), "csPack10", abi::kWideGroup10},         {bytes.get(), "csFusedBlocks10", abi::kFusedWideGroup10},
+      {outputs.get(), "csPackWide", abi::kWideGroup10},       {bytes.get(), "csFusedBlocksWide", abi::kFusedWideGroup10},
       {outputs.get(), "csPlanes", abi::kPlanesGroup},         {bytes.get(), "csFusedRgba8", abi::kFusedRgba8Group},
       {bytes.get(), "csFusedRgba32", abi::kFusedWideGroup},   {bytes.get(), "csFusedBlocks", abi::kFusedBlocksGroup},
       {bytes.get(), "csFusedBlocks32", abi::kFusedWideGroup}, {bytes.get(), "csFusedWords", abi::kFusedWordsGroup},
@@ -256,7 +263,7 @@ TEST(OutputKinds, PictureFormIsTheComposites) {
 
 TEST(OutputKinds, Layouts) {
   EXPECT_EQ(rgba8_bytes(1366, 768), 1366ull * 768 * 4);
-  EXPECT_EQ(nv12_bytes(1366, 768), 1366ull * 768 * 3 / 2);  // the present readback sink's nv12Bytes(width)
+  EXPECT_EQ(nv12_bytes(1366, 768), 1366ull * 768 * 3 / 2);
   EXPECT_EQ(nv12_bytes(1, 1), 8u);                          // 2x2: 6 bytes, in two words
   EXPECT_EQ(nv12_bytes(65, 33), (66ull * 34 * 3 / 2 + 3) / 4 * 4);  // 3366 bytes, in 842 words
   const Extent e = even_extent(65, 33);
@@ -328,6 +335,7 @@ class CaptureEncoder final : public gpu::PassEncoder {
   void draw(gpu::Pipeline*, const void*, std::uint32_t, U, U) override { ++indirect; }
   void drawIndirect(gpu::Pipeline*, const void*, std::uint32_t, std::uint32_t, std::uint64_t) override { ++indirect; }
   void drawIndexed(gpu::Pipeline*, const void*, std::uint32_t, const gpu::IndexSource&, U, U) override { ++indirect; }
+  void tile(gpu::Pipeline*, const void*, std::uint32_t) override { ++indirect; }
   void bump(const gpu::BumpPool&) override {}
   void buildBottom(std::span<const gpu::BottomBuild>) override {}
   void buildTop(const gpu::TopBuild&) override {}
@@ -414,12 +422,12 @@ void drift(gpu::DeviceClass cls, const Case& c) {
   ASSERT_TRUE(work);
   ASSERT_EQ(work->fragment->passes.size(), 1u);
   const graph::PassTemplate& tmpl = work->fragment->passes[0];
-  const graph::Cost declared = linear ? linear_surface_cost() : output_cost(c.kind, cls);
+  const graph::Cost declared = linear ? linear_surface_cost(ten ? 10 : 8) : output_cost(c.kind, cls);
   ASSERT_TRUE(tmpl.cost);
   EXPECT_EQ(*tmpl.cost, declared);
   ASSERT_TRUE(tmpl.cut);
   EXPECT_EQ(tmpl.cut->extent, output_axis(c.kind));
-  const U finest = linear ? kWideCells.pairs() : 1;  // a cell has one writer
+  const U finest = ten ? kChromaSquare / 2 : linear ? kWideCells.pairs() : 1;  // a square has one chunk, and a cell one writer
   EXPECT_EQ(tmpl.cut->finest, finest);
   ASSERT_EQ(work->cuts.size(), 1u);
   const graph::PassCut& cut = work->cuts[0];
@@ -502,10 +510,10 @@ void drift(gpu::DeviceClass cls, const Case& c) {
       EXPECT_EQ(q.height, even.height);
       EXPECT_EQ(q.src_width, c.width);
       EXPECT_EQ(q.src_height, c.height);
-      // A packed group covers 128 columns of two pairs. Otherwise each lane owns one word.
+      // A packed group covers 128 columns of two pairs, or of eight for 10 bits. Otherwise each lane owns one word.
       const U words = even.width / 2 + (even.width + 3) / 4;
       EXPECT_EQ(d.x, packed || linear ? (even.width + 127) / 128 : (words + 63) / 64);
-      EXPECT_EQ(d.y, packed || linear ? (count + 1) / 2 : count);
+      EXPECT_EQ(d.y, linear && ten ? (count + 7) / 8 : packed || linear ? (count + 1) / 2 : count);
     } else {
       const abi::Planes q = push_of<abi::Planes>(d);
       EXPECT_EQ(q.pair0, s.chunk.begin);
@@ -1446,7 +1454,6 @@ TEST(OutputReference, ChordsAreTheCurveToAFractionOfACode) {
   }
   reference::Picture white{2, 2, std::vector<float>(16, 1.0f)}, black{2, 2, std::vector<float>(16, 0.0f)};
   EXPECT_EQ(reference::p010(white), (std::vector<std::uint16_t>{940 << 6, 940 << 6, 940 << 6, 940 << 6, 512 << 6, 512 << 6}));
-  EXPECT_EQ(reference::p010(white, reference::SumOrder::Rows), reference::p010(white));
   EXPECT_EQ(reference::p010(black), (std::vector<std::uint16_t>{64 << 6, 64 << 6, 64 << 6, 64 << 6, 512 << 6, 512 << 6}));
 }
 
@@ -1517,7 +1524,7 @@ TEST(OutputReference, TheBlocksArePinned) {
 // at 1,000.
 TEST(OutputReference, WhiteAndPeakOfEveryOutput) {
   const auto grey = [](float v, ir::OutputTransform t) {
-    const auto samples = reference::p010({2, 2, std::vector<float>(16, v)}, reference::SumOrder::Columns, t);
+    const auto samples = reference::p010({2, 2, std::vector<float>(16, v)}, t);
     EXPECT_EQ(samples[4], 512 << 6) << v;
     EXPECT_EQ(samples[5], 512 << 6) << v;
     return samples[0] >> 6;
@@ -1532,6 +1539,114 @@ TEST(OutputReference, WhiteAndPeakOfEveryOutput) {
   EXPECT_EQ(grey(1000.f / 203, ir::OutputTransform::Pq), int(std::lround(64 + 876 * 0.75183)));
   EXPECT_EQ(grey(100, ir::OutputTransform::Pq), int(std::lround(64 + 876 * 0.75183)));
   EXPECT_EQ(grey(0, ir::OutputTransform::Pq), 64);
+}
+
+// ---- Chroma sharpened for the player that spreads it ----------------------------------------------------------------
+
+// Cb and Cr of every texel, in codes, unrounded, and samples whose chroma is no more than a mean about its place.
+struct Plain {
+  std::vector<double> pixels;  // two a texel
+  std::vector<std::uint16_t> samples;
+};
+Plain plain_of(const reference::Picture& p, ir::OutputTransform t) {
+  const VideoRows m = video_rows(10, t);
+  Plain out{{}, reference::p010(p, t)};
+  for (std::size_t i = 0; i < std::size_t(p.width) * p.height; ++i) {
+    const float* lin = &p.rgba[4 * i];
+    const std::array<float, 3> v = t == ir::OutputTransform::Srgb
+                                       ? std::array{reference::srgb_value(lin[0]), reference::srgb_value(lin[1]), reference::srgb_value(lin[2])}
+                                       : reference::output_value(t, lin);
+    for (const auto& r : {m.cb, m.cr}) out.pixels.push_back(double(v[0]) * r[0] + double(v[1]) * r[1] + double(v[2]) * r[2] + r[3]);
+  }
+  const int w = int(p.width), h = int(p.height);
+  const auto at = [&](int x, int y, int c) { return out.pixels[2 * (std::size_t(std::clamp(y, 0, h - 1)) * std::size_t(w) + std::size_t(std::clamp(x, 0, w - 1))) + std::size_t(c)]; };
+  for (int y = 0; y < h; y += 2)
+    for (int x = 0; x < w; x += 2)
+      for (int c = 0; c < 2; ++c) {
+        double sum = 0, weight = 0;
+        const bool top_left = chroma_top_left(t);
+        for (int j = top_left ? -1 : 0; j < 2; ++j)
+          for (int i = -1; i < 2; ++i) {
+            const double by = (2 - std::abs(i)) * (top_left ? 2 - std::abs(j) : 1);
+            sum += by * at(x + i, y + j, c), weight += by;
+          }
+        out.samples[std::size_t(h + y / 2) * std::size_t(w) + std::size_t(x + c)] = std::uint16_t(std::uint16_t(std::floor(sum / weight + .5)) << 6);
+      }
+  return out;
+}
+// Chroma as a player shows it, spread bilinearly, less each texel's own: the sum of the squares.
+double off(const std::vector<std::uint16_t>& samples, const Plain& want, U w, U h, ir::OutputTransform t) {
+  const bool top_left = chroma_top_left(t);
+  const auto chroma = [&](int x, int y, int c) {
+    x = std::clamp(x, 0, int(w / 2) - 1), y = std::clamp(y, 0, int(h / 2) - 1);
+    return double(samples[std::size_t(h + U(y)) * w + 2 * std::size_t(x) + std::size_t(c)] >> 6);
+  };
+  double sum = 0;
+  for (int y = 0; y < int(h); ++y)
+    for (int x = 0; x < int(w); ++x) {
+      const int nx = x / 2 + 1, ny = y / 2 + (y % 2 || top_left ? 1 : -1);
+      const double wx = x % 2 ? .5 : 0, wy = !top_left ? .25 : y % 2 ? .5 : 0;
+      for (int c = 0; c < 2; ++c) {
+        const double is = (1 - wy) * ((1 - wx) * chroma(x / 2, y / 2, c) + wx * chroma(nx, y / 2, c)) +
+                          wy * ((1 - wx) * chroma(x / 2, ny, c) + wx * chroma(nx, ny, c));
+        const double d = is - want.pixels[2 * (std::size_t(y) * w + std::size_t(x)) + std::size_t(c)];
+        sum += d * d;
+      }
+    }
+  return sum;
+}
+
+// Edges between two colours and lines are shown with chroma nearer to their own than its mean gives. An even gradient has the
+// mean itself, across the squares' edges too, and so has a flat colour; and the luma is the matrix's everywhere.
+TEST(OutputReference, ChromaIsSharpenedForThePlayer) {
+  constexpr U w = 64, h = 48;
+  for (const auto t : {ir::OutputTransform::Srgb, ir::OutputTransform::Rec709, ir::OutputTransform::DisplayP3, ir::OutputTransform::Pq}) {
+    SCOPED_TRACE(std::string(ir::name(t)));
+    std::uint64_t s = 11;
+    const auto draw = [&] {
+      s = s * 6364136223846793005ull + 1442695040888963407ull;
+      return double(s >> 40) / double(1ull << 24);
+    };
+    const auto light = [&](double v) {  // the inverse of the output's curve, so that a gradient of these is one of its codes
+      if (t == ir::OutputTransform::Rec709) return std::pow(v, 2.4);
+      if (t != ir::OutputTransform::Pq) return v <= .04045 ? v / 12.92 : std::pow((v + .055) / 1.055, 2.4);
+      const double y = std::pow(v * .75, 1 / 78.84375);
+      return std::pow(std::max(y - .8359375, 0.) / (18.8515625 - 18.6875 * y), 1 / .1593017578125) * 10000 / 203;
+    };
+    double before = 0, after = 0;
+    for (U k = 0; k < 96; ++k) {
+      const bool line = k % 2;
+      reference::Picture p{w, h, std::vector<float>(std::size_t(w) * h * 4, 1.f)};
+      double c[2][3];
+      for (auto& colour : c)
+        for (double& v : colour) v = k % 3 ? draw() : std::round(draw());
+      const double way = draw() * 6.2832, by = draw() * 8 - 4;
+      for (U y = 0; y < h; ++y)
+        for (U x = 0; x < w; ++x) {
+          const double d = (x - w / 2.) * std::cos(way) + (y - h / 2.) * std::sin(way) + by, much = std::clamp(line ? 1.5 - std::abs(d) : d + .5, 0., 1.);
+          for (int i = 0; i < 3; ++i) p.rgba[(std::size_t(y) * w + x) * 4 + std::size_t(i)] = float(light(c[0][i] * (1 - much) + c[1][i] * much));
+        }
+      const Plain plain = plain_of(p, t);
+      before += off(plain.samples, plain, w, h, t), after += off(reference::p010(p, t), plain, w, h, t);
+    }
+    std::printf("[outputs] %s: chroma off by %.2f codes (rms) as the mean, by %.2f sharpened\n", std::string(ir::name(t)).c_str(),
+                std::sqrt(before / (w * h * 192.)), std::sqrt(after / (w * h * 192.)));
+    EXPECT_LT(after, before * .8);
+
+    if (t == ir::OutputTransform::DisplayP3) continue;  // a gradient of its codes isn't one of the picture's colours
+    reference::Picture even{w, h, std::vector<float>(std::size_t(w) * h * 4, 1.f)};
+    for (U y = 0; y < h; ++y)
+      for (U x = 0; x < w; ++x) {
+        const double at = double(x) / w * .7 + double(y) / h * .3, v[3] = {.9 - .8 * at, .5, .1 + .8 * at};
+        for (int i = 0; i < 3; ++i) even.rgba[(std::size_t(y) * w + x) * 4 + std::size_t(i)] = float(light(t == ir::OutputTransform::Pq ? .5 : v[i]));
+      }
+    const auto samples = reference::p010(even, t), plain = plain_of(even, t).samples;
+    for (U y = 0; y < h * 3 / 2; ++y)
+      for (U x = 0; x < w; ++x) {
+        const bool rim = y >= h && (x < 2 || x + 2 >= w || y == h || y + 1 == h * 3 / 2);  // a player has nothing past the picture
+        if (!rim) EXPECT_LE(std::abs(int(samples[std::size_t(y) * w + x] >> 6) - int(plain[std::size_t(y) * w + x] >> 6)), y < h ? 0 : 1) << x << " " << y;
+      }
+  }
 }
 
 // A preset asks for its output by name, and its lines then name the kinds that draw it. sRGB's stay what they were.

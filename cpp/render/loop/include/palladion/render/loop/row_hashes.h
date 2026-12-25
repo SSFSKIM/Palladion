@@ -5,10 +5,13 @@
 
 namespace palladion::render::loop {
 
-// What a picture's rows show: one hash for each band of kRowBand rows, from the top, of the samples it holds as its
-// encoder reads them (outputs.h, fold_row_cells). Two pictures of one stream with the same hash in a band have the same
-// samples there, however they were drawn.
-constexpr std::uint32_t kRowBand = 16;
+// What a picture shows, place by place: one hash for each place of kPlaceWidth x kRowBand px, row after row from the top
+// left, of the samples it holds as its encoder reads them (outputs.h, fold_row_cells). The places at the right and at the
+// bottom end with the picture. Two pictures of one stream with the same hash in a place have the same samples there,
+// however they were drawn.
+constexpr std::uint32_t kPlaceWidth = 128, kRowBand = 16;
+constexpr std::uint32_t places_across(std::uint32_t width) { return (width + kPlaceWidth - 1) / kPlaceWidth; }
+constexpr std::uint32_t row_bands(std::uint32_t height) { return (height + kRowBand - 1) / kRowBand; }
 using RowHashes = std::vector<std::uint64_t>;
 
 }  // namespace palladion::render::loop

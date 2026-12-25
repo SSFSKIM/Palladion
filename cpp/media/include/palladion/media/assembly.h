@@ -82,11 +82,12 @@ bool encodeSound(const Mix&, const std::string& output, std::string* error,
 struct AssemblyRequest {
     // The encoded chunks in order, each closed (its first frame a key frame, nothing in it referring outside it, its
     // frames in presentation order) and of one codec, size and set of codec parameters. For an .mp4 HEVC elementary
-    // streams (Annex B), which get the tags of `output_transform`; for an .mkv files that ffmpeg reads.
+    // streams (Annex B), which get the tags of `output_transform` and `bits`; for an .mkv files that ffmpeg reads.
     std::vector<std::string> chunks;
     uint64_t frames = 0;          // of all of them together
     Rate rate;
     ir::OutputTransform output_transform = ir::OutputTransform::Srgb;  // of the chunks' samples; an .mkv is sRGB
+    uint32_t bits = 8;            // of each, in an .mp4
     std::string sound;            // encodeSound's; empty: no audio track
     uint64_t soundSamples = 0;    // its length at 48 kHz (Mix::frames)
     std::string output;           // .mp4 or .mkv; written beside it and renamed over it at the end

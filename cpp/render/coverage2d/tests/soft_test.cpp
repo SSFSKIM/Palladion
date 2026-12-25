@@ -51,7 +51,7 @@ Overlay draw(std::vector<Draw2> draws, int W, int H, SoftStore* store = nullptr,
   v.steps.emplace_back();
   b.view(std::move(v));
   b.overlay_step(std::move(draws), std::nullopt, std::nullopt, std::move(groups), over_scene);
-  const CpuFrame frame(b.finish(), W, H, {}, .05f, Keys::Write, nullptr, nullptr, store);
+  const CpuFrame frame(b.finish(), W, H, {}, kCurveTolerance, Keys::Write, nullptr, nullptr, store);
   CpuExecutor by;
   return frame.sizes(0, by).finish();
 }
@@ -354,7 +354,7 @@ TEST(Soft, AGroupThatLetsNothingThroughMakesNoPictures) {
     SoftStore store;
     const auto frame = b.finish();
     EXPECT_EQ(pictures_of(*frame, 0, 128, 96, {}, store).size(), opacity ? 2u : 1u);
-    const CpuFrame records(frame, 128, 96, {}, .05f, Keys::Skip, nullptr, nullptr, &store);
+    const CpuFrame records(frame, 128, 96, {}, kCurveTolerance, Keys::Skip, nullptr, nullptr, &store);
     CpuExecutor by;
     EXPECT_EQ(records.sizes(0, by).paints().pictures.size(), opacity ? 2u : 1u);
   }

@@ -1,5 +1,8 @@
 #include "palladion/scene/pictures.h"
 
+#include "palladion/scene/rest.h"
+
+#include <algorithm>
 #include <stdexcept>
 
 #include "palladion/scene/hashes.h"
@@ -31,7 +34,8 @@ std::optional<Vec3> one_colour(const PictureContent& c, const std::vector<Seen>&
     if (seen[i] != Seen::Shown) continue;
     if (d.blend != schema::BlendMode::Normal) return std::nullopt;
     if (d.color[3] == 0 || d.opacity == 0) continue;
-    if (d.paint != PaintKind::Solid && !(d.picture && d.picture->tinted)) return std::nullopt;
+    if (d.brightness != 1) return std::nullopt;  // what it shows is no colour of its own
+    if ((d.paint != PaintKind::Solid && !(d.picture && d.picture->tinted)) || (d.edge && d.edge->stops)) return std::nullopt;
     const Vec3 colour{d.color[0], d.color[1], d.color[2]};
     if (one && *one != colour) return std::nullopt;
     one = colour;
@@ -50,11 +54,41 @@ std::shared_ptr<const PictureContent> black(const std::shared_ptr<const PictureC
     Draw2& d = draws[i];
     same = same && d.color[0] == 0 && d.color[1] == 0 && d.color[2] == 0;
     d.color = {0, 0, 0, d.color[3]};
+    same = same && d.brightness == 1;
+    d.brightness = 1;
+    const auto without = [](const StopList& of) {
+      std::vector<GradientStop> stops = of.stops;
+      for (GradientStop& s : stops) s.color = {0, 0, 0, s.color[3]};
+      return make_stop_list(std::move(stops), schema::Interpolation::Encoded, false);
+    };
+    if (d.field) {
+      FieldUse f = *d.field;
+      f.stops = without(*f.stops);
+      same = same && f.stops->hash == d.field->stops->hash;
+      d.field = make_field(std::move(f));
+    }
+    if (d.edge && d.edge->stops) {
+      EdgeUse e = *d.edge;
+      e.stops = without(*e.stops);
+      same = same && e.stops->hash == d.edge->stops->hash;
+      d.edge = make_edge(std::move(e));
+    }
+    if (d.form) {  // light that is added has no alpha
+      FormUse f = *d.form;
+      const auto adds = [](const FormLight& l) { return l.add; };
+      same = same && f.base[0] == 0 && f.base[1] == 0 && f.base[2] == 0 && std::none_of(f.lights.begin(), f.lights.end(), adds);
+      f.base = {0, 0, 0, f.base[3]};
+      std::erase_if(f.lights, adds);
+      for (FormLight& l : f.lights) {
+        auto stops = without(*l.stops);
+        same = same && stops->hash == l.stops->hash;
+        l.stops = std::move(stops);
+      }
+      d.form = make_form_use(std::move(f));
+    }
     if (d.gradient) {
       auto g = std::make_shared<Gradient>(*d.gradient);
-      std::vector<GradientStop> stops = g->stops->stops;
-      for (GradientStop& s : stops) s.color = {0, 0, 0, s.color[3]};
-      g->stops = make_stop_list(std::move(stops), schema::Interpolation::Encoded, false);
+      g->stops = without(*g->stops);
       same = same && g->stops->hash == d.gradient->stops->hash;
       d.gradient = std::move(g);
     }
@@ -71,13 +105,54 @@ std::shared_ptr<const PictureContent> black(const std::shared_ptr<const PictureC
       same = false;
     }
   }
-  return same ? c : make_picture_content(std::move(draws), c->groups);
+  return same ? c : make_picture_content(std::move(draws), c->groups, c->loose);
+}
+
+/// The content `c` (its alpha alone) as an inverse takes it: what is there, however faint its paint, so that a pane of
+/// glass has the same shadow inside as a card. A solid colour counts as opaque, and so does a gradient that is clear
+/// nowhere; one that is, as a halo, counts by its strongest stop. An image keeps its own alpha, and what lies as light or a
+/// shadow (a blurred picture, a field, a form without a base) all of it. So does what comes or goes (Draw2::opacity).
+std::shared_ptr<const PictureContent> silhouette(const std::shared_ptr<const PictureContent>& c, const std::vector<Seen>& seen) {
+  std::vector<Draw2> draws = c->draws;
+  bool same = true;
+  for (std::size_t i = 0; i < draws.size(); ++i) {
+    Draw2& d = draws[i];
+    if (seen[i] != Seen::Shown || d.color[3] == 0) continue;
+    if (d.form && d.form->base[3] == 0) continue;
+    if (d.field || (d.picture && d.picture->soft)) continue;
+    float least = 1, most = 1;
+    if (d.gradient) {
+      const auto alpha = [](const GradientStop& s) { return s.color[3]; };
+      least = std::ranges::min(d.gradient->stops->stops, {}, alpha).color[3], most = std::ranges::max(d.gradient->stops->stops, {}, alpha).color[3];
+      if (most == 0) continue;
+    }
+    same = same && d.color[3] == 1 && !d.form && (!d.gradient || (least == 1 && most == 1)) && !(d.edge && d.edge->stops);
+    d.color = {0, 0, 0, 1};
+    if (least == 0) {
+      auto g = std::make_shared<Gradient>(*d.gradient);
+      std::vector<GradientStop> stops = g->stops->stops;
+      for (GradientStop& s : stops) s.color[3] /= most;
+      g->stops = make_stop_list(std::move(stops), g->stops->interpolation, g->stops->premultiplied);
+      d.gradient = std::move(g);
+    } else if (!d.picture) {
+      d.paint = PaintKind::Solid, d.gradient = nullptr, d.form = nullptr;
+    }
+    if (d.edge && d.edge->stops) {
+      EdgeUse e = *d.edge;
+      e.stops = nullptr, e.from = EdgeUse{}.from, e.to = EdgeUse{}.to;
+      d.edge = make_edge(std::move(e));
+    }
+    if (d.paint == PaintKind::Solid && !d.edge) d.rest = nullptr;
+  }
+  return same ? c : make_picture_content(std::move(draws), c->groups, c->loose);
 }
 
 }  // namespace
 
-std::shared_ptr<const PictureContent> make_picture_content(std::vector<Draw2> draws, std::vector<DrawGroup> groups) {
+std::shared_ptr<const PictureContent> make_picture_content(std::vector<Draw2> draws, std::vector<DrawGroup> groups,
+                                                           std::vector<eval::IncompleteDraw> loose) {
   auto c = std::make_shared<PictureContent>();
+  c->loose = std::move(loose);
   c->draws = std::move(draws);
   c->groups = std::move(groups);
   c->hash = picture_content_hash(*c);
@@ -85,13 +160,14 @@ std::shared_ptr<const PictureContent> make_picture_content(std::vector<Draw2> dr
 }
 
 SoftPaint make_soft_picture(std::shared_ptr<const PictureContent> content, std::array<double, 2> sigma,
-                            schema::Interpolation light, bool tinted) {
+                            schema::Interpolation light, bool tinted, bool inverse) {
   const std::vector<Seen> seen = seen_of(*content);
   SoftPaint out;
   if (!tinted) out.colour = one_colour(*content, seen);
   auto p = std::make_shared<SoftPicture>();
   p->alpha = tinted || out.colour;
   p->content = p->alpha ? black(content, seen) : std::move(content);
+  if (inverse) p->content = silhouette(p->content, seen);
   for (double& s : sigma) s = s == 0 ? 0 : s;  // -0 is 0
   p->sigma = sigma;
   p->light = p->alpha || sigma == std::array<double, 2>{} ? schema::Interpolation::Encoded : light;
@@ -118,7 +194,7 @@ void paint_with(Draw2& d, const SoftPaint& paint, const Affine2d& place, const s
     const Vec3 c = paint.colour.value_or(Vec3{});
     d.color = {c[0], c[1], c[2], alpha};
   }
-  d.gradient = nullptr;
+  d.gradient = nullptr, d.field = nullptr, d.form = nullptr, d.rest = nullptr;
   d.picture = std::move(u);
 }
 
@@ -129,5 +205,17 @@ bool reads_kept(const Affine2d& m) {
   if (std::fabs(m[0] * m[2] + m[1] * m[3]) > kEven * scale * other) return false;
   return std::fabs(scale - other) <= kEven * scale || std::min(std::fabs(m[0]), std::fabs(m[1])) <= kEven * scale;
 }
+
+namespace {
+bool passes(const Draw2& d) {
+  return d.blend == schema::BlendMode::Plus || d.brightness > 1 || (d.picture && d.picture->soft && d.picture->soft->content && may_pass_white(*d.picture->soft->content));
+}
+bool adds(const DrawGroup& g) { return g.blend == schema::BlendMode::Plus; }
+}  // namespace
+
+bool may_pass_white(const OverlayStep& s) {
+  return std::ranges::any_of(s.groups, adds) || std::ranges::any_of(s.draws, [](const Draw2* d) { return passes(*d); });
+}
+bool may_pass_white(const PictureContent& c) { return std::ranges::any_of(c.groups, adds) || std::ranges::any_of(c.draws, passes); }
 
 }  // namespace palladion::scene

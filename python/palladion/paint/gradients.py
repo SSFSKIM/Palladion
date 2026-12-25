@@ -49,12 +49,13 @@ def _share(v, what: str):
 
 
 def _with_opacity(c) -> tuple:
-    """A colour, or a pair of a colour and its opacity: `(GOLD, .4)`."""
+    """A colour, whose own opacity counts (`"#ffffff66"`), or a pair of a colour and its opacity: `(GOLD, .4)`."""
     if isinstance(c, Paint):
         raise TypeError(f"a gradient is made of colours, and one of these is {c!r}")
     if isinstance(c, (tuple, list)) and not isinstance(c, (Color, LiveColor)) and len(c) == 2:
         return color(c[0]), _share(c[1], "a colour's opacity")
-    return color(c), 1.0
+    c = color(c)
+    return c, getattr(c, "_alpha", 1.0)
 
 
 def _stops(colors) -> tuple[Stop, ...]:
@@ -91,23 +92,31 @@ class Gradient(Paint):
     radial = False
     along_sheen = False  # whether it is a list of colours, which lies as `set_sheen_direction` says
 
-    def __init__(self, colors, mix: str, spread: str, across):
+    grainy = False  # whether any was ever given a grain
+
+    def __init__(self, colors, mix: str, spread: str, across, grain):
         if mix not in MIXES:
             raise ValueError(f"mix is one of {', '.join(map(repr, MIXES))}, not {mix!r}")
         if spread not in SPREADS:
             raise ValueError(f"spread is one of {', '.join(map(repr, SPREADS))}, not {spread!r}")
         self.stops, self.mix, self.spread, self.across = _stops(colors), mix, spread, across
         self.in_scene = False  # whether `ends` are the scene's, not a box's
+        self.grain = _share(grain, "a gradient's grain")
+        if self.grained():
+            Gradient.grainy = True
+
+    def grained(self) -> bool:
+        return isinstance(self.grain, Expr) or self.grain != 0
 
     def _made(self) -> str:
         return ", ".join(repr(s.color) if s.opacity == 1.0 else repr((s.color, s.opacity)) for s in self.stops)
 
     def __repr__(self) -> str:
-        return f"{type(self).__name__}({self._made()})"
+        return f"{type(self).__name__}({self._made()}{f', grain={self.grain!r}' if self.grained() else ''})"
 
     def key(self) -> tuple:
         """Everything it says: two gradients of one key paint alike."""
-        return (type(self).__name__, self.stops, self.ends, self.mix, self.spread, self.in_scene, None if self.across is None else id(self.across))
+        return (type(self).__name__, self.stops, self.ends, self.mix, self.spread, self.grain, self.in_scene, None if self.across is None else id(self.across))
 
     def __eq__(self, other) -> bool:
         if not isinstance(other, Gradient):
@@ -118,7 +127,7 @@ class Gradient(Paint):
     __hash__ = object.__hash__
 
     def _numbers(self) -> list:
-        return [x for s in self.stops for x in (s.at, *s.color, s.opacity)] + [x for end in self.ends for x in end]
+        return [x for s in self.stops for x in (s.at, *s.color, s.opacity)] + [x for end in self.ends for x in end] + [self.grain]
 
     def with_count(self, count: int) -> tuple[Stop, ...]:
         """Its stops as `count` of them that paint the same, so that it can turn into a gradient of so many."""
@@ -139,6 +148,8 @@ class Gradient(Paint):
         numbers = (a.at, *a.color, a.opacity, b.at, *b.color, b.opacity)
         if any(isinstance(x, Expr) for x in numbers):
             return a  # a second stop there: it paints the same, and only turns less evenly
+        if self.grained():  # one between would have grains of its own colour
+            return a
         opacity = a.opacity + p * (b.opacity - a.opacity)
         # Colours weigh by their opacity (PaintUse's gradients are premultiplied).
         w = p if opacity == 0 else p * b.opacity / opacity
@@ -155,11 +166,11 @@ class LinearGradient(Gradient):
     `LinearGradient({0: NIGHT, .7: ROSE, 1: (GOLD, .5)})`. `across=` another object, a group for one, lets several
     shapes share the light: give each the same gradient. `start=` and `end=`, two points of the scene, place it instead.
     `mix` is the space in which colours mix: "oklab", "srgb" or "linear". `spread` is what lies beyond the ends: "pad",
-    "repeat" or "reflect"."""
+    "repeat" or "reflect". `grain`, from 0 to 1, breaks the ways between the colours up in grains of them."""
 
     def __init__(self, *colors, direction=DOWN, start=None, end=None, across=None, mix: str = "oklab",
-                 spread: str = "pad"):
-        super().__init__(colors, mix, spread, across)
+                 spread: str = "pad", grain=0):
+        super().__init__(colors, mix, spread, across, grain)
         if (start is None) != (end is None):
             raise ValueError("start and end, the points between which a gradient runs, come together")
         if start is not None:
@@ -179,14 +190,14 @@ class RadialGradient(Gradient):
 
     `center`, `focus` (where the first colour lies) and `radius` count in halves of the shape's box: `center=UP` is the
     middle of its top side, `focus=.4*UL` a highlight up on the left, `radius=1` reaches the sides. `at=`, a point of
-    the scene, places it instead, with `radius` in units. Colours, `across`, `mix` and `spread` are as in
+    the scene, places it instead, with `radius` in units. Colours, `across`, `mix`, `spread` and `grain` are as in
     `LinearGradient`. One that ends in `(color, 0)` is a soft light."""
 
     radial = True
 
     def __init__(self, *colors, center=ORIGIN, radius=1.0, focus=None, at=None, across=None, mix: str = "oklab",
-                 spread: str = "pad"):
-        super().__init__(colors, mix, spread, across)
+                 spread: str = "pad", grain=0):
+        super().__init__(colors, mix, spread, across, grain)
         if at is not None:
             if across is not None or center is not ORIGIN:
                 raise ValueError("at= says where a gradient lies: leave out center and across")
@@ -237,11 +248,11 @@ def as_gradient(paint, like: Gradient) -> Gradient:
     return with_stops(like, (Stop(s.at, c, 1.0) for s in like.stops))
 
 
-def gradient_of(radial: bool, stops, ends, mix: str, spread: str, across, in_scene: bool) -> Gradient:
+def gradient_of(radial: bool, stops, ends, mix: str, spread: str, across, in_scene: bool, grain=0) -> Gradient:
     """The gradient that says just this, as a shape's node holds it."""
     out = object.__new__(RadialGradient if radial else LinearGradient)
     out.stops, out.ends, out.mix, out.spread = tuple(stops), ends, mix, spread
-    out.across, out.in_scene = across, in_scene
+    out.across, out.in_scene, out.grain = across, in_scene, grain
     return out
 
 

@@ -30,5 +30,28 @@
 # 48: a table of rows, many of one kind under one record: Table with Column and TableSamples, their numbers as resources
 #     (ColumnData, RowList), ExprOp.Column and Composition.column_reads.
 # 49: a stroke's width at each point of a path (PathData.widths, InlinePath.widths).
-version = 49
-fingerprint = "e90d8006050f62c304f2c73f09019adb8db1284d0cd4edc2399cb8317956a6de"
+# 50: Skew, the three numbers that make a node's transform any linear map; a place in the paint order beside a named node
+#     (Node.order_by, OrderBy, Order); an outline that is a sum of constant columns times values (LinearPath, LinearTerm,
+#     LinearData), one source of several by the node's Choice (PathSwitch, PathAlternate), and the pieces a curve was cut
+#     into (PathVerbs.pieces).
+# 51: light mixed between the places of a lamp: FieldPaint and its FieldSets (FieldOffset, FieldSoftness, FieldWeight), and
+#     pictures of numbers (ImageData.numbers, channels). And light from a form and a lamp: Form and its FormPieces, FormLamp,
+#     FormPaint and its FormLights (FormMelt, LampReach, LightGain, LightAt, LightSoftness).
+#     Paints that lie on a drawing at rest: RestMesh with its RestPlaces, PaintUnit.Rest, Path2D.rest, and an alternate's
+#     own rest and paints.
+#     BlendMode.Atop. A SoftPicture's own Translation, Angle and Scale.
+# 52: BakedShader.passes: a shader that runs in several passes, and the rule that says how often.
+# 53: a fill's lean (snapshot.fbs FillLight.lean) and a 3D draw that lets light through wherever it is (Draw.glass).
+# 54: layers in the world (WorldLayer, Stands, LayerShutter, Node.world, Camera.frame_distance; WorldChoice, Distance,
+#     Brightness, FocusDistance, Aperture, LensShift; ReadChannel.Seen, PlaceIn), and a snapshot's
+#     world and Draw2D.brightness.
+# 55: where the surfaces that an automatic fill reads lie (Light.middle, Light.reach).
+# 56: a fill's edge: Edge and its EdgePlaces (EdgeSoftness, Grain), Path2D.edge; LinearGradient.grain, RadialGradient.grain.
+# 57: copies of what a node's children draw, one for each row of a table: Copies.
+# 58: a surface's material by a shader: ShaderPoint.SurfaceMaterial and Surface.shader.
+# 59: numbers on a grid: SampledField with its FieldAxis, SampleTime, a shader's field that reads one (ShaderTexture.column,
+#     ShaderFieldType.Field1 to Field3), and columns of 16-bit floats (ColumnData.halves).
+#     A formula reads one (ExprOp.Field).
+# 60: light and mist in the air of a 3D scene: Density with its DensityKind, and Strength.
+version = 60
+fingerprint = "5c01e6f5ed8507844ad946f8977fdbe1ae0b0fc6f400638c99f79791aa0c311d"

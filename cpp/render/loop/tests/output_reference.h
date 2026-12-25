@@ -11,7 +11,7 @@
 //   NV12    ITU-R BT.709-6's matrix (item 3.2: Kr = 0.2126, Kb = 0.0722, so Kg = 1 - Kr - Kb; Cb = (B' - Y') /
 //           (2 (1 - Kb)), Cr = (R' - Y') / (2 (1 - Kr))) with its limited-range quantization (item 4.6: 219 luma codes
 //           from 16, 224 chroma codes about 128), applied to the sRGB-encoded codes as R'G'B' = code / 255, binary32
-//           rounded to nearest: the present conversion's tags (cpp/media's videoTags, H.273 matrix 1, range "tv").
+//           rounded to nearest: what the files are tagged with (cpp/media's videoTags, H.273 matrix 1, range "tv").
 //           Each coefficient is the binary64 product rounded to binary32, and a code is evaluated in binary32 as
 //           ((r Kr' + g Kg') + b Kb') + offset, each operation rounded to nearest, then floor(v + 0.5) clamped to
 //           0..255 (the rounding pinned identically on the GPU: contraction off, no dot). Chroma is the mean of each
@@ -25,15 +25,26 @@
 //           equal length between each power of two and the next from 2^-9 to 1, each one's slope and value at 0 from
 //           binary64 rounded to binary32, evaluated in binary32 as x * slope + value on x limited to [0, 1] (NaN 0). The
 //           encoding is linear below 0.0031308, and so are the chords there and what lies below them.
+//           Its two forms have the same samples. Chroma sits at the block's left, between its rows (H.273 type 0), and is
+//           sharpened for a player that spreads it bilinearly. In binary32, in the order written: l and r are the row of the
+//           mean, (above + below) * 0.5, of the block's left column and of its right one, unrounded; the block's chroma c is
+//           ((b + r) + 2 l) * 0.25, b the r of the block before. Of the first block of a square of 16x16 px b is guessed:
+//           l - g, g being of r - l and the next block's l less r the one nearer to 0, or 0 where they differ in sign or no
+//           block is next. The sample is
+//           floor((c - (across + down) * 0.125) + 0.5), limited to 0..1023. across is the change from c to the block's
+//           left neighbour, and that to its right one; 0 past the edge of the picture's even extent. Past that of the
+//           block's square of 16x16 px it is guessed: of the change that way across the block's own two columns, (their sums'
+//           difference, by the row without its offset), and the change to c from the block before, the one nearer to 0, or
+//           0 where they differ in sign. down likewise.
 //   Beside sRGB  P010 of another output (ir::OutputTransform). A texel's display-linear value, each channel taken as at most
 //           65504 of either sign (NaN 0), is brought to the output's primaries (H.273, table 2; D65 in each) by the matrix
 //           through CIE XYZ, from binary64 rounded to binary32 and applied as ((r a + g b) + b c), then encoded by chords as
 //           above of the output's curve from its own first power of two to the largest value it takes: a display of pure
 //           gamma 2.4 for Rec.709 (BT.1886 at a black of 0; from 2^-35), sRGB's for Display P3 (from 2^-9), and for PQ
 //           ST 2084 of light whose 1 is 203 cd/m2, up to 1,000 (from 2^-30). Rec.709 and Display P3 keep BT.709's rows and
-//           its centred chroma; PQ has BT.2020's non-constant luminance (Kr = 0.2627, Kb = 0.0593) and chroma at the block's
+//           the chroma of above; PQ has BT.2020's non-constant luminance (Kr = 0.2627, Kb = 0.0593) and chroma at the block's
 //           top left sample (H.273 type 2): the values about that sample weighted 1 2 1 across, (left + right) + 2 middle,
-//           then the three rows' likewise, over 16, the edges repeated. Both of its forms sum so.
+//           then the three rows' likewise, over 16, the edges repeated.
 #pragma once
 #include <array>
 #include <cstdint>
@@ -74,10 +85,8 @@ std::vector<std::uint8_t> nv12(const Picture& p);
 
 /// The sRGB encoding engine.out.surface10 takes of a display-linear channel.
 float srgb_value(float linear);
-/// engine.out.surface10's rows of the even width without padding: luma, then CbCr pairs. Its linear plane's in Columns
-/// order, its two planes' in Rows order.
-std::vector<std::uint16_t> p010(const Picture& p, SumOrder order = SumOrder::Columns,
-                                ir::OutputTransform output = ir::OutputTransform::Srgb);
+/// engine.out.surface10's rows of the even width without padding: luma, then CbCr pairs. Of both its forms.
+std::vector<std::uint16_t> p010(const Picture& p, ir::OutputTransform output = ir::OutputTransform::Srgb);
 
 /// What an output beside sRGB takes of a texel's display-linear value: R'G'B', by the chords and by the curve itself, both
 /// from the same limited light.

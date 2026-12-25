@@ -97,8 +97,7 @@ for shape, steps in DVM:
     for label, kwargs in PARAMS:
         CASES.append((f"DashedVMobject of a {shape}, {label}", [*steps, new("m", "DashedVMobject", "$s", **kwargs)]))
 CASES += [
-    ("DashedVMobject colour and style given", [new("s", "Circle"), new("m", "DashedVMobject", "$s", color=RED,
-                                                                         stroke_width=9)]),
+    # Paint given to the dashes is a named difference (dashed.py): Manim drops it for the shape's.
     ("DashedVMobject of an arrow keeps its tip", [new("s", "Arrow", A, B),
                                                   new("m", "DashedVMobject", "$s", num_dashes=6)]),
     ("DashedVMobject of a double arrow keeps its tips", [new("s", "DoubleArrow", A, B, buff=0.0),

@@ -6,7 +6,8 @@ Flat patches of every colour of the SDK's palette and of 4,096 random ones, draw
 samples, and taken back to CIE XYZ here, by the standards' formulas and by nothing but the tags that the file states:
 
 - each patch is within a CIEDE2000 of 1 of the authored colour, PQ's by its white of 203 cd/m2, or as near as the output's
-  10 bits hold it: of all sRGB's colours one in 2,000, light and nearly grey, is up to 1.4 from the nearest codes of PQ;
+  10 bits hold it: of all sRGB's colours one in 2,000, light and nearly grey, is up to 1.4 from the nearest codes of PQ.
+  Where a colour lies in the middle between two codes, to within what sixteen-bit floats leave open (TIE), either will do;
 - ffprobe reads each output's tags in the .mp4 and in its stream alone, and of PQ the mastering display and the light level;
 - in the stream those two messages stand once in each key frame, and in no other picture;
 - no chunk of one output is another's;
@@ -14,7 +15,7 @@ samples, and taken back to CIE XYZ here, by the standards' formulas and by nothi
 
     python3 cpp/media/tests/output_check.py --out DIR [--size 1920x1080] [--random 4096]
 
-At 3840x2160 NVENC encodes in strips. Runs a daemon of its own. Writes DIR/output-check.json. Exit 0 when everything holds.
+At 3840x2160 NVENC encodes in cells. Runs a daemon of its own. Writes DIR/output-check.json. Exit 0 when everything holds.
 """
 
 from __future__ import annotations
@@ -27,6 +28,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+from itertools import product
 from pathlib import Path
 
 import numpy as np
@@ -56,7 +58,7 @@ if plan["world"]:  # ten units before the cards, and as wide there as the frame
     camera = core.Camera(key="camera")
     camera.translation, camera.vertical_fov = (0.0, 0.0, 10.0), 2 * math.atan(0.4)
     s.add(P.Mobject(camera))
-# Then something small moves in the ground below the patches, which NVENC encodes as one strip of the picture.
+# Then something small moves in the ground below the patches, which NVENC encodes as one cell of the picture.
 dot = P.Square(side_length=0.1, fill_color="#FFFFFF", fill_opacity=1, stroke_width=0).move_to((-3, -3.91, 0))
 s.timeline = P.Sequential(*steps, P.Add(dot), dot.animate(run_time=0.5).shift(P.RIGHT * 6))
 if __name__ == "__main__":
@@ -74,8 +76,8 @@ if __name__ == "__main__":
     P.run(s)
 '''
 # range, matrix, transfer, primaries, chroma's place, as ffprobe names them (H.273).
-TAGS = {"sRGB": ("tv", "bt709", "iec61966-2-1", "bt709", "center"), "Rec.709": ("tv", "bt709", "bt709", "bt709", "center"),
-        "Display P3": ("tv", "bt709", "iec61966-2-1", "smpte432", "center"), "PQ": ("tv", "bt2020nc", "smpte2084", "bt2020", "topleft")}
+TAGS = {"sRGB": ("tv", "bt709", "iec61966-2-1", "bt709", "left"), "Rec.709": ("tv", "bt709", "bt709", "bt709", "left"),
+        "Display P3": ("tv", "bt709", "iec61966-2-1", "smpte432", "left"), "PQ": ("tv", "bt2020nc", "smpte2084", "bt2020", "topleft")}
 MASTERING = {"red_x": 0.68, "red_y": 0.32, "green_x": 0.265, "green_y": 0.69, "blue_x": 0.15, "blue_y": 0.06, "white_point_x": 0.3127,
              "white_point_y": 0.329, "min_luminance": 0.0001, "max_luminance": 1000.0}
 
@@ -114,15 +116,18 @@ def shown(ycc: np.ndarray, tags: dict[str, str]) -> np.ndarray:
     return LIGHT[tags["color_transfer"]](rgb) @ to_xyz(tags["color_primaries"]).T
 
 
-def nearest(xyz: np.ndarray, tags: dict[str, str]) -> np.ndarray:
-    """The codes nearest to it, by the same tags."""
+TIE = 0.03  # of a code: the rounding of a card's colour, kept in halves or as finely, moves a sample of PQ by up to about 0.02
+
+
+def nearest(xyz: np.ndarray, tags: dict[str, str], lean: tuple[float, float, float] = (0, 0, 0)) -> np.ndarray:
+    """The codes nearest to it, by the same tags; `lean` is added to the three before they are rounded."""
     light = np.maximum(xyz @ np.linalg.inv(to_xyz(tags["color_primaries"])).T, 0)
     p = (light * 203 / 10000) ** (2610 / 16384)
     v = {"iec61966-2-1": lambda: np.where(light <= 0.0031308, light * 12.92, 1.055 * light ** (1 / 2.4) - 0.055), "bt709": lambda: light ** (1 / 2.4),
          "smpte2084": lambda: ((3424 / 4096 + 2413 / 128 * p) / (1 + 2392 / 128 * p)) ** (2523 / 32)}[tags["color_transfer"]]()
     kr, kb = WEIGHTS[tags["color_space"]]
     y = v @ (kr, 1 - kr - kb, kb)
-    return np.round(np.stack([64 + 876 * y, 512 + 896 * (v[:, 2] - y) / 2 / (1 - kb), 512 + 896 * (v[:, 0] - y) / 2 / (1 - kr)], 1))
+    return np.round(np.stack([64 + 876 * y, 512 + 896 * (v[:, 2] - y) / 2 / (1 - kb), 512 + 896 * (v[:, 0] - y) / 2 / (1 - kr)], 1) + lean)
 
 
 def lab(xyz: np.ndarray) -> np.ndarray:
@@ -271,14 +276,15 @@ def main() -> int:
                      f"{what}: messages in {sum(n for _, n, _ in units)} units over {sum(key for key, _, _ in units)} key frames, up to "
                      f"{max(s for _, _, s in units)} slices a picture")
                 if sys.platform == "linux" and height == 2160:
-                    hold({1} < {s for _, _, s in units}, f"{what}: whole pictures and pictures of strips")
+                    hold({1} < {s for _, _, s in units}, f"{what}: whole pictures and pictures of cells")
                 far = ciede2000(want, lab(shown(patches(video), stated)))
                 worst = int(far.argmax())
                 best = ciede2000(want, lab(shown(nearest(light, stated), stated)))
+                either = np.max([ciede2000(want, lab(shown(nearest(light, stated, lean), stated))) for lean in product((-TIE, TIE), repeat=3)], 0)
                 measured[what] = {"bytes": result["encode"]["bitstream_bytes"], "past_99_of_100": float(np.percentile(far, 99)),
                                   "most": float(far.max()), "mean": float(far.mean()), "palette_most": float(far[:len(palette)].max()),
                                   "at": codes[worst], "past_1": int((far >= 1).sum()), "nearest_codes_most": float(best.max())}
-                hold((far < np.maximum(1, best + 0.01)).all(),
+                hold((far < np.maximum(1, either + 0.01)).all(),
                      f"{what}: {len(codes)} colours, {len(palette)} the palette's, are within {far.max():.3f} of the authored one (CIEDE2000; "
                      f"{far.mean():.3f} on average, {far[:len(palette)].max():.3f} at most of the palette's), the farthest {codes[worst]}; the nearest codes are "
                      f"within {best.max():.3f}, and {(far >= 1).sum()} colours are past 1")

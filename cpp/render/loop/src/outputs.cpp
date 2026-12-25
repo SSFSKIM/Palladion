@@ -88,7 +88,7 @@ Fragment plan(Out k, const PlanContext& pc) {
     p.uses.push_back({SlotRef::output(), Write, gpu::kStageCompute});
   }
   p.cost = cost_of(k, pc.device_class);
-  p.cut = CutAxis{output_axis(kind_of(k)), linear(k) ? kWideCells.pairs() : 1, std::nullopt};
+  p.cut = CutAxis{output_axis(kind_of(k)), finest_pairs(bits_of(k), linear(k) ? &kWideCells : nullptr), std::nullopt};
   Fragment f;
   if (linear(k)) {
     p.uses.push_back({SlotRef::own(0), Write, gpu::kStageCompute});
@@ -192,7 +192,7 @@ void record(Out k, RecordContext& c) {
       p.output = block;
       p.pitch = linear(k) ? surface_pitch(c.width, bits_of(k)) : x.width;
       const bool packed = linear(k) || (vk && packable(x.width));
-      const auto& group = packed ? abi::kWideGroup : abi::kNv12Group;
+      const auto& group = !packed ? abi::kNv12Group : bits_of(k) == 10 ? abi::kWideGroup10 : abi::kWideGroup;
       const auto threads = packed ? (x.width + 3) / 4 : nv12_threads(x.width);
       e->dispatch(c.pipelines[packed && k == Out::Nv12 ? 1 : 0], &p, sizeof p, groups(threads, group[0]), groups(units, group[1]));
     } else {
@@ -291,29 +291,32 @@ SlotTemplate row_cells_slot(const RowCells& of) {
 Judgement judge_row_cells(std::uint32_t, std::span<const std::span<const std::byte>>) { return {}; }
 
 RowHashes fold_row_cells(const RowCells& of, std::span<const std::byte> cells, std::uint32_t width, std::uint32_t height) {
-  static_assert(std::ranges::all_of(kRowCells, [](const RowCells& c) { return kRowBand % c.height == 0; }));
+  static_assert(std::ranges::all_of(kRowCells, [](const RowCells& c) { return kRowBand % c.height == 0 && kPlaceWidth % c.width == 0; }));
   if (cells.size() < row_cells_bytes(of, width, height)) throw std::invalid_argument("fewer cells than the picture's");
   const Extent e = even_extent(width, height);
   const std::size_t across = groups(e.width, of.width), down = groups(e.height, of.height);
-  RowHashes out(groups(e.height, kRowBand));
+  const std::size_t places = places_across(e.width), wide = kPlaceWidth / of.width;
+  RowHashes out(places * row_bands(e.height));
   for (std::size_t y = 0; y < down; ++y) {
-    // The halves add up apart, as in a cell: a band's hash is then the same however its blocks are shared out to cells.
-    std::uint32_t sum[2] = {};
-    for (std::size_t x = 0; x < across; ++x) {
-      std::uint32_t cell[2];
-      std::memcpy(cell, cells.data() + 8 * (y * across + x), 8);
-      sum[0] += cell[0], sum[1] += cell[1];
+    std::uint64_t* place = out.data() + y / (kRowBand / of.height) * places;
+    for (std::size_t x = 0; x < across; x += wide, ++place) {
+      // The halves add up apart, as in a cell: a place's hash is then the same however its blocks are shared out to cells.
+      std::uint32_t sum[2] = {std::uint32_t(*place), std::uint32_t(*place >> 32)};
+      for (std::size_t i = x; i < std::min(x + wide, across); ++i) {
+        std::uint32_t cell[2];
+        std::memcpy(cell, cells.data() + 8 * (y * across + i), 8);
+        sum[0] += cell[0], sum[1] += cell[1];
+      }
+      *place = std::uint64_t(sum[1]) << 32 | sum[0];
     }
-    std::uint64_t& band = out[y / (kRowBand / of.height)];
-    band = std::uint64_t(std::uint32_t(band >> 32) + sum[1]) << 32 | std::uint32_t(std::uint32_t(band) + sum[0]);
   }
   return out;
 }
 
 VideoRows video_rows(std::uint32_t bits, ir::OutputTransform output) {
   // videoTags (cpp/media/include/palladion/media/video.h): BT.709's luma weights Kr = 0.2126 and Kb = 0.0722, limited
-  // range (luma 219 codes from 16, chroma 224 about 128), applied to the sRGB-encoded R'G'B'. The rows as the present
-  // Converter's rows() makes them (cpp/media/src/convert.cpp): each coefficient in binary64, then rounded to binary32.
+  // range (luma 219 codes from 16, chroma 224 about 128), applied to the sRGB-encoded R'G'B'. Each coefficient is made
+  // in binary64, then rounded to binary32.
   // PQ's weights are BT.2020's, Kr = 0.2627 and Kb = 0.0593.
   const bool pq = output == ir::OutputTransform::Pq;
   const double kr = pq ? 0.2627 : 0.2126, kb = pq ? 0.0593 : 0.0722, kg = 1.0 - kr - kb;
@@ -363,13 +366,16 @@ abi::Rows abi::video_rows_block(std::uint32_t bits, ir::OutputTransform output) 
 //     fallback codes each texel twice). These are provisional active-clock estimates, not idle wake-up bounds.
 // One dispatch a chunk (Cost::dispatches 1): record makes exactly one.
 //       linear   pack32's work into device memory instead of Readback: charged as pack32.
-// The 10-bit samples of either surface form are charged as its 8-bit ones: on an L4 they took 84 ps a texel at most.
+//       10 bits  in either surface form 84 ps a texel at most on an L4 while chroma was a mean. Sharpened (samples10.slang) it takes
+//                up to 8 ps more (four shots at 1080p and 4K, 240 frames, medians of three), and is charged 36, which it took while
+//                luma was held over the group's barrier. apple_tile, untimed: those 36 scaled as the wide samples' figures are,
+//                2.1 times, doubled.
 //       wide     an output beside sRGB, each texel of which takes a matrix and a table from memory. vulkan_core: nine rounds on
 //                an L4 with its clocks asked for at 2040/6251 MHz, the worst round's median 0.153 / 0.651 ms, so 78 ps
 //                a texel; PQ, whose texels are counted as often as they are coded, 41 ps. apple_tile: 164 ps at most on
-//                the mini beside other work, doubled as the others are.
+//                the mini beside other work, doubled as the others are. Before chroma was sharpened, which is added.
 Cost output_cost(OutputKind k, gpu::DeviceClass c) { return cost_of(out_of(k), c); }
-Cost linear_surface_cost() { return cost_of(Out::Linear, gpu::DeviceClass::VulkanCore); }
+Cost linear_surface_cost(std::uint32_t bits) { return cost_of(bits == 10 ? Out::Linear10 : Out::Linear, gpu::DeviceClass::VulkanCore); }
 Cost wide_surface_cost(bool one_plane, gpu::DeviceClass c) { return cost_of(one_plane ? Out::LinearWide : Out::PlanesWide, c); }
 
 namespace {
@@ -379,12 +385,12 @@ Cost cost_of(Out k, gpu::DeviceClass c) {
   switch (k) {
     case Out::Rgba8: pixel_fs = apple ? 300'000 : 310'000; break;
     case Out::Nv12:
-    case Out::Linear:
-    case Out::Linear10: pixel_fs = apple ? 500'000 : 140'000; break;
-    case Out::LinearWide: pixel_fs = 80'000; break;
-    case Out::Planes:
-    case Out::Planes10: pixel_fs = apple ? 300'000 : 140'000; break;
-    case Out::PlanesWide: pixel_fs = apple ? 330'000 : 80'000; break;
+    case Out::Linear: pixel_fs = apple ? 500'000 : 140'000; break;
+    case Out::Linear10: pixel_fs = 140'000; break;
+    case Out::LinearWide: pixel_fs = 120'000; break;
+    case Out::Planes: pixel_fs = apple ? 300'000 : 140'000; break;
+    case Out::Planes10: pixel_fs = apple ? 450'000 : 140'000; break;
+    case Out::PlanesWide: pixel_fs = apple ? 480'000 : 120'000; break;
   }
   Cost cost;
   cost.fixed = fs(apple ? 6'500 * kNs : 8'000 * kNs);

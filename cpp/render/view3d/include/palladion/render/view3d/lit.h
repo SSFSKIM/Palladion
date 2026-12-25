@@ -4,11 +4,16 @@
 // sun with its width; so even with no shadow its pictures are not engine.view3d's to the bit, and it is a kind of its own.
 //
 //   inputs   the scene's surfaces given as a formula, as engine.view3d has them; engine.surfaces' product for the same view
-//            and step; the products that hold lamps' shares, in order, or none
+//            and step; the products that hold lamps' shares, in order, or none; and how much of the light from all round
+//            arrives (cpp/render/sky), or nothing, where nothing is in its way. Then the same of the nearest transparent
+//            surfaces, or nothing: engine.surfaces.front's products, those that fade before those of glass, where the frame
+//            has them (FrameData::front); the products of lamps' shares made from the first, then from the second; and of
+//            the light from all round, one each
 //   params   engine.view3d's
 //   product  engine.view3d's, in the same forms, so whatever reads a stored view reads this one
 //
-// Transparent surfaces and cards lie over it as over engine.view3d's view, and are lit without shadow.
+// Transparent surfaces and cards lie over it as over engine.view3d's view, lit by the same functions. All the light arrives
+// at a card, and at a transparent surface that the last three ports say nothing of: one behind another of its class.
 #pragma once
 #include <array>
 #include <cstdint>
@@ -27,6 +32,15 @@ inline constexpr char kLit[] = "engine.lit3d";
 ///   rest   words    the other surfaces', by Surface::index
 inline constexpr char kLampSharesForm[] = "lamp_shares.v1";
 enum LampSharesComponent : std::uint32_t { LampSharesLight, LampSharesRest };
+/// How much of the light from all round arrives (cpp/render/sky; shaders/sky/parts.slang): four halves a surface, of the
+/// light from overhead, from the horizon and from the ground, and of a fill's; and where the surface is open (Opens there),
+/// for what it mirrors.
+///   light         RGBA16Float  a pixel's first surface; where it shows nothing, nothing
+///   open, open 2  RGBA16Float  likewise
+///   rest          16 bytes     the other surfaces', all three, by Surface::index
+inline constexpr char kAroundForm[] = "around.v3";
+enum AroundComponent : std::uint32_t { AroundLightPart, AroundA, AroundB, AroundRest };
+inline constexpr std::uint32_t kAroundBytes = 16;  // of a record of the last
 inline constexpr std::uint32_t kNodeLamps = 3, kMostNodes = 3;  // lamps a node, nodes a frame
 /// arrives.slang's.
 struct LampShares {
@@ -41,6 +55,10 @@ static_assert(sizeof(LampShares) == 56);
 
 /// The lamps of a frame that cast and give light, by their places in Scene3::lamps, ascending.
 std::vector<std::uint32_t> casting_lamps(const scene::Scene3&);
+/// Whether a frame has a rectangle; and whether it has any lamp that engine.lit3d alone draws, shadows aside: one, or a sun
+/// of a stated width, whose highlight is as wide.
+bool has_panel(const scene::Scene3&);
+bool needs_lit(const scene::Scene3&);
 /// LampShares::where, for products that hold casting_lamps in order, kNodeLamps each.
 std::uint32_t shares_where(const scene::Scene3&);
 
@@ -49,9 +67,24 @@ std::uint32_t shares_where(const scene::Scene3&);
 /// one more parameter, last: the step whose lamps and sky light it, which may be another than the camera's.
 inline constexpr char kWideLit[] = "engine.lit3d.wide";
 
-/// The kinds; after register_surfaces_kind.
+/// The two again for a frame where a package's shader gives surfaces their material (cpp/render/materials): kinds of their own,
+/// so that no other frame's kernels have it in them. Each has one port more, `materials`, after engine.lit3d's: a product in
+/// kMaterialsForm made from the same surfaces, or nothing. Of the wide one the three ports before it are always empty.
+inline constexpr char kMaterialLit[] = "engine.lit3d.materials", kWideMaterialLit[] = "engine.lit3d.materials.wide";
+/// What makes it, of kSurfaces' product and of kWideSurfaces': engine.view3d's port and parameters (a wide one's), the
+/// surfaces, and the textures that shaders of the package make for those materials, in the order of scene::material_calls.
+inline constexpr char kMaterials[] = "engine.materials", kWideMaterials[] = "engine.materials.wide";
+/// The material of each surface that wears a shader, of the others nothing: palladion.shader's Material::packed.
+///   first  RGBA32Uint  a pixel's first surface
+///   rest   16 bytes    the others', by Surface::index
+inline constexpr char kMaterialsForm[] = "materials.v1";
+enum MaterialsComponent : std::uint32_t { MaterialsFirst, MaterialsRest };
+
+/// The kinds and their forms; after register_surfaces_kind.
 void register_lit_kind(graph::Registry&);
 /// Their implementations, for Vulkan alone, as register_view3d's.
 void register_lit(graph::Registry&, ViewStorage storage = ViewStorage::Stored, TileResolve tiles = TileResolve::PerFrame);
+/// Those of kMaterialLit and kWideMaterialLit, for a registry of a package that has such a shader.
+void register_material_lit(graph::Registry&, ViewStorage storage = ViewStorage::Stored, TileResolve tiles = TileResolve::PerFrame);
 
 }  // namespace palladion::render::view3d

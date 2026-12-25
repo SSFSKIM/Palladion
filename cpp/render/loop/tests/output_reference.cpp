@@ -276,8 +276,9 @@ std::vector<std::uint8_t> nv12(const Picture& p) {
   return out;
 }
 
-std::vector<std::uint16_t> p010(const Picture& p, SumOrder order, OutputTransform output) {
-  const Weights by = output == OutputTransform::Pq ? kBt2020 : Weights{};
+std::vector<std::uint16_t> p010(const Picture& p, OutputTransform output) {
+  const bool top_left = output == OutputTransform::Pq;
+  const Weights by = top_left ? kBt2020 : Weights{};
   const std::uint32_t w = p.width + (p.width & 1), h = p.height + (p.height & 1);
   std::vector<std::uint16_t> out(std::size_t(w) * h * 3 / 2);
   for (std::uint32_t y = 0; y < h; ++y)
@@ -285,17 +286,50 @@ std::vector<std::uint16_t> p010(const Picture& p, SumOrder order, OutputTransfor
       const Rgb v = value10(p, x, y, output);
       out[std::size_t(y) * w + x] = sample_of(luma_row(by), v.r, v.g, v.b);
     }
-  for (std::uint32_t y = 0; y < h; y += 2)
-    for (std::uint32_t x = 0; x < w; x += 2) {
-      const Rgb a0 = value10(p, x, y, output), a1 = value10(p, x + 1, y, output), b0 = value10(p, x, y + 1, output),
-                b1 = value10(p, x + 1, y + 1, output);
-      const Rgb s = output == OutputTransform::Pq ? sited(p, x, y, output)
-                    : order == SumOrder::Columns  ? add(add(a0, b0), add(a1, b1))
-                                                  : add(add(add(a0, a1), b0), b1);
-      const std::size_t at = std::size_t(h + y / 2) * w + x;
-      out[at] = sample_of(cb_row(by), s.r * 0.25f, s.g * 0.25f, s.b * 0.25f);
-      out[at + 1] = sample_of(cr_row(by), s.r * 0.25f, s.g * 0.25f, s.b * 0.25f);
-    }
+  // Cb, then Cr.
+  Row rows[2]{cb_row(by), cr_row(by)};
+  for (Row& r : rows)
+    for (float* v : {&r.r, &r.g, &r.b, &r.offset}) *v *= 4.0f;
+  const int across = int(w / 2), down = int(h / 2);
+  const auto at = [&](int bx, int by_, std::uint32_t i, std::uint32_t j) { return value10(p, 2 * std::uint32_t(bx) + i, 2 * std::uint32_t(by_) + j, output); };
+  for (int c = 0; c < 2; ++c) {
+    const Row& r = rows[c];
+    std::vector<float> plain(std::size_t(across) * std::size_t(down));
+    const auto block = [&](int bx, int by_) -> float& { return plain[std::size_t(by_) * std::size_t(across) + std::size_t(bx)]; };
+    const auto coded = [&](Rgb s, float by) { return ((s.r * by * r.r + s.g * by * r.g) + s.b * by * r.b) + r.offset; };
+    const auto column = [&](int x, int y, std::uint32_t i) { return coded(add(at(x, y, i, 0), at(x, y, i, 1)), 0.5f); };
+    const auto lesser = [](float u, float v) { return u > 0 ? std::max(std::min(u, v), 0.0f) : std::min(std::max(u, v), 0.0f); };
+    for (int y = 0; y < down; ++y)
+      for (int x = 0; x < across; ++x) {
+        if (top_left) {
+          block(x, y) = coded(sited(p, 2 * std::uint32_t(x), 2 * std::uint32_t(y), output), 0.25f);
+          continue;
+        }
+        const float left = column(x, y, 0), right = column(x, y, 1);
+        const float before = x % 8 ? column(x - 1, y, 1) : left - (x + 1 < across ? lesser(right - left, column(x + 1, y, 0) - right) : 0.0f);
+        block(x, y) = ((before + right) + 2.0f * left) * 0.25f;
+      }
+    // How much more the two neighbours along an axis have than block (x, y) has together.
+    const auto neighbours = [&](int x, int y, bool level) {
+      const float own = block(x, y);
+      const int n = level ? x : y, most = level ? across : down;
+      const auto change = [&](int to) { return (level ? block(to, y) : block(x, to)) - own; };
+      const bool low = n > 0, high = n + 1 < most, first = n % 8 == 0, last = n % 8 == 7;
+      float before = low && !first ? change(n - 1) : 0.0f, after = high && !last ? change(n + 1) : 0.0f;
+      const Rgb a = at(x, y, 0, 0), b = at(x, y, level ? 0 : 1, level ? 1 : 0), e = at(x, y, level ? 1 : 0, level ? 0 : 1), f = at(x, y, 1, 1);
+      const Rgb far = add(e, f), near = add(a, b);
+      const float rise = ((far.r - near.r) * r.r + (far.g - near.g) * r.g) + (far.b - near.b) * r.b;
+      if (low && first) before = lesser(-rise, -after);
+      if (high && last) after = lesser(rise, -before);
+      return before + after;
+    };
+    for (int y = 0; y < down; ++y)
+      for (int x = 0; x < across; ++x) {
+        const float code = block(x, y) - (neighbours(x, y, true) + neighbours(x, y, false)) * 0.125f;
+        out[std::size_t(h + std::uint32_t(y)) * w + 2 * std::size_t(x) + std::size_t(c)] =
+            std::uint16_t(std::uint16_t(std::clamp(std::floor(code + 0.5f), 0.0f, 1023.0f)) << 6);
+      }
+  }
   return out;
 }
 

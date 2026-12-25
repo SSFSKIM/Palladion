@@ -33,17 +33,33 @@ pld_gpu_shader_library(pld_motion_views_shaders NAMESPACE palladion::render::reg
   SOURCES "${_gen}/motion_views.slang")
 add_dependencies(pld_motion_views_shaders pld_motion_shaders)
 
-# Test only: isolate the production contraction pin from all other changes to
-# the composite. Same generated source, default contraction as in the RHI path.
-pld_gpu_shader_library(pld_motion_reference_shaders NAMESPACE palladion::render::regions::reference
-  SOURCES "${_gen}/motion.slang")
-
 # Motion blur looked up in two views (cpp/render/view3d's engine.shutter).
 file(RELATIVE_PATH _shutter_impl "${_gen}" "${CMAKE_CURRENT_SOURCE_DIR}/shutter.slang")
 file(CONFIGURE OUTPUT "${_gen}/shutter.slang" CONTENT
   "#include \"views.slang\"\n#include \"${_shutter_impl}\"\n")
 file(CONFIGURE OUTPUT "${_gen}/shutter_one.slang" CONTENT
   "#define ONE_LIGHT\n#include \"views.slang\"\n#include \"${_shutter_impl}\"\n")
+# The same over views that other nodes have made, and its part before they are lit.
+file(CONFIGURE OUTPUT "${_gen}/shutter_given.slang" CONTENT
+  "#define GIVEN\n#include \"views.slang\"\n#include \"${_shutter_impl}\"\n")
+file(CONFIGURE OUTPUT "${_gen}/shutter_given_one.slang" CONTENT
+  "#define GIVEN\n#define ONE_LIGHT\n#include \"views.slang\"\n#include \"${_shutter_impl}\"\n")
+# Their picture's kernels again, for the tiles that no overlay has anything in.
+foreach(_name shutter shutter_one shutter_given shutter_given_one)
+  file(CONFIGURE OUTPUT "${_gen}/${_name}_bare.slang" CONTENT "#define BARE\n#include \"${_name}.slang\"\n")
+endforeach()
+# And the three that write an encoder's samples in place of a picture (cpp/render/view3d/src/codes_step.h).
+foreach(_name shutter shutter_one shutter_given shutter_given_one)
+  foreach(_bits 8 10)
+    file(CONFIGURE OUTPUT "${_gen}/${_name}_codes${_bits}.slang" CONTENT "#define CODES ${_bits}\n#include \"${_name}.slang\"\n")
+    list(APPEND _codes "${_gen}/${_name}_codes${_bits}.slang")
+  endforeach()
+endforeach()
+file(CONFIGURE OUTPUT "${_gen}/shutter_motion.slang" CONTENT
+  "#define MOTION\n#include \"views.slang\"\n#include \"${_shutter_impl}\"\n")
 pld_gpu_shader_library(pld_shutter_shaders NAMESPACE palladion::render::regions::shaders NO_CONTRACT
-  SOURCES "${_gen}/shutter.slang" "${_gen}/shutter_one.slang")
+  SOURCES "${_gen}/shutter.slang" "${_gen}/shutter_one.slang" "${_gen}/shutter_given.slang" "${_gen}/shutter_given_one.slang"
+          "${_gen}/shutter_motion.slang" "${_gen}/shutter_bare.slang" "${_gen}/shutter_one_bare.slang" "${_gen}/shutter_given_bare.slang"
+          "${_gen}/shutter_given_one_bare.slang" ${_codes} shutter_tiles.slang
+  INCLUDES "${CMAKE_SOURCE_DIR}/shaders/graph" "${CMAKE_SOURCE_DIR}/shaders/tier1" "${CMAKE_SOURCE_DIR}/shaders/coverage2d")
 add_dependencies(pld_shutter_shaders pld_motion_shaders)

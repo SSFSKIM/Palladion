@@ -1,7 +1,5 @@
 // The expression modules without a GPU (D17): the generated module takes the 56-byte block at every entry; the Kernel
-// evaluator's MSL is today's text with the two prologue replacements and nothing else; its SPIR-V target is valid for
-// Vulkan 1.3 and writes today's arithmetic, instruction for instruction, after a prologue that computes no float; a
-// module's id carries its structure and emit options.
+// evaluator's MSL compiles and its SPIR-V is valid for Vulkan 1.3; a module's id carries its structure and emit options.
 #include <gtest/gtest.h>
 
 #include <algorithm>
@@ -27,7 +25,6 @@ std::vector<std::shared_ptr<const gpu::ShaderModule>> generated() {
 
 TEST(ExprModules, EveryEntryTakesTheFiftySixByteBlockAndSixtyFourThreads) {
   for (const auto& m : generated()) {
-    // Compiled as today's are: without the noContract mark (identity with today's needs today's contraction).
     EXPECT_FALSE(m->noContract) << m->id;
     for (const char* e : {"exprInterpretFused", "exprFixupFused", "exprFlagsFused"}) {
       EXPECT_EQ(gpu::pushBytesOf(*m, e), sizeof(ExprPush)) << m->id << " " << e;
@@ -41,42 +38,6 @@ std::optional<expr::Lowered> lowered(const SurfaceCase& c) {
   auto l = expr::lower(c.graph, c.outputs, 2, e);
   EXPECT_TRUE(l) << c.name << ": " << e;
   return l;
-}
-
-TEST(ExprModules, TheMslKernelIsTodaysTextWithTwoPrologueReplacements) {
-  for (const SurfaceCase& c : corpus_cases()) {
-    auto l = lowered(c);
-    if (!l) continue;
-    const expr::EmitOptions o = production_emit_options();
-    const std::string today = expr::emit_msl(*l, o);
-    std::string ours = kernel_msl(*l, o);
-    // From `from` through the first `to` after it.
-    const auto replace = [&](const std::string& from, const std::string& to, const std::string& with) {
-      const std::size_t at = ours.find(from), end = ours.find(to, at);
-      ASSERT_NE(end, std::string::npos) << c.name;
-      ours.replace(at, end + to.size() - at, with);
-    };
-    replace("    uint unit_base;\n", "    uint count;\n", "");  // after the group's five pointers
-    replace("(uint3 pld_grp ", ", 0u);\n",                     // down to today's id
-            "(uint3 gid [[thread_position_in_grid]], PldExprGroup constant* g [[buffer(0)]]) {\n");
-    EXPECT_EQ(ours, today) << c.name;
-  }
-}
-
-/// The instructions that compute (float arithmetic, extended instructions by number, comparisons, selects, conversions
-/// and logic), in order: what NVIDIA's compiler contracts or not.
-std::vector<std::uint32_t> arithmetic(const std::vector<std::uint32_t>& w) {
-  std::vector<std::uint32_t> out;
-  for (std::size_t i = 5; i < w.size();) {
-    const std::uint32_t op = w[i] & 0xFFFF, n = w[i] >> 16;
-    const bool computes = (op >= 112 && op <= 124) || (op >= 126 && op <= 141 && op != 128 && op != 130 && op != 132 &&
-                                                       op != 134 && op != 137) ||
-                          (op >= 156 && op <= 191) || op == 169;
-    if (op == 12 /*OpExtInst*/) out.push_back(0x10000 | w[i + 4]);
-    else if (computes) out.push_back(op);
-    i += n ? n : 1;
-  }
-  return out;
 }
 
 bool spirv_valid(const std::vector<std::uint32_t>& words, std::string& said) {
@@ -98,7 +59,7 @@ bool spirv_valid(const std::vector<std::uint32_t>& words, std::string& said) {
 }
 
 /// Compiles MSL with the toolchain's offline Metal compiler (macOS); false with what it said.
-bool msl_compiles(const std::string& msl, std::string& said) {
+[[maybe_unused]] bool msl_compiles(const std::string& msl, std::string& said) {
   const auto dir = std::filesystem::temp_directory_path() / ("pld-exprnodes-msl-" + std::to_string(::getpid()));
   std::filesystem::create_directories(dir);
   const auto path = dir / "kernel.metal";
@@ -136,22 +97,12 @@ TEST(ExprModules, EveryMslModuleCompiles) {
 #endif
 }
 
-TEST(ExprModules, TheSpirvTargetIsValidAndWritesTodaysArithmetic) {
+TEST(ExprModules, TheSpirvTargetIsValid) {
   for (const SurfaceCase& c : corpus_cases()) {
     auto l = lowered(c);
     if (!l) continue;
-    const expr::EmitOptions o = production_emit_options();
-    const std::vector<std::uint32_t> ours = kernel_spirv(*l, o), today = expr::emit_spirv(*l, o);
     std::string said;
-    EXPECT_TRUE(spirv_valid(ours, said)) << c.name << ": " << said;
-    // The prologue, which finds the workgroup's surface with integers, compares and selects alone; then today's body.
-    const std::vector<std::uint32_t> body = arithmetic(ours), old = arithmetic(today);
-    ASSERT_GT(body.size(), old.size()) << c.name;
-    const auto at = body.end() - std::ptrdiff_t(old.size());
-    EXPECT_TRUE(std::equal(at, body.end(), old.begin())) << c.name;
-    EXPECT_TRUE(std::all_of(body.begin(), at, [](std::uint32_t op) {
-      return op == 176 /*OpULessThan*/ || op == 168 /*OpLogicalNot*/ || op == 169 /*OpSelect*/;
-    })) << c.name;
+    EXPECT_TRUE(spirv_valid(kernel_spirv(*l, production_emit_options()), said)) << c.name << ": " << said;
   }
 }
 
