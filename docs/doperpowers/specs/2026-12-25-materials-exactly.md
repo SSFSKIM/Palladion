@@ -60,7 +60,7 @@ It is told, beside the point, how much light arrives (`Arriving`, next section),
 
 ## What arrives at a painted surface (`Arriving`)
 
-Numbers in cd/m2 are before the exposure. `Y` is luminance (.2126, .7152, .0722). For lamp `k`: `S_k(x)` its directions as seen from `x`, `R_k(l)` its radiance along `l` by colour (0 behind a one-sided panel; a ball's times its cone's share), `open_k(x, l)` the light page's `open` for it, `c_k` the unit direction to its middle: a sun's direction, the way to a rectangle's centre or a ball's (the light page's `m`). A lamp without a width is one direction, and the integrals become its one term.
+Numbers in cd/m2 are before the exposure. They are worked out where light is, over Rec. 2020's primaries, and told over sRGB's, as the colours that the author writes are: turned back by the inverse, so that `asLight(light.rest)` sends what came in. `Y` is the luminance of the light itself. For lamp `k`: `S_k(x)` its directions as seen from `x`, `R_k(l)` its radiance along `l` by colour (0 behind a one-sided panel; a ball's times its cone's share), `open_k(x, l)` the light page's `open` for it, `c_k` the unit direction to its middle: a sun's direction, the way to a rectangle's centre or a ball's (the light page's `m`). A lamp without a width is one direction, and the integrals become its one term.
 
     E_k(x, m) = ∫ over S_k of R_k(l) · max(m·l, 0) dl                  nothing in the way
     B_k(x, m) = ∫ over S_k of R_k(l) · open_k(x, l) · max(m·l, 0) dl   with everything in the way
@@ -70,7 +70,7 @@ Numbers in cd/m2 are before the exposure. `Y` is luminance (.2126, .7152, .0722)
 - `light = E_k(x, c_k) / π`, by colour: what a white matte surface sends that is square to the lamp's middle.
 - `arrives = Y(B_k(x, s n)) / Y(E_k(x, s n))`, `s = 1` where `n·c_k ≥ 0` and −1 below it; 0 where the denominator is 0. So a surface turned away is asked as if seen from the lamp's side: a leaf has the light on its back, and a closed body stands in its own way. With `s = −1` the rule for ways under the triangle takes `−g` for `g`. A lamp that casts no shadow: 1, or 0 where the denominator is 0.
 - `lit = arrives · clamp(facing, 0, 1)`. For a lamp that is near and large this isn't the light that lands, since `facing` knows its middle alone; what lands is `B_k(x, n) / π`, which is in `together`.
-- One that gives no light at that instant (hidden, or of no power): `arrives` 0, `light` 0, `toLamp = −n`, `facing` −1.
+- One that gives no light at that instant (hidden, or of no power), or that isn't for this surface (`Light.lights`): `arrives` 0, `light` 0, `toLamp = −n`, `facing` −1.
 
 **Of all lamps**
 - `together = Σ_k Y(B_k(x, n)) / max_k Y(E_k(x, c_k))`, over all, named or not. It can be above 1; 0 without a lamp.
@@ -78,9 +78,12 @@ Numbers in cd/m2 are before the exposure. `Y` is luminance (.2126, .7152, .0722)
 - `highlight = Σ_k ∫ over S_k of mirrored(v, l) · B(v) · R_k(l) · open_k(x, l) · max(n·l, 0) dl`, over all, by colour, with the surface's own `BaseColor`, `Metalness` and `Roughness`; of lamps alone, never of the sky or of other things.
 - `shine = Y(highlight) / max_k Y(E_k(x, c_k))`; 0 without a lamp.
 
+**A light's shares for what is matte and what glints** (`LightDiffuse` `d`, `LightSpecular` `g`, from the 52nd; both 1 unless stated): `d_k` multiplies `light`, `rest`, `unshaded` and both sides of `together`; `g_k` multiplies `highlight` and both sides of `shine`, so that a lamp for glints alone makes `shine` what it would be. `around` takes a sky's and a fill's `d`. `arrives` is of the shadow alone and takes neither.
+
 **From all round** (sky, environments and fill, after "What a sky sends on")
 - `around = (1/π) [∫ sky(l) · open(x, l) · max(n·l, 0) dl + fill · lean(n) · ∫ left(x, l) · max(n·l, 0) dl]`, by colour, over the half sphere of `n`: `left` the light page's sum for the fill, `lean(n) = max(0, 1 + g (n·t))` its factor for an automatic one. The share that a coat would mirror is not taken off.
 - `open = Y(around) / Y(the same with nothing in the way)`; 1 where there is no light from all round.
+- With all the light followed from surface to surface (`--light all`), the eye's own points are told the same as otherwise, without a fill: what comes from other surfaces is in none of these numbers *(choice: a step over a noisy number isn't the step over its mean; `around` could take it once it is settled before the shader is asked)*.
 
 ## Where the engine knowingly means something else today
 
