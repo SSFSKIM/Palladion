@@ -4,7 +4,8 @@ import numpy as np
 stage, w, h, out, *names = sys.argv[1:]; w, h = int(w), int(h)
 meta = open(f"{stage}/meta.txt").read().split("\n")
 kind = {int(l.split()[1]): l.split("/")[-1] for l in meta if l.startswith("body ")}
-frames = sorted(int(f[:-4]) for f in os.listdir(f"{out}/{names[0]}") if f.endswith(".f32") and "." not in f[:-4])
+of = lambda n: {int(f[:-4]) for f in os.listdir(f"{out}/{n}") if f.endswith(".f32") and "." not in f[:-4]}
+frames = sorted(set.intersection(of(os.environ.get("AGAINST") or "ref"), *(of(n) for n in names)))
 read = lambda n, f: np.fromfile(f"{out}/{n}/{f}.f32", np.float32).reshape(h, w, 3).clip(0, 1) * 255
 rows = {}
 for f in frames:

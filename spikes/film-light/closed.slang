@@ -81,6 +81,32 @@ void lampGives(uint4* lobes, Surface at, float width, uint instant, uint k, out 
     const eng::LampLight l = eng::lampLight<6u>(s, lobe, engLamp(S->lamps[instant * S->nlamps + k]));
     matte = l.diffusePart(), mirrored = l.mirroredPart();
 }
+// A point of a lamp for a shadow's ray, as towardsLamp's two numbers: taken by what comes from there, of a few that lie spread over the lamp and, for what is mirrored, a few where the
+// lobe's own ways meet it: each by what it brings over how likely both together are to name it.
+float2 pointOf(Lamp l, Surface q, float width, bool shiny, inout Rng rng) {
+    Surface m = q;
+    m.s.gloss = shiny ? 1.0 : 0.0, m.s.width = width;
+    const float2 first = rng.two();
+    if (l.kind == 0.0 || !shiny) return first;
+    float2 at = first;
+    float all_ = 0.0, pick = rng.one();
+    [loop] for (uint j = 0; j < 4u; ++j) {
+        float2 v = frac(first + float(j) * float2(0.7548776662, 0.5698402910));
+        if (j >= 2u) {
+            const float3 way = directionFrom(m, 0.0, v);
+            Towards x;
+            if (!meetsLamp(l, q.at, way, x)) continue;
+            v = nearestOf(l, q.at, way);
+        }
+        const Towards x = towardsLamp(l, q.at, v);
+        const Answer a = answerOf(m, x.way);
+        const float by = luminance(a.mirrored) / (x.density + a.density);
+        if (!(by > 0.0)) continue;
+        all_ += by;
+        if (pick * all_ < by) at = v, pick = pick * all_ / by; else pick = (pick * all_ - by) / max(all_ - by, 1e-30);
+    }
+    return all_ > 0.0 ? at : nearestOf(l, q.at, reflect(-q.v, q.n));
+}
 // What the lamps bring to a surface: `cells.closes` lamps by chance, each by about what it brings; its light in closed form; and one ray to a point of it that is taken by its share in that.
 float3 lampsSeen(Cells c, Surface q, float width, uint slot, uint instant, uint moment, inout Rng rng) {
     const uint n = min(S->nlamps, kLamps);
@@ -105,31 +131,8 @@ float3 lampsSeen(Cells c, Surface q, float width, uint slot, uint instant, uint 
         lampGives(c.lobes, q, width, instant, k, matte, mirrored);
         const float3 brings = shiny ? mirrored : matte;
         if (!any(brings > 0.0)) continue;
-        // Points spread over the lamp, and for what is mirrored one that the lobe's own ways meet: each by what it brings over how likely both together are to name it.
         const Lamp l = S->lamps[instant * S->nlamps + k];
-        Surface m = q;
-        m.s.gloss = shiny ? 1.0 : 0.0, m.s.width = width;
-        const float2 first = rng.two();
-        float2 at = first;
-        if (l.kind != 0.0) {
-            float all_ = 0.0, pick = rng.one();
-            [loop] for (uint j = 0; j < (shiny ? 4u : 1u); ++j) {
-                float2 v = frac(first + float(j) * float2(0.7548776662, 0.5698402910));
-                if (j >= 2u) {
-                    const float3 way = directionFrom(m, 0.0, v);
-                    Towards x;
-                    if (!meetsLamp(l, q.at, way, x)) continue;
-                    v = nearestOf(l, q.at, way);
-                }
-                const Towards x = towardsLamp(l, q.at, v);
-                const Answer a = answerOf(m, x.way);
-                const float b = shiny ? luminance(a.mirrored) : max(dot(x.way, q.n), 0.0), by = b / (x.density + (shiny ? a.density : 0.0));
-                if (!(by > 0.0)) continue;
-                all_ += by;
-                if (pick * all_ < by) at = v, pick = pick * all_ / by; else pick = (pick * all_ - by) / max(all_ - by, 1e-30);
-            }
-            if (!(all_ > 0.0)) at = nearestOf(l, q.at, reflect(-q.v, q.n));
-        }
+        const float2 at = pointOf(l, q, width, shiny, rng);
         light += brings * (sum / (w * float(c.closes)) * seesLamp(l, q, at, slot, instant, moment));
     }
     return light;
