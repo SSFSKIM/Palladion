@@ -166,7 +166,6 @@ inline std::shared_ptr<const graph::RegistrySnapshot> registry(const Options& o 
   std::string error;
   for (graph::Form f : {regions::overlay_tiled_form(), regions::picture_form()})
     if (!r.add_form(std::move(f), &error)) throw std::logic_error(error);
-  regions::add_package_picture(r);
   register_tiled_capture(r, stepped);
   overlay2d::Options other;
   other.line = false;
