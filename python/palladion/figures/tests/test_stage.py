@@ -92,6 +92,40 @@ def test_a_thing_in_its_hand_goes_with_it(file):
         girl["right hoof"]
 
 
+def test_hands_take_carry_put_down_and_hand_over(file, pld_ir, tmp_path):  # noqa: F811
+    s, girl, boy = P.Scene(fps=FPS), P.Figure(file), P.Figure(file)
+    boy.rotate(np.pi, axis=(0, 0, 1), about_point=(0, 0, 0)).shift((-.2, -.9, 0))
+    cup = P.Box(.04, .04, .08, key="cup").move_to((-.2, -.35, 1.15))
+    s.add(girl, boy, cup)
+    home, there, raised = np.array([-.2, -.35, 1.15]), np.array([-.05, -.3, 1.15]), np.array([-.2, -.45, 1.35])
+    s.play(P.Act(girl, {.6: {"right hand": {"at": cup, "with": "wrist", "by": (-.03, 0, .01), "holds": cup}, "gaze": cup}, 1.3: {"right hand": {"at": tuple(raised)}},
+                        2.1: {"right hand": {"at": tuple(there), "holds": None}}, 2.9: {"right hand": {"at": "right side"}}}))
+    assert np.allclose(cup.get_center(), there, atol=1e-4)  # as it was taken, whatever way the arm came
+    s.play(cup.animate.shift((0, 0, .1)), run_time=.5)
+    s.play(P.Act(girl, {.6: {"left hand": {"at": cup, "with": "wrist", "holds": cup}}, 1.2: {"left hand": {"at": (-.05, -.42, 1.35)}}}))
+    s.play(P.Act(boy, {.6: {"right hand": {"at": cup, "with": "wrist", "holds": cup}}, 1.4: {"right hand": {"at": (-.2, -.7, 1.2)}}}), P.Act(girl, {1.2: {"left hand": {"at": "left side"}}}))
+    s.wait(.2)
+    assert np.allclose(cup.get_center(), (-.2, -.7, 1.2), atol=2e-3)
+    assert [h for _, h in cup.__dict__["_lent"].hands] == ["right hand", "left hand", "right hand"]
+    at = np.array([[float.fromhex(v) for v in r["cup"]["world"][12:15]] for r in values(s, tmp_path, pld_ir)])
+    gone = np.linalg.norm(np.diff(at, axis=0), axis=1)
+    assert gone.max() < .16, np.flatnonzero(gone > .16)  # it never jumps, taken, let go or handed over
+    assert np.allclose(at[:12], home) and np.allclose(at[round(1.45 * FPS)], raised, atol=2e-3)
+    assert np.allclose(at[round(2.4 * FPS)], there, atol=2e-3)
+    assert np.allclose(at[-1], (-.2, -.7, 1.2), atol=2e-3)
+
+
+def test_what_is_held_is_a_thing_of_the_scene(file):
+    s, girl = P.Scene(fps=FPS), P.Figure(file)
+    a, b = P.Sphere(radius=.03).move_to((-.2, -.3, 1)), P.Sphere(radius=.03)
+    whole = P.Group(a, b).shift((0, 0, .1))
+    s.add(girl, whole)
+    s.play(P.Act(girl, {.5: {"right hand": {"at": a, "holds": a}}, 1: {"right hand": {"at": "chin" if "chin" in girl.plain.own_places else (0, -.3, 1.3)}}}))
+    s.to_wire()
+    with pytest.raises(ValueError, match="a thing of the scene, or None"):
+        girl.pose({"right hand": {"holds": "cup"}})
+
+
 def test_a_program_is_made_once_for_what_is_said(file, monkeypatch, tmp_path):
     monkeypatch.setenv("PALLADION_CACHE_DIR", str(tmp_path))
     from palladion import results

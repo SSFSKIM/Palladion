@@ -295,6 +295,8 @@ class Pose(_Mapping):
                     return b + name[len(a):]
             return name
 
+        if (mirror := getattr(self.of, "mirror", None)) is not None:  # controls that know their own sides (a solid figure's)
+            return Pose(mirror(self._says), self.of, self.figure)
         out = {}
         for (name, what), v in self._says.items():
             to = swapped(name, what)

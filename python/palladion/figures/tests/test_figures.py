@@ -70,6 +70,12 @@ def test_the_draft_knows_the_face_by_what_the_file_calls_its_shapes(figure):
         figure.pose({"noseSneer": 1})
 
 
+def test_a_pose_on_the_other_side(figure):
+    a = figure.pose({"right hand": {"at": "right side", "by": (.1, 0, .2), "fingers": (.6, .8, 0)}, "head": {"turn": .3, "nod": .1, "tilt": .2}, "mouthSmileLeft": .5, "left elbow": "out"})
+    b = figure.pose({"left hand": {"at": "left side", "by": (-.1, 0, .2), "fingers": (-.6, .8, 0)}, "head": {"turn": -.3, "nod": .1, "tilt": -.2}, "mouthSmileRight": .5, "right elbow": "out"})
+    assert dict(a.mirrored()) == dict(b) and a.mirrored().mirrored() == a
+
+
 @pytest.mark.parametrize("at", [(.1, -.35, 1.3), (-.2, -.2, 1.7), (.3, .1, .9)])
 def test_a_hand_is_where_it_is_put_and_its_arm_keeps_its_lengths(figure, at):
     S = figure.state({"right hand": {"at": at, "with": "wrist"}, "chest": {"turn": .2}})

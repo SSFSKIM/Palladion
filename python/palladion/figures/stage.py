@@ -301,11 +301,11 @@ class Figure(Posable, SpaceHandle):
     def _placed_whole(self, pose: Pose):
         """With what follows for goals it doesn't name: a hand is on one thing, and so are the eyes."""
         said = self._all_said()
-        plain, takes = self._apart({0.0: pose})
+        plain, takes = self._takes_apart({0.0: pose})
         steps = {}
-        if takes or self._carries(said):
+        if takes or self._in_hands(said):
             start = self._starts([Pose(plain[0.0], self._controls)])
-            steps = self._carried(plain, takes, start, lambda keys: self.plain.ways(keys, start))
+            steps = self._through_hands(plain, takes, start, lambda keys: self.plain.ways(keys, start))
         says = plain[0.0]
         look = says.pop(("gaze", "at"), None)
         keys = {0.0: Pose(says, self._controls)}
@@ -330,12 +330,12 @@ class Figure(Posable, SpaceHandle):
 
     def _ways_through(self, keys, start: Pose, *, blinks=(), begins=None, within=None, overlap=None, push=0.0, **_round) -> dict:
         F, c, seen = self.plain, self._controls, []
-        plain, takes = self._apart(keys)
+        plain, takes = self._takes_apart(keys)
         for t, says in plain.items():
             if ("gaze", "at") in says:
                 seen.append((float(t), says.pop(("gaze", "at"))))
         through = lambda keys: F.ways(keys, start, within=within, overlap=overlap, push=push, begins=begins)  # noqa: E731
-        steps = self._carried(plain, takes, start, through, overlap) if takes or self._carries(start) else {}
+        steps = self._through_hands(plain, takes, start, through, overlap) if takes or self._in_hands(start) else {}
         ways = through({t: Pose(says, c) for t, says in plain.items()}) | steps
         if not seen and not blinks:
             return ways
@@ -357,7 +357,7 @@ class Figure(Posable, SpaceHandle):
         return way.at(t) if isinstance(way, _Steps) else way(t) if isinstance(way, _Looking) else went(way, t)
 
     # What its hands take, carry and put down (`holding.py`).
-    def _apart(self, keys) -> tuple:
+    def _takes_apart(self, keys) -> tuple:
         """What poses say, and apart from it when a hand takes a thing or lets go: `[(seconds, hand, the thing or None)]`."""
         plain, takes = {}, []
         for t, p in keys.items():
@@ -369,7 +369,7 @@ class Figure(Posable, SpaceHandle):
             takes += [(float(t), hand, of) for hand, of in last.items()]
         return plain, sorted(takes, key=lambda e: (e[0], e[2] is not None))
 
-    def _carries(self, values) -> dict:
+    def _in_hands(self, values) -> dict:
         """What its hands hold, by the hand, as `values` has it, of a pose or of its trackers."""
         out, it = {}, self._itself
         for c, v in values.items():
@@ -379,14 +379,14 @@ class Figure(Posable, SpaceHandle):
                     out[of[1]] = c[1][0]
         return out
 
-    def _carried(self, plain, takes, start, through, overlap=None) -> dict:
+    def _through_hands(self, plain, takes, start, through, overlap=None) -> dict:
         """The ways of what is known of the things that its hands take and let go in an act. `plain`, what the poses say by their seconds, comes to say
         how a hand that holds something is held on its way: as it took it, and so that the thing, not the hand, is at the place it goes to."""
         F, it = self.plain, self._itself
         late = {**OVERLAP, **(overlap if isinstance(overlap, dict) else {} if overlap is None else dict.fromkeys(OVERLAP, overlap))}
         A, b = self._stands_at()
         size = np.linalg.norm(A[:, 0])
-        has, steps, lies = self._carries(start), {}, {}
+        has, steps, lies = self._in_hands(start), {}, {}
         value = lambda of, which: [steps[c][-1][1] if (c := ("holds", (of, which, i))) in steps else start.get(c, r) for i, r in enumerate(holding.REST[which])]  # noqa: E731
         pose = lambda v: (tuple(v[:3]), tuple(v[3:]))  # noqa: E731
 
@@ -459,8 +459,9 @@ class Figure(Posable, SpaceHandle):
         it._part(hand, still)
         r, node = it._reads(list(it._parts).index(hand + ", still" * still)), it.node
         x, y, z, w = (node.read("rotation", i) for i in range(4))
-        size = node.read("scale", 0)
-        return holding.on((tuple(node.read("translation", i) for i in range(3)), (w, x, y, z)), (tuple(size * v for v in r[:3]), tuple(r[3:7])))
+        size, half = node.read("scale", 0), node.read("angle") / 2
+        stands = holding.on((tuple(node.read("translation", i) for i in range(3)), (w, x, y, z)), ((0.0, 0.0, 0.0), (X.cos(half), 0.0, 0.0, X.sin(half))))
+        return holding.on(stands, (tuple(size * v for v in r[:3]), tuple(r[3:7])))
 
     def _numbered(self, values: dict, more=(), lies: dict | None = None) -> tuple:
         """Values with the goals that lie in the scene, those of `more` too, at the places where they are at this line of the script, for the plain

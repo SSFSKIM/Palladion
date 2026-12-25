@@ -101,7 +101,7 @@ HELD = [False]  # whether anything lies in a hand of a solid figure at some time
 
 def _in_hand(h, groups: list) -> list:
     """Points of what is round `h` as a hand has them that holds it."""
-    got = h.__dict__.get("_held") if HELD[0] else None
+    got = h.__dict__.get("_lent") if HELD[0] else None
     return groups if got is None else got.groups(groups)
 
 
@@ -121,7 +121,7 @@ _PROBE = np.vstack([np.zeros(3), np.identity(3)])
 def scene_affine(handle):
     """`(A, b)` with `x_scene = A x + b` for `handle`'s own coordinates (`b` may hold
     expressions), read through the same chain as every read; None when no owner holds it."""
-    if owner_of(handle) is None and not (HELD[0] and "_held" in handle.__dict__):
+    if owner_of(handle) is None and not (HELD[0] and "_lent" in handle.__dict__):
         return None
     (a, off), = to_scene(handle, [(_PROBE.copy(), (None, None, None))])
     return _affine(a, off)
@@ -206,7 +206,7 @@ def scene_linear(handle):
     from .frame import matmul3
 
     A, h = None, handle
-    if HELD[0] and "_held" in h.__dict__:
+    if HELD[0] and "_lent" in h.__dict__:
         (a, off), = _in_hand(h, [(_PROBE.copy(), (None, None, None))])
         A = _affine(a, off)[0]
     while (o := owner_of(h)) is not None:

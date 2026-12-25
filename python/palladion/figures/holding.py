@@ -145,7 +145,7 @@ class Held:
 def held(thing) -> Held | None:
     """What is known of a thing that some hand has or had, or of what it is a part of."""
     while _ANY[0] and thing is not None:
-        if (got := thing.__dict__.get("_held")) is not None:
+        if (got := thing.__dict__.get("_lent")) is not None:
             return got
         thing = membership.owner_of(thing)
     return None
@@ -160,7 +160,7 @@ def holding(thing) -> Held:
         a, b = membership.scene_affine(thing)
         if not (np.asarray(a).dtype != object and np.allclose(a, np.eye(3)) and not any(isinstance(v, X.Expr) or abs(v) > 1e-12 for v in b)):
             raise NotImplementedError(f"{thing!r} is a part of what is moved or turned as a whole, and a hand can't take it out of that: give the hand the whole, or add the part to the scene by itself")
-    got = thing.__dict__["_held"] = Held(thing)
+    got = thing.__dict__["_lent"] = Held(thing)
     _ANY[0] = membership.HELD[0] = True
     return got
 
@@ -173,7 +173,7 @@ def place(compiler) -> None:
     from palladion.mobject.handle import family_nodes
 
     for h in {id(h): h for h in compiler.__dict__.get("_reached") or compiler._declaring_handles()}.values():
-        of = h.__dict__.get("_held")
+        of = h.__dict__.get("_lent")
         if of is None or not of.hands or of.thing() is not h:
             continue
         nodes = [n for n in family_nodes([h], "holds") if not isinstance(n, Tracker)]

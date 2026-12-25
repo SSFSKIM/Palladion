@@ -282,6 +282,30 @@ class SolidControls(Controls):
                 out[name, k] = number(name, v.pop(k))
         return out | (self._drawing(name, v, number) if v else {})
 
+    @staticmethod
+    def mirror(says: Mapping) -> dict:
+        """What a pose says, on the other side: hands, feet, eyes and brows change sides, and so do places of the figure's own; what is in the middle turns
+        the other way. A point or a thing of the scene stays where it is."""
+        def other(n):
+            for a, b in (SIDES, SIDES[::-1]):
+                if n.startswith(a + " "):
+                    return b + n[len(a):]
+                if n.endswith(a.title()):
+                    return n[:-len(a)] + b.title()
+            return n
+
+        out = {}
+        for (name, what), v in says.items():
+            back = what in ("turn", "tilt", "x")
+            if isinstance(what, tuple):
+                if what[0] == "number":
+                    back, what = what[1] in ("mouthTurn", "look x"), ("number", other(what[1]))
+                elif what[0] in ("on", "by") and isinstance(what[1].at, str):
+                    what = what[0], Goal(other(what[1].at)), *what[2:]
+                back = back or what[0] in ("by", "fingers", "palm") and what[-1] == 0
+            out[other(name), what] = -v if back else v
+        return out
+
     def value_at_rest(self, control):
         name, what = control
         if isinstance(what, tuple) and what[0] in ("drawing", "number"):
