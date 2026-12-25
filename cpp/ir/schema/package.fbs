@@ -177,7 +177,7 @@ enum ReadChannel : ubyte {
   /// is while the camera moves. A WorldChoice that names no entry counts as 0 here. NaN only for a part that has no
   /// size.
   PlaceIn = 5,
-  /// Number `component` of a Rig's program (RigProgram.outputs): a bone's place, turn and size in the figure's own space,
+  /// Number `component` of a Rig's program (RigProgram.outputs, Rig.readings): a bone's place, turn and size in the figure's own space,
   /// for a node that a hand holds or that stands at the eyes. It waits for the inputs of the rig that reach that number, and
   /// for no other: who looks at the letter in her hand makes no circle. No frame.
   RigNumber = 6,
@@ -1115,7 +1115,14 @@ table SampledMesh {
 table Rig {
   program:ResourceRef (id: 0);  // a RigProgram
   inputs:[uint] (id: 1);        // which of the program's inputs are told, ascending; every other is at rest
-  values:ExprRef (id: 2);       // an output for each of them
+  values:ExprRef (id: 2);       // an output for each of them; absent where none is told
+  readings:[RigReading] (id: 3);  // what may be read of it (ReadChannel.RigNumber); in turn they are all of the program's outputs
+}
+/// Some of a rig's numbers that are read together: of a bone its place (3), its turn (a quaternion, w first) and its size (3).
+table RigReading {
+  name:string (id: 0);          // unique in its rig
+  count:uint (id: 1);
+  waits:[uint] (id: 2);         // the inputs that reach them, by their place in Rig.inputs, ascending: the program's steps say the same
 }
 
 /// A mesh that a rig bends. Its points are in the surface's own space, as the rig gives them: beside the rig it stands where the

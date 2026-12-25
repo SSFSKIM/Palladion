@@ -425,6 +425,7 @@ const char* channel_name(S::ReadChannel c) {
     case S::ReadChannel::PointsBox: return "points box";
     case S::ReadChannel::Seen: return "place before the camera";
     case S::ReadChannel::PlaceIn: return "place in another node's space";
+    case S::ReadChannel::RigNumber: return "number of a rig";
   }
   return "unknown channel";
 }
@@ -894,6 +895,7 @@ void RangeEvaluator::Impl::geometry(std::uint32_t i, const TypesetIndex& typeset
     case S::NodeKind::EdgePlace:
     case S::NodeKind::Table:
     case S::NodeKind::SampledField:
+    case S::NodeKind::Rig:
     case S::NodeKind::Copies:
     case S::NodeKind::Camera:
     case S::NodeKind::Light:
@@ -1669,6 +1671,7 @@ bool RangeEvaluator::Impl::instant_read(std::uint32_t r, const At& at, ir::Diagn
       return instant_box(e.node, at, e.frame, d);
     case S::ReadChannel::Seen: return unsupported(d, e.node, "where a layer is seen, by the camera, is not enclosed");
     case S::ReadChannel::PlaceIn: return unsupported(d, e.node, "where one layer stands for another is not enclosed");
+    case S::ReadChannel::RigNumber: return unsupported(d, e.node, "what a rig works out is not enclosed");
   }
   return invalid(d, e.node, "read " + std::to_string(r) + " has a channel or component this file does not know");
 }
@@ -1747,7 +1750,6 @@ bool RangeEvaluator::Impl::instant_property(std::uint32_t node, S::PropertyId id
     case S::PropertyId::EdgeSoftness:
     case S::PropertyId::Grain:
     case S::PropertyId::Shade:
-    case S::PropertyId::Strength:
     case S::PropertyId::FillColor:
     case S::PropertyId::FillOpacity:
     case S::PropertyId::StrokeColor:
@@ -2077,7 +2079,6 @@ std::optional<Vec4i> RangeEvaluator::Impl::property(std::uint32_t node, S::Prope
     case S::PropertyId::EdgeSoftness:
     case S::PropertyId::Grain:
     case S::PropertyId::Shade:
-    case S::PropertyId::Strength:
     case S::PropertyId::FillColor:
     case S::PropertyId::FillOpacity:
     case S::PropertyId::StrokeColor:
@@ -2162,6 +2163,7 @@ std::optional<Interval> RangeEvaluator::Impl::read_range(std::uint32_t r, std::i
     }
     case S::ReadChannel::Seen: return unsupported(d, e.node, "where a layer is seen, by the camera, is not enclosed"), std::nullopt;
     case S::ReadChannel::PlaceIn: return unsupported(d, e.node, "where one layer stands for another is not enclosed"), std::nullopt;
+    case S::ReadChannel::RigNumber: return unsupported(d, e.node, "what a rig works out is not enclosed"), std::nullopt;
   }
   return invalid(d, e.node, "read " + std::to_string(r) + " has a channel or component this file does not know"),
          std::nullopt;

@@ -41,6 +41,7 @@
 #include "palladion/eval/scene.h"
 #include "palladion/eval/tables.h"
 #include "palladion/eval/trail.h"
+#include "rigs.h"
 
 namespace palladion::eval {
 
@@ -532,6 +533,8 @@ struct NodePrep : SourcePrep {
     Bounds box(double along) const;
   };
   std::shared_ptr<const ShapePrep> shape;
+  std::shared_ptr<const RigPrep> rig;    // of a Rig
+  std::shared_ptr<const SkinPrep> skin;  // of a surface that one bends
   std::uint32_t shape_value = kNone;  // which of its values its colour by value follows
   /// A Surface coloured by value (package.fbs ColorBy), its range found where the build found it.
   struct ColorByPrep {
@@ -622,7 +625,7 @@ struct NodePrep : SourcePrep {
     return any_source([](const SourcePrep& s) { return bool(s.curve); });
   }
   bool source_timed() const {
-    return any_source([](const SourcePrep& s) { return s.timed(); });
+    return any_source([](const SourcePrep& s) { return s.timed(); }) || (skin && skin->rig->timed);
   }
   /// The points a box read or a capture takes of its path resource at that instant: none at the
   /// empty choice, nor for a slot's entry that is placed (its geometry is the placed path).
@@ -1210,6 +1213,9 @@ struct SceneEvaluator::Impl {
   /// The reads that share one computation, by (node, channel, frame): a box's (one subtree
   /// walk serves them all), and a World read's in a frame (one product of locals).
   std::map<std::tuple<std::uint32_t, S::ReadChannel, std::uint32_t>, std::vector<std::uint32_t>> read_groups;
+  /// Of the reads of rigs' numbers: what their inputs read, and what of the rig's program gives each (by read; empty without any).
+  std::vector<std::vector<std::uint32_t>> rig_reads;
+  std::vector<std::shared_ptr<const RigPartOf>> rig_parts;
   std::vector<std::vector<std::uint32_t>> children;
 
   // Captures (captures.h): the clips with the read graph's steps, and each of its
@@ -1561,6 +1567,8 @@ struct SceneEvaluator::Impl {
   /// does not declare (the external step stage, step_bake.h) is taken through this, as
   /// take_reads takes a declared one.
   double read_value(const ReadEntry& e, const StepScene& scene, const Activation& activation) const;
+  /// Read `r`'s number of a rig, what its inputs read having been taken.
+  double rig_number(std::uint32_t r, const StepScene& scene) const;
   /// The base value of node `node`'s `property` at `t`: what holds where no clip of its track
   /// is in force or held, and what a clip that starts from the current value with no
   /// predecessor starts from. A Morph's fill and stroke (C3 AD15): its bake's at the progress

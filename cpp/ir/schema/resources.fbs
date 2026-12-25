@@ -71,8 +71,7 @@ table RigProgram {
   args:[uint] (id: 3);
   curves:[RigCurve] (id: 4);
   outputs:[uint] (id: 5);       // the places of the numbers that a ReadChannel.RigNumber may read
-  output_names:[string] (id: 6);  // one each, for messages
-  parts:[RigPart] (id: 7);      // what bends each SkinnedMesh
+  parts:[RigPart] (id: 6);      // what bends each SkinnedMesh
 }
 /// eval/rig.h has the steps and what each means: below 256 `op` is an ExprOp over `count` numbers at once, from there on one of
 /// RigOp's, over turns (nine numbers, column after column) and matrices (twelve, their place last). `how`: which of its kinds.

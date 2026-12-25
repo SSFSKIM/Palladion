@@ -421,6 +421,8 @@ class Preparer {
   bool sum(std::uint32_t i, const std::string& what, SourcePrep& p);
   bool surface(std::uint32_t i, const S::ParametricSurface& s);
   bool shape(std::uint32_t i, const S::SampledMesh& s, std::uint32_t reads);
+  bool rig(std::uint32_t i);
+  bool skin(std::uint32_t i, const S::SkinnedMesh& s, std::uint32_t reads);
   bool color_by(std::uint32_t i, const S::ColorBy& c);
   /// Node i's path resource as the source of its path operations (NodePrep::ops_source); a
   /// candidate for the frame's choice of route when it can switch between the resource and its
@@ -739,6 +741,24 @@ bool Preparer::run() {
     if (!e_.clip_graph->check(pkg, d_)) return false;
     layers();
   }
+  if (auto waits = rig_waits(pkg, e_.graph, d_); !waits) return false;
+  else if (!waits->own.empty()) {
+    e_.rig_reads = std::move(waits->own), e_.rig_parts.resize(e_.rig_reads.size());
+    std::map<std::pair<std::uint32_t, std::uint32_t>, std::shared_ptr<const RigPartOf>> known;  // of a reading, by its first number
+    for (std::uint32_t r = 0; r < e_.rig_parts.size(); ++r) {
+      const S::Read& e = *comp_->reads()->Get(r);
+      if (e.channel() != S::ReadChannel::RigNumber) continue;
+      const RigPrep& rig = *e_.nodes[e.node()].rig;
+      std::uint32_t at = 0, n = 0;
+      for (const S::RigReading* of : *comp_->nodes()->Get(e.node())->kind_as_Rig()->readings()) {
+        at += n, n = of->count();
+        if (e.component() < at + n) break;
+      }
+      auto& part = known[{e.node(), at}];
+      if (!part) part = std::make_shared<const RigPartOf>(rig_part(rig.program, std::span(rig.outputs).subspan(at, n)));
+      e_.rig_parts[r] = part;
+    }
+  }
   e_.children.resize(count);
   for (std::uint32_t i = 0; i < count; ++i) e_.children[i] = e_.nodes[i].children;
   e_.content = e_.children;
@@ -980,6 +1000,8 @@ bool Preparer::node(std::uint32_t i) {
     case S::NodeKind::EdgePlace:
     case S::NodeKind::SampledField:
       return true;
+    case S::NodeKind::Rig:
+      return rig(i);
     case S::NodeKind::Copies: {
       const S::Copies& c = *n.kind_as_Copies();
       p.copies = std::make_shared<const NodePrep::CopiesPrep>(NodePrep::CopiesPrep{c.table(), nullptr, nullptr, {}});  // copies() has the rest
@@ -1488,6 +1510,10 @@ bool Preparer::geometry(std::uint32_t i) {
       if (const S::SampledMesh* sm = s.source_as_SampledMesh()) {
         if (reads & kReadsUv2) return lacks("a second set of (u, v), and a mesh whose points are given over time has one");
         return shape(i, *sm, reads);
+      }
+      if (const S::SkinnedMesh* sm = s.source_as_SkinnedMesh()) {
+        if (reads & kReadsUv2) return lacks("a second set of (u, v), and a mesh that a rig bends has one");
+        return skin(i, *sm, reads);
       }
       if (const S::MeshResource* mr = s.source_as_MeshResource()) {
         ir::Hash hash;
@@ -2588,6 +2614,10 @@ void SceneEvaluator::Impl::take_reads(std::span<const std::uint32_t> reads, cons
         take_group([&](std::uint32_t c) { return v[c]; });
         break;
       }
+      case S::ReadChannel::RigNumber:
+        take_reads(rig_reads[r], scene, activation);  // what its inputs read
+        scene.reads[r] = rig_number(r, scene);
+        break;
       default: {
         const std::array<double, 6> box = read_box(e, scene, activation);
         take_group([&](std::uint32_t c) { return box[c]; });
@@ -2646,6 +2676,11 @@ bool SceneEvaluator::Impl::mark_query_framed_box(std::uint32_t node) const {
       [&](std::uint32_t m) { query_framed_box[m] = 1; });
 }
 
+double SceneEvaluator::Impl::rig_number(std::uint32_t r, const StepScene& scene) const {
+  const RigPrep& rig = *nodes[read_entries[r].node].rig;
+  return rig_row(rig, *rig_parts[r], FrameGrid::seconds(scene.time), scene.reads)[rig.outputs[read_entries[r].component]];
+}
+
 double SceneEvaluator::Impl::read_value(const ReadEntry& e, const StepScene& scene,
                                         const Activation& activation) const {
   switch (e.channel) {
@@ -2656,6 +2691,7 @@ double SceneEvaluator::Impl::read_value(const ReadEntry& e, const StepScene& sce
       return relative(scene, e.node, e.frame, activation)[e.component];
     case S::ReadChannel::Seen: return seen(e.node, scene)[e.component];
     case S::ReadChannel::PlaceIn: return place_in(e.node, e.frame, scene, activation)[e.component];
+    case S::ReadChannel::RigNumber: return std::numeric_limits<double>::quiet_NaN();  // a declared one alone is worked out (take_reads)
     default: return read_box(e, scene, activation)[e.component];
   }
 }
@@ -3358,6 +3394,106 @@ std::shared_ptr<const SourcePrep::TimedCuts> SceneEvaluator::Impl::timed_cuts(co
   return s;
 }
 
+bool Preparer::rig(std::uint32_t i) {
+  if (e_.nodes[i].rig) return true;  // a skin has asked for it
+  const S::Rig& s = *comp_->nodes()->Get(i)->kind_as_Rig();
+  const auto* from = resource<S::RigProgram>(s.program(), "program", i);
+  if (!from) return false;
+  static std::atomic<std::uint64_t> ids{0};
+  auto out = std::make_shared<RigPrep>();
+  out->id = ++ids;
+  std::string problem;
+  out->program = read_rig(*from, problem);
+  if (!problem.empty()) return invalid(node_name(i) + ": its program " + problem, std::int32_t(i));
+  if (s.inputs()) out->told.assign(s.inputs()->begin(), s.inputs()->end());
+  if (!out->told.empty() && out->told.back() >= out->program.inputs) return invalid(node_name(i) + ": it is told an input that its program has not", std::int32_t(i));
+  if (from->outputs()) out->outputs.assign(from->outputs()->begin(), from->outputs()->end());
+  std::vector<std::uint32_t> outputs;
+  if (s.values() && s.values()->outputs()) outputs.assign(s.values()->outputs()->begin(), s.values()->outputs()->end());
+  if (!outputs.empty()) {
+    out->values = compile(outputs, 0, [&] { return node_name(i) + "'s inputs"; }, std::int32_t(i));
+    if (!out->values) return false;
+    out->timed = timed(outputs);
+  }
+  // A reading waits for all the inputs that reach it, or it would be taken before what it goes by.
+  std::size_t at = 0;
+  for (std::uint32_t k = 0; s.readings() && k < s.readings()->size(); ++k) {
+    const S::RigReading& r = *s.readings()->Get(k);
+    if (at + r.count() > out->outputs.size()) return invalid(node_name(i) + ": it has readings of more numbers than its program gives", std::int32_t(i));
+    for (const std::uint32_t input : rig_part(out->program, std::span(out->outputs).subspan(at, r.count())).inputs) {
+      const auto told = std::ranges::lower_bound(out->told, input);
+      if (told == out->told.end() || *told != input) continue;  // at rest
+      const std::uint32_t place = std::uint32_t(told - out->told.begin());
+      if (!r.waits() || std::ranges::none_of(*r.waits(), [&](std::uint32_t w) { return w == place; }))
+        return invalid(node_name(i) + ": its reading " + r.name()->str() + " does not say that it waits for input " + std::to_string(place) + ", which reaches it", std::int32_t(i));
+    }
+    at += r.count();
+  }
+  e_.nodes[i].rig = std::move(out);
+  return true;
+}
+
+bool Preparer::skin(std::uint32_t i, const S::SkinnedMesh& s, std::uint32_t reads) {
+  NodePrep& p = e_.nodes[i];
+  const std::string name = node_name(i);
+  ir::Hash hash;
+  const auto* mesh = resource<S::ShapeMesh>(s.mesh(), "mesh", i, &hash);
+  if (!mesh || !rig(s.rig())) return false;
+  if (auto why = shape_mesh_problem(e_.container->resource(s.mesh()->index())); !why.empty()) return invalid(name + ": its mesh resource " + why, std::int32_t(i));
+  SkinPrep out;
+  out.data = resource<S::SkinData>(s.skin(), "skin", i, &out.skin);
+  if (!out.data) return false;
+  if (auto why = skin_data_problem(e_.container->resource(s.skin()->index())); !why.empty()) return invalid(name + ": its skin " + why, std::int32_t(i));
+  const bool uvs = mesh->uvs() && mesh->uvs()->size();
+  const S::Surface& surface = *comp_->nodes()->Get(i)->kind_as_Surface();
+  if (surface.maps() && surface.maps()->size() && !uvs) {
+    d_.add(ir::code("SURFACE_MAP_INVALID"), name + ": its mesh has no coordinates for the images on it");
+    return false;
+  }
+  if ((reads & kReadsUv) && !uvs) {
+    d_.add(ir::code("SHADER_INVALID"), name + ": its material reads (u, v), and its mesh has none");
+    return false;
+  }
+  out.rig = e_.nodes[s.rig()].rig, out.rig_node = s.rig();
+  const auto* parts = resource<S::RigProgram>(comp_->nodes()->Get(s.rig())->kind_as_Rig()->program(), "program", s.rig())->parts();
+  if (!parts || s.part() >= parts->size()) return invalid(name + ": its rig has no part " + std::to_string(s.part()), std::int32_t(i));
+  const S::RigPart& part = *parts->Get(s.part());
+  if (part.joints()) out.joints.assign(part.joints()->begin(), part.joints()->end());
+  if (part.numbers()) out.numbers.assign(part.numbers()->begin(), part.numbers()->end());
+  if (6 * out.joints.size() != (out.data->boxes() ? out.data->boxes()->size() : 0)) return invalid(name + ": its skin has other joints than its rig's part " + std::to_string(s.part()), std::int32_t(i));
+  std::size_t numbers = 0, points = out.data->rest()->size() / 3;
+  for (std::uint32_t k = 0; out.data->stages() && k < out.data->stages()->size(); ++k) {
+    const S::SkinStage& stage = *out.data->stages()->Get(k);
+    if (const auto* q = stage.keys()) numbers = std::max<std::size_t>(numbers, std::size_t(q->first()) + q->begins()->size() - 1);
+    if (const auto* l = stage.lattice()) {
+      const std::uint32_t n = l->u() * l->v() * l->w();
+      numbers = std::max<std::size_t>(numbers, std::size_t(l->first()) + 24 + 3 * std::size_t(n));
+      out.lattices.push_back({l->first(), n});
+    }
+    if (stage.thickness()) points *= 2;
+    if (stage.keep()) points = stage.keep()->points()->size();
+    if (stage.divide()) return unsupported(name + ": its skin divides its faces, which is not drawn yet", std::int32_t(i));
+  }
+  if (numbers > out.numbers.size()) return invalid(name + ": its skin takes more numbers than its rig's part gives", std::int32_t(i));
+  if (points != mesh->points()) return invalid(name + ": its skin leaves " + std::to_string(points) + " points, and its mesh has " + std::to_string(mesh->points()), std::int32_t(i));
+  std::vector<std::uint32_t> places = out.numbers;
+  for (const std::uint32_t at : out.joints)
+    for (std::uint32_t k = 0; k < 12; ++k) places.push_back(at + k);
+  out.part = rig_part(out.rig->program, places);
+  out.points = mesh->points(), out.triangles = mesh->indices()->size() / 3;
+  out.vertices = mesh->vertices() && mesh->vertices()->size() ? mesh->vertices()->size() : out.points;
+  p.vertex_colors = surface.shader() == 0xFFFFFFFFu && mesh->colors() && mesh->colors()->size();
+  p.geometry = {NodeGeometry::Kind::Shape, hash};
+  // At rest, for who asks before an instant is worked out.
+  std::vector<double> row(out.rig->program.size);
+  std::ranges::copy(out.rig->program.numbers, row.begin());
+  run_rig(out.rig->program, row, out.part.steps);
+  p.geometry.bent = bent_by(out, row);
+  p.local_bounds = bent_box(out, *p.geometry.bent);
+  p.skin = std::make_shared<const SkinPrep>(std::move(out));
+  return true;
+}
+
 double NodePrep::ShapePrep::along(double seconds) const {  // tables.h, RowTable's rule
   const double flicks = std::nearbyint(seconds * double(kFlicksPerSecond));
   const double last = double(blocks.size() - 1);
@@ -3523,6 +3659,10 @@ void SceneEvaluator::Impl::run_geometry(const StepScene& scene, std::uint32_t i,
   } else if (p.shape) {
     n.geometry.along = p.shape->along(n[S::PropertyId::SampleTime][0]);
     local_bounds = p.shape->box(n.geometry.along);
+  } else if (p.skin) {
+    const RigPrep& rig = *p.skin->rig;
+    n.geometry.bent = bent_by(*p.skin, rig_row(rig, p.skin->part, seconds, scene.reads));
+    local_bounds = bent_box(*p.skin, *n.geometry.bent);
   } else if (p.surface_varies) {
     local_bounds = surface_bounds(*p.surface, p.kernel, seconds, scene.reads, p.surface_reads);
   } else if (from.expr_path.per_instant) {  // C3 AD6: its points now, its live reads taken (run_step)
