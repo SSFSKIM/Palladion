@@ -390,7 +390,8 @@ std::shared_ptr<loop::Described> FrameMaker::make(
   const bool worn = description->scene3 && std::ranges::any_of(description->scene3->runs, [](const auto& p) { return p.run->shaded; });
   if (worn) {
     if (preset.group(view3d::kMaterialLit).empty())
-      return refuse("a surface wears a shader of the package (ShaderMaterial), which this engine draws on Vulkan alone so far");
+      return refuse("a surface wears a shader of the package (ShaderMaterial), which is drawn on Vulkan alone so far, and there by a registry that has "
+                    "the package's shaders (add_shaders)");
     roots.lit = true;
   }
   regions::Producers data;

@@ -202,6 +202,7 @@ loop::EngineJob make_job(gpu::Device& device, const ir::Hash& build, std::string
   Parts with = parts;
   with.rays = device.facts().rays.enabled;
   job.registry = make_registry(device.deviceClass(), with);
+  if (parts.shaders) job.registry = add_shaders(*job.registry, parts.shaders);
   job.preset = make_preset(preset, *job.registry, device, change);
   job.pipelines = warm_pipelines(*job.registry, *job.preset, device);
   job.renderEpoch = render_epoch(build, *job.registry, device);
