@@ -20,7 +20,7 @@ public struct Ray {
     public float3 at(float s) { return from + s * towards; }
     public float pixel(float s) { return width + spread * s; }
     public float lens(float s) { return opening * abs(1.0 - s / sharp); }
-    public bool empty { get { return !(near < far); } }
+    public property bool empty { get { return !(near < far); } }
 
     // The part of it between two distances, in a ball, in a box: to march through what is there and through nothing else. One that
     // misses is `empty`, and a march along it goes nowhere.
@@ -164,26 +164,25 @@ public bool drawAlong<T : IAlongRay>(T.Params p, Ray ray, uint seed, float light
     end = float4(0.0);
     if (ray.empty || !(cover > 0.0)) return false;
     gUnit = ray.unit, gLight = light * cover, gCover = cover, gMarches = 0u, gTold = 1u;
-    const Along all = T.eval(p, ray, seed);
+    const Along whole = T.eval(p, ray, seed);
     gTold = 0u;
     const BodyRange range = {least, per};
-    if (!any(all.light > 0.0) && all(all.through >= 1.0)) return false;
+    if (!any(whole.light > 0.0) && all(whole.through >= 1.0)) return false;
     if (gMarches == 1u) {
         end = gWalk.end(range, record);
         return true;
     }
     Piece piece[kPieces];
-    [ForceUnroll] for (uint k = 0u; k < kPieces; ++k) piece[k].to = ray.far, piece[k].is = all;
+    [ForceUnroll] for (uint k = 0u; k < kPieces; ++k) piece[k].to = ray.far, piece[k].is = whole;
     for (uint many = 1u; many < kPieces; ++many) {
         // The one with the most in it, light and cover each as a share of all.
-        const float sum = max(all.light.r + all.light.g + all.light.b, 1e-30);
+        const float sum = max(whole.light.r + whole.light.g + whole.light.b, 1e-30);
         float most = -1.0, before = ray.near, low = ray.near, high = ray.far;
         uint which = 0u;
         [ForceUnroll] for (uint k = 0u; k < kPieces; ++k) {
-            if (k >= many) break;
             const Along a = piece[k].is;
             const float share = max((a.light.r + a.light.g + a.light.b) / sum, 1.0 - coverOf(a.through));
-            const bool wide = piece[k].to - before > 1e-4 * max(abs(before), 1e-6);
+            const bool wide = k < many && piece[k].to - before > 1e-4 * max(abs(before), 1e-6);
             if (wide && share > most) most = share, which = k, low = before, high = piece[k].to;
             before = piece[k].to;
         }

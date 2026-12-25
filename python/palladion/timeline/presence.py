@@ -2348,8 +2348,8 @@ def _changes(target, memo: dict) -> bool:
 
 
 def _materials(nodes) -> list:
-    """The shaders that surfaces among `nodes` are made of."""
-    return [n.shader for n in nodes if isinstance(n, Surface) and n.shader is not None]
+    """The shaders that surfaces among `nodes` are made of, and that draw things in space."""
+    return [n.shader for n in nodes if isinstance(n, (Surface, Density)) and n.shader is not None]
 
 
 def _reads_in_scene(root: Node, extra) -> list:

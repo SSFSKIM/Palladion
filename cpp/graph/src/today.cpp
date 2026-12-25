@@ -7,6 +7,7 @@
 #include <span>
 
 #include "palladion/graph/preset.h"
+#include "palladion/scene/hashes.h"
 #include "palladion/render/exprnodes/groups.h"
 
 namespace palladion::graph {
