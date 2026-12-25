@@ -47,6 +47,7 @@ struct Scene {
   Daemon daemon;
   fs::path pkg;
   std::string hash;
+  std::uint32_t w = kW, h = kH;  // of what the methods below ask for
   explicit Scene(std::int64_t frames = 8) : Scene(sliding_square(frames)) {}
   explicit Scene(const std::vector<std::uint8_t>& package) {
     daemon.roots.cache = daemon.dir / "cache";
@@ -56,7 +57,7 @@ struct Scene {
   const W::RenderReply* render(const fs::path& out, bool cache = true, bool reuse = true,
                                const std::vector<std::int64_t>* frames = nullptr, bool entity = false) {
     flatbuffers::FlatBufferBuilder b;
-    b.Finish(W::CreateRenderRequestDirect(b, schema_id(), pkg.c_str(), W::CreateRenderSettingsDirect(b, "preview", kW, kH),
+    b.Finish(W::CreateRenderRequestDirect(b, schema_id(), pkg.c_str(), W::CreateRenderSettingsDirect(b, "preview", w, h),
                                           out.c_str(), frames, reuse, entity, hash.c_str(), cache));
     return daemon.call<W::RenderReply>("render", b);
   }
@@ -64,19 +65,19 @@ struct Scene {
                              const char* preset = "preview", const char* overlay = nullptr) {
     flatbuffers::FlatBufferBuilder b;
     b.Finish(W::CreateFrameRequestDirect(b, schema_id(), pkg.c_str(), hash.c_str(),
-                                         W::CreateRenderSettingsDirect(b, preset, kW, kH, overlay), f, out.c_str(), cache, renderer));
+                                         W::CreateRenderSettingsDirect(b, preset, w, h, overlay), f, out.c_str(), cache, renderer));
     return daemon.call<W::FrameReply>("frame", b);
   }
   const W::SheetReply* sheet(const fs::path& out, const char* renderer) {
     flatbuffers::FlatBufferBuilder b;
-    b.Finish(W::CreateSheetRequestDirect(b, schema_id(), pkg.c_str(), W::CreateRenderSettingsDirect(b, "preview", kW, kH),
+    b.Finish(W::CreateSheetRequestDirect(b, schema_id(), pkg.c_str(), W::CreateRenderSettingsDirect(b, "preview", w, h),
                                          out.c_str(), 4, 2, 32, hash.c_str(), true, nullptr, false, 1, 0, -1, nullptr, renderer));
     return daemon.call<W::SheetReply>("sheet", b);
   }
   const W::ChunkPlanReply* chunk_plan(const char* renderer, const char* preset = "preview", const char* sink = "readback") {
     flatbuffers::FlatBufferBuilder b;
     b.Finish(W::CreateChunkPlanRequestDirect(b, schema_id(), pkg.c_str(), hash.c_str(),
-                                             W::CreateRenderSettingsDirect(b, preset, kW, kH), sink, renderer));
+                                             W::CreateRenderSettingsDirect(b, preset, w, h), sink, renderer));
     return daemon.call<W::ChunkPlanReply>("chunk_plan", b);
   }
   // All of a plan's chunks, under `out`.
@@ -87,7 +88,7 @@ struct Scene {
     std::vector<flatbuffers::Offset<W::ChunkSpec>> v;
     for (const auto* c : *plan.chunks()) v.push_back(W::CreateChunkSpecDirect(b, c->first(), c->count(), c->key()->c_str()));
     b.Finish(W::CreateChunkEncodeRequestDirect(b, schema_id(), pkg.c_str(), hash.c_str(),
-                                               W::CreateRenderSettingsDirect(b, "preview", kW, kH), sink,
+                                               W::CreateRenderSettingsDirect(b, "preview", w, h), sink,
                                                plan.render_epoch()->c_str(), &v, out.c_str(), nullptr, cache, cache_write, renderer));
     return daemon.call<W::ChunkEncodeReply>("chunk_encode", b);
   }
@@ -103,7 +104,7 @@ struct Scene {
   const W::KeysReply* keys_of(F make, const char* renderer = nullptr) {
     flatbuffers::FlatBufferBuilder b;
     const std::vector<flatbuffers::Offset<W::FrameDescriptor>> frames = make(b);
-    b.Finish(W::CreateKeysRequestDirect(b, schema_id(), pkg.c_str(), W::CreateRenderSettingsDirect(b, "preview", kW, kH),
+    b.Finish(W::CreateKeysRequestDirect(b, schema_id(), pkg.c_str(), W::CreateRenderSettingsDirect(b, "preview", w, h),
                                         &frames, hash.c_str(), renderer));
     return daemon.call<W::KeysReply>("keys", b);
   }
@@ -339,6 +340,7 @@ TEST(CacheJobsGpu, TheReadbackStreamIsTheRawFramesBitForBit) {
 TEST(CacheJobsGpu, TheHardwareStreamOnTheZeroCopyPathAndFromTheCache) {
   if (!have_device()) GTEST_SKIP();
   Scene s(24);
+  s.w = 320, s.h = 180;  // NVENC takes no 64x36
   const auto* plan = s.chunk_plan("present", "preview", "hardware");
   ASSERT_TRUE(plan->outcome()->ok()) << diagnostics(plan->outcome());
   ASSERT_EQ(plan->chunks()->size(), 1u);
