@@ -809,6 +809,18 @@ def test_what_a_shader_is_made_of_is_cut_too(scene) -> None:
     assert schema.PropertyId.CutColor in [node.Properties(k).Id() for k in range(node.PropertiesLength())]
 
 
+@pytest.mark.parametrize("animated", [True, False])
+def test_a_colour_said_later_takes_no_shader_from_the_faces_before(scene, animated) -> None:
+    from palladion.shader.tests.test_materials import marble
+
+    ball, told = (P.Sphere(material=marble(), **more).cut_by(P.HalfSpace(P.UP)) for more in ({}, {"inside": P.BLUE}))
+    scene.add(ball, told)
+    scene.wait(.1)
+    with pytest.raises(NotImplementedError, match="its cut faces show its material's own inside"):
+        scene.play(ball.animate.set(inside=P.RED)) if animated else ball.set(inside=P.RED)
+    scene.play(told.animate.set(inside=P.RED)) if animated else told.set(inside=P.RED)
+
+
 def test_a_polyhedron_put_together_before_it_is_cut_is_one_body_where_its_faces_come_at_once(built, scene) -> None:
     it = P.Polyhedron(CORNERS, SIDES)
     scene.play(P.FadeIn(it))

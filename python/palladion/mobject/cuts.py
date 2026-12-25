@@ -1003,6 +1003,9 @@ def from_own(h) -> None:
     if any(m.kind == "color" for m in h.node.maps):
         raise NotImplementedError(f"{h!r}: the colour of its cut faces is the middle colour of its image, from which none can change "
                                   "yet: give it one where it is made, `inside=`")
+    if h.node.shader is not None:
+        raise NotImplementedError(f"{h!r}: its cut faces show its material's own inside, from which no colour changes yet: give it "
+                                  "`inside=` where it is made, or have the material's values say it, `material.animate.set(...)`")
     state = script()
     now = h if state is None else state.state(h)
     own = h.node.base("base_color")
