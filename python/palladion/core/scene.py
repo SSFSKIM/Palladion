@@ -990,11 +990,9 @@ class _Emitter:
         b = self.b
         # A timeline can settle a Path to ExprPath's tuple of coordinates
         # once clips are known. Keep the node (its key, reads and tracks).
-        settled = getattr(n, "settled", None)  # the points of an ExprPath that all came to numbers
-        if isinstance(settled, bool):  # Node.settled, a layout's
-            settled = None
-        if settled is not None or isinstance(n, N.Path) and not isinstance(n.points, tuple):
-            fields = [(fb.PathDataAddVerbs, n.verbs), (fb.PathDataAddPoints, n.points if settled is None else settled)]
+        points = getattr(n, "points_in_numbers", None)  # of an ExprPath whose points all came to numbers
+        if points is not None or isinstance(n, N.Path) and not isinstance(n.points, tuple):
+            fields = [(fb.PathDataAddVerbs, n.verbs), (fb.PathDataAddPoints, n.points if points is None else points)]
             if getattr(n, "widths", None) is not None:
                 if 2 * len(n.widths) != len(n.points):
                     raise SceneInvalid(f"{_named(n)} has {len(n.widths)} widths for {len(n.points) // 2} points", n.site)
