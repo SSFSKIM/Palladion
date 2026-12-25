@@ -30,10 +30,12 @@ def sides_for(radius: float) -> int:
 
 class Shape(tuple):
     """`(points, triangles, normals)`, kept and shared, so never written to; `mesh` is it as the core takes it. `uvs`: u and
-    v for each point, where the shape has a place for an image; `closes`: whether u and v come round to where they began."""
+    v for each point, where the shape has a place for an image; `closes`: whether u and v come round to where they began;
+    `body`: whether it bounds a body."""
 
-    def __new__(cls, points, triangles, normals, uvs=None, closes=(False, False)):
+    def __new__(cls, points, triangles, normals, uvs=None, closes=(False, False), body=True):
         self = super().__new__(cls, (points, triangles, normals))
+        self.body = body
         self.closes = closes
         self.uvs = None if uvs is None else np.ascontiguousarray(uvs, np.float64).reshape(-1)
         if uvs is not None:
@@ -133,7 +135,7 @@ def cone(n: int, base: bool = True):
     if base:
         shape = join(shape, turned([(0, -.5), (1, -.5)], [(0, -1), (0, -1)], n))
         uvs = np.vstack([uvs, _wrapped([(0, -1), (1, -1)], n)])
-    return Shape(*shape, uvs, (True, False))
+    return Shape(*shape, uvs, (True, False), base)
 
 
 @functools.lru_cache(64)
@@ -141,7 +143,7 @@ def standing(make, n: int):
     """A cylinder's or a cone's mesh whose middle, here its foot, is the origin: a line drawn on from its start."""
     shape = make(n)
     points, triangles, normals = shape
-    return Shape(points + (0.0, 0.0, 0.5), triangles, normals, shape.uvs, shape.closes)
+    return Shape(points + (0.0, 0.0, 0.5), triangles, normals, shape.uvs, shape.closes, shape.body)
 
 
 @functools.lru_cache(64)

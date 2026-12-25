@@ -128,6 +128,8 @@ enum PropertyId : ushort {
   Grain = 60,        // 1: how far a grain breaks up an Edge, or the ways between a gradient's colours, from 0 to 1
   SampleTime = 61,    // 1: of a SampledField, the seconds along its samples, the first at 0. Unread where it has none
   Strength = 62,      // 1: of a Density, how much of it there is (Density says of what). Base 1; below 0 counts as 0
+  CutColor = 63,      // 3: linear: of a Surface that is a body, the colour of its cut faces. Where it is not stated: its
+                      // BaseColor times the mean of its colour image, in linear light and weighted by its alpha
 }
 
 /// A property's base value. A node's properties are sorted by id, unique.
@@ -1117,7 +1119,32 @@ table Surface {
   /// and Emission are then not read, and BaseColor is the one colour that a Fill sees. Not on display-referred
   /// content, nor beside color_by, maps or opacity below 1; a mesh has what the type `reads`.
   shader:uint = 4294967295 (id: 8);
+  /// It bounds a body, which lies where the surface winds around a point more than zero times, in the surface's own space:
+  /// where a Cutter takes part of it away, the face that is left is filled. Else it is a sheet, whose back shows there.
+  body:bool (id: 9);
+  /// Of a Surface that bounds a body only together with others, as a model's skin in two materials or the faces of a
+  /// polyhedron do: the first of them, which states `body` and names none itself; else 0xFFFFFFFF. Their triangles taken
+  /// together then wind around the body, and its cut faces look as the first says. The same Cutters act on all of them
+  /// (CUT_INVALID). While the first is not drawn the others are sheets.
+  body_with:uint = 4294967295 (id: 10);
 }
+
+/// Takes away what lies inside it from the solids whose nodes name it (Node.cut_by). It draws nothing. Its node carries it:
+/// place, turn, size and skew, all animated, wherever in the tree the node stands. One that is not visible, or is flattened
+/// to nothing, takes nothing away.
+///
+/// What is left of a body is the closure of what lies in it and in none of its Cutters. A cut face has the body's
+/// Roughness, Metalness and Opacity, its CutColor and no images, and looks towards the Cutter. It glows as the skin does: by
+/// the body's Emission times the mean of its Emission image, and where CutColor is stated by that times the largest of the three. Where a point lies in several
+/// bodies that one Cutter cuts, the one of the smallest volume shows there: the volume of its shape at that instant, times its
+/// transform's determinant at the frame; of equal ones the later in the paint order.
+enum CutterShape : ubyte {
+  HalfSpace = 0,  // z > 0
+  Box = 1,        // |x|, |y|, |z| < 1/2
+  Ball = 2,       // |p| < 1/2
+  Cylinder = 3,   // x^2 + y^2 < 1/4, |z| < 1/2
+}
+table Cutter { shape:CutterShape (id: 0); }
 
 enum Projection : ubyte { Perspective = 0, Orthographic = 1 }
 
@@ -1341,6 +1368,7 @@ union NodeKind {
   Shader, ShaderValue, Table, FieldPaint, FieldSet, Form, FormLamp, FormPaint, FormLight, RestMesh,
   Edge, EdgePlace, Copies, SampledField,
   Density,
+  Cutter,
 }
 
 /// How 2D content sits in the frame. Inherit takes the parent's; a root that
@@ -1456,6 +1484,10 @@ table Node {
   /// (LAYER_INVALID, LAYER_UNSUPPORTED): on what is not drawn in 2D on the screen, on a node outside the view group of a
   /// scene that has one, inside another node that has some, and under anything that makes one picture of several.
   world:[WorldLayer] (id: 18);
+  /// Cutters that act on this node and all below it, beside those named above it. At most four act on one Surface. Refused by
+  /// name (CUT_INVALID, CUT_UNSUPPORTED): one that is no Cutter or is named twice, and what is drawn in 2D below the node.
+  /// A Density below it is not cut: the glow of a solid stays that of the whole one.
+  cut_by:[uint] (id: 19);
 }
 
 /// A node placed by avoidance (C3 V8 M4, AD11): at frame 0 and at each re-choice pose

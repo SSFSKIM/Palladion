@@ -6,7 +6,7 @@
 // blocks of 256 (copiesBlocks, copiesStarts, copiesBefore); copiesWrite, one unit a group; copiesArguments.
 static const uint kFold = 32768;  // workgroups along x
 static const uint kNone = 0xFFFFFFFFu, kBlock = 256;
-static const uint kRunFrom = 12;  // of Chunk::looks and places
+static const uint kRunFrom = 13;  // of Chunk::looks and places
 
 struct Chunk { uint draw, place, looks, places, mesh, indices, triangles; };  // shade.slang's
 struct Place {

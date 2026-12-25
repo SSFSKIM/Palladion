@@ -20,7 +20,7 @@ struct Run {
     uint first;    // the draw of the first place and look
     uint pad;
 };
-static const uint kRunFrom = 12u;           // of Chunk::looks and places: the run, over the flags of its draw
+static const uint kRunFrom = 13u;           // of Chunk::looks and places: the run, over the flags of its draw
 static const uint kFlagDoubleSided = 512u;  // among them, which are meta.x's below its images,
 static const uint kFlagColoured = 1024u;    // whether meta.w is its colours by value
 

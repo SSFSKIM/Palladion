@@ -786,7 +786,7 @@ bool Preparer::run() {
     if (three_d) {
       e_.snapshot_nodes.push_back(std::uint32_t(e_.camera));
       for (std::uint32_t i = 0; i < count; ++i)
-        if (e_.nodes[i].kind == S::NodeKind::Light) e_.snapshot_nodes.push_back(i);
+        if (e_.nodes[i].kind == S::NodeKind::Light || e_.nodes[i].kind == S::NodeKind::Cutter) e_.snapshot_nodes.push_back(i);
     }
   }
   e_.plan_static_path();
@@ -918,6 +918,10 @@ bool Preparer::node(std::uint32_t i) {
   p.domain = n.domain() != S::RadiometricDomain::Inherit ? n.domain()
              : parent                                    ? parent->domain
                                                          : S::RadiometricDomain::Inherit;
+  if (parent) p.cut_by = parent->cut_by;
+  if (n.cut_by())
+    for (const std::uint32_t c : *n.cut_by())
+      if (!std::ranges::binary_search(p.cut_by, c)) p.cut_by.insert(std::ranges::upper_bound(p.cut_by, c), c);
   // A node that sets PlanarInWorld itself is an in-world card (its own plane, its own
   // domain); content that inherits the embedding lies on its nearest such ancestor.
   if (p.embedding == S::Embedding::PlanarInWorld)
@@ -985,6 +989,9 @@ bool Preparer::node(std::uint32_t i) {
       if (const S::Vec3* c = l.mean_color(); c && l.automatic()) p.surfaces = {true, {c->x(), c->y(), c->z()}, l.area(), {l.middle()->x(), l.middle()->y(), l.middle()->z()}, l.reach()};
       return true;
     }
+    case S::NodeKind::Cutter:
+      p.cutter = n.kind_as_Cutter()->shape();
+      return true;
     case S::NodeKind::Density: {
       const S::Density& a = *n.kind_as_Density();
       p.density = {a.kind(), a.covers(), a.kind() == S::DensityKind::Ball || a.kind() == S::DensityKind::Haze ? 0 : float(a.core()), float(a.height())};
@@ -1413,6 +1420,7 @@ bool Preparer::geometry(std::uint32_t i) {
       const S::Surface& s = *n.kind_as_Surface();
       p.double_sided = s.double_sided();
       p.casts_shadows = s.casts_shadows();
+      p.body = s.body(), p.body_with = s.body_with();
       if (s.color_by() && !color_by(i, *s.color_by())) return false;
       if (const S::SurfaceLines* l = s.lines(); l && s.shader() == 0xFFFFFFFFu)  // a shader gives all of a look
         p.lines = NodePrep::LinesPrep{l->u(), l->v(), {float(l->color()->x()), float(l->color()->y()), float(l->color()->z()), float(l->opacity())}, float(l->width())};

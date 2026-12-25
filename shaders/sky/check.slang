@@ -24,7 +24,7 @@ float seenAt(float3 from, float3 way, float end, inout float blocks) {
     q.TraceRayInline(g.scene, RAY_FLAG_NONE, g.frame->mask, rayOf(from, way, end));
     while (q.Proceed()) {
         if (q.CandidateType() != CANDIDATE_NON_OPAQUE_TRIANGLE || q.CandidateTriangleRayT() >= end) continue;
-        const uint take = takes(q.CandidateInstanceID() + q.CandidateGeometryIndex(), q.CandidatePrimitiveIndex(), q.CandidateTriangleBarycentrics(), q.CandidateObjectToWorld3x4(), q.CandidateTriangleRayT());
+        const uint take = takes(q.CandidateInstanceID() + q.CandidateGeometryIndex(), q.CandidatePrimitiveIndex(), q.CandidateTriangleBarycentrics(), q.CandidateObjectRayOrigin() + q.CandidateTriangleRayT() * q.CandidateObjectRayDirection(), q.CandidateObjectToWorld3x4(), q.CandidateTriangleRayT());
         if (take >= kTakesAll) blocks = min(blocks, q.CandidateTriangleRayT());
         else seen *= exp2(-float(take) / 1048576.0);
     }
@@ -52,7 +52,7 @@ float2 gets(float3 from, float3 way) {
     while (thin.Proceed()) {
         if (thin.CandidateType() != CANDIDATE_NON_OPAQUE_TRIANGLE) continue;
         const float t = thin.CandidateTriangleRayT();
-        const uint take = takes(thin.CandidateInstanceID() + thin.CandidateGeometryIndex(), thin.CandidatePrimitiveIndex(), thin.CandidateTriangleBarycentrics(), thin.CandidateObjectToWorld3x4(), t);
+        const uint take = takes(thin.CandidateInstanceID() + thin.CandidateGeometryIndex(), thin.CandidatePrimitiveIndex(), thin.CandidateTriangleBarycentrics(), thin.CandidateObjectRayOrigin() + t * thin.CandidateObjectRayDirection(), thin.CandidateObjectToWorld3x4(), t);
         if (t < min(far, reach) && take != 0u) lost += seenAt(from, way, t, none) * (1.0 - exp2(-float(take) / 1048576.0)) * (1.0 - t / (2.0 * reach));
     }
 #endif

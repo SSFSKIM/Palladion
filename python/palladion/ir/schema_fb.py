@@ -241,6 +241,7 @@ class PropertyId(object):
     Grain = 60
     SampleTime = 61
     Strength = 62
+    CutColor = 63
 
 
 # What a Read reads of a node (C3 AD6), at the instant being evaluated.
@@ -483,6 +484,22 @@ class SurfaceMapKind(object):
     Cut = 5
 
 
+# Takes away what lies inside it from the solids whose nodes name it (Node.cut_by). It draws nothing. Its node carries it:
+# place, turn, size and skew, all animated, wherever in the tree the node stands. One that is not visible, or is flattened
+# to nothing, takes nothing away.
+#
+# What is left of a body is the closure of what lies in it and in none of its Cutters. A cut face has the body's
+# Roughness, Metalness and Opacity, its CutColor and no images, and looks towards the Cutter. It glows as the skin does: by
+# the body's Emission times the mean of its Emission image, and where CutColor is stated by that times the largest of the three. Where a point lies in several
+# bodies that one Cutter cuts, the one of the smallest volume shows there: the volume of its shape at that instant, times its
+# transform's determinant at the frame; of equal ones the later in the paint order.
+class CutterShape(object):
+    HalfSpace = 0
+    Box = 1
+    Ball = 2
+    Cylinder = 3
+
+
 class Projection(object):
     Perspective = 0
     Orthographic = 1
@@ -564,6 +581,7 @@ class NodeKind(object):
     Copies = 37
     SampledField = 38
     Density = 39
+    Cutter = 40
 
 
 # How 2D content sits in the frame. Inherit takes the parent's; a root that
@@ -6623,8 +6641,28 @@ class Surface(object):
             return self._tab.Get(flatbuffers.number_types.Uint32Flags, o + self._tab.Pos)
         return 4294967295
 
+    # It bounds a body, which lies where the surface winds around a point more than zero times, in the surface's own space:
+    # where a Cutter takes part of it away, the face that is left is filled. Else it is a sheet, whose back shows there.
+    # Surface
+    def Body(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(22))
+        if o != 0:
+            return bool(self._tab.Get(flatbuffers.number_types.BoolFlags, o + self._tab.Pos))
+        return False
+
+    # Of a Surface that bounds a body only together with others, as a model's skin in two materials or the faces of a
+    # polyhedron do: the first of them, which states `body` and names none itself; else 0xFFFFFFFF. Their triangles taken
+    # together then wind around the body, and its cut faces look as the first says. The same Cutters act on all of them
+    # (CUT_INVALID). While the first is not drawn the others are sheets.
+    # Surface
+    def BodyWith(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(24))
+        if o != 0:
+            return self._tab.Get(flatbuffers.number_types.Uint32Flags, o + self._tab.Pos)
+        return 4294967295
+
 def SurfaceStart(builder):
-    builder.StartObject(9)
+    builder.StartObject(11)
 
 def SurfaceAddSourceType(builder, sourceType):
     builder.PrependUint8Slot(0, sourceType, 0)
@@ -6656,7 +6694,53 @@ def SurfaceAddCut(builder, cut):
 def SurfaceAddShader(builder, shader):
     builder.PrependUint32Slot(8, shader, 4294967295)
 
+def SurfaceAddBody(builder, body):
+    builder.PrependBoolSlot(9, body, 0)
+
+def SurfaceAddBodyWith(builder, bodyWith):
+    builder.PrependUint32Slot(10, bodyWith, 4294967295)
+
 def SurfaceEnd(builder):
+    return builder.EndObject()
+
+
+
+class Cutter(object):
+    __slots__ = ['_tab']
+
+    @classmethod
+    def GetRootAs(cls, buf, offset=0):
+        n = flatbuffers.encode.Get(flatbuffers.packer.uoffset, buf, offset)
+        x = Cutter()
+        x.Init(buf, n + offset)
+        return x
+
+    @classmethod
+    def GetRootAsCutter(cls, buf, offset=0):
+        """This method is deprecated. Please switch to GetRootAs."""
+        return cls.GetRootAs(buf, offset)
+    @classmethod
+    def CutterBufferHasIdentifier(cls, buf, offset, size_prefixed=False):
+        return flatbuffers.util.BufferHasIdentifier(buf, offset, b"\x50\x4C\x49\x52", size_prefixed=size_prefixed)
+
+    # Cutter
+    def Init(self, buf, pos):
+        self._tab = flatbuffers.table.Table(buf, pos)
+
+    # Cutter
+    def Shape(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(4))
+        if o != 0:
+            return self._tab.Get(flatbuffers.number_types.Uint8Flags, o + self._tab.Pos)
+        return 0
+
+def CutterStart(builder):
+    builder.StartObject(1)
+
+def CutterAddShape(builder, shape):
+    builder.PrependUint8Slot(0, shape, 0)
+
+def CutterEnd(builder):
     return builder.EndObject()
 
 
@@ -8452,8 +8536,38 @@ class Node(object):
         o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(40))
         return o == 0
 
+    # Cutters that act on this node and all below it, beside those named above it. At most four act on one Surface. Refused by
+    # name (CUT_INVALID, CUT_UNSUPPORTED): one that is no Cutter or is named twice, and what is drawn in 2D below the node.
+    # A Density below it is not cut: the glow of a solid stays that of the whole one.
+    # Node
+    def CutBy(self, j):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(42))
+        if o != 0:
+            a = self._tab.Vector(o)
+            return self._tab.Get(flatbuffers.number_types.Uint32Flags, a + flatbuffers.number_types.UOffsetTFlags.py_type(j * 4))
+        return 0
+
+    # Node
+    def CutByAsNumpy(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(42))
+        if o != 0:
+            return self._tab.GetVectorAsNumpy(flatbuffers.number_types.Uint32Flags, o)
+        return 0
+
+    # Node
+    def CutByLength(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(42))
+        if o != 0:
+            return self._tab.VectorLen(o)
+        return 0
+
+    # Node
+    def CutByIsNone(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(42))
+        return o == 0
+
 def NodeStart(builder):
-    builder.StartObject(19)
+    builder.StartObject(20)
 
 def NodeAddId(builder, id):
     builder.PrependUint64Slot(0, id, 0)
@@ -8519,6 +8633,12 @@ def NodeAddWorld(builder, world):
     builder.PrependUOffsetTRelativeSlot(18, flatbuffers.number_types.UOffsetTFlags.py_type(world), 0)
 
 def NodeStartWorldVector(builder, numElems):
+    return builder.StartVector(4, numElems, 4)
+
+def NodeAddCutBy(builder, cutBy):
+    builder.PrependUOffsetTRelativeSlot(19, flatbuffers.number_types.UOffsetTFlags.py_type(cutBy), 0)
+
+def NodeStartCutByVector(builder, numElems):
     return builder.StartVector(4, numElems, 4)
 
 def NodeEnd(builder):

@@ -53,6 +53,8 @@ from palladion.core.nodes import Morph, _Path2D
 
 from . import at_line, in_frame
 from . import manim_math as mm
+from . import cuts
+from .cuts import CutsMixin
 from .effects import EffectsMixin
 from .membership import linked
 from .placement import Placement
@@ -71,7 +73,7 @@ def shown_base(value):
     return where(value, 1., 0.) if isinstance(value, Expr) else float(value)
 
 
-class Mobject(Placement, StyleMixin, EffectsMixin):
+class Mobject(Placement, StyleMixin, EffectsMixin, CutsMixin):
     """A handle standing for one node; `Mobject(node)` wraps a core node.
 
     A wrapped node's geometry is the build's: Python edits its transform (a shift
@@ -276,8 +278,8 @@ class Mobject(Placement, StyleMixin, EffectsMixin):
             list.__setitem__(view, slice(None), self._submobjects)
     def _taken_with(self) -> list:
         """Handles that exist beside the members and are taken with this one when the
-        timeline takes it (a lazy equation's parts and glyphs); none by default."""
-        return []
+        timeline takes it (a lazy equation's parts and glyphs); by default what cuts it open."""
+        return cuts.cutters_of(self.node) if self.node is not None and self.node.cut_by else []
 
     def _paint_nodes(self) -> list:
         """The nodes that draw this handle's paint, asked while the clips are written
@@ -550,8 +552,9 @@ class Mobject(Placement, StyleMixin, EffectsMixin):
         (`remove(collection)`), since an owner's node keeps its members' nodes while it
         holds them, so the collection's nodes are free to go elsewhere. The kernel cannot
         do this for it: only the container knows which owner stood for the collection.
-        The members by default."""
-        return self._submobjects
+        The members by default, and what goes along with it (`mobject/cuts.py`)."""
+        along = self.__dict__.get("_cut_along")
+        return [*self._submobjects, *along] if along else self._submobjects
 
     def _hand_over(self) -> None:
         """Settles, before the scene is compiled, what this handle left until needed."""
@@ -1111,7 +1114,7 @@ def _guard_edit(handle, *, membership: bool = False) -> None:
     else:
         form = _RECORDED_AS.get(method, f"{method}(...)")
         over = "" if method in ("visible", "z_index", "set_z_index", "set_order", "at_distance", "fix_in_frame",
-                                "unfix_from_frame") else \
+                                "unfix_from_frame", "cut_by") else \
             f", or `mob.animate.{form}` to change it over a time"
         how = (f"to change it at a moment of that timeline, write `{at_once(form)}` there{over}; to change it from the "
                "start, edit it before the first animation of it is made")

@@ -53,7 +53,8 @@
 #     ShaderFieldType.Field1 to Field3), and columns of 16-bit floats (ColumnData.halves).
 #     A formula reads one (ExprOp.Field).
 # 60: light and mist in the air of a 3D scene: Density with its DensityKind, and Strength.
-# 61: names that the build places: Composition.names (Names, Name, NamePlace, NameStand), StepSource.Planned, and
+# 61: solids cut open: Cutter and CutterShape, Node.cut_by, Surface.body, Surface.body_with and CutColor.
+# 62: names that the build places: Composition.names (Names, Name, NamePlace, NameStand), StepSource.Planned, and
 #     BakedTrackData.first and jumps.
-version = 61
+version = 62
 fingerprint = "d0dfbbfa7f46a50c76bea06c3a82d903270682334e771a2a2d542fdafff4ad7b"

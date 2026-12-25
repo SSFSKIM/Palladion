@@ -22,7 +22,7 @@ from palladion.core.nodes import surface_counts
 from palladion.mobject.style import STROKE_WIDTH_UNIT
 from palladion.theme.colors import color as _color
 
-from .coloring import SurfaceHandle, refuse_checkerboard, refuse_lines, surface_look
+from .coloring import SurfaceHandle, refuse_checkerboard, refuse_lines, say_closed, surface_look
 from .materials import refuse_beside
 
 
@@ -78,12 +78,14 @@ class ParametricSurface(SurfaceHandle):
     put while the surface moves. State it where colours are to be read as numbers: a longer scene can have another range.
     `lines=` are thin lines of constant u and of constant v on it: (10, 36) divides it into 10 cells along u and 36 along v,
     True into as many as fit its shape, and a `P.SurfaceLines` says their colour and width too. A surface coloured by value has them, one of a stated colour has none, and `lines=False` takes them away.
+    `closed=True` says that it bounds a body, as a ball or a tube with both ends shut does, its u to the left of its v seen
+    from outside: where it is cut open (`cut_by`) a face in `cut_color` closes it. Else it is a sheet, whose back shows there.
     `material=` is a `ShaderMaterial`, which gives all of its look.
     Both sides are drawn unless `double_sided=False`. `casts_shadows=False`: it throws no shadow."""
 
     def __init__(self, fn, *, u_range=(0, 1), v_range=(0, 1), resolution=32, color=None, color_by=None, palette=None,
                  color_range=None, lines=None, metalness=0.0, roughness=0.5, normal=None, occlusion=None, double_sided: bool = True,
-                 casts_shadows: bool = True, material=None, key: str | None = None, checkerboard_colors=None):
+                 casts_shadows: bool = True, material=None, closed: bool = False, cut_color=None, key: str | None = None, checkerboard_colors=None):
         if checkerboard_colors:
             refuse_checkerboard(f"{type(self).__name__}(checkerboard_colors=...)")
         if material is not None and lines:
@@ -97,4 +99,7 @@ class ParametricSurface(SurfaceHandle):
                      occlusion=occlusion)
         if material is None:
             node.lines = _lines(node, type(self).__name__, lines, node.color_by is not None)
+        say_closed(node, type(self).__name__, closed)
         super().__init__(node)
+        if cut_color is not None:
+            self.cut_color = cut_color

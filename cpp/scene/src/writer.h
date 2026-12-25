@@ -614,6 +614,7 @@ class Writer {
   std::vector<std::uint32_t> airs3_;  // the nodes of scene3_'s densities, whose poses are taken step by step
   bool cards_finite_ = true;
   std::vector<CameraStep> camera_steps_;
+  std::vector<Cutter> cutters3_;
   bool shows3_ = false;  // a 3D draw, a card or a density
   float exposure_ = 0;
   std::vector<std::shared_ptr<const ShaderCall>> effects_;  // at the opening

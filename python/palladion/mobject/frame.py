@@ -25,6 +25,7 @@ from typing import NamedTuple
 import numpy as np
 
 from palladion import expr as X
+from palladion.core.nodes import CutterPlace
 from palladion.core.properties import UNSET, unit_quaternion
 from palladion.ir import schema_fb as fb
 from palladion.ir.schema_fb import ExprOp
@@ -522,7 +523,7 @@ class Frame:
 # -- an edit of a turn and a size that follow values -------------------------------------------
 def solid(node) -> bool:
     """Whether what `node` draws is 3D, itself or in part: then a turn of it is a turn in space, about OUT too."""
-    return node.KIND == fb.NodeKind.Surface or any(solid(c) for c in node.children)
+    return node.KIND == fb.NodeKind.Surface or isinstance(node, CutterPlace) or any(solid(c) for c in node.children)
 
 
 def own_linear(node, prop: str) -> list:
@@ -841,7 +842,7 @@ def box_under(M, place, hull: Hull, points=None) -> tuple[list, list]:
 def turned_box(handle, ops, captured: bool):
     """The box of a solid, or of an object made of solids alone, as an `.animate` chain that turns has it so far (`ops`),
     from where it stands when the animation starts; None for anything else."""
-    parts = [m for m in handle.get_family() if m.node is not None and not m.node.children]
+    parts = [m for m in handle.get_family() if m.node is not None and not m._owns_members()]
     if not parts or any(getattr(m, "_HULL", None) is None for m in parts):
         return None
     low = high = None

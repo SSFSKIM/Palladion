@@ -358,6 +358,8 @@ class Reached:
             self._read(_exprs(n.layout_item), ALL, ALL)
         for o, _ in n.order_by:  # its place, and whether what holds it shows
             self.need(o, self.at)
+        for o in n.cut_by:  # where it stands, and whether it shows
+            self.need(o, self.at)
         if n.avoid is not None:
             self.need(n, ALL)
             for o in n.avoid.obstacles:
