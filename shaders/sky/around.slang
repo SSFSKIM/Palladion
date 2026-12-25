@@ -58,7 +58,7 @@ struct CopiedThere {  // where a draw's copies stand in a key view
     float4 below[3];
     uint child, rows, pad0, pad1;
 };
-static const uint kPoints = 256u, kBoxes = 64u;
+static const uint kPoints = 256u, kBoxes = 512u;
 static const uint kParts = 4u;  // the product is what an open surface's light is to be multiplied by, not that light
 static const uint kLoose = 16u;  // copies move, and nobody knows how far they reach
 static const uint kFront = 8u;  // the nearest see-through surfaces, which are in no key view; `now` holds what arrives at them

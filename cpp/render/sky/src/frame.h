@@ -12,7 +12,7 @@
 
 namespace palladion::render::sky {
 
-inline constexpr std::uint32_t kPoints = 256, kBoxes = 64, kMoments = rays::kMoments, kMostKeys = 2;
+inline constexpr std::uint32_t kPoints = 256, kBoxes = 512, kMoments = rays::kMoments, kMostKeys = 2;
 inline constexpr std::uint32_t kParts = 4, kFront = 8, kLoose = 16;  // Frame::flags
 inline constexpr std::uint32_t kNowBy = 2;  // of a key view's pixels, see-through surfaces ask at every second each way
 
@@ -51,7 +51,7 @@ struct Frame {
   MoverBox box[3 * kBoxes];  // in the frame, and in its key views
   SkyPoint point[kPoints];
 };
-static_assert(sizeof(Frame) == 128 + 384 + 3 * 4096 + 8192);
+static_assert(sizeof(Frame) == 128 + 384 + 3 * 64 * kBoxes + 8192);
 
 /// The shutter's moments that a view of `step`, of `steps`, shows; or all.
 std::uint32_t moments_of(std::uint32_t step, std::uint32_t steps, bool whole);
