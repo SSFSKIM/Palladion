@@ -2380,6 +2380,92 @@ TEST(ExactScene, TheAirWithAllTheLight) {
   same(small, Vec{1, 1, 1} * (100 * 4 / kPi * side * std::atan(side) * std::exp(-0.9 * (1 + half * half / 3))), "a small thing that glows", 0.1);
 }
 
+TEST(ExactScene, MistThatSpreadsLight) {
+  // The room again, whose walls send c of what they get and glow by the rest: a mist that sends on a of what it takes, and by itself
+  // 1 - a of the even light there is, changes nothing, whichever way it throws, seen straight, in a mirror and by the walls.
+  const Vec glow{0.1, 0.1, 0.1}, sends{0.8, 0.5, 0}, even{0.5, 0.2, 0.1}, on{0.9, 0.5, 0.2}, one{1, 1, 1};
+  const auto ball = [](double r, const Vec& at) { return Place{{r, 0, 0}, {0, r, 0}, {0, 0, r}, at}; };
+  World room;
+  room.surfaces = Surfaces::Matte, room.all_light = true;
+  room.bodies = {{.name = "room", .shape = cube_shape(), .color = sends, .emission = glow, .double_sided = true}};
+  room.air = {{.kind = Density::Kind::Haze, .place = ball(1, {0, 0, -0.5}), .covers = true, .color = even * (one - on), .amount = 0.6, .height = 0.4, .on = on, .forward = 0.7},
+              {.kind = Density::Kind::Ball, .place = ball(0.7, {0.2, 0, -0.2}), .covers = true, .color = even * (one - on), .amount = 3, .on = on, .forward = -0.4},
+              {.kind = Density::Kind::Ball, .place = ball(0.5, {-0.3, 0, -0.4}), .covers = true, .color = even, .amount = 1}};
+  room.camera = {.place = {{1, 0, 0}, {0, 1, 0}, {0, 0, 1}, {0, 0, 0.5}}, .height = 1.5, .ev100 = std::log2(1 / 1.2)};
+  const auto same = [&](const World& w, const std::string& what) {
+    const Picture p = draw(Stage(w), Look("none", ""), {.width = 6, .height = 4, .tolerance = 0.5, .most = 65536, .threads = kThreads});
+    double squares = 0;
+    for (std::size_t i = 0; i < p.value.size(); ++i) {
+      const double off = double(p.value[i]) * 255 - code(even)[int(i % 3)], error = double(p.error[i]);
+      EXPECT_NEAR(off, 0, 4.5 * error + 0.05) << what << ", " << i;
+      squares += std::pow(off / (error + 0.01), 2) / double(p.value.size());
+    }
+    EXPECT_LT(std::sqrt(squares), 1.4) << what;
+  };
+  same(room, "a room with mist");
+
+  // So little of it that light is thrown once at most: a sun's by the angle that it is turned.
+  World thin;
+  thin.all_light = true;
+  thin.air = {{.kind = Density::Kind::Ball, .place = ball(1, {0, 0, -5}), .covers = true, .color = {}, .amount = 1e-4, .on = {1, 0.5, 0.25}, .forward = 0.6}};
+  thin.camera = {.place = {{1, 0, 0}, {0, 1, 0}, {0, 0, 1}, {}}, .perspective = false, .height = 1e-4, .far = 20, .ev100 = std::log2(1 / 1.2)};
+  thin.lamps = {{.kind = Lamp::Kind::Sun, .to = unit({0.6, 0, -0.8}), .lux = 2e4}};
+  const auto brought = [&](const World& w, int points = 4096) {
+    const Stage stage(w);
+    Vec sum;
+    for (int k = 0; k < points; ++k) sum += stage.see(0.5, 0.5, 1, Point(5, std::uint32_t(k)), {}).radiance / points;
+    return sum;
+  };
+  const auto phase = [](double g, double cosine) { return (1 - g * g) / (4 * kPi * std::pow(1 + g * g - 2 * g * cosine, 1.5)); };
+  // It comes from behind the mist, and goes on towards the eye by an angle whose cosine is .8.
+  const Vec want = Vec{1, 0.5, 0.25} * (2e4 * 1e-4 * phase(0.6, 0.8));
+  EXPECT_LT(largest(brought(thin) - want), 0.002 * want.x) << brought(thin).x << " for " << want.x;
+  // A round lamp as wide as a fifth of the sky, and a small thing that glows, are found by chance as well as by looking for them.
+  thin.lamps = {{.kind = Lamp::Kind::Ball}};
+  thin.lamps[0].lumens = 4e5, thin.lamps[0].middle = {3, 0, -5}, thin.lamps[0].radius = 1.8, thin.air[0].place = ball(0.01, {0, 0, -5});
+  double mean = 0;  // of the phase over the lamp's disc
+  const double reach = 1 - std::sqrt(1 - 0.36);
+  for (int i = 0; i < 400; ++i)
+    for (int j = 0; j < 400; ++j) {
+      const double c = 1 - (i + 0.5) / 400 * reach, side = std::sqrt(1 - c * c);
+      mean += phase(0.6, -(side * std::cos(2 * kPi * (j + 0.5) / 400))) / 160000;  // towards the eye, square to the lamp's way
+    }
+  const Vec lit = Vec{1, 0.5, 0.25} * (1e-4 * mean * 4e5 / (4 * kPi * kPi * 1.8 * 1.8) * 2 * kPi * reach);
+  EXPECT_LT(largest(brought(thin) - lit), 0.01 * lit.x) << brought(thin).x << " for " << lit.x;
+  // A lamp that isn't for it gives it nothing.
+  thin.lamps[0].lights = {.all = false, .bodies = {}, .cards = {}, .air = {}};
+  EXPECT_EQ(largest(brought(thin, 16)), 0);
+  thin.all_light = false;
+  EXPECT_THROW(Stage{thin}, std::runtime_error);
+
+  // Where light is thrown for the first time lies as deep as chance has it, whichever way and from wherever one looks.
+  std::mt19937_64 random(3);
+  std::uniform_real_distribution<double> u(0, 1);
+  const std::vector<Density> mists = {{.kind = Density::Kind::Haze, .place = ball(1, {0, 0, 0.5}), .covers = true, .amount = 0.7, .height = 0.8, .on = one},
+                                      {.kind = Density::Kind::Haze, .covers = true, .amount = 0.2, .on = one},
+                                      {.kind = Density::Kind::Ball, .place = {{1, 0, 0}, {0, 0.5, 0}, {0.3, 0, 1}, {0, 0, 2}}, .covers = true, .amount = 1.2, .on = one},
+                                      {.kind = Density::Kind::Halo, .place = ball(1.5, {0.5, 0, 1}), .covers = true, .amount = 0.8, .core = 0.3, .on = one}};
+  for (const Vec& from : {Vec{0, 0, 0}, Vec{0.1, 0.2, 3}, Vec{0, 0.1, 1.9}})
+    for (const Vec& to : {Vec{0, 0, 1}, Vec{0.1, 0, -1}, Vec{1, 0.3, 0}, Vec{0.5, 0.1, 0.9}}) {
+      const Ray ray{from, to};
+      for (const double end : {0.7, 4.0}) {
+        Air all(mists, ray);
+        all.to(end);
+        int past = 0, near = 0;
+        Air half(mists, ray);
+        half.to(end / 2);
+        constexpr int n = 20000;
+        for (int k = 0; k < n; ++k) {
+          const auto t = thrown(mists, ray, end, [&] { return std::max(u(random), 1e-300); });
+          past += !t, near += t && t->at < end / 2;
+        }
+        const auto expect = [&](double got, double p, const char* what) { EXPECT_NEAR(got / n, p, 4.5 * std::sqrt(p * (1 - p) / n) + 1e-4) << what << " from " << from.z << " to " << to.x << ", " << to.z << ", " << end; };
+        expect(past, all.through(), "through all");
+        expect(near, 1 - half.through(), "in the first half");
+      }
+    }
+}
+
 TEST(ExactScene, LightInsideThings) {
   // The page's known answers: what an endless flat layer in even light on one side sends back and lets through, by walks that
   // are none of ours. The three channels have layers of three depths of their own, which tells their shared ways apart.

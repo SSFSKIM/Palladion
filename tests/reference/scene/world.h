@@ -431,6 +431,8 @@ class Stage {
   /// Where light that leaves the spot from within its body came in: one way through the inside, ended at a place whose light it takes. Its matte
   /// part is what the way leaves of that light, and it has no other. None for a way that brings nothing.
   std::optional<Spot> wandered(const Spot& spot, const Point& point, std::uint32_t pair) const;
+  /// A place of the air, by World::air's `mist`, that throws on what comes to it, towards `v`.
+  Spot spread(const Vec& at, const Vec& v, std::uint32_t mist, const Eye& eye) const;
   /// The other side of a sheet, as matte as that lets through.
   Spot behind(const Spot& spot) const;
   /// How much of what a body sends of itself counts for what the spot mirrors along `way`: less where it is a lamp's, which
@@ -481,8 +483,9 @@ class Stage {
   // With World::all_light, of the air: what lies on a matte way that ends on something, on one that ends in the sky, which no haze
   // dims, and by lamp the mists in its light's way.
   std::vector<Density> lighting_, lighting_far_;
+  std::vector<std::uint32_t> far_of_;  // by lighting_far_: which of World::air
   std::vector<std::vector<Density>> mists_;
-  bool skylit_ = false, filled_ = false, layered_ = false;
+  bool skylit_ = false, filled_ = false, layered_ = false, spreads_ = false;
 };
 
 }  // namespace palladion::reference::scene

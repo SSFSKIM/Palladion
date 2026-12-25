@@ -1,6 +1,7 @@
 #include "air.h"
 
 #include <array>
+#include <stdexcept>
 
 namespace palladion::reference::scene {
 
@@ -82,7 +83,84 @@ double Density::stated() const {
   return 1;
 }
 
-Air::Air(std::span<const Density> all, const Ray& ray, bool fine) {
+namespace {
+/// A ray in a mist's own space, and by how much a place there counts for a unit of the ray's distance.
+struct Within {
+  Vec from, along;
+  double scale = 0;
+  Within(const Density& d, const Ray& ray) {
+    if (d.kind == Density::Kind::Haze) {
+      const double up = length(d.place.z);
+      const Vec way = d.height > 0 && up > 0 ? d.place.z / up : Vec{};
+      from = {0, 0, dot(ray.from - d.place.at, way)}, along = {0, 0, dot(ray.along, way)}, scale = d.height > 0 && !(up > 0) ? 0 : length(ray.along);
+      return;
+    }
+    const Place into = d.place.inverse();
+    if (!(finite(into.x) && finite(into.y) && finite(into.z) && finite(into.at))) return;
+    from = into.point(ray.from), along = into.direction(ray.along), scale = length(along) / d.stated();
+  }
+};
+}  // namespace
+
+std::vector<double> rates(std::span<const Density> all, const Ray& ray, double at) {
+  std::vector<double> out;
+  for (const Density& d : all) {
+    const Within w(d, ray);
+    out.push_back(d.spreads() && w.scale > 0 ? d.much(w.from + w.along * at) * w.scale * d.amount : 0);
+  }
+  return out;
+}
+
+std::optional<Thrown> thrown(std::span<const Density> all, const Ray& ray, double end, const std::function<double()>& luck) {
+  // Each mist has a first place of its own, and the nearest of these is the first of all.
+  std::optional<Thrown> out;
+  for (std::uint32_t k = 0; k < all.size(); ++k) {
+    const Density& d = all[k];
+    if (!d.spreads() || !(d.amount > 0)) continue;
+    const Within w(d, ray);
+    if (!(w.scale > 0)) continue;
+    const auto take = [&](double at) {
+      if (at < end) end = at, out = {at, k};
+    };
+    if (d.kind == Density::Kind::Haze) {
+      // Its depth is a formula, solved for the place where it has come to -ln u.
+      const double depth = -std::log(luck()), rate = d.amount * w.scale, z = w.from.z, v = w.along.z, h = d.height;
+      if (!(h > 0) || (v == 0 && z <= 0)) take(depth / rate);
+      else if (v == 0) take(depth / (rate * std::exp(-z / h)));
+      else if (v > 0) {
+        const double even = std::max(0.0, -z / v), left = depth - rate * even, top = rate * h / v * std::exp(-std::max(z, 0.0) / h);
+        if (left <= 0) take(depth / rate);
+        else if (left < top) take(even - h / v * std::log1p(-left / top));
+      } else {
+        const double down = std::max(z, 0.0) / -v, start = std::exp(-std::max(z, 0.0) / h), thick = rate * h / -v, before = thick * (1 - start);
+        if (depth < before) take(h / -v * std::log1p(depth / (thick * start)));
+        else take(down + (depth - before) / rate);
+      }
+      continue;
+    }
+    if (d.kind != Density::Kind::Ball && d.kind != Density::Kind::Halo) throw std::logic_error("a beam that is a mist");
+    // Within its ball, where it is at most as thick as nearest to its middle: places by that, each kept by what is there of it.
+    const double a = dot(w.along, w.along), nearest = -dot(w.from, w.along) / a;
+    const Vec there = w.from + w.along * nearest;
+    const double under = 1 - dot(there, there);
+    if (!(under > 0)) continue;
+    const double half = std::sqrt(under / a), stop = nearest + half;
+    double at = std::max(0.0, nearest - half);
+    const double most = d.much(w.from + w.along * std::max(nearest, 0.0));
+    if (!(most > 0)) continue;
+    while (true) {
+      at -= std::log(luck()) / (most * w.scale * d.amount);
+      if (!(at < stop && at < end)) break;
+      if (luck() * most < d.much(w.from + w.along * at)) {
+        take(at);
+        break;
+      }
+    }
+  }
+  return out;
+}
+
+Air::Air(std::span<const Density> all, const Ray& ray, bool fine, bool spread_apart) : spread_apart_(spread_apart) {
   for (const Density& d : all) {
     if (!(d.amount > 0)) continue;
     using Kind = Density::Kind;
@@ -150,7 +228,7 @@ Vec Air::glare() const {
 
 Air::Sum Air::sum(double from, double to, double before) const {
   constexpr std::size_t n = Points::n;
-  std::array<double, n> mist{}, lit_mist{}, through;
+  std::array<double, n> mist{}, lit_mist{}, spreading{}, through;
   std::array<Vec, n> lit{}, shown{};
   const double span = to - from;
   Sum out{.stretch = {.from = from, .to = to}, .glares = std::vector<Vec>(glares_.size())};
@@ -161,8 +239,10 @@ Air::Sum Air::sum(double from, double to, double before) const {
     for (std::size_t i = 0; i < n; ++i) {
       const double much = rate(o, i);
       (d.display_referred ? shown : lit)[i] += d.color * much;
+      if (spread_apart_ && d.spreads()) continue;
       if (d.covers) mist[i] += much;
       if (d.covers && !d.display_referred) lit_mist[i] += much;
+      if (d.spreads()) spreading[i] += much;
     }
   }
   for (std::size_t i = 0; i < n; ++i) {
@@ -173,7 +253,7 @@ Air::Sum Air::sum(double from, double to, double before) const {
   for (std::size_t i = 0; i < n; ++i) {
     const double w = kPoints.w[i] * through[i];
     out.depth += mist[i] * kPoints.w[i];
-    out.stretch.lit += lit[i] * w, out.stretch.shown += shown[i] * w, out.stretch.cover += lit_mist[i] * w, out.stretch.veil += (mist[i] - lit_mist[i]) * w;
+    out.stretch.lit += lit[i] * w, out.stretch.shown += shown[i] * w, out.stretch.cover += lit_mist[i] * w, out.stretch.veil += (mist[i] - lit_mist[i]) * w, out.stretch.spread += spreading[i] * w;
   }
   std::size_t k = 0;
   for (const One& o : all_)
