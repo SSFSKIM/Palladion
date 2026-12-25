@@ -409,6 +409,16 @@ std::shared_ptr<const OpenedScene> OpenedScene::open(std::shared_ptr<const eval:
                              o.resident.nodes[i].geometry.kind == eval::NodeGeometry::Kind::Path &&
                              o.resident.nodes[i].geometry.path != nullptr;
   }
+  for (std::uint32_t i = 0; i < count; ++i) {
+    if (e.nodes[i].kind != schema::NodeKind::Footage) continue;
+    OpenedScene::Impl::FootageUse use{i, {}, {}};
+    for (const std::uint32_t s : o.varies->led_by(i)) {
+      const std::uint32_t n = e.order[s].node;
+      if (e.order[s].kind == detail::EvalStep::Kind::Content) use.pictures.push_back(std::uint32_t(o.picture_slot[n]));
+      else if (o.draw_slot[n] >= 0) use.draws.push_back(std::uint32_t(o.draw_slot[n]));
+    }
+    o.footage.push_back(std::move(use));
+  }
   // D19: a node under a moving view group that is no read node is not evaluated on a camera frame,
   // so its world, world bounds and stroke scale in a worker's or the resident scene are not exact
   // (readers.h). The group moves when its transform or paint step can vary.
@@ -713,9 +723,7 @@ std::shared_ptr<const OpenedScene> OpenedScene::open(std::shared_ptr<const eval:
 namespace detail {
 
 ResidentView::ResidentView(const OpenedScene::Impl& o) {
-  shell.time = o.resident.time;
-  shell.reads = o.resident.reads;
-  shell.has_read = o.resident.has_read;
+  o.e->shell_of(o.resident, shell);
   view = std::make_unique<Scene>(shell, std::span<const eval::EvaluatedNode>(o.resident.nodes),
                                  std::span<const std::int32_t>(o.no_place));
 }

@@ -85,6 +85,7 @@ UNSET: dict[int, tuple[float, ...]] = {
     P.Grain: (0.0,),
     P.SampleTime: (0.0,),
     P.Strength: (1.0,),
+    P.Shade: (1.0, 1.0, 1.0),
     P.Bloom: (0.0,),
     P.BloomFrom: (1.0,),
     P.Halation: (0.0,),
@@ -98,6 +99,15 @@ UNSET: dict[int, tuple[float, ...]] = {
     P.LampRadius: (0.0,),
     P.ConeAngle: (6.283185307179586,),
     P.ConeSoftness: (0.0,),
+    P.LightSpecular: (1.0,),
+    P.LightDiffuse: (1.0,),
+    P.Specular: (1.0,),
+    P.Coat: (0.0,),
+    P.CoatRoughness: (0.0,),
+    P.Anisotropy: (0.0,),
+    P.AnisotropyTurn: (0.0,),
+    P.Sheen: (0.0, 0.0, 0.0),
+    P.SheenRoughness: (0.3,),
     P.MotionBlur: (1.0,),
 }
 

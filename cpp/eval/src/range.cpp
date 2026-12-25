@@ -895,6 +895,7 @@ void RangeEvaluator::Impl::geometry(std::uint32_t i, const TypesetIndex& typeset
     case S::NodeKind::FrameFinish:
     case S::NodeKind::Table:
     case S::NodeKind::SampledField:
+    case S::NodeKind::Footage:
     case S::NodeKind::Copies:
     case S::NodeKind::Camera:
     case S::NodeKind::Light:
@@ -984,6 +985,7 @@ void RangeEvaluator::Impl::geometry(std::uint32_t i, const TypesetIndex& typeset
           const auto bytes = container->resource(src.verbs()->index());
           if (const auto* v = flatbuffers::GetRoot<S::PathVerbs>(bytes.data())->verbs())
             p.verbs = {v->data(), v->size()};
+          p.widest = widest(path_widths(bytes));
           p.geo = Geo::Expr;
           const auto* o = src.points() ? src.points()->outputs() : nullptr;
           if (!o || !o->size()) return;
@@ -1012,6 +1014,7 @@ void RangeEvaluator::Impl::geometry(std::uint32_t i, const TypesetIndex& typeset
           if (auto why = linear_path_refusal(src, std::uint32_t(container->resources.size()), bytes); !why.empty())
             return refused(ir::code("PACKAGE_INVALID"), why);
           LinearPathPrep sum = prepare_linear_path(src, bytes);
+          p.widest = widest(sum.widths);
           if (const auto* v = flatbuffers::GetRoot<S::PathVerbs>(bytes(src.verbs()->index()).data())->verbs())
             p.verbs = {v->data(), v->size()};
           p.geo = Geo::Expr;
@@ -1733,6 +1736,15 @@ bool RangeEvaluator::Impl::instant_property(std::uint32_t node, S::PropertyId id
     case S::PropertyId::LampRadius:
     case S::PropertyId::ConeAngle:
     case S::PropertyId::ConeSoftness:
+    case S::PropertyId::LightSpecular:
+    case S::PropertyId::LightDiffuse:
+    case S::PropertyId::Specular:
+    case S::PropertyId::Coat:
+    case S::PropertyId::CoatRoughness:
+    case S::PropertyId::Anisotropy:
+    case S::PropertyId::AnisotropyTurn:
+    case S::PropertyId::Sheen:
+    case S::PropertyId::SheenRoughness:
     case S::PropertyId::FieldOffset:
     case S::PropertyId::FieldSoftness:
     case S::PropertyId::FieldWeight:
@@ -1749,6 +1761,7 @@ bool RangeEvaluator::Impl::instant_property(std::uint32_t node, S::PropertyId id
     case S::PropertyId::LensShift:
     case S::PropertyId::EdgeSoftness:
     case S::PropertyId::Grain:
+    case S::PropertyId::Shade:
     case S::PropertyId::Bloom:
     case S::PropertyId::BloomFrom:
     case S::PropertyId::Halation:
@@ -1984,6 +1997,7 @@ std::optional<Vec4i> RangeEvaluator::Impl::generic(std::uint32_t node, S::Proper
   const PropertyInfo& info = *property_info(id);
   const std::string what = n.name + "." + std::string(info.name);
   const Source& base = n.base[std::size_t(id)];
+  if (n.kind == S::NodeKind::Footage) return unsupported(d, node, what + ": where a video stands is not enclosed"), std::nullopt;
   const std::int32_t t = n.track[std::size_t(id)];
   if (t < 0) return source(base, info.components, node, what, a, b, d);
   // track_value: cut where a clip starts or ends, so each piece selects one way.
@@ -2075,6 +2089,15 @@ std::optional<Vec4i> RangeEvaluator::Impl::property(std::uint32_t node, S::Prope
     case S::PropertyId::LampRadius:
     case S::PropertyId::ConeAngle:
     case S::PropertyId::ConeSoftness:
+    case S::PropertyId::LightSpecular:
+    case S::PropertyId::LightDiffuse:
+    case S::PropertyId::Specular:
+    case S::PropertyId::Coat:
+    case S::PropertyId::CoatRoughness:
+    case S::PropertyId::Anisotropy:
+    case S::PropertyId::AnisotropyTurn:
+    case S::PropertyId::Sheen:
+    case S::PropertyId::SheenRoughness:
     case S::PropertyId::FieldOffset:
     case S::PropertyId::FieldSoftness:
     case S::PropertyId::FieldWeight:
@@ -2091,6 +2114,7 @@ std::optional<Vec4i> RangeEvaluator::Impl::property(std::uint32_t node, S::Prope
     case S::PropertyId::LensShift:
     case S::PropertyId::EdgeSoftness:
     case S::PropertyId::Grain:
+    case S::PropertyId::Shade:
     case S::PropertyId::Bloom:
     case S::PropertyId::BloomFrom:
     case S::PropertyId::Halation:

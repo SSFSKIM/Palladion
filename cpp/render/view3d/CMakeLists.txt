@@ -2,10 +2,11 @@
 pld_library(pld_view3d_mesh SOURCES src/mesh.cpp PUBLIC_DEPS pld_loop_residency pld_regions DEPS pld_eval)
 pld_test(pld_view3d_mesh_test SOURCES tests/mesh_test.cpp DEPS pld_view3d_mesh pld_gpu_trace)
 
-pld_library(pld_view3d_prepare SOURCES src/prepare.cpp src/air.cpp src/card.cpp ../tier1/src/slug.cpp
+pld_library(pld_view3d_prepare SOURCES src/prepare.cpp src/air.cpp src/plane_place.cpp src/card.cpp ../tier1/src/slug.cpp
   PUBLIC_DEPS pld_scene pld_eval pld_exprnodes_layout pld_regions)
 target_include_directories(pld_view3d_prepare PRIVATE ../tier1/src)
 pld_test(pld_view3d_prepare_test SOURCES tests/prepare_test.cpp DEPS pld_view3d_prepare pld_perf_w3d)
+pld_test(pld_view3d_plane_place_test SOURCES tests/plane_place_test.cpp DEPS pld_view3d_prepare)
 
 pld_library(pld_view3d SOURCES src/view.cpp src/tile.cpp src/shutter.cpp src/shutter_motion.cpp src/shutter_glass.cpp src/shutter_lookup.cpp src/tile_sort.cpp src/codes_step.cpp src/moment_step.cpp src/surfaces.cpp src/lit.cpp src/images_step.cpp src/takes.cpp src/copies.cpp src/lines.cpp src/card_pictures.cpp PUBLIC_DEPS pld_motion_composite pld_view3d_prepare pld_view3d_mesh pld_coverage2d_node
   DEPS pld_view3d_shaders pld_view3d_exact_shaders pld_shutter_shaders pld_light pld_render_pictures pld_loop_outputs pld_rows)
@@ -13,6 +14,8 @@ pld_test(pld_view3d_record_test SOURCES tests/record_test.cpp DEPS pld_view3d pl
 
 # What bloom and halation start from in a frame with 3D (glow.h).
 pld_library(pld_view3d_glow SOURCES src/glow.cpp PUBLIC_DEPS pld_view3d pld_loop_finish DEPS pld_loop_light_shaders)
+# A frame's light before a look, for who measures it (meter.h).
+pld_library(pld_view3d_meter SOURCES src/meter.cpp PUBLIC_DEPS pld_view3d DEPS pld_loop_meter_shaders pld_view3d_shaders)
 
 # A one-step frame of an opaque view, composed and coded from its raster (raster_outputs.h). On the trace device, which
 # frames take it; on a GPU, its bytes against those of the passes it replaces, for every output kind.

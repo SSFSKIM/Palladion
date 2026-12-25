@@ -85,11 +85,10 @@ TEST(Jobs, TheFrameLoopsDaemonRefusesWhatOnlyThePresentRendererDoes) {
   Daemon daemon;
   const fs::path pkg = daemon.dir / "scene.pldn";
   const std::string hash = write_package(pkg, sliding_square(6));
-  const std::vector<std::uint32_t> at = {1, 1};
   flatbuffers::FlatBufferBuilder b;
-  b.Finish(W::CreatePickRequestDirect(b, schema_id(), pkg.c_str(), 0, 0, &at, hash.c_str()));
+  b.Finish(W::CreateEncodeRequestDirect(b, schema_id(), pkg.c_str(), hash.c_str(), 0, (daemon.dir / "video.mkv").c_str()));
   ::setenv("PALLADION_FRAME_PATH", "loop", 1);
-  expect_refused([&] { daemon.call<W::PickReply>("pick", b); }, "PALLADION_FRAME_PATH=loop");
+  expect_refused([&] { daemon.call<W::EncodeReply>("encode", b); }, "PALLADION_FRAME_PATH=loop");
   ::unsetenv("PALLADION_FRAME_PATH");
 }
 
@@ -644,7 +643,7 @@ TEST(Jobs, TheLaneOfEachJob) {
     EXPECT_EQ(registry.find(name)->patient != Patient::No, registry.find(name)->lane == Lane::Device) << name;
   }
   EXPECT_EQ(of[Lane::Processor], (Names{"blobs", "build", "dump", "lint", "storyboard"}));
-  EXPECT_EQ(of[Lane::Picture], (Names{"frame", "keys", "pick", "sheet"}));
+  EXPECT_EQ(of[Lane::Picture], (Names{"frame", "keys", "meter", "pick", "sheet"}));
   EXPECT_EQ(of[Lane::Device], (Names{"chunk_encode", "chunk_plan", "encode", "render"}));
 }
 

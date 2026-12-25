@@ -314,6 +314,144 @@ TEST(Storyboard, ASoundIsARowAtItsEvent) {
   EXPECT_TRUE(grows < tap && tap < rise && rise < late && late != std::string::npos) << md;
 }
 
+TEST(Storyboard, WhatTheFilmClaimsIsListedByWhatShowsItTheOpenFirst) {
+  et::Package p;
+  const std::uint32_t oval = panel(p, 0, 0, 2, 1), late = panel(p, 3, 0, 1, 1), away = panel(p, 30, 0, 1, 1);
+  const char* names[] = {"oval", "late", "away"};
+  for (const std::uint32_t n : {oval, late, away}) p.pkg->composition->nodes[n]->key = names[n - oval];
+  const std::uint32_t rest = p.frames(2 * kSecond), more = p.frames(2 * kSecond);
+  p.t().root = p.seq({rest, more});
+  p.base(late, P::Visible, constant({0}));
+  p.tween(late, P::Visible, more, constant({1}), constant({1}));
+  p.tween(oval, P::Visible, more, constant({0}), constant({0}));
+  auto claim = [&](const char* says, S::Grounds grounds, std::vector<std::uint32_t> about) -> S::ClaimT& {
+    auto c = std::make_unique<S::ClaimT>();
+    c->says = says, c->grounds = grounds;
+    for (const std::uint32_t n : about) c->about.push_back(std::make_unique<S::ClaimSubjectT>()), c->about.back()->node = n;
+    p.pkg->composition->claims.push_back(std::move(c));
+    return *p.pkg->composition->claims.back();
+  };
+  const std::string without = markdown(p);
+  EXPECT_FALSE(has(without, "## Claims"));
+  S::ClaimT& place = claim("Its place\nis tonight's.", S::Grounds::Computed, {oval, 999});
+  place.model = "T96", place.holds = ".5 to 10 nPa", place.leaves = "below .5", place.changed = {"height x 2.5", "slowed"};
+  place.about[0]->name = "tonight";
+  claim("Its look.", S::Grounds::Staged, {oval, late});
+  claim("Water.", S::Grounds::LeftOut, {});
+  claim("It weighs so much.", S::Grounds::Measured, {late}).value = "3";
+  p.pkg->composition->claims.back()->unit = "kg";
+  S::ClaimT& data = claim("", S::Grounds::NotSaid, {away});
+  data.unit = "K", data.sources.push_back(std::make_unique<S::ClaimSourceT>());
+  data.sources[0]->name = "ERA5", data.sources[0]->licence = "CC BY 4.0";
+  const std::string md = markdown(p), listed = md.substr(md.find("## Claims"), md.find("## Findings") - md.find("## Claims"));
+  EXPECT_TRUE(has(listed, "5 claims: 1 open, 1 outside the range of its model, 1 changed on purpose, 1 staged.")) << listed;
+  // The late panel first, for its open claim; what is said of two things is written once.
+  EXPECT_TRUE(has(listed, "\"late\", scene.py:")) << listed;
+  EXPECT_TRUE(has(listed, "Cells: 2.\n\n1. **Open.** Measured: \"It weighs so much.\", 3 kg\n2. Staged: \"Its look.\"\n")) << listed;
+  EXPECT_TRUE(has(listed, "### `tonight` (Path \"oval\", scene.py:")) << listed;
+  EXPECT_TRUE(has(listed, "Cells: 1.\n\n3. Computed: \"Its place is tonight's.\"\n   - Model: T96\n   - Valid for: .5 to 10 nPa\n"
+                          "   - Outside that here: below .5\n   - Changed on purpose: height x 2.5\n   - Changed on purpose: slowed\n"
+                          "- See 2: \"Its look.\"\n")) << listed;
+  EXPECT_TRUE(has(listed, "### Of nothing named on screen\n\n5. Left out: \"Water.\"\n")) << listed;
+  EXPECT_TRUE(has(listed, "No cell shows it.\n\n4. In K\n   - Source: ERA5; CC BY 4.0\n")) << listed;
+  // Nothing else of the storyboard says otherwise for them.
+  EXPECT_EQ(md.substr(0, md.find("\n## Claims")), without.substr(0, without.find("\n## Findings")));
+}
+
+TEST(Storyboard, WhatBecameSomethingElseIsStillSeenAndFiguresSaidWithoutAClaimAreListed) {
+  et::Package p;
+  const std::uint32_t to = panel(p, 0, 0, 1, 1), grow = p.frames(kSecond), voice = p.fixed(3 * palladion::eval::kFlicksPerSecond, "voice");
+  p.base(to, P::Visible, constant({0}));
+  const std::uint32_t drawn = morph(p, to, grow);
+  p.base(drawn, P::FillOpacity, constant({1}));
+  p.t().root = p.seq({grow, voice});
+  auto one = std::make_unique<S::ClaimT>();
+  one->says = "It becomes this.", one->grounds = S::Grounds::Staged;
+  one->about.push_back(std::make_unique<S::ClaimSubjectT>()), one->about.back()->node = to;
+  p.pkg->composition->claims.push_back(std::move(one));
+  lint::test::narrate(p, voice, true);
+  const std::string md = markdown(p);
+  EXPECT_FALSE(has(md, "No cell shows it.")) << md;
+  EXPECT_TRUE(has(md, "### Said and shown without a claim\n")) << md;
+  EXPECT_TRUE(has(md, "\n- Said at 0:01.5: \"Half, then a quarter.\"\n")) << md;
+}
+
+TEST(Storyboard, AFigureIsHeardInDigitsAndInWords) {
+  et::Package p;
+  panel(p, 0, 0, 1, 1);
+  const std::uint32_t voice = p.fixed(3 * palladion::eval::kFlicksPerSecond, "voice");
+  p.t().root = p.seq({voice});
+  lint::test::narrate(p, voice, true);
+  auto& clip = *p.pkg->composition->narrations.back();
+  clip.text = "It is \u221240 \u00B0C. H2O freezes in the third hour. A quarter of it melts! Nine remain. Thirteen of 1.5 million\u2014no more";
+  clip.words.clear();
+  p.pkg->composition->claims.push_back(std::make_unique<S::ClaimT>());
+  p.pkg->composition->claims.back()->says = "It freezes.";
+  const std::string md = markdown(p);
+  EXPECT_TRUE(has(md, "- Said at 0:00.0: \"It is \u221240 \u00B0C.\"\n- Said after 0:00.0: \"A quarter of it melts!\"\n"
+                      "- Said after 0:00.0: \"Thirteen of 1.5 million\u2014no more\"\n")) << md;
+}
+
+// The cells of each heading of the claims that begins so.
+std::vector<std::string> cells_under(const std::string& md, const std::string& heading) {
+  std::vector<std::string> out;
+  for (std::size_t at = md.find("\n### " + heading); at != md.npos; at = md.find("\n### " + heading, at + 1)) {
+    const std::size_t from = md.find("\n\n", at) + 2;
+    out.push_back(md.substr(from, md.find('\n', from) - from));
+  }
+  return out;
+}
+
+TEST(Storyboard, AThingTransformedTwiceIsStillSeenAndItsClaimsAreItsOwn) {
+  et::Package p;
+  const std::uint32_t dot = panel(p, 0, 0, 1, 1), square = panel(p, 0, 0, 2, 2), circle = panel(p, 0, 0, 3, 3), other = panel(p, 5, 0, 1, 1);
+  const std::uint32_t rest = p.frames(2 * kSecond), first = p.frames(kSecond), still = p.frames(2 * kSecond), second = p.frames(kSecond), end = p.frames(2 * kSecond);
+  p.t().root = p.seq({rest, first, still, second, end});
+  auto becomes = [&](std::uint32_t from, std::uint32_t to, std::uint32_t during) {
+    S::MorphT m;
+    m.source = from, m.target = to, m.interval = during;
+    S::Path2DT path;
+    path.source.Set(std::move(m));
+    S::NodeKindUnion k;
+    k.Set(std::move(path));
+    const std::uint32_t n = p.add(std::move(k), 0, "Morph");
+    p.base(n, P::FillOpacity, constant({1}));
+    p.base(n, P::Visible, constant({0}));
+    p.tween(n, P::MorphProgress, during, constant({0}), constant({1}));
+    p.tween(n, P::Visible, during, constant({1}), constant({1}));
+    p.tween(from, P::Visible, during, constant({0}), constant({0}));
+    return n;
+  };
+  for (const std::uint32_t n : {square, circle}) p.base(n, P::Visible, constant({0}));
+  const std::uint32_t morphed = becomes(dot, square, first);
+  becomes(morphed, circle, second);
+  for (const std::uint32_t n : {dot, other}) {  // two of one name, as a loop makes them
+    p.pkg->composition->nodes[n]->provenance->line = 7;
+    auto c = std::make_unique<S::ClaimT>();
+    c->says = "It weighs " + std::to_string(n) + " kg.", c->grounds = S::Grounds::Staged;
+    c->about.push_back(std::make_unique<S::ClaimSubjectT>()), c->about.back()->node = n, c->about.back()->name = "dot";
+    p.pkg->composition->claims.push_back(std::move(c));
+  }
+  const std::string md = markdown(p);
+  EXPECT_EQ(cells_under(md, "`dot` (Path, scene.py:7)"), (std::vector<std::string>{"Cells: 1-3.", "Cells: 1-3."})) << md;
+}
+
+TEST(Storyboard, ThingsOfWhichTheSameIsClaimedAreListedTogether) {
+  et::Package p;
+  auto one = std::make_unique<S::ClaimT>();
+  one->says = "They lie here.", one->grounds = S::Grounds::Staged;
+  for (int k = 0; k < 5; ++k) {
+    const std::uint32_t n = panel(p, k - 2, 0, .5, .5);
+    p.pkg->composition->nodes[n]->key = "p" + std::to_string(k);
+    one->about.push_back(std::make_unique<S::ClaimSubjectT>()), one->about.back()->node = n;
+  }
+  p.pkg->composition->claims.push_back(std::move(one));
+  p.t().root = p.frames(2 * kSecond);
+  const std::string md = markdown(p);
+  EXPECT_TRUE(has(md, " and 2 more\n\nCells: 1.\n\n1. Staged: \"They lie here.\"\n\n## Findings")) << md;
+  EXPECT_TRUE(has(md, "\"p2\"") && !has(md.substr(md.find("## Claims")), "\"p3\"")) << md;
+}
+
 TEST(Storyboard, TheWordsBesideThePicturesAndTheWordAnActionIsPinnedTo) {
   for (const bool measured : {true, false}) {
     et::Package p;

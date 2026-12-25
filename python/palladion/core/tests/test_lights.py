@@ -504,3 +504,12 @@ def test_a_copy_of_a_group_has_its_lamp_for_the_copys_own_things():
     group = Group(thing, Light(only=[thing, other], casts_shadows=[thing]))
     made = group.copy()
     assert made.children[1].only == (made.children[0], other) and made.children[1].casters == (made.children[0],)
+
+
+def test_a_word_that_nothing_draws_yet_is_refused_by_name():
+    ball, sun = Surface(positions=[[0, 0, 0], [1, 0, 0], [0, 1, 0]], indices=[[0, 1, 2]]), Light()
+    for node, word in ((ball, "coat"), (ball, "lights_others"), (sun, "specular")):
+        with pytest.raises(TypeError, match=f"{word}: nothing draws this yet"):
+            setattr(node, word, 1)
+        with pytest.raises(TypeError):
+            type(node)(**{word: 1})

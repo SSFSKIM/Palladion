@@ -99,8 +99,15 @@ struct TodayRoots {
   /// And the one that says where its lines are in the view (view3d::kLines), of a frame that has some.
   std::function<NodeRef(GraphBuilder&)> lines{};
   /// The cards that can be are read by the 3D view as pictures (view3d::card_pictures), kept or drawn for the frame, and
-  /// not drawn from their paths there. The caller asks for them, and gives build_today what they are made by.
-  bool cards = false;
+  /// not drawn from their paths there, where the registry has the nodes for it. The caller gives build_today what they are
+  /// made by.
+  bool cards = true;
+  /// With `ids` and no output: nobody sees the picture. The graph has the shutter's first step alone, whose ids they are, and
+  /// no frame filter. Its frame key is then its own, and not the frame's.
+  bool ids_alone = false;
+  /// A frame that is measured, not shown: engine.meter's numbers are in the place of its picture (render/view3d/meter.h),
+  /// before its effects and its finish. Asked for without two views.
+  bool measured = false;
 };
 
 /// The roots of `roots` on `picture`: one node for each output asked for, each reading it, and the ids, of `ids` where that
@@ -132,6 +139,9 @@ using PassesOf = std::function<ShaderPasses(const scene::ShaderCall&)>;
 /// it `glass` where the frame has something transparent.
 struct Seen {
   Input view, wide, glass, overlay, motion;
+  /// Of `view`: what engine.view3d is given of it, its parameters and the scene's surfaces, for who draws the same view for more.
+  Params what{};
+  std::vector<Input> surfaces{};
 };
 /// What finishes a frame's picture (loop::add_finish over the description's): given the composite, what adds the package's
 /// effects over a picture, and what the composite saw, it returns what is shown. None is seen of a frame without 3D, nor of

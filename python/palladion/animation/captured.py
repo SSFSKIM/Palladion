@@ -73,11 +73,11 @@ def _holds(v) -> list | None:
 @functools.lru_cache(maxsize=None)
 def _helper(cls) -> bool:
     """Whether `cls` is of the objects that the SDK's own handles keep what they are made of in: a graph's function, an area's
-    edges. Not one that says of itself what it is in a copy (`copying.plans_in_copy`)."""
+    edges. Not one that says of itself what it is in a copy (`copying.plans_in_copy`), nor a node, which was copied with them."""
     return cls.__module__.startswith("palladion.") and not cls.__module__.startswith(
         ("palladion.timeline", "palladion.core", "palladion.expr", "palladion.runner", "palladion.client")) and \
         cls.__dictoffset__ != 0 and not hasattr(cls, "in_copy") and not issubclass(
-            cls, (Mobject, Item, np.ndarray, tuple, list, dict, set, frozenset, enum.Enum, Base, Always, _Views))
+            cls, (Mobject, Node, Item, np.ndarray, tuple, list, dict, set, frozenset, enum.Enum, Base, Always, _Views))
 
 
 class _Names(dict):
