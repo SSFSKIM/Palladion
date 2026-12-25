@@ -173,7 +173,9 @@ TEST(SceneCopies, WhatTheirMaterialIsCalledWithByTheRowIsInTheirFrame) {
       EXPECT_NE(x.copied->params[0].value, x.copied->params[1].value);
       const bool clear = x.copied->own[4] != eval::kNone;
       EXPECT_EQ(clear, x.copied->child == 1);
-      EXPECT_EQ(x.translucent, clear), EXPECT_EQ(x.glass, clear), EXPECT_EQ(x.casts_shadows, !clear);
+      EXPECT_EQ(x.translucent, clear);
+      EXPECT_EQ(x.glass, clear);
+      EXPECT_EQ(x.casts_shadows, !clear);
     });
     EXPECT_EQ(copied, 2u);
     EXPECT_EQ(single, 1u);
