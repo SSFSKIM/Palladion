@@ -364,10 +364,18 @@ loop::JobId Running::add(loop::EngineJob job) {
   if (guarded) {
     const std::lock_guard l(by_.g.held.m);
     first = std::exchange(by_.g.held.request, &by_) != &by_;
+    if (first) by_.g.held.told.reset();
   }
   bool paused = false;
   if (first) engine.read([&](const loop::Core& c) { paused = c.loadPaused(); });
-  if (paused) by_.note("waits: the host's load is above PALLADION_LOAD_CEILING=" + setting("PALLADION_LOAD_CEILING"));
+  if (paused) {
+    // What the guard has said since then is the later word.
+    const std::lock_guard l(by_.g.held.m);
+    if (!by_.g.held.told) {
+      by_.g.held.told = true;
+      by_.note("waits: the host's load is above PALLADION_LOAD_CEILING=" + setting("PALLADION_LOAD_CEILING"));
+    }
+  }
   engine.add(std::move(job));
   return jobs_.back();
 }
@@ -564,6 +572,9 @@ loop::Engine& LoopRequest::engine() {
   o.onLoadGuard = [&g = g](bool held, double load) {
     const std::lock_guard l(g.held.m);
     if (!g.held.request) return;
+    const bool waited = g.held.told.value_or(false);
+    g.held.told = held;
+    if (waited == held) return;
     char now[32];
     std::snprintf(now, sizeof now, "%.1f", load);
     const std::string ceiling = "PALLADION_LOAD_CEILING=" + setting("PALLADION_LOAD_CEILING");

@@ -58,8 +58,9 @@ TEST(Jobs, AMasterShortOfOthersMemorySaysSoNowAndThenAndOnceWhenItIsOver) {
   Squeeze q;
   EXPECT_FALSE(q.look(kLimit, 11 * kGb, 11 * kGb, s(0)));  // full, and by its own frames
   EXPECT_FALSE(q.look(kLimit, 2 * kGb, kGb, s(5)));        // little, and enough for it
-  EXPECT_FALSE(q.look(kLimit, 2 * kGb, 2 * kGb, s(6)));
-  EXPECT_FALSE(q.look(kLimit, 2 * kGb, kGb, s(7)));        // for a moment
+  EXPECT_FALSE(q.look(kLimit, 2 * kGb, 2 * kGb, s(6)));    // for a moment
+  EXPECT_FALSE(q.look(kLimit, 2 * kGb, kGb, s(7)));
+  EXPECT_FALSE(q.look(kLimit, 2 * kGb, kGb, s(8)));
   EXPECT_FALSE(q.look(kLimit, 2 * kGb, 2 * kGb, s(8)));
   EXPECT_FALSE(q.look(kLimit, 2 * kGb, 2 * kGb, s(9)));
   const auto told = q.look(kLimit, 2 * kGb, 2 * kGb, s(10));
@@ -75,6 +76,19 @@ TEST(Jobs, AMasterShortOfOthersMemorySaysSoNowAndThenAndOnceWhenItIsOver) {
   ASSERT_TRUE(over);
   EXPECT_NE(over->find("goes on: its frames have 9.0 GB"), std::string::npos) << *over;
   EXPECT_FALSE(q.look(kLimit, 9 * kGb, 2 * kGb, s(613)));
+}
+
+// One frame at a time, each of 0.7 of what there is or of more than that, with nothing held between two of them.
+TEST(Jobs, AMasterThatDrawsOneFrameAtATimeForWantOfMemorySaysSo) {
+  using palladion::daemon::jobs::detail::Squeeze;
+  constexpr std::uint64_t kMb = 1000000, kLimit = 12000 * kMb;
+  for (const std::uint64_t bound : {5800 * kMb, 1800 * kMb}) {
+    Squeeze q;
+    int told = 0;
+    for (int ms = 0; ms < 5000; ms += 5)
+      told += q.look(kLimit, bound, ms % 500 < 20 ? 0 : 4160 * kMb, Squeeze::Time{} + std::chrono::milliseconds(ms)).has_value();
+    EXPECT_EQ(told, 1) << bound;
+  }
 }
 
 TEST(Jobs, AChangedPackageIsRefusedAndNothingIsWritten) {

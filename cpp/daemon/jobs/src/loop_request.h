@@ -17,6 +17,7 @@
 #include <map>
 #include <memory>
 #include <mutex>
+#include <optional>
 #include <string>
 #include <tuple>
 #include <vector>
@@ -91,6 +92,7 @@ struct LoopGpu {
   struct Held {
     std::mutex m;
     const LoopRequest* request = nullptr;
+    std::optional<bool> told;  // the last it was told: whether it is held back
   } held;
 
   std::mutex m;  // what is below: each of it is stable once made, but for a thread that is alone

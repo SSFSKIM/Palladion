@@ -21,9 +21,14 @@ std::optional<std::string> Squeeze::look(std::uint64_t limit, std::uint64_t boun
     told_.reset();
     return "goes on: its frames have " + gb(bound) + " GB of the GPU's memory";
   }
-  // Small frames may need no more than there is.
-  if (used <= bound - bound / 4) since_.reset();
-  else if (!since_) since_ = now;
+  // Small frames may need no more than there is. Where another of the same size has no room, more than half is in use; but
+  // not at every moment, since a frame larger than the bound begins only when no other holds any.
+  if (used > bound / 2) {
+    full_ = now;
+    if (!since_) since_ = now;
+  } else if (now - full_ >= kFor) {
+    since_.reset();
+  }
   if (!since_ || now - *since_ < kFor || (told_ && now - *told_ < kAgain)) return {};
   const bool again = told_.has_value();
   told_ = now;
