@@ -781,6 +781,40 @@ scene.play(look.animate.set(amount=.8))
 - **A shader may run many times over**, each pass reading all of what the pass before wrote: a wide glow, a flood of distances, a pattern that grows. Write `IFramePasses` for the frame or `IDataPasses` for a texture, and say how often: `static int passes(Params p, int2 extent, float step) { return ...; }`. The count may follow a value the scene moves. With `IPassSize` a pass has a size of its own, so a wide blur can go down to a small picture and up again. Nothing changes in Python, and there is no `reach=`. [`examples/growth`](../examples/growth/scene.py) has one of each.
 - A mistake is told with the file and line, in the Slang or in the script.
 
+### A paint of your own
+
+A shader can paint a flat shape: hatching, water, a field of numbers in colours. The shape's edge, opacity, clips and blend stay the engine's.
+
+```slang
+import palladion.shader;
+
+struct Hatch : IPaint {
+    struct Params {
+        [Color] float4 ink, paper;
+        [Range(0.02, 5)] float gap;
+    };
+    static const uint reads = 0;
+    static float4 eval(Params p, PaintPoint at, uint seed) {
+        const float across = (at.position.x + at.position.y) / p.gap;
+        const float line = smoothstep(0.5, 0.7, abs(frac(across) - 0.5) * 2.0);
+        const float4 c = lerp(p.paper, p.ink, lerp(0.4, line, resolved(p.gap, at.step)));
+        return float4(c.rgb * c.a, c.a);
+    }
+};
+```
+
+```python
+hatch = P.ShaderPaint("look.slang", "Hatch", ink="#f2c14e", paper="#24405c", gap=.25)
+scene.add(P.Circle(fill_color=hatch, fill_opacity=1), P.Star(stroke_color=hatch, stroke_width=20))
+scene.play(hatch.animate.set(gap=.5))
+```
+
+- It goes where a gradient does: `fill_color=`, `stroke_color=`, `color=`. Shapes may share one, and what moves in it moves on all of them; `hatch.copy()` goes its own way.
+- **`at.position` is in the shape's own units, y up, and `at.box` runs from (0, 0) to (1, 1) over its box**, so the paint moves, turns and grows with the shape. `at.sample(p.photo, p.smooth)` lays a picture upright over the box. For a pattern that stays where the scene is, paint a shape as large as the frame and cut it with `P.Layer(sheet, mask=shape)`.
+- **The answer is encoded and premultiplied**, as a design tool has it: `float4(c.rgb * c.a, c.a)`. So a `[Color]` field arrives sRGB-encoded in a paint, where every other shader gets linear light: a function that you share between the two needs `linear()` at the edge.
+- It paints the pixels a little outside the shape too, so let it answer there.
+- Not yet: inside `blur`, on what stands in 3D, on letters, and along a stroke (`kReadsStroke`). A shape turns from no colour into such a paint while the scene plays; fade in a copy over it.
+
 ### A surface of your own
 
 A shader says what a 3D surface is made of, too: marble, brushed metal, a board with glowing lines. The engine lights it, shadows it and blurs it as its own.
@@ -906,6 +940,7 @@ P.ShaderMaterial("look.slang", "Hatched", lamps=sun, ink="#2b2a33", paper="#f4ec
 | show a photograph or a painted picture | `P.ImageMobject("lake.jpg", width=16)`: [above](#a-picture-from-a-file) |
 | join, cut, grow or round shapes | `P.Union(a, b)`, `P.Difference(a, b)`, `P.Outset(a, .1)`, `a.round_corners(.2)`: [above](#shapes-from-shapes) |
 | give the whole picture a look of your own | `scene.camera.add_effects(P.ShaderEffect("look.slang", "Vignette", amount=.8))`: [above](#a-look-of-your-own) |
+| paint a shape with a pattern of your own | `P.Circle(fill_color=P.ShaderPaint("look.slang", "Hatch", gap=.25), fill_opacity=1)`: [above](#a-paint-of-your-own) |
 | make a 3D surface of a material of your own | `P.Sphere(material=P.ShaderMaterial("look.slang", "Marble", grain=.7))`: [above](#a-surface-of-your-own) |
 | paint a 3D thing in chosen colours of shade and light | `P.Sphere(material=P.PaintedMaterial("#d96a4a", lamp=sun))`, `P.PaintedMaterial(["#6a5c90", "#c79db4", "#ffeec4"])`: [above](#a-surface-that-is-painted) |
 | **On screen** | |

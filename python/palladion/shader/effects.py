@@ -332,8 +332,10 @@ class ShaderPaint(_Shader, Paint):
     def _middle(self) -> Color | None:
         """The first of its colours that is numbers: the shape's, for what draws it in one."""
         for name, kind in self._kinds.items():
-            if kind == "colour" and not any(isinstance(v, Expr) for v in (c := self.fields[name][0].node.base("value")[:3])):
-                return Color([float(v) for v in c])
+            if kind == "colour":
+                c = self.fields[name][0].node.base("value")[:3]
+                if not any(isinstance(v, Expr) for v in c):
+                    return Color([float(v) for v in c])
         return None
 
 
