@@ -87,7 +87,7 @@ void csPoints(uint3 id : SV_DispatchThreadID) {
         o.triangle = s.triangle, o.flat = s.flat, o.normal = s.normal, o.depth = s.depth;
         o.word = count | s.samples << 4 | (s.lit ? 256u : 0u);
         o.px = px;
-        o.side = surfacePixel(f->camera, s);
+        o.side = surfacePixel(&f->camera, s);
         const float3 large = max(abs(o.at), abs(c.origin));
         o.off = max(kBits * max(max(large.x, large.y), max(large.z, s.depth)), kAside * o.side);
     }
