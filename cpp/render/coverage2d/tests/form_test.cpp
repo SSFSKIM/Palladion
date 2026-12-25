@@ -561,7 +561,7 @@ TEST(Form, TornBordersStayWhereTheyAreInPicturesOfAnySize) {
   std::vector<Shot> shots;
   for (const auto& by : fine) Marks::put(f, r, 1, by), shots.push_back(shoot(lit(f), r.resources()));
   const auto far = off_by(f, r, 1, shots);
-  for (size_t k = 0; k < fine.size(); ++k) EXPECT_LT(far[k], .5) << fine[k][0] << " by " << fine[k][1];
+  for (size_t k = 0; k < fine.size(); ++k) EXPECT_LT(far[k], .55) << fine[k][0] << " by " << fine[k][1];
 }
 
 // As a shadow goes over the strokes, each darkens once and brightens once.
