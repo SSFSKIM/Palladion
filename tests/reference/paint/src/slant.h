@@ -32,10 +32,20 @@ struct Stance {
   P2 source(P2 q, P2 w) const;
 };
 
+/// Drawings that lie in one plane, or a single one: at each moment and each place they are laid on one another, and the lens
+/// acts on what comes of that.
 class Slant {
  public:
-  /// `width`, `height`: the frame's.
-  Slant(std::shared_ptr<const area::Ready> picture, const Plane& plane, int width, int height, bool plus);
+  struct Sheet {
+    std::shared_ptr<const area::Ready> picture;
+    Plane plane;        // the same for all, by each one's own coordinates
+    double opacity = 1, brightness = 1;
+    Blend blend = Blend::Normal;
+    bool plus = false;  // light was added in it
+  };
+  /// `sheets`: from the back. `width`, `height`: the frame's. `through`: for the means of how much of each channel all of them
+  /// let through, in place of those of their light and of one less that; they differ only where one blends by Multiply.
+  Slant(std::vector<Sheet> sheets, int width, int height, bool through = false);
   /// How large a drawing on the plane is on the frame at most, where it is in sight, over the shutter; 1 at least.
   static double largest(const Plane& plane, int width, int height);
   bool moves() const { return moves_; }
@@ -56,11 +66,11 @@ class Slant {
 
  private:
   struct Square;
-  bool in_sight(const Stance& s, P2 p) const;
-  std::shared_ptr<Part> part(const Stance& stance) const;
-  std::shared_ptr<const area::Ready> picture_;
-  Plane plane_;
-  bool plus_;
+  std::shared_ptr<Part> part(double s, bool own) const;  // `own`: of that moment alone, so that they fade in it
+  std::vector<Sheet> sheets_;
+  std::shared_ptr<const area::Ready> picture_;  // all of them
+  bool through_;
+  std::array<double, 2> fades_{INFINITY, 0};    // of any of them: nothing is left of the last, and all of the first
   std::vector<P2> grid_;  // points of the frame and about it, at which it is looked at
   bool moves_ = false;
   double steps_ = 0;

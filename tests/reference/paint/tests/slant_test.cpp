@@ -120,6 +120,7 @@ World random_world(std::uint64_t seed, bool moves) {
     w.layers.push_back(std::move(l));
   }
   const std::size_t uprights = w.layers.size(), planes = r.one_in(2) ? 1 : 2;
+  Stand before{};
   for (std::size_t n = 0; n < planes; ++n) {
     WorldLayer l;
     Plane p;
@@ -129,6 +130,14 @@ World random_world(std::uint64_t seed, bool moves) {
     if (kind == 1) s.u = unit({r.in(-0.2, 0.2), 0, r.one_in(2) ? 1.0 : -1.0}), s.at[0] = r.in(0.5, 3) * (r.one_in(2) ? 1 : -1);  // a wall
     if (kind > 1) s.u = unit({r.in(-1, 1), r.in(-0.3, 0.3), r.in(-1, 1)}), s.v = unit(across(s.u, unit({r.in(-0.5, 0.5), r.in(-0.5, 0.5), -1})));  // any
     if (uprights > 0 && yaw == 0 && pitch == 0 && r.one_in(4)) s = {{0, 0, z[0] + eyes[1].at[2]}, {1, 0, 0}, {0, 1, 0}};  // at one distance with one of them
+    if (n > 0 && r.one_in(2)) {  // beside the first, in its plane
+      s = before;
+      const double x = r.in(-1, 1), y = r.in(-1, 1), turn = r.in(-1, 1);
+      s.at = s.at + x * s.u + y * s.v;
+      const V3 u = s.u;
+      s.u = std::cos(turn) * u + std::sin(turn) * s.v, s.v = std::cos(turn) * s.v - std::sin(turn) * u;
+    }
+    before = s;
     for (std::size_t k = 0; k < 3; ++k) p.seen[k] = seen(s, eyes[k]);
     const bool plan = r.one_in(2);
     const auto drawing = [&] { return plan ? in_plan(s.at[2] / eye.lens * std::exp(r.in(-0.5, 0.8))) : as_seen(s, eye); };

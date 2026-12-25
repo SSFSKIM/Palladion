@@ -150,29 +150,38 @@ struct Ray {
   }
 };
 
-// The page's words on what stands on a ground, one figure after another: `there` says of each layer whether it is there (1),
-// is gone (0), or is opaque (2).
+// What a layer, or all that lies in one plane, makes of what is behind it, b: c + t b.
+struct Turned {
+  double c[3] = {0, 0, 0}, t[3] = {1, 1, 1};
+  void lay(const Light& l, Blend blend) {  // over it
+    for (int q = 0; q < 3; ++q) {
+      const double by = blend == Blend::Normal ? 1 - l.a : blend == Blend::Plus ? 1 : 1 - l.a + l.c[q];
+      c[q] *= by, t[q] *= by;
+      if (blend != Blend::Multiply) c[q] += l.c[q];
+    }
+  }
+};
+
+// The page's words on what stands on a ground, one figure after another: `there` says of each layer, and of each plane after
+// them, whether it is there (1), is gone (0), or is opaque (2).
 struct Laying {
   const World& w;
-  const std::vector<Light>& light;
+  const std::vector<Turned>& shown;
+  const std::vector<std::size_t>& plane;  // of each layer on one
   const std::vector<std::size_t>& order;  // from the back
   Three behind;
 
-  std::size_t ground(std::size_t k) const {
-    while (w.layers[k].ground) k = *w.layers[k].ground;
-    return k;
-  }
+  std::size_t ground(std::size_t k) const { return w.layers.size() + plane[*w.layers[k].ground]; }
   Three operator()(std::vector<int> there, std::vector<bool> asked) const {
     for (std::size_t n = order.size(); n-- > 0;) {
       const std::size_t k = order[n];
-      if (w.layers[k].leans() || !w.layers[k].ground || asked[k] || there[ground(k)] == 0) continue;
+      if (k >= w.layers.size() || !w.layers[k].ground || asked[k] || there[ground(k)] == 0) continue;
       asked[k] = true;
-      const double a = w.layers[k].blend == Blend::Plus ? 0 : light[k].a;
+      const double a = 1 - shown[k].t[0];
       std::vector<int> with = there, without = there;
       with[k] = 2;
       without[k] = 0;
-      for (std::size_t l = 0; l < there.size(); ++l)
-        if (w.layers[l].leans() && ground(l) == ground(k)) with[l] = 0;
+      with[ground(k)] = 0;
       const double some = std::fmax(a, 1e-9);
       const Three x = (*this)(with, asked), y = (*this)(without, asked);
       return {some * x[0] + (1 - some) * y[0], some * x[1] + (1 - some) * y[1], some * x[2] + (1 - some) * y[2]};
@@ -180,17 +189,7 @@ struct Laying {
     Three v = behind;
     for (std::size_t k : order) {
       if (there[k] == 0) continue;
-      const Light& l = light[k];
-      for (std::size_t q = 0; q < 3; ++q) {
-        if (there[k] == 2)
-          v[q] = l.c[q] / std::fmax(w.layers[k].blend == Blend::Plus ? 0 : l.a, 1e-9);
-        else if (w.layers[k].blend == Blend::Normal)
-          v[q] = l.c[q] + (1 - l.a) * v[q];
-        else if (w.layers[k].blend == Blend::Plus)
-          v[q] += l.c[q];
-        else
-          v[q] *= 1 - l.a + l.c[q];
-      }
+      for (std::size_t q = 0; q < 3; ++q) v[q] = there[k] == 2 ? shown[k].c[q] / std::fmax(1 - shown[k].t[0], 1e-9) : shown[k].c[q] + shown[k].t[q] * v[q];
     }
     return v;
   }
@@ -207,17 +206,75 @@ std::array<double, 3> light_by_points(const World& w, int i, int j, int moments,
   for (int m = 0; m < moments; ++m) {
     const double s = (m + random()) / moments;
     double light[3] = {lit(w.background[0]), lit(w.background[1]), lit(w.background[2])};
-    std::vector<Light> own(w.layers.size());  // of each, with its opacity and brightness
+    std::vector<Turned> own(w.layers.size());  // by each, with its opacity and brightness, and after them by each plane
     std::vector<std::optional<Ray>> rays(w.layers.size());
     bool planes = false;
+    // Which lie in one plane now: those who are as near at three points of the frame.
+    std::vector<std::size_t> plane(w.layers.size(), 0), first;  // and the first that lies on nothing, by when it is painted
+    std::vector<std::vector<std::size_t>> on;
+    for (std::size_t k = 0; k < w.layers.size(); ++k) {
+      const WorldLayer& l = w.layers[k];
+      if (!l.plane) continue;
+      planes = true;
+      std::size_t root = k;
+      while (l.leans() && w.layers[root].ground) root = *w.layers[root].ground;
+      rays[k].emplace(*l.plane, w.layers[root].plane->seen, s);
+      if (!l.leans()) continue;
+      const auto near = [&](std::size_t r) {
+        const Ray ray(*w.layers[r].plane, w.layers[r].plane->seen, s);
+        return Three{ray.nearness({0, 0}), ray.nearness({double(w.width), 0}), ray.nearness({0, double(w.height)})};
+      };
+      std::size_t n = 0;
+      for (; n < on.size(); ++n) {
+        const Three a = near(root), b = near(first[n]);
+        double off = 0, size = 0;
+        for (int q = 0; q < 3; ++q) off = std::fmax(off, std::fabs(a[std::size_t(q)] - b[std::size_t(q)])), size = std::fmax(size, std::fabs(a[std::size_t(q)]));
+        if (off <= 1e-9 * size) break;
+      }
+      if (n == on.size()) on.emplace_back(), first.push_back(root);
+      plane[k] = n;
+      on[n].push_back(k);
+      if (!l.ground && l.painted < w.layers[first[n]].painted) first[n] = k;
+    }
+    for (std::size_t n = 0; n < on.size(); ++n) {
+      // By when they are painted: what has something beneath it that is painted later comes after that, and among those who do by
+      // the latest of what is between.
+      std::vector<std::pair<std::vector<std::size_t>, std::size_t>> by;
+      for (const std::size_t k : on[n]) {
+        std::vector<std::size_t> up{w.layers[k].painted};  // from the ground up to it
+        for (std::size_t q = k; w.layers[q].ground;) q = *w.layers[q].ground, up.insert(up.begin(), w.layers[q].painted);
+        std::vector<std::size_t> waits;
+        for (auto from = up.begin(); from != up.end();) {
+          const auto latest = std::max_element(from, up.end());
+          waits.push_back(*latest);
+          from = latest + 1;
+        }
+        by.push_back({waits, k});
+      }
+      std::sort(by.begin(), by.end());
+      Turned sum;
+      for (double& t : sum.t) t = 0;
+      for (int b = 0; b < side; ++b)
+        for (int a = 0; a < side; ++a) {
+          // They are laid on one another where the ray meets them.
+          const double r = std::sqrt((a + random()) / side), turn = 2 * M_PI * (b + random()) / side;
+          const P2 p = rays[first[n]]->source({i + random(), j + random()}, {r * std::cos(turn), r * std::sin(turn)});
+          Turned here;
+          for (const auto& [waits, k] : by) {
+            Light v = rays[k]->light(*w.layers[k].picture, p, plus[k], random, draws);
+            for (double& c : v.c) c *= w.layers[k].opacity * w.layers[k].brightness;
+            v.a *= w.layers[k].opacity;
+            here.lay(v, w.layers[k].blend);
+          }
+          for (int q = 0; q < 3; ++q) sum.c[q] += here.c[q] / points, sum.t[q] += here.t[q] / points;
+        }
+      own.push_back(sum);
+    }
     for (std::size_t k = 0; k < w.layers.size(); ++k) {  // from the back
       const WorldLayer& l = w.layers[k];
+      if (l.leans()) continue;
       if (l.plane) {
-        planes = true;
         Light sum;
-        std::size_t root = k;
-        while (l.leans() && w.layers[root].ground) root = *w.layers[root].ground;
-        rays[k].emplace(*l.plane, w.layers[root].plane->seen, s);
         for (int b = 0; b < side; ++b)
           for (int a = 0; a < side; ++a) {
             const double r = std::sqrt((a + random()) / side), turn = 2 * M_PI * (b + random()) / side;
@@ -226,8 +283,9 @@ std::array<double, 3> light_by_points(const World& w, int i, int j, int moments,
             for (int q = 0; q < 3; ++q) sum.c[q] += v.c[q] / points;
             sum.a += v.a / points;
           }
-        for (int q = 0; q < 3; ++q) own[k].c[q] = sum.c[q] * l.opacity * l.brightness;
-        own[k].a = sum.a * l.opacity;
+        for (double& c : sum.c) c *= l.opacity * l.brightness;
+        sum.a *= l.opacity;
+        own[k].lay(sum, l.blend);
         continue;
       }
       const Map map = at_moment(l, s);
@@ -265,9 +323,11 @@ std::array<double, 3> light_by_points(const World& w, int i, int j, int moments,
             add(light_of(at_point(*l.picture, from(map, q), false, &random, false, draws), plus[k]), soft / points);
           }
       const double a = sum.a * l.opacity;
-      own[k].a = a;
+      for (int q = 0; q < 3; ++q) sum.c[q] *= l.opacity * l.brightness;
+      sum.a = a;
+      own[k].lay(sum, l.blend);
       for (int q = 0; q < 3; ++q) {
-        const double c = own[k].c[q] = sum.c[q] * l.opacity * l.brightness;
+        const double c = sum.c[q];
         if (l.blend == Blend::Normal) light[q] = c + light[q] * (1 - a);
         if (l.blend == Blend::Plus) light[q] += c;
         if (l.blend == Blend::Multiply) light[q] *= 1 - a + c;
@@ -277,7 +337,8 @@ std::array<double, 3> light_by_points(const World& w, int i, int j, int moments,
       // The order by rays of its own, one more time through the pixel and the lens.
       for (double& v : light) v = 0;
       std::vector<std::size_t> order;
-      std::vector<double> z(w.layers.size());
+      std::vector<double> z(own.size());
+      const auto painted = [&](std::size_t k) { return w.layers[k < w.layers.size() ? k : first[k - w.layers.size()]].painted; };
       const int many = std::max(1, side / 2) * std::max(1, side / 2);
       for (int n = 0; n < many; ++n) {
         const P2 q{i + random(), j + random()};
@@ -290,41 +351,23 @@ std::array<double, 3> light_by_points(const World& w, int i, int j, int moments,
           const double ab = l.z[0] + (l.z[1] - l.z[0]) * 2 * s, bc = l.z[1] + (l.z[2] - l.z[1]) * (2 * s - 1);
           z[k] = 1 / (ab + (bc - ab) * s);
         }
-        // The planes with nothing under them, the farthest first, each directly behind the first that is nearer.
+        // The planes, the farthest first, each directly behind the first that is nearer.
         std::vector<std::size_t> grounds;
-        for (std::size_t k = 0; k < w.layers.size(); ++k)
-          if (w.layers[k].leans() && !w.layers[k].ground) z[k] = rays[k]->nearness(rays[k]->source(q, {r * std::cos(turn), r * std::sin(turn)})), grounds.push_back(k);
+        for (std::size_t k = w.layers.size(); k < own.size(); ++k) {
+          const Ray& ray = *rays[first[k - w.layers.size()]];
+          z[k] = ray.nearness(ray.source(q, {r * std::cos(turn), r * std::sin(turn)})), grounds.push_back(k);
+        }
         const auto behind = [&](std::size_t a, std::size_t b) {  // at one distance, what is painted first
-          return std::fabs(z[a] - z[b]) <= 1e-9 * std::fmax(std::fabs(z[a]), std::fabs(z[b])) ? w.layers[a].painted < w.layers[b].painted : z[a] < z[b];
+          return std::fabs(z[a] - z[b]) <= 1e-9 * std::fmax(std::fabs(z[a]), std::fabs(z[b])) ? painted(a) < painted(b) : z[a] < z[b];
         };
         std::stable_sort(grounds.begin(), grounds.end(), behind);
         for (std::size_t g : grounds) {
           std::size_t at = 0;
-          while (at < order.size() && (w.layers[order[at]].leans() || !behind(g, order[at]))) ++at;
-          // All that is on it, by when it is painted: what has something beneath it that is painted later comes after that, and
-          // among those who do by the latest of what is between.
-          std::vector<std::pair<std::vector<std::size_t>, std::size_t>> by;
-          for (std::size_t k = 0; k < w.layers.size(); ++k) {
-            if (!w.layers[k].leans()) continue;
-            std::vector<std::size_t> up{w.layers[k].painted};  // from the ground up to it
-            std::size_t q = k;
-            while (w.layers[q].ground) q = *w.layers[q].ground, up.insert(up.begin(), w.layers[q].painted);
-            if (q != g) continue;
-            std::vector<std::size_t> waits;
-            for (auto from = up.begin(); from != up.end();) {
-              const auto latest = std::max_element(from, up.end());
-              waits.push_back(*latest);
-              from = latest + 1;
-            }
-            by.push_back({waits, k});
-          }
-          std::sort(by.begin(), by.end());
-          std::vector<std::size_t> with;
-          for (const auto& b : by) with.push_back(b.second);
-          order.insert(order.begin() + std::ptrdiff_t(at), with.begin(), with.end());
+          while (at < order.size() && (order[at] >= w.layers.size() || !behind(g, order[at]))) ++at;
+          order.insert(order.begin() + std::ptrdiff_t(at), g);
         }
-        const Laying laying{w, own, order, {lit(w.background[0]), lit(w.background[1]), lit(w.background[2])}};
-        const Three v = laying(std::vector<int>(w.layers.size(), 1), std::vector<bool>(w.layers.size(), false));
+        const Laying laying{w, own, plane, order, {lit(w.background[0]), lit(w.background[1]), lit(w.background[2])}};
+        const Three v = laying(std::vector<int>(own.size(), 1), std::vector<bool>(own.size(), false));
         for (std::size_t c = 0; c < 3; ++c) light[c] += v[c] / many;
       }
     }
