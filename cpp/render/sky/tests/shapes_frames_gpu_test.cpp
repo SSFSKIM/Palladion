@@ -92,6 +92,21 @@ struct Film : eval::test::Package {
     return s;
   }
 
+  /// The table of blobs in its order, each once.
+  void settle() {
+    auto& table = pkg->blobs;
+    const auto id = [](const S::BlobT& b) { return std::vector<std::uint8_t>(b.digest->bytes()->begin(), b.digest->bytes()->end()); };
+    std::vector<std::vector<std::uint8_t>> was, now;
+    for (const auto& b : table) was.push_back(id(*b));
+    std::ranges::sort(table, {}, [&](const auto& b) { return id(*b); });
+    table.erase(std::unique(table.begin(), table.end(), [&](const auto& a, const auto& b) { return id(*a) == id(*b); }), table.end());
+    for (const auto& b : table) now.push_back(id(*b));
+    for (const auto& n : pkg->composition->nodes)
+      if (auto* s = n->kind.AsSurface())
+        if (auto* of = s->source.AsSampledMesh())
+          for (const auto& k : of->samples) k->points = std::uint32_t(std::ranges::find(now, was[k->points]) - now.begin());
+  }
+
   std::shared_ptr<const scene::OpenedScene> open(bool shapes) {
     const auto eye = camera();
     base(eye, P::Translation, constant({-.3, 0, 9}));
@@ -120,6 +135,7 @@ struct Film : eval::test::Package {
     const auto n = body(shapes, large, goes, {}, {-1, 1, 1}, 1.1, {.3, .5, .8});
     if (shapes) base(n, P::SampleTime, expr({b.time().id}));
     else base(n, P::Translation, expr({(b.constant(-1) + 1.1 * kFast * b.time()).id, b.constant(1).id, b.constant(1).id}));
+    settle();
     const auto built = eval::test::build(*this);
     EXPECT_TRUE(built);
     ir::Diagnostics d;

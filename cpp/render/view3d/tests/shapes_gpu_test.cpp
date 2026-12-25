@@ -201,6 +201,10 @@ TEST(ShapesFilm, AShutterDrawsOutWhatItsPointsDo) {
       const int by = how.two_views ? 6 : 1;
       std::printf("[shapes] %s%s: %zu of %zu bytes over %d codes apart, %d at most\n", how.two_views ? "two views" : "four steps", held ? ", held" : "", apart(got, want, by), want.size(), by, most(got, want));
       EXPECT_LE(apart(got, want, by), want.size() / 100);
+      const std::vector<scene::Pose> once{frame};
+      stands.model.assign(once.begin(), once.end());
+      const std::size_t moved = apart(got, films.picture(s, {stands}, how), 8);
+      held ? EXPECT_LE(moved, want.size() / 100) : EXPECT_GT(moved, 1000u);
     }
   EXPECT_TRUE(tk::noErrors(*dev));
 }
