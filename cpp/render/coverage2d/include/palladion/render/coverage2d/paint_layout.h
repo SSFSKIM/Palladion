@@ -75,7 +75,7 @@
 #define BLEND_HARD_LIGHT 11u
 #define BLEND_DIFFERENCE 12u
 #define BLEND_EXCLUSION 13u
-#define BLEND_HUE 14u  // from here on of the three channels together
+#define BLEND_HUE 14u  // from here to Luminosity of the three channels together
 #define BLEND_SATURATION 15u
 #define BLEND_COLOR 16u
 #define BLEND_LUMINOSITY 17u
