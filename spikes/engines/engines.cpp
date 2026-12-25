@@ -7,6 +7,8 @@
 //                                  (w s*8 W S*8), <a> and <b>: runs of pictures, e.g. w200,k3x400 (400 pictures of 3 strips)
 #include <ffnvcodec/dynlink_loader.h>
 
+#include <unistd.h>
+
 #include <algorithm>
 #include <chrono>
 #include <condition_variable>
@@ -17,6 +19,7 @@
 #include <mutex>
 #include <string>
 #include <thread>
+#include <utility>
 #include <vector>
 
 using Clock = std::chrono::steady_clock;
@@ -35,9 +38,10 @@ CUdeviceptr surfaces[SURFACES];
 
 struct Session {
     void* enc = nullptr;
-    uint32_t top = 0, rows = H;
+    uint32_t top = 0, rows = H, left = 0, columns = W;
     bool strip = false;
     NV_ENC_PRESET_CONFIG config{};
+    NV_ENC_INITIALIZE_PARAMS init{NV_ENC_INITIALIZE_PARAMS_VER};
     NV_ENC_REGISTERED_PTR reg[SURFACES]{};
     std::mutex m;
     std::vector<NV_ENC_OUTPUT_PTR> free;
@@ -61,18 +65,32 @@ struct Session {
         h.idrPeriod = 120, h.repeatSPSPPS = 1, h.chromaFormatIDC = 1;
         h.inputBitDepth = h.outputBitDepth = NV_ENC_BIT_DEPTH_10;
         if (strip) h.enableConstrainedEncoding = h.disableDeblockAcrossSliceBoundary = 1;
-        NV_ENC_INITIALIZE_PARAMS init{NV_ENC_INITIALIZE_PARAMS_VER};
         init.encodeGUID = NV_ENC_CODEC_HEVC_GUID, init.presetGUID = NV_ENC_PRESET_P1_GUID, init.tuningInfo = NV_ENC_TUNING_INFO_HIGH_QUALITY;
         init.encodeWidth = init.maxEncodeWidth = init.darWidth = W;
         init.encodeHeight = init.maxEncodeHeight = init.darHeight = rows;
         init.frameRateNum = 60, init.frameRateDen = 1, init.enablePTD = 1, init.encodeConfig = &c;
         if (!strip && std::getenv("SPLIT")) init.splitEncodeMode = NV_ENC_SPLIT_TWO_FORCED_MODE;
         NV(nv.nvEncInitializeEncoder(enc, &init));
+        place();
+    }
+    // Another cell of the surfaces for the same session: a key frame must follow.
+    void move(uint32_t x, uint32_t y, uint32_t w, uint32_t h) {
+        NV_ENC_RECONFIGURE_PARAMS r{NV_ENC_RECONFIGURE_PARAMS_VER};
+        init.encodeWidth = init.darWidth = columns = w, init.encodeHeight = init.darHeight = rows = h;
+        r.reInitEncodeParams = init, r.resetEncoder = 1, r.forceIDR = 1;
+        NV(nv.nvEncReconfigureEncoder(enc, &r));
+        left = x, top = y;
+    }
+    void unplace() {
+        for (auto& r : reg)
+            if (r) NV(nv.nvEncUnregisterResource(enc, std::exchange(r, nullptr)));
+    }
+    void place() {
         for (uint32_t i = 0; i < SURFACES; ++i) {
             NV_ENC_REGISTER_RESOURCE r{NV_ENC_REGISTER_RESOURCE_VER};
             r.resourceType = NV_ENC_INPUT_RESOURCE_TYPE_CUDADEVICEPTR;
-            r.resourceToRegister = reinterpret_cast<void*>(surfaces[i] + uint64_t(top) * PITCH);
-            r.width = W, r.height = H - top / 2, r.pitch = PITCH;
+            r.resourceToRegister = reinterpret_cast<void*>(surfaces[i] + uint64_t(top) * PITCH + 2 * left);
+            r.width = columns, r.height = H - top / 2, r.pitch = PITCH;
             r.bufferFormat = NV_ENC_BUFFER_FORMAT_YUV420_10BIT, r.bufferUsage = NV_ENC_INPUT_IMAGE;
             NV(nv.nvEncRegisterResource(enc, &r));
             reg[i] = r.registeredResource;
@@ -95,7 +113,7 @@ struct Session {
         p.in = map.mappedResource;
         NV_ENC_PIC_PARAMS q{NV_ENC_PIC_PARAMS_VER};
         q.inputBuffer = p.in, q.bufferFmt = NV_ENC_BUFFER_FORMAT_YUV420_10BIT;
-        q.inputWidth = W, q.inputHeight = rows, q.inputPitch = PITCH;
+        q.inputWidth = columns, q.inputHeight = rows, q.inputPitch = PITCH;
         q.outputBitstream = p.out, q.pictureStruct = NV_ENC_PIC_STRUCT_FRAME, q.inputTimeStamp = n++;
         if (key) q.encodePicFlags = NV_ENC_PIC_FLAG_FORCEIDR | NV_ENC_PIC_FLAG_OUTPUT_SPSPPS;
         if (strip) q.codecPicParams.hevcPicParams.constrainedFrame = 1;
@@ -121,7 +139,7 @@ struct Session {
 
 static void close(std::deque<Session>& all) {  // the driver hangs at exit over sessions left open
     for (Session& s : all) {
-        for (void* r : s.reg) nv.nvEncUnregisterResource(s.enc, r);
+        s.unplace();
         for (void* b : s.free) nv.nvEncDestroyBitstreamBuffer(s.enc, b);
         nv.nvEncDestroyEncoder(s.enc);
     }
@@ -249,6 +267,58 @@ int main(int argc, char** argv) {
         auto& of = cap ? second : first;
         if (strip) of.push_back(&s);
         else of.insert(of.begin(), &s);
+    }
+    if (mode == "cells") {  // engines cells s: what a session costs that changes its cell
+        const auto held = [] {  // MB of the card, by the driver
+            const std::string ask = "nvidia-smi --query-compute-apps=pid,used_memory --format=csv,noheader,nounits | grep ^" + std::to_string(getpid());
+            FILE* p = popen(ask.c_str(), "r");
+            int pid = 0, mb = 0;
+            if (std::fscanf(p, "%d, %d", &pid, &mb) != 2) mb = 0;
+            pclose(p);
+            return mb;
+        };
+        const int before = held();
+        std::deque<Session> more;
+        const auto t = Clock::now();
+        for (int i = 0; i < 16; ++i) more.emplace_back().strip = true, more.back().open();
+        const double opened = ms(t);
+        for (Session& s : more) { Stream x; x.sessions = {&s}; x.pictures.assign(20, 1); both({&x}); }
+        const int after = held();
+        std::printf("16 sessions of the largest size: %.1f ms and %.1f MB each\n", opened / 16, double(after - before) / 16);
+        for (Session& s : more) s.unplace();
+        double moved = 0, placed = 0, unplaced = 0;
+        int n = 0;
+        std::printf("ms a picture of a cell, by its size; by 0.0765 + pixels / 2.09M in brackets\n");
+        for (uint32_t w : {256u, 512u, 960u, 1408u, 1920u}) {
+            for (uint32_t h : {64u, 128u, 256u, 512u, 1080u}) {
+                std::vector<Stream> xs(8);
+                for (int i = 0; i < 8; ++i) {
+                    Session& s = more[size_t(i)];
+                    auto a = Clock::now();
+                    s.move(w < W ? 128 : 0, h < H ? 32 : 0, w, h);
+                    moved += ms(a), a = Clock::now();
+                    s.place();
+                    placed += ms(a), ++n;
+                    xs[size_t(i)].sessions = {&s}, xs[size_t(i)].pictures.assign(200, 1);
+                }
+                std::vector<Stream*> ps;
+                for (auto& x : xs) ps.push_back(&x);
+                both(ps);
+                const double took = both(ps);
+                std::printf(" %4ux%-4u %.3f (%.3f)", w, h, 2 * took / 1600, .0765 + w * h / 2.09e6);
+                const auto a = Clock::now();
+                for (int i = 0; i < 8; ++i) more[size_t(i)].unplace();
+                unplaced += ms(a);
+            }
+            std::printf("\n");
+        }
+        std::printf("a change of cell %.3f ms, a surface's place there %.4f ms, taking it back %.4f ms\n", moved / n, placed / n / SURFACES, unplaced / n / SURFACES);
+        for (Session& s : more) {
+            for (void* b : s.free) nv.nvEncDestroyBitstreamBuffer(s.enc, b);
+            nv.nvEncDestroyEncoder(s.enc);
+        }
+        close(all);
+        return 0;
     }
     if (mode == "pairs") {
         const uint32_t n = argc > 3 ? uint32_t(std::atoi(argv[3])) : 150;
