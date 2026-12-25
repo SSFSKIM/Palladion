@@ -996,6 +996,19 @@ TEST(ExactScene, SmallThingsThatGlow) {
   }
 }
 
+TEST(ExactScene, AThingThatGlowsBehindACard) {
+  // A card that lets a quarter through hides three quarters of a small bright thing from a floor, however it is found.
+  World w;
+  w.all_light = true, w.surfaces = Surfaces::Matte;
+  w.bodies = {quad("floor", {}, {50, 0, 0}, {0, 50, 0}), quad("small", {0.3, 0, 1}, {0.05, 0, 0}, {0, 0.05, 0})};
+  w.bodies[0].color = {0.5, 0.5, 0.5}, w.bodies[1].color = {}, w.bodies[1].emission = {60, 60, 60};
+  w.cards = {{.name = "card", .sheet = std::make_shared<Halves>(Paint{{}, 0.75}, Paint{{}, 0.75}), .box = {-1, -1, 1, 1}, .display_referred = true}};
+  w.cards[0].place.at = {0, 0, 0.7};
+  w.camera = looking(slanted(30, 2), 1e-6);
+  const double d2 = 1 + 0.09, facing = 1 / std::sqrt(d2), lit = 0.5 / kPi * 60 * 0.01 * facing * facing / d2 / 4;
+  expect_everywhere(w, {lit, lit, lit}, "behind a card", 0.05);
+}
+
 TEST(ExactScene, AGlareThatFewDirectionsMeet) {
   // A rough metal floor sees a lamp's glare in a polished plate beside it, by a small patch of its directions. Of pixels that
   // see nearly the same of the floor none lacks it.

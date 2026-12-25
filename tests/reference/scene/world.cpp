@@ -760,6 +760,11 @@ bool Stage::aim(const Spot& s, Pair pick, Pair place, Vec& along, Vec& light, do
     left *= 1 - seen_opacity(world_.bodies[o.body], o, eye);
     if (left <= 0) r = 0;
   });
+  if (!world_.cards.empty()) {
+    thread_local std::vector<Met> cards;
+    cards.clear(), put_cards({s.at, way}, m.at, true, cards);
+    for (const Met& c : cards) left *= 1 - std::clamp(world_.cards[c.of].sheet->at(c.x, c.y).alpha, 0.0, 1.0);
+  }
   if (!(left > 0)) return false;
   light = spot(m, -way, eye).emission * (left / density);
   return true;
