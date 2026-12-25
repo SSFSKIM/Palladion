@@ -27,6 +27,7 @@ from palladion.timeline.stepped import Stepped
 from .bend import TOLERANCE, Marks, bendables
 from .chain import Chain
 from .drawn import Drawings
+from .gaze import GAZE
 from .head import Acting
 from .loose import Stage, bone
 from .paces import Legs
@@ -36,6 +37,7 @@ from .points import Joint, Mark
 from .pose import Controls, Pose
 from .posed import Posed
 from .reads import Pair, by_itself, now, write
+from .sees import Sees
 from .sheet import Sheet, in_reach
 from .skeleton import SIDES, Moves, Placed, Reach, Skeleton, _cos, _list, _sin, hanging
 from .spring import Spring, following
@@ -43,7 +45,7 @@ from .stance import answer
 from .walk import Limbs, Sole
 
 
-class Rig(Posed):
+class Rig(Sees):
     """A figure with joints. `joints`: a place for each name, in the picture. `chains`: each a name and the joints along it, every
     joint hanging from the one before: `{"arm": "chest shoulder elbow hand"}`. `sides`: the chains there are two of; the figure
     faces us, a joint typed at positive x is its left one, and the right one is its mirror picture. `profile="right"`: it is
@@ -258,15 +260,16 @@ class Rig(Posed):
     def _poses_face(self, face: Acting, name: str, on) -> None:
         """A face is in the figure's poses: `{"face": {"happy": 1, "turn": .2}}`, and its features by their own names, `{"mouth": "oh"}`."""
         c, own = self._controls, face._controls
-        if taken := {name, *own.drawings, *own.pairs} & {*c.drawings, *c.pairs, *c.whole, *self._places, *self.skeleton.chains}:
+        if taken := {name, GAZE, *own.drawings, *own.pairs} & {*c.drawings, *c.pairs, *c.whole, *self._places, *self.skeleton.chains}:
             what = name if name in taken else sorted(taken)[0]
             raise ValueError(f"the figure has {what!r} already: a pose would not say which it means" +
                              ("; give this one another name, `add(..., name=...)`" if name in taken and len(taken) == 1 else ""))
         whole, = own.whole
         c.drawings |= own.drawings
         c.pairs |= own.pairs
-        c.whole[name], c.parts[name], c.numbers[name] = own.whole[whole], own.parts[whole], own.numbers[whole]
-        self._sets |= dict.fromkeys((name, *own.drawings), face)
+        c.whole[name], c.parts[name], c.numbers[name], c.sees = own.whole[whole], own.parts[whole], own.numbers[whole], name
+        self._sets |= dict.fromkeys((name, GAZE, *own.drawings), face)
+        face._among = next(iter(self._places.values()))
         self._drawn[name] = face
         if face._collar is not None and isinstance(on, str) and (up := self.skeleton.parent.get(on)):
             face._stand_on(self._places[up], self._places[on])
@@ -277,7 +280,7 @@ class Rig(Posed):
 
     # The drawings of a part keep their own values.
     def _set_of(self, control) -> tuple:
-        part = self._itself._sets.get(control[0]) if isinstance(control[1], tuple) and not is_place(control[1]) else None
+        part = self._itself._sets.get(control[0]) if control[0] == GAZE or isinstance(control[1], tuple) and not is_place(control[1]) else None
         return part, None if part is None else (part._calls(control[0]), control[1])
 
     def _has(self, control) -> bool:
@@ -291,6 +294,9 @@ class Rig(Posed):
     def _all_said(self) -> dict:
         real = self._itself
         return real._said | {(n, c[1]): t for n, part in real._sets.items() for c, t in part._said.items() if c[0] == part._calls(n)}
+
+    def _looks(self) -> Acting | None:
+        return self._itself._sets.get(GAZE)
 
     def _whole_pose(self, says: dict) -> dict:
         c = self._controls

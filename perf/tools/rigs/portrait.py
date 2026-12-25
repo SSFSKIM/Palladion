@@ -15,15 +15,12 @@ def drawing(name):
 
 
 def boy_face(**more):
-    gap = [P.Ellipse(width=2 * w * S, height=2 * h * S, fill_color="#341203", fill_opacity=1, stroke_width=0).move_to(at(x, y))
-           for x, y, w, h in ((770, 330, 270, 210), (645, 480, 165, 142), (985, 400, 60, 95))]  # what one sees between the strands
-    face = P.Face(drawing("bald"), round=(at(780, 420), 460 * S, 600 * S), view=.56, nose=at(935, 490), neck=at(765, 640), collar=at(770, 755), chin=at(890, 650),
+    face = P.Face(drawing("bald"), round=(at(780, 420), 460 * S, 600 * S), view=.56, nose=at(935, 490), neck=at(765, 640), chin=at(890, 650),
                   eyes={"right": near((335, 975), (380, 770), (625, 592), (780, 720), (832, 850), (420, 1050), (580, 1093), (760, 1050)),
                         "left": near((1690, 790), (1668, 660), (1590, 572), (1475, 690), (1425, 900), (1640, 1000), (1545, 1032), (1450, 990))},
                   brows={"right": near((245, 480), (420, 310), (690, 231), (850, 265), (912, 318)),
                          "left": near((1805, 400), (1755, 285), (1655, 228), (1545, 268), (1492, 325))},
-                  mouth=near((955, 1548), (1080, 1578), (1200, 1586), (1320, 1572), (1440, 1542)), **more)
-    face.add(*gap, over=1.32, behind=True)
+                  mouth=near((955, 1548), (1080, 1578), (1200, 1586), (1320, 1572), (1440, 1542)), **{"collar": at(770, 755)} | more)
     return face.add(drawing("hair"), over=1.32, loose=P.Spring(2.4, .26))
 
 
