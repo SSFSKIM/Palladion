@@ -146,6 +146,8 @@ class LightColor(Prop):
         from palladion.expr import where
         from palladion.theme.colors import Color, LiveColor, color, srgb_to_linear
 
+        if (light := getattr(value, "light", None)) is not None:  # `P.color_of`: as it is, past white and what a screen has
+            return light
         if isinstance(value, LiveColor):
             return tuple(where(c <= 0.04045, c / 12.92, ((c + 0.055) / 1.055) ** 2.4) if isinstance(c, Expr) else
                          srgb_to_linear((c,))[0] for c in value)
