@@ -18,6 +18,7 @@
 #include "palladion/render/regions/counters.h"
 #include "palladion/render/view3d/lit.h"
 #include "palladion/render/view3d/surfaces.h"
+#include "palladion/scene/cutting.h"
 #include "palladion/shaders/pld_view3d_shaders.h"
 
 namespace palladion::render::materials {
@@ -56,7 +57,8 @@ struct View {
 static_assert(sizeof(View) == 80);
 struct Look {
   float own[3][4]{};  // its last column the surface's own colour
-  U values = 0, code = 0, lamps = ~0u, pad = 0;  // the places of the lamps that a painted one names, in the frame's, eight bits each
+  U values = 0, code = 0, lamps = ~0u;  // the places of the lamps that a painted one names, in the frame's, eight bits each
+  U cut = 0;                               // kCut, kInsideGiven
 };
 static_assert(sizeof(Look) == 64);
 struct Run {
@@ -364,10 +366,14 @@ void cpu(const CpuContext& c, gpu::DeviceClass cls) {
     } else {
       head.across = draw.kernel.u_samples, head.down = draw.kernel.v_samples;
     }
+    head.after = draw.inside_of ? 1 : 0;  // find_materials.slang's: its u, v are places in its body's own space
     put(l.tables + l.heads_at * sizeof(U) + i * sizeof head, head);
     Look out;
-    put_own(draw.model[std::min<std::size_t>(k, draw.model.size() - 1)].turn.data(), out.own);
-    for (int k = 0; k < 3; ++k) out.own[k][3] = draw.material.base_color[std::size_t(k)];
+    const scene::Draw3& body = draw.inside_of ? f.source->scene3->draw(*draw.inside_of) : draw;
+    put_own(scene::step_of(body.model, k).turn.data(), out.own);
+    const bool given = draw.inside_of && body.cut_color;
+    for (std::size_t c = 0; c < 3; ++c) out.own[c][3] = given ? (*body.cut_color)[c] : body.material.base_color[c];
+    out.cut = draw.inside_of ? given ? 3 : 1 : 0;
     out.values = U((l.values - l.looks) / sizeof(U)) + call.values, out.code = call.code, out.lamps = named;
     put(l.looks + i * sizeof out, out);
   }

@@ -486,6 +486,10 @@ struct Draw3 {
   std::uint32_t joint = 0;
   std::optional<Vec3> cut_color;
   std::vector<CutterPlace> exact{};  // `model` as Cutter::exact is; of a draw that is cut alone
+  /// Of a cut face that wears its body's `shader`, which it does unless `cut_color` states a colour that the shader's code
+  /// doesn't look at: the body's draw in the scene. Its mesh's two sets of u, v hold the place in
+  /// that one's own space then: x, y and z, 0. No FrameSnapshot holds one.
+  std::optional<std::uint32_t> inside_of;
   /// Its mesh is likely this frame's alone, a cut face's: no work is worth it that pays off over many frames. In no hash.
   bool fleeting = false;
   std::uint32_t entity = 0;
@@ -845,6 +849,7 @@ struct ShaderCall {
   float reach = 0;
   std::vector<std::uint32_t> lamps;  // of a PaintedSurface: Lamp::named of those it names, in its order; one may give no light now
   std::uint32_t shader = 0;  // its place in Baked.shaders, for whoever draws it; in no hash
+  bool uses_base = false;    // of a surface's: whether its code looks at the surface's own colour; follows from `program`. In no hash
   bool finite = true;        // whether the scene gave it finite numbers alone; else no frame has it. In no hash
   Hash hash;
 };

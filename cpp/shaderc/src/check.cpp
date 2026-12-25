@@ -111,6 +111,9 @@ Point3 surface_point(std::uint32_t k, std::uint32_t reads) {
   put3(bent), put3(times(across(unit(), bent), turn)), put3(times(across(unit(), bent), turn));
   put3(flat), put3(eye);
   p.words[at++] = k % 4 != 3;
+  const bool cut = k % 5 == 3;  // on a cut face, which has nothing of the mesh
+  p.words[kPointCut] = cut, p.words[kPointInsideGiven] = cut && k % 2;
+  if (cut) reads = 0;
   if (reads & 1) {
     const float u = k == 1 ? 1 : k ? 3 * r.unit() - 1 : 0, v = k == 1 ? 1 : k ? 3 * r.unit() - 1 : 0, s = k % 7 == 5 ? 0 : kSteps[(k / 4) % 4];
     put({u, v, side() * s, side() * s, side() * s, side() * s});

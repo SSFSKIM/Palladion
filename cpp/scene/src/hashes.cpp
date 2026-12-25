@@ -115,6 +115,7 @@ std::size_t draw3_length(const Draw3& d) {
   if (!d.maps.empty()) n += 8 + 4 + (1 + 32 + 5 + 4 + sizeof(Affine2)) * d.maps.size();
   if (!d.cut_by.empty()) n += 8 + 4 * d.cut_by.size() + 1 + 12 + 4 + 8 + sizeof(CutterPlace) * d.exact.size();
   if (d.shader) n += 32;
+  if (d.inside_of) n += 4;
   if (d.copied) n += 32 + 4 + 8 + sizeof(Mat4) * d.copied->below.size() + 1 + (d.copied->looks ? 32 + 16 : 0);
   return (n + 63) / 64 * 64;
 }
@@ -140,7 +141,7 @@ void put_draw3(const Draw3& d, std::uint8_t* out) {
   vec(d.model);
   const Material& m = d.material;
   put(m.base_color), put(m.metalness), put(m.roughness), put(m.emission);
-  byte(d.translucent), byte(unsigned(d.domain) | (d.shader ? 2u : 0u) | (d.cut_by.empty() ? 0u : 4u));
+  byte(d.translucent), byte(unsigned(d.domain) | (d.shader ? 2u : 0u) | (d.cut_by.empty() ? 0u : 4u) | (d.inside_of ? 8u : 0u));
   byte((d.double_sided ? 1u : 0u) | (d.casts_shadows ? 2u : 0u) | (d.color_by ? 4u : 0u) | (d.maps.empty() ? 0u : 8u) | (d.glass ? 16u : 0u) |
        (d.lines ? 32u : 0u) | (d.vertex_colors ? 64u : 0u) | (d.copied ? 128u : 0u));
   if (const auto& c = d.color_by) {
@@ -157,6 +158,7 @@ void put_draw3(const Draw3& d, std::uint8_t* out) {
   if (const auto& l = d.lines) put(l->u), put(l->v), put(l->color), put(l->width), put(l->part);
   if (!d.cut_by.empty()) vec(d.cut_by), byte((d.body ? 1u : 0u) | (d.cut_color ? 2u : 0u)), put(d.cut_color.value_or(Vec3{})), put(d.joint), vec(d.exact);
   if (d.shader) put(d.shader->hash);
+  if (d.inside_of) put(*d.inside_of);
   if (const auto& c = d.copied) {
     put(c->places->hash), put(c->child), vec(c->below), byte(c->looks ? 1 : 0);
     if (c->looks) put(c->looks->hash), put(c->own);

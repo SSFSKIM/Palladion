@@ -25,8 +25,9 @@ public struct MaterialLook {
     public uint values;    // where its values lie, in words from the first look
     public uint code;      // whose material it is, among the frame's
     public uint lamps;     // that a painted surface names: their places among the frame's, eight bits each
-    public uint pad;
+    public uint cut;       // of a cut face kCut, and kInsideGiven
 };
+static const uint kCut = 1u, kInsideGiven = 2u;
 // Points of one material, one after another.
 public struct MaterialRun {
     public uint first;  // in words of the pool
@@ -107,6 +108,7 @@ public MaterialPoint completed(MaterialPoint at, MaterialView view, MaterialLook
     at.frame = length(x) * view.high;
     at.position += view.scene;
     at.base = float3(look.own[0].w, look.own[1].w, look.own[2].w);
+    at.cut = (look.cut & kCut) != 0u, at.insideGiven = (look.cut & kInsideGiven) != 0u;
     return at;
 }
 // The view's axis: square to a pixel's two ways, of unit length.

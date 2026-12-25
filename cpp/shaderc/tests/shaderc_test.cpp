@@ -691,7 +691,7 @@ std::string painted(const std::string& body, const std::string& lamps = "1", con
 }
 
 TEST(Shaderc, APaintedSurfaceIsToldWhatArrives) {
-  constexpr std::uint32_t kUv = 1, kTogether = 1u << 16, kOpen = 1u << 17, kRest = 1u << 19;
+  constexpr std::uint32_t kUv = 1, kTogether = 1u << 16, kOpen = 1u << 17, kRest = 1u << 19, kBase = 1u << 25;
   const auto r = surface(painted("        const Amount s = 0.2 + 0.8 * light.lamps[0].lit - 0.3 * (1.0 - light.open);\n"
                                  "        return shown(tones(s, 0.1, p.ink, at.base, 0.8, 1.2, float4(0.1, 0.4, 0.6, 0.9), p.x) + at.uv.x * light.rest);", "1", "float x; [Color] float3 ink;", "kReadsUv"), true);
   ASSERT_TRUE(r->compiled);
@@ -699,7 +699,7 @@ TEST(Shaderc, APaintedSurfaceIsToldWhatArrives) {
   ASSERT_EQ(said(c.messages), "");
   EXPECT_EQ(c.point, 4);
   EXPECT_EQ(c.lamps, 1);
-  EXPECT_EQ(c.reads, kUv | kOpen | kRest);  // and what of the light it looks at, by itself
+  EXPECT_EQ(c.reads, kUv | kOpen | kRest | kBase);  // and what of the light it looks at, by itself, and whether at its surface's colour
   EXPECT_EQ(c.kernel, "painted_surface.v1");
   EXPECT_EQ(c.codes.size(), 2u);
   EXPECT_EQ(surface(painted("return asLight(light.together.value);", "0"))->compiled->reads, kTogether);

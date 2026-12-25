@@ -77,8 +77,14 @@ MaterialPoint pointOf(Surface s, int2 p, uint reads, uint look) {
     at.normal = n / size;
     const float3 nx = place.normal(t.normal(wx)) * side / size, ny = place.normal(t.normal(wy)) * side / size;
     at.normalX = nx - at.normal * dot(at.normal, nx), at.normalY = ny - at.normal * dot(at.normal, ny);
-    if ((reads & (kReadsUv | kReadsUv2)) == 0u) return at;
     const ImageHead head = ((ImageHead*)(g.tables + g.tables[2]))[look];
+    if (head.after != 0u) {  // of a cut face the corners' u, v are places in its body's own space (scene::Draw3::inside_of)
+        float3 own[3];
+        [ForceUnroll] for (uint k = 0u; k < 3u; ++k) own[k] = float3(cornerUv(head, t.vertices, t.at[k], 0u), cornerUv(head, t.vertices, t.at[k], 1u).x);
+        at.own = own[0] + (own[1] - own[0]) * w.y + (own[2] - own[0]) * w.z;
+        return at;
+    }
+    if ((reads & (kReadsUv | kReadsUv2)) == 0u) return at;
     [ForceUnroll] for (uint set = 0u; set < 2u; ++set) {
         if ((reads & (set == 0u ? kReadsUv : kReadsUv2)) == 0u) continue;
         const float2 a = cornerUv(head, t.vertices, t.at.x, set), b = cornerUv(head, t.vertices, t.at.y, set) - a, c = cornerUv(head, t.vertices, t.at.z, set) - a;

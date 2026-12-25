@@ -989,8 +989,8 @@ def _color(value) -> object:
 
     c = _paint_color(value)
     if not isinstance(c, (Color, tuple)) or any(is_expr(v) for v in c):
-        raise NotImplementedError(f"inside={value!r}: what is inside a solid has one colour yet, and none that follows the place or a "
-                                  "value: animate it, `x.animate.set(inside=...)`")
+        raise NotImplementedError(f"inside={value!r}: a colour, and none that follows a value: animate it, `x.animate.set(inside=...)`. "
+                                  "One that follows the place is a `ShaderMaterial`'s, which goes on inside the solid (`at.own`, `at.cut`)")
     return made(c)
 
 
@@ -1029,7 +1029,8 @@ class CutsMixin:
         A part's own cut and that of the whole are two, and both act; `whole.cut_by(None)` ends them all.
 
         The face has the colour that a solid says it has inside, `P.Sphere(inside="#a33a3a")` or `heart.set(inside=...)`, and
-        its own where it says none. `leave=` names parts that stay whole, one or several. The cutter goes along with `x`; with `goes_along=False` it stands in the scene, as it does for a `P.Group`,
+        its own where it says none: that of its `ShaderMaterial` goes on inside. `leave=` names parts that stay whole, one or
+        several. The cutter goes along with `x`; with `goes_along=False` it stands in the scene, as it does for a `P.Group`,
         which has no place of its own. One that cuts several things goes along with the first, which has to stay as long as they
         do; `P.Group(a, b).cut_by(cutter)` cuts them as one. One that is in a group moves with that."""
         from .handle import guard_family, is_view

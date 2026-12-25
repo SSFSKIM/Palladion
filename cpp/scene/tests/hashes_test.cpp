@@ -1027,6 +1027,8 @@ TEST(SceneHashes, ACutIsHashedWhole) {
   another([](Draw3& x) { x.exact.resize(1); });
   another([](Draw3& x) { x.cut_color.reset(); });
   another([](Draw3& x) { x.cut_color = Vec3{}; });
+  another([](Draw3& x) { x.inside_of = 0; });
+  another([](Draw3& x) { x.inside_of = 1; });
   for (const std::size_t c : {0, 1, 2}) another([c](Draw3& x) { (*x.cut_color)[c] += .1f; });
   Scene3 s;
   std::set<Hash> scenes{scene3_hash(s)};
