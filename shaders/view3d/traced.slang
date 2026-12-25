@@ -17,6 +17,7 @@
 #include "lit.slang"
 #include "light/ways.slang"
 #include "common/palladion/even_numbers.slang"
+#include "palladion/light_colour.slang"
 #define MET_WORDS ((uint*)g.frame)
 #define MET_THINGS g.frame->things
 #define MET_TAKES g.frame->takes
