@@ -747,8 +747,7 @@ void submit_attempt(gpu::Device& d, gpu::trace::TraceDevice* trace, const Instan
     ASSERT_TRUE(o.submitted);
     ASSERT_EQ(o.outcome, gpu::Outcome::Completed);
     ASSERT_FALSE(o.verdict.reject);
-    for (U n = 0; n < o.verdict.count; ++n) {
-      const auto [cap, demand] = o.verdict.demands[n];
+    for (const auto& [cap, demand] : o.verdict.demands) {
       std::cout << "overflow segment=" << (&o - out.data()) << " pool=" << inst.capacities.at(cap).role
                 << " demand=" << demand << " records\n";
     }
@@ -817,7 +816,7 @@ void replay(const InstanceContext& ctx, Instantiated& inst, std::shared_ptr<gpu:
     // One segment overflowed: the one judging the view whose node pool the test shrank.
     ASSERT_EQ(j.segment, failed) << "view " << step;
     shrunk |= step == cycle.fail;
-    ASSERT_EQ(verdict.count, 1u);
+    ASSERT_EQ(verdict.demands.size(), 1u);
     ASSERT_EQ(verdict.demands[0].first, w.capacities.front());
     ASSERT_GT(verdict.demands[0].second, 1u);
   }

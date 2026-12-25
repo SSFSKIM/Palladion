@@ -464,8 +464,8 @@ std::pair<std::string, std::set<std::string>> graph_of(eval::test::Package& p, g
   return {frame->refusal, kinds};
 }
 
-// How many capacities the judges of one unit can report where a frame hosts all that it stores (graph::kMaxCapacitiesPerSegment):
-// of frames as lit as an author can ask for.
+// A frame as lit as an author can ask for makes all that it stores in one unit of its own, with one verdict; and how many
+// capacities that verdict is on.
 TEST_F(PackageTest, AFullyLitFrameHostsWhatItStores) {
   using eval::test::constant;
   using P = schema::PropertyId;
@@ -555,6 +555,7 @@ struct Plain : ISurfaceMaterial {
         const auto made = graph::instantiate(ctx);
         ASSERT_TRUE(made.instance) << made.error;
         const auto& i = *made.instance;
+        EXPECT_EQ(i.units.size(), 1u);
         for (const graph::Unit& u : i.units)
           for (const graph::JudgedSegment& s : u.judged) {
             std::set<std::uint32_t> caps;
@@ -570,9 +571,8 @@ struct Plain : ISurfaceMaterial {
         std::printf(", %.1f MB\n", double(bytes) / 1e6);
         for (const auto& r : i.reports) std::printf("  %s\n", r.c_str());
       }
-  std::printf("at most %zu capacities to a judged segment, of %zu:%s\n", most, graph::kMaxCapacitiesPerSegment, what.c_str());
-  // As the graph's own test has it: where a real frame comes within 2 of the limit, the limit is raised.
-  EXPECT_LT(most + 2, graph::kMaxCapacitiesPerSegment);
+  std::printf("at most %zu capacities to a judged segment:%s\n", most, what.c_str());
+  EXPECT_GT(most, 20u) << "every kind of light was there";
 }
 
 // A lamp that casts puts its shadows into the graph where the device has rays. A Vulkan device without refuses the frame by
