@@ -28,20 +28,20 @@ void csRows(uint3 id : SV_DispatchThreadID) {  // P.n walks from the place's spo
 #ifndef SKY
 #define SKY 2
 #endif
-RWStructuredBuffer<float4> plE, plB;  // light on places, and on groups after them; light that leaves places
+RWStructuredBuffer<float4> plE, plB, plL;  // light on places, and on groups after them; light that leaves places
 StructuredBuffer<uint2> kids;         // a group's members: first, count
 StructuredBuffer<uint> kid;
 StructuredBuffer<uint> rowI;          // P.b.x entries a place
 StructuredBuffer<float4> rowW;
 [shader("compute")][numthreads(64, 1, 1)]
 void csSpots(uint3 id : SV_DispatchThreadID) {
-    uint i = id.x, S = uint(P.b.z); if (i >= uint(P.a.y)) return; float3 E = 0;
+    uint i = id.x, S = uint(P.b.z); if (i >= uint(P.a.y)) return; float3 E = 0, A = 0;
     for (uint k = 0; k < S; ++k) {
         uint4 sp = spotsAt[i * S + k]; Spot y = spot(sp.x, asfloat(sp.yz)); float3 o = y.p + y.g * lift(y.p); float2 r = frac(i * float2(.7548776662, .5698402910));
         for (uint j = 0; j < P.lamps; ++j) { float2 u = frac(r + float2((k + .5) / S, k * .6180339887 + .25 * j)); float3 d; float dist; float3 e = towards(lamps[j], y.p, y.n, u, d, dist); if (any(e > 0) && dot(d, y.g) > 0 && reaches(o, d, dist * .9999)) E += e; }
-        if (any(P.skyUp.rgb > 0)) for (uint m = 0; m < SKY; ++m) { float3 d = cosine(y.n, frac(.5 + ((i * S + k) * SKY + m) * float2(.7548776662, .5698402910))); if (dot(d, y.g) > 0 && reaches(o, d, 1e3)) E += sky(d) * (kPi / SKY); }
+        if (any(P.skyUp.rgb > 0)) for (uint m = 0; m < SKY; ++m) { float3 d = cosine(y.n, frac(.5 + ((i * S + k) * SKY + m) * float2(.7548776662, .5698402910))); if (dot(d, y.g) > 0 && reaches(o, d, 1e3)) A += sky(d) * (kPi / SKY); }
     }
-    plE[i] = float4(E / S, 1);
+    plE[i] = float4((E + A) / S, 1); plL[i] = float4(E / S, 1);  // the lamps' part alone as well: the sky's is too smooth to need a fine part from the other side, and a few rays for it would be grain
 }
 [shader("compute")][numthreads(64, 1, 1)]
 void csGroups(uint3 id : SV_DispatchThreadID) {  // a.y: first group, a.z: groups. The coarser ones after the finer: one dispatch a level
@@ -56,16 +56,17 @@ StructuredBuffer<float4> sE;
 #endif
 StructuredBuffer<float4> plEr, plBr;
 RWStructuredBuffer<float4> sOut, sDet;
-bool readAt(Obj o, float3 rest, float3 g, out float3 E, out float3 B) {
+StructuredBuffer<float4> plLr;
+bool readAt(Obj o, float3 rest, float3 g, bool lampsAlone, out float3 E, out float3 B) {
     uint2 h = cells[uint(o.pts.w) + cellOf(int3(floor(rest / o.pts.z)), asuint(o.mean.w))]; float w = 0; E = 0; B = 0;
-    for (uint k = 0; k < h.y; ++k) { uint j = inCell[h.x + k]; Place p = places[j]; float3 d = p.rest - rest; float q = 1 - dot(d, d) / (p.reach * p.reach); if (q <= 0) continue; float v = (q * q * sameSide(p.n, g) + 1e-5 * q) / (p.reach * p.reach); E += v * plEr[j].rgb; B += v * plBr[j].rgb; w += v; }
+    for (uint k = 0; k < h.y; ++k) { uint j = inCell[h.x + k]; Place p = places[j]; float3 d = p.rest - rest; float q = 1 - dot(d, d) / (p.reach * p.reach); if (q <= 0) continue; float v = (q * q * sameSide(p.n, g) + 1e-5 * q) / (p.reach * p.reach); E += v * (lampsAlone ? plLr[j].rgb : plEr[j].rgb); B += v * plBr[j].rgb; w += v; }
     if (w <= 0) return false; E /= w; B /= w; return true;
 }
 float3 restNormal(uint tri) { uint3 f = F[tri]; float3 a = R[f.x]; return normalize(cross(R[f.y] - a, R[f.z] - a)); }
 [shader("compute")][numthreads(64, 1, 1)]
 void csRead(uint3 id : SV_DispatchThreadID) {
     uint i = id.x; if (i >= uint(P.a.x)) return; sDet[i] = 0; if (!any1(i)) { sOut[i] = 0; return; } Surf s = surf(i); Obj o = objs[s.obj]; if (o.look.y != 1 || o.pts.y == 0) { sOut[i] = 0; return; }
-    float3 E, B; if (readAt(o, s.rest, restNormal(s.tri), E, B)) { sOut[i] = float4(B * s.c, 1); sDet[i] = float4(sE[i].rgb - E, 1); } else sOut[i] = float4(sE[i].rgb * s.c, 1);
+    float3 E, B; if (readAt(o, s.rest, restNormal(s.tri), false, E, B)) { sOut[i] = float4(B * s.c, 1); sDet[i] = float4(sE[i].rgb - E, 1); } else sOut[i] = float4(sE[i].rgb * s.c, 1);
 }
 // Nothing kept (a mesh given anew in each frame): the fine part is all the light.
 [shader("compute")][numthreads(64, 1, 1)]
@@ -77,9 +78,9 @@ RWStructuredBuffer<float4> sThru;   // the fine part of what comes through from 
 void csThrough(uint3 id : SV_DispatchThreadID) {
     uint i = id.x; if (i >= uint(P.a.x)) return; sThru[i] = 0; if (!any1(i)) return; Surf s = surf(i); Obj o = objs[s.obj]; if (o.look.y != 1 || o.pts.y == 0 && P.b.w == 0) return;
     float far = 5 * max(o.mfp.x, max(o.mfp.y, o.mfp.z)); Hit h = nearest(s.p - s.g * lift(s.p), -s.g, far, 1u << min(s.obj, 6)); if (!h.ok || h.obj != s.obj) return; uint tri = h.tri + uint(o.look.w); Spot y = spot(tri, h.bary); if (dot(y.g, s.g) > -.1) return;
-    float3 back, thru; layer(s.c, o.mfp.rgb, o.mfp.w, h.t, back, thru); float fade = saturate(2 - 2 * h.t / far); float3 Ek = 0, Bk; if (P.b.w == 0 && !readAt(o, y.rest, restNormal(tri), Ek, Bk)) return; float3 E = 0, x = y.p + y.g * lift(y.p); uint n = P.n; uint q = hash(i); float2 r = float2(q & 0xffff, q >> 16) / 65536.;
+    float3 back, thru; layer(s.c, o.mfp.rgb, o.mfp.w, h.t, back, thru); float fade = saturate(2 - 2 * h.t / far); float3 Ek = 0, Bk; if (P.b.w == 0 && !readAt(o, y.rest, restNormal(tri), true, Ek, Bk)) return; float3 E = 0, x = y.p + y.g * lift(y.p); uint n = P.n; uint q = hash(i); float2 r = float2(q & 0xffff, q >> 16) / 65536.;
     for (uint k = 0; k < n; ++k) for (uint j = 0; j < P.lamps; ++j) { float2 u = frac(r + float2((k + .5) / n, k * .6180339887 + .25 * j)); float3 d; float dist; float3 e = towards(lamps[j], y.p, y.n, u, d, dist); if (any(e > 0) && dot(d, y.g) > 0 && reaches(x, d, dist * .9999)) E += e; }
-    if (any(P.skyUp.rgb > 0)) for (uint k = 0; k < n; ++k) { float3 d = cosine(y.n, frac(r + float2((k + .5) / n, k * .6180339887 + .77))); if (dot(d, y.g) > 0 && reaches(x, d, 1e3)) E += sky(d) * kPi; }
+    if (P.b.w > 0 && any(P.skyUp.rgb > 0)) for (uint k = 0; k < n; ++k) { float3 d = cosine(y.n, frac(r + float2((k + .5) / n, k * .6180339887 + .77))); if (dot(d, y.g) > 0 && reaches(x, d, 1e3)) E += sky(d) * kPi; }
     sThru[i] = float4(thru * (E / n - Ek) * fade / max(s.c, 1e-3), h.t); sDet[i].rgb *= back / max(clamp(s.c, .02, .995), 1e-3);
 }
 #endif

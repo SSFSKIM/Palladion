@@ -28,7 +28,7 @@ class Ways(Study):
                 for g in range(n): q[2 * f[g]:2 * f[g] + c[g]] = o[f[g]:f[g] + c[g]] + k.base[l - 1]; q[2 * f[g] + c[g]:2 * f[g] + 2 * c[g]] = w[o[f[g]:f[g] + c[g]]].astype(np.float32).view(np.uint32)
                 kids.append(h); kid.append(q); nk += len(q); k.base.append(at); at += n
             s.lev.append((first, at - first))
-        s.g['kids'] = s.buf(np.concatenate(kids), 8); s.g['kid'] = s.buf(np.concatenate(kid), 4); s.f['plE'] = s.new(at); s.f['plB'] = s.new(n0); s.f['plEr'], s.f['plBr'] = s.f['plE'], s.f['plB']
+        s.g['kids'] = s.buf(np.concatenate(kids), 8); s.g['kid'] = s.buf(np.concatenate(kid), 4); s.f['plE'] = s.new(at); s.f['plB'] = s.new(n0); s.f['plL'] = s.f['plLr'] = s.new(n0); s.f['plEr'], s.f['plBr'] = s.f['plE'], s.f['plB']
     def number(s, k, x): b = np.r_[0, np.cumsum(k.nlev)]; l = np.searchsorted(b, np.maximum(x, 0), 'right') - 1; return x - b[l] + np.array(k.base)[l]  # a body's own numbering, places and groups, in that of all bodies
     def rows(s):
         """The exchange, by walks through each thing at rest. Kept on disk."""
