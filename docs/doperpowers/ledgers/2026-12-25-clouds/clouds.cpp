@@ -224,8 +224,8 @@ static V turn(V d, float c, float phi) {
 static bool furnace = false;
 static V sky(V d) {
   const Scene& s = *S; if (furnace) return {.5f, .5f, .5f};
-  if (d.z < 0) return mix(s.horizon * .5f + s.ground * .5f, s.ground, smooth(0, .15f, -d.z));
-  return mix(s.horizon, s.zenith, 1 - std::pow(1 - d.z, 3.f));
+  if (d.z < 0) return s.ground;
+  return mix(s.horizon, s.zenith, d.z);
 }
 static bool inside(V p, V d, float& t0, float& t1) {
   const Grid& g = S->shape; t0 = 0, t1 = 1e30f;
@@ -585,6 +585,17 @@ int main(int argc, char** argv) {
   s.sun = s.sun * opt("SUNK", 1), s.zenith = s.zenith * opt("SKYK", 1), s.horizon = s.horizon * opt("SKYK", 1), s.ground = s.ground * opt("SKYK", 1);
   S = &s; s.shape = grid_of(s, opt("CELLS", 160));
   fprintf(stderr, "%zu balls, grid %d %d %d of %.1f m\n", s.balls.size(), s.shape.n[0], s.shape.n[1], s.shape.n[2], s.shape.cell);
+  if (mode == "dress") {  // dress <scene> engine.gpu out.bin: the engine's light and cover, with this scene's sky behind
+    FILE* f = fopen(argv[3], "rb"); int head[2]; if (!f || fread(head, 4, 2, f) != 2) return 1; const size_t n = size_t(head[0]) * head[1];
+    vector<float> a(4 * n); if (fread(a.data(), 16, n, f) != n) return 1; fclose(f); const Camera cam(s, head[0], head[1]);
+    f = fopen(argv[4], "wb"); fwrite(head, 4, 2, f), fwrite(&s.exposure, 4, 1, f), fwrite(a.data(), 16, n, f);
+    for (int y = 0; y < head[1]; ++y) for (int x = 0; x < head[0]; ++x) { const V b = sky(cam.dir(x + .5f, y + .5f)); fwrite(&b, 12, 1, f); } fclose(f); return 0;
+  }
+  if (mode == "scene") {  // as text, for the engine's own test: what it is, and its balls
+    FILE* f = fopen(out.c_str(), "w"); const auto v3 = [&](V v) { fprintf(f, "%.9g %.9g %.9g\n", v.x, v.y, v.z); };
+    fprintf(f, "%.9g %.9g %.9g %.9g %.9g\n", s.fov * PI / 180, s.sigma, s.billow, s.wisp, s.floor); v3(s.eye), v3(s.look), v3(s.albedo), v3(s.sun_dir), v3(s.sun), v3(s.zenith), v3(s.horizon), v3(s.ground);
+    fprintf(f, "%zu\n", s.balls.size()); for (auto& b : s.balls) fprintf(f, "%.9g %.9g %.9g %.9g\n", b.at.x, b.at.y, b.at.z, b.r); fclose(f); return 0;
+  }
   const Camera cam(s, w, h); vector<std::array<float, 4>> px(w * h); vector<std::array<float, 3>> behind(w * h);
   const auto t0 = std::chrono::steady_clock::now(); const auto since = [&] { return std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count(); };
   if (mode == "ref") {
