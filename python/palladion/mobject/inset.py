@@ -67,14 +67,17 @@ class View(_Plays):
         window = P.Rectangle(width=2, height=1.1).move_to(leaf)
         inset = P.View(window, width=5).to_corner(P.UR)        # the part of a drawn picture that lies in the window, enlarged
         scene.play(window.animate.move_to(root))               # and the inset goes along
+        closer = P.View(leaf, width=4)                         # where the leaf is, with it
         inset = P.View(P.Camera(look_at=well, distance=4), width=4, height=4)   # a 3D scene through another camera
         plan = P.View(P.Camera(elevation=P.PI/2), exclude=roof)                 # without the roof, its light and shadow too
         whole = P.View(width=3)                                # the scene's own picture, small
 
-    An object given first is a window: any object, whose box is what the view shows, as large as fits. One that was never added is
-    not drawn and marks the place all the same. `only=` shows some objects and nothing else, `exclude=` leaves some out. A view never
-    shows itself, nor what `fix_in_frame()` holds, unless `only=` names it; through a camera of its own it shows no flat drawing but
-    what `only=` names. The scene's effects and finish are not in it.
+    An object given first says where to look: the view shows what lies in its box, and follows it. One that was never added is not
+    drawn and marks the place all the same. An outline without a fill, as this rectangle, is a window: it isn't in the picture itself,
+    and the view has its shape, so a `P.Circle` makes a round magnifier. `only=` shows some objects and nothing else, `exclude=` leaves
+    some out, in place of the window (`exclude=[]`: nothing). A view never shows itself, nor what `fix_in_frame()` holds, unless
+    `only=` names it; through a camera of its own it shows no flat drawing but what `only=` names. The scene's effects and finish are
+    not in it.
 
     Without a size it is as large as fits the frame. With `trim`, `speed`, `loop`, `delay` or `time` it shows another moment, as a
     video does, the scene being the file: `P.View(time=8, speed=0)` is the scene as it stood at 8 s, and `inset.animate.set(speed=0)`
@@ -133,13 +136,20 @@ class View(_Plays):
         self._what, _ANY[0] = "View", True
         says = {"trim": trim, "speed": speed, "loop": loop, "delay": delay, "time": time}
         says = {k: v for k, v in says.items() if v is not None}
-        self.seeing = Seeing(camera, window, only, () if exclude is None else _objects(exclude, "exclude"), ratio, call_site())
+        outline = window is not None and _is_outline(window)
+        out = (window,) if exclude is None and outline else () if exclude is None else _objects(exclude, "exclude")
+        self.seeing = Seeing(camera, window, only, out, ratio, call_site())
         self.playing = Playing.of(TheScene(), self._what, **says)
         if self.playing.loop and trim is None:
             raise ValueError("P.View(loop=): the scene has no end yet: say which seconds of it go round, trim=(2, 4)")
         self.trackers = _Speed(self.playing.speed), _Second(0 if self.playing.time is None else self.playing.time)
         x, y = width / 2, width / ratio / 2
-        self.set_points_as_corners([(-x, -y, 0), (x, -y, 0), (x, y, 0), (-x, y, 0), (-x, -y, 0)])
+        if outline:
+            at = np.asarray(window.points, float)
+            low, high = at.min(0), at.max(0)
+            self.set_points((at - (low + high) / 2) * (2 * x / (high[0] - low[0]), 2 * y / (high[1] - low[1]), 0))
+        else:
+            self.set_points_as_corners([(-x, -y, 0), (x, -y, 0), (x, y, 0), (-x, y, 0), (-x, -y, 0)])
         shown = Footage(view=Seen(), label=repr(self))
         shown.playing, shown.seeing, shown.live = self.playing, self.seeing, not says
         self._shows(ImagePaint(None, footage=shown, type_name="View").add(shown), 2 * x, 2 * y)
@@ -184,6 +194,17 @@ class View(_Plays):
 
 def _finish_words(camera) -> str:
     return ", ".join(sorted(camera._finish._said))
+
+
+def _is_outline(window) -> bool:
+    """Whether it is a closed shape and nothing else, with no fill."""
+    from .vmobject import VMobject
+
+    if not isinstance(window, VMobject) or window.submobjects or window.node is None:
+        return False
+    points = window.points
+    return len(points) > 3 and points.dtype != object and np.allclose(points[0], points[-1], atol=1e-6) and \
+        fold(window.get_fill_opacity()) == 0
 
 
 def _full_height() -> float:

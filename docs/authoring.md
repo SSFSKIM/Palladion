@@ -627,6 +627,30 @@ P.run(scene)
 - Its sound plays with it, fades with it and is silent while it is off screen. `gain=-12` lays it under a voice, `sound=False` leaves it out. It is heard at its own speed alone; the build says where that leaves it out.
 - **On a thing:** `P.Box(4, .1, 2.2, color=P.VideoPaint("film/lake.mov"))` is a screen in a 3D scene, `P.Circle(fill_color=P.VideoPaint(...), fill_opacity=1)` a round window. It takes `trim`, `speed`, `loop`, `delay` and `time` and is silent.
 
+### A picture in the picture
+
+```python
+import palladion as P
+
+scene = P.Scene()
+wing = P.SVGPath("M -5 0 C -2 2.4 2 2.6 5 1 C 2 .4 -2 -.6 -5 0 Z", fill_color="#7fb2d8")
+veins = P.VGroup(*(P.Line((-5, 0, 0), (x, .1 * x, 0), stroke_width=1) for x in range(-3, 5)))
+window = P.Circle(.5, color=P.YELLOW, stroke_width=2).move_to((-3, .4, 0))
+lens = P.View(window, width=3.4).to_corner(P.DR)
+rim = P.Circle(1.7, color=P.YELLOW).move_to(lens)
+scene.add(wing, veins, window, lens, rim)
+scene.play(window.animate(run_time=3).move_to((3, 1, 0)))
+P.run(scene)
+```
+
+- `P.View` shows the scene itself, as it goes on. Given an object, it shows the place where that is and follows it. An outline without a fill is a window: the view has its shape and leaves it out. `P.View(leaf, width=4)` shows a thing with what lies round it.
+- It is an object as any other: move it, scale it until it fills the frame, fade it, cut it with `P.Layer(view, clip=shape)`. It is drawn as fine as it is shown, never enlarged from pixels.
+- **A 3D scene through another camera:** `P.View(P.Camera(look_at=well, distance=4), width=4, height=4)`, and that camera moves as the scene's does. It shows the world, and of flat words and arrows only those that `only=` names.
+- `P.View(width=3)` is the whole picture, small. `exclude=roof` leaves something out, with its light and its shadow, `only=[engine, moon]` shows some things alone: two views of one engine under two lamps stand side by side.
+- **Another moment:** `P.View(time=8, speed=0)` is the scene as it stood at 8 s, and `trim`, `speed`, `loop`, `delay` and `time` are as for [a video](#your-own-video). `view.animate.set(speed=0)` holds the picture that it has then.
+- `lens.project(thing)` is where a thing is seen in the view: `P.Line(name, lens.project(vein))`.
+- A view holds neither itself nor the scene's bloom, grain and effects, nor what `fix_in_frame()` holds.
+
 ### A generated shot
 
 ```python
@@ -1102,6 +1126,7 @@ P.ShaderMaterial("look.slang", "Hatched", lamps=sun, ink="#2b2a33", paper="#f4ec
 | show a photograph or a painted picture | `P.ImageMobject("lake.jpg", width=16)`: [above](#a-picture-from-a-file) |
 | show a video, draw over it, stop it, run it by a value | `lake = P.VideoMobject("lake.mov", width=14)`, `lake.animate.set(speed=0)`: [above](#your-own-video) |
 | play a video on a screen in 3D, or in a shape | `color=P.VideoPaint("lake.mov")`: [above](#your-own-video) |
+| magnify a part, show a second camera's picture, compare two moments | `P.View(window, width=4)`, `P.View(P.Camera(...))`, `P.View(time=8, speed=0)`: [above](#a-picture-in-the-picture) |
 | fill the frame with a generated clip | `scene.play(scene.video("dawn", "a lake at dawn", duration_s=6))`: [above](#a-generated-shot) |
 | join, cut, grow or round shapes | `P.Union(a, b)`, `P.Difference(a, b)`, `P.Outset(a, .1)`, `a.round_corners(.2)`: [above](#shapes-from-shapes) |
 | let bright light bloom, add grain, grade the colours, fade all to black | `scene.camera.set(bloom=1, grain=1, contrast=1.1)`, `scene.camera.animate.set(exposure=-12)`: [above](#glow-colour-and-grain-of-the-whole-picture) |

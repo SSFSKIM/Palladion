@@ -39,7 +39,8 @@ def test_a_window_is_a_frame_beside_the_picture(pld_ir):
     comp = composition(s)
     (_, v), = views(comp)
     frame = comp.Nodes(v.Frame())
-    assert frame.Parent() == comp.Nodes(comp.ViewGroup()).Parent() and v.Camera() == 0xFFFFFFFF and v.Sees() is None
+    assert frame.Parent() == comp.Nodes(comp.ViewGroup()).Parent() and v.Camera() == 0xFFFFFFFF
+    assert v.Sees().ButLength() == 1 and v.Sees().OnlyLength() == 0  # the window itself
     assert np.allclose([v.Size().X(), v.Size().Y()], [16, 8])
     assert comp.Camera() == 0xFFFFFFFF
     film = Evaluated(pld_ir.exe, s, pld_ir.tmp)
@@ -54,6 +55,17 @@ def test_what_was_never_added_marks_a_place(pld_ir):
     (_, v), = views(comp)
     assert comp.Nodes(v.Frame()).Parent() == 0
     Evaluated(pld_ir.exe, s, pld_ir.tmp)
+
+
+def test_it_has_the_shape_of_its_window():
+    round_one = P.View(P.Circle(.5).shift(P.LEFT), width=3)
+    at = np.linalg.norm(round_one.points[:, :2], axis=1)
+    assert np.isclose(round_one.height, 3) and np.isclose(at[0], 1.5) and at.min() > 1.4
+    for about, given in ((P.Dot((1, 0, 0), radius=.5), {}), (P.VGroup(P.Circle(), P.Square()), {})):  # a thing, and not a window
+        square = P.View(about, width=3, **given)
+        assert len(square.points) == 16 and square.seeing.exclude == ()
+    window = P.Square()
+    assert P.View(window).seeing.exclude == (window,) and P.View(window, exclude=[]).seeing.exclude == ()
 
 
 def test_what_it_leaves_out_and_what_takes_its_place(pld_ir):
