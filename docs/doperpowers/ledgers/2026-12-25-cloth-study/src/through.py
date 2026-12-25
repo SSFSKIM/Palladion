@@ -33,5 +33,5 @@ if __name__ == '__main__':
         one = np.array([(0, 0, 0), (1, 0, 0), (0, 1, 0)], float); e = np.array([(.2, .2, -1), (.2, .2, 1), (.9, .9, -1), (.9, .9, 1)]); print('one edge through a face and one beside it, 1 asked:', len(crossings(e, np.array([(0, 1), (2, 3)]), one, np.array([(0, 1, 2)]))))
     else:
         from scenes import scene
-        z = np.load(f'../out/{sys.argv[1]}.npz'); name, s = sys.argv[2], float(sys.argv[3]); r = scene(name, s)[3]; ts = z['t']
+        z = np.load(f'../out/{sys.argv[1]}.npz'); name, s = sys.argv[2], float(sys.argv[3]); r = scene(name, s)[3]; ts = z['t'] if 't' in z else (np.arange(len(z['x'])) + 1) / 60
         for i in range(0, len(ts), max(1, len(ts) // 8)): print(sys.argv[1], f't {ts[i]:.2f}: cloth in cloth {(c := count(z["x"][i].astype(float), z["F"], [(b[2](ts[i]), b[1]) for b in r.get("bodies", [])]))[0]}, cloth and bodies {c[1]} + {c[2]}', flush=True)

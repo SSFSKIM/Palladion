@@ -8,6 +8,7 @@ CMD = np.dtype([('pipe', 'u4'), ('x', 'u4'), ('y', 'u4'), ('z', 'u4'), ('indirec
 
 class Buffer:
     def __init__(s, card, id, size, dtype, shape): s.card, s.id, s.size, s.dtype, s.shape = card, id, size, np.dtype(dtype), shape; s.at = card.vk.vk_address(id)
+    def free(s): s.card.vk.vk_free(s.id)
     def put(s, a, first=0):
         a = np.ascontiguousarray(a, s.dtype); s.card.vk.vk_copy(s.id, a.ctypes.data, first * (s.size // s.shape[0]), a.nbytes, 1); return s
     def get(s, n=None):

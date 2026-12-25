@@ -21,7 +21,7 @@ class View:
         for k in (0, 1, 2): c.run(s.k[0], ((s.nt + 63) // 64,), p(k))
         c.run(s.k[1], ((s.w + 7) // 8, (s.h + 7) // 8), p(3)); c.go(); a = s.rgb.get().view(np.uint8).reshape(s.h, s.w, 4)[..., :3].astype(np.uint16); return ((a[::2, ::2] + a[1::2, ::2] + a[::2, 1::2] + a[1::2, 1::2] + 2) // 4).astype(np.uint8)
 def film(path, frames, fps):
-    h, w = frames[0].shape[:2]; p = subprocess.Popen([os.environ['FFMPEG'], '-y', '-loglevel', 'error', '-f', 'rawvideo', '-pix_fmt', 'rgb24', '-s', f'{w}x{h}', '-r', str(fps), '-i', '-', '-c:v', 'libx264', '-crf', '18', '-pix_fmt', 'yuv420p', path], stdin=subprocess.PIPE); [p.stdin.write(f.tobytes()) for f in frames]; p.stdin.close(); p.wait()
+    h, w = frames[0].shape[:2]; p = subprocess.Popen([os.environ['FFMPEG'], '-y', '-loglevel', 'error', '-f', 'rawvideo', '-pix_fmt', 'rgb24', '-s', f'{w}x{h}', '-r', str(fps), '-i', '-', *(('-c:v', 'h264_nvenc', '-cq', '18', '-preset', 'p5') if 'NVIDIA' in os.environ.get('P3_CARD', 'NVIDIA') else ('-c:v', 'mpeg4', '-q:v', '3')), '-pix_fmt', 'yuv420p', path], stdin=subprocess.PIPE); [p.stdin.write(f.tobytes()) for f in frames]; p.stdin.close(); p.wait()
 def sheet(path, frames, cols=4):
     from PIL import Image
     h, w = frames[0].shape[:2]; r = (len(frames) + cols - 1) // cols; a = np.zeros((h * r, w * cols, 3), np.uint8)

@@ -46,6 +46,7 @@ uint32_t vk_buffer(uint64_t size, int host) {
   if (host) CHECK(vkMapMemory(dev, b.m, 0, VK_WHOLE_SIZE, 0, &b.map));
   bufs.push_back(b); return uint32_t(bufs.size() - 1);
 }
+void vk_free(uint32_t b) { vkDestroyBuffer(dev, bufs[b].b, nullptr); vkFreeMemory(dev, bufs[b].m, nullptr); bufs[b] = Buf{}; }
 uint64_t vk_address(uint32_t b) { return bufs[b].addr; }
 uint32_t vk_pipeline(const void* spv, uint64_t bytes, const char* entry) {
   VkShaderModuleCreateInfo mc{VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO}; mc.codeSize = bytes; mc.pCode = (const uint32_t*)spv; VkShaderModule m; CHECK(vkCreateShaderModule(dev, &mc, nullptr, &m));

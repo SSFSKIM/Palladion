@@ -63,7 +63,7 @@ class Run:
         if held_b is not None:
             q, a = s.bodyOrder[0]; i = np.empty(len(q), int); i[q] = np.arange(len(q)); held_b = i[np.asarray(held_b)] + a      # of the first body
             s.pinbuf = B(np.stack([held_c, np.asarray(held_b)], 1).astype(np.uint32))
-        s.flip = 0; s.v0 = np.zeros((s.n, 3), np.float32); s.pose(s.t); s.setbodies(s.t); s.lastcount = None
+        s.again = 0; s.flip = 0; s.v0 = np.zeros((s.n, 3), np.float32); s.pose(s.t); s.setbodies(s.t); s.lastcount = None
         if verbose: print(f'{c.name}: {s.n} points {s.h * 1e3:.1f} mm apart, {s.bn} of bodies; wobble {w1:.0f} and {w2:.0f} rad/s; {per} x {subs} steps of {s.dt * 1e6:.1f} us a frame of 1/{fps}; tiles read {T.most}', flush=True)
     @staticmethod
     def n64(n): return (n + 63) // 64 * 64
@@ -76,7 +76,16 @@ class Run:
     def setbodies(s, t): e = 1e-3; s.now = (s.pose(t), (s.pose(t + e) - s.pose(t - e)) / (2 * e)) if s.bodies else None
     def p(s, sub=0, t=0., a=(0, 0, 0, 0), b=(0, 0, 0, 0), c=(0, 0, 0, 0), i=(0, 0, 0, 0)): return push('QIIf4f4f4f4I', s.scene.at, s.flip, sub, t, *a, *b, *c, *i)
     def step(s):
-        """One frame of film."""
+        """One frame of film. A list that ran over is made longer and the frame done again, so no pair is ever left out."""
+        b, c = s.b, s.c; old = s.t, s.now, s.flip, b['S1' if s.flip else 'S0'].get(), b['X'].get(), b['many'].get(); spent = 0.
+        while True:
+            spent += s.once(); k = b['count'].get(); p, h = int(k[1]), int(k[2]); s.lastcount = k.copy(); k[1] = k[2] = 0; b['count'].put(k)
+            if p <= s.maxPairs and h <= s.maxHits: return spent
+            s.again += 1
+            if p > s.maxPairs: s.maxPairs = int(p * 1.5); b['pairs'].free(); b['pairs'] = c.buffer(None, s.maxPairs, 'u4', (2,)); s.num['maxPairs'] = s.maxPairs
+            if h > s.maxHits: s.maxHits = int(h * 1.5); b['hits'].free(); b['hits'] = c.buffer(None, s.maxHits, 'u4', (4,)); s.num['maxHits'] = s.maxHits
+            s.write(); s.t, s.now, s.flip = old[:3]; b['S1' if s.flip else 'S0'].put(old[3]); b['X'].put(old[4]); b['many'].put(old[5]); c.fill(b['F'])
+    def once(s):
         c, k, g = s.c, s.k, lambda n: ((n + 63) // 64,); h = 1 / s.fps
         if s.bodies:
             a = s.now; s.setbodies(s.t + h); b = s.now
@@ -96,6 +105,5 @@ class Run:
         r = c.go(); s.t += h; return r
     def read(s):
         """Places and speeds in the author's own order; what was found; whether a list ran over."""
-        S = s.b['S1' if s.flip else 'S0'].get(s.n); X = s.b['X'].get(s.n); k = s.b['count'].get(); x = np.empty_like(X); v = np.empty_like(X); x[s.numbers] = X + S[:, :3]; v[s.numbers] = S[:, 3:]
-        if k[1] > s.maxPairs or k[2] > s.maxHits: print('RAN OVER', k[1], s.maxPairs, k[2], s.maxHits, flush=True)
-        s.lastcount = k; return x, v
+        S = s.b['S1' if s.flip else 'S0'].get(s.n); X = s.b['X'].get(s.n); x = np.empty_like(X); v = np.empty_like(X); x[s.numbers] = X + S[:, :3]; v[s.numbers] = S[:, 3:]
+        return x, v
