@@ -143,7 +143,11 @@ Paint paint_draw(const scene::Draw2& d, const Affine2d& px, int width, int heigh
                  SoftStore& store, Placed& to, bool points, std::shared_ptr<const LayerView> layer) {
   const PlacedNet* net = nullptr;
   uint32_t at = 0;
-  if (d.rest && (d.paint != scene::PaintKind::Solid || d.edge) && d.color[3] * d.opacity != 0) {
+  const auto one_colour = [&] {  // an image without a hole, taken for its alpha (paint_image)
+    const scene::PictureUse* use = d.picture.get();
+    return use && use->tinted && !use->image.is_zero() && !d.edge && store.images().extent({use->image, use->wrap_u, use->wrap_v}, resources).opaque;
+  };
+  if (d.rest && (d.paint != scene::PaintKind::Solid || d.edge) && d.color[3] * d.opacity != 0 && !one_colour()) {
     at = to.nets.add(*d.rest, px, width, height);
     if (!at) return {{}, d.entity, BLEND_PLUS << 4};  // it stays in the records, and paints nothing
     net = &to.nets.placed[at - 1];
