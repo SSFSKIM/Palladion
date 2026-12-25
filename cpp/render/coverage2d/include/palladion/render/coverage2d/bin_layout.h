@@ -75,7 +75,11 @@
 #define C_GROUPS (C_BASE + 6)          // word there: the groups' records
 #define C_ENDS (C_BASE + 7)            // word there: their ends (streams.h)
 #define C_COVER (C_BASE + 8)           // words in the cover slot, where begin: V_*
-#define C_WORDS (C_COVER + V_COUNT)
+// The tiles that are drawn, where not all are: from x, y and up to x, y. The end's x is 0: all. The others hold nothing, and
+// the pixels lie as if there were none but these.
+#define C_WINDOW (C_COVER + V_COUNT)
+#define C_ABOVE (C_WINDOW + 4)         // by how many bits a colour is held lower than its alpha: 0, or ABOVE_BITS (paint_layout.h)
+#define C_WORDS (C_ABOVE + 1)
 
 // Groups (groups.h), and paints. `foldTiles` folds each tile that has some, and
 // `foldDeep` those with more than that has room for. What is left with no level,
@@ -101,7 +105,7 @@
 #define G2_HELD_WORDS 4   // tile, place in R_STEPS, steps | H_*, layers | clips << 16
 #define H_SAMPLED 0x80000000u
 #define H_VALUE 0x40000000u
-#define H_KIND(word) (((word) >> 28) & 3u)  // without levels, a few, many or with a rare paint (streams.h)
+#define H_KIND(word) (((word) >> 28) & 3u)  // without levels, a few, many or with a rare paint, with a drawn one (streams.h)
 // In R_STEPS: the record's entries, then for each edged one its own cover and
 // its innermost clip, then for each clip its cover and the next one out. The
 // covers and clips are numbered in R_COVERS and here; G2_NONE is none.
@@ -120,7 +124,7 @@
 // lists of held tiles {tile, record's first word}, those of the second half the
 // tiles with complex pixels; then the tiles of one value, 256 a group; and
 // these one a group.
-#define V_KINDS 3
+#define V_KINDS 4
 #define V_VALUES (2 * V_KINDS)
 #define V_ARGS (V_VALUES + 2)
 #define V_FIRST 32      // where the lists begin; the values' count is the word before

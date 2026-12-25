@@ -18,6 +18,7 @@ from __future__ import annotations
 
 import weakref
 from dataclasses import replace
+from typing import Callable
 
 import numpy as np
 
@@ -25,9 +26,11 @@ from palladion.core import GradientStop, PaintUse, Path, StopList
 from palladion.core import ImagePaint as ImageNode
 from palladion.core import LinearGradient as LinearNode
 from palladion.core import RadialGradient as RadialNode
+from palladion.core import SoftPicture
 from palladion.core.nodes import MIXES, SPREADS, LatticeLines, _Path2D
 from palladion.expr import Expr
 from palladion.ir.schema_fb import PathVerb
+from palladion.mobject.values import fold
 from palladion.theme.colors import Color, _computed
 
 from .gradients import Gradient, Paint, Stop, as_gradient, gradient_of
@@ -70,32 +73,54 @@ def _inverse(m) -> tuple:
     return (d / det, -b / det, -c / det, a / det, (c * f - d * e) / det, (b * e - a * f) / det)
 
 
+def affine(old: np.ndarray, new: np.ndarray) -> tuple:
+    """The affine map that takes the points `old` to `new`, as a paint's place has it. Points on one line, or at one place,
+    do not say what becomes of the rest: it is turned and scaled as they are."""
+    a, b = old.mean(0), new.mean(0)
+    u, s, vt = np.linalg.svd(old - a, full_matrices=False)
+    rank = int(np.sum(s > 1e-9 * max(s[0], 1e-300))) if len(s) else 0
+    if rank == 2:
+        m = vt.T @ np.diag(1 / s) @ u.T @ (new - b)
+    elif rank == 1:
+        along, to = vt[0], (u[:, 0] @ (new - b)) / s[0]
+        m = np.outer(along, to) + np.outer((-along[1], along[0]), (-to[1], to[0]))
+    else:
+        m = np.identity(2)
+    return (*m.reshape(-1).tolist(), *(b - a @ m).tolist())
+
+
 _PLACED = ("gradient placed in the scene (start and end, at, across)",
            "give it one that lies in its own box (direction, center)")
 
 
-def _scene_from_local(node, what: str = _PLACED[0], instead: str = _PLACED[1], placed: bool = True) -> tuple:
+def _scene_from_local(node, what: str = _PLACED[0], instead: str = _PLACED[1], placed: bool = True, number: Callable | None = None) -> tuple:
     """The map from the coordinates `node` is drawn in to the scene's (or to those of the card it lies on), as six
-    numbers, where its owners stand before the timeline. Not `placed`: only how they turn and scale it, and what follows a
-    value does neither."""
+    numbers, where its owners stand before the timeline: what follows a value, as that begins. Not `placed`: only how they turn
+    and scale it, and what follows a value does neither. `number`: how that is read, if not as it begins."""
     from palladion.ir import schema_fb as fb
     from palladion.mobject.frame import linear_of
-    from palladion.mobject.membership import _is_root
+    from palladion.rig.reads import as_it_begins, is_scene
+
+    read = number or as_it_begins
 
     def number(v) -> float:
-        if isinstance(v, Expr):
-            raise NotImplementedError(f"a {what} on {_named(node)}, whose place follows a value: {instead}")
-        return float(v)
+        if not isinstance(v, Expr):
+            return float(v)
+        try:
+            return read(v)
+        except (NotImplementedError, ValueError) as e:
+            raise NotImplementedError(f"a {what} on {_named(node)}, whose place follows what is not known before the film ({e}): "
+                                      f"{instead}") from None
 
     m, n = (1.0, 0.0, 0.0, 1.0, 0.0, 0.0), node
-    while n is not None and not _is_root(n):
+    while n is not None and not is_scene(n):
         if placed and n.parent is not None and n.parent.KIND in (fb.NodeKind.FlexContainer, fb.NodeKind.GridContainer):
             raise NotImplementedError(f"a {what} on {_named(node)}, which a layout places: {instead}")
         if not placed and any(isinstance(v, Expr) for p in ("rotation", "angle", "scale") for v in _base(n, p)):
             n = n.parent
             continue
         L, t = linear_of(n), n.base("translation") if placed else (0.0, 0.0)
-        if number(L[2, 0]) or number(L[2, 1]):
+        if (number(L[2, 0]) or number(L[2, 1])) and "_laid_flat" not in vars(n):
             break
         m = _through(tuple(map(number, (L[0, 0], L[1, 0], L[0, 1], L[1, 1], t[0], t[1]))), m)
         n = n.parent
@@ -110,10 +135,14 @@ def _box_of(other) -> tuple:
     """The box of an object, as a map from a gradient's -1 to 1."""
     from palladion.theme.constants import DL, UR
 
-    low, high = other.get_critical_point(DL), other.get_critical_point(UR)
-    if any(isinstance(v, Expr) for v in (*low[:2], *high[:2])):
-        raise NotImplementedError(f"a gradient across {other!r}, whose box follows a value: give it start and end (at and "
-                                  "radius for a radial one)")
+    from palladion.rig.reads import as_it_begins
+
+    ends = [other.get_critical_point(d)[:2] for d in (DL, UR)]
+    try:
+        low, high = ([as_it_begins(v) if isinstance(v, Expr) else v for v in end] for end in ends)
+    except (NotImplementedError, ValueError) as e:
+        raise NotImplementedError(f"a gradient across {other!r}, whose box follows what is not known before the film ({e}): give it "
+                                  "start and end (at and radius for a radial one)") from None
     w, h = (float(high[k] - low[k]) / 2 for k in (0, 1))
     if w <= 0 and h <= 0:
         raise ValueError(f"a gradient across {other!r}, which has no size")
@@ -161,13 +190,23 @@ class InScene:
         return self._like(self.across, moved if self.moved is None else _through(moved, self.moved))
 
 
-def _outline_box(node, place) -> tuple:
+def _seen(node, at) -> tuple:
+    """Where the object `at` now is, seen from `node` as that now lies: x and y in the node's own coordinates."""
+    x, y = (fold(v) for v in tuple(at.live.get_center())[:2])
+    a, b, c, d, u, v = (node.read_world(k) for k in (0, 1, 4, 5, 12, 13))
+    x, y, area = x - u, y - v, a * d - b * c
+    return (d * x - c * y) / area, (a * y - b * x) / area
+
+
+def outline_box(node, place, what: str | None = None) -> tuple:
     """The box in the scene of what `node` draws, as a map from -1 to 1; `place` takes the scene to its own."""
-    if not isinstance(node, Path) or not len(node.points):
-        raise NotImplementedError(f"a picture that covers {_named(node)}, whose outline is not fixed points: say where it lies "
+    points = node.points if isinstance(node, Path) else node.terms[0][0].reshape(-1) if node.__dict__.get("bent") else ()  # what bends, as drawn
+    if not len(points):
+        raise NotImplementedError(what.format(_named(node)) if what else
+                                  f"a picture that covers {_named(node)}, whose outline is not fixed points: say where it lies "
                                   "and how large it is, `P.ImagePaint(..., width=3, at=P.ORIGIN)`")
     a, b, c, d, e, f = _inverse(place)
-    x, y = node.points[::2], node.points[1::2]
+    x, y = points[::2], points[1::2]
     points = np.stack([a * x + c * y + e, b * x + d * y + f], 1)
     low, high, k, last = np.full(2, np.inf), np.full(2, -np.inf), 0, points[0]
     for verb in node.verbs:
@@ -207,7 +246,7 @@ class Sheet(InScene):
         at, sized = self.paint.at, self.paint.sized
         if at is not None and sized == "units":
             return (1.0, 0.0, 0.0, 1.0, *at)
-        w, _, _, h, x, y = _outline_box(node, place) if self.across is None else _box_of(self.across)
+        w, _, _, h, x, y = outline_box(node, place) if self.across is None else _box_of(self.across)
         x, y = at or (x, y)
         if sized == "units":
             return (1.0, 0.0, 0.0, 1.0, x, y)
@@ -222,6 +261,33 @@ class Sheet(InScene):
 
     def _like(self, across, moved=None, base=None) -> Sheet:
         return Sheet(self.paint, moved, base, across)
+
+
+def _box_as_seen(node) -> tuple:
+    """Of a path that `lie_flat` was told of: the upright box round the picture of it, in shares of its own box."""
+    from palladion.mobject.frame import linear_of
+
+    def shares(box) -> tuple:  # a side of nothing is as long as the other
+        w, _, _, h, x, y = box
+        w, h = w or h or 1.0, h or w or 1.0
+        return 2 * w, 0.0, 0.0, 2 * h, x - w, y - h
+
+    L = linear_of(node)
+    seen, whole = tuple(float(v) for v in (L[0, 0], L[1, 0], L[0, 1], L[1, 1], 0.0, 0.0)), (1.0, 0.0, 0.0, 1.0, 0.0, 0.0)
+    if abs(seen[0] * seen[3] - seen[1] * seen[2]) < 1e-6 * max(map(abs, seen)) ** 2:
+        return whole  # seen from its side
+    back = _inverse(seen)
+    return _through(_inverse(shares(outline_box(node, whole))), _through(back, shares(outline_box(node, back))))
+
+
+def lie_flat(node) -> None:
+    """Told of a path whose points were tilted by numbers and lie now in a plane of their own, which the node turns: its
+    gradients and pictures stay where they were on the picture of it, and turn with it from there."""
+    node._laid_flat = True
+    for part in PARTS:
+        use = paint_of(node, part)
+        if use is not None and use.unit == "box" and use.place is None:
+            setattr(node, f"{part}_paint", replace(use, place=_box_as_seen))
 
 
 def copied(node, copy, memo: dict, shadow: bool) -> None:
@@ -247,9 +313,11 @@ def _ends(gradient: Gradient) -> tuple:
 
 
 # -- laying one, and reading it back -------------------------------------------------------------------------------
-def _values(paint, stops, ends) -> list:
-    """What the nodes of a gradient hold, as (node, property, components)."""
+def _values(paint, stops, ends, grain=None) -> list:
+    """What the nodes of a gradient hold, as (node, property, components); `grain`: its own, where it is to be said."""
     out = [(paint, "start", tuple(ends[0])), (paint, "end", tuple(ends[1]))]
+    if grain is not None:
+        out.append((paint, "strength", (grain,)))
     for n, s in zip(paint.stop_list().children, stops, strict=True):
         out += [(n, "offset", (s.at,)), (n, "fill_color", tuple(s.color)), (n, "opacity", (s.opacity,))]
     return out
@@ -285,7 +353,7 @@ def lay(node, part: str, gradient: Paint, count: int = 0, of: PaintUse | None = 
     node.add(paint)
     use = _use(paint, gradient) if of is None else replace(of, node=paint)
     setattr(node, f"{part}_paint", use)
-    for n, prop, value in _values(paint, stops, _ends(gradient)):
+    for n, prop, value in _values(paint, stops, _ends(gradient), gradient.grain if gradient.grained() else None):
         setattr(n, prop, value if len(value) > 1 else value[0])
 
 
@@ -314,9 +382,16 @@ def read(node, part: str, value=_base) -> Paint | None:
                   for n in paint.stop_list().children)
     across = use.place.across if isinstance(use.place, InScene) else None
     out = gradient_of(isinstance(paint, RadialNode), stops, tuple(ends), _NAMES[paint.mix], _SPREAD_NAMES[paint.spread],
-                      across, in_scene=not own and across is None)
+                      across, in_scene=not own and across is None, grain=value(paint, "strength")[0] if ever(paint, "strength") else 0.0)
     out.along_sheen = vars(paint).get("along_sheen", False)
     return out
+
+
+def ever(node, prop: str) -> bool:
+    """Whether this number of `node` is ever another than 0."""
+    v = node.base(prop)
+    v = v[0] if isinstance(v, tuple) else v
+    return bool(node.clips(prop)) or isinstance(v, Expr) or v != 0
 
 
 def _pictured(use: PaintUse | None) -> bool:
@@ -373,8 +448,20 @@ def check_pair(node, a: Paint, b: Paint) -> None:
                                   "placing it")
 
 
+def _tinted(node, part: str, paint) -> bool:
+    """Is it a shadow's picture that paints it, which has one colour? Another paint for it is refused."""
+    use = paint_of(node, part)
+    if use is None or not isinstance(use.node, SoftPicture) or not use.node.tinted:
+        return False
+    if isinstance(paint, Paint):
+        raise NotImplementedError(f"a shadow has one colour, not {paint!r}")
+    return True
+
+
 def put(node, part: str, paint) -> None:
     """The base of `node`'s `part`: a gradient, a picture or a colour, laid so that it can turn into all that `expect` noted."""
+    if _tinted(node, part, paint):
+        return None
     own = [paint] if isinstance(paint, Paint) else []
     every = own + [g for _, g in _LATER.get(node, {}).get(part, [])]
     if not every:
@@ -398,6 +485,8 @@ def listed(node, part: str) -> Gradient | None:
 def expect(node, part: str, gradient, line: int) -> None:
     """An animation made at `line` (its `_made_seq`) will paint the `part` of `node` with `gradient`, or a picture or a
     colour."""
+    if _tinted(node, part, gradient):
+        return
     now, use = given(node, part), paint_of(node, part)
     if isinstance(now, ImagePaint) or isinstance(gradient, ImagePaint):
         if not (isinstance(now, Paint) and isinstance(gradient, Paint)):
@@ -436,7 +525,8 @@ def targets(node, part: str, paint) -> list:
     stops = use.node.stop_list().children
     if not isinstance(paint, Gradient):  # its colours become one; places and ends stay
         return [x for n in stops for x in ((n, "fill_color", tuple(paint)), (n, "opacity", (1.0,)))]
-    return _values(use.node, paint.with_count(len(stops)), _ends(paint))
+    grained = paint.grained() or ever(use.node, "strength")
+    return _values(use.node, paint.with_count(len(stops)), _ends(paint), paint.grain if grained else None)
 
 
 def turning(node, part: str, paint, r_of):
@@ -514,7 +604,7 @@ def _turned(node, gradient: Gradient, captured: bool) -> Gradient:
     size = (a * a + b * b) ** .5
     c, s = a / size, b / size
     return gradient_of(gradient.radial, gradient.stops, tuple((c * x - s * y, s * x + c * y, r) for x, y, r in gradient.ends),
-                       gradient.mix, gradient.spread, None, in_scene=False)
+                       gradient.mix, gradient.spread, None, in_scene=False, grain=gradient.grain)
 
 
 def joined(morph, source, target, part: str) -> list:
@@ -530,7 +620,9 @@ def joined(morph, source, target, part: str) -> list:
             g = as_gradient(_computed(value(n, f"{part}_color")), like)
         else:
             g = _turned(n, g, value is _at_start)
-        sides.append(_values(use.node, g.with_count(count), _ends(g)))
+        sides.append(g)
+    grained = any(g.grained() for g in sides)
+    sides = [_values(use.node, g.with_count(count), _ends(g), g.grain if grained else None) for g in sides]
     return [(n, prop, a, b) for (n, prop, a), (_, _, b) in zip(*sides, strict=True)]
 
 
@@ -564,8 +656,9 @@ def between(to, first, last, share) -> None:
         count = max(len(a.stops), len(b.stops))
         lay(to, part, some[0], count)
         node = paint_of(to, part).node
-        for (n, prop, x), (_, _, y) in zip(_values(node, a.with_count(count), _ends(a)),
-                                           _values(node, b.with_count(count), _ends(b)), strict=True):
+        grained = a.grained() or b.grained()
+        for (n, prop, x), (_, _, y) in zip(*(_values(node, g.with_count(count), _ends(g), g.grain if grained else None)
+                                             for g in (a, b)), strict=True):
             v = tuple(p + share * (q - p) for p, q in zip(x, y, strict=True))
             setattr(n, prop, v if len(v) > 1 else v[0])
 

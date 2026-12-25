@@ -37,7 +37,18 @@ commands', so the edits' own Python and whatever others run: below one, the host
 - **What `kirchhoff` did, a day of these scenes doesn't do.** The walk is still in the loop, and their products are too few for it to
   show.
 - **`kirchhoff` itself still feels what came before.** On the forty-ninth's line, without blur, it takes 3.3 to 3.6 s a video, seven times in a row after the
-  first; after one video of `cats` and one of `container_port` 5.2, 5.4 and 4.2. `forces` and `accumulation` don't, within 4%. Why wasn't looked into.
+  first; after one video of `cats` and one of `container_port` 5.2, 5.4 and 4.2. `forces` and `accumulation` don't, within 4%.
+  The daemon remembered how much room the lists of see-through surfaces had needed in the last three videos, whatever their scene, and gave every frame that much, so
+  after `cats` fewer frames of `kirchhoff` fitted side by side. A film is one video, so a light shot after a heavy one paid too. A change on its way to the fiftieth landing remembers by scene, and
+  both are gone:
+
+  | Seconds, without blur | sizes by video | sizes by scene |
+  |---|---:|---:|
+  | `kirchhoff` after `cats`, four videos in turn | 5.0 5.3 5.5 4.0 | 3.9 3.3 3.2 3.3 |
+  | a film of 60 frames of each of `cats`' shots and then `kirchhoff` | 8.3; 8.1 | 6.5; 6.4 |
+  | the same film with `kirchhoff` first | 6.3 | 6.3; 6.2 |
+
+  An L4 like the other's, with under a processor of others' work beside each row. Alone and after its first video `kirchhoff` takes 3.1 to 3.4 s there.
 - **Edits make it grow, up to a bound.** Each is a new package, and opened scenes are kept up to a thirty-second of the host's
   memory, between half a gigabyte and four ([`frame_keys.cpp`](../../cpp/daemon/jobs/src/frame_keys.cpp)): 2.1 GB on this host, which has 66.
   With edits alone it grows by 2.0 GB in the first 200, some 8 MB for each edit with the 40 of the looks, and by 0.1 in the next 100. With videos

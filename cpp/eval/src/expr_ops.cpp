@@ -10,6 +10,8 @@
 // absorbs a non-monotone last bit.
 #include "palladion/eval/expr_ops.h"
 
+#include "palladion/eval/fields.h"
+
 #include "expr_line.h"
 
 #include <algorithm>
@@ -1175,6 +1177,21 @@ Err b_sampled(const Dual* x, const Err* e, const Dual& r, const OpContext& n) {
   return o;
 }
 
+// ------------------------------------------------------------------ numbers on a grid
+
+double v_field(const double* x, const OpContext& n) { return n.field ? n.field->value(x) : Interval::kNaN; }
+Dual d_field(const Dual* x, const OpContext& n) { return n.field ? n.field->value(x) : Dual{Interval::kNaN, {}}; }
+Interval i_field(const Interval* x, const OpContext& n) {
+  if (!n.field) return Interval::nan();
+  Interval marks = Interval::of(0, 0);
+  for (std::uint32_t k = 0; k < n.field->operands(); ++k) {
+    if (x[k].empty()) return Interval::nan();
+    marks = inherit(marks, {x[k]});
+  }
+  return inherit(n.field->over(x), {marks});
+}
+Err b_field(const Dual*, const Err*, const Dual&, const OpContext&) { return unbounded(); }
+
 // NumPy's minimum and maximum: NaN propagates; at equal values -0 is the smaller
 // (fixed here; NumPy's own choice for zeros differs by host).
 bool min_picks_first(double a, double b) { return a < b || (a == b && std::signbit(a)); }
@@ -1491,6 +1508,20 @@ Interval di_select(const IntervalDual* x, const Interval&, const OpContext&) {
 /// Sampled: the slopes of the segments the box reaches, 0 where it reaches outside
 /// (min, max), and both sides of a knot at either end of the box, times the argument's
 /// derivative.
+Interval di_field(const IntervalDual* x, const Interval&, const OpContext& n) {
+  if (!n.field) return Interval::nan();
+  const std::uint32_t count = n.field->operands();
+  bool still = true, there = true;
+  std::array<Interval, kMostOperands> box{}, slope{};
+  for (std::uint32_t k = 0; k < count; ++k) box[k] = x[k].v, still &= zero(x[k].d), there &= !x[k].v.empty();
+  if (still) return kZero;
+  if (!there) return Interval::nan();
+  n.field->over(box.data(), {slope.data(), count});
+  Interval d = kZero;
+  for (std::uint32_t k = 0; k < count; ++k)
+    if (!zero(x[k].d)) d = iadd(d, ichain(slope[k], x[k].d));
+  return d;
+}
 Interval di_sampled(const IntervalDual* x, const Interval&, const OpContext& n) {
   const IntervalDual& a = x[0];
   if (zero(a.d)) return kZero;
@@ -1597,6 +1628,8 @@ constexpr std::array kTable = {
           di_sampled},
     // A value of a table of rows, which the caller works out (Point::columns). Over a box it is any number.
     OpRow{ExprOp::Column, "Column", 0, kNone3, O::F64, kLeaf | kOfRow, v_leaf, d_leaf, i_leaf, b_sampled, nullptr, di_pass},
+    // A field at a place and a moment (Program::Node::field). No kernel reads one yet: no bound of its own in f32.
+    OpRow{ExprOp::Field, "Field", 0, kNone3, O::F64, kResource | kOfGrid, v_field, d_field, i_field, b_field, nullptr, di_field},
 };
 
 #undef LEAF
@@ -1611,7 +1644,15 @@ static_assert(in_id_order(), "the operation table is in op-id order with no gap"
 
 }  // namespace
 
-void sine_lanes(bool is_sin, const EnclosureLanes& a, const EnclosureLanes& out, std::size_t n) {
+void sine_knots(bool is_sin, const double* x, const double* dx, double* v, double* d, std::size_t n) {
+  for (std::size_t i = 0; i < n; ++i) {
+    v[i] = is_sin ? lsin(x[i]) : lcos(x[i]);
+    d[i] = dx[i] == 0 ? 0 : (is_sin ? lcos(x[i]) : -lsin(x[i])) * dx[i];
+  }
+}
+
+void sine_lanes(bool is_sin, const EnclosureLanes& a, const EnclosureLanes& out, std::size_t n, double* other,
+                std::size_t stride) {
   // The value's rule is trig(a, is_sin) and the slope's factor trig(a, !is_sin), negated for cos.
   // The ends' sines and cosines are kept from box to box: a box starts where the last one ended.
   double from = Interval::kNaN, from_s = 0, from_c = 0;
@@ -1643,6 +1684,7 @@ void sine_lanes(bool is_sin, const EnclosureLanes& a, const EnclosureLanes& out,
     }
     const Interval& v = is_sin ? s : c;
     const Interval k = is_sin ? c : Interval::of(-s.hi, -s.lo);
+    if (other) other[i] = (is_sin ? c : s).lo, other[stride + i] = (is_sin ? c : s).hi;
     const double dlo = a.dlo[i], dhi = a.dhi[i];
     out.lo[i] = v.lo, out.hi[i] = v.hi;
     out.dlo[i] = std::min(std::min(k.lo * dlo, k.lo * dhi), std::min(k.hi * dlo, k.hi * dhi));

@@ -25,6 +25,7 @@
 #include "palladion/render/exprnodes/form.h"
 #include "palladion/render/regions/counters.h"
 #include "palladion/render/regions/worker.h"
+#include "palladion/render/view3d/copies.h"
 #include "palladion/render/view3d/view.h"
 #include "palladion/scene/bridge.h"
 #include "palladion/shaders/pld_regions_check_shaders.h"
@@ -173,7 +174,7 @@ struct Arm {
 };
 
 void register_views(Registry& r, const Arm& arm) {
-  exprnodes::ensure_streams_form(r);
+  ensure_surface_forms(r);
   coverage2d::ensure_layer_form(r);
   Registry source = r;
   Registry& to = arm.drop ? source : r;

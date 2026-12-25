@@ -13,6 +13,7 @@
 #include "palladion/eval/morph_bake.h"
 #include "palladion/eval/reads.h"
 #include "palladion/eval/resources.h"
+#include "palladion/eval/scene.h"
 #include "palladion/eval/shaders.h"
 #include "palladion/eval/step_bake.h"
 #include "palladion/eval/time.h"
@@ -359,7 +360,15 @@ std::optional<BuiltPackage> PackageBuild::finish(Diagnostics& diagnostics) {
     }
     return std::nullopt;
   }
-  return closed_so_far(diagnostics);
+  auto built = closed_so_far(diagnostics);
+  // A time of its own (Node.shown_frame, own_time) is an expression of anything, and what it gives is known here.
+  const auto own = [](const auto& n) { return n->shown_frame || n->own_time; };
+  if (built && std::any_of(nodes.begin(), nodes.end(), own)) {
+    const auto container = parse_container(built->file, Verify::Structure, diagnostics);
+    const auto evaluator = container ? eval::SceneEvaluator::create(*container, diagnostics) : std::nullopt;
+    if (!evaluator || !evaluator->own_times_hold(diagnostics)) return std::nullopt;
+  }
+  return built;
 }
 
 namespace {
@@ -398,8 +407,7 @@ bool validate_stage(PackageBuild& build, Diagnostics& diagnostics) {
   // springs bake before both.
   const bool springs = eval::check_springs_before_morphs(build.view(), diagnostics);
   const bool steps = eval::check_springs_before_steps(build.view(), diagnostics);
-  const bool drawn = build.allow_undrawn || eval::check_drawn(build.view(), diagnostics);
-  return expressions && tracks && resources && narrations && generated && sounds && springs && steps && drawn;
+  return expressions && tracks && resources && narrations && generated && sounds && springs && steps;
 }
 
 bool solve_stage(PackageBuild& build, Diagnostics& diagnostics) {
@@ -542,19 +550,16 @@ bool color_ranges(PackageBuild& build, Diagnostics& diagnostics) {
   return true;
 }
 
-/// Whether every Rectangle light keeps its sides at right angles (lights.h), on the package with every bake.
-bool rectangles(PackageBuild& build, Diagnostics& diagnostics) {
-  const auto* nodes = build.view().composition()->nodes();
-  bool any = false;
-  for (std::uint32_t i = 0; nodes && i < nodes->size(); ++i)
-    if (const auto* l = nodes->Get(i)->kind_as_Light()) any = any || l->kind() == schema::LightKind::Rectangle;
-  if (!any) return true;
+/// Whether every Rectangle light keeps its sides at right angles and no more lamps shine at once than are drawn (lights.h), on
+/// the package with every bake.
+bool lamps(PackageBuild& build, Diagnostics& diagnostics) {
+  if (!eval::may_misplace_lamps(build.view())) return true;
   const auto so_far = build.closed_so_far(diagnostics);
   if (!so_far) return false;
   std::optional<Container> package = parse_container(so_far->file, Verify::Structure, diagnostics);
   if (!package) return false;
   package->verified = Verify::Full;  // its hashes were computed from these bytes just now
-  return eval::check_rectangles(*package, diagnostics);
+  return eval::check_lamps(*package, diagnostics);
 }
 
 }  // namespace
@@ -571,7 +576,7 @@ bool bake_stage(PackageBuild& build, Diagnostics& diagnostics, unsigned threads,
   if (!trail_bakes(build, diagnostics)) return false;
   if (!morph_bakes(build, diagnostics)) return false;
   if (!color_ranges(build, diagnostics)) return false;
-  if (!rectangles(build, diagnostics)) return false;
+  if (!lamps(build, diagnostics)) return false;
 
   // A glyph's constant choice that reads a world or a box, which validation could not evaluate
   // (C3 AD9): on the package laid out and typeset, with the bakes written.
@@ -618,7 +623,6 @@ std::optional<BuiltPackage> build_package(std::span<const std::uint8_t> wire, Di
                                           const BuildOptions& options) {
   std::optional<PackageBuild> build = PackageBuild::from_wire(wire, diagnostics);
   if (!build) return std::nullopt;
-  build->allow_undrawn = options.allow_undrawn;
   if (!validate_stage(*build, diagnostics)) return std::nullopt;
   if (!solve_stage(*build, diagnostics)) return std::nullopt;
   if (!resolve_stage(*build, diagnostics)) return std::nullopt;

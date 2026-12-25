@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import struct
 import zlib
 from fractions import Fraction
@@ -11,6 +12,7 @@ import numpy as np
 import pytest
 
 import palladion as pl
+from palladion.core.shaders import source_bytes
 from palladion.ir import container
 from palladion.ir import schema_fb as fb
 from palladion.ir.diagnostics import DiagnosticError
@@ -122,14 +124,21 @@ def test_updaters_move_the_fields_of_effects_and_of_their_textures():
     assert {w.table(n, fb.ShaderValue).Field() for n, p in w.tracks if p == NUMBERS} == {b"radius", b"cell"}
 
 
-def test_a_textures_field_is_the_timelines_once_a_play_shows_it():
-    s, paper = pl.Scene(), pl.ShaderTexture(LOOK, "Paper", size=(8, 8), cell=2)
-    s.camera.add_effects(grade(paper=paper))
+def test_a_field_set_on_a_line_after_a_play_holds_from_there():
+    s, e, paper = pl.Scene(fps=10), smear(), pl.ShaderTexture(LOOK, "Paper", size=(8, 8), cell=2)
+    s.camera.add_effects(e, grade(paper=paper))
     s.wait(1)
-    with pytest.raises(DiagnosticError, match="field 'cell' of Paper"):
-        paper.cell = 8
-    s.play(paper.animate.set(cell=8))
-    s.to_wire()
+    paper.cell, e.radius, e.reach = 8, .4, .2
+    s.wait(1)
+    paper.set(cell=4)
+    s.play(pl.Do(e.set, radius=.7), pl.Wait(1))
+    w = Wire(s)
+    steps = sorted((w.table(n, fb.ShaderValue).Field().decode() if p == NUMBERS else "reach", t.ClipsLength())
+                   for (n, p), t in w.tracks.items())
+    assert steps == [("cell", 2), ("radius", 2), ("reach", 1)] and w.fields(w.effects[0])["radius", 0] == (.1,)
+    for line in (lambda: setattr(e, "radios", 1), lambda: e.set(radius=(1, 2))):  # as before the first play
+        with pytest.raises((AttributeError, ValueError), match="no field 'radios'|made with a number"):
+            line()
     with pytest.raises(ValueError, match="make the texture again"):
         pl.Scene().camera.add_effects(grade(paper=paper).copy())
 
@@ -148,6 +157,36 @@ def test_effects_come_and_go_at_the_lines_that_say_so():
     shown = [Wire(s, at=Fraction(t, 2)).names() for t in (1, 3, 5, 7)]
     assert Wire(s).names() == ["Grade", "Smear"]
     assert shown == [["Grade"], ["Grade", "Smear"], ["Smear"], ["Grade", "Smear"]]
+
+
+def on_the_frame_that_moves(s, held: bool, first: bool):
+    """A scene with an effect that reads a texture, and a camera whose frame has a size of its own and moves."""
+    dot = pl.Dot()
+    look = grade(amount=dot.live.get_center()[0] / 4)
+    if first:
+        s.camera.add_effects(look)
+    s.camera.frame.set(width=12)
+    if not first:
+        s.camera.add_effects(look)
+    s.add(dot, *([pl.Square().fix_in_frame()] if held else []))
+    s.play(dot.animate.shift(pl.RIGHT), s.camera.frame.animate.set(width=8).move_to(pl.UP))
+    s.camera.add_effects(smear())
+    s.wait(.3)
+    return s
+
+
+@pytest.mark.parametrize("held, first", [(False, False), (False, True), (True, False)])
+def test_effects_lie_on_a_camera_whose_frame_has_a_size_of_its_own_and_moves(held, first):
+    s = on_the_frame_that_moves(pl.Scene(fps=10), held, first)
+    w = Wire(s)
+    view, of = w.comp.ViewGroup(), [n.Parent() for n in w.nodes]
+    root = of[view]
+    assert w.names() == ["Grade", "Smear"] and {of[i] for i in w.effects} == {root}
+    assert [w.nodes[i].KindType() for i in range(len(of)) if of[i] == root].count(fb.NodeKind.Shader) == 3  # its texture too
+    for t in (0, 1, Fraction(5, 4)):  # one frame's own wire has the same
+        one = Wire(s, at=t)
+        assert one.names() == (["Grade"] if t < 1 else ["Grade", "Smear"])
+        assert {one.nodes[i].Parent() for i in one.effects} == {one.nodes[one.comp.ViewGroup()].Parent()}
 
 
 def test_a_copy_is_an_effect_of_its_own():
@@ -201,7 +240,6 @@ def test_a_field_named_as_something_an_object_has_goes_through_values():
     (lambda s, e: setattr(grade(), "photo", WALL), ValueError, "hold for the whole film"),
     (lambda s, e: s.play(pl.FadeIn(e)), DiagnosticError, "has no opacity"),
     (lambda s, e: e.shift(pl.UP), DiagnosticError, "has no translation"),
-    (lambda s, e: (s.wait(1), setattr(e, "radius", .2)), DiagnosticError, r"field 'radius' of Smear .*animate\(run_time=0\)"),
 ])
 def test_what_cannot_be_is_refused_by_name(line, error, says):
     s, e = pl.Scene(), smear()
@@ -241,3 +279,10 @@ def test_a_picture_is_read_from_its_file(tmp_path):
     (tmp_path / "text.png").write_text("no picture")
     with pytest.raises(ValueError, match="is not a picture"):
         smear(photo=str(tmp_path / "text.png"))
+
+
+def test_a_source_has_the_bytes_the_daemon_writes_for_a_file_that_was_saved():
+    """cpp/daemon/jobs/tests/shader_stage_test.cpp has the same sum: another layout of a text is another shader."""
+    files = (("look.slang", "import noise.cells;\n"), ("noise/cells.slang", "// \u00e9\n"))
+    assert hashlib.sha256(source_bytes(files)).hexdigest() == \
+        "bf4aab87885ee8cce308861d0a9f48c4d987b7d9bc0c70abb2048b6a0ad51e1d"

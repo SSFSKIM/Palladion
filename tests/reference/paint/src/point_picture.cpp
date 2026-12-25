@@ -90,6 +90,10 @@ Poly coefficients(const std::vector<P2>& q, bool y) {
 
 // Whether a normal of the curve no longer than h goes through p.
 bool on_a_normal(const Curve& k, P2 p, double h) {
+  // The curve lies in its control points' box.
+  P2 low = k.q[0], high = k.q[0];
+  for (P2 v : k.q) low = {std::fmin(low.x, v.x), std::fmin(low.y, v.y)}, high = {std::fmax(high.x, v.x), std::fmax(high.y, v.y)};
+  if (std::fmax(low.x - p.x, p.x - high.x) > h || std::fmax(low.y - p.y, p.y - high.y) > h) return false;
   Poly x = coefficients(k.q, false), y = coefficients(k.q, true);
   const Poly vx = derivative(x), vy = derivative(y);
   x[0] -= p.x;
@@ -175,9 +179,45 @@ void solve(const M3& m, double c[3]) {  // m^-1 c, by Cramer's rule
 struct Straight {
   double c[3], a;
 };
+using Map = std::array<double, 6>;
+P2 through(const Map& m, P2 p) { return {m[0] * p.x + m[2] * p.y + m[4], m[1] * p.x + m[3] * p.y + m[5]}; }
+// The affine map that `fn` is, by what it makes of three points.
+template <class F>
+Map map_of(F&& fn) {
+  const P2 o = fn(P2{0, 0}), x = fn(P2{1, 0}), y = fn(P2{0, 1});
+  return {x.x - o.x, x.y - o.y, y.x - o.x, y.y - o.y, o.x, o.y};
+}
+
+// ---- a drawing at rest ------------------------------------------------------------------------------
+// p as t[0] + a (t[1] - t[0]) + b (t[2] - t[0]).
+P2 along(const std::array<P2, 3>& t, P2 p) {
+  const double ux = t[1].x - t[0].x, uy = t[1].y - t[0].y, vx = t[2].x - t[0].x, vy = t[2].y - t[0].y, px = p.x - t[0].x, py = p.y - t[0].y;
+  const double det = ux * vy - vx * uy;
+  return {(px * vy - vx * py) / det, (ux * py - px * uy) / det};
+}
+const Net::Triangle& holds(const Net& n, P2 p) {
+  const Net::Triangle* best = nullptr;
+  double most = 0;
+  for (auto t = n.triangles.rbegin(); t != n.triangles.rend(); ++t) {
+    const P2 s = along(t->now, p);
+    const double least = std::fmin(std::fmin(s.x, s.y), 1 - s.x - s.y);
+    if (least >= -1.0 / 4096) return *t;
+    if (best == nullptr || least > most + 1e-9) best = &*t, most = least;
+  }
+  return *best;
+}
+P2 at_rest(const Net::Triangle& t, P2 p) {
+  const P2 s = along(t.now, p);
+  return t.rest[0] + s.x * (t.rest[1] - t.rest[0]) + s.y * (t.rest[2] - t.rest[0]);
+}
+// From a picture's pixels to a gradient's or an image's own coordinates, as the triangle has it in which p lies.
+Map to_own(const Paint& g, P2 p) {
+  if (!g.net) return g.to_gradient;
+  const Net::Triangle& t = holds(*g.net, through(g.to_gradient, p));
+  return map_of([&](P2 q) { return through(g.from_rest, at_rest(t, through(g.to_gradient, q))); });
+}
 // The gradient's coordinate at p, or false.
-bool coordinate(const Paint& g, P2 p, double& t) {
-  const auto& m = g.to_gradient;
+bool coordinate(const Paint& g, const Map& m, P2 p, double& t) {
   const long double x = m[0] * p.x + m[2] * p.y + m[4], y = m[1] * p.x + m[3] * p.y + m[5];
   const long double dx = g.to[0] - g.from[0], dy = g.to[1] - g.from[1], px = x - g.from[0], py = y - g.from[1];
   if (g.kind == Paint::Kind::Linear) {
@@ -201,24 +241,133 @@ bool coordinate(const Paint& g, P2 p, double& t) {
     }
   return any;
 }
-// A blurred picture's colour at one point that its Gaussian draws.
-Straight drawn_from(const Paint& g, P2 p, const std::function<double()>* random) {
-  if (random == nullptr) throw Refused("a blurred picture at a point, without random numbers");
-  if (g.space != Paint::Space::Encoded) throw Refused("a blur in linear light, point by point");
-  const auto& m = g.to_gradient;
-  const double r = std::sqrt(-2 * std::log(1 - (*random)())), turn = 2 * M_PI * (*random)();
-  const P2 q{m[0] * p.x + m[2] * p.y + m[4] + g.sigma[0] * r * std::cos(turn), m[1] * p.x + m[3] * p.y + m[5] + g.sigma[1] * r * std::sin(turn)};
-  const Rgba c = at_point(*g.source, q, false, random);
+// An image's own pixel, premultiplied.
+Rgba own(const Paint& g, long i, long n_j) {
+  const Pixels& m = *g.image;
+  const auto inside = [](long k, long n, Paint::Spread s) {
+    while (k < 0 || k >= n) {
+      if (s == Paint::Spread::Pad) k = k < 0 ? 0 : n - 1;
+      if (s == Paint::Spread::Repeat) k += k < 0 ? n : -n;
+      if (s == Paint::Spread::Reflect) k = k < 0 ? -1 - k : 2 * n - 1 - k;
+    }
+    return k;
+  };
+  const long x = inside(i, m.width, g.wrap[0]), y = inside(n_j, m.height, g.wrap[1]);
+  const auto byte = [&](int q) { return double(m.rgba[std::size_t((y * m.width + x) * 4 + q)]); };
+  const double a = byte(3) / 255;
+  return {byte(0) * a / 255, byte(1) * a / 255, byte(2) * a / 255, a};
+}
+// Between four values the cubic through the middle two with half the difference of each one's neighbours as its slope.
+double between(const double v[4], double t) {
+  const double s0 = (v[2] - v[0]) / 2, s1 = (v[3] - v[1]) / 2;
+  const double u = 1 - t;
+  return v[1] * u * u * (1 + 2 * t) + v[2] * t * t * (3 - 2 * t) + s0 * t * u * u - s1 * t * t * u;
+}
+Rgba smoothed(const Paint& g, P2 q) {
+  const long i = long(std::floor(q.x - 0.5)), j = long(std::floor(q.y - 0.5));
+  double out[4];
+  for (int channel = 0; channel < 4; ++channel) {
+    double column[4];
+    for (int y = 0; y < 4; ++y) {
+      double row[4];
+      for (int x = 0; x < 4; ++x) {
+        const Rgba c = own(g, i - 1 + x, j - 1 + y);
+        row[x] = channel == 0 ? c.r : channel == 1 ? c.g : channel == 2 ? c.b : c.a;
+      }
+      column[y] = between(row, q.x - 0.5 - double(i));
+    }
+    out[channel] = between(column, q.y - 0.5 - double(j));
+  }
+  const double a = clip(out[3]);
+  const auto held = [&](double v) { return v < 0 ? 0 : v > a ? a : v; };
+  return {held(out[0]), held(out[1]), held(out[2]), a};
+}
+// An image's colour at a point, or of the picture's pixel that holds it.
+Rgba imaged(const Paint& g, const Map& m, P2 p, const std::function<double()>* random, bool pixels) {
+  const auto in = [&](P2 v) { return P2{m[0] * v.x + m[2] * v.y + m[4], m[1] * v.x + m[3] * v.y + m[5]}; };
+  if (g.pixelated) return own(g, long(std::floor(in(p).x)), long(std::floor(in(p).y)));
+  if (!pixels || g.pointwise) return smoothed(g, in(p));
+  const P2 middle = in({std::floor(p.x) + 0.5, std::floor(p.y) + 0.5});
+  // The mean over a box that stands as the image does, where the picture's pixel is wider than one of the image's.
+  const auto side = [](double c, double s) { return c * c + s * s > 1 ? std::sqrt(c * c + s * s - 1) : 0; };
+  const P2 a{side(m[0], m[2]), 0}, b{0, side(m[1], m[3])};
+  if (random != nullptr) return smoothed(g, middle + ((*random)() - 0.5) * a + ((*random)() - 0.5) * b);
+  const int n = a == P2{} && b == P2{} ? 1 : 64;
+  Rgba s;
+  for (int i = 0; i < n; ++i)
+    for (int j = 0; j < n; ++j) {
+      const Rgba c = smoothed(g, middle + ((i + 0.5) / n - 0.5) * a + ((j + 0.5) / n - 0.5) * b);
+      s = {s.r + c.r / (n * n), s.g + c.g / (n * n), s.b + c.b / (n * n), s.a + c.a / (n * n)};
+    }
+  return s;
+}
+// What a picture's or an image's colour becomes as a paint.
+Straight straight(const Paint& g, const Rgba& c) {
   if (g.tinted) {
     return {{clip(g.color[0]), clip(g.color[1]), clip(g.color[2])}, clip(g.fade) * (g.inverse ? 1 - c.a : c.a)};
   }
   if (c.a <= 0) return {{0, 0, 0}, 0};
   return {{c.r / c.a, c.g / c.a, c.b / c.a}, c.a * clip(g.fade)};
 }
+// A blurred picture's colour at one point that its Gaussian draws, or the mean over some.
+Straight drawn_from(const Paint& g, P2 p, const std::function<double()>* random, int draws) {
+  if (random == nullptr) throw Refused("a blurred picture at a point, without random numbers");
+  const bool light = g.space == Paint::Space::Linear;
+  if (g.space == Paint::Space::OkLab || (light && draws < 2)) throw Refused("a blur in linear light, point by point");
+  const auto& m = g.to_gradient;
+  const P2 middle{m[0] * p.x + m[2] * p.y + m[4], m[1] * p.x + m[3] * p.y + m[5]};
+  Rgba mean;
+  for (int k = 0; k < draws; ++k) {
+    const double r = std::sqrt(-2 * std::log(1 - (*random)())), turn = 2 * M_PI * (*random)();
+    const Rgba c = at_point(*g.source, {middle.x + g.sigma[0] * r * std::cos(turn), middle.y + g.sigma[1] * r * std::sin(turn)},
+                            false, random, false);
+    const auto one = [&](double v) { return (light && c.a > 0 ? c.a * linear_of(v / c.a) : v) / draws; };
+    mean = {mean.r + one(c.r), mean.g + one(c.g), mean.b + one(c.b), mean.a + c.a / draws};
+  }
+  if (light && mean.a > 0) {
+    const auto back = [&](double v) { return mean.a * encoded_of(clip(v / mean.a)); };
+    mean = {back(mean.r), back(mean.g), back(mean.b), mean.a};
+  }
+  return straight(g, mean);
+}
+Straight between_stops(const Paint& g, double t);
+// How light a grain is at a place of its image.
+double grain_at(const Pixels& image, const std::array<Paint::Spread, 2>& wrap, P2 q) {
+  Paint g;
+  g.image = std::shared_ptr<const Pixels>(&image, [](const Pixels*) {});
+  g.wrap = wrap;
+  const Rgba c = smoothed(g, q);
+  return (c.r + c.g + c.b) / 3;
+}
+// A share between two colours or of an edge, 0 to 1, as a grain of strength s and light g leaves it.
+double broken(double share, double s, double g) {
+  s = clip(s);
+  if (s == 1) return share + g - 1 < 0 ? 0 : 1;
+  return clip((share - s * (1 - g)) / (1 - s));
+}
 Straight colour(const Paint& g, P2 p) {
   if (g.kind == Paint::Kind::Solid) return {{clip(g.color[0]), clip(g.color[1]), clip(g.color[2])}, clip(g.color[3])};
   double t = 0;
-  if (!coordinate(g, p, t)) return {{0, 0, 0}, 0};
+  if (!g.image) return coordinate(g, to_own(g, p), p, t) ? between_stops(g, t) : Straight{{0, 0, 0}, 0};
+  P2 rest = through(g.to_gradient, p);
+  if (g.net) rest = at_rest(holds(*g.net, rest), rest);
+  if (!coordinate(g, {1, 0, 0, 1, 0, 0}, through(g.from_rest, rest), t)) return {{0, 0, 0}, 0};
+  // The spread, and then the way between the two stops about it.
+  Paint plain = g;
+  plain.spread = Paint::Spread::Pad;
+  if (g.spread == Paint::Spread::Repeat) t = t - std::floor(t);
+  if (g.spread == Paint::Spread::Reflect) t = std::acos(std::cos(t * M_PI)) / M_PI;
+  for (std::size_t k = 0; k + 1 < g.stops.size(); ++k) {
+    const double a = g.stops[k].place, b = g.stops[k + 1].place;
+    if (!(a <= t && t < b)) continue;
+    const double f = broken((t - a) / (b - a), g.grain, grain_at(*g.image, g.wrap, through(g.to_image, rest)));
+    // Its colour the whole way or none of it, however the stops beside it lie.
+    plain.stops = {{0, g.stops[k].color}, {1, g.stops[k + 1].color}};
+    return between_stops(plain, f);
+  }
+  return between_stops(plain, t);
+}
+Straight between_stops(const Paint& g, double t) {
   if (g.spread == Paint::Spread::Repeat) t = t - std::floor(t);
   if (g.spread == Paint::Spread::Reflect) t = std::acos(std::cos(t * M_PI)) / M_PI;
   std::size_t i = 0;  // the stops i and i + 1 are around t
@@ -253,6 +402,322 @@ Straight colour(const Paint& g, P2 p) {
   return {{sum[0], sum[1], sum[2]}, alpha};
 }
 
+// ---- a soft edge ------------------------------------------------------------------------------------
+// The share of the kernel (1 - r^2)^2 about p, as wide as 2 `radius`, that lies inside a fill's outline: along level lines of
+// its disc, from curve to curve.
+// And the share outside, which near 0 tells more than what is left of 1.
+std::array<double, 2> share_inside(const Region& r, P2 p, double radius) {
+  std::vector<Curve> all;
+  double beside = INFINITY;  // the least that p is outside the box of a curve
+  for (const Contour& c : r.contours) {
+    std::vector<Curve> some = curves(c);
+    if (some.empty()) continue;
+    some.push_back({{some.back().q.back(), c.start}});
+    for (Curve& k : some) {
+      P2 low = k.q[0], high = k.q[0];
+      for (P2 v : k.q) low = {std::fmin(low.x, v.x), std::fmin(low.y, v.y)}, high = {std::fmax(high.x, v.x), std::fmax(high.y, v.y)};
+      beside = std::fmin(beside, std::fmax(std::fmax(low.x - p.x, p.x - high.x), std::fmax(low.y - p.y, p.y - high.y)));
+      if (low.x < p.x + radius && low.y < p.y + radius && high.y > p.y - radius) all.push_back(std::move(k));
+    }
+  }
+  if (!(radius > 0) || beside >= radius) return covers(r, p) ? std::array{1.0, 0.0} : std::array{0.0, 1.0};
+  std::vector<std::pair<Poly, Poly>> lines;
+  for (const Curve& k : all) lines.emplace_back(coefficients(k.q, false), coefficients(k.q, true));
+  // What a line holds goes evenly with its height between those at which a curve begins, ends or turns back.
+  std::vector<double> turns{-1, 1};
+  const auto turn = [&](double y) {
+    if (const double v = (y - p.y) / radius; std::fabs(v) < 1) turns.push_back(v);
+  };
+  for (const auto& [px, py] : lines) {
+    turn(value(py, 0)), turn(value(py, 1));
+    if (py.size() > 2)
+      for (double t : sign_changes(derivative(py), 0, 1)) turn(value(py, t));
+  }
+  std::sort(turns.begin(), turns.end());
+  double in = 0, out = 0;
+  std::vector<std::pair<double, int>> met;
+  const auto along_line = [&](double v, double weight) {
+    const double y = p.y + radius * v, c = 1 - v * v, half = std::sqrt(c);
+    met.clear();
+    for (const auto& [px, py] : lines) {
+      Poly at = py;
+      at[0] -= y;
+      bool below = value(at, 0) < 0;
+      for (double t : sign_changes(at, 0, 1)) {
+        met.emplace_back((value(px, t) - p.x) / radius, below ? 1 : -1);
+        below = !below;
+      }
+    }
+    std::sort(met.begin(), met.end());
+    const auto until = [&](double x) {  // the kernel along the line up to x
+      x = std::fmin(std::fmax(x, -half), half);
+      return x * (c * c - x * x * (2 * c / 3 - x * x / 5));
+    };
+    int wind = 0;
+    double from = until(-1);
+    for (std::size_t q = 0; q <= met.size(); ++q) {
+      const double to = until(q < met.size() ? met[q].first : 1);
+      ((r.even_odd ? wind % 2 != 0 : wind != 0) ? in : out) += weight * (to - from);
+      from = to;
+      if (q < met.size()) wind += met[q].second;
+    }
+  };
+  for (std::size_t k = 0; k + 1 < turns.size(); ++k) {
+    const double a = turns[k], b = turns[k + 1];
+    if (!(b - a > 1e-12)) continue;
+    const int n = 16 + int(40 * (b - a));  // Chebyshev's points, which crowd to the ends, with Fejer's weights
+    for (int q = 0; q < n; ++q) {
+      const double turn = M_PI * (q + 0.5) / n;
+      double weight = 1;
+      for (int j = 1; j <= n / 2; ++j) weight -= 2 * std::cos(2 * j * turn) / (4 * j * j - 1);
+      along_line((a + b) / 2 + (b - a) / 2 * std::cos(turn), (b - a) * weight / n);
+    }
+  }
+  // What is less than this is the digits' own.
+  if (in < 1e-13) return {0, 1};
+  if (out < 1e-13) return {1, 0};
+  return {in / (in + out), out / (in + out)};
+}
+// The share past a straight outline that lies sin(a) of the radius from the middle: cos^6 from a to a right angle.
+double straight_share(double a) {
+  return 0.5 - 16 / (5 * M_PI) * (5 * a / 16 + 15 * std::sin(2 * a) / 64 + 3 * std::sin(4 * a) / 64 + std::sin(6 * a) / 192);
+}
+// What an edge leaves of a fill's colour at a point.
+Straight ends(const SoftEdge& e, P2 p, Straight fill) {
+  double wide = e.softness;
+  if (!e.places.empty()) {
+    // Each place by the product of the others' squared distances.
+    double sum = 0, all = 0;
+    for (std::size_t i = 0; i < e.places.size(); ++i) {
+      double w = 1;
+      for (std::size_t k = 0; k < e.places.size(); ++k)
+        if (k != i) w *= std::pow(p.x - e.places[k].at.x, 2) + std::pow(p.y - e.places[k].at.y, 2);
+      sum += w * e.places[i].share, all += w;
+    }
+    wide *= sum / all;
+  }
+  const auto [share, rest] = share_inside(e.outline, p, wide / 2);
+  const bool grained = e.image && e.grain > 0;
+  if (share <= 0) return {{0, 0, 0}, 0};
+  if (!grained && e.stops.empty()) return {{fill.c[0], fill.c[1], fill.c[2]}, fill.a * share};
+  double t = -0.5;
+  if (rest > 0) {
+    double lo = 0, hi = M_PI / 2;  // by the lesser of the two
+    for (int k = 0; k < 50; ++k) {
+      const double m = (lo + hi) / 2;
+      (straight_share(m) > std::fmin(share, rest) ? lo : hi) = m;
+    }
+    t = (share < rest ? 1 : -1) * std::sin((lo + hi) / 2) / 2;
+    if (grained) {
+      P2 q = p;
+      if (e.net) q = at_rest(holds(*e.net, q), q);
+      t = broken(t + 0.5, e.grain, grain_at(*e.image, e.wrap, through(e.to_image, q))) - 0.5;
+    }
+  }
+  if (t >= 0.5) return {{0, 0, 0}, 0};
+  if (e.stops.empty()) {
+    fill.a *= straight_share(std::asin(2 * t));
+    return fill;
+  }
+  Paint g;
+  g.stops = e.stops;
+  g.space = e.space;
+  g.premultiplied = e.premultiplied;
+  const Straight by = between_stops(g, (t - e.from) / (e.to - e.from));
+  return {{fill.c[0] * by.c[0], fill.c[1] * by.c[1], fill.c[2] * by.c[2]}, fill.a * by.a};
+}
+
+// ---- light as a paint -------------------------------------------------------------------------------
+// The image beside a Field's or a Form's numbers, at a point or for the picture's pixel that holds it.
+Rgba beside(const Paint& g, P2 p, bool pixels) {
+  const P2 centre = pixels ? P2{std::floor(p.x) + 0.5, std::floor(p.y) + 0.5} : p;
+  struct Last {
+    const Pixels* image = nullptr;
+    P2 centre;
+    Map m{};
+    Rgba c;
+  };
+  Map m;
+  if (g.form && g.net) {
+    const Net::Triangle& t = holds(*g.net, through(g.to_gradient, centre));
+    m = map_of([&](P2 q) { return through(g.to_image, at_rest(t, through(g.to_gradient, q))); });
+  } else {
+    m = map_of([&](P2 q) { return through(g.to_image, through(g.to_gradient, q)); });
+  }
+  if (!pixels) return imaged(g, m, centre, nullptr, false);
+  thread_local std::array<Last, 8> known;  // of a pixel's draws, each asked for at every point
+  thread_local std::size_t next = 0;
+  for (const Last& l : known)
+    if (l.image == g.image.get() && l.centre == centre && l.m == m) return l.c;
+  Last& last = known[next++ % known.size()];
+  last = {g.image.get(), centre, m, imaged(g, m, centre, nullptr, pixels)};
+  return last.c;
+}
+// A picture's number at (x, y) of its cells, by the spline's own function, a bell three cells wide.
+double number(const Numbers& n, int channel, double x, double y) {
+  const auto bell = [](double u) {
+    u = std::fabs(u);
+    return u < 0.5 ? 0.75 - u * u : u < 1.5 ? (1.5 - u) * (1.5 - u) / 2 : 0;
+  };
+  x = std::fmin(std::fmax(x, 1), n.width - 1), y = std::fmin(std::fmax(y, 1), n.height - 1);
+  double sum = 0;
+  for (int j = std::max(0, int(y) - 2); j < std::min(n.height, int(y) + 3); ++j)
+    for (int i = std::max(0, int(x) - 2); i < std::min(n.width, int(x) + 3); ++i)
+      sum += bell(x - i - 0.5) * bell(y - j - 0.5) * n.v[std::size_t((j * n.width + i) * n.channels + channel)] / 65535;
+  return sum;
+}
+double grained(double t, double strength, double g) { return t > -0.5 && t < 0.5 ? t + strength * (g - 0.5) * (1 - 2 * t) * (1 + 2 * t) : t; }
+
+Straight fielded(const Paint& g, P2 p, bool pixels) {
+  const Paint::Field& f = *g.field;
+  P2 q = through(g.to_gradient, p);
+  if (g.net) q = at_rest(holds(*g.net, q), q);
+  q = through(g.from_rest, q);
+  double d = f.offset, s = f.softness, sx = 0, sy = 0, slopes = 0;
+  for (const auto& set : f.sets) {
+    const Numbers& n = *set.picture;
+    const double x = q.x / f.width * n.width, y = (1 - q.y / f.height) * n.height;
+    d += set.weight * (set.low + (set.high - set.low) * number(n, set.distance, x, y));
+    if (set.softness >= 0) s += std::fabs(set.weight) * set.softness_high * number(n, set.softness, x, y);
+    // The slope by differences, from places within those that are read; between two cells' borders it goes straight.
+    const double hx = std::fmin(std::fmax(x, 1), n.width - 1), hy = std::fmin(std::fmax(y, 1), n.height - 1), e = 1e-4;
+    const double x0 = std::fmax(hx - e, 1), x1 = std::fmin(hx + e, n.width - 1), y0 = std::fmax(hy - e, 1), y1 = std::fmin(hy + e, n.height - 1);
+    const double k = set.weight * (set.high - set.low);
+    const double gx = k * (number(n, set.distance, x1, hy) - number(n, set.distance, x0, hy)) / (x1 - x0) * n.width / f.width;
+    const double gy = k * (number(n, set.distance, hx, y1) - number(n, set.distance, hx, y0)) / (y1 - y0) * n.height / f.height;
+    sx += gx, sy += gy, slopes += std::sqrt(gx * gx + gy * gy);
+  }
+  if (s < 0) s = 0;
+  if (f.sets.size() > 1 && f.keeps_width) s *= std::fmax(std::fmin((std::sqrt(sx * sx + sy * sy) + 1.0 / 1024) / (slopes + 1.0 / 1024), 1), 1.0 / 8);
+  double t = d / std::fmax(s, std::pow(2, -20));
+  if (g.image) {
+    const Rgba c = beside(g, p, pixels);
+    t = grained(t, f.grain, (c.r + c.g + c.b) / 3);
+  }
+  return between_stops(g, (t - f.from) / (f.to - f.from));
+}
+
+// A form's height at a place of its space, whose pictures lie at `rest`.
+double height(const Paint::Form& f, P2 p, P2 rest) {
+  using Shape = Paint::Form::Piece::Shape;
+  double h = 0;
+  bool first = true;
+  for (const auto& c : f.pieces) {
+    double v = 0;
+    if (c.shape == Shape::Swell) {
+      const double d2 = (p.x - c.from[0]) * (p.x - c.from[0]) + (p.y - c.from[1]) * (p.y - c.from[1]), r2 = c.from[3] * c.from[3];
+      if (!first && d2 < r2) h += c.from[2] * std::pow(1 - d2 / r2, 3);
+      continue;
+    }
+    if (c.shape == Shape::Picture) {
+      const P2 q = through(c.to_picture, rest);
+      v = c.from[2] + c.low + (c.high - c.low) * number(*c.picture, c.channel, q.x, q.y);
+    } else {
+      const double ex = c.to[0] - c.from[0], ey = c.to[1] - c.from[1], l2 = ex * ex + ey * ey, l = std::sqrt(l2), widest = std::fmax(c.from[3], c.to[3]);
+      double along = 0, share = 0;  // of the line: where its nearest point is, and where the height and radius are read
+      if (l <= widest * 1e-6) {
+        along = share = c.to[2] + c.flat * c.to[3] > c.from[2] + c.flat * c.from[3] ? 1 : 0;
+      } else {
+        const double u = ((p.x - c.from[0]) * ex + (p.y - c.from[1]) * ey) / l, w = std::fmax(std::fmin(widest, l / 2), l / 1000);
+        along = clip(u / l);
+        const auto near_end = [&](double v) { return v < -w ? 0 : v > w ? v : (v + w) * (v + w) / (4 * w); };
+        share = (u < l / 2 ? near_end(u) : l - near_end(l - u)) / l;
+      }
+      const double d = std::hypot(p.x - c.from[0] - along * ex, p.y - c.from[1] - along * ey);
+      const double z = c.from[2] * (1 - share) + c.to[2] * share, r = c.from[3] * (1 - share) + c.to[3] * share;
+      // The circle to where it falls with 9/4, and its tangent there.
+      const double turn = std::atan(9.0 / 4), at = r * std::sin(turn);
+      v = z + c.flat * (d < at ? std::sqrt(r * r - d * d) : r * std::cos(turn) - 9.0 / 4 * (d - at));
+    }
+    if (first) {
+      h = v;
+      first = false;
+      continue;
+    }
+    const double in = std::fmax(f.melt - std::fabs(h - v), 0);
+    h = std::fmax(h, v) + (in > 0 ? in * in / (4 * f.melt) : 0);
+  }
+  return h;
+}
+
+Straight formed(const Paint& g, P2 p, bool pixels, double white) {
+  const Paint::Form& f = *g.form;
+  const P2 user = through(g.to_gradient, p);
+  // The normal at a place of the drawing, `t` being the triangle that says how it is bent, `lies` its place at rest: from
+  // the heights beside it.
+  double size = 1;
+  for (const auto& c : f.pieces)
+    if (c.shape != Paint::Form::Piece::Shape::Picture) size = std::fmax(size, std::fmax(c.from[3], c.to[3]));
+  const Map back = map_of([&](P2 q) {
+    const auto& m = g.from_rest;
+    const double det = m[0] * m[3] - m[1] * m[2], x = q.x - m[4], y = q.y - m[5];
+    return P2{(m[3] * x - m[2] * y) / det, (m[0] * y - m[1] * x) / det};
+  });
+  struct Place {
+    P2 now, rest;
+    const Net::Triangle* t;
+  };
+  const auto place = [&](P2 q) {
+    const Net::Triangle* t = g.net ? &holds(*g.net, q) : nullptr;
+    return Place{q, t ? at_rest(*t, q) : q, t};
+  };
+  const auto high = [&](const Place& a, P2 by) {  // `by`: in the form's space, from it
+    const P2 s = through(g.from_rest, a.now) + by, moved = through(back, s) - a.now;
+    const P2 rest = a.t ? a.rest + at_rest(*a.t, a.now + moved) - at_rest(*a.t, a.now) : a.rest + moved;
+    return height(f, s, through(g.from_rest, rest));
+  };
+  const auto normal = [&](const Place& a, double n[3]) {
+    const double e = 1e-6 * size;
+    const double x = (high(a, {e, 0}) - high(a, {-e, 0})) / (2 * e), y = (high(a, {0, e}) - high(a, {0, -e})) / (2 * e), l = std::sqrt(x * x + y * y + 1);
+    n[0] = -x / l, n[1] = -y / l, n[2] = 1 / l;
+  };
+  const Place own = place(user);
+  double n[3], blue = 0.5;
+  normal(own, n);
+  if (g.image) {
+    const Rgba c = beside(g, p, pixels);
+    blue = c.b;
+    const Place centre = place(pixels ? through(g.to_gradient, {std::floor(p.x) + 0.5, std::floor(p.y) + 0.5}) : user);
+    const P2 way{(c.r * 255 - 128) / 127 * f.stroke_reach, (c.g * 255 - 128) / 127 * f.stroke_reach};
+    P2 now = centre.now + way;
+    if (centre.t) {  // by the triangle's own sides, now and at rest
+      const P2 s = along(centre.t->rest, centre.t->rest[0] + way);
+      now = centre.now + s.x * (centre.t->now[1] - centre.t->now[0]) + s.y * (centre.t->now[2] - centre.t->now[0]);
+    }
+    double middle[3];
+    normal({now, centre.rest + way, centre.t}, middle);
+    for (int q = 0; q < 3; ++q) n[q] = (1 - f.stroke_share) * n[q] + f.stroke_share * middle[q];
+  }
+  const P2 here = through(g.from_rest, user);
+  const double z = high(own, {0, 0});
+  double alpha = clip(g.color[3]), c[3];
+  for (int q = 0; q < 3; ++q) c[q] = clip(g.color[std::size_t(q)]) * alpha;
+  for (const auto& l : f.lights) {
+    double q = 0, strength = l.gain;
+    if (l.far) {
+      q = n[0] * l.lamp[0] + n[1] * l.lamp[1] + n[2] * l.lamp[2];
+    } else {
+      const double x = l.lamp[0] - here.x, y = l.lamp[1] - here.y, up = l.lamp[2] - z, far = std::hypot(x, y, up);
+      q = (n[0] * x + n[1] * y + n[2] * up) / far;
+      if (l.reach > 0) strength *= l.reach * l.reach / (l.reach * l.reach + far * far);
+    }
+    double share = clip(strength - l.cut);
+    if (l.rim_from != 0 || l.rim_to != 0) share *= clip((1 - n[2] - l.rim_from) / (l.rim_to - l.rim_from));
+    const double t = grained((l.at - q) / std::fmax(l.softness, std::pow(2, -20)), l.grain, blue);
+    Paint stops;
+    stops.stops = l.stops;
+    stops.space = l.space;
+    stops.premultiplied = l.premultiplied;
+    const Straight s = between_stops(stops, (t - l.from) / (l.to - l.from));
+    const double a = s.a * share;
+    for (int k = 0; k < 3; ++k) c[k] = l.add ? std::fmin(c[k] + s.c[k] * a, white) : c[k] + (s.c[k] - c[k]) * a;
+    if (!l.add) alpha += (1 - alpha) * a;
+  }
+  // Not a straight colour where light was added: its quotient by the alpha stands for it.
+  alpha = std::fmax(alpha, 1e-12);
+  return {{c[0] / alpha, c[1] / alpha, c[2] / alpha}, alpha};
+}
+
 // ---- mixing -----------------------------------------------------------------------------------------
 double product_of(Blend mode, double cs, double as, double cb, double ab) {  // the page's T
   if (mode == Blend::Multiply) return cs * cb;
@@ -266,12 +731,24 @@ double product_of(Blend mode, double cs, double as, double cb, double ab) {  // 
   if (s <= 0.5) return all * (b - (1 - 2 * s) * b * (1 - b));
   return all * (b + (2 * s - 1) * ((b > 0.25 ? std::sqrt(b) : 16 * b * b * b - 12 * b * b + 4 * b) - b));
 }
-Rgba laid(Rgba on, Rgba s, Blend mode) {
+// The same in a layer in the world, whose colours may be above white: the modes that the 2D page gives a held quotient
+// take the part of each colour that its alpha covers, and what is beyond counts by itself.
+double product_above_white(Blend mode, double cs, double as, double cb, double ab) {
+  const bool screens = mode == Blend::Screen;
+  if (!screens && mode != Blend::Overlay && mode != Blend::SoftLight) return product_of(mode, cs, as, cb, ab);
+  const double beyond_s = std::fmax(cs - as, 0), beyond_b = std::fmax(cb - ab, 0), s = cs - beyond_s, b = cb - beyond_b;
+  return product_of(mode, s, as, b, ab) + beyond_s * ab + beyond_b * (screens ? as : s);
+}
+Rgba laid(Rgba on, Rgba s, Blend mode, double white) {
   if (mode == Blend::Plus)
-    return {std::fmin(on.r + s.r, 1), std::fmin(on.g + s.g, 1), std::fmin(on.b + s.b, 1), on.a};
+    return {std::fmin(on.r + s.r, white), std::fmin(on.g + s.g, white), std::fmin(on.b + s.b, white), on.a};
+  if (mode == Blend::Atop) {  // where there is something it lies on it, and nowhere else
+    const auto there = [&](double b, double c) { return std::fmin(b - b * s.a + c * on.a, white); };
+    return {there(on.r, s.r), there(on.g, s.g), there(on.b, s.b), on.a};
+  }
   const auto one = [&](double b, double c) {
-    if (mode == Blend::Normal) return std::fmin(c + b * (1 - s.a), 1);
-    return std::fmin(c * (1 - on.a) + b * (1 - s.a) + product_of(mode, c, s.a, b, on.a), 1);
+    if (mode == Blend::Normal) return std::fmin(c + b * (1 - s.a), white);
+    return std::fmin(c * (1 - on.a) + b * (1 - s.a) + (white == 1 ? product_of : product_above_white)(mode, c, s.a, b, on.a), white);
   };
   return {one(on.r, s.r), one(on.g, s.g), one(on.b, s.b), std::fmin(s.a + on.a * (1 - s.a), 1)};
 }
@@ -280,7 +757,10 @@ struct Painter {
   const Picture& f;
   P2 p;
   const std::function<double()>* random;
+  bool pixels;
+  int draws;
   std::vector<signed char> known;  // by region: covered, not, or not asked yet (-1)
+  const double white = f.above_white ? INFINITY : 1;
 
   bool in(std::uint32_t r) {
     if (known[r] < 0) known[r] = covers(f.regions[r], p) ? 1 : 0;
@@ -301,9 +781,15 @@ struct Painter {
         bool shows = in(d.region);
         for (std::uint32_t c : d.clips) shows = shows && in(c);
         if (!shows) continue;
-        const Straight s = d.paint.kind == Paint::Kind::Soft ? drawn_from(d.paint, p, random) : colour(d.paint, p);
+        Straight s = d.paint.kind == Paint::Kind::Soft    ? drawn_from(d.paint, p, random, draws)
+                           : d.paint.kind == Paint::Kind::Image ? straight(d.paint, imaged(d.paint, to_own(d.paint, pixels && !d.paint.pixelated && !d.paint.pointwise ? P2{std::floor(p.x) + 0.5, std::floor(p.y) + 0.5} : p), p, random, pixels))
+                           : d.paint.kind == Paint::Kind::Field ? fielded(d.paint, p, pixels && !d.paint.pointwise)
+                           : d.paint.kind == Paint::Kind::Form  ? formed(d.paint, p, pixels && !d.paint.pointwise, white)
+                                                                : colour(d.paint, p);
+        if (d.edge) s = ends(*d.edge, through(d.to_edge, p), s);
         const double a = s.a * clip(d.alpha);
-        on = laid(on, {s.c[0] * a, s.c[1] * a, s.c[2] * a, a}, Blend::Normal);
+        const double c = a * d.paint.bright;
+        on = laid(on, {s.c[0] * c, s.c[1] * c, s.c[2] * c, a}, Blend::Normal, white);
         continue;
       }
       std::size_t next = first;
@@ -311,16 +797,17 @@ struct Painter {
       const Rgba s = picture(g, first, next, {});
       first = next;
       if (f.groups[g].is_mask)
-        mask = f.groups[g].luminance ? s.r * 0.2126 + s.g * 0.7152 + s.b * 0.0722 : s.a;
+        mask = f.groups[g].luminance ? clip(s.r * 0.2126 + s.g * 0.7152 + s.b * 0.0722) : s.a;
       else
-        on = laid(on, s, f.groups[g].blend);
+        on = laid(on, s, f.groups[g].blend, white);
     }
-    const double k = clip(f.groups[group].opacity) * (f.groups[group].masked ? mask : 1);
+    if (f.groups[group].unmasked) mask = 1 - mask;
+    const double k = clip(f.groups[group].opacity) * (f.groups[group].masked ? mask : 1), kb = k * f.groups[group].bright;
     if (f.groups[group].tinted) {
       const auto& t = f.groups[group].tint;
-      return {clip(t[0]) * on.a * k, clip(t[1]) * on.a * k, clip(t[2]) * on.a * k, on.a * k};
+      return {clip(t[0]) * on.a * kb, clip(t[1]) * on.a * kb, clip(t[2]) * on.a * kb, on.a * k};
     }
-    return {on.r * k, on.g * k, on.b * k, on.a * k};
+    return {on.r * kb, on.g * kb, on.b * kb, on.a * k};
   }
 };
 
@@ -366,8 +853,8 @@ bool covers(const Region& r, P2 p) {
   return false;
 }
 
-Rgba at_point(const Picture& f, P2 p, bool on_background, const std::function<double()>* random) {
-  Painter w{f, p, random, std::vector<signed char>(f.regions.size(), -1)};
+Rgba at_point(const Picture& f, P2 p, bool on_background, const std::function<double()>* random, bool pixels, int draws) {
+  Painter w{f, p, random, pixels, draws, std::vector<signed char>(f.regions.size(), -1)};
   const auto& b = f.background;
   return w.picture(0, 0, f.draws.size(), on_background ? Rgba{b[0], b[1], b[2], 1} : Rgba{});
 }

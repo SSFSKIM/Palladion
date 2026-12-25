@@ -15,8 +15,8 @@
 namespace palladion::scene::test {
 namespace {
 
-using detail::TimeChange;
-using detail::TimeChanges;
+using eval::TimeChange;
+using eval::TimeChanges;
 using eval::ExprOp;
 using eval::FrameGrid;
 
@@ -261,6 +261,18 @@ TEST(SceneTimeChanges, AComparisonChangesAtOneInstant) {
   at(select(lt(s.b.constant(0.9), ramp(t, 1, 0.5)), one, zero), {1.45});
 }
 
+TEST(SceneTimeChanges, AStretchOfFourFramesCountsWhereverItLies) {
+  // Its ends round otherwise at each place, by a Flick.
+  for (int frame = 0; frame < 400; ++frame) {
+    Shot s;
+    const double from = frame / 60.0 + 20 / 60.0, to = from + 4 / 60.0;
+    const E t = s.b.time();
+    const auto c = s.changes(select(lt(t, s.b.constant(from)), t, select(lt(t, s.b.constant(to)), s.b.constant(5), t)));
+    ASSERT_TRUE(c) << frame;
+    EXPECT_EQ(c->size(), 2u) << frame;
+  }
+}
+
 TEST(SceneTimeChanges, AChoiceChangesWhereWhatItTakesDoes) {
   Shot s;
   std::mt19937_64 random(13);
@@ -407,7 +419,7 @@ struct Played {
     rocks(falls, kMoved);
     rocks(shown, kShown);
     span.finish(kFrames);
-    built = build(s, {}, true);
+    built = build(s);
     if (!built) return;
     ir::Diagnostics d;
     scene = OpenedScene::open(built->file, d);
@@ -464,7 +476,7 @@ TEST(SceneTimeChanges, ASurfaceThatReadsTheTimeIsEachFramesOwn) {
     s.surface(0, u + 2.0 * k, v + 2.0, u * select(lt(t, s.b.constant((3 + k) / 60.0)), zero, one));
   }
   span.finish(16);
-  const auto built = build(s, {}, true);
+  const auto built = build(s);
   ASSERT_TRUE(built);
   expect_same("surfaces that read the time", *built);
   ir::Diagnostics d;
@@ -495,7 +507,7 @@ TEST(SceneTimeChanges, ASurfaceThatATablePlaysIsSharedWhereItStands) {
     for (int k = 0; k < 6; ++k)
       s.surface(0, u + 2.0 * k, w, besides ? u * height + up : u * w * (k % 2 ? height : height * (up + 1.0)));
     span.finish(16);
-    const auto built = build(s, {}, true);
+    const auto built = build(s);
     ASSERT_TRUE(built);
     expect_same(besides ? "surfaces played from a table, the time besides" : "surfaces played from a table", *built);
     ir::Diagnostics d;
@@ -531,7 +543,7 @@ TEST(SceneTimeChanges, ACurveThatTurnsAtAFramesInstantIsProductions) {
     }
   }
   span.finish(16);
-  const auto built = build(s, {}, true);
+  const auto built = build(s);
   ASSERT_TRUE(built);
   expect_same("curves that turn at a frame", *built);
 }

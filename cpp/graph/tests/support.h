@@ -93,6 +93,9 @@ class CountingDevice : public gpu::Device {
     ++created;
     return d_->allocateTexture(b, t, std::move(l), retryOf);
   }
+  std::shared_ptr<gpu::ResidentGroup> group(std::span<const std::shared_ptr<gpu::ResidentRange>> r, std::string* why = nullptr) override {
+    return d_->group(r, why);
+  }
   std::unique_ptr<gpu::Staged> stage(const std::shared_ptr<gpu::ResidentRange>& r, gpu::Lineage retryOf = {}) override {
     return d_->stage(r, retryOf);
   }
@@ -110,6 +113,10 @@ class CountingDevice : public gpu::Device {
   std::shared_ptr<gpu::Pipeline> renderPipeline(const gpu::RenderPipelineDesc& d) override {
     ++created;
     return d_->renderPipeline(d);
+  }
+  std::shared_ptr<gpu::Pipeline> tilePipeline(const gpu::TilePipelineDesc& d) override {
+    ++created;
+    return d_->tilePipeline(d);
   }
   gpu::Reclaimed reclaim() override { return d_->reclaim(); }
   gpu::Outstanding outstanding() const override { return d_->outstanding(); }

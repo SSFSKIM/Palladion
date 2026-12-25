@@ -1,0 +1,594 @@
+// Layers that stand before the camera in ways of their own (package.fbs Node.world), in a scene: what an expression may
+// read of them, and what a package or a frame with them is refused for.
+#include <algorithm>
+#include <cmath>
+#include <limits>
+#include <numbers>
+
+#include "../src/frame_layers.h"
+#include "palladion/eval/reads.h"
+#include "palladion/eval/validate.h"
+#include "scene_build.h"
+
+namespace palladion::eval::test {
+namespace {
+
+using P = S::PropertyId;
+using C = S::ReadChannel;
+constexpr double kNan = std::numeric_limits<double>::quiet_NaN();
+
+E read(Package& s, std::uint32_t node, C channel, std::uint32_t component, std::uint32_t frame = kWorldFrame, bool captured = false) {
+  auto r = std::make_unique<S::ReadT>();
+  r->node = node, r->channel = channel, r->component = component, r->frame = frame, r->captured = captured;
+  s.pkg->composition->reads.push_back(std::move(r));
+  return s.b.read(std::uint32_t(s.pkg->composition->reads.size() - 1));
+}
+
+E s_read(Package& s, std::uint32_t node, P property) {
+  auto r = std::make_unique<S::ReadT>();
+  r->node = node, r->channel = C::Property, r->property = property;
+  s.pkg->composition->reads.push_back(std::move(r));
+  return s.b.read(std::uint32_t(s.pkg->composition->reads.size() - 1));
+}
+
+/// A camera 20 ahead of the origin's plane, on which a unit is one of the frame; a view group; 20 frames.
+struct World {
+  Package s;
+  std::uint32_t camera, view, whole;
+  std::vector<std::uint32_t> roots;
+  World() {
+    camera = s.camera();
+    s.base(camera, P::VerticalFov, constant({2 * std::atan(4.0 / 20)}));
+    s.base(camera, P::Translation, constant({0, 0, 20}));
+    view = s.group();
+    s.pkg->composition->view_group = view;
+    whole = s.frames(20);
+    roots = {whole};
+  }
+  std::uint32_t after(std::int64_t from, std::int64_t length) {
+    const auto i = length ? s.frames(length) : s.elastic(0);
+    roots.push_back(from ? s.seq({s.frames(from), i}) : i);
+    return i;
+  }
+  S::WorldLayerT& entry(std::uint32_t i, S::Stands stands = S::Stands::World, std::optional<S::TimeAnchor> at = {}, bool as_seen = false) {
+    auto e = std::make_unique<S::WorldLayerT>();
+    e->stands = stands, e->as_seen = as_seen;
+    e->laid_out_at = std::make_unique<S::TimeAnchor>(at.value_or(scene_start()));
+    auto& world = s.pkg->composition->nodes[i]->world;
+    world.push_back(std::move(e));
+    return *world.back();
+  }
+  std::uint32_t layer(double distance, std::uint32_t parent) {
+    const auto g = s.group(parent);
+    entry(g);
+    s.base(g, P::WorldChoice, constant({1}));
+    s.base(g, P::Distance, constant({distance}));
+    return g;
+  }
+  std::uint32_t layer(double distance) { return layer(distance, view); }
+  std::uint32_t at(std::uint32_t parent, std::array<double, 3> place) {
+    const auto g = s.group(parent);
+    s.base(g, P::Translation, constant({place[0], place[1], place[2]}));
+    return g;
+  }
+  /// A node that holds the read's first three components as its Translation.
+  std::uint32_t holder(std::uint32_t node, C channel, std::uint32_t frame = kWorldFrame, std::array<std::uint32_t, 3> of = {0, 1, 2}) {
+    const auto h = s.group();
+    std::vector<std::uint32_t> out;
+    for (const std::uint32_t k : of) out.push_back(read(s, node, channel, k, frame).id);
+    s.base(h, P::Translation, expr(out));
+    return h;
+  }
+  std::unique_ptr<Built> built() {
+    s.t().root = s.par(roots);
+    return build(s);
+  }
+  std::string refused() {
+    s.t().root = s.par(roots);
+    ir::Diagnostics d;
+    const auto file = ir::build_package(s.wire(), d);
+    if (file) {  // what only the evaluated scene says is said as it is opened
+      const auto c = ir::parse_container(file->file, ir::Verify::Full, d);
+      EXPECT_TRUE(c && !SceneEvaluator::create(*c, d));
+    }
+    return messages(d);
+  }
+};
+
+struct Shown {
+  std::unique_ptr<Built> built;
+  std::optional<SceneEvaluator> e;
+  explicit Shown(World& w) : built(w.built()) {
+    ir::Diagnostics d;
+    if (built) e = SceneEvaluator::create(*built->container, d);
+    EXPECT_TRUE(e) << messages(d);
+  }
+  std::array<double, 3> place(std::uint32_t node, double frame = 0) const {
+    if (!e) return {kNan, kNan, kNan};
+    const auto sc = e->evaluate(std::int64_t(frame * double(e->grid().frame_start(1))));
+    const auto& v = sc.nodes[node][P::Translation];
+    return {v[0], v[1], v[2]};
+  }
+};
+void near(const std::array<double, 3>& got, const std::array<double, 3>& want, const std::string& what = "") {
+  for (std::size_t k = 0; k < 3; ++k) EXPECT_NEAR(got[k], want[k], 1e-9) << what << " " << k;
+}
+
+// ---- Seen -------------------------------------------------------------------------------------------------------------
+
+TEST(SeenRead, IsWhereTheLayerThatHoldsTheNodeIsSeen) {
+  World w;
+  const auto l = w.layer(10), inside = w.at(l, {3, 0, 0}), flat = w.at(w.view, {1, 1, 0});
+  w.s.tween(w.camera, P::Translation, w.whole, constant({0, 0, 20}), constant({2, 0, 15}));
+  w.s.tween(w.view, P::Translation, w.whole, constant({0, 0, 0}), constant({0, 1, 0}));
+  const auto a = w.holder(l, C::Seen, kWorldFrame, {0, 4, 6}), b = w.holder(inside, C::Seen, kWorldFrame, {0, 4, 6}),
+             c = w.holder(flat, C::Seen, kWorldFrame, {0, 5, 6});
+  const Shown s(w);
+  near(s.place(a, 0), {1, 0, 10});
+  // Halfway: 2.5 nearer, 1 to the side; the frame's own move is one across the picture and not in x.
+  near(s.place(a, 10), {10 / 7.5, -20 / 7.5, 7.5});
+  near(s.place(b, 10), {10 / 7.5, -20 / 7.5, 7.5}, "the map is the layer's, whoever in it is asked of");
+  near(s.place(c, 10), {1, 0.5, 20}, "plain flat");
+}
+
+TEST(SeenRead, AFocusOnALayerFollowsItsDepth) {
+  World w;
+  const auto l = w.layer(10);
+  w.s.base(w.camera, P::FocusDistance, expr({read(w.s, l, C::Seen, 6).id}));
+  w.s.tween(w.camera, P::Translation, w.whole, constant({0, 0, 20}), constant({0, 0, 15}));
+  const Shown s(w);
+  ASSERT_TRUE(s.e);
+  EXPECT_NEAR(s.e->evaluate(s.e->grid().frame_start(10)).nodes[w.camera][P::FocusDistance][0], 7.5, 1e-12);
+}
+
+TEST(SeenRead, WhatItFollowsMayNotFollowIt) {
+  for (const P by : {P::Translation, P::VerticalFov, P::LensShift}) {
+    World w;
+    const auto l = w.layer(10);
+    std::vector<std::uint32_t> out(by == P::Translation ? 3 : by == P::LensShift ? 2 : 1, read(w.s, l, C::Seen, 6).id);
+    auto& props = w.s.pkg->composition->nodes[w.camera]->properties;
+    std::erase_if(props, [&](const auto& p) { return p->id == by; });
+    w.s.base(w.camera, by, expr(out));
+    EXPECT_NE(w.refused().find("EXPR_READ_CYCLE"), std::string::npos) << S::EnumNamePropertyId(by);
+  }
+  World w;  // its own Distance too
+  const auto l = w.s.group(w.view);
+  w.entry(l);
+  w.s.base(l, P::WorldChoice, constant({1}));
+  w.s.base(l, P::Distance, expr({read(w.s, l, C::Seen, 6).id}));
+  EXPECT_NE(w.refused().find("EXPR_READ_CYCLE"), std::string::npos);
+}
+
+// ---- PlaceIn ----------------------------------------------------------------------------------------------------------
+
+TEST(PlaceInRead, OfTwoThatLieFlatIsTheLayoutsOwn) {
+  World w;
+  Package& s = w.s;
+  const auto arm = w.at(w.view, {4, 1, 0});
+  s.base(arm, P::Scale, constant({2, 2, 1}));
+  const auto part = w.at(arm, {1, 0, 7});  // at (6, 1), half a unit to one of its own; how high it lies counts for nothing
+  const auto up = w.at(w.view, {0, 0, 1});
+  s.base(up, P::Scale, constant({3, 3, 1}));
+  const auto lamp = w.at(up, {1, 0, 2});  // at (3, 0), 1 + 3 * 2 before the layout
+  s.tween(w.view, P::Translation, w.whole, constant({0, 0, 0}), constant({5, 5, 0}));
+  const auto a = w.holder(lamp, C::PlaceIn, part);
+  const Shown shown(w);
+  for (const int f : {0, 10}) near(shown.place(a, f), {-1.5, -0.5, 3.5}, "no camera is in it");
+}
+
+TEST(PlaceInRead, TurnsAndUnevenSizesAreUndone) {
+  World w;
+  const auto part = w.at(w.view, {1, 0, 0}), lamp = w.at(w.view, {1, 2, 3});
+  w.s.base(part, P::Angle, constant({std::numbers::pi / 2}));
+  w.s.base(part, P::Scale, constant({1, 4, 1}));
+  const auto a = w.holder(lamp, C::PlaceIn, part);
+  near(Shown(w).place(a), {2, 0, 1.5});
+}
+
+TEST(PlaceInRead, OfTwoInTheWorldGoesByTheirPlanesAndByNoCamera) {
+  World w;
+  const auto near_one = w.layer(10), far = w.layer(25);
+  const auto lamp = w.at(near_one, {4, 0, 1}), part = w.at(far, {1, 0, 0});
+  w.s.tween(w.camera, P::Translation, w.whole, constant({0, 0, 20}), constant({2, 3, 15}));
+  w.s.tween(w.camera, P::Angle, w.whole, constant({0}), constant({1}));
+  const auto to = w.holder(lamp, C::PlaceIn, part), back = w.holder(part, C::PlaceIn, lamp), own = w.holder(lamp, C::PlaceIn, near_one);
+  const Shown s(w);
+  // A unit of a layout is half a metre on a plane 10 away and 1.25 on one 25 away.
+  const std::array<double, 3> want{(4 * 0.5 - 1.25) / 1.25, 0, (15 + 0.5) / 1.25};
+  for (const int f : {0, 10}) {
+    near(s.place(to, f), want);
+    near(s.place(back, f), {(1.25 - 2) / 0.5, 0, -15 / 0.5}, "of the other way round");
+    near(s.place(own, f), {4, 0, 1}, "in one layer");
+  }
+  const auto a = s.place(to, 0), b = s.place(to, 13);
+  EXPECT_EQ(a, b) << "to the bit, so that a picture lit by it is kept";
+}
+
+TEST(PlaceInRead, FollowsTheDistancesAndTheLayouts) {
+  World w;
+  const auto a = w.s.group(w.view), b = w.layer(20);
+  w.s.tween(w.camera, P::Translation, w.whole, constant({0, 0, 20}), constant({4, 0, 20}));
+  w.entry(a, S::Stands::World, start(w.after(10, 2)));  // laid out where the camera has come 2 to the side
+  w.s.base(a, P::WorldChoice, constant({1}));
+  w.s.tween(a, P::Distance, w.after(0, 10), constant({20}), constant({10}));
+  const auto h = w.holder(a, C::PlaceIn, b);
+  const Shown s(w);
+  near(s.place(h, 10), {2, 0, 10});
+  near(s.place(h, 5), {2, 0, 5}, "it keeps its true size and its place across");
+}
+
+/// The camera and the view group move over all 20 frames.
+void move_the_camera(World& w) {
+  w.s.tween(w.camera, P::Translation, w.whole, constant({0, 0, 20}), constant({2, 3, 15}));
+  w.s.tween(w.camera, P::Angle, w.whole, constant({0}), constant({1}));
+  w.s.tween(w.view, P::Translation, w.whole, constant({0, 0, 0}), constant({3, 1, 0}));
+}
+
+TEST(PlaceInRead, OfOneInTheWorldAndOneThatIsFlatIsTheLayoutsOwn) {
+  World w;
+  const auto l = w.layer(10), flat = w.at(w.view, {4, 1, 2}), part = w.at(l, {1, 0, 5});
+  w.s.base(part, P::Scale, constant({2, 2, 1}));
+  move_the_camera(w);
+  const auto to = w.holder(flat, C::PlaceIn, part), back = w.holder(part, C::PlaceIn, flat);
+  const Shown s(w);
+  for (const int f : {0, 13}) {
+    near(s.place(to, f), {1.5, 0.5, 1}, "a flat lamp; the part's Distance counts for nothing");
+    near(s.place(back, f), {-3, -1, 5}, "a lamp in the world");
+  }
+  EXPECT_EQ(s.place(to, 0), s.place(to, 13)) << "to the bit, so that a picture lit by it is kept";
+  EXPECT_EQ(s.place(back, 0), s.place(back, 13));
+}
+
+TEST(PlaceInRead, OfWhatIsFixedAndWhatIsNotGoesByTheirOwnCoordinates) {
+  World w;
+  const auto fixed = w.s.group(), flat = w.at(w.view, {1, 1, 0}), in_world = w.at(w.layer(40), {2, 0, 0});
+  w.s.base(fixed, P::Translation, constant({0, 3, 1}));
+  move_the_camera(w);
+  const auto a = w.holder(fixed, C::PlaceIn, flat), b = w.holder(flat, C::PlaceIn, fixed), c = w.holder(fixed, C::PlaceIn, in_world);
+  const Shown s(w);
+  for (const int f : {0, 13}) {
+    near(s.place(a, f), {-1, 2, 1});
+    near(s.place(b, f), {1, -2, 0});
+    near(s.place(c, f), {-2, 3, 1});
+  }
+}
+
+/// A path under `parent` that a form paints, its one light from `lamp`.
+std::uint32_t lit(World& w, std::uint32_t parent, std::uint32_t lamp) {
+  using V = S::PathVerb;
+  Package& s = w.s;
+  const auto n = s.path(parent, path_data({V::MoveTo, V::LineTo, V::LineTo, V::Close}, {0, 0, 1, 0, 0, 1}));
+  const E zero = s.b.constant(0), one = s.b.constant(1);
+  const auto paint = s.form_paint(s.form({zero.id, zero.id, zero.id, one.id}, {S::FormPieceT{}}), {1, 0, 0});
+  s.form_light(paint, lamp, s.stop_list({{0, {1, 1, 1}}, {1, {0, 0, 0}}}));
+  s.base(n, P::FillOpacity, constant({1}));
+  s.paint_with(n, true, paint);
+  return n;
+}
+
+TEST(PlaceInRead, IsWhereALampStandsForAFormInAnotherLayer) {
+  World w;
+  Package& s = w.s;
+  // One layer laid down before a camera at rest, one after it has turned about the vertical and moved.
+  const auto a = w.layer(10), b = s.group(w.view);
+  w.entry(b, S::Stands::World, start(w.after(10, 1)));
+  s.base(b, P::WorldChoice, constant({1}));
+  s.base(b, P::Distance, constant({25}));
+  s.tween(w.camera, P::Translation, w.whole, constant({0, 0, 20}), constant({6, 1, 18}));
+  s.base(w.camera, P::Rotation, constant({0, std::sin(0.3), 0, std::cos(0.3)}));
+  const auto held = w.at(a, {4, 0, 1});
+  s.base(held, P::Scale, constant({3, 3, 1}));
+  const auto lamp = s.form_lamp({1, 0.5, 2}, held), sun = s.form_lamp({3, 0, 4}, held, S::FormLampKind::Far), on_view = s.form_lamp({2, 1, 3}, w.view);
+  s.base(lamp, P::LampReach, constant({2}));
+  const auto part = w.at(b, {1, 0, 0});
+  const auto by_lamp = lit(w, part, lamp), by_sun = lit(w, part, sun), by_flat = lit(w, part, on_view), beside = lit(w, held, sun);
+  // A definition is no node that a read may ask of, so groups stand where the lamps do.
+  const auto place = w.holder(w.at(held, {1, 0.5, 2}), C::PlaceIn, part), flat_place = w.holder(w.at(w.view, {2, 1, 3}), C::PlaceIn, part);
+  // Two points of the space that the sun lies in: its direction, there.
+  const auto from = w.at(held, {0, 0, 0}), to = w.at(held, {3, 0, 4});
+  const auto at_from = w.holder(from, C::PlaceIn, part), at_to = w.holder(to, C::PlaceIn, part);
+  const Shown shown(w);
+  ASSERT_TRUE(shown.e);
+  for (const int f : {0, 13}) {
+    const auto sc = shown.e->evaluate(shown.e->grid().frame_start(f));
+    const auto light = [&](std::uint32_t n) { return sc.nodes[n].paints->fill->form->lights.at(0); };
+    near(light(by_lamp).lamp, shown.place(place, f), "near");
+    EXPECT_NEAR(light(by_lamp).reach, 2 * 3 * 0.5 / 1.25, 1e-9);
+    near(light(by_flat).lamp, shown.place(flat_place, f), "a flat one");
+    const auto p = shown.place(at_from, f), q = shown.place(at_to, f);
+    // A direction of 3 across and 4 up. Its z is in units of the node that it is under, of which `held` has 3.
+    std::array<double, 3> d{q[0] - p[0], q[1] - p[1], q[2] - p[2]};
+    const double x = std::hypot(d[0], d[1], d[2]);
+    const auto far = light(by_sun).lamp;
+    EXPECT_NEAR(std::hypot(far[0], far[1], far[2]), 5, 1e-9);
+    for (double& v : d) v *= 5 / x;
+    near(far, d, "far");
+    near(light(beside).lamp, {3, 0, 4}, "in the same layer");
+  }
+}
+
+TEST(PlaceInRead, KeepsItsValueAsOneOfTheTwoPassesIntoTheWorld) {
+  World w;
+  const auto l = w.s.group(w.view), lamp = w.at(l, {4, 1, 2}), part = w.at(w.view, {1, 0, 0});
+  w.s.base(l, P::Distance, constant({10}));
+  w.entry(l, S::Stands::World, start(w.after(8, 1)));
+  w.s.tween(l, P::WorldChoice, w.after(8, 0), constant({0}), constant({1}));
+  move_the_camera(w);
+  const auto h = w.holder(lamp, C::PlaceIn, part);
+  const Shown s(w);
+  for (const int f : {0, 7, 8, 15}) near(s.place(h, f), {3, 1, 2}, std::to_string(f));
+}
+
+TEST(PlaceInRead, OfALayerWhoseChoiceNamesNoEntryIsAsOfAFlatOne) {
+  World w;  // a hidden lamp's; a layer that is shown is refused for it
+  const auto l = w.s.group(w.view), lamp = w.at(l, {4, 1, 2}), part = w.at(w.view, {1, 0, 0});
+  w.entry(l);
+  w.s.base(l, P::Distance, constant({10}));
+  w.s.base(l, P::Visible, constant({0}));
+  w.s.tween(l, P::WorldChoice, w.whole, constant({0}), constant({1}));
+  const auto h = w.holder(lamp, C::PlaceIn, part);
+  near(Shown(w).place(h, 5), {3, 1, 2});
+}
+
+TEST(PlaceInRead, IsOfTwoThatAreDrawnIn2D) {
+  {
+    World w;  // a 3D node
+    const auto l = w.layer(10);
+    w.holder(w.camera, C::PlaceIn, l);
+    EXPECT_NE(w.refused().find("not drawn in 2D"), std::string::npos);
+  }
+  World w;  // no part
+  w.holder(w.view, C::PlaceIn);
+  EXPECT_NE(w.refused().find("names no part"), std::string::npos);
+}
+
+TEST(PlaceInRead, APartWithoutASizeHasNoPlaceForAnything) {
+  World w;
+  const auto part = w.at(w.view, {1, 0, 0}), lamp = w.at(w.view, {1, 2, 3});
+  w.s.base(part, P::Scale, constant({0, 1, 1}));
+  const auto h = w.holder(lamp, C::PlaceIn, part);
+  EXPECT_TRUE(std::isnan(Shown(w).place(h)[0]));
+}
+
+TEST(PlaceInRead, ACurveMayFollowItWhileTheCameraFollowsAnother) {
+  // The layout needs the camera, which needs the box of a curve that is cut for a run of frames; the other curve needs the
+  // layout, and would ask for it at the ends of a run of its own.
+  World w;
+  const auto near_one = w.layer(10), far = w.layer(25);
+  const auto lamp = w.at(near_one, {4, 0, 1}), part = w.at(far, {1, 0, 0}), moves = w.s.group();
+  w.s.tween(moves, P::Translation, w.whole, constant({0, 0, 0}), constant({2, 0, 0}));
+  w.s.tween(near_one, P::Distance, w.whole, constant({10}), constant({12}));
+  const E t = w.s.b.param(0), zero = w.s.b.constant(0);
+  const auto followed = w.s.curve(0, t, sin(3.0 * t + s_read(w.s, moves, P::Translation)), 0, 2);
+  const auto lit = w.s.curve(0, t, sin(3.0 * t + read(w.s, lamp, C::PlaceIn, 0, part)), 0, 2);
+  std::erase_if(w.s.pkg->composition->nodes[w.camera]->properties, [](const auto& p) { return p->id == P::Translation; });
+  w.s.base(w.camera, P::Translation, expr({read(w.s, followed, C::PointsBox, 4).id, zero.id, w.s.b.constant(20).id}));
+  const Shown s(w);
+  ASSERT_TRUE(s.e);
+  for (int f = 0; f < 20; ++f) EXPECT_TRUE(s.e->evaluate(s.e->grid().frame_start(f)).nodes[lit].geometry.path) << f;
+}
+
+TEST(PlaceInRead, IsNoPartOfWhatItFollows) {
+  World w;
+  const auto a = w.layer(10), b = w.layer(20), inside = w.at(a, {1, 0, 0});
+  w.s.pkg->composition->nodes[inside]->properties.clear();
+  w.s.base(inside, P::Translation, expr({read(w.s, inside, C::PlaceIn, 0, b).id, w.s.b.constant(0).id, w.s.b.constant(0).id}));
+  EXPECT_NE(w.refused().find("EXPR_READ_CYCLE"), std::string::npos);
+}
+
+TEST(PlaceInRead, ACaptureTakesItAtItsClipsStart) {
+  World w;
+  const auto a = w.layer(20), b = w.layer(20), h = w.s.group();
+  w.s.tween(a, P::Translation, w.whole, constant({0, 0, 0}), constant({10, 0, 0}));
+  S::ClipContentUnion u;
+  S::ProgressClipT p;
+  p.value = std::make_unique<S::ExprRefT>();
+  p.value->outputs = {read(w.s, a, C::PlaceIn, 0, b, true).id};
+  u.Set(std::move(p));
+  w.s.clip(h, P::Angle, w.after(6, 10), std::move(u));
+  const Shown s(w);
+  ASSERT_TRUE(s.e);
+  EXPECT_NEAR(s.e->evaluate(s.e->grid().frame_start(12)).nodes[h][P::Angle][0], 3, 1e-9);
+}
+
+// ---- layouts ------------------------------------------------------------------------------------------------------------
+
+TEST(LayerLayout, IsMadeOnceForTheMomentItNames) {
+  World w;
+  const auto l = w.s.group(w.view);
+  w.s.tween(w.camera, P::Translation, w.whole, constant({0, 0, 20}), constant({4, 0, 20}));
+  w.entry(l, S::Stands::World, start(w.after(10, 1)));
+  w.s.base(l, P::WorldChoice, constant({1}));
+  w.s.base(l, P::Distance, constant({10}));
+  const auto h = w.holder(l, C::Seen, kWorldFrame, {4, 5, 6});
+  const Shown s(w);
+  near(s.place(h, 10), {0, 0, 10}, "at its moment it lies as laid out");
+  near(s.place(h, 0), {4, 0, 10}, "and before it, where that has it");
+  near(s.place(h, 15), {-2, 0, 10});
+}
+
+TEST(LayerLayout, AsSeenNeedsTheEntryBeforeItOnTheFrameBefore) {
+  World w;
+  const auto l = w.layer(10);
+  w.entry(l, S::Stands::Fixed, start(w.after(10, 1)), true);
+  w.s.pkg->composition->nodes[l]->properties.clear();
+  w.s.base(l, P::Distance, constant({10}));
+  w.s.tween(l, P::WorldChoice, w.after(10, 0), constant({0}), constant({2}));
+  EXPECT_NE(w.refused().find("begins as the one before it is seen"), std::string::npos);
+}
+
+TEST(LayerLayout, AnUnevenFrameShowsNoLayer) {
+  World w;
+  w.layer(10);
+  w.s.base(w.view, P::Scale, constant({1, 2, 1}));
+  EXPECT_NE(w.refused().find("uneven"), std::string::npos);
+}
+
+TEST(Lens, AnOrthographicCameraHasNoneToOpen) {
+  const auto parallel = [](World& w) { w.s.pkg->composition->nodes[w.camera]->kind.AsCamera()->projection = S::Projection::Orthographic; };
+  World shut, stated, moved;
+  for (World* w : {&shut, &stated, &moved}) parallel(*w);
+  shut.s.base(shut.camera, P::Aperture, constant({0}));
+  EXPECT_TRUE(shut.built());
+  stated.s.base(stated.camera, P::Aperture, constant({0.1}));
+  EXPECT_NE(stated.refused().find("is orthographic and has an aperture of 0.1"), std::string::npos);
+  moved.s.tween(moved.camera, P::Aperture, moved.whole, constant({0}), constant({0.1}));
+  EXPECT_NE(moved.refused().find("is orthographic and has its aperture animated"), std::string::npos);
+}
+
+// ---- with steps ---------------------------------------------------------------------------------------------------------
+
+/// The camera goes 0.1 to the side at each frame.
+void step_camera(World& w) {
+  const auto p = [&](std::uint32_t k) { return w.s.b.param(k); };
+  w.s.step(w.camera, P::Translation, w.whole, {(p(1) + w.s.b.constant(0.1)).id, p(2).id, p(3).id}, 1);
+}
+
+TEST(LayersAndSteps, ALayerIsLaidOutInTheMiddleOfTheCamerasSteps) {
+  World w;
+  const auto l = w.s.group(w.view);
+  w.entry(l, S::Stands::World, start(w.after(10, 1)));
+  w.s.base(l, P::WorldChoice, constant({1}));
+  w.s.base(l, P::Distance, constant({10}));
+  step_camera(w);
+  const auto h = w.holder(l, C::Seen, kWorldFrame, {4, 5, 6});
+  const Shown s(w);
+  near(s.place(h, 10), {0, 0, 10});
+  near(s.place(h, 15), {-1, 0, 10}, "half a unit to the side, twice as near as the frame");
+}
+
+TEST(LayersAndSteps, AStepMayAskForALaterEntryOnceItIsInForce) {
+  for (const std::int64_t from : {10, 5}) {  // the second entry's moment is 10
+    World w;
+    const auto l = w.layer(10);
+    w.entry(l, S::Stands::World, start(w.after(10, 1)));
+    w.s.pkg->composition->nodes[l]->properties.clear();
+    w.s.base(l, P::Distance, constant({10}));
+    w.s.base(l, P::WorldChoice, constant({1}));
+    w.s.tween(l, P::WorldChoice, w.after(from, 0), constant({1}), constant({2}));
+    step_camera(w);
+    const auto h = w.s.group();
+    w.s.step(h, P::Translation, w.whole, {read(w.s, l, C::Seen, 4).id, w.s.b.param(2).id, w.s.b.param(3).id}, 2);
+    if (from < 10) {
+      EXPECT_NE(w.refused().find("a step cannot know what the steps make later"), std::string::npos);
+      continue;
+    }
+    const Shown s(w);
+    near(s.place(h, 5), {-1, 0, 0}, "by the first, laid out for the camera at 0");
+    near(s.place(h, 15), {-1, 0, 0}, "by the second, laid out for the camera at 1");
+  }
+}
+
+TEST(LayersAndSteps, APlaceReachesTheCameraItsLayoutsAreMadeFor) {
+  World w;
+  const auto a = w.layer(10), b = w.layer(20), part = w.at(b, {0, 0, 0});
+  w.s.base(part, P::Angle, expr({read(w.s, a, C::PlaceIn, 0, b).id}));
+  w.s.t().root = w.s.par(w.roots);
+  ir::Diagnostics d;
+  const auto file = ir::build_package(w.s.wire(), d);
+  ASSERT_TRUE(file) << messages(d);
+  const auto c = ir::parse_container(file->file, ir::Verify::Full, d);
+  ASSERT_TRUE(c);
+  const auto reach = NodeReach::of(*c->package(), d);
+  ASSERT_TRUE(reach);
+  const auto reached = reach->reached(part, d);
+  ASSERT_TRUE(reached);
+  for (const std::uint32_t n : {w.camera, w.view, a}) EXPECT_TRUE(std::binary_search(reached->begin(), reached->end(), n)) << n;
+}
+
+// ---- what a frame uses --------------------------------------------------------------------------------------------------
+
+std::string refusal(const Shown& s, std::int64_t frame) {
+  ir::Diagnostics d;
+  if (!s.e) return "no scene";
+  return s.e->snapshot(frame, {}, d) ? "" : messages(d);
+}
+/// The value of `out` from the start of `iv` on, all the while.
+void progress(World& w, std::uint32_t node, P property, std::uint32_t iv, E out) {
+  S::ClipContentUnion u;
+  S::ProgressClipT p;
+  p.value = std::make_unique<S::ExprRefT>();
+  p.value->outputs = {out.id};
+  u.Set(std::move(p));
+  w.s.clip(node, property, iv, std::move(u));
+}
+/// A group that passes from flat into the world at frame 8, and a layer that is there from the start.
+struct Passing : World {
+  std::uint32_t a = s.group(view), b = layer(10);
+  Passing() {
+    s.base(a, P::Distance, constant({10}));
+    entry(a);
+    s.tween(a, P::WorldChoice, after(8, 0), constant({0}), constant({1}));
+  }
+  std::uint32_t square() {
+    const auto n = s.path(view, unit_square());
+    s.base(n, P::FillOpacity, constant({1}));
+    return n;
+  }
+};
+
+TEST(PlaceInRead, ACaptureThroughAHiddenTrackerHasItsValueInWhatIsShown) {
+  Passing w;
+  const auto lamp = w.at(w.a, {0.25, 0, 0}), n = w.square();
+  S::NodeKindUnion k;
+  k.Set(S::TrackerT{});
+  const auto tracker = w.s.add(std::move(k), 0, "ValueTracker");
+  w.s.base(tracker, P::Value, expr({read(w.s, lamp, C::PlaceIn, 0, w.b).id, w.s.b.constant(0).id}));
+  const E of = s_read(w.s, tracker, P::Value);
+  w.s.pkg->composition->reads.back()->captured = true;
+  progress(w, n, P::Opacity, w.after(4, 8), of);
+  const Shown s(w);
+  for (const std::int64_t f : {3, 5, 9, 15}) EXPECT_EQ(refusal(s, f), "") << f;
+  ASSERT_TRUE(s.e);
+  for (const std::int64_t f : {5, 9, 15})  // while it runs, once both stand in the world, and as its end holds
+    EXPECT_EQ(s.e->evaluate(s.e->grid().frame_start(f)).nodes[n][P::Opacity][0], 0.25) << f;
+}
+
+TEST(PlaceInRead, OfALampThatIsTheLayerItselfCountsNoHeightAbove) {
+  World w;
+  const auto up = w.at(w.view, {0, 0, 3}), a = w.layer(20, up), b = w.layer(20), inside = w.at(a, {0, 0, 0});
+  w.s.base(a, P::Translation, constant({0, 0, 2}));
+  const auto of_layer = w.holder(a, C::PlaceIn, b), of_child = w.holder(inside, C::PlaceIn, b);
+  const Shown s(w);
+  near(s.place(of_layer), {0, 0, 2}, "its own height and not its group's");
+  near(s.place(of_child), {0, 0, 0});
+}
+
+TEST(FrameLayers, TheFirstLayoutIsSoughtNoFurtherThanAFlatOne) {
+  World w;
+  const auto l = w.layer(20), n = w.s.path(l, unit_square());
+  w.s.base(n, P::FillOpacity, constant({1}));
+  w.entry(l, S::Stands::Flat, start(w.after(5, 1)), true);
+  w.entry(l, S::Stands::World, start(w.after(10, 1)), true);
+  w.s.pkg->composition->nodes[l]->properties.clear();
+  w.s.base(l, P::Distance, constant({20}));
+  w.s.base(l, P::WorldChoice, constant({1}));
+  w.s.tween(l, P::WorldChoice, w.after(5, 0), constant({1}), constant({2}));
+  w.s.tween(l, P::WorldChoice, w.after(10, 0), constant({2}), constant({3}));
+  w.s.tween(w.view, P::Scale, w.after(6, 3), constant({1, 1, 1}), constant({2, 2, 1}));  // and its strokes as they were
+  const Shown s(w);
+  ASSERT_TRUE(s.e);
+  FrameLayers frame(impl_of(*s.e), 12, {});
+  const auto pictures = frame.pictures();
+  ASSERT_EQ(pictures.size(), 1u);
+  EXPECT_NEAR(pictures[0].laid.affine[0] / pictures[0].laid.stroke, 2, 1e-12);
+}
+
+TEST(FrameLayers, ALensThatIsNoNumberIsNamed) {
+  for (const int how : {0, 1, 2}) {
+    World w;
+    const auto l = w.layer(20), n = w.s.path(l, unit_square());
+    w.s.base(n, P::FillOpacity, constant({1}));
+    const E huge = w.s.b.constant(1e300) * w.s.b.constant(1e300);
+    w.s.base(w.camera, P::Aperture, how == 0 ? expr({huge.id}) : constant({how == 1 ? 0.1 : 0.0}));
+    w.s.base(w.camera, P::FocusDistance, how == 0 ? constant({10}) : expr({(huge - huge).id}));
+    const Shown s(w);
+    if (how == 2)
+      EXPECT_EQ(refusal(s, 0), "") << "a closed lens has no use for its focus";
+    else
+      EXPECT_NE(refusal(s, 0).find("its aperture or its focus_distance is not finite"), std::string::npos) << how;
+  }
+}
+
+}  // namespace
+}  // namespace palladion::eval::test

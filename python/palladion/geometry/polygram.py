@@ -24,14 +24,16 @@ import numpy as np
 
 from palladion.core.nodes import FILL_RULES
 from palladion.mobject import VGroup, VMobject
-from palladion.mobject.values import pack, static
-from palladion.mobject.vmobject import closed_corners
-from palladion.theme.colors import BLUE, WHITE
+from palladion.mobject import manim_math as mm
+from palladion.mobject.values import is_expr, pack, static
+from palladion.mobject.vmobject import closed_corners, straight
+from palladion.theme.colors import BLUE
 from palladion.theme.constants import DL, DOWN, DR, RIGHT, TAU, UL, UR
+from palladion.theme.tokens import named
 
 from ._params import _follows, classified
-from ._space import adjacent_n_tuples, adjacent_pairs, angle_between, cross, regular_vertices, sign, times, unit
-from .arc import ArcBetweenPoints
+from ._space import adjacent_n_tuples, adjacent_pairs, angle_between, cross, regular_vertices, sign, times, unit, varies
+from .arc import ArcBetweenPoints, arc_between
 
 
 class Polygram(VMobject):
@@ -43,7 +45,7 @@ class Polygram(VMobject):
         vertex_groups = [list(vertices) for vertices in vertex_groups]
         # At once: a path that grows a subpath at a time is written to its node anew for each.
         steps = "start_new_path", "add_points_as_corners"
-        if (self._takes_points() and not len(self._pts) and all(getattr(type(self), n) is getattr(VMobject, n) for n in steps)
+        if (self._is_new() and not len(self._pts) and all(getattr(type(self), n) is getattr(VMobject, n) for n in steps)
                 and (points := closed_corners(vertex_groups)) is not None):
             self._set_points(points)
             return
@@ -68,12 +70,19 @@ class Polygram(VMobject):
 
     def round_corners(self, radius: float | list[float] = 0.5, evenly_distribute_anchors: bool = False,
                       components_per_rounded_corner: int = 2):
-        if radius == 0:
+        radius = [named(r, "a corner's radius", "number") for r in radius] if isinstance(radius, (list, tuple)) else named(radius, "a corner's radius", "number")
+        if is_expr(radius):
+            radius = [radius]
+        elif radius == 0:
             return self
+        from .line import Line
+
+        plain = type(components_per_rounded_corner) is int and not (Line._defaults_changed()
+                                                                    or ArcBetweenPoints._defaults_changed())
         new_points: list = []
         for vertex_group in self.get_vertex_groups():
             vertex_group = pack(vertex_group)  # numbers as float64; with an expression, a `Vector`
-            arcs = []
+            corners = []  # each arc's start, end and angle
             # A list of radii is repeated to the number of vertices.
             if isinstance(radius, (int, float)):
                 radius_list = [radius] * len(vertex_group)
@@ -90,9 +99,13 @@ class Polygram(VMobject):
                 # Length cut off each side, and which way to turn.
                 cut_off_length = current_radius * np.tan(angle / 2)
                 turn_sign = sign(cross(vect1, vect2)[2])
-                arc = ArcBetweenPoints(v2 - times(unit_vect1, cut_off_length), v2 + times(unit_vect2, cut_off_length),
-                                       angle=turn_sign * angle, num_components=components_per_rounded_corner)
-                arcs.append(arc)
+                corners.append((v2 - times(unit_vect1, cut_off_length), v2 + times(unit_vect2, cut_off_length),
+                                turn_sign * angle))
+            if plain and not varies(corners):
+                new_points.extend(_corners_of_numbers(corners, evenly_distribute_anchors, components_per_rounded_corner))
+                continue
+            arcs = [ArcBetweenPoints(start, end, angle=turn, num_components=components_per_rounded_corner)
+                    for start, end, turn in corners]
             if evenly_distribute_anchors:
                 # Arcs of zero length have no curves worth counting.
                 nonzero_length_arcs = [arc for arc in arcs if len(arc.points) > 4]
@@ -104,8 +117,6 @@ class Polygram(VMobject):
                     average_arc_length = 1.0
             # The arcs start at the second vertex: the last one goes first.
             arcs = [arcs[-1], *arcs[:-1]]
-            from .line import Line
-
             for arc1, arc2 in adjacent_pairs(arcs):
                 new_points.extend(arc1.points)
                 line = Line(arc1.get_end(), arc2.get_start())
@@ -113,8 +124,27 @@ class Polygram(VMobject):
                 if evenly_distribute_anchors:
                     line.insert_n_curves(ceil(line.get_length() / average_arc_length))
                 new_points.extend(line.points)
-        self._set_points(np.array(new_points))
+        self.set_points(np.array(new_points))
         return self
+
+
+def _corners_of_numbers(corners, evenly_distribute_anchors: bool, num_components: int) -> np.ndarray:
+    """`Polygram.round_corners` of one vertex group of numbers: the points of its arcs and of the lines between them."""
+    arcs = [arc_between(start, end, turn, num_components) for start, end, turn in corners]
+    if evenly_distribute_anchors:
+        curved = [arc for arc in arcs if len(arc) > 4]
+        average = 1.0
+        if curved:
+            lengths = [sum(np.sum(p) for p in mm.length_pieces(arc.reshape(-1, 4, 3))) for arc in curved]
+            average = sum(lengths) / (sum(map(len, curved)) / 4)
+    pieces = []
+    for arc, after in adjacent_pairs([arcs[-1], *arcs[:-1]]):
+        line = straight(arc[-1:], after[:1])
+        if evenly_distribute_anchors:
+            added = ceil(float(np.linalg.norm(line[0] - line[-1])) / average)
+            line = mm.bezier_remap(line.reshape(1, 4, 3), 1 + added).reshape(-1, 3)
+        pieces += arc, line
+    return np.concatenate(pieces)
 
 
 class Polygon(Polygram):
@@ -221,7 +251,7 @@ class Rectangle(Polygon):
         placed += (lo + hi) / 2
         placed += 0.  # canonical +0 on collapsed edges, as after placement
         rect = cls.__new__(cls)
-        VMobject.__init__(rect, color=WHITE)
+        VMobject.__init__(rect)
         rect._set_points(static(placed))
         rect.grid_lines = VGroup()
         return rect
@@ -231,7 +261,7 @@ class Rectangle(Polygon):
         structural={"grid_xstep": "how many grid lines it has", "grid_ystep": "how many grid lines it has"},
         inert=("color", "mark_paths_closed", "close_new_points"),
     )
-    def __init__(self, color=WHITE, height: float = 2.0, width: float = 4.0, grid_xstep: float | None = None,
+    def __init__(self, color=None, height: float = 2.0, width: float = 4.0, grid_xstep: float | None = None,
                  grid_ystep: float | None = None, mark_paths_closed: bool = True, close_new_points: bool = True,
                  **kwargs):
         # `mark_paths_closed` and `close_new_points` are taken and unused, as in Manim.

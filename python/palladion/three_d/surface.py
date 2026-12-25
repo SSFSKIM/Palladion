@@ -13,11 +13,57 @@ one face, or one that is not a whole number, is refused here (SURFACE_RESOLUTION
 
 from __future__ import annotations
 
-from palladion.core import Surface
-from palladion.core.nodes import surface_counts
+import math
+from dataclasses import dataclass
 
-from .coloring import SurfaceHandle, surface_color
-from .images import finish
+from palladion.core import Surface, nodes
+from palladion.core.lighting import curve_lengths
+from palladion.core.nodes import surface_counts
+from palladion.mobject.style import STROKE_WIDTH_UNIT
+from palladion.theme.colors import color as _color
+
+from .coloring import SurfaceHandle, refuse_checkerboard, refuse_lines, surface_look
+from .materials import refuse_beside
+
+
+_CELLS = (1, 2, 3, 4, 5, 6, 8, 10, 12, 15, 16, 18, 20, 24, 30, 36, 40, 45, 48, 60)  # what a turn or a unit is divided by
+
+
+@dataclass(frozen=True)
+class SurfaceLines:
+    """The thin lines of a `ParametricSurface`, `lines=P.SurfaceLines((10, 36), color=P.GREY_B)`: how many cells they divide it
+    into along u and along v, or None for as many as fit its shape; their colour; and their width, a stroke's, the same
+    everywhere in the picture."""
+
+    cells: int | tuple[int, int] | None = None
+    color: object = (0.945, 0.982, 1.0)
+    stroke_width: float = 1.4
+    stroke_opacity: float = 0.55
+
+
+def _lines(node, what: str, lines, by_value: bool) -> nodes.SurfaceLines | None:
+    """`lines=` of a surface as its node holds them. None: thin light ones where it is `by_value`, whose cells are about as
+    long as wide and a twentieth of the surface's size, as it stands when the scene starts."""
+    if isinstance(lines, nodes.SurfaceLines):
+        return lines
+    look = lines if isinstance(lines, SurfaceLines) else SurfaceLines()
+    if look is lines:
+        lines = True if look.cells is None else look.cells
+    if lines is False or lines is None and not by_value:
+        return None
+    if lines is None or lines is True:
+        try:
+            along_u, along_v, size = curve_lengths(node)
+            cells = [min(_CELLS, key=lambda c: abs(math.log(c * size / (20 * at)))) for at in (along_u, along_v)]
+        except (ValueError, ZeroDivisionError, OverflowError):  # of no size, or one that nobody can tell
+            cells = [10, 10]
+    else:
+        cells = [lines, lines] if isinstance(lines, int) else lines
+        if not (isinstance(cells, (tuple, list)) and len(cells) == 2 and all(isinstance(c, int) and c >= 0 for c in cells) and any(cells)):
+            refuse_lines(f"{what}(lines={lines!r}): how many cells they divide the surface into, as a pair of whole numbers along u "
+                         "and along v (0: no lines across that way), True for a number that fits its shape, False for none")
+    return nodes.SurfaceLines(*(c + 1 if c else 0 for c in cells), color=tuple(map(float, _color(look.color))), opacity=float(look.stroke_opacity),
+                              width=float(look.stroke_width) * STROKE_WIDTH_UNIT)
 
 
 class ParametricSurface(SurfaceHandle):
@@ -25,21 +71,30 @@ class ParametricSurface(SurfaceHandle):
 
     `color=` gives it one colour, or an `ImagePaint` over its domain, as `roughness=`, `metalness=`, `normal=` and
     `occlusion=` take one. `color_by=` names the number a point is coloured by: "height" (its
-    own z), "x" or "y", before the surface is moved, turned or stretched.
+    own z), "x" or "y", before the surface is moved, turned or stretched; or it is a function of u and v, which gives that number.
     `palette=` is a name of `palladion.theme.palettes.PALETTES`, a list of colours spread evenly, or a
     list of (colour, value) pairs. `color_range=(low, high)` is what its ends mean; not given, the build
     takes the range that all but 3% of the surface lies below, and above, over the whole scene, so that colours stay
     put while the surface moves. State it where colours are to be read as numbers: a longer scene can have another range.
+    `lines=` are thin lines of constant u and of constant v on it: (10, 36) divides it into 10 cells along u and 36 along v,
+    True into as many as fit its shape, and a `P.SurfaceLines` says their colour and width too. A surface coloured by value has them, one of a stated colour has none, and `lines=False` takes them away.
+    `material=` is a `ShaderMaterial`, which gives all of its look.
     Both sides are drawn unless `double_sided=False`. `casts_shadows=False`: it throws no shadow."""
 
     def __init__(self, fn, *, u_range=(0, 1), v_range=(0, 1), resolution=32, color=None, color_by=None, palette=None,
-                 color_range=None, metalness=0.0, roughness=0.5, normal=None, occlusion=None, double_sided: bool = True,
-                 casts_shadows: bool = True, key: str | None = None):
+                 color_range=None, lines=None, metalness=0.0, roughness=0.5, normal=None, occlusion=None, double_sided: bool = True,
+                 casts_shadows: bool = True, material=None, key: str | None = None, checkerboard_colors=None):
+        if checkerboard_colors:
+            refuse_checkerboard(f"{type(self).__name__}(checkerboard_colors=...)")
+        if material is not None and lines:
+            refuse_beside(type(self).__name__, "lines", material)
         nu, nv = surface_counts(resolution, 1, "resolution",
                                 written=f"{type(self).__name__}(..., resolution={resolution!r})")
         node = Surface(fn, u_range=u_range, v_range=v_range, samples=(nu + 1, nv + 1), double_sided=double_sided,
                        casts_shadows=casts_shadows, key=key, type_name="ParametricSurface")
-        surface_color(node, type(self).__name__, color=color, default="height", color_by=color_by, palette=palette,
-                      color_range=color_range)
-        finish(node, type(self).__name__, metalness=metalness, roughness=roughness, normal=normal, occlusion=occlusion)
+        surface_look(node, type(self).__name__, material=material, color=color, default="height", color_by=color_by,
+                     palette=palette, color_range=color_range, metalness=metalness, roughness=roughness, normal=normal,
+                     occlusion=occlusion)
+        if material is None:
+            node.lines = _lines(node, type(self).__name__, lines, node.color_by is not None)
         super().__init__(node)

@@ -108,17 +108,18 @@ def author_normals(normals, positions: np.ndarray, tri: np.ndarray) -> np.ndarra
 
 
 def per_vertex(values, what: str, each: int, vertices: int) -> np.ndarray:
-    a = numbers(values, what, each, "u, v for each position" if each == 2 else "x, y, z and 1 or -1 for each position")
+    a = numbers(values, what, each, {"values": "a number for each position", "tangents": "x, y, z and 1 or -1 for each position",
+                                     "colors": "red, green and blue for each position"}.get(what, "u, v for each position"))
     if len(a) != vertices:
-        refuse(f"Surface({what}=...) has {len(a)} rows for {vertices} positions: give one for each. A corner that lies in two "
-               "places on an image is a position written twice")
+        refuse(f"Surface({what}=...) has {len(a)} rows for {vertices} positions: give one for each" +
+               (". A corner that lies in two places on an image is a position written twice" if what.startswith("uvs") else ""))
     return a
 
 
 def with_tangents(mesh, skin, uv_set: int):
     """`mesh` and its `(uvs, uvs2, tangents)`, flat arrays, with the tangents worked out from the coordinates of `uv_set`:
-    `(positions, indices, normals, uvs, uvs2, tangents)`. The rule is MikkTSpace's, which normal maps are made by
-    (Mikkelsen 2008): at a corner the way in which u grows over its triangle, laid into the plane across the corner's
+    `(positions, indices, normals, uvs, uvs2, tangents)`, and after them whatever else `skin` has for each vertex.
+    The rule is MikkTSpace's, which normal maps are made by (Mikkelsen 2008): at a corner the way in which u grows over its triangle, laid into the plane across the corner's
     normal; a vertex has the mean over its triangles, by the corners' angles, of those whose image lies the same way
     round. A vertex between two ways round is written twice, and one of a flat mesh for each triangle."""
     positions, tri, normals = mesh[0].reshape(-1, 3), mesh[1].reshape(-1, 3).astype(np.int64), mesh[2].reshape(-1, 3)
@@ -160,7 +161,8 @@ def with_tangents(mesh, skin, uv_set: int):
     t[lost] = _unit(np.cross(np.cross(n[lost], aside), n[lost]))
     old = [None if a is None else a.reshape(-1, k)[source].reshape(-1) for a, k in ((skin[0], 2), (skin[1], 2))]
     return (positions[source].reshape(-1), name.astype(np.uint32).reshape(-1), normals[source].reshape(-1) if len(normals) else mesh[2],
-            *old, np.column_stack([t, turn]).reshape(-1))
+            *old, np.column_stack([t, turn]).reshape(-1),
+            *(None if a is None else a.reshape(len(positions), -1)[source].reshape(-1) for a in skin[3:]))
 
 
 def crease_angle(crease) -> float:
@@ -192,7 +194,7 @@ def _partners(start, end, triangle, face, points: int) -> np.ndarray:
     four = first[(size == 4) & (back == 2)]
     a, b, c, d = (order[four + k] for k in range(4))
     agree = lambda e, f: np.einsum("ij,ij->i", face[triangle[e]], face[triangle[f]])
-    crossed = agree(a, d) + agree(b, c) > agree(a, c) + agree(b, d)
+    crossed = agree(a, d) + agree(b, c) > agree(a, c) + agree(b, d) + 1e-9  # a tie is not left to rounding
     c, d = np.where(crossed, d, c), np.where(crossed, c, d)
     join(a, c)
     join(b, d)
@@ -239,18 +241,31 @@ def _places(points: np.ndarray, near: float) -> np.ndarray:
     return _joined(np.concatenate(one), np.concatenate(other), len(points))[given]
 
 
+def _refuse_flat():
+    refuse('Surface(normals="smooth"): no triangle of the mesh has an area, so none has a normal')
+
+
 def smoothed(positions: np.ndarray, tri: np.ndarray, angle: float) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
     """Normals across every edge whose two triangles turn by at most `angle`: (positions, triangles, normals, source),
     `source` the given vertex each new one came from. Corners that smooth edges join share a normal, the
     mean of their faces' weighted by the corner's angle, which does not depend on how a flat face was cut; a sharper
     edge splits it, and one that has no pair (`_partners`). An edge joins two triangles that name the same vertices, or
-    else, where a seam gives vertices twice, that lie at the same places as nearly as 32 bits say."""
+    else, where a seam gives vertices twice, that lie at the same places as nearly as 32 bits say.
+
+    Compiled where the SDK's build is (cpp/pywire/src/smooth.cpp), the same in all but a normal's last bits; else here."""
+    if (compiled := builder.compiled("smooth_normals")) is not None:
+        made = compiled(np.ascontiguousarray(positions, np.float64), np.ascontiguousarray(tri, np.uint32), angle)
+        if made is None:
+            _refuse_flat()
+        p, t, n, source = made
+        return (np.frombuffer(p).reshape(-1, 3), np.frombuffer(t, np.uint32).reshape(-1, 3), np.frombuffer(n).reshape(-1, 3),
+                np.frombuffer(source, np.uint32))
     near = _near(positions)
     side = positions[np.roll(tri, -1, 1)] - positions[tri]
     tri = tri[(np.abs(side).max(2) > near).all(1)]  # one with two corners in one place is an edge
     face = _faces(positions, tri)
     if not face.any():
-        refuse('Surface(normals="smooth"): no triangle of the mesh has an area, so none has a normal')
+        _refuse_flat()
     count = 3 * len(tri)
     start, end = tri.reshape(-1), np.roll(tri, -1, 1).reshape(-1)
     of, flat = np.repeat(np.arange(len(tri)), 3), _unit(face)
@@ -296,6 +311,7 @@ def smoothed(positions: np.ndarray, tri: np.ndarray, angle: float) -> tuple[np.n
     wide[np.repeat(sliver, 3)] = 0
     total = np.zeros((count, 3))
     np.add.at(total, group, np.repeat(face, 3, 0) * wide[:, None])
+    total[np.abs(total).max(1) <= 1e-9 * np.bincount(group, wide, count)] = 0  # cancelled but for rounding
 
     # A new vertex for each group and vertex given, in the order the triangles first name them.
     given = tri.reshape(-1).astype(np.int64)

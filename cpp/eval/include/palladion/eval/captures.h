@@ -32,6 +32,11 @@
 // (ClipGraph::plan). They lead only backwards in time, so a cycle lies at one
 // instant, among its steps: steps that capture or read one another. The build
 // refuses one as EXPR_READ_CYCLE (check_captures), naming its nodes and frame.
+//
+// A layer's layout (package.fbs WorldLayer; world_layers.h) is one more computation of this kind, made once per entry:
+// from the camera that the frame of its moment shows (state 3 there) and, where it begins as seen, from the entry before
+// it and the node's Distance in that instant's left limit. A Seen or a PlaceIn read needs the layout of the entry in force. A layout's
+// moment may lie later than the instant that asks, so with layers a cycle need not lie at one instant.
 #pragma once
 #include <algorithm>
 #include <array>
@@ -40,6 +45,7 @@
 #include <map>
 #include <memory>
 #include <mutex>
+#include <optional>
 #include <span>
 #include <tuple>
 #include <vector>
@@ -52,11 +58,14 @@
 
 namespace palladion::eval {
 
-/// A computation the evaluator makes once per clip (the header).
+/// A computation the evaluator makes once per clip (the header), or once per entry of a layer: then `track` is the
+/// layer's place in ClipGraph::layers and `clip` the entry's in its node's list. Before is the node's Distance in the left
+/// limit of the entry's moment.
 struct Memo {
-  enum class Kind : std::uint8_t { Start, End, Capture };
+  enum class Kind : std::uint8_t { Start, End, Capture, Layout, Before };
   Kind kind = Kind::End;
   std::uint32_t track = 0, clip = 0;
+  bool of_layer() const { return kind >= Kind::Layout; }
 };
 
 /// A track's clips sorted for selection at an instant, the rule of track_value
@@ -135,6 +144,7 @@ class ClipGraph {
     std::int64_t start = 0, end = 0;  // solved frames, half-open
     bool absolute = true;
     bool released = false;  // Clip.release: absent from its end, so its end is never needed
+    std::int32_t holds = -1;  // of a WorldChoice's: the choice it leaves, where it is a constant one
     std::int32_t equal_step = -1;  // eval/src/equal_steps.h: equal steps share an id
     schema::ClipContent kind = schema::ClipContent::NONE;
     bool from_current = false;  // starts from the current value: has a Start
@@ -159,6 +169,16 @@ class ClipGraph {
     ClipIndex index;
   };
 
+  /// A node with entries (package.fbs Node.world).
+  struct Layer {
+    std::uint32_t node = 0;
+    struct Entry {
+      std::int64_t moment = 0;  // the frame whose camera it is laid out for
+      bool as_seen = false;
+    };
+    std::vector<Entry> entries;
+  };
+
   /// From a package whose expressions validated (`graph` its expressions, `steps`
   /// their read graph, which has `waits`), on its solved times and resolved
   /// predecessors.
@@ -175,6 +195,7 @@ class ClipGraph {
     bool steps = false;
     bool self = false;
     bool shows = false;
+    std::int64_t node = -1;  // as whose steps the reads are taken, at whose time `at` is; -1: the reader's
   };
   /// The part of one state a set of reads takes: the steps to run (positions in
   /// `steps().order`, ascending), found through what is in force in that state (a
@@ -227,8 +248,17 @@ class ClipGraph {
   /// for a tie a state exposes (the header); true when there is neither.
   bool check(const schema::ScenePackage& package, ir::Diagnostics& diagnostics) const;
 
+  const std::vector<Layer>& layers() const { return layers_; }
+  /// A node's place in layers(), or -1.
+  std::int32_t layer_of(std::uint32_t node) const { return layer_of_.empty() ? -1 : layer_of_[node]; }
   const std::vector<Track>& tracks() const { return tracks_; }
   const Clip& clip(std::uint32_t track, std::uint32_t clip) const { return tracks_[track].clips[clip]; }
+  /// The frame a computation is made at, a clip's or a layer's: whoever follows a plan's needs asks here.
+  std::int64_t instant(const Memo& m) const {
+    if (m.of_layer()) return layers_[m.track].entries[m.clip].moment;
+    const Clip& c = clip(m.track, m.clip);
+    return m.kind == Memo::Kind::End ? c.end : c.start;
+  }
   const ReadGraph& steps() const { return steps_; }
   /// The track of a property step (node, property), or -1.
   std::int32_t track_of(std::uint32_t node, schema::PropertyId property) const {
@@ -236,6 +266,12 @@ class ClipGraph {
                ? geometry_track_[node]
                : property_track_[step_index(node, EvalStep::Kind::Property, property)];
   }
+  /// Of StepClip `clip` of `track`: an entry whose layout its step may ask for (every clip on the way counted) before the
+  /// entry's moment, and which itself follows a StepClip. The step stage writes samples in the order of time, so it cannot
+  /// make that one.
+  std::optional<Memo> later_layout(std::uint32_t track, std::uint32_t clip) const;
+  /// The steps that the layouts wait for of the layers which read `read` asks of, a Seen or a PlaceIn one; none for another.
+  std::vector<std::uint32_t> layouts_under(std::uint32_t read) const;
   /// The live reads in force on track `t` at `at` under `leave` for `reader`.
   void in_force(std::uint32_t t, const Leave& leave, const Memo* reader, std::vector<Memo>* needs,
                 std::vector<std::uint32_t>& reads, std::vector<std::array<std::uint32_t, 3>>* ties) const;
@@ -247,8 +283,41 @@ class ClipGraph {
   std::shared_ptr<const Walk> walk(std::vector<std::uint32_t> reads, std::int64_t geometry_of, const Leave& leave,
                                    const Memo& reader, std::vector<std::uint32_t> steps = {}) const;
 
+  /// Whether a computation of a node of `reader`'s sees `node` at its own instant: in a package without time of its own
+  /// always, else where the reader's domain is the node's or below it (package.fbs Node.shown_frame). What another node
+  /// has in force depends on a time that only an evaluation gives: then the walk runs all that the node waits for, and
+  /// the evaluator computes what a clip of it takes when it is asked for (scene.cpp).
+  std::uint32_t reading_node(const Leave& leave, const Memo& reader) const {
+    return leave.node >= 0 ? std::uint32_t(leave.node) : reader.of_layer() ? layers_[reader.track].node : tracks_[reader.track].node;
+  }
+  bool at_one_time(std::uint32_t reader, std::uint32_t node) const {
+    if (domain_of_.empty()) return true;
+    std::uint32_t d = domain_of_[reader];
+    while (d > domain_of_[node]) d = domain_parent_[d];
+    return d == domain_of_[node];
+  }
+
   ReadGraph steps_;
+  /// The layouts that `reads` need in the state `leave` names: of each Seen read's node, those of the entries its choice
+  /// may pick there (the one it picks, where the choice is a constant).
+  void layouts_needed(std::span<const std::uint32_t> reads, const Leave& leave, const Memo& reader, std::vector<Memo>& needs) const;
+  /// Every entry's layout is made from the scene the frame of its moment shows; what a layout needs of it.
+  std::vector<std::uint32_t> layout_steps(const Memo& m) const;
+  /// The entry of a layer that its WorldChoice picks in the state `leave` names, counted from 1, or 0 for plain flat; -1
+  /// where that is no constant.
+  std::int32_t choice_in(std::uint32_t layer, const Leave& leave, const Memo* reader) const;
+  /// Whether at a frame of clip `by` before the moment of `entry` its layout may be needed: by itself in force, or by one
+  /// after it that began as the ones before were seen.
+  bool asked_early(std::uint32_t layer, std::uint32_t entry, const Clip& by) const;
+
+  std::vector<std::uint32_t> domain_of_, domain_parent_;  // own_time.h TimeDomains; empty without any
   std::vector<Track> tracks_;
+  std::vector<Layer> layers_;
+  std::vector<std::int32_t> layer_base_;  // by layer: its node's own WorldChoice where it is a constant, else -1
+  std::vector<std::int32_t> layer_of_;  // by node; empty without layers
+  // By read: the layers a Seen or a PlaceIn read asks of, places in layers(), else -1; empty without layers.
+  std::vector<std::array<std::int32_t, 2>> read_layers_;
+  std::vector<std::uint32_t> eye_;      // the steps that say what the camera shows (layout_steps), but the node's Distance
   std::vector<std::int32_t> property_track_;  // by step_index: the track of a property step, or -1
   std::vector<std::int32_t> geometry_track_;  // by node: its Geometry track, or -1
   // The steps a set of reads waits for with every clip in force, and the tracked
@@ -270,7 +339,7 @@ class ClipGraph {
 
 /// The build's check (resolve_tracks): EXPR_READ_CYCLE when clips need one
 /// another's captures or ends at one instant. True, and nothing to do, for a
-/// package with no captured read and no WarpClip. `order` as resolve_tracks takes it: without
+/// package with no captured read, no WarpClip and no layer. `order` as resolve_tracks takes it: without
 /// it the reads are checked here, and their graph made.
 bool check_captures(const schema::ScenePackage& package, std::span<const schema::SolvedInterval> solved,
                     std::span<const Predecessor> predecessors, ir::Diagnostics& diagnostics,

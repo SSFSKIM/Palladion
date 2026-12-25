@@ -9,7 +9,7 @@ import pytest
 
 from palladion import rate as R
 from palladion.animation import (Create, DrawBorderThenFill, ShowIncreasingSubsets, ShowSubmobjectsOneByOne, SpiralIn,
-                                 Write)
+                                 Uncreate, Write)
 from palladion.geometry import Line, Square
 from palladion.mobject import VGroup
 from palladion.mobject.typeset import using_measure_provider
@@ -178,6 +178,17 @@ def test_a_reveal_after_one_that_ends_whole_builds(first, second) -> None:
     import palladion
 
     _second_reveal(first, getattr(palladion, second)).to_wire()
+
+
+def test_what_a_path_shows_goes_by_the_order_of_time_and_not_of_writing() -> None:
+    """The play names what leaves before what comes: the path is away after it, whatever stands last in the line."""
+    sq = Square()
+    s = Scene(fps=10)
+    whole = Create(sq, run_time=.5)
+    s.play(Uncreate(sq, run_time=.5).at(whole.end), whole)
+    s.play(Create(sq))
+    with pytest.raises(NotImplementedError, match="its trim_end when it starts is 0, left by an animation before it"):
+        s.to_wire()
 
 
 def test_a_reveal_keeps_a_start_the_author_set() -> None:

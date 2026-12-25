@@ -67,14 +67,54 @@ inline Seen check_streams(const CpuStep& step) {
   hold(std::ranges::equal(std::span(words).first(words.size() - 1), v.words), "words differ");
   const auto draws = step.paints();
   for (size_t i = 0; i < draws.size(); ++i) {
-    const uint32_t* p = paints.data() + PAINT_WORDS * i;
+    std::array<uint32_t, PAINT_WORDS> row;
+    std::copy_n(paints.data() + PAINT_WORDS * i, PAINT_WORDS, row.data());
+    const uint32_t* p = row.data();
+    if (draws[i].edge) {  // whose record has what else stood in the row
+      const auto& edge = draws.edges[draws[i].edge - 1];
+      hold(p[PAINT_MORE] % 4 == 0 && (p[PAINT_WHAT] & PAINT_EDGE) != 0, "an edge's row differs");
+      const auto words = std::span(paints).subspan(p[PAINT_MORE], edge.words.size());
+      for (size_t k = 0; k < words.size(); ++k) hold(words[k] == edge.words[k] || k == EDGE_MORE || (k == EDGE_COLOURS && edge.list), "an edge's record differs");
+      if (edge.list) hold(std::ranges::equal(std::span(paints).subspan(words[EDGE_COLOURS], edge.list->words.size()), edge.list->words), "an edge's list differs");
+      row[PAINT_MORE] = words[EDGE_MORE];
+    }
     hold(p[PAINT_ENTITY] == draws[i].entity && p[PAINT_WHAT] == draws[i].what, "a paint differs");
     const bool tinted = std::ranges::equal(std::span(p, 4), draws[i].color, {}, {}, [](float f) { return std::bit_cast<uint32_t>(f); });
+    const auto bent = [&](uint32_t at) {
+      const auto& net = draws.nets[draws[i].net - 1].words;
+      hold(std::ranges::equal(std::span(paints).subspan(at, net.size()), net), "a net differs");
+    };
+    if (draws[i].kind() == PAINT_FIELD) {
+      const auto& first = draws.pictures[draws[i].gradient];
+      const uint32_t* place = paints.data() + lists.places + PICTURE_WORDS * draws[i].gradient;
+      hold(p[PAINT_MORE] == draws[i].gradient * (PICTURE_WORDS / 4) && p[3] == std::bit_cast<uint32_t>(draws[i].color[3]), "a field's row differs");
+      hold(std::ranges::equal(std::span(paints).subspan(p[PAINT_AT], first.list->words.size()), first.list->words), "a field's list differs");
+      for (size_t k = 0; k < PICTURE_WORDS; ++k) hold(place[k] == first.place[k] || (k == FIELD_NET && draws[i].net), "a field's place differs");
+      if (draws[i].net) bent(place[FIELD_NET]);
+      continue;
+    }
+    if (draws[i].kind() == PAINT_FORM) {
+      const auto& form = draws.forms[draws[i].gradient];
+      const auto words = std::span(paints).subspan(p[PAINT_AT], form.words.size());
+      hold(p[PAINT_AT] % 4 == 0 && p[3] == std::bit_cast<uint32_t>(draws[i].color[3]), "a form's row differs");
+      const uint32_t lights = form.words[FORM_LIGHTS];
+      const auto row = [&](uint32_t k) { return form.under && k >= FORM_ROW && k < FORM_ROW + PAINT_WORDS; };
+      if (form.under) hold(words[FORM_ROW + PAINT_WHAT] == form.under->what && words[FORM_ROW + PAINT_ENTITY] == form.under->entity, "what lies under a form differs");
+      for (uint32_t k = 0; k < words.size(); ++k)
+        hold(words[k] == form.words[k] || (k == FORM_NET && draws[i].net) || row(k) || (k >= lights && (k - lights) % LIGHT_WORDS == LIGHT_LIST), "a form's record differs");
+      for (size_t k = 0; k < form.lists.size(); ++k) {
+        const auto& list = form.lists[k]->words;
+        hold(std::ranges::equal(std::span(paints).subspan(words[lights + k * LIGHT_WORDS + LIGHT_LIST], list.size()), list), "a form's list differs");
+      }
+      if (draws[i].net) bent(words[FORM_NET]);
+      continue;
+    }
     if (draws[i].kind() == PAINT_IMAGE || draws[i].kind() == PAINT_PICTURE) {
       const auto& picture = draws.pictures[draws[i].gradient];
       hold(p[PAINT_AT] == draws[i].gradient * (PICTURE_WORDS / 4) && tinted, "a picture's row differs");
       const uint32_t* places = paints.data() + lists.places;
       hold(std::equal(picture.place.begin(), picture.place.end(), places + PICTURE_WORDS * draws[i].gradient), "a picture's place differs");
+      if (draws[i].net) bent(p[PAINT_MORE]);
       // Its addresses, as bytes from the first word behind the places.
       const uint32_t* own = places + PICTURE_WORDS * draws.pictures.size();
       const auto at = lists.paints.addresses(draws[i].gradient, 1 << 20, {});
@@ -88,10 +128,22 @@ inline Seen check_streams(const CpuStep& step) {
       }
       continue;
     }
-    if (draws[i].kind() != PAINT_SOLID) {
+    if (draws[i].kind() == PAINT_SOFT && draws[i].net) bent(p[PAINT_MORE]);
+    if (draws[i].kind() != PAINT_SOLID && draws[i].kind() != PAINT_SOFT) {
       const auto& g = draws.gradients[draws[i].gradient];
       hold(std::ranges::equal(std::span(p, 3), g.form, {}, {}, [](float f) { return std::bit_cast<uint32_t>(f); }), "a gradient's form differs");
-      if (draws[i].kind() == PAINT_LINEAR) hold(p[PAINT_MORE] == std::bit_cast<uint32_t>(g.reach), "a gradient's reach differs");
+      if (!g.stops.empty()) {
+        const auto place = std::span(paints).subspan(p[PAINT_MORE], PLACE_FIRST + g.stops.size());
+        hold(place[PLACE_REACH] == std::bit_cast<uint32_t>(g.reach) && place[PLACE_GRAIN] == g.grain * (PICTURE_WORDS / 4) &&
+                 place[PLACE_STRENGTH] == std::bit_cast<uint32_t>(g.strength) && place[PLACE_STOPS] == g.stops.size() &&
+                 std::ranges::equal(place.subspan(PLACE_FIRST), g.stops, {}, {}, [](float f) { return std::bit_cast<uint32_t>(f); }),
+             "a gradient's grain differs");
+        if (draws[i].net) bent(place[PLACE_NET]);
+      } else if (draws[i].net) {
+        const auto place = std::span(paints).subspan(p[PAINT_MORE], PLACE_WORDS + 4);
+        hold(place[PLACE_REACH] == std::bit_cast<uint32_t>(g.reach), "a bent gradient's reach differs");
+        bent(place[PLACE_NET]);
+      } else if (draws[i].kind() == PAINT_LINEAR) hold(p[PAINT_MORE] == std::bit_cast<uint32_t>(g.reach), "a gradient's reach differs");
       else hold(std::ranges::equal(std::span(paints).subspan(p[PAINT_MORE], PLACE_WORDS), g.place), "a gradient's place differs");
       hold(std::ranges::equal(std::span(paints).subspan(p[PAINT_AT], g.list->words.size()), g.list->words),
            "a gradient's list differs");
@@ -131,8 +183,8 @@ inline Seen check_streams(const CpuStep& step) {
     return tile;
   };
   const auto empty = part(lists.empty, 1), flat = part(lists.flat, 2), values = part(lists.values, 5), stored = part(lists.stored, 2);
-  const std::array edged{part(lists.edged, 2), part(lists.few, 2), part(lists.many, 2)};
-  const std::array complex{part(lists.complex, 2), part(lists.few_complex, 2), part(lists.many_complex, 2)};
+  const std::array edged{part(lists.edged, 2), part(lists.few, 2), part(lists.many, 2), part(lists.drawn, 2)};
+  const std::array complex{part(lists.complex, 2), part(lists.few_complex, 2), part(lists.many_complex, 2), part(lists.drawn_complex, 2)};
   hold(size_t(end) + 1 == tiles.size(), "the lists do not fill the stream");
   {
     std::vector<uint32_t> want((v.index.size() + 31) / 32 * 2);
@@ -164,17 +216,19 @@ inline Seen check_streams(const CpuStep& step) {
     most(sum.worst.batches, t.batches), most(sum.worst.batch_entries, t.batch_entries);
   };
   Seen seen{lists.empty.count, lists.flat.count, lists.values.count, lists.edged.count, lists.complex.count,
-            size_t(lists.few.count) + lists.many.count};
+            size_t(lists.few.count) + lists.many.count + lists.drawn.count};
   uint64_t level_entries = 0;
-  for (size_t kind = 0; kind < 3; ++kind) {
+  for (size_t kind = 0; kind < 4; ++kind) {
   size_t c = 0;
   for (size_t i = 0; i < edged[kind].size() / 2; ++i) {
     const uint32_t t = take(edged[kind], i, 2);
     const uint32_t levels = step.counts()[t].levels;
     const auto r = v.tile(t);
-    const bool rare = std::ranges::any_of(r.subspan(r[1] & kHasComplex ? 10 : 2, r[0]),
-                                          [&](uint32_t e) { return e < kBorder && (draws[e & kIndexMask].what & PAINT_RARE); });
-    hold(kind == (rare || levels > 2 ? 2 : levels - 1), "a tile in the list of other levels");
+    const auto some = [&](auto&& is) {
+      return std::ranges::any_of(r.subspan(r[1] & kHasComplex ? 10 : 2, r[0]), [&](uint32_t e) { return e < kBorder && is(draws[e & kIndexMask].what); });
+    };
+    const bool rare = some([](uint32_t what) { return (what & PAINT_RARE) != 0; }), drawn = some([](uint32_t what) { return PAINT_DRAWN(what); });
+    hold(kind == (drawn || draws.above ? 3 : rare || levels > 2 ? 2 : levels - 1), "a tile in the list of other levels");
     const auto w = plain_work(v.tile(t));
     const auto entries = v.tile(t).subspan(2, w.any_edged ? 0 : v.tile(t)[0]);
     const bool graded = std::ranges::any_of(entries, [&](uint32_t e) { return e < kBorder && draws[e & kIndexMask].kind() != PAINT_SOLID; });

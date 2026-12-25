@@ -1,4 +1,4 @@
-// Fixture only. Replay the old renderer's screen layer; never read its backdrop.
+// Fixture only: a screen layer from records the test made (view3d/tests/pixels.cpp), and the picture read back.
 struct Args {
     uint4* overlay;
     uint* entities;
@@ -89,18 +89,46 @@ struct SurfacesArgs {
 void csSurfaces(uint3 t : SV_DispatchThreadID) {
     if (any(t.xy >= gSurfaces.size)) return;
     const int2 p = int2(t.xy);
-    uint* to = gSurfaces.words + 69u * (t.y * gSurfaces.size.x + t.x);
+    uint* to = gSurfaces.words + 73u * (t.y * gSurfaces.size.x + t.x);
     const Surfaces surfaces = { gSurfaces.rest, gSurfaces.k, gSurfaces.s, gSurfaces.more };
     const uint n = surfaceCount(surfaces, p);
     to[0] = n;
     for (uint k = 0; k < min(n, 4u); ++k) {
         const Surface s = surfaceAt(surfaces, p, k);
         const float3 at = surfacePoint(gSurfaces.camera, p, s);
-        const uint w[17] = { asuint(at.x), asuint(at.y), asuint(at.z), asuint(s.flat.x), asuint(s.flat.y), asuint(s.flat.z),
+        // Its own fragment finds it; one far behind it, of another draw or at other samples does not.
+        const ChunkDraws draws = { gSurfaces.chunks };
+        const uint draw = draws.draw(s.triangle);
+        const float3 past = at - s.flat * (9.0 * surfacePixel(gSurfaces.camera, s));
+        Surface own, none;
+        const bool found = frontSurface(surfaces, gSurfaces.camera, draws, p, draw, s.samples, at, own) && own.index == s.index &&
+                           !frontSurface(surfaces, gSurfaces.camera, draws, p, draw, s.samples, past, none) &&
+                           !frontSurface(surfaces, gSurfaces.camera, draws, p, draw + 1u, s.samples, at, none) &&
+                           !frontSurface(surfaces, gSurfaces.camera, draws, p, draw, 0u, at, none);
+        const uint w[18] = { asuint(at.x), asuint(at.y), asuint(at.z), asuint(s.flat.x), asuint(s.flat.y), asuint(s.flat.z),
                              asuint(s.normal.x), asuint(s.normal.y), asuint(s.normal.z), asuint(s.place.x), asuint(s.place.y),
-                             asuint(s.depth), s.samples, s.lit ? 1u : 0u, s.triangle, s.index, surfaceDraw(gSurfaces.chunks, s) };
-        [ForceUnroll] for (uint i = 0; i < 17; ++i) to[1u + 17u * k + i] = w[i];
+                             asuint(s.depth), s.samples, s.lit ? 1u : 0u, s.triangle, s.index, surfaceDraw(gSurfaces.chunks, s), found ? 1u : 0u };
+        [ForceUnroll] for (uint i = 0; i < 18; ++i) to[1u + 18u * k + i] = w[i];
     }
+}
+
+// A node in the place of the one that opens tiles for engine.surfaces.under.wide: `count` words as they come, then a word a
+// pixel, the nearest draw's.
+struct OpenArgs {
+    uint* from;
+    uint* tiles;
+    uint2 size;
+    uint count, pad;
+    DescriptorHandle<WTexture2D<uint2>> near;
+};
+[[vk::push_constant]] ConstantBuffer<OpenArgs> gOpen;
+[shader("compute")]
+[numthreads(8, 8, 1)]
+void csOpen(uint3 t : SV_DispatchThreadID) {
+    if (any(t.xy >= gOpen.size)) return;
+    const uint at = t.y * gOpen.size.x + t.x;
+    if (at < gOpen.count) gOpen.tiles[at] = gOpen.from[at];
+    gOpen.near.Store(int2(t.xy), uint2(asuint(1.0), gOpen.from[gOpen.count + at]));
 }
 
 // A node in the place of one that makes shadows (view3d/lit.h, kLampSharesForm): shares that follow from the place alone,
@@ -135,7 +163,7 @@ void csSharesRest(uint3 t : SV_DispatchThreadID) {
 
 #include "../tier1/half16.slang"
 // A stored view's samples, eight floats each (its O, W and S), then of each the surface's place in the list plus two, one
-// for a pixel's first, or none; then the depth, the entity and how many surfaces the pixel has.
+// for a pixel's first, or none; then how many surfaces the pixel has.
 struct ViewArgs {
     float* words;
     uint* store;
@@ -147,7 +175,6 @@ struct ViewArgs {
     DescriptorHandle<Texture2D<float4>> ow;
     DescriptorHandle<Texture2D<float4>> light;
     DescriptorHandle<Texture2D<uint>> edge;
-    DescriptorHandle<Texture2D<float>> depth;
 };
 [[vk::push_constant]] ConstantBuffer<ViewArgs> gView;
 [shader("compute")]
@@ -155,7 +182,7 @@ struct ViewArgs {
 void csView(uint3 t : SV_DispatchThreadID) {
     if (any(t.xy >= gView.size)) return;
     const int2 p = int2(t.xy);
-    float* to = gView.words + 38u * (t.y * gView.size.x + t.x);
+    float* to = gView.words + 37u * (t.y * gView.size.x + t.x);
     const uint edge = gView.edge.Load(int3(p, 0));
     for (uint j = 0; j < 4; ++j) {
         float4 ow = gView.ow.Load(int3(p, 0)), s = gView.light.Load(int3(p, 0));
@@ -174,6 +201,5 @@ void csView(uint3 t : SV_DispatchThreadID) {
         for (uint j = 0; j < 4; ++j)
             if ((f.samples >> j & 1u) != 0u) to[32u + j] = k == 0u ? 1.0 : float(f.index + 2u);
     }
-    to[36] = gView.depth.Load(int3(p, 0));
-    to[37] = float(n);
+    to[36] = float(n);
 }

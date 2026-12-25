@@ -10,6 +10,7 @@
 #include "palladion/render/exprnodes/layout.h"
 #include "palladion/render/rays/rays.h"
 #include "palladion/render/regions/context.h"
+#include "palladion/render/rows/rows.h"
 #include "palladion/shaders/pld_rays_shaders.h"
 
 namespace palladion::render::rays {
@@ -27,12 +28,22 @@ struct PlacePush {
   std::uint64_t placed, structures, records;
   std::uint32_t count, pad = 0;
 };
+struct CopiesPush {
+  std::uint64_t of, rows, structures, records;
+  std::uint32_t absent, pad = 0;
+};
 struct CornersPush {
   std::uint64_t points, indices, to, flags;
   std::uint32_t cells, row;
 };
+struct FlatPush {
+  std::uint64_t to;
+  std::uint32_t cells, row;
+};
 namespace layout = shaders::push::scene;
+static_assert(layout::gFlat::size == sizeof(FlatPush) && layout::gFlat::offset::cells == offsetof(FlatPush, cells));
 static_assert(layout::gPlace::size == sizeof(PlacePush) && layout::gPlace::offset::count == offsetof(PlacePush, count));
+static_assert(layout::gCopies::size == sizeof(CopiesPush) && layout::gCopies::offset::records == offsetof(CopiesPush, records));
 static_assert(layout::gCorners::size == sizeof(CornersPush) && layout::gCorners::offset::flags == offsetof(CornersPush, flags) &&
               layout::gCorners::offset::cells == offsetof(CornersPush, cells) && layout::gCorners::offset::row == offsetof(CornersPush, row));
 constexpr std::uint32_t kGroup = 64;
@@ -108,18 +119,22 @@ namespace mesh {
 enum Pass : std::uint32_t { Build, Compact, Measure, Room };
 enum Slot : std::uint32_t { Scratch, Whole, Size, Said };
 
-gpu::StructureDesc description(const FrameData::Mesh& m, const Node& n, bool published) {
+gpu::StructureDesc description(std::span<const FrameData::Mesh> meshes, const Node& n, bool compact) {
   gpu::StructureDesc d;
-  gpu::TriangleDesc t;
-  t.vertices = std::uint32_t(m.index_offset / 24);
-  t.triangles = m.index_count / 3;
-  t.stride = 24;
-  t.opaque = n.params[1].u != 0;
-  d.triangles = {t};
-  d.compact = published;
+  d.triangles.reserve(meshes.size());
+  for (const FrameData::Mesh& m : meshes) {
+    gpu::TriangleDesc t;
+    t.vertices = std::uint32_t(m.index_offset / 24);
+    t.triangles = m.index_count / 3;
+    t.stride = 24;
+    t.opaque = n.params[1].u != 0;
+    d.triangles.push_back(t);
+  }
+  d.compact = compact;
   return d;
 }
 
+// `published`: and of one mesh, whose structure is found compact. Several are as built.
 Fragment plan(bool published) {
   Fragment f;
   f.slots = {scratch()};
@@ -158,7 +173,7 @@ Way way(const gpu::Device* device, const FrameData& data, const Node& node, cons
         std::span<const std::optional<std::uint64_t>> learned, std::uint64_t laid = 0) {
   const bool published = !f.capacities.empty();
   Way w;
-  w.desc = description(data.mesh(node.params[0].hash), node, published);
+  w.desc = description(data.meshes(node.params[0].hash), node, published);
   w.z = measured(device, w.desc);
   const std::uint64_t whole = up(w.z.structure, 256);
   w.bytes = whole, w.room = kSettled;
@@ -191,8 +206,8 @@ void record(RecordContext& c) {
   const Node& node = *c.nodes[0];
   const bool published = c.sizes.slots.size() > 1;
   const std::uint64_t laid = c.sizes.output_bytes[0][0];
-  const FrameData::Mesh& m = data.mesh(node.params[0].hash);
-  const gpu::StructureDesc desc = description(m, node, published);
+  const std::span<const FrameData::Mesh> meshes = data.meshes(node.params[0].hash);
+  const gpu::StructureDesc desc = description(meshes, node, published);
   const std::uint64_t whole = up(c.device.structureSizes(desc).structure, 256);
   const bool compact = published && c.sizes.slots[Whole] >= whole;
   if (c.template_index == Room) {
@@ -205,15 +220,21 @@ void record(RecordContext& c) {
   switch (c.template_index) {
     case Build: {
       gpu::BottomBuild b;
-      gpu::TriangleData t;
-      const gpu::Pin pin = data.residents->pin(c, m.place);
-      t.vertices = gpu::BuildSource::pinned(pin);
-      t.indices = gpu::BuildSource::pinned(pin, m.index_offset);
+      std::vector<gpu::TriangleData> triangles;
+      triangles.reserve(meshes.size());
+      bool ok = true;
+      for (const FrameData::Mesh& m : meshes) {
+        const gpu::Pin pin = data.residents->pin(c, m.place);
+        gpu::TriangleData& t = triangles.emplace_back();
+        t.vertices = gpu::BuildSource::pinned(pin);
+        t.indices = gpu::BuildSource::pinned(pin, m.index_offset);
+        ok = ok && pin.ok();
+      }
       b.desc = &desc;
-      b.triangles = {&t, 1};
+      b.triangles = triangles;
       b.into = {compact ? at(2) : at(1), 0, compact ? whole : laid};
       b.scratch = at(0);
-      if (pin.ok()) e->buildBottom({&b, 1});
+      if (ok) e->buildBottom({&b, 1});
       break;
     }
     case Compact:
@@ -244,49 +265,58 @@ Judgement judge(std::uint32_t, std::span<const std::span<const std::byte>> words
 
 }  // namespace mesh
 
-// ---- A formula surface ----------------------------------------------------------------------------------------------
+// ---- Formula surfaces -----------------------------------------------------------------------------------------------
 
 namespace surface {
 
-struct Shape {
-  std::uint32_t u, v, leaf_steps, moments;
-  bool opaque;
-  std::uint32_t offset;  // the bytes before its streams in the product, which other surfaces share
-};
-Shape shape_of(const Node& n) {
-  return {n.params[0].u, n.params[1].u, n.params[2].u, n.params[3].u, n.params[4].u != 0, n.params[5].u};
-}
-
-// What the structures are built from. By its indices where each is built for itself. Refitted, by its corners: a refit
-// may move a triangle's corners and not change its indices, which here say what the surface leaves out at a step.
+// What the structures are built from. By their indices where each is built for itself. Refitted, by their corners: a refit
+// may move a triangle's corners and not change its indices, which here say what a surface leaves out at a step.
 struct Way {
-  Shape s;
+  struct Part {
+    Sheet s;
+    exprnodes::StreamsLayout streams;
+    std::uint64_t corners = 0;  // the bytes before its own of a step's
+  };
+  struct Set {  // the parts of one structure
+    std::size_t first = 0, count = 0;
+    gpu::StructureDesc desc;
+    std::uint64_t scratch = 0;  // the bytes before its own of a step's
+  };
+  std::vector<Part> parts;
+  std::vector<Set> sets;
   std::vector<std::uint32_t> steps;
-  exprnodes::StreamsLayout streams;
-  gpu::StructureDesc desc;
-  gpu::StructureSizes z;
-  std::uint64_t each = 0, scratch = 0, corners = 0;  // bytes: a structure's, its build's, its corners'
-  std::uint32_t rest = 0;                            // the one the others are refitted from
+  bool refits = false;
+  std::uint64_t each = 0, scratch = 0, corners = 0;  // bytes: the largest structure's, and at a step the builds' and the corners'
+  bool sheet = false;                                // they are all refitted from a flat grid's
+  std::uint32_t rest = 0;                            // or from this one of them
 };
-Way way(const gpu::Device* device, const Node& n, bool refitted) {
+Way way(const gpu::Device* device, const FrameData& data, const Node& n, bool refitted) {
   Way w;
-  w.s = shape_of(n);
-  w.steps = moment_steps(w.s.leaf_steps, w.s.moments);
-  w.streams = exprnodes::streams_layout(w.s.u, w.s.v, w.s.leaf_steps);
-  const bool many = refitted && w.steps.size() > 1;
-  gpu::TriangleDesc t;
-  t.triangles = 2 * w.streams.cells;
-  t.vertices = many ? 3 * t.triangles : w.streams.count;
-  t.stride = many ? 12 : 24;
-  t.indexed = !many;
-  t.opaque = w.s.opaque;
-  w.desc.triangles = {t};
-  w.desc.fastBuild = true;
-  w.desc.refit = many;
-  w.z = measured(device, w.desc);
-  w.each = up(w.z.structure, 256);
-  w.scratch = up(std::max(w.z.build, w.z.refit), 256);
-  w.corners = many ? 36ull * t.triangles : 0;
+  const std::uint32_t of_leaves = n.params[1].u;
+  w.steps = moment_steps(of_leaves, n.params[2].u);
+  w.sheet = refitted && !n.inputs[1].empty();  // of one part
+  const bool many = w.sheet || (refitted && w.steps.size() > 1);
+  w.refits = many;
+  for (const std::vector<Sheet>& sheets : data.sheets(n.params[0].hash)) {
+    Way::Set& set = w.sets.emplace_back();
+    set.first = w.parts.size(), set.count = sheets.size(), set.scratch = w.scratch;
+    for (const Sheet& s : sheets) {
+      const Way::Part& p = w.parts.emplace_back(s, exprnodes::streams_layout(s.u, s.v, of_leaves), w.corners);
+      gpu::TriangleDesc t;
+      t.triangles = 2 * p.streams.cells;
+      t.vertices = many ? 3 * t.triangles : p.streams.count;
+      t.stride = many ? 12 : 24;
+      t.indexed = !many;
+      t.opaque = n.params[3].u != 0;
+      set.desc.triangles.push_back(t);
+      if (many) w.corners += 36ull * t.triangles;
+    }
+    set.desc.fastBuild = !w.sheet;
+    set.desc.refit = many;
+    const gpu::StructureSizes z = measured(device, set.desc);
+    w.each = std::max(w.each, up(z.structure, 256));
+    w.scratch += up(std::max(z.build, z.refit), 256);
+  }
   w.rest = std::uint32_t(w.steps.size() / 2);
   return w;
 }
@@ -298,83 +328,159 @@ Fragment plan(const NodeShape& n, const PlanContext& pc, bool refitted) {
   const auto in = SlotRef::input(0), out = SlotRef::output();
   Fragment f;
   f.slots = {scratch()};
-  if (!refitted || steps == 1) {
+  const bool sheet = refitted && !n.inputs[1].empty();
+  if (!refitted || (steps == 1 && !sheet)) {
     f.passes = {pass("surface_rays.build", kBuild, {use(SlotRef::own(Scratch), Write), use(in, Read), use(out, Write)})};
     return f;
   }
   f.slots.push_back({"corners"});
   f.passes = {pass("surface_rays.corners", gpu::PassKind::Compute,
-                   {use(in, Read, gpu::kStageCompute), use(SlotRef::own(Corners), Write, gpu::kStageCompute)}),
-              pass("surface_rays.build", kBuild, {use(SlotRef::own(Scratch), Write), use(SlotRef::own(Corners), Read), use(out, Write)}),
-              pass("surface_rays.refit", kBuild, {use(SlotRef::own(Scratch), Write), use(SlotRef::own(Corners), Read), use(out, ReadWrite)})};
-  f.passes[0].cost = cost(pc.device_class, "cells", std::uint32_t(steps));
+                   {use(in, Read, gpu::kStageCompute), use(SlotRef::own(Corners), Write, gpu::kStageCompute)})};
+  f.passes[0].cost = cost(pc.device_class, "cells", std::uint32_t(steps) * n.param("count")->u);
+  if (sheet) {
+    f.passes.push_back(pass("surface_rays.refit", kBuild, {use(SlotRef::own(Scratch), Write), use(SlotRef::own(Corners), Read), use(out, Write), use(SlotRef::input(1, 0), Read)}));
+    return f;
+  }
+  f.passes.insert(f.passes.end(),
+             {pass("surface_rays.build", kBuild, {use(SlotRef::own(Scratch), Write), use(SlotRef::own(Corners), Read), use(out, Write)}),
+              pass("surface_rays.refit", kBuild, {use(SlotRef::own(Scratch), Write), use(SlotRef::own(Corners), Read), use(out, ReadWrite)})});
   return f;
 }
 
 Sizes sizes(const SizeContext& c, bool refitted) {
   return sized([&](Sizes& s) {
-    const Way w = way(c.device, *c.nodes[0], refitted);
+    const Way w = way(c.device, data_of(c.frame), *c.nodes[0], refitted);
     s.slots = {w.scratch * w.steps.size(), w.corners * w.steps.size()};
     s.slots.resize(c.fragment.slots.size());
-    s.counts = {{.name = "cells", .total = w.streams.cells, .per_dispatch = true}};
-    if ((std::uint64_t(w.streams.cells) + kGroup - 1) / kGroup > c.dispatch_limit && c.dispatch_limit)
-      s.error = "rays: a surface of " + std::to_string(w.streams.cells) + " cells, past what one dispatch covers";
+    std::uint64_t cells = 0;  // of the largest
+    for (const Way::Part& p : w.parts) {
+      cells = std::max<std::uint64_t>(cells, p.streams.cells);
+      if ((std::uint64_t(p.streams.cells) + kGroup - 1) / kGroup > c.dispatch_limit && c.dispatch_limit)
+        s.error = "rays: a surface of " + std::to_string(p.streams.cells) + " cells, past what one dispatch covers";
+    }
+    s.counts = {{.name = "cells", .total = cells, .per_dispatch = true}};
   });
 }
 
 std::vector<std::vector<std::uint64_t>> outputs(const SizeContext& c, bool refitted) {
   return laid_out([&] {
-    const Way w = way(c.device, *c.nodes[0], refitted);
-    return w.each * w.steps.size();
+    const Way w = way(c.device, data_of(c.frame), *c.nodes[0], refitted);
+    return w.each * w.sets.size() * w.steps.size();
   });
 }
 
 void record(RecordContext& c, bool refitted) {
-  const Way w = way(&c.device, *c.nodes[0], refitted);
+  const Way w = way(&c.device, data_of(c.frame), *c.nodes[0], refitted);
   gpu::PassEncoder* e = c.open();
   if (!e) return;
   const auto at = [&](std::uint32_t t) { return c.uses[t].at(0); };
   if (c.tmpl.kind == gpu::PassKind::Compute) {
-    const std::uint64_t streams = e->address(at(0)) + w.s.offset, corners = e->address(at(1));
-    for (std::size_t k = 0; k < w.steps.size(); ++k) {
-      CornersPush p;
-      p.points = streams + w.streams.draw_offset(w.steps[k]);
-      p.indices = streams + w.streams.index_offset(w.steps[k]);
-      p.flags = streams + w.streams.flags_offset(w.steps[k]);
-      p.to = corners + k * w.corners;
-      p.cells = w.streams.cells;
-      p.row = w.s.u;
-      e->dispatch(c.pipelines[0], &p, sizeof p, (p.cells + kGroup - 1) / kGroup);
-    }
+    const std::uint64_t product = e->address(at(0)), corners = e->address(at(1));
+    for (const Way::Part& of : w.parts)
+      for (std::size_t k = 0; k < w.steps.size(); ++k) {
+        const std::uint64_t streams = product + of.s.offset;
+        CornersPush p;
+        p.points = streams + of.streams.draw_offset(w.steps[k]);
+        p.indices = streams + of.streams.index_offset(w.steps[k]);
+        p.flags = streams + of.streams.flags_offset(w.steps[k]);
+        p.to = corners + k * w.corners + of.corners;
+        p.cells = of.streams.cells;
+        p.row = of.s.u;
+        e->dispatch(c.pipelines[0], &p, sizeof p, (p.cells + kGroup - 1) / kGroup);
+      }
     e->end();
     return;
   }
   const bool refit = c.template_index == 2;
-  std::vector<gpu::TriangleData> triangles(w.steps.size());
+  std::vector<gpu::TriangleData> triangles(w.steps.size() * w.parts.size());
   std::vector<gpu::BottomBuild> builds;
   for (std::uint32_t k = 0; k < w.steps.size(); ++k) {
-    if (w.desc.refit && refit == (k == w.rest)) continue;
-    gpu::TriangleData& t = triangles[k];
-    if (w.corners) {
-      t.vertices = gpu::BuildSource::slot(at(1), k * w.corners);
-    } else {
-      t.vertices = gpu::BuildSource::slot(at(1), w.s.offset + w.streams.draw_offset(w.steps[k]));
-      t.indices = gpu::BuildSource::slot(at(1), w.s.offset + w.streams.index_offset(w.steps[k]));
+    if (w.refits && !w.sheet && refit == (k == w.rest)) continue;
+    const std::span<gpu::TriangleData> of = std::span(triangles).subspan(k * w.parts.size(), w.parts.size());
+    for (std::size_t j = 0; j < of.size(); ++j) {
+      const Way::Part& p = w.parts[j];
+      if (w.corners) {
+        of[j].vertices = gpu::BuildSource::slot(at(1), k * w.corners + p.corners);
+      } else {
+        of[j].vertices = gpu::BuildSource::slot(at(1), p.s.offset + p.streams.draw_offset(w.steps[k]));
+        of[j].indices = gpu::BuildSource::slot(at(1), p.s.offset + p.streams.index_offset(w.steps[k]));
+      }
     }
-    gpu::BottomBuild b;
-    b.desc = &w.desc;
-    b.triangles = {&t, 1};
-    b.into = {at(2), k * w.each, w.each};
-    if (refit) b.from = gpu::StructurePlace{at(2), w.rest * w.each, w.each};
-    b.scratch = at(0);
-    b.scratchOffset = k * w.scratch;
-    builds.push_back(b);
+    // A part's structures lie together, a step after another.
+    for (std::size_t j = 0; j < w.sets.size(); ++j) {
+      const Way::Set& set = w.sets[j];
+      const auto place = [&](std::uint32_t step) { return (j * w.steps.size() + step) * w.each; };
+      gpu::BottomBuild b;
+      b.desc = &set.desc;
+      b.triangles = of.subspan(set.first, set.count);
+      b.into = {at(2), place(k), w.each};
+      if (w.sheet) b.from = gpu::StructurePlace{at(3), 0, w.each};
+      else if (refit) b.from = gpu::StructurePlace{at(2), place(w.rest), w.each};
+      b.scratch = at(0);
+      b.scratchOffset = k * w.scratch + set.scratch;
+      builds.push_back(b);
+    }
   }
   e->buildBottom(builds);
   e->end();
 }
 
 }  // namespace surface
+
+// ---- A flat grid ----------------------------------------------------------------------------------------------------
+//
+// The cells of a surface that are near one another in the grid are so on the surface, whatever its formula: a tree over the
+// grid fits it. The grid is of no frame, so what is refitted from it is the same whichever was drawn before.
+
+namespace sheet {
+
+enum Slot : std::uint32_t { Scratch, Corners };
+
+gpu::StructureDesc description(const Node& n) {
+  gpu::StructureDesc d;
+  gpu::TriangleDesc t;
+  t.triangles = 2 * (n.params[0].u - 1) * (n.params[1].u - 1), t.vertices = 3 * t.triangles;
+  t.stride = 12, t.indexed = false, t.opaque = n.params[2].u != 0;
+  d.triangles.push_back(t);
+  d.refit = true;
+  return d;
+}
+Fragment plan(const PlanContext& pc) {
+  Fragment f;
+  f.slots = {scratch(), {"corners"}};
+  f.passes = {pass("sheet_rays.flat", gpu::PassKind::Compute, {use(SlotRef::own(Corners), Write, gpu::kStageCompute)}),
+              pass("sheet_rays.build", kBuild, {use(SlotRef::own(Scratch), Write), use(SlotRef::own(Corners), Read), use(SlotRef::output(), Write)})};
+  f.passes[0].cost = cost(pc.device_class, "cells");
+  return f;
+}
+Sizes sizes(const SizeContext& c) {
+  return sized([&](Sizes& s) {
+    const gpu::StructureDesc d = description(*c.nodes[0]);
+    s.slots = {up(measured(c.device, d).build, 256), 36ull * d.triangles[0].triangles};
+    s.counts = {{.name = "cells", .total = d.triangles[0].triangles / 2}};
+  });
+}
+std::vector<std::vector<std::uint64_t>> outputs(const SizeContext& c) {
+  return laid_out([&] { return up(measured(c.device, description(*c.nodes[0])).structure, 256); });
+}
+void record(RecordContext& c) {
+  const gpu::StructureDesc d = description(*c.nodes[0]);
+  gpu::PassEncoder* e = c.open();
+  if (!e) return;
+  const auto at = [&](std::uint32_t t) { return c.uses[t].at(0); };
+  if (c.tmpl.kind == gpu::PassKind::Compute) {
+    const FlatPush p{e->address(at(0)), d.triangles[0].triangles / 2, c.nodes[0]->params[0].u};
+    e->dispatch(c.pipelines[0], &p, sizeof p, (p.cells + kGroup - 1) / kGroup);
+  } else {
+    const gpu::TriangleData t{gpu::BuildSource::slot(at(1)), {}, {}};
+    gpu::BottomBuild b;
+    b.desc = &d, b.triangles = {&t, 1}, b.into = {at(2), 0, c.sizes.output_bytes[0][0]}, b.scratch = at(0);
+    e->buildBottom({&b, 1});
+  }
+  e->end();
+}
+
+}  // namespace sheet
 
 // ---- The scene ------------------------------------------------------------------------------------------------------
 
@@ -404,20 +510,27 @@ Fragment plan(const NodeShape& n, const PlanContext& pc) {
               pass("scene_rays.place", gpu::PassKind::Compute,
                    {use(SlotRef::own(PlacedAt), Read, kernel), use(SlotRef::own(Named), Read, kernel), use(SlotRef::own(Records), Write, kernel)}),
               pass("scene_rays.build", kBuild, std::move(build))};
+  for (std::uint32_t k = 0; k < n.inputs[1].size(); ++k) f.passes[Place].uses.push_back(use(SlotRef::input(1, std::int32_t(k)), Read, kernel));  // no two alike
   f.passes[Place].cost = cost(pc.device_class, "instances");
   return f;
 }
 
+std::uint64_t copies_at(const Casters& k) { return up(k.placed.size() * sizeof(Placed), 16); }
+
 Sizes sizes(const SizeContext& c) {
   return sized([&](Sizes& s) {
-    const Casters& k = *data_of(c.frame).casters;
+    const Casters& k = data_of(c.frame).casters(c.nodes[0]->params[0].hash);
     const gpu::StructureSizes z = measured(c.device, description(*c.nodes[0]));
-    if (k.placed.size() != c.nodes[0]->params[1].u || k.parts.size() != c.nodes[0]->inputs[0].size())
+    if (k.instances != c.nodes[0]->params[1].u || k.nodes.size() != c.nodes[0]->inputs[0].size() || k.works.size() != c.nodes[0]->inputs[1].size())
       throw std::invalid_argument("rays: the frame's casters are not the node's");
     if (c.dispatch_limit && (k.placed.size() + kGroup - 1) / kGroup > c.dispatch_limit)
       throw std::invalid_argument("rays: " + std::to_string(k.placed.size()) + " instances, past what one dispatch places");
-    s.slots = {k.placed.size() * sizeof(Placed), k.structures.size() * 8, k.placed.size() * c.device->facts().rays.instanceBytes, z.build};
-    s.counts = {{.name = "instances", .total = k.placed.size()}};
+    std::uint32_t most = 0;
+    for (const CopiesOf& o : k.copies) most = std::max(most, o.rows);
+    if (c.dispatch_limit && (std::uint64_t(most) + kGroup - 1) / kGroup > c.dispatch_limit)
+      throw std::invalid_argument("rays: a table of " + std::to_string(most) + " rows, past what one dispatch places");
+    s.slots = {copies_at(k) + k.copies.size() * sizeof(CopiesOf), k.structures.size() * 8, k.instances * c.device->facts().rays.instanceBytes, z.build};
+    s.counts = {{.name = "instances", .total = k.instances}};
   });
 }
 
@@ -426,24 +539,26 @@ std::vector<std::vector<std::uint64_t>> outputs(const SizeContext& c) {
 }
 
 void cpu(const CpuContext& c) {
-  const Casters& k = *data_of(c.frame).casters;
+  const Casters& k = data_of(c.frame).casters(c.nodes[0]->params[0].hash);
   std::memcpy(c.stream[PlacedAt].data(), k.placed.data(), k.placed.size() * sizeof(Placed));
+  std::memcpy(c.stream[PlacedAt].data() + copies_at(k), k.copies.data(), k.copies.size() * sizeof(CopiesOf));
 }
 
 void record(RecordContext& c) {
-  const Casters& k = *data_of(c.frame).casters;
+  const Casters& k = data_of(c.frame).casters(c.nodes[0]->params[0].hash);
   gpu::PassEncoder* e = c.open();
   if (!e) return;
   const auto at = [&](std::uint32_t t) { return c.uses[t].at(0); };
-  // Every structure of a part has as many bytes of its slot as the next.
+  // Every structure of a node has as many bytes of its slot as the next.
   const auto places = [&](std::uint32_t first) {
     std::vector<gpu::StructurePlace> out;
     out.reserve(k.structures.size());
     for (const Casters::Structure& s : k.structures) {
-      const std::uint32_t slot = c.uses[first + s.part].at(0);
+      const Casters::Part& p = k.parts[s.part];
+      const std::uint32_t slot = c.uses[first + p.node].at(0);
       const gpu::PassDecl& pd = c.graph.passes[c.pass];
-      const std::uint64_t each = c.graph.slots[c.graph.uses[pd.firstUse + slot].slot].bytes / k.parts[s.part].structures;
-      out.push_back({slot, s.ordinal * each, each});
+      const std::uint64_t each = c.graph.slots[c.graph.uses[pd.firstUse + slot].slot].bytes / k.nodes[p.node].structures;
+      out.push_back({slot, (p.before + s.ordinal) * each, each});
     }
     return out;
   };
@@ -455,7 +570,11 @@ void record(RecordContext& c) {
       p.structures = e->address(at(1));
       p.records = e->address(at(2));
       p.count = std::uint32_t(k.placed.size());
-      e->dispatch(c.pipelines[0], &p, sizeof p, (p.count + kGroup - 1) / kGroup);
+      if (p.count) e->dispatch(c.pipelines[0], &p, sizeof p, (p.count + kGroup - 1) / kGroup);
+      for (std::size_t j = 0; j < k.copies.size(); ++j) {
+        const CopiesPush q{p.placed + copies_at(k) + j * sizeof(CopiesOf), e->address(c.uses[3 + k.copies[j].work][0]), p.structures, p.records, c.device.facts().rays.absentInstances};
+        e->dispatch(c.pipelines[1], &q, sizeof q, (k.copies[j].rows + kGroup - 1) / kGroup);
+      }
       break;
     }
     case Build: {
@@ -466,7 +585,7 @@ void record(RecordContext& c) {
       b.into = at(2);
       b.scratch = at(1);
       b.records = at(0);
-      b.count = std::uint32_t(k.placed.size());
+      b.count = k.instances;
       b.named = named;
       e->buildTop(b);
       break;
@@ -500,6 +619,7 @@ void add(Registry& r, Implementation i) {
 void register_rays(Registry& r) {
   register_kinds(r);
   exprnodes::ensure_streams_form(r);
+  rows::ensure_form(r);
   add_form(r, kPartForm, false);
   add_form(r, kSceneForm, true);
   const auto module = shaders::scene();
@@ -508,14 +628,14 @@ void register_rays(Registry& r) {
     i.kind = kMeshRays, i.id = "mesh_rays";
     i.forms = {kPartForm, "", {}};
     i.exec.plan = [](std::span<const NodeShape>, const PlanContext&) { return mesh::plan(false); };
-    i.exec.plan_published = [](std::span<const NodeShape>, const PlanContext&) { return mesh::plan(true); };
+    i.exec.plan_published = [](std::span<const NodeShape> s, const PlanContext&) { return mesh::plan(s[0].param("count")->u == 1); };
     i.exec.sizes = mesh::sizes, i.exec.outputs = mesh::outputs, i.exec.record = mesh::record, i.exec.judge = mesh::judge;
     add(r, std::move(i));
   }
   for (const bool refitted : {true, false}) {
     Implementation i;
     i.kind = kSurfaceRays, i.id = refitted ? kRefitted : kRebuilt, i.group = "surface_rays";
-    i.forms = {kPartForm, "", {{exprnodes::kForm}}};
+    i.forms = {kPartForm, "", {{exprnodes::kForm}, {kPartForm}}};
     i.exec.modules = {module};
     i.exec.pipelines = {gpu::ComputePipelineDesc{module, "csCorners", "rays.corners"}};
     i.exec.plan = [=](std::span<const NodeShape> s, const PlanContext& c) { return surface::plan(s[0], c, refitted); };
@@ -526,15 +646,25 @@ void register_rays(Registry& r) {
   }
   {
     Implementation i;
-    i.kind = kSceneRays, i.id = "scene_rays";
-    i.forms = {kSceneForm, "", {{kPartForm}}};
+    i.kind = kSheetRays, i.id = "sheet_rays";
+    i.forms = {kPartForm, "", {}};
     i.exec.modules = {module};
-    i.exec.pipelines = {gpu::ComputePipelineDesc{module, "csPlace", "rays.place"}};
+    i.exec.pipelines = {gpu::ComputePipelineDesc{module, "csFlat", "rays.flat"}};
+    i.exec.plan = [](std::span<const NodeShape>, const PlanContext& c) { return sheet::plan(c); };
+    i.exec.sizes = sheet::sizes, i.exec.outputs = sheet::outputs, i.exec.record = sheet::record;
+    add(r, std::move(i));
+  }
+  {
+    Implementation i;
+    i.kind = kSceneRays, i.id = "scene_rays";
+    i.forms = {kSceneForm, "", {{kPartForm}, {rows::kForm}}};
+    i.exec.modules = {module};
+    i.exec.pipelines = {gpu::ComputePipelineDesc{module, "csPlace", "rays.place"}, gpu::ComputePipelineDesc{module, "csCopies", "rays.copies"}};
     i.exec.plan = [](std::span<const NodeShape> s, const PlanContext& c) { return whole::plan(s[0], c); };
     i.exec.sizes = whole::sizes, i.exec.outputs = whole::outputs, i.exec.cpu = whole::cpu, i.exec.record = whole::record;
     add(r, std::move(i));
   }
-  for (const auto& [kind, group] : {std::pair{kMeshRays, "mesh_rays"}, {kSurfaceRays, "surface_rays"}, {kSceneRays, "scene_rays"}})
+  for (const auto& [kind, group] : {std::pair{kMeshRays, "mesh_rays"}, {kSurfaceRays, "surface_rays"}, {kSheetRays, "sheet_rays"}, {kSceneRays, "scene_rays"}})
     for (auto cls : {gpu::DeviceClass::VulkanCore, gpu::DeviceClass::AppleTile})
       if (std::string error; !r.prefer(kind, cls, {group}, &error)) throw std::logic_error("rays: " + error);
 }

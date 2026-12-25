@@ -108,7 +108,7 @@ double curve_param(double s, double t_min, double t_max);
 ///
 /// How this evaluator meets the schema's bound: the vertices whose parameters lie strictly
 /// between the two ends are the sampling's own, chord for chord. An end whose parameter is a
-/// vertex's is that vertex; one strictly inside a chord is the chord's point nearest the curve's
+/// vertex's is that vertex; one strictly inside a chord or a cubic is its point nearest the curve's
 /// own point there (one evaluation of `context.at`), which the sampler's certificate puts within
 /// the tolerance of it. An end in a break takes the first point of the piece after it (a start)
 /// or the last of the piece before (an end); two ends in one break, or equal ends, are one point,
@@ -137,6 +137,8 @@ curve::PathD path_d(const EvaluatedPath& path);
 void take(EvaluatedPath& to, curve::PathD&& path);
 /// How much wider than StrokeWidth the stroke of this path gets anywhere, at least 1.
 double widest(const schema::PathData& data);
+/// The same of a stroke's width at each point.
+double widest(std::span<const double> widths);
 
 /// A PathData resource as an EvaluatedPath.
 EvaluatedPath evaluated_path(const schema::PathData& data);

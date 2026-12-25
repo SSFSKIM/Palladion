@@ -505,16 +505,16 @@ void fineTiles(uint3 group : SV_GroupID, uint lid : SV_GroupIndex) {
       const Drawn d = solidOf(sColor[s],sKeep[s],0u);
       uint points = 15u;
       if (((visible>>s)&1u) == 0u) {
-        if (complex) fragments.applyAll(d);
-        else colour = blend(d.mode,colour,d.color);
+        if (complex) fragments.applyAll<true>(d);
+        else colour = blend<true>(d.mode,colour,d.color);
       } else if (complex) {
         const uint2 mask = uint2(sSlotA[at],sSlotB[at]);
         ++at;
-        fragments.apply(mask,d);
+        fragments.apply<true>(mask,d);
         points = pointsOf(mask);
       } else {
         const uint v = sSlotA[at++];
-        colour = blend(d.mode,colour,scaled(d.color,v&0x1ffffu));
+        colour = blend<true>(d.mode,colour,scaled(d.color,v&0x1ffffu));
         points = v>>17;
       }
       if ((points&1u) != 0u) entity = gDraws[sEnt[s].x+15u];
@@ -528,7 +528,7 @@ void fineTiles(uint3 group : SV_GroupID, uint lid : SV_GroupIndex) {
     if (from < entries) GroupMemoryBarrierWithGroupSync();
 #endif
   }
-  uint4 y5 = packY5(touching >= 2u ? fragments.mean() : colour,keep);
+  uint4 y5 = recordOf(touching >= 2u ? fragments.mean() : colour,keep);
   if (g.fault != 0u && edges && all(p == uint2(0u))) {
     if (g.fault == 1u) return;
     y5.x ^= 4u;  // more than the one unit that the comparison allows KosmicKrisp

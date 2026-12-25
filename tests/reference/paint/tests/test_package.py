@@ -36,12 +36,16 @@ def line(points, color, width, **style):
     return p
 
 
-def gradient(*stops, kind=N.LinearGradient, ends=None, **kw):
+def stop_list(stops):
     made = []
     for offset, color, opacity in stops:
         made.append(N.GradientStop())
         made[-1].offset, made[-1].fill_color, made[-1].opacity = offset, color, opacity
-    g = kind(N.StopList(*made), **{"mix": "srgb", **kw})
+    return N.StopList(*made)
+
+
+def gradient(*stops, kind=N.LinearGradient, ends=None, **kw):
+    g = kind(stop_list(stops), **{"mix": "srgb", **kw})
     if ends:
         g.start, g.end = ends
     return g
@@ -57,9 +61,10 @@ def refused(tmp_path, *nodes):
     return drawn(tmp_path, *nodes, status=3)
 
 
-def made(tmp_path, *nodes, view=None):
+def made(tmp_path, *nodes, view=None, ground=None):
     s = Scene(fps=10, background=GROUND, frame_height=H / U)
     s.add(*nodes)
+    s.background_of = ground
     if view is not None:
         s.view_group = view
     s.timeline = s.seq(s.beat(1))
@@ -75,8 +80,8 @@ def ran(*command, status=0):
     return p.stderr if status else p.stdout
 
 
-def drawn(tmp_path, *nodes, status=0, view=None):
-    frame = made(tmp_path, *nodes, view=view)
+def drawn(tmp_path, *nodes, status=0, view=None, ground=None):
+    frame = made(tmp_path, *nodes, view=view, ground=ground)
     said = ran(EXACT, *frame, "--threads", "2", "--out", tmp_path / "out", status=status)
     if status:
         return said
@@ -90,8 +95,8 @@ def at(image, x, y):
     return image[round(H / 2 - U * y) - 1, round(W / 2 + U * x)]
 
 
-def close(got, want):
-    np.testing.assert_allclose(got, want, atol=2e-4)
+def close(got, want, atol=2e-4):
+    np.testing.assert_allclose(got, want, atol=atol)
 
 
 def over(color, alpha, below=GROUND):
@@ -108,6 +113,14 @@ def test_places_order_and_opacity(tmp_path):
     close(at(image, .5, -.5), over((1, 0, 0), .25))
     close(at(image, 2.5, 1.5), over((0, 1, 0), .5))
     close(at(image, 1.5, .5), over((1, 0, 0), .25, over((0, 1, 0), .5)))
+
+
+def test_a_background_that_changes_is_what_its_node_is_filled_with(tmp_path):
+    ground = box(-1, -1, 1, 1, (.5, .1, .3))
+    ground.visible = False
+    image = drawn(tmp_path, ground, box(2, 0, 3, 1, (0, 0, 0), .5), ground=ground)
+    close(at(image, 0, 0), (.5, .1, .3))
+    close(at(image, 2.5, .5), over((0, 0, 0), .5, (.5, .1, .3)))
 
 
 def test_an_edge_covers_its_share_of_a_pixel(tmp_path):
@@ -215,11 +228,193 @@ def test_what_stands_under_a_camera_or_a_tracker_is_drawn(tmp_path):
 
 
 def test_what_is_not_drawn_is_named(tmp_path):
-    image = N.ImagePaint(np.zeros((2, 2, 4), dtype=np.uint8))
-    p = box(2, 2, 3, 3)
+    p = line([(-2, 0), (2, 0)], (1, 1, 1), .4, widths=(1., .5))
+    assert "width varies" in refused(tmp_path, p)
+    # A soft edge about a picture that is not blurred.
+    lamp = box(-1, -1, 1, 1)
+    lamp.group_part = fb.Part.Source
+    p = edged(box(-1, -1, 1, 1), .5)
+    p.add(picture := N.SoftPicture(lamp))
+    p.fill_paint = N.PaintUse(picture)
+    assert "soft edge" in refused(tmp_path, lamp, p)
+
+
+def edged(p, soft, *places, colors=(), light=None, strength=0., **kw):
+    e = N.Edge(**kw)
+    e.soft = soft
+    for x, y, share in places:
+        e.add(at := N.EdgePlace())
+        at.translation, at.soft = (x, y, 0.), share
+    if colors:
+        e.add(stop_list(colors))
+    grain(e, light, strength, p)
+    p.add(e)
+    p.edge = e
+    return p
+
+
+def grain(user, light, strength, holder=None):
+    """A grain of one lightness all over."""
+    if light is not None:
+        (holder or user).add(image := N.ImagePaint(np.full((2, 2, 4), (light + 20, light - 20, light, 255), np.uint8), wrap=("repeat", "repeat")))
+        user.grain, user.strength = N.PaintUse(image), strength
+
+
+def straight(t):
+    """What of the kernel (1 - r^2)^2 lies past a straight outline at depth t, -1/2 to 1/2 of its width."""
+    x = np.linspace(-1, 1, 200001)
+    f = np.maximum(1 - x * x, 0)**2.5
+    behind = np.concatenate([[0], np.cumsum((f[1:] + f[:-1]) / 2)])
+    return 1 - np.interp(2 * np.asarray(t), x, behind / behind[-1])
+
+
+ACROSS = (np.arange(200) + .5) / 2000  # points of a pixel, from its left
+
+
+def test_a_soft_edge_is_a_round_kernels_share(tmp_path):
+    # Its right side at x = 1, 2 wide; a corner there at (1, 2). Two that hang on nothing else: one stretched, one by a third places.
+    half = edged(box(-7, -3, 1, 2), 2.)
+    image = drawn(tmp_path, half)
+    for x in (-.3, 0, .5, .9, 1, 1.4, 1.9, 2.1):
+        close(at(image, x, -.5), over((1, 1, 1), np.mean(straight((x + ACROSS - 1) / 2))))
+    # About the corner a point sees a quarter of its disc: the mean of the four pixels there is that but for what bends.
+    corner = np.mean([at(image, x, y)[0] for x in (.9, 1) for y in (1.9, 2)])
+    assert abs(corner - over((1, 1, 1), .25)[0]) < 2e-3
+
+
+def test_a_soft_edge_is_round_on_the_frame_and_as_wide_as_its_places_say(tmp_path):
+    wide = edged(box(-1.5, -12, 0, 12), .5)
+    wide.scale = (4., 1., 1.)  # of the same area: a disc twice as wide
+    image = drawn(tmp_path, wide)
+    for x in (-.4, -.1, 0, .3):
+        close(at(image, x, 0), over((1, 1, 1), np.mean(straight(x + ACROSS))))
+    image = drawn(tmp_path, edged(box(-7, -20, 0, 20), 1., (0, 3, 2.), (0, -3, 0)))
+    y = .5 + ACROSS[:, None]
+    near, far = 1 / (ACROSS**2 + (y - 3)**2), 1 / (ACROSS**2 + (y + 3)**2)
+    close(at(image, 0, .5), over((1, 1, 1), np.mean(straight(ACROSS / (2 * near / (near + far))))))
+    close(at(image, 0, -3.1), over((1, 1, 1), 0), atol=2e-3)
+    close(at(image, -.1, -3.1), over((1, 1, 1), 1), atol=2e-3)
+
+
+def test_colours_across_an_edge(tmp_path):
+    p = edged(box(-7, -20, 0, 20, (1, .5, 1)), 2., colors=((0, (1, 1, 1), 1), (.5, (1, .5, 0), .8), (1, (0, 0, 0), .4)), ends=(-.5, .5))
+    image = drawn(tmp_path, p)
+    close(at(image, -3, 0), (1, .5, 1))
+    for x in (-.9, -.5, .3, .9):
+        t = (x + ACROSS) / 2 + .5
+        alpha = np.interp(t, (0, .5, 1), (1, .8, .4))
+        color = [np.interp(t, (0, .5, 1), c) for c in ((1, 1, 0), (.5, .25, 0), (1, 0, 0))]
+        close(at(image, x, 0), [np.mean(a * alpha + g * (1 - alpha)) for a, g in zip(color, GROUND)])
+    close(at(image, 1, 0), GROUND)  # past the end nothing, though the last stop isn't clear
+
+
+def test_a_grain_moves_the_depth(tmp_path):
+    g = 178 / 255
+    image = drawn(tmp_path, edged(box(-7, -20, 0, 20), 2., light=178, strength=.4))
+    for x in (-.9, -.5, .1, .3):
+        t = np.clip(((x + ACROSS) / 2 + .4 * (g - .5)) / .6, -.5, .5)
+        close(at(image, x, 0), over((1, 1, 1), np.mean(straight(t))))
+    image = drawn(tmp_path, edged(box(-7, -20, 0, 20), 2., light=178, strength=1.))
+    ends = 2 * (.5 - g)  # -0.396: hard there
+    close(at(image, -.5, 0), (1, 1, 1))
+    close(at(image, -.3, 0), GROUND)
+    close(at(image, -.4, 0), over((1, 1, 1), (ends + .4) / .1))
+
+
+def test_a_grain_between_a_gradients_colours(tmp_path):
+    g = 178 / 255
+    for strength in (.4, 1.):
+        fill = gradient((.25, (0, 0, 0), 1), (.75, (1, .5, 0), 1), ends=((-4, 0, 0), (4, 0, 0)))
+        grain(fill, 178, strength)
+        image = drawn(tmp_path, paint(box(-4, -1, 4, 1), fill))
+        for x in (-3, -1.9, -1, -.8, -.7, 0, 1.2, 1.9, 3):
+            f = np.clip((x + ACROSS + 2) / 4, 0, 1)
+            f = np.clip(.5 + (f - .5 + .4 * (g - .5)) / .6, 0, 1) if strength < 1 else (f + g >= 1) * 1.
+            close(at(image, x, 0), np.mean(f) * np.array((1, .5, 0)), atol=2e-4 if strength < 1 else 6e-3)
+    # A way that ends at a hard stop ends in its own colour.
+    fill = gradient((0, (0, 0, 0), 1), (.5, (1, 1, 1), 1), (.5, (1, 0, 0), 1), (1, (0, 0, 1), 1), ends=((-4, 0, 0), (4, 0, 0)))
+    grain(fill, 178, 1.)
+    image = drawn(tmp_path, paint(box(-4, -1, 4, 1), fill))
+    for x, color in ((-3, (0, 0, 0)), (-1, (1, 1, 1)), (1, (1, 0, 0)), (3, (0, 0, 1))):
+        close(at(image, x, 0), color)
+
+
+def test_a_group_apart_fades_as_one_picture(tmp_path):
+    both = N.Group(box(-2, -1, 1, 1, (1, 0, 0)), box(-1, -1, 2, 1, (0, 1, 0)))
+    both.isolate, both.opacity = True, .5
+    above = N.Group(both)
+    above.opacity = .5
+    image = drawn(tmp_path, above)
+    close(at(image, 0, 0), over((0, 1, 0), .25))  # the red doesn't show through
+    close(at(image, -1.5, 0), over((1, 0, 0), .25))
+
+
+PICTURE = np.array([[[255, 0, 0, 255], [0, 255, 0, 255], [0, 0, 255, 255], [255, 255, 255, 255]],
+                    [[0, 0, 0, 255], [51, 102, 153, 128], [255, 255, 0, 0], [0, 255, 255, 255]],
+                    [[17, 34, 51, 255], [68, 85, 102, 255], [119, 136, 153, 255], [170, 187, 204, 255]]], dtype=np.uint8)
+
+
+def shown(p, *args, place=None, unit="user", **kw):
+    image = N.ImagePaint(*args, **kw)
     p.add(image)
-    p.fill_paint = N.PaintUse(image)
-    assert "an image" in refused(tmp_path, p)
+    p.fill_paint = N.PaintUse(image, place, unit)
+    return p
+
+
+def pixel_over(rgba, below=GROUND, alpha=1.):
+    return over([v / 255 for v in rgba[:3]], alpha * rgba[3] / 255, below)
+
+
+def test_an_image_on_the_pixel_grid_shows_its_own_bytes(tmp_path):
+    # Four pixels by three, 0.4 x 0.3, its first row on top; beyond it the edge's pixels, or itself again or mirrored.
+    pad = shown(box(-1, -1, 1, 1), PICTURE, place=(.4, 0, 0, .3, 0, 0))
+    again = shown(box(2, -1, 4, 1), PICTURE, place=(.4, 0, 0, .3, 2, 0), wrap=("repeat", "reflect"), pixelated=True)
+    veil = shown(box(-4, -1, -2, 1, (1, .5, 0)), PICTURE, place=(.4, 0, 0, .3, -4, 0), tinted=True)
+    veil.fill_opacity = .5
+    image = drawn(tmp_path, pad, again, veil)
+    for row in range(3):
+        for column in range(4):
+            x, y = .1 * column, .1 * (2 - row)
+            close(at(image, x, y), pixel_over(PICTURE[row, column]))
+            close(at(image, 2 + x + .4, y), pixel_over(PICTURE[row, column]))
+            close(at(image, 2 + x + 1.2, y - .3), pixel_over(PICTURE[2 - row, column]))
+            close(at(image, -4 + x, y), over((1, .5, 0), .5 * PICTURE[row, column, 3] / 255))
+    close(at(image, .7, .1), pixel_over(PICTURE[1, 3]))
+    close(at(image, -.5, .8), pixel_over(PICTURE[0, 0]))
+
+
+def cubic(t):
+    """Catmull and Rom's weights by the distance from a pixel's centre."""
+    t = np.abs(t)
+    return np.where(t < 1, 1.5 * t**3 - 2.5 * t**2 + 1, np.where(t < 2, -.5 * t**3 + 2.5 * t**2 - 4 * t + 2, 0))
+
+
+def smooth(u, v):
+    """PICTURE at (u, v) in its pixels, premultiplied; its edges go on."""
+    flat = PICTURE / 255.
+    flat = np.concatenate([flat[..., :3] * flat[..., 3:], flat[..., 3:]], -1)
+    row, column = np.arange(-20, 24), np.arange(-20, 24)
+    whole = flat[np.clip(row, 0, 2)][:, np.clip(column, 0, 3)]
+    c = np.einsum("...i,...j,ijk->...k", cubic(v[..., None] - row - .5), cubic(u[..., None] - column - .5), whole)
+    alpha = np.clip(c[..., 3:], 0, 1)
+    return np.concatenate([np.clip(c[..., :3], 0, alpha), alpha], -1)
+
+
+def test_an_image_larger_and_smaller_than_its_pixels(tmp_path):
+    large = shown(box(-4, 0, 0, 3), PICTURE, unit="box")  # ten of the frame's pixels to one of its own
+    small = shown(box(1, 0, 2, 1), PICTURE, place=(.15, 0, 0, .1, 1, 0))  # 8/3 of its pixels across to one, and 3 down
+    squares = shown(box(3, 0, 5, 1), PICTURE, place=(.15, 0, 0, .1, 3, 0), pixelated=True)
+    image = drawn(tmp_path, large, small, squares)
+    one = lambda c: c[:3] + (1 - c[3]) * np.array(GROUND)
+    for i, j in [(0, 0), (7, 12), (14, 14), (22, 17), (39, 29)]:  # a pixel right, and down from the top
+        close(at(image, -4 + i / 10, 3 - (j + 1) / 10), one(smooth(np.array((i + .5) / 10), np.array((j + .5) / 10))))
+    along = lambda s: (np.arange(400) + .5) / 400 * s - s / 2
+    for i in range(3):
+        u, v = np.meshgrid((i + .5) * 8 / 3 + along(math.sqrt((8 / 3)**2 - 1)), 1.5 + along(math.sqrt(8.)))
+        close(at(image, 1 + i / 10, 0), one(smooth(u, v).mean((0, 1))), 1e-3)
+    # Of the pixelated one's top pixel each row has a third, its first column 3/8, 3/8 the next and 2/8 the third.
+    flat = np.concatenate([PICTURE[..., :3] / 255. * (PICTURE[..., 3:] / 255.), PICTURE[..., 3:] / 255.], -1)
+    close(at(image, 3, 0), one(np.einsum("ijk,j->k", flat, [3 / 8, 3 / 8, 2 / 8, 0]) / 3))
 
 
 def erfs(x, sigma):
@@ -261,6 +456,37 @@ def test_a_blurred_picture_is_its_source_spread_where_it_lies(tmp_path):
     close(at(image, 6.2, 1.5), GROUND)
 
 
+def test_a_paint_is_opaque_to_an_inverse_picture(tmp_path):
+    # Beside one another, each the source of an inverse picture that isn't blurred, which paints all of a blue box but where it is.
+    def faint():
+        p = box(-1, -1, 1, 1, (1, 0, 0), .3)
+        return p
+
+    fades = N.Group(faint())
+    fades.opacity = .5
+    glass = paint(box(-1, -1, 1, 1), gradient((0, (1, 1, 1), .2), (1, (1, 1, 1), .6), ends=((-1, 0, 0), (1, 0, 0))))
+    halo = paint(box(-1, -1, 1, 1, opacity=.5), gradient((0, (1, 1, 1), 0), (1, (1, 1, 1), .4), ends=((-1, 0, 0), (1, 0, 0))))
+    washed = edged(faint(), .4, colors=((0, (0, 0, 0), .2), (1, (0, 0, 0), .1)))
+    shown_ = []
+    for k, source in enumerate((faint(), fades, glass, halo, washed)):
+        source = N.Group(source)
+        source.group_part = fb.Part.Source
+        source.translation = (3. * k - 6, 0., 0.)
+        less = N.SoftPicture(source, tinted=True, inverse=True)
+        around = box(3 * k - 7.4, -1.4, 3 * k - 4.6, 1.4, (0, 0, 1))
+        around.add(less)
+        around.fill_paint = N.PaintUse(less)
+        shown_ += [source, around]
+    image = drawn(tmp_path, *shown_)
+    close(at(image, -6, 0), GROUND)
+    close(at(image, -3, 0), over((0, 0, 1), .5))
+    close(at(image, .5, 0), GROUND)
+    for x in (2.2, 3, 3.7):
+        close(at(image, x, 0), over((0, 0, 1), 1 - (x + .05 - 2) / 2))
+    close(at(image, 6, 0), GROUND)
+    close(at(image, 7, 0), over((0, 0, 1), 1 - np.mean(straight(ACROSS / .4))))
+
+
 def test_a_picture_that_is_not_blurred_is_sharp(tmp_path):
     lamp = N.Group(box(-1, -1, 1, 1, (1, 0, 0)), box(0, -1, 2, 1, (0, 1, 0)), line([(-1, 0), (0, 0)], (1, 1, 1), .4))
     lamp.group_part, lamp.opacity = fb.Part.Source, .5
@@ -268,7 +494,15 @@ def test_a_picture_that_is_not_blurred_is_sharp(tmp_path):
     seen = box(-1, -1, 1, 0, (0, 0, 0))
     seen.add(soft)
     seen.fill_paint, seen.fill_opacity = N.PaintUse(soft), .5
-    image = drawn(tmp_path, lamp, seen)
+    less = N.SoftPicture(lamp, tinted=True, inverse=True)
+    around = box(-1, -3, 3, .5, (0, 0, 1))
+    around.add(less)
+    around.fill_paint = N.PaintUse(less)
+    around.z_index = -1.
+    beside = N.Group(around)
+    beside.translation = (4., 0., 0.)  # the picture stays where its source lies
+    image = drawn(tmp_path, lamp, seen, beside)
+    close(at(image, 3, 0), over((0, 0, 1), .5))  # the source's fade is on what is painted
     close(at(image, -.5, -.5), over((1, 0, 0), .25))
     close(at(image, .5, -.5), over((0, 1, 0), .25))  # as one: the red doesn't show through
     close(at(image, -.5, -.2), over((1, 1, 1), .25))
@@ -332,6 +566,19 @@ def test_the_record_holds_traced_curves_wherever_they_are(tmp_path):
     close(told(lamp, seen), (1, 3))  # shown three times as large as where it lies
 
 
+def test_a_sharp_picture_of_an_image_is_read_at_points(tmp_path):
+    lamp = shown(box(0, -1, 2, 1), PICTURE, place=(.4, 0, 0, .3, 0, 0))
+    lamp.group_part = fb.Part.Source
+    soft = N.SoftPicture(lamp)
+    seen = box(-3, -3, 3, 3)
+    seen.add(soft)
+    seen.fill_paint = N.PaintUse(soft)
+    image = drawn(tmp_path, lamp, seen)
+    u, v = np.meshgrid(1 + (np.arange(200) + .5) / 200, 1 + (np.arange(200) + .5) / 200)
+    c = smooth(u, v).mean((0, 1))
+    close(at(image, .1, .1), c[:3] + (1 - c[3]) * np.array(GROUND), 1e-3)
+
+
 def test_a_sharp_picture_that_has_no_size_yet_is_nothing(tmp_path):
     lamp = box(-1, -1, 1, 1, (1, 0, 0))
     lamp.group_part = fb.Part.Source
@@ -386,3 +633,45 @@ def test_what_leaves_its_card_is_named(tmp_path):
     leaves.translation = (0., 0., .5)
     frame = made(tmp_path, N.Group(leaves, embedding="planar_in_world"), N.Camera())
     assert "off its card's plane" in ran(JUDGE, *frame, "--cards", 10, "--local", "0,0", status=3)
+
+
+def test_a_node_painted_beside_another(tmp_path):
+    # A sword of two parts, faded as one, goes between a palm and its thumb.
+    palm, thumb = box(-6, 1, -3, 3, (1, 1, 1)), box(-5, 1, -4, 3, (0, 0, 1))
+    sword = N.Group(box(-7, 1, -4.5, 3, (1, 0, 0)), box(-7, 1, -5.5, 3, (0, 1, 0)), key="sword")
+    sword.isolate, sword.opacity, sword.z_index = True, .5, 7
+    hand = N.Group(palm, thumb)
+    sword.paint_order = sword.beside(thumb, behind=True)
+    # It shows as the group does in which it stands, and keeps what fades the one that it left.
+    a, c = box(-1, 1, 1, 3, (1, 0, 0)), box(0, 1, 2, 3, (0, 1, 0))
+    picture, own = N.Group(a), N.Group(c)
+    picture.layer_opacity = own.layer_opacity = .5
+    c.paint_order = c.beside(a)
+    # What holds both fades it once, whether its place is in a group of its own or it comes from one.
+    h, k = box(3, 1, 5, 3, (1, 0, 0)), box(4, 1, 6, 3, (0, 1, 0))
+    into, out = N.Group(h), N.Group(k)
+    into.isolate = out.isolate = True
+    k.paint_order = k.beside(h)
+    both = N.Group(out, into)
+    both.opacity = .5
+    m, n = box(3, -3, 5, -1, (1, 0, 0)), box(4, -3, 6, -1, (0, 1, 0))
+    left = N.Group(n)
+    left.isolate = True
+    n.paint_order = n.beside(m)
+    open_one = N.Group(left, N.Group(m))
+    open_one.opacity = .5
+    # A hidden node keeps the place.
+    gone, seen, last = box(-6, -3, -4, -1), box(-6, -3, -4, -1, (1, 0, 0)), box(-6, -3, -5, -1, (0, 0, 1))
+    gone.visible = 0
+    last.paint_order = last.beside(gone)
+    image = drawn(tmp_path, sword, hand, own, picture, both, open_one, last, gone, seen)
+    close(at(image, -6.5, 2), over((0, 1, 0), .5))
+    close(at(image, -5.8, 2), over((0, 1, 0), .5, (1, 1, 1)))
+    close(at(image, -5.2, 2), over((1, 0, 0), .5, (1, 1, 1)))
+    close(at(image, -4.8, 2), (0, 0, 1))
+    close(at(image, .5, 2), over((.5, .5, 0), .5))
+    close(at(image, 1.5, 2), over((0, 1, 0), .25))
+    close(at(image, 4.5, 2), over((0, 1, 0), .5))
+    close(at(image, 5.5, 2), over((0, 1, 0), .5))
+    close(at(image, 4.5, -2), over((0, 1, 0), .5, over((1, 0, 0), .5)))
+    close(at(image, -5.5, -2), (1, 0, 0))

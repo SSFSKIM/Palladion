@@ -9,19 +9,24 @@ binding itself; a released channel leaves it alone.
 from __future__ import annotations
 
 import copy
+from functools import partial
+from types import SimpleNamespace
+
+import numpy as np
 
 from palladion import expr as X
 from palladion.mobject import plain_reads
 from palladion.mobject.animate import AnimationBuilder, _StyleRead
 from palladion.mobject.effects import restate
 from palladion.mobject.handle import settling
-from palladion.mobject.frame import add, linear_of, mul
-from palladion.mobject.membership import reachable, scene_affine, scene_linear
+from palladion.mobject.frame import Frame, add, affine_vector, inverse, linear_of, matmul3, mul
+from palladion.mobject.lowering import _chain, _not_turned, _plane_turn_only
+from palladion.mobject.membership import owner_of, reachable, scene_affine, scene_linear
 from palladion.mobject.style import undrawn_field
 from palladion.mobject.typeset import Typeset
 
 from .animation import TRANSFORM, Parallel
-from .mapped import Move, maps
+from .mapped import Move, maps, moves_what_swings
 
 _UNKNOWN = plain_reads._NotNumbers
 _HELD = ("moves a live value that another animation of its play holds (suspend_mobject_updating=True), and "
@@ -40,7 +45,9 @@ def _world(h, component):
         return float(col == 3)
     if col < 3:
         M, A = linear_of(h.node), scene_linear(h)
-        return (M if A is None else A @ M)[row, col]
+        return (M if A is None else matmul3(A, M))[row, col]
+    if isinstance(h, Typeset):
+        h._typeset_frame()  # a text stands about its ink's middle from the first read of where it stands
     t = h.node.base("translation")
     above = scene_affine(h)
     if above is None:
@@ -50,6 +57,114 @@ def _world(h, component):
     for k in range(3):
         value = add(value, mul(A[row, k], t[k]))
     return value
+
+
+def _own(h, t):
+    node = h.node
+    if t.channel == "world":
+        col, row = divmod(t.component, 4)
+        return linear_of(node)[row, col]
+    held = {p: node.base(p) for p in TRANSFORM}
+    try:
+        node.translation, node.rotation, node.angle, node.scale = (0., 0., 0.), (0., 0., 0., 1.), 0., (1., 1., 1.)
+        return plain_reads._box_component(h, t.channel, t.component)
+    finally:
+        for p, v in held.items():
+            setattr(node, p, v if len(_components(v)) > 1 else _components(v)[0])
+
+
+def _edited(node, read, **held):
+    """What `read()` gives with other values of `node`'s own."""
+    before = {p: node.base(p) for p in held}
+    try:
+        for p, v in held.items():
+            setattr(node, p, v)
+        return read()
+    finally:
+        for p, v in before.items():
+            setattr(node, p, v if len(_components(v)) > 1 else _components(v)[0])
+
+
+def together(state, cuts, lengths) -> list | None:
+    """What edits that start together leave of the places, turns and sizes that more than one of them moves, by the
+    compile's own rule (`moves.Together`): `(handle, property, value, False)` of each. `lengths` are how many frames they
+    last. None where one makes another stand still."""
+    from . import moves
+
+    def at(c, cut, p, *cur):
+        ended = not isinstance(p, X.Expr) and p == 1.
+        if not isinstance(p, X.Expr) and 0. < p < 1. and not cut.first:  # a wrapper has a clock of its own
+            cut.reason = "goes by where another animation of the play has brought its object on the way"
+            raise _UNKNOWN
+        return tuple(c.finish(cur) if c.finish is not None and ended else c.value(p, cur))
+
+    edits, of, handles = [], {}, {}
+    for i, (cut, length) in enumerate(zip(cuts, lengths, strict=True)):
+        handles.update(cut.handles)
+        edit = moves.Edit(cut.item, None, 0, length, index=i, by=(cut.item,))
+        for c, alone in cut.changes:
+            edit.takes(c.node, c.prop, partial(at, c, cut), adds=c.adds, alone=alone)
+            if c.stops is not None:
+                return None
+        edits.append(edit)
+        of[id(edit)] = cut
+
+    def start(node, prop):
+        h = handles[id(node)]
+        pose = state.state(h)
+        if prop == "translation" and isinstance(pose, Typeset):
+            pose._typeset_frame()
+        if (mark := state.unknown.get(id(h))) and prop in mark.fields:
+            raise _UNKNOWN
+        return _components(pose.node.base(prop))
+
+    def capture(edit, e):
+        got = of[id(edit)]._capture(e)
+        return e if got is None else got
+
+    def place(edit, node):
+        pose = state.state(handles[id(node)])
+        at = _edited(pose.node, lambda: [plain_reads._box_component(pose, "anchor_box", i) for i in range(3)],
+                     scale=(0., 0., 0.))
+        if (above := scene_affine(pose)) is None:
+            return at
+        return affine_vector(inverse(above[0]), [add(a, mul(-1., b)) for a, b in zip(at, above[1], strict=True)], (0., 0., 0.))
+
+    def box(edit, r, linear):
+        pose = state.state(handles[id(r.node)])
+        node = pose.node
+        turned = node.copy()
+        Frame(turned).edit(np.asarray(linear, dtype=float), node.base("translation"), None)
+        return _edited(node, lambda: plain_reads._box_component(pose, r.channel, r.component),
+                       **{p: turned.base(p) for p in TRANSFORM if p != "translation"})
+
+    out = []
+    found = SimpleNamespace(start=start, capture=capture, place=place, box=box)
+    for nid in dict.fromkeys(n for e in edits for n in e.nodes):
+        mine = [e for e in edits if nid in e.nodes]
+        if len(mine) < 2:
+            continue
+        node, h = mine[0].nodes[nid], handles[nid]
+        props = dict.fromkeys(p for e in mine for n, p in e.values if n == nid)
+        pose = {}
+        if any((nid, p) in e.values.keys() - e.alone.keys() for e in mine for p in props):
+            try:
+                pose = moves.Together(node, mine, found).pose(when=moves.END)
+            except _UNKNOWN:
+                pass
+            except Exception as e:  # noqa: BLE001 - a box that is not known at the script's line
+                cuts[-1].reason = f"could not be followed at the script's line ({type(e).__name__}: {e})"
+        for prop in props:
+            alone = [e for e in mine if (nid, prop) in e.alone]
+            if not alone:
+                value = pose.get(prop) or (None,) * getattr(type(node), prop).components
+                out.append((h, prop, tuple(None if v is None else cuts[0]._number(v) for v in value), False))
+            elif len(alone) > 1:  # edits of what it follows, which the compile takes only where each is by itself
+                base = _components(state.state(h).node.base(prop))
+                ends = [next(v for x, p, v, _ in of[id(e)].writes if x is h and p == prop) for e in alone]
+                out.append((h, prop, tuple(None if None in vs else sum((add(v, mul(-1., b)) for v in vs), b)
+                                           for b, *vs in zip(base, *ends, strict=True)), False))
+    return out
 
 
 class Cut:
@@ -64,6 +179,7 @@ class Cut:
         self.handles = {}
         self.cache = {}
         self.reason = ""
+        self.changes = []  # those of a place, a turn or a size, each with how it is written where not by a clip
         with settling(), plain_reads.Off(), plain_reads.at_cut(state, self):
             self.writes = list(self._writes())
 
@@ -81,10 +197,18 @@ class Cut:
             return record[key]
         if not t.captured:
             return None  # resolve live controls together, including those in captured boxes
+        if t.channel == "property" and "_follows" in t.node.__dict__:  # a figure's (`rig.reads.write`): nothing but its expressions
+            return X.lift(_components(t.node.base(t.node.property_names()[t.property]))[t.component])
         h = self.handles.get(id(t.node))
-        if t.frame is not None or h is None:
+        if h is None and getattr(type(owner := getattr(t.node, "_palladion_owner", None)), "_SETS_VALUES", False):
+            h = owner  # a figure, which its joints read for its place alone
+        if h is None:
             raise _UNKNOWN
         start = self.state.state(h)
+        own = t.frame is not None  # what the node itself holds: its turn and size, or its box in its own coordinates
+        if own and not (t.frame is t.node.parent and t.component < 12 if t.channel == "world" else
+                        t.frame is t.node and owner_of(start) is None):
+            raise _UNKNOWN
         if t.channel == "property":
             prop = t.node.property_names()[t.property]
             mark = self.state.unknown.get(id(h))
@@ -106,7 +230,9 @@ class Cut:
         if not linear and (placed := _placed(h)) is not None and not _moves_whole(self.item.mobjects[0], placed):
             self.reason = _placed_why(h, placed)
             raise _UNKNOWN
-        if world:
+        if own:
+            value = _own(start, t)
+        elif world:
             value = _world(start, t.component)
         elif t.channel in ("points_box", "anchor_box"):
             value = plain_reads._box_component(start, t.channel, t.component)
@@ -175,6 +301,11 @@ class Cut:
             except _UNKNOWN:
                 yield None
 
+    def _mapped(self, h, change, item) -> tuple:
+        if change.prop in TRANSFORM:
+            self.changes.append((change, "MAP"))
+        return h, change.prop, tuple(self._map(h, change, item)), False
+
     def _writes(self):
         from palladion.animation.movement import MoveAlongPath
         from palladion.paint.node import nodes_of
@@ -186,8 +317,8 @@ class Cut:
         item = copy.copy(self.item)
         if isinstance(item, AnimationBuilder):
             # _decide proved the chain ends at full progress, including
-            # when a wrapper changed its rate.
-            vars(item)["rate_func"] = lambda p: 1.
+            # when a wrapper changed its rate. On its way it is asked for beside another (`together`).
+            vars(item)["rate_func"] = lambda p, rate=item.rate_func: 1. if not isinstance(p, X.Expr) and p == 1. else rate(p)
             chain = item
         else:
             item._prepare()
@@ -197,7 +328,7 @@ class Cut:
             chain = getattr(item, "target", None)
 
         self.casts = []
-        family = reachable(item._handles())
+        family = reachable([*item._handles(), *([t] if (t := vars(item).get("tracker")) is not None else ())])
         self.handles = {id(h.node): h for h in _contributors(family) if h.node is not None}
         inner = {id(n): h for h in self.handles.values() for n in nodes_of(h.node)}
         if chain is not None:
@@ -205,16 +336,15 @@ class Cut:
                 h = v._real
                 if h.node is not None:
                     self.handles[id(h.node)] = h
-                self.casts += [(h, *said) for said in v.__dict__.get("_says", ())]
+                self.casts += [(h, *said) for said in v.__dict__.get("_casts_become", ())]
                 for prop in v.__dict__.get("_undrawn_paint", ()):
                     record, key = undrawn_field(v, prop)
                     yield h, prop, tuple(map(self._number, _components(record[key]))), True
-        historical = self.state._scene().frame_clock == "manim"
         for change in item.changes():
             if change.node.casts is not None or change.node.parent is not None and change.node.parent.casts is not None:
                 continue  # of a shadow, a glow or a blur: said again of the state (`publish`)
             if id(change.node) in inner:  # a colour of a shape's gradient
-                if resumes_binding(change.node, change.prop, historical=historical):
+                if resumes_binding(change.node, change.prop):
                     continue  # it follows a value, which comes back at the end
                 h, shadow = inner[id(change.node)], self.state.inner(inner[id(change.node)], change.node)
                 start = _components(shadow.base(change.prop))
@@ -222,16 +352,25 @@ class Cut:
                 yield h, (change.node, change.prop), tuple(map(self._number, to)), False
                 continue
             h = self.handles[id(change.node)]
-            if resumes_binding(change.node, change.prop, historical=historical):
+            if change.from_scene and any(not _plane_turn_only(n) for n in _chain(self.state.state(h).node)):
+                raise NotImplementedError(f"it turns {h!r} in the scene, inside what an earlier line stretched unevenly")
+            if change.stretches and any(not _not_turned(n) for n in _chain(self.state.state(h).node)):
+                raise NotImplementedError(f"it stretches {h!r} along the scene's axes, inside what an earlier line turned")
+            if resumes_binding(self.state.state(h).node, change.prop):
                 held = self.held.get(id(change.node), False)
-                if historical or held or not maps(item, change.prop):
+                if held or not maps(item, change.prop):
                     continue  # the live value comes back at the end
                 if held is None:
                     self.reason = self.reason or _HELD
                     yield h, change.prop, (None,) * len(_components(change.node.base(change.prop))), False
                 else:
-                    yield h, change.prop, tuple(self._map(h, change, item)), False
+                    yield self._mapped(h, change, item)
                 continue
+            if moves_what_swings(item, change):
+                yield self._mapped(h, change, item)
+                continue
+            if change.prop in TRANSFORM:
+                self.changes.append((change, None))
             yield h, change.prop, tuple(map(self._number, self._end(h, change))), False
 
     def publish(self):
@@ -239,6 +378,6 @@ class Cut:
             for h, prop, result, style in self.writes:
                 self.state.settle_field(self.item, h, prop, result, style, self.reason)
             for h, kind, given, changes in self.casts:
-                restate(self.state.touch(h), kind, given, changes)
+                restate(self.state.touch(h), kind, given, changes, h)
             for placed in vars(self.item).get("_placed_in", ())[-1:]:  # what `place_in` leaves an object knowing
                 placed.settle(self.state, self.item.mobjects[0])

@@ -228,7 +228,25 @@ ExternalOutcome run_external_steps(const SceneEvaluator& evaluator, std::span<co
     return true;
   };
 
-  // -- the four states (the stage page, section 4, part 4)
+  // -- the four states (the stage page, section 4, part 4), as the pieces' domain sees them at its own time
+  std::uint32_t domain = 0;
+  if (!e.domains.empty()) {
+    bool first = true;
+    for (const ExternalClipPlan& x : plan) {
+      if (x.heartbeat) continue;  // of the scene's own, and nothing reads it
+      const std::uint32_t its = e.domain_of[x.clip.node];
+      if (!std::exchange(first, false) && its != domain) {
+        const std::uint32_t opens = std::uint32_t(e.domains[its ? its : domain].node);
+        at_clip(d, ir::code("OWN_TIME_UNSUPPORTED"), comp, x.clip,
+                subject(comp, x.clip.node, x.clip.property) + " is stepped by an updater that Python runs, as others are, and " +
+                    node_name(comp, opens) + " keeps time of its own: updaters that Python runs stand all inside it or all outside "
+                    "it, for now");
+        out.kind = ExternalOutcome::Kind::Refused;
+        return out;
+      }
+      domain = its;
+    }
+  }
   StateScene scenes[4];
   StateScene* cur = &scenes[0];      // shown at k
   StateScene* prev = &scenes[1];     // shown at k - 1
@@ -285,11 +303,11 @@ ExternalOutcome run_external_steps(const SceneEvaluator& evaluator, std::span<co
                      : st == ReadState::Shown   ? cur
                                                 : prev;
     const std::int64_t f = st == ReadState::ShownBefore ? k - 1 : k;
-    if (sc->frame != f) sc->reset(e, f);
     const std::int64_t t = e.grid.frame_start(f);
     const Activation activation = st == ReadState::Left      ? Activation{t, nullptr, true}
                                   : st == ReadState::Capture ? Activation{t, nullptr, false}
                                                              : Activation{};
+    if (sc->frame != f) sc->reset(e, f, domain, activation);
     const std::shared_ptr<const ClipGraph::Walk> w = walk_for(st, k, r, reader);
     if (w)
       for (std::uint32_t pos : *w->steps) {
@@ -340,10 +358,11 @@ ExternalOutcome run_external_steps(const SceneEvaluator& evaluator, std::span<co
     const bool box = re.channel == S::ReadChannel::AnchorBox || re.channel == S::ReadChannel::PointsBox;
     bool ok = true;
     ir::Diagnostics why;
-    if (!reaches_no_later_bake(evaluator, re.node, box, why)) {
+    for (const std::uint32_t n : nodes_read(comp, re.node, re.channel, re.frame))
+      ok = reaches_no_later_bake(evaluator, at.node, n, box, why) && ok;
+    if (!ok) {
       for (const ir::Diagnostic& x : why.items())
         at_clip(d, *x.code, comp, at, as + read_name(r) + " reaches a bake made after the step stage: " + x.message);
-      ok = false;
     } else if (const auto trail = trails.of(ra)) {
       at_clip(d, ir::code("BAKE_INPUT_UNAVAILABLE"), comp, at,
               as + read_name(r) + " can take the geometry of the StepTrail " + node_name(comp, *trail) +
@@ -427,8 +446,7 @@ ExternalOutcome run_external_steps(const SceneEvaluator& evaluator, std::span<co
       const Memo m = todo.back();
       todo.pop_back();
       if (!seen.insert({m.track, m.clip, int(m.kind)}).second) continue;
-      const ClipGraph::Clip& c = graph.clip(m.track, m.clip);
-      if ((m.kind == Memo::Kind::End ? c.end : c.start) != k) continue;
+      if (graph.instant(m) != k) continue;
       const ClipGraph::Plan p = graph.plan(m);
       if (p.walk)
         for (std::uint32_t pos : *p.walk->steps) {
@@ -447,7 +465,7 @@ ExternalOutcome run_external_steps(const SceneEvaluator& evaluator, std::span<co
   for (const Piece& pc : pieces) {
     const StepClipPlan& p = pc.plan->clip;
     ir::Diagnostics why;
-    if (!reaches_no_later_bake(evaluator, p.node, false, why)) {
+    if (!reaches_no_later_bake(evaluator, p.node, p.node, false, why)) {
       for (const ir::Diagnostic& x : why.items())
         at_clip(d, *x.code, comp, p,
                 "the external StepClip on " + subject(comp, p.node, p.property) + " at " +
@@ -623,6 +641,10 @@ ExternalOutcome run_external_steps(const SceneEvaluator& evaluator, std::span<co
             std::optional<std::string> why =
                 read_entry_invalid(comp, key.node, key.channel, key.property, key.component, key.frame);
             if (!why && key.node == beats[0]->plan->clip.node) why = "it reads the heartbeat";
+            if (!why && key.channel == S::ReadChannel::Seen)
+              why = "it asks how a layer is seen (Seen), which a step answers only for a read that the package declares";
+            if (!why && key.channel == S::ReadChannel::PlaceIn)
+              why = "it asks for the place of one node in another (PlaceIn), which a step answers only for a read that the package declares";
             if (!why)  // the rules validate_expressions holds a declared read to (validate.h)
               switch (read_rule(comp, key.node, key.channel, key.property, key.frame)) {
                 case ReadRule::Fine: break;
@@ -767,7 +789,7 @@ ExternalOutcome run_external_steps(const SceneEvaluator& evaluator, std::span<co
       }
       // A belt (part 3 (c)): what this frame's states computed before the reply is computed again.
       for (StateScene* sc : {cur, left, capture})
-        if (sc->frame == k) sc->reset(e, k);
+        if (sc->frame == k) sc->frame = std::numeric_limits<std::int64_t>::min();  // made again when next asked for
       // F3's belt, after the ending reply: a clip ending at the cut whose end reaches an ending
       // piece whose last step changed it. Passing it proves nothing (BAKE_ANIMATION_INPUT is the
       // compile's).

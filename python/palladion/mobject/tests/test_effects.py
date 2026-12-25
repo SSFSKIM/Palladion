@@ -7,6 +7,7 @@ import pytest
 import palladion as P
 from palladion.core import nodes as N
 from palladion.ir import schema_fb as fb
+from palladion.mobject import effects
 
 
 def card(**kw):
@@ -62,7 +63,7 @@ def test_a_neon_tubes_middle_is_nearly_white() -> None:
     a, b = P.Circle(1, color=P.BLUE, glow=P.Glow(white=.65)), P.Square(glow=True)
     scene.add(a, b)
     *_, core = casts(a, "glow")
-    assert a._laid_over == [core.draws[0]] and core.draws[0].blend == fb.BlendMode.Normal and len(casts(b, "glow")) == 2
+    assert a._laid_over == [core.draws[0]] and core.draws[0].blend == fb.BlendMode.Atop and len(casts(b, "glow")) == 2
     assert scene.core.root.children.index(core.draws[0]) == scene.core.root.children.index(a.node) + 1
     scene.play(a.animate.set_glow(white=0), b.animate.set_glow(white=.5, strength=2))
     scene.play(P.Transform(a, b.copy().shift(P.UP)), b.animate.set_glow(False))
@@ -209,17 +210,54 @@ def test_what_turns_into_another_casts_what_both_do() -> None:
     assert scene.to_wire(at=.5) and scene.to_wire(at=1.5)
 
 
-def test_an_inner_shadow_lies_over_the_object_and_is_cut_from_its_shape() -> None:
+def test_an_inner_shadow_lies_on_the_object_alone(monkeypatch) -> None:
     scene = P.Scene()
     a = P.Square(fill_opacity=1, shadow=[P.Shadow(), P.Shadow(inner=True)])
     scene.add(a)
     (under,), (over,) = a._laid_under, a._laid_over
     assert scene.core.root.children[-3:] == [under, a.node, over]
-    shape, sheet = over.children
-    assert not shape.fill_paint.node.inverse and sheet.fill_paint.node.inverse
-    assert sheet.group_part == fb.Part.Mask and {n.fill_paint.node.source for n in (shape, sheet)} == {a.node}
+    assert over.fill_paint.node.inverse and over.blend == fb.BlendMode.Atop and over.fill_paint.node.source is a.node
+    seen, was = [], effects._together
+
+    def together(*args):
+        whole = was(*args)
+        seen.append([whole.isolate, *([c.isolate, *c.children] if type(c) is N.Group else c for c in whole.children)])
+        return whole
+
+    monkeypatch.setattr(effects, "_together", together)
+    assert scene.to_wire() and seen == [[True, under, [True, a.node, over]]]  # not on what the object throws beneath itself
     a.set_shadow(False)
     assert not a._laid_over and scene.core.root.children[-1] is a.node
+
+
+def test_a_shadow_atop_falls_on_what_the_layer_has_drawn_below() -> None:
+    """It stands right under its object, whether or not that has a group for what else it casts, and fades with it."""
+    seen_order = []
+    scene = P.Scene()
+    coat, plain, both = (card(z_index=k) for k in (1, 2, 3))
+    plain.set_shadow([P.Shadow(atop=True)])
+    both.set_shadow([P.Shadow(atop=True), P.Shadow()])
+    scene.add(man := P.Layer(both, plain, coat))
+    scene.play(P.FadeOut(both), P.FadeOut(plain))
+
+    def seen(core):
+        up = next(n for n in core.root.children if n.key == man.node.key)
+        z = lambda n: n.base("z_index")  # noqa: E731
+        shadows = [n for n in up.children if n.casts == "shadow"]
+        assert [(n.blend, z(n)) for n in shadows] == [(fb.BlendMode.Atop, 3.0), (fb.BlendMode.Atop, 2.0)]
+        after = [up.children[up.children.index(n) + 1] for n in shadows]
+        assert [n.type_name for n in after] == ["Whole", plain.node.type_name] and [n.casts for n in after[0].children] == ["shadow", None]
+        assert not isinstance(shadows[0].base("opacity"), float) and shadows[1].base("opacity") == 1 and not shadows[1].clips("opacity")  # the engine brings a plain object's own
+
+    compiled(scene, seen)
+    assert scene.to_wire(at=.5)
+    wide, near = card(shadow=P.Shadow(atop=True, blur=.3))._said_casts["shadow"][0]
+    assert wide.atop and near.atop and not wide.inner
+    a, b, scene = card(), card(shadow=[P.Shadow(atop=True)]), P.Scene()
+    scene.add(b, a)
+    b.node.paint_order = b.node.beside(a.node)  # and it goes where its object is drawn
+    compiled(scene, lambda core: seen_order.append([(n.order_by[0][0] is a.node, n.base("paint_order")) for n in core.root.children if n.order_by]))
+    assert seen_order == [[(True, 1.0)] * 2]
 
 
 def test_what_an_animation_left_is_read_and_copied_after_it() -> None:

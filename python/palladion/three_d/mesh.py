@@ -2,11 +2,21 @@
 
 from __future__ import annotations
 
-from palladion.core import Surface
-from palladion.theme.colors import BLUE
+import numpy as np
 
-from .coloring import SurfaceHandle, surface_color
-from .images import finish
+from palladion.core import Surface
+from palladion.theme.colors import BLUE, WHITE
+from palladion.theme.colors import color as _color
+
+from .coloring import SurfaceHandle, surface_look
+from .materials import refuse_beside
+
+
+def _linear(colors) -> np.ndarray:
+    """Colours as names, or an array of sRGB-encoded numbers, as rows of linear ones; a fourth number is an opacity."""
+    rows = colors.astype(float) if isinstance(colors, np.ndarray) and colors.ndim == 2 else np.array([_color(c) for c in colors], float)
+    c = rows[:, :3]
+    return np.concatenate([np.where(c <= 0.04045, c / 12.92, ((np.maximum(c, 0) + 0.055) / 1.055) ** 2.4), rows[:, 3:]], axis=1)
 
 
 class Mesh(SurfaceHandle):
@@ -16,14 +26,23 @@ class Mesh(SurfaceHandle):
     or one normal a vertex, as an imported model has them.
     `uvs` (n x 2, v upwards) says where on an image each vertex lies: `color`, `roughness` and `metalness` may each be an
     `ImagePaint`, and `normal` and `occlusion` are.
-    `color_by="height"` (or "x", "y") with `palette` and `color_range` colours it by value, as `ParametricSurface`."""
+    `opacity` below 1 lets light through; a closed mesh then shows its far side with `double_sided=True`.
+    `color_by="height"` (or "x", "y") with `palette` and `color_range` colours it by value, as `ParametricSurface`, and
+    `color_by=numbers`, one for each vertex, by those: a temperature, a pressure, a probability.
+    `vertex_colors` gives each vertex a colour of its own, a name or red, green and blue from 0 to 1, or all of them as an
+    array of n x 3; what lies between the vertices is mixed. `color` tints them.
+    `material` is a `ShaderMaterial`, which gives all of its look."""
 
     def __init__(self, vertices, faces, *, normals=None, crease: float | None = None, color=None, color_by=None, palette=None,
-                 color_range=None, uvs=None, metalness=0.0, roughness=0.5, normal=None, occlusion=None, double_sided: bool = False,
-                 casts_shadows: bool = True, key: str | None = None):
-        node = Surface(positions=vertices, indices=faces, normals=normals, crease=crease, double_sided=double_sided,
+                 color_range=None, vertex_colors=None, uvs=None, opacity=None, metalness=0.0, roughness=0.5, normal=None, occlusion=None, double_sided: bool = False,
+                 casts_shadows: bool = True, material=None, key: str | None = None):
+        if material is not None and vertex_colors is not None:
+            refuse_beside(type(self).__name__, "vertex_colors", material)
+        own = None if color_by is None or isinstance(color_by, str) or callable(color_by) else color_by
+        node = Surface(values=own, colors=None if vertex_colors is None else _linear(vertex_colors), positions=vertices, indices=faces, normals=normals, crease=crease, double_sided=double_sided,
                        casts_shadows=casts_shadows, key=key, type_name="Mesh", uvs=uvs)
-        surface_color(node, type(self).__name__, color=color, default=BLUE, color_by=color_by, palette=palette,
-                      color_range=color_range)
-        finish(node, type(self).__name__, metalness=metalness, roughness=roughness, normal=normal, occlusion=occlusion)
+        surface_look(node, type(self).__name__, material=material, color=color, default=BLUE if vertex_colors is None else WHITE, color_by=color_by, palette=palette,
+                     color_range=color_range, metalness=metalness, roughness=roughness, normal=normal, occlusion=occlusion)
+        if opacity is not None:
+            node.opacity = opacity
         super().__init__(node)

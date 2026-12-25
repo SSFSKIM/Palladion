@@ -7,6 +7,7 @@
 #include <cmath>
 #include <cstdint>
 #include <functional>
+#include <iterator>
 #include <limits>
 #include <map>
 #include <memory>
@@ -22,18 +23,23 @@
 
 #include "palladion/curve/path.h"
 #include "palladion/eval/captures.h"
+#include "palladion/eval/world_layers.h"
 #include "palladion/eval/curve_clip.h"
 #include "palladion/eval/expr_graph.h"
 #include "palladion/eval/expr_path.h"
+#include "palladion/eval/linear_path.h"
 #include "palladion/eval/expr_program.h"
 #include "palladion/eval/glyph_nodes.h"
 #include "palladion/eval/lattice_lines.h"
 #include "palladion/eval/morph_bake.h"
+#include "palladion/eval/paint_order.h"
 #include "palladion/eval/path_ops.h"
 #include "palladion/eval/path_place.h"
+#include "palladion/eval/plot.h"
 #include "palladion/eval/properties.h"
 #include "palladion/eval/reads.h"
 #include "palladion/eval/scene.h"
+#include "palladion/eval/tables.h"
 #include "palladion/eval/trail.h"
 
 namespace palladion::eval {
@@ -41,6 +47,15 @@ namespace palladion::eval {
 namespace S = palladion::schema;
 
 using Vec4 = std::array<double, 4>;
+
+/// What each step of a node takes of the node's own properties (scene.cpp run_step): its transform's (with its
+/// parent's world, and a Glyph's Choice, whose item's placement is in it), the linear part's among them, and its
+/// paint's (with its parent's, and those of the nodes it may be ordered by: Ordered).
+inline constexpr S::PropertyId kTransformProps[] = {S::PropertyId::Translation, S::PropertyId::Rotation,
+                                                    S::PropertyId::Angle, S::PropertyId::Skew, S::PropertyId::Scale};
+inline constexpr std::span<const S::PropertyId> kLinearProps = std::span(kTransformProps).subspan(1);
+inline constexpr S::PropertyId kPaintProps[] = {S::PropertyId::Visible, S::PropertyId::Opacity,
+                                                S::PropertyId::StrokeScale, S::PropertyId::Brightness};
 
 /// A Value read at an instant: a constant (also a time-independent expression,
 /// evaluated once), or an expression of time.
@@ -92,6 +107,27 @@ struct ClipMemo {
   std::shared_ptr<const EvaluatedPath> warp_fixed;
 };
 
+/// A node with entries (package.fbs Node.world), at its place in ClipGraph::layers.
+struct LayerPrep {
+  std::uint32_t node = 0;
+  struct Entry {
+    S::Stands stands = S::Stands::World;
+    bool as_seen = false, blurred = false;
+    std::array<double, 2> anchor{};
+    std::int64_t moment = 0;  // the frame whose camera it is laid out for
+  };
+  std::vector<Entry> entries;
+};
+/// What the evaluator computes once per entry, when first asked (captures.h): how it is laid out, and what its node's
+/// Distance was just before.
+struct LayoutMemo {
+  std::once_flag laid_once, before_once;
+  std::atomic<bool> made[2] = {false, false};  // Layout, Before
+  LaidOut laid;
+  double before = 0;
+  std::string fault;  // why it is laid out nowhere, and `laid` is nothing; empty where it is
+};
+
 struct ClipEval;
 /// The clips an evaluation leaves out (captures.h): none for a frame (state 3);
 /// for a computation at `before`, the clips that start then, zero-length steps
@@ -101,8 +137,19 @@ struct Activation {
   std::int64_t before = std::numeric_limits<std::int64_t>::min();
   const ClipEval* self = nullptr;
   bool steps = false;
+  /// The clips that give the values, and a layout's pose or travel, are those in force at this instant, whichever one is
+  /// evaluated (ReadsAhead).
+  std::optional<std::int64_t> as_of = std::nullopt;
   bool leaves_out(const ClipEval& c) const;
 };
+
+/// A domain's instant as an activation, and the reverse.
+inline Activation activation_of(const DomainState& d) { return {d.before, d.self, d.steps, d.as_of}; }
+inline DomainState state_of(std::int64_t t, const Activation& a) {
+  DomainState out;
+  out.time = t, out.before = a.before, out.self = a.self, out.steps = a.steps, out.as_of = a.as_of, out.made = true;
+  return out;
+}
 
 struct ClipEval {
   std::int64_t start = 0, end = 0;  // Flicks, half-open
@@ -145,7 +192,7 @@ struct ClipEval {
   /// asks of a running clip, and no more. A ProgressClip that reads neither time, its
   /// progress nor its elapsed time (progress_clip_varies): it is constant. A StepClip of a
   /// discrete property (C3 AD13) or a held one (`copies`): it changes at every frame's start and nowhere else, and so
-  /// holds only because shutter steps start at the frame's start (step_times; the preparer
+  /// holds from a frame's opening to its last shutter step, wherever the steps stand between (the preparer
   /// says so where it sets this). Every other running clip varies: a Tween, an ExprClip, a
   /// Spring's bake, a warp, a StepClip of any other property (mixed as a tween between its
   /// samples).
@@ -172,6 +219,7 @@ struct TrackEval {
 struct KernelInfo {
   ir::Hash hash;
   std::array<std::uint32_t, 3> outputs{};  // x, y, z in the kernel's graph
+  std::uint32_t value = kNone;             // there too, the number its colour follows (SurfaceValue::Formula)
   /// The kernel's Time and Read leaves in node order: kTimeLeaf, kReadLeaf | the
   /// read's index in the scene (C3 AD6), or the output of `values` it is; in the kernel a
   /// Read's index is its place here.
@@ -188,7 +236,236 @@ std::vector<double> leaf_values(const KernelInfo& k, std::int64_t time, std::spa
 
 class FormulaTable;  // formulas.h
 
-struct NodePrep {
+/// A node with time of its own and all below it (package.fbs Node.shown_frame, Node.own_time), but for what is in a domain
+/// further in; [0] is the scene's own, whose time is a frame's.
+struct TimeDomain {
+  std::int32_t node = -1;     // that opens it
+  std::uint32_t parent = 0;   // the domain around it, an earlier one
+  std::shared_ptr<const Program> shown, own;  // null where the node has none
+  std::vector<std::uint32_t> shown_reads, own_reads;
+  // From the outermost domain around it to itself, the scene's left out; the place in that of the innermost with a `shown`,
+  // or -1; and whether what its time is made of reads a node.
+  std::vector<std::uint32_t> chain;
+  std::int32_t held = -1;
+  bool by_reads = false;
+  /// Per read, of those its nodes take: kHere where any scene in which this domain stands at the reader's time holds the
+  /// value; else the outermost domain from which the read looks as it does from here. Empty where every one is kHere.
+  std::vector<std::uint32_t> seen_from;
+  /// Per read, of those its nodes take, whether something of it stands in a domain further in. A scene that such a one
+  /// sees has that at the time it is seen at from in there, and not where this domain finds it. Empty where none does.
+  std::vector<char> further_in;
+  /// The reads its nodes take, ascending, where either is there: what DomainState::has_read is asked of.
+  std::vector<std::uint32_t> takes;
+};
+inline constexpr std::uint32_t kHere = 0xFFFFFFFFu;
+
+/// What an automatic fill reads of the scene's surfaces as it starts (package.fbs Light).
+struct FillSurfaces {
+  bool automatic = false;
+  std::array<double, 3> color{};
+  double area = 0;
+  std::array<double, 3> middle{};
+  double reach = 0;
+};
+
+/// The definition that a fill, a stroke or a surface's map uses (package.fbs PaintUse), and whether it lies in the node's box.
+struct PaintPrep {
+  std::uint32_t node = 0;            // the definition
+  bool soft = false, image = false, field = false;  // a SoftPicture, an ImagePaint, a FieldPaint; else a gradient
+  std::uint32_t source = 0;          // a SoftPicture's
+  std::int32_t common = -1;          // the nearest node above both, or the user where it holds the source; -1 for none
+  bool placed = false;               // it, its user, or a node above one of them, may be ordered by another
+  bool tinted = false, inverse = false, pixelated = false;
+  ir::Hash data;                     // an ImagePaint's
+  std::array<std::uint32_t, 2> size{};
+  std::vector<std::uint32_t> stops;  // its GradientStop nodes
+  EvaluatedPaint::Field light;       // a FieldPaint's, but for its weights, offset and softness
+  std::vector<std::uint32_t> sets;   // its FieldSet nodes, as `light` has them
+  /// A FormLight of a FormPaint, with what of it no instant changes.
+  struct LightPrep {
+    std::uint32_t node = 0, lamp = 0;
+    std::int32_t common = -1;  // the nearest node above the lamp and the user, or the one that holds the other; -1 for none
+    bool apart = false;        // they lie on planes that may differ (reads.h lie_apart)
+    std::vector<std::uint32_t> stops;
+    EvaluatedPaint::FormLight light;
+    double strength = 1, power = 1;
+  };
+  std::uint32_t form = 0xFFFFFFFFu;  // a FormPaint's Form
+  std::vector<LightPrep> lights;
+  EvaluatedPaint::Form lit;          // its pieces and its strokes
+  std::shared_ptr<const PaintPrep> base;  // what lies under its lights, where that is a paint
+  bool radial = false, box = false, premultiplied = false;
+  S::Spread spread = S::Spread::Pad;
+  S::Interpolation interpolation = S::Interpolation::Encoded;
+  std::array<double, 6> place{1, 0, 0, 1, 0, 0};
+  S::Spread wrap_u = S::Spread::Pad, wrap_v = S::Spread::Pad;  // an ImagePaint's
+  std::uint32_t rest = 0xFFFFFFFFu;  // the RestMesh it lies on, of one whose unit is Rest
+  std::uint32_t seen_from = kHere;   // TimeDomain::seen_from, of all that it takes from elsewhere (each_taken)
+  bool further_in = false;           // and TimeDomain::further_in
+  EvaluatedPaint::Grain grain;       // a gradient's, but for its strength
+};
+
+/// A path's Edge, prepared, with what of it no instant changes.
+struct EdgePrep {
+  std::uint32_t node = 0;
+  std::vector<std::uint32_t> places, stops;  // its EdgePlace nodes, and the GradientStops of its list
+  EvaluatedEdge edge;
+  std::uint32_t seen_from = kHere;  // as PaintPrep's, of the edge and of the nets its grain may lie on (each_edge_taken)
+  bool further_in = false;
+  /// Calls `f` with each node that its values are of, and the properties they are.
+  template <class F>
+  void each_value(F&& f) const {
+    f(node, std::span<const S::PropertyId>(kEdgeProps));
+    for (const std::uint32_t p : places) f(p, std::span<const S::PropertyId>(kEdgePlaceProps));
+    for (const std::uint32_t s : stops) f(s, std::span<const S::PropertyId>(kStopProps));
+  }
+};
+
+/// Puts `one` among `kept`, of which the `most` with the latest `used` stay.
+template <class Kept>
+typename std::vector<Kept>::iterator keep_latest(std::vector<Kept>& kept, std::size_t most, Kept one) {
+  while (!kept.empty() && kept.size() >= most) kept.erase(std::ranges::min_element(kept, {}, &Kept::used));
+  kept.push_back(std::move(one));
+  return std::prev(kept.end());
+}
+
+/// What some curves read, over the few frames about one that asks: the same clips give it there and at that frame. So
+/// it says of a frame nothing but what follows from the clips in force at it. A frame compiled alone, whose package has no
+/// others, gets the same, and so does one that an edit of what comes before moves by a number of frames.
+struct ReadsAhead {
+  static constexpr std::int64_t kFrames = 8;
+  /// At most kFrames frames, counted from when the clips in force there became the ones they are.
+  struct Run {
+    std::array<std::int64_t, 2> ends{};  // Flicks: as the run comes, and as it is over or one of its clips is about to end
+    std::array<std::vector<double>, 2> values;  // of `reads`, at both
+  };
+  /// The clips in force, over the frames [from, to) in which they stay the ones they are.
+  struct InForce {
+    std::int64_t from = 0, to = std::numeric_limits<std::int64_t>::max();
+    std::int64_t since = 0, until = std::numeric_limits<std::int64_t>::max();  // the latest to start or to hold; the first to end
+    bool given = true;                 // the values come of properties and places alone, all at the curves' own time
+    std::vector<std::uint32_t> steps;  // of `order`, that these wait for
+    std::uint64_t used = 0;
+  };
+  struct Kept {
+    std::uint64_t used = 0;
+    std::shared_ptr<const Run> run;
+  };
+  std::vector<std::uint32_t> reads;  // Composition.reads, sorted
+  std::uint32_t node = 0;            // one of the curves', in whose time (TimeDomain) frames and clips are meant
+  std::mutex mutex;  // held while a run is made: the others with these reads wait for it
+  std::uint64_t uses = 0;
+  std::vector<InForce> in_force;
+  std::vector<Kept> runs;
+};
+
+/// A path's source, prepared: a node's own, or one of its PathSwitch's alternates.
+struct SourcePrep {
+  // Geometry fixed for the evaluator, with its local bounds.
+  NodeGeometry geometry;
+  Bounds local_bounds;
+  const S::PathData* path_data = nullptr;  // a PathResource's points, for box reads
+  double widest = 1;                       // how much wider than its StrokeWidth its stroke gets (path_ops.h widest)
+  const S::MeshData* mesh = nullptr;       // a mesh Surface's, for box reads
+  // A ParametricCurve: sampled at evaluation, at the tolerance its world transform
+  // gives (scene.cpp). One that does not vary with time keeps its samplings, one
+  // per tolerance, in `samplings`.
+  std::shared_ptr<const Program> curve;
+  // What it reads of an instant and the curve at those values (Program::split): sampled from the values
+  // alone, so an instant with the same ones has the same curve, whatever else its expressions reach.
+  std::shared_ptr<const Program::Split> curve_split;
+  bool curve_varies = false;
+  bool curve_time = false;  // it reads time, itself or through a read (K1.e)
+  const S::ParametricCurve* curve_source = nullptr;  // authored parameter range and open gaps
+  struct Sampling {
+    std::shared_ptr<const EvaluatedPath> path;
+    /// Each vertex's parameter (plot.h sample_curve's `params`), for a curve whose trim is
+    /// measured on its parameter (path_ops.h apply_curve_ops); null for any other.
+    std::shared_ptr<const std::vector<double>> params;
+    Bounds bounds;  // the path's, held with it: a frame does not rescan it
+  };
+  struct Samplings {
+    std::mutex mutex;
+    std::map<int, Sampling> by_exponent;  // tolerance 2^exponent
+  };
+  std::shared_ptr<Samplings> samplings;
+  // One that varies keeps its latest sampling with the values it was sampled from: those its
+  // expressions read of the instant (curve_split) and the tolerance exponent.
+  // Those are all sample_curve reads: the world transform reaches it only through
+  // the tolerance exponent (anything else of the world that sampling comes to read
+  // goes in the key, or the curve takes no slot). An instant whose values are the
+  // same bits takes it again; any other samples and replaces it. The slot holds the
+  // sampling only: what run_geometry does with it after (morph, warp, trim, dash,
+  // bounds) runs at every use, and the snapshot cuts it to the view at every draw
+  // (drawn_path), never here. A source keeps one entry. The lock covers the lookup and
+  // the store, never the sampling, so instants on several threads sample in parallel;
+  // with different values they may replace each other's entry (time only: each gets
+  // its own values' sampling).
+  struct TimedCuts;
+  struct LastSampling {
+    std::mutex mutex;
+    int exponent = 0;
+    std::vector<double> values;  // the instant's
+    std::shared_ptr<const TimedCuts> cuts;  // it is cut as, or none
+    Sampling sampling;           // no path until the first
+  };
+  std::shared_ptr<LastSampling> last;
+  /// Where a curve that moves is cut (plot.h cut_curve), once for a run of frames (ReadsAhead): for all that its
+  /// expressions may read in it, as its two ends say. Impl::timed_cuts gives those of an instant; none while what the
+  /// curve reads stands, so that a curve at rest has one path however long it rests. A path is then a function of what
+  /// the curve reads at the instant and of `around`.
+  struct TimedCuts {
+    std::once_flag made;
+    std::array<std::vector<double>, 2> ends;  // the values of curve_split->instant at both ends; 0 for one not taken there
+    std::vector<Interval> around;
+    std::optional<CurveCuts> cuts;  // none: each instant in it is cut for itself
+  };
+  struct TimedCurve {
+    struct Kept {
+      std::array<std::int64_t, 2> ends;  // the run's
+      int exponent;
+      std::uint64_t used;
+      std::shared_ptr<TimedCuts> cuts;
+    };
+    std::shared_ptr<ReadsAhead> ahead;  // none: it reads nothing, the time apart
+    /// The frames at which the time that it goes by sets it going or lets it rest (time_changes.h), ascending: as with the clips,
+    /// its runs are counted from the last one.
+    std::vector<std::int64_t> turns;
+    bool chooses = false;               // curve_split->line's, by a value of the instant (Program::chooses)
+    std::mutex mutex;
+    std::uint64_t uses = 0;
+    std::vector<Kept> kept;  // the Impl::runs_kept last used
+  };
+  std::shared_ptr<TimedCurve> timed_curve;  // none: it is no curve drawn in cubics (Preparer::timed_curves)
+  // An ExprPath (expr_path.h): realized into `geometry` once when `per_instant` is
+  // not set, else at each instant in run_geometry.
+  ExprPathPrep expr_path;
+  bool expr_path_time = false;  // its points read time, themselves or through a read (K1.e)
+  // A LinearPath (linear_path.h): as an ExprPath, made into `geometry` once when `per_instant` is not set.
+  LinearPathPrep linear;
+  bool linear_time = false;  // its values read time, themselves or through a read (K1.e)
+  /// With `ops` on a path resource (a Path2D's, a Glyph's outline): its points, which the
+  /// operations cut. At an instant where they are the identity (draws_as_source) the node's
+  /// geometry stays the resource, by its hash; elsewhere it is the cut path, inline. A frame
+  /// draws the resource by hash only when every shutter step does (frame_snapshot.cpp,
+  /// Impl::ops_on_resources).
+  std::shared_ptr<const EvaluatedPath> ops_source;
+  /// What an alternate's expressions read (Composition.reads), and whether they read time themselves (a Time leaf):
+  /// what the node's step takes, and is keyed by, at an instant that draws it.
+  std::vector<std::uint32_t> reads;
+  bool own_time = false;
+  /// What its fill and stroke are painted with; an alternate's, where it brings none of its own, are the path's.
+  std::shared_ptr<const PaintPrep> fill_paint, stroke_paint;
+  std::uint32_t grain_rest = 0xFFFFFFFFu;  // the RestMesh that the grain of its edge lies on
+
+  /// Its points are made anew at each instant.
+  bool per_instant() const { return curve_varies || expr_path.per_instant || linear.per_instant; }
+  /// Its expressions read time, themselves or through a read (K1.e).
+  bool timed() const { return (curve && curve_time) || expr_path_time || linear_time; }
+};
+
+struct NodePrep : SourcePrep {
+  using PaintPrep = eval::PaintPrep;
   std::int32_t parent = -1;
   std::vector<std::uint32_t> children;  // in node order
   S::NodeKind kind = S::NodeKind::NONE;
@@ -197,6 +474,22 @@ struct NodePrep {
   S::Embedding embedding = S::Embedding::Screen;                // resolved
   S::RadiometricDomain domain = S::RadiometricDomain::Inherit;  // resolved, or Inherit
   std::int32_t card = -1;  // the in-world card this 2D content lies on (its root node)
+  std::int32_t copied = -1;  // the Copies above it, whose rows it is drawn for
+  std::uint32_t child = 0;   // and which of that one's children it is or lies below
+  /// Of a Copies (package.fbs): the columns by which its rows are placed; its table is `table`'s of Impl::rows.
+  struct CopiesPrep {
+    std::uint32_t table = kNone;
+    std::shared_ptr<const RowAsk> places;
+    /// What the surfaces below it have by the row, one for all of them: null for nothing. The k-th value wanted is a
+    /// surface's property.
+    std::shared_ptr<const RowAsk> looks;
+    std::vector<std::pair<std::uint32_t, S::PropertyId>> look_of;
+    // What its Geometry step follows: the rows, as another node's follows its shape (row_sources).
+    std::vector<std::uint32_t> outputs;
+    std::int64_t sampled_until = 0;  // the last sample of a table that is read by the scene's own time
+    bool time = false;               // the rows change by themselves as time goes on
+  };
+  std::shared_ptr<const CopiesPrep> copies;
   /// Below the composition's view group (package.fbs Composition.view_group): its overlay
   /// draws carry Draw2D.scene_map, the product of the locals below the group (relative).
   bool in_view = false;
@@ -218,60 +511,8 @@ struct NodePrep {
   /// The travel that places the node at frame `frame`, or null.
   const Travel* travel_at(std::int64_t frame) const;
 
-  // Geometry fixed for the evaluator, with its local bounds.
-  NodeGeometry geometry;
-  Bounds local_bounds;
-  const S::PathData* path_data = nullptr;  // a PathResource's points, for box reads
-  double widest = 1;                       // how much wider than its StrokeWidth its stroke gets (path_ops.h widest)
-  const S::MeshData* mesh = nullptr;       // a mesh Surface's, for box reads
-  // A ParametricCurve: sampled at evaluation, at the tolerance its world transform
-  // gives (scene.cpp). One that does not vary with time keeps its samplings, one
-  // per tolerance, in `samplings`.
-  std::shared_ptr<const Program> curve;
-  bool curve_varies = false;
-  bool curve_time = false;  // it reads time, itself or through a read (K1.e)
   bool in_framed_box = false;  // under a box read in a frame (Read.frame): run_geometry's stretch
-  const S::ParametricCurve* curve_source = nullptr;  // authored parameter range and open gaps
-  struct Sampling {
-    std::shared_ptr<const EvaluatedPath> path;
-    /// Each vertex's parameter (plot.h sample_curve's `params`), for a curve whose trim is
-    /// measured on its parameter (path_ops.h apply_curve_ops); null for any other.
-    std::shared_ptr<const std::vector<double>> params;
-    Bounds bounds;  // the path's, held with it: a frame does not rescan it
-  };
-  struct Samplings {
-    std::mutex mutex;
-    std::map<int, Sampling> by_exponent;  // tolerance 2^exponent
-  };
-  std::shared_ptr<Samplings> samplings;
   bool clipped_curve = false;  // drawn cut to the box about the view (drawn_path; scene.cpp clips_curve)
-  // One that varies by what it reads alone (no Time leaf of its own; time through a
-  // read arrives as the read's value) keeps its latest sampling with the values it
-  // was sampled from: the values of `curve_reads` (the Read leaves its expressions
-  // reach, those that make it vary) and the tolerance exponent.
-  // Those are all sample_curve reads: the world transform reaches it only through
-  // the tolerance exponent (anything else of the world that sampling comes to read
-  // goes in the key, or the curve takes no slot). An instant whose values are the
-  // same bits takes it again; any other samples and replaces it. The slot holds the
-  // sampling only: what run_geometry does with it after (morph, warp, trim, dash,
-  // bounds) runs at every use, and the snapshot cuts it to the view at every draw
-  // (drawn_path), never here. A node keeps one entry. The lock covers the lookup and
-  // the store, never the sampling, so instants on several threads sample in parallel;
-  // with different values they may replace each other's entry (time only: each gets
-  // its own values' sampling).
-  // "No Time leaf" is validate's has_time over the whole expression (reads as leaves).
-  std::vector<std::uint32_t> curve_reads;
-  struct LastSampling {
-    std::mutex mutex;
-    int exponent = 0;
-    std::vector<double> values;  // curve_reads' values
-    Sampling sampling;           // no path until the first
-  };
-  std::shared_ptr<LastSampling> last;
-  // An ExprPath (expr_path.h): realized into `geometry` once when `per_instant` is
-  // not set, else at each instant in run_geometry.
-  ExprPathPrep expr_path;
-  bool expr_path_time = false;  // its points read time, themselves or through a read (K1.e)
   // A ParametricSurface: its kernel, and its points over (u, v) for its bounds.
   std::shared_ptr<const Program> surface;
   std::vector<std::uint32_t> surface_reads;  // the Read leaves its expressions reach
@@ -284,18 +525,21 @@ struct NodePrep {
     float low = 0, high = 0;
     std::vector<std::pair<float, std::array<float, 3>>> stops;  // place, sRGB-encoded colour
     S::Interpolation interpolation = S::Interpolation::OkLab;
+    std::shared_ptr<const Program> formula;  // over (u, v), of SurfaceValue::Formula
   };
   std::shared_ptr<const ColorByPrep> color_by;
+  bool vertex_colors = false;  // its mesh has a colour at each vertex
+  /// Thin lines on a ParametricSurface (package.fbs SurfaceLines): how many, sRGB-encoded with straight alpha, frame units.
+  struct LinesPrep {
+    std::uint32_t u = 0, v = 0;
+    std::array<float, 4> color{};
+    float width = 0;
+  };
+  std::optional<LinesPrep> lines;
 
   // C3 V2's path operations (path_ops.h), morph (morph_bake.h) and glyph item
   // (glyph_nodes.h); `glyph` is set for a Glyph node.
   PathOpsPrep ops;
-  /// With `ops` on a path resource (a Path2D's, a Glyph's outline): its points, which the
-  /// operations cut. At an instant where they are the identity (draws_as_source) the node's
-  /// geometry stays the resource, by its hash; elsewhere it is the cut path, inline. A frame
-  /// draws the resource by hash only when every shutter step does (frame_snapshot.cpp,
-  /// Impl::ops_on_resources).
-  std::shared_ptr<const EvaluatedPath> ops_source;
   bool morph = false;
   MorphPrep morph_prep;
   bool glyph = false;
@@ -310,6 +554,10 @@ struct NodePrep {
   /// choice. Its own `geometry` is a PathResource with no hash and its `local_bounds` empty: each
   /// instant takes its item's (run_geometry).
   bool slot = false;
+  /// A PathSwitch: its Choice k, 1 <= k <= n, draws alternates[k - 1] as if it were the node's own source (drawn()); 0 is
+  /// the empty choice. Its own source is then empty.
+  bool switches = false;
+  std::vector<SourcePrep> alternates;
   /// An entry's local bounds, made once, at its first use (entry()): the PathData's at the identity
   /// place, as a PathResource node's are taken; else its placed points', as an evaluated path's are.
   /// Its placed path is the evaluator's PlacedMemo's, under a byte cap.
@@ -341,12 +589,32 @@ struct NodePrep {
   std::optional<std::uint32_t> chosen(const EvaluatedNode& n) const {
     if (!chooses) return 0;
     if (slot) return slot_choice(n[S::PropertyId::Choice][0], choice_items.size());
+    if (switches) return slot_choice(n[S::PropertyId::Choice][0], alternates.size());
     return glyph_choice(n[S::PropertyId::Choice][0], glyph_choices());
+  }
+  /// The source drawn at that instant: a switch's alternate, any other node's own (a switch's own, which is empty, at the
+  /// empty choice).
+  const SourcePrep& drawn(const EvaluatedNode& n) const {
+    if (!switches) return *this;
+    const auto k = chosen(n);
+    return k ? alternates[*k] : *this;
+  }
+  /// Whether some source it can draw is one that `f` holds of.
+  template <class F>
+  bool any_source(F&& f) const {
+    return f(static_cast<const SourcePrep&>(*this)) || std::any_of(alternates.begin(), alternates.end(), f);
+  }
+  bool samples_curve() const {
+    return any_source([](const SourcePrep& s) { return bool(s.curve); });
+  }
+  bool source_timed() const {
+    return any_source([](const SourcePrep& s) { return s.timed(); });
   }
   /// The points a box read or a capture takes of its path resource at that instant: none at the
   /// empty choice, nor for a slot's entry that is placed (its geometry is the placed path).
   const S::PathData* path_data_at(const EvaluatedNode& n) const {
     if (!chooses) return path_data;
+    if (switches) return drawn(n).path_data;
     const auto k = chosen(n);
     if (!k || (slot && !choice_items[*k].identity)) return nullptr;
     return choice_items[*k].path_data;
@@ -355,6 +623,7 @@ struct NodePrep {
   const std::shared_ptr<const EvaluatedPath>& ops_source_at(const EvaluatedNode& n) const {
     static const std::shared_ptr<const EvaluatedPath> none;
     if (!chooses) return ops_source;
+    if (switches) return drawn(n).ops_source;
     const auto k = chosen(n);
     return k ? choice_items[*k].ops_source : none;
   }
@@ -369,23 +638,6 @@ struct NodePrep {
   /// of the polyline at each instant (run_geometry), its local bounds the whole polyline's.
   std::shared_ptr<const TrailPrep> trail;
 
-  /// The definitions its fill and stroke use (package.fbs PaintUse), and whether one lies in the node's box.
-  struct PaintPrep {
-    std::uint32_t node = 0;            // the definition
-    bool soft = false, image = false;  // a SoftPicture, an ImagePaint; else a gradient
-    std::uint32_t source = 0;          // a SoftPicture's
-    std::int32_t common = -1;          // the nearest node above both, or the user where it holds the source; -1 for none
-    bool tinted = false, inverse = false, pixelated = false;
-    ir::Hash data;                     // an ImagePaint's
-    std::array<std::uint32_t, 2> size{};
-    std::vector<std::uint32_t> stops;  // its GradientStop nodes
-    bool radial = false, box = false, premultiplied = false;
-    S::Spread spread = S::Spread::Pad;
-    S::Interpolation interpolation = S::Interpolation::Encoded;
-    std::array<double, 6> place{1, 0, 0, 1, 0, 0};
-    S::Spread wrap_u = S::Spread::Pad, wrap_v = S::Spread::Pad;  // an ImagePaint's
-  };
-  std::shared_ptr<const PaintPrep> fill_paint, stroke_paint;
   /// A Surface's images (package.fbs SurfaceMap), by kind.
   struct MapPrep {
     S::SurfaceMapKind kind = S::SurfaceMapKind::Color;
@@ -395,19 +647,67 @@ struct NodePrep {
     float strength = 1;
   };
   std::vector<MapPrep> maps;
+  std::shared_ptr<const EdgePrep> edge;  // a path's
   float cut = 0;
-  bool uses_paint() const { return fill_paint || stroke_paint || !maps.empty(); }
+  /// The Shader node of its material (package.fbs Surface.shader), and what it is given: the ShaderValue nodes of that and of
+  /// those whose textures it reads, and the SampledField nodes they read, ascending.
+  std::int32_t shader = -1;
+  std::vector<std::uint32_t> shader_values;
+  std::uint32_t shader_from = kHere;  // as PaintPrep::seen_from, of those values
+  bool shader_further_in = false;
+  /// The net that a RestMesh has at rest, in its package's resources; its corners now are its geometry's points.
+  const S::RestPlaces* net = nullptr;
+  /// What its fill or stroke takes from elsewhere in the scene, so that its Gradient step follows what it waits for (PictureWaits).
+  bool paints_from_scene() const {
+    return any_paint([](const PaintPrep& use) { return use.soft || use.form != 0xFFFFFFFFu || use.rest != 0xFFFFFFFFu; }) ||
+           any_source([](const SourcePrep& s) { return s.grain_rest != 0xFFFFFFFFu; });
+  }
+  bool uses_paint() const {
+    return shader >= 0 || edge || any_paint([](const PaintPrep&) { return true; });
+  }
+  /// Each of its own paints, and each that an alternate has in place of one; of a form's light, what lies under it too.
   template <class F>
   void each_paint(F&& f) const {
-    if (fill_paint) f(*fill_paint);
-    if (stroke_paint) f(*stroke_paint);
-    for (const MapPrep& m : maps) f(*m.paint);
+    const auto of = [&](const PaintPrep& use) {
+      f(use);
+      if (use.base) f(*use.base);
+    };
+    if (fill_paint) of(*fill_paint);
+    if (stroke_paint) of(*stroke_paint);
+    for (const SourcePrep& a : alternates) {
+      if (a.fill_paint && a.fill_paint != fill_paint) of(*a.fill_paint);
+      if (a.stroke_paint && a.stroke_paint != stroke_paint) of(*a.stroke_paint);
+    }
+    for (const MapPrep& m : maps) of(*m.paint);
+  }
+  template <class F>
+  bool any_paint(F&& f) const {
+    bool any = false;
+    each_paint([&](const PaintPrep& use) { any = any || f(use); });
+    return any;
+  }
+  /// Whether it takes a paint, its edge or its shader's values from a scene as its domain alone sees it (PaintPrep::seen_from).
+  bool takes_outside() const {
+    return shader_from != kHere || (edge && edge->seen_from != kHere) || any_paint([](const PaintPrep& use) { return use.seen_from != kHere; });
+  }
+  /// Of a node with time of its own, or below one: the steps of Impl::order, ascending, that its Gradient step waits for and
+  /// has at its own time alone (PaintPrep::seen_from), whatever becomes of them in the scene.
+  std::vector<std::uint32_t> apart;
+  bool takes_apart(std::uint32_t step) const { return std::binary_search(apart.begin(), apart.end(), step); }
+  /// Its alternates do not all paint alike, so what it paints with follows its Choice, as its geometry does.
+  bool repaints() const {
+    return std::any_of(alternates.begin(), alternates.end(), [&](const SourcePrep& a) { return a.fill_paint != fill_paint || a.stroke_paint != stroke_paint || a.grain_rest != grain_rest; });
   }
   /// A SoftPicture names it; it is a Source or lies under one, so no frame paints it; it is a path without a source,
   /// filled with a whole SoftPicture.
   bool pictured = false, sourced = false, whole = false;
-  bool in_paint_box() const { return (fill_paint && fill_paint->box) || (stroke_paint && stroke_paint->box); }
+  bool layered = false;   // it has entries in Node.world (LayerPrep)
+  bool in_layer = false;  // it or a node above it has
+  bool in_paint_box() const {
+    return any_paint([](const PaintPrep& use) { return use.box; });
+  }
   S::BlendMode blend = S::BlendMode::Normal;
+  const Ordered* ordered = nullptr;  // in Impl::ordered, for a node with an order_by
   /// The groups (package.fbs Node.part, isolate, blend, mask_kind; groups.h). `picture`: what the node and its subtree
   /// draw may show as one, by the node's structure and never by what varies; `isolate`: its draws then blend among
   /// themselves alone, at every instant, so a fade that reaches 1 changes nothing about what they meet. A node whose one
@@ -415,7 +715,7 @@ struct NodePrep {
   S::Part part = S::Part::Content;
   S::MaskKind mask_kind = S::MaskKind::Alpha;
   bool picture = false, isolate = false;
-  /// A Group that isolates: its Opacity, and what reaches it from above, fades its picture and not each draw of it.
+  /// A Group that isolates or has a blend mode: its Opacity, and what reaches it from above, fades its picture and not each draw of it.
   /// `mixes`: something under it, in no other group that isolates, blends in a mode that isolating it changes: any but
   /// Normal, and Plus, which covers nothing, so its light adds to what lies below the group as well.
   bool fades = false, mixes = false;
@@ -433,11 +733,12 @@ struct NodePrep {
   bool casts_shadows = false;  // a Surface or a Light: package.fbs
   float angular_size = 0, width = 0, height = 0;
   bool two_sided = false;
+  FillSurfaces surfaces;  // a Fill's
   struct {
-    bool automatic = false;
-    std::array<double, 3> color{};
-    double area = 0;
-  } surfaces;  // a Fill's
+    S::DensityKind kind = S::DensityKind::Ball;
+    bool covers = false;
+    float core = 0, height = 0;
+  } density;  // a Density's
 
   bool draws_2d() const {
     return kind == S::NodeKind::Path2D || kind == S::NodeKind::Text || kind == S::NodeKind::Equation ||
@@ -449,16 +750,113 @@ struct NodePrep {
 /// properties of what it uses. `any(node, ids)`: whether one of these properties of that node does.
 template <class Any>
 bool gradient_follows(const NodePrep& p, bool geometry, Any&& any) {
-  bool follows = false;
+  bool follows = geometry && p.repaints();
   p.each_paint([&](const NodePrep::PaintPrep& use) {
-    follows = follows || (use.box && geometry) ||
-              any(use.node, use.image ? std::span<const S::PropertyId>(kImageProps) : std::span<const S::PropertyId>(kGradientProps));
+    follows = follows || (use.box && geometry);
+    if (use.seen_from != kHere) return;  // at the user's own time alone, whatever becomes of it in the scene (own_time.h)
+    follows = follows ||
+              any(use.node, use.image || use.soft ? std::span<const S::PropertyId>(kImageProps) : std::span<const S::PropertyId>(kGradientProps)) ||
+              (use.field && any(use.node, std::span<const S::PropertyId>(kFieldProps)));
     for (std::uint32_t s : use.stops) follows = follows || any(s, std::span<const S::PropertyId>(kStopProps));
+    for (std::uint32_t s : use.sets) follows = follows || any(s, std::span<const S::PropertyId>(kSetProps));
   });
+  if (p.shader_from == kHere)
+    for (std::uint32_t v : p.shader_values) follows = follows || any(v, std::span<const S::PropertyId>(kShaderProps));
+  if (p.edge && p.edge->seen_from == kHere)
+    p.edge->each_value([&](std::uint32_t n, std::span<const S::PropertyId> ids) { follows = follows || any(n, ids); });
   return follows;
 }
 
-/// What a Content step, or a Gradient step whose node paints with a SoftPicture, waits for: the steps (places in
+/// What `use`, a paint of node `user`, takes from elsewhere in the scene at its user's time, part by part: `values(node, ids)`
+/// of these properties of a node, `points(node)` of its geometry, and `place(node)` of its place in its parent's coordinates,
+/// a layout pose's or a travel's too. Of a SoftPicture its own alone: what it shows is drawn as that stands in the frame.
+template <class Values, class Points, class Place>
+void each_taken(const std::vector<NodePrep>& nodes, std::uint32_t user, const PaintPrep& use, Values&& values, Points&& points,
+                Place&& place) {
+  using Ids = std::span<const S::PropertyId>;
+  if (use.rest != 0xFFFFFFFFu) points(use.rest);
+  for (const std::uint32_t s : use.stops) values(s, Ids(kStopProps));
+  if (use.form != 0xFFFFFFFFu) {
+    const auto lies = [&](std::uint32_t n, std::int32_t common, bool apart) {  // reads.cpp
+      constexpr S::PropertyId stands[] = {S::PropertyId::WorldChoice, S::PropertyId::Distance};
+      for (const std::uint32_t from : {user, n})
+        for (std::int32_t m = std::int32_t(from); m != common; m = nodes[std::size_t(m)].parent) {
+          place(std::uint32_t(m));
+          if (apart) values(std::uint32_t(m), Ids(stands));
+        }
+    };
+    values(use.node, Ids(kFormPaintProps)), values(use.form, Ids(kFormProps)), points(use.form);
+    for (const PaintPrep::LightPrep& l : use.lights) {
+      values(l.node, Ids(kLightProps)), values(l.lamp, Ids(kLampProps));
+      for (const std::uint32_t s : l.stops) values(s, Ids(kStopProps));
+      lies(l.lamp, l.apart ? -1 : l.common, l.apart);
+    }
+    if (use.base) each_taken(nodes, user, *use.base, values, points, place);
+    return;
+  }
+  constexpr S::PropertyId blur[] = {S::PropertyId::BlurSigma};
+  values(use.node, use.image || use.soft ? Ids(kImageProps) : use.field ? Ids(kFieldProps) : Ids(kGradientProps));
+  if (use.soft) values(use.node, Ids(blur));
+  for (const std::uint32_t s : use.sets) values(s, Ids(kSetProps));
+}
+/// The same of the edge of a path: `values` of the nodes it is made of, and `points` of the nets that its grain may lie on.
+template <class Values, class Points>
+void each_edge_taken(const NodePrep& path, Values&& values, Points&& points) {
+  path.edge->each_value(values);
+  path.any_source([&](const SourcePrep& s) {
+    if (s.grain_rest != 0xFFFFFFFFu) points(s.grain_rest);
+    return false;
+  });
+}
+
+/// Whether where `o`'s node stands lets it show: every node its picks lead to, one after the other, under parents that
+/// do. `at(i)` is node i's EvaluatedNode, its Order and its parent's paint in it. The picks make no circle
+/// (validate.cpp check_orders).
+template <class NodeAt>
+bool place_shows(const std::vector<NodePrep>& nodes, const Ordered& o, const NodeAt& at) {
+  for (const Ordered* x = &o; x;) {
+    const Ordered::Entry* e = x->at(at(x->node)[S::PropertyId::Order][0]);
+    if (!e) return true;
+    const NodePrep& by = nodes[e->node];
+    if (by.parent >= 0 && !at(std::uint32_t(by.parent)).visible) return false;
+    x = by.ordered;
+  }
+  return true;
+}
+
+/// The node whose Opacity reaches node i: its parent, but for a mask or a clip (package.fbs Part).
+inline std::int32_t faded_by(const std::vector<NodePrep>& nodes, std::uint32_t i) {
+  return takes_room(nodes[i].part) ? nodes[i].parent : -1;
+}
+/// EvaluatedNode::within of `o`'s node where it stands beside another: what fades that one's pictures fades it there.
+/// `at` as place_shows takes it, with the Opacity of every node above the node.
+template <class NodeAt>
+double within_place(const std::vector<NodePrep>& nodes, const Ordered& o, const NodeAt& at) {
+  const auto host = [&](std::uint32_t i) -> std::optional<std::uint32_t> {
+    const Ordered* x = nodes[i].ordered;
+    const Ordered::Entry* e = x ? x->at(at(i)[S::PropertyId::Order][0]) : nullptr;
+    return e ? std::optional(e->node) : std::nullopt;
+  };
+  const auto fades = [&](std::uint32_t i) { return nodes[i].fades; };
+  const auto above = [&](std::uint32_t i) { return faded_by(nodes, i); };
+  std::vector<std::uint32_t> around;
+  opacities_around(o.node, [&](std::uint32_t i) { return nodes[i].parent; }, host, fades, above, around);
+  return opacity_apart(o.node, around, true, fades, above, [&](std::uint32_t i) { return at(i)[S::PropertyId::Opacity][0]; });
+}
+
+/// Whether that follows something that varies: `order(node)`, the node's Order; `shows(node)`, of its paint step, whether
+/// it is visible.
+template <class OrderVaries, class ShowsVaries>
+bool place_follows(const std::vector<NodePrep>& nodes, const Ordered& o, OrderVaries&& order, ShowsVaries&& shows) {
+  if (order(o.node)) return true;
+  for (std::uint32_t by : o.reach) {
+    if (nodes[by].ordered && order(by)) return true;
+    if (nodes[by].parent >= 0 && shows(std::uint32_t(nodes[by].parent))) return true;
+  }
+  return false;
+}
+
+/// What a Content step, or a Gradient step whose node paints with a SoftPicture, a FormPaint or at rest, waits for: the steps (places in
 /// Impl::order), and the nodes whose place a layout pose or a travel may move, which no step holds.
 struct PictureWaits {
   std::vector<std::uint32_t> steps, placed;
@@ -474,8 +872,8 @@ class StepScene {
  public:
   /// A whole scene, every node its own. Implicit: a caller holding an EvaluatedScene passes it.
   StepScene(EvaluatedScene& whole)  // NOLINT(google-explicit-constructor)
-      : time(whole.time), reads(whole.reads), has_read(whole.has_read), in_frame(whole.in_frame),
-        own_(whole.nodes.data()) {}
+      : state(whole), reader(whole.domain), time(whole.time), reads(whole.reads), has_read(whole.has_read),
+        in_frame(whole.in_frame), own_(whole.nodes.data()) {}
   /// A subset: node i is `owned.nodes[place[i]]` where place[i] >= 0, else base[i], read-only.
   /// Each owned node starts as a copy of its base node; `owned`'s time, reads, has_read and
   /// in_frame are this scene's own, as a whole scene's. `base` (the resident scene's nodes) and
@@ -500,12 +898,25 @@ class StepScene {
     return own_[k];
   }
 
+  /// The same scene as the steps of a node of domain `d` take it (Impl::seen_by): `time` is that domain's, which has been
+  /// worked out, and `reads` those that its nodes take.
+  StepScene seen_from(std::uint32_t d) const { return StepScene(*this, d); }
+  /// The scene, of which only its own nodes are in `nodes`.
+  EvaluatedScene& state;
+  std::uint32_t reader;  // the domain as whose nodes take it this is
+
   std::int64_t& time;  // Flicks
   std::vector<double>& reads;
   std::vector<char>& has_read;
   std::unordered_map<std::uint64_t, Mat4>& in_frame;
 
  private:
+  StepScene(const StepScene& s, std::uint32_t d)
+      : state(s.state), reader(d), time(d == s.state.domain ? s.state.time : s.state.domains[d].time),
+        reads(own_reads(s.state, d) ? s.state.domains[d].reads : s.state.reads),
+        has_read(own_reads(s.state, d) ? s.state.domains[d].has_read : s.state.has_read), in_frame(s.in_frame),
+        own_(s.own_), base_(s.base_), place_(s.place_) {}
+  static bool own_reads(const EvaluatedScene& s, std::uint32_t d) { return d != s.domain && !s.domains[d].reads.empty(); }
   [[noreturn]] static void outside(std::uint32_t i);
   [[noreturn]] static void mismatch(std::size_t base, std::size_t place);
   EvaluatedNode* own_;
@@ -524,8 +935,20 @@ struct FrameSteps {
   std::vector<EvaluatedScene> scenes;
   std::vector<std::int32_t> place;    // node -> its index in a later scene's `nodes`, else -1
   std::vector<std::uint32_t> rerun;   // the steps of `order` each later step ran again (varying_steps)
+  /// The frame's opening where what is read there differs from the first step's (evaluate_opening): owning, as a later
+  /// step does, the nodes of the steps that vary between the two (`opening_place`, empty for a whole scene).
+  EvaluatedScene opening;
+  std::vector<std::int32_t> opening_place;
+  bool opens_apart = false;
 
   std::size_t size() const { return scenes.size(); }
+  /// Node i at the opening, for what is read there (read_at_opening).
+  const EvaluatedNode& opened(std::uint32_t i) const {
+    if (!opens_apart) return scenes[0].nodes[i];
+    if (opening_place.empty()) return opening.nodes[i];
+    const std::int32_t at = opening_place[i];
+    return at >= 0 ? opening.nodes[std::size_t(at)] : scenes[0].nodes[i];
+  }
   /// Node i at step k.
   const EvaluatedNode& node(std::size_t k, std::uint32_t i) const {
     if (k == 0 || place.empty()) return scenes[k].nodes[i];
@@ -564,7 +987,12 @@ struct FrameSteps {
     for (EvaluatedScene& s : scenes) {
       s.nodes.clear();
       s.in_frame.clear();
+      s.views.reset();
     }
+    opening.nodes.clear();
+    opening.in_frame.clear();
+    opening.views.reset();
+    opens_apart = false;
   }
 
  private:
@@ -633,6 +1061,13 @@ class PlacedMemo {
   mutable std::uint64_t made_ = 0;
 };
 
+/// Whether `step` writes what a frame has once, whatever its shutter's steps, and reads as the shutter opens: which
+/// surfaces and in-world cards show, what a surface is made of, what lies on a card, a shader's values. Not where a
+/// surface or a card stands, nor what a surface's formula is given: those a frame has for each step.
+bool read_at_opening(std::span<const NodePrep> nodes, const EvalStep& step);
+
+struct TimeSpan;  // own_time.h
+
 struct SceneEvaluator::Impl {
   const ir::Container* container = nullptr;  // `verified`, or the caller's when it was Full
   ir::Container verified;
@@ -640,8 +1075,10 @@ struct SceneEvaluator::Impl {
   FrameGrid grid{1, 1};
   std::int64_t duration = 0;
   Graph graph;
+  std::shared_ptr<const RowTables> rows;  // of a package with copies
   std::vector<NodeFacts> facts;  // of the graph's nodes (validate)
   std::vector<NodePrep> nodes;
+  std::vector<Ordered> ordered;  // the nodes with an order_by (NodePrep::ordered)
   /// The nodes with an `ops_source` that can switch between the resource and its cut, ascending.
   std::vector<std::uint32_t> ops_on_resources;
   std::vector<std::uint32_t> roots;
@@ -649,14 +1086,16 @@ struct SceneEvaluator::Impl {
   std::int32_t camera = -1;  // the first Camera node
   std::uint32_t view_group = kWorldFrame;  // Composition.view_group: the 2D camera's, or none
   std::array<double, 3> background{};
+  std::uint32_t background_of = kWorldFrame;  // Composition.background_of: the node whose FillColor it is, or none
   S::Look look = S::Look::Film;
   std::array<double, 2> frame_size{};
   double curve_tolerance = 0;                             // frame units (scene.cpp)
   std::map<ir::Hash, std::vector<std::uint8_t>> derived;  // kernels
   std::array<bool, kPropertyCount> active{};               // properties evaluation computes (scene.cpp)
   bool blends = false;  // some node's blend is not Normal
-  /// The nodes that are a picture, a clip or a mask, ascending; per node the innermost of them at or above it, and per
-  /// one of them the next above it, as indices into `grouped`, or -1. All empty in a scene without groups.
+  /// The nodes that are a picture, a clip or a mask, or may stand beside another, ascending; per node the innermost of
+  /// them at or above it, and per one of them the next above it, as indices into `grouped`, or -1. All empty in a scene
+  /// without groups.
   std::vector<std::uint32_t> grouped;
   std::vector<std::int32_t> group_of, group_up;
   /// `children` without clips and masks: what a box read's subtree is.
@@ -690,6 +1129,7 @@ struct SceneEvaluator::Impl {
   // reads the samples the stage has written of it (ClipEval::store), never one not yet
   // written. Only the stage appends to them, a whole order group at a time, on one thread.
   bool step_stage = false;
+  bool curves_in_lines = false;  // EvaluatorOptions::curves_in_lines
   struct StepSamples {
     std::vector<double> values;  // samples 0.. written so far, `components` each
   };
@@ -759,11 +1199,66 @@ struct SceneEvaluator::Impl {
   const PictureWaits* waits_for_picture(std::size_t s) const {
     return picture_waits_at.empty() || picture_waits_at[s] < 0 ? nullptr : &picture_waits[std::size_t(picture_waits_at[s])];
   }
-  /// A node paints with a SoftPicture or an ImagePaint, which no FrameSnapshot holds.
+  /// A node paints with a SoftPicture, an ImagePaint or a FieldPaint, which no FrameSnapshot holds.
   bool pictures = false;
   /// The scene has effects (Composition.effects), which none holds either.
   bool effects = false;
-  bool has_snapshots() const { return !pictures && !effects; }
+  /// It has a Density, which none holds either.
+  bool densities = false;
+  /// A surface's material is a shader's, which none holds either.
+  bool materials = false;
+  bool has_snapshots() const { return !pictures && !effects && !materials && !rows && !densities; }
+  /// The nodes with entries (package.fbs Node.world), and per entry how it is laid out (LayoutMemo), at entry_at[layer] on.
+  /// `in_world`: an entry stands in the world, so the camera is asked for its pose and its lens.
+  std::vector<LayerPrep> layers;
+  std::vector<std::uint32_t> entry_at;
+  mutable std::vector<std::shared_ptr<LayoutMemo>> layouts;
+  bool in_world = false;
+  /// What a frame's layers are placed by (frame_layers.h): positions in ReadGraph::order.
+  std::vector<std::uint32_t> layer_steps;
+  double frame_distance = 20;  // package.fbs Camera.frame_distance
+  /// How entry `entry` of layer `layer` is laid out; computed when first asked.
+  const LayoutMemo& layout_of(std::uint32_t layer, std::uint32_t entry) const;
+  void make_layout(std::uint32_t layer, std::uint32_t entry) const;
+  void make_before(std::uint32_t layer, std::uint32_t entry) const;
+  /// The camera of `scene` as layers are seen by it, the steps of ClipGraph::layout_steps having run there; nothing and
+  /// `why` where it shows none.
+  std::optional<SeeingCamera> seeing(const StepScene& scene, std::string& why) const;
+  /// A layer's entry in force by its WorldChoice: 0 for plain flat, k for the entry k - 1; nothing where it names none.
+  std::optional<std::uint32_t> choice_of(std::uint32_t layer, const EvaluatedNode& n) const;
+  /// A PlaceIn read (package.fbs): the origin of `lamp` for `part`. NaN where the part has no size, or either's layer is laid
+  /// out nowhere (check_layouts).
+  std::array<double, 3> place_in(std::uint32_t lamp, std::uint32_t part, const StepScene& scene, const Activation& activation) const;
+  /// How a 2D node lies: its own space in its layout's, and the plane that the layout lies on.
+  struct Lying {
+    S::Stands stands = S::Stands::Flat;
+    LaidPlane plane;  // of its layout, in the world, or of the layout or the frame itself
+    std::array<double, 6> own{};
+    std::uint32_t space = kWorldFrame;  // whose space the layout is
+    std::int32_t layer = -1;            // the node
+  };
+  /// Of the two, each on its own plane, or both on one where one stands in the world and the other doesn't; nullopt where
+  /// either's layer is laid out nowhere.
+  std::optional<std::array<Lying, 2>> lying(std::uint32_t lamp, std::uint32_t part, const StepScene& scene, const Activation& activation) const;
+  /// The place of `lamp`'s origin, by how the two lie.
+  std::array<double, 3> place_by(const std::array<Lying, 2>& two, std::uint32_t lamp, const StepScene& scene, const Activation& activation) const;
+  /// A FormLamp in the space of `part`: a near one's place, and what a unit of its own is there; a far one's direction, as
+  /// long as its Translation. Under `common`, a node that holds both or -1, or, where they lie apart (reads.h lie_apart), as
+  /// place_in has it. NaN where the part has no size.
+  struct LampIn {
+    std::array<double, 3> at;
+    double unit = 1;
+  };
+  LampIn lamp_in(std::uint32_t lamp, bool far, std::uint32_t part, std::optional<std::int32_t> common, const StepScene& scene) const;
+  /// A Seen read: `node`'s map from the layout to the frame, and how far ahead of the eye it stands. NaN where the frame
+  /// could not show it.
+  std::array<double, 7> seen(std::uint32_t node, const StepScene& scene) const;
+  /// Every layout made, refused by name where one is none, or begins as seen where the film shows another entry just before.
+  bool check_layouts(ir::Diagnostics& diagnostics) const;
+  /// The scene at `t` with the steps `from` (positions in ReadGraph::order) and all they wait for run there; `domain` as
+  /// nodes_at takes it.
+  std::shared_ptr<const EvaluatedScene> steps_at(std::int64_t t, const Activation& activation, std::vector<std::uint32_t> from,
+                                                 std::uint32_t domain = 0) const;
   // Scenes the computations of captures.h run their steps in, reused: a free one
   // has every node blank and no read taken.
   struct Scratch {
@@ -844,21 +1339,134 @@ struct SceneEvaluator::Impl {
   /// ancestor of either; the rest of it is not evaluated. It costs the steps those wait for
   /// (ReadGraph::waits), not the scene's. For a package with a Morph (`waits` is there for it); given
   /// back to `scratch` with its last holder, which the evaluator outlives.
+  /// `domain`: the one as whose nodes see it, at its own time `t`.
   std::shared_ptr<const EvaluatedScene> nodes_at(std::int64_t t, InstantState state,
                                                  std::span<const std::uint32_t> whole,
-                                                 std::span<const std::uint32_t> placed) const;
+                                                 std::span<const std::uint32_t> placed, std::uint32_t domain = 0) const;
+  /// The cuts that a curve has in a frame's state at `t`, where it reads `values` (curve_split) and is sampled at
+  /// 2^exponent (SourcePrep::TimedCuts), or none.
+  std::shared_ptr<const SourcePrep::TimedCuts> timed_cuts(const SourcePrep& curve, std::int64_t t, std::span<const double> values,
+                                                          int exponent) const;
+  /// The ends of the run that `frame` lies in, of clips in force since frame `since` and until `until`.
+  std::array<std::int64_t, 2> run_ends(std::int64_t frame, std::int64_t since, std::int64_t until) const {
+    const std::int64_t first = since + (frame - since) / ReadsAhead::kFrames * ReadsAhead::kFrames, over = first + ReadsAhead::kFrames;
+    return {grid.frame_start(first) - (first == since ? 0 : 1), until <= over ? grid.frame_start(until) - 1 : grid.frame_start(over)};
+  }
+  /// The ends of the run that `frame` lies in, or none where more than properties and places gives what the curve reads.
+  std::optional<std::array<std::int64_t, 2>> run_about(const SourcePrep::TimedCurve& curve, std::int64_t frame) const;
+  /// What is read at them.
+  std::shared_ptr<const ReadsAhead::Run> run_of(ReadsAhead& ahead, std::int64_t frame, const std::array<std::int64_t, 2>& ends) const;
+  /// Under its lock.
+  const ReadsAhead::InForce& in_force(ReadsAhead& ahead, std::int64_t frame) const;
+  ReadsAhead::InForce in_force_at(const ReadsAhead& ahead, std::int64_t frame) const;
+  /// The curves that have them, and what they read, those with the same reads together; forget_instants empties both.
+  std::vector<std::shared_ptr<SourcePrep::TimedCurve>> timed_curves;
+  std::vector<std::shared_ptr<ReadsAhead>> reads_ahead;
+  /// How many walk through the scene's frames now, often each in a run of its own: a Worker of cpp/scene is counted for as
+  /// long as it lives. A run is kept for each, and eight more.
+  mutable std::atomic<std::uint32_t> walkers{0};
+  std::size_t runs_kept() const { return 8 + walkers.load(std::memory_order_relaxed); }
   /// Every step at `t`, the clips `activation` leaves out left out (none for a frame).
-  EvaluatedScene evaluate(std::int64_t t, const Activation& activation = {}) const;
+  /// `domain`: the one as whose nodes see it, at its own time `t`.
+  EvaluatedScene evaluate(std::int64_t t, const Activation& activation = {}, std::uint32_t domain = 0) const;
   /// The same into `scene`, whose storage it reuses (whatever it held is overwritten).
   void evaluate_into(std::int64_t t, EvaluatedScene& scene) const;
+
+  // Time of its own (own_time.h, own_time.cpp). Both are empty in a package where no node has it, and nothing below is
+  // then looked at.
+  std::vector<TimeDomain> domains;
+  std::vector<std::uint32_t> domain_of;  // per node
+  /// Makes the two from the package, its nodes, tracks and reads prepared.
+  bool prepare_domains(const std::function<std::shared_ptr<const Program>(std::uint32_t output, std::uint32_t params,
+                                                                          std::uint32_t node)>& compile);
+  /// `scene` at instant `t` of domain `d`'s time, in the state `activation` gives: its time and its domains', whose reads
+  /// are all to be taken anew. Its nodes and the values of the reads taken stay as they are. Whoever writes a scene's
+  /// time writes it with this.
+  void stand_at(EvaluatedScene& scene, std::int64_t t, const Activation& activation = {}, std::uint32_t d = 0) const;
+  /// `later`, another instant of the scene `first` holds: its reads' values, to be taken anew at `t`.
+  void follow(EvaluatedScene& later, const EvaluatedScene& first, std::int64_t t) const;
+  /// `to`, a scene that owns some of the nodes of `from` or none: its time and the reads taken in it.
+  void shell_of(const EvaluatedScene& from, EvaluatedScene& to) const;
+  /// Where domain `d` stands in `scene`, worked out if it hasn't been.
+  const DomainState& domain(EvaluatedScene& scene, std::uint32_t d) const;
+  /// `scene` as a step of node `i` takes it: at the node's time, with the reads its domain takes.
+  StepScene seen_by(const StepScene& scene, std::uint32_t i) const {
+    if (domains.empty()) return scene;
+    const std::uint32_t d = domain_of[i];
+    if (d != scene.state.domain) domain(scene.state, d);
+    return scene.seen_from(d);
+  }
+  /// The state of `scene`, evaluated with `activation`, that node `i` is in.
+  Activation activation_at(const StepScene& scene, std::uint32_t i, const Activation& activation) const {
+    if (domains.empty() || domain_of[i] == scene.state.domain) return activation;
+    return activation_of(domain(scene.state, domain_of[i]));
+  }
+  /// The instant of node `i` in `scene`, and its place in its parent's coordinates there (local_of): where a frame shows it.
+  std::int64_t instant_of(const StepScene& scene, std::uint32_t i) const {
+    return domains.empty() || domain_of[i] == scene.state.domain ? scene.time : domain(scene.state, domain_of[i]).time;
+  }
+  Mat4 local_in(const StepScene& scene, std::uint32_t i) const {
+    return local_of(scene.node(i), i, instant_of(scene, i), Activation{});
+  }
+  /// The same in the state that `activation` gives the scene's own domain.
+  Mat4 local_in(const StepScene& scene, std::uint32_t i, const Activation& activation) const {
+    if (domains.empty() || domain_of[i] == scene.state.domain) return local_of(scene.node(i), i, scene.state.time, activation);
+    return local_of(scene.node(i), i, domain(scene.state, domain_of[i]).time, activation_at(scene, i, activation));
+  }
+  /// Every domain of `scene` worked out, so that it can be asked without the views.
+  void settle(EvaluatedScene& scene) const {
+    for (std::uint32_t d = 0; d < scene.domains.size(); ++d) domain(scene, d);
+  }
+  /// Whether a step takes something of what lies outside its domain as that is at the domain's own time: nothing in the
+  /// scene says when it changes, and it can where that time does, and not where that stands.
+  bool sees_outside(const EvalStep& step) const;
+  /// The same of read `r`, taken by a node of domain `d`.
+  bool seen_outside(std::uint32_t d, std::uint32_t r) const {
+    return !domains.empty() && !domains[d].seen_from.empty() && domains[d].seen_from[r] != kHere;
+  }
+  /// The domain from which a reader in `scene` takes what its domain has as `seen_from` and `further_in`: kHere where the
+  /// scene itself holds it.
+  std::uint32_t taken_from(const StepScene& scene, std::uint32_t seen_from, bool further_in) const;
+  /// Where domain `d` stands in a scene that domain `from` sees at `at`.
+  DomainState carried(const DomainState& at, std::uint32_t from, std::uint32_t d, DomainViews& views) const;
+  /// Per domain, what of its own time the scene's own time from `t0` to `t1` shows. Empty without domains.
+  std::vector<TimeSpan> domain_spans(std::int64_t t0, std::int64_t t1) const;
+  /// The instants of domain `d`'s own time that `times` of the scene's show, each once and in their order: none where one
+  /// takes a read of the scene to say, or is no time.
+  std::vector<std::int64_t> shown_at(std::uint32_t d, std::span<const std::int64_t> times) const;
+  /// Whether every domain's expressions give a time at each of `times`, instants of frame `frame`: OWN_TIME_INVALID, for
+  /// the first that doesn't, and false otherwise.
+  bool times_known(std::span<const std::int64_t> times, std::int64_t frame, ir::Diagnostics& diagnostics) const;
+  /// Whether nothing that a clip takes once was found to need itself through another time: else EXPR_READ_CYCLE, and false.
+  bool memos_hold(ir::Diagnostics& diagnostics) const;
+  /// The instant and the reads that node `node`'s expressions took in `scene`, which has been evaluated (seen_by, for one
+  /// that has).
+  std::pair<std::int64_t, std::span<const double>> taken_by(std::uint32_t node, const EvaluatedScene& scene) const {
+    if (domains.empty() || domain_of[node] == scene.domain) return {scene.time, scene.reads};
+    const DomainState& at = scene.domains[domain_of[node]];
+    return {at.time, at.reads.empty() ? scene.reads : at.reads};
+  }
+  /// A formula surface's inputs (leaf_values) in `scene`.
+  std::vector<double> surface_values(std::uint32_t node, const EvaluatedScene& scene) const {
+    const auto [time, reads] = taken_by(node, scene);
+    return leaf_values(nodes[node].kernel, time, reads);
+  }
+  /// What a clip takes once is computed one at a time in a package with domains; `making` are those under way.
+  mutable std::recursive_mutex own_memos;
+  mutable std::vector<Memo> making;
+  mutable std::optional<Memo> circular;  // the first found to need itself
 
   // The static path (K1.e, static_path.cpp): the steps of `order` that may vary
   // within a frame, found at creation.
   struct StaticPlan {
     std::vector<std::uint32_t> maybe;  // positions in `order`, ascending
+    bool opening = false;              // one of them is read_at_opening
     struct Track {                     // parallel to `tracks`
       std::vector<std::int64_t> bounds;                            // clip starts and ends, sorted, unique
       std::vector<std::pair<std::int64_t, std::int64_t>> moving;  // [start, end) a moving clip runs, merged
+      // [start, end) of the clips that hold in a frame and may change from one to the next. The scene's own time is in
+      // one frame for a whole shutter; a domain's may pass from one into another.
+      std::vector<std::pair<std::int64_t, std::int64_t>> stepping;
     };
     std::vector<Track> tracks;
   };
@@ -871,6 +1479,9 @@ struct SceneEvaluator::Impl {
   /// later one owning only the nodes of the varying steps, which it runs again over the
   /// first's; the first alone when no step varies (the others would equal it).
   void evaluate_steps(std::span<const std::int64_t> times, FrameSteps& out) const;
+  /// `steps`, evaluated for a frame that opens at `t`, with the opening's values (FrameSteps::opened): a scene of its own
+  /// only where a step read there varies between it and the first step's instant.
+  void evaluate_opening(std::int64_t t, FrameSteps& steps) const;
   /// The same with every later scene whole: the first's nodes with the later step's own over them.
   void evaluate_steps(std::span<const std::int64_t> times, std::vector<EvaluatedScene>& out) const;
   /// A scene with every node blank and no read taken, for `run_step`.
@@ -880,10 +1491,13 @@ struct SceneEvaluator::Impl {
   /// Runs step `s` of `order` at `t` in `scene`, the clips `activation` leaves out left out.
   /// `formulas`: a worker's table of formula values (formulas.h), which gives the step's value where it
   /// holds it, the same bits; null: every value is evaluated here.
+  /// `t` and `activation` are the scene's: a step of a node with time of its own runs at that (run_step_at).
   void run_step(const StepScene& scene, std::size_t s, std::int64_t t, const Activation& activation,
                 FormulaTable* formulas = nullptr) const;
+  void run_step_at(const StepScene& scene, std::size_t s, std::int64_t t, const Activation& activation,
+                   FormulaTable* formulas) const;
   /// Node i's transform in its parent's frame at `t` (EvaluatedNode::local) from its
-  /// evaluated properties `n`: T * R * Rz(angle) * S, a Glyph's item placement and the
+  /// evaluated properties `n`: T * R * Rz(angle) * K * S, a Glyph's item placement and the
   /// layout origin in force. The one list of the factors the world transform and a read in
   /// a frame compose (relative).
   Mat4 local_of(const EvaluatedNode& n, std::uint32_t i, std::int64_t t, const Activation& activation) const;
@@ -904,6 +1518,12 @@ struct SceneEvaluator::Impl {
   /// Takes the values of the reads `step` waits for into `scene`, in the state
   /// `activation` evaluates (a layout pose in a read in a frame follows it).
   void take_reads(const EvalStep& step, const StepScene& scene, const Activation& activation) const;
+  /// The reads `step` takes at an instant: those it waits for, but of a PathSwitch's geometry the drawn alternate's.
+  std::span<const std::uint32_t> reads_taken(const EvalStep& step, const StepScene& scene) const {
+    const NodePrep& p = nodes[step.node];
+    if (step.kind != EvalStep::Kind::Geometry || !p.switches) return step.reads;
+    return p.drawn(scene.node(step.node)).reads;
+  }
   void take_reads(std::span<const std::uint32_t> reads, const StepScene& scene, const Activation& activation) const;
   /// The box of a box read `e` (all six components), as take_reads takes it.
   std::array<double, 6> read_box(const ReadEntry& e, const StepScene& scene, const Activation& activation) const;
@@ -923,6 +1543,9 @@ struct SceneEvaluator::Impl {
   /// A clip's start (from the current value) and end values.
   const Vec4& start_of(const TrackEval& tr, const ClipEval& c) const;
   const Vec4& end_of(const TrackEval& tr, const ClipEval& c) const;
+  /// Whether some opacity that a surface is drawn with, its own or one above it, is below 1 whenever it rests: as it is
+  /// stated, and where each clip on it leaves it. What a formula of time gives is not looked at, and counts as 1.
+  bool never_opaque(std::uint32_t node) const;
   /// A clip's captured read values, parallel to its ClipGraph::Clip::captured.
   const ClipMemo& captures_of(const TrackEval& tr, const ClipEval& c) const;
   /// A clip's captured reads (Composition.reads indices), empty when it has none.
@@ -953,6 +1576,10 @@ struct SceneEvaluator::Impl {
   /// its state (a shared one when `share` allows), and `take` on that scene.
   void in_state(const TrackEval& tr, const ClipEval& c, Memo::Kind kind, bool share,
                 const std::function<void(EvaluatedScene&, const Activation&)>& take) const;
+  /// The computations `plan` needs, made.
+  void ensure_needs(const ClipGraph::Plan& plan) const;
+  /// `take` on a scene in which the steps of `m`, a layer's computation, have run.
+  void at_moment(const Memo& m, const std::function<void(EvaluatedScene&)>& take) const;
   Memo memo_of(const TrackEval& tr, const ClipEval& c, Memo::Kind kind) const;
   /// Drops every value computed since creation that a node's layout origin can change: what each
   /// clip took once (ClipMemo), which walks have their needs made, and the instants' shared states;
@@ -1092,7 +1719,7 @@ struct RebaseInput {
   Bounds bounds;
   /// The source's doubles: exactly one of `path` (a drawn path) and `data` (a resource's PathData,
   /// read in place and copied only past the cull) is non-null; both null answers Plain, and so does
-  /// a path that is not complete (PLOT_UNRESOLVED), so the plain form records it unresolved.
+  /// a path that is not drawable, so the plain form records it.
   const EvaluatedPath* path = nullptr;
   const S::PathData* data = nullptr;
   /// A clipped plot's seams (clip_curve's `seams`, kept by the writer with the cut `path` is): the
@@ -1104,6 +1731,7 @@ struct RebaseInput {
   /// composed with T(q0) (rebased_affine); decide_rebase reads it for the seams' decisions.
   std::array<double, 6> to_scene{};
   bool fill = false, stroke = false;  // whether each draw shows (the caller's opacity and width gates)
+  double soft = 0;                    // how wide the fill's edge is, in the draw's own units (EvaluatedEdge::widest)
   double reach = 0;                   // the stroke's: stroke_reach's value
   std::array<double, 2> frame_size{};
   RebaseForm form = RebaseForm::Switch;  // the tests force the other two; Plain answers Plain, no work
@@ -1158,6 +1786,8 @@ void set_curve_reuse(bool on);
 /// The number of times the scene evaluator has sampled a ParametricCurve (sample_curve, in any
 /// evaluator of the process), for tests that count samplings.
 std::uint64_t curve_samplings();
+/// How often a curve was cut for a run of frames (Impl::timed_cuts), since the process began. For tests.
+std::uint64_t curves_cut();
 
 /// subtree_box (reads.h) over a step's scene, as take_reads takes a box read.
 std::array<double, 6> subtree_box(std::uint32_t node, bool anchors, const StepScene& scene,
@@ -1194,6 +1824,8 @@ inline std::uint64_t switched_draws(const SceneEvaluator& e) {
   return impl_of(e).rebase.switched.load(std::memory_order_relaxed);
 }
 
+/// What a Brightness multiplies light by.
+inline double light_value(double v) { return v < 0 ? 0.0 : v; }
 /// The 2D affine [a b c d e f] of a world matrix's x and y (z dropped).
 std::array<double, 6> affine2(const Mat4& m);
 Mat4 multiply(const Mat4& a, const Mat4& b);

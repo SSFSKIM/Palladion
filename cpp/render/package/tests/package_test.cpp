@@ -5,6 +5,7 @@
 
 #include <algorithm>
 #include <bit>
+#include <chrono>
 #include <cmath>
 #include <cstring>
 #include <functional>
@@ -15,11 +16,13 @@
 #include <vector>
 
 #include "palladion/daemon/jobs/build.h"
+#include "palladion/eval/fields.h"
 #include "palladion/eval/shaders.h"
 #include "palladion/gpu/testkit.h"
 #include "palladion/graph/forms.h"
 #include "palladion/graph/graph.h"
 #include "palladion/graph/instance.h"
+#include "palladion/graph/key.h"
 #include "palladion/graph/plan.h"
 #include "palladion/graph/preset.h"
 #include "palladion/graph/today.h"
@@ -105,6 +108,94 @@ struct Many : IFrameEffect {
 )";
 constexpr double kInk[3] = {0.8, 0.3, 0.1};
 
+// Shaders of several passes. Flood finds each pixel's nearest bright one, by halved steps from the picture's longer side;
+// Glow goes down to a small picture and up again; Grow is a pattern that grows for `steps`; GrowStep is one step of it as
+// a shader of its own; Life has whole numbers. Laid shows them.
+const std::string kPasses = R"(import palladion.shader;
+struct Backdrop : IFrameEffect {
+    struct Params { float grain; };
+    static float4 eval(Params p, FramePoint at, float4 c, uint seed) {
+        return float4(random(seed, 0, int3(at.pixel / 3, 0)) * p.grain, at.uv, 1.0);
+    }
+};
+struct Flood : IFramePasses {
+    struct Params { float above; };
+    static int passes(Params p, int2 extent, float step) { return firstbithigh(uint(max(extent.x, extent.y) - 1)) + 2; }
+    static float4 eval(Params p, FramePoint at, Pass pass, Picture before, Picture frame, uint seed) {
+        const float none = 60000.0;
+        if (pass.first) return frame.load(at.pixel).r > p.above ? float4(0.0, 0.0, 0.0, 1.0) : float4(none, 0.0, 0.0, 1.0);
+        const int by = 1 << (pass.count - 1 - pass.index);
+        float2 best = float2(none, 0.0);
+        for (int y = -1; y <= 1; ++y)
+            for (int x = -1; x <= 1; ++x) {
+                const int2 d = int2(x, y) * by;
+                if (any(at.pixel + d < 0) || any(at.pixel + d >= at.extent)) continue;
+                const float2 to = before.load(at.pixel + d).xy;
+                if (to.x < none && dot(to + float2(d), to + float2(d)) < dot(best, best)) best = to + float2(d);
+            }
+        return pass.last ? float4(length(best) * at.step, frame.load(at.pixel).gb, 1.0) : float4(best, 0.0, 1.0);
+    }
+};
+struct Glow : IFramePasses, IPassSize {
+    struct Params { [Range(0.0, 2.0)] float radius; float4 weight[4]; Sampler smooth; };
+    static int levels(Params p, float step) { return clamp(int(ceil(log2(max(p.radius / step, 1.0)))), 1, 10); }
+    static int passes(Params p, int2 extent, float step) { return 2 * levels(p, step) + 1; }
+    static int2 size(Params p, Pass pass, int2 extent) { return max(extent >> min(pass.index + 1, pass.count - 1 - pass.index), 1); }
+    static float4 eval(Params p, FramePoint at, Pass pass, Picture before, Picture frame, uint seed) {
+        const float2 h = 0.5 / float2(before.extent);
+        const float4 s = 0.25 * (before.sample(p.smooth, at.uv + h) + before.sample(p.smooth, at.uv - h) + before.sample(p.smooth, at.uv + float2(h.x, -h.y)) + before.sample(p.smooth, at.uv - float2(h.x, -h.y)));
+        return pass.last ? frame.load(at.pixel) + float4(s.rgb * p.weight[1].xyz, 0.0) : s;
+    }
+};
+float2 grown(float2 c, float2 l, float feed) {
+    const float r = c.x * c.y * c.y;
+    return c + float2(0.2 * l.x - r + feed * (1.0 - c.x), 0.1 * l.y + r - (feed + 0.06) * c.y);
+}
+float2 sown(uint number, int2 q) { return float2(1.0, random(5u, number, int3(q / 4, 0)) > 0.7 ? 1.0 : 0.0); }
+struct Grow : IDataPasses {
+    struct Params { int steps; float feed; };
+    typealias Texel = float2;
+    static int passes(Params p, int2 extent) { return p.steps; }
+    static float2 eval(Params p, uint2 xy, uint2 extent, Pass pass, Texels<float2> before, uint seed) {
+        const int2 q = int2(xy);
+        if (pass.first) return sown(1u, q);
+        const float2 c = before.load(q);
+        return grown(c, before.load(q + int2(1, 0)) + before.load(q - int2(1, 0)) + before.load(q + int2(0, 1)) + before.load(q - int2(0, 1)) - 4.0 * c, p.feed);
+    }
+};
+struct GrowStep : IDataTexel {
+    struct Params { bool first; float feed; Tex2D before; };
+    typealias Texel = float2;
+    static float2 eval(Params p, uint2 xy, uint2 extent, uint seed) {
+        const int2 q = int2(xy);
+        if (p.first) return sown(1u, q);
+        const Picture before = Picture(p.before, int2(extent));
+        const float2 c = before.load(q).xy;
+        return grown(c, before.load(q + int2(1, 0)).xy + before.load(q - int2(1, 0)).xy + before.load(q + int2(0, 1)).xy + before.load(q - int2(0, 1)).xy - 4.0 * c, p.feed);
+    }
+};
+struct Life : IDataPasses {
+    struct Params { int steps; };
+    typealias Texel = uint;
+    static int passes(Params p, int2 extent) { return p.steps + int(extent.x) / 16; }
+    static uint eval(Params p, uint2 xy, uint2 extent, Pass pass, Texels<uint> before, uint seed) {
+        if (pass.first) return random(seed, 0, int3(int2(xy), 0)) > 0.6 ? 1u : 0u;
+        uint n = 0;
+        for (int y = -1; y <= 1; ++y)
+            for (int x = -1; x <= 1; ++x) n += before.load(int2(xy) + int2(x, y));
+        return n == 3u || (n == 4u && before.load(int2(xy)) != 0u) ? 1u : 0u;
+    }
+};
+struct Laid : IFrameEffect {
+    struct Params { Tex2D pattern; Tex2DUint cells; };
+    static float4 eval(Params p, FramePoint at, float4 c, uint seed) {
+        const int3 q = int3(at.pixel % int2(32, 16), 0);
+        return float4(p.pattern.Load(q).xy, float(p.cells.Load(q)), 1.0);
+    }
+};
+)";
+constexpr U kSteps = 6;
+
 std::vector<std::uint8_t> photo_pixels() {
   std::vector<std::uint8_t> p;
   for (U y = 0; y < 6; ++y)
@@ -125,10 +216,20 @@ struct Film {
   std::shared_ptr<const scene::FrameDescription> frame;
   std::string error;
 
-  explicit Film(double height = kFrameHeight) {
+  explicit Film(double height = kFrameHeight) : Film(height, all_of_them) {}
+  Film(double height, const std::function<void(et::Package&)>& fill) {
     et::Package s;
     s.pkg->composition->frame_size = std::make_unique<S::Vec2>(height * 16 / 9, height);
     s.camera();
+    fill(s);
+    ir::Diagnostics d;
+    auto built = daemon::jobs::build_package(s.wire(), d);
+    if (built) scene = scene::OpenedScene::open(std::move(built->file), d);
+    if (scene) frame = scene::Worker(scene).describe(0, {1}, d);
+    if (frame) package = Package::open(scene->container());
+    error = said(d);
+  }
+  static void all_of_them(et::Package& s) {
     const U backdrop = s.shader(At::FrameEffect, "Backdrop", kLook);
     s.shader_value(backdrop, "grain", {0.75});
     const U paper = s.shader(At::DataTexel, "Paper", kLook);
@@ -157,12 +258,55 @@ struct Film {
     for (U k = 0; k < 6; ++k) s.shader_value(many, "weight", {0.1 * k, 0.5, 1.0 - 0.1 * k, 1.0}, k);
     s.shader_texture(many, "paper", {}, paper);
     s.pkg->composition->effects = {backdrop, grade, photo, smear, many};
-    ir::Diagnostics d;
-    auto built = daemon::jobs::build_package(s.wire(), d);
-    if (built) scene = scene::OpenedScene::open(std::move(built->file), d);
-    if (scene) frame = scene::Worker(scene).describe(0, {1}, d);
-    if (frame) package = Package::open(scene->container());
-    error = said(d);
+  }
+  /// Only the pattern's own, of so many steps.
+  static void grown(et::Package& s, U steps, U width, U height) {
+    const U grow = s.shader(At::DataTexel, "Grow", kPasses), laid = s.shader(At::FrameEffect, "Laid", kPasses), life = s.shader(At::DataTexel, "Life", kPasses);
+    s.shader_of(grow).width = width, s.shader_of(grow).height = height, s.shader_of(grow).format = S::TexelFormat::Half2;
+    s.shader_value(grow, "steps", {double(steps)});
+    s.shader_value(grow, "feed", {0.04});
+    s.shader_of(life).width = s.shader_of(life).height = 8, s.shader_of(life).format = S::TexelFormat::Uint;
+    s.shader_value(life, "steps", {1});
+    s.shader_texture(laid, "pattern", {}, grow);
+    s.shader_texture(laid, "cells", {}, life);
+    s.pkg->composition->effects = {laid};
+  }
+  /// Of kPasses: a backdrop, then the flood, the glow, the pattern in passes, and it again by a shader for each step.
+  static void in_passes(et::Package& s) {
+    const U backdrop = s.shader(At::FrameEffect, "Backdrop", kPasses);
+    s.shader_value(backdrop, "grain", {0.75});
+    const U flood = s.shader(At::FrameEffect, "Flood", kPasses);
+    s.shader_value(flood, "above", {0.7});
+    const U glow = s.shader(At::FrameEffect, "Glow", kPasses);
+    s.shader_value(glow, "radius", {1});
+    for (U k = 0; k < 4; ++k) s.shader_value(glow, "weight", {0.5, 0.25, 0.125, 1}, k);
+    const auto texture = [&](const char* type, S::TexelFormat format) {
+      const U t = s.shader(At::DataTexel, type, kPasses);
+      s.shader_of(t).width = 32, s.shader_of(t).height = 16, s.shader_of(t).format = format;
+      return t;
+    };
+    const U grow = texture("Grow", S::TexelFormat::Half2);
+    s.shader_value(grow, "steps", {kSteps});
+    s.shader_value(grow, "feed", {0.04});
+    const U life = texture("Life", S::TexelFormat::Uint);
+    s.shader_value(life, "steps", {3});
+    U step = 0;
+    for (U k = 0; k < kSteps; ++k) {
+      const U next = texture("GrowStep", S::TexelFormat::Float2);  // as passes hand theirs on
+      s.shader_value(next, "first", {double(k == 0)});
+      s.shader_value(next, "feed", {0.04});
+      if (k) s.shader_texture(next, "before", {}, step);
+      else s.shader_texture(next, "before", et::image_data(9, 6, photo_pixels()));
+      step = next;
+    }
+    std::vector<U> effects = {backdrop, flood, glow};
+    for (const U pattern : {grow, step}) {
+      const U laid = s.shader(At::FrameEffect, "Laid", kPasses);
+      s.shader_texture(laid, "pattern", {}, pattern);
+      s.shader_texture(laid, "cells", {}, life);
+      effects.push_back(laid);
+    }
+    s.pkg->composition->effects = effects;
   }
   ResourceFn resources() const {
     return [scene = scene](const ir::Hash& h) { return scene->evaluator().resource(h).value_or(std::span<const std::uint8_t>{}); };
@@ -171,6 +315,16 @@ struct Film {
 const Film& film() {
   static const Film f;
   return f;
+}
+const Film& passes_film() {
+  static const Film f(kFrameHeight, Film::in_passes);
+  return f;
+}
+PassesOf passes_at(const Film& f, U width, U height) {
+  return [&f, width, height](const scene::ShaderCall& c) {
+    const auto all = f.package->passes(c, width, height, f.frame->view->frame_size[1]);
+    return all ? ShaderPasses{U(all->each.size()), all->sized} : ShaderPasses{};
+  };
 }
 
 /// The engine's registry as far as these frames go: the composite, the package's shaders, and an output that is the
@@ -226,6 +380,7 @@ class Drawer {
     Picture picture;
     std::size_t passes = 0;  // of the package's shaders
     std::string* refused = nullptr;  // where a refusal of the frame is looked for
+    double plan_ms = 0, make_ms = 0, record_ms = 0, gpu_ms = 0;  // by this process's clock; the last from submission to its end
   };
   void draw(std::size_t effects, Drawn& out, std::uint64_t dispatch_ns = 0, const Film& f = film()) {
     auto cut = std::make_shared<scene::FrameDescription>(*f.frame);
@@ -242,14 +397,21 @@ class Drawer {
     std::string why;
     const auto preset = resolve_preset(*p, *registry_, device_.deviceClass(), device_.facts(), &why);
     ASSERT_TRUE(preset) << why;
-    const auto built = build_today(*cut, *registry_, {{OutputKind::Rgba8}});
+    const auto built = build_today(*cut, *registry_, {{OutputKind::Rgba8}}, {}, {}, nullptr, passes_at(f, kWide, kHigh));
     ASSERT_TRUE(built.graph) << built.errors.at(0).message;
     const auto asked = pictures(*cut, *f.package, f.resources());
     regions::Producers producers;
-    producers.shaders = std::make_shared<const FrameData>(*cut, f.package, asked.empty() ? nullptr : store_.request(asked), 0, store_);
+    producers.shaders = std::make_shared<const FrameData>(*cut, f.package, asked.empty() ? nullptr : store_.request(asked), 0, store_, std::array{kWide, kHigh});
     const regions::FrameContext frame(cut, *p->settings, f.resources(), producers);
+    using Clock = std::chrono::steady_clock;
+    const auto since = [](Clock::time_point& t) {
+      const Clock::time_point now = Clock::now();
+      return std::chrono::duration<double, std::milli>(now - std::exchange(t, now)).count();
+    };
+    Clock::time_point clock = Clock::now();
     const Canonical canon = canonical(*built.graph);
     const Lowered lowered = lower(canon.shape, *preset, *registry_);
+    out.plan_ms = since(clock);
     ASSERT_TRUE(lowered.plan) << lowered.error;
     LocalResolver resolver(device_, device_.derivedBudget());
     LocalCapacityTable capacities;
@@ -257,12 +419,16 @@ class Drawer {
     c.graph = &*built.graph, c.canonical = &canon, c.plan = lowered.plan.get(), c.registry = registry_, c.preset = &*preset;
     c.resolver = &resolver, c.capacities = &capacities, c.pipelines = pipelines_, c.device = &device_, c.frame = frame.context();
     c.count_dispatches = true;
+    since(clock);
     const Instantiated made = instantiate(c);
+    out.make_ms = since(clock);
+    out.record_ms = out.gpu_ms = 0;
     if (out.refused && !made.instance) return void(*out.refused = made.error);
     ASSERT_TRUE(made.instance) << made.error;
     for (U n = 0; n < made.instance->units.size(); ++n) {
       const Unit& unit = made.instance->units[n];
       for (const PassSite& s : unit.passes) out.passes += s.kind == PassSite::Kind::Work && made.instance->works[s.work].implementation.starts_with("package.");
+      since(clock);
       const auto a = device_.admit(device_.frameBudget(), unit.reservation);
       ASSERT_TRUE(a.frame);
       ASSERT_TRUE(prepare(*made.instance, n, *a.frame, c, &why)) << why;
@@ -283,9 +449,11 @@ class Drawer {
       });
       std::vector<gpu::SegmentRef> segments;
       for (U s = 0; s < unit.graph.segments.size(); ++s) segments.push_back({rec, s});
+      out.record_ms += since(clock);
       const auto serial = device_.submit(segments);
       ASSERT_NE(serial, 0u) << rec->refusal();
       ASSERT_EQ(device_.wait(serial).outcome, gpu::Outcome::Completed);
+      out.gpu_ms += since(clock);
       a.frame->release();
       device_.reclaim();
     }
@@ -305,8 +473,8 @@ Bits bits(const Pixel& p) { return {std::bit_cast<U>(p[0]), std::bit_cast<U>(p[1
 
 class Read {
  public:
-  explicit Read(const Call& call) : call_(call) {
-    const Package& package = *film().package;
+  explicit Read(const Call& call, const Film& f = film()) : call_(call), film_(f) {
+    const Package& package = *f.package;
     const Shader& s = package.shaders().at(std::size_t(package.find(*call)));
     std::vector<U> words(s.module->spirv.size() / 4);
     std::memcpy(words.data(), s.module->spirv.data(), words.size() * 4);
@@ -329,11 +497,14 @@ class Read {
       }
       resources_.push_back(std::move(r));
     }
-    given_ = {U(8 + values_.size()), U(8 + values_.size() + 2 * resources_.size() + 4), {}, {}};
+    passes_ = package.passes(*call, kWide, kHigh, kFrameHeight);
+    const U head = passes_ ? 10 : 8;
+    given_ = {U(head + values_.size()), U(head + values_.size() + 2 * resources_.size() + (passes_ ? 6 : 4)), {}, {}};
     runner_ = std::make_unique<sc::Runner>(*module_, given_);
   }
   /// What it stores at each pixel, or texel, over `before`.
   std::vector<Bits> all(U width, U height, const Picture* before) {
+    if (passes_) return in_passes(width, height, before);
     std::vector<sc::RunResource> with = resources_;
     with.push_back({sc::RunTexture{width, height, 1, [&](U, U x, U y) { return bits(before->at(y * width + x)); }}, {}});
     std::vector<U> push(8 + values_.size() + 2 * with.size() + 2);
@@ -354,11 +525,42 @@ class Read {
   }
 
  private:
-  static sc::RunTexture made(const Call& c) {
-    auto texels = std::make_shared<std::vector<Bits>>(Read(c).all(c->width, c->height, nullptr));
-    const std::size_t parts = std::size_t(1) << U(c->format) % 3;
-    for (Bits& t : *texels)
-      for (std::size_t k = parts; k < 4; ++k) t[k] = k < 3 ? 0 : U(c->format) >= 6 ? 1u : std::bit_cast<U>(1.0f);
+  std::vector<Bits> in_passes(U width, U height, const Picture* frame) {
+    std::vector<Bits> last;
+    if (frame)
+      for (const Pixel& p : *frame) last.push_back(bits(p));
+    const sc::RunTexture picture{width, height, 1, [&](U, U x, U y) { return bits(frame->at(y * width + x)); }};
+    std::array<U, 2> had = frame ? std::array{width, height} : std::array{0u, 0u};
+    for (U pass = 0; pass < passes_->each.size(); ++pass) {
+      const auto [w, h] = passes_->each[pass];
+      std::vector<sc::RunResource> with = resources_;
+      with.push_back({picture, {}});
+      with.push_back({sc::RunTexture{had[0], had[1], 1, [&](U, U x, U y) { return last.at(y * had[0] + x); }}, {}});
+      std::vector<U> push = {0, 0, w, h, w | h << 16, width | height << 16, call_->seed, had[0] | had[1] << 16, pass, U(passes_->each.size())};
+      push.insert(push.end(), values_.begin(), values_.end());
+      for (U k = 0; k < resources_.size(); ++k) push.insert(push.end(), {k, 0});
+      push.insert(push.end(), {0xffff, 0, U(resources_.size()), 0, U(resources_.size()) + 1, 0});
+      std::vector<Bits> now;
+      for (U y = 0; y < h; ++y)
+        for (U x = 0; x < w; ++x) {
+          const sc::Outcome o = runner_->run(push, {x, y, 0}, with, 1 << 20);
+          if (o.fault || !o.stored) throw std::runtime_error(o.fault ? o.fault->what : "it stored nothing there");
+          now.push_back(o.bits);
+        }
+      if (!frame) complete(now, call_->format);
+      last = std::move(now);
+      had = {w, h};
+    }
+    return last;
+  }
+  static void complete(std::vector<Bits>& texels, S::TexelFormat format) {
+    const std::size_t parts = std::size_t(1) << U(format) % 3;
+    for (Bits& t : texels)
+      for (std::size_t k = parts; k < 4; ++k) t[k] = k < 3 ? 0 : U(format) >= 6 ? 1u : std::bit_cast<U>(1.0f);
+  }
+  sc::RunTexture made(const Call& c) const {
+    auto texels = std::make_shared<std::vector<Bits>>(Read(c, film_).all(c->width, c->height, nullptr));
+    complete(*texels, c->format);
     return {c->width, c->height, 1, [texels, w = c->width](U, U x, U y) { return texels->at(y * w + x); }};
   }
   // The film's one photograph and its copies.
@@ -381,6 +583,8 @@ class Read {
   }
 
   Call call_;
+  const Film& film_;
+  std::shared_ptr<const Passes> passes_;
   std::optional<sc::Module> module_;
   std::vector<U> values_;
   std::vector<sc::RunResource> resources_;
@@ -490,6 +694,153 @@ TEST(PackageGpu, EachPictureIsWhatTheCheckerReadsInTheCode) {
   EXPECT_TRUE(tk::noErrors(*device));
 }
 
+// Each shows fields by one place a pixel; what is read at a sample's number goes to alpha, or beside.
+const std::string kGrids = R"(import palladion.shader;
+struct Line : IFrameEffect {
+    struct Params { Field1<float3> f; };
+    static float4 eval(Params p, FramePoint at, float4 c, uint seed) { return float4(p.f.at(at.position.x), p.f.sample(at.pixel.y - 9).y); }
+};
+struct Plane : IFrameEffect {
+    struct Params { Field2<float4> f; float scale; };
+    static float4 eval(Params p, FramePoint at, float4 c, uint seed) {
+        if (at.pixel.y >= 48) return p.f.sample(at.pixel - int2(20, 45));
+        return p.f.at(at.position * p.scale);
+    }
+};
+struct Block : IFrameEffect {
+    struct Params { float z; Field3<float> f; Field3<float2> g; };
+    static float4 eval(Params p, FramePoint at, float4 c, uint seed) {
+        const float3 place = float3(at.position, p.z * at.position.x);
+        return float4(p.f.at(place), p.g.at(place), p.f.sample(int3(at.pixel, 3)));
+    }
+};
+)";
+
+/// A film whose effects each show columns of grids at a moment between two samples, and what each pixel then is.
+struct Grids {
+  struct Shown {
+    U node;
+    U column;
+    U width;
+  };
+  std::vector<std::function<Pixel(const std::function<std::vector<double>(Shown, std::vector<double>)>&, double x, double y, int i, int j)>> want;
+  std::map<U, double> moments;  // of its fields, seconds along their samples
+  std::optional<Film> film;
+
+  static std::vector<float> noise(std::size_t n, U seed, float scale = 1) {
+    std::vector<float> v;
+    U s = seed * 2654435761u + 1;
+    for (std::size_t k = 0; k < n; ++k) s ^= s << 13, s ^= s >> 17, s ^= s << 5, v.push_back(float(s >> 8) * 0x1p-24f * scale);
+    return v;
+  }
+  static std::vector<double> doubles(const std::vector<float>& v) { return {v.begin(), v.end()}; }
+
+  Grids() {
+    film.emplace(kFrameHeight, [&](et::Package& s) { fill(s); });
+  }
+  void fill(et::Package& s) {
+    using et::axis;
+    using et::column_data;
+    std::vector<U> effects;
+    const auto show = [&](const char* type, std::vector<std::pair<const char*, Shown>> of) {
+      const U e = s.shader(At::FrameEffect, type, kGrids);
+      for (const auto& [name, x] : of) s.shader_grid(e, name, x.node, x.column);
+      effects.push_back(e);
+      return e;
+    };
+    constexpr std::int64_t kStep = eval::kFlicksPerSecond / 4;
+    const auto moment = [&](U f, double t) { s.base(f, P::SampleTime, et::constant({t})), moments[f] = t; };
+    moments.clear();
+    // Still colours on a line longer than a texture is wide, then on one that repeats.
+    const U line = s.grid({axis(20000, -3, 0.0003, S::Spread::Reflect)});
+    moments[line] = 0;
+    s.grid_column(line, "c", 3, column_data(noise(60000, 1)), S::ColumnKind::Color);
+    const U ring = s.grid({axis(5, 0.5, -0.75, S::Spread::Repeat)}, kStep);
+    s.grid_column(ring, "kind", 3, {}, S::ColumnKind::Whole), s.grid_column(ring, "v", 3), s.grid_column(ring, "rate", 3), s.grid_column(ring, "eased", 3).rate = 2;
+    s.grid_samples(ring, 1, {column_data(noise(15, 2)), column_data(noise(15, 3)), column_data(noise(15, 4)), column_data(noise(15, 5))});
+    s.grid_samples(ring, 3, {column_data(noise(45, 6)), column_data(doubles(noise(45, 7))), column_data(noise(45, 8, 5)), column_data(noise(45, 9))});
+    moment(ring, 0.35);
+    for (const Shown x : {Shown{line, 0, 3}, {ring, 0, 3}, {ring, 1, 3}, {ring, 3, 3}}) {
+      show("Line", {{"f", x}});
+      const double first = x.node == line ? -3 : 0.5, step = x.node == line ? 0.0003 : -0.75;
+      want.push_back([=](const auto& at, double px, double, int, int j) {
+        const auto v = at(x, {px}), w = at(x, {first + step * (j - 9)});
+        return Pixel{float(v[0]), float(v[1]), float(v[2]), float(w[1])};
+      });
+    }
+    // Light by its alpha, and numbers of 16 bits, followed along the flow.
+    const U plane = s.grid({axis(9, -4, 1), axis(6, 3, -1.25, S::Spread::Reflect)}, kStep);
+    s.grid_column(plane, "flow", 2), s.grid_column(plane, "light", 4, {}, S::ColumnKind::Light), s.grid_column(plane, "v", 4);
+    std::vector<std::uint16_t> halves;
+    for (const float x : noise(3 * 54 * 4, 10)) halves.push_back(std::uint16_t(0x3400 + int(x * 0x0800)));  // 0.25 to 1
+    s.grid_samples(plane, 3, {column_data(noise(3 * 54 * 2, 11, 3)), column_data(noise(3 * 54 * 4, 12)), column_data(halves)});
+    s.grid_of(plane).flow = 0;
+    moment(plane, 0.3);
+    for (const Shown x : {Shown{plane, 1, 4}, {plane, 2, 4}}) {
+      const U e = show("Plane", {{"f", x}});
+      s.shader_value(e, "scale", {0.75});
+      want.push_back([=](const auto& at, double px, double py, int i, int j) {
+        const auto within = [](int k, int n) { return k < 0 ? -k : k >= n ? 2 * (n - 1) - k : k; };
+        const auto v = j >= 48 ? at(x, {-4.0 + std::clamp(i - 20, 0, 8), 3 - 1.25 * within(j - 45, 6)}) : at(x, {px * 0.75, py * 0.75});
+        return Pixel{float(v[0]), float(v[1]), float(v[2]), float(v[3])};
+      });
+    }
+    const U block = s.grid({axis(12, -5, 1), axis(100, -4, 0.08), axis(170, -1, 0.02, S::Spread::Repeat)}, kStep);  // more planes than stand on one another
+    s.grid_column(block, "still", 1, column_data(noise(12 * 100 * 170, 13))), s.grid_column(block, "v", 2);
+    s.grid_samples(block, 2, {column_data(noise(2 * 2 * 12 * 100 * 170, 14))});
+    moment(block, 0.1);
+    s.shader_value(show("Block", {{"f", {block, 0, 1}}, {"g", {block, 1, 2}}}), "z", {0.5});
+    want.push_back([=](const auto& at, double px, double py, int i, int j) {
+      const std::vector<double> place{px, py, 0.5 * px};
+      const auto v = at(Shown{block, 0, 1}, place), g = at(Shown{block, 1, 2}, place), w = at(Shown{block, 0, 1}, {-5.0 + std::min(i, 11), -4 + 0.08 * j, -1 + 0.02 * 3});
+      return Pixel{float(v[0]), float(g[0]), float(g[1]), float(w[0])};
+    });
+    // One plane of three axes, one of them longer than a texture is wide.
+    const U slice = s.grid({axis(20000, -3, 0.0003), axis(4, -1.5, 1), axis(1, 0, 1)});
+    moments[slice] = 0;
+    s.grid_column(slice, "a", 1, column_data(noise(80000, 15))), s.grid_column(slice, "b", 2, column_data(noise(160000, 16)));
+    s.shader_value(show("Block", {{"f", {slice, 0, 1}}, {"g", {slice, 1, 2}}}), "z", {0.5});
+    want.push_back([=](const auto& at, double px, double py, int i, int j) {
+      const std::vector<double> place{px, py, 0.5 * px};
+      const auto v = at(Shown{slice, 0, 1}, place), g = at(Shown{slice, 1, 2}, place), w = at(Shown{slice, 0, 1}, {-3 + 0.0003 * i, -1.5 + std::min(j, 3), 0});
+      return Pixel{float(v[0]), float(g[0]), float(g[1]), float(w[0])};
+    });
+    s.pkg->composition->effects = effects;
+  }
+};
+
+TEST(PackageGpu, NumbersOnAGridAreWhatTheirDefinitionSays) {
+  Grids g;
+  ASSERT_TRUE(g.film->package) << g.film->error;
+  const ir::Container& c = g.film->scene->container();
+  const eval::PackageResources resources{[&c](U i) { return c.resource(i); }, U(c.resources.size())};
+  std::map<U, eval::GridField> fields;
+  const auto read = [&](Grids::Shown x, std::vector<double> place) {
+    auto at = fields.find(x.node);
+    if (at == fields.end()) at = fields.emplace(x.node, eval::GridField(*c.package()->composition()->nodes()->Get(x.node)->kind_as_SampledField(), resources)).first;
+    std::vector<double> v(x.width);
+    at->second.value(x.column, place, at->second.rows().after(g.moments.at(x.node)), v);
+    if (c.package()->composition()->nodes()->Get(x.node)->kind_as_SampledField()->columns()->Get(x.column)->kind() == S::ColumnKind::Color)
+      for (double& p : v) p = p <= 0.04045 ? p / 12.92 : std::pow((p + 0.055) / 1.055, 2.4);
+    return v;
+  };
+  PLD_GPU_OPEN(device, tk::options());
+  Drawer drawer(*device, g.film->package);
+  for (std::size_t k = 0; k < g.want.size(); ++k) {
+    Drawer::Drawn now;
+    ASSERT_NO_FATAL_FAILURE(drawer.draw(k + 1, now, 0, *g.film));
+    ASSERT_EQ(now.picture.size(), kWide * kHigh);
+    Picture want;
+    const double step = kFrameHeight / kHigh;
+    for (U y = 0; y < kHigh; ++y)
+      for (U x = 0; x < kWide; ++x) want.push_back(g.want[k](read, (x + 0.5 - 0.5 * kWide) * step, (0.5 * kHigh - y - 0.5) * step, int(x), int(y)));
+    const Off o = off(now.picture, want, 1.0 / 1024);
+    // On the long line a place in 32 bits is up to a few thousandths of a step off, and its samples have nothing to do with one another.
+    EXPECT_LE(o.by, k == 0 || k + 1 == g.want.size() ? 6.0 : 1.5) << "effect " << k << " at " << o.at;
+  }
+  EXPECT_TRUE(tk::noErrors(*device));
+}
+
 TEST(PackageGpu, APictureIsTheSameDrawnInParts) {
   const Film& f = film();
   ASSERT_TRUE(f.package) << f.error;
@@ -552,6 +903,102 @@ TEST(PackageGpu, TwoShotsOfOneShaderKeepTheirOwnCode) {
   ASSERT_NO_FATAL_FAILURE(joined.draw(1, large, 0, tall));
   EXPECT_NE(small.picture, large.picture);
   EXPECT_TRUE(tk::noErrors(*device));
+}
+
+// ---- Several passes ----
+
+TEST(PackagePasses, HowOftenAShaderRunsIsInThePlanAndInNoKey) {
+  const Film& f = passes_film();
+  ASSERT_TRUE(f.package) << f.error;
+  const auto r = registry(f.package);
+  const auto at = [&](U width, U height) { return build_today(*f.frame, *r, {{OutputKind::Rgba8}}, {}, {}, nullptr, passes_at(f, width, height)); };
+  const auto small = at(kWide, kHigh), large = at(1920, 1080), unasked = build_today(*f.frame, *r, {{OutputKind::Rgba8}});
+  ASSERT_TRUE(small.graph && large.graph && unasked.graph);
+  EXPECT_EQ(frame_key(*small.graph), frame_key(*large.graph));
+  EXPECT_EQ(frame_key(*small.graph), frame_key(*unasked.graph));
+  EXPECT_NE(canonical(*small.graph).shape.hash, canonical(*large.graph).shape.hash);
+  EXPECT_EQ(canonical(*small.graph).shape.hash, canonical(*at(kWide, kHigh).graph).shape.hash);
+  const auto count = [&](std::size_t effect, U width, U height) { return f.package->passes(*f.frame->effects[effect], width, height, kFrameHeight)->each.size(); };
+  EXPECT_FALSE(f.package->passes(*f.frame->effects[0], kWide, kHigh, kFrameHeight));
+  EXPECT_EQ(count(1, kWide, kHigh), 8u);  // 64, 32, ... 1 after the first
+  EXPECT_EQ(count(1, 1920, 1080), 12u);
+  EXPECT_EQ(count(2, kWide, kHigh), 7u);  // a unit is 6.75 pixels, and 135
+  EXPECT_EQ(count(2, 1920, 1080), 17u);
+}
+
+TEST(PackageGpu, APictureInPassesIsWhatTheCheckerReadsInTheCode) {
+  const Film& f = passes_film();
+  ASSERT_TRUE(f.package) << f.error;
+  PLD_GPU_OPEN(device, tk::options());
+  PLD_GPU_COMPARES_KERNEL_BYTES(*device);
+  Drawer drawer(*device, f.package);
+  Drawer::Drawn before;
+  ASSERT_NO_FATAL_FAILURE(drawer.draw(1, before, 0, f));
+  for (const std::size_t k : {1, 2, 3, 4}) {
+    Drawer::Drawn now;
+    ASSERT_NO_FATAL_FAILURE(drawer.draw(k + 1, now, 0, f));
+    ASSERT_EQ(now.picture.size(), before.picture.size());
+    if (k == 4) {  // the same by a shader for each step, bit for bit
+      EXPECT_EQ(now.picture, before.picture);
+      break;
+    }
+    Picture want;
+    if (k == 2) {  // its values are in memory, which the checker's reading has no part of: what it does is a blur of the light
+      double sums[3] = {}, light[3] = {};
+      for (std::size_t p = 0; p < now.picture.size(); ++p)
+        for (std::size_t c = 0; c < 3; ++c) sums[c] += now.picture[p][c] - before.picture[p][c], light[c] += before.picture[p][c];
+      const double weight[3] = {0.5, 0.25, 0.125};
+      for (std::size_t c = 0; c < 3; ++c) EXPECT_NEAR(sums[c] / light[c], weight[c], 0.05 * weight[c]);
+      EXPECT_NE(now.picture, before.picture);
+    } else {
+      want = values_of(Read(f.frame->effects[k], f).all(kWide, kHigh, &before.picture));
+      const Off o = off(now.picture, want, 0);
+      EXPECT_LE(o.by, 1.0) << "effect " << k << " at " << o.at;
+    }
+    before = std::move(now);
+  }
+  // It holds something: a pattern that grew, and cells that live.
+  double grown = 0, cells = 0;
+  for (const Pixel& p : before.picture) grown += p[1] > 0.05 && p[1] < 0.95, cells += p[2];
+  EXPECT_GT(grown, 100);
+  EXPECT_GT(cells, 100);
+  EXPECT_LT(cells, kWide * kHigh);
+  EXPECT_TRUE(tk::noErrors(*device));
+}
+
+// By hand: what a frame of many passes takes of the processor and of the GPU.
+TEST(PackageGpu, DISABLED_WhatPassesTake) {
+  PLD_GPU_OPEN(device, tk::options());
+  for (const U steps : {1u, 64u, 1024u, 4096u}) {
+    const Film f(kFrameHeight, [&](et::Package& s) { Film::grown(s, steps, 448, 252); });
+    ASSERT_TRUE(f.package) << f.error;
+    Drawer drawer(*device, f.package);
+    std::vector<Drawer::Drawn> all(7);
+    for (auto& one : all) ASSERT_NO_FATAL_FAILURE(drawer.draw(1, one, 0, f));
+    const auto middle = [&](double Drawer::Drawn::* of) {
+      std::vector<double> v;
+      for (const auto& one : all) v.push_back(one.*of);
+      std::nth_element(v.begin(), v.begin() + 3, v.end());
+      return v[3];
+    };
+    std::printf("%4u passes: plan %.2f, make %.2f, record %.2f, GPU %.2f ms\n", steps, middle(&Drawer::Drawn::plan_ms), middle(&Drawer::Drawn::make_ms), middle(&Drawer::Drawn::record_ms),
+                middle(&Drawer::Drawn::gpu_ms));
+  }
+}
+
+TEST(PackageGpu, APictureInPassesIsTheSameDrawnInParts) {
+  const Film& f = passes_film();
+  ASSERT_TRUE(f.package) << f.error;
+  PLD_GPU_OPEN(device, tk::options());
+  Drawer drawer(*device, f.package);
+  Drawer::Drawn whole, parts;
+  ASSERT_NO_FATAL_FAILURE(drawer.draw(4, whole, 0, f));
+  ASSERT_NO_FATAL_FAILURE(drawer.draw(4, parts, 1000, f));
+  EXPECT_EQ(whole.passes, 1u + 8 + 7 + kSteps + 5 + 1);
+  EXPECT_GT(parts.passes, whole.passes);
+  EXPECT_TRUE(tk::noErrors(*device));
+  PLD_GPU_COMPARES_KERNEL_BYTES(*device);
+  EXPECT_EQ(parts.picture, whole.picture);
 }
 
 }  // namespace

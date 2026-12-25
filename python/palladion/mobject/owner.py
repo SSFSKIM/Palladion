@@ -31,7 +31,7 @@ from palladion.core import Node
 
 from .frame import frame_of
 from .handle import Mobject
-from .membership import _PROBE, drawn_through, held, register_owner
+from .membership import _PROBE, _affine, drawn_through, held, register_owner
 
 _CONTAINERS = ("FlexContainer", "GridContainer")
 
@@ -67,6 +67,11 @@ class Owner(Mobject):
         known in Python yet raises here, naming when they will be."""
         return frame_of(self).map_groups(groups) if self.RIGID else groups
 
+    def _member_edits(self, member: Mobject, edits: list, own: list) -> list:
+        """`edits`, `(linear map, shift)` each, that take what leaves `member` to this owner's coordinates, and then `own`,
+        its size and its turn: as a read of a member has them."""
+        return edits + own
+
     def _member_read(self, member: Mobject) -> None:
         """Called before any read of `member` (a handle whose node this owner's node holds)
         evaluates its own geometry, owner by owner up the chain; not for a vector edit (a
@@ -93,8 +98,8 @@ class Owner(Mobject):
     def _member_linear(self, member: Mobject) -> np.ndarray:
         """The linear part of `_member_groups` for `member`, read through it: what a
         vector (a shift) needs."""
-        (a, _), = self._member_groups(member, [(_PROBE.copy(), (None, None, None))])
-        return (a[1:] - a[0]).T
+        (a, off), = self._member_groups(member, [(_PROBE.copy(), (None, None, None))])
+        return _affine(a, off)[0]
 
     # A change of the members settles this owner and those above it (`Mobject._members_changed`):
     # the node's children are the members' nodes, in paint order, whichever of `add`,

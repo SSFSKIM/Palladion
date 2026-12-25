@@ -95,14 +95,15 @@ class ResidentSet {
   virtual std::uint32_t place(std::size_t i) const = 0;        // where the request's i-th content is among them
   virtual const ResidentKey& key(std::uint32_t place) const = 0;
   virtual const ResidentLayout& layout(std::uint32_t place) const = 0;
-  // Pins every range of the set for this recording (N3's RecordContext::pin), by place. An address is valid only inside
-  // that recording.
-  virtual std::vector<gpu::Pin> pin(const graph::RecordContext&) const = 0;
+  // Pins every range of the set for this recording at once (N3's RecordContext::pin of a group), and gives by place the
+  // address of each, a texture's handle; none where that is refused. They are valid only inside that recording.
+  virtual std::span<const std::uint64_t> pin(const graph::RecordContext&) const = 0;
   virtual gpu::Pin pin(const graph::RecordContext&, std::uint32_t place) const = 0;  // of one alone
   // A texture's handle (gpu::ResidentRange::handle), for the CPU work of an instance of a frame that names this set, to
   // write into the instance's stream data: the frame's attempt has loaded the set by then. The recording that reads it
   // there pins the set.
   virtual std::uint64_t handle(std::uint32_t place) const = 0;
+  virtual std::uint64_t address(std::uint32_t place) const = 0;  // likewise, of a range of bytes
 };
 
 // One per device, shared by every job. Thread-safe. Passed by reference to each producer's FrameData constructor,

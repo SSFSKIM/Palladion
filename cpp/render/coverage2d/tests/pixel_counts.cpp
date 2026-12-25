@@ -30,7 +30,7 @@ struct Count {
 
 void count(const std::string& name, const std::shared_ptr<const scene::FrameDescription>& frame, int w, int h, const CpuResources& resources) {
   CpuExecutor by(8);
-  CpuFrame records(frame, w, h, resources, .05f, Keys::Skip);
+  CpuFrame records(frame, w, h, resources, kCurveTolerance, Keys::Skip);
   records.sizes(0, by);
   const CpuStep& step = records.prepared(0);
   const TileLists lists = tile_lists(step);
@@ -53,7 +53,7 @@ void count(const std::string& name, const std::shared_ptr<const scene::FrameDesc
     return most;
   };
   std::printf("%s %dx%d: empty %u, flat %u\n", name.c_str(), w, h, lists.empty.count, lists.flat.count);
-  for (const auto& [label, list] : {std::pair{"edged", lists.edged}, {"few", lists.few}, {"many", lists.many}}) {
+  for (const auto& [label, list] : {std::pair{"edged", lists.edged}, {"few", lists.few}, {"many", lists.many}, {"drawn", lists.drawn}}) {
     Count of[2];
     uint64_t covered = 0, smooth[2][2]{}, runs = 0, in_runs = 0, in_long = 0, of_all = 0;
     for (uint32_t t = 0; t < list.count; ++t) {

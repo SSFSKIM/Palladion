@@ -6,6 +6,7 @@
 #include <atomic>
 #include <cstdint>
 #include <limits>
+#include <map>
 #include <memory>
 #include <mutex>
 #include <optional>
@@ -14,22 +15,29 @@
 #include <vector>
 
 #include "palladion/eval/opened_package.h"
+#include "palladion/eval/property_set.h"
 #include "palladion/ir/container.h"
 #include "palladion/scene/description.h"
 #include "palladion/scene/frame_program.h"
 #include "formulas.h"
+#include "own_times.h"
 #include "scene_impl.h"
 #include "time_changes.h"
 
 namespace palladion::scene::detail {
 
 struct LayerTimes;   // layers.h
+class StillTimes;    // still.h
 class SharedLayers;
 namespace S = palladion::schema;
 using EvalImpl = eval::SceneEvaluator::Impl;
 using eval::EvalStep;
 using eval::EvaluatedNode;
 using eval::EvaluatedScene;
+using eval::PropertySet;
+using eval::holds_over;
+using eval::TimeChange;
+using eval::TimeChanges;
 /// The scene the steps and the writer read: a whole EvaluatedScene (the resident one), or a
 /// worker's, which owns only the nodes with a step that can vary over the resident scene's nodes
 /// (D6; entry 15's view, cpp/eval/src/scene_impl.h).
@@ -47,12 +55,10 @@ struct Span {
   static Span between(std::int64_t a, std::int64_t b) { return a < b ? Span{a, b} : Span{b, a}; }
 };
 
-// static_path.cpp's lists of what a transform, paint and geometry step reads of its node's
-// properties, restated (varies.cpp, presence.cpp).
-inline constexpr S::PropertyId kTransformProps[] = {S::PropertyId::Translation, S::PropertyId::Rotation,
-                                                    S::PropertyId::Angle, S::PropertyId::Scale, S::PropertyId::Choice};
-inline constexpr S::PropertyId kPaintProps[] = {S::PropertyId::Visible, S::PropertyId::Opacity,
-                                                S::PropertyId::StrokeScale};
+// What a transform, paint and geometry step reads of its node's properties (varies.cpp, presence.cpp): the
+// evaluator's own lists, a Glyph's Choice besides for its transform, and static_path.cpp's for its geometry, restated.
+using eval::kPaintProps;
+using eval::kTransformProps;
 inline constexpr S::PropertyId kGeometryProps[] = {S::PropertyId::TrimStart, S::PropertyId::TrimEnd,
                                                    S::PropertyId::DashOffset, S::PropertyId::MorphProgress,
                                                    S::PropertyId::Geometry, S::PropertyId::Choice};
@@ -85,9 +91,7 @@ struct Parts3 {
     std::uint32_t first = 0, last = 0;    // its changes, in `changes`: when anything of it can change, disjoint, in order
     bool always = false;                  // not known when: written in every frame
   };
-  struct Change {
-    std::int64_t first, last;  // Varies::Change
-  };
+  using Change = TimeChange;
   std::vector<std::uint32_t> nodes;  // the Surfaces, in node order
   std::vector<Part> parts;
   std::vector<Change> changes;
@@ -97,17 +101,30 @@ struct Parts3 {
   /// The stretch of time around [t0, t1] over which nothing of part x changes; false where something does inside it.
   bool holds(std::uint32_t x, std::int64_t t0, std::int64_t t1, std::int64_t& from, std::int64_t& to) const;
 };
-/// A part's run over the stretch of time [from, to), over which nothing of it changes.
-struct Stretch3 {
-  std::int64_t from = 0, to = 0;    // none yet where they are equal
-  std::shared_ptr<const Run3> run;  // null: nothing of it shows
+/// What Around asks of a 3D draw beside the draw: its node, and what holds it in its own space at every shutter step.
+struct Drawn3 {
+  std::uint32_t node = 0;
+  eval::Bounds box;
+};
+/// What frames share of a part (D21): its run, and by draw of it what Around asks, where the scene has a light it is for.
+struct Shown3 {
+  std::shared_ptr<const Run3> run;
+  std::vector<Drawn3> drawn;
+};
+/// Something of a frame over the stretch of time [from, to), over which nothing of it changes: a part's run (D21), or
+/// what a card shows (D24).
+template <class T>
+struct Standing {
+  std::int64_t from = 0, to = 0;  // none yet where they are equal
+  std::shared_ptr<const T> made;  // null: nothing of it shows
   bool covers(std::int64_t t0, std::int64_t t1) const { return from <= t0 && t1 < to; }
 };
-/// A part's run as the workers share it: the stretch made last. One that needs another stretch makes it in its place, and
-/// what holds the old one keeps it.
-struct Shared3 {
+/// It as the workers share it: the stretch made last. One that needs another stretch makes it in its place, and what
+/// holds the old one keeps it.
+template <class T>
+struct SharedStanding {
   std::mutex mutex;
-  Stretch3 last;
+  Standing<T> last;
 };
 
 /// The plan's D5: per evaluation step of Impl::order, whether it can vary over a span. It is
@@ -124,7 +141,9 @@ class Varies {
 
   /// Scratch for one thread's queries (a worker's): sized once, cleared after each query.
   struct Scratch {
-    std::vector<std::uint64_t> properties;  // per node with a step of ever() (node_slot_), by PropertyId bit
+    // Per node with a step of ever() (node_slot_), its properties that vary; and at kShows (varies.cpp), where the
+    // composition has a node that may be ordered by others, whether it is visible.
+    std::vector<PropertySet> properties;
     std::vector<char> transform, paint, geometry;     // per node with a step of ever() (D6: a worker's state follows them)
     // D19: per such node, its transform and its paint carried only (what the header carries varies,
     // nothing else), and for a node outside the group the Visible or Opacity part of its paint.
@@ -132,10 +151,18 @@ class Varies {
     std::vector<char> step;                 // per step of ever(), by its position there
     std::vector<signed char> read;          // per read: -1 not yet known, else 0 or 1
     std::vector<std::uint32_t> touched_reads;
+    /// Of a package with time of its own (own_times.h), per domain, [0] the span asked about: what of the domain's time
+    /// lies between its two instants, or over it. Empty in any other.
+    std::vector<Span> own;
+    struct Standing {  // where the domains stand at instants asked before
+      std::int64_t t = 0;
+      std::vector<Span> own;  // empty: none yet
+    } standing[2];
   };
   Scratch scratch() const;
 
-  /// The steps (positions in Impl::order, ascending) that can vary over `span`, whatever is present.
+  /// The steps (positions in Impl::order, ascending) that can vary over `span`, whatever is present: between any two
+  /// instants of it.
   void steps(Span span, Scratch& scratch, std::vector<std::uint32_t>& out) const;
   bool any(Span span, Scratch& scratch) const;
 
@@ -167,10 +194,31 @@ class Varies {
   void steps(std::int64_t from, std::int64_t to, Scratch& scratch, std::vector<std::uint32_t>& out) const;
   /// The steps needed at instant t, ascending: what a scene copied from the resident scene runs at t.
   void needed(std::int64_t t, std::vector<std::uint32_t>& out) const;
+  // A frame reads some of its values once, as its shutter opens (eval::read_at_opening), and with several steps none
+  // stands there. What those values need is needed at every frame, so it is the same in every epoch.
+  /// Whether one of them changes after t0 and by t1, both of one frame. It says so of more than does: of a curve on a card
+  /// that moves, and of a track where a clip runs that a frame's opening and its steps see alike.
+  bool opening_varies(std::int64_t t0, std::int64_t t1) const;
+  /// Of the steps those values need, the ones that can vary between instants `from` and `to`, ascending; and all of them.
+  void opening_steps(std::int64_t from, std::int64_t to, Scratch& scratch, std::vector<std::uint32_t>& out) const;
+  void opening_steps(std::vector<std::uint32_t>& out) const;
   /// Whether a step needed at `frame` can vary over `span`.
   bool any(std::int64_t frame, Span span, Scratch& scratch) const;
   /// Whether frames a and b need the same steps and none of them can vary over `span`.
   bool holds(std::int64_t a, std::int64_t b, Span span, Scratch& scratch) const;
+  /// When something changes: from `first` until `last`.
+  using Change = TimeChange;
+  /// What makes nodes change in place, shape, opacity or in being shown, each by itself: the changes of their transform,
+  /// paint and geometry steps and of all that those wait for. `always`: at every instant.
+  struct Changes {
+    bool always = false;
+    std::vector<Change> at;  // in no order
+  };
+  std::vector<Changes> changes_of(std::span<const std::uint32_t> nodes) const;
+  /// The steps that can vary and that a node's transform and its own properties wait for, theirs among them, ascending:
+  /// run again at an instant in any scene, they place the node there.
+  std::vector<std::uint32_t> placing(std::uint32_t node) const;
+
   /// Whether step s of Impl::order is needed at `frame` (one of ever() that is; the self-check's
   /// exemptions).
   bool needed_at(std::uint32_t s, std::int64_t frame) const;
@@ -178,21 +226,24 @@ class Varies {
   /// at some instant of which its own Visible and every ancestor's can be nonzero. Empty when off.
   using Frames = std::vector<std::pair<std::int64_t, std::int64_t>>;
   const Frames& present(std::uint32_t node) const { return present_[node]; }
+  /// Per node, the frames at which its place in the paint order is read: where it is present, and where a node that
+  /// may be ordered by it is (eval::Ordered::reach), whose place stands where this one is hidden.
+  const Frames& placed(std::uint32_t node) const { return (placed_.empty() ? present_ : placed_)[node]; }
   /// Whether `node` is present at `frame` (always when off): where it is not, it is hidden at every instant of the frame,
   /// and nothing reads its visibility there (its paint step is not run for it).
   bool present_at(std::uint32_t node, std::int64_t frame) const;
+  bool placed_at(std::uint32_t node, std::int64_t frame) const;
   /// Per node with a paint step of ever(), the frames at which its opacity and stroke scale are needed (what it and
   /// its subtree draw); at the other frames its paint step runs for its visibility alone, if at all. Empty when off.
   const Frames& opacity_needed(std::uint32_t node) const { return opacity_[node]; }
   /// OpenedScene::runs over [first, end) at `shutter`: neighbours (f - 1, f) are one run when
-  /// they need the same steps and none of those changes from f - 1's first instant to f's last.
+  /// they need the same steps and none of those changes from f - 1's opening to f's last instant.
   void runs(std::int64_t first, std::int64_t end, const eval::Shutter& shutter, std::vector<OpenedScene::Run>& out) const;
 
   /// Everything that makes a step vary by itself, joined over the steps and disjoint, in order of time: a span
   /// [t0, t1] at least a frame long varies (any) exactly when some change has first <= t1 and t0 < last. (A step
   /// clip's value changes every frame of its run, so a span a frame long inside the run always holds a change; a
   /// shorter one may not.) Empty with `always()` set: every span varies.
-  using Change = TimeChange;
   const std::vector<Change>& changes() const { return changes_; }
   bool always() const { return always_; }
 
@@ -214,17 +265,18 @@ class Varies {
   friend class StillFinder;  // still.h: the same analysis, followed from what is drawn
   struct Track {  // per Impl::tracks, by N1's clip classes
     std::vector<std::int64_t> bounds;                            // clip starts and ends, sorted, unique
-    std::vector<std::pair<std::int64_t, std::int64_t>> moving;  // [start, end) a moving clip runs, merged
-    /// Each step clip of a discrete property (D11) whose value can change: its value is sample
-    /// clamp(t - start, 0, end - start) / F (F = frame_start(1), as the evaluator reads it), so it
-    /// changes exactly at start + kF for k = 1 .. (end - start) / F, from `first` to `last`, and
-    /// holds inside a frame. Sorted by `first`; `reach` is the latest `last` of this clip and every
-    /// one before it, so a query stops at the first clip back whose reach is behind the span.
+    std::vector<std::pair<std::int64_t, std::int64_t>> moving;  // [start, end) a moving clip changes, merged
+    /// Each stretch of a step clip that copies its samples (D11) over which they differ from one frame to the next: its
+    /// value is sample clamp(t - start, 0, end - start) / F (F = frame_start(1), as the evaluator reads it), so it
+    /// changes exactly at start + kF, from `first` to `last`, and holds inside a frame. Sorted by `first`; `reach` is
+    /// the latest `last` of this stretch and every one before it, so a query stops at the first back whose reach is
+    /// behind the span.
     struct Stepped {
       std::int64_t start, first, last, reach;
     };
     std::vector<Stepped> stepped;
     std::vector<char> constant;  // per clip of the evaluator's track: a ProgressClip constant over its run
+    std::vector<char> copied;    // per clip: its changes are all in `stepped` (step_runs read them)
   };
   struct ReadDeps {
     bool always = false;                 // a channel N1 has no rule for (D3)
@@ -232,9 +284,20 @@ class Varies {
     std::vector<std::uint32_t> placed;   // nodes whose layout pose or travel the value folds in
   };
 
+  /// A step clip's stretches of change, from its samples, into `out`; false where it has none to read (it is moving).
+  bool step_runs(const eval::ClipEval& ce, const eval::TrackEval& tr, Track& out) const;
+  /// The instants at which a track whose moving clips don't run can take another value.
+  std::vector<std::int64_t> cuts_of(const Track& tr) const;
   bool clips_vary(const Track& tr, Span span) const;
+  /// The span of node `node`'s own time that the query asks about.
+  Span span_of(std::uint32_t node, Span span, const Scratch& scratch) const {
+    return scratch.own.empty() ? span : scratch.own[e_.domain_of[node]];
+  }
+  /// Begins a query over `span`, or (`ends`) between its two instants alone: Scratch::own.
+  void enter(Span span, bool ends, Scratch& scratch) const;
+  const std::vector<Span>& standing(std::int64_t t, Scratch& scratch) const;
   bool placement_varies(std::uint32_t node, Span span) const;  // a layout key pose or a travel
-  bool own_varies(std::uint32_t s, Span span) const;  // step s of Impl::order
+  bool own_varies(std::uint32_t s, Span span, const Scratch& scratch) const;  // step s of Impl::order
   /// D22: when step s's own time changes it, where that is not at every instant; and whether it does over a span.
   std::optional<std::span<const TimeChange>> own_times(std::uint32_t s) const;
   bool time_varies(std::uint32_t s, Span span) const;
@@ -266,9 +329,13 @@ class Varies {
   /// One epoch needing every step of ever(): presence off.
   void one_epoch();
 
+  /// Of each step of Impl::order, those of ever_ that it waits for directly.
+  std::vector<std::vector<std::uint32_t>> waits() const;
+
   const EvalImpl& e_;
   std::int64_t frame_period_ = 0;  // F: the evaluator's sample period for a step clip (frame_start(1))
   bool every_step_ = false;
+  bool ordered_ = false;  // some node may be ordered by others
   // D19 (empty when off): per node, under the group, and a read node.
   std::vector<char> under_, read_node_;
   bool carried_ = false;  // a bit of under_ set: D19's analysis per step
@@ -302,8 +369,10 @@ class Varies {
   bool always_ = false;
   void join_changes();
   /// What makes step ever()[slot] vary by itself (join_changes' sources, step by step): its own
-  /// changes into `out`, and whether every span varies.
-  bool own_changes(std::uint32_t slot, std::vector<Change>& out, std::vector<std::uint32_t>& placed_seen) const;
+  /// changes into `out`, each in the time of the node it is of, and whether every span of the scene's time varies. `within`:
+  /// of a frame's own instants alone, over which a step clip of a discrete property holds (eval ClipEval::holds) where the
+  /// time is the scene's.
+  bool own_changes(std::uint32_t slot, ChangesByTime& out, std::vector<std::uint32_t>& placed_seen, bool within = false) const;
 
   // Presence (index_presence): per epoch its first frame (epoch 0's INT64_MIN), its stretches of slots
   // (ranges_[epoch_at_[e], epoch_at_[e + 1])), and whether a step it needs varies at every instant.
@@ -319,7 +388,18 @@ class Varies {
     std::uint32_t slot;
   };
   std::vector<Tagged> tagged_;
+  // opening_steps' stretches of slots, and the changes of what is read, joined and in order of time.
+  std::vector<Range> opening_;
+  std::vector<Change> opening_changes_;
+  bool opening_always_ = false;
+  /// The same of the steps of each domain, in that domain's time; `reach`: the latest `last` up to and with this one.
+  struct Own : Tagged {
+    std::int64_t reach;
+  };
+  std::vector<std::vector<Own>> tagged_own_;
+  OwnTimes times_;
   std::vector<Frames> present_;  // per node (present())
+  std::vector<Frames> placed_;   // per node (placed()); empty where no node may be ordered by another
   std::vector<Frames> opacity_;  // per node (opacity_needed())
 };
 
@@ -429,14 +509,16 @@ class Slot {
 /// frame, and the frame's description holds it, so emptying never frees what a held description
 /// references (B13).
 struct Resident {
-  Resident(std::size_t nodes, std::size_t runs, std::size_t parts3)
+  Resident(std::size_t nodes, std::size_t runs, std::size_t parts3, std::size_t cards)
       : records(new Slot<NodeRecords>[nodes]), geometry(new Slot<ConstantGeometry>[nodes]), runs(new Slot<RunRecords>[runs]),
-        run_forms(new Slot<RunForm>[runs]), shared3(new Shared3[parts3]), count(nodes) {}
+        run_forms(new Slot<RunForm>[runs]), shared3(new SharedStanding<Shown3>[parts3]),
+        shared_cards(new SharedStanding<CardContent>[cards]), count(nodes) {}
   std::unique_ptr<Slot<NodeRecords>[]> records;        // per node with record_resident
   std::unique_ptr<Slot<ConstantGeometry>[]> geometry;  // per node with constant_geometry
   std::unique_ptr<Slot<RunRecords>[]> runs;            // per run of OpenedScene::Impl::walk
   std::unique_ptr<Slot<RunForm>[]> run_forms;          // D19: per such run
-  std::unique_ptr<Shared3[]> shared3;                  // D21: per part of OpenedScene::Impl::parts3
+  std::unique_ptr<SharedStanding<Shown3>[]> shared3;   // D21: per part of OpenedScene::Impl::parts3
+  std::unique_ptr<SharedStanding<CardContent>[]> shared_cards;  // D24: per OpenedScene::Impl::card_roots
   Slot<ResidentOverlay> overlay;
   std::size_t count = 0;
   std::atomic<std::uint64_t> made{0}, dropped{0}, draws{0}, paths{0};
@@ -456,9 +538,10 @@ struct Resident {
 struct alignas(128) ResidentHold {
   std::shared_ptr<const OpenedScene> scene;
   std::shared_ptr<Resident> generation;
-  /// D21: per part of the 3D objects, the run the worker's last frame shared. The worker's alone to read and write; a
-  /// description that has a run holds it by itself.
-  mutable std::vector<Stretch3> held3;
+  /// D21, D24: per part of the 3D objects the run that the worker's last frame shared, and per card what it showed. The
+  /// worker's alone to read and write; a description that has one holds it by itself.
+  mutable std::vector<Standing<Shown3>> held3;
+  mutable std::vector<Standing<CardContent>> held_cards;
 };
 
 /// The resident scene as a worker and the writer read it (D6): a view that owns no node over the
@@ -481,6 +564,7 @@ void check_place(std::span<const std::int32_t> place, std::size_t owned);
 namespace palladion::scene {
 
 namespace detail {
+class AroundCache;
 struct ShaderPlan;
 }
 
@@ -510,19 +594,23 @@ struct OpenedScene::Impl {
   detail::EvaluatedScene resident;
   std::int64_t resident_time = 0;
 
-  // Tier 1's nodes, each in node order: the Surfaces in their parts, the cards' roots (a node may be both), and lights.
+  // Tier 1's nodes, each in node order: the Surfaces in their parts, the cards' roots (a node may be both), lights, and Densities.
   detail::Parts3 parts3;
   std::vector<std::uint32_t> card_roots;
+  std::shared_ptr<const std::vector<detail::StillTimes>> card_times;  // when what each shows changes, in its own space
   std::vector<std::uint32_t> lights;
-  /// The scene's shaders (shaders.h); null in one without effects.
+  std::vector<std::uint32_t> densities;
+  /// The scene's shaders (shaders.h); null in one without effects or shaders' materials.
   std::shared_ptr<const detail::ShaderPlan> shaders;
 
-  // Paint order (D6). A mover is a node whose ZIndex or PaintRank step can vary; every other node
-  // keeps the resident scene's rank at every instant. `paint_list` is the skeleton: every node in
-  // the order the snapshot's paint() visits it, visibility aside, each with the index just past its
-  // subtree (a hidden node skips its subtree), cut into segments: the roots' first, then one per
-  // mover, holding the mover and its subtree, with every mover's subtree cut out of the segment it
-  // would sit in. With no mover (`order_static`) it is the one segment of the whole order.
+  // Paint order (D6). A mover is a node whose ZIndex, PaintRank or Order step can vary; every other
+  // node keeps the resident scene's place at every instant, beside another node included
+  // (eval::Ordered). `paint_list` is the skeleton: every node in the order the snapshot's paint()
+  // visits it, visibility aside, each with the index just past its subtree (a hidden node skips its
+  // subtree; what stands beside a node lies outside that), cut into segments: the roots' first, then
+  // one per mover, holding the mover, its subtree and what stands beside it, with every mover cut out
+  // of the segment it would sit in. With no mover (`order_static`) it is the one segment of the whole
+  // order.
   bool order_static = false;
   struct Painted {
     std::uint32_t node = 0, end = 0;
@@ -533,26 +621,36 @@ struct OpenedScene::Impl {
     std::uint32_t walk_begin = 0, walk_end = 0;  // in walk
   };
   std::vector<Segment> segments;
-  /// A mover, and where it can be placed: among its parent's constant children, whose keys
-  /// (ZIndex, PaintRank, place among the siblings) are `siblings[table]`, sorted, each with the end
-  /// of its subtree in the skeleton. Placed after c of them, a mover's segment goes into its
-  /// parent's segment before skeleton position `gap0` when c is 0, else before the end of the
-  /// subtree of the c-th; at one position, a deeper parent's movers first, then by key.
-  struct Mover {
-    std::uint32_t node = 0;
-    std::int32_t parent = -1;  // -1: a root
-    std::uint32_t pos = 0;     // its place among its parent's children (or the roots)
-    std::uint32_t segment = 0, owner_segment = 0;
-    std::uint32_t gap0 = 0, depth = 0, table = 0;
+  /// A place between two entries of the skeleton where movers can go: the position they go before,
+  /// and its place among all such gaps in paint order (several can lie at one position: after a
+  /// node's last child, after the node, after its parent).
+  struct Gap {
+    std::uint32_t at = 0, order = 0;
   };
+  /// The constant nodes that stand side by side in one list (a node's children, the roots, or those
+  /// on one side of a node), siblings[begin, end), sorted by ZIndex, PaintRank and node; a mover
+  /// that joins them after c of them goes into the gap after the c-th, or `first`.
   struct Sibling {
     double z = 0, rank = 0;
-    std::uint32_t pos = 0, end = 0;
+    std::uint32_t node = 0;
+    Gap after;
+  };
+  struct Table {
+    std::uint32_t segment = 0, begin = 0, end = 0;
+    Gap first;
+    std::int32_t under = -1;  // the parent the list lies under: hidden, it hides them all; -1 for none
+  };
+  /// A mover, and the lists it can stand in: tables[mover_tables[places + k]], k the entry its Order
+  /// picks (eval::Ordered::pick), 0 its own.
+  struct Mover {
+    std::uint32_t node = 0, segment = 0, places = 0;
   };
   std::vector<Mover> movers;
-  std::vector<std::int32_t> mover_at;         // per node: its index in `movers`, or -1
-  std::vector<Sibling> siblings;              // the tables, table t at [sibling_starts[t], sibling_starts[t + 1])
-  std::vector<std::uint32_t> sibling_starts;
+  std::vector<std::int32_t> mover_at;  // per node: its index in `movers`, or -1
+  std::vector<Table> tables;
+  std::vector<Sibling> siblings;
+  static constexpr std::uint32_t kNoTable = 0xFFFFFFFFu;  // a list no frame paints
+  std::vector<std::uint32_t> mover_tables;
   /// The paint walk, made once per segment from `paint_list` where visibility is constant (a node
   /// whose paint step never varies keeps the resident scene's): a frame reads the scene only for a
   /// node whose visibility can vary, and appends a run of resident nodes drawn together as one
@@ -577,8 +675,9 @@ struct OpenedScene::Impl {
   std::vector<std::int64_t> walk_epoch_first;
   std::vector<std::uint32_t> walk_epoch_at;
   std::vector<WalkRange> walk_ranges;
-  /// Per walk epoch, the stretches of `movers` present over it: each other is hidden at its every instant, it or an
-  /// ancestor, so nothing of its segment draws, and a frame places none of them
+  /// Per walk epoch, the stretches of `movers` placed over it (Varies::placed): each other is hidden at its every
+  /// instant, it or an ancestor, and so is what could stand beside it, so nothing of its segment draws, and a frame
+  /// places none of them
   /// (walk_movers[walk_mover_at[e], walk_mover_at[e + 1])).
   std::vector<std::uint32_t> walk_mover_at;
   std::vector<WalkRange> walk_movers;
@@ -644,7 +743,8 @@ struct OpenedScene::Impl {
   /// rewrite: they mark it moved, and its writer keeps its records unless a property step ran on
   /// it or an ancestor below the view group, or an Opacity or Visible step on the group or above,
   /// since they were written (Kept). Not a lattice, a curve cut to the view, or a node with a
-  /// layout pose or travel on its chain below the group (each reads what moves).
+  /// layout pose or travel on its chain below the group (each reads what moves), and none that may stand beside another
+  /// node (Node.order_by), itself or by what holds it: what fades it changes with its place.
   std::vector<char> moves_only;
   /// Per node: the view group or one of its ancestors (whose Opacity and Visible steps a draw in
   /// view reads; their transform and stroke scale are the header's).
@@ -653,10 +753,14 @@ struct OpenedScene::Impl {
   /// to its node), which the comparison with production's world scales its bound by (compare.h);
   /// 0 for an entity not in view.
   std::vector<std::uint32_t> view_depth;
+  /// The key views of the light from all round (around.h), found when a frame first needs them.
+  std::shared_ptr<const detail::AroundCache> around;
   /// Per node a SoftPicture names: its place among them, by which a worker keeps its picture's content; else -1. Empty in
   /// a package without one.
   std::vector<std::int32_t> picture_slot;
   std::uint32_t picture_slots = 0;
+  /// The nets at rest of its RestMeshes, by what the package holds of each.
+  std::map<const schema::RestPlaces*, std::shared_ptr<const RestNet>> nets;
   /// Per node: its place among the nodes whose geometry step goes through the worker's memo (a
   /// source whose input list N1 states: D7), or -1.
   std::vector<std::int32_t> geometry_slot;
@@ -669,7 +773,8 @@ struct OpenedScene::Impl {
   mutable std::mutex resident_mutex;
   mutable std::shared_ptr<detail::Resident> resident_set;
   std::shared_ptr<detail::Resident> empty_generation() const {
-    return std::make_shared<detail::Resident>(e->nodes.size(), run_starts.empty() ? 0 : run_starts.size() - 1, parts3.parts.size());
+    return std::make_shared<detail::Resident>(e->nodes.size(), run_starts.empty() ? 0 : run_starts.size() - 1, parts3.parts.size(),
+                                              card_roots.size());
   }
   mutable std::atomic<std::uint64_t> resident_epoch{0};
   mutable std::atomic<std::uint64_t> resident_emptied{0};
@@ -690,6 +795,11 @@ struct OpenedScene::Impl {
   /// Takes the worker's hold (`held`, the one hold() gave it) out of resident_holds, when the
   /// worker ends: a description made from it keeps it.
   void release(const std::weak_ptr<const detail::ResidentHold>& held) const;
+
+  /// The worker that describes the key views' scenes (worker.cpp), made for the first: its evaluated scene is large, and a
+  /// film has few of them. Last here, so it ends while what it gives back its hold to is there.
+  mutable std::mutex key_scenes_mutex;
+  mutable std::shared_ptr<void> key_scenes;
 };
 
 }  // namespace palladion::scene
