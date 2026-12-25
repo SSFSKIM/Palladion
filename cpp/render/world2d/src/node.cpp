@@ -206,10 +206,11 @@ WorldReads read_world(const scene::FrameDescription& frame, int width, int heigh
                       const std::shared_ptr<coverage2d::LayerStore>& store, std::shared_ptr<coverage2d::bin::PathStore> paths,
                       std::shared_ptr<coverage2d::SoftStore> soft, std::uint64_t most) {
   std::vector<ir::Hash> afresh;
-  const std::uint64_t least = most / 5 * 2;  // for the copies, whatever the pictures take
-  std::uint64_t copies = most / 5 * 4;
+  // The copies' share, in fifths: what the pictures leave them, and two whatever those take. Whole fifths, because the
+  // pictures' bytes jump as a pan brings a part of one into view, and copies of other cells would be made each time.
+  std::uint64_t fifths = 4;
   for (;;) {
-    auto world = frame_world(frame, width, height, resources, store->cells(), afresh, copies);
+    auto world = frame_world(frame, width, height, resources, store->cells(), afresh, most / 5 * fifths);
     if (!world) return {};
     std::vector<LayerName> names;  // once each
     const auto add = [&](const std::vector<LayerName>& more) {
@@ -226,23 +227,22 @@ WorldReads read_world(const scene::FrameDescription& frame, int width, int heigh
       if (!store->facts(n)) unknown[std::ranges::any_of(unknown[0], [&](const LayerName* x) { return x->content == n.content; })].push_back(&n);
     for (const auto& some : unknown) store->share(some.size(), [&](std::size_t i) { data->facts(*some[i], resources); });
     std::map<ir::Hash, std::uint64_t> bytes;
-    std::uint64_t all = 0, parts = 0;
+    std::uint64_t all = 0;
     for (const Copy& c : world->copies)
       if (!c.drawn) bytes[c.name.content] += 4 * c.words(), all += 4 * c.words();
     for (const LayerName& n : names) {
       const auto facts = data->facts(n, resources);
       if (!facts || !facts->error.empty()) continue;  // the lowering says what is wrong with it
       const std::uint64_t part = 4 * (std::uint64_t(facts->place.first()) + facts->words);
-      bytes[n.content] += part, all += part, parts += part;
+      bytes[n.content] += part, all += part;
     }
     if (all <= most || bytes.empty()) return {world, data, all};
-    if (copies > least) {  // what the pictures leave, less what whole tiles take more than the frame sees
-      const std::uint64_t left = std::max(least, (most - std::min(most, parts)) / 8 * 7);
-      copies = left < copies ? left : least;
+    if (fifths > 2) {
+      --fifths;
       continue;
     }
     afresh.push_back(std::ranges::max_element(bytes, {}, [](const auto& b) { return b.second; })->first);
-    copies = most / 5 * 4;
+    fifths = 4;
   }
 }
 

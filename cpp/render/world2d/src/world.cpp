@@ -537,7 +537,8 @@ std::shared_ptr<const FrameWorld> frame_world(const scene::FrameDescription& fra
   std::vector<Sight> seen;
   for (const auto& l : frame.world)
     if (const auto at = make.sight(l)) seen.push_back(*at);
-  // The copies' share is counted by what the frame sees of them, so that a pan across the parts' grid changes nothing.
+  // The copies are counted by what the frame sees of them and not by whole parts, so that a pan alone doesn't change their
+  // cells. It can change their share, by a fifth (read_world).
   std::array<std::vector<Blurred>, 2> blurred;  // of pictures drawn for the frame, and of kept ones
   for (const Sight& at : seen) {
     const Box own = widened(mapped(at.m, at.box), .5 * at.disc, .5 * at.disc);
