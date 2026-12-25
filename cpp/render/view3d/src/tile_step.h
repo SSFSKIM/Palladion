@@ -34,6 +34,9 @@ std::string mismatch(const graph::SizeContext&, const FrameData&);
 graph::Cost raster_cost(bool apple, const char* triangles);
 std::uint64_t edge_records(const graph::SizeContext&, std::uint32_t capacity);  // the fragment's
 std::uint64_t triangles(const FrameData&, ChunkRange);
+std::uint64_t records_bytes(const FrameData&);  // of a Mac's view: raster_step's, and after them the lamps that it lights whole
+// Those lamps, and in the step's uniforms where they are, after raster_step::upload. How many bytes.
+std::uint64_t put_lamps(const graph::CpuContext&, std::span<std::byte> uniforms, std::span<std::byte> records);
 void use_surfaces(graph::PassTemplate&, const graph::NodeShape& view, std::uint32_t stage);
 // Once a pass, before its draws; false where something cannot be pinned: the recording is refused.
 bool push_table(graph::RecordContext&, gpu::PassEncoder&, abi::Raster&, const FrameData&, std::uint32_t first, std::uint32_t step);
@@ -44,6 +47,7 @@ std::uint64_t most_copied_triangles(const FrameData&);  // if the picture showed
 void count_draw(std::uint32_t vertices);
 bool addressable(std::uint64_t count, std::uint32_t words);
 std::uint32_t light_of(const graph::Node& view);
+bool has_air(const graph::FitContext&);  // the list member says of such a frame that it can't be drawn
 }  // namespace parts
 
 }  // namespace palladion::render::view3d

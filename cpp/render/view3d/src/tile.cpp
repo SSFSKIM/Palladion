@@ -20,7 +20,6 @@
 #include "palladion/render/view3d/raster_step.h"
 #include "palladion/shaders/pld_view3d_shaders.h"
 #include "images_step.h"
-#include "lit_step.h"
 #include "tile_step.h"
 
 namespace palladion::render::view3d::tile_step {
@@ -122,6 +121,7 @@ Bytes mesh_triangles(const FrameData& f) { return parts::triangles(f, f.opaque()
 bool fits(const FitContext& c) {
   try {
     const FrameData& f = parts::frame(c.frame);
+    if (parts::has_air(c)) return c.within("light or mist in the air", 1, 0);
     return c.within("bytes of geometry in one pass over tile memory",
                     mesh_triangles(f) * kMeshTriangle + 2 * f.view3d.glyphs.size() * kCardTriangle, kMostGeometry);
   } catch (const std::invalid_argument&) {
@@ -135,7 +135,6 @@ Sizes sizes(const SizeContext& c) {
     const FrameData& f = parts::frame(c.frame);
     const auto& v = f.view3d;
     s.error = parts::mismatch(c, f);
-    if (s.error.empty()) s.error = lit_step::needed(f);
     const Bytes pixels = Bytes(c.width) * c.height;
     const Bytes wanted = std::max(c.learned[NodeRecords].value_or(pixels), kFewestNodes), edges = parts::edge_records(c, EdgeRecords);
     const auto [bands, nodes] = bands_of(wanted, c.slot_bytes_limit);
@@ -143,7 +142,7 @@ Sizes sizes(const SizeContext& c) {
     if (s.error.empty() && (!pixels || c.width > 65535 || c.height > 65535 || !parts::addressable(nodes, 1) || !parts::addressable(edges, 16)))
       s.error = "view exceeds guarded pool addressing";
     if (!s.error.empty()) return s;
-    s.slots = {sizeof(StepUniforms), raster_step::records_bytes(f), v.glyphs.size() * sizeof(CardGlyph), v.curves.size() * sizeof(float),
+    s.slots = {sizeof(StepUniforms), parts::records_bytes(f), v.glyphs.size() * sizeof(CardGlyph), v.curves.size() * sizeof(float),
                v.words.size() * sizeof(U), (v.list->entities.size() + v.entities.size()) * sizeof(U), kReport, kReport, kReport,
                raster_step::addresses_bytes(f), 0, 0, 0, nodes * kNodeWords * sizeof(U)};
     s.bands = bands;
@@ -165,7 +164,7 @@ void upload(const CpuContext& c) {
   const U k = c.nodes.front()->params[2].u;
   raster_step::upload(c.frame, k, raster_step::target_of(f, c.width, c.height), c.stream[Step], c.stream[Draws]);
   if (const U light = parts::light_of(*c.nodes.front()); light != k) raster_step::light_at(c.frame, light, c.stream[Step]);
-  std::uint64_t written = 0;
+  std::uint64_t written = parts::put_lamps(c, c.stream[Step], c.stream[Draws]);
   const auto put = [&](Slot slot, auto data) {
     if (data.empty() || c.stream[slot].empty()) return;
     std::memcpy(c.stream[slot].data(), data.data(), data.size_bytes());
