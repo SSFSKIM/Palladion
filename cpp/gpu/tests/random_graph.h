@@ -174,7 +174,6 @@ inline GenGraph randomGraph(std::mt19937& rng, const GenOptions& o) {
                                    (gs.role == GenSlot::Carried && gs.carriedTexture);
                 const bool depth = gs.role == GenSlot::Depth;
                 if (!(color || depth) || done[s] || !coin(35) || (depth && depthTarget)) continue;
-                if (gs.transient && used[s]) continue;
                 int a = access(s, true);
                 if (a < 0) continue;
                 if (gs.transient) a = int(Access::Write);

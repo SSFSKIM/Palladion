@@ -36,7 +36,8 @@ def settle(compiler) -> None:
         if n.__dict__.get("course") is not None:
             found.append(n)
         stack.extend(n.children)
-    keyed = found and any(c.updater.key is not None for n in _subtree(compiler.core.root) for c in n.clips() if c.kind == "step")
+    # All of a film's updaters have a key or none has (`Updater`): these have one unless an updater without is there.
+    keyed = found and all(c.updater.key is not None for n in _subtree(compiler.core.root) for c in n.clips() if c.kind == "step")
     for k, n in enumerate(found):  # before what an updater of the author's steps, which may follow one of them
         _settle(compiler, n, n.course, [Updater(key=(-_AWAY, 2 * k + j)) for j in range(2)] if keyed else n.course.updaters)
 

@@ -624,7 +624,7 @@ class Circle(Arc):
 class Dot(Circle):
     @classified(expression=("point", "radius"), inert=("stroke_width", "fill_opacity", "color"))
     def __init__(self, point=ORIGIN, radius: float = DEFAULT_DOT_RADIUS, stroke_width: float = 0,
-                 fill_opacity: float = 1.0, color=WHITE, **kwargs) -> None:
+                 fill_opacity: float = 1.0, color=None, **kwargs) -> None:
         super().__init__(arc_center=point, radius=radius, stroke_width=stroke_width, fill_opacity=fill_opacity,
                          color=color, **kwargs)
         self._at_plot_point(point)
@@ -675,7 +675,7 @@ class AnnularSector(Arc):
         inert=("fill_opacity", "stroke_width", "color"),
     )
     def __init__(self, inner_radius: float = 1, outer_radius: float = 2, angle: float = TAU / 4,
-                 start_angle: float = 0, fill_opacity: float = 1, stroke_width: float = 0, color=WHITE,
+                 start_angle: float = 0, fill_opacity: float = 1, stroke_width: float = 0, color=None,
                  **kwargs) -> None:
         self.inner_radius = inner_radius
         self.outer_radius = outer_radius
@@ -704,7 +704,7 @@ class Annulus(Circle):
         inert=("fill_opacity", "stroke_width", "color", "mark_paths_closed"),
     )
     def __init__(self, inner_radius: float = 1, outer_radius: float = 2, fill_opacity: float = 1,
-                 stroke_width: float = 0, color=WHITE, mark_paths_closed: bool = False, **kwargs) -> None:
+                 stroke_width: float = 0, color=None, mark_paths_closed: bool = False, **kwargs) -> None:
         self.mark_paths_closed = mark_paths_closed  # here for Manim's signature
         self.inner_radius = inner_radius
         self.outer_radius = outer_radius

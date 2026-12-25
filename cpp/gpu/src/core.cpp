@@ -6269,7 +6269,7 @@ PassEncoder* ListImpl::render(uint32_t pass, std::span<const Attachment> atts, R
             AttachmentView v;
             v.slot = enc.view(x.use);
             v.att = x;
-            v.depth = (u.stages & kStageDepthTarget) != 0;
+            v.depth = (u.stages & kStageDepthTarget) != 0, v.kept = u.access == Access::Read;
             if (x.resolve != kNoResolve) v.resolve = enc.view(x.resolve), v.resolves = true;
             v.poisonClear = rec->dev->opts_.poison && u.access == Access::Write && x.discard;
             v.poisonPattern = rec->dev->opts_.poisonPattern;

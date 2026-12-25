@@ -6,6 +6,7 @@
 #define LAYER_PITCH 22  // LAYER_TILE and a border on each side
 #define LAYER_NEAR 16   // of 65535, a quarter of a 10-bit step: how far apart the values of LAYER_ONE are
 #define LAYER_CURVE 40  // and how far off those of LAYER_EIGHTH: the overlay's halves alone are off by 16
+#define LAYER_STILL 1000.0f  // the square, over four channels, of how far apart cells are that show no edge
 // A tile's word: what it is, LAYER_OPAQUE, and from bit 4 the first of its words.
 #define LAYER_EMPTY 0
 #define LAYER_ONE 1
@@ -24,7 +25,7 @@
 #define LAYER_PLACE_WORDS 16
 #define LAYER_TURN 0    // what u, then v, gain by a pixel along x, then along y
 #define LAYER_FROM 4    // u and v, in cells, at pixel 0's middle, from the first part's corner
-#define LAYER_WIDE 6    // cells a pixel, 2 to 2.83; of one that isn't turned along u
+#define LAYER_WIDE 6    // cells a pixel along u, 1.41 to 2.83
 #define LAYER_PER 7     // 1 / that
 #define LAYER_ACROSS 8  // whole: parts, across and down
 #define LAYER_REACH 10  // half of the cells along u, and along v, that a turned pixel takes some of; else WIDE and PER along v
@@ -34,3 +35,22 @@
 #define PART_FIRST 0    // int: its first tile, from the first part's corner
 #define PART_ACROSS 2   // whole: tiles, across and down; 0: it shows nothing
 #define PART_PRODUCT 4  // whole: which of the step's layers has it
+
+// The strips of a drawing on a plane (plane_draw.h), as the pack pass reads them: STRIPS_WORDS, then STRIP_WORDS for each,
+// the farthest from the horizon first.
+#define STRIPS_WORDS 8
+#define STRIPS_COUNT 0
+#define STRIPS_TURNED 1  // 1: the strips' rows go along y
+#define STRIPS_SLOPE 2   // binary32: what the horizon gains along a row's axis, by a pixel along the other
+#define STRIPS_AT 3      // binary32: where it is at 0 there, from STRIPS_FROM on
+#define STRIPS_SIDE 4    // binary32: 1 where the plane lies past it, -1 before it
+#define STRIPS_FROM 5    // int: a pixel
+#define STRIPS_X 6       // int, two: the first pixel of the picture's first tile
+#define STRIP_WORDS 12
+#define STRIP_CELLS 0    // to a pixel
+#define STRIP_NEAR 1     // binary32, two: px from the horizon, from the nearest on and up to the farthest
+#define STRIP_U 3        // int, two: its first cell, along the horizon, and across it from STRIPS_FROM on
+#define STRIP_ACROSS 5   // tiles in a row
+#define STRIP_PIXELS 6   // where its overlay begins after the node's first, by 16 bytes: the pixels, then the tiles
+#define STRIP_DOWN 8     // tiles in a column; 0: nothing shows in it, and none of the rest is there
+#define STRIP_REPORT 9   // its front passes' report, in words from the drawing's own
