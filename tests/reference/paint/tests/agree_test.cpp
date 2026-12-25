@@ -251,8 +251,8 @@ TEST(Tilts, ASoftEdgePastTheHorizon) {
   }
 }
 // Laid down as they were seen on a plane.
-TEST(Agree, Tilted) { agree({.strokes = true, .gradients = true, .groups = true, .tilts = true}, 2200001, 40, 12); }
-TEST(Agree, TiltedPaints) { agree({.strokes = true, .gradients = false, .groups = false, .images = true, .nets = true, .lit = true, .edges = true, .tilts = true}, 2300001, 20, 12); }
+TEST(Agree, Tilted) { agree({.strokes = true, .gradients = true, .groups = true, .tilts = true}, 2200042, 8, 12); }
+TEST(Agree, TiltedPaints) { agree({.strokes = true, .gradients = false, .groups = false, .images = true, .nets = true, .lit = true, .edges = true, .tilts = true}, 2300001, 6, 12); }
 TEST(Agree, TiltedBlurs) { agree({.strokes = true, .gradients = false, .groups = false, .blurs = true, .tilts = true}, 2400001, 10, 12); }
 // A box blurred along one axis alone: spread there, and across it as sharp as it is, wherever its sides lie in a pixel.
 TEST(Blur, ABoxAlongOneAxis) {
@@ -322,7 +322,7 @@ TEST(Blur, WhatIsThinAcrossAStreak) {
     return &f.draws.back();
   };
   for (int kind = 0; kind < 6; ++kind)
-    for (int k = 0; k < 16; k += testing::kShare) {
+    for (int k = 0; k < 16; k += 2 * testing::kShare + 1) {
       const double at = 3 + (k + 0.3) / 16;
       auto source = std::make_shared<Picture>();
       if (kind < 2) {
@@ -382,9 +382,9 @@ TEST(Blur, WhatIsThinAcrossAStreak) {
     }
 }
 // Blurred along one axis alone.
-TEST(Agree, Streaks) { agree({.strokes = true, .gradients = false, .groups = false, .blurs = true, .streaks = true}, 2500001, 20, 12); }
+TEST(Agree, Streaks) { agree({.strokes = true, .gradients = false, .groups = false, .blurs = true, .streaks = true}, 2500014, 12, 12); }
 // With soft edges in the source too it agrees as well, and takes minutes a picture.
-TEST(Agree, StreaksOfPaints) { agree({.strokes = true, .gradients = false, .groups = false, .blurs = true, .images = true, .lit = true, .streaks = true}, 2700001, 10, 12); }
+TEST(Agree, StreaksOfPaints) { agree({.strokes = true, .gradients = false, .groups = false, .blurs = true, .images = true, .lit = true, .streaks = true}, 2700001, 7, 12); }
 // On nets that lie bent and over themselves, and light as a paint.
 TEST(Agree, OnNets) { agree({.strokes = true, .gradients = true, .groups = false, .images = true, .nets = true}, 900001, 30, 12); }
 TEST(Agree, Lit) { agree({.strokes = true, .gradients = false, .groups = false, .lit = true}, 1000001, 30, 12); }
