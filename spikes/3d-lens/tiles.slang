@@ -12,6 +12,21 @@
 #ifndef COUNT
 #define COUNT 0                                                 // 1: with `steps`: of the mirrored light, how much was found nowhere, how much was asked
 #endif
+#ifndef RAYS
+#define RAYS 0                                                  // paths of light at what a place's own ray meets, where the view shows nothing on its line; 0: such places are left to the pixel's others
+#endif
+#ifndef SURE
+#define SURE 1e9                                                // px of disc that a place's line may go behind all that the view knows there before a ray asks what it met on the way
+#endif
+#ifndef LONG
+#define LONG 0.35
+#endif
+#ifndef TESTS
+#define TESTS 4                                                 // lines by which a bright thing's pixel finds whether it is hidden
+#endif
+#ifndef LEFT
+#define LEFT 0.3                                                // and from which share on that things thinner than a cell leave open
+#endif
 #ifndef MOVES
 #define MOVES 1                                                 // 0: nothing moves while the shutter is open: the lens alone
 #endif
@@ -27,8 +42,14 @@ float tight(float c) { if (STEP == 0) return c; const float s = max(c * c - kLes
 float4 tight(float4 c) { if (STEP == 0) return c; return sign(c) * sqrt(max(c * c - kLess[STEP], 0.0)); }
 
 // ---- the buffers ----
-struct Go { float first, last, group, pad; float4 box; };           // of a tile and a motion in it: its nearest and farthest disc, and where to it goes over the picture while the shutter is open (px, least and most)
-static const uint kOwn = 4u, kFew = 7u;                              // motions of a tile's own; of those that come to it
+struct Go { float first, last, group, of; float4 box; };           // of a tile and a motion in it: its nearest and farthest disc, and where to it goes over the picture while the shutter is open (px, least and most); `of` the tile itself: in its first the least soft of what is hidden in it, in its second the farthest disc that shows
+#ifndef OWN
+#define OWN 8
+#endif
+#ifndef FEW
+#define FEW 32
+#endif
+static const uint kOwn = OWN, kFew = FEW;                              // motions of a tile's own; of those that come to it
 struct Come { uint n, group[kFew]; float2 range[kFew]; };                // its number, and the nearest and farthest disc of what comes
 struct Moment { float3 across, down, corner, eye; float lens, focus; float2 pad; float4 then[3], from, side, below; };   // a motion at a moment (lineOf); where what goes with it is then, from where it was in the middle of the shutter, and the lens's middle and its two radii (right, up, ahead of the middle's camera)
 struct Boxes {
@@ -131,28 +152,28 @@ void csLess(uint3 i : SV_DispatchThreadID) {
     img[p.b.w + l - 1u][i.xy] = o;                                                        // bounds begin at level 1
 }
 // 1: of each tile, what is in it: the nearest and the farthest disc, the widest, and the least soft thing (what is mirrored counted). a.x: out
-groupshared float gLeast, gMost;
+groupshared float gLeast, gMost, gHidden, gLast;
 [shader("compute")] [numthreads(16, 16, 1)]
 void csHold(uint3 i : SV_DispatchThreadID, uint3 g : SV_GroupID, uint k : SV_GroupIndex) {
-    if (k == 0u) gLeast = 1e4, gMost = 0.0;
+    if (k == 0u) gLeast = gHidden = gLast = 1e4, gMost = 0.0;
     GroupMemoryBarrierWithGroupSync();
-    float least = 1e4, most = 0.0;
+    float least = 1e4, most = 0.0, hidden = 1e4, shows = 1e4;
     if (all(i.xy < p.size)) {
         const float4 d = tex[p.b.z].Load(int3(i.xy, 0)); 
         if (d.z > 0.004) {
-            least = most = abs(d.x);
+            least = most = abs(d.x), shows = d.x;
             if (d.w > 0.05) {                                                                 // what it mirrors: the matrix d.x I + D takes the lens to an ellipse
                 const float4 D = tex[p.c.y].Load(int3(i.xy, 0)); const float2 u = D.xy + float2(d.x, 0), v = D.zw + float2(0, d.x);
                 const float a = dot(u, u) + dot(v, v), b = abs(u.x * v.y - u.y * v.x), wide = sqrt(0.5 * (a + sqrt(max(a * a - 4.0 * b * b, 0.0))));
                 most = max(most, wide), least = min(least, lerp(b / max(wide, 1e-3), wide, p.f.w));
             }
         }
-        if (d.z < 0.996) least = min(least, abs(d.y)), most = max(most, abs(d.y));
+        if (d.z < 0.996) least = min(least, abs(d.y)), most = max(most, abs(d.y)), shows = min(shows, d.y); else hidden = abs(d.y);
     }
-    const float a = WaveActiveMin(least), b = WaveActiveMax(most);
-    if (WaveIsFirstLane()) { float old; InterlockedMin(gLeast, a, old); InterlockedMax(gMost, b, old); }
+    const float a = WaveActiveMin(least), b = WaveActiveMax(most), h = WaveActiveMin(hidden), f = WaveActiveMin(shows);
+    if (WaveIsFirstLane()) { float old; InterlockedMin(gLeast, a, old); InterlockedMax(gMost, b, old); InterlockedMin(gHidden, h, old); InterlockedMin(gLast, f, old); }
     GroupMemoryBarrierWithGroupSync();
-    if (k == 0u) { const float4 b = tex[p.b.w].Load(int3(min(int2(g.xy), last_(4u)), 3)); img[p.a.x][g.xy] = float4(b.x, b.w, gMost, gLeast); }
+    if (k == 0u) { const float4 b = tex[p.b.w].Load(int3(min(int2(g.xy), last_(4u)), 3)); img[p.a.x][g.xy] = float4(b.x, b.w, gMost, gLeast); if (all(g.xy < (p.size + 15u) / 16u)) { Go* to = goesFrom(g.xy); to[0].of = gHidden, to[1].of = gLast; } }
 }
 // 2: the motions in it, and where each goes. No images; to box()->goes
 [shader("compute")] [numthreads(8, 8, 1)]
@@ -160,14 +181,14 @@ void csGo(uint3 i : SV_DispatchThreadID) {
     if (any(i.xy >= (p.size + 15u) / 16u)) return;
     float3 own[kOwn]; uint n = 0u;
     for (uint k = 0; k < 128u; ++k) {
-        const int3 q = int3(int2(i.xy) * 8 + int2(k & 7u, k >> 3 & 7u), 1); const float4 d = tex[p.b.z].Load(q); const bool far = k > 63u; if (far ? d.z > 0.996 : d.z < 0.004) continue;
+        const int3 q = int3(int2(i.xy) * 8 + int2(k & 7u, k >> 3 & 7u), 1); const float4 d = tex[p.b.z].Load(q); const bool far = k > 63u; if (!far && d.z < 0.004) continue;                       // what is hidden counts: another point of the lens sees it
         const float g = far ? tex[p.c.z].Load(q).z : tex[p.c.z].Load(q).y, c = far ? d.y : d.x; uint j = 0u;
         for (; j < n; ++j) if (own[j].z == g) break;
         if (j < n) own[j] = float3(max(own[j].x, c), min(own[j].y, c), g); else if (n < kOwn) own[n++] = float3(c, c, g);
     }
     Go* to = goesFrom(i.xy); const float2 mid = float2(i.xy) * 16.0 + 8.0;
     for (uint j = 0; j < kOwn; ++j) {
-        Go g; g.first = g.last = 0.0, g.group = -1.0, g.pad = 0.0, g.box = 0.0;
+        Go g; g.first = g.last = 0.0, g.group = -1.0, g.of = to[j].of, g.box = 0.0;
         if (j < n) {
             g.first = own[j].x + 0.3, g.last = own[j].y - 0.3, g.group = own[j].z; float2 lo = 1e6, hi = -1e6;
             for (uint m = 0; m < box()->many; ++m) { const Line l = lineOf(uint(g.group), m, mid, float2(0)); for (uint e = 0; e < 2u; ++e) { const float2 by = mid - (l.a + l.b * whole(clamp(e == 0u ? g.first : g.last, -400.0, 400.0))); lo = min(lo, by), hi = max(hi, by); } }
@@ -180,10 +201,12 @@ void csGo(uint3 i : SV_DispatchThreadID) {
 [shader("compute")] [numthreads(8, 8, 1)]
 void csReach(uint3 i : SV_DispatchThreadID) {
     const int2 size = int2((p.size + 15u) / 16u), at = int2(i.xy); if (any(at >= size)) return;
-    const int most = int(ceil(p.f.x / 16.0)) + 1, wide = 2 * most + 1; float first = -2e4, last = 2e4, widest = 0.0, least = 1e4, goes = 0.0; Come o; o.n = 0u; for (uint j = 0; j < kFew; ++j) o.group[j] = 0u, o.range[j] = float2(-2e4, 2e4);
+    const int most = int(ceil(p.f.x / 16.0)) + 1, wide = 2 * most + 1; float first = -2e4, last = 2e4, widest = 0.0, least = 1e4, goes = 0.0, open = 1e4; Come o; o.n = 0u; for (uint j = 0; j < kFew; ++j) o.group[j] = 0u, o.range[j] = float2(-2e4, 2e4);
+    const float4 own = tex[p.a.x].Load(int3(at, 0));
     [loop] for (int k = 0; k < wide * wide; ++k) {
         const int2 by = int2(k % wide, k / wide) - most, q = at + by; if (any(q != clamp(q, int2(0), size - 1))) continue;
         const float4 b = tex[p.a.x].Load(int3(q, 0)); Go* its = goesFrom(uint2(q));
+        { const float2 off = max(abs(float2(by)) * 16.0 - 16.0, 0.0); if (dot(off, off) < own.x * own.x) open = min(open, its[1].of); }
         for (uint j = 0; j < (MOVES == 1 ? kOwn : 1u); ++j) {
             float4 box = 0.0; float top = b.x, low = b.y, group = 0.0;
 #if MOVES == 1
@@ -196,6 +219,7 @@ void csReach(uint3 i : SV_DispatchThreadID) {
             if (m == o.n && o.n < kFew) o.group[o.n++] = uint(group); if (m < kFew) o.range[m] = float2(max(o.range[m].x, abs(top) >= away ? top : -away), min(o.range[m].y, low));
         }
     }
+    { Go* its = goesFrom(i.xy); if (own.x > 2.0 && open < its[1].of - 1.0) least = min(least, its[0].of); }          // what is near ends within its disc: some of the lens sees past it what it hides here
     img[p.a.y][i.xy] = float4(first, last, widest < 0.5 && goes < 0.2 ? 0.0 : least < p.f.y ? 1.0 : least < p.f.z ? 2.0 : 3.0, least); *comesTo(i.xy) = o;
 }
 // 4: the classes, no two neighbours more than one step apart, and the lists. a.x: in; a.y: out (first, last, class, which sides have the next coarser class; from 512 up the least soft)
@@ -252,6 +276,7 @@ Way wayOf(Line n, float spread, out float in_, out float out_) {
 }
 // What the line meets next beyond `c`, by cells, large ones first; what lies nearer than `gone` has been counted. A cell's four numbers are the
 // nearest and the farthest disc in it of the near part and of the far part; at the last level the cell's own two
+static float gBehind;                                            // how far (px of disc) the line has gone behind the farther of the two things that the view knows there
 bool next(Way w, inout float c, inout int l, float gone, float stop, inout float steps, out Met m) {
     m = {};
     [loop] for (uint j = 0; j < 48u; ++j) {
@@ -263,6 +288,7 @@ bool next(Way w, inout float c, inout int l, float gone, float stop, inout float
         const float4 x = leaf ? tex[p.b.z].Load(int3(at, l)) : tex[p.b.w].Load(int3(at, l - 1)), b = tight(leaf ? x.xxyy : x);
         const bool near_ = b.x >= end && b.y <= min(c, gone - 2.0 * slack) + slack, far_ = b.z >= end && b.w <= c + slack;
         if (near_ || far_) { if (leaf) { m = { at, l, near_, near_ ? b.x : b.z, near_ ? x.z : 1.0, end }; return true; } --l; continue; }
+        if (b.w > c + slack) gBehind += c - end;
         c = end; if (c < stop) return false;
         l = min(l + 1, 6);
     }
@@ -322,10 +348,10 @@ void csAsk(uint3 i : SV_DispatchThreadID) {
 #else
     const uint motions = 1u;
 #endif
-    float4 near = 0.0, far = 0.0, sharp = 0.0, glow = 0.0, mid = 0.0, edge = 0.0; float3 over = 0.0; float steps = 0.0, met = 0.0, lost = 0.0, asked = 0.0;
+    float4 near = 0.0, far = 0.0, sharp = 0.0, glow = 0.0, mid = 0.0, edge = 0.0; float3 over = 0.0; float steps = 0.0, met = 0.0, lost = 0.0, asked = 0.0, rays = 0.0, unsure = 0.0;
     for (uint k = 0; k < n; ++k) {
         const float4 place = box()->places[n * turn + k]; const float2 o = place.xy; const uint moment = uint(place.z);
-        Shown hit[3]; uint found = 0u; float shut = last - 1.0;                                       // what is met, the nearest first; nothing beyond `shut` is seen
+        Shown hit[3]; uint found = 0u; gBehind = 0.0; float shut = last - 1.0;                                       // what is met, the nearest first; nothing beyond `shut` is seen
         for (uint g = 0; g < motions; ++g) {
 #if MOVES == 1
             const uint group = come.group[g]; const float2 range = float2(tight(come.range[g].x), tight(come.range[g].y)); if (range.x < shut) continue; const float mid_ = clamp(0.5 * (range.x + range.y), -200.0, 200.0); const Line line = keptLine(lineOf(group, moment, px, o), o, mid_);
@@ -347,9 +373,24 @@ void csAsk(uint3 i : SV_DispatchThreadID) {
                 gone = m.hit, c = min(c, m.hit) - w.eps;
             }
         }
+        float3 given = 0.0;
+#if RAYS
+        { float open = 1.0, after = 0.0; for (uint j = 0; j < found; ++j) open *= 1.0 - hit[j].a, after = hit[j].c;
+          const bool unsure_ = gBehind > SURE && found > 0u; if (unsure_) unsure += 1.0;
+          if (open > LEFT || unsure_) {
+            const float when = MOVES == 1 ? (float(moment) + 0.5) / float(box()->many) : 0.5; const When w = MOVES == 1 ? momentOf(moment) : middle(); const Eye e = eyeAt(when); const Ray r = rayOf(e, px, o);
+            const Hit h = trace(w, r.from, r.way, open > LEFT && found > 0u ? 1.02 / max(whole(loose(after)) / box()->kr + box()->focus, 1e-6) : e.near, 1e6); const float disc = discOf(e, h.any ? h.t : 1e6), c = tight(keptOf(disc)); rays += 1.0;
+            uint n_ = 0u; for (; n_ < found; ++n_) if (hit[n_].c < c + 0.06 * abs(c) + 0.5) break;                       // the first of those found that isn't nearer than what the ray met
+            const bool new_ = open > LEFT || n_ < found && hit[n_].c < c - 0.06 * abs(c) - 0.5;
+            if (new_) {
+                uint seed = seedOf(at, 91u + k); if (h.any) for (uint j = 0; j < RAYS; ++j) given += lightAt(w, h, r.from, r.way, seed) / float(RAYS);
+                Shown x; x.c = c, x.a = 1.0, x.h = px, x.at = ~0u, x.group = 0u; if (open > LEFT) n_ = min(found, 2u); hit[n_] = x, found = n_ + 1u;
+            }
+          } }
+#endif
         float left = 1.0; bool part = false;                                                     // `part`: something sharp lies nearer and fills a part of the pixel
         for (uint j = 0; j < found && left > 0.004; ++j) {
-            const Shown x = hit[j]; float4 apart; float3 light = lightOf(x, spread, apart);
+            const Shown x = hit[j]; float4 apart = 0.0; float3 light = x.at == ~0u ? given : lightOf(x, spread, apart);
             float3 shown = 0.0; float widest; bool mirrors = false, astray = false;
             if (apart.w > 0.2) {
                 const float4 kin = tex[p.c.z].Load(int3(int2(x.h), 0)); mirrors = mirrored(x.h, o, pointOf(placeOf(x.h, whole(tex[p.b.z].Load(int3(int2(x.h), 0)).x)), normalOf(kin.x), kin.w, x.group, moment, o), spread, x.c, max(spread * abs(x.c), 1.0), shown, widest, astray);
@@ -376,7 +417,7 @@ void csAsk(uint3 i : SV_DispatchThreadID) {
     const float by = 1.0 / max(met, 1.0);
     img[p.a.x][at] = near * by, img[p.a.y][at] = far * by;
     if (STEP == 0) img[p.a.z][at] = sharp * by, img[p.step & 255u][at] = glow * by, img[p.step >> 8 & 255u][at] = mid * by, img[p.step >> 16 & 255u][at] = float4(over * by, 0.0), img[p.a.w >> 16][at] = edge * by;
-    if (p.seed != 0u) for (uint y = 0; y < (1u << STEP); ++y) for (uint x = 0; x < (1u << STEP); ++x) img[p.seed][(at << STEP) + uint2(x, y)] = COUNT == 1 ? float4(lost, asked, met, float(n)) : float4(steps / float(n), float(STEP), met / float(n), float(motions));
+    if (p.seed != 0u) for (uint y = 0; y < (1u << STEP); ++y) for (uint x = 0; x < (1u << STEP); ++x) img[p.seed][(at << STEP) + uint2(x, y)] = COUNT == 1 ? float4(rays, unsure, met, float(n)) : float4(steps / float(n), float(STEP), met / float(n), float(motions));
 }
 
 // ---- small and bright things, each drawn as the figure of light that the lens makes of it ------------------------------------------------------------
@@ -404,32 +445,33 @@ float meanAbout(float2 uv, float disc) {                                        
     for (uint j = 0; j < 4u; ++j) mean += 0.25 * tex[p.a.x].SampleLevel(samplers[1], uv + by * (float2(j & 1u, j >> 1u) * 2.0 - 1.0), level).x; return mean;
 }
 struct Seen { float3 light; float disc; float4 D; float narrow; };
-Seen seen(int2 at, bool mirror) {
-    const float4 d = tex[p.b.z].Load(int3(at, 0)); Seen o; o.disc = whole(d.x), o.D = 0.0, o.light = 0.0, o.narrow = 0.0; if (d.z < 0.004 || mirror && d.w < 0.05) return o;
+Seen seen(int2 at, uint which) {                                                          // which: 0 the near part, 1 what it mirrors, 2 the far part: a lamp behind a leaf is as bright as beside it
+    const bool mirror = which == 1u; const float4 d = tex[p.b.z].Load(int3(at, 0)); Seen o; if (which == 2u) { o.disc = whole(d.y), o.D = 0.0, o.narrow = abs(o.disc), o.light = d.z > 0.004 && d.y > -1e4 ? tex[p.b.y].Load(int3(at, 0)).rgb : float3(0); return o; }
+    o.disc = whole(d.x), o.D = 0.0, o.light = 0.0, o.narrow = 0.0; if (d.z < 0.004 || mirror && d.w < 0.05) return o;
     o.light = tex[mirror ? p.c.x : p.b.x].Load(int3(at, 0)).rgb, o.narrow = abs(o.disc);
     if (mirror) { o.D = tex[p.c.y].Load(int3(at, 0)); const float2 u = o.D.xy + float2(o.disc, 0), v = o.D.zw + float2(0, o.disc); const float a = dot(u, u) + dot(v, v), b = abs(u.x * v.y - u.y * v.x); o.narrow = b / sqrt(max(0.5 * (a + sqrt(max(a * a - 4.0 * b * b, 0.0))), 1e-6)); }
     return o;
 }
 // 10: the excess of each 8 x 8 px, taken out of the view. a.x: the means; f: how many times the mean stays, from and to which softness, how much its figure must add to the mean
-groupshared float gMuch[2][64]; groupshared uint gTop[2]; groupshared float gKeep[2];
+groupshared float gMuch[3][64]; groupshared uint gTop[3]; groupshared float gKeep[3];
 [shader("compute")] [numthreads(8, 8, 1)]
 void csGlint(uint3 i : SV_DispatchThreadID, uint k : SV_GroupIndex) {
-    if (k == 0u) gTop[0] = gTop[1] = 0u, gKeep[0] = gKeep[1] = 0.0;
+    if (k == 0u) gTop[0] = gTop[1] = gTop[2] = 0u, gKeep[0] = gKeep[1] = gKeep[2] = 0.0;
     GroupMemoryBarrierWithGroupSync();
-    const float2 uv = (float2(i.xy) + 0.5) / float2(all_()); for (uint m = 0; m < 2u; ++m) {
+    const float2 uv = (float2(i.xy) + 0.5) / float2(all_()); for (uint m = 0; m < 3u; ++m) {
         gMuch[m][k] = 0.0; if (any(i.xy >= p.size)) continue;
-        const float3 x = tex[m == 1u ? p.c.x : p.b.x].Load(int3(i.xy, 0)).rgb; const float l = lum(x); if (l < 1e-4) continue;
-        const Seen s = seen(int2(i.xy), m == 1u); const float mean = meanAbout(uv, s.narrow); if (l <= p.f.x * mean) continue; const float w = (1.0 - p.f.x * mean / l) * smoothstep(p.f.y, p.f.z, s.narrow);
+        const Seen s = seen(int2(i.xy), m); const float l = lum(s.light) / (m == 2u ? 1.0 : max(tex[p.b.z].Load(int3(i.xy, 0)).z, 0.02)); if (l < 1e-4 || s.narrow < p.f.y) continue;
+        const float mean = meanAbout(uv, s.narrow); if (l <= p.f.x * mean) continue; const float w = smoothstep(1.0, 2.0, l / max(p.f.x * mean, 1e-6)) * smoothstep(p.f.y, p.f.z, s.narrow);          // all of it goes: a rest would still be too bright for few places. `l`: how bright the thing is, however little of the pixel it fills
         if (w > 0.0) { gMuch[m][k] = w; uint old; InterlockedMax(gTop[m], uint(min(l * w * 16.0, 6e7)) << 6 | k, old); }
     }
     GroupMemoryBarrierWithGroupSync();
-    if (k == 0u) for (uint m = 0; m < 2u; ++m) {
+    if (k == 0u) for (uint m = 0; m < 3u; ++m) {
         if (gTop[m] == 0u) continue;
-        const int2 corner = int2(i.xy), top = corner + int2(gTop[m] & 7u, gTop[m] >> 3 & 7u); const Seen t = seen(top, m == 1u);          // what the brightest pixel shows, and what stands and turns as it does
+        const int2 corner = int2(i.xy), top = corner + int2(gTop[m] & 7u, gTop[m] >> 3 & 7u); const Seen t = seen(top, m);          // what the brightest pixel shows, and what stands and turns as it does
         float3 light = 0.0; float2 at = 0.0; float3 wide = 0.0; float all = 0.0, disc = 0.0; float4 D = 0.0;
         for (uint j = 0; j < 64u; ++j) {
             if (gMuch[m][j] <= 0.0) continue;
-            const int2 q = corner + int2(j & 7u, j >> 3); const Seen s = seen(q, m == 1u); const float4 e = s.D - t.D;
+            const int2 q = corner + int2(j & 7u, j >> 3); const Seen s = seen(q, m); const float4 e = s.D - t.D;
             gMuch[m][j] *= saturate(2.0 - abs(s.disc - t.disc) / (0.05 * abs(t.disc) + 0.5)) * saturate(2.0 - sqrt(dot(e, e)) / (0.1 * sqrt(dot(t.D, t.D)) + 0.5));
             const float3 x = s.light * gMuch[m][j]; const float l = lum(x); const float2 y = float2(q - corner) + 0.5;
             light += x, all += l, at += l * y, wide += l * float3(y.x * y.x, y.x * y.y, y.y * y.y), disc += l * s.disc, D += l * s.D;
@@ -438,12 +480,13 @@ void csGlint(uint3 i : SV_DispatchThreadID, uint k : SV_GroupIndex) {
         at /= all, wide = wide / all - float3(at.x * at.x, at.x * at.y, at.y * at.y) + float3(1.0, 0.0, 1.0) / 12.0, disc /= all, D /= all;
         const float2 u = D.xy + float2(disc, 0), v = D.zw + float2(0, disc); const float det = u.x * v.y - u.y * v.x;              // M = (u v) by columns
         const float3 r = float3(u.x * u.x + v.x * v.x, u.x * u.y + v.x * v.y, u.y * u.y + v.y * v.y); const float area = kPi * abs(det);  // M M^T
-        const float keep = smoothstep(p.f.w, 2.0 * p.f.w, all / max(area, 1.0) / max(mean, 1e-6)); if (keep <= 0.0 || area < 1.0) continue;
+        const float2 half_ = float2(0.5 * (wide.x + wide.z), 0.5 * length(float2(wide.x - wide.z, 2.0 * wide.y))); const float long_ = sqrt(half_.x + half_.y) / max(t.narrow, 0.1);          // a part of a line or of an edge, longer than its disc is wide, stays in the view
+        const float keep = smoothstep(p.f.w, 2.0 * p.f.w, all / max(area, 1.0) / max(mean, 1e-6)) * (1.0 - smoothstep(LONG, 2.0 * LONG, long_)); if (keep <= 0.0 || area < 1.0) continue;
         uint n; InterlockedAdd(*(uint*)box()->glints, 1u, n); if (n >= kGlints) continue;
         const float whose = tex[p.c.z].Load(int3(top, 0)).x; const float dd = 1.0 / (r.x * r.z - r.y * r.y);
         Glint g; g.light = light * keep / area, g.disc = disc, g.at = float2(corner) + at, g.whose = m == 1u ? whose : 0.0, g.group = 0.0, g.back = float4(v.y, -u.y, -v.x, u.x) / det, g.round = float3(r.z, -r.y, r.x) * dd, g.wide = wide, g.way = 0.0;
 #if MOVES == 1
-        const float4 kin = tex[p.c.z].Load(int3(top, 0)); const uint group = uint(kin.y), n_ = box()->many; g.group = kin.y;
+        const float4 kin = tex[p.c.z].Load(int3(top, 0)); g.group = m == 2u ? kin.z : kin.y; const uint group = uint(g.group), n_ = box()->many;
         if (n_ > 1u) {                                                                                   // from where the shutter's first moment shows it to where its last does
             const Line a = lineOf(group, 0u, g.at, float2(0)), b = lineOf(group, n_ - 1u, g.at, float2(0)); float2 by = a.a - b.a + (a.b - b.b) * disc;
             if (m == 1u) { const float3 X = placeOf(g.at, disc), n = normalOf(kin.x); const float2 o = pointOf(X, n, kin.w, group, 0u, float2(0)) - pointOf(X, n, kin.w, group, n_ - 1u, float2(0)); by += D.xy * o.x + D.zw * o.y; }
@@ -453,7 +496,7 @@ void csGlint(uint3 i : SV_DispatchThreadID, uint k : SV_GroupIndex) {
         *glint(n) = g; gKeep[m] = keep;
     }
     GroupMemoryBarrierWithGroupSync();
-    for (uint m = 0; m < 2u; ++m) { const float w = gMuch[m][k] * gKeep[m]; if (w > 0.0) { const uint at = m == 1u ? p.c.x : p.b.x; const float4 x = img[at][i.xy]; img[at][i.xy] = float4(x.rgb * (1.0 - w), x.a); } }
+    for (uint m = 0; m < 3u; ++m) { const float w = gMuch[m][k] * gKeep[m]; if (w > 0.0) { const uint at = m == 0u ? p.b.x : m == 1u ? p.c.x : p.b.y; const float4 x = img[at][i.xy]; img[at][i.xy] = float4(x.rgb * (1.0 - w), x.a); } }
 }
 // 11: which tiles each reaches. A thread a record, list 5; then (a.x 1) a thread a tile: its records in order, whatever thread came first; list 4: the tiles that have any
 [shader("compute")] [numthreads(64, 1, 1)]
@@ -478,41 +521,46 @@ void csLit(uint3 i : SV_DispatchThreadID) {
     uint2 tile_, at; if (!pixel(i.x, 4u, 16u, tile_, at) || any(at >= p.size)) return;
     const float4 tile = tex[p.c.w].Load(int3(tile_, 0)); uint* mine = sown(tile_); const uint n = min(mine[0], kMost); const float2 px = float2(at) + 0.5; float3 sum = 0.0; float steps = 0.0;
     for (uint k = 0; k < n; ++k) {
-        const Glint g = *glint(mine[1u + k]); float2 d = g.at - px; float when = 0.0, much = 0.0;
+        const Glint g = *glint(mine[1u + k]); float2 d = g.at - px; float when = 0.0, much = 0.0, span = 0.0;
         {   // how much of the shutter's time it is seen from within the lens: |M^-1 (d + way t)| < 1, t from -1/2 to 1/2; twice, for the rim is as soft as the pixel and the thing itself are wide across it
             const float2 h = float2(g.round.x * d.x + g.round.y * d.y, g.round.y * d.x + g.round.z * d.y), v = float2(g.round.x * g.way.x + g.round.y * g.way.y, g.round.y * g.way.x + g.round.z * g.way.y);
             const float A = dot(g.way, v), B = dot(d, v), C = dot(d, h), near_ = A > 1e-8 ? clamp(-B / A, -0.5, 0.5) : 0.0; d += g.way * near_, when = near_;
             const float2 on = float2(g.round.x * d.x + g.round.y * d.y, g.round.y * d.x + g.round.z * d.y); const float u = sqrt(max(dot(d, on), 1e-8)); const float2 up = on / u;
             const float soft = sqrt(dot(up, up) + 12.0 * (g.wide.x * up.x * up.x + 2.0 * g.wide.y * up.x * up.y + g.wide.z * up.y * up.y));
-            if (A < 0.01) much = saturate(0.5 + (1.0 - u) / soft);
-            else for (uint j = 0; j < 4u; ++j) { const float r = max(1.0 + soft * (float(j) - 1.5) * 0.25, 0.0), D = B * B - A * (C - r * r); if (D > 0.0) { const float s = sqrt(D); much += 0.25 * max(min((-B + s) / A, 0.5) - max((-B - s) / A, -0.5), 0.0); } }
+            if (A < 0.01) { const float x = clamp((1.0 - u) * 1.7320508 / soft, -1.0, 1.0); much = 0.5 + (x * sqrt(1.0 - x * x) + asin(x)) / kPi; }                                      // a round thing's own rim
+            else for (uint j = 0; j < 6u; ++j) { const float at_ = kPi * float(j + 1u) / 7.0, r = max(1.0 + soft * 0.57735 * cos(at_), 0.0), D = B * B - A * (C - r * r); if (D > 0.0) { const float s = sqrt(D); much += sin(at_) * sin(at_) * 2.0 / 7.0 * max(min((-B + s) / A, 0.5) - max((-B - s) / A, -0.5), 0.0); } }
             if (much <= 0.0) continue;
+            if (A >= 0.01) { const float D = B * B - A * (C - 1.0); if (D > 0.0) { const float s = sqrt(D), a = max((-B - s) / A, -0.5), b = min((-B + s) / A, 0.5); if (b > a) d += g.way * (0.5 * (a + b) - when), when = 0.5 * (a + b), span = b - a; } } else span = 1.0;
         }
-        float2 o = g.back.xy * d.x + g.back.zw * d.y; o *= 0.999 / max(length(o), 1.0); float open = 1.0; const uint moment = min(uint((when + 0.5) * float(box()->many)), box()->many - 1u);
+        float seen_ = 0.0; const float slack = 0.03 * abs(g.disc) + 1.0, disc = keptOf(g.disc); const uint tests = tile.x > disc + slack ? TESTS : 1u;
+        for (uint t = 0; t < tests; ++t) {                                                          // is it hidden: at some moments of those in which the lens shows it, each a little elsewhere in the pixel
+            const float2 in_ = tests > 1u ? frac(float2(0.7548776662, 0.5698402910) * (float(t) + 0.5) + 0.25) - 0.5 : float2(0); const float at_ = when + span * (frac((float(t) + frac(0.61803399 * float((at.x & 3u) + 4u * (at.y & 3u)))) / float(tests)) - 0.5);
+            const float2 e = d + g.way * (at_ - when) - in_; float2 o = g.back.xy * e.x + g.back.zw * e.y; o *= 0.999 / max(length(o), 1.0); float open = 1.0; const uint moment = min(uint(saturate(at_ + 0.5) * float(box()->many)), box()->many - 1u);
 #if MOVES == 1
-        const Line rests = lineOf(uint(g.group), moment, px, o); const float2 from = rests.a + rests.b * g.disc; const Come come = *comesTo(tile_); const uint motions = min(come.n, 3u);
+            const Line rests = lineOf(uint(g.group), moment, px + in_, o); const float2 from = rests.a + rests.b * g.disc; const Come come = *comesTo(tile_); const uint motions = come.n;
 #else
-        const float2 from = px + o * g.disc; const uint motions = 1u;
+            const float2 from = px + in_ + o * g.disc; const uint motions = 1u;
 #endif
-        if (g.whose > 0.0) { if (any(from < 0.0) || any(from >= float2(p.size))) continue; if (!same(tex[p.c.z].Load(int3(int2(from), 0)).x, g.whose, 0.8)) continue; }
-        const float slack = 0.03 * abs(g.disc) + 1.0, disc = keptOf(g.disc);
-        if (tile.x > disc + slack) for (uint q = 0; q < motions && open > 0.01; ++q) {
+            if (g.whose > 0.0) { if (any(from < 0.0) || any(from >= float2(p.size))) continue; if (!same(tex[p.c.z].Load(int3(int2(from), 0)).x, g.whose, 0.8)) continue; }
+            if (tile.x > disc + slack) for (uint q = 0; q < motions && open > 0.01; ++q) {
 #if MOVES == 1
-            const uint group = come.group[q]; const Line line = keptLine(lineOf(group, moment, px, o), o, clamp(0.5 * (come.range[q].x + come.range[q].y), -200.0, 200.0));
+                const uint group = come.group[q]; if (tight(come.range[q].x) < disc + slack) continue; const Line line = keptLine(lineOf(group, moment, px + in_, o), o, clamp(0.5 * (come.range[q].x + come.range[q].y), -200.0, 200.0));
 #else
-            const uint group = 0u; Line line; line.a = px, line.b = o;
+                const uint group = 0u; Line line; line.a = px + in_, line.b = o;
 #endif
-            float in, out_; const Way w = wayOf(line, p.g.x, in, out_); float c = min(tile.x + 0.01, in), gone = 1e9; const float stop = max(disc + slack, out_); int l = 3; Met m;
-            for (uint j = 0; j < 4u; ++j) {
-                if (!next(w, c, l, gone, stop, steps, m) || m.hit <= disc + slack) break;
+                float in, out_; const Way w = wayOf(line, p.g.x, in, out_); float c = min(tile.x + 0.01, in), gone = 1e9; const float stop = max(disc + slack, out_); int l = 3; Met m;
+                for (uint j = 0; j < 8u; ++j) {
+                    if (!next(w, c, l, gone, stop, steps, m) || m.hit <= disc + slack) break;
 #if MOVES == 1
-                if (motions > 1u) { const float4 kin = tex[p.c.z].Load(int3(m.at, m.l)); if (uint(m.one ? kin.y : kin.z) != group) { c = m.end, l = min(m.l + 1, 6); if (c < stop) break; continue; } }
+                    if (motions > 1u) { const float4 kin = tex[p.c.z].Load(int3(m.at, m.l)); if (uint(m.one ? kin.y : kin.z) != group) { c = m.end, l = min(m.l + 1, 6); if (c < stop) break; continue; } }
 #endif
-                open *= m.a > 0.98 ? 0.0 : 1.0 - m.a; if (open < 0.01) break;
-                gone = m.hit, c = min(c, m.hit) - w.eps;
+                    open *= m.a > 0.98 ? 0.0 : 1.0 - m.a; if (open < 0.01) break;
+                    gone = m.hit, c = min(c, m.hit) - w.eps;
+                }
             }
+            seen_ += open / float(tests);
         }
-        sum += g.light * much * open;
+        sum += g.light * much * seen_;
     }
     img[p.a.x][at] = float4(sum, float(mine[0]));
 }
@@ -546,8 +594,12 @@ void csTogether(uint3 i : SV_DispatchThreadID) {
             rest += glow.a > 0.0 ? glow.rgb / glow.a * own.a : own.rgb;
         }
         if (far.a > 0.0) rest += far.rgb / far.a * back;
-        if (all > 1e-3) rest /= all; else if (far.a > 0.0) rest = far.rgb / far.a;
-        o = (all > 1e-3 || far.a > 0.0 ? near.rgb + (1.0 - near.a) * rest : near.rgb / max(near.a, 1e-3)) + img[p.step >> 16 & 255u][i.xy].rgb;
+        bool known = all > 1e-3; if (known) rest /= all; else if (far.a > 0.0) rest = far.rgb / far.a, known = true;
+        else if (near.a < 0.996) {                                                                        // none of its own places passed what is near: what lies behind is the neighbours'
+            float4 others = 0.0; for (int y = -2; y < 3; ++y) for (int x = -2; x < 3; ++x) { const int2 q = clamp(int2(i.xy) + int2(x, y), int2(0), int2(p.size) - 1); others += (img[p.a.z][q] + img[p.step >> 8 & 255u][q]) * exp2(-float(x * x + y * y)); }
+            if (others.a > 1e-3) rest = others.rgb / others.a, known = true;
+        }
+        o = (known ? near.rgb + (1.0 - near.a) * rest : near.rgb / max(near.a, 1e-3)) + img[p.step >> 16 & 255u][i.xy].rgb;
     }
     all_ *= 1.0 - coarser; o = lerp(o, rough, coarser); if (p.a.w != 0u && sown(i.xy / 16u)[0] > 0u) o += img[p.a.w][i.xy].rgb;
     two(i.xy, o, all_, edge * (1.0 - coarser));

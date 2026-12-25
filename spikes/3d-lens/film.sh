@@ -3,7 +3,7 @@
 v=$1 s=$2 o=$3; cd ~/3d-lens; D=$(ls -d ~/.local/share/palladion-deps/linux-x86_64/pkgs/vulkan-sdk-*/include | head -1); export SLANGC=$(ls ~/.local/share/palladion-deps/linux-x86_64/pkgs/slang-*/bin/slangc | head -1) SHADERS=$HOME/3d-lens/src
 B=bin/pld-lens-$(cat src/*.cpp src/*.h | md5sum | cut -c1-10); mkdir -p bin one; [ -x $B ] || clang++-20 -std=c++20 -O2 -isystem $D src/lens.cpp -o $B -L$D/../lib/VulkanLoader/lib -Wl,-rpath,$D/../lib/VulkanLoader/lib -lvulkan || exit 1
 mkdir -p one/$v ~/film-light/out/one/$v+$s; for f in ${FRAMES:-96 97 98 99 100 101 102 103}; do [ -e views/$v ] && ln -sf ~/3d-lens/views/$v/$f.view.*.f32 one/$v/ || ln -sf ~/film-light/out/one/$v/$f.view.*.f32 one/$v/; WINDOW=960,540,-64,-64 $B worlds/film.$f 1088 668 one/$v/$f view:1 tiles:$s,$o 2>&1 | grep -v '"done"\|"form"'; done
-cd ~/film-light && ~/cin3d/venv/bin/python - $v $s ${FRAMES:-96 97 98 99 100 101 102 103} <<'P'
+cd ~/film-light && ~/3d-lens/venv/bin/python - $v $s ${FRAMES:-96 97 98 99 100 101 102 103} <<'P'
 import sys, os; import numpy as np; sys.path.insert(0, "src"); import develop                       # the look goes over each of a pixel's two pictures; encoded after the mean
 v, s = sys.argv[1:3]
 for f in sys.argv[3:]:

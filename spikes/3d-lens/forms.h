@@ -159,18 +159,18 @@ inline void Study::form(const std::string& kind, const std::string& name, std::m
       for (U k = 15; k < 21; ++k) if (!pool[k].i || k == 19) pool[k] = g.image(k == 19 ? tw : W, k == 19 ? th : H, k == 19 ? f32 : f16);
       if (!pool[21].i) pool[21] = g.image(W, H, f16);
       pool[22] = g.image(tw, th, f32), pool[23] = g.image((W + 1) / 2, (H + 1) / 2, f16), pool[24] = g.image((W + 1) / 2, (H + 1) / 2, f16), pool[25] = g.image((W + 3) / 4, (H + 3) / 4, f16), pool[26] = g.image((W + 3) / 4, (H + 3) / 4, f16);
-      lists = g.buffer(128 + 20 * tw * th), goes = g.buffer(tw * th * 4 * 32), comes = g.buffer(tw * th * 88), glints = g.buffer(16 + 8192 * 80 + tw * th * 128 + ((W + 127) / 128) * ((H + 127) / 128) * 4096);
+      lists = g.buffer(128 + 20 * tw * th), goes = g.buffer(tw * th * 8 * 32), comes = g.buffer(tw * th * (4 + 32 * 12)), glints = g.buffer(16 + 8192 * 80 + tw * th * 128 + ((W + 127) / 128) * ((H + 127) / 128) * 4096);
       pool[38] = g.image(W, H, f16), pool[39] = g.image(W, H, f32), pool[36] = g.image(pw, ph, f16), pool[37] = g.image(pw, ph, f32, 6);
-      pool[32] = g.image((W + 63) / 64 * 8, (H + 63) / 64 * 8, f32, 6), pool[33] = g.image(W, H, f16), pool[34] = g.image((W + 63) / 64 * 64, (H + 63) / 64 * 64, f16), pool[35] = g.image((W + 63) / 64 * 64, (H + 63) / 64 * 64, f16);
+      pool[32] = g.image((W + 63) / 64 * 8, (H + 63) / 64 * 8, f32, 6), pool[33] = g.image(W, H, f16), pool[34] = g.image((W + 63) / 64 * 64, (H + 63) / 64 * 64, f16), pool[35] = g.image((W + 63) / 64 * 64, (H + 63) / 64 * 64, f16), pool[40] = g.image(pw, ph, f16);
     }
     clear(sum);
-    const U n = U(number("n", 8)); const bool shut = number("shutter", 0) > 0; const char* file = "tiles.slang"; const std::string base = shut ? "-DMOVES=1" : "-DMOVES=0", more = " " + base + (set.count("def") ? " -D" + set["def"] : "");
+    const U n = U(number("n", 8)); const bool shut = number("shutter", 0) > 0; const char* file = "tiles.slang"; const std::string base = std::string(shut ? "-DMOVES=1" : "-DMOVES=0") + (env("DEFS").empty() ? "" : " " + env("DEFS")), more = " " + base + (set.count("def") ? " -D" + set["def"] : "");
     p.b[0] = pool[27].slot, p.b[1] = pool[28].slot, p.b[2] = pool[29].slot, p.b[3] = pool[30].slot, p.c[0] = pool[31].slot, p.c[1] = pool[36].slot, p.c[2] = pool[37].slot, p.c[3] = pool[22].slot, p.box = box_of(n, shut); const float glint = number("glint", 4);  // light above so many times the mean around it goes apart; 0: none does
     { Push t = p; t.a[0] = near.slot, t.a[1] = far.slot, t.a[2] = discs.slot, t.a[3] = mirror.slot, t.b[3] = pool[36].slot, t.c[1] = shift.slot, t.c[3] = own.slot, t.seed = under.slot, t.f[1] = number("from", 1.7f), t.f[2] = number("to", 2.7f), t.g[0] = 1; g.once([&](VkCommandBuffer c) { run(c, file, "csTake", t, pw / 8, ph / 8); }); }
     const auto copy = [&](VkCommandBuffer c, const Image& from, const Image& to) { VkImageCopy r{{VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1}, {}, {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1}, {}, {pw, ph, 1}}; g.barrier(c), vkCmdCopyImage(c, from.i, VK_IMAGE_LAYOUT_GENERAL, to.i, VK_IMAGE_LAYOUT_GENERAL, 1, &r), g.barrier(c); };
-    g.once([&](VkCommandBuffer c) { copy(c, pool[27], pool[34]), copy(c, pool[31], pool[35]); });            // the view as it is before its bright things are taken out
+    g.once([&](VkCommandBuffer c) { copy(c, pool[27], pool[34]), copy(c, pool[31], pool[35]), copy(c, pool[28], pool[40]); });            // the view as it is before its bright things are taken out
     const auto frame = [&](VkCommandBuffer c, const auto& mark) {
-      copy(c, pool[34], pool[27]), copy(c, pool[35], pool[31]), mark(c, "(study)");
+      copy(c, pool[34], pool[27]), copy(c, pool[35], pool[31]), copy(c, pool[40], pool[28]), mark(c, "(study)");
       { Push z = p; z.a[0] = 0; run(c, file, "csCount", z, 1, 1); }
       if (glint > 0) {
         Push z = p; z.a[0] = pool[32].slot, z.f[0] = glint, z.f[1] = number("gfrom", 2.5f), z.f[2] = number("gto", 5), z.f[3] = number("gleast", .01f);

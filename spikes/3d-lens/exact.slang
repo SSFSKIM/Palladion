@@ -39,6 +39,9 @@ void csStands(uint3 i : SV_DispatchThreadID) {
     if (gap < 0.35) cut = -1e9;
     img[p.a.x][i.xy] = float4(c[0], c[63], cut, gap);
 }
+// Which solids a ray is inside of: what it enters by a front it leaves by a back, and that back nobody sees. A back that it meets without having gone in by a front is the inner side of something open.
+struct Within { uint in_[8]; uint n; };
+bool seenBy(inout Within a, uint draw, bool back) { if (!back) { if (a.n < 8u) a.in_[a.n++] = draw; return true; } for (uint j = 0; j < a.n; ++j) if (a.in_[j] == draw) { a.in_[j] = a.in_[--a.n]; return false; } return true; }
 // 2: its light, in two parts: near (colour times share, share) and far; and their discs. Where one thing fills the pixel, the far part is what lies behind it.
 // a: places' image, rays, the first's number; b: near, far, discs (near's sum, near's count, far's sum, far's count)
 [shader("compute")] [numthreads(8, 8, 1)]
@@ -54,13 +57,13 @@ void csView(uint3 i : SV_DispatchThreadID) {
         const float c = discOf(e, h.any ? h.t : 1e6); float3 shown = 0.0; const float3 l = h.any ? lightAt(w, h, r.from, r.way, seed, shown) : float3(0);
         if (c > stands.z) near += float4(l, 1.0), mirror += float4(shown, 1.0), discs.xy += float2(c, 1.0); else far += float4(l, 1.0), discs.zw += float2(c, 1.0);
         if (stands.z < -1e8 && h.any && (n & 3u) == 0u) {             // behind: the next thing that faces the eye and lies a disc's px farther
-            float t = h.t; Hit o = h; bool found = false;
+            float t = h.t; Hit o = h; bool found = false; Within in_; in_.n = 0u; seenBy(in_, h.draw, spotOf(w, h, r.from, r.way).back);
             for (uint j = 0; j < 24u; ++j) {
                 o = trace(w, r.from, r.way, t * 1.00001 + 1e-5, 1e6);
                 if (!o.any) break;
                 t = o.t;
                 const Spot x = spotOf(w, o, r.from, r.way);
-                if (c - discOf(e, t) > 1.0 && !x.back) { found = true; break; }
+                const bool open = seenBy(in_, o.draw, x.back); if (c - discOf(e, t) > 1.0 && open) { found = true; break; }
             }
             far += float4(o.any && found ? lightAt(w, o, r.from, r.way, seed) : float3(0), 1.0), discs.zw += float2(discOf(e, o.any && found ? t : 1e6), 1.0);
         }
@@ -125,7 +128,7 @@ void csShift(uint3 i : SV_DispatchThreadID) {
     if (stands.z > -1e8) for (uint k = 0; k < 9u; ++k) {                                             // whose the far part is
         const Ray q = rayOf(e, px + (float2(k % 3u, k / 3u) - 1.0) * 0.4, float2(0)); const Hit g = trace(w, q.from, q.way, e.near, 1e6); if (g.any && discOf(e, g.t) <= stands.z) { img[p.a.w & 0xffffu][i.xy] = float4(float(g.draw + 1u), 0, 0, 0); break; }
     } else if (found) {
-        float t = h.t; for (uint j = 0; j < 24u; ++j) { const Hit g = trace(w, r.from, r.way, t * 1.00001 + 1e-5, 1e6); if (!g.any) break; t = g.t; if (discOf(e, h.t) - discOf(e, t) > 1.0 && !spotOf(w, g, r.from, r.way).back) { img[p.a.w & 0xffffu][i.xy] = float4(float(g.draw + 1u), 0, 0, 0); break; } }
+        float t = h.t; Within in_; in_.n = 0u; seenBy(in_, h.draw, spotOf(w, h, r.from, r.way).back); for (uint j = 0; j < 24u; ++j) { const Hit g = trace(w, r.from, r.way, t * 1.00001 + 1e-5, 1e6); if (!g.any) break; t = g.t; const bool open = seenBy(in_, g.draw, spotOf(w, g, r.from, r.way).back); if (discOf(e, h.t) - discOf(e, t) > 1.0 && open) { img[p.a.w & 0xffffu][i.xy] = float4(float(g.draw + 1u), 0, 0, 0); break; } }
     }
     if (!found) return;
     const Spot x = spotOf(w, h, r.from, r.way); img[p.a.z][i.xy] = float4(float(h.draw + 1u), x.normal); const float3 d = normalize(r.way), m = reflect(d, x.normal); const float size = length(r.way), z = size * h.t, k = 1.0 / (scaleOf(e) * size);

@@ -3,7 +3,8 @@ study 9's file of moments and a list of lamps.
 
     python world.py clock SHOT_DIR FRAME OUT [STEPS]
     python world.py moments FILE LAMPS.json OUT
-    python world.py stage STAGE_DIR FRAME OUT
+    python world.py stage STAGE_DIR FRAME OUT [FOCUS FAR_PX [LAMP]]
+    python world.py leaves OUT                    (or `lights`: scenes made up here)
 
 The file: 16 words, then materials, lamps, camera a step, draws, matrices a step and draw, meshes; see `write`."""
 import json, math, struct, sys
@@ -162,9 +163,72 @@ def lights(out, steps=9):
     write(out, size=(1920, 1080), materials=materials, lamps=[(-1.5, 1., 2.5, .6, 0, 0, 0, .6, -.0, 14, 13, 12), (6, 20, 7, 3, 0, 0, 0, .8, -.9, 5, 6, 8)], sky=((0,) * 3,) * 3, cameras=[(0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 1, 0, tan, focus, radius, .05)] * steps, draws=draws, poses=[poses] * steps, meshes=meshes, exposure=1.)
 
 
+def leaves(out, steps=17):
+    """Thin things in front of what is sharp: a twig's leaves, blades of grass and a lock of hair near the lens, a finely patterned board and hair in focus, a soft ground with bright spots behind; leaves and grass sway, each its own way, and the camera drifts. 960 x 540."""
+    rng = np.random.default_rng(11); tan, focus, radius = .25, 3., .03; materials, meshes, draws, poses = [], [], [], [[] for _ in range(steps)]
+    def stuff(c, rough=.5, metal=0., emit=(0, 0, 0)): materials.append((*c, metal, *emit, rough)); return len(materials) - 1
+    def grid(P):                                                                                          # a sheet of places [a, b, 3] as triangles
+        du, dv = np.gradient(P, axis=0), np.gradient(P, axis=1); n = np.cross(du, dv); n /= np.linalg.norm(n, axis=-1)[..., None].clip(1e-12); I = np.arange(P[..., 0].size).reshape(P.shape[:2])
+        return np.hstack([P.reshape(-1, 3), n.reshape(-1, 3)]), np.stack([I[:-1, :-1], I[1:, :-1], I[1:, 1:], I[:-1, :-1], I[1:, 1:], I[:-1, 1:]], -1).reshape(-1, 3)
+    def join(parts):
+        V, F, o = [], [], 0
+        for v, f in parts: V.append(v); F.append(f + o); o += len(v)
+        return np.vstack(V), np.vstack(F)
+    def draw(mesh, m, pose=lambda t: np.eye(4)[:3]):
+        meshes.append(mesh); draws.append((len(meshes) - 1, m, 1))
+        for s in range(steps): poses[s].append(pose(s / (steps - 1)))
+    def turn(axis, a): axis = np.array(axis, float) / np.linalg.norm(axis); return rot((*(axis * math.sin(a / 2)), math.cos(a / 2)))
+    def sway(at, axis, by):                                                                                # turns about its foot by `by` radians while the shutter is open
+        def pose(t): R = turn(axis, by * (t - .5)); return np.hstack([R, (np.array(at) - R @ at)[:, None]])
+        return pose
+    def leaf(at, along, up, size):                                                                          # a pointed oval, folded along its middle and bent down
+        along, up = np.array(along, float), np.array(up, float); along /= np.linalg.norm(along); side = np.cross(up, along); side /= np.linalg.norm(side); up = np.cross(along, side)
+        u, v = np.meshgrid(np.linspace(0, 1, 13), np.linspace(-1, 1, 7), indexing="ij"); w = .32 * np.sin(np.pi * u ** .8) ** .9 * v
+        return grid(np.array(at) + size * (u[..., None] * along + w[..., None] * side + (.25 * np.abs(w) - .25 * u * u)[..., None] * up))
+    def strand(P, r):                                                                                      # a round thread through places [n, 3]
+        d = np.gradient(P, axis=0); d /= np.linalg.norm(d, axis=1)[:, None]; a = np.cross(d, (0, 1., 0)); a /= np.linalg.norm(a, axis=1)[:, None].clip(1e-9); b = np.cross(d, a); k = np.linspace(0, 2 * np.pi, 5)
+        return grid(P[:, None] + r * (np.cos(k)[None, :, None] * a[:, None] + np.sin(k)[None, :, None] * b[:, None]))
+    def ball(c, r): T, U = np.meshgrid(np.linspace(0, np.pi, 13), np.linspace(0, 2 * np.pi, 25), indexing="ij"); return grid(np.array(c) + r * np.stack([np.sin(T) * np.cos(U), np.sin(T) * np.sin(U), np.cos(T)], -1))
+    def flat(o, u, v): o, u, v = (np.array(x, float) for x in (o, u, v)); a, b = np.meshgrid((0, 1.), (0, 1.), indexing="ij"); return grid(o + a[..., None] * u + b[..., None] * v)
+    greens = [stuff(c, r) for c, r in (((.10, .26, .04), .45), ((.16, .34, .05), .5), ((.06, .17, .03), .4), ((.3, .36, .06), .5))]; bark, red, cream, ink = stuff((.12, .07, .04), .8), stuff((.55, .05, .03), .4), stuff((.7, .64, .5), .6), stuff((.03, .035, .05), .4)
+    # the eye at 0 looking along y, z up; what is in focus stands at y = 3
+    board = [[], [], []]
+    for i in range(46):
+        for k in range(22):
+            x, z = -.52 + i * .024, -.42 + k * .024
+            if rng.random() < .55: board[rng.choice(3, p=(.6, .2, .2))].append(flat((x, 2.985 + .25 * x, z), (.016, .004, 0), (0, 0, .016 if k % 2 else .008)))
+    draw(flat((-.6, 2.99 - .15, -.46), (1.2, .3, 0), (0, 0, .62)), cream)
+    for m, b in zip((ink, red, stuff((.03, .16, .4), .3)), board): draw(join(b), m)
+    hair = stuff((.16, .07, .03), .35); gold = stuff((.45, .28, .1), .3)
+    def lock(n, foot, spread, long, r, m, curl):
+        S = []
+        for _ in range(n):
+            a = np.array(foot) + rng.normal(0, 1, 3) * spread; t = np.linspace(0, 1, 28)[:, None]; q = rng.uniform(0, 6.28, 3); c = curl * rng.uniform(.3, 1.6)
+            S.append(strand(a + t * (np.array(long) + rng.normal(0, .12, 3) * np.linalg.norm(long)) + c * np.stack([np.sin(5 * t[:, 0] + q[0]) * t[:, 0], np.sin(4 * t[:, 0] + q[1]) * t[:, 0], .3 * np.sin(7 * t[:, 0] + q[2])], 1), r * rng.uniform(.7, 1.3)))
+        return join(S)
+    for k in range(4): draw(lock(60, (.13 + .03 * k, .72 + .05 * k, .25), (.012, .015, .01), (-.03 + .02 * k, .02, -.42), .00022, hair if k % 2 else gold, .018), hair if k % 2 else gold, sway((.13 + .03 * k, .72 + .05 * k, .25), (.2, 1, 0), .02 * (k - 1.5)))
+    draw(lock(140, (.62, 3., .5), (.05, .03, .02), (.05, 0, -.95), .0011, hair, .07), hair)
+    twig = [(-.36, .75, .02), (-.27, .8, .07), (-.19, .86, .085), (-.1, .92, .13)]; draw(strand(np.array(twig), .0022), bark)
+    for i in range(44):
+        f = rng.uniform(0, 3); a = int(min(f, 2.999)); at = np.array(twig[a]) * (1 - f + a) + np.array(twig[a + 1]) * (f - a); way = rng.normal(0, 1, 3) * (1, .5, .9) + (.2, 0, .1)
+        draw(leaf(at, way, rng.normal(0, .5, 3) + (0, -.6, .8), rng.uniform(.03, .065)), greens[rng.choice(4)], sway(at, rng.normal(0, 1, 3), rng.normal(0, .12)))
+    for i in range(70):                                                                                     # grass from the nearest to behind what is in focus
+        z = 1 / rng.uniform(1 / 5., 1 / .7); x = rng.uniform(-1.1, 1.1) * tan * 16 / 9 * z; low = -.27 * z - .02; tall = rng.uniform(.10, .22) * z ** .5; lean = rng.normal(0, .35, 2); t = np.linspace(0, 1, 12); w = .0032 * (1 - t) ** .7 + 2e-5; a = rng.uniform(0, 3.14)
+        c = np.stack([x + tall * lean[0] * t * t, z + tall * lean[1] * t * t, low + tall * t], 1); side = np.array((math.cos(a), math.sin(a) * .6, 0)); draw(grid(np.stack([c - w[:, None] * side, c + w[:, None] * side], 1)), greens[rng.choice(4)], sway((x, z, low), (.3, 1, 0), rng.normal(0, .06)))
+    draw(flat((-40, 1, -1.3), (80, 0, 0), (0, 80, 0)), stuff((.2, .17, .1), .9))
+    for i in range(60): y = rng.uniform(7, 22); draw(ball((rng.uniform(-.6, .6) * y, y, rng.uniform(-1.2, .16 * y)), rng.uniform(.15, .7)), [*greens, bark, cream][rng.choice(6)])
+    for i in range(26): y = rng.uniform(8, 25); c = np.array([(1, .75, .4), (1, .9, .7), (.6, .8, 1)][rng.choice(3)]); draw(ball((rng.uniform(-.45, .45) * y, y, rng.uniform(-.05, .22) * y), rng.uniform(.004, .03)), stuff((0, 0, 0), 1., emit=c * np.exp(rng.uniform(np.log(20), np.log(800)))))
+    cameras = []
+    for s in range(steps): t = s / (steps - 1) - .5; a = .004 * t; cameras.append((.004 * t, 0, 0, math.cos(a), math.sin(a), 0, 0, 0, 1, -math.sin(a), math.cos(a), 0, tan, focus, radius, .05))
+    sun = np.array((-.45, -.5, .75)); sun /= np.linalg.norm(sun)
+    write(out, size=(960, 540), materials=materials, lamps=[(*sun, 0, 0, 0, math.radians(.6), 0, 0, 2.6, 2.3, 1.9)], sky=((.35, .45, .6), (.5, .5, .5), (.12, .1, .07)), cameras=cameras, draws=draws, poses=poses, meshes=meshes, exposure=1.)
+    print(f"{len(draws)} draws, {sum(len(i) for _, i in meshes)} triangles")
+
+
 if __name__ == "__main__":
     a = sys.argv[1:]
     if a[0] == "lights": lights(a[1])
+    elif a[0] == "leaves": leaves(a[1])
     elif a[0] == "stage": stage(a[1], int(a[2]), a[3], *map(float, a[4:6]), lamp=tuple(map(float, a[6].split("/"))) if len(a) > 6 else None)
     elif a[0] == "clock": clock(a[1], int(a[2]), a[3], *map(int, a[4:]))
     elif a[0] == "gearbox": moments(a[1], a[2], lamps=GEARBOX, sky=((.12, .12, .13), (.08, .08, .085), (.03, .03, .03)), focus=float(a[3]), radius=float(a[4]))

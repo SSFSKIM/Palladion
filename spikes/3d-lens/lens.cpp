@@ -36,7 +36,7 @@ static_assert(sizeof(Push) == 112);
 struct Study {
   Gpu g; World w; U W, H; std::string out;
   Buffer scene; std::vector<Buffer> keep; std::vector<Structure> bottoms, tops; U moments = 0;
-  Image places, near, far, discs, mirror, shift, own, under, sum; Image pool[40]; Buffer lists, glints, goes, comes; std::map<std::string, Address> boxes; bool viewed = false;
+  Image places, near, far, discs, mirror, shift, own, under, sum; Image pool[48]; Buffer lists, glints, goes, comes; std::map<std::string, Address> boxes; bool viewed = false;
   std::vector<std::pair<std::string, U>> marks;  // of a timed frame: what ended, and its query
   Study(const std::string& world, U W_, U H_, std::string out_) : w(world), W(W_), H(H_), out(std::move(out_)) {
     const VkFormat f32 = VK_FORMAT_R32G32B32A32_SFLOAT;
