@@ -82,32 +82,35 @@ Fabric in SI units: kg/m², N/m, N·m, m. Numbers without `BakeRead` hold for th
 
 ## What an author writes
 
-Proposed to `C3`, who has the words. In the manner of what stands: a capital noun is an object, `.set(...)` changes it, a relation reads as a sentence.
+The words are `C3-Manim-Advisor`'s (2026-12-25).
 
 ```python
-wind = P.Wind((7, 0, 0), gusts=.5)                              # metres a second; anywhere a field goes, P.Field too
+scene.add(P.Wind((7, 0, 0), gusts=.5))                                  # metres a second; blows on all that gives way
 
-flag = P.Cloth.sheet(3, 2, fabric="nylon", pinned=P.LEFT, wind=wind)
-
-table = P.Cylinder(radius=.6, height=.75)
-spread = P.Cloth.sheet(1.8, 1.8, fabric="linen", falls_on=table).move_to((0, 0, 1))
-
-sail = P.Cloth(outline, fabric="canvas", pinned=[yard, (clew, .02)], wind=wind)   # .02 m of slack
+flag   = P.Cloth(width=3, height=2, fabric="nylon", pinned=P.LEFT)
+spread = P.Cloth(width=1.8, height=1.8, fabric="linen", touches=[table, floor]).move_to((0, 0, 1))
+sail   = P.Cloth(outline, fabric="canvas", pinned=P.UP)                 # any closed 2D shape, or a mesh, as the cut
+sail.pin(corner, to=yard, slack=.02)
+shirt  = P.Cloth(pattern, fabric="cotton", worn_by=girl, settle=2)      # two seconds to fall into place before the film
 ```
 
 And what a director says next, each a line:
 
 ```python
-scene.play(wind.animate.set(velocity=(12, 3, 0)), run_time=2)   # it freshens
-flag.push((0, -40, 0), at=4, over=.2, near=corner, within=.3)   # a tug, in newtons
-scene.play(P.Release(spread, corner))                           # let go of
-flag.ends_as(folded, at=9, softness=.3)                         # a guide: in this shape at second 9
-shirt = P.Cloth(pattern, fabric="cotton", worn_by=girl, settle=2)
+scene.play(wind.animate.set(velocity=(12, 3, 0)), run_time=2)           # it freshens
+scene.play(P.Push(flag, (0, -40, 0), near=corner, radius=.3, run_time=.2).at(voice.cue("snap")))   # a tug, in newtons
+sail.release(corner)                                                    # at a line, or P.Do(sail.release, corner).at(cue)
+scene.play(flag.animate(run_time=3).guide_to(folded, strength=.7))      # in this shape when the play ends
 ```
 
+- **Moments are the timeline's:** a film hangs on spoken words, so a tug and a guide are played and can wait for a cue.
+- **Wind is like a lamp:** what is added to the scene reaches everything that feels it, cloth, strands, smoke; `only=` and `exclude=` on the wind narrow it.
+- **`touches=`** names whatever a cloth can't go through; `worn_by=` also says how it begins. A solid that stands within the cloth's reach and isn't named gets a note at the author's line.
+- **In a group it is worked out in that group** (`ship.add(flag)`), which is `space`; `inertia=` is `carry`: 1 as in nature, 0 if the ship may be moved without a new run.
+- **Its own time** has the kit's words (`speed`, `delay`, `time`): it plays its samples and needs no new run.
 - **Fabrics have names:** silk, chiffon, nylon, cotton, linen, wool, denim, canvas, leather, rubber, paper. Beneath a name are measured numbers, printed by `P.Fabric("silk")`; `P.Fabric("silk", weight=.12)` changes one. Drape is checked against what textile laboratories publish for such cloth, below.
 - **Resolution isn't asked for.** The run has a spacing from the size of the fabric's own folds and of the thing in the picture, coarse for a preview. `spacing=.008` says it.
-- **`--draft`** is the coarse run alone. Else the coarse one is shown while the final is worked out, and the picture says which it is.
+- **The coarse run is shown while the final is worked out,** and the picture says which it is. A build can be told to stop at the coarse one.
 
 ## The solver study
 
@@ -158,7 +161,7 @@ The method that is taken is the quickest of those that pass by eye and let nothi
 | | What | Needs |
 |---|---|---|
 | 1 | The study: kernels, scenes, a plain picture maker; the choice | nobody |
-| 2 | Ten seconds of the chosen flag and drape handed to `P.Mesh(points, faces, fps=, speeds=)` as arrays: the first pictures in the engine, and the first test of the block by real cloth | `C5`'s step 1 |
+| 2 | Ten seconds of the chosen flag and drape handed to `P.Mesh.from_samples(24, dict(place=points, velocity=v), faces)` as arrays: the first pictures in the engine, and the first test of the block by real cloth | `C5`'s step 1 |
 | 3 | The job in the daemon, the store's list, the record, the kernels through the pass graph; the flag and the sail | the steward's ruling on the six points; schema |
 | 4 | Posed points of any mesh as bodies; self contact; the drape; the figure's shirt | `gpu-driven-rendering`: posed points on the card; `PC` |
 | 5 | Words, guide, fabrics' table, new author, edits | `C3` |
