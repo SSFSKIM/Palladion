@@ -14,6 +14,7 @@
 #include "chunk_path.h"
 #include "loop_request.h"
 #include "mixed.h"
+#include "palladion/media/footage.h"
 #include "palladion/media/loop_sinks.h"
 #include "palladion/media/sink.h"
 #include "palladion/render/frame/view_transform.h"
@@ -109,6 +110,7 @@ class Listed final : public ChunkSupply {
 class LastScene {
  public:
   using Workers = std::shared_ptr<source::SceneWorkers>;
+  explicit LastScene(std::filesystem::path blobs) : blobs_(std::move(blobs)) {}
   Workers get(std::uint32_t package, const ChunkPackage& from,
               const source::Brought& brought, source::SceneWorkers::Ahead ahead) {
     std::promise<Workers> opened;
@@ -120,7 +122,9 @@ class LastScene {
       scene = scene_;
     }
     if (here) try {
-        opened.set_value(std::make_shared<source::SceneWorkers>(opened_scene(from.file), brought, scene_name(from.file.path), std::move(ahead)));
+        auto open = opened_scene(from.file);
+        auto footage = media::openFootage(*open->container().package(), blobs_);
+        opened.set_value(std::make_shared<source::SceneWorkers>(std::move(open), brought, scene_name(from.file.path), std::move(ahead), std::move(footage)));
       } catch (...) {
         opened.set_exception(std::current_exception());
       }
@@ -128,6 +132,7 @@ class LastScene {
   }
 
  private:
+  const std::filesystem::path blobs_;
   std::mutex m_;
   std::uint32_t package_ = 0;
   std::shared_future<Workers> scene_;
@@ -165,19 +170,23 @@ class LoopChunks final : public ChunkPath {
       d.add(ir::code("FRAME_CACHE_UNUSED"), "the frame loop keeps no frames yet, so none was stored or looked up");
     if (a_.sink == "hardware") {
       Listed files(order);
-      return draw_planned(files);
+      return draw_planned(files, d);
     }
     Listed files(order);  // the scenes that are kept from one try to the next ask it for descriptions
-    return tried([&](ChunkCounts& out) {
+    const ChunkCounts made = tried([&](ChunkCounts& out) {
       for (ChunkFile& f : order.files) f.sources.clear();
       readback(order, files, out);
     });
+    by_.in_steps->tell(d);
+    return made;
   }
 
-  ChunkCounts draw_planned(ChunkSupply& from) override {
+  ChunkCounts draw_planned(ChunkSupply& from, ir::Diagnostics& d) override {
     if (a_.sink != "hardware") throw JobError(std::string(a_.job) + ": only the hardware sink takes chunks as they are planned");
     std::vector<ChunkFile*> left;  // that came, and are not whole
-    return tried([&](ChunkCounts& out) { hardware(from, left, out); });
+    const ChunkCounts made = tried([&](ChunkCounts& out) { hardware(from, left, out); });
+    by_.in_steps->tell(d);
+    return made;
   }
 
  private:
@@ -324,7 +333,7 @@ class LoopChunks final : public ChunkPath {
     source::FilmSource::With with;
     with.registry = by.registry, with.preset = by.preset, with.flat = by.flat, with.store = engine.residents();
     with.roots = {{kind}, false, false, by_.drawing.two_views};
-    with.kept = g_.overlay, with.whose = by.kept;
+    with.kept = g_.overlay, with.whose = by.kept, with.in_steps = by_.in_steps;
     return {std::make_shared<source::FilmSource>(std::move(with)), {}, {}};
   }
   // One more, a shot of its own, or a passage with the shots whose pictures it shows; the film's positions now.
@@ -588,7 +597,7 @@ class LoopChunks final : public ChunkPath {
   const ChunkAsk a_;
   LoopRequest by_;
   LoopGpu& g_;
-  const std::shared_ptr<LastScene> scenes_ = std::make_shared<LastScene>();
+  const std::shared_ptr<LastScene> scenes_ = std::make_shared<LastScene>(a_.q.roots.blobs);
   ChunkMaker m_;
 };
 

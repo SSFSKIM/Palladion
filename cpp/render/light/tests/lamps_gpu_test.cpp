@@ -787,6 +787,72 @@ TEST_F(LampsGpu, UnitsAreTrue) {
   EXPECT_NEAR(sides[3].diffuse[0], sides[2].diffuse[0], 1e-7);
 }
 
+// A ball of any size, from any side, against sums over the ways to it: the matte part to a float's digits, the mirrored one
+// as near as the lobe is that stands for it; and where the surface cuts it.
+TEST_F(LampsGpu, ABallIsTheSumOverWhatIsSeenOfIt) {
+  std::vector<Case> cases;
+  std::vector<std::array<double, 3>> want;  // matte, mirrored, and what that would be in all
+  for (const double sine : {.02, .1, .3, .5, .8, .98})
+    for (const double up : {-.5, -.05, .05, .4, .9})
+      for (const double nv : {.95, .5, .2})
+        for (const double rough : {.2, .5, .8}) {
+          if (up < -sine) continue;
+          const ref::V l = ref::unit({-std::sqrt(1 - up * up), .2 * std::sqrt(1 - up * up), up});
+          const ref::V v{std::sqrt(1 - nv * nv), 0, nv};
+          Case c;
+          c.base = {.5f, .5f, .5f}, c.roughness = float(rough), c.metal = .5f;
+          c.eye = {float(v.x), float(v.y), float(v.z)};
+          c.lamp = light::ball({float(2 * l.x), float(2 * l.y), float(2 * l.z)}, 2 * sine, {}, 2 * ref::pi, 0, {1, 1, 1}, 4 * ref::pi * 4 * sine * sine / ref::pi * 1, 1);  // a luminance of 1 / pi... seen as sine^2 / pi lux
+          cases.push_back(c);
+          const ref::Surface s{{0, 0, 1}, v, std::max(rough * rough, .002), .04 * .5 + .25, .25};
+          const double cosine = std::sqrt(1 - sine * sine);
+          const ref::V a = ref::across(l), b = ref::cross(l, a);
+          double diffuse = 0;
+          constexpr int n = 256;
+          for (int i = 0; i < n; ++i)
+            for (int j = 0; j < n; ++j) {
+              const double k = 1 - (i + .5) / n * (1 - cosine), side = std::sqrt(1 - k * k), turn = 2 * ref::pi * (j + .5) / n;
+              diffuse += std::max((l * k + a * (side * std::cos(turn)) + b * (side * std::sin(turn))).z, 0.);
+            }
+          diffuse *= 2 * ref::pi * (1 - cosine) / n / n;  // of a radiance of one
+          const double back = ref::mirrored(s, 400, [&](ref::V w) { return ref::dot(w, l) >= cosine ? 1. : 0.; });
+          want.push_back({diffuse / ref::pi * ref::matte(s), back * ref::bounces(s), ref::mirrored(s, 100, [](ref::V) { return 1.; }) * ref::bounces(s)});
+        }
+  const auto got = run(cases);
+  Errors matte, mirrored;
+  for (std::size_t i = 0; i < cases.size(); ++i) {
+    const double radiance = 1 / ref::pi / ref::pi;  // of the lumens above
+    ASSERT_TRUE(std::isfinite(got[i].diffuse[0]) && std::isfinite(got[i].mirrored[0])) << i;
+    matte.add(got[i].diffuse[0] / radiance - want[i][0]);
+    mirrored.add((got[i].mirrored[0] / radiance - want[i][1]) / want[i][2]);
+  }
+  std::printf("[lamps] %zu balls of any size: matte rms %.5f, most %.5f; mirrored rms %.4f, most %.4f of what the lobe mirrors of light from all sides\n", cases.size(), matte.rms(), matte.most, mirrored.rms(), mirrored.most);
+  EXPECT_LT(matte.most, 6e-4);
+  // At nv = .2 under a rough surface the fitted lobe is off by as much, of a rectangle too.
+  EXPECT_LT(mirrored.rms(), .022);
+  EXPECT_LT(mirrored.most, .09);
+}
+
+// Its cone: whole inside, nothing past the rim, half way there by the cosine; every way without one, straight behind it too.
+TEST_F(LampsGpu, AConeLetsOutWhatIsInIt) {
+  Case c;
+  c.base = {1, 1, 1}, c.roughness = 1, c.eye = {0, 0, 9};
+  const auto lit = [&](double angle, double softness, double at) {  // seen `at` radians off its axis, which goes along -z
+    Case k = c;
+    const float s = float(std::sin(at)), z = float(std::cos(at));
+    k.lamp = light::ball({s, 0, z}, 0, {0, 0, -1}, angle, softness, {1, 1, 1}, 4 * ref::pi, 1);
+    k.normal = {s, 0, z};
+    k.eye = {2 * s + .01f, 0, 2 * z};
+    return k;
+  };
+  const double wide = 1.2;
+  std::vector<Case> cases{lit(2 * ref::pi, 0, 0), lit(2 * ref::pi, 0, 2.9), lit(2 * ref::pi, 0, ref::pi), lit(wide, 0, .59), lit(wide, 0, .61),
+                          lit(wide, .5, .29), lit(wide, .5, .61), lit(wide, .5, std::acos((std::cos(.3) + std::cos(.6)) / 2)), lit(2 * ref::pi, 1, 0), lit(2 * ref::pi, 1, ref::pi / 2), lit(1e-3, .5, 2.4e-4), lit(1e-3, .5, 6e-4)};
+  const double want[]{1, 1, 1, 1, 0, 1, 0, .5, 1, .5, 1, 0};
+  const auto got = run(cases);
+  for (std::size_t i = 0; i < cases.size(); ++i) EXPECT_NEAR(got[i].diffuse[0] / got[0].diffuse[0], want[i], 2e-3) << i;
+}
+
 // ---- on request ----------------------------------------------------------------------------------------------------
 
 struct Ball {

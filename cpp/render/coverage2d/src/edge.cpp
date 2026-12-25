@@ -61,14 +61,27 @@ void most_near(std::span<const Place> places, float x, float y, float step, floa
 
 int below(double v) { return int(v) - (v < int(v)); }  // floor, of what an int holds
 
-// A contour's pieces, those left out that a soft edge does not show: a chord's points lie within a hundredth of the softness
-// of it, whose own ends then differ by less.
-void simplify(std::span<const Segment> from, std::span<const Place> places, double half, std::vector<Segment>& out) {
+// The shortest way from one colour to another across an edge, as a share of its softness: 1 without colours of its own.
+double shortest(const scene::EdgeUse& e) {
+  double out = 1;
+  if (e.stops)
+    for (size_t i = 1; i < e.stops->stops.size(); ++i)
+      if (const auto &a = e.stops->stops[i - 1], &b = e.stops->stops[i]; a.color != b.color) out = std::min(out, (b.place - a.place) * (e.to - e.from));
+  return out;
+}
+
+// How far from its outline an edge's pieces may lie: by a hundredth of the way between two colours, where that is more than
+// the tenth of a pixel that a hard edge's may.
+double slack_of(double half, double way) { return std::max(.02 * half * way, std::min(.02 * half, .1)); }
+
+// A contour's pieces, those left out that a soft edge does not show: a chord's points lie within the slack of it, whose own
+// ends then differ by less.
+void simplify(std::span<const Segment> from, std::span<const Place> places, double half, double way, std::vector<Segment>& out) {
   constexpr size_t kAhead = 24;
-  std::vector<double> slack(from.size() + 1, .02 * half);  // where each piece begins, and where the last ends
+  std::vector<double> slack(from.size() + 1, slack_of(half, way));  // where each piece begins, and where the last ends
   if (!places.empty()) {
-    for (size_t i = 0; i < from.size(); ++i) slack[i] = .02 * half_at(places, from[i].x0, from[i].y0);
-    slack.back() = .02 * half_at(places, from.back().x1, from.back().y1);
+    for (size_t i = 0; i < from.size(); ++i) slack[i] = slack_of(half_at(places, from[i].x0, from[i].y0), way);
+    slack.back() = slack_of(half_at(places, from.back().x1, from.back().y1), way);
   }
   for (size_t i = 0; i < from.size();) {
     const double x = from[i].x0, y = from[i].y0;
@@ -202,13 +215,13 @@ bool paint_edge(const scene::Draw2& d, const Affine2d& px, int width, int height
   const curve::Bounds view{-beside, -beside, float(width) + beside, float(height) + beside};
   std::vector<uint32_t> starts;
   std::vector<Segment> lines, pieces;
-  const double least = places.empty() ? half : places.back().half;
-  curve::flatten(curve::Path::from(verbs, points), {}, float(std::clamp(.01 * least, .03, double(curve::kMaxDeviceTolerance))), lines, {nullptr, &view, &starts});
+  const double least = places.empty() ? half : places.back().half, way = shortest(e);
+  curve::flatten(curve::Path::from(verbs, points), {}, float(std::clamp(.5 * slack_of(least, way), .03, double(curve::kMaxDeviceTolerance))), lines, {nullptr, &view, &starts});
   std::vector<std::vector<Segment>> contours;
   for (size_t k = 0; k < starts.size(); ++k) {
     const size_t from = starts[k], end = k + 1 < starts.size() ? starts[k + 1] : lines.size();
     if (from == end) continue;
-    simplify(std::span(lines).subspan(from, end - from), places, half, contours.emplace_back());
+    simplify(std::span(lines).subspan(from, end - from), places, half, way, contours.emplace_back());
     if (contours.back().empty()) contours.pop_back();
   }
   for (const auto& c : oriented(std::move(contours), d.fill_rule == schema::FillRule::EvenOdd)) pieces.insert(pieces.end(), c.begin(), c.end());
