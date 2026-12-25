@@ -24,7 +24,7 @@ namespace {
 using reference::Refused;
 
 /// Rises with every change of a definition or of what is drawn.
-constexpr const char* kRenderer = "exact-3d 16";
+constexpr const char* kRenderer = "exact-3d 17";
 
 const char* kUsage =
     "usage: pld-exact-frame PACKAGE --frame N --size WxH --out DIR [options]\n"
@@ -421,6 +421,7 @@ int run(int argc, char** argv) {
   j.kv("look", view.name()).kv("look_at", ask.look_at == scene::LookAt::Place ? "place" : "pixel");
   // How much of the errors stated is what the look of a mean over few points may leave, in codes.
   if (!flat && ask.look_at == scene::LookAt::Place) j.key("look_bias").obj().kv("mean", picture.look_bias).kv("most", picture.look_bias_most).end();
+  if (!flat && ask.look_at == scene::LookAt::Place) j.kv("shown_before_light", "keeps its part");  // root I4 with F and V, of 2026-12-25
   j.kv("held_at_opening", held || (!exact && steps <= 1)).kv("renderer", kRenderer);
   if (choices.all_light) j.kv("stated_fills_left_out", reading.stated_fills.size()).kv("color_past_range", "matte");
   else j.kv("fill_reach", choices.fill_reach).kv("fill_lean", choices.fill_lean).kv("fill_whole", choices.fill_whole).kv("sky_sent_on", choices.sky_sent_on).kv("color_past_range", "matte");
@@ -456,6 +457,12 @@ int run(int argc, char** argv) {
   j.kv("flat", flat).kv("traced_curves", reading.traced).kv("traced_departure_pixels", reading.traced_departure);
   j.kv("overlay", flat || std::any_of(all.overlays.begin(), all.overlays.end(), [](const auto& p) { return p != nullptr; }));
   j.kv("cards", flat ? 0 : all.stages[0]->world().cards.size()).kv("card_paths", choices.card_paths).kv("card_chords_pixels", reading.chords);
+  if (!flat && !all.stages[0]->world().air.empty()) {
+    // Seen by the eye and in mirrors, there as far as `far` where a way meets nothing; nothing that lights a surface is dimmed by it.
+    std::size_t covers = 0;
+    for (const scene::Density& d : all.stages[0]->world().air) covers += d.covers;
+    j.key("air").obj().kv("light", all.stages[0]->world().air.size() - covers).kv("mist", covers).kv("dims", "what is seen").end();
+  }
   j.key("left_out").obj();
   for (const auto& [kind, nodes] : reading.undrawn) j.kv(kind, nodes.size());
   j.end();

@@ -14,13 +14,37 @@ namespace palladion::reference::scene {
 namespace {
 
 struct Sums {
-  Vec display, light;
-  double scene = 0, covered = 0;  // the cover, and the cover times the light's luminance
+  Vec display, light, scene, sent;  // as a point sees them
+  bool air = false;
   void add(const Stage::Seen& s, double weight = 1) {
-    display += s.display * weight, light += s.light * weight, scene += s.scene * weight, covered += s.scene * luminance(s.light) * weight;
+    display += s.display * weight, light += s.light * weight, scene += s.scene * weight, sent += s.sent * weight, air |= s.air;
   }
-  void add(const Sums& s) { display += s.display, light += s.light, scene += s.scene, covered += s.covered; }
+  void add(const Sums& s) { display += s.display, light += s.light, scene += s.scene, sent += s.sent, air |= s.air; }
 };
+
+/// What of the shown colours at a place stands before its light, and the share of the picture that it takes (root I4's F and V,
+/// as the light page states them): at each depth the mean over all the place's points of what is nearer, whether light comes
+/// at that point or not; and of these the mean over the depths that light comes from, by its luminance.
+struct Before {
+  Vec shown, veil;
+};
+Before before(std::vector<Stage::Layer>& layers, double points) {
+  std::sort(layers.begin(), layers.end(), [](const Stage::Layer& a, const Stage::Layer& b) { return a.depth < b.depth; });
+  Before nearer, out;
+  double much = 0;
+  for (std::size_t i = 0, end; i < layers.size(); i = end) {
+    Before here, in_air;
+    double light = 0;
+    for (end = i; end < layers.size() && layers[end].depth == layers[i].depth; ++end) {
+      const Stage::Layer& l = layers[end];
+      light += l.light, here.shown += l.shown, here.veil += l.veil;
+      if (l.air) in_air.shown += l.shown * 0.5, in_air.veil += l.veil * 0.5;
+    }
+    if (light > 0) much += light, out.shown += (nearer.shown + in_air.shown) * light, out.veil += (nearer.veil + in_air.veil) * light;
+    nearer.shown += here.shown, nearer.veil += here.veil;
+  }
+  return much > 0 ? Before{out.shown / (much * points), out.veil / (much * points)} : Before{};
+}
 
 /// What the places of a pixel show, summed: each by its own mean light, and by half its points at a time.
 struct Shows {
@@ -83,29 +107,37 @@ struct Tally {
   }
 };
 
-/// O + W TM(S / W) of the means.
-Vec backdrop(const Sums& s, double points, const Look& look) {
-  Vec c = s.display / points;
-  if (s.scene > 0) c += look(s.light / s.scene) * (s.scene / points);
-  return c;
+/// The look of `light`, which comes at the cover `cover` of so many points, by channel, times that cover.
+Vec at_cover(const Vec& light, const Vec& cover, const Look& look) {
+  const auto part = [](double a, double b) { return b > 0 ? a / b : 0; };
+  return look({part(light.x, cover.x), part(light.y, cover.y), part(light.z, cover.z)}) * cover;
 }
 
 /// The picture at a place of the pixel, of the sums over its points in time and on the lens (root I4, "The picture at a
 /// place of the pixel").
-Vec shown(const Sums& s, double points, const Look& look) {
-  const Vec o = s.display / points;
-  if (!(s.scene > 0)) return o;
-  const double w = s.scene / points, y = luminance(s.light);
-  const Vec as_cover = look(s.light / s.scene) * w;
+Vec shown(const Sums& s, double points, const Look& look, const Before& before = {}) {
+  const Vec o = s.display / points, w = s.scene / points, light = s.light / points;
+  if (!(largest(s.light) > 0) && !(largest(w) > 0)) return o;
+  const Vec as_cover = at_cover(light, w, look);
   // The cover at which the light was sent.
-  const double sent = y > 0 ? std::clamp(s.covered / y, 0.0, 1.0) : w;
-  if (!(sent > 0) || std::fabs(sent - w) <= 1e-9 * w) return o + as_cover;
-  const Vec as_light = look(s.light / points / sent) * sent;
+  const double y = luminance(s.light);
+  const auto held = [&](double sent, double cover) { return y > 0 ? std::clamp(sent / y, 0.0, 1.0) : cover; };
+  const Vec sent{held(s.sent.x, w.x), held(s.sent.y, w.y), held(s.sent.z, w.z)};
+  if (largest(sent - w) <= 1e-9 * largest(w)) return o + as_cover;
+  const Vec as_light = at_cover(light, sent, look);
   const auto of = [&](int k) {
-    const double beside = 1 - w > 1e-9 ? std::clamp(o[k] / (1 - w), 0.0, 1.0) : 1;
+    // The colour that shows beside the light and behind it.
+    const double room = 1 - w[k] - before.veil[k], beside = room > 1e-9 ? std::clamp((o[k] - before.shown[k]) / room, 0.0, 1.0) : 0;
     return o[k] + (1 - beside) * as_light[k] + beside * as_cover[k];
   };
   return {of(0), of(1), of(2)};
+}
+
+/// O + W TM(S / W) of the means; where there is light in the air, which covers nothing, as `shown` has it.
+Vec backdrop(const Sums& s, double points, const Look& look) {
+  if (s.air) return shown(s, points, look);
+  const Vec o = s.display / points;
+  return largest(s.scene) > 0 ? o + at_cover(s.light / points, s.scene / points, look) : o;
 }
 
 /// Whether nothing of what is behind it shows. Light laid on by `plus` past white is held at the brighter of white and
@@ -325,6 +357,7 @@ Picture draw_all(std::span<const Stage* const> instants, const Look& look, const
   // By LookAt::Place `each` consecutive points of a batch, which are as even among themselves as so many can be, are of one
   // place, and their light is seen through the look by itself, and by halves of them.
   const bool by_place = ask.look_at == LookAt::Place;
+  const bool layered = std::any_of(instants.begin(), instants.end(), [](const Stage* s) { return s->layered(); });
   const auto add_places = [&](std::uint32_t b, Round& to_round, const Classes& classes, int round, int x, int y, std::uint32_t from, std::uint32_t to, std::uint32_t each, const Stage::Search& search) {
     const std::uint64_t pixel = mix(mix(ask.seed * 4 + std::uint64_t(round)) ^ at(x, y)), places = mix(pixel + b + 0x9A5E);
     const std::uint32_t many = std::uint32_t(ask.places.size());
@@ -333,6 +366,7 @@ Picture draw_all(std::span<const Stage* const> instants, const Look& look, const
       Sums half[2];
       std::uint32_t points[2] = {0, 0};
       double top = 0, bright = 0, open = 1;
+      std::vector<Stage::Layer> layers[2];
     };
     thread_local std::vector<Part> parts;
     for (std::uint32_t first = from; first < to; first += each) {
@@ -344,9 +378,9 @@ Picture draw_all(std::span<const Stage* const> instants, const Look& look, const
         const std::size_t k = instant(point), c = classes.of.empty() ? 0 : classes.of[k], in = b * all + c;
         ++to_round.points[in];
         if (!ask.covered && covers(classes.paint[c])) continue;  // whatever is behind it
-        const Stage::Seen seen = instants[k]->see((x + p.a) / w, (y + p.b) / h, aspect, point, search);
         Part& part = parts[c];
         const std::size_t half = j < each / 2 ? 0 : 1;
+        const Stage::Seen seen = instants[k]->see((x + p.a) / w, (y + p.b) / h, aspect, point, search, layered ? &part.layers[half] : nullptr);
         if (const Over* o = over(k)) {
           if (!(part.points[0] + part.points[1])) part.open = 1 - o->alpha(x + p.a, y + p.b);
           to_round.tally[in].add(seen, 1 - part.open);
@@ -357,14 +391,18 @@ Picture draw_all(std::span<const Stage* const> instants, const Look& look, const
         part.half[half].add(seen), ++part.points[half], part.bright += bright, part.top = std::max(part.top, bright);
       }
       for (std::size_t c = 0; c < all; ++c) {
-        const Part& part = parts[c];
+        Part& part = parts[c];
         const double n = part.points[0] + part.points[1];
         if (!(n > 0)) continue;
         Sums sum = part.half[0];
         sum.add(part.half[1]);
-        const Vec whole = shown(sum, n, look);
-        Vec halves = whole;
-        if (part.points[0] && part.points[1]) halves = (shown(part.half[0], part.points[0], look) + shown(part.half[1], part.points[1], look)) * 0.5;
+        Vec halves;
+        const bool two = part.points[0] && part.points[1];
+        if (two)
+          for (const int h : {0, 1}) halves += shown(part.half[h], part.points[h], look, before(part.layers[h], part.points[h])) * 0.5;
+        part.layers[0].insert(part.layers[0].end(), part.layers[1].begin(), part.layers[1].end());
+        const Vec whole = shown(sum, n, look, before(part.layers[0], n));
+        if (!two) halves = whole;
         Tally& t = to_round.tally[b * all + c];
         t.places.add(whole, halves, 1), t.open_places.add(whole, halves, over(0) ? part.open : 0);
         t.rare.add(part.top, part.bright, n, look);
