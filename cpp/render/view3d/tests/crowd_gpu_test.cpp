@@ -1,138 +1,13 @@
 // Copies of flat pictures by themselves (crowd.h) on a GPU: the list against the rows' own values, and the slabs against a
 // picture worked out in double at many moments and places in each pixel, where every copy lies in its true order.
-#include <array>
-#include <functional>
-#include <numbers>
-#include <random>
-
+#include "crowd_flock.h"
 #include "palladion/gpu/testkit.h"
-#include "palladion/render/rows/rows.h"
-#include "palladion/render/view3d/crowd.h"
-#include "raster_frames.h"
-#include "table_build.h"
 
 namespace palladion::render::view3d::raster_test {
 namespace {
 namespace tk = gpu::testkit;
-namespace table = eval::test;
-namespace S = schema;
-using eval::RowAsk;
-using eval::RowTables;
-using eval::RowWork;
-using D3 = std::array<double, 3>;
-using D4 = std::array<double, 4>;
 constexpr char kRead[] = "check.crowd", kWords[] = "check.crowd.words", kPane[] = "check.crowd.pane";
 constexpr U kMargin = 16;
-
-double linear_of(double c) { return c <= .04045 ? c / 12.92 : std::pow((c + .055) / 1.055, 2.4); }
-double encoded(double v) { return v <= .0031308 ? v * 12.92 : 1.055 * std::pow(v, 1 / 2.4) - .055; }
-
-struct Picture {
-  U side = 64;
-  std::vector<std::uint8_t> px;
-  D4 at(int x, int y) const {  // light times opacity, and that
-    const std::uint8_t* p = &px[4 * (std::size_t(std::clamp(y, 0, int(side) - 1)) * side + std::size_t(std::clamp(x, 0, int(side) - 1)))];
-    const double a = p[3] / 255.;
-    return {linear_of(p[0] / 255.) * a, linear_of(p[1] / 255.) * a, linear_of(p[2] / 255.) * a, a};
-  }
-  D4 read(double u, double v) const {
-    const double x = u * side - .5, y = v * side - .5, fx = x - std::floor(x), fy = y - std::floor(y);
-    const int i = int(std::floor(x)), j = int(std::floor(y));
-    D4 out{};
-    for (int k = 0; k < 4; ++k) {
-      const D4 t = at(i + (k & 1), j + (k >> 1));
-      for (int c = 0; c < 4; ++c) out[c] += t[c] * (k & 1 ? fx : 1 - fx) * (k & 2 ? fy : 1 - fy);
-    }
-    return out;
-  }
-};
-Picture made(U side, const std::function<D4(double, double)>& of) {
-  Picture p;
-  p.side = side;
-  for (U y = 0; y < side; ++y)
-    for (U x = 0; x < side; ++x)
-      for (const double c : of((x + .5) / side * 2 - 1, (y + .5) / side * 2 - 1)) p.px.push_back(std::uint8_t(std::lround(255 * std::clamp(c, 0., 1.))));
-  return p;
-}
-/// A leaf with veins and a sharp edge; and a puff with nothing fine.
-Picture leaf() {
-  return made(64, [](double x, double y) {
-    const double r = std::hypot(x / .95, y / .55), vein = std::abs(std::remainder(x * 3 + std::abs(y) * 2, 1.)) < .12 ? .5 : 1;
-    return D4{.9 * vein, .7 * vein, .3 + .3 * x, std::clamp((1 - r) * 20, 0., 1.)};
-  });
-}
-Picture puff() {
-  return made(64, [](double x, double y) {
-    const double r = std::hypot(x, y), a = r < 1 ? .55 * std::pow(std::cos(r * std::numbers::pi / 2), 2) : 0;
-    return D4{.8 + .2 * x, .8, .8 - .2 * y, a};
-  });
-}
-
-struct Shot {
-  U rows = 150;
-  bool moves = true;
-  U steps = 4;
-  Picture picture = leaf();
-  double large = .35, shift = .5, spin = 1.2;   // half a side; how far a row goes in a frame, and how far it turns, radians
-  double from = 4, to = 12;                      // how far away they are
-  double lean = 1;                               // 0: they all face the camera
-  double opacity = .9;
-  std::array<float, 2> camera{};                 // how far it goes to the side and ahead in the shutter
-  double solid = 0;                              // a panel over the picture's left half, so far away; 0: none
-  double pane = 0;                               // the crowd is parted there
-  bool shown = true, light = false;              // as they are; or light: of a draw each where both, the second one beside the first
-  bool everywhere = false;                       // the batches are not used, however many there are
-  U width = 160, height = 96;
-  U moments = 12, places = 3;                    // of the truth, in a slice and a side of a pixel
-};
-constexpr float kFov = .9f;
-constexpr D3 kBeside{.21, .1, .13}, kGives{.9, .7, .5};
-constexpr double kOpens = .3, kLong = .5;  // of the shutter, in the table's steps
-
-struct Flock : table::Rows {
-  U table, copies;
-  Flock(const Shot& s, double half_w, double half_h) {
-    using eval::test::Kind;
-    table = table::Rows::table(s.rows);
-    std::mt19937 rng(5);
-    std::uniform_real_distribution<double> u(-1, 1);
-    column(table, "place", Kind::Place, 3, S::ColumnSource::Sampled);
-    column(table, "turn", Kind::Turn, 4, S::ColumnSource::Sampled);
-    std::vector<float> size, tint;
-    for (U r = 0; r < s.rows; ++r) {
-      size.push_back(float(s.large * (1 + .5 * u(rng))));
-      for (int k = 0; k < 3; ++k) tint.push_back(float(.55 + .45 * u(rng)));
-    }
-    constants(table, "size", Kind::Number, 1, size);
-    constants(table, "tint", Kind::Color, 3, tint);
-    std::vector<double> at, turn, at2, turn2;
-    for (U r = 0; r < s.rows; ++r) {
-      const double z = s.from + (s.to - s.from) * (.5 + .5 * u(rng));
-      const double p[3] = {1.1 * half_w * z * u(rng), 1.1 * half_h * z * u(rng), -z};
-      for (const double x : p) at.push_back(x), at2.push_back(x + (s.moves ? s.shift * z / s.to * u(rng) : 0));
-      double q[4], n = 0;
-      for (double& x : q) x = &x == q + 3 ? u(rng) + 1.5 : s.lean * u(rng), n += x * x;
-      for (double& x : q) x /= std::sqrt(n);
-      // By a turn about an axis of its own.
-      double w[4], m = 0;
-      for (int k = 0; k < 3; ++k) w[k] = u(rng), m += w[k] * w[k];
-      const double a = s.moves ? s.spin * u(rng) / 2 : 0;
-      for (int k = 0; k < 3; ++k) w[k] *= std::sin(a) / std::sqrt(m);
-      w[3] = std::cos(a);
-      const double r2[4] = {w[3] * q[0] + w[0] * q[3] + w[1] * q[2] - w[2] * q[1], w[3] * q[1] - w[0] * q[2] + w[1] * q[3] + w[2] * q[0],
-                            w[3] * q[2] + w[0] * q[1] - w[1] * q[0] + w[2] * q[3], w[3] * q[3] - w[0] * q[0] - w[1] * q[1] - w[2] * q[2]};
-      turn.insert(turn.end(), q, q + 4), turn2.insert(turn2.end(), r2, r2 + 4);
-    }
-    samples(table, {at, turn}), samples(table, {at2, turn2});
-    S::CopiesT c;
-    c.table = table, c.place = 0, c.turn = 1, c.size = 2;
-    S::NodeKindUnion k;
-    k.Set(std::move(c));
-    copies = add(std::move(k), 0, "Copies");
-    camera();
-    mesh(copies);
-  }
-};
 
 /// Its products read back as one picture: the list's two, the slabs one after another, the coarse layer's sums.
 struct Layout {
@@ -356,53 +231,22 @@ class CrowdOnTheGpu : public ::testing::Test {
 
   // ---- the shot drawn
   void draw(const Shot& s, Slabs& out) {
-    const double half_h = std::tan(double(kFov) / 2), half_w = half_h * s.width / s.height;
-    Flock flock(s, half_w, half_h);
-    tables_ = nullptr, built_ = table::build(flock);
-    ASSERT_TRUE(built_);
-    const ir::Container& container = *built_->container;
-    const eval::PackageResources from{[&](U i) { return container.resource(i); }, U(container.resources.size())};
-    std::string why;
-    auto opened = RowTables::open(*container.package(), eval::package_graph(*container.package(), from), from, why);
-    ASSERT_TRUE(opened) << why;
-    const auto tables = std::make_shared<const RowTables>(std::move(*opened));
-    tables_ = tables, table_ = flock.table;
-    const auto* node = container.package()->composition()->nodes()->Get(flock.copies)->kind_as_Copies();
-    const auto ask = std::make_shared<const RowAsk>(tables->placing(*node, 1));
-    const U steps = s.moves ? s.steps : 1;
-    const auto when = [&](U k) { return (k + .5) / steps; };
-    std::vector<RowTables::Instant> at;
-    for (U k = 0; k < steps; ++k) at.push_back({std::int64_t(std::llround(double(table::kStep) * (s.moves ? kOpens + kLong * when(k) : kOpens))), {}});
-    const auto work = std::make_shared<const RowWork>(RowTables::work(tables, ask, at));
-    const auto kept = std::make_shared<const RowAsk>(tables->keeping(flock.table, std::array{3u}));
-    const auto looks = std::make_shared<const RowWork>(RowTables::work(tables, kept, std::span(at).first(1)));
-    const auto& origin = ask->placing->origin;
-
+    const double half_w = std::tan(double(kFov) / 2) * s.width / s.height;
     Meshes meshes;
-    const auto keep = [&](const flatbuffers::FlatBufferBuilder& fb) {
-      const std::span<const std::uint8_t> b(fb.GetBufferPointer(), fb.GetSize());
-      const auto h = ir::blake3(b);
-      meshes.bytes[h].assign(b.begin(), b.end());
-      return h;
-    };
-    ir::Hash square, image;
-    {
-      const std::vector<double> p{-1, -1, 0, 1, -1, 0, 1, 1, 0, -1, 1, 0}, uv{0, 0, 1, 0, 1, 1, 0, 1};
-      const std::vector<U> index{0, 1, 2, 0, 2, 3};
-      flatbuffers::FlatBufferBuilder fb;
-      fb.Finish(S::CreateMeshDataDirect(fb, &p, nullptr, &uv, &index));
-      square = keep(fb);
-      flatbuffers::FlatBufferBuilder im;
-      im.Finish(S::CreateImageDataDirect(im, s.picture.side, s.picture.side, &s.picture.px));
-      image = keep(im);
-    }
+    flocked_.emplace(s, meshes);
+    ASSERT_TRUE(flocked_->tables);
+    tables_ = flocked_->tables, table_ = flocked_->table;
+    const auto ask = flocked_->ask, kept = flocked_->kept;
+    const U steps = s.moves ? s.steps : 1;
+    std::vector<float> when;
+    for (U k = 0; k < steps; ++k) when.push_back(float((k + .5) / steps));
 
     scene::DescriptionBuilder db;
     scene::View v;
     v.frame_size = {16, 16.f * float(s.height) / float(s.width)};
     v.exposure_ev100 = -std::log2(1.2f);  // light as it is
     for (U k = 0; k < steps; ++k) {
-      const float go = s.moves ? float(when(k)) - .5f : 0;
+      const float go = s.moves ? when[k] - .5f : 0;
       v.steps.push_back({{1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, -s.camera[0] * go, 0, s.camera[1] * go, 1}, S::Projection::Perspective, kFov, 0, .1f, 100.f});
     }
     db.view(v);
@@ -416,32 +260,7 @@ class CrowdOnTheGpu : public ::testing::Test {
       d.entity = 1;
       db.draw3(d);
     }
-    for (int which = 0; which < 2; ++which) {
-      if (!(which ? s.light : s.shown)) continue;
-      scene::Draw3 d;
-      d.mesh = square;
-      std::vector<scene::Pose> poses;
-      for (U k = 0; k < steps; ++k) {
-        scene::Pose p{scene::Mat4{1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1}};
-        for (int j = 0; j < 3; ++j) p.at[j] = origin[j] + (which && s.shown ? kBeside[j] : 0);
-        poses.push_back(p);
-      }
-      for (const scene::Pose& p : poses) d.model.push_back(p);
-      auto copied = std::make_shared<scene::Copied>();
-      copied->places = work, copied->child = 0, copied->looks = looks;
-      if (!which) copied->own[0] = 0;
-      d.copied = copied;
-      d.domain = which ? S::RadiometricDomain::SceneReferred : S::RadiometricDomain::DisplayReferred;
-      d.material = {{1, 1, 1, float(s.opacity)}, 0, 1, {}};
-      if (which) d.material = {{0, 0, 0, float(s.opacity)}, 0, 1, {float(kGives[0]), float(kGives[1]), float(kGives[2])}};
-      d.translucent = d.double_sided = true;
-      scene::SurfaceMap m;
-      m.kind = S::SurfaceMapKind::Color, m.alpha = true, m.image = image, m.to_image = {1, 0, 0, -1, 0, 1};
-      d.maps.push_back(m);
-      if (which) m.kind = S::SurfaceMapKind::Emission, m.alpha = false, d.maps.push_back(m);
-      d.entity = U(10 + which);
-      db.draw3(d);
-    }
+    for (scene::Draw3& d : flocked_->draws(s, when)) db.draw3(std::move(d));
     const ResourceFn resources = [&](const ir::Hash& h) { return meshes(h); };
     FlatPictures flat;
     const auto desc = scene::with_crowds(*db.finish(), [&](const scene::Draw3& d) { return flat.of(d, resources); });
@@ -458,6 +277,7 @@ class CrowdOnTheGpu : public ::testing::Test {
     rows::add_rows(r, package);
     register_crowd_kinds(r), register_crowd(r);
     register_reader(r);
+    std::string why;
     const auto reg = r.freeze(&why);
     ASSERT_TRUE(reg) << why;
     const auto pl = Pipelines::warm(*reg, *dev_, nullptr, &why);
@@ -655,7 +475,7 @@ class CrowdOnTheGpu : public ::testing::Test {
   }
 
   std::unique_ptr<gpu::Device> dev_;
-  decltype(table::build(std::declval<Flock&>())) built_;  // which the tables read from
+  std::optional<Flocked> flocked_;
   std::shared_ptr<const RowTables> tables_;
   U table_ = 0;
 };

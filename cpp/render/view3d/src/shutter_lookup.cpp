@@ -29,7 +29,7 @@ using namespace shutter_step;
 using enum gpu::Access;
 
 static_assert(sizeof(FinishGivenPush) == shaders::push::view_motion::given::size);
-enum Port : U { Formulas, Motion, Lit, Below, Overlay, Layer, Copies, Slabs };
+enum Port : U { Formulas, Motion, Lit, Below, Overlay, Layer, Copies, Slabs, Coarse };
 enum Param : U { Background, FrameSize, Look, View, Scene, Steps };
 enum LitComponent : U { Ow, S, Edge, Store };  // graph::kStoredView's
 // In the member for draws that change their shape, last, what draws the motion of those in the layer under the nearest.
@@ -84,7 +84,7 @@ struct Asked {
   bool below, several, glass, shapes, codes, middle, crowd, low;
   template <class N>
   Asked(const N& n, const Member& m) : below(!n.inputs[Below].empty()), several(n.inputs[Overlay].size() > 1), glass(!n.inputs[Layer].empty()), shapes(m.draws_shapes()), codes(m.bits > 0), middle(m.middle),
-                                     crowd(m.middle && !n.inputs[Copies].empty()), low(n.inputs[Slabs].size() > 1) {}
+                                     crowd(!n.inputs[Copies].empty()), low(!n.inputs[Coarse].empty()) {}
 };
 std::vector<Pass> order(const Asked& a) {
   std::vector<Pass> out;
@@ -155,7 +155,7 @@ Fragment plan(std::span<const NodeShape> nodes, const Member& member) {
     const auto [more, parted] = slab_kinds(slabs[0].form);
     for (U k = 0; k < (1u + more) * (1u + parted); ++k)
       if (all || k % (1u + more) == 0) p.uses.push_back({SlotRef::input(Slabs, 0, k), Read, cs});
-    if (asked.low) p.uses.push_back({SlotRef::input(Slabs, 1), Read, cs});
+    if (asked.low) p.uses.push_back({SlotRef::input(Coarse), Read, cs});
   };
   const auto seen = [&](PassTemplate& p) {
     crowd(p, true);
@@ -212,7 +212,7 @@ Fragment plan(std::span<const NodeShape> nodes, const Member& member) {
         return p;
       }
       case Views: {
-        auto p = compute({own(Refs, Write, cs)}, 2 * views + 1 + U(overlays.size()) + 2 * U(member.middle), 0);
+        auto p = compute({own(Refs, Write, cs)}, 2 * views + 1 + U(overlays.size()) + 2 * U(member.middle) + U(asked.crowd), 0);
         seen(p);
         if (member.middle) p.uses.push_back({motion(ViewLists), Read, cs});
         // The surfaces given as a formula are in the views already. A form has to name what it is given (graph::FusedForm).
@@ -274,7 +274,7 @@ std::string mismatch(const SizeContext& c, const Member& member) {
   if (n.inputs[Formulas].size() != view->view3d.list->products()) return "the shutter's surfaces do not match the prepared description";
   const bool crowd = has_crowd(*f.description), low = crowd && f.producers.crowd && f.producers.crowd->head.coarse;
   if (crowd && (!member.middle || !f.producers.crowd || f.producers.crowd->view != view)) return "the shutter lays copies of flat pictures on one view alone, and takes what was prepared for them";
-  if (n.inputs[Copies].size() != U(crowd) || n.inputs[Slabs].size() != U(crowd) + U(low)) return "the shutter takes a frame's copies of flat pictures, their slabs and their coarse layer where it has any";
+  if (n.inputs[Copies].size() != U(crowd) || n.inputs[Slabs].size() != U(crowd) || n.inputs[Coarse].size() != U(low)) return "the shutter takes a frame's copies of flat pictures, their slabs and their coarse layer where it has any";
   return "";
 }
 
@@ -394,6 +394,14 @@ void record(RecordContext& c, const Member& member) {
     e->end();
     return;
   }
+  if (pass == MarkCrowd) {
+    const U more = f.producers.crowd->head.holds & abi::kHoldsSecond ? 1 : 0;
+    const CrowdTilesPush p{by.address(SlotRef::input(Copies, 0, CrowdListHead)), by.address(SlotRef::own(CrowdMarks)), tiles(width), data.margin / kTile, (asked.glass ? 1u : 0u) | (asked.low ? 2u : 0u), 0,
+                           by.handle(SlotRef::input(Slabs, 0, 0)), asked.glass ? by.handle(SlotRef::input(Slabs, 0, 1 + more)) : 0, asked.low ? by.handle(SlotRef::input(Coarse)) : 0};
+    e->dispatch(c.pipelines[CsCrowdTiles], &p, sizeof p, tiles(c.width), tiles(c.height));
+    e->end();
+    return;
+  }
   const Address refs = by.address(SlotRef::own(Refs));
   if (pass == Views) {
     for (U v = 0; v < member.views() + U(asked.below); ++v) {
@@ -436,7 +444,7 @@ void record(RecordContext& c, const Member& member) {
       if (more) p.second = slab(1);
       if (asked.glass) p.under = slab(1 + more);
       if (asked.glass && more) p.under_second = slab(3);
-      if (asked.low) p.low = by.handle(SlotRef::input(Slabs, 1));
+      if (asked.low) p.low = by.handle(SlotRef::input(Coarse));
       put_record(*e, c.pipelines[CsRefs], refs + kOverlaysAt + kRefsEnd, p);
     }
     const OverlayPush between{refs + kOverlaysAt + kOverlays * kOverlayRef, c.device.samplerHandle({})};
@@ -446,14 +454,6 @@ void record(RecordContext& c, const Member& member) {
                           by.overlay(Overlay, k, regions::OverlayTiles)};
       e->dispatch(c.pipelines[CsOverlays], &p, sizeof p, 1);
     }
-    e->end();
-    return;
-  }
-  if (pass == MarkCrowd) {
-    const U more = f.producers.crowd->head.holds & abi::kHoldsSecond ? 1 : 0;
-    const CrowdTilesPush p{by.address(SlotRef::input(Copies, 0, CrowdListHead)), by.address(SlotRef::own(CrowdMarks)), tiles(width), data.margin / kTile, (asked.glass ? 1u : 0u) | (asked.low ? 2u : 0u), 0,
-                           by.handle(SlotRef::input(Slabs, 0, 0)), asked.glass ? by.handle(SlotRef::input(Slabs, 0, 1 + more)) : 0, asked.low ? by.handle(SlotRef::input(Slabs, 1)) : 0};
-    e->dispatch(c.pipelines[CsCrowdTiles], &p, sizeof p, tiles(c.width), tiles(c.height));
     e->end();
     return;
   }
@@ -561,10 +561,11 @@ void register_shutter_lookup(Registry& r, const ShutterOptions& with) {
   light.name = "light", light.list = true;
   below.name = "under", below.list = true;
   glass.name = "glass", glass.list = true;
-  PortDecl copies, slabs;
+  PortDecl copies, slabs, coarse;
   copies.name = "copies", copies.structure = Structure::Records, copies.list = true;
   slabs.name = "slabs", slabs.list = true;
-  k.inputs = {whole->inputs.at(0), moved, light, below, whole->inputs.at(1), glass, copies, slabs};
+  coarse.name = "coarse", coarse.list = true;
+  k.inputs = {whole->inputs.at(0), moved, light, below, whole->inputs.at(1), glass, copies, slabs, coarse};
   require(r.add_kind(std::move(k), &error));
 
   // Members: the first for the frames without a surface that changes its shape, and the same two for one view in the middle.
@@ -579,7 +580,7 @@ void register_shutter_lookup(Registry& r, const ShutterOptions& with) {
                            {"4x sampled RGBA16Float", [](const auto& f) { return (f.msaa.sampledTargetRGBA16Float & 4) != 0; }},
                            {"4x depth-only Depth32Float", [](const auto& f) { return (f.msaa.targetDepth32Float & 4) != 0; }}};
     i.forms = {regions::kPackagePicture, "", {surface_forms(), {kShutterForm}, {kStoredView}, {kSurfacesForm}, {regions::kOverlay, regions::kOverlayTiled}, {kGlassForm}, {kCrowdListForm},
-                {crowd_form(false, false), crowd_form(true, false), crowd_form(false, true), crowd_form(true, true), kCrowdLowForm}}};
+                {crowd_form(false, false), crowd_form(true, false), crowd_form(false, true), crowd_form(true, true)}, {kCrowdLowForm}}};
     i.exec = lookup_executable(shapes, middle, with);
     require(r.add_implementation(std::move(i), &error));
   }

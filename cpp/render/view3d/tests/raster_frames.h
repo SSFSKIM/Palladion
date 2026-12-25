@@ -320,6 +320,8 @@ struct Ask {
   std::string view;  // the member of engine.view3d to draw with, or the device's
   enum class Cards { Paths, Pictures, PicturesUnordered } cards = Cards::Paths;  // the last: each pixel puts them in order
   const char* shutter = "shutter.lookup";  // the member of engine.shutter that the preset names
+  /// What else the frame's graph and its nodes ask for, once the view is prepared.
+  std::function<void(const std::shared_ptr<const scene::FrameDescription>&, const schema::PresetSettingsT&, TestStore&, regions::Producers&, TodayRoots&)> more{};
   std::function<Answer(const ProductRequest&)> store = [](const ProductRequest&) { return Answer::Keep; };
 };
 
@@ -449,6 +451,7 @@ inline void build_frame(gpu::Device& d, const std::shared_ptr<const RegistrySnap
   roots.lit = ask.lit;
   roots.behind = ask.behind;
   if (ask.two_views && ask.wide && shutter_draws(*desc, ask.width, ask.height)) roots.wide = {ask.width + 2 * producers.shutter->margin, ask.height + 2 * producers.shutter->margin};
+  if (ask.more) ask.more(desc, *settings, store, producers, roots);
   f.built = build_today(*desc, *reg, roots, {}, kept, drawn ? &*drawn : nullptr);
   ASSERT_TRUE(f.built.graph) << f.built.errors.at(0).message;
   producers.expressions = exprnodes::FrameData::make(*desc, exprnodes::Package::open(resources, exprnodes::surfaces_of({&desc, 1})));

@@ -34,6 +34,7 @@ struct Shutter {
   bool together = false;  // and the wall goes with them, but for 2 px: so near that they count as one motion, and too far to be read as one
   bool beside = false;    // a bright wall that goes right, from behind a dark still pane to beside it, and bars before both that go up
   bool haze = false;      // mist in the air
+  std::function<void(scene::DescriptionBuilder&, std::span<const float> times)> more{};  // of the room: what is drawn after it
 };
 
 inline std::shared_ptr<const scene::FrameDescription> shutter_frame(const Meshes& meshes, const Shutter& s, U width, U height) {
@@ -227,6 +228,7 @@ inline std::shared_ptr<const scene::FrameDescription> shutter_frame(const Meshes
     card([](float) { return -3.2f; });
     card([](float t) { return .6f + 1.2f * t; });
   }
+  if (s.more) s.more(b, times);
   overlays();
   return b.finish();
 }
