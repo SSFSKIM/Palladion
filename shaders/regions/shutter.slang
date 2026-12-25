@@ -1140,7 +1140,7 @@ uint samplesThere<let again : bool>(uint view) {
 }
 // What the views show at a pixel at `t`, which is of view k's part of the shutter: where view `v` has the solid surface, and the transparent layer
 // over that, at `sheet` of the view `seen`. False: both views hide it (never with `again`).
-struct Found { uint v, seen; float2 at, motion, sheet; Over over; Layer layer; float near; };
+struct Found { uint v, seen; float2 at, sheet, motion; Over over; Layer layer; float near; };
 bool findAt<let kind : uint, let again : bool>(uint k, uint tile, float2 at, float t, inout Starts starts, inout bool moved, out Found to) {
     const ViewRef r = g.views[k];
     const bool one = kind == AMONG_CARDS && onlyFirst(tile);

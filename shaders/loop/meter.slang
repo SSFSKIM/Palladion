@@ -46,10 +46,10 @@ void csMeter(uint3 t : SV_DispatchThreadID) {
         const View view = { gMeter.samples, gMeter.stored, 1u, gMeter.ow, gMeter.s, gMeter.edge };
         const Places places = contribution(view, xy);
         const float4 shares = sampleShares(ov);
-        light = float3(0);
-        for (uint j = 0; j < 4u; ++j) {
-            const Parts part = placeAt(places, j);
-            light += shares[j] * (part.ow.xyz + part.s.xyz);
+        light = float3(0.0);
+        [ForceUnroll] for (uint j = 0; j < 4u; ++j) {
+            const Parts at = placeAt(places, j);
+            light += shares[j] * (at.ow.xyz + at.s.xyz);
         }
         if (ov.a != 0.0 || any(ov.o != 0.0)) light = overlayOver(ov.o, ov.a, light, (gMeter.flags & ABOVE) != 0u);
         if (ov.a <= 0.5) distance = gMeter.distance.Load(int3(int2(xy), 0));
