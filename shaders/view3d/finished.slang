@@ -12,7 +12,7 @@ float3 toneMap(float3 x) {
     x = fromLight(x);
     return clamp(x * (1.0 + x / 16.0) / (1.0 + x), 0.0, 1.0);
 }
-float exposureOfLook() { return 1.0; }
+float exposureOfLook() { return 1.0; }  // toneMap has none either
 #include "place_picture.slang"
 
 // A sample's four words: O.r O.g, O.b W, S.r S.g, S.b C.
