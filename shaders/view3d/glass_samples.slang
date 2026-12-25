@@ -1,9 +1,10 @@
-// A blurred frame's pixels under glass whose four samples differ by what shows: each goes through the view by itself, and an overlay's edge
-// meets each apart (glass_pixel.slang writes them, regions/shutter.slang reads them). How many there
-// are and three words more, a word for each pixel of the view, then the listed ones' samples: O.r O.g, O.b and the coverage
-// of what has radiance, S.r S.g, S.b 0. There is room for one pixel in eight; where that is too little, every pixel's mean
-// stands for its samples, so that no picture depends on who came first.
+// A blurred frame's pixels under glass whose four samples differ by what shows: each goes through the view by itself, and an
+// overlay's edge meets each apart (glass_pixel.slang writes them, regions/shutter.slang reads them). How many there are and
+// three words more, a word for each pixel of the view, then the listed ones' samples: O.r O.g, O.b and the coverage of what
+// has radiance, S.r S.g, S.b 0. There is room for one pixel in eight, and for more in a small picture (samplesRoom); where
+// that is too little, every pixel's mean stands for its samples, so that no picture depends on who came first.
 #pragma once
+uint samplesRoom(uint2 size) { return min(size.x * size.y, max(size.x * size.y / 8u, 1u << 20u)); }  // shutter.cpp has it too
 uint samplesFrom(uint2 size) { return (size.x * size.y + 3u) / 4u + 1u; }
 // Whether light from `low` to `high` looks another one as a mean of light than as a mean of pictures, by about a code. The
 // view is not known here: x / (1 + x) stands for it, of which a half of each gives away d^2 / (2 (1 + l) (1 + h) (2 + l + h)).
@@ -28,7 +29,7 @@ void putSamples(uint* list, uint2 size, uint2 xy, uint4 samples[4]) {
     uint at = 0u;
     if (samplesShow(samples)) {
         InterlockedAdd(list[0], 1u, at);
-        if (at < size.x * size.y / 8u)
+        if (at < samplesRoom(size))
             [ForceUnroll] for (uint j = 0; j < 4u; ++j) ((uint4*)list)[samplesFrom(size) + 4u * at + j] = samples[j];
         ++at;
     }
@@ -36,7 +37,7 @@ void putSamples(uint* list, uint2 size, uint2 xy, uint4 samples[4]) {
 }
 // Whether a pixel that putSamples was given has samples of its own.
 bool getSamples(uint* list, uint2 size, uint2 xy, out uint4 samples[4]) {
-    const uint at = list == nullptr || list[0] > size.x * size.y / 8u ? 0u : list[4u + xy.y * size.x + xy.x];
+    const uint at = list == nullptr || list[0] > samplesRoom(size) ? 0u : list[4u + xy.y * size.x + xy.x];
     [ForceUnroll] for (uint j = 0; j < 4u; ++j) samples[j] = at == 0u ? uint4(0u) : ((uint4*)list)[samplesFrom(size) + 4u * (at - 1u) + j];
     return at != 0u;
 }

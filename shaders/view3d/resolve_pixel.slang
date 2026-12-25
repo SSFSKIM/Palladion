@@ -95,6 +95,21 @@ void wordsInAir(int2 p, inout uint4 words[4]) {
     words = those.words;
 }
 #endif
+// A sample's light, `s` with its C in `sent`, over `ow` of its own, where things before it bring the whole to `now`. By root
+// I4's rule what shows there says how much is seen of light beyond its cover, and that takes what stands before the light
+// for what is behind it: the light is made what gives the picture that it has over its own. Without this a glow on paper
+// is three times as strong where a pane of glass is before it.
+void overItsOwn(inout float3 s, inout float sent, float4 ow, float4 now) {
+    const float y = luminanceOfLight(s);
+    if (!(sent > 0.0) || !(y > 0.0)) return;
+    const float o = saturate(sent / y), W = ow.w;
+    // x / (1 + x) for the look, which is not known here.
+    const float3 alone = s / (1.0 + s / max(o, 1e-4)), covering = W > 1e-4 ? s / (1.0 + s / W) : float3(0);
+    const float3 was = lerp(alone, covering, saturate(ow.rgb / max(1.0 - W, 1e-4))), is = lerp(alone, covering, saturate(now.rgb / max(1.0 - now.w, 1e-4)));
+    s *= clamp((was + 1e-6) / (is + 1e-6), 0.0, 8.0);
+    const float then = luminanceOfLight(s);
+    sent = saturate(o * then / y) * then;
+}
 #ifdef VIEW_CARDS
 #include "flat_walk.slang"
 #endif
@@ -112,10 +127,13 @@ uint4 endSample(inout Acc acc, int2 p, uint s) {
         l = gRes.outS.Load(p);
     }
     // Root I4's C, where the pixel keeps one: what is shown before the light takes from its cover, and what is lit does not.
-    const float sent = edge != 0u ? l.a : max(-l.a, 0.0), own = luminanceOfLight(acc.S), open = acc.T + acc.W;
+    float sent = edge != 0u ? l.a : max(-l.a, 0.0);
+    float3 light = l.rgb;
+    const float own = luminanceOfLight(acc.S), open = acc.T + acc.W;
     acc.O += acc.T * ow.rgb;
-    acc.S += acc.T * l.rgb;
     acc.W += acc.T * ow.w;
+    if (open < 1.0) overItsOwn(light, sent, ow, float4(acc.O, acc.W));
+    acc.S += acc.T * light;
     const float c = sent > 0.0 ? acc.W * own + open * acc.T * sent : 0.0;
     return uint4(packHalf2(acc.O.r, acc.O.g), packHalf2(acc.O.b, acc.W), packHalf2(acc.S.r, acc.S.g), packHalf2(acc.S.b, c));
 }
