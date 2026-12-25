@@ -367,7 +367,8 @@ float2 hides(MoverBox b, float3 at, float3 normal, inout bool within) {
     const float3 n = float3(dot(b.row[0].xyz, normal), dot(b.row[1].xyz, normal), dot(b.row[2].xyz, normal));
     if (dot(abs(n), b.half) <= dot(n, q)) return 0.0;
     const float reach = g.frame->reach, d2 = dot(q, q);
-    if (dot(b.half, b.half) < min(.06 * d2, .04 * reach * reach)) {  // one way stands for all of them, and one distance
+    const float size2 = dot(b.half, b.half);
+    if (size2 < .06 * d2 && (size2 < .04 * reach * reach || .57 * d2 > 1.44 * reach * reach)) {  // one way stands for all of them, and one distance
         const float3 e = abs(q);
         const float off = sqrt(d2), much = 4.0 * (b.half.y * b.half.z * e.x + b.half.x * b.half.z * e.y + b.half.x * b.half.y * e.z) / (3.14159265 * d2 * off);
         const float up = -dot(q, n) / off, rise = dot(abs(n), b.half) / off;
@@ -726,7 +727,7 @@ float leavesLine(float size, float near, float goes, float off, float second) {
     return part * min(even * bend * (3.0 * bend + 2.0 * close * d / reach) + 2.0 * aside, 1.0);
 }
 static const float kLittle = .002;  // no more than this of one thing is nothing
-static const uint kSeveral = 24u;   // more things than so many are not looked at one by one: the place asks
+static const uint kSeveral = 24u;   // where they could leave it by far, or are more than so many, it isn't worth a closer look
 groupshared float3 groupAt[5][64], groupFrom[5], groupTo[5];  // where the places are at the three times; how far they go from the one key view to the
                                                               // other; and how far off that way they are in the frame
 groupshared bool groupHas[64], groupAny, groupAlone;  // the last: one key view alone shows some of them
@@ -785,8 +786,9 @@ bool uneven(Stood s) {
     for (uint i = 0; i < words; ++i)
         for (uint bits = groupNear[i]; bits != 0u; bits &= bits - 1u) {
             const float much = leavesLine(s, i * 32u + firstbitlow(bits));
-            if (much > kLittle && ++many > kSeveral) return true;
-            most += much > kLittle ? much : 0.0;
+            if (much <= kLittle) continue;
+            ++many, most += much;
+            if (most > 1.0 || (many > kSeveral && most > .15)) return true;
         }
     if (most <= .5 * kUneven) return false;
     float2 left[3] = { float2(1.0), float2(1.0), float2(1.0) };
