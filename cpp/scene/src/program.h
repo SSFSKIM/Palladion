@@ -577,6 +577,9 @@ struct OpenedScene::Impl {
   std::shared_ptr<const std::vector<detail::StillTimes>> card_times;  // when what each shows changes, in its own space
   std::vector<std::uint32_t> lights;
   std::vector<std::uint32_t> densities;
+  /// By node, of a solid that shines, 0 for any other: how large a part of the ellipsoid in its box a line of sight finds covered, in
+  /// the mean over all directions (Writer::small_lamps).
+  std::vector<float> shining;
   /// The scene's shaders (shaders.h); null in one without effects or shaders' materials.
   std::shared_ptr<const detail::ShaderPlan> shaders;
 

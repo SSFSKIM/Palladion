@@ -100,5 +100,45 @@ TEST(SceneDensity, ItMovesFadesAndIsNamedByItsFrame) {
   EXPECT_TRUE(described(w, 17)->scene3->densities.empty());
 }
 
+// A lamp that is seen smaller than six 1080ths of the picture's height hands its light to a soft ball as it shrinks to four, so
+// that it holds still as it moves; what comes to the eye is the same.
+TEST(SceneDensity, ASmallSolidThatShinesHandsItsLightToABall) {
+  Package s;
+  Spans span{s, {}};
+  const auto eye = s.camera();
+  const double fov = 0.4;
+  s.base(eye, P::VerticalFov, constant({fov}));
+  const auto lamp = s.mesh(0);
+  s.base(lamp, P::Emission, constant({500, 400, 300}));
+  const auto page = s.mesh(0);
+  s.base(page, P::Emission, constant({.5, .5, .5}));
+  s.base(page, P::Translation, constant({5, 0, 0}));
+  s.tween(eye, P::Translation, span(0, 40), constant({0, 0, 100}), constant({0, 0, 1000}));
+  const Air a = air(s, span, 40);
+  ASSERT_TRUE(a.scene);
+  Worker w(a.scene);
+  double before = -1;
+  int seen = 0;
+  for (std::int64_t f = 0; f < 40; ++f) {
+    const auto d = described(w, f);
+    float kept = 0;
+    for (const auto& r : d->scene3->runs)
+      for (const Draw3& x : r.run->draws) kept = std::max(kept, x.material.emission[0]);
+    double share = 0;
+    if (!d->scene3->densities.empty()) {
+      ASSERT_EQ(d->scene3->densities.size(), 1u);
+      const Density& ball = d->scene3->densities[0];
+      EXPECT_EQ(ball.kind, Density::Kind::Ball);
+      EXPECT_EQ(ball.color[0], 500);
+      share = 1 - std::max(double(kept), .5) / 500, ++seen;
+    }
+    EXPECT_GE(share, before - 1e-6) << f;
+    before = share;
+  }
+  EXPECT_GT(before, .99);
+  EXPECT_GT(seen, 5);
+  EXPECT_LT(seen, 38);
+}
+
 }  // namespace
 }  // namespace palladion::scene::test

@@ -10,6 +10,7 @@
 #include <cstdlib>
 #include <limits>
 #include <map>
+#include <numbers>
 #include <optional>
 #include <set>
 #include <span>
@@ -160,6 +161,33 @@ class Skeleton {
   std::map<std::pair<std::uint32_t, bool>, Side> sides_;
   std::uint32_t segment_ = 0, gaps_ = 0;
 };
+
+/// OpenedScene::Impl::shining: of a solid whose light is one colour, brighter than white at some time.
+float shining(const eval::SceneEvaluator& scene, const eval::SceneEvaluator::Impl& e, const eval::EvaluatedScene& resident, std::uint32_t i, bool varies) {
+  const eval::NodePrep& p = e.nodes[i];
+  if (p.domain == schema::RadiometricDomain::DisplayReferred || p.shader >= 0 || p.copied >= 0 || std::ranges::any_of(p.maps, [](const auto& m) { return m.kind == schema::SurfaceMapKind::Emission || m.kind == schema::SurfaceMapKind::Cut; })) return 0;
+  const auto& light = resident.nodes[i][schema::PropertyId::Emission];
+  if (!varies && !(std::max({light[0], light[1], light[2]}) > 1)) return 0;
+  if (p.geometry.kind != eval::NodeGeometry::Kind::Mesh) return 1;
+  const auto bytes = scene.resource(p.geometry.resource);
+  if (!bytes) return 0;
+  const auto& mesh = *flatbuffers::GetRoot<schema::MeshData>(bytes->data());
+  // The mean over all directions of what a closed solid without hollows covers is a quarter of its surface (Cauchy), and so of the
+  // ellipsoid in its box, whose surface is Thomsen's within 1.1 %.
+  using V = std::array<double, 3>;
+  const auto at = [&](std::uint32_t k) { return V{mesh.positions()->Get(3 * k), mesh.positions()->Get(3 * k + 1), mesh.positions()->Get(3 * k + 2)}; };
+  V low{INFINITY, INFINITY, INFINITY}, high{-INFINITY, -INFINITY, -INFINITY};
+  double surface = 0;
+  for (std::uint32_t k = 0; k + 2 < mesh.indices()->size(); k += 3) {
+    const V a = at(mesh.indices()->Get(k)), b = at(mesh.indices()->Get(k + 1)), c = at(mesh.indices()->Get(k + 2));
+    V u, v;
+    for (std::size_t x = 0; x < 3; ++x) u[x] = b[x] - a[x], v[x] = c[x] - a[x], low[x] = std::min({low[x], a[x], b[x], c[x]}), high[x] = std::max({high[x], a[x], b[x], c[x]});
+    surface += .5 * std::hypot(u[1] * v[2] - u[2] * v[1], u[2] * v[0] - u[0] * v[2], u[0] * v[1] - u[1] * v[0]);
+  }
+  const auto of = [&](std::size_t x) { return std::pow(.5 * (high[x] - low[x]), 1.6075); };
+  const double round = 4 * std::numbers::pi * std::pow((of(0) * of(1) + of(1) * of(2) + of(2) * of(0)) / 3, 1 / 1.6075);
+  return round > 0 && std::isfinite(surface) ? float(std::clamp((p.double_sided ? 2 : 1) * surface / round, .05, 2.)) : 0;
+}
 
 }  // namespace
 
@@ -330,6 +358,9 @@ std::shared_ptr<const OpenedScene> OpenedScene::open(std::shared_ptr<const eval:
   }
   const std::span<const char> varying = o.varies->nodes_varying();
   std::vector<char> drawn_varying(varying.begin(), varying.end());  // what is copied, with the rows that it is copied for
+  o.shining.assign(count, 0);
+  for (const std::uint32_t i : o.parts3.nodes)  // one that shines is each frame's own: from far away a small one is drawn otherwise
+    if ((o.shining[i] = shining(*o.evaluator, e, o.resident, i, varying[i] != 0)) > 0) drawn_varying[i] = 1;
   for (const std::uint32_t i : o.parts3.nodes)
     if (e.nodes[i].copied >= 0) drawn_varying[i] |= varying[std::size_t(e.nodes[i].copied)];
   o.parts3.part(drawn_varying);
