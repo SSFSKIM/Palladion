@@ -105,7 +105,7 @@ struct LoopGpu {
 
 class LoopRequest {
  public:
-  enum class For : bool { Pictures, Video };
+  enum class For : std::uint8_t { Pictures, Video, Openings };  // the last: pictures without the settings' blur
   // `job` opens the messages. What is given outlives the request. `draws_3d`: whether a package of it does
   // (PackageFacts), which decides only what it waits for.
   LoopRequest(const JobRequest&, const char* job, const W::RenderSettings*, For, Laps* = nullptr, bool draws_3d = true);
@@ -127,6 +127,7 @@ class LoopRequest {
   ir::Hash render_epoch;
   std::string device;  // the backend and the adapter
   render::source::Blur blur;  // as it is drawn
+  const std::shared_ptr<render::source::InSteps> in_steps = std::make_shared<render::source::InSteps>();  // of its frames
 
   void lap(const char* part) const {
     if (laps_) (*laps_)(part);
@@ -149,8 +150,10 @@ class LoopRequest {
   // Has the engine give the device back what nobody reads, once the other requests are over. This one may have no job, and
   // asks for the engine again afterwards. False where no request had left anything since it last did.
   bool let_go();
-  // A stream's window in the engine: this machine's.
-  static std::uint32_t window();
+  // A stream's window in the engine: this machine's, and fewer frames where they are blurred. Each of those
+  // holds about a gigabyte at 1080p: more at once keep the GPU no busier, and wait for memory that the driver has to make.
+  std::uint32_t window() const;
+  static std::uint32_t widest_window();
   // One stream of the source's positions into a sink. A master is what the load guard holds back on a busy host.
   render::loop::EngineJob job_of(const Making&, std::shared_ptr<render::loop::JobSource>, std::uint32_t positions,
                                  std::shared_ptr<render::loop::Sink>, render::loop::Class = render::loop::Class::Master) const;
@@ -168,6 +171,7 @@ class LoopRequest {
   std::shared_ptr<const graph::ResolvedPreset> preset_on(const graph::RegistrySnapshot&, bool flat = false) const;
   std::shared_ptr<const graph::Pipelines> pipelines(bool world = false) const;
   Laps* const laps_;
+  const For what_;
   const bool draws_3d_;
   const std::uint64_t errors_;
 };

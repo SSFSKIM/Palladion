@@ -36,8 +36,8 @@ struct Parts {
   // Whether the device has rays (gpu::RayFacts::enabled), for the nodes of the lamps' shadows. Without, such a source
   // refuses a frame with one, by name.
   bool rays = false;
-  // And those that one with TodayRoots::cards asks for (Vulkan alone, with "coverage2d" and its layers).
-  bool cards = false;
+  // And those that one with TodayRoots::cards asks for (Vulkan alone, with "coverage2d").
+  bool cards = true;
   // In place of the folds, and of the output kinds with their fused forms.
   std::function<void(graph::Registry&)> folds, outputs;
   // Who draws the overlay: today's nodes, or N5's 2D function where it is asked for by name, "coverage2d". Then its group

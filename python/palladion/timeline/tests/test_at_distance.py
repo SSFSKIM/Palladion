@@ -115,6 +115,38 @@ def test_a_distance_changes_nothing_until_the_camera_travels(frames):
     assert np.array_equal(last.flat[0], first.flat[0])
 
 
+@pytest.mark.parametrize("words", [{"delay": .2}, {"loop": .3}, {"frames_held": 2}])
+def test_what_keeps_time_of_its_own_stands_where_the_films_camera_sees_it(frames, words):
+    """What the layer shows is of its own time; how the camera sees it is of the frame."""
+    def film(**words):
+        s = P.Scene(fps=10)
+        s.add(P.Layer(dot().shift(P.RIGHT * P.expr.time()), **words).at_distance(10))
+        s.play(s.camera.animate.travel(5, 1), rate_func=P.linear)
+        return s
+
+    timed, plain = film(**words), film()
+    own = {"delay": lambda t: t - .2, "loop": lambda t: t % .3, "frames_held": lambda t: t // .2 * .2}[next(iter(words))]
+    for f, got, was in zip((0, 3, 7), frames(timed, 0, 3, 7), frames(plain, 0, 3, 7), strict=True):
+        assert got.z == was.z and got.world[0].map == pytest.approx(was.world[0].map)
+        assert got.world[0].draws[0][4] == pytest.approx(own(f / 10 + 1e-9), abs=1e-6)
+        alone, = frames(timed, f, at=Fraction(f, 10))
+        assert alone.z == got.z and alone.world[0].map == pytest.approx(got.world[0].map) and alone.world[0].draws[0] == pytest.approx(got.world[0].draws[0])
+
+
+def test_what_follows_a_place_on_the_screen_from_a_late_layer_has_it_late(frames):
+    def film(**words):
+        s = P.Scene(fps=10)
+        post = dot(2, 1).at_distance(10)
+        s.add(post, P.Layer(dot().move_to(s.camera.project(post)), **words))
+        s.play(s.camera.animate.travel(5), rate_func=P.linear)
+        return s
+
+    late, plain = film(delay=.2), film()
+    for got, was in zip(frames(late, 2, 5, 9), frames(plain, 0, 3, 7), strict=True):
+        assert got.flat[0] == pytest.approx(was.flat[0])
+    assert frames(late, 5, at=Fraction(5, 10))[0].flat[0] == pytest.approx(frames(late, 5)[0].flat[0])
+
+
 def test_a_scene_without_the_words_holds_no_camera():
     s = scene(dot())
     s.play(s.camera.frame.animate.scale(.5))

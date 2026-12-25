@@ -11,10 +11,12 @@ the usage status unless it is given the script it means, `run(scene, script=...)
                      [--shutter-steps N] [--sink hardware|readback] [--bits 8|10]
                      [--output-transform NAME] [--out DIR]
                      [--no-cache] [--cache-write] [--blob-root DIR] [--rehearse] [--strict]
-                     [--at SECONDS [--measure-exposure[=THING]]] [--scene NAME]
+                     [--at SECONDS [--measure-exposure[=THING]]] [--scene NAME] [--theme NAME]
 
 `palladion.run(P.Film(...))` runs a list of scenes instead (palladion/film), and `--scene NAME` one of
 them. Everything below that is named after the script's stem is then named after `<stem>.NAME`.
+
+`--theme NIGHT` draws the scene in the script's theme of that name, in place of the one it gives, into `<stem>.NIGHT.out/`.
 
 `--build` is implied by every other flag and is the default. Python talks to the daemon and
 computes nothing of what the daemon builds (FD3): no hash, no solve, no layout. Everything
@@ -333,6 +335,9 @@ def _parser(strict: bool) -> _Parser:
                         "middle of the frame. The picture is as it was")
     p.add_argument("--scene", type=_scene_name, default=None, metavar="NAME",
                    help="this one scene of a film's script, as if the script were its own")
+    p.add_argument("--theme", default=None, metavar="NAME",
+                   help="the script's theme of this name (`NIGHT = P.Theme(...)`) in place of the one it gives its scenes "
+                        "(default --out <stem>.NAME.out)")
     p.add_argument("--blob-root", default=None,
                    help="the blob store the build checks the package's blobs in; it may not bind the "
                         "scene's speech differently from the store the scene used (default: the "
@@ -391,7 +396,7 @@ def _invocation(argv: list[str] | None, script, *, strict: bool = True) -> tuple
         raise SystemExit(EXIT_USAGE)
     script_path = invocation.named(found.resolve(), flags.scene)
     out = Path(flags.out).resolve() if flags.out else script_path.with_name(
-        f"{script_path.stem}{'.rehearsal' if flags.rehearse else ''}.out")
+        f"{script_path.stem}{f'.{flags.theme}' if flags.theme else ''}{'.rehearsal' if flags.rehearse else ''}.out")
     return flags, script_path, out
 
 

@@ -387,6 +387,101 @@ TEST(Lights, APanelThatItsParentsShearIsRefusedAndOneThatTheyTurnIsNot) {
   }
 }
 
+/// A light whose picture is `width` by `height` halves, each `value`; 0x3C00 is 1.
+void pictured(Package& s, std::uint32_t n, std::uint32_t width = 4, std::uint32_t height = 2, std::uint16_t value = 0x3C00, std::uint8_t channels = 3) {
+  light_of(s, n).picture = std::make_unique<S::ResourceRef>(s.ref(half_data(width, height, std::vector<std::uint16_t>(width * height * channels, value), channels)));
+}
+
+TEST(Lights, WhatIsWrongWithASkysPictureIsRefusedByName) {
+  const auto cap = [](S::Vec3 to, double half, double level) {
+    return [=](Package& s, std::uint32_t n) { pictured(s, n), light_of(s, n).caps = {S::SkyCap(to, half, level)}; };
+  };
+  const std::vector<std::tuple<K, std::function<void(Package&, std::uint32_t)>, std::string>> cases = {
+      {K::Sky, [](Package& s, std::uint32_t n) { pictured(s, n); }, "which an Environment can have"},
+      {K::Environment, [](Package& s, std::uint32_t n) { light_of(s, n).unseen = true; }, "and has none"},
+      {K::Environment, [](Package& s, std::uint32_t n) { pictured(s, n, 4, 3); }, "twice as wide as high"},
+      {K::Environment, [](Package& s, std::uint32_t n) { pictured(s, n, 4, 2, 0x7C00); }, "not finite or is below 0"},
+      {K::Environment, [](Package& s, std::uint32_t n) { pictured(s, n, 4, 2, 0x7E01); }, "not finite or is below 0"},
+      {K::Environment, [](Package& s, std::uint32_t n) { pictured(s, n, 4, 2, 0xBC00); }, "not finite or is below 0"},
+      {K::Environment, [](Package& s, std::uint32_t n) { pictured(s, n, 4, 2, 0x3C00, 4); }, "three 16-bit floats a pixel"},
+      {K::Environment, [](Package& s, std::uint32_t n) {
+         light_of(s, n).picture = std::make_unique<S::ResourceRef>(s.ref(image_data(2, 1, std::vector<std::uint8_t>(8, 200))));
+       }, "no picture of linear light"},
+      {K::Environment, cap({0, 0, 0}, .1, 1), "direction is none"},
+      {K::Environment, cap({0, 0, 1}, 0, 1), "at most 10 degrees"},
+      {K::Environment, cap({0, 0, 1}, .2, 1), "at most 10 degrees"},
+      {K::Environment, cap({0, 0, 1}, .1, -1), "level is not finite and at least 0"},
+      {K::Environment, [](Package& s, std::uint32_t n) { pictured(s, n), light_of(s, n).caps.assign(9, S::SkyCap({0, 0, 1}, .1, 1)); }, "8 are the most"},
+      {K::Environment, [](Package& s, std::uint32_t n) { pictured(s, n), pictured(s, s.light(0, K::Environment)); }, "a second light with a picture"},
+  };
+  for (const auto& [kind, edit, says] : cases) {
+    Package s;
+    stage(s);
+    edit(s, s.light(0, kind));
+    const std::string said = refusal(s);
+    EXPECT_NE(said.find(says), std::string::npos) << says << "\n  said: " << said;
+  }
+  // Nothing else reads such a picture.
+  Package s;
+  stage(s);
+  s.image_paint(half_data(4, 2, std::vector<std::uint16_t>(24, 0x3C00)));
+  EXPECT_NE(refusal(s).find("only a sky's picture is read as"), std::string::npos);
+  Package t;
+  stage(t);
+  pictured(t, t.light(0, K::Environment));
+  EXPECT_TRUE(build(t));
+}
+
+TEST(Lights, ASkysPictureLightsAsMuchAsItHolds) {
+  // White above and dark below, with a sun of 100 whose cap leaves 1 of it.
+  constexpr std::uint32_t kW = 256, kH = 128;
+  std::vector<std::uint16_t> v(kW * kH * 3);
+  for (std::uint32_t y = 0; y < kH; ++y)
+    for (std::uint32_t x = 0; x < kW; ++x)
+      for (std::uint32_t c = 0; c < 3; ++c)
+        v[(y * kW + x) * 3 + c] = std::hypot(double(x) - 127.5, double(y) - 31.5) < 3 ? 0x5640 : y < kH / 2 ? 0x3C00 : 0;
+  const auto bytes = half_data(kW, kH, v);
+  const auto& image = *flatbuffers::GetRoot<S::ImageData>(bytes.data());
+  const std::vector<std::array<double, 5>> caps{{0, std::sqrt(.5), std::sqrt(.5), .1, 1}};
+  const auto parts = sky_parts(image, caps);
+  const auto near = [](const std::array<double, 3>& a, double b) {
+    for (const double x : a) EXPECT_NEAR(x, b, 2e-3);
+  };
+  const std::array<double, 9> upright{1, 0, 0, 0, 1, 0, 0, 0, 1}, over{1, 0, 0, 0, -1, 0, 0, 0, -1}, aside{1, 0, 0, 0, 0, 1, 0, -1, 0};
+  auto [overhead, horizon, ground] = as_sky(parts, upright);
+  near(overhead, 1), near(horizon, 1), near(ground, 0);
+  std::tie(overhead, horizon, ground) = std::tuple_cat(as_sky(parts, over));
+  near(overhead, 0), near(horizon, 0), near(ground, 1);
+  std::tie(overhead, horizon, ground) = std::tuple_cat(as_sky(parts, aside));  // half of it on either side
+  for (const auto& c : {overhead, horizon, ground}) EXPECT_NEAR(c[0], .5, .03);
+}
+
+TEST(Lights, ASkysPictureTurnsAndIsNeverShearedNorMirrored) {
+  struct Case {
+    std::vector<double> parent, own;
+    bool refused;
+  };
+  for (const Case& c : {Case{{1, 1, 1}, {1, 1, 1}, false}, {{2, 2, 2}, {.5, .5, .5}, false}, {{2, 1, 1}, {1, 1, 1}, true}, {{1, 1, 1}, {1, 2, 1}, false},
+                        {{1, 1, 1}, {-1, 1, 1}, true}, {{-1, 1, 1}, {1, 1, 1}, true}, {{1, 1, 1}, {0, 0, 0}, true}}) {
+    Package s;
+    stage(s, 30);
+    const auto over = s.group();
+    s.base(over, P::Scale, constant(c.parent));
+    const auto n = s.light(over, K::Environment);
+    pictured(s, n);
+    s.base(n, P::Scale, constant(c.own));
+    const auto turn = s.frames(30);
+    s.tween(n, P::Rotation, turn, constant({0, 0, 0, 1}), constant({0, 0, 0.38268343236508977, 0.9238795325112867}));
+    s.t().root = turn;
+    if (!c.refused) {
+      EXPECT_TRUE(build(s)) << c.parent[0] << " " << c.own[1];
+      continue;
+    }
+    const std::string said = refusal(s);
+    EXPECT_NE(said.find("a sky's picture can only be turned"), std::string::npos) << said;
+  }
+}
+
 TEST(Lights, MoreLampsThanAFrameHasRoomForAreRefusedByNameWhereTheyShineAtOnce) {
   for (const bool at_once : {true, false}) {
     Package s;

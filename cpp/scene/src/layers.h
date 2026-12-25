@@ -76,6 +76,29 @@ class SharedLayers {
   std::uint64_t clock_ = 0;
 };
 
+/// The frames about the one asked over which nothing changes, kept until a frame past them asks.
+struct Held {
+  Stretch frames;
+  std::int64_t asked = 0;  // of a stretch that is empty
+  bool known = false;
+  const Stretch& about(const StillTimes& times, const eval::Shutter& shutter, std::int64_t frame);
+};
+
+/// Which of a scene's cards show for long enough what they show that a picture of it is kept (Card::still).
+class StillCards {
+ public:
+  explicit StillCards(const OpenedScene::Impl& o) : o_(o) {}
+  /// The shutter of the frames to come: said before the first.
+  void under(const eval::Shutter& shutter);
+  bool still(std::size_t k, std::int64_t frame);  // of the k-th of Impl::card_roots
+  std::size_t bytes() const { return sizeof *this + held_.capacity() * sizeof(Held); }
+
+ private:
+  const OpenedScene::Impl& o_;
+  eval::Shutter shutter_;
+  std::vector<Held> held_;
+};
+
 /// The rule, for one worker's frames.
 class LayerRule {
  public:
@@ -88,9 +111,6 @@ class LayerRule {
   /// The shutter of the frames to come: said before the first.
   void under(const eval::Shutter& shutter);
   std::size_t bytes() const;
-
-  /// Card::still, of the k-th of Impl::card_roots.
-  bool still_card(std::size_t k, std::int64_t frame);
 
   /// Draws [first, first + count) of a step are node's.
   struct Listed {
@@ -108,13 +128,7 @@ class LayerRule {
                                                   std::span<const Listed> listed, const Scene& sc, std::int64_t frame, bool check);
 
  private:
-  /// The frames about the one asked over which nothing changes, kept until a frame past them asks.
-  struct Held {
-    Stretch frames;
-    std::int64_t asked = 0;  // of a stretch that is empty
-    bool known = false;
-  };
-  const Stretch& about(const StillTimes& times, Held& held, std::int64_t frame);
+  const Stretch& about(const StillTimes& times, Held& held, std::int64_t frame) { return held.about(times, shutter_, frame); }
   /// The space that the draws are still in, the lowest node above them that moves, and for how long; none: drawn.
   struct Standing {
     std::int32_t space = -1;
@@ -154,7 +168,7 @@ class LayerRule {
   const LayerTimes& times_;
   SharedLayers& shared_;
   eval::Shutter shutter_;
-  std::vector<Held> links_, sizes_, groups_, cards_;
+  std::vector<Held> links_, sizes_, groups_;
   std::vector<std::array<Held, 2>> world_;  // by LayerTimes::world: content, size
   // The runs of the step before, whose pictures need no search while they stay.
   struct Run {

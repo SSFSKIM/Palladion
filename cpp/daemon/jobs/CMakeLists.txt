@@ -18,8 +18,7 @@ pld_test(pld_daemon_build_test SOURCES tests/build_test.cpp tests/layout_test.cp
   DEPS pld_shaderc pld_daemon_build pld_daemon_lint pld_eval pld_curve pld_daemon_item_outline pld_typeset)
 target_include_directories(pld_daemon_build_test PRIVATE "${CMAKE_SOURCE_DIR}/cpp/eval/tests"
   "${CMAKE_CURRENT_SOURCE_DIR}/src")  # typeset_call.h, the layout stage's headers
-target_compile_definitions(pld_daemon_build_test PRIVATE
-  PLD_TEST_FONTS="${CMAKE_SOURCE_DIR}/rust/palladion_typeset/tests/fonts")
+pld_source_paths(tests/build_test.cpp PLD_TEST_FONTS=${CMAKE_SOURCE_DIR}/rust/palladion_typeset/tests/fonts)
 
 pld_test(pld_daemon_opened_packages_test SOURCES tests/opened_packages_test.cpp DEPS pld_daemon_build pld_eval pld_ir_build)
 target_include_directories(pld_daemon_opened_packages_test PRIVATE "${CMAKE_SOURCE_DIR}/cpp/eval/tests"
@@ -54,7 +53,7 @@ target_link_libraries(pld_daemon_jobs_wire INTERFACE flatbuffers::flatbuffers)
 
 pld_library(pld_daemon_jobs SOURCES src/jobs.cpp src/chunks.cpp src/chunks_present.cpp src/chunks_loop.cpp src/frame_keys.cpp src/mixed.cpp src/plan_ahead.cpp
   src/exposure.cpp src/loop_request.cpp src/pictures_present.cpp src/pictures_loop.cpp src/png.cpp src/box_filter.cpp src/caption.cpp
-  DEPS pld_view3d_meter pld_scene pld_package_source pld_coverage2d_frame pld_loop_engine pld_loop_sinks
+  DEPS pld_view3d_meter pld_scene pld_package_source pld_coverage2d_frame pld_loop_engine pld_loop_sinks pld_media_clip
   PUBLIC_DEPS pld_daemon_build pld_daemon_core pld_render_delegate pld_daemon_lint pld_daemon_jobs_wire pld_media pld_media_chunks)
 
 # loop_request.h: the frame loop's hardware encoder, where the platform's SDK is there to build it with.
