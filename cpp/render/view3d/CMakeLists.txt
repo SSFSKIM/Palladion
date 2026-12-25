@@ -16,7 +16,7 @@ pld_test(pld_view3d_record_test SOURCES tests/record_test.cpp DEPS pld_view3d pl
 pld_library(pld_view3d_raster_outputs SOURCES src/raster_outputs.cpp PUBLIC_DEPS pld_view3d pld_loop_fused_outputs
   DEPS pld_view3d_shaders pld_view3d_fused_shaders)
 set(_raster_deps pld_view3d_raster_outputs pld_loop_outputs pld_loop_output_reference pld_loop_check_shaders
-  pld_motion_composite pld_exprnodes pld_render_pictures pld_gpu_testkit pld_gpu_trace)
+  pld_motion_composite pld_exprnodes pld_shapes pld_render_pictures pld_gpu_testkit pld_gpu_trace)
 pld_test(pld_view3d_raster_test SOURCES tests/raster_test.cpp DEPS ${_raster_deps})
 pld_test(pld_view3d_raster_gpu_test SOURCES tests/raster_gpu_test.cpp DEPS ${_raster_deps} pld_graph_reuse_check pld_view3d_shaders LABELS gpu)
 # A moving shutter from two views (shutter.h): which frames take it, and its picture.
@@ -34,10 +34,13 @@ pld_test(pld_view3d_cards_gpu_test SOURCES tests/cards_gpu_test.cpp DEPS ${_rast
 pld_test(pld_view3d_air_gpu_test SOURCES tests/air_gpu_test.cpp DEPS ${_raster_deps} LABELS gpu)
 # Images on surfaces, by every path that shades one.
 pld_test(pld_view3d_images_gpu_test SOURCES tests/images_gpu_test.cpp DEPS ${_raster_deps} LABELS gpu)
+# Meshes whose points are data over time, against the same as plain ones, by the same paths.
+pld_test(pld_view3d_shapes_gpu_test SOURCES tests/shapes_gpu_test.cpp DEPS ${_raster_deps} LABELS gpu)
+target_include_directories(pld_view3d_shapes_gpu_test PRIVATE "${CMAKE_SOURCE_DIR}/cpp/render/shapes/tests")
 # Which copies a view lists (copies.h), against the rows' own values.
 pld_test(pld_view3d_copies_gpu_test SOURCES tests/copies_gpu_test.cpp DEPS ${_raster_deps} pld_rows pld_ir_build pld_eval_testing LABELS gpu)
 target_include_directories(pld_view3d_copies_gpu_test PRIVATE "${CMAKE_SOURCE_DIR}/cpp/eval/tests")
-foreach(test pld_view3d_copies_gpu_test pld_view3d_cards_gpu_test pld_view3d_air_gpu_test pld_view3d_images_gpu_test pld_view3d_lit_gpu_test pld_view3d_surfaces_gpu_test pld_view3d_raster_test pld_view3d_raster_gpu_test pld_view3d_shutter_test pld_view3d_shutter_gpu_test pld_view3d_glass_gpu_test)
+foreach(test pld_view3d_shapes_gpu_test pld_view3d_copies_gpu_test pld_view3d_cards_gpu_test pld_view3d_air_gpu_test pld_view3d_images_gpu_test pld_view3d_lit_gpu_test pld_view3d_surfaces_gpu_test pld_view3d_raster_test pld_view3d_raster_gpu_test pld_view3d_shutter_test pld_view3d_shutter_gpu_test pld_view3d_glass_gpu_test)
   target_include_directories(${test} PRIVATE "${CMAKE_SOURCE_DIR}/cpp/render/loop/tests")
 endforeach()
 set_tests_properties(pld_view3d_raster_gpu_test pld_view3d_shutter_gpu_test PROPERTIES TIMEOUT 600)
@@ -47,7 +50,7 @@ if(APPLE)  # Metal reads its validation switches when the process starts
     "${CMAKE_BINARY_DIR}/shaders/view3d/pld_view3d_shaders/view_tile_draw_images.metal")
   set_tests_properties(pld_view3d_tile_rate_test PROPERTIES LABELS gpu)
   set_tests_properties(pld_view3d_raster_gpu_test pld_view3d_shutter_gpu_test pld_view3d_glass_gpu_test pld_view3d_surfaces_gpu_test
-    pld_view3d_lit_gpu_test pld_view3d_cards_gpu_test pld_view3d_images_gpu_test pld_view3d_copies_gpu_test PROPERTIES ENVIRONMENT
+    pld_view3d_lit_gpu_test pld_view3d_cards_gpu_test pld_view3d_images_gpu_test pld_view3d_shapes_gpu_test pld_view3d_copies_gpu_test PROPERTIES ENVIRONMENT
     "MTL_DEBUG_LAYER=1;MTL_SHADER_VALIDATION=1;MTL_DEBUG_LAYER_ERROR_MODE=assert")
 endif()
 
