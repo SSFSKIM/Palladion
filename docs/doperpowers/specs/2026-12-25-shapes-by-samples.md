@@ -65,6 +65,8 @@ At a sample's own moment both agree, so a film at the samples' own rate can't sh
 
 `SampleTime` is a property as a [sampled field](2026-12-24-sampled-field.md)'s, so `animate`, an expression and a copy's own time reach it.
 
+**Whoever writes posed points stands in a chain** (binding, 2026-12-25; [a bending over a group](2026-12-25-bending.md)): a formula, a skin or samples first, then the bends of the groups above, each reading places and writing places. And the place at rest stays readable beside the place now, for materials, for a body's [inside](2026-12-25-inside-a-body.md) and for the next in the chain.
+
 **Why not a Table of points.** A Table gives each row's value to formulas, labels and copies; its rows are mixed one by one by kind. Millions of points want a block that goes from the disk to the card as it lies. An author may still hand over a `P.Rows`; the build packs it.
 
 ## The block

@@ -675,3 +675,64 @@ def test_a_function_that_costs_more_to_look_up_is_just_called(bench):
 def test_the_mark_is_for_functions(wrong):
     with pytest.raises(TypeError, match="right above its def"):
         results.cached(wrong)
+
+
+PICTURE = """\
+import sys
+import palladion as P
+from palladion.shader import source
+runs = []
+by_ffmpeg = source._by_ffmpeg
+source._by_ffmpeg = lambda *a: runs.append(a) or by_ffmpeg(*a)
+paint = P.ImagePaint("it.png")
+print(len(runs), paint.pixels[0, 0].tolist(), paint.pixels.flags.writeable)
+"""
+
+
+def test_a_picture_s_file_is_decoded_once_for_all_runs(tmp_path):
+    from palladion.three_d.tests.gltf_maker import png
+
+    (tmp_path / "scene.py").write_text(PICTURE)
+
+    def run(*flags, **env) -> str:
+        done = subprocess.run([sys.executable, "scene.py", *flags], cwd=tmp_path, capture_output=True, text=True,
+                              env={**os.environ, "PALLADION_CACHE_DIR": str(tmp_path / "cache"),
+                                   "PALLADION_BLOB_ROOT": str(tmp_path / "blobs"), **env})
+        assert done.returncode == 0, done.stderr
+        return done.stdout.strip()
+
+    def picture(red: int) -> None:
+        pixels = np.full((4, 6, 4), 255, np.uint8)
+        pixels[..., 0] = red
+        (tmp_path / "it.png").write_bytes(png(pixels))
+
+    picture(10)
+    assert run() == "1 [10, 255, 255, 255] False"
+    assert run() == "0 [10, 255, 255, 255] False"
+    assert run("--no-cache") == "1 [10, 255, 255, 255] False"
+    assert run(PALLADION_CACHED="check") == "1 [10, 255, 255, 255] False"
+    picture(20)
+    assert run() == "1 [20, 255, 255, 255] False"
+    picture(10)
+    assert run() == "0 [10, 255, 255, 255] False"
+    for kept in (tmp_path / "cache").rglob("pictures-*"):
+        kept.write_bytes(kept.read_bytes()[:-1])  # cut short: as good as none
+    assert run() == "1 [10, 255, 255, 255] False"
+
+
+def test_a_picture_saved_while_it_is_read_is_kept_as_what_was_read(tmp_path, monkeypatch):
+    from palladion.shader import source
+    from palladion.three_d.tests.gltf_maker import png
+
+    def picture(red: int) -> bytes:
+        return png(np.full((4, 6, 4), (red, 0, 0, 255), np.uint8))
+
+    file, by_ffmpeg = tmp_path / "it.png", source._by_ffmpeg
+    store = Store(tmp_path / "cache" / "results")
+    monkeypatch.setattr(results, "_store", lambda f=None: store)
+    monkeypatch.setattr(source, "_by_ffmpeg", lambda *a: file.write_bytes(picture(20)) and by_ffmpeg(*a))
+    file.write_bytes(picture(10))
+    assert source.decoded(file, "it")[0, 0, 0] == 10
+    file.write_bytes(picture(10))
+    assert source.decoded(file, "it")[0, 0, 0] == 10
+    assert len(list((tmp_path / "cache" / "pictures").iterdir())) == 1 and not store.root.exists()
