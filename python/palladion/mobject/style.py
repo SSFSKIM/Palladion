@@ -357,9 +357,11 @@ class StyleMixin:
     def _set_material(self, name: str, value) -> None:
         node = self.node
         if name == "fill_color" and node.shader is not None:
-            from palladion.three_d.materials import refuse_beside
+            from palladion.three_d.materials import refuse_color
 
-            refuse_beside(type(self).__name__, "color", node.shader)
+            if isinstance(value, Paint):
+                raise TypeError(f"{type(self).__name__}: the colour that its material reads is one colour, not {type(value).__name__}")
+            refuse_color(type(self).__name__, node)
         if isinstance(value, Paint):
             if name == "fill_color":
                 from palladion.three_d.images import wear
@@ -801,10 +803,10 @@ class StyleMixin:
     def set_brightness(self, brightness):
         """How strong the light of what it draws is: 1 its colours as they are, .5 dimmed by half, and above 1 light that shines:
         a flame, a spark, a line that glows where it crosses another (`blend="plus"`). It multiplies light as lamps and cameras
-        do, so 2 is twice the light and not twice the number of a colour. Above 1 is for what stands in the world
-        (`at_distance`): what lies flat on the frame has no light over white. In a plain group each
-        member is given it, and an arrow's tip with its shaft; what is a drawing of its own (a layer, axes, an equation) has it
-        over what its parts have."""
+        do, so 2 is twice the light and not twice the number of a colour. Above 1 is for what stands in the world (`at_distance`),
+        and for what lies flat on the frame where the camera has a finish (`scene.camera.set(bloom=1)`); without one a flat
+        drawing has no light over white, and the build refuses the number. In a plain group each member is given it, and an
+        arrow's tip with its shaft; what is a drawing of its own (a layer, axes, an equation) has it over what its parts have."""
         from .effects import _number
 
         brightness = _number("a brightness", brightness)
