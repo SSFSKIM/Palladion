@@ -591,7 +591,7 @@ inline sc::Program Harness::program() {
         };
         lay(rec->head, nullptr);
         for (const detail::SegmentRec& seg : rec->segments) {
-            if (cfg_.share && cfg_.api == sc::Api::Vulkan) takenOver(seg);
+            if (cfg_.share && cfg_.api == sc::Api::Vulkan && cfg_.mutation == Mutation::None) takenOver(seg);
             for (const auto& list : seg.lists) lay(list, &seg);
             lay(seg.end, &seg);
         }

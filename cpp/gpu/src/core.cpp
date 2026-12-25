@@ -7573,7 +7573,7 @@ static void probeLives(const PassGraph& g, BackendImpl& backend, DeviceClass cls
                  g.segments.size(), g.lists.size(), g.passes.size(), g.slots.size(), b.slots, MB(b.apart), MB(b.bytes), MB(b.live), t.slots, MB(t.apart), MB(t.bytes),
                  MB(t.live), MB(pack(both).live), MB(kept), MB(structures), base->step.empty() ? 0 : base->step.back(), at->waitsApart, at->waits, at->derived->begins.size(),
                  images, places.size(), ms);
-    if (std::getenv("PALLADION_GPU_LIVES_LOG")[0] != '2') return;
+    if (std::getenv("PALLADION_GPU_LIVES_LOG")[0] < '2') return;
     for (size_t s = 0; s < g.slots.size(); ++s) {
         const SlotDecl& sd = g.slots[s];
         if (at->of[s] == LifeClass::Apart && !(sd.own == Ownership::FrameLocal && sd.memory == Memory::Scratch)) continue;
@@ -7586,6 +7586,7 @@ static void probeLives(const PassGraph& g, BackendImpl& backend, DeviceClass cls
         if (t) std::fprintf(stderr, " %ux%u samples %u format %u", sd.texture.width, sd.texture.height, sd.texture.samples, unsigned(sd.texture.format));
         std::fprintf(stderr, "\n");
     }
+    if (std::getenv("PALLADION_GPU_LIVES_LOG")[0] == '3' && g.passes.size() > 12) std::_Exit(0);  // the figures alone: nothing is drawn
 }
 
 std::shared_ptr<const Layout> DeviceImpl::layoutFor(const PassGraph& g) {
