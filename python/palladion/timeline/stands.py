@@ -14,7 +14,8 @@ from palladion.core.properties import LINEAR
 from palladion.mobject.form import DEEP, LEANED, STRETCHED, TILTED, TURNED, UNEVEN
 from palladion.mobject.frame import numbers
 
-from .composition import _called
+from .animation import Sequential
+from .composition import Succession, _called
 
 _STEPPED = {"angle": {TURNED}, "rotation": {TURNED, TILTED}, "skew": {LEANED, DEEP}}  # what an updater's steps may do
 
@@ -47,6 +48,7 @@ class Stands:
         self.forms: dict[int, _Moved] = {}
         self.asks: list = []  # (item, by, change): right only as its flags say, and written in no other way
         self.settling = False
+        self.plays: dict[int, int] = {}
 
     # -- what the compile says of each change it writes
     def note(self, item, c, interval) -> None:
@@ -93,10 +95,23 @@ class Stands:
         return [w.item for w in self.writes.get(id(node), ()) if w.how & {TILTED, DEEP}]
 
     # -- what may stand otherwise
+    def _play(self, item) -> int:
+        """Which of the script's plays `item` is in, these being in turn: most writes are told apart by that alone."""
+        got = self.plays.get(id(item))
+        if got is None:
+            place = self.compiler.places[id(item)]
+            up = place.parent
+            got = self.plays[id(item)] = 0 if up is None else self._play(up) if self.compiler.places[id(up)].parent is not None \
+                else place.index if isinstance(up, (Sequential, Succession)) else 0
+        return got
+
     def _found(self, item, by, chain, node, how) -> _Write | None:
         """What may have left `node` as one of `how` when `item` starts."""
+        mine = self._play(item)
         for w in self.writes.get(id(node), ()):
-            if w.how & how and not (w.item is item and w.by == by) and not (chain is not None and w.chain is chain) \
+            if not w.how & how or (its := self._play(w.item)) > mine:
+                continue
+            if its < mine or not (w.item is item and w.by == by) and not (chain is not None and w.chain is chain) \
                     and not self.compiler.before(item, w.item):
                 return w
         stepped = self.compiler.__dict__.get("_stepped", ())
@@ -141,6 +156,7 @@ class Stands:
             for m in self.forms.values():
                 if m.form.general and told.get(id(m)) is not m.form.flat:
                     self._write_at_length(m)
+            self.compiler.moves.in_order()
         finally:
             self.settling = False
             self.compiler.current = None

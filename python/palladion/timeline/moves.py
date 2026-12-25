@@ -734,15 +734,20 @@ class Moves:
 
     def __init__(self):
         self.of = {}  # id(node) -> [_Written]
-        self.count = 0
+        self.nth = {}  # each edit's place in the order they were first written in
         self.instants = {}  # id(interval) -> those of the frame's instants it is one with: they move one node in no order
         self.trackers = []  # what `_Held` writes
         self.order = None  # which of two the script puts first, made when it is asked
 
     def record(self, compiler, c, interval, clip, fn, alone=None) -> None:
         """An edit `fn` of a place, a turn or a size: written as `clip`, or else (`alone` says how) by itself."""
-        self.count += 1
-        self.of.setdefault(id(c.node), []).append(_Written(compiler.current, c, interval, clip, fn, alone, self.count))
+        w = _Written(compiler.current, c, interval, clip, fn, alone, 0)
+        self.of.setdefault(id(c.node), []).append(w._replace(nth=self.nth.setdefault(w.edit(), len(self.nth))))
+
+    def in_order(self) -> None:
+        """Puts what was written of an edit later on, at length, with the rest of it."""
+        for written in self.of.values():
+            written.sort(key=lambda w: w.nth)
 
     def make_one(self, compiler) -> None:
         """Writes the moves of each node that overlap as one clip of each property."""

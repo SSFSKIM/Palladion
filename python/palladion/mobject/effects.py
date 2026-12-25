@@ -10,7 +10,8 @@ What an author says of them in numbers is held by the nodes: a colour and an opa
 under it, so each animates like any property. `tie` writes how the picture follows from those numbers:
 
 - A length is the scene's, whatever the object is scaled by, so a blur in the object's own coordinates is divided by its
-  scale. (A layer above it does scale it: that is a picture being made larger.)
+  scale, and one of an object that leans is made outside it (`_upright`). (A layer above it does scale it: that is a picture
+  being made larger.)
 - An offset is the scene's too: an object that turns, or whose layer turns, keeps its shadow on the same side. A path
   painted with a picture lies where the source lies, whatever its own translation, and its paint's `place` acts in its own
   coordinates. So its angle and scale are the offset's direction and length, and `place` moves the picture one to the right.
@@ -249,7 +250,7 @@ def tie(h) -> None:
     if _card_above(src) is not None:
         raise NotImplementedError(f"{h!r} lies on a plane in the 3D world, where there is no shadow, glow or blur yet: take it "
                                   "away, or lay the object flat on the screen")
-    size = [X.maximum(abs(src.read("scale", k)), _LEAST) for k in (0, 1)]
+    size = [measure(src, k) for k in (0, 1)]
     away = None
     for cast in _all(casts):
         first, own = cast.draws[0], cast.lengths.read("value", 0)
@@ -386,12 +387,18 @@ def gather(scene) -> None:
     from palladion.timeline.view import replace_reads
 
     root = scene.root
+    leaned, stack = {}, [root]  # the pictures of each node that leans, by the node: `_upright`
+    while stack:
+        n = stack.pop()
+        stack.extend(n.children)
+        if isinstance(n, SoftPicture) and (n.source.clips("skew") or any(is_expr(v) or v for v in n.source.base("skew"))):
+            leaned.setdefault(id(n.source), []).append(n)
     lifted, stack = {}, [root]
     while stack:
         up = stack.pop()
         stack.extend(up.children)
         at = {id(c): c for c in up.children}
-        cast: dict[int, list] = {}  # by the node it is of
+        cast: dict[int, list] = {id(c): [] for c in up.children if id(c) in leaned}  # by the node it is of
         for c in up.children:
             if c.casts is not None and c.fill_paint is not None and isinstance(c.fill_paint.node, SoftPicture):
                 src = c.fill_paint.node.source
@@ -408,6 +415,8 @@ def gather(scene) -> None:
                 out.append(c)
                 continue
             group = _together(c, up, [n for n in up.children if n is c or any(n is x for x in cast[id(c)])])
+            if id(c) in leaned:
+                _upright(c, leaned[id(c)])
             lifted[id(c)] = group
             out.append(group)
         up.children[:] = out
@@ -457,6 +466,23 @@ def _together(src, up, nodes: list) -> Group:
             n.parent = own
         group.children[first:] = [own]
     return group
+
+
+def _upright(src, pictures: list) -> None:
+    """Has the `pictures` of `src`, which leans, be of a group that holds it alone and stands where it does: a blur is as wide as
+    it says along the two axes of what it is of, and round only where these are square."""
+    up, group = src.parent, Group(type_name="Upright")
+    group.site, group.parent, group.group_part = src.site, up, src.group_part
+    up.children[next(i for i, c in enumerate(up.children) if c is src)] = group
+    group.children[:], src.parent, src.group_part = [src], group, fb.Part.Content
+    for p in pictures:
+        p.source = group
+        p.blur_sigma = tuple(v * measure(src, k) for k, v in enumerate(p.base("blur_sigma")))
+
+
+def measure(src, k: int):
+    """How long a unit along axis `k` of what a blur is of is outside it."""
+    return X.maximum(abs(src.read("scale", k)), _LEAST)
 
 
 def _above(node) -> tuple | None:

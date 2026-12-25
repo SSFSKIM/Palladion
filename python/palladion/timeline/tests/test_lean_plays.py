@@ -99,9 +99,21 @@ def _way(edits):
     return way
 
 
+def _along(m, arc):
+    """The way of `m` with each point on its arc: aside of the straight way by a turn about the middle of the arc's circle."""
+    aside = (ONE + _turn(np.pi / 2) / np.tan(arc / 2)) / 2
+
+    def way(r):
+        gone = (ONE - _turn(r * arc)) @ aside
+        return _map(ONE + gone @ (m[:2, :2] - ONE), gone @ m[:2, 2])
+
+    return way
+
+
 def _chain(rng, h, points):
     """A random chain of edits of `h`, which stands at `points`, and its way."""
-    out, edits, at = h.animate(run_time=1), [], np.eye(3)
+    arc = rng.choice([None, None, None, 1.4, -2.2])
+    out, edits, at = h.animate(run_time=1, **({} if arc is None else {"path_arc": arc})), [], np.eye(3)
     for _ in range(rng.choice([1, 1, 2, 3])):
         kind = rng.choice(["turn", "scale", "stretch", "flip", "matrix", "shift"])
         given = None if rng.random() < .5 else np.array([rng.uniform(-1, 1), rng.uniform(-1, 1)])
@@ -127,7 +139,7 @@ def _chain(rng, h, points):
             c, out = np.zeros(2) if given is None else given, out.apply_matrix(value, **about)
         edits.append((kind, value, c))
         at = _way(edits)(1.)
-    return out, _way(edits)
+    return out, _way(edits) if arc is None else _along(at, arc)
 
 
 def _figure(rng):
@@ -178,6 +190,19 @@ def test_every_frame_of_plays_that_turn_stretch_and_lean_parts_and_wholes(pld_ir
             for k in "abcde":
                 have = ev.points(k, i * FPS + frame)[::4][:3, :2]
                 np.testing.assert_allclose(have, _to(now[k], CORNERS), atol=1e-6, err_msg=f"play {i} frame {frame} {k}")
+
+
+def test_plays_in_turn_are_each_written_by_themselves(monkeypatch):
+    """What is written at length at the end belongs to its play: no move is taken to overlap another for it."""
+    from palladion.timeline import moves
+
+    monkeypatch.setattr(moves.Together, "__init__", lambda *_: pytest.fail("two plays in turn were made one"))
+    s, a = P.Scene(fps=FPS), P.Square()
+    s.add(P.Layer(a))
+    for k in range(4):
+        s.play(a.animate.rotate(.3))
+        s.play(a.animate.stretch(1.2, 0))
+    assert s.to_wire()
 
 
 # -- cases by hand ------------------------------------------------------------------------------------------------
@@ -322,6 +347,32 @@ def test_the_sides_end_as_the_maps_in_their_order_say(pld_ir, tmp_path, name):
 
 STANDS = {"stretched": lambda box: box.rotate(.4).stretch(2, 0), "tilted": lambda box: box.rotate(.7, axis=P.RIGHT),
           "tilted and stretched": lambda box: box.rotate(.7, axis=P.RIGHT).stretch(1.5, 1)}
+MORE = {**STANDS, "flipped": lambda box: box.flip(), "wide": lambda box: box.stretch(2, 0),
+        "leaned": lambda box: box.apply_matrix([[1, .6], [0, 1]])}
+
+
+@pytest.mark.parametrize("move", [(0, 2, 0), (1, .5, 1.5)], ids=["in the plane", "and deeper"])
+@pytest.mark.parametrize("since", ["before the film", "by a play"])
+@pytest.mark.parametrize("stand", MORE)
+def test_a_move_along_an_arc_goes_as_far_aside_whatever_the_figure_stands_as(pld_ir, tmp_path, stand, since, move):
+    def film(name, figure):
+        s, a = P.Scene(fps=FPS), P.Polygon(*[[*c, 0] for c in CORNERS], key="a")
+        box = Figure(a)
+        s.add(box)
+        if since == "by a play":
+            s.play(MORE[stand](box.animate(run_time=1)) if figure else P.Wait(1))
+        elif figure:
+            MORE[stand](box)
+        s.play(a.animate(path_arc=np.pi / 2, run_time=1).shift(move))
+        end = np.array(a.get_vertices(), dtype=float)[:3]
+        s.wait(1 / FPS)
+        (folder := tmp_path / name).mkdir()
+        ev = Evaluated(pld_ir.exe, s, folder)
+        got = [ev.points("a", f)[::4][:3] for f in range(len(ev.frames))][-FPS - 1:]
+        np.testing.assert_allclose(got[-1], end, atol=1e-6)
+        return np.array([g - got[0] for g in got])
+
+    np.testing.assert_allclose(film("figure", True), film("free", False), atol=1e-6)
 
 
 @pytest.mark.parametrize("make", [lambda m: P.Wiggle(m), lambda m: P.SpinInFromNothing(m, angle=2.), lambda m: P.Rotate(m, 1.),

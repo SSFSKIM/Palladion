@@ -176,6 +176,22 @@ def test_a_turned_shape_that_turns_into_another_begins_as_it_was(edit) -> None:
     np.testing.assert_allclose(shade(upright.node), shade(x.node), atol=1e-9)
 
 
+@pytest.mark.parametrize("play, start, end", [
+    (lambda x: x.animate.flip(), (1, 0), (0, 1)), (lambda x: x.animate.flip(RIGHT), (0, 1), (1, 0)),
+    (lambda x: x.animate.stretch(-1, 0), (1, 0), (0, 1)), (lambda x: P.Rotate(x, P.PI / 2), (1, 0), (0, 1)),
+    (lambda x: P.Rotate(x, P.PI), (1, 1), (0, 0))], ids=["a flip", "a flip upside down", "a mirror", "a quarter", "a half"])
+def test_a_shape_that_a_play_turned_turns_into_another_from_how_it_lies(tmp_path, pld_ir, play, start, end) -> None:
+    s, x = P.Scene(fps=10), P.Square(fill_color=P.LinearGradient(P.RED, P.BLUE, direction=P.UR), fill_opacity=1)
+    s.add(x)
+    s.play(play(x), run_time=.2)
+    s.play(P.Transform(x, P.Triangle(fill_color=G, fill_opacity=1)), run_time=.2)
+    ev = evaluated(PldIr(pld_ir, tmp_path), s)
+    drawn = next(i for i, n in enumerate(ev.nodes) if n.get("type_name") == "Morph")
+    paint = next(str(n["id"]) for n in ev.nodes if n["parent"] == drawn)
+    have = [[float.fromhex(v) for v in ev.frames[2][paint]["properties"][k]][:2] for k in ("gradient_from", "gradient_to")]
+    np.testing.assert_allclose(have, (start, end), atol=1e-6)
+
+
 # -- on points that follow values -------------------------------------------------------------------
 def followed(at=0., **kw):
     """Three corners, one of them where a value has it."""

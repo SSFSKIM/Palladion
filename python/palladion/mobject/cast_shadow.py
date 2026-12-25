@@ -94,7 +94,6 @@ class CastShadow(Layer):
     def _settle(self, *of) -> None:
         """As the package is written: the pictures are of all of the nodes `of`, the object's own and then what is drawn where
         the object is not, and each blur is in the measure of what it blurs."""
-        measure = lambda n, k: X.maximum(abs(n.read("scale", k)), effects._LEAST)  # noqa: E731
         for part in list(self):
             first = part.node
             old = first.fill_paint.node
@@ -108,9 +107,9 @@ class CastShadow(Layer):
                     setattr(node, prop, first.base(prop))
                 node.fill_color = tuple(first.read("fill_color", k) for k in range(3))
                 new.angle, new.scale, new.translation = old.base("angle"), old.base("scale"), old.base("translation")
-                new.blur_sigma = tuple(b / measure(other, k) for k, b in enumerate(blur))
+                new.blur_sigma = tuple(b / effects.measure(other, k) for k, b in enumerate(blur))
                 self.node.add(node)
-            old.blur_sigma = tuple(b / measure(of[0], k) for k, b in enumerate(blur))
+            old.blur_sigma = tuple(b / effects.measure(of[0], k) for k, b in enumerate(blur))
 
     def _lay(self, nodes, turn, own, size, m, t, grown) -> None:
         """Writes the map `m` (in columns) and `t` of the scene into the nodes: as its two turns and the sizes between them."""

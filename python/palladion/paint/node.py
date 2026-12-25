@@ -22,12 +22,14 @@ from dataclasses import replace
 
 import numpy as np
 
+from palladion import expr as X
 from palladion.core import GradientStop, PaintUse, Path, StopList
 from palladion.core import ImagePaint as ImageNode
 from palladion.core import LinearGradient as LinearNode
 from palladion.core import RadialGradient as RadialNode
 from palladion.core import SoftPicture
 from palladion.core.nodes import MIXES, SPREADS, LatticeLines, _Path2D
+from palladion.core.properties import LINEAR
 from palladion.expr import Expr
 from palladion.ir.schema_fb import PathVerb
 from palladion.mobject.values import fold
@@ -68,7 +70,7 @@ def _through(outer, inner) -> tuple:
 def _inverse(m) -> tuple:
     a, b, c, d, e, f = m
     det = a * d - b * c
-    if det == 0:
+    if not isinstance(det, Expr) and det == 0:
         raise ValueError("a shape without width or height has no place for a gradient of the scene")
     return (d / det, -b / det, -c / det, a / det, (c * f - d * e) / det, (b * e - a * f) / det)
 
@@ -707,9 +709,12 @@ def _as_seen(node, part: str, gradient: Gradient) -> Gradient:
     """A gradient of `node` that went along with a turn of its points (`OnShape`), as one in the upright box of these: a
     linear one is the same picture, a radial one as near as two circles come to it."""
     use = paint_of(node, part)
-    if not isinstance(use.place, OnShape):
-        return gradient
-    m = a, b, c, d, _, _ = use.placed(node)
+    return _through_map(gradient, use.placed(node)) if isinstance(use.place, OnShape) else gradient
+
+
+def _through_map(gradient: Gradient, m) -> Gradient:
+    """A gradient of a shape's own box, whose picture the map `m` of that box takes elsewhere, as one of the box again."""
+    a, b, c, d, _, _ = m
     at = [_through(m, (1.0, 0.0, 0.0, 1.0, x, y))[4:] for x, y, _ in _ends(gradient)]
     if gradient.radial:
         ends = [(*p, r * abs(a * d - b * c) ** .5) for p, (_, _, r) in zip(at, _ends(gradient))]
@@ -725,19 +730,20 @@ def _as_seen(node, part: str, gradient: Gradient) -> Gradient:
 
 
 def _turned(node, gradient: Gradient, captured: bool) -> Gradient:
-    """A gradient of `node`'s own box, in the upright box of what it draws: it turns with the node, to the quarter turn
-    exactly, and near it between."""
+    """A gradient of `node`'s own box, in the upright box of what it draws: it turns, leans and mirrors with the node, to the
+    quarter turn exactly, and near it between."""
     above, turns = node, False
     while above is not None and not turns:
-        turns = any(above.clips(p) for p in ("angle", "rotation")) or not above.is_unturned()
+        turns = any(above.clips(p) for p in LINEAR) or not above.is_unturned()
         above = above.parent
     if not turns:
         return gradient
-    a, b = (node.read_world(k, captured=captured) for k in (0, 1))
-    size = (a * a + b * b) ** .5
-    c, s = a / size, b / size
-    return gradient_of(gradient.radial, gradient.stops, tuple((c * x - s * y, s * x + c * y, r) for x, y, r in gradient.ends),
-                       gradient.mix, gradient.spread, None, in_scene=False, grain=gradient.grain)
+    a, b, c, d = (node.read_world(k, captured=captured) for k in (0, 1, 4, 5))
+    wide, high = (a * a + b * b) ** .5, (c * c + d * d) ** .5
+    there = wide * high > 0  # else next to nothing is drawn, which has no way
+    a, b, c, d = (X.where(there, v / X.where(there, size, 1.0), own) for v, size, own in (
+        (a, wide, 1.0), (b, wide, 0.0), (c, high, 0.0), (d, high, 1.0)))
+    return _through_map(gradient, (a, b, c, d, .5 - .5 * (a + c), .5 - .5 * (b + d)))
 
 
 def joined(morph, source, target, part: str) -> list:
