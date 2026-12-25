@@ -210,13 +210,28 @@ struct ImageStore::Impl {
       throw std::invalid_argument("coverage2d: an image of another size than its pixels, " + image.hex());
     return data;
   }
+  // The image's own pixels, four bytes each, for as long as this is held.
+  struct Pixels {
+    const uint8_t* data = nullptr;
+    std::shared_ptr<const std::vector<uint8_t>> made;  // of one that lies in no resource
+  };
+  static Pixels pixels(const ir::Hash& image, const CpuResources& resources) {
+    if (!resources.made(image)) return {open(image, resources)->pixels()->data(), nullptr};
+    auto made = resources.pixels(image);
+    return {made->data(), made};
+  }
+  static uint32_t copies_of(uint32_t width, uint32_t height) { return 1 + uint32_t(std::bit_width(std::max(width, height) - 1)); }
   static void read(Entry& e, const ir::Hash& image, const CpuResources& resources) {  // under its lock
     if (e.extent.width) return;
+    if (const auto made = resources.made(image)) {
+      e.extent = {made->width, made->height, copies_of(made->width, made->height), made->opaque};
+      return;
+    }
     const auto* data = open(image, resources);
     const uint8_t* p = data->pixels()->data();
     uint8_t all = 255;
     for (size_t i = 3; i < data->pixels()->size(); i += 4) all &= p[i];
-    e.extent = {data->width(), data->height(), 1 + uint32_t(std::bit_width(std::max(data->width(), data->height()) - 1)), all == 255};
+    e.extent = {data->width(), data->height(), copies_of(data->width(), data->height()), all == 255};
   }
 };
 
@@ -245,8 +260,10 @@ std::shared_ptr<const ImageCopy> ImageStore::copy(const ImageSides& image, uint3
     if (k >= e->extent.copies) throw std::out_of_range("coverage2d: an image's copy past its last");
     if (k < e->copies.size()) return e->copies[k];
     const std::array whole{e->extent.width, e->extent.height};
+    Impl::Pixels own;
+    if (e->copies.empty() || (e->copies.size() == 1 && k > 0)) own = Impl::pixels(image.image, resources);
     if (e->copies.empty()) {
-      const uint8_t* p = Impl::open(image.image, resources)->pixels()->data();
+      const uint8_t* p = own.data;
       const size_t width = e->extent.width;
       e->copies.push_back(pack(e->extent.width, e->extent.height, image.image, image, whole, 0, [&](uint32_t x, uint32_t y) {
         const uint8_t* v = p + (y * width + x) * 4;
@@ -258,7 +275,7 @@ std::shared_ptr<const ImageCopy> ImageStore::copy(const ImageSides& image, uint3
     }
     while (e->copies.size() <= k) {
       const size_t n = e->copies.size();
-      e->deep = halved(n == 1 ? deepened(Impl::open(image.image, resources)->pixels()->data(), whole[0], whole[1]) : e->deep, image, whole, n - 1);
+      e->deep = halved(n == 1 ? deepened(own.data, whole[0], whole[1]) : e->deep, image, whole, n - 1);
       e->copies.push_back(pack(e->deep, image, whole, n));
       ++s.made;
     }
@@ -321,20 +338,19 @@ bool ShaderPicture::same(const ShaderPicture& o) const {
   return call->hash == o.call->hash && turn == o.turn && from == o.from && box_turn == o.box_turn && width == o.width && height == o.height;
 }
 
-std::optional<ShaderPicture> shader_picture(const scene::Draw2& d, const Affine2d& px, int width, int height, const CpuResources& resources) {
-  if (!d.shader || d.paint != scene::PaintKind::Shader) throw std::invalid_argument("coverage2d: a shader's draw without one");
+std::optional<ShaderPicture> shader_picture(const scene::Draw2& d, const scene::ShaderUse& use, const Affine2d& px, int width, int height, const CpuResources& resources) {
   if (!(d.color[3] * d.opacity > 0)) return std::nullopt;
   const auto shown = shown_box(d, px, width, height, resources, reach(d, px, resources));
   // Pixels to the shader's own space, and to the geometry's, where the box lies.
-  const auto back = inverse(after(px, d.shader->place)), local = inverse(px);
+  const auto back = inverse(after(px, use.place)), local = inverse(px);
   if (!shown || !back || !local) return std::nullopt;
   // In eights, so that a shape that moves a little asks for no other size.
   const auto from = [](double v) { return uint32_t(v) / 8 * 8; };
   ShaderPicture s;
-  s.call = d.shader->call, s.x = from((*shown)[0]), s.y = from((*shown)[1]);
+  s.call = use.call, s.x = from((*shown)[0]), s.y = from((*shown)[1]);
   s.width = std::min(uint32_t(width), from((*shown)[2]) + 8) - s.x, s.height = std::min(uint32_t(height), from((*shown)[3]) + 8) - s.y;
   const Affine2d &t = *back, &g = *local;
-  const auto& box = d.shader->box;
+  const auto& box = use.box;
   bool fits = true;  // or the shape is almost edge-on, or far too large
   const auto real = [&](double v) {
     fits = fits && std::fabs(v) < 0x1p60;
@@ -353,18 +369,19 @@ std::optional<ShaderPicture> shader_picture(const scene::Draw2& d, const Affine2
 std::vector<ShaderPicture> shader_pictures(const scene::OverlayStep& step, float unit, int width, int height, const CpuResources& resources) {
   std::vector<ShaderPicture> out;
   for (const scene::Draw2* d : step.draws) {
-    if (!d->shader || !scene::composed_shows(*d, step.header)) continue;
-    auto s = shader_picture(*d, to_pixels(*d, step.header, unit, width, height), width, height, resources);
+    const scene::ShaderUse* use = scene::shader_of(*d);
+    if (!use || !scene::composed_shows(*d, step.header)) continue;
+    auto s = shader_picture(*d, *use, to_pixels(*d, step.header, unit, width, height), width, height, resources);
     if (s && std::ranges::none_of(out, [&](const ShaderPicture& o) { return o.same(*s); })) out.push_back(std::move(*s));
   }
   return out;
 }
 
-Paint paint_shader(const scene::Draw2& d, const Affine2d& px, int width, int height, const CpuResources& resources, std::vector<PlacedPicture>& pictures) {
+Paint paint_shader(const scene::Draw2& d, const scene::ShaderUse& use, const Affine2d& px, int width, int height, const CpuResources& resources, std::vector<PlacedPicture>& pictures) {
   if (d.blend > schema::BlendMode::MAX || !(d.color[3] >= 0 && d.color[3] <= 1 && d.opacity >= 0 && d.opacity <= 1))
     throw std::invalid_argument("coverage2d: color or opacity outside [0, 1], or an unknown blend mode");
   const float a = d.color[3] * d.opacity;
-  auto shader = shader_picture(d, px, width, height, resources);
+  auto shader = shader_picture(d, use, px, width, height, resources);
   if (!shader) return {{}, d.entity, BLEND_PLUS << 4};  // it stays in the records, and paints nothing
   Paint p{{a, a, a, a}, d.entity, uint32_t(d.blend) << 4 | PAINT_SHADER | PAINT_RARE};
   p.gradient = uint32_t(pictures.size());

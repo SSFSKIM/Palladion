@@ -23,7 +23,7 @@ class Over {
   virtual double error(int x, int y) const = 0;
   /// The alpha at a point of the picture, in pixels.
   virtual double alpha(double x, double y) const = 0;
-  /// Whether `other`, of another instant, shows the same in a pixel.
+  /// Whether `other`, of another instant, has the same mean in a pixel.
   virtual bool same(const Over& other, int x, int y) const {
     const Paint a = mean(x, y), b = other.mean(x, y);
     return &other == this || (a.color == b.color && a.alpha == b.alpha);
@@ -34,13 +34,21 @@ class Over {
 /// Hammersley's points for 64. Throws for another number.
 std::vector<Pair> sample_places(int n);
 
+/// Where the look is applied (root I4).
+enum class LookAt : std::uint8_t {
+  Place,  // to the mean light of each place in the pixel, over the shutter, the lens and the light: the pixel is the mean of these
+  Pixel,  // to the mean light of the pixel, as engines did up to the 50th
+};
+
 struct Ask {
+  LookAt look_at = LookAt::Place;
   int width = 0, height = 0;
   std::uint64_t seed = 1;
   double tolerance = 0.25;          // the standard error sought, in codes
   std::uint32_t least = 64;         // points of a batch, at least and at most: powers of two
   std::uint32_t most = 16384;
-  std::uint32_t times = 1;          // as many points as were found to be needed, times this
+  std::uint32_t least_open = 512;   // and of a view through an open lens so many: a light may come through a small part of it
+  std::uint32_t times = 1;          // as many points as were found to be needed, times this; at each place its root's times as many
   std::vector<std::uint8_t> only;   // one for each pixel, or empty: the pixels to draw where not all
   std::vector<Pair> places;         // the pixel is the mean of these places, not of its whole square: a power of two of them
   int threads = 1;
@@ -52,7 +60,11 @@ struct Ask {
 struct Picture {
   int width = 0, height = 0;
   std::vector<float> value;              // RGB, sRGB-encoded, 0 to 1; NaN where not asked for
-  std::vector<float> error;              // RGB, the standard error of each in codes
+  // RGB, the standard error of each in codes, and with it what the look of noisy means may leave and what no point met beside
+  // an overlay. A light that comes by less of a pixel's points than about 3 of them may be missing from it.
+  std::vector<float> error;
+  std::vector<float> by_pixel, by_pixel_error;  // of LookAt::Place: from the same points the same as LookAt::Pixel has it
+  double look_bias = 0, look_bias_most = 0;     // what the look of noisy means may leave, in codes: the mean over the pixels, and the most
   std::vector<std::uint32_t> samples;    // points of each pixel, all batches together
   std::vector<float> radiance;           // RGB, the pixel's mean scene-referred light before exposure and look
   std::vector<float> radiance_error;     // its standard error, absolute

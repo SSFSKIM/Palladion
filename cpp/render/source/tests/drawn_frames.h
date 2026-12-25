@@ -37,6 +37,7 @@ inline void draw_frames(gpu::Device& device, const std::shared_ptr<const scene::
   auto registry = make_registry(device.deviceClass(), parts);
   if (workers->brought.shaders) registry = add_shaders(*registry, workers->brought.shaders);
   if (workers->brought.world) registry = add_world(*registry);
+  if (workers->brought.finish) registry = add_finish(*registry);
   const auto preset = make_preset("preview", *registry, device, [&](schema::PresetT& p) {
     p.settings->output_width = ask.width, p.settings->output_height = ask.height, p.settings->shutter_steps = ask.steps, p.settings->shutter_angle = 360;
     if (!ask.dispatch_ns) return;

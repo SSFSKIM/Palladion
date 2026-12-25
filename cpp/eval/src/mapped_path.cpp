@@ -93,6 +93,7 @@ std::string mapped_path_refusal(const S::MappedPath& path, std::uint32_t count,
   if (ref == nullptr || ref->index() >= count) return "its verbs resource is missing or out of range";
   std::size_t points = 0;
   if (auto why = path_verbs_problem(resource(ref->index()), points); !why.empty()) return "its MappedPath " + why;
+  if (!path_widths(resource(ref->index())).empty()) return "its MappedPath's verbs bring widths, which its map gives";
   const std::size_t outputs = path.map() && path.map()->outputs() ? path.map()->outputs()->size() : 0;
   if (outputs != 2 && outputs != 3)
     return "its MappedPath's map has " + std::to_string(outputs) + " outputs, not x, y and at most a width";
