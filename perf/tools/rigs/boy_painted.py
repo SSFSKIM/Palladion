@@ -2,8 +2,6 @@
 arms and legs, his tunic and his hair. A development scene."""
 from pathlib import Path
 
-import numpy as np
-
 import palladion as P
 
 HERE = Path(__file__).parent
@@ -31,9 +29,7 @@ def with_hand(name):
 
 def shade(part):
     """The same limb on his far side."""
-    a = part.get_pixel_array().astype(float)
-    a[..., :3] += (np.array([59, 33, 69]) - a[..., :3]) * .42
-    return P.ImageMobject(a.astype(np.uint8), height=part.height).move_to(part)
+    return part.copy().fade_to("#3b2145", .42)
 
 
 told = (HERE / "boy.py").read_text().replace("__file__", repr(str(HERE / "boy.py")))

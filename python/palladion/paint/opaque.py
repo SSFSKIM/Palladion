@@ -9,6 +9,19 @@ SEEN = 2  # of 255: what is less is empty
 MOST = 160  # squares along the picture's longer side, by which the outline goes
 
 
+def trimmed(alpha: np.ndarray, rim: int = 64) -> tuple[int, int, int, int] | None:
+    """The part of a picture that is not empty, its left, top, width and height, with `rim` pixels and more about it, by which it stays empty at
+    its edges in every size that is shown of it, and in steps of as many, so that its smaller sizes are the same pixels. None where that
+    is most of the picture."""
+    h, w = alpha.shape
+    y, x = np.flatnonzero(alpha.any(1)), np.flatnonzero(alpha.any(0))
+    if not len(y):
+        return None
+    left, top = (max(int(v[0]) // rim - 1, 0) * rim for v in (x, y))
+    right, bottom = (min((int(v[-1]) // rim + 2) * rim, end) for v, end in ((x, w), (y, h)))
+    return (left, top, right - left, bottom - top) if (right - left) * (bottom - top) < .9 * w * h else None
+
+
 def outline(alpha: np.ndarray) -> list[np.ndarray] | None:
     """Closed ways round all that shows, `alpha` rows from the top: each the corners of a polygon in shares of the picture, x to
     the right and y up. They keep a little away from the painting, and go along the picture's frame where it comes up to that, so

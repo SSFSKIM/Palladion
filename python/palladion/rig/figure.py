@@ -19,6 +19,7 @@ import numpy as np
 
 from palladion import expr as X
 from palladion.mobject.copying import SHADOW
+from palladion.mobject.frame import linear_of
 from palladion.mobject.handle import Mobject
 from palladion.mobject.tracker import ValueTracker
 from palladion.mobject.values import fold
@@ -30,7 +31,7 @@ from .drawn import Drawings
 from .head import Acting
 from .loose import Stage, bone
 from .paces import Legs
-from .parts import Bent, Carried, Limb, all_along, bend, bent_by, dots, edge_of, map_of, outline_of, outlines, part_called
+from .parts import Bent, Carried, Limb, all_along, bend, bent_by, dots, edge_of, half_stroke, map_of, outline_of, outlines, part_called
 from .places import is_place
 from .points import Joint, Mark
 from .pose import Controls, Pose
@@ -333,23 +334,34 @@ class Rig(Posed):
         if not isinstance(on, str):
             self._bend(paths, self._by_marks(on))
             return
-        reach = [(isinstance(h, Limb), all_along(d.verbs, d.points), edge_of(h, d.M, d.t)) for h, d in paths]
+        size = self._size()
+        reach = [(isinstance(h, Limb), all_along(d.verbs, d.points), edge_of(h, d.M, d.t), half_stroke(h, d.widths) / size) for h, d in paths]
         for d in by_marks:
             A, b = map_of(d, self)
-            reach += [(False, all_along(verbs, pts) @ A.T + b, edge_of(h, A @ M, A @ t + b)) for h, _, verbs, pts, M, t, *_ in d._paths]
+            reach += [(False, all_along(verbs, pts) @ A.T + b, edge_of(h, A @ M, A @ t + b), half_stroke(h, widths) / size)
+                      for h, _, verbs, pts, M, t, widths in d._paths]
         self._lay(on, round, reach, paths, by_marks)
+
+    def _size(self) -> float:
+        """How large the figure stands at this line, 1 where that follows a value."""
+        own = [fold(v) for v in linear_of(self.node)[:2, :2].flat]
+        if any(isinstance(v, X.Expr) for v in own):
+            return 1.0
+        a, b, c, d = map(float, own)
+        return abs(a * d - b * c) ** .5 or 1.0
 
     def _bend(self, paths: Sequence[tuple], how: tuple, put=setattr) -> None:
         """Has outlines bend by a way that the figure keeps."""
         way, values = self._columns[how]
         columns = [(v.node.read("value", 0), v.node.read("value", 1)) for v in values]
         shapes = bendables([(d.verbs, d.points) for _, d in paths], way, moves=None if isinstance(way, Marks) else _poses(way), tolerance=self._tolerance)
+        there = set(map(id, self._bending))
         for (h, d), shape in zip(paths, shapes):
             again = h._bent is not None
             bend(h, Bent(self, how, d.M, d.t), shape, shape.weights, columns, put=put)
             if again and d.widths is not None:
-                put(h.node, "widths", widths_cut(d.verbs, d.points, d.widths, shape.pieces))
-            if not any(b is h for b in self._bending):
+                put(h.node, "widths", widths_cut(d.verbs, d.points, d.widths, shape))
+            if id(h) not in there:
                 self._bending.append(h)
 
     def _lay(self, chain: str, round, reach: Sequence[tuple], paths: Sequence[tuple], drawings: Sequence[Drawings]) -> None:
@@ -785,26 +797,31 @@ class _Takes:
 
     @staticmethod
     def of(plain: Chain, names: Sequence[str], reach: Sequence[tuple], limb: bool) -> "_Takes":
-        """`reach`: whether it is a plain limb, its points and the edge of a picture (`parts.edge_of`), of each outline."""
+        """`reach`, of each outline: whether it is a plain limb, its points, the edge of a picture (`parts.edge_of`), and how far its stroke goes to
+        either side."""
         bends = tuple(j.split()[-1] in HINGES and plain.asked is None for j in names[1:])
         near = [NEAR * min(plain.lengths[k:k + 2]) if on else h for k, (on, h) in enumerate(zip(bends, [*plain.round, .5 * plain.lengths[-1]]))]
-        wide, past = {False: np.zeros(len(near)), True: np.zeros(len(near))}, 0.0
-        for hose in wide:
-            if points := [p for is_hose, p, _ in reach if is_hose == hose and len(p)]:
-                s, d = plain.place(np.concatenate(points))
-                wide[hose] = np.array([np.abs(d[np.abs(s - at) <= h]).max(initial=0.0) for at, h in zip(plain.start[1:], near)])
-                past = max(past, float(s.max() - plain.start[-1]))
-        edges = np.zeros((len(near), 2))
-        for _, points, painted in reach:
-            s, d = plain.place(points if painted is None else painted)
-            for k, (at, h) in enumerate(zip(plain.start[1:], near)):
-                on = np.abs(s - at) <= h
+        wide, edges, past = {False: np.zeros(len(near)), True: np.zeros(len(near))}, np.zeros((len(near), 2)), 0.0
+        zones = list(enumerate(zip(plain.start[1:], near)))
+        if reach:
+            s, d = plain.place(np.concatenate([p for _, p, _, _ in reach]))
+            count = [len(p) for _, p, _, _ in reach]
+            hose, drawn, stroke = (np.repeat(v, count) for v in ([h for h, *_ in reach], [p is None for _, _, p, _ in reach], [v for *_, v in reach]))
+            past = max(float(s.max(initial=-np.inf) - plain.start[-1]), 0.0)
+            for k, (at, h) in zones:
+                here = np.abs(s - at) <= h
+                for of in wide:
+                    wide[of][k] = (np.abs(d) + stroke)[here & (hose == of)].max(initial=0.0)
                 for i, side in enumerate((1, -1)):
-                    far = np.maximum(side * d[on], 0)
-                    if len(far):  # a picture has its whole edge here, so its narrowest place is known: there too the two bones touch
-                        part = ((s[on] - at + h) / (2 * h) * 8).astype(int)
-                        far = far.max() if painted is None else min(far[part == b].max() for b in np.unique(part))
-                        edges[k, i] = max(edges[k, i], far)
+                    edges[k, i] = (side * d)[here & drawn].max(initial=0.0)
+        for painted in (p for _, _, p, _ in reach if p is not None):  # its whole edge is known, and its narrowest place: there too the two bones touch
+            s, d = plain.place(painted)
+            for k, (at, h) in zones:
+                here = np.abs(s - at) <= h
+                part = ((s[here] - at + h) / (2 * h) * 8).astype(int)
+                for i, side in enumerate((1, -1)):
+                    far = np.maximum(side * d[here], 0)
+                    edges[k, i] = max(edges[k, i], min((far[part == b].max() for b in np.unique(part)), default=0.0))
         return _Takes(tuple(wide[False]), tuple(wide[True]), past if limb and past > END * plain.lengths[-1] else 0.0, bends, tuple(map(tuple, edges.tolist())))
 
     @property

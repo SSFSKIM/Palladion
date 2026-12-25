@@ -189,6 +189,16 @@ def all_along(verbs, points) -> np.ndarray:
     return np.concatenate([np.einsum("ktj,nkd->ntd", by, c).reshape(-1, 2) for c, _ in cubics(verbs, points)] or [np.zeros((0, 2))])
 
 
+def half_stroke(path: VMobject, widths) -> float:
+    """How far the stroke of a path goes to either side of it, in units of the scene, `widths` its widths at its points if they differ; 0 where
+    it has none, or one whose width follows a value."""
+    node = path.node
+    wide, seen = fold(node.base("stroke_width")), fold(node.base("stroke_opacity"))
+    if isinstance(wide, X.Expr) or not isinstance(seen, X.Expr) and seen <= 0:
+        return 0.0
+    return .5 * float(wide) * (1.0 if widths is None else float(np.max(widths, initial=0.0)))
+
+
 def edge_of(path: VMobject, M: np.ndarray, t: np.ndarray) -> np.ndarray | None:
     """Where the pixels of a picture begin to be whole, for its outline goes a little away from what is painted; None of what is no picture. `M`,
     `t`: the map from its own coordinates."""
@@ -304,7 +314,7 @@ def bend(path: VMobject, by: Bent, shape: Bendable, columns: np.ndarray, values:
     if type(node) is Path:
         _light_stays(node)
         if node.widths is not None:
-            node.widths = widths_cut(node.verbs, np.asarray(node.points, float).reshape(-1, 2), node.widths, shape.pieces)
+            node.widths = widths_cut(node.verbs, np.asarray(node.points, float).reshape(-1, 2), node.widths, shape)
         for name in ("verbs", "points"):
             node.__dict__.pop(name, None)
         node.__class__ = LinearPath

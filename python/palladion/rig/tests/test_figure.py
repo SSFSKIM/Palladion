@@ -385,3 +385,25 @@ def test_a_walk_begins_as_the_figure_stands() -> None:
     w = Walk(g, by=2, stand="easy")
     off = {n: (abs(v[0] - w._was[n]), np.abs(np.diff(v[:4])).max()) for n, v in w._rows.items() if n != "held" and not n.endswith("knee")}
     assert max(a for a, _ in off.values()) < 2e-3 and max(b for _, b in off.values()) < .05, off
+
+
+@pytest.mark.parametrize("wide", [6, 0])
+def test_a_figure_of_lines_bends_alike_in_every_limb(wide) -> None:
+    """An outline without a fill is as thick as its stroke is drawn; without a stroke either it has no thickness, whatever rounding leaves of it."""
+    j = {"hips": (0, 0), "chest": (0, .9), "neck": (0, 1.2), "shoulder": (.03, 1.1), "elbow": (.49, .67), "hand": (.95, .24), "hip": (.03, 0),
+         "knee": (.18, -.71), "foot": (.33, -1.42)}
+    f = Rig(joints=j, chains={"body": "hips chest neck", "arm": "chest shoulder elbow hand", "leg": "hips hip knee foot"}, sides=("arm", "leg"))
+    lines = {}
+    for side in ("left", "right"):
+        for limb, names in (("arm", "shoulder elbow hand"), ("leg", "hip knee foot")):
+            at = [(*f[f"{side} {n}"].get_center()[:2], 0) for n in names.split()]
+            lines[side, limb] = P.VMobject(stroke_color=P.WHITE, stroke_width=wide).set_points_as_corners(at)
+            f.add(lines[side, limb], on=f"{side} {limb}")
+    f.scale(2)  # as it was drawn for the figure
+    late = P.VMobject(stroke_color=P.WHITE, stroke_width=2 * wide).set_points_as_corners([f[f"left {n}"].get_center() for n in ("shoulder", "elbow", "hand")])
+    f.add(late, on="left arm")
+    ways = [f._columns[h._bent.how][0] for h in (*lines.values(), late)]
+    assert all(bool(w.hinges) == bool(wide) for w in ways)
+    if wide:
+        half = .5 * wide * .01  # in units of the scene
+        assert all(max(w.across[j - 1] for j in w.hinges) == pytest.approx(half, rel=.02) for w in ways)

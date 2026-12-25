@@ -290,7 +290,7 @@ class Drawings(Posed):
             for (h, _, verbs, pts, M, t, widths), shape in zip(mine, shapes):
                 bend(h, h._bent, shape, shape.weights, sheet.values, put=write)
                 if widths is not None:
-                    write(h.node, "widths", widths_cut(verbs, pts, widths, shape.pieces))
+                    write(h.node, "widths", widths_cut(verbs, pts, widths, shape))
 
     def _loose_sets(self, loose: Mapping) -> list:
         out = []

@@ -36,6 +36,8 @@ FOLD = .15
 ROUND = 2.5
 #: A part whose bend would be longer than this share of its shorter bone has no hinge: a wing, a fin.
 WIDE = 1.25
+#: And one with less than this share of it to either side has no thickness: a line that nothing is drawn along.
+THIN = .004
 #: How far to either side of a hinge, an elbow or a knee, it bends, against how far across it reaches: the bend is as long as the limb is thick.
 HINGE = 1.0
 #: How far to either side of it its two bones can come to lie on one another, in how far across the limb reaches: up to 140 degrees.
@@ -77,7 +79,7 @@ class Chain:
         self.asked = None if round is None else np.broadcast_to(np.asarray(round, float), (n - 1,))
         half = np.minimum(self.lengths[:-1], self.lengths[1:]) / 2
         reach = np.maximum(half, ROUND * self.across) if round is None else self.asked
-        self.hinges = tuple(sorted(j for j in hinges if round is None and 0 < self.across[j - 1] and ROUND * self.across[j - 1] < WIDE * 2 * half[j - 1]))
+        self.hinges = tuple(sorted(j for j in hinges if round is None and THIN * 2 * half[j - 1] < self.across[j - 1] < WIDE / ROUND * 2 * half[j - 1]))
         for j in self.hinges:
             reach[j - 1] = HINGE * self.across[j - 1]
         reach = np.minimum(reach, np.minimum(self.start[1:-1], self.start[-1] - self.start[1:-1]))
@@ -320,6 +322,27 @@ class Chain:
         along = on / (size * np.maximum(1 - bend * d, .2))[:, None]
         left = np.stack([-on[:, 1], on[:, 0]], axis=1)
         return along[:, :, None] * ds[:, None] + left[:, :, None] * dd[:, None]
+
+    def crossing(self, curves: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+        """Where cubics (n x 4 x 2) go in and out of its hinges: which of them, and the place in its parameter."""
+        ends = np.unique([self.start[j] + side * by[j - 1] for j in self.hinges for side in (-1, 1) for by in (self.round, self.bends)])
+        none = np.zeros(0, int), np.zeros(0)
+        if not len(ends) or not len(curves):
+            return none
+        s = self.place(curves.reshape(-1, 2))[0].reshape(-1, 4)
+        low, high = s.min(1), s.max(1)
+        on = np.flatnonzero(np.searchsorted(ends, low) != np.searchsorted(ends, high))
+        if not len(on):
+            return none
+        t = np.linspace(0, 1, 65)
+        by = np.stack([(1 - t) ** 3, 3 * t * (1 - t) ** 2, 3 * t * t * (1 - t), t ** 3], axis=1)
+        s = self.place(np.einsum("tk,nkd->ntd", by, curves[on]).reshape(-1, 2))[0].reshape(len(on), -1)
+        k, i, e = np.nonzero((s[:, :-1, None] < ends) != (s[:, 1:, None] < ends))
+        at = t[i] + (ends[e] - s[k, i]) / (s[k, i + 1] - s[k, i]) * (t[1] - t[0])
+        order = np.lexsort((at, k))
+        k, at = k[order], at[order]
+        apart = (at > 1e-3) & (at < 1 - 1e-3) & np.r_[True, (np.diff(at) > 1e-3) | (np.diff(k) > 0)][:len(at)]
+        return on[k[apart]], at[apart]
 
     def poses(self, turns: Sequence[float] = (1.2, 2.4)) -> list[np.ndarray]:
         """Moves to measure a drawing's bend by: every inner joint turned either way, one at a time, by each of `turns`."""
