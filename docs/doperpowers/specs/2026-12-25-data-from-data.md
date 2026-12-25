@@ -1,0 +1,70 @@
+# Data made from data
+
+Format page for the ledger's row of the same name. Written 2026-12-25 by the schema's owner, on `science-animation`'s reading of the plans; for `C5-water`, `C12-package-shaders`, `C12-densities` and `C3-Manim-Advisor`. Status: **settled in its shape, to be read by them; nothing built.** Whoever needs one of its uses first builds the record with it.
+
+## What it is for
+
+Rows and fields go into drawings and never come back. So a film can't show the density of a crowd that moves, the histogram that fills as the balls fall, the field of charges that are dragged about, the field lines of a live field, or smoke that dims its own light. Three pages each promise a piece and name it differently: a column made from all rows of another (a running sum, a total, a rank; [table](2026-12-24-table-of-rows.md)), a field that a shader works out once a frame ([sampled field](2026-12-24-sampled-field.md)), and a shape that a shader gives ([shapes by samples](2026-12-25-shapes-by-samples.md)). They are one thing.
+
+## What it is
+
+**A maker** takes data and gives data: a shader of the author's, or one of a few of the engine's own. What it gives lies where data already lies, so whatever reads a table, a field, a texture or a mesh reads it, and needn't know:
+
+| What it gives | Where it lies | How it is said |
+|---|---|---|
+| numbers over a picture | a texture (`DataTexel`, there since the 49th) | `P.ShaderTexture` |
+| numbers for the places of a grid | a column of a `SampledField` | a column whose source is `Made` |
+| numbers for rows | a column of a `Table` | the same |
+| points of a mesh, with normal and speed | the mesh's posed points | the mesh names the table |
+
+**What it reads:** columns by row, fields by place, textures, the posed points of a mesh by the author's number of a point, and its own values, as any shader. Whatever it reads it reads whole: each thing it gives is worked out from all of what it is given and from no other thing it gives in the same run. That is what makes the result the same bits however it is split.
+
+**When it runs is worked out and never said.** Where nothing that it reads changes, once; else at each moment that is asked for, as a formula's column is. For a field that is the middle of the shutter unless the author wants more moments; for places a column of speeds beside them serves the blur, as `rate` does.
+
+**What needs its own last result is a bake** ([bakes](2026-12-25-bakes.md)) and is refused here by name: any frame is worked out by itself. The same maker may serve there, with its last step given to it.
+
+## The record
+
+```
+// ColumnSource.Made = 3
+// Column:  maker:uint = 4294967295 (id: 7);   // Made: the Shader or the Gather that gives it
+//          output:uint (id: 8);               // which of its outputs
+
+// ShaderPoint: DataRow        // a Shader that gives rows, or a grid's places: the outputs of its type are the columns that name it
+//   Shader.run:uint = 1       // how many rows that follow one another one call gives: the points of a line that it follows
+
+/// One of the engine's own.
+table Gather {
+  what:GatherKind (id: 0);     // Total, Running, Rank, Mean, Count (into the places of a grid or into rows), Density, Nearest
+  of:ColumnRead (id: 1);       // the values; of Count and Density absent: one for each row
+  by:ColumnRead (id: 2);       // of Running and Rank the order; of Count, Density and Nearest the place
+  where:ColumnRead (id: 3);    // which rows count; absent: those that are there
+}
+// Reach, a property: how far a Density or a Nearest looks
+```
+
+- **`run`** is what lets a call walk: a field line, a streamline, a ray of light through a lens writes its hundred points one after another, and `Lines` draws them. So field lines follow a charge that is dragged.
+- **How many there are is fixed** by the table, as everywhere, and a column says which are there. A surface out of a gas has no such number: it is drawn as a surface of the field and not made into a mesh.
+- **`Gather` is the engine's because many rows land in one place** there, and a sum of floats in the order in which a card happens to finish isn't the same bits twice. Its sums run in a fixed order or in whole numbers.
+- **It has a form on the processor too,** so that a label, a layout or an axis may read a total, a rank or a histogram, by the leaves that exist. What an author's shader makes stays on the card, and a label that asks for it is refused by name, with the way out: work it out in the script.
+- **Its name in a frame's key** is the maker's text and what it reads, never its result.
+- 32 bits, as all data on the card.
+
+## What a script says
+
+A sketch; the words are `C3-Manim-Advisor`'s.
+
+```python
+balls = P.Rows.from_samples(24, place=places)
+bins  = P.Rows(40, count=balls.count(into=slots, by="place"))           # a histogram that fills
+P.BarChart(bins.count)
+crowd = P.Field.density(balls, reach=.3, size=(256, 256), over=square)  # a field from a crowd
+E     = P.Field.shader("charges.slang", charges=charges, size=(64, 64, 64))
+lines = P.Lines.shader("follow.slang", field=E, count=400, points=200)  # field lines that follow it
+```
+
+## In steps, by who needs one first
+
+1. A field that an author's or the engine's shader works out at a frame's moment: `C5-water`'s sea; then smoke that dims its own light (`C12-package-shaders`, `C12-densities`).
+2. Rows by a shader, `run` with it: live field lines. Points of a mesh by a shader.
+3. `Gather`: running sums, totals and ranks for charts first (`C3`), with their processor's form; counts and densities.

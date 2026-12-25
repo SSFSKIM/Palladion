@@ -68,7 +68,7 @@ table FieldRead { field:uint (id: 0); column:uint (id: 1); component:uint (id: 2
 
 What an engine doesn't read yet it refuses by name, as with tables.
 
-**Not in it.** Sparse volumes and files such as OpenVDB (`P2`). Values on the points of a mesh (`MeshData.values`). A field that a formula or a shader works out once a frame, for a surface, a density or [a shader in space](2026-12-25-shader-in-space.md) to read: that is a further `ColumnSource`, so nobody should build it beside this record. `C12-package-shaders` takes it up after its first kernel in space; the first user is the explosion, whose light is dimmed by how much gas lies on its way, worked out anew as the gas moves, on a small grid and in one sweep. `SampledFunction` stays for curves and tables along one axis in 64 bits.
+**Not in it.** Sparse volumes and files such as OpenVDB (`P2`). Values on the points of a mesh (`MeshData.values`). A field that a formula or a shader works out once a frame, for a surface, a density or [a shader in space](2026-12-25-shader-in-space.md) to read: that is a further `ColumnSource`, `Made` ([data made from data](2026-12-25-data-from-data.md)), so nobody should build it beside this record. `C12-package-shaders` takes it up after its first kernel in space; the first user is the explosion, whose light is dimmed by how much gas lies on its way, worked out anew as the gas moves, on a small grid and in one sweep. `SampledFunction` stays for curves and tables along one axis in 64 bits.
 
 ## For the engine
 
