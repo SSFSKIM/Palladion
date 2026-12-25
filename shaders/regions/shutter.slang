@@ -548,7 +548,7 @@ struct Taken {
     float near;
     bool has(ViewRef r, int3 on) {
         if (take == Take.All || goesBy(r, on, motion)) return true;
-        return take == Take.Unhidden && !behind(near, solidNear(r, on));
+        return take == Take.Unhidden && solidNear(r, on) <= near;
     }
 };
 // The sum over them, whose weights come to `all_`, as light, and the share of the way that it is of.
@@ -1162,7 +1162,7 @@ bool passes(ViewRef r, Starts starts, float2 at, float f, float part, float2 fou
         for (int side = -1; side <= 1; side += 2) {
             const int3 on = clamped(at - (f + 0.5 * float(side) * part) * v);
             const float2 its = r.motion0.Load(on);
-            if (between(its, v) > g.p->tolerance || !behind(passing.near, solidNear(r, on))) continue;
+            if (between(its, v) > g.p->tolerance || solidNear(r, on) <= passing.near) continue;
             passing.motion = its;
             place = at - f * its;
             goes = part * its;
