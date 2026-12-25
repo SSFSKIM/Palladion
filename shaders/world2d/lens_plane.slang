@@ -171,9 +171,10 @@ void lensPlane(uint3 group : SV_GroupID, uint lane : SV_GroupIndex) {
     const float cell = max(reach * (1.0f / (float(PLANE_REACH) - 0.5f)), 1.0f);  // px
     const uint level = min(uint(log2(cell) + 1e-4f), g.levels);
     const float side = cell / float(1u << level);  // of the halving's cells, from 1 up to 2
-    const uint2 size = levelSize(g.tiles, level), window = uint2(min(uint(ceil(float(kSide) / cell)) + 2u * PLANE_REACH, kMost));
+    const float edge = clamp(ceil(reach * (1.0f / cell) + 0.5f), 3.0f, float(PLANE_REACH));  // cells that the window has beside the tile's own
+    const uint2 size = levelSize(g.tiles, level), window = uint2(min(uint(ceil(float(kSide) / cell)) + 2u * uint(edge), kMost));
     const int2 start = 16 * (int2(own) + g.corner);  // the tile's first pixel, in the picture
-    const float2 corner = float2(start) / float(1u << level) - float(PLANE_REACH) * side;  // the window's, in the halving's cells
+    const float2 corner = float2(start) / float(1u << level) - edge * side;  // the window's, in the halving's cells
     const bool turned = abs(g.disc.x) > abs(g.disc.y);
     const bool straight = min(abs(g.disc.x), abs(g.disc.y)) < 1e-6f;  // as of a floor or a wall seen without a roll
     const uint total = levelFirst(g.tiles, g.levels + 1u);
@@ -194,19 +195,31 @@ void lensPlane(uint3 group : SV_GroupID, uint lane : SV_GroupIndex) {
         if (many > 0u) {
             float4 sum = float4(0.0f);
             bool differs = false;
-            for (uint i = 0u; i < many; ++i) {
+            [ForceUnroll] for (uint i = 0u; i < kBlock; ++i) {
+                if (i >= many) break;
                 const uint2 in_ = uint2(block * kBlock + i, row), at = turned ? in_.yx : in_;
-                const float2 low = corner + float2(at) * side, high = low + side;
-                const int2 from = int2(floor(low + 1e-3f)), to = int2(ceil(high - 1e-3f));
+                const float2 low = corner + float2(at) * side;
+                const int2 from = int2(floor(low + 1e-3f));
                 float4 v = float4(0.0f);
-                for (int y = from.y; y < to.y; ++y)
-                    for (int x = from.x; x < to.x; ++x) {
-                        const uint2 one = x >= 0 && y >= 0 && uint(x) < size.x && uint(y) < size.y ? cells[uint(y) * size.x + uint(x)] : uint2(0u);
-                        differs = differs || any(one != sFirst);
-                        const float2 part = min(high, float2(float(x), float(y)) + 1.0f) - max(low, float2(float(x), float(y)));
-                        v += (side == 1.0f ? 1.0f : part.x * part.y) * halves4(one);
-                    }
-                if (side != 1.0f) v *= 1.0f / (side * side);
+                if (side == 1.0f) {
+                    const uint2 one = all(from >= 0) && all(uint2(from) < size) ? cells[uint(from.y) * size.x + uint(from.x)] : uint2(0u);
+                    differs = differs || any(one != sFirst);
+                    v = halves4(one);
+                } else {
+                    // It reaches over two or three of the halving's in each direction.
+                    const float2 first = min(float2(from) + 1.0f - low, side), last = max(low + side - float2(from) - 2.0f, 0.0f);
+                    const float3 w = float3(first.x, side - first.x - last.x, last.x), h = float3(first.y, side - first.y - last.y, last.y);
+                    [ForceUnroll] for (int y = 0; y < 3; ++y)
+                        [ForceUnroll] for (int x = 0; x < 3; ++x) {
+                            const float part = w[x] * h[y];
+                            if (part <= 0.0f) continue;
+                            const int2 is = from + int2(x, y);
+                            const uint2 one = all(is >= 0) && all(uint2(is) < size) ? cells[uint(is.y) * size.x + uint(is.x)] : uint2(0u);
+                            differs = differs || any(one != sFirst);
+                            v += part * halves4(one);
+                        }
+                    v *= 1.0f / (side * side);
+                }
                 sum += v, upTo[i] = sum;
             }
             sBlock[row * blocks + block] = sum;
@@ -220,19 +233,22 @@ void lensPlane(uint3 group : SV_GroupID, uint lane : SV_GroupIndex) {
                 for (uint b = 0u; b < block; ++b) before += sBlock[row * blocks + b];
                 const uint at = row * kPitch + block * kBlock;
                 if (block == 0u) sBefore[at] = before;
-                for (uint i = 0u; i < many; ++i) sBefore[at + i + 1u] = before + upTo[i];
+                [ForceUnroll] for (uint i = 0u; i < kBlock; ++i) {
+                    if (i >= many) break;
+                    sBefore[at + i + 1u] = before + upTo[i];
+                }
             }
             if (straight)
                 for (uint i = lane; i < kSide * kDiscRows; i += 256u) {
                     const uint j = i / kDiscRows;
                     float2 slope;
                     const float r = discAt(float2(16u * own) + (turned ? float2(float(j), 0.0f) : float2(0.0f, float(j))), slope);
-                    rowsOf(j, i % kDiscRows, (float(j) + 0.5f) / cell + float(PLANE_REACH), inCells(r, cell), turned ? slope.x : slope.y, float(window.y));
+                    rowsOf(j, i % kDiscRows, (float(j) + 0.5f) / cell + edge, inCells(r, cell), turned ? slope.x : slope.y, float(window.y));
                 }
             GroupMemoryBarrierWithGroupSync();
             float2 slope;
             const float r = discAt(float2(pixel), slope);
-            const float2 at = (float2(in) + 0.5f) / cell + float(PLANE_REACH), place = turned ? at.yx : at;
+            const float2 at = (float2(in) + 0.5f) / cell + edge, place = turned ? at.yx : at;
             const float small = cell == 1.0f ? saturate((kSmallMost - r) / (kSmallMost - kSmall)) : 0.0f;
             v = float4(0.0f);
             if (small > 0.0f) v = small * slightlyBlurred(uint2(place), r);
