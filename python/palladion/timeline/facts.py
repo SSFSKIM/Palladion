@@ -383,14 +383,14 @@ class Facts:
             return x < y if apart or tie is (x < y) else None
         if (listed := order.listed(a.place, b.place)) is not None:
             return listed
-        for by in (order, *((order.by_words(),) if order.has_words else ())):
+        for by in filter(None, (order, order.kept())):
             for one, other, sooner in ((a, b, True), (b, a, False)):
                 p, q = (id(one.place), one.edge or "end"), (id(other.place), other.edge or "start")
                 least = order.core.frame if by._least_after(p, q, order.core.frame) else 0 if by._least_after(
                     p, q, 0) and self._ends_first(one, other, one.turn[1] < other.turn[1]) else None
                 if least is not None:
                     if by is not order:
-                        self.state.word_order.setdefault((*p, *q), (one.place, other.place, least))
+                        order.assume(one.place, p[1], other.place, q[1], least)
                     return sooner
         return None
 

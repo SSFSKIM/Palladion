@@ -183,7 +183,7 @@ class ManimAnimation(HandOver, Animation):
         return (*own, *self.__dict__.get("_introduces_too", ()))
 
     def removes(self):
-        return self.mobjects if self.remover else ()
+        return self.mobjects if self.remover and not self._called_off else ()
 
 
 _GROUP_KEYWORDS = {"reverse_rate_function": False, "name": None, "remover": False, "suspend_mobject_updating": None,

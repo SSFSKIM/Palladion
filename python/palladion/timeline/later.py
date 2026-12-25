@@ -9,6 +9,7 @@ from fractions import Fraction
 from palladion.core.timing import FLICKS_PER_SECOND
 from palladion.narration.narration import Narration, NarrationCue
 
+from . import delays
 from .animation import Parallel, Sequential, TimePoint, Wait, _walk, held
 
 
@@ -93,6 +94,7 @@ def leave_out_later(scene, at: Fraction) -> int:
     where it can't be told without the rest: a length that follows from what comes later, something held to an item
     taken out, or to the end of a group that loses one."""
     root, ends = scene.timeline, Ends(scene, at)
+    delays.settle(root, scene.core.frame)
     bake = sys.modules.get("palladion.animation.bake")
     if type(root) not in (Sequential, Parallel) or bake is not None and scene in bake._SAMPLES:  # taken of the whole
         return 0
