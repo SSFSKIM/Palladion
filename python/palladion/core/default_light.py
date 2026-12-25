@@ -282,7 +282,8 @@ def _turn(views: list) -> tuple[float, float]:
 
 # -- what may not shut a lamp out ---------------------------------------------------------------------------------------
 
-OPEN = .5  # how much of what the camera sees each lamp that casts shadows reaches at the least
+OPEN = .5, .8  # how much of what the camera sees a lamp must reach, and does where it would not by itself
+LARGE = .5  # how large a thing is whose shadow may go for that, as a share of all that the camera sees
 SHUTS = .2  # and how much of it a thing keeps a lamp from, alone, before its shadow may go for that
 ACROSS, DOWN, MOST = 32, 18, 300  # parts of the picture that are asked, and places in all
 
@@ -294,12 +295,13 @@ class _Seen:
         self.things = _things(order)
         eyes = [v for v in (views[0], views[len(views) // 2], views[-1]) if v[1] is not None] if views else []
         self.points, self.whose = _seen_places(self.things, eyes) if self.things else (np.zeros((0, 3)), np.zeros(0, int))
+        self.size = np.linalg.norm(np.ptp(self.points, axis=0)) if len(self.points) else 0.0
         self.boxes = [(corners.min(axis=0, initial=math.inf), corners.max(axis=0, initial=-math.inf)) for _, corners, _ in self.things]
 
     def shuts_out(self, way: np.ndarray) -> tuple[N.Node, ...]:
-        """The surfaces that throw no shadow of the lamp from `way`: while it reaches less than half of what the camera sees, the
-        one that keeps it from the most, as long as that is a good part. So a sky on a ball, a room's wall or its ceiling lets
-        it in, and a tree, a crowd or a parasol keeps its shadow."""
+        """The surfaces that throw no shadow of the lamp from `way`: where it reaches less than half of what the camera sees,
+        the large ones that each keep it from a good part, the one that does so most first, until it reaches nearly all. So a
+        sky on a ball, a room's walls and its ceiling let it in, and a tree, a crowd or a parasol keeps its shadow."""
         if not len(self.points):
             return ()
         x = np.cross(way, (0.0, 0.0, 1.0) if abs(way[2]) < .9 else (1.0, 0.0, 0.0))
@@ -307,7 +309,7 @@ class _Seen:
         frame = np.stack([x, np.cross(way, x), way])  # across the light, and towards the lamp
         at, shut = self.points @ frame.T, {}
         for k, ((node, corners, sides), (low, high)) in enumerate(zip(self.things, self.boxes)):
-            if not node.casts_shadows or not (np.isfinite(low).all() and np.isfinite(high).all()):
+            if not node.casts_shadows or not np.isfinite([low, high]).all() or np.linalg.norm(high - low) < LARGE * self.size:
                 continue
             middle, half = frame @ (low + high) / 2, np.abs(frame) @ (high - low) / 2  # the box as the lamp sees it, or more
             asked = (np.abs(at[:, :2] - middle[:2]) <= half[:2]).all(axis=1) & (at[:, 2] < middle[2] + half[2]) & (self.whose != k)
@@ -320,8 +322,12 @@ class _Seen:
                 held[asked] = _behind(at[asked], corners @ frame.T, sides)
             if held.mean() >= SHUTS:
                 shut[k] = held
+
+        def reached() -> float:
+            return 1 - np.any(list(shut.values()), axis=0).mean() if shut else 1.0
+
         gone = []
-        while shut and np.any(list(shut.values()), axis=0).mean() > 1 - OPEN:
+        while reached() < OPEN[bool(gone)]:
             k = max(shut, key=lambda k: shut[k].mean())
             del shut[k]
             gone.append(self.things[k][0])
