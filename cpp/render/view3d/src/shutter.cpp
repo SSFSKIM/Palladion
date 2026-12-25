@@ -283,6 +283,51 @@ double longest_way(const regions::Box& box, const float (&mvp)[16], U width, U h
   return longest;
 }
 
+// The boxes in the scene's space of what stands still, and round them the boxes of sixteen that follow one another, and of
+// sixteen of those, up to one. All of it has one motion, and the longest way in a box is no shorter than in one within it: where a
+// box asks for no wider margin than there is, nothing in it does. A frame has thousands, and a few boxes answer for them.
+class StillBoxes {
+ public:
+  void add(const regions::Box& own, const std::array<double, 12>& place) {  // columns of three
+    regions::Box out{{INFINITY, INFINITY, INFINITY}, {-INFINITY, -INFINITY, -INFINITY}};
+    for (int k = 0; k < 3; ++k) {
+      double lo = place[std::size_t(9 + k)], hi = lo;
+      for (int c = 0; c < 3; ++c) {
+        const double a = place[std::size_t(3 * c + k)] * own.lo[c], b = place[std::size_t(3 * c + k)] * own.hi[c];
+        lo += std::min(a, b), hi += std::max(a, b);
+      }
+      out.lo[k] = std::nextafter(float(lo), -INFINITY), out.hi[k] = std::nextafter(float(hi), INFINITY);
+    }
+    levels_.front().push_back(out);
+  }
+  void close() {
+    while (levels_.back().size() > 1) {
+      const std::vector<regions::Box>& below = levels_.back();
+      std::vector<regions::Box> next;
+      for (std::size_t i = 0; i < below.size(); ++i) {
+        if (i % kTogether == 0) next.push_back(below[i]);
+        for (int k = 0; k < 3; ++k) next.back().lo[k] = std::min(next.back().lo[k], below[i].lo[k]), next.back().hi[k] = std::max(next.back().hi[k], below[i].hi[k]);
+      }
+      levels_.push_back(std::move(next));
+    }
+  }
+  // each(i) of those that no box round them answers for; wider(box) says whether one asks for more than there is.
+  template <class Wider, class Each>
+  void visit(const Wider& wider, const Each& each) const {
+    if (!levels_.front().empty()) visit(levels_.size() - 1, 0, wider, each);
+  }
+
+ private:
+  static constexpr std::size_t kTogether = 16;
+  template <class Wider, class Each>
+  void visit(std::size_t level, std::size_t i, const Wider& wider, const Each& each) const {
+    if (!wider(levels_[level][i])) return;
+    if (!level) return each(i);
+    for (std::size_t k = i * kTogether; k < std::min((i + 1) * kTogether, levels_[level - 1].size()); ++k) visit(level - 1, k, wider, each);
+  }
+  std::vector<std::vector<regions::Box>> levels_{1};
+};
+
 // The frame's cards that no view has. Null too where none of them shows anything: then no product is an input.
 const CardPictures* pictures_of(const void* frame) {
   const CardPictures* all = regions::FrameContext::from(frame).producers.view->pictures.get();
@@ -1322,19 +1367,40 @@ ShutterData::ShutterData(std::shared_ptr<const FrameData> data, bool wide) : vie
   const auto& v = f.view3d;
   const U views = v.steps3d == 3 ? 1 : kViews;
   double longest = 0;  // of the ways from a view's instant to its half's ends
+  // Two px more, for the reads between pixels.
+  const auto margin_of = [&](double way) { return std::min(most_margin(f.height), tiles(U(std::min(way + 2, 65535.))) * kTile); };
   bool unknown = false;
   const auto still = [](const DrawMotion& m) { return std::ranges::all_of(std::as_bytes(std::span(&m, 1)), [](std::byte b) { return b == std::byte{}; }); };
   const Part parts[kViews] = {part(0, v.steps3d), part(1, v.steps3d)};
   const ViewPart own[kViews] = {{parts[0].step, parts[0].from, parts[0].to}, {parts[1].step, parts[1].from, parts[1].to}};
   if (views == 1) poses = prepare_poses(*f.source, f.width, f.height);
   auto both = views == 1 ? std::vector<std::vector<DrawMotion>>{} : prepare_motions(*f.source, f.width, f.height, own);
+  // Of what the camera alone moves.
+  const bool camera = f.source->view->steps.size() > 1;
+  std::vector<U> standing, going;
+  StillBoxes boxes;
+  for (const U draw : v.list->order) {
+    const auto& model = f.source->scene3->draw(draw).model;
+    if (v.list->surface(draw) || model.size() != 1) {
+      going.push_back(draw);
+      continue;
+    }
+    if (!camera) continue;
+    const scene::Pose& at = model.front();
+    std::array<double, 12> place;
+    for (std::size_t c = 0; c < 3; ++c)
+      for (std::size_t k = 0; k < 3; ++k) place[3 * c + k] = at.turn[4 * c + k];
+    for (std::size_t k = 0; k < 3; ++k) place[9 + k] = at.at[k] - f.source->scene3->origin[k];
+    standing.push_back(draw), boxes.add(f.mesh(draw).bounds, place);
+  }
+  boxes.close();
   for (U k = 0; k < views; ++k) {
     const Part& p = parts[k];
     if (views > 1) motions[k] = std::move(both[k]);
     const auto holds = [&](U draw) { return views == 1 ? !poses.draws[draw].count : still(motions[k][draw]); };
     const ClipOf clip(*f.source, f.width, f.height, p.step);
-    const auto longest_of = [&](const regions::Box& box, const float (&to)[16], U draw) {
-      longest = std::max(longest, longest_way(box, to, f.width, f.height, [&](double x, double y, double z) {
+    const auto way_of = [&](const regions::Box& box, const float (&to)[16], U draw) {
+      return longest_way(box, to, f.width, f.height, [&](double x, double y, double z) {
         double most = 0;
         if (views == 1) {
           for (const PoseRows& r : std::span(poses.rows).subspan(poses.draws[draw].first, poses.draws[draw].count))
@@ -1344,9 +1410,21 @@ ShutterData::ShutterData(std::shared_ptr<const FrameData> data, bool wide) : vie
         const auto& end = motions[k][draw].end;
         const auto a = shift(end[0][0], end[0][1], end[0][2], x, y, z), b = shift(end[1][0], end[1][1], end[1][2], x, y, z);
         return std::max(std::fabs(b[0] - a[0]), std::fabs(b[1] - a[1])) * p.scale * p.reach();
-      }));
+      });
     };
-    for (U draw : v.list->order) {
+    const auto longest_of = [&](const regions::Box& box, const float (&to)[16], U draw) { longest = std::max(longest, way_of(box, to, draw)); };
+    const auto place = [&](const scene::Pose& at, float (&to)[16]) { std::ranges::copy(clip(at), to); };
+    float world[16];
+    scene::Pose origin{scene::Mat4{1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1}};
+    origin.at = f.source->scene3->origin;
+    place(origin, world);
+    if (!standing.empty() && !holds(standing.front()))
+      boxes.visit([&](const regions::Box& box) { return margin_of(way_of(box, world, standing.front())) > margin_of(longest); },
+                  [&](std::size_t i) {
+                    float to[16];
+                    place(f.source->scene3->draw(standing[i]).model.front(), to), longest_of(f.mesh(standing[i]).bounds, to, standing[i]);
+                  });
+    for (U draw : going) {
       if (holds(draw) && !(v.list->surface(draw) && changes(f.source->scene3->draw(draw)))) continue;
       if (v.list->surface(draw)) {
         unknown = true;
@@ -1354,7 +1432,7 @@ ShutterData::ShutterData(std::shared_ptr<const FrameData> data, bool wide) : vie
       }
       const auto& models = f.source->scene3->draw(draw).model;
       float to[16];
-      std::ranges::copy(clip(models[models.size() == 1 ? 0 : p.step]), to);
+      place(models[models.size() == 1 ? 0 : p.step], to);
       longest_of(f.mesh(draw).bounds, to, draw);
     }
     for (const auto& card : v.cards) {
@@ -1371,18 +1449,27 @@ ShutterData::ShutterData(std::shared_ptr<const FrameData> data, bool wide) : vie
   }
   for (const auto& c : v.list->copied)  // where they stand the GPU alone knows
     unknown |= changes(f.source->scene3->draw(c.draw)) || !still(motions[0][c.draw]) || !still(motions[1][c.draw]);
-  // Two px more, for the reads between pixels.
-  margin = std::min(most_margin(f.height), tiles(U(std::min(longest + 2, 65535.))) * kTile);
+  margin = margin_of(longest);
   if (unknown) margin = std::max(margin, usual_margin(f.height));
   if (wide) margin = margin <= usual_margin(f.height) ? usual_margin(f.height) : most_margin(f.height);
   // The same motions where the frame begins `margin` px in: with x = x' - margin, and all of it moved by as much.
-  for (auto& view_motions : motions)
-    for (auto& m : view_motions)
+  for (auto& view_motions : motions) {
+    const DrawMotion* after = nullptr;  // the last one's, which the next is often the same as
+    DrawMotion was;
+    for (auto& m : view_motions) {
+      if (after && std::memcmp(&m, &was, sizeof m) == 0) {
+        m = *after;
+        continue;
+      }
+      was = m;
       for (auto& e : m.end) {
         for (int row : {0, 1})
           for (int k = 0; k < 4; ++k) e[row][k] = float(double(e[row][k]) + double(margin) * e[2][k]);
         for (auto& row : e) row[3] = float(double(row[3]) - double(margin) * (double(row[0]) + row[1]));
       }
+      after = &m;
+    }
+  }
   for (const auto& surface : v.list->surfaces)
     if (surface.layout.steps > 1 && changes(f.source->scene3->draw(surface.draw))) changing.push_back(surface.draw);
   for (const auto& c : v.list->copied)
