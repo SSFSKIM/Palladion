@@ -89,8 +89,9 @@ inline constexpr char kWideFrontSurfaces[] = "engine.surfaces.front.wide";  // a
 inline constexpr char kWideUnderSurfaces[] = "engine.surfaces.under.wide", kOpenForm[] = "open_tiles.v1", kShutterForm[] = "shutter_view.v1";
 enum OpenComponent : std::uint32_t { OpenTiles, OpenNear };
 inline constexpr std::uint32_t kOpenWords = 8;  // before the tiles
-/// The tiles alone (lens.h), for `open`.
+/// The tiles alone, for `open`; and of every tile of the view how wide the stretches behind its edges are (lens.h).
 inline constexpr char kLensOpenForm[] = "lens_tiles.v1";
+enum LensOpenComponent : std::uint32_t { LensTiles, LensEdges };
 /// The same of the next surface that a pixel shows behind its nearest one, of whatever draw, the same one's too: what a lens
 /// or a motion sees past an edge. It counts with the sides that the nearest one does, and lies farther by more than the last parameter, in the
 /// raster's depth, and by more than its own depth changes in a pixel. `near` is an engine.shutter.need's of one view in the

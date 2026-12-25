@@ -3,6 +3,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstdio>
 #include <cstdlib>
 #include <cstring>
 #include <numbers>
@@ -25,7 +26,7 @@ using namespace graph;
 using namespace shutter_step;
 using enum gpu::Access;
 
-enum Port : U { Seen, Light, Behind, BehindLight, Glass, Need };
+enum Port : U { Seen, Light, Behind, BehindLight, Glass, Need, Open };
 enum Param : U { Background, View, Scene, Steps };
 enum LitComponent : U { Ow, S, Edge, Store };  // graph::kStoredView's
 
@@ -36,7 +37,7 @@ struct Numbers {  // Lens
   U size[2], picture[2];
   U margin, places, records, trial = 0;
   float kr, focus, depth[2];
-  float open[2], middle[2], close[2], pad2[2]{};
+  float open[2], middle[2], close[2], knobs[2]{};
   float background[4];
   std::array<std::array<float, 4>, 16 * kPlaces> where;
 };
@@ -48,7 +49,7 @@ enum Slot : U { Values, Posed_, Chunks, Table, Near, Far, Disc, Sets, Bounds, Ow
                 Pane, PaneDiscs, PaneSets, PaneBounds, PaneOwn, PaneCome, PaneFirst, kSlots };
 struct Refs {
   Address lens = 0, posed = 0, chunks = 0, rest = 0, store = 0, own = 0, come = 0, first = 0, tiles = 0, queue = 0, state = 0, ways = 0;
-  Address pane_own = 0, pane_come = 0, pane_first = 0, panes = 0;
+  Address pane_own = 0, pane_come = 0, pane_first = 0, edges = 0, panes = 0;
   Address k = 0, s = 0, more = 0, light = 0, edge = 0, k2 = 0, s2 = 0, light2 = 0;
   Address near = 0, far = 0, discs = 0, sets = 0, bounds = 0;
   Address near0 = 0, far0 = 0, sharp = 0, mid = 0, none0 = 0, near1 = 0, far1 = 0, none1 = 0, near2 = 0, far2 = 0, none2 = 0;
@@ -142,7 +143,7 @@ Fragment plan(std::span<const NodeShape> nodes, const PlanContext&) {
         reads(p, {own(Posed_), in(Need, ViewLists), own(step.pane ? PaneDiscs : Disc), own(step.pane ? PaneSets : Sets)});
         writes(p, {own(step.pane ? PaneOwn : Own), own(State)}, ReadWrite);
         break;
-      case Pass::Reach: reads(p, {own(State), own(step.pane ? PaneOwn : Own)}), writes(p, {own(step.pane ? PaneFirst : First), own(step.pane ? PaneCome : Come)}), pixel = 200'000; break;
+      case Pass::Reach: reads(p, {in(Open, LensEdges), own(State), own(step.pane ? PaneOwn : Own)}), writes(p, {own(step.pane ? PaneFirst : First), own(step.pane ? PaneCome : Come)}), pixel = 200'000; break;
       case Pass::Class:
         reads(p, {own(First)}), writes(p, {own(Tiles)}), writes(p, {own(Queue)}, ReadWrite);
         if (panes) reads(p, {own(PaneFirst), own(PaneCome)});
@@ -275,6 +276,7 @@ void upload(const CpuContext& c) {
   const U width = f.width() + 2 * data.margin, height = f.height() + 2 * data.margin;
   n.size[0] = width, n.size[1] = height, n.picture[0] = f.width(), n.picture[1] = f.height(), n.margin = data.margin, n.places = kPlaces;
   if (const char* trial = std::getenv("PLD_DBG")) n.trial = U(std::atoi(trial));
+  if (const char* knobs = std::getenv("PLD_KNOBS")) std::sscanf(knobs, "%f,%f", n.knobs, n.knobs + 1);
   n.records = UINT32_MAX;  // of a store that its view has written: an edge names one of its records
   const Discs lens = *discs_of(camera_of(c.frame, 1), f.height());
   n.kr = float(lens.kr), n.focus = float(lens.focus);
@@ -313,7 +315,7 @@ void record(RecordContext& c) {
   const auto out = [](U component) { return SlotRef::output(graph::Port::Main, component); };
   Refs r{address(own(Values)), address(own(Posed_)), address(own(Chunks)), address(in(Seen, SurfacesRest)), address(in(Light, Store)),
                address(own(Own)), address(own(Come)), address(own(First)), address(own(Tiles)), address(own(Queue)), address(own(State)), 0,
-               address(own(PaneOwn)), address(own(PaneCome)), address(own(PaneFirst)), panes ? 1u | (display_glass(c.frame) ? 2u : 0u) : 0u,
+               address(own(PaneOwn)), address(own(PaneCome)), address(own(PaneFirst)), address(in(Open, LensEdges)), panes ? 1u | (display_glass(c.frame) ? 2u : 0u) : 0u,
                handle(in(Seen, SurfacesK)), handle(in(Seen, SurfacesS)), handle(in(Seen, SurfacesMore)), handle(in(Light, S)), handle(in(Light, Edge)),
                handle(in(Behind, SurfacesK)), handle(in(Behind, SurfacesS)), handle(in(BehindLight, S)),
                handle(own(Near)), handle(own(Far)), handle(own(Disc)), handle(own(Sets)), handle(own(Bounds)),
@@ -383,11 +385,11 @@ void register_lens(Registry& r) {
   k.id = kLens;
   k.stage = view->stage, k.conversion = view->conversion, k.output = view->output;
   k.reuse = Reuse::Frame;
-  PortDecl seen, light, behind, behind_light, glass, need;
+  PortDecl seen, light, behind, behind_light, glass, need, open;
   seen.name = "seen", light.name = "light";
   behind.name = "behind", behind.list = true, behind_light.name = "behind_light", behind_light.list = true;
-  glass.name = "glass", glass.list = true, need.name = "need";
-  k.inputs = {seen, light, behind, behind_light, glass, need};
+  glass.name = "glass", glass.list = true, need.name = "need", open.name = "open";
+  k.inputs = {seen, light, behind, behind_light, glass, need, open};
   register_lens_open(r);
   k.params = {composite->params.at(0), view->params.at(0), view->params.at(1), view->params.at(2)};
   k.params[Steps].name = "steps";
@@ -396,7 +398,7 @@ void register_lens(Registry& r) {
   Implementation i;
   i.kind = i.id = i.group = kLens;
   i.classes = {gpu::DeviceClass::VulkanCore};
-  i.forms = {kStoredView, "", {{kSurfacesForm, kDrawnForm}, {kStoredView}, {kSurfacesForm}, {kStoredView}, {kGlassForm}, {kShutterForm}}};
+  i.forms = {kStoredView, "", {{kSurfacesForm, kDrawnForm}, {kStoredView}, {kSurfacesForm}, {kStoredView}, {kGlassForm}, {kShutterForm}, {kLensOpenForm}}};
   auto& x = i.exec;
   const auto module = shaders::lens();
   x.modules = {module};

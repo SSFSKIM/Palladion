@@ -40,7 +40,7 @@ struct Lens {
     float kr, focus;        // disc = kr (1 / distance - focus), in px, in the middle of the shutter
     float2 depth;           // and the raster's depth = depth.x + depth.y / distance
     float2 open, middle, close;  // when the shutter opens, in its middle and when it closes: disc = x depth + y
-    float2 pad2;
+    float2 knobs;           // PLD_KNOBS
     float4 background;
     float4 where[16u * kMostPlaces];  // for each of 4 x 4 pixels its places one after another: of the lens (right, down, of a unit disc), and the moment, 0 to 1
 };
@@ -54,7 +54,8 @@ struct Own {
     Go go[kOwn];
 };
 struct Come { uint n; uint set[kFew], whose[kFew]; float first[kFew], last[kFew], moves[kFew]; };  // the nearest first; `moves`: how far while the shutter is open, px; `whose`: a tile of the view and one of its own, 3 bits
-struct Tile { float first, last, least; uint kind, sides, pad[3]; };     // `sides`: which of its 3 x 3 are of the next coarser class
+struct Tile { float first, last, least; uint kind, sides, plain, pad[2]; };  // `sides`: which of its 3 x 3 are of the next coarser class; `plain`: one thing comes to it, without an edge
+struct Edge { float reach, far, nearest, pad; };  // lens_open.slang's, of a tile of the view: 0 in `reach` where it has none
 struct State { uint reach, open, pad[2]; };  // how far anything of the view reaches, px, a float's bits; whether some pixel shows nothing
 
 // What a pass reads and writes: addresses, and handles, nothing where it doesn't. A texture's handle is what the pass uses it as, so a
@@ -62,7 +63,7 @@ struct State { uint reach, open, pad[2]; };  // how far anything of the view rea
 #define REFS(NAME, FLOAT4, UINT2, UINT, FLOAT2) struct NAME { \
     Lens* lens; Posed* posed; uint* chunks; uint4* rest; uint4* store; \
     Own* own; Come* come; Tile* first; Tile* tiles; uint* queue; State* state; Ways* ways; \
-    Own* paneOwn; Come* paneCome; Tile* paneFirst; uint64_t panes; \
+    Own* paneOwn; Come* paneCome; Tile* paneFirst; Edge* edges; uint64_t panes; \
     DescriptorHandle<UINT2> k, s; DescriptorHandle<UINT> more; DescriptorHandle<FLOAT4> light; DescriptorHandle<UINT> edge; \
     DescriptorHandle<UINT2> k2, s2; DescriptorHandle<FLOAT4> light2; \
     DescriptorHandle<FLOAT4> near, far, discs; DescriptorHandle<UINT2> sets; DescriptorHandle<FLOAT4> bounds; \
@@ -470,6 +471,7 @@ void csReach(uint3 i : SV_DispatchThreadID) {
     Own* mine = r->own + ownIndex(uint2(at));
     const float nearest = mine->first, shows = mine->shows;
     float first = -2e4, last = 2e4, widest = 0.0, least = 1e4, goes = 0.0, open = 1e4;
+    bool edges = false;
     uint n = 0u, set[kFew] = {}, whose[kFew] = {};
     float from[kFew] = {}, to[kFew] = {}, by_[kFew] = {};
     [loop] for (int k = 0; k < wide * wide; ++k) {
@@ -486,6 +488,7 @@ void csReach(uint3 i : SV_DispatchThreadID) {
             if (reach < away) continue;
             const float nearer = abs(go.first) >= away ? go.first : -away;
             first = max(first, nearer); last = min(last, go.last);
+            edges = edges || r->edges[ownIndex(uint2(q))].reach > 0.0;
             widest = max(widest, max(reach, itsWidest)); least = min(least, max(itsLeast, away));
             const float2 moves = max(abs(go.box.xy), abs(go.box.zw));
             goes = max(goes, max(moves.x, moves.y));
@@ -517,6 +520,7 @@ void csReach(uint3 i : SV_DispatchThreadID) {
     if (g.pane == 0u && nearest > 2.0 && open < shows - 1.0) least = min(least, mine->hidden);
     Tile t = {};
     t.first = first; t.last = last; t.least = least;
+    t.plain = !edges && n == 1u && !bends(set[0]) ? 1u : 0u;
     t.kind = widest < 0.5 && goes < 0.2 ? kCopied : least < kHalves ? kEach : least < kQuarters ? kHalf : kQuarter;
     const uint index = tileIndex(i.xy);
     r->first[index] = t;
@@ -721,16 +725,36 @@ void ask<let step : uint>(uint kind, uint group, uint thread) {
     const float last = tight<step>(t.last), spread = sqrt(kPi / float(16u * n));
     const DescriptorHandle<Texture2D<uint2>> sets = r->sets;
     const In4 discs = r->discs, bounds = r->bounds;
-    const bool panes = r->panes != 0u && r->paneCome[index].n != 0u;
+    const bool panes = r->panes != 0u && r->paneCome[index].n != 0u, plain = t.plain != 0u;
+    const float here = plain ? tight<step>(discs.Load(int3(int2(px), 0)).x) : 0.0;
     Sum sum = {};
     float met = 0.0;
     for (uint k = 0; k < n; ++k) {
         const float4 place = p->where[n * turn + k];
         const float2 o = place.xy;
         Shown hit[3] = {};
+        float4 flat = 0.0;
         uint found = 0u;
         float shut = last - 1.0;  // nothing beyond it is seen
-        for (uint j = 0; j < poses; ++j) {
+        if (plain) {
+            // A surface that goes on all about, and nothing else: the line meets it where its disc there says, found from the disc here.
+            const Line line = lineOf(come->set[0], place.z, px, o);
+            const uint2 all = whole();
+            const SamplerState between = r->between;
+            float c = here, w = 0.0;
+            float2 uv = 0.0;
+            const uint l = uint(clamp(int(0.5 + log2(max(spread * abs(c), 1.0))), 0, int(kLevels) - 2));
+            for (uint turns = 0; turns < 3u; ++turns) {
+                const float2 on = clamp((line.a + line.b * c + (line.b - o) * farther<step>(c)) / float(1u << l), float2(0.5), float2(p->size) / float(1u << l) - 0.5);
+                uv = (float2(levelAt(l)) + on) / float2(all.x + all.x / 2u, all.y);
+                if (turns < 2u) { const float4 d = r->discs.SampleLevel(between, uv, 0.0); c = tight<step>(d.x); w = d.z; }
+            }
+            const float4 light = w > 0.5 ? float4(r->near.SampleLevel(between, uv, 0.0).rgb / w, 1.0) : r->far.SampleLevel(between, uv, 0.0);
+            found = 1u;
+            hit[0].c = c; hit[0].a = 1.0; hit[0].moves = come->moves[0];
+            flat = light;
+        }
+        for (uint j = 0; j < poses && !plain; ++j) {
             const float first = tight<step>(come->first[j]), final = tight<step>(come->last[j]);
             if (first < shut) break;
             const uint set = come->set[j];
@@ -782,7 +806,7 @@ void ask<let step : uint>(uint kind, uint group, uint thread) {
                 sum.add<step>(before, goes, pane * left, 0.0);
                 left *= 1.0 - pane.a; before = -1e9;
             }
-            const float4 light = lightOf<step>(x, spread);
+            const float4 light = plain ? flat : lightOf<step>(x, spread);
             const float by = left * x.a;
             left -= by;
             sum.add<step>(x.c, x.moves, float4(light.rgb, 1.0) * by, (1.0 - light.a) * by);
@@ -939,6 +963,7 @@ void csTogether(uint3 i : SV_DispatchThreadID) {
         if (m == 7u) o.rgb = r->light2.Load(v).rgb + float3(1, 0, 1) * (r->k2.Load(v).y >> 28u == 0u ? 1.0 : 0.0);
         if (m == 8u) { const uint k = r->first[index].kind; o.rgb = float3(k == kEach, k == kHalf, k == kQuarter); }
         if (m == 9u) o.rgb = float3(r->come[index].n) / 8.0;
+        if (m == 10u) o.rgb = float3(r->tiles[index].plain);
     }
     const float there = saturate(1.0 - o.w);
     written()->outS.Store(i.xy, float4(o.rgb, there));

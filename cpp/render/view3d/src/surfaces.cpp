@@ -259,7 +259,7 @@ void register_surfaces_kind(Registry& r) {
   };
   const auto words = [](const char* name, U bytes) { return Component{name, gpu::SlotKind::Bytes, gpu::Format::Undefined, 0, bytes}; };
   require(r.add_form({kOpenForm, {words("tiles", 4), cleared("near", gpu::Format::RG32Uint)}, "", false}, &error));
-  require(r.add_form({kLensOpenForm, {words("tiles", 4)}, "", false}, &error));
+  require(r.add_form({kLensOpenForm, {words("tiles", 4), words("edges", 16)}, "", false}, &error));
   require(r.add_form({kShutterForm, {words("tiles", 4), cleared("near", gpu::Format::RG32Uint), cleared("motion", gpu::Format::RG16Float), cleared("glass", gpu::Format::RG16Float),
                                      words("lists", 40), words("kinds", 4), words("queue", 4)}, "", false}, &error));
   add_kind(r, kSurfaces, Grid::frame(), Reuse::Shared);

@@ -52,7 +52,7 @@ void csEdges(uint3 i : SV_DispatchThreadID, uint3 group : SV_GroupID, uint threa
     }
     GroupMemoryBarrierWithGroupSync();
     if (thread != 0u || any(group.xy >= tiles())) return;
-    const float reach = asfloat(sharedReach);
+    const float reach = asfloat(sharedReach);  // 0: it has no edge
     g.edges[group.y * tiles().x + group.x] = { reach, ofKey(sharedFar), ofKey(sharedNear), 0.0 };
     InterlockedMax(*g.most, asuint(reach));
 }

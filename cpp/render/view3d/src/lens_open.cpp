@@ -14,7 +14,9 @@ using namespace graph;
 using namespace shutter_step;
 using enum gpu::Access;
 
-enum Slot : U { Edges, Most };
+enum Slot : U { Most };
+SlotRef tiles_out() { return SlotRef::output(graph::Port::Main, LensTiles); }
+SlotRef edges_out() { return SlotRef::output(graph::Port::Main, LensEdges); }
 enum Pass : U { ClearMost, ClearTiles, FindEdges, OpenThem };
 struct Push {
   float kr, focus;
@@ -29,13 +31,13 @@ SlotRef motion() { return SlotRef::input(1, 0, ViewMotion); }
 Fragment plan(std::span<const NodeShape>, const PlanContext&) {
   constexpr U cs = gpu::kStageCompute, copy = gpu::kStageCopy;
   Fragment f;
-  f.slots = {{"edges"}, {"most"}};
+  f.slots = {{"most"}};
   const auto cost = [](PassTemplate& p, Address fs) { p.cost = Cost{Cost::Fs::fs(8'000'000'000ull), {}, {{"pixels", Cost::Fs::fs(fs)}}, 1}; };
   PassTemplate most, tiles, edges, open;
   most.name = "lens.open.clear.most", most.kind = gpu::PassKind::Fill, most.uses = {{SlotRef::own(Most), Write, copy}};
-  tiles.name = "lens.open.clear.tiles", tiles.kind = gpu::PassKind::Fill, tiles.uses = {{SlotRef::output(), Write, copy}};
-  edges.name = "lens.open.edges", edges.uses = {{seen(), Read, cs}, {motion(), Read, cs}, {SlotRef::own(Edges), Write, cs}, {SlotRef::own(Most), ReadWrite, cs}};
-  open.name = "lens.open.tiles", open.uses = {{SlotRef::own(Edges), Read, cs}, {SlotRef::own(Most), Read, cs}, {SlotRef::output(), ReadWrite, cs}};
+  tiles.name = "lens.open.clear.tiles", tiles.kind = gpu::PassKind::Fill, tiles.uses = {{tiles_out(), Write, copy}};
+  edges.name = "lens.open.edges", edges.uses = {{seen(), Read, cs}, {motion(), Read, cs}, {edges_out(), Write, cs}, {SlotRef::own(Most), ReadWrite, cs}};
+  open.name = "lens.open.tiles", open.uses = {{edges_out(), Read, cs}, {SlotRef::own(Most), Read, cs}, {tiles_out(), ReadWrite, cs}};
   cost(edges, 50'000), cost(open, 20'000);
   f.passes = {most, tiles, edges, open};
   return f;
@@ -46,7 +48,7 @@ Sizes sizes(const SizeContext& c) {
   const auto& f = regions::FrameContext::from(c.frame);
   if (!f.description || !f.description->view || !f.producers.view) return s.error = "the lens's tiles have no prepared view", s;
   if (!discs_of(camera_of(c.frame, 1), f.producers.view->height)) return s.error = "the lens is closed in the middle of the shutter", s;
-  s.slots = {Address(tiles(c.width)) * tiles(c.height) * 16, 4};
+  s.slots = {4};
   s.counts.push_back({"pixels", Address(c.width) * c.height, std::nullopt});
   return s;
 }
@@ -59,7 +61,7 @@ void record(RecordContext& c) {
   const Named by{c, e};
   const auto& f = regions::FrameContext::from(c.frame);
   const Discs lens = *discs_of(camera_of(c.frame, 1), f.producers.view->height);
-  Push p{float(lens.kr), float(lens.focus), {c.width, c.height}, by.address(SlotRef::own(Edges)), by.address(SlotRef::own(Most)), by.if_named(SlotRef::output())};
+  Push p{float(lens.kr), float(lens.focus), {c.width, c.height}, by.address(edges_out()), by.address(SlotRef::own(Most)), by.if_named(tiles_out())};
   if (c.template_index == FindEdges) p.k = by.handle(seen()), p.motion = by.handle(motion());
   const U side = c.template_index == FindEdges ? 16 : 8, across = c.template_index == FindEdges ? c.width : tiles(c.width), down = c.template_index == FindEdges ? c.height : tiles(c.height);
   e->dispatch(c.pipelines[c.template_index - FindEdges], &p, sizeof p, (across + side - 1) / side, (down + side - 1) / side);
@@ -89,7 +91,7 @@ void register_lens_open(Registry& r) {
   i.exec.modules = {module};
   for (const char* entry : {"csEdges", "csOpenTiles"}) i.exec.pipelines.push_back(gpu::ComputePipelineDesc{module, entry, "lens.open." + std::string(entry)});
   i.exec.plan = plan;
-  i.exec.outputs = [](const SizeContext& c) { return std::vector<std::vector<Address>>{{(kOpenWords + Address(tiles(c.width)) * tiles(c.height)) * 4}}; };
+  i.exec.outputs = [](const SizeContext& c) { return std::vector<std::vector<Address>>{{(kOpenWords + Address(tiles(c.width)) * tiles(c.height)) * 4, Address(tiles(c.width)) * tiles(c.height) * 16}}; };
   i.exec.sizes = sizes;
   i.exec.record = record;
   require(r.add_implementation(std::move(i), &error));
