@@ -1,0 +1,88 @@
+"""`cup.attach_to(hand)` and `cup.detach()`: from a moment on, one thing goes along with another as if held by it, until it is
+let go (`timeline.carried` writes that, and `timeline.script_state` has a line read it)."""
+
+from __future__ import annotations
+
+import weakref
+
+import numpy as np
+
+from palladion.ir.diagnostics import DiagnosticError
+
+from ._base import ManimAnimation
+
+FIRST: weakref.WeakKeyDictionary = weakref.WeakKeyDictionary()  # what goes along from the film's start -> (with what, how that lay, the line)
+
+
+class AttachRefused(DiagnosticError, NotImplementedError):
+    """One thing can't go along with another (MANIM_FORM_UNSUPPORTED)."""
+
+    def __init__(self, why: str, site):
+        super().__init__("MANIM_FORM_UNSUPPORTED", why, *site[:2])
+
+
+class Attach(ManimAnimation):
+    """From where this plays, `mobject` goes along with `to`; with None it goes along with nothing any more."""
+
+    def __init__(self, mobject, to=None):
+        super().__init__(mobject, run_time=0.0, suspend_mobject_updating=False)
+        self._attach = mobject, to
+
+    def _handles(self) -> list:
+        return [h for h in self._attach if h is not None]
+
+
+def holder(h):
+    """The object by whose place, turn and size one goes that goes along with `h`: `h`, or of a group the first that draws; None
+    where nothing does."""
+    stack = [h]
+    while stack:
+        x = stack.pop()
+        if x.node is not None:
+            return x
+        stack += reversed(x._submobjects)
+    return None
+
+
+def place(h) -> list:
+    """How `h`, which draws, lies in the scene before the film: where it stands, and the points of it and its parts."""
+    from palladion.timeline.settled import _world
+
+    its = [_world(h, 4 * col + row) for row in range(3) for col in range(4)]
+    for x in h.get_family():
+        its += np.ravel(np.asarray(getattr(x.node, "points", ()), object)).tolist()
+    return [v if isinstance(v, (int, float)) else None for v in its]
+
+
+def from_the_start(h) -> tuple | None:
+    """`(what `h` goes along with from the film's start, the line that says so)`."""
+    if (got := FIRST.get(h)) is None:
+        return None
+    to, was, site = got
+    now = place(holder(to))
+    if len(now) != len(was) or any(None not in (a, b) and abs(a - b) > 1e-9 for a, b in zip(was, now)):
+        raise AttachRefused(f"{h!r}.attach_to({to!r}) is written before the first play, and the second was moved, turned or sized "
+                            "after that, before it too: the two go along from the film's start. Write that line once both stand "
+                            "in their places", site)
+    return to, site
+
+
+def attached(h, to) -> Attach:
+    """The item of `h.attach_to(to)`, or of `h.detach()` (None), at its line."""
+    from palladion.expr import call_site
+    from palladion.mobject.handle import Mobject
+
+    site = call_site()
+    if to is not None and not isinstance(to, Mobject):
+        raise TypeError(f"{h!r}.attach_to(...) takes the object that it goes along with, and was given {to!r}" + (
+            ". What the camera's moves leave in place is held by `x.fix_in_frame()`" if "Camera" in type(to).__name__ else ""))
+    if to is not None:
+        if holder(to) is None:
+            raise AttachRefused(f"{h!r}.attach_to(...) was given {to!r}, which draws nothing, so it has no place to go by", site)
+        mine, its = ({id(x) for x in m.get_family()} for m in (h, to))
+        if id(holder(to)) in mine or id(h) in its:
+            raise AttachRefused(f"{h!r}.attach_to({to!r}): one of the two is a part of the other, and goes with it as it is", site)
+    return Attach(h, to)
+
+
+__all__ = ["Attach"]

@@ -1092,9 +1092,9 @@ class Shapes:
         return id(iv) in c.brief or (got := c._solved_pair(iv, iv)) is not None and got[0][0] == got[0][1]
 
     def _beginning(self, node, item) -> tuple:
-        """The other animations that begin with `item` and move `node`, or what holds it."""
+        """The other animations that begin with `item`, none of them before it, and move `node`, or what holds it."""
         c = self.compiler
-        its = {id(w): w for n in _above(node) for prop in PLACING for w in c.writers(n, prop) if w is not item}.values()
+        its = {id(w): w for n in _above(node) for prop in PLACING for w in c.writers(n, prop) if w is not item and not c.before(w, item)}.values()
         return tuple(w for w in its if (got := c._solved_pair(self._interval(w), self._interval(item))) is not None
                      and got[0][0] == got[1][0])
 

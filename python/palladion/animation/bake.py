@@ -57,9 +57,12 @@ from dataclasses import dataclass, field
 
 import numpy as np
 
+from palladion.core.properties import PLACING
+from palladion.mobject.membership import CARRIER, SEAT
 from palladion.timeline.regroup import as_then
 
 from . import entropy, fill_spans, running
+from .running import node_text as _node_text
 from .schedule import BODY_RESUME, CALL_UPDATER
 from .updaters import UpdaterRefused, _where, made_at_the_line, pending_calls
 from .updaters import _updater_name as _named
@@ -1451,10 +1454,6 @@ def _updater_name(fn) -> str:
     return _named(_unwrapped(fn))
 
 
-def _node_text(node) -> str:
-    return f"{node.type_name}[{node.key!r}]" if getattr(node, "key", None) else node.type_name
-
-
 # -- the guards a baked call runs under -----------------------------------------------------
 
 @contextlib.contextmanager
@@ -1698,6 +1697,8 @@ class _Working:
                     self._instant_between(node, prop, last, self.after[key], self.frame, self.side):
                 return None
             return got
+        if prop in PLACING and self._stands_from(node) <= self.frame:
+            return None
         if self._first_clip(node, prop) <= self.frame:
             if prop == "choice" and getattr(node, "drawings", ()):
                 return self._drawing(node)
@@ -1791,6 +1792,18 @@ class _Working:
             spans = self._spans[key] = [_frames(self.compiler, c.interval, _clip_text(c, node))
                                         for c in node.clips(prop)]
         return spans
+
+    def _stands_from(self, node) -> float:
+        """The first frame at which `node` stands where the compile has it once all updaters are written: what brings a
+        part into an object drawn as one (`timeline.seats`), and what one thing goes along with (`timeline.carried`)."""
+        if (got := self._first.get(id(node))) is None:
+            got = math.inf
+            if (seat := getattr(node, SEAT, None)) is not None and seat.path():
+                got = _frames(self.compiler, seat.item, f"what brings {_node_text(node)} in")[0]
+            if (time := getattr(node, CARRIER, None)) is not None:
+                got = 0 if time.since is None else _frames(self.compiler, time.since, "an `attach_to`")[0]
+            self._first[id(node)] = got
+        return got
 
     def _first_clip(self, node, prop: str) -> float:
         key = (id(node), prop)

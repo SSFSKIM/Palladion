@@ -330,6 +330,7 @@ from palladion.core import LINEAR
 from palladion.expr import Expr, call_site
 from palladion.ir.diagnostics import DiagnosticError
 from palladion.mobject.making_order import SEQ
+from palladion.mobject.membership import CARRIER
 from palladion.mobject.stepping import TRACING as _STEPPING
 
 from . import fill_spans
@@ -2569,7 +2570,7 @@ class _Admission:
 # family whatever its flag (clause 5).
 _MANIM_LEAVES = frozenset({
     "Add", "AddTextLetterByLetter", "ApplyComplexFunction", "ApplyFunction", "ApplyMatrix", "ApplyMethod",
-    "ApplyPointwiseFunction", "ApplyPointwiseFunctionToCenter", "ApplyWave", "ChangeDecimalToValue",
+    "ApplyPointwiseFunction", "ApplyPointwiseFunctionToCenter", "ApplyWave", "Attach", "ChangeDecimalToValue",
     "ChangingDecimal", "ClockwiseTransform", "ComplexHomotopy", "CounterclockwiseTransform", "Create",
     "CyclicReplace", "DrawBorderThenFill", "FadeIn", "FadeOut", "FadeToColor", "FadeTransform", "FadeTransformPieces",
     "FocusOn", "GrowArrow", "GrowFromCenter", "GrowFromEdge", "GrowFromPoint", "Homotopy", "Indicate",
@@ -3075,7 +3076,8 @@ def _zone(known: list, written: dict, *, clips: bool) -> tuple:
                 near.setdefault(id(x), f"it is drawn below {_node_name(n)}, whose place moves as {follows[i]}")
             p = n.parent
             while p is not None:
-                near.setdefault(id(p), f"its box holds {_node_name(n)}, and {follows[i]}")
+                if not hasattr(p, CARRIER):  # of which only the place is read (`timeline.carried`)
+                    near.setdefault(id(p), f"its box holds {_node_name(n)}, and {follows[i]}")
                 p = p.parent
         grew = False
         for i, got in reads.items():

@@ -22,6 +22,7 @@ from collections import Counter
 from palladion.expr import call_site
 from palladion.ir.diagnostics import DiagnosticError
 
+from .along import Along
 from .animation import TRANSFORM
 from .facts import WHOLE, Facts, own_z
 from .lens import _bound, _operands
@@ -530,7 +531,8 @@ class ScriptState:
         self._standing: dict = {}  # id -> (an object, when it was asked, what stands for it, `_stand_in`'s views)
         self._made: dict[int, object] = {}  # id of a stand-in -> what it stands in for
         self.frames: dict[int, tuple] = {}  # id of an object drawn as one -> how it is placed, once asked (`_frame`)
-        self.witnesses: list[tuple] = []  # of the play at hand: `(such an object, a shape that goes with it, its corners)`
+        self.along = Along(self)  # what goes along with something (`x.attach_to(y)`)
+        self.witnesses: list[list] = []  # of the play at hand: `[such an object, a shape that goes with it, how that stood last]`
         self.unknown: dict[int, _Unknown] = {}  # id(real) -> why its state is not known
         # id(layout container) -> why an item's is not. Its other items keep their slots, so
         # only a read of the container itself is refused for it.
@@ -829,8 +831,9 @@ class ScriptState:
             now.update((id(x), m) for x in p.ever())
         if [id(m) for m in its] == [id(m) for m in members_now(h)]:
             del views[id(h)]
-            if h.node is not None and facts.by is not None and self.frames.get(id(h)) is not None:
-                self.witnesses.append((h, h, self._own(h)))
+            if h.node is not None and facts.by is not None and self.frames.get(id(h)) is not None and not any(
+                    shape is h for _, shape, _ in self.witnesses):
+                self.witnesses.append([h, h, self._own(h)])
             return h
         if h.node is not None and h._owns_members():  # drawn as one: what is seen of it, part by part
             out = projection(h, its)
@@ -904,6 +907,7 @@ class ScriptState:
         order = Order(item, self._scene().core) if len(leaves) > 1 or holds else None
         for leaf in leaves:
             self._note_over(leaf.item, item)
+        self.along.begin(item, leaves)
         self.facts.play(leaves, order)
         for leaf, its in zip(leaves, self.facts.swaps):
             if its and self._brief(leaf, order or Order(item, self._scene().core)) is not True:
@@ -952,17 +956,20 @@ class ScriptState:
             for leaf in unit:
                 leaf.held = self._held(leaf, holds, order)
                 self._fits_now(leaf, waiting)
-            if len(unit) > 1 and self._from_one_start(unit, writing):
-                continue
-            for leaf in unit:
-                if leaf.tangle is not None:
-                    self._tangle(leaf, *leaf.tangle)
-                elif self._settle(leaf):
-                    cut = self._prepared(leaf, writing)
-                    if cut is not None:
-                        cut.publish()
-        if self.witnesses:
-            self._went()
+            self.along.before(unit)
+            if len(unit) < 2 or not self._from_one_start(unit, writing):
+                for leaf in unit:
+                    if leaf.tangle is not None:
+                        self._tangle(leaf, *leaf.tangle)
+                    elif self._settle(leaf):
+                        cut = self._prepared(leaf, writing)
+                        if cut is not None:
+                            cut.publish()
+            if self.witnesses:
+                self._went()
+            if self.along.all:
+                self.along.after(unit)
+        self.witnesses.clear()
         self._answers.clear()
         self._standing.clear()
 
@@ -1015,50 +1022,35 @@ class ScriptState:
         return out
 
     def _witness(self, h, out) -> None:
-        """Gives `out`, what stands for `h` to a play, a shape that goes with it: the corners of its box."""
-        import numpy as np
-
+        """Gives `out`, what stands for `h` to a play, a shape that goes with it and has no part in its box: one for the play."""
         from palladion.mobject.vmobject import VMobject
 
-        try:
-            there = self.answer(out, "get_corner") or out
-            with settling_reads():
-                low, high = (np.asarray(there.get_corner((x, x, 0)), float) for x in (-1, 1))
-        except (DiagnosticError, NotImplementedError, TypeError):  # not known here
-            self.frames[id(h)] = None
+        if (shape := next((shape for x, shape, _ in self.witnesses if x is h and shape is not h), None)) is not None:
+            out._submobjects = [*out._submobjects, shape]
             return
-        if min(high[:2] - low[:2]) < 1e-9:
-            self.frames[id(h)] = None
-            return
-        corners = np.array([low, (high[0], low[1], 0.), (low[0], high[1], 0.)])
         shape = VMobject()
-        shape.set_points_as_corners([*corners, corners[0]])
+        shape.set_points_as_corners([(0., 0., 0.), (1., 0., 0.), (0., 1., 0.), (0., 0., 0.)])
+        vars(shape)["_in_no_box"] = True
         out._submobjects = [*out._submobjects, shape]
-        self.witnesses.append((h, shape, corners[:, :2]))
+        self.witnesses.append([h, shape, self._own(shape)])
 
     def _went(self) -> None:
-        """Has the objects drawn as one that a play moved as a whole stand where it left them."""
+        """Has the objects drawn as one that the last leaves moved as a whole stand where those left them."""
         import numpy as np
 
         moved = {}
-        with settling_reads():
-            for h, shape, was in self.witnesses:
-                now = None
-                if shape is h:
-                    now = self._own(h)
-                elif id(shape) not in self.unknown:
-                    now = np.asarray(self.state(shape).get_start_anchors(), float)[:3, :2]
-                if was is not None and now is not None and np.abs(now - was).max() < 1e-12:
-                    continue
+        for its in self.witnesses:
+            h, shape, was = its
+            now = its[2] = self._own(shape)
+            if was is None or now is None or np.abs(now - was).max() > 1e-12:
                 moved.setdefault(id(h), []).append((was, now))
         for k, its in moved.items():
             (was, now), frame = its[0], self.frames.get(k)
-            if len(its) > 1 or was is None or now is None or frame is None:
+            if len(its) > 1 or was is None or now is None or frame is None or abs(np.linalg.det(np.c_[was, np.ones(3)])) < 1e-18:
                 self.frames[k] = None
                 continue
             to = np.linalg.solve(np.c_[was, np.ones(3)], now)
             self.frames[k] = to[:2].T @ frame[0], to[:2].T @ frame[1] + to[2]
-        self.witnesses.clear()
 
     def _fits(self, acting, order) -> dict:
         """Checks each motion into an area (`layout/moving_in.py`) that starts from what stands before the play.
@@ -1370,6 +1362,10 @@ class ScriptState:
         elif d.kind == _UNKNOWN:
             read = item._handles()
         writes = {id(x) for x in reachable(touched)}
+        if "_attach" in vars(item):
+            read = [h for h in item._attach[1:] if h is not None]
+        if self.along.goes and not _paints_only(item):
+            writes = self.along.writes(writes)
         return _Uses(writes, {id(x) for h in touched for x in _owners_above(h)},
                      {id(x) for x in _contributors(reachable(read))} - writes,
                      not _paints_only(item) and not _only_shifts(item))
@@ -1620,6 +1616,7 @@ class ScriptState:
         of `test_a_read_after_a_play_off_the_list_is_refused_where_the_read_is_wrong` where it
         is refused. A leaf no entry takes is unknown."""
         from palladion.animation import add as _add, do as _do, remove as _remove
+        from palladion.animation.attach import Attach
         from palladion.animation.creation import Create, DrawBorderThenFill, ShowIncreasingSubsets, Write
         from palladion.animation.fading import FadeIn, FadeOut
         from palladion.animation.follows import Follows
@@ -1645,7 +1642,7 @@ class ScriptState:
         # Nothing to end: a wait, an add (on screen as it stands), a statement between plays
         # (an edit of a handle's base inside it is refused: test_play_form's base-edit test).
         # Cases "wait", "add".
-        if kind in (Wait, Hold, _add.Add, _add._Say, _remove.Remove, _do.Do):
+        if kind in (Wait, Hold, _add.Add, _add._Say, _remove.Remove, _do.Do, Attach):
             return _NOOP_DECISION
         # A re-choice writes no authored translation: where its label stands is the
         # build's, and a read of that is refused as any read of a placed object is (`_placed`).

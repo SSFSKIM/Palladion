@@ -1,0 +1,233 @@
+"""One thing goes along with another (`cup.attach_to(hand)`): what a line says of it, and what is refused. Where each then lies
+is `test_attach_model`'s."""
+
+import numpy as np
+import pytest
+
+import palladion as P
+from palladion.animation import bake
+from palladion.animation.attach import AttachRefused
+from palladion.animation.tests.golden import Evaluated
+from palladion.animation.tests.test_bake import baked
+from palladion.ir.diagnostics import DiagnosticError
+from palladion.timeline.presence import _subtree
+
+UP, RIGHT = P.UP, P.RIGHT
+SHAPE = np.array([[0., 0., 0.], [1., 0., 0.], [0., .6, 0.]])
+
+
+def triangle(name, x, y):
+    return P.Polygon(*(SHAPE + (x, y, 0.)), key=name)
+
+
+@pytest.fixture
+def stage():
+    s = P.Scene(fps=10)
+    hand, cup = triangle("hand", -2, 0), triangle("cup", -1, 1)
+    s.add(hand, cup)
+    return s, hand, cup
+
+
+def middles(pld_ir, s, tmp_path, *names, bakes=False) -> list:
+    """Where the middle of each lies at each frame."""
+    if bakes:
+        with bake.forced(s):
+            baked(s)
+            ev = Evaluated(pld_ir.exe, s, tmp_path)
+    else:
+        ev = Evaluated(pld_ir.exe, s, tmp_path)
+    out = []
+    for name in names:
+        its = [ev.points(name, k)[:, :2] for k in range(len(ev.frames))]
+        out.append(np.array([(p.min(0) + p.max(0)) / 2 for p in its]))
+    return out
+
+
+def test_it_goes_along_until_it_is_let_go_and_joins_nothing(stage, pld_ir, tmp_path) -> None:
+    s, hand, cup = stage
+    g = P.VGroup(cup)
+    s.wait(.1)
+    cup.attach_to(hand)
+    s.play(hand.animate.shift(RIGHT), run_time=.2)
+    cup.detach()
+    s.play(hand.animate.shift(RIGHT), run_time=.2)
+    assert [*g] == [cup] and cup not in hand.submobjects
+    assert np.allclose(cup.get_center()[:2], [.5, 1.3])
+    s.wait(.1)
+    its, = middles(pld_ir, s, tmp_path, "cup")
+    assert np.allclose(its[:, 0], [-.5, -.5, 0, .5, .5, .5, .5]) and np.allclose(its[:, 1], 1.3)
+
+
+def test_it_goes_along_out_of_the_picture_as_well(stage, pld_ir, tmp_path) -> None:
+    s, hand, cup = stage
+    cup.attach_to(hand)
+    s.wait(.1)
+    s.play(hand.animate.rotate(1., axis=RIGHT), run_time=.2)
+    s.wait(.1)
+    ev = Evaluated(pld_ir.exe, s, tmp_path)
+    turned = lambda p: np.array([p[0], .3 + (p[1] - .3) * np.cos(1.), (p[1] - .3) * np.sin(1.)])  # noqa: E731
+    for p in SHAPE + (-1., 1., 0.):
+        assert np.abs(ev.points("cup", 4) - turned(p)).max(1).min() < 1e-4
+
+
+def test_the_order_of_what_is_drawn_stays(stage, pld_ir, tmp_path) -> None:
+    s, hand, cup = stage
+    over = triangle("over", 0, 0)
+    s.add(over)
+    s.wait(.1)
+    hand.attach_to(over)
+    s.play(over.animate.shift(UP), run_time=.2)
+    s.wait(.1)
+    s.to_wire()
+    tops = [next(k for k, h in zip("hco", (hand, cup, over)) if h.node in _subtree(n)) for n in s.core.root.children]
+    assert tops == ["h", "c", "o"]
+
+
+def test_what_leaves_a_group_that_goes_along_goes_on_and_what_joins_it_stays(stage, pld_ir, tmp_path) -> None:
+    s, hand, cup = stage
+    a, b = triangle("a", 1, 1), triangle("b", 2, -1)
+    g = P.VGroup(cup, a)
+    s.add(g, b)
+    s.wait(.1)
+    g.attach_to(hand)
+    g.remove(a)
+    g.add(b)
+    s.play(hand.animate.shift(UP), run_time=.2)
+    s.wait(.1)
+    assert [round(float(x.get_center()[1]), 3) for x in (cup, a, b)] == [2.3, 2.3, -.7]
+    assert np.allclose([its[-1, 1] for its in middles(pld_ir, s, tmp_path, "cup", "a", "b")], [2.3, 2.3, -.7])
+
+
+def test_a_copy_goes_along_with_nothing(stage) -> None:
+    s, hand, cup = stage
+    cup.attach_to(hand)
+    other = cup.copy()
+    s.add(other)
+    s.wait(.1)
+    hand.shift(UP)
+    assert np.allclose([x.get_center()[1] for x in (cup, other)], [2.3, 1.3])
+
+
+def test_with_what_an_updater_moves(stage, pld_ir, tmp_path) -> None:
+    s, hand, cup = stage
+    hand.add_updater(lambda m, dt: m.shift(RIGHT * dt))
+    s.wait(.1)
+    cup.attach_to(hand)
+    s.wait(.3)
+    with pytest.raises(DiagnosticError, match="goes along with .* which an updater moves"):
+        cup.get_center()
+    a, b = middles(pld_ir, s, tmp_path, "hand", "cup")
+    assert np.allclose((b - a)[1:], (b - a)[1]) and np.allclose(b[-1] - b[1], [.3, 0])
+
+
+def test_an_updater_goes_by_where_it_is_taken(stage, pld_ir, tmp_path) -> None:
+    s, hand, cup = stage
+    label = triangle("label", 3, 3)
+    s.add(label)
+    s.wait(.1)
+    cup.attach_to(hand)
+    label.add_updater(lambda m: m.next_to(cup, UP))
+    s.play(hand.animate.shift(UP), run_time=.2)
+    a, b = middles(pld_ir, s, tmp_path, "cup", "label")
+    assert np.allclose((b - a)[2:], (b - a)[2])
+    with pytest.raises(DiagnosticError, match="BAKE_ANIMATED_READ"):  # a step in Python has numbers, and not that one
+        middles(pld_ir, s, tmp_path, "cup", bakes=True)
+
+
+def test_a_shadow_goes_with_it_and_falls_as_it_did(stage) -> None:
+    s, hand, cup = stage
+    cup.set_shadow(offset=(.2, -.1))
+    s.wait(.1)
+    cup.attach_to(hand)
+    s.play(hand.animate.rotate(1.), run_time=.2)
+    s.to_wire()  # and is drawn as one with it
+
+
+# -- what is refused ------------------------------------------------------------------------------------------------------
+def follows(s, hand, cup):
+    cup.always.next_to(hand, UP)
+    cup.attach_to(hand)
+
+
+def round_and_round(s, hand, cup):
+    cup.attach_to(hand)
+    s.wait(.1)
+    cup.detach()
+    hand.attach_to(cup)
+
+
+def in_a_row(s, hand, cup):
+    cup.attach_to(hand)
+    s.play(P.VGroup(hand, cup).animate.arrange(RIGHT))
+
+
+def swap(s, hand, cup):
+    cup.attach_to(hand)
+    s.play(P.Swap(hand, cup))
+
+
+@pytest.mark.parametrize("what, why", [
+    (follows, "it follows something else in this film"),
+    (round_and_round, "only one can go along with the other"), (in_a_row, "each by a way of its own"), (swap, "each by a way of its own")],
+    ids=lambda x: x.__name__ if callable(x) else "")
+def test_what_the_build_refuses(what, why, stage) -> None:
+    s, hand, cup = stage
+    s.wait(.1)
+    what(s, hand, cup)
+    s.wait(.1)
+    with pytest.raises(AttachRefused, match=why):
+        s.to_wire()
+
+
+def test_one_that_the_camera_moves_and_one_that_it_leaves() -> None:
+    s = P.Scene(fps=10)
+    hand, cup = triangle("hand", -2, 0), triangle("cup", -1, 1).fix_in_frame()
+    s.add(hand, cup)
+    s.wait(.1)
+    cup.attach_to(hand)
+    s.wait(.1)
+    with pytest.raises(AttachRefused, match="held in the frame"):
+        s.to_wire()
+
+
+def test_an_updater_moves_it_on(pld_ir, tmp_path) -> None:
+    s, hand, cup = P.Scene(fps=10), triangle("hand", -2, 0), P.Square(key="cup")  # whose middle a turn leaves
+    s.add(hand, cup)
+    cup.attach_to(hand)
+    s.wait(.1)
+    cup.add_updater(lambda m, dt: m.shift(RIGHT * dt).rotate(dt))
+    s.play(hand.animate.shift(UP), run_time=.2)
+    s.wait(.1)
+    its, = middles(pld_ir, s, tmp_path, "cup")
+    assert np.allclose(its[1:4] - its[1], [[0, 0], [.1, .5], [.2, 1]], atol=1e-6)
+    with pytest.raises(DiagnosticError, match="what .* goes along with"):  # a step in Python has numbers, and not that one
+        middles(pld_ir, s, tmp_path, "cup", bakes=True)
+
+
+def test_an_updater_may_not_say_where_it_is(stage) -> None:
+    s, hand, cup = stage
+    cup.attach_to(hand)
+    s.wait(.1)
+    cup.add_updater(lambda m: m.next_to(hand, UP))
+    s.wait(.1)
+    with pytest.raises(AttachRefused, match="an updater says where it is"):
+        s.to_wire()
+
+
+def test_what_the_line_refuses(stage) -> None:
+    s, hand, cup = stage
+    with pytest.raises(TypeError, match="fix_in_frame"):
+        cup.attach_to(s.camera.frame)
+    with pytest.raises(AttachRefused, match="draws nothing"):
+        cup.attach_to(P.VGroup())
+    with pytest.raises(AttachRefused, match="a part of the other"):
+        cup.attach_to(P.VGroup(cup, hand))
+
+
+@pytest.mark.parametrize("then", [lambda m: m.shift(UP), lambda m: m.rotate(1.), lambda m: m.scale(2.)])
+def test_written_before_the_first_play_it_holds_from_the_start(then, stage) -> None:
+    s, hand, cup = stage
+    cup.attach_to(hand)
+    then(hand)  # by which the cup would have gone along
+    with pytest.raises(AttachRefused, match="Write that line once both stand in their places"):
+        s.wait(.1)

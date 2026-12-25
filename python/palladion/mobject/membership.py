@@ -52,6 +52,8 @@ _OWNER = "_palladion_owner"
 # A node a compile makes in an owner's for what takes the place of a part of it, which stands there where the scene had
 # it (`timeline.seats`): what it holds is in the scene's own coordinates, as something no owner holds.
 SEAT = "_palladion_seat"
+# A node a compile makes above what goes along with something (`timeline.carried`), which is held by what held it before.
+CARRIER = "_palladion_carrier"
 
 
 def register_owner(owner, node: Node | None = None) -> None:
@@ -63,6 +65,8 @@ def owner_of(handle):
     placed). It agrees with `held`: both are the rule `settle` places nodes by."""
     n = handle.node
     p = None if n is None else n.parent
+    while p is not None and hasattr(p, CARRIER):
+        p = p.parent
     return None if p is None or hasattr(p, SEAT) else getattr(p, _OWNER, None)
 
 

@@ -1398,7 +1398,7 @@ class _View:
             raise NotImplementedError(
                 "TRANSFORM_LIVE: an empty collection has no live box to follow. "
                 "Start it with a VectorizedPoint, or use get_center() without .live for the origin.")
-        return [c._box(which, role=self._real) for c in carriers]
+        return [c._box(which, role=self._real) for c in carriers if "_in_no_box" not in vars(c._real)]  # a witness (`ScriptState`)
 
     def _scene_groups(self, anchors: bool) -> list:
         """While `put_start_and_end_on` reads a line's ends (`_captured_ends`): the path's

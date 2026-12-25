@@ -13,7 +13,6 @@ from __future__ import annotations
 
 import math
 from dataclasses import dataclass
-from functools import partial
 
 import numpy as np
 
@@ -22,7 +21,7 @@ from palladion.core import Group, Node, Tracker
 from palladion.core.properties import PLACING, linear_part
 from palladion.ir.diagnostics import DiagnosticError
 from palladion.mobject.frame import matrix_quaternion
-from palladion.mobject.membership import SEAT, _is_root, register_owner
+from palladion.mobject.membership import CARRIER, SEAT, _is_root, register_owner
 from palladion.mobject.values import fold, is_expr
 
 from .members import _family, _said, which
@@ -38,6 +37,10 @@ class Seat:
     item: object  # what begins as the seat is taken
     node: Node
     of: object  # what comes
+
+    def path(self) -> list[Node]:
+        """Those of them that stand, or are moved, anywhere but where the scene does."""
+        return [n for n in self.above() if hasattr(n, CARRIER) or any(n.clips(p) or p in n.stated_properties() for p in PLACING)]
 
     def above(self) -> list[Node]:
         """The owner's node, and those that hold it, the scene's root left out."""
@@ -164,36 +167,23 @@ class Seats:
         """Puts each seat where it takes back what holds it, as that is when the seat is taken: in numbers where those are
         known, else read as the film plays. What another change does to it at that very moment comes after."""
         for seat in self.all:
-            path = [n for n in seat.above() if self._placed(n)]
-            if not path:
+            if not (path := seat.path()):
                 continue
-            own = [self._held(seat, n) for n in path]
-            if None in own and any(map(partial(self._jumps, seat), path)):  # a read would find what comes after, too
-                self._state(seat, *self._by_script(seat))
-            elif None not in own:
+            own = [_known(self.compiler, n, seat.item) for n in path]
+            if any(v["scale"] is not None and 0.0 in v["scale"] for v in own):
+                raise SeatRefused("MANIM_FORM_UNSUPPORTED",
+                                  f"{_said(seat.item)} puts {which(seat.of)} into {which(seat.owner)}, which has no size then: do "
+                                  "that once it has one", *seat.item.site[:2])
+            if all(None not in v.values() for v in own):
                 M, t = np.identity(3), np.zeros(3)
                 for v in own:  # the innermost first
-                    L = np.array(linear_part(v["rotation"], v["angle"][0], v["skew"], v["scale"]))
-                    M, t = L @ M, L @ t + np.array(v["translation"])
+                    L = np.array(linear_part(v["rotation"], v["angle"][0], v["skew"], v["scale"]), float)
+                    M, t = L @ M, L @ t + np.array(v["translation"], float)
                 self._state(seat, M, t)
+            elif any(_jumps(self.compiler, n, seat.item) for n in path):  # a read would find what comes after, too
+                self._state(seat, *self._by_script(seat))
             else:
                 self._read(seat, path)
-
-    @staticmethod
-    def _placed(n: Node) -> bool:
-        return any(n.clips(prop) or prop_stated(n, prop) for prop in PLACING)
-
-    def _jumps(self, seat: Seat, n: Node) -> bool:
-        """Whether something places `n` anew at the moment that the seat is taken, and after that."""
-        c, lens = self.compiler, self.compiler.lens
-        mine = lens.interval(seat.item)
-        for leaf in {id(leaf): leaf for prop in PLACING for leaf, *_ in c.written.get((id(n), prop), ())}.values():
-            its = lens.interval(leaf)
-            if its.max == 0 and leaf is not seat.item and not lens.begun(leaf, seat.item):
-                got = c._solved_pair(its, mine) if c._frames(need=False) is not None else None
-                if got is None or got[0][0] == got[1][0]:
-                    return True
-        return False
 
     @staticmethod
     def _by_script(seat: Seat) -> tuple:
@@ -207,17 +197,6 @@ class Seats:
         M, t = np.identity(3), np.zeros(3)
         M[:2, :2], t[:2] = got
         return M, t
-
-    def _held(self, seat: Seat, n: Node) -> dict | None:
-        """How `n` is placed as the seat is taken, in numbers; None where one of them isn't known."""
-        lens = self.compiler.lens
-        out = {prop: self.compiler.held(n, prop, at=seat.item, later=lambda leaf: lens.begun(leaf, seat.item) is None)
-               for prop in PLACING}
-        if out["scale"] is not None and 0.0 in out["scale"]:
-            raise SeatRefused("MANIM_FORM_UNSUPPORTED",
-                              f"{_said(seat.item)} puts {which(seat.of)} into {which(seat.owner)}, which has no size then: do "
-                              "that once it has one", *seat.item.site[:2])
-        return None if None in out.values() else {prop: tuple(float(c) for c in v) for prop, v in out.items()}
 
     def _state(self, seat: Seat, M, t) -> None:
         Q, U = np.linalg.qr(np.linalg.inv(M))
@@ -264,6 +243,29 @@ class Seats:
             node.progress(prop, lambda p, *_, v=v: v, during=step, site=seat.item.site)
 
 
+def _known(compiler, n: Node, item) -> dict:
+    """How `n` is placed as `item` begins, by property: in numbers, None where they aren't known."""
+    lens = compiler.lens
+    if (time := getattr(n, CARRIER, None)) is not None and (time.since is None or lens.begun(time.since, item) is not False):
+        return dict.fromkeys(PLACING)
+    return {prop: compiler.held(n, prop, at=item, later=lambda leaf: lens.begun(leaf, item) is None) for prop in PLACING}
+
+
+def _jumps(compiler, n: Node, item) -> bool:
+    """Whether something places `n` anew at the moment that `item` begins, and after that."""
+    if (time := getattr(n, CARRIER, None)) is not None:
+        return any(_jumps(compiler, x, item) for x in _above(time.by.node).values())
+    lens = compiler.lens
+    mine = lens.interval(item)
+    for leaf in {id(leaf): leaf for prop in PLACING for leaf, *_ in compiler.written.get((id(n), prop), ())}.values():
+        its = lens.interval(leaf)
+        if its.max == 0 and leaf is not item and not lens.begun(leaf, item):
+            got = compiler._solved_pair(its, mine) if compiler._frames(need=False) is not None else None
+            if got is None or got[0][0] == got[1][0]:
+                return True
+    return False
+
+
 def drawn_now(h, members, when) -> list[tuple]:
     """What the box of `h` is of at the moment `when`: `(a node, its object or None, whether it is of what the node draws
     itself and not of what is under it)`. One of all that `h` draws where nothing took the place of a part, joined or left."""
@@ -290,10 +292,6 @@ def drawn_now(h, members, when) -> list[tuple]:
         if k not in family and not any(k != o and k in _family(x) for o, x in stands.items() if o not in family):
             its |= {(id(b[0]), b[2]): b for b in drawn_now(m, members, when)}
     return [*out, *its.values()]
-
-
-def prop_stated(n: Node, prop: str) -> bool:
-    return prop in n.stated_properties()
 
 
 def _components(v) -> tuple:

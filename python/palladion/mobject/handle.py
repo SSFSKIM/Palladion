@@ -577,6 +577,30 @@ class Mobject(Placement, StyleMixin, EffectsMixin):
 
         return Always(self)
 
+    def attach_to(self, other):
+        """Goes along with `other` from here on, as if held by it: it keeps how it lies there while `other` moves, turns, grows
+        or leans, also in depth, until `detach()`. What is done to it meanwhile is done there. It joins no group and keeps its
+        place in the order. Of a group it goes along with the first that draws. Returns this handle."""
+        return self._attached(other)
+
+    def detach(self):
+        """Goes along with nothing any more (`attach_to`), and stays where it is. Returns this handle."""
+        return self._attached(None)
+
+    def _attached(self, other):
+        from palladion.animation import attach
+        from palladion.expr import call_site
+
+        at_line.stop(self)
+        item = attach.attached(self, other)
+        if (state := at_line.script()) is not None:  # it isn't in the film yet
+            state._scene()._at_line(item, "detach" if other is None else "attach_to")
+        elif other is None:
+            attach.FIRST.pop(self, None)
+        else:
+            attach.FIRST[self] = other, attach.place(attach.holder(other)), call_site()
+        return self
+
     # -- Manim's updaters: step clips, V5's emitter (`animation/updaters.py`) ----------------
     def add_updater(self, update_function, index=None, call_updater=False):
         """Manim's `add_updater`: `update_function(m)` or `update_function(m, dt)` steps what

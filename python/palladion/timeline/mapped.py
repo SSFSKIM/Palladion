@@ -619,7 +619,7 @@ class _Cuts:
                 return False
         if key not in self.known:
             items = [c.item_of.get(id(iv)) for iv in (a, b)]
-            out = all(x is not None and id(x) in c.places for x in items) and c.before(*items)
+            out = c.turns.get(id(a), a) is None or all(x is not None and id(x) in c.places for x in items) and c.before(*items)
             if out:
                 solved = c._frames(need=False)
                 frames = [solved and c._interval_frames(iv, solved) for iv in (a, b)]
@@ -1070,7 +1070,7 @@ class Maps:
         if compiler.brief or around or (solved and any(a == b for a, b in solved.intervals)):
             tops = {id(n): n for n in (compiler.core.root, *compiler.moves.trackers)}
             # and what presence has yet to place (a new shape)
-            for node, _ in compiler.touched.values():
+            for node in (*(n for n, _ in compiler.touched.values()), *compiler.carriers.nodes()):
                 while node.parent is not None:
                     node = node.parent
                 tops.setdefault(id(node), node)
@@ -1086,6 +1086,9 @@ class Maps:
             entries = [out.pop(k) for k in sorted(one & out.keys(), key=listed.get)]
             if entries:
                 out[id(entries[0][0])] = entries[0][0], [e for x in entries for e in x[1]], [c for x in entries for c in x[2]]
+
+        for k, item in compiler.turns.items():
+            listed[k] = -1 if item is None else listed[id(compiler.lens.interval(item))] + .5
 
         def when(entry):
             iv = entry[0]

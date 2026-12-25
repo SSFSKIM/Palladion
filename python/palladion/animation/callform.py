@@ -32,6 +32,7 @@ import itertools
 import numpy as np
 
 from . import running
+from .running import node_text as _node_text
 from .updaters import UpdaterRefused, _where
 
 
@@ -583,7 +584,3 @@ _WRITE_REMEDY = {
     "stroke_width": "Set it with the object's set_stroke(width=...) instead.",
     "value": "Set it with the tracker's set_value() instead.",
 }
-
-
-def _node_text(node) -> str:
-    return f"{node.type_name}[{node.key!r}]" if getattr(node, "key", None) else node.type_name

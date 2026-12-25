@@ -50,6 +50,7 @@ from palladion.ir.diagnostics import DiagnosticError
 from palladion.ir.schema_fb import ExprOp, NodeKind
 
 from .animation import _STAND_INS, TRANSFORM, Animation, Change, Hold, Item, Parallel, Sequential, TimePoint, held, played
+from .carried import Carriers
 from .composition import AnimationGroup, Succession, _finish_of, _has_sequence, _reads_live, _written
 from .fixed_points import FixedPoints
 from . import group_ends
@@ -227,6 +228,7 @@ class Compiler(PresenceMixin):
         self.word_pins: list[late_cues.Pin] = []
         self.slips: dict[int, int] = {}  # id(item) -> extra Flicks after its start cue
         self.brief: set[int] = set()  # intervals of a fixed length that rounds to no frames
+        self.turns: dict[int, object] = {}  # id of an instant of no item -> the item that it comes right after, or None: before all
         self.instant_ivs: dict[int, object] = {}  # intervals of length 0: their start is their end
         self.fixed_flicks: dict[int, int] = {}  # interval id -> its fixed length in flicks (`beat`)
         self.predicates: dict[int, Node] = {}  # node id -> the tracker of its authored visibility predicate
@@ -669,6 +671,8 @@ class Compiler(PresenceMixin):
         self.seats = Seats(self)
         if self.lens.changers:
             self.seats.take()
+        self.carriers = Carriers(self)
+        self.carriers.take()
         for h in self._declaring_handles():  # what stays live under an animation, before any clip is written
             declare = getattr(h, "_declare_live", None)
             if declare is not None:
@@ -687,6 +691,7 @@ class Compiler(PresenceMixin):
         self.moves.make_one(self)  # the clips of a place that overlap, before anything reads them
         self._updaters("_emit_updaters")
         self.seats.write()
+        self.carriers.write()
         self._check_clocked()
         if self.only is None:
             self.stands.check()
@@ -710,7 +715,10 @@ class Compiler(PresenceMixin):
         self.maps.apply(self)  # after inspecting authored poses, before presence and trails
         self._check_conditioning()
         self.presence_trackers: list = []
+        self.carriers.put_aside()
+        self.extra_exprs += self.carriers.exprs()
         self.presence()
+        self.carriers.put_back()
         self.freeze_unwritten()  # after presence: a frozen visibility predicate is the author's, not presence
         if self.traces():
             trails.emit(self)  # after presence, which says when a trail starts, and every clip its point reads
@@ -2754,7 +2762,7 @@ class Compiler(PresenceMixin):
         for a, iv in self.leaves:
             self.current = a
             a.emit(self, iv)
-        changes = {id(a): a.changes() for *_, a, _ in self.remapped}  # each member asked once
+        changes = {id(a): self.carriers.changes(a, a.changes()) for *_, a, _ in self.remapped}  # each member asked once
         for *_, a, _ in self.remapped:
             self._record_changes(a, changes[id(a)])
         runs: dict[int, tuple] = {}

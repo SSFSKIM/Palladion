@@ -401,7 +401,7 @@ def _worked_out(h, name: str, args, kwargs, setter: bool):
 
 
 # -- a value from here on --------------------------------------------------------------------------
-_NOT_FOLLOWED = {"visible", "z_index", "set_z_index", "add_updater", "remove_updater", "become", "set_order"} | _MEMBERS
+_NOT_FOLLOWED = {"visible", "z_index", "set_z_index", "add_updater", "remove_updater", "become", "set_order", "attach_to", "detach"} | _MEMBERS
 _CASTS = {"set_shadow", "set_glow", "set_blur"}
 
 
@@ -797,7 +797,13 @@ def _updaters(name: str):
     return item
 
 
+def _attached(h, other=None):
+    from palladion.animation.attach import attached
+
+    return attached(h, other)
+
+
 _NAMED = {"become": _become, "set_value": _set_value, "increment_value": _increment_value, "rotate": _rotate,
           "rotate_about_origin": _rotate_about_origin, "put_at_tip": _put_at_tip, "add_updater": _updaters("AddUpdater"), "remove_updater": _updaters("RemoveUpdater"),
           "clear_updaters": _updaters("ClearUpdaters"), "suspend_updating": _updaters("SuspendUpdating"),
-          "resume_updating": _updaters("ResumeUpdating")}
+          "resume_updating": _updaters("ResumeUpdating"), "attach_to": _attached, "detach": _attached}

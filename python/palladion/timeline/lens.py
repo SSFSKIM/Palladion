@@ -16,7 +16,7 @@ from functools import cached_property
 
 from palladion.mobject.collection import projection as _group
 from palladion.mobject.handle import Mobject
-from palladion.mobject.membership import members_now
+from palladion.mobject.membership import CARRIER, members_now
 
 from .members import Members, WhichOne, _said, swaps
 from .members import _family as _in
@@ -547,7 +547,7 @@ class Lens:
                 if read.drawing is not None:
                     continue  # a change of shape's, taken once as it begins
                 consumers.setdefault(id(read.node), []).append((node, item))
-                if read.channel != "world" or read.captured or any(n is read.node for n in _above(node)):
+                if read.channel != "world" or read.captured or hasattr(node, CARRIER) or any(n is read.node for n in _above(node)):
                     continue
                 if (play := redrawn.get(id(read.node))) is not None and item is not play and not before(item, play):
                     points[id(node), id(play)] = node, read.node, play
