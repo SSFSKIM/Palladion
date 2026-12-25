@@ -656,6 +656,16 @@ const std::map<std::string, std::string>& may_leave_out() {
 }
 
 namespace {
+/// Whether node `i` says a property at all, itself or by a track.
+bool says(const schema::Node& n, std::uint32_t i, const schema::Composition& scene, PropertyId id) {
+  if (n.properties())
+    for (const schema::Property* p : *n.properties())
+      if (p->id() == id) return true;
+  if (scene.tracks())
+    for (const schema::Track* t : *scene.tracks())
+      if (t->node() == i && t->property() == id && t->clips() && t->clips()->size()) return true;
+  return false;
+}
 /// The node's own Opacity as it is stated, or none where that is a formula.
 std::optional<double> stated_opacity(const schema::Node& n) {
   if (n.properties())
@@ -1120,7 +1130,7 @@ Reading Reader::at(std::int64_t flicks, std::optional<std::int64_t> opening) {
         if (!eval::opacity_shows(shown.opacity * (drawn ? shown[PropertyId::StrokeOpacity][0] : 1))) break;
         if (grouped[i]) refuse("lines in a group that shows as one picture");
         else if (lines.casts_shadows()) refuse("lines in space that cast shadows");
-        else if (!drawn && largest(vec(shown[PropertyId::BaseColor])) > 0) refuse("lines in space that lamps light");
+        else if (!drawn && says(node, i, scene, PropertyId::BaseColor) && largest(vec(shown[PropertyId::BaseColor])) > 0) refuse("lines in space that lamps light");
         else {
           lined.push_back(i);
           if (choices.mirror_steps || choices.all_light) out.undrawn["mirrored-line"].push_back(name);
