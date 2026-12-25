@@ -114,19 +114,68 @@ One place at the pixel's middle; **where the eight pixels about it saw another c
 |---|---|---|---|---|
 | seen | 8.66 / 6.18, 8.81 / 6.56 | 8.13 / 3.17, 8.22 / 3.12 | 8.76 / 5.61, 8.83 / 5.69 | 9.17 / 7.10, 9.20 / 7.13 |
 
+### 7. What an author says
+
+*Today* (SDK on `c12/on-51st`): a surface has `color`, `opacity`, `metalness` and `roughness`. `opacity` under 1 is a coloured film, seen through straight; it keeps that meaning, for diagrams and cut-aways. A glTF with transmission, volume or index of refraction is refused as "not drawn yet", so no old word has to change its sense.
+
+*Proposed, one word and one value:*
+
+```python
+P.Sphere(radius=1, clear=P.WATER)
+stone = P.Model("cut.glb", clear=P.RUBY)
+P.Mesh(..., clear=P.Clear(ior=1.77, color="#c8102e", depth=0.4, roughness=0.0, thin=False))
+```
+
+- **`ior`** says how much it bends and how much it mirrors, together.
+- **`color` is what white light has become after `depth` units inside.** Without `depth` it is the body's own mean thickness, 4 times its volume over its area. So a preset looks the same in a bead and in a boulder, and a red stone is red whatever unit the scene is in. An author who wants a small piece paler than a large one of the same stuff says a depth.
+- **`roughness`** is that of its surface, 0 unless it is said here or on the surface: today's default of 0.5 would frost every glass.
+- **`thin`** is for a wall that is modelled as one sheet or a shell with nothing in it: a pane, a soap bubble, an empty flask as one surface. It mirrors twice and doesn't bend.
+- `clear=` stands in place of `color`, `opacity` and `metalness`, and beside them it is refused.
+- Bodies in one another need no word: the smaller one rules. Water in a glass is a body that reaches a hair into the glass.
+- A glTF maps onto it whole: `transmission` with `volume` (attenuation colour and distance are `color` and `depth`), `ior`, `roughness`; a file with transmission and no volume is `thin`.
+- *Colour:* the stated colour is turned once, whole, into the engine's light (Rec. 2020 from the 52nd), then its logarithm over the depth is taken there. Turning the finished absorption instead would be another colour.
+
+*Presets* (index; what white becomes over its mean thickness, linear Rec. 709; roughness):
+
+| | index | colour | roughness |
+|---|---|---|---|
+| `GLASS` | 1.5 | 0.96, 0.985, 0.97 | 0 |
+| `WATER` | 1.333 | 0.93, 0.975, 0.985 | 0 |
+| `ICE` | 1.31 | 0.88, 0.95, 0.97 | 0.22 |
+| `FROSTED_GLASS` | 1.5 | 0.93, 0.97, 0.95 | 0.42 |
+| `DIAMOND` | 2.42 | 0.99, 0.99, 0.98 | 0 |
+| `RUBY` | 1.77 | 0.5, 0.008, 0.03 | 0 |
+| `SAPPHIRE` | 1.77 | 0.015, 0.06, 0.45 | 0 |
+| `EMERALD` | 1.58 | 0.02, 0.38, 0.12 | 0 |
+| `AMBER` | 1.54 | 0.72, 0.26, 0.02 | 0 |
+| `WHISKY` | 1.36 | 0.8, 0.4, 0.07 | 0 |
+
+Not in it: dispersion, the coloured fire of a diamond. It would take the chain once for each of three colours after the first face, and wasn't measured.
+
 ## Time
 
 An L4 whose clock is held at 1200 MHz (its power limit doesn't let it hold more), alone, 1080p, warmed for 12 s, medians of 50, ms. `list` is what the study needs to find the pixels; an engine has it from its tiles.
 
-*First row (2026-12-25), 24 rays a pixel, places at edges with 8 and a threshold of 5%:*
+*The form as it stands (12 rays for a place at an edge, weak ways shared):*
 
-| | list | chains | shading | places at edges, all | together |
-|---|---|---|---|---|---|
-| tumbler (15.7% of the picture), every pixel's own | 0.13 | 3.12 | 0.55 | 1.73 | 5.5 |
-| the same, weak ways shared by four neighbours | 0.13 | 2.45 | 0.55 | 1.49 | 4.6 |
-| and 12 rays | 0.13 | 1.70 | 0.52 | 1.37 | 3.7 |
-| gems (12.4%), shared | 0.13 | 1.36 | 0.37 | 1.60 | 3.45 |
-| specimen (18.4%), shared | 0.13 | 1.32 | 0.47 | 1.01 | 2.9 |
+| | share of the picture | list | chains | shading | places at edges, all | together | together, 12 rays in both lists |
+|---|---|---|---|---|---|---|---|
+| tumbler | 15.7% | 0.13 | 2.34 | 0.56 | 1.86 | **4.9** | 4.0 |
+| gems | 12.4% | 0.13 | 1.31 | 0.36 | 1.74 | **3.5** | 3.2 |
+| specimen | 18.4% | 0.13 | 1.28 | 0.46 | 0.96 | **2.8** | 2.7 |
+| optics | 19.4% | 0.13 | 1.42 | 0.36 | 0.83 | **2.7** | 2.6 |
+
+With 24 rays for a place at an edge too: 6.0, 4.1, 3.0 and 3.0. Without the four places: 3.0, 1.8, 1.9 and 1.9. An L40S needs a quarter to a third of it. Before the savings below the tumbler took 9.0.
+
+*What the rays buy, as seen, whole / worst place:*
+
+| rays: a pixel, a place at an edge | tumbler | gems | specimen |
+|---|---|---|---|
+| 24, 24, nothing shared | 8.82 / 6.55 | 8.10 / 3.06 | 8.78 / 5.80 |
+| 24, 24 | 8.75 / 6.42 | 8.06 / 3.10 | 8.74 / 5.68 |
+| 24, 12 | 8.56 / 4.98 | 7.99 / 3.10 | 8.74 / 5.68 |
+| 16, 16 | 8.55 / 4.96 | 8.00 / 3.10 | 8.74 / 5.68 |
+| 12, 12 | 8.48 / 4.66 | 7.95 / 3.11 | 8.74 / 5.68 |
 
 What was tried to make it faster:
 

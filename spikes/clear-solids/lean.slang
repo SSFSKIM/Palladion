@@ -422,7 +422,7 @@ struct Walk {
                     lamps += float3(w.lamps) * by, round += float3(w.round) * by, share += float3(w.share) * by, sum += by;
                 }
                 if (sum > 0.2) {
-                    add(b.through * ((lamps + round) * y.s.matte + round * y.s.mirrored) / sum);   // on a metal only what lamps throw there through clear things stands in `round`
+                    add(b.through * ((lamps + round) * y.s.matte + (metal ? 0.0 : round * y.s.mirrored)) / sum);   // a metal's way goes on and finds the lamps itself: what they throw there isn't counted again
 #if GLOSS
                     if (y.s.width < 0.5 && any(share > 0.0)) {
                         Gives give;

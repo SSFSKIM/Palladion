@@ -215,6 +215,21 @@ def frost(s):
     s.lamp((-30, 10, 38), (0, 0, 0), 24, 30, (5.4, 5.8, 6.4)), s.lamp((26, -14, 34), (0, 0, 0), 4, 4, (110, 84, 56))
     def camera(t): a = -.06+.01*t; return (24*np.sin(a), -24*np.cos(a), 12.5), (.4, -.4, 1.3), .5, .35, None, 1
     return camera, ((.13, .15, .19), (.13, .14, .16), (.04, .04, .04), (.1, .1, .1))
+PRESETS = dict(glass=(1.5, (.96, .985, .97), .0), water=(1.333, (.93, .975, .985), 0), ice=(1.31, (.88, .95, .97), .22), frosted=(1.5, (.93, .97, .95), .42), diamond=(2.42, (.99, .99, .98), 0),
+               ruby=(1.77, (.5, .008, .03), 0), sapphire=(1.77, (.015, .06, .45), 0), emerald=(1.58, (.02, .38, .12), 0), amber=(1.54, (.72, .26, .02), 0), whisky=(1.36, (.8, .4, .07), 0))  # index, what white light becomes over the body's own mean thickness (linear Rec. 709), roughness
+def thickness(m):
+    p, i = np.asarray(m[0], float), np.asarray(m[2]).reshape(-1, 3); a, b, c = p[i[:, 0]], p[i[:, 1]], p[i[:, 2]]; return 4*abs((a*np.cross(b, c)).sum()/6)/(np.linalg.norm(np.cross(b-a, c-a), axis=1).sum()/2)
+def presets(s):
+    """Ten clear things by their presets alone, each large and at two fifths of the size."""
+    g = np.linspace(-14, 14, 561); x, y = np.meshgrid(g, g, indexing="ij"); q = ((np.floor(x/1.1)+np.floor(y/1.1)) % 2)[..., None]; s.body("table", sheet(x, y, 0*x), (q*np.array([.62, .58, .52])+(1-q)*np.array([.3, .27, .25])).reshape(-1, 3), rough=.7); s.body("wall", box((-40, 12, -4), (40, 13, 40)), base=(.4, .37, .34))
+    stones = dict(diamond=brilliant(), ruby=brilliant(.6, 35, 41.5), sapphire=brilliant(.55, 36, 42), emerald=stepped())
+    for j, (name, (ior, colour, rough)) in enumerate(PRESETS.items()):
+        for k, size in enumerate((1.05, .42)):
+            m = stones[name] if name in stones else lump((.82, .82, .82)) if name in ("ice", "frosted") else ball(1., k=96); m = moved(m, np.eye(3)*1.); low = np.asarray(m[0])[:, 2].min(); at = (-9.2+2.05*j, .6-2.6*k, 0)
+            m = (np.asarray(m[0])*size+np.array([at[0], at[1], -low*size+.01]), m[1], m[2]); s.body(f"{name}{k}", m, clear=1, ior=ior, rough=rough, absorbs=tuple(-np.log(np.array(colour))/thickness(m)))
+    s.lamp((-30, -12, 34), (0, 0, 0), 26, 26, (5.2, 5.5, 6.)), s.lamp((22, 8, 26), (0, 0, 0), 5, 5, (70, 56, 40)), s.lamp((4, -30, 20), (0, 0, 0), 3, 14, (14, 14, 15))
+    def camera(t): return (-1.2+.2*t, -21, 11.5), (0, -.6, .7), .5, .3, None, 1.1
+    return camera, ((.13, .15, .19), (.13, .14, .16), (.04, .04, .04), (.1, .1, .1))
 def specimen(s):
     """A model of an eye, its front chamber filled, and an insect in amber."""
     g = np.linspace(-16, 16, 641); x, y = np.meshgrid(g, g, indexing="ij"); n = .5+.25*np.sin(2.1*x+1.7*np.sin(1.3*y))+.25*np.sin(3.7*y+1.1*np.sin(2.9*x)); s.body("slate", sheet(x, y, .02*n-.03), (np.array([.13, .14, .16])*(.6+.8*n)[..., None]).reshape(-1, 3), rough=.55); s.body("wall", box((-40, 18, -4), (40, 19, 40)), base=(.3, .22, .16))
@@ -262,6 +277,6 @@ def pond(s):
     s.sun((-.55, .35, .95), .53, (3.4, 3.2, 2.8))
     def camera(t): return (-.25+.012*t, -1.75, 1.18), (.08, -.02, -.1), .62, .012, None, 1.0
     return camera, ((.28, .42, .75), (.62, .68, .74), (.12, .1, .07), (.6, .68, .76))
-SCENES = dict(tumbler=tumbler, whisky=whisky, gems=gems, optics=optics, specimen=specimen, pond=pond, frost=frost, turning=turning)
+SCENES = dict(tumbler=tumbler, whisky=whisky, gems=gems, optics=optics, specimen=specimen, pond=pond, frost=frost, turning=turning, presets=presets)
 if __name__ == "__main__":
     name, out = sys.argv[1:3]; s = Stage(int(sys.argv[3]) if len(sys.argv) > 3 else 1 if name == "pond" else 8); camera, sky = SCENES[name](s); s.write(out, camera, sky)
