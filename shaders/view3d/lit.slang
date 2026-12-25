@@ -13,7 +13,7 @@ struct Arriving : IArriving {
     int2 p;
     bool leans;  // an image or a shader leans the surface from its normal
     float share(uint lamp) { return lampArrives(shares, p, at, lamp); }
-#ifdef VIEW_AROUND
+#ifdef VIEW_ALL_ROUND
     Round around(Lit* lit, float up) { return roundIn(lit->around, p, at, leans, up); }
 #endif
 };

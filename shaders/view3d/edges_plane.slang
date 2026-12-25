@@ -94,3 +94,22 @@ SetUp setUp(uint id, int2 corner) {
     o.touch = touch & row & to8 & from8;
     return o;
 }
+
+// At which places a x + b y + c is not below zero, with x and y from the pixel's corner.
+uint2 halfPlane(float a, float b, float c) {
+    const float size = sqrt(a * a + b * b), d = (c + 0.5 * (a + b)) / size;
+    if (d >= 0.7072) return ~0u;
+    if (!(d > -0.7072)) return 0u;
+    const float u = b / (abs(a) + abs(b));  // a square's way round
+    const float turn = a >= 0.0 ? 1.0 + u : 3.0 - u;
+    return g.frame->half[(uint(turn * 128.0 + 0.5) & 511u) * 128u + min(uint((d + 0.7072) * (128.0 / 1.4144)), 127u)];
+}
+uint2 covered(EdgePlane t, float3 here) {
+    const float a = dot(t.a, here), b = dot(t.b, here), c = dot(t.c, here);
+    uint2 m = ~0u;
+    if (a + min(t.a.x, 0.0) + min(t.a.y, 0.0) < 0.0) m &= halfPlane(t.a.x, t.a.y, a);
+    if (b + min(t.b.x, 0.0) + min(t.b.y, 0.0) < 0.0) m &= halfPlane(t.b.x, t.b.y, b);
+    if (c + min(t.c.x, 0.0) + min(t.c.y, 0.0) < 0.0) m &= halfPlane(t.c.x, t.c.y, c);
+    return m;
+}
+static const float kKey = 0.97;  // triangles of one draw whose planes' normals agree so far, and whose depths agree, are one surface

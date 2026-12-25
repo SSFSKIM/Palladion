@@ -2335,7 +2335,7 @@ static void register_variant(graph::Registry& r, gpu::DeviceClass cls, ViewStora
       to.modules.push_back(module), to.pipelines.push_back(gpu::ComputePipelineDesc{module, "csLeftPixels", name + ".left"});
   };
   const U cleaning = clean ? U(x.pipelines.size()) : 0;
-  if (clean) edge_step::add_pipelines(x);
+  if (clean) edge_step::add_pipelines(x, lit);
   using LitModules = std::array<std::shared_ptr<const gpu::ShaderModule>, kLitFor - 1>;
   // With a package's materials suns alone save nothing: its own kernels are for any lamps.
   if (lit) add_lit(x, materials ? LitModules{shaders::view_lit_materials(), shaders::view_lit_materials_around(), shaders::view_lit_materials_around()}
@@ -2376,7 +2376,7 @@ static void register_variant(graph::Registry& r, gpu::DeviceClass cls, ViewStora
           gpu::ComputePipelineDesc{resolve, threads == Threads::Pixels ? "csPixels" : "csResolve", "view3d.resolve.opaque"},
           gpu::ComputePipelineDesc{resolve, threads == Threads::Pixels ? "csPixelsLimited" : "csLimited", "view3d.resolve.opaque.limited"},
           gpu::ComputePipelineDesc{resolve, threads == Threads::Pixels ? "csTilePixels" : "csTiles", "view3d.resolve.opaque.tiles"}, x.pipelines[CutMesh]};
-      if (clean) edge_step::add_pipelines(exec);
+      if (clean) edge_step::add_pipelines(exec, lit);
       if (lit) add_lit(exec, materials ? LitModules{shaders::view_opaque_lit_materials(), shaders::view_opaque_lit_materials_around(), shaders::view_opaque_lit_materials_around()}
                                        : LitModules{shaders::view_opaque_lit_suns(), shaders::view_opaque_lit_around(), shaders::view_opaque_lit_around_suns()}, "view3d.resolve.opaque");
       if (shaded) exec.modules.push_back(shaders::addresses()), exec.pipelines.push_back(id_step::addresses_pipeline());
@@ -2393,7 +2393,7 @@ static void register_variant(graph::Registry& r, gpu::DeviceClass cls, ViewStora
       if (lists) exec.fits = [](const FitContext& c) { return c.within("a frame with nothing in its air", !has_air(c), 0); };
       images_step::with_air(exec);
     }
-    images_step::with_images(exec);
+    images_step::with_images(exec, clean ? edge_step::image_modules() : std::span<const std::array<std::shared_ptr<const gpu::ShaderModule>, 2>>());
     if (!r.add_implementation(std::move(member), &error)) throw std::logic_error(error);
   };
   add(i, false, false);

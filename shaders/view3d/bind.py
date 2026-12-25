@@ -399,8 +399,11 @@ void buildWrite(int2 p, uint key, float4 c, DepthPlane dp, uint m) {
     emit("sample_layout", pattern + "".join(f"static const uint2 kPlaceQuarter{q} = uint2({m & 0xffffffff:#x}u, {m >> 32:#x}u);\n" for q, m in enumerate(quarters)) + "".join(
         f"static const uint2 kPlace{axis}[7] = {{{', '.join(f'uint2({m & 0xffffffff:#x}u, {m >> 32:#x}u)' for m in (sum(1 << k for k in range(64) if at[k] >> b & 1) for b in range(7)))}}};  // whose position there has bit b\n"
         for axis, at in (("X", xs), ("Y", ys))))
-    for name in ("pick", "name", "areas", "store"):
+    for name in ("pick", "name", "areas", "shade", "store"):
         emit(f"edges_{name}", (here / f"edges_{name}.slang").read_text())
+    # What shades narrow surfaces anew, as each kind of view does, and with images on them.
+    for name, defines in (("shade_images", "#define VIEW_IMAGES\n"), ("shade_lit", "#define EDGES_LIT\n"), ("shade_lit_images", "#define EDGES_LIT\n#define VIEW_IMAGES\n")):
+        emit(f"edges_{name}", defines + '#include "edges_shade.slang"\n')
     emit("view_opaque_resolve", "#define VIEW_RESOLVE\n#define VIEW_OPAQUE_ONLY\n" + shallow + '#include "samples.slang"\n')
     emit("view_poison", "#define VIEW_RESOLVE\n#define VIEW_POISON_EXTERIOR\n" + lists)
     emit("view_poison_shade", ids + "#define VIEW_RESOLVE\n#define VIEW_POISON_EXTERIOR\n" + shallow)

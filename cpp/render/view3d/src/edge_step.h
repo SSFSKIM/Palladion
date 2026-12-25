@@ -10,16 +10,19 @@
 //      and which of them touch each pixel;
 //   3. "areas" finds which of them is nearest at each place, and of whom each surface has its light: of the pixel's own
 //      samples that see it, or of the nearest that does;
-//   4. "store" stores the pixel as the resolve does: four parts, each first of the surface that its sample sees, which add
+//   4. "shade" shades the surfaces that are narrower than a pixel at their own places, for the samples meet such a one at one
+//      height or pass it by;
+//   5. "store" stores the pixel as the resolve does: four parts, each first of the surface that its sample sees, which add
 //      up to the areas.
 //
-// Nothing is lit or shaded again, so the passes are the same for every kind of view: they read its triangles, and which of
-// them its samples see at which depth, and work on what it has stored. What is folded over the samples later lies over the
+// Nothing else is lit or shaded again, so but for the shading the passes are the same for every kind of view: they read its
+// triangles, and which of them its samples see at which depth, and work on what it has stored. What is folded over the samples later lies over the
 // parts as over any pixel's.
 //
 // A frame that differs nowhere pays the first two alone. The pools are sized as a view's others are: a frame that needs more is
 // drawn again, and never drawn otherwise. What a pixel gets follows from the frame alone, whatever order the threads work in.
 #pragma once
+#include <array>
 #include <cstddef>
 #include <memory>
 #include <span>
@@ -33,7 +36,7 @@ namespace palladion::render::view3d::edge_step {
 using U = std::uint32_t;
 
 /// Own slots after all of the node's, of which the first is `first`; and capacities after the node's.
-enum Slot : U { Tiles, Open, Picked, Triangles, Parts, kSlots };
+enum Slot : U { Tiles, Open, Picked, Triangles, Parts, Anew, kSlots };
 std::vector<graph::SlotTemplate> slots();
 std::vector<std::string> capacities();
 inline constexpr U kCapacities = 3;
@@ -46,7 +49,7 @@ struct Own {
   bool lit = false;
 };
 /// How many follow the resolve in the fragment, one after another.
-inline constexpr U kPasses = 8;
+inline constexpr U kPasses = 10;
 /// `resolve`: the uses that read surfaces, light and pictures are the resolve's own.
 std::vector<graph::PassTemplate> passes(const graph::NodeShape&, const Own&);
 
@@ -62,8 +65,10 @@ void put_counts(const graph::Sizes&, std::byte* to);
 void judge(graph::Judgement&, std::span<const std::byte> counts, U first);
 
 /// The pipelines, one after another in the executable. The modules are of a library of their own.
-inline constexpr U kPipelines = 5;
-void add_pipelines(graph::Executable&);
+inline constexpr U kPipelines = 6;
+void add_pipelines(graph::Executable&, bool lit);
+/// Of those the modules that shade, each with the one for surfaces with images: for images_step::with_images.
+std::span<const std::array<std::shared_ptr<const gpu::ShaderModule>, 2>> image_modules();
 /// `frame`: the bytes of the records before abi::EdgeFrame. The pipelines are kPipelines of them.
 void record(graph::RecordContext&, U pass, const Own&, std::uint64_t frame, std::span<gpu::Pipeline* const>);
 

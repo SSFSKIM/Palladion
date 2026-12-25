@@ -12,7 +12,7 @@ struct Edges {
     EdgeFrame* frame;
     EdgeCounts* counts;
     uint2* tiles;         // of each its pixels whose samples differ
-    EdgeList* open;
+    EdgeList* open;       // the open tiles; after the naming, the surfaces to shade anew
     EdgeList* pixels;
     uint* triangles;      // of each tile the EdgePlanes, and then which of them touch each pixel
     EdgeParts* parts;

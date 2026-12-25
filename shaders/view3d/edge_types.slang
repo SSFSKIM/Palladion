@@ -77,6 +77,15 @@ struct EdgeShare {
     uint draw() { return of >> 8u; }
 };
 EdgeShare shareOf(uint2 places, uint by, uint lent, uint draw, float depth) { return { places, by | lent << 4u | draw << 8u, depth }; }
+// A surface that is to be shaded anew, at its own places (edges_shade.slang), after their list.
+struct EdgeAnew {
+    uint pixel;  // which of the EdgePixels, 26 bits; and the sample whose light it has till then, and what arrives there: x and y of its
+                 // pixel from this one, one more, two bits each, and which of its four
+    uint share;  // its EdgeShare, and where its four words of light lie, both by fours of words from the first share on
+    uint light;
+    uint id;     // the triangle that has most of it
+};
+EdgeAnew* anewOf(EdgeList* list) { return (EdgeAnew*)(list + 1); }
 // A triangle over its tile: a side is a function of (x, y, 1), in pixels from the tile's corner, not below zero inside,
 // and `z` the raster's depth.
 struct EdgePlane {

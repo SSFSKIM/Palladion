@@ -5,7 +5,8 @@
 #include "light/lamps.slang"
 #include "shadows/arrives.slang"
 // VIEW_AROUND: a kernel of a frame with light from all round, which is apart so that another frame's pays nothing for it.
-#if defined(VIEW_AROUND) || defined(VIEW_LIT_THROUGH)
+// VIEW_ANY_ROUND: one of a frame with or without it.
+#if defined(VIEW_AROUND) || defined(VIEW_LIT_THROUGH) || defined(VIEW_ANY_ROUND)
 #define VIEW_ALL_ROUND
 #include "sky/parts.slang"
 #endif
