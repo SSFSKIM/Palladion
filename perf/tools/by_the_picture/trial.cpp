@@ -172,7 +172,7 @@ static std::vector<uint8_t> bytes(const Image& i) { std::vector<uint8_t> o(i.c.s
   return o; }
 
 static Rule rule(const Opt& o) {
-  Rule r; std::string b = o.str("bend", "bounds"); r.tau = o.num("tau", .25); r.adaptive = o.num("adaptive", 1); r.tiles = int(o.num("tiles", 64)); r.tile = o.num("tile", .25); r.busy = o.num("busy", 4); r.steep = o.num("steep", 16); r.los = o.num("los", 0); r.outside = o.num("outside", 0); r.margin = o.num("margin", 1e-3); r.slide = int(o.num("slide", 0)); r.scale = o.num("scale", 1); r.least = o.num("least", 1); r.step = int(o.num("step", 1)); r.places = int(o.num("places", 4)); r.bend = b;
+  Rule r; std::string b = o.str("bend", "bounds"); r.tau = o.num("tau", .25); r.adaptive = o.num("adaptive", 1); r.tiles = int(o.num("tiles", 64)); r.tile = o.num("tile", .25); r.busy = o.num("busy", 4); r.steep = o.num("steep", 16); r.grade = o.num("grade", .25); r.los = o.num("los", 0); r.outside = o.num("outside", 0); r.margin = o.num("margin", 1e-3); r.slide = int(o.num("slide", 0)); r.scale = o.num("scale", 1); r.least = o.num("least", 1); r.step = int(o.num("step", 1)); r.places = int(o.num("places", 4)); r.bend = b;
   if (b == "page") r = [&] { r.curve = false; r.around = false; r.widths = {1}; return r; }();             // the tile's own second difference, at the table's points
   if (b == "two") { r.curve = false; r.around = false; r.widths = {1, 1 / 64.}; }                          // and a small one
   if (b == "two-around") { r.curve = false; r.places = 1; r.widths = {1, 1 / 64.}; }                       // the most of the tiles around
@@ -247,6 +247,18 @@ static void cracks(const Opt& o) {
     }
   }
   printf("%-14s bend %s slide %d margin %g: %ld edges, %ld points, %ld off the neighbour's points, %ld stretches of line that differ, widest %.3g cells | edges by difference of level (with a crack):", s->name.c_str(), o.str("bend", "bounds").c_str(), int(o.num("slide", 0)), o.num("margin", 1e-3), edges, points, bad, gaps, widest); for (auto [d, n] : diff) printf(" %d:%ld(%ld)", d, n, wrong[d]); printf("\n");
+}
+
+static void covered(const Opt& o) {  // is L ever above the level of the patch that was chosen there?
+  auto s = make(o.str("surface", "storm")); Cam c = s->cam(int(o.num("path", 0)), o.num("at", 0)); Field f(*s, rule(o), s->time(0, o.num("at", 0)), {c}, int(o.num("H", 1080))); auto ids = f.patches(); long over = 0; double most = 0, mu = 0, mv = 0; int mn = 0; double steep = 0;
+#pragma omp parallel for schedule(dynamic, 16) reduction(+ : over)
+  for (size_t x = 0; x < ids.size(); x++) { auto [n, a, b] = ids[x]; int st = kTop - n, half = st > 0 ? st - 1 : 0; double row[33][33]; int m = st > 0 ? 32 : 16; for (int r = 0; r <= m; r++) for (int q = 0; q <= m; q++) { double l = f.level<double>(((a * m + q) << (st > 0 ? half : st)), ((b * m + r) << (st > 0 ? half : st))); row[r][q] = l; if (l > n) { over++;
+#pragma omp critical
+      if (l - n > most) most = l - n, mn = n, mu = std::ldexp(double((a * m + q) << half), -kUnit), mv = std::ldexp(double((b * m + r) << half), -kUnit); } }
+    double k = 0; for (int r = 0; r < m; r++) for (int q = 0; q < m; q++) k = std::max({k, std::fabs(row[r][q + 1] - row[r][q]), std::fabs(row[r + 1][q] - row[r][q])});
+#pragma omp critical
+    steep = std::max(steep, k * m / 16); }
+  printf("%-14s %zu patches; L above the patch's level at %ld places, by %.3f at most (level %d at %.6f %.6f); steepest change of L: %.2f levels a cell\n", s->name.c_str(), ids.size(), over, most, mn, mu, mv, steep);
 }
 
 static void slides(const Opt& o) {  // does a point jump? the camera is moved by ever smaller steps, and the largest move of a point is told in cells
@@ -327,11 +339,15 @@ static void moved(const Opt& o) {
   }
   auto T = shaded(q, truth, .3); auto tell = [&](const char* what, const std::vector<Start>& a, double lift) { auto D = shaded(m, a, lift); long k = 0, wrong = 0, miss = 0; for (size_t i = 0; i < N; i++) { if (truth[i].px <= 0 || dot(truth[i].n, kSun) <= 0) continue; k++; wrong += D[i] && !T[i]; miss += T[i] && !D[i]; } printf("%-14s   shadow rays from %s, lifted %.2f pixels (%.2f of the tolerance): dark where it is light %.3f%%, light where it is dark %.3f%% of the lit side\n", s->name.c_str(), what, lift, lift / f.r.tau, 100. * wrong / k, 100. * miss / k); };
   for (size_t i = 0; i < N; i++) { outer[i] = mv[i]; if (mv[i].px > 0) outer[i].p = mv[i].p + mv[i].n * std::max(0., dot(plain[i].p - mv[i].p, mv[i].n)); }  // the outer of the two
+  std::string out = o.str("out", ""); if (!out.empty()) {  // sunlight alone, one place a pixel
+    auto draw = [&](const char* name, const std::vector<Start>& a, const std::vector<uint8_t>& dark) { std::vector<uint8_t> im(N * 3, 90); for (size_t i = 0; i < N; i++) if (a[i].px > 0) { double g = dark[i] ? 0 : std::max(0., dot(a[i].n, kSun)); im[3 * i] = im[3 * i + 1] = im[3 * i + 2] = uint8_t(code(.02 + .9 * g)); } png(out + "/sun-" + name + ".png", W, H, im); };
+    draw("exact", truth, T); draw("moved", mv, shaded(m, outer, .125 * f.r.tau)); draw("triangles", plain, shaded(m, plain, .02 * f.r.tau));
+  }
   for (double l : {.02, .06, .125, .25}) tell("the outer of both", outer, l * f.r.tau);
   for (double l : {.02, .06, .125, .25, .5}) tell("the triangle", plain, l * f.r.tau); for (double l : {0., .125, .25, .5, 1., 2.}) tell("the moved hit", mv, l * f.r.tau);
 }
 
 int main(int c, char** v) {
   Opt o; for (int i = 2; i < c; i++) { std::string a = v[i]; size_t e = a.find('='); o.m[a.substr(0, e)] = e == std::string::npos ? "1" : a.substr(e + 1); } std::string m = c > 1 ? v[1] : "";
-  if (m == "still") still(o); else if (m == "cracks") cracks(o); else if (m == "slides") slides(o); else if (m == "motion") motion(o); else if (m == "moved") moved(o); else { fprintf(stderr, "still, cracks, slides, moved or motion\n"); return 2; }
+  if (m == "still") still(o); else if (m == "cracks") cracks(o); else if (m == "slides") slides(o); else if (m == "motion") motion(o); else if (m == "moved") moved(o); else if (m == "covered") covered(o); else { fprintf(stderr, "still, cracks, slides, moved or motion\n"); return 2; }
 }

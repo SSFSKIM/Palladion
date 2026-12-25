@@ -22,21 +22,22 @@ struct Rule {
   double busy = 4;              // and until a tile has under 2^busy cells across: a table point then costs little beside the points it decides
 
   double tau = .25, least = 1.;  // aim in pixels; smallest cell in pixels
+  double grade = .25;            // a cell may be wider than another by this part of the way between them; 0: no such rule
   double steep = 16;
   double scale = 1;              // multiplies the measured error
   bool los = false;              // error along the line of sight doesn't count
-  double outside = 0;            // levels of tolerance given away outside the picture
+  double outside = 0;            // outside the picture tolerance and smallest cell grow to 2^outside times
   double margin = 1e-3;
   int slide = 0;                 // 0: toward where the coarser point itself stands. 1: L read once (the page). 2: L read again at arrival (the advisor)
   int K() const { return step == 1 ? 11 : 6; }
 };
 
-struct Corner { V3 p, n; float alpha = 0, size = 0, small = 0, y[kMaxK]; };  // size, small: the longest and the shortest way to a table point beside it
+struct Corner { V3 p, n; float alpha = 0, size = 0, small = 0, y[kMaxK]; };  // size: the longest way to a table point beside it. small: the same without a jump on one side, for the smallest cell
 
 struct Field {
   const Surface& s; Rule r; double t = 0; std::vector<Cam> cams; int H = 1080; int q;  // 2^q tiles to a unit of (u, v)
   double halfdiag = .6;
-  struct Shard { std::mutex m; std::unordered_map<uint64_t, std::unique_ptr<Corner>> c; std::unordered_map<uint64_t, std::array<float, kMaxK>> t; };
+  struct Shard { std::mutex m; std::unordered_map<uint64_t, std::unique_ptr<Corner>> c; std::unordered_map<uint64_t, std::array<float, kMaxK>> t, w; };
   mutable std::vector<Shard> shards = std::vector<Shard>(256); mutable std::atomic<long> evals{0}, bounds{0}, corners{0}; uint64_t stamp;
   mutable long asked[256][8] = {};  // by thread: how often L is asked, and how many table levels that reads
   long total(int k) const { long n = 0; for (auto& a : asked) n += a[k]; return n; }
@@ -86,17 +87,31 @@ struct Field {
     std::array<float, kMaxK> o{}; for (int i = 0; i < r.K(); i++) o[i] = float(y[i]);
     std::lock_guard<std::mutex> l(S.m); S.t[k] = o; return o;
   }
-  std::unique_ptr<Corner> build(int j, int64_t a, int64_t b) const {
-    auto c = std::make_unique<Corner>(); double w = tile_width(j), u = a * w, v = b * w; int64_t na = across(j), nb = down(j); corners++;
-    c->p = s.at(u, v, 0, t); evals++; double z = 0, zs = 1e30;
-    for (auto [da, db] : {std::pair{1, 0}, {-1, 0}, {0, 1}, {0, -1}}) { double x = u + da * w, y = v + db * w; if (!s.cu && (x < 0 || x > s.ru)) continue; if (!s.cv && (y < 0 || y > s.rv)) continue; double l = len(s.at(x, y, 0, t) - c->p); z = std::max(z, l); if (l > 0) zs = std::min(zs, l); }
-    c->size = float(z); c->small = float(std::min(z, zs)); double y[kMaxK]; for (double& x : y) x = -1e9; const int K = r.K();
+  // What a table point says before its neighbours are heard: the most of the four tiles around it.
+  std::array<float, kMaxK> own(int j, int64_t a, int64_t b) const {
+    int64_t na = across(j), nb = down(j); if (s.cu && a == na) a = 0; if (s.cv && b == nb) b = 0; uint64_t k0 = key(j, a, b); Shard& S = shards[(k0 * 0x9E3779B97F4A7C15ull) >> 56];
+    { std::lock_guard<std::mutex> l(S.m); auto it = S.w.find(k0); if (it != S.w.end()) return it->second; }
+    const int K = r.K(); std::array<float, kMaxK> y; y.fill(-1e9f);
     if (r.around) {
       for (int da = -1; da < 1; da++) for (int db = -1; db < 1; db++) {
         int64_t x = a + da, q2 = b + db; if (s.cu) x = (x + na) % na; else if (x < 0 || x >= na) continue; if (s.cv) q2 = (q2 + nb) % nb; else if (q2 < 0 || q2 >= nb) continue;
-        auto m = tile(j, x, q2); for (int k = 0; k < K; k++) y[k] = std::max(y[k], double(m[k]));
+        auto m = tile(j, x, q2); for (int k = 0; k < K; k++) y[k] = std::max(y[k], m[k]);
       }
-    } else measure(u, u, v, v, j, 1, y);
+    } else { double z[kMaxK], u = a * tile_width(j), v = b * tile_width(j); measure(u, u, v, v, j, 1, z); for (int k = 0; k < K; k++) y[k] = float(z[k]); }
+    std::lock_guard<std::mutex> l(S.m); S.w[k0] = y; return y;
+  }
+  std::unique_ptr<Corner> build(int j, int64_t a, int64_t b) const {
+    auto c = std::make_unique<Corner>(); double w = tile_width(j), u = a * w, v = b * w; int64_t na = across(j), nb = down(j); corners++;
+    c->p = s.at(u, v, 0, t); evals++; double z = 0, side[2] = {1e30, 1e30};
+    for (auto [da, db] : {std::pair{1, 0}, {-1, 0}, {0, 1}, {0, -1}}) { double x = u + da * w, y = v + db * w; if (!s.cu && (x < 0 || x > s.ru)) continue; if (!s.cv && (y < 0 || y > s.rv)) continue; double l = len(s.at(x, y, 0, t) - c->p); z = std::max(z, l); side[da ? 0 : 1] = std::min(side[da ? 0 : 1], l); }
+    c->size = float(z); c->small = float(std::min(z, std::max(side[0], side[1]))); double y[kMaxK]; const int K = r.K(); { auto m = own(j, a, b); for (int k = 0; k < K; k++) y[k] = m[k]; }
+    if (r.grade > 0) {  // cells may widen only so fast with the way from a place that needs fine ones, or points between would have slid off it: h here <= h there + grade * way
+      const int R = j ? 2 : 12; for (int db = -R; db <= R; db++) for (int da = -R; da <= R; da++) {
+        int64_t x = a + da, q2 = b + db; if (!da && !db) continue; if (s.cu) x = (x + na) % na; else if (x < 0 || x > na) continue; if (s.cv) q2 = (q2 + nb) % nb; else if (q2 < 0 || q2 > nb) continue;
+        double way = r.grade * std::max(std::abs(da), std::abs(db)) * w; if (way >= width(0, j)) continue; auto m = own(j, x, q2);
+        for (int k = 0; k < K; k++) { double h = width(k, j) - way; if (h <= 0) break; double g = std::log2(width(0, j) / h) / r.step; int i = std::min(int(g), K - 1); double e = i < K - 1 ? m[i] + (m[i + 1] - m[i]) * (g - i) : m[K - 1] - (g - i) * r.step; y[k] = std::max(y[k], e); }
+      }
+    }
     double low = std::log2(1e-5 * z + 1e-12); y[K - 1] = std::max(y[K - 1], low); for (int k = K - 2; k >= 0; k--) y[k] = std::max(y[k], y[k + 1] + .5 * r.step);  // wider never misses less
     for (int k = 0; k < K; k++) c->y[k] = float(y[k]);
     if (r.los) {
@@ -120,7 +135,7 @@ struct Field {
     R best = R(1e30); px = R(1e30);
     for (const Cam& c : cams) {
       V3 g = p - c.eye; R x = R(g.x), y = R(g.y), z = R(g.z), d = std::max(R(std::sqrt(x * x + y * y + z * z)), R(1e-3)); R size = d * R(c.tan2 / H), tol = R(r.tau) * size;
-      if (r.outside > 0) { R co = (x * R(c.f.x) + y * R(c.f.y) + z * R(c.f.z)) / d, a = std::acos(std::clamp(co, R(-1), R(1))) - edge(c); tol *= std::exp2(R(r.outside) * std::clamp(a / R(.35), R(0), R(1))); }
+      if (r.outside > 0) { R co = (x * R(c.f.x) + y * R(c.f.y) + z * R(c.f.z)) / d, a = std::acos(std::clamp(co, R(-1), R(1))) - edge(c); a = std::exp2(R(r.outside) * std::clamp(a / R(.35), R(0), R(1))); tol *= a; size *= a; }
       if (r.los) { R co = std::fabs(x * R(n.x) + y * R(n.y) + z * R(n.z)) / d, a = std::asin(std::clamp(co, R(0), R(1))); a = std::max(a - alpha, R(0)); tol /= std::max(std::cos(a), R(.05)); }  // a: how far the line of sight is from lying in the surface
       best = std::min(best, tol); px = std::min(px, size);
     }
@@ -169,16 +184,16 @@ struct Field {
       }
       double rad = 0; for (auto& x : P) rad = std::max(rad, len(x - m)); double tol = 1e30, px = 1e30, dn = 1e30, df = 1e30;
       for (const Cam& cam : cams) {
-        double d = len(m - cam.eye), dm = std::max(d - rad, 1e-3), z = r.tau * dm * cam.tan2 / H; dn = std::min(dn, dm); df = std::min(df, d + rad); px = std::min(px, dm * cam.tan2 / H);
+        double d = len(m - cam.eye), dm = std::max(d - rad, 1e-3), z = r.tau * dm * cam.tan2 / H; dn = std::min(dn, dm); df = std::min(df, d + rad); double wide = 1;
         double ang = d > rad ? std::asin(std::min(1., rad / d)) : M_PI;
-        if (r.outside > 0) z *= std::exp2(r.outside * std::clamp((std::acos(std::clamp(dot(m - cam.eye, cam.f) / std::max(d, 1e-9), -1., 1.)) - ang - edge(cam)) / .35, 0., 1.));
+        if (r.outside > 0) wide = std::exp2(r.outside * std::clamp((std::acos(std::clamp(dot(m - cam.eye, cam.f) / std::max(d, 1e-9), -1., 1.)) - ang - edge(cam)) / .35, 0., 1.)); z *= wide; px = std::min(px, dm * cam.tan2 / H * wide);
         if (r.los) { V3 nn = unit(N[0] + N[1] + N[2] + N[3]); double spread = 0, l = 1; for (auto& x : N) spread = std::max(spread, std::acos(std::clamp(dot(unit(x), nn), -1., 1.))), l = std::min(l, len(x)); double co = std::fabs(dot(m - cam.eye, nn)) / std::max(d, 1e-9) * l, A = std::max(std::asin(std::clamp(co, 0., 1.)) - al - (ang + spread), 0.); z /= std::max(std::cos(A), .05); }
         tol = std::min(tol, z);
       }
       double Whi = j < r.deepest ? std::clamp(S / (r.tile * dn) - 1, 0., 1.) : 0, Wlo = j < r.deepest ? std::clamp(s0 / (r.tile * df) - 1, 0., 1.) : 0;
       double hi = from<double>(y, tol, px, T, j);
       if (j < r.deepest) {
-        double far = r.tau * df * std::exp2(std::max(r.outside, 0.)) * (r.los ? 20 : 1) * widest() / H, lo = std::max(from<double>(yl, far, df * widest() / H, t0, j), 0.), c0 = 4 - q - j - r.busy;
+        double far = r.tau * df * std::exp2(std::max(r.outside, 0.)) * (r.los ? 20 : 1) * widest() / H, lo = std::max(from<double>(yl, far, df * widest() / H * std::exp2(std::max(r.outside, 0.)), t0, j), 0.), c0 = 4 - q - j - r.busy;
         Whi = std::max(Whi, std::clamp(hi + c0, 0., 1.)); Wlo = std::max(Wlo, std::clamp(lo + c0, 0., 1.));
       }
       if (Wlo < 1 && hi > n) return true;
