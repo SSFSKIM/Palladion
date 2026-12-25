@@ -5,13 +5,14 @@
 // ocioTableAt.
 #pragma once
 #include "views.slang"
-float shownDecode(float x) { return x <= 0.04045 ? x / 12.92 : pow((x + 0.055) / 1.055, 2.4); }
-float shownReinhard(float x) { return clamp(x * (1.0 + x / 16.0) / (1.0 + x), 0.0, 1.0); }
+#include "overlay_over.slang"
+// The view transform to linear light over sRGB's primaries, as compose_step.slang has it.
 float3 toneMap(float3 x) {
-    if (shownLook() == 1u) return float3(shownReinhard(x.x), shownReinhard(x.y), shownReinhard(x.z));
-    const float3 e = ocioViewTransform(shownLook(), x);
-    return float3(shownDecode(e.x), shownDecode(e.y), shownDecode(e.z));
+    if (shownLook() != 1u) return viewLight(shownLook(), x);
+    x = fromLight(x);
+    return clamp(x * (1.0 + x / 16.0) / (1.0 + x), 0.0, 1.0);
 }
+float exposureOfLook() { return 1.0; }
 #include "place_picture.slang"
 
 // A sample's four words: O.r O.g, O.b W, S.r S.g, S.b C.

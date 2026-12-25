@@ -51,6 +51,7 @@ static const Unused g = { nullptr, 0u };
 float3 viewLight(uint view, float3 x) { return x; }
 #define OWN_LOOK
 float3 toneMap(float3 x) { return lookLight(gLight.flags >> 8, x * gLight.exposure) / gLight.exposure; }
+float exposureOfLook() { return gLight.exposure; }
 #include "../regions/compose_step.slang"
 #include "../view3d/draw_code.slang"
 
@@ -89,7 +90,8 @@ Light lightAt(uint2 at, uint2 xy, bool inFrame) {
     const float2 bright = mostOf(places, shares);
     // What can't glow is most of a frame.
     if ((bright.x + LOOK_MOST * bright.y) * gLight.exposure <= gLight.level && all(ov.o == 0.0)) return to;
-    const float3 B = pixelPicture(places, shares, 1.0);
+    const Held held = { places };
+    const float3 B = pixelPicture(held, shares, 1.0, places.apart ? meanOf(held, shares, 1.0) : onlyOf(places.at[0]));
     to.plain = ov.a == 0.0 && all(ov.o == 0.0);
     const bool above = (gLight.flags & ABOVE) != 0u;
     to.all = (to.plain ? B : overlayOver(ov.o, ov.a, B, above)) * gLight.exposure;

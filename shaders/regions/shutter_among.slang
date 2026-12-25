@@ -181,9 +181,9 @@ void partsOf(Found found, uint v, CardPlaces places, out CardParts to) {
         float all_;
         c = float4(shownOf<true>(from, found.at, float2(0), {Take.All, float2(0), 0.0}, all_), 0);
 #else
-        float3 least, greatest;
+        float3 across, down;
         bool shows;
-        readAt<true>(from, found.at, c, d, least, greatest, shows);
+        readAt<true>(from, found.at, c, d, across, down, shows);
 #endif
         to.of[2] = Part(c, d, 0.0).packed();
         return;
