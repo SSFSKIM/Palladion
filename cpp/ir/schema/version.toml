@@ -65,4 +65,4 @@
 # 68: a fill or a stroke by a shader: ShaderPoint.Paint, a PaintUse of a Shader.
 # 69: an outline whose points go through one formula of numbers they bring (MappedPath).
 version = 69
-fingerprint = "3d96a06ce584057493c88a2998d6d300e35d9825ef5242d6e62451d7dd8b0ab7"
+fingerprint = "8cc0cdd5fed7ab25ad4d0ed6222b2b61e6906a375df444f8cc57e2d4e94cf1b5"
