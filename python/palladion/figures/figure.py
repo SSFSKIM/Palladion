@@ -455,6 +455,8 @@ class Figure:
         yaw, pitch = toward(np.einsum("nji,nj->ni", H, T.unit(to)))
         side, high, low = self.reach
         yaw, pitch = (v + m * look(k) + values.get(("gaze", ("dart", i)), 0.0) for i, (v, m, k) in enumerate(((yaw, side, "x"), (pitch, high, "y"))))
+        shut = np.clip(values.get(("face", ("number", "blink")), 0.0), 0.0, 1.0)  # under a lid that goes down an eye sinks too, so that half a blink shows no white alone
+        pitch = pitch * (1 - .75 * shut) - .10 * shut
         yaw, pitch = _within(yaw, 1.08 * side, 1.08 * side), _within(pitch, 1.1 * low, 1.1 * high)
         d = np.stack([np.sin(yaw) * np.cos(pitch), -np.cos(yaw) * np.cos(pitch), np.sin(pitch)], 1)
         d, r = np.einsum("nij,nj->ni", H, d), 1 / far

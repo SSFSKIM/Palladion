@@ -46,7 +46,7 @@ belly = ["MSTR-Hips", 0.0, -0.14, 1.0]
 
 [hangs]                                        # what hangs from her: how far each bone of it gives toward the ground, and how much of that at rest
 ponytail = { bones = ["FK-Hair_Ponytail1", "FK-Hair_Ponytail2", "FK-Hair_Ponytail3", "FK-Hair_Ponytail4"], gives = [0.30, 0.28, 0.26, 0.24], falls = 0.6 }
-strand = { bones = ["FK-Hair_Strand1", "FK-Hair_Strand2"], gives = [0.35, 0.35] }
+strand = { bones = ["FK-Hair_Strand1", "FK-Hair_Strand2"], gives = [0.10, 0.20] }
 scarf = { bones = ["FK-Scarf1", "FK-Scarf2", "FK-Scarf3"], gives = [0.10, 0.30, 0.30], falls = 0.0 }
 
 [stands]                                       # how she stands when nothing is said
