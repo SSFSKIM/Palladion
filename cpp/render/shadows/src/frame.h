@@ -1,5 +1,6 @@
 // What a node's kernels read of the frame: trace.slang's records.
 #pragma once
+#include <array>
 #include <cstdint>
 #include <cstddef>
 #include <span>
@@ -17,8 +18,9 @@ inline constexpr std::uint32_t kPoints = 256, kMoments = 8;
 
 struct CastLamp {
   float at[3];
-  std::uint32_t kind;  // 0 a sun, 1 a rectangle, 2 one that shines both ways
-  float u[3], half_u, v[3], half_v, away[3], pad;
+  std::uint32_t kind;  // 0 a sun, 1 a rectangle, 2 one that shines both ways, 3 a ball
+  float u[3], half_u, v[3], half_v, away[3];
+  std::uint32_t inside;  // its bit among put_insides' words, where it stands in something
 };
 static_assert(sizeof(CastLamp) == 64);
 struct CastPoint {
@@ -33,8 +35,8 @@ struct Frame {
   float glass_hi[3];
   std::uint32_t moves;  // bytes from here to put_after's second part
   std::uint32_t sheer;  // whether anything translucent casts
+  std::uint32_t reach, insides;  // bytes from here to put_reach's words, and to put_insides'; 0: none
   std::uint32_t answers;  // bytes from here to put_answers' words, or 0
-  std::uint32_t pad[2];
   CastLamp lamp[kMoments][kNodeLamps];
   CastPoint point[2][kPoints];
 };
@@ -71,6 +73,18 @@ std::size_t after_bytes(const view3d::Takes& taken, const Movers& m, std::size_t
 std::size_t put_after(const scene::FrameDescription&, const view3d::FrameData*, std::uint32_t step, const view3d::Takes& taken, const Movers& m,
                       std::span<const std::uint32_t> chunks, const view3d::Copies* copies, Frame&, std::byte* base);
 
+/// The numbers of the draws that some of a node's lamps stand in, each with the lamps' bits (CastLamp::inside): empty where none
+/// of them stands in anything. And their words, one for each draw of the frame: how many bytes, a multiple of 16; written.
+std::vector<std::array<std::uint32_t, 2>> insides(const scene::Scene3&, const std::vector<std::uint32_t>& lamps);
+std::size_t insides_bytes(std::uint32_t draws);
+void put_insides(std::span<const std::array<std::uint32_t, 2>>, std::byte* to);
+
+/// Which of a node's lamps are for what: `chunks`, view3d::chunk_draws', with their bits in the place of a draw's number
+/// (trace.slang, lightsOf), and all of them of a copy's; empty where each is for everything.
+std::vector<std::uint32_t> lights_of(const scene::Scene3&, std::span<const std::uint32_t> lamps, std::span<const std::uint32_t> chunks);
+/// Whether some of the lamps are not for everything.
+bool lights_some(const scene::Scene3&, std::span<const std::uint32_t> lamps);
+
 /// The draws that answer light by colours of their own (scene::answers_light): their colours step where a shadow's edge is, so
 /// what is left of its grain shows, and they may shine where the lamp stands behind them. Those are asked from its side.
 std::vector<std::uint32_t> answering(const scene::Scene3&);
@@ -94,5 +108,22 @@ bool copies_moved(const scene::Scene3&, std::uint32_t step, std::uint32_t from);
 void put_carries(const scene::Scene3&, std::uint32_t step, std::uint32_t from, std::byte* to);
 void put_was(const view3d::SurfaceCamera& first, const scene::Scene3&, std::uint32_t step, std::uint32_t from,
              std::span<const std::uint32_t> chunks, const view3d::Copies* copies, std::byte* to);
+
+/// What a node of the graph is told of all this, so that its key says what its answer hangs on.
+ir::Hash hash_of(const void* data, std::size_t bytes);
+/// What put_lamps gives, but for the camera and the points; what the lamps stand in, and what each lights.
+ir::Hash lamps_hash(const scene::FrameDescription&, const Asked&);
+struct Reads {
+  ir::Hash through{};  // what the translucent casters take, for the nodes that have some; none where nothing translucent casts
+  ir::Hash moving{};   // where what moves is, at each step; none where nothing does or the view asks for one step alone
+  bool copies = false;  // whether copies move, whose places the product of engine.copies has
+};
+Reads reads_of(const scene::FrameDescription&, std::span<const CastScenes>, std::uint32_t step, bool whole);
+/// The ports of what is in the way of a node's lamps and of the copies' places. The second throws std::invalid_argument where the frame
+/// needs a node that is not there.
+std::vector<graph::Input> inputs_of(const CastScenes&), copies_of(const Reads&, std::span<const CastScenes>);
+
+/// placed.cpp's part of register_shadows.
+void register_placed(graph::Registry&);
 
 }  // namespace palladion::render::shadows

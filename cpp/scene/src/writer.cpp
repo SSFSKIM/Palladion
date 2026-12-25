@@ -409,9 +409,19 @@ std::shared_ptr<Copied> Writer::copied(std::uint32_t i, const Rows3& rows) const
   const eval::NodePrep::CopiesPrep& c = *prep(rows.node).copies;
   auto out = std::make_shared<Copied>();
   out->child = prep(i).child;
-  constexpr std::array ids{P::BaseColor, P::Metalness, P::Roughness, P::Emission};
-  for (std::uint32_t k = 0; k < c.look_of.size(); ++k)
-    if (c.look_of[k].first == i) out->own[std::size_t(std::find(ids.begin(), ids.end(), c.look_of[k].second) - ids.begin())] = k, out->looks = rows.looks;
+  constexpr std::array ids{P::BaseColor, P::Metalness, P::Roughness, P::Emission, P::Opacity};
+  const std::int32_t shader = prep(i).shader;
+  for (std::uint32_t k = 0; k < c.look_of.size(); ++k) {
+    const auto [node, property] = c.look_of[k];
+    if (node == i) {
+      out->own[std::size_t(std::find(ids.begin(), ids.end(), property) - ids.begin())] = k, out->looks = rows.looks;
+    } else if (shader >= 0 && property == P::ShaderElement && prep(node).parent == shader) {
+      const auto [first, size] = o_.shaders->words(std::uint32_t(shader), node);
+      for (std::uint32_t x = 0; x < size; ++x) out->params.push_back({first + x, k, x});
+      out->looks = rows.looks;
+    }
+  }
+  std::ranges::sort(out->params, {}, &Copied::Param::word);
   return out;
 }
 
@@ -3298,9 +3308,8 @@ void Writer::tier1_opening(const Scene& s0) {
   // Nothing of it changes in the frame.
   scene3_ = std::make_shared<Scene3>();
   boxes_ = std::ranges::any_of(o_.lights, [&](std::uint32_t i) {
-    const S::LightKind kind = prep(i).light;
-    return kind != S::LightKind::Directional && kind != S::LightKind::Rectangle;
-  });
+    return !ir::is_lamp(prep(i).light) || prep(i).stands_in >= 0;
+  }) || !e_.lamp_reach.sort.empty();
   Scene3& t = *scene3_;
   for (std::uint32_t x = 0; x < o_.parts3.parts.size(); ++x) {
     if (shares_run3(x)) {
@@ -3491,9 +3500,18 @@ std::shared_ptr<const Scene3> Writer::tier1() {
   if (t.develops()) t.air_look = e_.look;
   if (shows_light(t)) {
     if (sky3_.empty()) light = light_->done();
+    if (eval::FrameReach reach(e_, light.lamps); reach.asks()) {
+      t.each_draw([&](std::uint32_t k, const Draw3& d) { reach.add(drawn_[k].node, d.domain == S::RadiometricDomain::SceneReferred, d.casts_shadows); });
+      for (std::size_t c = 0; c < t.cards.size(); ++c) reach.add(cards3_[c].node, t.cards[c].domain == S::RadiometricDomain::SceneReferred, false);
+      reach.done();
+      t.draw_lamps = std::move(reach.rows), t.lamps_of = std::move(reach.of);
+    }
     for (eval::FrameLight::Lamp& l : light.lamps) {
       const eval::NodePrep& p = prep(l.node);
       t.lamps.push_back({p.light, p.angular_size, p.width, p.height, p.two_sided, p.casts_shadows, std::move(l.value)});
+      if (p.stands_in >= 0 && p.casts_shadows)
+        for (std::uint32_t k = 0; k < drawn_.size(); ++k)
+          if (eval::is_under(e_.nodes, drawn_[k].node, p.stands_in)) t.lamps.back().stands_in.push_back(k);
       if (o_.shaders)
         if (const auto named = o_.shaders->lamps.find(l.node); named != o_.shaders->lamps.end()) t.lamps.back().named = named->second;
     }
@@ -3556,6 +3574,7 @@ std::optional<Draw3> Writer::draw3d(const Scene& sc, std::uint32_t i) {
     d.translucent = d.translucent || m.alpha;
     if (m.alpha) d.material.base_color[3] = f32(n.opacity);  // held to 0 .. 1 once the image's is multiplied in
   }
+  d.translucent = d.translucent || p.lets_through;
   if (p.shader >= 0) {
     d.material.emission = {0, 0, 0};
     d.shader = material_at(*o_.shaders, std::uint32_t(p.shader), [&](std::uint32_t v, S::PropertyId, std::uint32_t x) {
@@ -3579,8 +3598,8 @@ std::optional<Draw3> Writer::draw3d(const Scene& sc, std::uint32_t i) {
     const auto& rgb = n[P::CutColor];
     if (p.body && (p.base.states(std::size_t(P::CutColor)) || p.track[std::size_t(P::CutColor)] >= 0)) d.cut_color = Vec3{f32(rgb[0]), f32(rgb[1]), f32(rgb[2])};
   }
-  d.casts_shadows = p.casts_shadows && d.domain == S::RadiometricDomain::SceneReferred;
-  d.glass = d.translucent && d.domain == S::RadiometricDomain::SceneReferred && e_.never_opaque(i);
+  d.casts_shadows = p.casts_shadows && !p.lets_through && d.domain == S::RadiometricDomain::SceneReferred;
+  d.glass = d.translucent && d.domain == S::RadiometricDomain::SceneReferred && (p.lets_through || e_.never_opaque(i));
   return d;
 }
 
@@ -3599,6 +3618,15 @@ std::optional<Density> Writer::density(const Scene& s0, std::uint32_t i) {
   a.amount = f32(std::max(n[P::Strength][0], 0.) * of);
   a.shape[0] = a.kind == Density::Kind::Haze ? p.density.height : p.density.core;
   a.entity = p.entity;
+  if (a.kind == Density::Kind::Shader) {
+    a.color = {}, a.amount = f32(clamp01(n[P::Strength][0]) * opacity), a.shape[0] = float(p.density.divide);
+    a.boxed = p.density.boxed, a.low = p.density.low, a.high = p.density.high;
+    if (!(a.amount > 0)) return std::nullopt;
+    a.shader = material_at(*o_.shaders, std::uint32_t(p.shader), [&](std::uint32_t v, S::PropertyId, std::uint32_t x) {
+      return n.paints->shader[std::size_t(std::lower_bound(p.shader_values.begin(), p.shader_values.end(), v) - p.shader_values.begin())][x];
+    });
+    return a;
+  }
   if (!(a.amount > 0) || (!a.covers && a.color == Vec3{})) return std::nullopt;  // a NaN shows nothing
   return a;
 }

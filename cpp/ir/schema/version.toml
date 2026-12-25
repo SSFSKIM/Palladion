@@ -62,6 +62,12 @@
 # 66: a background that changes (Composition.background_of), a stroke's width at each point of an outline whose points
 #     move (PathVerbs.widths), and time of its own for a node and all below it (Node.shown_frame, Node.own_time).
 # 67: a painted surface: ShaderPoint.PaintedSurface, Shader.lamps, BakedShader.lamps.
-# 68: solids cut open: Cutter and CutterShape, Node.cut_by, Surface.body, Surface.body_with and CutColor.
-version = 68
-fingerprint = "c17ddeb6d781c0e1aaa9628eaf16a6f9932124eb83e704b97448b694b0fe191c"
+# 68 (the number is given at the merge): 3D light. A lamp at a place: LightKind.Ball with LampRadius, ConeAngle and ConeSoftness, and
+#     Light.stands_in. What a lamp is for: Things, Light.lights and Light.casts. LightSpecular and LightDiffuse. A surface's Specular,
+#     Coat, CoatRoughness, Anisotropy, AnisotropyTurn, Sheen and SheenRoughness with their images, and Surface.strand and scale_tilt.
+#     What surfaces send on of the light: SentLight, Baked.sent_light and Surface.lights_others. In a snapshot the same.
+# 69 (the number is given at the merge): what a shader draws in space: ShaderPoint.AlongRay, DensityKind.Shader, Density.shader, low,
+#     high and detail.
+# 70 (the number is given at the merge): solids cut open: Cutter and CutterShape, Node.cut_by, Surface.body, Surface.body_with and CutColor.
+version = 70
+fingerprint = "0000000000000000000000000000000000000000000000000000000000000000"

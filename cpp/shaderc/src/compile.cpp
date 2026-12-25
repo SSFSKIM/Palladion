@@ -25,7 +25,9 @@ using Slang::ComPtr;
 using slang::TypeReflection;
 
 constexpr const char* kWrapperFile = "pld_wrapper.slang";
-
+/// How often a line of sight asks something in space that is no march: for whole, halves of it 14 times, and 6 more where it has no
+/// end (palladion.space, drawAlong).
+constexpr std::uint64_t kAskedRay = 21;
 
 std::string blob_text(slang::IBlob* b) { return b ? std::string(static_cast<const char*>(b->getBufferPointer()), b->getBufferSize()) : std::string(); }
 
@@ -184,7 +186,7 @@ class Job {
     take(d);
     if (!author) return out_->messages.empty() ? say("does not compile") : false;
     // A module of ours that sees both the author's names and the interfaces.
-    const std::string look = "import palladion.shader;\nimport \"" + main_ + "\";\n";
+    const std::string look = std::string(q_.space ? "import palladion.space;\n" : "import palladion.shader;\n") + "import \"" + main_ + "\";\n";
     seen_ = session_.loadModuleFromSourceString((ours_ + "pld_look").c_str(), (ours_ + "pld_look.slang").c_str(), look.c_str(), d.writeRef());
     take(d);
     if (!seen_) return out_->messages.empty() ? say("does not compile") : false;
@@ -207,8 +209,13 @@ class Job {
     if (q_.material) {
       const bool painted = is("IPaintedSurface");
       point_ = painted ? kPainted : kMaterial;
+      placed_ = is("ILitAtPlace");
       if (painted != is("ISurfaceMaterial")) return true;
       return say(q_.type_name + (painted ? " is an ISurfaceMaterial and an IPaintedSurface; it is one of them" : " is no ISurfaceMaterial and no IPaintedSurface, one of which a surface wears"));
+    }
+    if (q_.space) {
+      point_ = kAlongRay;
+      return is("IAlongRay") || say(q_.type_name + " is no IAlongRay, which something in space is: import palladion.space;");
     }
     const int of = is("IFrameEffect") + is("IFrameFilter") + (repeats_ = is("IFramePasses"));
     sized_ = is("IPassSize");
@@ -322,11 +329,13 @@ class Job {
   }
 
   /// The wrapper round the type, linked. Null after its message.
-  enum class Of { Near, Far, Passes };
+  enum class Of { Near, Far, Passes, Place, PlaceFar };
   ComPtr<slang::IComponentType> linked(Of of) {
-    const Kernel kernel{point_, format_, main_, q_.type_name, q_.frame_height, repeats_, sized_};
-    const std::string text = of == Of::Passes ? passes_wrapper(kernel, out_->fields) : wrapper(kernel, out_->fields, of == Of::Far);
-    const std::string name = of == Of::Passes ? "passes" : of == Of::Far ? "far" : "near";
+    const Kernel kernel{point_, format_, main_, q_.type_name, q_.frame_height, repeats_, sized_, placed_};
+    const bool place = of == Of::Place || of == Of::PlaceFar;
+    const std::string text = of == Of::Passes ? passes_wrapper(kernel, out_->fields) : place ? place_wrapper(kernel, out_->fields, of == Of::PlaceFar) : wrapper(kernel, out_->fields, of == Of::Far);
+    static constexpr const char* names[] = {"near", "far", "passes", "place", "place_far"};
+    const std::string name = names[int(of)];
     ComPtr<slang::IBlob> d;
     slang::IModule* m = session_.loadModuleFromSourceString((ours_ + "pld_" + name).c_str(), (ours_ + name + "/" + kWrapperFile).c_str(), text.c_str(), d.writeRef());
     take(d);
@@ -449,7 +458,8 @@ class Job {
         const Work all = work(*loops, with);
         for (const Fault& f : all.faults) fault(f);
         for (const Fault& f : all.advice) fault(f, false);
-        out_->operations = all.operations, out_->texture_reads = all.reads;
+        const std::uint64_t asked = block.space && !asked_once(*m, with, block) ? kAskedRay : 1;
+        out_->operations = asked * all.operations, out_->texture_reads = asked * all.reads;
       } else if (faults.empty()) {
         fault(why);
       }
@@ -470,10 +480,70 @@ class Job {
       }
     }
     if (counts) count(words_of(counts->get()), words_of(counts_plain->get()), block);
+    if (placed_ && m) place();
     if (metal) {
       if (const std::string& text = metal->get(); text.empty()) say(kNoMetal);
       else push(true, "#pragma METAL fp contract(off)\n" + text);
     }
+  }
+
+  /// The kernel that asks where the light is asked, held to what every kernel is.
+  void place() {
+    const auto pushed = linked(Of::Place), shipping = linked(Of::PlaceFar);
+    if (!pushed || !shipping) return;
+    std::optional<Beside> metal;
+    if (q_.metal) metal.emplace(*this, shipping, kMetal);
+    Beside plain(*this, pushed, kPlain);
+    const std::string spirv = emit(pushed, kShipped);
+    Fault why;
+    const auto m = parse(words_of(spirv), why);
+    if (!m) return fault(why);
+    const Given with = given(block_of(out_->fields, false, kMaterial));  // it is told what stands there and no light
+    const std::vector<Fault> faults = scan(*m, with);
+    for (const Fault& f : faults) fault(f);
+    if (!faults.empty()) return;
+    const auto loops = parse(words_of(plain.get()), why, true);
+    if (!loops) return fault(why);
+    const Work all = work(*loops, with);
+    for (const Fault& f : all.faults) fault(f);
+    if (!all.faults.empty() || !without(pushed_leaves_read(*m, with), "place")) return;
+    // It is priced with the other: both run once at each point.
+    out_->operations += all.operations, out_->texture_reads += all.reads;
+    const auto push = [&](bool metal_code, std::string_view code) {
+      auto c = std::make_unique<wire::CodeT>();
+      c->metal = metal_code, c->entry = kEntry, c->code.assign(code.begin(), code.end());
+      out_->places.push_back(std::move(c));
+    };
+    if (auto p = parse_any(words_of(emit(shipping, kShipped)))) push(false, as_bytes(shipped(*p, true)));
+    out_->examined_place.assign(spirv.begin(), spirv.end());
+    if (metal) {
+      if (const std::string& text = metal->get(); text.empty()) say(kNoMetal);
+      else push(true, "#pragma METAL fp contract(off)\n" + text);
+    }
+  }
+
+  /// That code reads no more of the mesh than the type says. `in`: the function, where it is not `eval`.
+  bool without(const std::vector<bool>& used, const std::string& in = {}) {
+    struct Part {
+      std::uint32_t flag, from, to;
+      const char *name, *called;
+    };
+    static constexpr Part parts[] = {{1, kPointUv, kPointUv2, "kReadsUv", "uv"}, {2, kPointUv2, kPointColor, "kReadsUv2", "uv2"}, {4, kPointColor, kPointValue, "kReadsColor", "color"},
+                                     {8, kPointValue, kPointTangent, "kReadsValue", "value"}, {1, kPointTangent, kPointBase, "kReadsUv", "tangent"}};
+    for (const Part& p : parts)
+      if (!(out_->reads & p.flag) && std::any_of(used.begin() + p.from, used.begin() + p.to, [](bool b) { return b; }))
+        return say(std::string("reads the point's ") + p.called + (in.empty() ? "" : " in `" + in + "`") + ", and its `reads` is without " + p.name + ": it would be 0");
+    return true;
+  }
+
+  /// Whether something in space is asked for a line of sight once (palladion.space, askedOnce), by a ray and a Params of zeros. One
+  /// that gives nothing then is taken for a formula, whose dispatches are smaller than they need to be.
+  bool asked_once(const Module& m, const Given& with, const Block& block) {
+    std::vector<std::uint32_t> push(block.leaves());
+    const auto put = [&](std::uint32_t at, float v) { push[at] = std::bit_cast<std::uint32_t>(v); };
+    put(kRayFrom + 2, -4), put(kRayTowards + 2, 1), put(kRayNear, 3), put(kRayFar, 5), put(kRaySharp, 1), put(kRayFirst, .5f), push[kRayAsks] = 1;
+    const Outcome o = Runner(m, with).run(push, {0, 0, 0}, {}, 4'000'000);
+    return o.stored && !o.fault && std::bit_cast<float>(o.bits[0]) == 1;
   }
 
   /// What a surface's shader says it reads of the mesh and how many lamps it names, and that its code reads no more: a point
@@ -486,17 +556,9 @@ class Job {
     out_->reads = o.bits[0];
     if (block.painted && o.bits[1] > kMostLamps) return say("has `lamps` of " + std::to_string(o.bits[1]) + "; a surface names 0 to " + std::to_string(kMostLamps) + ", and the light of the others is in light.together and light.rest");
     out_->lamps = std::uint8_t(o.bits[1]);
-    struct Part {
-      std::uint32_t flag, from, to;
-      const char *name, *called;
-    };
-    static constexpr Part parts[] = {{1, kPointUv, kPointUv2, "kReadsUv", "uv"}, {2, kPointUv2, kPointColor, "kReadsUv2", "uv2"}, {4, kPointColor, kPointValue, "kReadsColor", "color"},
-                                     {8, kPointValue, kPointTangent, "kReadsValue", "value"}, {1, kPointTangent, kPointBase, "kReadsUv", "tangent"}};
     if (out_->reads >= 16) return say("has a `reads` of " + std::to_string(out_->reads) + "; it is made of kReadsUv, kReadsUv2, kReadsColor and kReadsValue, or 0");
     const std::vector<bool> used = pushed_leaves_read(m, with);
-    for (const Part& p : parts)
-      if (!(out_->reads & p.flag) && std::any_of(used.begin() + p.from, used.begin() + p.to, [](bool b) { return b; }))
-        return say(std::string("reads the point's ") + p.called + ", and its `reads` is without " + p.name + ": it would be 0");
+    if (!without(used)) return false;
     if (used[kPointOne]) out_->reads |= kLetsThrough;
     if (std::any_of(used.begin() + kPointBase, used.begin() + kPointFrame, [](bool b) { return b; })) out_->reads |= kUsesBase;
     if (const auto from = used.begin() + kPointWords; block.painted && std::any_of(from + out_->lamps * kLampWords, from + kMostLamps * kLampWords, [](bool b) { return b; }))
@@ -548,11 +610,14 @@ class Job {
     Given g{b.handles_from(), b.leaves(), {}, {}};  // with the output and the frame
     for (const EngineModule& m : modules()) g.engine_files.emplace_back(m.path);
     // The wrapper's words but the seed are pixels, or passes; and two extents in one word, which are unpacked to 16 bits.
-    for (std::uint32_t k = 0; !b.surface && k < b.wrapper_words(); ++k) {
+    for (std::uint32_t k = 0; !b.surface && !b.space && k < b.wrapper_words(); ++k) {
       if (k == 6 || (b.repeats && k >= kOwnExtent && k <= kBeforeExtent)) continue;
       const bool pass = b.repeats && k >= kPassIndex;
       g.held.push_back({k, Type::Int, pass, k == kPassCount && pass ? 1.0 : 0.0, pass ? double(kMostPasses) : Given::kMostExtent});
     }
+    if (b.space)
+      for (const auto& [k, low] : {std::pair{kRayNear, 0.0}, {kRayFar, 0.0}, {kRayWidth, 0.0}, {kRaySpread, 0.0}, {kRayOpening, 0.0}, {kRaySharp, 1e-6}, {kRayFirst, 0.0}})
+        g.held.push_back({k, Type::Float, false, low, k == kRayFirst ? 1.0 : 1e38});
     ranges(g, b.wrapper_words());
     return g;
   }
@@ -577,7 +642,7 @@ class Job {
   slang::ProgramLayout* layout_ = nullptr;
   Point point_ = kDataTexel;
   Format format_ = kHalf4;
-  bool repeats_ = false, sized_ = false;
+  bool repeats_ = false, sized_ = false, placed_ = false;
 };
 
 }  // namespace

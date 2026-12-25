@@ -1,12 +1,14 @@
 #include "palladion/eval/copies.h"
 
 #include <array>
+#include <map>
 #include <set>
 #include <string>
 #include <utility>
 
 #include "palladion/eval/properties.h"
 #include "palladion/eval/reads.h"
+#include "palladion/eval/shaders.h"
 #include "palladion/eval/tables.h"
 
 namespace palladion::eval {
@@ -42,13 +44,25 @@ void each_reached(const Graph& graph, std::span<const std::uint32_t> outputs, F&
 }  // namespace
 
 bool own_of_each_copy(S::PropertyId id) {
-  return id == S::PropertyId::BaseColor || id == S::PropertyId::Metalness || id == S::PropertyId::Roughness || id == S::PropertyId::Emission;
+  return id == S::PropertyId::BaseColor || id == S::PropertyId::Metalness || id == S::PropertyId::Roughness || id == S::PropertyId::Emission ||
+         id == S::PropertyId::Opacity;
 }
 
 bool of_the_row(const Graph& graph, std::span<const std::uint32_t> outputs) {
   bool found = false;
   each_reached(graph, outputs, [&](const ExprNode& n) { found = found || (n.op == ExprOp::Column && n.a == kNone); });
   return found;
+}
+
+std::vector<std::uint32_t> values_of_the_row(const S::Composition& comp, const Graph& graph, std::uint32_t shader) {
+  std::vector<std::uint32_t> out;
+  for (const std::uint32_t v : values_of(comp, shader))
+    for (std::uint32_t k = 0; k < size_of(comp.nodes()->Get(v)->properties()); ++k) {
+      const S::Property& p = *comp.nodes()->Get(v)->properties()->Get(k);
+      const S::ExprRef* e = p.value_as_ExprRef();
+      if (p.id() == S::PropertyId::ShaderElement && e && e->outputs() && of_the_row(graph, {e->outputs()->data(), e->outputs()->size()})) out.push_back(v);
+    }
+  return out;
 }
 
 std::vector<std::uint32_t> column_reads_of(const Graph& graph, std::span<const std::uint32_t> outputs) {
@@ -89,9 +103,6 @@ bool check_copies(const S::ScenePackage& pkg, const Graph& graph, ir::Diagnostic
       if (k != S::NodeKind::Group && k != S::NodeKind::Surface && k != S::NodeKind::Tracker && !is_definition(k))
         refuse(ir::code("NOT_DRAWN_YET"), i, "is a " + std::string(S::EnumNameNodeKind(k)) + " below " + named(*comp, std::uint32_t(over[i])) +
                                                  ", and only 3D surfaces and groups of them can be copied yet");
-      if (const S::Surface* f = n.kind_as_Surface(); f && f->shader() != kNone)
-        refuse(ir::code("NOT_DRAWN_YET"), i, "wears a package's shader below " + named(*comp, std::uint32_t(over[i])) +
-                                                 ", and only surfaces of the engine's own material can be copied yet");
       if (const S::Surface* f = n.kind_as_Surface(); f && f->source_as_ParametricSurface())
         refuse(ir::code("NOT_DRAWN_YET"), i, "is a surface given by a formula below " + named(*comp, std::uint32_t(over[i])) +
                                                  ", and only meshes can be copied yet: solids, models, curves through points");
@@ -139,26 +150,53 @@ bool check_copies(const S::ScenePackage& pkg, const Graph& graph, ir::Diagnostic
 
   // What is each copy's own: of the row of the table that its Copies names, and of a value that no clip changes.
   std::vector<std::pair<std::uint32_t, S::PropertyId>> own;
+  const auto of_table = [&](std::uint32_t i, const std::string& what, std::span<const std::uint32_t> outputs, std::uint32_t copies) {
+    const std::uint32_t table = nodes->Get(copies)->kind_as_Copies()->table();
+    each_reached(graph, outputs, [&](const ExprNode& n) {
+      if (n.op != ExprOp::Column || n.a != kNone || n.index >= size_of(comp->column_reads())) return;
+      const std::uint32_t of = comp->column_reads()->Get(n.index)->table();
+      if (of != table)
+        refuse(ir::code("COPIES_INVALID"), i, "has a " + what + " of the row of " + (of < count ? named(*comp, of) : "node " + std::to_string(of)) +
+                                                  ", and what it stands in is copied for the rows of " + named(*comp, table));
+    });
+  };
+  // A shader's value may be of the row where every surface that wears it is copied for that table's rows.
+  std::map<std::uint32_t, std::vector<std::uint32_t>> by_row;  // of a Shader node, those of its values
+  std::set<std::uint32_t> worn;                                // those that a copied surface's material has
   for (std::uint32_t i = 0; i < count; ++i) {
-    if (over[i] < 0) continue;
+    const S::Surface* f = nodes->Get(i)->kind_as_Surface();
+    if (!f || f->shader() >= count) continue;
+    const auto [at, fresh] = by_row.try_emplace(f->shader());
+    if (fresh) at->second = values_of_the_row(*comp, graph, f->shader());
+    for (const std::uint32_t v : at->second) {
+      if (over[i] < 0) {
+        refuse(ir::code("COPIES_INVALID"), v, "gives a shader's field a value of the row, and " + named(*comp, i) + " wears that shader without being a copy");
+        continue;
+      }
+      for (const S::Property* p : *nodes->Get(v)->properties()) {
+        if (p->id() != S::PropertyId::ShaderElement) continue;
+        const std::span<const std::uint32_t> outputs(p->value_as_ExprRef()->outputs()->data(), p->value_as_ExprRef()->outputs()->size());
+        of_table(v, "value", outputs, std::uint32_t(over[i]));
+        if (outputs.size() != property_info(p->id())->components)
+          refuse(ir::code("COPIES_INVALID"), v, "has a value of " + std::to_string(outputs.size()) + " numbers, and it is " + std::to_string(property_info(p->id())->components));
+      }
+      if (over[v] < 0) over[v] = over[i];  // its shader may lie below the Copies itself
+      if (worn.insert(v).second) own.push_back({v, S::PropertyId::ShaderElement});
+    }
+  }
+  for (std::uint32_t i = 0; i < count; ++i) {
+    if (over[i] < 0 || worn.contains(i)) continue;
     for (std::uint32_t k = 0; k < size_of(nodes->Get(i)->properties()); ++k) {
       const S::Property& p = *nodes->Get(i)->properties()->Get(k);
       const S::ExprRef* e = p.value_as_ExprRef();
       if (!e || !e->outputs()) continue;
       const std::span<const std::uint32_t> outputs(e->outputs()->data(), e->outputs()->size());
       if (!of_the_row(graph, outputs)) continue;
-      const std::uint32_t table = nodes->Get(std::uint32_t(over[i]))->kind_as_Copies()->table();
       const std::string property = S::EnumNamePropertyId(p.id());
-      each_reached(graph, outputs, [&](const ExprNode& n) {
-        if (n.op != ExprOp::Column || n.a != kNone || n.index >= size_of(comp->column_reads())) return;
-        const std::uint32_t of = comp->column_reads()->Get(n.index)->table();
-        if (of != table)
-          refuse(ir::code("COPIES_INVALID"), i, "has a " + property + " of the row of " + (of < count ? named(*comp, of) : "node " + std::to_string(of)) +
-                                                    ", and what it stands in is copied for the rows of " + named(*comp, table));
-      });
+      of_table(i, property, outputs, std::uint32_t(over[i]));
       if (nodes->Get(i)->kind_type() != S::NodeKind::Surface || !own_of_each_copy(p.id()))
         refuse(ir::code("NOT_DRAWN_YET"), i, "has a " + property + " that each copy has its own of; only a surface's BaseColor, Metalness, "
-                                                 "Roughness and Emission can be so yet, and place, turn and size by the table's columns");
+                                                 "Roughness, Emission and Opacity can be so yet, and place, turn and size by the table's columns");
       else if (outputs.size() != property_info(p.id())->components)
         refuse(ir::code("COPIES_INVALID"), i, "has a " + property + " of " + std::to_string(outputs.size()) + " values, and it is " +
                                                   std::to_string(property_info(p.id())->components));

@@ -53,14 +53,17 @@
 # camera and what lies above it, at the frame's instant (frame_layers.cpp). A path's edge goes by its user's time as its
 # paints do (EdgePrep::seen_from: node_paints; presence.cpp, still.cpp and varies.cpp follow neither then).
 # N6 read (schema 58): a snapshot of a scene whose surface wears a shader is refused, as one with an effect is.
-# C5 (schema 68): a snapshot refuses a Cutter and what is cut by name; the colour of cut faces varies as a surface's others do.
 # C4 (schema 64): a scene's finish is written of the opening, and takes what is fixed to the frame out of the steps (finish.h,
 # which both use; writer.cpp run and layered, description.cpp take_over_finish). Its numbers are read as the frame opens.
 # And how bright a flat draw may be: scene_impl.h overlay_light, which both use.
-frame_snapshot.cpp	5504fadcb8f6d557d532f1cf12388313
+# A Ball, and lamps for some things: the realizer names the draws that a lamp stands in and which lamps are for which draw and
+# card, as the writer's tier1 does.
+frame_snapshot.cpp	d5e2a28cfcd6357e7b6ad402cd59f9f0
 # C7 (schema 65, varies.cpp written with it): a Footage's SampleTime is read as the shutter opens, as a shader's values are, and
 # by what shows it alone: an ImagePaint that shows one varies with its picture, in its slot where nothing sets its time.
-static_path.cpp	bac45f8440fdc5e04c5241443a3d52fa
+# N6 read (schema 69): a Density that a shader draws is read at the opening like any other (Gradient's step), and a snapshot
+# refuses every Density, so varies.cpp has nothing to follow.
+static_path.cpp	b4563f3d67434d377bbdc864f9966cd4
 read_dependencies	91141994ac665c0e703df85f0e8bd462
 # The 47th: the read graph and what varies are flat lists, with #811's gradient steps in them; what a step waits
 # for and which channels vary are the same.
@@ -101,8 +104,6 @@ subtree_box(StepScene)	fb6c19dfc26c26fb87a05bdbcd939e1b
 # no step evaluates that yet.
 # C2 read (schema 50): a Form's marks and a RestMesh's corners are their step's, which no memo holds: they draw nothing.
 # N1 D2 read (c12/n1-shots): a surface's bounds convert the reads the surface has, not all of the scene's; same bounds.
-# C5 (schema 61): read_at_opening also names CutColor, which one frame has one value of, as a surface's other colours; no
-# rule changes.
 # N1 D2 read (c12/n1-curve-cuts): a curve that moves takes the cuts of the run of frames about it; the box of values
 # that they are for is in the memo's key.
 # C12-densities read (schema 53): a snapshot refuses a Density by name, whose colour and strength are read at the opening

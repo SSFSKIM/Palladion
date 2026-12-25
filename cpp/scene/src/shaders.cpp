@@ -9,6 +9,7 @@
 #include <string_view>
 
 #include "palladion/eval/shaders.h"
+#include "palladion/ir/light.h"
 #include "palladion/scene/hashes.h"
 #include "palladion/scene/shaders.h"
 
@@ -47,9 +48,9 @@ std::optional<ShaderPlan> shader_plan(const EvalImpl& e, ir::Diagnostics& diagno
     return at = std::move(p);
   };
   const auto place = [&](std::uint32_t node) { return std::uint32_t(std::find(nodes.begin(), nodes.end(), node) - nodes.begin()); };
-  std::map<std::uint32_t, std::uint32_t> lamps;  // the scene's suns and panels, counted from 1
+  std::map<std::uint32_t, std::uint32_t> lamps;  // the scene's lamps, counted from 1
   for (std::uint32_t i = 0; i < comp.nodes()->size(); ++i)
-    if (const S::Light* l = comp.nodes()->Get(i)->kind_as_Light(); l && (l->kind() == S::LightKind::Directional || l->kind() == S::LightKind::Rectangle)) lamps.emplace(i, std::uint32_t(lamps.size() + 1));
+    if (const S::Light* l = comp.nodes()->Get(i)->kind_as_Light(); l && ir::is_lamp(l->kind())) lamps.emplace(i, std::uint32_t(lamps.size() + 1));
   for (const std::uint32_t i : nodes) {
     const S::Shader& s = *comp.nodes()->Get(i)->kind_as_Shader();
     const std::int64_t row = eval::baked_shader(*e.pkg, i);
@@ -104,6 +105,15 @@ std::optional<ShaderPlan> shader_plan(const EvalImpl& e, ir::Diagnostics& diagno
 std::int64_t ShaderPlan::place(std::uint32_t node) const {
   const auto at = std::ranges::find(shaders, node, &ShaderPrep::node);
   return at == shaders.end() ? -1 : at - shaders.begin();
+}
+
+std::array<std::uint32_t, 2> ShaderPlan::words(std::uint32_t node, std::uint32_t value) const {
+  std::uint32_t at = 0;
+  for (const ShaderPrep::Value& v : shaders[std::size_t(place(node))].values) {
+    if (v.node == value) return {at, v.size};
+    at += v.size;
+  }
+  return {at, 0};
 }
 
 std::shared_ptr<const FieldSample> FieldPrep::sample(std::uint32_t column, std::uint32_t k) const {

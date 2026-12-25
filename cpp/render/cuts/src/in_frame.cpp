@@ -566,10 +566,21 @@ struct Faced::Impl {
   }
 
   /// The scene with the faces after its own draws.
-  static std::shared_ptr<const scene::Scene3> with(const scene::Scene3& s, const std::shared_ptr<const scene::Run3>& run) {
+  static std::shared_ptr<const scene::Scene3> with(const scene::Scene3& s, const Added& added) {
     auto out = std::make_shared<scene::Scene3>(s);
-    out->add(run);
-    out->hash = scene::Encoder("palladion.cuts.scene.v1").hash(s.hash).hash(run->hash).done();
+    const U first = U(s.draw_count);
+    out->add(added.run);
+    // The lamps have to do with a face as they have with its body.
+    if (!s.lamps_of.empty()) {
+      std::vector<std::uint16_t> of;
+      for (const U body : added.of) of.push_back(s.lamps_of[body]);
+      out->lamps_of.insert(out->lamps_of.begin() + first, of.begin(), of.end());
+    }
+    for (scene::Lamp& l : out->lamps)
+      if (!l.stands_in.empty())
+        for (U k = 0; k < added.of.size(); ++k)
+          if (std::ranges::binary_search(s.lamps[std::size_t(&l - out->lamps.data())].stands_in, added.of[k])) l.stands_in.push_back(first + k);
+    out->hash = scene::Encoder("palladion.cuts.scene.v1").hash(s.hash).hash(added.run->hash).done();
     return out;
   }
 
@@ -582,7 +593,7 @@ struct Faced::Impl {
       Added a = add(*view.seen, resources, height, points);
       if (!a.run) return k.seen = view.seen, k;
       auto seen = std::make_shared<scene::FrameDescription>(*view.seen);
-      seen->scene3 = with(*s, a.run);
+      seen->scene3 = with(*s, a);
       scene::seal(*seen);
       k.seen = std::move(seen), k.brings = std::move(a.brings);
       return k;
@@ -606,7 +617,7 @@ Faced::Frame Faced::of(std::shared_ptr<const scene::FrameDescription> d, Resourc
     return {std::move(d), std::move(resources)};
   Impl::Added added = impl_->add(*d, resources, height, points);
   auto out = std::make_shared<scene::FrameDescription>(*d);
-  if (added.run) out->scene3 = Impl::with(*d->scene3, added.run);
+  if (added.run) out->scene3 = Impl::with(*d->scene3, added);
   if (d->around) {
     auto around = std::make_shared<scene::Around>(*d->around);
     for (scene::KeyView& k : around->keys) k = impl_->faced(k, resources, height, points, added.brings);

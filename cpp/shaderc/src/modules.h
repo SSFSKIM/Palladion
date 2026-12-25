@@ -9,7 +9,7 @@ struct EngineModule {
   std::string_view path, text;
 };
 /// palladion.shader first, which authors import; then the engine's own.
-const std::array<EngineModule, 3>& modules();
+const std::array<EngineModule, 6>& modules();
 extern const std::array<unsigned char, 32> kGenerator;
 
 }  // namespace palladion::shaderc

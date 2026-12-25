@@ -44,19 +44,19 @@ class Shader(Tracker):
     """The type `type_of` of `source` (pairs of a path and its text, the type's own file first), called with its
     ShaderValue children, `textures` (by field: another Shader that makes one, a Footage, a column of a SampledField, or pixels, height
     by width by 4 bytes of encoded sRGB and straight alpha) and `samplers` (by field). With a `size` it makes a texture, and with `material` it is
-    what surfaces are made of, a painted one told apart of `lamps`, Light nodes; else it is done to a picture, and `value` is then its reach, where it states one, in
+    what surfaces are made of, a painted one told apart of `lamps`, Light nodes; with `space` it draws something in space (Density); else it is done to a picture, and `value` is then its reach, where it states one, in
     `reach_unit`."""
 
     KIND = fb.NodeKind.Shader
     value = Prop(P.ShaderReach, 1)
 
     def __init__(self, source: tuple, type_of: str, *values: ShaderValue, textures: dict | None = None,
-                 samplers: dict | None = None, size: tuple[int, int] | None = None, material: bool = False, lamps=(),
+                 samplers: dict | None = None, size: tuple[int, int] | None = None, material: bool = False, space: bool = False, lamps=(),
                  reach_unit: int = fb.ReachUnit.Frame, **kw):
         super().__init__(*values, **kw)
         self.source, self.type_of = tuple(source), type_of
         self.textures, self.samplers = dict(textures or {}), dict(samplers or {})
-        self.size, self.material, self.reach_unit = size, material, reach_unit
+        self.size, self.material, self.space, self.reach_unit = size, material, space, reach_unit
         self.lamps = tuple(lamps)
 
     def makers(self) -> list[Tracker]:
@@ -90,7 +90,7 @@ def _refuse_drawn(scene, n: Shader) -> None:
     from palladion.core.scene import SceneInvalid
 
     what = f"{n.type_name} {n.type_of!r}"
-    if n.size is None and not n.material and not any(n is e for e in scene.effects):
+    if n.size is None and not n.material and not n.space and not any(n is e for e in scene.effects):
         raise SceneInvalid(f"{what} is done to a picture and draws nothing of its own: put it on the camera, "
                            "`scene.camera.add_effects(effect)`, in place of adding or playing it as an object", n.site)
     clip = next((c for c in n._clips if c.prop is not Shader.value), None)
@@ -101,7 +101,7 @@ def _refuse_drawn(scene, n: Shader) -> None:
         f"is not a part of {n.parent.type_name}"
     raise SceneInvalid(f"{what} {how}: a shader is no object of the picture. Its fields are what changes, "
                        "`grade.animate.set(amount=1)`" + (
-                           ", and a surface that wears it is what comes and goes" if n.material else
+                           ", and a surface that wears it is what comes and goes" if n.material else ", and the thing that it draws is what comes and goes" if n.space else
                            ", and `scene.camera.add_effects` and `remove_effects` put an effect on and leave it out"), clip.site if clip is not None else n.site)
 
 
@@ -157,7 +157,7 @@ def write(emitter, n) -> tuple[int, int]:
             b.PrependUint32(emitter.node_index[id(lamp)])
         lamps = b.EndVector()
     fb.ShaderStart(b)
-    fb.ShaderAddPoint(b, fb.ShaderPoint.SurfaceMaterial if n.material else
+    fb.ShaderAddPoint(b, fb.ShaderPoint.SurfaceMaterial if n.material else fb.ShaderPoint.AlongRay if n.space else
                       fb.ShaderPoint.FrameEffect if n.size is None else fb.ShaderPoint.DataTexel)
     fb.ShaderAddSource(b, fb.CreateResourceRef(b, source))
     fb.ShaderAddTypeName(b, type_of)
