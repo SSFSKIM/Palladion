@@ -1235,6 +1235,97 @@ TEST(NamedCase, RingCancelRevokeBounded) {
   }
 }
 
+// retry-keeps-claim: a product overflows while another frame waits for it. The retry that makes it again has it: nobody
+// else makes it, and the retry, which holds its frame, never finds it with another and goes cold.
+WorldConfig retryKeepsClaim(const std::string& name, std::uint64_t room) {
+  WorldConfig w = world("retry-keeps-claim/" + name, room);
+  JobPlan j = job(1, 2);
+  for (PositionPlan& p : j.positions) p.reads = {kK};
+  w.jobs.push_back(j);
+  w.products[kK] = UnitPlan{1, 1, 1, true, 2};
+  return w;
+}
+// Steered to where position `by` has submitted it, and the other has asked for nothing yet.
+std::optional<std::vector<Action>> madeBy(const WorldConfig& w, std::uint32_t by) {
+  return steer(w, [by](const World& x, const Core& c, const std::vector<Action>& acts) {
+    for (std::size_t i = 0; i < acts.size(); ++i) {
+      const Effect* e = acts[i].kind == Action::Kind::Pool ? &x.pool[acts[i].index] : nullptr;
+      if (acts[i].kind != Action::Kind::Deliver && acts[i].kind != Action::Kind::CancelAttempt &&
+          !(e && e->kind == Effect::Kind::Instantiate && e->att != c.current(1, 0, by))) return i;
+    }
+    return acts.size();
+  }, [](const World&, const Core& c) {
+    const auto k = c.claims().find(kK);
+    return k != c.claims().end() && k->second.state == ClaimState::Submitted;
+  });
+}
+TEST(NamedCase, RetryKeepsClaim) {
+  for (const std::uint32_t by : {0u, 1u}) {  // the other is a later frame, or the winner itself
+    WorldConfig w = retryKeepsClaim("made-by-" + std::to_string(by), 12);
+    const auto prefix = madeBy(w, by);
+    ASSERT_TRUE(prefix);
+    const Result r = run(w, *prefix);
+    ASSERT_TRUE(r.ok) << r.violation.substr(0, 1400);
+    expectComplete(r);
+    EXPECT_GT(r.witness.retries, 0u);
+    EXPECT_GT(r.witness.readerWaits, 0u);
+    EXPECT_EQ(r.witness.colds, 0u);
+    EXPECT_EQ(r.witness.revocations, 0u);
+    EXPECT_EQ(r.witness.ends, std::set<std::string>{"none;"});
+    if (coverageRun()) continue;
+    w.core.mutation = Mutation::FreeRejectedClaims;
+    const Result was = explore(w, *prefix);
+    EXPECT_TRUE(was.ok) << was.violation.substr(0, 1400);
+    EXPECT_GT(was.witness.colds + was.witness.takeovers, 0u);
+  }
+  // Without the room for its growth, or held back behind an edit, it lets the product go.
+  WorldConfig gated = retryKeepsClaim("gated", 6);
+  gated.jobs.push_back(editJob(2, 1));
+  // The store has room for one frame's products twice, since a retry holds what the round before it made. What the winner
+  // made for itself then keeps the later frame's retry waiting for room, and the winner doesn't wait for that retry. (The
+  // engine keeps what finds no room and gives it back; the model's walk never keeps.)
+  WorldConfig full = retryKeepsClaim("store-full", 8);
+  full.jobs[0].positions[0].reads = {kK + 1, kK};
+  full.jobs[0].positions[1].reads = {kK + 2, kK};
+  full.products[kK + 1] = full.products[kK + 2] = UnitPlan{};
+  full.pooled = true;
+  full.derivedLimit = 4;
+  full.productBytes = 1;
+  // Steered to where the verdict has come, and the winner makes its own and reads the other's before the retry asks for room.
+  const auto later = steer(full, [](const World& x, const Core& c, const std::vector<Action>& acts) {
+    const auto k = c.claims().find(kK);
+    const bool again = k != c.claims().end() && k->second.gen > 1;
+    std::size_t deliver = acts.size(), retry = acts.size();
+    for (std::size_t i = 0; i < acts.size(); ++i) {
+      const Effect* e = acts[i].kind == Action::Kind::Pool ? &x.pool[acts[i].index] : nullptr;
+      if (acts[i].kind == Action::Kind::CancelAttempt) continue;
+      if (acts[i].kind == Action::Kind::Deliver) deliver = i;
+      else if (e && e->kind == Effect::Kind::Retry) retry = i;
+      else if (again || !(e && e->kind == Effect::Kind::Instantiate && e->pos == 0)) return i;
+    }
+    return deliver < acts.size() ? deliver : retry;
+  }, [](const World& x, const Core&) { return !x.productWaiters.empty(); });
+  ASSERT_TRUE(later);
+  // ... and one that takes over a product it had kept to itself too, once the other frame has claimed it.
+  WorldConfig kept = retryKeepsClaim("beside-kept", 8);
+  kept.jobs[0].positions[0].reads = {kK + 1, kK};
+  kept.jobs[0].positions[0].kept = {kK + 1};
+  kept.jobs[0].positions[1].reads = {kK + 1};
+  kept.products[kK + 1] = UnitPlan{};
+  for (const WorldConfig& w : {retryKeepsClaim("tight", 4), gated, kept, full}) {
+    const Result r = run(w, w.derivedLimit ? *later : std::vector<Action>{});
+    ASSERT_TRUE(r.ok) << r.violation.substr(0, 1400);
+    expectComplete(r);
+    EXPECT_EQ(r.witness.ends.size(), 1u);
+  }
+  if (mutantsRun()) {
+    full.core.mutation = Mutation::WaitOnParkedRetry;
+    const std::string first = explore(full, *later).violation;
+    std::printf("[mutant] %s -> %s\n", name(full.core.mutation), first.substr(0, first.find('\n')).c_str());
+    EXPECT_TRUE(first.starts_with("progress")) << first.substr(0, 400);
+  }
+}
+
 // pack-quarantine-retry (the review): one attempt produces two products in one pack; one overflows and rejects the
 // pack; another position reads the clean one. The clean product is quarantined with the pack (keep_clean_pack_segments
 // off): never trusted from it, produced again by the retry.
@@ -1791,16 +1882,19 @@ WorldConfig siblingTwoJobs(std::uint64_t frames) {
 // serial and quarantines the sibling, whose generation fails at the verdict, so no sibling stays submitted into the
 // retry round) and three jobs: an older one (its head the first winner, so the head reading both products resolves the
 // retry's new claim while it is not the winner, and reads it), the producer's, and a younger one whose serial, covered
-// by the sibling's trust mark, is still outstanding when the older job's commit makes the reader the winner. The walk:
-// the producer (position 1) claims both and submits first, the older job second, the younger third; serials 1 and 2
-// complete; the older job's commit runs, then the producer's retry (claiming K+1 again), then the reader's instantiation
-// (reading K submitted and K+1 claimed); then the core processes the commit: the reader is the winner, K+1's producer is
-// instantiating (not runnable) and K is submitted.
+// by the sibling's trust mark, is still outstanding when the older job's commit makes the reader the winner. And a high
+// load, which keeps the retry from growing: one that may grow is waited for as any runnable producer is. The walk: the
+// producer (position 1) claims both and submits first, the older job second, the younger third; serials 1 and 2
+// complete, and the producer has K+1 again; the load rises; the older job's commit runs, then the producer's retry, then
+// the reader's instantiation (reading K submitted and K+1 to be made); then the core processes the commit: the reader is
+// the winner, K+1's producer is held back by the load (not runnable) and K is submitted.
 WorldConfig siblingThreeJobsKeepClean() {
   WorldConfig w = world("winner-reads-submitted-sibling/three-jobs/keep-clean", 7);
   w.core.keepCleanPackSegments = true;
   w.core.tq = 100;  // credit orders nothing here: the walk orders the submissions
   w.core.leaveRoomAhead = false;  // so does it the frames' asks
+  w.core.loadCeiling = 3000;
+  w.loadSpikes = 1;
   w.jobs.push_back(job(3, 1));  // older
   JobPlan j = job(1, 2);
   j.positions[0].reads = {kK, kK + 1};
@@ -1847,7 +1941,7 @@ std::optional<std::vector<Action>> toSiblingWindow(const WorldConfig& w) {
         }
         case Action::Kind::Stream: {
           const Effect& e = world.streamQ[a.index].front();
-          if (e.kind == Effect::Kind::Commit && e.job == 3 && !retryOut) continue;
+          if (e.kind == Effect::Kind::Commit && e.job == 3 && !world.loadHigh) continue;
           return i;
         }
         case Action::Kind::Deliver:
@@ -1861,6 +1955,9 @@ std::optional<std::vector<Action>> toSiblingWindow(const WorldConfig& w) {
           if (next && young && next->atts.count(young)) continue;  // the younger serial stays outstanding
           return i;
         }
+        case Action::Kind::LoadHigh:
+          if (!retryOut) continue;
+          return i;
         default: continue;
       }
     }

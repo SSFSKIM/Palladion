@@ -122,6 +122,8 @@ const char* name(Mutation m) {
     case Mutation::HostsOneKey: return "hosts-one-key";
     case Mutation::PrepareWhileRunning: return "prepare-while-running";
     case Mutation::DryStreamEnds: return "dry-stream-ends";
+    case Mutation::FreeRejectedClaims: return "free-rejected-claims";
+    case Mutation::WaitOnParkedRetry: return "wait-on-parked-retry";
     case Mutation::KeepFinishedClaims: return "keep-finished-claims";
     case Mutation::GenerationStartsOver: return "generation-starts-over";
     case Mutation::TakenOverUnnamed: return "taken-over-unnamed";
@@ -3659,26 +3661,16 @@ void Core::judge(Attempt& a) {
     for (std::uint32_t i = 0; i < r.units.size(); ++i) {
       const Unit& u = r.units[i];
       if (u.demand) a.demands[i] = std::max(a.demands[i], u.demand);
-      if (u.reject)
-        eachPublished(a, u, [&](Key key, Claim& c) {
-          pass(key, c, ClaimState::Failed);
-          wakeWaiters(c);
-        });
+      if (u.reject) makeAgain(a, u);
     }
     Position& p = streams_[a.stream].positions[a.pos];
     for (const auto& [u, d] : a.demands) p.learned = std::max(p.learned, d);
     // Its clean producers stand: the retry reads them (resolve answers Read to their own producer), so their trust is
     // asked now, not only when a last round ends final.
     askTrust(a, std::uint32_t(a.rounds.size() - 1));
-    // A producer quarantined with its submission (a pack's rejection) is not trusted: its generation fails, its readers
-    // re-resolve, and the retry produces it again (resolve claims a new generation).
+    // A producer quarantined with its submission (a pack's rejection) is not trusted: what it wrote is made again too.
     for (const Unit& u : r.units)
-      if (!u.trusted && !u.trustAsked)
-        eachPublished(a, u, [&](Key key, Claim& c) {
-          if (c.state == ClaimState::Failed || c.state == ClaimState::Abandoned) return;
-          pass(key, c, ClaimState::Failed);
-          wakeWaiters(c);
-        });
+      if (!u.reject && !u.trusted && !u.trustAsked) makeAgain(a, u);
     a.phase = Phase::Instantiating;
     a.req = next();
     Effect x;
@@ -3719,6 +3711,24 @@ void Core::judge(Attempt& a) {
         }
   askTrust(a, std::uint32_t(a.rounds.size() - 1));
   finalCheck(a);
+}
+
+// The generations `u` published fail, and the retry of `a` holds the next one of each before anybody asks: a reader waits
+// for the retry, where one that claimed the product itself would send the retry cold, since a retry holds its frames and
+// waits for nobody. An instance of the retry that doesn't publish one gives it up (onInstantiated), as its end does.
+void Core::makeAgain(Attempt& a, const Unit& u) {
+  std::vector<Key> failed;
+  eachPublished(a, u, [&](Key key, Claim& c) {
+    if (c.state == ClaimState::Abandoned) return;
+    pass(key, c, ClaimState::Failed);
+    wakeWaiters(c);
+    failed.push_back(key);
+  });
+  if (config_.mutation == Mutation::FreeRejectedClaims) return;
+  for (const Key key : failed) {
+    openAnew(a, key, ClaimState::Failed, ClaimState::Admitted);  // on the frame it holds
+    a.adopted.insert(key);
+  }
 }
 
 // A serial that ended Completed with no counted error; with keep_clean_pack_segments, a rejection with no incident
@@ -5511,7 +5521,8 @@ void Core::finishStreams() {
 // S3's claim row (ruled 2026-12-14). A producer is runnable for a key when the product's last write is submitted, or
 // when its attempt holds everything it needs to record and submit that write (every unit of its round admitted, or
 // grown when it continues a frame) and is neither parked nor waiting on anything: no unit waiting for room, an
-// admission or a growth, no claim of its own pending, not instantiating, not draining. A wait for credit is not among
+// admission or a growth, no claim of its own pending, not instantiating (but for the retry that makes the product again
+// and holds what the round before it had), not draining. A wait for credit is not among
 // the ruled states (it ends as the backlog completes, independent of the winner): a unit waiting only for credit stays
 // runnable.
 bool Core::producerRunnable(const Attempt& p, Key key) const {
@@ -5530,16 +5541,28 @@ bool Core::producerRunnable(const Attempt& p, Key key) const {
     case Phase::Recording:
     case Phase::Recorded:
     case Phase::Submitted: break;
-    default: return false;  // a candidate, instantiating, waiting on its own claims, draining
+    // A retry that makes the product again: its instance is CPU work, which ends by itself, unless that waits for room.
+    case Phase::Instantiating:
+      return p.adopted.contains(key) && (!p.productWait || config_.mutation == Mutation::WaitOnParkedRetry);
+    default: return false;  // a candidate, a first instance being made, waiting on its own claims, draining
   }
   // Its units are submitted once every unit of the round is recorded (Phase::Recorded), so what it needs to submit the
   // last write is every unit of the round.
   for (std::uint32_t i = 0; i < r.units.size(); ++i) {
     const Unit& u = r.units[i];
-    const bool holds = u.spec.continues < 0 ? u.admitted : (u.grownOk || u.admitted);
-    if (!holds || u.wait != Unit::Wait::None) return false;
+    // A retry's growth is granted when it is asked for or the retry ends (only the winner waits to grow).
+    if (u.admitted && !u.grownOk) {
+      if (u.wait == Unit::Wait::Grow || (u.wait == Unit::Wait::None && !growthGated(p))) continue;
+      return false;
+    }
+    if (!u.admitted || u.wait != Unit::Wait::None) return false;
   }
   return true;
+}
+
+// Whether a growth of `a` is not asked for yet, for something others must end first (admitUnits).
+bool Core::growthGated(const Attempt& a) const {
+  return parkedBehindBind(a) || (effClass(a) == Class::Master && (editAdmissible() || loadPaused_));
 }
 
 // The winner waits on a claim only while that wait is certain to end without anything the winner must cause: its

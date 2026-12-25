@@ -259,6 +259,8 @@ enum class Mutation : std::uint8_t {
   HostsOneKey,               // of the products a unit publishes only the first follows it                      -> progress
   PrepareWhileRunning,       // a unit is prepared again on its frame once it is submitted                     -> frame data
   DryStreamEnds,             // an open stream ends once every position it has is committed                    -> progress
+  FreeRejectedClaims,        // a rejected product goes to whoever asks for it first, not to its retry         -> (a cost)
+  WaitOnParkedRetry,         // the winner waits for a retry whose instance waits for room                     -> progress
   KeepFinishedClaims,        // a claim stays when its generation has ended and nobody names it                -> claims
   GenerationStartsOver,      // a key whose claim left comes back at its first generation                      -> claims
   TakenOverUnnamed,          // a generation the winner takes over at its resolve is not named as passed       -> passed
@@ -1499,6 +1501,8 @@ class Core {
   static bool writes(const Unit& u, Key key) { return std::ranges::count(u.spec.publishes, key) > 0; }
   // Each claim of `a` that `u` publishes and that is still its own, the generation it holds.
   template <class Act> void eachPublished(Attempt& a, const Unit& u, Act act);
+  void makeAgain(Attempt& a, const Unit& u);
+  bool growthGated(const Attempt& a) const;
   void selfUnwind(Attempt& w);
   bool coldWithoutLoans(const Attempt&) const;
   bool jointLimit(Attempt&, const Unit&, bool reclaimed);
