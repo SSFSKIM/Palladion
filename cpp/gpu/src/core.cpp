@@ -8,6 +8,7 @@
 // Objects (frames, ranges, products, surfaces, recordings) refer to their device by pointer: they must be released
 // before it.
 #include "core.h"
+#include "lives.h"
 #include "lineage.h"
 
 #include <algorithm>
@@ -6181,6 +6182,16 @@ bool ListImpl::open(uint32_t pass, PassKind kind, const char* call, const std::f
         }
         if (fill) fill(po);
         po.suspending = suspending, po.resuming = resuming;
+        if (r.dev->opts_.fillLives && !suspending && !resuming) {
+            po.pattern = *r.dev->opts_.fillLives;
+            for (uint32_t i = 0; i < pd.useCount; ++i) {
+                const uint32_t s = g.uses[pd.firstUse + i].slot;
+                const SlotDecl& sd = g.slots[s];
+                if (sd.own != Ownership::FrameLocal || sd.memory != Memory::Scratch || sd.kind == SlotKind::Structure || sd.carried) continue;
+                if (r.derived->slots[s].firstPass == int32_t(pass)) po.fillBefore.push_back(enc.view(i));
+                if (r.derived->slots[s].lastPass == int32_t(pass) && !sd.kept) po.fillAfter.push_back(enc.view(i));
+            }
+        }
         (void)takeRefusal();  // none left from an earlier call on this thread
         nat->open(po);
         bool memory = false;
@@ -7255,7 +7266,57 @@ Completion DeviceImpl::answer(Serial serial) const {
     return c;
 }
 
+// PROBE, not to be landed: what the placement would take of each graph asked about.
+static void probeLives(const PassGraph& g, BackendImpl& backend, DeviceClass cls, Api api) {
+    static const bool on = std::getenv("PALLADION_GPU_LIVES_LOG") != nullptr;
+    if (!on) return;
+    Hash128 key;
+    auto base = Memo::process().get(g, api, &key);
+    if (!base->invalid.empty()) return;
+    static std::mutex m;
+    static std::set<std::pair<Hash128, uint64_t>> seen;
+    uint64_t kept = 0, structures = 0, images = 0, sizes = 0;
+    std::vector<Life> both;
+    for (size_t s = 0; s < g.slots.size(); ++s) {
+        const SlotDecl& sd = g.slots[s];
+        if (sd.own != Ownership::FrameLocal || sd.memory != Memory::Scratch || base->slots[s].firstPass < 0) continue;
+        const uint64_t b = sd.kind == SlotKind::Texture ? alignUp(std::max(backend.footprint(sd.texture).bytes, textureBytes(sd.texture))) : alignUp(sd.bytes);
+        sizes = shapeMix(sizes, b);
+        if (sd.kind == SlotKind::Structure) structures += b;
+        else if (sd.kept || sd.carried) kept += b;
+        if (shares(sd)) both.push_back({base->step[size_t(base->slots[s].firstPass)], base->step[size_t(base->slots[s].lastPass)], b, 1});
+    }
+    {
+        std::lock_guard<std::mutex> l(m);
+        if (!seen.insert({key, sizes}).second) return;
+    }
+    const auto t0 = std::chrono::steady_clock::now();
+    auto at = layoutOf(g, base, [&](const SlotDecl& sd) -> Life {
+        if (sd.kind != SlotKind::Texture) return {0, 0, alignUp(sd.bytes), kAlign};
+        if ((sd.texture.usage & kTexTransient) && cls == DeviceClass::AppleTile) return {};
+        const TextureFootprint fp = backend.footprint(sd.texture);
+        return {0, 0, alignUp(std::max(fp.bytes, textureBytes(sd.texture))), std::max<uint64_t>(fp.align, kAlign)};
+    }, true);
+    const double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
+    std::set<std::vector<uint64_t>> places;
+    for (size_t s = 0; s < g.slots.size(); ++s)
+        if (g.slots[s].kind == SlotKind::Texture && at->offset[s] != kApart) {
+            std::vector<uint64_t> k{at->offset[s]};
+            for (uint64_t v : textureWords(g.slots[s].texture)) k.push_back(v);
+            ++images, places.insert(k);
+        }
+    const auto MB = [](uint64_t b) { return double(b) / 1e6; };
+    const auto &b = at->block[0], &t = at->block[1];
+    std::fprintf(stderr,
+                 "LIVES %zu segments %zu lists %zu passes %zu slots | bytes: %u apart %.1f placed %.1f live %.1f | textures: %u apart %.1f placed %.1f live %.1f "
+                 "| both live %.1f | kept %.1f structures %.1f | steps %u waits %u -> %u begins %zu | images %zu places %zu | %.2f ms\n",
+                 g.segments.size(), g.lists.size(), g.passes.size(), g.slots.size(), b.slots, MB(b.apart), MB(b.bytes), MB(b.live), t.slots, MB(t.apart), MB(t.bytes),
+                 MB(t.live), MB(pack(both).live), MB(kept), MB(structures), base->step.empty() ? 0 : base->step.back(), at->waitsApart, at->waits, at->derived->begins.size(),
+                 images, places.size(), ms);
+}
+
 Reservation DeviceImpl::need(const PassGraph& g) {
+    probeLives(g, *backend_, class_, api_);
     Reservation r = needOf(g, class_);
     r.textures = 0;
     for (const SlotDecl& sd : g.slots) {

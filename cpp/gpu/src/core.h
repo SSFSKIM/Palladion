@@ -907,6 +907,10 @@ struct PassOpen {
     std::vector<SlotView> surfaces;  // HandOff: the surfaces' slots it names
     uint64_t srcOffset = 0, dstOffset = 0, size = 0;
     uint32_t level = 0, bytesPerRow = 0, value = 0;
+    // Slots filled with `pattern` before the pass's work and after it, each time between two full barriers
+    // (DeviceOptions::fillLives).
+    std::vector<SlotView> fillBefore, fillAfter;
+    uint32_t pattern = 0;
 };
 
 // A Build pass's work as the backend records it (gpu.h, Rays), checked and resolved by the core. A structure is a

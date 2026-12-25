@@ -163,6 +163,13 @@ struct DeviceOptions {
     //    discarding target Write: a compute pass that writes part of a storage texture is not caught.
     bool poison = false;
     uint32_t poisonPattern = 0xDEADBEEFu;
+    // Fill the lives: each scratch slot and frame-local texture that is not carried is filled on the GPU before its first
+    // use, and one not kept after its last too, by the pattern (a texture is cleared to it as poison clears a target). A
+    // kernel that reaches a slot by address from a pass that doesn't declare it finds the pattern there instead of what the
+    // slot held, so a picture that keeps its bytes under two patterns has no such access that matters: another slot may take
+    // the memory between a slot's last use and the next slot's first. For tests, and slow: the fills stand between two full
+    // barriers. Vulkan alone; elsewhere it does nothing. PALLADION_GPU_FILL_LIVES=<pattern> in the environment asks for it too.
+    std::optional<uint32_t> fillLives;
     // Guard: a shader's access past the end of what it was given is an error, with the address and the shader's place,
     // and the access is not made. The layer reads its reports once the work has run, so the error counts against every
     // submission in flight then: keep one in flight to find whose it was. Each byte slot, stream region, resident range

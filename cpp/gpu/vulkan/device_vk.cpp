@@ -489,6 +489,10 @@ public:
     // its destruction then gives nothing back.
     void giveBack();
     void open(const PassOpen&) override;
+    void record(const PassOpen&);
+    void fillLives(std::span<const SlotView>, uint32_t pattern);
+    std::vector<SlotView> fillAfter;  // the open pass's (PassOpen)
+    uint32_t pattern = 0;
     void dispatch(Pipeline&, const void*, uint32_t, uint32_t, uint32_t, uint32_t) override;
     void dispatchIndirect(Pipeline&, const void*, uint32_t, const SlotView&, uint64_t) override;
     void draw(Pipeline&, const void*, uint32_t, uint32_t, uint32_t) override;
@@ -562,6 +566,7 @@ public:
     // The head's copies and dependencies (Command::Upload, Command::Barrier) into `cb`.
     void recordCopies(VkCommandBuffer cb, std::span<const Command> cmds, std::span<const UploadRec> ups);
     TextureFootprint footprint(const TextureDesc&) override;
+    TextureDesc placedDesc(TextureDesc) const;
     uint64_t placeTexture(const Allocation& arena, uint64_t offset, const TextureDesc&) override;
     Serial unplaceTexture(uint64_t) override;
     TableIndex tableEntry(const Allocation&) override;
@@ -730,6 +735,7 @@ public:
     bool submissionTiming = false;           // DeviceOptions::submissionTiming
     uint32_t queriesPerList = 0;             // DeviceOptions::timestampsPerList
     bool poison = false;                     // DeviceOptions::poison: GPU-only buffers keep a host view (makeBuffer)
+    bool fillsLives = false;                 // DeviceOptions::fillLives
     std::atomic<uint64_t> timingWork{0};     // submissions recorded with timing work of their own
     ValidationState validationRead;
 
@@ -948,6 +954,7 @@ bool VkBackend::init(const DeviceOptions& opt, std::string* error) {
     validation = opt.validation, guard = opt.guard;
     submissionTiming = opt.submissionTiming, queriesPerList = std::max(2u, opt.timestampsPerList);
     poison = opt.poison;
+    fillsLives = opt.fillLives.has_value();
     vkEnumerateInstanceExtensionProperties(nullptr, &n, nullptr);
     std::vector<VkExtensionProperties> iexts(n);
     vkEnumerateInstanceExtensionProperties(nullptr, &n, iexts.data());
@@ -2005,7 +2012,7 @@ TextureFootprint VkBackend::footprint(const TextureDesc& d) {
     // A multisampled description the facts deny never reaches the driver (it is invalid usage there): its plain bytes,
     // and the recording that binds it is refused by name (msaaRefusal).
     if (!msaaRefusal(facts_, d).empty()) return {textureBytes(d), 1};
-    const VkImageCreateInfo ci = imageInfo(d);
+    const VkImageCreateInfo ci = imageInfo(placedDesc(d));
     VkDeviceImageMemoryRequirements q{VK_STRUCTURE_TYPE_DEVICE_IMAGE_MEMORY_REQUIREMENTS};
     q.pCreateInfo = &ci;
     VkMemoryRequirements2 r{VK_STRUCTURE_TYPE_MEMORY_REQUIREMENTS_2};
@@ -2013,9 +2020,16 @@ TextureFootprint VkBackend::footprint(const TextureDesc& d) {
     return {r.memoryRequirements.size, r.memoryRequirements.alignment};
 }
 
-uint64_t VkBackend::placeTexture(const Allocation& arena, uint64_t offset, const TextureDesc& d) {
+// A frame's texture as its image is made: under DeviceOptions::fillLives it takes clears too.
+TextureDesc VkBackend::placedDesc(TextureDesc d) const {
+    if (fillsLives) d.usage |= kTexCopyDst;
+    return d;
+}
+
+uint64_t VkBackend::placeTexture(const Allocation& arena, uint64_t offset, const TextureDesc& asked) {
     auto t = std::make_unique<VkTex>();
     VkDeviceMemory mem = VK_NULL_HANDLE;
+    TextureDesc d = placedDesc(asked);
     if (arena.id) {
         std::lock_guard<std::mutex> l(m);
         auto it = buffers.find(arena.id);
@@ -2406,9 +2420,35 @@ void VkList::markIndexed() {
     indexedDraws = 0;
 }
 
+// DeviceOptions::fillLives.
+void VkList::fillLives(std::span<const SlotView> slots, uint32_t pattern) {
+    if (slots.empty()) return;
+    b.recordBarrier(set.cb, {Barrier::Pipeline, kFullDep});
+    for (const SlotView& s : slots) {
+        VkTex* t = s.isTexture() ? b.tex(s.texture) : nullptr;
+        if (t) {
+            const VkClearValue v = poisonClear(t->desc.format, pattern);
+            const VkImageSubresourceRange all{aspectOf(t->desc.format), 0, VK_REMAINING_MIP_LEVELS, 0, VK_REMAINING_ARRAY_LAYERS};
+            if (isDepth(t->desc.format)) vkCmdClearDepthStencilImage(set.cb, t->image, VK_IMAGE_LAYOUT_GENERAL, &v.depthStencil, 1, &all);
+            else vkCmdClearColorImage(set.cb, t->image, VK_IMAGE_LAYOUT_GENERAL, &v.color, 1, &all);
+        } else if (const uint64_t size = s.bytes / 4 * 4; size && s.buffer) {
+            vkCmdFillBuffer(set.cb, reinterpret_cast<VkBuffer>(s.buffer), s.offset, size, pattern);
+        }
+    }
+    b.recordBarrier(set.cb, {Barrier::Pipeline, kFullDep});
+}
+
 void VkList::open(const PassOpen& po) {
     pass = po.pass;
     barriers(po.lowered);
+    fillLives(po.fillBefore, po.pattern);
+    record(po);
+    const bool whole = po.kind == PassKind::Copy || po.kind == PassKind::Fill || po.kind == PassKind::HandOff || po.kind == PassKind::Timestamp;
+    if (whole) fillLives(po.fillAfter, po.pattern);
+    else fillAfter = po.fillAfter, pattern = po.pattern;
+}
+
+void VkList::record(const PassOpen& po) {
     VkCommandBuffer cb = set.cb;
     switch (po.kind) {
         case PassKind::Compute:
@@ -2805,6 +2845,7 @@ void VkList::close() {
     if (b.marksOn && nativeOpen) b.mark(set, "native, pass " + std::to_string(pass));
     if (rendering) vkCmdEndRendering(set.cb);
     rendering = nativeOpen = false;
+    fillLives(std::exchange(fillAfter, {}), pattern);
     bound = VK_NULL_HANDLE;
     tableBound[0] = tableBound[1] = false;  // a native pass may have bound its own sets
 }

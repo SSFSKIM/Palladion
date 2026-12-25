@@ -6,6 +6,7 @@
 #include "core.h"
 
 #include <algorithm>
+#include <cstdlib>
 #include <string>
 #include <utility>
 
@@ -266,7 +267,9 @@ Reservation needOf(const PassGraph& g, DeviceClass c) {
     return r;
 }
 
-std::unique_ptr<Device> Device::create(const DeviceOptions& options, std::string* error) {
+std::unique_ptr<Device> Device::create(const DeviceOptions& given, std::string* error) {
+    DeviceOptions options = given;
+    if (const char* v = std::getenv("PALLADION_GPU_FILL_LIVES"); v && *v) options.fillLives = uint32_t(std::strtoul(v, nullptr, 0));
     if (std::string why = detail::mutationRefusal(options); !why.empty()) {
         if (error) *error = why;
         return nullptr;
