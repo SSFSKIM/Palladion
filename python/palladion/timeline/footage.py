@@ -10,7 +10,7 @@ and one that turns round there leaves it at once: the places where it would run 
 found here in numbers.
 
 A VideoMobject's own sound is written here too (package.fbs SoundClip): the stretches in which it plays at its own speed, each as loud
-as the video is opaque at that moment, and silent while it is off screen."""
+as the video is opaque at that moment, and silent while it is off screen or in a layer with time of its own."""
 
 from __future__ import annotations
 
@@ -31,6 +31,7 @@ _NODES = [(0.5 * (1 + s * x), 0.5 * w) for x, w in ((0.1834346424956498, 0.36268
 
 
 _BY_A_VALUE = "shows the second that a value says"
+_IN_A_LAYER = "is in a layer with time of its own"
 _RAMP = FLICKS_PER_SECOND // 200  # over which a sound comes or goes where its picture does at once
 
 
@@ -101,6 +102,8 @@ class _Clock:
         self.speed, self.second = (t.node for t in handle.trackers[:2]) if handle is not None else (None, None)
 
     def write(self) -> None:
+        from palladion.mobject import own_time
+
         from .trails import entrance
 
         p = self.playing
@@ -110,14 +113,19 @@ class _Clock:
         if got is None:  # never on screen
             self._show(p.first)
             return
-        self.begins = got[1] * self.c.core.frame + round(p.delay * FLICKS_PER_SECOND)
+        self.begins = got[1] * self.c.core.frame
+        # In a layer with time of its own (`mobject/own_time.py`) it goes by that, from the first moment of it that is seen.
+        first = own_time.first_seen(self.c, self.wearer, self.begins)
+        if first is not None:
+            self.odd, self.begins = _IN_A_LAYER, first
+        self.begins += round(p.delay * FLICKS_PER_SECOND)
         base = p.time if self.second is None else self.second.base("value")[0]
         if not self._is_number(base):
             self._show(self._held(X.lift(base) - p.first) + p.first)
             self._no_clips("speed", self.speed)
             for _, _, clip in self._changes(self.second):
                 self._refuse(clip, "it shows the second that a value says since an earlier line: change the value")
-            self.odd = _BY_A_VALUE
+            self.odd = self.odd or _BY_A_VALUE
             return
         said = p.time is not None or base  # or `set(time=)` before the timeline
         self._show(p.first + self._place(min(max(float(base) - p.first, 0.0), p.length) if said else None))
@@ -221,7 +229,9 @@ class _Clock:
             k += 1
             if not any(start < (a + 1 if b is None else b) and end > a and end > start for start, end, _ in fast):
                 self.shown.append((a, self._held(place + v0 * (now - s))))
-                if abs(v0 - 1) < 1e-9:
+                if self.odd == _IN_A_LAYER:
+                    pass
+                elif abs(v0 - 1) < 1e-9:
                     self.pieces.append((a, b, place))
                 elif v0 and (p.loop or 0 < place < p.length or (place == 0) == (v0 > 0)):
                     self.odd = self.odd or f"plays at {v0:.3g} times its speed"

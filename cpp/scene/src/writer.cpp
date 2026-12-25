@@ -249,9 +249,11 @@ std::shared_ptr<FrameDescription> Writer::run(std::shared_ptr<const void> pin) {
     for (const OpenedScene::Impl::FootageUse& f : o_.footage) {
       const auto& is = *prep(f.node).footage;
       const eval::EvaluatedNode& at = sc.node(f.node);
-      Shown& s = footage_.emplace_back(Shown{f.node, eval::footage_picture(o_.e->nodes, f.node, at), 0, {}});
+      const bool here = is.view && is.own_clock;  // it shows the frame that this one is
+      Shown& s = footage_.emplace_back(Shown{f.node, here ? eval::view_name(f.node, eval::FrameGrid::seconds(e_.grid.frame_start(ctx_.frame)))
+                                                          : eval::footage_picture(o_.e->nodes, f.node, at), 0, {}});
       if (!is.view) continue;
-      s.frame = is.own_clock ? ctx_.frame : is.view_frame(at[P::SampleTime][0], e_.grid, e_.duration);
+      s.frame = here ? ctx_.frame : is.view_frame(at[P::SampleTime][0], e_.grid, e_.duration);
       if (std::ranges::any_of(f.users, [&](std::uint32_t n) { return sc.node(n).visible; })) describe_view(s);
     }
     footage_moved();

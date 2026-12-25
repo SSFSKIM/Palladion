@@ -342,9 +342,8 @@ class OwnTimeMixin:
 
 
 # -- as the package has it -------------------------------------------------------------------------------------------------------
-def lower(compiler) -> None:
-    """Writes what the layers of the scene say of their time as `Node.own_time` and `Node.shown_frame`, and takes the trackers
-    that held it out of the tree."""
+def _said(compiler) -> dict[int, dict]:
+    """What the layers of the scene say of their time: by the id of a layer's node, its words."""
     words: dict[int, dict] = {}
     stack = [compiler.core.root]
     while stack:
@@ -353,6 +352,42 @@ def lower(compiler) -> None:
         for c in n.children:
             if isinstance(c, Word):
                 words.setdefault(id(c.of), {})[c.word] = c
+    return words
+
+
+def first_seen(compiler, node, flicks: int) -> int | None:
+    """The earliest moment of its own time that `node` is drawn at from the scene's Flick `flicks` on, in Flicks, or that Flick
+    where a value says that time. None where no layer around it has time of its own. Before `lower`."""
+    words, around = _said(compiler), []
+    while node is not None and words:
+        if said := {w: c for w, c in words.get(id(node), {}).items() if w != "frames_held"}:
+            around.append(said)
+        node = node.parent
+    if not around:
+        return None
+    from palladion.core.reach import _at as at_time
+    from palladion.timeline.moments import _Moments
+
+    film = _Film(compiler, _Moments(compiler))
+    times = [e for said in reversed(around) if (e := film.time(said)) is not None]
+    if not times:
+        return None
+    end = max(film.length * film.frame, flicks)
+    many = max(1, min((end - flicks) // film.frame, 5000))
+    first = math.inf
+    for k in range(many + 1):
+        t = (flicks + (end - flicks) * k / many) / FLICKS_PER_SECOND
+        for e in times:
+            if (t := at_time(e, t)) is None:
+                return flicks
+        first = min(first, t)
+    return round(first * FLICKS_PER_SECOND)
+
+
+def lower(compiler) -> None:
+    """Writes what the layers of the scene say of their time as `Node.own_time` and `Node.shown_frame`, and takes the trackers
+    that held it out of the tree."""
+    words = _said(compiler)
     if not words:
         return
     from palladion.timeline.moments import _Moments

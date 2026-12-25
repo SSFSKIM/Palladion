@@ -493,7 +493,7 @@ struct NodePrep : SourcePrep {
   };
   std::shared_ptr<const CopiesPrep> copies;
   /// A Footage (package.fbs): its file and the names of its pictures, or its view. `own_clock`: it states no SampleTime, and
-  /// its slot's counts, or of a view the scene's. `from` and `until`: the instants between which its slot's moves.
+  /// its slot's counts, or of a view the scene's, and the property is 0. `from` and `until`: the instants between which its slot's moves.
   struct FootagePrep {
     ir::FootageClip clip;
     const S::View* view = nullptr;

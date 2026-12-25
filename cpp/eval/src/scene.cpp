@@ -2795,8 +2795,7 @@ void base_value_of(const SceneEvaluator::Impl& e, std::uint32_t node, S::Propert
   // waits for (reads.h); none where its bake is not made yet (a build stage before it).
   if (p.morph && morph_style(p.morph_prep, property, n[S::PropertyId::MorphProgress][0], out)) return;
   if (p.footage && p.footage->own_clock && property == S::PropertyId::SampleTime) {
-    const std::int64_t frame = e.grid.frame_at(t);
-    out = {p.footage->view ? FrameGrid::seconds(e.grid.frame_start(frame)) : p.footage->clip.slot_seconds(frame)};
+    out = {p.footage->view ? 0 : p.footage->clip.slot_seconds(e.grid.frame_at(t))};
     return;
   }
   read(p.base[std::size_t(property)], t, reads, property_info(property)->components, out);
