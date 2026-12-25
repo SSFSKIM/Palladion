@@ -202,6 +202,12 @@
 #define FORM_TORN_PER 53  // 1 / what a border then keeps of its width; 0: not torn
 #define FORM_WAY_WIDE 54  // FORM_WAY's, as one number: a unit of red is that many pixels of the frame that its picture lies in
 #define FORM_CAST_PIXEL 55  // how much of a shadow's edge lies in one of the output's pixels
+// Two of torn strokes in a pixel are told apart: where the middles of what is there are so far from one another (three times what
+// they scatter, squared, in pixels), a stroke's middle so many pixels away at most, so that strokes are larger than a pixel, and
+// neither takes more than so much of it.
+#define FORM_TWO_APART 6.0f
+#define FORM_TWO_FAR 6.0f
+#define FORM_TWO_MOST 0.97f
 // A piece.
 #define PIECE_WORDS 16
 #define PIECE_FROM 0      // the first mark: x, y, z, r. A picture: whole, its place in fours of words, -, the height of 0, and what 1 adds

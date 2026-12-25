@@ -220,9 +220,14 @@ def share(own: float, whole: float) -> float:
 # -- brush marks --------------------------------------------------------------------------------------------------------
 #: How long and how wide the marks of a brush are, from the first laid to the last, of the size it was chosen for, and how often
 #: they cover the drawing: large ones, and smaller ones here and there over them.
-MARKS = (.085, .026, 2.2), (.060, .018, 1.3), (.039, .013, .6)
+MARKS = (.105, .027, 2.2), (.072, .0185, 1.3), (.043, .013, .6)
+#: What is left of a mark between later ones is no narrower than twice this, of the same size.
+THIN = .0018
 #: Where nothing drawn says how marks run, a hand draws them so.
 HAND = math.radians(62)
+# By how much an outline counts at what distance, a share of the drawing's size: so much more the nearer it is that round the end of
+# a limb marks turn with it from half the limb's width on, for all that its two sides are longer.
+_NEAR = tuple((.05 * 1.7 ** (2 * k), .2 / 1.7 ** k) for k in range(6))
 
 
 def way(grid: Grid, outlines: Sequence[list]) -> tuple[np.ndarray, np.ndarray]:
@@ -244,7 +249,7 @@ def way(grid: Grid, outlines: Sequence[list]) -> tuple[np.ndarray, np.ndarray]:
                 np.add.at(one, (j, i), q / np.maximum(long[k] * n[k], 1e-300))
     whole = sums.sum((1, 2)) / sums[0].size
     far = max(grid.rows, grid.cols)
-    a, b, c = (sum(w * ndimage.gaussian_filter(q, s * far, mode="constant") for w, s in ((1, .018), (.25, .072), (.1, .2)))
+    a, b, c = (sum(w * ndimage.gaussian_filter(q, s * far, mode="constant") for w, s in _NEAR)
                + .25 * (m + .3 * (whole[0] + whole[1]) * h)
                for q, m, h in zip(sums, whole, (math.cos(HAND) ** 2, math.sin(HAND) ** 2, math.cos(HAND) * math.sin(HAND))))
     turn = .5 * np.arctan2(2 * c, a - b)
@@ -297,6 +302,7 @@ def strokes(grid: Grid, outlines: Sequence[list], inside: np.ndarray, brush: flo
     turn = .5 * np.arctan2(cy, cx)
     rng = np.random.default_rng(seed)
     dx, dy, blue = np.zeros((h, w), np.float32), np.zeros((h, w), np.float32), np.full((h, w), .5, np.float32)
+    mark, laid = np.zeros((h, w), np.int32), 0  # which one lies there
     fur = None
     if hairs:
         c, s = np.cos(turn), np.sin(turn)
@@ -326,10 +332,21 @@ def strokes(grid: Grid, outlines: Sequence[list], inside: np.ndarray, brush: flo
             g = tuft[(over * 5 + off[0][q]).astype(int) % tuft.shape[0], (along * 12 + off[1][q]).astype(int) % tuft.shape[1]] if fur is None \
                 else fur[y0:y1, x0:x1]
             on = (np.abs(over) + (.16 if fur is None else .7) * g < .92) & (np.abs(along) + (.10 if fur is None else 1.3) * g < .95)
+            laid += 1
+            mark[y0:y1, x0:x1][on] = laid
             np.copyto(dx[y0:y1, x0:x1], -u, where=on)
             np.copyto(dy[y0:y1, x0:x1], v, where=on)  # upwards
             if fur is None:
                 np.copyto(blue[y0:y1, x0:x1], .5 + .3 * tone[q] + .12 * g, where=on)
+    # What later marks leave of one is a sliver here and there, whose middle lies far off: a line of another light. The marks beside
+    # it take its place; and again, for where three of them then meet.
+    for thin in (2 * int(THIN * pixels) + 1, 3) if fur is None and THIN * pixels >= 1 else ():
+        whole = ndimage.binary_dilation(ndimage.maximum_filter(mark, thin) == ndimage.minimum_filter(mark, thin), np.ones((thin, thin), bool))
+        if whole.any():
+            j, i = np.nonzero(~whole)
+            v, u = (k[j, i] for k in ndimage.distance_transform_edt(~whole, return_distances=False, return_indices=True))
+            on = mark[v, u] > 0  # else no mark lies there, which leads nowhere
+            dx[j, i], dy[j, i], blue[j, i], mark[j, i] = on * (dx[v, u] + (u - i)), on * (dy[v, u] - (v - j)), blue[v, u], mark[v, u]
     reach = float(max(np.abs(dx).max(), np.abs(dy).max(), 1))
     number = lambda a: np.clip(np.rint(128 + 127 * a / reach), 0, 255).astype(np.uint8)  # noqa: E731
     out = np.dstack([number(dx), number(dy), np.clip(np.rint(255 * blue), 0, 255).astype(np.uint8), np.full((h, w), 255, np.uint8)])

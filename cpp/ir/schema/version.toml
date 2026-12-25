@@ -62,4 +62,4 @@
 #     What shades a part lies on it wherever it goes: FormCaster.lies, FormPaint.ground.
 # 64: FormPaint.torn: borders of light that run along strokes.
 version = 64
-fingerprint = "f01af88ba8d701d434ec874fead072d05e894e7b007858bb122792b649b008e6"
+fingerprint = "3193a0e3bf1e58e22e49c0b7afed9d51b45050b28f99306d934d80b5100418ef"

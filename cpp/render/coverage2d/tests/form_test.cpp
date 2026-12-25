@@ -489,10 +489,11 @@ TEST(Form, TornBordersRunAlongStrokes) {
 }
 
 // Where strokes meet, a pixel shows how much of it each takes: a picture is the mean of one drawn four times as large. Those
-// of strokes with numbers, of ones that only their middles tell apart, under a far lamp, and of ones smaller than a pixel.
+// of strokes with numbers, of ones that only their middles tell apart, under a far lamp, of ones smaller than a pixel, and of ones on both sides of a
+// crease, whose mean lies in it.
 TEST(Form, TornBordersHaveNoStairs) {
   Resources r;
-  for (const int kind : {0, 1, 2, 3}) {
+  for (const int kind : {0, 1, 2, 3, 4}) {
     const double size = kind == 2 ? 1 / 16. : 1;
     FormUse f;
     f.form = scene::make_form(0, {capsule({70, 60, 0, 50}, {90, 62, 0, 46})}), f.base = {0, 0, 0, 1};
@@ -505,6 +506,7 @@ TEST(Form, TornBordersHaveNoStairs) {
       l.lamp = {150, 20, 90};
       if (kind == 1) l.far = true, l.lamp = {.6, -.3, .74};
       f.lights = {l};
+      if (kind == 4) f.form = scene::make_form(0, {capsule({62, 20, 0, 22}, {62, 100, 0, 22}), capsule({98, 20, 0, 22}, {98, 100, 0, 22})}), f.lights[0].grain = 0, f.lights[0].at = .5, f.lights[0].lamp = {80, 60, 120};
     }
     f.stroke_share = .5, f.torn = 1, Marks::put(f, r, size);
     f.strokes_u = f.strokes_v = schema::Spread::Repeat;
@@ -530,7 +532,7 @@ TEST(Form, TornBordersHaveNoStairs) {
       }
     EXPECT_GT(count, 150u) << kind;
     // Drawn with one or the other it would be `spread`.
-    EXPECT_LT(std::sqrt(off / double(count)), .6 * std::sqrt(spread / double(count))) << kind << ": " << std::sqrt(off / double(count)) << ' ' << std::sqrt(spread / double(count)) << ' ' << count;
+    EXPECT_LT(std::sqrt(off / double(count)), .5 * std::sqrt(spread / double(count))) << kind << ": " << std::sqrt(off / double(count)) << ' ' << std::sqrt(spread / double(count)) << ' ' << count;
   }
 }
 
