@@ -1,5 +1,6 @@
 #include <algorithm>
 #include <cmath>
+#include <cstdlib>
 #include <cstring>
 #include <stdexcept>
 #include <string>
@@ -178,7 +179,8 @@ bool some_answer(const Node& n) { return n.params[kAnswers].hash != ir::Hash{}; 
 // Whether kernels that can meet no glass ask all that is opaque behind it, and one alone what it lets by (csClear). An M2 Pro
 // asks that five times as fast.
 bool behind(const Node& n, bool held, const void* frame) {
-  return held && some_glass(n) && !some_moves(n) && clear(taken_by(*regions::FrameContext::from(frame).description->scene3));
+  static const bool all = std::getenv("PLD_BEHIND") != nullptr;
+  return (held || all) && some_glass(n) && !some_moves(n) && clear(taken_by(*regions::FrameContext::from(frame).description->scene3));
 }
 U variant(const Node& n) { return U(some_glass(n)) + 2 * U(some_moves(n)); }  // of variants()
 std::vector<std::shared_ptr<const gpu::ShaderModule>> variants() { return {shaders::shared_rays(), shaders::shared_rays_glass(), shaders::shared_rays_moves(), shaders::shared_rays_glass_moves()}; }
