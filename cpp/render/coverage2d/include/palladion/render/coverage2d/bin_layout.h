@@ -21,6 +21,12 @@
 #define G2_WHAT(flags) (((flags) >> 8) | (((flags) & 0x30u) << 20))
 #define G2_GROUPED 4u             // it lies in a group
 #define G2_WHITE 8u               // a solid of opaque white
+// Tiles where it paints nothing, or hides all below, are told apart (paint_tiles.h): the words of its colour then are the
+// word, from the draws' start, where two bits a tile begin, sixteen tiles a word and each row its own; the first tile's
+// x | y << 16; and the tiles across and down, the same.
+#define G2_TILED 64u
+#define G2_NOTHING 1u
+#define G2_WHOLE 2u
 #define G2_DX_WORDS 8     // tx0, ty0, bw, bh, verb base, path-tile base, row base, reserved
 #define G2_PT_WORDS 4
 #define G2_SEG_WORDS 4

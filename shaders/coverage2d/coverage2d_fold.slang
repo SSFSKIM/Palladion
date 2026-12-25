@@ -189,6 +189,10 @@ Folding fold(uint n) {
     }
     uint k = sGroup[ENT(i)];
     if (last == 0u && k == around) {
+      if ((sFlags[ENT(i)]&F_GONE) != 0u) {
+        ++i;
+        continue;
+      }
       const uint top = f.levels-1u;
       if ((what&(E_EDGED|E_OPAQUE)) == E_OPAQUE && clip == 0u) {  // it hides what its level holds
         f.steps = sFirst[OPEN(top)];
@@ -349,8 +353,21 @@ void put_steps(uint tile, uint first, Folding f) {
   gWork[word] = G2_HELD|(value ? G2_VALUE : 0u)|(opaque && cU(C_UNNAMED) == 0u ? G2_OPAQUE : 0u)|tail;
 }
 
+static const uint F_GONE = 128u;  // in sFlags, whose draw has none there: it paints nothing in the tile
+// What a draw's paint does all over the tile, G2_NOTHING or G2_WHOLE, where it is told.
+uint told(uint d, uint flags, uint tile) {
+  if ((flags&G2_TILED) == 0u) return 0u;
+  uint* where = gDraws+G2_DRAW_WORDS*d+11u;
+  const uint across = cU(C_TX), from = where[1], size = where[2];
+  const uint x = tile%across-(from&0xffffu), y = tile/across-(from>>16), columns = size&0xffffu;
+  if (x >= columns || y >= size>>16) return 0u;
+  return gDraws[where[0]+y*((columns+15u)>>4)+(x>>4)]>>(2u*(x&15u))&3u;
+}
 // A draw of the tile that has the place `rank` there.
-void put_entry(uint rank, uint d, uint pt, uint flags) {
+void put_entry(uint rank, uint d, uint pt, uint flags, uint tile) {
+  const uint is = told(d,flags,tile);
+  if (is == G2_WHOLE) flags |= 2u;
+  if (is == G2_NOTHING) flags |= F_GONE;
   const uint mode = PAINT_BLEND(G2_WHAT(flags));
   sDraw[rank] = d;
   sFlags[rank] = flags;
@@ -408,7 +425,7 @@ void foldAny(uint3 group : SV_GroupID, uint lid : SV_GroupIndex) {
   bool more = n > tMostEnt;  // than the host has proven
   for (uint i=0u; i<n && !more; ++i) {
     const uint e = at(R_ENT,G2_ENT_WORDS,first+i,0u), d = gWork[e], k = (d>>5)&(DRAW_WORDS-1u);
-    put_entry(ENT(sCount[k/each]+sBelow[k]+countbits(sHave[k]&((1u<<(d&31u))-1u))),d,gWork[e+1u],gDraws[d*G2_DRAW_WORDS+10u]);
+    put_entry(ENT(sCount[k/each]+sBelow[k]+countbits(sHave[k]&((1u<<(d&31u))-1u))),d,gWork[e+1u],gDraws[d*G2_DRAW_WORDS+10u],tile);
   }
   Folding f;
   if (!more) {
@@ -438,7 +455,7 @@ void fold_tile(uint tile, uint lid) {
     uint rank = 0u;
     for (uint j=0u; j<n; ++j) rank += sKeys[j] < d ? 1u : 0u;
     if ((flags&(G2_GROUPED|G2_PAINTED)) != 0u) sSome = 1u;
-    put_entry(rank,d,gWork[at(R_ENT,G2_ENT_WORDS,first+i,1u)],flags);
+    put_entry(rank,d,gWork[at(R_ENT,G2_ENT_WORDS,first+i,1u)],flags,tile);
   }
   GroupMemoryBarrierWithGroupSync();
   if (lid != 0u || sSome == 0u) return;

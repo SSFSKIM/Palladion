@@ -9,6 +9,7 @@
 #include <random>
 
 #include "palladion/render/coverage2d/image.h"
+#include "tiles_told.h"
 
 namespace palladion::render::coverage2d {
 namespace {
@@ -279,6 +280,59 @@ TEST(Image, ATintTakesItsAlphaAlone) {
   const auto faded = shoot(images, full, place, 8, 8, store, {}, {0, 0, 0, 1}, .5f);
   EXPECT_FALSE(faded.paint.what & PAINT_OPAQUE);
   EXPECT_NEAR(faded.at(1, 1)[0], .5, 1e-6);
+}
+
+// A picture of some things on nothing, under all kinds of maps: each tile that is told is what it is told to be, and most
+// that could be are.
+TEST(Image, TilesAreToldWhereItShowsNothingOrHidesAll) {
+  Images images;
+  std::mt19937 rng(7);
+  const auto within = [&](double a, double b) { return a + (b - a) * double(rng()) / 4294967296.; };
+  std::vector<std::array<double, 5>> things;  // where, half their sides, and how soft: 0 for sharp ones
+  for (int k = 0; k < 9; ++k) things.push_back({within(0, 300), within(0, 210), within(5, 70), within(5, 70), k % 3 ? 0 : within(1, 20)});
+  const auto image = images.add(300, 210, [&](uint32_t x, uint32_t y) {
+    double alpha = 0;
+    for (const auto& [u, v, w, h, soft] : things) {
+      const double out = std::max(std::fabs(x - u) - w, std::fabs(y - v) - h);
+      alpha = std::max(alpha, soft ? std::clamp(-out / soft, 0., 1.) : double(out < 0));
+    }
+    return Pixel{.8, double(x % 7) / 7, double(y % 5) / 5, alpha};
+  });
+  ImageStore store;
+  Told all;
+  for (int k = 0; k < 120; ++k) {
+    const double size = std::exp2(within(-4, 3)), uneven = k % 4 ? 1 : std::exp2(within(-3, 3));
+    scene::PictureUse use;
+    use.pixelated = k % 5 == 1, use.tinted = k % 7 == 2, use.inverse = k % 14 == 2;
+    if (k % 6 == 3) use.wrap_u = schema::Spread::Repeat, use.wrap_v = schema::Spread::Reflect;
+    const Shot s = shoot(images, image, turned(k % 3 ? within(-180, 180) : 0, size, k % 11 == 5 ? -size * uneven : size * uneven, within(-60, 250), within(-60, 180)),
+                         320, 240, store, use, {.3f, .6f, .9f, 1}, k % 9 == 4 ? .5f : 1);
+    const Paints of({}, {}, {}, nullptr, s.placed);
+    all.look(s.paint, of, 320, 240);
+    if (HasFailure()) FAIL() << "at map " << k;
+  }
+  EXPECT_GT(all.told[1], .3 * all.are[1]);  // many lie past its edges, where things end that are cut there
+  EXPECT_GT(all.told[2], .5 * all.are[2]);
+  EXPECT_GT(all.told[2], 1000);
+}
+
+// Much reduced, in a shape that goes on past it: there it is its outermost pixels, each of many of the image's.
+TEST(Image, TilesPastItsEdgesAreToldByAllThatItsLastPixelsAreOf) {
+  Images images;
+  ImageStore store;
+  Told all;
+  for (const bool inside : {false, true})
+    for (const uint32_t border : {1u, 3u, 8u, 20u}) {
+      const auto image = images.add(512, 384, [&](uint32_t x, uint32_t y) {
+        const bool in = std::min({x, y, 511 - x, 383 - y}) >= border;
+        return Pixel{.8, .4, .2, double(in == inside)};
+      });
+      for (const double size : {1. / 5, 1. / 8, 1. / 14, 1. / 32}) {
+        const Shot s = shoot(images, image, {size, 0, 0, size, 100.3, 90.6}, 320, 240, store);
+        all.look(s.paint, Paints({}, {}, {}, nullptr, s.placed), 320, 240);
+        if (HasFailure()) FAIL() << "a border of " << border << " at " << size << (inside ? ", clear" : ", opaque");
+      }
+    }
 }
 
 TEST(Image, CopiesAreMadeOnceAndTheOldestGoFirst) {

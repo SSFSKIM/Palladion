@@ -50,9 +50,6 @@ Points nobody() {
     return p;
 }
 
-// Where a kept layer shows nothing it is not picked either.
-bool unseen(Row row, Drawn d) { return ((row.what() & 15u) == PAINT_LAYER || (row.what() & PAINT_EDGE) != 0u) && all(d.color == 0u); }
-
 struct Simple {
     uint4 color;
     Points at;
@@ -116,7 +113,7 @@ void levelsTile<let N : uint, let RARE : bool, let DRAWN : bool>(uint3 group, ui
 #endif
                 let row = rowOf(entry);
                 const Drawn d = drawnAt<RARE, DRAWN>(row, p);
-                if (RARE && unseen(row, d)) continue;
+                if (unseen(row, d)) continue;
                 uint cover = 65536u, bits = 15u;
                 if (hit != 1u) {
                     const uint v = w.record[hit];
@@ -219,7 +216,7 @@ void levelsComplexTile<let N : uint, let RARE : bool, let DRAWN : bool>(uint3 gr
 #endif
                 let row = rowOf(entry);
                 d[5] = drawnAt<RARE, DRAWN>(row, p);
-                if (RARE && unseen(row, d[5])) continue;
+                if (unseen(row, d[5])) continue;
                 m[5] = uint2(0xFFFFFFFFu);
                 if (hit != 1u) m[5] = uint2(w.record[hit], w.record[hit + 1u]);
                 drawPoints<DRAWN>(top.at, pointBits(m[5]), d[5], row);

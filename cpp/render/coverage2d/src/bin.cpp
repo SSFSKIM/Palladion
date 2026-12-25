@@ -1,3 +1,4 @@
+#include "palladion/render/coverage2d/paint_tiles.h"
 #include "palladion/render/coverage2d/bin.h"
 
 #include <algorithm>
@@ -817,7 +818,7 @@ GroupTable groups_of(std::span<const scene::DrawGroup> groups, std::span<const U
 
 // Upload::tables of a step whose tiles are folded, and the flags that folding reads.
 void put_groups(Upload& u, const GroupTable& t, std::span<const Paint> paints, const Paints& placed,
-                const PaintTable& table, const std::optional<C4>& base) {
+                const PaintTable& table, const std::optional<C4>& base, std::span<const std::array<int,4>> boxes) {
   const U nd = U(u.draws.size());
   auto& to = u.tables;
   auto& c = u.constants;
@@ -858,6 +859,19 @@ void put_groups(Upload& u, const GroupTable& t, std::span<const Paint> paints, c
                     (it.blend == BLEND_NORMAL ? GROUP_NORMAL : 0) | (it.blend == BLEND_PLUS ? GROUP_PLUS : 0) |
                     (it.opacity == 1 ? GROUP_WHOLE : 0);
     to.insert(to.end(),{it.first,it.last,it.mask_first,t.parent[g],flags,t.end[g],0,0});
+  }
+  std::vector<bool> clip(nd);
+  for (const Group& g : t.groups) if (g.clipped) clip[g.first] = true;
+  for (U d=0; d<nd; ++d) {
+    if (clip[d]) continue;
+    const auto told = paint_tiles(paints[d],placed,boxes[d]);
+    if (!told) continue;
+    Draw& draw = u.draws[d];
+    draw.flags |= G2_TILED;
+    const auto [x0,y0,x1,y1] = told->box;
+    const std::array<U,3> where{word(),U(x0)|U(y0)<<16,U(x1-x0)|U(y1-y0)<<16};
+    std::memcpy(draw.paint.color.data(),where.data(),sizeof where);
+    to.insert(to.end(),told->words.begin(),told->words.end());
   }
   while (word()%4) to.push_back(0);
 }
@@ -1200,7 +1214,10 @@ Upload build(const scene::FrameDescription& frame, size_t step, int width, int h
   if (!drawn.gradients.empty() || !drawn.pictures.empty() || !drawn.forms.empty() || !drawn.edges.empty()) {
     table = paint_table(placed,rows,resident);
   }
-  if (u.folds) put_groups(u,groups,paints,placed,table,s.base ? std::optional(base_colour(*s.base,above)) : std::nullopt);
+  std::vector<std::array<int,4>> boxes;  // the tiles of each
+  for (const auto& e : extents) boxes.push_back({e.box.x,e.box.y,e.box.r,e.box.b});
+  if (soft) for (const Paint& p : paints) soft->look(p,drawn.pictures);
+  if (u.folds) put_groups(u,groups,paints,placed,table,s.base ? std::optional(base_colour(*s.base,above)) : std::nullopt,boxes);
   u.paints = std::move(table);
   Summary& bounds = anew ? *anew : summary;
   bounds.rough = rough;

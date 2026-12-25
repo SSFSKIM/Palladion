@@ -1,6 +1,7 @@
 // N5 P: spike A's CPUX, grid 10, 64 lanes. Draws bin independently;
 // a stable scatter gives each tile paint order without sorting it.
 // Rows test exact integer sides, vectorizing only when the products fit.
+#include "palladion/render/coverage2d/paint_tiles.h"
 #include "palladion/render/coverage2d/cpu.h"
 
 #include <flatbuffers/flatbuffers.h>
@@ -276,6 +277,8 @@ struct DrawHead {  // what the list phase reads of a draw, dense by draw index (
   int32_t ty0;
   uint8_t rule;
   bool opaque;
+  const PaintTiles* tiles = nullptr;  // null: of all of them it is what `opaque` says
+  InTile in(int x, int y) const { return tiles ? tiles->at(x, y) : InTile::Some; }
 };
 inline uint32_t entry_flags(const Entry& e) { return e.edged ? kEdged : e.opaque ? kOpaqueSolid : 0; }
 
@@ -1491,6 +1494,18 @@ struct CpuExecutor::Impl {
         s.entries += w.visible ? w.ents.size() : 0;
       }
     });
+    std::deque<PaintTiles> told;
+    {
+      const Paints of = out.paints();
+      size_t g = 0;
+      for (size_t i = 0; i < ND; ++i) {
+        bool clip = false;
+        for (; g < groups.size() && groups[g].first <= i; ++g) clip = clip || (groups[g].first == i && groups[g].clipped);
+        if (clip || !draws[i].visible) continue;
+        if (soft || own) (soft ? *soft : *own).look(out.paints_[i], out.placed_.pictures);
+        if (auto tiles = paint_tiles(out.paints_[i], of, {0, draws[i].ty0, TX, draws[i].ty1 + 1})) heads[i].tiles = &told.emplace_back(std::move(*tiles));
+      }
+    }
     add_paints(out.groups_, out.paints_);
     nonlinear = std::ranges::any_of(out.paints_, [](const Paint& p) { return !linear_blend(p.blend()); }) ||
                 std::ranges::any_of(out.groups_.groups, [](const Group& g) { return g.mask == MaskKind::Luminance || !linear_blend(g.blend); });
@@ -1559,7 +1574,7 @@ struct CpuExecutor::Impl {
       for (uint32_t k = band_first[size_t(r)]; k < band_first[size_t(r) + 1]; ++k) {
         const DrawHead& h = heads[band_draws[k]];
         const uint32_t* er = h.ent_row + (r - h.ty0);
-        for (uint32_t q = er[0]; q < er[1]; ++q) ++first[h.ents[q].col];
+        for (uint32_t q = er[0]; q < er[1]; ++q) first[h.ents[q].col] += h.in(int(h.ents[q].col), r) != InTile::Nothing;
       }
       uint32_t a = 0;
       for (int cc = 0; cc < TX; ++cc) {
@@ -1579,7 +1594,9 @@ struct CpuExecutor::Impl {
         const uint32_t* er = h.ent_row + (r - h.ty0);
         for (uint32_t q = er[0]; q < er[1]; ++q) {
           const DrawW::Ent& en = h.ents[q];
-          be[at[en.col]++] = {di, en.cnt, h.pseg + en.first, en.bd, h.rule, h.opaque, en.cnt > 0};
+          const InTile is = h.in(int(en.col), r);
+          if (is == InTile::Nothing) continue;
+          be[at[en.col]++] = {di, en.cnt, h.pseg + en.first, en.bd, h.rule, h.opaque || is == InTile::Whole, en.cnt > 0};
           cost[en.col] = checked(size_t(cost[en.col]) + 4 + en.cnt);
         }
       }

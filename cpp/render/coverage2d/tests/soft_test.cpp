@@ -11,6 +11,7 @@
 #include "palladion/render/coverage2d/soft.h"
 #include "palladion/render/tier0/pattern.h"
 #include "palladion/scene/pictures.h"
+#include "tiles_told.h"
 
 namespace palladion::render::coverage2d {
 namespace {
@@ -303,6 +304,32 @@ TEST(Soft, AStrokeIsBentWithItsPicture) {
   across = 0;
   for (int x = 0; x < 64; ++x) across += pixel(wide, 64, x, 32)[3];
   EXPECT_NEAR(across, 48, .05);
+}
+
+// Shadows of a few things, wide and narrow, under all kinds of maps: the tiles where they show nothing are told.
+TEST(Soft, TilesAreToldWhereItShowsNothing) {
+  std::mt19937 rng(5);
+  const auto within = [&](double a, double b) { return a + (b - a) * double(rng()) / 4294967296.; };
+  SoftStore store;
+  Told all;
+  for (int k = 0; k < 60; ++k) {
+    std::vector<Draw2> things;
+    for (int n = 0; n < 3; ++n) {
+      const float x = float(within(-90, 80)), y = float(within(-60, 50));
+      things.push_back(box(x, y, x + float(within(2, 40)), y + float(within(2, 30)), {1, .5f, 0, 1}));
+    }
+    const double wide = k % 3 ? within(1, 8) : within(.2, 1.3);  // in the end, of pixels: kept, mixed and narrow ones
+    const double size = std::exp2(within(-1, 1.5));
+    const Draw2 d = soft(std::move(things), {wide / size, wide / size * (k % 5 ? 1 : .4)}, turned(k % 2 ? within(0, 360) : 0, size, k % 7 == 1 ? .1 * size : size, within(-60, 60), within(-40, 40)),
+                         k % 4 ? std::optional(Vec4{0, 0, 0, .5f}) : std::nullopt);
+    std::vector<PlacedPicture> placed;
+    const Paint p = paint_picture(d, {1, 0, 0, -1, 160, 120}, 320, 240, {}, store, placed);
+    store.look(p, placed);
+    all.look(p, Paints({}, {}, {}, nullptr, placed), 320, 240);
+    if (HasFailure()) FAIL() << "at picture " << k;
+  }
+  EXPECT_GT(all.told[1], .65 * all.are[1]);
+  EXPECT_GT(all.told[1], 5000);
 }
 
 TEST(Soft, ABellsWeightsAddUpToOne) {
