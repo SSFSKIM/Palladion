@@ -216,7 +216,7 @@ class Scene:
         while len(C) < n and tries < 200000:
             tries += 1; z = rng.uniform(.012, .15); rad = .012 + .034 * math.sin(math.pi * min(z / .15, 1)**.7)**.8; a, r = rng.uniform(0, 2 * math.pi), rad * math.sqrt(rng.uniform(.15, 1)); c = np.array([r * math.cos(a), r * math.sin(a), z])
             if all(np.linalg.norm(c - q) > .0176 for q in C): C.append(c)
-        for i, c in enumerate(C): R = rot(rng.normal(size=3), rng.uniform(0, 3))[0]; tint = rng.uniform(.93, 1.); s.things.append(Thing(f'grape{i}', V @ R.T + c, F, (.62, .70, .22), rough=.22, mfp=(.0030, .0032, .0014), same=0 if i else None, pose=(R, c)))
+        for i, c in enumerate(C): R = rot(rng.normal(size=3), rng.uniform(0, 3))[0]; s.first = (R, c) if i == 0 else s.first; s.things.append(Thing(f'grape{i}', V @ R.T + c, F, (.62, .70, .22), rough=.22, mfp=(.0030, .0032, .0014), same=0 if i else None, pose=(R @ s.first[0].T, c - R @ s.first[0].T @ s.first[1]) if i else None))
         V3, F3 = box((-1, -1, -.02), (1, 1, 0)); s.things.append(Thing('table', *flat(V3, F3)[:2], (.35, .26, .18), rough=.5, N=flat(V3, F3)[2]))
         s.lamps = lambda t: [Lamp('sun', np.array((1., .90, .74)) * 8, to=(.5 + .1 * t, .75, .55), angle=.53), Lamp('rect', np.array((.7, .85, 1.)) * 2., at=(-.4, -.5, .4), look=(0, 0, .07), size=(.3, .3))]; s.sky = ((.16, .20, .28), (.06, .05, .04)); s.bg = (.10, .11, .12); s.ev = -.7; s.orbit((.0, -.42, .16), (0, 0, .073), 14, 27)
     def tip(s):
