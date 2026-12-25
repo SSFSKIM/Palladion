@@ -4,6 +4,7 @@
 // For a kernel in a module with NO_CONTRACT, compiled after the generated views.slang (ocioViewTransform). It declares
 // its push block `g` with `float* tables` (the linear background, the exposure where there is one, then the view transforms'
 // tables) and `uint flags` (HAS_VIEW, HAS_OVERLAY; bits 8 to 13 the view transform; OVERLAY_ABOVE, EXPOSED). composite.h's composite_step::Inputs has the values.
+#include "../common/palladion/light_colour.slang"
 #include "../tier1/half16.slang"
 #include "overlay_record.slang"
 #include "overlay_over.slang"
@@ -29,6 +30,7 @@ bool ofFinish(uint flag) { return (g.flags & flag) != 0u; }
 float ocioTableAt(uint i) { return g.tables[4u + i]; }
 float reinhardW4(float x) { return clamp(x * (1.0 + x / 16.0) / (1.0 + x), 0.0, 1.0); }
 float3 viewTransform(float3 x) {
+    x = fromLight(x);
     if ((g.flags >> 8 & 0x3fu) == 1u) return float3(reinhardW4(x.x), reinhardW4(x.y), reinhardW4(x.z));
     return srgbDecode(ocioViewTransform(g.flags >> 8 & 0x3fu, x));
 }

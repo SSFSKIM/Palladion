@@ -62,7 +62,11 @@
 # 66: a background that changes (Composition.background_of), a stroke's width at each point of an outline whose points
 #     move (PathVerbs.widths), and time of its own for a node and all below it (Node.shown_frame, Node.own_time).
 # 67: a painted surface: ShaderPoint.PaintedSurface, Shader.lamps, BakedShader.lamps.
-# 68: a mesh whose points are given at moments of time: SampledMesh with its ShapeSamples, ShapeBetween, ShapeMesh, ColorBy.of,
-#     and a Surface's SampleTime.
-version = 68
-fingerprint = "00e2e8d340d6fd57d62cc2ff0b348ec92370f98f2eda59d0273848f5f0814774"
+# 68 (the number is given at the merge): 3D light. A lamp at a place: LightKind.Ball with LampRadius, ConeAngle and ConeSoftness, and
+#     Light.stands_in. What a lamp is for: Things, Light.lights and Light.casts. LightSpecular and LightDiffuse. A surface's Specular,
+#     Coat, CoatRoughness, Anisotropy, AnisotropyTurn, Sheen and SheenRoughness with their images, and Surface.strand and scale_tilt.
+#     What surfaces send on of the light: SentLight, Baked.sent_light and Surface.lights_others. In a snapshot the same.
+# 69 (likewise): a mesh whose points are given at moments of time: SampledMesh with its ShapeSamples, ShapeBetween, ShapeMesh,
+#     ColorBy.of, and a Surface's SampleTime.
+version = 69
+fingerprint = "efe3e75e7c466d8cea5668f7649680789e899414df11bb387c9868aaa15c3ce0"

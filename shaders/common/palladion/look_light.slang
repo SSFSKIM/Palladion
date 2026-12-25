@@ -8,11 +8,12 @@
 //
 // Include as "palladion/look_light.slang". It has no push block and no module state.
 #pragma once
+#include "palladion/light_colour.slang"
 
 static const uint LOOK_FILM = 0u, LOOK_VIVID = 1u, LOOK_SOFT = 2u;  // palladion.schema.Look
 static const float LOOK_PEAK = 100.0;
 // No light x gives a channel above this times x's largest: what is dimmer than a level by it need not be asked.
-static const float LOOK_MOST = 2.0;
+static const float LOOK_MOST = 3.34;
 
 float3 vividLight(float3 light) {
     const float kStart = 0.76, kDesaturation = 0.15;
@@ -40,6 +41,7 @@ float agxLight(float x, float power, float low, float high, float n, float shoul
 }
 
 float3 lookLight(uint look, float3 light) {
+    light = fromLight(light);
     if (look == LOOK_VIVID) return vividLight(light);
     const float3 wide = max(float3(dot(light, float3(0.6274039, 0.32928303, 0.043313066)),    // to Rec.2020's primaries
                                    dot(light, float3(0.06909729, 0.9195404, 0.011362316)),
