@@ -216,6 +216,50 @@ TEST(Form, ItsListsByCellsChangeNoPixel) {
   EXPECT_GT(std::ranges::max(one, {}, [](const auto& c) { return c[0]; })[0], .5);
 }
 
+// Lights over a gradient and an image: each makes its colour of the paint's own there, in linear light.
+TEST(Form, LightsTakeThePaintUnderThem) {
+  const auto light = [](double c) { return c <= .04045 ? c / 12.92 : std::pow((c + .055) / 1.055, 2.4); };
+  const auto code = [](double v) { return v <= .0031308 ? 12.92 * v : 1.055 * std::pow(v, 1 / 2.4) - .055; };
+  Resources r;
+  for (const bool image : {false, true}) {
+    auto under = bare();
+    if (image) {
+      auto u = std::make_shared<scene::PictureUse>();
+      u->image = r.image(16, 12, [](double x, double y, uint32_t k) { return k == 0 ? x / 16 : k == 1 ? y / 12 : k == 2 ? .8 - x / 30 : 1 - y / 20; });
+      u->place = {double(W) / 16, 0, 0, double(H) / 12, 0, 0};
+      under.paint = scene::PaintKind::Picture, under.picture = u, under.color = {0, 0, 0, 1};
+    } else {
+      auto g = std::make_shared<scene::Gradient>();
+      g->stops = list_of({.02f, .3f, 1, 1}, {.9f, .01f, 0, .4f}), g->to = {double(W), 0};
+      under.paint = scene::PaintKind::Linear, under.gradient = g, under.color = {0, 0, 0, 1};
+    }
+    const auto own = shoot(under, r.resources());
+    FormUse f;
+    f.form = scene::make_form(0, {capsule({80, 60, 0, 40}, {80, 60, 0, 40})});
+    f.surface = std::make_shared<const scene::FormSurface>(scene::FormSurface{under.paint, under.color, under.gradient, under.picture});
+    f.shade = {.3, .2, .5}, f.shade_sheen = .16;
+    scene::FormLight l;  // of one alpha everywhere
+    l.stops = scene::make_stop_list({{0, {1, 1, 1, .6f}}}, schema::Interpolation::Encoded, false);
+    l.on_base = true, l.factor = {1.4, .9, .6}, l.sheen = .08, l.lamp = {0, 0, 1}, l.far = true;
+    f.lights = {l};
+    const auto shot = shoot(lit(f), r.resources());
+    double most = 0, spread = 0;
+    for (size_t i = 0; i < own.size(); ++i) {
+      std::array<double, 3> b;
+      for (size_t k = 0; k < 3; ++k) b[k] = own[i][3] > 0 ? light(own[i][k] / own[i][3]) : 0;
+      const double s = std::pow(std::min(1., 20 * (.2126 * b[0] + .7152 * b[1] + .0722 * b[2])), 2);
+      for (size_t k = 0; k < 3; ++k) {
+        const auto of = [&](double factor, double sheen) { return code(std::min(1., factor * (b[k] + sheen * s))); };
+        most = std::max(most, std::fabs(shot[i][k] - own[i][3] * (.4 * of(f.shade[k], .16) + .6 * of(l.factor[k], .08))));
+        spread = std::max(spread, std::fabs(shot[i][k] - shot[0][k]));
+      }
+      most = std::max(most, std::fabs(shot[i][3] - own[i][3]));
+    }
+    EXPECT_LT(most * 255, .15) << image;
+    EXPECT_GT(spread, .2);
+  }
+}
+
 TEST(Form, StrokesReadTheNormalAtTheirMiddle) {
   Resources r;
   // One stroke: every place's way goes to x = 60, up to 40 of the drawing's units, along x alone.

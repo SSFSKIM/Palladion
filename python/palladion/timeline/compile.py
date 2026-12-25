@@ -166,9 +166,9 @@ def wire(scene, *, for_build: bool = False, at=None, last: bool = False) -> byte
             compiler.compile()
 
             settle_shadows(core)
-            light.settle(core)
             edge.settle(core)
             grain.settle(core)
+            light.settle(core)  # it takes the place of what the others settle
             from .view import emit
 
             emit(scene, compiler)
