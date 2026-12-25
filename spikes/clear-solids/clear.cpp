@@ -16,8 +16,8 @@ namespace {
 constexpr U kMid = 63;
 struct Exact { float solid[4], clear[4], shown[4]; };
 struct Settled { float matte[3], n, mirrored[3], z; U body, normal; };
-struct Form { Address view, counts; U faces, splits, weaker, ends, places, lobes; float least, slack; U cut; float around[3]; };
-static_assert(sizeof(Settled) == 40 && sizeof(Form) == 64);
+struct Form { Address view, counts; U faces, splits, weaker, ends, places, lobes, taps, pad; float least, slack; U cut; float around[3]; };
+static_assert(sizeof(Settled) == 40 && sizeof(Form) == 72);
 
 void waits() { while (std::filesystem::exists(env("HOME") + "/clear-solids/pause")) std::this_thread::sleep_for(std::chrono::seconds(2)); }
 
@@ -203,7 +203,7 @@ struct Clear {
 
   void form(const std::string& out, const std::vector<std::string>& a) {
     const auto [from, to] = span_of(a.at(1));
-    std::map<std::string, std::string> o{{"exact", "exact"}, {"view", "view"}, {"faces", "8"}, {"splits", "0"}, {"weaker", "1"}, {"ends", "1"}, {"places", "4"}, {"lobes", "16"}, {"least", "0.002"}, {"slack", "0.01"}, {"cut", "0"}, {"paths", "64"}, {"again", "0"}};
+    std::map<std::string, std::string> o{{"exact", "exact"}, {"view", "view"}, {"faces", "8"}, {"splits", "0"}, {"weaker", "1"}, {"ends", "1"}, {"places", "4"}, {"lobes", "16"}, {"taps", "1"}, {"least", "0.002"}, {"slack", "0.01"}, {"cut", "0"}, {"paths", "64"}, {"again", "0"}};
     for (std::size_t k = 2; k < a.size(); ++k) { const auto e = a[k].find('='); if (e == std::string::npos || !o.contains(a[k].substr(0, e))) fail("form does not take " + a[k]); o[a[k].substr(0, e)] = a[k].substr(e + 1); }
     const auto num = [&](const char* k) { return U(std::stoul(o.at(k))); };
     std::filesystem::create_directories(out + "/" + a[0]);
@@ -219,7 +219,7 @@ struct Clear {
       Buffer sum = sums(out + "/" + o["exact"] + "/" + number + ".sums", index), v = g.upload(settled);
       float around[3] = {0, 0, 0};
       for (const Settled& x : settled) for (int k = 0; k < 3; ++k) around[k] += std::min((x.matte[k] + x.mirrored[k]) / std::max(x.n, 1.f), 4.f) / float(settled.size());
-      Buffer rec = g.upload(std::vector<Form>{{v.a, counts.a, num("faces"), num("splits"), num("weaker"), num("ends"), num("places"), num("lobes"), std::stof(o["least"]), std::stof(o["slack"]), num("cut"), {around[0], around[1], around[2]}}});
+      Buffer rec = g.upload(std::vector<Form>{{v.a, counts.a, num("faces"), num("splits"), num("weaker"), num("ends"), num("places"), num("lobes"), num("taps"), 0, std::stof(o["least"]), std::stof(o["slack"]), num("cut"), {around[0], around[1], around[2]}}});
       g.once([&](VkCommandBuffer c) { vkCmdFillBuffer(c, light.b, 0, VK_WHOLE_SIZE, 0), vkCmdFillBuffer(c, counts.b, 0, VK_WHOLE_SIZE, 0); });
       Push p{};
       p.frame = f, p.moment = moment, p.p[0] = light.a, p.p[7] = rec.a, p.x = 1;
@@ -231,7 +231,7 @@ struct Clear {
       p.x = 0;
       // Every dispatch adds a whole estimate: so many of them, each of up to 64 paths an end.
       U part = 1, done = 0, turns = 0;
-      const U paths = num("ends") == 2 ? 1 : num("paths");
+      const U paths = num("paths");
       double ms = 0;
       U bands = std::max(1u, t.down() / 8);
       while (done < paths) {
