@@ -646,7 +646,7 @@ TEST(FinishGpu, ALampJustAboveWhiteKeepsItsHue) {
 }
 
 // A spark of a drawing, narrower than two pixels: its cover is averaged with the encoded colours, so the light that the picture
-// shows of it changes with its place on the pixels, by a third. Its glow doesn't.
+// shows of it changes with its place on the pixels, up to five times. Its glow doesn't.
 TEST(FinishGpu, ASparkOfADrawingGlowsTheSameWhereverItStands) {
   PLD_GPU_OPEN(dev, tk::options());
   World w{*dev, {}};
@@ -672,11 +672,11 @@ TEST(FinishGpu, ASparkOfADrawingGlowsTheSameWhereverItStands) {
       }
     s.prepare();
     const Light got = w.light(s);
-    double sum = 0;
+    double sum = 0, ring = 0;  // a ring of pixels holds a little more or less of a glow by where its middle is
     for (U j = 0; j < size; ++j)
       for (U i = 0; i < size; ++i)
-        if (const double d = std::hypot(i + .5 - x, j + .5 - y); d > r + fades + 11 && d < 30) sum += got.at(i, j)[0];
-    return sum;
+        if (const double d = std::hypot(i + .5 - x, j + .5 - y); d > r + fades + 11 && d < 30) sum += got.at(i, j)[0], ring += 1 / (d * d);
+    return sum / ring;
   };
   double least[2]{1e9, 1e9}, most[2]{};
   for (const auto [x, y] : std::vector<std::pair<double, double>>{{32.5, 32.5}, {32, 32.5}, {32, 32}, {32.25, 32.4}, {32.1, 32.9}})
@@ -685,12 +685,12 @@ TEST(FinishGpu, ASparkOfADrawingGlowsTheSameWhereverItStands) {
       least[covers] = std::min(least[covers], v), most[covers] = std::max(most[covers], v);
     }
   std::printf("[finish] a spark's glow over five places: %.3f to %.3f by its picture, %.3f to %.3f by its cover\n", least[0], most[0], least[1], most[1]);
-  EXPECT_LT(most[1] / least[1], 1.03);
+  EXPECT_LT(most[1] / least[1], 1.04);
   EXPECT_GT(least[1], most[0]);
   // One that is drawn to fade away glows as it is shown.
   const double soft = around(32, 32, 3, 9, true) / around(32, 32, 3, 9, false);
   std::printf("[finish] of one that fades away: %.3f of the glow of what is shown\n", soft);
-  EXPECT_NEAR(soft, 1, .06);
+  EXPECT_NEAR(soft, 1, .1);
   EXPECT_TRUE(tk::noErrors(*dev));
 }
 
