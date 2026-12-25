@@ -424,8 +424,10 @@ TEST(AirGpu, EverySurfaceIsSeenThroughWhatLiesBeforeIt) {
     const bool narrow = std::ranges::any_of(s.air, [](const auto& a) { return a.kind == Kind::Cone; });
     // One line of sight for two by two pixels, where a ball is thirty pixels wide.
     const bool half = std::ranges::any_of(s.air, [](const auto& a) { return a.kind == Kind::Cloud && a.shape[0] > 1; });
-    EXPECT_LE(rms, half ? .6 : .5);
-    EXPECT_LE(wrong, half ? 150u : narrow ? 40u : 4u);
+    // Samples within 2% of each other's distance have one answer, and a sheet may be thinner than that where a cube cuts it.
+    const bool sheet = std::strstr(name, "sheet");
+    EXPECT_LE(rms, half || sheet ? .6 : .5);
+    EXPECT_LE(wrong, half ? 150u : narrow || sheet ? 40u : 4u);
     EXPECT_LE(most, 64);
   }
   EXPECT_TRUE(tk::noErrors(*dev));
