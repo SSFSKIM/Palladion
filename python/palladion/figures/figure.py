@@ -829,7 +829,7 @@ class Figure:
 
             sooner = {}
             for a, b in dict.fromkeys((float(a), float(b)) for c, w in ways.items() if c[0] == hand and isinstance(c[1], tuple) and c[1][0] in ("on", "by") and type(w) is Way for a, b, *_ in w.parts()):
-                if b - a > .1 and not any(-1e-6 < b - t < .11 for t in begins) and (p := at(a)) is not None and (q := at(b)) is not None:
+                if b - a > .1 and not any(-1e-6 < b - (t[0] if isinstance(t, tuple) else t) < .11 for t in begins) and (p := at(a)) is not None and (q := at(b)) is not None:
                     sooner[a, b] = b - (.30 + .30 * min(float(numpy.linalg.norm(q - p)) / long, 2.0))
             for c, w in ways.items() if sooner else ():
                 if c[0] not in (hand, f"{side} elbow") or type(w) is not Way:

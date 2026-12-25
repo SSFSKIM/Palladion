@@ -640,7 +640,7 @@ P.run(scene)
 ```
 
 - **A list is an exposure sheet**: `[0, (2, 3)]` holds the first picture for two frames of 24, on twos, and the third for three. `fps=12` counts frames of 12 a second. Each changes at its moment, with nothing between. `times=3` goes round and round, the last hold too.
-- **Or say when**: `P.Act(smith, {0: 3, .25: 4, .42: 5}, within=0)` holds each until the next moment. A list may be at a moment, and that may be a spoken word: `{voice.cue("strikes"): [2, 3, 4], voice.cue("rests"): 9}`. It goes on until the next moment and no further. Without `within=0` a row runs through the pictures on the way: `{.75: 8}`, a splash.
+- **Or say when**: `P.Act(smith, {0: 3, .25: 4, .42: 5}, within=0)` holds each until the next moment. A list may be at a moment, and that may be a spoken word: `{voice.cue("strikes"): [2, 3, 4], voice.cue("rests"): 9}`. Its last picture stands until the next moment, and what that says is there at once. Without `within=0` a row runs through the pictures on the way: `{.75: 8}`, a splash.
 - **Files go in the order of the numbers in their names**, and are counted from 0. With names of your own, `P.Drawings({"up": P.ImageMobject("up.png", height=6), "hits": ...})`, write `P.Act(smith, ["up", ("hits", 1)])`; these change at their moments unasked. `smith.set(drawing="hits")` is one at once.
 - **Paint all of them on one size of page**, the feet in one place: then he stands still. Pictures of other sizes lie by their middles; shift each before you give them.
 - **It moves, grows and fades as one thing**, and has one shadow, glow or blur, of whichever picture is shown: `smith.animate.set_blur(.1)`. One light over him and the room is a gradient above both, as here.

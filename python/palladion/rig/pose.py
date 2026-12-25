@@ -16,7 +16,7 @@ import numpy as np
 from palladion import expr as X
 
 from . import gaze
-from .places import AT_ONCE, Round, is_place, shared, through
+from .places import AT_ONCE, STEP, Round, is_place, shared, through
 from .places import told as _place
 from .skeleton import SIDES, Skeleton, _list, _near
 
@@ -410,8 +410,6 @@ class Way:
 #: How animation goes from one stand to another, for `act(push=1)`: this share of the way back before it goes and past where it
 #: stops, the longest those take in seconds, and how long a move has to last to have all of the one before it.
 BACK, PAST, WIND, SETTLE, LONG = .13, .10, .24, .36, .55
-#: How long what changes at once takes to: it is there at its moment.
-STEP = 1e-3
 
 
 def act(keys: Mapping[float, Pose], start: Pose, *, overlap: float | Mapping[str, float] = 0.06, push: float = 0.0,
@@ -432,8 +430,8 @@ def act(keys: Mapping[float, Pose], start: Pose, *, overlap: float | Mapping[str
 
     `within`: how long a change takes at most. Before it the control stands where it was, so that what isn't moving is still; as a dict by
     joint, chain or part, and `...` for all others. A pose that it only passes, going on the same way, it goes through where it would stand there
-    for less than that. 0: it changes at its moment, and so does a pose whose way begins there. `begins`: for a pose's moment, when the way to it
-    begins, which goes before `within`."""
+    for less than that. 0: it changes at its moment, and so does a pose whose way begins there. `begins`: for a pose's moment, or that and a control
+    or a hand, `(1.2, c)`, when the way to it begins, which goes before `within`."""
     if not keys:
         raise ValueError("an act has at least one pose at a moment")
     if not (isinstance(push, (int, float)) and math.isfinite(push) and push >= 0):
@@ -454,7 +452,7 @@ def act(keys: Mapping[float, Pose], start: Pose, *, overlap: float | Mapping[str
         more = {j: v - chains.get(late[j][0], 0.0) for n, v in chains.items() if not of.skeleton.own[n] for j in of.skeleton.find(n)}
     at_most = by_part({n: v for n, v in within.items() if n is not ...}) if isinstance(within, _Mapping) else {}
     others = within.get(...) if isinstance(within, _Mapping) else within
-    out = {}
+    out, begins, rests = {}, begins or {}, set()  # at which moments a hand has stood that the poses don't have standing
     for c in dict.fromkeys(c for t in moments for c in keys[t]):
         x, y, first = [0.0], [start.get(c, of.value_at_rest(c))], None
         # A number of a part has times of its own if they are told, by the control or by its name alone.
@@ -472,11 +470,11 @@ def act(keys: Mapping[float, Pose], start: Pose, *, overlap: float | Mapping[str
                     y[0] = keys[t][c]
                 else:
                     v, there = keys[t][c], max(t + behind, .5 * t)
-                    leaves = None
-                    if begins and begins.get(t) == t:  # it is held until then
+                    leaves, said = None, next((begins[k] for k in ((t, c), (t, c[0]), t) if k in begins and (k != (t, c[0]) or is_place(c[1]))), None)
+                    if said == t:  # it is held until then
                         leaves, there = t - STEP, t
-                    elif begins and t in begins:
-                        leaves = max(begins[t] + behind, .5 * begins[t])
+                    elif said is not None:
+                        leaves = max(said + behind, .5 * said)
                     elif longest == 0:
                         leaves = there - STEP
                     elif longest is not None:
@@ -485,6 +483,8 @@ def act(keys: Mapping[float, Pose], start: Pose, *, overlap: float | Mapping[str
                         leaves = None if passes and there - longest - x[-1] < longest else there - longest
                     if leaves is not None and leaves > x[-1] + 1e-6:
                         x.append(leaves), y.append(y[-1])
+                        if is_place(c[1]):
+                            rests.add(leaves)
                     x.append(max(there, x[-1] + 1e-3)), y.append(v)
                     first = first or tuple(x[-2:])
                 if t in (to := jumps.get(c, {})):
@@ -499,7 +499,7 @@ def act(keys: Mapping[float, Pose], start: Pose, *, overlap: float | Mapping[str
             x, y = (out[name, k] for k in ("at x", "at y"))
             t = np.union1d(x.times, y.times)
             if len(t) == len(x.times) == len(y.times):
-                out[name, "at x"], out[name, "at y"] = (Round(x, y, at, arc, k) for k in (0, 1))
+                out[name, "at x"], out[name, "at y"] = (Round(x, y, at, arc, k, rests) for k in (0, 1))
     return out
 
 
