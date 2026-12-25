@@ -104,6 +104,7 @@ P.ShaderTexture("absorption.slang", spectrum=gas["heat"])
 - **One array is one column,** and calling the field reads it. A dict has several, `gas["heat"]` is one, called or handed on in the same way.
 - **`at=`** reads another moment than the field's own: `gas["heat"](x, y) - gas["heat"](x, y, at=0)`.
 - **From plain numbers it gives a number,** by the same rule as the engine; from anything that changes, a value. So it goes wherever a formula does: a plot of a cut, a colour, a counter, and with `plot_implicit_curve` the contour lines.
+- **Over a surface** a field isn't read from point to point yet, nor by the rows that place copies: the build refuses both by name. So the `land` above is, today, the same heights as a mesh, `P.Mesh(points, faces, normals="smooth", color_by=heights)` with `relief(x, y)` at `np.meshgrid` of the places; `P.Field`'s docstring has the lines. A formula that reads one place for the whole surface is drawn.
 - **`from_samples(fps, samples, ..., time=)`** is as in `P.Rows`: moments come first in each array, and `velocity` says what happens between them. Here it is the record's `flow`; its numbers are along x, y, z, whatever the order of the axes.
 - A value that isn't finite is refused at the author's line, which names a second column for the holes.
 

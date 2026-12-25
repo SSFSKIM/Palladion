@@ -34,7 +34,7 @@ _HOLES = ("Say in a second column where there is something: `ok = np.isfinite(va
 
 
 class FieldWarning(UserWarning):
-    """An array that seems to lie otherwise than its axes say."""
+    """An array that seems to lie otherwise than its axes say, or to have too few moments for its velocity."""
 
 
 def _refuse(message: str, fix: str):
@@ -198,6 +198,36 @@ def _doubt(columns: dict, axes: dict, shape: tuple, wrap, moments: bool) -> None
                 return
 
 
+def _doubt_flow(fps: Fraction, columns: dict, axes, cells: np.ndarray) -> None:
+    """Warns where a moment is too long for the velocity: each place is carried in one straight line through it, so what lies a
+    cell apart must not go much more than a cell apart on the way. `cells`: the size of one along x, y and z. Asked of some
+    moments and places, where one of the columns that are carried is not at its background, the value that most places have."""
+    v, *rest = (a if a.ndim > 1 + len(axes) else a[..., None] for a in (columns[_FLOW], *(columns[n] for n in columns if n != _FLOW)))
+    some = max(1, int(np.ceil((np.prod(v.shape[1:-1]) / 2 ** 17) ** (1 / len(axes)))))
+    apart = [np.zeros(0)]
+    for k in np.unique(np.linspace(0, len(v) - 1, 8).astype(int)):
+        here = [slice(None, None, some)] * len(axes)
+        shown = []
+        for a in rest:
+            for x in np.moveaxis(a[(k, *here)], -1, 0):
+                many, edges = np.histogram(x.astype(float), 64)
+                shown.append((edges[many.argmax()], edges[many.argmax() + 1], .02 * (edges[-1] - edges[0])))
+        for i in range(len(axes)):
+            lo, hi = ((k, *here[:i], of, *here[i + 1:]) for of in (slice(0, -1, some), slice(1, None, some)))
+            by, shows = (np.abs(v[hi].astype(float) - v[lo]) / cells).max(-1), False
+            for at in (lo, hi):
+                parts = (x for a in rest for x in np.moveaxis(a[at], -1, 0))
+                for x, (low, high, more) in zip(parts, shown, strict=True):
+                    shows = shows | (x < low - more) | (x > high + more)
+            apart.append(by[np.broadcast_to(shows, by.shape)])
+    apart = np.concatenate(apart)
+    far = float(np.percentile(apart, 95) / fps) if len(apart) else 0.0
+    if far > 1.2:
+        _warn(f"Field.from_samples({float(fps):g}, ...): {float(fps):g} moments a second are few for this velocity. From one to the next "
+              f"every place is carried in one straight line, and neighbours that show something go {far:.2g} cells apart on the way: "
+              f"it smears where the flow turns. About {int(np.ceil(float(fps) * far - 1e-6))} moments a second would do.")
+
+
 def _near(x, y, by: float) -> bool:
     return bool(np.abs(x - y).max() <= by)
 
@@ -336,10 +366,21 @@ class Field(AlongSamples):
     Whole numbers (an array of `int` or `bool`: which land, is there water) are not, and are those of the nearest place: give
     heights that were measured in whole metres as `heights.astype(float)`.
 
-    **It is read by x, y, z** whatever the array's order: at numbers, at arrays of them (`relief(*np.meshgrid(lon, lat))`), and
-    in a shader, as `Field2<float>` or the like in its `Params`: `P.ShaderEffect("map.slang", "Relief", land=relief)`, there
-    read as `p.land.at(place)`. A field draws nothing by itself and says nothing of where it lies: the shader or the formula
-    that reads it works out the place it asks for.
+    **It is read by x, y, z** whatever the array's order: at numbers; at arrays of them, `relief(*np.meshgrid(lon, lat))`; and at
+    values that change, `relief(walk.value, 45)`, wherever a formula stands: a counter, a plot of a cut
+    `axes.plot(lambda lon: relief(lon, 45))`, a contour line `axes.plot_implicit_curve(lambda x, y: relief(x, y) - 500)`. A shader
+    reads it as `Field2<float>` or the like in its `Params`: `P.ShaderEffect("map.slang", "Relief", land=relief)`, there
+    `p.land.at(place)`. A field draws nothing by itself and says nothing of where it lies: the shader or the formula that reads
+    it works out the place it asks for.
+
+    **As land in 3D** its heights go into a mesh, since the formula of a surface can't yet read a field from point to point, nor
+    can the rows that place copies:
+
+        x, y = np.meshgrid(np.linspace(-180, 180, 361), np.linspace(-90, 90, 181))
+        at = np.arange(x.size).reshape(x.shape)
+        a, b, c, d = at[:-1, :-1], at[:-1, 1:], at[1:, 1:], at[1:, :-1]     # the corners of each cell, counter-clockwise
+        land = P.Mesh(np.stack([x, y, .01 * relief(x, y)], -1).reshape(-1, 3), np.stack([a, b, c, a, c, d], -1).reshape(-1, 3),
+                      normals="smooth", color_by=relief(x, y).ravel())
 
     What changes with time is `P.Field.from_samples`."""
 
@@ -427,6 +468,7 @@ class Field(AlongSamples):
                 _refuse(f"Field.from_samples: with a velocity among the samples, things are followed along even places, and those along "
                         f"{uneven[0]} are not even.", f"Give all samples at even places along {uneven[0]}, by `np.interp`, or leave the "
                         "velocity out.")
+            _doubt_flow(fps, columns, axes, np.array([abs(made[n][0].step) for n in names]))
         node = SampledField(*(made[n][0] for n in names), step=step, flow=_FLOW if flow else None, key=key, type_name="Field")
         given_order = list(axes)
         turned = [given_order.index(n) + moments for n in reversed(names)]

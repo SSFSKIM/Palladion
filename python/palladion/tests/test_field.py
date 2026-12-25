@@ -6,6 +6,7 @@ from __future__ import annotations
 import json
 import random
 import subprocess
+import textwrap
 import warnings
 from itertools import product
 
@@ -145,7 +146,9 @@ def random_grid(r: random.Random, rng) -> SampledField:
     for name, (kind, width) in moved.items():
         f.sampled(name, width, kind, "rate" if name == "a" and not flow else None)
     for _ in range(r.randint(1, 2)):
-        f.sample({n: rng.uniform(-3, 3, (moments, *f.shape, w)).astype(dtype()) for n, (_, w) in moved.items()}, count=moments)
+        given = {n: rng.uniform(-3, 3, (moments, *f.shape, w)).astype(dtype()) for n, (_, w) in moved.items()}
+        given["light"][..., 3] = given["light"][..., 3].clip(0)  # an alpha, 0 at half the places
+        f.sample(given, count=moments)
     return f
 
 
@@ -213,13 +216,13 @@ def s_time_of(s) -> float:
     return s._script._time()
 
 
-def sample_times(exe, built) -> list[float]:
-    """The seconds along its samples that the film's one field is at, by frame."""
+def sample_times(exe, built, kind: str = "SampledField") -> list[float]:
+    """The seconds along its samples that the film's one field, or its one node of `kind`, is at, by frame."""
     def said(command):
         return subprocess.run([exe, command, built], check=True, capture_output=True, text=True).stdout.splitlines()
 
     nodes = json.loads(said("dump")[0])["composition"]["nodes"]
-    mine = next(str(n["id"]) for n in nodes if n["kind"]["type"] == "SampledField")
+    mine = next(str(n["id"]) for n in nodes if n["kind"]["type"] == kind)
     return [float.fromhex(json.loads(line)["nodes"][mine]["properties"]["sample_time"][0]) for line in said("evaluate")]
 
 
@@ -473,7 +476,7 @@ def test_a_read_that_changes_is_what_the_plain_one_gives_at_each_frame(seed, pld
         np.testing.assert_allclose(got, w, atol=1e-9)
 
 
-def test_a_field_stands_wherever_a_formula_does():
+def test_a_field_stands_wherever_a_formula_does(pld_ir, tmp_path):  # noqa: F811
     x = P.ValueTracker(0)
     relief, gas = P.Field(HEIGHTS, y=(-90, 90), x=(-180, 180), wrap="x"), rising()
     assert relief.live(0, 45) == relief(0, 45, at=x.value) == 1045  # which stands still
@@ -484,9 +487,88 @@ def test_a_field_stands_wherever_a_formula_does():
     s.add(lines, lines.plot(lambda u: relief(u, x.value) / 20), lines.plot_implicit_curve(lambda u, v: relief(u, v) - 500))
     s.add(P.Dot([relief([0, x.value], 0)[1] / 1000, gas(0, 0, at=x.value) / 10, 0], color=P.interpolate_color(P.RED, P.BLUE, relief(x.value, 0) / 1000)))
     s.play(x.animate.set_value(3))
-    s.to_wire()
+    (tmp_path / "s.wire").write_bytes(s.to_wire())
+    subprocess.run([pld_ir, "build", tmp_path / "s.wire", "-o", tmp_path / "s.pldn"], check=True, capture_output=True)
+    subprocess.run([pld_ir, "evaluate", tmp_path / "s.pldn"], check=True, capture_output=True)
     with refuses("let light through"):
         P.Field([P.ManimColor("#ff0000", .5), P.RED], x=(0, 1))(x.value)
+
+
+def test_its_heights_make_a_mesh_as_its_words_say(pld_ir, tmp_path):  # noqa: F811
+    """The docstring's own lines, over a hill: every face looks up, and the scene builds. A surface's formula that reads the
+    field from point to point is refused by the build, which names the mesh."""
+    relief = P.Field(np.fromfunction(lambda i, j: 900 - (i - 9) ** 2 - (j - 18) ** 2, (19, 37)), y=(-90, 90), x=(-180, 180))
+    words = P.Field.__doc__
+    lines = words[words.index("        x, y = np.meshgrid"):words.index("    What changes with time")]
+    said = dict(np=np, P=P, relief=relief)
+    exec(textwrap.dedent(lines), said)
+    at, faces = (np.asarray(x).reshape(-1, 3) for x in said["land"].node.mesh[:2])
+    a, b, c = (at[faces[:, k]] for k in range(3))
+    assert (np.cross(b - a, c - a)[:, 2] > 0).all() and at[:, 2].max() == pytest.approx(9)
+    s = P.Scene(fps=10)
+    s.add(said["land"])
+    s.wait(.5)
+    wire = tmp_path / "land.wire"
+    wire.write_bytes(s.to_wire())
+    subprocess.run([pld_ir, "build", wire, "-o", tmp_path / "land.pldn"], check=True, capture_output=True)
+    s = P.Scene(fps=10)
+    s.add(P.ParametricSurface(lambda u, v: (u, v, relief(u, v)), u_range=(-1, 1), v_range=(-1, 1)))
+    s.wait(.5)
+    wire.write_bytes(s.to_wire())
+    built = subprocess.run([pld_ir, "build", wire, "-o", tmp_path / "land.pldn"], capture_output=True, text=True)
+    opened = subprocess.run([pld_ir, "evaluate", tmp_path / "land.pldn"], capture_output=True, text=True)
+    assert "give the heights as a mesh" in built.stdout + built.stderr + opened.stdout + opened.stderr
+
+
+def test_too_few_moments_for_the_velocity_are_said_once():
+    """A whirl that turns `turn` radians a second: neighbours go apart by the turn of one moment."""
+    y, x = np.meshgrid(np.linspace(-2, 2, 81), np.linspace(-1, 1, 41), indexing="ij")
+    ink = np.exp(-(x ** 2 + y ** 2) / .1)
+
+    def said(fps, turn, ink=ink, still=1., **more) -> list[str]:
+        v = np.stack([-turn * y, turn * x], -1) * np.where(x ** 2 + y ** 2 < 1, 1, still)[..., None]
+        with warnings.catch_warnings(record=True) as got:
+            warnings.simplefilter("always")
+            P.Field.from_samples(fps, dict(ink=[ink] * 4, velocity=[v] * 4, **more), y=(-2, 2), x=(-1, 1))
+        assert all(w.filename == __file__ and w.category is F.FieldWarning for w in got)
+        return [str(w.message) for w in got]
+
+    (one,) = said(2, 6)
+    assert "2 moments a second are few" in one and "go 3 cells apart" in one and "About 6 moments a second" in one
+    assert said(6, 6) == said(2, 1) == said(24, 6) == []
+    assert said(24, 6, still=50.) == [] and len(said(24, 6, still=50., heat=[x] * 4)) == 1  # a storm where nothing shows
+    assert said(2, 6, np.ones_like(ink)) == []
+
+
+def test_what_follows_a_field_is_read_where_its_moves_leave_it():
+    gas, clock = rising(time=0), P.ValueTracker(0)
+    birds = P.Rows.from_samples(1, dict(place=np.arange(4.)[:, None, None] * [[1., 0, 0]]), time=0)
+    dots = [P.Dot([gas.live(0, 0) / 20, clock.value, 0]), P.Dot([gas.time, birds.time, 0]), P.Dot([birds[0].place[0], gas(clock.value / 9, 1), 0])]
+    s = P.Scene(fps=10)
+    s.add(*dots)
+    s.play(gas.animate.set(time=3), clock.animate.set_value(3), birds.animate.set(time=2))
+    assert [tuple(d.get_center()[:2]) for d in dots] == [(1.5, 3), (3, 2), (2, 30)]
+
+
+def test_a_figures_own_field_goes_with_its_copy(pld_ir, tmp_path):  # noqa: F811
+    """As a tracker of its own does: the copy's dot follows the copy's field."""
+    class Plot(P.Group):
+        def __init__(self):
+            super().__init__()
+            self.gas = rising(time=0)
+            self.add(P.Dot([X.loop(2, 0., lambda k, acc: acc + self.gas(0, k)) / 20, 0, 0]))
+
+    one = Plot()
+    s = P.Scene(fps=10)
+    s.add(one)
+    s.wait(.5)
+    other = one.copy()
+    s.add(other)
+    s.play(other.gas.animate.set(time=3))
+    s.wait(.5)
+    assert (one[0].get_x(), other[0].get_x()) == (0, 3) and (other.copy().gas.time is not other.gas.time) and (one.gas(0, 0), other.gas(0, 0)) == (0, 30)
+    (tmp_path / "f.wire").write_bytes(s.to_wire())
+    subprocess.run([pld_ir, "build", tmp_path / "f.wire", "-o", tmp_path / "f.pldn"], check=True, capture_output=True)
 
 
 def test_a_scene_takes_the_field_that_anything_of_it_reads():
