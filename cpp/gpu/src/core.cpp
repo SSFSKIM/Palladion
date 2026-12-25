@@ -6675,6 +6675,12 @@ bool DeviceImpl::makeChunk(Growth& g) {
     return true;
 }
 
+// TRIAL: one chunk of scratch and one of textures for all frames, whose work the queue runs one after another.
+static std::mutex sharedM;
+static std::map<uint64_t, bool> sharedIds;
+static Allocation sharedChunk[4];
+static bool isShared(uint64_t id) { std::lock_guard l(sharedM); return sharedIds.contains(id); }
+
 void DeviceImpl::giveChunk(BudgetImpl* root, const Allocation& a, const FramePool::Asked& asked, bool fresh) {
     if (!a.id || isShared(a.id)) return;
     root->marked();  // a chunk lent or claimed goes idle: room a waiter's decision may take or retire
@@ -7334,11 +7340,6 @@ Admission DeviceImpl::makeCommitted(BudgetImpl* b, Commit& c) {
     return out;
 }
 
-// TRIAL: one chunk of scratch and one of textures for all frames, whose work the queue runs one after another.
-static std::mutex sharedM;
-static std::map<uint64_t, bool> sharedIds;
-static Allocation sharedChunk[4];
-static bool isShared(uint64_t id) { std::lock_guard l(sharedM); return sharedIds.contains(id); }
 
 std::shared_ptr<FrameImpl> DeviceImpl::finishCommit(Commit& c) {
     // What can throw (each arena's free list) is built before anything moves: a throw leaves the commit whole, the
