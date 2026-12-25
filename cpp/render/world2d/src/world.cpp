@@ -19,6 +19,8 @@ using namespace coverage2d::maps;
 using graph::Value;
 constexpr double kNoDisc = .7, kAllDisc = 1.4;  // px across: up to here the picture alone, from here on its copies alone
 constexpr double kLeastDisc = .5;               // of the wanted width: what a copy's own disc has at least
+constexpr double kTravels = .1;                 // px over the shutter: a sharp picture drawn for the frame that goes farther has
+constexpr std::uint64_t kMostDense = 1u << 18;  // two cells a pixel each way, while those layers take no more tiles together
 constexpr double kStepped = 6;                  // px: a smaller disc that changes is mixed from two of fixed widths
 /// Px of a cell of a copy that a disc of so many is made for: a pixel at most for a small one, and an eighteenth of a wide one,
 /// at whose dark side a little light is many codes.
@@ -149,6 +151,7 @@ struct Sight {
   Affine2d m{}, back{};               // from that picture's space, or the layer's, to pixels in the middle of the shutter, and back
   Box box{};                          // of what there is, in that space
   std::array<Affine2d, 2> gains{};    // what a pixel gains to where the middle shows what it sees at the shutter's ends
+  double travels = 0;                 // px, at most, over the shutter
   bool smeared = false;
   bool nears = false;  // or goes away, over the shutter
   Box looks{};      // the part of the plane of pixels that the frame sees while the shutter is open
@@ -188,6 +191,7 @@ struct Maker {
     Beyond more;
   };
   std::vector<coverage2d::LayerPicture> pictures;
+  std::uint64_t dense = 0;  // tiles of those with two cells a pixel
   std::vector<std::pair<std::size_t, std::size_t>> of_drawn;  // by copy that reads one, which
   void part_words(std::uint32_t word, std::uint32_t at) {
     records.back()[word] = at;
@@ -249,7 +253,9 @@ void Maker::copies(const Source& of, double disc, const Box& looks) {
         name.cells[i] = std::min(coverage2d::layer_cells(of.rest, wanted), std::max(coverage2d::layer_cells(of.rest, of.scale[i] / of.rest), float(of.rest)));
       } else name.cells[i] = float(of.cells);
       name.cell[i] = float(cell[i]);
-      name.disc[i] = float(rounded(std::max(std::sqrt(std::max(whole[i] - 20. / 3 * cell[i] * cell[i], 0.)), least[i])));
+      // One drawn for the frame has spread its own cells' squares already, where the copy's are to stand for a pixel's.
+      const double own = of.rest > 0 ? 0 : 4. / 3 / (of.cells * of.cells);
+      name.disc[i] = float(rounded(std::max(std::sqrt(std::max(whole[i] - own - 20. / 3 * cell[i] * cell[i], 0.)), least[i])));
     }
     lay(of, name, which, (1 - sharp) * share, looks);
   };
@@ -352,7 +358,7 @@ std::optional<Sight> Maker::sight(const scene::SeenLayer& l) const {
       at.gains[k] = d;
       at.looks = {std::min(at.looks[0], to[0]), std::min(at.looks[1], to[1]), std::max(at.looks[2], to[2]), std::max(at.looks[3], to[3])};
     }
-  at.smeared = most > 1e-4;
+  at.travels = most, at.smeared = most > 1e-4;
   // What a frame alone tells of a camera that goes ahead, whose layers' discs change from frame to frame.
   at.nears = std::ranges::any_of(at.gains, [](const Affine2d& d) { return std::fabs((d[0] + 1) * (d[3] + 1) - d[1] * d[2] - 1) > 2e-5; });
   if (at.smeared) at.looks = widened(at.looks, .25 * most, .25 * most);  // past its ends, where the parabola turns between them
@@ -432,14 +438,24 @@ void Maker::draw(const Sight& at, double coarse) {
   w[WORLD_MOST] = bits(double(of.more.most()));
   // What of it the frame can see, through the lens and over the shutter.
   const Box shown = widened(mapped(at.m, at.box), 1, 1), seen = widened(at.looks, .5 * disc + 3, .5 * disc + 3);
-  // Under a wide disc cells of two pixels at most, near what the copy's are, so that light is averaged and not its code.
-  of.cells = disc < kAllDisc ? 1 : std::clamp(18 / disc, .5, 1.);
   std::array<std::uint32_t, 2> size;
-  for (std::size_t i = 0; i < 2; ++i) {
-    const double low = std::floor(std::max(shown[i], seen[i]) * of.cells), high = std::ceil(std::min(shown[i + 2], seen[i + 2]) * of.cells);
-    if (!(high > low)) return;
-    if (high - low > 65536) throw std::invalid_argument("world2d: a layer's picture too large");
-    of.first[i] = std::int64_t(low), size[i] = std::uint32_t(high - low);
+  const auto sized = [&](double cells) {
+    of.cells = cells;
+    for (std::size_t i = 0; i < 2; ++i) {
+      const double low = std::floor(std::max(shown[i], seen[i]) * of.cells), high = std::ceil(std::min(shown[i + 2], seen[i + 2]) * of.cells);
+      if (!(high > low)) return false;
+      if (high - low > 65536) throw std::invalid_argument("world2d: a layer's picture too large");
+      of.first[i] = std::int64_t(low), size[i] = std::uint32_t(high - low);
+    }
+    return true;
+  };
+  // Under a wide disc cells of two pixels at most, near what the copy's are, so that light is averaged and not its code.
+  if (!sized(disc < kAllDisc ? 1 : std::clamp(18 / disc, .5, 1.))) return;
+  // What moves is read between its cells. A cell of a pixel is a pixel's mean already, and the mean of two such is wider than
+  // a pixel by what every edge in motion would be softer by.
+  if (disc < kAllDisc && at.travels > kTravels) {
+    const std::uint64_t tiles = (2 * std::uint64_t(size[0]) + 15) / 16 * ((2 * std::uint64_t(size[1]) + 15) / 16);
+    if (dense + tiles <= kMostDense && std::max(size[0], size[1]) <= 32768) dense += tiles, sized(2);
   }
   of.drawn = pictures.size();
   pictures.push_back(coverage2d::layer_picture(*l.content, {after({of.cells, 0, 0, of.cells, -double(of.first[0]), -double(of.first[1])}, at.m), l.seen[l.seen.size() / 2].stroke_scale * double(unit) * of.cells},
@@ -457,6 +473,7 @@ void Maker::draw(const Sight& at, double coarse) {
     r[WORLD_FLAGS] |= WORLD_IS_SHARP;
     r[WORLD_OWN] = std::uint32_t(of.drawn);  // its first tile, once all are laid out
     for (std::size_t i = 0; i < 2; ++i) r[WORLD_OWN + 1 + i] = std::uint32_t(std::int32_t(of.first[i])), r[WORLD_OWN + 3 + i] = size[i];
+    r[WORLD_OWN + 5] = of.cells == 2 ? 2 : 1;
   }
   if (r[WORLD_FLAGS] & (WORLD_IS_SHARP | 3 * WORLD_IS_COPY)) out.screens += double(size[0]) * size[1] / (of.cells * of.cells) / (double(width) * height);
 }

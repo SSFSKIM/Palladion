@@ -60,7 +60,8 @@ void lookAt(inout Look look, uint partsAt, uint2 parts, uint first, uint side, f
 void lookOwn(inout Look look, uint4* L, float2 low, float2 high) {
     const uint4 own = L[WORLD_OWN / 4];
     const int2 corner = int2(own.yz), size = int2(int(own.w), int(L[WORLD_OWN / 4 + 1].x));
-    const int2 from = int2(floor(low)) - corner, to = int2(ceil(high)) - corner;
+    const float cells = float(L[WORLD_OWN / 4 + 1].y), more = cells - 1.0f;  // of two a pixel's square begins and ends within these
+    const int2 from = int2(floor(cells * low + 0.13f * more)) - corner, to = int2(ceil(cells * high + 0.87f * more)) - corner;
     if (any(from < 0) || any(to >= size)) look.hides = false;
     const int2 a = clamp(from, int2(0), size - 1) >> 4, b = clamp(to, int2(0), size - 1) >> 4;
     if (any(to < 0) || any(from >= size)) return;

@@ -90,16 +90,32 @@ float4 keptAt<let TURNS : bool, let ROUGH : bool>(uint4* L, float2 q) {
     return layerIn<TURNS>(L, word, words + (word >> 4), p - float2(tile * LAYER_TILE));
 }
 
-// A picture drawn for the frame, whose cells are its pixels: at one of them, or between four. Past its own there is nothing,
-// and the next picture's.
-float4 ownCell(uint4* L, int2 at, bool adding) {
-    const uint4 own = L[WORLD_OWN / 4];  // its first tile, its first pixel, its width
+// A picture drawn for the frame, whose cells are its pixels: at one of them, or between four. Or it has two each way, and its
+// mean over a square of them, with what they spread themselves, is a pixel's. Past its own there is nothing, and the next
+// picture's.
+float4 ownCode(uint4* L, int2 at) {
+    const uint4 own = L[WORLD_OWN / 4];  // its first tile, its first cell, its width
     const int2 in = at - int2(own.yz);
     if (any(in < 0) || any(in >= int2(int(own.w), int(L[WORLD_OWN / 4 + 1].x)))) return float4(0.0f);
     uint64_t* made = g.products + g.reads + g.copies;
-    return lightOf(halves4(overlayRecord((uint4*)made[0] + 256u * own.x, (uint4*)made[1] + own.x, uint2(in), own.w).xy), adding, asfloat(L[WORLD_MOST / 4].w));
+    return halves4(overlayRecord((uint4*)made[0] + 256u * own.x, (uint4*)made[1] + own.x, uint2(in), own.w).xy);
 }
+float4 ownCell(uint4* L, int2 at, bool adding) { return lightOf(ownCode(L, at), adding, asfloat(L[WORLD_MOST / 4].w)); }
+static const float kOwnSide = 1.7320508f;  // cells: its square's spread and a cell's are those of two
 float4 ownAt(uint4* L, float2 q, bool adding) {
+    if (L[WORLD_OWN / 4 + 1].y == 2u) {
+        const float2 a = 2.0f * q + 1.0f - 0.5f * kOwnSide, first = floor(a), x0 = 1.0f - (a - first), x2 = kOwnSide - 1.0f - x0;
+        float4 v = float4(0.0f);
+        [ForceUnroll] for (int j = 0; j < 3; ++j) {
+            const float y = j == 0 ? x0.y : j == 1 ? min(1.0f, kOwnSide - x0.y) : x2.y;
+            if (y <= 0.0f) continue;
+            const int2 at = int2(first) + int2(0, j);
+            float4 line = x0.x * ownCode(L, at) + min(1.0f, kOwnSide - x0.x) * ownCode(L, at + int2(1, 0));
+            if (x2.x > 0.0f) line += x2.x * ownCode(L, at + int2(2, 0));
+            v += y * line;
+        }
+        return lightOf(v * (1.0f / (kOwnSide * kOwnSide)), adding, asfloat(L[WORLD_MOST / 4].w));
+    }
     const float2 low = floor(q), part = q - low;
     const int2 at = int2(low);
     float4 v = (1.0f - part.x) * (1.0f - part.y) * ownCell(L, at, adding);

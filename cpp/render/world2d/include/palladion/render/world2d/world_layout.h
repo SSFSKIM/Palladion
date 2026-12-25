@@ -7,7 +7,7 @@
 #define WORLD_LAYER_WORDS 64
 #define WORLD_PLACE 0     // a kept picture's place in the middle of the shutter: layer_layout.h's LAYER_PLACE_WORDS, without its parts
 // A picture drawn for this frame has there instead, whole: the first of its tiles in their product, then the place of its
-// first cell among the frame's pixels, and its cells across and down. Its cells are pixels.
+// first cell among those of the frame, and its cells across and down, and how many cells a pixel is each way: 1, or 2.
 #define WORLD_OWN 0
 #define WORLD_BACK 16     // what a pixel gains to where the middle of the shutter shows what it sees at the opening: by x, by y, and at (0, 0)
 #define WORLD_ON 22       // the same at the closing; between the three it goes along a parabola

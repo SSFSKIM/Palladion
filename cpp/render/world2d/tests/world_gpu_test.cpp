@@ -222,6 +222,19 @@ TEST_F(World2dGpu, AnEdgeInASlowPanStandsInItsPlaceAndStaysAsSharp) {
   }
 }
 
+// A layer that changes is drawn for the frame, and must be no softer for it: read between cells of a pixel its edges would be.
+TEST_F(World2dGpu, WhatIsDrawnForTheFrameIsAsSharpInMotionAsWhatIsKept) {
+  const auto c = drawing(5, 7, 4, float(kPx), true, 40);
+  for (const double across : {0., 1., 2.5, 8.})
+    for (const auto& [x, y] : {std::pair{0., 0.}, {.6, .2}, {3., 1.3}, {14., 0.}})
+      for (const bool kept : {true, false}) {
+        char name[64];
+        std::snprintf(name, sizeof name, "%s, %g px of lens, %g %g px on", kept ? "kept" : "drawn", across, x, y);
+        const auto blur = float(across * kPx);
+        near(name, world({kept ? standing(c, pan(x, y), 20, blur) : changing(c, pan(x, y), blur)}, {.3f, .3f, .3f}), 1, 6);
+      }
+}
+
 TEST_F(World2dGpu, AFrameAloneIsTheFrameInSequence) {
   for (const char* name : {"smears", "leaf", "lamp"}) {
     const auto scene = scene_named(name, *stage, float(kPx));
