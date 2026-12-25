@@ -423,6 +423,44 @@ TEST(AirGpu, LightIsOneBeforeNothingAndBeforeABlackWall) {
   }
 }
 
+// An exposure acts on the light in the air as on every other: a finish's of one stop is what all lights doubled are, before a black background
+// and beside what shines itself.
+TEST(AirGpu, AStopMoreIsAllLightsDoubled) {
+  PLD_GPU_OPEN(dev, tk::options());
+  if (dev->deviceClass() != gpu::DeviceClass::VulkanCore) GTEST_SKIP() << "drawn on VulkanCore alone so far";
+  const Meshes meshes;
+  Drawer draw(*dev, meshes);
+  AirShot s{{{{2.2, 1.4, -1}, .8, .9, {0, 0, 0, 1}, true, {.9f, .5f, .2f}}},
+            {density(Kind::Haze, true, kScene, {.1f, .12f, .16f}, .05f, {}), density(Kind::Halo, false, kScene, {1, .7f, .3f}, 2, placed({-1.2, .2, 1}, {3, 3, 3}), .1f)},
+            false, 160, 90, {0, 0, 0}};
+  for (const char* look : {"Khronos PBR Neutral", "AgX", "AgX film"}) {
+    const Ask ask{.width = s.width, .height = s.height, .transform = look};
+    auto stated = std::make_shared<scene::FrameDescription>(*describe(meshes, s));
+    auto finish = std::make_shared<scene::Finish>();
+    finish->exposure = 2;
+    stated->finish = std::move(finish);
+    AirShot twice = s;
+    for (float& v : twice.cubes[0].sends) v *= 2;
+    for (auto& a : twice.air)
+      for (float& v : a.color) v *= 2;
+    std::vector<std::uint8_t> exposed, doubled, dim;
+    ASSERT_NO_FATAL_FAILURE(draw(stated, ask, exposed));
+    ASSERT_NO_FATAL_FAILURE(draw(describe(meshes, twice), ask, doubled));
+    ASSERT_NO_FATAL_FAILURE(draw(describe(meshes, s), ask, dim));
+    // The composite gives its picture before the finish's own step, which multiplies all of it by the exposure.
+    double most = 0, moved = 0;
+    for (std::size_t i = 0; i < exposed.size(); ++i) {
+      if (i % 4 == 3) continue;
+      most = std::max(most, std::fabs(255 * srgb(2 * linear(exposed[i] / 255.)) - doubled[i]));
+      moved = std::max(moved, std::fabs(double(dim[i]) - doubled[i]));
+    }
+    std::printf("[air] by %-20s a stop more and all lights doubled: %.2f codes apart at most; from the picture as it was %.0f\n", look, most, moved);
+    EXPECT_LE(most, 2);  // two roundings, the first one times about 1.4
+    EXPECT_GT(moved, 20);
+  }
+  EXPECT_TRUE(tk::noErrors(*dev));
+}
+
 // A lamp far away, a beam and a window's light thinner than a pixel: wherever between the pixels they stand, the picture
 // holds as much light as the thing sends, and its brightest pixel stays alike.
 TEST(AirGpu, WhatIsThinnerThanAPixelHoldsStill) {
