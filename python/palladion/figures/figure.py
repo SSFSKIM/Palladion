@@ -30,7 +30,7 @@ WITHIN = {"eyes": .16, "brows": .30, "mouth": .42, "face": .30, "head": .60, "ne
 OVERLAP = {"eyes": 0.0, "brows": .10, "mouth": .17, "head": .06, "neck": .06, "hands": .10}
 #: What gives a hand weight: by how many seconds the body is ahead of it, how much of its way shoulder and chest go along, how far it bows upward (seconds squared
 #: a metre, for the square of its pace) and how far it hangs back at the wrist (radians for each length of the arm a second).
-LEADS, GOES, LIFTS, TRAILS = .17, .08, .02, .13
+LEADS, GOES, LIFTS, TRAILS, WEIGHT = .17, .08, .02, .13, .16
 
 
 def turned(turn, nod, tilt, share=1.0):
@@ -299,7 +299,7 @@ class Figure:
     def _reaches(self, out, values, n):
         """What the body does for its hands: shoulder and chest go along wherever a hand goes, and set out before it; and the further away something of the
         scene lies that it is put on, the more they go after it."""
-        S, c, chest = None, self.card.body, 0.0
+        S, c, chest, went = None, self.card.body, 0.0, 0.0
         for side in ("right", "left"):
             limb, x = f"{side} hand", 1 if side == "left" else -1
             goals = [(w[1], v) for (name, w), v in values.items() if name == limb and isinstance(w, tuple) and w[0] == "on"]
@@ -324,6 +324,7 @@ class Figure:
             far = np.linalg.norm(to, axis=1) / long - .68
             by = .33 * long * np.clip(total, 0.0, 1.0) * (far + np.sqrt(far * far + .012))
             by = (by / np.sqrt(1 + (by / .23) ** 2))[:, None] * T.unit(to + 1e-9 * hangs) + GOES * long * goes
+            went = went + by
             if "shoulder" in c:  # as an arm is raised the shoulder goes up with it, and forward as it goes out before the body
                 at = np.einsum("nji,nj->ni", B, goes + all_[:, None] * hangs)
                 out_ = np.minimum((at * at).sum(-1), 1.0)
@@ -343,6 +344,8 @@ class Figure:
         if S is None:
             return None
         self._turn(out, c["chest"], _rolled(chest))
+        if "hips" in c and "foot" in c:  # its weight goes after it, over the feet that stay
+            self._shift(out, c["hips"], WEIGHT * went * np.array([1.0, 1.0, -.25]))
         return chest
 
     @staticmethod

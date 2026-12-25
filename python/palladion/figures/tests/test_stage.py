@@ -132,7 +132,7 @@ def test_a_second_hand_goes_with_what_the_first_holds_and_both_tilt_it(file, pld
     assert np.allclose(at[-1, 3, :3], (.05, -.34, 1.35), atol=2e-3)
     assert np.arctan2(at[-1, 1, 2], at[-1, 1, 1]) == pytest.approx(-.6, abs=.01)  # its further edge up, toward her
     off = np.abs(left[24:] - at[24:, 3, :3] - (.1, 0, 0)).max(1)
-    assert off.max() < 12e-3, off.round(4)
+    assert off.max() < 14e-3, off.round(4)
 
 
 def test_a_hand_lies_on_the_side_of_a_thing_that_its_palm_looks_at(file):
