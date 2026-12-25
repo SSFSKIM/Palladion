@@ -63,18 +63,24 @@ public interface IAlongRay {
 }
 
 // What a march has come to by a distance, for whoever asks what lies before a thing. A solid that stands in a gas is told so from
-// the steps of one walk, and no part of it is asked for twice.
+// the steps of one walk, and no part of it is asked for twice. So are marches one behind another, taken as laid over each other.
 static BodyWalk<10> gWalk;
 static float gUnit = 1.0, gLight = 1.0, gCover = 1.0;
-static uint gMarches = 0u, gTold = 0u;
+static uint gTold = 0u;    // 0: nobody listens; 1: the walk; 2: whoever asks how it is made (cpp/shaderc, asked_whole)
+static uint gMarches = 0u;
+static bool gApart = true; // no march began before the one before it had come
+static float gAt = 0.0;    // the last told of, and what had been met by then,
+static Along gNow = {float3(0.0), float3(1.0)}, gBefore = {float3(0.0), float3(1.0)};  // the marches before this one with it
 void tell(float s, float3 light, float3 through) {
     __target_switch {
     case cpp: break;  // a function called from outside has no such variable on a processor
     default:
         if (gTold == 0u) return;
-        gWalk.met(s * gUnit, float4(light * gLight, gCover * (1.0 - coverOf(through))));
+        gAt = s, gNow = gBefore.over(Along(light, through));
+        if (gTold == 1u) gWalk.met(s * gUnit, grownOf(gNow));
     }
 }
+float4 grownOf(Along a) { return float4(a.light * gLight, gCover * (1.0 - coverOf(a.through))); }
 float coverOf(float3 through) { return dot(through, float3(0.2126, 0.7152, 0.0722)); }
 
 // A walk along a ray in even steps, through what has no formula of its own:
@@ -85,6 +91,10 @@ float coverOf(float3 through) { return dot(through, float3(0.2126, 0.7152, 0.072
 //         m.add(dust * p.glow, dust * p.thickness);
 //     }
 //     return m.along;
+//
+// What is made of its result afterwards (a fade, half its light) goes for all of its steps alike. Of two marches the second may
+// begin where the first ends: `return near.along.over(far.along);`. Of anything else the engine finds out by asking for parts of the
+// ray where it is, about 15 times.
 public struct March {
     public float3 place;      // the middle of what this step stands for
     public float distance;    // along the ray
@@ -140,9 +150,14 @@ void begin(Ray ray) {
     __target_switch {
     case cpp: break;
     default:
-        if (gTold == 0u || ray.empty) return;
+        if (gTold == 0u) return;
+        if (gTold == 1u && ray.empty) return;
         ++gMarches;
-        if (gMarches == 1u) gWalk.begin(ray.near * gUnit);
+        if (gMarches > 1u) {
+            gApart = gApart && ray.near >= gAt;
+            gBefore = gNow, gAt = ray.near;
+            if (gTold == 1u) gWalk.met(ray.near * gUnit, grownOf(gNow));
+        } else if (gTold == 1u) gWalk.begin(ray.near * gUnit);
     }
 }
 
@@ -155,20 +170,29 @@ public Ray rayOf(float3 from, float3 towards, float near, float far, float width
     return r;
 }
 
+// Whether marches alone, each behind the one before it, tell where along a ray it is what it is: such a type is asked once.
+public bool askedOnce<T : IAlongRay>(T.Params p, Ray ray, uint seed) {
+    gTold = 2u;
+    const Along whole = T.eval(p, ray, seed);
+    gTold = 0u;
+    return gMarches > 0u && gApart && !any(isnan(whole.light));  // (it is read, or it would not be worked out)
+}
 // How a kernel hands on what T draws along a ray, as body.slang has it: how light and cover have grown at eight places. A march
-// has told of its steps. What is a formula is asked again for halves of the ray, where the most of it is.
+// has told of its steps; what T made of its result since then goes for each of them alike. What is a formula is asked again for
+// halves of the ray, where the most of it is.
 // `light`: what its light is multiplied by, `cover`: how much of it there is. False: nothing is there, and nothing written.
 static const uint kPieces = 8u;
 struct Piece { float to; Along is; };
 public bool drawAlong<T : IAlongRay>(T.Params p, Ray ray, uint seed, float light, float cover, float least, float per, uint* record, out float4 end) {
     end = float4(0.0);
     if (ray.empty || !(cover > 0.0)) return false;
-    gUnit = ray.unit, gLight = light * cover, gCover = cover, gMarches = 0u, gTold = 1u;
+    gUnit = ray.unit, gLight = light * cover, gCover = cover, gTold = 1u;
     const Along whole = T.eval(p, ray, seed);
     gTold = 0u;
     const BodyRange range = {least, per};
     if (!any(whole.light > 0.0) && all(whole.through >= 1.0)) return false;
-    if (gMarches == 1u) {
+    if (gMarches > 0u && gApart && any(grownOf(gNow) > 0.0)) {
+        gWalk.ends(grownOf(whole));
         end = gWalk.end(range, record);
         return true;
     }
@@ -218,7 +242,7 @@ public bool drawAlong<T : IAlongRay>(T.Params p, Ray ray, uint seed, float light
         if (!(piece[k].to > last)) continue;
         sofar = sofar.over(piece[k].is), last = piece[k].to;
         if (last >= stop) sofar = whole;
-        walk.met(last * ray.unit, float4(sofar.light * gLight, cover * (1.0 - coverOf(sofar.through))));
+        walk.met(last * ray.unit, grownOf(sofar));
     }
     end = walk.end(range, record);
     return true;

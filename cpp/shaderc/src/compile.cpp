@@ -25,7 +25,9 @@ using Slang::ComPtr;
 using slang::TypeReflection;
 
 constexpr const char* kWrapperFile = "pld_wrapper.slang";
-
+/// How often a line of sight asks something in space that is no march: for whole, halves of it 14 times, and 6 more where it has no
+/// end (palladion.space, drawAlong).
+constexpr std::uint64_t kAskedRay = 21;
 
 std::string blob_text(slang::IBlob* b) { return b ? std::string(static_cast<const char*>(b->getBufferPointer()), b->getBufferSize()) : std::string(); }
 
@@ -453,7 +455,8 @@ class Job {
         const Work all = work(*loops, with);
         for (const Fault& f : all.faults) fault(f);
         for (const Fault& f : all.advice) fault(f, false);
-        out_->operations = all.operations, out_->texture_reads = all.reads;
+        const std::uint64_t asked = block.space && !asked_once(*m, with, block) ? kAskedRay : 1;
+        out_->operations = asked * all.operations, out_->texture_reads = asked * all.reads;
       } else if (faults.empty()) {
         fault(why);
       }
@@ -478,6 +481,16 @@ class Job {
       if (const std::string& text = metal->get(); text.empty()) say(kNoMetal);
       else push(true, "#pragma METAL fp contract(off)\n" + text);
     }
+  }
+
+  /// Whether something in space is asked for a line of sight once (palladion.space, askedOnce), by a ray and a Params of zeros. One
+  /// that gives nothing then is taken for a formula, whose dispatches are smaller than they need to be.
+  bool asked_once(const Module& m, const Given& with, const Block& block) {
+    std::vector<std::uint32_t> push(block.leaves());
+    const auto put = [&](std::uint32_t at, float v) { push[at] = std::bit_cast<std::uint32_t>(v); };
+    put(kRayFrom + 2, -4), put(kRayTowards + 2, 1), put(kRayNear, 3), put(kRayFar, 5), put(kRaySharp, 1), put(kRayFirst, .5f), push[kRayAsks] = 1;
+    const Outcome o = Runner(m, with).run(push, {0, 0, 0}, {}, 4'000'000);
+    return o.stored && !o.fault && std::bit_cast<float>(o.bits[0]) == 1;
   }
 
   /// What a surface's shader says it reads of the mesh and how many lamps it names, and that its code reads no more: a point

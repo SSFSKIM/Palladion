@@ -253,6 +253,7 @@ BodyArea area_of(const scene::FrameDescription& d, const AirPicture& p, U step, 
   const U columns = tiles(p.width), rows = tiles(p.height);
   a.shows.resize(std::size_t(columns) * rows);
   double near = INFINITY, far = 0;
+  bool everywhere = false;
   const auto shows = [&](Box box) {
     if (!(box.lo[0] <= box.hi[0])) return;
     for (int k = 0; k < 2; ++k) {  // a texel's light is mixed into the pixels round it
@@ -269,7 +270,7 @@ BodyArea area_of(const scene::FrameDescription& d, const AirPicture& p, U step, 
       Box box;
       if (Map in; !inverse(m, in)) continue;
       if (c.boxed) corner_bounds(corners_of(c), m, e, box, &near, &far);
-      else box.whole(), near = 1e-3, far = 1e9;  // the distances' logarithms have steps of 0.04% then
+      else box.whole(), everywhere = true, near = 1e-3, far = 1e9;  // the distances' logarithms have steps of 0.04% then
       shows(box);
       continue;
     }
@@ -283,7 +284,7 @@ BodyArea area_of(const scene::FrameDescription& d, const AirPicture& p, U step, 
       shows(box);
     }
   }
-  a.far = float(far > 0 ? far * (1 + 1e-6) : 1), a.near = float(far < 1e9 ? std::max(near, 1e-5 * double(a.far)) : near);
+  a.far = float(far > 0 ? far * (1 + 1e-6) : 1), a.near = float(everywhere ? near : std::max(near, 1e-5 * double(a.far)));
   // A tile of the body's covers `divide` halves of the air's.
   const U down = a.tiles / a.across;
   std::vector<bool> walked(a.tiles);

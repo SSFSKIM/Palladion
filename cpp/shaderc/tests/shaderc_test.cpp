@@ -776,6 +776,23 @@ TEST(ShadercSpace, WhatDrawsInSpaceCompilesForBothTargets) {
   }
 }
 
+TEST(ShadercSpace, WhatOneAskingCannotSayIsPricedByHowOftenItIsAsked) {
+  const auto price = [](const std::string& body) { return space(in_space(body))->compiled->operations; };
+  const std::string walk = "        March %m = march(ray.within(%a, %b), 64);\n        for (int i = 0; i < 64 && %m.goes; ++i) %m.add(p.x, p.x);\n";
+  const auto march = [&](std::string name, std::string from, std::string to) {
+    std::string s = walk;
+    for (const auto& [what, with] : {std::pair{std::string("%m"), name}, {std::string("%a"), from}, {std::string("%b"), to}})
+      for (std::size_t at; (at = s.find(what)) != s.npos;) s.replace(at, 2, with);
+    return s;
+  };
+  const auto one = price(march("a", "ray.near", "ray.far") + "        return m0(a.along);\n    }\n    static Along m0(Along a) {\n        return Along(0.5 * a.light, a.through);");
+  const auto line = price(march("a", "ray.near", "4.0") + march("b", "4.0", "ray.far") + "        return a.along.over(b.along);");
+  const auto through = price(march("a", "ray.near", "ray.far") + march("b", "4.0", "ray.far") + "        return a.along.over(b.along);");
+  EXPECT_GT(one, 1000u);
+  EXPECT_LT(line, 3 * one);
+  EXPECT_GT(through, 30 * one);
+}
+
 TEST(ShadercSpace, ItIsTriedAlongRays) {
   EXPECT_EQ(space_says(in_space(kSmoke)), "");
   EXPECT_EQ(space_says(in_space(kBall)), "");

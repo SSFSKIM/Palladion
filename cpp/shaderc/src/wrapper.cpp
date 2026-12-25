@@ -140,7 +140,9 @@ std::string examined_ray(const Kernel& k, const std::string& values, const std::
     f.type = kFloat, f.size = std::uint8_t(size);
     s += value(f, "pldPush.pldPoint", at) + ", ";
   }
-  return s + "1.0);\n    const Along a = " + k.type_name + "::eval(p, ray, pldPush.pldPoint[" + std::to_string(std::uint32_t(kRaySeed)) + "]);\n"
+  return s + "1.0);\n    if (pldPush.pldPoint[" + std::to_string(std::uint32_t(kRayAsks)) + "] != 0u) {\n"
+             "        pldPush.output[t.xy] = float4(askedOnce<" + k.type_name + ">(p, ray, 0u) ? 1.0 : 0.0, 0.0, 0.0, 1.0);\n        return;\n    }\n"
+             "    const Along a = " + k.type_name + "::eval(p, ray, pldPush.pldPoint[" + std::to_string(std::uint32_t(kRaySeed)) + "]);\n"
              "    const float3 t3 = a.through;\n"
              "    const float share = any(t3 < -0.001) || any(t3 > 1.001) ? -1.0 : any(a.light < 0.0) ? -2.0 : dot(t3, float3(0.2126, 0.7152, 0.0722));\n"
              "    pldPush.output[t.xy] = float4(a.light, share);\n}\n";

@@ -457,9 +457,18 @@ TEST_F(Materials, AnAnswerOfLightIsLight) {
 // in its own space. Line is `ink`, wherever the ray is what the interface says of a box that `turn`, `size` and `at` place.
 const std::string kSpace = R"(import palladion.space;
 struct Mist : IAlongRay {
-    struct Params { float3 ink; float thick, cut; bool walks; };
+    struct Params { float3 ink; float thick, cut; bool walks, parts; };
     static Along eval(Params p, Ray ray, uint seed) {
         const Ray in = ray.inBox(float3(-9.0, -9.0, p.cut), 9.0);
+        if (p.parts) {  // in two marches one behind the other, of twice the light, and halved after
+            const float middle = 0.4 * in.near + 0.6 * in.far;
+            March a = march(in.within(in.near, middle), 32), b;
+            for (int i = 0; i < 32 && a.goes; ++i) a.add(2.0 * p.ink * p.thick, p.thick);
+            b = march(in.within(middle, in.far), 32);
+            for (int i = 0; i < 32 && b.goes; ++i) b.add(2.0 * p.ink * p.thick, p.thick);
+            const Along all = a.along.over(b.along);
+            return Along(0.5 * all.light, all.through);
+        }
         if (p.walks) {
             March m = march(in, 64);
             for (int i = 0; i < 64 && m.goes; ++i) m.add(p.ink * p.thick, p.thick);
@@ -468,6 +477,17 @@ struct Mist : IAlongRay {
         if (in.empty) return Along();
         const float left = exp(-p.thick * (in.far - in.near));
         return Along(p.ink * (1.0 - left), left);
+    }
+};
+struct Glow : IAlongRay {  // the engine's Ball of light alone
+    struct Params { float3 ink; };
+    static Along eval(Params p, Ray ray, uint seed) {
+        March m = march(ray.inBall(0.0, 1.0), 64);
+        for (int i = 0; i < 64 && m.goes; ++i) {
+            const float inside = saturate(1.0 - dot(m.place, m.place));
+            m.add(p.ink * (15.0 / 16.0) * inside * inside, 0.0);
+        }
+        return m.along;
     }
 };
 struct Line : IAlongRay {
@@ -503,8 +523,8 @@ auto with(const Gas& g) {
     if (g.shown) s.pkg->composition->nodes[n]->domain = schema::RadiometricDomain::DisplayReferred;
   };
 }
-Gas mist(bool walks, std::vector<double> at, double cut = -9) {
-  return {.values = {{"ink", {0.8, 0.5, 0.2}}, {"thick", {1.1}}, {"cut", {cut}}, {"walks", {double(walks)}}}, .at = std::move(at)};
+Gas mist(bool walks, std::vector<double> at, double cut = -9, bool parts = false) {
+  return {.values = {{"ink", {0.8, 0.5, 0.2}}, {"thick", {1.1}}, {"cut", {cut}}, {"walks", {double(walks)}}, {"parts", {double(parts)}}}, .at = std::move(at)};
 }
 
 TEST_F(Materials, ARayIsWhatTheInterfaceSaysAndItsColourIsShownAsWritten) {
@@ -536,6 +556,35 @@ TEST_F(Materials, AMarchIsTheFormulaRoundWhatStandsInIt) {
     EXPECT_LE(most, 3) << many << " channels by more than one code";
     EXPECT_GT(apart(plain.at(0), a.at(0)).second, 3000u);
   }
+}
+
+TEST_F(Materials, WhatIsMadeOfMarchesIsPlacedAsTheyWent) {
+  Pictures walk, parts;
+  ASSERT_NO_FATAL_FAILURE(draw({.more = with(mist(true, {-1.2, 0.1, 0.3}))}, walk));
+  ASSERT_NO_FATAL_FAILURE(draw({.more = with(mist(true, {-1.2, 0.1, 0.3}, -9, true))}, parts));
+  const auto [most, many] = apart(walk.at(0), parts.at(0));
+  EXPECT_LE(most, 3) << many << " channels by more than one code";
+}
+
+TEST_F(Materials, AGlowThatCoversNothingLiesInMistWhereItsLightIs) {
+  const auto scene = [](bool own) {
+    return [=](eval::test::Package& s, U hills, U card) {
+      const U haze = s.density(schema::DensityKind::Haze, true);
+      s.base(haze, P::Strength, constant({0.25})), s.base(haze, P::LightColor, constant({0.05, 0.1, 0.2}));
+      const std::vector<double> at{-0.4, 0.2, 2}, ink{0.9, 0.5, 0.2};
+      if (own) {
+        with({.type = "Glow", .values = {{"ink", ink}}, .at = at})(s, hills, card);
+      } else {
+        const U ball = s.density(schema::DensityKind::Ball, false);
+        s.base(ball, P::Translation, constant(at)), s.base(ball, P::LightColor, constant(ink)), s.base(ball, P::Strength, constant({1}));
+      }
+    };
+  };
+  Pictures engine, own;
+  ASSERT_NO_FATAL_FAILURE(draw({.more = scene(false)}, engine));
+  ASSERT_NO_FATAL_FAILURE(draw({.more = scene(true)}, own));
+  const auto [most, many] = apart(engine.at(0), own.at(0));
+  EXPECT_LE(most, 3) << many << " channels by more than one code";
 }
 
 TEST_F(Materials, WhatLiesInItIsSeenThroughWhatIsBeforeIt) {

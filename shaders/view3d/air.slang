@@ -267,7 +267,7 @@ AirSum airSum(AirHead* air, float2 place, float s) {
                 const float4 grown = body.before(place, s);
                 if (!any(grown > 0.0)) continue;
                 gone = grown.a, sent = grown.rgb, amount = covers ? airDepthOf(gone) : 1.0;
-                if (asks) at = body.around(place, covers, float2(0.2113249, 0.7886751) * (covers ? gone : grown.r + grown.g + grown.b));
+                if (asks) at = body.around(place, float2(0.2113249, 0.7886751) * bodySeen(grown));
             } else if ((l.kind & AIR_KIND) >= AIR_CONE) {
                 AirLight r;
                 if (!airLight(l, line, q, s, r)) continue;

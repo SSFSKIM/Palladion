@@ -87,13 +87,7 @@ view3d::BodyArea area_of(const Context& c) {
 constexpr Bytes listed(std::size_t tiles) { return (tiles + kPerRow - 1) / kPerRow * kPerRow * sizeof(U); }
 constexpr Bytes aligned(Bytes v) { return (v + 15) & ~Bytes(15); }
 
-// A line of sight is asked for whole, and what is a formula for halves of it: up to 15 times, and 6 more where it has no end
-// (palladion.space, drawAlong).
-constexpr Bytes kRayOperations = 1500, kAsked = 21;
-Bytes operations_of(const S::BakedShader& row) {
-  const Bytes once = std::min<Bytes>(row.operations(), Bytes(1) << 40);
-  return once * (once < 20'000 ? kAsked : 1) + kRayOperations;  // more than that is a march, which is asked once
-}
+Bytes operations_of(const S::BakedShader& row) { return std::min<Bytes>(row.operations(), Bytes(1) << 44) + 1500; }  // and the engine's round it
 
 Sizes sizes(const SizeContext& c) {
   Sizes s;

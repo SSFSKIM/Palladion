@@ -2152,7 +2152,8 @@ table BakedShader {
                                  // light its code looks at: together, open, around, rest, highlight, shine
   codes:[ShaderCode] (id: 5);    // by kernel, then target, then engine
   /// The most one pixel or texel can take, each loop going round as often as the source allows: operations on one number,
-  /// in additions, and reads of a texture. What a frame's cost is planned with; no pixel depends on it.
+  /// in additions, and reads of a texture; of an AlongRay for as often as a line of sight asks it. What a frame's cost is planned
+  /// with; no pixel depends on it.
   operations:ulong (id: 6);
   texture_reads:ulong (id: 7);
   /// Of a type that runs in several passes, each reading what the one before it wrote (IFramePasses, IDataPasses): its own

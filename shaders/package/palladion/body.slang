@@ -63,22 +63,24 @@ float4 bodyBefore(uint* r, float4 end, BodyRange range, float s) {
     const float from = float(before.x & 1023u), to = float(after.x & 1023u);
     return lerp(a, b, bodyGrown(a.a, b.a, saturate((x - from) / max(to - from, 1.0))));
 }
-// Where a texel has met this much of what there is to meet: of its cover, or else of the sum of its light.
-float bodyReach(uint* r, float4 end, BodyRange range, bool covers, float share) {
+// How much of it is seen, cover and light together: a glow covers nothing, and black smoke sends nothing.
+float bodySeen(float4 grown) { return grown.r + grown.g + grown.b + grown.a; }
+// Where a texel has met this much of what is seen of it.
+float bodyReach(uint* r, float4 end, BodyRange range, float share) {
     const float first = range.at(r[0] & 0xffffu), last = range.at(r[0] >> 16);
-    const float all = covers ? end.a : end.r + end.g + end.b;
+    const float all = bodySeen(end);
     if (share >= all) return last;
     uint low[BODY_INNER], high[BODY_INNER];
     bodyBits(r, low, high);
     float2 before = float2(0.0), after = float2(1023.0, all);
     [ForceUnroll] for (uint k = BODY_INNER; k-- > 0u;) {
         const float4 so = bodyShares(low[k], high[k]) * end;
-        const float2 here = float2(float(low[k] & 1023u), covers ? so.a : so.r + so.g + so.b);
+        const float2 here = float2(float(low[k] & 1023u), bodySeen(so));
         if (here.y > share) after = here;
     }
     [ForceUnroll] for (uint k = 0u; k < BODY_INNER; ++k) {
         const float4 so = bodyShares(low[k], high[k]) * end;
-        const float2 here = float2(float(low[k] & 1023u), covers ? so.a : so.r + so.g + so.b);
+        const float2 here = float2(float(low[k] & 1023u), bodySeen(so));
         if (here.y <= share) before = here;
     }
     return lerp(first, last, lerp(before.x, after.x, saturate((share - before.y) / max(after.y - before.y, 1e-20))) / 1023.0);
@@ -115,13 +117,13 @@ struct BodyTexels {
         }
         return sum;
     }
-    // Two distances with so much of what is seen of it, by s, before them (air.slang's two places). By the nearest texel.
-    float2 around(float2 place, bool covers, float2 share) {
+    // Two distances with so much of what is seen of it before them (air.slang's two places). By the nearest texel.
+    float2 around(float2 place, float2 share) {
         const int2 p = clamp(int2(floor(place * scale)), int2(0), last);
         const float4 end = body.whole.Load(int3(p, 0));
         if (!any(end > 0.0)) return float2(far);
         uint* r = record(p);
-        return float2(bodyReach(r, end, range, covers, share.x), bodyReach(r, end, range, covers, share.y));
+        return float2(bodyReach(r, end, range, share.x), bodyReach(r, end, range, share.y));
     }
 };
 
@@ -188,6 +190,16 @@ struct BodyWalk<let N : int> {
             if (uint(k) == count) place[k] = now;
         ++count;
         if (full) ask(which);
+    }
+    // It has come to `whole` in the end, whoever walked having made something of what it met: each place has its share of that.
+    [mutating] void ends(float4 whole) {
+        float4 all = float4(0);
+        [ForceUnroll] for (int k = 0; k < N; ++k)
+            if (uint(k) + 1u == count) all = place[k].grown;
+        const float seen = bodySeen(all);
+        const bool4 has = all > 1e-5 * seen;
+        [ForceUnroll] for (int k = 0; k < N; ++k)
+            place[k].grown = whole * select(has, place[k].grown / max(all, 1e-30), bodySeen(place[k].grown) / max(seen, 1e-30));
     }
     // What is written for the texel; and the end's light and cover, for `whole`.
     [mutating] float4 end(BodyRange range, uint* record) {
