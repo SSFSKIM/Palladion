@@ -84,7 +84,7 @@ Vec from_rec2020(const Vec& c) { return kFrom(c); }
 double luminance(const Vec& c, Primaries p) { return p == Primaries::Srgb ? luminance(c) : dot(kRec2020.rows[1], c); }
 
 Look::Look(const std::string& name, const std::string& config, Primaries of_light) : name_(name), of_light_(of_light) {
-  definition_ = name == "vivid" ? "Khronos PBR Neutral" : "light as it is";
+  definition_ = name == "vivid" ? "Khronos PBR Neutral of what is not below 0" : "light as it is";
   if (name == "film-2") definition_ = "film-2 of 2026-12-25-c4-film-look.md at 8d51d9a321";
   if (name == "none" || name == "vivid" || name == "film-2") return;
   const char* view = name == "film" ? "AgX film" : name == "soft" ? "AgX" : nullptr;
@@ -112,7 +112,7 @@ Vec Look::operator()(const Vec& light) const {
     view_->cpu->applyRGB(rgb);
     return {rgb[0], rgb[1], rgb[2]};
   }
-  return name_ == "vivid" ? pbr_neutral(c) : c;
+  return name_ == "vivid" ? pbr_neutral({std::max(c.x, 0.0), std::max(c.y, 0.0), std::max(c.z, 0.0)}) : c;
 }
 
 Vec pbr_neutral(Vec c) {

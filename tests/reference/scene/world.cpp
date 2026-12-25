@@ -24,6 +24,7 @@ double Lamp::cone(const Vec& at) const {
 }
 
 Fill automatic_fill(const std::vector<Lamp>& lamps, const Surroundings& scene, double illuminance, double lean, Primaries primaries) {
+  if (std::any_of(lamps.begin(), lamps.end(), [](const Lamp& l) { return l.kind == Lamp::Kind::Ball; })) throw std::invalid_argument("an automatic fill beside a lamp that is a ball");
   Vec falls, way;
   double weights = 0;
   // Of a lumen of a panel, how much falls on a square metre of the scene: all of it on them where the panel stands among
@@ -1242,10 +1243,11 @@ Stage::Seen Stage::see(double x, double y, double aspect, const Point& point, co
   // A line of sight goes through the air from the eye itself. Every surface is seen through all of it that lies before the
   // surface: the light that a stretch sends reaches the picture by the shares of all the surfaces beyond it.
   std::optional<Air> air;
-  if (!world_.air.empty()) air.emplace(world_.air, ray);
+  if (!world_.air.empty()) air.emplace(world_.air, ray, layers != nullptr);
   struct Share {
     std::size_t stretches;  // before it
     Vec share;
+    double whole;  // without the written lights before it
   };
   thread_local std::vector<Share> shares;
   thread_local std::vector<Layer> own;
@@ -1258,11 +1260,10 @@ Stage::Seen Stage::see(double x, double y, double aspect, const Point& point, co
     air->to(at);
     const Vec by = air->glare(), rest = (one - by) * of;
     out.display += by * of, glare += by * of;
-    shares.push_back({air->stretches().size(), rest});
+    shares.push_back({air->stretches().size(), rest, of});
     return rest * air->through();
   };
-  bool of_air = false;
-  const auto put = [&](double at, const Vec& shown, const Vec& veil, const Vec& light) { own.push_back({at, shown, veil, 0, of_air}), lit.push_back(light); };
+  const auto put = [&](double at, const Vec& shown, const Vec& veil, const Vec& light) { own.push_back({at, at, shown, veil, 0}), lit.push_back(light); };
   for (const Met& m : met) {
     double opacity;
     bool display;
@@ -1282,15 +1283,17 @@ Stage::Seen Stage::see(double x, double y, double aspect, const Point& point, co
   if (left > 0) out.display += world_.background * leaves(cam.far, left);
   const std::size_t of_surfaces = own.size();
   if (air) {
-    out.air = of_air = true;
+    out.air = true;
     Vec beyond;  // the shares of all that is seen through a stretch
+    double whole = 0;
     std::size_t next = shares.size();
     for (std::size_t k = air->stretches().size(); k--;) {
-      while (next && shares[next - 1].stretches > k) beyond += shares[--next].share;
+      while (next && shares[next - 1].stretches > k) --next, beyond += shares[next].share, whole += shares[next].whole;
       const Air::Stretch& s = air->stretches()[k];
       const Vec light = s.lit * beyond;
       out.display += s.shown * beyond, out.scene += beyond * s.cover, out.radiance += light, out.light += light * cam.exposure();
-      put(s.at, s.shown * beyond, beyond * s.veil, light * cam.exposure());
+      own.push_back({s.from, s.to, s.shown * beyond, beyond * s.veil, 0, true}), lit.push_back(light * cam.exposure());
+      if (layers && largest(s.glare) > 0) layers->push_back({s.from, s.to, s.glare * whole, s.glare * whole, 0, true, true});
     }
   }
   // A surface's light counts with the ray's whole cover, and that of the air in full, but for what shown things before it take.
@@ -1301,12 +1304,11 @@ Stage::Seen Stage::see(double x, double y, double aspect, const Point& point, co
     Vec veil = glare + own[k].veil * 0.5;
     if (layered_)
       for (std::size_t i = 0; i < own.size(); ++i)
-        if (i != k && own[i].depth < own[k].depth) veil += own[i].veil;
+        if (i != k && own[i].from < own[k].from) veil += own[i].veil;
     out.sent += (one - veil) * much;
   }
   out.much = luminance(out.light, world_.primaries);
   if (layers) {
-    if (largest(glare) > 0) layers->push_back({-1, glare, glare, 0});
     for (std::size_t k = 0; k < own.size(); ++k) own[k].light = luminance(lit[k], world_.primaries), layers->push_back(own[k]);
   }
   return out;
