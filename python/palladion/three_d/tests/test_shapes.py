@@ -228,3 +228,17 @@ def test_speeds_that_do_not_fit_the_points_are_said(own_store, change, says):
         P.Mesh.from_samples(24, dict(place=points, velocity=3 * speed), faces, sliding=True)
     got = [str(w.message) for w in got if issubclass(w.category, SpeedWarning)]
     assert len(got) == (says is not None) and all(re.search(says, g) and "sliding=True" in g for g in got), got
+
+
+def test_a_build_finds_the_samples_where_the_script_put_them(own_store, tmp_path):
+    from palladion import runner
+    from palladion.client.client import default_daemon
+    if not default_daemon().is_file():
+        pytest.skip("no palladiond is built")
+    points, faces = waves()
+    scene = P.Scene()
+    scene.add(P.Mesh.from_samples(24, points, faces))
+    scene.wait(.2)
+    script = tmp_path / "scene.py"
+    script.write_text("")
+    assert runner.run(scene, ["--build", "--out", str(tmp_path / "out")], script=script) == runner.EXIT_OK, (tmp_path / "out/report.json").read_text()

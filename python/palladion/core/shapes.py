@@ -6,7 +6,6 @@ from __future__ import annotations
 
 import os
 from collections import deque
-from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 
 import numpy as np
@@ -17,6 +16,7 @@ from palladion.ir import schema_fb as fb
 from . import meshes
 
 GROUP = 64
+stored = False  # whether this process has put samples into the blob store
 MOST_VALUES = 4
 HEAD = np.dtype([("magic", "S24"), ("points", "<u4"), ("values", "<u4"), ("places", "<u4"), ("speeds", "<u4"), ("normals", "<u4"),
                  ("value_form", "<u4"), ("low", "<f4", 3), ("high", "<f4", 3), ("value_low", "<f4", 4), ("value_high", "<f4", 4),
@@ -37,12 +37,16 @@ def refuse(message: str):
 
 def near_order(at: np.ndarray, each: int) -> np.ndarray:
     """An order of the places in which every `each` that follow one another are a small box of them: all are halved across their
-    longest side, and each half again. A curve through space would leave a surface and come back to it elsewhere."""
+    longest side, and each half again, down to 8, so that triangles in the order of their points lie together in small runs too.
+    A curve through space would leave a surface and come back to it elsewhere."""
     order = np.arange(len(at))
     low = at.min(0)
     cell = ((at - low) * (4294967295.0 / (float((at.max(0) - low).max()) or 1.0))).astype(np.uint64)
     starts, groups = np.zeros(1, np.int64), np.array([-(-len(at) // each)])  # of each part, and the groups it has
-    while (groups > 1).any():
+    while each > 8 or (groups > 1).any():
+        if (groups <= 1).all():  # within each of them
+            groups, each = -(-np.diff(np.r_[starts, len(at)]) // 8), 8
+            continue
         own = cell[order]
         wide = np.maximum.reduceat(own, starts) - np.minimum.reduceat(own, starts)
         part = np.repeat(np.arange(len(starts)), np.diff(np.r_[starts, len(at)]))
@@ -305,8 +309,10 @@ def write_blocks(moments, c: Constant, seconds: float, *, exact: bool) -> list[W
     """`moments` gives a dict for each: place, and velocity, normal and values where there are some. Each is a file of the store
     before many more are asked for. Where there are no velocities they are made from the moments beside it."""
     import hashlib
+    from concurrent.futures import ThreadPoolExecutor  # which brings `queue`: not before a script asks for this (test_preview.py)
 
-    where = store()
+    global stored
+    where, stored = store(), True
 
     def one(m: dict, before, after) -> Written:
         speed = m.get("velocity")
