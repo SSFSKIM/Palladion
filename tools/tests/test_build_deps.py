@@ -59,12 +59,13 @@ def checkout(d: Path) -> Path:
     return d
 
 
-def build(d: Path, said: list | None = None) -> str:
+def build(d: Path, said: list | None = None, shared: bool = False) -> str:
     env = {k: v for k, v in os.environ.items() if k not in ("PALLADION_NO_SCCACHE", "CI")}
     env["PALLADION_RUST_STORE"] = str(d.parent / "rust-store")  # the test's own, not the machine's
     b = d / "build"
     if not b.exists():
         subprocess.run(["cmake", "-S", d, "-B", b, "-G", "Ninja", "-DCMAKE_BUILD_TYPE=Release",
+                        f"-DPALLADION_SCCACHE_SHARED={'ON' if shared else 'OFF'}",
                         f"-DCMAKE_TOOLCHAIN_FILE={REPO}/cmake/toolchain.cmake"], check=True, capture_output=True,
                        env=env)
     r = subprocess.run(["cmake", "--build", b], capture_output=True, text=True, env=env)
@@ -75,14 +76,16 @@ def build(d: Path, said: list | None = None) -> str:
 
 
 @needs_install
-def test_a_change_in_one_checkout_is_rebuilt_there(tmp_path):
+@pytest.mark.parametrize("shared", [False, True])
+def test_a_change_in_one_checkout_is_rebuilt_there(tmp_path, shared):
     a, b = checkout(tmp_path / "a"), checkout(tmp_path / "b")
-    assert build(a) == "1 1"
+    assert build(a, shared=shared) == "1 1"
     said = []
-    assert build(b, said) == "1 1"  # the second checkout is served from the store
+    assert build(b, said, shared) == "1 1"  # the second checkout is served from the store
     assert "t_rs from the store" in said[0]
     obj = "build/CMakeFiles/t.dir/main.cpp.o"
-    assert (a / obj).read_bytes() == (b / obj).read_bytes()  # names neither checkout, so either may store it
+    if shared:
+        assert (a / obj).read_bytes() == (b / obj).read_bytes()  # names neither checkout, so either may store it
     (b / "h.hpp").write_text("constexpr int kValue = 2;\n")
     (b / "crate/src/value.rs").write_text("pub const V: i32 = 2;\n")
     assert build(b) == "2 2"
