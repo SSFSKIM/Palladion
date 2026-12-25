@@ -1,0 +1,1188 @@
+{
+ "cpus": 16,
+ "gpu": "NVIDIA L4, 615.71.10, [Requested functionality has been deprecated]",
+ "set": "2",
+ "flags": [],
+ "shots": {
+  "riemann_sums": {
+   "family": "mathematics",
+   "topic": "calcab-u6c02-riemann-sums",
+   "maker": "Claude Opus"
+  },
+  "graphs": {
+   "family": "mathematics",
+   "topic": "linalg-u2c05-graphs",
+   "maker": "Gemini Neon"
+  },
+  "computing_limits": {
+   "family": "mathematics",
+   "topic": "calcab-u1c03-computing-limits",
+   "maker": "Claude Opus"
+  },
+  "asymptotes": {
+   "family": "mathematics",
+   "topic": "calcab-u1c07-asymptotes",
+   "maker": "Gemini Neon"
+  },
+  "1d_motion": {
+   "family": "science",
+   "topic": "ap1-u1c01-vectors-1d-motion",
+   "maker": "Claude Opus"
+  },
+  "atom_spectra": {
+   "family": "science",
+   "topic": "ap2-u15c03-bohr-atom-spectra",
+   "maker": "Gemini Neon"
+  },
+  "molarity_representations": {
+   "family": "science",
+   "topic": "apchem-u3c04-solutions-molarity-representations",
+   "maker": "Claude Opus"
+  },
+  "properties_k": {
+   "family": "science",
+   "topic": "apchem-u7c03-magnitude-properties-of-k",
+   "maker": "Gemini Neon"
+  },
+  "down_landscape": {
+   "family": "3D with light",
+   "topic": "a gradient path down a landscape",
+   "maker": "Claude Opus"
+  },
+  "lens_aperture": {
+   "family": "3D with light",
+   "topic": "a camera lens and its aperture",
+   "maker": "Gemini Neon"
+  },
+  "before_play": {
+   "family": "3D with light",
+   "topic": "a small theatre before the play",
+   "maker": "Claude Opus"
+  },
+  "after_rain": {
+   "family": "3D with light",
+   "topic": "a terraced hillside after rain",
+   "maker": "Gemini Neon"
+  },
+  "life_star": {
+   "family": "illustrated film",
+   "topic": "the life of a star",
+   "maker": "Gemini Neon"
+  }
+ },
+ "complete": true,
+ "sizes": {
+  "1920x1080": {
+   "riemann_sums": {
+    "nothing": {
+     "wall_s": 6.893514707975555,
+     "plan_s": 0,
+     "draw_s": 3.57704,
+     "join_s": 0.0175899,
+     "rendered": 2164,
+     "kept": 0
+    },
+    "package": "scene.pldn",
+    "masters": [
+     {
+      "seconds": 3.155,
+      "others": 0.33,
+      "bytes": 8170185,
+      "fps": 60.0,
+      "frames": 3246,
+      "rendered": 2164,
+      "renderer": "loop",
+      "loop_refused": null
+     },
+     {
+      "seconds": 3.159,
+      "others": 0.33,
+      "bytes": 8170171,
+      "fps": 60.0,
+      "frames": 3246,
+      "rendered": 2164,
+      "renderer": "loop",
+      "loop_refused": null
+     }
+    ],
+    "load": {
+     "gpu": 93.6,
+     "encoder": 28.4,
+     "watts": 70.6,
+     "mhz": 1860.9,
+     "looks": 16,
+     "processors": 3.64,
+     "others": 0.33,
+     "thread": 1.0,
+     "seconds": 3.15
+    },
+    "eight_bits": {
+     "seconds": 3.108,
+     "others": 0.32,
+     "bytes": 8731058,
+     "fps": 60.0,
+     "frames": 3246,
+     "rendered": 2164,
+     "renderer": "loop",
+     "loop_refused": null
+    },
+    "changed": {
+     "wall_s": 6.493190858978778,
+     "plan_s": 0,
+     "draw_s": 3.56554,
+     "join_s": 0.0204594,
+     "rendered": 2164,
+     "kept": 0
+    },
+    "used": {
+     "seconds": 3.214,
+     "others": 0.31,
+     "bytes": 8170157,
+     "fps": 60.0,
+     "frames": 3246,
+     "rendered": 2164,
+     "renderer": "loop",
+     "loop_refused": null
+    },
+    "first": {
+     "seconds": 4.018,
+     "others": 0.29,
+     "bytes": 8171282,
+     "fps": 60.0,
+     "frames": 3246,
+     "rendered": 2164,
+     "renderer": "loop",
+     "loop_refused": null
+    }
+   },
+   "computing_limits": {
+    "nothing": {
+     "wall_s": 2.587154920969624,
+     "plan_s": 0,
+     "draw_s": 1.42119,
+     "join_s": 0.0168653,
+     "rendered": 1697,
+     "kept": 0
+    },
+    "package": "scene.pldn",
+    "masters": [
+     {
+      "seconds": 1.4,
+      "others": 0.61,
+      "bytes": 7682746,
+      "fps": 60.0,
+      "frames": 3177,
+      "rendered": 1697,
+      "renderer": "loop",
+      "loop_refused": null
+     },
+     {
+      "seconds": 1.387,
+      "others": 0.57,
+      "bytes": 7680004,
+      "fps": 60.0,
+      "frames": 3177,
+      "rendered": 1697,
+      "renderer": "loop",
+      "loop_refused": null
+     }
+    ],
+    "load": {
+     "gpu": 97.4,
+     "encoder": 51.3,
+     "watts": 70.5,
+     "mhz": 2020.7,
+     "looks": 7,
+     "processors": 4.06,
+     "others": 0.63,
+     "thread": 0.87,
+     "seconds": 1.354
+    },
+    "eight_bits": {
+     "seconds": 1.373,
+     "others": 0.61,
+     "bytes": 7071461,
+     "fps": 60.0,
+     "frames": 3177,
+     "rendered": 1697,
+     "renderer": "loop",
+     "loop_refused": null
+    },
+    "changed": {
+     "wall_s": 2.815109607996419,
+     "plan_s": 0,
+     "draw_s": 1.42125,
+     "join_s": 0.0183258,
+     "rendered": 1206,
+     "kept": 1015
+    },
+    "used": {
+     "seconds": 1.385,
+     "others": 0.61,
+     "bytes": 7681440,
+     "fps": 60.0,
+     "frames": 3177,
+     "rendered": 1697,
+     "renderer": "loop",
+     "loop_refused": null
+    },
+    "first": {
+     "seconds": 1.546,
+     "others": 0.55,
+     "bytes": 7682427,
+     "fps": 60.0,
+     "frames": 3177,
+     "rendered": 1697,
+     "renderer": "loop",
+     "loop_refused": null
+    }
+   },
+   "asymptotes": {
+    "nothing": {
+     "wall_s": 2.669716086005792,
+     "plan_s": 0,
+     "draw_s": 1.28668,
+     "join_s": 0.0132113,
+     "rendered": 1304,
+     "kept": 0
+    },
+    "package": "scene.pldn",
+    "masters": [
+     {
+      "seconds": 1.329,
+      "others": 0.54,
+      "bytes": 4111080,
+      "fps": 60.0,
+      "frames": 2940,
+      "rendered": 1304,
+      "renderer": "loop",
+      "loop_refused": null
+     },
+     {
+      "seconds": 1.304,
+      "others": 0.53,
+      "bytes": 4111303,
+      "fps": 60.0,
+      "frames": 2940,
+      "rendered": 1304,
+      "renderer": "loop",
+      "loop_refused": null
+     }
+    ],
+    "load": {
+     "gpu": 98.0,
+     "encoder": 40.7,
+     "watts": 72.6,
+     "mhz": 1917.9,
+     "looks": 7,
+     "processors": 3.56,
+     "others": 0.55,
+     "thread": 0.52,
+     "seconds": 1.321
+    },
+    "eight_bits": {
+     "seconds": 1.307,
+     "others": 0.63,
+     "bytes": 4002659,
+     "fps": 60.0,
+     "frames": 2940,
+     "rendered": 1304,
+     "renderer": "loop",
+     "loop_refused": null
+    },
+    "changed": {
+     "wall_s": 3.179559384996537,
+     "plan_s": 0,
+     "draw_s": 1.60931,
+     "join_s": 0.0140376,
+     "rendered": 1313,
+     "kept": 0
+    },
+    "used": {
+     "seconds": 12.093,
+     "others": 0.07,
+     "bytes": 4111283,
+     "fps": 60.0,
+     "frames": 2940,
+     "rendered": 1304,
+     "renderer": "loop",
+     "loop_refused": null
+    },
+    "first": {
+     "seconds": 1.362,
+     "others": 0.53,
+     "bytes": 4111771,
+     "fps": 60.0,
+     "frames": 2940,
+     "rendered": 1304,
+     "renderer": "loop",
+     "loop_refused": null
+    }
+   },
+   "1d_motion": {
+    "nothing": {
+     "wall_s": 3.596700974041596,
+     "plan_s": 0,
+     "draw_s": 2.19062,
+     "join_s": 0.0270739,
+     "rendered": 2963,
+     "kept": 0
+    },
+    "package": "scene.pldn",
+    "masters": [
+     {
+      "seconds": 2.245,
+      "others": 0.54,
+      "bytes": 23002117,
+      "fps": 60.0,
+      "frames": 2963,
+      "rendered": 2963,
+      "renderer": "loop",
+      "loop_refused": null
+     },
+     {
+      "seconds": 2.212,
+      "others": 0.56,
+      "bytes": 23001851,
+      "fps": 60.0,
+      "frames": 2963,
+      "rendered": 2963,
+      "renderer": "loop",
+      "loop_refused": null
+     }
+    ],
+    "load": {
+     "gpu": 86.5,
+     "encoder": 58.3,
+     "watts": 67.8,
+     "mhz": 2022.5,
+     "looks": 12,
+     "processors": 4.73,
+     "others": 0.55,
+     "thread": 0.44,
+     "seconds": 2.207
+    },
+    "eight_bits": {
+     "seconds": 2.225,
+     "others": 0.51,
+     "bytes": 19143651,
+     "fps": 60.0,
+     "frames": 2963,
+     "rendered": 2963,
+     "renderer": "loop",
+     "loop_refused": null
+    },
+    "changed": {
+     "wall_s": 3.2458510440192185,
+     "plan_s": 0,
+     "draw_s": 1.61834,
+     "join_s": 0.0323893,
+     "rendered": 1742,
+     "kept": 1221
+    },
+    "used": {
+     "seconds": 2.193,
+     "others": 0.54,
+     "bytes": 23009792,
+     "fps": 60.0,
+     "frames": 2963,
+     "rendered": 2963,
+     "renderer": "loop",
+     "loop_refused": null
+    },
+    "first": {
+     "seconds": 2.291,
+     "others": 0.56,
+     "bytes": 23002439,
+     "fps": 60.0,
+     "frames": 2963,
+     "rendered": 2963,
+     "renderer": "loop",
+     "loop_refused": null
+    }
+   },
+   "atom_spectra": {
+    "nothing": {
+     "wall_s": 5.494987095007673,
+     "plan_s": 0,
+     "draw_s": 4.39629,
+     "join_s": 0.0147105,
+     "rendered": 2850,
+     "kept": 0
+    },
+    "package": "scene.pldn",
+    "masters": [
+     {
+      "seconds": 4.434,
+      "others": 0.37,
+      "bytes": 6167609,
+      "fps": 60.0,
+      "frames": 2940,
+      "rendered": 2850,
+      "renderer": "loop",
+      "loop_refused": null
+     },
+     {
+      "seconds": 4.412,
+      "others": 0.27,
+      "bytes": 6164228,
+      "fps": 60.0,
+      "frames": 2940,
+      "rendered": 2850,
+      "renderer": "loop",
+      "loop_refused": null
+     }
+    ],
+    "load": {
+     "gpu": 98.6,
+     "encoder": 26.4,
+     "watts": 72.0,
+     "mhz": 1829.3,
+     "looks": 22,
+     "processors": 2.27,
+     "others": 0.28,
+     "thread": 0.27,
+     "seconds": 4.4
+    },
+    "eight_bits": {
+     "seconds": 4.339,
+     "others": 0.27,
+     "bytes": 5960340,
+     "fps": 60.0,
+     "frames": 2940,
+     "rendered": 2850,
+     "renderer": "loop",
+     "loop_refused": null
+    },
+    "changed": {
+     "wall_s": 6.354220687004272,
+     "plan_s": 0,
+     "draw_s": 4.99668,
+     "join_s": 0.0157484,
+     "rendered": 2938,
+     "kept": 0
+    },
+    "used": {
+     "seconds": 4.393,
+     "others": 0.26,
+     "bytes": 6166272,
+     "fps": 60.0,
+     "frames": 2940,
+     "rendered": 2850,
+     "renderer": "loop",
+     "loop_refused": null
+    },
+    "first": {
+     "seconds": 4.409,
+     "others": 0.27,
+     "bytes": 6166392,
+     "fps": 60.0,
+     "frames": 2940,
+     "rendered": 2850,
+     "renderer": "loop",
+     "loop_refused": null
+    }
+   },
+   "molarity_representations": {
+    "nothing": {
+     "wall_s": 8.39384285901906,
+     "plan_s": 0,
+     "draw_s": 3.90627,
+     "join_s": 0.0319294,
+     "rendered": 3105,
+     "kept": 0
+    },
+    "package": "scene.pldn",
+    "masters": [
+     {
+      "seconds": 3.889,
+      "others": 0.37,
+      "bytes": 32154317,
+      "fps": 60.0,
+      "frames": 3132,
+      "rendered": 3105,
+      "renderer": "loop",
+      "loop_refused": null
+     },
+     {
+      "seconds": 3.913,
+      "others": 0.37,
+      "bytes": 32150758,
+      "fps": 60.0,
+      "frames": 3132,
+      "rendered": 3105,
+      "renderer": "loop",
+      "loop_refused": null
+     }
+    ],
+    "load": {
+     "gpu": 95.4,
+     "encoder": 39.6,
+     "watts": 69.8,
+     "mhz": 1938.0,
+     "looks": 20,
+     "processors": 5.62,
+     "others": 0.37,
+     "thread": 0.39,
+     "seconds": 3.925
+    },
+    "eight_bits": {
+     "seconds": 3.917,
+     "others": 0.33,
+     "bytes": 24572409,
+     "fps": 60.0,
+     "frames": 3132,
+     "rendered": 3105,
+     "renderer": "loop",
+     "loop_refused": null
+    },
+    "changed": {
+     "wall_s": 4.3067619249923155,
+     "plan_s": 0,
+     "draw_s": 1.6684,
+     "join_s": 0.0375808,
+     "rendered": 1137,
+     "kept": 1995
+    },
+    "used": {
+     "seconds": 3.992,
+     "others": 0.4,
+     "bytes": 32157904,
+     "fps": 60.0,
+     "frames": 3132,
+     "rendered": 3105,
+     "renderer": "loop",
+     "loop_refused": null
+    },
+    "first": {
+     "seconds": 4.136,
+     "others": 0.34,
+     "bytes": 32161326,
+     "fps": 60.0,
+     "frames": 3132,
+     "rendered": 3105,
+     "renderer": "loop",
+     "loop_refused": null
+    }
+   },
+   "properties_k": {
+    "nothing": {
+     "wall_s": 4.691662958997767,
+     "plan_s": 0,
+     "draw_s": 3.12724,
+     "join_s": 0.0217212,
+     "rendered": 1975,
+     "kept": 0
+    },
+    "package": "scene.pldn",
+    "masters": [
+     {
+      "seconds": 2.816,
+      "others": 0.36,
+      "bytes": 13109897,
+      "fps": 60.0,
+      "frames": 3390,
+      "rendered": 1975,
+      "renderer": "loop",
+      "loop_refused": null
+     },
+     {
+      "seconds": 2.828,
+      "others": 0.37,
+      "bytes": 13113478,
+      "fps": 60.0,
+      "frames": 3390,
+      "rendered": 1975,
+      "renderer": "loop",
+      "loop_refused": null
+     }
+    ],
+    "load": {
+     "gpu": 93.0,
+     "encoder": 29.1,
+     "watts": 72.9,
+     "mhz": 1832.0,
+     "looks": 15,
+     "processors": 2.23,
+     "others": 0.38,
+     "thread": 0.31,
+     "seconds": 2.845
+    },
+    "eight_bits": {
+     "seconds": 2.835,
+     "others": 0.36,
+     "bytes": 11784025,
+     "fps": 60.0,
+     "frames": 3390,
+     "rendered": 1975,
+     "renderer": "loop",
+     "loop_refused": null
+    },
+    "changed": {
+     "wall_s": 2.5333350069704466,
+     "plan_s": 0,
+     "draw_s": 0.792671,
+     "join_s": 0.0219844,
+     "rendered": 424,
+     "kept": 2057
+    },
+    "used": {
+     "seconds": 2.888,
+     "others": 0.36,
+     "bytes": 13112039,
+     "fps": 60.0,
+     "frames": 3390,
+     "rendered": 1975,
+     "renderer": "loop",
+     "loop_refused": null
+    },
+    "first": {
+     "seconds": 2.95,
+     "others": 0.33,
+     "bytes": 13109158,
+     "fps": 60.0,
+     "frames": 3390,
+     "rendered": 1975,
+     "renderer": "loop",
+     "loop_refused": null
+    }
+   },
+   "down_landscape": {
+    "nothing": {
+     "wall_s": 88.52882833604235,
+     "plan_s": 0,
+     "draw_s": 63.0524,
+     "join_s": 0.0945345,
+     "rendered": 3420,
+     "kept": 0
+    },
+    "package": "scene.pldn",
+    "masters": [
+     {
+      "seconds": 52.941,
+      "others": 0.06,
+      "bytes": 102144785,
+      "fps": 60.0,
+      "frames": 3420,
+      "rendered": 3420,
+      "renderer": "loop",
+      "loop_refused": null
+     },
+     {
+      "seconds": 53.256,
+      "others": 0.06,
+      "bytes": 102144895,
+      "fps": 60.0,
+      "frames": 3420,
+      "rendered": 3420,
+      "renderer": "loop",
+      "loop_refused": null
+     }
+    ],
+    "load": {
+     "gpu": 97.7,
+     "encoder": 4.6,
+     "watts": 71.8,
+     "mhz": 1493.7,
+     "looks": 267,
+     "processors": 1.06,
+     "others": 0.06,
+     "thread": 0.09,
+     "seconds": 53.297
+    },
+    "eight_bits": {
+     "seconds": 52.87,
+     "others": 0.06,
+     "bytes": 88108697,
+     "fps": 60.0,
+     "frames": 3420,
+     "rendered": 3420,
+     "renderer": "loop",
+     "loop_refused": null
+    },
+    "changed": {
+     "wall_s": 58.19955796300201,
+     "plan_s": 0,
+     "draw_s": 54.1629,
+     "join_s": 0.102648,
+     "rendered": 3420,
+     "kept": 0
+    },
+    "used": {
+     "seconds": 58.002,
+     "others": 0.06,
+     "bytes": 102141829,
+     "fps": 60.0,
+     "frames": 3420,
+     "rendered": 3420,
+     "renderer": "loop",
+     "loop_refused": null
+    },
+    "first": {
+     "seconds": 55.996,
+     "others": 0.06,
+     "bytes": 102141187,
+     "fps": 60.0,
+     "frames": 3420,
+     "rendered": 3420,
+     "renderer": "loop",
+     "loop_refused": null
+    }
+   },
+   "lens_aperture": {
+    "nothing": {
+     "wall_s": 44.10839382203994,
+     "plan_s": 0,
+     "draw_s": 42.9665,
+     "join_s": 0.0369793,
+     "rendered": 2302,
+     "kept": 0
+    },
+    "package": "scene.pldn",
+    "masters": [
+     {
+      "seconds": 41.218,
+      "others": 0.05,
+      "bytes": 40784374,
+      "fps": 60.0,
+      "frames": 2520,
+      "rendered": 2302,
+      "renderer": "loop",
+      "loop_refused": null
+     },
+     {
+      "seconds": 38.079,
+      "others": 0.05,
+      "bytes": 40778346,
+      "fps": 60.0,
+      "frames": 2520,
+      "rendered": 2302,
+      "renderer": "loop",
+      "loop_refused": null
+     }
+    ],
+    "load": {
+     "gpu": 93.0,
+     "encoder": 3.8,
+     "watts": 68.5,
+     "mhz": 1598.1,
+     "looks": 203,
+     "processors": 1.18,
+     "others": 0.06,
+     "thread": 0.15,
+     "seconds": 40.579
+    },
+    "eight_bits": {
+     "seconds": 39.521,
+     "others": 0.05,
+     "bytes": 37376559,
+     "fps": 60.0,
+     "frames": 2520,
+     "rendered": 2302,
+     "renderer": "loop",
+     "loop_refused": null
+    },
+    "changed": {
+     "wall_s": 41.21386151504703,
+     "plan_s": 0,
+     "draw_s": 40.2978,
+     "join_s": 0.0454423,
+     "rendered": 2302,
+     "kept": 0
+    },
+    "used": {
+     "seconds": 42.586,
+     "others": 0.05,
+     "bytes": 40780656,
+     "fps": 60.0,
+     "frames": 2520,
+     "rendered": 2302,
+     "renderer": "loop",
+     "loop_refused": null
+    },
+    "first": {
+     "seconds": 41.827,
+     "others": 0.05,
+     "bytes": 40784754,
+     "fps": 60.0,
+     "frames": 2520,
+     "rendered": 2302,
+     "renderer": "loop",
+     "loop_refused": null
+    }
+   },
+   "before_play": {
+    "nothing": {
+     "wall_s": 85.61080659704749,
+     "plan_s": 0,
+     "draw_s": 82.0921,
+     "join_s": 0.12601,
+     "rendered": 2964,
+     "kept": 0
+    },
+    "package": "scene.pldn",
+    "masters": [
+     {
+      "seconds": 80.468,
+      "others": 0.06,
+      "bytes": 154630247,
+      "fps": 60.0,
+      "frames": 2964,
+      "rendered": 2964,
+      "renderer": "loop",
+      "loop_refused": null
+     },
+     {
+      "seconds": 79.861,
+      "others": 0.06,
+      "bytes": 154628911,
+      "fps": 60.0,
+      "frames": 2964,
+      "rendered": 2964,
+      "renderer": "loop",
+      "loop_refused": null
+     }
+    ],
+    "load": {
+     "gpu": 96.2,
+     "encoder": 2.7,
+     "watts": 71.2,
+     "mhz": 1500.3,
+     "looks": 405,
+     "processors": 1.8,
+     "others": 0.08,
+     "thread": 0.13,
+     "seconds": 80.956
+    },
+    "eight_bits": {
+     "seconds": 83.924,
+     "others": 0.06,
+     "bytes": 135500767,
+     "fps": 60.0,
+     "frames": 2964,
+     "rendered": 2964,
+     "renderer": "loop",
+     "loop_refused": null
+    },
+    "changed": {
+     "wall_s": 93.8709464110434,
+     "plan_s": 0,
+     "draw_s": 91.2676,
+     "join_s": 0.154501,
+     "rendered": 3150,
+     "kept": 0
+    },
+    "used": {
+     "seconds": 79.586,
+     "others": 0.06,
+     "bytes": 154632146,
+     "fps": 60.0,
+     "frames": 2964,
+     "rendered": 2964,
+     "renderer": "loop",
+     "loop_refused": null
+    },
+    "first": {
+     "seconds": 80.435,
+     "others": 0.06,
+     "bytes": 154626452,
+     "fps": 60.0,
+     "frames": 2964,
+     "rendered": 2964,
+     "renderer": "loop",
+     "loop_refused": null
+    }
+   },
+   "life_star": {
+    "nothing": {
+     "wall_s": 50.72080330300378,
+     "plan_s": 0,
+     "draw_s": 39.225,
+     "join_s": 0.0393342,
+     "rendered": 3773,
+     "kept": 0
+    },
+    "package": "scene.film.json",
+    "masters": [
+     {
+      "seconds": 36.491,
+      "others": 0.11,
+      "bytes": 41275902,
+      "fps": 60.0,
+      "frames": 4298,
+      "rendered": 3773,
+      "renderer": "loop",
+      "loop_refused": null
+     },
+     {
+      "seconds": 35.812,
+      "others": 0.12,
+      "bytes": 41270264,
+      "fps": 60.0,
+      "frames": 4298,
+      "rendered": 3773,
+      "renderer": "loop",
+      "loop_refused": null
+     }
+    ],
+    "load": {
+     "gpu": 69.4,
+     "encoder": 6.0,
+     "watts": 69.0,
+     "mhz": 1762.6,
+     "looks": 159,
+     "processors": 2.8,
+     "others": 0.14,
+     "thread": 0.28,
+     "seconds": 31.827
+    },
+    "eight_bits": {
+     "seconds": 31.541,
+     "others": 0.12,
+     "bytes": 35673514,
+     "fps": 60.0,
+     "frames": 4298,
+     "rendered": 3773,
+     "renderer": "loop",
+     "loop_refused": null
+    },
+    "changed": {
+     "wall_s": 11.868067990988493,
+     "plan_s": 0,
+     "draw_s": 6.97568,
+     "join_s": 0.0465422,
+     "rendered": 488,
+     "kept": 3705
+    },
+    "used": {
+     "seconds": 33.245,
+     "others": 0.11,
+     "bytes": 41274512,
+     "fps": 60.0,
+     "frames": 4298,
+     "rendered": 3773,
+     "renderer": "loop",
+     "loop_refused": null
+    },
+    "first": {
+     "seconds": 34.636,
+     "others": 0.12,
+     "bytes": 41274060,
+     "fps": 60.0,
+     "frames": 4298,
+     "rendered": 3773,
+     "renderer": "loop",
+     "loop_refused": null
+    }
+   },
+   "graphs": {
+    "nothing": {
+     "wall_s": 4.65176685602637,
+     "plan_s": 0,
+     "draw_s": 2.00072,
+     "join_s": 0.0139856,
+     "rendered": 1225,
+     "kept": 0
+    },
+    "package": "scene.pldn",
+    "masters": [
+     {
+      "seconds": 1.578,
+      "others": 0.49,
+      "bytes": 4397046,
+      "fps": 60.0,
+      "frames": 3255,
+      "rendered": 1225,
+      "renderer": "loop",
+      "loop_refused": null
+     },
+     {
+      "seconds": 1.564,
+      "others": 0.46,
+      "bytes": 4395531,
+      "fps": 60.0,
+      "frames": 3255,
+      "rendered": 1225,
+      "renderer": "loop",
+      "loop_refused": null
+     }
+    ],
+    "load": {
+     "gpu": 94.8,
+     "encoder": 35.2,
+     "watts": 67.9,
+     "mhz": 1910.6,
+     "looks": 8,
+     "processors": 3.22,
+     "others": 0.47,
+     "thread": 0.8,
+     "seconds": 1.588
+    },
+    "eight_bits": {
+     "seconds": 1.556,
+     "others": 0.42,
+     "bytes": 4175313,
+     "fps": 60.0,
+     "frames": 3255,
+     "rendered": 1225,
+     "renderer": "loop",
+     "loop_refused": null
+    },
+    "changed": {
+     "wall_s": 4.0915422170073725,
+     "plan_s": 0,
+     "draw_s": 1.51833,
+     "join_s": 0.015206,
+     "rendered": 850,
+     "kept": 1019
+    },
+    "used": {
+     "seconds": 1.589,
+     "others": 0.48,
+     "bytes": 4396597,
+     "fps": 60.0,
+     "frames": 3255,
+     "rendered": 1225,
+     "renderer": "loop",
+     "loop_refused": null
+    },
+    "first": {
+     "seconds": 2.363,
+     "others": 0.36,
+     "bytes": 4394927,
+     "fps": 60.0,
+     "frames": 3255,
+     "rendered": 1225,
+     "renderer": "loop",
+     "loop_refused": null
+    }
+   },
+   "after_rain": {
+    "nothing": {
+     "wall_s": 68.69946433999576,
+     "plan_s": 0,
+     "draw_s": 65.8032,
+     "join_s": 0.239224,
+     "rendered": 2520,
+     "kept": 0
+    },
+    "package": "scene.pldn",
+    "masters": [
+     {
+      "seconds": 62.933,
+      "others": 0.07,
+      "bytes": 292033928,
+      "fps": 60.0,
+      "frames": 2520,
+      "rendered": 2520,
+      "renderer": "loop",
+      "loop_refused": null
+     },
+     {
+      "seconds": 61.987,
+      "others": 0.07,
+      "bytes": 292039506,
+      "fps": 60.0,
+      "frames": 2520,
+      "rendered": 2520,
+      "renderer": "loop",
+      "loop_refused": null
+     }
+    ],
+    "load": {
+     "gpu": 97.5,
+     "encoder": 3.4,
+     "watts": 71.8,
+     "mhz": 1562.0,
+     "looks": 312,
+     "processors": 0.89,
+     "others": 0.06,
+     "thread": 0.09,
+     "seconds": 62.412
+    },
+    "eight_bits": {
+     "seconds": 63.052,
+     "others": 0.06,
+     "bytes": 248204602,
+     "fps": 60.0,
+     "frames": 2520,
+     "rendered": 2520,
+     "renderer": "loop",
+     "loop_refused": null
+    },
+    "changed": {
+     "wall_s": 66.5110079650185,
+     "plan_s": 0,
+     "draw_s": 65.0922,
+     "join_s": 0.272181,
+     "rendered": 2520,
+     "kept": 0
+    },
+    "used": {
+     "seconds": 62.611,
+     "others": 0.07,
+     "bytes": 292033579,
+     "fps": 60.0,
+     "frames": 2520,
+     "rendered": 2520,
+     "renderer": "loop",
+     "loop_refused": null
+    },
+    "first": {
+     "seconds": 68.694,
+     "others": 0.07,
+     "bytes": 292034353,
+     "fps": 60.0,
+     "frames": 2520,
+     "rendered": 2520,
+     "renderer": "loop",
+     "loop_refused": null
+    }
+   }
+  }
+ },
+ "commits": {
+  "1920x1080": "82e58d760125560d83c786487a5f615712e69f26"
+ },
+ "passes": {
+  "riemann_sums": [
+   17.5
+  ],
+  "graphs": [
+   8.7
+  ],
+  "computing_limits": [
+   7.9
+  ],
+  "asymptotes": [
+   8.1
+  ],
+  "1d_motion": [
+   13.5
+  ],
+  "atom_spectra": [
+   27.1
+  ],
+  "molarity_representations": [
+   22.4
+  ],
+  "properties_k": [
+   15.0
+  ],
+  "down_landscape": [
+   279.5
+  ],
+  "lens_aperture": [
+   283.2
+  ],
+  "before_play": [
+   486.8
+  ],
+  "after_rain": [
+   446.1
+  ],
+  "life_star": [
+   151.4
+  ]
+ }
+}
