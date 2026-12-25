@@ -246,14 +246,18 @@ def test_a_picture_as_the_sky(tmp_path):
     assert np.allclose(seen, encoded(np.array([.2, .4, .4])), atol=2e-3)
     _, seen, _ = scene(unseen=True)
     assert seen is None or not seen.any()  # with nothing in it, it is a flat frame
-    floor = sheet()
-    floor.base_color = (1.0, 1.0, 1.0)
-    _, lit, _ = scene(floor, options=("--sky-sent-on", "0", "--tolerance", "0.4"))
+
+    def floor():
+        s = sheet()
+        s.base_color = (1.0, 1.0, 1.0)
+        return s
+
+    _, lit, _ = scene(floor(), options=("--sky-sent-on", "0", "--tolerance", "0.4"))
     # Down to the equator the upper half is even; the row on it goes over into the dark below it, half a row's height each way.
     edge = [min(1, max(0, .5 + a * 8 / np.pi)) for a in (np.arange(4000) + .5) / 4000 * np.pi / 2]
     share = np.mean([e * np.sin(2 * a) for e, a in zip(edge, (np.arange(4000) + .5) / 4000 * np.pi / 2, strict=True)]) * np.pi / 2
     assert np.allclose(lit, encoded(np.array([.4, .2, .05]) * share), atol=4e-3)
-    _, dim, _ = scene(floor, caps=[((0, 0, 1), .17, 0.0)], options=("--sky-sent-on", "0", "--tolerance", "0.4"))
+    _, dim, _ = scene(floor(), caps=[((0, 0, 1), .17, 0.0)], options=("--sky-sent-on", "0", "--tolerance", "0.4"))
     assert (dim < lit).all()
 
 

@@ -2268,12 +2268,12 @@ Stage::Seen Stage::see(double x, double y, double aspect, const Point& point, co
     }
     if (all > 0) {
       // What the mists throw towards the eye: at one place, of a stretch chosen by how much it could send.
-      const Pair which = point.pair(pair++), where = point.pair(pair++);
-      double u = which.a * all;
+      const Pair where = point.pair(pair++);
+      double u = where.a * all;
       std::size_t n = 0;
       while (n + 1 < spreads.size() && u >= spreads[n].much) u -= spreads[n++].much;
       const Air::Stretch& s = air->stretches()[spreads[n].stretch];
-      const double at = s.from + (s.to - s.from) * where.a;
+      const double at = s.from + (s.to - s.from) * std::clamp(u / spreads[n].much, 0.0, 1.0);  // one number for both: as even as the points are
       Air before(world_.air, ray);
       before.to(at);
       const std::vector<double> each = rates(world_.air, ray, at);
