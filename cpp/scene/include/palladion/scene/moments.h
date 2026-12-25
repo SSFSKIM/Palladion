@@ -85,9 +85,12 @@ class EyeBetween {
 /// overlay is as it was. Its light holds still, as it has to in a frame that two moments describe.
 std::shared_ptr<const FrameDescription> with_middle(const FrameDescription& two);
 
+/// Whether the same lights shine in two descriptions of a frame, with what stands in the way of the light from all round. A
+/// description has no lamp that is out at each of its moments.
+bool same_lights(const FrameDescription& a, const FrameDescription& b);
+
 /// A frame of two moments whose light holds still over the shutter at its mean over all the steps of `every`, the same frame at each
-/// of them: a flash that is over between the two moments counts by its share of the shutter. A lamp stands where it does in the
-/// middle, or where it shines, if it is out at the moments. The shapes in `two` stay.
+/// of them, with the same lights. A lamp stands where it does in the middle. The shapes in `two` stay.
 std::shared_ptr<const FrameDescription> with_still_light(const FrameDescription& two, const FrameDescription& every);
 
 }  // namespace palladion::scene
