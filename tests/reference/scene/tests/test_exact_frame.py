@@ -272,6 +272,8 @@ def test_all_the_light(tmp_path):
     assert draw(tmp_path, *content(), options=("--light", "all", "--mirror", "neighbours"))[0].returncode == 2
     run, _, _ = draw(tmp_path, *content(), InWorld(square(), key="card"), options=("--light", "all"))
     assert run.returncode == 3 and "mirrored-card" in run.stderr
+    _, _, record = draw(tmp_path, *content(), InWorld(square(), key="card"), options=("--light", "all", "--cards-mirror", "--unchecked"))
+    assert record["cards"] == 1 and record["cards_mirror"]
 
 
 def test_light_and_mist_in_the_air(tmp_path):
