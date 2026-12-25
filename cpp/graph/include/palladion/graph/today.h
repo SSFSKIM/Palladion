@@ -105,6 +105,10 @@ struct TodayRoots {
   /// The cards that can be are read by the 3D view as pictures (view3d::card_pictures), kept or drawn for the frame, and
   /// not drawn from their paths there. The caller asks for them, and gives build_today what they are made by.
   bool cards = false;
+  /// Not 0: the 3D is drawn with all of its light, by so many samples a pixel over the whole shutter (cpp/render/traced), in one
+  /// view that `traced` adds. The frame is then described with all_light, and none of what stands for that light is asked for.
+  std::uint32_t samples = 0;
+  std::function<NodeRef(GraphBuilder&, const std::vector<Input>& formulas)> traced{};
 };
 
 /// The roots of `roots` on `picture`: one node for each output asked for, each reading it, and the ids, of `ids` where that

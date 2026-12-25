@@ -1,0 +1,365 @@
+#include "palladion/render/traced/traced.h"
+
+#include <algorithm>
+#include <array>
+#include <cmath>
+#include <cstring>
+#include <stdexcept>
+
+#include "../../view3d/src/id_step.h"
+#include "../../view3d/src/images_step.h"
+#include "../../view3d/src/lit_step.h"
+#include "palladion/graph/forms.h"
+#include "palladion/render/exprnodes/form.h"
+#include "palladion/render/light/lamps.h"
+#include "palladion/render/regions/context.h"
+#include "palladion/render/shadows/shadows.h"
+#include "palladion/render/view3d/copies.h"
+#include "palladion/render/view3d/lit.h"
+#include "palladion/render/view3d/surfaces.h"
+#include "palladion/render/view3d/takes.h"
+#include "palladion/shaders/pld_traced_shaders.h"
+
+namespace palladion::render::traced {
+namespace {
+
+using namespace graph;
+using U = std::uint32_t;
+using A = std::uint64_t;
+using enum gpu::Access;
+namespace id_step = view3d::id_step;
+
+enum Param : U { kViewHash, kScene, kStep, kThrough, kShown, kFirst, kCount };  // the first three are engine.view3d's, which id_step reads
+enum Port : U { Formulas, Seen, Casters, Veils, Before };
+enum Slot : U { StepRecord, Records, Addresses, Meshes, Values };
+enum Part : U { Light, Shown, Told };
+
+// traced.slang's.
+struct Moment {
+  view3d::SurfaceCamera camera;
+  float overhead[4], horizon[4], ground[4];
+  float near, far;
+  U lamps, pad;
+};
+static_assert(sizeof(Moment) == 128);
+struct Frame {
+  U first, count, seed, lamps, lobes, takes, things, has;
+  float background[4];
+  Moment moment[rays::kMoments];
+};
+static_assert(sizeof(Frame) == 48 + 8 * 128);
+constexpr A kQuarters = 64, kTold = 16;  // bytes of a pixel's records
+constexpr U kMostLamps = 8;
+struct Push {
+  A frame, shaded, light, before_light, shown, before_shown, told, before_told, seen, casters, veils;
+};
+static_assert(sizeof(Push) == shaders::push::traced::g::size && sizeof(Push) <= gpu::kPushBytes);
+struct ShowPush {
+  A light, shown, told, store, ow, s, edge;
+  U width, height;
+  float background[4];
+};
+static_assert(sizeof(ShowPush) == shaders::push::traced_show::g::size && sizeof(ShowPush) <= gpu::kPushBytes);
+
+view3d::Takes taken_by(const scene::Scene3& s) {
+  return view3d::takes_of(s, [](const scene::Draw3&) { return true; });
+}
+bool shows_some(const scene::Scene3& s) {
+  return std::ranges::any_of(s.runs, [](const auto& p) { return p.run->display; });
+}
+const view3d::FrameData& view_of(const void* frame) {
+  const auto& view = regions::FrameContext::from(frame).producers.view;
+  if (!view) throw std::invalid_argument("all the light: the frame context holds no view");
+  return *view;
+}
+std::vector<U> steps_of(const scene::FrameDescription& d) { return rays::moment_steps(U(scene::scene3_steps(d))); }
+
+// Where what follows a Frame begins, in bytes.
+struct Places {
+  std::size_t lamps = 0, lobes = 0, takes = 0, things = 0, bytes = 0;  // `takes`: 0 for none
+};
+Places places(const Node& n, const view3d::FrameData& view) {
+  const auto even = [](std::size_t b) { return (b + 15) & ~std::size_t(15); };
+  const auto& s = *view.source->scene3;
+  Places p;
+  p.lamps = even(sizeof(Frame)), p.lobes = p.lamps + steps_of(*view.source).size() * view.view3d.lights * sizeof(light::LampRecord);
+  p.bytes = even(p.lobes + light::lobe_table().size_bytes());
+  if (n.params[kThrough].hash != ir::Hash{}) p.takes = p.bytes, p.bytes = even(p.bytes + taken_by(s).bytes());
+  p.things = p.bytes, p.bytes += 4 * sizeof(U) * s.draw_count + sizeof(view3d::abi::Chunk) * view.view3d.list->copied.size();  // no draw is after two others
+  return p;
+}
+
+Fragment plan(std::span<const NodeShape> nodes) {
+  constexpr U cs = gpu::kStageCompute;
+  const NodeShape& n = nodes.front();
+  Fragment f;
+  f.cpu = true;
+  const auto view = id_step::slots();
+  f.slots = {view[0], view[1], view[id_step::kAddresses], {"meshes", gpu::SlotKind::Bytes, gpu::Memory::Stream}, {"values", gpu::SlotKind::Bytes, gpu::Memory::Stream}};
+  PassTemplate sum{"light.sum", gpu::PassKind::Compute};
+  auto uses = id_step::uses(n);
+  uses.front().slot = SlotRef::own(Addresses);
+  sum.uses = std::move(uses);
+  sum.uses.push_back({SlotRef::own(Values), Read, cs});
+  for (const U port : {U(Seen), U(Casters), U(Veils)})
+    if (!n.inputs[port].empty()) sum.uses.push_back({SlotRef::input(port, 0), Read, cs});
+  for (const U part : {Light, Shown, Told}) {
+    if (!n.inputs[Before].empty()) sum.uses.push_back({SlotRef::input(Before, 0, part), Read, cs});
+    sum.uses.push_back({SlotRef::output(graph::Port::Main, part), Write, cs});
+  }
+  f.passes = {id_step::addresses_pass(n, {StepRecord, Records, Addresses, Meshes}), std::move(sum)};
+  return f;
+}
+std::vector<std::vector<A>> outputs(const SizeContext& c) {
+  const A pixels = A(c.width) * c.height;
+  return {{pixels * kQuarters, c.nodes[0]->params[kShown].u ? pixels * kQuarters : kQuarters, pixels * kTold}};
+}
+Sizes sizes(const SizeContext& c) {
+  const Sizes view = id_step::sizes(c);
+  Sizes s;
+  s.error = view.error;
+  if (!s.error.empty()) return s;
+  s.slots = {view.slots[0], view.slots[1], view.slots[id_step::kAddresses], view.slots[view3d::raster_step::kMeshes], places(*c.nodes[0], view_of(c.frame)).bytes};
+  if (c.dispatch_limit && (std::max(c.width, c.height) + 7) / 8 > c.dispatch_limit) s.error = "all the light: a larger picture than one dispatch covers";
+  else if (c.slot_bytes_limit && A(c.width) * c.height * kQuarters > c.slot_bytes_limit) s.error = "all the light: a slot exceeds the contiguous byte limit";
+  return s;
+}
+
+void put(const CpuContext& c) {
+  id_step::upload(c);
+  const Node& n = *c.nodes[0];
+  const auto& view = view_of(c.frame);
+  const auto& d = *view.source;
+  const auto& s = *d.scene3;
+  const Places at = places(n, view);
+  std::byte* to = c.stream[Values].data();
+  Frame f{};
+  f.first = n.params[kFirst].u, f.count = n.params[kCount].u, f.lamps = view.view3d.lights;
+  std::memcpy(&f.seed, n.params[kViewHash].hash.bytes.data(), sizeof f.seed);
+  f.has = (n.inputs[Casters].empty() ? 0 : 1) | (n.inputs[Veils].empty() ? 0 : 2) | (n.params[kShown].u ? 4 : 0) | (n.inputs[Before].empty() ? 0 : 8);
+  for (int k = 0; k < 3; ++k) f.background[k] = d.view->background[k];
+
+  const auto steps = steps_of(d);
+  const U all = U(scene::scene3_steps(d));
+  const auto casting = view3d::casting_lamps(s);
+  std::vector<std::byte> one(view3d::lit_step::bytes(view));
+  std::vector<view3d::SurfaceCamera> cameras;
+  for (std::size_t k = 0; k < steps.size(); ++k) {
+    view3d::lit_step::put(view, steps[k], std::min(steps[k], view.view3d.steps3d - 1), c.width, one.data());
+    cameras.emplace_back();
+    std::memcpy(&cameras.back(), one.data(), sizeof(view3d::SurfaceCamera));
+    for (U l = 0; l < f.lamps; ++l) {
+      light::LampRecord lamp;
+      std::memcpy(&lamp, one.data() + sizeof(view3d::SurfaceCamera) + l * sizeof lamp, sizeof lamp);
+      lamp.unused = std::ranges::contains(casting, l) ? 1.f : 0.f;
+      std::memcpy(to + at.lamps + (k * f.lamps + l) * sizeof lamp, &lamp, sizeof lamp);
+    }
+  }
+  const double exposure = 1 / (1.2 * std::exp2(double(d.view->exposure_ev100)));
+  for (U m = 0; m < rays::kMoments; ++m) {
+    const U step = rays::moment_step(m, all), k = U(std::ranges::find(steps, step) - steps.begin());
+    Moment& moment = f.moment[m];
+    moment.camera = cameras[k], moment.lamps = U((at.lamps + k * f.lamps * sizeof(light::LampRecord)) / 4);
+    const auto& sky = s.sky.at(step);
+    for (std::size_t i = 0; i < 3; ++i)
+      moment.overhead[i] = float(sky.overhead[i] * exposure), moment.horizon[i] = float(sky.horizon[i] * exposure), moment.ground[i] = float(sky.ground[i] * exposure);
+    const auto& eye = d.view->steps[std::min<std::size_t>(step, d.view->steps.size() - 1)];
+    moment.near = eye.near, moment.far = eye.far;
+  }
+  const auto table = light::lobe_table();
+  std::memcpy(to + at.lobes, table.data(), table.size_bytes());
+  f.lobes = U(at.lobes / 4);
+  if (at.takes) taken_by(s).put(&view, to, at.takes), f.takes = U(at.takes / 4);
+  f.things = U(at.things / 4);
+  std::vector<U> things(3 * std::size_t(s.draw_count));
+  const auto& next = regions::FrameContext::from(c.frame).producers.rays->scenes.at(0)->next;
+  const auto& first = view.triangle_ids().first;
+  std::vector<std::uint8_t> follows(s.draw_count);
+  for (const U k : next)
+    if (k < s.draw_count) follows[k] = 1;
+  for (U i = 0; i < s.draw_count; ++i) {
+    things[3 * i] = i < first.size() ? first[i] : 0, things[3 * i + 2] = U(things.size());
+    if (!follows[i])
+      for (U k = next.at(i); k < s.draw_count; k = next[k]) things.push_back(k);
+  }
+  if (!view.view3d.list->copied.empty())
+    for (const auto& copied : view3d::Copies::of_frame(c.frame, view).draws) {
+      // One with a look of each copy's own has the draw's here, whichever copy a ray meets.
+      auto chunk = copied.draw.chunk;
+      const auto& list = *view.view3d.list;
+      chunk.looks = (U(std::ranges::upper_bound(list.runs, chunk.draw) - list.runs.begin()) - 1) << view3d::abi::kRunFrom | list.flags[chunk.draw];
+      things.at(3 * std::size_t(chunk.draw) + 1) = U(things.size());
+      things.resize(things.size() + sizeof chunk / sizeof(U));
+      std::memcpy(things.data() + things.size() - sizeof chunk / sizeof(U), &chunk, sizeof chunk);
+    }
+  if (things.size() * sizeof(U) > at.bytes - at.things) throw std::logic_error("all the light: more draws than it has room for");
+  std::memcpy(to + at.things, things.data(), things.size() * 4);
+  std::memcpy(to, &f, sizeof f);
+}
+
+A address_of(const RecordContext& c, const gpu::PassEncoder& e, const SlotRef& at, bool handle = false) {
+  const auto it = std::ranges::find(c.tmpl.uses, at, &UseTemplate::slot);
+  if (it == c.tmpl.uses.end()) return 0;
+  const U use = c.uses[std::size_t(it - c.tmpl.uses.begin())].at(0);
+  return handle ? e.handle(use) : e.address(use);
+}
+
+void record(RecordContext& c) {
+  const Node& n = *c.nodes[0];
+  const auto pipelines = view3d::images_step::of_frame(c, !view_of(c.frame).view3d.images.empty());
+  if (c.template_index == 0) return id_step::record_addresses(c, pipelines[0]);
+  gpu::PassEncoder* e = c.open();
+  if (!e) return;
+  const auto sum = [&](U part) { return address_of(c, *e, SlotRef::output(graph::Port::Main, part)); };
+  const auto before = [&](U part) { return address_of(c, *e, SlotRef::input(Before, 0, part)); };
+  const auto scene = [&](U port) { return n.inputs[port].empty() ? A(0) : address_of(c, *e, SlotRef::input(port, 0), true); };
+  const Push p{address_of(c, *e, SlotRef::own(Values)), address_of(c, *e, SlotRef::own(Addresses)), sum(Light), before(Light), sum(Shown), before(Shown), sum(Told), before(Told), scene(Seen), scene(Casters), scene(Veils)};
+  e->dispatch(pipelines[1 + (n.params[kThrough].hash != ir::Hash{} ? 1 : 0)], &p, sizeof p, (c.width + 7) / 8, (c.height + 7) / 8);
+  e->end();
+}
+
+Fragment show_plan(std::span<const NodeShape>) {
+  constexpr U cs = gpu::kStageCompute;
+  Fragment f;
+  PassTemplate show{"light.show", gpu::PassKind::Compute};
+  for (const U part : {Light, Shown, Told}) show.uses.push_back({SlotRef::input(0, 0, part), Read, cs});
+  for (U part = 0; part < 4; ++part) show.uses.push_back({SlotRef::output(graph::Port::Main, part), Write, cs});
+  f.passes = {std::move(show)};
+  return f;
+}
+void record_show(RecordContext& c) {
+  gpu::PassEncoder* e = c.open();
+  if (!e) return;
+  const Node& n = *c.nodes[0];
+  const auto in = [&](U part) { return address_of(c, *e, SlotRef::input(0, 0, part)); };
+  const auto out = [&](U part, bool handle = true) { return address_of(c, *e, SlotRef::output(graph::Port::Main, part), handle); };
+  ShowPush p{in(Light), n.params[1].u ? in(Shown) : 0, in(Told), out(3, false), out(0), out(1), out(2), c.width, c.height, {}};
+  std::memcpy(p.background, n.params[0].f.data(), 3 * sizeof(float));
+  e->dispatch(c.pipelines[0], &p, sizeof p, (c.width + 7) / 8, (c.height + 7) / 8);
+  e->end();
+}
+
+}  // namespace
+
+std::uint32_t units_each(U width, U height) {
+  constexpr A kSamples = A(1) << 20;
+  return U(std::clamp<A>(kSamples * kRows / std::max<A>(A(width) * height, 1), 1, 64 * kRows));
+}
+
+std::string refusal(const scene::FrameDescription& d) {
+  const scene::Scene3& s = *d.scene3;
+  const auto some = [&](auto&& of) { return std::ranges::any_of(s.runs, [&](const auto& p) { return std::ranges::any_of(p.run->draws, of); }); };
+  std::string what;
+  if (!s.fill.dark()) what = "a frame that is described with a fill (it has to be described with all the light)";
+  else if (!s.cards.empty()) what = "drawings or text on cards in the world";
+  else if (!s.densities.empty()) what = "light or mist in the air";
+  else if (!d.world.empty()) what = "layers in the world";
+  else if (some([](const scene::Draw3& w) { return w.shader != nullptr; })) what = "a surface with a shader of the package";
+  else if (some([](const scene::Draw3& w) { return w.lines.has_value(); })) what = "lines on a surface";
+  else if (some([](const scene::Draw3& w) { return w.kind == scene::Draw3::Kind::Kernel && exprnodes::leaf_steps(w.kernel) > 1; })) what = "a surface that changes its shape while the shutter is open";
+  else if (s.lamps.size() > kMostLamps) what = "more than " + std::to_string(kMostLamps) + " lamps";
+  return what.empty() ? "" : "ALL_LIGHT_UNSUPPORTED: all the light isn't followed yet in a frame with " + what;
+}
+
+Things Things::of(const std::shared_ptr<const scene::FrameDescription>& d, std::function<std::size_t(const ir::Hash&)> mesh_bytes) {
+  Things out;
+  const U steps = U(scene::scene3_steps(*d));
+  rays::Casters::Choice choice;
+  choice.bytes = std::move(mesh_bytes);
+  if (shadows::casts(*d)) out.casters = rays::Scenes::of(d, steps, choice);
+  choice.seen = true;
+  out.seen = rays::Casters::of(d, steps, rays::kMoments, choice);
+  return out;
+}
+std::vector<std::shared_ptr<const rays::Casters>> Things::all() const {
+  std::vector<std::shared_ptr<const rays::Casters>> out{seen};
+  for (auto& c : casters.all()) out.push_back(std::move(c));
+  return out;
+}
+
+NodeRef add_view(GraphBuilder& b, const scene::FrameDescription& d, const Things& things, const std::vector<Input>& formulas, U width, U height, U samples) {
+  const auto scene = [&](const std::shared_ptr<const rays::Casters>& c) { return c ? std::vector{Input::of(rays::add_scene(b, *c))} : std::vector<Input>{}; };
+  if (!things.seen) throw std::invalid_argument("ALL_LIGHT_UNSUPPORTED: a frame whose 3D shows no surface");
+  const auto seen = scene(things.seen), casters = scene(things.casters.opaque), veils = scene(things.casters.translucent);
+  const U all = std::max(samples, 4u) * kRows, each = units_each(width, height), steps = U(scene::scene3_steps(d));
+  const bool shown = shows_some(*d.scene3);
+  const ir::Hash through = taken_by(*d.scene3).hash;
+  std::vector<Input> before;
+  for (U first = 0; first < all; first += each)
+    before = {Input::of(b.add(kLightSum,
+                              {Value::of(d.view->hash), Value::of(d.scene3->hash), Value::u32(steps / 2), Value::of(through), Value::boolean(shown), Value::u32(first), Value::u32(std::min(each, all - first))},
+                              {formulas, seen, casters, veils, before}))};
+  return b.add(kView, {Value::f32s(d.view->background), Value::boolean(shown)}, {before});
+}
+
+void register_traced(Registry& r) {
+  std::string error;
+  const auto require = [&](bool ok) { if (!ok) throw std::logic_error("register_traced: " + error); };
+  const NodeKind* view = r.kind("engine.view3d");
+  if (!view || !r.kind(rays::kSceneRays)) throw std::logic_error("register_traced: after the view's kinds and the rays'");
+  const auto param = [](const char* name, ParamType type, std::uint8_t count = 1) {
+    ParamDecl p;
+    p.name = name, p.type = type, p.count = count;
+    return p;
+  };
+  const auto bytes = [](const char* name, U record) { return Component{name, gpu::SlotKind::Bytes, gpu::Format::Undefined, 0, record}; };
+  require(r.add_form({kSumForm, {bytes("light", kQuarters), bytes("shown", kQuarters), bytes("told", kTold)}, "", false}, &error));
+  Raster raster;
+  raster.grid = Grid::frame();
+  const ProductType sum_type{Domain::Data, Structure::PerPixel, Coverage::None, raster};
+  NodeKind sum;
+  sum.id = kLightSum, sum.stage = Stage::Data;
+  PortDecl scene, before;
+  scene.structure = Structure::Records, scene.list = true, before.name = "before", before.list = true;
+  PortDecl casters = scene, veils = scene;
+  scene.name = "seen", casters.name = "casters", veils.name = "veils";
+  sum.inputs = {view->inputs.at(0), scene, casters, veils, before};
+  sum.params = view->params;
+  sum.params.push_back(param("through", ParamType::Hash)), sum.params.push_back(param("shown", ParamType::Bool)), sum.params.push_back(param("first", ParamType::U32)), sum.params.push_back(param("count", ParamType::U32));
+  sum.output = fixed(sum_type), sum.reuse = Reuse::Shared;
+  require(r.add_kind(std::move(sum), &error));
+  NodeKind show;
+  show.id = kView, show.stage = Stage::Scene, show.conversion = view->conversion;
+  PortDecl of;
+  of.name = "sum";
+  of.list = true;
+  show.inputs = {of};
+  show.params = {param("background", ParamType::F32, 3), param("shown", ParamType::Bool)};
+  show.output = view->output, show.reuse = Reuse::Shared;
+  require(r.add_kind(std::move(show), &error));
+
+  view3d::ensure_surface_forms(r);
+  const auto addresses = id_step::addresses_pipeline();
+  {
+    Implementation i;
+    i.kind = kLightSum, i.id = "traced.paths";
+    i.classes = {gpu::DeviceClass::VulkanCore};
+    i.needs = {{"rays", [](const gpu::DeviceFacts& f) { return f.rays.enabled; }}};
+    i.forms = {kSumForm, "", {view3d::surface_forms(), {rays::kSceneForm}, {rays::kSceneForm}, {rays::kSceneForm}, {kSumForm}}};
+    auto& x = i.exec;
+    x.modules = {addresses.module, shaders::traced(), shaders::traced_glass()};
+    x.pipelines = {addresses};
+    for (const U glass : {1u, 2u}) x.pipelines.push_back(gpu::ComputePipelineDesc{x.modules[glass], "csSum", glass == 2 ? "traced.sum.glass" : "traced.sum"});
+    const std::array<std::shared_ptr<const gpu::ShaderModule>, 2> pairs[] = {{shaders::traced(), shaders::traced_images()}, {shaders::traced_glass(), shaders::traced_glass_images()}};
+    view3d::images_step::with_images(x, pairs);
+    x.plan = [](std::span<const NodeShape> nodes, const PlanContext&) { return plan(nodes); };
+    x.outputs = outputs, x.sizes = sizes, x.cpu = put, x.record = record;
+    require(r.add_implementation(std::move(i), &error));
+    require(r.prefer(kLightSum, gpu::DeviceClass::VulkanCore, {"traced.paths"}, &error));
+  }
+  Implementation i;
+  i.kind = kView, i.id = "traced.show";
+  i.classes = {gpu::DeviceClass::VulkanCore};
+  i.forms = {kStoredView, "", {{kSumForm}}};
+  auto& x = i.exec;
+  x.modules = {shaders::traced_show()};
+  x.pipelines = {gpu::ComputePipelineDesc{x.modules[0], "csShow", "traced.show"}};
+  x.plan = [](std::span<const NodeShape> nodes, const PlanContext&) { return show_plan(nodes); };
+  x.outputs = [](const SizeContext& c) { return std::vector<std::vector<A>>{{0, 0, 0, A(c.width) * c.height * 64}}; };
+  x.sizes = [](const SizeContext&) { return Sizes{}; };
+  x.record = record_show;
+  require(r.add_implementation(std::move(i), &error));
+  require(r.prefer(kView, gpu::DeviceClass::VulkanCore, {"traced.show"}, &error));
+}
+
+}  // namespace palladion::render::traced

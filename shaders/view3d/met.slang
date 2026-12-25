@@ -86,6 +86,9 @@ struct Met {
     float3 flat, from;  // its triangle's normal, to the side that it is seen from; and where rays begin
     float shut;         // of the light from all round, what its images take
     float bent;         // how much its smooth normal turns in a metre, over all ways along it
+    bool front, sided;  // whether its front is met; and whether an eye sees it from behind too
+    bool shown;         // it isn't lit: it shows `colour`, display-linear
+    float3 colour;      // its base colour, once all that is on it is counted in
 };
 // What a ray met, as the eye would see it from where the ray began. `wide`: the ray's width there.
 Met metAt(Hit h, float3 from, float3 way, float wide) {
@@ -122,6 +125,7 @@ Met metAt(Hit h, float3 from, float3 way, float wide) {
     normal = normalize(normal);
     if (!front) normal = -normal;
     holdMaterial(d);
+    o.front = front, o.sided = (chunk.looks & kFlagDoubleSided) != 0u, o.shown = (chunk.looks & kFlagDisplay) != 0u, o.colour = d.base.rgb;
     const float3 at = from + way * h.far;
     o.s = metalRough(d.base.rgb, d.params.x, d.emission.w, d.emission.rgb, at, normal, -way);
     o.shut = d.params.z;

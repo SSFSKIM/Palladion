@@ -36,6 +36,8 @@ struct Parts {
   // Whether the device has rays (gpu::RayFacts::enabled), for the nodes of the lamps' shadows. Without, such a source
   // refuses a frame with one, by name.
   bool rays = false;
+  // And with rays, those that one with TodayRoots::samples asks for: all of the light, followed to its end.
+  bool traced = false;
   // And those that one with TodayRoots::cards asks for (Vulkan alone, with "coverage2d" and its layers).
   bool cards = false;
   // In place of the folds, and of the output kinds with their fused forms.

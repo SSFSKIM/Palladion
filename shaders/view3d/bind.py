@@ -183,7 +183,7 @@ PER_PIXEL uint coverAt(uint triangle, float4 pos) {
     emit("view_ids", (here / "ids.slang").read_text())
     emit("view_ids_over", "#define VIEW_IDS\n#define VIEW_OVER\n" + (here / "ids.slang").read_text())
     emit("view_ids_under", "#define VIEW_IDS\n#define VIEW_UNDER\n" + (here / "ids.slang").read_text())
-    for name in ("surfaces", "find_surfaces", "lit", "lamps_of", "lit_through", "whole_lamps", "corners", "images", "surface_image", "find_materials", "mirror"):
+    for name in ("surfaces", "find_surfaces", "lit", "lamps_of", "lit_through", "whole_lamps", "corners", "images", "surface_image", "find_materials", "mirror", "traced", "traced_show"):
         emit(name, (here / f"{name}.slang").read_text())
     opaque = replace(read("opaque"), "    Look d = lookOf(i.draw);", "    Look d = lookAt(i);")
     opaque = replace(opaque, *worn)
@@ -408,6 +408,7 @@ void buildWrite(int2 p, uint key, float4 c, DepthPlane dp, uint m) {
     # The rays along what surfaces mirror (mirror.slang): with glass in the way, and with images on what mirrors.
     for name, first in (("mirror_images", "#define VIEW_IMAGES\n"), ("mirror_glass", "#define GLASS\n"), ("mirror_glass_images", "#define GLASS\n#define VIEW_IMAGES\n")):
         emit(name, "//! targets spirv\n" + first + '#include "mirror.slang"\n')
+        emit(name.replace("mirror", "traced"), "//! targets spirv\n" + first + '#include "traced.slang"\n')
     # What shades, once more for the surfaces with images (images.slang).
     for name in SHADES:
         (out / f"view_{name}_images.slang").write_text("#define VIEW_IMAGES\n" + (out / f"view_{name}.slang").read_text())

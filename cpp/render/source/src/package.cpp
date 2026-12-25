@@ -28,6 +28,7 @@
 #include "palladion/render/shadows/shadows.h"
 #include "palladion/render/sky/mirror.h"
 #include "palladion/render/sky/sky.h"
+#include "palladion/render/traced/traced.h"
 #include "palladion/render/source/setup.h"
 #include "palladion/render/view3d/copies.h"
 #include "palladion/render/view3d/lit.h"
@@ -89,7 +90,7 @@ bool has_3d(const scene::FrameDescription& d) { return d.scene3 && d.scene3->sho
 bool reads_beside(const scene::FrameDescription& d, const Blur& blur) { return blur.beside && has_3d(d); }
 
 Describer::Describer(std::shared_ptr<const scene::OpenedScene> scene, const scene::WorkerOptions& options)
-    : scene_(std::move(scene)), worker_(scene_, options) {}
+    : scene_(std::move(scene)), worker_(scene_, options), all_light_(options.all_light) {}
 
 Blur blur_of(const graph::ResolvedPreset& preset, const graph::RegistrySnapshot& registry, bool only_3d, Kept kept, bool two_views) {
   const auto& settings = *preset.table.settings;
@@ -173,12 +174,17 @@ std::shared_ptr<const scene::FrameDescription> SceneWorkers::describe(std::int64
   std::optional<Describer> worker;
   {
     std::lock_guard lock(mutex_);
-    if (!idle_.empty()) {
+    if (const auto it = std::ranges::find(idle_, blur.all_light, &Describer::all_light); it != idle_.end()) {
+      std::iter_swap(it, idle_.end() - 1);
       worker.emplace(std::move(idle_.back()));
       idle_.pop_back();
     }
   }
-  if (!worker) worker.emplace(scene);
+  if (!worker) {
+    scene::WorkerOptions options;
+    options.all_light = blur.all_light;
+    worker.emplace(scene, options);
+  }
   // Don't return a worker that threw partway through advancing the scene.
   auto description = worker->describe(frame, blur, diagnostics);
   {
@@ -429,6 +435,12 @@ std::shared_ptr<loop::Described> FrameMaker::make(
   const graph::ResolvedPreset& preset = result->preset ? *result->preset : *preset_;
   const auto& settings = *preset.table.settings;
   auto roots = roots_;
+  if (roots.samples) {
+    if (!registry_->kind(traced::kLightSum)) return refuse("ALL_LIGHT_UNSUPPORTED: all the light is followed on Vulkan with rays alone");
+    if (roots.ids) return refuse("ALL_LIGHT_UNSUPPORTED: a picture with all its light has no entity ids yet");
+    if (const std::string why = traced::refusal(*description); !why.empty()) return refuse(why);
+    roots.two_views = roots.cards = false;
+  }
   roots.two_views = roots.two_views && !preset_->group(view3d::kShutter).empty() &&
                     view3d::shutter_draws(*description, settings.output_width, settings.output_height);
   const bool two = looked_up(*description, roots) && registry_->kind(view3d::kShutterLookup) &&
@@ -452,7 +464,13 @@ std::shared_ptr<loop::Described> FrameMaker::make(
   // A registry without a kind draws the lamps without their shadows and the light from all round with nothing in its way,
   // and the job says so (the daemon's tell_shadows).
   std::optional<sky::Lit> lit;
-  if (description->around && registry_->kind(sky::kSkyLight)) {
+  std::optional<traced::Things> things;
+  if (roots.samples && has_3d(*description)) {
+    things = traced::Things::of(description, mesh_bytes);
+    if (!things->seen) things.reset();
+    else roots.traced = [&](graph::GraphBuilder& b, const std::vector<graph::Input>& formulas) { return traced::add_view(b, *description, *things, formulas, settings.output_width, settings.output_height, roots.samples); };
+  }
+  if (!roots.samples && description->around && registry_->kind(sky::kSkyLight)) {
     roots.lit = true;
     try {
       lit = sky::Lit::of(description, preset, mesh_bytes);
@@ -470,7 +488,7 @@ std::shared_ptr<loop::Described> FrameMaker::make(
   }
   // Of a shutter's own two views each knows a draw from the others, and only those that kernels shade a copy from another.
   const bool copies = roots.two_views && description->scene3 && std::ranges::any_of(description->scene3->runs, [](const auto& p) { return p.run->copied; });
-  if (registry_->kind(view3d::kLit) && description->scene3 && (shadows::shadowed(*description) || view3d::needs_lit(*description->scene3) || copies)) {
+  if (!roots.samples && registry_->kind(view3d::kLit) && description->scene3 && (shadows::shadowed(*description) || view3d::needs_lit(*description->scene3) || copies)) {
     roots.lit = true;
     if (shadows::casts(*description) && registry_->kind(shadows::kLampSharesKind)) {
       rays::Casters::Choice choice;
@@ -589,7 +607,7 @@ std::shared_ptr<loop::Described> FrameMaker::make(
   data.parts = kept.parts;
   const auto& nodes = result->graph->nodes();
   const bool in_3d = std::ranges::any_of(
-      nodes, [](const auto& n) { return view3d::reads_view(n.kind->id); });
+      nodes, [](const auto& n) { return view3d::reads_view(n.kind->id) || n.kind->id == traced::kLightSum; });
   // An overlay that moves within the shutter is several to the processors, and one submission's passes to the GPU.
   const bool moving = std::ranges::any_of(description->overlay, [&](const auto& step) { return step->hash != description->overlay[0]->hash; });
   const auto light = in_3d && !moving ? coverage2d::LightSteps::Cpu : coverage2d::LightSteps::Gpu;
@@ -631,8 +649,8 @@ std::shared_ptr<loop::Described> FrameMaker::make(
         data.expressions = exprnodes::FrameData::make(*description, brought.formulas);
       if (node.kind->id == view3d::kShutter) data.shutter = std::make_shared<const view3d::ShutterData>(data.view);
     }
-    if (casters.opaque || casters.translucent)
-      data.rays = std::make_shared<const rays::FrameData>(casters.all(), data.view->residents(), [&](std::uint32_t draw) {
+    if (things || casters.opaque || casters.translucent)
+      data.rays = std::make_shared<const rays::FrameData>(things ? things->all() : casters.all(), data.view->residents(), [&](std::uint32_t draw) {
         const auto& m = data.view->mesh(draw);
         return rays::FrameData::Mesh{m, m.place};
       });

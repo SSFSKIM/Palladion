@@ -1,0 +1,7 @@
+# cpp/render/traced/ — owner C12: all the light of a view, by paths followed to their end.
+pld_library(pld_render_traced SOURCES src/traced.cpp
+  PUBLIC_DEPS pld_graph pld_scene pld_view3d pld_render_rays DEPS pld_traced_shaders pld_light pld_render_context pld_render_shadows pld_exprnodes)
+# A package's frames with it, as raw RGBA. Run by hand (tests/frames_main.cpp).
+add_executable(pld-traced-frames tests/frames_main.cpp)
+target_link_libraries(pld-traced-frames PRIVATE pld_render_traced pld_package_source pld_loop_engine pld_loop_outputs pld_loop_fused_outputs pld_loop_sinks pld_view3d_raster_outputs pld_view3d)
+set_target_properties(pld-traced-frames PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin")

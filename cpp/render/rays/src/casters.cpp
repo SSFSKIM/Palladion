@@ -208,8 +208,9 @@ std::shared_ptr<const Casters> Casters::of(std::shared_ptr<const scene::FrameDes
   auto out = std::make_shared<Casters>();
   out->moments = moments;
   std::array<std::unordered_map<ir::Hash, std::uint32_t, HashOfHash>, 2> meshes;  // of what is opaque or not: a mesh's structure
+  const auto asked = [&](const scene::Draw3& w) { return choice.seen || blocks(w, choice.blockers); };
   const auto takes = [&](std::uint32_t i) {
-    return blocks(*draws[i], choice.blockers) && (choice.only.empty() || choice.only[i]) &&
+    return asked(*draws[i]) && (choice.only.empty() || choice.only[i]) &&
            (choice.kind == Kind::Both || solid(*draws[i]) == (choice.kind == Kind::Opaque));
   };
   std::unordered_map<std::uint32_t, Streams> streams;
@@ -222,7 +223,7 @@ std::shared_ptr<const Casters> Casters::of(std::shared_ptr<const scene::FrameDes
   }
   const Alike same = alike(draws, streams, choice.bytes, takes);
   std::size_t moving = 0;
-  for (const scene::Draw3* draw : draws) moving += blocks(*draw, choice.blockers) && draw->model.size() > 1;
+  for (const scene::Draw3* draw : draws) moving += asked(*draw) && draw->model.size() > 1;
   out->placed.reserve(draws.size() + moving * (moment_steps(steps, moments).size() - 1));
   for (std::uint32_t i = 0; i < draws.size(); ++i) {
     const scene::Draw3& draw = *draws[i];
