@@ -28,23 +28,66 @@ struct Sums {
 /// at that point or not; and of these the mean over the depths that light comes from, by its luminance.
 struct Before {
   Vec shown, veil;
+  Before& operator+=(const Before& b) { return shown += b.shown, veil += b.veil, *this; }
+  Before operator+(const Before& b) const { return {shown + b.shown, veil + b.veil}; }
+  Before operator*(double k) const { return {shown * k, veil * k}; }
 };
-Before before(std::vector<Stage::Layer>& layers, double points) {
-  std::sort(layers.begin(), layers.end(), [](const Stage::Layer& a, const Stage::Layer& b) { return a.depth < b.depth; });
-  Before nearer, out;
-  double much = 0;
-  for (std::size_t i = 0, end; i < layers.size(); i = end) {
-    Before here, in_air;
-    double light = 0;
-    for (end = i; end < layers.size() && layers[end].depth == layers[i].depth; ++end) {
-      const Stage::Layer& l = layers[end];
-      light += l.light, here.shown += l.shown, here.veil += l.veil;
-      if (l.air) in_air.shown += l.shown * 0.5, in_air.veil += l.veil * 0.5;
-    }
-    if (light > 0) much += light, out.shown += (nearer.shown + in_air.shown) * light, out.veil += (nearer.veil + in_air.veil) * light;
-    nearer.shown += here.shown, nearer.veil += here.veil;
+/// How much of something lies nearer than a depth, where some of it lies at one depth and some evenly over a stretch.
+class Nearer {
+ public:
+  void add(const Stage::Layer& l) {
+    const Before b{l.shown, l.veil};
+    if (l.to > l.from) places_.push_back({l.from, {}, b * (1 / (l.to - l.from))}), places_.push_back({l.to, {}, b * (-1 / (l.to - l.from))});
+    else places_.push_back({l.from, b, {}});
+    all += b;
   }
-  return much > 0 ? Before{out.shown / (much * points), out.veil / (much * points)} : Before{};
+  void done() {
+    std::sort(places_.begin(), places_.end(), [](const Place& a, const Place& b) { return a.at < b.at; });
+    Before now, rate, sum;
+    double at = 0;
+    for (Place& p : places_) {
+      const double on = p.at - at;
+      sum += now * on + rate * (on * on / 2), now += rate * on;
+      now += p.here, rate += p.rate, at = p.at;
+      p.here = now, p.rate = rate, p.sum = sum;
+    }
+  }
+  /// In the mean over a stretch, or at a depth.
+  Before mean(double from, double to) const { return to > from ? (sum(to) + sum(from) * -1.0) * (1 / (to - from)) : at(from); }
+  Before all;
+
+ private:
+  struct Place {
+    double at;
+    Before here, rate;  // what lies there; once done, all as far as there with it, and by how much that grows from there on
+    Before sum{};       // and its integral as far as there
+  };
+  const Place* last(double z) const {
+    const auto p = std::lower_bound(places_.begin(), places_.end(), z, [](const Place& a, double z) { return a.at < z; });
+    return p == places_.begin() ? nullptr : &p[-1];
+  }
+  Before at(double z) const {
+    const Place* p = last(z);
+    return p ? p->here + p->rate * (z - p->at) : Before{};
+  }
+  Before sum(double z) const {
+    const Place* p = last(z);
+    if (!p) return {};
+    const double on = z - p->at;
+    return p->sum + p->here * on + p->rate * (on * on / 2);
+  }
+  std::vector<Place> places_;
+};
+Before before(const std::vector<Stage::Layer>& layers, double points) {
+  Nearer things, glares;
+  for (const Stage::Layer& l : layers)
+    if (largest(l.shown) > 0 || largest(l.veil) > 0) (l.glare ? glares : things).add(l);
+  things.done(), glares.done();
+  Before out;
+  double much = 0;
+  for (const Stage::Layer& l : layers)
+    if (l.light > 0) much += l.light, out += (things.mean(l.from, l.to) + (l.air ? glares.all : glares.mean(l.from, l.to))) * l.light;
+  return much > 0 ? out * (1 / (much * points)) : Before{};
 }
 
 /// What the places of a pixel show, summed: each by its own mean light, and by half its points at a time.

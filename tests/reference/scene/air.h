@@ -30,15 +30,17 @@ struct Density {
 /// The air along a ray, from where it starts to places ever farther along it.
 class Air {
  public:
-  Air(std::span<const Density> all, const Ray& ray);
+  /// `fine`: in stretches so short that it hardly matters where in one of them its light and its colour lie.
+  Air(std::span<const Density> all, const Ray& ray, bool fine = false);
   /// Goes on to `at`, as distances are along the ray.
   void to(double at);
 
   /// A short stretch of the way: what it sends, dimmed by the mist before each place of it.
   struct Stretch {
-    double at = 0;             // its middle
+    double from = 0, to = 0;
     Vec lit, shown;            // scene light, a scene-lit mist's among it, and written mist's colour
     double cover = 0, veil = 0;  // how much of what is behind scene-lit mist and written mist take
+    Vec glare;                   // by how much the part of the written lights grows
   };
   /// All that lie between the ray's start and where it has come to.
   const std::vector<Stretch>& stretches() const { return stretches_; }
@@ -65,7 +67,8 @@ class Air {
   std::vector<double> edges_;  // where one begins, ends or bends
   std::size_t next_ = 0;
   double at_ = 0, depth_ = 0;
-  int parts_ = 1;  // into so many each stretch is cut at least
+  int parts_ = 1;     // into so many each stretch is cut at least,
+  double most_ = 1;   // so that it takes less than this of what is behind it
   std::vector<Stretch> stretches_;
   std::vector<Vec> glares_;
 };

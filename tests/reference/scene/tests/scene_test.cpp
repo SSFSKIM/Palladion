@@ -1528,6 +1528,82 @@ TEST(ExactScene, TheAirAlongALine) {
   }
 }
 
+TEST(ExactScene, AHazeThinnerThanItsWay) {
+  // A haze that thins out by height over far less than the way through it, from the ground, from above it and from within: in
+  // closed form.
+  for (const double height : {0.01, 0.3, 1.0, 40.0})
+    for (const double far : {7.0, 1000.0, 1e6})
+      for (const double start : {-0.5, 0.0, 0.2, 30.0})
+        for (const double up : {1.0, 0.3, 1e-3, -0.02, -1.0}) {
+          const std::vector<Density> haze = {{.kind = Density::Kind::Haze, .covers = true, .amount = 0.3, .height = height}};
+          Air air(haze, {{0, 0, start}, {std::sqrt(1 - up * up), 0, up}});
+          air.to(far);
+          // The metres that count, up to the height z along the way.
+          const auto upto = [&](double z) { return (z < 0 ? z : height * -std::expm1(-z / height)) / up; };
+          const double want = std::exp(-0.3 * (upto(start + up * far) - upto(start)));
+          EXPECT_NEAR(air.through(), want, 1e-7) << height << " high, " << far << " far, from " << start << ", up " << up;
+        }
+}
+
+TEST(ExactScene, WhatStandsBesideTheAir) {
+  // A lit pane there for some of the shutter before or within what is shown of the air: as if so many shown cards stood there.
+  const Look vivid("vivid", "");
+  const Ask ask{.width = 2, .height = 1, .tolerance = 0.2, .threads = kThreads};
+  World w;
+  w.camera = {.place = {{1, 0, 0}, {0, 1, 0}, {0, 0, 1}, {0, 0, 5}}, .perspective = false, .height = 1e-4, .far = 20, .ev100 = std::log2(1 / 1.2)};
+  const auto with_pane = [&](const World& w, double z, const Vec& light, int often) {
+    std::vector<std::unique_ptr<const Stage>> instants;
+    for (int k = 0; k < 10; ++k) {
+      World at = w;
+      if (k < often) at.bodies = {pane(z, light, 1)};
+      instants.push_back(std::make_unique<const Stage>(std::move(at)));
+    }
+    return draw(instants, vivid, ask);
+  };
+  const auto cards = [&](double part, const Vec& color, int many, double nearest, double length) {
+    World out = w;
+    const double alpha = 1 - std::pow(1 - part, 1.0 / many);
+    for (int k = 0; k < many; ++k) {
+      const Paint paint{Vec{encode(color.x), encode(color.y), encode(color.z)} * alpha, alpha};
+      out.cards.push_back({.name = "card", .sheet = std::make_shared<Halves>(paint, paint), .box = {-50, -50, 50, 50}, .place = {{1, 0, 0}, {0, 1, 0}, {0, 0, 1}, {0, 0, 5 - nearest - length * (k + 0.5) / many}}, .display_referred = true});
+    }
+    return out;
+  };
+  for (const double c : {0.2, 0.4, 0.7}) {
+    World glow = w;
+    glow.air = {{.kind = Density::Kind::Ball, .place = {{1, 0, 0}, {0, 1, 0}, {0, 0, 1}, {0, 0, -3}}, .display_referred = true, .color = {c, c, c}}};
+    for (const double z : {0.0, -6.0}) {
+      const double want = with_pane(cards(c, {1, 1, 1}, 1, 8, 0), z, {5, 5, 5}, 1).value[0];
+      expect_code(with_pane(glow, z, {5, 5, 5}, 1), 0, decode(want), "a pane at " + std::to_string(z) + " and a shown glow of " + std::to_string(c), 0.3);
+    }
+  }
+  for (const double depth : {0.5, 0.9})
+    for (const double at : {0.2, 0.3}) {
+      const Vec grey{0.6, 0.6, 0.6};
+      World haze = w;
+      haze.air = {{.kind = Density::Kind::Haze, .covers = true, .display_referred = true, .color = grey, .amount = depth / 20}};
+      const double want = with_pane(cards(1 - std::exp(-depth), grey, 400, 0, 20), 5 - 20 * at, {6, 6, 6}, 2).value[0];
+      expect_code(with_pane(haze, 5 - 20 * at, {6, 6, 6}, 2), 0, decode(want), "a pane in a shown haze of " + std::to_string(depth) + " at " + std::to_string(at), 0.3);
+    }
+  // A shown card that comes for half the shutter within a lit glow, whose light from beyond the card alone has it before itself.
+  for (const double z : {-3.0, -2.6}) {
+    World glow = w;
+    glow.air = {{.kind = Density::Kind::Ball, .place = {{1, 0, 0}, {0, 1, 0}, {0, 0, 1}, {0, 0, -3}}, .color = {3, 3, 3}}};
+    std::vector<std::unique_ptr<const Stage>> instants;
+    for (int k = 0; k < 10; ++k) {
+      World now = glow;
+      if (k < 5) now.cards = cards(0.5, {1, 1, 1}, 1, 5 - z, 0).cards;
+      instants.push_back(std::make_unique<const Stage>(std::move(now)));
+    }
+    // The part of the ball nearer than the card, of radius 1 about -3.
+    const auto upto = [](double x) { return x - 2 * x * x * x / 3 + x * x * x * x * x / 5; };  // of (1 - x²)²
+    const double before = (upto(1) - upto(z + 3)) / (16.0 / 15), sent = 0.5 + 0.5 * (before + (1 - before) * 0.5);
+    const double weight = (1 - before) * 0.75 / sent, V = 0.25 * weight, o = 1 - (1 - before) * (0.25 * 1) / sent * 0.5;
+    const double b = (0.25 - V) / (1 - V), light = 3 * sent, want = 0.25 + (1 - b) * o * pbr_neutral({light / o, light / o, light / o}).x;
+    expect_code(draw(instants, vivid, ask), 0, want, "a card within a glow at " + std::to_string(z), 0.3);
+  }
+}
+
 TEST(ExactScene, WhatStandsBeforeTheLight) {
   // A shown white card that half covers a light: what it takes of the picture it keeps, and the light has all of the rest. Over
   // black, grey and white; a glow, a lamp there for a tenth of the shutter, and card and lamp both for that tenth.
@@ -1645,6 +1721,8 @@ TEST(ExactScene, TheFilmThatKeepsAStrongColour) {
     EXPECT_LT(largest(of_srgb(from_rec2020(r.in)) - r.out), 2e-6) << r.what;
   }
   EXPECT_NE(film.definition(), Look("vivid", "").definition());
+  // A colour outside sRGB has nothing below 0 for vivid.
+  EXPECT_EQ(Look("vivid", "", Primaries::Rec2020)({0, 0.7, 0.9}), pbr_neutral([](Vec c) { return Vec{std::max(c.x, 0.0), c.y, c.z}; }(from_rec2020({0, 0.7, 0.9}))));
 }
 
 TEST(ExactScene, SeveralLooksOfOnePicture) {

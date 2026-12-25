@@ -82,8 +82,7 @@ double Density::stated() const {
   return 1;
 }
 
-Air::Air(std::span<const Density> all, const Ray& ray) {
-  bool written = false, lit = false;
+Air::Air(std::span<const Density> all, const Ray& ray, bool fine) {
   for (const Density& d : all) {
     if (!(d.amount > 0)) continue;
     using Kind = Density::Kind;
@@ -93,7 +92,12 @@ Air::Air(std::span<const Density> all, const Ray& ray) {
       if (d.height > 0 && !(up > 0)) continue;
       const Vec way = d.height > 0 ? d.place.z / up : Vec{};
       o.from = {0, 0, dot(ray.from - d.place.at, way)}, o.along = {0, 0, dot(ray.along, way)}, o.scale = length(ray.along);
-      if (d.height > 0 && o.along.z != 0) edges_.push_back(-o.from.z / o.along.z);
+      if (d.height > 0 && o.along.z != 0) {
+        // It thins out by height, over far less than the whole way perhaps: from the ground up, or from where the ray starts.
+        edges_.push_back(-o.from.z / o.along.z);
+        for (int k = -3; k <= 6; ++k)
+          for (const double from : {0.0, o.from.z}) edges_.push_back((from + std::copysign(std::ldexp(d.height, k), from > 0 ? o.along.z : 1) - o.from.z) / o.along.z);
+      }
     } else {
       const Place into = d.place.inverse();
       if (!(finite(into.x) && finite(into.y) && finite(into.z) && finite(into.at))) continue;  // pressed flat
@@ -132,10 +136,8 @@ Air::Air(std::span<const Density> all, const Ray& ray) {
     }
     all_.push_back(o);
     if (!d.covers && d.display_referred) glares_.emplace_back();
-    if (!d.display_referred) lit = true;
-    else if (d.covers) written = true;
   }
-  if (written && lit) parts_ = 8;  // which of them stands before which is told by the stretch
+  if (fine) parts_ = 4, most_ = 1.0 / 8;
   std::erase_if(edges_, [](double e) { return !(e > 0) || !std::isfinite(e); });
   std::sort(edges_.begin(), edges_.end());
 }
@@ -151,7 +153,7 @@ Air::Sum Air::sum(double from, double to, double before) const {
   std::array<double, n> mist{}, lit_mist{}, through;
   std::array<Vec, n> lit{}, shown{};
   const double span = to - from;
-  Sum out{.stretch = {.at = (from + to) / 2}, .glares = std::vector<Vec>(glares_.size())};
+  Sum out{.stretch = {.from = from, .to = to}, .glares = std::vector<Vec>(glares_.size())};
   const auto rate = [&](const One& o, std::size_t i) { return o.density->much(o.from + o.along * (from + span * kPoints.x[i])) * o.scale * o.density->amount * span; };
   for (const One& o : all_) {
     const Density& d = *o.density;
@@ -190,13 +192,16 @@ void Air::halved(double from, double to, const Sum& whole, int depth) {
   const auto near = [](double x, double y) { return std::fabs(x - y) <= 1e-10 + 1e-7 * std::fabs(y); };
   const auto all_near = [&](const Vec& x, const Vec& y) { return near(x.x, y.x) && near(x.y, y.y) && near(x.z, y.z); };
   const Stretch &w = whole.stretch, &s = a.stretch, &t = b.stretch;
-  bool enough = whole.depth < 1 && near(whole.depth, a.depth + b.depth) && all_near(w.lit, s.lit + t.lit) && all_near(w.shown, s.shown + t.shown);
-  for (std::size_t k = 0; k < glares_.size(); ++k) enough = enough && all_near(whole.glares[k], a.glares[k] + b.glares[k]);
+  bool enough = whole.depth < most_ && near(whole.depth, a.depth + b.depth) && all_near(w.lit, s.lit + t.lit) && all_near(w.shown, s.shown + t.shown);
+  for (std::size_t k = 0; k < glares_.size(); ++k) enough = enough && largest(whole.glares[k]) < most_ && all_near(whole.glares[k], a.glares[k] + b.glares[k]);
   if (enough || depth >= 60) {
     depth_ += a.depth + b.depth;
     for (const Sum* part : {&a, &b}) {
-      if (largest(part->stretch.lit) > 0 || part->stretch.cover > 0 || part->stretch.veil > 0) stretches_.push_back(part->stretch);
+      Stretch s = part->stretch;
+      const Vec before = glare();
       for (std::size_t k = 0; k < glares_.size(); ++k) glares_[k] += part->glares[k];
+      s.glare = glare() - before;
+      if (largest(s.lit) > 0 || s.cover > 0 || s.veil > 0 || largest(s.glare) > 0) stretches_.push_back(s);
     }
     return;
   }

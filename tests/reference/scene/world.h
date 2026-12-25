@@ -279,10 +279,12 @@ class Stage {
   };
   /// What a ray from the camera meets, for whoever asks what of the shown colours stands before the light (I4's F and V).
   struct Layer {
-    double depth;
+    double from, to;  // its depth; of the air a stretch, over which it lies evenly
     Vec shown, veil;  // a display-referred thing: what it adds to O, and the share of the picture that it takes
     double light;     // or the luminance of light that comes from there
-    bool air = false;  // a stretch of it, which stands half before what it sends itself
+    /// Of the air; and what a written light takes, by where it does. That is of all that is seen through the light, so light of
+    /// the air has the whole of it before itself wherever it comes from, and a surface's what lies nearer.
+    bool air = false, glare = false;
   };
   /// How the light from all round is looked for at a point.
   struct Search {
