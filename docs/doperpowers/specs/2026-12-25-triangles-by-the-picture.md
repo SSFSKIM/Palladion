@@ -1,68 +1,113 @@
 # Triangles by the picture
 
-Step 7a.3 of the [3D picture's design](2026-12-24-c12-3d-picture-design.md); row 5 of [dense shapes](../ledgers/2026-12-25-dense-shapes.md). By `gpu-driven-rendering`, 2026-12-25. Status: **a design to be tried, nothing built.** First user: `C5-water`'s open sea.
+Step 7a.3 of the [3D picture's design](2026-12-24-c12-3d-picture-design.md); row 5 of [dense shapes](../ledgers/2026-12-25-dense-shapes.md). By `gpu-driven-rendering`, 2026-12-25. Status: **tried outside the engine and changed by it ([the trial](../ledgers/2026-12-25-triangles-by-the-picture-trial.md), where the figures are); nothing built.** First user: `C5-water`'s open sea.
 
 ## What it is for
 
-An author who writes a surface as a formula states today how many points it has. Too few, and a wave near the camera is a fold; "a grid with too few rows where the camera looks" cost the storm three hours, since no eye could tell it from bad foam. Too many, and each of them is worked out, drawn and put into the rays' structure in every frame, also where a pixel holds twenty of them. A sheet that reaches to the horizon can't be said at all.
-
-The author should say the formula and its range, and get a smooth surface at any distance, zoom and picture size.
+An author who writes a surface as a formula states today how many points it has. Too few, and a wave near the camera is a fold; "a grid with too few rows where the camera looks" cost the storm three hours, since no eye could tell it from bad foam. Too many, and each is worked out, drawn and met by rays in every frame. A sheet that reaches to the horizon can't be said at all. The author should say the formula and its range, and get a smooth surface at any distance, zoom and picture size.
 
 What must be true:
-- **No fold is seen:** the drawn surface is off the formula's by under a quarter of a pixel, and its shading too, so far as triangles are the reason.
-- **No crack** between parts of different fineness, and **no popping** when the camera moves or the shape changes.
+- **No fold, no crack, no popping,** when the camera moves or the shape changes.
+- **The shading is the formula's,** whatever the triangles are. Triangles decide the outline and what hides what.
 - **The same triangles for raster and rays,** or a surface shadows itself.
-- **A frame is a function of its time and settings.** Nothing is taken over from the frame before. What it depends on beside the scene is the camera and the picture's size.
-- What has a stated `resolution` is drawn as today, to the byte.
+- **A frame is a function of the package, its time and the settings.** Nothing is taken over from the frame before.
+- What has a stated `resolution` keeps its triangles.
 
-## The form
+It is built in two parts. The first is of use without the second.
 
-**One number at each place of the surface: how fine it should be there.** `L(u, v)` is a real number; at `L = n` cells are the range divided by `16 * 2^n`. Everything else follows from it.
+## Part one: the hit is moved onto the formula
 
-1. **`L` comes from a small table and the eye.** On a coarse grid over the range (64 x 64 tiles to begin with) the description holds the formula's place and how strongly the surface bends there. Between the grid's points both are mixed evenly, so `L` has no jump in place, and none in time either while the formula has none. `L` rises as the root of the bend, falls with the distance from the eye, and has a floor and a cap in pixels.
-2. **Patches of 16 x 16 cells, a quadtree over (u, v).** A patch is split while the largest `L` inside it is above its own level. The list of patches is part of the frame's description: the processor makes it, so that sizes are known before the frame is recorded and the frame's key covers it.
-3. **Points slide.** A patch's point stands on its own level's grid where `L` is at or above it. Where `L` is lower, the point slides along u or v toward its neighbour in the next coarser grid and has arrived when `L` is a whole level lower. From there it goes on by the `L` of the point that it has arrived at, not by its own: the coarser patch's own point moves by that one. The formula is asked at the place where the point has slid to, once, so points never leave the surface.
-4. **So there are no cracks, without stitching.** A patch that wasn't split has `L` at or below its level everywhere, its edges included. The finer patch beside it computes the same `L` at the same edge, so its points there have slid onto the coarser one's, whatever the difference between the two levels is. The card subtracts a thousandth from `L`, since it computes in 32 bits what the processor compared in 64.
-5. **And there is no popping:** a patch splits at the very moment when its new points still lie on the old ones.
+A pixel's triangle says roughly where on the surface it looks. From there **the hit is moved along its line of sight onto the formula, and the normal is taken there.** The storm on 0.62 million triangles then flickers less than half as much as on today's 3.8 million with normals mixed from the corners.
 
-**Detail at all sizes** (`C5-water`). A wind sea, terrain and rock have no one bend: what a cell of width h misses goes as `c * h`, and the smallest wave alone would send every near patch to the finest level. For these the author states two numbers, "off by at most `rough * cell`, nothing finer than `finest`", and `L` rises with 1 over the distance and not with its root. A sea's spectrum gives both exactly.
+**The step.** From the triangle's corners comes (u, v) at the surface's point and the distance z. Ask the formula for its place `F` and its slopes `Fu`, `Fv` there. Solve `F + Fu du + Fv dv = eye + (z + dz) * way` for `du`, `dv`, `dz`, and go there. Two such steps, then the normal from `Fu x Fv` at the last place: three evaluations. The cheaper form is one step and the normal. The normal without a step halves the flicker on rough surfaces and does little on smooth ones.
 
-**A formula can ask how wide a cell is where it stands:** a third number beside u and v, at the place the point has slid to, changing as smoothly as `L`. It is known before the formula is asked, since `L` comes from the table. Without it a point on a coarse part reads one height of a wave that its cell can't show, at a random place of that wave, and the sheet crawls as the points slide. With it the formula reads a mean over its cell.
+**Where.** In `engine.surfaces` (`shaders/view3d/find_surfaces.slang`), which turns the numbers of a pixel's triangles into its surfaces, each with one point and one normal, and stores them for light and shading. So it is asked once for each surface of a pixel, not for each triangle or sample, and what reads u and v (pictures, colours) reads the moved ones. It belongs to the one view in the middle of the shutter (`c12/one-view`), as two views pay twice. How a changing surface moves over the shutter is then the formula at its two ends at the same (u, v), in place of drawing the shape again.
 
-**What a reader sees** is what it sees today: points with place and normal, and indices (posed points, [shapes by samples](2026-12-25-shapes-by-samples.md)). New is that a point's (u, v) no longer follows from its number; what reads u and v (pictures and lines on the surface, materials) takes them from the patch's record and the point's slide.
+**When it says no.** The line of sight runs along the surface, the place leaves the range, or the hit would move by over a hundredth of its distance. Then the drawn point stays, with the formula's normal at its (u, v). Where two folds lie close the hit may land on the wrong one: 1 to 4 pixels in a thousand, along crests.
 
-**Who answers for a place is a slot, not "a formula"** (`Palladion-advisor`). A posed cage with a rule of subdivision, a cloth made finer than its solver's points and a height from samples want the same patches. So the record says: place and normal at (u, v) of domain `k`, and a table of which edge of which domain meets which, with corners where three or five meet. A formula with a closed range is the first case of that table. Only the formula is built now.
+**Outlines stay the triangles' own,** and so does what hides what. That is why part two still needs a tolerance.
 
-*What the next two ask of the record,* kept here so that the formula's form doesn't close the door:
-- **Figures** (`PC-characters-3d`): the domains are a cage's faces, 6,318 on a head, and most want 1 to 4 cells a side. So a patch is as wide as its domain needs, down to one cell, and 16 is only the formula's number. A place is a constant weighting of 16 to 30 posed points, its speed and its values the same weighting, its normal from the same table's derivatives. Points where 3 or 5 faces meet have closed forms. Edges may be sharp, fully or for a part. `L` comes from the posed cage, not from the rest pose. The exact surface to judge by: branch `pc/figures`, `tools/figures/divide.py`.
-- **Cloth** (`P3-simulation`): any triangle mesh. The rule goes through the solver's points or states from them alone how far it stays, since contact is worked out against it, and the surface that it leads to doesn't depend on the camera, only how finely it is cut. Point-normal triangles are local to one triangle and its three corners; they leave it by at most about an eighth of the edge times the angle between the normals.
+**Shadow rays don't start at the moved hit,** which may lie under the triangles: 63% of the lit storm shadowed itself. They start at the outer one of the two points, drawn or moved, lifted along the normal by an eighth of the tolerance there (of 1 to 4 pixels in the trial); a quarter, if single dark points show along crests, at the cost of a little shadow where things touch. Both points lie on one line of sight, so the outer one is the nearer one, and one stored depth serves. A grid with a stated resolution has no tolerance: its bound (part two) says how far it is off, and until that exists step 1 has to find the lift by trying.
 
-**A surface at rest under a moving camera** must cost no more than today, where it is worked out once for a film. The camera's path is in the package, so `L` is taken from the nearest that the camera comes to each place over a stretch of the shot, and one mesh serves the stretch. That is still a function of the package and the time.
+**What it asks of whoever answers for a place:** the place and both slopes at any (u, v), and that the slopes are those of the shape that is meant. A formula that reads samples with straight lines between them is flat between two samples, and its slope would show every facet. Such a surface keeps its corner normals until its samples are read by a smooth rule.
 
-**Blur and lens** may lower `L` later, by a factor that changes as smoothly: the record leaves room for one.
+**It stays in the engine if** its time on the storm's stand-in is under what fewer triangles save (*estimates:* 4 to 6 ms at 1080p for two steps; some 10 ms saved at today's two moments, but only 5 or 6 at one); if no picture gets worse beside the present one, at crests, seams, poles and where bodies touch; and if pixels without such a surface pay nothing.
 
-**Outside the view** patches stay, by the same `L` with the distance alone, so that shadows and mirrors have them. The raster takes the patches inside the view, which come first in the list of triangles.
+## Part two: triangles by the picture
 
-**Closed ranges** (a sphere, a tube): a range that closes is known from the table's two ends, and the patches at them take each other's `L`. A pole's row is one point, as today.
+**One number at each place: how fine it should be.** `L(u, v)` is a real number; at `L = n` a cell is the range divided by `16 * 2^n`.
 
-**The speed of a point** is the formula at a second moment at the same slid (u, v).
+**1. What a cell misses, bounded.** Over a tile of the surface each expression of the formula carries three things for a cell of width h: its range; D, what it can change along one of the cell's edges; and E, how far its middle can be from the mean of its two ends.
 
-## What is open, and how each is settled
-
-| | Question | Settled by |
+| | D | E |
 |---|---|---|
-| 1 | How the bend is found so that small waves in a wide range aren't missed between the table's points. First the range of the formula's second differences over a tile, by the interval evaluator: it misses nothing, and falls to nothing on a flat part. Samples second, if the range is too wide to be useful | an offline trial before any engine code: the storm's sea, a ripple, a sharp crease, a formula with noise, against a grid 8 times as fine; largest error in pixels, and the number of triangles. The author's word for the smallest detail that matters is the way out if measuring isn't enough |
-| 2 | A formula that reads what only the card has (a texture made in the frame) | the processor takes the range that the texture states for the table, and the author's word for the bend |
-| 3 | What the table costs the processor: 4,225 points, two or three times over, in every frame in which the formula changes | the same trial, by the evaluator of many places at once (`formula_lanes`). Above half a millisecond of a worker it goes to the card, a frame ahead |
-| 4 | How many triangles are left over | the 1.9 million points of the storm's stand-in: a quarter of them would be a gain, near all of them would mean that the author had chosen well |
-| 5 | What has to be right. An error along the line of sight moves nothing in the picture; it is the shading that suffers, and the normal can be asked of the formula at the pixel | the trial counts triangles both ways, and looks at a shadow's edge on the coarser form |
-| 6 | Jumps in a formula (`where`, `floor`) | cells on both sides of a jump are drawn as today, a wall; the bend is capped, or a jump would take all patches |
+| `x + y` | `Dx + Dy` | `Ex + Ey`; a linear part has E = 0 |
+| `x * y` | `top(x) Dy + top(y) Dx` | `top(x) Ey + top(y) Ex + Dx Dy / 4` |
+| `f(x)` | `top(f') Dx` | `top(f') Ex + top(f'') Dx² / 8` |
+| any | **never more than the width of the expression's own range** | **the same** |
 
-It falls if the picture isn't within its quarter of a pixel with fewer points than the grid that a careful author would state, or if a moving camera shows the points sliding.
+`top` is the largest size over the tile, widened by half a cell. The last line makes it work: a wave shorter than the cell counts with twice its height, a longer one with its bend, each by itself, so a wind sea, rock and a smooth vault need no rules of their own. The length of a vector has to be one operation (convex, never steeper than 1); as squares and a root it is bounded many times too wide near nought. Sampling misses narrow things.
+
+E is taken along u, v and the cells' diagonal, for widths an octave apart. A table point holds the most of the tiles around it; between table points the logarithms are mixed evenly.
+
+**2. From there to L.** The widest cell for which E is within the tolerance at that distance, and never narrower than the smallest cell, both in pixels:
+
+| | tolerance | smallest cell | storm, 1080p / 2160p | sea to the horizon | smooth bodies, 1080p |
+|---|---|---|---|---|---|
+| **Best** | 1/4 pixel | 4 pixels | 2.5 M / 8.9 M triangles | 7 to 8 M / 27 to 30 M | 0.06 M a sphere, 0.08 M a torus |
+| **Fast** | 1/4 pixel | 8 pixels | 0.62 M / 2.5 M | 2 M / 8 M | the same |
+
+Smooth bodies get their quarter of a pixel, so their outlines are round; at 4 pixels a torus has corners. Rough ones reach the smallest cell first and are at worst 1 to 2 pixels off (best) or 1 to 4 (fast), which shows at crests alone. A cell is measured by a tile's side without a jump in it, or a wall would count as width.
+
+**A cell may be wider than another by at most a quarter of the way between them.** Otherwise points beside a very fine spot slide off it, and triangles stretch over it.
+
+**3. The table is as fine as the picture asks.** 64 x 64 tiles to begin with. A tile is halved while it is wider than a quarter of its distance from the eye, or while more than 16 cells lie across it, and the two states are mixed (up to half the distance, up to 32 cells), so `L` has no jump. Some 5,000 points for a bounded surface, 13,000 to 35,000 for a sea to the horizon.
+
+**4. Patches of 16 x 16 cells, a quadtree over (u, v).** A patch is split while `L` may be above its level anywhere in it, edges included, found from bounds and never too low. The processor makes the list, as part of the frame's description: sizes are known before the frame is recorded, and its key covers them.
+
+**5. Points slide.** A point p has a level of its own, n: the coarsest grid that holds it. Its neighbour q in the next coarser grid lies toward smaller u, smaller v, or along the diagonal by which cells are cut, where both are odd.
+
+```
+w        = clamp(n - L(p), 0, 1)
+stand(p) = p                                  where w = 0 or n = 0
+         = stand(q)                           where w = 1, itself and not a sum
+         = p + w * (stand(q) - p)             between
+```
+
+The formula is asked once, at `stand(p)`, so points never leave the surface. This has neither cracks nor jumps, since `stand` depends on the point alone and never on the patch that asks: a patch that wasn't split has `L` at or under its level at its edges, so every finer point there stands on a point of that edge. A point asks for `L` about twice and reads four table points on one to three table levels each time, more beside a horizon camera; a patch's record names the level to begin with.
+
+**6. Numbers.** The place inside a tile comes from the point's whole-number coordinates (units of 2^-28 of the range). The card subtracts a thousandth from `L`, since it computes in 32 bits what the processor compared in 64. For the formula u and v are a patch's corner and a small rest: plain 32 bits turn normals by up to 1.2 degrees on a sea of 40 km.
+
+**Outside the picture** tolerance and smallest cell grow to 16 times over 20 degrees, so shadows and mirrors have the surface at a small price. The raster takes the patches inside the view, which come first in the list.
+
+**Where it loses.** What is at about one distance everywhere takes fewer points by an even grid: a sphere a third, the storm from above four fifths. **So a surface that a small even grid serves keeps one:** the same bound gives that grid's cell from the nearest that the camera comes in the stretch, and the smaller count wins. Decided for a stretch of the shot, never for a frame. *(Not tried.)*
+
+**The author's words.** A formula needs none. Of a part that can't be bounded (a texture made on the card, a map by a shader) its author states what it lies between, and "off by at most `rough * cell`, nothing finer than `finest`". Too small a `rough` breaks the tolerance unseen.
+
+**A formula may ask how wide a cell is where it stands,** a third number that slides as u and v do. With moved hits a far sea doesn't crawl without it, and fading small waves by it takes the glitter from the horizon, unless the material's roughness takes over. So it is an offer, for calm with few samples, and waits for a user.
+
+## What the rest of the engine sees
+
+Points with place and normal, and indices, as today ([posed points](2026-12-25-shapes-by-samples.md)). New: (u, v) doesn't follow from a point's number; readers take it from the patch's record and the slide.
+
+**Who answers for a place is a slot, not "a formula"** (`Palladion-advisor`). The record says: place and slopes at (u, v) of domain `k`, a bound for a tile, and a table of which edge of which domain meets which, with corners where three or five meet. A closed range is its first case: its two ends are one line, and patches there take each other's `L`. A pole's row is one point. Only the formula is built now.
+- **Figures** (`PC-characters-3d`): domains are a cage's faces, 6,318 on a head, most wanting 1 to 4 cells a side, so a patch goes down to one cell; 16 is the formula's number. A place is a constant weighting of 16 to 30 posed points, its slopes, speed and values likewise. Points where 3 or 5 faces meet have closed forms; edges may be sharp in part. `L` comes from the posed cage. To judge by: `tools/figures/divide.py` on `pc/figures`.
+- **Cloth** (`P3-simulation`): any triangle mesh. The rule goes through the solver's points or states from them how far it stays, since contact is worked out against it, and the surface it leads to doesn't depend on the camera. Point-normal triangles are local; they leave the flat one by at most about an eighth of the edge times the angle between the normals.
+
+**Bends** ([a bending said once](2026-12-25-bending.md)). A surface may be bent by a chain of maps, each asked at one place. **Both parts go through the whole chain:** the bound because the maps are formulas of the place that comes in, by the same three things; the moved hit because it seeks the bent surface. For that each map hands on **two slopes and not only a normal**: `du` and `dv` can't be found from a normal. The slide happens before the first map.
+
+**A surface at rest under a moving camera** is worked out once for a stretch of the shot, as today for a film: `L` from the nearest that the camera comes to each place, which the package says. That takes a tenth more triangles over a flight of two seconds, and over a zoom by 3.3 a third more than its closest frame needs, so a zoom wants more stretches. How one stretch changes into the next without a pop is open.
+
+**Blur and lens** may lower `L` later by a factor that changes as smoothly. **The speed of a point** is the formula at a second moment at the same slid (u, v).
 
 ## In steps
 
-1. The trial (rows 1, 3, 4), as a program outside the engine with pictures in motion.
-2. The table and the patches in the description; the evaluator over patches; readers of u and v. One kind of surface, `resolution="auto"` in the core; `C5-water`'s sheet and three films' surfaces as scenes.
-3. Large ranges, closed ranges, speeds, what lies outside the view.
-4. Whether it becomes what a surface without a stated resolution does: with pictures, by the owner of the words.
+| | What | What it must show |
+|---|---|---|
+| 1 | **The moved hit,** for formula surfaces with the grids they have, in the one view | the conditions at the end of part one; the storm's formula with half its rows and columns no worse than today's in full |
+| 2 | **The bound,** in the evaluator beside its ranges, for every operation, and through a chain. Of use at once: the build says where a stated grid is too coarse for its camera, and by how much | no error above it on the trial's surfaces but for the stretch of a slid triangle (1.4 times at worst); its time for 4,225 tiles (compiled, 1 to 2 ms of one core; above half a millisecond a frame it takes only the widths it needs, more workers, or the card) |
+| 3 | **Table, patches, slide,** bounded and closed ranges: `resolution="auto"` in the core. `C5-water`'s sheet and three films' surfaces as scenes | the trial's errors and counts; no crack to the bit; a flight, a zoom and a morph beside the exact surface |
+| 4 | **Large ranges:** whole numbers for u and v, what lies outside the picture, speeds, stretches of a shot, the choice of an even grid | the sea to the horizon; a stretch's change that nobody sees |
+| 5 | Whether it becomes what a surface without a stated resolution does | pictures, by the owner of the words |
+
+**Jumps** (`where`, `floor`) are drawn as today, a wall one cell wide. **Not decided:** cells longer one way than the other (a tube), and a smallest cell that counts how flat a far sea lies to the eye, where a factor of several may be had.
