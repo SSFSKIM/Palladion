@@ -589,5 +589,141 @@ TEST(ShadowsGpu, ASecondViewTakesTheFirstOnesLight) {
   EXPECT_TRUE(tk::noErrors(*dev));
 }
 
+// ---- The light of places ---------------------------------------------------------------------------------------------
+
+U octahedral(std::array<float, 3> n) {
+  const float sum = std::abs(n[0]) + std::abs(n[1]) + std::abs(n[2]);
+  float x = n[0] / sum, y = n[1] / sum;
+  if (n[2] < 0) {
+    const float a = (1 - std::abs(y)) * (x >= 0 ? 1.f : -1.f), b = (1 - std::abs(x)) * (y >= 0 ? 1.f : -1.f);
+    x = a, y = b;
+  }
+  const auto part = [](float v) { return U(std::clamp(v * .5f + .5f, 0.f, 1.f) * 65535 + .5f); };
+  return part(x) | part(y) << 16;
+}
+LightPlace at(float x, float y, float z = 0, std::array<float, 3> normal = {0, 0, 1}, float clear = 0, U whose = 0) {
+  return {{x, y, z - 20}, octahedral(normal), clear, whose, {}};  // `above` sees from 20 m up, and that is the frame's origin
+}
+
+// A plate over a floor, before a wide sun and two panels, along a line across the edge: near the closed form, and one place's light
+// goes over evenly to the next one's.
+TEST(PlacedLight, IsTheShareOfTheLampThatIsSeenFromThere) {
+  PLD_SHADOWS_OPEN(dev);
+  World w(*dev);
+  w.ask->width = 64, w.ask->height = 36;
+  for (U k = 0; k < 4000; ++k) w.ask->places.push_back(at(-.9f + .00045f * float(k), .02f));
+  w.ask->expected = 100;  // drawn again with the room it needs
+  ASSERT_NO_FATAL_FAILURE(w.open());
+  const Box small{{.1f, .05f, .9f}, {.12f, .2f, 1e-4f}}, glass{{-.3f, .1f, .5f}, {.3f, .25f, 1e-4f}, .4f}, over{{-.2f, 0, .7f}, {.2f, .1f, 1e-4f}, .5f};
+  const std::vector<scene::Lamp> lamps{sun({.3f, -.2f, 1}, .3f), panel(3, 1.2f, .6f), panel(2, .3f, .3f, .8f), sun({0, 0, 1}, .01f)};
+  for (const std::vector<Box>& plates : {std::vector{small}, {small, glass, over}}) {
+    std::vector<scene::Draw3> draws{box(kFloor)};
+    for (const Box& p : plates) draws.push_back(box(p));
+    const auto d = above(draws, lamps);
+    w.capacities = {};
+    ASSERT_NO_FATAL_FAILURE(w.frame(d, resources(), formulas(d)));
+    EXPECT_EQ(w.attempts, 2u);
+    for (U j = 0; j < lamps.size(); ++j) {
+      const CastLamp l = cast_lamp(lamps[j], 0);
+      double most = 0, mean = 0, step = 0, true_step = 0;
+      U part = 0;
+      std::array<double, 2> before{-1, -1};
+      for (std::size_t k = 0; k < w.ask->places.size(); k += 5) {
+        const double e = summed(l, {w.ask->places[k].at[0], w.ask->places[k].at[1]}, [&](const double (&v)[3]) { return left(plates, {w.ask->places[k].at[0], w.ask->places[k].at[1]}, v); }, 256);
+        const double a = w.placed[k][j];
+        most = std::max(most, std::abs(a - e)), mean += std::abs(a - e), part += e > .02 && e < .98;
+        if (before[0] >= 0) step = std::max(step, std::abs(a - before[0])), true_step = std::max(true_step, std::abs(e - before[1]));
+        before = {a, e};
+      }
+      std::printf("[shadows] %zu plates, lamp %u: places are %.4f off in the middle, %.3f at most, %u in part shadow; from one to the next %.3f at most, %.3f by the sum\n", plates.size(), j,
+                  mean / 800, most, part, step, true_step);
+      EXPECT_LT(most, .035);
+      EXPECT_LT(mean / 800, .004);
+      EXPECT_LT(step, true_step + .035);
+      EXPECT_GT(part, j == 3 ? 5u : 50u);
+    }
+  }
+  EXPECT_TRUE(tk::noErrors(*dev));
+}
+
+// A place under the skin of what it is on is lit where `clear` reaches past that; one that looks away from the lamp is asked
+// from the lamp's side, and a slab then stands in its way; by a panel's back nothing comes.
+TEST(PlacedLight, StartsClearOfItsSurfaceOnTheLampsSide) {
+  PLD_SHADOWS_OPEN(dev);
+  World w(*dev);
+  w.ask->width = 64, w.ask->height = 36;
+  w.ask->places = {at(.5f, .5f), at(.5f, .5f, -.004f), at(.5f, .5f, -.004f, {0, 0, 1}, .01f), at(.5f, .5f, -.004f, {0, 0, -1}, .01f),
+                   at(.5f, .5f, -.99f, {0, 0, -1}, .02f), at(.5f, .5f, 3, {0, 0, 1}), at(0, 0, .4f, {0, 0, 1}, .05f), at(0, 0, .4f, {0, 0, 1}, .2f)};
+  w.ask->expected = 8;
+  ASSERT_NO_FATAL_FAILURE(w.open());
+  const auto d = above({box(kFloor), box({{0, 0, .5f}, {.1f, .1f, .01f}})}, {sun({.05f, 0, 1}, .01f), panel(2, .1f, .1f, .5f)});
+  ASSERT_NO_FATAL_FAILURE(w.frame(d, resources(), formulas(d)));
+  EXPECT_EQ(w.attempts, 1u);
+  const std::vector<std::array<float, 2>> want{{1, 1}, {0, 0}, {1, 1}, {1, 1}, {0, 0}, {1, 0}, {0, 0}, {1, 1}};
+  for (std::size_t k = 0; k < want.size(); ++k)
+    for (U j = 0; j < 2; ++j) EXPECT_EQ(w.placed[k][j], want[k][j]) << "place " << k << ", lamp " << j;
+  EXPECT_TRUE(tk::noErrors(*dev));
+}
+
+// Over a shutter: a thing that goes past shades what stands still for a part of it, and what it carries with it as if both stood.
+TEST(PlacedLight, GoesWithWhatItIsOn) {
+  PLD_SHADOWS_OPEN(dev);
+  World w(*dev);
+  w.ask->width = 64, w.ask->height = 36, w.ask->whole = true, w.ask->step = 4;
+  Box slab{{-.8f, 0, .3f}, {.3f, .3f, .05f}}, roof{{-.8f, 0, .5f}, {.1f, .3f, .01f}};
+  slab.speed = roof.speed = 1.6f;
+  const float now = -.8f + 1.6f * 4.5f / 8;
+  for (int k = 0; k < 60; ++k) w.ask->places.push_back(at(now - .29f + .0098f * float(k), .01f, .35f, {0, 0, 1}, .001f, 1 + 1));
+  for (int k = 0; k < 60; ++k) w.ask->places.push_back(at(-1.7f + .055f * float(k), .01f));
+  w.ask->expected = 120;
+  ASSERT_NO_FATAL_FAILURE(w.open(8));
+  const auto d = above({box(kFloor), box(slab, 8), box(roof, 8)}, {sun({0, 0, 1}, .02f)});
+  ASSERT_NO_FATAL_FAILURE(w.frame(d, resources(), formulas(d)));
+  for (int k = 0; k < 60; ++k) {
+    const double off = std::abs(-.29 + .0098 * k);
+    if (std::abs(off - .1) > .004) EXPECT_EQ(w.placed[std::size_t(k)][0], off < .1 ? 0 : 1) << k;
+  }
+  double most = 0;
+  for (int k = 0; k < 60; ++k) {
+    const double x = -1.7 + .055 * k;
+    double want = 0;
+    for (int m = 0; m < 8; ++m) want += std::abs(x - (-.8 + 1.6 * (m + .5) / 8)) > .3 ? .125 : 0;
+    most = std::max(most, std::abs(want - w.placed[60 + std::size_t(k)][0]));
+  }
+  std::printf("[shadows] a slab that goes past: %.4f off at most\n", most);
+  EXPECT_LT(most, .13);  // a place where the edge stands at one of the moments; between them it is a count of points
+  EXPECT_TRUE(tk::noErrors(*dev));
+}
+
+// A place's light hangs on nothing but itself: not on how many there are, their order, or what came before.
+TEST(PlacedLight, IsTheSameWhateverItsNumber) {
+  PLD_SHADOWS_OPEN(dev);
+  std::mt19937 random(5);
+  const auto u = [&](float a, float b) { return a + (b - a) * float(random() >> 8) / float(1 << 24); };
+  std::vector<LightPlace> places;
+  for (U k = 0; k < 3000; ++k) places.push_back(at(u(-1.6f, 1.6f), u(-.9f, .9f), 0));
+  std::map<U, std::vector<float>> first;
+  std::vector<U> order(places.size());
+  for (U k = 0; k < order.size(); ++k) order[k] = k;
+  const auto d = heap(11, 4, 5);
+  for (int round = 0; round < 3; ++round) {
+    World w(*dev);
+    w.ask->width = 64, w.ask->height = 36, w.ask->whole = true, w.ask->step = 2, w.ask->expected = 100;
+    for (const U k : order) w.ask->places.push_back(places[k]);
+    ASSERT_NO_FATAL_FAILURE(w.open(4));
+    ASSERT_NO_FATAL_FAILURE(w.frame(d, resources(), formulas(d)));
+    for (std::size_t n = 0; n < order.size(); ++n) {
+      const auto [it, fresh] = first.try_emplace(order[n], w.placed[n]);
+      if (!fresh) ASSERT_EQ(it->second, w.placed[n]) << "place " << order[n];
+    }
+    std::ranges::shuffle(order, random);
+    if (round) order.resize(1000);
+  }
+  U part = 0;
+  for (const auto& [k, v] : first) part += v[0] > 0 && v[0] < 1;
+  EXPECT_GT(part, 100u);
+  EXPECT_TRUE(tk::noErrors(*dev));
+}
+
 }  // namespace
 }  // namespace palladion::render::shadows::test
