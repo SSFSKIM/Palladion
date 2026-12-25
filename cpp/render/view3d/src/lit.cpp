@@ -264,18 +264,21 @@ void register_lit_kind(Registry& r) {
   NodeKind shaded_wide = wide;
   require(r.add_kind(std::move(wide), &error));
   shaded_wide.id = kWideMaterialLit;
-  shaded_wide.inputs = shaded.inputs;
+  const std::vector<PortDecl> lit_ports = shaded_wide.inputs = shaded.inputs;
   require(r.add_kind(std::move(shaded), &error));
   require(r.add_kind(std::move(shaded_wide), &error));
-  for (const bool wide_view : {false, true}) {
-    NodeKind m = *r.kind(wide_view ? kWideSurfaces : kSurfaces);
-    m.id = wide_view ? kWideMaterials : kMaterials;
-    PortDecl textures;
-    textures.name = "textures", textures.list = true;
-    m.inputs = {view->inputs.at(0), seen, textures};
-    m.reuse = Reuse::Frame;  // read by the places of the surfaces' records, which lie otherwise once they are found again
-    require(r.add_kind(std::move(m), &error));
-  }
+  for (const bool painted : {false, true})
+    for (const bool wide_view : {false, true}) {
+      NodeKind m = *r.kind(wide_view ? kWideSurfaces : kSurfaces);
+      m.reuse = Reuse::Frame;  // it lies in the order of those very surfaces, which another making of them has otherwise
+      m.id = painted ? wide_view ? kWideLitMaterials : kLitMaterials : wide_view ? kWideMaterials : kMaterials;
+      PortDecl textures;
+      textures.name = "textures", textures.list = true;
+      m.inputs = painted ? lit_ports : std::vector<PortDecl>{view->inputs.at(0), seen};
+      m.inputs.push_back(textures);
+      if (painted && wide_view) m.params.push_back(lit_as);
+      require(r.add_kind(std::move(m), &error));
+    }
 }
 
 }  // namespace palladion::render::view3d
