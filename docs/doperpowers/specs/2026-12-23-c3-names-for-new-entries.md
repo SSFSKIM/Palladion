@@ -44,6 +44,9 @@ Each has cost us wrong pictures or stuck authors when it was not kept.
 | `strength` | how bright light that adds is, 1 as it comes; `opacity` is for what covers |
 | `delay`, `speed`, `loop`, `drawings`, `time` | a thing's own time: seconds later, how many times as fast, seconds a round, pictures a round is held to, any formula of the scene's time |
 | `place`, `turn`, `size`, `shown`, `which` | a copy's own, one row each, in `P.Rows` |
+| `turn` | how a thing stands turned in space: an angle about z, `P.turn(...)`, or a 3 × 3 matrix. On a head it is the angle to its side |
+| `from_samples(fps, samples, ...)` | what was worked out elsewhere, moment by moment: rows, a field, a mesh, strands. Moments come first in each array, and `velocity` says what happens between them |
+| `specular` | how much of the light is mirrored, 1 as it comes: a surface's and a lamp's |
 | `reach` | what a limb does (rigs), and how far beyond an object an author's shader draws |
 | yes and no | what the thing does: `casts_shadows=False`, `numbers=True` |
 
@@ -72,7 +75,7 @@ crowd = P.Copies(walker, P.Rows(place=spots, delay=lags, speed=paces))
 - `delay` is the word an action has too (`.delay(.4)`), and means the same: this much later.
 - In `P.Rows` a copy may have a `delay` and a `speed` of its own; `loop` and `drawings` belong to what is copied. Fifty walkers in twelve drawings cost twelve outlines, so the guide shows `drawings=` first where it shows a crowd.
 
-**3D content** (agreed with C5-3d-content on 2026-12-23). Manim's solids by Manim's names and sizes, and `P.Box(width, depth, height, bevel=)`, of which `Prism` is Manim's spelling. A solid made from a shape is a noun, since a capital verb is an animation: `P.Extrusion(outline, depth)`, `P.SolidOfRevolution(profile, axis=, angle=)`. `scene.camera.project(point_or_object)` is the live point of the frame, by which 2D words and arrows stand beside 3D things. **Many copies as one object** (2026-12-24, 2D and 3D alike): `P.Copies(what, rows)`, where `rows = P.Rows(place=, turn=, size=, shown=, which=, ...)` holds arrays with a row each or formulas of the row; further columns are the author's, read in `P.Copies(lambda leaf: P.Dot(color=leaf.tint), rows)`. `field[17]` is one copy's place, followed. (`P.Table` is Manim's table of cells.) A picture's holes: `P.ImagePaint("leaf.png", alpha_cutoff=.5)`. Proposed: `P.Model("robot.glb", height=2)` with parts by name and its own motions as animations, `scene.play(robot.motion("walk", run_time=3))`; the material words are the surface's own (`roughness`, `metallic`, a `color` that takes an image).
+**3D content** (agreed with C5-3d-content on 2026-12-23). Manim's solids by Manim's names and sizes, and `P.Box(width, depth, height, bevel=)`, of which `Prism` is Manim's spelling. A solid made from a shape is a noun, since a capital verb is an animation: `P.Extrusion(outline, depth)`, `P.SolidOfRevolution(profile, axis=, angle=)`. `scene.camera.project(point_or_object)` is the live point of the frame, by which 2D words and arrows stand beside 3D things. **Many copies as one object** (2026-12-24, 2D and 3D alike): `P.Copies(what, rows)`, where `rows = P.Rows(place=, turn=, size=, shown=, which=, ...)` holds arrays with a row each or formulas of the row; further columns are the author's, read in `P.Copies(lambda leaf: P.Dot(color=leaf.tint), rows)`. `field[17]` is one copy's place, followed. (`P.Table` is Manim's table of cells.) A picture's holes: `P.ImagePaint("leaf.png", alpha_cutoff=.5)`. Proposed: `P.Model("robot.glb", height=2)` with parts by name and its own motions as animations, `scene.play(robot.motion("walk", run_time=3))`; the material words are the surface's own (`roughness`, `metalness`, a `color` that takes an image).
 
 **Numbers on a grid** (2026-12-24; not built): `P.Field(heights, y=(-90, 90), x=(-180, 180))`, its axes in the array's own order, read as `relief(u, v)` in any formula; `P.Field.from_samples(24, dict(heat=t, velocity=v), ...)` over time. [The page](2026-12-24-sampled-field.md#what-a-script-says) has the rest.
 
@@ -93,7 +96,7 @@ panel.mirror_in(face, distance=3)                               # stands where t
 - `strength=1` lights what it is aimed at, or else the middle of what the camera first sees, as a well exposed picture wants. It is measured once and is a power from then on: a lamp that moves away lights less. `power=` in lumens or `illuminance=` in lux says it in units. `color`, `casts_shadows` and `beam` are as agreed; `picture=` and `soft=` are kept free.
 - The package's `Light(kind=)` gets no name in `P`. The sky and the light from all round are the scene's: `P.Scene(sky=, fill_light=, fill_reach=)`.
 - `scene.camera.sharp_between(near, far)` sets focus and aperture by two distances, points or objects; `--at 2 --measure-exposure` prints the `camera.exposure` that a frame wants (C4, 51st).
-- **Motion that comes in as data** has the form of the crowds: `motion = P.Rows.from_samples(24, dict(place=p, turn=q))`, then `wheel.move_to(motion[3].place)`. A mesh that bends is `P.Mesh(rows, faces)`, a row a point.
+- **Motion that comes in as data** has the form of the crowds: `motion = P.Rows.from_samples(24, dict(place=p, turn=q))`, then `wheel.move_to(motion[3].place)`. A mesh that bends: "Shapes by samples", below.
 
 **What gives light, and lines in space** (2026-12-25, from an author's Earth shot; not built, for the 51st or after).
 
@@ -175,6 +178,36 @@ world = P.WorldMap("equal earth", color_by=emissions, palette="viridis", color_r
 **Names on the parts of a thing in space** (2026-12-25, for `C3-names-in-space`, which builds them). `names = scene.camera.labels({heart["aorta"]: "Aorta", skull.point_at((.2, -.9, 1.1)): "Nasal bone"})`, the plural of `camera.label`: they stand in margins left and right, or `beside=True`; a name goes while its part is hidden, or stays at `hidden_opacity=.35`. `names["Aorta"].seen` is a value from 0 to 1. `thing.point_at((x, y, z))` is a spot in the thing's own space that goes along with it.
 
 **What flows along a path** (2026-12-25; C3 builds it on `c3/flow`). `P.Flow(cell, along=vessel, count=260, speed=1.2)`: an ordinary object of many, as `P.Copies`, with `gap=` or `count=`, `evenly=`, `offset=`, `width=`, `turn=`, `full=False` and `stop()`; `speed` is in units a second along the line. Beneath it `curve.at(share=)` and `curve.at(distance=)`, with `.place`, `.turn`, `.beside(offset)`, live.
+
+**What a lamp reaches, and its gloss** (2026-12-25, for 3d-light; not built; from two authors' shots by candle and at sea).
+
+```python
+rim   = P.Lamp((2, 3, 4), size=(1, .3), aim=girl, only=girl)       # for her alone; a list, a group or a part by name too
+sun   = P.Lamp(direction=(-.8, -.5, .6), exclude=water)            # for everything but the water
+moon  = P.Lamp(direction=(1, 0, .3), specular=0)                   # lights the sea and lays no sheen on it
+glint = P.Lamp((0, -1, 2), size=(.1, .1), diffuse=0)               # is seen mirrored and lights nothing
+hair  = P.Strands(points, thickness=.0002, color="#2a1a12", specular=0)   # takes no white gloss from any lamp
+```
+
+- What a lamp isn't for neither takes its light nor stands in its way, so a lamp for one figure may stand behind the wall. A group is what is in it at each moment.
+- `specular` and `diffuse` are shares, 1 as it comes, and a lamp's own numbers (rule 4). They are the words that Blender, USD and glTF have, so no `gloss` beside them. On a surface `specular=` scales what `roughness` spreads; a matt thing is `specular=0`, and never a guess at `metalness`.
+- A lamp that shines all round is `P.Lamp(candle, radius=.03)`, above.
+
+**A turn in space** (2026-12-25; C4 builds it for the 52nd). `P.turn(angle, axis)`, `P.turn(x=tangent, z=normal)`: where the thing's own axes point, the first exactly, the second as nearly as it can, one alone by the shortest way; of arrays, a row each. It takes the place of `P.quaternion`, and wherever a turn is taken a 3 × 3 rotation matrix is too, its columns the thing's own axes in the world. For a camera there is `up=` beside `look_at`, in place of `roll`: `scene.camera.set(at=p, look_at=p + forward, up=up)`, also from arrays. `thing.turn_to(turn)` turns a thing to it from how it was made, at a line, in `.animate` and in `.always` (C3, after the change of shape).
+
+**Shapes by samples** (2026-12-25, for C5-3d-content; not built; [the page](2026-12-25-shapes-by-samples.md)). The same form as rows and fields, and one word for both kinds: the faces are given once, or with each sample.
+
+```python
+sea  = P.Mesh.from_samples(24, points, faces)                                        # samples x points x 3
+sea  = P.Mesh.from_samples(24, dict(place=points, velocity=v, foam=foam), faces, color_by="foam", palette=P.OCEAN)
+face = P.Mesh.from_samples(24, [(points0, faces0), (points1, faces1), ...])          # a flip book
+hair = P.Strands.from_samples(24, points, thickness=.0002)
+sea.animate.set(speed=0)                                                             # held; its own time has the words above
+```
+
+`P.Strands(points, thickness=, color=)` is many round threads as one object: hair, ropes, grass, streamlines. `points` is strands x points x 3, or a list where they differ in length; `thickness` one number, `(root, tip)`, or a number a strand or a point; `strands[17]` is one of them, followed.
+
+**One vocabulary of acting** for a drawn figure and a solid one (2026-12-25; C2-rigs builds it for drawings). A word that says something of the figure holds for both: `P.Act`, `P.Walk`, expressions by name with amounts, `blink`, `look_at(thing, head=.8)`, `turn`/`nod`/`tilt` counted from the body's own front, `hand.reach(thing)`, `.release()`, `alive`, `P.Spring`. A word that says something of the drawing keeps a name of its own: `P.Drawings`, `along`, `marks`, `over`, `behind`, `ink`, `view`, a joint's angle in the picture's plane, an arm's `stretch`. A solid figure gets a direction or a place where a drawing has such an angle, and nothing is renamed for it.
 
 **The finish of the picture** (words agreed with C4 on 2026-12-24; being built by C4). They are the camera's, plain or animated, and the same words serve a whole film where `look` is given:
 
