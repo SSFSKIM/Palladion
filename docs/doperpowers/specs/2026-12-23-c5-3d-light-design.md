@@ -222,6 +222,13 @@ After this step the order follows what authors reach for, not the study's order.
 2. **Reflections by ray**: one mirrored its scene under the road by hand, another its ceiling in a polished floor.
 3. **Water and glass; light kept for a room.** The reading room's author also baked what the tables throw back.
 
+Two film shots drawn in the engine itself (C5-cinematic-3d, 2026-12-25; the storm and the candle-lit face, `docs/doperpowers/ledgers/2026-12-24-cinematic-3d/` on `worktree-cinematic-3d`) add what lighting a picture asks for, and what each waits on:
+
+4. **What a lamp reaches** (`c5/lamp-reach`): the things that it lights, and apart from them those that cast from it; its highlight as a factor of its own; `specular=` on a surface; a sky or sun that is seen but doesn't light. The dearest gap of both shots: four of the face's lamps are for her alone.
+5. **A clear coat and a hair surface** (the same branch, after 4).
+6. **Light inside skin, wax, linen, marble, a leaf** (`c5/scatter-study`): a study against exact pictures first. A hard shadow on skin should have a soft red rim.
+7. **Clear bodies that bend light** (ruby, glass, water) are studied by an agent of Palladion-advisor's; the mirrored rays' record keeps room for them. **Light on brushed metal** needs light that arrives, kept by direction for a whole film: a few rays a frame never make it, however they are shared inside one frame (C12-film-light, on the clock: 4 rays 5.2 of 10, 64 rays 7.1, the bound 9.0).
+
 Textures and depth of field are C5-3d-content's. Haze, glows, clouds and shafts of light are built as densities (`C12`'s [3D picture](2026-12-24-c12-3d-picture-design.md), step 6a), the shadows in lit air with `3d-light`; the owner names shafts of light among what a video must be able to show (2026-12-24).
 
 ### Local lamps: what is wanted, and what is open
@@ -359,6 +366,10 @@ Proposed by `3d-light`, 2026-12-23; read by palladion-e4, incremental-animation 
 - (2026-12-24, `3d-light`) Up to eight lamps in a view keep today's form. The form for many lamps (which remembers what may arrive, and picks among lamps) is for more than eight: with `hub_gear`'s eight suns it took half the time at four to six times the error, with 27 and 61 lamps it takes a third and a fifth of the time.
 - (2026-12-24, `3d-light`) A preview on a Mac makes its key views at a quarter of the side (0.18 codes off on average against 0.11), which takes about an eighth of the time; finished videos keep the full side.
 - (2026-12-24, `3d-light`) A kernel that only contains the code for glass pays for it in registers at every pixel, so glass and holes get passes of their own over the tiles whose rays can meet them.
+- (2026-12-25, `3d-light`) Moving surfaces read the sky and the fill from the key views like resting ones, by their place on the thing; what is uneven between two views or in neither asks rays of its own. The pass that asked for all of them in every frame goes. Counted on seven films: .5 to 4 % of the pixels are uneven at 12 frames between views, where a third was the bar. To be counted on scenes that nothing was tuned on before it is settled.
+- (2026-12-25, `3d-light`) A lamp's shadow on what is mirrored is asked along the lobe, by the ray that goes there anyway, and not by the share for the matte light (C12-film-light: 8.0 against 6.9 of 10). At a met thing one sample of the lamp is weighed beside the lobe's own way.
+- (2026-12-25, `3d-light`) Kernels whose floats reach a picture are built with `NO_CONTRACT` unless that costs more than 3 % of a frame. NVIDIA's driver compiles busy kernels a second time some 5 to 12 s after a process starts and swaps the versions; where a*b+c may be fused, the same frame then came out with other bytes. A pass is timed after 12 s of drawing.
+- (2026-12-25, `3d-light`) A cone's power is that of the whole ball, so closing it doesn't brighten the spot. A lamp names the node that it stands in, whose surfaces don't shade it: a distance would be wrong for a long glass or a near thing.
 
 ## Outcomes & Retrospective
 
