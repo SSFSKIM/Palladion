@@ -211,7 +211,7 @@ TEST(Package, LightOverTime) {
   std::ofstream says(args.at(1) + ".json"), out(args.at(1) + ".bin", std::ios::binary);
   const std::int64_t every = std::stoll(args.at(2));
   std::vector<std::int64_t> later;
-  std::stringstream list(args.size() > 3 ? args[3] : "0,1,2,4,8,16,32,64");
+  std::stringstream list(args.size() > 3 ? args[3] : "0,-1,1,-2,2,-4,4,-8,8,-16,16,-32,32");
   for (std::string p; std::getline(list, p, ',');) later.push_back(std::stoll(p));
   std::int64_t first = every / 2, last = scene->duration() - 1;
   if (args.size() > 4) first = std::stoll(args[4]), last = std::stoll(args[4].substr(args[4].find('-') + 1));
@@ -341,7 +341,7 @@ TEST(Package, LightOverTime) {
       const std::int64_t at = f + later[n];
       // The things as they are then: the description alone first, for the points go up with the frame.
       ir::Diagnostics d;
-      const auto now = at < scene->duration() ? workers->describe(at, source::Blur{.shutter = {1, 360}}, d) : nullptr;
+      const auto now = at >= 0 && at < scene->duration() ? workers->describe(at, source::Blur{.shutter = {1, 360}}, d) : nullptr;
       if (n) says << ",";
       if (!now || !now->scene3) {
         std::vector<Light> none(seen.size());
