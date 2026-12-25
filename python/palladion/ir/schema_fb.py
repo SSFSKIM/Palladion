@@ -156,6 +156,7 @@ class ExprOp(object):
     Mod = 39
     Sampled = 40
     Column = 41
+    Field = 42
 
 
 # Tuple is a Loop's type: several values that only LoopResult reads.
@@ -13722,7 +13723,7 @@ def ImageDataEnd(builder):
 
 
 
-# Values of a Column (package.fbs), row after row and in a row component after component: one of the two, the other empty.
+# Values of a Column (package.fbs), row after row and in a row component after component: one of the three, the others empty.
 # All are finite.
 class ColumnData(object):
     __slots__ = ['_tab']
@@ -13800,8 +13801,35 @@ class ColumnData(object):
         o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(6))
         return o == 0
 
+    # ColumnData
+    def Halves(self, j):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(8))
+        if o != 0:
+            a = self._tab.Vector(o)
+            return self._tab.Get(flatbuffers.number_types.Uint16Flags, a + flatbuffers.number_types.UOffsetTFlags.py_type(j * 2))
+        return 0
+
+    # ColumnData
+    def HalvesAsNumpy(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(8))
+        if o != 0:
+            return self._tab.GetVectorAsNumpy(flatbuffers.number_types.Uint16Flags, o)
+        return 0
+
+    # ColumnData
+    def HalvesLength(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(8))
+        if o != 0:
+            return self._tab.VectorLen(o)
+        return 0
+
+    # ColumnData
+    def HalvesIsNone(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(8))
+        return o == 0
+
 def ColumnDataStart(builder):
-    builder.StartObject(2)
+    builder.StartObject(3)
 
 def ColumnDataAddSingles(builder, singles):
     builder.PrependUOffsetTRelativeSlot(0, flatbuffers.number_types.UOffsetTFlags.py_type(singles), 0)
@@ -13814,6 +13842,12 @@ def ColumnDataAddDoubles(builder, doubles):
 
 def ColumnDataStartDoublesVector(builder, numElems):
     return builder.StartVector(8, numElems, 8)
+
+def ColumnDataAddHalves(builder, halves):
+    builder.PrependUOffsetTRelativeSlot(2, flatbuffers.number_types.UOffsetTFlags.py_type(halves), 0)
+
+def ColumnDataStartHalvesVector(builder, numElems):
+    return builder.StartVector(2, numElems, 2)
 
 def ColumnDataEnd(builder):
     return builder.EndObject()

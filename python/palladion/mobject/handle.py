@@ -92,6 +92,7 @@ class Mobject(Placement, StyleMixin, EffectsMixin):
     _settle_form = None
     _base_warp_scene = None
     _layout_method = None
+    _takes_room = None  # of what is drawn to the room it is given, not scaled to it: `(area) -> itself`
     _held_handles = MappingProxyType({})
 
     def __init__(self, node: Node | None = None, **manim_kwargs):

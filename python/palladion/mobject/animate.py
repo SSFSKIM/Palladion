@@ -1598,6 +1598,8 @@ class _View:
 
     def place_in(self, area, align=C.UL, *, breaks=None):
         """What `area.place(mob, align)` does at rest, in motion (`layout.moving_in`)."""
+        if self._takes_room is not None:
+            return self._takes_room(area)
         from palladion.layout.moving_in import record
 
         record(self, area, align, breaks)
@@ -1942,8 +1944,10 @@ class _View:
 
         if self._ops:
             out.extend(_placement_changes(self, node, r_of))
-        out += _toward_changes(builder, index, count, node, [*self._paint_targets(), *self._values.items()],
+        ways = self.__dict__.get("_ways", {})  # of a value that goes another way than straight: its components at a share of it
+        out += _toward_changes(builder, index, count, node, [*self._paint_targets(), *(v for v in self._values.items() if v[0] not in ways)],
                                points=("value",))
+        out += [Change(node, prop, lambda p, cur, way=way: way(r_of(p)), destination=self._values[prop]) for prop, way in ways.items()]
         for cast, prop, target in self.__dict__.get("_cast_ends", {}).values():
             out += _toward_changes(builder, index, count, cast, [(prop, target)])
         for name, paint in self._paint.items():  # and the colours of its gradient, where it has one

@@ -174,6 +174,7 @@ class View(NamedTuple):
     cut: object = 0.0
     a0: object = 0.0
     b0: object = 0.0
+    lat: object = 0.0
     shares: dict = {}
 
 
@@ -226,7 +227,7 @@ def view(*, lon, lat, size, tilt, roll, shares: dict, cut, eye: float, half: tup
     to_edge = np.arccos(held(edge, -1, 1)) + np.arccos(held(_dot(e, n0), -1, 1))
     reach = where(reach > .8 * to_edge, PI, reach)
     near, far = ((2 * np.sin(least(w, PI) / 2) / k) ** 2 for w in (reach, to_edge))
-    return View(m, c, e, edge, side, n0, near, far, error / size, eye, k, cut, a0, b0, shares)
+    return View(m, c, e, edge, side, n0, near, far, error / size, eye, k, cut, a0, b0, lat, shares)
 
 
 def seen(v: View, n):

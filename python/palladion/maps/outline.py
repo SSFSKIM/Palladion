@@ -39,7 +39,11 @@ def on_globe(lines: Lines, view: pr.View, **kw) -> MappedPath:
     return MappedPath(verbs_of(lines.starts, lines.closed), globe_rows(lines), *globe_formula(view), **kw)
 
 
-def globe_formula(view: pr.View) -> tuple:
+def globe_formula(view: pr.View, frame: pr.View | None = None) -> tuple:
+    """Where a point is, by the view of an instant, and whether it is there, by the view of the frame: a line has the same
+    points at the opening of the shutter and at its close."""
+    frame = frame or view
+
     def place(nx, ny, nz, detail, cx, cy, cz, *_):
         fine = pr.how_fine(view, 2 - 2 * pr._dot((nx, ny, nz), view.look))
         g = _grown(view, detail, fine)
@@ -47,8 +51,8 @@ def globe_formula(view: pr.View) -> tuple:
         return x, y, pr.where(here, 1.0, 0.0)
 
     def keep(nx, ny, nz, detail, cx, cy, cz, mx, my, mz, r):
-        fine = pr.how_fine(view, 2 - 2 * pr._dot((nx, ny, nz), view.look))
-        near = pr._dot((mx, my, mz), view.e) > view.edge * r - view.side * np.sqrt(pr.most(1 - r * r, 0.0))
+        fine = pr.how_fine(frame, 2 - 2 * pr._dot((nx, ny, nz), frame.look))
+        near = pr._dot((mx, my, mz), frame.e) > frame.edge * r - frame.side * np.sqrt(pr.most(1 - r * r, 0.0))
         return pr.where(near, detail - fine, -1.0)
 
     return place, keep
@@ -82,7 +86,13 @@ def on_sheet(lines: Lines, view: pr.View, *, cut: float | None = None, **kw) -> 
     return MappedPath(verbs_of(starts, lines.closed), data, *sheet_formula(view), **kw)
 
 
-def sheet_formula(view: pr.View) -> tuple:
+def sheet_formula(view: pr.View, frame: pr.View | None = None) -> tuple:
+    place, _ = _sheet(view)
+    _, keep = _sheet(frame or view)
+    return place, keep
+
+
+def _sheet(view: pr.View) -> tuple:
     def shifted(x, mid, half):
         r = pr.turned(mid - view.cut)
         other = pr.where(r > 0, 2 * math.pi, -2 * math.pi)
@@ -117,6 +127,54 @@ def sheet_formula(view: pr.View) -> tuple:
         return pr.where(there & near, detail - fine, -1.0)
 
     return place, keep
+
+
+SIDE = 240
+
+
+def sea_rows(flat: bool) -> np.ndarray:
+    """The edge of the sea: for each point its place on the horizon, from -1 to 1 with 0 at the place of the horizon that is
+    nearest to what is looked at, and, `flat`, on the sheet's own edge: which side (1 right, -1 left) and how far up it, from
+    -1 to 1 with 0 opposite to what is looked at, where the edge crosses over behind a globe."""
+    t = (np.arange(2 * SIDE) + .5) / SIDE - 1
+    if not flat:
+        return t[:, None].astype(np.float32)
+    up = np.linspace(-1, 1, SIDE)
+    # Round the horizon from the bottom to the right, the top and the left, as round the sheet.
+    return np.c_[t, np.repeat([1, -1], SIDE), np.r_[up, -up]].astype(np.float32)
+
+
+def sea_formula(view: pr.View, flat: bool):
+    # Two directions across the way to the eye: the first towards what is looked at.
+    e, n = view.e, view.look
+
+    def horizon(t):
+        along = [a - pr._dot(e, n) * b for a, b in zip(n, e)]
+        off = pr._dot(along, along)
+        # The view stands straight above: any will do.
+        other = [-e[2] * e[0], -e[2] * e[1], 1 - e[2] * e[2]]
+        lies = off > 1e-9
+        u = [pr.where(lies, a, b) for a, b in zip(along, other)]
+        size = np.sqrt(pr._dot(u, u))
+        u = [a / size for a in u]
+        v = (e[1] * u[2] - e[2] * u[1], e[2] * u[0] - e[0] * u[2], e[0] * u[1] - e[1] * u[0])
+        t = math.pi * (.12 * t + .88 * t * t * t)
+        c, s = np.cos(t), np.sin(t)
+        return pr.seen(view, [view.edge * 1.0000001 * w + view.side * (c * a + s * b) for w, a, b in zip(e, u, v)])[:2]
+
+    if not flat:
+        return horizon
+
+    def edge(t, side, up):
+        opposite = pr.held(-view.lat, -math.pi / 2 + .02, math.pi / 2 - .02)
+        reach = pr.where(up > 0, math.pi / 2 - opposite, math.pi / 2 + opposite)
+        lat = opposite + reach * (.25 * up + .75 * up * up * up)
+        a, b, _ = pr.seen(view, pr.on_sheet(view, side * math.pi, lat))
+        c, d = horizon(t)
+        ball = view.k > .9985
+        return pr.where(ball, c, a), pr.where(ball, d, b)
+
+    return edge
 
 
 def _finite(data: np.ndarray) -> np.ndarray:
