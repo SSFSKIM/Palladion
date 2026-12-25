@@ -67,10 +67,10 @@ SETS = {
                  least=(.2, (.92, .95, 1.0)), sent=False),
     "evening": Set((Far("key", -50, 18, 6.0, (1.0, .62, .33), .02), Far("rim", 150, 22, .95, (.50, .60, 1.0), .4)),
                    sky=(.5, (.36, .52, .95), (.85, .62, .60), (.28, .22, .20))),
-    "backlit": Set((Far("key", 160, 24, 7.5, (1.0, .80, .58), .05), Far("front", -60, 24, 1.2, (.82, .90, 1.0), .3, casts=False)),
-                   least=(.2, (.90, .94, 1.0))),
-    "night": Set((Far("key", -150, 30, 2.2, (.50, .68, 1.0), .03), Far("lamp", 70, 14, .8, (1.0, .62, .30), .2)),
-                 least=(.06, (.50, .65, 1.0))),
+    "backlit": Set((Far("key", 160, 26, 5.5, (1.0, .80, .58), .15), Far("front", -60, 24, .9, (.82, .90, 1.0), .3, casts=False)),
+                   least=(.12, (.90, .94, 1.0))),
+    "night": Set((Far("key", -150, 30, 2.6, (.50, .68, 1.0), .06), Far("lamp", 70, 14, .9, (1.0, .62, .30), .2)),
+                 least=(.1, (.50, .65, 1.0))),
 }
 # What each looks like, for who asks for another.
 SAID = {"day": "one warm lamp from the side and a cool edge, which a lit scene has without a word",
