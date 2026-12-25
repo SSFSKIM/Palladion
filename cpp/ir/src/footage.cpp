@@ -22,6 +22,9 @@ std::int64_t source_frame(const ClipCadence& c, std::int64_t k) {
   return std::min(shown(k), last);
 }
 
+std::uint32_t FootageClip::width() const { return file->turned() % 2 ? file->height() : file->width(); }
+std::uint32_t FootageClip::height() const { return file->turned() % 2 ? file->width() : file->height(); }
+
 std::int64_t FootageClip::frame_at(double seconds) const {
   const double last = double(cadence.frames - 1), at = std::ceil(seconds * cadence.num / cadence.den - 0.5 - 1e-6);
   return !(at > 0) ? 0 : std::int64_t(std::min(at, last));
