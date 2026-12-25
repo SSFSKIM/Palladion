@@ -1,6 +1,6 @@
 // What a surface's linear plane holds, told to the host: one hash for each cell, of the words that one group writes there
 // (a thread's are its 4x2 block's), so a cell has one writer: 128x4 pixels for a group of 32x2 threads, four times that for one of 32x8, 16x16 for a square
-// that shades (outputs.h, RowCells). The host adds the cells of a band of rows and compares the sums of one picture and the
+// that shades (outputs.h, RowCells). The host adds up the cells of each place and compares the sums of one picture and the
 // next (fold_row_cells).
 //
 // A thread's part starts from its place in the picture and takes in its words one after another by a bijection of 64
