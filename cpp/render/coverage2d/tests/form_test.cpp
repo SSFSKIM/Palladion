@@ -418,17 +418,20 @@ TEST(Form, StrokesReadTheNormalAtTheirMiddle) {
   }
 }
 
-// Marks of a brush, 12 by 6 pixels each: a way to its middle, and a number of its own.
+// Marks of a brush, 12 by 6 pixels each and turned a little: a way to its middle, and a number of its own.
 struct Marks {
   static constexpr int kFine = 4;  // pixels of the picture in one of the output's
-  static constexpr double kReach = 8;
+  static constexpr double kReach = 8, kC = .96, kS = .28;
   static double hairs(int i, int j) { return .5 + .35 * std::sin(12.9898 * i + 78.233 * j); }
   static std::array<double, 3> at(double x, double y) {  // how far its middle is, and that number less a half
-    const int i = int(std::floor(x / 12)), j = int(std::floor(y / 6));
-    return {12 * i + 6 - x, 6 * j + 3 - y, hairs(i, j) - .5};
+    const double u = kC * x + kS * y, v = kC * y - kS * x;
+    const int i = int(std::floor(u / 12)), j = int(std::floor(v / 6));
+    const double a = 12 * i + 6 - u, b = 6 * j + 3 - v;
+    return {kC * a - kS * b, kS * a + kC * b, hairs(i, j) - .5};
   }
   static bool inside(double x, double y, double by) {
-    const double u = x - 12 * std::floor(x / 12), v = y - 6 * std::floor(y / 6);
+    double u = kC * x + kS * y, v = kC * y - kS * x;
+    u -= 12 * std::floor(u / 12), v -= 6 * std::floor(v / 6);
     return u > by && u < 12 - by && v > by && v < 6 - by;
   }
   static void put(FormUse& f, Resources& r, double size) {
