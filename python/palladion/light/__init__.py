@@ -42,6 +42,7 @@ _GRAIN, _MARKS, _SHARE = 1.1, .6, .55
 #: How far the shadow of a part reaches, in thickest radii of what throws it; and as shares of that, how soft its edge is
 #: and how far over the form it is read, under which a part's own swell leaves specks.
 SHADOW_REACH, SHADOW_SOFT, SHADOW_LIFT = 1.5, .05, 1 / 12
+SHADOW_STANDS = .4  # how high over what it lies on a part's middle is, in its own radii
 
 
 class Lamp(Dot):
@@ -294,17 +295,17 @@ class Body:
     @functools.cached_property
     def whole(self) -> np.ndarray:
         inside = np.zeros((self.grid.rows, self.grid.cols), bool)
-        for lines, evenodd, filled in zip(self.lines, self.evenodd, self.filled):
-            if filled:
-                inside |= self.grid.inside(lines, evenodd)
-        return F.swelled(self.grid, inside)
+        outlines = [(lines, evenodd) for lines, evenodd, filled in zip(self.lines, self.evenodd, self.filled) if filled and lines]
+        for lines, evenodd in outlines:
+            inside |= self.grid.inside(lines, evenodd)
+        return F.swelled(self.grid, inside, outlines)
 
     def own(self, k: int) -> tuple:
         """The whole's swell and some of the k-th shape's own on it, over that shape alone."""
         if k not in self.owns:
             p = np.vstack(self.lines[k])
             own = F.Grid((*p.min(0), *p.max(0)), 64, 3)
-            z = F.swelled(own, own.inside(self.lines[k], self.evenodd[k]))
+            z = F.swelled(own, own.inside(self.lines[k], self.evenodd[k]), [(self.lines[k], self.evenodd[k])])
             x, y = own.middles()
             z = self.grid.seen(self.whole, x[None, :], y[:, None]) + F.share(z.max(), self.whole.max()) * np.maximum(z, -3 * own.cell)
             low, high = float(z.min()), float(max(z.max(), z.min() + 1e-6))
@@ -314,12 +315,13 @@ class Body:
     @functools.cached_property
     def limbs(self) -> list[list]:
         """For each shape the capsules that throw its shadow, over the drawing as it was lit: (x, y, height, radius) at both
-        ends. They stand on the swell of all shapes, a third sunk into it. None has what is as thin as a line, nor, unless it was
+        ends. They lie on the forms of what was drawn before, a little sunk. None has what is as thin as a line, nor, unless it was
         named, what lies by itself on what was drawn before it: a cheek, a spot, a fold."""
         out, below = [], np.zeros((self.grid.rows, self.grid.cols), bool)
-        ids = [of for of, _ in self.objects]
-        at = lambda x, y: float(self.grid.seen(self.whole, np.array(x), np.array(y)))  # noqa: E731
-        for lines, evenodd, filled, (of, named) in zip(self.lines, self.evenodd, self.filled, self.objects):
+        ids, top = [of for of, _ in self.objects], self.whole.astype(np.float64)
+        x, y = self.grid.middles()
+        at = lambda x, y: float(self.grid.seen(top, np.array(x), np.array(y)))  # noqa: E731
+        for k, (lines, evenodd, filled, (of, named)) in enumerate(zip(self.lines, self.evenodd, self.filled, self.objects)):
             ways = []
             if filled and lines:
                 inside = self.grid.inside(lines, evenodd)
@@ -330,8 +332,11 @@ class Body:
                     ways = F.limbs(own, own.inside(lines, evenodd))
                     if max((r for way in ways for *_, r in way), default=0) < F.NONE * self.whole.max():
                         ways = []
+            out.append([[(a, b, F.DEPTH * max(at(a, b), 0) + SHADOW_STANDS * r, r) for a, b, r in way] for way in ways])
+            if filled and lines:
                 below |= inside
-            out.append([[(x, y, F.DEPTH * (max(at(x, y), 0) - r / 3), r) for x, y, r in way] for way in ways])
+                own, z, low, high = self.own(k)
+                top = np.where(inside, own.seen(low + z * ((high - low) / 65535), x[None, :], y[:, None]), top)
         return out
 
     @functools.cached_property

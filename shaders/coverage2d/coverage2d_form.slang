@@ -95,9 +95,11 @@ struct FormReader {
         const float r = from_.w + s * by.w, t = clamp(line.x + s * line.y, 0.0f, lamp.x);
         const float3 d = t * u - (of + s * by.xyz);
         const float dd = (d.x * d.x + d.y * d.y) + d.z * d.z;
-        const float in_ = r * r - dd, back = in_ > 0.0f ? in_ * inverseRoot(in_ + asfloat(0x21800000u)) : 0.0f, way = t * lamp.y;
+        const float3 l = u - (of + s * by.xyz);
+        const float rr = r * r, free = lamp.x > 1.0f ? 1.0f : clamp((((l.x * l.x + l.y * l.y) + l.z * l.z) - rr) * inverse(8.0f * rr + asfloat(0x21800000u)), 0.0f, 1.0f);
+        const float in_ = rr - dd, back = in_ > 0.0f ? in_ * inverseRoot(in_ + asfloat(0x21800000u)) : 0.0f, way = t * lamp.y;
         const float share = (clamp((r - dd * inverseRoot(dd + asfloat(0x21800000u))) * per + 0.5f, 0.0f, 1.0f) * clamp((2.0f * r) * per, 0.0f, 1.0f)) * clamp(way * per, 0.0f, 1.0f);
-        return share * clamp(asfloat(w[FORM_CAST + 1]) - ((way - back) * lamp.z) * asfloat(w[FORM_CAST + 2]), 0.0f, 1.0f);
+        return (share * free) * clamp(asfloat(w[FORM_CAST + 1]) - ((way - back) * lamp.z) * asfloat(w[FORM_CAST + 2]), 0.0f, 1.0f);
     }
 
     // How much of a light from `lamp`, or along that where it is `far`, what stands before the place takes (package.fbs FormPaint).

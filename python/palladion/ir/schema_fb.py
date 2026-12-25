@@ -3997,7 +3997,8 @@ def FormLampEnd(builder):
 #   clamp((r - d) / w + 1/2, 0, 1) clamp(2 r / w, 0, 1) clamp(|A - P| / w, 0, 1) clamp((shadow_reach - way) / (0.6 shadow_reach), 0, 1)
 # as the mean over the pixel, w = shadow_softness, 0 for a hard edge. `way`, a length of the form's across the picture's
 # plane, goes from P to where the way to the lamp meets the ball: to A, less sqrt(max(r^2 - d^2, 0)) back along it. A
-# `shadow_reach` of 0 has no end, and the last factor is 1. A capsule takes the most that three balls take: those at its two
+# `shadow_reach` of 0 has no end, and the last factor is 1. A lamp L that isn't far is let by what it touches, as by the hand
+# that holds it: times clamp((|L - C|^2 / r^2 - 1) / 8, 0, 1), whole from three radii on. A capsule takes the most that three balls take: those at its two
 # marks, and the one about the point of its axis that is nearest to the lamp's whole line, before P and past the lamp too,
 # its radius the marks' mix there. That times how much of the caster is there, and the most of all of them; a light keeps
 # 1 - LightShadowed times it.

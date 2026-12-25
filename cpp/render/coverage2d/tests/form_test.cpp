@@ -284,7 +284,9 @@ struct Shade {
         if (off) return *off = d;
         const double across = std::hypot(v[0], v[1]), way = t * across - std::sqrt(std::max(r * r - d * d, 0.)) * across / std::sqrt(uu);
         const auto held = [](double x) { return std::clamp(x, 0., 1.); };
-        return held((r - d) / softness + .5) * held(2 * r / softness) * held(t * std::sqrt(uu) / softness) * (reach > 0 ? held((reach - way) / (.6 * reach)) : 1);
+        const double off2 = (u[0] - to[0]) * (u[0] - to[0]) + (u[1] - to[1]) * (u[1] - to[1]) + (u[2] - to[2]) * (u[2] - to[2]);
+        const double free = far ? 1 : held((off2 - r * r) / std::max(8 * r * r, 1e-18));  // the lamp is let by what it touches
+        return free * held((r - d) / softness + .5) * held(2 * r / softness) * held(t * std::sqrt(uu) / softness) * (reach > 0 ? held((reach - way) / (.6 * reach)) : 1);
       };
       double lo = 0, hi = 1;
       for (int k = 0; k < 200; ++k) {
@@ -375,6 +377,7 @@ TEST(Form, ItsShadowHasNoStep) {
       [&](double u) { return of({capsule({80, 60, 30, 14 * u}, {100, 70, 30, kNone})}); },
       [&](double u) { return of({capsule({80, 60, 30, 14}, {100, 70, 30, 9})}, 1 - .999 * u); },
       [&](double u) { return of({capsule({80, 60, -20 + 70 * u, 12}, {100, 50, -20 + 70 * u, 12})}); },
+      [&](double u) { return of({capsule({80, 60, 30, 12}, {80 + 90 * u, 60, 30 + 40 * u, 8})}); },  // an arm that reaches for the lamp, and past it
   };
   for (size_t k = 0; k < std::size(moves); ++k) {
     std::vector<std::array<double, 4>> before;

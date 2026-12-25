@@ -102,9 +102,11 @@ struct Reader {
       const auto ball = [&](float s) {
         const float r = v(CAST_FROM + 3) + s * v(CAST_BY + 3), t = std::clamp(along + s * (turn * one), 0.f, end);
         const float dx = t * ux - (ox + s * bx), dy = t * uy - (oy + s * by), dz = t * uz - (oz + s * bz), dd = (dx * dx + dy * dy) + dz * dz;
-        const float in = r * r - dd, back = in > 0.f ? in * inverse_root(in + 0x1p-60f) : 0.f, way = t * long_;
+        const float lx = ux - (ox + s * bx), ly = uy - (oy + s * by), lz = uz - (oz + s * bz), rr = r * r;
+        const float free = far ? 1.f : std::clamp((((lx * lx + ly * ly) + lz * lz) - rr) * inverse(8.f * rr + 0x1p-60f), 0.f, 1.f);
+        const float in = rr - dd, back = in > 0.f ? in * inverse_root(in + 0x1p-60f) : 0.f, way = t * long_;
         const float share = (std::clamp((r - dd * inverse_root(dd + 0x1p-60f)) * per + .5f, 0.f, 1.f) * std::clamp((2.f * r) * per, 0.f, 1.f)) * std::clamp(way * per, 0.f, 1.f);
-        return share * std::clamp(left - ((way - back) * flat) * less, 0.f, 1.f);
+        return (share * free) * std::clamp(left - ((way - back) * flat) * less, 0.f, 1.f);
       };
       float much = ball(0.f);
       if (const float per_axis = v(CAST_PER); per_axis != 0.f) {

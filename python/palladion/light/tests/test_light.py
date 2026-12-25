@@ -33,12 +33,24 @@ def written(scene) -> dict:
 
 def test_a_disc_swells_to_a_ball() -> None:
     grid = F.Grid((-1, -1, 1, 1), 96, 3)
-    z = F.swelled(grid, grid.inside([disc()], False))
+    z = F.swelled(grid, grid.inside([disc()], False), [([disc()], False)])
     x, y = grid.middles()
     x, y = np.meshgrid(x, y)
     r = np.hypot(x, y)
     assert np.abs(z - np.sqrt(np.maximum(1 - r * r, 0)))[r < .9].max() < .03
     assert (z[r > 1.02] < 0).all()
+
+
+def test_a_leaning_edge_shows_no_cells() -> None:
+    way = np.array([np.cos(1.45), np.sin(1.45)])  # its long sides cross the columns slowly
+    over = np.array([-way[1], way[0]])
+    box = [np.array([a * way + b * over for a, b in ((-1, -.3), (1, -.3), (1, .3), (-1, .3))])]
+    grid = F.Grid((*box[0].min(0), *box[0].max(0)), 64, 3)
+    z = F.swelled(grid, grid.inside(box, False), [(box, False)])
+    for deep in (.4, 1, 2):
+        at = np.linspace(-.6, .6, 200)[:, None] * way + (.3 - deep * grid.cell) * over
+        seen = grid.seen(z, at[:, 0], at[:, 1])
+        assert np.ptp(seen) < (.2 if deep < 1 else .1) * seen.mean(), deep
 
 
 def test_what_holds_a_place_follows_the_fill_rule() -> None:
@@ -102,7 +114,7 @@ def test_the_colours_are_the_painters() -> None:
 
 def test_strokes_lead_to_the_middle_of_their_marks() -> None:
     grid = F.Grid((-1, -1, 1, 1), 64, 3)
-    image, reach = F.strokes(grid, F.swelled(grid, grid.inside([disc()], False)), pixels=256)
+    image, reach = F.strokes(grid, F.swelled(grid, grid.inside([disc()], False), [([disc()], False)]), pixels=256)
     assert image.shape == (256, 256, 4) and (image[..., 3] == 255).all()
     assert .02 < reach < .2 and image[..., 2].std() > 20 and (image[..., :2] != 128).mean() > .8
 

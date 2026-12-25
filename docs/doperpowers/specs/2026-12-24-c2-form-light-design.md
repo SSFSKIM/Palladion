@@ -80,14 +80,16 @@ A capsule is a row of balls. For a place with its height `P` (section 2), lifted
     A         the point of the line from P to the lamp that is nearest to C;  d = |A - C|
     share     clamp((r - d) / w + 1/2, 0, 1) x clamp(2 r / w, 0, 1) x clamp(|A - P| / w, 0, 1)     w: softness, at least a pixel
     way       from P to where the line meets the ball, across the drawing's plane: to A, less the part of sqrt(max(r^2 - d^2, 0)) that lies in it
-    shadow    share x clamp((reach - way) / (.6 reach), 0, 1)                                        without the second for a reach of 0
+    free      clamp((|L - C|^2 / r^2 - 1) / 8, 0, 1)                                                  1 for a far lamp
+    shadow    free x share x clamp((reach - way) / (.6 reach), 0, 1)                                 without the last for a reach of 0
 
 and a capsule the most of three: the balls at its two marks, and the one at the point of its axis that is nearest to the line. The most of all capsules counts, times the caster's own opacity.
 
 - **[binding] It has no jumps**, as the place, the lamp or the marks move, or a radius grows from nothing. That is why the balls at the marks count too: where a limb turns through the way to the lamp, the nearest point of its axis leaps from one end to the other. And why the share goes to 0 with `|A - P|`: where two parts meet, a place lies in the other's body, and the shadow there has to begin at nothing.
+- What the lamp is about to touch lets it by (`free`), and by itself: the hand that holds a flame would else darken the whole man, since every line to the lamp ends in it. It is asked of each ball, so the elbow of the same arm goes on casting. (It takes the place of `shadowed` going down as an arm reaches, which an author would have had to think of.)
 - **[binding] The line is taken into the caster's own coordinates**, its heights divided by the capsule's flattening, since its bodies are round there: exact for a caster or a part that is squashed or turned by its scale. `w` goes across by sqrt |A|; `way` is measured in the part's drawing.
 - **[binding]** Lengths are the form's, as its marks' radii are, not pixels, so 1080p and 4K show the same shadow, each edge smoothed at its own size.
-- A light keeps `1 - shadowed x shadow` of its share. `shadowed` is a property of the light, base 0: the lamp's three lights are taken, the moon's is not, and an arm that reaches for the lamp is let off as it reaches.
+- A light keeps `1 - shadowed x shadow` of its share. `shadowed` is a property of the light, base 0: the lamp's three lights are taken, the moon's is not.
 - With strokes the shadow is read half the way to the stroke's middle, at the mean of the two heights that are known, so its edge is painted as the light's are.
 - Pictures of height and swells cast nothing.
 
