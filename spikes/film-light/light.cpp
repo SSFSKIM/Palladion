@@ -3,7 +3,7 @@
 //   pld-film-light STAGE WIDTHxHEIGHT OUT COMMAND...
 //
 // See study.md for the commands. Environment: PALLADION_GPU_ADAPTER, SLANGC, SHADERS (this directory), TIMED (seconds of each timed
-// row), CHOICES (1 sky, 2 fill, 4 what surfaces send back), BOUNCES, PLACES (a pixel's area is averaged after the look, in so many parts a side: 4).
+// row), MARGIN (pixels drawn beyond each side of the picture, counted in WIDTHxHEIGHT), CHOICES (1 sky, 2 fill, 4 what surfaces send back), BOUNCES, PLACES (a pixel's area is averaged after the look, in so many parts a side: 4).
 #include <vulkan/vulkan.h>
 
 #include <algorithm>
@@ -64,6 +64,8 @@ struct Tracer {
   Stage stage;
   SceneRec rec{};
   const U places = U(std::stoul(env("PLACES", "4")));  // parts of a pixel's side, each developed by itself
+  const U margin = U(std::stoul(env("MARGIN", "0")));  // so many pixels more on every side: WIDTHxHEIGHT holds them
+  float down0 = 1;                                     // the picture's height at depth 1, by the first camera
   Buffer scene, scaled[8];  // scaled: the same with a view an n-th as large
   std::vector<Structure> shapes;
   std::vector<Structure> tops;  // by slot
@@ -76,7 +78,10 @@ struct Tracer {
   Tracer(Gpu& g_, const std::string& dir, U w, U h) : g(g_), stage(dir) {
     const auto up = [&](const char* name) { auto v = read<U>(dir + "/" + name + ".bin"); holds.push_back(g.upload(v)); return holds.back().a; };
     rec.vertices = up("vertices"), rec.indices = up("indices"), rec.shapes = up("shapes"), rec.bodies = up("bodies"), rec.wears = up("wears"), rec.poses = up("poses");
-    rec.materials = up("materials"), rec.lamps = up("lamps"), rec.cameras = up("cameras"), rec.skies = up("skies");
+    rec.materials = up("materials"), rec.lamps = up("lamps"), rec.skies = up("skies");
+    auto cameras = read<float>(dir + "/cameras.bin");
+    if (margin) for (std::size_t k = 0; k < cameras.size(); k += 20) for (int x = 0; x < 3; ++x) cameras[k + 8 + x] *= float(w) / float(w - 2 * margin), cameras[k + 12 + x] *= float(h) / float(h - 2 * margin);
+    holds.push_back(g.upload(cameras)), rec.cameras = holds.back().a, down0 = std::sqrt(cameras[12] * cameras[12] + cameras[13] * cameras[13] + cameras[14] * cameras[14]);
     std::vector<float> look;
     std::ifstream in(env("LOOK", (env("SHADERS", ".") + "/../../cpp/render/frame/colour/agx_film_contrast.spi1d").c_str()));
     for (std::string line; std::getline(in, line);) if (line.starts_with("    ")) look.push_back(std::stof(line));
@@ -337,12 +342,18 @@ void rays(Tracer& t, const std::vector<std::string>& a) {
 //     how far light may differ); what mirrors more sharply than sharp=0.02 is asked by each sample, and the lamps too unless lamps=look
 //     again_at=8/32: where what is mirrored would show an error over dim=4 codes, 8 more samples; then 32 where it still would
 //     aux=1: beside each picture what denoise.py reads: .sum (the light of a pixel's parts) and .aux (colours and normals)
+//   one=exact|few|middle|shared: one sharp view at the shutter's middle, with a second depth, and what is mirrored apart with where it stands (one.slang): OUT/NAME/FRAME.view.*.f32 (files=1), as the lens
+//     study reads them; and, in OUT/NAME+KIND/, the picture that look=N true rays through lens and shutter read from it, for each of looks=all/lens/stuck/sharp (rays, lens-rays: whole paths for what the view does not show); view=NAME: the light and depth of that view's files, vrays=0. The light: by vrays=N whole
+//     paths a pixel; or by rays=N along each lobe, by chance, its middle alone, or by chance and used by the pixels as far as about=2 too, following 4 things (follows=), the lamps in closed form, shadowed by lamprays=N; dulls=, least=, still=1: see
+//     One; calm=, lobe=, near=: over the picture as with shine
+//     sends=METRES: with one=shared: what things send by mirroring is kept in cells of that size and by ways=16 x 16 bins of the way it goes (both as much finer as the lobe before needs), each lit by sendrays=N, all again every
+//     resend=K frames (0: once); a chain ends at the first thing where the lobes before it are together as wide as lobes=
 //   ref=N the paths of the converged parts (kept in REFS), mirrored=est: the mirrored part estimated too, not converged
 void film(Tracer& t, const std::string& out, const std::vector<std::string>& a) {
   Gpu& g = t.g;
   const std::string name = a.at(0);
   const auto [from, to] = span_of(a.at(1));
-  std::map<std::string, std::string> o{{"raw", "0"}, {"steps", ""}, {"key", "0"}, {"kpaths", "256"}, {"kscale", "1"}, {"cells", "0"}, {"rounds", "16/64/256"}, {"guide", "0"}, {"tile", "16"}, {"learn", "16"}, {"far", "2"}, {"wide", "0"}, {"blunt", "0"}, {"again", ""}, {"change", "0"}, {"csteps", ""}, {"cover", ""}, {"test", "0"}, {"differ", "0.02"}, {"kleast", "8"}, {"cellkey", "0"}, {"even", "0"}, {"fine", "0"}, {"mend", "0"}, {"bends", "0"}, {"aux", "0"}, {"follow", "1"}, {"samples", "0"}, {"most", "0"}, {"shine", "0"}, {"ssteps", ""}, {"calm", ""}, {"again_at", ""}, {"dim", "4"}, {"lobe", "0.35"}, {"near", "3"}, {"sharp", "0.02"}, {"lamps", "ask"}, {"error", "1.5"}, {"over", ""}, {"kover", ""}, {"reach", "0.3"}, {"apart", "4"}, {"ref", "8192"}, {"mirrored", "ref"}, {"slack", "2"}, {"seed", "0"}};
+  std::map<std::string, std::string> o{{"raw", "0"}, {"one", ""}, {"rays", "1"}, {"follows", "4"}, {"dulls", "1"}, {"lamprays", "8"}, {"still", "0"}, {"least", "2"}, {"vrays", "64"}, {"look", "256"}, {"files", "0"}, {"held", "1"}, {"about", "2"}, {"sends", "0"}, {"ways", "16"}, {"lobes", "0.025"}, {"sendrays", "64"}, {"resend", "0"}, {"aims", "1"}, {"bound", "0"}, {"spots", "8"}, {"view", ""}, {"looks", "all"}, {"steps", ""}, {"key", "0"}, {"kpaths", "256"}, {"kscale", "1"}, {"cells", "0"}, {"rounds", "16/64/256"}, {"guide", "0"}, {"tile", "16"}, {"learn", "16"}, {"far", "2"}, {"wide", "0"}, {"blunt", "0"}, {"again", ""}, {"change", "0"}, {"csteps", ""}, {"cover", ""}, {"test", "0"}, {"differ", "0.02"}, {"kleast", "8"}, {"cellkey", "0"}, {"even", "0"}, {"fine", "0"}, {"mend", "0"}, {"bends", "0"}, {"aux", "0"}, {"follow", "1"}, {"samples", "0"}, {"most", "0"}, {"shine", "0"}, {"ssteps", ""}, {"calm", ""}, {"again_at", ""}, {"dim", "4"}, {"lobe", "0.35"}, {"near", "3"}, {"sharp", "0.02"}, {"lamps", "ask"}, {"error", "1.5"}, {"over", ""}, {"kover", ""}, {"reach", "0.3"}, {"apart", "4"}, {"ref", "8192"}, {"mirrored", "ref"}, {"slack", "2"}, {"seed", "0"}};
   for (std::size_t k = 2; k < a.size(); ++k) { const auto e = a[k].find('='); if (e == std::string::npos || !o.contains(a[k].substr(0, e))) fail("film does not take " + a[k]); o[a[k].substr(0, e)] = a[k].substr(e + 1); }
   const auto num = [&](const char* k) { return U(std::stoul(o.at(k))); };
   const auto real = [&](const char* k) { return std::stod(o.at(k)); };
@@ -752,11 +763,126 @@ void film(Tracer& t, const std::string& out, const std::vector<std::string>& a) 
 
   const std::string refs = env("REFS", "/tmp/film-light-refs") + "/" + std::to_string(std::hash<std::string>{}(t.stage.dir + std::to_string(t.rec.width) + "x" + std::to_string(t.rec.height) + "b" + std::to_string(t.rec.bounces) + "c" + std::to_string(t.rec.choices & 255))) + "s-" + std::to_string(ref);
   std::filesystem::create_directories(refs), std::filesystem::create_directories(out + "/" + name), std::filesystem::create_directories(out + "/ref");
-  Buffer sum = g.buffer(px * kSum), shown = g.buffer(px * 12), back = g.buffer(px * kSum, true);
+  Buffer sum = g.buffer(px * kSum), shown = g.buffer(px * 12), back = g.buffer(px * kSum, true), lobes{}, gloss_at{}, sent_count{};
   for (U f = from; f <= to; ++f) {
     now = f;
     if (t.tops.size() > 40 && !changes && !num("test")) t.forget();
     const View own = view(f, 1);
+    if (const std::string how = o.at("one"); !how.empty()) {
+      // One sharp view at the shutter's middle, and the picture that true rays through lens and shutter read from it.
+      struct One { Address lobes; U rays, steps, middle, lamp_rays; float dulls; U behind, still; float least, unit; U held, aims, places; float bound; U pad; Address gloss; };
+      if (!lobes.b) {
+        std::ifstream in(env("SHADERS", ".") + "/lobe_table.txt");
+        std::vector<std::uint16_t> v;
+        std::string word;
+        std::getline(in, word);
+        while (in >> word) v.push_back(std::uint16_t(std::stoul(word, nullptr, 16)));
+        if (v.size() != 8192) fail("the lobes' table");
+        lobes = g.upload(v);
+      }
+      struct Glosses { Address keys, from, filled, light, list, count; U mask; float size; U bins; float least; };
+      constexpr std::size_t kSenders = 1u << 22;
+      if (real("sends") > 0 && !gloss_at.b) {
+        std::vector<Buffer> b;
+        for (const std::size_t n : {kSenders * 4, kSenders * 4 * 28, kSenders * 4, kSenders * 16, kSenders * 4, std::size_t(16)}) b.push_back(held_buffer(n));
+        gloss_at = g.upload(std::vector<Glosses>{{b[0].a, b[1].a, b[2].a, b[3].a, b[4].a, b[5].a, U(kSenders - 1), float(real("sends")), num("ways"), float(real("lobes"))}}), sent_count = b[5];
+        g.once([&](VkCommandBuffer c) { for (int k : {0, 2, 3}) vkCmdFillBuffer(c, b[std::size_t(k)].b, 0, VK_WHOLE_SIZE, 0); });
+      }
+      Buffer set = g.upload(std::vector<One>{{lobes.a, num("rays"), num("follows"), how == "middle", num("lamprays"), float(real("dulls")), 0, num("still"), float(real("least")), float(t.rec.height) / t.down0, num("held"), num("aims"), std::max(num("spots"), 1u), float(real("bound")), 0, gloss_at.a}});
+      Buffer places = g.buffer(px * 16), parts = g.buffer(px * 80), planes = g.buffer(px * 128), sums = g.buffer(t.sums()), host = g.buffer(px * 128, true), missed = g.buffer(16);
+      const auto one_push = [&](std::initializer_list<Address> a) { Push q = push(f, a); q.slot = t.top(f), q.p[7] = set.a; return q; };
+      g.once([&](VkCommandBuffer c) { vkCmdFillBuffer(c, parts.b, 0, VK_WHOLE_SIZE, 0), vkCmdFillBuffer(c, sums.b, 0, VK_WHOLE_SIZE, 0), vkCmdFillBuffer(c, missed.b, 0, VK_WHOLE_SIZE, 0); });
+      pass("stands", f, [&](VkCommandBuffer c) { t.run(c, t.kernel("csStands", "", "one"), one_push({places.a}), t.across(), t.down()); });
+      const bool exact = how == "exact";
+      Buffer bs{}, two[2]{}, shine_ = g.buffer(px * kLight);
+      if (!exact) {
+        Buffer round = round_of(f);
+        cells_for(f), g.write(cells_at, &cells, sizeof cells);
+        Push q = one_push({own.vis.a, own.geo.a, 0, cells_at.a, shine_.a});
+        q.seed = seed;
+        if (how == "shared") {
+          Buffer sent = g.buffer(px * num("rays") * 20);
+          q.p[2] = sent.a, q.p[4] = 0;
+          if (gloss_at.b) {  // what the rays will ask of the kept light, made first; then what has none is lit, or all of it again
+            pass("ask", f, [&](VkCommandBuffer c) { t.run(c, t.kernel("csOneRays", "", "one"), q, t.across(), t.down()); });
+            const bool all = num("resend") && f % num("resend") == 0;
+            Push w = one_push({0, 0, 0, cells_at.a});
+            w.x = all;
+            const auto senders = [&](VkCommandBuffer c, const char* k, Push u, std::size_t n) { const U groups = U((n + 63) / 64); if (n) t.run(c, t.kernel(k, "", "one"), u, std::min(groups, 4096u), (groups + 4095) / 4096); };
+            pass("list", f, [&](VkCommandBuffer c) { vkCmdFillBuffer(c, sent_count.b, 0, 16, 0), Gpu::barrier(c), senders(c, "csSenders", w, kSenders), Gpu::barrier(c); VkBufferCopy r{0, 0, 16}; vkCmdCopyBuffer(c, sent_count.b, counted.b, 1, &r); });
+            const U n = *static_cast<const U*>(counted.p), whole = num("sendrays"), part = std::min(whole, 16u);
+            times["senders, 1000s"].push_back(n / 1000.);
+            double took = 0;
+            for (U done = 0; done < whole && n; done += part) { w.x = n, w.n = part, w.seed = done, w.z = whole; took += g.timed([&](VkCommandBuffer c) { senders(c, "csSend", w, n); }); }
+            times["send"].push_back(took), booked(f, took);
+          }
+          pass("one rays", f, [&](VkCommandBuffer c) { t.run(c, t.kernel("csOneRays", "", "one"), q, t.across(), t.down()); });
+          q.p[4] = shine_.a, q.x = num("about");
+          pass("one join", f, [&](VkCommandBuffer c) { t.run(c, t.kernel("csOneJoin", "", "one"), q, t.across(), t.down()); });
+          g.free(sent);
+        } else pass("one shine", f, [&](VkCommandBuffer c) { t.run(c, t.kernel("csOneShine", "", "one"), q, t.across(), t.down()); });
+        two[0] = g.buffer(px * kLight), two[1] = g.buffer(px * kLight);
+        U k = 0;
+        for (const U apart : list("calm")) {
+          Push w = push(f, {own.geo.a, k ? two[(k - 1) & 1].a : shine_.a, two[k & 1].a});
+          w.n = apart, w.x = U(real("lobe") * 256), w.y = U(real("near") * 16);
+          pass("calm", f, [&](VkCommandBuffer c) { t.run(c, t.kernel("csShineOver", "", "kept"), w, t.across(), t.down()); });
+          ++k;
+        }
+        bs = g.upload(recs(f, {{{f, 1, round}, 1.f}, {{f, 1, k ? two[(k - 1) & 1] : shine_}, 1.f}}));
+        cells_for(f), g.write(cells_at, &cells, sizeof cells);
+      }
+      double ms = 0;
+      U each = exact ? 1 : 4;
+      for (U done = 0; done < num("vrays");) {
+        Push q = one_push({places.a, parts.a, bs.a, cells_at.a});
+        q.n = std::min(each, num("vrays") - done), q.seed = done;
+        const double took = g.timed([&](VkCommandBuffer c) { t.run(c, t.kernel("csView", exact ? "-DEXACT=1" : "", "one"), q, t.across(), t.down()); });
+        ms += took, done += q.n;
+        if (took < 60) each *= 2; else if (took > 200 && each > 1) each /= 2;
+      }
+      times["view"].push_back(ms), booked(f, ms);
+      pass("rest", f, [&](VkCommandBuffer c) { t.run(c, t.kernel("csRest", "", "one"), one_push({places.a, parts.a, 0, 0, planes.a}), t.across(), t.down()); });
+      const std::string file = out + "/" + name + "/" + std::to_string(t.stage.first + f);
+      if (const std::string v = o.at("view"); !v.empty()) {  // the light and the discs of a view that lies in files
+        static const char* names[] = {"near", "far", "discs", "mirror"};
+        for (int k = 0; k < 4; ++k) { const auto b = read<U>(out + "/" + v + "/" + std::to_string(t.stage.first + f) + ".view." + names[k] + ".f32"); std::memcpy(static_cast<char*>(host.p) + std::size_t(k) * px * 16, b.data(), px * 16); }
+        g.once([&](VkCommandBuffer c) { VkBufferCopy r{0, 0, px * 64}; vkCmdCopyBuffer(c, host.b, planes.b, 1, &r); });
+      }
+      pass("shift", f, [&](VkCommandBuffer c) { t.run(c, t.kernel("csShift", "", "one"), one_push({places.a, 0, 0, 0, planes.a}), t.across(), t.down()); });
+      if (num("files")) {
+        g.once([&](VkCommandBuffer c) { VkBufferCopy r{0, 0, px * 128}; vkCmdCopyBuffer(c, planes.b, host.b, 1, &r); });
+        static const char* names[] = {"near", "far", "discs", "mirror", "shift", "own", "under", "paint"};
+        for (int k = num("files") == 2 ? 4 : 0; k < 8; ++k) write(file + ".view." + names[k] + ".f32", static_cast<const char*>(host.p) + std::size_t(k) * px * 16, px * 16);
+        g.once([&](VkCommandBuffer c) { VkBufferCopy r{0, 0, px * 16}; vkCmdCopyBuffer(c, places.b, host.b, 1, &r); });
+        write(file + ".view.places.f32", host.p, px * 16);
+      }
+      for (const std::string& kind : split(o.at("looks"), '/')) {  // all; lens: the shutter's middle alone; stuck: what is mirrored stays on what mirrors it; sharp: neither lens nor shutter
+        g.once([&](VkCommandBuffer c) { vkCmdFillBuffer(c, sums.b, 0, VK_WHOLE_SIZE, 0), vkCmdFillBuffer(c, missed.b, 0, VK_WHOLE_SIZE, 0); });
+        ms = 0;
+        for (U done = 0; done < num("look"); done += 16) {
+          Push q = one_push({sums.a, 0, 0, 0, planes.a, missed.a});
+          q.n = std::min(16u, num("look") - done), q.seed = done, q.x = (kind == "stuck" ? 1 : 0) | (kind.ends_with("rays") ? 2 : 0), q.y = kind == "sharp", q.z = kind.starts_with("lens") || kind == "sharp";
+          ms += g.timed([&](VkCommandBuffer c) { t.run(c, t.kernel("csLook", "", "one"), q, t.across(), t.down()); });
+        }
+        times["look " + kind].push_back(ms);
+        Push q{};
+        q.p[0] = sums.a, q.p[1] = shown.a;
+        g.once([&](VkCommandBuffer c) { t.run(c, t.kernel("csShow"), q, U((px + 63) / 64)), Gpu::barrier(c); VkBufferCopy r{0, 0, px * 12}, r2{0, px * 12, 16}; vkCmdCopyBuffer(c, shown.b, back.b, 1, &r), vkCmdCopyBuffer(c, missed.b, back.b, 1, &r2); });
+        const U* m = reinterpret_cast<const U*>(static_cast<const char*>(back.p) + px * 12);
+        times["unseen by " + kind + ", 1000ths"].push_back(1000. * m[1] / std::max(double(m[0]), 1.));
+        times["mirrored outside by " + kind + ", 1000ths"].push_back(1000. * m[2] / std::max(double(m[0]), 1.));
+        const std::string dir = out + "/" + name + "+" + kind;
+        std::filesystem::create_directories(dir);
+        const U b = t.margin, w = t.rec.width - 2 * b, h = t.rec.height - 2 * b;
+        std::vector<float> cut(std::size_t(w) * h * 3);
+        for (U y = 0; y < h; ++y) std::memcpy(cut.data() + std::size_t(y) * w * 3, static_cast<const float*>(back.p) + (std::size_t(y + b) * t.rec.width + b) * 3, w * 12);
+        write(dir + "/" + std::to_string(t.stage.first + f) + ".f32", cut.data(), cut.size() * 4);
+      }
+      for (Buffer* b : {&set, &places, &parts, &planes, &sums, &host, &missed, &shine_}) g.free(*b);
+      if (bs.b) g.free(bs), g.free(two[0]), g.free(two[1]);
+      goto let_go;
+    }
     if (const U samples = num("samples")) {
       auto mine = keep(f);
       auto of = about(f);

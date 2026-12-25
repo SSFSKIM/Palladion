@@ -43,3 +43,14 @@ kept csMend
 kept csMended
 kept csUneven -DBLOCKS=1
 film csMoves
+one csStands
+one csView -DEXACT=1
+one csView
+one csRest
+one csShift
+one csOneShine
+one csLook
+one csOneRays
+one csOneJoin
+one csSenders
+one csSend
