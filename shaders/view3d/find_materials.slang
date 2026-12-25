@@ -165,7 +165,7 @@ void csFindMaterials(uint3 t : SV_DispatchThreadID, uint i : SV_GroupIndex) {
             const MaterialPoint at = pointOf(s, p, reads, look[k] - 1u);
             writeMaterialPoint(to, reads, k == 0u ? materialTarget(p) : kOfRest | s.index, look[k] - 1u, at);
 #ifdef VIEW_PAINTED
-            if (painted) writeArriving(to + own, lamps, arrivingAt(litOf(g.shaded), p, s, at, c.reads, g.tables[g.tables[1] + g.looks + look[k] - 1u]));
+            if (painted) writeArriving(to + own, arrivingAt(litOf(g.shaded), p, s, at, c.reads, g.tables[g.tables[1] + g.looks + look[k] - 1u], to + own, lamps));
 #endif
         }
         GroupMemoryBarrierWithGroupSync();

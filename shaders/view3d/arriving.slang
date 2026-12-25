@@ -11,6 +11,8 @@ import palladion.shader;
 // Something that is kept for each surface of a pixel.
 interface IKept {
     float at(int2 p, Surface s);
+    // Whether what is kept for the first surface of pixel `q` is `here` too, to what it is kept to.
+    bool same(int2 q, float here);
 }
 
 // A surface's plane, by the view's lines through the pixels' middles.
@@ -52,6 +54,60 @@ bool continues(Surfaces v, SeenPlane m, int2 q, float off, out uint index) {
     return false;
 }
 
+// Rings of neighbours, the other half of each across the middle. No two are the same place of the rays' pattern, which
+// repeats every eight pixels.
+static const uint kRings = 4u;
+// In words, x and y a byte each, since a kernel would keep a table in its slowest memory:
+//   (1, 0), (0, 1), (1, 1), (1, -1)
+//   (3, 1), (1, 3), (-1, 3), (-3, 1)
+//   (6, 3), (2, 7), (-3, 6), (-7, 2)
+//   (13, 3), (7, 11), (-3, 13), (-11, 7)
+uint2 ringOf(uint r) {
+    return r < 2u ? (r == 0u ? uint2(0x01000001u, 0xff010101u) : uint2(0x03010103u, 0x01fd03ffu)) : r == 2u ? uint2(0x07020306u, 0x02f906fdu) : uint2(0x0b07030du, 0x07f50dfdu);
+}
+int2 ringAt(uint2 ring, uint k) {
+    const uint two = (k & 4u) != 0u ? ring.y : ring.x, one = (k & 2u) != 0u ? two >> 16 : two;
+    const int2 d = int2(int(one << 24), int(one << 16)) >> 24;
+    return (k & 1u) != 0u ? -d : d;
+}
+
+// The neighbours in the first two rings that are on the same surface: found once for all that is fitted there, and where
+// nothing is not at all.
+struct Near {
+    bool found;
+    SeenPlane plane;
+    int2 last;
+    uint first;   // a bit each: it is the pixel's first
+    uint others;  // it may be another of the pixel's, which is looked for when it is asked for
+    bool find(Surfaces v, int2 p, int2 d, uint r, uint k, out uint index) {
+        index = kFirstSurface;
+        const uint bit = 1u << (8u * r + k);
+        if (r < 2u && ((first | others) & bit) == 0u) return false;
+        if (r < 2u && (first & bit) != 0u) return true;
+        const int2 q = p + d;
+        return !(any(q < 0) || any(q > last)) && continues(v, plane, q, 1.5 + 0.1 * length(float2(d)), index);
+    }
+}
+void findNear(inout Near n, Lit* lit, int2 p, Surface s) {
+    n.found = true;
+    n.plane = planeOf(lit->camera, p, s);
+    n.first = n.others = 0u;
+    for (uint k = 0u; k < 16u; ++k) {
+        const int2 d = ringAt(ringOf(k >> 3), k & 7u), q = p + d;
+        if (any(q < 0) || any(q > n.last)) continue;
+        const uint2 first = lit->surfaces.k.Load(int3(q, 0));
+        if ((first.y >> 28) == 0u) continue;
+        const bool on = abs(n.plane.along(q, asfloat(first.x)) - n.plane.at) < (1.5 + 0.1 * length(float2(d))) * n.plane.pixel && dot(fromOctahedral(first.y, 14), n.plane.flat) > 0.9;
+        if (on) n.first |= 1u << k;
+        else if ((first.y >> 28) > 1u) n.others |= 1u << k;
+    }
+}
+Near nearOf(Lit* lit) {
+    Near n = (Near)0;
+    n.last = int2(lit->camera->width, lit->camera->height) - 1;
+    return n;
+}
+
 // Weighted sums for the plane value = a + slope . (x, y) that passes nearest to what it was given.
 struct Fit {
     float w, v;
@@ -71,48 +127,27 @@ struct Fit {
     }
 }
 
-// Rings of neighbours, the other half of each across the middle. No two are the same place of the rays' pattern, which
-// repeats every eight pixels.
-static const uint kRings = 4u;
-static const int2 kRing[kRings][4] = {
-    { int2(1, 0), int2(0, 1), int2(1, 1), int2(1, -1) },
-    { int2(3, 1), int2(1, 3), int2(-1, 3), int2(-3, 1) },
-    { int2(6, 3), int2(2, 7), int2(-3, 6), int2(-7, 2) },
-    { int2(13, 3), int2(7, 11), int2(-3, 13), int2(-11, 7) },
-};
-
 // What is kept for a surface, and how it changes to the next pixel, from it and its neighbours on the same surface, ring after
 // ring: each counts by how near it comes to the plane through those before it. So an edge of light keeps its width, however
 // narrow, and where the light goes over slowly many tell of it. `grain`: how far apart two of the same light may be.
-Amount fitted<K : IKept>(Lit* lit, int2 p, Surface s, K kept, uint rings, float grain) {
+Amount fitted<K : IKept>(Lit* lit, int2 p, Surface s, inout Near near, K kept, uint rings, float grain) {
     const float here = kept.at(p, s);
-    const int2 last = int2(lit->camera->width, lit->camera->height) - 1;
-    const SeenPlane plane = planeOf(lit->camera, p, s);
+    bool same = true;  // all or nothing, as nearly everywhere: one load each, whatever surface it is
+    for (uint k = 0u; same && k < 16u; ++k) same = kept.same(clamp(p + ringAt(ringOf(k >> 3), k & 7u), 0, near.last), here);
+    if (same) return Amount(here);
+    if (!near.found) findNear(near, lit, p, s);
     Fit fit = (Fit)0;
     fit.add(0.0, here, 1.0);
     Amount so = Amount(here);
     for (uint r = 0u; r < rings; ++r) {
-        float2 at[8];
-        float value[8];
-        uint many = 0u;
-        bool even = true;
+        const uint2 ring = ringOf(r);
+        const float held = 1.0 / (grain + 0.5 * so.change);
         for (uint k = 0u; k < 8u; ++k) {
-            const int2 d = kRing[r][k >> 1] * ((k & 1u) != 0u ? -1 : 1), q = p + d;
+            const int2 d = ringAt(ring, k);
             Surface other = s;
-            if (any(q < 0) || any(q > last) || !continues(lit->surfaces, plane, q, 1.5 + 0.1 * length(float2(d)), other.index)) continue;
-            const float v = kept.at(q, other);
-            even = even && abs(v - here) < 1e-3;
-            at[many] = float2(d), value[many] = v, ++many;
-        }
-        if (r == 0u) {  // nothing before it: the nearest say what the next are held against
-            for (uint k = 0u; k < many; ++k) fit.add(at[k], value[k], 1.0);
-        } else {
-            if (even && r == 1u && abs(so.value - here) < 1e-3) return Amount(here);  // all or nothing, as nearly everywhere
-            const float held = grain + 0.5 * so.change;
-            for (uint k = 0u; k < many; ++k) {
-                const float off = (value[k] - so.value - dot(so.slope, at[k])) / held;
-                fit.add(at[k], value[k], exp(-off * off));
-            }
+            if (!near.find(lit->surfaces, p, d, r, k, other.index)) continue;
+            const float v = kept.at(p + d, other), off = (v - so.value - dot(so.slope, float2(d))) * held;
+            fit.add(float2(d), v, r == 0u ? 1.0 : exp(-off * off));  // nothing before the first: they say what the next are held against
         }
         so = fit.found(0.05);
     }
@@ -123,12 +158,17 @@ struct KeptShare : IKept {
     LampShares shares;
     uint lamp;
     float at(int2 p, Surface s) { return lampArrives(shares, p, s, lamp); }
+    bool same(int2 q, float here) {
+        Surface first = (Surface)0;
+        first.lit = true, first.index = kFirstSurface;
+        return abs(lampArrives(shares, q, first, lamp) - here) < 1.5 / 1023.0;
+    }
 }
 // How much of a lamp arrives: its shadow alone, 0 to 1. `lamp`: its place in the frame's list. 1 of one that does not cast.
-Amount lampShare(Lit* lit, int2 p, Surface s, uint lamp) {
+Amount lampShare(Lit* lit, int2 p, Surface s, inout Near near, uint lamp) {
     if ((lit->shares.where >> (4u * lamp) & 15u) == 0u || !s.lit) return Amount(1.0);
     const KeptShare kept = { lit->shares, lamp };
-    return fitted(lit, p, s, kept, kRings, 0.05).held(0.0, 1.0);
+    return fitted(lit, p, s, near, kept, kRings, 0.05).held(0.0, 1.0);
 }
 
 AroundLight* aroundOf(Lit* lit) { return (AroundLight*)((Lamp*)(lit->camera + 1) + lit->lamps); }
@@ -144,16 +184,21 @@ struct KeptRound : IKept {
     float3 normal;
     float whole;
     float at(int2 p, Surface s) { return dot(roundLight(aroundOf(lit), roundIn(lit->around, p, s, false, normal.z), normal), kBright) / whole; }
+    bool same(int2 q, float here) {
+        Surface first = (Surface)0;
+        first.normal = first.flat = normal, first.lit = true, first.index = kFirstSurface;
+        return abs(at(q, first) - here) < 1e-3;
+    }
 }
 #endif
 // How much of the light from all round, sky and fill together, is not hidden from the surface: 0 to 1.
-Amount openness(Lit* lit, int2 p, Surface s) {
+Amount openness(Lit* lit, int2 p, Surface s, inout Near near) {
 #ifdef VIEW_ALL_ROUND
     if (!hasRound(lit) || uint64_t(lit->around.rest) == 0u) return Amount(1.0);
     const float whole = dot(roundLight(aroundOf(lit), allArrives(s.normal.z), s.normal), kBright);
     if (!(whole > 0.0) || !s.lit) return Amount(1.0);
     const KeptRound kept = { lit, s.normal, whole };
-    return fitted(lit, p, s, kept, 2u, 0.05).held(0.0, 1.0);
+    return fitted(lit, p, s, near, kept, 2u, 0.05).held(0.0, 1.0);
 #else
     return Amount(1.0);
 #endif
@@ -205,14 +250,14 @@ float mirrored(Scattering s, Lobe lobe, Lamp lamp) {
     const LampLight one = lampLight<kLitLamps>(s, lobe, lamp);
     return one.cosine > 0.0 ? dot(one.mirroredPart(), float3(0.2126, 0.7152, 0.0722)) : 0.0;
 }
-Amount shine(Lit* lit, int2 p, Surface f, Scattering s, Scattering x, Scattering y) {
+Amount shine(Lit* lit, int2 p, Surface f, inout Near near, Scattering s, Scattering x, Scattering y) {
     Lamp* lamps = (Lamp*)(lit->camera + 1);
     const Lobe lobe = mirrorOf(lit, s), toX = mirrorOf(lit, x), toY = mirrorOf(lit, y);
     Amount light = Amount(0.0);
     for (uint k = 0u; k < lit->lamps; ++k) {
         const float here = mirrored(s, lobe, lamps[k]);
         const Amount one = Amount(here, float2(mirrored(x, toX, lamps[k]), mirrored(y, toY, lamps[k])) - here);
-        if (here > 0.0) light = light + one * lampShare(lit, p, f, k);
+        if (here > 0.0) light = light + one * lampShare(lit, p, f, near, k);
     }
     return light;
 }
