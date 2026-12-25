@@ -280,6 +280,7 @@ int run(int argc, char** argv) {
       all.overlays.push_back(one.overlay);
       told.departure = std::max(told.departure, one.departure), told.chords = std::max(told.chords, one.chords);
       told.stated_fills = one.stated_fills;
+      if (!one.shaders.types.empty()) told.shaders = one.shaders;
       told.traced = std::max(told.traced, one.traced), told.traced_departure = std::max(told.traced_departure, one.traced_departure), told.formulas = one.formulas;
       for (auto& [kind, nodes] : one.undrawn) told.undrawn[kind] = nodes;
     }
@@ -496,6 +497,14 @@ int run(int argc, char** argv) {
       std::size_t covers = 0;
       for (const scene::Density& d : all.stages[0]->world().air) covers += d.covers;
       j.key("air").obj().kv("light", all.stages[0]->world().air.size() - covers).kv("mist", covers).kv("dims", "what is seen").end();
+    }
+    if (const auto& own = reading.shaders; !own.types.empty()) {
+      const auto list = [](const std::set<std::string>& of) {
+        std::string all;
+        for (const std::string& s : of) all += (all.empty() ? "" : " ") + s;
+        return all;
+      };
+      j.key("shaders").obj().kv("types", list(own.types)).kv("compiler", scene::Code::compiler()).kv("module", own.module).kv("shared", list(own.shared)).end();
     }
     j.key("left_out").obj();
     for (const auto& [kind, nodes] : reading.undrawn) j.kv(kind, nodes.size());

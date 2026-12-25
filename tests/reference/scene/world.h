@@ -15,6 +15,7 @@
 #include "lobe.h"
 #include "tree.h"
 #include "vec.h"
+#include "written.h"
 
 namespace palladion::reference::scene {
 
@@ -133,6 +134,9 @@ struct Body {
   /// It is a thread along its u, or many: of what is above it reads `color`, `roughness`, `specular` and `emission`.
   bool strand = false;
   double scale_tilt = 2 * kPi / 180;
+  /// Says what it is made of where it is seen, by the eye and in mirrors: then `metalness`, `roughness` and `emission` count for
+  /// nothing, and `color` where light is thrown on evenly.
+  std::shared_ptr<const Written> written;
 };
 
 /// 2D at a point: sRGB-encoded, premultiplied.
@@ -197,6 +201,7 @@ struct Camera {
   Place place;  // rigid; it looks along its -z, its y up
   bool perspective = true;
   double height = 1;  // of what it sees: at distance 1 in perspective, else in metres
+  double pixel = 1.0 / 1080;  // a pixel's side, as a share of that: only what a shader is told of it
   double near = 0, far = 1e300;
   double ev100 = 0;
   // A perspective camera's lens: an even round disc about the eye, `aperture` across (0: a point), parallel to the
@@ -356,14 +361,20 @@ class Stage {
   /// How much of a formula surface's place the ink of its lines covers.
   double inked(const Body& body, const Meeting& meeting, const Eye& eye) const;
   /// How opaque a body is where the eye meets it, its lines' ink included.
-  double seen_opacity(const Body& body, const Meeting& meeting, const Eye& eye) const;
+  double seen_opacity(const Body& body, const Meeting& meeting, const Vec& v, const Eye& eye) const;
   /// How far off a thread's own far side is, along a way that goes in under its surface at the spot; or -1. It is the
   /// first meeting with the same surface where that is met from within, and it stands in nobody's way.
   double far_side(const Spot& spot, const Vec& way) const;
+  /// Where on a body, in the world, a ray meets it; its two normals and what else its corners hold, mixed.
+  struct On;
+  On on(const Body& body, const Meeting& meeting) const;
+  /// What its shader is told of a place that is seen along -v.
+  Told told(const Body& body, const Meeting& meeting, const On& on, const Vec& v, const Eye& eye) const;
   Spot spot(const Card& card, const Vec& at, const Vec& color, const Vec& v) const;
   /// The rest of a spot that has its place, normals, colour and lobe.
   /// With `along` the lobe is drawn out along that way in the surface.
   void made_of(Spot& spot, const Vec& shading_normal, const Vec& v, double metalness, const Vec* along = nullptr) const;
+  void made_of(Spot& spot, const Answered& answered, const Vec& shading_normal, const Vec& v) const;
   /// Lays the body's coat, with the normal `coat_normal`, and its sheen of the colour `sheen` over a spot that is made.
   void laid_over(Spot& spot, const Body& body, const Vec& coat_normal, const Vec& v, const Vec& sheen, double sheen_roughness) const;
   /// How opaque a body is where it is met.

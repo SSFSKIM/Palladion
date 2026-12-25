@@ -243,7 +243,8 @@ void register_lit_kind(Registry& r) {
   front.name = "front", front.list = true;
   front_shares.name = "front_shares", front_shares.list = true;
   front_around.name = "front_around", front_around.list = true;
-  k.inputs = {view->inputs.at(0), seen, shares, around, front, front_shares, front_around};
+  PortDecl bodies = view->inputs.back();
+  k.inputs = {view->inputs.at(0), seen, shares, around, front, front_shares, front_around, bodies};
   k.params = view->params, k.output = view->output;
   k.ids = view->ids, k.reuse = view->reuse;
   NodeKind wide = k, shaded = k;
@@ -251,7 +252,7 @@ void register_lit_kind(Registry& r) {
   PortDecl materials;
   materials.name = lit_step::kMaterialsPort, materials.list = true;
   shaded.id = kMaterialLit;
-  shaded.inputs.push_back(materials);
+  shaded.inputs.insert(shaded.inputs.end() - 1, materials);
   const NodeKind* surfaces = r.kind(kWideSurfaces);
   wide.id = kWideLit;
   wide.stage = surfaces->stage, wide.conversion = surfaces->conversion;
@@ -264,17 +265,22 @@ void register_lit_kind(Registry& r) {
   NodeKind shaded_wide = wide;
   require(r.add_kind(std::move(wide), &error));
   shaded_wide.id = kWideMaterialLit;
-  shaded_wide.inputs = shaded.inputs;
+  shaded_wide.inputs = shaded.inputs, shaded_wide.inputs.pop_back();  // nor what is walked through
+  const std::vector<PortDecl> lit_ports = shaded_wide.inputs;
   require(r.add_kind(std::move(shaded), &error));
   require(r.add_kind(std::move(shaded_wide), &error));
-  for (const bool wide_view : {false, true}) {
-    NodeKind m = *r.kind(wide_view ? kWideSurfaces : kSurfaces);
-    m.id = wide_view ? kWideMaterials : kMaterials;
-    PortDecl textures;
-    textures.name = "textures", textures.list = true;
-    m.inputs = {view->inputs.at(0), seen, textures};
-    require(r.add_kind(std::move(m), &error));
-  }
+  for (const bool painted : {false, true})
+    for (const bool wide_view : {false, true}) {
+      NodeKind m = *r.kind(wide_view ? kWideSurfaces : kSurfaces);
+      m.reuse = Reuse::Frame;  // it lies in the order of those very surfaces, which another making of them has otherwise
+      m.id = painted ? wide_view ? kWideLitMaterials : kLitMaterials : wide_view ? kWideMaterials : kMaterials;
+      PortDecl textures;
+      textures.name = "textures", textures.list = true;
+      m.inputs = painted ? lit_ports : std::vector<PortDecl>{view->inputs.at(0), seen};
+      m.inputs.push_back(textures);
+      if (painted && wide_view) m.params.push_back(lit_as);
+      require(r.add_kind(std::move(m), &error));
+    }
 }
 
 }  // namespace palladion::render::view3d

@@ -370,6 +370,8 @@ class ShaderPoint(object):
     FrameEffect = 1
     FrameFilter = 2
     SurfaceMaterial = 3
+    PaintedSurface = 4
+    AlongRay = 6
 
 
 # What the texture of a DataTexel holds at each texel. Its Texel type is the one with as many components, of floats or
@@ -498,12 +500,16 @@ class Projection(object):
 # Cone and Shaft are light alone, which goes along the node's local +Z from 0 to 1 and ends there softly. Cone: round that axis,
 # from the radius `core`, a lamp's, to 1, and as much weaker as it is wider; a beam where `core` is 1. Shaft: a window's, from
 # -1 to 1 along +X and +Y, with sides that are soft over `core` of that.
+# Shader: what a shader of the package draws, for each line of sight between two distances. Its light is in cd/m2, or what is
+# shown where the domain is DisplayReferred; Strength times Opacity, up to 1, is how much of it there is. It covers by what the
+# shader lets through.
 class DensityKind(object):
     Ball = 0
     Halo = 1
     Haze = 2
     Cone = 3
     Shaft = 4
+    Shader = 6
 
 
 # How the values of two samples of a Column mix, x the earlier's, y the later's and w the way between them, and what
@@ -4371,7 +4377,8 @@ class Shader(object):
     def Init(self, buf, pos):
         self._tab = flatbuffers.table.Table(buf, pos)
 
-    # On the wire an effect may be a FrameEffect though its type is another: the build reads the type.
+    # On the wire an effect may be a FrameEffect though its type is another, and what a surface wears a SurfaceMaterial: the
+    # build reads the type.
     # Shader
     def Point(self):
         o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(4))
@@ -4473,8 +4480,37 @@ class Shader(object):
             return self._tab.Get(flatbuffers.number_types.Uint8Flags, o + self._tab.Pos)
         return 0
 
+    # Of a PaintedSurface the Light nodes, each a Directional or a Rectangle one, of which it is told apart; as many as its type
+    # says. Else none.
+    # Shader
+    def Lamps(self, j):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(22))
+        if o != 0:
+            a = self._tab.Vector(o)
+            return self._tab.Get(flatbuffers.number_types.Uint32Flags, a + flatbuffers.number_types.UOffsetTFlags.py_type(j * 4))
+        return 0
+
+    # Shader
+    def LampsAsNumpy(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(22))
+        if o != 0:
+            return self._tab.GetVectorAsNumpy(flatbuffers.number_types.Uint32Flags, o)
+        return 0
+
+    # Shader
+    def LampsLength(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(22))
+        if o != 0:
+            return self._tab.VectorLen(o)
+        return 0
+
+    # Shader
+    def LampsIsNone(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(22))
+        return o == 0
+
 def ShaderStart(builder):
-    builder.StartObject(9)
+    builder.StartObject(10)
 
 def ShaderAddPoint(builder, point):
     builder.PrependUint8Slot(0, point, 0)
@@ -4508,6 +4544,12 @@ def ShaderAddHeight(builder, height):
 
 def ShaderAddReachUnit(builder, reachUnit):
     builder.PrependUint8Slot(8, reachUnit, 0)
+
+def ShaderAddLamps(builder, lamps):
+    builder.PrependUOffsetTRelativeSlot(9, flatbuffers.number_types.UOffsetTFlags.py_type(lamps), 0)
+
+def ShaderStartLampsVector(builder, numElems):
+    return builder.StartVector(4, numElems, 4)
 
 def ShaderEnd(builder):
     return builder.EndObject()
@@ -6602,8 +6644,9 @@ class Surface(object):
             return self._tab.Get(flatbuffers.number_types.Float64Flags, o + self._tab.Pos)
         return 0.0
 
-    # A Shader node of point SurfaceMaterial, which gives the material at every point; else 0xFFFFFFFF. Metalness, Roughness
-    # and Emission are then not read, and BaseColor is the one colour that a Fill sees. Not on display-referred
+    # A Shader node of point SurfaceMaterial or PaintedSurface, which gives the look at every point; else 0xFFFFFFFF. Emission
+    # is then not read, Metalness and Roughness only for the highlight that a PaintedSurface is told of, and BaseColor is the one
+    # colour that a Fill sees. Not on display-referred
     # content, nor beside color_by, maps or opacity below 1; a mesh has what the type `reads`.
     # Surface
     def Shader(self):
@@ -7120,8 +7163,44 @@ class Density(object):
             return self._tab.Get(flatbuffers.number_types.Float64Flags, o + self._tab.Pos)
         return 0.0
 
+    # Of a Shader: the Shader node, an AlongRay; the box in the node's own space outside which it is nothing, both or neither, and
+    # then it is everywhere; and over how much of the picture's side a line of sight is asked for each pixel: 1, 0.5 or 0.25.
+    # Density
+    def Shader(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(12))
+        if o != 0:
+            return self._tab.Get(flatbuffers.number_types.Uint32Flags, o + self._tab.Pos)
+        return 4294967295
+
+    # Density
+    def Low(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(14))
+        if o != 0:
+            x = o + self._tab.Pos
+            obj = Vec3()
+            obj.Init(self._tab.Bytes, x)
+            return obj
+        return None
+
+    # Density
+    def High(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(16))
+        if o != 0:
+            x = o + self._tab.Pos
+            obj = Vec3()
+            obj.Init(self._tab.Bytes, x)
+            return obj
+        return None
+
+    # Density
+    def Detail(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(18))
+        if o != 0:
+            return self._tab.Get(flatbuffers.number_types.Float64Flags, o + self._tab.Pos)
+        return 1.0
+
 def DensityStart(builder):
-    builder.StartObject(4)
+    builder.StartObject(8)
 
 def DensityAddKind(builder, kind):
     builder.PrependUint8Slot(0, kind, 0)
@@ -7134,6 +7213,18 @@ def DensityAddCore(builder, core):
 
 def DensityAddHeight(builder, height):
     builder.PrependFloat64Slot(3, height, 0.0)
+
+def DensityAddShader(builder, shader):
+    builder.PrependUint32Slot(4, shader, 4294967295)
+
+def DensityAddLow(builder, low):
+    builder.PrependStructSlot(5, flatbuffers.number_types.UOffsetTFlags.py_type(low), 0)
+
+def DensityAddHigh(builder, high):
+    builder.PrependStructSlot(6, flatbuffers.number_types.UOffsetTFlags.py_type(high), 0)
+
+def DensityAddDetail(builder, detail):
+    builder.PrependFloat64Slot(7, detail, 1.0)
 
 def DensityEnd(builder):
     return builder.EndObject()
@@ -12269,8 +12360,15 @@ class BakedShader(object):
             return obj
         return None
 
+    # BakedShader
+    def Lamps(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(22))
+        if o != 0:
+            return self._tab.Get(flatbuffers.number_types.Uint8Flags, o + self._tab.Pos)
+        return 0
+
 def BakedShaderStart(builder):
-    builder.StartObject(9)
+    builder.StartObject(10)
 
 def BakedShaderAddSource(builder, source):
     builder.PrependStructSlot(0, flatbuffers.number_types.UOffsetTFlags.py_type(source), 0)
@@ -12304,6 +12402,9 @@ def BakedShaderAddTextureReads(builder, textureReads):
 
 def BakedShaderAddPasses(builder, passes):
     builder.PrependStructSlot(8, flatbuffers.number_types.UOffsetTFlags.py_type(passes), 0)
+
+def BakedShaderAddLamps(builder, lamps):
+    builder.PrependUint8Slot(9, lamps, 0)
 
 def BakedShaderEnd(builder):
     return builder.EndObject()

@@ -142,6 +142,8 @@ void check(const Body& body) {
                        ((i.kind == SurfaceImage::Kind::Normal || i.kind == SurfaceImage::Kind::CoatNormal || i.kind == SurfaceImage::Kind::Anisotropy) && (s.tangents.size() != s.points.size() || s.turns.size() != s.points.size()))))
       throw std::runtime_error(body.name + ": an image on corners without their places");
   }
+  if (body.written && (body.anisotropy > 0 || body.coat > 0 || largest(body.sheen) > 0 || body.strand))
+    throw std::runtime_error(body.name + ": a coat, a sheen, gloss drawn out one way or a thread, of a material that is written as a shader");
   if ((body.anisotropy > 0 || body.strand) && !s.formula && (s.tangents.size() != s.points.size() || s.turns.size() != s.points.size()))
     throw std::runtime_error(body.name + (body.strand ? ": a thread" : ": gloss drawn out one way") + " on corners that have no tangents");
   for (const auto& t : s.triangles)
@@ -187,7 +189,7 @@ Trees::Trees(std::span<const World> instants) {
 
 namespace {
 bool rough_by_image(const Body& b) {
-  return std::any_of(b.images.begin(), b.images.end(), [](const SurfaceImage& i) { return i.kind == SurfaceImage::Kind::MetalRoughness; });
+  return b.written || std::any_of(b.images.begin(), b.images.end(), [](const SurfaceImage& i) { return i.kind == SurfaceImage::Kind::MetalRoughness; });
 }
 bool drawn_by_image(const Body& b) {
   return rough_by_image(b) || std::any_of(b.images.begin(), b.images.end(), [](const SurfaceImage& i) { return i.kind == SurfaceImage::Kind::Anisotropy; });
@@ -501,14 +503,22 @@ double Stage::opacity(const Body& body, const Meeting& m) const {
 /// From where a thing is seen, for what has its size in the picture: the camera, or behind mirrors its image in them.
 struct Stage::Eye {
   Vec at, x, y, z;  // it looks along -z
+  bool in_mirror = false;
   /// Its image in a mirror at `p` that throws what comes along `in` on along `out`, both unit.
   Eye mirrored(const Vec& p, const Vec& in, const Vec& out) const {
     const Vec turn = out - in;
     const double much = dot(turn, turn);
     if (!(much > 0)) return *this;
     const auto over = [&](const Vec& d) { return d - turn * (2 * dot(d, turn) / much); };
-    return {p + over(at - p), over(x), over(y), over(z)};
+    return {p + over(at - p), over(x), over(y), over(z), true};
   }
+};
+
+struct Stage::On {
+  Vec p, g, n;  // in the world, both towards the front, unit
+  Vec own;
+  double value = 0;
+  std::array<double, 2> place{};  // a formula's parameters
 };
 
 /// A point of a surface as its light needs it.
@@ -911,7 +921,7 @@ Stage::Eye Stage::ahead(const Spot& s, const Vec& way, std::vector<Met>& met) co
   walk(ray, end, [&](const Meeting& m, double& reach) {
     if (own_grain(s, way, m) || (m.body == s.body && m.at <= own)) return;
     const Body& body = world_.bodies[m.body];
-    const double o = seen_opacity(body, m, eye);
+    const double o = seen_opacity(body, m, -way, eye);
     if (!(o > 0)) return;
     met.push_back({m.at, body.node, m.body, false, m, 0, 0, o});
     if (o >= 1) reach = end = std::min(end, m.at * (1 + kSame));
@@ -954,12 +964,12 @@ bool Stage::aim(const Spot& s, Pair pick, Pair place, Vec& along, Vec& light, do
   density = glow_[it->body] / all * m.at * m.at / facing;
   const Eye eye = s.eye.mirrored(s.at, -s.frame.out(s.v), way);
   const Body& body = world_.bodies[it->body];
-  double left = seen_opacity(body, m, eye);
+  double left = seen_opacity(body, m, -way, eye);
   if (!(left > 0)) return false;
   ++rays();
   walk({start, way}, m.at * (1 - 1e-9), [&](const Meeting& o, double& r) {
     if (own_grain(s, way, o) || (o.body == s.body && o.at <= own)) return;
-    left *= 1 - seen_opacity(world_.bodies[o.body], o, eye);
+    left *= 1 - seen_opacity(world_.bodies[o.body], o, -way, eye);
     if (left <= 0) r = 0;
   });
   if (!world_.cards.empty()) {
@@ -1192,8 +1202,9 @@ Vec Stage::shade(const Spot& s, const Point& point, std::uint32_t k, const Searc
   return out;
 }
 
-double Stage::seen_opacity(const Body& body, const Meeting& m, const Eye& eye) const {
+double Stage::seen_opacity(const Body& body, const Meeting& m, const Vec& v, const Eye& eye) const {
   const double o = opacity(body, m);
+  if (body.written && m.cutter < 0) return o > 0 ? o * std::clamp(body.written->at(told(body, m, on(body, m), v, eye)).opacity, 0.0, 1.0) : 0;
   const auto hole = [&](const SurfaceImage& i) { return i.kind == SurfaceImage::Kind::Cut && read(*body.shape, i, m)[3] < body.cut; };
   if (body.lines && o == 0 && std::any_of(body.images.begin(), body.images.end(), hole)) return 0;  // no surface, and no lines on it
   return !body.lines || m.cutter >= 0 || o >= body.fade ? o : o + (body.fade - o) * inked(body, m, eye);
@@ -1237,7 +1248,98 @@ double Stage::inked(const Body& body, const Meeting& m, const Eye& eye) const {
   return (1 - clear) * lines.opacity;
 }
 
-/// The point of a surface that `v` looks at.
+Stage::On Stage::on(const Body& body, const Meeting& hit) const {
+  const Shape& shape = *body.shape;
+  const auto& corner = shape.triangles[hit.triangle->index];
+  const auto mixed = [&](const auto& of) { return of[corner[0]] * (1 - hit.b - hit.c) + of[corner[1]] * hit.b + of[corner[2]] * hit.c; };
+  On o{.own = mixed(shape.points)};
+  Vec g = cross(shape.points[corner[1]] - shape.points[corner[0]], shape.points[corner[2]] - shape.points[corner[0]]), n = g;
+  if (shape.formula) {
+    const auto &a = shape.places[corner[0]], &b = shape.places[corner[1]], &c = shape.places[corner[2]];
+    const auto along = [&](std::size_t k) { return a[k] * (1 - hit.b - hit.c) + b[k] * hit.b + c[k] * hit.c; };
+    o.place = {along(0), along(1)};
+    const Formula::At at = shape.formula->at(o.place[0], o.place[1]);
+    if (finite(at.point) && finite(at.normal)) o.own = at.point, n = g = at.normal, o.value = at.value;
+  } else {
+    if (!shape.normals.empty())
+      if (const Vec m = mixed(shape.normals); dot(m, m) > 0) n = m;
+    if (!shape.values.empty()) o.value = mixed(shape.values);
+  }
+  o.p = body.place.point(o.own), o.g = unit(body.place.normal(g)), o.n = unit(body.place.normal(n));
+  return o;
+}
+
+Told Stage::told(const Body& body, const Meeting& hit, const On& o, const Vec& v, const Eye& eye) const {
+  const Shape& shape = *body.shape;
+  const Camera& camera = world_.camera;
+  const double side = dot(o.g, v) < 0 ? -1 : 1;
+  const auto& corner = shape.triangles[hit.triangle->index];
+  Told t{.at = o.p, .own = o.own, .normal = o.n * side, .flat = o.g * side, .to_eye = v, .front = side > 0, .value = shape.values.empty() ? 0 : o.value, .base = body.color};
+  // Where the lines of sight a step to the right and below meet the plane through the place square to g.
+  const Vec to = o.p - eye.at;
+  const double depth = -dot(to, eye.z);
+  t.frame = camera.height * (!camera.perspective ? 1 : eye.in_mirror ? length(to) : depth);
+  const double finer = camera.height * camera.pixel / Told::kFiner;
+  const auto beside = [&](const Vec& step) {
+    Vec from = eye.at, along = -eye.z;
+    if (camera.perspective) along = unit(to / depth + step * finer);
+    else from = o.p + eye.z * depth + step * finer;
+    double sine = dot(along, o.g);
+    if (std::fabs(sine) < 1e-4) sine = std::copysign(1e-4, sine);
+    return from + along * (dot(o.p - from, o.g) / sine) - o.p;
+  };
+  t.at_x = beside(eye.x), t.at_y = beside(-eye.y);
+  const Place into = body.place.inverse();
+  t.own_x = into.direction(t.at_x), t.own_y = into.direction(t.at_y);
+  // How far the corners' shares, or a formula's parameters, go with such a step of the place.
+  Vec e1, e2;
+  if (shape.formula) {
+    const auto moves = shape.formula->moves(o.place[0], o.place[1]);
+    e1 = moves[1], e2 = moves[2];
+  } else e1 = shape.points[corner[1]] - shape.points[corner[0]], e2 = shape.points[corner[2]] - shape.points[corner[0]];
+  const double a = dot(e1, e1), b = dot(e1, e2), c = dot(e2, e2), det = a * c - b * b;
+  const auto shares = [&](const Vec& d) -> std::array<double, 2> {
+    if (!(det > 1e-24 * a * c)) return {};
+    const double x = dot(d, e1), y = dot(d, e2);
+    return {(c * x - b * y) / det, (a * y - b * x) / det};
+  };
+  const auto dx = shares(t.own_x), dy = shares(t.own_y);
+  const auto turned = [&](const std::array<double, 2>& d) {
+    if (!shape.formula) {
+      if (shape.normals.empty()) return Vec{};
+      const Vec m = shape.normals[corner[0]] * (1 - hit.b - hit.c) + shape.normals[corner[1]] * hit.b + shape.normals[corner[2]] * hit.c;
+      const Vec more = (shape.normals[corner[1]] - shape.normals[corner[0]]) * d[0] + (shape.normals[corner[2]] - shape.normals[corner[0]]) * d[1];
+      const Vec w = body.place.normal(m), change = body.place.normal(more);  // of w / |w|, to first order
+      if (!(dot(w, w) > 0)) return Vec{};
+      const Vec one = unit(w);
+      return (change - one * dot(one, change)) / length(w) * side;
+    }
+    const Formula::At there = shape.formula->at(o.place[0] + d[0], o.place[1] + d[1]);
+    return finite(there.normal) ? (unit(body.place.normal(there.normal)) - o.n) * side : Vec{};
+  };
+  t.normal_x = turned(dx), t.normal_y = turned(dy);
+  for (std::size_t set = 0; set < 2; ++set) {
+    if (shape.formula) {
+      if (set) break;
+      const auto& d = shape.domain;
+      t.uv[0] = {(o.place[0] - d[0]) / (d[1] - d[0]), (o.place[1] - d[2]) / (d[3] - d[2])};
+      t.uv_x[0] = {dx[0] / (d[1] - d[0]), dx[1] / (d[3] - d[2])}, t.uv_y[0] = {dy[0] / (d[1] - d[0]), dy[1] / (d[3] - d[2])};
+      continue;
+    }
+    const auto& uvs = shape.uvs[set];
+    if (uvs.empty()) continue;
+    for (std::size_t k = 0; k < 2; ++k) {
+      const double p = uvs[corner[0]][k], q = uvs[corner[1]][k] - p, r = uvs[corner[2]][k] - p;
+      t.uv[set][k] = p + q * hit.b + r * hit.c, t.uv_x[set][k] = q * dx[0] + r * dx[1], t.uv_y[set][k] = q * dy[0] + r * dy[1];
+    }
+  }
+  const auto mixed = [&](const auto& of) { return of[corner[0]] * (1 - hit.b - hit.c) + of[corner[1]] * hit.b + of[corner[2]] * hit.c; };
+  if (!shape.colors.empty()) t.color = mixed(shape.colors);
+  if (!shape.alphas.empty()) t.alpha = mixed(shape.alphas);
+  if (!shape.tangents.empty()) t.tangent = unit(body.place.direction(mixed(shape.tangents))), t.hand = (mixed(shape.turns) < 0) != (body.place.determinant() < 0) ? -1 : 1;
+  return t;
+}
+
 Stage::Spot Stage::spot(const Meeting& hit, const Vec& v, const Eye& eye) const {
   const Body& body = world_.bodies[hit.body];
   const Shape& shape = *body.shape;
@@ -1253,22 +1355,11 @@ Stage::Spot Stage::spot(const Meeting& hit, const Vec& v, const Eye& eye) const 
   }
   const auto& corner = shape.triangles[hit.triangle->index];
   const auto mixed = [&](const auto& of) { return of[corner[0]] * (1 - hit.b - hit.c) + of[corner[1]] * hit.b + of[corner[2]] * hit.c; };
-  const auto front = [&](const Vec& own) { return unit(body.place.normal(own)); };
-  Vec p = mixed(shape.points), n, g = cross(shape.points[corner[1]] - shape.points[corner[0]], shape.points[corner[2]] - shape.points[corner[0]]);
-  n = g;
-  double value = 0;
-  if (shape.formula) {
-    const auto &a = shape.places[corner[0]], &b = shape.places[corner[1]], &c = shape.places[corner[2]];
-    const auto along = [&](std::size_t k) { return a[k] * (1 - hit.b - hit.c) + b[k] * hit.b + c[k] * hit.c; };
-    s.place = {along(0), along(1)};
-    const Formula::At at = shape.formula->at(s.place[0], s.place[1]);
-    if (finite(at.point) && finite(at.normal)) p = at.point, n = g = at.normal, value = at.value;
-  } else {
-    if (!shape.normals.empty())
-      if (const Vec m = mixed(shape.normals); dot(m, m) > 0) n = m;
-    if (!shape.values.empty()) value = mixed(shape.values);
-  }
-  p = body.place.point(p), g = front(g), n = front(n);
+  const On o = on(body, hit);
+  Vec n = o.n, g = o.g;
+  const Vec p = o.p;
+  const double value = o.value;
+  s.place = o.place;
   // The surface's two ways square to `up`: in which its u grows, and on whose side its v does. False where u has no way there.
   const auto ways = [&](const Vec& up, Vec& along, Vec& beside) {
     double turn = 1;
@@ -1304,6 +1395,10 @@ Stage::Spot Stage::spot(const Meeting& hit, const Vec& v, const Eye& eye) const 
   g = g * side, n = n * side, coat_normal = coat_normal * side;
 
   s.eye = eye, s.body = hit.body, s.at = p + g * (1e-9 * (1 + largest(p))), s.g = g, s.kept = lobes_[hit.body].get();
+  if (body.written) {
+    made_of(s, body.written->at(told(body, hit, o, v, eye)), n, v);
+    return s;
+  }
   s.color = body.palette ? body.palette->color(value, body.color) : shape.colors.empty() ? body.color : body.color * mixed(shape.colors);
   s.emission = body.emission;
   double metalness = body.metalness, drawn = std::clamp(body.anisotropy, 0.0, 1.0), sheen_roughness = body.sheen_roughness;
@@ -1418,6 +1513,26 @@ void Stage::laid_over(Spot& s, const Body& body, const Vec& coat_normal, const V
   for (double& c : s.chosen) c /= all;
 }
 
+void Stage::made_of(Spot& s, const Answered& a, const Vec& n, const Vec& v) const {
+  const auto unit_range = [](double x) { return std::clamp(x, 0.0, 1.0); };
+  s.color = lit_in(world_.primaries, a.base), s.emission = lit_in(world_.primaries, a.light), s.shaded = unit_range(a.shaded);
+  s.emission = {std::max(s.emission.x, 0.0), std::max(s.emission.y, 0.0), std::max(s.emission.z, 0.0)};
+  Vec to = n;
+  if (a.normal && dot(*a.normal, *a.normal) > 0) {
+    to = unit(*a.normal);
+    if (constexpr double least = 0.01; dot(to, v) < least) {  // turned back towards who looks
+      const Vec beside = to - v * dot(to, v);
+      to = dot(beside, beside) > 0 ? v * least + unit(beside) * std::sqrt(1 - least * least) : v;
+    }
+  }
+  // Slopes that differ within what was averaged widen the lobe.
+  const double r = unit_range(a.roughness), alpha = r * r;
+  s.roughness = a.spread > 0 && a.normal ? std::sqrt(std::sqrt(std::min(alpha * alpha + a.spread, 1.0))) : r;
+  s.own.emplace(s.roughness, *widths_);
+  made_of(s, to, v, unit_range(a.metalness));
+  if (a.alone) s.matte = s.f0 = s.bounce = {};
+}
+
 Stage::Seen Stage::see(double x, double y, double aspect, const Point& point, const Search& search, std::vector<Layer>* layers) const {
   const Camera& cam = world_.camera;
   const double across = ((2 * x - 1) * aspect / 2 - cam.shift[0]) * cam.height, up = ((1 - 2 * y) / 2 - cam.shift[1]) * cam.height;
@@ -1445,7 +1560,7 @@ Stage::Seen Stage::see(double x, double y, double aspect, const Point& point, co
       const auto& p = body.shape->points;
       if (!(dot(body.place.normal(cross(p[t[1]] - p[t[0]], p[t[2]] - p[t[0]])), ray.along) < 0)) return;
     }
-    const double o = seen_opacity(body, m, eye);
+    const double o = seen_opacity(body, m, -unit(ray.along), eye);
     if (!(o > 0)) return;
     met.push_back({m.at, body.node, m.body, false, m, 0, 0, o});
     if (o >= 1) reach = end = std::min(end, m.at * (1 + kSame));
