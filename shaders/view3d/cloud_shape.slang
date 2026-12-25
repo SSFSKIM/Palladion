@@ -3,7 +3,8 @@
 //
 // The surface is the balls' common one with heads on it (cloudGrow), the largest a lump wide, on those others half as wide, and
 // so on down to twice a billow, from where the walk goes on; lower where it faces down and where it has stopped growing, which
-// noise says, larger still; and cut at one height, a little ragged, with a round rim.
+// noise says, larger still, and more often low on it and in the wind's lee; and cut at one height, a little ragged, with a
+// round rim.
 #include "cloud.slang"
 
 struct Ball {
@@ -114,22 +115,22 @@ Cell made(Form h, float3 p, Said o, float3 moved) {
             const float tile = 0.25 / h.lump, high = saturate(base / h.high);
             const float3 at = p + h.low - moved, q = at * tile + h.seed;
             const float2 wide = cloudBillows(g.noise, g.linear, q * 0.21 + float3(0.3, 0.6, 0.1));
-            const float grows = saturate(1.5 * wide.x - 0.3 + 0.5 * (high - 0.5) + 0.3 * o.out.z);
-            torn = saturate(torn + h.torn * smoothstep(0.65, 0.2, grows) * smoothstep(0.75, 0.25, high) * (1.0 - o.sheet));
+            float3 out = normalize(o.out);
+            const float grows = saturate(1.5 * wide.x - 0.25 + 0.5 * (high - 0.5) + 0.3 * out.z - 0.2 * dot(out.xy, h.wind));
+            torn = saturate(torn + h.torn * smoothstep(0.75, 0.15, grows) * lerp(1.0, 0.6, high) * (1.0 - o.sheet));
             float2 a = cloudBillows(g.noise, g.linear, q);
             if (o.sheet > 0.01) {
                 const float3 drawn = at - float3(h.wind, 0.0) * (0.85 * dot(at.xy, h.wind));
                 a = lerp(a, cloudBillows(g.noise, g.linear, drawn * (1.6 * tile) + float3(0.4, 0.2, 0.9) + h.seed), o.sheet);
             }
-            const float much = o.lumpsTorn.x * lerp(0.35, 1.0, smoothstep(-0.6, 0.2, o.out.z)) * lerp(0.6, 1.1, grows);
+            const float much = o.lumpsTorn.x * lerp(0.25, 1.0, smoothstep(-0.6, 0.2, out.z)) * lerp(0.7, 1.1, grows);
             const float3 drawn = float3(h.wind, 0.0) * sqrt(0.85 * o.sheet);
-            float3 out = normalize(o.out);
-            float size = h.lump;
-            for (uint k = 0u; size > 1.5 * h.billow; ++k, size *= 0.5)
-                cloudGrow(g.noise, g.linear, at + h.seed * (size * float(CLOUD_HEADS)), under, out, size, kHigh * much * (1.0 - torn), kRise, 1.0, drawn, k);
-            under += 0.5 * h.billow - a.y * torn * kTear * h.lump * much;  // the walk's heads take away
+            float size = h.lump, heads = kHigh * much * cloudRound(torn);
+            for (uint k = 0u; size > 1.5 * h.billow; ++k, size *= 0.5, heads *= kLower)
+                cloudGrow(g.noise, g.linear, at + h.seed * (size * float(CLOUD_HEADS)), under, out, size, heads, kRise, 1.0, drawn, k);
+            under += 0.5 * h.billow - a.y * cloudThreads(torn) * kTear * h.lump * much;  // the walk's heads take away
             const float rim = 0.35 * h.lump;
-            base = 1.4 * base + ((a.y - 0.5) + (wide.y - 0.5)) * 0.5 * h.lump;
+            base = 1.4 * base + ((a.y - 0.5) + (wide.y - 0.5)) * 0.2 * h.lump;
             const float meet = max(rim - abs(under - base), 0.0) / rim;
             under = min(under, base) - 0.25 * meet * meet * rim;
         }

@@ -63,10 +63,11 @@ float3 cloudWay(Cloud c, float3 way) { return float3(dot(c.own[0].xyz, way), dot
 // added up on the first surface instead stand beside each other like the teeth of a saw.
 static const uint CLOUD_TILE = 128u, CLOUD_TILES_ACROSS = 16u, CLOUD_RIM = CLOUD_TILE + 2u, CLOUD_ROWS = CLOUD_RIM * (CLOUD_TILE / CLOUD_TILES_ACROSS), CLOUD_HEADS = 6u;
 static const float2 kCloudNoiseTexel = 1.0 / float2(float(CLOUD_RIM * CLOUD_TILES_ACROSS), float(2u * CLOUD_ROWS));
-static const float kHigh = 0.85;       // how high a head may stand, for its size
+static const float kHigh = 1.0, kLower = 0.8;  // how high the largest heads may stand, for their size; and each smaller size, of that
 static const float kHeadsMean = 0.51;  // of that, on the mean
-static const float kSoft = 0.1, kTornSoft = 6.0;  // in billows: the least depth over which it comes to its whole thickness; and how much more that is where it is torn
-static const float kFray = 0.2;        // in billows: how far the last unevenness goes, and thrice as far where it is torn
+static const float kTornSoft = 8.0, kDownSoft = 2.2;  // over how much more depth it comes to its whole thickness where it is torn, and where it faces down
+static const float kFray = 0.15;       // in billows: how far the last unevenness goes, and five times as far in threads
+static const float kDownFray = 0.3;    // of that, and of the small heads, where it faces down
 static const float kFrayed = 3.0;      // the billows a tile of that is long
 static const float kFine = 0.05;       // in billows: there is nothing smaller
 static const float kFree = 0.35;       // of a way that the form or the noise says is far: how much of it is safe
@@ -101,6 +102,10 @@ void cloudGrow(DescriptorHandle<Texture2D<float4>> noise, DescriptorHandle<Sampl
     const float3 now = normalize(out - slope);
     under *= max(dot(out, now), 0.5), out = now;
 }
+// A cloud's edge isn't of one kind. Where it grows (0) it is all round heads; where it has stopped it sinks into itself and gets
+// smooth and soft; and what is going (1) is threads.
+float cloudRound(float torn) { return 1.0 - smoothstep(0.0, 0.7, torn); }
+float cloudThreads(float torn) { return smoothstep(0.4, 1.0, torn); }
 // How much one sees of heads of a size, where what is `wide` is as small as one sees.
 float cloudSeen(float wide, float size) { return saturate(2.0 - 2.5 * wide / size); }
 struct CloudShapes {
@@ -127,8 +132,9 @@ struct CloudShapes {
             const float4 m = mood.SampleLevel(linear, at, 0.0);
             torn = lerp(m.x, m.z, t), thin = lerp(m.y, m.w, t), thin *= thin;
         }
-        const float soft = c.soft * (1.0 + kTornSoft * torn * torn), eaten = 1.5 * kHigh + kFray * (0.5 + 2.5 * torn);
-        if (q > eaten + soft) return float2(thin, (q - eaten - soft) * kFree * billow);
+        const float heads = kHigh * kLower * kLower * kLower * cloudRound(torn), threads = cloudThreads(torn);
+        const float most = c.soft * (1.0 + kTornSoft * torn * torn), eaten = (1.0 + 0.5 * kLower) * heads + kFray * lerp(1.0, 5.0, threads) + kDownSoft * most;
+        if (q > eaten) return float2(thin, (q - eaten) * kFree * billow);
         // The heads of the form get smaller ones on them. None stands farther out than the form.
         const float2 x = form.SampleLevel(linear, at + float2(one.x, 0.0), 0.0), y = form.SampleLevel(linear, at + float2(0.0, one.y), 0.0);
         const float3 in = float3(lerp(x.x, x.y, t) - q, lerp(y.x, y.y, t) - q, v.y - v.x) * billow;
@@ -141,16 +147,16 @@ struct CloudShapes {
             p -= lerp(moved.SampleLevel(linear, of * one, 0.0).xyz, moved.SampleLevel(linear, next * one, 0.0).xyz, t);
         }
         p = p * c.billows + c.seed, wide *= c.billows;
-        const float high = kHigh * (1.0 - torn), one = cloudSeen(wide, 1.0), two = cloudSeen(wide, 0.5), last = cloudSeen(wide, 0.25);
+        const float down = smoothstep(0.1, -0.6, out.z), high = heads * lerp(1.0, kDownFray, down), one = cloudSeen(wide, 1.0), two = cloudSeen(wide, 0.5), last = cloudSeen(wide, 0.25);
         if (one > 0.0) cloudGrow(noise, linear, p, under, out, 1.0, high, 1.0, one, float3(0), 3u);
         else under -= (1.0 - kHeadsMean) * high;
-        if (two > 0.0) cloudGrow(noise, linear, p, under, out, 0.5, high, 1.0, two, float3(0), 4u);
-        else under -= 0.5 * (1.0 - kHeadsMean) * high;
-        const float fray = kFray * (0.5 + 2.5 * torn);
+        if (two > 0.0) cloudGrow(noise, linear, p, under, out, 0.5, kLower * high, 1.0, two, float3(0), 4u);
+        else under -= 0.5 * (1.0 - kHeadsMean) * kLower * high;
+        const float soft = most * lerp(1.0, kDownSoft, down), fray = kFray * lerp(lerp(1.0, kDownFray, down), 5.0, threads);
         if (under <= -fray) return float2(0.0, -(under + fray) * kFree * billow);
         if (last > 0.0) {
             const float2 b = cloudBillows(noise, linear, p / kFrayed);
-            under -= lerp(0.5 - b.x, b.y - 0.4, torn) * last * 2.0 * fray;
+            under -= lerp(0.5 - b.x, b.y - 0.4, threads) * last * fray;
         }
         return float2(thin * smoothstep(0.0, soft, under), max(under - soft - fray, 0.0) * kFree * billow);
     }

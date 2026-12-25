@@ -82,6 +82,17 @@ struct Builder {
     return Life::of(age, born, full, frays, frays + lasts);
   }
 
+  /// Torn bits beside it, in small crowds, most of them low: what has come off it and is going.
+  void shreds(int many, float wide, float high, float least, float most) {
+    V at{};
+    for (int k = 0; k < many; ++k) {
+      const bool next = k % 3 == 0;
+      const float angle = lot(0, 2 * kPi), far = .5f * wide * lot(1, 1.2f), up = high * lot(.05f, .6f), east = lot(-1, 1), north = lot(-1, 1), radius = wide * lot(least, most);
+      if (next) at = round(angle, far) + V{0, 0, up};
+      const float thin = lot(.12f, .4f);
+      ball(life(.4f, .8f), next ? at : at + V{east, north, .3f * east} * (2.2f * most * wide), radius, .55f, 1, 1, thin);
+    }
+  }
   /// A stack of balls that rises from `at` to `top`, and leans, with bulges on it; its head is round and a little wider than what bears it.
   /// Younger, it is as far below as its head still has to come, and stands in the base; older, it is drawn out.
   void turret(V at, float radius, float top, V lean, int bulges, float least, const Life& l) {
@@ -120,10 +131,7 @@ void fair(Builder& b, float wide, float high) {
     const V at = head ? b.across * (hand * wide * (first + (k == 0 ? 0 : k == 1 ? .21f : -.24f) + .04f * by_lot)) + b.along * (wide * .05f * by_lot) : b.round(angle, far * (.5f * wide - radius));
     b.turret(at, std::min(radius, .55f * top + .1f * radius), top, lean, 6, .25f, k == 0 ? b.life(0, .05f) : b.life(.05f, .5f));
   }
-  for (int k = 0; k < 5; ++k) {  // torn bits beside it
-    const float angle = b.lot(0, 2 * kPi), radius = wide * b.lot(.03f, .07f), far = .5f * wide * b.lot(.95f, 1.15f), up = high * b.lot(.1f, .4f);
-    b.ball(b.life(.4f, .8f), b.round(angle, far) + V{0, 0, up}, radius, .6f, 1, 1, .1f);
-  }
+  b.shreds(12, wide, high, .02f, .06f);
 }
 
 /// The life of its tallest turret.
@@ -147,6 +155,7 @@ Life towering(Builder& b, float wide, float high, V lean, float slim) {
     const float up = .05f * high * b.lot(.2f, 1), flat = b.lot(.5f, .8f), torn = b.lot(0, .55f);
     b.ball(b.life(0, .4f), b.round(angle, far * wide) + V{0, 0, up}, radius, flat, 1, torn);
   }
+  b.shreds(10, wide, .5f * high, .012f, .035f);
   return tallest;
 }
 
@@ -163,7 +172,7 @@ void storm(Builder& b, float wide, float high, std::array<float, 2> way) {
     b.ball(tower, head + V{x * wide, y * wide, high * up - .6f * radius} + risen, radius, 1, 1, 0, 1, 0, risen);
   }
   const float length = wide * lot(1.3f, 1.9f), fan = lot(.3f, .5f), wave = lot(0, 2 * kPi);
-  constexpr int kRim = 34, kSheet = 170;
+  constexpr int kRim = 34, kSheet = 187;
   // Half as thick as this at each place down the wind: a wedge, thickest at the tower, flat above.
   const float deep = high * lot(.11f, .16f);
   const auto half = [&](float on) { return mix(deep, .012f * high, std::pow(on, .7f)); };
@@ -174,14 +183,23 @@ void storm(Builder& b, float wide, float high, std::array<float, 2> way) {
     const V out = wind * (std::cos(t) * far * .8f) + side * ((k & 1 ? -1.15f : 1.15f) * std::sin(t) * far);
     b.ball(ice, head + out * on_way + V{0, 0, high * up}, radius, flat, .9f, 0, .9f, 0, out * (on_way - 1));
   }
-  for (int k = 0; k < kSheet; ++k) {  // down the wind it grows thinner and smoother, and ends in threads
-    const float on = float(k) / float(kSheet - 1), over = 2 * std::fmod(float(k) * .618034f + lot(0, .1f), 1.f) - 1, thick = std::sqrt(on);
-    const float radius = wide * mix(.17f, .12f, on) * lot(.85f, 1.2f), tall = half(on) * (1 - .5f * over * over) * lot(.85f, 1.1f);
-    const float broad = wide * (.34f + fan * on) - .7f * radius, reach = 1 - .45f * over * over;
+  // Down the wind it grows thinner and smoother, spreads and bends, and ends in threads of uneven length.
+  constexpr int kStrands = 11;
+  std::array<float, kStrands> reach{}, bend{};
+  for (int k = 0; k < kStrands; ++k) {
+    const float over = 2 * float(k) / float(kStrands - 1) - 1;
+    reach[std::size_t(k)] = (1 - .4f * over * over) * lot(.6f, 1.1f), bend[std::size_t(k)] = .12f * wide * lot(-1, 1);
+  }
+  const float turns = .25f * wide * lot(-1, 1);
+  for (int k = 0; k < kSheet; ++k) {
+    const std::size_t of = std::size_t(k * 7 % kStrands);
+    const float on = float(k) / float(kSheet - 1), over = std::clamp(2 * (float(of) + lot(-.4f, .4f)) / float(kStrands - 1) - 1, -1.f, 1.f);
+    const float radius = wide * mix(.17f, .09f, on) * lot(.85f, 1.2f), tall = half(on) * (1 - .5f * over * over) * lot(.85f, 1.1f);
+    const float broad = wide * (.34f + fan * on) - .7f * radius;
     const float up = high * (kTop + .01f * on) - tall * lot(1, 1.08f);
-    const V out = wind * (length * on * reach) + side * (over * broad);
-    b.ball(ice, head + out * on_way + wind * (-.1f * wide) + V{0, 0, up}, radius, tall / radius, mix(.6f, .25f, unit(3 * on)), mix(0, .9f, unit(1.4f * on + .5f * (std::abs(over) - .6f))),
-           mix(.8f, .06f, thick), unit(4 * on), out * (on_way - 1));
+    const V out = wind * (length * on * reach[of]) + side * (over * broad + (turns + bend[of]) * on * on);
+    b.ball(ice, head + out * on_way + wind * (-.1f * wide) + V{0, 0, up}, radius, tall / radius, mix(.7f, .3f, unit(2 * on)), mix(0, .95f, unit(1.3f * on + .5f * (std::abs(over) - .6f))),
+           .8f * std::pow(1 - .93f * on, 1.6f), unit(2.5f * on), out * (on_way - 1));
   }
 }
 }  // namespace

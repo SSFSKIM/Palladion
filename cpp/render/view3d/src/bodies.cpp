@@ -112,7 +112,7 @@ struct CloudRecord {
 static_assert(sizeof(CloudRecord) == 160);
 constexpr U kSuns = 2, kPanels = 4;
 constexpr double kHeads = 6;  // cloud.slang's CLOUD_HEADS
-constexpr float kSoft = .1f;  // and kSoft
+constexpr float kSoft = .1f;  // in billows: the least depth over which a cloud comes to its whole thickness
 struct Lamps {
   float overhead[3];
   U suns;
