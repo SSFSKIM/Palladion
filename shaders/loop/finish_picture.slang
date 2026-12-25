@@ -108,17 +108,24 @@ float3 turned(float4 rows[3], float3 v) {
 // How a screen whose brightest is `peak` times white shows light above white: up to white nothing changes. What is brighter runs
 // over a little into the other channels, and then each channel bends towards the peak by itself: a flame goes from orange
 // through yellow to white, and paper to white. A channel below nothing, as a strong colour's is once it is more saturated,
-// starts from nothing. In the output's own primaries, so that a colour which only they can show is not taken for light above
-// white.
+// starts from nothing. Just above white, where a painter's cream would so turn to lemon, half of the way is that of the colour
+// itself, which only pales as it brightens; that share is gone where a light is several times white. In the output's own
+// primaries, so that a colour which only they can show is not taken for light above white.
 float3 shownLight(float3 light, float peak) {
-    const float over = min(max(max(light.x, light.y), light.z), 65504.0) - 1.0;
+    const float most = min(max(max(light.x, light.y), light.z), 65504.0), over = most - 1.0;
     if (!(over > 0.0)) return light;
-    const float3 past = max(light, 0.0) + 0.035 * over * exp2(over * (-1.4426950409 / 40.0)) - 1.0;
+    const float3 there = max(light, 0.0), past = there + 0.035 * over * exp2(over * (-1.4426950409 / 40.0)) - 1.0;
     const float room = peak - 1.0;
     // A screen whose peak is white shows nothing past it, and what is fixed to the frame lies over what is shown.
-    if (!(room > 0.0)) return 1.0 + min(past, 0.0);
-    return 1.0 + float3(past.x > 0.0 ? room * past.x / (room + past.x) : past.x, past.y > 0.0 ? room * past.y / (room + past.y) : past.y,
-                        past.z > 0.0 ? room * past.z / (room + past.z) : past.z);
+    float3 each = 1.0 + min(past, 0.0);
+    float top = 1.0;
+    if (room > 0.0) {
+        each = 1.0 + float3(past.x > 0.0 ? room * past.x / (room + past.x) : past.x, past.y > 0.0 ? room * past.y / (room + past.y) : past.y,
+                            past.z > 0.0 ? room * past.z / (room + past.z) : past.z);
+        top += room * over / (room + over);
+    }
+    const float3 held = top * lerp(float3(1.0), min(there / most, 1.0), exp2((most / top - 1.0) * (-0.35 * 1.4426950409)));
+    return each + (0.5 * exp2(over * (-1.4426950409 / 3.0))) * (held - each);
 }
 
 // What is seen of an encoded colour: what the screen cannot show, of either side, is not there for what lies over it.
