@@ -8,6 +8,7 @@
 #include "around.h"
 #include "corpus.h"
 #include "palladion/scene/bridge.h"
+#include "palladion/scene/cutting.h"
 
 namespace palladion::scene::test {
 namespace {
@@ -201,6 +202,40 @@ TEST(SceneAround, ACutterThatSweepsMovesItsBody) {
     EXPECT_EQ(seen.draw(1).cut_by, names ? std::vector<std::uint32_t>{0} : std::vector<std::uint32_t>{});
     ir::Diagnostics why;
     EXPECT_EQ(Worker(o).describe(90, {1}, why)->digest, d[90]->digest);
+  }
+}
+
+// A cutter that goes along with its body, through a tree that turns and moves, lies in it the same in every frame, to far less
+// than binary32 tells; one that slides ever so slowly is seen to.
+TEST(SceneCutters, WhatGoesAlongLiesTheSame) {
+  for (const bool slides : {false, true}) {
+    Room s;
+    const auto car = s.group(), n = s.thing(300, 20, 1);
+    auto& nodes = s.pkg->composition->nodes;
+    nodes[n]->parent = std::int32_t(car);
+    s.base(car, P::Scale, constant({.37, .37, .37}));
+    s.tween(car, P::Rotation, s.span(0, 60), constant({0, 0, 0, 1}), constant({0, 0, 1, 0}));
+    s.tween(car, P::Translation, s.span(60, 60), constant({0, 0, 0}), constant({900, 5, 0}));
+    S::NodeKindUnion k;
+    k.Set(S::CutterT{});
+    const auto cutter = s.add(std::move(k), n, "HalfSpace");
+    s.base(cutter, P::Rotation, constant({.5, .5, .5, .5}));
+    if (slides) s.slide(cutter, 0, 120, {0, 0, 0}, {.0001, 0, 0});
+    nodes[n]->cut_by = {cutter};
+    const auto o = s.open(120);
+    Worker w(o);
+    std::optional<CutterPlace> first;
+    for (std::int64_t f = 0; f < 120; f += 7) {
+      ir::Diagnostics why;
+      const auto d = w.describe(f, {2}, why);
+      ASSERT_TRUE(d) << messages(why);
+      const Draw3& body = d->scene3->draw(1);
+      const auto now = into_cutter(d->scene3->cutters[0], body, 0);
+      ASSERT_TRUE(now);
+      if (!first) first = now;
+      EXPECT_EQ(cutters_slide(*d), slides) << f;
+      for (std::size_t i = 0; i < 12 && !slides; ++i) EXPECT_NEAR((*now)[i], (*first)[i], 1e-12) << f << ", " << i;
+    }
   }
 }
 

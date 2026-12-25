@@ -347,7 +347,7 @@ eval::Mat4 Writer::relative(const eval::Mat4& m) const {
   return r;
 }
 
-Pose Writer::pose(const Scene& sc, std::uint32_t i) const {
+eval::Mat4 Writer::placed(const Scene& sc, std::uint32_t i) const {
   const std::int32_t over = prep(i).copied;
   eval::Mat4 m = world(at(sc, over >= 0 ? std::uint32_t(over) : i), Reader::W9);
   if (over >= 0) {  // the Copies' own, from where its places are counted
@@ -355,6 +355,12 @@ Pose Writer::pose(const Scene& sc, std::uint32_t i) const {
     std::copy_n(prep(std::uint32_t(over)).copies->places->placing->origin.data(), 3, from.data() + 12);
     m = eval::multiply(m, from);
   }
+  return m;
+}
+static CutterPlace exact_of(const eval::Mat4& m) { return {m[0], m[1], m[2], m[4], m[5], m[6], m[8], m[9], m[10], m[12], m[13], m[14]}; }
+
+Pose Writer::pose(const Scene& sc, std::uint32_t i) const {
+  const eval::Mat4 m = placed(sc, i);
   Pose p;
   for (std::size_t k = 0; k < 16; ++k) p.turn[k] = f32(m[k]);
   p.turn[12] = p.turn[13] = p.turn[14] = 0;
@@ -399,6 +405,8 @@ static void hold(eval::Bounds& box, const eval::Bounds& at) {
 
 void Writer::sections_at(const Scene& sc) {
   for (std::uint32_t i : own3_) poses3_.push_back(pose(sc, i));
+  if (!o_.cutters.empty())
+    for (std::uint32_t i : own3_) exacts3_.push_back(prep(i).cut_by.empty() ? CutterPlace{} : exact_of(placed(sc, i)));
   if (boxes_) {
     boxes3_.resize(own3_.size());
     for (std::size_t j = 0; j < own3_.size(); ++j) hold(boxes3_[j], node(sc, own3_[j]).local_bounds);
@@ -427,6 +435,7 @@ void Writer::sections_at(const Scene& sc) {
     for (std::size_t c = 0; c < o_.cutters.size(); ++c) {
       const std::uint32_t i = o_.cutters[c];
       cutters3_[c].place.push_back(node(sc, i).visible ? pose(sc, i) : Pose{});
+      cutters3_[c].exact.push_back(node(sc, i).visible ? exact_of(placed(sc, i)) : CutterPlace{});
     }
   }
 }
@@ -3180,6 +3189,7 @@ const Standing<Shown3>* Writer::shared_run3(std::uint32_t x) {
       std::optional<Draw3> d = draw3d(sc, i);
       if (!d) continue;
       d->model.push_back(pose(sc, i));
+      if (!d->cut_by.empty()) d->exact.push_back(exact_of(placed(sc, i)));
       if (d->kind == Draw3::Kind::Kernel) kernel_slice(sc, i, d->kernel.params);
       if (const std::int32_t over = prep(i).copied; over >= 0) {
         auto at = std::find_if(rows.begin(), rows.end(), [&](const auto& r) { return r.first.node == std::uint32_t(over); });
@@ -3266,7 +3276,7 @@ void Writer::tier1_opening(const Scene& s0) {
 }
 
 void Writer::tier1_first() {
-  poses3_.clear();
+  poses3_.clear(), exacts3_.clear();
   boxes3_.clear();
   drawn_.clear();
   for (Kernel3& kd : kernels3_) kd.params.clear();
@@ -3343,6 +3353,7 @@ std::shared_ptr<const Scene3> Writer::tier1() {
     for (std::size_t j = 0; j < r.draws.size(); ++j) {
       Draw3& d = r.draws[j];
       // The steps are one where the view-relative matrices are, as the snapshot stores them (collapse).
+      const CutterPlace* const exact = d.cut_by.empty() ? nullptr : exacts3_.data() + at;
       const Pose* own = poses3_.data() + at++;
       bool held = true;
       if (m > 1) {
@@ -3354,6 +3365,10 @@ std::shared_ptr<const Scene3> Writer::tier1() {
       model.reserve(steps);
       for (std::size_t k = 0; k < steps; ++k) model.push_back(own[k * n]);
       d.model = std::move(model);
+      if (exact) {  // which may tell steps apart where the poses don't
+        for (std::size_t k = 0; k < m; ++k) d.exact.push_back(exact[k * n]);
+        if (std::ranges::all_of(d.exact, [&](const CutterPlace& p) { return p == d.exact[0]; })) d.exact.resize(1);
+      }
       hasher.add(d, &r.leaves[j]);
     }
     ++ctx_.counts->runs3.written;
@@ -3365,6 +3380,8 @@ std::shared_ptr<const Scene3> Writer::tier1() {
   if (!t.runs.empty()) {
     for (Cutter& c : cutters3_)
       if (std::ranges::all_of(c.place, [&](const Pose& p) { return same_bits(p, c.place[0]); })) c.place.resize(1);
+    for (Cutter& c : cutters3_)
+      if (std::ranges::all_of(c.exact, [&](const CutterPlace& p) { return p == c.exact[0]; })) c.exact.resize(1);
     t.cutters = std::move(cutters3_);
   }
   for (Density& a : t.densities)

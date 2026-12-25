@@ -225,6 +225,10 @@ def item_of(fn, args, kwargs):
             made = h._list_item(name, args)
         elif isinstance(h, CameraFrame) and callable(getattr(type(cut := h.animate(run_time=0)), name, None)):
             made = getattr(cut, name)(*args, **kwargs)
+        elif isinstance(h, Mobject) and name == "cut_by":
+            from .cuts import line
+
+            made = line(h, args, within=True, **(kwargs or {}))
         elif isinstance(h, Mobject) and hasattr(getattr(type(h), name, None), "_at_line"):
             made = Regrouped if name in _MEMBERS and not h._owns_members() else change(h, name, args, kwargs)
         else:
@@ -870,7 +874,7 @@ def _stands(name: str):
 def _cut_by(h, *cutter, **said):
     from .cuts import line
 
-    return line(h, *cutter, **said)
+    return line(h, cutter, **said)
 
 
 _NAMED = {"become": _become, "cut_by": _cut_by, "set_value": _set_value, "increment_value": _increment_value, "rotate": _rotate,

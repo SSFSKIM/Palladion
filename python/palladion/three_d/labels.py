@@ -86,6 +86,7 @@ class _Place:
     def __init__(self, of, camera, who: str):
         from .copies import Copy
 
+        self.at_rest = None  # a point of the world, which in a scene of flat drawings is one of the layout
         self.node = self.point = self.at = self.there = self.whole = self.copy = None
         self.given: list = []  # nodes of its own, which nothing else brings to the scene
         self.end, self.seen = Tracker(label="end"), Tracker(label="seen")
@@ -103,7 +104,7 @@ class _Place:
         elif _is_point(of):
             self.node = GroupNode(type_name="Spot")
             self.node.translation = tuple(as_point(of, "what a name leads to"))
-            self.point = 0.0, 0.0, 0.0
+            self.point, self.at_rest = (0.0, 0.0, 0.0), of
             self.given.append(self.node)
         elif isinstance(of, Mobject):
             of = vars(of).get("_real", of)
@@ -138,6 +139,10 @@ def _in_frame(camera, node, p) -> tuple:
     return a * p[0] + c * p[1] + e, b * p[0] + d * p[1] + f
 
 
+def _in_space(node) -> bool:
+    return isinstance(node, N.Surface | N.Camera) or node.embedding == N.Node.EMBEDDINGS["planar_in_world"] or any(map(_in_space, node.children))
+
+
 def _has_surface(node) -> bool:
     return hasattr(type(node), "base_color") or any(map(_has_surface, node.children))
 
@@ -169,6 +174,8 @@ class Label(VGroup):
         self.leaders, self.dots, self._under = VGroup(), VGroup(), VGroup()
         for k, p in enumerate(places if plan.stand != "on" else ()):
             much = self._strength(show, [p])
+            if plan.hidden_opacity > 0:  # no leader to what is out of the frame
+                much = much * p.seen.read("value", 1)
             self._lead(k, p, at, side, half, much, ink, dark, child_key)
         _place_words(words, at)
         _strengthen(words, self._strength(show, places))
@@ -354,6 +361,10 @@ class _Plan:
         core = compiler.core
         if core.timeline is None and not core._intervals:  # a still scene: what the build plans is a clip, which has a time
             core.timeline = core.beat(0, label="names", site=self.site)
+        if self.camera.node.parent is None and not any(map(_in_space, core.root.children)):
+            for p in (p for r in rows for p in r._places if p.at_rest is not None):
+                p.node, p.point, p.given = None, None, []
+                p._by_formula(_in_frame(self.camera, self.camera._glass(), as_point(p.at_rest)), 1.0, 0.0)
         for r in rows:
             own = [*r._written(), *(n for p in r._places for n in p.given)]
             core.enroll(*own)

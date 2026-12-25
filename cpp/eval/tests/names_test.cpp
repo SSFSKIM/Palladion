@@ -258,6 +258,35 @@ TEST(Names, ALeaderEndsOnTheFaceOfWhatIsCut) {
   EXPECT_EQ(shown(s), std::vector<bool>{true});
 }
 
+TEST(Names, ACutFaceIsThatOfTheSmallestBodyThere) {
+  // A cube in a cube, both cut through their middles: the leader of the outer one ends on the frame that is left to it.
+  Turning s(60, {{0, 0, 0}, {0, 0, 0}}, 0);
+  const std::uint32_t inner = s.box(0, 1.2);
+  s.entry().names[1]->places[0]->node = inner;
+  S::NodeKindUnion c;
+  c.Set(S::CutterT{});
+  const std::uint32_t cutter = s.add(std::move(c), 0, "HalfSpace");
+  for (const std::uint32_t n : {s.cube, inner}) {
+    s.pkg->composition->nodes[n]->cut_by = {cutter};
+    s.pkg->composition->nodes[n]->kind.AsSurface()->body = true;
+  }
+  for (const auto& n : s.entry().names) n->places[0]->point = nullptr;
+  const auto b = build(s);
+  ASSERT_TRUE(b && b->container);
+  const auto e = evaluator(*b);
+  const EvaluatedScene now = e->evaluate(e->grid().frame_start(30));
+  const double unit = 9.65 / 20;  // of the plane that they are cut in, in the frame
+  const auto reach = [&](std::size_t n) {
+    const auto [x, y] = value(now, s.names[n].end);
+    return std::max(std::fabs(x), std::fabs(y)) / unit;
+  };
+  EXPECT_EQ(value(now, s.names[0].show)[1], 1);
+  EXPECT_EQ(value(now, s.names[1].show)[1], 1);
+  EXPECT_GT(reach(0), 1.2);
+  EXPECT_LT(reach(0), 2.01);
+  EXPECT_LT(reach(1), 1.2);
+}
+
 TEST(Names, CopiesHideAndAreNamed) {
   Turning s(60, {{0, 0, 2}, {0, 0, 2}, {0, 0, 2}, {0, 0, 2}}, 0);
   s.base(s.cube, P::Visible, constant({0}));
@@ -310,6 +339,37 @@ TEST(Names, APlaceByFormula) {
   EXPECT_EQ(value(early, s.names[0].show)[1], 1);
   EXPECT_NEAR(value(early, s.names[0].end)[1], 1, 1e-9);
   EXPECT_EQ(value(late, s.names[0].show)[1], 0);
+}
+
+TEST(Names, WhereACutFallsDecidesNothingAboutTheSeatsAfterIt) {
+  const auto seats = [](double when) {
+    Turning s(120, {{0, 0, 2}, {1, 1, 2}, {-1, -1.5, 2}}, 0);
+    s.entry().stand = S::NameStand::Beside;
+    s.expr_clip(s.eye, P::Translation, s.whole, {s.b.op(ExprOp::Select, s.b.op(ExprOp::Le, s.b.constant(when), s.b.time()), s.b.constant(6), s.b.constant(0)).id, s.b.constant(0).id, s.b.constant(20).id});
+    const auto b = build(s);
+    const auto e = evaluator(*b);
+    const EvaluatedScene now = e->evaluate(e->grid().frame_start(110));
+    std::vector<double> out;
+    for (const Asked& n : s.names)
+      for (const double v : value(now, n.at)) out.push_back(v);
+    return out;
+  };
+  const auto one = seats(1.5), other = seats(1.5 + 1 / 30.);
+  for (std::size_t k = 0; k < one.size(); ++k) EXPECT_NEAR(one[k], other[k], 1e-6) << k;
+}
+
+TEST(Names, APartOutOfTheFrameHasNoLeader) {
+  Turning s(60, {{0, 0, 2}}, 0);
+  s.entry().keeps_hidden = true;
+  s.entry().names[0]->places.push_back(std::make_unique<S::NamePlaceT>());
+  S::NamePlaceT& p = *s.entry().names[0]->places[1];
+  p.node = s.cube, p.point = std::make_unique<S::Vec3>(40, 0, 0), p.end = s.planned(), p.seen = s.planned();
+  const std::uint32_t there = p.seen;
+  const auto b = build(s);
+  ASSERT_TRUE(b && b->container);
+  const EvaluatedScene now = evaluator(*b)->evaluate(kFlicksPerSecond);
+  EXPECT_EQ(value(now, s.names[0].seen), (std::array<double, 2>{1, 1}));
+  EXPECT_EQ(value(now, there), (std::array<double, 2>{0, 0}));
 }
 
 TEST(Names, ACutIsNeverDrawnHalfway) {

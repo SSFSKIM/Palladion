@@ -33,11 +33,12 @@ struct Eye {
   Mat4 view{};
   double lens = 0;  // the frame's units for one across, one ahead; of an orthographic one, for one across
   bool flat = false;
+  Vec2 shift{};  // by how much its lens moves the picture
   /// x and y in the frame, and how far ahead.
   std::array<double, 3> sees(const Vec3& p) const {
     const Vec3 q = through(view, p);
     const double k = flat ? lens : lens / std::max(-q[2], 1e-9);
-    return {q[0] * k, q[1] * k, -q[2]};
+    return {q[0] * k + shift[0], q[1] * k + shift[1], -q[2]};
   }
   /// Where the ray to `p` starts.
   Vec3 from(const Vec3& p) const {

@@ -999,6 +999,7 @@ TEST(SceneHashes, ACutIsHashedWhole) {
   another([](Draw3& x) { x.cut_by = {0}; });
   another([](Draw3& x) { x.body = false; });
   another([](Draw3& x) { x.joint = 1; });
+  another([](Draw3& x) { x.exact.resize(1); });
   another([](Draw3& x) { x.cut_color.reset(); });
   another([](Draw3& x) { x.cut_color = Vec3{}; });
   for (const std::size_t c : {0, 1, 2}) another([c](Draw3& x) { (*x.cut_color)[c] += .1f; });
@@ -1013,6 +1014,7 @@ TEST(SceneHashes, ACutIsHashedWhole) {
   with([](Scene3& x) { x.cutters[0].place[0].at[1] = 1e-9; });
   with([](Scene3& x) { x.cutters[0].place[0].turn[5] = 1; });
   with([](Scene3& x) { x.cutters[0].place.push_back(x.cutters[0].place[0]); });
+  with([](Scene3& x) { x.cutters[0].exact.resize(2); });
   with([](Scene3& x) { x.cutters.push_back(x.cutters[0]); });
 }
 

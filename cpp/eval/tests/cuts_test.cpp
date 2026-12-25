@@ -59,6 +59,12 @@ TEST(Cuts, WhatCannotBeCutIsRefusedByName) {
       {"twice", [](Opened& s) { s.node(s.solid).cut_by = {s.cutters[0], s.cutters[0]}; }, "CUT_INVALID"},
       {"no earlier Surface with a body", [](Opened& s) { s.node(s.solid).kind.AsSurface()->body_with = s.solid; }, "CUT_INVALID"},
       {"no earlier Surface with a body", [](Opened& s) { s.node(s.solid).kind.AsSurface()->body_with = s.group; }, "CUT_INVALID"},
+      {"which other Cutters act on", [](Opened& s) {  // here none
+         S::NodeKindUnion second = s.node(s.solid).kind;
+         second.AsSurface()->body = false, second.AsSurface()->body_with = s.solid;
+         s.add(std::move(second), std::int32_t(s.group), "Mesh");
+         s.node(s.solid).cut_by = {s.cutters[0]};
+       }, "CUT_INVALID"},
       {"is cut by 5 Cutters", [](Opened& s) {
          s.node(s.group).cut_by = {s.cutters[0], s.cutters[1], s.cutters[2]}, s.node(s.solid).cut_by = {s.cutters[3], s.cutters[4]};
        }, "CUT_UNSUPPORTED", 5},

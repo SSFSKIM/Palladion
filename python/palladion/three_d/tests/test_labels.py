@@ -202,3 +202,28 @@ def test_a_still_scene_has_names_too(pld_ir) -> None:  # noqa: F811
     s.add(ball, s.camera.labels({ball: P.Rectangle(width=1, height=.3, fill_opacity=1)}, edge=False))
     done = pld_ir.build(s)
     assert done.returncode == 0, done.stderr
+
+
+def test_a_flat_drawing_is_named_where_the_moving_frame_sees_it(pld_ir) -> None:  # noqa: F811
+    s = P.Scene()
+    square = P.Square(1, fill_opacity=1).shift(2 * P.LEFT)
+    s.add(square, s.camera.labels({square: P.Rectangle(width=1, height=.3, fill_opacity=1)}, beside=True, edge=False))
+    s.play(s.camera.frame.animate.scale(.5).move_to((-1, 0, 0)), run_time=1)
+    done = pld_ir.build(s)
+    assert done.returncode == 0, done.stderr
+
+
+def test_a_point_of_a_scene_of_flat_drawings_is_one_of_the_layout(pld_ir) -> None:  # noqa: F811
+    s = P.Scene()
+    s.add(P.Square(), s.camera.labels({(1, 1, 0): P.Rectangle(width=1, height=.3, fill_opacity=1)}, edge=False))
+    s.wait(1)
+    done = pld_ir.build(s)
+    assert done.returncode == 0, done.stderr
+    (entry,), c = asked(s)
+    assert entry.Names(0).Places(0).Node() == 0xFFFFFFFF and entry.Names(0).Places(0).At() != 0xFFFFFFFF
+    posed = P.Scene()
+    posed.camera.set(distance=10)
+    posed.add(P.Cube(), posed.camera.labels({(1, 1, 0): P.Rectangle(width=1, height=.3, fill_opacity=1)}, edge=False))
+    posed.wait(1)
+    (entry,), c = asked(posed)
+    assert entry.Names(0).Places(0).Node() != 0xFFFFFFFF

@@ -293,7 +293,7 @@ TEST(Faces, HasNoCracksWithinAChart) {
 TEST(Faces, HasNoCracksBetweenCharts) {
   std::mt19937 rng(5);
   std::uniform_real_distribution<double> any(-1, 1);
-  using P = std::array<float, 3>;
+  using P = Vec3;
   std::size_t open = 0;
   for (int round = 0; round < 24; ++round) {
     const auto shape = Shape(1 + round % 3);

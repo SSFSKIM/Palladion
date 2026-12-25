@@ -18,7 +18,8 @@ constexpr double kPast = 20;        // a unit past the area
 constexpr double kTouch = 40;       // a square unit of another's words, and as much again for any touch
 constexpr double kCross = 3;        // a leader over another
 constexpr double kThrough = 4;      // a leader through another's words
-constexpr double kMark = 2;         // words over another's place, or a leader as good as through it
+constexpr double kMark = 2;         // words over another's place
+constexpr double kPointsAt = 3.5;   // a leader as good as through another's place: it seems to be that one's, and no name is better
 constexpr double kByMark = .16;     // that near
 constexpr double kGlide = 1.2;      // from seat to seat on one side no farther than this a name moves over, in sight
 constexpr double kSmall = 3;        // Stand::On: words past their circle, by their half diagonal over its radius
@@ -129,12 +130,13 @@ void beside(const Take& take, Pieces& out) {
         const double x = p.side > 0 ? q[0] : p.side < 0 ? q[0] - w.width : q[0] - w.width / 2;
         taken[n + o][m] = {true, false, {x, q[1] - w.height / 2, x + w.width, q[1] + w.height / 2}, q, q};
       }
-  std::vector<std::vector<std::size_t>> chosen(n, std::vector<std::size_t>(moments, none));
+  // The seats of each word's stretches, from the moment in which the stretch begins: two may share one.
+  std::vector<std::vector<std::vector<std::size_t>>> chosen(n);
   for (int sweep = 0; sweep < 2; ++sweep)
     for (std::size_t w = 0; w < n; ++w) {
       const Word& word = shot.words[w];
       for (std::size_t m = 0; m < moments; ++m) taken[w][m].there = false;
-      std::fill(chosen[w].begin(), chosen[w].end(), none);
+      chosen[w].clear();
       for (const auto& [first, last] : take.on[w]) {
         const std::size_t from = first / step, until = std::min((last + step - 1) / step, moments);
         std::vector<double> costs;
@@ -164,10 +166,14 @@ void beside(const Take& take, Pieces& out) {
               if (through(p, turn, q.words)) c += kThrough;
               if (q.leads && through(q.from, q.turn, box)) c += kThrough;
             }
-            for (std::size_t o = 0; o < n; ++o)
-              if (o != w && shot.words[o].places.size() && (in(box, at[o][t], .06) || (!on && from_line(at[o][t], p, turn) < kByMark && std::hypot(at[o][t][0] - p[0], at[o][t][1] - p[1]) > kByMark)))
-                for (const auto& [a, b] : take.on[o])
-                  if (t >= a && t < b) c += kMark;
+            for (std::size_t o = 0; o < n; ++o) {
+              if (o == w || shot.words[o].places.empty()) continue;
+              const Vec2& x = at[o][t];
+              const bool under = in(box, x, .06), by = !on && from_line(x, p, turn) < kByMark && std::hypot(x[0] - p[0], x[1] - p[1]) > kByMark;
+              if (!under && !by) continue;
+              for (const auto& [a, b] : take.on[o])
+                if (t >= a && t < b) c += by ? kPointsAt : kMark;
+            }
             costs.push_back(c * dt);
           }
           costs.push_back(kNone * dt);
@@ -175,12 +181,12 @@ void beside(const Take& take, Pieces& out) {
         const auto way = course(costs, choices.size() + 1, kSeatChange);
         for (std::size_t k = 0; k < way.size(); ++k) {
           const std::size_t m = from + k;
-          chosen[w][m] = way[k];
           if (way[k] == none) continue;
           const Vec2 p = at[w][m * step];
           const Seat& s = choices[way[k]];
           taken[w][m] = {true, !on, words_at(p, s, word, on), p, {p[0] + s.x, p[1] + s.y}};
         }
+        chosen[w].push_back(way);
       }
     }
 
@@ -191,11 +197,12 @@ void beside(const Take& take, Pieces& out) {
   };
   std::vector<std::vector<Stay>> stays(n);
   for (std::size_t w = 0; w < n; ++w)
-    for (const auto& [first, last] : take.on[w])
-      for (std::size_t t = first; t < last;) {
-        const std::size_t now = chosen[w][t / step];
+    for (std::size_t r = 0; r < take.on[w].size(); ++r)
+      for (std::size_t first = take.on[w][r].first, last = take.on[w][r].second, t = first; t < last;) {
+        const auto seat = [&, &way = chosen[w][r]](std::size_t at) { return way[std::min(at / step - first / step, way.size() - 1)]; };
+        const std::size_t now = seat(t);
         std::size_t end = t;
-        while (end < last && chosen[w][end / step] == now) ++end;
+        while (end < last && seat(end) == now) ++end;
         if (now != none) {
           const bool after = t > first && !stays[w].empty() && stays[w].back().last == t;
           stays[w].push_back({t, end, now, after, false});

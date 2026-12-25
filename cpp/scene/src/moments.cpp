@@ -477,8 +477,10 @@ std::shared_ptr<const FrameDescription> with_middle(const FrameDescription& two)
     }
     for (Card& c : scene->cards)
       if (c.plane.size() == 2) c.plane.insert(c.plane.begin() + 1, narrow(Between(wide(c.plane[0]), wide(c.plane[1])).at(8))), c.leaf = named(c.leaf);
-    for (Cutter& c : scene->cutters)
+    for (Cutter& c : scene->cutters) {
       if (c.place.size() == 2) c.place.insert(c.place.begin() + 1, Between(c.place[0], c.place[1]).pose(8));
+      c.exact.clear();  // so that a body's are not asked for either: they have no middle
+    }
     scene->middle = true;
     scene->hash = named(two.scene3->hash);
     out->scene3 = std::move(scene);
