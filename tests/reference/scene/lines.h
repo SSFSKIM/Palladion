@@ -38,7 +38,7 @@ struct Line {
 struct Strip {
   double at = 0;           // how deep
   std::uint32_t line = 0;  // which
-  std::uint32_t piece = 0;
+  std::uint32_t piece = 0; // of the line's
   Vec color;               // over sRGB's primaries
   double opacity = 1;
   double thin = 1;         // what is left of its light and its cover, spread over a pixel
@@ -81,11 +81,21 @@ class Lines {
   bool placed(const Piece& piece, double lens_x, double lens_y, Placed& out) const;
   bool off(const Piece& piece, const Placed& p, double x, double y, Off& out) const;
   bool nearest(const Piece& piece, const Placed& p, double x, double y, Off& out) const;
+  /// Beyond an end of a line that isn't round.
+  struct Beyond {
+    std::uint32_t pieces = 0;    // so many from that end on end before the place
+    bool square = false;         // but it is in the square laid on there,
+    std::uint32_t piece = 0;     // by this piece
+    double beside = 0;           // and so far across, as a share of half the width
+  };
+  Beyond beyond(std::uint32_t line, bool last, double x, double y, double lens_x, double lens_y) const;
+  Piece piece(std::uint32_t line, std::uint32_t number) const;
   double width(const Piece& piece, const Placed& p, double s) const;
   std::uint32_t box(std::uint32_t from, std::uint32_t to);
   bool touch(const Strip& a, const Strip& b) const;
   std::vector<Line> lines_;
   std::vector<Corner> corners_;
+  std::vector<std::uint32_t> firsts_;  // of each line its first corner
   std::vector<Piece> pieces_;
   std::vector<Box> boxes_;
   bool perspective_ = true;

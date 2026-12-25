@@ -148,6 +148,27 @@ TEST(ExactLines, EndsAndJoints) {
   EXPECT_EQ(has(l, 4.49, 0), 1); EXPECT_EQ(has(l, 4.51, 0), 0); EXPECT_EQ(has(l, 4.4, 0.4), 1); EXPECT_EQ(has(l, -4.4, -0.49), 1); EXPECT_EQ(has(l, -4.4, -0.51), 0);
   l.cap = Line::Cap::Butt;
   EXPECT_EQ(has(l, 4.01, 0), 0); EXPECT_EQ(has(l, 3.99, 0.49), 1); EXPECT_EQ(has(l, -4.01, 0.3), 0);
+  // Cut as finely as one likes it ends where it ends, with its last point there twice too; and one that is wider further back.
+  for (const Line::Cap cap : {Line::Cap::Butt, Line::Cap::Square}) {
+    l.cap = cap, l.points.clear();
+    for (int k = 0; k <= 80; ++k) l.points.push_back({{-4 + k * 0.1, 0, 0}, 1, kOne});
+    const double out = cap == Line::Cap::Butt ? 0 : 0.5;
+    for (int twice = 0; twice < 2; ++twice) {
+      for (const double side : {-1.0, 1.0}) {
+        EXPECT_EQ(has(l, side * (4.01 + out), 0), 0) << twice;
+        EXPECT_EQ(has(l, side * (4.01 + out), 0.3), 0) << twice;
+        EXPECT_EQ(has(l, side * (3.99 + out), 0.49), 1) << twice;
+        EXPECT_EQ(has(l, side * (3.99 + out), 0.51), 0) << twice;
+      }
+      EXPECT_EQ(has(l, 1.234, 0.4), 1);
+      l.points.push_back(l.points.back()), l.points.insert(l.points.begin(), l.points.front());
+    }
+  }
+  l = line({{{-3, 0, 0}, 3, kOne}, {{3, 0, 0}, 0.2, kOne}}), l.cap = Line::Cap::Butt;
+  EXPECT_EQ(has(l, 2.99, 0), 1); EXPECT_EQ(has(l, 3.01, 0), 0); EXPECT_EQ(has(l, -3.01, 0), 0); EXPECT_EQ(has(l, -2.99, 1.4), 1);
+  // Beyond its end but beside a stretch before it, which turned just before.
+  l = line({{{-3, 0, 0}, 1, kOne}, {{0, 0, 0}, 1, kOne}, {{0, 0.1, 0}, 1, kOne}}), l.cap = Line::Cap::Butt;
+  EXPECT_EQ(has(l, -0.3, 0.3), 1); EXPECT_EQ(has(l, 0.3, 0.2), 0);
   // Round a corner it is there once, and its outside is round; a closed one is there once at its seam as well.
   l.points = {{{-3, 0, 0}, 1, kOne}, {{0, 0, 0}, 1, kOne}, {{0, 3, 0}, 1, kOne}};
   EXPECT_EQ(has(l, 0.3, -0.3), 1); EXPECT_EQ(has(l, 0.4, -0.4), 0); EXPECT_EQ(has(l, -0.2, 0.2), 1); EXPECT_EQ(has(l, -3.1, 0), 0);
@@ -220,6 +241,34 @@ TEST(ExactLines, WhatStandsBeforeThem) {
   expect(at(Stage(w), 0, 0).radiance, {1, 0, 0}, "touching, the earlier");
   w.lines[1].node = 8, w.lines[1].points[0].at.z = w.lines[1].points[1].at.z = 0.9;
   expect(at(Stage(w), 0, 0).radiance, {1, 0, 0}, "the nearer");
+}
+
+TEST(ExactLines, OneBehindAnother) {
+  // Behind an opaque line there is nothing of one that is thin, or that only adds; behind a half opaque one a half.
+  for (const double opacity : {1.0, 0.5})
+    for (const bool covers : {true, false})
+      for (const bool wall : {false, true}) {
+        World w = world({along_x(0, 0, 0.025, kOne * 16), along_x(0, 1, 0.4, {0, 3, 0}, opacity)});
+        w.lines[0].covers = covers;
+        if (wall) w.bodies = {sheet(-1, {}, 5, 5)}, w.bodies[0].emission = {1, 0, 0};
+        const Stage::Seen s = at(Stage(w), 1, 0.03);
+        const double left = 1 - opacity;
+        expect(s.radiance, Vec{0, 3, 0} * opacity + kOne * (4 * left) + Vec{wall ? left * (covers ? 0.75 : 1) : 0, 0, 0}, "what is seen of both");
+        // Each is sent by the share that it would have as wide as it is drawn; the first where it adds, in full.
+        const double near = luminance({0, 3 * opacity, 0}) * s.much / luminance(s.radiance), far = s.much - near;
+        if (wall) expect(s.sent, kOne * s.much, "sent by all of it");
+        else {
+          const double all = opacity + left * (covers ? 0.25 : 0);
+          expect(s.scene, kOne * all, "cover"), expect(s.sent, kOne * (near * all + far * (covers ? all + left * 0.75 : 1)), "by how much it is sent");
+        }
+        // Shown, it adds as much less.
+        w.lines[0].display_referred = true, w.lines[0].points[0].color = w.lines[0].points[1].color = kOne;
+        if (!covers && !wall) expect(at(Stage(w), 1, 0.03).display, kOne * (0.25 * left), "shown");
+      }
+  // Two behind the edge of a wall, one seen past it: the other isn't, though the wall gives way for the first.
+  World w = world({line({{{0.02, -4, 1}, 0.01, kOne * 2}, {{0.02, 4, 1}, 0.01, kOne * 2}}), line({{{-1, -4, 1.5}, 1.98, {0, 0, 1}}, {{-1, 4, 1.5}, 1.98, {0, 0, 1}}})});
+  w.bodies = {sheet(2, {-2, 0, 0}, 2, 5)}, w.bodies[0].emission = {0, 1, 0};
+  expect(at(Stage(w), -0.02, 0.5).radiance, Vec{0, 1, 0} * 0.9 + kOne * 0.2, "over the wall's edge");
 }
 
 TEST(ExactLines, AirAndLightThatIsAdded) {

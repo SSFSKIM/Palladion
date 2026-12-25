@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <stdexcept>
+#include <utility>
 
 #include "world.h"
 
@@ -37,18 +38,22 @@ Lines::Lines(const std::vector<Line>& lines, const Camera& camera)
     const std::uint32_t first = std::uint32_t(corners_.size()), many = std::uint32_t(line.points.size());
     if (line.dot && many != 1) throw std::runtime_error(line.name + ": a point in space is one");
     for (const Line::Point& p : line.points) {
-      if (!finite(p.at) || !finite(p.color) || !std::isfinite(p.width) || !std::isfinite(p.opacity)) throw std::runtime_error(line.name + ": a line's point is not finite");
+      if (!finite(p.at) || !finite(p.color) || !std::isfinite(p.width) || !std::isfinite(p.opacity) || !std::isfinite(p.much)) throw std::runtime_error(line.name + ": a line's point is not finite");
       const Vec in = p.at - camera.place.at;
       // Light goes with its opacity, so what is mixed is the two together.
       corners_.push_back({{dot(in, camera.place.x), dot(in, camera.place.y), -dot(in, camera.place.z)}, std::max(p.width, 0.0), line.encoded ? encoded(p.color) : p.color * p.opacity, p.opacity, p.much});
     }
-    std::uint32_t n = 0;
-    if (many == 1) pieces_.push_back({l, n++, first, first, true, true});
-    const bool round = line.closed && many > 2;
-    for (std::uint32_t k = 0; k + 1 < many; ++k) pieces_.push_back({l, n++, first + k, first + k + 1, !round && k == 0, !round && k + 2 == many});
-    if (round) pieces_.push_back({l, n++, first + many - 1, first, false, false});
+    firsts_.push_back(first);
+    const std::uint32_t pieces = many < 2 ? many : line.closed && many > 2 ? many : many - 1;
+    for (std::uint32_t k = 0; k < pieces; ++k) pieces_.push_back(piece(l, k));
   }
   if (!pieces_.empty()) box(0, std::uint32_t(pieces_.size()));
+}
+
+Lines::Piece Lines::piece(std::uint32_t l, std::uint32_t k) const {
+  const std::uint32_t first = firsts_[l], many = std::uint32_t(lines_[l].points.size());
+  const bool round = lines_[l].closed && many > 2;
+  return {l, k, first + k, first + (k + 1) % many, !round && k == 0, !round && k + 2 >= many};
 }
 
 std::uint32_t Lines::box(std::uint32_t from, std::uint32_t to) {
@@ -130,19 +135,7 @@ bool Lines::nearest(const Piece& piece, const Placed& p, double x, double y, Off
   const auto drawn = [&](double s) { return std::max(width(piece, p, s), pixel_); };
   const auto share = [&](double s) { return std::hypot(px - ux * s, py - uy * s) / (drawn(s) / 2); };
   out.at_a = share(0), out.at_b = share(1);
-  // Beyond an end that isn't round.
-  const double beside = long2 > 0 ? std::fabs(px * uy - py * ux) / std::sqrt(long2) : 0, length = std::sqrt(long2);
-  if (!line.dot && line.cap != Line::Cap::Round)
-    for (const bool last : {false, true}) {
-      if (!(last ? piece.last && p.to == 1 : piece.first && p.from == 0)) continue;
-      const double past = (last ? foot - 1 : -foot) * length;
-      if (!(past > 0) && long2 > 0) continue;
-      if (line.cap == Line::Cap::Butt || !(long2 > 0)) return false;
-      const double half = drawn(last) / 2;
-      if (past > half) return false;
-      (last ? out.at_b : out.at_a) = out.least = beside / half, out.along = last;
-      return out.least < 1;
-    }
+  const double beside = long2 > 0 ? std::fabs(px * uy - py * ux) / std::sqrt(long2) : 0;
   out.least = out.at_a, out.along = 0;
   const auto take = [&](double s) {
     if (const double d = share(s); d < out.least) out.least = d, out.along = s;
@@ -171,8 +164,27 @@ bool Lines::nearest(const Piece& piece, const Placed& p, double x, double y, Off
   return out.least < 1;
 }
 
+Lines::Beyond Lines::beyond(std::uint32_t l, bool last, double x, double y, double lens_x, double lens_y) const {
+  Beyond out;
+  const std::uint32_t many = std::uint32_t(lines_[l].points.size()), pieces = many < 2 ? many : many - 1;
+  bool turned = false;  // a piece with a direction has been met
+  Placed p;
+  for (; out.pieces < pieces; ++out.pieces) {
+    const Piece at = piece(l, last ? pieces - 1 - out.pieces : out.pieces);
+    if (!placed(at, lens_x, lens_y, p) || p.from > 0 || p.to < 1) break;  // parted by the camera's clips
+    const double ux = p.bx - p.ax, uy = p.by - p.ay, length = std::hypot(ux, uy);
+    if (!(length > 0)) continue;  // two points in one place: beyond it is beyond the next
+    const double past = (last ? (x - p.bx) * ux + (y - p.by) * uy : (p.ax - x) * ux + (p.ay - y) * uy) / length;
+    if (!(past > 0)) break;
+    if (std::exchange(turned, true)) continue;
+    const double half = std::max(width(at, p, last), pixel_) / 2, beside = std::fabs((x - p.ax) * uy - (y - p.ay) * ux) / length;
+    if (lines_[l].cap == Line::Cap::Square && past <= half && beside < half) out.square = true, out.piece = at.number, out.beside = beside / half;
+  }
+  return out;
+}
+
 bool Lines::touch(const Strip& a, const Strip& b) const {
-  const Piece &p = pieces_[a.piece], &q = pieces_[b.piece];
+  const Piece p = piece(a.line, a.piece), q = piece(b.line, b.piece);
   constexpr double kTouch = 1e-4;
   return apart(corners_[p.a].at, corners_[p.b].at, corners_[q.a].at, corners_[q.b].at) <= kTouch * std::min(a.at, b.at);
 }
@@ -181,12 +193,13 @@ void Lines::at(double x, double y, double lens_x, double lens_y, std::vector<Str
   out.clear();
   if (pieces_.empty()) return;
   struct Hit {
-    std::uint32_t piece;
+    Piece piece;
     Off off;
   };
   thread_local std::vector<Hit> hits;
+  thread_local std::vector<std::uint32_t> squares;  // the lines at whose square ends the place may be
   thread_local std::vector<std::uint32_t> todo;
-  hits.clear(), todo.assign(1, 0);
+  hits.clear(), squares.clear(), todo.assign(1, 0);
   // The ray, by depth: where it starts on the lens, and its way for a metre of depth.
   const Vec start = perspective_ ? Vec{lens_x, lens_y, 0} : Vec{x * height_, y * height_, 0};
   const Vec way = perspective_ ? Vec{x * height_ - lens_x / focus_, y * height_ - lens_y / focus_, 1} : Vec{0, 0, 1};
@@ -209,21 +222,54 @@ void Lines::at(double x, double y, double lens_x, double lens_y, std::vector<Str
       todo.push_back(here + 1), todo.push_back(b.right);
       continue;
     }
-    for (std::uint32_t k = b.from; k < b.from + b.many; ++k)
-      if (Off o; placed(pieces_[k], lens_x, lens_y, placed_) && off(pieces_[k], placed_, x, y, o)) hits.push_back({k, o});
+    for (std::uint32_t k = b.from; k < b.from + b.many; ++k) {
+      const Piece& piece = pieces_[k];
+      if (Off o; placed(piece, lens_x, lens_y, placed_) && off(piece, placed_, x, y, o)) hits.push_back({piece, o});
+      if ((piece.first || piece.last) && !lines_[piece.line].dot && lines_[piece.line].cap == Line::Cap::Square) squares.push_back(piece.line);
+    }
   }
+  std::sort(squares.begin(), squares.end()), squares.erase(std::unique(squares.begin(), squares.end()), squares.end());
+  const auto by_line = [](const Hit& a, const Hit& b) { return a.piece.line != b.piece.line ? a.piece.line < b.piece.line : a.piece.number < b.piece.number; };
+  std::sort(hits.begin(), hits.end(), by_line);
+  // An end that isn't round leaves off what lies beyond the last point: what the pieces from there on are near to, which all end
+  // before the place. They still tell what hangs together. A square one has its square there.
+  const auto ends = [&](std::uint32_t l, std::size_t from, std::size_t to) {
+    if (lines_[l].dot || lines_[l].cap == Line::Cap::Round || (lines_[l].closed && lines_[l].points.size() > 2)) return;
+    const std::uint32_t many = std::uint32_t(lines_[l].points.size()), pieces = many < 2 ? many : many - 1;
+    for (const bool last : {false, true}) {
+      const Beyond b = beyond(l, last, x, y, lens_x, lens_y);
+      Hit* there = nullptr;
+      for (std::size_t k = from; k < to; ++k) {
+        const std::uint32_t number = hits[k].piece.number;
+        if (last ? pieces - 1 - number < b.pieces : number < b.pieces) hits[k].off.least = 1e300;
+        if (number == b.piece) there = &hits[k];
+      }
+      if (!b.square) continue;
+      Off o{.least = b.beside, .along = double(last), .at_a = 0, .at_b = 0};
+      if (there) there->off = o;
+      else hits.push_back({piece(l, b.piece), o});
+    }
+  };
+  const std::size_t round = hits.size();
+  std::size_t square = 0;
+  for (std::size_t from = 0; from < round;) {
+    const std::uint32_t l = hits[from].piece.line;
+    std::size_t to = from;
+    while (to < round && hits[to].piece.line == l) ++to;
+    for (; square < squares.size() && squares[square] < l; ++square) ends(squares[square], 0, 0);
+    if (square < squares.size() && squares[square] == l) ++square;
+    ends(l, from, to), from = to;
+  }
+  for (; square < squares.size(); ++square) ends(squares[square], 0, 0);
+  if (hits.size() > round) std::sort(hits.begin(), hits.end(), by_line);
   // What of a line hangs together there counts once, by its nearest point.
-  std::sort(hits.begin(), hits.end(), [&](const Hit& a, const Hit& b) {
-    const Piece &p = pieces_[a.piece], &q = pieces_[b.piece];
-    return p.line != q.line ? p.line < q.line : p.number < q.number;
-  });
   const auto joined = [&](const Hit& a, const Hit& b) {
-    const Piece &p = pieces_[a.piece], &q = pieces_[b.piece];
+    const Piece &p = a.piece, &q = b.piece;
     return p.line == q.line && p.b == q.a && !p.last && !q.first && a.off.at_b < 1 && b.off.at_a < 1;
   };
   for (std::size_t from = 0; from < hits.size();) {
     std::size_t line_end = from;
-    while (line_end < hits.size() && pieces_[hits[line_end].piece].line == pieces_[hits[from].piece].line) ++line_end;
+    while (line_end < hits.size() && hits[line_end].piece.line == hits[from].piece.line) ++line_end;
     const std::size_t many = line_end - from;
     // Round a closed line a run may go on over its seam: begin after a gap.
     std::size_t begin = 0;
@@ -239,7 +285,8 @@ void Lines::at(double x, double y, double lens_x, double lens_y, std::vector<Str
         last = &next;
         if (next.off.least < best->off.least) best = &next;
       }
-      const Piece& piece = pieces_[best->piece];
+      if (!(best->off.least < 1)) continue;
+      const Piece& piece = best->piece;
       const Line& line = lines_[piece.line];
       Placed p;
       placed(piece, lens_x, lens_y, p);
@@ -248,7 +295,7 @@ void Lines::at(double x, double y, double lens_x, double lens_y, std::vector<Str
       if (!(own > 0)) continue;
       const Corner &a = corners_[piece.a], &b = corners_[piece.b];
       Strip strip;
-      strip.at = mixed(a.at.z, b.at.z, t), strip.line = piece.line, strip.piece = best->piece;
+      strip.at = mixed(a.at.z, b.at.z, t), strip.line = piece.line, strip.piece = piece.number;
       strip.opacity = std::clamp(mixed(a.opacity, b.opacity, t), 0.0, 1.0);
       strip.color = mixed(a.color, b.color, t);
       if (line.encoded) strip.color = decode(strip.color);
@@ -263,7 +310,7 @@ void Lines::at(double x, double y, double lens_x, double lens_y, std::vector<Str
   }
   const auto later = [&](const Strip& a, const Strip& b) {
     const std::uint64_t p = lines_[a.line].order(), q = lines_[b.line].order();
-    return p != q ? p > q : pieces_[a.piece].number > pieces_[b.piece].number;
+    return p != q ? p > q : a.piece > b.piece;
   };
   std::stable_sort(out.begin(), out.end(), [&](const Strip& a, const Strip& b) { return a.at != b.at ? a.at > b.at : later(b, a); });
   for (std::size_t i = 1; i < out.size(); ++i)

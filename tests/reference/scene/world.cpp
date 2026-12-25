@@ -2302,17 +2302,23 @@ Stage::Seen Stage::see(double x, double y, double aspect, const Point& point, co
       double of = 0;
       bool display = false;
       Vec dims{1, 1, 1};
-      double wider = 0;
+      double wider = 0;  // the share of the picture by which its light was sent beyond `of`; or all of it, of light that is added
+      double first = 0;  // `of` a surface before any line is laid
     };
+    struct Screened {
+      double at;
+      Vec all;
+    };
+    thread_local std::vector<Screened> screened;  // what shown lines that add to it take of the picture
     thread_local std::vector<Part> parts;
     thread_local std::vector<Spot> spots;
-    parts.clear(), spots.clear();
+    parts.clear(), spots.clear(), screened.clear();
     for (const Met& m : met) {
       double opacity;
       bool display;
       Spot s;
       if (!shown(m, seen, v, eye, s, opacity, display)) continue;
-      parts.push_back({.met = &m, .spot = spots.size(), .of = left * opacity, .display = display}), spots.push_back(std::move(s));
+      parts.push_back({.met = &m, .spot = spots.size(), .of = left * opacity, .display = display, .first = left * opacity}), spots.push_back(std::move(s));
       left *= 1 - opacity;
       if (left <= 0) break;
     }
@@ -2323,7 +2329,7 @@ Stage::Seen Stage::see(double x, double y, double aspect, const Point& point, co
       std::size_t place = 0;
       double before = 0, behind = 0, behind_shown = 0;
       double open = 1;  // what the surfaces before it let through, as this place sees them
-      while (place < parts.size() && parts[place].met && hides(*parts[place].met, strip)) open -= parts[place].of, before += parts[place++].of;
+      while (place < parts.size() && parts[place].met && hides(*parts[place].met, strip)) open -= parts[place].first, before += parts[place++].of;
       // Asked at the line's own place, where that isn't here: there other things may stand before it.
       if (strip.thin < 1) {
         const double to_x = strip.x * cam.height, to_y = strip.y * cam.height;
@@ -2338,17 +2344,24 @@ Stage::Seen Stage::see(double x, double y, double aspect, const Point& point, co
       if (line.covers) {
         // It takes its share from what lies behind it, and where that is less than its share the rest from what lies before.
         const double from_behind = std::min(much, behind), kept = behind > 0 ? 1 - from_behind / behind : 0, kept_before = much > behind && before > 0 ? (1 - much) / before : 1;
-        for (std::size_t k = 0; k < parts.size(); ++k) parts[k].of *= k < place ? std::min(1.0, kept_before) : kept;
+        // And of light that only adds, which has no share, it leaves what it lets through.
+        for (std::size_t k = 0; k < parts.size(); ++k) {
+          const double leaves_ = k < place ? std::min(1.0, kept_before) : kept;
+          const bool adds = parts[k].strip && !world_.lines[parts[k].strip->line].covers;
+          parts[k].of *= leaves_, parts[k].wider *= adds ? 1 - strip.opacity * strip.thin : leaves_;
+        }
+        for (Screened& s : screened) s.all = s.all * (1 - strip.opacity * strip.thin);
         const double wider = behind > 0 ? strip.opacity * (1 - strip.thin) * open * (behind_shown / behind) : 0;
         parts.insert(parts.begin() + std::ptrdiff_t(place), {.strip = &strip, .of = much, .display = line.display_referred, .wider = wider});
       } else if (line.display_referred) {
         // As `Screen` adds: what it gives, and of what is behind it one less that.
         const Vec gives = held(strip.color) * (strip.opacity * strip.thin), past = behind > 0 ? gives * std::min(1.0, open / behind) : Vec{}, over = open > behind && before > 0 ? gives * ((open - behind) / before) : Vec{};
         for (std::size_t k = 0; k < parts.size(); ++k) parts[k].dims = parts[k].dims * (one - (k < place ? over : past));
-        const Vec all = past * behind + over * before;
-        if (layers) layers->push_back({strip.at, strip.at, all, all, 0, true, true});
+        screened.push_back({strip.at, past * behind + over * before});
       } else parts.insert(parts.begin() + std::ptrdiff_t(place), {.strip = &strip, .of = 0, .wider = much});
     }
+    if (layers)
+      for (const Screened& s : screened) layers->push_back({s.at, s.at, s.all, s.all, 0, true, true});
     for (const Part& p : parts) {
       if (p.met) {
         surface(*p.met, spots[p.spot], p.display, p.of, p.dims);
