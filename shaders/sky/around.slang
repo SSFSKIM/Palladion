@@ -518,8 +518,8 @@ bool fromCell(uint j, Corners all, float3 flat, float tolerance, out FromKey o) 
     [ForceUnroll] for (uint k = 0; k < kPatches; ++k) {
         const KeyPatch v = at[k];
         if (v.flat == 0u) return false;
-        // Where the view shows another thing the light of this one isn't known.
-        if ((v.flat >> bit & 1u) == 0u || abs(all.plane - v.at) * tolerance > 1.0 || dot(fromOctahedral(v.flat, 8), flat) < .97) continue;
+        // Where the view shows another thing the light of this one isn't known; and one a pixel behind another is another.
+        if ((v.flat >> bit & 1u) == 0u || abs(all.plane - v.at) * tolerance > .5 || dot(fromOctahedral(v.flat, 8), flat) < .97) continue;
         patchAt(v, px - float2(low * kCell) - .5 * float(kCell - 1u), o.light, o.opens);
         o.found = 1.0, o.even = true;
         return true;
@@ -1471,7 +1471,7 @@ void csCells(uint3 id : SV_DispatchThreadID) {
             if ((free >> q & 1u) == 0u) continue;
             const int2 p = low + int2(q & 3u, q >> 2);
             const uint2 k = ks.Load(int3(p, 0));
-            if (abs(along(m, float2(p) + .5, asfloat(k.x)) - m.at) * m.tolerance > .8 || dot(fromOctahedral(k.y, 14), m.flat) < .98) continue;
+            if (abs(along(m, float2(p) + .5, asfloat(k.x)) - m.at) * m.tolerance > .5 || dot(fromOctahedral(k.y, 14), m.flat) < .98) continue;
             its |= 1u << q;
             const float2 at = float2(q & 3u, q >> 2) - 1.5;
             const float4 light = lightAt(p);
