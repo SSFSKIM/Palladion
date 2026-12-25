@@ -338,7 +338,8 @@ std::optional<Served> served_by_one(const scene::FrameDescription& d, std::span<
   if (marks.empty()) return Served{to};
   const double tall = std::sqrt(dot(b.across, b.across) / dot(b.up, b.up));
   double wide = 1;
-  for (const U k : {first, last}) {
+  for (U k = first; k <= last; ++k) {
+    if (k == to) continue;
     const Sight a = sight(at_step(d.view->steps, k), p);
     if (a.perspective != b.perspective) return {};
     const Across way(a, b, relative(*marks.front().of, d.scene3->origin, k, to), 1);
@@ -459,7 +460,8 @@ BodyArea area_of(const scene::FrameDescription& d, const AirPicture& p, U read, 
         for (U i = x ? x - 1 : 0; i <= std::min(x + 1, a.across - 1); ++i) beside = beside || walked[std::size_t(j) * a.across + i];
       if (beside) a.list.push_back(y * a.across + x);
     }
-  if (step == read && by.wide == 1) return a;
+  // Of one that is outside what the walk sees nothing is written: a step that has its edge within the texels round it shows none of it.
+  if (!a.walked || (step == read && by.wide == 1)) return a;
   // Where the step itself has it, and how its lines of sight lie in the walk's picture.
   const Sight own = sight(at_step(d.view->steps, read), p);
   const auto [marks, size] = marks_of(d, of, own, read);

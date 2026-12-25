@@ -495,7 +495,8 @@ TEST(AirGpu, ABlurredCloudIsTheMeanOfItsInstants) {
                                                  {"dense, and turning", {.cubes = with_glass(), .air = {heap(4)}, .spin = .15}, 8},
                                                  {"the camera turns, glass and haze", {.cubes = with_glass(), .air = {heap(), even}, .pan = .12}, 1},
                                                  {"the camera goes past it", {.cubes = kSolids, .air = {heap()}, .dolly = {.8, 0, 0}}, 1},
-                                                 {"the camera goes into it", {.cubes = kSolids, .air = {heap(.3f)}, .dolly = {0, 0, -14}}, 5}}) {
+                                                 {"the camera goes into it", {.cubes = kSolids, .air = {heap(.3f)}, .dolly = {0, 0, -14}}, 5},
+                                                 {"it leaves the picture", {.cubes = kSolids, .air = {cloud(kShown, {.9f, .92f, .95f}, .8f, {{{0, 0, 0}, 1.5f}}, 4, placed({9.72, 0, 0}, {1, 1, 1}))}, .drift = {.1, 0, 0}}, 1}}) {
     SCOPED_TRACE(name);
     s.width = 320, s.height = 180, s.steps = kSteps;
     const auto desc = describe(meshes, s);
@@ -531,6 +532,48 @@ TEST(AirGpu, ABlurredCloudIsTheMeanOfItsInstants) {
     EXPECT_LE(most, 4);
   }
   EXPECT_TRUE(tk::noErrors(*dev));
+}
+
+// What a step reads of a body is written: by a walk that has a line of sight in it, and in every tile where another step's lines
+// may fall. A body that slips out of the picture, or behind the eye, within the shutter is there for one step and not for another.
+TEST(AirBodies, AStepReadsNoWalkThatSeesNothing) {
+  const Meshes meshes;
+  const std::vector<scene::Cloud::Ball> ball{{{0, 0, 0}, 1}};
+  auto box = density(Kind::Shader, true, kShown, {1, 1, 1}, 1, placed({}, {1, 1, 1}), 1);
+  box.shader = std::make_shared<scene::ShaderCall>();
+  box.boxed = true, box.low = {-1, -1, -1}, box.high = {1, 1, 1};
+  const double side = kEye * std::tan(kFov / 2) * 16 / 9;  // the picture's, in the plane through the middle
+  U unseen = 0, one = 0, all = 0;
+  const auto look_at = [&](AirShot s) {
+    s.width = 320, s.height = 180, s.steps = 8;
+    const auto desc = describe(meshes, s);
+    std::array<BodyArea, 8> of;
+    for (U k = 0; k < 8; ++k) of[k] = body_areas(*desc, {s.width, s.height}, k).at(0);
+    for (U k = 0; k < 8; ++k) {
+      const BodyArea& walk = of[of[k].step];
+      ASSERT_EQ(walk.step, of[k].step);
+      ASSERT_EQ(walk.list, of[k].list) << k;
+      const bool shows = std::ranges::count(of[k].shows, true);
+      if (shows) ASSERT_GT(walk.walked, 0u) << k;
+      if (shows && of[k].step != k) ASSERT_EQ(walk.list.size(), walk.tiles) << k;
+      unseen += !walk.walked && of[k].step != k, one += shows && of[k].step != k, ++all;
+    }
+  };
+  for (const auto& d : {cloud(kShown, {1, 1, 1}, 1, ball), box})
+    for (double by = -1; by < .5; by += .02)
+      for (const double drift : {.05, .3, -.3}) {
+        AirShot s{.air = {d}, .drift = {drift, 0, 0}};
+        s.air[0].pose[0].at = {side + 1 + by, 0, 0};
+        ASSERT_NO_FATAL_FAILURE(look_at(s)) << by << " " << drift;
+      }
+  for (double by = -.1; by < .1; by += .005) {  // out of the box forwards, by less than a fiftieth of its size
+    AirShot s{.air = {box}, .dolly = {0, 0, -.06}};
+    s.air[0].pose[0].at = {0, 0, kEye + 1 + by};
+    ASSERT_NO_FATAL_FAILURE(look_at(s)) << by;
+  }
+  EXPECT_GT(unseen, 20u);
+  EXPECT_GT(one, 200u);
+  std::printf("[air] of %u steps %u read another's walk, and %u none where that sees nothing\n", all, one, unseen);
 }
 
 // The light in the air is developed by the view where nothing or a thing without light is behind it, and by the composite where a
