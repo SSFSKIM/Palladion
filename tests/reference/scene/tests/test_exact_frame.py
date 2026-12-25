@@ -947,7 +947,7 @@ def test_lines_in_space(tmp_path):
     seen, _ = picture(Lines(t, place="at", color="tint", cap="butt", domain="display"), t, stroke_width=2.0, stroke_color=(1.0, 1.0, 1.0), trim_end=.5)
     want = np.zeros((8, 8, 3))
     for x in range(4):
-        want[3:5, x] = encoded(np.mean([srgb_to_linear(np.array([1 - s, 0, s])) for s in (np.arange(400) + .5) / 3200 + x / 8], axis=0))
+        want[3:5, x] = shown(np.mean([srgb_to_linear(np.array([1 - s, 0, s])) for s in (np.arange(400) + .5) / 3200 + x / 8], axis=0))
     assert np.allclose(seen, want, atol=2e-3)
     # Light a quarter of a pixel wide, of two lines of one table, one twice as bright; a row that is not there parts the second.
     t = table([(-4, 1.5, 0), (4, 1.5, 0), (-4, -1.5, 0), (-2, -1.5, 0), (0, -1.5, 0), (2, -1.5, 0), (4, -1.5, 0)],
