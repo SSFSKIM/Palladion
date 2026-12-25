@@ -83,6 +83,16 @@ struct Painter : IPaintedSurface {
         return good ? shown(p.ink) : shown(float3(1.0, 0.0, 1.0));
     }
 };
+// Green before a lamp that shines the other way.
+struct Behind : IPaintedSurface {
+    struct Params { float least; };
+    static const uint reads = 0u;
+    static const uint lamps = 1u;
+    static Answer eval(Params p, MaterialPoint at, Arriving light) {
+        const ArrivingLamp panel = light.lamps[0];
+        return panel.arrives.value == 0.0 && panel.facing.value > p.least && panel.light.x == 0.0 ? shown(float3(0.0, 1.0, 0.0)) : shown(float3(1.0, 0.0, 1.0));
+    }
+};
 struct Glows : IPaintedSurface {
     struct Params { float3 light; };
     static const uint reads = 0u;
@@ -410,6 +420,26 @@ TEST_F(Materials, APictureLiesUpright) {
   }
   EXPECT_GT(right, 1000u);
   EXPECT_LT(wrong, 20u);
+}
+
+TEST_F(Materials, NothingArrivesOfAPanelSeenFromBehind) {
+  const auto lamps = [](eval::test::Package& s) -> std::vector<U> {
+    const U n = s.light(0, S::LightKind::Rectangle);  // above everything, and it shines up
+    auto& panel = *s.pkg->composition->nodes[n]->kind.AsLight();
+    panel.width = panel.height = 1, panel.casts_shadows = false;
+    s.base(n, P::Power, constant({100})), s.base(n, P::LightColor, constant({1, 1, 1})), s.base(n, P::Translation, constant({0, 0, 50})), s.base(n, P::Rotation, constant({1, 0, 0, 0}));
+    return {n};
+  };
+  Pictures out;
+  ASSERT_NO_FATAL_FAILURE(draw({.more = kPaint("Behind", Values{{"least", {0.0}}}, +lamps)}, out));
+  std::size_t green = 0, wrong = 0;
+  for (std::size_t k = 0; k + 2 < out.at(0).size(); k += out[0].size() / (kWide * kHigh)) {
+    const std::uint8_t* c = out[0].data() + k;
+    green += c[1] > 250 && c[0] < 5 && c[2] < 5;
+    wrong += c[0] > 180 && c[1] < 120 && c[2] > 180;
+  }
+  EXPECT_GT(green, 1000u);
+  EXPECT_EQ(wrong, 0u);
 }
 
 TEST_F(Materials, AnAnswerOfLightIsLight) {

@@ -47,7 +47,8 @@ Arriving arrivingAt(Lit* lit, int2 p, Surface s, MaterialPoint at, uint uses, ui
         mine |= named_here ? 1u << k : 0u;
         if (!named_here) o.unshaded += light;
         if (!named_here && (falls <= 0.0 || (uses & kUsesTogether) == 0u)) continue;
-        const Amount share = lampShare(lit, p, s, near, k);
+        // None of a lamp that sends nothing this way, such as a panel seen from behind: its shares are 1, as of all that is not asked.
+        const Amount share = strong > 0.0 ? lampShare(lit, p, s, near, k) : Amount(0.0);
         if (falls > 0.0) {
             const float2 turns = float2(dot(at.normalX, way), dot(at.normalY, way)) * (facing > 0.0 ? strong : 0.0);
             sum += float3(falls * share.value, falls * share.slope + turns * share.value);
