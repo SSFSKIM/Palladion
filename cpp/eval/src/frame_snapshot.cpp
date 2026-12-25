@@ -439,7 +439,6 @@ class Realizer {
   std::pair<std::uint64_t, std::uint64_t> rebase_counts() const { return {rebased_, culled_}; }
   /// The draws past the switch in the frame run() wrote (the census's count).
   std::uint64_t switched_count() const { return switched_; }
-  /// The frame's object tree, written into `frame`'s.
   /// What is wrong with the size of the camera's frame at the first step where something is, or nothing.
   std::string frame_size_fault() const {
     std::string why;
@@ -448,6 +447,7 @@ class Realizer {
     return why;
   }
 
+  /// The frame's object tree, written into `frame`'s.
   void run(FrameObjects& frame) const {
     S::FrameSnapshotT& s = frame.tree();
     s.tier1 = tier1();

@@ -717,6 +717,10 @@ TEST(LatticeSnapshot, BoundedWorkAtExtremeMagnificationsAndScales) {
       ASSERT_TRUE(e);
       ir::Diagnostics d;
       const auto bytes = e->snapshot(0, {1}, d);
+      if (!bytes && of_view && (v == 0 || v == inf)) {  // a frame of no size, or without end
+        EXPECT_NE(messages(d).find("a frame has a width and a height above 0"), std::string::npos) << messages(d);
+        continue;
+      }
       if (!bytes) {  // refused as any draw is whose transform does not fit a float (the square's, at 1e300x)
         EXPECT_NE(messages(d).find("transform: holds a non-finite entry"), std::string::npos) << messages(d);
         EXPECT_GE(v, 1e300);
@@ -736,7 +740,7 @@ TEST(LatticeSnapshot, BoundedWorkAtExtremeMagnificationsAndScales) {
       EXPECT_LE(lattice, kLatticeMaxDraws) << v << of_view;
     }
   }
-  EXPECT_EQ(written, 7);  // all but 1e300 and inf for the view, and 1e300 for the plane
+  EXPECT_EQ(written, 6);  // all but 0, 1e300 and inf for the view, and 1e300 for the plane
 }
 
 TEST(LatticeSnapshot, AFollowingLatticesBoundsAreUnboundedAndItsBoxReadsAreItsReadPaths) {

@@ -44,7 +44,9 @@
 # C4 (schema 61): a scene's finish is written of the opening, and takes what is fixed to the frame out of the steps (finish.h,
 # which both use; writer.cpp run and layered, description.cpp take_over_finish). Its numbers are read as the frame opens.
 # And how bright a flat draw may be: scene_impl.h overlay_light, which both use.
-frame_snapshot.cpp	a58e8ac8fd9944bafaaf599a0250e7b0
+# C4: a frame is refused where the camera's frame has no width and height above 0 (frame_layers.h frame_size_fault, which
+# both use; writer.cpp run, worker.cpp describe_in).
+frame_snapshot.cpp	be495211c5a74c86ab6789fd3920ff0d
 static_path.cpp	585c2da35e4b66668a5139aac5827fa9
 read_dependencies	91141994ac665c0e703df85f0e8bd462
 # The 47th: the read graph and what varies are flat lists, with #811's gradient steps in them; what a step waits
