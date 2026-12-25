@@ -29,8 +29,8 @@ std::uint32_t reach_pixels(const ShaderCall& call, std::uint32_t height, double 
 /// The least and the greatest value of each component of a field's sample; `resource` gives a resource's bytes by its hash.
 std::vector<std::array<double, 2>> bounds(const FieldSample& sample, const std::function<std::span<const std::uint8_t>(const Hash&)>& resource);
 
-/// All its numbers, place after place and in one component after component, as floats of 32 bits.
-std::vector<float> numbers(const FieldSample& sample, const std::function<std::span<const std::uint8_t>(const Hash&)>& resource);
+/// `count` of its numbers from the `from`th, place after place and in one component after component, as floats of 32 bits.
+std::vector<float> numbers(const FieldSample& sample, const std::function<std::span<const std::uint8_t>(const Hash&)>& resource, std::size_t from, std::size_t count);
 
 /// The words a kernel is given for a call's `values`: those of a [Color] field made linear light, as the frame's colours
 /// are; the rest as they are.

@@ -274,17 +274,26 @@ class ShaderValues {
     const auto add = [&](std::int64_t frame) { all.insert(std::clamp<std::int64_t>(frame, 0, last)); };
     constexpr std::int64_t kEven = 32;
     for (std::int64_t k = 0; k <= kEven; ++k) add(last * k / kEven);
-    std::set<std::int32_t> tracks;
+    std::set<std::pair<std::uint32_t, std::int32_t>> tracks;  // each with the domain in whose time its clips are (eval/own_time.h)
     for (const std::uint32_t s : steps_)
-      if (e_.order[s].kind == eval::EvalStep::Kind::Property) tracks.insert(e_.nodes[e_.order[s].node].track[std::size_t(e_.order[s].property)]);
-    for (const std::int32_t t : tracks) {
+      if (const eval::EvalStep& step = e_.order[s]; step.kind == eval::EvalStep::Kind::Property)
+        tracks.insert({e_.domains.empty() ? 0 : e_.domain_of[step.node], e_.nodes[step.node].track[std::size_t(step.property)]});
+    std::map<std::uint32_t, std::set<std::int64_t>> instants;
+    for (const auto& [domain, t] : tracks) {
       if (t < 0) continue;
+      auto& of = instants[domain];
       const auto& [ends, moving, stepping] = e_.static_plan.tracks[std::size_t(t)];
-      for (const std::int64_t b : ends) add(e_.grid.frame_at(b)), add(e_.grid.frame_at(b) - 1);
+      of.insert(ends.begin(), ends.end());
       for (const auto* spans : {&moving, &stepping})
         for (const auto& [from, to] : *spans)
-          for (int k = 1; k < 8; ++k) add(e_.grid.frame_at(from + (to - from) / 8 * k));
+          for (int k = 1; k < 8; ++k) of.insert(from + (to - from) / 8 * k);
+      for (const std::int64_t b : ends)
+        if (!domain) add(e_.grid.frame_at(b) - 1);
     }
+    for (const auto& [domain, of] : instants)
+      if (domain) passed(domain, of, last, add);
+      else
+        for (const std::int64_t t : of) add(e_.grid.frame_at(t));
     std::vector<std::int64_t> out(all.begin(), all.end());
     if (out.size() <= most) return out;
     std::vector<std::int64_t> some;
@@ -293,6 +302,35 @@ class ShaderValues {
   }
 
  private:
+  /// The frames in which a domain's time comes to or past each of `instants` of it, forwards or back, and those just before: of
+  /// a layer that is late, runs at a pace of its own or goes round.
+  void passed(std::uint32_t domain, const std::set<std::int64_t>& instants, std::int64_t last, const std::function<void(std::int64_t)>& add) const {
+    std::map<std::int64_t, std::int64_t> had;
+    const auto time = [&](std::int64_t frame) {
+      const auto [at, fresh] = had.try_emplace(frame);
+      if (fresh) {
+        eval::Lease lease(e_, e_.grid.frame_start(frame), {}, 0);
+        at->second = e_.domain(lease.scene(), domain).time;
+      }
+      return at->second;
+    };
+    constexpr std::int64_t kLooks = 256;
+    constexpr std::size_t kMost = 4096;
+    for (std::int64_t k = 0; k < kLooks; ++k) {
+      const std::int64_t a = last * k / kLooks, b = last * (k + 1) / kLooks;
+      if (a == b) continue;
+      const auto [low, high] = std::minmax({time(a), time(b)});
+      for (auto t = instants.upper_bound(low); t != instants.end() && *t <= high && had.size() < kMost; ++t) {
+        std::int64_t before = a, after = b;
+        while (after - before > 1) {
+          const std::int64_t middle = before + (after - before) / 2;
+          ((time(middle) >= *t) == (time(a) >= *t) ? before : after) = middle;
+        }
+        add(before), add(after);
+      }
+    }
+  }
+
   const eval::SceneEvaluator::Impl& e_;
   std::vector<std::uint32_t> steps_;
 };
@@ -412,13 +450,14 @@ std::optional<std::vector<std::shared_ptr<const ShaderCall>>> shader_calls(const
 
 namespace {
 
-/// Each number of a field's sample to `take`, place after place and in one component after component.
+/// Each number of a field's sample to `take`, place after place and in one component after component: `count` of them from the
+/// `from`th, or as many as there are.
 template <class F>
-void each_number(const FieldSample& s, const std::function<std::span<const std::uint8_t>(const Hash&)>& resource, F&& take) {
+void each_number(const FieldSample& s, const std::function<std::span<const std::uint8_t>(const Hash&)>& resource, F&& take, std::size_t from = 0, std::size_t count = SIZE_MAX) {
   const auto* data = flatbuffers::GetRoot<S::ColumnData>(resource(s.resource).data());
   const auto over = [&](const auto* v, auto&& number) {
     const std::size_t n = std::size_t(s.count[0]) * s.count[1] * s.count[2] * s.width;
-    for (std::size_t k = 0; k < n; ++k) take(number(v[s.first + k]));
+    for (std::size_t k = from; k < n && k - from < count; ++k) take(number(v[s.first + k]));
   };
   if (s.bits == 16) over(data->halves()->data(), [](std::uint16_t h) { return double(eval::half_value(h)); });
   else if (s.bits == 32) over(data->singles()->data(), [](float f) { return double(f); });
@@ -438,10 +477,10 @@ std::vector<std::array<double, 2>> bounds(const FieldSample& s, const std::funct
   return out;
 }
 
-std::vector<float> numbers(const FieldSample& s, const std::function<std::span<const std::uint8_t>(const Hash&)>& resource) {
+std::vector<float> numbers(const FieldSample& s, const std::function<std::span<const std::uint8_t>(const Hash&)>& resource, std::size_t from, std::size_t count) {
   std::vector<float> out;
-  out.reserve(std::size_t(s.count[0]) * s.count[1] * s.count[2] * s.width);
-  each_number(s, resource, [&](double x) { out.push_back(float(x)); });
+  out.reserve(count);
+  each_number(s, resource, [&](double x) { out.push_back(float(x)); }, from, count);
   return out;
 }
 
