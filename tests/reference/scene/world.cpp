@@ -1,0 +1,775 @@
+#include "world.h"
+
+#include <atomic>
+#include <map>
+#include <mutex>
+#include <optional>
+#include <set>
+#include <stdexcept>
+#include <thread>
+
+namespace palladion::reference::scene {
+
+namespace {
+Vec held(const Vec& c) { return {std::clamp(c.x, 0.0, 1.0), std::clamp(c.y, 0.0, 1.0), std::clamp(c.z, 0.0, 1.0)}; }
+}  // namespace
+
+Fill automatic_fill(const std::vector<Lamp>& lamps, const Surroundings& scene, double illuminance, double lean) {
+  Vec falls, way;
+  double weights = 0;
+  // Of a lumen of a panel, how much falls on a square metre of the scene: all of it on them where the panel stands among
+  // the surfaces, and from twice as far as they reach what a thing at their middle gets.
+  const auto lands = [&](const Lamp& l) {
+    const Vec to = scene.middle - l.middle;
+    const double d = length(to), all = 1 / scene.area;
+    if (d <= scene.reach) return all;
+    const double cos = dot(l.way, to) / d, far = std::min(all, (l.two_sided ? std::fabs(cos) / 2 : std::max(cos, 0.0)) / (4 * kPi * d * d));
+    return d >= 2 * scene.reach ? far : all + (far - all) * (d / scene.reach - 1);
+  };
+  for (const Lamp& l : lamps) {
+    const double falls_here = l.kind == Lamp::Kind::Sun ? l.lux / 4 : scene.area > 0 ? l.lumens * lands(l) : 0;
+    if (!(falls_here > 0)) continue;
+    const double w = luminance(l.color) * falls_here;
+    falls += l.color * falls_here;
+    weights += w;
+    if (l.kind == Lamp::Kind::Sun) way += -l.to * w;
+    else if (!l.two_sided) way += l.way * w;
+  }
+  const Vec sent = falls * scene.sends;
+  const double own = luminance(sent);
+  const Vec kept = Vec{own, own, own} * 0.75 + sent * 0.25;
+  return {.radiance = kept * (illuminance / kPi), .lean = weights > 0 ? way * (lean / weights) : Vec{}};
+}
+
+void send_on(Sky& sky, Fill& fill, double share) {
+  const Vec sent = ((sky.overhead + sky.horizon) * 0.5 + sky.ground) * (0.5 * share);
+  for (Vec* part : {&sky.overhead, &sky.horizon, &sky.ground}) {
+    const Vec less = *part - sent;
+    *part = {std::max(less.x, 0.0), std::max(less.y, 0.0), std::max(less.z, 0.0)};
+  }
+  const double own = luminance(fill.radiance);
+  fill.radiance += sent;
+  if (const double all = luminance(fill.radiance); all > 0) fill.lean = fill.lean * (own / all);
+}
+
+namespace {
+// Björn Ottosson's OKLab, from linear light over sRGB's primaries.
+Vec to_oklab(const Vec& c) {
+  const double l = std::cbrt(0.4122214708 * c.x + 0.5363325363 * c.y + 0.0514459929 * c.z), m = std::cbrt(0.2119034982 * c.x + 0.6806995451 * c.y + 0.1073969566 * c.z),
+               s = std::cbrt(0.0883024619 * c.x + 0.2817188376 * c.y + 0.6299787005 * c.z);
+  return {0.2104542553 * l + 0.7936177850 * m - 0.0040720468 * s, 1.9779984951 * l - 2.4285922050 * m + 0.4505937099 * s,
+          0.0259040371 * l + 0.7827717662 * m - 0.8086757660 * s};
+}
+Vec from_oklab(const Vec& c) {
+  const double l = std::pow(c.x + 0.3963377774 * c.y + 0.2158037573 * c.z, 3), m = std::pow(c.x - 0.1055613458 * c.y - 0.0638541728 * c.z, 3),
+               s = std::pow(c.x - 0.0894841775 * c.y - 1.2914855480 * c.z, 3);
+  return {4.0767416621 * l - 3.3077115913 * m + 0.2309699292 * s, -1.2684380046 * l + 2.6097574011 * m - 0.3413193965 * s,
+          -0.0041960863 * l - 0.7034186147 * m + 1.7076147010 * s};
+}
+}  // namespace
+
+Vec Palette::color(double value, const Vec& base) const {
+  const double at = high > low ? std::clamp((value - low) / (high - low), 0.0, 1.0) : value > high ? 1 : 0;
+  const auto in_space = [&](const Vec& c) { return space == Space::Encoded ? c : space == Space::Linear ? decode(c) : to_oklab(decode(c)); };
+  std::size_t k = 0;
+  while (k < stops.size() && stops[k].place <= at) ++k;  // the first past it
+  Vec c;
+  if (k == 0 || k == stops.size()) c = decode(stops[k ? k - 1 : 0].color);
+  else {
+    const double t = (at - stops[k - 1].place) / (stops[k].place - stops[k - 1].place);
+    c = in_space(stops[k - 1].color) * (1 - t) + in_space(stops[k].color) * t;
+    c = space == Space::Encoded ? decode(c) : space == Space::Linear ? c : from_oklab(c);
+  }
+  return base * (1 - share) + c * share;
+}
+
+std::array<double, 4> SurfaceImage::at(double u, double v) const {
+  const std::array<double, 6>& m = place;
+  const double det = m[0] * m[3] - m[1] * m[2], du = u - m[4], dv = v - m[5];
+  const double x = (m[3] * du - m[2] * dv) / det * image->width, y = (1 - (m[0] * dv - m[1] * du) / det) * image->height;
+  const auto wrapped = [](double k, std::uint32_t n, Wrap w) {  // the texel that stands at whole place k
+    if (w == Wrap::Pad) return std::uint32_t(std::clamp(k, 0.0, double(n - 1)));
+    const double round = w == Wrap::Repeat ? n : 2.0 * n, in = k - round * std::floor(k / round);
+    return std::uint32_t(in < n ? in : round - 1 - in);
+  };
+  const auto texel = [&](double i, double j) -> std::array<double, 4> {
+    const std::uint8_t* t = &image->texels[(std::size_t(wrapped(j, image->height, wrap_v)) * image->width + wrapped(i, image->width, wrap_u)) * 4];
+    static const auto light = [] {
+      std::array<double, 256> a;
+      for (std::size_t k = 0; k < 256; ++k) a[k] = decode(double(k) / 255);
+      return a;
+    }();
+    if (kind == Kind::Color || kind == Kind::Emission) return {light[t[0]], light[t[1]], light[t[2]], t[3] / 255.0};
+    if (kind != Kind::Normal) return {t[0] / 255.0, t[1] / 255.0, t[2] / 255.0, t[3] / 255.0};
+    const Vec n = unit({t[0] / 127.5 - 1, t[1] / 127.5 - 1, t[2] / 127.5 - 1});  // of odd parts of 255: never of no length
+    return {n.x, n.y, n.z, 1};
+  };
+  if (nearest) return texel(std::floor(x), std::floor(y));
+  const double i = std::floor(x - 0.5), j = std::floor(y - 0.5), a = x - 0.5 - i, b = y - 0.5 - j;
+  const auto p = texel(i, j), q = texel(i + 1, j), r = texel(i, j + 1), s = texel(i + 1, j + 1);
+  std::array<double, 4> out;
+  for (std::size_t k = 0; k < 4; ++k) out[k] = (p[k] * (1 - a) + q[k] * a) * (1 - b) + (r[k] * (1 - a) + s[k] * a) * b;
+  return out;
+}
+
+std::uint64_t& Stage::rays() {
+  thread_local std::uint64_t n = 0;
+  return n;
+}
+
+namespace {
+void check(const Body& body) {
+  const Shape& s = *body.shape;
+  if ((!s.normals.empty() && s.normals.size() != s.points.size()) || (!s.colors.empty() && s.colors.size() != s.points.size()) ||
+      (!s.alphas.empty() && s.alphas.size() != s.points.size()))
+    throw std::runtime_error(body.name + ": normals or colours that are not one for each corner");
+  for (const SurfaceImage& i : body.images) {
+    if (!i.image || !i.image->width || !i.image->height || i.image->texels.size() != std::size_t(i.image->width) * i.image->height * 4)
+      throw std::runtime_error(body.name + ": an image without its texels");
+    if (!(std::fabs(i.place[0] * i.place[3] - i.place[1] * i.place[2]) > 0)) throw std::runtime_error(body.name + ": an image pressed to a line");
+    if (!s.formula && (s.uvs[std::size_t(i.set)].size() != s.points.size() ||
+                       (i.kind == SurfaceImage::Kind::Normal && (s.tangents.size() != s.points.size() || s.turns.size() != s.points.size()))))
+      throw std::runtime_error(body.name + ": an image on corners without their places");
+  }
+  for (const auto& t : s.triangles)
+    for (const std::uint32_t k : t)
+      if (k >= s.points.size() || !finite(body.place.point(s.points[k]))) throw std::runtime_error(body.name + ": a corner that is no point");
+}
+void add(std::vector<Triangle>& all, const Shape& s, const Place& p, std::uint32_t node) {
+  for (std::uint32_t i = 0; i < s.triangles.size(); ++i) {
+    const auto& t = s.triangles[i];
+    all.push_back({p.point(s.points[t[0]]), p.point(s.points[t[1]]), p.point(s.points[t[2]]), node, i});
+  }
+}
+}  // namespace
+
+bool Trees::still(const Body& body) const { return std::binary_search(nodes_.begin(), nodes_.end(), body.node); }
+
+Trees::Trees(std::span<const World> instants) {
+  struct Seen {
+    const Body* first;
+    std::size_t times;
+    bool same;
+  };
+  std::map<std::uint32_t, Seen> seen;
+  for (const World& w : instants)
+    for (const Body& b : w.bodies) {
+      check(b);
+      const auto [it, fresh] = seen.try_emplace(b.node, Seen{&b, 0, true});
+      ++it->second.times;
+      if (!fresh && !(it->second.first->shape == b.shape && it->second.first->place == b.place)) it->second.same = false;
+    }
+  std::vector<Triangle> all;
+  for (const auto& [node, s] : seen)
+    if (s.same && s.times == instants.size()) nodes_.push_back(node), add(all, *s.first->shape, s.first->place, node);
+  still_ = std::make_shared<const Tree>(std::move(all));
+  for (const World& w : instants)
+    for (const Body& b : w.bodies)
+      if (!still(b) && !moving_.contains(b.shape.get())) {
+        std::vector<Triangle> own;
+        add(own, *b.shape, {}, 0);
+        moving_[b.shape.get()] = std::make_shared<const Tree>(std::move(own));
+      }
+}
+
+namespace {
+bool rough_by_image(const Body& b) {
+  return std::any_of(b.images.begin(), b.images.end(), [](const SurfaceImage& i) { return i.kind == SurfaceImage::Kind::MetalRoughness; });
+}
+/// Where on a body's image a ray meets it.
+std::array<double, 4> read(const Shape& s, const SurfaceImage& image, const Meeting& m) {
+  const auto& corner = s.triangles[m.triangle->index];
+  const auto& of = s.formula ? s.places : s.uvs[std::size_t(image.set)];
+  const auto along = [&](std::size_t k) { return of[corner[0]][k] * (1 - m.b - m.c) + of[corner[1]][k] * m.b + of[corner[2]][k] * m.c; };
+  const double u = along(0), v = along(1);
+  if (!s.formula) return image.at(u, v);
+  return image.at((u - s.domain[0]) / (s.domain[1] - s.domain[0]), (v - s.domain[2]) / (s.domain[3] - s.domain[2]));
+}
+/// A world made by hand has no package's nodes: each of its bodies is one, and each of its cards after them.
+World& numbered(World& w) {
+  for (std::uint32_t b = 0; b < w.bodies.size(); ++b) w.bodies[b].node = b;
+  for (std::uint32_t c = 0; c < w.cards.size(); ++c) w.cards[c].node = std::uint32_t(w.bodies.size()) + c;
+  return w;
+}
+}  // namespace
+Stage::Stage(World world, int threads) : Stage(numbered(world), Trees(std::span(&numbered(world), 1)), threads) {}
+
+Stage::Stage(World world, const Trees& trees, int threads) : world_(std::move(world)), still_(trees.all_still()) {
+  std::set<double> by_roughness;
+  bool mapped = false;  // an image gives a roughness
+  for (std::uint32_t b = 0; b < world_.bodies.size(); ++b) {
+    const Body& body = world_.bodies[b];
+    if (body.node >= body_of_.size()) body_of_.resize(body.node + 1);
+    body_of_[body.node] = b;
+    if (rough_by_image(body)) mapped = true;
+    else by_roughness.insert(std::clamp(body.roughness, 0.0, 1.0));
+    double grain = 0;
+    if (const Shape& s = *body.shape; s.formula)
+      for (const auto& t : s.triangles)
+        for (std::size_t k = 0; k < 3; ++k) grain = std::max(grain, length(body.place.direction(s.points[t[k]] - s.points[t[(k + 1) % 3]])));
+    grain_.push_back(4 * grain);
+
+    if (trees.still(body) || body.shape->triangles.empty()) continue;
+    Mover m{b, trees.of(body.shape), body.place.inverse(), {1e300, 1e300, 1e300}, {-1e300, -1e300, -1e300}};
+    Place place = body.place;
+    if (!(finite(m.back.x) && finite(m.back.y) && finite(m.back.z) && finite(m.back.at))) {
+      // Pressed flat, it has no way back into its own space: its corners are put into the world, for this instant.
+      std::vector<Triangle> put;
+      add(put, *body.shape, body.place, body.node);
+      m.tree = std::make_shared<const Tree>(std::move(put)), m.back = place = {};
+    }
+    const Vec low = m.tree->low(), high = m.tree->high();
+    for (int k = 0; k < 8; ++k) {
+      const Vec p = place.point({k & 1 ? high.x : low.x, k & 2 ? high.y : low.y, k & 4 ? high.z : low.z});
+      const double stray = 1e-13 * (1 + largest(p));
+      m.low = {std::min(m.low.x, p.x - stray), std::min(m.low.y, p.y - stray), std::min(m.low.z, p.z - stray)};
+      m.high = {std::max(m.high.x, p.x + stray), std::max(m.high.y, p.y + stray), std::max(m.high.z, p.z + stray)};
+    }
+    movers_.push_back(std::move(m));
+  }
+  if (!world_.cards.empty()) by_roughness.insert(1);
+  // A lobe's table costs a second or two, and is the same for every scene.
+  static std::mutex mutex;
+  static std::map<double, std::shared_ptr<const Lobe>> made;
+  const std::scoped_lock lock(mutex);
+  std::vector<std::pair<double, std::shared_ptr<const Lobe>*>> todo;
+  for (const double r : by_roughness)
+    if (!made.contains(r)) todo.push_back({r, &made[r]});
+  std::atomic<std::size_t> next = 0;
+  {
+    std::vector<std::jthread> pool;
+    for (std::size_t i = 0; i < std::min(todo.size(), std::size_t(std::max(1, threads))); ++i)
+      pool.emplace_back([&] {
+        for (std::size_t k; (k = next++) < todo.size();) *todo[k].second = std::make_shared<const Lobe>(todo[k].first);
+      });
+  }
+  for (const Body& body : world_.bodies) lobes_.push_back(rough_by_image(body) ? nullptr : made.at(std::clamp(body.roughness, 0.0, 1.0)));
+  static std::shared_ptr<const Widths> all_widths;
+  if (mapped && !all_widths) all_widths = std::make_shared<const Widths>(threads);
+  widths_ = all_widths;
+  if (!world_.cards.empty()) paper_ = made.at(1);
+  const Sky& s = world_.sky;
+  skylit_ = largest(s.overhead) > 0 || largest(s.horizon) > 0 || largest(s.ground) > 0;
+  filled_ = largest(world_.fill.radiance) > 0;
+}
+
+template <class F>
+void Stage::walk(const Ray& ray, double reach, F&& met) const {
+  still_->walk(ray, reach, [&](Meeting m, double& r) {
+    m.body = body_of_[m.triangle->node];
+    met(m, r), reach = r;
+  });
+  for (const Mover& o : movers_) {
+    double near = 0, far = reach;
+    for (int k = 0; k < 3; ++k) {
+      const double d = std::fabs(ray.along[k]) < 1e-300 ? 1e-300 : ray.along[k], a = (o.low[k] - ray.from[k]) / d, b = (o.high[k] - ray.from[k]) / d;
+      near = std::max(near, std::min(a, b)), far = std::min(far, std::max(a, b));
+    }
+    if (!(near <= far)) continue;
+    // Its own space keeps the ray's distances: the direction is carried there with its length.
+    o.tree->walk({o.back.point(ray.from), o.back.direction(ray.along)}, reach, [&](Meeting m, double& r) {
+      m.body = o.body;
+      met(m, r), reach = r;
+    });
+  }
+}
+
+double Stage::opacity(const Body& body, const Meeting& m) const {
+  double o = body.opacity;
+  if (const Shape& s = *body.shape; !s.alphas.empty() && o < 1) {
+    const auto& corner = s.triangles[m.triangle->index];
+    o *= s.alphas[corner[0]] * (1 - m.b - m.c) + s.alphas[corner[1]] * m.b + s.alphas[corner[2]] * m.c;
+  }
+  for (const SurfaceImage& i : body.images) {
+    if (i.kind == SurfaceImage::Kind::Color && i.alpha) o *= read(*body.shape, i, m)[3];
+    if (i.kind == SurfaceImage::Kind::Cut && read(*body.shape, i, m)[3] < body.cut) return 0;
+  }
+  return std::clamp(o, 0.0, 1.0);
+}
+
+/// A point of a surface as its light needs it.
+struct Stage::Spot {
+  Vec at;       // where rays start: on the viewer's side, off the surface by rounding's reach
+  Vec g;        // the true surface's normal
+  Frame frame{{0, 0, 1}};  // of the shading normal
+  Vec v;        // towards the viewer, in `frame`
+  double nv = 0;  // n·v, at least kLeastFacing
+  Vec from;     // `v` where the mirrored lobe is sampled from: above the surface
+  Vec f0, matte;
+  Vec bounce;      // B(v)
+  const Lobe* kept = nullptr;
+  std::optional<Lobe> own;  // or one of its own
+  const Lobe& lobe() const { return own ? *own : *kept; }
+  double shaded = 1;        // what an occlusion leaves of the light from all round
+  std::uint32_t body = ~0u;  // or it is of a card
+  std::array<double, 2> place{};  // a formula's parameters
+  Vec color, emission;
+
+  Vec mirrored(const Vec& l) const {  // F D V n·l times B
+    const double shape = lobe().shape(v, nv, l);
+    if (!(shape > 0)) return {};
+    const Vec h = unit(v + l);
+    const double e = 1 - std::clamp(dot(v, h), 0.0, 1.0), e2 = e * e;
+    return (f0 + (Vec{1, 1, 1} - f0) * (e2 * e2 * e)) * bounce * shape;
+  }
+  /// The way in which what bars the light from `l` is looked for: along the triangle where `l` runs under it.
+  Vec way(const Vec& l) const {
+    const Vec w = frame.out(l);
+    const double under = dot(g, w);
+    return under < 0 ? unit(w - g * under) : w;
+  }
+};
+
+/// Whether a ray from a formula's own point meets one of its triangles only because they lie a little beside the formula.
+bool Stage::own_grain(const Spot& s, const Vec& way, const Meeting& m) const {
+  if (m.body != s.body || !(m.at < grain_[s.body])) return false;
+  // The formula met from there (Newton): another place on it, ahead, or the ray's own start. Where it is the start, the
+  // other place may still be a little farther on, so the search begins there too.
+  const Body& body = world_.bodies[s.body];
+  const Shape& shape = *body.shape;
+  const auto& corner = shape.triangles[m.triangle->index];
+  const auto &a = shape.places[corner[0]], &b = shape.places[corner[1]], &c = shape.places[corner[2]];
+  const auto place = [&](std::size_t k) { return a[k] * (1 - m.b - m.c) + b[k] * m.b + c[k] * m.c; };
+  const double u0 = place(0), v0 = place(1);
+  for (const double far : {1.0, 2.0, 4.0, 8.0}) {
+    double u = s.place[0] + (u0 - s.place[0]) * far, v = s.place[1] + (v0 - s.place[1]) * far, t = m.at * far;
+    for (int i = 0; i < 12; ++i) {
+      const auto own = shape.formula->moves(u, v);
+      const Vec p = body.place.point(own[0]), du = body.place.direction(own[1]), dv = body.place.direction(own[2]);
+      const Vec off = s.at + way * t - p, side = cross(du, dv);  // du δu + dv δv − way δt = off
+      const double det = -dot(side, way);
+      if (!(std::fabs(det) > 0) || !finite(off)) break;
+      const double dt = dot(side, off) / det;
+      u -= dot(cross(off, dv), way) / det, v -= dot(cross(du, off), way) / det, t += dt;
+      if (!(std::fabs(dt) < 1e-12 * (1 + largest(p)))) continue;
+      if (t > 1e-6 * grain_[s.body] && shape.formula->has(u, v)) return false;
+      break;
+    }
+  }
+  return true;
+}
+
+/// Surfaces that a ray meets this close together, as a share of the way, are met at one depth.
+constexpr double kSame = 1e-12;
+
+double Stage::open(const Spot& s, const Vec& way, double reach) const {
+  ++rays();
+  double left = 1;
+  walk({s.at, way}, reach, [&](const Meeting& m, double& r) {
+    const Body& b = world_.bodies[m.body];
+    if (!b.casts_shadows || b.display_referred || own_grain(s, way, m)) return;
+    left *= 1 - opacity(b, m);
+    if (left <= 0) r = 0;
+  });
+  return left;
+}
+
+Stage::Around Stage::around(const Spot& s, const Vec& way) const {
+  ++rays();
+  const double reach = world_.fill.reach;
+  double nearest = std::numeric_limits<double>::infinity();
+  thread_local std::vector<std::pair<double, double>> thin;  // see-through ones: how far off, how opaque
+  thin.clear();
+  // Past the fill's reach it matters only whether anything stands there, and that only for the sky.
+  walk({s.at, way}, skylit_ ? nearest : reach, [&](const Meeting& m, double& r) {
+    const Body& b = world_.bodies[m.body];
+    if (b.display_referred || own_grain(s, way, m)) return;
+    const double o = opacity(b, m);
+    if (o >= 1) nearest = std::min(nearest, m.at), r = filled_ ? std::min(m.at, reach) : 0;
+    else if (o > 0 && b.casts_shadows) thin.push_back({m.at, o});
+  });
+  Around out;
+  std::erase_if(thin, [&](const auto& t) { return !(t.first < nearest); });
+  std::sort(thin.begin(), thin.end());
+  // What each thing met gives back of the fill by its distance, times what the ones before it let through.
+  const auto gives = [&](double at) { return at < reach ? at / (2 * reach) : 1; };
+  double through = 1;
+  out.fill = 0;
+  for (const auto& [at, opacity] : thin) {
+    if (!world_.fill.whole) out.fill += gives(at) * opacity * through;
+    if (!world_.fill.whole || at < reach) through *= 1 - opacity;
+  }
+  out.fill += gives(nearest) * through;
+  out.sky = nearest < 1e299 ? 0 : 1;
+  for (const auto& t : thin) out.sky *= 1 - t.second;
+  return out;
+}
+
+namespace {
+
+/// A panel's directions from a point, even over the solid angle it fills (Ureña, Fajardo and King 2013).
+struct Window {
+  Vec x, y, z;
+  double x0, y0, x1, y1, z0, b0, b1, k, solid;
+  Window(const Vec& from, const Lamp& l) {
+    const double w = length(l.right), h = length(l.up);
+    x = l.right / w, y = l.up / h, z = cross(x, y);
+    const Vec d = l.middle - l.right * 0.5 - l.up * 0.5 - from;
+    z0 = dot(d, z);
+    if (z0 > 0) z = -z, z0 = -z0;
+    x0 = dot(d, x), y0 = dot(d, y), x1 = x0 + w, y1 = y0 + h;
+    const Vec a{x0, y0, z0}, b{x1, y0, z0}, c{x1, y1, z0}, e{x0, y1, z0};
+    const Vec n0 = unit(cross(a, b)), n1 = unit(cross(b, c)), n2 = unit(cross(c, e)), n3 = unit(cross(e, a));
+    const auto corner = [](const Vec& p, const Vec& q) { return std::acos(std::clamp(-dot(p, q), -1.0, 1.0)); };
+    b0 = n0.z, b1 = n2.z;
+    k = 2 * kPi - corner(n2, n3) - corner(n3, n0);
+    solid = corner(n0, n1) + corner(n1, n2) - k;
+  }
+  /// Seen this small, its angle is what rounding leaves of a difference; points even over its area serve.
+  bool small() const { return !(solid > 1e-4); }
+  Vec point(Pair p) const {  // in its own axes, from the point it is seen from
+    if (small()) return {x0 + p.a * (x1 - x0), y0 + p.b * (y1 - y0), z0};
+    const double au = p.a * solid + k, fu = (std::cos(au) * b0 - b1) / std::sin(au);
+    const double cu = std::clamp(std::copysign(1 / std::sqrt(fu * fu + b0 * b0), fu), -1.0, 1.0);
+    const double xu = std::clamp(-(cu * z0) / std::sqrt(std::max(1e-300, 1 - cu * cu)), x0, x1), d = std::sqrt(xu * xu + z0 * z0);
+    const double h0 = y0 / std::sqrt(d * d + y0 * y0), h1 = y1 / std::sqrt(d * d + y1 * y1), hv = h0 + p.b * (h1 - h0);
+    return {xu, hv * hv < 1 - 1e-14 ? std::clamp(hv * d / std::sqrt(1 - hv * hv), y0, y1) : y1, z0};
+  }
+  double density(const Vec& q) const {  // over solid angle, of a point `q` in its own axes
+    const double r2 = dot(q, q);
+    return small() ? r2 * std::sqrt(r2) / ((x1 - x0) * (y1 - y0) * -z0) : 1 / solid;
+  }
+  Vec out(const Vec& q) const { return x * q.x + y * q.y + z * q.z; }
+};
+
+double share(double mine, double other) { return mine * mine / (mine * mine + other * other); }
+
+}  // namespace
+
+/// One lamp's light sent to the viewer: by one direction chosen from the lamp and one from the lobe, which share the
+/// mirrored part between them by how likely each was to find it (Veach's power heuristic).
+Vec Stage::lamp_light(const Spot& s, const Lamp& lamp, Pair pair, const Vec& mirrored_way, double mirrored_density) const {
+  Vec out;
+  const auto arrive = [&](const Vec& l, double distance) {
+    return lamp.casts_shadows ? open(s, s.way(l), distance) : 1.0;
+  };
+  const auto lobe_density = [&](const Vec& l) { return s.lobe().density(s.from, l); };
+  if (lamp.kind == Lamp::Kind::Sun) {
+    const Frame disc(lamp.to);
+    const double half = lamp.across / 2, whole = 2 * std::pow(std::sin(half / 2), 2);  // 1 - cos(half)
+    const bool point = !(half > 1e-7);
+    // Even over the disc, and `lux` on what faces it.
+    const double radiance_solid = point ? lamp.lux : lamp.lux * 2 * whole / (whole * (2 - whole));
+    const double density = point ? 0 : 1 / (2 * kPi * whole);
+    {
+      const double c = pair.a * whole, side = point ? 0 : std::sqrt(c * (2 - c)), turn = 2 * kPi * pair.b;
+      const Vec l = s.frame.in(disc.out({side * std::cos(turn), side * std::sin(turn), 1 - (point ? 0 : c)}));
+      if (l.z > 0) {
+        const Vec sent = s.matte * (l.z / kPi) + s.mirrored(l) * (point ? 1 : share(density, lobe_density(l)));
+        if (largest(sent) > 0) out += sent * (radiance_solid * arrive(l, 1e300));
+      }
+    }
+    if (!point && mirrored_way.z > 0) {
+      const Vec w = disc.in(s.frame.out(mirrored_way));
+      const double edge = std::sin(half);
+      if (w.z > 0 ? half >= kPi / 2 || w.x * w.x + w.y * w.y <= edge * edge : false)
+        out += s.mirrored(mirrored_way) * (radiance_solid * density / mirrored_density * share(mirrored_density, density) * arrive(mirrored_way, 1e300));
+    }
+  } else {
+    const double w = length(lamp.right), h = length(lamp.up), sides = lamp.two_sided ? 2 : 1;
+    const double radiance = lamp.lumens / (kPi * w * h * sides), before = dot(s.at - lamp.middle, lamp.way);
+    if (!(lamp.two_sided ? before != 0 : before > 0) || !(w * h > 0)) return out;
+    const Window window(s.at, lamp);
+    {
+      const Vec q = window.point(pair);
+      const double distance = length(q), density = window.density(q);
+      const Vec l = s.frame.in(window.out(q) / distance);
+      if (l.z > 0) {
+        const Vec sent = s.matte * (l.z / kPi) + s.mirrored(l) * share(density, lobe_density(l));
+        if (largest(sent) > 0) out += sent * (radiance / density * arrive(l, distance));
+      }
+    }
+    if (mirrored_way.z > 0) {
+      const Vec d = s.frame.out(mirrored_way);
+      const double down = dot(d, window.z);
+      if (down < 0) {
+        const double t = window.z0 / down;
+        const Vec q{t * dot(d, window.x), t * dot(d, window.y), window.z0};
+        if (q.x >= window.x0 && q.x <= window.x1 && q.y >= window.y0 && q.y <= window.y1)
+          out += s.mirrored(mirrored_way) * (radiance / mirrored_density * share(mirrored_density, window.density(q)) * arrive(mirrored_way, t));
+      }
+    }
+  }
+  return out * lamp.color;
+}
+
+void Stage::put_cards(const Ray& ray, double end, bool mirrored, std::vector<Met>& met) const {
+  for (std::uint32_t c = 0; c < world_.cards.size(); ++c) {
+    const Card& card = world_.cards[c];
+    if (mirrored && !card.mirrored) continue;
+    const Vec n = cross(card.place.x, card.place.y);
+    const double t = dot(card.place.at - ray.from, n) / dot(ray.along, n);
+    if (!(t >= 0 && t <= end)) continue;  // edge on, or no plane at all, it is not seen
+    const Vec in = ray.from + ray.along * t - card.place.at, to_x = cross(card.place.y, n), to_y = cross(n, card.place.x);
+    const double px = dot(to_x, in) / dot(n, n), py = dot(to_y, in) / dot(n, n);
+    if (px >= card.box[0] && py >= card.box[1] && px <= card.box[2] && py <= card.box[3]) met.push_back({t, card.node, c, true, {}, px, py, 0});
+  }
+  std::stable_sort(met.begin(), met.end(), [](const Met& a, const Met& b) { return a.at < b.at; });
+  const auto above = [](const Met& a, const Met& b) { return a.node != b.node ? a.node > b.node : a.card && b.card && a.of > b.of; };
+  for (std::size_t i = 1; i < met.size(); ++i)
+    for (std::size_t j = i; j && met[j].at <= met[j - 1].at * (1 + kSame) && above(met[j], met[j - 1]); --j) std::swap(met[j], met[j - 1]);
+}
+
+bool Stage::shown(const Met& m, const Ray& ray, const Vec& v, Spot& s, double& opacity, bool& display) const {
+  if (!m.card) {
+    opacity = m.opacity, display = world_.bodies[m.of].display_referred;
+    s = spot(m.surface, v);
+    return true;
+  }
+  const Card& card = world_.cards[m.of];
+  const Paint paint = card.sheet->at(m.x, m.y);
+  if (!(paint.alpha > 0)) return false;
+  opacity = std::min(paint.alpha, 1.0), display = card.display_referred;
+  const Vec color = decode(held(paint.color / paint.alpha));
+  if (display) s.color = color;
+  else s = spot(card, ray.from + ray.along * m.at, color, v);
+  return true;
+}
+
+double Stage::neighbours(const Spot& s, const Vec& way, const Point& point, std::uint32_t k, int steps, Vec& light) const {
+  ++rays();
+  thread_local std::vector<std::vector<Met>> kept;  // by steps: each thing met asks for what stands about it in turn
+  if (kept.size() <= std::size_t(world_.steps)) kept.resize(std::size_t(world_.steps) + 1);
+  std::vector<Met>& met = kept[std::size_t(steps)];
+  met.clear();
+  const Ray ray{s.at, way};
+  double end = 1e300;
+  walk(ray, end, [&](const Meeting& m, double& reach) {
+    if (own_grain(s, way, m)) return;
+    const Body& body = world_.bodies[m.body];
+    const double o = opacity(body, m);
+    if (!(o > 0)) return;
+    met.push_back({m.at, body.node, m.body, false, m, 0, 0, o});
+    if (o >= 1) reach = end = std::min(end, m.at * (1 + kSame));
+  });
+  put_cards(ray, end, true, met);
+  double left = 1;
+  for (std::size_t i = 0; i < met.size() && left > 0; ++i) {
+    double opacity;
+    bool display;
+    Spot y;
+    if (!shown(met[i], ray, -way, y, opacity, display)) continue;
+    // What is not lit by the scene has white at 1 after the exposure.
+    light += (display ? y.color / world_.camera.exposure() : y.emission + shade(y, point, k, {}, steps)) * (left * opacity);
+    left *= 1 - opacity, k += 2 + std::uint32_t(world_.lamps.size());
+  }
+  return left;
+}
+
+Vec Stage::shade(const Spot& s, const Point& point, std::uint32_t k, const Search& search, int steps) const {
+  Vec out;
+  const std::uint32_t even_pair = k++, mirrored_pair = k++;
+  if (!world_.lamps.empty()) {
+    const Vec way = s.lobe().direction(s.from, point.pair(mirrored_pair, 0, search.ways));
+    const double density = s.lobe().density(s.from, way);
+    for (const Lamp& lamp : world_.lamps) out += lamp_light(s, lamp, point.pair(k++), way, density);
+  }
+  const bool open_air = skylit_ || filled_, others = steps > 0;
+  if (!open_air && !others) return out;
+
+  // The sky and the fill come from every side: one direction for the matte part and one for the mirrored part.
+  const Vec fill = world_.fill.radiance * std::max(0.0, 1 + dot(s.frame.z, world_.fill.lean));
+  const auto arrives = [&](const Vec& l) {
+    const Around a = around(s, s.way(l));
+    return (world_.sky.from(s.frame.out(l)) * a.sky + fill * a.fill) * s.shaded;
+  };
+  const std::uint32_t mirrored = search.mirrored ? search.mirrored : search.ways;
+  const auto arrives_mirrored = [&](const Vec& l, std::uint32_t pair, std::uint32_t j) {
+    if (!others) return arrives(l);
+    Vec met;
+    // Pairs that nothing else at the point uses.
+    const std::uint32_t own = pair < 1u << 16 ? (pair + 64) << 10 : std::uint32_t(mix(pair)) & ~7u;
+    const double through = neighbours(s, s.way(l), point.part(j, pair == mirrored_pair ? mirrored : search.ways), own, steps - 1, met);
+    return (met + (world_.sky.from(s.frame.out(l)) + fill) * through) * s.shaded;
+  };
+  // Seen from under its shading normal the lobe's own directions miss most of the light, and the even ones share it.
+  const bool odd = s.v.z < kLeastFacing;
+  Vec before, before_mirrored;
+  for (std::uint32_t j = 0; j < std::max(search.ways, mirrored); ++j) {
+    Vec found, seen;
+    if (j < search.ways && ((largest(s.matte) > 0 && open_air) || odd)) {
+      double density = 1;
+      Pair p = point.pair(even_pair, j, search.ways);
+      if (search.bend) p = (*search.bend)(p, density);
+      const double r = std::sqrt(p.a), turn = 2 * kPi * p.b;
+      const Vec even{r * std::cos(turn), r * std::sin(turn), std::sqrt(1 - p.a)};
+      const Vec sent = odd ? s.mirrored(even) * (kPi / even.z * share(even.z / kPi, s.lobe().density(s.from, even))) : Vec{};
+      Vec light;
+      if (!others) light = (s.matte + sent) * arrives(even);
+      else {
+        if (open_air) light = s.matte * arrives(even);
+        if (largest(sent) > 0) light += sent * arrives_mirrored(even, even_pair, j);
+      }
+      found += light / density;
+      if (search.learnt) search.learnt->take(p, luminance(light));
+    }
+    double bent = 1;
+    Pair p = point.pair(mirrored_pair, j, mirrored);
+    if (search.bend_mirrored) p = (*search.bend_mirrored)(p, bent);
+    const Vec way = j < mirrored ? s.lobe().direction(s.from, p) : Vec{};
+    if (way.z > 0) {
+      const double density = s.lobe().density(s.from, way);
+      const Vec sent = s.mirrored(way) * ((odd ? share(density, way.z / kPi) : 1) / density);
+      if (largest(sent) > 0) seen = sent * arrives_mirrored(way, mirrored_pair, j) / bent;
+      if (search.learnt_mirrored) search.learnt_mirrored->take(p, luminance(seen));
+    }
+    if (mirrored != search.ways) out += found / search.ways + seen / mirrored;
+    else found += seen, out += found / search.ways;
+    if (search.parted && j == 1) *search.parted += std::pow(luminance(found - before) / 2 * world_.camera.exposure(), 2);
+    if (search.parts && j == 1) {
+      search.parts->mirrored += std::pow(luminance(seen - before_mirrored) / 2 * world_.camera.exposure(), 2);
+      search.parts->even += std::pow(luminance((found - seen) - (before - before_mirrored)) / 2 * world_.camera.exposure(), 2);
+    }
+    before = found, before_mirrored = seen;
+  }
+  return out;
+}
+
+/// The point of a surface that `v` looks at.
+Stage::Spot Stage::spot(const Meeting& hit, const Vec& v) const {
+  const Body& body = world_.bodies[hit.body];
+  const Shape& shape = *body.shape;
+  const auto& corner = shape.triangles[hit.triangle->index];
+  Spot s;
+  const auto mixed = [&](const auto& of) { return of[corner[0]] * (1 - hit.b - hit.c) + of[corner[1]] * hit.b + of[corner[2]] * hit.c; };
+  const auto front = [&](const Vec& own) { return unit(body.place.normal(own)); };
+  Vec p = mixed(shape.points), n, g = cross(shape.points[corner[1]] - shape.points[corner[0]], shape.points[corner[2]] - shape.points[corner[0]]);
+  n = g;
+  double value = 0;
+  if (shape.formula) {
+    const auto &a = shape.places[corner[0]], &b = shape.places[corner[1]], &c = shape.places[corner[2]];
+    const auto along = [&](std::size_t k) { return a[k] * (1 - hit.b - hit.c) + b[k] * hit.b + c[k] * hit.c; };
+    s.place = {along(0), along(1)};
+    const Formula::At at = shape.formula->at(s.place[0], s.place[1]);
+    if (finite(at.point) && finite(at.normal)) p = at.point, n = g = at.normal, value = at.value;
+  } else {
+    if (!shape.normals.empty())
+      if (const Vec m = mixed(shape.normals); dot(m, m) > 0) n = m;
+    if (!shape.values.empty()) value = mixed(shape.values);
+  }
+  p = body.place.point(p), g = front(g), n = front(n);
+  for (const SurfaceImage& i : body.images) {
+    if (i.kind != SurfaceImage::Kind::Normal) continue;
+    // It leans from `n` along the image's own two ways, as its place turns them, in the surface's u and v there.
+    Vec along;
+    double turn = 1;
+    if (shape.formula) {
+      const auto moves = shape.formula->moves(s.place[0], s.place[1]);
+      const double du = shape.domain[1] - shape.domain[0], dv = shape.domain[3] - shape.domain[2];
+      along = moves[1] * du, turn = du * dv < 0 ? -1 : 1;
+    } else {
+      along = mixed(shape.tangents), turn = mixed(shape.turns);
+    }
+    along = body.place.direction(along), along = along - n * dot(n, along);
+    if (!(dot(along, along) > 0)) continue;  // no way is u's there
+    along = unit(along);
+    const Vec up = cross(n, along) * ((turn < 0) != (body.place.determinant() < 0) ? -1.0 : 1.0);
+    const auto t = read(shape, i, hit);
+    const double x = t[0] * i.strength / std::hypot(i.place[0], i.place[1]), y = t[1] * i.strength / std::hypot(i.place[2], i.place[3]);
+    n = unit(along * (x * i.place[0] + y * i.place[2]) + up * (x * i.place[1] + y * i.place[3]) + n * t[2]);
+  }
+  const double side = dot(g, v) < 0 ? -1 : 1;
+  g = g * side, n = n * side;
+
+  s.body = hit.body, s.at = p + g * (1e-9 * (1 + largest(p))), s.g = g, s.kept = lobes_[hit.body].get();
+  s.color = body.palette ? body.palette->color(value, body.color) : shape.colors.empty() ? body.color : body.color * mixed(shape.colors);
+  s.emission = body.emission;
+  double metalness = body.metalness;
+  for (const SurfaceImage& i : body.images) {
+    using Kind = SurfaceImage::Kind;
+    if (i.kind == Kind::Cut || i.kind == Kind::Normal) continue;
+    const auto t = read(shape, i, hit);
+    if (i.kind == Kind::Color) s.color = s.color * Vec{t[0], t[1], t[2]};
+    else if (i.kind == Kind::Emission) s.emission = s.emission * Vec{t[0], t[1], t[2]};
+    else if (i.kind == Kind::Occlusion) s.shaded = 1 - i.strength * (1 - t[0]);
+    else if (i.kind == Kind::MetalRoughness) s.own.emplace(std::clamp(body.roughness * t[1], 0.0, 1.0), *widths_), metalness *= t[2];
+  }
+  // The matte part alone takes it as stated: brighter than white, or outside sRGB's primaries (made_of).
+  if (body.display_referred) s.color = held(s.color);
+  s.emission = {std::max(s.emission.x, 0.0), std::max(s.emission.y, 0.0), std::max(s.emission.z, 0.0)};
+  if (!body.display_referred) made_of(s, n, v, std::clamp(metalness, 0.0, 1.0));
+  return s;
+}
+
+Stage::Spot Stage::spot(const Card& card, const Vec& at, const Vec& color, const Vec& v) const {
+  Spot s;
+  const Vec n = unit(cross(card.place.x, card.place.y));
+  s.g = dot(n, v) < 0 ? -n : n, s.at = at + s.g * (1e-9 * (1 + largest(at))), s.kept = paper_.get(), s.color = color;
+  made_of(s, s.g, v, 0);
+  return s;
+}
+
+void Stage::made_of(Spot& s, const Vec& n, const Vec& v, double metalness) const {
+  s.frame = Frame(n);
+  s.v = s.frame.in(v);
+  s.nv = std::max(s.v.z, kLeastFacing);
+  const double flat = std::sqrt(s.v.x * s.v.x + s.v.y * s.v.y);
+  s.from = s.v.z >= kLeastFacing ? s.v : unit(flat > 0 ? Vec{s.v.x / flat, s.v.y / flat, kLeastFacing} : Vec{1, 0, kLeastFacing});
+  const Vec one{1, 1, 1};
+  s.f0 = one * (0.04 * (1 - metalness)) + held(s.color) * metalness;
+  const Lobe::Sent sent = s.lobe().sent(s.nv);
+  s.matte = s.color * (1 - metalness) * (one - (s.f0 * (sent.all - sent.edge) + one * sent.edge));
+  const double root = std::sqrt(sent.all);
+  const auto bounce = [&](double f0) { return 1 + f0 * (1 / sent.all - 1) * root / (1 - f0 * (1 - root)); };
+  s.bounce = {bounce(s.f0.x), bounce(s.f0.y), bounce(s.f0.z)};
+  if (world_.surfaces == Surfaces::Matte) s.matte = s.color, s.bounce = {};
+  if (world_.surfaces == Surfaces::Mirror) s.matte = {}, s.f0 = s.bounce = one;
+}
+
+Stage::Seen Stage::see(double x, double y, double aspect, const Point& point, const Search& search) const {
+  const Camera& cam = world_.camera;
+  const double across = ((2 * x - 1) * aspect / 2 - cam.shift[0]) * cam.height, up = ((1 - 2 * y) / 2 - cam.shift[1]) * cam.height;
+  // `along` advances by 1 in depth, so that distances on the ray are depths.
+  Ray ray = cam.perspective ? Ray{cam.place.at, cam.place.direction({across, up, -1})}
+                                  : Ray{cam.place.point({across, up, 0}), cam.place.direction({0, 0, -1})};
+  std::uint32_t pair = 2;
+  if (cam.perspective && cam.aperture > 0) {
+    const Pair p = point.pair(pair++);
+    const double r = std::sqrt(p.a) * cam.aperture / 2, turn = 2 * kPi * p.b, focus = std::max(cam.focus, cam.near);
+    const Vec off = cam.place.direction({r * std::cos(turn), r * std::sin(turn), 0});
+    ray = {ray.from + off, ray.along - off / focus};
+  }
+  ++rays();
+  // All that the ray meets as far as the nearest opaque thing.
+  thread_local std::vector<Met> met;
+  met.clear();
+  const Ray seen{ray.from + ray.along * cam.near, ray.along};
+  double end = cam.far - cam.near;
+  walk(seen, end, [&](const Meeting& m, double& reach) {
+    const Body& body = world_.bodies[m.body];
+    if (!body.double_sided) {
+      const auto& t = body.shape->triangles[m.triangle->index];
+      const auto& p = body.shape->points;
+      if (!(dot(body.place.normal(cross(p[t[1]] - p[t[0]], p[t[2]] - p[t[0]])), ray.along) < 0)) return;
+    }
+    const double o = opacity(body, m);
+    if (!(o > 0)) return;
+    met.push_back({m.at, body.node, m.body, false, m, 0, 0, o});
+    if (o >= 1) reach = end = std::min(end, m.at * (1 + kSame));
+  });
+  put_cards(seen, end, false, met);
+
+  Seen out;
+  double left = 1;
+  const Vec v = -unit(ray.along);
+  for (const Met& m : met) {
+    double opacity;
+    bool display;
+    Spot s;
+    if (!shown(m, seen, v, s, opacity, display)) continue;
+    const double share = left * opacity;
+    if (display) out.display += s.color * share;
+    else {
+      out.scene += share;
+      const Vec light = (s.emission + shade(s, point, pair, search, world_.steps)) * share;
+      out.radiance += light, out.light += light * cam.exposure();
+      pair += 2 + std::uint32_t(world_.lamps.size());
+    }
+    left *= 1 - opacity;
+    if (left <= 0) return out;
+  }
+  out.display += world_.background * left;
+  return out;
+}
+
+}  // namespace palladion::reference::scene

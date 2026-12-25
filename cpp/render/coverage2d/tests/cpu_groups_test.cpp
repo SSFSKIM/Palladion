@@ -18,7 +18,7 @@ Output reference(Scene& s, const scene::FrameDescription& f) {
   t0::ThreadPool pool(1);
   Paints p = s.painted();
   p.base = {};
-  Model(pool).render(s.list, out, {}, .05f, maps, &p);
+  Model(pool).render(s.list, out, {}, kCurveTolerance, maps, &p);
   return out;
 }
 
@@ -140,7 +140,7 @@ TEST(CoverageCpuGroups, AFadeReusesTilesFromBothSidesOfItsEnds) {
       s.groups[0].opacity = opacity;
       const auto f = frame_of(s);
       const Output ref = reference(s, *f);
-      CpuFrame frame(f, s.width, s.height, {}, .05f, Keys::Write, reuse);
+      CpuFrame frame(f, s.width, s.height, {}, kCurveTolerance, Keys::Write, reuse);
       const CpuStep& step = frame.sizes(0, worker);
       same(step, ref);
       bool grouped = false;
@@ -186,7 +186,7 @@ TEST(CoverageCpuGroups, ReuseGivesTheSame) {
       }
       const auto f = frame_of(s);
       const Output ref = reference(s, *f);
-      CpuFrame frame(f, s.width, s.height, {}, .05f, Keys::Write, reuse);
+      CpuFrame frame(f, s.width, s.height, {}, kCurveTolerance, Keys::Write, reuse);
       const CpuStep& step = frame.sizes(0, worker);
       same(step, ref);
       if (HasFatalFailure()) return;
@@ -220,7 +220,7 @@ TEST(CoverageCpuGroups, ADrawThatLeavesItsClipIsDrawnAgain) {
     for (const bool clipped : {first, first, first, !first}) {
       Scene s = scene(clipped);
       const auto f = frame_of(s);
-      CpuFrame frame(f, 16, 16, {}, .05f, Keys::Write, reuse);
+      CpuFrame frame(f, 16, 16, {}, kCurveTolerance, Keys::Write, reuse);
       same(frame.sizes(0, worker), reference(s, *f));
     }
   }

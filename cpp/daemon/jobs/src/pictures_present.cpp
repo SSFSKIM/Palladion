@@ -4,6 +4,7 @@
 #include <filesystem>
 #include <mutex>
 
+#include "frame_keys.h"
 #include "palladion/ir/keys.h"
 #include "palladion/render/delegate/frame_bound.h"
 #include "picture_path.h"
@@ -14,7 +15,7 @@ namespace {
 class PresentPictures final : public PicturePath {
  public:
   explicit PresentPictures(const PictureAsk& a)
-      : a_(a), g_(gpu()), errors_(backend_errors(g_)), preset_(resolve_preset(g_, a.settings)) {
+      : a_(a), g_(gpu()), errors_(backend_errors(g_)), preset_(resolve_preset(g_, a.settings, a.opening)) {
     m_.render_epoch = dl::render_epoch(build_id(a.q), g_.device->caps());
     m_.preset_key = preset_.key;
     m_.device = device_name(*g_.device);
@@ -28,8 +29,9 @@ class PresentPictures final : public PicturePath {
   std::optional<std::vector<ir::Hash>> keys(std::span<const std::int64_t> frames, ir::Diagnostics& d) override {
     std::vector<ir::Hash> out;
     const eval::Shutter shutter = eval::Shutter::of(*preset_.table.settings);
+    eval::LooseCurves loose;
     for (const std::int64_t f : frames) {
-      const auto snapshot = a_.package.snapshot(f, shutter, d);
+      const auto snapshot = a_.package.snapshot(f, shutter, d, &loose);
       if (!snapshot) return std::nullopt;
       out.push_back(*ir::frame_key(*snapshot));
     }
@@ -73,8 +75,29 @@ class PresentPictures final : public PicturePath {
     }
     refuse_on_backend_errors(g_, errors_, a_.job);
     report_store_errors(stats, d);
+    report_loose(a_.package, stats.loose, d);
     if (!kept.empty()) *order.later = [cache = *cache, kept = std::move(kept)] { store(cache, kept); };
     return stats;
+  }
+
+  std::vector<std::uint32_t> pick(std::int64_t frame, std::span<const std::uint64_t> pixels, ir::Diagnostics& d) override {
+    ready(d);
+    std::vector<std::uint32_t> out;
+    try {
+      const std::int64_t frames[] = {frame};
+      dl::render_frames(*delegate_, a_.package, frames, [&](const dl::FrameResult& f) {
+        // IDs are frame-local: neither a cache hit nor a repeated frame can supply this output.
+        out = delegate_->read_entities(*f.output, pixels);
+      }, true, false);
+    } catch (const render::frame::Refused& e) {
+      drop_renderers_on_backend_errors(g_, errors_);
+      throw JobError(std::string("the renderer refused a frame: ") + e.what());
+    } catch (const std::runtime_error& e) {
+      drop_renderers_on_backend_errors(g_, errors_);
+      throw JobError(e.what());
+    }
+    refuse_on_backend_errors(g_, errors_, a_.job);
+    return out;
   }
 
  private:

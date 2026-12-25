@@ -5,14 +5,21 @@
 //   package.filter        likewise, reading the pixels within its reach
 //   package.texel.<form>  a texture of its own extent, shared by every frame whose call is the same
 //
+// A surface's material is no node here: cpp/render/materials runs all of a view's in one.
+//
+// A shader with several passes is one node of several passes, which hand on their work in textures of the node's own: two that take
+// turns, or one for each where the author gives them sizes. No key and no store knows of these.
+//
 // The picture they write has 16 bits a number. The kernels are as cpp/shaderc/src/wrapper.h writes them: one pushed block,
 // of which the values are in memory where there are many.
 #pragma once
+#include <array>
 #include <cstdint>
 #include <map>
 #include <memory>
 #include <vector>
 
+#include "palladion/graph/exec.h"
 #include "palladion/graph/registry.h"
 #include "palladion/render/loop/residency.h"
 #include "palladion/render/package/package.h"
@@ -26,6 +33,11 @@ void register_kinds(graph::Registry& r);
 /// for it.
 void add_shaders(graph::Registry& r, std::shared_ptr<const Package> package);
 
+/// What an operation and a texel's read are held to take of a device of this class: what a pass that runs a package's shader is
+/// planned by.
+graph::Cost::Fs operation_price(gpu::DeviceClass);
+graph::Cost::Fs read_price();
+
 /// The pictures a frame's shaders read, for the store: with whatever else the frame reads, in one request.
 std::vector<loop::ResidentRequest> pictures(const scene::FrameDescription& d, const Package& package, const ResourceFn& resources);
 
@@ -38,10 +50,12 @@ class FrameData {
     std::vector<std::uint32_t> words;      // its numbers as the kernel takes them (scene::params_words), one unused at the end where their count is odd
     std::vector<std::int64_t> images;      // by its textures: the place in the resident set, or -1 for one a shader makes
     std::vector<std::uint64_t> samplers;   // handles
+    std::shared_ptr<const Passes> passes;  // null for a shader that runs once
   };
-  /// `residents` holds what pictures(d) asked for from its `first`-th content on; null where that is nothing.
+  /// `residents` holds what pictures(d) asked for from its `first`-th content on; null where that is nothing. `output`: the
+  /// frame's size in pixels.
   FrameData(const scene::FrameDescription& d, std::shared_ptr<const Package> package, std::shared_ptr<const loop::ResidentSet> residents, std::size_t first,
-            const loop::ResidentStore& store);
+            const loop::ResidentStore& store, std::array<std::uint32_t, 2> output);
 
   const Call* find(const ir::Hash& call) const;
   const Package& package() const { return *package_; }

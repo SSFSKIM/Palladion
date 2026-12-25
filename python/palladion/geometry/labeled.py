@@ -19,7 +19,7 @@ from __future__ import annotations
 import numpy as np
 
 from palladion.mobject import VGroup
-from palladion.mobject.style import STYLE_KEYWORDS
+from palladion.mobject.style import STROKE_FORMS, STYLE_KEYWORDS
 from palladion.tex import MathTex
 from palladion.text import Text
 from palladion.theme.colors import WHITE
@@ -44,7 +44,7 @@ class Label(VGroup):
                  frame_config: dict | None = None, *, key: str | None = None, **kwargs) -> None:
         self._key = key
         super().__init__()
-        unknown = set(kwargs) - set(STYLE_KEYWORDS) - {"z_index"}
+        unknown = set(kwargs) - {*STYLE_KEYWORDS, *STROKE_FORMS, "z_index"}
         if unknown:
             raise TypeError(f"Label got unexpected keyword arguments {sorted(unknown)}")
         # As Manim's VGroup takes them: the group's own style, which its pieces do not take.
@@ -71,6 +71,7 @@ class Label(VGroup):
         self.background_rect = BackgroundRectangle(self.rendered_label, **{"key": self.child_key("box"), **box_config})
         self.frame = SurroundingRectangle(self.rendered_label, **{"key": self.child_key("frame"), **frame_config})
         self.add(self.background_rect, self.rendered_label, self.frame)
+        self._init_stroke_form(*map(kwargs.get, STROKE_FORMS))  # of its frame
 
     @property
     def key(self) -> str | None:

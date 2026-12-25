@@ -15,11 +15,12 @@ import pytest
 from palladion import expr as X
 from palladion.animation import FadeIn
 from palladion.core import Node
-from palladion.geometry import Square
+from palladion.geometry import Rectangle, Square
 from palladion.ir.diagnostics import DiagnosticError
 from palladion.mobject import InWorld, RecordedBoxes, VGroup, using_measure_provider
 from palladion.table import MathTable, MobjectTable, Table
 from palladion.text import Text
+from palladion.text.tests.conftest import tool  # noqa: F401
 from palladion.tex import MathTex
 from palladion.theme.colors import BLUE, RED
 from palladion.theme.constants import RIGHT, UP
@@ -198,11 +199,19 @@ def test_a_keyed_table_and_its_copies_build_together(pld_ir) -> None:
     assert p.returncode == 0, p.stderr
 
 
-def test_create_waits_for_the_animations_and_says_so_at_the_authors_line() -> None:
-    t = Table([["a"]])
-    with pytest.raises(DiagnosticError) as info:
-        t.create()
-    assert info.value.code == "MANIM_IDIOM" and info.value.file == __file__
+def test_create_draws_lines_entries_labels_and_then_the_cells_under_them(tool) -> None:  # noqa: F811
+    t = Table([["a", "b"], ["c", ""]], row_labels=[Text("x"), Text("y")], add_background_rectangles_to_entries=True)
+    t.add_highlighted_cell((1, 2))
+    cell = t.submobjects[0]
+    s = Scene(fps=10)
+    s.play(t.create(run_time=2))
+    plays = s._plays[0].animations
+    assert [type(p).__name__ for p in plays] == ["Create", "Create", "Write", "FadeIn"]
+    assert [p.mobjects[0] for p in plays[1:]] == [t.elements_without_labels, plays[2].mobjects[0], cell]
+    assert list(plays[2].mobjects[0]) == list(t.row_labels) and [m.z_index for m in (cell, *t.elements)] == [0, 2, 2, 2, 2, 2, 2]
+    assert len(s.to_wire()) and sum(p.run_time for p in plays) == 8
+    bare = Table([["a"]])
+    assert len(bare.create(lag_ratio=0, line_animation=FadeIn).animations) == 1 and bare.elements[0].z_index == 0
 
 
 def _rows_one_at_a_time(table) -> Scene:
@@ -534,3 +543,33 @@ def test_ruling_a_table_does_not_snapshot_all_entries_for_each_divider(monkeypat
     assert len(lines) == 12
     assert [id(m) for m in table.submobjects[1:]] == [id(m) for m in lines]
     assert sum(k in cells for k in copied) <= 2 * len(cells)
+
+
+@pytest.mark.parametrize("up", [0, 1, -1])
+def test_even_rows_are_all_as_tall_as_the_tallest_of_the_table(up) -> None:
+    def table(**more) -> MobjectTable:
+        sizes = [[(1, .4), (.5, .4)], [(.6, 2.), (1, .7)], [(.4, .3), (.4, .3)]]
+        return MobjectTable([[Rectangle(width=w, height=h) for w, h in row] for row in sizes],
+                            arrange_in_grid_config={"cell_alignment": up * UP}, **more)
+
+    assert np.ptp([table().get_cell((i, 1)).height for i in (1, 2, 3)]) > 1  # Manim's
+    t = table(even_rows=True, include_outer_lines=True)
+    lines = sorted(float(line.get_y()) for line in t.get_horizontal_lines())
+    assert np.allclose(np.diff(lines), 2. + .8)
+    assert np.allclose(t.get_center(), 0, atol=1e-9)
+    t.scale(.5).shift(RIGHT)
+    for i, j in ((1, 1), (2, 1), (3, 2)):
+        cell, entry = t.get_cell((i, j)), t.get_entries((i, j))
+        assert cell.height == pytest.approx(1.4)
+        by = (cell.get_top() - entry.get_top())[1], (entry.get_bottom() - cell.get_bottom())[1]
+        assert by[0] == pytest.approx(by[1] if up == 0 else .2 if up > 0 else 1.4 - .2 - entry.height)
+
+
+def test_even_rows_leave_an_empty_corner_out_and_refuse_heights_of_the_authors() -> None:
+    labels = dict(row_labels=[Square(.5), Square(.5)], col_labels=[Square(.5), Square(.5)])
+    t = MobjectTable([[Square(1), Square(.3)], [Square(.3), Square(.3)]], even_rows=True, **labels)
+    assert np.allclose(np.diff(sorted(float(line.get_y()) for line in t.get_horizontal_lines())), 1.8)
+    assert np.allclose(sorted(float(line.get_x()) for line in t.get_vertical_lines()),
+                       [t.get_columns()[0][1].get_right()[0] + .65, t.get_columns()[1].get_right()[0] + .65])
+    with pytest.raises(TypeError, match="row_heights"):
+        MobjectTable([[Square()]], even_rows=True, arrange_in_grid_config={"row_heights": [2]})

@@ -186,6 +186,40 @@ bool deliveryLinesAsked() {
     return v && v[0] == '1' && v[1] == 0;
 }
 
+bool marksAsked() {
+    const char* v = std::getenv("PALLADION_MARKS");
+    return v && v[0] == '1' && v[1] == 0;
+}
+
+std::string marksReport(const char* api, uint64_t serial, std::span<const MarkState> marks, uint64_t leftOut) {
+    size_t done = 0, first = marks.size();  // the first not done
+    for (size_t i = 0; i < marks.size(); ++i) {
+        if (marks[i].done) ++done;
+        else if (first == marks.size()) first = i;
+    }
+    std::string out = std::string("[gpu][") + api + "] marks: submission " + std::to_string(serial) + ": " +
+                      std::to_string(done) + " of " + std::to_string(marks.size()) + " done";
+    if (first < marks.size()) out += "; the first not done is number " + std::to_string(first + 1) + ", " + *marks[first].name;
+    if (leftOut) out += "; " + std::to_string(leftOut) + " more pieces of work got no mark";
+    out += "\n";
+    if (first == marks.size()) return out;
+    // Runs of one name and state, as [begin, end): the one the first mark not done begins, and two on either side.
+    const auto same = [&](size_t a, size_t b) { return marks[a].done == marks[b].done && *marks[a].name == *marks[b].name; };
+    size_t begin = first;
+    for (int runs = 0; runs < 2 && begin > 0; ++runs)
+        for (--begin; begin > 0 && same(begin - 1, begin);) --begin;
+    for (int after = 0; begin < marks.size() && after < 3;) {
+        size_t end = begin + 1;
+        while (end < marks.size() && same(begin, end)) ++end;
+        out += std::string(marks[begin].done ? "    done      " : "    not done  ") + *marks[begin].name;
+        if (end - begin > 1) out += " x " + std::to_string(end - begin);
+        out += "\n";
+        if (begin >= first) ++after;
+        begin = end;
+    }
+    return out;
+}
+
 int deliveryStallLine(char* out, size_t size, const char* api, const StallClock& stall, uint64_t delivered,
                       uint64_t made, uint64_t deviceEnded, uint64_t lastWindow, uint64_t sinceWindow,
                       StallClock::Clock::duration bound, StallKind kind) {

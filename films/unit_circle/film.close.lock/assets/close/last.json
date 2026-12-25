@@ -1,0 +1,54 @@
+{
+  "approval": {"at": "2026-12-23T19:17:06Z", "blob": "sha256:bab40e9c0f7a7aa9be4fa5eae0b433d9540d0ee2bba84adadf7f7867686166a0", "by": "policy:speech-auto"},
+  "blob": "sha256:bab40e9c0f7a7aa9be4fa5eae0b433d9540d0ee2bba84adadf7f7867686166a0",
+  "go_ahead": null,
+  "kind": "speech",
+  "media": {"channels": 1, "codec": "pcm_s16le", "container": "wav", "duration_flicks": 4718582400, "sample_rate": 24000, "samples": 160496},
+  "provenance": {
+    "account": "elevenlabs:studio",
+    "attempt": 1,
+    "client_request_id": "pldn-9a578e478b55a97a0e3d0c9072d6f202",
+    "cost": {"amount": "44", "unit": "credits"},
+    "delivered_at": "2026-12-23T19:17:06Z",
+    "generated_rendition": {"output_format": "pcm_24000"},
+    "generated_request_hash": "sha256:58a14cb9174bdfb10b0bd80ed74a650e0555b15d0844070a69e5c73645d4cf33",
+    "provider": "elevenlabs",
+    "provider_ids": {"history-item-id": "1gXwalPYVodl9KIa5by2", "request-id": "GOUONVBFPz7ztNQ2qmD4"}
+  },
+  "rendition": {"output_format": "pcm_24000"},
+  "request": {
+    "conditioning": [],
+    "kind": "speech",
+    "spec": {"model": "eleven_multilingual_v2", "provider": "elevenlabs", "text": "We met them as ratios in a triangle. A number line, wrapped around a circle, made them functions of any number.", "voice": "JBFqnCBsd6RMkjVDRZzb"}
+  },
+  "request_hash": "sha256:58a14cb9174bdfb10b0bd80ed74a650e0555b15d0844070a69e5c73645d4cf33",
+  "size": 321036,
+  "speech": {
+    "alignment_blob": "sha256:6a338afdb816f3acb14290462a4f9e43e0a3df77009fd65671754a28c17e1338",
+    "timestamps": {"aligner": null, "lexicon": null, "source": "provider", "trust": "cue"},
+    "words": [
+      {"c0": 0, "c1": 2, "t0": 0, "t1": 115012800, "w": "We"},
+      {"c0": 3, "c1": 6, "t0": 147470400, "t1": 254016000, "w": "met"},
+      {"c0": 7, "c1": 11, "t0": 278712000, "t1": 360561600, "w": "them"},
+      {"c0": 12, "c1": 14, "t0": 393019200, "t1": 442411200, "w": "as"},
+      {"c0": 15, "c1": 21, "t0": 508032000, "t1": 827668800, "w": "ratios"},
+      {"c0": 22, "c1": 24, "t0": 860126400, "t1": 901051200, "w": "in"},
+      {"c0": 25, "c1": 26, "t0": 934214400, "t1": 950443200, "w": "a"},
+      {"c0": 27, "c1": 36, "t0": 991368000, "t1": 1425312000, "w": "triangle."},
+      {"c0": 37, "c1": 38, "t0": 1777406400, "t1": 1826798400, "w": "A"},
+      {"c0": 39, "c1": 45, "t0": 1883952000, "t1": 2056118400, "w": "number"},
+      {"c0": 46, "c1": 51, "t0": 2089281600, "t1": 2285438400, "w": "line,"},
+      {"c0": 52, "c1": 59, "t0": 2334830400, "t1": 2547921600, "w": "wrapped"},
+      {"c0": 60, "c1": 66, "t0": 2564150400, "t1": 2736316800, "w": "around"},
+      {"c0": 67, "c1": 68, "t0": 2768774400, "t1": 2793470400, "w": "a"},
+      {"c0": 69, "c1": 76, "t0": 2834395200, "t1": 3170260800, "w": "circle,"},
+      {"c0": 77, "c1": 81, "t0": 3342427200, "t1": 3497659200, "w": "made"},
+      {"c0": 82, "c1": 86, "t0": 3514593600, "t1": 3604204800, "w": "them"},
+      {"c0": 87, "c1": 96, "t0": 3653596800, "t1": 3964766400, "w": "functions"},
+      {"c0": 97, "c1": 99, "t0": 3989462400, "t1": 4030387200, "w": "of"},
+      {"c0": 100, "c1": 103, "t0": 4063550400, "t1": 4169390400, "w": "any"},
+      {"c0": 104, "c1": 111, "t0": 4218782400, "t1": 4489027200, "w": "number."}
+    ]
+  },
+  "tier": "final"
+}

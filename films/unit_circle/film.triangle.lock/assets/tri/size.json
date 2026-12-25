@@ -1,0 +1,59 @@
+{
+  "approval": {"at": "2026-12-23T19:14:50Z", "blob": "sha256:84c6012d084f4908cbf5116e7176acbe6b11538e315ce4ab5441c84a5d50edc8", "by": "policy:speech-auto"},
+  "blob": "sha256:84c6012d084f4908cbf5116e7176acbe6b11538e315ce4ab5441c84a5d50edc8",
+  "go_ahead": null,
+  "kind": "speech",
+  "media": {"channels": 1, "codec": "pcm_s16le", "container": "wav", "duration_flicks": 6389766600, "sample_rate": 24000, "samples": 217339},
+  "provenance": {
+    "account": "elevenlabs:studio",
+    "attempt": 1,
+    "client_request_id": "pldn-7872d9c53416d06a69bf7f4f72e05ef7",
+    "cost": {"amount": "59", "unit": "credits"},
+    "delivered_at": "2026-12-23T19:14:49Z",
+    "generated_rendition": {"output_format": "pcm_24000"},
+    "generated_request_hash": "sha256:fb32b2985b214d8f9d6ba1179237c0d03afaacd1da538ee9bc6d26e57eb3bd5a",
+    "provider": "elevenlabs",
+    "provider_ids": {"history-item-id": "YsYr691VqIUUSz32MyXe", "request-id": "CUrz0Ejr5elCTfGWDVz3"}
+  },
+  "rendition": {"output_format": "pcm_24000"},
+  "request": {
+    "conditioning": [],
+    "kind": "speech",
+    "spec": {"model": "eleven_multilingual_v2", "provider": "elevenlabs", "text": "Make the triangle bigger, and all its sides grow together. The lengths change, but the ratios don't. They depend on the angle, and on nothing else.", "voice": "JBFqnCBsd6RMkjVDRZzb"}
+  },
+  "request_hash": "sha256:fb32b2985b214d8f9d6ba1179237c0d03afaacd1da538ee9bc6d26e57eb3bd5a",
+  "size": 434722,
+  "speech": {
+    "alignment_blob": "sha256:9f626536f53cf4292ce0cf9f031b4e3bb89ecb2f973630c6c9c2e9bb1091e3ca",
+    "timestamps": {"aligner": null, "lexicon": null, "source": "provider", "trust": "cue"},
+    "words": [
+      {"c0": 0, "c1": 4, "t0": 0, "t1": 196862400, "w": "Make"},
+      {"c0": 5, "c1": 8, "t0": 220852800, "t1": 270244800, "w": "the"},
+      {"c0": 9, "c1": 17, "t0": 294940800, "t1": 606110400, "w": "triangle"},
+      {"c0": 18, "c1": 25, "t0": 630806400, "t1": 860126400, "w": "bigger,"},
+      {"c0": 26, "c1": 29, "t0": 909518400, "t1": 1007596800, "w": "and"},
+      {"c0": 30, "c1": 33, "t0": 1048521600, "t1": 1130371200, "w": "all"},
+      {"c0": 34, "c1": 37, "t0": 1171296000, "t1": 1253145600, "w": "its"},
+      {"c0": 38, "c1": 43, "t0": 1277841600, "t1": 1523390400, "w": "sides"},
+      {"c0": 44, "c1": 48, "t0": 1556553600, "t1": 1679328000, "w": "grow"},
+      {"c0": 49, "c1": 58, "t0": 1720252800, "t1": 2023660800, "w": "together."},
+      {"c0": 59, "c1": 62, "t0": 2400451200, "t1": 2490062400, "w": "The"},
+      {"c0": 63, "c1": 70, "t0": 2539454400, "t1": 2752545600, "w": "lengths"},
+      {"c0": 71, "c1": 78, "t0": 2793470400, "t1": 3178728000, "w": "change,"},
+      {"c0": 79, "c1": 82, "t0": 3244348800, "t1": 3342427200, "w": "but"},
+      {"c0": 83, "c1": 86, "t0": 3358656000, "t1": 3408048000, "w": "the"},
+      {"c0": 87, "c1": 93, "t0": 3448972800, "t1": 3751675200, "w": "ratios"},
+      {"c0": 94, "c1": 100, "t0": 3792600000, "t1": 4055083200, "w": "don't."},
+      {"c0": 101, "c1": 105, "t0": 4497494400, "t1": 4611801600, "w": "They"},
+      {"c0": 106, "c1": 112, "t0": 4644964800, "t1": 4874284800, "w": "depend"},
+      {"c0": 113, "c1": 115, "t0": 4915209600, "t1": 4964601600, "w": "on"},
+      {"c0": 116, "c1": 119, "t0": 4988592000, "t1": 5037984000, "w": "the"},
+      {"c0": 120, "c1": 126, "t0": 5095137600, "t1": 5390078400, "w": "angle,"},
+      {"c0": 127, "c1": 130, "t0": 5464166400, "t1": 5611636800, "w": "and"},
+      {"c0": 131, "c1": 133, "t0": 5660323200, "t1": 5709715200, "w": "on"},
+      {"c0": 134, "c1": 141, "t0": 5742878400, "t1": 5914339200, "w": "nothing"},
+      {"c0": 142, "c1": 147, "t0": 5955264000, "t1": 6217747200, "w": "else."}
+    ]
+  },
+  "tier": "final"
+}

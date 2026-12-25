@@ -33,11 +33,14 @@ std::span<const CostRow> cost_rows() {
              {kComplexTiles, 16'000}, {kComplexEntries, 5'000}, {kComplexMasks, 100}, {kComplexDepth, 500'000},
              {kLevelEntries, 8'000}}),
        Cost::Fs::fs(28'000'000),
-       // Between the four films' steps (2026-12-22, ledger g-dispatch.md):
-       // with up to 11,300 points the CPU member spends 0.2 to 0.6 ms on a
-       // changed one, which saves less than the front passes ask of the GPU;
-       // from 12,300 it spends 2 ms, and at 45,000 up to 30.
-       12'000}};
+       // Beside a 3D view the front passes ask about 0.1 ms more of the GPU
+       // than the CPU member's composite, for one step or for the eight of a
+       // blurred frame, which run abreast; the CPU member spends about
+       // 0.35 ms of a thread on each moving name in each step (2026-12-24,
+       // ledger g-dispatch.md). With the loop's 13 threads that is even at
+       // about 10 names (1,800 points) in a sharp frame, and at 2 in a
+       // blurred one, whose steps count together (2,800).
+       1'500}};
   return rows;
 }
 

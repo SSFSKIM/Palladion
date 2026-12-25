@@ -1,0 +1,215 @@
+{
+  "format": "palladion.gate-blobs/1",
+  "blobs": [
+    {
+      "name": "unit_circle-addr-law.wav",
+      "blob": "sha256:cc03d90d3b13ac9e27c2dbdb502610d5305164daaedf99141aac69e410facba9",
+      "size": 831504
+    },
+    {
+      "name": "unit_circle-addr-see.wav",
+      "blob": "sha256:5d278ea85cfd3a370e67e2711674a6b0f8ad2758a96741e08f93a348e578a3e6",
+      "size": 769088
+    },
+    {
+      "name": "unit_circle-addr-two.wav",
+      "blob": "sha256:7e7042feea738d55539d36cba8b8873a5b78b38a84d8b459d96ea05651cff524",
+      "size": 659862
+    },
+    {
+      "name": "unit_circle-addr-walk.wav",
+      "blob": "sha256:c290cba5ca567daa1db245ada7c63f6fde9b137a59d9d241bba533a506f19259",
+      "size": 766860
+    },
+    {
+      "name": "unit_circle-again-one.wav",
+      "blob": "sha256:8ea24c68d2a962e4dcf2c4adbe557317b3696955003d9998c3008a4618b798a0",
+      "size": 965252
+    },
+    {
+      "name": "unit_circle-again-seven.wav",
+      "blob": "sha256:a041bc9064f20fc9c1f6b64c2db2b48ce279a439803cabc9d158feb58973a5a5",
+      "size": 804754
+    },
+    {
+      "name": "unit_circle-below-all.wav",
+      "blob": "sha256:426154c6f790e89759c0bb6ac4d15aab4fb25e53b8bd191d9f214402d1e89fd6",
+      "size": 439180
+    },
+    {
+      "name": "unit_circle-below-mirror.wav",
+      "blob": "sha256:4c8a8f0437467d3a03a1ff49af4857325ff552d6f48080724a33f6708516b5d2",
+      "size": 668778
+    },
+    {
+      "name": "unit_circle-below-wind.wav",
+      "blob": "sha256:a5f06c9b58b695e15e6f7204817915f0eaec22e1cb45518c7a2d7815be6828f0",
+      "size": 477074
+    },
+    {
+      "name": "unit_circle-calc-circle.wav",
+      "blob": "sha256:25ad71bd1d540bbce249ee9e5c8c5e0bb0c8a33d3b4a6305dd2813195c81cdb9",
+      "size": 579614
+    },
+    {
+      "name": "unit_circle-calc-hundred.wav",
+      "blob": "sha256:4f3865993496ae39e2f87bc850c09dcd443398a2a3fb39ce2983dc03d8bef7c6",
+      "size": 610822
+    },
+    {
+      "name": "unit_circle-calc-more.wav",
+      "blob": "sha256:f73557981faa7ae119d51a46faa6c69e119fa04063e1755d97d75519a8bcb51c",
+      "size": 764630
+    },
+    {
+      "name": "unit_circle-calc-thirty.wav",
+      "blob": "sha256:c6fce29047ca810f6e65ba0679389a30db8a0bca0cbabd786596cda6d8273866",
+      "size": 630884
+    },
+    {
+      "name": "unit_circle-close-last.wav",
+      "blob": "sha256:bab40e9c0f7a7aa9be4fa5eae0b433d9540d0ee2bba84adadf7f7867686166a0",
+      "size": 321036
+    },
+    {
+      "name": "unit_circle-close-look.wav",
+      "blob": "sha256:a8e57af0aee8c36c16709ea92ad11cc42bd78f6e39683b9c00c4c068b826ea3d",
+      "size": 820358
+    },
+    {
+      "name": "unit_circle-close-waves.wav",
+      "blob": "sha256:3b20f5c3ffd624136597c5a436aebe823e6dd18d20393d42114e346060dc3bbe",
+      "size": 581844
+    },
+    {
+      "name": "unit_circle-graph-cosine.wav",
+      "blob": "sha256:69214809ff0a5aa5c4022107526487fad62748da8abaf1b556a45a1255986c9b",
+      "size": 733424
+    },
+    {
+      "name": "unit_circle-graph-flat.wav",
+      "blob": "sha256:337cdf48ccfd0da3d6025375518d593c0f2a488a29c5e6f88bf8da21dfb0ec97",
+      "size": 671008
+    },
+    {
+      "name": "unit_circle-graph-height.wav",
+      "blob": "sha256:f8dfdaa0b38a92c8d3ae24c97d0c5a8bf699528753b63387ff7fc7f4ae69832e",
+      "size": 488220
+    },
+    {
+      "name": "unit_circle-graph-sine.wav",
+      "blob": "sha256:598e6bf4fd446126ab9c5f2b16b637deabb9bda69f4ce32dccb7918540d75e58",
+      "size": 708902
+    },
+    {
+      "name": "unit_circle-graph-turn.wav",
+      "blob": "sha256:2fa62dbd961f0c12773be37c772ad24e9b2f7b32bbf14a3d2e609d39f9056707",
+      "size": 543948
+    },
+    {
+      "name": "unit_circle-hund-answer.wav",
+      "blob": "sha256:c34bc0e72b92eba183dd2e131dc36a4b27d8554214167f2c8c9fdea32a86dd35",
+      "size": 416888
+    },
+    {
+      "name": "unit_circle-hund-ask.wav",
+      "blob": "sha256:d6e217550c532739a439de746b6372d1179e422d3895f1955851af7adc59e02e",
+      "size": 543948
+    },
+    {
+      "name": "unit_circle-hund-rest.wav",
+      "blob": "sha256:ac4a2e8ee9e5b6038b41a318422d4fe7945aeb884ee050ed72ccc2e3f3065467",
+      "size": 555094
+    },
+    {
+      "name": "unit_circle-hund-run.wav",
+      "blob": "sha256:c048cde2b437e90cd3a0824b85542ab5b8d9e81caf5898ece0dafbdc259734b4",
+      "size": 439180
+    },
+    {
+      "name": "unit_circle-point-ask.wav",
+      "blob": "sha256:39c0a5735d8514e30992eef1bb8051524dedcac8290238c10244d1020227b518",
+      "size": 637572
+    },
+    {
+      "name": "unit_circle-point-minus.wav",
+      "blob": "sha256:a13aaa4662b0bc7a032e6ca0ccaf988c945b3615d8792a689c929cbf4d8588fd",
+      "size": 579614
+    },
+    {
+      "name": "unit_circle-point-obtuse.wav",
+      "blob": "sha256:e740abd81cb294d6294185aee84a64ac76475d9589cfe57764752b3991453649",
+      "size": 699986
+    },
+    {
+      "name": "unit_circle-point-old.wav",
+      "blob": "sha256:f06a6d19a87adc5822732ff776f3b382603376e9cf87d9af63fcc7726acd916d",
+      "size": 407972
+    },
+    {
+      "name": "unit_circle-point-round.wav",
+      "blob": "sha256:298296ad568bf0cb370871bff1d1542983a3ff21e1a01f877bf3629e299f7cc7",
+      "size": 423576
+    },
+    {
+      "name": "unit_circle-ruler-ask.wav",
+      "blob": "sha256:ed0e5a8e24d104087602f3db1ba9bb3e6dcb1c12e44efcb6253129944127c53d",
+      "size": 1005376
+    },
+    {
+      "name": "unit_circle-ruler-degrees.wav",
+      "blob": "sha256:5aa50c76be80a018fd63cdafe771fe16fb69a3b2688b61fe0b0818711e992ec2",
+      "size": 760172
+    },
+    {
+      "name": "unit_circle-ruler-near.wav",
+      "blob": "sha256:440e585f9b6fb16965259ac6e3f8cb251b9a2e9fb91f4bc665da8a80116a12b0",
+      "size": 436950
+    },
+    {
+      "name": "unit_circle-tri-one.wav",
+      "blob": "sha256:be60c9dc9560828e2b3c329123deb0f637cebe953782a0d52800c8ecabac40eb",
+      "size": 733424
+    },
+    {
+      "name": "unit_circle-tri-quarter.wav",
+      "blob": "sha256:36638564fa96ba501a3febc42acafe52deab30d3ec9b33ace5c91857c5b45d6a",
+      "size": 918440
+    },
+    {
+      "name": "unit_circle-tri-ratios.wav",
+      "blob": "sha256:dfa3c07f224df43eeaefb02622142563d38ae4d9f74c40fbf158bff5596df9e5",
+      "size": 653174
+    },
+    {
+      "name": "unit_circle-tri-size.wav",
+      "blob": "sha256:84c6012d084f4908cbf5116e7176acbe6b11538e315ce4ab5441c84a5d50edc8",
+      "size": 434722
+    },
+    {
+      "name": "unit_circle-wrap-degrees.wav",
+      "blob": "sha256:0c784615e4c776be3660465c62f9250dc92aad29c508f83b9016b7d15d53c346",
+      "size": 677696
+    },
+    {
+      "name": "unit_circle-wrap-line.wav",
+      "blob": "sha256:b4bc7e7bac53700d51a1787e6395a8281c47ecc067c42e60467e6b58a937b539",
+      "size": 483762
+    },
+    {
+      "name": "unit_circle-wrap-pi.wav",
+      "blob": "sha256:d33dfff19c745acdfba770ad6d44b5d50c242f46056993a9479e0cfb31014261",
+      "size": 1123518
+    },
+    {
+      "name": "unit_circle-wrap-radian.wav",
+      "blob": "sha256:149775b2ba5eb9c0b249202d45134760cebbd1b7bbee89918224f09141ceab09",
+      "size": 637572
+    },
+    {
+      "name": "unit_circle-wrap-wind.wav",
+      "blob": "sha256:d97afc022289673face58a803e9fdbdd5073d35c3d1a09129e1d62ab7995abb8",
+      "size": 412430
+    }
+  ]
+}

@@ -1,6 +1,7 @@
 #pragma once
 #include <gtest/gtest.h>
 #include <bit>
+#include <cmath>
 #include <optional>
 #include <span>
 #include "pressure.h"
@@ -33,9 +34,10 @@ inline PressureShot deep_colour(std::uint32_t w, std::uint32_t h) {
   return shot;
 }
 
+// `off`: how far a value may be from the exact one, for a form that keeps a surface's opacity in fewer bits.
 inline ::testing::AssertionResult check_deep_colour(std::uint32_t w, std::uint32_t h,
     std::span<const std::uint32_t> linear, std::span<const std::uint8_t> rgba,
-    std::span<const std::uint32_t> ids) {
+    std::span<const std::uint32_t> ids, float off = 0) {
   using U = std::uint32_t;
   if (w < 14 || h < 14 || ids.size() != std::size_t(w) * h ||
       linear.size() != 4 * ids.size() || rgba.size() != linear.size())
@@ -54,7 +56,8 @@ inline ::testing::AssertionResult check_deep_colour(std::uint32_t w, std::uint32
         const auto j = 4 * i + k;
         const float want = k == 3 ? 1.f : hot ? value[k] : 0.f;
         const U packed = k == 3 ? 255 : hot ? code[k] : 0;
-        if (linear[j] != std::bit_cast<U>(want) || rgba[j] != packed)
+        const float got = std::bit_cast<float>(linear[j]);
+        if (off > 0 ? !(std::abs(got - want) <= off) || std::abs(int(rgba[j]) - int(packed)) > 1 : linear[j] != std::bit_cast<U>(want) || rgba[j] != packed)
           return ::testing::AssertionFailure() << "colour (" << x << ", " << y << ") channel " << k
               << ": linear bits " << linear[j] << " vs " << std::bit_cast<U>(want)
               << ", code " << U(rgba[j]) << " vs " << packed;

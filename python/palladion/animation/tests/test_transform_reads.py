@@ -43,6 +43,17 @@ def test_prebuilt_consumers_require_a_replacement_target(effect):
     make(True).to_wire()
 
 
+def test_a_method_of_its_class_is_refused_where_it_shows_another_object():
+    class Pair(P.VGroup):
+        def part(self, by):
+            self[0].shift(P.LEFT * by)
+            return self
+
+    x, b = Pair(P.Square(), P.Square()), Pair(P.Circle(), P.Circle(), P.Circle())
+    with pytest.raises(NotImplementedError, match=r"TRANSFORM_CONSUMER: `.animate.part\(...\)` at .*ReplacementTransform.*other.animate.part"):
+        scene(x, timeline=P.Sequential(Transform(x, b), x.animate.part(1))).to_wire()
+
+
 def test_unordered_constructor_read_identifies_the_two_items():
     x, b = P.Circle(), P.Square()
     with pytest.raises(NotImplementedError, match="TRANSFORM_ORDER.*Sequential.*Flash first"):
@@ -93,21 +104,6 @@ def test_live_box_follows_the_role_not_its_hidden_source(pld_ir, tmp_path):
         np.testing.assert_allclose(center("marker", f), [x, y, 0.], atol=1e-6)
         np.testing.assert_allclose(center("label", f), [x, y + 1.33, 0.], atol=1e-6)
         assert center("raw", f)[0] == pytest.approx(min(f / 10, 1.) - 1., abs=1e-6)
-
-
-def test_historical_transform_still_requires_the_morph_handle():
-    def build(fixed):
-        a, b, label = P.Square(), P.Circle().shift(2 * P.UP), P.Dot()
-        play = Transform(a, b)
-        label.always.next_to(play.morph if fixed else a, P.UP)
-        s = P.Scene(fps=10, frame_clock="manim")
-        s.add(a, label)
-        s.timeline = P.Sequential(play, P.Wait(1))
-        s.to_wire()
-
-    with pytest.raises(NotImplementedError, match=r"TRANSFORM_LIVE.*\.morph"):
-        build(False)
-    build(True)
 
 
 def test_a_captured_box_used_before_the_transform_remains_legal():

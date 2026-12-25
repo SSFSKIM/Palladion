@@ -104,3 +104,33 @@ def test_a_directory_that_cannot_be_written_fails_nothing(tmp_path):
     kept.put(("text",), (0.0, 0.0, 1.0, 1.0))
     kept.save()
     assert kept.get(("text",)) == (0.0, 0.0, 1.0, 1.0)
+
+
+@needs_daemon
+def test_a_layout_is_kept_too_and_another_one_is_asked_for(tmp_path, client):
+    import palladion as P
+    from palladion.mobject import using_measure_provider
+
+    class Calls(Counted):
+        def call(self, job, *args, **kw):
+            self.asked.append(job)
+            return self.client.call(job, *args, **kw)
+
+        def __getattr__(self, name):
+            return getattr(self.client, name)
+
+    def a_run(gap, build=None):
+        counted, kept = Calls(client, build), Measured(tmp_path / "scene.py", tmp_path / "cache")
+        with using_measure_provider(DaemonMeasure(lambda: counted, kept)):
+            text = P.Text("One two three four five six seven", key="words", font_size=24)
+            row = P.Flex(text, P.Square(key="box"), direction="column", width=2., gap=gap, align="stretch", key="row")
+            got = [float(v) for v in (row.height, text.width, text.height, text.get_y())]
+        kept.save()
+        return got, counted.asked.count("layout_boxes")
+
+    first, asked = a_run(.5)
+    assert asked == 1 and a_run(.5) == (first, 0)
+    other, asked = a_run(1.)
+    assert asked == 1 and other != first
+    assert a_run(.5) == (first, 0) and a_run(1.) == (other, 0)
+    assert a_run(1., build="another") == (other, 1)

@@ -23,6 +23,7 @@
 #include "draws_file.h"
 #include "groups_fixture.h"
 #include "kept_scenes.h"
+#include "layers2d_fixture.h"
 #include "node_fixture.h"
 #include "paint_scenes.h"
 #include "palladion/gpu/testkit.h"
@@ -286,16 +287,25 @@ void each_real(F&& f) {
 }
 
 // A painted pixel is worked out in binary32, whose operations the kernels ask to be rounded each by itself (NoContraction).
-// KosmicKrisp, the Vulkan driver over Metal that no film is made on, does not keep to that: a half float may be one off.
+// KosmicKrisp, the Vulkan driver over Metal that no film is made on, does not keep to that: a half float may be one off, and
+// near 0, where half floats lie closer together than those sums are rounded, off by 2^-16, a 250th of the least step of a screen.
 bool rounds_alike(uint32_t a, uint32_t b) {
   if (a == b) return true;
   static const bool loose = gpu::testkit::executor() == "kosmickrisp";
-  const auto near = [](uint32_t x, uint32_t y) { return x + 1 >= y && y + 1 >= x; };
+  const auto near = [](uint32_t x, uint32_t y) {
+    if (x + 1 >= y && y + 1 >= x) return true;
+    const auto units = [](uint32_t h) {  // of 2^-24
+      const uint32_t e = h >> 10 & 31, m = h & 1023;
+      const int64_t v = e ? int64_t(1024 + m) << (e - 1) : m;
+      return h & 0x8000 ? -v : v;
+    };
+    return std::abs(units(x) - units(y)) <= 256;
+  };
   return loose && near(a & 0xffffu, b & 0xffffu) && near(a >> 16, b >> 16);
 }
 
 struct Differences {
-  uint64_t frames = 0, fronted = 0, stacked = 0, parts = 0, colour = 0, points = 0, records = 0, ids = 0;
+  uint64_t frames = 0, fronted = 0, stacked = 0, parts = 0, makers = 0, colour = 0, points = 0, records = 0, ids = 0;
   std::string first;
   uint64_t all() const { return colour + points + records + ids; }
 };
@@ -333,6 +343,7 @@ struct Arm {
   Tuning tuning;
   bool stepped = false;  // the stepped capture, which has no ids
   bool resident = false;  // the pictures lie in resident memory
+  bool alone = false;     // the frame makes what it reads of kept layers by itself
 };
 
 // One registry and its pipelines on a device, for many frames.
@@ -341,11 +352,11 @@ struct Bench {
   std::shared_ptr<const graph::RegistrySnapshot> reg;
   std::shared_ptr<const graph::Pipelines> pipelines;
   Tuning tuning;
-  bool stepped;
+  bool stepped, alone;
   std::string error;
   std::optional<view3d::TestStore> store;
 
-  Bench(gpu::Device& d, const Arm& arm) : device(d), reg(registry(arm.options, kGroup, arm.stepped)), tuning(arm.tuning), stepped(arm.stepped) {
+  Bench(gpu::Device& d, const Arm& arm) : device(d), reg(registry(arm.options, arm.stepped)), tuning(arm.tuning), stepped(arm.stepped), alone(arm.alone) {
     if (arm.resident) store.emplace(device);
     pipelines = graph::Pipelines::warm(*reg, device, nullptr, &error);
   }
@@ -353,7 +364,7 @@ struct Bench {
   template <class F>
   void frame(const Input& in, F&& after) {
     ASSERT_TRUE(pipelines) << error;
-    NodeFrame f(device, reg, in.frame, in.resources, in.size, in.steps, tuning, nullptr, pipelines, !stepped, LightSteps::Cpu, store ? &*store : nullptr);
+    NodeFrame f(device, reg, in.frame, in.resources, in.size, in.steps, tuning, nullptr, pipelines, !stepped, LightSteps::Cpu, store ? &*store : nullptr, {}, alone);
     ASSERT_TRUE(f.error.empty()) << in.name << ": " << f.error;
     auto made = graph::instantiate(f.ic);
     ASSERT_TRUE(made.instance) << in.name << ": " << made.error;
@@ -371,8 +382,8 @@ struct Bench {
 };
 
 void say(const char* arm, const Differences& d, double seconds) {
-  std::printf("{\"arm\": \"%s\", \"frames\": %llu, \"fronted\": %llu, \"stacked\": %llu, \"layer_parts\": %llu, \"colour_words\": %llu, \"point_words\": %llu, \"record_words\": %llu, \"ids\": %llu, \"seconds\": %.1f}\n",
-              arm, (unsigned long long)d.frames, (unsigned long long)d.fronted, (unsigned long long)d.stacked, (unsigned long long)d.parts, (unsigned long long)d.colour, (unsigned long long)d.points,
+  std::printf("{\"arm\": \"%s\", \"frames\": %llu, \"fronted\": %llu, \"stacked\": %llu, \"layer_parts\": %llu, \"makers\": %llu, \"colour_words\": %llu, \"point_words\": %llu, \"record_words\": %llu, \"ids\": %llu, \"seconds\": %.1f}\n",
+              arm, (unsigned long long)d.frames, (unsigned long long)d.fronted, (unsigned long long)d.stacked, (unsigned long long)d.parts, (unsigned long long)d.makers, (unsigned long long)d.colour, (unsigned long long)d.points,
               (unsigned long long)d.records,
               (unsigned long long)d.ids, seconds);
   if (!d.first.empty()) std::printf("{\"arm\": \"%s\", \"first\": \"%s\"}\n", arm, d.first.c_str());
@@ -386,7 +397,7 @@ Differences against_cpu(gpu::Device& device, const char* name, const Arm& arm, b
   const auto one = [&](const Input& in) {
     bench.frame(in, [&](const NodeFrame& f, const graph::Instance& in_, const Pixels& got) {
       compare(in.name, got, finished(f), d);
-      d.fronted += f.fronted(in_), d.parts += f.parts;
+      d.fronted += f.fronted(in_), d.parts += f.parts, d.makers += f.makers;
       if (arm.options.members != Options::Members::Both || device.deviceClass() != gpu::DeviceClass::VulkanCore) return;
       for (const auto& step : in.frame->overlay)
         if (const FrontData* front = step ? f.data->find_front(step->hash) : nullptr)  // none for a step that draws nothing
@@ -418,6 +429,22 @@ TEST(CoverageCompose, TheFrontPassesGiveTheCpusPixelsAndIds) {
   EXPECT_TRUE(tk::noErrors(*d));
 }
 
+// A frame that nothing is drawn with makes what it reads of its kept layers by itself, and is the same picture.
+TEST(CoverageCompose, AFrameAloneIsTheSamePicture) {
+  PLD_GPU_OPEN(d, tk::options());
+  PLD_GPU_COMPARES_KERNEL_BYTES(*d);
+  if (d->deviceClass() != gpu::DeviceClass::VulkanCore) GTEST_SKIP() << "no kept layers here";
+  for (const Options& options : {fronted(), records()}) {
+    Arm arm;
+    arm.options = options, arm.alone = true;
+    const Differences diff = against_cpu(*d, "alone", arm, false);
+    EXPECT_EQ(diff.all(), 0u) << diff.first;
+    EXPECT_GT(diff.makers, 40u);
+    EXPECT_GT(diff.parts, 2 * diff.makers);
+  }
+  EXPECT_TRUE(tk::noErrors(*d));
+}
+
 // Pictures that lie in the device's resident memory are read as those that come with the frame.
 TEST(CoverageCompose, TheResidentPicturesGiveTheSameBytes) {
   PLD_GPU_OPEN(d, tk::options());
@@ -438,6 +465,83 @@ TEST(CoverageCompose, TheResidentPicturesGiveTheSameBytes) {
     EXPECT_GT(diff.frames, 20u);
     EXPECT_GT(ranges, 20u);
     EXPECT_EQ(diff.all(), 0u) << diff.first;
+  }
+  EXPECT_TRUE(tk::noErrors(*d));
+}
+
+// Many pictures of many sizes by one node, each as the CPU draws it alone: by the front passes, where they take all of the
+// pictures, and by the CPU's records.
+TEST(CoverageCompose, TheLayersPicturesAreTheCpus) {
+  PLD_GPU_OPEN(d, tk::options());
+  PLD_GPU_COMPARES_KERNEL_BYTES(*d);
+  if (d->deviceClass() != gpu::DeviceClass::VulkanCore) GTEST_SKIP() << "no kept layers here";
+  std::vector<Input> all = made();
+  std::erase_if(all, [](const Input& in) { return in.steps != 1 || in.frame->overlay.size() != 1 || !in.frame->overlay[0] || in.size.width > 1920; });
+  // Lit ones have draws of every brightness up to 40 times white, and of every blend.
+  const auto lit = [](const Input& in) {
+    const scene::OverlayStep& s = *in.frame->overlay[0];
+    auto draws = std::make_shared<std::vector<scene::Draw2>>();
+    draws->reserve(s.draws.size());
+    std::vector<const scene::Draw2*> order;
+    std::mt19937 rng(uint32_t(s.draws.size()));
+    for (const scene::Draw2* from : s.draws) {
+      scene::Draw2& to = draws->emplace_back(*from);
+      order.push_back(&to);
+      if (rng() % 3 == 0) to.brightness = std::array{.3f, 1.5f, 4.f, 40.f}[rng() % 4];
+      if (rng() % 3 == 0) to.blend = schema::BlendMode(rng() % 9);
+    }
+    auto step = scene::make_overlay_step(std::move(order), {draws, in.frame}, s.header);
+    if (s.base) step = scene::with_base(std::move(step), *s.base);
+    return s.groups.empty() ? step : scene::with_groups(std::move(step), s.groups);
+  };
+  for (const auto [front, bright] : {std::pair{true, false}, {false, false}, {true, true}, {false, true}}) {
+    test::PicturesWorld world(*d, front ? fronted() : records());
+    std::map<std::string, size_t> by;
+    size_t pictures = 0, parts = 0, wrong = 0;
+    std::string first;
+    for (size_t at = 0; at < all.size(); at += 7) {
+      const std::span<const Input> some = std::span(all).subspan(at, std::min<size_t>(7, all.size() - at));
+      std::vector<LayerPicture> list;
+      for (const Input& in : some) list.push_back({bright ? lit(in) : in.frame->overlay[0], in.size.width, in.size.height, float(in.size.width) / in.frame->view->frame_size[0]});
+      const regions::ResourceFn any = [&](const ir::Hash& h) {
+        for (const Input& in : some)
+          try {
+            if (const auto found = in.resources(h); !found.empty()) return found;
+          } catch (const std::exception&) {
+          }
+        return std::span<const uint8_t>{};
+      };
+      const auto store = std::make_shared<LayerStore>();
+      const auto drawn = DrawnLayers::make(list, any, store->cells());
+      if (bright) EXPECT_TRUE(drawn->above());
+      const auto got = test::run_pictures(world, drawn, any, store);
+      ASSERT_EQ(got.error, "") << some[0].name;
+      ++by[got.member], parts += drawn->names().size();
+      for (size_t i = 0; i < list.size(); ++i, ++pictures) {
+        const auto have = got.picture(drawn->pictures()[i]);
+        ASSERT_EQ(have.size(), got.want[i].size());
+        const auto* a = reinterpret_cast<const uint32_t*>(have.data());
+        const auto* b = reinterpret_cast<const uint32_t*>(got.want[i].data());
+        size_t off = 0, at0 = 0;
+        for (size_t k = 0; k < 4 * have.size(); ++k)
+          if (!rounds_alike(a[k], b[k]) && !off++) at0 = k;
+        if (off && first.size() < 2000) {
+          char s[160];
+          std::snprintf(s, sizeof s, ": %zu words, word %zu of %zu,%zu is 0x%08x for 0x%08x; ", off, at0 % 4, at0 / 4 % some[i].size.width,
+                        at0 / 4 / some[i].size.width, a[at0], b[at0]);
+          first += some[i].name + s;
+        }
+        wrong += off;
+      }
+    }
+    std::printf("{\"arm\": \"layers2d %s%s\", \"pictures\": %zu, \"layer_parts\": %zu, \"words\": %zu", front ? "front" : "records", bright ? " lit" : "", pictures, parts, wrong);
+    for (const auto& [name, n] : by) std::printf(", \"%s\": %zu", name.c_str(), n);
+    std::printf("}\n");
+    EXPECT_EQ(wrong, 0u) << first;
+    EXPECT_GT(pictures, 60u);
+    EXPECT_GT(parts, 0u);
+    EXPECT_GT(by["coverage2d.layers.records"], 0u);
+    if (front && d->deviceClass() == gpu::DeviceClass::VulkanCore) EXPECT_GT(by["coverage2d.layers.groups"], 10u);
   }
   EXPECT_TRUE(tk::noErrors(*d));
 }

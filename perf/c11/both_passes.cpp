@@ -59,9 +59,9 @@ int main(int argc, char** argv) try {
       for (size_t c = 0; c < 4; ++c)
         stored[p][c / 2] |= uint32_t(half_bits(today.rgba[p * 4 + c])) << (16 * (c % 2));
     write(at + "tier0.rgb", stored, w, h, f->view->background);
-    testing::n5_lists(*f, w, h, resources, render::tier0::kFlattenTolerance, lists, maps);
+    testing::n5_lists(*f, w, h, resources, kCurveTolerance, lists, maps);
     Output drawn;
-    model.render(lists.steps.at(0), drawn, {}, render::tier0::kFlattenTolerance, maps.at(0));
+    model.render(lists.steps.at(0), drawn, {}, kCurveTolerance, maps.at(0));
     write(at + "coverage2d.rgb", drawn.pixels, w, h, f->view->background);
   }
 } catch (const std::exception& e) {

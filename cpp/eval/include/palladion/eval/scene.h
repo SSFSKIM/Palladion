@@ -58,12 +58,14 @@
 // live reads in S2, with the steps it reads applied. The reading clip is always left
 // out.
 //
-// The local transform is T * R * Rz(angle) * S (package.fbs PropertyId), the world
+// The local transform is T * R * Rz(angle) * K * S (package.fbs PropertyId), the world
 // transform parent world * local. Opacity multiplies down the tree; a Visible of 0
-// hides a subtree. An Inherit embedding takes the parent's, Screen at a root; an
+// hides a subtree, and so does a hidden parent of the node it is ordered by (package.fbs
+// Node.order_by). An Inherit embedding takes the parent's, Screen at a root; an
 // Inherit domain takes the parent's, and at a root the kind's own: SceneReferred for
 // a Surface, DisplayReferred for 2D content and in-world cards.
 #pragma once
+#include <algorithm>
 #include <array>
 #include <concepts>
 #include <cstdint>
@@ -86,8 +88,8 @@ namespace palladion::eval {
 /// Column-major 4x4 acting on column vectors: m[column * 4 + row].
 using Mat4 = std::array<double, 16>;
 
-/// A frame's shutter as it is drawn: `steps` instants, spread evenly over the first `angle` / 360 of the frame. They
-/// travel together, since steps alone do not say when they are.
+/// A frame's shutter as it is drawn: the first `angle` / 360 of the frame in `steps` equal parts, each shown as it is in
+/// its middle; one step shows the frame's start. They travel together, since steps alone do not say when they are.
 struct Shutter {
   std::uint32_t steps = 1;
   std::uint32_t angle = 360;  // whole degrees, 1 to 360; 360 is the whole frame
@@ -105,8 +107,10 @@ struct Shutter {
 /// no blur.
 void choose_shutter(schema::PresetSettingsT& settings, std::uint32_t steps, std::uint32_t angle);
 
-/// When step `step` of `frame`'s shutter opens: floor(step * angle * frame length / (360 * steps)) after the frame's
-/// start. Step 0 opens at the start whatever the shutter: the static path and a StepClip's hold rest on it.
+/// The instant that step `step` of `frame`'s shutter shows: the middle of its part, floor((2 step + 1) * angle * frame
+/// length / (720 * steps)) after the frame's start, and so before the next frame's at any angle. One step shows the
+/// frame's start. The shutter's opening is the frame's start whatever its steps: what a frame has once and not for each
+/// step is read there (FrameSnapshot, cpp/eval/src/frame_snapshot.cpp), so it is the same under any shutter.
 std::int64_t step_time(const FrameGrid& grid, std::int64_t frame, const Shutter& shutter, std::uint32_t step);
 
 inline constexpr std::size_t kPropertyCount = std::size_t(schema::PropertyId::MAX) + 1;
@@ -131,30 +135,56 @@ Bounds world_bounds(const Bounds& local, const Mat4& m);
 struct EvaluatedPath {
   std::vector<std::uint8_t> verbs;
   std::vector<double> points;
-  /// False when the points are not what the package means: no snapshot draws them, and a bake
-  /// that takes them is refused (`refusal` says why; path_refusal names the diagnostic). A box
-  /// read takes them as they are.
+  /// False when the points are not shown to be what the package means, for `refusal`'s reason.
   bool complete = true;
   enum class Refusal : std::uint8_t {
     /// A curve's sampling ran out of its limits (plot.h sample_curve: a budget of segment
-    /// visits per piece, a depth of bisection, and no parameter left between a segment's ends):
-    /// the points are then not the curve (PLOT_UNRESOLVED). Whatever is made from such a path
-    /// keeps this.
+    /// visits per piece, a depth of bisection, and no parameter left between a segment's ends).
+    /// The points are the best it came to, `loose` says how good that is, and they are drawn, with
+    /// PLOT_APPROXIMATE for the frame, or PLOT_EMPTY where the curve has none (loose_curves.h). What is made
+    /// from such a path keeps this.
     Unresolved,
     /// A ParametricCurve's partial trim under a Warp clip, active or held (C3 V7): the trim is
     /// measured on the curve's parameter (package.fbs TrimMode), which this evaluator does not
     /// keep through a warp's capture (PLOT_TRIM_UNDER_WARP). Set by run_geometry alone.
     TrimUnderWarp,
+    /// More than the 2^20 dashes a path may have (curve/dash.h): none of them is laid (PLOT_UNRESOLVED).
+    Dashes,
   };
   Refusal refusal = Refusal::Unresolved;  // read only where `complete` is false
   /// None, or for each point the stroke's width there as a share of StrokeWidth (resources.fbs PathData).
   std::vector<double> widths = {};
+  /// Of an Unresolved curve: how far it is from its points, and where.
+  struct Loose {
+    /// No finite point of it was found at this instant: a frame that shows it draws nothing of it. Set by
+    /// run_geometry, on a sampling of the curve's whole range.
+    bool nothing = false;
+    /// The farthest the curve may be from the line drawn (infinite: no bound is known), and the
+    /// farthest it was found at the points looked at between those drawn. From sample_curve in the
+    /// curve's units; on an evaluated node as shares of the frame's height, up to twice too large
+    /// (the sampling is shared by every scale in an octave, and so is what it says).
+    double bound = 0, seen = 0;
+    double t0 = 0, t1 = 0;  // the curve's parameters between which every such part lies
+    bool operator==(const Loose&) const = default;
+  };
+  Loose loose;
+  /// Where its curves were cut into shorter ones, how many each became (package.fbs PathVerbs.pieces); null where none
+  /// was. Only the path operations read it (path_ops.h), and what they make has none.
+  std::shared_ptr<const std::vector<std::uint32_t>> pieces = nullptr;
+  /// Whether it has a line, not single points alone.
+  bool joined() const {
+    return std::any_of(verbs.begin(), verbs.end(), [](std::uint8_t v) { return v != std::uint8_t(schema::PathVerb::MoveTo); });
+  }
+  /// Whether its points may be drawn: they are the curve, or as near as its sampling came, or it has none.
+  bool drawable() const { return complete || refusal == Refusal::Unresolved; }
 };
 
-/// The diagnostic a frame is refused with where it draws a path that is not complete, for `why`
-/// at `time` (Flicks): its code, and its message after "frame F, node N: ". Every snapshot
-/// producer reports such a frame through it; morph_bake, which refuses an endpoint of a morph,
-/// names the same two codes in words of its own (morph_bake.h).
+class LooseCurves;  // loose_curves.h
+
+/// The diagnostic a frame is refused with where it reads a path that is not complete and not
+/// drawable, for `why` at `time` (Flicks): its code, and its message after "frame F, node N: "
+/// (loose_curves.h settle_incomplete). morph_bake, which refuses an endpoint of a morph, names the
+/// same two codes in words of its own (morph_bake.h).
 struct PathRefusal {
   const ir::DiagnosticCode& code;
   std::string text;
@@ -201,33 +231,131 @@ struct EvaluatedPaint {
     Radial,
     Soft,   // the blurred picture of node `source`, whose space `place` takes on
     Image,  // the image `image`, whose unit square `place` takes on
+    Form,   // light on a form: `form`, over `color`
+    Field,  // the light between the sets of `field`; `stops`, `interpolation`, `premultiplied` and `place` are its too
   };
   struct Stop {
     double place = 0;              // in [0, 1], never falling
     std::array<double, 4> color{};  // sRGB-encoded, straight alpha
     bool operator==(const Stop&) const = default;
   };
+  /// A FieldPaint's sets, without those of weight 0, and what is added to their mix.
+  struct FieldSet {
+    ir::Hash picture;
+    std::uint8_t distance = 0, softness = 255;
+    double weight = 0, low = 0, high = 1, softness_high = 0;
+    bool operator==(const FieldSet&) const = default;
+  };
+  struct Field {
+    double from = -.5, to = .5, width = 1, height = 1, offset = 0, softness = 0;
+    std::vector<FieldSet> sets;
+    ir::Hash grain;  // zero: none
+    std::array<double, 6> grain_place{1, 0, 0, 1, 0, 0};
+    std::array<std::uint32_t, 2> grain_size{};
+    double grain_strength = 0;
+    bool keeps_width = true;
+  };
+  /// A FormPaint's (package.fbs): its form as the marks stand, four numbers each, and its lights, their lamps in the form's
+  /// space and their gains with the lamps'. `place` takes that space on. All finite, but the marks of a piece that isn't there.
+  struct FormPiece {
+    schema::FormShape shape = schema::FormShape::Capsule;
+    std::uint32_t from = 0, to = 0;
+    double flat = 1;
+    ir::Hash picture;
+    std::uint8_t channel = 0;
+    std::array<double, 6> place{1, 0, 0, 1, 0, 0};
+    double width = 1, height = 1, low = 0, high = 1;
+    /// Whether it is there, by the marks' radii.
+    bool there(std::span<const double> marks) const {
+      return shape == schema::FormShape::Picture || (marks[4 * from + 3] >= 0 && (shape == schema::FormShape::Swell || marks[4 * to + 3] >= 0));
+    }
+  };
+  struct FormLight {
+    std::vector<Stop> stops;
+    schema::Interpolation interpolation = schema::Interpolation::Encoded;
+    bool premultiplied = false, far = false, add = false;
+    double from = -.5, to = .5, cut = 0, rim_from = 0, rim_to = 0, grain = 0;
+    std::array<double, 3> lamp{};
+    double at = 0, softness = 0, gain = 1, reach = 0;
+  };
+  struct Form {
+    std::shared_ptr<const std::vector<FormPiece>> pieces;
+    std::shared_ptr<const EvaluatedPath> marks;
+    double melt = 0;
+    std::vector<FormLight> lights;
+    ir::Hash strokes;  // zero: none
+    std::array<double, 6> strokes_place{1, 0, 0, 1, 0, 0};
+    std::array<std::uint32_t, 2> strokes_size{};
+    schema::Spread strokes_u = schema::Spread::Pad, strokes_v = schema::Spread::Pad;
+    double stroke_reach = 0, stroke_share = 0;
+  };
+  /// An image whose light breaks up what it lies on, and how strongly, 0 to 1. `place` takes its unit square to the user's
+  /// coordinates, or to its drawing at rest.
+  struct Grain {
+    ir::Hash image;  // zero: none
+    std::array<double, 6> place{1, 0, 0, 1, 0, 0};
+    std::array<std::uint32_t, 2> size{};
+    schema::Spread wrap_u = schema::Spread::Pad, wrap_v = schema::Spread::Pad;
+    double strength = 0;
+  };
   Kind kind = Kind::None;
   std::array<double, 4> color{};
+  std::shared_ptr<const Form> form;
   std::vector<Stop> stops;
   schema::Spread spread = schema::Spread::Pad;
   schema::Interpolation interpolation = schema::Interpolation::Encoded;
   bool premultiplied = false;
   std::array<double, 6> place{1, 0, 0, 1, 0, 0};  // the gradient's coordinates to the node's local ones
   std::array<double, 3> from{}, to{};              // x, y, radius (0 for a Linear)
+  Grain grain;                                     // of a gradient
   // Of a Soft and an Image. `interpolation` is a Soft's too.
   std::uint32_t source = 0;
   std::array<double, 2> sigma{};
   double alpha = 1;  // what its source's fades leave of it
+  double brightness = 1;  // of a Soft that is not tinted: its source's, as EvaluatedNode::brightness has it
   bool tinted = false, inverse = false, pixelated = false;
   ir::Hash image;
   std::array<std::uint32_t, 2> size{};  // the image's, in pixels
+  Field field;
+  /// Of one that lies on its user's drawing at rest: the net, in the package's resources, and x, y of each of its corners
+  /// now, in the user's coordinates. `place` then goes to the drawing at rest; so do a Form's strokes and the places of its
+  /// pictures, but not its own `place`, marks or lamps.
+  const schema::RestPlaces* net = nullptr;
+  std::shared_ptr<const EvaluatedPath> corners;
   schema::Spread wrap_u = schema::Spread::Pad, wrap_v = schema::Spread::Pad;  // past the image's edges
 };
-/// What a node's fill and stroke use, each absent where its own colour paints it, and what a surface's maps do, by kind.
+/// A fill's soft edge (package.fbs Edge), all of its numbers finite. Its places are in the node's local coordinates, `share`
+/// 0 at least; with `net` its grain lies at rest.
+struct EvaluatedEdge {
+  struct Place {
+    std::array<double, 2> at{};
+    double share = 0;
+    bool operator==(const Place&) const = default;
+  };
+  double softness = 0;
+  std::vector<Place> places;
+  std::vector<EvaluatedPaint::Stop> stops;  // none: the share alone
+  double from = -.5, to = .5;
+  schema::Interpolation interpolation = schema::Interpolation::Encoded;
+  bool premultiplied = false;
+  EvaluatedPaint::Grain grain;
+  const schema::RestPlaces* net = nullptr;
+  std::shared_ptr<const EvaluatedPath> corners;
+
+  /// How wide it is where it is widest.
+  double widest() const {
+    double most = places.empty() ? 1 : 0;
+    for (const Place& p : places) most = std::max(most, p.share);
+    return softness * most;
+  }
+};
+/// What a node's fill and stroke use, each absent where its own colour paints it, and what a surface's maps do, by kind, and
+/// its shader is given.
 struct NodePaints {
   std::optional<EvaluatedPaint> fill, stroke;
+  std::shared_ptr<const EvaluatedEdge> edge;  // the fill's, where it is not a plain one
   std::vector<EvaluatedPaint> maps;
+  std::vector<std::array<double, 4>> shader;  // the values its shader is given: by NodePrep::shader_values
 };
 
 struct EvaluatedNode {
@@ -243,6 +371,9 @@ struct EvaluatedNode {
   /// The part of `opacity` that its own draws have, or as a group its picture: the product from below the nearest node
   /// above that is a group of its own (package.fbs Opacity), which has the rest.
   double within = 1;
+  /// The product of Brightness over the node and its ancestors, each below 0 as 0: not held to 1, which what is drawn
+  /// flat is (drawn_brightness).
+  double brightness = 1;
   /// The product of StrokeScale over the node and its ancestors, root-down as
   /// opacity's: what its stroke width is multiplied by (stroke_width).
   double stroke_scale = 1;
@@ -360,6 +491,10 @@ struct EvaluatorOptions {
   /// writes as it goes, and its start and end are computed on first need, as a clip that
   /// reads is.
   bool step_stage = false;
+  /// For a build stage, whose bakes hold a curve's vertices or its box: a ParametricCurve is sampled in
+  /// chords alone (plot.h CurveForm::Lines), not in the cubics a frame draws. A morph pairs its ends'
+  /// points by their number, so its picture between them, and the package's bytes, are the chords'.
+  bool curves_in_lines = false;
   /// The bytes an evaluator keeps of its redraw slots' placed paths (C3's redraw floor; scene_impl.h
   /// PlacedMemo): past them an entry is placed again at its use, the same bits, never refused. 0 keeps
   /// none.
@@ -385,6 +520,8 @@ class SceneEvaluator {
   std::int64_t duration() const;
   /// Whether it has a node that is drawn in the 3D pass: a surface, or a card.
   bool draws_3d() const;
+  /// The first node whose mesh has a colour at each vertex, which the package's own table does not say; -1: none.
+  std::int32_t colored_by_vertices() const;
 
   /// The entity a frame's entity buffer and its snapshot's draws hold for `node` (FD5; the
   /// entries are package.fbs's table Entity): the lowest entry naming the node with sub_element
@@ -443,11 +580,13 @@ class SceneEvaluator {
   /// The FrameSnapshot of `frame` under the preset's `shutter`, serialized
   /// (root FrameSnapshot), which validate_snapshot accepts; nothing, with the
   /// diagnostics, otherwise: a frame out of range or a shutter at fault (SNAPSHOT_INVALID),
-  /// a plot not resolved (PLOT_UNRESOLVED), a transform that is not finite at this
-  /// frame (an overflowing scale, a camera of zero scale; SNAPSHOT_INVALID naming
-  /// the field), or else a defect of the evaluator.
+  /// a path that is not drawable (EvaluatedPath::Refusal), a transform that is not finite at
+  /// this frame (an overflowing scale, a camera of zero scale; SNAPSHOT_INVALID naming
+  /// the field), or else a defect of the evaluator. The curves it drew unresolved, or as nothing, go to
+  /// `loose` where given, to be reported over many frames, and are reported here otherwise
+  /// (PLOT_APPROXIMATE, PLOT_EMPTY, loose_curves.h).
   std::optional<std::vector<std::uint8_t>> snapshot(std::int64_t frame, const Shutter& shutter,
-                                                    ir::Diagnostics& diagnostics) const;
+                                                    ir::Diagnostics& diagnostics, LooseCurves* loose = nullptr) const;
 
   /// Bytes a snapshot names by hash: a resource of the package, or a kernel the
   /// evaluator derived from it (an ExprGraph buffer). Nothing for any other hash.
@@ -457,6 +596,10 @@ class SceneEvaluator {
   /// it reads, in its kernel's order. Empty for any other node. The kernel itself names none of them: surfaces of one
   /// function have one kernel, whatever each reads.
   std::vector<double> surface_inputs(std::uint32_t node, const EvaluatedScene& scene) const;
+
+  /// Whether `node` is a group whose Opacity, with what reaches it from above, fades the picture of what it holds and not
+  /// each draw of it (package.fbs Opacity).
+  bool fades_as_one(std::uint32_t node) const;
 
   /// Lets go of the storage kept for the next frames (their steps' scenes, the builders, the instants' states), which grows
   /// with the scene and the steps: hundreds of MB for a large one. For an evaluator kept with nobody asking it. It changes

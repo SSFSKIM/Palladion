@@ -8,6 +8,7 @@
 #include <cmath>
 #include <cstring>
 #include <map>
+#include <numbers>
 #include <optional>
 #include <set>
 
@@ -23,7 +24,9 @@
 #include "palladion/render/loop/fused_outputs.h"
 #include "palladion/render/regions/composite.h"
 #include "palladion/render/regions/counters.h"
+#include "palladion/render/view3d/lit.h"
 #include "palladion/render/view3d/raster_outputs.h"
+#include "palladion/render/view3d/surfaces.h"
 #include "palladion/render/view3d/shutter.h"
 #include "scratch.h"
 #include "store.h"
@@ -104,7 +107,6 @@ inline std::shared_ptr<const RegistrySnapshot> registry(bool one_plane, bool ras
   if (both_sorts) register_other_tail_sort(r);
   regions::register_composite(r);
   regions::register_composite_views(r);
-  register_shutter(r, shutter_fits, under);
   loop::register_output_forms(r);
   loop::test::register_readback_forms(r);
   register_overlay(r, tiled);
@@ -113,6 +115,10 @@ inline std::shared_ptr<const RegistrySnapshot> registry(bool one_plane, bool ras
   coverage2d::register_cards2d(r);
   for (const char* kind : {coverage2d::kLayerKind, coverage2d::kCardsKind})
     EXPECT_TRUE(r.prefer(kind, gpu::DeviceClass::VulkanCore, {coverage2d::kGroup}, &why)) << why;
+  register_shutter(r, shutter_fits, under, true);
+  register_surfaces_kind(r), register_surfaces(r);
+  register_lit_kind(r), register_lit(r);
+  register_shutter_lookup(r, shutter_fits);
   const auto add = [&](const Implementation& i) {
     EXPECT_TRUE(r.add_implementation(i, &why)) << why;
     for (auto cls : i.classes) EXPECT_TRUE(r.prefer(i.kind, cls, {i.id}, &why)) << why;
@@ -145,12 +151,14 @@ struct Scene {
   bool overlay = false, translucent = false, empty = false, hills = false;
   bool back = false;     // a lit surface with two sides, seen from behind
   bool formula = false;  // three rings, two of them the same surface in two places
+  bool glass = false;    // lit transparent things through the opaque ones, and before them two that no light is asked for
   float camera = 0;  // where the camera is on its way
   U steps = 1;
   float fov = .9f;
   bool lamp_goes = false;           // the first lamp turns, and it and the sky brighten from step to step
   U camera_step = 0, lamp_step = 0;  // what the first step shows
   bool images = false;  // on the rings, one for each thing that an image says of a surface
+  bool matte = false;  // no surface mirrors much
   U pile = 0;  // that many transparent cubes about one place, some of which let nothing through
 };
 
@@ -183,20 +191,20 @@ inline std::shared_ptr<const scene::FrameDescription> describe(const Meshes& mes
   b.light({{1, .2f, -.4f}, {.3f, .5f, 1}, 40});  // far past white
   if (!scene.lamp_goes) b.environment({.05f, .06f, .08f});
   const auto put = [&](const ir::Hash& mesh, float x, float y, float z, float size, float turn, bool lit, scene::Vec4 colour,
-                       float mirror = 1, bool translucent = false) {
+                       float mirror = 1, bool translucent = false, bool glass = false) {
     scene::Draw3 d;
     const float c = std::cos(turn) * size, s = std::sin(turn) * size;
     d.mesh = mesh;
     d.model = {scene::Mat4{mirror * c, mirror * s, 0, 0, -s * .8f, c * .8f, .6f * size, 0, s * .6f, -c * .6f, .8f * size, 0, x, y, z, 1}};
     d.domain = lit ? schema::RadiometricDomain::SceneReferred : schema::RadiometricDomain::DisplayReferred;
-    d.material = {colour, lit ? .3f : 0.f, .45f, {}};
+    d.material = {colour, lit && !scene.matte ? .3f : 0.f, scene.matte ? 1.f : .45f, {}};
     d.double_sided = mesh == meshes.fan;
-    d.translucent = translucent;
+    d.translucent = translucent, d.glass = glass;
     d.entity = U(1 + x * 7 + 50);
     b.draw3(d);
   };
   if (!scene.empty) {
-    put(meshes.cube, -1.8f, .4f, 0, 1.2f, .4f, true, {.8f, .3f, .2f, 1});
+    put(meshes.cube, -1.8f, .4f, 0, 1.2f, .4f, true, {1.3f, .3f, -.2f, 1});  // held to 1 and 0
     put(meshes.cube, 1.1f, -.6f, -.7f, 1.4f, 1.1f, true, {.2f, .7f, .4f, 1}, -1);
     put(meshes.fan, 0, 0, 1.2f, 3.1f, .2f, false, {.95f, .85f, .1f, 1});
     put(meshes.fan, .3f, .2f, .9f, 2.7f, .5f, true, {.4f, .5f, .9f, 1});
@@ -207,7 +215,7 @@ inline std::shared_ptr<const scene::FrameDescription> describe(const Meshes& mes
     d.mesh = meshes.fan;
     d.model = {scene::Mat4{-1.5f, 0, .4f, 0, 0, 1.6f, 0, 0, -.4f, 0, -1.5f, 0, -2.6f, -1.4f, -2, 1}};  // turned about, not mirrored
     d.domain = schema::RadiometricDomain::SceneReferred;
-    d.material = {{.6f, .6f, .3f, 1}, 0, .5f, {}};
+    d.material = {{.6f, .6f, .3f, 1}, 0, scene.matte ? 1.f : .5f, {}};
     d.double_sided = true;
     d.entity = 77;
     b.draw3(d);
@@ -236,6 +244,14 @@ inline std::shared_ptr<const scene::FrameDescription> describe(const Meshes& mes
       b.draw3(d);
     }
   if (scene.translucent) put(meshes.cube, 0, 0, 2.f, .8f, .3f, true, {.5f, .5f, .5f, .4f}, 1, true);
+  if (scene.glass) {
+    put(meshes.hills, -.1f, .2f, .3f, 3.6f, .9f, true, {.3f, .6f, .8f, .35f}, 1, true);
+    put(meshes.cube, .4f, .5f, 1.1f, 1.3f, .7f, true, {.7f, .4f, .3f, .5f}, -1, true, true);
+    put(meshes.fan, -.6f, -.3f, 1.9f, 2.2f, .4f, true, {.5f, .6f, .3f, 1}, 1, true);
+    put(meshes.cube, -1.4f, -.7f, 1.6f, 1.5f, 1.2f, true, {.3f, .5f, .6f, .2f}, 1, true, true);
+    put(meshes.cube, 0, 0, 3.f, 1.6f, .3f, false, {.5f, .5f, .5f, .4f}, 1, true);  // has its light
+    put(meshes.cube, 0, 0, 3.5f, 1.4f, .3f, true, {.5f, .5f, .5f, 0}, 1, true);    // not to be seen
+  }
   for (U k = 0; k < scene.pile; ++k) {
     // By threes in one place. Their faces cross, and the later ones are smaller, so that pixels hold every count of them.
     const float a = 2.4f * float(k / 3), out = .012f * float(k / 3);
@@ -247,6 +263,30 @@ inline std::shared_ptr<const scene::FrameDescription> describe(const Meshes& mes
   return b.finish();
 }
 
+/// The frame with a panel far off for each sun, as large to see and as bright.
+inline std::shared_ptr<const scene::FrameDescription> panels_for(const scene::FrameDescription& suns) {
+  auto panels = std::make_shared<scene::FrameDescription>(suns);
+  auto lamps = std::make_shared<scene::Scene3>(*suns.scene3);
+  for (scene::Lamp& l : lamps->lamps) {
+    constexpr double kFar = 3000;
+    const double side = 2 * kFar * std::tan(double(l.angular_size) / 2) * std::sqrt(std::numbers::pi) / 2;  // as large to see
+    l.kind = schema::LightKind::Rectangle, l.width = l.height = float(side), l.angular_size = 0;
+    for (scene::LampValue& v : l.value.values) {
+      const double length = std::hypot(double(v.direction[0]), double(v.direction[1]), double(v.direction[2]));
+      const std::array<double, 3> to{v.direction[0] / length, v.direction[1] / length, v.direction[2] / length};
+      const double flat = std::hypot(to[0], to[1]);
+      const std::array<double, 3> x = flat > 1e-6 ? std::array{-to[1] / flat, to[0] / flat, 0.} : std::array{1., 0., 0.};
+      const std::array<double, 3> y{to[1] * x[2] - to[2] * x[1], to[2] * x[0] - to[0] * x[2], to[0] * x[1] - to[1] * x[0]};
+      for (U a = 0; a < 3; ++a) v.place[a] = float(x[a]), v.place[4 + a] = float(y[a]), v.place[8 + a] = float(to[a]), v.place[12 + a] = float(to[a] * kFar);
+      v.place[15] = 1;
+      v.strength = float(v.strength * std::numbers::pi * kFar * kFar);
+      v.direction = {};
+    }
+  }
+  panels->scene3 = lamps;
+  return panels;
+}
+
 /// What a frame is asked for beside its description.
 struct Ask {
   FusedOutput form = FusedOutput::Rgba8;
@@ -255,6 +295,8 @@ struct Ask {
   bool fused = true;  // off: every link by itself
   bool ids = false;
   bool two_views = false;  // a moving shutter by engine.shutter (shutter.h)
+  bool wide = false;       // or by engine.shutter.lookup
+  bool lit = false;        // the views are engine.lit3d's, all of the light arriving
   const char* transform = "AgX", *output = "sRGB";
   std::vector<std::pair<std::string, A>> pools;  // of the views' lists, by the capacity's name
   std::string view;  // the member of engine.view3d to draw with, or the device's
@@ -333,9 +375,22 @@ inline void learn_edges(const gpu::Device& d, const Ask& ask, const ResolvedPres
   const std::string view = ask.view.empty() ? view_implementation(d.deviceClass(), CountLinks::Granted) : ask.view;
   for (const std::string& member : {view, view + ".opaque"})
     capacities.learn({"engine.view3d", member, "edges", preset.key}, A(ask.width) * ask.height);
+  if (ask.lit) {
+    const A pixels = A(ask.width) * ask.height;
+    for (const char* member : {"lit.surfaces", "lit.surfaces.opaque"}) capacities.learn({kLit, member, "edges", preset.key}, pixels);
+    capacities.learn({kSurfaces, "surfaces.ids", "rest", preset.key}, 3 * pixels);
+  }
+  if (ask.wide) {
+    const A pixels = A(ask.width + 256) * (ask.height + 256);
+    capacities.learn({kWideLit, "lit.surfaces.wide", "edges", preset.key}, pixels);
+    for (const char* kind : {kWideSurfaces, kWideUnderSurfaces}) capacities.learn({kind, "surfaces.ids", "rest", preset.key}, 3 * pixels);
+    capacities.learn({kShutterGlass, "shutter.glass", "edges", preset.key}, pixels);
+  }
   for (const auto& [name, records] : ask.pools) {
     capacities.learn({"engine.view3d", view, name, preset.key}, records);
     capacities.learn({kShutter, ask.shutter, name, preset.key}, records);
+    capacities.learn({kShutterGlass, "shutter.glass", name, preset.key}, records);
+    capacities.learn({kLit, "lit.surfaces", name, preset.key}, records);
   }
 }
 
@@ -351,17 +406,21 @@ inline void build_frame(gpu::Device& d, const std::shared_ptr<const RegistrySnap
   std::vector<Params> kept;
   if (ask.cards != Ask::Cards::Paths) {
     const auto layers = std::make_shared<coverage2d::LayerStore>();
-    pictures = card_pictures(*desc, ask.width, ask.height, resources, layers->cells(), {}, {}, ask.cards == Ask::Cards::Pictures);
+    const bool two = views_of(*desc, {{kind_of(ask.form)}, false, ask.ids, ask.two_views}) == Views::Two;
+    pictures = card_pictures(*desc, ask.width, ask.height, resources, layers->cells(), {}, {}, ask.cards == Ask::Cards::Pictures, two, &store);
     ASSERT_TRUE(pictures);
     for (const auto& name : pictures->layers.names) kept.push_back(coverage2d::layer_params(name));
     producers.layers = coverage2d::LayerData::make(pictures->contents, layers);
     producers.drawn = pictures->drawn;
   }
   const auto drawn = producers.drawn ? std::optional(producers.drawn->params()) : std::nullopt;
-  f.built = build_today(*desc, *reg, {{kind_of(ask.form)}, false, ask.ids, ask.two_views}, {}, kept, drawn ? &*drawn : nullptr);
-  ASSERT_TRUE(f.built.graph) << f.built.errors.at(0).message;
   producers.view = std::make_shared<const FrameData>(desc, *settings, resources, store, std::vector<loop::ResidentRequest>{}, pictures);
-  if (ask.two_views) producers.shutter = std::make_shared<const ShutterData>(producers.view);
+  if (ask.two_views) producers.shutter = std::make_shared<const ShutterData>(producers.view, ask.wide);
+  TodayRoots roots{{kind_of(ask.form)}, false, ask.ids, ask.two_views};
+  roots.lit = ask.lit;
+  if (ask.two_views && ask.wide && shutter_draws(*desc, ask.width, ask.height)) roots.wide = {ask.width + 2 * producers.shutter->margin, ask.height + 2 * producers.shutter->margin};
+  f.built = build_today(*desc, *reg, roots, {}, kept, drawn ? &*drawn : nullptr);
+  ASSERT_TRUE(f.built.graph) << f.built.errors.at(0).message;
   producers.expressions = exprnodes::FrameData::make(*desc, exprnodes::Package::open(resources, exprnodes::surfaces_of({&desc, 1})));
   f.data = std::make_shared<const regions::FrameContext>(desc, *settings, resources, producers);
   learn_edges(d, ask, *f.preset, f.capacities);

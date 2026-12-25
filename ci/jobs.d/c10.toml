@@ -1,0 +1,12 @@
+# C10's job (docs/doperpowers/plans/2026-12-05-p1-c10-integration-videos.md).
+
+[[job]]
+# films: every whole narrated film of films/SUPPORTED, linted with --strict and encoded at 1080p with its bought speech:
+# its frames, its sound's length and its captions (films/check.py). The videos stay on the host.
+name = "films"
+hosts = ["mac", "l4"]
+needs = ["build"]
+run = 'python3 films/check.py --out "$PALLADION_ARTIFACTS"'
+blobs = "ci/blobs/c10.json"
+groups = ["premerge"]
+timeout = 15
