@@ -48,6 +48,7 @@
 #include "palladion/eval/expr_program.h"
 #include "palladion/ir/hash.h"
 #include "palladion/ir/light_colour.h"
+#include "palladion/ir/look.h"
 #include "palladion/render/frame/view_transform.h"
 #include "palladion/rhi/shader.h"
 #include "palladion/rhi/testing.h"
@@ -1208,7 +1209,7 @@ TEST_P(FrameGpuTest, EachOpenColorIOViewIsWithinOneCodeOfItsCpuProcessorOnK4sPat
   size_t seen = 0;
   for (const fr::ViewTransformEntry& v : fr::view_transforms()) {
     if (v.kind != fr::ViewTransformKind::OpenColorIO) {
-      if (v.name.starts_with("test:")) continue;  // the closed-form fixtures hold it
+      if (v.name.starts_with("test:") || v.name.ends_with(palladion::ir::kOnPq)) continue;  // the closed-form fixtures hold it, and pld_looks_gpu_test
       SCOPED_TRACE(std::string(v.name));
       cf::Built b;
       s.finish(b, std::string(v.name), 4);
