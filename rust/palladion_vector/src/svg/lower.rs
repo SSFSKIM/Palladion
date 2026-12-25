@@ -858,7 +858,8 @@ pub(super) fn complement(node: NodeId, region: Rect, items: Vec<Item>, color: Co
         let [r, g, b] = [color.r, color.g, color.b].map(|v| f32::from(v) / 255.0);
         return flood(node, region, filter::Color { r, g, b, a: 1.0 }, if region.is_zero_area() { 0.0 } else { by as f32 });
     }
-    let soft = Soft { content: items, sigma: [0.0; 2], linear_light: false, tint: Some(color), inverse: true };
+    let content = as_seen(node, items);
+    let soft = Soft { content, sigma: [0.0; 2], linear_light: false, tint: Some(color), inverse: true };
     faded(node, shown(node, Affine::IDENTITY, region, soft), by)
 }
 
@@ -1167,6 +1168,17 @@ fn shown(node: NodeId, place: Affine, region: Rect, soft: Soft) -> Vec<Item> {
     vec![Item::Draw(Draw { node, place, outline, ink, paint, opacity, blend })]
 }
 
+/// The items for the inverse of a picture, in which a paint counts as opaque however faint it is, and a picture as it shows
+/// (package.fbs SoftPicture).
+fn as_seen(node: NodeId, items: Vec<Item>) -> Vec<Item> {
+    match extent(&items) {
+        Some(all) if !hard(&items) && !matches!(&items[..], [Item::Draw(Draw { paint: Ground::Soft(_), .. })]) => {
+            shown(node, Affine::IDENTITY, all, Soft { content: items, sigma: [0.0; 2], linear_light: false, tint: Some(WHITE), inverse: false })
+        }
+        _ => items,
+    }
+}
+
 /// A single blurred picture, moved at most, that nothing cuts short, or not where `seen` lies.
 fn whole(items: &[Item], seen: Option<Rect>) -> Option<(Vec2, &Draw, &Soft)> {
     let [Item::Draw(d)] = items else { return None };
@@ -1348,9 +1360,12 @@ fn outside(node: NodeId, items: Vec<Item>, by: Vec<Item>) -> Vec<Item> {
         }
     }
     let (by, soft) = match whole(&by, Some(all)) {
-        Some((by, d, s)) if d.opacity == 1.0 => (by, Soft { inverse: true, tint: Some(WHITE), ..s.clone() }),
+        Some((by, d, s)) if d.opacity == 1.0 => {
+            (by, Soft { inverse: true, tint: Some(WHITE), content: as_seen(node, s.content.clone()), ..s.clone() })
+        }
         _ => {
-            let soft = Soft { content: by, sigma: [0.0; 2], linear_light: false, tint: Some(WHITE), inverse: true };
+            let content = as_seen(node, by);
+            let soft = Soft { content, sigma: [0.0; 2], linear_light: false, tint: Some(WHITE), inverse: true };
             (Vec2::ZERO, soft)
         }
     };

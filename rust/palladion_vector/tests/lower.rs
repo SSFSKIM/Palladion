@@ -600,6 +600,18 @@ fn what_only_looks_like_a_simple_layer_is_told_apart() {
         assert_eq!(whats(&filtered(&glow(&format!(r#"operator="arithmetic" {other}"#)), red).1)[0], ["feComposite arithmetic"]);
     }
 
+    // What is faint takes as much away as it shows, though a picture's inverse counts a paint as opaque.
+    let faint = |opacity: &str| {
+        let flood = format!(r#"<feFlood flood-opacity="{opacity}" x="10" y="10" width="20" height="40" result="b"/>"#);
+        let (_, l) = filtered(&format!(r#"{flood}<feComposite in="b" in2="SourceGraphic" operator="out"/>"#), &format!(r#"<circle cx="30" cy="30" r="20" opacity="{opacity}"/>"#));
+        fn inner(items: &[Item]) -> usize {
+            let of = |d: &Draw| if let Ground::Soft(s) = &d.paint { 1 + inner(&s.content) } else { 0 };
+            draws(items).into_iter().map(of).max().unwrap_or(0)
+        }
+        inner(&l.items)
+    };
+    assert_eq!((faint("1"), faint("0.5")), (0, 2));
+
     // Each line doubles what the one before made.
     let double = r#"<feMerge result="a"><feMergeNode in="a"/><feMergeNode in="a"/></feMerge>"#.repeat(60);
     let start = r#"<feOffset dx="1" result="a"/>"#;
