@@ -47,7 +47,7 @@ thumb = ["*ThumbMetacarpal", "*ThumbProximal", "*ThumbDistal"]
 
 [hangs]                                           # from the file's own springs, softer: by how much of what it is short of the ground each bone gives, how often a
                                                   # second it swings and how soon it stands still, and the round places that it hangs before
-"tail hair" = { bones = ["hair_tail_1", "hair_tail_2", "hair_tail_3", "hair_tail_4", "hair_tail_5", "hair_tail_6"], to = [-0.1875, 0.2551, 1.0482], gives = [0.0, 0.1, 0.1, 0.1, 0.1, 0.1], falls = 0.0, swings = [2.6, 0.35], before = [["chest", 0.0, 0.0797, 1.0734, 0.133], ["chest", 0.065, 0.005, 1.1968, 0.103], ["chest", 0.0, 0.005, 1.1968, 0.103], ["chest", -0.065, 0.005, 1.1968, 0.103]] }
+"tail hair" = { bones = ["hair_tail_1", "hair_tail_2", "hair_tail_3", "hair_tail_4", "hair_tail_5", "hair_tail_6"], to = [-0.1875, 0.2551, 1.0482], gives = [0.0, 0.2, 0.25, 0.3, 0.3, 0.3], falls = 0.5, swings = [2.6, 0.35], before = [["chest", 0.0, 0.0797, 1.0734, 0.133], ["chest", 0.065, 0.005, 1.1968, 0.103], ["chest", 0.0, 0.005, 1.1968, 0.103], ["chest", -0.065, 0.005, 1.1968, 0.103]] }
 "robo wire" = { bones = ["robo_wire", "robo_wire.001", "robo_wire.002", "robo_wire.003", "robo_wire.004", "robo_wire.005"], to = [-0.0747, 0.417, 0.4288], gives = [0.0, 0.0, 0.0, 0.0, 0.0, 0.0], swings = [2.2, 0.30] }
 "front hair a" = { bones = ["hair_A.001"], to = [0.0011, -0.1095, 1.4111], gives = [0.0], swings = [4.5, 0.4, 0.5] }
 "front hair b" = { bones = ["hair_B.001"], to = [-0.0491, -0.0975, 1.4127], gives = [0.0], swings = [4.5, 0.4, 0.5] }

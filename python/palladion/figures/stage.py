@@ -463,20 +463,20 @@ class Figure(Posable, SpaceHandle):
             return [(n, t + (w.later - when.later), lambda s, where=where, w=w: where(s + (when.later - w.later))) for w, plans in of.plans.items() if w is not when and w.play in (None, when.play) for n, t, where in plans if of.hands[n - 1][0]() is not it]
 
         def on_its_way(hand, of, after, until):
-            grip, limb = value(of, hand, holding.GRIP), hand in F.chains
+            grip = value(of, hand, holding.GRIP)
+            turns = {k: start.get((hand, k), 0.0) for k in ("turn", "nod", "tilt")}
             until = min([until, *(t for _, t, _ in of_others(of) if t > after)])  # by then another has it
             for t, says in plain.items():
+                turns = {k: says.get((hand, k), v) for k, v in turns.items()}
                 goals = [c[1][1] for c in says if c[0] == hand and isinstance(c[1], tuple) and c[1][0] == "on" and says[c]]
                 if not after < t <= until or not goals:
                     continue
                 for g in goals:
-                    if limb:
-                        says |= {(hand, ("held", g, i)): v for i, v in enumerate((*grip[:3], 1.0))}
-                    elif (hand, ("by", g, 0)) not in says:
-                        says |= {(hand, ("by", g, i)): grip[i] for i in range(3)}
+                    says |= {(hand, ("held", g, i)): v for i, v in enumerate((*grip[:3], 1.0))}
                     says |= {c: 0.0 for c in says if c[0] == hand and isinstance(c[1], tuple) and c[1][:2] == ("half", g)}  # not the hand, the thing goes there
-                if limb:
+                if hand in F.chains:
                     continue
+                says |= {(hand, k): v for k, v in turns.items() if v}  # it goes on being turned so
                 if not any((hand, (w, 0)) in says for w in ("fingers", "palm")):
                     says |= {(hand, (w, i)): grip[3 + 3 * k + i] for k, w in enumerate(("fingers", "palm")) for i in range(3)}
                 if (hand, ("with", "wrist")) not in says:
@@ -500,6 +500,7 @@ class Figure(Posable, SpaceHandle):
             ways = through({s: Pose(says, self._controls) for s, says in ((s, {k: v for k, v in says.items() if k != ("gaze", "at")}) for s, says in plain.items())})
             told = {c: v for c, v in start.items() if c[0] not in ("gaze", "holds")} | {c: float(w(np.array([s]))[0]) for c, w in ways.items() if c[0] not in ("gaze", "holds")}
             values, _ = self._numbered(told, lies=lies)
+            F.wants.clear()
             return values, F.rig(F.said(values, 1, looks=False), 1)
 
         def at(hand, S):
@@ -534,18 +535,13 @@ class Figure(Posable, SpaceHandle):
                         values, S = then(comes, {**lies, (of, hand): there})
                 there = there or of.now()
             M, hand_at = at(hand, S)
+            wants = np.asarray(F.wants.get(hand, M[None, :3, 3]), float)[0]  # what flies there will be where the hand then is, however far it is now
             middle = np.linalg.solve(A, np.array(holding.moved(there, of.middle())) - b)
-            goals = [(c[1][1], v) for c, v in values.items() if c[0] == hand and isinstance(c[1], tuple) and c[1][0] == "on" and v > 1e-9]
             shape = F.hand(hand.split(" ")[0]) if hand in F._controls.hands else None
             about = turned(*(values.get((hand, k), 0.0) for k in ("turn", "nod", "tilt")))[0]
-            frame = record._upright(M[None, :3, :3])[0][0] @ shape.frame if shape is not None else np.eye(3)
-            by, flat = np.zeros(3), 1 - values.get((hand, ("with", "wrist")), 0.0) if shape is not None else 0.0
-            for g, v in goals:
-                half = [values.get((hand, ("half", g, i)), 0.0) for i in range(3)]
-                by += v / max(sum(v for _, v in goals), 1e-9) * (F.where(g, S, values)[0] - middle + about @ [values.get((hand, ("by", g, i)), 0.0) for i in range(3)] - flat * np.linalg.norm(frame[:, 2] * half) * frame[:, 2])
-            by, way = about.T @ by, (about.T @ frame)[:, [0, 2]].T * (1, -1, 1) if shape is not None else np.zeros((2, 3))
-            if hand in F.chains:  # as the end of the limb has it, with which it turns
-                by = record._upright(M[None, :3, :3])[0][0].T @ (middle - M[:3, 3])
+            R = record._upright(M[None, :3, :3])[0][0]
+            way = (about.T @ R @ shape.frame)[:, [0, 2]].T * (1, -1, 1) if shape is not None else np.zeros((2, 3))
+            by = R.T @ (middle - wants)  # as the hand has it, with which it turns
             step(comes, of, hand, holding.IN, [x for v in holding.on(holding.back(hand_at), there) for x in v])
             step(comes, of, hand, holding.AT, [x for v in there for x in v])
             step(comes, of, hand, holding.GRIP, [*by, *way.ravel(), *(values.get((hand, ("with", w)), 0.0) for w in ("fingers", "pinch", "wrist"))])

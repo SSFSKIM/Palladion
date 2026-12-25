@@ -324,3 +324,19 @@ upper = { bones = ["leftUpperArm", "leftLowerArm"], bends = "back" }
     S = it.state({"upper": {"at": tuple(root + (.02, -.2, .1))}, "tip": {"at": tuple(to)}})
     elbow, hand = (S.matrix(b)[0, :3, 3] for b in ("leftLowerArm", "leftHand"))
     assert elbow[1] < root[1] - .1 and np.allclose(np.cross(hand - elbow, to - elbow), 0, atol=1e-6)
+
+
+def test_a_hand_that_is_told_anew_how_it_is_held_forgets_how_it_was_turned(figure):
+    a = figure.act({0: {"right hand": {"at": (-.2, -.35, 1.2), "nod": 1.0}}, 1: {"right hand": {"at": (-.25, -.3, 1.0), "palm": "down", "fingers": "forward"}}})
+    b = figure.act({0: {}, 1: {"right hand": {"at": (-.25, -.3, 1.0), "palm": "down", "fingers": "forward"}}})
+    assert np.allclose(a.state(1.5).matrix("rightHand"), b.state(1.5).matrix("rightHand"), atol=1e-6)
+
+
+def test_a_wrist_bends_as_a_wrist_does_and_an_elbow_goes_round_for_it(figure):
+    """However the fingers are told to point: up in front of her, or back at her."""
+    for fingers in ("up", "down", "back", "out", (0, 1, .1)):
+        S = figure.state({"right hand": {"at": (-.15, -.3, 1.25), "with": "wrist", "fingers": fingers, "palm": "in" if fingers != "out" else "down"}})
+        wrist, elbow = (S.matrix(b)[0, :3, 3] for b in ("rightHand", "rightLowerArm"))
+        along = S.matrix("rightHand")[0, :3, :3] @ figure.rig.bones["rightHand"]["rest"][:3, :3].T @ figure.hand("right").along
+        assert np.degrees(np.arccos(along @ (wrist - elbow) / np.linalg.norm(wrist - elbow))) < 100
+        assert np.allclose(wrist, (-.15, -.3, 1.25), atol=1e-6)
