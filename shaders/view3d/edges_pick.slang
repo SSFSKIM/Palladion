@@ -24,14 +24,18 @@ void csApart(uint3 t : SV_DispatchThreadID, uint3 gid : SV_GroupID, uint lane : 
     if (edge != 0u) {
         uint4 before = 0u;
         float3 lo = 1e9, hi = -1e9;
+        float faint = 1e9, bright = 0.0;
         for (uint s = 0; s < 4; ++s) {
             const uint4 w = recordWords(edge, s);
             if (s != 0u && all(w == before)) continue;
             before = w;
-            const float3 lab = shownLab(partsOfWords(w));
+            const Parts v = partsOfWords(w);
+            const float3 lab = shownLab(v);
+            faint = min(faint, luminanceOf(v.s.rgb)), bright = max(bright, luminanceOf(v.s.rgb));
             lo = min(lo, lab), hi = max(hi, lab);
         }
-        if (distance(lo, hi) > g.frame->apart) InterlockedOr(groupApart[lane >> 5u], 1u << (lane & 31u));
+        // Two lights that both show white are apart too, for a lens spreads them.
+        if (distance(lo, hi) > g.frame->apart || bright > 1.5 * max(faint, 1.0)) InterlockedOr(groupApart[lane >> 5u], 1u << (lane & 31u));
     }
     GroupMemoryBarrierWithGroupSync();
     const uint2 tiles = tilesOf();

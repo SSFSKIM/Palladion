@@ -15,6 +15,7 @@
 #include "palladion/render/coverage2d/sample_layout.h"
 #include "palladion/render/regions/composite_step.h"
 #include "palladion/render/view3d/abi.h"
+#include "palladion/render/view3d/lit.h"
 #include "palladion/render/view3d/surfaces.h"
 #include "palladion/shaders/pld_view3d_edge_shaders.h"
 #include "palladion/shaders/pld_view3d_exact_shaders.h"
@@ -183,9 +184,10 @@ void put_frame(const CpuContext& c, const FrameData& f, float contrast, std::byt
     if (const char* s = std::getenv("PLD_EDGE_TUNE")) std::sscanf(s, "%u,%u,%u,%u", &t[0], &t[1], &t[2], &t[3]);
     return t;
   }();
+  const U surfaces = lights_wide(c.nodes.front()->kind->id);  // read by who looks its pixels up one by one
   const abi::EdgeFrame frame{half, contrast > 0 ? contrast : std::numeric_limits<float>::max(), look, U(room(c.sizes, Triangle)), U(room(c.sizes, Pixel)), U(room(c.sizes, Part)),
                              U(rings(f) * sizeof(abi::EdgeRing) / 4), {depth[0], depth[1]}, camera.pixel,
-                             camera.perspective, {tune[0], tune[1], tune[2], tune[3]}};
+                             camera.perspective, {tune[0], surfaces, tune[2], tune[3]}};
   std::memcpy(to, &frame, sizeof frame), to += sizeof frame;
   const auto put = [&](const abi::EdgeRing& r) { std::memcpy(to, &r, sizeof r), to += sizeof r; };
   for (const DrawSet::Mesh& m : f.set->meshes) put({sides.at(m.name), 0, 0});
@@ -242,7 +244,7 @@ void record(RecordContext& c, U pass, const Own& o, Bytes frame, std::span<gpu::
   const Bytes counters = address(SlotRef::own(o.counters)), counts = counters ? counters + o.counts : 0, records = address(SlotRef::own(o.records)) + frame;
   gpu::Pipeline* const pipeline = pipelines[pass - Apart];
   if (pass == Store) {
-    e->bump({U(find(SlotRef::own(o.counters))), o.report, U(c.sizes.output_bytes[0][y10("store")] / 4), 16, 0, gpu::BumpForm::Guarded});
+    e->bump({U(find(SlotRef::own(o.counters))), o.report, U(c.sizes.output_bytes[0][y10("store")] / 4), lights_wide(c.nodes.front()->kind->id) ? 32u : 16u, 0, gpu::BumpForm::Guarded});
     const abi::EdgesStore push{records, counts, own(Picked), own(Parts), counters + o.report, address(out("store")), handle(out("ow")), handle(out("s")), handle(out("edge"))};
     e->dispatchIndirect(pipeline, &push, sizeof push, c.uses[find(SlotRef::own(o.first + Picked))][0], 0);
     e->end();

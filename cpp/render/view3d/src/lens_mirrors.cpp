@@ -1,5 +1,6 @@
 // engine.lens.mirrors (lens.h).
 #include <algorithm>
+#include <cmath>
 #include <cstring>
 #include <stdexcept>
 
@@ -29,7 +30,7 @@ struct MirrorFrame {  // lens_mirrors.slang's
   SurfaceCamera then[2];
   float depths[3][2];
   float kr, focus, radius;
-  U things = 0, pad[2]{};
+  U things = 0, asked = 0, pad = 0;
   float points[8][2];
 };
 struct Push {
@@ -102,6 +103,14 @@ void upload(const CpuContext& c) {
   m.things = lens_things();
   const auto points = lens_points();
   for (U k = 0; k < 8; ++k) m.points[k][0] = points[k][0], m.points[k][1] = points[k][1];
+  double widest = 0;  // the triangle that takes in most of the lens
+  for (U a = 0; a < 8; ++a)
+    for (U b = a + 1; b < 8; ++b)
+      for (U e = b + 1; e < 8; ++e) {
+        const auto side = [&](U from, U to, U k) { return double(points[to][k]) - points[from][k]; };
+        const double all = std::abs(side(a, b, 0) * side(a, e, 1) - side(a, b, 1) * side(a, e, 0));
+        if (all > widest) widest = all, m.asked = a | b << 4 | e << 8;
+      }
   std::memcpy(c.stream[Values].data(), &m, sizeof m);
   put_motions(data, 0, {c.width, c.height}, c.stream[Poses_]);
 }

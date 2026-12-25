@@ -184,7 +184,7 @@ PER_PIXEL uint coverAt(uint triangle, float4 pos) {
     emit("view_ids_over", "#define VIEW_IDS\n#define VIEW_OVER\n" + (here / "ids.slang").read_text())
     emit("view_ids_under", "#define VIEW_IDS\n#define VIEW_UNDER\n" + (here / "ids.slang").read_text())
     emit("view_ids_behind", "#define VIEW_IDS\n#define VIEW_UNDER\n#define VIEW_BEHIND\n" + (here / "ids.slang").read_text())
-    for name in ("edge_types", "edges", "edges_plane", "finished", "surfaces", "find_surfaces", "lit", "lamps_of", "lit_through", "whole_lamps", "corners", "images", "surface_image", "find_materials", "lens_mirrors"):
+    for name in ("edge_surfaces", "edge_types", "edges", "edges_plane", "finished", "surfaces", "find_surfaces", "lit", "lamps_of", "lit_through", "whole_lamps", "corners", "images", "surface_image", "find_materials", "lens_mirrors"):
         emit(name, (here / f"{name}.slang").read_text())
     opaque = replace(read("opaque"), "    Look d = lookOf(i.draw);", "    Look d = lookAt(i);")
     opaque = replace(opaque, *worn)

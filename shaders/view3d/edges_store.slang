@@ -44,7 +44,7 @@ struct Mix {
     }
     uint4 words() {
         Parts p = mean;
-        if (sent == 0u && weights > 0.0) p.s.rgb = roundHalf3(p.ow.w * one / weights), p.s.w = p.ow.w * luminanceOf(p.s.rgb);
+        if (sent == 0u && weights > 0.0) p.s.rgb = roundHalf3(p.s.rgb), p.s.w = p.ow.w * luminanceOf(p.s.rgb);
         if (sent != 0u || weights > 0.0) p.ow.rgb += shown - placePicture(p, 1.0);
         const float4 ow = roundHalf4(p.ow);
         const float3 l = roundHalf3(p.s.rgb);
@@ -69,8 +69,8 @@ void clean(int2 p, uint first, uint count) {
     uint by[kPieces], lent[kPieces];
     for (uint k = 0; k < count; ++k) {
         const EdgeShare share = shares[k];
-        by[k] = share.by, lent[k] = 4u + share.lent, has[k] = float(count2(share.places)), all += has[k];
-        if (share.by == 0u) light[lent[k]] = ((uint4*)shares)[count + share.lent];
+        by[k] = share.by(), lent[k] = 4u + share.lent(), has[k] = float(count2(share.places)), all += has[k];
+        if (by[k] == 0u) light[lent[k]] = ((uint4*)shares)[count + share.lent()];
     }
     // How many of its places each part of the pixel gets of a surface. A part is first of what its sample sees, as far as
     // that reaches, and whatever is left of all surfaces goes where there is room, mixed. So the four add up to the places.
@@ -104,7 +104,27 @@ void clean(int2 p, uint first, uint count) {
     bool differ;
     combineSamples(words[0], words[1], words[2], words[3], ow, l, differ);
     uint its = 0u;
-    if (differ) {
+    if (g.frame->tune[1] != 0u) {
+        const uint base = bumpTakeGuarded(g.report, 32u);
+        if (!bumpRefused(base)) {
+            [ForceUnroll] for (uint s = 0; s < 4; ++s) [ForceUnroll] for (uint k = 0; k < 4; ++k) g.store[base + 4u * s + k] = words[s][k];
+            EdgeSurface* to = (EdgeSurface*)(g.store + base + 16u);
+            uint done = 0u;
+            for (uint n = 0; n < 4u; ++n) {  // of more than four the least are left out
+                uint next = count;
+                for (uint k = 0; k < count; ++k) if ((done >> k & 1u) == 0u && (next == count || has[k] > has[next])) next = k;
+                if (next == count) { to[n] = {}; continue; }
+                done |= 1u << next;
+                Parts v = {};
+                const uint its_ = by[next];
+                if (its_ == 0u) v = partsOfWords(light[lent[next]]);
+                else [ForceUnroll] for (uint s = 0; s < 4; ++s) if ((its_ >> s & 1u) != 0u) gather(v, partsOfWords(light[s]), 1.0 / float(countbits(its_)));
+                const float3 l = roundHalf3(v.s.rgb);
+                to[n] = { packHalf2(l.r, l.g), packHalf2(l.b, has[next] / all), shares[next].depth, shares[next].draw() };
+            }
+            its = (base / 16u + 1u) | kEdgeSurfaces;
+        }
+    } else if (differ) {
         const uint base = edge != 0u ? 16u * (edge - 1u) : bumpTakeGuarded(g.report, 16u);
         if (!bumpRefused(base)) {
             [ForceUnroll] for (uint s = 0; s < 4; ++s) [ForceUnroll] for (uint k = 0; k < 4; ++k) g.store[base + 4u * s + k] = words[s][k];

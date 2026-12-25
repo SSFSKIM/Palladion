@@ -347,14 +347,20 @@ BuildResult build_today(const scene::FrameDescription& d, const RegistrySnapshot
       });
     };
     bool lit_first = false;
+    const std::string light_kind = worn.empty() ? "engine.lit3d.wide" : "engine.lit3d.materials.wide";
+    // Of one view that a lens reads, where it is in focus, each pixel is seen about as large as it is, as in a sharp frame.
+    const bool clean = roots.edges && steps == 3 && roots.lens && registry.kind(light_kind + ".clean");
     const auto lit = [&](NodeRef seen, std::uint32_t step, First* taken = nullptr) {
       auto [shares, around] = arriving(seen, step, true, taken);
       if (roots.lens && !lit_first && polished(false)) mirrors[0] = {surfaces, {Input::of(seen)}, shares, around, {}, {}, {}};
+      const bool cleaned = clean && !lit_first;
       lit_first = true;
       shaded = shaded || !shares.empty() || !around.empty();
       std::vector<std::vector<Input>> of{surfaces, {Input::of(seen)}, std::move(shares), std::move(around)};
       if (!worn.empty()) of.resize(7), of.push_back(materials("engine.materials.wide", what(step), seen));
-      return Input::of(b.add(worn.empty() ? "engine.lit3d.wide" : "engine.lit3d.materials.wide", {Value::of(view.hash), Value::of(s3.hash), Value::u32(step), Value::u32(steps / 2)}, std::move(of)));
+      Params by{Value::of(view.hash), Value::of(s3.hash), Value::u32(step), Value::u32(steps / 2)};
+      if (cleaned) by.push_back(Value::u32(std::uint32_t(view.look)));
+      return Input::of(b.add(light_kind + (cleaned ? ".clean" : ""), std::move(by), std::move(of)));
     };
     // What is transparent in a view, by itself; `opened`: the tiles it is drawn in, or none for all.
     const bool layered = !s3.cards.empty() || std::ranges::any_of(s3.runs, [](const auto& placed) { return placed.run->opaque < placed.run->draws.size(); });
@@ -375,7 +381,7 @@ BuildResult build_today(const scene::FrameDescription& d, const RegistrySnapshot
     Params all = what(steps);
     all.push_back(Value::u32(ov.size() > 1 ? std::uint32_t(ov.size()) : 0));
     const bool behind = steps == 3 && roots.behind;
-    const char* const seen = layered ? "engine.surfaces.wide.drawn" : "engine.surfaces.wide";
+    const char* const seen = layered || clean ? "engine.surfaces.wide.drawn" : "engine.surfaces.wide";
     const NodeRef one = b.add(seen, what(first), {surfaces, {}});
     const Input light = lit(one, first, &taken);
     layer(one, light, first, {});

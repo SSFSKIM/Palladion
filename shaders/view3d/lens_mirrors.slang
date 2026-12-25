@@ -22,7 +22,8 @@ struct MirrorFrame {  // lens_mirrors.cpp's
     float kr, focus;        // a disc is kr (1 / distance - focus), px
     float radius;           // of the lens, in the world
     uint things;            // whether what is mirrored of things is looked up too: then the light, where it stands and whose it is are written
-    uint pad[2];
+    uint asked;             // three of the points that lie round the lens's middle, 4 bits each: they are asked first
+    uint pad;
     float4 points[4];       // two each: of the lens, right and down of a unit disc, about which every k-th place of lens.slang lies
 };
 struct Mirrors {
@@ -135,6 +136,11 @@ Moved movedTo(uint e, uint set, SurfaceCamera camera, float3 position, float3 no
     return o;
 }
 
+// How wide the lens or the shutter's turn has to look beside the lobe for what is mirrored to go its own way; and how much of the
+// light a change has to be. A lobe that is wider changes evenly over the lens, which moves a disc by less than a twentieth of it.
+static const float kNarrow = 0.15, kSlight = 0.03;
+float2 pointOf(uint k) { return k % 2u == 0u ? g.frame->points[k / 2u].xy : g.frame->points[k / 2u].zw; }
+
 [shader("compute")]
 [numthreads(8, 8, 1)]
 void csMirrors(uint3 i : SV_DispatchThreadID) {
@@ -162,7 +168,7 @@ void csMirrors(uint3 i : SV_DispatchThreadID) {
     float apart = smoothstep(0.25, 1.0, at->radius / distance / wide);
     const Arriving arriving = { lit->shares, f, p, leans };
     const float sees = at->radius / distance / wide;
-    if (sees <= 0.05 && !moving) return;
+    if (sees <= kNarrow && !moving) return;
     const Arrives arrives = arrivesAt(lit, s, arriving);
     const Mirrored shows = mirroredBy(lit, s, open, arrives);
     const float bright = brightness(shows.light), much = saturate(d.base.a);  // of glass, what its layer has
@@ -175,16 +181,32 @@ void csMirrors(uint3 i : SV_DispatchThreadID) {
         Scattering then = s;
         then.position = moved[e].at; then.normal = moved[e].turned(s.normal);
         then.toEye = normalize(moved[e].eye - then.position); then.nv = viewCosine(then.normal, then.toEye);
-        when[e] = brightness(mirroredBy(lit, then, open, arrives).light) - bright;
+        if (length(reflect(-then.toEye, then.normal) - reflect(-s.toEye, s.normal)) > kNarrow * wide) when[e] = brightness(mirroredBy(lit, then, open, arrives).light) - bright;
     }
+    // Three points first: where they show hardly a change, the others lie on the plane through them.
     float turns[8] = {};
-    if (sees > 0.05) for (uint k = 0; k < 8u; ++k) {
-        const float2 o = k % 2u == 0u ? at->points[k / 2u].xy : at->points[k / 2u].zw;
-        const float3 eye = camera.origin + (normalize(camera.across) * o.x + normalize(camera.down) * o.y) * at->radius;
-        Scattering then = s;
-        then.toEye = normalize(eye - s.position);
-        then.nv = viewCosine(then.normal, then.toEye);
-        turns[k] = brightness(mirroredBy(lit, then, open, arrives).light) - bright;
+    if (sees > kNarrow) {
+        const float3 right = normalize(camera.across) * at->radius, down = normalize(camera.down) * at->radius;
+        uint left = 255u;
+        float most = 0.0;
+        for (uint n = 0; n < 8u && left != 0u; ++n) {
+            const uint k = n < 3u ? at->asked >> 4u * n & 15u : firstbitlow(left);
+            left &= ~(1u << k);
+            const float2 o = pointOf(k);
+            Scattering then = s;
+            then.toEye = normalize(camera.origin + right * o.x + down * o.y - s.position);
+            then.nv = viewCosine(then.normal, then.toEye);
+            turns[k] = brightness(mirroredBy(lit, then, open, arrives).light) - bright;
+            most = max(most, abs(turns[k]));
+            if (n == 2u && most < kSlight * bright) {
+                const uint3 of = uint3(at->asked & 15u, at->asked >> 4u & 15u, at->asked >> 8u & 15u);
+                const float2 a = pointOf(of.x), b = pointOf(of.y) - a, c = pointOf(of.z) - a;
+                const float over = 1.0 / (b.x * c.y - b.y * c.x), e = turns[of.y] - turns[of.x], h = turns[of.z] - turns[of.x];
+                const float2 rises = float2(e * c.y - h * b.y, h * b.x - e * c.x) * over;
+                for (uint m = 0; m < 8u; ++m) if ((left >> m & 1u) != 0u) turns[m] = turns[of.x] + dot(rises, pointOf(m) - a);
+                break;
+            }
+        }
     }
     g.tint.Store(p, float4(roundHalf3(shows.light), 1.0));
     g.turn0.Store(p, float4(turns[0], turns[1], turns[2], turns[3]) * much);
