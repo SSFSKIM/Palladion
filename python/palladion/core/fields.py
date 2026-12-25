@@ -6,7 +6,7 @@ from __future__ import annotations
 
 import math
 from collections.abc import Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 import numpy as np
 
@@ -16,6 +16,7 @@ from palladion.ir import schema_fb as fb
 from . import tables
 from .timing import FLICKS_PER_SECOND
 
+SUMS = " (sums)"  # what follows a column's name in that of its sums (`SampledField.sums`)
 PAST = {"edge": fb.Spread.Pad, "mirror": fb.Spread.Reflect, "repeat": fb.Spread.Repeat}
 
 
@@ -118,6 +119,24 @@ class SampledField(tables.Table):
         if all(c.name != name for c in self.columns):
             raise ValueError(f"the field has no column {name!r}: it has {', '.join(c.name for c in self.columns) or 'none'}")
         return FieldColumn(self, name)
+
+    def sums(self, name: str, widths: np.ndarray) -> FieldColumn:
+        """Of a field of one axis: the integral of the column `name` from the first place to each, in doubles, the places
+        `widths` apart, as a column of its own that is made when it is first asked for."""
+        own = name + SUMS
+        if all(c.name != own for c in self.columns):
+            c = self.columns[self.column(name).index]
+
+            def run(a: np.ndarray, count: int) -> np.ndarray:
+                a = a.reshape(count, -1, c.width).astype(float)
+                out = np.zeros_like(a)
+                np.cumsum((a[:, 1:] + a[:, :-1]) / 2 * widths[:, None], axis=1, out=out[:, 1:])
+                return tables._frozen(out.reshape(-1, c.width), c.width, own)
+
+            self.columns = (*self.columns, tables.Column(own, "number", c.width, values=None if c.values is None else run(c.values, 1)))
+            if c.values is None:
+                self.samples = tuple(replace(x, values={**x.values, own: run(x.values[name], x.count)}) for x in self.samples)
+        return FieldColumn(self, own)
 
     def worked_out(self, target: tables.ColumnTarget, place: Sequence) -> float:
         """What `FieldColumn.at` gives at numbers, the seconds last (cpp/eval/include/palladion/eval/fields.h GridField)."""

@@ -86,10 +86,42 @@ def test_single_precision_places_are_as_even_as_they_were_meant():
     assert f.node.axes[0].step == pytest.approx(-.25) and f.node.axes[0].count == 720
 
 
-def test_a_field_has_several_columns_of_numbers_vectors_colours_and_whole_numbers():
+def test_whole_numbers_are_numbers_and_what_is_a_class_is_said():
+    """Heights come in whole metres, and an array's dtype says nothing of what it counts."""
+    at = dict(y=(0, 1), x=(0, 1))
+    for dtype in (np.int16, np.uint8, np.int64):
+        assert P.Field(np.array([[0, 10], [20, 250]], dtype), **at)(.5, .5) == 70
+    assert P.Field([0, 10, 20], x=(0, 2))(.5) == 5
+    use = P.Field(np.array([[3, 1], [2, 3]]), smooth=False, **at)
+    assert use(.4, .6) == 2 and isinstance(use(.4, .6), int) and use(np.array([.4, .6]), .4).tolist() == [3, 1]
+    assert P.Field(np.array([[.5, 1], [2, 3]]), smooth=False, **at)(.4, .4) == .5  # and measured cells as they are
+    wet = np.array([[True, False], [False, True]])
+    assert P.Field(wet, **at)(.4, .4) == 1 and P.Field(wet.astype(float), **at)(.5, .5) == .5
+    both = P.Field(dict(height=np.array([[0, 10], [20, 30]]), use=np.array([[3, 1], [2, 3]]), wet=wet), smooth={"use": False}, **at)
+    assert [both[n](.4, .6) for n in both.columns()] == [16, 2, 0]
+    assert P.Field(dict(wet=wet), smooth={"wet": True}, **at)["wet"](.5, .5) == .5
+    gas = P.Field.from_samples(1, dict(n=np.array([[0, 2], [4, 6]]), kind=np.array([[0, 2], [4, 6]]), velocity=np.zeros((2, 2), int)),
+                               x=(0, 1), smooth={"kind": False})
+    assert (gas["n"](.5, at=.5), gas["kind"](.4, at=.9)) == (3, 0)
+    assert [c.kind for c in P.Field.from_samples(1, dict(n=np.zeros((2, 2), int), velocity=np.zeros((2, 2))), x=(0, 1), smooth=False).node.columns] == ["whole", "number"]
+    with refuses("'use' is none of its columns, height"):
+        P.Field(dict(height=np.eye(2)), smooth={"use": False}, **at)
+    with refuses("smooth=.*True or False", r"smooth=\{\"use\": False\}"):
+        P.Field(dict(use=np.eye(2)), smooth="use", **at)
+    with refuses("colours, which are mixed"):
+        P.Field(dict(tint=[[P.RED, P.BLUE]] * 2), smooth=False, **at)
+    with refuses("'velocity' says how fast"):
+        P.Field.from_samples(1, dict(n=np.zeros((2, 2)), velocity=np.zeros((2, 2))), x=(0, 1), smooth={"velocity": False})
+    with warnings.catch_warnings(record=True) as got:
+        warnings.simplefilter("always")
+        P.Field(np.array([[5, 200, 9, 100, 5], [90, 3, 7, 250, 90]], np.uint8), y=(0, 1), x=(0, 360), wrap="x")
+    assert "is its first again" in str(got[0].message)
+
+
+def test_a_field_has_several_columns_of_numbers_vectors_colours_and_classes():
     kinds = np.array([[0, 1], [2, 3]])
     f = P.Field(dict(heat=np.eye(2), wind=np.zeros((2, 2, 3)), tint=[["#000000", P.WHITE], [P.BLACK, "#ff0000"]], kind=kinds,
-                     dry=kinds > 1), y=(0, 1), x=(0, 1))
+                     dry=kinds > 1), y=(0, 1), x=(0, 1), smooth={"kind": False})
     assert f.columns() == ["heat", "wind", "tint", "kind", "dry"]
     assert [(c.kind, c.width) for c in f.node.columns] == [("number", 1), ("number", 3), ("color", 3), ("whole", 1), ("whole", 1)]
     assert f["heat"](.5, .5) == .5
@@ -185,7 +217,8 @@ def test_what_a_script_reads_is_what_the_film_has_there(seed, pld_ir, tmp_path):
     data = dict(heat=rng.normal(size=(5, *shape)), kind=rng.integers(0, 9, (5, *shape)))
     if r.random() < .6:
         data["velocity"] = rng.normal(size=(5, *shape, len(names)))
-    gas = P.Field.from_samples(12, data, time=r.choice([None, clock.value, X.time() * .5, .1]), wrap=wrap or None, **axes)
+    gas = P.Field.from_samples(12, data, time=r.choice([None, clock.value, X.time() * .5, .1]), wrap=wrap or None,
+                               smooth={"kind": False}, **axes)
     s = P.Scene(fps=8)
     s.add(P.Dot([gas.time, 0, 0]))
     places = rng.uniform(-12, 12, (6, len(names)))
@@ -216,6 +249,20 @@ def s_time_of(s) -> float:
     return s._script._time()
 
 
+def dots_of(exe, folder, scene, count: int) -> list[np.ndarray]:
+    """Where the film has the dots whose keys are `dot 0`, `dot 1` and so on, by frame."""
+    wire, built = folder / "f.wire", folder / "f.pldn"
+    wire.write_bytes(scene.to_wire())
+    subprocess.run([exe, "build", wire, "-o", built], check=True, capture_output=True)
+
+    def said(command):
+        return subprocess.run([exe, command, built], check=True, capture_output=True, text=True).stdout.splitlines()
+
+    nodes, seen = json.loads(said("dump")[0])["composition"]["nodes"], [json.loads(line)["nodes"] for line in said("evaluate")]
+    ids = [next(str(n["id"]) for n in nodes if f"dot {k}" in json.dumps(n.get("key", ""))) for k in range(count)]
+    return [np.array([[float.fromhex(v) for v in frame[i]["properties"]["translation"]] for frame in seen]) for i in ids]
+
+
 def sample_times(exe, built, kind: str = "SampledField") -> list[float]:
     """The seconds along its samples that the film's one field, or its one node of `kind`, is at, by frame."""
     def said(command):
@@ -224,6 +271,91 @@ def sample_times(exe, built, kind: str = "SampledField") -> list[float]:
     nodes = json.loads(said("dump")[0])["composition"]["nodes"]
     mine = next(str(n["id"]) for n in nodes if n["kind"]["type"] == kind)
     return [float.fromhex(json.loads(line)["nodes"][mine]["properties"]["sample_time"][0]) for line in said("evaluate")]
+
+
+# -- means ------------------------------------------------------------------------------------
+
+def fine(f, a, b, at=0.) -> np.ndarray:
+    """The mean of `f` from `a` to `b` by the middles of very many short pieces."""
+    t = a + (b - a) * (np.arange(400_000) + .5) / 400_000
+    return np.mean(f(t, at=at), axis=0)
+
+
+GRIDS = {"even": dict(x=(2, 9)), "down": dict(x=(9, 2)), "round": dict(x=(2, 9), wrap="x"), "uneven": dict(x=[2, 2.5, 4, 7, 7.25, 8, 8.5, 9]),
+         "uneven down": dict(x=[9, 8.5, 8, 7.25, 7, 4, 2.5, 2]), "uneven round": dict(x=[2, 2.5, 4, 7, 7.25, 8, 8.5, 8.75, 9], wrap="x")}
+
+
+@pytest.mark.parametrize("name", GRIDS)
+def test_a_mean_is_that_of_all_that_lies_between(name):
+    rng = np.random.default_rng(7)
+    f = P.Field(rng.normal(size=8), **GRIDS[name])
+    a, b = rng.uniform(-9, 20, (2, 12))
+    a, b = np.append(a, [3, 2, 9, -5, 12, 5]), np.append(b, [3.1, 9, 2, -4, 15, 5 + 1e-13])
+    got = f.mean(a, b)
+    np.testing.assert_allclose(got, [fine(f, *x) for x in zip(a, b)], atol=2e-5)
+    np.testing.assert_allclose(f.mean(b, a), got, atol=1e-12)
+    assert [f.mean(x, y) for x, y in zip(a, b)] == got.tolist() and isinstance(f.mean(3, 4), float)
+    x = np.append(rng.uniform(-9, 20, 40), [2, 9, 4, 7.25])
+    np.testing.assert_allclose(f.mean(x, x), f(x), atol=1e-12)
+    np.testing.assert_allclose(f.mean(x - 1e-9, x + 1e-9), f(x), atol=1e-7)  # and nothing jumps on the way there
+    one = P.Field(rng.normal(size=(8, 3)), **GRIDS[name])
+    np.testing.assert_allclose(one.mean(3, 8.2), fine(one, 3, 8.2), atol=2e-5)
+    assert f.columns() == ["value"] and "sum" not in repr(f)
+
+
+def test_a_mean_of_many_numbers_is_as_near_as_a_doubles():
+    v = np.exp(-np.random.default_rng(0).uniform(0, 30, 648_000))
+    f = P.Field(v, x=(0, len(v) - 1))
+    i = np.random.default_rng(1).integers(0, len(v) - 2, 500)
+    np.testing.assert_allclose(f.mean(i, i + 1), (v[i] + v[i + 1]) / 2, atol=1e-12)
+
+
+def test_a_mean_follows_its_ends_and_the_moment(pld_ir, tmp_path):  # noqa: F811
+    """What the film has at each frame is what the same line gives at the numbers of that frame."""
+    m, ends = np.random.default_rng(3).normal(size=(4, 8)), lambda t: (3 + 9 * t, 12 - 9 * t)  # which cross on the way
+    fields = [(P.Field(m[0], **given), P.Field.from_samples(4, m, **given)) for given in GRIDS.values()]
+    s = P.Scene(fps=8)
+    for k, (still, gas) in enumerate(fields):
+        s.add(P.Dot([still.mean(*ends(P.time())), gas.live.mean(*ends(P.time())), 0], key=f"dot {2 * k}"),
+              P.Dot([gas.live.mean(3, 8.2), gas.mean(4, P.time(), at=.3), 0], key=f"dot {2 * k + 1}"))
+    s.wait(1)
+    where = dots_of(pld_ir, tmp_path, s, 2 * len(fields))
+    t = np.arange(len(where[0])) / 8
+    for k, (still, gas) in enumerate(fields):
+        np.testing.assert_allclose(where[2 * k][:, :2], np.c_[still.mean(*ends(t)), [gas.mean(*ends(x), at=x) for x in t]], atol=1e-12)
+        np.testing.assert_allclose(where[2 * k + 1][:, :2], np.c_[[gas.mean(3, 8.2, at=x) for x in t], gas.mean(4, t, at=.3)], atol=1e-12)
+
+
+def test_a_mean_goes_where_a_formula_does_and_with_a_copy(pld_ir, tmp_path):  # noqa: F811
+    class Plot(P.Group):
+        def __init__(self):
+            super().__init__()
+            self.gas = P.Field.from_samples(1, np.arange(4.)[:, None] * np.full(3, 10.), x=(0, 2), time=0)
+            self.add(P.Dot([self.gas.live.mean(0, 2) / 10, 0, 0]))
+
+    one, ax = Plot(), P.Axes(x_range=[0, 7], y_range=[-2, 2])
+    other, f = one.copy(), P.Field(np.random.default_rng(0).normal(size=40), x=(0, 7))
+    s = P.Scene(fps=10)
+    s.add(one, other, ax.plot(lambda x: f.mean(x - .5, x + .5)))
+    s.play(other.gas.animate.set(time=3))
+    assert (one[0].get_x(), other[0].get_x()) == (0, 3) and other.gas.mean(0, 1) == 30
+    (tmp_path / "f.wire").write_bytes(s.to_wire())
+    subprocess.run([pld_ir, "build", tmp_path / "f.wire", "-o", tmp_path / "f.pldn"], check=True, capture_output=True)
+
+
+def test_what_has_no_mean_says_what_to_write():
+    with refuses("along one axis, and this one has x and y", "np.meshgrid"):
+        P.Field(HEIGHTS, y=(-90, 90), x=(-180, 180), wrap="x").mean(0, 1)
+    with refuses("are read at the nearest place", "smooth=False"):
+        P.Field([1, 2, 3], x=(0, 2), smooth=False).mean(0, 1)
+    with refuses("holds colours"):
+        P.Field([P.RED, P.BLUE], x=(0, 1)).mean(0, 1)
+    with refuses("carried along the velocity", "np.linspace"):
+        P.Field.from_samples(1, dict(n=np.zeros((2, 2)), velocity=np.zeros((2, 2))), x=(0, 1))["n"].mean(0, 1)
+    with refuses("finite"):
+        P.Field([1., 2], x=(0, 1)).mean(0, np.inf)
+    with refuses("several columns", r"field\[.a.\]\.mean\(a, b\)"):
+        P.Field(dict(a=[1., 2], b=[1., 2]), x=(0, 1)).mean(0, 1)
 
 
 # -- moments ----------------------------------------------------------------------------------
@@ -449,7 +581,7 @@ def test_a_read_that_changes_is_what_the_plain_one_gives_at_each_frame(seed, pld
                 tint=rng.choice(["#ff8800", "#0044cc", "#77aa11"], (4, *shape)))
     if flows:
         data["velocity"] = rng.normal(size=(4, *shape, len(names)))
-    gas = P.Field.from_samples(3, data, time=.5 * P.time(), wrap=wrap or None, **axes)
+    gas = P.Field.from_samples(3, data, time=.5 * P.time(), wrap=wrap or None, smooth={"kind": False}, **axes)
     walk, ends = P.ValueTracker(0), rng.uniform(-9, 9, (2, len(names)))
     place = [a + (b - a) * walk.value for a, b in ends.T]
     s = P.Scene(fps=8)
@@ -457,16 +589,8 @@ def test_a_read_that_changes_is_what_the_plain_one_gives_at_each_frame(seed, pld
               [gas["heat"](*place, at=1), gas.live["heat"](*ends[0]), 0]]
     s.add(*(P.Dot(at, key=f"dot {k}") for k, at in enumerate(places)))
     s.play(walk.animate(run_time=2, rate_func=P.linear).set_value(1))
-    wire, built = tmp_path / "f.wire", tmp_path / "f.pldn"
-    wire.write_bytes(s.to_wire())
-    subprocess.run([pld_ir, "build", wire, "-o", built], check=True, capture_output=True)
-    def said(command):
-        return subprocess.run([pld_ir, command, built], check=True, capture_output=True, text=True).stdout.splitlines()
-
-    nodes, seen = json.loads(said("dump")[0])["composition"]["nodes"], [json.loads(line)["nodes"] for line in said("evaluate")]
-    ids = [next(str(n["id"]) for n in nodes if f"dot {k}" in json.dumps(n.get("key", ""))) for k in range(4)]
-    where = [np.array([[float.fromhex(v) for v in frame[i]["properties"]["translation"]] for frame in seen]) for i in ids]
-    t = np.arange(len(seen)) / 8
+    where = dots_of(pld_ir, tmp_path, s, 4)
+    t = np.arange(len(where[0])) / 8
     at = [a + (b - a) * np.minimum(t / 2, 1) for a, b in ends.T]
     tint = np.array([list(c)[:3] for c in gas["tint"](*at, at=t / 2)], float)
     still = [np.full(len(t), v) for v in ends[0]]
