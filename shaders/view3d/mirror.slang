@@ -343,6 +343,7 @@ struct Met {
     Scattering s;
     float3 flat, from;  // its triangle's normal, to the side that it is seen from; and where rays begin
     float shut;         // of the light from all round, what its images take
+    float bent;         // how much its smooth normal turns in a metre, over all ways along it
 };
 // What a ray met, as the eye would see it from where the ray began. `wide`: the ray's width there.
 Met metAt(Hit h, float3 from, float3 way, float wide) {
@@ -371,6 +372,11 @@ Met metAt(Hit h, float3 from, float3 way, float wide) {
         const float2 dx = float2(dot(cross(x, e), turned), dot(cross(b, x), turned)) / area, dy = float2(dot(cross(y, e), turned), dot(cross(b, y), turned)) / area;
         if (wearImagesAt(d, place, SHADED->draws, c, w, float3(-dx.x - dx.y, dx), float3(-dy.x - dy.y, dy), leant)) normal = leant;
     }
+    const float3 of = normalize(place.normal(c.normal(float3(1.0, 0.0, 0.0)))), beside = normalize(place.normal(c.normal(float3(0.0, 1.0, 0.0)))) - of,
+                 over = normalize(place.normal(c.normal(float3(0.0, 0.0, 1.0)))) - of;
+    const float side = length(b), along = dot(b, e) / (side * side);
+    const float3 turnsX = beside / side, turnsY = (over - beside * along) * (side / sqrt(area));
+    o.bent = sqrt(.5 * (dot(turnsX, turnsX) + dot(turnsY, turnsY)));
     normal = normalize(normal);
     if (!front) normal = -normal;
     holdMaterial(d);
@@ -461,10 +467,11 @@ float3 sentBy(Hit h, float3 from, float3 way, float width, float3 share, uint mo
         Surface shown;
         int2 p;
         const bool seen = shownAt(m, shown, p);
-        // What a lamp gives is met on one way of all that the lobe before takes: it is as wide as the two lobes are together, so that
-        // a small bright one is not left to a few rays.
+        // What a lamp gives is met on one way of all that the lobe before takes: it is as wide as the two lobes are together, and as
+        // the thing's normal turns over what that lobe covers of it, so that a small bright one is not left to a few rays.
         Scattering dull = m.s;
-        dull.width = min(sqrt(dull.width * dull.width + width * width), 1.0);
+        const float turns = 2.0 * h.far * width * m.bent;
+        dull.width = min(sqrt(dull.width * dull.width + width * width + turns * turns), 1.0);
         Lobe wider = lobeOf(dull);
         shapeLobe(wider, dull, lobes());
         // Its lamps: as they arrive in the view; else one of them, drawn by how much it gives, is asked by a ray.
