@@ -16,6 +16,7 @@ import gzip
 import json
 import struct
 import unicodedata
+import warnings
 from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Sequence
@@ -360,7 +361,11 @@ def of(narration, *, english: bool | None = None) -> tuple[list[Sound], np.ndarr
     until = entry["media"]["duration_flicks"] / FLICKS
     letters = None
     if blob := speech.get("alignment_blob"):
-        letters = _letters(_read(store, blob), narration.text)
+        reply = _read(store, blob)
+        letters = _letters(reply, narration.text)
+        if reply is None:
+            warnings.warn(f"narration {narration.asset_id!r}: the times of its letters ({blob}, `alignment_blob` in the lock) aren't in this "
+                          f"machine's blob store, so the lips go by the times of its words alone. Copy that blob here for closer lips.", stacklevel=2)
     wav = _read(store, entry["blob"])
     level = None
     if wav is not None and len(wav) > 44:

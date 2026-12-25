@@ -151,6 +151,13 @@ act.strip(4, 7, .125, path="strip.png")                              # and what 
 
 **Limbs of any number** (`figures/limbs.py`). Hands and feet are what a person has. A card's `[limbs]` names what else a body puts somewhere, each a chain of bones from where it hangs to its end: a creature's four legs or eight, a trunk, a tail's tip, a machine's arm. All joints of a limb open and close by one number, each by its share of how it is bent at rest, so a hind leg of three parts folds as it is built and an arm of eight reaches in a bow; that number is found by a few steps of Newton's from one side, so the limb stays a function of the moment and a stretch of the program. The plane that it bends in comes round by the shortest turn of the limb from rest: a way fixed in the body flips the joints as the limb swings through it, which a trunk does. `stands` keeps an end where it stands while the body moves. A plain model has names for its bones that say nothing to a program, so its card starts as the list of its bones with their places, and a person or an agent writes the rest: a fox from the Khronos samples (24 bones, no controls) crouches, sits, bows, wags and gives a paw by a card of 25 lines. A foot is put on its sole, on top of a thing.
 
+**A line is spoken** (`P.Says`, `P.Hears`; `narration/sounds.py`, `rig/speech.py`). The goal is that a figure says what the film's voice says and is believed with the sound on or off, and that no author poses a sound.
+
+- **Sounds and when.** What the provider returns beside the voice has the time of every letter. A word's sounds come from a dictionary (English) or from its spelling, are laid beside its letters and take their times. Without the letters' times, as in a rehearsal, they share the word's. The voice itself has the last word on when lips meet: a p or b is where it falls silent.
+- **Lips.** Each sound is a pose of the mouth's shapes, "ah" to "kk", with a hold of its own on jaw, width, lips and their meeting. A place between sounds is the mean of its neighbours by hold and nearness, so a vowel said quickly opens less and rounding is there before it is heard; m, b and p hold the lips' meeting and the jaw so firmly that they shut beside any vowel. The jaw goes down as far as the voice is loud.
+- **The body.** Breath before a phrase, head and brows on the word it leans on, a blink at its end. Who hears is held stiller. What the hearer understands is the author's, on a word of the line.
+- **In the package** a line is tables of a few numbers, 120 a second, that the figure's own face controls read, under whatever the poses say. The figure stays live: a smile over a sentence is a pose, and another take of the voice moves everything that hangs on its words.
+
 **What an author sees** is half of what this makes: learning forty controls by trial was the study's dearest hour. `sheet()`: each word the figure knows as one picture. `strip(start, stop, every)`: consecutive moments with the names and values of what moves under each. Only a run of frames shows timing, and a number alone read as fright. Made with plain light by the processor, without a card, a daemon or the scene. Measured on a machine that others kept busy: 53 pictures of Rain's face in 21 s, ten of a whole Seed-san in 2 s, one of Rain in 5 to 9 s. The goal of two seconds for the first is step 3's, where the rig is native.
 
 ## The first slice, and how it is judged
@@ -174,7 +181,7 @@ act.strip(4, 7, .125, path="strip.png")                              # and what 
 
 The numpy evaluator stays as the oracle, as the full path stays beside the frame program, and answers what a script asks while it is written ("where is her hand at 3 s").
 
-**After the slice:** walking; cloth and hair by `P3-simulation` over her posed points; lines spoken; correctives learnt from an artist's poses.
+**After the slice:** walking; cloth and hair by `P3-simulation` over her posed points; correctives learnt from an artist's poses.
 
 ## What I need from others
 

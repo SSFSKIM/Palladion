@@ -98,3 +98,12 @@ def test_a_provider_s_letters_and_its_history_s(tmp_path):
     reply = lambda ends: b'{"characters": ["o", "k"], "character_start_times_seconds": [0.0, 0.5], "character_end_times_seconds": %s}' % ends  # noqa: E731
     assert _letters(reply(b"[0.5, 0.75]"), "ok") == [(0, .5), (.5, .75)] == _letters(reply(b"[0.5, 0.25]"), "ok")
     assert _letters(reply(b"[0.5, 0.75]"), "no") is None and _letters(None, "ok") is None and _letters(struct.pack("<I", 7), "ok") is None
+
+
+def test_letters_that_are_not_in_the_store_are_told_of(file, tmp_path):  # noqa: F811
+    from palladion.narration import sounds
+
+    line = _voiced(P.Scene(fps=FPS), tmp_path)
+    line.entry["speech"]["alignment_blob"] = "sha256:" + "0" * 64
+    with pytest.warns(UserWarning, match="'line'.*0000.*blob store"):
+        assert sounds.of(line)[0]

@@ -52,11 +52,11 @@ MOUTHS: dict[str, dict] = {
     "yawn": {"jawOpen": 1.0, "mouthFunnel": .5, "mouthUpperUp": .2},
     # As it says a sound: what a spoken line is made of (`rig.speech`).
     "ah": {"jawOpen": .72, "mouthLowerDown": .25, "mouthUpperUp": .15}, "eh": {"jawOpen": .46, "mouthStretch": .35, "mouthLowerDown": .40, "mouthUpperUp": .30},
-    "uh": {"jawOpen": .38, "mouthLowerDown": .20, "mouthUpperUp": .10}, "ee": {"jawOpen": .10, "mouthStretch": .65, "mouthSmile": .12, "mouthLowerDown": .45, "mouthUpperUp": .35},
+    "uh": {"jawOpen": .38, "mouthLowerDown": .20, "mouthUpperUp": .10}, "ee": {"jawOpen": .12, "mouthStretch": .60, "mouthSmile": .12, "mouthLowerDown": .32, "mouthUpperUp": .22},
     "aw": {"jawOpen": .55, "mouthFunnel": .75, "mouthNarrow": .15}, "oo": {"jawOpen": .12, "mouthPucker": .75, "mouthFunnel": .45}, "er": {"jawOpen": .18, "mouthFunnel": .45, "mouthNarrow": .30, "mouthLowerDown": .25},
     "mm": {"mouthPress": .35, "mouthRollUpper": .30, "mouthRollLower": .35, "mouthClose": .12}, "ff": {"jawOpen": .06, "mouthRollLower": .85, "mouthUpperUp": .45},
-    "th": {"jawOpen": .14, "tongueOut": .35, "mouthLowerDown": .35, "mouthUpperUp": .25}, "ss": {"jawOpen": .05, "mouthStretch": .25, "mouthLowerDown": .50, "mouthUpperUp": .30},
-    "sh": {"jawOpen": .07, "mouthFunnel": .75, "mouthNarrow": .20, "mouthLowerDown": .30, "mouthUpperUp": .30}, "ll": {"jawOpen": .22, "mouthLowerDown": .30, "mouthUpperUp": .18},
+    "th": {"jawOpen": .14, "tongueOut": .35, "mouthLowerDown": .35, "mouthUpperUp": .25}, "ss": {"jawOpen": .07, "mouthStretch": .25, "mouthLowerDown": .32, "mouthUpperUp": .14},
+    "sh": {"jawOpen": .07, "mouthFunnel": .75, "mouthNarrow": .20, "mouthLowerDown": .30, "mouthUpperUp": .30}, "ll": {"jawOpen": .24, "mouthLowerDown": .22, "mouthUpperUp": .10},
     "kk": {"jawOpen": .20, "mouthLowerDown": .22},
 }
 

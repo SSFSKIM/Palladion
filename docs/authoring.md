@@ -969,6 +969,23 @@ scene.play(
 - **From hand to hand:** the one who gives holds it out and stays; the other's pose says `"at"` and `"holds"`, and from that moment it goes with that hand. The first says nothing of letting go. It moves away by its next pose, and since a hand sets out before that pose's moment, put this .7 after the other has it.
 - **Side by side, two who truly look at each other are two profiles.** As on a stage, turn each a little to us (`rotate`) and have each look on our side of the other, `{"gaze": {"at": boy["head"], "by": (0, -.5, 0)}}`: one still reads it as eye to eye. The camera stays on one side of the line between them.
 
+### A figure that speaks, and one that listens
+
+```python
+line = self.narrate("news", "It's from my brother. He's coming home!", **VOICE)
+self.play(P.Sequential(P.Wait(.6), line), P.Says(girl, line, ahead=.5), P.Hears(boy, line),
+          P.Act(girl, {0: {"gaze": letter}, line.cue("brother"): {"gaze": boy}, line.cue("home"): {"mouth": {"smile": .7}}}),
+          P.Act(boy, {0: {"gaze": girl}, line.cue("coming") + .35: {"eyes": {"wide": .6}, "brows": {"up": .5}}}))
+```
+
+- **`P.Says(girl, line)`** gives a voice to a figure: lips by the line's sounds, at the times of its letters, the jaw as far down as the voice is loud, and lips that meet on every m, b and p. Its phrases are in the body: a breath before each, head and brows on the word that the voice leans on, a blink as it ends. `push=1.3` for one that speaks out, `.7` for one that mumbles; `beats=0` leaves the body to your poses. `ahead=.5` begins half a second before the voice, for the first breath, where the voice waits so long.
+- **Your poses go under it.** A smile stays in what is said; a mouth that a pose holds open gives way while she speaks. So don't pose single sounds. (To see one there are the mouth's shapes "ah", "eh", "uh", "ee", "aw", "oo", "er", "mm", "ff", "th", "ss", "sh", "ll", "kk".)
+- **`P.Hears(boy, line)`** is only attention: he holds stiller while the voice speaks, and blinks when a phrase is over. What he understands is yours, and it is the harder half. Ask at which word he gets it, and answer that word .3 to .6 seconds later, eyes first, before the line is over: `line.cue("coming") + .35`. Who waits for the end to react hasn't listened.
+- **Hang every pose on a word**, not on a second. Then another take of the voice, or another wording, moves the acting with it. After a moment on a word the later ones are on words too.
+- **Look at it before the voice is bought:** `--rehearse` speaks silently at estimated times. `girl.act(poses, says=line).strip(0, 2, 1/24, of="mouth", wide=.15, path="lips.png")` draws the lips frame by frame.
+- English is looked up in a dictionary, and Korean and Japanese kana are said as they are spelled; so are other languages in Latin letters, `english=False` if it isn't seen from the text. A Chinese character opens and shuts the mouth once.
+- A figure of your own needs nothing new if its card has a jaw and lips. Where a sound looks wrong on it, give the shape in its card, `[shapes.mouth]`: `ee = { "key:lip_i" = 1.0 }`.
+
 ### A figure of your own
 
 Any model with bones in a binary glTF (`.glb`) or a VRM becomes a figure: a person, an animal, a machine, a plant.
