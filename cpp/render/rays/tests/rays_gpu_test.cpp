@@ -295,12 +295,13 @@ TEST(SceneRaysGpu, CopiesAreMetWhereSuchThingsAre) {
   EXPECT_TRUE(tk::noErrors(*dev));
 }
 
-// The first time a mesh is published the frame is made twice; after that its size is known, and it is the same.
-TEST(SceneRaysGpu, AMeshIsCompactedToTheSameSizeEveryTime) {
+// The first time a mesh is published it is stored as built: no frame is made twice, and the next one reads it as it is.
+// Made again after it is gone, it is compacted, at once and to the same size every time. A ray meets the same in both.
+TEST(SceneRaysGpu, AMeshIsStoredAsBuiltOnceAndCompactedEverAfter) {
   PLD_RAYS_OPEN(dev);
   World w(*dev, nullptr, 1);
   ASSERT_NO_FATAL_FAILURE(w.open());
-  w.ask->rays = Rays(1).from_camera(*crowd(1)->view, 64);
+  w.ask->rays = Rays(1).from_camera(*crowd(1)->view, 20'000);
   const auto stored = [&] {
     std::uint64_t bytes = 0;
     for (const ProductAnswer& a : w.attempts.back().answers)
@@ -308,17 +309,27 @@ TEST(SceneRaysGpu, AMeshIsCompactedToTheSameSizeEveryTime) {
     return bytes;
   };
   const auto d = frame({draw(meshes().hills, {at(0)}), draw(meshes().cube, {at(1)})});
+  const auto builds = [&] {
+    U n = 0;
+    for (const Unit& u : w.attempts.back().units)
+      for (const auto k : u.works) n += w.attempts.back().works[k].implementation == "mesh_rays";
+    return n;
+  };
   std::uint64_t whole = 0, compact = 0;
+  std::vector<Hit> met;
   for (U k = 0; k < 8; ++k) {
+    SCOPED_TRACE(k);
     ASSERT_NO_FATAL_FAILURE(w.frame(d, resources(), formulas(d)));
-    EXPECT_EQ(w.attempts.size(), k ? 1u : 2u);
-    if (!k)
-      for (const ProductAnswer& a : w.attempts.front().answers)
-        if (a.product) whole = std::max(whole, a.product->component(0).bytes);
-    if (!k) compact = stored();
-    EXPECT_EQ(stored(), compact);
-    w.resolver.forget();
+    EXPECT_EQ(w.attempts.size(), 1u);
+    EXPECT_EQ(builds(), k == 1 ? 0u : 2u) << "a frame that would make them smaller reads those there are";
+    if (k == 0) whole = stored(), met = w.ask->hits;
+    if (k == 2) compact = stored();
+    EXPECT_EQ(stored(), k < 2 ? whole : compact);
+    ASSERT_EQ(w.ask->hits.size(), met.size());
+    EXPECT_EQ(std::memcmp(w.ask->hits.data(), met.data(), met.size() * sizeof(Hit)), 0);
+    if (k) w.resolver.forget();
   }
+  EXPECT_GT(std::size_t(std::ranges::count_if(met, [](const Hit& h) { return h.draw != 0; })), met.size() / 50);
   EXPECT_LE(compact, whole);
   if (dev->facts().executor == gpu::Executor::Hardware)  // lavapipe's leave no room
     EXPECT_LT(compact, whole * (dev->facts().backend == gpu::Backend::Metal ? 9 : 6) / 10);
@@ -445,7 +456,7 @@ TEST(SceneRaysGpu, TheLoopsFramesMeetWhatEachMeetsAlone) {
     Loop l(w);
     expect_same(l.run(frames, cls), want);
     std::printf("[rays] 24 frames: %u made again, %u productions of a mesh's structure\n", l.retries.load(), l.builds.load());
-    EXPECT_GE(l.retries, 1u);
+    EXPECT_EQ(l.retries, 0u);
   }
   EXPECT_TRUE(tk::noErrors(*dev));
 }
@@ -467,8 +478,19 @@ TEST(SceneRaysGpu, AKeptSceneWhoseMeshIsGoneIsMadeAgain) {
     expect_same(l.run(first, loop::Class::Edit), one);
     expect_same(l.run(second, loop::Class::Edit), two);
     EXPECT_EQ(l.engine->holding().products, 4u);  // of each the mesh's and its own
+    EXPECT_EQ(l.builds, 2u);
+    expect_same(l.run(first, loop::Class::Edit), one);
+    EXPECT_EQ(l.builds, 2u) << "a frame that would make a mesh's smaller reads the one there is";
+    const auto built = l.sizes;
+    l.engine->letGoIdle();
+    EXPECT_TRUE(l.engine->settle(std::chrono::seconds(60)));
+    l.sizes.clear();
+    expect_same(l.run(first, loop::Class::Edit), one);
+    expect_same(l.run(second, loop::Class::Edit), two);
+    EXPECT_EQ(l.retries, 0u);
     const std::uint64_t used = budget.used();
-    const auto sizes = l.sizes;  // as built, and as compacted
+    const auto sizes = l.sizes;  // as compacted, at once
+    if (dev->facts().executor == gpu::Executor::Hardware) EXPECT_LT(*sizes.rbegin(), *built.begin());
     l.engine->letGoIdle();
     EXPECT_TRUE(l.engine->settle(std::chrono::seconds(60)));
     budget.setLimit(budget.used() + (used - budget.used()) * 7 / 10);  // room for one mesh's, now that their sizes are known

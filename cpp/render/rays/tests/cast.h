@@ -330,7 +330,14 @@ struct World {
       ASSERT_NO_FATAL_FAILURE(run(attempts.back(), ctx, m.streamed, outcomes));
       bool again = false;
       for (const UnitOutcome& u : outcomes) again |= cutoff(u).has_value();
-      if (!again) break;
+      if (!again) {
+        // As a loop does: of what is a node's own, its frame's need is what it takes (Fragment::node_capacities).
+        for (const UnitOutcome& u : outcomes)
+          for (const SegmentOutcome& s : u)
+            for (const auto& [c, need] : s.verdict.needs)
+              if (const CapacityId& id = attempts.back().capacities[c]; !id.node.is_zero()) capacities.learn(id, need);
+        break;
+      }
       for (const auto& [id, demand] : demanded(outcomes, attempts.back())) capacities.learn(id, demand);
       inst = retry(attempts.back(), outcomes, ctx);
     }
