@@ -1585,6 +1585,12 @@ TEST(ExactScene, WhatStandsBesideTheAir) {
       const double want = with_pane(cards(1 - std::exp(-depth), grey, 400, 0, 20), 5 - 20 * at, {6, 6, 6}, 2).value[0];
       expect_code(with_pane(haze, 5 - 20 * at, {6, 6, 6}, 2), 0, decode(want), "a pane in a shown haze of " + std::to_string(depth) + " at " + std::to_string(at), 0.3);
     }
+  // A dark card that half covers, still, in the middle of a lit glow: the light behind it counts by half, the rest in full.
+  World halved = w;
+  halved.air = {{.kind = Density::Kind::Ball, .place = {{1, 0, 0}, {0, 1, 0}, {0, 0, 1}, {0, 0, -3}}, .color = {6, 6, 6}}};
+  halved.cards = cards(0.5, {}, 1, 8, 0).cards;
+  const double half = (0.5 + 0.25 * 0.5) / 0.75, sent = 6 * 0.75 / half;
+  expect_code(draw(Stage(halved), vivid, ask), 0, half * pbr_neutral({sent, sent, sent}).x, "a still dark card within a glow", 0.1);
   // A shown card that comes for half the shutter within a lit glow, whose light from beyond the card alone has it before itself.
   for (const double z : {-3.0, -2.6}) {
     World glow = w;
