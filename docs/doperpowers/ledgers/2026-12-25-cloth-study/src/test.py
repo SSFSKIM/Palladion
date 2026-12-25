@@ -12,9 +12,9 @@ if which == 'bits':
     P, F, X, r, v = scene(sys.argv[2], float(sys.argv[3])); n = int(sys.argv[4]); R = Run(P, F, X, **r)
     if len(sys.argv) > 5: R.maxHits = int(sys.argv[5]); R.num['maxHits'] = R.maxHits; R.write()      # a list that must run over
     for i in range(2 * n):
-        if i == n: b = R.b['S1' if R.flip else 'S0'].get(), R.b['X'].get(), R.t
+        if i == n: b = R.state()
         R.step()
-    a = [q.tobytes() for q in R.read()]; Q = Run(P, F, X, card=R.c, verbose=False, **r); Q.b['S0'].put(b[0]); Q.b['X'].put(b[1]); Q.t = b[2]; Q.setbodies(Q.t); [Q.step() for _ in range(n)]; c = [q.tobytes() for q in Q.read()]; print('hits', R.lastcount[7], 'frames done again', R.again, 'resumed: the same bits' if a == c else 'RESUMED: OTHER BITS')
+    a = [q.tobytes() for q in R.read()]; Q = Run(P, F, X, card=R.c, verbose=False, **r); Q.resume(b); [Q.step() for _ in range(n)]; c = [q.tobytes() for q in Q.read()]; print('hits', R.lastcount[7], 'frames done again', R.again, 'resumed: the same bits' if a == c else 'RESUMED: OTHER BITS')
     R2 = Run(P, F, X, card=R.c, verbose=False, **r); [R2.step() for _ in range(2 * n)]; print('again: the same bits' if [q.tobytes() for q in R2.read()] == a else 'AGAIN: OTHER BITS')
 if which == 'fold':
     from through import crossings

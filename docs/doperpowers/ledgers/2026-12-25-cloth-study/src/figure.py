@@ -22,7 +22,7 @@ def bow(*p, n=12):
     """A smooth line through few points."""
     from scipy.interpolate import CubicSpline
     p = np.array(p, float); d = np.concatenate([[0], np.cumsum(np.linalg.norm(np.diff(p, axis=0), axis=1))]); return CubicSpline(d, p)(np.linspace(0, d[-1], n * len(p)))
-def shirt(fig, s, hem=.80, cuff=.47, clear=.005, rounds=400):
+def shirt(fig, s, hem=.80, cuff=.47, clear=.005, rounds=400, lift=.015):
     """The shirt in the figure's first pose, arms out: pattern (points, faces), faces of the sewn cloth, its places, which pattern point each cloth point is. x to the side, z up; the warp runs up."""
     top = bow((.066, 1.318), (.14, 1.318), (.3, 1.312), (cuff, 1.293)); end = np.array([(cuff, 1.293), (cuff, 1.187)]); under = bow((cuff, 1.187), (.34, 1.165), (.25, 1.135), (.215, 1.06), (.205, .98), (.235, hem)); side = [even(x, s) for x in (top, end, under)]
     def piece(neck):          # corners run once around: from the neck's middle out, down, along the hem and back
@@ -31,7 +31,7 @@ def shirt(fig, s, hem=.80, cuff=.47, clear=.005, rounds=400):
     num = np.full(len(P2), -1); num[b] = a; rest = np.where(num < 0)[0]; num[rest] = len(P1) + np.arange(len(rest)); F = np.concatenate([F1, num[F2[:, [0, 2, 1]]]]); C = np.concatenate([P1, P2 + (1.2, 0)]); CF = np.concatenate([F1, F2[:, [0, 2, 1]] + len(P1)]); of = np.concatenate([np.arange(len(P1)), len(P1) + rest]); flat = np.concatenate([P1, P2[rest]]); face = np.ones(len(flat)); face[len(P1):] = -1; face[a] = 0      # 1: in front, -1: behind, 0: sewn
     # how it hangs before it falls: a pillow around her, drawn to its own lengths and kept off the skin
     V = np.concatenate([p[0][0] for p in fig.parts]); T = np.concatenate([fig.parts[0][1], fig.parts[1][1] + len(fig.parts[0][0][0])]); nv = np.cross(V[T[:, 1]] - V[T[:, 0]], V[T[:, 2]] - V[T[:, 0]]); nv = np.stack([sum(np.bincount(T[:, k], nv[:, c], len(V)) for k in range(3)) for c in range(3)], 1); nv /= np.linalg.norm(nv, axis=1, keepdims=True) + 1e-20; tree = cKDTree(V); mid = lambda x: np.interp(np.abs(x), (0, .1, .2, .5), (-.02, -.015, .010, -.004))
-    d = cKDTree(flat[face == 0]).query(flat)[0]; wide = np.interp(np.abs(flat[:, 0]), (.17, .27), (.115, .055)); q = np.clip(d / wide, 0, 1); X = np.stack([flat[:, 0], mid(flat[:, 0]) - face * wide * np.sqrt(1 - (1 - q)**2), flat[:, 1]], 1)
+    d = cKDTree(flat[face == 0]).query(flat)[0]; wide = np.interp(np.abs(flat[:, 0]), (.17, .27), (.115, .055)); q = np.clip(d / wide, 0, 1); X = np.stack([flat[:, 0], mid(flat[:, 0]) - face * wide * np.sqrt(1 - (1 - q)**2), flat[:, 1] + lift], 1)
     E = mesh.edges(F)[0]; at = np.sort(np.concatenate([F[:, [0, 1]], F[:, [1, 2]], F[:, [2, 0]]]), 1); l = np.concatenate([np.linalg.norm(C[CF[:, i]] - C[CF[:, j]], axis=1) for i, j in ((0, 1), (1, 2), (2, 0))]); k = at[:, 0] * len(X) + at[:, 1]; o = np.argsort(k, kind='stable'); L = l[o[np.searchsorted(k[o], E[:, 0] * len(X) + E[:, 1])]]; many = np.bincount(E.ravel(), minlength=len(X))[:, None]
     for i in range(rounds):
         for _ in range(4): e = X[E[:, 1]] - X[E[:, 0]]; r = np.linalg.norm(e, axis=1); g = (.5 * (r - L) / r)[:, None] * e; X = X + 1.6 * np.stack([np.bincount(E[:, 0], g[:, c], len(X)) - np.bincount(E[:, 1], g[:, c], len(X)) for c in range(3)], 1) / many

@@ -13,17 +13,18 @@ struct Scene {
     Tile* tiles; uint* rim; uint* tri; uint* hin; uint16_t* off; uint16_t* gat; uint* otri; uint16_t* oedge; uint* near;
     Face* face; Fold* fold; uint* faces;                   // faces: the cloth's and then the bodies', three points each
     uint* fgat; uint* foff;                                // of each point its faces
-    Box* boxes; uint2* pairs; Contact* hits; uint* count;  // count: 0 pairs, 4.. the hits' dispatch, 8.. pairs' dispatch
+    Box* boxes; uint2* pairs; Contact* hits; uint* count;  // count: 0 pairs, 1 and 2 the most of pairs and hits, 3 a point went astray, 4.. the hits' dispatch, 8.. pairs' dispatch
     float3* bodyP; float3* bodyV; float3* bodyP1; float3* bodyV1;    // the bodies at both ends of a step
     uint* many;                                            // how many pairs pushed a point in the last small step
     uint* room;                                            // how far the nearest thing is from what the point belongs to, in millionths of the gap
     Lump* lumps;
+    float3* way;                                           // each cloth point's mean speed over the last period, which `find` takes it to go on with: the momentary one quivers
     uint points, cloth, tileN, clothTiles, faceN, edgeN, bodies, maxPairs, maxHits, base;
     float kWarp, kWeft, kShear, squeeze, damp, foldDamp;   // N/m; how much less it resists being pressed; seconds
     float dt; uint subs;                                   // steps a period
     float gap, slack, mu, hard, soak;                      // contact: metres kept, looked ahead, friction, stiffness and damping as shares
     float3 gravity; float airN, airT;                      // air: rho / 2 times the plate's numbers
-    float3 wind; float gust, gustSize; float quantum;
+    float3 wind; float gust, gustSize; float quantum; float calm;      // calm: the fastest a point may go, 0 no limit: for a start that is under strain
 };
 struct Push { Scene* g; uint flip; uint sub; float t; float4 a, b, c; uint4 i; };
 [[vk::push_constant]] ConstantBuffer<Push> P;
@@ -32,3 +33,4 @@ struct Push { Scene* g; uint flip; uint sub; float t; float4 a, b, c; uint4 i; }
 Tile tileAt(uint i) { Tile t = G.tiles[i]; t.own = min(t.own, 64); t.rim = min(t.rim, 192); t.tris = min(t.tris, 1023); t.hins = min(t.hins, 1023); t.otris = min(t.otris, 256); t.oedges = min(t.oedges, 256); return t; }
 State* now() { return P.flip != 0 ? G.S1 : G.S0; }
 State* next() { return P.flip != 0 ? G.S0 : G.S1; }
+float3 going(uint v) { return v < G.cloth ? G.way[v] : G.S0[v].v; }

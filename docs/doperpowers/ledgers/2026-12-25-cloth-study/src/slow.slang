@@ -50,6 +50,6 @@ void feel(uint v : SV_DispatchThreadID) {
         const float3 r = air - (S[a].v + S[b].v + S[c].v) / 3; const float s = length(r), rn = dot(r, n);
         f += (A / 3) * s * (G.airN * rn * n + G.airT * (r - rn * n));
     }
-    G.push[v] = G.gravity + f * G.w[v];
+    G.push[v] = G.gravity + f * G.w[v]; if (G.w[v] == 0) G.way[v] = S[v].v;
     if (P.a.w > 0) { const float d = distance(x, P.b.xyz); if (d < P.b.w) G.push[v] += P.c.xyz * (1 - d / P.b.w); }
 }
