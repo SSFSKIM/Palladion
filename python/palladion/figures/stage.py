@@ -411,7 +411,8 @@ class Figure(Posable, SpaceHandle):
         for t, says in plain.items():
             if ("gaze", "at") in says:
                 seen.append((float(t), says.pop(("gaze", "at"))))
-        through = lambda keys: F.ways(keys, start, within=within, overlap=overlap, push=push, begins=begins, place=self._place_here)  # noqa: E731
+        stops = [t for t, _, _ in takes]
+        through = lambda keys: F.ways(keys, start, within=within, overlap=overlap, push=push, begins=begins, place=self._place_here, stops=stops)  # noqa: E731
         steps = self._through_hands(plain, takes, start, through, overlap, when) if takes or self._in_hands(start, when) else {}
         ways = through({t: Pose(says, c) for t, says in plain.items()}) | steps
         if not seen and not blinks:

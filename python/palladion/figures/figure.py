@@ -759,8 +759,9 @@ class Figure:
                     keys[t] = Pose({**{c: 0.0 for c in [*(g for g in goals if g not in mine), *usual]}, **p._says}, p.of)
 
     # -- acting ----------------------------------------------------------------------------
-    def ways(self, keys, start, *, within=None, overlap=None, push=0.0, begins=None, place=None, **_more):
-        """Each control's way through poses at their seconds, from `start`; `keys` without their looks. `place`: where a goal is, in the figure's own space."""
+    def ways(self, keys, start, *, within=None, overlap=None, push=0.0, begins=None, place=None, stops=(), **_more):
+        """Each control's way through poses at their seconds, from `start`; `keys` without their looks. `place`: where a goal is, in the figure's own space.
+        `stops`: seconds at which a hand doesn't pass, since it takes something or lets go."""
         self.on_goals(keys, start)
         hands = self._controls.hands
         told = within is not None and (not isinstance(within, Mapping) or within.get("hands", WITHIN["hands"]) != WITHIN["hands"] or any(h in within for h in hands))
@@ -768,7 +769,8 @@ class Figure:
         within = {n: v for n, v in _by_part(usual, within).items() if n != "hands" or hands}
         overlap = {n: v for n, v in _by_part(OVERLAP, overlap).items() if n != "hands" or hands}
         ways = act(keys, start, overlap=overlap, push=push, within=within, begins=begins) if any(len(p) for p in keys.values()) else {}
-        ways = ways if told else self._by_how_far(ways, begins or {}, place or self._place_now)
+        place = place or self._place_now
+        ways = self._onward(ways if told else self._by_how_far(ways, begins or {}, place), place, stops)
         return carried(ways, {*self._controls.limbs, *self.chains, "left elbow", "right elbow"}, hands)
 
     @functools.cached_property
@@ -781,6 +783,33 @@ class Figure:
             return self.own_places[goal.at](self._at_rest)[0]
         p = goal.at(0.0) if callable(goal.at) else goal.at
         return (numpy.asarray([float(v) for v in p]) - self._to_own[1]) @ self._to_own[0].T
+
+    def _onward(self, ways, place, stops):
+        """The ways of an act in which a hand that is to be somewhere else by the time that it takes goes on through a place without stopping there, as far as
+        the next one lies the same way. So a pose between two others makes an arc of what they do."""
+        out = dict(ways)
+        for hand in self._controls.hands:
+            on = {c: w for c, w in ways.items() if c[0] == hand and isinstance(c[1], tuple) and c[1][0] == "on" and type(w) is Way}
+            goes = sorted({(float(w.times[i]), float(w.times[i + 1])) for w in on.values() for i in range(len(w.times) - 1) if w.values[i] != w.values[i + 1]})
+            at = lambda t: next((c for c, w in on.items() if w(t) > .999), None)  # noqa: B023, E731
+            for (a, b), (b_, c) in zip(goes, goes[1:]):
+                three = [at(t) for t in (a, b, c)]
+                if b_ - b > 1e-6 or None in three or any(abs(b - t) < .11 for t in stops) or not isinstance(three[1][1][1].at, tuple):
+                    continue
+                p = [place(k[1][1]) for k in three]
+                if any(v is None for v in p):
+                    continue
+                by = [numpy.array([float(ways[k](t)) if (k := (hand, ("by", g[1][1], i))) in ways else 0.0 for i in range(3)]) for g, t in zip(three, (a, b, c))]
+                d, e = p[1] + by[1] - p[0] - by[0], p[2] + by[2] - p[1] - by[1]
+                far = float(numpy.linalg.norm(d) * numpy.linalg.norm(e))
+                on_ = max(float(d @ e) / far, 0.0) if far > 1e-9 else 0.0
+                for k, sign in ((three[0], -1.0), (three[2], 1.0)):
+                    if on_ and three[0] != three[2]:
+                        w = out[k]
+                        slopes = w.slopes.copy()
+                        slopes[int(numpy.argmin(abs(w.times - b)))] = sign * on_ / (c - a)
+                        out[k] = Way(w.times, w.values, slopes, w.first)
+        return out
 
     def _by_how_far(self, ways, begins, place):
         """The ways of an act in which a hand sets out the sooner the further it goes: a hand's breadth takes a third of a second, from over the head to the
@@ -1203,19 +1232,20 @@ class Carried:
             self.values = self(self.times)
 
     def __call__(self, t):
-        y = self.way.values
+        x, y, m = self.way.times, self.way.values, self.way.slopes
         v = 0.0 * t + (0.0 if self.rate else float(y[0]))
-        for a, b, to, (p, q, r) in self.way.parts():
-            i, long = numpy.searchsorted(self.way.times, a, "right") - 1, b - a
-            go, u = to - float(y[i]), numpy.minimum(numpy.maximum((t - a) / long, 0.0), 1.0)
-            stops = abs(p) < 1e-9 and abs(self.way.slopes[i + 1]) < 1e-9 and long > .1
-            if stops:
+        for i in range(len(x) - 1):
+            a, long, go, p, q = (float(k) for k in (x[i], x[i + 1] - x[i], y[i + 1] - y[i], m[i], m[i + 1]))
+            if not (go or p or q):
+                continue
+            u = numpy.minimum(numpy.maximum((t - a) / long, 0.0), 1.0)
+            if not (p or q) and long > .1:  # from stop to stop
                 v = v + (go / long * 60.0 * u * u * (1 - u) * (1 - u) * (1 - u) if self.rate else go * (u * u * u * (20.0 + u * (-45.0 + u * (36.0 - 10.0 * u)))))
             elif self.rate:
-                on, pace = (t > a) & (t < b), go / long * ((3 * r * u + 2 * q) * u + p)
+                on, pace = (t > a) & (t <= a + long), 6 * go / long * u * (1 - u) + p * (1 - u * (4 - 3 * u)) + q * u * (3 * u - 2)
                 v = v + (X.where(on, pace, 0.0) if isinstance(t, X.Expr) else pace * on)
             else:
-                v = v + go * (((r * u + q) * u + p) * u)
+                v = v + u * (long * p + u * (3 * go - long * (2 * p + q) + u * (long * (p + q) - 2 * go)))
         return v
 
 

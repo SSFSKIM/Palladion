@@ -401,3 +401,19 @@ def test_a_hand_has_weight(figure):
     half = lambda p: np.argmax(np.linalg.norm(p - p[0], axis=1) > .5 * np.linalg.norm(p[108] - p[0]))  # noqa: E731
     assert half(shoulder) < half(hand) - 3  # and it goes a little further than it stays
     assert np.allclose(hand[t > 1.62][0], up, atol=2e-3)
+
+
+def test_a_hand_goes_on_through_a_place_between_two_others(figure):
+    """A pose between two others makes an arc of what they do; where it turns back, it stops."""
+    a, b, c = (-.35, -.25, 1.1), (-.2, -.35, 1.3), (0, -.3, 1.4)
+    t = np.arange(0, 3, 1 / 60)
+    to = lambda p: {"right hand": {"at": p, "with": "wrist"}}  # noqa: E731
+
+    def pace(*poses):
+        act = figure.act({0: to(poses[0]), 1.4: to(poses[1]), 1.8: to(poses[2])}, alive=0)
+        p = act.state(t).matrix("rightHand")[:, :3, 3]
+        assert np.linalg.norm(p - poses[1], axis=1).min() < 8e-3 and np.allclose(p[-1], poses[2], atol=2e-3)
+        return np.linalg.norm(np.diff(p, axis=0), axis=1) * 60
+    v = pace(a, b, c)
+    assert v[np.abs(t[1:] - 1.5) < .1].min() > .4 and np.abs(np.diff(v)).max() < .2
+    assert pace(a, b, a)[np.abs(t[1:] - 1.5) < .1].min() < .05
