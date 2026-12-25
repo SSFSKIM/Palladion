@@ -28,7 +28,7 @@ inline constexpr std::uint32_t kFlagColoured = 1u << 10;
 inline constexpr std::uint32_t kFlagMore = 1u << 11;
 // Whether cutters take part of it away, which its entries tell too.
 inline constexpr std::uint32_t kFlagOpened = 1u << 12;
-// Between the first two and the others, a bit for each kind of image on the surface (schema::SurfaceMapKind); above all, the first of its entries.
+// Between the first two and the others, a bit for each kind of image on the surface (schema::SurfaceMapKind); above all, the record that its entries begin in.
 // Whether a package's shader gives its material (images.slang, wearsShader): of a look alone, no chunk says it.
 inline constexpr std::uint32_t kWearsShader = 1u << 13;
 inline constexpr std::uint32_t kImageKindsFrom = 2, kFirstImageFrom = 14;
@@ -93,7 +93,7 @@ struct DrawRecord {
   float base[4];
   float emission[4];
   float params[4];
-  std::uint32_t meta[4];  // flags (kFlag...), the kinds of images from kImageKindsFrom on and from kFirstImageFrom on their first entry; mirrored, first entity slot, depth plane record (cards)
+  std::uint32_t meta[4];  // flags (kFlag...), the kinds of images from kImageKindsFrom on and from kFirstImageFrom on the record that their entries begin in; mirrored, first entity slot, depth plane record (cards)
 };
 static_assert(sizeof(DrawRecord) == 240);
 inline constexpr std::uint32_t kImagesARecord = 5;
@@ -205,7 +205,7 @@ struct PreparedView {
 
   // Per entry of `steps`: one that is nobody's, so that 0 names none; every card's, every card's depth plane, each visible
   // glyph's map, the colours of the surfaces coloured by value, each list once, and the images on surfaces (abi.h,
-  // SurfaceImage), kImagesARecord to a record.
+  // SurfaceImage), kImagesARecord to a record, each draw's from a record's start.
   std::uint32_t record_count = 0;
   std::vector<DrawRecord> records;
   const DrawRecord& card(std::uint32_t step, std::uint32_t draw) const { return records[std::size_t(step) * record_count + 1 + draw - list->meshes.size()]; }

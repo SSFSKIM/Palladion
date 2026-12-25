@@ -39,9 +39,10 @@ struct Film : eval::test::Package {
     if (opacity < 1) base(n, P::Opacity, constant({opacity}));
     return n;
   }
-  /// What goes on in the middle: a box slides; a half space goes through a box that stays; or a box shrinks as that one does.
-  enum class Middle : std::uint8_t { Slides, IsCut, Shrinks };
-  std::shared_ptr<const scene::OpenedScene> open(Middle middle = Middle::Slides) {
+  /// What goes on in the middle: a box slides; a half space goes through a box that stays, or aslant; or a box shrinks as
+  /// the one that it goes through does.
+  enum class Middle : std::uint8_t { Slides, IsCut, IsCutAslant, Shrinks };
+  std::shared_ptr<const scene::OpenedScene> open(Middle middle = Middle::Slides, int lasts = 18) {
     const auto eye = camera();
     base(eye, P::Translation, constant({-1, 0, 9}));
     base(eye, P::ExposureEv100, constant({0}));
@@ -54,19 +55,20 @@ struct Film : eval::test::Package {
     block({2, .6, .6}, {.4, .5, .6}, {.3, .5, .8}, .5);
     const bool shrinks = middle == Middle::Shrinks;
     const auto mover = block({shrinks ? -1.05 : -1, .4, .7}, {shrinks ? .55 : .6, .6, .7}, {.8, .4, .2});
-    const auto pan = frames(40), slide = frames(18), end = frames(60);
+    const auto pan = frames(40), slide = frames(lasts), end = frames(60);
     t().root = par({end, seq({frames(10), pan}), seq({frames(22), slide})});
     tween(eye, P::Translation, pan, constant({-1, 0, 9}), constant({1.5, .3, 8.5}));
     if (middle == Middle::Slides) {
       tween(mover, P::Translation, slide, constant({-1, .4, .7}), constant({.6, .2, .7}));
-    } else if (middle == Middle::IsCut) {  // from x = -0.5 to -1.3
+    } else if (middle != Middle::Shrinks) {  // from x = -0.5 to -1.3
       auto& solid = *pkg->composition->nodes[mover];
       solid.kind.AsSurface()->double_sided = false, solid.kind.AsSurface()->body = true;
       S::NodeKindUnion k;
       k.Set(S::CutterT{});
       const auto cutter = add(std::move(k), 0, "HalfSpace");
       base(cutter, P::Translation, constant({-.5, 0, 0}));
-      base(cutter, P::Rotation, constant({.5, .5, .5, .5}));  // its z along x
+      if (middle == Middle::IsCut) base(cutter, P::Rotation, constant({.5, .5, .5, .5}));  // its z along x
+      else base(cutter, P::Rotation, constant({.3, .3, .640312, .640312}));
       tween(cutter, P::Translation, slide, constant({-.5, 0, 0}), constant({-1.3, 0, 0}));
       pkg->composition->nodes[mover]->cut_by = {cutter};
     } else {
@@ -221,6 +223,57 @@ TEST(SkyFrames, ACutterThatSweepsIsDrawnAndLitAsWhatItLeaves) {
           for (std::size_t i = 0; i < pictures[which][k].size(); i += 4) f.write(reinterpret_cast<const char*>(&pictures[which][k][i]), 3);
         }
     }
+  }
+}
+
+// Each moment has a cut face of its own, as large as what is left there: also where the picture's own is another than its key
+// views' (Around::keys), and where it goes far while the shutter is open.
+TEST(SkyFrames, ACutFaceIsAnotherAtEachMoment) {
+  gpu::DeviceOptions options = tk::options();
+  options.rays = true;
+  constexpr std::uint32_t kWide = 640, kHigh = 360;
+  const auto draw = [&](const auto& scene, const std::vector<std::int64_t>& frames, bool film, std::vector<std::vector<std::uint8_t>>& to, FramesMade& out) {
+    PLD_GPU_OPEN(dev, options);
+    if (!dev->facts().rays.enabled) GTEST_SKIP() << gpu::rayRefusal(dev->facts());
+    to.assign(frames.size(), {});
+    FramesAsk ask{kWide, kHigh, film ? 8u : 1u, "", 0, 0, film, {}};
+    ask.deliver = [&](std::uint32_t at, std::span<const std::uint8_t> b) { to[at].assign(b.begin(), b.end()); };
+    out = make_frames(*dev, std::make_shared<source::SceneWorkers>(scene), frames, ask);
+    ASSERT_EQ(out.failure, "");
+    EXPECT_TRUE(tk::noErrors(*dev));
+  };
+  FramesMade made;
+  std::vector<std::vector<std::uint8_t>> a, b;
+  const auto aslant = Film().open(Film::Middle::IsCutAslant);
+  ASSERT_TRUE(aslant);
+  ASSERT_NO_FATAL_FAILURE(draw(aslant, run_of(17, 43), false, a, made));
+  if (IsSkipped()) return;
+  const auto want = made.bytes;
+  for (const std::int64_t f : {25, 33}) {
+    ASSERT_NO_FATAL_FAILURE(draw(aslant, {f}, false, a, made));
+    EXPECT_EQ(made.bytes[0], want[std::size_t(f - 17)]) << "alone, " << f;
+  }
+  const auto cut = Film().open(Film::Middle::IsCut, 2), shrinks = Film().open(Film::Middle::Shrinks, 2);
+  ASSERT_TRUE(cut && shrinks);
+  ASSERT_NO_FATAL_FAILURE(draw(cut, {22, 23}, true, a, made));
+  ASSERT_NO_FATAL_FAILURE(draw(shrinks, {22, 23}, true, b, made));
+  for (std::size_t k = 0; k < a.size(); ++k) {
+    std::size_t far = 0;
+    double sum = 0;
+    for (std::size_t i = 0; i < a[k].size(); i += 4) {
+      int d = 0;
+      for (std::size_t c = 0; c < 3; ++c) d = std::max(d, std::abs(int(a[k][i + c]) - int(b[k][i + c])));
+      far += d > 24, sum += d;
+    }
+    std::printf("[sky] a fast cut and a fast shrinking, frame %zu: %.3f codes apart, %zu pixels by over 24\n", 22 + k, sum / (kWide * kHigh), far);
+    EXPECT_LT(sum / (kWide * kHigh), .3);
+    EXPECT_LT(far, kWide * kHigh / 2000);
+    if (const char* to = std::getenv("PLD_CUTS_PICTURES"))
+      for (const auto* of : {&a[k], &b[k]}) {
+        std::ofstream f(std::string(to) + "/sky-fast-" + std::to_string(22 + k) + (of == &a[k] ? "" : "-want") + ".ppm", std::ios::binary);
+        f << "P6\n" << kWide << " " << kHigh << "\n255\n";
+        for (std::size_t i = 0; i < of->size(); i += 4) f.write(reinterpret_cast<const char*>(&(*of)[i]), 3);
+      }
   }
 }
 

@@ -33,6 +33,7 @@
 #include "palladion/render/source/setup.h"
 #include "palladion/render/view3d/copies.h"
 #include "palladion/render/view3d/lit.h"
+#include "palladion/render/view3d/mesh.h"
 #include "palladion/render/view3d/shutter.h"
 #include "palladion/render/view3d/view.h"
 #include "palladion/render/world2d/node.h"
@@ -362,10 +363,10 @@ std::shared_ptr<loop::Described> FrameMaker::make(
   const graph::ResolvedPreset& preset = result->preset ? *result->preset : *preset_;
   const auto& settings = *preset.table.settings;
   auto roots = roots_;
-  roots.two_views = roots.two_views && !preset_->group(view3d::kShutter).empty() &&
-                    view3d::shutter_draws(*description, settings.output_width, settings.output_height);
-  const bool two = looked_up(*description, roots) && registry_->kind(view3d::kShutterLookup) &&
-                   view3d::shutter_draws(*description, settings.output_width, settings.output_height);
+  // Two views don't tell what lies between them where a cut goes through a body (Describer::at_two).
+  const bool by_two = view3d::shutter_draws(*description, settings.output_width, settings.output_height) && !scene::cutters_slide(*description);
+  roots.two_views = roots.two_views && by_two && !preset_->group(view3d::kShutter).empty();
+  const bool two = by_two && looked_up(*description, roots) && registry_->kind(view3d::kShutterLookup);
   std::string wrong;  // what a shader asks for and is not made
   const graph::PassesOf passes = [&](const scene::ShaderCall& call) {
     if (!brought.shaders || !wrong.empty()) return graph::ShaderPasses{};
@@ -477,6 +478,18 @@ std::shared_ptr<loop::Described> FrameMaker::make(
     if (!works.empty()) {
       tables = std::make_shared<rows::Residents>(works, description);
       also.insert(also.end(), tables->requests().begin(), tables->requests().end());
+    }
+    if (description->around) {  // what a cut leaves of a body at a view's time is a mesh that the frame itself need not have
+      std::vector<ir::Hash> own, others;
+      const auto faces = [](const scene::Scene3& in, std::vector<ir::Hash>& to) {
+        if (!in.cutters.empty() && in.runs.back().run->draws[0].fleeting) to.insert(to.end(), in.runs.back().run->meshes.begin(), in.runs.back().run->meshes.end());
+      };
+      faces(*description->scene3, own);
+      for (const scene::KeyView& k : description->around->keys) faces(*k.seen->scene3, others);
+      std::ranges::sort(others);
+      others.erase(std::ranges::unique(others).begin(), others.end());
+      std::erase_if(others, [&](const ir::Hash& m) { return std::ranges::binary_search(own, m); });
+      if (!others.empty()) also.push_back(view3d::mesh_request(std::move(others), resources));
     }
   } catch (const std::exception& e) {
     return failed(e);

@@ -150,6 +150,18 @@ TEST(Faces, ACylinderThroughACube) {
   EXPECT_NEAR(area(cut(Shape::Cylinder, blind, {{&cube(), placed(1)}}), 0, blind), kPi * .2 + kPi * .04, 1e-3);  // and its floor
 }
 
+TEST(Faces, ACylinderThroughTheCornersOfABody) {
+  // An upright square whose edges are chords of the round: what is left of the cutter's side is nothing but its four corners'
+  // lines, and of its ends nothing. Then one that a cube's four corners' edges lie on, and that ends within it.
+  const double across = std::sqrt(2.);
+  const Affine through = placed(across, across, 3), within = placed(across, across, .5);
+  EXPECT_NEAR(area(cut(Shape::Cylinder, through, {{&cube(), placed(1)}}), 0, through), 0, 1e-5);
+  EXPECT_NEAR(area(cut(Shape::Cylinder, within, {{&cube(), placed(1)}}), 0, within), 2, 1e-5);  // two squares
+  // A channel along a wider body, its corners on the cylinder's round.
+  const Affine half = placed(across, across, 3, {.5, 0, 0});
+  EXPECT_NEAR(area(cut(Shape::Cylinder, half, {{&cube(), placed(2, 1, 1)}}), 0, half), kPi / 4 * across, 2e-3);
+}
+
 TEST(Faces, WhereItLiesInTheBodysOwnSurfaceThereIsNone) {
   const Affine top = placed(1, {0, 0, .5});  // all over the cube is taken: nothing of it
   EXPECT_TRUE(cut(Shape::HalfSpace, top, {{&cube(), placed(1)}}).empty());

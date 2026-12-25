@@ -13,7 +13,7 @@ static const uint kImageKinds = 63u;  // of meta.x >> 2
 static const uint kFlagMore = 2048u;  // of meta.x, and a chunk's: its entries say more than its images
 static const uint kFlagOpened = 4096u;  // likewise: cutters take part of it away
 static const uint kWearsShader = 8192u;   // of meta.x
-static const uint kFirstImageFrom = 14u;  // of meta.x, above every flag (prepare.h)
+static const uint kFirstImageFrom = 14u, kImagesARecord = 5u;  // of meta.x, above every flag: the record (prepare.h)
 static const uint kCutKind = 32u;   // among them, 1 << ImageKind.Cut
 enum ImageKind : uint { Color = 0, MetalRough = 1, Normal = 2, Occlusion = 3, Emission = 4, Cut = 5 };
 
@@ -39,6 +39,8 @@ struct SurfaceLines {
     float width;         // px
     uint pad[3];
 };
+
+SurfaceImage* entriesOf(Look d, DrawRec* draws) { return (SurfaceImage*)draws + kImagesARecord * (d.meta.x >> kFirstImageFrom); }
 
 // What cuts holes into a draw: an image, cutters. The raster of triangles' numbers (ids.slang), which is made once, asks too.
 bool isHoled(uint flags) { return (flags >> 2 & kCutKind) != 0u; }
@@ -103,7 +105,7 @@ static const float2 kSamplePlaces[4] = {float2(0.375, 0.125), float2(0.875, 0.37
 // samples of a block of four pixels exactly that share, and which ones another draw, triangle and block has at random, so
 // that what lies behind shows through several layers by as much as it should.
 uint cutCover(Look d, DrawRec* draws, Corners t, uint2 pixel, float2 size, uint draw, uint triangle) {
-    SurfaceImage* entry = (SurfaceImage*)draws + (d.meta.x >> kFirstImageFrom);
+    SurfaceImage* entry = entriesOf(d, draws);
     const ImageHead head = *(ImageHead*)entry;
     const SurfaceImage m = entry[countbits(d.meta.x >> 2 & kImageKinds)];  // the last kind
     const uint set = m.bits & 1u;
@@ -132,7 +134,7 @@ uint cutCover(Look d, DrawRec* draws, Corners t, uint2 pixel, float2 size, uint 
 
 // Which of a pixel's four samples see the triangle, of a draw that cutters take part of away.
 uint openCover(Look d, DrawRec* draws, Corners t, uint2 pixel, float2 size) {
-    SurfaceImage* entry = (SurfaceImage*)draws + (d.meta.x >> kFirstImageFrom);
+    SurfaceImage* entry = entriesOf(d, draws);
     const ImageHead head = *(ImageHead*)entry;
     entry = entry + 1u + countbits(d.meta.x >> 2 & kImageKinds) + (head.lines != 0u ? 1u : 0u);
     const CutterShapes shapes = *(CutterShapes*)entry;
@@ -143,13 +145,9 @@ uint openCover(Look d, DrawRec* draws, Corners t, uint2 pixel, float2 size) {
     uint cover = 15u;
     for (uint c = 0u; c < head.cutters && cover != 0u; ++c) {
         const CutterPlace to = places[c];
-        const uint shape = shapes.shape[c];
-        const float3 least = to.least(max(max(abs(t.pa), abs(t.pb)), abs(t.pc)));
-        // Every shape is convex.
-        if (inCutter(shape, to.into(t.pa), least) && inCutter(shape, to.into(t.pb), least) && inCutter(shape, to.into(t.pc), least)) return 0u;
-        const float3 x = to.way(px), y = to.way(py);
+        const CutterTakes takes = cutterTakes(shapes.shape[c], to, t.pa, t.pb, t.pc, px, py);
         for (uint s = 0u; s < 4u; ++s)
-            if ((cover >> s & 1u) != 0u && withinCutter(shape, to.into(t.point(t.shares(float2(pixel) + kSamplePlaces[s], size))), x, y, least)) cover &= ~(1u << s);
+            if ((cover >> s & 1u) != 0u && takes.at(to.into(t.point(t.shares(float2(pixel) + kSamplePlaces[s], size))))) cover &= ~(1u << s);
     }
     return cover;
 }
@@ -172,7 +170,7 @@ bool wearImages(inout Look d, Placed place, DrawRec* draws, Corners t, float2 p,
     w /= max(w.x + w.y + w.z, 1e-30);
     normal = 0.0;
 
-    SurfaceImage* entry = (SurfaceImage*)draws + (d.meta.x >> kFirstImageFrom);
+    SurfaceImage* entry = entriesOf(d, draws);
     const ImageHead head = *(ImageHead*)entry;
     if (head.value != 0u) {
         const float3 n = float3(asfloat(t.vertices[head.value + head.stride * t.at.x]), asfloat(t.vertices[head.value + head.stride * t.at.y]),
@@ -245,7 +243,7 @@ bool wearImages(inout Look d, Placed place, DrawRec* draws, Corners t, float2 p,
         }
     }
     if (head.lines != 0u) {  // a formula's, whose u and v are one set
-        const SurfaceLines l = *(SurfaceLines*)((SurfaceImage*)draws + (d.meta.x >> kFirstImageFrom) + 1 + countbits(d.meta.x >> 2 & kImageKinds));
+        const SurfaceLines l = *(SurfaceLines*)(entriesOf(d, draws) + 1 + countbits(d.meta.x >> 2 & kImageKinds));
         const float2 a = cornerUv(head, t.vertices, t.at.x, 0u), b = cornerUv(head, t.vertices, t.at.y, 0u) - a,
                      c = cornerUv(head, t.vertices, t.at.z, 0u) - a;
         // Lines run on past the triangle's edge, or they would break where two meet. Where a triangle is seen so much from

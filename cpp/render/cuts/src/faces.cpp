@@ -18,6 +18,7 @@ using U = std::uint32_t;
 using Shape = schema::CutterShape;
 constexpr double kPi = std::numbers::pi;
 constexpr std::int64_t kGrid = std::int64_t{1} << 24;  // whole numbers from a chart's middle to its border
+constexpr double kLoose = 8e-6;  // of the size of a body: a little more than places given on a grid of 2^-18 of it are off by
 constexpr U next(U k) { return k == 2 ? 0 : k + 1; }
 
 Vec3 minus(const Vec3& a, const Vec3& b) { return {a[0] - b[0], a[1] - b[1], a[2] - b[2]}; }
@@ -84,8 +85,9 @@ U crossings(const Bound& b, const Corner& a, const Corner& c, bool swapped, Cros
     out[0] = {along(p.at, q.at, std::clamp(p.in ? middle + half : middle - half, 0., 1.)), c.in};
     return 1;
   }
-  if (!(half > 0) || !(middle - half > 0) || !(middle + half < 1)) return 0;
-  out[0] = {along(p.at, q.at, middle - half), true}, out[1] = {along(p.at, q.at, middle + half), false};
+  // Both ends lie outside, or on it, so that what is inside lies wholly between them or not at all.
+  if (!(half > 0) || !(middle > 0) || !(middle < 1)) return 0;
+  out[0] = {along(p.at, q.at, std::max(middle - half, 0.)), true}, out[1] = {along(p.at, q.at, std::min(middle + half, 1.)), false};
   if (swapped) {
     std::swap(out[0], out[1]);
     out[0].enters = true, out[1].enters = false;
@@ -188,17 +190,19 @@ bool apart(const Bound& b, const Solid::Group& g, const Affine& m, double loose)
 template <class Emit>
 void outlines(const Solid& s, const Affine& m, const Bound& b, bool reaches, bool* touches, Emit&& emit) {
   const bool mirrors = determinant(m) < 0, flat = b.kind == Bound::Kind::Plane;
+  double loose = 0;
+  if (flat) {  // what rounding of the places leaves: nearer than that lies on it
+    double most = std::abs(b.away), wide[3]{};
+    for (const Solid::Group& g : s.groups())
+      for (int k = 0; k < 3; ++k) wide[k] = std::max({wide[k], std::abs(double(g.lo[k])), std::abs(double(g.hi[k]))});
+    for (int r = 0; r < 3; ++r)
+      if (b.normal[r] != 0) {
+        most += std::abs(m[9 + r]);
+        for (int k = 0; k < 3; ++k) most += std::abs(m[3 * k + r]) * wide[k];
+      }
+    loose = kLoose * most;
+  }
   for (const Solid::Group& g : s.groups()) {
-    double loose = 0;
-    if (flat) {  // what rounding of the places leaves: nearer than that lies on it
-      double most = std::abs(b.away);
-      for (int r = 0; r < 3; ++r)
-        if (b.normal[r] != 0) {
-          most += std::abs(m[9 + r]);
-          for (int k = 0; k < 3; ++k) most += std::abs(m[3 * k + r]) * std::max(std::abs(double(g.lo[k])), std::abs(double(g.hi[k])));
-        }
-      loose = 3e-7 * most;
-    }
     if (apart(b, g, m, loose)) continue;
     for (const Solid::Triangle& tri : s.triangles().subspan(g.begin, g.end - g.begin)) {
       U id[3] = {tri.corners[0], tri.corners[1], tri.corners[2]};

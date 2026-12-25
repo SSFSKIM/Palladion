@@ -254,6 +254,25 @@ TEST(ShadowsGpu, ACutBodyCastsAsWhatIsLeftOfIt) {
   EXPECT_TRUE(tk::noErrors(*dev));
 }
 
+// Where the cutter's sides lie in the box's own, nothing is left of them that would cast.
+TEST(ShadowsGpu, ASideInTheBodysOwnSurfaceCastsNothing) {
+  PLD_SHADOWS_OPEN(dev);
+  World w(*dev);
+  w.ask->width = 640, w.ask->height = 360;
+  ASSERT_NO_FATAL_FAILURE(w.open());
+  const std::vector<scene::Lamp> lamps{sun({.5f, -.3f, 1}, .06f), panel(3, .4f, .4f, .9f)};
+  const Box whole{{0, 0, .5f}, {.6f, .3f, .3f}}, rest{{-.2f, 0, .5f}, {.4f, .3f, .3f}};
+  auto f = faced({box(kFloor), opened(whole, {0})}, {{schema::CutterShape::Box, {standing({.4, 0, .5}, {.4f, .6f, .6f})}}}, lamps, w.ask->height);
+  ASSERT_NO_FATAL_FAILURE(w.frame(f.description, f.resources, formulas(f.description)));
+  const auto cut = w.seen;
+  f = faced({box(kFloor), box(rest)}, {}, lamps, w.ask->height);
+  ASSERT_NO_FATAL_FAILURE(w.frame(f.description, f.resources, formulas(f.description)));
+  const double off = differs(cut, w.seen);
+  std::printf("[shadows] a box cut to its own sides: %.5f of the pixels apart\n", off);
+  EXPECT_LT(off, .001);
+  EXPECT_TRUE(tk::noErrors(*dev));
+}
+
 // Light falls through a hole that a cylinder drills into a thin plate; two cutters each take their part.
 TEST(ShadowsGpu, LightFallsThroughADrilledPlate) {
   PLD_SHADOWS_OPEN(dev);

@@ -177,27 +177,30 @@ scene::Vec3 mean_of_corners(const schema::MeshData& mesh) {
   return {float(sum[0] / double(count)), float(sum[1] / double(count)), float(sum[2] / double(count))};
 }
 
-/// A place on a grid far finer than a picture shows, so that a body and a cutter that move together lie alike in every
-/// frame, though each one's matrix is rounded.
+/// Places on a grid far finer than a picture shows, so that a body and a cutter that move together lie alike in every frame,
+/// though each one's matrix is rounded. Along each of the cutter's axes by how far the body reaches there, since a cutter may
+/// be flat or long.
 struct Grid {
-  double size = 0, far = 0;
+  Vec3 wide{}, size{};  // of the body, in its own space and in the cutter's
   void reach(const Affine& m, const Body& b) {
-    for (std::size_t c = 0; c < 3; ++c) {
-      const double wide = std::max({std::abs(b.lo[c]), std::abs(b.hi[c]), 1e-30});
-      double most = 0;
-      for (std::size_t r = 0; r < 3; ++r) most = std::max(most, std::abs(m[3 * c + r]));
-      size = std::max(size, most * wide), far = std::max(far, most);
-    }
+    Vec3 own;
+    for (std::size_t c = 0; c < 3; ++c) own[c] = std::max({std::abs(b.lo[c]), std::abs(b.hi[c])}), wide[c] = std::max(wide[c], own[c]);
+    for (std::size_t r = 0; r < 3; ++r)
+      for (std::size_t c = 0; c < 3; ++c) size[r] = std::max(size[r], std::abs(m[3 * c + r]) * own[c]);
   }
 };
 Affine settled(const Affine& m, const Grid& g) {
   Affine o = m;
-  const auto [size, far] = g;
-  if (!(size > 0) || !(far > 0)) return o;
-  const auto on = [](double v, double step) { return std::round(v / step) * step; };
-  const double turn = std::exp2(std::floor(std::log2(far)) - 18), way = std::exp2(std::floor(std::log2(size)) - 18);
-  for (std::size_t k = 0; k < 9; ++k) o[k] = on(m[k], turn);
-  for (std::size_t k = 9; k < 12; ++k) o[k] = on(m[k], way);
+  const double least = 1e-6 * std::max({g.wide[0], g.wide[1], g.wide[2]});
+  for (std::size_t r = 0; r < 3; ++r) {
+    if (!(g.size[r] > 0) || !(least > 0)) continue;
+    const auto on = [&](double v, double by) {
+      const double step = std::exp2(std::floor(std::log2(g.size[r] / by)) - 18);
+      return std::round(v / step) * step + 0.;  // no zero below zero
+    };
+    for (std::size_t c = 0; c < 3; ++c) o[3 * c + r] = on(m[3 * c + r], std::max(g.wide[c], least));
+    o[9 + r] = on(m[9 + r], 1);
+  }
   return o;
 }
 
@@ -306,7 +309,7 @@ struct Faced::Impl {
     std::shared_ptr<const scene::FrameDescription> seen;
     std::vector<Mesh> brings;
   };
-  Kept<Key> keys{64};
+  Kept<Key> keys{std::size_t{64} << 20};
 
   scene::Vec3 mean(const ir::Hash& of, const auto& make) {
     return *means.get(of, make, [](const scene::Vec3& v) { return sizeof v; });
@@ -378,14 +381,18 @@ struct Faced::Impl {
           if (const Draw3& w = p.run->draws[k]; !w.cut_by.empty()) f(p.first + k, w);
     };
     each_cut([&](U i, const Draw3& w) {
-      if (!w.body) return;
-      if (w.joint) joints.emplace(w.joint, wholes.size());
-      wholes.push_back({{i}});
+      if (w.body) {
+        if (w.joint) joints.emplace(w.joint, wholes.size());
+        wholes.push_back({{i}});
+      }
     });
-    if (!joints.empty())
-      each_cut([&](U i, const Draw3& w) {
-        if (const auto at = joints.find(w.joint); w.joint && !w.body && at != joints.end()) wholes[at->second].draws.push_back(i);
-      });
+    each_cut([&](U i, const Draw3& w) {
+      if (!w.joint || w.body) return;
+      // Where the first of them isn't shown, the first that is stands for it.
+      const auto [at, first] = joints.try_emplace(w.joint, wholes.size());
+      if (first) wholes.emplace_back();
+      wholes[at->second].draws.push_back(i);
+    });
     std::vector<std::vector<U>> cut(s.cutters.size());  // of `wholes`
     for (U n = 0; n < wholes.size(); ++n)
       for (const U c : s.draw(wholes[n].draws[0]).cut_by) cut.at(c).push_back(n);
@@ -418,6 +425,11 @@ struct Faced::Impl {
       at.body = bodies.get(at.name, [&] { return body_of_grid(k, points ? points(k, of) : std::vector<float>{}); }, bytes);
       return at;
     };
+    struct Worn {
+      scene::Vec3 colour, glow;
+      bool known = false;
+    };
+    std::map<U, Worn> looks;  // of a draw's faces
     struct Face {
       U draw;
       Mesh mesh;
@@ -436,7 +448,7 @@ struct Faced::Impl {
           all = std::max({all, w.model.size(), w.kind == Draw3::Kind::Kernel && w.kernel.leaf_count ? w.kernel.params.size() / w.kernel.leaf_count : 1});
         }
       std::vector<Face> found;
-      std::vector<std::pair<ir::Hash, std::shared_ptr<const Meshes>>> had;
+      std::map<std::pair<U, ir::Hash>, std::size_t> where;  // in `found`, by the draw and the mesh
       // Where nothing slides in the shutter one face serves all of it, made where they lie at the first step.
       const std::size_t made_at = slides(s, cutter, cut[c], wholes, all) ? all : 1;
       for (std::size_t k = 0; k < made_at; ++k) {
@@ -493,9 +505,10 @@ struct Faced::Impl {
         for (std::size_t n = 0; n < parts.size(); ++n) {
           const auto& mesh = (*made)[n];
           if (!mesh) continue;
-          const auto same = std::ranges::find_if(found, [&](const Face& f) { return f.draw == wholes[which[n]].draws[0] && f.mesh.hash == mesh->hash; });
-          if (same == found.end()) found.push_back({wholes[which[n]].draws[0], *mesh, {k}});
-          else same->at.push_back(k);
+          const U draw = wholes[which[n]].draws[0];
+          const auto [at, is_new] = where.try_emplace({draw, mesh->hash}, found.size());
+          if (is_new) found.push_back({draw, *mesh, {}});
+          found[at->second].at.push_back(k);
         }
       }
       if (made_at == 1)
@@ -513,10 +526,11 @@ struct Faced::Impl {
             if (f.at.size() == all || std::ranges::binary_search(f.at, k)) face.model[k] = scene::step_of(cutter.place, k);
             else face.model[k].at = scene::step_of(cutter.place, k).at;
         }
-        const scene::Vec3 c = colour(w, resources);
+        auto& [c, shines, known] = looks[f.draw];
+        if (!known) c = colour(w, resources), shines = glow(w, resources), known = true;
         face.material.base_color = {c[0], c[1], c[2], w.material.base_color[3]};
         face.material.roughness = w.material.roughness, face.material.metalness = w.material.metalness;
-        face.material.emission = glow(w, resources);
+        face.material.emission = shines;
         face.translucent = w.translucent, face.glass = w.glass, face.domain = w.domain;
         face.double_sided = w.translucent, face.casts_shadows = w.casts_shadows, face.entity = w.entity, face.fleeting = true;
         out.of.push_back(f.draw), out.brings.push_back(f.mesh);
@@ -561,7 +575,11 @@ struct Faced::Impl {
       scene::seal(*seen);
       k.seen = std::move(seen), k.brings = std::move(a.brings);
       return k;
-    }, [](const Key&) { return std::size_t{1}; });
+    }, [](const Key& k) {
+      std::size_t n = sizeof k + (k.brings.empty() ? 0 : sizeof *k.seen + k.seen->scene3->runs.back().run->draws.size() * sizeof(Draw3));
+      for (const Mesh& m : k.brings) n += sizeof m + m.data->size();
+      return n;
+    });
     brings.insert(brings.end(), kept->brings.begin(), kept->brings.end());
     return {kept->seen, view.origin};
   }
@@ -569,7 +587,7 @@ struct Faced::Impl {
 
 Faced::Faced() : impl_(std::make_unique<Impl>()) {}
 Faced::~Faced() = default;
-std::size_t Faced::bytes() const { return impl_->bodies.bytes() + impl_->meshes.bytes(); }
+std::size_t Faced::bytes() const { return impl_->bodies.bytes() + impl_->meshes.bytes() + impl_->keys.bytes(); }
 
 Faced::Frame Faced::of(std::shared_ptr<const scene::FrameDescription> d, ResourceFn resources, U height, const PointsFn& points) {
   if (!d || !d->scene3 || d->scene3->cutters.empty() ||

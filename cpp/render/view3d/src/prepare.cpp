@@ -404,17 +404,16 @@ void write_records(PreparedView& p, const scene::Scene3& s, const scene::View& v
   }
   const uint32_t first_colour = p.record_count;
   p.record_count += uint32_t(lists.size()) * kColourRecords;
-  uint32_t entries = 0;
+  const uint32_t before_images = p.record_count;
   for (size_t r = 0; r < s.runs.size(); ++r)
     for (uint32_t i = 0; (s.runs[r].run->images || s.runs[r].run->cut) && i < s.runs[r].run->draws.size(); ++i)
       if (const auto& d = s.runs[r].run->draws[i]; !d.maps.empty() || says_more(d) || !d.cut_by.empty()) {
-        const uint32_t first = p.record_count * kImagesARecord + entries;
-        p.images.push_back({s.runs[r].first + i, first});
-        look_at(p, s.runs[r], r, i).meta[0] |= first << kFirstImageFrom;
-        entries += uint32_t(d.maps.size()) + 1 + (d.lines ? 1 : 0) + (d.cut_by.empty() ? 0 : 1 + uint32_t(d.cut_by.size()));
+        p.images.push_back({s.runs[r].first + i, p.record_count * kImagesARecord});
+        look_at(p, s.runs[r], r, i).meta[0] |= p.record_count << kFirstImageFrom;
+        const uint32_t entries = uint32_t(d.maps.size()) + 1 + (d.lines ? 1 : 0) + (d.cut_by.empty() ? 0 : 1 + uint32_t(d.cut_by.size()));
+        p.record_count += (entries + kImagesARecord - 1) / kImagesARecord;
       }
-  p.record_count += (entries + kImagesARecord - 1) / kImagesARecord;
-  if (entries && p.record_count > (1u << (32 - kFirstImageFrom)) / kImagesARecord) throw std::invalid_argument("view3d: too many images, lines and cutters on surfaces");
+  if (p.record_count > before_images && p.record_count > 1u << (32 - kFirstImageFrom)) throw std::invalid_argument("view3d: too many images, lines and cutters on surfaces");
   p.records.resize(size_t(p.steps3d) * p.record_count);
   for (uint32_t k = 0; k < p.steps3d; ++k)
     for (const auto& on : p.images) {

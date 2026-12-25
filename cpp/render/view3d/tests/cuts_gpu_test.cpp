@@ -126,6 +126,24 @@ std::vector<Plane> planes_of(Shape shape, const scene::Pose& p) {
   return out;
 }
 
+/// The face that a cutter leaves in a body that stands at the world's middle, without the body's skin.
+Shell lid_of(const Shell& whole, Shape shape, const scene::Pose& place) {
+  std::vector<float> points;
+  std::vector<U> at;
+  for (const Corner& c : whole.corners) at.push_back(U(at.size())), points.insert(points.end(), {float(c.p[0]), float(c.p[1]), float(c.p[2])});
+  const cuts::Solid solid(points, at);
+  const cuts::Affine out = scene::cutter_place(place);
+  const cuts::Part part{{{&solid, cuts::inverse(out)}}, 1, {}};
+  const cuts::Faces faces = cuts::faces(shape, {&part, 1});
+  Shell lid;
+  for (const U k : faces.triangles) {
+    const auto &p = faces.points[k], &n = faces.normals[k];
+    const D3 to = cuts::mapped(out, {p[0], p[1], p[2]}), end = cuts::mapped(out, {p[0] + n[0], p[1] + n[1], p[2] + n[2]});
+    lid.corners.push_back({to, {end[0] - to[0], end[1] - to[1], end[2] - to[2]}});
+  }
+  return lid;
+}
+
 struct Look {
   float distance = 6, height = 3;  // of the camera, and of what it sees at that distance
   bool flat = false;               // orthographic
@@ -251,20 +269,7 @@ TEST(CutsGpu, ACutBodyIsAsOneCutBeforehand) {
           save(name, got, films.width, films.height);
           scene::Draw3 left = body(s.keep(without(whole, planes_of(shape, place))), {.7f, .5f, .2f}, path.lists);
           left.cut_by.clear();
-          // The face alone, of the same body: without its skin.
-          std::vector<float> points;
-          std::vector<U> at;
-          for (const Corner& c : whole.corners) at.push_back(U(at.size())), points.insert(points.end(), {float(c.p[0]), float(c.p[1]), float(c.p[2])});
-          const cuts::Solid solid(points, at);
-          const cuts::Part part{{{&solid, cuts::inverse(scene::cutter_place(place))}}, 1, {}};
-          const cuts::Faces faces = cuts::faces(shape, {&part, 1});
-          Shell lid;
-          for (const U k : faces.triangles) {
-            const auto &p = faces.points[k], &n = faces.normals[k];
-            const D3 to = cuts::mapped(scene::cutter_place(place), {p[0], p[1], p[2]});
-            const D3 end = cuts::mapped(scene::cutter_place(place), {p[0] + n[0], p[1] + n[1], p[2] + n[2]});
-            lid.corners.push_back({to, {end[0] - to[0], end[1] - to[1], end[2] - to[2]}});
-          }
+          const Shell lid = lid_of(whole, shape, place);  // the face alone, of the same body
           scene::Draw3 face = body(s.keep(lid), {.8f, .1f, .1f}, path.lists);
           const Bytes want = films.picture(s, {left, face}, {}, look, path.how);
           save(name + "-want", want, films.width, films.height);
@@ -303,6 +308,54 @@ TEST(CutsGpu, SeveralDrawsBoundOneBody) {
     for (std::size_t i = 0; i < got.size(); i += 4) red += got[i] > 2 * got[i + 1] && got[i] > 2 * got[i + 2];
     EXPECT_GT(red, 300u) << "no face";
   }
+  EXPECT_TRUE(tk::noErrors(*dev));
+}
+
+// A box whose sides lie in the body's own, as an author gives them who takes a corner out of a block: nothing is left hanging
+// there, not a sample, and what stands against the box from outside keeps its skin though the box cuts it too.
+TEST(CutsGpu, ASideInTheBodysOwnSurfaceLeavesNothing) {
+  PLD_GPU_OPEN(dev, tk::options());
+  Films films(*dev, 240, 180);
+  std::size_t shown = 0;
+  for (int k = 0; k < 8; ++k) {
+    SCOPED_TRACE(k);
+    const double by = .37 + .211 * k;  // the half side of the block
+    const auto stands = turned({1, -1, .1 * k}, .8 + .05 * k, 1 / by, {.13 * k, .07, -.2 * k});
+    // From here to the block's own sides; for the picture that is wanted, on beyond them.
+    const D3 from{-.3 * by, .11 * by, .25 * by};
+    const auto box = [&](double to, bool in_world) {
+      scene::Pose p;
+      const cuts::Affine m = scene::cutter_place(stands);
+      const D3 middle{(from[0] + to) / 2, (from[1] + to) / 2, (from[2] + to) / 2};
+      for (std::size_t c = 0; c < 3; ++c)
+        for (std::size_t r = 0; r < 3; ++r) p.turn[4 * c + r] = float((to - from[c]) * (in_world ? m[3 * c + r] : c == r));
+      p.turn[15] = 1;
+      const D3 at = in_world ? cuts::mapped(m, middle) : middle;
+      p.at = {at[0], at[1], at[2]};
+      return p;
+    };
+    const Shell whole = cube(by);
+    // A slab against the block's side at +x.
+    Shell slab = cube(by);
+    for (Corner& c : slab.corners) c.p = {by * 1.15 + c.p[0] * .15, c.p[1], c.p[2] * .7};
+    Shells s;
+    scene::Draw3 cut = body(s.keep(whole), {.7f, .5f, .2f}, false), beside = body(s.keep(slab), {.1f, .6f, .2f}, false);
+    cut.model = beside.model = {stands}, cut.cut_by = beside.cut_by = {0}, beside.entity = 8;
+    cut.cut_color = beside.cut_color = scene::Vec3{.8f, .1f, .1f};
+    const Look look{.aim = {.13f * float(k), .07f}};
+    const Bytes got = films.picture(s, {cut, beside}, {{Shape::Box, {box(by, true)}}}, look, {});
+    save("flush-" + std::to_string(k), got, films.width, films.height);
+    const auto wide = box(2 * by, false);
+    scene::Draw3 left = body(s.keep(without(whole, planes_of(Shape::Box, wide))), {.7f, .5f, .2f}, false);
+    scene::Draw3 lid = body(s.keep(lid_of(whole, Shape::Box, wide)), {.8f, .1f, .1f}, false);
+    left.model = lid.model = {stands}, beside.cut_by.clear(), beside.cut_color.reset();
+    const Bytes want = films.picture(s, {left, lid, beside}, {}, look, {});
+    save("flush-" + std::to_string(k) + "-want", want, films.width, films.height);
+    const Off off = apart(got, want);
+    shown += off.shown;
+    EXPECT_LE(off.pixels, films.width * films.height / 4000u) << "most " << off.most;
+  }
+  EXPECT_GT(shown, films.width * films.height / 2u);
   EXPECT_TRUE(tk::noErrors(*dev));
 }
 

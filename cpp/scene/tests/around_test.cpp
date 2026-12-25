@@ -204,6 +204,25 @@ TEST(SceneAround, ACutterThatSweepsMovesItsBody) {
   }
 }
 
+// Of a body that several surfaces bound each changes the cut faces that the first has.
+TEST(SceneAround, APartThatMovesMovesItsBody) {
+  for (const bool joined : {true, false}) {
+    Room s;
+    const auto first = s.thing(-3, 0, 1), second = s.thing(-3, 0, 2);
+    S::NodeKindUnion k;
+    k.Set(S::CutterT{});
+    const auto cutter = s.add(std::move(k), 0, "HalfSpace");
+    auto& nodes = s.pkg->composition->nodes;
+    for (const auto n : {first, second}) nodes[n]->cut_by = {cutter};
+    nodes[first]->kind.AsSurface()->body = true;
+    if (joined) nodes[second]->kind.AsSurface()->body_with = first;
+    s.slide(second, 60, 60, {-3, 0, 2}, {-3, 0, 3});
+    const auto d = all(s.open(180));
+    EXPECT_EQ(d[90]->around->still, (std::vector<std::uint8_t>{1, !joined, 0}));
+    EXPECT_EQ(d[179]->around->still, (std::vector<std::uint8_t>{1, 1, 1}));
+  }
+}
+
 // An edit of a colour lights no key view again; one of a hole does.
 TEST(SceneAround, AnotherColourIsNoOtherKeyView) {
   for (const auto kind : {S::SurfaceMapKind::Cut, S::SurfaceMapKind::Color}) {

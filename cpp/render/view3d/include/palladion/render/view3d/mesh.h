@@ -29,6 +29,7 @@ PackedMesh packed_mesh(const loop::ResidentLayout&);
 // The packed meshes of these resources, each named once. `resources` is kept while anything may load them again, so it
 // owns what it reads. A resource that is no mesh is refused by its name: here when it is first named, by
 // std::runtime_error.
+loop::ResidentRequest mesh_request(std::vector<ir::Hash>, const ResourceFn& resources);
 /// The meshes, and after them what else the frame reads (`also`): a frame reads one set.
 std::shared_ptr<const loop::ResidentSet> resident_meshes(loop::ResidentStore&, std::vector<ir::Hash>, const ResourceFn& resources,
                                                          std::vector<loop::ResidentRequest> also = {});

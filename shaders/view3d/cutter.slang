@@ -4,28 +4,51 @@ struct CutterPlace {
     float4 rows[3];  // from the draw's own space to the cutter's
     float3 into(float3 p) { return float3(dot(rows[0].xyz, p) + rows[0].w, dot(rows[1].xyz, p) + rows[1].w, dot(rows[2].xyz, p) + rows[2].w); }
     float3 way(float3 v) { return float3(dot(rows[0].xyz, v), dot(rows[1].xyz, v), dot(rows[2].xyz, v)); }
-    // What into() can be off by at places up to `far`: a skin that lies in the cutter's own surface stays.
-    float3 least(float3 far) { return 2e-6 * float3(dot(abs(rows[0]), float4(far, 1.0)), dot(abs(rows[1]), float4(far, 1.0)), dot(abs(rows[2]), float4(far, 1.0))); }
+    // What into() can be off by at places up to `far`, and as much again as the faces' own places (render/cuts, Grid).
+    float3 least(float3 far) { return 8e-6 * float3(dot(abs(rows[0]), float4(far, 1.0)), dot(abs(rows[1]), float4(far, 1.0)), dot(abs(rows[2]), float4(far, 1.0))); }
 };
 
-// Whether a place lies in a cutter by more than `least` a direction, on no screen: for rays.
+// Whether a cutter takes a place: for rays, which have no corners to tell whether a skin in the cutter's own surface bounds
+// what is taken or what stays. They lose both: whatever goes in through a body's side without a skin meets the others.
 bool inCutter(uint shape, float3 q, float3 least) {
-    if (shape == 0u) return q.z > least.z;
-    const float3 left = 0.5 - abs(q) - least;  // of the box about the others
-    if (any(left <= 0.0)) return false;
-    if (shape == 1u) return true;
-    const float r = 0.5 - max(max(least.x, least.y), least.z);
-    return dot(q.xy, q.xy) + (shape == 2u ? q.z * q.z : 0.0) < r * r;
+    if (shape == 0u) return q.z > -least.z;
+    if (any(abs(q) > 0.5 + least)) return false;
+    const float r = 0.5 + max(max(least.x, least.y), least.z);
+    return shape == 1u || dot(q.xy, q.xy) + (shape == 2u ? q.z * q.z : 0.0) < r * r;
 }
-// Whether a place lies in a cutter by more than `least` a direction, and so far in that it does even a little beside its
-// place on the screen, over which it changes by `x` and `y`: the skin goes on for a 256th of a pixel, as far as the raster
-// rounds a corner, over the edge of the cut face, so that no sample falls between the two.
-bool withinCutter(uint shape, float3 q, float3 x, float3 y, float3 least) {
-    static const float kRim = 1.0 / 256.0;
-    if (shape == 0u) return q.z > least.z + kRim * length(float2(x.z, y.z));
-    if (shape == 1u) return all(0.5 - abs(q) > least + kRim * sqrt(x * x + y * y));
-    const float3 way = shape == 2u ? q : float3(q.xy, 0.0);
-    const float off = length(way), by = 1.0 / max(off, 1e-30);
-    if (!(0.5 - off > max(max(least.x, least.y), least.z) + kRim * by * length(float2(dot(way, x), dot(way, y))))) return false;
-    return shape == 2u || 0.5 - abs(q.z) > least.z + kRim * length(float2(x.z, y.z));
+
+// What a cutter takes of a triangle. Where the triangle goes through a side of it the skin goes on a little past the edge of
+// the cut face there: for a 256th of a pixel, as far as the raster rounds a corner, so that no sample falls between the two.
+// Where it lies in a side it goes with what it bounds: taken from a body inside, and not from one that only touches.
+static const float kCutRim = 1.0 / 256.0;
+struct CutterTakes {
+    float3 lo, hi;
+    uint around;  // of its round side: 0 where the triangle doesn't go through it, else how many of the axes count
+    float3 x, y;  // what a place in the cutter changes by from a pixel to the next
+    bool at(float3 q) {
+        if (any(q <= lo) || any(q >= hi)) return false;
+        if (around == 0u) return true;
+        const float3 way = around == 3u ? q : float3(q.xy, 0.0);
+        const float off = length(way);
+        return 0.5 - off > kCutRim / max(off, 1e-30) * length(float2(dot(way, x), dot(way, y)));
+    }
+};
+// `x`, `y`: likewise, of a place in the draw's own space.
+CutterTakes cutterTakes(uint shape, CutterPlace to, float3 pa, float3 pb, float3 pc, float3 x, float3 y) {
+    static const float kFar = 1e30;
+    CutterTakes t;
+    t.x = to.way(x), t.y = to.way(y);
+    const float3 a = to.into(pa), b = to.into(pb), c = to.into(pc), out_ = to.way(cross(pb - pa, pc - pa));
+    const float3 top = max(max(a, b), c), bottom = min(min(a, b), c), least = to.least(max(max(abs(pa), abs(pb)), abs(pc)));
+    const float3 rim = kCutRim * sqrt(t.x * t.x + t.y * t.y);
+    const float3 from = shape == 0u ? float3(-kFar, -kFar, 0.0) : float3(-0.5), till = shape == 0u ? float3(kFar) : float3(0.5);
+    t.lo = select(bottom < from - least, from + rim, select(or(top > from + least, out_ < 0.0), float3(-kFar), float3(kFar)));
+    t.hi = select(top > till + least, till - rim, select(or(bottom < till - least, out_ > 0.0), float3(kFar), float3(-kFar)));
+    t.around = 0u;
+    if (shape >= 2u) {
+        const float3 all = float3(1.0, 1.0, shape == 2u ? 1.0 : 0.0);
+        const float r = 0.5 + max(max(least.x, least.y), least.z);
+        if (max(max(dot(a * a, all), dot(b * b, all)), dot(c * c, all)) > r * r) t.around = shape == 2u ? 3u : 2u;
+    }
+    return t;
 }
