@@ -1096,6 +1096,7 @@ bool check_layers(const schema::ScenePackage& pkg, ir::Diagnostics& d) {
   std::vector<std::int64_t> layer(count, -1), solid_in(count, -1), layer_in(count, -1), lines_in(count, -1);
   std::vector<char> clipped(count, 0);
   std::optional<std::uint32_t> solid, camera;
+  if (const std::int32_t c = scene_camera(*comp); c >= 0) camera = std::uint32_t(c);
   for (std::uint32_t i = 0; i < count; ++i) {
     const schema::Node& n = *nodes->Get(i);
     const std::int64_t up = parent(i);
@@ -1105,7 +1106,6 @@ bool check_layers(const schema::ScenePackage& pkg, ir::Diagnostics& d) {
       solid_in[i] = i;
       if (!solid) solid = i;
     }
-    if (kind(i) == K::Camera && !camera) camera = i;
     if (const schema::Path2D* path = n.kind_as_Path2D(); path && path->source_type() == schema::PathSource::LatticeLines) lines_in[i] = i;
     if (up >= 0 && (n.part() == schema::Part::Clip || n.part() == schema::Part::Mask)) clipped[std::size_t(up)] = 1;
     viewed[i] = i == view || (up >= 0 && viewed[std::size_t(up)]);
@@ -3463,10 +3463,11 @@ bool check_footage(const schema::ScenePackage& pkg, ir::Diagnostics& diagnostics
     const schema::Footage* f = n.kind_as_Footage();
     if (!f) continue;
     const schema::ClipFile* file = f->file();
-    if ((file != nullptr) == (f->clip() != kUnset)) {
-      fail("it is a generated clip's picture or a file's, one of the two");
+    if ((file != nullptr) + (f->clip() != kUnset) + (f->view() != nullptr) != 1) {
+      fail("it is a generated clip's picture, a file's or a view, one of the three");
       continue;
     }
+    if (f->view()) continue;  // check_views' own
     if (!file) {
       const auto* clips = comp->generated();
       if (!clips || f->clip() >= clips->size()) {

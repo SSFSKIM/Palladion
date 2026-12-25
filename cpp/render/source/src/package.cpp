@@ -52,8 +52,15 @@ struct FrameMaker::Sizes {
   std::deque<std::pair<std::size_t, std::shared_ptr<const FrameMaker>>> all;  // the latest last
 };
 
+// By name, of the scene or of a view that it shows.
+static std::span<const std::uint8_t> resource_of(const scene::OpenedScene& scene, const ir::Hash& id) {
+  if (const auto own = scene.evaluator().resource(id)) return *own;
+  for (const auto& v : scene.views())
+    if (const auto theirs = resource_of(*v.scene, id); !theirs.empty()) return theirs;
+  return {};
+}
 static regions::ResourceFn resources_of(std::shared_ptr<const scene::OpenedScene> scene, std::shared_ptr<const ir::PictureSource> footage = nullptr) {
-  return {[scene = std::move(scene)](const ir::Hash& id) { return scene->evaluator().resource(id).value_or(std::span<const std::uint8_t>{}); }, std::move(footage)};
+  return {[scene = std::move(scene)](const ir::Hash& id) { return resource_of(*scene, id); }, std::move(footage)};
 }
 
 Brought brought_by(const std::shared_ptr<const scene::OpenedScene>& scene) {
@@ -61,8 +68,23 @@ Brought brought_by(const std::shared_ptr<const scene::OpenedScene>& scene) {
   std::vector<exprnodes::SurfaceKey> keys;
   for (auto& f : scene->formulas()) keys.push_back({f.kernel, std::move(f.outputs)});
   const auto asks = scene->row_asks();
-  return {exprnodes::Package::open(resources_of(scene), std::move(keys)), package::Package::open(scene->container()),
-          asks.empty() ? nullptr : rows::Package::open(asks), scene->has_world()};
+  std::vector<Brought> all{{exprnodes::Package::open(resources_of(scene), std::move(keys)), package::Package::open(scene->container()),
+                            asks.empty() ? nullptr : rows::Package::open(asks), scene->has_world()}};
+  std::vector<const scene::OpenedScene*> seen;
+  const auto views = [&](const auto& self, const scene::OpenedScene& of) -> void {
+    for (const auto& v : of.views())
+      if (std::ranges::find(seen, v.scene.get()) == seen.end()) {
+        seen.push_back(v.scene.get());
+        std::vector<exprnodes::SurfaceKey> theirs;
+        for (auto& f : v.scene->formulas()) theirs.push_back({f.kernel, std::move(f.outputs)});
+        const auto rows = v.scene->row_asks();
+        all.push_back({exprnodes::Package::open(resources_of(v.scene), std::move(theirs)), all[0].shaders,
+                       rows.empty() ? nullptr : rows::Package::open(rows), v.scene->has_world()});
+        self(self, *v.scene);
+      }
+  };
+  views(views, *scene);
+  return join(all);
 }
 
 Brought join(std::span<const Brought> all) {
@@ -90,8 +112,40 @@ bool keeps_layers(const graph::ResolvedPreset& preset) {
 
 bool has_3d(const scene::FrameDescription& d) { return d.scene3 && d.scene3->shows(); }
 
+struct Describer::Views {
+  Blur blur;  // that the frame is asked for under
+  struct Of {
+    std::uint32_t node = 0;
+    Describer by;
+    scene::Vec2 size{};
+    // The last frame described: a frame asks more than once where it is described at more moments than the first it tries.
+    std::int64_t frame = -1;
+    Blur blur{};
+    std::shared_ptr<const scene::FrameDescription> seen{};
+  };
+  std::vector<Of> all;
+};
+
 Describer::Describer(std::shared_ptr<const scene::OpenedScene> scene, const scene::WorkerOptions& options)
-    : scene_(std::move(scene)), worker_(scene_, options) {}
+    : scene_(std::move(scene)), worker_(scene_, options) {
+  if (!scene_ || scene_->views().empty()) return;
+  views_ = std::make_shared<Views>();
+  for (const auto& v : scene_->views()) {
+    const auto& size = *v.scene->container().package()->composition()->frame_size();
+    views_->all.push_back({v.node, Describer(v.scene, options), {float(size.x()), float(size.y())}});
+  }
+  worker_.show_views([views = views_](std::uint32_t node, std::int64_t frame, const eval::Shutter&, bool, ir::Diagnostics& diagnostics) {
+    const auto at = std::ranges::find(views->all, node, &Views::Of::node);
+    if (at == views->all.end()) return std::shared_ptr<const scene::FrameDescription>();
+    if (at->seen && at->frame == frame && at->blur == views->blur) return at->seen;
+    // As high as the whole picture is, whatever it is shown at: what it holds does not follow from where it stands.
+    Blur blur = views->blur;
+    if (blur.size[1]) blur.size[0] = std::uint32_t(std::clamp(std::round(blur.size[1] * double(at->size[0]) / at->size[1]), 1., double(blur.size[0])));
+    at->seen = at->by.describe(frame, blur, diagnostics);
+    at->frame = frame, at->blur = views->blur;
+    return at->seen;
+  });
+}
 
 Blur blur_of(const graph::ResolvedPreset& preset, const graph::RegistrySnapshot& registry, bool only_3d, Kept kept, bool two_views) {
   const auto& settings = *preset.table.settings;
@@ -150,6 +204,7 @@ std::shared_ptr<const scene::FrameDescription> Describer::blurred(std::int64_t f
 }
 
 std::shared_ptr<const scene::FrameDescription> Describer::describe(std::int64_t frame, const Blur& blur, ir::Diagnostics& diagnostics) {
+  if (views_) views_->blur = blur;
   if (!blur.only_3d || scene_->shows_world(frame)) return blurred(frame, blur, diagnostics);
   // What lies in the 3D pass is read at the frame's start under any shutter, so both descriptions answer alike.
   if (!scene_->draws_3d()) return worker_.describe(frame, {}, diagnostics, keeps(blur));

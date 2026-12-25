@@ -49,6 +49,7 @@ struct Brought {
   std::shared_ptr<const rows::Package> rows;           // the formulas of the tables that its copies read; null without copies
   bool world = false;                                  // whether a layer of it may stand in the world (add_world)
 };
+// With what the scenes of its views bring.
 Brought brought_by(const std::shared_ptr<const scene::OpenedScene>& scene);
 // Of all of them, each once: for the one registry of a job over several scenes.
 Brought join(std::span<const Brought> all);
@@ -80,7 +81,8 @@ bool keeps_layers(const graph::ResolvedPreset&);
 // How a job describes its frames; `two_views`: they may have two.
 Blur blur_of(const graph::ResolvedPreset&, const graph::RegistrySnapshot&, bool only_3d, Kept kept, bool two_views);
 
-// A worker that describes frames so. Which of the two a frame takes follows from the frame alone.
+// A worker that describes frames so. Which of the two a frame takes follows from the frame alone. A view that the frame shows
+// is a frame of its own, and described as one.
 class Describer {
  public:
   explicit Describer(std::shared_ptr<const scene::OpenedScene> scene, const scene::WorkerOptions& options = {});
@@ -95,6 +97,8 @@ class Describer {
   bool keeps(const Blur& b) const { return b.kept == Kept::All || (b.kept == Kept::Worlds && scene_->has_world()); }
   std::shared_ptr<const scene::OpenedScene> scene_;
   scene::Worker worker_;
+  struct Views;  // that it shows, each with a describer of its own; null for none
+  std::shared_ptr<Views> views_;
   std::map<ir::Hash, std::optional<std::array<float, 4>>> extents_;  // of the paths that moved
   bool flat_ = false;  // the last frame had nothing in the 3D pass: tried first at the next
 };

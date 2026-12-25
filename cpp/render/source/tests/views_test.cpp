@@ -332,6 +332,112 @@ TEST_P(Views, AViewOf3DIsItsPictureAlsoWhereAPartOfItIsShown) {
   EXPECT_GT(*std::ranges::max_element(own[0]) - int(own[0][0]), 60);
 }
 
+// A scene that shows itself through a frame of its own in an inset (package.fbs View): the inset holds what the camera's group
+// holds, seen through that frame, over the background, without the caption and without itself.
+TEST_P(Views, APackagesInsetShowsItsSceneThroughAFrameOfItsOwn) {
+  constexpr std::array<double, 2> kAt{4, -2}, kHalf{2.4, 1.35};
+  const auto scene = [&](bool view) {
+    eval::test::Package p;
+    const U span = p.frames(4);
+    p.t().root = p.seq({span, p.frames(1)});
+    p.pkg->composition->background = std::make_unique<schema::Vec3>(.05, .1, .15);
+    const U group = p.group();
+    p.pkg->composition->view_group = group;
+    p.tween(group, P::Translation, span, constant({0, 0, 0}), constant({1.2, .4, 0}));
+    square(p, group, {-3, 1}, {1.5, 1}, {.9, .6, .2});
+    const U ring = square(p, group, {2, .5}, {1, 1}, {0, 0, 0});
+    p.base(ring, P::FillOpacity, constant({0}));
+    p.base(ring, P::StrokeOpacity, constant({1}));
+    p.base(ring, P::StrokeColor, constant({.4, .95, .5}));
+    p.base(ring, P::StrokeWidth, constant({.12}));
+    square(p, 0, {0, 3.4}, {4, .3}, {1, 1, 1});  // a caption
+    // The frame's own: twice as large, about a place of the scene's.
+    const auto frame = [&](U g) {
+      p.base(g, P::Translation, constant({3, -.8, 0}));
+      p.base(g, P::Scale, constant({2, 2, 1}));
+      p.base(g, P::StrokeScale, constant({2}));
+    };
+    if (view) {
+      const U own = p.group();
+      frame(own);
+      schema::ViewT v;
+      v.frame = own;
+      v.size = std::make_unique<schema::Vec2>(8, 4.5);
+      const U inset = square(p, 0, kAt, kHalf, {0, 0, 0});
+      p.paint_with(inset, true, p.video_paint(p.view(std::move(v))), schema::PaintUnit::Box);
+    } else {
+      const U cut = p.group();
+      const U edge = square(p, cut, kAt, kHalf, {0, 0, 0});
+      p.pkg->composition->nodes[edge]->part = schema::Part::Clip;
+      square(p, cut, kAt, kHalf, {.05, .1, .15});
+      const U shown = p.group(cut);
+      p.base(shown, P::Translation, constant({kAt[0], kAt[1], 0}));
+      p.base(shown, P::Scale, constant({kHalf[0] / 4, kHalf[0] / 4, 1}));
+      p.base(shown, P::StrokeScale, constant({kHalf[0] / 4}));
+      const U in = p.group(shown);
+      frame(in);
+      square(p, in, {-3, 1}, {1.5, 1}, {.9, .6, .2});
+      const U other = square(p, in, {2, .5}, {1, 1}, {0, 0, 0});
+      p.base(other, P::FillOpacity, constant({0}));
+      p.base(other, P::StrokeOpacity, constant({1}));
+      p.base(other, P::StrokeColor, constant({.4, .95, .5}));
+      p.base(other, P::StrokeWidth, constant({.12}));
+    }
+    return opened(p);
+  };
+  const Workers with = scene(true), laid = scene(false);
+  ASSERT_TRUE(with && laid);
+  for (const U steps : {1u, 8u}) {
+    std::vector<Picture> themselves, shown;
+    const Size size{.steps = steps};
+    ASSERT_NO_FATAL_FAILURE(draw({laid}, size, [&](const Blur& b) { return std::vector{described(laid, 0, b), described(laid, 3, b), described(laid, 4, b)}; }, themselves));
+    ASSERT_NO_FATAL_FAILURE(draw({with}, size, [&](const Blur& b) { return std::vector{described(with, 0, b), described(with, 3, b), described(with, 4, b)}; }, shown));
+    for (std::size_t k = 0; k < 3; ++k) EXPECT_EQ(apart(themselves.at(k), shown.at(k), 1), "") << steps << " steps, picture " << k;
+  }
+}
+
+// The same solids from another place, in a corner of the picture: what a scene with that camera alone draws at that size.
+TEST_P(Views, APackagesInsetShowsItsSolidsThroughAnotherCamera) {
+  const auto scene = [&](int which) {  // 0: from the front, with the view; 1: from the side alone
+    eval::test::Package p;
+    const U span = p.frames(2);
+    p.t().root = span;
+    const auto from = [&](U camera, double turn) {
+      p.base(camera, P::Translation, constant({7 * std::sin(turn), 0, 7 * std::cos(turn)}));
+      p.base(camera, P::Rotation, constant({0, std::sin(turn / 2), 0, std::cos(turn / 2)}));
+    };
+    const U first = p.camera();
+    from(first, which == 0 ? 0 : .6);
+    const U lamp = p.light();
+    p.base(lamp, P::Rotation, constant({std::sin(0.3), 0.1, 0, std::cos(0.3)}));
+    const auto u = p.b.param(0), v = p.b.param(1);
+    const U hills = p.surface(0, u * 7.0 - 3.5, v * 2.4 - 1.2, eval::sin(u * 9.0) * eval::sin(v * 5.0) * 0.5, 60);
+    p.base(hills, P::BaseColor, constant({.8, .5, .3}));
+    square(p, 0, {0, 3.4}, {4, .3}, {1, 1, 1});  // a caption of the first camera's
+    if (which == 1) p.pkg->composition->nodes.back()->properties.clear(), p.base(U(p.pkg->composition->nodes.size() - 1), P::FillOpacity, constant({0}));
+    if (which == 0) {
+      const U second = p.camera();
+      from(second, .6);
+      schema::ViewT seen;
+      seen.camera = second;
+      const U inset = square(p, 0, {kW / 4, -kH / 4}, {kW / 4, kH / 4}, {0, 0, 0});
+      p.paint_with(inset, true, p.video_paint(p.view(std::move(seen))), schema::PaintUnit::Box);
+    }
+    return opened(p);
+  };
+  const Workers with = scene(0), side = scene(1);
+  ASSERT_TRUE(with && side);
+  std::vector<Picture> own, shown;
+  ASSERT_NO_FATAL_FAILURE(draw({side}, {kWide / 2, kHigh / 2}, [&](const Blur& b) { return std::vector{described(side, 0, b)}; }, own));
+  ASSERT_NO_FATAL_FAILURE(draw({with}, {}, [&](const Blur& b) { return std::vector{described(with, 0, b)}; }, shown));
+  int most = 0;
+  for (U y = 0; y < kHigh / 2; ++y)
+    for (U x = 0; x < kWide / 2; ++x)
+      for (U c = 0; c < 3; ++c) most = std::max(most, std::abs(int(shown[0][4 * ((y + kHigh / 2) * kWide + x + kWide / 2) + c]) - int(own[0][4 * (y * kWide / 2 + x) + c])));
+  EXPECT_LE(most, 1);
+  EXPECT_GT(*std::ranges::max_element(own[0]) - int(own[0][0]), 60);
+}
+
 INSTANTIATE_TEST_SUITE_P(Overlay, Views, ::testing::Values("coverage2d.front", "coverage2d.records"),
                          [](const auto& p) { return std::string(p.param).substr(11); });
 

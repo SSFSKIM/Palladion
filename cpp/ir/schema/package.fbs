@@ -200,7 +200,8 @@ table Read {
   /// nothing at or above `frame`. A captured read takes that product at the clip's
   /// start. 0xFFFFFFFF (the default) is the world, as without the field. Refused at
   /// validation (PACKAGE_INVALID) on a Property read and when `frame` is not the node or
-  /// an ancestor of it. Of a PlaceIn read it is the part, any node.
+  /// an ancestor of it. Of a PlaceIn read it is the part, any node. Of a Seen read it is a Footage with a view, whose
+  /// camera and frame it then goes through, for a place in that view's picture; the scene's own by default.
   frame:uint = 4294967295 (id: 5);
 }
 
@@ -1168,12 +1169,19 @@ table Glyph {
 struct GlyphAlt { source_start:uint; source_end:uint; ordinal:uint; item:uint; }
 
 /// A camera looks along its local -Z with +Y up; the scene's camera is the first
-/// Camera node in node order.
+/// Camera node in node order, unless Composition.camera names it.
 table Camera {
   projection:Projection (id: 0);
   /// How far ahead of it lies the plane on which the frame's units are true (Node.world): 4 / tan(fov / 2) of the lens
   /// it starts with, for a frame 8 high. A constant, so that an animated VerticalFov is a zoom of the lens and no move.
   frame_distance:double = 20 (id: 1);
+}
+
+/// Some of a composition's things: nodes by their index, each with all that is below it. Those of `only`, or where that is
+/// absent all there are, but for those of `but`. Neither is empty where it is present.
+table Things {
+  only:[uint] (id: 0);
+  but:[uint] (id: 1);
 }
 
 /// A field of another kind than the light's holds its default.
@@ -1347,7 +1355,36 @@ table PointSplatCloud {}
 /// pictures its ends were conditioned on, by one correction for the whole clip. It is opaque.
 table Footage {
   clip:uint = 4294967295 (id: 0);  // an entry of Composition.generated that is bound
-  file:ClipFile (id: 1);           // or a file, whose blob's role is "footage" unless it has another here. One of the two
+  file:ClipFile (id: 1);           // or a file, whose blob's role is "footage" unless it has another here
+  view:View (id: 2);               // or what a camera sees. One of the three
+}
+/// What a camera sees of a scene, as a picture of its own: at the scene's moment, or where SampleTime is stated at the
+/// frame nearest to that many seconds of the scene, before its start the first and past its end the last. It is a frame as
+/// the scene's own is, with the shutter's blur in it, over the scene's background, and has none of the scene's effects.
+///
+/// Its camera and its frame are one pair, through which everything in it is seen: solids, layers in the world and flat
+/// drawings. Without either it is the scene's; with a camera alone the frame is at rest; with a frame alone the camera is
+/// the scene's, which shows a part of a drawn world larger. A layer in the world keeps the distance and the layout that it
+/// has before the scene's own. A read answers as it does in the scene.
+///
+/// What it leaves out gives it no light, no shadow and no reflection either: whatever shows it, also through other views;
+/// what is not in `sees`; and what is not in `sees.only` of these: what is fixed to the scene's frame, so not under the
+/// view group where there is one, and with a camera of its own every flat drawing, which was laid out for the scene's.
+///
+/// Refused by name so far (VIEW_UNSUPPORTED): `shot`, `light` and `given`.
+table View {
+  shot:uint = 4294967295 (id: 0);    // another package of the film; absent: this one
+  sees:Things (id: 1);               // absent: what the scene's own picture shows, but for what is said above
+  camera:uint = 4294967295 (id: 2);  // a Camera
+  frame:uint = 4294967295 (id: 3);   // a Group whose transform is this camera's as Composition.view_group's is the scene's: beside that one, it holds nothing
+  size:Vec2 (id: 4);                 // its frame, in units; absent: the scene's
+  light:bool (id: 5);                // it lights what stands before it
+  given:[ViewGiven] (id: 6);
+}
+/// In this view the Tracker has this value in place of its own.
+table ViewGiven {
+  tracker:uint (id: 0);
+  value:ExprRef (id: 1);
 }
 
 table ImplicitExpr {}
@@ -1947,6 +1984,18 @@ table Composition {
   effects:[uint] (id: 14);
   /// What the scene's Column leaves read, by their `index`.
   column_reads:[ColumnRead] (id: 15);
+  /// The scene's camera; absent: the first Camera node in node order.
+  camera:uint = 4294967295 (id: 16);
+  /// Of a view's scene, as the engine makes it from the scene's (View), and in no package: the eye that layers were laid out
+  /// for and that a Seen read asks for, where that isn't the one the frame is seen by.
+  laid_for:Eye (id: 17);
+}
+
+/// What a frame is seen by: a Camera, and the Group whose transform is that camera's in the frame. Absent: none.
+table Eye {
+  camera:uint = 4294967295 (id: 0);
+  group:uint = 4294967295 (id: 1);
+  height:double (id: 2);  // the frame's, in units
 }
 
 /// A resource of the package. Its bytes live in the container; `hash` is their

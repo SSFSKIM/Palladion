@@ -240,7 +240,14 @@ std::shared_ptr<FrameDescription> Writer::run(std::shared_ptr<const void> pin) {
     const auto t0 = std::chrono::steady_clock::now();
     inline_.clear();  // a card is drawn at this one instant
     footage_.clear();
-    for (const OpenedScene::Impl::FootageUse& f : o_.footage) footage_.push_back({f.node, eval::footage_picture(o_.e->nodes, f.node, sc.node(f.node))});
+    for (const OpenedScene::Impl::FootageUse& f : o_.footage) {
+      const auto& is = *prep(f.node).footage;
+      const eval::EvaluatedNode& at = sc.node(f.node);
+      Shown& s = footage_.emplace_back(Shown{f.node, eval::footage_picture(o_.e->nodes, f.node, at), 0, {}});
+      if (!is.view) continue;
+      s.frame = is.own_clock ? ctx_.frame : is.view_frame(at[P::SampleTime][0], e_.grid, e_.duration);
+      if (std::ranges::any_of(f.users, [&](std::uint32_t n) { return sc.node(n).visible; })) describe_view(s);
+    }
     footage_moved();
     tier1_opening(sc);
     if (o_.shaders) effects_ = effects_at(*o_.shaders, [&](std::uint32_t i, S::PropertyId id, std::uint32_t x) { return sc.node(i)[id][x]; }, effects_finite_);
@@ -967,7 +974,8 @@ bool Writer::painted(Draw2& d, const EvaluatedNode& n, std::uint32_t i, P color,
 
 namespace {
 /// An image's pixels, y down from its first corner, to its unit square, y up; then its place.
-Affine2d of_pixels(const Affine2d& m, const std::array<std::uint32_t, 2>& size) {
+template <class Size>
+Affine2d of_pixels(const Affine2d& m, const std::array<Size, 2>& size) {
   const double w = 1.0 / size[0], h = 1.0 / size[1];
   return {m[0] * w, m[1] * w, -m[2] * h, -m[3] * h, m[2] + m[4], m[3] + m[5]};
 }
@@ -1036,7 +1044,8 @@ bool Writer::coloured(Draw2& d, const EvaluatedNode& n, std::uint32_t i, P color
       return true;
     }
     auto use = std::make_shared<PictureUse>();
-    use->image = shown(g);
+    Shown is = shown(g);
+    use->image = is.picture, use->view = std::move(is.view);
     use->place = of_pixels(place, g.size);
     use->tinted = g.tinted;
     use->pixelated = g.pixelated;
@@ -1144,13 +1153,21 @@ void Writer::blurred(Draw2& d, std::uint32_t i, const eval::EvaluatedPaint& g, c
   paint_with(d, it->paint, place, tint, fade, g.inverse);
 }
 
+void Writer::describe_view(Shown& s) const {
+  auto frame = ctx_.view ? ctx_.view(s.node, s.frame) : nullptr;
+  if (!frame) return;
+  const auto& size = prep(s.node).footage->size;
+  s.picture = frame->digest;
+  s.view = std::make_shared<const ViewUse>(ViewUse{std::move(frame), {f32(size[0]), f32(size[1])}});
+}
+
 void Writer::footage_moved() {
   if (!ctx_.clock) return;
   Clock& clock = *ctx_.clock;
   clock.footage.resize(footage_.size());
   bool counted = false;
   for (std::size_t f = 0; f < footage_.size(); ++f) {
-    if (std::exchange(clock.footage[f], footage_[f].second) == footage_[f].second) continue;
+    if (std::exchange(clock.footage[f], footage_[f].picture) == footage_[f].picture) continue;
     if (!std::exchange(counted, true)) ++clock.advance;  // after all that was written up to now
     for (const std::uint32_t slot : o_.footage[f].draws) clock.changed_at[slot] = clock.advance;
     for (const std::uint32_t slot : o_.footage[f].pictures) clock.content_at[slot] = clock.advance;
@@ -3435,7 +3452,7 @@ std::optional<Draw3> Writer::draw3d(const Scene& sc, std::uint32_t i) {
   for (std::size_t k = 0; k < p.maps.size(); ++k) {
     const eval::NodePrep::MapPrep& m = p.maps[k];
     if (unlit && m.kind != S::SurfaceMapKind::Color && m.kind != S::SurfaceMapKind::Cut) continue;
-    d.maps.push_back({m.kind, shown(n.paints->maps[k]), to_image(n.paints->maps[k].place), m.paint->wrap_u, m.paint->wrap_v, m.paint->pixelated, m.alpha, m.uv_set, m.strength});
+    d.maps.push_back({m.kind, shown(n.paints->maps[k]).picture, to_image(n.paints->maps[k].place), m.paint->wrap_u, m.paint->wrap_v, m.paint->pixelated, m.alpha, m.uv_set, m.strength});
     if (m.kind == S::SurfaceMapKind::Cut) d.cut = p.cut;
     d.translucent = d.translucent || m.alpha;
     if (m.alpha) d.material.base_color[3] = f32(n.opacity);  // held to 0 .. 1 once the image's is multiplied in

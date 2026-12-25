@@ -257,6 +257,8 @@ struct FrameContext {
   /// demand is compared with bit for bit (D19); empty, each is evaluated when needed.
   std::span<const EvaluatedScene> full;
   LayerRule* layers = nullptr;  // layered() will be asked for
+  /// Frame `frame` of the scene that Footage `node` sees; null: it is refused. None: what shows a view is nothing's to draw.
+  std::function<std::shared_ptr<const FrameDescription>(std::uint32_t node, std::int64_t frame)> view;
   eval::FrameLayers* stand = nullptr;  // how the scene's layers stand in this frame; null in a package without any
   /// The instant the frame's shutter opens: its start. Where something that the frame reads there (eval::read_at_opening)
   /// is another at the first step, `opening` gives the scene there, up to date in what those reads need, to be read before
@@ -619,14 +621,24 @@ class Writer {
   float exposure_ = 0;
   std::vector<std::shared_ptr<const ShaderCall>> effects_;  // at the opening
   bool effects_finite_ = true;
-  std::vector<std::pair<std::uint32_t, Hash>> footage_;  // at the opening too: each Footage node, and its picture there
+  struct Shown {  // at the opening too: a Footage node, and its picture there; of a view the frame of it, once something shows it
+    std::uint32_t node = 0;
+    Hash picture;
+    std::int64_t frame = 0;
+    std::shared_ptr<const ViewUse> view;
+  };
+  std::vector<Shown> footage_;
+  void describe_view(Shown& s) const;
   /// Has what shows a Footage written again where the picture of this opening is not the last frame's.
   void footage_moved();
   /// The image that `g` paints with: of one that is footage the picture of the frame's opening, whatever the step.
-  const Hash& shown(const eval::EvaluatedPaint& g) const {
-    for (const auto& [node, picture] : footage_)
-      if (node == g.footage) return picture;
-    return g.image;
+  Shown shown(const eval::EvaluatedPaint& g) {
+    for (Shown& s : footage_)
+      if (s.node == g.footage) {
+        if (prep(s.node).footage->view && !s.view) describe_view(s);
+        return s;
+      }
+    return {eval::kNone, g.image, 0, {}};
   }
   std::optional<eval::LightSteps> light_;  // a frame that shows3_: its light, step by step
   std::vector<std::optional<EvaluatedScene>> own_full_;  // full_node's, by scene, when the frame lends none

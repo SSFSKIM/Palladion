@@ -24,6 +24,7 @@
 #include "palladion/eval/shaders.h"
 #include "palladion/eval/tracks.h"
 #include "palladion/eval/validate.h"
+#include "palladion/eval/view_scene.h"
 #include "equal_steps.h"
 #include "node_marks.h"
 #include "polyline.h"
@@ -567,7 +568,8 @@ bool Preparer::run() {
       bakes_[{b->track(), b->clip()}] = data;
     }
 
-  e_.camera = first_camera(*comp_);
+  e_.eye = eye_of(*comp_), e_.laid_eye = laid_for(*comp_);
+  e_.camera = std::int32_t(e_.eye.camera);
   // Nodes, in order: parents before children.
   const std::size_t count = comp_->nodes() ? comp_->nodes()->size() : 0;
   if (const auto* tracks = comp_->tracks()) {
@@ -796,7 +798,7 @@ bool Preparer::run() {
 
 /// The nodes with entries, whose moments the clip graph has.
 void Preparer::layers() {
-  if (const std::int32_t c = first_camera(*comp_); c >= 0) e_.frame_distance = comp_->nodes()->Get(std::uint32_t(c))->kind_as_Camera()->frame_distance();
+  if (const std::int32_t c = e_.camera; c >= 0) e_.frame_distance = comp_->nodes()->Get(std::uint32_t(c))->kind_as_Camera()->frame_distance();
   for (const ClipGraph::Layer& l : e_.clip_graph->layers()) {
     LayerPrep& p = e_.layers.emplace_back();
     p.node = l.node;
@@ -911,15 +913,17 @@ bool Preparer::node(std::uint32_t i) {
 
   if (const S::Footage* f = n.kind_as_Footage()) {
     auto made = std::make_shared<NodePrep::FootagePrep>();
-    const auto clip = e_.pkg ? ir::footage_of(*e_.pkg, *f) : std::nullopt;
-    if (!clip || clip->cadence.frames <= 0 || clip->cadence.num == 0 || clip->cadence.den == 0)
+    made->view = f->view();
+    const auto clip = !made->view && e_.pkg ? ir::footage_of(*e_.pkg, *f) : std::nullopt;
+    if (made->view) made->size = view_size(*comp_, *made->view);
+    else if (!clip || clip->cadence.frames <= 0 || clip->cadence.num == 0 || clip->cadence.den == 0)
       return invalid(node_name(i) + ": it has no file to show, or a clip without a time", std::int32_t(i));
-    made->clip = *clip;
-    made->own_clock = clip->clip != nullptr;
+    else made->clip = *clip, made->size = {double(clip->width()), double(clip->height())};
+    made->own_clock = made->view || clip->clip != nullptr;
     if (n.properties())
       for (const S::Property* x : *n.properties()) made->own_clock = made->own_clock && x->id() != S::PropertyId::SampleTime;
     if (made->own_clock) {
-      made->from = e_.grid.frame_start(clip->first), made->until = e_.grid.frame_start(clip->first + std::max<std::int64_t>(clip->cadence.slot, 1));
+      if (clip) made->from = e_.grid.frame_start(clip->first), made->until = e_.grid.frame_start(clip->first + std::max<std::int64_t>(clip->cadence.slot, 1));
       p.base.set(std::size_t(S::PropertyId::SampleTime)).time = true;
       e_.active[std::size_t(S::PropertyId::SampleTime)] = true;  // stated nowhere, and it moves
     }
@@ -1156,11 +1160,11 @@ bool Preparer::paints(std::uint32_t i) {
         const auto& shown = e_.nodes[g->footage()].footage;
         if (!shown) return ok = false, nullptr;  // said where the node was read
         out->footage = g->footage();
-        out->size = {shown->clip.width(), shown->clip.height()};
+        out->size = shown->size;
       } else {
         const auto* data = held(g->data(), use->node(), &out->data, image_data_problem);
         if (!data) return nullptr;
-        out->size = {data->width(), data->height()};
+        out->size = {double(data->width()), double(data->height())};
       }
       out->image = true;
       out->tinted = g->tinted();
@@ -2489,7 +2493,7 @@ void SceneEvaluator::Impl::take_reads(std::span<const std::uint32_t> reads, cons
         }
         break;
       case S::ReadChannel::Seen: {
-        const std::array<double, 7> v = seen(e.node, scene);
+        const std::array<double, 7> v = seen(e.node, e.frame, scene);
         take_group([&](std::uint32_t c) { return v[c]; });
         break;
       }
@@ -2563,7 +2567,7 @@ double SceneEvaluator::Impl::read_value(const ReadEntry& e, const StepScene& sce
       if (e.frame == kWorldFrame) return scene.node(e.node).world[e.component];
       if (e.node != e.frame && !masked.empty() && masked[e.node]) return std::numeric_limits<double>::quiet_NaN();
       return relative(scene, e.node, e.frame, activation)[e.component];
-    case S::ReadChannel::Seen: return seen(e.node, scene)[e.component];
+    case S::ReadChannel::Seen: return seen(e.node, e.frame, scene)[e.component];
     case S::ReadChannel::PlaceIn: return place_in(e.node, e.frame, scene, activation)[e.component];
     default: return read_box(e, scene, activation)[e.component];
   }
@@ -2656,6 +2660,18 @@ void SceneEvaluator::Impl::give_builder(std::unique_ptr<flatbuffers::FlatBufferB
   builder_scratch.free.push_back(std::move(fbb));  // an allocation that fails ends the process
 }
 
+std::int64_t NodePrep::FootagePrep::view_frame(double seconds, const FrameGrid& grid, std::int64_t duration) const {
+  if (!(seconds > 0)) return 0;
+  const double at = seconds * double(grid.num()) / double(grid.den());
+  const double last = double(std::max<std::int64_t>(duration, 1) - 1);
+  return std::int64_t(std::min(std::ceil(at - .5 - 1e-6), last));
+}
+
+ir::Hash view_name(std::uint32_t node, double seconds) {
+  const std::string s = "palladion.view.v0 " + std::to_string(node) + " " + std::to_string(std::bit_cast<std::uint64_t>(seconds));
+  return ir::blake3({reinterpret_cast<const std::uint8_t*>(s.data()), s.size()});
+}
+
 namespace {
 
 /// Impl::base_value of a node whose evaluated values are `n`, with the scene's `reads`: what
@@ -2667,7 +2683,8 @@ void base_value_of(const SceneEvaluator::Impl& e, std::uint32_t node, S::Propert
   // waits for (reads.h); none where its bake is not made yet (a build stage before it).
   if (p.morph && morph_style(p.morph_prep, property, n[S::PropertyId::MorphProgress][0], out)) return;
   if (p.footage && p.footage->own_clock && property == S::PropertyId::SampleTime) {
-    out = {p.footage->clip.slot_seconds(e.grid.frame_at(t))};
+    const std::int64_t frame = e.grid.frame_at(t);
+    out = {p.footage->view ? FrameGrid::seconds(e.grid.frame_start(frame)) : p.footage->clip.slot_seconds(frame)};
     return;
   }
   read(p.base[std::size_t(property)], t, reads, property_info(property)->components, out);

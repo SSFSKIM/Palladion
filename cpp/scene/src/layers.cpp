@@ -208,7 +208,7 @@ LayerRule::Standing LayerRule::standing(const Listed& l, const OverlayStep& step
   if (p.lattice || p.clipped_curve || l.apart) return {};
   bool strokes = false;
   for (const Draw2* d : step.draws.subspan(l.first, l.count)) {
-    if (d->place == Place::Own) return {};
+    if (d->place == Place::Own || (d->picture && d->picture->view)) return {};
     strokes = strokes || d->stroke;
   }
   Standing out{-1, {std::numeric_limits<std::int64_t>::min(), std::numeric_limits<std::int64_t>::max()}};

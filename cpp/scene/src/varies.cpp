@@ -61,7 +61,7 @@ struct OwnTime {
 
 }  // namespace
 
-Varies::Varies(const EvalImpl& e, bool every_step, const Carry* carry, std::int64_t unknown_read)
+Varies::Varies(const EvalImpl& e, bool every_step, const Carry* carry, std::int64_t unknown_read, std::span<const OpenedScene::View> views)
     : e_(e), frame_period_(e.grid.frame_start(1)), every_step_(every_step), ordered_(!e.ordered.empty()) {
   if (carry && carry->on() && !every_step) {
     under_ = carry->under;
@@ -105,8 +105,12 @@ Varies::Varies(const EvalImpl& e, bool every_step, const Carry* carry, std::int6
             if (const auto* ref = prop->value_as_ExprRef())
               time = !ref->outputs() || timed(i * eval::kPropertyCount + k, {ref->outputs()->data(), ref->outputs()->size()});
       if (p.footage && p.footage->own_clock && k == std::size_t(P::SampleTime)) {  // its slot's: it moves while that lasts
-        const TimeChange moves{p.footage->from, p.footage->until};
-        keep(i * eval::kPropertyCount + k, {&moves, 1});
+        std::vector<TimeChange> moves;
+        const auto view = std::ranges::find(views, i, &OpenedScene::View::node);
+        if (!p.footage->view) moves.push_back({p.footage->from, p.footage->until});
+        else if (view != views.end())
+          for (const Change& c : view->scene->impl().varies->changes()) moves.push_back({c.first, c.last});
+        if (!p.footage->view || view == views.end() || !view->scene->impl().varies->always()) keep(i * eval::kPropertyCount + k, moves);
       }
       base_time_[i * eval::kPropertyCount + k] = time;
     }

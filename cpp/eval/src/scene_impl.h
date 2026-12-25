@@ -248,7 +248,7 @@ struct PaintPrep {
   bool tinted = false, inverse = false, pixelated = false;
   ir::Hash data;                     // an ImagePaint's; zero for one that shows a Footage
   std::uint32_t footage = 0xFFFFFFFFu;  // the node
-  std::array<std::uint32_t, 2> size{};
+  std::array<double, 2> size{};         // of the image or the view, as EvaluatedPaint has it
   std::vector<std::uint32_t> stops;  // its GradientStop nodes
   EvaluatedPaint::Field light;       // a FieldPaint's, but for its weights, offset and softness
   std::vector<std::uint32_t> sets;   // its FieldSet nodes, as `light` has them
@@ -453,12 +453,16 @@ struct NodePrep : SourcePrep {
     bool time = false;               // the rows change by themselves as time goes on
   };
   std::shared_ptr<const CopiesPrep> copies;
-  /// A Footage (package.fbs): its file and the names of its pictures. `own_clock`: it states no SampleTime, and its slot's
-  /// counts. `from` and `until`: the instants between which that one moves.
+  /// A Footage (package.fbs): its file and the names of its pictures, or its view. `own_clock`: it states no SampleTime, and
+  /// its slot's counts, or of a view the scene's. `from` and `until`: the instants between which its slot's moves.
   struct FootagePrep {
     ir::FootageClip clip;
+    const S::View* view = nullptr;
+    std::array<double, 2> size{};
     bool own_clock = false;
     std::int64_t from = 0, until = 0;
+    /// Of a view, the frame of its scene at `seconds`: the nearest, ties to the earlier, held within the scene.
+    std::int64_t view_frame(double seconds, const FrameGrid& grid, std::int64_t duration) const;
   };
   std::shared_ptr<const FootagePrep> footage;
   /// Below the composition's view group (package.fbs Composition.view_group): its overlay
@@ -963,7 +967,10 @@ class PlacedMemo {
 /// surface or a card stands, nor what a surface's formula is given: those a frame has for each step.
 bool read_at_opening(std::span<const NodePrep> nodes, const EvalStep& step);
 /// The name of what Footage node `node` shows at the instant that `at`, itself evaluated, is of.
+/// Of a view it is one that no picture has: its frame's is known to who describes that (scene/writer.h).
+ir::Hash view_name(std::uint32_t node, double seconds);
 inline ir::Hash footage_picture(std::span<const NodePrep> nodes, std::uint32_t node, const EvaluatedNode& at) {
+  if (nodes[node].footage->view) return view_name(node, at[schema::PropertyId::SampleTime][0]);
   const ir::FootageClip& clip = nodes[node].footage->clip;
   return clip.picture(clip.frame_at(at[schema::PropertyId::SampleTime][0]));
 }
@@ -983,7 +990,7 @@ struct SceneEvaluator::Impl {
   std::vector<std::uint32_t> ops_on_resources;
   std::vector<std::uint32_t> roots;
   std::vector<TrackEval> tracks;
-  std::int32_t camera = -1;  // the first Camera node
+  std::int32_t camera = -1;  // the scene's Camera node (scene_camera)
   std::uint32_t view_group = kWorldFrame;  // Composition.view_group: the 2D camera's, or none
   std::array<double, 3> background{};
   S::Look look = S::Look::Film;
@@ -1122,7 +1129,8 @@ struct SceneEvaluator::Impl {
   void make_before(std::uint32_t layer, std::uint32_t entry) const;
   /// The camera of `scene` as layers are seen by it, the steps of ClipGraph::layout_steps having run there; nothing and
   /// `why` where it shows none.
-  std::optional<SeeingCamera> seeing(const StepScene& scene, std::string& why) const;
+  std::optional<SeeingCamera> seeing(const StepScene& scene, const Eye& eye, std::string& why) const;
+  Eye eye, laid_eye;  // what the frame is seen by, and what its layers were laid out for
   /// A layer's entry in force by its WorldChoice: 0 for plain flat, k for the entry k - 1; nothing where it names none.
   std::optional<std::uint32_t> choice_of(std::uint32_t layer, const EvaluatedNode& n) const;
   /// A PlaceIn read (package.fbs): the origin of `lamp` for `part`. NaN where the part has no size, or either's layer is laid
@@ -1130,7 +1138,7 @@ struct SceneEvaluator::Impl {
   std::array<double, 3> place_in(std::uint32_t lamp, std::uint32_t part, const StepScene& scene, const Activation& activation) const;
   /// A Seen read: `node`'s map from the layout to the frame, and how far ahead of the eye it stands. NaN where the frame
   /// could not show it.
-  std::array<double, 7> seen(std::uint32_t node, const StepScene& scene) const;
+  std::array<double, 7> seen(std::uint32_t node, std::uint32_t through, const StepScene& scene) const;
   /// Every layout made, refused by name where one is none, or begins as seen where the film shows another entry just before.
   bool check_layouts(ir::Diagnostics& diagnostics) const;
   /// The scene at `t` with the steps `from` (positions in ReadGraph::order) and all they wait for run there.
