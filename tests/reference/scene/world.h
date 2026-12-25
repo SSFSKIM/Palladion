@@ -301,11 +301,18 @@ class Stage {
   /// where a card has nothing there.
   bool shown(const Met& met, const Ray& ray, const Vec& v, const Eye& eye, Spot& spot, double& opacity, bool& display) const;
   /// Adds the light of all that stands along `way`, of so many steps, to `light`, and gives what that lets through.
-  double neighbours(const Spot& spot, const Vec& way, const Point& point, std::uint32_t pair, int steps, Vec& light) const;
+  /// `density` is that with which `way` was chosen (see `aim`).
+  double neighbours(const Spot& spot, const Vec& along, double density, const Point& point, std::uint32_t pair, int steps, Vec& light) const;
   /// All that the ray from a spot along `way` meets as far as the nearest opaque thing, in its order, and from where it is seen.
   Eye ahead(const Spot& spot, const Vec& way, std::vector<Met>& met) const;
   /// With World::all_light: what comes along `way`, in the spot's frame, by one path that goes on from thing to thing.
-  Vec gathered(const Spot& spot, const Vec& way, const Point& point, std::uint32_t pair) const;
+  Vec gathered(const Spot& spot, const Vec& along, double density, const Point& point, std::uint32_t pair) const;
+  /// What glows may be too small for the directions of a surface to meet it, so one more goes to a point of it: `along`, in
+  /// the spot's frame, chosen with `density`, brings `light` over that density. Both ways of meeting it share what it sends
+  /// by how likely each is to (Veach's power heuristic). False where it does not see it.
+  bool aim(const Spot& spot, Pair pick, Pair place, Vec& along, Vec& light, double& density) const;
+  /// The share of what a direction met that is its own, and the density with which `aim` would have chosen it.
+  double own_share(const Spot& spot, const Vec& along, const Met& met, const Vec& way, double density) const;
   Vec lamp_light(const Spot& spot, const Lamp& lamp, Pair pair, const Vec& mirrored_way, double mirrored_density) const;
   Spot spot(const Meeting& meeting, const Vec& v, const Eye& eye) const;
   /// How much of a formula surface's place the ink of its lines covers.
@@ -347,6 +354,14 @@ class Stage {
   std::vector<std::shared_ptr<const Lobe>> lobes_;  // by body
   std::shared_ptr<const Lobe> paper_;               // the cards'
   std::shared_ptr<const Widths> widths_;            // where an image gives a roughness
+  /// The triangles that glow, in the world, where what stands about a thing is looked for.
+  struct Glowing {
+    Triangle triangle;
+    std::uint32_t body;
+    double upto;  // the sum of their weights as far as this one: of area times emission
+  };
+  std::vector<Glowing> glowing_;
+  std::vector<double> glow_;    // by body: its emission's luminance, or 0 where `aim` passes it over
   std::vector<double> grain_;                       // by body: how far off a formula's triangles may meet its own points
   bool skylit_ = false, filled_ = false;
 };

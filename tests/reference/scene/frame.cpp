@@ -37,16 +37,17 @@ struct Rare {
   static constexpr int kBins = 24;                         // doublings of the light
   std::array<double, kBins> places{}, rest{}, brought{};  // the places by their light without it, the sum of that, and of what it brings to their mean
   double squares = 0, shows = 0;                           // summed over all places: of what it brings the squares, and what it changes in what they show
-  void add(double top, double all, double points, const Look& look) {
+  void add(double top, double all, double points, const Look& look, double weight = 1) {
     const double others = points > 1 ? (all - top) / (points - 1) : 0, more = (top - others) / points;
     const std::size_t bin = others > 0x1p-14 ? std::size_t(std::min(kBins - 1, std::ilogb(others) + 15)) : 0;
-    ++places[bin], rest[bin] += others;
-    if (more > 0) brought[bin] += more, squares += more * more, shows += grey(others + more, look) - grey(others, look);
+    places[bin] += weight, rest[bin] += weight * others;
+    if (more > 0) brought[bin] += weight * more, squares += std::pow(weight * more, 2), shows += weight * (grey(others + more, look) - grey(others, look));
   }
   void add(const Rare& r) {
     for (std::size_t i = 0; i < std::size_t(kBins); ++i) places[i] += r.places[i], rest[i] += r.rest[i], brought[i] += r.brought[i];
     squares += r.squares, shows += r.shows;
   }
+  bool any() const { return std::any_of(places.begin(), places.end(), [](double p) { return p > 0; }); }
   /// What the places show in the mean as it is found, and were it spread evenly.
   std::array<double, 2> found_and_spread(const Look& look) const {
     double n = 0, all = 0, found = shows, spread = 0;
@@ -73,12 +74,12 @@ struct Tally {
   double openness = 0, open_squares = 0;  // of what the overlay leaves open; its squares by place
   Vec radiance;  // before the exposure
   Shows places, open_places;
-  Rare rare;
+  Rare rare, open_rare;
   void add(const Stage::Seen& s) { all.add(s), radiance += s.radiance; }
   void add(const Stage::Seen& s, double b) { add(s), open.add(s, 1 - b), openness += 1 - b; }
   void add(const Tally& t) {
     all.add(t.all), open.add(t.open), openness += t.openness, open_squares += t.open_squares, radiance += t.radiance;
-    places.add(t.places), open_places.add(t.open_places), rare.add(t.rare);
+    places.add(t.places), open_places.add(t.open_places), rare.add(t.rare), open_rare.add(t.open_rare);
   }
 };
 
@@ -202,8 +203,9 @@ Judged judged_by_place(const Round& round, const Classes& classes, const Look& l
   v.code = {std::clamp(v.code.x, 0.0, 255.0), std::clamp(v.code.y, 0.0, 255.0), std::clamp(v.code.z, 0.0, 255.0)};
   Vec found, spread;
   for (std::size_t c = 0; c < many; ++c) {
-    Rare rare;
-    for (std::size_t k = c; k < round.tally.size(); k += many) rare.add(round.tally[k].rare);
+    Rare rare, open;
+    for (std::size_t k = c; k < round.tally.size(); k += many) rare.add(round.tally[k].rare), open.add(round.tally[k].open_rare);
+    if (open.any()) rare = open;  // what the overlay leaves open is what shows
     const auto shows = rare.found_and_spread(look);
     const auto under = [&](double s) { return laid(classes.paint[c], false, [&](bool) { return Vec{s, s, s}; }) * classes.share[c]; };
     found += under(shows[0]), spread += under(shows[1]);
@@ -285,6 +287,19 @@ Picture draw_all(std::span<const Stage* const> instants, const Look& look, const
     return instants.size() == 1 ? 0 : std::min(instants.size() - 1, std::size_t(p.pair(1).a * double(instants.size())));
   };
   const auto over = [&](std::size_t k) { return ask.over.empty() ? nullptr : ask.over[ask.over.size() == 1 ? 0 : k]; };
+  // Two instants' overlays may have one mean in a pixel and leave open different parts of it.
+  const auto alike = [&](std::size_t a, std::size_t b, int x, int y) {
+    const Over &p = *over(a), &q = *over(b);
+    if (&p == &q) return true;
+    if (!p.same(q, x, y)) return false;
+    const Paint mean = p.mean(x, y);
+    if (mean.alpha == 0 || covers(mean)) return true;
+    for (std::uint32_t i = 0; i < 64; ++i) {
+      const Pair at = Point(0x5A3E, i).pair(0);
+      if (p.alpha(x + at.a, y + at.b) != q.alpha(x + at.a, y + at.b)) return false;
+    }
+    return true;
+  };
   const auto classes_of = [&](int x, int y) {
     Classes c;
     if (ask.over.empty()) return c;
@@ -292,7 +307,7 @@ Picture draw_all(std::span<const Stage* const> instants, const Look& look, const
     if (ask.over.size() == 1) return c;
     c.of.assign(instants.size(), 0), c.share = {0};
     for (std::size_t k = 0; k < instants.size(); ++k) {
-      if (k && !over(k)->same(*over(k - 1), x, y)) c.paint.push_back(over(k)->mean(x, y)), c.share.push_back(0);
+      if (k && !alike(k, k - 1, x, y)) c.paint.push_back(over(k)->mean(x, y)), c.share.push_back(0);
       c.of[k] = std::uint32_t(c.share.size() - 1), c.share.back() += 1 / double(instants.size());
     }
     if (c.share.size() == 1) c.of.clear(), c.share = {1};
@@ -354,6 +369,7 @@ Picture draw_all(std::span<const Stage* const> instants, const Look& look, const
         t.places.add(whole, halves, 1), t.open_places.add(whole, halves, over(0) ? part.open : 0);
         t.rare.add(part.top, part.bright, n, look);
         if (over(0)) t.open_squares += std::pow(n * part.open, 2);
+        if (over(0) && part.open > 0) t.open_rare.add(part.top, part.bright, n, look, part.open);
       }
     }
   };
@@ -434,11 +450,12 @@ Picture draw_all(std::span<const Stage* const> instants, const Look& look, const
   // comes from, which in a room is a window's worth of directions. The second finds how many points each pixel needs: a
   // number chosen by the points that are kept would favour those that happen to agree. It aims lower than asked, since
   // the kept points' error differs a little.
-  const auto around = [&](int x, int y, auto&& f) {
-    for (int j = std::max(0, y - 1); j <= std::min(h - 1, y + 1); ++j)
-      for (int i = std::max(0, x - 1); i <= std::min(w - 1, x + 1); ++i) f(at(i, j));
+  const auto around = [&](int x, int y, auto&& f, int reach = 1) {
+    for (int j = std::max(0, y - reach); j <= std::min(h - 1, y + reach); ++j)
+      for (int i = std::max(0, x - reach); i <= std::min(w - 1, x + reach); ++i) f(at(i, j));
   };
   const bool all_light = stage.world().all_light, neighbours = stage.world().steps > 0 || all_light;
+  const std::uint32_t first = neighbours ? 4 * ask.least : ask.least;
   std::vector<Bend> found(pixels), found_mirrored(neighbours ? pixels : 0);
   rows(h, ask.threads, rays, [&](int y) {
     for (int x = 0; x < w; ++x) {
@@ -446,18 +463,27 @@ Picture draw_all(std::span<const Stage* const> instants, const Look& look, const
       const Classes one;
       Round round(1);
       const Stage::Search learn{.learnt = &found[at(x, y)], .learnt_mirrored = neighbours ? &found_mirrored[at(x, y)] : nullptr};
-      if (ask.over.empty()) add(round, one, 0, x, y, 0, ask.least, 1, learn);
+      if (ask.over.empty()) add(round, one, 0, x, y, 0, first, 1, learn);
       else {
         const Classes classes = classes_of(x, y);
         Round many(classes.share.size());
-        add(many, classes, 0, x, y, 0, ask.least, 1, learn);
+        add(many, classes, 0, x, y, 0, first, 1, learn);
       }
     }
   });
-  const auto bend_of = [&](const std::vector<Bend>& learnt, int x, int y) {
+  // What the second round finds, the kept points go by too, and by what the first found farther about: a patch of one in ten
+  // thousand directions may bring a fifth of the light.
+  std::vector<std::uint32_t> of_search(pixels, ~0u);
+  std::uint32_t searched = 0;
+  for (int y = 0; y < h; ++y)
+    for (int x = 0; x < w; ++x)
+      if (near_wanted(x, y, 1)) of_search[at(x, y)] = searched++;
+  std::vector<Bend> again(searched), again_mirrored(neighbours ? searched : 0);
+  const auto bend_of = [&](const std::vector<Bend>& learnt, const std::vector<Bend>& more, bool kept, int x, int y) {
     Bend b;
     if (learnt.empty()) return b;
-    around(x, y, [&](std::size_t k) { b.add(learnt[k]); });
+    around(x, y, [&](std::size_t k) { b.add(learnt[k]); }, kept && neighbours ? 2 : 1);
+    if (kept) around(x, y, [&](std::size_t k) { b.add(more[of_search[k]]); });
     b.make();
     return b;
   };
@@ -513,7 +539,11 @@ Picture draw_all(std::span<const Stage* const> instants, const Look& look, const
     Stage::Search search() const { return search(many); }
     Stage::Search search(const Ways& w) const { return {.ways = w.even, .bend = &bend, .mirrored = w.mirrored, .bend_mirrored = neighbours ? &mirrored : nullptr}; }
   };
-  const auto how = [&](int x, int y) { return How{classes_of(x, y), bend_of(found, x, y), bend_of(found_mirrored, x, y), ways[at(x, y)], neighbours}; };
+  const auto how = [&](int x, int y, bool kept) {
+    Ways many = ways[at(x, y)];
+    if (kept && neighbours) around(x, y, [&](std::size_t k) { many = {std::max(many.even, ways[k].even), std::max(many.mirrored, ways[k].mirrored)}; });
+    return How{classes_of(x, y), bend_of(found, again, kept, x, y), bend_of(found_mirrored, again_mirrored, kept, x, y), many, neighbours};
+  };
   // A pixel that needs many points is not one thread's: its batches are drawn side by side, after the others.
   constexpr std::uint32_t kMany = 1024;
   struct Hard {
@@ -543,7 +573,7 @@ Picture draw_all(std::span<const Stage* const> instants, const Look& look, const
   const auto side_by_side = [&](std::span<Hard> these, int round) {
     rows(int(these.size()) * kBatches, ask.threads, rays, [&](int k) {
       Hard& p = these[std::size_t(k / kBatches)];
-      const How h = how(p.x, p.y);
+      const How h = how(p.x, p.y, round == 3);
       add_batch(std::uint32_t(k % kBatches), *p.round, h.classes, round, p.x, p.y, p.drawn, p.n.points, p.n.each, h.search());
     });
     for (Hard& p : these) p.drawn = p.n.points;
@@ -556,12 +586,17 @@ Picture draw_all(std::span<const Stage* const> instants, const Look& look, const
   rows(h, ask.threads, rays, [&](int y) {
     for (int x = 0; x < w; ++x) {
       if (!near_wanted(x, y, 1)) continue;
-      How p = how(x, y);
+      How p = how(x, y, false);
+      const std::uint32_t own = of_search[at(x, y)];
+      const auto learning = [&](Stage::Search s) {
+        s.learnt = &again[own], s.learnt_mirrored = neighbours ? &again_mirrored[own] : nullptr;
+        return s;
+      };
       const bool hidden = !ask.covered && std::all_of(p.classes.paint.begin(), p.classes.paint.end(), covers);
       if (neighbours && !hidden && p.classes.of.empty()) {
         Round few(p.classes.share.size());
         const Many n = at_first(least, p.classes);
-        add(few, p.classes, 2, x, y, 0, n.points, n.each, p.search({}));
+        add(few, p.classes, 2, x, y, 0, n.points, n.each, learning(p.search({})));
         if (next_of(n, few, p.classes) == n) {
           needs(x, y, n);
           continue;
@@ -573,7 +608,7 @@ Picture draw_all(std::span<const Stage* const> instants, const Look& look, const
       Many n = at_first(p.classes.of.empty() ? least : std::max(least, std::uint32_t(std::bit_ceil(2 * instants.size()))), p.classes);
       bool enough = false;
       for (std::uint32_t drawn = 0;;) {
-        add(round, p.classes, 2, x, y, drawn, n.points, n.each, p.search());
+        add(round, p.classes, 2, x, y, drawn, n.points, n.each, learning(p.search()));
         const Many next = next_of(n, round, p.classes);
         enough = next == n;
         if (enough || n.points >= kMany) break;
@@ -661,7 +696,7 @@ Picture draw_all(std::span<const Stage* const> instants, const Look& look, const
         hard.push_back({x, y, n, classes.share.size()});
         continue;
       }
-      const How p = how(x, y);
+      const How p = how(x, y, true);
       add(round, classes, 3, x, y, 0, n.points, n.each, p.search());
       finish(x, y, n.points, round, classes);
     }

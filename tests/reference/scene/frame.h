@@ -23,7 +23,7 @@ class Over {
   virtual double error(int x, int y) const = 0;
   /// The alpha at a point of the picture, in pixels.
   virtual double alpha(double x, double y) const = 0;
-  /// Whether `other`, of another instant, shows the same in a pixel.
+  /// Whether `other`, of another instant, has the same mean in a pixel.
   virtual bool same(const Over& other, int x, int y) const {
     const Paint a = mean(x, y), b = other.mean(x, y);
     return &other == this || (a.color == b.color && a.alpha == b.alpha);

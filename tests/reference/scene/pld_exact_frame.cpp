@@ -24,7 +24,7 @@ namespace {
 using reference::Refused;
 
 /// Rises with every change of a definition or of what is drawn.
-constexpr const char* kRenderer = "exact-3d 15";
+constexpr const char* kRenderer = "exact-3d 16";
 
 const char* kUsage =
     "usage: pld-exact-frame PACKAGE --frame N --size WxH --out DIR [options]\n"
@@ -440,8 +440,8 @@ int run(int argc, char** argv) {
   if (ask.places.empty()) j.kv("pixel", "whole");
   else j.kv("pixel", std::to_string(ask.places.size()) + " places");
   j.kv("least", int(ask.least) * scene::kBatches);
-  // A light that comes to a pixel by less than about so much of the lens, the shutter or its area may be missing from it, and
-  // from the errors stated: the pixels with the fewest points met it with a chance of 19 in 20.
+  // A light that comes to a pixel by less than about so much of the lens, the shutter, its area or the directions from what
+  // it shows may be missing from it, and from the errors stated: the pixels with the fewest points met it with a chance of 19 in 20.
   if (!flat && drawn) j.kv("least_share", 3.0 / fewest);
   j.kv("seed", (unsigned long long)ask.seed).kv("tolerance", ask.tolerance).kv("samples_times", int(ask.times));
   j.key("samples").obj().kv("min", drawn ? int(fewest) : 0).kv("mean", drawn ? points / double(drawn) : 0).kv("max", int(highest)).end();
