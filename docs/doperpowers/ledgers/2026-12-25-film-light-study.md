@@ -8,7 +8,9 @@ Study 11 of [the 3D picture's design](../specs/2026-12-24-c12-3d-picture-design.
 - **The way there is to keep light in the scene.** Matte light is found once for a stretch of frames in cells on the surfaces, seen from there by a view every 32nd frame, and read by every frame at the place of its thing. What is mirrored is found once a frame and shared with the frames within four.
 - **A cheaper form of the same, as the engine is to build it, comes within 0.35 for the whole picture** (9.27 / 8.71), if its mirrored rays also use the frames about them (3 ms). Without that it falls to 8.90 / 7.82.
 - **Things that move cost 60 to 75 ms a frame more**, by asking again only where the light changes unevenly.
-- **Polished things facing each other are another matter.** On the clock shot (brass, steel, a clear ruby, an open lens) no reuse tried gets under hundreds of samples a pixel; with Intel's denoiser 64 samples reach 8.1 / 6.3 in 10 hours for five minutes, and 256 reach 8.9 / 7.5 in 39.
+- **Polished and brushed things: a third of a second a frame.** One sharp view, four mirrored rays a pixel whose lamps are in closed form, and Intel's denoiser: 1.7 hours for five minutes of the clock (brass and steel facing each other, 14 lamps, an open lens) at 7.86 / 4.85, one hour for a kitchen of satin and chrome at 9.03 / 7.30. Whole paths took 9.7 hours for 8.1 to 8.3 / 6.3 to 6.5 on the clock.
+- **What made that possible was mending three faults in how few rays are used,** each worth more than any form tried: see [below](#three-faults-of-few-rays). Rays pooled among neighbours, light kept by direction and neighbouring frames were all tried and are out.
+- **In the kitchen the rest isn't light any more:** exact light in the same single view reaches 9.30 / 7.74.
 
 ## How it was judged
 
@@ -80,48 +82,106 @@ A lectern slides through the room. Scores at 480x270 and 960x540.
 - The share of the picture that is asked again, at one code: 61 % at every 16th frame, 50 % at every 8th, 27 % at every 4th (6 m/s); 55, 45 and 24 % (1.2 m/s). A thing a metre high in a dim room changes half of it by a code.
 - The part lit falsely in time is what lies beside a patch of sun that appears within four frames: 5 codes for a frame or two at 6 m/s, not seen by the judge.
 
-## The clock
+## Polished and brushed things
 
-C5's shot of a movement in a wooden box: everything metal but the box and the rubies, 14 lamps, the lens open. 960x540, frames 96 to 103; samples are whole paths with the light kept at matte places. Reference: 16,384 paths and the denoiser; 4,096 and the denoiser score 9.73 / 9.32 against it, so differences under 0.3 are noise.
+Two scenes. *The clock:* C5's shot of a movement in a wooden box, everything metal but the box and the rubies, 14 lamps, the lens open; frames 96 to 103. *The kitchen:* made for this, satin metal (GGX's alpha .14 to .2), chrome that bends, tiles, a varnished board, a strip lamp under a shelf; 8 frames of 16, a ball rolls by. References: 16,384 whole paths and the denoiser; for the clock 4,096 and the denoiser score 9.73 / 9.32 against that, for the kitchen 9.96 / 9.86, so on the clock differences under 0.3 are noise.
 
-| Samples a pixel | Alone | With the denoiser | L40S, ms |
-|---|---|---|---:|
-| 16 | 4.67 / 0.83 | 7.3 to 7.5 / 5.0 | 94 |
-| 64 | – | 8.14 to 8.27 / 6.3 to 6.5 | 325 to 380 |
-| 256 | – | 8.87 / 7.52 | 1,500 |
-| 4,096 (paths) | 7.25 / 4.99 | 9.73 / 9.32 | 11,000 |
+### The form
 
-**L4, 1080p** (1,590 MHz, 71.7 W; the denoiser's 39 to 112 ms and about 90 ms for the views of matte light come on top):
+1. **One sharp view a frame,** in the middle of the shutter and of the lens: light and depth, what is mirrored apart with where it stands, and what lies behind an edge. The picture is read from it through the lens and the shutter as C12-lens-3d's study does it (`spikes/3d-lens` on `scratch/3d-lens`); only what the view doesn't show is followed by paths.
+2. **At the pixel all lamps are in closed form,** matte and mirrored; by chance is only whether something stands before them.
+3. **So many rays a pixel along the lobe.** At each thing they meet every lamp is estimated without a ray (light x solid angle x the lobe's value towards its nearest point), one is taken by that, and its closed form over its chance goes with one shadow ray. What is matte there ends the ray at the light kept in cells; what is mirrored goes on, four things at most.
+4. **The denoiser** on three pictures of the view: what is mirrored, the rest, what lies behind. It is told the view's own clean colours and normals.
 
-| | ms a frame | Five minutes at 60 a second |
+No other frame is read but for the matte light's key views.
+
+### What it costs
+
+Whole / worst place, in motion, 960x540. Milliseconds: one L4 alone, 1080p, 1,590 MHz, 71.6 W, everything counted but the lens and the denoiser.
+
+| Rays a pixel | Clock | ms | Kitchen | ms |
+|---|---|---:|---|---:|
+| 1 | 7.22 / 3.47 | 144 | 8.87 / 7.27 | 68 |
+| 2 | 7.44 / 3.71 * | 169 | 8.86 / 7.20 * | 73 |
+| 4 | 7.86 / 4.85 | 213 | 9.03 / 7.30 | 84 |
+| 16 | 8.27 / 5.55 | 480 | 9.10 / 7.43 | 150 |
+| 64 | 8.52 / 6.09 | about 1,500 | 9.12 / 7.52 | 427 |
+| exact light in the same view | 8.95 / 7.83 | | 9.30 / 7.74 | |
+
+\* before the last of the three faults was mended whole, which moved the rows beside it by 0.03 to 0.1.
+
+- **The denoiser on top:** 117 ms, or 39 ms at its fast setting. That costs 0.15 on the clock with four rays and 0.02 in the kitchen; its middle setting costs nothing seen.
+- **Where the time goes:** a ray a pixel 22 ms (clock) and 5 ms (kitchen); the lamps at the pixel 30 and 16 ms at eight places, a third of that at two, which the clock doesn't notice and the kitchen pays with 0.16 / 0.37; a look by 64 rays at each pixel's edges 38 and 21 ms, which an engine with a view of its own doesn't need; the view 27 and 8 ms; the rest is matte light.
+- **Before the first frame:** cells and two key views, 2.1 s for a shot of the clock, 0.13 s for the kitchen. A single still needs that and one frame. A new lamp or material makes them anew, a new camera only the key views.
+- **Presets, proposed:** *draft* 1 ray and the fast denoiser, *finished* 4 rays, *highest* 16.
+
+| Five minutes at 60 a second | Clock | Kitchen |
 |---|---:|---:|
-| 16 samples | 517 | 2.6 h |
-| 64 samples, the mirrored chain ended after two steps | 690 | 3.5 h |
-| 64 samples | 1,936 | 9.7 h |
-| 256 samples | 7,748 | 39 h |
+| 1 ray, fast denoiser | 55 min | 32 min |
+| 4 rays | 1.7 h | 60 min |
+| 16 rays | 3.0 h | 80 min |
 
-- *What the denoiser does:* a single frame of 16 samples looks finished. In motion it boils: small mirrored shapes and out-of-focus highlights change their form from frame to frame. Highlights that should be clean discs are smeared at 16 and at 64 samples.
-- *Not the lens:* with the lens closed the scores are the same (16: 7.13 / 4.54, 64: 8.14 / 6.58, 256: 8.86 / 7.83). It is the chain of polished things that is hard.
-- *How far the mirrored chain is followed* (64 samples, denoiser): one step 5.12 / 0.61, two 7.14 / 3.47, four 8.05 / 6.04, to its end 8.14 / 6.28. The light kept at the last thing met stands for what it mirrors. Two steps cost a third of the whole chain, four about 60 %. In a still picture two steps look right but for a dark collar.
-- *Tried and of little or no use here:*
-  - the frames 1 to 4 to each side laid on the picture before the denoiser, by the way each place moves or the way its mirrored image does, as far as both pictures agree: 7.49 / 5.04 to 7.54 / 5.43. Looser agreement leaves trails. Interpolating the noisy light between pixels makes it worse (6.7 / 1.8), since the denoiser then takes the mixed noise for a drawing: read the nearest pixel;
-  - more samples where the error is largest: noise is even over this picture, and stopping early makes the dark parts 1 to 3 codes darker;
-  - not asking lamps of narrow metal: a third faster, noisier by as much;
-  - widening each lobe by the one before it, against bright points: 13 codes off in one corner. Without a denoiser it is needed in a room (0.05 after a matte surface costs 0.14 codes, 0.1 already 0.3).
+### Scenes made by others
+
+The settings above, not touched. `classroom` at dusk (one low sun, thin steel legs) and `diorama` (a sunlit slice of land with sea, sand and glassy water) are examples of the repository; 8 frames each, 4,096 paths and the denoiser as reference.
+
+| Rays a pixel | `classroom` at dusk | `diorama` |
+|---|---|---|
+| 1 | 8.44 / 6.81 | 9.31 / 8.48 |
+| 4 | 8.79 / 7.32 | 9.32 / 8.48 |
+| 16 | 9.03 / 7.47 | 9.33 / 8.50 |
+| exact light in the same view | not known (1,024 paths were too few) | 9.46 / 8.54 |
+| 16 whole paths a pixel, denoiser | 9.22 / 7.99 | 9.27 / 7.58 |
+
+In `classroom` the form with light kept for what is mirrored too ([above](#the-rooms)) is better and costs less. `diorama` found a fault in how the view was read: a thing that lets a share of the light through and what lies behind it are one picture there and have to be read as one.
+
+### Three faults of few rays
+
+All three are wrong *on the mean*, so more frames or a better denoiser don't cure them. They were in every earlier row of few rays of this study, and probably lie near anyone who builds the same.
+
+1. **One fixed point of a lamp for its shadow** (the one nearest to the mirrored direction) when no ray of the lobe met it. Gilt metal got 0.90 of its mirrored light, walnut varnish 0.77. *Rule:* a point by chance, by what it brings.
+2. **A pixel's own rays weighed by the lobe at the pixel's middle.** They start all over it; on a tap or a screw's head the lobe is narrower than the pixel's own spread of normals, and most counted for nothing. With one ray chrome was near black. *Rule:* own rays count whole; only a neighbour's ray is weighed by density here over density there. Clock, four rays: 6.97 / 3.63 to 7.50 / 4.60; kitchen, one ray: 8.18 / 4.41 to 8.64 / 6.60.
+3. **A half hidden lamp counted by its area** and not by what each part of it brings (a long lamp's near end against its far one, or the part that a lobe looks at). It left 5 to 10 codes in shadows on stone and varnish at any number of rays. *Rule:* matte, the point is taken by cosine x cosine / distance²; mirrored, each ray and each point is weighed by (lobe's value x cosine) / (rays x lobe's density + points x lamp's density), and the share that arrives is the sum over what arrives by the sum over all. Kitchen, one ray: 8.67 / 7.16 to 8.87 / 7.27.
+
+What is still off: walnut's varnish gets 0.92 to 0.94 of its mirrored light on the clock (the mean by 16 rays), not explained; paint in the kitchen 1.06.
+
+### Tried, and out
+
+- **Rays of neighbouring pixels pooled before the denoiser.** Clock, four rays, 3 by 3 pixels: 6.35 / 2.45 against 7.50 / 4.60; kitchen, one ray: 6.60 / 2.46 against 8.64 / 6.60. Pooled noise is smooth, and a trained denoiser takes it for a drawing. Pooling is for a filter of one's own; the two don't go together. Without the denoiser, 16 rays score 8.05 / 5.57 in the kitchen and four pooled ones 7.60 / 4.70.
+- **Light kept by place and direction,** coarse to fine. Its entries grow as 1 / width⁴, so on narrow lobes it never pays (0.5 to 2.7 million new entries of 64 rays a frame on the clock). On satin, where it might have, 8.58 / 6.58 against 8.69 / 6.77 by four plain rays, still with 0.15 to 0.65 million new entries a frame.
+- **Frames about it laid on the view,** mirrored light by its own motion. With exact light, a frame one away is off by 2.5 codes over 4 by 4 pixels, one four away by 4.0, as much as the denoiser's own error at 16 rays. The matrix that says where a mirrored thing stands, taken as a mean over the lobe through the whole chain (the lens study's), makes that 2.47 instead of 2.55. One frame to each side gives +0.15 / +0.5, more nothing. Out for simplicity: any frame stands alone, and an edit is one frame.
+- **A guide** that picks each ray of a lobe among eight by the light kept: 7.14 / 4.53 to 7.42 / 5.20 at 4.8 times the time.
+- **Widening lamps in what is met by the ray's cone** (against bright points): a quarter of the cone gives +0.3 on the clock with four rays and is in the form; all of it smears streaks on turned steel.
+- **A shorter chain** (clock, four rays): one thing 5.50 / 0.51, two 7.16 / 2.96, four 7.54 / 4.53, to its end 7.50 / 4.60. In the kitchen one does nearly as well (8.66 / 6.69 against 8.76 / 7.04).
+- **What flickers by itself** ([C11's number](../../../perf/c11/stretch.md)) stayed within 0.4 of the score in every row here, since the camera moves and every error with it. It tells forms apart only where the camera rests.
+
+### Whole paths, for comparison
+
+Every sample a path of its own through lens and shutter, the light kept at matte places. Clock:
+
+| Samples a pixel | Plain, denoiser | Lamps in closed form, denoiser | L4, 1080p, ms (1,590 MHz, 71.7 W) |
+|---|---|---|---:|
+| 4 | – | 6.62 / 3.12 | 138 |
+| 16 | 7.3 to 7.5 / 5.0 | 7.61 / 4.96 | 517; 554 in closed form |
+| 64 | 8.14 to 8.27 / 6.3 to 6.5 | – | 1,936 |
+| 256 | 8.87 / 7.52 | – | 7,748 |
+| 4,096 (paths) | 9.73 / 9.32 | – | – |
+
+They need no view and no reading, and in the kitchen 16 of them score 9.19 / 7.00, better on the whole than any row of the form: what they lose is its worst place. The denoiser is dearer there, since each pixel's four places are developed apart (four times its time).
 
 **The denoiser** (Open Image Denoise 2.5, as Blender ships it): on the L4 at 1080p 39 ms for the picture and 112 with the colours and normals it is told cleaned first; its faster setting 13 and 48 ms; 4K four times that (1,100 to 2,000 MHz, 45 to 70 W). The same input gives the same bytes on the same card. It can read memory that Vulkan owns (it states file descriptors as external memory; not tried). In the dusk room it lets a cheaper mirrored part do (9.57 / 8.77) and adds little to the full form (9.69 / 9.26).
 
 ## What it means
 
 1. **The engine's coming form is close to the film's level in rooms.** So the film level's work belongs to what that form cannot draw: polished things facing each other, clear things, sharp light thrown by them.
-2. **For those there is no cheap picture yet.** The next thing to try is light kept by *direction* on polished surfaces, so that a chain ends at its second step without the noise of the rest; it can save a factor of three or so, by the step table above, not a hundred.
-3. **A denoiser belongs to the still preview and to the film level,** not to the level that every film uses.
+2. **For those a third of a second a frame is enough now,** with rays that hold no memory. Nothing kept between frames or pixels was worth its cost beside a denoiser.
+3. **A denoiser belongs to the still preview and to the film level,** not to the level that every film uses. The level below pools its rays and filters them itself.
 4. **The guessed fill was the largest error of the engine's own pictures** (3d-light found it beside these references: twice too strong by day). The exact pictures of the four lit examples are kept for that.
 
 ## Taken from others
 
-Cells by hashed place: spatial hash caches (Binder and others 2018; SHaRC; ORCA, 2026). Two-sided windows: every studio denoiser. Evenly spread points in Z order (Ahmed and Wonka 2020; Burley 2020). Visible normals by a cap (Dupuy and Benyoub 2023). Paired samples: gradient-domain and control-variate rendering. Not tried: ReSTIR's reuse between neighbours, path guiding beyond half the samples by direction (no gain in the room), learned denoisers over several frames.
+Cells by hashed place: spatial hash caches (Binder and others 2018; SHaRC; ORCA, 2026). Two-sided windows: every studio denoiser. Evenly spread points in Z order (Ahmed and Wonka 2020; Burley 2020). Visible normals by a cap (Dupuy and Benyoub 2023). Paired samples: gradient-domain and control-variate rendering. A lamp's closed form times the share that arrives: Heitz, Hill and McGuire 2018. One lamp of many by an estimate, a point of it out of a few by what it brings: resampled importance sampling (Talbot 2005; ReSTIR 2020). Two ways of finding a lamp weighed together: Veach 1995. Not tried: ReSTIR's reuse between neighbours, learned denoisers over several frames.
 
 ## Not measured
 
-Pipelines with reordering against ray queries. Water and shafts of light. The coat on the clock's box. Labels over a denoised frame. The clock in the engine's own form. Sharp light from polished things: the kept form smooths a steel leg's streak on the floor by about a code. A shot longer than 48 frames.
+Pipelines with reordering against ray queries. Water and shafts of light. The coat on the clock's box. Labels over a denoised frame. Rough coats over the clock's varnish. Sharp light from polished things: the kept form smooths a steel leg's streak on the floor by about a code. A shot longer than 48 frames.
