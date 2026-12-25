@@ -49,9 +49,9 @@ class ShaderVolume(InTheAir):
     at a third of the cost: right for whatever is smooth.
 
     The fields of the type's `Params` are given as a `ShaderEffect`'s, and those of numbers are numbers of the object: read as
-    `nebula.density`, set and animated as its place is. A field `color` is its colour. One whose name says
-    something else of every object (`width`, `opacity`) is given in `values={"width": .1}`, read as `nebula.value("width")` and set by
-    `nebula.animate.set(values={"width": .2})`. A copy has fields of its own."""
+    `nebula.density`, set and animated as its place is. What only drawn shapes have (`color`,
+    `edge`, `stroke_width`) means the field of that name, as the type declares it. One whose name says something else of every object
+    (`width`, `opacity`) is given in `values={"width": .1}`, read as `nebula.value("width")` and set by `nebula.animate.set(values={"width": .2})`. A copy has fields of its own."""
 
     def __init__(self, file, type_name: str, *, size=None, unlit: bool = False, detail: float = 1, opacity=None, values=None, key: str | None = None, **fields):
         what = type(self).__name__
