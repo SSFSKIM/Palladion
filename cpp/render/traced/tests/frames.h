@@ -2,6 +2,7 @@
 #pragma once
 #include <chrono>
 #include <cstdio>
+#include <cstdlib>
 #include <functional>
 #include <memory>
 #include <span>
@@ -35,7 +36,18 @@ inline FramesMade make_frames(gpu::Device& device, const std::shared_ptr<source:
     s.output_width = ask.width, s.output_height = ask.height, s.shutter_steps = ask.steps;
     if (ask.steps > 1) s.shutter_angle = ask.angle;
   }, parts);
-  loop::Engine engine(device, {});
+  loop::EngineOptions options;
+  if (std::getenv("PLD_TRACED_ATTEMPTS"))
+    options.onInstance = [](loop::JobId, std::uint32_t at, bool again, const graph::Instance& i) {
+      std::string of;
+      for (const graph::Unit& u : i.units) {
+        of += " [";
+        for (const std::uint32_t w : u.works) of += (of.back() == '[' ? "" : " ") + (i.works[w].nodes.empty() ? std::string("-") : i.works[w].nodes[0]->kind->id.substr(7));
+        of += "]";
+      }
+      std::fprintf(stderr, "position %u%s:%s\n", at, again ? " again" : "", of.c_str());
+    };
+  loop::Engine engine(device, options);
   graph::TodayRoots roots{{graph::OutputKind::Rgba8}};
   roots.samples = ask.samples;
   auto source = std::make_shared<source::PackageSource>(workers, frames, job.registry, job.preset, engine.residents(), roots, source::ViewBounds::Whole, source::Positions::Frames);

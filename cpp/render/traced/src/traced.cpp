@@ -67,6 +67,15 @@ view3d::Takes taken_by(const scene::Scene3& s) {
 bool shows_some(const scene::Scene3& s) {
   return std::ranges::any_of(s.runs, [](const auto& p) { return p.run->display; });
 }
+// A frame's background, which it states as sRGB encodes it, as a view shows it.
+std::array<float, 3> background_of(const scene::View& v) {
+  std::array<float, 3> out;
+  for (std::size_t k = 0; k < 3; ++k) {
+    const double e = v.background[k];
+    out[k] = float(_Float16(float(e <= .04045 ? e / 12.92 : std::pow((e + .055) / 1.055, 2.4))));
+  }
+  return out;
+}
 const view3d::FrameData& view_of(const void* frame) {
   const auto& view = regions::FrameContext::from(frame).producers.view;
   if (!view) throw std::invalid_argument("all the light: the frame context holds no view");
@@ -137,7 +146,7 @@ void put(const CpuContext& c) {
   f.first = n.params[kFirst].u, f.count = n.params[kCount].u, f.lamps = view.view3d.lights;
   std::memcpy(&f.seed, n.params[kViewHash].hash.bytes.data(), sizeof f.seed);
   f.has = (n.inputs[Casters].empty() ? 0 : 1) | (n.inputs[Veils].empty() ? 0 : 2) | (n.params[kShown].u ? 4 : 0) | (n.inputs[Before].empty() ? 0 : 8);
-  for (int k = 0; k < 3; ++k) f.background[k] = d.view->background[k];
+  std::ranges::copy(background_of(*d.view), f.background);
 
   const auto steps = steps_of(d);
   const U all = U(scene::scene3_steps(d));
@@ -289,7 +298,7 @@ NodeRef add_view(GraphBuilder& b, const scene::FrameDescription& d, const Things
     before = {Input::of(b.add(kLightSum,
                               {Value::of(d.view->hash), Value::of(d.scene3->hash), Value::u32(steps / 2), Value::of(through), Value::boolean(shown), Value::u32(first), Value::u32(std::min(each, all - first))},
                               {formulas, seen, casters, veils, before}))};
-  return b.add(kView, {Value::f32s(d.view->background), Value::boolean(shown)}, {before});
+  return b.add(kView, {Value::f32s(background_of(*d.view)), Value::boolean(shown)}, {before});
 }
 
 void register_traced(Registry& r) {
