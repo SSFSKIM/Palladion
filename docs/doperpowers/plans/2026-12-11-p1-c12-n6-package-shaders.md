@@ -310,6 +310,11 @@ C5-cinematic-3d drew the bay in the engine with `P.ShaderMaterial` alone (`workt
 
 The page is `docs/doperpowers/specs/2026-12-25-shader-in-space.md` (palladion-architecture-design; agreed with C12-densities, C4, C9, science-animation and the advisor). Taken up beside what it says: the number that differs by ray is inside `Ray` and read by the marching helper alone; `width`, `spread` and the lens' `opening` may be 0; the function is also compiled for processors, for the exact renderer; one evaluation at the shutter's middle unless `moments` says more; `detail` from the first step on; the form with several ends in the first step, for the pixels of a solid's edge; the author's words are C3's: `P.ShaderVolume(file, size=, unlit=, moments=, detail=, casts_shadows=)`, and later `P.ShaderSolid`.
 
+**What a gas asks of its numbers** (science-animation's exploding star in motion, 2026-12-25; `notes/s1.md` of its work):
+- 256 cells a side at 36 moments, all in 8 bits, heat and flow too, is 2.3 GB and in motion can't be told from 512 cells, **if a cell holds the mean of the light and not of the density**: the rule from one to the other is steep there. So a helper that halves a field can be given the author's rule and applies it first. Reading between places and moments keeps numbers first and light after.
+- A body reads two fields, a fine one inside a coarse one with a soft change between them, and beyond them a formula. Two `Field3` in one Params are that; the first volume is tried with it.
+- Moments are even in the film's time and not in the simulation's: with 12 of them the brightness swings by 15%, with 36 it is steady. The guide says to take them by the film's clock.
+
 ## A table along a surface
 
 `expr.sampled(table, x)` in a `ParametricSurface`'s position, with `x` depending on `u` or `v`, is worked out on the GPU by both evaluators (`cpp/render/expr`, `columns.h`). What was decided:
