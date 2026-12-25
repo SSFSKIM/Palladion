@@ -269,7 +269,7 @@ inline std::shared_ptr<const scene::FrameDescription> describe(const Meshes& mes
       d.model = {scene::Mat4{1, 0, 0, 0, 0, .8f, .6f, 0, 0, -.6f, .8f, 0, x, y, 1.5f, 1}};
       d.domain = schema::RadiometricDomain::SceneReferred;
       d.material = {{.3f, .6f, .8f, 1}, .1f, .4f, {}};
-      d.entity = samples, d.double_sided = scene.turned;
+      d.entity = samples, d.double_sided = scene.turned || scene.sheet;
       if (scene.images)
         for (const auto kind : schema::EnumValuesSurfaceMapKind()) {
           scene::SurfaceMap m;

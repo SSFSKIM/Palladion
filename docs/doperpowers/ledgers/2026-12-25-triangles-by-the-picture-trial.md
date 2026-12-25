@@ -169,15 +169,15 @@ Anisotropic cells (a tube needs few along its length), a smallest cell that coun
 
 | | 1080p: before | moved | of it hits + tiles | 2160p: before | moved | hits + tiles |
 |---|---:|---:|---:|---:|---:|---:|
-| Storm, full | 13.75 | 15.54 | 2.26 + .16 | 25.7 | 33.4 | 7.4 + .59 |
-| Storm, half | 7.44 | **9.91** | 2.27 + .15 | 18.4 | 26.5 | 7.7 + .58 |
-| Storm, a quarter | 5.62 | **8.04** | 2.25 + .15 | 15.0 | **23.1** | 7.8 + .58 |
+| Storm, full | 13.8 | 16.3 | 2.38 + .16 | 25.7 | 33.4 | 7.4 + .59 |
+| Storm, half | 7.62 | **10.2** | 2.39 + .15 | 18.4 | 27.1 | 8.1 + .58 |
+| Storm, a quarter | 5.69 | **8.17** | 2.37 + .15 | 15.0 | **23.6** | 8.2 + .58 |
 | Two balls, a ring, a pole (coarse) | 3.11 | 3.94 | .54 + .18 | | | |
 | `examples/ripple` | 3.47 | 3.74 | .17 + .08 | | | |
 | `examples/expr_surface` | 1.71 | 1.95 | .17 + .07 | | | |
-| Without a formula: gear; saddle | 2.40, 2.49; 2.44, 2.35 | 2.41, 2.43; 2.34, 2.35 | 0 | | | |
+| Without a formula: gear; saddle | 2.49; 2.35 | 2.49; 2.35 | 0 | | | |
 
-One step costs .1 to .7 ms less than two on the storm and leaves half of the grid's error a hundredth higher, a quarter's a fifteenth: two stay. Under the preview's interpreter the three small scenes pay .8 to 1.7 ms. The storm would pay 40 to 80 there, so formulas over 96 of its instructions keep their corners.
+At 2160p a sea gains only by a quarter of its grid: there are four times the pixels to ask for, and the same triangles to save. One step costs .1 to .7 ms less than two on the storm and leaves half of the grid's error a hundredth higher, a quarter's a fifteenth: two stay. Under the preview's interpreter the three small scenes pay .8 to 1.7 ms. The storm would pay 40 to 80 there, so formulas over 96 of its instructions keep their corners.
 
 **Picture,** 1280 x 720, 8-bit codes, the largest channel of a pixel; the truth has four times the samples a side of the grid and nine pixels for each. Flicker: rms change of the error from one frame to the next, over 8 frames.
 
