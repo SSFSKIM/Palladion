@@ -239,7 +239,7 @@ uint4 formAt(uint* table, uint4* places, Row row, uint2 pixel, RestPlace p, uint
         if (spread) {
             const float4 s = seen_ * 0.0039215688593685627f;  // 1 / 255
             const float square = max(s.w * 0.0039215688593685627f - s.z * s.z, 0.0f);
-            mixed = 2.2f * (square * inverseRoot(square + asfloat(0x21800000u)));
+            mixed = 3.0f * (square * inverseRoot(square + asfloat(0x21800000u)));
             part = s.xyz;
         } else {
             part = float3(imageColour(seen_, places[strokes - 1u][IMAGE_FLAGS], float4(1.0f)).xyz >> 4) * asfloat(0x35800000u);  // 2^-20

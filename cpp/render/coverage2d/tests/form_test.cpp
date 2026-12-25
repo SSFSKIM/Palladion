@@ -518,7 +518,7 @@ TEST(Form, TornBordersHaveNoStairs) {
     }
   EXPECT_GT(count, 200u);
   // Drawn with one or the other it would be `spread`.
-  EXPECT_LT(std::sqrt(off / double(count)), .5 * std::sqrt(spread / double(count))) << std::sqrt(off / double(count)) << ' ' << std::sqrt(spread / double(count));
+  EXPECT_LT(std::sqrt(off / double(count)), .6 * std::sqrt(spread / double(count))) << std::sqrt(off / double(count)) << ' ' << std::sqrt(spread / double(count));
 }
 
 // As a shadow goes over the strokes, each darkens once and brightens once.

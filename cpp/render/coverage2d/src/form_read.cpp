@@ -184,7 +184,7 @@ C4 form_at(const PlacedForm& form, std::span<const PlacedPicture> pictures, uint
     if (torn_per != 0.f) {
       s = image_spread(strokes, at_rest.x, at_rest.y);
       const float square = std::max(s[3] - s[2] * s[2], 0.f);
-      mixed = 2.2f * (square * inverse_root(square + 0x1p-60f));
+      mixed = 3.f * (square * inverse_root(square + 0x1p-60f));
     } else {
       const C4 c4 = image_at(strokes, {1, 1, 1, 1}, at_rest.x, at_rest.y);
       for (size_t k = 0; k < 4; ++k) s[k] = float(c4[k] >> 4) * 0x1p-20f;
