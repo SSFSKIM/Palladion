@@ -637,9 +637,9 @@ TEST(PlacedLight, IsTheShareOfTheLampThatIsSeenFromThere) {
       }
       std::printf("[shadows] %zu plates, lamp %u: places are %.4f off in the middle, %.3f at most, %u in part shadow; from one to the next %.3f at most, %.3f by the sum\n", plates.size(), j,
                   mean / 800, most, part, step, true_step);
-      EXPECT_LT(most, .035);
-      EXPECT_LT(mean / 800, .004);
-      EXPECT_LT(step, true_step + .035);
+      EXPECT_LT(most, .015);
+      EXPECT_LT(mean / 800, .002);
+      EXPECT_LT(step, true_step + .015);
       EXPECT_GT(part, j == 3 ? 5u : 50u);
     }
   }
