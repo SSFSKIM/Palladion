@@ -306,7 +306,9 @@ def hold(runner, scene, script: Path, package: Path, places: dict, again) -> boo
         if (new := [v for v, _ in found]) != numbers:
             for a, v in zip(asked, new, strict=True):
                 a.number = v
-            runner.exposures_moved = True
+            runner.exposures_moved, jobs = True, runner.report["jobs"]
+            built = next(i for i in reversed(range(len(jobs))) if jobs[i]["job"] == "build")
+            jobs[built]["job"] = "build to measure"  # whoever reads the report takes its build for what the package holds
             if not again():
                 return False
             numbers = new

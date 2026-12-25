@@ -199,7 +199,6 @@ class Meter:
 
     def __init__(self, light):
         self.light, self.asked, self.built, self.client, self.package_hash = light, [], [], None, ""
-        self.report = {"jobs": [{"job": "build", "rate": [30, 1], "frames": 90}]}
         self.look, self.shutter = "", (180, 0)
 
     def _settings(self, *a, **k):
@@ -232,17 +231,19 @@ class Meter:
 
         metered.ASKED.clear()
         exposure._kept = None
-        self.asked, self.built = [], []
+        self.asked, self.built, self.report = [], [], {"jobs": []}
         scene = make()
 
         def build() -> bool:
             self.built.append(scene.to_wire())
             self.package_hash = str(hash(self.built[-1]))
+            self.report["jobs"].append({"job": "build", "ok": True, "rate": [30, 1], "frames": 90, "package_hash": self.package_hash})
             return True
 
         with metered.placing(scene) as places:
             build()
             ok = exposure.hold(self, scene, tmp_path / "scene.py", tmp_path / "scene.pldn", places, build) if metered.wanted(places) else True
+        assert [j["package_hash"] for j in self.report["jobs"] if j["job"] == "build"] == [self.package_hash], "one build is the package's"
         return scene, ok, self.built[-1]
 
 
