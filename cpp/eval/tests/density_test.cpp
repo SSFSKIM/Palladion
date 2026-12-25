@@ -36,7 +36,7 @@ TEST(Densities, EachIsRefusedForWhatItCannotBe) {
   };
   const auto nan = std::nan("");
   for (double core : {0., -1., nan}) EXPECT_TRUE(has(why(Kind::Halo, false, [&](auto& a) { a.core = core; }), "core")) << core;
-  EXPECT_TRUE(has(why(Kind::Ball, false, [](auto& a) { a.core = 0.5; }), "a Ball and a Haze"));
+  EXPECT_TRUE(has(why(Kind::Ball, false, [](auto& a) { a.core = 0.5; }), "a Ball, a Haze and a Point"));
   for (Kind kind : {Kind::Cone, Kind::Shaft}) {
     for (double core : {0., 1.5, nan}) EXPECT_TRUE(has(why(kind, false, [&](auto& a) { a.core = core; }), "up to 1")) << core;
     EXPECT_TRUE(has(why(kind, true, [](auto&) {}), "are light"));
