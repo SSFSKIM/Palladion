@@ -87,7 +87,7 @@ The first consumer is `C10`'s first video: at least 8 minutes, narrated, finishe
 
 1. *The assembly library* (`cpp/media/`, target `pld_media_assembly`): stems and mix (`D4`), captions (`D5`), join and mux (`D2`, `D6`).
 2. *The words in the package* (`D3`; schema number from palladion-architecture-design).
-3. *The commands:* `palladion master <package>` with no Python, and `scene.py --encode`, which gives the finished file. A scene without narration gets a file with no audio track and no captions. The daemon's `encode` job and `palladion encode` stay as they are: `C12` compares against them.
+3. *The commands:* `palladion master <package>` with no Python, and `scene.py --encode`, which gives the finished file. A scene without narration gets a file with no audio track and no captions. The daemon's `encode` job and `palladion encode` are gone (`C12`'s `N4`, `c12/n4-one-encoder`): `chunk_encode` is the one path to an encoder, and `encode-check` judges the videos of `palladion master`.
 
    Holds when: `examples/circle_area` gives a playable narrated file and captions on the Mac and the L4; a synthetic package of at least 8 minutes at 60 fps, its narration made of locked takes, gives one file whose frame count, length and audio length are exact, whose narration sits within one sample of its solved start in the decoded audio at the first and the last clip, and whose captions name every word once, in order; an interrupted run leaves the previous video whole or a complete new one; a caption-only edit replaces the captions; a 29.97 fps scene passes the same checks.
 

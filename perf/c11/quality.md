@@ -114,9 +114,10 @@ default or establish that the differences matter in motion.
 ## Existing evidence: the five preview scenes
 
 `bench.py quality GATE_RUN --host mac` (or `l4`) reads the completed
-K9 encode-check, not the examples job. K9 renders a package without frame
-cache into each sink and compares the decoded HEVC on that device against
-**its own** NV12 conversion of that same package. It separately checks the
+K9 encode-check, not the examples job. K9 makes a package's finished and
+lossless videos without cache (`palladion master`) and compares the decoded
+HEVC on that device against **its own** lossless frames as NV12. (Runs before
+the 52nd took them from the encode job's NV12 sink.) It separately checks the
 lossless output against RGBA. Its [K4 comparator](../../tests/reference/README.md)
 supplies the measurements and existing gate verdict. Neither the archive nor
 this adapter supplies a paired timing.
@@ -157,8 +158,9 @@ one direct redraw and **requires** this option on its check. Otherwise
 this is opt-in: an absent report means unmeasured, not bit-exact delivery.
 
 After normal validation, use the actual HEVC files from the direct
-redraw and replay each original package through the GPU conversion's
-NV12 sink without cache. Require a matching package, binary, device,
+redraw and replay each original package losslessly without cache
+(`palladion master --sink readback`), converted to NV12 by
+`examples/tools/encode_check.py`. Require a matching package, binary, device,
 driver, validation level, preset key, render epoch and ordered render
 keys. Decode the verified files without changing rate, resolution or
 bit depth. This reference is a deterministic replay, **not** a capture
