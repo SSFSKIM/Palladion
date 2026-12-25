@@ -59,10 +59,10 @@ Arriving arrivingAt<let Longer : bool>(Lit* lit, int2 p, Surface s, MaterialPoin
         }
         if (!named_here) continue;
         [ForceUnroll] for (uint j = 0u; j < kMostLamps; ++j)
-            if (j < lamps && which[j] == k) writeArrivingLamp(to, j, share, light, way);
+            if (j < lamps && which[j] == k) writeArrivingLamp(to, j, share, light, way, dot(spot.normal, way));
     }
     [ForceUnroll] for (uint j = 0u; j < kMostLamps; ++j)
-        if (j < lamps && (named >> (8u * j) & 255u) == kNoLamp) writeArrivingLamp(to, j, Amount(0.0), 0.0, -spot.normal);
+        if (j < lamps && (named >> (8u * j) & 255u) == kNoLamp) writeArrivingLamp(to, j, Amount(0.0), 0.0, -spot.normal, -1.0);
     const float one = strongest > 0.0 ? 1.0 / strongest : 0.0;
     o.together = Amount(sum.x * one, sum.yz * one);
     if ((uses & kUsesOpen) != 0u) o.open = openness<Longer>(lit, p, s, near, fits);

@@ -46,6 +46,10 @@ table Compiled {
   passes:[ubyte];
   reads:uint;       // what of the mesh a surface's shader reads (palladion.shader's kReads*)
   lamps:ubyte;      // how many lamps a painted surface is told of apart
+  /// Of a surface that states where its light is asked (ILitAtPlace), the kernel that asks it, as `codes` and `examined`. Empty
+  /// for any other.
+  places:[Code];
+  examined_place:[ubyte];
 }
 
 /// What a shader is tried on.
@@ -84,6 +88,7 @@ table Check {
   operations:ulong;         // Compiled's
   reads:uint;               // Compiled's
   lamps:ubyte;              // Compiled's
+  examined_place:[ubyte];   // Compiled's
 }
 table Checked { messages:[Message]; steps:ulong; runs:uint; }
 

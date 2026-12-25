@@ -151,9 +151,10 @@ public void writeArriving(uint* to, Arriving at) {
     to[3] = sharedExponent(at.around), to[4] = sharedExponent(at.rest), to[5] = sharedExponent(at.highlight);
     to[6] = sharedExponent(at.unshaded), to[7] = halves(at.shine.value, at.shine.slope.x), to[8] = halves(at.shine.slope.y, 0.0);
 }
-public void writeArrivingLamp(uint* to, uint k, Amount arrives, float3 light, float3 toLamp) {
+// `facing`: of where the light is asked, which counts where that is a place of the shader's own.
+public void writeArrivingLamp(uint* to, uint k, Amount arrives, float3 light, float3 toLamp, float facing) {
     uint* l = to + (9u + 4u * k);
-    l[0] = halves(arrives.value, arrives.slope.x), l[1] = halves(arrives.slope.y, 0.0);
+    l[0] = halves(arrives.value, arrives.slope.x), l[1] = halves(arrives.slope.y, facing);
     l[2] = sharedExponent(light), l[3] = octahedral(toLamp);
 }
 public struct MaterialNormals { public float3 normal, x, y; };
@@ -170,7 +171,8 @@ public Arriving nothingArrives() {
     o.around = o.rest = o.highlight = o.unshaded = 0.0;
     return o;
 }
-public Arriving readArriving(uint* from, uint lamps, MaterialNormals n, float exposure) {
+// `placed`: of a shader that states where its light is asked, whose lamps are faced from there.
+public Arriving readArriving(uint* from, uint lamps, MaterialNormals n, float exposure, bool placed) {
     Arriving at = nothingArrives();
     const float2 a = fromHalves(from[0]), b = fromHalves(from[1]), c = fromHalves(from[2]);
     const float back = exposure > 0.0 ? 1.0 / exposure : 0.0;
@@ -183,10 +185,30 @@ public Arriving readArriving(uint* from, uint lamps, MaterialNormals n, float ex
         uint* l = from + (9u + 4u * k);
         const float2 share = fromHalves(l[0]);
         const float3 to = fromOctahedral(l[3]);
-        at.lamps[k].arrives = Amount(share.x, float2(share.y, fromHalves(l[1]).x));
+        const float2 more = fromHalves(l[1]);
+        at.lamps[k].arrives = Amount(share.x, float2(share.y, more.x));
         at.lamps[k].light = fromSharedExponent(l[2]) * back;
         at.lamps[k].toLamp = to;
-        at.lamps[k].facing = Amount(dot(n.normal, to), float2(dot(n.x, to), dot(n.y, to)));
+        at.lamps[k].facing = placed ? Amount(more.y) : Amount(dot(n.normal, to), float2(dot(n.x, to), dot(n.y, to)));
     }
     return at;
+}
+
+// ---- Where a painted surface's light is asked, of a shader that says it ----------------------------------------------------
+// It lies where what arrives there will: two words for who works that out (shaders/view3d/painted_asks.slang), and then the
+// author's answer as it was given.
+
+public PlacePoint placePointOf(MaterialPoint at, MaterialLook look) {
+    PlacePoint o;
+    // Normals go by the inverse transpose of what places go by, and `look.own` is the inverse for the way back: so its cofactors.
+    const float3 a = look.own[0].xyz, b = look.own[1].xyz, c = look.own[2].xyz, n = at.front ? at.normal : -at.normal;
+    const float3 x = cross(b, c), turned = float3(dot(x, n), dot(cross(c, a), n), dot(cross(a, b), n)) * (dot(a, x) < 0.0 ? -1.0 : 1.0);
+    o.own = at.own, o.normal = turned / max(length(turned), 1e-30);
+    o.uv = at.uv, o.uv2 = at.uv2, o.color = at.color, o.value = at.value;
+    return o;
+}
+public void writeLightPlace(uint* arriving, LightPlace said) {
+    arriving[2] = asuint(said.own.x), arriving[3] = asuint(said.own.y), arriving[4] = asuint(said.own.z);
+    arriving[5] = asuint(said.normal.x), arriving[6] = asuint(said.normal.y), arriving[7] = asuint(said.normal.z);
+    arriving[8] = asuint(said.clear);
 }

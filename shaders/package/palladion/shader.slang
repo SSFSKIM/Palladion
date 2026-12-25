@@ -721,6 +721,38 @@ public interface IPaintedSurface {
     static Answer eval(Params p, MaterialPoint at, Arriving light);
 }
 
+// A painted surface whose light is told at a place that it says: the middle of a brush mark, of a tile, of a leaf. Every pixel that
+// says one place is told the same light, that of the place and not the pixel's own. So a mark has one tone from edge to edge,
+// holds still from frame to frame, and changes as a whole as the sun goes round:
+//
+//     struct Strokes : ILitAtPlace {
+//         struct Params { float size; [Color] float3 shade, light; }
+//         static const uint reads = 0, lamps = 1;
+//         static LightPlace place(Params p, PlacePoint at) {
+//             const float3 middle = (floor(at.own / p.size) + 0.5) * p.size;
+//             return { middle, at.normal, 0.05 };
+//         }
+//         static Answer eval(Params p, MaterialPoint at, Arriving light) {
+//             return shown(lerp(p.shade, p.light, light.lamps[0].lit.value));
+//         }
+//     }
+//
+// `eval` runs at each pixel as ever, and its Arriving is the place's but for `open` and `around`, which stay the pixel's; no amount of
+// a place has a slope. `place` is told nothing that hangs on who looks: a mark that did would swim.
+public interface ILitAtPlace : IPaintedSurface {
+    static LightPlace place(Params p, PlacePoint at);
+}
+public struct PlacePoint {
+    public float3 own, normal;  // in the surface's own space, the normal unit and of its front
+    public float2 uv, uv2;      // kReadsUv, kReadsUv2
+    public float4 color;        // kReadsColor
+    public float value;         // kReadsValue
+}
+public struct LightPlace {
+    public float3 own, normal;  // likewise; the normal of any length. Seen from behind, the engine turns it over
+    public float clear;         // metres along the normal, 0 or more: what stands nearer throws no shadow on it, the surface itself most of all
+}
+
 // ---- For the engine: a packed material read again ------------------------------------------------------------------
 
 // The first word's two top bits; the last word's top bit is set where an opacity below 1 follows, in place of a normal's last

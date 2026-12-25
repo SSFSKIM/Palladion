@@ -430,7 +430,8 @@ class Shader {
 
 class Check {
  public:
-  explicit Check(const wire::CheckT& q) : q_(q), shader_(q), out_(std::make_unique<wire::CheckedT>()), random_{q.seed} {}
+  /// `place`: the question is of where a surface's light is asked (place_wrapper).
+  explicit Check(const wire::CheckT& q, bool place = false) : q_(q), shader_(q), out_(std::make_unique<wire::CheckedT>()), random_{q.seed}, place_(place) {}
 
   std::unique_ptr<wire::CheckedT> run() {
     if (!shader_ || q_.scene.empty()) {
@@ -590,6 +591,12 @@ class Check {
     for (const auto& odd : o.odd)
       if (odd) return say({odd->at, "returns what is no finite number, from " + odd->what}, where);
     if (!o.stored) return say({{}, "returns nothing"}, where);
+    if (place_) {
+      if (!std::isfinite(real(o.bits[kSaidOwn])) || !std::isfinite(real(o.bits[kSaidLength]))) say({{}, "says in `place` what is no finite number"}, where);
+      else if (!(real(o.bits[kSaidLength]) > 0)) say({{}, "says in `place` a normal without a length"}, where);
+      else if (!(real(o.bits[kSaidClear]) >= 0) || !std::isfinite(real(o.bits[kSaidClear]))) say({{}, "says in `place` a `clear` of " + shown(real(o.bits[kSaidClear])) + "; it is a length, 0 or more"}, where);
+      return;
+    }
     if (const float alpha = real(o.bits[3]); colour && !(alpha >= -0.002f && alpha <= 1.002f))
       say({{}, "returns an alpha of " + shown(alpha) + "; it is 0 to 1"}, where);
   }
@@ -631,10 +638,21 @@ class Check {
   std::unique_ptr<wire::CheckedT> out_;
   std::uint64_t most_ = kAllSteps;
   Random random_;
+  bool place_ = false;
 };
 
 }  // namespace
 
-std::unique_ptr<wire::CheckedT> check(const wire::CheckT& q) { return Check(q).run(); }
+std::unique_ptr<wire::CheckedT> check(const wire::CheckT& q) {
+  auto out = Check(q).run();
+  if (q.examined_place.empty()) return out;
+  wire::CheckT place(q);
+  place.examined = std::exchange(place.examined_place, {});
+  place.point = kMaterial;  // it is told no light
+  auto more = Check(place, true).run();
+  out->steps += more->steps, out->runs += more->runs;
+  std::ranges::move(more->messages, std::back_inserter(out->messages));
+  return out;
+}
 
 }  // namespace palladion::shaderc

@@ -78,12 +78,19 @@ struct Kernel {
   std::string module_path, type_name;
   double frame_height = 0;
   bool repeats = false, sized = false;  // it is an IFramePasses or an IDataPasses; and an IPassSize
+  bool placed = false;                  // an ILitAtPlace
 };
+/// Of a type that states where its light is asked, the kernel that asks it (wrapper's `place`).
+constexpr const char* kPlaceKernel = "light_place.v1";
 const char* kernel_name(Point point, Format format, bool repeats);
 constexpr const char* kEntry = "csPackage";
 
 /// `far`: read the values through their address; of a surface's shader, the kernel that is shipped.
 std::string wrapper(const Kernel& kernel, const std::vector<std::unique_ptr<wire::FieldT>>& fields, bool far);
+/// Of an ILitAtPlace, the kernel that asks its `place`. The one that is examined is pushed a surface's point as `eval`'s is, whose
+/// words for `own`, `normal`, `uv`, `uv2`, `color` and `value` are those of a PlacePoint, and stores PlaceSaid.
+std::string place_wrapper(const Kernel& kernel, const std::vector<std::unique_ptr<wire::FieldT>>& fields, bool far);
+enum PlaceSaid : std::uint32_t { kSaidOwn, kSaidLength, kSaidClear };  // floats: a sum that is finite where the place is; the square of its normal's length; `clear`
 /// What passes.h runs: the count of passes, the size of one, and whether the type gives sizes.
 std::string passes_wrapper(const Kernel& kernel, const std::vector<std::unique_ptr<wire::FieldT>>& fields);
 
