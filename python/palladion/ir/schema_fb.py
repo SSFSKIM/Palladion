@@ -12334,7 +12334,8 @@ class BakedShader(object):
         return o == 0
 
     # The most one pixel or texel can take, each loop going round as often as the source allows: operations on one number,
-    # in additions, and reads of a texture. What a frame's cost is planned with; no pixel depends on it.
+    # in additions, and reads of a texture; of an AlongRay for as often as a line of sight asks it. What a frame's cost is planned
+    # with; no pixel depends on it.
     # BakedShader
     def Operations(self):
         o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(16))

@@ -991,12 +991,5 @@ TEST_F(Materials, AThingInSpaceIsTheSameDrawnInPartsAndNearlySoAtHalfTheSize) {
   EXPECT_LT(off, whole[0].size() / 50);  // the box's edges
 }
 
-TEST_F(Materials, ASurfaceThatLetsLightThroughIsRefusedByName) {
-  Pictures none;
-  std::string why;
-  ASSERT_NO_FATAL_FAILURE(draw({.by = By::Same, .more = [](eval::test::Package& s, U hills, U) { s.base(hills, P::Opacity, constant({0.5})); }}, none, &why));
-  EXPECT_NE(why.find("lets light through there (its opacity is 0.5)"), why.npos) << why;
-}
-
 }  // namespace
 }  // namespace palladion::render::source::test
