@@ -109,20 +109,22 @@ def moments(path, out, *, lamps=None, sky=((.05,) * 3,) * 3, focus, radius, expo
     print(f"{len(draws)} draws, {sum(len(i) for _, i in meshes)} triangles, focus {focus}, lens {radius}, tan {cameras[0][12]:.4f}, eye {np.round(cameras[0][:3], 2)}, ahead {np.round(cameras[0][9:12], 3)}")
 
 
-def stage(folder, frame, out, mid=4, size=(960, 540)):
-    """A frame of C12-film-light's stage (spikes/film-light/stage.md): its shapes, what they are made of as far as mirroring goes, its panels of light, and the camera and the poses, for a view that is there already, made at moment `mid`."""
+def stage(folder, frame, out, focus=0, far=0, lamp=None, mid=4, size=(960, 540)):
+    """A frame of C12-film-light's stage (spikes/film-light/stage.md): its shapes, what they are made of as far as mirroring goes, its panels of light, and the camera and the poses, for a view that is there already, made at moment `mid`; or, with a lens of my own (focused at `focus`, `far` px the disc of what is endlessly far), for exact pictures here; `lamp`: a panel of 1.6 x 1.6 that shines down from there, x, y, z and its radiance."""
     m = dict(l.split(" ", 1) for l in open(f"{folder}/meta.txt").read().splitlines() if l and not l.startswith("body ")); first, M, N, L = (int(m[k]) for k in ("first", "moments", "bodies", "lamps")); at = (frame - first) * M
     P = np.fromfile(f"{folder}/poses.bin", np.float32).reshape(-1, N, 3, 4)[at:at + M]; C = np.fromfile(f"{folder}/cameras.bin", np.float32).reshape(-1, 20)[at:at + M]; cameras, poses = [], []
     for s in range(2 * M + 1):
         k = mid if s == M else min((s - 1) // 2 if s % 2 else s // 2, M - 1); c = C[k]; a, x, y = c[4:7], c[8:11], c[12:15]; ahead = a / np.linalg.norm(a)
-        cameras.append((*c[:3], *(x / np.linalg.norm(x)), *(-y / np.linalg.norm(y)), *ahead, np.linalg.norm(y) / 2 / np.linalg.norm(a), c[16], c[15] / 2, c[7])); poses.append(P[k])
+        cameras.append((*c[:3], *(x / np.linalg.norm(x)), *(-y / np.linalg.norm(y)), *ahead, np.linalg.norm(y) / 2 / np.linalg.norm(a), focus or c[16], far * focus * np.linalg.norm(y) / np.linalg.norm(a) / size[1] if focus else c[15] / 2, c[7])); poses.append(P[k])
+    shine = C[mid][11]; S = np.fromfile(f"{folder}/skies.bin", np.float32).reshape(len(np.fromfile(f"{folder}/cameras.bin", np.float32)) // 20, -1, 4)[at + mid]
     raw = np.fromfile(f"{folder}/vertices.bin", np.float32).reshape(-1, 8); two = raw[:, 3:4].copy().view(np.int16) / 32767.; n = np.stack([two[:, 0], two[:, 1], 1 - np.abs(two).sum(1)], 1); low = n[:, 2] < 0
     n[low, :2] = ((1 - np.abs(n[:, 1::-1])) * np.where(n[:, :2] >= 0, 1, -1))[low]; n /= np.linalg.norm(n, axis=1, keepdims=True); V = np.hstack([raw[:, :3], n]).astype(np.float32); I = np.fromfile(f"{folder}/indices.bin", np.uint32)
-    shapes = np.fromfile(f"{folder}/shapes.bin", np.uint32).reshape(-1, 4); wears = np.fromfile(f"{folder}/wears.bin", np.uint32).reshape(-1, N)[at + mid]; own = np.fromfile(f"{folder}/bodies.bin", np.uint32).reshape(-1, 4)[:, 1]
-    stuff = np.fromfile(f"{folder}/materials.bin", np.float32).reshape(-1, N, 32)[frame - first]; meshes = [(V[a:a + b], I[c:c + 3 * d]) for a, b, c, d in shapes]; meshes = [(v, i - (i.min() if len(i) and i.max() >= len(v) else 0)) for v, i in meshes]
+    shapes = np.fromfile(f"{folder}/shapes.bin", np.uint32).reshape(-1, 4); wears = np.fromfile(f"{folder}/wears.bin", np.uint32).reshape(-1, N)[at + mid]; body = np.fromfile(f"{folder}/bodies.bin", np.uint32).reshape(-1, 4); own = body[:, 1]
+    stuff = np.fromfile(f"{folder}/materials.bin", np.float32).reshape(-1, N, 32)[frame - first]; wears = np.where((body[:, 2] & 2 == 0) & (focus > 0), 0xffffffff, wears); meshes = [(V[a:a + b], I[c:c + 3 * d]) for a, b, c, d in shapes]; meshes = [(v, i - (i.min() if len(i) and i.max() >= len(v) else 0)) for v, i in meshes]
     meshes.append((np.array([[0, 0, 0, 0, 0, 1], [1, 0, 0, 0, 0, 1], [0, 1, 0, 0, 0, 1]], np.float32) * 1e-6, np.array([0, 1, 2], np.uint32)))
-    lamps = [(*l[:3], *l[4:7], *(l[8:11] * (-1 if np.cross(l[4:7], l[8:11]) @ l[16:19] > 0 else 1)), *l[12:15]) for l in np.fromfile(f"{folder}/lamps.bin", np.float32).reshape(-1, L, 20)[at + mid] if l[3] > 0]
-    write(out, size=size, materials=[(*x[:4], *x[4:8]) for x in stuff], lamps=lamps, sky=((0,) * 3,) * 3, cameras=cameras, draws=[(wears[b] if wears[b] != 0xffffffff else len(meshes) - 1, own[b], 1) for b in range(N)], poses=poses, meshes=meshes, exposure=1.)
+    lamps = [(*l[:3], *l[4:7], *(l[8:11] * (-1 if np.cross(l[4:7], l[8:11]) @ l[16:19] > 0 else 1)), *(l[12:15] * shine)) if l[3] > 0 else (*l[:3], 0, 0, 0, max(l[7], 1e-3) / 2, 0, 0, *(l[12:15] * shine)) for l in np.fromfile(f"{folder}/lamps.bin", np.float32).reshape(-1, L, 20)[at + mid]]
+    if lamp: lamps.append((*lamp[:3], .8, 0, 0, 0, .8, 0, *[lamp[3] * k for k in (1, .85, .65)]))
+    write(out, size=size, materials=[(*x[:4], *(x[4:7] * shine), x[7]) for x in stuff], lamps=lamps, sky=(S[:3, :3] + S[4, :3] * .5) * shine if focus else ((0,) * 3,) * 3, cameras=cameras, draws=[(wears[b] if wears[b] != 0xffffffff else len(meshes) - 1, own[b], 1) for b in range(N)], poses=poses, meshes=meshes, exposure=1.)
     print(frame, "focus", C[mid][16], "aperture", C[mid][15], "K R", size[1] / 2 / cameras[M][12] * C[mid][15] / 2)
 
 
@@ -163,7 +165,7 @@ def lights(out, steps=9):
 if __name__ == "__main__":
     a = sys.argv[1:]
     if a[0] == "lights": lights(a[1])
-    elif a[0] == "stage": stage(a[1], int(a[2]), a[3])
+    elif a[0] == "stage": stage(a[1], int(a[2]), a[3], *map(float, a[4:6]), lamp=tuple(map(float, a[6].split("/"))) if len(a) > 6 else None)
     elif a[0] == "clock": clock(a[1], int(a[2]), a[3], *map(int, a[4:]))
     elif a[0] == "gearbox": moments(a[1], a[2], lamps=GEARBOX, sky=((.12, .12, .13), (.08, .08, .085), (.03, .03, .03)), focus=float(a[3]), radius=float(a[4]))
     elif a[0] == "moments": moments(a[1], a[2], focus=float(a[3]), radius=float(a[4]))
