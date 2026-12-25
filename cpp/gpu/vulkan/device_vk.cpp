@@ -635,6 +635,9 @@ public:
     VkImageView attachView(VkTex&, uint32_t level, uint32_t layer);
     CmdSet takeSet();
     void giveSet(CmdSet);
+    // PALLADION_GPU_FIGURES=1 (watchdog.h, figuresAsked), where the driver has VK_KHR_pipeline_executable_properties.
+    bool figuresOn = false;
+    void printFigures(VkPipeline, const std::string& name) const;
     bool marksOn = false;  // PALLADION_MARKS=1, on a device that can (init)
     // Marks the work recorded into `s` so far. Only where marksOn: a caller asks first, so that no name is made for
     // nothing.
@@ -1357,6 +1360,18 @@ bool VkBackend::init(const DeviceOptions& opt, std::string* error) {
     dci.pNext = &want.f2;
     dci.queueCreateInfoCount = 1;
     dci.pQueueCreateInfos = &qci;
+    VkPhysicalDevicePipelineExecutablePropertiesFeaturesKHR figures{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PIPELINE_EXECUTABLE_PROPERTIES_FEATURES_KHR};
+    if (figuresAsked()) {
+        VkPhysicalDeviceFeatures2 ask{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2, &figures};
+        if (hasExt(VK_KHR_PIPELINE_EXECUTABLE_PROPERTIES_EXTENSION_NAME)) vkGetPhysicalDeviceFeatures2(phys, &ask);
+        figuresOn = figures.pipelineExecutableInfo == VK_TRUE;
+        if (figuresOn) {
+            dext.push_back(VK_KHR_PIPELINE_EXECUTABLE_PROPERTIES_EXTENSION_NAME);
+            figures.pNext = &want.f2;
+            dci.pNext = &figures;
+        }
+        if (!figuresOn) std::fprintf(stderr, "[gpu][vulkan] figures: PALLADION_GPU_FIGURES is ignored: the driver gives none\n");
+    }
     dci.enabledExtensionCount = uint32_t(dext.size());
     dci.ppEnabledExtensionNames = dext.data();
     if (guard && props.deviceType != VK_PHYSICAL_DEVICE_TYPE_CPU)  // a CPU driver's fences are memory
@@ -2143,6 +2158,39 @@ void VkBackend::countBuild(uint64_t t0, const VkPipelineCreationFeedback& fb) {
     if (valid) driverNs += fb.duration;
 }
 
+void VkBackend::printFigures(VkPipeline p, const std::string& name) const {
+    const auto parts = reinterpret_cast<PFN_vkGetPipelineExecutablePropertiesKHR>(vkGetDeviceProcAddr(dev, "vkGetPipelineExecutablePropertiesKHR"));
+    const auto read = reinterpret_cast<PFN_vkGetPipelineExecutableStatisticsKHR>(vkGetDeviceProcAddr(dev, "vkGetPipelineExecutableStatisticsKHR"));
+    if (!parts || !read) return;
+    const VkPipelineInfoKHR of{VK_STRUCTURE_TYPE_PIPELINE_INFO_KHR, nullptr, p};
+    uint32_t n = 0;
+    parts(dev, &of, &n, nullptr);
+    std::vector<VkPipelineExecutablePropertiesKHR> part(n, {VK_STRUCTURE_TYPE_PIPELINE_EXECUTABLE_PROPERTIES_KHR});
+    parts(dev, &of, &n, part.data());
+    for (uint32_t e = 0; e < n; ++e) {
+        const VkPipelineExecutableInfoKHR one{VK_STRUCTURE_TYPE_PIPELINE_EXECUTABLE_INFO_KHR, nullptr, p, e};
+        uint32_t k = 0;
+        read(dev, &one, &k, nullptr);
+        std::vector<VkPipelineExecutableStatisticKHR> all(k, {VK_STRUCTURE_TYPE_PIPELINE_EXECUTABLE_STATISTIC_KHR});
+        read(dev, &one, &k, all.data());
+        std::ostringstream line;
+        line << "[gpu][vulkan] figures " << name;
+        if (n > 1) line << " (" << part[e].name << ")";
+        line << ":";
+        for (const auto& x : all) {
+            line << " " << x.name << "=";
+            switch (x.format) {
+                case VK_PIPELINE_EXECUTABLE_STATISTIC_FORMAT_BOOL32_KHR: line << (x.value.b32 ? "yes" : "no"); break;
+                case VK_PIPELINE_EXECUTABLE_STATISTIC_FORMAT_INT64_KHR: line << x.value.i64; break;
+                case VK_PIPELINE_EXECUTABLE_STATISTIC_FORMAT_UINT64_KHR: line << x.value.u64; break;
+                default: line << x.value.f64; break;
+            }
+            line << ";";
+        }
+        std::fprintf(stderr, "%s\n", line.str().c_str());
+    }
+}
+
 std::shared_ptr<Pipeline> VkBackend::computePipeline(const ComputePipelineDesc& d, std::string& error) {
     const ShaderModule& m = *d.module;
     if (std::none_of(m.entries.begin(), m.entries.end(),
@@ -2165,6 +2213,7 @@ std::shared_ptr<Pipeline> VkBackend::computePipeline(const ComputePipelineDesc& 
     ci.stage.module = sm;
     ci.stage.pName = d.entry.c_str();
     ci.layout = layout;
+    if (figuresOn) ci.flags |= VK_PIPELINE_CREATE_CAPTURE_STATISTICS_BIT_KHR;
     VkPipeline p = VK_NULL_HANDLE;
     const uint64_t t0 = nowNs();
     const VkResult r = vkCreateComputePipelines(dev, cache, 1, &ci, nullptr, &p);
@@ -2174,6 +2223,7 @@ std::shared_ptr<Pipeline> VkBackend::computePipeline(const ComputePipelineDesc& 
         error = "compute pipeline '" + d.label + "': vkCreateComputePipelines failed (" + std::to_string(int(r)) + ")";
         return nullptr;
     }
+    if (figuresOn) printFigures(p, d.entry);
     countLookup(fb);
     return std::make_shared<VkPipe>(d.module, d.label, p, true, dev, groupThreadsOf(*d.module, d.entry));
 }
@@ -2263,6 +2313,7 @@ std::shared_ptr<Pipeline> VkBackend::renderPipeline(const RenderPipelineDesc& d,
     ci.pColorBlendState = &cb;
     ci.pDynamicState = &dy;
     ci.layout = layout;
+    if (figuresOn) ci.flags |= VK_PIPELINE_CREATE_CAPTURE_STATISTICS_BIT_KHR;
     VkPipeline p = VK_NULL_HANDLE;
     const uint64_t t0 = nowNs();
     const VkResult r = vkCreateGraphicsPipelines(dev, cache, 1, &ci, nullptr, &p);
@@ -2272,6 +2323,7 @@ std::shared_ptr<Pipeline> VkBackend::renderPipeline(const RenderPipelineDesc& d,
         error = "render pipeline '" + d.label + "': vkCreateGraphicsPipelines failed (" + std::to_string(int(r)) + ")";
         return nullptr;
     }
+    if (figuresOn) printFigures(p, d.label);
     countLookup(fb);
     return std::make_shared<VkPipe>(d.module, d.label, p, false, dev);
 }

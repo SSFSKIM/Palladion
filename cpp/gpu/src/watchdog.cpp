@@ -191,6 +191,11 @@ bool marksAsked() {
     return v && v[0] == '1' && v[1] == 0;
 }
 
+bool figuresAsked() {
+    const char* v = std::getenv("PALLADION_GPU_FIGURES");
+    return v && v[0] == '1' && v[1] == 0;
+}
+
 std::string marksReport(const char* api, uint64_t serial, std::span<const MarkState> marks, uint64_t leftOut) {
     size_t done = 0, first = marks.size();  // the first not done
     for (size_t i = 0; i < marks.size(); ++i) {
