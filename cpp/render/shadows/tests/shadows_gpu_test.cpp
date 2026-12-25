@@ -432,6 +432,40 @@ TEST(ShadowsGpu, AClosedRoomIsDark) {
   }
 }
 
+// Nothing is in the way of a sun over a bare floor, up to the horizon, where a pixel is many metres long.
+TEST(ShadowsGpu, ABareFloorIsLitAsFarAsItIsSeen) {
+  PLD_SHADOWS_OPEN(dev);
+  World w(*dev);
+  w.ask->width = 320, w.ask->height = 180;
+  ASSERT_NO_FATAL_FAILURE(w.open());
+  for (const float side : {20.f, 200.f, 2000.f})
+    for (const float high : {.3f, 4.6f})
+      for (const float up : {.06f, .8f}) {  // a sun low ahead of the camera, one at its side
+        scene::DescriptionBuilder b;
+        scene::View v;
+        v.frame_size = {16, 9};
+        scene::CameraStep c;
+        const float s = std::sin(.035f), o = std::cos(.035f);  // a little down along the floor
+        c.view_from_world = {1, 0, 0, 0, 0, s, -o, 0, 0, o, s, 0, 0, -o * high, -s * high, 1};
+        c.projection = schema::Projection::Perspective;
+        c.vertical_fov = .6f, c.near = .05f, c.far = 1e5f;
+        v.steps = {c};
+        b.view(v);
+        b.lamp(sun({up > .5f ? .6f : 0.f, up > .5f ? 0.f : 1.f, up}, .0093f));
+        b.draw3(box({{0, 0, -.5f}, {side, side, .5f}}));
+        const auto d = b.finish();
+        w.capacities = {};
+        ASSERT_NO_FATAL_FAILURE(w.frame(d, resources(), formulas(d)));
+        U seen = 0, dark = 0;
+        for (const Seen& at : w.seen)
+          if (at.arrives[3] > 0) ++seen, dark += at.arrives[0] < 1;
+        std::printf("[shadows] a floor of %.0f m from %.1f m up, a sun at %.2f: %u pixels see it, %u of them have less\n", 2 * side, high, up, seen, dark);
+        EXPECT_GT(seen, w.ask->width * w.ask->height / 6);
+        EXPECT_EQ(dark, 0u);
+      }
+  EXPECT_TRUE(tk::noErrors(*dev));
+}
+
 // An edge narrower than a pixel is the share of the pixel that it leaves in the light, whichever way it goes: rays that start
 // from a part of the pixel alone draw it as steps.
 TEST(ShadowsGpu, ASharpEdgeIsEvenAcrossItsPixels) {
