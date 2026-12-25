@@ -56,7 +56,7 @@ def generate(old, out):
     uint more;                   // whose chunks are so many words after `draws`
     uint copied;                 // the first chunk of a copy's
     uint whole, lobes;           // bytes from `draws` to the view's lamps and to the table of lobes (whole_lamps.slang); 0: none
-    uint pad;
+    uint reach;                  // the same of the table of which lamps light what (light/reach.slang); 0: every one all
 """)
 
     # The GPU tool's include path is shaders/gpu only. Keep the relative includes
@@ -80,6 +80,8 @@ def generate(old, out):
     card = read("card")
     glyph = card[card.index("struct CardGlyph {"):card.index("struct CardParams {")]
     card = section(card, "struct CardGlyph {", "ParameterBlock<CardParams> gCard;")
+    card = replace(card, "    r.look.base = float4(g.color.rgb, 1.0);\n",
+                   "    r.look.base = float4(g.color.rgb, 1.0);\n#ifdef VIEW_LIT_THROUGH\n    shadingCard(g.meta.x);\n#elif defined(VIEW_WHOLE_LAMPS)\n    shadingThing(g.meta.x);\n#endif\n")
     emit("tier1_card", replace(card, "cardVertex(vid);", "cardVertex(gScene.first + vid);"))
     bindings = """
 import palladion.gpu.bump;
@@ -142,6 +144,9 @@ PER_PIXEL Look lookAt(VSOut i) {
     const Chunk chunk = chunkAt(i.triangle);
     Look d = lookOf(gScene.runs, chunk.looks, lookIn(chunk), gScene.step);
     d.meta.y = (i.faces & kFacesMirrored) != 0u ? 1u : 0u;
+#ifdef VIEW_WHOLE_LAMPS
+    shadingThing(i.draw);
+#endif
     return d;
 }
 // Whether a face is one of those that are left out (raster.slang's culledFaces).
@@ -212,7 +217,7 @@ CutOut fsCut(VSOut i, bool front : SV_IsFrontFace) {
     coded = replace(opaque, "    OpaqueOut o;", "    if (culled(i.faces, front)) discard;\n    OpaqueOut o;")
     coded = replace(coded, "    uint draw : SV_Target1;     // r32uint\n", "")
     coded = replace(replace(coded, "    uint draw : SV_Target1;\n", ""), "    o.draw = c.draw;\n", "")
-    coded = replace(coded, "    o.draw = i.draw + 1u;\n", "    o.color.a = drawCode(i.draw, (d.meta.x & kFlagDisplay) != 0);\n")
+    coded = replace(coded, "    o.draw = i.draw + 1u;\n", "    o.color.a = drawCode(i.draw, (d.meta.x & (kFlagDisplay | kFlagGlass)) == kFlagDisplay);\n")
     emit("view_coded", coded + '\n#include "draw_code.slang"\n')
     # The surfaces under each pixel's nearest one.
     under = replace(coded, "    OpaqueOut o;", "    if (drawOf(gScene.nearest.Load(int3(int2(i.pos.xy), 0)).y) == i.draw) discard;\n    OpaqueOut o;")

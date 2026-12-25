@@ -279,6 +279,11 @@ class Mobject(Placement, StyleMixin, EffectsMixin):
         timeline takes it (a lazy equation's parts and glyphs); none by default."""
         return []
 
+    def _held_with(self) -> list:
+        """What the film holds where it holds this one, though it is no part of it: a joint's figure, which an edit of the
+        joint changes. None by default."""
+        return []
+
     def _paint_nodes(self) -> list:
         """The nodes that draw this handle's paint, asked while the clips are written
         (after the hand-over, when nothing declares any more: `emitting`): its own node by
@@ -913,6 +918,7 @@ def take(handles, item) -> None:
         if h.node is not None:
             _register_taker(h)
         stack.extend(h._taken_with())  # what exists beside its members, taken with it (a lazy equation's parts)
+        stack.extend(h._held_with())
         if not h.__dict__.get("_lazy"):
             stack.extend(h._submobjects)
 

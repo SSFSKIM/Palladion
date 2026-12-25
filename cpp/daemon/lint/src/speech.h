@@ -3,6 +3,7 @@
 #pragma once
 #include <algorithm>
 #include <cstdint>
+#include <cstdio>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -10,6 +11,14 @@
 #include "palladion/ir/schema.h"
 
 namespace palladion::daemon::lint {
+
+// 1:02.3
+inline std::string clock(double seconds) {
+  const auto tenths = static_cast<long long>(seconds * 10 + 1e-6);
+  char b[48];
+  std::snprintf(b, sizeof b, "%lld:%02lld.%lld", tenths / 600, tenths / 10 % 60, tenths % 10);
+  return b;
+}
 
 struct Speech {
   struct Word {
