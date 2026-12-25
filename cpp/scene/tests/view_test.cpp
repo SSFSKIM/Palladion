@@ -139,6 +139,65 @@ TEST(SceneView, TwoThatWouldShowEachOtherAreLeftOutOfEachOther) {
   EXPECT_EQ(o->views()[0].scene->views()[0].scene, o->views()[1].scene);
 }
 
+// A square of the scene's, and beside it a Space with a square and a ball in it.
+struct Beside : Scene2 {
+  std::uint32_t space = 0, there = 0, lamp = 0;
+  explicit Beside(bool framed, bool deep = false) : Scene2({}, false) {
+    space = s.group();
+    auto& g = *s.pkg->composition->nodes[space];
+    g.kind.AsGroup()->space = std::make_unique<S::SpaceT>();
+    g.kind.AsGroup()->space->background = std::make_unique<S::Vec3>(.25, .5, .75);
+    s.base(space, P::Visible, constant({0}));
+    there = s.path(space, unit_square()), styled(s, there);
+    s.tween(there, P::Translation, span(8, 2), constant({0, 0, 0}), constant({1, 0, 0}));
+    if (deep) lamp = s.light(space);
+    auto& v = *s.pkg->composition->nodes[view]->kind.AsFootage()->view;
+    v.sees = std::make_unique<S::ThingsT>();
+    v.sees->only = {space};
+    if (framed) v.frame = frame;
+  }
+};
+
+TEST(SceneView, WhatIsInASpaceIsInTheViewsThatSeeItAlone) {
+  for (const bool framed : {false, true}) {
+    Beside s(framed);
+    const auto o = s.open();
+    ASSERT_TRUE(o);
+    expect_same(framed ? "view-space-framed" : "view-space", *s.built);
+    const Frame at = described(o, 6);
+    EXPECT_EQ(at->overlay[0]->draws.size(), 6u);  // the scene's own three squares
+    const ViewUse* v = view_in(at);
+    ASSERT_TRUE(v);
+    ASSERT_EQ(v->frame->overlay[0]->draws.size(), 2u);  // the one in it
+    EXPECT_EQ(v->frame->view->background, (Vec3{.25, .5, .75}));
+    EXPECT_NE(at->view->background, v->frame->view->background);
+    if (framed) {
+      ASSERT_TRUE(v->frame->overlay[0]->header);
+      EXPECT_EQ(v->frame->overlay[0]->header->transform, (Affine2d{2, 0, 0, 2, 0, 0}));
+    }
+    // The scene's camera moves from 4 to 8, which is nothing to it, and what stands in it from 8 on.
+    EXPECT_EQ(view_in(described(o, 5))->frame->digest, view_in(described(o, 7))->frame->digest);
+    EXPECT_NE(view_in(described(o, 8))->frame->digest, view_in(described(o, 9))->frame->digest);
+    EXPECT_FALSE(o->holds_between(8, 9, {}));
+  }
+}
+
+TEST(SceneView, WhatASpaceIsRefusedFor) {
+  const auto refused = [](const std::function<void(Beside&)>& change, const std::string& what) {
+    Beside s(false);
+    change(s);
+    flatbuffers::FlatBufferBuilder fbb;
+    fbb.Finish(S::ScenePackage::Pack(fbb, s.s.pkg.get()));
+    ir::Diagnostics d;
+    EXPECT_FALSE(eval::check_views(*S::GetScenePackage(fbb.GetBufferPointer()), d));
+    EXPECT_NE(messages(d).find(what), std::string::npos) << messages(d);
+  };
+  refused([](Beside& s) { s.s.pkg->composition->nodes[s.space]->properties.clear(); }, "SPACE_INVALID");
+  refused([](Beside& s) { s.s.base(s.space, P::Translation, constant({1, 0, 0})); }, "SPACE_INVALID");
+  refused([](Beside& s) { s.s.pkg->composition->nodes[s.space]->parent = std::int32_t(s.group); }, "SPACE_INVALID");
+  refused([](Beside& s) { s.s.pkg->composition->nodes[s.view]->kind.AsFootage()->view->sees->only = {s.space, s.thing}; }, "do not stand in one Space");
+}
+
 TEST(SceneView, WhatItIsRefusedFor) {
   const auto refused = [](const std::function<void(Scene2&, S::ViewT&)>& change, const std::string& code) {
     Scene2 s;

@@ -18,7 +18,9 @@ from palladion.expr import call_site
 from palladion.ir.diagnostics import DiagnosticError
 from palladion.paint.videos import Playing, _finite
 
+from . import stage as _stage
 from .handle import Mobject, family_nodes, is_view
+from .stage import Stage
 from .values import as_point, fold, is_expr, point
 from .video import _Plays, _Second, _Speed
 
@@ -46,6 +48,7 @@ class Seeing:
 
     camera: object  # a P.Camera, or None for the scene's
     window: object  # an object whose box is what it shows, or None
+    stage: object  # a P.Stage, or None: the scene, or the stage that what it names stands on
     only: tuple | None
     exclude: tuple
     ratio: float
@@ -71,6 +74,7 @@ class View(_Plays):
         inset = P.View(P.Camera(look_at=well, distance=4), width=4, height=4)   # a 3D scene through another camera
         plan = P.View(P.Camera(elevation=P.PI/2), exclude=roof)                 # without the roof, its light and shadow too
         whole = P.View(width=3)                                # the scene's own picture, small
+        inside = P.View(P.Stage(membrane, pores), width=4)     # a set beside the scene, which it alone shows
 
     An object given first says where to look: the view shows what lies in its box, and follows it. One that was never added is not
     drawn and marks the place all the same. An outline without a fill, as this rectangle, is a window: it isn't in the picture itself,
@@ -90,15 +94,17 @@ class View(_Plays):
         from palladion.theme.default import current_theme
         from palladion.three_d.camera import Camera
 
-        window = None
-        if isinstance(through, Camera):
+        window = stage = None
+        if isinstance(through, Stage):
+            stage = through
+        elif isinstance(through, Camera):
             if camera is not None:
                 raise TypeError("P.View(camera, camera=...): one camera")
             camera = through
         elif isinstance(through, Mobject):
             window = through
         elif through is not None:
-            raise TypeError(f"P.View takes a P.Camera, or an object whose place it shows, not {type(through).__name__}")
+            raise TypeError(f"P.View takes a P.Camera, a P.Stage or an object whose place it shows, not {type(through).__name__}")
         if camera is not None and not isinstance(camera, Camera):
             raise TypeError(f"P.View(camera=): a P.Camera, not {type(camera).__name__}")
         if camera is not None and window is not None:
@@ -116,7 +122,7 @@ class View(_Plays):
         full = 2 * float(theme.frame_x_radius), 2 * float(theme.frame_y_radius)
         if width is not None and height is not None:
             ratio = width / height
-            if camera is None and window is None and abs(ratio * full[1] / full[0] - 1) > 1e-6:
+            if camera is None and window is None and stage is None and abs(ratio * full[1] / full[0] - 1) > 1e-6:
                 raise ValueError("P.View(): the scene's own picture keeps its proportions: give a height or a width. For a part of it, "
                                  "give the part first: P.View(P.Rectangle(...), width=, height=)")
         elif window is not None:
@@ -138,7 +144,7 @@ class View(_Plays):
         says = {k: v for k, v in says.items() if v is not None}
         outline = window is not None and _is_outline(window)
         out = (window,) if exclude is None and outline else () if exclude is None else _objects(exclude, "exclude")
-        self.seeing = Seeing(camera, window, only, out, ratio, call_site())
+        self.seeing = Seeing(camera, window, stage, only, out, ratio, call_site())
         self.playing = Playing.of(TheScene(), self._what, **says)
         if self.playing.loop and trim is None:
             raise ValueError("P.View(loop=): the scene has no end yet: say which seconds of it go round, trim=(2, 4)")
@@ -151,8 +157,20 @@ class View(_Plays):
         else:
             self.set_points_as_corners([(-x, -y, 0), (x, -y, 0), (x, y, 0), (-x, y, 0), (-x, -y, 0)])
         shown = Footage(view=Seen(), label=repr(self))
-        shown.playing, shown.seeing, shown.live = self.playing, self.seeing, not says
+        shown.playing, shown.seeing, shown.live, shown.shown_by = self.playing, self.seeing, not says, self
         self._shows(ImagePaint(None, footage=shown, type_name="View").add(shown), 2 * x, 2 * y)
+
+    def _stage(self) -> Stage | None:
+        """The stage that it sees."""
+        s = self.seeing
+        return s.stage or next((x for m in (s.window, *(s.only or ())) if m is not None and (x := _stage.of(m)) is not None), None)
+
+    def _camera(self):
+        """What it is seen by, where that is not the scene's own."""
+        if self.seeing.camera is not None or self.seeing.window is not None:
+            return self.seeing.camera
+        stage = self._stage()
+        return stage.camera if stage is not None and stage._deep() else None
 
     @property
     def time(self):
@@ -174,15 +192,18 @@ class View(_Plays):
             p, node = live.get_center(), seen_node(vars(of).get("_real", of))
             a, b, c, d, e, f = (node.read_seen(i, through=shown) for i in range(6))
             x, y, high = a * p[0] + c * p[1] + e, b * p[0] + d * p[1] + f, _full_height()
-        elif seeing.camera is not None:
+        elif (camera := self._camera()) is not None:
             from palladion.three_d.camera import _seen_point
 
-            x, y, _ = seeing.camera._in_frame(_seen_point(of))
+            x, y, _ = camera._in_frame(_seen_point(of))
             high = _full_height()
         elif seeing.window is not None:
             p = as_point(of, "project")
             cx, cy, high = _framed(seeing, seeing.window.live)
             x, y = p[0] - cx, p[1] - cy
+        elif self._stage() is not None:
+            p = as_point(of, "project")
+            x, y, high = p[0], p[1], _full_height()
         else:
             raise NotImplementedError("project(point): of a view of the scene's own picture, name the object: `inset.project(well)`")
         u, v = x / (high * seeing.ratio) + 0.5, y / high + 0.5
@@ -229,14 +250,42 @@ def _framed(seeing: Seeing, box) -> tuple:
 
 
 # -- before the scene is handed over ------------------------------------------------------------------------------------
-def cameras(scene) -> list:
-    """The cameras of the views that the scene holds or its timeline brings."""
-    out, seen = [], set()
-    for h in () if not _ANY[0] else [*scene._handles, *scene._timeline_handles()]:
-        for m in h.get_family():
-            if id(m) in seen or not isinstance(m, View):
+def _all(handles) -> list[View]:
+    """The views among what a scene holds, and those that stand on the stages which these show."""
+    out, seen, left = [], set(), list(handles)
+    while left:
+        for m in left.pop().get_family():
+            if id(m) in seen:
                 continue
             seen.add(id(m))
+            if isinstance(m, View):
+                out.append(m)
+                if (stage := m._stage()) is not None:
+                    left.append(stage)
+    return out
+
+
+def settle(scene) -> None:
+    """Before the scene is handed over: the stages that it has to do with are on it, each with the cameras it is seen by."""
+    views = _all([*scene._handles, *scene._timeline_handles()]) if _ANY[0] else []
+    for stage in _stage.used(scene, views):
+        if not any(m is stage for m in scene._handles):
+            scene._handles.append(stage)
+        for v in views:
+            if v._stage() is stage and (camera := v._camera()) is not None:
+                if camera is scene.__dict__.get("_camera_handle"):
+                    raise ValueError(f"{v!r}: it sees a stage through the scene's own camera: give it another, or `cell.camera`")
+                stage._holds(camera)
+    if others := _cameras(scene, views):
+        scene.camera._posed = True  # among several the package names the scene's own
+        scene._handles.extend(c for c in (scene.camera, *others) if not any(m is c for m in scene._handles))
+
+
+def _cameras(scene, views: list) -> list:
+    """The cameras of the views of the scene itself."""
+    out = []
+    for m in views:
+        if m._stage() is None:
             camera = m.seeing.camera
             if camera is not None and camera is not scene.__dict__.get("_camera_handle") and not any(c is camera for c in out):
                 if camera._scene is not None:
@@ -246,31 +295,45 @@ def cameras(scene) -> list:
 
 
 # -- in the compile -----------------------------------------------------------------------------------------------------
+def in_world(room: Node):
+    from palladion.timeline.view import in_world
+
+    return in_world(room, cameras=False)
+
+
 def views(root: Node) -> list[Footage]:
     from palladion.timeline.view import _subtree
 
     return [n for n in _subtree(root) if isinstance(n, Footage) and "seeing" in vars(n)] if _ANY[0] else []
 
 
-def place(scene, compiler) -> list[Group]:
-    """Writes what each view on the scene sees, by its nodes. The frames of those that have one."""
+def place(scene, compiler) -> tuple[list[Group], list[Group]]:
+    """Writes what each view on the scene sees, by its nodes. The frames of those that have one: of the scene, and of a stage."""
     root = scene.core.root
-    frames = []
+    frames, beside = [], []
     own = scene.__dict__.get("_camera_handle")
+    _stage.hide(root)
     for n in views(root):
-        s = n.seeing
+        s, shown = n.seeing, n.shown_by
         v = n.view = Seen()
         high = float(scene.core.frame_size[1])
-        if s.camera is not None and s.camera is not own:
-            v.camera = s.camera.node
-            scene.core.camera = scene.camera.node
-        if s.camera is not None or s.window is not None:
+        stage, camera = shown._stage(), shown._camera()
+        room = root if stage is None else stage.node
+        for m in (s.window, *(s.only or ()), *s.exclude) if stage is not None else ():
+            if m is not None and _stage.of(m) is not stage and any(_attached(x, root) for x in family_nodes([m], "P.View")):
+                raise DiagnosticError("VIEW_INVALID", f"{shown!r} shows {stage!r}, and {m!r} is not on it: a view sees one stage, or the scene",
+                                      *s.site[:2])
+        if camera is not None and camera is not own:
+            v.camera = camera.node
+            if stage is None:
+                scene.core.camera = scene.camera.node
+        if camera is not None or s.window is not None or stage is not None:
             v.size = high * s.ratio, high
-        if s.only is not None:
-            v.only = _nodes(compiler, s.only, root)
+        if s.only is not None or stage is not None:
+            v.only = _nodes(compiler, s.only, root, room) if s.only is not None else (room,)
             if not v.only:
                 raise DiagnosticError("VIEW_INVALID", "P.View(only=...): nothing of what it is to show is in the scene", *s.site[:2])
-        v.but = _nodes(compiler, s.exclude, root)
+        v.but = _nodes(compiler, s.exclude, root, room)
         if s.window is not None:
             there = any(_attached(x, root) for x in family_nodes([s.window], "P.View"))
             x, y, h = _framed(s, s.window.live if there else s.window)
@@ -278,8 +341,11 @@ def place(scene, compiler) -> list[Group]:
             v.frame = Group(type_name=FRAME_TYPE)
             v.frame.site = s.site
             v.frame.scale, v.frame.translation, v.frame.stroke_scale = (k, k, 1.0), (-k * x, -k * y, 0.0), k
-            frames.append(v.frame)
-    return frames
+            (frames if stage is None else beside).append(v.frame)
+            if stage is not None and (found := in_world(room)) is not None:
+                raise DiagnosticError("VIEW_UNSUPPORTED", f"P.View(window) enlarges a part of a drawn picture, and {stage!r} holds {found[1]}: "
+                                      "look at it through a camera, P.View(cell, camera=P.Camera(look_at=..., distance=...))", *s.site[:2])
+    return frames, beside
 
 
 def _attached(n: Node, root: Node) -> bool:
@@ -288,8 +354,8 @@ def _attached(n: Node, root: Node) -> bool:
     return n is root
 
 
-def _nodes(compiler, handles: tuple, root: Node) -> tuple:
-    """The nodes on the scene that stand for `handles`: theirs, those of what takes the place of one of them or draws it meanwhile, and
+def _nodes(compiler, handles: tuple, root: Node, room: Node) -> tuple:
+    """The nodes on the scene, or in the `room` of a stage, that stand for `handles`: theirs, those of what takes the place of one of them or draws it meanwhile, and
     of what is made about one."""
     from .world import _about, _above, _below
 
@@ -317,8 +383,8 @@ def _nodes(compiler, handles: tuple, root: Node) -> tuple:
         for new, old in pairs:
             if any(held(n) for n in family_nodes([old], "P.View")):
                 more = take(new) or more
-        for n in root.children:
-            if not held(n) and not isinstance(n, Tracker) and not any(id(b) in of for b in _below(n)) and _about(n, of):
+        for n in room.children:
+            if n.__dict__.get("space") is None and not held(n) and not isinstance(n, Tracker) and not any(id(b) in of for b in _below(n)) and _about(n, of):
                 of[id(n)] = True
                 out.append(n)
                 more = True
