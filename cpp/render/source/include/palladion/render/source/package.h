@@ -10,8 +10,10 @@
 #include <memory>
 #include <mutex>
 #include <optional>
+#include <set>
 #include <span>
 #include <string>
+#include <tuple>
 #include <vector>
 
 #include "palladion/graph/today.h"
@@ -135,6 +137,30 @@ struct OverlayStores {
   std::size_t bytes() const;  // held now
 };
 
+// The frames of a job whose shutter is drawn as a picture for each of its steps, where two views would do (view3d/shutter.h),
+// and why: what crosses such a frame fast shows as a row of separate things. Only frames that are drawn are described, so those
+// that a job finds stored aren't among them. Any thread.
+class InSteps final {
+ public:
+  InSteps() = default;
+  // One shot's, whose frames `of` has under its name; both may be nothing.
+  InSteps(std::shared_ptr<InSteps> of, std::string shot) : of_(std::move(of)), shot_(std::move(shot)) {}
+  void add(const std::string& why, std::size_t steps, const std::string& frame);
+  // A warning for each reason, once.
+  void tell(ir::Diagnostics&);
+
+ private:
+  struct Frames {
+    std::size_t steps = 0;
+    std::set<std::tuple<std::string, std::size_t, std::string>> names;  // shot, length and name of a frame, which may be made more than once
+  };
+  void add(const std::string& why, std::size_t steps, const std::string& shot, const std::string& frame);
+  const std::shared_ptr<InSteps> of_;
+  const std::string shot_;
+  std::mutex mutex_;
+  std::map<std::string, Frames> why_;
+};
+
 // From a frame's description to what the loop draws of it: its graph, the plan of that, and what its nodes read on the
 // CPU. The one way there, for a package's frames (PackageSource) and for a description that no package gave, such as a
 // closed-form fixture's (tests/closedform.cpp). Any thread.
@@ -144,7 +170,7 @@ class FrameMaker final {
   FrameMaker(std::shared_ptr<const graph::RegistrySnapshot> registry, std::shared_ptr<const graph::ResolvedPreset> preset,
              std::shared_ptr<loop::ResidentStore> store, graph::TodayRoots roots, ViewBounds bounds = ViewBounds::Whole,
              OverlayStores kept = {}, std::shared_ptr<graph::PlanMemo> plans = {},
-             std::shared_ptr<const graph::ResolvedPreset> flat = {}, Kept whose = Kept::All);
+             std::shared_ptr<const graph::ResolvedPreset> flat = {}, Kept whose = Kept::All, std::shared_ptr<InSteps> in_steps = {});
 
   // `name`: the frame to a person. `describe` gives its description, or null or an error in the diagnostics.
   // `resources`: the content that the description names by hash. `brought`: the code of its own that it is drawn by.
@@ -166,6 +192,7 @@ class FrameMaker final {
   const graph::TodayRoots roots_;
   const ViewBounds bounds_;
   const Kept whose_;
+  const std::shared_ptr<InSteps> in_steps_;  // null: nobody asks
   const std::shared_ptr<graph::PlanMemo> plans_;  // the caller's for several sources, or its own
   // The caller's, or made with this, because several workers describe at once. One reuse, since a source is one stream.
   std::shared_ptr<coverage2d::OutlineStore> outlines_;
@@ -198,7 +225,7 @@ class PackageSource final : public loop::JobSource {
                 ViewBounds bounds = ViewBounds::Whole, Positions positions = Positions::Runs,
                 std::span<const ir::Hash> keys = {}, OverlayStores kept = {},
                 std::shared_ptr<graph::PlanMemo> plans = {}, std::shared_ptr<const graph::ResolvedPreset> flat = {},
-                Kept whose = Kept::All);
+                Kept whose = Kept::All, std::shared_ptr<InSteps> in_steps = {});
 
   // The positions of `frames` where their keys say which are equal, with nothing opened: `duration` is the scene's.
   static std::vector<scene::OpenedScene::Run> runs_of(std::span<const std::int64_t> frames, std::span<const ir::Hash> keys,

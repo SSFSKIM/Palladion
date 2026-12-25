@@ -164,7 +164,7 @@ class LoopPictures final : public PicturePath {
     if (mixed_.empty()) {
       auto s = std::make_shared<source::PackageSource>(scene(), std::move(frames), by.registry, by.preset, store, roots,
                                                        source::ViewBounds::Whole, source::Positions::Frames,
-                                                       std::span<const ir::Hash>{}, by_.g.overlay, nullptr, by.flat, by.kept);
+                                                       std::span<const ir::Hash>{}, by_.g.overlay, nullptr, by.flat, by.kept, by_.in_steps);
       const std::uint32_t positions = s->positions();
       return {std::move(s), positions};
     }
@@ -181,7 +181,7 @@ class LoopPictures final : public PicturePath {
         }
         return it->second;
       }));
-    source::FilmSource::With with{.registry = by.registry, .preset = by.preset, .flat = by.flat, .store = store, .roots = roots, .kept = by_.g.overlay, .whose = by.kept};
+    source::FilmSource::With with{.registry = by.registry, .preset = by.preset, .flat = by.flat, .store = store, .roots = roots, .kept = by_.g.overlay, .whose = by.kept, .in_steps = by_.in_steps};
     auto s = std::make_shared<source::FilmSource>(std::move(shots), std::move(with), std::vector{std::move(all)});
     const std::uint32_t positions = s->positions();
     return {std::move(s), positions};
@@ -281,6 +281,7 @@ class LoopPictures final : public PicturePath {
       });
     }
     by_.refuse_on_errors();
+    by_.in_steps->tell(d);
     return stats;
   }
 
