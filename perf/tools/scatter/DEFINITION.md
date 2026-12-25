@@ -25,7 +25,7 @@ In place of `d/π · (light)` the matte part sends from `x`
 
 `H(y) = ∫ light(y, l) · open(y, l) · max(n(y)·l, 0) dl` over the half sphere of `y`, and `S(x)` the mean of `W · H(y)` over **ways** that begin at `x`:
 
-1. *In.* The way goes in from `x` in a direction spread by the cosine about `−n(x)`. `W = 1`. All its numbers (`a`, `σ`, `g`) are those of `x`, to its end *(choice: a spot of colour stays the colour that was painted, as in Cycles and in Disney's walk; light from beside it is not tinted by where it came in)*.
+1. *In.* The way goes in from `x` in a direction spread by the cosine about `−n(x)`. `W = 1`. All its numbers (`a`, `σ`, `g`) are those of `x`, to its end *(choice: a spot of colour stays the colour that was painted, as in Cycles; light from beside it is not tinted by where it came in)*.
 2. *Inside* it flies a distance `t` of density `σ e^(−σ t)`. If it meets nothing on that stretch, there is a meeting: `W` is multiplied by `a`, and the way goes on in a direction by Henyey and Greenstein's function of `g`. Then again.
 3. *Out.* Where the stretch meets the body's own surface from within, at `y`, it ends, and takes `H(y)` there. Nothing is thrown back inside and nothing is bent *(choice, see below)*.
 4. *Where it meets another surface within the body:* a solid without an inside (a bone, a vessel) sends the way back by the cosine about its normal, `W` times that solid's `d`; what is see-through lets it pass by `1 − opacity` and does this by its opacity. Another body it enters as in 1, and goes on with that body's numbers until it leaves it, then with its own again. Display-referred things are not met.
@@ -38,7 +38,7 @@ In place of `d/π · (light)` the matte part sends from `x`
 - **As `ℓ → 0` it becomes the matte surface** with `d = C (1 − m)`, exactly. So a body far away, or one with an `ℓ` far under a pixel, is an ordinary surface, and the engine may draw it as one.
 - *`x` within the pixel, lens and shutter* is averaged as for any surface.
 
-**The border (choice).** What light does at a real border is left out: part of what comes from within is thrown back, and what enters at a slant is bent. `C` then would no longer be the colour seen, by up to a third, and an author would tune it by eye. Hyperion, Cycles by default and OpenPBR's own formula for `a` make the same choice. The gloss on top is the surface's own, and the inside gets what the gloss leaves, `1 − E(v)`, once, as the matte part does. It is wrong for a body that one sees into (cloudy glass, a boiled sweet, clear gel); those are clear solids with something in them, and come with refraction.
+**The border (choice).** What light does at a real border is left out: part of what comes from within is thrown back, and what enters at a slant is bent. `C` then would no longer be the colour seen but a lighter one than that, and an author would tune it by eye. Cycles' random walk makes the same choice, and OpenPBR's formula for `a` assumes it. The gloss on top is the surface's own, and the inside gets what the gloss leaves, `1 − E(v)`, once, as the matte part does. It is wrong for a body that one sees into (cloudy glass, a boiled sweet, clear gel); those are clear solids with something in them, and come with refraction.
 
 ### A sheet
 
