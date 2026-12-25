@@ -154,8 +154,7 @@ Asking askingOf(uint2 p, Surface f) {
     bool leans;
     float open;
     const LitRound at = { t.roundRest, t.part, t.a, t.b, t.roundRoom, 0u };
-    Round round = roundIn(at, int2(p), f, false, 0.0);
-    if (allOpen(round) && round.part.w >= .997) return o;
+    Round round = roundIn(at, int2(p), f, false, 0.0);  // which can't say that nothing stands in a narrow lobe's way
     const Scattering s = scatteringOf(camera(), nullptr, f, int2(p), d, leans, open);
     if (wearsShader(d)) return o;  // what a package's shader makes of it is not known here
     const Lobe lobe = lobeOf(s);
@@ -305,7 +304,7 @@ Mirrors mirrorsOf(Scattering s, float3 flat) {
 // How thickly the ways that wayOf takes lie about one, `slope` half way to it; and what the surface mirrors of the light along it,
 // as far as that is more than wayOf's `share` for one way.
 float densityOf(Mirrors m, float3 slope) {
-    const float d = slope.z * slope.z * (m.a2 - 1.0) + 1.0;
+    const float d = slope.z * slope.z * m.a2 + dot(slope.xy, slope.xy);  // the usual form's 1 is lost beside a mirror's a2
     return m.a2 / (3.14159265 * d * d) / ((1.0 + m.mine) * 4.0 * m.eye.z);
 }
 // One by the visible normals; `share` is what the surface mirrors of the light along it, without what bounces more than once.
