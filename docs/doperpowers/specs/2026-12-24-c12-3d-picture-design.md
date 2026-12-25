@@ -92,6 +92,15 @@ About half of what light adds is not light: its surfaces, shading and lookup are
 
 *Whole lit frames since* (#1002 on the 51st's line, L4, 1080p, blurred, 14 s of drawing before the time that counts; still two views): `gearbox` 18.1 ms, `classroom` 6.4, `disc_method` 4.5. The driver compiles busy kernels a second time some seconds after a process starts, so rows from short processes, those above among them, may be off by 5 to 50% in single passes.
 
+| ms, #1002, by pass (`gpu-driven-rendering`) | `gearbox` | `classroom` | `disc_method` |
+|---|---:|---:|---:|
+| Lamps' shares, both views | 7.5 | 1.3 | .6 |
+| Sky and fill, both views | 4.6 | 2.3 | 1.3 |
+| Everything else | 5.9 | 2.8 | 2.5 |
+| *Mean over 40 frames, the sky's key views included* | 18.6 | **7.8** | 4.4 |
+
+**A row counts as the mean over a film, key views included:** one of the sky's takes 15 to 30 ms, which a table of a median frame doesn't show. *What brings the two dear rows down* (3d-light, whose two agents hold them; guesses until timed): moving things read the key views too, and those are read at every fourth pixel; glass is asked apart; the second view goes. That comes to 1.0 to 1.3 ms of sky and 3.6 of lamps in `gearbox`, .7 to .9 and 1.0 in `classroom`. For the rest of the way, **a key view keeps the lamps' shares as well:** all, none or ask, for what rests under a resting lamp, so that rays go only to the edge of a shadow and to what a mover can reach. How many pixels that leaves is counted first.
+
 **The picture has a floor beside this budget (the owner, 2026-12-24).** Speed and quality are improved together, by better engineering, and neither is bought with the other: a form that is faster because the picture gets visibly worse isn't an improvement. So no row reaches its time by going below its floor. **The floor: at normal size and in motion, nobody notices a difference from the exact picture.**
 
 | Row | Judged against | Known today |
