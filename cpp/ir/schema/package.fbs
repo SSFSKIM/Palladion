@@ -763,7 +763,8 @@ table FormLamp {
 ///   (t + grain h max(1 - 4 t^2, 0)) / w,
 /// and what the casters take together, T, counts as
 ///   A clamp((v + torn grain h (1 - 4 v^2)) / w + 1/2, 0, 1),     v = min(T / A - 1/2, 1/2),
-/// A how much of them is there: the mean by what each takes, no less than T. The strokes are then read at
+/// A how much of them is there: with s what a capsule would take if its caster were all there and a how much of it is, the
+/// sum of a^2 s over that of a s, no less than T, and 1 where nothing is taken. The strokes are then read at
 /// every place by itself, their numbers those of the image's pixel that it lies in, and what is seen of the paint is the
 /// mean of its colours over the pixel's places. (A `torn` near 0 needn't come near what 0 gives to the last bit: strokes are
 /// read once a pixel there, smoothed.)
