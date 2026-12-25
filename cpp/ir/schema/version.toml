@@ -52,6 +52,8 @@
 # 59: numbers on a grid: SampledField with its FieldAxis, SampleTime, a shader's field that reads one (ShaderTexture.column,
 #     ShaderFieldType.Field1 to Field3), and columns of 16-bit floats (ColumnData.halves).
 #     A formula reads one (ExprOp.Field).
-# (60, given when it lands: the lens of a frame's camera: CameraStep.shift, aperture, focus. A snapshot's alone: packages of 59 are read.)
+# 60: light and mist in the air of a 3D scene: Density with its DensityKind, and Strength.
+# (61, given when it lands: the lens of a frame's camera: CameraStep.shift, aperture, focus. A snapshot's alone. Until then 59 stands below, so
+#  that the packages at hand are read.)
 version = 59
-fingerprint = "6c8709a0c491704582a24a99b2149a9eb888c762a5d27fcfef538ede2dbd3df9"
+fingerprint = "5c01e6f5ed8507844ad946f8977fdbe1ae0b0fc6f400638c99f79791aa0c311d"

@@ -123,6 +123,14 @@ Bytes bytes(const FrameData& f) {
          (lobes(f) ? light::lobe_table().size_bytes() : 0);
 }
 
+bool whole(const FrameData& f) { return needs_lit(*f.source->scene3); }
+WholeAt whole_at(const FrameData& f, Bytes records) {
+  WholeAt out;
+  out.lamps = U(records + sizeof(SurfaceCamera));
+  if (lobes(f)) out.lobes = U(records + bytes(f) - light::lobe_table().size_bytes());
+  return out;
+}
+
 void put(const FrameData& f, U k, U light, U width, std::byte* to) {
   const auto& cameras = f.source->view->steps;
   const SurfaceCamera camera = surface_camera(cameras[std::min<std::size_t>(k, cameras.size() - 1)], f.width, f.height, (width - f.width) / 2);
@@ -174,7 +182,7 @@ std::vector<Bytes> head(const RecordContext& c, const gpu::PassEncoder& e, const
     }
     return out;
   };
-  if (!in.at(Seen).empty()) lit.surfaces = surfaces(Seen, 0);
+  if (std::ranges::contains(c.tmpl.uses, SlotRef::input(Seen, 0, SurfacesRest), &UseTemplate::slot)) lit.surfaces = surfaces(Seen, 0);  // engine.shutter.glass reads their raster alone
   lit.shares = shares(Shares, 0, U(in.at(Shares).size()));
   if (!in.at(AllRound).empty()) lit.around = round(AllRound, 0);
   // A kind that has these ports and others of its own (engine.shutter's glass) has something else there.
@@ -265,6 +273,7 @@ void register_lit_kind(Registry& r) {
     PortDecl textures;
     textures.name = "textures", textures.list = true;
     m.inputs = {view->inputs.at(0), seen, textures};
+    m.reuse = Reuse::Frame;  // read by the places of the surfaces' records, which lie otherwise once they are found again
     require(r.add_kind(std::move(m), &error));
   }
 }

@@ -8,7 +8,8 @@
 //             (tile_class.slang), from the lists that shutter_tiles.slang's kernels have made. csAlong has no moments, but one read
 //             for each column of texels that the way crosses. With BARE they have no code for an overlay
 //   csCards   (view3d/moment_cards.slang) before the tiles are sorted: says of each what it has of the cards that are read as
-//             pictures; csCovered, csAmong where nothing but cards is seen, and where something of the views may lie before one
+//             pictures; csCovered where nothing but cards is seen; csAmong where something of the views may lie before one
+//             (shutter_among.slang), csAmongStill where nothing moves there either
 //   csOver, csOverGlass   the pixels under an overlay that is another one at another step: each step's over its own light
 //   csSearch, csCount, csOpen   (MOTION, engine.shutter.motion's and engine.shutter.need's) which tiles want what lies under the nearest surfaces, before
 //             any light is asked for, and their list
@@ -262,8 +263,9 @@ void csCards(uint3 id : SV_DispatchThreadID) {
         }
     }
     if (last == ~0u) return;
-    // Close together as far as eight go; what goes faster is a wider smear, which hides wider steps.
-    const uint least = uint(clamp(ceil(min(farthest / g.p->close, max(float(kMoments), farthest / g.p->apart))), 1.0, 64.0));
+    // Close together as far as eight go, half as far as a view's instants, of which there are two at least: a line that goes
+    // by a pixel is not as sharp as one at rest. What goes faster is a wider smear, which hides wider steps.
+    const uint least = uint(clamp(ceil(min(2.0 * farthest / g.p->close, max(float(kMoments), farthest / g.p->apart))), 1.0, 64.0));
     const uint n = least == 1u ? 1u : 2u << firstbithigh(least - 1u);
     const CardTile kind = last >= ranks.x ? CardTile::AMONG : hides ? CardTile::COVER : CardTile::OVER;
     cards->tiles[tile] = CardWord(kind, n, farthest < kStill, last + 1u).word;
@@ -851,17 +853,10 @@ void lightUnder(ViewRef r, float2 at, Over over, Layer layer, float near, out fl
 }
 #if defined(GIVEN) || defined(BARE) || defined(POSED)  // such a frame's cards are all in its views; and no tile that has some is bare
 static const bool kCards = false;
-void lightAmong(uint v, uint2 xy, uint tile, float t, float2 at, Over over, Layer layer, uint seen, float near, out float4 c, out float3 d) { c = float4(0), d = float3(0); }
 Samples samplesAmong(uint2 xy, uint tile) { return samplesOf<false>(xy); }
 #else
 static const bool kCards = true;
 // ---- cards that something of the views may lie before
-// One card at a pixel of the picture. A function that stays one: the kernels ask in two places, and it is most of them.
-[noinline]
-float4 cardAt(uint k, uint2 pixel, float t, bool still) {
-    CardReader card = CardReader(cardsOf(), k);
-    return card.time(cardsOf(), pixel, t, still);
-}
 // What the cards up to a rank show, and what they let through: at up to four ranks. Of a fifth, as at the next one before.
 struct CardsTo {
     uint4 rank;  // ~0: none
@@ -891,7 +886,8 @@ struct CardsTo {
             [ForceUnroll] for (uint i = 0; i < 4u; ++i) of[i] = here[i] ? sum : of[i];
             open = open & !here;
             if (!any(open)) break;
-            const float4 v = cardAt(k, xy - g.p->margin, t, word.still());
+            CardReader card = CardReader(cards, k);
+            const float4 v = card.time(cards, xy - g.p->margin, t, word.still());
             sum = float4(sum.xyz + sum.w * v.xyz, sum.w * (1.0 - v.w));
         }
         [ForceUnroll] for (uint i = 0; i < 4u; ++i) of[i] = open[i] ? sum : of[i];
@@ -913,73 +909,6 @@ void cardsBefore(CardsTo cards, uint rank, float share, bool covered, uint glass
     }
     a = all_.w * a + float4(share * all_.xyz, 0);
     b *= all_.w;
-}
-// lightUnder's with the cards at `t`. A texel of the views is of up to two things, each among the cards at its own rank.
-// `seen`: the view that a found layer's nearness is of.
-void lightAmong(uint v, uint2 xy, uint tile, float t, float2 at, Over over, Layer layer, uint seen, float near, out float4 c, out float3 d) {
-    const ViewRef r = g.views[v];
-    const CardsRef::View among = cardsRef()->views[v];
-    Cards* all_ = cardsOf();
-    const Cubic q = cubicAt(at);
-    if (over == Over.Own)
-        for (uint j = 0; j < 4u; ++j) near = max(near, r.near0.Load(texel(q, 5u + (j & 1u) + 4u * (j >> 1u))).x);
-    CardsTo cards = CardsTo();
-    float front = over == Over.Found ? near : 0.0;
-    if (over == Over.Own)
-        for (uint j = 0; j < 16u; ++j) {
-            const float its = r.near1.Load(texel(q, j)).x;
-            if (its > 0.0 && its < near) front = max(front, its);
-        }
-    uint glass = kRankMask;
-    if (front > 0.0) {
-        glass = cardRankOf(all_, over == Over.Found ? seen : min(v, 1u), front);
-        cards.ask(glass);  // first, for it has to have its place
-    }
-    // The nearest pixels first, since there may be more ranks than have a place: beside a slope each pixel has another one.
-    const uint turned = (at.x - floor(at.x - 0.5) >= 1.0 ? 3u : 0u) | (at.y - floor(at.y - 0.5) >= 1.0 ? 12u : 0u);
-    for (uint n = 0; n < 16u; ++n) {
-        const uint j = (n < 8u ? 0xb874a965u >> 4u * n : 0xfc30ed21u >> 4u * (n - 8u)) & 15u ^ turned;
-        if (abs(weight(q, j)) < 1.0 / 1024.0) continue;
-        const uint two = among.ranks.Load(texel(q, j));
-        cards.ask(two & kRankMask), cards.ask(two >> kRankBits & kRankMask);
-    }
-    cards.walk(xy, tile, t);
-    Read sum = reading();
-    for (uint j = 0; j < 16u; ++j) {
-        const int3 on = texel(q, j);
-        float4 a = r.ow.Load(on);
-        float3 b = float3(0);
-        if (!oneLight()) b = r.s.Load(on).xyz;
-        apart(a, b);
-        bool covered = over == Over.Found && r.near0.Load(on).x <= near;
-        if (over == Over.Own) {
-            const float its = r.near1.Load(on).x;
-            covered = its > 0.0 && its < near;
-            if (covered) {
-                float4 display = float4(0);
-                if ((g.flags & DISPLAY_GLASS) != 0u) display = r.display.Load(on);
-                layer = layerOf(r.glass.Load(on), display);
-            }
-        }
-        const uint two = among.ranks.Load(on), first = two & kRankMask, second = two >> kRankBits & kRankMask;
-        float4 near4 = float4(0);
-        float3 near3 = float3(0);
-        float share = 0.0;
-        if (first != second) {
-            const float4 f = among.front.Load(on);
-            share = 0.25 * float(two >> 2u * kRankBits);
-            if (f.w > 0.0) near4.w = share, near3 = f.xyz;
-            else near4.xyz = f.xyz;
-            a = max(a - near4, float4(0)), b = max(b - near3, float3(0));
-        }
-        for (uint part = first == second ? 1u : 0u; part < 2u; ++part) {
-            if (part == 0u) cardsBefore(cards, first, share, covered, glass, layer, near4, near3);
-            else cardsBefore(cards, second, 1.0 - share, covered, glass, layer, a, b);
-        }
-        a += near4, b += near3;
-        add<true>(sum, q, j, a, b);
-    }
-    close<true>(sum, c, d);
 }
 // A pixel over which nothing moves, by its samples, each among the cards; `samplesOf` with them.
 Samples samplesAmong(uint2 xy, uint tile) {
@@ -1051,62 +980,68 @@ struct CardsOver {
 #ifdef POSED
 #include "shutter_pose.slang"
 #else
-// A pixel's light at `t`, which is of view k's part of the shutter. False: both views hide it (never with `again`).
-bool lightAt<let kind : uint, let again : bool>(uint k, uint tile, uint2 xy, float2 at, float t, inout Starts starts, inout bool moved, out float4 c, out float3 d) {
+// What the views show at a pixel at `t`, which is of view k's part of the shutter: where view `v` has the solid surface, and the transparent layer
+// over that. False: both views hide it (never with `again`).
+struct Found { uint v, seen; float2 at; Over over; Layer layer; float near; };
+bool findAt<let kind : uint, let again : bool>(uint k, uint tile, float2 at, float t, inout Starts starts, inout bool moved, out Found to) {
+    const ViewRef r = g.views[k];
+    const bool one = kind == AMONG_CARDS && onlyFirst(tile);
+    uint from = k, fromGlass = k;
+    Hit hit = {at - past(r, t) * starts.here, 0.0, starts.here};
+    if (!one) hit = place<0, again>(k, tile, at, t, starts.own, starts.solid, starts.here, from);
+    moved = moved || from != k || any(abs(hit.motion) > kStill);
+    to.v = from, to.seen = k, to.at = hit.at, to.over = Over.Nothing, to.near = kNone;
+    to.layer = {float4(0), float3(0), 1.0};
+    if (!again && from == 2u) return false;
+    // csHiddenGlass and csOverGlass come to tiles that no transparent layer reaches too: those have the solid light alone.
+    if ((kind != GLASS && kind != AMONG_CARDS) || (g.kinds[tile] & kSees) == 0u) return true;
+    if (one) {
+        to.over = Over.Own;  // which is each pixel's own, as it goes with what is under it
+        to.near = 1e30;
+        return true;
+    }
+    const Hit on = place<1, again>(k, tile, at, t, starts.ownGlass, starts.glassy, starts.hereGlass, fromGlass);
+    moved = moved || fromGlass != k || any(abs(on.motion) > kStill);
+    to.seen = fromGlass, to.near = on.near;
+    // A turn for each view, since a texture's handle has to be the same for every thread that uses it. In a loop, and not
+    // a branch for each, the reads are compiled once: they are most of what these kernels take to compile.
+    if (on.near != kNone) {
+        bool none = false;
+        [loop] for (uint v = 0; v < g.p->views; ++v) {
+            if (v != fromGlass) continue;
+            const ViewRef of = g.views[v];
+            const Shares q = sharesOf(of, bilinear(on.at), on.near);
+            float4 display = float4(0);
+            if ((g.flags & DISPLAY_GLASS) != 0u) display = read(of.display, q);
+            to.layer = layerOf(read(of.glass, q), display);
+            none = q.none;
+        }
+        to.over = none && from != 2u ? Over.Own : Over.Found;
+        if (to.over == Over.Own) to.near = 1e30;
+    } else if (from != 2u) {
+        to.over = Over.Own;
+        to.near = nearAt<0>(r, at);
+    }
+    return true;
+}
+// A pixel's light then.
+bool lightAt<let kind : uint, let again : bool>(uint k, uint tile, float2 at, float t, inout Starts starts, inout bool moved, out float4 c, out float3 d) {
     const ViewRef r = g.views[k];
     c = float4(0);
     d = float3(0);
-    const bool one = kind == AMONG_CARDS && onlyFirst(tile);
-    if (kind == PLAIN || kind == ALONG_GLASS || (kind != AMONG_CARDS && (g.kinds[tile] & kOne) != 0u)) {
+    if (kind == PLAIN || kind == ALONG_GLASS || (g.kinds[tile] & kOne) != 0u) {
         moved = moved || any(abs(starts.here) > kStill);
         const float2 place = at - past(r, t) * starts.here;
         if (kind == GLASS) lightUnder(r, place, Over.Whole, {float4(0), float3(0), 1.0}, 0.0, c, d);
         else lightOf<kind == ALONG_GLASS>(r, place, c, d);
         return true;
     }
-    uint from, fromGlass = k;
-    Hit hit = {at - past(r, t) * starts.here, 0.0, starts.here};
-    if (one) from = k;
-    else hit = place<0, again>(k, tile, at, t, starts.own, starts.solid, starts.here, from);
-    moved = moved || from != k || any(abs(hit.motion) > kStill);
-    if (!again && from == 2u) return false;
-    Hit on = {at, kNone, float2(0)};
-    // csHiddenGlass and csOverGlass come to tiles that no transparent layer reaches too: those have the solid light alone.
-    const bool sees = (kind == GLASS || kind == AMONG_CARDS) && (g.kinds[tile] & kSees) != 0u;
-    if (sees && !one) {
-        on = place<1, again>(k, tile, at, t, starts.ownGlass, starts.glassy, starts.hereGlass, fromGlass);
-        moved = moved || fromGlass != k || any(abs(on.motion) > kStill);
-    }
-    // A turn for each view, since a texture's handle has to be the same for every thread that uses it. In a loop, and not
-    // a branch for each, the reads are compiled once: they are most of what these kernels take to compile.
-    Over over = Over.Nothing;
-    Layer layer = {float4(0), float3(0), 1.0};
-    float near = on.near;
-    if (one) {
-        over = sees ? Over.Own : Over.Nothing;  // which is each pixel's own, as it goes with what is under it
-        near = 1e30;
-    } else if (sees && near != kNone) {
-        bool none = false;
-        [loop] for (uint v = 0; v < g.p->views; ++v) {
-            if (v != fromGlass) continue;
-            const ViewRef of = g.views[v];
-            const Shares q = sharesOf(of, bilinear(on.at), near);
-            float4 display = float4(0);
-            if ((g.flags & DISPLAY_GLASS) != 0u) display = read(of.display, q);
-            layer = layerOf(read(of.glass, q), display);
-            none = q.none;
-        }
-        over = none && from != 2u ? Over.Own : Over.Found;
-        if (over == Over.Own) near = 1e30;
-    } else if (sees && from != 2u) {
-        over = Over.Own;
-        near = nearAt<0>(r, at);
-    }
+    Found found;
+    if (!findAt<kind, again>(k, tile, at, t, starts, moved, found)) return false;
     [loop] for (uint v = 0; v < (again ? 3u : 2u); ++v) {
-        if (v != from) continue;
-        if (kind == AMONG_CARDS) lightAmong(v, xy, tile, t, hit.at, over, layer, fromGlass, near, c, d);
-        else if (kind == GLASS) lightUnder(g.views[v], hit.at, over, layer, near, c, d);
-        else lightOf<false>(g.views[v], hit.at, c, d);
+        if (v != found.v) continue;
+        if (kind == GLASS) lightUnder(g.views[v], found.at, found.over, found.layer, found.near, c, d);
+        else lightOf<false>(g.views[v], found.at, c, d);
     }
     return true;
 }
@@ -1114,13 +1049,7 @@ bool lightAt<let kind : uint, let again : bool>(uint k, uint tile, uint2 xy, flo
 uint instants(uint k, uint tile) { return g.kinds[tile] >> (8u * k) & 0xffu; }
 // The part of the shutter that a view is looked up for in a tile: its own half, or all of it.
 float2 partOf(uint k, uint tile) { return onlyFirst(tile) ? float2(0.0, 1.0) : g.views[k].time.yz; }
-// Among cards as many as those want too.
-uint instants<let kind : uint>(uint k, uint tile) {
-    const uint n = instants(k, tile);
-    if (kind != AMONG_CARDS) return n;
-    const uint moments = CardWord(cardsOf()->tiles[tile]).moments();
-    return max(n, onlyFirst(tile) ? moments : (moments + 1u) / 2u);
-}
+#include "shutter_among.slang"
 bool cardsMove(uint tile) { const CardWord word = CardWord(cardsOf()->tiles[tile]); return word.word != 0u && !word.still(); }
 
 // The whole shutter at once, where one view is enough and all moves as one: an image that moves along a line leaves in a pixel
@@ -1228,7 +1157,7 @@ void shade<let kind : uint, let again : bool>(uint tile, uint2 xy) {
     const uint2 out = xy - g.p->margin, extent = g.p->size - 2u * g.p->margin;
     if (any(xy < g.p->margin) || any(out >= extent)) return;
     if ((g.flags & 128u) != 0u) {  // trial: the tile's kind, as a colour
-        if ((g.flags & 32u) == 0u) leave(out, kind == STILL ? float3(0) : kind == PLAIN || kind == ALONG || kind == ALONG_GLASS ? float3(0, 1, 0) : kind == GENERAL ? float3(1, 0, 0) : kind == GLASS ? float3(1, 0, 1) : float3(0, 1, 1));
+        if ((g.flags & 32u) == 0u) leave(out, kind == STILL ? float3(0) : kind == PLAIN || kind == ALONG || kind == ALONG_GLASS ? float3(0, 1, 0) : kind == GENERAL ? float3(1, 0, (g.kinds[tile] & kSecond) != 0u ? 0.2 : 0.0) : kind == GLASS ? float3(1, (g.kinds[tile] & kSecond) != 0u ? 0.2 : 0.0, 1) : float3(0, 1, 1));
 #ifdef POSED
         else {
             float hider;
@@ -1250,7 +1179,7 @@ void shade<let kind : uint, let again : bool>(uint tile, uint2 xy) {
         if (varies) {
 #if !defined(GIVEN) && !defined(POSED)
             if (again) {  // among cards those are csHiddenOverCards'
-                if (kind != AMONG_CARDS) shadeOver<kind, true>(tile, xy);
+                if (kind != AMONG_CARDS && kind != AMONG_STILL) shadeOver<kind, true>(tile, xy);
             } else
 #endif
                 list(g.varied, xy);
@@ -1267,7 +1196,7 @@ void shade<let kind : uint, let again : bool>(uint tile, uint2 xy) {
     float4 ow = float4(0);
     float3 s = float3(0);
     // A tile that is read as one whole along its way has none over it (tile_class.slang's withCards).
-    const bool over = kCards && kind != AMONG_CARDS && kind != ALONG && kind != ALONG_GLASS && (g.kinds[tile] & kOverCards) != 0u;
+    const bool among = kind == AMONG_CARDS || kind == AMONG_STILL, over = kCards && !among && kind != ALONG && kind != ALONG_GLASS && (g.kinds[tile] & kOverCards) != 0u;
     if (kind == COVERED) {
         leave(out, closeRun(float4(CardsOver(out).light(), 0), float4(s, 1), ov));
         return;
@@ -1277,21 +1206,28 @@ void shade<let kind : uint, let again : bool>(uint tile, uint2 xy) {
         const float2 motion = oneMotion<kind == ALONG_GLASS ? 1u : 0u>(tile, at);
         moved = any(motion != 0.0);
         if (moved) lightAlong<kind == ALONG_GLASS>(g.views[0], at, motion, ow, s);
-    } else if (kind != STILL && (moved || (g.kinds[tile] & 0xffffu) != 0u)) {
+    } else if (kind == AMONG_CARDS) {
+        MeanLight mean = {float4(0), float3(0)};
+        if ((moved || (g.kinds[tile] & 0xffffu) != 0u) && !alongCards<again>(tile, xy, 1u, moved, mean)) {
+            hide(xy);
+            return;
+        }
+        ow = mean.ow, s = mean.s;
+    } else if (kind != STILL && kind != AMONG_STILL && (g.kinds[tile] & 0xffffu) != 0u) {
         CardsOver cards;
         if (over) cards = CardsOver(out);
         bool hidden = false;
         for (uint k = 0; k < (onlyFirst(tile) ? 1u : g.p->views); ++k) {
             const float2 part = partOf(k, tile);
             const float share = part.y - part.x;
-            const uint n = max(instants<kind>(k, tile), 1u);
+            const uint n = max(instants(k, tile), 1u);
             Starts starts = startsOf<kind>(k, tile, xy);
             float4 a = float4(0);
             float3 b = float3(0);
             for (uint i = 0; i < n; ++i) {
                 float4 c;
                 float3 d;
-                if (!lightAt<kind, again>(k, tile, xy, at, part.x + share * (float(i) + 0.5) / float(n), starts, moved, c, d)) hidden = true;
+                if (!lightAt<kind, again>(k, tile, at, part.x + share * (float(i) + 0.5) / float(n), starts, moved, c, d)) hidden = true;
                 if (over) {
                     if (kind != GLASS) apart(c, d);
                     const float through = cards.through(part.x + share * float(i) / float(n), part.x + share * float(i + 1u) / float(n));
@@ -1310,13 +1246,13 @@ void shade<let kind : uint, let again : bool>(uint tile, uint2 xy) {
     }
     // Over the shutter's mean, which has no samples: at an overlay's edge they are kept apart only where nothing moved.
     if (!moved) {
-        if (kind == AMONG_CARDS) under(samplesAmong(xy, tile), ov, ow, s);
+        if (among) under(samplesAmong(xy, tile), ov, ow, s);
         else sharp<kind != PLAIN && kind != ALONG && kind != GENERAL>(xy, ov, ow, s);
         if (over) {
             const float through = CardsOver(out).mean();
             ow *= through, s *= through;
         }
-    } else if (kind != GLASS && kind != AMONG_CARDS && !over) apart(ow, s);
+    } else if (kind != GLASS && !among && !over) apart(ow, s);
     if (over) ow.xyz += CardsOver(out).light();
     leave(out, closeRun(ow, float4(s, 1), ov));
 }
@@ -1329,11 +1265,16 @@ void shadeOver<let kind : uint, let again : bool>(uint tile, uint2 xy) {
     float4 ow[kOverlays];
     float3 s[kOverlays];
     bool hidden = false, moved = kind == AMONG_CARDS && cardsMove(tile);
-    if ((g.kinds[tile] & 0xffffu) != 0u || moved)
+    if (kind == AMONG_CARDS) {
+        LightOfSteps each;
+        [ForceUnroll] for (uint j = 0; j < kOverlays; ++j) each.ow[j] = float4(0), each.s[j] = float3(0);
+        if (moved || (g.kinds[tile] & 0xffffu) != 0u) hidden = !alongCards<again>(tile, xy, steps, moved, each);
+        ow = each.ow, s = each.s;
+    } else if ((g.kinds[tile] & 0xffffu) != 0u)
         for (uint h = 0; h < 2u; ++h) {
             const bool one = onlyFirst(tile) || g.p->views == 1u;  // the first view for both halves
             const uint k = one ? 0u : h, every = one ? steps : half;
-            const uint n = max((instants<kind>(k, tile) + every - 1u) / every, 1u);
+            const uint n = max((instants(k, tile) + every - 1u) / every, 1u);
             Starts starts = startsOf<kind>(k, tile, xy);
             for (uint j = h * half; j < (h + 1u) * half; ++j) {
                 float4 a = float4(0);
@@ -1341,13 +1282,13 @@ void shadeOver<let kind : uint, let again : bool>(uint tile, uint2 xy) {
                 for (uint i = 0; i < n; ++i) {
                     float4 c;
                     float3 d;
-                    if (!lightAt<kind, again>(k, tile, xy, at, (float(j) + (float(i) + 0.5) / float(n)) / float(steps), starts, moved, c, d)) hidden = true;
+                    if (!lightAt<kind, again>(k, tile, at, (float(j) + (float(i) + 0.5) / float(n)) / float(steps), starts, moved, c, d)) hidden = true;
                     a += c;
                     b += d;
                 }
                 ow[j] = a / float(n);
                 s[j] = b / float(n);
-                if (kind != GLASS && kind != AMONG_CARDS) apart(ow[j], s[j]);
+                if (kind != GLASS) apart(ow[j], s[j]);
             }
         }
     if (!again && hidden) {
@@ -1442,6 +1383,9 @@ void csCovered(uint3 gid : SV_GroupID, uint3 lid : SV_GroupThreadID, uint i : SV
 [shader("compute")]
 [numthreads(16, 16, 1)]
 void csAmong(uint3 gid : SV_GroupID, uint3 lid : SV_GroupThreadID, uint i : SV_GroupIndex) { shadeTile<AMONG_CARDS>(gid, lid, i); }
+[shader("compute")]
+[numthreads(16, 16, 1)]
+void csAmongStill(uint3 gid : SV_GroupID, uint3 lid : SV_GroupThreadID, uint i : SV_GroupIndex) { shadeTile<AMONG_STILL>(gid, lid, i); }
 [shader("compute")]
 [numthreads(256, 1, 1)]
 void csHiddenCards(uint3 id : SV_DispatchThreadID) { shadeListed<AMONG_CARDS, true>(g.counts, id.x); }

@@ -90,7 +90,7 @@ bool keeps_layers(const graph::ResolvedPreset& preset) {
   return preset.group("engine.overlay2d") == coverage2d::kGroup && preset.group(coverage2d::kLayerKind) == coverage2d::kGroup;
 }
 
-bool has_3d(const scene::FrameDescription& d) { return d.scene3 && (!d.scene3->runs.empty() || !d.scene3->cards.empty()); }
+bool has_3d(const scene::FrameDescription& d) { return d.scene3 && d.scene3->shows(); }
 
 // Trial: PLD_SOLIDS=1 leaves a frame its opaque solids, its camera and its light, which nothing keeps out: no labels, cards,
 // glass; PLD_SOLIDS=glass keeps the glass.
@@ -195,7 +195,8 @@ std::shared_ptr<const scene::FrameDescription> Describer::at_two(std::int64_t fr
   }
   if (!still) two = trial_lens(two, false);
   const bool pictures = keeps(blur) && !two->scene3->cards.empty();  // among which the views are still two
-  return blur.middle && !still && !pictures ? scene::with_middle(*two) : two;
+  if (!blur.middle || pictures || (still && !(blur.still_too && has_3d(*two)))) return two;
+  return still ? scene::middle_of_still(*two) : scene::with_middle(*two);
 }
 
 std::shared_ptr<const scene::FrameDescription> Describer::blurred(std::int64_t frame, const Blur& blur, ir::Diagnostics& diagnostics) {

@@ -188,9 +188,9 @@ U codes_pipelines(const Member& m) {
   return m.glass ? GlassStep + glass : U(CsMotionGlass);
 }
 // Behind those, where a frame's cards are read as pictures: moment_step's, then these.
-enum CardPipeline : U { CsCards = moment_step::kPipelines, CsCovered, CsAmong, CsHiddenCards, CsHiddenOverCards, CsOverCards, kOneCards = CsOverCards + 1 - CsCovered /* to the one for one light */ };
-constexpr const char* kCardKernels[] = {"csCovered", "csAmong", "csHiddenCards", "csHiddenOverCards", "csOverCards"};
-static_assert(std::size(kCardKernels) == kOneCards && CsAmong - CsCovered == tile_sort::kAmongCards - tile_sort::kCovered);
+enum CardPipeline : U { CsCards = moment_step::kPipelines, CsCovered, CsAmong, CsAmongStill, CsHiddenCards, CsHiddenOverCards, CsOverCards, kOneCards = CsOverCards + 1 - CsCovered /* to the one for one light */ };
+constexpr const char* kCardKernels[] = {"csCovered", "csAmong", "csAmongStill", "csHiddenCards", "csHiddenOverCards", "csOverCards"};
+static_assert(std::size(kCardKernels) == kOneCards && CsAmong - CsCovered == tile_sort::kAmongCards - tile_sort::kCovered && CsAmongStill - CsCovered == tile_sort::kAmongStill - tile_sort::kCovered);
 U card_pipelines(const Member& m) { return codes_pipelines(m) + (m.bits ? codes_step::kPipelines : 0); }
 // Where the sorted tiles' passes have what they read and write.
 tile_sort::Where tiles_at(const Member& m, std::optional<SlotRef> cards) {
@@ -1445,6 +1445,7 @@ std::uint32_t most_margin(std::uint32_t height) { return tiles((128 * height + 1
 
 bool shutter_draws(const scene::FrameDescription& d, U width, U height) {
   if (!d.scene3 || !d.view || !width || !height || d.scene3->draw_count + d.scene3->cards.size() > kCodedDraws) return false;
+  if (!d.scene3->densities.empty()) return false;  // what lies in the air before a thing at a moment is not asked there yet
   const U margin = most_margin(height);
   // Every pixel may be listed then, 256 to a group of one dispatch.
   if (d.overlay.size() > 1 && Address(width) * height > Address(65535) * 256) return false;
@@ -1452,7 +1453,7 @@ bool shutter_draws(const scene::FrameDescription& d, U width, U height) {
   return true;
 }
 
-ShutterData::ShutterData(std::shared_ptr<const FrameData> data, bool wide) : view(std::move(data)) {
+ShutterData::ShutterData(std::shared_ptr<const FrameData> data, bool wide, U more) : view(std::move(data)) {
   const auto& f = *view;
   const auto& v = f.view3d;
   const U views = v.steps3d == 3 ? 1 : kViews;
@@ -1511,6 +1512,7 @@ ShutterData::ShutterData(std::shared_ptr<const FrameData> data, bool wide) : vie
   margin = std::min(most_margin(f.height), tiles(U(std::min(longest + 2, 65535.))) * kTile);
   if (unknown) margin = std::max(margin, usual_margin(f.height));
   if (wide) margin = margin <= usual_margin(f.height) ? usual_margin(f.height) : most_margin(f.height);
+  margin += tiles(more) * kTile;
   // The same motions where the frame begins `margin` px in: with x = x' - margin, and all of it moved by as much.
   for (auto& view_motions : motions)
     for (auto& m : view_motions)

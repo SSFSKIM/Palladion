@@ -80,5 +80,8 @@ class EyeBetween {
 /// card's pose and the camera as they are between the two, a formula surface's numbers their mean. It is step 1 of three. The
 /// overlay is as it was. Its light holds still, as it has to in a frame that two moments describe.
 std::shared_ptr<const FrameDescription> with_middle(const FrameDescription& two);
+/// The same record of a frame that holds still, for who draws one from such a view as well: its camera at three steps that are
+/// all alike, and its things at one.
+std::shared_ptr<const FrameDescription> middle_of_still(const FrameDescription& one);
 
 }  // namespace palladion::scene

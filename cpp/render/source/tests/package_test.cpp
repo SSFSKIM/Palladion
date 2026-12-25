@@ -494,8 +494,8 @@ TEST_F(PackageTest, TheLightFromAllRoundIsInTheGraphOfADeviceWithRays) {
     p.base(p.light(0, kind), schema::PropertyId::Illuminance, eval::test::constant({1}));
     const auto [with, nodes] = graph_of(p, gpu::DeviceClass::VulkanCore, true);
     EXPECT_EQ(with, "");
-    for (const char* one : {"engine.sky_light", "engine.key_light", "engine.surfaces.front", "engine.lit3d"}) EXPECT_TRUE(nodes.contains(one)) << one;
-    EXPECT_FALSE(nodes.contains("engine.lamp_shares"));
+    for (const char* one : {"engine.sky_light", "engine.key_light", "engine.surfaces.drawn", "engine.surfaces.front", "engine.lit3d"}) EXPECT_TRUE(nodes.contains(one)) << one;
+    EXPECT_FALSE(nodes.contains("engine.lamp_shares") || nodes.contains("engine.surfaces"));
     for (const auto c : {gpu::DeviceClass::VulkanCore, gpu::DeviceClass::AppleTile}) {
       const auto [without, there] = graph_of(p, c, false);
       EXPECT_EQ(without, "");
@@ -1015,6 +1015,29 @@ TEST_F(PackageTest, AnAppleJobKeepsTheFoldOfOneView) {
     ASSERT_TRUE(engine.settle(std::chrono::seconds(30)));
     EXPECT_EQ(folds, std::set<std::string>{fold}) << engine.failureText(1);
   }
+}
+
+// A driver may compile a pipeline again while it runs and round a product's sum once where it rounded it twice before
+// (tools/shaders/CMakeLists.txt, NO_CONTRACT). A frame's bytes then hang on how long its process has run. A module may
+// stay out of the rule where the rule costs more than some 3 % of a frame, with that figure here, and then what it
+// draws is compared within a bound.
+TEST(Registry, EveryKernelOfAFrameRoundsEachOperationByItself) {
+  const std::set<std::string> known{
+      // incremental-animation: each is held to the bytes of the evaluator that it was made from, which fuses.
+      "exprnodes_fused", "overlay2d_resolve", "overlay2d_resolve_ids"};
+  Parts parts;
+  parts.two_views = parts.rays = true;
+  std::set<std::string> fused;
+  for (const char* overlay : {"tier0", coverage2d::kGroup}) {
+    parts.overlay = overlay;
+    parts.cards = parts.layers = parts.overlay != "tier0";
+    const auto registry = add_world(*make_registry(gpu::DeviceClass::VulkanCore, parts));
+    ASSERT_TRUE(registry);
+    for (const auto& i : registry->implementations())
+      for (const auto& m : i->exec.modules)
+        if (m && !m->noContract) fused.insert(m->id.substr(m->id.rfind(':') + 1));
+  }
+  EXPECT_EQ(fused, known);
 }
 
 }  // namespace

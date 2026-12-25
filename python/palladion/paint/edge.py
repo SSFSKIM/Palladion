@@ -131,12 +131,15 @@ def _colors(given) -> tuple | None:
     if not isinstance(given, dict) or not given:
         raise TypeError('an edge\'s colors= is a dict from places across it, 0 where it begins inside, .5 the outline and 1 its end, '
                         f'`{{0: P.WHITE, .4: "#d9b48f"}}`, not {given!r}')
-    out, says = [], any(isinstance(c, (tuple, list)) and len(c) == 2 for c in given.values())
+    out, says = [], False
     for at, c in sorted(given.items()):
         if not 0 <= at <= 1:
             raise ValueError(f"a place across an edge is from 0 to 1, not {at!r}")
-        c, opacity = c if isinstance(c, (tuple, list)) and len(c) == 2 else (c, 1.0)
-        out.append((float(at), tuple(_one_color("an edge", c))[:3], _number("a colour's opacity", opacity)))
+        pair = isinstance(c, (tuple, list)) and len(c) == 2
+        color = _one_color("an edge", c[0] if pair else c)
+        opacity = c[1] if pair else getattr(color, "_alpha", 1.0)
+        says = says or pair or opacity != 1
+        out.append((float(at), tuple(color)[:3], _number("a colour's opacity", opacity)))
     return tuple(out) if says else _faded(out)
 
 
