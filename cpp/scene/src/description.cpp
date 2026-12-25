@@ -523,12 +523,12 @@ class Integrity {
     groups(at + ".content", inside);
   }
 
-  enum class For { Effect, Surface, Texture };
+  enum class For { Effect, Surface, Texture, Paint };
   void shader(const std::string& path, const ShaderCall* c, For what) {
     using P = schema::ShaderPoint;
     if (!c) return fail(path, "absent");
-    if (what == For::Effect ? c->point != P::FrameEffect && c->point != P::FrameFilter : what == For::Surface ? !eval::on_surface(c->point) : c->point != P::DataTexel)
-      fail(path + ".point", what == For::Effect ? "is not one that takes the whole frame" : what == For::Surface ? "gives no surface its material" : "makes no texture");
+    if (what == For::Effect ? c->point != P::FrameEffect && c->point != P::FrameFilter : what == For::Surface ? !eval::on_surface(c->point) : what == For::Paint ? c->point != P::Paint : c->point != P::DataTexel)
+      fail(path + ".point", what == For::Effect ? "is not one that takes the whole frame" : what == For::Surface ? "gives no surface its material" : what == For::Paint ? "paints no shape" : "makes no texture");
     if (c->lamps.size() > 4 || (c->point != P::PaintedSurface && !c->lamps.empty())) fail(path + ".lamps", "more than four, or on what is told of none");
     if (!c->finite) fail(path, "was given a number that is not finite");
     if (c->point == P::DataTexel ? !c->width || !c->height : c->width || c->height) fail(path, "a texture's size where it makes none, or none where it does");
@@ -626,7 +626,7 @@ class Integrity {
     } else {
       fail(path + ".geometry", "kind " + std::to_string(unsigned(g.kind)) + " is not a GeometryRef kind");
     }
-    if (d.paint > PaintKind::Form) fail(path + ".paint", "kind " + std::to_string(unsigned(d.paint)) + " is not a paint kind");
+    if (d.paint > PaintKind::Shader) fail(path + ".paint", "kind " + std::to_string(unsigned(d.paint)) + " is not a paint kind");
     const bool graded = d.paint == PaintKind::Linear || d.paint == PaintKind::Radial;
     if (graded != bool(d.gradient))
       fail(path + ".gradient", d.gradient ? "present on a paint that is none" : "absent on a gradient's");
@@ -644,6 +644,15 @@ class Integrity {
       fail(path + ".form", d.form ? "present on a paint that is none" : "absent on a form's");
     else if (d.form)
       form(path, d);
+    if ((d.paint == PaintKind::Shader) != bool(d.shader)) {
+      fail(path + ".shader", d.shader ? "present on a paint that is none" : "absent on a shader's");
+    } else if (d.shader) {
+      const ShaderUse& u = *d.shader;
+      shader(path + ".shader", u.call.get(), For::Paint);
+      if (d.rest) fail(path + ".rest", "present on a shader's paint, which is told where its points are now");
+      if (!(u.box[0] < u.box[2] && u.box[1] < u.box[3])) fail(path + ".shader.box", "has a side of nothing");
+      if (u.call) check(path + ".shader", u.hash, shader_use_hash(u), "hash");
+    }
     if (d.edge) edge(path, d);
     if (d.rest) rest(path, d);
     if (d.blend > schema::BlendMode::MAX) fail(path + ".blend", "value " + std::to_string(unsigned(d.blend)) + " is not a blend mode");

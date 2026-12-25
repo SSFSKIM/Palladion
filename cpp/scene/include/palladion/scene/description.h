@@ -109,7 +109,7 @@ struct Stroke {
 };
 
 /// Paint2D's members, in the schema's order (a record's paint kind is the union tag less one), and those no snapshot has.
-enum class PaintKind : std::uint8_t { Solid = 0, Linear = 1, Radial = 2, Picture = 3, Field = 4, Form = 5 };
+enum class PaintKind : std::uint8_t { Solid = 0, Linear = 1, Radial = 2, Picture = 3, Field = 4, Form = 5, Shader = 6 };
 
 /// A gradient's colours by place, sRGB-encoded with straight alpha, places in [0, 1] and never falling; two stops at one
 /// place are a hard edge. How the colours between two stops are found is part of it. Lists are shared by hash.
@@ -149,6 +149,7 @@ struct Gradient {
 };
 
 struct PictureContent;
+struct ShaderCall;
 
 /// A content blurred by a Gaussian (pictures.h makes one). Its name holds no camera and no placement, so a push, a turn
 /// or a move of what it paints is the same picture. `sigma`: the Gaussian's widths along the axes of the content's
@@ -275,6 +276,17 @@ struct FormUse {
   Hash hash;
 };
 
+/// The paint of a shader of the package (ShaderPoint::Paint) as `call` gives it its values. `place` takes the space in which the
+/// shader is told a point on to the draw's geometry, whose transform follows; `box` is the shape's there: the least x and y and
+/// the greatest, a side over 0 each. Its pixels follow the two, the draw's own transform and the call alone. `hash` is over all of
+/// it (rest.h).
+struct ShaderUse {
+  std::shared_ptr<const ShaderCall> call;
+  Affine2d place{1, 0, 0, 1, 0, 0};
+  std::array<double, 4> box{0, 0, 1, 1};
+  Hash hash;
+};
+
 /// How soft a fill's edge is about a place of the draw's geometry.
 struct EdgePlace {
   std::array<double, 2> at{};
@@ -328,6 +340,7 @@ struct Draw2 {
   std::shared_ptr<const PictureUse> picture;  // the same
   std::shared_ptr<const FieldUse> field;      // the same
   std::shared_ptr<const FormUse> form;        // the same
+  std::shared_ptr<const ShaderUse> shader;    // the same
   std::shared_ptr<const EdgeUse> edge;        // of a fill of any paint but a clip's, whose geometry is not Whole; null: a hard one
   /// Its paint lies on the drawing at rest: the paint's `place` goes there, and not to the draw's geometry. Never on a
   /// solid one without an edge, or on one whose geometry is Whole.
