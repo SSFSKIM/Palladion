@@ -174,7 +174,8 @@ def wire(scene, *, for_build: bool = False, at=None, last: bool = False) -> byte
             grain.settle(core)
             nets: dict = {}  # under what figures bend, for what is painted on it
             sheet.settle(core, nets)
-            light.settle(core, nets, compiler)  # it takes the place of what the others settle
+            light.settle(core, nets)  # it takes the place of what the others settle
+            light.lamp.settle(core, compiler)
             from .view import emit
 
             emit(scene, compiler)

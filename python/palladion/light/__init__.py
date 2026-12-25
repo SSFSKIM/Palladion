@@ -662,14 +662,10 @@ def _brought(item) -> list:
             *(h for h, _ in item.replaces())]
 
 
-def settle(core, nets: dict, compiler) -> None:
+def settle(core, nets: dict) -> None:
     """Has the light on each shape take the place of the shape's colour. `nets` keeps those that it lies on (`rig.sheet.at_rest`)."""
-    if _ANY:
-        _settle(core, nets)
-    _lamp.settle(core, compiler)
-
-
-def _settle(core, nets: dict) -> None:
+    if not _ANY:
+        return
     nodes, kept, bare, shone = _under(core.root), [], {}, set()
     lit = {id(n) for n in nodes if n.__dict__.get("lit") is not None}
     for node in nodes if lit else ():
