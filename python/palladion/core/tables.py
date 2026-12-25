@@ -94,6 +94,7 @@ class Table(Node):
 
     KIND = fb.NodeKind.Table
     READS = True
+    begins = None  # its formulas' values as the scene starts, where who made it has them (`flow/start.py`)
 
     def __init__(self, rows: int, *, numbers=None, step: int = 0, along=None, **kw):
         global made

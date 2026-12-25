@@ -17,6 +17,7 @@
 #include <unordered_map>
 
 #include "palladion/eval/bake.h"
+#include "palladion/eval/copies.h"
 #include "palladion/eval/finish.h"
 #include "palladion/eval/plot.h"
 #include "palladion/eval/resources.h"
@@ -416,7 +417,7 @@ class Preparer {
   bool paints(std::uint32_t i);
   bool pictures_seen();
   void groups();
-  void copies();
+  bool copies();
   void layers(const S::ScenePackage& pkg);
   void shared_curves();
   void timed_curves();
@@ -462,6 +463,7 @@ class Preparer {
   SameNodes same_{e_.graph};  // of the curves' formulas
   std::optional<std::vector<NodeFacts>> through_;  // facts_ with reads' binding times (facts_through_reads)
   std::map<std::pair<std::uint32_t, std::uint32_t>, std::int32_t> resolved_;  // (track, clip) -> predecessor
+  std::vector<char> flat_copies_;                           // copies.h's
   std::map<std::uint32_t, std::uint32_t> copied_children_;  // of a Copies: how many of its children that are content were met
   std::map<std::pair<std::uint32_t, std::uint32_t>, const S::BakedTrackData*> bakes_;
   std::set<std::uint32_t> path_ops_tracked_;  // nodes with a TrimStart or TrimEnd track holding a clip
@@ -606,6 +608,7 @@ bool Preparer::run() {
     auto rows = RowTables::open(pkg, e_.graph, resources, error);
     if (!rows) return invalid(error);
     e_.rows = std::make_shared<const RowTables>(std::move(*rows));
+    flat_copies_ = flat_copies(*comp_);
   }
   e_.nodes.resize(count);
   if (const auto* entities = pkg.entities())
@@ -685,16 +688,21 @@ bool Preparer::run() {
       e_.nodes[row.node()].travels.push_back(std::move(tr));
     }
   }
-  if (!tracks()) return false;
-  copies();
+  if (!tracks() || !copies()) return false;
   for (NodePrep& p : e_.nodes) {
     p.clipped_curve = p.clipped_curve && clips_curve(p);
     // Below a layer a curve is drawn whole: what the camera shows of it is not what its place in the layout would.
     const NodePrep* up = p.parent >= 0 ? &e_.nodes[std::size_t(p.parent)] : nullptr;
     p.in_layer = has_layers(*comp_->nodes()->Get(std::uint32_t(&p - e_.nodes.data()))) || (up && up->in_layer);
-    p.clipped_curve = p.clipped_curve && !p.in_layer;
+    p.clipped_curve = p.clipped_curve && !p.in_layer && !(p.copied >= 0 && e_.nodes[std::size_t(p.copied)].flat_copies());
   }
   groups();
+  for (std::uint32_t i = 0; i < count; ++i)
+    if (const NodePrep& p = e_.nodes[i]; p.picture && p.copied >= 0 && e_.nodes[std::size_t(p.copied)].flat_copies()) {
+      add(ir::code("NOT_DRAWN_YET"), node_name(i) + ": it blends as one picture below " + node_name(std::uint32_t(p.copied)) +
+                                         ", which cannot be copied yet; what is a fill or a stroke alone can blend there", std::int32_t(i));
+      return false;
+    }
   if (e_.defer_missing_bakes)  // a Morph without its bake is deferred as a Spring is (EvaluatorOptions)
     for (std::uint32_t i = 0; i < count; ++i)
       if (e_.nodes[i].morph && !e_.nodes[i].morph_prep.data) e_.unbaked.push_back({.node = i, .morph = true});
@@ -713,11 +721,12 @@ bool Preparer::run() {
   // unset value (and so no read waits on it).
   const auto runs = [&](const EvalStep& step) {
     if (step.kind == EvalStep::Kind::Gradient) return e_.nodes[step.node].uses_paint();
-    if (step.kind == EvalStep::Kind::Content) return e_.nodes[step.node].pictured || e_.nodes[step.node].layered;
+    if (step.kind == EvalStep::Kind::Content) return e_.nodes[step.node].pictured || e_.nodes[step.node].layered || e_.nodes[step.node].flat_copies();
     return step.kind != EvalStep::Kind::Property || e_.active[std::size_t(step.property)];
   };
   // Below, the clip graph takes the read graph and all its steps with it; without one they are this order's.
   bool layered = false;  // a node has entries, or something reads how one is seen
+  const bool copied = std::ranges::any_of(e_.nodes, &NodePrep::flat_copies);
   for (std::uint32_t i = 0; i < count; ++i) layered = (e_.nodes[i].layered = has_layers(*comp_->nodes()->Get(i))) || layered;
   const bool parts = !graph->waits.empty() || e_.step_stage;
   e_.order_of.assign(graph->order.size(), -1);
@@ -731,8 +740,8 @@ bool Preparer::run() {
     std::erase_if(graph->order, [&](const EvalStep& step) { return !runs(step); });
     e_.order = std::move(graph->order);
   }
-  // A graph with a picture has waits, so its order is still there.
-  for (std::size_t s = 0; (e_.pictures || layered) && s < graph->order.size(); ++s) {
+  // A graph with a picture or with copies in 2D has waits, so its order is still there.
+  for (std::size_t s = 0; (e_.pictures || layered || copied) && s < graph->order.size(); ++s) {
     const EvalStep& step = graph->order[s];
     const std::int32_t at = e_.order_of[s];
     const NodePrep& p = e_.nodes[step.node];
@@ -765,6 +774,12 @@ bool Preparer::run() {
   e_.content = e_.children;
   for (auto& below : e_.content)
     std::erase_if(below, [&](std::uint32_t c) { return !takes_room(e_.nodes[c].part); });
+  const auto worked = [](const NodePrep& p) { return p.copies && p.copies->rows; };
+  if (std::ranges::any_of(e_.nodes, worked)) {
+    e_.uncopied = e_.content;
+    for (std::uint32_t i = 0; i < count; ++i)
+      if (worked(e_.nodes[i])) e_.uncopied[i].clear();
+  }
   if (const auto* reads = comp_->reads())
     for (std::uint32_t r = 0; r < reads->size(); ++r) {
       const S::Read& e = *reads->Get(r);
@@ -1074,7 +1089,9 @@ bool Preparer::node(std::uint32_t i) {
       return true;
     case S::NodeKind::Copies: {
       const S::Copies& c = *n.kind_as_Copies();
-      p.copies = std::make_shared<const NodePrep::CopiesPrep>(NodePrep::CopiesPrep{c.table(), nullptr, nullptr, {}});  // copies() has the rest
+      auto made = std::make_shared<NodePrep::CopiesPrep>();  // copies() has the rest
+      made->table = c.table(), made->flat = flat_copies_[i] != 0;
+      p.copies = std::move(made);
       return true;
     }
     case S::NodeKind::Form: {  // its marks, as an ExprPath's points
@@ -1150,8 +1167,8 @@ bool Preparer::node(std::uint32_t i) {
 
 /// The definitions node i uses, once every node is there (validate.cpp check_paints holds what a use may name).
 bool Preparer::paints(std::uint32_t i) {
-  e_.nodes[i].sourced = comp_->nodes()->Get(i)->part() == S::Part::Source ||
-                        (e_.nodes[i].parent >= 0 && e_.nodes[std::size_t(e_.nodes[i].parent)].sourced);
+  const NodePrep* above = e_.nodes[i].parent >= 0 ? &e_.nodes[std::size_t(e_.nodes[i].parent)] : nullptr;
+  e_.nodes[i].sourced = comp_->nodes()->Get(i)->part() == S::Part::Source || (above && (above->sourced || above->flat_copies()));
   const S::Path2D* path = comp_->nodes()->Get(i)->kind_as_Path2D();
   const S::Surface* surface = comp_->nodes()->Get(i)->kind_as_Surface();
   if (const std::uint32_t shader = material_of(*comp_->nodes()->Get(i)); shader != 0xFFFFFFFFu) {
@@ -1349,17 +1366,53 @@ bool Preparer::paints(std::uint32_t i) {
 }
 
 /// What each Copies asks of its table's rows, once every node is there.
-void Preparer::copies() {
+bool Preparer::copies() {
+  std::set<std::uint32_t> asked;  // the nodes whose box something reads
+  if (const auto* reads = comp_->reads(); reads && e_.rows)
+    for (const S::Read* r : *reads)
+      if (r->channel() == S::ReadChannel::AnchorBox || r->channel() == S::ReadChannel::PointsBox) asked.insert(r->node());
+  const auto boxed = [&](std::uint32_t node) {
+    for (std::int64_t up = node; up >= 0; up = e_.nodes[std::size_t(up)].parent)
+      if (asked.contains(std::uint32_t(up))) return true;
+    return false;
+  };
   for (std::uint32_t i = 0; e_.rows && i < e_.nodes.size(); ++i) {
     if (!e_.nodes[i].copies) continue;
     auto made = std::make_shared<NodePrep::CopiesPrep>(*e_.nodes[i].copies);
-    made->places = std::make_shared<const RowAsk>(e_.rows->placing(*comp_->nodes()->Get(i)->kind_as_Copies(), copied_children_[i]));
-    std::vector<std::uint32_t> columns;
-    for (std::uint32_t k = i + 1; k < e_.nodes.size(); ++k)
-      for (const S::PropertyId id : {S::PropertyId::BaseColor, S::PropertyId::Metalness, S::PropertyId::Roughness, S::PropertyId::Emission})
-        if (e_.nodes[k].copied == std::int32_t(i))
-          if (const std::uint32_t column = e_.rows->own(k, id); column != kNone) columns.push_back(column), made->look_of.push_back({k, id});
-    if (!columns.empty()) made->looks = std::make_shared<const RowAsk>(e_.rows->keeping(made->table, columns));
+    const S::Copies& c = *comp_->nodes()->Get(i)->kind_as_Copies();
+    std::vector<std::pair<std::uint32_t, std::uint32_t>> wanted;
+    const auto want = [&](std::uint32_t column) {
+      if (column == kNone) return kNone;
+      wanted.push_back({made->table, column});
+      return std::uint32_t(wanted.size() - 1);
+    };
+    const bool worked = made->flat || boxed(i);
+    if (worked) made->place = want(c.place()), made->turn = want(c.turn()), made->size = want(c.size()), made->shown = want(c.shown()), made->which = want(c.which());
+    if (made->flat) {
+      for (std::uint32_t k = i + 1; k < e_.nodes.size(); ++k)
+        for (const S::PropertyId id : {S::PropertyId::Opacity, S::PropertyId::FillColor, S::PropertyId::FillOpacity, S::PropertyId::StrokeColor, S::PropertyId::StrokeOpacity})
+          if (e_.nodes[k].copied == std::int32_t(i))
+            if (const std::uint32_t column = e_.rows->own(k, id); column != kNone) made->own.push_back({k, id, want(column)});
+      for (const auto& [table, column] : wanted) made->columns.push_back(column);
+    } else {
+      made->places = std::make_shared<const RowAsk>(e_.rows->placing(c, copied_children_[i]));
+      std::vector<std::uint32_t> columns;
+      for (std::uint32_t k = i + 1; k < e_.nodes.size(); ++k)
+        for (const S::PropertyId id : {S::PropertyId::BaseColor, S::PropertyId::Metalness, S::PropertyId::Roughness, S::PropertyId::Emission})
+          if (e_.nodes[k].copied == std::int32_t(i))
+            if (const std::uint32_t column = e_.rows->own(k, id); column != kNone) columns.push_back(column), made->look_of.push_back({k, id});
+      if (!columns.empty()) made->looks = std::make_shared<const RowAsk>(e_.rows->keeping(made->table, columns));
+      for (const std::uint32_t k : {c.place(), c.turn(), c.size(), c.shown(), c.which()})
+        if (k != kNone) columns.push_back(k);
+      made->columns = std::move(columns);
+    }
+    if (worked) {
+      const bool absent = e_.rows->table(made->table)->ever_absent() || wanted.empty();
+      if (absent) made->itself = std::uint32_t(wanted.size());
+      std::string error;
+      made->rows = RowColumns::make(e_.rows, e_.graph, wanted, absent ? made->table : kNone, error);
+      if (!made->rows) return invalid(node_name(i) + "'s rows: " + error, std::int32_t(i));
+    }
     RowSources from = row_sources(*comp_, e_.graph, i);
     made->time = timed(from.outputs);
     for (const std::uint32_t t : from.tables)
@@ -1368,6 +1421,7 @@ void Preparer::copies() {
     made->outputs = std::move(from.outputs);
     e_.nodes[i].copies = std::move(made);
   }
+  return true;
 }
 
 /// Which nodes show as one (NodePrep::picture), once every node and track is there (validate.cpp check_groups holds
@@ -2668,8 +2722,8 @@ std::array<double, 6> SceneEvaluator::Impl::read_box(const ReadEntry& e, const S
   // (relative continues from its parent's, which this state holds).
   if (!box_masked.empty() && box_masked[e.node]) return {nan, nan, nan, nan, nan, nan};
   std::vector<double> grid;  // a formula surface's points, until the next node's
-  return subtree_box(
-      e.node, e.channel == S::ReadChannel::AnchorBox, scene, content,
+  const bool anchors = e.channel == S::ReadChannel::AnchorBox;
+  const std::function<std::optional<LocalPath>(std::uint32_t)> path =
       [&](std::uint32_t m) -> std::optional<LocalPath> {
         const NodeGeometry& g = scene.node(m).geometry;
         if (g.kind == NodeGeometry::Kind::Path && g.path)
@@ -2696,10 +2750,63 @@ std::array<double, 6> SceneEvaluator::Impl::read_box(const ReadEntry& e, const S
         // A redraw slot or a switch at the empty choice: no point, and never the bounds that stand in for one.
         if (nodes[m].slot || nodes[m].switches) return LocalPath{};
         return std::nullopt;
-      },
-      e.frame == kWorldFrame
-          ? std::function<const Mat4&(std::uint32_t)>{}
-          : [&](std::uint32_t m) -> const Mat4& { return relative(scene, m, e.frame, activation); });
+      };
+  const auto in_frame = e.frame == kWorldFrame
+                            ? std::function<const Mat4&(std::uint32_t)>{}
+                            : [&](std::uint32_t m) -> const Mat4& { return relative(scene, m, e.frame, activation); };
+  if (uncopied.empty()) return subtree_box(e.node, anchors, scene, content, path, in_frame);
+  // Of a Copies, what it draws: each copy's box through its row's map. One without a point has none. A solid's is the box of
+  // its corners there, as the SDK reckons it (three_d/copies.py), so its points are gone through once and not by the row.
+  std::array<double, 6> out = subtree_box(e.node, anchors, scene, uncopied, path, in_frame);
+  const auto none = [](const std::array<double, 6>& b) { return std::ranges::all_of(b, [](double v) { return v == 0; }); };
+  std::vector<std::uint32_t> below{e.node};
+  while (!below.empty()) {
+    const std::uint32_t c = below.back();
+    below.pop_back();
+    below.insert(below.end(), uncopied[c].begin(), uncopied[c].end());
+    if (!nodes[c].copies || !nodes[c].copies->rows) continue;
+    const NodePrep::CopiesPrep& p = *nodes[c].copies;
+    RowColumns::Kept kept;
+    const StepScene its = seen_by(scene, c);
+    p.rows->at({its.time, its.reads}, kept);
+    const Mat4 base = in_frame ? in_frame(c) : scene.node(c).world;
+    std::vector<std::uint32_t> of;  // by which child it is, the child
+    for (const std::uint32_t k : content[c])
+      if (nodes[k].child != kNone) of.resize(std::max<std::size_t>(of.size(), nodes[k].child + 1), kNone), of[nodes[k].child] = k;
+    std::vector<std::optional<std::array<double, 6>>> own(of.size());  // of a solid, among the copies
+    const CopiedRows rows(p, kept);
+    for (std::uint32_t r = 0; r < rows.rows(); ++r) {
+      const std::uint32_t child = rows.child(r);
+      if (child >= of.size() || of[child] == kNone) continue;
+      const RowMap row = rows.map(r);
+      Mat4 at = kIdentity, held;
+      for (int j = 0; j < 3; ++j)
+        for (int k = 0; k < 4; ++k) at[std::size_t(4 * k + j)] = row.m[j][k];
+      at = multiply(base, at);
+      std::array<double, 6> one;
+      if (p.flat) {
+        one = subtree_box(of[child], anchors, scene, content, path,
+                          [&](std::uint32_t m) -> const Mat4& { return held = multiply(at, relative(scene, m, c, activation)); });
+        if (none(one)) continue;
+      } else {
+        if (!own[child])
+          own[child] = subtree_box(of[child], anchors, scene, content, path,
+                                   [&](std::uint32_t m) -> const Mat4& { return held = relative(scene, m, c, activation); });
+        const std::array<double, 6>& b = *own[child];
+        if (none(b)) continue;
+        for (int j = 0; j < 3; ++j) {
+          one[j] = one[3 + j] = at[12 + j];
+          for (int k = 0; k < 3; ++k) {
+            const double low = at[4 * k + j] * b[k], high = at[4 * k + j] * b[3 + k];
+            one[j] += std::min(low, high), one[3 + j] += std::max(low, high);
+          }
+        }
+      }
+      if (none(out)) out = one;
+      for (std::size_t k = 0; k < 3; ++k) out[k] = std::min(out[k], one[k]), out[3 + k] = std::max(out[3 + k], one[3 + k]);
+    }
+  }
+  return out;
 }
 
 bool SceneEvaluator::Impl::mark_query_framed_box(std::uint32_t node) const {
@@ -3874,6 +3981,18 @@ std::vector<double> SceneEvaluator::surface_inputs(std::uint32_t node, const Eva
 }
 
 bool SceneEvaluator::fades_as_one(std::uint32_t node) const { return impl_->nodes[node].fades; }
+
+ir::Hash SceneEvaluator::copied_rows(std::uint32_t node, const EvaluatedScene& scene) const {
+  const NodePrep& p = impl_->nodes[node];
+  if (!p.copies) return {};
+  std::vector<std::uint8_t> all;
+  const auto take = [&](const ir::Hash& h) { all.insert(all.end(), h.bytes.begin(), h.bytes.end()); };
+  const auto [time, reads] = impl_->taken_by(node, scene);
+  const RowTables::Instant at{time, reads};
+  take(impl_->rows->rows_key(p.copies->table, at));
+  for (const std::uint32_t column : p.copies->columns) take(impl_->rows->key(p.copies->table, column, at));
+  return ir::blake3(all);
+}
 
 std::vector<double> leaf_values(const KernelInfo& k, std::int64_t time, std::span<const double> reads) {
   const double seconds = FrameGrid::seconds(time);

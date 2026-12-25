@@ -210,6 +210,8 @@ def _name(memo: dict) -> None:
                 n.order_by = tuple((memo.get(id(o), o), behind) for o, behind in n.order_by)
             if not SHADOW[0] and (named := said(n)) is not None:
                 setattr(n, HELD, named.in_copy(memo))
+            if (course := n.__dict__.get("course")) is not None:
+                course.copied(n, memo)
 
 
 def _prepare(handle, memo: dict, family=None):

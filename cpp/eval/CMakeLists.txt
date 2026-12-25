@@ -24,7 +24,7 @@ pld_library(pld_eval
           src/shaders.cpp
           src/finish.cpp
           src/world_layers.cpp
-          src/tables.cpp src/copies.cpp src/fields.cpp
+          src/tables.cpp src/row_columns.cpp src/copies.cpp src/fields.cpp
           src/time_changes.cpp
   PUBLIC_DEPS pld_ir pld_curve)
 
