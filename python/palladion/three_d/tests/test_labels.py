@@ -27,8 +27,10 @@ class Letters:
 
 @pytest.fixture(autouse=True)
 def measured():
+    before = P.current_theme()
     with using_measure_provider(Letters()):
         yield
+    P.set_theme(before)
 
 
 def refused(match: str):
