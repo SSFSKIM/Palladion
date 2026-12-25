@@ -296,6 +296,24 @@ TEST(PlaceInRead, APartWithoutASizeHasNoPlaceForAnything) {
   EXPECT_TRUE(std::isnan(Shown(w).place(h)[0]));
 }
 
+TEST(PlaceInRead, ACurveMayFollowItWhileTheCameraFollowsAnother) {
+  // The layout needs the camera, which needs the box of a curve that is cut for a run of frames; the other curve needs the
+  // layout, and would ask for it at the ends of a run of its own.
+  World w;
+  const auto near_one = w.layer(10), far = w.layer(25);
+  const auto lamp = w.at(near_one, {4, 0, 1}), part = w.at(far, {1, 0, 0}), moves = w.s.group();
+  w.s.tween(moves, P::Translation, w.whole, constant({0, 0, 0}), constant({2, 0, 0}));
+  w.s.tween(near_one, P::Distance, w.whole, constant({10}), constant({12}));
+  const E t = w.s.b.param(0), zero = w.s.b.constant(0);
+  const auto followed = w.s.curve(0, t, sin(3.0 * t + s_read(w.s, moves, P::Translation)), 0, 2);
+  const auto lit = w.s.curve(0, t, sin(3.0 * t + read(w.s, lamp, C::PlaceIn, 0, part)), 0, 2);
+  std::erase_if(w.s.pkg->composition->nodes[w.camera]->properties, [](const auto& p) { return p->id == P::Translation; });
+  w.s.base(w.camera, P::Translation, expr({read(w.s, followed, C::PointsBox, 4).id, zero.id, w.s.b.constant(20).id}));
+  const Shown s(w);
+  ASSERT_TRUE(s.e);
+  for (int f = 0; f < 20; ++f) EXPECT_TRUE(s.e->evaluate(s.e->grid().frame_start(f)).nodes[lit].geometry.path) << f;
+}
+
 TEST(PlaceInRead, IsNoPartOfWhatItFollows) {
   World w;
   const auto a = w.layer(10), b = w.layer(20), inside = w.at(a, {1, 0, 0});

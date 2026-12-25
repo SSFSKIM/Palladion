@@ -52,7 +52,8 @@
 # 59: numbers on a grid: SampledField with its FieldAxis, SampleTime, a shader's field that reads one (ShaderTexture.column,
 #     ShaderFieldType.Field1 to Field3), and columns of 16-bit floats (ColumnData.halves).
 #     A formula reads one (ExprOp.Field).
-# 63: the lens of a frame's camera (CameraStep.shift, aperture, focus); drawings on planes (LayerPlane, OnLayer,
+# 60: light and mist in the air of a 3D scene: Density with its DensityKind, and Strength.
+# 61: the lens of a frame's camera (CameraStep.shift, aperture, focus); drawings on planes (LayerPlane, OnLayer,
 #     WorldLayer.plane, on, on_as; PlaneTurn).
-version = 63
-fingerprint = "6c5224285664c528937034d5e83c8f827fbed049bf08db62f04b764a450db884"
+version = 61
+fingerprint = "0eebb545135cf268e5769e5f7855d212edba1717aac69cccda1637d8bcea47cf"

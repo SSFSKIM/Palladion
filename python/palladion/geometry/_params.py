@@ -244,7 +244,7 @@ def classified(*, expression=(), structural: dict[str, str] | None = None, targe
 
 # What a piece's configuration holds that paints it and does not move a point.
 _PAINT = frozenset((*STYLE_KEYWORDS, *STROKE_FORMS, "background_stroke_color", "background_stroke_width", "background_stroke_opacity",
-                    "sheen_factor", "sheen_direction", "z_index", "blend", "key"))
+                    "sheen_factor", "sheen_direction", "z_index", "blend", "brightness", "key"))
 
 
 def _shaping(v):
