@@ -870,4 +870,17 @@ std::vector<std::shared_ptr<const ShaderCall>> material_calls(const Scene3& s) {
   return all;
 }
 
+std::vector<std::shared_ptr<const ShaderCall>> paint_calls(const FrameDescription& d) {
+  std::vector<std::shared_ptr<const ShaderCall>> all;
+  std::set<Hash> had;
+  const auto of = [&](const std::shared_ptr<const OverlayStep>& step) {
+    if (!step) return;
+    for (const Draw2* x : step->draws)
+      if (x->shader && had.insert(x->shader->call->hash).second) all.push_back(x->shader->call);
+  };
+  for (const SeenLayer& l : d.world) of(l.content);
+  for (const auto& step : d.overlay) of(step);
+  return all;
+}
+
 }  // namespace palladion::scene

@@ -12,6 +12,7 @@
 
 #include "palladion/render/coverage2d/maps.h"
 #include "palladion/render/tier0/fixed.h"
+#include "palladion/scene/compose.h"
 #include "palladion/scene/encoder.h"
 #include "path_input.h"
 
@@ -150,7 +151,7 @@ std::shared_ptr<const ImageCopy> pack(const Deep& d, const ImageSides& sides, st
 
 }  // namespace
 
-std::optional<Box> shown_box(const scene::Draw2& d, const Affine2d& px, int width, int height, const CpuResources& resources) {
+std::optional<Box> shown_box(const scene::Draw2& d, const Affine2d& px, int width, int height, const CpuResources& resources, double more) {
   const Box all{0, 0, double(width - 1), double(height - 1)};
   if (d.stroke) return all;
   Box b{INFINITY, INFINITY, -INFINITY, -INFINITY};
@@ -163,6 +164,7 @@ std::optional<Box> shown_box(const scene::Draw2& d, const Affine2d& px, int widt
   } else if (const auto* data = resource_data(resources, d.geometry.hash); data && data->points()) {
     for (uint32_t k = 0; k + 1 < data->points()->size(); k += 2) over(double(data->points()->Get(k)), double(data->points()->Get(k + 1)));
   } else return all;  // whose fault is found where it is drawn
+  b = widened(b, more, more);
   if (!(b[0] < width + 1 && b[1] < height + 1 && b[2] > -1 && b[3] > -1)) return std::nullopt;
   return Box{std::clamp(b[0] - 1, 0., all[2]), std::clamp(b[1] - 1, 0., all[3]), std::clamp(b[2] + 1, 0., all[2]), std::clamp(b[3] + 1, 0., all[3])};
 }
@@ -284,6 +286,71 @@ std::shared_ptr<const Later<ImageCopy>> ImageStore::later(const ImageSides& imag
   const ir::Hash name = scene::Encoder("palladion.coverage2d.image.v2").hash(image.image).u8(uint8_t(image.u)).u8(uint8_t(image.v)).u32(k).done();
   return std::make_shared<Later<ImageCopy>>(name, W, H, size_t(ImageCopy::pitch(W)) * (size_t(H) + IMAGE_BEFORE + IMAGE_AFTER),
                                             [store = *this, image, k, resources]() mutable { return store.copy(image, k, resources); });
+}
+
+bool ShaderPicture::same(const ShaderPicture& o) const {
+  return call->hash == o.call->hash && turn == o.turn && from == o.from && box_turn == o.box_turn && width == o.width && height == o.height;
+}
+
+std::optional<ShaderPicture> shader_picture(const scene::Draw2& d, const Affine2d& px, int width, int height, const CpuResources& resources) {
+  if (!d.shader || d.paint != scene::PaintKind::Shader) throw std::invalid_argument("coverage2d: a shader's draw without one");
+  if (!(d.color[3] * d.opacity > 0)) return std::nullopt;
+  double more = 0;  // that a soft edge reaches past the shape
+  if (const scene::EdgeUse* e = d.edge.get()) {
+    more = 1;
+    for (const scene::EdgePlace& p : e->places) more = std::max(more, p.softness);
+    more *= e->softness;
+    more *= (std::max({.5, std::fabs(e->from), std::fabs(e->to)}) + std::fabs(double(e->grain.strength))) * maps::widths(px[0], px[1], px[2], px[3])[0];
+    more += 2;
+  }
+  const auto shown = shown_box(d, px, width, height, resources, more);
+  const auto back = inverse(after(px, d.shader->place));  // pixels to the shader's space
+  if (!shown || !back) return std::nullopt;
+  // In eights, so that a shape that moves a little asks for no other size.
+  const auto from = [](double v) { return uint32_t(v) / 8 * 8; };
+  ShaderPicture s;
+  s.call = d.shader->call, s.x = from((*shown)[0]), s.y = from((*shown)[1]);
+  s.width = std::min(uint32_t(width), from((*shown)[2]) + 8) - s.x, s.height = std::min(uint32_t(height), from((*shown)[3]) + 8) - s.y;
+  const Affine2d& t = *back;
+  const auto& box = d.shader->box;
+  bool fits = true;  // or the shape is almost edge-on, or far too large
+  const auto real = [&](double v) {
+    fits = fits && std::fabs(v) < 0x1p60;
+    return float(v);
+  };
+  const double u = s.x + .5, v = s.y + .5;
+  for (size_t k = 0; k < 2; ++k) {
+    const double at = t[k] * u + t[k + 2] * v + t[k + 4], per = 1 / (box[k + 2] - box[k]);
+    s.turn[k] = real(t[k]), s.turn[k + 2] = real(t[k + 2]), s.from[k] = real(at);
+    s.box_turn[k] = real(t[k] * per), s.box_turn[k + 2] = real(t[k + 2] * per), s.from[k + 2] = real((at - box[k]) * per);
+  }
+  if (!fits) return std::nullopt;
+  return s;
+}
+
+std::vector<ShaderPicture> shader_pictures(const scene::OverlayStep& step, float unit, int width, int height, const CpuResources& resources) {
+  std::vector<ShaderPicture> out;
+  for (const scene::Draw2* d : step.draws) {
+    if (!d->shader || !scene::composed_shows(*d, step.header)) continue;
+    auto s = shader_picture(*d, to_pixels(*d, step.header, unit, width, height), width, height, resources);
+    if (s && std::ranges::none_of(out, [&](const ShaderPicture& o) { return o.same(*s); })) out.push_back(std::move(*s));
+  }
+  return out;
+}
+
+Paint paint_shader(const scene::Draw2& d, const Affine2d& px, int width, int height, const CpuResources& resources, std::vector<PlacedPicture>& pictures) {
+  if (d.blend > schema::BlendMode::MAX || !(d.color[3] >= 0 && d.color[3] <= 1 && d.opacity >= 0 && d.opacity <= 1))
+    throw std::invalid_argument("coverage2d: color or opacity outside [0, 1], or an unknown blend mode");
+  const float a = d.color[3] * d.opacity;
+  auto shader = shader_picture(d, px, width, height, resources);
+  if (!shader) return {{}, d.entity, BLEND_PLUS << 4};  // it stays in the records, and paints nothing
+  Paint p{{a, a, a, a}, d.entity, uint32_t(d.blend) << 4 | PAINT_SHADER | PAINT_RARE};
+  p.gradient = uint32_t(pictures.size());
+  PlacedPicture& at = pictures.emplace_back();
+  at.place[SHADED_CORNER] = shader->x | shader->y << 16, at.place[SHADED_SIZE] = shader->width | shader->height << 16;
+  at.reach = {int(shader->x), int(shader->y), int(shader->x + shader->width), int(shader->y + shader->height)};
+  at.shader = std::move(shader);
+  return p;
 }
 
 Paint paint_image(const scene::Draw2& d, const Affine2d& px, int width, int height, const CpuResources& resources,

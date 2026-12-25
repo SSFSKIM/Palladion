@@ -1,4 +1,4 @@
-"""`ShaderEffect`, `ShaderMaterial` and `ShaderTexture` (C12 N6): objects without a place, as a `ValueTracker` is, whose values are the fields
+"""`ShaderEffect`, `ShaderMaterial`, `ShaderPaint` and `ShaderTexture` (C12 N6): objects without a place, as a `ValueTracker` is, whose values are the fields
 of a Slang type's `Params`. A field that holds numbers is a tracker over a node of its own (`core/shaders.py`), one for each
 row of a matrix, so whatever moves a tracker moves it. Pictures, textures and samplers hold for the whole film."""
 
@@ -19,6 +19,7 @@ from palladion.mobject import at_line
 from palladion.mobject.handle import Mobject, is_view
 from palladion.mobject.tracker import ValueTracker
 from palladion.mobject.values import fold
+from palladion.paint.gradients import Paint
 from palladion.theme.colors import Color, LiveColor, color
 
 from . import source
@@ -110,7 +111,7 @@ class _Shader(Mobject):
             elif isinstance(value, ShaderSampler):
                 samplers[name] = value._core
             elif isinstance(value, _Shader):
-                raise TypeError(f"{what}: {'an effect is done to a picture' if isinstance(value, ShaderEffect) else 'a material is what a surface is made of'}"
+                raise TypeError(f"{what}: {'an effect is done to a picture' if isinstance(value, ShaderEffect) else 'a paint is for a shape' if isinstance(value, ShaderPaint) else 'a material is what a surface is made of'}"
                                 "; what a shader reads is a ShaderTexture")
             else:
                 kinds[name], given = _rows(value, what)
@@ -310,6 +311,32 @@ class ShaderMaterial(_Shader):
         return [c for c in given if not any(isinstance(v, Expr) for v in c)]
 
 
+class ShaderPaint(_Shader, Paint):
+    """What a shape is painted with, by a shader of your own: `type_name`, an IPaint of the Slang file `file`, which is found
+    from the script's directory. It gives each pixel its colour; the shape's edge, its opacity, its blend and its groups are the
+    engine's as they are with any colour.
+
+        hatch = P.ShaderPaint("look.slang", "Hatch", ink=P.WHITE, gap=.08)
+        sea = P.Circle(fill_color=hatch, fill_opacity=1)
+        scene.play(hatch.animate.set(gap=.2))
+
+    It goes wherever a colour does that a gradient may take the place of: `fill_color=`, `stroke_color=`, `color=`. It is told
+    where each point lies in the shape's own coordinates and in its box, so it moves, turns and grows with the shape. Shapes may
+    share one, and a field that moves then moves on all of them; one that should go its own way takes a `copy()`. The fields
+    are given and animated as a `ShaderEffect`'s. A shape does not turn from a colour into one or back while the scene plays:
+    fade in a copy over it."""
+
+    def __init__(self, file, type_name: str, *, values=None, key: str | None = None, **fields):
+        super().__init__(file, type_name, values, fields, key=key, paint=True)
+
+    def _middle(self) -> Color | None:
+        """The first of its colours that is numbers: the shape's, for what draws it in one."""
+        for name, kind in self._kinds.items():
+            if kind == "colour" and not any(isinstance(v, Expr) for v in (c := self.fields[name][0].node.base("value")[:3])):
+                return Color([float(v) for v in c])
+        return None
+
+
 def _reads_base(texts, type_name: str) -> bool:
     """Whether the material `type_name` of these Slang files reads its point's `base`, by itself or by a function that they hold."""
     for text in texts:
@@ -437,7 +464,8 @@ def turn(scene, effects, on: bool) -> None:
         if not isinstance(e, ShaderEffect) or is_view(e):
             raise TypeError(f"{what} takes ShaderEffects, not {type(e).__name__}" + (
                 ": give it to the effect that reads it, as the field that is a Tex2D" if isinstance(e, ShaderTexture) else
-                ": give it to a surface, as its material=" if isinstance(e, ShaderMaterial) else ""))
+                ": give it to a surface, as its material=" if isinstance(e, ShaderMaterial) else
+                ": give it to a shape, as its fill_color=" if isinstance(e, ShaderPaint) else ""))
         if not on and not (id(e) in held and held[id(e)].on):
             raise ValueError(f"{what}: {e!r} is not on this scene's camera here")
         for n in _makers(e.node):
@@ -484,6 +512,9 @@ def refuse_as_object(what: str, mobjects) -> None:
         if isinstance(m, ShaderMaterial):
             raise TypeError(f"{what}({m!r}): a material draws nothing of its own: give it to a surface, "
                             "`P.Sphere(material=...)`, and add that")
+        if isinstance(m, ShaderPaint):
+            raise TypeError(f"{what}({m!r}): a paint draws nothing of its own: give it to a shape, "
+                            "`P.Circle(fill_color=...)`, and add that")
 
 
 def _makers(node) -> list:

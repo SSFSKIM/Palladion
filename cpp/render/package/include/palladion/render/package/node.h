@@ -5,6 +5,9 @@
 //   package.filter        likewise, reading the pixels within its reach
 //   package.texel.<form>  a texture of its own extent, shared by every frame whose call is the same
 //
+//   package.paint         what a shader paints one draw of the overlay with: the pixels it shows in, by the maps from them to the
+//                         shape's own space and its box; shared likewise, so a shape that only another one covers is not painted again
+//
 // A surface's material is no node here: cpp/render/materials runs all of a view's in one.
 //
 // A shader with several passes is one node of several passes, which hand on their work in textures of the node's own: two that take

@@ -506,6 +506,15 @@ uint4 blend(uint named, uint4 d, uint4 s) {
     return r;
 }
 
+// A shader of the package made the pixel (SHADED_*).
+uint4 shadedAt(uint4* places, Row row, uint2 pixel) {
+    const uint4 at = places[row.at()];
+    const uint2 xy = pixel - uint2(at.z & 0xffffu, at.z >> 16), size = uint2(at.w & 0xffffu, at.w >> 16);
+    if (any(xy >= size)) return uint4(0u);
+    const uint2 v = ((uint2*)(uint64_t(at.x) | uint64_t(at.y) << 32))[xy.y * size.x + xy.x];
+    return fixed4Of(clamp(((layerWide(v) * asfloat(0x37800000u)) * kWhole) * asfloat(row.color), float4(0.0f), float4(1.0f)));
+}
+
 // Without RARE for draws that are not PAINT_RARE. `products`: where the step's kept layers are.
 Drawn drawnBy<let RARE : bool>(uint* table, uint4* places, uint64_t* products, Row row, uint2 pixel) {
     Drawn r;
@@ -521,6 +530,7 @@ Drawn drawnBy<let RARE : bool>(uint* table, uint4* places, uint64_t* products, R
     if (kind == PAINT_PICTURE) r.color = pictureAt<RARE>(places, row, pixel, p.at);
     else if (RARE && kind == PAINT_FIELD) r.color = fieldAt(table, places, row, p);
     else if (RARE && kind == PAINT_FORM) r.color = formAt(table, places, row, pixel, p);
+    else if (RARE && kind == PAINT_SHADER) r.color = shadedAt(places, row, pixel);
     else if (RARE && kind == PAINT_IMAGE) r.color = imageAt(places + row.at(), asfloat(row.color), fineOf(p.at));
     else if (RARE && kind == PAINT_LAYER) r.color = fixed4Of(layerShown(table, products, row, pixel));
     else if (kind != PAINT_SOLID && !(RARE && kind == PAINT_SOFT)) r.color = gradientAt<RARE>(table, places, row, p.at);
