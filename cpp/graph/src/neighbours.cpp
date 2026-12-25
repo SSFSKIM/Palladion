@@ -34,6 +34,7 @@ BuildResult beside(const Graph& g, const RegistrySnapshot& registry, std::span<c
   GraphBuilder b(registry);
   std::vector<NodeRef> added;
   bool read = false;
+  std::vector<Input> same, other;  // of this frame's content, but its own record; of others'
   for (const Node& n : g.nodes()) {
     if (n.frame || n.context) throw std::invalid_argument("a frame's own graph holds a node of another");
     std::vector<std::vector<Input>> inputs = n.inputs;
@@ -49,26 +50,27 @@ BuildResult beside(const Graph& g, const RegistrySnapshot& registry, std::span<c
       }
     }
     if (own && others) {
-      read = true;
-      std::map<ir::Hash, std::uint32_t> had{{record.hash, 1}};
-      std::vector<Input> same{inputs[own->first][own->second]}, other;
-      for (const Neighbour& f : beside) {
-        const std::optional<std::uint32_t> theirs = f.graph ? record_of(*f.graph) : std::nullopt;
-        const Node& content = theirs ? f.graph->nodes()[*theirs] : record;
-        const std::uint32_t set = had[content.hash]++;
-        if (content.hash != record.hash) {
-          other.push_back(Input::frame(f.offset, kRecordPlace, b.graft(*f.graph, kRecordPlace, f.offset, 0, with_set(content, set))));
-          continue;
+      if (!read) {  // for the first of them: all read the same
+        read = true;
+        std::map<ir::Hash, std::uint32_t> had{{record.hash, 1}};
+        for (const Neighbour& f : beside) {
+          const std::optional<std::uint32_t> theirs = f.graph ? record_of(*f.graph) : std::nullopt;
+          const Node& content = theirs ? f.graph->nodes()[*theirs] : record;
+          const std::uint32_t set = had[content.hash]++;
+          if (content.hash != record.hash) {
+            other.push_back(Input::frame(f.offset, kRecordPlace, b.graft(*f.graph, kRecordPlace, f.offset, 0, with_set(content, set))));
+            continue;
+          }
+          std::vector<std::vector<Input>> reads = record.inputs;
+          for (auto& port : reads)
+            for (Input& in : port)
+              if (in.from == Input::From::Node) in.node = added[in.node.index];
+          same.push_back(Input::of(b.add(record.kind->id, with_set(record, set), std::move(reads))));
         }
-        std::vector<std::vector<Input>> reads = record.inputs;
-        for (auto& port : reads)
-          for (Input& in : port)
-            if (in.from == Input::From::Node) in.node = added[in.node.index];
-        same.push_back(Input::of(b.add(record.kind->id, with_set(record, set), std::move(reads))));
       }
       auto& port = inputs[own->first];
-      port.insert(port.erase(port.begin() + std::ptrdiff_t(own->second)), same.begin(), same.end());
-      inputs[*others] = std::move(other);
+      port.insert(port.begin() + std::ptrdiff_t(own->second) + 1, same.begin(), same.end());
+      inputs[*others] = other;
     }
     added.push_back(b.add(n.kind->id, n.params, std::move(inputs), n.place));
   }

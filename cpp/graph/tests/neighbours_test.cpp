@@ -144,6 +144,35 @@ TEST(Neighbours, ARecordHasOneHashInEveryGraph) {
   EXPECT_EQ(std::ranges::count_if(plan.plan->products, [](const auto& p) { return p.offset_read; }), 4);
 }
 
+// One view a step of the shutter, say, each lit with the frame's records.
+TEST(Neighbours, SeveralReadersReadTheSameRecords) {
+  const Records w;
+  const auto frame = [&](float light) {
+    GraphBuilder b(*w.snapshot());
+    const NodeRef seen = b.add("t.fill", {Value::u32(1)});
+    const NodeRef record = b.add(kRecord, {Value::f32s(std::array<float, 3>{light, .5f, .5f}), Value::u32(0)}, {{Input::of(seen)}}, kRecordPlace);
+    NodeRef shown = seen;
+    for (const float step : {1.f, 2.f}) shown = b.add("t.reader", {Value::f32(step)}, {{Input::of(shown)}, {Input::of(record)}, {}});
+    b.picture(shown);
+    b.root(RootKind::Output, b.add("t.encode", {}, {{Input::of(shown)}}));
+    return built(b.build());
+  };
+  std::vector<Graph> scene;
+  for (int k = 0; k < 9; ++k) scene.push_back(frame(.1f * float(k / 2)));
+  const Graph g = w.among(scene, 4);
+  std::vector<std::vector<std::uint32_t>> read;
+  for (const Node& n : g.nodes())
+    if (n.kind->id == "t.reader") {
+      auto& of = read.emplace_back();
+      for (const std::size_t port : {1, 2})
+        for (const Input& in : n.inputs[port]) of.push_back(in.node.index);
+    }
+  ASSERT_EQ(read.size(), 2u);
+  EXPECT_EQ(read[0].size(), 5u);
+  EXPECT_EQ(read[0], read[1]);
+  EXPECT_EQ(std::ranges::count_if(g.nodes(), [](const Node& n) { return n.kind->id == kRecord; }), 5);
+}
+
 TEST(Neighbours, WhatHasNoRecordOrNoReaderIsRefused) {
   const Records w;
   EXPECT_FALSE(has_record(w.frame(std::nullopt, 0)));

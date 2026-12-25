@@ -32,7 +32,7 @@ struct Neighbour {
   std::int32_t offset = 0;
   const Graph* graph = nullptr;  // that frame's own, as it is drawn alone; null outside the scene
 };
-/// `g`, a frame's graph with a record, with the frames beside it at the reader of that. `beside` in the order in which they
+/// `g`, a frame's graph with a record, with the frames beside it at each reader of that. `beside` in the order in which they
 /// are counted. Throws std::invalid_argument where `g` has no record, or nothing reads it that also reads other frames.
 BuildResult beside(const Graph& g, const RegistrySnapshot& registry, std::span<const Neighbour> beside);
 
