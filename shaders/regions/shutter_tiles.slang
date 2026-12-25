@@ -8,7 +8,7 @@
 //   csNeed    before the second view is drawn: which tiles the first one is enough for through the whole shutter, since nothing
 //             there moves or all of it moves alike, and which tiles of the second view the others will read
 //   csKinds   each tile's word (tile_class.slang), and the tiles by what draws them
-//   csFile    the same lists from the words alone, for a node that lays another overlay over given views
+//   csFile    the same lists from the words alone, for a node that lays another overlay over given views, or copies of flat pictures
 //
 // The first five are asked for each view by itself; without a second one csNeed opens nothing and csKinds asks one.
 //
@@ -85,7 +85,14 @@ struct KindsPush {
     uint* cards;           // each tile's word of the cards that are read as pictures (view3d/moment_cards.slang's CardWord); null: there are none
     uint moments;
 };
-struct FilePush { Params* p; uint* kinds; uint* queue; OverlayRef* overlays; uint moments; };
+struct FilePush {
+    Params* p;
+    uint* kinds;
+    uint* queue;
+    OverlayRef* overlays;
+    uint* crowd;  // whether a tile has something of the frame's copies of flat pictures (view3d/crowd_tiles.slang); null: there are none
+    uint moments;
+};
 [[vk::push_constant]] ConstantBuffer<SweepPush> forSweep;
 [[vk::push_constant]] ConstantBuffer<ClearPush> forClear;
 [[vk::push_constant]] ConstantBuffer<AgainPush> forAgain;
@@ -620,5 +627,9 @@ void csKinds(uint3 id : SV_DispatchThreadID) {
 [numthreads(64, 1, 1)]
 void csFile(uint3 id : SV_DispatchThreadID) {
     open(forFile.p, forFile.queue, id.x);
-    if (id.x < countOf(forFile.p) && ofPicture(forFile.p, id.x)) file(forFile.p, forFile.queue, forFile.overlays, forFile.moments, id.x, forFile.kinds[id.x]);
+    if (id.x >= countOf(forFile.p) || !ofPicture(forFile.p, id.x)) return;
+    const uint word = forFile.kinds[id.x], across = forFile.p->tiles.x;
+    if (forFile.crowd != nullptr && forFile.crowd[id.x] != 0u)
+        fileTile(forFile.queue, crowdListOf(kindIn(word)), kTileLists, countOf(forFile.p), uint2(id.x % across, id.x / across));
+    else file(forFile.p, forFile.queue, forFile.overlays, forFile.moments, id.x, word);
 }

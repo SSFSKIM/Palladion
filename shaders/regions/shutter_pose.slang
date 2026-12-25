@@ -353,6 +353,12 @@ void backgroundLight<let glass : bool>(Over over, Layer layer, out float4 c, out
     c = float4(0);
     d = float3(0);
     if (kTwoLights || glass) c.xyz = float3(g.tables[0], g.tables[1], g.tables[2]);
+#ifdef CROWD
+    if (glass) {
+        c = gBehind.through * c + gBehind.ow;
+        d = gBehind.s.xyz;
+    }
+#endif
     if (over != Over.Found) return;
     c = layer.through * c + layer.ow;
     d = layer.through * d + layer.s;
@@ -412,6 +418,9 @@ bool middleAt<let kind : uint>(uint k, uint tile, float2 at, float t, float last
             m.near = keptOf(max(hider, m.hit.z));
         }
     }
+#ifdef CROWD
+    if (kind == GLASS) gPane = paneAt(r, m);
+#endif
     bool one = seen == k && (!m.hit.any || isAlone(r, q, m.hit));
     const uint n = looks(starts.apart, lasts);
     // First, what is thin may go by between two moments: then the middle looks n times more, and if it sees another thing or an
@@ -463,6 +472,13 @@ bool lightAt<let kind : uint, let again : bool>(uint k, uint tile, float2 at, fl
     if (kind == PLAIN || kind == ALONG_GLASS || (g.kinds[tile] & kOne) != 0u) {  // the whole tile as one
         moved = moved || any(abs(starts.here) > kStill);
         m = { { at - past(r, t) * starts.here, 0.0, 0.0, kNothing, true }, kind == GLASS || kind == ALONG_GLASS ? Over.Whole : Over.Nothing, noLayer(), 0.0 };
+#ifdef CROWD
+        if (kind == GLASS && crowdBehind()) {  // the finished one has nothing between
+            m.over = Over.Own;
+            m.near = 1e30;
+        }
+        if (kind == GLASS) gPane = paneAt(r, m);
+#endif
     } else {
         if (!middleAt<kind>(k, tile, at, t, lasts, share, through, starts, moved, m, sum)) return true;
         if (!m.hit.any) {

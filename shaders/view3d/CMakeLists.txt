@@ -62,7 +62,7 @@ pld_gpu_shader_library(pld_view3d_shaders NAMESPACE palladion::render::view3d::s
 pld_gpu_shader_library(pld_view3d_exact_shaders NAMESPACE palladion::render::view3d::shaders NO_CONTRACT SOURCES ${_exact})
 # Copies of flat pictures (cpp's crowd.h).
 pld_gpu_shader_library(pld_crowd_shaders NAMESPACE palladion::render::view3d::shaders NO_CONTRACT
-  SOURCES crowd_list.slang crowd_sort.slang crowd_solids.slang crowd_draw.slang INCLUDES "${_gen}")
+  SOURCES crowd_list.slang crowd_sort.slang crowd_solids.slang crowd_draw.slang crowd_tiles.slang INCLUDES "${_gen}")
 add_dependencies(pld_crowd_shaders pld_view3d_shaders)
 # The composite and an output kind in one pass over a view's triangle numbers (shaders/loop, raster_*): the same shading.
 get_directory_property(_views_gen DIRECTORY "${CMAKE_SOURCE_DIR}/shaders/regions" DEFINITION _gen)

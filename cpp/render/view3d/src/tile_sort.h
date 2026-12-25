@@ -18,7 +18,9 @@ using U = std::uint32_t;
 using Address = std::uint64_t;
 
 /// tile_class.slang's kinds; listOf's lists, twice as many: again for the tiles that no overlay has anything in.
-inline constexpr U kStill = 0, kAlong = 1, kAlongGlass = 2, kGeneral = 3, kGlass = 4, kPlain = 5, kCovered = 6, kAmongCards = 7, kAmongStill = 8, kKinds = 9, kTileLists = 2 * kKinds;
+inline constexpr U kStill = 0, kAlong = 1, kAlongGlass = 2, kGeneral = 3, kGlass = 4, kPlain = 5, kCovered = 6, kAmongCards = 7, kAmongStill = 8, kKinds = 9;
+/// And three more behind those, of the tiles with copies of flat pictures: with nothing that moves behind them, with something, and with glass.
+inline constexpr U kCrowdLists = 2 * kKinds, kCrowdKinds = 3, kTileLists = kCrowdLists + kCrowdKinds;
 /// The picture's kernel of each kind. The first kBoth have one more for bare tiles, and where all of them are by the lights,
 /// of which a node has `forms`: over given views, which are lit, there is none for what is shown alone.
 inline constexpr U kBoth = kCovered;
@@ -31,6 +33,8 @@ struct Has {
   // Tiles that have something of an overlay, and tiles that have nothing: with none all are bare, and none is where one keeps
   // a record of every pixel. A kernel that no tile can need is not asked for, so that no frame waits for it to be compiled.
   bool laden = true, bare = true;
+  bool crowd = false;  // copies of flat pictures (crowd.h)
+  U crowds() const { return !crowd ? 0 : glass ? kCrowdKinds : kCrowdKinds - 1; }
 };
 constexpr bool listed(U kind, bool bare, Has has) {
   if (kind >= kBoth) return has.cards && !bare;
@@ -38,7 +42,7 @@ constexpr bool listed(U kind, bool bare, Has has) {
   return bare ? has.bare : has.laden || has.cards;
 }
 constexpr U lists(Has has) {
-  U n = 0;
+  U n = has.crowds();
   for (U k = 0; k < kKinds; ++k) n += listed(k, false, has) + listed(k, true, has);
   return n;
 }
@@ -61,6 +65,7 @@ struct Where {
   std::optional<graph::SlotRef> finished;  // and of the first one's whose finished picture some tile reads: a tile_list of one class
   std::optional<graph::SlotRef> posed;     // what put_motions() writes for a view in the middle
   std::optional<graph::SlotRef> overlays;  // Kinds' and File's OverlayRefs, one a moment, with their tiles' records among the uses
+  std::optional<graph::SlotRef> crowd;     // File's marks of the tiles that have copies of flat pictures
   std::optional<graph::SlotRef> cards;     // Kinds' words of the cards that are read as pictures (moment_step.h's Tiles)
 };
 struct Run {

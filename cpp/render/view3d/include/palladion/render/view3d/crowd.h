@@ -75,7 +75,9 @@ struct CrowdHead {
   std::uint32_t coarse, units;
   std::uint32_t low[2], low_beside[2];
   float dense;
-  std::uint32_t holds, empty[2];
+  std::uint32_t holds;
+  float own;
+  std::uint32_t empty;
   float scene[3][4];
   float to_middle[kCrowdPoses * 3][4];
   std::uint64_t between, unused;

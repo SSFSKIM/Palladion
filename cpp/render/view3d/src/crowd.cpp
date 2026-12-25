@@ -222,7 +222,11 @@ void put_rows(float (*to)[4], const M4& m) {
 // Beside one another, in about the picture's shape.
 std::array<U, 2> beside(U n) { return n == 1 ? std::array{1u, 1u} : n == 4 ? std::array{2u, 2u} : std::array{4u, 4u}; }
 
-bool moves(const scene::FrameDescription& d) { return scene::moving_steps(d) > 1; }
+// A still frame may name its camera three times (scene::middle_of_still).
+bool moves(const scene::FrameDescription& d) {
+  const scene::EyeBetween eye(d.view->steps);
+  return eye.moves() || eye.zooms() || (d.scene3 && std::ranges::any_of(d.scene3->runs, [](const auto& placed) { return placed.run->steps > 1; }));
+}
 constexpr bool takes_low(const scene::Draw3& d) { return d.flat->soft > 0; }
 
 }  // namespace
@@ -336,6 +340,7 @@ std::shared_ptr<const Crowd> Crowd::of(std::shared_ptr<const FrameData> view, co
     put_rows(h.to_middle + 3 * p, mul(seen.from_scene, back(eyes.back())));
   }
   Bytes units = 0;
+  double lit = 0, own = 0;
   s.each_draw([&](U i, const scene::Draw3& draw) {
     if (!draw.flat) return;
     const scene::FlatPicture& flat = *draw.flat;
@@ -357,6 +362,7 @@ std::shared_ptr<const Crowd> Crowd::of(std::shared_ptr<const FrameData> view, co
     std::ranges::copy(look.base, c.base), std::ranges::copy(look.emission, c.emission), std::ranges::copy(look.params, c.params);
     const bool display = draw.domain == schema::RadiometricDomain::DisplayReferred;
     (display ? out->shown : out->light) = true;
+    if (!display) lit += l.rows, own += double(l.rows) * look.base[3] * flat.most;
     for (U p = 0; p < h.poses; ++p) {
       abi::CrowdPose& pose = out->poses.emplace_back();
       const Bracket at = bracket(draw.model.size(), s.middle, time(p));
@@ -378,6 +384,7 @@ std::shared_ptr<const Crowd> Crowd::of(std::shared_ptr<const FrameData> view, co
     }
   });
   h.holds = (out->light ? abi::kHoldsLight : 0) | (out->shown ? abi::kHoldsShown : 0) | (plan.more ? abi::kHoldsSecond : 0);
+  h.own = lit > 0 ? float(own / lit) : 0;
   h.draws = U(out->draws.size()), h.units = U(units), h.rows = U(units) * kRows;
   return out;
 }
@@ -763,6 +770,7 @@ CrowdNodes add_crowd(GraphBuilder& b, const scene::FrameDescription& d, U width,
 }
 
 void register_crowd_kinds(Registry& r) {
+  if (r.form(kCrowdListForm)) return;
   std::string error;
   rows::ensure_form(r);
   const auto bytes = [](const char* name, U record) { return Component{name, gpu::SlotKind::Bytes, gpu::Format::Undefined, 0, record}; };

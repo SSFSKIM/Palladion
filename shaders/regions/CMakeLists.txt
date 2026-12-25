@@ -59,6 +59,10 @@ file(CONFIGURE OUTPUT "${_gen}/shutter_given_posed.slang" CONTENT
   "#define GIVEN\n#define POSED\n#include \"views.slang\"\n#include \"${_shutter_impl}\"\n")
 file(CONFIGURE OUTPUT "${_gen}/shutter_given_posed_one.slang" CONTENT
   "#define GIVEN\n#define POSED\n#define ONE_LIGHT\n#include \"views.slang\"\n#include \"${_shutter_impl}\"\n")
+# And of those for the tiles with copies of flat pictures (shutter_crowd.slang).
+foreach(_name shutter_given_posed shutter_given_posed_one)
+  file(CONFIGURE OUTPUT "${_gen}/${_name}_crowd.slang" CONTENT "#define CROWD\n#include \"${_name}.slang\"\n")
+endforeach()
 # Their picture's kernels again, for the tiles that no overlay has anything in.
 foreach(_name shutter shutter_one shutter_shown shutter_given shutter_given_one shutter_posed shutter_posed_one shutter_posed_shown shutter_given_posed shutter_given_posed_one)
   file(CONFIGURE OUTPUT "${_gen}/${_name}_bare.slang" CONTENT "#define BARE\n#include \"${_name}.slang\"\n")
@@ -78,5 +82,6 @@ pld_gpu_shader_library(pld_shutter_shaders NAMESPACE palladion::render::regions:
           "${_gen}/shutter_given_one_bare.slang" ${_codes} shutter_tiles.slang
           "${_gen}/shutter_posed.slang" "${_gen}/shutter_posed_one.slang" "${_gen}/shutter_posed_bare.slang" "${_gen}/shutter_posed_one_bare.slang" "${_gen}/shutter_posed_shown.slang" "${_gen}/shutter_posed_shown_bare.slang" "${_gen}/shutter_tiles_posed.slang"
           "${_gen}/shutter_given_posed.slang" "${_gen}/shutter_given_posed_one.slang" "${_gen}/shutter_given_posed_bare.slang" "${_gen}/shutter_given_posed_one_bare.slang"
+          "${_gen}/shutter_given_posed_crowd.slang" "${_gen}/shutter_given_posed_one_crowd.slang"
   INCLUDES "${CMAKE_SOURCE_DIR}/shaders/graph" "${CMAKE_SOURCE_DIR}/shaders/tier1" "${CMAKE_SOURCE_DIR}/shaders/coverage2d" "${CMAKE_SOURCE_DIR}/shaders/common")
 add_dependencies(pld_shutter_shaders pld_motion_shaders)

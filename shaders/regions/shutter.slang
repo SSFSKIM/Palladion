@@ -17,6 +17,8 @@
 // GIVEN: the views are products of other nodes (view3d/shutter.h's engine.shutter.lookup): their light in the stored view's
 // form, and each pixel's surfaces, from which their motion and nearness come. MOTION: the part that needs no light.
 //
+// CROWD: for the tiles with copies of flat pictures, which are laid on each moment's light (shutter_crowd.slang).
+//
 // CODES, 8 or 10: a frame that nobody reads but an encoder ends in its samples of so many bits, and not in a picture first
 // (engine.out.surface's linear plane, shaders/loop). The tiles that one read at a time answers and no overlay touches are
 // written so by csStill, csAlong and csAlongGlass, all others by csCodes from the picture that their kernels stored. The
@@ -549,6 +551,9 @@ struct Moment { float share; float through; float2 way; float2 motion; float gon
 // An instant's light in the picture's form. `parted`: c and d are O with W and S already.
 Parts placeFrom(float4 c, float3 d, float through, bool parted) {
     if (!parted) apart(c, d);
+#ifdef CROWD
+    if (parted) return placeWith(c, d, c.w * luminanceOf(d) + sentBehind(c.w));
+#endif
     return placeWith(through * c, through * d);
 }
 #endif
@@ -590,6 +595,10 @@ struct Source {
         else pixelOf(r, on, whole, a, b);
         if (!layered) return;
         apart(a, b);
+#ifdef CROWD
+        a = gBehind.through * a + gBehind.ow;
+        b = gBehind.through * b + gBehind.s.xyz;
+#endif
         bool covered = over == Over.Found && solidNear(r, on) <= near;
         Layer before = layer;
         if (over == Over.Own) {
@@ -1225,6 +1234,10 @@ float2 partOf(uint k, uint tile) { return onlyFirst(tile) ? float2(0.0, 1.0) : g
 #include "shutter_among.slang"
 bool cardsMove(uint tile) { const CardWord word = CardWord(cardsOf()->tiles[tile]); return word.word != 0u && !word.still(); }
 
+#ifdef CROWD
+#include "shutter_crowd.slang"
+#endif
+
 // The whole shutter at once, where one view is enough and all moves as one: an image that moves along a line leaves in a pixel
 // the image's integral along that line, which is a fixed weight for each texel about it. Along the line's longer side a column
 // of texels has exactly the weight that the cubic filter has when it goes along the line; across, the hardware's filter reads
@@ -1402,6 +1415,9 @@ void shade<let kind : uint, let again : bool>(uint tile, uint2 xy) {
         return;
     }
     const float2 at = float2(xy) + 0.5;
+#ifdef CROWD
+    crowdAt<kind != GENERAL>(xy);
+#endif
     // A tile that is read as one whole along its way has none over it (tile_class.slang's withCards).
     const bool among = kind == AMONG_CARDS || kind == AMONG_STILL, over = kCards && !among && kind != ALONG && kind != ALONG_GLASS && (g.kinds[tile] & kOverCards) != 0u;
     if (kind == COVERED) {
@@ -1434,7 +1450,12 @@ void shade<let kind : uint, let again : bool>(uint tile, uint2 xy) {
             for (uint i = 0; i < n; ++i) {
                 float through = 1.0;
                 if (over) through = cards.through(part.x + share * float(i) / float(n), part.x + share * float(i + 1u) / float(n));
-                if (!lightAt<kind, again>(k, tile, at, part.x + share * (float(i) + 0.5) / float(n), lasts, lasts, through, starts, moved, sum)) hidden = true;
+                const float t = part.x + share * (float(i) + 0.5) / float(n);
+#ifdef CROWD
+                if (!crowdLight<kind, again>(k, tile, at, t, lasts, lasts, starts, moved, sum)) hidden = true;
+#else
+                if (!lightAt<kind, again>(k, tile, at, t, lasts, lasts, through, starts, moved, sum)) hidden = true;
+#endif
             }
         }
         if (!again && hidden) {
@@ -1443,6 +1464,12 @@ void shade<let kind : uint, let again : bool>(uint tile, uint2 xy) {
         }
     }
     Places all;
+#ifdef CROWD
+    if (!moved) {
+        leave(out, crowdStill<kind != GENERAL>(xy, ov));
+        return;
+    }
+#endif
     if (moved) all = placesOf(sum);
     else {
         if (among) all = placesOf(samplesAmong(xy, tile));
@@ -1467,6 +1494,9 @@ void shadeOver<let kind : uint, let again : bool>(uint tile, uint2 xy) {
     const float2 at = float2(xy) + 0.5;
     float3 picture = float3(0);
     bool hidden = false, moved = kind == AMONG_CARDS && cardsMove(tile);
+#ifdef CROWD
+    crowdAt<kind == GLASS>(xy);
+#endif
     if ((g.kinds[tile] & 0xffffu) != 0u || moved) {
         LightOfSteps each;
         if (kind == AMONG_CARDS) {
@@ -1484,8 +1514,14 @@ void shadeOver<let kind : uint, let again : bool>(uint tile, uint2 xy) {
                 const uint k = one ? 0u : j / half, every = one ? steps : half;
                 const uint n = max((instants(k, tile) + every - 1u) / every, 1u);
                 if (j % half == 0u) starts = startsOf<kind>(k, tile, xy);
-                for (uint i = 0; i < n; ++i)
-                    if (!lightAt<kind, again>(k, tile, at, (float(j) + (float(i) + 0.5) / float(n)) / float(steps), 1.0 / float(steps * n), 1.0 / float(n), 1.0, starts, moved, sum)) hidden = true;
+                for (uint i = 0; i < n; ++i) {
+                    const float t = (float(j) + (float(i) + 0.5) / float(n)) / float(steps), lasts = 1.0 / float(steps * n);
+#ifdef CROWD
+                    if (!crowdLight<kind, again>(k, tile, at, t, lasts, 1.0 / float(n), starts, moved, sum)) hidden = true;
+#else
+                    if (!lightAt<kind, again>(k, tile, at, t, lasts, 1.0 / float(n), 1.0, starts, moved, sum)) hidden = true;
+#endif
+                }
             }
             ++run;
             const uint4 next = j + 1u < steps ? overlayOf(j + 1u, out, width) : uint4(0u);
@@ -1500,6 +1536,12 @@ void shadeOver<let kind : uint, let again : bool>(uint tile, uint2 xy) {
         hide(xy);
         return;
     }
+#ifdef CROWD
+    if (!moved) {
+        leave(out, crowdStillOver<kind == GLASS>(xy, out, width, steps) / float(steps));
+        return;
+    }
+#endif
     if (!moved) {
         Places still;
         if (kind == AMONG_CARDS) still = placesOf(samplesAmong(xy, tile));
@@ -1539,12 +1581,14 @@ void shadeTile<let kind : uint>(uint3 gid, uint3 lid, uint i) {
 [shader("compute")]
 [numthreads(16, 16, 1)]
 void csStill(uint3 gid : SV_GroupID, uint3 lid : SV_GroupThreadID, uint i : SV_GroupIndex) { shadeTile<STILL>(gid, lid, i); }
+#ifndef CROWD
 [shader("compute")]
 [numthreads(16, 16, 1)]
 void csAlong(uint3 gid : SV_GroupID, uint3 lid : SV_GroupThreadID, uint i : SV_GroupIndex) { shadeTile<ALONG>(gid, lid, i); }
 [shader("compute")]
 [numthreads(16, 16, 1)]
 void csAlongGlass(uint3 gid : SV_GroupID, uint3 lid : SV_GroupThreadID, uint i : SV_GroupIndex) { shadeTile<ALONG_GLASS>(gid, lid, i); }
+#endif
 #ifdef CODES
 [shader("compute")]
 [numthreads(16, 16, 1)]
@@ -1560,9 +1604,11 @@ void csGeneral(uint3 gid : SV_GroupID, uint3 lid : SV_GroupThreadID, uint i : SV
 [shader("compute")]
 [numthreads(16, 16, 1)]
 void csGlass(uint3 gid : SV_GroupID, uint3 lid : SV_GroupThreadID, uint i : SV_GroupIndex) { shadeTile<GLASS>(gid, lid, i); }
+#ifndef CROWD
 [shader("compute")]
 [numthreads(16, 16, 1)]
 void csPlain(uint3 gid : SV_GroupID, uint3 lid : SV_GroupThreadID, uint i : SV_GroupIndex) { shadeTile<PLAIN>(gid, lid, i); }
+#endif
 #endif
 #ifndef BARE
 void shadeListed<let kind : uint, let again : bool>(uint* from, uint i) {

@@ -59,5 +59,8 @@ uint withCards(uint kind, uint cards) {
 // Its list, and so its kernel: the kinds once more for the tiles that no overlay has anything in at any moment. A kernel that
 // merely contains the code for an overlay takes 1.4 to 1.9 times as long (L4) where there is none. A tile with cards is never
 // one of those (`word` has kOverCards then).
-static const uint kTileLists = 18u;  // 2 kKinds
+// Behind those the tiles that have something of the frame's copies of flat pictures (shutter_crowd.slang), whatever else is over them:
+// where nothing moves behind the copies, where something does, and the same with something transparent.
+static const uint kCrowdLists = 18u, kTileLists = 21u;  // 2 kKinds
+uint crowdListOf(uint kind) { return kCrowdLists + (kind == STILL ? 0u : kind == ALONG_GLASS || kind == GLASS ? 2u : 1u); }
 uint listOf(uint word, uint kind, bool bare) { return bare && (word & kOverCards) == 0u && kind < COVERED ? kKinds + kind : kind; }
