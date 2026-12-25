@@ -5,6 +5,7 @@
 
 #include "frame.h"
 #include "palladion/render/regions/context.h"
+#include "palladion/render/shadows/placed.h"
 #include "palladion/render/view3d/surfaces.h"
 #include "palladion/shaders/pld_shadows_shaders.h"
 
@@ -22,14 +23,8 @@ enum : U { Values, List, Report };                // own slots
 enum : U { Clear, Few, Many, Say };               // passes
 enum : U { UValues, UPlaces, UShares, UList, UMore };  // a dispatch's uses; then the scenes and the copies
 
-// placed.slang's.
-struct Push {
-  A frame, places, shares, list, copies;
-  U room, pad;
-  A scene, glass;
-};
+using placed::How, placed::Push, placed::kListHead;
 static_assert(sizeof(Push) == sizeof(A) * 8 && sizeof(Push) == shaders::push::placed::gPlaced::size && sizeof(Push) <= gpu::kPushBytes);
-constexpr A kListHead = 32;  // bytes
 
 Fragment plan(std::span<const NodeShape> nodes, const PlanContext&) {
   const auto& in = nodes[0].inputs;
@@ -61,15 +56,8 @@ Fragment plan(std::span<const NodeShape> nodes, const PlanContext&) {
 }
 
 A room_of(const SizeContext& c) { return (std::max<A>(c.learned[0].value_or(c.nodes[0]->params[PExpected].u), 1) + 63) / 64 * 64; }
-bool some_glass(const Node& n) { return n.params[PSheer].u != 0; }
-bool some_moves(const Node& n) { return n.params[PMoving].hash != ir::Hash{}; }
+How how(const Node& n) { return {n.params[PStep].u, n.params[PWhole].u != 0, n.params[PSheer].u != 0, n.params[PMoving].hash != ir::Hash{}}; }
 const scene::FrameDescription& description(const void* frame) { return *regions::FrameContext::from(frame).description; }
-Asked asked_of(const Node& n, const scene::Scene3& s) {
-  const std::vector<U> lamps = casting_lamps(s);
-  const U first = n.params[PFirst].u;
-  if (first >= lamps.size()) throw std::invalid_argument("placed_light: the frame's lamps are not the node's");
-  return {{lamps.begin() + first, lamps.begin() + std::min<std::size_t>(first + kNodeLamps, lamps.size())}, n.params[PStep].u, n.params[PWhole].u != 0};
-}
 // By 1 + a draw, which is what a place names (LightPlace::whose), where surfaces have their chunk.
 std::vector<U> draws_of(const scene::Scene3& s) {
   std::vector<U> out(s.draw_count + 1);
@@ -78,33 +66,17 @@ std::vector<U> draws_of(const scene::Scene3& s) {
 }
 
 Sizes sizes(const SizeContext& c) {
-  const Node& n = *c.nodes[0];
-  const auto& d = description(c.frame);
-  const A room = room_of(c), after = after_bytes(some_glass(n) ? taken_by(*d.scene3) : view3d::Takes{}, some_moves(n) ? movers(d, n.params[PStep].u) : Movers{}, d.scene3->draw_count + 1);
+  const A room = room_of(c);
   Sizes s;
-  s.slots = {sizeof(Frame) + after, kListHead + 4 * kNodeLamps * room, kListHead};
+  s.slots = {placed::frame_bytes(description(c.frame), how(*c.nodes[0])), placed::list_bytes(room), kListHead};
   // Its words count the place in 30 bits, and a row of csMany's groups 256.
-  if (room >= 1u << 22) s.error = "placed_light: " + std::to_string(room) + " places that ask for their own light, past the " + std::to_string(1u << 22) + " of a frame";
+  if (room >= placed::kMostPlaces) s.error = "placed_light: " + std::to_string(room) + " places that ask for their own light, past the " + std::to_string(placed::kMostPlaces) + " of a frame";
   return s;
 }
 
 void upload(const CpuContext& c) {
   const Node& n = *c.nodes[0];
-  const auto& context = regions::FrameContext::from(c.frame);
-  const auto& d = *context.description;
-  const view3d::FrameData* view = context.producers.view.get();
-  if (!view) throw std::invalid_argument("placed_light: the frame context holds no view");
-  const Asked a = asked_of(n, *d.scene3);
-  Frame f{};
-  const auto& views = d.view->steps;
-  f.camera = view3d::surface_camera(views[std::min<std::size_t>(a.step, views.size() - 1)], view->width, view->height);
-  put_lamps(d, a, f);
-  f.solid = n.inputs[Scenes].size() == 2 || !some_glass(n), f.sheer = some_glass(n);
-  put_glass(context.producers.rays.get(), f);
-  const Movers m = some_moves(n) ? movers(d, a.step) : Movers{};
-  put_after(d, view, a.step, some_glass(n) ? taken_by(*d.scene3) : view3d::Takes{}, m, draws_of(*d.scene3),
-            n.inputs[Copied].empty() ? nullptr : &view3d::Copies::of_frame(c.frame, *view), f, c.stream[0].data());
-  std::memcpy(c.stream[0].data(), &f, sizeof f);
+  placed::put(c.frame, how(n), n.params[PFirst].u / kNodeLamps, n.inputs[Scenes].size() == 2 || !how(n).glass, c.stream[0].data());
 }
 
 void record(RecordContext& c) {
@@ -122,7 +94,7 @@ void record(RecordContext& c) {
   if (scenes == 2) p.glass = e->handle(c.uses[UMore + 1][0]);
   if (!n.inputs[Copied].empty()) p.copies = address(UMore + scenes);
   const bool first = c.template_index == Few;
-  e->dispatchIndirect(c.pipelines[2 * (U(some_glass(n)) + 2 * U(some_moves(n))) + !first], &p, sizeof p, c.uses[first ? UPlaces : UList][0], 0);
+  e->dispatchIndirect(c.pipelines[placed::pipeline(how(n)) + !first], &p, sizeof p, c.uses[first ? UPlaces : UList][0], 0);
   e->end();
 }
 
@@ -136,6 +108,45 @@ Judgement judge(U, std::span<const std::span<const std::byte>> words) {
 }
 
 }  // namespace
+
+namespace placed {
+
+How how_of(const scene::FrameDescription& d, const CastScenes& scenes, U step, bool whole) {
+  const Reads reads = reads_of(d, scenes, step, whole);
+  return {step, whole, reads.through != ir::Hash{}, reads.moving != ir::Hash{}};
+}
+U groups(const scene::Scene3& s) { return (U(casting_lamps(s).size()) + kNodeLamps - 1) / kNodeLamps; }
+A frame_bytes(const scene::FrameDescription& d, const How& h) {
+  return sizeof(Frame) + after_bytes(h.glass ? taken_by(*d.scene3) : view3d::Takes{}, h.moves ? movers(d, h.step) : Movers{}, d.scene3->draw_count + 1);
+}
+void put(const void* frame, const How& h, U group, bool opaque, std::byte* to) {
+  const auto& context = regions::FrameContext::from(frame);
+  const auto& d = *context.description;
+  const view3d::FrameData* view = context.producers.view.get();
+  if (!view) throw std::invalid_argument("placed_light: the frame context holds no view");
+  const std::vector<U> lamps = casting_lamps(*d.scene3);
+  const std::size_t first = std::size_t(group) * kNodeLamps;
+  if (first >= lamps.size()) throw std::invalid_argument("placed_light: the frame's lamps are not the node's");
+  const Asked a{{lamps.begin() + std::ptrdiff_t(first), lamps.begin() + std::ptrdiff_t(std::min<std::size_t>(first + kNodeLamps, lamps.size()))}, h.step, h.whole};
+  Frame f{};
+  const auto& views = d.view->steps;
+  f.camera = view3d::surface_camera(views[std::min<std::size_t>(a.step, views.size() - 1)], view->width, view->height);
+  put_lamps(d, a, f);
+  f.solid = opaque, f.sheer = h.glass;
+  put_glass(context.producers.rays.get(), f);
+  const Movers m = h.moves ? movers(d, a.step) : Movers{};
+  put_after(d, view, a.step, h.glass ? taken_by(*d.scene3) : view3d::Takes{}, m, draws_of(*d.scene3), m.copies ? &view3d::Copies::of_frame(frame, *view) : nullptr, f, to);
+  std::memcpy(to, &f, sizeof f);
+}
+std::vector<std::shared_ptr<const gpu::ShaderModule>> modules() { return {shaders::placed(), shaders::placed_glass(), shaders::placed_moves(), shaders::placed_glass_moves()}; }
+std::vector<gpu::ComputePipelineDesc> pipelines() {
+  std::vector<gpu::ComputePipelineDesc> out;
+  for (const auto& m : modules())
+    for (const char* entry : {"csPlaced", "csMany"}) out.push_back(gpu::ComputePipelineDesc{m, entry, std::string("placed_light.") + entry});
+  return out;
+}
+
+}  // namespace placed
 
 std::vector<NodeRef> add_placed_light(GraphBuilder& b, const scene::FrameDescription& d, NodeRef places, const CastScenes& scenes, U step, bool whole, U expected) {
   const std::vector<U> lamps = casting_lamps(*d.scene3);
@@ -190,9 +201,8 @@ void register_placed(Registry& r) {
   i.needs = {{"rays", [](const gpu::DeviceFacts& f) { return f.rays.enabled; }}};
   i.forms = {kPlacedLightForm, "", {{kLightPlacesForm}, {rays::kSceneForm}, {view3d::kCopiesForm}}};
   auto& x = i.exec;
-  x.modules = {shaders::placed(), shaders::placed_glass(), shaders::placed_moves(), shaders::placed_glass_moves()};
-  for (const auto& m : x.modules)
-    for (const char* entry : {"csPlaced", "csMany"}) x.pipelines.push_back(gpu::ComputePipelineDesc{m, entry, std::string("placed_light.") + entry});
+  x.modules = placed::modules();
+  for (auto& p : placed::pipelines()) x.pipelines.push_back(std::move(p));
   x.plan = plan;
   x.outputs = [](const SizeContext& c) { return std::vector<std::vector<A>>{{8 * room_of(c)}}; };
   x.cpu = upload, x.sizes = sizes, x.record = record, x.judge = judge;
