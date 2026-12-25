@@ -68,4 +68,4 @@
 #     What surfaces send on of the light: SentLight, Baked.sent_light and Surface.lights_others. In a snapshot the same.
 # 69 (the number is given at the merge): lines in a 3D scene and points of light: Lines with its LineWidth, and MotionBlur.
 version = 69
-fingerprint = "efe3e75e7c466d8cea5668f7649680789e899414df11bb387c9868aaa15c3ce0"
+fingerprint = "09b474057fb12bb9f0c6dd7fe7ba57c56e313504eebcfcb6e35f6e328128a0c8"

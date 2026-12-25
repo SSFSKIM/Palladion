@@ -414,7 +414,7 @@ std::vector<D3> exact(const Shot& shot, double exposure, U instants) {
                 return D2{(m[0] - n[0]) / far, (m[1] - n[1]) / far};
               };
               const D2 n = way(pieces[first]), m = way(pieces[second]);
-              return std::hypot(n[0] + m[0], n[1] + m[1]) < .02;
+              return std::hypot(n[0], n[1]) > .5 && std::hypot(m[0], m[1]) > .5 && std::hypot(n[0] + m[0], n[1] + m[1]) < .02;
             };
             const auto it = std::ranges::find_if(hits, [&](const Hit& h) { return h.line == p.line && ((h.to + 1 == j && !back(h.to, j)) || (p.round && p.b == pieces[h.from].a)); });
             const bool dot_ = p.a == p.b;

@@ -1,6 +1,6 @@
 # Lines in space and points of light
 
-> **Parent:** `C12`'s [3D picture](2026-12-24-c12-3d-picture-design.md), section 3. Measured beforehand in [the study of the form](../ledgers/2026-12-25-3d-picture-study-lines.md), which says how a line is drawn and why. Owner: `C12-lines-3d`. The record is settled with the schema's owner and with `C3` (2026-12-25); what an exact picture of it is, [C9's definition](2026-12-24-3d-light-definition.md) says ("Lines and points in space"). Status: being built.
+> **Parent:** `C12`'s [3D picture](2026-12-24-c12-3d-picture-design.md), section 3. Measured beforehand in [the study of the form](../ledgers/2026-12-25-3d-picture-study-lines.md), which says how a line is drawn and why. Owner: `C12-lines-3d`. The record is settled with the schema's owner and with `C3` (2026-12-25); what an exact picture of it is, [C9's definition](2026-12-24-3d-light-definition.md) says ("Lines and points in space"). Status: built, reviewed, offered for the 52nd.
 
 ## What it is for
 
@@ -16,7 +16,8 @@ enum LineWidth : ubyte {
 
 /// Lines in a 3D scene, and points of light: so thin that they have a width and a colour and no other shape. A row of `table`
 /// is a point; rows that follow one another in a line are joined by straight pieces, whose corners show when a camera comes
-/// close: how many rows there are is their maker's to choose. Between two rows a width runs evenly, and a colour as its
+/// close: how many rows there are is their maker's to choose, up to 2^20 of all lines and their copies in a frame, and 2^24 of
+/// all its shutter steps. Between two rows a width runs evenly, and a colour as its
 /// column's kind mixes two samples: a Color in the encoded values, a Light in linear light; the node's own multiplies after.
 /// One narrower than a pixel is a pixel wide, its light and its cover spread over that (root I4).
 /// Where two cross, the nearer piece lies over the farther by where the middles of the two are, so a long straight line that
@@ -31,7 +32,7 @@ table Lines {
   line:uint = 4294967295 (id: 2);   // a Whole 1 wide: rows that follow one another and have the same are one line.
                                     // None: all rows are one. A row that is not there parts its line in two
   dots:bool (id: 3);                // no row is joined to another: stars, sparks. StrokeWidth is how large each is
-  closed:bool (id: 4);              // the last row of each line is joined to its first
+  closed:bool (id: 4);              // the last row of each line is joined to its first, where all of its rows are there
   /// Of Frame, the width is of the frame that its camera shows, a second camera's too, and no scale changes it, a copy's
   /// neither. Of Space it is scaled as all of its space is.
   width_in:LineWidth (id: 5);
@@ -61,7 +62,7 @@ table Lines {
 
 The table holds every number. A curve by formula is a table with a Formula column of the row; points are a Constant column, a simulation a Sampled one, ten thousand arcs one table and one node.
 
-**Refused by name** (`LINES_INVALID`): a table or a column that there is not; a column of another kind or width than named above; no `place`; `closed` with `dots`; `light` on a drawn one; a `most_smear` below 0 or no number; a table of more than 2^20 rows. **Not drawn yet** (`NOT_DRAWN_YET`, by the package's check at the build): `casts_shadows`, a `BaseColor` over 0 on a line of light, a Lines under a `Copies` whose rows give it a colour.
+**Refused by name** (`LINES_INVALID`): a table or a column that there is not; a column of another kind or width than named above; no `place`; `closed` with `dots`; `light` on a drawn one; a `most_smear` below 0 or no number; more than 2^20 rows, those of every copy counted. A frame whose lines have more than that together is refused as it is drawn, by the numbers of all of them. **Not drawn yet** (`NOT_DRAWN_YET`, by the package's check at the build): `casts_shadows`, a `BaseColor` over 0 on a line of light, a Lines under a `Copies` whose rows give it a colour.
 
 **Words for authors** (`C3`): `P.Curve3D(f)` is a drawn line with `stroke_width=4`; `emission=` makes it light; `thickness=` a tube, as today. `blend="plus"` or `"screen"` writes `covers = false`. `motion_blur=` is the property; a drawn line has `most_smear = 3` by itself, light has none. `along` is the length wherever it is known, or `Create` runs unevenly along a curve by formula.
 
@@ -73,5 +74,11 @@ Each piece is drawn once for a shutter step's whole part of the shutter, as one 
 - **the cover at which that was sent, `C`**: the part of the pixel that the line touches in the whole shutter. A step knows that from how the line moves within it, as if it went on so; so a line at rest is even across the pixels that it lies between, and one in motion is as bright as its light is in all.
 - **Opacity is a share of the picture**, as a surface's is: a line of light at half its opacity shows half of itself and half of what is behind it, whether that is lit or shown. Of one that only adds its light it is a share of the light.
 - **What a line is thinner than a pixel**, light has less of at each place, as a lens spreads it before the film; what is shown has fewer places.
+
+**Evenly in space.** Between two rows a share of the line, a colour and a light go evenly in space and not in the picture, which shows the farther half of a line shorter: so a line's tip stands where a thing at the same share stands, two rows are enough for a straight line behind and before solids, and only lines that pass before and behind each other need more. What of a piece lies behind the camera counts for nothing of its length.
+
+**Places far from 0** are kept from where their table counts them (`RowAsk::counted`), so a line a million units away has the same bits after the point as one at 0.
+
+**Where it can't be divided.** Two pieces that meet share their pixels by the plane that halves their angle. A line that goes back the way it came has no such plane: both pieces end round there, and where they lie on each other the line is there twice, as where it crosses itself.
 
 A frame with lines draws a view for each step of the shutter, each at its step's middle; `engine.shutter`, which draws two for all of them, does not take it yet. Films (surfaces that let nearly all through, folded without a list) are off in such a frame, since a line may lie before one.
