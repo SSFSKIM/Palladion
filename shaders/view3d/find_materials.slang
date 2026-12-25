@@ -196,6 +196,7 @@ void csFindMaterials(uint3 t : SV_DispatchThreadID, uint3 group : SV_GroupID, ui
             const MaterialPoint at = pointOf(s, p, reads, look[k] - 1u);
             const uint worn = isCopy(SHADED, s.triangle) ? g.tables[4] + chunkOf(SHADED, s.triangle).place : look[k] - 1u;
             writeMaterialPoint(to, reads, target, worn, at);
+            if ((reads & kReadsDepth) != 0u) writeDepth(to, reads, 0.0);  // a surface is where the depth is 0
 #ifdef VIEW_PAINTED
             const PaintedAsk ask = { p, k, kNone };
             if (painted) writePaintedAsk(to + own, ask);

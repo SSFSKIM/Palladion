@@ -89,6 +89,7 @@ class Check {
           add(ir::code("SHADER_INVALID"), of, "the scene's effect " + std::to_string(k) + " is " + name_of(comp_, of) +
                                                   (s ? s->point() == P::DataTexel ? ", which makes a texture; an effect is a FrameEffect or a FrameFilter"
                                                                                    : s->point() == P::AlongRay ? ", which draws in space; an effect is a FrameEffect or a FrameFilter"
+                                                                                   : s->point() == P::Matter ? ", which is what a body is made of; an effect is a FrameEffect or a FrameFilter"
                                                                                    : ", which is a surface's material; an effect is a FrameEffect or a FrameFilter"
                                                      : ", which is no Shader"));
       }
@@ -187,7 +188,9 @@ class Check {
   void surface(std::uint32_t i, const S::Surface& s) {
     const S::Shader* of = s.shader() < nodes_.size() ? nodes_.Get(s.shader())->kind_as_Shader() : nullptr;
     if (!of || !on_surface(of->point()))
-      wrong(i, "has the material of " + name_of(comp_, s.shader()) + (of ? ", whose type is no ISurfaceMaterial and no IPaintedSurface" : ", which is no Shader"));
+      wrong(i, "has the material of " + name_of(comp_, s.shader()) + (of ? ", whose type is no ISurfaceMaterial, no IPaintedSurface and no IMatter" : ", which is no Shader"));
+    if (const std::int64_t row = of && of->point() == P::Matter ? baked_shader(pkg_, s.shader()) : -1; row >= 0 && (pkg_.baked()->shaders()->Get(std::uint32_t(row))->reads() & kGivesWay))
+      add(ir::code("NOT_DRAWN_YET"), i, name_of(comp_, i) + " is carved out of " + name_of(comp_, s.shader()) + ", which says how far light goes in it (`way`): a surface is drawn of what is opaque alone yet, so leave `way` out");
     const char* beside = s.color_by() ? "a colour by value" : s.maps() && s.maps()->size() ? "images" : s.lines() ? "lines of u and v" : nullptr;
     if (beside) wrong(i, std::string("has a shader's material and ") + beside + "; the shader alone gives a surface its colours: read a texture in it, or work the pattern out there");
   }
@@ -233,7 +236,8 @@ class Check {
     if (b.fields())
       for (const S::ShaderField* f : *b.fields()) {
         const std::string_view name = text(f->name());
-        fields += (fields.empty() ? "" : ", ") + std::string(name);
+        if (name == kInsideWayField || name == kInsideLightField) continue;  // whoever asks gives them
+        if (name != kSecondsField) fields += (fields.empty() ? "" : ", ") + std::string(name);
         const std::string is = in_quotes(name) + ", a " + type_name(*f);
         if (f->type() == S::ShaderFieldType::Sampler) {
           if (!samplers.erase(name)) field(i, "gives no sampler for " + is);
@@ -288,7 +292,8 @@ class Check {
       field(node, std::string("gives a ") + what + " for " + in_quotes(f) + ", which " + in_quotes(text(s.type_name())) + "'s Params does not have as one" +
                       (fields.empty() ? "; it has no field" : "; its fields are " + fields));
     };
-    for (const auto& [f, list] : numbers) unknown(list.front().node, f, "value");
+    for (const auto& [f, list] : numbers)
+      if (b.point() != P::Matter || f != kSecondsField) unknown(list.front().node, f, "value");
     for (const auto& [f, t] : textures) unknown(i, f, "texture");
     for (const std::string_view f : samplers) unknown(i, f, "sampler");
   }

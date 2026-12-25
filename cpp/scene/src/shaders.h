@@ -49,6 +49,7 @@ struct ShaderPrep {
     S::ShaderFieldType type = S::ShaderFieldType::Float;
     std::uint8_t size = 1;
     bool held = false;  // to [low, high]
+    enum : std::uint8_t { Scene, Way, Light } from = Scene;  // or of what whoever asks a Matter states of the body (Stated)
     double low = 0, high = 0;
   };
   std::vector<Value> values;
@@ -83,8 +84,14 @@ using PropertyAt = std::function<double(std::uint32_t node, S::PropertyId proper
 /// What the frame whose first instant `value` tells of does to its whole picture. False in `finite` where a value or a reach is
 /// no finite number: a frame with one has no picture.
 std::vector<std::shared_ptr<const ShaderCall>> effects_at(const ShaderPlan& plan, const PropertyAt& value, bool& finite);
+/// What holds for a whole body, for a Matter that leaves it unsaid (package.fbs, `inside.way` and `inside.light`): how far light goes in
+/// it, in metres of the body at rest, and the light it sends. A Matter that never leaves it unsaid is given none of it, so that its call
+/// is the same whatever a body states. Its colour is not here: a surface's is its own BaseColor (Draw3::material).
+struct Stated {
+  std::array<double, 3> way{}, light{};
+};
 /// The call that gives a surface its material then: that of Shader node `node`, which the plan holds. A value that is no finite
 /// number is said in the call (ShaderCall::finite).
-std::shared_ptr<const ShaderCall> material_at(const ShaderPlan& plan, std::uint32_t node, const PropertyAt& value);
+std::shared_ptr<const ShaderCall> material_at(const ShaderPlan& plan, std::uint32_t node, const PropertyAt& value, const Stated& stated = {});
 
 }  // namespace palladion::scene::detail

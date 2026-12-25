@@ -91,6 +91,10 @@ std::optional<ShaderPlan> shader_plan(const EvalImpl& e, ir::Diagnostics& diagno
       } else {
         const std::size_t first = p.values.size();
         p.values.resize(first + f->elements());
+        if (name == eval::kInsideWayField || name == eval::kInsideLightField) {
+          p.values[first] = {i, f->type(), f->size(), false, 0, 0, name == eval::kInsideWayField ? ShaderPrep::Value::Way : ShaderPrep::Value::Light};
+          continue;
+        }
         for (const std::uint32_t n : e.nodes[i].children)
           if (const S::ShaderValue* v = comp.nodes()->Get(n)->kind_as_ShaderValue(); v && text(v->field()) == name)
             p.values[first + v->element()] = {n, f->type(), f->size(), f->range() != nullptr, f->range() ? f->range()->x() : 0, f->range() ? f->range()->y() : 0};
@@ -138,6 +142,7 @@ namespace {
 struct Calls {
   const ShaderPlan& plan;
   const PropertyAt& value;
+  const Stated stated = {};
   std::vector<std::shared_ptr<const ShaderCall>> made = std::vector<std::shared_ptr<const ShaderCall>>(plan.shaders.size());
 
   const std::shared_ptr<const ShaderCall>& operator()(std::uint32_t k) {
@@ -147,7 +152,7 @@ struct Calls {
     bool finite = true;
     for (const ShaderPrep::Value& v : p.values)
       for (std::uint32_t x = 0; x < v.size; ++x) {
-        double given = value(v.node, S::PropertyId::ShaderElement, x);
+        double given = v.from == ShaderPrep::Value::Way ? stated.way[x] : v.from == ShaderPrep::Value::Light ? stated.light[x] : value(v.node, S::PropertyId::ShaderElement, x);
         finite = finite && std::isfinite(given) && (v.type != S::ShaderFieldType::Float || std::isfinite(float(given)));
         if (v.held) given = std::isnan(given) ? v.low : std::clamp(given, v.low, v.high);  // the checker counted loops by it
         c->values.push_back(std::isfinite(given) ? eval::field_bits(v.type, given) : 0);
@@ -214,8 +219,8 @@ std::vector<std::shared_ptr<const ShaderCall>> effects_at(const ShaderPlan& plan
   return out;
 }
 
-std::shared_ptr<const ShaderCall> material_at(const ShaderPlan& plan, std::uint32_t node, const PropertyAt& value) {
-  return Calls{plan, value}(std::uint32_t(plan.place(node)));
+std::shared_ptr<const ShaderCall> material_at(const ShaderPlan& plan, std::uint32_t node, const PropertyAt& value, const Stated& stated) {
+  return Calls{plan, value, stated}(std::uint32_t(plan.place(node)));
 }
 
 }  // namespace palladion::scene::detail
