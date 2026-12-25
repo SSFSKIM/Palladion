@@ -5789,6 +5789,10 @@ TEST(Judge, EveryGraphTheRepositoryBuildsIsWellInsideTheJudgesLimits) {
         const Instantiated in = instantiate(ctx);
         ASSERT_TRUE(in.instance) << c.name << ": " << in.error;
         const LimitCounts n = limit_counts(*in.instance);
+        for (const Unit& u : in.instance->units)  // each report has the place of its own capacity in its segment's list
+          for (const JudgedSegment& j : u.judged)
+            for (std::size_t k = 0; k < j.places.size(); ++k)
+              EXPECT_EQ(u.reported.at(j.segment).at(j.places[k]), in.instance->works[j.work].capacities.at(k)) << c.name;
         row = {std::max(row.readbacks, n.readbacks), std::max(row.fragment_caps, n.fragment_caps),
                std::max(row.segment_caps, n.segment_caps)};
       }
@@ -7785,9 +7789,8 @@ struct ManyParts {
   Planned p;
   FixedResolver res{w.td->device(), Answer::Publish};
   InstanceContext ctx;
-  std::vector<std::uint32_t> parts;  // by seed: the node
 
-  ManyParts(std::uint32_t structures, std::uint32_t views) {
+  ManyParts(std::uint32_t structures, std::uint32_t views, bool own = true) {  // `own`: capacities of each structure's own
     const auto kind_of = [&](const std::string& id, bool of_node) {
       NodeKind kind = *w.snapshot()->kind("t.pool_shared");
       Implementation i = *w.snapshot()->implementation("t.pool_shared", "t.pool_shared");
@@ -7797,11 +7800,18 @@ struct ManyParts {
         f.node_capacities = of_node;
         return f;
       };
+      i.exec.judge = [judge = i.exec.judge](std::uint32_t point, std::span<const std::span<const std::byte>> words) {
+        Judgement j = judge(point, words);
+        gpu::BumpCounterWords c;
+        std::memcpy(&c, words[0].data(), sizeof c);
+        if (j.fits()) j.needed(0, c.used);
+        return j;
+      };
       if (!w.r.add_kind(kind)) throw std::runtime_error(id);
       add(w.r, i);
       line(w.r, id, {id});
     };
-    kind_of("t.structure", true);
+    kind_of("t.structure", own);
     for (std::uint32_t k = 0; k < views; ++k) kind_of("t.view." + std::to_string(k), false);
     pr = w.preset();
     GraphBuilder b(*w.snapshot());
@@ -7815,11 +7825,6 @@ struct ManyParts {
     g = built(b.build());
     p = plan_of(g, pr, w.r);
     if (!p.plan) throw std::runtime_error(p.error);
-    parts.resize(structures + views);
-    for (std::uint32_t v = 0; v < p.plan->nodes.size(); ++v) {
-      const std::string& kind = p.plan->nodes[v].shape.kind;
-      if (kind == "t.structure" || kind.starts_with("t.view.")) parts[g.nodes()[p.canonical.graph_node[v]].params[0].u] = v;
-    }
     res.own_unit = [](const ProductRequest&) { return false; };
     ctx = w.context(g, p.canonical, *p.plan, pr, res);
   }
@@ -7841,6 +7846,25 @@ TEST(HostedProducts, AFrameHostsHoweverManyCapacitiesItsPartsHave) {
     EXPECT_EQ(check_unit(u, m.w.cls), "");
     EXPECT_TRUE(in.instance->reports.empty());
   }
+}
+
+// Parts of one capacity: the largest of their demands is what a retry needs, whichever of them asks for it.
+TEST(HostedProducts, AVerdictTellsTheLargestDemandOfACapacity) {
+  ManyParts m(3, 0, false);
+  const Instantiated in = instantiate(m.ctx);
+  ASSERT_TRUE(in.instance) << in.error;
+  const Unit& u = in.instance->units.at(0);
+  ASSERT_EQ(u.reported.at(0).size(), 1u);
+  Runner run(*m.w.td);
+  run.before = [&](std::uint32_t, std::uint32_t, gpu::Recording& rec) {
+    for (const JudgedSegment& j : u.judged) run.words(rec, j.readbacks[0], over(std::array{500u, 900u, 700u}[m.seed_of(*in.instance, j)], 0));
+  };
+  std::string e;
+  const std::vector<UnitOutcome> out = run.run(*in.instance, m.ctx, &e);
+  ASSERT_EQ(out.size(), 1u) << e;
+  ASSERT_EQ(out[0][0].verdict.demands.size(), 1u);
+  EXPECT_EQ(out[0][0].verdict.demands[0].second, 900u);
+  run.release();
 }
 
 TEST(HostedProducts, OneVerdictHoldsTheDemandsOfHundredsOfParts) {
@@ -7882,6 +7906,7 @@ TEST(HostedProducts, OneVerdictHoldsTheDemandsOfHundredsOfParts) {
     ASSERT_EQ(out.size(), 1u) << e;
     const Verdict& v = out[0][0].verdict;
     EXPECT_TRUE(v.retry && v.reject);
+    EXPECT_TRUE(v.needs.empty()) << "what held says nothing where the frame is made again";
     std::map<std::uint32_t, std::uint64_t> told;
     for (const auto& [capacity, most] : v.demands) EXPECT_TRUE(told.emplace(capacity, most).second);
     EXPECT_EQ(told.size(), over_of);
@@ -7897,6 +7922,7 @@ TEST(HostedProducts, OneVerdictHoldsTheDemandsOfHundredsOfParts) {
     const std::vector<UnitOutcome> again = run.run(*rt.instance, m.ctx, &e);
     ASSERT_EQ(again.size(), 1u) << e;
     EXPECT_EQ(all_completed(again), "");
+    EXPECT_EQ(again[0][0].verdict.needs.size(), kParts) << "of one that fits, each is told";
     run.release();
     // What it stores is what units of their own store at those sizes, and its picture that of a frame that keeps them.
     PassModel hosted, apart, kept;
