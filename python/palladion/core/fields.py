@@ -153,6 +153,11 @@ class SampledField(tables.Table, Tracker):
         """What `FieldColumn.at` gives at numbers, the seconds last (cpp/eval/include/palladion/eval/fields.h GridField)."""
         return float(self.values(target.column, place[:-1], float(place[-1]))[target.component])
 
+    def supposed(self, target: tables.ColumnTarget) -> float | None:
+        """Of a made column the middle of what it may be, for a script that asks how large a thing is about; None of any other."""
+        c = self.columns[target.column]
+        return None if c.maker is None else (c.least[target.component] + c.greatest[target.component]) / 2
+
     def values(self, column: int, place, seconds: float = 0.0) -> np.ndarray:
         """A column at places, an array of numbers for each axis, all of one shape or numbers: an array of that shape by the
         column's width. A place or moment that is not a number gives none."""

@@ -174,6 +174,8 @@ class _Start(_Eval):
             return np.float64(0.0)
         if e.op in (Op.Param, Op.Column) or id(e) in self.unknown:
             raise _Unknown
+        if e.op == Op.Field and (middle := e.owner.table.supposed(e.owner)) is not None:
+            return np.float64(middle)
         if e.op != Op.Read:
             return super().value(e, frame)
         r = e.owner

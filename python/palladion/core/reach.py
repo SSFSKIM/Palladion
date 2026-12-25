@@ -133,6 +133,7 @@ class Reached:
         self._by_end: dict[int, tuple] = {}  # id(a property's clips) -> those that hold, by (end, start)
         self._tracks: dict[int, dict] = {}  # id(node) -> property id -> its clips as (start, end, clip)
         self._done: set = set()
+        self._still: set[int] = set()  # id(expression) of those without a time that were followed
         self._bounds = Bounds(at, core.frame, self._track, self._end)
         self._walked: dict[tuple, Graph] = {}  # (an instant, a capture's) -> the expressions followed there
         self._todo: list = []
@@ -378,6 +379,9 @@ class Reached:
     def _read(self, exprs, t: int, captured: int) -> None:
         """What `exprs` read at frame `t`, and at `captured` what they capture."""
         varying = [e for e in exprs if e.has_time]  # as a read does
+        for e in () if len(varying) == len(exprs) else exprs:
+            if not e.has_time:
+                self._still_tables(e, t)
         if not varying:
             return
         if t != ALL and X.moments_made and (past := [e for e in varying if X.holds(e, X.AT)]):
@@ -402,6 +406,14 @@ class Reached:
             if box:
                 for n in self.drawings(r):
                     self.need(n, at, inside=True)
+
+    def _still_tables(self, e: Expr, t: int) -> None:
+        """The tables that an expression without a time reads, by a point of its own: a surface over a field of heights."""
+        if e.op == Op.Const or id(e) in self._still:
+            return
+        self._still.add(id(e))
+        for c in Graph([e]).columns:
+            self.need(c.table, t)
 
     # -- a property's clips ----------------------------------------------------------------
     def _track(self, n: N.Node) -> dict:
