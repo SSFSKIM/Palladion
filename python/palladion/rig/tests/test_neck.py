@@ -13,6 +13,7 @@ from palladion.core.tests.test_order_and_skew import pld_ir  # noqa: F401  (a fi
 from palladion.rig.acting import Act
 from palladion.rig.form import Form
 from palladion.rig.lining import DARK
+from palladion.rig.reads import now
 from palladion.rig.neck import Shoulders, Stand, UnderJaw
 
 from .test_figure import FPS, girl, keys
@@ -40,7 +41,7 @@ def body_at(h, points) -> np.ndarray:
     return h._posed(("body", None), p, h)
 
 
-@pytest.mark.parametrize("way", [Shoulders((.1, -1), 1.6, .4), Stand(NECK, FOOT, half=1).body(), UnderJaw(Form((0, 0), (1, 1.3)), Shoulders((0, -1), 1.6, .4), NECK, FOOT, .3)])
+@pytest.mark.parametrize("way", [Shoulders((.1, -1), 1.6, .4), Stand(NECK, FOOT, half=1).body(), Shoulders((.1, -1), 1.4, .4, .4), UnderJaw(Form((0, 0), (1, 1.3)), Shoulders((0, -1), 1.6, .4), NECK, FOOT, .3, (0, -1.26))])
 def test_a_way_of_bending_knows_its_slopes(way) -> None:
     p = np.random.default_rng(1).uniform((-1.4, -2), (1.4, .4), (80, 2))
     for k in (0, 1):
@@ -117,7 +118,7 @@ def test_behind_a_head_one_sees_the_inside_of_its_hair() -> None:
     sway = P.Spring(2.4, .3)
     f = view(0).add(mop(), over=1.3, loose=sway)
     inside, = f._behind
-    assert np.allclose(inside.node.base("fill_color")[:3], np.array([0x90, 0x50, 0x30]) / 255 * DARK, atol=.01)
+    assert np.allclose(now(inside.node.base("fill_color")[:3], "it"), np.array([0x90, 0x50, 0x30]) / 255 * DARK, atol=.01)
     assert inside.width < 1.05 * f._front[0].width and inside.get_bottom()[1] > -1.3  # under it, and none hangs out where there is no hair
     x = lambda m: m.get_all_points()[:, 0].min()  # noqa: E731
     was = x(inside)
@@ -137,10 +138,9 @@ def test_painted_hair_has_an_inside_of_its_own_colours() -> None:
     pixels[(r < 1) & (r > .65) & (x > 0)] = (200, 160, 90, 255)
     f = view(0).add(P.ImageMobject(pixels, height=4), over=1.3, loose=P.Spring(2.4, .3))
     own = f._behind[0].get_pixel_array()
-    seen = own[..., 3] > 200
-    left, right = seen.copy(), seen.copy()
-    left[:, own.shape[1] // 2 - 20:], right[:, :own.shape[1] // 2 + 20] = False, False
-    assert np.allclose(own[left][:, :3].mean(0), np.array([120, 70, 40]) * DARK, atol=3) and np.allclose(own[right][:, :3].mean(0), np.array([200, 160, 90]) * DARK, atol=3)
+    left, right = own[:, :own.shape[1] // 2 - 3], own[:, own.shape[1] // 2 + 3:]
+    assert np.allclose(left[..., :3].mean((0, 1)), np.array([120, 70, 40]) * DARK, atol=3) and np.allclose(right[..., :3].mean((0, 1)), np.array([200, 160, 90]) * DARK, atol=3)
+    assert own.size < 1e4 and len(f._behind[0].points) > 100  # its colours are few, and its edge is an outline
 
 
 def test_the_hair_of_two_views_is_as_wide_where_they_change() -> None:

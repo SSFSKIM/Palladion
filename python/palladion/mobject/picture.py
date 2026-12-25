@@ -110,7 +110,7 @@ class ImageMobject(PaintedShape):
         return low + (right - low) * ((x - left) / wide) + (up - low) * (1 - (y - top) / high)
 
     def _hug(self) -> None:
-        """Its outline goes close round what is painted, as something bends it."""
+        """Its outline goes close round what is painted, as something bends it, and of its pixels it keeps those within that."""
         if self._hugged is not None:
             return
         use = self.node.fill_paint
@@ -118,6 +118,14 @@ class ImageMobject(PaintedShape):
         if not isinstance(use.place, tuple) or (rings := outline(use.node.pixels[:, :, 3])) is None:
             return
         a, b, c, d, x, y = use.place
+        high, wide = use.node.pixels.shape[:2]
+        corners = np.concatenate(rings) * (wide, high)
+        (left, low), (right, up) = np.floor(corners.min(0)).astype(int), np.ceil(corners.max(0)).astype(int)
+        if (right - left) * (up - low) < wide * high:
+            use.node.pixels = np.ascontiguousarray(use.node.pixels[high - up:high - low, left:right])
+            use.node.pixels.flags.writeable = False
+            p, q, u, v = left / wide, low / high, (right - left) / wide, (up - low) / high
+            self.node.fill_paint = PaintUse(use.node, (a * u, b * u, c * v, d * v, x + p * a + q * c, y + p * b + q * d), "user")
         points, breaks = [], []
         for ring in rings:
             at = np.column_stack([ring @ (a, c) + x, ring @ (b, d) + y, np.zeros(len(ring))])

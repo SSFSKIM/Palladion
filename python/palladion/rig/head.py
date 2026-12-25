@@ -39,7 +39,7 @@ from .bend import TOLERANCE, Bendable, bendables, cubics
 from .face import BACK, BROWS, EXPRESSIONS, EYES, Drawn, Features, Ink, Line, Piece
 from .form import Alike, Form, Turn, _none, leaning
 from .lining import lining
-from .neck import BENDS, FOLLOWS, LATE, Stand, UnderJaw
+from .neck import ALONG, BENDS, LATE, Stand, UnderJaw
 from .parts import Bent, bend, bent_by, map_of, outline_of, outlines
 from .points import Place
 from .pose import Controls, follows
@@ -266,14 +266,20 @@ class Acting(Posed):
         stand = self._stand
         if stand is None:
             return turn, (0.0, 0.0)
-        foot = None if self._stands is None else self._collar_now(X)
-        round_ = fold(stand.turned(yaw)) if foot is None and stand.wide and stand.follows else 0.0
+        round_ = self._body_turned(yaw) if stand.wide and stand.follows else 0.0
+        if self._stands is None and stand.wide and stand.follows:
+            round_ = fold(round_ - stand.drawn)
+        x, y, upper = stand.carried(yaw, pitch, turn.roll, round_, None if self._stands is None else self._collar_now(X))
+        return turn._replace(x=x, y=y), (upper, round_)
+
+    def _body_turned(self, yaw):
+        """How far round the body is, some time after the head; 0 on a figure, whose it is."""
+        round_ = 0.0 if self._stands is not None else fold(self._stand.turned(yaw))
         if isinstance(round_, X.Expr):
             self._turning = self._turning or self._own(ValueTracker(0.0))
             write(self._turning.node, "value", (round_, 0.0))
             round_ = LATE.after(self._turning.node, round_)
-        x, y, upper = stand.carried(yaw, pitch, turn.roll, round_, foot)
-        return turn._replace(x=x, y=y), (upper, round_)
+        return round_
 
     def _put_body(self, body: Mobject, under: Sequence[tuple]) -> None:
         """Lays the body on each of the layers `under`, given with the map from its coordinates to those of the head: one drawing, bent as one."""
@@ -399,7 +405,7 @@ class Face(Acting):
     _TYPE = "Face"
 
     def __init__(self, *art, eyes: Mapping | None = None, brows: Mapping | None = None, mouth=None, round=None, view=None, nose=None, chin=None, neck=None, collar=None,
-                 body: Mobject | None = None, follows: float = FOLLOWS, bends: float = BENDS, ink: Ink | Mapping | None = None, shapes: Mapping | None = None, expressions: Mapping | None = None, alive: float = 0.0,
+                 body: Mobject | None = None, follows: float = ALONG, bends: float = BENDS, ink: Ink | Mapping | None = None, shapes: Mapping | None = None, expressions: Mapping | None = None, alive: float = 0.0,
                  key: str | None = None, **layer):
         art, eyes, brows = [m for m in art if m is not None], eyes or {}, brows or {}
         self._given = {"eyes": eyes, "brows": brows, "mouth": mouth}
@@ -411,6 +417,8 @@ class Face(Acting):
         rx, ry, _ = self.form.radii
         self._mouth_at = None if mouth is None else self._mouth_from(self.form.front(places["mouth"]), eyes)
         self._chin = np.array(tuple(chin)[:2], float) if chin is not None else self.form.seen([(0.0 if mouth is None else self._mouth_at[0], -.88 * ry)])[0]
+        self._lowest = self._chin if chin is not None else self.form.seen([(0.0 if self._mouth_at is None else self._mouth_at[0], -.97 * ry)])[0]
+        self._linings: list = []  # what is seen of the inside of its hair, each with how much it is there
         self._stand = None if collar is None and body is None else Stand(self.form.neck, collar, half=rx, view=self.form.view, follows=follows, bends=bends)
         self._ways: dict = {}  # how a drawing is bent: the way, its values, and what comes after in it
         self._bending: list = []
@@ -439,8 +447,6 @@ class Face(Acting):
         self._draw_features()
         if body is not None:
             self._put_body(body, [(self._under, np.eye(2), np.zeros(2))])
-        elif self._stand is not None and art:
-            self._stand.on(np.concatenate([pts @ M.T + t for m in art for h in outlines(m) for (_, pts), (M, t) in ((outline_of(h), map_of(h, None)),)]))
         self._on_skin = self._way(1.0, None, None)  # how a drawing on the head itself is bent, there or not: light on the features goes by it
         if art:
             self.add(*art)
@@ -449,6 +455,11 @@ class Face(Acting):
 
     def __repr__(self) -> str:
         return f"<Face, {len(self.expressions)} expressions>"
+
+    def _hand_over(self) -> None:
+        super()._hand_over()
+        for inside, shown in self._linings:  # its hair may have been painted with something else since
+            inside.tie(self._front, shown)
 
     def _copied(self) -> None:
         super()._copied()
@@ -471,7 +482,7 @@ class Face(Acting):
         `tips` says how much by place, `[((x, y), 1), ((x, y), 0), ...]`.
 
         Behind the head one sees the inside of its hair, in the dark, where the locks before it part: it is made of the hair's drawing, of anything
-        `loose` that goes round the head. `lined=False`: nothing is seen there, or what you draw yourself, `behind=True`; True: of anything."""
+        `loose` that goes round the head, and is there, fades and is painted as that is. `lined=False`: nothing is seen there, or what you draw yourself, `behind=True`; True: of anything."""
         parts = [m for m in mobjects if not getattr(m, "_VALUE", False)]
         if not parts:
             return super().add(*mobjects)
@@ -485,30 +496,80 @@ class Face(Acting):
         if not over > 0:
             raise ValueError(f"over: how far out it lies, 1 on the face itself, not {over!r}")
         lined = loose is not None and over > 1 and not behind if lined is None else lined
-        inside = lining(parts, [self._skin], float(self.form.radii[0]) * math.sqrt(abs(np.linalg.det(place_of(self)[0])))) if lined else ()
+        M, t = place_of(self)
+        inside = lining(parts, [self._skin], float(self.form.radii[0]) * math.sqrt(abs(np.linalg.det(M))), lambda p: self._is_head((p - t) @ np.linalg.inv(M).T)) if lined else None
         for m in parts:
             _taken_out(m, but=self)
+        if self._stand is not None and self._body is None and over == 1 and loose is None:
+            self._stands_wider(parts)
         (self._behind if behind else self._skin if over == 1 and loose is None else self._front).add(*parts)
         self._bend_art(parts, how := self._way(float(over), loose, tips, behind))
-        if inside:
-            self._behind.add_to_back(*inside)
-            self._bend_art(inside, how)
+        if inside is not None and inside.shapes:
+            self._behind.add_to_back(*inside.shapes)
+            self._bend_art(inside.shapes, how)
+            self._linings.append((inside, self._own(ValueTracker(1.0))))
+            inside.tie(self._front, self._linings[-1][1])
         return self
+
+    def remove(self, *mobjects) -> "Face":
+        """Takes off what was laid on it, and what one sees of the inside of that."""
+        for m in mobjects:
+            for among in (self._behind, self._skin, self._front):
+                if any(m is x for x in among):
+                    among.remove(m)
+                    self._art = {how: [a for a in them if not any(a[0] is h for h in outlines(m))] for how, them in self._art.items()}
+                    break
+            else:
+                super().remove(m)
+        for inside, _ in self._linings:
+            if not any(p is x for p in inside.parts for among in (self._behind, self._skin, self._front) for x in among):
+                self._behind.remove(*(s for s in inside.shapes if any(s is x for x in self._behind)))
+        self._unsettled = True
+        return self
+
+    def _is_head(self, points: np.ndarray) -> np.ndarray:
+        """Which places of the drawing are of the head and not of a neck and shoulders drawn in one with it."""
+        p = (points - self.form.centre) / self.form.radii[:2]
+        return (points[:, 1] > self.form.neck[1]) | (p[:, 0] ** 2 + p[:, 1] ** 4 < 1)
+
+    def _is_body(self, points: np.ndarray) -> bool:
+        """Whether a drawing is of a neck and shoulders alone."""
+        return points[:, 1].max() < self.form.centre[1] - .25 * self.form.radii[1] and points[:, 1].min() < self._stand.collar[1]
+
+    def _stands_wider(self, parts: Sequence[Mobject]) -> None:
+        """Shoulders that join turn as far as they go, and so does what lies on them already."""
+        drawn = [pts @ M.T + t for m in parts for h in outlines(m) for (_, pts), (M, t) in ((outline_of(h), map_of(h, self)),)]
+        if not drawn or not self._stand.on(np.concatenate(drawn)):
+            return
+        for how, (way, pairs, late) in self._ways.items():
+            if isinstance(way, UnderJaw) or how[2] == "body":
+                self._ways[how] = way, pairs, late = self._stand.below() if how[2] == "body" else self._stand.under(way.first, self._lowest), pairs, late
+                again, self._art[how] = self._art.get(how, []), []
+                for h, shape, M, t in again:
+                    self._bends(h, how, replace(shape, weights=way.weights(shape.points)), M, t)
 
     def _bend_art(self, parts: Sequence[Mobject], how: tuple) -> None:
         """Has drawings that are laid on it already bend in the way `how`."""
-        way, pairs, _ = self._ways[how]
-        paths = [(h, *outline_of(h), *map_of(h, self)) for m in parts for h in outlines(m)]
-        paths = [(h, verbs, pts @ M.T + t, M, t) for h, verbs, pts, M, t in paths]
-        size = float(max(self.form.radii))
+        for m in parts:
+            paths = [(h, *outline_of(h), *map_of(h, self)) for h in outlines(m)]
+            paths = [(h, verbs, pts @ M.T + t, M, t) for h, verbs, pts, M, t in paths]
+            # All of a drawing goes one way, or what lies side by side in it would come apart.
+            body = isinstance(self._ways[how][0], UnderJaw) and paths and self._is_body(np.concatenate([p for _, _, p, *_ in paths]))
+            self._bend_paths(paths, self._way(how[0], None, None, how[1], body=True) if body else how)
+
+    def _bend_paths(self, paths: Sequence[tuple], how: tuple) -> None:
+        way, size = self._ways[how][0], float(max(self.form.radii))
         shapes = bendables([(verbs, pts) for _, verbs, pts, *_ in paths], way, moves=[way.moved(*p) for p in self._poses(how)],
                            tolerance=min(TOLERANCE, size / 10800))
-        columns = [(v.node.read("value", 0), v.node.read("value", 1)) for v in pairs]
         for (h, _, _, M, t), shape in zip(paths, shapes):
-            bend(h, Bent(self, ("art", how), M, t), shape, shape.weights, columns)
+            self._bends(h, how, shape, M, t)
             self._bending.append(h)
-            self._art.setdefault(how, []).append((h, shape, M, t))
         self._unsettled = True
+
+    def _bends(self, h: Mobject, how: tuple, shape: Bendable, M: np.ndarray, t: np.ndarray) -> None:
+        """Has a path bend by the values of the way `how`."""
+        bend(h, Bent(self, ("art", how), M, t), shape, shape.weights, [(v.node.read("value", 0), v.node.read("value", 1)) for v in self._ways[how][1]])
+        self._art.setdefault(how, []).append((h, shape, M, t))
 
     def _goes_toward(self, swells: Mapping[tuple, Sequence]) -> None:
         """Has what is laid on it go besides toward the hair of the views beside it: for each way of bending one `turnaround.Swell` a view."""
@@ -519,8 +580,9 @@ class Face(Acting):
             for h, shape, M, t in self._art[how]:
                 bend(h, Bent(self, ("art", how), M, t), shape, np.concatenate([shape.weights, *(w.weights(shape.points) for w in them)], axis=1), reads([*self._ways[how][1], *values]))
 
-    def _way(self, over: float, loose, tips, behind: bool = False) -> tuple:
-        how = over, behind, None if loose is None else len(self._ways)
+    def _way(self, over: float, loose, tips, behind: bool = False, body: bool = False) -> tuple:
+        """`body`: of a neck and shoulders alone, which lie on it."""
+        how = over, behind, "body" if body else None if loose is None else len(self._ways)
         if how in self._ways:
             return how
         form = self.form if over == 1 and not behind else self.form.larger(over, FAR if behind else 1.0)
@@ -530,8 +592,10 @@ class Face(Acting):
             way = form
         late = None if loose is None else self._late(loose)
         way = Added(way, Pull(self._chin, .42 * self.form.radii[0]))
-        if loose is None and not behind and self._stand is not None and self._body is None:
-            way = self._stand.under(way)
+        if body:
+            way = self._stand.below()
+        elif loose is None and self._stand is not None and (behind or self._body is None):  # a hood behind a head lies on the shoulders
+            way = self._stand.under(way, self._lowest)
         self._ways[how] = way, [self._own(Pair()) for _ in range(len(way))], late
         self._unsettled = True
         return how
@@ -542,9 +606,10 @@ class Face(Acting):
         out = []
         for (yaw, pitch, roll), open_ in zip(POSES, (0, 0, 0, 1, 1, 1)):
             turn, jaw = Turn(yaw, pitch, roll), (0.0, -open_ * .1 * self.form.radii[1])
-            if isinstance(way, UnderJaw):
+            if isinstance(way, UnderJaw) or how[2] == "body":
                 (x, y), upper, round_ = self._stand.poses(yaw, pitch, roll)
-                out.append(((turn._replace(x=x, y=y), jaw), (upper, (self._collar_now(np), round_))))
+                below = upper, (self._collar_now(np), round_)
+                out.append(below if how[2] == "body" else ((turn._replace(x=x, y=y), jaw), below))
             else:
                 out.append(((turn, Turn(1.4 * yaw, 1.4 * pitch, roll + .3)) if late is not None else turn, jaw))
         return out
@@ -632,6 +697,8 @@ class Face(Acting):
     def _lay(self, does: Does, pose: Mapping, later: Callable[[Mapping], Turn]) -> None:
         """Has the drawing do it. `pose`: how much there is of each shape; `later`: the turn of what hangs, by the values it comes after by."""
         turn = does.turn
+        for inside, shown in self._linings:
+            inside.tie(self._front, shown)
         jaw = self._jaw(does.lean, pose, does.tall)
         self._place_spots(does, jaw)
         values = self.features.values(pose, look=does.look, blink=does.blink, turn=turn, off=does.off, tall=does.tall)
@@ -648,9 +715,10 @@ class Face(Acting):
             if live != self._live.get(whose):
                 self._live[whose] = live
                 self._bend(whose, live)
-        for way, pairs, late in self._ways.values():
-            if isinstance(way, UnderJaw):
-                pose_ = (turn, jaw), (self._upper(turn, does.stands), (self._collar_now(X), does.stands[1]))
+        for how, (way, pairs, late) in self._ways.items():
+            if isinstance(way, UnderJaw) or how[2] == "body":
+                below = self._upper(turn, does.stands), (self._collar_now(X), does.stands[1])
+                pose_ = below if how[2] == "body" else ((turn, jaw), below)
             else:
                 pose_ = (turn, later(late)) if late is not None else turn, jaw
             for t, m in zip(pairs, way.moves(*pose_)):

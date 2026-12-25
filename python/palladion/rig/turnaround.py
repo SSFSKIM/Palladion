@@ -30,7 +30,7 @@ from .drawn import One
 from .face import ACROSS, AHEAD
 from .form import Turn, leaning
 from .head import ASLANT, Acting, Does, Face, Spot
-from .neck import BENDS, FOLLOWS, Stand, UnderJaw
+from .neck import ALONG, BENDS, Stand, UnderJaw
 from .points import Place
 from .reads import Pair, place_of, write
 from .skeleton import SIDES, _list
@@ -94,8 +94,7 @@ class Head(Acting):
         if own is not None or collar is not None or body is not None:
             its = own and own.view._stand
             self._stand = Stand(neck, collar if collar is not None or own is None else own.M @ its.collar + own.t, half=size * form.radii[0], view=(0.0 if body is not None else seen[0].at, first.form.view[1]),
-                                follows=(its.follows if own else FOLLOWS) if follows is None else follows, bends=(its.bends if own else BENDS) if bends is None else bends)
-            self._stand.wide = its.wide * math.sqrt(abs(np.linalg.det(own.M))) if own else 0.0
+                                follows=(its.follows if own else ALONG) if follows is None else follows, bends=(its.bends if own else BENDS) if bends is None else bends)
         self._meets, self._edges = _meets(seen), _edges(seen)
         self._beside = _swell(seen, self._meets)
         # A mouth opens as high in every view as in the one nearest to the front, less by a little from the side, where there is only the chin below it.
@@ -193,6 +192,9 @@ class Head(Acting):
         turn, stands = self._standing(Turn(yaw, pitch, roll), yaw, pitch)
         at, stands = self._kept("at", turn.x, turn.y), self._kept("stands", *stands)
         self._turn_body(Turn(yaw, pitch, roll, *at), stands)
+        # Shoulders that are drawn in one with a view are as they are drawn when it is seen from its own side, and turn as far as the others do.
+        own = self._body is None and self._stands is None and any(s.shoulders for s in self._sides)
+        body, = self._kept("body", self._body_turned(yaw)) if own else (0.0,)
         lean, = self._kept("lean", leaning(yaw, pitch, roll))
         # Straight ahead is the middle of an eye that is seen from the front and its front edge from the side, and between them in between.
         look = self._kept("look", look[0] + AHEAD / ACROSS * X.clip(X.sin(X.lift(yaw)) / math.sin(ASLANT), -1.0, 1.0), look[1])
@@ -208,7 +210,7 @@ class Head(Acting):
 
             v._unsettled = False
             does = Does(turn, (s.other_way(look[0]) - v.features.ahead / ACROSS, look[1]), blink, s.other_way(lean), {s.own(n): by for n, by in off.items()}, self._tall[i],
-                        tuple(map(s.other_way, stands)), tuple(self._nearness(row, round_) for row in self._beside[i]))
+                        (s.other_way(stands[0]), s.other_way(body) - self._stand.turned(v.form.view[0], math) if own and s.shoulders else s.other_way(stands[1])), tuple(self._nearness(row, round_) for row in self._beside[i]))
             v._lay(does, {(s.own(part), what): w for (part, what), w in pose.items()}, later)
         for n in self._where:
             at = None
@@ -276,6 +278,11 @@ class _Seen(NamedTuple):
         """What the view calls a feature: a mirrored one's left eye is the head's right one."""
         side, _, rest = name.partition(" ")
         return f"{SIDES[1 - SIDES.index(side)]} {rest}" if self.way < 0 and side in SIDES else name
+
+    @property
+    def shoulders(self) -> bool:
+        """Whether some are drawn in one with it."""
+        return self.view._stand is not None and self.view._stand.wide > 0
 
     def at_the_edge(self, name: str) -> bool:
         """The far eye of a face seen from the side: it stays where the face has it, for past it there is nothing to draw it on."""
@@ -372,7 +379,7 @@ def _swell(seen: tuple, meets: np.ndarray) -> list[list[np.ndarray]]:
         yaw = seen[i].at + half
         placed = {k: {how: _placed(seen[k], how, yaw, _whole(meets, k, yaw)) for how in seen[k].view._art} for k in (i, j)}
         centre = np.mean([seen[k].M @ seen[k].view.form.centre + seen[k].t for k in (i, j)], axis=0)
-        reach = {k: _reach(np.concatenate([placed[k][how](_along(shape)) for how, them in seen[k].view._art.items() for _, shape, *_ in them]), centre) for k in (i, j)}
+        reach = {k: _reach(np.concatenate([placed[k][how](_outline(seen[k].view, how, shape)) for how, them in seen[k].view._art.items() for _, shape, *_ in them]), centre) for k in (i, j)}
         for k, other, way in ((i, j, 1), (j, i, -1)):
             by, Mi = (reach[other] - reach[k]) / 2, np.linalg.inv(seen[k].M)
             for how in filter(_is_hair, seen[k].view._art):
@@ -397,13 +404,20 @@ def _placed(s: _Seen, how: tuple, yaw: float, off: np.ndarray):
     """Where a drawing of a view has its places in the head that is turned so."""
     form, (way, _, late) = s.view.form, s.view._ways[how]
     turn = Turn(_round(s.way * yaw - form.view[0]))
-    if isinstance(way, UnderJaw):
+    if isinstance(way, UnderJaw) or how[2] == "body":
         (x, y), upper, round_ = s.view._stand.poses(0.0, 0.0, 0.0)
-        pose = (turn, (0.0, 0.0)), (upper, (s.view._collar_now(np), round_))
+        below = upper, (s.view._collar_now(np), round_)
+        pose = below if how[2] == "body" else ((turn, (0.0, 0.0)), below)
     else:
         pose = (turn, turn) if late is not None else turn, (0.0, 0.0)
     moved = way.moved(*pose)
     return lambda p: (p + way.weights(p) @ moved) @ s.M.T + s.t + off
+
+
+def _outline(view: Face, how: tuple, shape) -> np.ndarray:
+    """Points along what there is of a view's head: its hair, and of what is drawn in one with it nothing below."""
+    p = _along(shape)
+    return p if _is_hair(how) else p[view._is_head(p)]
 
 
 def _along(shape) -> np.ndarray:
