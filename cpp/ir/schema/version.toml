@@ -57,5 +57,7 @@
 #     A field's grain goes past its image's edges as that says of its sides, and has no alpha.
 # 62: the shadow of one part on another: FormPaint.casters (FormCaster), shadow_reach, shadow_softness, shadow_lift;
 #     LightShadowed.
-version = 62
+# 63: the W3C document's other blend modes: BlendMode.ColorDodge, ColorBurn, HardLight, Difference, Exclusion, Hue, Saturation,
+#     Color and Luminosity.
+version = 63
 fingerprint = "bf49023fcea9de983d31e433e0d370204ea659899ccf4a1632c5fdf03a1397b7"

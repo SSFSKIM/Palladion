@@ -169,10 +169,11 @@ std::vector<Input> made() {
   {  // groups of every blend that cover whole tiles in one colour
     testing::Scene s(60, 50);
     s.draw(testing::box(-9, -9, 80, 80), {.2f, .5f, .9f, 1});
-    for (const uint32_t blend : {BLEND_MULTIPLY, BLEND_SCREEN, BLEND_OVERLAY, BLEND_SOFT_LIGHT, BLEND_DARKEN, BLEND_LIGHTEN}) {
+    for (const uint32_t blend : {BLEND_MULTIPLY, BLEND_SCREEN, BLEND_OVERLAY, BLEND_SOFT_LIGHT, BLEND_DARKEN, BLEND_LIGHTEN, BLEND_COLOR_DODGE, BLEND_COLOR_BURN,
+                                 BLEND_HARD_LIGHT, BLEND_DIFFERENCE, BLEND_EXCLUSION, BLEND_HUE, BLEND_SATURATION, BLEND_COLOR, BLEND_LUMINOSITY}) {
       s.open({.blend = blend, .opacity = .9f});
-      s.draw(testing::box(-9, -9, 80, 80), {.7f, .1f * blend, .4f, .8f});
-      s.draw(testing::poly({{3, 4.f + blend}, {20, 9}, {11, 27}}), {.3f, .8f, .1f * blend, .6f});
+      s.draw(testing::box(-9, -9, 80, 80), {.7f, .05f * blend, .4f, .8f});
+      s.draw(testing::poly({{3, 4.f + blend}, {20, 9}, {11, 27}}), {.3f, .8f, .05f * blend, .6f});
       s.close();
     }
     out.push_back({"groups, blends of whole tiles", testing::frame_of(s), 1, {60, 50}, std::cref(paths)});
@@ -499,7 +500,7 @@ TEST(CoverageCompose, TheLayersPicturesAreTheCpus) {
       scene::Draw2& to = draws->emplace_back(*from);
       order.push_back(&to);
       if (rng() % 3 == 0) to.brightness = std::array{.3f, 1.5f, 4.f, 40.f}[rng() % 4];
-      if (rng() % 3 == 0) to.blend = schema::BlendMode(rng() % 9);
+      if (rng() % 3 == 0) to.blend = schema::BlendMode(rng() % 18);
     }
     auto step = scene::make_overlay_step(std::move(order), {draws, in.frame}, s.header);
     if (s.base) step = scene::with_base(std::move(step), *s.base);

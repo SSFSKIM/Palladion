@@ -133,6 +133,7 @@ struct Upload {
   size_t table_words() const { return tables.size() + paints.picture_words(); }
   size_t places_at() const { return draws.size() * sizeof(Draw) + 4 * tables.size(); }  // the byte of the pictures' places
   bool folds = false;  // groups that clip or set draws apart, a draw that isn't solid and normal, or a base
+  bool further = false;  // a blend that only the kernels of drawn paints know (BLEND_FURTHER)
   uint32_t rows = 0;   // paints, the further ones included
   std::vector<Path> paths;  // those a draw names, by offset
   std::vector<std::shared_ptr<const void>> held;  // what the paths lie in

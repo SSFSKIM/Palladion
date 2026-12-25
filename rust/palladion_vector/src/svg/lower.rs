@@ -285,9 +285,6 @@ impl Lower<'_> {
         if items.is_empty() {
             return items;
         }
-        if !drawn(node.blend) {
-            return self.refuse(format!("blend mode {}", node.blend), id);
-        }
         if node.blend == Blend::PlusLighter {
             let what = "plus-lighter: adds light, and no alpha where nothing lies below";
             self.altered.push(Remark { what: what.into(), node: id });
@@ -545,8 +542,7 @@ impl Lower<'_> {
                 P::Merge(_) => (0..p.inputs.len()).map(input).reduce(merge).unwrap_or_default(),
                 P::Blend(v) if v.mode == filter::BlendMode::Normal => merge(input(1), input(0)),
                 P::Blend(v) => {
-                    let blend = mode(v.mode).ok_or_else(|| format!("blend mode {}", v.mode.keyword()))?;
-                    let above = vec![Item::Group(Group { blend, ..group(id, input(0)) })];
+                    let above = vec![Item::Group(Group { blend: mode(v.mode), ..group(id, input(0)) })];
                     let items = merge(input(1), above);
                     vec![Item::Group(Group { isolate: true, ..group(id, items) })]
                 }
@@ -767,15 +763,9 @@ fn group(node: NodeId, items: Vec<Item>) -> Group {
     Group { node, place, clip: None, mask: None, opacity: 1.0, blend, isolate: false, hidden: false, items }
 }
 
-/// The modes the 2D function has.
-fn drawn(blend: Blend) -> bool {
-    use Blend::*;
-    matches!(blend, Normal | PlusLighter | Screen | Multiply | Darken | Lighten | Overlay | SoftLight)
-}
-
-fn mode(m: filter::BlendMode) -> Option<Blend> {
+fn mode(m: filter::BlendMode) -> Blend {
     use filter::BlendMode as F;
-    Some(match m {
+    match m {
         F::Normal => Blend::Normal,
         F::Screen => Blend::Screen,
         F::Multiply => Blend::Multiply,
@@ -783,8 +773,16 @@ fn mode(m: filter::BlendMode) -> Option<Blend> {
         F::Lighten => Blend::Lighten,
         F::Overlay => Blend::Overlay,
         F::SoftLight => Blend::SoftLight,
-        _ => return None,
-    })
+        F::ColorDodge => Blend::ColorDodge,
+        F::ColorBurn => Blend::ColorBurn,
+        F::HardLight => Blend::HardLight,
+        F::Difference => Blend::Difference,
+        F::Exclusion => Blend::Exclusion,
+        F::Hue => Blend::Hue,
+        F::Saturation => Blend::Saturation,
+        F::Color => Blend::Color,
+        F::Luminosity => Blend::Luminosity,
+    }
 }
 
 /// A colour of a filter; `linear` where its numbers are of linear light.

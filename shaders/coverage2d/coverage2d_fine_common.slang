@@ -87,7 +87,7 @@ float baseKeep() { return FOLDS != 0 && cU(C_BASE+3) != 0u ? 0.0f : 1.0f; }
 bool opaqueTile(uint draw, bool solid) {
   return FOLDS != 0 && (cU(C_BASE+3) != 0u || (solid && (gDraws[draw*G2_DRAW_WORDS+10u]&2u) != 0u));
 }
-uint whatOf(uint db) { return PAINTS != 0 ? gDraws[db+10u]>>8 : 0u; }  // PAINT_WHAT's word
+uint whatOf(uint db) { return PAINTS != 0 ? G2_WHAT(gDraws[db+10u]) : 0u; }  // PAINT_WHAT's word
 // Four raw premultiplied channels. Add the rounding bit only after
 // conversion: adding .5 to a float above 2^23 can change an exact integer.
 uint4 fixedColor(uint db) {

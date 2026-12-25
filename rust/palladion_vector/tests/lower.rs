@@ -281,6 +281,31 @@ fn a_tile_is_a_picture_of_its_own() {
     assert!(clips(&within("b").items).is_some(), "{:?}", within("b").items);
 }
 
+/// Every blend mode of a style, and of a filter's feBlend, is the renderer's of that name.
+#[test]
+fn every_blend_mode_is_kept() {
+    let modes = "normal multiply screen overlay darken lighten color-dodge color-burn hard-light soft-light difference exclusion \
+                 hue saturation color luminosity";
+    for name in modes.split_whitespace() {
+        let (doc, l) = read(&format!(
+            r##"<filter id="f" color-interpolation-filters="sRGB"><feFlood flood-color="#48c"/><feBlend mode="{name}" in="SourceGraphic"/></filter>
+            <rect width="9" height="9" fill="#c84"/>
+            <g id="a" style="mix-blend-mode:{name}"><rect width="5" height="9"/><rect y="3" width="9" height="3"/></g>
+            <rect id="b" width="9" height="9" filter="url(#f)"/>"##
+        ));
+        assert!(l.refused.is_empty(), "{name}: {:?}", l.refused);
+        let a = group(&doc, &l, "a").blend;
+        assert_eq!(a.to_string(), name);
+        fn within(items: &[Item], name: &str) -> bool {
+            items.iter().any(|i| match i {
+                Item::Group(g) => g.blend.to_string() == name || within(&g.items, name),
+                Item::Draw(d) => d.blend.to_string() == name,
+            })
+        }
+        assert!(within(&[item(&doc, &l.items, "b").unwrap().clone()], name), "{name}");
+    }
+}
+
 #[test]
 fn what_cannot_be_said_is_refused_with_its_element() {
     let (doc, l) = read(
@@ -288,12 +313,12 @@ fn what_cannot_be_said_is_refused_with_its_element() {
         <filter id="n"><feTile/></filter>
         <filter id="unread"><feTile/><feOffset in="SourceGraphic" dx="1"/></filter>
         <rect id="a" width="9" height="9" fill="url(#p)"/><rect id="b" width="9" height="9" filter="url(#n)"/>
-        <rect id="c" width="9" height="9" style="mix-blend-mode:hue"/><rect id="d" width="9" height="9" filter="url(#unread)"/>
+        <rect id="d" width="9" height="9" filter="url(#unread)"/>
         <rect id="e" width="9" height="9" shape-rendering="crispEdges"/>"##,
     );
     let refused: Vec<_> = l.refused.iter().map(|r| (r.what.as_str(), r.node)).collect();
     let at = |id: &str| doc.find(id).unwrap();
-    assert_eq!(refused, [("a pattern of too many tiles", at("a")), ("feTile", at("b")), ("blend mode hue", at("c"))]);
+    assert_eq!(refused, [("a pattern of too many tiles", at("a")), ("feTile", at("b"))]);
     assert_eq!((l.altered.len(), l.altered[0].node), (1, at("e")));
     assert!(l.listing(&doc).contains("refused feTile: <rect> #b line"), "{}", l.listing(&doc));
     assert!(item(&doc, &l.items, "d").is_some() && item(&doc, &l.items, "a").is_none());

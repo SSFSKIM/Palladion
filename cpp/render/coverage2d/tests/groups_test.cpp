@@ -236,7 +236,8 @@ TEST(Coverage2dGroups, AGroupWithLightInItStays) {
 
 // Darken of a mean is no mean of darkens: one edge under it needs samples.
 TEST(Coverage2dGroups, OneEdgeTakesSamplesUnderABlendThatIsNotLinear) {
-  for (const uint32_t mode : {BLEND_PLUS, BLEND_DARKEN, BLEND_LIGHTEN, BLEND_OVERLAY, BLEND_SOFT_LIGHT}) {
+  for (const uint32_t mode : {BLEND_PLUS, BLEND_DARKEN, BLEND_LIGHTEN, BLEND_OVERLAY, BLEND_SOFT_LIGHT, BLEND_COLOR_DODGE, BLEND_COLOR_BURN, BLEND_HARD_LIGHT,
+                              BLEND_DIFFERENCE, BLEND_HUE, BLEND_SATURATION, BLEND_COLOR, BLEND_LUMINOSITY}) {
     Scene s(16, 16);
     s.draw(box(-9, -9, 30, 30), {1, 1, 1, 1});
     s.draw(poly({{1, 1}, {14, 3}, {5, 13}}), {0, 0, 0, 1});

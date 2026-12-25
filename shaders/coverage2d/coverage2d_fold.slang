@@ -212,8 +212,9 @@ uint row_of(uint d, uint taken) { return taken == 0u ? d : gDraws[tGroupOf+2u*d+
 // What P6 and the composite's kernels ask of a draw that is shown.
 static const uint A_HELD = 1u, A_SAMPLED = 2u, A_GRADED = 4u, A_RARE = 8u, A_DRAWN = 16u;
 uint asks(uint flags) {
-  return ((flags&G2_PAINTED) != 0u ? A_HELD : 0u)|(!linear(PAINT_BLEND(flags>>8)) ? A_SAMPLED : 0u)|((flags&G2_GRADIENT) != 0u ? A_GRADED : 0u)
-       | (((flags>>8)&PAINT_RARE) != 0u ? (PAINT_DRAWN(flags>>8) ? A_DRAWN : A_RARE) : 0u);
+  const uint what = G2_WHAT(flags);
+  return ((flags&G2_PAINTED) != 0u ? A_HELD : 0u)|(!linear(PAINT_BLEND(what)) ? A_SAMPLED : 0u)|((flags&G2_GRADIENT) != 0u ? A_GRADED : 0u)
+       | (PAINT_DRAWN(what) ? A_DRAWN : (what&PAINT_RARE) != 0u ? A_RARE : 0u);
 }
 
 // The folded list, to where its reader is.
@@ -234,7 +235,10 @@ void put_steps(uint tile, uint first, Folding f) {
     if (kind == S_END) now = sMaskAt[OPEN(--deep)];
     levels = max(levels,now);
     if (kind == S_MASK && (group_of(k)[GF_FLAGS]&GROUP_LUMINANCE) != 0u) all |= A_SAMPLED;
-    if (kind == S_END && !linear(gDraws[tEnds+4u*(group_of(k)[GF_END]+(more>>16))+2u]&15u)) all |= A_SAMPLED;
+    if (kind == S_END) {
+      const uint blend = gDraws[tEnds+4u*(group_of(k)[GF_END]+(more>>16))+2u]&255u;
+      all |= (linear(blend) ? 0u : A_SAMPLED)|(BLEND_FURTHER(blend) ? A_DRAWN : 0u);
+    }
     if (kind != S_DRAW) continue;
     const uint flags = (more>>16) == 0u ? sFlags[ENT(k)] : gDraws[G2_DRAW_WORDS*row_of(sDraw[ENT(k)],more>>16)+10u];
     all |= asks(flags);
@@ -312,7 +316,7 @@ void put_steps(uint tile, uint first, Folding f) {
 
 // A draw of the tile that has the place `rank` there.
 void put_entry(uint rank, uint d, uint pt, uint flags) {
-  const uint mode = PAINT_BLEND(flags>>8);
+  const uint mode = PAINT_BLEND(G2_WHAT(flags));
   sDraw[rank] = d;
   sFlags[rank] = flags;
   sWhat[rank] = pt|(gWork[at(R_PT,G2_PT_WORDS,pt,0u)] != 0u ? E_EDGED : 0u)|((flags&2u) != 0u ? E_OPAQUE : 0u)
