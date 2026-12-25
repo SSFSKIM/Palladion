@@ -434,7 +434,7 @@ def _towns() -> tuple[dict[str, int], list]:
 
 
 def town(name: str) -> tuple | None:
-    """A town by any of its names, "Paris" the largest of that name, "Paris, United States" the one there: its row in the
+    """A town by any of its names, "Paris" the largest of that name, "Birmingham, United States" the one there: its row in the
     file (name, country, longitude, latitude, people, rank, capital, names)."""
     known, rows = _towns()
     if (i := known.get(key(name))) is not None:

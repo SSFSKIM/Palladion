@@ -82,6 +82,8 @@ def shade(t, stops):
 def _mixed(t: float, stops):
     t = min(max(t, stops[0][1]), stops[-1][1])
     for (a, p), (b, q) in zip(stops, stops[1:]):
-        if t <= q:
+        if t in (p, q):
+            return a if t == p else b
+        if t < q:
             return linear_to_srgb(oklab_mix(srgb_to_linear(a), srgb_to_linear(b), (t - p) / ((q - p) or 1.0)))
     return stops[-1][0]

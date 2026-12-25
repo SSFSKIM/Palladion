@@ -49,7 +49,7 @@ def _step(v, lo: float, hi: float):
 
 
 class Place:
-    """A place on the Earth: a town by its name in any of 26 languages, `P.Place("Seoul")`, `P.Place("Paris, United States")`, or
+    """A place on the Earth: a town by its name in any of 26 languages, `P.Place("Seoul")`, `P.Place("Birmingham, United States")`, or
     `P.Place(lat=34.05, lon=-118.24)` in degrees."""
 
     def __init__(self, name: str | None = None, *, lat: float | None = None, lon: float | None = None):
@@ -61,7 +61,7 @@ class Place:
             if row is None:
                 like = at.towns_like(name)
                 raise ValueError(f"P.Place({name!r}): no town of that name is known"
-                                 + (f"; did you mean {' or '.join(map(repr, like))}?" if like else "")
+                                 + (f"; did you mean {' or '.join(map(repr, like))}?" if like else ".")
                                  + " Give any other place as P.Place(lat=..., lon=...)")
             self.row, lon, lat = row, row[2], row[3]
         if not -90 <= lat <= 90:
@@ -582,7 +582,7 @@ class WorldMap(Layer):
 
     def _stands(self, lines: Lines, finer: float) -> list[np.ndarray]:
         v, x0, y0 = self._still()
-        v = v._replace(fine=v.fine / finer)
+        v = v._replace(fine=v.fine / finer, near=v.near if finer == 1 else math.inf)
         if v.shares:
             data, starts = outline.sheet_rows(lines, looking.stretch(v.shares), [v.cut])
             place, keep = outline.sheet_formula(v)

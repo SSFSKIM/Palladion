@@ -1,0 +1,150 @@
+"""Maps and globes: what an author writes, and where the formula puts it."""
+
+import math
+
+import numpy as np
+import pytest
+
+import palladion as P
+from palladion.maps import atlas, looking
+from palladion.maps import projection as pr
+from palladion.maps.marks import Way
+from palladion.mobject import RecordedBoxes, using_measure_provider
+
+
+def drawn(earth, *names):
+    """Where places are, by the numbers the script has come to."""
+    return np.stack(earth._places_at(np.array([P.Place(n).radians for n in names])), axis=1)
+
+
+def test_a_land_is_found_by_the_names_people_use() -> None:
+    earth = P.Globe()
+    for name in ("Korea", "South Korea", "대한민국", "한국", "KR", "KOR"):
+        assert earth[name] is earth["Korea"], name
+    assert len(earth["Asia"]) > 40
+    with pytest.raises(ValueError, match="Romania"):
+        earth["Romannia"]
+    with pytest.raises(ValueError, match="lat="):
+        P.Place("Nowhere at all")
+    with pytest.raises(ValueError, match="did you mean 'equal earth'"):
+        P.WorldMap("equal erth")
+
+
+def test_a_place_is_a_name_or_a_latitude_and_a_longitude() -> None:
+    assert P.Place("Paris").lat == pytest.approx(48.87, abs=.1)
+    assert P.Place("Birmingham, United States").lon < -80 < P.Place("Birmingham").lon
+    assert P.Place("서울").lat == P.Place("Seoul").lat
+    with pytest.raises(ValueError, match="latitude"):
+        P.Place(lat=127, lon=37)
+    with pytest.raises(ValueError):
+        P.Place("Seoul", lat=1, lon=2)
+
+
+@pytest.mark.parametrize("name", pr.FLAT_MAPS)
+def test_a_flat_projection_is_upright_and_even(name) -> None:
+    f = pr.FLAT_MAPS[name]
+    lat = np.linspace(-1.3, 1.3, 27)
+    a, b = f(np.full_like(lat, 1.0), lat)
+    assert (np.diff(b) > 0).all() and (a > 0).all()
+    assert np.allclose(f(-np.full_like(lat, 1.0), lat)[0], -a) and np.allclose(f(np.full_like(lat, 1.0), -lat)[1], -b)
+    assert pr.back(name, *map(float, f(1.0, .5))) == pytest.approx((1.0, .5), abs=1e-9)
+
+
+def test_equal_area_maps_keep_areas() -> None:
+    for name in ("equal earth", "mollweide"):
+        f, h = pr.FLAT_MAPS[name], 1e-4
+        for lat in (0.0, .5, 1.0, 1.3):
+            x, y = (np.subtract(f(1 + h, lat), f(1 - h, lat)), np.subtract(f(1.0, lat + h), f(1.0, lat - h)))
+            area = abs(x[0] * y[1] - x[1] * y[0]) / (4 * h * h) / math.cos(lat)
+            assert area == pytest.approx(1.0, abs=2e-3), (name, lat)
+
+
+def test_what_is_looked_at_fills_the_room() -> None:
+    for projection in ("globe", "equal earth", "mercator"):
+        for tilt in (0, .5):
+            room = P.Area(-6, -3, 1, 3)
+            earth = P.WorldMap(projection, within=room, look_at="Korea", zoom=1, tilt=tilt)
+            x, y = earth._places_at(looking.places_of(earth.atlas, ["KOR"]))
+            assert (x.min() + x.max()) / 2 == pytest.approx(-2.5, abs=.02) and (y.min() + y.max()) / 2 == pytest.approx(0, abs=.02)
+            assert max(np.ptp(x) / 7, np.ptp(y) / 6) == pytest.approx(looking.FILLS, abs=.01)
+
+
+def test_a_globe_is_a_ball_seen_through_the_scenes_lens() -> None:
+    earth = P.Globe(radius=2.5, look_at="Seoul")
+    (sx, sy), (tx, ty) = drawn(earth, "Seoul", "Tokyo")
+    assert (sx, sy) == pytest.approx((0, 0), abs=.01) and tx > .1 and ty < 0
+    assert earth.width == pytest.approx(5.0, abs=.01) and earth.height == pytest.approx(5.0, abs=.01)
+
+
+def test_the_view_is_read_and_set_by_one_word() -> None:
+    earth = P.Globe(look_at="Korea")
+    earth.tilt = .3
+    assert earth.tilt == .3 and earth.look_at == "Korea" and earth.projection == "globe"
+    earth.set(projection="equal earth")
+    assert earth.look_at is None and earth.tilt == 0  # another map begins with the whole of itself
+    with pytest.raises(TypeError, match="look_at"):
+        earth.set(lookat="Korea")
+
+
+def test_neighbours_share_their_border_to_the_point() -> None:
+    a = atlas.atlas("")
+    points = {tuple(p) for p in np.round(a.rings("DEU").at, 12)} & {tuple(p) for p in np.round(a.rings("FRA").at, 12)}
+    assert len(points) > 100
+
+
+def test_borders_follow_whose_eyes_they_are_drawn_by() -> None:
+    crimea = np.radians([[34.1, 45.0]])
+    for by, owner in (("", "RUS"), ("Ukraine", "UKR"), ("Korea", "UKR")):
+        world = P.WorldMap(borders_by=by)
+        inside = [c for c in ("RUS", "UKR") if atlas._inside(np.degrees(crimea) / atlas.UNIT, [world.atlas.rings(c)])[0]]
+        assert inside == [owner], by
+
+
+def test_a_route_is_the_shortest_way() -> None:
+    way = Way([P.Place("Seoul").radians, P.Place("Los Angeles").radians], 0)
+    lon, lat, _ = way.at(np.linspace(0, 1, 101))
+    n = atlas.ball(np.stack([lon, lat], axis=1))
+    steps = np.arccos((n[1:] * n[:-1]).sum(1))
+    assert np.allclose(steps, steps[0], rtol=1e-6)
+    assert steps.sum() * 6371 == pytest.approx(9600, abs=60)
+    assert lat.max() > math.radians(45)  # by the north of the Pacific
+    assert np.abs(np.diff(lon)).max() < .1  # and over 180 degrees without a jump
+    with pytest.raises(ValueError, match="opposite"):
+        Way([(0.0, 0.0), (math.pi, 0.0)], 0)
+
+
+def test_lands_take_the_colours_of_their_numbers() -> None:
+    world = P.WorldMap(color_by={"Korea": 0, "Japan": 10, "Chile": float("nan")}, palette=["#000000", "#ffffff"])
+    assert world["Korea"].get_fill_color().hex == "#000000" and world["Japan"].get_fill_color() == P.WHITE
+    land = P.WorldMap()["Chile"].get_fill_color()
+    assert world["Chile"].get_fill_color() == land
+    world.set(color_by={"Japan": 0})  # the range stays
+    assert world["Japan"].get_fill_color().hex == "#000000" and world["Korea"].get_fill_color() == land
+
+
+def test_a_copy_is_the_land_as_it_stands_and_an_ordinary_drawing() -> None:
+    earth = P.WorldMap(look_at="Korea", zoom=1)
+    korea = earth["Korea"].set_fill("#ff0000")
+    piece = korea.copy()
+    assert type(piece) is P.VMobject and piece.get_fill_color() == korea.get_fill_color()
+    assert piece.height == pytest.approx(korea.height, rel=.2)
+    assert len(P.VGroup(korea).copy()[0].points) > 0
+    earth.set(look_at="Brazil")
+    assert piece.height > 5  # it stays
+
+
+def test_a_film_of_all_of_it_builds() -> None:
+    with using_measure_provider(RecordedBoxes(default=(-.3, -.35, .3, .35))):
+        scene = P.Scene()
+        earth = P.Globe(look_at="Korea", graticule=True, rivers=True)
+        way = earth.route("Seoul", "Paris", "New York", height=.1)
+        scene.add(earth, earth.label("Seoul"), P.Dot(way.tip))
+        scene.play(P.Create(way), earth["Korea"].animate.set_fill(P.RED))
+        scene.play(earth.animate.set(projection="equal earth"))
+        scene.play(earth.animate.set(look_at="Korea", zoom=2, tilt=.6, color_by={"China": 1, "Japan": 2}))
+        scene.play(earth.animate.place_in(P.Area(0, -3, 6, 3)), earth.others("Korea").animate.set_opacity(.4))
+        scene.play(earth.animate.set(projection="globe", turn=1))
+        east = P.WorldMap(region=("Korea", "Japan"), language="ja")
+        scene.add(east)
+        scene.wait(.1)
+        assert scene.to_wire()
