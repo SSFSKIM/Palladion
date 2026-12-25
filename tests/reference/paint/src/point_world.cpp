@@ -209,7 +209,7 @@ std::array<double, 3> light_by_points(const World& w, int i, int j, int moments,
     std::vector<Turned> own(w.layers.size());  // by each, with its opacity and brightness, and after them by each plane
     std::vector<std::optional<Ray>> rays(w.layers.size());
     bool planes = false;
-    // Which lie in one plane now: those who are as near at three points of the frame.
+    // Which lie in one plane: those who are as near at three points of the frame at each of the three instants.
     std::vector<std::size_t> plane(w.layers.size(), 0), first;  // and the first that lies on nothing, by when it is painted
     std::vector<std::vector<std::size_t>> on;
     for (std::size_t k = 0; k < w.layers.size(); ++k) {
@@ -221,14 +221,18 @@ std::array<double, 3> light_by_points(const World& w, int i, int j, int moments,
       rays[k].emplace(*l.plane, w.layers[root].plane->seen, s);
       if (!l.leans()) continue;
       const auto near = [&](std::size_t r) {
-        const Ray ray(*w.layers[r].plane, w.layers[r].plane->seen, s);
-        return Three{ray.nearness({0, 0}), ray.nearness({double(w.width), 0}), ray.nearness({0, double(w.height)})};
+        std::vector<double> all;
+        for (const double instant : {0.0, 0.5, 1.0}) {
+          const Ray ray(*w.layers[r].plane, w.layers[r].plane->seen, instant);
+          for (const P2 p : {P2{0, 0}, P2{double(w.width), 0}, P2{0, double(w.height)}}) all.push_back(ray.nearness(p));
+        }
+        return all;
       };
       std::size_t n = 0;
       for (; n < on.size(); ++n) {
-        const Three a = near(root), b = near(first[n]);
+        const std::vector<double> a = near(root), b = near(first[n]);
         double off = 0, size = 0;
-        for (int q = 0; q < 3; ++q) off = std::fmax(off, std::fabs(a[std::size_t(q)] - b[std::size_t(q)])), size = std::fmax(size, std::fabs(a[std::size_t(q)]));
+        for (std::size_t q = 0; q < a.size(); ++q) off = std::fmax(off, std::fabs(a[q] - b[q])), size = std::fmax(size, std::fabs(a[q]));
         if (off <= 1e-6 * size) break;
       }
       if (n == on.size()) on.emplace_back(), first.push_back(root);

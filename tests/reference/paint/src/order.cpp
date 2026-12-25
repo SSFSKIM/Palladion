@@ -137,14 +137,18 @@ std::vector<std::vector<std::size_t>> drawings(const World& world) {
     return k;
   };
   const auto one_plane = [&](std::size_t a, std::size_t b) {
-    for (const double s : {0.0, 0.25, 0.5, 0.75, 1.0}) {
+    bool seen = false;  // at a moment when they are seen from their edge there is nothing to tell by
+    // At the three instants: between them a plane whose drawing slides on it goes a hair beside itself.
+    for (const double s : {0.0, 0.5, 1.0}) {
       const auto x = Stance::at(*layers[a].plane, s), y = Stance::at(*layers[b].plane, s);
+      if (!x && !y) continue;
       if (!x || !y) return false;
+      seen = true;
       const Row &m = x->nearness, &n = y->nearness;
       const auto size = [&](const Row& v) { return std::fabs(v[0]) * world.width + std::fabs(v[1]) * world.height + std::fabs(v[2]); };
       if (!(size({m[0] - n[0], m[1] - n[1], m[2] - n[2]}) <= kSame * std::max(size(m), size(n)))) return false;
     }
-    return true;
+    return seen;
   };
   std::vector<std::vector<std::size_t>> all;
   for (std::size_t k = 0; k < layers.size(); ++k) {

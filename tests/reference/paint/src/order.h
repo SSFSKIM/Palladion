@@ -10,7 +10,7 @@
 
 namespace palladion::reference {
 
-/// The layers on planes, by drawing: all that lie in one plane throughout the shutter are one, in the order in which they are
+/// The layers on planes, by drawing: all that lie in one plane at the three instants, and so throughout the shutter, are one, in the order in which they are
 /// laid on one another: of all whose ground is already there, or that have none, the one painted first is next.
 std::vector<std::vector<std::size_t>> drawings(const World& world);
 

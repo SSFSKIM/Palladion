@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <numeric>
 
+#include "../src/order.h"
 #include "world_cases.h"
 
 namespace palladion::reference {
@@ -381,6 +382,18 @@ TEST(Slant, OneDrawingBeforeTheLens) {
       }
     EXPECT_GT(most, 0.4) << "it is out of focus";
   }
+}
+
+TEST(Slant, OnePlaneThatIsSeenFromItsEdgeAtFirst) {
+  World w{24, 16, {0, 0, 0}, {floor_with(picture({box(0, 0, 1, 1)})), floor_with(picture({box(0, 0, 1, 1)}, 0)), floor_with(picture({box(0, 0, 1, 1)}))}};
+  for (std::size_t k = 0; k < 3; ++k) {
+    // The third is beside the two, a little farther to the right.
+    const double turn = 0.5 * M_PI - 0.2 * double(k);
+    for (std::size_t l = 0; l < 3; ++l) w.layers[l].plane->seen[k] = seen({{l == 2 ? 0.1 : 0, 0.3 * double(l % 2), 5}, {std::cos(turn), 0, std::sin(turn)}, {0, 1, 0}}, Eye{});
+    if (k == 0) EXPECT_FALSE(Stance::at(*w.layers[0].plane, 0));
+  }
+  w.layers[1].painted = 1, w.layers[2].painted = 2;
+  EXPECT_EQ(drawings(w), (std::vector<std::vector<std::size_t>>{{0, 1}, {2}}));
 }
 
 TEST(Slant, EachFadesInItsPlaceBeforeTheEye) {
