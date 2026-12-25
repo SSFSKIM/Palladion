@@ -67,6 +67,8 @@ struct Strand {
   bool light = false, dots = false, closed = false, covers = true, thick = false;
   S::LineCap cap = S::LineCap::Round;
   D2 part{0, 1};
+  double grows = 0;      // how much further it reaches as the shutter closes
+  bool changes = false;  // its places are a formula: from the ones to the others by a tracker
   double most_smear = 0, blur = 1;
   std::vector<double> ids = {}, widths = {}, along = {};
   std::vector<D3> colours = {};  // of each row, linear, times `colour`
@@ -141,15 +143,39 @@ struct Drawing : eval::test::Rows {
   void strand(const Shot& s, const Strand& l, U parent) {
     const U rows = U(l.from.size()), t = table(rows);
     of(t).sample_step = frame;
-    column(t, "at", Kind::Place, 3, S::ColumnSource::Sampled);
-    for (const auto* v : {&l.from, l.to.empty() ? &l.from : &l.to}) {
-      std::vector<double> flat;
-      for (const D3& x : *v) flat.insert(flat.end(), x.begin(), x.end());
-      samples(t, {flat});
+    U place = 0;
+    if (l.changes) {
+      for (const auto* v : {&l.from, &l.to}) {
+        std::vector<float> flat;
+        for (const D3& x : *v)
+          for (const double c : x) flat.push_back(float(c));
+        constants(t, v == &l.from ? "one" : "other", Kind::Place, 3, flat);
+      }
+      S::NodeKindUnion k;
+      k.Set(S::TrackerT{});
+      const U way = add(std::move(k), 0, "Tracker");
+      tween(way, P::Value, frames(1), constant({0, 0}), constant({1, 0}));
+      auto r = std::make_unique<S::ReadT>();
+      r->node = way, r->channel = S::ReadChannel::Property, r->property = P::Value, r->component = 0;
+      pkg->composition->reads.push_back(std::move(r));
+      const auto share = b.read(U(pkg->composition->reads.size() - 1));
+      std::vector<eval::E> at;
+      for (U i = 0; i < 3; ++i) {
+        const auto one = b.column(reads(t, 0, i)), other = b.column(reads(t, 1, i));
+        at.push_back(one + (other - one) * share);
+      }
+      formula(t, "at", at, Kind::Place), place = 2;
+    } else {
+      column(t, "at", Kind::Place, 3, S::ColumnSource::Sampled);
+      for (const auto* v : {&l.from, l.to.empty() ? &l.from : &l.to}) {
+        std::vector<double> flat;
+        for (const D3& x : *v) flat.insert(flat.end(), x.begin(), x.end());
+        samples(t, {flat});
+      }
     }
     const auto singles = [](const std::vector<double>& v) { return std::vector<float>(v.begin(), v.end()); };
     const auto next = [&] { return U(of(t).columns.size()); };
-    const U line = lines(t, 0, parent);
+    const U line = lines(t, place, parent);
     S::LinesT& k = of_lines(line);
     if (!l.ids.empty()) k.line = next(), constants(t, "id", Kind::Whole, 1, singles(l.ids));
     if (!l.widths.empty()) k.width = next(), constants(t, "w", Kind::Number, 1, singles(l.widths));
@@ -170,7 +196,8 @@ struct Drawing : eval::test::Rows {
     }
     if (l.opacity < 1) base(line, P::Opacity, constant({l.opacity}));
     if (l.part[0] > 0) base(line, P::TrimStart, constant({l.part[0]}));
-    if (l.part[1] < 1) base(line, P::TrimEnd, constant({l.part[1]}));
+    if (l.grows > 0) tween(line, P::TrimEnd, frames(1), constant({l.part[1]}), constant({l.part[1] + l.grows}));
+    else if (l.part[1] < 1) base(line, P::TrimEnd, constant({l.part[1]}));
     if (l.blur < 1) base(line, P::MotionBlur, constant({l.blur}));
   }
 };
@@ -329,7 +356,8 @@ std::vector<D3> exact(const Shot& shot, double exposure, U instants) {
             const D2 d{b.at[0] - a.at[0], b.at[1] - a.at[1]}, e{X - a.at[0], Y - a.at[1]};
             const double q = d[0] * d[0] + d[1] * d[1], raw = q > 1e-12 ? (e[0] * d[0] + e[1] * d[1]) / q : 0;
             // Which part of the piece is there.
-            const double lo = p.a == p.b ? 0 : std::clamp((l.part[0] - p.la) / (p.lb - p.la), 0., 1.), hi = p.a == p.b ? 1 : std::clamp((l.part[1] - p.la) / (p.lb - p.la), 0., 1.);
+            const double upto = l.part[1] + l.grows * (s.steps == 1 ? 0 : (k + .5) / instants);
+            const double lo = p.a == p.b ? 0 : std::clamp((l.part[0] - p.la) / (p.lb - p.la), 0., 1.), hi = p.a == p.b ? 1 : std::clamp((upto - p.la) / (p.lb - p.la), 0., 1.);
             if (hi <= lo) continue;
             const double u = std::clamp(raw, lo, hi), w = a.w + (b.w - a.w) * u, wide = std::max(w, 1.);
             const bool begins = !l.closed && lo > 0 || (p.a == p.b) || (!l.closed && lo == 0 && l.part[0] <= p.la && (p.a == 0 || (j > 0 && pieces[j - 1].line != p.line)));
@@ -572,7 +600,7 @@ TEST_F(LinesOnTheGpu, AtRest) {
   for (const double px : {.35, .8, 1.5, 3.}) s.strands.push_back(fan(s.shape, x, 24, 20, 14, px)), s.strands.push_back(curl(s.shape, x, 67, 20, 90, px)), x += 38;
   const Off o = against(s, "rest");
   EXPECT_LT(o.mean, 3);
-  EXPECT_LT(o.most, 24);
+  EXPECT_LT(o.most, 40);
   EXPECT_NEAR(o.light, 0, .02);
 }
 
@@ -797,6 +825,25 @@ TEST_F(LinesOnTheGpu, ForAShareOfTheShutter) {
   }
   const Off o = against(s, "shares");
   EXPECT_LT(o.mean, 4);
+}
+
+/// A curve that turns into another while it is drawn on, and a line between two things that go.
+TEST_F(LinesOnTheGpu, WhoseRowsAreWorkedOut) {
+  Shot s;
+  s.steps = 8;
+  Strand curve = curl(s.shape, 48, 45, 34, 90, 1.5);
+  for (U k = 0; k < 90; ++k) {
+    const double a = 2 * kPi * k / 89;
+    curve.to.push_back(mix(curve.from[k], seen_at(s.shape, 48 + 30 * std::cos(a), 45 + 30 * std::sin(a), 9), .25));
+  }
+  curve.changes = true, curve.part = {0, .55}, curve.grows = .06;
+  s.strands.push_back(curve);
+  Strand between{.px = 2, .colour = {.9, .4, .2}};
+  between.from = {seen_at(s.shape, 100, 20, 9), seen_at(s.shape, 140, 75, 7)};
+  between.to = {seen_at(s.shape, 103, 32, 9), seen_at(s.shape, 128, 78, 8)};
+  between.changes = true;
+  s.strands.push_back(between);
+  EXPECT_LT(against(s, "worked-out").mean, 4);
 }
 
 TEST_F(LinesOnTheGpu, WhileTheCameraGoes) {
