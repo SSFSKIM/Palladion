@@ -38,7 +38,7 @@ int code_of(double linear) { return int(std::floor(255.0 * cf::srgb_encode(std::
 }  // namespace
 
 TEST(ViewTransforms, TheTableHoldsTheFormulaAndTheOpenColorIOViews) {
-  ASSERT_EQ(fr::view_transforms().size(), 5u);
+  ASSERT_EQ(fr::view_transforms().size(), 6u);
   const fr::ViewTransformEntry* e = fr::find_view_transform("test:reinhard-w4");
   ASSERT_NE(e, nullptr);
   EXPECT_EQ(e->kind, fr::ViewTransformKind::Formula);
@@ -54,7 +54,8 @@ TEST(ViewTransforms, TheTableHoldsTheFormulaAndTheOpenColorIOViews) {
   const fr::ViewTransformEntry* neutral = fr::find_view_transform("Khronos PBR Neutral");
   ASSERT_NE(neutral, nullptr);
   EXPECT_EQ(neutral->kind, fr::ViewTransformKind::Formula);
-  EXPECT_EQ(neutral->shader_id, id);
+  EXPECT_EQ(neutral->shader_id, id++);
+  EXPECT_EQ(fr::find_view_transform("film 2")->shader_id, id);
   EXPECT_EQ(fr::find_view_transform("no-such-view"), nullptr);
   for (const palladion::ir::Look& l : palladion::ir::kLooks) EXPECT_NE(fr::find_view_transform(l.view_transform), nullptr) << l.name;
   EXPECT_FALSE(palladion::ir::shown_by({}, palladion::schema::Look::Film).empty());

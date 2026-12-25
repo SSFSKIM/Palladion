@@ -17,7 +17,7 @@ struct Look {
 };
 
 inline constexpr std::array kLooks = {
-    Look{schema::Look::Film, "film", "AgX film"},              // AgX with more contrast and saturation around the same middle grey
+    Look{schema::Look::Film, "film", "film 2"},                // AgX with more contrast and saturation around the same middle grey, whose strong colours keep theirs in the lights
     Look{schema::Look::Vivid, "vivid", "Khronos PBR Neutral"},  // a surface in white light keeps the colour it was given
     Look{schema::Look::Soft, "soft", "AgX"},                   // AgX alone: low contrast, highlights that fade to white
 };

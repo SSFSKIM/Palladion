@@ -7,12 +7,13 @@
 # replaced under cpp/render/frame/colour/ changes the view at the next build with no code change.
 # The views, in shader-id order (2, 3, ...): name|config (relative to the checkout, or a built-in)|
 # input colour space|display|view. A config that is a .slang file is a view written by hand, and its
-# last field the function.
+# last field the function, or with the display "light" a call for display-linear light x.
 set(_pld_views
   "AgX|cpp/render/frame/colour/agx.ocio|Linear Rec.709 (sRGB)|sRGB - Display|AgX"
   "ACES 2.1|ocio://cg-config-v5.0.0_aces-v2.1_ocio-v2.6|Linear Rec.709 (sRGB)|sRGB - Display|ACES 2.0 - SDR 100 nits (Rec.709)"
   "AgX film|cpp/render/frame/colour/agx.ocio|Linear Rec.709 (sRGB)|sRGB - Display|AgX film"
-  "Khronos PBR Neutral|shaders/frame/pbr_neutral.slang|Linear Rec.709 (sRGB)|sRGB - Display|pbrNeutral")
+  "Khronos PBR Neutral|shaders/frame/pbr_neutral.slang|Linear Rec.709 (sRGB)|sRGB - Display|pbrNeutral"
+  "film 2|shaders/common/palladion/looks.slang|Linear Rec.709 (sRGB)|light|filmLook(toLight(x), 1.0, false)")
 
 set(_gen "${CMAKE_CURRENT_BINARY_DIR}/generated")
 set(_view_args "")
