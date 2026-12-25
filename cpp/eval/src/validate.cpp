@@ -3532,6 +3532,7 @@ bool check_footage(const schema::ScenePackage& pkg, ir::Diagnostics& diagnostics
           break;
         }
     }
+    if (file->turned() > 3) fail("its picture is turned by " + std::to_string(file->turned()) + " quarters; one is by 0 to 3");
     if (file->width() == 0 || file->height() == 0 || file->width() > 16384 || file->height() > 16384)
       fail("its picture is " + std::to_string(file->width()) + " x " + std::to_string(file->height()) + "; one has 1 to 16384 pixels a side");
   }
@@ -3560,6 +3561,16 @@ bool check_sounds(const schema::ScenePackage& pkg, ir::Diagnostics& diagnostics)
     for (const std::int64_t t : {c->offset(), c->delay()})
       if (t < -kMostOffset || t > kMostOffset) fail("its offset or its delay is longer than any video");
     if (!(c->gain_db() >= -100 && c->gain_db() <= 40)) fail("its gain is not a number of decibels from -100 to 40");
+    for (const std::int64_t t : {c->from(), c->duration()})
+      if (t < 0 || t > kMostOffset) fail("what is passed over of its file, or how long it plays, is negative or longer than any video");
+    if (const auto* levels = c->levels()) {
+      std::int64_t before = -1;
+      for (const schema::SoundLevel* l : *levels) {
+        if (l->at() <= before || l->at() > kMostOffset) fail("its levels are not in ascending order from where it starts");
+        if (!(l->level() >= 0 && l->level() <= 1)) fail("a level of it is not from 0 to 1");
+        before = std::max(before, l->at());
+      }
+    }
   }
   return ok;
 }

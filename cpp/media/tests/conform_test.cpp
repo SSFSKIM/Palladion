@@ -3,6 +3,7 @@
 
 #include <gtest/gtest.h>
 
+#include <array>
 #include <cmath>
 #include <random>
 
@@ -86,8 +87,8 @@ TEST(Conform, CodeValuesAreWhatTheTagsSay) {
     c.primaries = 12;
     for (float v : flat(255, 128, 128, c)) EXPECT_NEAR(v, 1, 1e-4);
     for (float v : flat(51, 128, 128, c)) EXPECT_NEAR(v, 0.2, 1e-4);
-    c.primaries = 1, c.transfer = 16;
-    EXPECT_NE(validate(c).find("transfer characteristics 16"), std::string::npos);
+    c.primaries = 1, c.transfer = 17;
+    EXPECT_NE(validate(c).find("transfer characteristics 17"), std::string::npos);
     c.transfer = 1;
     EXPECT_EQ(validate(c), "");
 }
@@ -111,30 +112,74 @@ TEST(Conform, ChromaIsReadWhereItSits) {
     }
 }
 
-// The renderer's bytes against the definition, on noise: every tag that takes the short way, odd sizes, both depths.
+// The renderer's bytes against the definition, on noise: every tag that takes the short way, odd sizes, both depths, and colour as fine as the
+// picture across, down, or not.
 TEST(Conform, ThePicturesBytesAreTheDefinitions) {
     std::mt19937 r(5);
-    constexpr uint32_t kW = 37, kH = 21, kCw = 19, kCh = 11;
+    constexpr uint32_t kW = 37, kH = 21;
     const ColourMatch match = {0.95f, 0.02f, 0, 0.01f, 0.01f, 1.03f, -0.02f, 0, 0, 0, 0.9f, 0.05f};
     for (const int bits : {8, 10})
         for (const uint8_t matrix : {1, 6, 9})
             for (const uint8_t location : {0, 1, 2})
-                for (const uint8_t primaries : {1, 12})
-                    for (const bool full : {false, true}) {
+                for (const auto& [primaries, transfer] : {std::pair<uint8_t, uint8_t>(1, 13), {12, 13}, {9, 18}, {9, 16}})
+                    for (const auto& [full, across, down] : {std::array{false, true, true}, {true, true, true}, {false, true, false}, {true, false, false}}) {
+                        const uint32_t kCw = across ? 19 : kW, kCh = down ? 11 : kH;
                         const size_t each = bits == 10 ? 2 : 1;
                         std::vector<uint8_t> luma(kW * kH * each), chroma(2 * kCw * kCh * each);
                         for (auto* plane : {&luma, &chroma})
                             for (uint8_t& v : *plane) v = uint8_t(r());
-                        const ClipPlanes p{kW, kH, bits, luma.data(), kW * each, chroma.data(), 2 * kCw * each};
-                        const ClipColour c{primaries, 13, matrix, full, location};
+                        const ClipPlanes p{kW, kH, bits, luma.data(), kW * each, chroma.data(), 2 * kCw * each, across, down};
+                        const ClipColour c{primaries, transfer, matrix, full, location};
                         const std::vector<float> want = toRgb(p, c, match);
                         std::vector<uint8_t> got(kW * kH * 4);
                         toRgba(p, c, match, got.data());
                         for (size_t i = 0; i < kW * kH; ++i) {
-                            for (size_t k = 0; k < 3; ++k) ASSERT_NEAR(got[4 * i + k], want[3 * i + k] * 255, 0.502) << i << " " << bits << " " << int(matrix) << " " << int(location);
+                            // A byte is the nearest, or of a deeper file one of the two around it; the curves cost a little.
+                            const double off = (bits == 10 ? 1 : 0.5) + (primaries == 1 && transfer == 13 ? 0.002 : 0.06);
+                            for (size_t k = 0; k < 3; ++k) ASSERT_NEAR(got[4 * i + k], want[3 * i + k] * 255, off) << int(transfer) << " " << i << " " << bits << " " << int(matrix) << " " << int(location);
                             ASSERT_EQ(got[4 * i + 3], 255);
                         }
                     }
+}
+
+// Grey of a 10-bit file, over the 8 by 8 pixels of the pattern.
+std::vector<uint8_t> grey(uint32_t code, const ClipColour& c) {
+    std::vector<uint8_t> luma(128), chroma(64), out(256);
+    for (size_t i = 0; i < 64; ++i) luma[2 * i] = uint8_t(code << 6), luma[2 * i + 1] = uint8_t(code >> 2);
+    for (size_t i = 0; i < 32; ++i) chroma[2 * i] = 0, chroma[2 * i + 1] = 128;
+    toRgba({8, 8, 10, luma.data(), 16, chroma.data(), 16}, c, kNoMatch, out.data());
+    return out;
+}
+
+TEST(Conform, ADeeperFilesStepsAreKeptInTheMean) {
+    const ClipColour c{1, 1, 1, true, 0};
+    for (const uint32_t code : {100u, 101u, 102u, 103u, 104u, 1023u, 0u}) {
+        const std::vector<uint8_t> got = grey(code, c);
+        double mean = 0;
+        for (size_t i = 0; i < 64; ++i) mean += got[4 * i] / 64.0;
+        EXPECT_NEAR(mean, code * 255 / 1023.0, 1 / 100.0) << code;
+    }
+}
+
+TEST(Conform, HdrIsShownAsAnSdrScreenCan) {
+    // Paper is at three quarters of HLG's signal and at 0.58 of PQ's (BT.2408, 203 cd/m2), and comes to 0.79 of the screen's light;
+    // what is far under it stays as it is, and the brightest a phone writes is white.
+    const auto light = [](uint32_t code, uint8_t transfer) {
+        double sum = 0;
+        for (size_t i = 0; const uint8_t v : grey(code, {9, transfer, 9, true, 0})) sum += i++ % 4 == 0 ? v / 64.0 / 255 : 0;
+        return sum <= 0.04045 ? sum / 12.92 : std::pow((sum + 0.055) / 1.055, 2.4);
+    };
+    EXPECT_NEAR(light(767, 18), 0.79, 0.01);
+    EXPECT_NEAR(light(594, 16), 0.79, 0.01);
+    EXPECT_NEAR(light(1023, 18), 1, 1e-3);
+    EXPECT_NEAR(light(1023, 16), 1, 1e-3);  // 10,000 cd/m2
+    EXPECT_NEAR(light(512, 18), std::pow(1 / 12.0, 1.2) * 1000 / 203, 3e-3);  // HLG's middle, 50 cd/m2
+    EXPECT_NEAR(light(450, 16), 50 / 203.0, 3e-3);
+    double before = 0;
+    for (uint32_t code = 0; code < 1024; code += 31) {
+        EXPECT_GE(light(code, 18), before) << code;
+        before = light(code, 18);
+    }
 }
 
 TEST(Conform, TheMatchUndoesADrift) {

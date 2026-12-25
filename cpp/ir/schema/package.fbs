@@ -1882,8 +1882,8 @@ table NarrationClip {
 /// One clip file as it is decoded (C7 D10): what the lock entry's `media` measured, so that a render
 /// node, which has the package and its blobs alone, reads its pixels rightly. The colour is H.273 code
 /// points, resolved before the package: a file without tags has what was measured in their place, so 2
-/// (unspecified) is refused. Its frames are evenly spaced, unrotated, of square pixels; a file that is
-/// not is refused where it is bound.
+/// (unspecified) is refused. A generated clip's frames are evenly spaced, upright and of square pixels; a file that is
+/// not is refused where it is bound. An author's own file (Footage.file) may be `turned` and `uneven`, as a phone's is.
 table ClipFile {
   blob:uint (id: 0);          // an index into ScenePackage.blobs
   frames:long (id: 1);        // > 0
@@ -1896,6 +1896,8 @@ table ClipFile {
   chroma_location:ubyte (id: 8);  // chroma_sample_loc_type
   full_range:bool (id: 9);
   sound:bool (id: 10);        // it has a sound track, which the mix plays from the slot's start
+  turned:ubyte (id: 11);      // quarter turns clockwise, 0 to 3, after which its picture is upright; width and height are the file's
+  uneven:bool (id: 12);       // its frames have times of their own: frame n here is the file's nearest to n / rate after its first, ties to the earlier
 }
 
 /// A generated video's slot on the timeline (C3 AD12 `scene.video`; C6 request kind
@@ -1925,11 +1927,19 @@ table GeneratedClip {
   last:uint = 4294967295 (id: 6);
 }
 
-/// A sound effect on the timeline (C7; the SDK's `scene.add_sound`). Its event is the solved start of `interval`, or its
+/// How loud a sound is from `at` on, on the way to the next one's level in a straight line.
+struct SoundLevel {
+  at:long;       // Flicks from where the sound starts
+  level:double;  // of 1, its loudness as the file has it, in [0, 1]
+}
+
+/// A sound effect on the timeline (C7; the SDK's `scene.add_sound`), or a stretch of a video's own sound (`with_picture`). Its event is the solved start of `interval`, or its
 /// solved end with `at_end`, plus `offset`; the file's first sample plays `delay` after that, to the audio sample.
 /// `interval` is any interval under Timing.root and only read: a sound is no leaf, so it never moves or lengthens the
 /// timeline, and what of it lies outside the video is not heard. Sounds may overlap each other and narrations. The muxer
-/// reads it; no picture does.
+/// reads it; no picture does. A film's cut keeps an effect whole or drops it, by its event. A sound `with_picture` is heard
+/// where its scene's picture is seen and nowhere else, fades with it in a passage, and counts for the loudness that the mix
+/// is brought to, as a generated clip's does.
 table SoundClip {
   blob:uint (id: 0);      // an index into ScenePackage.blobs
   interval:uint (id: 1);
@@ -1938,6 +1948,10 @@ table SoundClip {
   delay:long (id: 4);     // Flicks; negative where the sound begins ahead of its event, with which a film's cut keeps or drops it
   gain_db:double (id: 5); // beside the narration, finite, in [-100, 40]
   name:string (id: 6, non_semantic);
+  from:long (id: 7);        // Flicks of the file passed over, >= 0
+  duration:long (id: 8);    // Flicks of it to play, 0 for all that is left
+  levels:[SoundLevel] (id: 9);  // ascending in `at`; the first's before it, the last's after it. None: 1 throughout
+  with_picture:bool (id: 10);
 }
 
 // ---------------------------------------------------------------- layout poses

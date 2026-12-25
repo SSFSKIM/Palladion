@@ -62,5 +62,7 @@
 # 66: a background that changes (Composition.background_of), a stroke's width at each point of an outline whose points
 #     move (PathVerbs.widths), and time of its own for a node and all below it (Node.shown_frame, Node.own_time).
 # 67: a painted surface: ShaderPoint.PaintedSurface, Shader.lamps, BakedShader.lamps.
-version = 67
-fingerprint = "801c7044f8dc060623a842d90666faa6b7c7356fb44b057309874c5a4682fa1b"
+# 68: a video file as a phone writes it: ClipFile.turned, ClipFile.uneven. A stretch of a sound, and a video's own:
+#     SoundClip.from, duration, levels (SoundLevel) and with_picture.
+version = 68
+fingerprint = "bd0a61cd74e635980d06f5e640af96a124ec08a753f5b82d71b753cdfcd1ae87"

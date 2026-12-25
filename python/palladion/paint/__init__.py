@@ -2,5 +2,6 @@
 
 from .gradients import LinearGradient, RadialGradient
 from .images import ImagePaint
+from .videos import VideoPaint
 
-__all__ = ["ImagePaint", "LinearGradient", "RadialGradient"]
+__all__ = ["ImagePaint", "LinearGradient", "RadialGradient", "VideoPaint"]

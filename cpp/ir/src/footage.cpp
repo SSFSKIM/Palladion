@@ -22,6 +22,9 @@ std::int64_t source_frame(const ClipCadence& c, std::int64_t k) {
   return std::min(shown(k), last);
 }
 
+std::uint32_t FootageClip::width() const { return file->turned() % 2 ? file->height() : file->width(); }
+std::uint32_t FootageClip::height() const { return file->turned() % 2 ? file->width() : file->height(); }
+
 std::int64_t FootageClip::frame_at(double seconds) const {
   const double last = double(cadence.frames - 1), at = std::ceil(seconds * cadence.num / cadence.den - 0.5 - 1e-6);
   return !(at > 0) ? 0 : std::int64_t(std::min(at, last));
@@ -54,8 +57,9 @@ std::optional<std::int64_t> FootageClip::frame_of(const Hash& picture) const {
 
 Hash clip_name(const Hash& blob, const schema::ClipFile& f, const Hash& opening, const Hash& ending) {
   const auto n = [](auto v) { return std::to_string(v); };
-  const std::string s = "palladion.footage.v1 " + blob.hex() + " " + n(f.primaries()) + " " + n(f.transfer()) + " " + n(f.matrix()) +
+  const std::string s = "palladion.footage.v3 " + blob.hex() + " " + n(f.primaries()) + " " + n(f.transfer()) + " " + n(f.matrix()) +
                         (f.full_range() ? " full " : " limited ") + n(f.chroma_location()) + " bilinear " +
+                        (f.turned() ? "turned " + n(f.turned()) + " " : "") + (f.uneven() ? "uneven " + n(f.rate()->num()) + "/" + n(f.rate()->den()) + " " : "") +
                         (opening.is_zero() ? "-" : opening.hex()) + " " + (ending.is_zero() ? "-" : ending.hex());
   return blake3({reinterpret_cast<const std::uint8_t*>(s.data()), s.size()});
 }

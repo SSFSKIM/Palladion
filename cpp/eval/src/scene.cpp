@@ -1242,7 +1242,7 @@ bool Preparer::paints(std::uint32_t i) {
         const auto& shown = e_.nodes[g->footage()].footage;
         if (!shown) return ok = false, nullptr;  // said where the node was read
         out->footage = g->footage();
-        out->size = {shown->clip.file->width(), shown->clip.file->height()};
+        out->size = {shown->clip.width(), shown->clip.height()};
       } else {
         const auto* data = held(g->data(), use->node(), &out->data, image_data_problem);
         if (!data) return nullptr;

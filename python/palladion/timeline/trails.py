@@ -122,6 +122,39 @@ def _on_scene(compiler, node) -> bool:
     return node is compiler.core.root
 
 
+def _frame(compiler, solved, interval, which: str):
+    return None if solved is None else compiler._interval_frames(interval, solved)[0 if which == "start" else 1]
+
+
+def entrance(compiler, node, solved):
+    """`((point, offset), frame)` of where `node` and every owner that draws it are first shown together; None where they never are.
+    The frame is None without a solve."""
+    return next(((at, frame) for at, frame, shown in showings(compiler, node, solved) if shown), None)
+
+
+def showings(compiler, node, solved):
+    """Whether `node` and every owner that draws it are shown together, from the scene's start and from each later moment at which
+    presence changes one of them: `((point, offset), frame, shown)`."""
+    edges, core = compiler.__dict__.get("_presence_edges", {}), compiler.core
+    shown, events = {}, []
+    n = node
+    while n is not core.root:
+        mine = edges.get(id(n), ())
+        shown[id(n)] = id(n) in compiler.present if mine or id(n) in compiler.present else n.base("visible") != 0.0
+        events += [(id(n), ev) for ev in mine]
+        n = n.parent
+    yield (core.timeline.start, 0), 0 if solved is not None else None, all(shown.values())
+    if solved is None and len({compiler.canonical(ev) for _, ev in events}) > 1:
+        compiler.require_solve()  # says that there is no solver
+    frame = lambda ev: _frame(compiler, solved, ev.interval, ev.which)  # noqa: E731
+    events.sort(key=lambda e: (frame(e[1]) or 0, e[1].order))
+    for k, (nid, ev) in enumerate(events):
+        shown[nid] = bool(ev.value)
+        at = frame(ev)
+        if k + 1 == len(events) or at is None or frame(events[k + 1][1]) != at:
+            yield (ev.interval.start if ev.which == "start" else ev.interval.end, 0), at, all(shown.values())
+
+
 class _Tracing:
     """One trail's intervals and clips."""
 
@@ -171,10 +204,7 @@ class _Tracing:
         return start, end
 
     def _frame(self, interval, which: str):
-        if self.solved is None:
-            return None
-        got = self.c._interval_frames(interval, self.solved)
-        return got[0 if which == "start" else 1]
+        return _frame(self.c, self.solved, interval, which)
 
     def _frame_of(self, point, offset):
         """The solved frame of `point`, `offset` after its anchor (`Compiler.point`)."""
@@ -189,27 +219,7 @@ class _Tracing:
         return self.c.solved_frame(point.narration, "start") + int(offset) // self.c.core.frame
 
     def _entrance(self):
-        """Where the trail and every owner that draws it are first shown together."""
-        edges, core = self.c.__dict__.get("_presence_edges", {}), self.c.core
-        shown, events = {}, []
-        n = self.node
-        while n is not core.root:
-            mine = edges.get(id(n), ())
-            shown[id(n)] = id(n) in self.c.present if mine or id(n) in self.c.present else n.base("visible") != 0.0
-            events += [(id(n), ev) for ev in mine]
-            n = n.parent
-        if all(shown.values()):
-            return (core.timeline.start, 0), 0 if self.solved is not None else None
-        if self.solved is None and len({self.c.canonical(ev) for _, ev in events}) > 1:
-            self.c.require_solve()  # says that there is no solver
-        events.sort(key=lambda e: (self._frame(e[1].interval, e[1].which) or 0, e[1].order))
-        for k, (nid, ev) in enumerate(events):
-            shown[nid] = bool(ev.value)
-            at = self._frame(ev.interval, ev.which)
-            if all(shown.values()) and (k + 1 == len(events) or at is None
-                                        or self._frame(events[k + 1][1].interval, events[k + 1][1].which) != at):
-                return (ev.interval.start if ev.which == "start" else ev.interval.end, 0), at
-        return None
+        return entrance(self.c, self.node, self.solved)
 
     def _cuts(self, reads, first, last) -> tuple:
         """The instants strictly inside the trace at which something `reads` answer may be put

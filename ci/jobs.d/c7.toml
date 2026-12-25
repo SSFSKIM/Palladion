@@ -79,7 +79,7 @@ timeout = 15
 
 [[job]]
 # footage-check: footage in finished frames against ffmpeg's own reading of the clip: a generated clip over the whole frame,
-# a video on a turning solid and in a shader, frames asked for alone and in two workers' halves, another take of a clip.
+# a video on a turning solid and in a shader, an author's own turned and uneven file with its sound, frames asked for alone and in two workers' halves, another take of a clip.
 name = "footage-check"
 hosts = ["mac", "l4"]
 needs = ["build"]

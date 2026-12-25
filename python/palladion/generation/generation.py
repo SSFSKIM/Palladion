@@ -33,6 +33,7 @@ from palladion.ir.diagnostics import DiagnosticError
 from palladion.rate import linear
 from palladion.shader.source import pixels
 from palladion.timeline.animation import Animation
+from palladion.video_files import VideoFile
 
 PROVIDER = "openrouter"
 VIDEO_MODEL = "alibaba/wan-3.0"
@@ -343,10 +344,10 @@ def _extend(spec: dict, extra: dict) -> None:
     spec.update(extra)
 
 
-# C6's `media.colour` names (its own for what it measured, ffprobe's otherwise) as H.273 code points. HDR transfers are
-# left out: nothing here shows them.
+# C6's `media.colour` names (its own for what it measured, ffprobe's otherwise) as H.273 code points.
 _PRIMARIES = {"bt709": 1, "bt470bg": 5, "smpte170m": 6, "smpte240m": 7, "bt2020": 9, "smpte432": 12}
-_TRANSFER = {"bt709": 1, "smpte170m": 6, "srgb": 13, "iec61966-2-1": 13, "bt2020-10": 14, "bt2020-12": 15}
+_TRANSFER = {"bt709": 1, "smpte170m": 6, "srgb": 13, "iec61966-2-1": 13, "bt2020-10": 14, "bt2020-12": 15,
+             "smpte2084": 16, "arib-std-b67": 18}
 _MATRIX = {"bt709": 1, "bt470bg": 5, "bt601": 6, "smpte170m": 6, "bt2020": 9, "bt2020nc": 9}
 _CHROMA = {"left": 0, "center": 1, "topleft": 2}
 
@@ -356,7 +357,7 @@ def clip_media(media: dict) -> ClipMedia:
     with the reason, for a file the engine cannot decode as it stands."""
     from palladion_materializer.ingest import UNTAGGED_COLOUR
 
-    if media.get("irregular"):
+    if media.get("irregular") and "shown" not in media:  # an author's own is read as it is (`video_files.py`)
         raise ValueError(f"the file has {', '.join(media['irregular'])}")
     stated = media.get("colour", {})
     colour = {**UNTAGGED_COLOUR, **({"chroma_location": "left"} if stated.get("tagged") else {}),
@@ -527,7 +528,28 @@ class GeneratedVideo(_Generated, Animation):
         self.frames = frames
         self._bind(file, line)  # last: nothing of the scene changes before
         picture._painted(ImagePaint(None, footage=(clip := Footage(clip=asset_id)), type_name="Video").add(clip)
-                         if self.bound else ImagePaint(pixels(Path(scene._lock_sources()[1].get(self.plate.blob)), repr(self))))
+                         if self.bound else ImagePaint(self._plate()))
+
+    def _plate(self):
+        """The pixels of what stands for it until it is bound."""
+        return pixels(Path(self.scene._lock_sources()[1].get(self.plate.blob)), repr(self))
+
+    def _file_media(self) -> ClipMedia:
+        try:
+            return clip_media(self.entry["media"])
+        except ValueError as why:
+            raise DiagnosticError("CLIP_NOT_READABLE", f"video {self.asset_id!r} ({self.entry['blob']}): {why}", *self.declared_at) from None
+
+    def as_file(self) -> VideoFile:
+        """The clip as what a `VideoMobject` shows. Its size and its seconds are those it was asked for, bound or not, so that nothing
+        moves when it is."""
+        wide, high = self.size
+        lasts = self.request["spec"]["duration_s"]
+        if self.bound:
+            return VideoFile(self.asset_id, self.entry["blob"].removeprefix("sha256:"), self.entry["size"], self._file_media(), wide / high,
+                             lasts=lasts)
+        return VideoFile(self.asset_id, "", 0, ClipMedia(lasts * 30, Fraction(30), wide, high, 1, 1, 1), wide / high, lasts=lasts,
+                         plate=self._plate())
 
     # The picture is on the scene while the clip plays, over what is there; what comes on later stands over it.
     def introduces(self):
@@ -589,13 +611,8 @@ class GeneratedVideo(_Generated, Animation):
         those the entry was conditioned on."""
         bound = {}
         if (e := self.entry) is not None:
-            try:
-                media = clip_media(e["media"])
-            except ValueError as why:
-                raise DiagnosticError("CLIP_NOT_READABLE", f"video {self.asset_id!r} ({e['blob']}): {why}",
-                                      *self.declared_at) from None
             pins = {p["role"]: (p["blob"].removeprefix("sha256:"), 0) for p in e["conditioning"]}
-            bound = {"sha256": e["blob"].removeprefix("sha256:"), "size": e["size"], "media": media,
+            bound = {"sha256": e["blob"].removeprefix("sha256:"), "size": e["size"], "media": self._file_media(),
                      "first": pins.get("first_frame"), "last": pins.get("last_frame")}
         compiler.core.generated_clip(self.asset_id, iv, duration_flicks=self.duration_flicks, site=self.site, **bound)
 
@@ -854,7 +871,8 @@ def check_requests(scene) -> None:
     declared and placed on no timeline as authored (main's ruling): its declaration still
     orders it, so the materializer would buy a draft no frame shows. A copy of a video placed
     on the timeline places it."""
-    placed = {it.asset_id for it in scene._timeline_items() if isinstance(it, GeneratedVideo) and it.scene is scene}
+    placed = {g.asset_id for g in scene.generated if "shown_apart" in vars(g)}  # by a VideoMobject or a VideoPaint
+    placed |= {it.asset_id for it in scene._timeline_items() if isinstance(it, GeneratedVideo) and it.scene is scene}
     for g in scene.generated:
         for code, message, file, line in g.__dict__.get("_warned", ()):
             again = GenerationWarning(code, g.asset_id, message)

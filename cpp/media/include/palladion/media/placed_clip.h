@@ -24,7 +24,9 @@ struct PlacedClip {
     int64_t first = 0;  // the output frame its slot starts at; timing.slot frames of it
     ClipTiming timing;  // of the file that is shown: the interpolated one where there is one
     ClipColour colour;
-    uint32_t width = 0, height = 0;
+    uint32_t width = 0, height = 0;  // as its picture lies in the file
+    uint8_t turned = 0;              // quarter turns clockwise after which it is upright
+    bool uneven = false;             // a frame of `timing` is the file's nearest to its time
     std::string blob;             // that file's SHA-256, 64 hex digits
     std::string opening, ending;  // of the pictures its ends were conditioned on; empty for none
 
@@ -41,6 +43,9 @@ struct PlacedClip {
 std::vector<PlacedClip> placedClips(const schema::ScenePackage&);
 // One Footage of it, a generated clip's or a file's, whose slot is then 0.
 PlacedClip placedClip(const schema::ScenePackage&, const ir::FootageClip&);
+
+// Which of the file's frames is frame `n` of the clip's.
+int64_t fileFrame(const PlacedClip&, const ClipFile&, int64_t n);
 
 // The clip's file in a blob store (<blobs>/sha256/<2 hex>/<64 hex>), opened and held to what the package says of it.
 std::optional<ClipFile> openClip(const PlacedClip&, const std::filesystem::path& blobs, std::string* error);

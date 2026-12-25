@@ -39,6 +39,9 @@ struct FootageClip {
   std::int64_t first = 0;                       // the output frame its slot starts at
   Hash name;                                    // of its pictures together: the file, how it is read, what its colours are matched to
 
+  /// The size of its pictures as they are shown, upright.
+  std::uint32_t width() const;
+  std::uint32_t height() const;
   /// The frame `seconds` along it: the nearest in time, ties to the earlier (two within a millionth of a frame count as one);
   /// before the start the first and after the end the last.
   std::int64_t frame_at(double seconds) const;

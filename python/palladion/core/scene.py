@@ -48,8 +48,9 @@ _NONE = 0xFFFFFFFF  # GeneratedClip.first and last without a picture
 
 
 class ClipMedia(NamedTuple):
-    """What a clip's file is (package.fbs `ClipFile`): its evenly spaced frames, their rate and
-    size, and its colour as H.273 code points, never 2 (unspecified)."""
+    """What a clip's file is (package.fbs `ClipFile`): its frames, their rate and size as they lie in the file, and its
+    colour as H.273 code points, never 2 (unspecified). `turned`: the quarter turns clockwise after which its picture is
+    upright; `uneven`: its frames have times of their own, and these are the nearest at `rate`."""
     frames: int
     rate: Fraction
     width: int
@@ -60,6 +61,8 @@ class ClipMedia(NamedTuple):
     chroma_location: int = 0
     full_range: bool = False
     sound: bool = False
+    turned: int = 0
+    uneven: bool = False
 
 
 class Blob(NamedTuple):
@@ -141,7 +144,7 @@ class Scene:
         self._broken: str | None = None  # why a failed compiling() left the scene unusable
         self._narrations: list[tuple] = []  # digest, leaf, duration, key, text, words, cue_grade (`narration`)
         self._generated: list[tuple] = []  # key, leaf, duration, file, interpolated, first, last (`generated_clip`)
-        self._sounds: list[tuple] = []  # digest, interval, at_end, offset, delay, gain_db, name (`sound`)
+        self._sounds: list[tuple] = []  # what `sound` was given
         self._claims: list[tuple] = []  # what the script claims, each with (node, column, name) of what shows it (`palladion/claims.py`)
         self._layout_poses: list[N.LayoutPose] = []
         self._view_group: N.Node | None = None
@@ -214,18 +217,22 @@ class Scene:
         return iv
 
     def sound(self, sha256: str, interval: T.Interval, *, size: int = 0, at_end: bool = False, offset_flicks: int = 0,
-              delay_flicks: int = 0, gain_db: float = 0., name: str = "") -> None:
+              delay_flicks: int = 0, gain_db: float = 0., name: str = "", from_flicks: int = 0, duration_flicks: int = 0,
+              levels: tuple[tuple[int, float], ...] = (), with_picture: bool = False) -> None:
         """A sound effect on the timeline (package.fbs `SoundClip`): its event is the solved start of
         `interval`, or its end with `at_end`, plus `offset_flicks`, and the blob plays from `delay_flicks` after
-        that. It reads the timeline and is no part of it. A blob the scene names already keeps its role."""
-        for flicks in (offset_flicks, delay_flicks):
+        that. It reads the timeline and is no part of it. A blob the scene names already keeps its role. Of the file
+        `duration_flicks` are played from `from_flicks` on, as loud at each moment as `levels` say, `(flicks since it
+        started, 0 to 1)`; `with_picture` is a video's own, which is heard while the picture is."""
+        for flicks in (offset_flicks, delay_flicks, from_flicks, duration_flicks):
             if isinstance(flicks, bool) or not isinstance(flicks, int):
-                raise TypeError(f"a sound's offset and delay are whole numbers of Flicks, not {flicks!r}")
+                raise TypeError(f"a sound's times are whole numbers of Flicks, not {flicks!r}")
         if not -100 <= gain_db <= 40:
             raise ValueError(f"a sound's gain is from -100 to 40 dB, got {gain_db!r}")
         held = self._blobs.get(bytes.fromhex(sha256)) if _DIGEST.match(str(sha256)) else None
         self.blob(sha256, size=size, role="sound" if held is None else "")
-        self._sounds.append((bytes.fromhex(sha256), interval, at_end, offset_flicks, delay_flicks, float(gain_db), name))
+        self._sounds.append((bytes.fromhex(sha256), interval, at_end, offset_flicks, delay_flicks, float(gain_db), name,
+                             from_flicks, duration_flicks, tuple(levels), with_picture))
 
     def generated_clip(self, key: str, interval: T.Interval, *, duration_flicks: int, sha256: str | None = None,
                        size: int = 0, media: ClipMedia | None = None,
@@ -1935,10 +1942,16 @@ class _Emitter:
             generated.append(fb.GeneratedClipEnd(b))
 
         sounds = []
-        for digest, iv, at_end, offset, delay, gain_db, name in s._sounds:
+        for digest, iv, at_end, offset, delay, gain_db, name, passed, lasts, levels, with_picture in s._sounds:
             if id(iv) not in self.interval_index:
                 raise ValueError(f"sound {name!r}: its interval is not one of this scene's")
             n_off = self.string(name) if name else None
+            levels_vec = None
+            if levels:
+                fb.SoundClipStartLevelsVector(b, len(levels))
+                for flicks, level in reversed(levels):
+                    fb.CreateSoundLevel(b, flicks, level)
+                levels_vec = b.EndVector()
             fb.SoundClipStart(b)
             fb.SoundClipAddBlob(b, digests.index(digest))
             fb.SoundClipAddInterval(b, self.interval_index[id(iv)])
@@ -1946,6 +1959,11 @@ class _Emitter:
             fb.SoundClipAddOffset(b, offset)
             fb.SoundClipAddDelay(b, delay)
             fb.SoundClipAddGainDb(b, gain_db)
+            fb.SoundClipAddFrom(b, passed)
+            fb.SoundClipAddDuration(b, lasts)
+            fb.SoundClipAddWithPicture(b, with_picture)
+            if levels_vec is not None:
+                fb.SoundClipAddLevels(b, levels_vec)
             if n_off is not None:
                 fb.SoundClipAddName(b, n_off)
             sounds.append(fb.SoundClipEnd(b))
@@ -2092,6 +2110,8 @@ class _Emitter:
             fb.ClipFileAddChromaLocation(b, media.chroma_location)
             fb.ClipFileAddFullRange(b, media.full_range)
             fb.ClipFileAddSound(b, media.sound)
+            fb.ClipFileAddTurned(b, media.turned)
+            fb.ClipFileAddUneven(b, media.uneven)
         return fb.ClipFileEnd(b)
 
     def _blob_table(self) -> dict[bytes, tuple[int, str]]:

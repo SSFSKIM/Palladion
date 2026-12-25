@@ -18,6 +18,7 @@
 #include <span>
 #include <string_view>
 #include <thread>
+#include <utility>
 
 namespace palladion::media {
 
@@ -202,9 +203,15 @@ bool check(const AssemblyRequest& q, const std::string& file, std::string* error
 bool mix(const std::vector<Stem>& stems, int64_t length, const MixOptions& o, Mix* out, std::string* error,
          const std::string& ffmpeg) {
     *out = {};
-    std::vector<Pcm> pcm(stems.size());
-    std::vector<std::string> errors(stems.size());
-    soundWork(stems.size(), 8, [&](size_t i) { decode(ffmpeg, stems[i], &pcm[i], &errors[i]); });
+    std::vector<size_t> files, of(stems.size());  // each file is read once, by the first stem that plays it
+    for (size_t i = 0; i < stems.size(); ++i) {
+        const auto same = std::ranges::find(files, stems[i].file, [&](size_t k) { return stems[k].file; });
+        of[i] = size_t(same - files.begin());
+        if (same == files.end()) files.push_back(i);
+    }
+    std::vector<Pcm> pcm(files.size());
+    std::vector<std::string> errors(files.size());
+    soundWork(files.size(), 8, [&](size_t i) { decode(ffmpeg, stems[files[i]], &pcm[i], &errors[i]); });
     for (const std::string& e : errors)
         if (!e.empty()) return fail(error, e);
     for (const Pcm& p : pcm) out->channels = std::max(out->channels, p.channels);
@@ -213,17 +220,28 @@ bool mix(const std::vector<Stem>& stems, int64_t length, const MixOptions& o, Mi
     struct Part {  // of a file, where it plays
         int64_t start = 0, from = 0, count = 0, in = 0, out = 0;
         double gain = 1;
+        using Levels = std::vector<std::pair<int64_t, double>>;
+        Levels levels, passage;
+        double level(int64_t k) const { return at(levels, k) * at(passage, k); }
+        static double at(const Levels& levels, int64_t k) {
+            const auto after = std::ranges::upper_bound(levels, k, {}, &std::pair<int64_t, double>::first);
+            if (after == levels.begin()) return levels.empty() ? 1 : after->second;
+            const auto& [then, was] = *std::prev(after);
+            return after == levels.end() ? was : was + (after->second - was) * double(k - then) / double(after->first - then);
+        }
     };
     std::vector<Part> parts;
     for (size_t i = 0; i < stems.size(); ++i) {
         const Stem& s = stems[i];
-        const int64_t held = int64_t(pcm[i].frames);
+        const int64_t held = int64_t(pcm[of[i]].frames);
         Part p{.start = sampleOf(s.start), .from = std::min(sampleOf(s.from), held), .in = sampleOf(s.fadeIn), .out = sampleOf(s.fadeOut),
                .gain = std::pow(10, s.gainDb / 20)};
         p.count = held - p.from;
         if (s.duration > 0) p.count = std::min(p.count, sampleOf(s.duration));
+        for (const Stem::Level& l : s.levels) p.levels.emplace_back(sampleOf(l.at), l.level);
+        for (const Stem::Level& l : s.passage) p.passage.emplace_back(sampleOf(l.at), l.level);
         out->played.push_back(double(p.count) / kMixRate);
-        parts.push_back(p);
+        parts.push_back(std::move(p));
     }
     out->samples.resize(size_t(total) * channels);  // filled below, by the threads that go on with it
     const auto add = [&](bool effects) {
@@ -233,7 +251,7 @@ bool mix(const std::vector<Stem>& stems, int64_t length, const MixOptions& o, Mi
             for (size_t i = 0; i < parts.size(); ++i) {
                 if (stems[i].effect != effects) continue;
                 const Part& p = parts[i];
-                const Pcm& from = pcm[i];
+                const Pcm& from = pcm[of[i]];
                 const int64_t begin = std::max<int64_t>(0, int64_t(first) - p.start), stop = std::min(p.count, int64_t(end) - p.start);
                 const auto play = [&](int64_t a, int64_t b, const auto& gain) {
                     for (int64_t k = std::max(a, begin); k < std::min(b, stop); ++k)
@@ -245,10 +263,11 @@ bool mix(const std::vector<Stem>& stems, int64_t length, const MixOptions& o, Mi
                     double g = p.gain;
                     if (k < p.in) g *= (double(k) + 0.5) / double(p.in);
                     if (p.count - k <= p.out) g *= (double(p.count - k) - 0.5) / double(p.out);
-                    return g;
+                    return g * p.level(k);
                 };
                 play(0, faded, fade);
-                play(faded, fading, [g = float(p.gain)](int64_t) { return g; });
+                if (p.levels.empty() && p.passage.empty()) play(faded, fading, [g = float(p.gain)](int64_t) { return g; });
+                else play(faded, fading, fade);
                 play(fading, p.count, fade);
             }
         });
