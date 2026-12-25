@@ -163,7 +163,6 @@ class FixedCapacities final : public graph::CapacityTable {
   std::optional<std::uint64_t> get(const graph::CapacityId& id) const override {
     auto it = read_.find(id);
     if (!id.node.is_zero()) return it != read_.end() ? it->second : read_.emplace(id, of_.fact(id)).first->second;
-    if (small_) return 1;
     if (it == read_.end()) {
       const auto own = of_.own(name_, job_, id), all = at_.own ? own : of_.get(name_, id);
       older_ |= all != own;
@@ -178,7 +177,6 @@ class FixedCapacities final : public graph::CapacityTable {
   }
   void learn(const graph::CapacityId& id, std::uint64_t demand) override { of_.learn(name_, job_, id, demand); }
   Sized at() const { return at_; }
-  void small() { small_ = true; }  // EngineOptions::startSmall
   bool older() const { return older_; }  // whether an earlier job made anything that was read larger
   bool may_shrink() const { return spared_ || older_; }
   // Whether frames have since shown a need that half the room to spare doesn't hold, or that a first frame's guess
@@ -207,7 +205,6 @@ class FixedCapacities final : public graph::CapacityTable {
   std::uint32_t spare_;
   Sized at_;
   mutable bool spared_ = false, older_ = false;
-  bool small_ = false;
   mutable std::map<graph::CapacityId, std::optional<std::uint64_t>> read_;
 };
 

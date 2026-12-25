@@ -143,36 +143,6 @@ TEST(SkyFrames, TheSameBytesWhoeverDraws) {
   same("blurred, a shard, poisoned", run_of(17, 43), made);
 }
 
-// A frame may be submitted before the verdict on a key view that it reads and another frame lights (Config::standsAfter).
-// Here every third frame gives what it lights too little room, so what read it so early was drawn from a key view that
-// is then thrown away. Those frames are drawn again, and all are the bytes of a run that waited for each verdict.
-TEST(SkyFrames, AheadOfAWrongGuessTheSameBytes) {
-  const auto scene = Film().open();
-  ASSERT_TRUE(scene);
-  auto workers = std::make_shared<source::SceneWorkers>(scene);
-  gpu::DeviceOptions options = tk::options();
-  options.rays = true;
-  std::vector<ir::Hash> want;
-  for (const bool ahead : {false, true}) {
-    PLD_GPU_OPEN(dev, options);
-    if (!dev->facts().rays.enabled) GTEST_SKIP() << gpu::rayRefusal(dev->facts());
-    FramesAsk ask{192, 108};
-    ask.engine = [&](loop::EngineOptions& o) {
-      o.startSmall = [](std::uint32_t pos) { return pos % 3 == 1; };
-      o.core.standsAfter = o.core.standsAfterOverflow = ahead ? 0 : ~0u;
-    };
-    const FramesMade made = make_frames(*dev, workers, run_of(12, 32), ask);
-    ASSERT_EQ(made.failure, "");
-    EXPECT_TRUE(tk::noErrors(*dev));
-    std::printf("[sky] %s: %llu drawn again for their own pools, %llu lost with what they read\n", ahead ? "ahead" : "waiting",
-                (unsigned long long)made.retries, (unsigned long long)made.lost);
-    EXPECT_GE(made.retries, 6u);
-    if (ahead) EXPECT_GT(made.lost, 0u);
-    if (want.empty()) want = made.bytes;
-    EXPECT_EQ(made.bytes, want);
-  }
-}
-
 /// Two small scenes as authors write them, that a camera sees from above and one side: a finely cut saddle under a fill, or
 /// a ball on a floor under a sky and a fill. Or a ball alone under a sky that casts no shadows, with a faint panel or without.
 struct Still : eval::test::Package {

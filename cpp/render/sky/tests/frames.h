@@ -14,7 +14,6 @@
 #include "palladion/media/loop_sinks.h"
 #include "palladion/render/loop/fused_outputs.h"
 #include "palladion/render/loop/outputs.h"
-#include "palladion/render/loop/tally_view.h"
 #include "palladion/render/source/package.h"
 #include "palladion/render/source/setup.h"
 #include "palladion/render/view3d/raster_outputs.h"
@@ -28,14 +27,12 @@ struct FramesAsk {
   bool film = false;  // of more steps than one: blurred as a film's frames are, from two views and over half of each
   std::function<void(std::uint32_t at, std::span<const std::uint8_t> rgba)> deliver;
   float angle = 180;  // of a film's shutter
-  std::function<void(loop::EngineOptions&)> engine{};  // what else to set
 };
 struct FramesMade {
   std::string failure;            // "" where all came out
   double seconds = 0;             // from the job's start to its end
   std::vector<ir::Hash> bytes;    // of each frame
   std::uint32_t key_lights = 0;   // key views lit
-  std::uint64_t retries = 0, lost = 0;  // frames whose own pools were too small; lost with what they read of another's
   std::uint64_t room = 0;         // bytes of the frame pool that the largest of the frames took, all of its units
 };
 
@@ -68,7 +65,6 @@ inline FramesMade make_frames(gpu::Device& device, const std::shared_ptr<source:
     const std::lock_guard lock(m);
     out.key_lights += lit, out.room = std::max(out.room, room);
   };
-  if (ask.engine) ask.engine(options);
   loop::Engine engine(device, options);
   auto source = std::make_shared<source::PackageSource>(workers, frames, job.registry, job.preset, engine.residents(),
                                                         graph::TodayRoots{{graph::OutputKind::Rgba8}, false, false, ask.film}, source::ViewBounds::Whole, source::Positions::Frames);
@@ -95,10 +91,6 @@ inline FramesMade make_frames(gpu::Device& device, const std::shared_ptr<source:
     std::_Exit(2);
   }
   out.seconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count();
-  engine.read([&](const loop::Core& c) {
-    for (const auto& [id, a] : c.attemptRecords()) out.lost += a.cause == loop::Cause::LostSource;
-    out.retries = loop::counters(c).retries;
-  });
   if (engine.failure(1) != loop::Failure::None) out.failure = engine.failureText(1);
   return out;
 }

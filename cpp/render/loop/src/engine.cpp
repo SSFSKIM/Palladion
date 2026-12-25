@@ -3058,7 +3058,6 @@ gpu::RoomTicket Engine::buildInstance(const Effect& e, bool retry, Event& d, Unm
   } handBack{*resolver, d};
   const auto sizes = std::make_shared<FixedCapacities>(*capacities_, desc->sizedAs, e.job, options_.capacityMargin, sized);
   FixedCapacities& fixed = *sizes;
-  if (!retry && options_.startSmall && options_.startSmall(e.pos)) fixed.small();
   ctx.capacities = &fixed;
   {
     Builders& own = builders();
@@ -3151,10 +3150,8 @@ gpu::RoomTicket Engine::buildInstance(const Effect& e, bool retry, Event& d, Unm
       s.bytes = dev_.frameCharge(unit.reservation);
     }
     s.producer = unit.kind == graph::Unit::Kind::Producer;
-    s.unjudged = unit.judged.empty();
-    s.after = unit.after;
     for (const std::uint32_t q : unit.products) s.publishes.push_back(resolver->key(inst->answers[q].key));
-    d.units.push_back(std::move(s));
+    d.units.push_back(s);
   }
   if (timed && gpuNs && !retry) {
     std::uint64_t shape = 0;
@@ -3279,14 +3276,6 @@ bool Engine::remakeForRecord(const Effect& e, Event& r) {
   std::lock_guard l(eM_);
   atts_.at(e.att)->replacement.reset();
   return true;
-}
-
-// A product it reads had failed: the layer refuses such a recording at once and counts nothing (gpu.h, ProductState).
-static bool readsFailed(const graph::Unit& u) {
-  for (std::size_t s = 0; s < u.bindings.slots.size(); ++s)
-    if (const auto& p = u.bindings.slots[s].product; p && !u.graph.slots[s].produced && p->state() == gpu::ProductState::Failed)
-      return true;
-  return false;
 }
 
 void Engine::doRecord(const Effect& e) {
@@ -3517,8 +3506,6 @@ void Engine::doRecord(const Effect& e) {
       r.refusal = Refusal::BindNever;
     } else if (dev_.errorCount() != before) {
       r.refusal = Refusal::Counted;
-    } else if (!why.waits() && readsFailed(u)) {
-      r.refusal = Refusal::SourceLost;
     } else if (why.waits()) {
       r.obstacle = obstacle(why.obstacle());
       r.placementBytes = why.bytes();
