@@ -80,6 +80,9 @@ struct PositionPlan {
   std::optional<UnitPlan> least{};  // ... made with the implementations that need the least (Effect::lastAsk)
   std::vector<Key> reads;          // products it reads: produced in its own instance when the resolver says Publish
   std::vector<Key> beside{};       // ... of these, the ones its frame unit does not read (an ids root's product)
+  // ... that a walk keeps to the frame while nobody has claimed them (Engine::keeps). A retry asks for one that somebody
+  // has claimed since.
+  std::vector<Key> kept{};
   // The frame's unit where it hosts what the position publishes of these, by the graph's rules (instance.h, L4) and where
   // it fits a frame; `own`, those it may not host (graph::Resolution::own_unit). Absent: it may host none.
   struct Hosting {
@@ -100,6 +103,7 @@ struct JobPlan {
   // Every stream of the job has these positions. An open one starts with the spec's count of them, gets each other at any
   // step and is closed at any, before it has them all too.
   std::vector<PositionPlan> positions;
+  std::vector<std::uint32_t> laterStarts{};  // of those an open stream gets (StreamMore::starts)
   Consumer consumer = Consumer::Eager;
   // Arrives at any point of a run (an action), not at its start. Late jobs come after the others in `jobs` and arrive
   // in that order (the core numbers streams as jobs arrive).
@@ -211,7 +215,7 @@ struct WorldConfig {
   std::uint64_t coverageStates = 0;
   std::uint32_t coverageWalks = 0;
   // ... and the walks in which one actor is kept waiting for long (model.cpp, walks): what a budget reaches only past
-  // its early branchings, they reach at the cost of a few thousand walks. None unless the world asks.
+  // its early branchings, they reach at the cost of a few thousand walks. Never fewer than starvedWalks().
   std::uint32_t starvedWalks = 0;
 };
 
@@ -300,7 +304,12 @@ struct Witness {
                 evictions = 0, reloads = 0, badWrites = 0,
                 lastAsks = 0,          // instances made as a position's last ask
                 hostings = 0, hostedAgain = 0, hostsNothingAgain = 0,  // frame's units that host: made, a retry's, given up in one
+                takenByRetry = 0,  // products a retry took over that its earlier round had kept to itself
                 extendedDry = 0, closedDry = 0,  // an open stream with every position committed: got more, got its end
+                // StreamSpec::starts: positions described that wait for a start; attempts of a start that ended while such a
+                // one waited; and starts submitted while an older frame of the stream was recorded and not submitted; steps that
+                // left a recorded start without credit, and an older frame recorded behind it.
+                behindStarts = 0, startsLost = 0, startsAhead = 0, startsRefused = 0,
                 editSubmitsWhileMasterRecorded = 0;  // the last field (merge's end marker)
   std::set<std::string> ends;  // every distinct final outcome
   void merge(const Witness& o);
@@ -321,16 +330,26 @@ struct Result {
   std::uint64_t rankMerges = 0, rankRenamed = 0, rankSentinel = 0, rankRetired = 0;
 };
 
-// The coverage run (PLD_LOOP_MODEL_COVERAGE=1: the sanitizer builds' gate runs). Each world is explored to a budget,
-// breadth first to its state budget and then by seeded walks to the end, and is reported bounded, never closed; its test
-// asserts coverage in place of closure: every transition kind its exhaustive release run takes (the kinds manifest),
-// every named witness and every class of end. Mutants are the release run's (they check the checker, not memory).
+// How much a run searches. By default it is a share: each world to a budget (the coverage run), and the mutants.
+// PALLADION_LOOP_MODEL_WHOLE=1 is the whole search, each world to its close or its bound, and the mutants: the hosted
+// check of a landing sets it (ci/hosts.toml), and whoever changes the core or this model runs it before the change is
+// handed on. So does what needs whole worlds: another state bound, the long worlds, writing the manifest, the rank check.
+bool wholeRun();
+// The coverage run: any but the whole one. Each world is explored to a budget, depth first to its state budget and then
+// by seeded walks to the end, and is reported bounded, never closed; its test asserts coverage in place of closure: every
+// transition kind that the whole search takes of it (the kinds manifest), every named witness and every class of end.
 bool coverageRun();
+// Not under PLD_LOOP_MODEL_COVERAGE=1, the coverage run and nothing else, which the sanitizer builds take: a mutant
+// checks the checker, not memory. A mutant's own world is searched until the check turns red, under any run.
+bool mutantsRun();
 // PLD_LOOP_MODEL_RANK_CHECK=1: every state that reaches a digest already seen is compared with the first state that
 // reached it, through each enabled action: the effects emitted, every check's verdict and the successor's digest.
 bool rankCheckRun();
 std::uint64_t coverageStates();
 std::uint32_t coverageWalks();
+// The walks of every world in which one actor is kept waiting: 1,000 in a share, and in the whole search from where a world
+// that didn't close was entered. None under PLD_LOOP_MODEL_COVERAGE=1, but for the worlds that ask.
+std::uint32_t starvedWalks();
 
 class World {
  public:
@@ -345,6 +364,8 @@ class World {
   // A live attempt whose commit was refused at its job's stop, judged in the step that takes the refusal: its first cause
   // stamped, dead, and its position abandoned; "" or what broke.
   std::string refusedEnd(const Core& core, AttemptId att) const;
+  bool drawnClean(AttemptId att) const;  // every unit of its last round ran, and none is to be drawn again
+  void startStep(const Core& core, const std::vector<Effect>& out);  // StreamSpec::starts, after a step of the core
   bool final(const Core& core) const;
   // `reqAt` receives the index of every request token's word (Core::digest): hashOf ranks them.
   void digest(std::vector<std::uint64_t>& w, std::vector<std::size_t>& reqAt, const Core& core) const;
@@ -609,6 +630,10 @@ class World {
   std::set<JobId> editsLive;  // the edit jobs the core has been told of, until they are done
   bool quiet = false;         // the last of them is over and editQuietNs have not passed
   std::map<std::uint32_t, std::uint32_t> begunTo;  // per stream: the last position described (what the core's own flags say)
+  // Per start whose verdict has not come (stream, position): its attempt. And those with a clean round, which the core's own
+  // flags say too, once it has heard.
+  std::map<std::pair<std::uint32_t, std::uint32_t>, AttemptId> startOf;
+  std::set<std::pair<std::uint32_t, std::uint32_t>> startsShown;
   std::set<AttemptId> retiredInstances;  // eligibility reached, including a direct handoff to commit
   // Cancels the core took while their attempt lived and had not committed. Digested while the attempt is not gone (the
   // cancel check's verdict on it can still change); once it is gone its cause and its death are final (recordStep).

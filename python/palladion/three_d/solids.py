@@ -20,25 +20,24 @@ from palladion import expr as X
 from palladion.core import Group, Surface
 from palladion.core.nodes import FILL_RULES
 from palladion.expr import call_site
+from palladion.mobject.frame import Hull, add, direction_turn, is_live, map_live, matrix_quaternion, mul
 from palladion.mobject.owner import Owner
 from palladion.mobject.values import as_point, fold, is_expr, point
 from palladion.theme import constants as C
 from palladion.theme.colors import BLUE, WHITE
 
-from . import placing, shapes
-from .coloring import SurfaceHandle, surface_color
-from .images import finish
-from .placing import Hull, add, is_live, mul
+from . import shapes
+from .coloring import SurfaceHandle, surface_look
 from .shapes import Shape
 
 _LIVE_SIDES = 128  # of a round thing whose size is not known when it is made
 _SHORT = 1e-6  # of a line between two moving points, which may meet
 
 
-def _refuse(message: str):
+def _refuse(message: str, site=None):
     from palladion.ir.diagnostics import DiagnosticError
 
-    file, line = call_site()
+    file, line = (call_site() if site is None else site)[:2]
     raise DiagnosticError("SOLID_INVALID", message, file, line)
 
 
@@ -74,7 +73,7 @@ def _direction(direction, what: str):
         length = X.sqrt(d[0] * d[0] + d[1] * d[1] + d[2] * d[2])
     elif not (length := float(np.linalg.norm(d.astype(float)))):
         _refuse(f"{what}(direction={direction!r}) has no direction: its length is 0")
-    return placing.direction_turn(d, length)
+    return direction_turn(d, length)
 
 
 def _see_through(node, opacity) -> None:
@@ -96,23 +95,25 @@ class _Closed(SurfaceHandle):
 
 class Solid(_Closed):
     """A mesh drawn moved, turned and stretched: what the solids below are. `color`, `roughness` and `metalness` are each one
-    for all of it or an `ImagePaint`; `normal` and `occlusion` are images (`three_d/images.py`)."""
+    for all of it or an `ImagePaint`; `normal` and `occlusion` are images (`three_d/images.py`). `material` is a
+    `ShaderMaterial` in place of them all."""
 
     _closes = (False, False)
 
     def __init__(self, shape, *, place=(0., 0., 0.), turn=(0., 0., 0., 1.), size=(1., 1., 1.), color=None, default=BLUE,
-                 opacity=None, metalness=0.0, roughness=0.5, normal=None, occlusion=None, casts_shadows: bool = True,
-                 key: str | None = None):
+                 opacity=None, metalness=0.0, roughness=0.5, normal=None, occlusion=None, material=None,
+                 casts_shadows: bool = True, glow=None, key: str | None = None):
         what = type(self).__name__
         node = Surface(mesh=shape.mesh, uvs=shape.uvs, casts_shadows=casts_shadows, key=key, type_name=what.lstrip("_"))
-        surface_color(node, what, color=color, default=default, color_by=None, palette=None, color_range=None, closes=shape.closes)
-        finish(node, what, metalness=metalness, roughness=roughness, normal=normal, occlusion=occlusion, closes=shape.closes)
+        surface_look(node, what, material=material, color=color, default=default, metalness=metalness, roughness=roughness,
+                     normal=normal, occlusion=occlusion, closes=shape.closes)
         if opacity is not None:
             node.opacity = opacity
             _see_through(node, opacity)
         node.translation, node.rotation, node.scale = tuple(place), tuple(turn), tuple(size)
         super().__init__(node)
         self._closes = shape.closes
+        self._first_effects(None, glow)
 
 
 class Sphere(Solid):
@@ -222,16 +223,16 @@ def _between(start, end, what: str):
         length = math.sqrt(sum(float(c) ** 2 for c in v))
         if not length:
             _refuse(f"{what}: its two ends are one point, {tuple(float(c) for c in a)}")
-        return a, b, placing.direction_turn(v, length), length, v
+        return a, b, direction_turn(v, length), length, v
     length = X.sqrt(v[0] * v[0] + v[1] * v[1] + v[2] * v[2])
-    return a, b, placing.direction_turn(v, length), X.maximum(length, _SHORT), v
+    return a, b, direction_turn(v, length), X.maximum(length, _SHORT), v
 
 
 def _end(solid, z: float):
     """Where the middle of a line's or a tip's foot (`z` 0) or top (1) stands in the scene."""
     from palladion.mobject.membership import to_scene
 
-    (a, off), = to_scene(solid, placing.map_live(solid.node, np.array([(0., 0., z)])))
+    (a, off), = to_scene(solid, map_live(solid.node, np.array([(0., 0., z)])))
     return point([a[0][k] if off[k] is None else add(a[0][k], off[k]) for k in range(3)])
 
 
@@ -433,7 +434,7 @@ class _Turned(Solid):
 class _Sweep(_Closed):
     """The side of a solid of revolution whose angle follows a value: a stretch of the profile without corners, turned."""
 
-    def __init__(self, arc, angle, n: int, color, opacity, metalness, roughness, casts_shadows, key):
+    def __init__(self, arc, angle, n: int, color, opacity, metalness, roughness, material, casts_shadows, key):
         def at(powers, t):
             out = powers[-1]
             for c in powers[-2::-1]:
@@ -443,8 +444,7 @@ class _Sweep(_Closed):
         node = Surface(lambda u, v: (mul(at(arc.x, v), X.cos(u * angle)), mul(at(arc.x, v), X.sin(u * angle)), at(arc.y, v)),
                        u_range=(0, 1), v_range=(-1, 1), samples=(n + 1, arc.sides + 1), casts_shadows=casts_shadows,
                        key=key, type_name="Sweep")
-        surface_color(node, "SolidOfRevolution", color=color, default=BLUE, color_by=None, palette=None, color_range=None)
-        node.metalness, node.roughness = metalness, roughness
+        surface_look(node, "SolidOfRevolution", material=material, color=color, default=BLUE, metalness=metalness, roughness=roughness)
         if opacity is not None:
             node.opacity = opacity
             _see_through(node, opacity)
@@ -462,7 +462,8 @@ class SolidOfRevolution(Solids):
     another."""
 
     def __init__(self, profile, axis=C.OUT, angle=C.TAU, *, about_point=C.ORIGIN, color=None, opacity=None, resolution=None,
-                 metalness: float = 0.0, roughness: float = 0.5, casts_shadows: bool = True, key: str | None = None):
+                 metalness: float = 0.0, roughness: float = 0.5, material=None, casts_shadows: bool = True,
+                 key: str | None = None):
         what = type(self).__name__
         turn = fold(angle)
         if not is_expr(turn) and not 0 < turn <= C.TAU * (1 + 1e-9):
@@ -486,14 +487,14 @@ class SolidOfRevolution(Solids):
             across = across if sums >= 0 else -across
             flipped = [r._replace(points=np.stack([(r.points - c[:2]) @ across, (r.points - c[:2]) @ along], -1)) for r in runs]
             x = np.array((*across, 0.0))
-            way = placing.matrix_quaternion(np.column_stack([x, np.cross(d, x), d]))
+            way = matrix_quaternion(np.column_stack([x, np.cross(d, x), d]))
         else:
             flipped, way = runs, (0., 0., 0., 1.) if d[2] > 0 else (1., 0., 0., 0.)
         lines = [(self._closed(line, what), r) for line, r in _lines(flipped, False)]
         pieces = _pieces(lines, what, "profile")
         far = max(float(line.points[:, 0].max()) for line, _ in lines)
         n = _even(_sides(resolution, far, what))
-        look = dict(color=ink if color is None else color, opacity=opacity, metalness=metalness, roughness=roughness,
+        look = dict(color=ink if color is None else color, material=material, opacity=opacity, metalness=metalness, roughness=roughness,
                     casts_shadows=casts_shadows)
         try:
             parts = self._swept(pieces, turn, n, look) if is_expr(turn) else [

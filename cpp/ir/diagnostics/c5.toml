@@ -22,13 +22,23 @@ fix = "Give lines to a surface made from a formula, how many along u and along v
 
 [LIGHT_INVALID]
 severity = "error"
-summary = "A light holds what its kind has not, or a value outside its bounds, or stands beside one it cannot stand beside: a size that is not above 0, a rectangle that its parents shear, a second sky or fill, a sky and an environment."
-fix = "State what the message names as that kind of light has it; for a sheared rectangle, put the uneven scale on its own node."
+summary = "A light holds what its kind has not, or a value outside its bounds, or stands beside one it cannot stand beside: a size that is not above 0, a rectangle that its parents shear, a second sky or fill, a sky and an environment, or more suns and rectangles shining at once than a frame has room for."
+fix = "State what the message names as that kind of light has it; for a sheared rectangle, put the uneven scale on its own node; of too many lamps, join those that stand side by side into one rectangle."
 
 [NOT_DRAWN_YET]
 severity = "error"
 summary = "The scene states something of its light or its surfaces that no renderer draws yet, so the video would not show it."
-fix = "Leave it out. Directional and environment lights are drawn, and surfaces of one colour or coloured by their own height, x or y."
+fix = "Leave it out. Lights of every kind are drawn, and surfaces of one colour or coloured by their own height, x or y."
+
+[LAMP_SHADOWS_NOT_DRAWN]
+severity = "warning"
+summary = "The scene's lamps cast shadows, or things stand in the way of its sky, its environment or its fill, and the renderer that made this picture draws no shadow: only the frame loop does, on a render host's NVIDIA GPU; on a Mac it does not yet. Without shadows all of a lamp's light arrives, and all of the light from all round. A film of the scene made on a render host shows the shadows that are missing here."
+fix = "Judge the light on a picture that the frame loop drew on a render host's NVIDIA GPU. A scene that is to look the same everywhere states casts_shadows=False on its lamps, its sky and its environment, and has no fill (fill_light=0)."
+
+[COPIES_INVALID]
+severity = "error"
+summary = "Copies of an object cannot be made as stated: the table is none, a column for the place, the turn, the size, which is shown or which child is copied is of another kind or width than that needs, there is nothing to copy, or several things and no column that says which. The message names the node and the column."
+fix = "Give a table with a place (3 numbers a row), and where they are wanted a turn (a quaternion, 4), a size (1 or 3), shown (0 or 1) and which (the number of the thing copied, from 0)."
 
 [SOLID_INVALID]
 severity = "error"
@@ -59,3 +69,8 @@ fix = "Nothing, where the picture does not need it."
 severity = "error"
 summary = "A table of rows does not hold together: no rows, a column without a name or with another's, values of another length than its rows, a value that is not finite, a row or a column that is read and does not exist, or a column that is worked out from itself. The message names the table and the column."
 fix = "Give each column one value a row, all finite, under a name of its own; name the row that another table is read at; and work out in the script what follows from a column's own values, as constants or samples."
+
+[DENSITY_INVALID]
+severity = "error"
+summary = "Light or mist in the air was given what it cannot have: a halo without a core, a cone that covers, a height that is below 0 or no number, or a field of another kind of it. Or a renderer was asked for it that draws none."
+fix = "Give what the message asks for; and draw a film that has a glow, a haze or a cloud with the frame loop, which is the default."

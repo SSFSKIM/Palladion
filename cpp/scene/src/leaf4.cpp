@@ -81,7 +81,7 @@ std::size_t encode_draw2(const Draw2& d, std::uint8_t* out) {
       put(m.data(), 24);
     }
   }
-  *q++ = std::uint8_t(d.fill_rule);
+  *q++ = rule_byte(d);
   *q++ = d.stroke ? 1 : 0;
   if (d.stroke) {
     if (d.place == Place::InView)
@@ -95,16 +95,18 @@ std::size_t encode_draw2(const Draw2& d, std::uint8_t* out) {
   *q++ = paint_byte(d);
   put(d.color.data(), 16);
   put(&d.opacity, 4);
+  if (d.brightness != 1) put(&d.brightness, 4);
   if (d.gradient) {
     const Gradient& g = *d.gradient;
     const Hash stops = g.stops ? g.stops->hash : Hash{};
     put(stops.bytes.data(), 32);
-    *q++ = std::uint8_t(g.spread);
+    *q++ = spread_byte(g);
     put(g.place.data(), 48);
     put(g.from.data(), 16);
     put(g.to.data(), 16);
     put(&g.from_radius, 8);
     put(&g.to_radius, 8);
+    if (g.grain.strength != 0) put(g.grain.hash.bytes.data(), 32);
   }
   if (d.picture) {
     put((d.picture->soft ? d.picture->soft->hash : d.picture->image).bytes.data(), 32);
@@ -112,6 +114,10 @@ std::size_t encode_draw2(const Draw2& d, std::uint8_t* out) {
     put(d.picture->place.data(), 48);
     if (d.picture->kept != 0) put(&d.picture->kept, 4);
   }
+  if (d.field) put(d.field->hash.bytes.data(), 32);
+  if (d.form) put(d.form->hash.bytes.data(), 32);
+  if (d.edge) put(d.edge->hash.bytes.data(), 32);
+  if (d.rest) put(d.rest->hash.bytes.data(), 32);
   return std::size_t(q - out);
 }
 

@@ -18,7 +18,7 @@ case "${PALLADION_GATE_HOST-}" in
 esac
 suite=ViewControl
 case "${3-pixels}" in
-  pixels) cases=(LegacyOverlayAfterOverlayFree FourMoversWithFixedCameraAndCards DeepColourAndOpeningPick Opacity) ;;
+  pixels) cases=(AnOverlayOverMovingViews FourMoversWithFixedCameraAndCards DeepColourAndOpeningPick Opacity) ;;
   forecast) cases=(ForecastViews) ;;
   capacity) cases=(CapacityViews) ;;
   policy) cases=(PolicyViews) ;;

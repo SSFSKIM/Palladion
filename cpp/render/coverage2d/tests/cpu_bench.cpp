@@ -121,7 +121,7 @@ void matrix(const std::string& dir, const char* name, bool timed, int width, std
       Output ref;
       oracle.render(list, ref);
       const auto before = digest(ref.view());  // the prototype has no last map
-      oracle.render(list, ref, {}, .05f, maps);
+      oracle.render(list, ref, {}, kCurveTolerance, maps);
       const auto expected = digest(ref.view());
       for (int threads : {1, width}) {
         corrected::Executor prototype(threads);
@@ -143,7 +143,7 @@ void matrix(const std::string& dir, const char* name, bool timed, int width, std
           return ns;
         };
         auto current = [&](CpuProfile* profile, bool check_pixels, Keys keys = Keys::Write) {
-          CpuFrame frame(desc, list.width, list.height, {}, .05f, keys);
+          CpuFrame frame(desc, list.width, list.height, {}, kCurveTolerance, keys);
           Clock::time_point start;
           if (timed) start = Clock::now();
           const auto& step = frame.sizes(0, exec, profile);

@@ -84,6 +84,17 @@ class Program {
                                         std::uint32_t param_count, std::string& error,
                                         std::span<const NodeFacts> facts = {});
 
+  /// The program in two: `instant`, which reads no parameter, and `line`, which reads neither the time
+  /// nor `reads` of the caller's but `instant`'s outputs as its reads 0, 1, and so on. `line` at the
+  /// values `instant` has at a time and reads is this program there, bit for bit: they are all of the
+  /// instant that it depends on. (Defined in expr_program.cpp; both hold what this one does.)
+  struct Split;
+  Split split() const;
+  /// Of a `line`: which of its reads its outputs take where those are `reads`. A choice whose condition is one of them
+  /// takes the branch that this picks and nothing of the other. `chooses` is whether it has such a choice; else it takes all.
+  std::vector<char> reads_taken(std::span<const double> reads) const;
+  bool chooses() const;
+
   std::size_t output_count() const { return outputs_.size(); }
   std::uint32_t param_count() const { return param_count_; }
 
@@ -108,6 +119,8 @@ class Program {
     std::uint32_t states;       // Loop: m
     std::uint32_t body;         // Loop: its body in bodies_; otherwise unused
     const SampledTable* table;  // Sampled: its table (held by tables_)
+    const FieldReading* field;  // Field: what it reads (held by fields_)
+    OpContext context(int side = -1) const { return {value, index, side, table, field}; }
   };
 
  private:
@@ -117,15 +130,23 @@ class Program {
   friend class FormulaProgram;  // cpp/eval/src/formula_program.h
   friend class Formulas;  // cpp/eval/src/formulas.h
 
+  /// Drops the nodes not in `kept`, which holds what every node in it reads.
+  void keep(std::span<const char> kept);
+
   std::vector<Node> nodes_;                    // the live subgraph, topologically ordered
   std::vector<std::uint32_t> operands_;        // into nodes_
   std::vector<std::uint32_t> top_;             // the nodes evaluated outside every loop
   std::vector<std::vector<std::uint32_t>> bodies_;
   std::vector<std::uint32_t> outputs_;         // into nodes_
   std::vector<std::shared_ptr<const SampledTable>> tables_;  // what Sampled nodes read
+  std::vector<std::shared_ptr<const FieldReading>> fields_;  // and Field nodes
   std::uint32_t loops_ = 0;
   bool columns_ = false;                       // it has a Column leaf, whose value may be another program's
   std::uint32_t param_count_ = 0;
+};
+
+struct Program::Split {
+  Program instant, line;
 };
 
 }  // namespace palladion::eval

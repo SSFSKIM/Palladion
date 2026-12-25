@@ -27,6 +27,7 @@ kurbo = "0.13"
 codex = "=0.3.0"
 unicode-math-class = "0.1"
 unicode-normalization = "0.1"
+unicode-segmentation = "1"
 comemo = "0.5"
 rayon = "1.12"
 # the sequential schedule's process-wide lock, a pthread mutex that ThreadSanitizer sees (lib.rs, Serial)
@@ -56,6 +57,9 @@ panic = "unwind"   # panics are caught at the C boundary (C1 FD13)
 typst-layout = { path = "vendor/typst-layout" }
 # taffy with two flex fixes toward CSS (vendor/taffy/PATCHES.md).
 taffy = { path = "vendor/taffy" }
+# ttf-parser, which the shaper reads fonts with: a variable font's kerning at its weight
+# (vendor/ttf-parser/PATCHES.md).
+ttf-parser = { path = "vendor/ttf-parser" }
 # Those of palladion_vector's own manifest, which count only in the package that is built.
 linesweeper = { path = "../palladion_vector/vendor/linesweeper" }
 usvg = { path = "../palladion_vector/vendor/usvg" }

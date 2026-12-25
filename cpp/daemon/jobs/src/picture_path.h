@@ -3,6 +3,7 @@
 // pictures_present.cpp is the present renderer, pictures_loop.cpp the frame loop.
 #pragma once
 #include <cstdint>
+#include <filesystem>
 #include <functional>
 #include <memory>
 #include <optional>
@@ -84,6 +85,8 @@ struct PictureAsk {
   // among them. `package` is the first of them then. The loop's alone.
   std::span<const W::MixedFrame> mixed = {};
   std::span<const std::unique_ptr<dl::PackageFrames>> packages = {};
+  // The files of `packages`, or of `package` alone, where pictures are drawn of them: scene_name's.
+  std::vector<std::filesystem::path> files = {};
 };
 std::unique_ptr<PicturePath> present_pictures(const PictureAsk&);
 std::unique_ptr<PicturePath> loop_pictures(const PictureAsk&);

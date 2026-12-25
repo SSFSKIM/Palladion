@@ -1,6 +1,5 @@
 # shaders/exprnodes/ — C12 N4's expression nodes (the plan 2026-12-14-p1-c12-n4-2d-nodes.md, D17): the expression
-# pre-pass's interpreter and seam generated from shaders/expr (the untouched oracle) as a module of the GPU layer,
-# compiled as today's are: without NO_CONTRACT, since identity with today's Prepass needs today's contraction.
+# pre-pass's interpreter and seam generated from shaders/expr as a module of the GPU layer, compiled without NO_CONTRACT.
 set(_old "${CMAKE_SOURCE_DIR}/shaders/expr")
 set(_sources "${_old}/expr_interp.slang" "${_old}/expr_seam.slang")
 set(_gen "${CMAKE_CURRENT_BINARY_DIR}/generated")

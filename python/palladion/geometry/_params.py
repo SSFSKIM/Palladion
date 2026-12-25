@@ -32,7 +32,7 @@ from palladion.expr import Expr, call_site
 from palladion.ir.diagnostics import DiagnosticError
 from palladion.mobject import Mobject, VMobject
 from palladion.mobject.in_frame import goes_with
-from palladion.mobject.style import STYLE_KEYWORDS
+from palladion.mobject.style import STROKE_FORMS, STYLE_KEYWORDS
 from palladion.mobject.values import fold
 
 
@@ -105,13 +105,18 @@ def _constants(v):
     """`v` with each expression that does not vary (a constant one) read as its number,
     the rest as given: an expression parameter given a constant expression builds as
     from that number (the constant path, Manim's arithmetic). Returns `(value, changed)`."""
+    if type(v) in _PLAIN:
+        return v, False
     if isinstance(v, Expr):
         e = fold(v)
         if isinstance(e, Expr) and (e.has_time or e.has_param or e.has_loop):
             return v, False
         return float(e), True
     if isinstance(v, (list, tuple)) or (isinstance(v, np.ndarray) and v.dtype == object):
-        items = [_constants(x) for x in (v.flat if isinstance(v, np.ndarray) else v)]
+        items = v.reshape(-1).tolist() if isinstance(v, np.ndarray) else v
+        if _settled(items):
+            return v, False
+        items = [_constants(x) for x in items]
         if not any(changed for _, changed in items):
             return v, False
         values = [x for x, _ in items]
@@ -129,6 +134,15 @@ def _constants(v):
 
 
 _PLAIN = frozenset((int, float, bool, str, type(None), np.float64, np.int64))
+
+
+def _settled(items) -> bool:
+    """Whether each of `items` is plain or an expression that reads the time: none is a constant one."""
+    for x in items:
+        kind = type(x)
+        if kind not in _PLAIN and not (kind is Expr and x.has_time):
+            return False
+    return True
 
 
 def _number_like(v) -> bool:
@@ -229,8 +243,8 @@ def classified(*, expression=(), structural: dict[str, str] | None = None, targe
 
 
 # What a piece's configuration holds that paints it and does not move a point.
-_PAINT = frozenset((*STYLE_KEYWORDS, "background_stroke_color", "background_stroke_width", "background_stroke_opacity",
-                    "sheen_factor", "sheen_direction", "z_index", "blend", "key"))
+_PAINT = frozenset((*STYLE_KEYWORDS, *STROKE_FORMS, "background_stroke_color", "background_stroke_width", "background_stroke_opacity",
+                    "sheen_factor", "sheen_direction", "z_index", "blend", "brightness", "key"))
 
 
 def _shaping(v):
@@ -244,17 +258,22 @@ def _shaping(v):
 
 def _follows(v) -> bool:
     """Whether `v` makes a shape's points expressions: an expression that varies, a
-    sequence or array holding one, an expression path, a path an expression moves, or a
+    sequence or array holding one, an expression path, a path an expression moves, turns or sizes, or a
     view (`.live`) of a mobject."""
+    if type(v) in _PLAIN:
+        return False
     if isinstance(v, Expr):
         v = fold(v)
         return isinstance(v, Expr) and (v.has_time or v.has_param or v.has_loop)
     if isinstance(v, Mobject):
         return getattr(v, "_real", None) is not None or any(
-            getattr(m, "expression_points", False) or any(_follows(t) for t in getattr(m, "_T", ()))
+            getattr(m, "expression_points", False) or getattr(m, "_live", False) or any(map(_follows, getattr(m, "_T", ())))
             for m in v.get_family())
     if isinstance(v, (list, tuple)) or (isinstance(v, np.ndarray) and v.dtype == object):
-        return any(_follows(x) for x in (v.flat if isinstance(v, np.ndarray) else v))
+        for x in v.reshape(-1).tolist() if isinstance(v, np.ndarray) else v:
+            if type(x) not in _PLAIN and _follows(x):
+                return True
+        return False
     if isinstance(v, dict):
         return any(_follows(x) for x in v.values())
     return False

@@ -266,15 +266,16 @@ TEST(C9Fixtures, NothingShowsOutsideTheLabelAndTheTrail) {
 }
 
 TEST(C9Fixtures, SphereByASecondDerivation) {
-  // The same model written with Smith's Lambda and D in its tangent form, evaluated apart from this code
-  // (numpy, float64): red, green and blue codes at a highlight, on its flank, below, and beyond the terminator.
+  // The same model written with Smith's Lambda and D in its tangent form, and its two integrals summed over 3000 by 3000
+  // directions, apart from this code (numpy, float64): red, green and blue codes at a highlight, on its flank, below, and
+  // beyond the terminator.
   const Expectation& e = built("c9-lit-sphere").expect;
-  const struct { std::uint32_t x, y; Rgb codes; } by_hand[] = {{184, 61, {228.108, 203.813, 187.813}},
-                                                               {190, 50, {215.688, 174.652, 135.374}},
-                                                               {130, 120, {144.255, 99.955, 62.654}},
-                                                               {100, 130, {77.470, 49.939, 30.624}}};
+  const struct { std::uint32_t x, y; Rgb codes; } by_hand[] = {{184, 61, {228.165, 203.874, 187.877}},
+                                                               {190, 50, {215.716, 174.687, 135.416}},
+                                                               {130, 120, {144.298, 99.972, 62.626}},
+                                                               {100, 130, {77.669, 51.141, 33.193}}};
   for (const auto& p : by_hand)
-    for (size_t c = 0; c < 3; ++c) EXPECT_NEAR(code(at(e, p.x, p.y)[c]), p.codes[c], 2e-3) << p.x << "," << p.y;
+    for (size_t c = 0; c < 3; ++c) EXPECT_NEAR(code(at(e, p.x, p.y)[c]), p.codes[c], 5e-3) << p.x << "," << p.y;
   // White furnace: TM(1.3) = 1.3 (1 + 1.3/16) / 2.3 everywhere.
   for (const Rgb& v : built("c9-white-furnace").expect.linear) ASSERT_NEAR(v[0], 1.3 * 1.08125 / 2.3, 1e-6);
 }

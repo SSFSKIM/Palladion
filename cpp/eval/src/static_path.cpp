@@ -26,6 +26,7 @@
 #include <algorithm>
 #include <limits>
 
+#include "palladion/eval/property_set.h"
 #include "scene_impl.h"
 
 namespace palladion::eval {
@@ -35,32 +36,21 @@ namespace {
 using Kind = EvalStep::Kind;
 using StaticPlan = SceneEvaluator::Impl::StaticPlan;
 
-static_assert(kPropertyCount <= 64, "NodeVaries holds a property per bit");
-
 /// The steps of one node that vary over the interval, as the pass reaches them.
 struct NodeVaries {
-  std::uint64_t properties = 0;  // by PropertyId bit
+  PropertySet properties;
   bool transform = false, paint = false, geometry = false;
-  bool has(S::PropertyId p) const { return properties >> std::uint32_t(p) & 1u; }
-  bool any(std::span<const S::PropertyId> ids) const {
-    for (S::PropertyId p : ids)
-      if (has(p)) return true;
-    return false;
-  }
+  bool shows = false;  // of its paint, whether it is visible
+  bool has(S::PropertyId p) const { return properties.has(p); }
+  bool any(const PropertySet& of) const { return properties.any(of); }
 };
 
-// A Glyph's Choice: the chosen item's placement is in its transform (reads.h); on any other kind
-// it is refused at build, so it never varies there.
-constexpr S::PropertyId kTransformProps[] = {S::PropertyId::Translation, S::PropertyId::Rotation,
-                                             S::PropertyId::Angle, S::PropertyId::Scale,
-                                             S::PropertyId::Choice};
-constexpr S::PropertyId kPaintProps[] = {S::PropertyId::Visible, S::PropertyId::Opacity,
-                                         S::PropertyId::StrokeScale};
 // A Glyph's Choice also picks its outline, which its geometry step reads whether or not its
 // transform step has run before it (an unplaced node's, reads.h): it is in both lists.
 constexpr S::PropertyId kGeometryProps[] = {S::PropertyId::TrimStart, S::PropertyId::TrimEnd,
                                             S::PropertyId::DashOffset, S::PropertyId::MorphProgress,
                                             S::PropertyId::Geometry, S::PropertyId::Choice};
+constexpr PropertySet kTransformSet(kTransformProps), kPaintSet(kPaintProps), kGeometrySet(kGeometryProps);
 
 /// A closed interval of Flicks: a frame's first to last shutter step, or all time.
 struct Span {
@@ -121,7 +111,8 @@ bool own_varies(const SceneEvaluator::Impl& e, const EvalStep& step, Span span) 
     case Kind::Content:
       return false;
     case Kind::Geometry: {
-      if ((p.curve && p.curve_time) || (p.surface && p.surface_time) || p.expr_path_time) return true;
+      if (p.source_timed() || (p.surface && p.surface_time)) return true;
+      if (p.copies && p.copies->time) return true;  // its rows
       // A StepTrail's range (trail.h) grows every frame a clip of its track runs, whatever the values:
       // the track holds only StepClips of 2 or more components (check_trails), none of which holds
       // (ClipEval::holds), so clips_vary counts every clip of the track running over the span.
@@ -153,14 +144,21 @@ bool varies(const SceneEvaluator::Impl& e, std::uint32_t s, Span span, std::vect
       // A morph's style steps also follow its progress (the header).
       if (p.morph && is_morph_style(step.property))
         out = out || v.has(S::PropertyId::MorphProgress);
-      if (out) v.properties |= std::uint64_t(1) << std::uint32_t(step.property);
+      if (out) v.properties.add(step.property);
       return out;
     case Kind::Transform:
-      out = out || v.any(kTransformProps) || (parent && parent->transform);
+      // A Glyph's Choice: the chosen item's placement is in its transform (reads.h); on any other kind but a
+      // redraw slot it is refused at build.
+      out = out || v.any(kTransformSet) || v.has(S::PropertyId::Choice) || (parent && parent->transform);
       v.transform = out;
       return out;
     case Kind::Paint:
-      out = out || v.any(kPaintProps) || (parent && parent->paint);
+      v.shows = out || v.has(S::PropertyId::Visible) || (parent && parent->shows) ||
+                (p.ordered && place_follows(
+                                  e.nodes, *p.ordered,
+                                  [&](std::uint32_t i) { return varies[i].has(S::PropertyId::Order); },
+                                  [&](std::uint32_t i) { return varies[i].shows; }));
+      out = v.shows || v.any(kPaintSet) || (parent && parent->paint);
       v.paint = out;
       return out;
     case Kind::Geometry:
@@ -171,7 +169,7 @@ bool varies(const SceneEvaluator::Impl& e, std::uint32_t s, Span span, std::vect
       // and any other node's points hold while it moves, its world bounds following its
       // transform step (run_step). So a moving parent (a 2D camera's view group) reruns no
       // geometry but a curve's.
-      out = out || (v.transform && p.curve) || v.any(kGeometryProps);
+      out = out || (v.transform && p.samples_curve()) || v.any(kGeometrySet);
       v.geometry = out;
       return out;
     case Kind::Gradient:
@@ -193,6 +191,7 @@ void SceneEvaluator::Impl::plan_static_path() {
   // from; it is now each style property's own step, which follows the node's MorphProgress
   // step (the header), so only the morph's own steps, and what reads them, vary over its span.
   static_plan.maybe.clear();
+  static_plan.opening = false;
   // Per track: every clip's start and end, and the spans in which a clip whose value
   // moves runs (ClipEval::holds), merged.
   static_plan.tracks.assign(tracks.size(), {});
@@ -219,6 +218,7 @@ void SceneEvaluator::Impl::plan_static_path() {
   for (std::uint32_t s = 0; s < order.size(); ++s)
     if (varies(*this, s, Span{}, flags, marks)) {
       static_plan.maybe.push_back(s);
+      static_plan.opening = static_plan.opening || read_at_opening(nodes, order[s]);
       if (!marks.empty()) marks[s] = 1;
     }
 }
@@ -237,11 +237,74 @@ std::vector<std::uint32_t> SceneEvaluator::Impl::varying_steps(std::int64_t t0, 
   return out;
 }
 
+bool read_at_opening(std::span<const NodePrep> nodes, const EvalStep& step) {
+  using P = S::PropertyId;
+  const NodePrep& p = nodes[step.node];
+  const bool property = step.kind == Kind::Property;
+  if (is_shader(p.kind)) return property;
+  if (p.kind == S::NodeKind::Surface &&
+      (step.kind == Kind::Paint || step.kind == Kind::Gradient ||
+       (property && (step.property == P::BaseColor || step.property == P::Emission || step.property == P::Metalness ||
+                     step.property == P::Roughness || step.property == P::ColorByShare))))
+    return true;
+  if (p.kind == S::NodeKind::Density && (step.kind == Kind::Paint || (property && (step.property == P::LightColor || step.property == P::Strength)))) return true;
+  if (p.copies && p.copies->looks) return step.kind == Kind::Geometry;  // what its rows make of the surfaces below it
+  if (p.card < 0) return false;
+  if (std::uint32_t(p.card) == step.node)  // the card itself: its plane is a value of each step
+    return step.kind != Kind::Transform && !(property && kTransformSet.has(step.property));
+  // On a card a node lies where its transform properties put it, below the card. Its transform step follows the card's
+  // too, and by itself only a layout pose or a travel.
+  return step.kind != Kind::Transform || p.layout.size() > 1 || !p.travels.empty();
+}
+
+namespace {
+
+/// `scene` at `t`: a copy of `first`'s nodes at `place` (`owned`, in its order), in which `run` runs again.
+void run_again(const SceneEvaluator::Impl& e, const EvaluatedScene& first, std::span<const std::uint32_t> run,
+               std::span<const std::uint32_t> owned, std::span<const std::int32_t> place, std::int64_t t, EvaluatedScene& scene) {
+  scene.time = t;
+  // Each step that runs again takes its reads anew, as at the first step.
+  scene.reads = first.reads;
+  scene.has_read.assign(first.has_read.size(), 0);
+  scene.in_frame.clear();
+  scene.nodes.clear();
+  scene.nodes.reserve(owned.size());
+  for (std::uint32_t i : owned) scene.nodes.push_back(first.nodes[i]);
+  const StepScene step(scene, first.nodes, place);
+  for (std::uint32_t s : run) e.run_step(step, s, t, {});
+}
+
+/// The nodes that the steps `run` write (a step writes its own node alone: run_step), and each node's place there, else -1.
+std::vector<std::uint32_t> written_by(const SceneEvaluator::Impl& e, std::span<const std::uint32_t> run, std::vector<std::int32_t>& place) {
+  std::vector<std::uint32_t> owned;
+  place.assign(e.nodes.size(), -1);
+  for (std::uint32_t s : run)
+    if (const std::uint32_t i = e.order[s].node; place[i] < 0) {
+      place[i] = std::int32_t(owned.size());
+      owned.push_back(i);
+    }
+  return owned;
+}
+
+}  // namespace
+
+void SceneEvaluator::Impl::evaluate_opening(std::int64_t t, FrameSteps& steps) const {
+  const EvaluatedScene& first = steps.scenes[0];
+  steps.opens_apart = false;
+  if (t == first.time || !static_plan.opening) return;
+  const std::vector<std::uint32_t> run = varying_steps(t, first.time);
+  if (std::ranges::none_of(run, [&](std::uint32_t s) { return read_at_opening(nodes, order[s]); })) return;
+  steps.opens_apart = true;
+  const std::vector<std::uint32_t> owned = written_by(*this, run, steps.opening_place);
+  run_again(*this, first, run, owned, steps.opening_place, t, steps.opening);
+}
+
 void SceneEvaluator::Impl::evaluate_steps(std::span<const std::int64_t> times, FrameSteps& out) const {
   // `out`'s scenes keep their storage from the frame it held before (FrameSteps::resize): each
   // is overwritten here, so a frame is the same whatever `out` held.
   out.place.clear();
   out.rerun.clear();
+  out.opens_apart = false;
   out.resize(1);
   evaluate_into(times[0], out.scenes[0]);
   if (times.size() == 1) return;
@@ -252,27 +315,8 @@ void SceneEvaluator::Impl::evaluate_steps(std::span<const std::int64_t> times, F
   // R in a frame is the first step's: no later scene inherits it.
   EvaluatedScene& first = out.scenes[0];
   first.in_frame.clear();
-  // A step writes its own node alone (run_step): the nodes the varying steps write.
-  std::vector<std::uint32_t> owned;
-  out.place.assign(nodes.size(), -1);
-  for (std::uint32_t s : out.rerun)
-    if (const std::uint32_t i = order[s].node; out.place[i] < 0) {
-      out.place[i] = std::int32_t(owned.size());
-      owned.push_back(i);
-    }
-  for (std::size_t k = 1; k < times.size(); ++k) {
-    EvaluatedScene& scene = out.scenes[k];
-    scene.time = times[k];
-    // Each step that runs again takes its reads anew, as at the first step.
-    scene.reads = first.reads;
-    scene.has_read.assign(first.has_read.size(), 0);
-    scene.in_frame.clear();
-    scene.nodes.clear();
-    scene.nodes.reserve(owned.size());
-    for (std::uint32_t i : owned) scene.nodes.push_back(first.nodes[i]);
-    const StepScene step(scene, first.nodes, out.place);
-    for (std::uint32_t s : out.rerun) run_step(step, s, times[k], {});
-  }
+  const std::vector<std::uint32_t> owned = written_by(*this, out.rerun, out.place);
+  for (std::size_t k = 1; k < times.size(); ++k) run_again(*this, first, out.rerun, owned, out.place, times[k], out.scenes[k]);
 }
 
 void SceneEvaluator::Impl::evaluate_steps(std::span<const std::int64_t> times, std::vector<EvaluatedScene>& out) const {
