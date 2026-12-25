@@ -1,0 +1,160 @@
+"""Draws the scenes of the study by the exact light, the form and its rivals, and compares them. GLOW.md has the commands."""
+import argparse, ctypes, os, subprocess, sys, time
+from pathlib import Path
+import numpy as np
+from PIL import Image, ImageDraw
+from scipy.ndimage import uniform_filter
+import scenes
+
+HERE = Path(__file__).parent
+OUT = Path(os.environ.get("GLOW_OUT", Path.home() / "3d-glow/out"))
+_f = np.float32
+P = lambda a: a.ctypes.data_as(ctypes.c_void_p)
+
+
+def library():
+    so, src = HERE / "libglow.so", HERE / "glow.cpp"
+    dep = Path(os.environ.get("EMBREE", Path.home() / "3d-glow/dep"))
+    if not so.exists() or so.stat().st_mtime < src.stat().st_mtime:
+        subprocess.check_call(["clang++-20", "-std=c++20", "-O3", "-march=native", "-ffast-math", "-fno-finite-math-only", "-shared", "-fPIC", f"-I{dep}/include", str(src), "-o", str(so) + ".new", f"-L{dep}/lib", "-lembree4", f"-Wl,-rpath,{dep}/lib", "-pthread"])
+        os.replace(str(so) + ".new", so)
+    l = ctypes.CDLL(str(so))
+    l.world_new.restype = ctypes.c_void_p
+    l.body_info.restype = ctypes.c_size_t
+    return l
+
+
+L = library()
+SPOT = np.dtype([("at", _f, 3), ("g", _f, 3), ("n", _f, 3), ("v", _f, 3), ("albedo", _f, 3), ("rough", _f), ("metal", _f), ("id", np.int32)])
+
+
+class Set(ctypes.Structure):
+    _fields_ = [(n, t) for n, t in (("open", ctypes.c_float), ("soft", ctypes.c_float), ("corners", ctypes.c_float), ("finest", ctypes.c_int), ("hidden", ctypes.c_int), ("rays", ctypes.c_int), ("own", ctypes.c_int), ("ratio", ctypes.c_int), ("reach", ctypes.c_float), ("least", ctypes.c_float), ("widest", ctypes.c_int), ("still", ctypes.c_int), ("frame", ctypes.c_uint32), ("filter", ctypes.c_int), ("groups", ctypes.c_int), ("settle", ctypes.c_int), ("few", ctypes.c_float), ("even", ctypes.c_float))]
+
+
+DEFAULT = dict(open=.35, soft=0., corners=0., finest=0, hidden=0, rays=4, own=32, ratio=1, reach=.5, least=3., widest=8, still=1, frame=0, filter=1, groups=1, settle=1, few=24., even=.1)
+
+
+class World:
+    def __init__(self, scene, W=480, H=270, crop=(0, 0, 1, 1), order=1, block=64, hides=0):
+        self.scene, self.W, self.H, self.crop = scene, W, H, np.float32(crop)
+        v, n, t, m = scene.rest()
+        v, n, t, m = (np.ascontiguousarray(a, d) for a, d in ((v, _f), (n, _f), (t, np.uint32), (m, _f)))
+        self.w = ctypes.c_void_p(L.world_new(P(v), P(n), ctypes.c_size_t(len(v)), P(t), ctypes.c_size_t(len(t)), P(m)))
+        self.how = (order, block, hides)
+
+    def at(self, t):
+        self.t = t
+        if hasattr(self.scene, "move"):
+            raise NotImplementedError
+        c, e = (np.ascontiguousarray(x) for x in self.scene.body(t))
+        self.body, self.light = c, e
+        self.hold()
+        cam = self.scene.look(t, self.W, self.H)
+        self.s, self.glow = np.zeros((self.H, self.W), SPOT), np.zeros((self.H, self.W, 3), _f)
+        L.spots(self.w, P(cam), self.W, self.H, P(self.crop), P(self.s), P(self.glow))
+        return self
+
+    def hold(self, order=None, block=None, hides=None):
+        o, b, h = (y if x is None else x for x, y in zip((order, block, hides), self.how))
+        self.how = (o, b, h)
+        L.body_set(self.w, P(self.body), P(self.light), ctypes.c_size_t(len(self.body)), o, b, h)
+
+    def zeros(self): return np.zeros((self.H, self.W, 3), _f)
+
+    def exact(self, n=4096, seed=1, lobes=False):
+        m, l = self.zeros(), self.zeros()
+        L.exact(self.w, P(self.s), self.W, self.H, n, seed, P(m), P(l) if lobes else None)
+        return (m, l) if lobes else m
+
+    def thrown(self, n=256, steps=8, seed=1):
+        m = self.zeros()
+        L.thrown(self.w, P(self.s), self.W, self.H, n, steps, seed, P(m))
+        return m
+
+    def set(self, **k): return Set(**{**DEFAULT, **k})
+
+    def unshadowed(self, **k):
+        m, n = self.zeros(), np.zeros((self.H, self.W, 2), _f)
+        L.unshadowed(self.w, P(self.s), self.W, self.H, ctypes.byref(self.set(**k)), P(m), None, P(n))
+        return m, n
+
+    def unshadowed_exact(self, step):
+        s = np.ascontiguousarray(self.s[step // 2::step, step // 2::step])
+        m = np.zeros(s.shape + (3,), _f)
+        L.unshadowed_exact(self.w, P(s), s.size, P(m))
+        return m
+
+    def lit(self, lobes=False, **k):
+        m, l, sh, st = self.zeros(), self.zeros(), np.zeros((self.H, self.W), _f), np.zeros(8)
+        L.lit(self.w, P(self.s), self.W, self.H, ctypes.byref(self.set(**k)), P(m), P(l) if lobes else None, P(sh), P(st))
+        self.stats = dict(zip(("rays", "steps", "looked", "own", "need", "lit", "pieces"), st))
+        self.share = sh
+        return (m, l) if lobes else m
+
+    def balls(self, count, n=64):
+        m = self.zeros()
+        L.balls(self.w, P(self.s), self.W, self.H, count, n, P(m))
+        return m
+
+    def picture(self, matte, lobe=None):
+        c = self.s["albedo"] * (1 - self.s["metal"][..., None]) * matte + self.glow
+        return c if lobe is None else c + lobe
+
+
+def shown(c, exposure=1.0):
+    """From light to codes 0 to 1: straight in the dark, a soft shoulder to white."""
+    c = 1 - np.exp(-np.maximum(c, 0) * exposure)
+    return np.where(c <= .0031308, 12.92 * c, 1.055 * np.maximum(c, 1e-9) ** (1 / 2.4) - .055)
+
+
+def oklab(srgb):
+    c = np.where(srgb <= .04045, srgb / 12.92, ((srgb + .055) / 1.055) ** 2.4)
+    m = np.array([[.4122214708, .5363325363, .0514459929], [.2119034982, .6806995451, .1073969566], [.0883024619, .2817188376, .6299787005]])
+    n = np.array([[.2104542553, .7936177850, -.0040720468], [1.9779984951, -2.4285922050, .4505937099], [.0259040371, .7827717662, -.8086757660]])
+    return np.cbrt(np.maximum(c @ m.T, 0)) @ n.T * 100
+
+
+def error(a, b, wide=9):
+    """OKLab x 100 between two shown pictures: means over `wide` pixels; its mean, its worst hundredth, its worst place."""
+    d = oklab(a) - oklab(b)
+    d = np.linalg.norm(np.stack([uniform_filter(d[..., k], wide) for k in range(3)], -1), axis=-1)
+    return d
+
+
+def told(d): return f"{d.mean():.3f} {np.percentile(d, 99):.2f} {d.max():.2f}"
+
+
+def sheet(rows_, path, scale=1):
+    """rows_: lists of (title, picture 0..1)."""
+    h, w = rows_[0][0][1].shape[:2]
+    n = max(len(r) for r in rows_)
+    im = Image.new("RGB", (n * (w * scale + 4), len(rows_) * (h * scale + 18)), (24, 24, 24))
+    d = ImageDraw.Draw(im)
+    for j, r in enumerate(rows_):
+        for i, (t, p) in enumerate(r):
+            q = Image.fromarray((np.clip(p, 0, 1) * 255 + .5).astype(np.uint8))
+            if scale != 1:
+                q = q.resize((w * scale, h * scale), Image.NEAREST)
+            im.paste(q, (i * (w * scale + 4), j * (h * scale + 18) + 14))
+            d.text((i * (w * scale + 4) + 2, j * (h * scale + 18) + 1), t, fill=(230, 230, 230))
+    path.parent.mkdir(parents=True, exist_ok=True)
+    im.save(path)
+
+
+def signed(a, b, k=8): return np.clip(.5 + (a - b) * k, 0, 1)
+
+
+if __name__ == "__main__":
+    a = argparse.ArgumentParser()
+    a.add_argument("scene"), a.add_argument("--time", type=float), a.add_argument("--exact", type=int, default=1024)
+    o = a.parse_args()
+    s = scenes.SCENES[o.scene]()
+    w = World(s)
+    for t in [o.time] if o.time is not None else s.times:
+        c = time.time()
+        w.at(t)
+        e = time.time()
+        m = w.exact(o.exact)
+        print(t, len(w.body), "triangles", f"{e - c:.2f} s built", f"{time.time() - e:.2f} s lit", flush=True)
+        Image.fromarray((shown(w.picture(m), s.exposure) * 255).astype(np.uint8)).save(OUT / f"{o.scene}-{t}.png")
