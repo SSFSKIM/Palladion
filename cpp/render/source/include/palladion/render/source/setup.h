@@ -82,6 +82,8 @@ std::shared_ptr<const graph::RegistrySnapshot> add_world(const graph::RegistrySn
 // The registry with the nodes that a source with TodayRoots::two_views asks for (Parts::two_views). What the two have in
 // common they share, their compiled pipelines too.
 std::shared_ptr<const graph::RegistrySnapshot> add_two_views(const graph::RegistrySnapshot&);
+// The registry with the nodes that a source with TodayRoots::samples asks for (Parts::traced). Of one without rays: null.
+std::shared_ptr<const graph::RegistrySnapshot> add_all_light(const graph::RegistrySnapshot&);
 
 // A built-in preset on a device; `change` edits it first (its size, a program's own settings). The three below throw
 // std::runtime_error, by name, for what the device or the registry refuses.

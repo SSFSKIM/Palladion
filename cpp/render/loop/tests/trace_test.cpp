@@ -4635,24 +4635,33 @@ TEST(TraceLoop, ASumThatIsGoneOnFromIsGivenUpLast) {
 // A job that was stopped and is asked for again goes on from the last sum it had stored; a source finds how far that is.
 TEST(TraceLoop, AStoppedSumIsGoneOnFrom) {
   constexpr std::uint32_t kParts = 6;
-  std::atomic<std::uint32_t> made{0};
-  ShotRig w;
-  registerSum(w.r.w.r, true, [&] {
-    if (++made == 4) w.r.engine->cancel(1);
-  });
-  SumJob first(w, 1, kParts, 2, 1);
-  ASSERT_TRUE(w.r.engine->wait(1, 30s));
-  ASSERT_TRUE(w.r.engine->settle(10s));
-  EXPECT_NE(w.r.engine->failure(1), Failure::None);
-  EXPECT_TRUE(first.sink->committed().empty());
-  const std::uint32_t stood = first.standing(w, kParts - 1), before = made;
-  EXPECT_GE(stood, 3u);
-  EXPECT_LT(stood, kParts);
-  EXPECT_EQ(first.standing(w, 2 * kParts - 1), 0u) << "of a frame that was not begun";
-  EXPECT_EQ(first.standing(w, 0), 1u) << "of a part, no more than the part";
-  SumJob again(w, 2, kParts, 2, 1);
-  w.delivered(2, *again.sink, 2);
-  EXPECT_EQ(made - before, 2 * kParts - stood);
+  for (const std::uint32_t window : {1u, 2u}) {
+    SCOPED_TRACE("window " + std::to_string(window));
+    std::atomic<std::uint32_t> made{0};
+    ShotRig w;
+    w.r.gpu->decide = [](const std::vector<SubmittedSegment>&) {
+      std::this_thread::sleep_for(2ms);
+      return Decision{};
+    };
+    registerSum(w.r.w.r, true, [&] { ++made; });
+    w.onWalk = [&](std::uint32_t pos) {
+      if (pos == 3) w.r.engine->cancel(1);
+    };
+    SumJob first(w, 1, kParts, 2, window);
+    ASSERT_TRUE(w.r.engine->wait(1, 30s));
+    ASSERT_TRUE(w.r.engine->settle(10s));
+    w.onWalk = nullptr;
+    EXPECT_NE(w.r.engine->failure(1), Failure::None);
+    EXPECT_TRUE(first.sink->committed().empty());
+    const std::uint32_t stood = first.standing(w, kParts - 1), before = made;
+    EXPECT_GE(stood, 4 - window);
+    EXPECT_LT(stood, kParts);
+    EXPECT_EQ(first.standing(w, 2 * kParts - 1), 0u) << "of a frame that was not begun";
+    EXPECT_EQ(first.standing(w, 0), 1u) << "of a part, no more than the part";
+    SumJob again(w, 2, kParts, 2, window);
+    w.delivered(2, *again.sink, 2);
+    EXPECT_EQ(made - before, 2 * kParts - stood);
+  }
 }
 
 // A full store, and an edit that needs its room. What a frame before held is over and not destroyed yet: queued, with the

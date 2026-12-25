@@ -16,6 +16,7 @@
 #include "shade.slang"
 #include "lit.slang"
 #include "light/ways.slang"
+#include "light/reach.slang"
 #include "common/palladion/even_numbers.slang"
 #include "palladion/light_colour.slang"
 #define MET_WORDS ((uint*)g.frame)
@@ -40,6 +41,8 @@ struct TracedFrame {
     uint lamps;            // how many
     uint lobes, takes, things;
     uint has;              // 1: `casters`, 2: `veils`, 4: something is shown as written, for which the sum has a place, 8: there is a sum before
+    uint reach;            // which lamps light what, and what is in their way (light/reach.slang); 0: every one all
+    uint pad0, pad1, pad2;
     float4 background;     // display-linear, as what is shown as written is: linear sRGB; all light is linear Rec. 2020 (light_colour.slang)
     TracedMoment moment[8];
 };
@@ -84,6 +87,11 @@ bool meets(uint take, Path path, uint draw, uint triangle, uint step) {
     if (take >= kTakesAll) return true;
     return take != 0u && unitOf(seedOf(seedOf(path.numbers.seed ^ path.numbers.index * 0x9e3779b9u, step), seedOf(draw, triangle))) >= lets(take);
 }
+// Which draw a structure's part is of.
+uint drawOf(uint first, uint geometry) {
+    uint* things = MET_WORDS + MET_THINGS;
+    return geometry == 0u ? first : things[things[3u * first + 2u] + geometry - 1u];
+}
 // The first thing on a way that is not passed.
 Hit firstOn(float3 from, float3 way, float begin, float end, Path path, uint step) {
     Hit o = { 1.0, 1.0, 1.0, 1e9, 0u, 0u, 0.0 };
@@ -104,16 +112,20 @@ Hit firstOn(float3 from, float3 way, float begin, float end, Path path, uint ste
 #endif
     if (q.CommittedStatus() != COMMITTED_TRIANGLE_HIT) return o;
     o.far = q.CommittedRayT(), o.draw = q.CommittedInstanceID(), o.triangle = q.CommittedPrimitiveIndex(), o.corner = q.CommittedTriangleBarycentrics(), o.placed = q.CommittedObjectToWorld3x4();
-    const uint geometry = q.CommittedGeometryIndex();
-    if (geometry != 0u) {
-        uint* things = MET_WORDS + MET_THINGS;
-        o.draw = things[things[3u * o.draw + 2u] + geometry - 1u];
-    }
+    o.draw = drawOf(o.draw, q.CommittedGeometryIndex());
     return o;
 }
+// Whether a thing is in a lamp's way.
+bool blocks(uint draw, uint lamp) { return g.frame->reach == 0u || hasLamp(lampsBlockedBy(MET_WORDS + g.frame->reach, draw), lamp); }
 // How much of a lamp's light comes along a way as far as `end`.
-float open(float3 from, float3 way, float end, Path path) {
-    if ((g.frame->has & 1u) != 0u) {
+float open(float3 from, float3 way, float end, Path path, uint lamp) {
+    if ((g.frame->has & 1u) != 0u && g.frame->reach != 0u) {
+        RayQuery<RAY_FLAG_FORCE_NON_OPAQUE | RAY_FLAG_ACCEPT_FIRST_HIT_AND_END_SEARCH> q;
+        q.TraceRayInline(g.casters, RAY_FLAG_NONE, path.bit, rayOf(from, way, end));
+        while (q.Proceed())
+            if (q.CandidateType() == CANDIDATE_NON_OPAQUE_TRIANGLE && blocks(drawOf(q.CandidateInstanceID(), q.CandidateGeometryIndex()), lamp)) q.CommitNonOpaqueTriangleHit();
+        if (q.CommittedStatus() == COMMITTED_TRIANGLE_HIT) return 0.0;
+    } else if ((g.frame->has & 1u) != 0u) {
         RayQuery<RAY_FLAG_FORCE_OPAQUE | RAY_FLAG_ACCEPT_FIRST_HIT_AND_END_SEARCH> q;
         q.TraceRayInline(g.casters, RAY_FLAG_NONE, path.bit, rayOf(from, way, end));
         q.Proceed();
@@ -125,7 +137,7 @@ float open(float3 from, float3 way, float end, Path path) {
         RayQuery<RAY_FLAG_NONE> q;
         q.TraceRayInline(g.veils, RAY_FLAG_NONE, path.bit, rayOf(from, way, end));
         while (q.Proceed())
-            if (q.CandidateType() == CANDIDATE_NON_OPAQUE_TRIANGLE)
+            if (q.CandidateType() == CANDIDATE_NON_OPAQUE_TRIANGLE && blocks(q.CandidateInstanceID() + q.CandidateGeometryIndex(), lamp))
                 took = min(took + takes(q.CandidateInstanceID() + q.CandidateGeometryIndex(), q.CandidatePrimitiveIndex(), q.CandidateTriangleBarycentrics(), q.CandidateObjectToWorld3x4(), 0.0), kTakesAll);
         if (took >= kTakesAll) return 0.0;
     }
@@ -142,9 +154,9 @@ float counts(float mine, float other) {
     const float share = other / mine;
     return 1.0 / (1.0 + share * share);
 }
-float arriving(Lamp l, Met m, LampWay to, Path path) {
+float arriving(Lamp l, uint lamp, Met m, LampWay to, Path path) {
     if (asuint(l.unused) == 0u) return 1.0;  // it throws no shadow
-    return open(m.from, above(to.way, m.flat), to.far * .99999, path);
+    return open(m.from, above(to.way, m.flat), to.far * .99999, path, lamp);
 }
 
 float brings(Scattering s, Lobe lobe, Lamp l) {
@@ -202,6 +214,7 @@ Found follow(uint2 p, uint n) {
         o.light += part * m.s.emitted;
 
         Lobe lobe = lobeOf(m.s, table);
+        const uint2 mine = f->reach != 0u ? lampsThatLight(MET_WORDS + f->reach, h.draw) : uint2(~0u);
         const Ways ways = waysOf(m.s, lobe);
         const uint at = kSteps + kEachStep * step;
         const float2 of = path.numbers.pair(at), chance = path.numbers.pair(at + 1u);
@@ -210,7 +223,7 @@ Found follow(uint2 p, uint n) {
         float all = 0.0, brought = 0.0, pick = path.numbers.pair(at + 3u).x;
         uint which = 0u;
         for (uint k = 0u; k < f->lamps; ++k) {
-            const float one = brings(m.s, lobe, lamps[k]);
+            const float one = k >= 64u || hasLamp(mine, k) ? brings(m.s, lobe, lamps[k]) : 0.0;
             if (!(one > 0.0)) continue;
             all += one;
             const float share = one / all;
@@ -224,7 +237,7 @@ Found follow(uint2 p, uint n) {
             if (any(to.radiance * sends.light != 0.0)) {
                 const float share = brought / all;
                 const float by = to.density == 0.0 ? 1.0 / share : counts(share * to.density, sends.density) / (share * to.density);
-                o.light += part * sends.light * to.radiance * (by * arriving(lamps[which], m, to, path));
+                o.light += part * sends.light * to.radiance * (by * arriving(lamps[which], which, m, to, path));
             }
         }
 
@@ -235,9 +248,9 @@ Found follow(uint2 p, uint n) {
         part *= sends.light / sends.density;
         for (uint k = 0u; k < f->lamps; ++k) {
             LampWay to;
-            if (lamps[k].kind == kLampDirectional || !lampAlong(lamps[k], m.from, towards, to)) continue;
+            if (lamps[k].kind == kLampDirectional || (k < 64u && !hasLamp(mine, k)) || !lampAlong(lamps[k], m.from, towards, to)) continue;
             const float by = all > 0.0 ? counts(sends.density, brings(m.s, lobe, lamps[k]) / all * to.density) : 1.0;
-            if (by > 0.0) o.light += part * to.radiance * (by * arriving(lamps[k], m, to, path));
+            if (by > 0.0) o.light += part * to.radiance * (by * arriving(lamps[k], k, m, to, path));
         }
         part *= 1.0 - m.shut;
         const float most = max(part.r, max(part.g, part.b));

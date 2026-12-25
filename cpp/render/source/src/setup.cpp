@@ -170,6 +170,13 @@ std::shared_ptr<const graph::RegistrySnapshot> add_two_views(const graph::Regist
   return r.freeze();
 }
 
+std::shared_ptr<const graph::RegistrySnapshot> add_all_light(const graph::RegistrySnapshot& base) {
+  if (!base.kind(rays::kSceneRays)) return nullptr;
+  graph::Registry r(base);
+  traced::register_traced(r);
+  return r.freeze();
+}
+
 std::shared_ptr<const graph::ResolvedPreset> make_preset(std::string_view name, const graph::RegistrySnapshot& registry,
                                                          gpu::Device& device,
                                                          const std::function<void(schema::PresetT&)>& change) {

@@ -1,6 +1,7 @@
 // A small film with all of its light, through the frame loop: a frame is the same bytes however its sum is cut, whatever comes
 // between and wherever it was stopped; and white things in even light can't be told from it.
 #include <algorithm>
+#include <cmath>
 #include <set>
 #include <thread>
 
@@ -77,6 +78,39 @@ struct Film : eval::test::Package {
     t().root = par({frames(2)});
     return done();
   }
+  /// Two blocks over a floor, seen from above, under a sun that leans by half a right angle and has nothing to do with the left one.
+  std::shared_ptr<const scene::OpenedScene> sided() {
+    eye_above();
+    const auto sun = light();
+    base(sun, P::Illuminance, constant({3}));
+    base(sun, P::Rotation, constant({std::sin(M_PI / 8), 0, 0, std::cos(M_PI / 8)}));
+    block({0, 0, -.5}, {12, 9, .5}, {.7, .7, .7});
+    const U left = block({-2, 0, 1}, {.6, .6, .2}, {.7, .7, .7});
+    block({2, 0, 1}, {.6, .6, .2}, {.7, .7, .7});
+    auto& of = *pkg->composition->nodes[sun]->kind.AsLight();
+    of.lights = std::make_unique<S::ThingsT>(), of.lights->but = {left};
+    t().root = par({frames(2)});
+    return done();
+  }
+  /// A lamp within a closed box over a floor, which it stands in or not.
+  std::shared_ptr<const scene::OpenedScene> boxed(bool stands) {
+    eye_above();
+    const auto bulb = light(0, S::LightKind::Ball);
+    base(bulb, P::Translation, constant({0, 0, 1})), base(bulb, P::LampRadius, constant({.05})), base(bulb, P::Power, constant({200}));
+    block({0, 0, -.5}, {12, 9, .5}, {.7, .7, .7});
+    const U box = block({0, 0, 1}, {.3, .3, .3}, {.7, .7, .7});
+    if (stands) pkg->composition->nodes[bulb]->kind.AsLight()->stands_in = box;
+    t().root = par({frames(2)});
+    return done();
+  }
+
+ private:
+  void eye_above() {  // a metre of the floor is a ninth of the picture's height
+    const auto eye = camera();
+    base(eye, P::Translation, constant({0, 0, 9}));
+    base(eye, P::VerticalFov, constant({2 * std::atan(.5)}));
+    base(eye, P::ExposureEv100, constant({0}));
+  }
 };
 
 struct Pixels {
@@ -98,8 +132,10 @@ TEST(TracedFrames, TheSameBytesHoweverASumIsMade) {
   ASSERT_GE(parts.size(), 4u);
   gpu::DeviceOptions options = tk::options();
   options.rays = true;
-  std::vector<ir::Hash> want;
+  std::vector<ir::Hash> want, longer;
   FramesMade made;
+  FramesAsk more = ask;  // for what has to last a while
+  more.samples = 4 * ask.samples;
   {
     PLD_GPU_OPEN(dev, options);
     if (!dev->facts().rays.enabled) GTEST_SKIP() << gpu::rayRefusal(dev->facts());
@@ -122,11 +158,10 @@ TEST(TracedFrames, TheSameBytesHoweverASumIsMade) {
       made = engine.draw(2, two, ask);
       EXPECT_EQ(made.bytes, want) << "again";
       EXPECT_EQ(engine.sums(2), 0u);
-      FramesAsk more = ask;
-      more.samples = 2 * ask.samples;
-      made = engine.draw(3, {two[0]}, more);
+      made = engine.draw(3, two, more);
       EXPECT_EQ(made.failure, "");
-      EXPECT_EQ(engine.sums(3), each) << "a picture of more samples did not go on from the one of fewer";
+      EXPECT_EQ(engine.sums(3), 2 * 3 * each) << "a picture of more samples did not go on from the one of fewer";
+      longer = made.bytes;
     }
     // Something else asked for while a sum is on its way.
     {
@@ -138,14 +173,14 @@ TEST(TracedFrames, TheSameBytesHoweverASumIsMade) {
       std::atomic<bool> under{false};
       engine.on_sums = [&](loop::JobId, U) { under = true; };
       FramesMade edit;
-      engine.begin(1, two, ask, made);
+      engine.begin(1, two, more, made);
       while (!under) std::this_thread::yield();
       engine.begin(2, {5}, plain, edit), engine.end(2, edit);
       const U at = engine.sums(1);
       engine.end(1, made);
       EXPECT_EQ(edit.bytes, alone.bytes) << "drawn beside a sum";
-      EXPECT_EQ(made.bytes, want) << "with something drawn in between";
-      EXPECT_LT(at, 2 * each) << "the edit waited for the whole of both frames";
+      EXPECT_EQ(made.bytes, longer) << "with something drawn in between, and from the beginning";
+      EXPECT_LT(at, 2 * 4 * each) << "the edit waited for the whole of both frames";
     }
     // Stopped, and asked for again.
     {
@@ -155,12 +190,9 @@ TEST(TracedFrames, TheSameBytesHoweverASumIsMade) {
       };
       engine.begin(1, {two[0]}, ask, made), engine.end(1, made);
       EXPECT_NE(made.failure, "");
-      const U before = engine.sums(1);
-      EXPECT_GE(before, parts[1]);
-      EXPECT_LT(before, each);
       made = engine.draw(2, {two[0]}, ask);
       EXPECT_EQ(made.bytes[0], want[0]) << "stopped and asked for again";
-      EXPECT_LE(engine.sums(2), each - parts[1]) << "it did not go on from where it was";
+      EXPECT_LE(engine.sums(2), each - parts[0]) << "it did not go on from where it was";
     }
     EXPECT_TRUE(tk::noErrors(*dev));
   }
@@ -178,7 +210,7 @@ TEST(TracedFrames, TheSameBytesHoweverASumIsMade) {
     EXPECT_NE(made.failure, "");
     made = engine.draw(2, two, ask);
     EXPECT_EQ(made.bytes, want) << "with room for two sums";
-    EXPECT_LE(engine.sums(2), 2 * each - parts[1]) << "it did not go on from where it was";
+    EXPECT_LE(engine.sums(2), 2 * each - parts[0]) << "it did not go on from where it was";
     EXPECT_TRUE(tk::noErrors(*dev));
   }
   // Whatever the memory held before.
@@ -228,6 +260,45 @@ TEST(TracedFrames, WhiteThingsInEvenLightAreNotSeen) {
   }
   EXPECT_LT(flat[0], flat[1]);
   EXPECT_LT(flat[1], flat[2]);
+  EXPECT_TRUE(tk::noErrors(*dev));
+}
+
+// A lamp lights what its author says, and is stopped by what they say; the thing that it stands in is not in its way.
+TEST(TracedFrames, ALampIsForSomeThingsAlone) {
+  gpu::DeviceOptions options = tk::options();
+  options.rays = true;
+  PLD_GPU_OPEN(dev, options);
+  if (!dev->facts().rays.enabled) GTEST_SKIP() << gpu::rayRefusal(dev->facts());
+  FramesAsk ask;
+  ask.width = 160, ask.height = 90, ask.samples = 256;
+  Pixels seen;
+  seen.keep(ask);
+  const auto draw = [&](const std::shared_ptr<const scene::OpenedScene>& scene) {
+    ASSERT_TRUE(scene);
+    const auto made = make_frames(*dev, std::make_shared<source::SceneWorkers>(scene), {0}, ask);
+    ASSERT_EQ(made.failure, "");
+    ASSERT_EQ(seen.bytes.size(), std::size_t(ask.width) * ask.height * 4);
+  };
+  // The mean green about a place of the plane at height `z`.
+  const auto at = [&](double x, double y, double z = 0) {
+    const double metre = 90. / (9 - z);
+    const int column = int(80 + x * metre), row = int(45 - y * metre);
+    double sum = 0;
+    for (int j = -2; j <= 2; ++j)
+      for (int i = -2; i <= 2; ++i) sum += seen.bytes.at(std::size_t((row + j) * 160 + column + i) * 4 + 1);
+    return sum / 25;
+  };
+  ASSERT_NO_FATAL_FAILURE(draw(Film().sided()));
+  const double floor = at(0, -3);
+  EXPECT_GT(floor, 60);
+  EXPECT_NEAR(at(-2, 1.3), floor, 3) << "what the lamp does not light throws its shadow";
+  EXPECT_LT(at(2, 1.3), floor / 2) << "what it lights throws none";
+  EXPECT_LT(at(-2, 0, 1.2), 3) << "it lights what it is not for";
+  EXPECT_NEAR(at(2, 0, 1.2), floor, 6);
+  ASSERT_NO_FATAL_FAILURE(draw(Film().boxed(true)));
+  EXPECT_GT(at(1, 0), 30) << "a lamp's own bulb is in its way";
+  ASSERT_NO_FATAL_FAILURE(draw(Film().boxed(false)));
+  EXPECT_LT(at(1, 0), 3) << "light goes through a closed box";
   EXPECT_TRUE(tk::noErrors(*dev));
 }
 

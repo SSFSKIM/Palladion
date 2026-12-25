@@ -53,7 +53,7 @@ class Frames {
       }
       {
         std::lock_guard l(m_);
-        sums_[job] += sums;
+        sums_[job][at] = sums;
       }
       if (on_sums && sums) on_sums(job, at);
       if (!tell) return;
@@ -65,10 +65,12 @@ class Frames {
   }
   ~Frames() { engine_->settle(std::chrono::seconds(60)); }
   loop::Engine& engine() { return *engine_; }
-  /// How many sums the job's attempts were to make.
+  /// How many sums the job's positions made so far, each by its last instance.
   std::uint32_t sums(loop::JobId id) {
     std::lock_guard l(m_);
-    return sums_[id];
+    std::uint32_t n = 0;
+    for (const auto& [at, sums] : sums_[id]) n += sums;
+    return n;
   }
   std::function<void(loop::JobId, std::uint32_t at)> on_sums;  // as an attempt that makes some is ready to; set before the first job
 
@@ -90,7 +92,8 @@ class Frames {
     };
     if (ask.samples) {
       const auto standing = [this, preset = job.preset, registry = job.registry, epoch = job.renderEpoch](const loop::Described& d) { return engine_->standing(d, *preset, *registry, epoch); };
-      const auto source = std::make_shared<source::SumsSource>(of, ask.in_parts ? parts_of(ask.width, ask.height, ask.samples) : std::vector{~0u}, std::uint32_t(frames.size()), standing);
+      const auto source = std::make_shared<source::SumsSource>(source::SumsSource::With{
+          .of = of, .ends = ask.in_parts ? parts_of(ask.width, ask.height, ask.samples) : std::vector{~0u}, .has = std::vector<bool>(frames.size(), true), .standing = standing});
       job.spec.streams.push_back({source->positions(), 0});
       job.spec.window = at_once(ask.width, ask.height, device_.derivedBudget().limit());
       if (ask.in_parts && !job.spec.window) {
@@ -139,7 +142,7 @@ class Frames {
   const std::shared_ptr<graph::PlanMemo> plans_ = std::make_shared<graph::PlanMemo>();
   std::map<loop::JobId, std::chrono::steady_clock::time_point> begun_;
   std::mutex m_;
-  std::map<loop::JobId, std::uint32_t> sums_;
+  std::map<loop::JobId, std::map<std::uint32_t, std::uint32_t>> sums_;  // by position
   std::unique_ptr<loop::Engine> engine_;
 };
 

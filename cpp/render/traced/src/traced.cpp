@@ -5,6 +5,7 @@
 #include <bit>
 #include <cmath>
 #include <cstring>
+#include <map>
 #include <stdexcept>
 
 #include "../../view3d/src/id_step.h"
@@ -44,11 +45,11 @@ struct Moment {
 };
 static_assert(sizeof(Moment) == 128);
 struct Frame {
-  U first, count, seed, lamps, lobes, takes, things, has;
+  U first, count, seed, lamps, lobes, takes, things, has, reach, pad[3];
   float background[4];
   Moment moment[rays::kMoments];
 };
-static_assert(sizeof(Frame) == 48 + 8 * 128);
+static_assert(sizeof(Frame) == 64 + 8 * 128);
 constexpr A kQuarters = 64, kTold = 16;  // bytes of a pixel's records
 struct Push {
   A frame, shaded, light, before_light, shown, before_shown, told, before_told, seen, casters, veils;
@@ -83,9 +84,31 @@ const view3d::FrameData& view_of(const void* frame) {
 }
 std::vector<U> steps_of(const scene::FrameDescription& d) { return rays::moment_steps(U(scene::scene3_steps(d))); }
 
+// Which lamps light what and what is in their way, in light/reach.slang's form; none where every one has to do with all. What a lamp
+// stands in is not in its way.
+std::vector<U> reach_of(const scene::Scene3& s) {
+  if (s.lamps_of.empty() && std::ranges::none_of(s.lamps, [](const scene::Lamp& l) { return !l.stands_in.empty(); })) return {};
+  std::vector<ir::DrawLamps> at(s.draw_count);
+  for (U d = 0; d < s.draw_count; ++d) at[d] = s.lamps_at(d);
+  for (U l = 0; l < std::min<std::size_t>(s.lamps.size(), ir::kMostLampBits); ++l)
+    for (const U d : s.lamps[l].stands_in) at.at(d).casts &= ~(std::uint64_t(1) << l);
+  constexpr U kBefore = 2;  // kReachRows
+  std::vector<U> out(kBefore), rows;
+  std::map<std::pair<std::uint64_t, std::uint64_t>, U> known;
+  for (const ir::DrawLamps& one : at) {
+    const auto [row, fresh] = known.try_emplace({one.lights, one.casts}, U(known.size()));
+    if (fresh) out.insert(out.end(), {U(one.lights), U(one.lights >> 32), U(one.casts), U(one.casts >> 32)});
+    rows.push_back(row->second);
+  }
+  if (known.size() > 0xffff) throw std::invalid_argument("ALL_LIGHT_UNSUPPORTED: more than 65,535 kinds of things by the lamps that light them");
+  out[0] = U(out.size());
+  for (std::size_t d = 0; d < rows.size(); d += 2) out.push_back(rows[d] | (d + 1 < rows.size() ? rows[d + 1] << 16 : 0));
+  return out;
+}
+
 // Where what follows a Frame begins, in bytes.
 struct Places {
-  std::size_t lamps = 0, lobes = 0, takes = 0, things = 0, bytes = 0;  // `takes`: 0 for none
+  std::size_t lamps = 0, lobes = 0, takes = 0, reach = 0, things = 0, bytes = 0;  // `takes`, `reach`: 0 for none
 };
 Places places(const Node& n, const view3d::FrameData& view) {
   const auto even = [](std::size_t b) { return (b + 15) & ~std::size_t(15); };
@@ -94,6 +117,7 @@ Places places(const Node& n, const view3d::FrameData& view) {
   p.lamps = even(sizeof(Frame)), p.lobes = p.lamps + steps_of(*view.source).size() * view.view3d.lights * sizeof(light::LampRecord);
   p.bytes = even(p.lobes + light::lobe_table().size_bytes());
   if (n.params[kThrough].hash != ir::Hash{}) p.takes = p.bytes, p.bytes = even(p.bytes + taken_by(s).bytes());
+  if (const std::size_t words = reach_of(s).size()) p.reach = p.bytes, p.bytes = even(p.bytes + words * sizeof(U));
   p.things = p.bytes, p.bytes += 4 * sizeof(U) * s.draw_count + sizeof(view3d::abi::Chunk) * view.view3d.list->copied.size();  // no draw is after two others
   return p;
 }
@@ -179,6 +203,7 @@ void put(const CpuContext& c) {
   std::memcpy(to + at.lobes, table.data(), table.size_bytes());
   f.lobes = U(at.lobes / 4);
   if (at.takes) taken_by(s).put(&view, to, at.takes), f.takes = U(at.takes / 4);
+  if (const auto reach = reach_of(s); !reach.empty()) std::memcpy(to + at.reach, reach.data(), reach.size() * sizeof(U)), f.reach = U(at.reach / 4);
   f.things = U(at.things / 4);
   std::vector<U> things(3 * std::size_t(s.draw_count));
   const auto& next = regions::FrameContext::from(c.frame).producers.rays->scenes.at(0)->next;
@@ -277,8 +302,8 @@ std::string refusal(const scene::FrameDescription& d) {
   else if (!s.densities.empty()) what = "light or mist in the air";
   else if (!d.world.empty()) what = "layers in the world";
   else if (s.picture) what = "a sky that is a picture";
-  else if (!s.lamps_of.empty()) what = "a lamp that lights or passes some things alone";
-  else if (std::ranges::any_of(s.lamps, [](const scene::Lamp& l) { return !l.stands_in.empty(); })) what = "a lamp that stands in a thing";
+  else if (s.lamps.size() > ir::kMostLampBits && std::ranges::any_of(s.lamps, [](const scene::Lamp& l) { return !l.stands_in.empty(); }))
+    what = "a lamp that stands in a thing beside more than 64 lamps";
   else if (some([](const scene::Draw3& w) { return w.shader != nullptr; })) what = "a surface with a shader of the package";
   else if (some([](const scene::Draw3& w) { return w.lines.has_value(); })) what = "lines on a surface";
   else if (some([](const scene::Draw3& w) { return w.kind == scene::Draw3::Kind::Kernel && exprnodes::leaf_steps(w.kernel) > 1; })) what = "a surface that changes its shape while the shutter is open";

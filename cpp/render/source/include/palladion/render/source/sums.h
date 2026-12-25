@@ -17,23 +17,33 @@ namespace palladion::render::source {
 
 class SumsSource final : public loop::JobSource {
  public:
-  /// `of`: the source of the same frames with the first so many of their sums (graph::TodayRoots::sums). `ends`: traced::parts_of. `frames`: how many positions these
-  /// sources have. `standing`: how many sums of a description are in the store (loop::Engine::standing, with the job's own); none: a
-  /// frame that was begun before is made from the first part that the store has no sum of.
-  SumsSource(const std::function<std::shared_ptr<loop::JobSource>(std::uint32_t sums)>& of, std::vector<std::uint32_t> ends, std::uint32_t frames,
-             std::function<std::uint32_t(const loop::Described&)> standing = {});
+  struct With {
+    /// The source of the same frames with the first so many of their sums (graph::TodayRoots::sums).
+    std::function<std::shared_ptr<loop::JobSource>(std::uint32_t sums)> of;
+    std::vector<std::uint32_t> ends;  // traced::parts_of
+    /// By frame, whether it has such a sum: one with nothing in 3D is one position. Its size is how many those sources have.
+    std::vector<bool> has;
+    /// How many sums of a description are in the store (loop::Engine::standing, with the job's own); none: a frame that was begun
+    /// before is made from the first part that the store has no sum of.
+    std::function<std::uint32_t(const loop::Described&)> standing{};
+  };
+  explicit SumsSource(With);
   std::shared_ptr<const loop::Described> describe(std::uint32_t stream, std::uint32_t pos) override;
   std::uint32_t frames(std::uint32_t stream, std::uint32_t pos) const override;  // 0 but for a frame's last part
-  std::uint32_t positions() const { return frames_ * std::uint32_t(of_.size()); }
+  std::uint32_t positions() const { return first_.back(); }
 
  private:
-  std::vector<std::shared_ptr<loop::JobSource>> of_;
+  struct At {
+    std::uint32_t frame = 0, part = 0;
+    bool last = false;
+  };
+  At at(std::uint32_t pos) const;
   // The part whose sum was in the store as the first of a frame's positions was described: those before it have nothing left to
   // make, and are described as that one.
   std::uint32_t begun(std::uint32_t stream, std::uint32_t frame);
-  const std::vector<std::uint32_t> ends_;
-  const std::uint32_t frames_;
-  const std::function<std::uint32_t(const loop::Described&)> standing_;
+  const With with_;
+  std::vector<std::shared_ptr<loop::JobSource>> of_;
+  std::vector<std::uint32_t> first_;  // each frame's first position, and one past the last's
   std::mutex m_;
   std::map<std::uint32_t, std::uint32_t> begun_;  // by frame
 };
