@@ -269,6 +269,7 @@ Sizes sizes(const SizeContext& c, gpu::DeviceClass cls) {
   }
   s.slots[Made] = d.made().size() * sizeof(Bytes);
   s.slots[Slabs] = l.slab_count * sizeof(Slab), s.slots[Fit] = sizeof(Slab);
+  if (!lit) s.absent = {Fit};
   s.slots[Initial] = l.slabs + s.slots[Slabs] + s.slots[Fit];
   s.slots[Work] = l.points + blocks * kBlockWords * sizeof(U);
   s.slots[Report] = kHead + (d.codes().size() + kTold) * sizeof(U);
