@@ -9,12 +9,22 @@ import numpy as np
 from palladion.core import Density
 from palladion.expr import Expr
 from palladion.mobject import at_line
+from palladion.mobject.effects import EffectsMixin
+from palladion.mobject.style import StyleMixin
 from palladion.shader.effects import _Shader
 
 from .air import InTheAir, _share
 
 _DETAILS = (1, .5, .25)
-_COLOR = "color"  # the one name that every object has and a field takes over: a thing that its shader draws has no other colour
+
+
+def _taken(cls, name: str) -> bool:
+    """Whether an object of `cls` has a `name` of its own that a field can't have beside it. What it has as every drawn shape does,
+    a colour, an edge, a stroke's width, says nothing of a thing that a shader draws, so a field of that name is what it means."""
+    for c in cls.__mro__:
+        if name in vars(c):
+            return c not in (StyleMixin, EffectsMixin) or not isinstance(vars(c)[name], property) or name == "z_index"
+    return name.startswith("_") or name in ("node", "fields")
 
 
 class _SpaceShader(_Shader):
@@ -39,14 +49,14 @@ class ShaderVolume(InTheAir):
     at a third of the cost: right for whatever is smooth.
 
     The fields of the type's `Params` are given as a `ShaderEffect`'s, and those of numbers are numbers of the object: read as
-    `nebula.density`, set and animated as its place is. A field `color` is its colour. One whose name the object has for
-    something else (`width`, `opacity`) is given in `values={"width": .1}`, read as `nebula.value("width")` and set by
+    `nebula.density`, set and animated as its place is. A field `color` is its colour. One whose name says
+    something else of every object (`width`, `opacity`) is given in `values={"width": .1}`, read as `nebula.value("width")` and set by
     `nebula.animate.set(values={"width": .2})`. A copy has fields of its own."""
 
     def __init__(self, file, type_name: str, *, size=None, unlit: bool = False, detail: float = 1, opacity=None, values=None, key: str | None = None, **fields):
         what = type(self).__name__
         for name in fields:
-            if name != _COLOR and (name.startswith("_") or name == "node" or hasattr(type(self), name)):
+            if _taken(type(self), name):
                 raise ValueError(f"{what}: every object has a {name!r} of its own, so give that field in values={{{name!r}: ...}}, and read it as value({name!r})")
         box = None
         if size is not None:
@@ -70,7 +80,7 @@ class ShaderVolume(InTheAir):
     # Its fields, which its shader's node holds.
     def _own_field(self, name: str) -> bool:
         shader = self.__dict__.get("_shader")
-        return shader is not None and name in shader.fields and (name == _COLOR or not hasattr(type(self), name))
+        return shader is not None and name in shader.fields and not _taken(type(self.__dict__.get("_real", self)), name)
 
     def _taken_with(self) -> list:
         return [*super()._taken_with(), self._shader, *self._shader._taken_with()]
@@ -107,15 +117,15 @@ class ShaderVolume(InTheAir):
         return self
 
     def set_color(self, color, family: bool = True):
-        if _COLOR not in self._shader.fields:
-            raise AttributeError(f"{self!r} has no colour but what its shader gives it: {', '.join(self._shader.fields) or 'no field'}", name=_COLOR, obj=self)
-        self._shader._set_field(_COLOR, color)
+        if "color" not in self._shader.fields:
+            raise AttributeError(f"{self!r} has no colour but what its shader gives it: {', '.join(self._shader.fields) or 'no field'}", name="color", obj=self)
+        self._shader._set_field("color", color)
         return self
 
     def get_color(self):
-        if _COLOR not in self._shader.fields:
-            raise AttributeError(f"{self!r} has no colour but what its shader gives it: {', '.join(self._shader.fields) or 'no field'}", name=_COLOR, obj=self)
-        return self._shader.value(_COLOR)
+        if "color" not in self._shader.fields:
+            raise AttributeError(f"{self!r} has no colour but what its shader gives it: {', '.join(self._shader.fields) or 'no field'}", name="color", obj=self)
+        return self._shader.value("color")
 
     def _has_own_points(self) -> bool:
         return self.node.box is not None

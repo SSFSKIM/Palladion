@@ -189,13 +189,14 @@ public bool drawAlong<T : IAlongRay>(T.Params p, Ray ray, uint seed, float light
     Piece piece[kPieces];
     [ForceUnroll] for (uint k = 0u; k < kPieces; ++k) piece[k].to = stop, piece[k].is = whole;
     for (uint many = 1u; many < kPieces; ++many) {
-        // The one with the most in it, light and cover each as a share of all.
+        // The one with the most in it that is seen, light and cover each as a share of all.
         const float sum = max(whole.light.r + whole.light.g + whole.light.b, 1e-30);
-        float most = -1.0, before = ray.near, low = ray.near, high = stop;
+        float most = -1.0, before = ray.near, low = ray.near, high = stop, seen = 1.0;
         uint which = 0u;
         [ForceUnroll] for (uint k = 0u; k < kPieces; ++k) {
             const Along a = piece[k].is;
-            const float share = max((a.light.r + a.light.g + a.light.b) / sum, 1.0 - coverOf(a.through));
+            const float share = seen * max((a.light.r + a.light.g + a.light.b) / sum, 1.0 - coverOf(a.through));
+            if (k < many) seen *= coverOf(a.through);
             const bool wide = k < many && piece[k].to - before > 1e-4 * max(abs(before), 1e-6);
             if (wide && share > most) most = share, which = k, low = before, high = piece[k].to;
             before = piece[k].to;

@@ -81,6 +81,19 @@ def test_a_field_is_read_and_followed():
     assert m.value("width") is not None and m.width == pytest.approx(2)  # the object's own width beside the field's
 
 
+def test_a_field_goes_before_what_only_drawn_shapes_have():
+    m = pl.ShaderVolume(FILE, "Mist", size=2, edge="#ff0000", stroke_width=2)
+    m.set(edge="#00ff00")
+    m.stroke_width = 3
+    s = pl.Scene()
+    s.add(m)
+    s.play(m.animate.set(stroke_width=5, edge="#0000ff"))
+    w = Wire(s)
+    (_, d), = w.of(fb.NodeKind.Density, fb.Density).items()
+    own = w.fields(d.Shader())
+    assert {own["edge"], own["stroke_width"]} <= {node for node, _ in w.tracks}
+
+
 def test_a_copy_has_fields_of_its_own():
     s = pl.Scene()
     a = mist()
