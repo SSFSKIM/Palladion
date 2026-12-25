@@ -191,6 +191,7 @@ class _Shader(Mobject):
         """One with fields of its own; the textures it reads are the same ones."""
         new = super().copy()
         new.__dict__["_reads"] = self._reads
+        new.__dict__.pop("_shows", None)  # the paint that shows the texture (`ShaderTexture._as_paint`) reads the old one
         new.node._from = new
         return new
 
@@ -230,7 +231,18 @@ class ShaderTexture(_Shader):
         paper = P.ShaderTexture("look.slang", "Paper", size=(1024, 1024), cell=.02)
         grade = P.ShaderEffect("look.slang", "Grade", amount=0, ink=P.RED, paper=paper)
 
-    `file` is found from the script's directory. Each field of the type's `Params` is given by its name (`ShaderEffect`)."""
+    `file` is found from the script's directory. Each field of the type's `Params` is given by its name (`ShaderEffect`).
+
+    It goes where a colour goes too, `P.Rectangle(fill_color=paper, fill_opacity=1)`, and fills the shape's box as a picture does:
+    its texels are then colours, a float4 of linear light multiplied by its opacity. What is to be drawn at the frame's own fineness
+    is a `ShaderPaint`; a texture is for what takes several passes, or what is worked out once and shown often."""
+
+    def _as_paint(self) -> ShaderPaint:
+        """The paint that shows it, one for all shapes."""
+        if (made := self.__dict__.get("_shows")) is None:
+            made = self.__dict__["_shows"] = ShaderPaint(Path(__file__).with_name("texture_paint.slang"), "TextureFill", picture=self, s=ShaderSampler(),
+                                                         texels=tuple(map(float, self.node.size)))
+        return made
 
     def __init__(self, file, type_name: str, *, size, values=None, key: str | None = None, **fields):
         if _field_names("ShaderTexture", file, type_name, values, {"size": size}):

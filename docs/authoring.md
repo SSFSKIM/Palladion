@@ -1017,7 +1017,7 @@ scene.camera.add_effects(look)
 scene.play(look.animate.set(amount=.8))
 ```
 
-- **`IFrameEffect`** changes a pixel from its own colour. **`IFrameFilter`** also reads the pixels round it, `frame.load(int2(dx, dy))`, as far as the `reach=` you give in Python. **`IDataTexel`** makes a texture once (paper, noise, a table): `P.ShaderTexture("look.slang", "Paper", size=(1024, 1024), ...)`, given to a `Tex2D` field of another shader.
+- **`IFrameEffect`** changes a pixel from its own colour. **`IFrameFilter`** also reads the pixels round it, `frame.load(int2(dx, dy))`, as far as the `reach=` you give in Python. **`IDataTexel`** makes a texture once (paper, noise, a table): `P.ShaderTexture("look.slang", "Paper", size=(1024, 1024), ...)`, given to a `Tex2D` field of another shader, or to a shape, `fill_color=paper`, whose box it fills (its texels are then a `float4` of linear light, multiplied by its opacity).
 - **`Params` is your own list of values**: numbers, vectors, matrices, `Tex2D` and `Sampler`, in any order. Python gives each by its name, and animates it with `.animate.set(...)`. `[Color]` marks a colour, `[Range(low, high)]` holds a value between two numbers. A `Tex2D` takes a picture's file, too.
 - **Measure in the frame's units, not in pixels**: `at.position` runs from the middle, y up, and `at.step` is a pixel's side. Then a preview and a 4K master look alike. A pattern finer than a pixel fades to its mean with `lerp(mean, pattern, resolved(period, at.step))`.
 - **Colours are linear light.** What should look like ink or paint multiplies the encoded colour: `linear(encoded(colour.rgb) * paper)`.
