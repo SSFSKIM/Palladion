@@ -516,6 +516,14 @@ class Change:
     # A turn written on `rotation` that is about OUT, of a node that lies untilted in untilted owners: it leaves the node
     # untilted, so what a tilt would refuse may come after it.
     level: bool = False
+    # What it is one property of (`mobject.form.Form`), where it is written at length if its node, or what that is drawn
+    # inside, may be turned, stretched or leaned as the animation starts.
+    form: object = None
+
+    @property
+    def silent(self) -> bool:
+        """Whether it leaves its property alone as its form is written now."""
+        return self.form is not None and self.form.silent(self.prop)
     # Expressions `places` ends on that go on following what they read, where any other argument of a move holds its end
     # value: where an object that follows a value is put back (`mobject.pose`).
     keeps: tuple = ()

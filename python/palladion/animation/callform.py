@@ -58,9 +58,15 @@ class _Record:
     _box = _V._box
     _edits_so_far = _V._edits_so_far
     _turned_box = _V._turned_box
+    _edited_box = _V._edited_box
+    _where_followed = _V._where_followed
+    _taken_along = _V._taken_along
+    _goes_by = _V._goes_by
+    _paths_drawn = _V._paths_drawn
     _owner_views = _V._owner_views
     _shift_own = _V._shift_own
     _affine_own = _V._affine_own
+    _check_size_followed = _V._check_size_followed
     del _V
 
 
@@ -553,7 +559,7 @@ class Call:
                        for n, v in r._paint.items()]
             targets += list(r._values.items())
             got += _toward_changes(self.builder, 0, 1, node, targets)
-            if got:
+            if got := [c for c in got if not c.silent]:
                 out.append((r._real, got))
         return out
 

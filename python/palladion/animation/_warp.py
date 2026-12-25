@@ -140,11 +140,11 @@ def on_plane(compiler, member, at) -> bool:
 
 def turns_in_plane(compiler, node, at) -> bool:
     """Whether `node` and every node above it are known, when `at` starts, to turn about z
-    alone (`compiler.held`): its z then stays out of the x and y it is drawn at."""
+    alone, and to lean only in it (`compiler.held`): its z then stays out of the x and y it is drawn at."""
     n = node
     while n is not None:
-        q = compiler.held(n, "rotation", at=at)
-        if q is None or q[0] != 0 or q[1] != 0:
+        q, lean = compiler.held(n, "rotation", at=at), compiler.held(n, "skew", at=at)
+        if q is None or lean is None or any((*q[:2], *lean[1:])):
             return False
         n = n.parent
     return True

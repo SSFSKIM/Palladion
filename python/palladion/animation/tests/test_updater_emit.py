@@ -1110,13 +1110,13 @@ def test_a_value_set_by_call_updater_holds_through_a_frozen_play(suspending, pld
 def test_a_views_refusal_names_the_updaters_call(emitting):
     sq = Square(0.5)
 
-    def tilt(m, dt):
-        m.rotate(.5).stretch(1 + dt, 0)
+    def warp(m, dt):
+        m.apply_function(lambda p: p)
 
-    sq.add_updater(tilt)
+    sq.add_updater(warp)
     with pytest.raises(NotImplementedError) as e:
         scene(sq, timeline=Sequential(Wait(0.5))).to_wire()
-    assert str(e.value).startswith("the updater tilt calls rotate at test_updater_emit.py:")
+    assert str(e.value).startswith("the updater warp calls apply_function at test_updater_emit.py:")
     assert ".animate" not in str(e.value)
 
 
@@ -1140,15 +1140,21 @@ def test_a_turn_and_a_size_given_as_a_matrix_step_as_rotate_and_scale(emitting, 
     assert abs(ev.prop("a", "angle", 3)[0]) > .2
 
 
-@pytest.mark.parametrize("matrix", [[[1, .1], [0, 1]], [[0, 1], [1, 0]]], ids=["a lean", "a mirror aslant"])
-def test_a_matrix_no_node_holds_is_refused_by_name_in_an_updater(emitting, matrix):
-    sq = Square(0.5)
-    if matrix[0][0]:
-        sq.add_updater(lambda m, dt: m.apply_matrix([[1, .1], [0, 1]]))
-    else:
-        sq.add_updater(lambda m, dt: m.apply_matrix([[0, 1], [1, 0]]))
-    with pytest.raises(UpdaterRefused, match="leans or mirrors it aslant.*`rotate`.*`ApplyMatrix"):
-        scene(sq, timeline=Sequential(Wait(0.5))).to_wire()
+LEANS = {"a lean": (lambda m, dt: m.apply_matrix([[1, .1], [0, 1]]), [[1, .1], [0, 1]]),
+         "a mirror aslant": (lambda m, dt: m.apply_matrix([[0, 1], [1, 0]]), [[0, 1], [1, 0]]),
+         "a stretch": (lambda m, dt: m.stretch(1.1, 0, about_point=C.ORIGIN), [[1.1, 0], [0, 1]])}
+
+
+@pytest.mark.parametrize("name", LEANS)
+def test_a_step_leans_its_object_on_from_where_it_stands(emitting, pld_ir, tmp_path, name):
+    """Turned before, so that a stretch leans it too."""
+    step, matrix = LEANS[name]
+    sq = Square(0.5).rotate(.4)
+    sq.node.key = "sq"
+    sq.add_updater(step)
+    ev = golden.Evaluated(pld_ir, scene(sq, timeline=Sequential(Wait(0.5))), tmp_path)
+    for frame in range(int(FPS / 2) - 1):
+        np.testing.assert_allclose(ev.points("sq", frame + 1)[:, :2], ev.points("sq", frame)[:, :2] @ np.transpose(matrix), atol=1e-9)
 
 
 def test_an_object_never_on_the_scene_is_not_updated(emitting, steps):

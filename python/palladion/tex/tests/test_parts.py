@@ -476,10 +476,13 @@ def test_an_attachment_that_fails_leaves_the_tree_as_it_was(fake) -> None:
     outer = MathTex("a+b").stretch(2, 0)
     inner = MathTex("c")
     inner.add(VMobject().set_points_as_corners([(0, 3, 0), (1, 3, 0)]))  # converting it re-enters inner's sync
-    turned = MathTex("d").rotate(PI / 4)  # would shear under the stretched equation
-    with pytest.raises(TypeError, match="shear"):
-        outer.add(inner, turned)
-    assert outer.node.children == [] and inner.node.parent is None and turned.node.parent is None
+    flat = MathTex("d")
+    flat.node.scale = 0., 1., 1.  # nothing says how it would stand in another equation
+    with pytest.raises(ValueError, match="nothing to draw"):
+        outer.add(inner, flat)
+    assert outer.node.children == [] and inner.node.parent is None and flat.node.parent is None
+    outer.add(turned := MathTex("d").rotate(PI / 4))  # a turn in a stretched one is a lean
+    assert turned.node.parent is outer.node and turned.node.skew[0] != 0
 
 
 def _tick(y: float = 3):
