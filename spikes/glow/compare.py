@@ -12,41 +12,47 @@ WAYS = dict(
     raw=BASE | dict(filter=0, own=0, settle=0), own=BASE | dict(filter=0, own=64, settle=0),
     mine=BASE | dict(ratio=0), tree=BASE | dict(open=1e9, corners=0, ratio=0, classic=1, settle=0),
     places=PLACES, p8=PLACES | dict(groups=8), pr8=PLACES | dict(rays=8), p8r8=PLACES | dict(rays=8, groups=8), pcoarse=PLACES | dict(open=.25), pfine=PLACES | dict(open=.1), psoft=PLACES | dict(open=.2, soft=.4),
-    pgrey=PLACES | dict(colour=0), pc0=PLACES | dict(close=0.), pc24=PLACES | dict(close=.24), pc16o64=PLACES | dict(own=64), w8=PLACES | dict(widest=8), pr8o64=PLACES | dict(rays=8, own=64), po64=PLACES | dict(own=64), pc5=PLACES | dict(corners=.5), pc2=PLACES | dict(corners=.2),
+    pgrey=PLACES | dict(colour=0), pc0=PLACES | dict(close=0.), pc24=PLACES | dict(close=.24), pc16o64=PLACES | dict(own=64), sharp6=PLACES | dict(sharp=.6), sharp24=PLACES | dict(sharp=2.4), sharp99=PLACES | dict(sharp=99.), w8=PLACES | dict(widest=8), pr8o64=PLACES | dict(rays=8, own=64), po64=PLACES | dict(own=64), pc5=PLACES | dict(corners=.5), pc2=PLACES | dict(corners=.2),
     pnomap=PLACES | dict(maprays=0), pmap3=PLACES | dict(maps=3), pmaps8=PLACES | dict(maprays=8), pmap1=PLACES | dict(maps=1), pmore=PLACES | dict(maprays=64), pfinest1=PLACES | dict(finest=1), pown=PLACES | dict(settle=0, rays=64, own=0, reach=0.),
     balls17=17, balls64=64)
 
 
-def way(w, name):
+def way(w, name, lobes=False):
+    if name.startswith("wide"):
+        L.wide(ctypes.c_float(float(name[4:])))
+        name = "sharp6"
     k = WAYS[name] if isinstance(name, str) else name
     if isinstance(k, int):
         w.stats = {}
         return w.balls(k)
-    return w.places(**k) if "finest" in k and "maprays" in k else w.lit(**k)
+    return w.places(lobes=lobes, **k) if "maprays" in k else w.lit(lobes=lobes, **k)
 
 
 if __name__ == "__main__":
     a = argparse.ArgumentParser()
     a.add_argument("scene"), a.add_argument("--times"), a.add_argument("--crop", default="0,0,1,1"), a.add_argument("--ways", default="places,pr8,pmap3,pmap1,pmaps8,pfine,pown"), a.add_argument("--size", default="480x270"), a.add_argument("--big", help="a corner x,y of the 1080p picture (0 to .75): that quarter by quarter, pixel for pixel")
-    a.add_argument("--exact", type=int, default=16384), a.add_argument("--out", default=""), a.add_argument("--order", type=int, default=1), a.add_argument("--block", type=int, default=64), a.add_argument("--sheet", type=int, default=2)
+    a.add_argument("--exact", type=int, default=16384), a.add_argument("--out", default=""), a.add_argument("--order", type=int, default=1), a.add_argument("--block", type=int, default=64), a.add_argument("--sheet", type=int, default=2), a.add_argument("--gloss", help="roughnesses, dealt to the scene's colours in turn; every third is a metal")
     o = a.parse_args()
     s = scenes.SCENES[o.scene]()
     if o.big:
         x, y = map(float, o.big.split(","))
         o.crop = f"{x},{y},{x + .25},{y + .25}"
     W, H = map(int, o.size.split("x"))
-    w = World(s, W, H, [float(x) for x in o.crop.split(",")], order=o.order, block=o.block)
+    w = World(s, W, H, [float(x) for x in o.crop.split(",")], order=o.order, block=o.block, gloss=[float(x) for x in o.gloss.split(",")] if o.gloss else None)
+    shine = bool(o.gloss)
+    draw = lambda l: w.picture(*l) if shine else w.picture(l)
     names = o.ways.split(",")
     sums, rows_ = {}, []
     for k, t in enumerate([float(x) for x in o.times.split(",")] if o.times else s.times):
         w.at(t)
-        light = w.exact(o.exact)
-        x = shown(w.picture(light), s.exposure)
+        light = w.exact(o.exact, lobes=shine)
+        x = shown(draw(light), s.exposure)
+        light = light[0] + light[1] if shine else light
         r = [(f"exact, t = {t}", x)]
         on = (w.s["id"] >= 0) & (light.max(-1) > .002)
-        again = shown(w.picture(w.exact(o.exact, seed=2)), s.exposure)
+        again = shown(draw(w.exact(o.exact, seed=2, lobes=shine)), s.exposure)
         for name in ["again"] + names:
-            m = again if name == "again" else shown(w.picture(way(w, name)), s.exposure)
+            m = again if name == "again" else shown(draw(way(w, name, shine)), s.exposure)
             d, p = error(m, x), error(m, x, 1)
             st = {} if name == "again" else w.stats
             sums.setdefault(name, []).append([d[on].mean(), np.percentile(d[on], 99), d[on].max(), p[on].mean(), (p[on] > 5).mean() * 100] + [st.get(z, 0) for z in ("rays", "own", "need", "looked", "pieces", "steps")])

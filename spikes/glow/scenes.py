@@ -364,6 +364,10 @@ class Screen:
             b.quad(*(p[k] for k in q), (.05, .05, .05))
         return b.arrays()
 
+    def frame(self, t):
+        at, x, u, z = self.place(t)
+        return np.array([at, x, u, z])
+
     def film(self, u, v, t):
         """Its picture, linear: a sunset with a dark figure, cut at 2.2 s to a blue room with a red lamp."""
         if t < 2.2:
@@ -414,6 +418,8 @@ class Neon:
     name, times, dt, exposure, wide = "neon", [.15, .4, .65, .9, 1.15, 1.4, 1.65], 1 / 24, 1.0, 48
 
     def x(self, t): return -4.2 + 5.0 * t
+
+    def frame(self, t): return np.array([[self.x(t), 0, 0], [1, 0, 0], [0, 1, 0], [0, 0, 1]])
 
     def rest(self, t=0):
         b = Build()

@@ -5,11 +5,11 @@ from glow import *
 from compare import WAYS, way
 
 a = argparse.ArgumentParser()
-a.add_argument("scene"), a.add_argument("time", type=float), a.add_argument("--ways", default="form,tree"), a.add_argument("--big"), a.add_argument("--frames", type=int, default=24), a.add_argument("--exact", type=int, default=8192), a.add_argument("--out", default="")
+a.add_argument("scene"), a.add_argument("time", type=float), a.add_argument("--ways", default="form,tree"), a.add_argument("--big"), a.add_argument("--frames", type=int, default=24), a.add_argument("--exact", type=int, default=8192), a.add_argument("--out", default=""), a.add_argument("--world", action="store_true", help="the grid of cells rests in the world whatever moves")
 o = a.parse_args()
 s = scenes.SCENES[o.scene]()
 x, y, k = (*map(float, o.big.split(",")), .25) if o.big else (0, 0, 1)
-w = World(s, crop=(x, y, x + k, y + k))
+w = World(s, crop=(x, y, x + k, y + k), framed=not o.world)
 names = ["again"] + o.ways.split(",")
 kept, films = {n: None for n in names}, {n: [] for n in names + ["exact"]}
 rows_ = {n: [] for n in names}
@@ -25,7 +25,7 @@ for f in range(o.frames):
         d = oklab(p) - e
         films[n].append(p)
         if kept[n] is not None:
-            on = (ids == kept_ids) & (ids >= 0) & (light.max(-1) > .002)
+            on = (ids == kept_ids) & (np.abs(w.s["at"] - kept_at).max(-1) < 1e-3) & (ids >= 0) & (light.max(-1) > .002)
             c = d - kept[n]
             c[~on] = 0
             by = lambda k: np.linalg.norm(np.stack([uniform_filter(c[..., j], k) for j in range(3)], -1), axis=-1)
@@ -33,7 +33,7 @@ for f in range(o.frames):
             where[n] += b
             rows_[n].append([q[on].mean(), (q[on] > 2).mean() * 100, np.percentile(b[on], 99), b[on].max()])
         kept[n] = d
-    kept_ids = ids
+    kept_ids, kept_at = ids, w.s["at"].copy()
 print(f"{o.scene} from {o.time}, {o.frames} frames: change of the error from frame to frame, OKLab x 100: by pixel, % of pixels over 2; over 15 px: 99 %, worst")
 for n in names:
     v = np.array(rows_[n])

@@ -29,14 +29,15 @@ SPOT = np.dtype([("at", _f, 3), ("g", _f, 3), ("n", _f, 3), ("v", _f, 3), ("albe
 
 
 class Set(ctypes.Structure):
-    _fields_ = [(n, t) for n, t in (("open", ctypes.c_float), ("soft", ctypes.c_float), ("corners", ctypes.c_float), ("finest", ctypes.c_int), ("rays", ctypes.c_int), ("own", ctypes.c_int), ("ratio", ctypes.c_int), ("reach", ctypes.c_float), ("least", ctypes.c_float), ("widest", ctypes.c_int), ("still", ctypes.c_int), ("frame", ctypes.c_uint32), ("filter", ctypes.c_int), ("colour", ctypes.c_int), ("groups", ctypes.c_int), ("classic", ctypes.c_int), ("settle", ctypes.c_int), ("few", ctypes.c_float), ("close", ctypes.c_float), ("even", ctypes.c_float))]
+    _fields_ = [(n, t) for n, t in (("open", ctypes.c_float), ("soft", ctypes.c_float), ("corners", ctypes.c_float), ("finest", ctypes.c_int), ("rays", ctypes.c_int), ("own", ctypes.c_int), ("ratio", ctypes.c_int), ("reach", ctypes.c_float), ("least", ctypes.c_float), ("widest", ctypes.c_int), ("still", ctypes.c_int), ("frame", ctypes.c_uint32), ("filter", ctypes.c_int), ("colour", ctypes.c_int), ("groups", ctypes.c_int), ("classic", ctypes.c_int), ("settle", ctypes.c_int), ("few", ctypes.c_float), ("sharp", ctypes.c_float), ("astride", ctypes.c_float), ("close", ctypes.c_float), ("even", ctypes.c_float))]
 
 
-DEFAULT = dict(open=.35, soft=0., corners=0., finest=0, rays=4, own=32, ratio=1, reach=.5, least=3., widest=8, still=1, frame=0, filter=1, colour=1, groups=1, classic=0, settle=1, few=24., close=.16, even=.1)
+DEFAULT = dict(open=.35, soft=0., corners=0., finest=0, rays=4, own=32, ratio=1, reach=.5, least=3., widest=8, still=1, frame=0, filter=1, colour=1, groups=1, classic=0, settle=1, few=24., sharp=1.2, astride=2.5, close=.16, even=.1)
 
 
 class World:
-    def __init__(self, scene, W=480, H=270, crop=(0, 0, 1, 1), order=1, block=64):
+    def __init__(self, scene, W=480, H=270, crop=(0, 0, 1, 1), order=1, block=64, gloss=None, framed=True):
+        self.gloss, self.framed = gloss, framed
         self.scene, self.W, self.H, self.crop = scene, W, H, np.float32(crop)
         self.w, self.how = None, (order, block)
         self.moves = scene.rest.__code__.co_argcount > 1
@@ -47,7 +48,15 @@ class World:
             if self.w is not None:
                 L.world_free(self.w)
             v, n, tr, m = (np.ascontiguousarray(a, d) for a, d in zip(self.scene.rest(t) if self.moves else self.scene.rest(), (_f, _f, np.uint32, _f)))
+            self.rest_ = v, n, tr, m
+            if self.gloss:  # roughness by colour, so that each thing has its own; every third is a metal
+                m = m.copy()
+                kinds, at = np.unique(m[:, :3], axis=0, return_inverse=True)
+                m[:, 3] = np.array(self.gloss)[at.ravel() % len(self.gloss)]
+                m[:, 4] = (at.ravel() % 3 == 2)
             self.w = ctypes.c_void_p(L.world_new(P(v), P(n), ctypes.c_size_t(len(v)), P(tr), ctypes.c_size_t(len(tr)), P(m)))
+        f = np.float32(self.scene.frame(t) if hasattr(self.scene, "frame") and self.framed else [[0, 0, 0], [1, 0, 0], [0, 1, 0], [0, 0, 1]])
+        L.frame(P(f))
         if hasattr(self.scene, "cells"):
             low, side, c, takes = self.scene.cells(t)
             self.cells = [np.ascontiguousarray(a, d) for a, d in ((low, _f), (c.shape[:3], np.int32), (c, _f), (takes, _f))]
@@ -105,14 +114,14 @@ class World:
         L.cells_info(P(o))
         self.cells_ = dict(zip(("cells", "maps", "finest"), o.astype(int)))
 
-    def places(self, finest=0, maps=2, maprays=16, **k):
+    def places(self, finest=0, maps=2, maprays=16, lobes=False, **k):
         """The form by cells that stand still."""
         self.cells_make(finest, maps, maprays)
-        m, sh, st = self.zeros(), np.zeros((self.H, self.W), _f), np.zeros(8)
-        L.lit_cells(self.w, P(self.s), self.W, self.H, ctypes.byref(self.set(**k)), P(m), None, P(sh), P(st))
+        m, l, sh, st = self.zeros(), self.zeros(), np.zeros((self.H, self.W), _f), np.zeros(8)
+        L.lit_cells(self.w, P(self.s), self.W, self.H, ctypes.byref(self.set(**k)), P(m), P(l) if lobes else None, P(sh), P(st))
         self.stats = dict(zip(("rays", "steps", "looked", "own", "need", "lit", "pieces"), st))
         self.share = sh
-        return m
+        return (m, l) if lobes else m
 
     def balls(self, count, n=64):
         m = self.zeros()
