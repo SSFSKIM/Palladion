@@ -823,6 +823,14 @@ struct Instantiated {
 
 Instantiated instantiate(const InstanceContext& ctx);
 
+/// N2's list of the cuts (a throwaway branch): with PLD_CUTS_OUT set, every instantiate() appends one JSON line on what the
+/// bound on one dispatch decided. `label`: the line's own fields first, of this thread. `bound`: this thread's bound and
+/// ceiling in place of the device's, in picoseconds (none: the device's).
+namespace survey {
+void label(std::string fields);
+void bound(std::optional<std::pair<std::uint64_t, std::uint64_t>> bound_and_ceiling);
+}  // namespace survey
+
 /// The keys of the products of `shared` storage that some match of the plan elides where it is taken, in the plan's order
 /// of products: each is ProductRequest::key of that product, by the same function. A product outside it is never
 /// `elidable`; one inside it is, in a frame whose fits and answers leave such a match open. The plan's alone: neither
