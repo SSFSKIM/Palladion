@@ -58,10 +58,10 @@ const std::vector<Step>& steps() {
     const std::vector<Used> keys{{Values, Read}, {K, Read}, {More, Read}, {Others, Read}, {Edge, Read}};
     const auto with = [](std::vector<Used> a, const std::vector<Used>& b) { return a.insert(a.end(), b.begin(), b.end()), a; };
     const auto rest = with(seen, {{Tiles, Read, true}, {Spare, Read}, {Width, Read}, {Edge, ReadWrite}, {Light, ReadWrite}, {Rest, ReadWrite}});
-    const auto own = with(seen, {{Own, Read, true}, {Tiles, ReadWrite}, {Spare, Write}, {Width, Write}, {Light, ReadWrite}, {Rest, ReadWrite}});
+    const auto own = with(seen, {{Own, Read, true}, {Tiles, ReadWrite}, {Spare, ReadWrite}, {Width, Write}, {Light, ReadWrite}, {Rest, ReadWrite}});
     return std::vector<Step>{
         {"first", "csFirst", 8, with(seen, {{Tiles, ReadWrite}, {Own, ReadWrite}, {Spare, Write}, {Width, Write}, {Seen, Write}, {Light, Write}, {Rest, Write}}), false, false, Edge},
-        {"through", "csThrough", kList + 16, with(seen, {{Tiles, ReadWrite, true}, {Spare, ReadWrite}, {Width, ReadWrite}, {Seen, Write}, {Light, ReadWrite}, {Rest, ReadWrite}}), true, true, Edge},
+        {"through", "csThrough", kList + 16, with(seen, {{Tiles, Read, true}, {Spare, ReadWrite}, {Width, ReadWrite}, {Seen, Write}, {Light, ReadWrite}, {Rest, ReadWrite}}), true, true, Edge},
         {"need", "csNeed", 64, {{Values, Read}, {Seen, Read}, {Tiles, ReadWrite}, {Edge, Write}}},
         {"rest", "csRest", kList, rest, false, false, Seen},
         {"rest_through", "csRest", kList + 12, rest, true, true, Seen},
@@ -189,10 +189,10 @@ A values_room(const Node& n, const void* frame) {
 Sizes sizes(const SizeContext& c, const Rays& rays) {
   Sizes s;
   const A tiles = A((c.width + 7) / 8) * ((c.height + 7) / 8), own = own_room(c), rest = rest_room(c);
-  // After its lists, of every surface what glass lets by (shared_rays.slang, letsAt).
+  // After what it holds of the pixels' other surfaces, of every surface what glass lets by (shared_rays.slang, letsAt).
   const bool held = std::ranges::any_of(c.fragment.passes, [](const PassTemplate& p) { return p.cut.has_value(); });
   const A lets = behind(*c.nodes[0], held, c.frame) ? 4 * (A(c.width) * c.height + rest) : 0;
-  s.slots = {values_room(*c.nodes[0], c.frame), kTileHead + 5 * 4 * tiles + lets, kOwnHead + 8 * own, 8 * rest, 0, 0, 0, 0, kOwnHead};
+  s.slots = {values_room(*c.nodes[0], c.frame), kTileHead + 5 * 4 * tiles, kOwnHead + 8 * own, 8 * rest + lets, 0, 0, 0, 0, kOwnHead};
   s.extents.resize(s.slots.size());
   {
     using namespace rays::parts;

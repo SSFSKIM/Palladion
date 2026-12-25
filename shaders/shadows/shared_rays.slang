@@ -34,7 +34,8 @@ struct Push<Lights, Edges> {
     uint* own;     // the surfaces that ask for themselves: kOwnHead words, then two words a surface, from the front those that
                    // ask what is opaque alone and from the back those that ask what is translucent too
     uint* rest;    // of a pixel's other surfaces, by Surface::index: the light
-    uint* spare;   // of the same: the light between the two passes of the filter, and what `width` is of a first; two words each
+    uint* spare;   // of the same: the light between the two passes of the filter, and what `width` is of a first; two words each.
+                   // And after those csClear's
     uint4* others;  // Surfaces::rest
     // Textures, as a pass has them: to read alone, or to write.
     Lights light;    // the lamps' shares
@@ -161,9 +162,9 @@ uint firstOf(uint share, uint rays) { return (share ^ share >> 2) & (rays - 1u);
 static const uint kSame = 1021u, kDiffer = 1022u, kNone = 1023u;
 uint packSeen(float low, float high) { return low > high ? kNone : high - low > 2e-3 ? kDiffer : min(uint(low * float(kSame - 1u) + .5), kSame - 1u); }
 
-// What the glass on its first ray lets by of each lamp's light, for a surface of a tile where some ray met glass: after the lists.
-uint letsAt(int2 p, uint index) { return tileList(5u) + (index == kFirstSurface ? uint(p.y) * size().x + uint(p.x) : size().x * size().y + index); }
-float3 letsPast(int2 p, uint index, bool some) { return some && (index == kFirstSurface || roomFor(index)) ? lightOf(g.tiles[letsAt(p, index)]) : float3(1.0); }
+// What the glass on its first ray lets by of each lamp's light, for a surface of a tile where some ray met glass: in `spare`, after the others'.
+uint letsAt(int2 p, uint index) { return 2u * g.frame->room + (index == kFirstSurface ? uint(p.y) * size().x + uint(p.x) : size().x * size().y + index); }
+float3 letsPast(int2 p, uint index, bool some) { return some && (index == kFirstSurface || roomFor(index)) ? lightOf(g.spare[letsAt(p, index)]) : float3(1.0); }
 
 groupshared uint groupRest, groupThrough;
 static const uint kSeenThrough = 1u << 30;  // in `seen`, of each block of a tile: some first ray of the tile met what is translucent
@@ -319,7 +320,7 @@ void csClear(uint3 group : SV_GroupID, uint3 lane : SV_GroupThreadID, uint at : 
                 low[j] = min(low[j], light[j]), high[j] = max(high[j], light[j]);
             }
             keepLight(p, s.index, packLight(light)), keepWidth(p, s.index, width);
-            if (s.index == kFirstSurface || roomFor(s.index)) g.tiles[letsAt(p, s.index)] = packLight(by);
+            if (s.index == kFirstSurface || roomFor(s.index)) g.spare[letsAt(p, s.index)] = packLight(by);
         }
     }
     setSeen(tile, at, low, high, kSeenThrough);
