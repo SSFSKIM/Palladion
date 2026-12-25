@@ -422,8 +422,9 @@ WorldConfig enough(const std::string& what) {
   }
   if (what == "streams") {
     j = job(1, 2, 1, 0, 2);
-    j.spec.streams.push_back(StreamSpec{2, 0});
+    j.spec.streams.push_back(StreamSpec{1, 0});
     w.core.untold = w.begunAtMost = 2;
+    w.core.firstAlone = false;
   }
   w.jobs.push_back(j);
   if (edit) w.jobs.push_back(editJob(2, 1, 1, true));
