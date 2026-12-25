@@ -550,6 +550,29 @@ TEST(FinishGpu, WhatIsFixedToTheFrameLiesTheSameInTiles) {
   EXPECT_TRUE(tk::noErrors(*dev));
 }
 
+// A cream lamp raised a little is a brighter cream and not a lemon, whose green has caught up with its red; far above white it is
+// white.
+TEST(FinishGpu, ALampJustAboveWhiteKeepsItsHue) {
+  PLD_GPU_OPEN(dev, tk::options());
+  World w{*dev, {}};
+  const auto shown = [&](double bright, ir::OutputTransform output) {
+    const Light l(16, 16, {float(bright), float(.694 * bright), float(.352 * bright)});
+    FinishShot s;
+    s.light = &l;
+    s.frame = {.output = output, .above_white = true, .bits = 10};
+    s.prepare();
+    return w.light(s).at(8, 8);
+  };
+  const auto cream = shown(1.5, ir::OutputTransform::Srgb), white = shown(12, ir::OutputTransform::Srgb), wide = shown(1.5, ir::OutputTransform::Pq);
+  std::printf("[finish] a cream lamp at 1.5: %.3f %.3f %.3f, on a PQ screen %.3f %.3f %.3f; at 12: %.3f %.3f %.3f\n", cream[0], cream[1], cream[2], wide[0], wide[1], wide[2], white[0], white[1], white[2]);
+  EXPECT_NEAR(cream[0], 1, .002);
+  EXPECT_LT(cream[1], .92);  // 1 where each channel goes to white by itself
+  EXPECT_GT(cream[1], .694);
+  EXPECT_GT(white[2], .9);
+  EXPECT_NEAR(wide[1] / wide[0], .694, .06);
+  EXPECT_TRUE(tk::noErrors(*dev));
+}
+
 TEST(FinishGpu, ACaptionOverAFlameStaysTextWhite) {
   PLD_GPU_OPEN(dev, tk::options());
   World w{*dev, {}};
