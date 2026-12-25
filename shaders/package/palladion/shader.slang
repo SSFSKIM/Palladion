@@ -442,6 +442,8 @@ public struct MaterialPoint {
     public float4 color;                           // kReadsColor
     public float value;                            // kReadsValue
     public float3 base;                            // the surface's own `color=`, linear
+    public float frame;                            // the metres that the picture's height covers at this distance: a pattern of a
+                                                   // width that is a share of it looks alike near and far, in a preview and a master
     // For the engine: the mesh's tangent in the scene, and its (u, v)'s hand, 1 or -1, turned over by a transform that
     // mirrors; a hand of 0 where the mesh has none.
     public float4 tangent;

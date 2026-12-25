@@ -282,7 +282,7 @@ Asked for by C5-cinematic-3d's painted bay and put first by the advisor: a shade
 - An `Amount` is a value and its slope, the change to the next pixel to the right and below.
 - For each named lamp: `Amount arrives`, the shadow alone, 0 to 1; `Amount facing`, the cosine of the angle alone, **with its sign**, the normal turned to the eye; `light`, what a white matte surface square to the lamp sends; `toLamp`; `lit`, the two shares' product. A lamp that is off in a frame arrives with 0.
 - `Amount together`, all lamps' light, 1 being what the strongest alone gives a surface square to it; `rest`, the coloured light of the lamps not named; `Amount open`, `around`, the light from all round on a white surface; `highlight` of all lamps apart. All light in cd/m2, whatever the exposure, so a camera that opens moves no edge.
-- Of the point: `pixel`, the metres a pixel covers, and `base`, the surface's own `color=`, so that one shader serves things of many colours.
+- Of the point: `pixel`, the metres a pixel covers along the way it covers most; `frame`, the metres that the picture's height covers at that distance, for a pattern that keeps its width in the picture, in a preview as in a 4K master; and `base`, the surface's own `color=`, so that one shader serves things of many colours. A surface whose material's text reads `base` keeps `color=` and `set_color` in Python.
 
 **Helpers:** `step(Amount, edge, width)`, whose width is at least the slope's; `tones(...)`, which mixes five colours by their sRGB codes; `Material.lightOnly(float3)` for an `ISurfaceMaterial` that only shines (science-animation: a plain emitting surface keeps a grey veil from the default lamps).
 
@@ -296,6 +296,15 @@ Asked for by C5-cinematic-3d's painted bay and put first by the advisor: a shade
 - The checker tries it on `surface_point`s with every end of what may arrive.
 
 **First test**, the bay's formula: `own` = max(N.L, 0) times the shadow, `ao`, `up` = max(N.z, 0), `rim` = (1 - N.V)^2.5 times the shadow, and noise fixed to the thing, `g = .085 n(P, 11 m) + .05 n(P, 4 m)` with m the metres a pixel covers. Wall: `s = .20 + .80 own + .10 up - .28 (1 - ao) + g`; hull: `s = .16 + .85 own + .60 rim + .22 up - .26 (1 - ao) + .10 noise + g`. Then c0, mixed to c1 to c4 by smoothstep(e - .035, e + .035, s) at e = .10, .36, .62, .93, in sRGB codes: wall 6a5c90 8f7cab c79db4 ffd9a6 ffeec4; hull 33203e 5c3448 8c4f42 d28444 ffc670; sail 8a74aa b793b8 e6b8a8 ffe2a6 fff6d8. The edge in motion, over a share found by few rays, is looked at before anything else.
+
+**Seen first on an L4 (2026-12-25), 960 by 540 and in motion:** a town by a hill in the bay's colours, a cell cut open, a saddle with an arrow, a benzene ring, a machine, a figure, a house at night with a moon and a lamp, a landscape, a star. The edges of light and shadow are clean and stand still under a moving camera, and a flat picture's colours come out as written. What the first look changed: the grain was as wide as so many pixels, so a master would have had another texture than its preview, and it followed a solid's own unit, so a floor of 20 m had it 20 times as wide as a ball; the shade of one colour was flat, and now deepens where things close it in.
+
+### After M9: what the painted bay asks for next (2026-12-25)
+
+C5-cinematic-3d drew the bay in the engine with `P.ShaderMaterial` alone (`worktree-cinematic-3d`, notes/shot5-engine.md). By what it met there, in this order:
+1. **A material with an opacity** (mine): `Material.withOpacity(share)` and the same on an `Answer`, a number beside the colour in the record, and a bit in `BakedShader.reads`, found by compiling, where the code can return less than 1, so that opaque materials cost nothing.
+2. **A material on `P.Copies` that reads its row** (C5-3d-content, on this branch's head): `P.row("tone")` as the value of a Params field; each copy has a whole record of Params at a fixed stride, the call's own with the row's columns written over it, so the compiled code is the same and a stride of 0 is today's case. With it the values at each vertex (`kReadsColor`, `kReadsValue`).
+3. Many soft copies in order of depth, and a mirror's picture for a material to read, are others' (Palladion-advisor, 3d-light).
 
 ### After M9: a shader that draws in space
 

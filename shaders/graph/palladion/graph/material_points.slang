@@ -13,7 +13,7 @@ public struct MaterialView {
     public float3 ahead;
     public float exposure;
     public float3 across;
-    public uint pad0;
+    public float high;  // the picture, in pixels
     public float3 down;
     public uint pad1;
     public float3 scene;
@@ -104,6 +104,7 @@ public MaterialPoint completed(MaterialPoint at, MaterialView view, MaterialLook
     at.positionY = y - way * (dot(y, at.flatNormal) / edge);
     at.ownX = own(look, at.positionX), at.ownY = own(look, at.positionY);
     at.toEye = -normalize(way);
+    at.frame = length(x) * view.high;
     at.position += view.scene;
     at.base = float3(look.own[0].w, look.own[1].w, look.own[2].w);
     return at;

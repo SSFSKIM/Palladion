@@ -270,6 +270,7 @@ void register_lit_kind(Registry& r) {
   for (const bool painted : {false, true})
     for (const bool wide_view : {false, true}) {
       NodeKind m = *r.kind(wide_view ? kWideSurfaces : kSurfaces);
+      m.reuse = Reuse::Frame;  // it lies in the order of those very surfaces, which another making of them has otherwise
       m.id = painted ? wide_view ? kWideLitMaterials : kLitMaterials : wide_view ? kWideMaterials : kMaterials;
       PortDecl textures;
       textures.name = "textures", textures.list = true;
