@@ -1313,15 +1313,10 @@ void draw_ranges(gpu::PassEncoder& e, const raster_step::Pipelines& pipelines, a
     draw(pipelines.whole, at, end);
   }
 }
-// The triangles of these chunks at a step. False as push_table says.
-bool draw_chunks(RecordContext& c, gpu::PassEncoder& e, const raster_step::Pipelines& pipelines, abi::Raster push, const FrameData& f,
-                 std::span<const ChunkRange> ranges, Copied which, U first, U step) {
-  const bool copies = draws_copies(f, which);
-  if (!copies && std::ranges::all_of(ranges, [](const ChunkRange& r) { return !r.count; })) return true;
-  if (!push_table(c, e, push, f, first, step)) return false;
-  draw_ranges(e, pipelines, push, f, ranges);
-  if (!copies) return true;
-  // Their chunks have the numbers after all others; of each kind so many are drawn as the product says.
+// The triangles of the copies of these kinds, in a pass whose first use of the surfaces is `first`. Their chunks have the
+// numbers after all others; of each kind so many are drawn as the product says.
+void draw_copies(const RecordContext& c, gpu::PassEncoder& e, const raster_step::Pipelines& pipelines, abi::Raster push, const FrameData& f, Copied which, U first) {
+  if (!draws_copies(f, which)) return;
   using Kind = DrawList::Copied::Kind;
   const Copies& all = Copies::of_frame(c.frame, f);
   const U product = c.uses[surface_uses(c, first).back()][0];
@@ -1333,6 +1328,14 @@ bool draw_chunks(RecordContext& c, gpu::PassEncoder& e, const raster_step::Pipel
     e.drawIndirect(kind == Kind::Holes ? pipelines.cut : images ? pipelines.images : pipelines.whole, &push, sizeof push, product, U(kind) * 16);
     if (auto* counts = regions::CounterScope::current()) ++counts->view_draws;
   }
+}
+// The triangles of these chunks at a step, and of these copies. False as push_table says.
+bool draw_chunks(RecordContext& c, gpu::PassEncoder& e, const raster_step::Pipelines& pipelines, abi::Raster push, const FrameData& f,
+                 std::span<const ChunkRange> ranges, Copied which, U first, U step) {
+  if (!draws_copies(f, which) && std::ranges::all_of(ranges, [](const ChunkRange& r) { return !r.count; })) return true;
+  if (!push_table(c, e, push, f, first, step)) return false;
+  draw_ranges(e, pipelines, push, f, ranges);
+  draw_copies(c, e, pipelines, push, f, which, first);
   return true;
 }
 
@@ -1597,12 +1600,23 @@ std::string mismatch(const SizeContext& c, const FrameData& f) { return view3d::
 Cost raster_cost(bool apple, const char* triangles) { return view3d::raster_cost(apple, triangles); }
 Bytes edge_records(const SizeContext& c, U capacity) { return view3d::edge_records(c, capacity, false); }
 Bytes triangles(const FrameData& f, ChunkRange r) { return view3d::triangles(f, r); }
+Bytes whole_records(const FrameData& f) { return view3d::whole_records(f); }
+void put_whole(const FrameData& f, U step, U light, U width, std::span<std::byte> uniforms, std::span<std::byte> records) { view3d::put_whole(f, step, light, width, uniforms, records); }
 void use_surfaces(PassTemplate& pass, const NodeShape& view, U stage) { view3d::use_surfaces(pass, view, stage); }
 bool push_table(RecordContext& c, gpu::PassEncoder& e, abi::Raster& push, const FrameData& f, U first, U step) {
   return view3d::push_table(c, e, push, f, first, step);
 }
 void draw_ranges(gpu::PassEncoder& e, const raster_step::Pipelines& pipelines, const abi::Raster& push, const FrameData& f, ChunkRange range) {
   view3d::draw_ranges(e, pipelines, push, f, {&range, 1});
+}
+void draw_copies(const RecordContext& c, gpu::PassEncoder& e, const raster_step::Pipelines& pipelines, const abi::Raster& push, const FrameData& f, bool solid, U first) {
+  view3d::draw_copies(c, e, pipelines, push, f, solid ? Copied::Solid : Copied::SeenThrough, first);
+}
+Bytes most_copied_triangles(const FrameData& f) {
+  Bytes all = 0;
+  const U bits = f.triangle_ids().bits;
+  for (const auto& c : f.view3d.list->copied) all += Bytes(c.rows) * ((f.index_count(c.draw) / 3 + (Bytes(1) << bits) - 1) >> bits);
+  return all << bits;
 }
 void count_draw(U vertices) { view3d::count_draw(vertices); }
 bool addressable(Bytes count, U words) { return view3d::addressable(count, words); }
