@@ -7,6 +7,7 @@ from __future__ import annotations
 
 from palladion.core import finish, lighting
 from palladion.core.finish import TINTS, WORDS, checked, hue, say
+from palladion.core.nodes import Node
 from palladion.mobject.tracker import ValueTracker
 from palladion.mobject.values import fold, is_expr
 from palladion.theme.colors import color
@@ -64,19 +65,39 @@ class Said:
             t.node.base("value")[0] == v for word, of in self._of.items() for t, v in zip(of, WORDS[word] if word in TINTS else (WORDS[word],), strict=True))
 
     def write(self, core, moves) -> None:
-        """Puts what is said into the scene, before it is handed over. `moves`: the camera's, by which a word goes on."""
+        """Puts what is said into the scene as it is handed over. `moves`: the camera's, by which a word goes on."""
         moving = {id(t) for m in moves for t in m._ends}
-        if finish.OF_A_LIT_SCENE and not self._named and lighting.falls_on_a_solid(lighting.preorder(core.root)):
-            core.lit_finish = {w: v for w, v in finish.of_name(finish.OF_A_LIT_SCENE, "").items() if w not in TINTS}
-            for w in (self._said - self._own) & core.lit_finish.keys():  # a play moves it, from there
-                self.of(w)[0].node.value = core.lit_finish[w], 0.0
+        for w in (self._said - self._own) & core.lit_finish.keys():  # a play moves it, from what the scene has of itself
+            self.of(w)[0].node.value = core.lit_finish[w], 0.0
 
         def of(t):
             base = t.node.base("value")[0]
             return t.value if id(t) in moving or is_expr(base) else base  # a number is one: the engine then knows it never moves
 
-        if self._said and (core.film_finish or not self._none(moving)) or core.lit_finish:
+        if self._said and (core.film_finish or not self._none(moving)):
             say(core, {word: tuple(map(of, self.of(word))) if word in TINTS else of(self.of(word)[0]) for word in self._said})
+
+
+def hand_over(scene, camera) -> None:
+    """Writes the finish of `scene` once all of its things are in its tree: what `camera`, None where the script has asked for
+    none, and the film say, over what a picture of lit things has of itself."""
+    core, said = scene.core, None if camera is None else camera._finish
+    core.lit_finish = {}
+    if finish.OF_A_LIT_SCENE and not (said and said._named):
+        order = lighting.preorder(core.root)
+        # With what a play brings, of a wire for one frame what later ones do (`runner/early.py`): the whole film has it.
+        for h in (*scene._timeline_handles(), *scene.__dict__.get("_left_out", ())):
+            if isinstance(node := getattr(h, "node", None), Node) and not any(n is node for n, _ in order):
+                order += [(n, parent + len(order) if parent >= 0 else parent) for n, parent in lighting.preorder(node)]
+        if lighting.is_a_picture(order):
+            core.lit_finish = finish.of_name(finish.OF_A_LIT_SCENE, "")
+    if said:
+        said.write(core, camera._own_moves())
+    if core.lit_finish and core.finish is None or core.film_finish:
+        say(core, core.own_finish)
+    if core.finish is not None:  # in one place, however often the scene is written
+        core.root.children.remove(core.finish)
+        core.root.children.insert(0, core.finish)
 
 
 def word(name: str, doc: str) -> property:
@@ -84,4 +105,4 @@ def word(name: str, doc: str) -> property:
     return property(lambda self: self._finish.value(name), lambda self, v: self.set(**{name: v}), doc=doc)
 
 
-__all__ = ["Said", "word"]
+__all__ = ["Said", "hand_over", "word"]

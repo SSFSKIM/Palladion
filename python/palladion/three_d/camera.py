@@ -305,9 +305,9 @@ class Camera(FrameCamera, Mobject):
         1 is what an eye sees. It goes by how bright the light is and how large, so a lamp's is hardly there.""")
     vignette = finish.word("vignette", """
         Darker corners, as a lens has them, which lead the eye to the middle: 1 takes four tenths of the light in the corners,
-        a seventh in the middle of a side, and nothing one sees from the middle halfway out. Over 2 it is plainly an effect.""")
+        a seventh in the middle of a side, and nothing from the inner half. Over 1.5 it is plainly an effect.""")
     contrast = finish.word("contrast", """
-        1 leaves it. More darkens what is darker than `contrast_around` and lightens what is lighter.""")
+        1 leaves it. More darkens what is darker than `contrast_around` and lightens what is lighter, but nothing to white.""")
     contrast_around = finish.word("contrast_around", """
         The light that keeps its place under `contrast`: 0.18, a middle grey. Near 1 white paper stays white, and every colour
         below it deepens.""")
@@ -738,7 +738,6 @@ class Camera(FrameCamera, Mobject):
         steps = self._join()
         if self._came is not None and steps is not None:
             self._count(steps)
-        self._finish.write(self._scene.core, self._own_moves())
 
     def _starts(self, angles) -> list:
         """Where the point it looks at is on the first frame, what it travels before that included, the way it looks then."""

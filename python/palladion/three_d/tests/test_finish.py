@@ -6,13 +6,14 @@ from __future__ import annotations
 import json
 import subprocess
 from fractions import Fraction
+from types import SimpleNamespace
 
 import pytest
 
 import palladion as P
-import palladion.core.finish as core_finish
 from palladion.core.finish import WORDS
 from palladion.layout.tests.test_number_items import measured  # noqa: F401
+from palladion.runner import early
 from palladion.runner.tests.test_runner import needs_daemon, runtime  # noqa: F401
 from palladion.timeline.tests.test_at_distance import ROOT, _number, pld_ir  # noqa: F401
 from palladion.timeline.tests.wiremodel import Model
@@ -57,7 +58,7 @@ def test_the_words_are_the_engines_numbers_and_none_is_no_finish(finishes):
     s.wait(1)
     (got, _), = finishes(s, 3)
     assert got["bloom"] == pytest.approx(.28) and got["grain"] == pytest.approx(.015) and got["contrast"] == pytest.approx(1.2) and got["glare"] == .5
-    assert got["vignette"] == pytest.approx(.724)  # a corner keeps 58 % of its light
+    assert got["vignette"] == pytest.approx(.4)
     assert got["tint_darks"] == pytest.approx([-.0361, -.0361, .4639], abs=1e-6)  # blue without its own grey
     plain = scene(dot())
     plain.camera.set(bloom=0, exposure=0)
@@ -162,7 +163,7 @@ def test_two_scenes_and_a_wire_asked_for_twice_go_by_their_own_words(finishes):
     assert s.to_wire() == first and finishes(s, 7)[0][0]["bloom"] == pytest.approx(.28)
 
 
-def test_a_finish_by_its_name_gives_way_to_a_word_and_a_lit_scene_may_have_one_of_itself(finishes, monkeypatch):
+def test_a_finish_by_its_name_gives_way_to_a_word(finishes):
     s = scene(dot())
     s.camera.set(halation=1)
     s.camera.set(finish="film", bloom=2)
@@ -170,8 +171,8 @@ def test_a_finish_by_its_name_gives_way_to_a_word_and_a_lit_scene_may_have_one_o
     s.play(s.camera.animate(rate_func=P.linear).set(vignette=0))
     s.wait(.5)
     half, end = (x for x, _ in finishes(s, 5, 12))
-    assert half["bloom"] == pytest.approx(.56) and half["contrast"] == pytest.approx(1.15) and not half.get("grain") and not half.get("halation")
-    assert half["vignette"] == pytest.approx(.362) and not end.get("vignette")
+    assert half["bloom"] == pytest.approx(.56) and half["contrast"] == pytest.approx(1.175) and not half.get("grain") and not half.get("halation")
+    assert half["vignette"] == pytest.approx(.2) and not end.get("vignette")
     s = scene(dot())
     s.play(s.camera.animate(rate_func=P.linear).set(finish="film"))
     s.camera.finish = None  # a line after a play
@@ -183,14 +184,46 @@ def test_a_finish_by_its_name_gives_way_to_a_word_and_a_lit_scene_may_have_one_o
     s.camera.finish = None
     s.wait(1)
     assert "FrameFinish" not in Model(s.to_wire()).types
-    monkeypatch.setattr(core_finish, "OF_A_LIT_SCENE", "film")
-    flat, lit, off = scene(dot()), scene(P.Sphere()), scene(P.Sphere())
-    off.camera.finish = None
-    lit.play(lit.camera.animate(rate_func=P.linear).set(bloom=0))
-    flat.wait(1), off.wait(1)
-    assert finishes(flat, 5)[0][0] is None and finishes(off, 5)[0][0] is None
-    (got, _), = finishes(lit, 5)
-    assert got["bloom"] == pytest.approx(.14) and got["vignette"] == pytest.approx(.724)
+
+
+def stone(**look):
+    return P.Mesh([(0, 0, 0), (1, 0, 0), (0, 1, 0), (0, 0, 1)], [(0, 2, 1), (0, 1, 3), (1, 2, 3), (2, 0, 3)], **look)
+
+
+def test_a_picture_of_lit_things_has_a_films_finish_and_mathematics_on_a_bare_page_has_none(finishes):
+    def of(*things, at=5, scene_=None, **words):
+        s = scene_ or scene(*things)
+        if words:
+            s.camera.set(**words)
+        s.wait(1)
+        return finishes(s, at)[0][0]
+
+    whole = of(stone())
+    assert whole["vignette"] == pytest.approx(.4) and whole["grain"] > 0
+    of_words = of(stone(), bloom=0)
+    assert not of_words.get("bloom") and of_words["contrast"] == whole["contrast"]
+    assert of(stone(), finish=None) is None and of(dot()) is None and of(P.Cube(), finish="film") == whole
+    # mathematics: its own words in plain colours, on a bare page
+    ax = P.ThreeDAxes()
+    assert of(ax, ax.plot_surface(lambda x, y: P.expr.sin(x) * y), P.Sphere(color=P.RED)) is None
+    for more in (stone(), P.Cube(metalness=1), P.Box(9, 9, .1).shift(2 * P.IN)):
+        assert of(P.Cube(), more) == whole, more
+    assert "FrameFinish" in Model(scene(P.Cube(), P.Haze(1 / 40)).to_wire()).types
+    # a play moves a word from what the scene has; and what a later play brings decides from the first frame on, for one frame alone too
+    s = scene(stone())
+    s.play(s.camera.animate(rate_func=P.linear).set(vignette=0))
+    assert of(scene_=s)["vignette"] == pytest.approx(.2)
+    def grows():
+        s = scene(P.Cube(), dot(0, 3).fix_in_frame())
+        s.wait(1)
+        s.play(P.FadeIn(stone()))
+        return s
+
+    alone = SimpleNamespace(to_wire=lambda at: early.wire(grows(), SimpleNamespace(report={}), at))
+    (got, under), = finishes(grows(), 5)
+    assert {**got, "fixed": 0} == {**whole, "fixed": 0, "time": got.get("time")} and under == 0
+    (first, _), = finishes(alone, 5, at=Fraction(1, 2))
+    assert {**first, "fixed": 0} == {**got, "fixed": 0}
 
 
 @pytest.mark.parametrize("words, says", [

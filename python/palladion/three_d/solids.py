@@ -105,6 +105,7 @@ class Solid(_Closed):
                  casts_shadows: bool = True, glow=None, key: str | None = None):
         what = type(self).__name__
         node = Surface(mesh=shape.mesh, uvs=shape.uvs, casts_shadows=casts_shadows, key=key, type_name=what.lstrip("_"))
+        node.mathematics = True
         surface_look(node, what, material=material, color=color, default=default, metalness=metalness, roughness=roughness,
                      normal=normal, occlusion=occlusion, closes=shape.closes)
         if opacity is not None:

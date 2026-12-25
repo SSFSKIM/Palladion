@@ -32,7 +32,8 @@ struct Finish {
     float4 toOutput[3];   // FINISH_WIDE: the matrix into the output's primaries, by row, and back
     float4 fromOutput[3];
     float2 middle, corners;  // half of the picture's sides, px, and by what a squared way from there comes to a half at its edge
-    float vignette, pad0, pad1, pad2;
+    float vignette;
+    float top, pad0, pad1;   // the code of the brightest that the screen shows; of a `contrast` above 1 `pivot` is what its curve is moved by
 };
 
 float encodeOne(float x) {
@@ -60,16 +61,26 @@ float3 glowAt(Finish* f, uint2 xy) {
     return top * (1.0 - y.z) + bottom * y.z;
 }
 
-// What a lens lets through towards the picture's corners: r is 0 in the middle and 1 in a corner, and the picture's shape is in it.
-// It has no edge anywhere, and it leaves the middle half as it is within a hundredth.
+// What a lens lets through towards the picture's corners: q is 0 in the middle, 1 in the middle of a side and 2 in a corner, and the
+// picture's shape is in it. Nothing is taken from the middle, and it has no edge anywhere.
 float cornersAt(Finish* f, uint2 xy) {
     const float2 d = float2(xy) + 0.5 - f.middle;
-    const float r2 = d.x * d.x * f.corners.x + d.y * d.y * f.corners.y;
-    return 1.0 / (1.0 + f.vignette * (r2 * r2));
+    const float q = d.x * d.x * f.corners.x + d.y * d.y * f.corners.y, t = saturate((q - 0.35) * (1.0 / 1.55));
+    return max(1.0 - f.vignette * (t * t * (3.0 - 2.0 * t)), 0.0);
+}
+
+// More contrast, of a channel: in codes, with t = code / top, t / (1 - t) goes to its power `by`, and so much more or less of it that
+// the pivot stays. So it is as steep as the power itself about the pivot, turns to the blacks as that does, and never takes to white
+// what isn't white: a sky keeps its clouds. What is brighter than the screen stays as it is.
+float steeper(float x, float by, float move, float top) {
+    const float t = encodeOne(x) / top;
+    if (!(t > 0.0 && t < 1.0)) return x;
+    return decodeOne(top / (1.0 + move * exp2(by * log2((1.0 - t) / t))));
 }
 
 float3 graded(Finish* f, float3 x) {
-    if (f.contrast != 1.0) x *= exp2((f.contrast - 1.0) * log2(max(lumaOf(x), 1e-6) * (1.0 / f.pivot)));
+    if (f.contrast > 1.0) x = float3(steeper(x.x, f.contrast, f.pivot, f.top), steeper(x.y, f.contrast, f.pivot, f.top), steeper(x.z, f.contrast, f.pivot, f.top));
+    else if (f.contrast < 1.0) x *= exp2((f.contrast - 1.0) * log2(max(lumaOf(x), 1e-6) * (1.0 / f.pivot)));
     if (f.saturation != 1.0) {
         const float l = lumaOf(x);
         x = l + f.saturation * (x - l);

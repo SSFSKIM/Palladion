@@ -377,7 +377,7 @@ std::uint64_t finish_row(RecordContext& c, gpu::PassEncoder& e, const Shape& s, 
   if (grade.grades()) r.flags |= kGrade;
   if (r.vignette = n.params[kLens].f[2]; r.vignette > 0) r.flags |= kCorners;
   r.middle[0] = .5f * float(c.width), r.middle[1] = .5f * float(c.height);
-  r.corners[0] = .5f / (r.middle[0] * r.middle[0]), r.corners[1] = .5f / (r.middle[1] * r.middle[1]);
+  r.corners[0] = 1 / (r.middle[0] * r.middle[0]), r.corners[1] = 1 / (r.middle[1] * r.middle[1]);
   r.grain_amount = 0.8f * v[kGrain];
   r.dither = v[kDither];
   r.peak = 1;
@@ -396,6 +396,12 @@ std::uint64_t finish_row(RecordContext& c, gpu::PassEncoder& e, const Shape& s, 
     const double whole = m[0][0] * minor(0, 0) + m[0][1] * minor(0, 1) + m[0][2] * minor(0, 2);
     for (int i = 0; i < 3; ++i)
       for (int j = 0; j < 3; ++j) r.from_output[i][j] = float(minor(j, i) / whole);
+  }
+  const auto code = [](double light) { return light <= 0.0031308 ? 12.92 * light : 1.055 * std::pow(light, 1 / 2.4) - 0.055; };
+  r.top = float(code(r.peak));
+  if (r.contrast > 1) {
+    const double q = std::clamp(code(r.pivot) / code(r.peak), 1e-4, .999);
+    r.pivot = float(std::pow(q / (1 - q), double(r.contrast) - 1));
   }
   std::memcpy(to.bytes.data(), &r, sizeof r);
   return to.address;
