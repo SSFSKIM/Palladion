@@ -210,7 +210,7 @@ class Order:
             self._least_after(a, b, T.INT64_MAX)
             return max(0, self._reach[a][0].get(b, 0))
 
-        return least((id(self._play), "start"), (id(item), "start")), least((id(item), "start"), (id(item), "end"))
+        return least((id(self.play), "start"), (id(item), "start")), least((id(item), "start"), (id(item), "end"))
 
     def lasts(self, item) -> bool:
         """Whether `item` is on for a frame or more, however its length is rounded."""
