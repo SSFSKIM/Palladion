@@ -20,7 +20,7 @@ struct Push {
     WalkHead* head;
     uint* places;
     uint first, pad;             // of the list
-    float2 one, lit, sunk;       // 1 / the size of the clouds' shapes, of their light and of `reach`
+    float2 one, lit;             // 1 / the size of the clouds' shapes, and of their light
     DescriptorHandle<Texture2D<float4>> grids, noise, light;
     DescriptorHandle<Texture2D<float2>> reach;
     DescriptorHandle<Texture2D<float>> sent;
@@ -65,7 +65,7 @@ float3 sunsAt(Cloud c, CloudLamps* lamps, CloudShapes shapes, float3 p, float go
             depth *= metres * c.thick, from += way * kFar;
         }
         float t;
-        const float2 place = lightGrid(c).place(lightPlace(c, from), t), v = g.reach.SampleLevel(g.linear, (place + float2(0.0, float(s * c.litRows))) * g.sunk, 0.0);
+        const float2 place = lightGrid(c).place(lightPlace(c, from), t), v = g.reach.SampleLevel(g.linear, (place + float2(0.0, float(s * c.litRows))) * g.lit, 0.0);
         const float all = depth + lerp(v.x, v.y, t) + gone;
         sum += lamps->sunLight[s].rgb * exp(-kThrown * all * (1.0 - c.colour)) * g.sent.SampleLevel(g.linear, float2(angle[s], cloudSentAt(0.0, all).y), 0.0);
     }

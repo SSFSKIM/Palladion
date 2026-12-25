@@ -31,6 +31,7 @@
 #pragma once
 #include <array>
 #include <cstdint>
+#include <limits>
 #include <memory>
 #include <optional>
 #include <span>
@@ -511,8 +512,9 @@ struct Card {
   Hash leaf;
 };
 
-/// What a cloud is made of, in a space of its own: balls, each (1 - r^2)^2 thick, that add up to no more than one where they
-/// lie in each other.
+/// What a cloud is made of, in a space of its own: balls. Without billows each is (1 - r^2)^2 thick, and they add up to no
+/// more than one where they lie in each other. With them the balls give the cloud's common surface alone, and noise is
+/// eaten into it from there (shaders/view3d/cloud.slang).
 struct Cloud {
   struct Ball {
     std::array<float, 3> at{};
@@ -520,6 +522,10 @@ struct Cloud {
     bool operator==(const Ball&) const = default;
   };
   std::vector<Ball> balls;
+  float billow = 0;  // how large the largest billows are, in that space; 0: none
+  float wisp = 0;    // 0: round heads, 1: torn threads
+  float floor = -std::numeric_limits<float>::infinity();  // where all of it ends below, with billows
+  std::array<float, 3> seed{};  // which place of the noise, in its tiles
   Hash hash;  // cloud_hash's
 };
 
@@ -545,6 +551,7 @@ struct Density {
   std::array<float, 2> shape{};
   std::vector<Pose> pose;  // per shutter step
   std::shared_ptr<const Cloud> cloud;
+  bool lit = false;  // of a Cloud: the frame's lamps, sky and fill light it, and `color` is what of the light on it goes on, 1 of a white one
   std::uint32_t entity = 0;
 };
 

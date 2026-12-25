@@ -719,6 +719,8 @@ ir::Diagnostics validate_description(const FrameDescription& d, std::uint32_t sh
       if ((a.kind == Density::Kind::Cloud) != bool(a.cloud)) in.fail(at + ".cloud", "a cloud has its shape, and nothing else has one");
       if (a.cloud && (a.cloud->balls.empty() || !std::ranges::all_of(a.cloud->balls, [](const Cloud::Ball& b) { return b.radius > 0 && std::isfinite(b.radius) && std::isfinite(b.at[0] + b.at[1] + b.at[2]); })))
         in.fail(at + ".cloud", "a cloud is made of balls that have a size");
+      if (a.cloud && !(a.cloud->billow >= 0 && std::isfinite(a.cloud->billow) && a.cloud->wisp >= 0 && a.cloud->wisp <= 1)) in.fail(at + ".cloud", "its billows are of no size, or its threads outside 0 to 1");
+      if (a.lit && (!a.cloud || a.color[0] > 1 || a.color[1] > 1 || a.color[2] > 1)) in.fail(at + ".lit", "only a cloud is lit, and throws no more light on than it gets");
       if (a.kind == Density::Kind::Halo && !(a.shape[0] > 0)) in.fail(at + ".shape", "a halo without a core");
       if ((a.kind == Density::Kind::Cone || a.kind == Density::Kind::Shaft) && !(a.shape[0] > 0 && a.shape[0] <= 1)) in.fail(at + ".shape", "a cone's or a shaft's is over 0 and up to 1");
       if ((a.kind == Density::Kind::Cone || a.kind == Density::Kind::Shaft) && a.covers) in.fail(at + ".covers", "a cone and a shaft are light");

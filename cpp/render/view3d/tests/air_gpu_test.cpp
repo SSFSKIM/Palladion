@@ -6,8 +6,10 @@
 #include <cmath>
 #include <cstdlib>
 #include <cstring>
+#include <fstream>
 #include <map>
 #include <memory>
+#include <sstream>
 #include <numbers>
 #include <set>
 #include <thread>
@@ -504,6 +506,122 @@ TEST(AirGpu, WhatIsThinnerThanAPixelHoldsStill) {
     EXPECT_NEAR(lo, light, .07 * light);
     EXPECT_NEAR(hi, light, .07 * light);
     EXPECT_GT(dim, .7 * bright);
+  }
+}
+
+// ---- clouds that lamps light ----
+struct CloudShot {
+  scene::Cloud cloud;
+  float amount = 1;
+  scene::Vec3 colour{1, 1, 1};
+  D3 eye{0, 0, 10}, look{};
+  double fov = .6;
+  D3 sun_at{0, 0, 1};
+  scene::Vec3 sun{}, overhead{}, horizon{}, ground{}, background{};
+  U width = 160, height = 90;
+  float divide = 1;
+};
+std::shared_ptr<const scene::FrameDescription> describe(const CloudShot& s) {
+  const auto unit = [](D3 v) { return 1 / std::sqrt(v[0] * v[0] + v[1] * v[1] + v[2] * v[2]) * v; };
+  const auto cross = [](D3 a, D3 b) { return D3{a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]}; };
+  const D3 z = unit(s.eye + -1. * s.look), x = unit(cross({0, 0, 1}, z)), y = cross(z, x);
+  scene::DescriptionBuilder b;
+  scene::View v;
+  v.background = s.background;
+  v.frame_size = {8.f * float(s.width) / float(s.height), 8.f};
+  v.exposure_ev100 = float(-std::log2(1.2));
+  const double far = 100 * std::sqrt(s.eye[0] * s.eye[0] + s.eye[1] * s.eye[1] + s.eye[2] * s.eye[2]);
+  v.steps.push_back({{float(x[0]), float(y[0]), float(z[0]), 0, float(x[1]), float(y[1]), float(z[1]), 0, float(x[2]), float(y[2]), float(z[2]), 0, 0, 0, 0, 1},
+                     schema::Projection::Perspective, float(s.fov), 0, float(far * 1e-6), float(far)});
+  b.view(v);
+  b.light({{float(s.sun_at[0]), float(s.sun_at[1]), float(s.sun_at[2])}, s.sun, 1});
+  scene::Within<scene::SkyValue> sky;
+  sky.values = {{s.overhead, s.horizon, s.ground}};
+  b.sky(sky);
+  auto cloud = std::make_shared<scene::Cloud>(s.cloud);
+  cloud->hash = scene::cloud_hash(*cloud);
+  scene::Pose at = placed({}, {1, 1, 1});
+  scene::Density d = density(Kind::Cloud, true, kShown, s.colour, s.amount, at, s.divide);
+  d.cloud = cloud, d.lit = true;
+  b.density(d);
+  b.origin({s.eye[0], s.eye[1], s.eye[2]});
+  b.overlay_step({});
+  return b.finish();
+}
+// Its light and its cover, from what is seen of it over black and over white.
+void walked(Drawer& draw, CloudShot s, std::vector<std::array<float, 4>>& out) {
+  std::vector<std::uint8_t> over[2];
+  for (int k = 0; k < 2; ++k) {
+    s.background = {float(k), float(k), float(k)};
+    ASSERT_NO_FATAL_FAILURE(draw(describe(s), {.width = s.width, .height = s.height}, over[k]));
+  }
+  out.resize(std::size_t(s.width) * s.height);
+  for (std::size_t i = 0; i < out.size(); ++i) {
+    float left = 0;
+    for (std::size_t c = 0; c < 3; ++c) {
+      out[i][c] = float(linear(over[0][4 * i + c] / 255.));
+      left += float(linear(over[1][4 * i + c] / 255.)) - out[i][c];
+    }
+    out[i][3] = std::clamp(1 - left / 3, 0.f, 1.f);
+  }
+}
+// A white cloud under a sky that is the same on all sides takes and gives as much from everywhere, so nobody can see it: all the
+// light in it, once and many times thrown, comes to exactly that.
+TEST(AirGpu, NobodySeesAWhiteCloudInAnEvenSky) {
+  PLD_GPU_OPEN(dev, tk::options());
+  if (dev->deviceClass() != gpu::DeviceClass::VulkanCore) GTEST_SKIP() << "drawn on VulkanCore alone so far";
+  const Meshes meshes;
+  Drawer draw(*dev, meshes);
+  CloudShot s;
+  s.cloud.balls = {{{0, 0, .1f}, 1}, {{-1.15f, .1f, -.1f}, .75f}, {{1.1f, -.1f, -.05f}, .8f}, {{.35f, -.3f, .75f}, .7f}};
+  s.cloud.billow = .45f, s.cloud.floor = -.55f, s.amount = 40;
+  s.eye = {0, -9, .3}, s.look = {0, 0, .2}, s.fov = .45;
+  s.overhead = s.horizon = s.ground = {.2f, .2f, .2f};
+  const float code = float(srgb(.2));
+  s.background = {code, code, code};
+  std::vector<std::uint8_t> got;
+  ASSERT_NO_FATAL_FAILURE(draw(describe(s), {.width = s.width, .height = s.height}, got));
+  const double even = 255 * srgb(.2);
+  double sum = 0, most = 0;
+  for (std::size_t i = 0; i < got.size(); i += 4) {
+    const double off = got[i + 1] - even;
+    sum += off * off, most = std::max(most, std::fabs(off));
+  }
+  std::printf("[air] a white cloud in an even sky: rms %.2f of 255, at most %.1f\n", std::sqrt(sum / double(got.size() / 4)), most);
+  EXPECT_LT(std::sqrt(sum / double(got.size() / 4)), 1.5);
+  EXPECT_LT(most, 8);
+}
+// Scenes of the study (docs/doperpowers/ledgers/2026-12-25-clouds), for a look and its numbers: PLD_CLOUD_SCENES names their files.
+TEST(AirGpu, CloudsOfTheStudy) {
+  const char* files = std::getenv("PLD_CLOUD_SCENES");
+  if (!files) GTEST_SKIP() << "for a look, where PLD_CLOUD_SCENES names scenes";
+  PLD_GPU_OPEN(dev, tk::options());
+  const Meshes meshes;
+  Drawer draw(*dev, meshes);
+  std::istringstream names(files);
+  for (std::string name; names >> name;) {
+    std::ifstream in(name);
+    CloudShot s;
+    const auto v3 = [&](auto& v) { in >> v[0] >> v[1] >> v[2]; };
+    in >> s.fov >> s.amount >> s.cloud.billow >> s.cloud.wisp >> s.cloud.floor;
+    v3(s.eye), v3(s.look), v3(s.colour), v3(s.sun_at), v3(s.sun), v3(s.overhead), v3(s.horizon), v3(s.ground);
+    std::size_t n = 0;
+    in >> n;
+    ASSERT_TRUE(in && n) << name;
+    s.cloud.balls.resize(n);
+    for (auto& b : s.cloud.balls) v3(b.at), in >> b.radius;
+    constexpr float kDim = .25f;  // so that the brightest of it is no more than white
+    for (auto* v : {&s.sun, &s.overhead, &s.horizon, &s.ground})
+      for (float& c : *v) c *= kDim;
+    if (const char* w = std::getenv("PLD_CLOUD_WIDTH")) s.width = U(std::atoi(w)), s.height = s.width * 9 / 16;
+    if (const char* d = std::getenv("PLD_CLOUD_DIVIDE")) s.divide = float(std::atof(d));
+    std::vector<std::array<float, 4>> out;
+    ASSERT_NO_FATAL_FAILURE(walked(draw, s, out)) << name;
+    std::ofstream file(name + ".gpu", std::ios::binary);
+    for (auto& p : out)
+      for (std::size_t c = 0; c < 3; ++c) p[c] /= kDim;
+    const U head[2] = {s.width, s.height};
+    file.write(reinterpret_cast<const char*>(head), sizeof head), file.write(reinterpret_cast<const char*>(out.data()), std::streamsize(out.size() * sizeof out[0]));
   }
 }
 

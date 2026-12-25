@@ -217,13 +217,14 @@ Hash cloud_hash(const Cloud& c, Bytes* preimage) {
   Encoder e(kCloudDomain, preimage);
   e.count(c.balls);
   for (const Cloud::Ball& b : c.balls) e.f32s(b.at).f32(b.radius);
+  if (c.billow > 0) e.f32(c.billow).f32(c.wisp).f32(c.floor).f32s(c.seed);
   return e.done();
 }
 namespace {
 void put_density(Encoder& e, const Density& d) {
   e.u8(std::uint8_t(d.kind)).u8(d.covers).u8(std::uint8_t(d.domain)).f32s(d.color).f32(d.amount).f32s(d.shape).count(d.pose);
   for (const Pose& p : d.pose) e.f32s(p.turn).raw(p.at.data(), sizeof p.at);
-  if (d.cloud) e.hash(d.cloud->hash);
+  if (d.cloud) e.hash(d.cloud->hash).u8(d.lit);
 }
 }  // namespace
 Hash clouds_hash(const Scene3& s) {
@@ -231,6 +232,17 @@ Hash clouds_hash(const Scene3& s) {
   e.raw(s.origin.data(), sizeof s.origin);
   for (const Density& d : s.densities)
     if (d.kind == Density::Kind::Cloud) put_density(e, d);
+  return e.done();
+}
+Hash clouds_light_hash(const Scene3& s, std::size_t step) {
+  Encoder e(kCloudsLightDomain, nullptr);
+  for (const Density& d : s.densities) {
+    if (d.kind != Density::Kind::Cloud || !d.lit) continue;
+    const Pose& p = d.pose.size() == 1 ? d.pose[0] : d.pose.at(step);
+    e.hash(d.cloud->hash).f32s(d.color).f32(d.amount).f32s(p.turn).raw(p.at.data(), sizeof p.at);
+  }
+  e.hash(light_step_hash(s, step));
+  if (std::ranges::any_of(s.lamps, [](const Lamp& l) { return l.kind == schema::LightKind::Rectangle; })) e.raw(s.origin.data(), sizeof s.origin);  // its place is seen from there
   return e.done();
 }
 Hash cloud_shapes_hash(const Scene3& s) {

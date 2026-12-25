@@ -32,8 +32,8 @@ uint3 coarse(Cloud c) { return (c.lit + 1u) / 2u; }
 // Of each cell: how thick it is; then for each sun the optical depth toward it; then what comes from the panels, three.
 float* reachOf(Cloud c, uint sun) { return g.work + count(c.lit) * (1u + sun); }
 float* panelsOf(Cloud c) { return g.work + count(c.lit) * (1u + c.suns); }
-// Of each coarse one: how much of a line a cell takes; the share of all ways on which light leaves; what comes in; what is there.
-float* coarseOf(Cloud c) { return panelsOf(c) + (g.head->lamps.panels != 0u ? 3u * count(c.lit) : 0u); }
+// Of each coarse one: what comes in; how thick it is; what is there; the share of all ways on which light leaves.
+float* coarseOf(Cloud c) { return g.work + (count(c.lit) * (1u + c.suns + (g.head->lamps.panels != 0u ? 3u : 0u)) + 3u & ~3u); }
 
 float3 taken(Cloud c) { return cloudTaken(c); }
 // And what of that is thrown on.
@@ -149,7 +149,7 @@ float3 direct(Cloud c, uint i) {  // what comes to a cell from the lamps
 }
 
 // ---- the spread, on a grid half as fine ----
-struct Coarse { float thick, open; float3 in, light; };  // eight floats
+struct Coarse { float3 in; float thick; float3 light; float open; };  // eight floats
 Coarse* coarseCells(Cloud c) { return (Coarse*)coarseOf(c); }
 [shader("compute")]
 [numthreads(4, 4, 4)]
