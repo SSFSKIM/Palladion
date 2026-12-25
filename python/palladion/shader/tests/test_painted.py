@@ -100,6 +100,35 @@ def test_what_it_does_not_have_is_said():
         many.color
     with pytest.raises(ValueError):
         one.set(count=3)
+    with pytest.raises(ValueError, match="first of `colors`"):
+        many.set(shade=pl.RED)
+    with pytest.raises(ValueError, match="the shade's is the first"):
+        pl.PaintedMaterial(FIVE, shade=pl.RED)
+
+
+CLAY = """import palladion.shader;
+struct Clay : ISurfaceMaterial {
+    struct Params { [Color] float3 base; };  // at.base is another's
+    static const uint reads = 0;
+    static Material eval(Params p, MaterialPoint at) { return metalRough(p.base, 0.0, 0.5); }
+};
+struct Own : ISurfaceMaterial {
+    struct Params { float rough; };
+    static const uint reads = 0;
+    static Material eval(Params p, MaterialPoint here) { if (p.rough > 0.0) { return metalRough(here.base, 0.0, 0.5); } return metalRough(0.5, 0.0, 0.5); }
+};
+"""
+
+
+def test_a_surface_keeps_its_colour_where_its_shader_reads_it_and_only_there(tmp_path):
+    (tmp_path / "clay.slang").write_text(CLAY)
+    clay, own = pl.ShaderMaterial(tmp_path / "clay.slang", "Clay", values={"base": pl.RED}), pl.ShaderMaterial(tmp_path / "clay.slang", "Own", rough=.5)
+    assert np.allclose(pl.Sphere(material=clay).node.base_color, srgb_to_linear(pl.RED))
+    ball = pl.Sphere(color=pl.GREEN, material=own)
+    ball.set_color(pl.BLUE)
+    assert np.allclose(ball.node.base("base_color"), srgb_to_linear(pl.BLUE))
+    with pytest.raises(DiagnosticError, match="color= beside"):
+        pl.Sphere(material=clay).set_color(pl.BLUE)
 
 
 def test_a_copy_goes_its_own_way():

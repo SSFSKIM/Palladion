@@ -135,15 +135,16 @@ public MaterialPoint readMaterialPoint(uint* from, uint reads, MaterialView* vie
     return completed(at, *view, look);
 }
 
-// ---- What arrives at a point of a painted surface: 6 words, and 4 for each lamp that its shader names ----------------------
+// ---- What arrives at a point of a painted surface: 7 words, and 4 for each lamp that its shader names ----------------------
 
-public uint arrivingWords(uint lamps) { return 6u + 4u * lamps; }
+public uint arrivingWords(uint lamps) { return 7u + 4u * lamps; }
 // `at`'s lights as the frame has them, exposed; the lamps' `facing` is not written.
 public void writeArriving(uint* to, uint lamps, Arriving at) {
     to[0] = halves(at.together.value, at.together.slope.x), to[1] = halves(at.together.slope.y, at.open.value), to[2] = halves(at.open.slope.x, at.open.slope.y);
     to[3] = sharedExponent(at.around), to[4] = sharedExponent(at.rest), to[5] = sharedExponent(at.highlight);
+    to[6] = sharedExponent(at.unshaded);
     for (uint k = 0u; k < lamps; ++k) {
-        uint* l = to + (6u + 4u * k);
+        uint* l = to + (7u + 4u * k);
         const ArrivingLamp lamp = at.lamps[k];
         l[0] = halves(lamp.arrives.value, lamp.arrives.slope.x), l[1] = halves(lamp.arrives.slope.y, 0.0);
         l[2] = sharedExponent(lamp.light), l[3] = octahedral(lamp.toLamp);
@@ -160,7 +161,7 @@ public Arriving nothingArrives() {
     const ArrivingLamp none = { Amount(0.0), Amount(0.0), 0.0, 0.0 };
     [ForceUnroll] for (uint k = 0u; k < kMostLamps; ++k) o.lamps[k] = none;
     o.together = o.open = Amount(0.0);
-    o.around = o.rest = o.highlight = 0.0;
+    o.around = o.rest = o.highlight = o.unshaded = 0.0;
     return o;
 }
 public Arriving readArriving(uint* from, uint lamps, MaterialNormals n, float exposure) {
@@ -169,8 +170,9 @@ public Arriving readArriving(uint* from, uint lamps, MaterialNormals n, float ex
     const float back = exposure > 0.0 ? 1.0 / exposure : 0.0;
     at.together = Amount(a.x, float2(a.y, b.x)), at.open = Amount(b.y, c);
     at.around = fromSharedExponent(from[3]) * back, at.rest = fromSharedExponent(from[4]) * back, at.highlight = fromSharedExponent(from[5]) * back;
+    at.unshaded = fromSharedExponent(from[6]) * back;
     for (uint k = 0u; k < lamps; ++k) {
-        uint* l = from + (6u + 4u * k);
+        uint* l = from + (7u + 4u * k);
         const float2 share = fromHalves(l[0]);
         const float3 to = fromOctahedral(l[3]);
         at.lamps[k].arrives = Amount(share.x, float2(share.y, fromHalves(l[1]).x));

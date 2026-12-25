@@ -301,13 +301,32 @@ class ShaderMaterial(_Shader):
             raise ValueError(f"{cls}(lamps=...): up to four lamps, each once")
         super().__init__(file, type_name, values, fields, key=key, material=True, lamps=lamps)
         # Whether it reads the surface's own `color=` (MaterialPoint.base), which then stays the surface's to say.
-        self.__dict__.setdefault("_own", any(re.search(r"\.\s*base\b", text) for _, text in self.node.source))
+        self.__dict__.setdefault("_own", _reads_base([text for _, text in self.node.source], type_name))
 
     @property
     def _bounces(self) -> list[tuple]:
         """The colours, sRGB, whose mean the light that it throws back has; none: the surface's own."""
         given = [self.fields[name][0].node.base("value")[:3] for name, kind in self._kinds.items() if kind == "colour"]
         return [c for c in given if not any(isinstance(v, Expr) for v in c)]
+
+
+def _reads_base(texts, type_name: str) -> bool:
+    """Whether the material `type_name` of these Slang files reads its point's `base`, by itself or by a function that they hold."""
+    for text in texts:
+        text = re.sub(r"//[^\n]*|/\*.*?\*/", " ", text, flags=re.S)
+        for other in reversed(list(re.finditer(r"\bstruct\s+(\w+)\s*:\s*(?:ISurfaceMaterial|IPaintedSurface)\b[^{]*", text))):
+            if other[1] != type_name:
+                depth, end = 0, other.end()
+                while end < len(text):
+                    depth += {"{": 1, "}": -1}.get(text[end], 0)
+                    end += 1
+                    if depth == 0:
+                        break
+                text = text[:other.start()] + text[end:]
+        points = set(re.findall(r"\bMaterialPoint\s+(\w+)", text))
+        if points and re.search(rf"\b(?:{'|'.join(points)})\s*\.\s*base\b", text):
+            return True
+    return False
 
 
 _PAINTED = Path(__file__).with_name("painted.slang")
@@ -322,7 +341,7 @@ class PaintedMaterial(ShaderMaterial):
         wall.set(material=P.PaintedMaterial("#c79db4", lamp=sun, shade="#463e73"))
         wall.set(material=P.PaintedMaterial(["#6a5c90", "#8f7cab", "#c79db4", "#ffd9a6", "#ffeec4"], edges=[.10, .36, .62, .93], lamp=sun))
 
-    From one colour the others follow: its shade, which goes towards `shade`, the seam where light turns, light and hot light,
+    From one colour the others follow: its shade, which goes towards `shade` ("#463e73" unsaid), the seam where light turns, light and hot light,
     as in a drawing under a lamp (`set_light`). Without a colour it is the surface's own `color=`. A list of two to eight is all
     of them, the deepest shade first.
 
@@ -335,17 +354,19 @@ class PaintedMaterial(ShaderMaterial):
     is `unlit`. Each of them and each number is an attribute, and is set and animated as a `ShaderEffect`'s fields are:
     `wall.material.animate.set(fill=.4)`."""
 
-    def __init__(self, color=None, *, lamp=None, shade="#463e73", edges=None, softness: float = .07, fill: float = .2, grain: float = 0.0,
+    def __init__(self, color=None, *, lamp=None, shade=None, edges=None, softness: float = .07, fill: float = .2, grain: float = 0.0,
                  key: str | None = None):
         many = isinstance(color, (list, tuple)) and not (len(color) in (3, 4) and all(map(_number, color)))
         colors = list(color) if many else [] if color is None else [color]
         if many and not 2 <= len(colors) <= _COLOURS:
             raise ValueError(f"PaintedMaterial({len(colors)} colours): one colour, or a list of 2 to {_COLOURS}")
+        if many and shade is not None:
+            raise ValueError("PaintedMaterial(shade=...): several colours are all that it has: the shade's is the first")
         self.__dict__.update(_many=len(colors) if many else 0, _own=not colors)  # how many are its own; the surface's `color=`
         if edges is None:
             edges = [k / len(colors) for k in range(1, len(colors))] if many else [.22, .36, .84]
         super().__init__(_PAINTED, "Painted" if lamp is None else "PaintedByLamp", lamps=() if lamp is None else lamp, key=key, values={
-            "colors": self._padded("colors", colors), "count": len(colors), "edges": self._padded("edges", edges), "shade": color_of(shade),
+            "colors": self._padded("colors", colors), "count": len(colors), "edges": self._padded("edges", edges), "shade": color_of("#463e73" if shade is None else shade),
             "softness": softness, "fill": fill, "grain": grain})
 
     def _padded(self, name: str, given) -> list:
@@ -366,6 +387,8 @@ class PaintedMaterial(ShaderMaterial):
             raise ValueError(f"set(colors={len(value)} of them): it was made with {self._many}")
         elif name in ("color", "count", "colors") and not (name == "colors" and self._many):
             raise ValueError(f"set({name}=...): a material made of " + ("several colours has `colors`" if self._many else "the surface's own colour has none"))
+        elif name == "shade" and self._many:
+            raise ValueError("set(shade=...): a material made of several colours has its shade's as the first of `colors`")
         super()._set_field(name, self._padded(name, value) if name in ("colors", "edges") else color_of(value) if name == "shade" else value)
 
     def value(self, name: str):

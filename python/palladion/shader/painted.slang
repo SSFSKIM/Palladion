@@ -65,7 +65,7 @@ struct Painted : IPaintedSurface {
     typealias Params = Look;
     static const uint reads = 0u;
     static const uint lamps = 0u;
-    static Answer eval(Look p, MaterialPoint at, Arriving light) { return painted(p, at, light, light.together.held(0.0, 1.0), light.rest); }
+    static Answer eval(Look p, MaterialPoint at, Arriving light) { return painted(p, at, light, light.together.held(0.0, 1.0), light.rest + 0.15 * light.unshaded); }
 }
 struct PaintedByLamp : IPaintedSurface {
     typealias Params = Look;

@@ -655,6 +655,8 @@ public struct Arriving {
     public float3 around;     // what a white matte surface sends of the sky and the fill
     public float3 rest;       // and of all lamps that are not named, their shadows and angles in it
     public float3 highlight;  // what the surface mirrors of all lamps, by its own metal and roughness
+    public float3 unshaded;   // `rest` as if nothing stood between and each lamp shone on the surface square: a colour of light that
+                              // no shadow's edge changes
 }
 
 // Five colours by how light a place is, each going over into the next at one of `edges`, within `width` (step()). They are mixed

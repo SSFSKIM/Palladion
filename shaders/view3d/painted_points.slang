@@ -5,7 +5,7 @@
 #include "arriving.slang"
 
 static const uint kNoLamp = 255u;
-static const uint kUsesTogether = 1u << 16, kUsesOpen = 1u << 17, kUsesAround = 1u << 18, kUsesRest = 1u << 19, kUsesHighlight = 1u << 20;
+static const uint kUsesTogether = 1u << 16, kUsesOpen = 1u << 17, kUsesAround = 1u << 18, kUsesRest = 1u << 19, kUsesHighlight = 1u << 20, kUsesUnshaded = 1u << 21;
 
 float luminanceOf(float3 v) { return dot(v, kBright); }
 Lamp* lampsOf(Lit* lit) { return (Lamp*)(lit->camera + 1); }
@@ -36,6 +36,7 @@ Arriving arrivingAt(Lit* lit, int2 p, Surface s, MaterialPoint at, uint uses, ui
         const uint4 which = uint4(named, named >> 8, named >> 16, named >> 24) & 255u;
         const bool named_here = any(which == k);
         mine |= named_here ? 1u << k : 0u;
+        if (!named_here) o.unshaded += light;
         if (!named_here && (falls <= 0.0 || (uses & kUsesTogether) == 0u)) continue;
         const Amount share = lampShare(lit, p, s, k);
         if (falls > 0.0) {
