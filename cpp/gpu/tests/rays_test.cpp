@@ -279,6 +279,243 @@ TEST(Rays, AMisuseIsRefusedByName) {
     }
 }
 
+// ---- Clusters -----------------------------------------------------------------------------------------------------------
+
+const ClusterDesc kTemplates{.work = ClusterWork::Templates, .count = 3, .triangles = 8, .vertices = 9},
+    kFill{.work = ClusterWork::Fill, .count = 3, .triangles = 8, .vertices = 9, .fastBuild = true},
+    kUnder{.work = ClusterWork::Bottom, .count = 1, .clusters = 3, .fastBuild = true};
+
+// A shape of three clusters of its frame: the passes that name where things go, that write what tells how to make them,
+// that make templates, clusters and the structure over them, and that ask it, with each pass's uses in this order.
+struct Clusters {
+    Device& d;
+    ClusterSizes t = d.clusterSizes(kTemplates), f = d.clusterSizes(kFill), b = d.clusterSizes(kUnder);
+    uint64_t each = d.facts().rays.instanceBytes;
+    StructureSizes top = d.structureSizes(kTop);
+    Builder g;
+    uint32_t templates, filled, bottom, set, names, lists, points, scratch, out;
+    explicit Clusters(Device& d) : d(d) {
+        templates = g.structure(3 * t.each), filled = g.structure(3 * f.each), bottom = g.structure(std::max<uint64_t>(b.each, 512)), set = g.structure(top.structure);
+        names = g.recorded(4 * each), lists = g.scratch(1024), points = g.scratch(1024);
+        scratch = g.scratch(std::max({t.scratch, f.scratch, b.scratch, top.build})), out = g.scratch(1024);
+        const uint32_t told = kStageStructure | kStageIndirect;
+        g.compute({{lists, W, kStageCompute}, {points, W, kStageCompute}});
+        g.build({{templates, W, kStageStructure}, {scratch, W, kStageStructure}, {lists, R, told}, {points, R, kStageStructure}});
+        g.build({{filled, W, kStageStructure}, {scratch, W, kStageStructure}, {lists, R, told}, {points, R, kStageStructure}, {templates, R, kStageStructure}});
+        g.build({{bottom, W, kStageStructure}, {scratch, W, kStageStructure}, {lists, R, told}, {filled, R, kStageStructure}});
+        g.build({{set, W, kStageStructure}, {bottom, R, kStageStructure}, {scratch, W, kStageStructure}, {names, R, kStageStructure}});
+        g.compute({{set, R, kStageCompute}, {bottom, R, kStageCompute}, {filled, R, kStageCompute}, {out, W, kStageCompute}});
+    }
+    StructurePlace of(uint32_t use, uint64_t bytes) const { return {use, 0, bytes, true}; }
+    void make(PassEncoder* e, uint32_t pass, const std::function<void(ClusterBuild&)>& change = {}) {
+        const ClusterDesc* const what[] = {nullptr, &kTemplates, &kFill, &kUnder};
+        const StructurePlace into[1] = {of(0, pass == 1 ? 3 * t.each : pass == 2 ? 3 * f.each : b.each)};
+        const StructurePlace from[1] = {pass == 2 ? of(4, 3 * t.each) : of(3, 3 * f.each)};
+        ClusterBuild one[1];
+        one[0].desc = what[pass];
+        one[0].records = BuildSource::slot(2), one[0].count = BuildSource::slot(2, 512), one[0].places = BuildSource::slot(2, 256);
+        one[0].into = into, one[0].scratch = 1;
+        if (pass > 1) one[0].from = from;
+        if (change) change(one[0]);
+        e->buildClusters(one);
+    }
+    void over(PassEncoder* e, bool clusters = true) {
+        Instance in[1];
+        in[0].structure = {1, 0, b.each, clusters};
+        e->buildTop({&kTop, 0, 2, 0, 3, 0, in, 0, {}});
+    }
+    std::shared_ptr<Recording> run(const std::function<bool(PassEncoder*, uint32_t)>& instead = {}) {
+        const PassGraph graph = g.build();
+        auto r = d.record(d.admit(d.frameBudget(), d.need(graph)).frame, graph);
+        EXPECT_EQ(r->state(), RecordingState::Recording) << r->refusal();
+        each_(*r, graph, instead);
+        return r;
+    }
+    void each_(Recording& r, const PassGraph& graph, const std::function<bool(PassEncoder*, uint32_t)>& instead) {
+        gpu::each(r, graph, [&](PassEncoder* e, uint32_t p) {
+            if (instead && instead(e, p)) return;
+            if (p >= 1 && p <= 3) make(e, p);
+            else if (p == 4) over(e);
+        });
+    }
+};
+
+TEST(Clusters, ADeviceWithoutThemRefusesByName) {
+    Fixture apple(DeviceClass::AppleTile), closed(DeviceClass::VulkanCore, false);
+    EXPECT_FALSE(apple.d().facts().rays.clusters.enabled || closed.d().facts().rays.clusters.enabled);
+    EXPECT_EQ(apple.d().clusterSizes(kFill).refusal, "the device has no structures over clusters (DeviceFacts::rays.clusters)");
+    EXPECT_EQ(closed.d().clusterSizes(kFill).refusal, rayRefusal(closed.d().facts()));
+    Builder g;
+    const uint32_t s = g.structure();
+    g.build({{s, W, kStageStructure}, {g.scratch(), W, kStageStructure}});
+    auto r = apple.d().record(apple.admit(), g.build());
+    each(*r, g.build(), [&](PassEncoder* e, uint32_t) {
+        ClusterBuild one[1];
+        one[0].desc = &kFill;
+        e->buildClusters(one);
+    });
+    EXPECT_NE(r->refusal().find("no structures over clusters"), std::string::npos) << r->refusal();
+}
+
+TEST(Clusters, SizesOfWhatCannotBeMadeAreRefusedByName) {
+    Fixture f;
+    const auto why = [&](ClusterDesc d) {
+        const ClusterSizes z = f.d().clusterSizes(d);
+        if (!z.refusal.empty()) EXPECT_EQ(z.each + z.scratch + z.measure, 0u);
+        return z.refusal;
+    };
+    EXPECT_EQ(why(kTemplates) + why(kFill) + why(kUnder), "");
+    EXPECT_EQ(why({.work = ClusterWork::Build, .count = 1, .triangles = 256, .vertices = 256}), "");
+    EXPECT_NE(why({.count = 0, .triangles = 1, .vertices = 3}).find("nothing to make"), std::string::npos);
+    EXPECT_NE(why({.count = 1, .triangles = 0, .vertices = 3}).find("no triangles"), std::string::npos);
+    EXPECT_NE(why({.count = 1, .triangles = 257, .vertices = 3}).find("more than the device's 256"), std::string::npos);
+    EXPECT_NE(why({.count = 1, .triangles = 1, .vertices = 257}).find("more than the device's"), std::string::npos);
+    EXPECT_NE(why({.count = 1, .triangles = 1, .vertices = 3, .geometry = 1u << 24}).find("a geometry index of"), std::string::npos);
+    EXPECT_NE(why({.count = 1u << 25, .triangles = 256, .vertices = 256}).find("32 bits"), std::string::npos);
+    EXPECT_NE(why({.work = ClusterWork::Bottom, .count = 1}).find("over no clusters"), std::string::npos);
+    EXPECT_NE(why({.work = ClusterWork::Bottom, .count = 1, .triangles = 1, .clusters = 4}).find("is given triangles"), std::string::npos);
+    EXPECT_NE(why({.work = ClusterWork::Fill, .count = 1, .triangles = 1, .vertices = 3, .clusters = 4}).find("is given clusters"), std::string::npos);
+    const ClusterFacts& c = f.d().facts().rays.clusters;
+    EXPECT_EQ(f.d().clusterSizes(kTemplates).each % c.templateAlign + f.d().clusterSizes(kFill).each % c.clusterAlign + f.d().clusterSizes(kUnder).each % c.bottomAlign, 0u);
+}
+
+TEST(Clusters, AFramesPassesMakeThemAndRaysAskThem) {
+    Fixture f;
+    Clusters c(f.d());
+    auto r = c.run();
+    EXPECT_TRUE(f.submit(r)) << r->refusal();
+    f.t->completeAll();
+    EXPECT_EQ(f.d().errorCount(), 0u);
+    // Sizes alone: nothing is made and no place is read.
+    Builder g;
+    const uint32_t lists = g.scratch(1024), t = g.structure(3 * c.t.each);
+    g.compute({{lists, W, kStageCompute}});
+    g.build({{t, W, kStageStructure}, {g.scratch(c.t.scratch), W, kStageStructure}, {lists, R, kStageStructure | kStageIndirect}}, kPassBuildPinned);
+    g.build({{t, R, kStageStructure}, {g.readback(64), W, kStageStructure}, {lists, R, kStageStructure | kStageIndirect}, {g.scratch(c.f.measure), W, kStageStructure}});
+    auto m = f.d().record(f.admit(), g.build());
+    each(*m, g.build(), [&](PassEncoder* e, uint32_t p) {
+        if (p == 1) c.make(e, 1);
+        if (p != 2) return;
+        const StructurePlace from[1] = {c.of(0, 3 * c.t.each)};
+        ClusterBuild one[1];
+        one[0].desc = &kFill, one[0].records = BuildSource::slot(2), one[0].sizes = ClusterBuild::Sizes{1, 4}, one[0].from = from, one[0].scratch = 3;
+        e->buildClusters(one);
+    });
+    EXPECT_EQ(m->refusal(), "");
+}
+
+TEST(Clusters, AMisuseIsRefusedByName) {
+    static const StructurePlace unsaid[1] = {{0, 0, 256}}, past[1] = {{0, 256, 1u << 20, true}}, askew[1] = {{0, 64, 256, true}},
+                                unread[1] = {{0, 0, 256, true}};
+    struct Case {
+        const char* says;
+        uint32_t pass;
+        std::function<void(ClusterBuild&)> change;
+    };
+    const Case cases[] = {
+        {"build 0 has no description", 1, [](ClusterBuild& b) { b.desc = nullptr; }},
+        {"clusters of no triangles", 1, [](ClusterBuild& b) { static const ClusterDesc none{.count = 1}; b.desc = &none; }},
+        {"says nothing of where its places lie", 1, [](ClusterBuild& b) { b.into = {}; }},
+        {"asks for sizes and says where to build", 1, [](ClusterBuild& b) { b.sizes = ClusterBuild::Sizes{1, 0}; }},
+        {"says nothing of where they lie", 2, [](ClusterBuild& b) { b.from = {}; }},
+        {"reads neither templates nor clusters", 1, [](ClusterBuild& b) { b.from = unread; }},
+        {"a place that does not say it holds clusters", 1, [](ClusterBuild& b) { b.into = unsaid; }},
+        {", is not within slot", 1, [](ClusterBuild& b) { b.into = past; }},
+        {"place 0 is at 64 of slot", 1, [](ClusterBuild& b) { b.into = askew; }},
+        {"which the pass does not read", 2, [](ClusterBuild& b) { b.from = unread; }},
+        {"build 0's records: 216 bytes at 1000 run past", 1, [](ClusterBuild& b) { b.records.offset = 1000; }},
+        {"where the command reads it", 1, [](ClusterBuild& b) { b.records = BuildSource::slot(3); }},
+        {"build 0's count: offset 2", 1, [](ClusterBuild& b) { b.count->offset = 2; }},
+        {"build 0's places: offset 1020", 1, [](ClusterBuild& b) { b.places.offset = 1020; }},
+        {"build 0's scratch: slot", 1, [](ClusterBuild& b) { b.scratch = 0; }},
+        {"is not a multiple of 256", 1, [](ClusterBuild& b) { b.scratchOffset = 128; }},
+        {"no Write of a byte slot at kStageStructure", 2, [](ClusterBuild& b) { b.into = {}, b.sizes = ClusterBuild::Sizes{2, 0}; }},
+        {"sizes: 12 bytes at", 2, [](ClusterBuild& b) { b.into = {}, b.sizes = ClusterBuild::Sizes{1, 1u << 20}; }},
+        {"overlap, and nothing orders its builds", 2, [](ClusterBuild& b) { b.into = {}, b.sizes = ClusterBuild::Sizes{1, 0}; }},
+    };
+    for (const Case& c : cases) {
+        Fixture f;
+        Clusters w(f.d());
+        auto r = w.run([&](PassEncoder* e, uint32_t p) {
+            if (p != c.pass) return false;
+            w.make(e, p, c.change);
+            return true;
+        });
+        EXPECT_EQ(r->state(), RecordingState::Refused) << c.says;
+        EXPECT_NE(r->refusal().find(c.says), std::string::npos) << "want '" << c.says << "': " << r->refusal();
+        EXPECT_EQ(f.d().errorCount(), 1u) << c.says << ": counted once";
+    }
+    // What the calls for structures of triangles say of one over clusters.
+    const auto other = [](const char* says, uint32_t pass, const std::function<void(Clusters&, PassEncoder*)>& what) {
+        Fixture f;
+        Clusters w(f.d());
+        auto r = w.run([&](PassEncoder* e, uint32_t p) { return p == pass && (what(w, e), true); });
+        EXPECT_NE(r->refusal().find(says), std::string::npos) << "want '" << says << "': " << r->refusal();
+    };
+    other("nothing refits, measures or compacts", 3, [](Clusters& w, PassEncoder* e) {
+        const TriangleData tri[1] = {{BuildSource::slot(2), BuildSource::slot(2), {}}};
+        static const StructureDesc small{.triangles = {{.vertices = 3, .triangles = 1, .stride = 12}}};
+        const BottomBuild one[1] = {{&small, tri, w.of(0, 512), {}, 1, 0}};
+        e->buildBottom(one);
+    });
+    other("buildClusters: ", 0, [](Clusters& w, PassEncoder* e) { w.make(e, 1); });
+}
+
+// A structure over clusters holds their addresses: the slots that they lie in are asked for as those that a top-level one names.
+TEST(Clusters, RaysReadTheSlotsOfTheClustersToo) {
+    for (bool read : {true, false}) {
+        Fixture f;
+        Clusters c(f.d());
+        Builder& g = c.g;
+        const uint32_t more = g.scratch(256);
+        if (read) g.compute({{c.set, R, kStageCompute}, {c.bottom, R, kStageCompute}, {c.filled, R, kStageCompute}, {more, W, kStageCompute}});
+        else g.compute({{c.set, R, kStageCompute}, {c.bottom, R, kStageCompute}, {more, W, kStageCompute}});
+        auto r = c.run([&](PassEncoder* e, uint32_t p) {
+            if (p == 6) EXPECT_NE(e->handle(0), 0u);
+            return false;
+        });
+        EXPECT_EQ(f.submit(r), read);
+        if (read) EXPECT_EQ(r->refusal(), "");
+        else EXPECT_NE(r->refusal().find("which names clusters in slot 1: the pass does not Read them"), std::string::npos) << r->refusal();
+    }
+    // Written again after the structure over them was built.
+    Fixture f;
+    Clusters c(f.d());
+    c.g.build({{c.filled, W, kStageStructure}, {c.scratch, W, kStageStructure}, {c.lists, R, kStageStructure | kStageIndirect}, {c.points, R, kStageStructure}, {c.templates, R, kStageStructure}});
+    c.g.compute({{c.set, R, kStageCompute}, {c.bottom, R, kStageCompute}, {c.filled, R, kStageCompute}, {c.g.scratch(256), W, kStageCompute}});
+    auto r = c.run([&](PassEncoder* e, uint32_t p) {
+        if (p == 6) c.make(e, 2);
+        return p >= 6;
+    });
+    EXPECT_FALSE(f.submit(r));
+    EXPECT_NE(r->refusal().find("which names clusters in slot 1: pass 6 wrote that slot since"), std::string::npos) << r->refusal();
+}
+
+// Kept structures over kept clusters, asked by a later graph, and a product's.
+TEST(Clusters, AProductsStructureIsOverProductsOnly) {
+    Fixture f;
+    Device& d = f.d();
+    const ClusterSizes z = d.clusterSizes(kUnder), c = d.clusterSizes(kFill);
+    auto product = f.structureProduct("shape", z.each);
+    Builder g;
+    const uint32_t made = g.structureProduct(true, z.each), under = g.structure(3 * c.each), scratch = g.scratch(std::max(z.scratch, c.scratch)), lists = g.scratch(1024);
+    g.compute({{lists, W, kStageCompute}});
+    g.build({{under, W, kStageStructure}, {scratch, W, kStageStructure}});
+    g.build({{made, W, kStageStructure}, {scratch, W, kStageStructure}, {lists, R, kStageStructure | kStageIndirect}, {under, R, kStageStructure}});
+    Bindings bind;
+    bind.slots.resize(4);
+    bind.slots[made].product = product;
+    auto r = d.record(f.admit(), g.build(), bind);
+    each(*r, g.build(), [&](PassEncoder* e, uint32_t p) {
+        if (p != 2) return;
+        const StructurePlace into[1] = {{0, 0, z.each, true}}, from[1] = {{3, 0, 3 * c.each, true}};
+        ClusterBuild one[1];
+        one[0].desc = &kUnder, one[0].records = BuildSource::slot(2), one[0].places = BuildSource::slot(2, 256), one[0].into = into, one[0].from = from, one[0].scratch = 1;
+        e->buildClusters(one);
+    });
+    EXPECT_NE(r->refusal().find("a product's structure is over clusters in slot 1, which is the frame's own"), std::string::npos) << r->refusal();
+}
+
 // ---- What a top-level structure names, by identity ----------------------------------------------------------------------
 
 // One frame's graph that asks rays of the kept top-level product `top`, binding `bottom` beside it (none: left out).

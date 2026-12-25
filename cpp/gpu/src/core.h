@@ -915,6 +915,8 @@ struct StructureView {
     SlotView slot;
     uint64_t offset = 0, bytes = 0;
     bool top = false;
+    bool clusters = false;  // StructurePlace::clusters: named by its address, with no object of the API's
+    uint64_t address() const { return slot.address + offset; }
 };
 // Bytes a build reads or scratches: `offset` into `slot` (a slot's memory, or a pinned range's).
 struct BuildBytes {
@@ -940,6 +942,12 @@ struct TopView {
     uint32_t count = 0;
     std::span<const Instance> instances;
     std::span<const StructureView> structures;  // one an instance, or all that the records may name
+};
+
+struct ClusterView {
+    const ClusterDesc* desc = nullptr;
+    BuildBytes records, count, places, sizes, scratch;  // count, places, sizes: of no address where there are none
+    std::vector<StructureView> into, from;
 };
 
 // A command list's native recording, made by the backend on the thread that records the list and used by that thread
@@ -970,6 +978,7 @@ public:
     // driver refuses is noted (noteRefusal), and the core refuses the recording.
     virtual void buildBottom(std::span<const BottomView>) {}
     virtual void buildTop(const TopView&) {}
+    virtual void buildClusters(std::span<const ClusterView>) {}  // asked only where ClusterFacts::enabled
     virtual void references(std::span<const StructureView>, std::byte* to) { (void)to; }  // a uint64 each
     virtual void compactedSizes(std::span<const StructureView>, const BuildBytes& to) { (void)to; }
     virtual void compact(const StructureView& from, const StructureView& into) { (void)from, (void)into; }
@@ -1049,6 +1058,7 @@ public:
     virtual bool guards() const { return false; }
     // What a structure takes (Device::structureSizes), checked by the core; asked only where RayFacts::enabled.
     virtual StructureSizes structureSizes(const StructureDesc&) const { return {}; }
+    virtual ClusterSizes clusterSizes(const ClusterDesc&) const { return {}; }
     // Whether it begins a render pass suspending or resuming (PassOpen::suspending, ::resuming; detail::
     // continueRenderPass): Vulkan's dynamic rendering and Metal 4 can; the trace device models it.
     virtual bool suspendsRenderPasses() const { return false; }

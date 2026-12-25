@@ -756,6 +756,7 @@ struct Tap {
     }
     void buildBottom(std::span<const gpu::BottomBuild> b) override { in->buildBottom(b); }
     void buildTop(const gpu::TopBuild& b) override { in->buildTop(b); }
+    void buildClusters(std::span<const gpu::ClusterBuild> b) override { in->buildClusters(b); }
     void references(std::span<const gpu::StructurePlace> from, std::uint32_t use, std::uint64_t at) override {
       in->references(from, use, at);
     }

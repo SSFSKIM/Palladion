@@ -149,7 +149,10 @@ inline GenGraph randomGraph(std::mt19937& rng, const GenOptions& o) {
                 if (has(s) || !byteSlot(s)) continue;
                 const int a = access(s, true);
                 if (a < 0) continue;
-                uses.push_back({s, Access(a), Access(a) == Access::Write && coin(30) ? uint32_t(kStageCopy) : uint32_t(kStageStructure)});
+                uint32_t stages = Access(a) == Access::Write && coin(30) ? uint32_t(kStageCopy) : uint32_t(kStageStructure);
+                // What tells it which clusters to make.
+                if (Access(a) == Access::Read && !o.metal && coin(30) && indirectOk(s)) stages |= kStageIndirect;
+                uses.push_back({s, Access(a), stages});
             }
         } else if (kind <= 3) {  // compute: 1 to 3 uses at the compute stage, maybe indirect arguments
             pd.kind = PassKind::Compute;

@@ -127,7 +127,8 @@ struct Feats {
     VkPhysicalDeviceUnifiedImageLayoutsFeaturesKHR uni{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_UNIFIED_IMAGE_LAYOUTS_FEATURES_KHR};
     VkPhysicalDeviceAccelerationStructureFeaturesKHR structures{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_ACCELERATION_STRUCTURE_FEATURES_KHR};
     VkPhysicalDeviceRayQueryFeaturesKHR rayQuery{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_RAY_QUERY_FEATURES_KHR};
-    void chain(bool mutExt, bool uniExt, bool rayExts) {
+    VkPhysicalDeviceClusterAccelerationStructureFeaturesNV clusters{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_CLUSTER_ACCELERATION_STRUCTURE_FEATURES_NV};
+    void chain(bool mutExt, bool uniExt, bool rayExts, bool clusterExt) {
         f2.pNext = &f11;
         f11.pNext = &f12;
         f12.pNext = &f13;
@@ -135,6 +136,7 @@ struct Feats {
         if (mutExt) *tail = &mut, tail = &mut.pNext;
         if (uniExt) *tail = &uni, tail = &uni.pNext;
         if (rayExts) *tail = &structures, structures.pNext = &rayQuery, tail = &rayQuery.pNext;
+        if (clusterExt) *tail = &clusters, tail = &clusters.pNext;
         *tail = nullptr;
     }
 };
@@ -316,6 +318,11 @@ VkAccessFlags2 accessesOf(uint32_t stages, VkAccessFlags2 want) {
         ok |= VK_ACCESS_2_ACCELERATION_STRUCTURE_READ_BIT_KHR | VK_ACCESS_2_ACCELERATION_STRUCTURE_WRITE_BIT_KHR;
         // A build's vertices, indices, transforms and records are read as SHADER_READ, the only shader read its stage has.
         if (want & VK_ACCESS_2_SHADER_STORAGE_READ_BIT) want |= VK_ACCESS_2_SHADER_READ_BIT, ok |= VK_ACCESS_2_SHADER_READ_BIT;
+        // The lists a cluster command reads: its records and their count as an indirect command's arguments, and the
+        // addresses where things go, which it only reads, as a structure is written (the text of
+        // vkCmdBuildClusterAccelerationStructureIndirectNV says so of all it calls a destination).
+        if ((stages & kStageIndirect) && (want & VK_ACCESS_2_INDIRECT_COMMAND_READ_BIT))
+            want |= VK_ACCESS_2_ACCELERATION_STRUCTURE_READ_BIT_KHR | VK_ACCESS_2_ACCELERATION_STRUCTURE_WRITE_BIT_KHR;
     }
     return want & ok;
 }
@@ -401,11 +408,16 @@ struct RayCalls {
     PFN_vkCmdBuildAccelerationStructuresKHR build = nullptr;
     PFN_vkCmdCopyAccelerationStructureKHR copy = nullptr;
     PFN_vkCmdWriteAccelerationStructuresPropertiesKHR properties = nullptr;
-    bool load(VkDevice dev) {
+    PFN_vkGetClusterAccelerationStructureBuildSizesNV clusterSizes = nullptr;  // null on a device without clusters
+    PFN_vkCmdBuildClusterAccelerationStructureIndirectNV clusters = nullptr;
+    bool load(VkDevice dev, bool withClusters) {
         const auto get = [&](auto& f, const char* name) {
             f = reinterpret_cast<std::remove_reference_t<decltype(f)>>(vkGetDeviceProcAddr(dev, name));
             return f != nullptr;
         };
+        if (withClusters && !(get(clusterSizes, "vkGetClusterAccelerationStructureBuildSizesNV") &&
+                              get(clusters, "vkCmdBuildClusterAccelerationStructureIndirectNV")))
+            return false;
         return get(create, "vkCreateAccelerationStructureKHR") && get(destroy, "vkDestroyAccelerationStructureKHR") &&
                get(sizes, "vkGetAccelerationStructureBuildSizesKHR") &&
                get(address, "vkGetAccelerationStructureDeviceAddressKHR") &&
@@ -496,6 +508,7 @@ public:
     void drawIndexed(Pipeline&, const void*, uint32_t, const SlotView&, uint64_t, uint32_t, uint32_t) override;
     void buildBottom(std::span<const BottomView>) override;
     void buildTop(const TopView&) override;
+    void buildClusters(std::span<const ClusterView>) override;
     void references(std::span<const StructureView>, std::byte* to) override;
     void compactedSizes(std::span<const StructureView>, const BuildBytes& to) override;
     void compact(const StructureView& from, const StructureView& into) override;
@@ -568,6 +581,7 @@ public:
     void releaseTableEntry(TableIndex) override {}  // the texture's own slot, freed with it
     std::unique_ptr<NativeList> list(const ListContext& c) override { return std::make_unique<VkList>(*this, c); }
     StructureSizes structureSizes(const StructureDesc&) const override;
+    ClusterSizes clusterSizes(const ClusterDesc&) const override;
     std::shared_ptr<VkStructure> structureOver(const StructureView&);
     bool suspendsRenderPasses() const override { return true; }  // dynamic rendering's suspending and resuming flags
     void submit(const std::shared_ptr<const SubmissionRec>&) override;
@@ -1101,6 +1115,7 @@ bool VkBackend::init(const DeviceOptions& opt, std::string* error) {
     const char* const rayExts[] = {VK_KHR_ACCELERATION_STRUCTURE_EXTENSION_NAME, VK_KHR_RAY_QUERY_EXTENSION_NAME,
                                    VK_KHR_DEFERRED_HOST_OPERATIONS_EXTENSION_NAME};
     const bool haveRayExts = hasExt(rayExts[0]) && hasExt(rayExts[1]) && hasExt(rayExts[2]);
+    const bool haveClusterExt = haveRayExts && hasExt(VK_NV_CLUSTER_ACCELERATION_STRUCTURE_EXTENSION_NAME);
 
     VkPhysicalDeviceDriverProperties driver{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_DRIVER_PROPERTIES};
     VkPhysicalDeviceVulkan11Properties p11{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_1_PROPERTIES};
@@ -1112,18 +1127,22 @@ bool VkBackend::init(const DeviceOptions& opt, std::string* error) {
     p11.pNext = &p12;
     p12.pNext = &p13;
     VkPhysicalDeviceAccelerationStructurePropertiesKHR pRay{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_ACCELERATION_STRUCTURE_PROPERTIES_KHR};
+    VkPhysicalDeviceClusterAccelerationStructurePropertiesNV pCluster{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_CLUSTER_ACCELERATION_STRUCTURE_PROPERTIES_NV};
     if (haveRayExts) p13.pNext = &pRay;
+    if (haveClusterExt) pRay.pNext = &pCluster;
     vkGetPhysicalDeviceProperties2(phys, &props2);
     props = props2.properties;
     vkGetPhysicalDeviceMemoryProperties(phys, &memProps);
 
     Feats have;
-    have.chain(mutableExt, unifiedExt, haveRayExts);
+    have.chain(mutableExt, unifiedExt, haveRayExts, haveClusterExt);
     vkGetPhysicalDeviceFeatures2(phys, &have.f2);
     Feats want;
     const bool canRay = haveRayExts && have.structures.accelerationStructure && have.rayQuery.rayQuery;
     const bool rays = canRay && opt.rays;
-    want.chain(mutableExt, unifiedExt && have.uni.unifiedImageLayouts, rays);
+    const bool clusters = rays && haveClusterExt && have.clusters.clusterAccelerationStructure;
+    want.chain(mutableExt, unifiedExt && have.uni.unifiedImageLayouts, rays, clusters);
+    want.clusters.clusterAccelerationStructure = clusters;
     if (rays) want.structures.accelerationStructure = want.rayQuery.rayQuery = VK_TRUE;
     std::string missing;
     bool all = true;
@@ -1216,6 +1235,11 @@ bool VkBackend::init(const DeviceOptions& opt, std::string* error) {
         F.rays.maxTriangles = pRay.maxPrimitiveCount;
         F.rays.maxInstances = pRay.maxInstanceCount;
         F.rays.setTransforms = true;
+        if (clusters)
+            F.rays.clusters = {.enabled = true, .maxTriangles = pCluster.maxTrianglesPerCluster, .maxVertices = pCluster.maxVerticesPerCluster,
+                               .maxGeometry = pCluster.maxClusterGeometryIndex, .templateAlign = pCluster.clusterTemplateByteAlignment, .clusterAlign = pCluster.clusterByteAlignment,
+                               .bottomAlign = std::max(F.rays.structureAlign, pCluster.clusterBottomLevelByteAlignment),
+                               .scratchAlign = pCluster.clusterScratchByteAlignment};
     }
     // Surfaces another API reads (export.h): the buffers makeBuffer makes for them, exportable as opaque descriptors.
     if (hasExt(VK_KHR_EXTERNAL_MEMORY_FD_EXTENSION_NAME)) {
@@ -1303,7 +1327,8 @@ bool VkBackend::init(const DeviceOptions& opt, std::string* error) {
           << ",\"sampledTargetDepth32Float\":" << F.msaa.sampledTargetDepth32Float
           << ",\"standardSampleLocations\":" << (F.msaa.standardSampleLocations ? "true" : "false") << "}"
           << ",\"rays\":{\"supported\":" << (F.rays.supported ? "true" : "false")
-          << ",\"enabled\":" << (F.rays.enabled ? "true" : "false") << ",\"scratchAlign\":" << F.rays.scratchAlign << "}"
+          << ",\"enabled\":" << (F.rays.enabled ? "true" : "false") << ",\"scratchAlign\":" << F.rays.scratchAlign
+          << ",\"clusters\":" << (F.rays.clusters.enabled ? "true" : "false") << "}"
           << ",\"class\":\"" << (F.requiredFeatures && props.apiVersion >= VK_API_VERSION_1_3 ? "vulkan_core" : "none")
           << "\",\"missing\":\"" << missing << "\",\"exclusions\":{";
         // What this executor cannot do that the battery would otherwise test, each with its reason: the cases that
@@ -1348,6 +1373,7 @@ bool VkBackend::init(const DeviceOptions& opt, std::string* error) {
     if (exportFacts_.surfaces) dext.push_back(VK_KHR_EXTERNAL_MEMORY_FD_EXTENSION_NAME);
     if (want.uni.unifiedImageLayouts) dext.push_back(VK_KHR_UNIFIED_IMAGE_LAYOUTS_EXTENSION_NAME);
     if (F.rays.enabled) dext.insert(dext.end(), std::begin(rayExts), std::end(rayExts));
+    if (F.rays.clusters.enabled) dext.push_back(VK_NV_CLUSTER_ACCELERATION_STRUCTURE_EXTENSION_NAME);
     const float priority = 1.0f;
     VkDeviceQueueCreateInfo qci{VK_STRUCTURE_TYPE_DEVICE_QUEUE_CREATE_INFO};
     qci.queueFamilyIndex = family;
@@ -1373,7 +1399,7 @@ bool VkBackend::init(const DeviceOptions& opt, std::string* error) {
         getMemoryFd = reinterpret_cast<PFN_vkGetMemoryFdKHR>(vkGetDeviceProcAddr(dev, "vkGetMemoryFdKHR"));
         if (!getMemoryFd) return fail("no vkGetMemoryFdKHR on a device that exports memory");
     }
-    if (F.rays.enabled && !ray.load(dev)) return fail("a device with VK_KHR_acceleration_structure lacks its entry points");
+    if (F.rays.enabled && !ray.load(dev, F.rays.clusters.enabled)) return fail("a device with VK_KHR_acceleration_structure lacks its entry points");
     handles_ = {instance, phys, dev, family};
 
     // The global table (set 0: samplers at binding 0, the mutable image binding at 2).
@@ -2641,6 +2667,54 @@ StructureSizes VkBackend::structureSizes(const StructureDesc& d) const {
     return {z.accelerationStructureSize, z.buildScratchSize, d.refit ? z.updateScratchSize : 0, {}};
 }
 
+namespace {
+// A command's description, with the parts it points at.
+struct ClusterInput {
+    VkClusterAccelerationStructureClustersBottomLevelInputNV bottom{VK_STRUCTURE_TYPE_CLUSTER_ACCELERATION_STRUCTURE_CLUSTERS_BOTTOM_LEVEL_INPUT_NV};
+    VkClusterAccelerationStructureTriangleClusterInputNV triangles{VK_STRUCTURE_TYPE_CLUSTER_ACCELERATION_STRUCTURE_TRIANGLE_CLUSTER_INPUT_NV};
+    VkClusterAccelerationStructureInputInfoNV info{VK_STRUCTURE_TYPE_CLUSTER_ACCELERATION_STRUCTURE_INPUT_INFO_NV};
+    ClusterInput(const ClusterDesc& d, bool measures) {
+        static_assert(sizeof(VkClusterAccelerationStructureBuildTriangleClusterInfoNV) == sizeof(ClusterRecord) &&
+                      offsetof(VkClusterAccelerationStructureBuildTriangleClusterInfoNV, indexBuffer) == offsetof(ClusterRecord, indices) &&
+                      offsetof(VkClusterAccelerationStructureBuildTriangleClusterInfoNV, vertexBufferStride) == offsetof(ClusterRecord, vertexStride) &&
+                      sizeof(VkClusterAccelerationStructureBuildTriangleClusterTemplateInfoNV) == sizeof(ClusterTemplateRecord) &&
+                      offsetof(VkClusterAccelerationStructureBuildTriangleClusterTemplateInfoNV, vertexBuffer) == offsetof(ClusterRecord, vertices) &&
+                      sizeof(VkClusterAccelerationStructureInstantiateClusterInfoNV) == sizeof(ClusterFillRecord) &&
+                      offsetof(VkClusterAccelerationStructureInstantiateClusterInfoNV, vertexBuffer) == offsetof(ClusterFillRecord, vertices) &&
+                      sizeof(VkClusterAccelerationStructureBuildClustersBottomLevelInfoNV) == sizeof(ClusterListRecord) &&
+                      offsetof(VkClusterAccelerationStructureBuildClustersBottomLevelInfoNV, clusterReferences) == offsetof(ClusterListRecord, clusters));
+        static_assert(VK_CLUSTER_ACCELERATION_STRUCTURE_INDEX_FORMAT_32BIT_NV == 4 && VK_CLUSTER_ACCELERATION_STRUCTURE_INDEX_FORMAT_8BIT_NV == 1 &&
+                      VK_CLUSTER_ACCELERATION_STRUCTURE_GEOMETRY_OPAQUE_BIT_NV == 4 && VK_CLUSTER_ACCELERATION_STRUCTURE_GEOMETRY_NO_DUPLICATE_ANYHIT_INVOCATION_BIT_NV == 2);
+        bottom.maxClusterCountPerAccelerationStructure = d.clusters;
+        bottom.maxTotalClusterCount = d.count * d.clusters;
+        triangles.vertexFormat = VK_FORMAT_R32G32B32_SFLOAT;
+        triangles.maxGeometryIndexValue = d.geometry;
+        triangles.maxClusterUniqueGeometryCount = 1;
+        triangles.maxClusterTriangleCount = d.triangles, triangles.maxClusterVertexCount = d.vertices;
+        triangles.maxTotalTriangleCount = d.count * d.triangles, triangles.maxTotalVertexCount = d.count * d.vertices;
+        constexpr VkClusterAccelerationStructureOpTypeNV kWorks[] = {
+            VK_CLUSTER_ACCELERATION_STRUCTURE_OP_TYPE_BUILD_TRIANGLE_CLUSTER_TEMPLATE_NV, VK_CLUSTER_ACCELERATION_STRUCTURE_OP_TYPE_INSTANTIATE_TRIANGLE_CLUSTER_NV,
+            VK_CLUSTER_ACCELERATION_STRUCTURE_OP_TYPE_BUILD_TRIANGLE_CLUSTER_NV, VK_CLUSTER_ACCELERATION_STRUCTURE_OP_TYPE_BUILD_CLUSTERS_BOTTOM_LEVEL_NV};
+        info.maxAccelerationStructureCount = d.count;
+        info.flags = d.fastBuild ? VK_BUILD_ACCELERATION_STRUCTURE_PREFER_FAST_BUILD_BIT_KHR : VK_BUILD_ACCELERATION_STRUCTURE_PREFER_FAST_TRACE_BIT_KHR;
+        info.opType = kWorks[size_t(d.work)];
+        info.opMode = measures ? VK_CLUSTER_ACCELERATION_STRUCTURE_OP_MODE_COMPUTE_SIZES_NV : VK_CLUSTER_ACCELERATION_STRUCTURE_OP_MODE_EXPLICIT_DESTINATIONS_NV;
+        if (d.work == ClusterWork::Bottom) info.opInput.pClustersBottomLevel = &bottom;
+        else info.opInput.pTriangleClusters = &triangles;
+    }
+    ClusterInput(const ClusterInput&) = delete;
+};
+}  // namespace
+
+ClusterSizes VkBackend::clusterSizes(const ClusterDesc& d) const {
+    VkAccelerationStructureBuildSizesInfoKHR z[2] = {{VK_STRUCTURE_TYPE_ACCELERATION_STRUCTURE_BUILD_SIZES_INFO_KHR}, {VK_STRUCTURE_TYPE_ACCELERATION_STRUCTURE_BUILD_SIZES_INFO_KHR}};
+    for (const bool measures : {false, true}) {
+        const ClusterInput in(d, measures);
+        ray.clusterSizes(dev, &in.info, &z[measures]);
+    }
+    return {z[0].accelerationStructureSize, z[0].buildScratchSize, z[1].buildScratchSize, {}};
+}
+
 // Made with no lock held (the driver may raise a validation message, which reaches the core), then published; a thread
 // that lost the race lets its own go.
 std::shared_ptr<VkStructure> VkBackend::structureOver(const StructureView& v) {
@@ -2733,18 +2807,20 @@ void VkList::buildTop(const TopView& v) {
     for (size_t i = 0; i < v.instances.size(); ++i) {
         const Instance& in = v.instances[i];
         // Instances of one mesh mostly follow one another.
-        if (!s || !samePlace(v.structures[i], v.structures[i - 1])) s = structure(v.structures[i]);
-        if (!s) return;  // noted
+        const StructureView& of = v.structures[i];
+        if (of.clusters) s = nullptr;
+        else if (!s || !samePlace(of, v.structures[i - 1])) s = structure(of);
+        if (!s && !of.clusters) return;  // noted
         InstanceRecord r;
         std::memcpy(r.transform, in.transform, sizeof r.transform);
         r.index = in.index | uint32_t(in.mask) << 24;
         r.flags = instanceFlags(in.opacity) << 24;
-        r.structure = s->address;
+        r.structure = of.clusters ? of.address() : s->address;
         std::memcpy(v.recordsCpu + i * sizeof r, &r, sizeof r);
     }
     if (!v.recordsCpu)
         for (const StructureView& x : v.structures)
-            if (!structure(x)) return;  // noted; the list keeps each until its submission has ended
+            if (!x.clusters && !structure(x)) return;  // noted; the list keeps each until its submission has ended
     const VkStructure* into = structure(v.into);
     if (!into) return;
     const VkAccelerationStructureGeometryKHR g = instanceGeometry(v.records.address());
@@ -2758,9 +2834,30 @@ void VkList::buildTop(const TopView& v) {
 
 void VkList::references(std::span<const StructureView> from, std::byte* to) {
     for (const StructureView& v : from) {
-        const VkStructure* s = structure(v);
-        if (!s) return;
-        std::memcpy(to, &s->address, 8), to += 8;
+        uint64_t at = v.address();  // of clusters: no object names them
+        if (!v.clusters) {
+            const VkStructure* s = structure(v);
+            if (!s) return;
+            at = s->address;
+        }
+        std::memcpy(to, &at, 8), to += 8;
+    }
+}
+
+void VkList::buildClusters(std::span<const ClusterView> builds) {
+    for (const ClusterView& v : builds) {
+        const bool measures = v.sizes.slot.buffer != 0;
+        const ClusterInput in(*v.desc, measures);
+        constexpr uint64_t kRecord[] = {sizeof(ClusterTemplateRecord), sizeof(ClusterFillRecord), sizeof(ClusterRecord), sizeof(ClusterListRecord)};
+        const uint64_t n = v.desc->count, record = kRecord[size_t(v.desc->work)];
+        VkClusterAccelerationStructureCommandsInfoNV c{VK_STRUCTURE_TYPE_CLUSTER_ACCELERATION_STRUCTURE_COMMANDS_INFO_NV};
+        c.input = in.info;
+        c.scratchData = v.scratch.slot.buffer ? v.scratch.address() : 0;
+        c.srcInfosArray = {v.records.address(), record, record * n};
+        c.srcInfosCount = v.count.slot.buffer ? v.count.address() : 0;
+        if (measures) c.dstSizesArray = {v.sizes.address(), 4, 4 * n};
+        else c.dstAddressesArray = {v.places.address(), 8, 8 * n};
+        b.ray.clusters(set.cb, &c);
     }
 }
 

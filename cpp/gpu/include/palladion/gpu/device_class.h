@@ -115,6 +115,19 @@ struct TileFacts {
 //  - Vulkan: VK_KHR_acceleration_structure and VK_KHR_ray_query, with their features.
 //  - Metal: MTLDevice supportsRaytracing.
 //  - The trace device supports it on both classes.
+// Clusters (gpu.h, "Clusters") are a further capability of a device opened for rays, had where `clusters.enabled` says so:
+// VK_NV_cluster_acceleration_structure with its feature, and the trace device of vulkan_core. Metal has none.
+struct ClusterFacts {
+    bool enabled = false;         // the figures below are zero otherwise
+    uint32_t maxTriangles = 0;    // of one cluster
+    uint32_t maxVertices = 0;     // different points that one cluster names
+    uint32_t maxGeometry = 0;     // the largest geometry index
+    uint32_t templateAlign = 0;   // where a template, a cluster and a bottom-level structure over clusters may start
+    uint32_t clusterAlign = 0;
+    uint32_t bottomAlign = 0;
+    uint32_t scratchAlign = 0;
+    bool operator==(const ClusterFacts&) const = default;
+};
 struct RayFacts {
     bool supported = false;       // the device can, whether or not it was opened for it
     bool enabled = false;         // supported, and asked for as it opened. The figures below are zero otherwise.
@@ -126,6 +139,7 @@ struct RayFacts {
     uint64_t maxTriangles = 0;    // in one bottom-level structure
     uint64_t maxInstances = 0;    // in one top-level structure
     bool setTransforms = false;   // TriangleDesc::transformed. Metal: no (matrices by their rows need Apple9).
+    ClusterFacts clusters;
     bool operator==(const RayFacts&) const = default;
 };
 

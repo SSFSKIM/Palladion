@@ -538,6 +538,11 @@ TEST(Validate, BuildPassesAndStructureSlots) {
     expectValid(graph(PassKind::Compute, {{0, R, kStageCompute}, {2, W, kStageCompute}}));
     expectRule(graph(PassKind::Compute, {{0, W, kStageCompute}}), 8);
     expectRule(graph(PassKind::Compute, {{0, R, kStageCompute}}, kPassBuildPinned), 8);
+    // What tells a build which clusters to make: read at both stages together.
+    expectValid(graph(PassKind::BuildStructures, {{0, W, kStageStructure}, {2, R, kStageStructure | kStageIndirect}}));
+    expectRule(graph(PassKind::BuildStructures, {{0, W, kStageStructure}, {2, R, kStageIndirect}}), 8);
+    expectRule(graph(PassKind::BuildStructures, {{0, W, kStageStructure}, {2, RW, kStageStructure | kStageIndirect}}), 8);
+    expectRule(graph(PassKind::BuildStructures, {{0, W, kStageStructure}, {1, R, kStageStructure | kStageIndirect}}), 8);
     expectRule(graph(PassKind::Compute, {{2, R, kStageStructure}}), 8);
     expectRule(graph(PassKind::Render, {{0, R, kStageFragment}}), 8);
     expectRule(graph(PassKind::Copy, {{0, R, kStageCopy}, {2, W, kStageCopy}}), 8);

@@ -4811,6 +4811,7 @@ class CountingEncoder final : public gpu::PassEncoder {
   void bump(const gpu::BumpPool& pool) override { inner->bump(pool); }
   void buildBottom(std::span<const gpu::BottomBuild> b) override { inner->buildBottom(b); }
   void buildTop(const gpu::TopBuild& b) override { inner->buildTop(b); }
+  void buildClusters(std::span<const gpu::ClusterBuild> b) override { inner->buildClusters(b); }
   void references(std::span<const gpu::StructurePlace> from, std::uint32_t use, std::uint64_t at) override {
     inner->references(from, use, at);
   }
@@ -4895,6 +4896,7 @@ class CheckedEncoder final : public gpu::PassEncoder {
   void tile(gpu::Pipeline* p, const void* push, std::uint32_t bytes) override { in_->tile(p, push, bytes); }
   void buildBottom(std::span<const gpu::BottomBuild> b) override { in_->buildBottom(b); }
   void buildTop(const gpu::TopBuild& b) override { in_->buildTop(b); }
+  void buildClusters(std::span<const gpu::ClusterBuild> b) override { in_->buildClusters(b); }
   void references(std::span<const gpu::StructurePlace> from, std::uint32_t use, std::uint64_t at) override {
     in_->references(from, use, at);
   }
@@ -4999,6 +5001,7 @@ class SeeingEncoder final : public gpu::PassEncoder {
   void bump(const gpu::BumpPool&) override {}
   void buildBottom(std::span<const gpu::BottomBuild>) override {}
   void buildTop(const gpu::TopBuild&) override {}
+  void buildClusters(std::span<const gpu::ClusterBuild>) override {}
   void compactedSizes(std::span<const gpu::StructurePlace>, std::uint32_t, std::uint64_t) override {}
   void compact(const gpu::StructurePlace&, const gpu::StructurePlace&) override {}
   void references(std::span<const gpu::StructurePlace>, std::uint32_t, std::uint64_t) override {}

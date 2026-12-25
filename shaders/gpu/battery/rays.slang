@@ -1,6 +1,7 @@
 // The rays cases' kernels (cpp/gpu/tests/battery/rays_test.cpp): rays given one by one and what each met, a mesh bent
 // into vertices a build reads, and one shadow ray a pixel from a picture's depth, which the timed rows time.
 import common;
+import palladion.gpu.clusters;
 
 struct AskPush {
     float4* rays;  // two a ray: origin and least distance, direction and greatest
@@ -73,6 +74,52 @@ void csBend(uint3 id: SV_DispatchThreadID) {
         d[k + 1] = c * s[k + 1] - n * s[k + 2];
         d[k + 2] = n * s[k + 1] + c * s[k + 2];
     }
+}
+
+struct ListPush {
+    uint64_t* names;  // the slots of the templates, of the clusters and of the structure over them
+    uint64_t lists;   // ClusterLists in rays_test.cpp, a part after the other
+    uint64_t rest;    // the mesh at rest, and now; its indices
+    uint64_t now;
+    uint64_t indices;
+    uint triangles, clusters, points, opaque;
+    uint eachTemplate, eachCluster;
+};
+[[vk::push_constant]] ConstantBuffer<ListPush> gList;
+
+// What tells how a grid's triangles become clusters of 64: the templates, the odd clusters filled from them, the even ones
+// built without, and one structure over all. Runs of 64 triangles as the indices have them.
+[shader("compute")]
+[numthreads(64, 1, 1)]
+void csLists(uint3 id: SV_DispatchThreadID) {
+    const uint k = id.x, n = gList.clusters, at = 192 * k;  // the mesh's indices before a cluster's first
+    if (k >= n) return;
+    const uint some = min(64u, gList.triangles - 64 * k);
+    ClusterTemplateRecord t;
+    t.cluster = clusterOf(k, some, gList.points, gList.opaque != 0, gList.indices + 4 * at, gList.rest, 24);
+    t.bounds = 0;
+    uint64_t p = gList.lists;
+    ((ClusterTemplateRecord*)p)[k] = t, p += 72 * n;
+    ((uint64_t*)p)[k] = gList.names[0] + uint64_t(k) * gList.eachTemplate, p += 8 * n;
+    const uint64_t place = gList.names[1] + uint64_t(k) * gList.eachCluster;
+    ClusterFillRecord f;
+    f.id = k, f.geometry = 0, f.from = gList.names[0] + uint64_t(k) * gList.eachTemplate, f.vertices = gList.now, f.vertexStride = 24;
+    if ((k & 1) != 0) ((ClusterFillRecord*)p)[k / 2] = f;
+    p += 32 * n;
+    if ((k & 1) != 0) ((uint64_t*)p)[k / 2] = place;
+    p += 8 * n;
+    if ((k & 1) == 0) ((ClusterRecord*)p)[k / 2] = clusterOf(k, some, gList.points, gList.opaque != 0, gList.indices + 4 * at, gList.now, 24);
+    p += 64 * n;
+    if ((k & 1) == 0) ((uint64_t*)p)[k / 2] = place;
+    p += 8 * n;
+    ((uint64_t*)p)[k] = place;
+    if (k > 0) return;
+    ClusterListRecord all;
+    all.count = n, all.stride = 8, all.clusters = p;
+    p += 8 * n;
+    *(ClusterListRecord*)p = all, p += 16;
+    *(uint64_t*)p = gList.names[2], p += 8;
+    ((uint*)p)[0] = n / 2, ((uint*)p)[1] = (n + 1) / 2;
 }
 
 struct EyePush {

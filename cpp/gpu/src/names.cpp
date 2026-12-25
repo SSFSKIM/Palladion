@@ -245,6 +245,11 @@ std::string rayRefusal(const DeviceFacts& f) {
     return f.rays.supported ? "the device was not opened for rays (DeviceOptions::rays)"
                             : "the device has no ray queries (DeviceFacts::rays.supported)";
 }
+std::string clusterRefusal(const DeviceFacts& f) {
+    if (f.rays.clusters.enabled) return {};
+    std::string why = rayRefusal(f);
+    return why.empty() ? "the device has no structures over clusters (DeviceFacts::rays.clusters)" : why;
+}
 
 uint64_t slotBytes(const SlotDecl& s, DeviceClass c) {
     if (s.kind != SlotKind::Texture) return s.bytes;

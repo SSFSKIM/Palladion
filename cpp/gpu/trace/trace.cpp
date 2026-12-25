@@ -86,7 +86,10 @@ DeviceFacts openedFor(DeviceFacts f, const DeviceOptions& o) {
     f.rays = {.supported = true, .enabled = true, .structureAlign = 256, .scratchAlign = 128,
               .instanceBytes = f.backend == Backend::Metal ? 72u : 64u,
               .maxGeometries = 1u << 24, .maxTriangles = uint64_t(1) << 29, .maxInstances = uint64_t(1) << 24,
-              .setTransforms = f.backend == Backend::Vulkan};
+              .setTransforms = f.backend == Backend::Vulkan, .clusters = {}};
+    if (f.backend == Backend::Vulkan)
+        f.rays.clusters = {.enabled = true, .maxTriangles = 256, .maxVertices = 256, .maxGeometry = 0xFFFFFF, .templateAlign = 32, .clusterAlign = 128,
+                           .bottomAlign = 256, .scratchAlign = 256};
     return f;
 }
 }  // namespace
@@ -132,6 +135,10 @@ struct TraceDevice::Backend final : detail::BackendImpl {
         uint64_t n = d.instances;
         for (const TriangleDesc& t : d.triangles) n += t.triangles;
         return {256 + 64 * n, 128 + 32 * n, d.refit ? 128 + 16 * n : 0, {}};
+    }
+    ClusterSizes clusterSizes(const ClusterDesc& d) const override {
+        const uint64_t of = d.work == ClusterWork::Bottom ? d.clusters : d.triangles;
+        return {128 + 16 * of, 256 + 16 * of * d.count, 256 + 8 * of * d.count, {}};
     }
     bool suspendsRenderPasses() const override { return true; }  // modelled: the core's checks are what it shows
     mutable std::mutex m;
@@ -594,6 +601,14 @@ struct TraceList final : detail::NativeList {
         if (!structure(v.into)) return;
         note(v.scratch.slot), note(v.records.slot);
     }
+    void buildClusters(std::span<const detail::ClusterView> builds) override {
+        std::lock_guard<std::mutex> l(b_->m);
+        for (const detail::ClusterView& v : builds) {
+            note(v.records.slot), note(v.count.slot), note(v.places.slot), note(v.sizes.slot), note(v.scratch.slot);
+            for (const auto* list : {&v.into, &v.from})
+                for (const detail::StructureView& s : *list) note(s.slot);
+        }
+    }
     void references(std::span<const detail::StructureView> from, std::byte* to) override {
         std::lock_guard<std::mutex> l(b_->m);
         for (const detail::StructureView& s : from) {
@@ -619,7 +634,7 @@ struct TraceList final : detail::NativeList {
     // Under b_->m: a structure named; false when the device refuses its object.
     bool structure(const detail::StructureView& v) {
         note(v.slot);
-        if (!std::exchange(b_->failStructure, false)) return true;
+        if (v.clusters || !std::exchange(b_->failStructure, false)) return true;  // one of clusters has no object
         detail::noteRefusal("out of memory for an acceleration structure", true);
         return false;
     }

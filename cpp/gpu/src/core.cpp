@@ -1205,6 +1205,8 @@ struct StructureContents {
     };
     mutable LeafMutex m;
     std::map<uint32_t, std::vector<Named>> tops;
+    // Of structures over clusters: by the pass that built them, the slots that their clusters lie in, but for this one.
+    std::map<uint32_t, std::vector<Named>> clusters;
 };
 
 struct Kept {
@@ -1637,6 +1639,7 @@ public:
     void bump(const BumpPool&) override;
     void buildBottom(std::span<const BottomBuild>) override;
     void buildTop(const TopBuild&) override;
+    void buildClusters(std::span<const ClusterBuild>) override;
     void references(std::span<const StructurePlace>, uint32_t use, uint64_t offset) override;
     void compactedSizes(std::span<const StructurePlace>, uint32_t use, uint64_t offset) override;
     void compact(const StructurePlace& from, const StructurePlace& into) override;
@@ -2071,6 +2074,7 @@ public:
     std::shared_ptr<Product> product(Budget&, std::vector<ComponentDesc>, std::string label,
                                      Lineage retryOf = {}) override;
     StructureSizes structureSizes(const StructureDesc&) const override;
+    ClusterSizes clusterSizes(const ClusterDesc&) const override;
     bool reserveProduct(ProductImpl& p, BudgetImpl* b, Budget& budget, uint64_t& total, bool& reused);
     static uint64_t charged(const ComponentDesc& c) {
         return alignUp(c.kind == SlotKind::Texture ? textureBytes(c.texture) : c.bytes);
@@ -5756,7 +5760,7 @@ std::string PassImpl::structureAt(const StructurePlace& at, bool write, const ch
         const SlotDecl& sd = r.graph->slots[u.slot];
         if (sd.kind == SlotKind::Structure && u.access != (write ? Access::Read : Access::Write) && at.offset % align == 0 &&
             at.bytes && at.offset <= sd.bytes && at.bytes <= sd.bytes - at.offset) {
-            out = {view(at.use), at.offset, at.bytes, false};
+            out = {view(at.use), at.offset, at.bytes, false, at.clusters};
             return {};
         }
     }
@@ -5819,6 +5823,8 @@ std::string PassImpl::sourceAt(const BuildSource& s, uint64_t align, uint64_t by
     return {};
 }
 
+constexpr char kOfClusters[] = " is of clusters, which buildClusters makes and nothing refits, measures or compacts";
+
 void PassImpl::buildBottom(std::span<const BottomBuild> builds) {
     RoleScope role_(Role::Recording);
     if (!building("buildBottom")) return;
@@ -5849,6 +5855,7 @@ void PassImpl::buildBottom(std::span<const BottomBuild> builds) {
             why = me + " is given " + std::to_string(b.into.bytes) + " bytes and takes " + std::to_string(z.structure);
         if (why.empty()) why = structureAt(b.into, true, "structure #", v.into, int64_t(i));
         if (why.empty() && b.from) why = structureAt(*b.from, false, "structure #'s source", v.from.emplace(), int64_t(i));
+        if (why.empty() && (b.into.clusters || (b.from && b.from->clusters))) why = me + kOfClusters;
         if (why.empty() && b.from && b.into.bytes < b.from->bytes)
             why = me + " is given " + std::to_string(b.into.bytes) + " bytes and what it is refitted from has " +
                   std::to_string(b.from->bytes);
@@ -5933,7 +5940,7 @@ void PassImpl::buildTop(const TopBuild& b) {
         const StructurePlace& at = written ? b.named[i] : b.instances[i].structure;
         if (const SlotDecl* sd = at.use < pd.useCount ? usesNamed[at.use] : nullptr;
             sd && at.offset % rays.structureAlign == 0 && at.bytes && at.offset <= sd->bytes && at.bytes <= sd->bytes - at.offset) {
-            structures[i] = {views[at.use], at.offset, at.bytes, false};
+            structures[i] = {views[at.use], at.offset, at.bytes, false, at.clusters};
             continue;
         }
         why = structureAt(at, false, written ? "named structure #" : "instance #'s structure", structures[i], int64_t(i));
@@ -5971,8 +5978,10 @@ void PassImpl::references(std::span<const StructurePlace> from, uint32_t use, ui
     const PassDecl& pd = r.graph->passes[pass];
     std::vector<StructureView> out(from.size());
     std::string why;
-    for (size_t i = 0; i < from.size() && why.empty(); ++i)
-        why = structureAt(from[i], false, "structure #", out[i], int64_t(i));
+    for (size_t i = 0; i < from.size() && why.empty(); ++i) {
+        const bool writes = from[i].clusters && from[i].use < pd.useCount && r.graph->uses[pd.firstUse + from[i].use].access != Access::Read;
+        why = structureAt(from[i], writes, "structure #", out[i], int64_t(i));
+    }
     BuildBytes to;
     if (why.empty()) why = bytesAt(use, offset, 8, from.size() * 8, "their references", false, to);
     std::byte* cpu = nullptr;
@@ -5997,8 +6006,10 @@ void PassImpl::compactedSizes(std::span<const StructurePlace> from, uint32_t use
     const PassDecl& pd = r.graph->passes[pass];
     std::vector<StructureView> out(from.size());
     std::string why;
-    for (size_t i = 0; i < from.size() && why.empty(); ++i)
+    for (size_t i = 0; i < from.size() && why.empty(); ++i) {
         why = structureAt(from[i], false, "structure #", out[i], int64_t(i));
+        if (why.empty() && from[i].clusters) why = "structure " + std::to_string(i) + kOfClusters;
+    }
     if (why.empty() && (use >= pd.useCount || !(r.graph->uses[pd.firstUse + use].stages & kStageCopy)))
         why = "the sizes' use is not a Write of a byte slot at kStageCopy";
     BuildBytes to;
@@ -6025,11 +6036,115 @@ void PassImpl::compact(const StructurePlace& from, const StructurePlace& into) {
     StructureView a, b;
     std::string why = structureAt(from, false, "the source", a);
     if (why.empty()) why = structureAt(into, true, "the copy", b);
+    if (why.empty() && (from.clusters || into.clusters)) why = std::string("the source") + kOfClusters;
     if (!why.empty()) return refuseBuild("compact", why);
     if (!list->nat) return;
     (void)takeRefusal();
     list->nat->compact(a, b);
     settleBuild("compact");
+}
+
+void PassImpl::buildClusters(std::span<const ClusterBuild> builds) {
+    RoleScope role_(Role::Recording);
+    if (!building("buildClusters")) return;
+    RecordingImpl& r = *list->rec;
+    const PassGraph& g = *r.graph;
+    const PassDecl& pd = g.passes[pass];
+    const ClusterFacts& facts = r.dev->facts_.rays.clusters;
+    const auto slotOf = [&](uint32_t use) { return g.uses[pd.firstUse + use].slot; };
+    std::vector<ClusterView> out;
+    out.reserve(builds.size());
+    std::vector<std::array<uint64_t, 3>> written;  // as buildBottom's
+    std::string why;
+    // Of a list that the command itself reads: it does so at the build's stage as an indirect command's arguments are read.
+    const auto listAt = [&](const BuildSource& s, uint64_t align, uint64_t bytes, const std::string& what, BuildBytes& to) {
+        std::string no = sourceAt(s, align, bytes, what, to);
+        if (no.empty() && s.kind == BuildSource::Kind::Slot && !(g.uses[pd.firstUse + s.use].stages & kStageIndirect))
+            no = what + ": slot " + r.slotName(slotOf(s.use)) + " is not used at kStageStructure | kStageIndirect, where the command reads it";
+        return no;
+    };
+    for (size_t i = 0; i < builds.size() && why.empty(); ++i) {
+        const ClusterBuild& b = builds[i];
+        const std::string me = "build " + std::to_string(i);
+        if (!b.desc) {
+            why = me + " has no description";
+            break;
+        }
+        const ClusterSizes z = r.dev->clusterSizes(*b.desc);
+        ClusterView v;
+        v.desc = b.desc;
+        constexpr uint64_t kRecord[] = {sizeof(ClusterTemplateRecord), sizeof(ClusterFillRecord), sizeof(ClusterRecord), sizeof(ClusterListRecord)};
+        const bool reads = b.desc->work == ClusterWork::Fill || b.desc->work == ClusterWork::Bottom;
+        const uint64_t scratch = b.sizes ? z.measure : z.scratch;
+        if (!z.refusal.empty()) why = me + ": " + z.refusal;
+        else if (b.sizes ? !b.into.empty() : b.into.empty())
+            why = me + (b.sizes ? " asks for sizes and says where to build" : " says nothing of where its places lie");
+        else if (reads == b.from.empty())
+            why = me + (reads ? " reads templates or clusters and says nothing of where they lie" : " reads neither templates nor clusters, and is given some");
+        if (why.empty()) why = listAt(b.records, 8, kRecord[size_t(b.desc->work)] * b.desc->count, me + "'s records", v.records);
+        if (why.empty() && b.count) why = listAt(*b.count, 4, 4, me + "'s count", v.count);
+        if (why.empty() && !b.sizes) why = listAt(b.places, 8, uint64_t(8) * b.desc->count, me + "'s places", v.places);
+        if (why.empty() && b.sizes) {
+            const uint32_t use = b.sizes->use;
+            const uint64_t bytes = uint64_t(4) * b.desc->count, at = b.sizes->offset;
+            const UseDecl* u = use < pd.useCount ? &g.uses[pd.firstUse + use] : nullptr;
+            const SlotDecl* sd = u ? &g.slots[u->slot] : nullptr;
+            if (!sd || sd->kind != SlotKind::Bytes || u->access == Access::Read || !(u->stages & kStageStructure) || sd->memory == Memory::Stream ||
+                sd->own == Ownership::EncoderSurface)
+                why = me + "'s sizes are no Write of a byte slot at kStageStructure";
+            else if (at % 4 || at > sd->bytes || bytes > sd->bytes - at)
+                why = me + "'s sizes: " + std::to_string(bytes) + " bytes at " + std::to_string(at) + " are not within slot " + r.slotName(u->slot) +
+                      " (" + std::to_string(sd->bytes) + " bytes) at a multiple of 4";
+            else v.sizes = {view(use), at};
+        }
+        for (const auto& [places, write, to] : {std::tuple{b.into, true, &v.into}, {b.from, false, &v.from}})
+            for (size_t k = 0; k < places.size() && why.empty(); ++k) {
+                why = structureAt(places[k], write, write ? "place #" : "source #", to->emplace_back(), int64_t(k));
+                if (why.empty() && !places[k].clusters) why = me + (write ? " builds in" : " reads") + " a place that does not say it holds clusters (StructurePlace::clusters)";
+            }
+        if (why.empty() && scratch) why = bytesAt(b.scratch, b.scratchOffset, facts.scratchAlign, scratch, me + "'s scratch", true, v.scratch);
+        if (!why.empty()) break;
+        const auto range = [&](const SlotView& s, uint64_t offset, uint64_t bytes) {
+            if (bytes) written.push_back({s.buffer, s.offset + offset, s.offset + offset + bytes});
+        };
+        for (const StructureView& s : v.into) range(s.slot, s.offset, s.bytes);
+        range(v.scratch.slot, v.scratch.offset, scratch);
+        if (b.sizes) range(v.sizes.slot, v.sizes.offset, uint64_t(4) * b.desc->count);
+        out.push_back(std::move(v));
+    }
+    std::sort(written.begin(), written.end());
+    for (size_t i = 1; i < written.size() && why.empty(); ++i)
+        if (written[i][0] == written[i - 1][0] && written[i][1] < written[i - 1][2])
+            why = "two places, scratches or lists of sizes of the call overlap, and nothing orders its builds";
+    // Whose clusters are in another slot than the structure over them: who asks rays of it reads that one too.
+    std::map<uint32_t, std::vector<StructureContents::Named>> beside;
+    for (const ClusterBuild& b : builds) {
+        if (!why.empty()) break;
+        if (b.desc->work != ClusterWork::Bottom || b.sizes) continue;
+        for (const StructurePlace& to : b.into)
+            for (const StructurePlace& of : b.from) {
+                const uint32_t s = slotOf(of.use), t = slotOf(to.use);
+                if (s == t) continue;
+                const SlotBind& sb = r.slots[s];
+                const std::string label = sb.product ? "product '" + sb.product->label_ + "'" : "slot " + r.slotName(s);
+                if (g.slots[t].own == Ownership::SharedDerived && !sb.product)
+                    why = "a product's structure is over clusters in " + label + ", which is the frame's own and goes with it";
+                auto& list = beside[t];
+                if (std::ranges::any_of(list, [&](const auto& n) { return n.slot == s; })) continue;
+                const int32_t last = r.derived->slots[s].lastWritePass;
+                list.push_back({s, sb.built ? sb.built : sb.held, label, last > int32_t(pass) ? r.passName(uint32_t(last)) : ""});
+            }
+    }
+    if (!why.empty()) return refuseBuild("buildClusters", why);
+    for (auto& [t, list] : beside) {
+        StructureContents& c = *r.slots[t].built;
+        TimedLock<LeafMutex> l(c.m);
+        c.clusters[pass] = std::move(list);
+    }
+    if (out.empty() || !list->nat) return;
+    (void)takeRefusal();
+    list->nat->buildClusters(out);
+    settleBuild("buildClusters");
 }
 
 std::string RecordingImpl::unnamedStructure(uint32_t p) const {
@@ -6053,12 +6168,22 @@ std::string RecordingImpl::unnamedStructure(uint32_t p) const {
             TimedLock<LeafMutex> l(sb.held->m);
             if (!sb.held->tops.empty()) named = sb.held->tops.rbegin()->second;
         }
-        for (const StructureContents::Named& n : named) {
-            const std::string who = "pass " + passName(p) + " asks rays of the structure in slot " + slotName(top) +
-                                    ", which names structures in " + n.label;
+        // What a structure is over, in the slots that `named` says, and what those are over in turn.
+        struct Asked {
+            StructureContents::Named n;
+            bool here;       // `n.slot` is of this graph; else it is found by its contents
+            uint32_t since;  // the graph's first pass after it was built
+            std::string of;
+        };
+        std::vector<Asked> asked;
+        for (StructureContents::Named& n : named) asked.push_back({std::move(n), here, since, "structures"});
+        for (size_t k = 0; k < asked.size(); ++k) {
+            const Asked a = asked[k];
+            const StructureContents::Named& n = a.n;
+            const std::string who = "pass " + passName(p) + " asks rays of the structure in slot " + slotName(top) + ", which names " + a.of + " in " + n.label;
             uint32_t s = n.slot;
-            if (!here) {  // another graph's: the slot that holds the very structures it names, if one does
-                const auto contents = n.contents.lock();
+            const auto contents = n.contents.lock();
+            if (!a.here) {  // another graph's: the slot that holds the very structures it names, if one does
                 for (s = 0; s < slots.size() && !(contents && slots[s].held == contents); ++s) {}
                 if (s == slots.size()) return who + ": the graph binds no slot that still holds them";
                 if (!n.rewritten.empty())
@@ -6067,10 +6192,18 @@ std::string RecordingImpl::unnamedStructure(uint32_t p) const {
             bool reads = false;
             for (uint32_t u = pd.firstUse; u < pd.firstUse + pd.useCount; ++u) reads |= g.uses[u].slot == s;
             if (!reads) return who + ": the pass does not Read them";
-            for (uint32_t w = since; w < p; ++w)
+            for (uint32_t w = a.since; w < p; ++w)
                 for (uint32_t u = g.passes[w].firstUse; u < g.passes[w].firstUse + g.passes[w].useCount; ++u)
                     if (g.uses[u].slot == s && g.uses[u].access != Access::Read)
                         return who + ": pass " + passName(w) + " wrote that slot since, so it is to be built again";
+            if (!contents) continue;
+            const bool own = slots[s].built == contents;  // built by this graph
+            TimedLock<LeafMutex> l(contents->m);
+            for (const auto& [at, list] : contents->clusters)
+                if (!own || at < p)
+                    for (const StructureContents::Named& c : list)
+                        if (std::ranges::none_of(asked, [&](const Asked& x) { return x.n.slot == c.slot && x.n.contents.lock() == c.contents.lock(); }))
+                            asked.push_back({c, own, own ? at + 1 : 0, "clusters"});
         }
     }
     return {};
@@ -9493,6 +9626,29 @@ StructureSizes DeviceImpl::structureSizes(const StructureDesc& d) const {
     z = backend_->structureSizes(d);
     // So that structures placed one after another each start where one may.
     if (z.refusal.empty()) z.structure = (z.structure + rays.structureAlign - 1) / rays.structureAlign * rays.structureAlign;
+    return z;
+}
+
+ClusterSizes DeviceImpl::clusterSizes(const ClusterDesc& d) const {
+    ClusterSizes z;
+    std::string& why = z.refusal;
+    why = clusterRefusal(facts_);
+    if (!why.empty()) return z;
+    const ClusterFacts& f = facts_.rays.clusters;
+    const bool bottom = d.work == ClusterWork::Bottom;
+    if (uint32_t(d.work) > uint32_t(ClusterWork::Bottom)) why = "a work that is none of ClusterWork's";
+    else if (!d.count) why = "a description of nothing to make";
+    else if (bottom ? !d.clusters : !d.triangles || !d.vertices) why = bottom ? "structures over no clusters" : "clusters of no triangles, or of no vertices";
+    else if (d.geometry > f.maxGeometry) why = "a geometry index of " + std::to_string(d.geometry) + ", more than the device's " + std::to_string(f.maxGeometry);
+    else if (bottom ? d.triangles || d.vertices || d.geometry : d.clusters != 0) why = bottom ? "a bottom-level structure over clusters is given triangles" : "a cluster is given clusters";
+    else if (d.triangles > f.maxTriangles || d.vertices > f.maxVertices)
+        why = "clusters of " + std::to_string(d.triangles) + " triangles and " + std::to_string(d.vertices) + " vertices, more than the device's " +
+              std::to_string(f.maxTriangles) + " and " + std::to_string(f.maxVertices);
+    else if (uint64_t(d.count) * std::max({d.triangles, d.vertices, d.clusters}) > ~0u) why = "more triangles, vertices or clusters in all than 32 bits count";
+    if (!why.empty()) return z;
+    z = backend_->clusterSizes(d);
+    const uint64_t align = d.work == ClusterWork::Templates ? f.templateAlign : bottom ? f.bottomAlign : f.clusterAlign;
+    if (z.refusal.empty()) z.each = (z.each + align - 1) / align * align;  // so that one may follow another
     return z;
 }
 

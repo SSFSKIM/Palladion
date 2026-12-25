@@ -34,6 +34,11 @@ struct EyePush {
     uint32_t size[2] = {}, seed = 0, pad = 0;
     uint64_t scene = 0;
 };
+struct ListPush {
+    uint64_t names = 0, lists = 0, rest = 0, now = 0, indices = 0;
+    uint32_t triangles = 0, clusters = 0, points = 0, opaque = 0, eachTemplate = 0, eachCluster = 0;
+};
+static_assert(sizeof(ListPush) == push::rays::gList::size && offsetof(ListPush, eachCluster) == push::rays::gList::offset::eachCluster);
 static_assert(sizeof(AskPush) == push::rays::gAsk::size && offsetof(AskPush, scene) == push::rays::gAsk::offset::scene);
 static_assert(sizeof(BendPush) == push::rays::gBend::size && offsetof(BendPush, amount) == push::rays::gBend::offset::amount);
 static_assert(sizeof(EyePush) == push::rays::gEye::size && offsetof(EyePush, scene) == push::rays::gEye::offset::scene);
@@ -514,6 +519,148 @@ TEST(Rays, ARefitMeetsWhatARebuildMeets) {
         EXPECT_GT(met, rays.size() / 2);
         EXPECT_EQ(differ, 0u);
         EXPECT_LE(other, rays.size() / 1000);
+    }
+    EXPECT_TRUE(testkit::noErrors(*d));
+    if (!testkit::runsKernels(*d)) GTEST_SKIP() << testkit::kRunsNoKernels;
+}
+
+// ---- Clusters -------------------------------------------------------------------------------------------------------
+
+#define PLD_NEEDS_CLUSTERS(d) \
+    if (!(d)->facts().rays.clusters.enabled) GTEST_SKIP() << clusterRefusal((d)->facts())
+
+// A limb bent anew, as clusters of 64 triangles: the odd ones filled from templates of the limb at rest, the even ones built
+// without any, one structure over all of them, beside the same triangles in a structure of the usual kind. A kernel writes
+// what tells how. Then the same rays asked of each, of opaque triangles and of others.
+TEST(Clusters, RaysMeetWhatTheyMeetInAStructureOfTriangles) {
+    PLD_GPU_OPEN(d, withRays());
+    PLD_NEEDS_RAYS(d);
+    PLD_NEEDS_CLUSTERS(d);
+    Kernels k(*d);
+    auto ask = k.compute(shaders::rays(), "csAsk"), bend = k.compute(shaders::rays(), "csBend"), lists = k.compute(shaders::rays(), "csLists");
+    ASSERT_TRUE(ask && bend && lists);
+    constexpr uint32_t kRows = 61, kPoints = 2 * 33;  // a row of 32 quads is one cluster
+    const Mesh m = limb(kRows, 32);
+    const std::vector<Ray> rays = aimed(20000, 8, 1.2f, 11);
+    auto range = upload(*d, m);
+    auto rayRange = upload(*d, rays.data(), rays.size() * sizeof(Ray), "rays");
+    const uint64_t hitBytes = rays.size() * sizeof(Hit);
+    const Built top = describeTop(*d, 1);
+    for (const bool opaque : {true, false}) {
+        const Built plain = describe(*d, {.triangles = {m.desc(opaque)}});
+        const auto desc = [&](ClusterWork w, uint32_t count, bool fast) {
+            return ClusterDesc{.work = w, .count = count, .triangles = 64, .vertices = kPoints, .fastBuild = fast};
+        };
+        const ClusterDesc templates = desc(ClusterWork::Templates, kRows, false), filled = desc(ClusterWork::Fill, kRows, true),
+                          built = desc(ClusterWork::Build, kRows, true), under{.work = ClusterWork::Bottom, .count = 1, .clusters = kRows, .fastBuild = true};
+        const ClusterSizes t = d->clusterSizes(templates), f = d->clusterSizes(filled), b = d->clusterSizes(built), u = d->clusterSizes(under);
+        for (const ClusterSizes* z : {&t, &f, &b, &u}) ASSERT_EQ(z->refusal, "");
+        const uint64_t each = std::max(f.each, b.each), align = d->facts().rays.clusters.scratchAlign, instance = up(d->facts().rays.instanceBytes, 16);
+        // The parts of the lists, as csLists lays them.
+        uint64_t end = 0;
+        const auto part = [&](uint64_t bytes) { return std::exchange(end, end + bytes); };
+        const uint64_t tRecords = part(72 * kRows), tPlaces = part(8 * kRows), fRecords = part(32 * kRows), fPlaces = part(8 * kRows),
+                       bRecords = part(64 * kRows), bPlaces = part(8 * kRows);
+        part(8 * kRows);  // every cluster's address
+        const uint64_t uRecord = part(16), uPlace = part(8), counts = part(8);
+
+        Builder g;
+        const uint32_t names = g.recorded(24), told = g.scratch(end), now = g.scratch(m.indexOffset());
+        const uint32_t sTemplates = g.structure(kRows * t.each), sClusters = g.structure(kRows * each), sUnder = g.structure(u.each), sPlain = g.structure(plain.size.structure);
+        const uint32_t sTops[2] = {g.structure(top.size.structure), g.structure(top.size.structure)};
+        const uint64_t fScratch = up(f.scratch, align);
+        const uint32_t scratch = g.scratch(std::max({up(t.scratch, align) + plain.size.build, fScratch + b.scratch, u.scratch, 2 * up(top.size.build), f.measure}));
+        const uint32_t records = g.recorded(2 * instance), sizes = g.readback(4 * kRows), hits[2] = {g.readback(hitBytes), g.readback(hitBytes)};
+        constexpr uint32_t kTold = kStageStructure | kStageIndirect;
+        g.build({{names, R, kStageStructure}, {sTemplates, W, kStageStructure}, {sClusters, W, kStageStructure}, {sUnder, W, kStageStructure}});
+        g.compute({{names, R, kStageCompute}, {told, W, kStageCompute}, {now, W, kStageCompute}});
+        g.build({{told, R, kTold}, {sTemplates, W, kStageStructure}, {scratch, W, kStageStructure}, {sPlain, W, kStageStructure}, {now, R, kStageStructure}}, kPassBuildPinned);
+        g.build({{told, R, kTold}, {sClusters, W, kStageStructure}, {scratch, W, kStageStructure}, {sTemplates, R, kStageStructure}, {now, R, kStageStructure}}, kPassBuildPinned);
+        g.build({{told, R, kTold}, {sUnder, W, kStageStructure}, {scratch, W, kStageStructure}, {sClusters, R, kStageStructure}});
+        g.build({{sTops[0], W, kStageStructure}, {sTops[1], W, kStageStructure}, {sUnder, R, kStageStructure}, {sPlain, R, kStageStructure}, {scratch, W, kStageStructure}, {records, R, kStageStructure}});
+        g.compute({{sTops[0], R, kStageCompute}, {sUnder, R, kStageCompute}, {sClusters, R, kStageCompute}, {hits[0], W, kStageCompute}});
+        g.compute({{sTops[1], R, kStageCompute}, {sPlain, R, kStageCompute}, {hits[1], W, kStageCompute}});
+        g.build({{told, R, kTold}, {sizes, W, kStageStructure}, {scratch, W, kStageStructure}, {sTemplates, R, kStageStructure}});
+        const PassGraph graph = g.build();
+        auto frame = testkit::admit(*d, graph);
+        ASSERT_TRUE(frame);
+        auto r = d->record(frame, graph);
+        ASSERT_EQ(r->state(), RecordingState::Recording) << r->refusal();
+        const Pin p = r->pin(range), pr = r->pin(rayRange);
+        auto captured = Captured::on(r, {hits[0], hits[1], sizes});
+        const Serial s = recordAndSubmit(*d, r, graph, 0, *frame, [&](List& l, uint32_t pass, Frame&) {
+            PassEncoder* e = graph.passes[pass].kind == PassKind::BuildStructures ? l.build(pass) : l.compute(pass);
+            if (!e) return false;
+            const auto told = [&](uint64_t at) { return BuildSource::slot(0, at); };
+            const StructurePlace ofTemplates{pass == 2 ? 1u : 3u, 0, kRows * t.each, true}, ofClusters{pass == 3 ? 1u : 3u, 0, kRows * each, true}, ofUnder{1, 0, u.each, true};
+            if (pass == 0) {
+                const StructurePlace all[3] = {ofTemplates.use == 3 ? StructurePlace{1, 0, kRows * t.each, true} : ofTemplates, {2, 0, kRows * each, true}, {3, 0, u.each, true}};
+                e->references(all, 0, 0);
+            } else if (pass == 1) {
+                const BendPush bent{p.address, e->address(2), uint32_t(m.vertices.size() / 6), 0.6f};
+                e->dispatch(bend.get(), &bent, sizeof bent, (bent.vertices + 63) / 64);
+                ListPush q;
+                q.names = e->address(0), q.lists = e->address(1), q.rest = p.address, q.now = e->address(2), q.indices = p.address + m.indexOffset();
+                q.triangles = uint32_t(m.indices.size() / 3), q.clusters = kRows, q.points = kPoints, q.opaque = opaque;
+                q.eachTemplate = uint32_t(t.each), q.eachCluster = uint32_t(each);
+                e->dispatch(lists.get(), &q, sizeof q, (kRows + 63) / 64);
+            } else if (pass == 2) {
+                const ClusterBuild one[1] = {{.desc = &templates, .records = told(tRecords), .count = {}, .places = told(tPlaces), .sizes = {}, .into = {&ofTemplates, 1}, .from = {}, .scratch = 2}};
+                e->buildClusters(one);
+                const TriangleData from[1] = {{BuildSource::slot(4), BuildSource::pinned(p, m.indexOffset()), {}}};
+                const BottomBuild other[1] = {{&plain.desc, from, {3, 0, plain.size.structure}, {}, 2, up(t.scratch, align)}};
+                e->buildBottom(other);
+            } else if (pass == 3) {
+                // Both into one slot, an address of its own each: said as the two halves only where they do not mix.
+                const ClusterBuild a[1] = {{.desc = &filled, .records = told(fRecords), .count = told(counts), .places = told(fPlaces), .sizes = {}, .into = {&ofClusters, 1}, .from = {&ofTemplates, 1}, .scratch = 2}};
+                e->buildClusters(a);
+                const ClusterBuild c[1] = {{.desc = &built, .records = told(bRecords), .count = told(counts + 4), .places = told(bPlaces), .sizes = {}, .into = {&ofClusters, 1}, .from = {}, .scratch = 2, .scratchOffset = fScratch}};
+                e->buildClusters(c);
+            } else if (pass == 4) {
+                const ClusterBuild one[1] = {{.desc = &under, .records = told(uRecord), .count = {}, .places = told(uPlace), .sizes = {}, .into = {&ofUnder, 1}, .from = {&ofClusters, 1}, .scratch = 2}};
+                e->buildClusters(one);
+            } else if (pass == 5) {
+                for (uint32_t a = 0; a < 2; ++a) {
+                    Instance in[1];
+                    in[0].structure = {2 + a, 0, a ? plain.size.structure : u.each, a == 0};
+                    e->buildTop({&top.desc, a, 4, a * up(top.size.build), 5, a * instance, in, 0, {}});
+                }
+            } else if (pass < 8) {
+                AskPush q;
+                q.rays = pr.address, q.hits = e->address(pass == 6 ? 3 : 2), q.n = uint32_t(rays.size()), q.scene = e->handle(0);
+                e->dispatch(ask.get(), &q, sizeof q, (q.n + 63) / 64);
+            } else {
+                const ClusterBuild one[1] = {{.desc = &filled, .records = told(fRecords), .count = told(counts), .places = {}, .sizes = ClusterBuild::Sizes{1, 0}, .into = {}, .from = {&ofTemplates, 1}, .scratch = 2}};
+                e->buildClusters(one);
+            }
+            e->end();
+            return true;
+        });
+        ASSERT_NE(s, 0u) << r->refusal();
+        ASSERT_EQ(outcomeSaying(*d, s, "clusters beside triangles"), Outcome::Completed);
+        frame->release();
+        if (!testkit::runsKernels(*d)) continue;
+        const Captures got = captured->get();
+        std::vector<Hit> a(rays.size()), b2(rays.size());
+        std::memcpy(a.data(), got[0].data(), hitBytes), std::memcpy(b2.data(), got[1].data(), hitBytes);
+        uint32_t met = 0, glass = 0, differ = 0, sizesWrong = 0, most = 0;
+        for (size_t i = 0; i < rays.size(); ++i) {
+            met += b2[i].met, glass += b2[i].glass;
+            // The nearest hit to the bit, and how many triangles that are not opaque lie before it. A triangle's index is counted in its cluster.
+            differ += a[i].met != b2[i].met || a[i].t != b2[i].t || a[i].instance != b2[i].instance || a[i].geometry != b2[i].geometry || a[i].glass != b2[i].glass;
+        }
+        for (uint32_t i = 0; i < kRows / 2; ++i) {
+            uint32_t bytes;
+            std::memcpy(&bytes, got[2].data() + 4 * i, 4);
+            sizesWrong += bytes == 0 || bytes > f.each, most = std::max(most, bytes);
+        }
+        std::printf("[clusters] %s: %s: %zu rays, %u met, %u triangles let through; %u answers differ from those of a structure of triangles. A filled cluster "
+                    "takes at most %u bytes, by the driver's bound %llu\n",
+                    testkit::executor().c_str(), opaque ? "opaque" : "not opaque", rays.size(), met, glass, differ, most, (unsigned long long)f.each);
+        EXPECT_GT(met, rays.size() / 2);
+        EXPECT_EQ(glass > 0, !opaque);
+        EXPECT_EQ(differ, 0u);
+        EXPECT_EQ(sizesWrong, 0u);
     }
     EXPECT_TRUE(testkit::noErrors(*d));
     if (!testkit::runsKernels(*d)) GTEST_SKIP() << testkit::kRunsNoKernels;

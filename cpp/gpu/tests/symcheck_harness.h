@@ -266,6 +266,7 @@ private:
     std::map<std::pair<uint64_t, uint64_t>, int> resources_;
     int graphs_ = 0;
     bool fill_ = false;  // the pass being laid out is a fill (vkCmdFillBuffer runs at CLEAR)
+    bool build_ = false;  // or builds structures
     std::set<std::pair<uint64_t, uint32_t>> writtenInGraph_;  // (recording, slot) whose first write was laid out
     std::set<int> indirect_;
     std::shared_ptr<Pipeline> indexPipe_;  // the indexed draws' (record)
@@ -288,7 +289,7 @@ inline void Harness::op(std::vector<sc::Command>& out, int res, uint32_t stage, 
             case kStageColorTarget: c.op.stage = sc::vk::ColorAttachmentOutput; break;
             case kStageDepthTarget: c.op.stage = chance(50) ? sc::vk::EarlyFragmentTests : sc::vk::LateFragmentTests; break;
             case kStageCopy: c.op.stage = fill_ ? sc::vk::Clear : sc::vk::Copy; break;
-            case kStageIndirect: c.op.stage = sc::vk::DrawIndirect; break;
+            case kStageIndirect: c.op.stage = build_ ? sc::vk::StructureBuild : sc::vk::DrawIndirect; break;  // a cluster command's records
             case kStageIndex: c.op.stage = sc::vk::IndexInput; break;
             case kStageStructure: c.op.stage = sc::vk::StructureBuild; break;
             default: break;
@@ -314,7 +315,7 @@ inline void Harness::passOps(std::vector<sc::Command>& out, const detail::Segmen
     // and its vertices may produce no fragment. A dispatch or a native pass may run nothing; a shader may skip an
     // access. Copies and fills always run.
     const bool fixed = pd.kind == PassKind::Copy || pd.kind == PassKind::Fill;
-    fill_ = pd.kind == PassKind::Fill;
+    fill_ = pd.kind == PassKind::Fill, build_ = pd.kind == PassKind::BuildStructures;
     const bool ran = fixed || chance(85);
     const bool vertices = pd.kind == PassKind::Render ? chance(85) : ran;
     const bool fragments = vertices && chance(75);

@@ -1563,6 +1563,7 @@ static_assert(sizeof(BumpCounterWords) == 16);
 struct IndexSource;  // an indexed draw's indices (below, after Pin)
 struct BottomBuild;  // a Build pass's work (Rays, below)
 struct TopBuild;
+struct ClusterBuild;
 struct StructurePlace;
 
 constexpr uint32_t kCompactedSizesPerList = 1024;
@@ -1636,9 +1637,11 @@ public:
     // structure's object is RefusalKind::Physical and counts none.
     virtual void buildBottom(std::span<const BottomBuild>) = 0;
     virtual void buildTop(const TopBuild&) = 0;
+    virtual void buildClusters(std::span<const ClusterBuild>) = 0;  // Clusters, below
     // What an InstanceRecord names each of `from` by, bottom-level structures the pass Reads: 8 bytes each, in order,
     // from `offset` (a multiple of 8) of `use`, a Read of a Stream slot written as it is recorded (SlotDecl::recorded),
-    // before this call returns.
+    // before this call returns. Of a place of clusters (StructurePlace::clusters), whose slot the pass may write instead
+    // of reading it, its address: what is `n` bytes further on in it lies `n` further on.
     virtual void references(std::span<const StructurePlace> from, uint32_t use, uint64_t offset) = 0;
     // The bytes each of `from`, built with StructureDesc::compact, takes once compacted: a uint64 each, in order, from
     // `offset` (a multiple of 8) of `use`, a Write of a byte slot at kStageCopy (a Readback slot, normally). At most
@@ -1834,6 +1837,9 @@ struct StructureSizes {
 struct StructurePlace {
     uint32_t use = 0;
     uint64_t offset = 0, bytes = 0;
+    // It holds what buildClusters makes, and a bottom-level structure over clusters at its first byte where an instance names
+    // it. Said alike wherever it is named; such a one is neither refitted, measured nor compacted.
+    bool clusters = false;
 };
 
 // Where a build reads from: `offset` bytes into a byte slot the pass Reads, or into a pinned resident byte range of any
@@ -1912,6 +1918,106 @@ struct TopBuild {
     uint32_t count = 0;
     std::span<const StructurePlace> named;  // each a Read use of this pass
 };
+
+// Clusters (RayFacts::clusters): bottom-level structures put together from clusters of a few triangles each, for a dense
+// shape whose points are new in every frame. A template holds a cluster's triangles and the tree over them, made once
+// from the shape at rest; filled with the points of now it is a cluster, and a bottom-level structure is built over all of
+// those in a fraction of what a refit of the triangles takes. Rays meet the same as in any other structure. On any other
+// device Device::clusterSizes and PassEncoder::buildClusters are refused by name.
+//
+// One command makes many things at once, of one kind (ClusterWork). What to make is told by records in memory, as many as
+// the call says or as a count in memory says, and where each goes by an address in memory. Kernels write both, or a loader
+// did once: palladion.gpu.clusters (shaders/gpu/palladion/gpu/clusters.slang) has the records' layouts and those below. The
+// layer sees neither: a record or an address that leads elsewhere than the call and the pass say is the caller's breach, and
+// may lose the device.
+//
+// Uses, all in Build passes:
+//  - records, their count and the addresses: a Read of a byte slot at kStageStructure | kStageIndirect, or a pin;
+//  - vertices and indices that records name: a Read of a byte slot at kStageStructure, or a pin;
+//  - templates that are filled, clusters that a bottom-level structure is built over: a Read of their Structure slot, or a
+//    ReadWrite of the one that the pass builds in. What a call makes, no other call of its pass may read;
+//  - what is made: a Write or a ReadWrite of a Structure slot, whose address `references` gives beforehand;
+//  - scratch, and sizes: a Write of a byte slot at kStageStructure, sizes in Scratch or Readback memory or a product's.
+// Structures over clusters are named, kept and asked as others are (StructurePlace::clusters), and hold the addresses of
+// their clusters: a pass that asks rays Reads the slots of those too, where they lie in another than the structure's own.
+//
+// Two traps, both silent. A point whose place is not a number empties every structure over its cluster: a cluster's
+// triangles may name only points that have a place (points that none names may be anything). And templates made without the
+// places at rest, or for a fast build, cost the rays some 1.4 times as much.
+enum class ClusterWork : uint8_t {
+    Templates,  // from ClusterTemplateRecord
+    Fill,       // clusters from templates and the points of now: ClusterFillRecord
+    Build,      // clusters without templates: ClusterRecord. Dearer to build and to ask than filled ones
+    Bottom,     // bottom-level structures over clusters: ClusterListRecord
+};
+struct ClusterDesc {
+    ClusterWork work = ClusterWork::Templates;
+    uint32_t count = 0;                    // the most things that one call makes
+    uint32_t triangles = 0, vertices = 0;  // the most in one cluster, and the most different points that one names. Not of Bottom
+    uint32_t clusters = 0;                 // Bottom: the most under one structure
+    uint32_t geometry = 0;                 // the largest geometry index that a hit gives; more than 0 takes memory. Not of Bottom
+    bool fastBuild = false;                // made sooner and traced slower
+    bool operator==(const ClusterDesc&) const = default;
+};
+struct ClusterSizes {
+    // What one thing takes at most. The driver's bound, for a cluster nearly twice what it needs: measure it (ClusterBuild::
+    // sizes) where that is worth knowing.
+    uint64_t each = 0;
+    uint64_t scratch = 0, measure = 0;  // what a call that makes them takes beside, and one that measures them
+    std::string refusal;                // why there is none, by name (all zero then)
+};
+// One cluster's triangles. The bits are Vulkan's (VkClusterAccelerationStructureBuildTriangleClusterInfoNV).
+struct ClusterRecord {
+    uint32_t id = 0;        // a number of the caller's
+    uint32_t flags = 0;     // 0
+    uint32_t shape = 0;     // clusterShape
+    uint32_t geometry = 0;  // what a hit gives as its geometry index, below 2^24, and in the upper 3 bits clusterGeometry
+    uint16_t indexStride = 4, vertexStride = 12, geometryStride = 0, opacityStride = 0;
+    uint64_t indices = 0;   // three uint32 a triangle, each a point counted from `vertices`
+    uint64_t vertices = 0;  // three floats first in each stride
+    uint64_t rest[3] = {};  // 0
+};
+struct ClusterTemplateRecord {
+    ClusterRecord cluster;  // `vertices`: the places at rest. The indices are not read again once the template is made
+    uint64_t bounds = 0;    // 0
+};
+struct ClusterFillRecord {
+    uint32_t id = 0, geometry = 0;  // added to the template's
+    uint64_t from = 0;              // its address
+    uint64_t vertices = 0, vertexStride = 12;  // the points that the template's indices name, now. Stride 0: one point for all
+};
+struct ClusterListRecord {
+    uint32_t count = 0, stride = 8;
+    uint64_t clusters = 0;  // `count` addresses of clusters, each another
+};
+static_assert(sizeof(ClusterRecord) == 64 && sizeof(ClusterTemplateRecord) == 72 && sizeof(ClusterFillRecord) == 32 &&
+              sizeof(ClusterListRecord) == 16);
+// ClusterRecord::shape, of uint32 indices, and the upper bits of its `geometry`.
+constexpr uint32_t clusterShape(uint32_t triangles, uint32_t vertices) { return triangles | vertices << 9 | 4u << 24 | 1u << 28; }
+constexpr uint32_t clusterGeometry(bool opaque) { return (opaque ? 4u : 2u) << 29; }
+
+struct ClusterBuild {
+    const ClusterDesc* desc = nullptr;
+    BuildSource records;  // desc->count of them, at a multiple of 8
+    // A uint32 at a multiple of 4: how many of the records to take, no more than desc->count.
+    std::optional<BuildSource> count;
+    // desc->count addresses of 8 bytes, at a multiple of 8: where each thing goes, within `into`, at a multiple of what
+    // ClusterFacts says. Not where `sizes` is given.
+    BuildSource places;
+    // A use, and an offset in it that is a multiple of 4: nothing is made, and a uint32 each says here how many bytes the
+    // thing takes: a template or a cluster to be built exactly, a filled cluster at most where its record gives no vertices.
+    struct Sizes {
+        uint32_t use = 0;
+        uint64_t offset = 0;
+    };
+    std::optional<Sizes> sizes;
+    std::span<const StructurePlace> into;   // what the places lie in
+    std::span<const StructurePlace> from;   // Fill: what the templates lie in; Bottom: the clusters
+    uint32_t scratch = 0;  // a use, and an offset in it: a multiple of ClusterFacts::scratchAlign
+    uint64_t scratchOffset = 0;
+};
+// Why a device with these facts has no clusters, by name; empty where it has them.
+std::string clusterRefusal(const DeviceFacts&);
 
 // The event of one completed segment, inside Recording::onSegment. A segment's verdict is given when its hook returns,
 // and not before (Recording::settled). What it wrote is final at its submission's final settlement, which comes after
@@ -2332,6 +2438,7 @@ public:
 
     // What a structure of `desc` takes (Rays), from the driver: from any thread, under no lock, the same answer each time.
     virtual StructureSizes structureSizes(const StructureDesc& desc) const = 0;
+    virtual ClusterSizes clusterSizes(const ClusterDesc& desc) const = 0;  // the same of clusters
 
     // A product of these components under `budget` (normally the derived budget or a child of it). Its components
     // of bytes and of structures take their size classes and are charged their aligned bytes, as a byte range is (allocate). It takes the memory a

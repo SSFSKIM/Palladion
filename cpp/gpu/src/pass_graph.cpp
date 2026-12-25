@@ -233,6 +233,9 @@ private:
                     return void(fail(8, where + ": a target stage needs a texture slot"));
                 if ((x.stages & kStageIndirect) && (x.access != Access::Read || s.kind != SlotKind::Bytes))
                     return void(fail(8, where + ": indirect arguments are a Read of a byte slot"));
+                if (d.kind == PassKind::BuildStructures && (x.stages & kStageIndirect) && x.stages != (kStageStructure | kStageIndirect))
+                    return void(fail(8, where + ": a Build pass reads what tells it which clusters to make at the structure "
+                                                "and the indirect stage together"));
                 if ((x.stages & kStageStructure) && d.kind != PassKind::BuildStructures)
                     return void(fail(8, where + ": the structure stage is a Build pass's only"));
                 if (s.kind == SlotKind::Structure && d.kind != PassKind::BuildStructures &&
@@ -249,7 +252,7 @@ private:
                     case PassKind::Render: allowed = kRenderStages; break;
                     case PassKind::Copy:
                     case PassKind::Fill: allowed = kStageCopy; break;
-                    case PassKind::BuildStructures: allowed = kStageStructure | kStageCopy; break;
+                    case PassKind::BuildStructures: allowed = kStageStructure | kStageCopy | kStageIndirect; break;
                     default: break;
                 }
                 if (x.stages & ~allowed) return void(fail(8, where + " names a stage its pass's kind does not have"));
