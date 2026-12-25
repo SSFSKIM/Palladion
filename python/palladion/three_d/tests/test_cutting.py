@@ -815,3 +815,111 @@ def test_a_polyhedron_put_together_before_it_is_cut_is_one_body_where_its_faces_
     f = built(scene=scene)
     assert together(f, FACES_OF) and f.gone("face.0", (.5, .6, 0), 15) and not f.gone("face.0", (.5, .6, 0), 5)
     assert np.allclose(f.prop("face.0", "cut_color", 15), P.Sphere(cut_color=P.RED).node.cut_color)
+
+
+# -- a shape by itself, off the film or on its way ---------------------------------------------------------------------
+@pytest.mark.parametrize("along", [True, False])
+@pytest.mark.parametrize("off", ["fades", "removed", "after None", "with the solid", "with the solid, the shape too"])
+def test_a_shape_that_was_taken_off_the_film_cuts_again(built, scene, off, along) -> None:
+    head, plane = P.Sphere(key="it"), P.HalfSpace(P.UP)
+    head.cut_by(plane, goes_along=along)
+    scene.add(head)
+    scene.wait(.5)
+    if off == "after None":
+        head.cut_by(None)
+        scene.wait(.5)
+    if off == "removed":
+        scene.remove(plane)
+        scene.wait(.5)
+    else:
+        scene.play(P.FadeOut(*{"with the solid": [head], "with the solid, the shape too": [plane, head]}.get(off, [plane])), run_time=.5)
+    scene.wait(.5)
+    head.cut_by(plane, goes_along=along)
+    scene.add(head)
+    scene.wait(.5)
+    scene.play(P.FadeOut(head), run_time=.5)
+    f = built(scene=scene)
+    end = len(f.frames) - 8
+    assert f.gone("it", (0, .1, 0), end) and not f.gone("it", (0, -.1, 0), end)
+    if off != "with the solid":
+        assert not f.gone("it", (0, .1, 0), end - 5)
+
+
+def test_a_shape_that_was_taken_off_the_film_cuts_another_too(built, scene) -> None:
+    head, other, plane = P.Sphere(key="head"), P.Sphere(key="other").shift((3, 0, 0)), P.HalfSpace(P.UP)
+    head.cut_by(plane, goes_along=False)
+    scene.add(head, other)
+    scene.wait(.5)
+    scene.play(P.FadeOut(plane), run_time=.5)
+    other.cut_by(plane, goes_along=False)
+    scene.wait(.5)
+    f = built(scene=scene)
+    assert f.gone("other", (3, .1, 0), -1) and not f.gone("other", (3, .1, 0), 5)
+
+
+@pytest.mark.parametrize("along", [True, False])
+@pytest.mark.parametrize("play", [True, False], ids=["play", "timeline"])
+def test_a_do_brings_a_shape_back_that_its_play_took_off(built, scene, along, play) -> None:
+    head, plane = P.Sphere(key="it"), P.HalfSpace(P.UP)
+    head.cut_by(plane, goes_along=along)
+    scene.add(head)
+    items = P.Sequential(P.Wait(1), P.FadeOut(plane), P.Wait(1), P.Do(head.cut_by, plane, goes_along=along), P.Wait(1),
+                         P.Do(head.cut_by, plane, goes_along=along), P.Wait(1))
+    if play:
+        scene.play(items)
+    else:
+        scene.timeline = items
+    f = built(scene=scene)
+    assert [f.gone("it", (0, .1, 0), t) for t in (5, 25, 35, 45)] == [True, False, True, True]
+
+
+def test_what_moves_the_shape_leaves_where_the_solid_stands_known(built, scene) -> None:
+    head, plane = P.Sphere(key="it").shift((1, 0, 0)), P.HalfSpace(P.RIGHT)
+    group = P.Group(head)
+    head.cut_by(plane)
+    scene.add(group)
+    turn = lambda m, dt: m.shift(dt * P.LEFT)  # noqa: E731
+    plane.add_updater(turn)
+    scene.wait(1)
+    assert np.allclose(head.get_center(), (1, 0, 0)) and np.allclose(group.get_center(), (1, 0, 0)) and head.width == pytest.approx(2)
+    plane.clear_updaters()
+    mark = P.Dot3D().next_to(head, P.UP, buff=0)
+    assert np.allclose(mark.get_center(), (1, 1.08, 0))
+    with pytest.raises(DiagnosticError, match="PLAY_READ_UNKNOWN"):
+        plane.get_center()
+
+
+@pytest.mark.parametrize("moved", [False, True])
+def test_a_shape_that_shrinks_leaves_where_the_solid_stands_known(built, scene, moved) -> None:
+    head, box = P.Sphere(key="it"), P.Box(1, 1, 1).shift((1, 1, 1))
+    head.cut_by(box)
+    scene.add(head)
+    scene.wait(.5)
+    if moved:
+        scene.play(head.animate.shift((1, 0, 0)), run_time=.5)
+    scene.play(P.ShrinkToCenter(box), run_time=.5)
+    x = 1 if moved else 0
+    assert np.allclose(head.get_center(), (x, 0, 0)) and np.allclose(P.Dot3D().next_to(head, P.UP, buff=0).get_center(), (x, 1.08, 0))
+    head.cut_by(P.HalfSpace(P.RIGHT))
+    scene.play(head.animate.shift((0, 1, 0)), run_time=.5)
+    assert np.allclose(head.get_center(), (x, 1, 0))
+    with pytest.raises(DiagnosticError, match="PLAY_READ_UNKNOWN.*copy"):  # which has the box too
+        head.copy()
+    f = built(scene=scene)
+    assert f.gone("it", (x + .1, 1, 0), -1) and not f.gone("it", (x - .1, 1, 0), -1)
+
+
+def test_a_part_is_cut_and_made_whole_over_and_over_by_one_shape(built, scene) -> None:
+    a, b, plane = P.Sphere(key="a"), P.Sphere(key="b").shift((3, 0, 0)), P.HalfSpace(P.UP, at=P.ORIGIN)
+    group = P.Group(a, b)
+    scene.add(group)
+    scene.wait(.5)
+    for _ in range(5):
+        group.cut_by(plane)
+        scene.wait(.5)
+        a.cut_by(None)
+        scene.wait(.5)
+    f = built(scene=scene)
+    for k in range(5):
+        assert f.gone("a", (0, .1, 0), 10 * k + 7) and not f.gone("a", (0, .1, 0), 10 * k + 12)
+        assert f.gone("b", (3, .1, 0), 10 * k + 7) and f.gone("b", (3, .1, 0), 10 * k + 12)

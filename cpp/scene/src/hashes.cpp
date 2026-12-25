@@ -113,7 +113,7 @@ std::size_t draw3_length(const Draw3& d) {
   if (d.color_by) n += 1 + 8 + 32 + 4 + (d.color_by->value == schema::SurfaceValue::Formula ? 4 : 0);
   if (d.lines) n += 8 + 16 + 4 + 8;
   if (!d.maps.empty()) n += 8 + 4 + (1 + 32 + 5 + 4 + sizeof(Affine2)) * d.maps.size();
-  if (!d.cut_by.empty()) n += 8 + 4 * d.cut_by.size() + 1 + 12 + 4;
+  if (!d.cut_by.empty()) n += 8 + 4 * d.cut_by.size() + 1 + 12 + 4 + 8 + sizeof(CutterPlace) * d.exact.size();
   if (d.shader) n += 32;
   if (d.copied) n += 32 + 4 + 8 + sizeof(Mat4) * d.copied->below.size() + 1 + (d.copied->looks ? 32 + 16 : 0);
   return (n + 63) / 64 * 64;
@@ -155,7 +155,7 @@ void put_draw3(const Draw3& d, std::uint8_t* out) {
     }
   }
   if (const auto& l = d.lines) put(l->u), put(l->v), put(l->color), put(l->width), put(l->part);
-  if (!d.cut_by.empty()) vec(d.cut_by), byte((d.body ? 1u : 0u) | (d.cut_color ? 2u : 0u)), put(d.cut_color.value_or(Vec3{})), put(d.joint);
+  if (!d.cut_by.empty()) vec(d.cut_by), byte((d.body ? 1u : 0u) | (d.cut_color ? 2u : 0u)), put(d.cut_color.value_or(Vec3{})), put(d.joint), vec(d.exact);
   if (d.shader) put(d.shader->hash);
   if (const auto& c = d.copied) {
     put(c->places->hash), put(c->child), vec(c->below), byte(c->looks ? 1 : 0);
@@ -253,7 +253,7 @@ Hash scene3_hash(const Scene3& s, Bytes* preimage) {
   const Hash whole = uncut_scene_hash(s, nullptr);
   Encoder e("palladion.scene.cutters.v1", preimage);
   e.hash(whole).count(s.cutters);
-  for (const Cutter& c : s.cutters) e.u8(std::uint8_t(c.shape)).count(c.place).raw(c.place.data(), sizeof(Pose) * c.place.size());
+  for (const Cutter& c : s.cutters) e.u8(std::uint8_t(c.shape)).count(c.place).raw(c.place.data(), sizeof(Pose) * c.place.size()).count(c.exact).raw(c.exact.data(), sizeof(CutterPlace) * c.exact.size());
   return e.done();
 }
 

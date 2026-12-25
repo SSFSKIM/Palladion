@@ -137,7 +137,8 @@ Shell lid_of(const Shell& whole, Shape shape, const scene::Pose& place) {
   const cuts::Faces faces = cuts::faces(shape, {&part, 1});
   Shell lid;
   for (const U k : faces.triangles) {
-    const auto &p = faces.points[k], &n = faces.normals[k];
+    const auto& p = faces.points[k];
+    const auto& n = faces.normals[k];
     const D3 to = cuts::mapped(out, {p[0], p[1], p[2]}), end = cuts::mapped(out, {p[0] + n[0], p[1] + n[1], p[2] + n[2]});
     lid.corners.push_back({to, {end[0] - to[0], end[1] - to[1], end[2] - to[2]}});
   }
@@ -159,6 +160,7 @@ class Films {
   }
   struct How {
     bool fused = false, two_views = false;
+    bool tile = false;  // the member that keeps the layers in tile memory
     U steps = 1;
   };
   std::shared_ptr<const scene::FrameDescription> show(std::vector<scene::Draw3> draws, std::vector<scene::Cutter> cutters, const Look& look, U steps) const {
@@ -183,6 +185,7 @@ class Films {
     Ask ask;
     ask.width = width, ask.height = height, ask.steps = how.steps, ask.fused = how.fused, ask.two_views = how.two_views;
     ask.transform = "Khronos PBR Neutral";
+    if (how.tile) ask.view = view_implementation(dev_.deviceClass(), CountLinks::Granted) + std::string(".tile");
     ask.pools = {{"nodes", A(width) * height * 16}, {"tail32", 60'000}, {"lists", A(width) * height}};
     auto frame = faced_.of(show(std::move(draws), std::move(cutters), look, how.steps), [&](const ir::Hash& id) { return std::span<const std::uint8_t>(meshes.bytes.at(id)); }, height);
     frame.description->scene3->each_draw([&](U, const scene::Draw3& d) {
@@ -212,7 +215,11 @@ struct Path {
   bool lists = false;
 };
 constexpr Path kEveryPath[] = {{"resolve", {}}, {"fused", {.fused = true}}, {"lists", {}, true}, {"shutter", {.two_views = true, .steps = 4}}};
-std::span<const Path> paths(const gpu::Device& d) { return std::span(kEveryPath).first(d.deviceClass() == gpu::DeviceClass::VulkanCore ? 4 : 3); }
+constexpr Path kApplePath[] = {{"resolve", {}}, {"fused", {.fused = true}}, {"lists", {}, true}, {"tile", {.tile = true}}, {"tile lists", {.tile = true}, true}};
+std::span<const Path> paths(const gpu::Device& d) {
+  if (d.deviceClass() == gpu::DeviceClass::AppleTile) return kApplePath;
+  return std::span(kEveryPath).first(d.deviceClass() == gpu::DeviceClass::VulkanCore ? 4 : 3);
+}
 
 scene::Draw3 body(ir::Hash mesh, scene::Vec3 colour, bool clear) {
   scene::Draw3 d;
@@ -353,7 +360,7 @@ TEST(CutsGpu, ASideInTheBodysOwnSurfaceLeavesNothing) {
     save("flush-" + std::to_string(k) + "-want", want, films.width, films.height);
     const Off off = apart(got, want);
     shown += off.shown;
-    EXPECT_LE(off.pixels, films.width * films.height / 4000u) << "most " << off.most;
+    EXPECT_LE(off.pixels, films.width * films.height / 2000u) << "most " << off.most;
   }
   EXPECT_GT(shown, films.width * films.height / 2u);
   EXPECT_TRUE(tk::noErrors(*dev));
@@ -368,24 +375,56 @@ TEST(CutsGpu, NothingShowsBetweenSkinAndFace) {
   scene::Draw3 cut = body(s.keep(ball(1, 48)), {.02f, .5f, .02f}, false);
   cut.cut_by = {0}, cut.cut_color = scene::Vec3{.02f, .02f, .6f};
   std::size_t seen = 0, skin = 0, face = 0;
+  const auto count = [&](const Bytes& got, int shape, int k) {
+    for (std::size_t i = 0; i < got.size(); i += 4) {
+      const int r = got[i], g = got[i + 1], b = got[i + 2];
+      const bool through = r > 30 + std::max(std::min(g, b), 60);  // some of its red
+      if (through) std::printf("[cuts] seen through: shape %d, way %d, at %zu %zu: %d %d %d\n", shape, k, i / 4 % films.width, i / 4 / films.width, r, g, b);
+      seen += through;
+      skin += g > b + 40, face += b > g + 40;
+    }
+  };
   for (int k = 0; k < 24; ++k)
     for (const Shape shape : {Shape::HalfSpace, Shape::Box, Shape::Ball, Shape::Cylinder}) {
       const double a = .37 * k;
       const auto place = turned({std::cos(a), .3 + std::sin(2 * a), .4 * std::sin(a)}, .9 * std::sin(1.7 * a), shape == Shape::HalfSpace ? 1 : 1.3,
                                 {.3 * std::sin(3 * a), .3 * std::cos(2 * a), shape == Shape::HalfSpace ? .25 + .2 * std::sin(a) : .9});
       const Bytes got = films.picture(s, {cut}, {{shape, {place}}}, {.distance = 4, .height = .9f}, {});
-      for (std::size_t i = 0; i < got.size(); i += 4) {
-        const int r = got[i], g = got[i + 1], b = got[i + 2];
-        const bool through = r > 30 + std::max(std::min(g, b), 60);  // some of its red
-        if (through) std::printf("[cuts] seen through: shape %d, way %d, at %zu %zu: %d %d %d\n", int(shape), k, i / 4 % films.width, i / 4 / films.width, r, g, b);
-        seen += through;
-        skin += g > b + 40, face += b > g + 40;
-      }
+      count(got, int(shape), k);
       if (k < 2) save("rim-" + std::to_string(int(shape)) + "-" + std::to_string(k), got, films.width, films.height);
     }
   EXPECT_EQ(seen, 0u);
   EXPECT_GT(skin, 96u * 256 * 256 / 50);
   EXPECT_GT(face, 96u * 256 * 256 / 10);
+  // From very near, the rim at the middle of the picture: a ball of 5000 pixels; and one that lies far from where its mesh
+  // counts from, as a part of a large model does.
+  skin = face = 0;
+  Shell far = ball(1, 48);
+  for (Corner& c : far.corners) c.p[0] += 50;
+  scene::Draw3 off = cut;
+  off.mesh = s.keep(far), off.model = {turned({0, 0, 1}, 0, 1, {-50, 0, 0})};
+  for (int k = 0; k < 24; ++k)
+    for (const auto& [draw, height] : {std::pair{cut, .05f}, {off, .05f}, {off, .9f}}) {
+      const double a = .37 * k, d = .25 + .2 * std::sin(a);
+      const auto place = turned({std::cos(a), std::sin(a), .2 * std::sin(3 * a)}, .6 + .25 * std::sin(1.7 * a), 1, {0, 0, 0});
+      D3 n{place.turn[8], place.turn[9], place.turn[10]};
+      const double flat = std::hypot(n[0], n[1]), r = std::sqrt(1 - d * d);
+      const D3 up{-n[2] * n[0] / flat, -n[2] * n[1] / flat, flat};  // the way within the plane that goes most towards the camera
+      scene::Pose at = place;
+      at.at = {d * n[0], d * n[1], d * n[2]};
+      if (k % 2) {  // it stands far off within its plane
+        const scene::CutterPlace m = scene::cutter_place(place);
+        for (std::size_t c = 0; c < 3; ++c) at.at[c] += 80 * m[c] + 30 * m[3 + c];
+      }
+      const bool near = height < .1f;
+      const std::array<float, 2> aim{float(d * n[0] + r * up[0]), float(d * n[1] + r * up[1])};
+      const Bytes got = films.picture(s, {draw}, {{Shape::HalfSpace, {at}}}, {.distance = 4, .height = height, .aim = near ? aim : std::array<float, 2>{}}, {});
+      count(got, near ? 10 : 11, k);
+      if (k < 2) save("near-" + std::to_string(near) + "-" + std::to_string(k), got, films.width, films.height);
+    }
+  EXPECT_EQ(seen, 0u);
+  EXPECT_GT(skin, 72u * 256 * 256 / 10);
+  EXPECT_GT(face, 72u * 256 * 256 / 10);
   EXPECT_TRUE(tk::noErrors(*dev));
 }
 

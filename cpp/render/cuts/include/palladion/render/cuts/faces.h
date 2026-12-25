@@ -91,7 +91,8 @@ struct Part {
 };
 
 struct Faces {
-  std::vector<std::array<float, 3>> points, normals;  // in the cutter's space; a normal looks into the cutter
+  std::vector<Vec3> points;                           // in the cutter's space
+  std::vector<std::array<float, 3>> normals;          // which look into the cutter
   std::vector<std::uint32_t> triangles;               // three each, front faces seen from inside the cutter
   std::vector<std::uint32_t> ends;                    // per part: the numbers in `triangles` up to and including its own
   bool empty() const { return triangles.empty(); }

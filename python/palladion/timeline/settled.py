@@ -17,6 +17,7 @@ import numpy as np
 from palladion import expr as X
 from palladion.mobject import plain_reads
 from palladion.mobject.animate import AnimationBuilder, _StyleRead
+from palladion.mobject.cuts import counted
 from palladion.mobject.effects import restate
 from palladion.mobject.handle import settling
 from palladion.mobject.frame import Frame, add, affine_vector, inverse, linear_of, matmul3, mul
@@ -218,7 +219,7 @@ class Cut:
         # component whose capture could not be proved.
         world = t.channel == "world"
         linear = world and t.component < 12
-        for x in _contributors([h] if world else reachable([h])):
+        for x in _contributors([h] if world else counted(h, reachable([h]))):
             mark = self.state.unknown.get(id(x))
             if mark and mark.fields.keys() & TRANSFORM:
                 if not (linear and not mark.fields.keys() & (TRANSFORM - {"translation"})):

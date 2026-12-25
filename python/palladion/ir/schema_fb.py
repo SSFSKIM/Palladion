@@ -6653,7 +6653,8 @@ class Surface(object):
     # Of a Surface that bounds a body only together with others, as a model's skin in two materials or the faces of a
     # polyhedron do: the first of them, which states `body` and names none itself; else 0xFFFFFFFF. Their triangles taken
     # together then wind around the body, and its cut faces look as the first says. The same Cutters act on all of them
-    # (CUT_INVALID). While the first is not drawn the others are sheets.
+    # (CUT_INVALID). While the first is not drawn, the first that is stands for it: the
+    # faces look as that one says, by its own BaseColor.
     # Surface
     def BodyWith(self):
         o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(24))

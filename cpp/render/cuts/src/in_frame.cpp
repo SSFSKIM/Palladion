@@ -10,6 +10,7 @@
 #include <optional>
 #include <stdexcept>
 #include <string>
+#include <tuple>
 #include <utility>
 #include <vector>
 
@@ -71,10 +72,12 @@ struct Body {
   Solid solid;
   std::array<double, 3> lo{}, hi{};
 };
-/// A face as a mesh that a frame brings itself, and its box in the cutter's space; none where a body has none.
+/// A face as a mesh that a frame brings itself, and its box; none where a body has none. `about`: where in the cutter's space
+/// it counts from, so that single numbers tell its places as finely wherever the cutter itself stands.
 struct Mesh {
   std::shared_ptr<const Bytes> data;
   ir::Hash hash;
+  Vec3 about{};
   scene::Vec3 lo{}, hi{};
 };
 using Meshes = std::vector<std::optional<Mesh>>;  // one a body
@@ -177,10 +180,12 @@ scene::Vec3 mean_of_corners(const schema::MeshData& mesh) {
   return {float(sum[0] / double(count)), float(sum[1] / double(count)), float(sum[2] / double(count))};
 }
 
-/// Places on a grid far finer than a picture shows, so that a body and a cutter that move together lie alike in every frame,
-/// though each one's matrix is rounded. Along each of the cutter's axes by how far the body reaches there, since a cutter may
-/// be flat or long.
+/// Places on a grid that is finer than a picture can show from however near, and coarser than what they are off by where they
+/// were worked out through a tree of matrices (Cutter::exact): so a body and a cutter that move together lie alike in every
+/// frame, and their faces are made once. Along each of the cutter's axes by how far the body reaches there, since a cutter
+/// may be flat or long.
 struct Grid {
+  static constexpr int kFine = 34;
   Vec3 wide{}, size{};  // of the body, in its own space and in the cutter's
   void reach(const Affine& m, const Body& b) {
     Vec3 own;
@@ -195,7 +200,7 @@ Affine settled(const Affine& m, const Grid& g) {
   for (std::size_t r = 0; r < 3; ++r) {
     if (!(g.size[r] > 0) || !(least > 0)) continue;
     const auto on = [&](double v, double by) {
-      const double step = std::exp2(std::floor(std::log2(g.size[r] / by)) - 18);
+      const double step = std::exp2(std::floor(std::log2(g.size[r] / by)) - Grid::kFine);
       return std::round(v / step) * step + 0.;  // no zero below zero
     };
     for (std::size_t c = 0; c < 3; ++c) o[3 * c + r] = on(m[3 * c + r], std::max(g.wide[c], least));
@@ -267,20 +272,28 @@ Meshes make(schema::CutterShape shape, std::span<const Part> parts, const Finene
   const Faces f = faces(shape, parts, fine);
   Meshes out(parts.size());
   std::vector<U> named(f.points.size(), ~0u);
+  // One place for all the bodies, whose faces share their edges.
+  Vec3 lo, hi, about{};
+  lo.fill(HUGE_VAL), hi.fill(-HUGE_VAL);
+  for (const Vec3& p : f.points)
+    for (std::size_t c = 0; c < 3; ++c) lo[c] = std::min(lo[c], p[c]), hi[c] = std::max(hi[c], p[c]);
+  for (std::size_t c = 0; !f.points.empty() && c < 3; ++c) about[c] = (lo[c] + hi[c]) / 2;
   for (std::size_t i = 0, from = 0; i < parts.size(); from = f.ends[i++]) {
     if (f.ends[i] == from) continue;
     schema::MeshDataT m;
     m.indices.reserve(f.ends[i] - from);
     std::vector<U> used;
     Mesh mesh;
+    mesh.about = about;
     mesh.lo.fill(HUGE_VALF), mesh.hi.fill(-HUGE_VALF);
     for (std::size_t k = from; k < f.ends[i]; ++k) {
       const U v = f.triangles[k];
       if (named[v] == ~0u) {
         named[v] = U(used.size()), used.push_back(v);
         for (std::size_t c = 0; c < 3; ++c) {
-          m.positions.push_back(f.points[v][c]), m.normals.push_back(f.normals[v][c]);
-          mesh.lo[c] = std::min(mesh.lo[c], f.points[v][c]), mesh.hi[c] = std::max(mesh.hi[c], f.points[v][c]);
+          const double at = f.points[v][c] - about[c];
+          m.positions.push_back(at), m.normals.push_back(f.normals[v][c]);
+          mesh.lo[c] = std::min(mesh.lo[c], float(at)), mesh.hi[c] = std::max(mesh.hi[c], float(at));
         }
       }
       m.indices.push_back(named[v]);
@@ -350,19 +363,11 @@ struct Faced::Impl {
   };
   /// Whether a body that the cutter cuts lies otherwise in it, or in another of its cutters, or has another shape, at some step.
   static bool slides(const scene::Scene3& s, const scene::Cutter& cutter, std::span<const U> cut, std::span<const Whole> wholes, std::size_t steps) {
-    const auto moves = [&](const scene::Cutter& in, const Draw3& w) {
-      const auto first = scene::into_cutter(in, w, 0);
-      for (std::size_t k = 1; k < steps; ++k) {
-        const auto now = scene::into_cutter(in, w, k);
-        if (now.has_value() != first.has_value() || (now && !scene::same_place(*first, *now))) return true;
-      }
-      return false;
-    };
     for (const U n : cut)
       for (const U i : wholes[n].draws) {
         const Draw3& w = s.draw(i);
         if (w.kind == Draw3::Kind::Kernel && w.kernel.params.size() > w.kernel.leaf_count) return true;
-        if (moves(cutter, w) || std::ranges::any_of(w.cut_by, [&](U c) { return moves(s.cutters[c], w); })) return true;
+        if (scene::slides(cutter, w, steps) || std::ranges::any_of(w.cut_by, [&](U c) { return scene::slides(s.cutters[c], w, steps); })) return true;
       }
     return false;
   }
@@ -448,7 +453,7 @@ struct Faced::Impl {
           all = std::max({all, w.model.size(), w.kind == Draw3::Kind::Kernel && w.kernel.leaf_count ? w.kernel.params.size() / w.kernel.leaf_count : 1});
         }
       std::vector<Face> found;
-      std::map<std::pair<U, ir::Hash>, std::size_t> where;  // in `found`, by the draw and the mesh
+      std::map<std::tuple<U, ir::Hash, Vec3>, std::size_t> where;  // in `found`, by the draw, the mesh and where that lies
       // Where nothing slides in the shutter one face serves all of it, made where they lie at the first step.
       const std::size_t made_at = slides(s, cutter, cut[c], wholes, all) ? all : 1;
       for (std::size_t k = 0; k < made_at; ++k) {
@@ -506,7 +511,7 @@ struct Faced::Impl {
           const auto& mesh = (*made)[n];
           if (!mesh) continue;
           const U draw = wholes[which[n]].draws[0];
-          const auto [at, is_new] = where.try_emplace({draw, mesh->hash}, found.size());
+          const auto [at, is_new] = where.try_emplace({draw, mesh->hash, mesh->about}, found.size());
           if (is_new) found.push_back({draw, *mesh, {}});
           found[at->second].at.push_back(k);
         }
@@ -518,12 +523,17 @@ struct Faced::Impl {
         const Draw3& w = s.draw(f.draw);
         Draw3& face = draws.emplace_back();
         face.mesh = f.mesh.hash;
+        const auto stands = [&](std::size_t k) {
+          scene::Pose p = scene::step_of(cutter.place, k);
+          p.at = mapped(cutter.exact.empty() ? scene::cutter_place(p) : scene::step_of(cutter.exact, k), f.mesh.about);
+          return p;
+        };
         if (f.at.size() == all && cutter.place.size() == 1) {
-          face.model.push_back(cutter.place[0]);
+          face.model.push_back(stands(0));
         } else {  // flattened to nothing at the steps of others
           face.model.resize(all > 1 && f.at.size() == all ? cutter.place.size() : steps);
           for (std::size_t k = 0; k < face.model.size(); ++k)
-            if (f.at.size() == all || std::ranges::binary_search(f.at, k)) face.model[k] = scene::step_of(cutter.place, k);
+            if (f.at.size() == all || std::ranges::binary_search(f.at, k)) face.model[k] = stands(k);
             else face.model[k].at = scene::step_of(cutter.place, k).at;
         }
         auto& [c, shines, known] = looks[f.draw];

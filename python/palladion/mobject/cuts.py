@@ -81,6 +81,22 @@ def is_cutter(h) -> bool:
     return isinstance(h.node, CutterPlace)
 
 
+def counted(h, family: list) -> list:
+    """Of `family`, what `h` holds, that which a read of where `h` stands and how it looks goes by: not what cuts it."""
+    if not ANY[0] or is_cutter(h):
+        return family
+    return [m for m in family if m is h or not is_cutter(m)]
+
+
+def without_along(h, family: list) -> list:
+    """`family`, what `h` holds, less what cuts it and goes along: a change of `h` says nothing of where that stands in it."""
+    from .membership import owner_of
+
+    if not ANY[0] or is_cutter(h):
+        return family
+    return [m for m in family if m is h or not is_cutter(m) or not isinstance(m, _holder()) and not isinstance(owner_of(m), _holder())]
+
+
 # -- what an author gives ----------------------------------------------------------------------------
 def _listed(given) -> list:
     out = []
@@ -259,9 +275,9 @@ def whole(x, line: bool) -> list:
     return _lose(lost, line)
 
 
-def cut(x, given: tuple, cut_color, leave, goes_along: bool, line: bool) -> list:
+def cut(x, given: tuple, cut_color, leave, goes_along: bool, line: bool, within: bool = False) -> list:
     """Makes the statement, all of it or, where it is refused, nothing. `line`: the film holds `x`, so it begins with the
-    items this gives, for the line to play."""
+    items this gives, for the line to play, or `within` a play, for it to have among its own."""
     if len(given) == 1 and given[0] is None:
         for name, v in (("cut_color", cut_color), ("leave", leave)):
             if v is not None:
@@ -315,7 +331,8 @@ def cut(x, given: tuple, cut_color, leave, goes_along: bool, line: bool) -> list
             _restore(snap)
         raise
     ANY[0] = True
-    items = _lose(lost, line, stay={k for k, way in ways.items() if way == "goes along"})
+    items = _back(cutters, within) if line else []
+    items += _lose(lost, line, stay={k for k, way in ways.items() if way == "goes along"})
     for c in cutters:
         if ways[id(c)] == "leaves":
             _part(c)
@@ -384,6 +401,19 @@ def _again(c, ids: set) -> Cutter | None:
     return None
 
 
+def _back(cutters: list, within: bool) -> list:
+    """The items that put back what was taken off the film, which cuts nothing there (`FadeOut(plane)`). `within` a play it
+    is not known here what the items before did, and one that was there stays as it is."""
+    from palladion.animation.add import Add
+
+    from .at_line import script
+
+    if within:
+        return [Add(c) for c in cutters if is_cutter(c) and any(isinstance(n, Cutter) for n in c.node.children)]
+    state = script()
+    return [] if state is None else [Add(c) for c in cutters if id(c) in state.facts.seen and id(c) not in state.facts.here]
+
+
 def _turn(node: Cutter, on: bool):
     """The item by which `node` begins to cut, or ends."""
     from . import at_line
@@ -410,9 +440,9 @@ def _lose(lost: dict, line: bool, stay=frozenset()) -> list:
         rest = [n for n in b.names if id(n) not in gone]
         if line:
             if rest:  # they go on, cut by one of their own
-                new = _made(b.cutter, rest, on=False)
+                new = _again(b.cutter, {id(n) for n in rest}) or _made(b.cutter, rest, on=False)
                 for said in b.said:  # what is said of them again takes this one's place too
-                    if any(n is m for n in rest for m in said.on):
+                    if new not in said.by and any(n is m for n in rest for m in said.on):
                         said.by += (new,)
                         blade(new).said.append(said)
                 items.append(_turn(new, True))
@@ -435,7 +465,9 @@ def _few_apart(lost: dict) -> None:
     for c, gone in ends.values():
         b = blade(c)
         rest = [n for n in b.names if id(n) not in gone] if b is not None and b.on else ()
-        for m in {id(m): m for n in rest if len(rest) < len(b.names) for m in _inside(n) if m.KIND == fb.NodeKind.Surface}.values():
+        if not rest or len(rest) == len(b.names) or _again(b.cutter, {id(n) for n in rest}) is not None:
+            continue
+        for m in {id(m): m for n in rest for m in _inside(n) if m.KIND == fb.NodeKind.Surface}.values():
             more.setdefault(id(m), [m, 0])[1] += 1
     for m, k in more.values():
         by, up = set(), m
@@ -1062,10 +1094,10 @@ def _bodies(surfaces: list, whole: bool = False) -> list:
     return [h for h in surfaces if id(h.node) in ids]
 
 
-def line(x, *cutter, cut_color=None, leave=None, goes_along: bool = True):
-    """What `x.cut_by(...)` plays at a line after a play (`at_line.change`)."""
+def line(x, given: tuple, *, cut_color=None, leave=None, goes_along: bool = True, within: bool = False):
+    """What `x.cut_by(...)` plays at a line after a play (`at_line.change`), or `within` one (`P.Do(x.cut_by, ...)`)."""
     from palladion.animation.add import _Say
     from palladion.timeline.animation import Parallel
 
-    items = [i for i in cut(x, cutter, cut_color, leave, goes_along, True) if i is not None]
+    items = [i for i in cut(x, given, cut_color, leave, goes_along, True, within) if i is not None]
     return _Say(x) if not items else items[0] if len(items) == 1 else Parallel(*items)

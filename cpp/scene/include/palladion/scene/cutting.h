@@ -8,8 +8,6 @@
 
 namespace palladion::scene {
 
-/// The columns of a matrix, then its translation.
-using CutterPlace = std::array<double, 12>;
 CutterPlace cutter_place(const Pose&);
 /// From a draw's own space to the cutter's at a shutter step; none where the cutter takes nothing then, or the draw is
 /// flattened to a point.
@@ -20,8 +18,9 @@ const auto& step_of(const T& all, std::size_t step) {
   return all[all.size() == 1 ? 0 : step];
 }
 
-/// Whether two places in a cutter are one, but for what binary32 matrices are off by.
-bool same_place(const CutterPlace&, const CutterPlace&);
+/// Whether a cutter takes part of a draw otherwise at one of its first `steps` steps than at the first: it lies elsewhere in
+/// it, by more than rounding, or takes nothing.
+bool slides(const Cutter&, const Draw3&, std::size_t steps);
 
 /// Whether a cutter moves in a body that it cuts while the shutter is open, so that the body's cut faces are others at each
 /// step. Then two moments don't tell what lies between them.
