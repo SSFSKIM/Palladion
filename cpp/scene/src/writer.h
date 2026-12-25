@@ -693,6 +693,7 @@ class Writer {
     std::vector<Shape> list;
     std::vector<std::uint32_t> fades;                                // columns, of one draw after another
     std::vector<std::pair<std::uint32_t, std::uint32_t>> of_child;   // the stretch of `list` that each child has
+    std::vector<std::pair<std::uint32_t, std::uint32_t>> of_row;     // and that each row shows
     std::vector<Draw2> drawn;
   } shapes_;
   /// Where a Copies stands: what its copies' maps go through, and the scene's own where the draws are Place::Own.
@@ -736,6 +737,10 @@ class Writer {
   std::unordered_map<std::uint32_t, Cut> cuts_;
   std::vector<std::pair<const Scene*, detail::HeaderRange>> header_range_;  // header_in_range's answers, by scene, this step
   std::vector<Draw2> made_;      // the draws of the node being written, before they go into the block
+  struct {
+    std::span<Draw2> draws;
+    bool finite = true;
+  } placed_;                     // those of a Copies, which copies() writes in the block at once where they were for made_
   std::vector<Draw2*> unhashed_;  // the step's draws in the block whose path is the block's (hash_paths)
   S::InlinePathT narrow_;        // generated_at's scratch
   bool form_only_ = false;       // draws() stops at the plain form (make_form)

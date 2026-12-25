@@ -458,6 +458,7 @@ struct NodePrep : SourcePrep {
       std::uint32_t column;  // of `rows`
     };
     std::vector<Own> own;
+    std::vector<std::uint32_t> columns;  // of either kind: every column of the table that it takes
     std::uint32_t own_column(std::uint32_t node, S::PropertyId property) const {
       for (const Own& o : own)
         if (o.node == node && o.property == property) return o.column;
@@ -981,6 +982,8 @@ struct SceneEvaluator::Impl {
   std::int64_t duration = 0;
   Graph graph;
   std::shared_ptr<const RowTables> rows;  // of a package with copies
+  /// Of a package with copies of 2D nodes: `content` without what lies below a Copies of them, whose box is its copies'.
+  std::vector<std::vector<std::uint32_t>> uncopied;
   std::vector<NodeFacts> facts;  // of the graph's nodes (validate)
   std::vector<NodePrep> nodes;
   std::vector<Ordered> ordered;  // the nodes with an order_by (NodePrep::ordered)

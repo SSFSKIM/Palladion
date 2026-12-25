@@ -894,12 +894,14 @@ void RangeEvaluator::Impl::geometry(std::uint32_t i, const TypesetIndex& typeset
     case S::NodeKind::EdgePlace:
     case S::NodeKind::Table:
     case S::NodeKind::SampledField:
-    case S::NodeKind::Copies:
     case S::NodeKind::Camera:
     case S::NodeKind::Light:
     case S::NodeKind::Density:
       p.geo = Geo::None;
       return;
+    case S::NodeKind::Copies:
+      return refused(ir::code("LAYOUT_UNSUPPORTED"), "it draws a copy for each row of a table, and where the rows move them is not enclosed "
+                                                     "yet: keep clear of a shape that holds them all instead, such as the path they go along");
     case S::NodeKind::Path2D: {
       const S::Path2D& path = *n.kind_as_Path2D();
       // Match PathOpsPrep::any: a mode chooses how to cut, but alone makes no cut.
@@ -1733,6 +1735,7 @@ bool RangeEvaluator::Impl::instant_property(std::uint32_t node, S::PropertyId id
     case S::PropertyId::FormMelt:
     case S::PropertyId::LampReach:
     case S::PropertyId::LightGain:
+    case S::PropertyId::Strength:
     case S::PropertyId::LightAt:
     case S::PropertyId::LightSoftness:
     case S::PropertyId::WorldChoice:
@@ -2060,6 +2063,7 @@ std::optional<Vec4i> RangeEvaluator::Impl::property(std::uint32_t node, S::Prope
     case S::PropertyId::FormMelt:
     case S::PropertyId::LampReach:
     case S::PropertyId::LightGain:
+    case S::PropertyId::Strength:
     case S::PropertyId::LightAt:
     case S::PropertyId::LightSoftness:
     case S::PropertyId::WorldChoice:

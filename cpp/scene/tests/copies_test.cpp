@@ -3,6 +3,8 @@
 #include <gtest/gtest.h>
 
 #include <cmath>
+#include <cstdlib>
+#include <fstream>
 #include <random>
 #include <set>
 
@@ -182,6 +184,7 @@ struct RowsOf {
 struct Twice {
   eval::test::Rows s;
   std::uint32_t host = 0, table = 0, copies = 0;
+  std::uint32_t shade = s.gradient<S::LinearGradientT>(s.stop_list({{0, {1, 0, 0}}, {1, {0, 0, 1}}}), {0, 0, 0}, {1, 0, 0});
 
   /// The thing's children below `at`; `row`: nothing for what is copied, and each node's own number else.
   void thing(std::uint32_t at, const RowsOf& r, std::optional<std::uint32_t> row) {
@@ -202,6 +205,10 @@ struct Twice {
     s.base(pane, P::ZIndex, constant({-1}));
     s.base(pane, P::Scale, constant({.5, .25, 1}));
     s.tween(pane, P::Translation, span(4, 6), constant({0, 0, 0}), constant({.5, 0, 0}));
+    const std::uint32_t shaded = s.path(inner, unit_square());
+    styled(s, shaded, 0);
+    s.base(shaded, P::Scale, constant({.25, .5, 1}));
+    s.paint_with(shaded, true, shade);
     const std::uint32_t nodes[] = {square, inner, pane, wave};
     std::set<std::pair<std::uint32_t, P>> said;
     for (const auto& [part, says] : r.own)
@@ -229,7 +236,7 @@ struct Twice {
   }
   std::vector<std::uint32_t> roots;
 
-  explicit Twice(const RowsOf& r, bool as_copies, const std::function<std::uint32_t(Twice&)>& around) {
+  explicit Twice(const RowsOf& r, bool as_copies, const std::function<std::uint32_t(Twice&)>& around, const std::function<void(Twice&)>& after_all = {}) {
     host = around(*this);
     const auto before = s.path(host, unit_square());
     styled(s, before);
@@ -284,6 +291,7 @@ struct Twice {
     }
     const auto after = s.path(host, unit_square());
     styled(s, after);
+    if (after_all) after_all(*this);
     roots.push_back(s.frames(20));
     s.t().root = s.par(roots);
   }
@@ -318,10 +326,17 @@ void expect_alike(const Draw2& a, const Draw2& b, const std::string& what) {
   near(a.opacity, b.opacity, "opacity");
   near(a.brightness, b.brightness, "brightness");
   EXPECT_EQ(a.blend, b.blend) << what;
+  ASSERT_EQ(bool(a.geometry.path), bool(b.geometry.path)) << what;
+  if (a.geometry.path) EXPECT_TRUE(a.geometry.path->verbs == b.geometry.path->verbs && a.geometry.path->points == b.geometry.path->points) << what;
+  ASSERT_EQ(bool(a.gradient), bool(b.gradient)) << what;
+  if (!a.gradient) return;
+  EXPECT_EQ(a.gradient->stops->hash, b.gradient->stops->hash) << what;
+  for (std::size_t k = 0; k < 6; ++k) near(float(a.gradient->place[k]), float(b.gradient->place[k]), "gradient's place");
 }
-void expect_the_same_picture(const RowsOf& r, const std::string& name, const std::function<std::uint32_t(Twice&)>& around = [](Twice&) { return 0u; }) {
+void expect_the_same_picture(const RowsOf& r, const std::string& name, const std::function<std::uint32_t(Twice&)>& around = [](Twice&) { return 0u; },
+                             const std::function<void(Twice&)>& after_all = {}) {
   const SelfCheckAs checked(true);
-  Twice a(r, true, around), b(r, false, around);
+  Twice a(r, true, around, after_all), b(r, false, around, after_all);
   const auto one = build(a.s), other = build(b.s);
   ASSERT_TRUE(one && other) << name;
   const auto x = open(*one), y = open(*other);
@@ -454,6 +469,79 @@ TEST(FlatCopies, LieInAGroupsPictureAndInABlurredOne) {
   EXPECT_EQ(pictures.size(), 5u);
 }
 
+TEST(FlatCopies, CountInTheBoxOfTheirGroup) {
+  // A square that is as large as the group that holds them is at each instant, and one that is as large as the Copies' own
+  // box in its parent.
+  RowsOf r;
+  r.place = kFlowing;
+  r.turn = [](Builder& b, E x) { return std::vector<E>{x * .3 + b.time()}; };
+  r.size = [](Builder& b, E x) { return std::vector<E>{b.constant(.2) + x * .1, b.constant(.5)}; };
+  for (const bool in_frame : {false, true})
+    for (const C channel : {C::PointsBox, C::AnchorBox})
+      expect_the_same_picture(r, in_frame ? "a box in the group's space" : "a box in the scene's", [](Twice& t) {
+        const std::uint32_t g = t.s.group();
+        t.s.base(g, P::Translation, constant({.5, 0, 0}));
+        return g;
+      }, [&](Twice& t) {
+        const std::uint32_t of = in_frame ? t.copies : t.host, frame = in_frame ? t.host : eval::kWorldFrame;
+        const std::uint32_t bounds = t.s.path(0, unit_square());
+        styled(t.s, bounds);
+        const auto side = [&](std::uint32_t k) { return read(t.s, of, channel, k, P::Translation, false, frame); };
+        t.s.base(bounds, P::Translation, expr({((side(0) + side(3)) * .5).id, ((side(1) + side(4)) * .5).id, t.s.b.constant(0).id}));
+        t.s.base(bounds, P::Scale, expr({((side(3) - side(0)) * .5).id, ((side(4) - side(1)) * .5).id, t.s.b.constant(1).id}));
+      });
+}
+
+// Writes flow-<rows>-copies.pdl and flow-<rows>-nodes.pdl to the directory COPIES_OUT, for `pld-scene describe`: a thing of
+// two pieces (a filled square and a stroked curve) that goes along a wave, turns and fades, for each row.
+TEST(FlatCopies, DISABLED_WriteThoseThatAreTimed) {
+  const char* const out = std::getenv("COPIES_OUT");
+  ASSERT_TRUE(out);
+  for (const std::uint32_t rows : {10u, 1000u, 10000u})
+    for (const bool as_copies : {true, false}) {
+      eval::test::Rows s;
+      const auto along = [&](E r) { return r / double(rows) + s.b.time() * .1 - floor(r / double(rows) + s.b.time() * .1); };
+      const auto place = [&](E r) { return std::vector<E>{along(r) * 12. - 6., sin(along(r) * 9.) * 2. + sin(r * 7.) * .5}; };
+      const auto turn = [&](E r) { return r + s.b.time() * 2.; };
+      const auto fade = [&](E r) { return min(s.b.constant(1), min(along(r) * 10., (s.b.constant(1) - along(r)) * 10.)); };
+      const auto pieces = [&](std::uint32_t at, E opacity) {
+        const std::uint32_t square = s.path(at, unit_square());
+        styled(s, square, 0);
+        s.base(square, P::Scale, constant({.03, .03, 1}));
+        s.base(square, P::Opacity, expr({opacity.id}));
+        const std::uint32_t line = s.expr_path(at, path_verbs({S::PathVerb::MoveTo, S::PathVerb::LineTo, S::PathVerb::LineTo}),
+                                               {s.b.constant(0), s.b.constant(0), s.b.constant(-.1), s.b.constant(.02), s.b.constant(-.2), s.b.constant(0)});
+        styled(s, line, 0.01, 0);
+      };
+      if (as_copies) {
+        const std::uint32_t table = s.table(rows);
+        s.formula(table, "at", place(s.b.param(0)), Kind::Place);
+        s.formula(table, "turn", {turn(s.b.param(0))});
+        s.formula(table, "fade", {fade(s.b.param(0))});
+        S::CopiesT c;
+        c.table = table, c.place = 0, c.turn = 1;
+        S::NodeKindUnion u;
+        u.Set(std::move(c));
+        const std::uint32_t copies = s.add(std::move(u), 0, "Copies");
+        pieces(s.group(copies), s.b.column(s.reads(table, 2)));
+      } else {
+        for (std::uint32_t r = 0; r < rows; ++r) {
+          const E row = s.b.constant(r);
+          const std::uint32_t one = s.group();
+          const std::vector<E> at = place(row);
+          s.base(one, P::Translation, expr({at[0].id, at[1].id, s.b.constant(0).id}));
+          s.base(one, P::Angle, expr({turn(row).id}));
+          pieces(one, fade(row));
+        }
+      }
+      s.t().root = s.frames(120);
+      const auto built = build(s);
+      ASSERT_TRUE(built);
+      std::ofstream(std::string(out) + "/flow-" + std::to_string(rows) + (as_copies ? "-copies.pdl" : "-nodes.pdl"), std::ios::binary)
+          .write(reinterpret_cast<const char*>(built->file.data()), std::streamsize(built->file.size()));
+    }
+}
+
 TEST(FlatCopies, StandStillWithTheirTable) {
   // Until frame 12 a tracker holds that a column reads; the thing itself holds too.
   eval::test::Rows s;
@@ -468,7 +556,13 @@ TEST(FlatCopies, StandStillWithTheirTable) {
   S::NodeKindUnion u;
   u.Set(std::move(c));
   const std::uint32_t copies = s.add(std::move(u), 0, "Copies");
-  styled(s, s.path(copies, unit_square()));
+  const std::uint32_t thing = s.group(copies), wave = s.expr_path(thing, path_verbs({S::PathVerb::MoveTo, S::PathVerb::LineTo}),
+                                                                 {s.b.constant(0), s.b.constant(0), s.b.constant(1), read(s, t, C::Property, 0, P::Value)});
+  styled(s, s.path(thing, unit_square()));
+  styled(s, wave, .05, 0);
+  const std::uint32_t shaded = s.path(thing, unit_square());
+  styled(s, shaded, 0);
+  s.paint_with(shaded, true, s.gradient<S::LinearGradientT>(s.stop_list({{0, {1, 0, 0}}, {1, {0, 0, 1}}}), {0, 0, 0}, {1, 0, 0}));
   const std::uint32_t other = s.path(0, unit_square());
   styled(s, other);
   s.tween(other, P::Translation, span(0, 20), constant({0, 0, 0}), constant({1, 0, 0}));
@@ -480,7 +574,7 @@ TEST(FlatCopies, StandStillWithTheirTable) {
   Worker w(o);
   const auto first = described(w, 0);
   ASSERT_TRUE(first);
-  EXPECT_EQ(first->overlay[0]->draws.size(), 1002u);
+  EXPECT_EQ(first->overlay[0]->draws.size(), 2002u);
   const auto made = [&](std::int64_t f) {
     const auto before = w.counts().records_made;
     EXPECT_TRUE(described(w, f));
@@ -488,9 +582,18 @@ TEST(FlatCopies, StandStillWithTheirTable) {
   };
   if (!ir::self_check()) {
     for (std::int64_t f = 1; f < 12; ++f) EXPECT_EQ(made(f), 2u) << f << ": only what moves beside them is written again";
-    EXPECT_EQ(made(14), 1002u);
-    EXPECT_EQ(made(17), 1002u);
+    EXPECT_EQ(made(14), 2002u);
+    EXPECT_EQ(made(17), 2002u);
     EXPECT_EQ(made(18), 2u);
+  }
+  // What was kept is what a frame drawn alone has, when the frame that made it is gone.
+  for (const std::int64_t f : {2, 11, 13, 19}) {
+    Worker alone(o);
+    const auto kept = described(w, f), fresh = described(alone, f);
+    ASSERT_TRUE(kept && fresh);
+    const auto x = shown(*kept->overlay[0]), y = shown(*fresh->overlay[0]);
+    ASSERT_EQ(x.size(), y.size());
+    for (std::size_t d = 0; d < x.size() && !::testing::Test::HasFailure(); ++d) expect_alike(x[d], y[d], std::to_string(f) + ": draw " + std::to_string(d));
   }
 }
 
