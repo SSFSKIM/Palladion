@@ -395,7 +395,7 @@ class State:
         if at < 1e-6 and not k.get("use_bbone_shape"):
             return M
         M = M.copy()
-        if k.get("use_bbone_shape") and self.rig.bones[b].get("curved") and at >= 1e-6:
+        if k.get("use_bbone_shape") and self.rig.bones[b].get("curved"):
             P, (i, f) = self.pieces(b), _piece(at, self.rig.bones[b]["curved"]["segments"])
             if k["type"] == "COPY_TRANSFORMS":
                 return M @ T.between(P[:, i], P[:, i + 1], f)
@@ -708,7 +708,7 @@ class State:
         dot = np.clip((sides[0] * sides[1]).sum(1), -1, 1)
         half = np.arccos(dot) / 2
         sin = np.where(np.abs(dot) < 1 - 1e-5, np.sin(half), 1)
-        round_ = np.where(dot > 1 - 1e-5, 1 / 3, np.where(dot < -1 + 1e-5, .75, (1 - np.cos(half)) / (2 * sin * sin)))
+        round_ = np.where(dot > 1 - 1e-5, .25, np.where(dot < -1 + 1e-5, .5, (1 - np.cos(half)) / (2 * sin * sin)))
         circle = long * round_ / .75
         h1, h2 = sides[0] * (get("easein") * circle)[:, None], -sides[1] * (get("easeout") * circle)[:, None]
         r1, r2 = rolls[0] + get("rollin"), rolls[1] + get("rollout")

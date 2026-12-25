@@ -7,6 +7,7 @@ import json
 import numpy as np
 
 import turns as T
+from divide import Division
 from rig_eval import _piece
 
 
@@ -96,12 +97,10 @@ class Skins:
             elif kind == "smooth":
                 P = self._smooth(m, s, P)
             elif kind == "solidify":
-                if until == "cage":
-                    return P
-                raise NotImplementedError(kind)
+                P = self._solid(m, s, P)
             elif kind == "subdivide" and until == "end":
-                raise NotImplementedError(kind)
-        return P[:, ~m.hidden]
+                return self.division(name)(P if P.shape[1] != m.n else P[:, ~m.hidden])
+        return P if P.shape[1] != m.n else P[:, ~m.hidden]
 
     def _skin(self, m, P, K, volume):
         n = len(P)
@@ -144,6 +143,62 @@ class Skins:
             out[t] = np.einsum("ijk,ik->ij", r, p) + move
         out[:, m.loose] = P[:, m.loose]
         return out
+
+    # -- what is drawn -------------------------------------------------------------------
+    def cage(self, name):
+        """The faces of what the stages before the subdivision leave: sizes, corners, and for each corner the author's own."""
+        m = self.meshes[name]
+        sizes, corners, start = m.face_sizes, m.corners, np.cumsum(m.face_sizes) - m.face_sizes
+        own = np.arange(len(corners))
+        if m.hidden.any():
+            face = np.repeat(np.arange(len(sizes)), sizes)
+            keep = np.bincount(face, m.hidden[corners], len(sizes)) == 0
+            number = np.cumsum(~m.hidden) - 1
+            own, sizes, corners = own[keep[face]], sizes[keep], number[corners[keep[face]]]
+            start = np.cumsum(sizes) - sizes
+        if any(s["kind"] == "solidify" for s in m.meta["stages"]):
+            back = np.concatenate([np.arange(a + k - 1, a - 1, -1) for a, k in zip(start, sizes)])
+            before, after = _around(sizes)
+            a, b = corners, corners[after]
+            key = np.minimum(a, b) * m.n + np.maximum(a, b)
+            _, of, count = np.unique(key, return_inverse=True, return_counts=True)
+            rim = np.nonzero(count[of] == 1)[0]
+            quads = np.stack([corners[after[rim]], corners[rim], corners[rim] + m.n, corners[after[rim]] + m.n], 1)
+            q_own = np.stack([own[after[rim]], own[rim], own[rim], own[after[rim]]], 1)
+            own = np.concatenate([own, own[back], q_own.ravel()])
+            corners = np.concatenate([corners, corners[back] + m.n, quads.ravel()])
+            sizes = np.concatenate([sizes, sizes, np.full(len(rim), 4)])
+        return sizes, corners, own
+
+    def division(self, name):
+        m = self.meshes[name]
+        if not hasattr(m, "divided"):
+            sizes, corners, _ = self.cage(name)
+            s = next(s for s in m.meta["stages"] if s["kind"] == "subdivide")
+            on, number = np.nonzero(m.crease > 0)[0] if s["creases"] else [], np.where(m.hidden, -1, np.cumsum(~m.hidden) - 1)
+            pairs = number[m.edges[on]].reshape(-1, 2)
+            there = (pairs >= 0).all(1)
+            m.divided = Division(sizes, corners, s["levels"], sharp=(pairs[there], 10 * m.crease[on][there] ** 2))
+        return m.divided
+
+    def _solid(self, m, s, P):
+        """A second skin at `thickness` along the normals, as deep as the points' weights say."""
+        if s["offset"] != -1 or s["even"] or not s["rim"]:
+            raise ValueError(f"{m.name}: a thickness that isn't known")
+        if not hasattr(m, "fan"):
+            m.fan = _fan(m)
+        before, after = m.fan
+        out = []
+        for p in P:
+            a, b = T.unit(p[before] - p[m.corners]), T.unit(p[after] - p[m.corners])
+            face = np.repeat(np.arange(len(m.face_sizes)), m.face_sizes)
+            q = np.cross(p[m.corners], p[after])
+            flat = T.unit(np.stack([np.bincount(face, q[:, c], len(m.face_sizes)) for c in range(3)], 1))
+            w = np.arccos(np.clip((a * b).sum(1), -1, 1))
+            N = T.unit(np.stack([np.bincount(m.corners, flat[face, c] * w, m.n) for c in range(3)], 1))
+            by = s["thickness"] * (s["least"] + (1 - s["least"]) * m.thick)
+            out.append(np.concatenate([p, p - N * by[:, None]]))
+        return np.stack(out)
 
     # -- lattice -------------------------------------------------------------------------
     def _lattice(self, s, P, state):
@@ -229,11 +284,16 @@ class Skins:
         return P
 
 
+def _around(sizes):
+    """For each corner the one before it and the one after it in its face."""
+    start = np.repeat(np.cumsum(sizes) - sizes, sizes)
+    size, i = np.repeat(sizes, sizes), np.arange(int(sizes.sum()))
+    return start + (i - start - 1) % size, start + (i - start + 1) % size
+
+
 def _fan(m):
-    """For each corner the point before it and the one after it in its face."""
-    start = np.repeat(np.cumsum(m.face_sizes) - m.face_sizes, m.face_sizes)
-    size, i = np.repeat(m.face_sizes, m.face_sizes), np.arange(len(m.corners))
-    return m.corners[start + (i - start - 1) % size], m.corners[start + (i - start + 1) % size]
+    before, after = _around(m.face_sizes)
+    return m.corners[before], m.corners[after]
 
 
 def _frames(m, P):
