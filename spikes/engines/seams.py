@@ -14,6 +14,7 @@ import numpy as np
 ROOT = Path(__file__).resolve().parents[2]
 BIN = Path(os.environ.get("BINS", ROOT / "build/release/bin")).resolve()
 SIZE, LONG = os.environ.get("SIZE", "1920x1080"), 64
+FIRST = int(os.environ.get("FIRST", "1000000"))  # so many pictures of each video
 W, H = map(int, SIZE.split("x"))
 ARMS = {"lossless": {"PLD_LOSSLESS": "1"}, "whole": {"PLD_NO_CELLS": "1"}, "cells": {"PLD_SAY_CELLS": "1"}}
 for a in os.environ.get("ARMS", "").split():
@@ -63,17 +64,31 @@ def main():
                 for f in (at / arm).rglob("*.log"):
                     for what, first, rest in re.findall(r"trial: (cells|whole) (\d+)(.*)", f.read_text(errors="replace")):
                         parts[int(first)] = [tuple(map(int, c.split(","))) for c in rest.split()]
-            total, count, worst = {}, {}, {}
-            mask, coded, n = None, 0, 0
+            total, count, worst, drift, begun = {}, {}, {}, {}, 0
+            mask, coded, n, fault = None, 0, 0, {}
             for i, all_ in enumerate(zip(*(frames(at / f"{a}.mp4") for a in ARMS))):
+                if i >= FIRST:
+                    break
                 true, got_of = all_[0], dict(zip(list(ARMS)[1:], all_[1:]))
                 n += 1
                 if i in parts:
                     now = parts[i]
-                    mask = edges(now) if now else None
+                    mask, begun = edges(now) if now else None, i
                 if mask is None:
                     continue
                 coded += 1
+                for arm in list(got_of)[2:]:  # how far a video is from the cells that nobody filters, by the time since the key frame
+                    d = got_of[arm] - got_of["cells"]
+                    blocks = d[:H // 8 * 8, :W // 8 * 8].reshape(H // 8, 8, W // 8, 8).mean((1, 3))
+                    row = drift.setdefault(f"{arm} {(i - begun) // 30}", [0., 0., 0., 0, None])
+                    row[0] += float((d**2).mean())
+                    row[1] = max(row[1], float(abs(d).max()))
+                    if abs(blocks).max() > row[2]:
+                        row[2], (y, x) = float(abs(blocks).max()), np.unravel_index(abs(blocks).argmax(), blocks.shape)
+                        row[4] = [i, int(x) * 8, int(y) * 8]
+                    row[3] += 1
+                for arm, got in got_of.items():
+                    fault[arm] = fault.get(arm, 0.) + float(((got - true)**2).mean())
                 for arm, got in got_of.items():
                     for way, s, m in zip(("rows", "columns"), steps(got - true), mask):
                         for where, k in (("cell", m), ("other", ~m)):
@@ -92,7 +107,8 @@ def main():
                                     x0, y0 = min(max(x - 96, 0), W - 256), min(max(y - 96, 0), H - 256)
                                     crop = [f[y0:y0 + 256, x0:x0 + 256] for f in all_]
                                     np.save(out / f"{name}-{way}.npy", np.stack(crop))
-            row = dict(name=name, frames=n, in_cells=coded, bytes={a: (at / f"{a}.mp4").stat().st_size for a in list(ARMS)[1:]},
+            row = dict(name=name, frames=n, in_cells=coded, error={k: round((v / max(coded, 1)) ** .5, 3) for k, v in fault.items()},
+                       off={k: dict(rms=round((v[0] / v[3]) ** .5, 3), most=v[1], block=round(v[2], 2), at=v[4]) for k, v in drift.items()}, bytes={a: (at / f"{a}.mp4").stat().st_size for a in list(ARMS)[1:]},
                        rms={k: round((v / count[k]) ** .5, 4) for k, v in total.items()}, worst={k: [round(v[0], 3), *v[1:]] for k, v in worst.items()})
             (out / f"{name}.json").write_text(json.dumps(row, indent=1))
             print(json.dumps(row), flush=True)
