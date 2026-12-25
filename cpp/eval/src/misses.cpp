@@ -511,71 +511,115 @@ std::optional<Misses> Misses::compile(std::span<const Program* const> chain, std
   return Misses(std::move(s));
 }
 
-void Misses::at(double time, std::span<const double> reads, Instant& out) const {
+static_assert(sizeof(Both) == 2 * sizeof(double));
+
+/// The constants and the lines, by numbers or by ranges: `c` in, each constant where it belongs, and three of `l` a line.
+template <class T, class Leaf, class Apply, class Plus, class Minus, class Times, class Over>
+void Misses::fold(std::vector<T>& c, std::vector<T>& l, Leaf leaf, Apply apply, Plus plus, Minus minus, Times times, Over over) const {
   const Steps& s = *steps_;
-  std::vector<double>& c = out.constants;
-  c.assign(s.given.begin(), s.given.end());
-  c.reserve(s.given.size() + s.numbers.size());
+  for (const double v : s.given) c.push_back(T(v));
   for (const Steps::Number& n : s.numbers) {
-    double x[kMostOperands] = {};
+    T x[kMostOperands] = {T(0), T(0), T(0), T(0)};
     for (U k = 0; k < n.count; ++k) x[k] = c[n.in[k]];
-    double v = NAN;
-    if (n.op == ExprOp::Time) v = time;
-    else if (n.op == ExprOp::Read) v = n.context.index < reads.size() ? reads[n.context.index] : NAN;
-    else if (n.op != ExprOp::Column) v = op_row(n.op).value(x, n.context);
-    c.push_back(v);
+    c.push_back(n.count || op_row(n.op).arity ? apply(op_row(n.op), x, n.context) : leaf(n.op, n.context.index));
   }
-  out.lines.resize(3 * s.lines.size());
-  double* const l = out.lines.data();
+  l.resize(3 * s.lines.size(), T(0));
   for (std::size_t i = 0; i < s.lines.size(); ++i) {
     const Steps::Line& x = s.lines[i];
     using Of = Steps::Line::Of;
-    const double *a = l + 3 * x.a, *b = l + 3 * x.b;
-    double* const o = l + 3 * i;
-    const auto k = [&] { return x.b == kNone ? -1. : c[x.b]; };
-    switch (x.of) {
-      case Of::U: o[0] = 0, o[1] = 1, o[2] = 0; break;
-      case Of::V: o[0] = 0, o[1] = 0, o[2] = 1; break;
-      case Of::Plus: for (int j = 0; j < 3; ++j) o[j] = a[j] + b[j]; break;
-      case Of::Minus: for (int j = 0; j < 3; ++j) o[j] = a[j] - b[j]; break;
-      case Of::PlusC: o[0] = a[0] + k(), o[1] = a[1], o[2] = a[2]; break;
-      case Of::MinusC: o[0] = a[0] - k(), o[1] = a[1], o[2] = a[2]; break;
-      case Of::CMinus: o[0] = k() - a[0], o[1] = -a[1], o[2] = -a[2]; break;
-      case Of::TimesC: for (int j = 0; j < 3; ++j) o[j] = a[j] * k(); break;
-      case Of::OverC: for (int j = 0; j < 3; ++j) o[j] = a[j] / k(); break;
+    const auto a = [&](int j) { return l[3 * x.a + std::size_t(j)]; };
+    const auto b = [&](int j) { return l[3 * x.b + std::size_t(j)]; };
+    const T k = x.of == Of::U || x.of == Of::V || x.of == Of::Plus || x.of == Of::Minus ? T(0) : x.b == kNone ? T(-1) : c[x.b];
+    for (int j = 0; j < 3; ++j) {
+      T& o = l[3 * i + std::size_t(j)];
+      switch (x.of) {
+        case Of::U: o = T(j == 1); break;
+        case Of::V: o = T(j == 2); break;
+        case Of::Plus: o = plus(a(j), b(j)); break;
+        case Of::Minus: o = minus(a(j), b(j)); break;
+        case Of::PlusC: o = j ? a(j) : plus(a(j), k); break;
+        case Of::MinusC: o = j ? a(j) : minus(a(j), k); break;
+        case Of::CMinus: o = j ? minus(T(0), a(j)) : minus(k, a(j)); break;
+        case Of::TimesC: o = times(a(j), k); break;
+        case Of::OverC: o = over(a(j), k); break;
+      }
     }
+  }
+}
+
+void Misses::at(double time, std::span<const double> reads, Instant& out) const {
+  thread_local std::vector<double> c, l;
+  c.clear(), l.clear();
+  fold(c, l,
+       [&](ExprOp op, U index) { return op == ExprOp::Time ? time : op == ExprOp::Read && index < reads.size() ? reads[index] : NAN; },
+       [](const OpRow& row, const double* x, const OpContext& ctx) { return row.op == ExprOp::Column ? NAN : row.value(x, ctx); },
+       [](double a, double b) { return a + b; }, [](double a, double b) { return a - b; }, [](double a, double b) { return a * b; }, [](double a, double b) { return a / b; });
+  for (auto [from, to] : {std::pair{&c, &out.constants}, {&l, &out.lines}}) {
+    to->clear();
+    for (const double x : *from) to->push_back(x), to->push_back(x);
+  }
+}
+
+void Misses::over(const Interval& time, std::span<const Interval> reads, Instant& out) const {
+  // An interval as T(double) makes one.
+  struct R : Interval {
+    explicit R(double v) : Interval(Interval::point(v)) {}
+    R(const Interval& i) : Interval(i) {}
+  };
+  const Interval any = Interval::of(-INFINITY, INFINITY);
+  const auto two = [](ExprOp op, const R& a, const R& b) {
+    if (op == ExprOp::Mul && a.is_point() && a.lo == 0) return R(0);
+    const Interval x[2] = {a, b};
+    return R(op_row(op).interval(x, {}));
+  };
+  std::vector<R> c, l;
+  fold(c, l,
+       [&](ExprOp op, U index) { return R(op == ExprOp::Time ? time : op == ExprOp::Read && index < reads.size() ? reads[index] : any); },
+       [&](const OpRow& row, const R* x, const OpContext& ctx) {
+         if (row.op == ExprOp::Column) return R(any);
+         const Interval in[kMostOperands] = {x[0], x[1], x[2], x[3]};
+         return R(row.interval(in, ctx));
+       },
+       [&](const R& a, const R& b) { return two(ExprOp::Add, a, b); }, [&](const R& a, const R& b) { return two(ExprOp::Sub, a, b); },
+       [&](const R& a, const R& b) { return two(ExprOp::Mul, a, b); }, [&](const R& a, const R& b) { return two(ExprOp::Div, a, b); });
+  for (auto [from, to] : {std::pair{&c, &out.constants}, {&l, &out.lines}}) {
+    to->clear();
+    for (const R& x : *from) to->push_back(x.empty() ? NAN : x.lo), to->push_back(x.empty() ? NAN : x.hi);
   }
 }
 
 namespace {
 float held(double x) { return std::isnan(x) ? INFINITY : float(x) * 1.0000002f; }
-void constant(Row& o, double v) {
-  std::fill(&o.lo[0][0], &o.lo[0][0] + kRanges * kTiles, v), std::fill(&o.hi[0][0], &o.hi[0][0] + kRanges * kTiles, v);
+void constant(Row& o, Both v) {
+  std::fill(&o.lo[0][0], &o.lo[0][0] + kRanges * kTiles, v.lo), std::fill(&o.hi[0][0], &o.hi[0][0] + kRanges * kTiles, v.hi);
   std::fill(&o.w[0][0], &o.w[0][0] + kRanges * kTiles, 0.f);
   std::fill(&o.d[0][0][0], &o.d[0][0][0] + kWays * kWidths * kTiles, 0.f), std::fill(&o.e[0][0][0], &o.e[0][0][0] + kWays * kWidths * kTiles, 0.f);
 }
+/// Rows of numbers, kept from one call to the next.
+template <class T>
+struct Kept {
+  T* data = nullptr;
+  std::size_t count = 0;
+  ~Kept() { ::operator delete[](data, std::align_val_t{64}); }
+  T* take(std::size_t n) {
+    if (n > count) {
+      ::operator delete[](data, std::align_val_t{64});
+      data = static_cast<T*>(::operator new[](n * sizeof(T), std::align_val_t{64})), count = n;
+    }
+    return data;
+  }
+};
+Both signed_(Both b, bool minus) { return minus ? Both{-b.hi, -b.lo} : b; }
+constexpr U kBeside = 3;  // rows for an operation's constants
 }  // namespace
 
 void Misses::bound(const Instant& at, std::span<const MissTile> tiles, std::span<float> out, std::span<Interval> ranges) const {
   const Steps& s = *steps_;
   if (out.size() < place(outputs(), tiles.size(), 0, 0, 0) || (!ranges.empty() && ranges.size() < tiles.size() * outputs())) throw std::invalid_argument("misses: no room for all of the tiles");
   const Kernels& k = kernels();
-  struct Rows {
-    Row* data = nullptr;
-    std::size_t count = 0;
-    ~Rows() { ::operator delete[](data, std::align_val_t{64}); }
-    Row* take(std::size_t n) {
-      if (n > count) {
-        ::operator delete[](data, std::align_val_t{64});
-        data = static_cast<Row*>(::operator new[](n * sizeof(Row), std::align_val_t{64})), count = n;
-      }
-      return data;
-    }
-  };
-  thread_local Rows scratch;
-  constexpr U kBeside = 3;  // rows for an operation's constants
+  thread_local Kept<Row> scratch;
   Row* const rows = scratch.take(s.rows + kBeside);
-  const double *c = at.constants.data(), *lines = at.lines.data();
+  const Both *c = reinterpret_cast<const Both*>(at.constants.data()), *lines = reinterpret_cast<const Both*>(at.lines.data());
   thread_local Bend by;
   for (std::size_t first = 0; first < tiles.size(); first += kTiles) {
     const std::size_t count = std::min<std::size_t>(kTiles, tiles.size() - first);
@@ -599,10 +643,14 @@ void Misses::bound(const Instant& at, std::span<const MissTile> tiles, std::span
         case Do::Line: k.line(o, lines + 3 * x.in[0].at, b); break;
         case Do::Add: k.add(o, *in[0], *in[1]); break;
         case Do::Sub: k.sub(o, *in[0], *in[1]); break;
-        case Do::Shift: k.shift(o, *in[0], x.minus ? -c[x.in[1].at] : c[x.in[1].at]); break;
-        case Do::Scale: k.scale(o, *in[0], x.in[1].is == Name::Is::Constant ? c[x.in[1].at] : -1.); break;
-        case Do::More: k.more(o, *in[0], *in[1], x.minus ? -c[x.in[2].at] : c[x.in[2].at]); break;
-        case Do::Over: k.scale(o, *in[0], 1 / c[x.in[1].at]); break;
+        case Do::Shift: k.shift(o, *in[0], signed_(c[x.in[1].at], x.minus)); break;
+        case Do::Scale: k.scale(o, *in[0], x.in[1].is == Name::Is::Constant ? c[x.in[1].at] : Both{-1, -1}); break;
+        case Do::More: k.more(o, *in[0], *in[1], signed_(c[x.in[2].at], x.minus)); break;
+        case Do::Over: {
+          const Both q = c[x.in[1].at];
+          k.scale(o, *in[0], q.lo <= 0 && q.hi >= 0 && q.lo != q.hi ? Both{-INFINITY, INFINITY} : Both{1 / q.hi, 1 / q.lo});
+          break;
+        }
         case Do::Mul: k.mul(o, *in[0], *in[1]); break;
         case Do::Square: k.square(o, *in[0]); break;
         case Do::Wave: k.wave(o, *in[0], x.turned); break;
@@ -610,21 +658,26 @@ void Misses::bound(const Instant& at, std::span<const MissTile> tiles, std::span
         case Do::Min: k.either(o, *in[0], *in[1], false); break;
         case Do::Max: k.either(o, *in[0], *in[1], true); break;
         case Do::Length: {
-          double under = 0;
-          for (const U q : x.squares) under += q & 1 ? c[q >> 1] * c[q >> 1] : c[q >> 1];
+          Both under{0, 0};
+          for (const U q : x.squares) {
+            const Both b = c[q >> 1];
+            const double most = std::max(std::fabs(b.lo), std::fabs(b.hi)), least = b.lo <= 0 && b.hi >= 0 ? 0 : std::min(std::fabs(b.lo), std::fabs(b.hi));
+            under.lo += q & 1 ? least * least : b.lo, under.hi += q & 1 ? most * most : b.hi;
+          }
           k.length(o, in, int(x.count), under);
           break;
         }
         case Do::Sinc: case Do::Rule: {
-          const double factor = x.what == Do::Sinc && x.in[1].is == Name::Is::Constant ? c[x.in[1].at] : 1;
+          const Both factor = x.what == Do::Sinc && x.in[1].is == Name::Is::Constant ? c[x.in[1].at] : Both{1, 1};
           for (int r = 0; r < kRanges; ++r)
             for (int i = 0; i < kTiles; ++i) {
               Interval q[kMostOperands];
               for (U j = 0; j < x.count; ++j) q[j] = Interval::of(in[j]->lo[r][i], in[j]->hi[r][i]);
               Rule v = x.what == Do::Sinc ? sinc(q[0]) : rule_of(x.op, q, x.context);
-              if (factor != 1) {
-                const double lo = v.range.lo * factor, hi = v.range.hi * factor, f = std::fabs(factor);
-                v.range.lo = std::min(lo, hi), v.range.hi = std::max(lo, hi), v.s[0] *= f, v.l[0] *= f, v.aa *= f;
+              if (factor.lo != 1 || factor.hi != 1) {
+                const auto [lo, hi] = std::minmax({v.range.lo * factor.lo, v.range.lo * factor.hi, v.range.hi * factor.lo, v.range.hi * factor.hi});
+                const double f = std::max(std::fabs(factor.lo), std::fabs(factor.hi));
+                v.range.lo = lo, v.range.hi = hi, v.s[0] *= f, v.l[0] *= f, v.aa *= f;
               }
               const bool any = !v.range.empty();
               o.lo[r][i] = any ? v.range.lo : 0, o.hi[r][i] = any ? v.range.hi : 0;
@@ -641,11 +694,17 @@ void Misses::bound(const Instant& at, std::span<const MissTile> tiles, std::span
       for (std::size_t i = 0; !ranges.empty() && i < count; ++i) {
         Interval& r = ranges[(first + i) * outputs() + q];
         if (n.is == Name::Is::Row) r = Interval::of(rows[n.at].lo[1][i], rows[n.at].hi[1][i]);
-        else if (n.is == Name::Is::Constant) r = Interval::point(c[n.at]);
+        else if (n.is == Name::Is::Constant) r = Interval::of(c[n.at].lo, c[n.at].hi);
         else {
-          const double* const l = lines + 3 * n.at;
-          const double at_middle = l[0] + l[1] * b.u[i] + l[2] * b.v[i], by_ends = std::fabs(l[1]) * b.hu[1][i] + std::fabs(l[2]) * b.hv[1][i];
-          r = Interval::of(at_middle - by_ends, at_middle + by_ends);
+          const Both* const l = lines + 3 * n.at;
+          double lo = l[0].lo, hi = l[0].hi;
+          for (int j = 0; j < 2; ++j) {
+            const Both m = l[1 + j];
+            const double x0 = j ? b.v[i] - b.hv[1][i] : b.u[i] - b.hu[1][i], x1 = j ? b.v[i] + b.hv[1][i] : b.u[i] + b.hu[1][i];
+            const auto [least, most] = std::minmax({m.lo * x0, m.lo * x1, m.hi * x0, m.hi * x1});
+            lo += least, hi += most;
+          }
+          r = Interval::of(lo, hi);
         }
       }
       for (std::size_t i = 0; i < count; ++i)
@@ -653,6 +712,74 @@ void Misses::bound(const Instant& at, std::span<const MissTile> tiles, std::span
           for (int w = 0; w < kWidths; ++w) {
             out[place(outputs(), first + i, q, way, w)] = n.is == Name::Is::Row ? rows[n.at].e[way][w][i] : 0.f;
           }
+    }
+  }
+}
+
+void Misses::places(const Instant& at, std::span<const double> uv, std::span<double> out) const {
+  const Steps& s = *steps_;
+  const std::size_t all = uv.size() / 2;
+  if (out.size() < all * outputs()) throw std::invalid_argument("misses: no room for all of the places");
+  const Kernels& k = kernels();
+  thread_local Kept<Points> scratch;
+  Points* const rows = scratch.take(s.rows + kBeside);
+  const Both *c = reinterpret_cast<const Both*>(at.constants.data()), *lines = reinterpret_cast<const Both*>(at.lines.data());
+  Points u, v;
+  for (std::size_t first = 0; first < all; first += kTiles) {
+    const std::size_t count = std::min<std::size_t>(kTiles, all - first);
+    for (std::size_t i = 0; i < std::size_t(kTiles); ++i) {
+      const std::size_t from = first + std::min(i, count - 1);
+      u.at[i] = uv[2 * from], v.at[i] = uv[2 * from + 1];
+    }
+    for (const Steps::Step& x : s.steps) {
+      using Do = Steps::Step::Do;
+      Points& o = rows[x.out];
+      const Points* in[kMostOperands] = {};
+      U beside = 0;
+      if (x.what != Do::Line)
+        for (U j = 0; j < x.count; ++j) {
+          if (x.in[j].is == Name::Is::Row) in[j] = rows + x.in[j].at;
+          else std::fill_n(rows[s.rows + beside].at, kTiles, c[x.in[j].at].lo), in[j] = rows + s.rows + beside++;
+        }
+      const auto by = [&](int j) { return x.in[j].is == Name::Is::Constant ? c[x.in[j].at].lo : -1.; };
+      switch (x.what) {
+        case Do::Line: k.line_at(o, lines + 3 * x.in[0].at, u, v); break;
+        case Do::Add: k.mix_at(o, *in[0], 1, *in[1], 1, 0); break;
+        case Do::Sub: k.mix_at(o, *in[0], 1, *in[1], -1, 0); break;
+        case Do::Shift: k.mix_at(o, *in[0], 1, *in[0], 0, x.minus ? -by(1) : by(1)); break;
+        case Do::Scale: k.mix_at(o, *in[0], by(1), *in[0], 0, 0); break;
+        case Do::Over: k.mix_at(o, *in[0], 1 / by(1), *in[0], 0, 0); break;
+        case Do::More: k.mix_at(o, *in[0], 1, *in[1], x.minus ? -by(2) : by(2), 0); break;
+        case Do::Mul: k.mul_at(o, *in[0], *in[1]); break;
+        case Do::Square: k.mul_at(o, *in[0], *in[0]); break;
+        case Do::Wave: k.wave_at(o, *in[0], x.turned); break;
+        case Do::WaveOf: k.line_at(o, lines + 3 * x.in[0].at, u, v), k.wave_at(o, o, x.turned); break;
+        case Do::Length:
+          for (int i = 0; i < kTiles; ++i) {
+            double under = 0;
+            for (const U q : x.squares) under += q & 1 ? c[q >> 1].lo * c[q >> 1].lo : c[q >> 1].lo;
+            for (U j = 0; j < x.count; ++j) under += in[j]->at[i] * in[j]->at[i];
+            o.at[i] = std::sqrt(under);
+          }
+          break;
+        case Do::Sinc:
+          for (int i = 0; i < kTiles; ++i) o.at[i] = (x.in[1].is == Name::Is::Constant ? c[x.in[1].at].lo : 1) * std::sin(in[0]->at[i]) / in[0]->at[i];
+          break;
+        case Do::Min: case Do::Max: case Do::Rule: {
+          const OpRow& row = op_row(x.what == Do::Min ? ExprOp::Min : x.what == Do::Max ? ExprOp::Max : x.op);
+          for (int i = 0; i < kTiles; ++i) {
+            double q[kMostOperands] = {};
+            for (U j = 0; j < x.count; ++j) q[j] = in[j]->at[i];
+            o.at[i] = row.value(q, x.context);
+          }
+        }
+      }
+    }
+    for (std::size_t q = 0; q < s.outputs.size(); ++q) {
+      const Name n = s.outputs[q];
+      Points line;
+      if (n.is == Name::Is::Line) k.line_at(line, lines + 3 * n.at, u, v);
+      for (std::size_t i = 0; i < count; ++i) out[(first + i) * outputs() + q] = n.is == Name::Is::Row ? rows[n.at].at[i] : n.is == Name::Is::Line ? line.at[i] : c[n.at].lo;
     }
   }
 }

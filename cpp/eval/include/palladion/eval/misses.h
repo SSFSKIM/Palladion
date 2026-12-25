@@ -58,23 +58,31 @@ class Misses {
   /// What has to be worked out for each tile: the operations that are neither the same everywhere nor linear.
   std::size_t steps() const;
 
-  /// What of the formula is the same for all tiles at an instant.
+  /// What of the formula is the same for all tiles at an instant, or what it lies between over a stretch of time: two numbers
+  /// each, the least and the greatest.
   struct Instant {
     std::vector<double> constants;
-    std::vector<double> lines;  // three numbers each: a constant, and what comes with u and with v
+    std::vector<double> lines;  // three times two: a constant, and what comes with u and with v
   };
   void at(double time, std::span<const double> reads, Instant& out) const;
+  /// A bound over a stretch holds at each of its instants. `reads`: what each lies between meanwhile.
+  void over(const Interval& time, std::span<const Interval> reads, Instant& out) const;
 
   /// Of tile t, output o, way w and an edge 2^-k of the tile's longest, E is out[((t * outputs() + o) * kWays + w) * kWidths + k],
   /// infinity where nothing bounds it (a pole). May be called from several threads. `ranges`, where given: of tile t and output
   /// o, at t * outputs() + o, what the formula lies between over the tile, and a sixteenth of the longest edge round it.
   void bound(const Instant& at, std::span<const MissTile> tiles, std::span<float> out, std::span<Interval> ranges = {}) const;
+  /// The formula itself at places u0, v0, u1, v1, and so on, at the instant of at(): outputs() numbers for each place. Good to
+  /// some 1e-11 of the numbers in it.
+  void places(const Instant& at, std::span<const double> uv, std::span<double> out) const;
   static std::size_t place(std::size_t outputs, std::size_t tile, std::size_t output, int way, int width) {
     return ((tile * outputs + output) * kWays + std::size_t(way)) * kWidths + std::size_t(width);
   }
 
  private:
   struct Steps;
+  template <class T, class Leaf, class Apply, class Plus, class Minus, class Times, class Over>
+  void fold(std::vector<T>& c, std::vector<T>& l, Leaf leaf, Apply apply, Plus plus, Minus minus, Times times, Over over) const;
   explicit Misses(std::unique_ptr<const Steps> s);
   std::unique_ptr<const Steps> steps_;
 };

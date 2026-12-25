@@ -27,17 +27,22 @@ PLD_IN void put(Row& o, int way, int k, F d, F e) {
 #define PLD_EDGES for (int way = 0; way < kWays; ++way) for (int k = 0; k < kWidths; ++k)
 #define PLD_RANGES for (int r = 0; r < kRanges; ++r)
 
+PLD_IN double middle(Both b) { return .5 * (b.lo + b.hi); }
+PLD_IN double half(Both b) { return .5 * (b.hi - b.lo); }
+PLD_IN double greatest(Both b) { return __builtin_fmax(__builtin_fabs(b.lo), __builtin_fabs(b.hi)); }
 // Of a line, its range over each tile, and what it changes along the longest edges.
-PLD_IN void reach(const double* l, const Block& b, D* lo, D* hi, F* d) {
-  const D at = (D)l[0] + load(b.u) * l[1] + load(b.v) * l[2];
+PLD_IN void reach(const Both* l, const Block& b, D* lo, D* hi, F* d) {
+  const D u = load(b.u), v = load(b.v), at = (D)middle(l[0]) + u * middle(l[1]) + v * middle(l[2]);
+  const D open = half(l[0]) + size(u) * half(l[1]) + size(v) * half(l[2]);  // nought at an instant
   PLD_RANGES {
-    const D by = load(b.hu[r]) * __builtin_fabs(l[1]) + load(b.hv[r]) * __builtin_fabs(l[2]);
+    const D by = load(b.hu[r]) * greatest(l[1]) + load(b.hv[r]) * greatest(l[2]) + open;
     lo[r] = at - by, hi[r] = at + by;
   }
-  const D du = __builtin_convertvector(load(b.du), D) * l[1], dv = __builtin_convertvector(load(b.dv), D) * l[2];
-  d[0] = up(size(du)), d[1] = up(size(dv)), d[2] = up(size(du + dv));
+  const D du = __builtin_convertvector(load(b.du), D), dv = __builtin_convertvector(load(b.dv), D);
+  d[0] = up(size(du) * greatest(l[1])), d[1] = up(size(dv) * greatest(l[2]));
+  d[2] = up(size(du * middle(l[1]) + dv * middle(l[2])) + size(du) * half(l[1]) + size(dv) * half(l[2]));
 }
-static void line(Row& o, const double* l, const Block& b) {
+static void line(Row& o, const Both* l, const Block& b) {
   D lo[kRanges], hi[kRanges];
   F d[kWays];
   reach(l, b, lo, hi, d);
@@ -54,24 +59,31 @@ static void sub(Row& o, const Row& a, const Row& b) {
   PLD_RANGES range(o, r, load(a.lo[r]) - load(b.hi[r]), load(a.hi[r]) - load(b.lo[r]));
   PLD_EDGES put(o, way, k, load(a.d[way][k]) + load(b.d[way][k]), load(a.e[way][k]) + load(b.e[way][k]));
 }
-static void shift(Row& o, const Row& a, double by) {
-  PLD_RANGES range(o, r, load(a.lo[r]) + by, load(a.hi[r]) + by);
+static void shift(Row& o, const Row& a, Both by) {
+  PLD_RANGES range(o, r, load(a.lo[r]) + by.lo, load(a.hi[r]) + by.hi);
   PLD_EDGES store(o.d[way][k], load(a.d[way][k])), store(o.e[way][k], load(a.e[way][k]));
 }
-static void scale(Row& o, const Row& a, double by) {
+// a * by.
+PLD_IN void times(const Row& a, int r, Both by, D& lo, D& hi) {
+  const D al = load(a.lo[r]), ah = load(a.hi[r]), p = al * by.lo, q = al * by.hi, s = ah * by.lo, t = ah * by.hi;
+  lo = least(least(p, q), least(s, t)), hi = most(most(p, q), most(s, t));
+}
+static void scale(Row& o, const Row& a, Both by) {
   PLD_RANGES {
-    const D x = load(a.lo[r]) * by, y = load(a.hi[r]) * by;
-    range(o, r, least(x, y), most(x, y));
+    D lo, hi;
+    times(a, r, by, lo, hi);
+    range(o, r, lo, hi);
   }
-  const F s = up((D)__builtin_fabs(by));
+  const F s = up((D)greatest(by));
   PLD_EDGES put(o, way, k, load(a.d[way][k]) * s, load(a.e[way][k]) * s);
 }
-static void more(Row& o, const Row& a, const Row& b, double by) {
+static void more(Row& o, const Row& a, const Row& b, Both by) {
   PLD_RANGES {
-    const D x = load(b.lo[r]) * by, y = load(b.hi[r]) * by;
-    range(o, r, load(a.lo[r]) + least(x, y), load(a.hi[r]) + most(x, y));
+    D lo, hi;
+    times(b, r, by, lo, hi);
+    range(o, r, load(a.lo[r]) + lo, load(a.hi[r]) + hi);
   }
-  const F s = up((D)__builtin_fabs(by));
+  const F s = up((D)greatest(by));
   PLD_EDGES put(o, way, k, load(a.d[way][k]) + load(b.d[way][k]) * s, load(a.e[way][k]) + load(b.e[way][k]) * s);
 }
 static void mul(Row& o, const Row& a, const Row& b) {
@@ -120,11 +132,11 @@ PLD_IN void sine(Row& o, int r, D lo, D hi, F& s, F& q) {
   const I far = ~((size(lo) < 1e6) & (size(hi) < 1e6)), some = passed >= 1, both = (passed >= 2) | far;
   // The last extreme that it passes is the highest where its number is even, else the lowest.
   const I top = both | (some & (high == even)), bottom = both | (some & (high != even));
-  const D greatest = pick(top, (D)1.0, least(most(sl, sh) + 1e-9, (D)1.0)), smallest = pick(bottom, (D)-1.0, most(least(sl, sh) - 1e-9, (D)-1.0));
-  range(o, r, smallest, greatest);
+  const D highest = pick(top, (D)1.0, least(most(sl, sh) + 1e-9, (D)1.0)), smallest = pick(bottom, (D)-1.0, most(least(sl, sh) - 1e-9, (D)-1.0));
+  range(o, r, smallest, highest);
   const I level = far | (__builtin_elementwise_floor(hi / kPi + 1e-9) != __builtin_elementwise_floor(lo / kPi - 1e-9));  // the cosine's: at n pi
   s = up(pick(level, (D)1.0, least(most(size(cl), size(ch)) + 1e-9, (D)1.0)));
-  q = up(most(size(smallest), size(greatest))) * .125f;
+  q = up(most(size(smallest), size(highest))) * .125f;
 }
 static void wave(Row& o, const Row& a, double turned) {
   F s[kRanges], q[kRanges];
@@ -135,7 +147,7 @@ static void wave(Row& o, const Row& a, double turned) {
     put(o, way, k, s[r] * d, s[r] * load(a.e[way][k]) + q[r] * d * d);
   }
 }
-static void wave_of(Row& o, const double* l, const Block& b, double turned) {
+static void wave_of(Row& o, const Both* l, const Block& b, double turned) {
   D lo[kRanges], hi[kRanges];
   F d[kWays], s[kRanges], q[kRanges];
   reach(l, b, lo, hi, d);
@@ -147,10 +159,10 @@ static void wave_of(Row& o, const double* l, const Block& b, double turned) {
       put(o, way, k, s[range_of(k)] * x, q[range_of(k)] * x * x);
     }
 }
-static void length(Row& o, const Row* const* a, int count, double constant) {
+static void length(Row& o, const Row* const* a, int count, Both constant) {
   F by[kRanges];
   PLD_RANGES {
-    D lo = (D)constant, hi = (D)constant;
+    D lo = (D)constant.lo, hi = (D)constant.hi;
     for (int i = 0; i < count; ++i) {
       const D l = load(a[i]->lo[r]), h = load(a[i]->hi[r]), x = most(size(l), size(h)), y = most(most(l, -h), (D)0.0);
       lo += y * y, hi += x * x;
@@ -169,12 +181,12 @@ static void length(Row& o, const Row* const* a, int count, double constant) {
     put(o, way, k, root * 1.000001f, (__builtin_elementwise_sqrt(e) + least(root * .5f, d * by[range_of(k)])) * 1.000001f);
   }
 }
-static void either(Row& o, const Row& a, const Row& b, bool greatest) {
+static void either(Row& o, const Row& a, const Row& b, bool larger) {
   F of_a[kRanges], of_b[kRanges], corner[kRanges];
   PLD_RANGES {
     const D al = load(a.lo[r]), ah = load(a.hi[r]), bl = load(b.lo[r]), bh = load(b.hi[r]);
-    range(o, r, greatest ? most(al, bl) : least(al, bl), greatest ? most(ah, bh) : least(ah, bh));
-    const I is_a = greatest ? al >= bh : ah <= bl, is_b = greatest ? bl >= ah : bh <= al;
+    range(o, r, larger ? most(al, bl) : least(al, bl), larger ? most(ah, bh) : least(ah, bh));
+    const I is_a = larger ? al >= bh : ah <= bl, is_b = larger ? bl >= ah : bh <= al;
     of_a[r] = up(pick(is_b, (D)0.0, (D)1.0)), of_b[r] = up(pick(is_a, (D)0.0, (D)1.0)), corner[r] = up(pick(is_a | is_b, (D)0.0, (D).25));
   }
   PLD_EDGES {
@@ -200,7 +212,15 @@ static void bend(Row& o, const Row* const* a, int count, const Bend& by) {
     put(o, way, k, d, e + least(l, q * .125f));
   }
 }
-static constexpr Kernels kThese{line, add, sub, shift, scale, more, mul, square, wave, wave_of, length, either, bend};
+static void line_at(Points& o, const Both* l, const Points& u, const Points& v) { store(o.at, (D)l[0].lo + load(u.at) * l[1].lo + load(v.at) * l[2].lo); }
+static void mix_at(Points& o, const Points& a, double x, const Points& b, double y, double z) { store(o.at, load(a.at) * x + load(b.at) * y + z); }
+static void mul_at(Points& o, const Points& a, const Points& b) { store(o.at, load(a.at) * load(b.at)); }
+static void wave_at(Points& o, const Points& a, double turned) {
+  D s, c;
+  turn(load(a.at) + turned, s, c);
+  store(o.at, s);
+}
+static constexpr Kernels kThese{line, add, sub, shift, scale, more, mul, square, wave, wave_of, length, either, bend, line_at, mix_at, mul_at, wave_at};
 #undef PLD_IN
 #undef PLD_EDGES
 #undef PLD_RANGES

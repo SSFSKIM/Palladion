@@ -69,6 +69,21 @@ Tried try_edges(const std::function<void(double, double, std::span<double>)>& at
   return out;
 }
 
+/// The formula's own numbers, as the interpreter has them.
+void same_places(const Program& p, const Misses& m, const Misses::Instant& now, double time, std::span<const MissTile> tiles, const std::string& what) {
+  std::vector<double> uv, got(tiles.size() * m.outputs()), want(m.outputs());
+  for (const MissTile& t : tiles) uv.push_back(t.u0), uv.push_back(t.v1);
+  m.places(now, uv, got);
+  for (std::size_t i = 0; i < tiles.size(); ++i) {
+    p.evaluate(Point{time, std::span(uv).subspan(2 * i, 2)}, want);
+    for (std::size_t o = 0; o < want.size(); ++o) {
+      const double g = got[i * want.size() + o];
+      if (!std::isfinite(want[o]) || std::fabs(want[o]) > 1e6) continue;
+      ASSERT_NEAR(g, want[o], 1e-6 * (std::fabs(want[o]) + 1)) << what << ", output " << o << " at (" << uv[2 * i] << ", " << uv[2 * i + 1] << ")";
+    }
+  }
+}
+
 /// Random formulas of u, v and constants, out of every operation.
 struct Any {
   Builder b;
@@ -178,6 +193,7 @@ TEST(Misses, NoEdgeOfTheTrialsSurfacesMissesMoreAndMostMissNearlyAsMuch) {
         }
     const Tried t = try_edges([&](double u, double v, std::span<double> out) { const double at[] = {u, v}; p.evaluate(Point{s.time, at}, out); }, m, now, tiles, rng, 6, s.name);
     printf("%-14s %3zu steps of %4zu nodes; an edge misses at most %.3f of its bound\n", s.name.c_str(), m.steps(), s.graph.graph.nodes.size(), t.most);
+    same_places(p, m, now, s.time, tiles, s.name);
     EXPECT_EQ(t.bounded, t.edges) << s.name;
     EXPECT_GT(t.most, s.tight) << s.name;
   }
@@ -215,6 +231,12 @@ TEST(Misses, ALengthAndASineOverItsAngleAreOneOperationEach) {
   const auto e = bound_at(q, {-.1, .1, -.1, .1, 1, 1});
   EXPECT_LT(e[0], 2.5);
   EXPECT_LT(e[7], .02);
+  // sin(x) / x bends by a third at nought.
+  const E x1 = x + 1e-9;
+  const Program line = compiled(b, {(sin(x1) / x1).id});
+  const auto f = bound_at(line, {-.001, .001, 0, 1, .1, .1});
+  EXPECT_GE(f[7] * 1.001, .1 * .1 / std::pow(2, 14) / 8 / 3);
+  EXPECT_LE(f[7], 1.1 * .1 * .1 / std::pow(2, 14) / 8 / 3);
 }
 
 TEST(Misses, ConstantsAndReadsAreTheInstants) {
@@ -251,7 +273,7 @@ TEST(Misses, AChainOfMapsIsBoundedAsOneFormula) {
   EXPECT_GT(t.most, .5);
 }
 
-TEST(Misses, EveryBuildOfItsKernelsGivesTheSameWithinItsRounding) {
+TEST(Misses, EveryBuildOfItsKernelsGivesTheSame) {
   std::mt19937_64 rng(3);
   std::uniform_real_distribution<double> some(-3, 3), small(0, 1);
   using namespace misses;
@@ -271,8 +293,8 @@ TEST(Misses, EveryBuildOfItsKernelsGivesTheSameWithinItsRounding) {
     ++builds;
     const auto same = [&](const char* what) {
       const float *x = &want.d[0][0][0], *y = &got.d[0][0][0];
-      for (int i = 0; i < 2 * kWays * kWidths * kTiles; ++i) ASSERT_NEAR(x[i], y[i], 1e-5 * (std::fabs(x[i]) + 1e-6)) << name << ", " << what;
-      for (int i = 0; i < kRanges * kTiles; ++i) ASSERT_NEAR((&want.lo[0][0])[i], (&got.lo[0][0])[i], 1e-12) << name << ", " << what;
+      for (int i = 0; i < 2 * kWays * kWidths * kTiles; ++i) ASSERT_EQ(x[i], y[i]) << name << ", " << what;
+      for (int i = 0; i < kRanges * kTiles; ++i) ASSERT_EQ((&want.lo[0][0])[i], (&got.lo[0][0])[i]) << name << ", " << what;
     };
     const Row* both[] = {&a, &b};
     base.add(want, a, b), k->add(got, a, b), same("add");
@@ -280,12 +302,63 @@ TEST(Misses, EveryBuildOfItsKernelsGivesTheSameWithinItsRounding) {
     base.mul(want, a, b), k->mul(got, a, b), same("mul");
     base.square(want, a), k->square(got, a), same("square");
     base.wave(want, a, .3), k->wave(got, a, .3), same("wave");
-    base.length(want, both, 2, .1), k->length(got, both, 2, .1), same("length");
+    base.length(want, both, 2, {.1, .2}), k->length(got, both, 2, {.1, .2}), same("length");
     base.either(want, a, b, true), k->either(got, a, b, true), same("max");
-    base.scale(want, a, -2.5), k->scale(got, a, -2.5), same("scale");
-    base.more(want, a, b, -2.5), k->more(got, a, b, -2.5), same("more");
+    base.scale(want, a, {-2.5, 1}), k->scale(got, a, {-2.5, 1}), same("scale");
+    base.more(want, a, b, {-2.5, -2}), k->more(got, a, b, {-2.5, -2}), same("more");
+    Block t;
+    for (int i = 0; i < kTiles; ++i) {
+      t.u[i] = some(rng), t.v[i] = some(rng), t.du[i] = float(small(rng)), t.dv[i] = float(small(rng));
+      for (int r = 0; r < kRanges; ++r) t.hu[r][i] = small(rng), t.hv[r][i] = small(rng);
+    }
+    const Both line[3] = {{.1, .3}, {-2, -1.5}, {4, 4}};
+    base.line(want, line, t), k->line(got, line, t), same("line");
+    base.wave_of(want, line, t, .7), k->wave_of(got, line, t, .7), same("wave_of");
   }
   if (!builds) GTEST_SKIP() << "one build here";
+}
+
+TEST(Misses, OverAStretchOfTimeItHoldsAtEachInstantAndIsLittleWider) {
+  std::mt19937_64 rng(5);
+  for (const testing::Shape& s : testing::shapes()) {
+    if (s.name != "storm" && s.name != "wind" && !s.morphs) continue;
+    const Program p = compiled(s.graph, s.outputs);
+    const Misses m = misses_of(p);
+    std::vector<MissTile> tiles;
+    constexpr int n = 64;
+    const double du = (s.u1 - s.u0) / n, dv = (s.v1 - s.v0) / n;
+    for (int i = 0; i < 400; ++i) {
+      const double u = s.u0 + du * double(rng() % n), v = s.v0 + dv * double(rng() % n);
+      tiles.push_back({u, u + du, v, v + dv, 4 * du, 4 * dv});
+    }
+    std::vector<float> one(Misses::place(3, tiles.size(), 0, 0, 0)), many(one);
+    Misses::Instant now, all;
+    m.at(s.time, {}, now);
+    m.bound(now, tiles, one);
+    printf("%-6s the bound over so many frames of 24 a second, by the one at an instant, at each width:\n", s.name.c_str());
+    for (const int frames : {4, 8, 16}) {
+      const Interval time = Interval::of(s.time - frames / 48., s.time + frames / 48.);
+      m.over(time, {}, all);
+      m.bound(all, tiles, many);
+      printf("  %2d:", frames);
+      for (int k = 0; k < W; ++k) {
+        double sum = 0, count = 0;
+        for (std::size_t t = 0; t < tiles.size(); ++t)
+          for (int way = 0; way < 3; ++way) {
+            const auto size = [&](const std::vector<float>& e) { return std::hypot(double(e[Misses::place(3, t, 0, way, k)]), double(e[Misses::place(3, t, 1, way, k)]), double(e[Misses::place(3, t, 2, way, k)])); };
+            const double a = size(one), b = size(many);
+            ASSERT_GE(b * 1.0001 + 1e-9, a);
+            if (a > 0) sum += std::log(b / a), ++count;
+          }
+        printf(" %.2f", count ? std::exp(sum / count) : 1);
+      }
+      printf("\n");
+      for (const double part : {-1., -.3, .7, 1.}) {
+        const double t = s.time + part * frames / 48;
+        try_edges([&](double u, double v, std::span<double> out) { const double at[] = {u, v}; p.evaluate(Point{t, at}, out); }, m, all, tiles, rng, 1, s.name + " meanwhile");
+      }
+    }
+  }
 }
 
 TEST(Misses, AFormulaThatIsTooLongIsRefused) {
@@ -315,7 +388,15 @@ TEST(Misses, WhatATableOfTheTrialsSizeTakes) {
       m.bound(now, tiles, e);
       best = std::min(best, std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - from).count());
     }
-    printf("%-14s %4zu steps, 4,225 tiles: %.2f ms\n", s.name.c_str(), m.steps(), best);
+    std::vector<double> uv, at(3 * tiles.size());
+    for (const MissTile& t : tiles) uv.push_back(t.u0), uv.push_back(t.v0);
+    double places = 1e9;
+    for (int i = 0; i < 20; ++i) {
+      const auto from = std::chrono::steady_clock::now();
+      m.places(now, uv, at);
+      places = std::min(places, std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - from).count());
+    }
+    printf("%-14s %4zu steps, 4,225 tiles: %.2f ms; 4,225 places: %.2f ms\n", s.name.c_str(), m.steps(), best, places);
   }
 }
 

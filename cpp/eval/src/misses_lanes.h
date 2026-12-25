@@ -32,20 +32,34 @@ struct alignas(64) Bend {
   float aa[kRanges][kTiles], bb[kRanges][kTiles], ab[kRanges][kTiles];
 };
 
+/// The least and the greatest of a constant. A line has three: a constant, and what comes with u and with v.
+struct Both {
+  double lo, hi;
+};
+/// Places, and an operation's numbers there.
+struct alignas(64) Points {
+  double at[kTiles];
+};
+
 struct Kernels {
-  void (*line)(Row& o, const double* line, const Block& tiles);  // a constant, and what comes with u and v
+  void (*line)(Row& o, const Both* line, const Block& tiles);
   void (*add)(Row& o, const Row& a, const Row& b);
   void (*sub)(Row& o, const Row& a, const Row& b);
-  void (*shift)(Row& o, const Row& a, double by);     // a + by
-  void (*scale)(Row& o, const Row& a, double by);     // a * by
-  void (*more)(Row& o, const Row& a, const Row& b, double by);  // a + b * by
+  void (*shift)(Row& o, const Row& a, Both by);  // a + by
+  void (*scale)(Row& o, const Row& a, Both by);  // a * by
+  void (*more)(Row& o, const Row& a, const Row& b, Both by);  // a + b * by
   void (*mul)(Row& o, const Row& a, const Row& b);
   void (*square)(Row& o, const Row& a);
   void (*wave)(Row& o, const Row& a, double turned);  // sin(a + turned)
-  void (*wave_of)(Row& o, const double* line, const Block& tiles, double turned);  // the same of a line
-  void (*length)(Row& o, const Row* const* a, int count, double constant);  // the root of their squares and of `constant`
+  void (*wave_of)(Row& o, const Both* line, const Block& tiles, double turned);  // the same of a line
+  void (*length)(Row& o, const Row* const* a, int count, Both constant);  // the root of their squares and of `constant`
   void (*either)(Row& o, const Row& a, const Row& b, bool most);  // min, or max
   void (*bend)(Row& o, const Row* const* a, int count, const Bend& by);  // o has its range
+  // The numbers themselves.
+  void (*line_at)(Points& o, const Both* line, const Points& u, const Points& v);
+  void (*mix_at)(Points& o, const Points& a, double x, const Points& b, double y, double z);  // x a + y b + z
+  void (*mul_at)(Points& o, const Points& a, const Points& b);
+  void (*wave_at)(Points& o, const Points& a, double turned);
 };
 const Kernels& kernels();
 /// "base", "avx2" or "avx512"; null where the processor has it not.
