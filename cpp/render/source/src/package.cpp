@@ -84,7 +84,7 @@ bool keeps_layers(const graph::ResolvedPreset& preset) {
   return preset.group("engine.overlay2d") == coverage2d::kGroup && preset.group(coverage2d::kLayerKind) == coverage2d::kGroup;
 }
 
-bool has_3d(const scene::FrameDescription& d) { return d.scene3 && (!d.scene3->runs.empty() || !d.scene3->cards.empty()); }
+bool has_3d(const scene::FrameDescription& d) { return d.scene3 && d.scene3->shows(); }
 
 // Trial: PLD_SOLIDS=1 leaves a frame its opaque solids, its camera and its light, which nothing keeps out: no labels, cards,
 // glass; PLD_SOLIDS=glass keeps the glass.

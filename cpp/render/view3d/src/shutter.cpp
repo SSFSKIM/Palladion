@@ -187,9 +187,9 @@ U codes_pipelines(const Member& m) {
   return m.glass ? GlassStep + glass : U(CsMotionGlass);
 }
 // Behind those, where a frame's cards are read as pictures: moment_step's, then these.
-enum CardPipeline : U { CsCards = moment_step::kPipelines, CsCovered, CsAmong, CsHiddenCards, CsHiddenOverCards, CsOverCards, kOneCards = CsOverCards + 1 - CsCovered /* to the one for one light */ };
-constexpr const char* kCardKernels[] = {"csCovered", "csAmong", "csHiddenCards", "csHiddenOverCards", "csOverCards"};
-static_assert(std::size(kCardKernels) == kOneCards && CsAmong - CsCovered == tile_sort::kAmongCards - tile_sort::kCovered);
+enum CardPipeline : U { CsCards = moment_step::kPipelines, CsCovered, CsAmong, CsAmongStill, CsHiddenCards, CsHiddenOverCards, CsOverCards, kOneCards = CsOverCards + 1 - CsCovered /* to the one for one light */ };
+constexpr const char* kCardKernels[] = {"csCovered", "csAmong", "csAmongStill", "csHiddenCards", "csHiddenOverCards", "csOverCards"};
+static_assert(std::size(kCardKernels) == kOneCards && CsAmong - CsCovered == tile_sort::kAmongCards - tile_sort::kCovered && CsAmongStill - CsCovered == tile_sort::kAmongStill - tile_sort::kCovered);
 U card_pipelines(const Member& m) { return codes_pipelines(m) + (m.bits ? codes_step::kPipelines : 0); }
 // Where the sorted tiles' passes have what they read and write.
 tile_sort::Where tiles_at(const Member& m, std::optional<SlotRef> cards) {
@@ -1444,6 +1444,7 @@ std::uint32_t most_margin(std::uint32_t height) { return tiles((128 * height + 1
 
 bool shutter_draws(const scene::FrameDescription& d, U width, U height) {
   if (!d.scene3 || !d.view || !width || !height || d.scene3->draw_count + d.scene3->cards.size() > kCodedDraws) return false;
+  if (!d.scene3->densities.empty()) return false;  // what lies in the air before a thing at a moment is not asked there yet
   const U margin = most_margin(height);
   // Every pixel may be listed then, 256 to a group of one dispatch.
   if (d.overlay.size() > 1 && Address(width) * height > Address(65535) * 256) return false;

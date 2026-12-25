@@ -254,7 +254,11 @@ void lightOfThing<let glass : bool>(uint k, Found f, Over over, Layer layer, flo
         if (s.set != f.set && (s.z > f.z * 1.01 || (k == kBehind && s.set == kNothing))) { others = true; continue; }
         float4 a;
         float3 b;
-        pixelOf(r, on, false, a, b);
+        bool whole = false;
+#ifdef GIVEN
+        whole = glass && r.layered != 0u && r.near1.Load(on).x == kNone;  // lightUnder's
+#endif
+        pixelOf(r, on, whole, a, b);
         if (glass) {
             apart(a, b);
             bool covered = over == Over.Found && solidNear(r, on) <= near;
@@ -352,7 +356,7 @@ bool searchBehind(uint slot, float2 x, float t, inout Found f, inout uint seen) 
     return told;
 }
 // A pixel's light at the moment t. Always true: what no view shows comes from beside it.
-bool lightAt<let kind : uint, let again : bool>(uint k, uint tile, uint2 xy, float2 at, float t, inout Starts starts, inout bool moved, out float4 c, out float3 d) {
+bool lightAt<let kind : uint, let again : bool>(uint k, uint tile, float2 at, float t, inout Starts starts, inout bool moved, out float4 c, out float3 d) {
     const ViewRef r = g.views[k];
     c = float4(0);
     d = float3(0);

@@ -404,7 +404,7 @@ void register_shutter_motion(Registry& r, const ShutterOptions& with) {
       if (shapes) i.needs = {{"4x MSAA", [](const auto& f) { return (f.sampleCounts & 4) != 0; }},
                              {"4x sampled RGBA16Float", [](const auto& f) { return (f.msaa.sampledTargetRGBA16Float & 4) != 0; }},
                              {"4x depth-only Depth32Float", [](const auto& f) { return (f.msaa.targetDepth32Float & 4) != 0; }}};
-      i.forms = {kShutterForm, "", {surface_forms(), {kSurfacesForm}, {kGlassForm}}};
+      i.forms = {kShutterForm, "", {surface_forms(), {kSurfacesForm, kDrawnForm}, {kGlassForm}}};
       if (later) i.forms.inputs.push_back({kShutterForm});
       const auto moved = middle ? shaders::view_moved_posed() : shaders::view_moved(), lookup = regions::shaders::shutter_motion();
       const auto glasses = middle ? shaders::view_motion_posed() : shaders::view_motion();

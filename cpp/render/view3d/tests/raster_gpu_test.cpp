@@ -120,6 +120,7 @@ TEST(RasterOutputsGpu, AFrameHasOnePictureWhereverItsViewCameFrom) {
       return out;
     };
     std::vector<reuse::Case> cases;
+    const std::string lists = view_implementation(dev->deviceClass(), CountLinks::Granted);
     for (const FusedOutput form : loop::kFusedOutputs) {
       if ((one_plane ? planar(form) : linear(form)) || std::ranges::count(outputs_of(form), std::string(output)) == 0) continue;
       const auto subject = [&](float camera) {
@@ -130,7 +131,7 @@ TEST(RasterOutputsGpu, AFrameHasOnePictureWhereverItsViewCameFrom) {
         return reuse::Subject{std::string(loop::name(form)) + (camera ? " elsewhere" : ""), f.built.graph ? &*f.built.graph : nullptr,
                               f.data ? f.data->context() : nullptr, {}, &f.capacities};
       };
-      cases.push_back({raster_output_id(form, dev->deviceClass()), subject(0), subject(.2f)});
+      cases.push_back({raster_output_id(form, dev->deviceClass()), subject(0), subject(.2f), {lists + ".air", lists + ".opaque.air"}});
       ASSERT_FALSE(HasFatalFailure());
     }
     const reuse::Compared c = reuse::compare_forms(bench, cases);
@@ -163,6 +164,59 @@ TEST(RasterOutputsGpu, AMovingCameraOverTrianglesSmallerThanAPixel) {
       ASSERT_NO_FATAL_FAILURE(draw(*dev, reg, pl, meshes, store, scene, {.width = width, .height = height}, p));
       EXPECT_TRUE(same(p));
       EXPECT_GT(std::set<std::uint8_t>(p.chain.begin(), p.chain.end()).size(), 128u);
+    }
+  }
+  EXPECT_TRUE(tk::noErrors(*dev));
+}
+
+// Where no lamp's shadow is drawn (a Mac), a rectangle's light is drawn whole: a small panel far off is the sun it stands in
+// for, on what is opaque, on a sheet's back and on what is transparent; and one that gives no light changes nothing.
+// cpp/render/light holds the lamps' own functions to the integral.
+TEST(WholeLampsGpu, APanelFarOffIsASunAndADarkOneIsNothing) {
+  PLD_GPU_OPEN(dev, tk::options());
+  if (dev->deviceClass() != gpu::DeviceClass::AppleTile) GTEST_SKIP() << "engine.lit3d draws rectangles here";
+  const Meshes meshes;
+  TestStore store(*dev);
+  const auto reg = registry(false);
+  std::string why;
+  const auto pl = Pipelines::warm(*reg, *dev, nullptr, &why);
+  ASSERT_TRUE(pl) << why;
+  constexpr U width = 256, height = 144;
+  for (const auto& [name, scene] : {std::pair<const char*, Scene>{"a sheet's back", {.back = true}}, {"hills", {.hills = true}}, {"see-through", {.translucent = true, .hills = true}}}) {
+    const auto suns = describe(meshes, scene, width, height);
+    auto dark = std::make_shared<scene::FrameDescription>(*suns);
+    {
+      auto lamps = std::make_shared<scene::Scene3>(*suns->scene3);
+      scene::Lamp panel = panels_for(*suns)->scene3->lamps.at(0);
+      for (scene::LampValue& v : panel.value.values) v.strength = 0;
+      lamps->lamps.push_back(panel), dark->scene3 = lamps;
+    }
+    std::vector<std::uint8_t> seen[3];
+    for (const auto& [k, desc] : {std::pair{0, suns}, {1, panels_for(*suns)}, {2, std::shared_ptr<const scene::FrameDescription>(dark)}}) {
+      Ask ask{.width = width, .height = height};
+      for (std::size_t known = ~std::size_t(0); known != ask.pools.size();) {  // drawn again where a list's room was too small
+        known = ask.pools.size();
+        Frame f;
+        ASSERT_NO_FATAL_FAILURE(instantiate_frame(*dev, reg, pl, desc, meshes, store, ask, f));
+        ASSERT_NO_FATAL_FAILURE(run(*dev, nullptr, f, seen[k], nullptr, &ask.pools));
+      }
+      ASSERT_EQ(seen[k].size(), seen[0].size());
+    }
+    for (const int k : {1, 2}) {
+      SCOPED_TRACE(::testing::Message() << name << (k == 1 ? ", panels for its suns" : ", a dark panel beside them"));
+      const int few = k == 1 ? 4 : 1;
+      const double size = double(seen[0].size());
+      std::size_t far = 0;
+      double off = 0;
+      int most = 0;
+      for (std::size_t i = 0; i < seen[0].size(); ++i) {
+        const int by = std::abs(int(seen[0][i]) - int(seen[k][i]));
+        off += by, far += by > few, most = std::max(most, by);
+      }
+      std::printf("[lamps] %s, %s: %.3f of 255 apart on average, %d at most, %zu of %zu bytes by more than %d\n", name, k == 1 ? "panels" : "a dark one", off / size, most, far, seen[0].size(), few);
+      EXPECT_LT(off, .5 * size);
+      EXPECT_LT(double(far), size / 50);
+      EXPECT_GT(std::set<std::uint8_t>(seen[k].begin(), seen[k].end()).size(), 32u);
     }
   }
   EXPECT_TRUE(tk::noErrors(*dev));

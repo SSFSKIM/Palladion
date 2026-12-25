@@ -30,6 +30,7 @@ struct Shutter {
   bool edges = false;     // nothing but solid things that creep past panes: a dark pane over a bright ground, a bright one over a dark
   bool ground = false;    // nothing but a still wall that fills the picture, with small cubes on it
   bool beside = false;    // a bright wall that goes right, from behind a dark still pane to beside it, and bars before both that go up
+  bool haze = false;      // mist in the air
 };
 
 inline std::shared_ptr<const scene::FrameDescription> shutter_frame(const Meshes& meshes, const Shutter& s, U width, U height) {
@@ -47,6 +48,7 @@ inline std::shared_ptr<const scene::FrameDescription> shutter_frame(const Meshes
                             schema::Projection::Perspective, .9f, 0, .1f, 100.f});
   }
   b.view(v);
+  if (s.haze) b.density({scene::Density::Kind::Haze, true, schema::RadiometricDomain::SceneReferred, {.4f, .5f, .7f}, .04f, {}, {{}}, {}});
   if (s.dims) {
     scene::Lamp lamp;
     std::vector<scene::LampValue> each;

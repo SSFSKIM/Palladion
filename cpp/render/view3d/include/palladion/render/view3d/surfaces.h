@@ -26,6 +26,14 @@ inline constexpr char kSurfaces[] = "engine.surfaces";
 inline constexpr char kSurfacesForm[] = "surfaces.v1";
 enum SurfacesComponent : std::uint32_t { SurfacesK, SurfacesS, SurfacesMore, SurfacesRest };
 
+/// The same nodes, which give their raster too, for engine.lit3d where something transparent lies over the view: what is
+/// drawn there is held against the opaque things' depth, and nobody draws them again. For who reads surfaces alone it is
+/// kSurfacesForm, whose components come first. Never kept for another frame: the raster is as large as four pictures.
+/// ids    R32Uint at 4 samples       the triangle that a sample sees (ids.slang), 0 for none
+/// depth  Depth32Float at 4 samples  its depth, reversed
+inline constexpr char kDrawnSurfaces[] = "engine.surfaces.drawn", kDrawnForm[] = "surfaces.drawn.v1";
+enum DrawnComponent : std::uint32_t { DrawnIds = SurfacesRest + 1, DrawnDepth };
+
 // surfaces.slang's.
 struct Surfaces {
   std::uint64_t rest = 0;                // an address
@@ -57,6 +65,9 @@ std::vector<std::uint32_t> chunk_draws(const FrameData&);
 /// One port more, `open`, none or one product in form kOpenForm or kShutterForm, of the same size: the view is then drawn in
 /// the tiles that it names alone, and elsewhere a pixel has no surface.
 inline constexpr char kWideSurfaces[] = "engine.surfaces.wide";
+/// With its raster, as kDrawnSurfaces: for engine.shutter.glass and the front ones below. Where `open` leaves the view out
+/// a sample has no triangle, and its depth is 1, the nearest there is.
+inline constexpr char kWideDrawnSurfaces[] = "engine.surfaces.wide.drawn";
 
 /// The same of the nearest transparent surface that a sample sees, where nothing opaque is before it: what light arrives at
 /// a pane, or at a thing that fades in, is asked for as at anything else. Only of what is lit and not wholly clear. What
@@ -64,6 +75,8 @@ inline constexpr char kWideSurfaces[] = "engine.surfaces.wide";
 /// (FrameData::front). One parameter more, the last, says of which draws: 0 of those that only fade now, 1 of those that
 /// are never opaque in the scene (scene::Draw3::glass). Neither kind hides the other here, so that a thing which begins to
 /// fade in before a pane takes no light from it, nor a pane from a thing that turns opaque behind it. The shading of a transparent fragment finds its surface by frontSurface (surfaces.slang).
+/// One port more, the last, `drawn`: none, or the same view's opaque things in form kDrawnForm, which are then not drawn
+/// again; `open` says nothing more then.
 inline constexpr char kFrontSurfaces[] = "engine.surfaces.front";
 inline constexpr char kWideFrontSurfaces[] = "engine.surfaces.front.wide";  // as engine.surfaces.wide
 

@@ -104,12 +104,14 @@ uint2 rankPixel(int2 xy, uint view, bool split) {
     uint count = 4u, second = first;
     if (first != last) {
         // Of more than two things those are one that the fewest cards lie between, as nearly all of a slope at its edge has
-        // the background behind it: with the nearer's place.
+        // the background behind it: with the nearer's place. The first of them is all lit or all display-referred.
+        bool lit = false;
+        [ForceUnroll] for (int j = 0; j < 4; ++j) lit = lit || (z[j] == nearest && c[j].w > 0.0);
         count = 0u, second = last;
         float4 light = float4(0);
         [ForceUnroll] for (int j = 0; j < 4; ++j) {
             const uint rank = z[j] == nearest ? first : z[j] < 0.0 ? none : cardRank(g.cards, view, z[j]);
-            if (rank - first < last - rank) ++count, light += float4(c[j].rgb, c[j].w > 0.0 ? 1.0 : -1.0);
+            if (rank - first < last - rank && c[j].w > 0.0 == lit) ++count, light += float4(c[j].rgb, lit ? 1.0 : -1.0);
             else second = min(second, rank);
         }
         if (split) g.front.Store(xy, roundHalf4(0.25 * light));
