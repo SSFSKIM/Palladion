@@ -27,8 +27,8 @@ inline constexpr schema::PropertyId kLineLooks[] = {schema::PropertyId::StrokeCo
                                                     schema::PropertyId::Emission, schema::PropertyId::MotionBlur};
 inline constexpr bool is_line_look(schema::PropertyId id) { return std::ranges::find(kLineLooks, id) != std::end(kLineLooks); }
 
-/// Every Lines node: its table and its columns, and what its fields may be together (LINES_INVALID); and whether a column
-/// is worked out by what the GPU has no form for yet (NOT_DRAWN_YET). `graph` is a valid one's whose column reads passed
+/// Every Lines node: its table and its columns, and what its fields may be together (LINES_INVALID); and what is not drawn yet
+/// (NOT_DRAWN_YET): shadows, the scene's light on them, and a column that is worked out by a sampled function. `graph` is a valid one's whose column reads passed
 /// check_column_reads.
 bool check_lines(const schema::ScenePackage& package, const Graph& graph, ir::Diagnostics& diagnostics);
 

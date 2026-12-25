@@ -1,5 +1,6 @@
 #include "palladion/eval/lines.h"
 
+#include <algorithm>
 #include <cmath>
 #include <string>
 #include <utility>
@@ -15,6 +16,24 @@ std::array<std::uint32_t, kLineValues> line_columns(const S::Lines& l) {
   return {l.place(), l.shown(), l.start(), l.end(), l.line(), l.width(), l.color(), l.light(), l.along()};
 }
 
+namespace {
+
+/// Whether a node states a BaseColor that is over 0, or may be at some time.
+bool has_base_color(const S::Composition& comp, std::uint32_t node) {
+  if (const auto* tracks = comp.tracks())
+    for (const S::Track* t : *tracks)
+      if (t->node() == node && t->property() == S::PropertyId::BaseColor && t->clips() && t->clips()->size()) return true;
+  if (const auto* properties = comp.nodes()->Get(node)->properties())
+    for (const S::Property* p : *properties)
+      if (p->id() == S::PropertyId::BaseColor) {
+        const S::Constant* c = p->value_as_Constant();
+        return !c || !c->values() || std::any_of(c->values()->begin(), c->values()->end(), [](double v) { return !(v <= 0); });
+      }
+  return false;
+}
+
+}  // namespace
+
 bool check_lines(const S::ScenePackage& pkg, const Graph& graph, ir::Diagnostics& d) {
   const S::Composition* comp = pkg.composition();
   const auto* nodes = comp ? comp->nodes() : nullptr;
@@ -29,6 +48,10 @@ bool check_lines(const S::ScenePackage& pkg, const Graph& graph, ir::Diagnostics
     domain.push_back(inherits ? domain[std::size_t(n.parent())] : n.domain());
     const S::Lines* l = n.kind_as_Lines();
     if (!l) continue;
+    if (l->casts_shadows()) check.refuse(ir::code("NOT_DRAWN_YET"), i, "is of lines that cast shadows, which are not drawn yet: leave casts_shadows out");
+    if (domain[i] != S::RadiometricDomain::DisplayReferred && has_base_color(*comp, i))
+      check.refuse(ir::code("NOT_DRAWN_YET"), i, "is of lines with a base_color over 0, which the scene's lamps would light: that is not drawn yet. "
+                                                 "Their own light is their emission");
     if (l->closed() && l->dots()) check.refuse(kInvalid, i, "is closed and has dots, which are joined to nothing");
     if (!(l->most_smear() >= 0) || !std::isfinite(l->most_smear()))
       check.refuse(kInvalid, i, "has a most_smear of " + std::to_string(l->most_smear()) + ", which is no finite number of at least 0");

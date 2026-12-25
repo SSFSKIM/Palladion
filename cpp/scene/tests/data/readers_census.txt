@@ -3,6 +3,7 @@
 # hashes.cpp, bridge.cpp and validate.cpp `.world` and `.world()` are the layers in the world, and read no node; so they are in frame_snapshot.cpp's run()
 # and in open.cpp (FrameLayers::world), and compare.cpp's are FrameDescription::world, compared for its entities. captures.cpp reads the view group's world and stroke scale, and the camera's
 # world, for a Seen read (Impl::seeing): the steps read_dependencies names. layers.cpp's three are LayerTimes::world.
+# C12 (lines in space): writer.cpp's Writer::lines reads stroke_width as W9 does a surface's, at the opening.
 # C2 (light from a form): a Form's own bounds, which are none, are written; the rest are FormPaint's field stroke_reach.
 cpp/eval/src/bake.cpp 0
 cpp/eval/src/captures.cpp 4
@@ -59,5 +60,5 @@ cpp/scene/src/varies.cpp 11
 cpp/scene/src/verify.cpp 0
 cpp/scene/src/view_forms.cpp 15
 cpp/scene/src/worker.cpp 11
-cpp/scene/src/writer.cpp 49
+cpp/scene/src/writer.cpp 50
 cpp/scene/src/writer.h 0

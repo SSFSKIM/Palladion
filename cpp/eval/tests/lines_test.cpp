@@ -116,6 +116,16 @@ TEST(SpaceLines, WhatIsNotDrawnYetIsSaidByName) {
   EXPECT_TRUE(has(why([](Threads& s) { s.of().casts_shadows = true; }), "NOT_DRAWN_YET", "cast shadows"));
   EXPECT_TRUE(has(why([](Threads& s) { s.base(s.threads, P::BaseColor, constant({0, .5, 0})); }), "NOT_DRAWN_YET", "base_color over 0"));
   EXPECT_TRUE(has(why([](Threads& s) { s.tween(s.threads, P::BaseColor, s.t().root, constant({0, 0, 0}), constant({1, 1, 1})); }), "NOT_DRAWN_YET", "base_color over 0"));
+  EXPECT_TRUE(has(why([](Threads& s) {  // copies of it, each with a light of its own
+                    S::CopiesT c;
+                    c.table = s.table, c.place = Threads::kAt;
+                    S::NodeKindUnion k;
+                    k.Set(std::move(c));
+                    const auto copied = s.lines(s.table, Threads::kAt, s.add(std::move(k), 0, "Copies"));
+                    const E v = s.b.column(s.reads(s.table, Threads::kWide));
+                    s.base(copied, P::Emission, expr({v.id, v.id, v.id}));
+                  }),
+                  "NOT_DRAWN_YET", "has a Emission that each copy has its own of"));
   EXPECT_EQ(why([](Threads& s) { s.base(s.threads, P::BaseColor, constant({0, 0, 0})); }), "");
   EXPECT_EQ(why([](Threads& s) {
               s.base(s.threads, P::BaseColor, constant({1, 1, 1}));
@@ -141,7 +151,11 @@ TEST(SpaceLines, TheyNeedACameraAndTheFrameLoop) {
   const auto t = without.table(2);
   without.constants(t, "at", Kind::Place, 3, {0, 0, 0, 1, 0, 0});
   without.lines(t, 0);
-  EXPECT_NE(refusal(without).find("no Camera"), std::string::npos);
+  const auto alone = build(without);
+  ASSERT_TRUE(alone);
+  ir::Diagnostics why;
+  EXPECT_FALSE(SceneEvaluator::create(*alone->container, why));
+  EXPECT_NE(messages(why).find("no Camera"), std::string::npos) << messages(why);
 
   Threads s;
   const auto b = build(s);
@@ -149,7 +163,7 @@ TEST(SpaceLines, TheyNeedACameraAndTheFrameLoop) {
   const auto e = evaluator(*b);
   EXPECT_TRUE(e->draws_3d());
   ir::Diagnostics d;
-  EXPECT_FALSE(e->snapshot(0, 1, d));
+  EXPECT_FALSE(e->snapshot(0, {1}, d));
   EXPECT_TRUE(has(messages(d), "LINES_INVALID", "holds no Lines")) << messages(d);
 }
 

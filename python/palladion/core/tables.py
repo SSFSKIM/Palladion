@@ -241,11 +241,14 @@ class Lines(Node):
       than white paper; none until it is stated, and it is black then. The scene's look develops it. The scene's lamps don't
       light it yet.
 
-    Solids hide either. Of both, animated like any node's: `stroke_width`, in units of the frame unless `width_in` says
-    otherwise, and multiplied by the `stroke_scale` of the node and of all above it; one narrower than a pixel is drawn a pixel
-    wide and as much fainter. `opacity`. `trim_start` and `trim_end`, from 0 to 1: the share of every line that is there.
-    `motion_blur`, from 1, as filmed, to 0, sharp: the share of the shutter, about its middle, that it is seen for; it sends as much
-    light either way.
+    Solids hide either. Of both, set on the node and animated as any node's:
+
+    - `stroke_width`, in units of the frame unless `width_in` says otherwise, and multiplied by the `stroke_scale` of the node and
+      of all above it. A line narrower than a pixel is drawn a pixel wide and as much fainter.
+    - `opacity`.
+    - `trim_start` and `trim_end`, from 0 to 1: the share of every line that is there.
+    - `motion_blur`, from 1, as filmed, to 0, sharp: the share of the shutter, about its middle, that it is seen for. It sends as
+      much light either way.
 
     The columns, by their names in the table. Only `place` has to be there; None for any other: no column says it.
 

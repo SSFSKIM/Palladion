@@ -451,7 +451,6 @@ class Preparer {
   std::set<std::uint32_t> warped_;            // nodes with a Geometry track (WarpClips)
   std::set<std::int32_t> glyph_parents_;      // nodes with a Glyph child
   std::set<std::uint32_t> choice_tracked_;    // nodes whose Choice a track with clips writes
-  std::set<std::uint32_t> base_tracked_;      // and whose BaseColor
   std::optional<TypesetIndex> typeset_;       // the typeset results by node
 };
 
@@ -573,8 +572,6 @@ bool Preparer::run() {
         warped_.insert(tr->node());
       else if (tr->property() == S::PropertyId::Choice && tr->clips() && tr->clips()->size())
         choice_tracked_.insert(tr->node());
-      else if (tr->property() == S::PropertyId::BaseColor && tr->clips() && tr->clips()->size())
-        base_tracked_.insert(tr->node());
     }
   }
   typeset_.emplace(pkg);
@@ -910,17 +907,6 @@ bool Preparer::node(std::uint32_t i) {
     }
     case S::NodeKind::Lines: {
       const S::Lines& l = *n.kind_as_Lines();
-      const auto not_yet = [&](const char* what) {
-        add(ir::code("NOT_DRAWN_YET"), node_name(i) + ": " + what, std::int32_t(i));
-        return false;
-      };
-      if (l.casts_shadows()) return not_yet("lines in space that cast shadows are not drawn yet; leave casts_shadows out");
-      const ValueSource& base = p.base[std::size_t(S::PropertyId::BaseColor)];
-      const auto* props = n.properties();
-      const bool states = props && std::any_of(props->begin(), props->end(), [](const S::Property* x) { return x->id() == S::PropertyId::BaseColor; });
-      if (p.domain != S::RadiometricDomain::DisplayReferred &&
-          (base_tracked_.count(i) || (states && (base.program || std::any_of(base.values.begin(), base.values.begin() + 3, [](double v) { return !(v <= 0); })))))
-        return not_yet("lines of light that have a base_color over 0, which the scene's lamps would light, are not drawn yet; their own light is their emission");
       auto made = std::make_shared<NodePrep::SpaceLinesPrep>();
       made->table = l.table();
       made->dots = l.dots(), made->closed = l.closed(), made->covers = l.covers(), made->in_space = l.width_in() == S::LineWidth::Space;
