@@ -94,9 +94,14 @@ struct Residence {
   static std::shared_ptr<const Residence> in(std::shared_ptr<const loop::ResidentSet>, std::shared_ptr<const DrawSet>);
 };
 
-// The sets of the last frames of one scene, whose meshes come from one store. Thread-safe: its frames are made on many.
+// The sets of the last frames of one scene, or of the few that a frame shows beside each other, whose meshes come from one
+// store. Thread-safe: its frames are made on many.
 class DrawSets {
  public:
+  void beside(std::size_t scenes) {  // a frame shows so many: the last frames of each are kept
+    std::lock_guard l(m_);
+    most_ = std::max(most_, kKept * scenes);
+  }
   std::shared_ptr<const Residence> of(const scene::Scene3&, std::uint32_t steps3d, const ResourceFn&, loop::ResidentStore&,
                                       std::vector<loop::ResidentRequest> also = {});
   // What frames write anew though it holds still, in bytes, from which on it goes to the device. Less costs a frame less to
@@ -111,6 +116,7 @@ class DrawSets {
     std::vector<std::uint64_t> serials;       // the last frame's, per run
   };
   std::mutex m_;
+  std::size_t most_ = kKept;
   std::vector<std::shared_ptr<const Kept>> kept_;  // the last used last
 };
 

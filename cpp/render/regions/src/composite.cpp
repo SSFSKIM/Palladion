@@ -670,6 +670,14 @@ std::uint64_t CompositeFrame::run_bytes() const {
   return run_stride(single_run_) * pixels;
 }
 
+graph::Form picture_form() {
+  Component colour;
+  colour.name = "picture";
+  colour.format = gpu::Format::RGBA32Float;
+  colour.usage = gpu::kTexStorage | gpu::kTexSampled | gpu::kTexCopySrc;
+  return {kPicture, {colour}, "exact"};
+}
+
 graph::Form overlay_tiled_form() {
   Component pixels;
   pixels.name = "pixels";
@@ -694,10 +702,6 @@ void register_composite(graph::Registry& r, ViewReads views) {
   using namespace graph;
   std::string error;
   auto require = [&](bool ok) { if (!ok) throw std::logic_error(error); };
-  Component colour;
-  colour.name = "picture";
-  colour.format = gpu::Format::RGBA32Float;
-  colour.usage = gpu::kTexStorage | gpu::kTexSampled | gpu::kTexCopySrc;
   Component overlay;
   overlay.name = "overlay";
   overlay.kind = gpu::SlotKind::Bytes;
@@ -709,7 +713,7 @@ void register_composite(graph::Registry& r, ViewReads views) {
   ids.memory = gpu::Memory::Readback;
   require(r.add_form({kOverlay, {overlay}, "roundHalf"}, &error));
   require(r.add_form(overlay_tiled_form(), &error));
-  require(r.add_form({kPicture, {colour}, "exact"}, &error));
+  require(r.add_form(picture_form(), &error));
   require(r.add_form({kPicking, {ids}, "exact"}, &error));
   Implementation i;
   i.kind = "engine.composite";

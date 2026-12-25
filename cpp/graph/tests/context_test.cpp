@@ -196,7 +196,7 @@ TEST(Contexts, AWorkHasItsContextsData) {
     for (const auto& [contexts, what] : std::initializer_list<std::pair<std::vector<InstanceContext::Context>, const char*>>{
              {{}, "of context 1, which the instance is given no data of"},
              {{{}}, "of context 1, which the instance is given no data of"},
-             {{{.frame = &other, .width = 32, .height = 64}}, "of context 1, whose pictures are 32x64 in a frame of 64x64"}}) {
+             {{{.frame = &other, .width = 32, .height = 64}}, "of context 1, whose pictures are 32x64 and not of the size that the graph states"}}) {
       ctx.contexts = contexts;
       const Instantiated none = instantiate(ctx);
       EXPECT_FALSE(none.instance);

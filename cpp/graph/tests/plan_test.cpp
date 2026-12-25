@@ -703,7 +703,7 @@ std::vector<SlotRef> nothing(std::span<const NodeShape>) { return {}; }
 
 /// The whole flat frame, overlay to output, with the ports its composite needs absent.
 std::vector<ChainLink> flat_chain(std::vector<std::uint32_t> absent) {
-  return {{"engine.overlay2d", "standin.tier0", 0, 0, {0, 1}},
+  return {{"engine.overlay2d", "standin.tier0", 0, 0, {0, 1, 2}},
           {"engine.composite", "standin.composite", 1, 1, std::move(absent)},
           {"engine.out.rgba8", "standin.encode", 0}};
 }

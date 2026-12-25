@@ -153,9 +153,10 @@ class FrameMaker final {
   // `name`: the frame to a person. `describe` gives its description, or null or an error in the diagnostics.
   // `resources`: the content that the description names by hash. `brought`: the code of its own that it is drawn by.
   // `alone`: the job draws nothing else, so the frame makes what it reads of kept layers for itself (coverage2d/frame_parts.h).
+  // `beside`: how many frames share what the device holds for this one, a view and the frame that shows it among them.
   std::shared_ptr<loop::Described> make(
       std::string name, const std::function<std::shared_ptr<const scene::FrameDescription>(ir::Diagnostics&)>& describe,
-      regions::ResourceFn resources, const Brought& brought, bool alone = false) const;
+      regions::ResourceFn resources, const Brought& brought, bool alone = false, std::uint32_t beside = 1) const;
 
   const graph::TodayRoots& roots() const { return roots_; }
   const schema::PresetSettingsT& settings() const { return *preset_->table.settings; }
@@ -176,7 +177,8 @@ class FrameMaker final {
   std::shared_ptr<coverage2d::CpuReuse> reuse_;
   std::shared_ptr<coverage2d::bin::PathStore> paths_;
   struct Sizes;
-  std::shared_ptr<const FrameMaker> sized(std::uint32_t width, std::uint32_t height) const;  // this, for frames of that size: a view's
+  // This, for the frames of that size that a frame shows as its view `nth`: a stream of their own.
+  std::shared_ptr<const FrameMaker> sized(std::uint32_t width, std::uint32_t height, std::size_t nth) const;
   std::shared_ptr<Sizes> sizes_;
   std::shared_ptr<sky::KeptViews> key_views_;  // the last ones' data
   std::shared_ptr<view3d::DrawSets> draw_sets_;

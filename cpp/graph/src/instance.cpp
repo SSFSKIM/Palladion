@@ -827,7 +827,7 @@ class Build {
     d.caps.clear();
     const ir::Hash node = w.fragment->node_capacities ? w.nodes.back()->hash : ir::Hash{};
     for (const std::string& role : w.fragment->capacities)
-      d.caps.push_back({kind_name, w.implementation, role, ctx_.preset->key, node});
+      d.caps.push_back({kind_name, w.implementation, role, ctx_.preset->key, node, gnode(w.node)->extent});
   }
 
   /// A capacity's learned value: what a retry asked for, else (with `capacities` on) the table's, read once per

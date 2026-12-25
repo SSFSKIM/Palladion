@@ -277,7 +277,7 @@ std::shared_ptr<const Residence> DrawSets::of(const scene::Scene3& s, std::uint3
   now->also = std::move(also), now->serials = std::move(serials);
   std::lock_guard l(m_);
   std::erase_if(kept_, [&](const auto& k) { return k == found || k->residence == now->residence; });
-  if (kept_.size() == kKept) kept_.erase(kept_.begin());
+  if (kept_.size() == most_) kept_.erase(kept_.begin());
   kept_.push_back(now);
   return now->residence;
 }

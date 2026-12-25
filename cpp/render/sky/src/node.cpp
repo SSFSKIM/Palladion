@@ -680,7 +680,6 @@ Lit::Contexts Lit::contexts(const Graph& g, const std::shared_ptr<const view3d::
 }
 
 std::shared_ptr<const regions::FrameContext> KeptViews::get(const ir::Hash& what, const std::function<std::shared_ptr<const regions::FrameContext>()>& make) {
-  constexpr std::size_t kKept = 6;
   const auto find = [&]() -> std::shared_ptr<const regions::FrameContext> {
     const auto it = std::ranges::find(last_, what, &Entry::what);
     if (it == last_.end()) return nullptr;
@@ -694,7 +693,7 @@ std::shared_ptr<const regions::FrameContext> KeptViews::get(const ir::Hash& what
   auto made = make();
   const std::lock_guard lock(m_);
   if (auto held = find()) return held;
-  if (last_.size() == kKept) last_.erase(last_.begin());
+  if (last_.size() == most_) last_.erase(last_.begin());
   last_.push_back({what, made});
   return made;
 }

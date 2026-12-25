@@ -20,6 +20,7 @@
 // The kinds are Vulkan's alone, on a device with rays.
 #pragma once
 #include <array>
+#include <algorithm>
 #include <cstdint>
 #include <functional>
 #include <map>
@@ -125,8 +126,14 @@ class Lit {
 /// The last key views' data. Thread-safe.
 struct KeptViews {
   std::shared_ptr<const regions::FrameContext> get(const ir::Hash&, const std::function<std::shared_ptr<const regions::FrameContext>()>& make);
+  void beside(std::size_t scenes) {  // a frame shows so many, each with key views of its own
+    const std::lock_guard lock(m_);
+    most_ = std::max(most_, kKept * scenes);
+  }
 
  private:
+  static constexpr std::size_t kKept = 6;
+  std::size_t most_ = kKept;
   struct Entry {
     ir::Hash what;
     std::shared_ptr<const regions::FrameContext> data;

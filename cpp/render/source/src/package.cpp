@@ -49,7 +49,7 @@ static bool shows_light(const scene::FrameDescription& d) {
 
 struct FrameMaker::Sizes {
   std::mutex mutex;
-  std::deque<std::shared_ptr<const FrameMaker>> all;  // the latest last
+  std::deque<std::pair<std::size_t, std::shared_ptr<const FrameMaker>>> all;  // the latest last
 };
 
 static regions::ResourceFn resources_of(std::shared_ptr<const scene::OpenedScene> scene, std::shared_ptr<const ir::PictureSource> footage = nullptr) {
@@ -300,27 +300,27 @@ FrameMaker::FrameMaker(std::shared_ptr<const graph::RegistrySnapshot> registry,
 
 // Of the same frames at another size, kept, since the sizes that views are shown at are few; or many, while they grow, and
 // then the oldest go.
-std::shared_ptr<const FrameMaker> FrameMaker::sized(std::uint32_t width, std::uint32_t height) const {
-  const auto& own = *preset_->table.settings;
-  if (own.output_width == width && own.output_height == height) return {std::shared_ptr<const FrameMaker>{}, this};
+std::shared_ptr<const FrameMaker> FrameMaker::sized(std::uint32_t width, std::uint32_t height, std::size_t nth) const {
   std::lock_guard lock(sizes_->mutex);
   auto& all = sizes_->all;
-  if (const auto at = std::ranges::find_if(all, [&](const auto& m) { return m->settings().output_width == width && m->settings().output_height == height; }); at != all.end())
-    return *at;
+  if (const auto at = std::ranges::find_if(all, [&](const auto& m) { return m.first == nth && m.second->settings().output_width == width && m.second->settings().output_height == height; }); at != all.end())
+    return at->second;
   const auto as = [&](const std::shared_ptr<const graph::ResolvedPreset>& of) -> std::shared_ptr<const graph::ResolvedPreset> {
     if (!of) return nullptr;
     auto out = std::make_shared<graph::ResolvedPreset>(*of);
     out->table.settings->output_width = width, out->table.settings->output_height = height;
     return out;
   };
-  all.push_back(std::make_shared<const FrameMaker>(registry_, as(preset_), store_, roots_, bounds_, OverlayStores{outlines_, paths_, soft_, layers_}, plans_, as(flat_), whose_));
+  auto made = std::make_shared<FrameMaker>(registry_, as(preset_), store_, roots_, bounds_, OverlayStores{outlines_, paths_, soft_, layers_}, plans_, as(flat_), whose_);
+  made->key_views_ = key_views_, made->draw_sets_ = draw_sets_;
+  all.emplace_back(nth, made);
   if (all.size() > 16) all.pop_front();
-  return all.back();
+  return made;
 }
 
 std::shared_ptr<loop::Described> FrameMaker::make(
     std::string name, const std::function<std::shared_ptr<const scene::FrameDescription>(ir::Diagnostics&)>& describe,
-    regions::ResourceFn resources, const Brought& brought, bool alone) const {
+    regions::ResourceFn resources, const Brought& brought, bool alone, std::uint32_t beside) const {
   // What this scene's frames read, by the decision that they are described by (Blur::kept).
   const std::shared_ptr<coverage2d::LayerStore> layers = whose_ == Kept::All || brought.world ? layers_ : nullptr;
   auto result = std::make_shared<loop::Described>();
@@ -356,8 +356,10 @@ std::shared_ptr<loop::Described> FrameMaker::make(
     PlacedViews placed = place_views(description, preset_->table.settings->output_width, preset_->table.settings->output_height);
     description = placed.frame;
     if (!placed.shown.empty() && roots_.ids) return refuse("a frame that shows views has no entity ids");
+    beside *= std::uint32_t(1 + placed.shown.size());
+    key_views_->beside(beside), draw_sets_->beside(beside);
     for (const auto& v : placed.shown) {
-      views.push_back(sized(v.width, v.height)->make(result->name + ", a view", [&](ir::Diagnostics&) { return v.seen; }, resources, brought));
+      views.push_back(sized(v.width, v.height, views.size())->make(result->name + ", a view", [&](ir::Diagnostics&) { return v.seen; }, resources, brought, false, beside));
       if (!views.back()->refusal.empty()) return result->fault = views.back()->fault, result->refusal = views.back()->refusal, result;
     }
   } catch (const std::invalid_argument& e) {
@@ -545,7 +547,7 @@ std::shared_ptr<loop::Described> FrameMaker::make(
       if ((node.kind->id == "engine.overlay2d" || node.kind->id == coverage2d::kLayersKind) && !data.overlay && !data.coverage) {
         if (outlines_) {
           const coverage2d::KeepPictures keep{*store_, *pictures_, int(settings.output_width), int(settings.output_height), resources,
-                                              room_beside(first.get(), store_->limit())};
+                                              room_beside(first.get(), store_->limit() / beside)};
           data.coverage = coverage2d::FrameData::make(description, outlines_, reuse_, paths_, light, soft_, &keep, kept.layers,
                                                        world.world ? world.world->drawn : nullptr);
         } else {
