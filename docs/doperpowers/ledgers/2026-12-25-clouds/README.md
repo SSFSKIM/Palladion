@@ -32,3 +32,36 @@ Droplets throw light nearly straight on (mean cosine .84). What is right, and wh
 Only the first was looked at while the parts were chosen; the last four were written when the form stood, and drawn as they came. The structure is the traced picture's in all of them.
 
 What it takes: the grid of light half as fine (3 cells a side in place of 2) costs 2 to 4 codes; the spread on a grid half as fine and three looks .7 in place of the full one and two; 10 directions in place of 14 .5. Steps of a pixel's width or of the finest noise's texel: four times finer changes nothing (.1). Five looks toward the sun close by, then the grid: 20 change nothing. A deck of clouds from close by asks 120 steps a line, everything else 5 to 20.
+
+## The form, and the light in it, a second time (evening)
+
+`forms.cpp` with `kinds.h` takes `clouds.cpp` further; it isn't built into the engine yet. Commands: `forms walk|ref <scene> out.bin <width> <paths>`, scenes `fair`, `tower`, `cb`, each by `SEED`; `pic`, `cmp` as before.
+
+**Form.** What gave a cloud away was that between its balls and its billows nothing had a size. Now there are nine sizes, each about half of the one before:
+
+- *A list of balls*, by rules from a kind, a width, a height and a seed: turrets that rise from one base, each a stack of balls with bulges on it. A ball also says how flat it is, how much lumps eat it, how torn and how thin it is, and whether it belongs to a sheet that the wind draws out.
+- *In the grid*, once for a form: the balls' common surface, moved in and out by the noise with lumps of a tenth to a sixth of the cloud's width and their halves and quarters; less where it faces down and where it has stopped growing (the same noise, five times as wide), and torn there; cut at one height, a little ragged and with its rim rounded. In a sheet the noise is drawn out seven times along the wind.
+- *In the walk*: billows a fifth of those lumps, with their halves and quarters, and the same six times finer.
+
+A grid of 160 cells along its longest side shows it as well as one of 256.
+
+**Light.** With so many furrows the light of the first study was wrong in a way that took the drama out: a cloud's shaded side got sunlight. It had gone round through the air: the spread from cell to cell let empty cells hand light on. Now light spreads from cell to cell in mist alone; from one side of a furrow to the other it goes on straight lines, which are told apart from the first by the air they have crossed; and what leaves a cell is what reaches the first air. Two or three turns of both are enough. An evenly lit white cloud is again as bright as its sky (1.000 of it on the mean; the form that let light end at a line's last hundredth had .64 deep inside: a white cloud loses nothing, so a small leak drains all of it).
+
+Three clouds against paths traced to the end, 480 px wide, blocks of 4 x 4, codes of 255, rms (99 of 100):
+
+| | tower | fair weather | storm |
+|---|---|---|---|
+| sun alone, first form | 17.1 (42) | 13.8 (40) | 25.2 (61) |
+| sun alone, now | 9.7 (31) | 11.5 (36) | 19.6 (55) |
+| daylight, now, the spread on a grid half as fine, two looks | 5.4 (16) | 5.6 (16) | 10.1 (25) |
+
+(The paths of the first study's table ended by lot after 400 throws, with a weight that grows without end: right on the mean, but with specks. They go on to 20,000 now.) What is left in the storm is the anvil's shadow on the tower: light that has been thrown forward in the anvil has spread by the time it gets there, and here it hasn't.
+
+**Steps.** The grid says below nothing too how far it is to the form, and inside how far to where it is full; the walk goes a third of that. With steps three times as long as the finest thing that is seen, and one look toward the sun in place of five, against a walk of half that thing with twelve looks:
+
+| 960 px, the cloud over the whole picture | places a line | looks into the noise | rms | 99 of 100 |
+|---|---|---|---|---|
+| fair weather, as the engine walks now | 621 | 240 | .2 | .7 |
+| fair weather, now | 67 | 42 | .5 | 1.6 |
+| tower, as the engine walks now | 160 | 58 | .2 | .9 |
+| tower, now | 30 | 13 | .7 | 2.4 |
