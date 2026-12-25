@@ -359,7 +359,7 @@ void run(gpu::Device& d, gpu::trace::TraceDevice* trace, const std::shared_ptr<c
       if (!trace && (verdict.retry || verdict.reject)) {  // a trace runs no kernel and reports nothing
         EXPECT_FALSE(verdict.stray);
         out.overflowed = true;
-        for (const auto& [i, n] : std::span(verdict.demands).first(verdict.count)) capacities.learn(inst.instance->capacities.at(i), n);
+        for (const auto& [i, n] : verdict.demands) capacities.learn(inst.instance->capacities.at(i), n);
       }
       judged = true;
     });

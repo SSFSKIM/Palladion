@@ -198,7 +198,8 @@ struct PlanContext {
 //
 // A judge runs in the layer's Delivering role, inside onSegment, where every later segment of every frame waits
 // behind it, and it allocates nothing: what it is handed and what it returns live in fixed storage. These bound that
-// storage. The lowering refuses, by name, a fragment or a unit past one, so nothing is ever dropped (a dropped demand
+// storage; what a segment's judges report together goes into a verdict whose room is made before the segment is submitted
+// (instance.h, room). The lowering refuses, by name, a fragment past one, so nothing is ever dropped (a dropped demand
 // would size a retry at the capacity that overflowed, and it would overflow again). Raise one, rather than refuse, when
 // a real graph meets it: each costs a few bytes on the Delivering role's stack. M2's and M3's graphs reach 2 of each.
 // What a judge decided is read outside the hook once it has returned: when an Owner's `wait(serial)` returns, every
