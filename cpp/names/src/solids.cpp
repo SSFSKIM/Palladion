@@ -140,17 +140,9 @@ Solid::Solid(std::span<const float> positions, std::span<const std::uint32_t> tr
   low_ = wide(boxes_[0].low), high_ = wide(boxes_[0].high);
 }
 
-bool Solid::meets(const Vec3& from, const Vec3& to, const std::function<bool(const Vec3&)>* counts) const {
-  return met(from, to, counts, false) < 1;
-}
-
-double Solid::first(const Vec3& from, const Vec3& to, const std::function<bool(const Vec3&)>* counts) const {
-  return met(from, to, counts, true);
-}
-
-double Solid::met(const Vec3& from, const Vec3& to, const std::function<bool(const Vec3&)>* counts, bool nearest) const {
-  double found = 1;
-  if (boxes_.empty()) return found;
+template <class Takes>
+void Solid::each(const Vec3& from, const Vec3& to, double found, Takes&& takes) const {
+  if (boxes_.empty()) return;
   const Vec3 way{to[0] - from[0], to[1] - from[1], to[2] - from[2]};
   Vec3 over;
   for (int c = 0; c < 3; ++c) over[c] = 1 / (way[c] != 0 ? way[c] : 1e-300);
@@ -188,12 +180,33 @@ double Solid::met(const Vec3& from, const Vec3& to, const std::function<bool(con
       if (!(e >= 0 && a + e <= 1)) continue;
       const double k = dot(v, q) / det;
       if (!(k > 0 && k < found)) continue;
-      if (counts && !(*counts)({from[0] + k * way[0], from[1] + k * way[1], from[2] + k * way[2]})) continue;
-      if (!nearest) return k;
-      found = k;
+      found = takes(k, det < 0);
+      if (!(found > 0)) return;
     }
   }
+}
+
+bool Solid::meets(const Vec3& from, const Vec3& to, const Counts* counts) const {
+  bool any = false;
+  each(from, to, 1, [&](double k, bool) { return !counts || (*counts)(k) ? any = true, 0. : 1.; });
+  return any;
+}
+
+double Solid::first(const Vec3& from, const Vec3& to, const Counts* counts) const {
+  double found = 1;
+  each(from, to, 1, [&](double k, bool) { return !counts || (*counts)(k) ? found = k : found; });
   return found;
+}
+
+int Solid::around(const Vec3& point) const {
+  int times = 0;
+  if (empty()) return 0;
+  for (int c = 0; c < 3; ++c)
+    if (!(point[c] >= low_[c] && point[c] <= high_[c])) return 0;
+  // Out of the box on a way that no edge of a made thing is likely to lie on.
+  const double far = 3 * std::hypot(high_[0] - low_[0], high_[1] - low_[1], high_[2] - low_[2]);
+  each(point, {point[0] + .5391 * far, point[1] + .3127 * far, point[2] + .7819 * far}, 1, [&](double, bool out) { return times += out ? 1 : -1, 1.; });
+  return times;
 }
 
 std::vector<Vec3> Solid::strewn(std::size_t count) const {

@@ -15,6 +15,7 @@
 #include "palladion/names/solids.h"
 #include "scene_impl.h"
 #include "shown.h"
+#include "sight.h"
 
 namespace palladion::eval {
 namespace {
@@ -22,15 +23,9 @@ namespace {
 namespace S = schema;
 using names::Area;
 using names::Sight;
-using names::Vec2;
-using names::Vec3;
 using P = S::PropertyId;
 
 constexpr std::uint32_t kNode = 0xFFFFFFFFu;  // package.fbs: none
-constexpr double kGetsBy = .4;       // a place is seen while more of its light than this gets by what stands before it
-constexpr double kNearIt = .02;      // of the thing's size: what of the thing is met so near a place is the skin the place is on
-constexpr double kOnIt = .001;       // of its size, and what of another thing touches it there
-constexpr double kInSpace = .004;    // of the way to a point that is no thing's: what it lies on, if it lies on something
 constexpr double kBridge = 1;        // seconds in which no name shows that don't part a shot in two
 constexpr std::size_t kPoints = 1600;  // strewn over the thing that names keep clear of
 constexpr std::size_t kTried = 80;     // points of a part, of which its leader ends on one
@@ -42,76 +37,11 @@ constexpr std::size_t kWide = 96, kTall = 54;  // cells of the frame in which it
 
 std::string at_names(std::uint32_t n) { return "Composition.names[" + std::to_string(n) + "]"; }
 
-Vec3 through(const Mat4& m, const Vec3& p) {
-  Vec3 out;
-  for (std::size_t k = 0; k < 3; ++k) out[k] = m[k] * p[0] + m[4 + k] * p[1] + m[8 + k] * p[2] + m[12 + k];
-  return out;
-}
-double span_of(const Vec3& a, const Vec3& b) { return std::hypot(a[0] - b[0], a[1] - b[1], a[2] - b[2]); }
-
-/// A surface as rays meet it.
-struct Hiding {
-  std::uint32_t node = 0;
-  std::shared_ptr<const names::Solid> still;  // null for one whose points change
-};
-
-names::Solid of_mesh(const S::MeshData& mesh) {
-  std::vector<float> at;
-  std::vector<std::uint32_t> triangles;
-  if (const auto* p = mesh.positions()) at.assign(p->begin(), p->end());
-  if (const auto* i = mesh.indices(); i && i->size()) triangles.assign(i->begin(), i->end());
-  else
-    for (std::uint32_t k = 0; k < at.size() / 3; ++k) triangles.push_back(k);
-  return names::Solid(at, triangles);
-}
-
-/// A formula's surface, over at most kGrid by kGrid of its samples.
-names::Solid of_formula(const NodePrep& p, std::int64_t time, std::span<const double> reads) {
-  constexpr std::uint32_t kGrid = 49;
-  const KernelInfo& k = p.kernel;
-  const std::uint32_t nu = std::clamp(k.u_samples, 2u, kGrid), nv = std::clamp(k.v_samples, 2u, kGrid);
-  std::vector<float> at;
-  std::vector<std::uint32_t> triangles;
-  for (std::uint32_t y = 0; y < nv; ++y)
-    for (std::uint32_t x = 0; x < nu; ++x) {
-      const double uv[2] = {k.domain[0] + (k.domain[1] - k.domain[0]) * x / (nu - 1),
-                            k.domain[2] + (k.domain[3] - k.domain[2]) * y / (nv - 1)};
-      double q[3];
-      p.surface->evaluate(Point{FrameGrid::seconds(time), uv, reads}, std::span<double>(q, 3));
-      for (const double c : q) at.push_back(float(c));
-      if (const std::uint32_t i = y * nu + x; x && y)
-        for (const std::uint32_t t : {i - nu - 1, i - nu, i, i - nu - 1, i, i - 1}) triangles.push_back(t);
-    }
-  return names::Solid(at, triangles);
-}
-
-/// A camera at an instant.
-struct Eye {
-  Vec3 at{};
-  Mat4 view{};
-  double lens = 0;  // the frame's units for one across, one ahead; of an orthographic one, for one across
-  bool flat = false;
-  /// x and y in the frame, and how far ahead.
-  std::array<double, 3> sees(const Vec3& p) const {
-    const Vec3 q = through(view, p);
-    const double k = flat ? lens : lens / std::max(-q[2], 1e-9);
-    return {q[0] * k, q[1] * k, -q[2]};
-  }
-  /// Where the ray to `p` starts.
-  Vec3 from(const Vec3& p) const {
-    if (!flat) return at;
-    const double ahead = -through(view, p)[2];
-    return {p[0] + view[2] * ahead, p[1] + view[6] * ahead, p[2] + view[10] * ahead};
-  }
-};
-
 struct PlaceAsk {
   const S::NamePlace* said = nullptr;
-  std::vector<std::uint32_t> own;   // surfaces, by their index in Bake::hiding_
-  std::vector<char> is_own;         // of all of those
-  double size = 0;                  // of its node with what is below it, in the world at the shot's middle
-  std::vector<std::pair<std::uint32_t, Vec3>> points;  // to choose from: whose space, and where
-  bool middle = false;              // the first of them is the middle of the thing, which is seen where its surface before it is
+  Part part;
+  std::vector<Spot> points;         // to choose from
+  bool middle = false;              // the first of them is the middle of the thing
   std::vector<std::size_t> chosen;  // of each instant of the shot: one of them
 };
 
@@ -120,7 +50,7 @@ struct Shoot {
   std::uint32_t names = 0;
   std::int64_t first = 0, last = 0;  // frames
   std::vector<std::vector<PlaceAsk>> places;  // of each name
-  std::vector<std::pair<std::uint32_t, Vec3>> strewn;  // over `around`
+  std::vector<Spot> strewn;                   // over `around`
   double spacing = 0;                         // between those, in the world
   std::vector<std::pair<std::int64_t, std::int64_t>> needed;  // of each name, frames; empty: never
   names::Shot shot;
@@ -136,7 +66,7 @@ class NamesBake {
 
   std::optional<std::vector<Bake>> run() {
     if (!follow_nothing()) return std::nullopt;
-    gather();
+    sight_.emplace(evaluator_, [this](std::size_t count, const std::function<void(std::size_t)>& f) { each(count, f); });
     for (std::uint32_t n = 0; n < comp_.names()->size(); ++n) shots_of(n);
     for (Shoot& s : shoots_) prepare(s);
     for (Shoot& s : shoots_) choose(s);
@@ -177,40 +107,6 @@ class NamesBake {
         for (std::size_t i; (i = next.fetch_add(1)) < count;) f(i);
       });
   }
-
-  void gather() {
-    std::map<const S::MeshData*, std::shared_ptr<const names::Solid>> made;
-    for (std::uint32_t i = 0; i < e_.nodes.size(); ++i) {
-      const NodePrep& p = e_.nodes[i];
-      if (p.kind != S::NodeKind::Surface || p.copied >= 0) continue;
-      Hiding h{i, nullptr};
-      if (p.mesh) made.try_emplace(p.mesh);
-      hiding_.push_back(std::move(h));
-    }
-    std::vector<std::pair<const S::MeshData* const, std::shared_ptr<const names::Solid>>*> meshes;
-    for (auto& m : made) meshes.push_back(&m);
-    each(meshes.size(), [&](std::size_t i) { meshes[i]->second = std::make_shared<names::Solid>(of_mesh(*meshes[i]->first)); });
-    const EvaluatedScene start = evaluator_.evaluate(e_.grid.frame_start(0));
-    each(hiding_.size(), [&](std::size_t i) {
-      const NodePrep& p = e_.nodes[hiding_[i].node];
-      if (p.mesh) hiding_[i].still = made.at(p.mesh);
-      else if (p.surface && !p.surface_varies) hiding_[i].still = std::make_shared<names::Solid>(of_formula(p, start.time, start.reads));
-    });
-  }
-
-  /// The surfaces at or below a node.
-  std::vector<std::uint32_t> below(std::uint32_t node) const {
-    std::vector<std::uint32_t> out;
-    for (std::uint32_t k = 0; k < hiding_.size(); ++k)
-      for (std::int32_t i = std::int32_t(hiding_[k].node); i >= 0; i = e_.nodes[std::size_t(i)].parent)
-        if (std::uint32_t(i) == node) {
-          out.push_back(k);
-          break;
-        }
-    return out;
-  }
-
-  static bool shows(const EvaluatedNode& n) { return n.visible && n.opacity > 0; }
 
   /// When each name of entry `n` is needed, and so its shots: names whose times touch belong to one.
   void shots_of(std::uint32_t n) {
@@ -254,97 +150,45 @@ class NamesBake {
     }
   }
 
-  Eye eye(const EvaluatedScene& scene) const {
-    Eye out;
-    if (e_.camera < 0) return out;
-    const EvaluatedNode& c = scene.nodes[std::size_t(e_.camera)];
-    out.view = inverse(c.world);
-    out.at = {c.world[12], c.world[13], c.world[14]};
-    out.flat = e_.nodes[std::size_t(e_.camera)].projection == S::Projection::Orthographic;
-    out.lens = out.flat ? e_.frame_size[1] / c[P::OrthoHeight][0] : e_.frame_size[1] / 2 / std::tan(c[P::VerticalFov][0] / 2);
-    return out;
-  }
-
-  /// The solid of a surface at an instant, made anew for one whose points change.
-  std::shared_ptr<const names::Solid> solid(std::uint32_t k, const EvaluatedScene& scene) const {
-    if (hiding_[k].still) return hiding_[k].still;
-    const NodePrep& p = e_.nodes[hiding_[k].node];
-    return p.surface ? std::make_shared<names::Solid>(of_formula(p, scene.time, scene.reads)) : std::make_shared<names::Solid>();
-  }
-
   void prepare(Shoot& s) {
     const S::Names& g = entry(s);
-    const EvaluatedScene scene = evaluator_.evaluate(e_.grid.frame_start((s.first + s.last) / 2));
-    const auto box_of = [&](const std::vector<std::uint32_t>& surfaces) {
-      Vec3 low{1e300, 1e300, 1e300}, high{-1e300, -1e300, -1e300};
-      for (const std::uint32_t k : surfaces) {
-        const auto body = solid(k, scene);
-        for (int c = 0; c < 8 && !body->empty(); ++c) {
-          const Vec3 q = through(scene.nodes[hiding_[k].node].world, {(c & 1 ? body->low() : body->high())[0], (c & 2 ? body->low() : body->high())[1],
-                                                                     (c & 4 ? body->low() : body->high())[2]});
-          for (std::size_t a = 0; a < 3; ++a) low[a] = std::min(low[a], q[a]), high[a] = std::max(high[a], q[a]);
-        }
-      }
-      return std::pair{low, high};
-    };
-    const auto size_of_all = [&](const std::vector<std::uint32_t>& surfaces) {
-      const auto [low, high] = box_of(surfaces);
-      return high[0] >= low[0] ? span_of(low, high) : 0;
-    };
-    const auto middle_of = [&](const std::vector<std::uint32_t>& surfaces) {
-      const auto [low, high] = box_of(surfaces);
-      return Vec3{(low[0] + high[0]) / 2, (low[1] + high[1]) / 2, (low[2] + high[2]) / 2};
-    };
-    /// Points over surfaces, each by its share of the whole area, and how far one is from the next.
-    const auto strew = [&](const std::vector<std::uint32_t>& surfaces, std::size_t count, bool ends, double& spacing) {
-      std::vector<std::pair<std::uint32_t, Vec3>> out;
-      std::vector<double> areas;
-      double total = 0;
-      for (const std::uint32_t k : surfaces) {
-        const Mat4& m = scene.nodes[hiding_[k].node].world;
-        const double grown = std::cbrt(std::fabs(m[0] * (m[5] * m[10] - m[6] * m[9]) - m[4] * (m[1] * m[10] - m[2] * m[9]) + m[8] * (m[1] * m[6] - m[2] * m[5])));
-        total += areas.emplace_back(solid(k, scene)->area() * grown * grown);
-      }
-      for (std::size_t i = 0; i < surfaces.size(); ++i) {
-        const auto body = solid(surfaces[i], scene);
-        const std::size_t n = total > 0 ? std::size_t(std::ceil(double(count) * areas[i] / total)) : 0;
-        for (const Vec3& p : body->strewn(n)) out.push_back({hiding_[surfaces[i]].node, p});
-        if (ends)
-          for (const Vec3& p : body->farthest()) out.push_back({hiding_[surfaces[i]].node, p});
-      }
-      spacing = std::sqrt(total / double(std::max<std::size_t>(count, 1)));
-      return out;
-    };
-
+    const Seeing::Now now = sight_->now((s.first + s.last) / 2), end = sight_->now(s.last - 1);
+    const EvaluatedScene& scene = now.scene;
     for (const S::Name* n : *g.names()) {
       s.places.emplace_back();
       for (const S::NamePlace* p : *n->places()) {
         PlaceAsk ask;
         ask.said = p;
-        ask.is_own.assign(hiding_.size(), 0);
+        ask.part.is_own.assign(sight_->count(), 0);
         if (p->node() != kNode) {
-          ask.own = below(p->node());
-          for (const std::uint32_t k : ask.own) ask.is_own[k] = 1;
-          ask.size = size_of_all(ask.own);
+          ask.part.own = sight_->below(p->node());
+          for (const std::uint32_t k : ask.part.own) ask.part.is_own[k] = 1;
+          const auto [low, high] = sight_->box(now, ask.part.own);
+          const double size = high[0] >= low[0] ? span_of(low, high) : 0;
           double unused;
           if (p->point()) ask.points = {{p->node(), {p->point()->x(), p->point()->y(), p->point()->z()}}};
           else {
-            ask.points = strew(ask.own, kTried, false, unused);
+            ask.points = sight_->strewn(now, ask.part.own, kTried, false, unused);
+            // Of a thing that is cut open, on its faces too: as they are in the middle of the shot, and at its end.
+            for (const Seeing::Now* at : {&now, &end})
+              for (const Spot& f : sight_->on_faces(*at, ask.part.own, kTried / 2)) ask.points.push_back(f);
             if (const Mat4 inside = inverse(scene.nodes[p->node()].world); !ask.points.empty() && std::isfinite(inside[0] + inside[5] + inside[10] + inside[15])) {
-              ask.points.insert(ask.points.begin(), {p->node(), through(inside, middle_of(ask.own))});
+              ask.points.insert(ask.points.begin(), {p->node(), through(inside, between(low, high, .5)), 0, -1, 0, true});
               ask.middle = true;
             }
           }
           if (ask.points.empty()) ask.points = {{p->node(), {0, 0, 0}}};
+          for (Spot& x : ask.points)
+            x.size = x.copied < 0 || !now.copies[std::size_t(x.copied)] ? size : 2 * now.copies[std::size_t(x.copied)]->crowd.balls()[x.row].radius * sight_->grown_by(now, x);
         }
         s.places.back().push_back(std::move(ask));
       }
     }
     std::vector<std::uint32_t> around;
     for (std::uint32_t k = 0; g.around() && k < g.around()->size(); ++k)
-      for (const std::uint32_t x : below(g.around()->Get(k)))
+      for (const std::uint32_t x : sight_->below(g.around()->Get(k)))
         if (std::ranges::find(around, x) == around.end()) around.push_back(x);
-    s.strewn = strew(around, kPoints, true, s.spacing);
+    s.strewn = sight_->strewn(now, around, kPoints, true, s.spacing);
 
     names::Shot& shot = s.shot;
     shot.rate = rate_, shot.instants = std::size_t(s.last - s.first);
@@ -367,58 +211,6 @@ class NamesBake {
     }
   }
 
-  /// What one instant's rays are asked against: the surfaces that show, those that hide most first.
-  struct Barrier {
-    const names::Solid* body;
-    std::shared_ptr<const names::Solid> held;
-    Mat4 inside;
-    double lets_by;
-    std::uint32_t surface;
-  };
-  std::vector<Barrier> barriers(const EvaluatedScene& scene) const {
-    std::vector<Barrier> out;
-    for (std::uint32_t k = 0; k < hiding_.size(); ++k) {
-      const EvaluatedNode& n = scene.nodes[hiding_[k].node];
-      if (!shows(n)) continue;
-      auto body = solid(k, scene);
-      if (body->empty()) continue;
-      const Mat4 inside = inverse(n.world);
-      if (!std::isfinite(inside[0] + inside[5] + inside[10] + inside[12] + inside[13] + inside[14])) continue;
-      const names::Solid* at = body.get();
-      out.push_back({at, std::move(body), inside, 1 - std::clamp(n.opacity, 0., 1.), k});
-    }
-    std::stable_sort(out.begin(), out.end(), [](const Barrier& a, const Barrier& b) { return a.lets_by < b.lets_by; });
-    return out;
-  }
-  /// Whether the point `k` of a place, now at `to`, is seen from `from`.
-  static bool open(const std::vector<Barrier>& barriers, const Vec3& from, const Vec3& to, const PlaceAsk& p, std::size_t k) {
-    const double far = span_of(from, to);
-    const auto on_the_way = [&](double share) {
-      return Vec3{from[0] + share * (to[0] - from[0]), from[1] + share * (to[1] - from[1]), from[2] + share * (to[2] - from[2])};
-    };
-    const auto before = [&](double by) { return on_the_way(far > 0 ? std::max(0., 1 - std::max(by, 1e-4 * far) / far) : 0); };
-    double by = 1;
-    if (p.middle && k == 0) {
-      // Where the way to the middle, and on, meets the thing: nothing stands before that. Of a thing that is seen through,
-      // nothing in it either, for the leader would end on that.
-      const Vec3 beyond = on_the_way(1 + p.size / std::max(far, 1e-9));
-      double front = 1, lets_by = 1;
-      for (const Barrier& b : barriers)
-        if (p.is_own[b.surface])
-          if (const double at = b.body->first(through(b.inside, from), through(b.inside, beyond)); at < front) front = at, lets_by = b.lets_by;
-      if (front >= 1) return false;
-      const double until = lets_by > kGetsBy ? 1 : front - kOnIt * p.size / std::max(far + p.size, 1e-9);
-      const Vec3 end{from[0] + until * (beyond[0] - from[0]), from[1] + until * (beyond[1] - from[1]), from[2] + until * (beyond[2] - from[2])};
-      for (const Barrier& b : barriers)
-        if (!p.is_own[b.surface] && b.lets_by < 1 && b.body->meets(through(b.inside, from), through(b.inside, end)) && (by *= b.lets_by) <= kGetsBy) return false;
-      return true;
-    }
-    const Vec3 own = before(kNearIt * p.size), other = before(p.own.empty() ? kInSpace * far : kOnIt * p.size);
-    for (const Barrier& b : barriers)
-      if (b.lets_by < 1 && b.body->meets(through(b.inside, from), through(b.inside, p.is_own[b.surface] ? own : other)) && (by *= b.lets_by) <= kGetsBy) return false;
-    return true;
-  }
-
   /// Which point of a part its leader ends on: of those strewn over it the one that is seen longest and lies near the middle
   /// of what is seen of it. Another later on where that is worth a change.
   void choose(Shoot& s) const {
@@ -433,9 +225,7 @@ class NamesBake {
       for (const PlaceAsk& p : s.places[w]) costs[w].emplace_back(p.points.size() < 2 ? 0 : looks * p.points.size());
     each(looks, [&](std::size_t l) {
       const std::int64_t f = s.first + std::int64_t(l * (instants - 1) / (looks - 1));
-      const EvaluatedScene scene = evaluator_.evaluate(e_.grid.frame_start(f));
-      const Eye from = eye(scene);
-      const std::vector<Barrier> walls = barriers(scene);
+      const Seeing::Now now = sight_->now(f);
       for (std::size_t w = 0; w < s.places.size(); ++w)
         for (std::size_t q = 0; q < s.places[w].size(); ++q) {
           const PlaceAsk& p = s.places[w][q];
@@ -444,11 +234,11 @@ class NamesBake {
           std::vector<char> seen;
           Vec2 middle{0, 0};
           double count = 0;
-          for (const auto& [node, point] : p.points) {
-            const Vec3 x = through(scene.nodes[node].world, point);
-            at.push_back(from.sees(x));
+          for (const Spot& point : p.points) {
+            const Vec3 x = sight_->where(now, point);
+            at.push_back(now.eye.sees(x));
             const bool in = at.back()[2] > 0 && inside(s.shot.area, at.back(), .2);
-            seen.push_back(in && open(walls, from.from(x), x, p, at.size() - 1));
+            seen.push_back(in && sight_->open(now, p.part, point, x));
             if (seen.back()) middle[0] += at.back()[0], middle[1] += at.back()[1], ++count;
           }
           double wide = 1e-9;
@@ -503,10 +293,8 @@ class NamesBake {
     }
     std::vector<std::pair<std::int64_t, std::vector<std::size_t>>> list(frames.begin(), frames.end());
     each(list.size(), [&](std::size_t n) {
-      const EvaluatedScene scene = evaluator_.evaluate(e_.grid.frame_start(list[n].first));
-      const Eye from = eye(scene);
-      const std::vector<Barrier> walls = barriers(scene);
-      for (const std::size_t i : list[n].second) look_at(shoots_[i], std::size_t(list[n].first - shoots_[i].first), scene, from, walls);
+      const Seeing::Now now = sight_->now(list[n].first);
+      for (const std::size_t i : list[n].second) look_at(shoots_[i], std::size_t(list[n].first - shoots_[i].first), now);
     });
     for (Shoot& s : shoots_) {
       // The reach was looked at where places are weighed, at every third or so.
@@ -523,7 +311,8 @@ class NamesBake {
   }
   std::size_t weighed(const Shoot&) const { return std::max<std::size_t>(1, std::size_t(std::lround(rate_ / 10))); }
 
-  void look_at(Shoot& s, std::size_t t, const EvaluatedScene& scene, const Eye& from, const std::vector<Barrier>& walls) const {
+  void look_at(Shoot& s, std::size_t t, const Seeing::Now& now) const {
+    const EvaluatedScene& scene = now.scene;
     names::Shot& shot = s.shot;
     const std::int64_t frame = s.first + std::int64_t(t);
     const Area whole{-e_.frame_size[0] / 2, -e_.frame_size[1] / 2, e_.frame_size[0] / 2, e_.frame_size[1] / 2};
@@ -535,9 +324,8 @@ class NamesBake {
         bool seen = true;
         Vec3 x{};
         if (p.said->node() != kNode) {
-          const auto& [node, point] = p.points[p.chosen[t]];
-          x = through(scene.nodes[node].world, point);
-          at = from.sees(x);
+          x = sight_->where(now, p.points[p.chosen[t]]);
+          at = now.eye.sees(x);
         } else {
           const auto& v = scene.nodes[p.said->at()][P::Value];
           at = {v[0], v[1], 1};
@@ -550,7 +338,7 @@ class NamesBake {
         out.at[t] = {at[0], at[1]};
         const bool needed = frame >= s.needed[w].first && frame < s.needed[w].second;
         if (!needed || !(at[2] > 0) || !inside(whole, at, 0)) continue;
-        if (p.said->node() != kNode) seen = shows(scene.nodes[p.said->node()]) && open(walls, from.from(x), x, p, p.chosen[t]);
+        if (p.said->node() != kNode) seen = shows(scene.nodes[p.said->node()]) && sight_->open(now, p.part, p.points[p.chosen[t]], x);
         out.sight[t] = seen ? Sight::Seen : Sight::Hidden;
       }
     if (s.strewn.empty() || (t % weighed(s) && t + 1 != shot.instants)) return;
@@ -558,15 +346,17 @@ class NamesBake {
     Area reach{kFar, kFar, -kFar, -kFar};
     names::Cover cover{kWide, kTall, std::vector<std::uint8_t>(kWide * kTall)};
     const double cw = (shot.area.right - shot.area.left) / double(kWide), ch = (shot.area.high - shot.area.low) / double(kTall);
-    for (const auto& [node, point] : s.strewn) {
-      if (!shows(scene.nodes[node])) continue;
-      const std::array<double, 3> at = from.sees(through(scene.nodes[node].world, point));
+    for (const Spot& point : s.strewn) {
+      if (!shows(scene.nodes[point.node])) continue;
+      const Vec3 x = sight_->where(now, point);
+      if (!std::isfinite(x[0] + x[1] + x[2]) || sight_->taken(now, point, x)) continue;
+      const std::array<double, 3> at = now.eye.sees(x);
       if (!(at[2] > 0)) {  // it is about the camera
         reach = whole;
         continue;
       }
       reach = {std::min(reach.left, at[0]), std::min(reach.low, at[1]), std::max(reach.right, at[0]), std::max(reach.high, at[1])};
-      const double half = .6 * s.spacing * (from.flat ? from.lens : from.lens / at[2]);
+      const double half = .6 * s.spacing * (now.eye.flat ? now.eye.lens : now.eye.lens / at[2]);
       const auto cell = [](double v, std::size_t n) { return std::size_t(std::clamp(v, 0., double(n))); };
       const std::size_t x0 = cell(std::floor((at[0] - half - shot.area.left) / cw), kWide), x1 = cell(std::ceil((at[0] + half - shot.area.left) / cw), kWide);
       const std::size_t y0 = cell(std::floor((at[1] - half - shot.area.low) / ch), kTall), y1 = cell(std::ceil((at[1] + half - shot.area.low) / ch), kTall);
@@ -727,7 +517,7 @@ class NamesBake {
   std::size_t threads_;
   std::int64_t frames_;
   double rate_;
-  std::vector<Hiding> hiding_;
+  std::optional<Seeing> sight_;
   std::vector<Shoot> shoots_;
 };
 

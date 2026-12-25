@@ -7,7 +7,7 @@
 #include <string>
 #include <vector>
 
-#include "scene_build.h"
+#include "table_build.h"
 
 namespace palladion::eval::test {
 namespace {
@@ -45,8 +45,8 @@ struct Turning : Package {
     for (int k = 0; k < 8; ++k)
       for (int c = 0; c < 3; ++c) at.push_back(k >> c & 1 ? r : -r);
     S::MeshResourceT m;
-    m.data = std::make_unique<S::ResourceRef>(ref(mesh_data(at, {0, 1, 3, 0, 3, 2, 4, 5, 7, 4, 7, 6, 0, 1, 5, 0, 5, 4,
-                                                                 2, 3, 7, 2, 7, 6, 0, 2, 6, 0, 6, 4, 1, 3, 7, 1, 7, 5})));
+    m.data = std::make_unique<S::ResourceRef>(ref(mesh_data(at, {0, 3, 1, 0, 2, 3, 4, 5, 7, 4, 7, 6, 0, 1, 5, 0, 5, 4,
+                                                                 2, 7, 3, 2, 6, 7, 0, 6, 2, 0, 4, 6, 1, 3, 7, 1, 7, 5})));
     S::SurfaceT s;
     s.source.Set(std::move(m));
     s.double_sided = true;
@@ -211,6 +211,82 @@ TEST(Names, ALeaderEndsOnTheMiddleOfAPartThatIsSeenThere) {
     EXPECT_NEAR(value(scene, s.names[0].end)[0], 0, 1e-6) << f;
     EXPECT_NEAR(value(scene, s.names[0].end)[1], 0, 1e-6) << f;
   }
+}
+
+/// Whether each name shows in the middle of a shot in which nothing moves.
+std::vector<bool> shown(Turning& s) {
+  const auto b = build(s);
+  if (!b || !b->container) return {};
+  const auto e = evaluator(*b);
+  if (!e) return {};
+  const EvaluatedScene now = e->evaluate(e->grid().frame_start(30));
+  std::vector<bool> out;
+  for (const Asked& n : s.names) out.push_back(value(now, n.show)[1] > .5);
+  return out;
+}
+
+TEST(Names, WhatACutterTookHidesNothingAndTheFaceItLeavesDoes) {
+  const auto with = [](double from, bool body, bool acts) {
+    Turning s(60, {{0, 0, 2}, {0, 0, 0}, {1.9, 0, -1.9}}, 0);
+    const std::uint32_t inner = s.box(0, .5);
+    s.entry().names[1]->places[0]->node = inner, s.entry().names[1]->places[0]->point = nullptr;
+    S::NodeKindUnion c;
+    c.Set(S::CutterT{});  // takes what lies nearer to the eye than that
+    const std::uint32_t cutter = s.add(std::move(c), 0, "HalfSpace");
+    s.base(cutter, P::Translation, constant({0, 0, from}));
+    if (!acts) s.base(cutter, P::Visible, constant({0}));
+    s.pkg->composition->nodes[s.cube]->cut_by = {cutter};
+    s.pkg->composition->nodes[s.cube]->kind.AsSurface()->body = body;
+    return shown(s);
+  };
+  EXPECT_EQ(with(-1, true, true), (std::vector<bool>{false, true, false})) << "its front is gone, and what was in it stands free";
+  EXPECT_EQ(with(1.5, true, true), (std::vector<bool>{false, false, false})) << "behind the face";
+  EXPECT_EQ(with(1.5, false, true), (std::vector<bool>{false, true, true})) << "a sheet has none";
+  EXPECT_EQ(with(1.5, true, false), (std::vector<bool>{true, false, false})) << "a hidden cutter takes nothing";
+}
+
+TEST(Names, ALeaderEndsOnTheFaceOfWhatIsCut) {
+  // The cube's right half goes: from the right only the face is seen, and what is left of the skin lies edge on.
+  Turning s(60, {{0, 0, 0}}, 0);
+  s.entry().names[0]->places[0]->point = nullptr;
+  S::NodeKindUnion c;
+  c.Set(S::CutterT{});
+  const std::uint32_t cutter = s.add(std::move(c), 0, "HalfSpace");
+  s.base(cutter, P::Translation, constant({0, 0, -1}));
+  s.pkg->composition->nodes[s.cube]->cut_by = {cutter};
+  s.pkg->composition->nodes[s.cube]->kind.AsSurface()->body = true;
+  EXPECT_EQ(shown(s), std::vector<bool>{true});
+}
+
+TEST(Names, CopiesHideAndAreNamed) {
+  Turning s(60, {{0, 0, 2}, {0, 0, 2}, {0, 0, 2}, {0, 0, 2}}, 0);
+  s.base(s.cube, P::Visible, constant({0}));
+  S::TableT t;
+  t.rows = 3, t.sample_step = kStep;
+  auto at = std::make_unique<S::ColumnT>();
+  at->name = "at", at->kind = Kind::Place, at->width = 3, at->source = S::ColumnSource::Constant;
+  at->data = std::make_unique<S::ResourceRef>(s.ref(numbers({-3, 0, 0, 0, 0, 0, 3, 0, 0})));
+  t.columns.push_back(std::move(at));
+  S::NodeKindUnion k, l;
+  k.Set(std::move(t));
+  const std::uint32_t table = s.add(std::move(k), 0, "Table");
+  S::CopiesT c;
+  c.table = table, c.place = 0;
+  l.Set(std::move(c));
+  const std::uint32_t copies = s.add(std::move(l), 0, "Copies");
+  s.box(copies, .5);
+  s.entry().around = {copies};
+  const std::vector<std::array<double, 3>> points{{0, .1, -3}, {1.5, 0, -3}, {3, 0, 0}};
+  for (std::size_t n = 0; n < 4; ++n) {
+    S::NamePlaceT& p = *s.entry().names[n]->places[0];
+    p.node = copies, p.point = nullptr;
+    if (n == 3) continue;
+    S::NodeKindUnion g;
+    g.Set(S::GroupT{});
+    p.node = s.add(std::move(g), 0, "Spot"), p.point = std::make_unique<S::Vec3>(0, 0, 0);
+    s.base(p.node, P::Translation, constant({points[n][0], points[n][1], points[n][2]}));
+  }
+  EXPECT_EQ(shown(s), (std::vector<bool>{false, true, true, true})) << "behind one, between two, a copy itself, and all of them";
 }
 
 TEST(Names, APlaceByFormula) {

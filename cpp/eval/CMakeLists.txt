@@ -20,6 +20,7 @@ pld_library(pld_eval
           src/color_range.cpp
           src/lights.cpp
           src/names.cpp
+          src/sight.cpp
           src/paint_order.cpp
           src/shaders.cpp
           src/world_layers.cpp

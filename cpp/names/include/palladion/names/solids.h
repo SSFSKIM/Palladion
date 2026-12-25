@@ -24,11 +24,14 @@ class Solid {
   const Vec3& low() const { return low_; }
   const Vec3& high() const { return high_; }
 
-  /// Whether the segment meets a triangle, of either side, strictly between its ends. Where `counts` is given, only a
-  /// meeting it accepts is one (it is told the point): what a cutter took away meets nothing.
-  bool meets(const Vec3& from, const Vec3& to, const std::function<bool(const Vec3&)>* counts = nullptr) const;
+  /// Whether a meeting at this share of a segment is one: what was cut away meets nothing.
+  using Counts = std::function<bool(double)>;
+  /// Whether the segment meets a triangle, of either side, strictly between its ends, that `counts`.
+  bool meets(const Vec3& from, const Vec3& to, const Counts* counts = nullptr) const;
   /// The share of the segment at which it first meets one, 1 where it meets none.
-  double first(const Vec3& from, const Vec3& to, const std::function<bool(const Vec3&)>* counts = nullptr) const;
+  double first(const Vec3& from, const Vec3& to, const Counts* counts = nullptr) const;
+  /// How many times it winds around a point, its triangles' fronts outside.
+  int around(const Vec3& point) const;
 
   double area() const { return area_; }
 
@@ -38,7 +41,10 @@ class Solid {
   std::vector<Vec3> farthest() const;
 
  private:
-  double met(const Vec3& from, const Vec3& to, const std::function<bool(const Vec3&)>* counts, bool nearest) const;
+  /// Every meeting of the segment short of `found`, with its share and whether it leaves through a front; `takes` says
+  /// where to look on to.
+  template <class Takes>
+  void each(const Vec3& from, const Vec3& to, double found, Takes&& takes) const;
   struct Box {
     std::array<float, 3> low, high;
     std::uint32_t first;  // of a leaf its first triangle, else the second of its two boxes (the first comes next)
