@@ -89,4 +89,7 @@ RigPartOf rig_part(const RigProgram&, std::span<const std::uint32_t> places);
 /// Works out steps `which` (all of them where that is empty), in order, on a row that has the numbers before them.
 void run_rig(const RigProgram&, std::span<double> row, std::span<const std::uint32_t> which = {});
 
+/// A joint's nine numbers as a turn (w, x, y, z), its second axis kept, after what it stretches: for blending turns as turns.
+void turn_and_stretch(const double* joint, double* quat, double* stretch);
+
 }  // namespace palladion::eval

@@ -13,6 +13,7 @@ A `Tape` has one moment; its arrays keep the leading axis of moments, which is 1
 
 from __future__ import annotations
 
+import bisect
 import contextlib
 import functools
 import math
@@ -547,6 +548,14 @@ class Tape:
     def output(self, name, value):
         self.outputs[name] = value
 
+    def lay(self, name, block):
+        """An output whose numbers lie in the row one after another, whether they are worked out or known."""
+        kind, at = self.place(tuple(x if type(x) is int else float(x) for x in block))
+        out = numpy.empty((1, len(block)), object)
+        for i in range(len(block)):
+            out[0, i] = at + i if kind == "r" else at - i  # the k-th known number is -1 - k
+        self.outputs[name] = V(out)
+
     def table(self, values):
         """Numbers beside the steps, for one that reads a list."""
         self.tables.append(numpy.asarray(values, float))
@@ -761,9 +770,30 @@ class Program:
         self.outputs = {}
         for n, a in shapes.items():
             out = numpy.empty(a.shape, object)
-            out[...] = numpy.array([place[x] if type(x) is int else x for x in a.ravel()] + [None], object)[:-1].reshape(a.shape) if a.ndim else a
+            out[...] = numpy.array([(place[x] if x >= 0 else -1 - x) if type(x) is int else x for x in a.ravel()] + [None], object)[:-1].reshape(a.shape) if a.ndim else a
             self.outputs[n] = out
         self.tables = t.tables
+
+    def reach(self, places) -> list:
+        """The inputs that some numbers of the row come from, by their place among the inputs."""
+        first = len(self.numbers) - len(self.inputs)
+        starts = [s[3] for s in self.steps]
+        seen, out, todo = set(), set(), list(places)
+        while todo:
+            p = todo.pop()
+            if p < len(self.numbers):
+                if p >= first:
+                    out.add(p - first)
+                continue
+            k = bisect.bisect_right(starts, p) - 1
+            if k in seen:
+                continue
+            seen.add(k)
+            step = self.steps[k]
+            for i, (at, one) in enumerate(step[2]):
+                n = 1 if one or step[0] == "Pack" else step[4] if step[0] in _PLAIN else self._width(step, i)
+                todo += {at, at + n - 1} if n < 3 else range(at, at + n)
+        return sorted(out)
 
     @staticmethod
     def _width(step, i):

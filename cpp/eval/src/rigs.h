@@ -10,6 +10,7 @@
 #include "palladion/eval/resources.h"
 #include "palladion/eval/rig.h"
 #include "palladion/eval/scene.h"
+#include "palladion/eval/skin.h"
 #include "palladion/ir/diagnostics.h"
 #include "palladion/ir/schema.h"
 
@@ -35,9 +36,16 @@ struct SkinPrep {
   RigPartOf part;
   std::vector<std::uint32_t> joints, numbers;  // their places
   ir::Hash skin;
-  const schema::SkinData* data = nullptr;      // in the package's bytes
+  const schema::SkinData* data = nullptr;      // in the package's bytes, or derived
   std::vector<std::array<std::uint32_t, 2>> lattices;  // of each, its first number and how many points
   std::uint32_t points = 0, vertices = 0, triangles = 0;  // of its mesh
+};
+
+/// A skin of the package as it is posed: itself, or what it comes to where it divides faces (skin.h divided_skin), with each slot's mesh.
+struct OpenedSkin {
+  ir::Hash hash;
+  const schema::SkinData* data = nullptr;
+  std::vector<std::pair<ir::Hash, const schema::ShapeMesh*>> slots;
 };
 
 /// The row of `rig` with the numbers of `part` worked out, at `seconds` and with `reads` as Composition.reads has them. It is this

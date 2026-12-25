@@ -6723,8 +6723,15 @@ class SkinnedMesh(object):
             return self._tab.Get(flatbuffers.number_types.Uint32Flags, o + self._tab.Pos)
         return 0
 
+    # SkinnedMesh
+    def Slot(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(12))
+        if o != 0:
+            return self._tab.Get(flatbuffers.number_types.Uint32Flags, o + self._tab.Pos)
+        return 0
+
 def SkinnedMeshStart(builder):
-    builder.StartObject(4)
+    builder.StartObject(5)
 
 def SkinnedMeshAddMesh(builder, mesh):
     builder.PrependStructSlot(0, flatbuffers.number_types.UOffsetTFlags.py_type(mesh), 0)
@@ -6737,6 +6744,9 @@ def SkinnedMeshAddRig(builder, rig):
 
 def SkinnedMeshAddPart(builder, part):
     builder.PrependUint32Slot(3, part, 0)
+
+def SkinnedMeshAddSlot(builder, slot):
+    builder.PrependUint32Slot(4, slot, 0)
 
 def SkinnedMeshEnd(builder):
     return builder.EndObject()
@@ -15252,11 +15262,11 @@ class SkinStage(object):
         return None
 
     # SkinStage
-    def Keep(self):
+    def Shares(self):
         o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(14))
         if o != 0:
             x = self._tab.Indirect(o + self._tab.Pos)
-            obj = SkinKeep()
+            obj = SkinShares()
             obj.Init(self._tab.Bytes, x)
             return obj
         return None
@@ -15289,8 +15299,8 @@ def SkinStageAddSmooth(builder, smooth):
 def SkinStageAddThickness(builder, thickness):
     builder.PrependUOffsetTRelativeSlot(4, flatbuffers.number_types.UOffsetTFlags.py_type(thickness), 0)
 
-def SkinStageAddKeep(builder, keep):
-    builder.PrependUOffsetTRelativeSlot(5, flatbuffers.number_types.UOffsetTFlags.py_type(keep), 0)
+def SkinStageAddShares(builder, shares):
+    builder.PrependUOffsetTRelativeSlot(5, flatbuffers.number_types.UOffsetTFlags.py_type(shares), 0)
 
 def SkinStageAddDivide(builder, divide):
     builder.PrependUOffsetTRelativeSlot(6, flatbuffers.number_types.UOffsetTFlags.py_type(divide), 0)
@@ -16119,72 +16129,139 @@ def SkinThicknessEnd(builder):
 
 
 
-# These of the points, in this order.
-class SkinKeep(object):
+# Other points in place of these: each is some of them, by their shares.
+class SkinShares(object):
     __slots__ = ['_tab']
 
     @classmethod
     def GetRootAs(cls, buf, offset=0):
         n = flatbuffers.encode.Get(flatbuffers.packer.uoffset, buf, offset)
-        x = SkinKeep()
+        x = SkinShares()
         x.Init(buf, n + offset)
         return x
 
     @classmethod
-    def GetRootAsSkinKeep(cls, buf, offset=0):
+    def GetRootAsSkinShares(cls, buf, offset=0):
         """This method is deprecated. Please switch to GetRootAs."""
         return cls.GetRootAs(buf, offset)
     @classmethod
-    def SkinKeepBufferHasIdentifier(cls, buf, offset, size_prefixed=False):
+    def SkinSharesBufferHasIdentifier(cls, buf, offset, size_prefixed=False):
         return flatbuffers.util.BufferHasIdentifier(buf, offset, b"\x50\x4C\x49\x52", size_prefixed=size_prefixed)
 
-    # SkinKeep
+    # SkinShares
     def Init(self, buf, pos):
         self._tab = flatbuffers.table.Table(buf, pos)
 
-    # SkinKeep
-    def Points(self, j):
+    # SkinShares
+    def Begins(self, j):
         o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(4))
         if o != 0:
             a = self._tab.Vector(o)
             return self._tab.Get(flatbuffers.number_types.Uint32Flags, a + flatbuffers.number_types.UOffsetTFlags.py_type(j * 4))
         return 0
 
-    # SkinKeep
-    def PointsAsNumpy(self):
+    # SkinShares
+    def BeginsAsNumpy(self):
         o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(4))
         if o != 0:
             return self._tab.GetVectorAsNumpy(flatbuffers.number_types.Uint32Flags, o)
         return 0
 
-    # SkinKeep
-    def PointsLength(self):
+    # SkinShares
+    def BeginsLength(self):
         o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(4))
         if o != 0:
             return self._tab.VectorLen(o)
         return 0
 
-    # SkinKeep
-    def PointsIsNone(self):
+    # SkinShares
+    def BeginsIsNone(self):
         o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(4))
         return o == 0
 
-def SkinKeepStart(builder):
-    builder.StartObject(1)
+    # SkinShares
+    def Of(self, j):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(6))
+        if o != 0:
+            a = self._tab.Vector(o)
+            return self._tab.Get(flatbuffers.number_types.Uint32Flags, a + flatbuffers.number_types.UOffsetTFlags.py_type(j * 4))
+        return 0
 
-def SkinKeepAddPoints(builder, points):
-    builder.PrependUOffsetTRelativeSlot(0, flatbuffers.number_types.UOffsetTFlags.py_type(points), 0)
+    # SkinShares
+    def OfAsNumpy(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(6))
+        if o != 0:
+            return self._tab.GetVectorAsNumpy(flatbuffers.number_types.Uint32Flags, o)
+        return 0
 
-def SkinKeepStartPointsVector(builder, numElems):
+    # SkinShares
+    def OfLength(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(6))
+        if o != 0:
+            return self._tab.VectorLen(o)
+        return 0
+
+    # SkinShares
+    def OfIsNone(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(6))
+        return o == 0
+
+    # SkinShares
+    def Share(self, j):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(8))
+        if o != 0:
+            a = self._tab.Vector(o)
+            return self._tab.Get(flatbuffers.number_types.Float32Flags, a + flatbuffers.number_types.UOffsetTFlags.py_type(j * 4))
+        return 0
+
+    # SkinShares
+    def ShareAsNumpy(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(8))
+        if o != 0:
+            return self._tab.GetVectorAsNumpy(flatbuffers.number_types.Float32Flags, o)
+        return 0
+
+    # SkinShares
+    def ShareLength(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(8))
+        if o != 0:
+            return self._tab.VectorLen(o)
+        return 0
+
+    # SkinShares
+    def ShareIsNone(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(8))
+        return o == 0
+
+def SkinSharesStart(builder):
+    builder.StartObject(3)
+
+def SkinSharesAddBegins(builder, begins):
+    builder.PrependUOffsetTRelativeSlot(0, flatbuffers.number_types.UOffsetTFlags.py_type(begins), 0)
+
+def SkinSharesStartBeginsVector(builder, numElems):
     return builder.StartVector(4, numElems, 4)
 
-def SkinKeepEnd(builder):
+def SkinSharesAddOf(builder, of):
+    builder.PrependUOffsetTRelativeSlot(1, flatbuffers.number_types.UOffsetTFlags.py_type(of), 0)
+
+def SkinSharesStartOfVector(builder, numElems):
+    return builder.StartVector(4, numElems, 4)
+
+def SkinSharesAddShare(builder, share):
+    builder.PrependUOffsetTRelativeSlot(2, flatbuffers.number_types.UOffsetTFlags.py_type(share), 0)
+
+def SkinSharesStartShareVector(builder, numElems):
+    return builder.StartVector(4, numElems, 4)
+
+def SkinSharesEnd(builder):
     return builder.EndObject()
 
 
 
-# The surface that the faces go to (Catmull and Clark), its points after `levels` divisions. The mesh is then of those points,
-# as eval/divide.h numbers them.
+# The surface that the faces go to (Catmull and Clark), at its points after `levels` divisions; the last stage where there is one. What
+# divides them is worked out when a package is opened (eval/divide.h): a SkinnedMesh of this skin names no mesh and takes a slot's faces.
+# An edge at which not two faces lie stays one.
 class SkinDivide(object):
     __slots__ = ['_tab']
 
@@ -16322,8 +16399,62 @@ class SkinDivide(object):
         o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(12))
         return o == 0
 
+    # SkinDivide
+    def Uvs(self, j):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(14))
+        if o != 0:
+            a = self._tab.Vector(o)
+            return self._tab.Get(flatbuffers.number_types.Float32Flags, a + flatbuffers.number_types.UOffsetTFlags.py_type(j * 4))
+        return 0
+
+    # SkinDivide
+    def UvsAsNumpy(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(14))
+        if o != 0:
+            return self._tab.GetVectorAsNumpy(flatbuffers.number_types.Float32Flags, o)
+        return 0
+
+    # SkinDivide
+    def UvsLength(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(14))
+        if o != 0:
+            return self._tab.VectorLen(o)
+        return 0
+
+    # SkinDivide
+    def UvsIsNone(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(14))
+        return o == 0
+
+    # SkinDivide
+    def Slots(self, j):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(16))
+        if o != 0:
+            a = self._tab.Vector(o)
+            return self._tab.Get(flatbuffers.number_types.Uint32Flags, a + flatbuffers.number_types.UOffsetTFlags.py_type(j * 4))
+        return 0
+
+    # SkinDivide
+    def SlotsAsNumpy(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(16))
+        if o != 0:
+            return self._tab.GetVectorAsNumpy(flatbuffers.number_types.Uint32Flags, o)
+        return 0
+
+    # SkinDivide
+    def SlotsLength(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(16))
+        if o != 0:
+            return self._tab.VectorLen(o)
+        return 0
+
+    # SkinDivide
+    def SlotsIsNone(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(16))
+        return o == 0
+
 def SkinDivideStart(builder):
-    builder.StartObject(5)
+    builder.StartObject(7)
 
 def SkinDivideAddLevels(builder, levels):
     builder.PrependUint32Slot(0, levels, 0)
@@ -16350,6 +16481,18 @@ def SkinDivideAddSharp(builder, sharp):
     builder.PrependUOffsetTRelativeSlot(4, flatbuffers.number_types.UOffsetTFlags.py_type(sharp), 0)
 
 def SkinDivideStartSharpVector(builder, numElems):
+    return builder.StartVector(4, numElems, 4)
+
+def SkinDivideAddUvs(builder, uvs):
+    builder.PrependUOffsetTRelativeSlot(5, flatbuffers.number_types.UOffsetTFlags.py_type(uvs), 0)
+
+def SkinDivideStartUvsVector(builder, numElems):
+    return builder.StartVector(4, numElems, 4)
+
+def SkinDivideAddSlots(builder, slots):
+    builder.PrependUOffsetTRelativeSlot(6, flatbuffers.number_types.UOffsetTFlags.py_type(slots), 0)
+
+def SkinDivideStartSlotsVector(builder, numElems):
     return builder.StartVector(4, numElems, 4)
 
 def SkinDivideEnd(builder):

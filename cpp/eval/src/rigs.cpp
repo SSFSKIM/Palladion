@@ -116,7 +116,7 @@ std::string skin_data_problem(std::span<const std::uint8_t> bytes) {
     const S::SkinStage& s = *skin->stages()->Get(k);
     const std::string which = "has a stage " + std::to_string(k) + " that ";
     if (divided) return which + "comes after its division";
-    if (int(bool(s.keys())) + bool(s.joints()) + bool(s.lattice()) + bool(s.smooth()) + bool(s.thickness()) + bool(s.keep()) + bool(s.divide()) != 1) return which + "is not one stage";
+    if (int(bool(s.keys())) + bool(s.joints()) + bool(s.lattice()) + bool(s.smooth()) + bool(s.thickness()) + bool(s.shares()) + bool(s.divide()) != 1) return which + "is not one stage";
     if (const auto* q = s.keys()) {
       const std::size_t n = size_of(q->begins());
       if (n < 2 || !runs(q->begins(), n - 1, size_of(q->points())) || size_of(q->moves()) != 3 * size_of(q->points()) || !below(q->points(), points) || !finite(q->moves())) return which + "carries points that there are not";
@@ -143,11 +143,14 @@ std::string skin_data_problem(std::span<const std::uint8_t> bytes) {
     } else if (const auto* t = s.thickness()) {
       if (size_of(t->by()) != points || !finite(t->by()) || !faces(t->sizes(), t->corners(), points)) return which + "gives no thickness";
       points *= 2;
-    } else if (const auto* kept = s.keep()) {
-      if (!size_of(kept->points()) || !below(kept->points(), points)) return which + "keeps points that there are not";
-      points = kept->points()->size();
+    } else if (const auto* o = s.shares()) {
+      const std::size_t n = size_of(o->begins());
+      if (n < 2 || !runs(o->begins(), n - 1, size_of(o->of())) || size_of(o->share()) != size_of(o->of()) || !below(o->of(), points) || !finite(o->share())) return which + "makes points of others that there are not";
+      points = n - 1;
     } else if (const auto* d = s.divide()) {
-      if (d->levels() > 6 || !faces(d->sizes(), d->corners(), points) || size_of(d->edges()) != 2 * size_of(d->sharp()) || !below(d->edges(), points) || !finite(d->sharp())) return which + "divides no faces";
+      if (d->levels() < 1 || d->levels() > 6 || !faces(d->sizes(), d->corners(), points) || size_of(d->edges()) != 2 * size_of(d->sharp()) || !below(d->edges(), points) || !finite(d->sharp())) return which + "divides no faces";
+      if (size_of(d->uvs()) && (size_of(d->uvs()) != 2 * size_of(d->corners()) || !finite(d->uvs()))) return which + "has coordinates of other corners";
+      if (size_of(d->slots()) && (size_of(d->slots()) < 2 || !runs(d->slots(), size_of(d->slots()) - 1, size_of(d->sizes())))) return which + "has slots that are not all of its faces";
       divided = true;
     }
   }
@@ -288,7 +291,7 @@ bool check_rigs(const S::ScenePackage& pkg, ir::Diagnostics& d) {
     }
     const S::Surface* f = nodes->Get(i)->kind_as_Surface();
     if (const S::SkinnedMesh* s = f ? f->source_as_SkinnedMesh() : nullptr) {
-      if (!s->mesh() || !s->skin()) refuse(ir::code("SURFACE_MESH_INVALID"), i, "is a mesh that a rig bends and names no mesh or no skin");
+      if (!s->skin()) refuse(ir::code("SURFACE_MESH_INVALID"), i, "is a mesh that a rig bends and names no skin");
       if (!rig_at(s->rig())) refuse(ir::code("SURFACE_MESH_INVALID"), i, "is bent by node " + std::to_string(s->rig()) + ", which is no Rig");
       if (copied(i)) refuse(ir::code("NOT_DRAWN_YET"), i, "is a mesh that a rig bends below a Copies, and only meshes that keep their shape can be copied yet");
       for (std::uint32_t k = 0; k < size_of(f->maps()); ++k)

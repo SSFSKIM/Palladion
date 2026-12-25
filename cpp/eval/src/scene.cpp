@@ -423,6 +423,7 @@ class Preparer {
   bool shape(std::uint32_t i, const S::SampledMesh& s, std::uint32_t reads);
   bool rig(std::uint32_t i);
   bool skin(std::uint32_t i, const S::SkinnedMesh& s, std::uint32_t reads);
+  const OpenedSkin* opened_skin(std::uint32_t i, const S::SkinnedMesh& s);  // null: refused
   bool color_by(std::uint32_t i, const S::ColorBy& c);
   /// Node i's path resource as the source of its path operations (NodePrep::ops_source); a
   /// candidate for the frame's choice of route when it can switch between the resource and its
@@ -3433,17 +3434,49 @@ bool Preparer::rig(std::uint32_t i) {
   return true;
 }
 
+const OpenedSkin* Preparer::opened_skin(std::uint32_t i, const S::SkinnedMesh& s) {
+  ir::Hash hash;
+  const auto* skin = resource<S::SkinData>(s.skin(), "skin", i, &hash);
+  if (!skin) return nullptr;
+  if (const auto known = e_.skins.find(hash); known != e_.skins.end()) return &known->second;
+  if (auto why = skin_data_problem(e_.container->resource(s.skin()->index())); !why.empty()) return invalid(node_name(i) + ": its skin " + why, std::int32_t(i)), nullptr;
+  OpenedSkin out{hash, skin, {}};
+  const auto* stages = skin->stages();
+  if (stages && stages->size() && stages->Get(stages->size() - 1)->divide()) {
+    DividedSkin made = divided_skin(*skin);
+    const auto keep = [&](std::vector<std::uint8_t> bytes) {
+      const ir::Hash h = ir::blake3(bytes);
+      return std::pair(h, e_.derived.emplace(h, std::move(bytes)).first->second.data());
+    };
+    const auto [its, bytes] = keep(std::move(made.skin));
+    out.hash = its, out.data = flatbuffers::GetRoot<S::SkinData>(bytes);
+    for (auto& mesh : made.meshes) {
+      const auto [h, at] = keep(std::move(mesh));
+      out.slots.emplace_back(h, flatbuffers::GetRoot<S::ShapeMesh>(at));
+    }
+  }
+  return &e_.skins.emplace(hash, std::move(out)).first->second;
+}
+
 bool Preparer::skin(std::uint32_t i, const S::SkinnedMesh& s, std::uint32_t reads) {
   NodePrep& p = e_.nodes[i];
   const std::string name = node_name(i);
-  ir::Hash hash;
-  const auto* mesh = resource<S::ShapeMesh>(s.mesh(), "mesh", i, &hash);
-  if (!mesh || !rig(s.rig())) return false;
-  if (auto why = shape_mesh_problem(e_.container->resource(s.mesh()->index())); !why.empty()) return invalid(name + ": its mesh resource " + why, std::int32_t(i));
+  const OpenedSkin* opened = opened_skin(i, s);
+  if (!opened || !rig(s.rig())) return false;
   SkinPrep out;
-  out.data = resource<S::SkinData>(s.skin(), "skin", i, &out.skin);
-  if (!out.data) return false;
-  if (auto why = skin_data_problem(e_.container->resource(s.skin()->index())); !why.empty()) return invalid(name + ": its skin " + why, std::int32_t(i));
+  out.data = opened->data, out.skin = opened->hash;
+  ir::Hash hash;
+  const S::ShapeMesh* mesh = nullptr;
+  if (!opened->slots.empty()) {
+    if (s.mesh()) return invalid(name + ": its skin divides faces, which are then its mesh, and it names another", std::int32_t(i));
+    if (s.slot() >= opened->slots.size()) return invalid(name + ": its skin has no slot " + std::to_string(s.slot()) + " of faces", std::int32_t(i));
+    hash = opened->slots[s.slot()].first, mesh = opened->slots[s.slot()].second;
+  } else {
+    if (!s.mesh()) return invalid(name + ": it names no mesh, and its skin divides no faces to make one", std::int32_t(i));
+    mesh = resource<S::ShapeMesh>(s.mesh(), "mesh", i, &hash);
+    if (!mesh) return false;
+    if (auto why = shape_mesh_problem(e_.container->resource(s.mesh()->index())); !why.empty()) return invalid(name + ": its mesh resource " + why, std::int32_t(i));
+  }
   const bool uvs = mesh->uvs() && mesh->uvs()->size();
   const S::Surface& surface = *comp_->nodes()->Get(i)->kind_as_Surface();
   if (surface.maps() && surface.maps()->size() && !uvs) {
@@ -3461,7 +3494,7 @@ bool Preparer::skin(std::uint32_t i, const S::SkinnedMesh& s, std::uint32_t read
   if (part.joints()) out.joints.assign(part.joints()->begin(), part.joints()->end());
   if (part.numbers()) out.numbers.assign(part.numbers()->begin(), part.numbers()->end());
   if (6 * out.joints.size() != (out.data->boxes() ? out.data->boxes()->size() : 0)) return invalid(name + ": its skin has other joints than its rig's part " + std::to_string(s.part()), std::int32_t(i));
-  std::size_t numbers = 0, points = out.data->rest()->size() / 3;
+  std::size_t numbers = 0;
   for (std::uint32_t k = 0; out.data->stages() && k < out.data->stages()->size(); ++k) {
     const S::SkinStage& stage = *out.data->stages()->Get(k);
     if (const auto* q = stage.keys()) numbers = std::max<std::size_t>(numbers, std::size_t(q->first()) + q->begins()->size() - 1);
@@ -3470,12 +3503,9 @@ bool Preparer::skin(std::uint32_t i, const S::SkinnedMesh& s, std::uint32_t read
       numbers = std::max<std::size_t>(numbers, std::size_t(l->first()) + 24 + 3 * std::size_t(n));
       out.lattices.push_back({l->first(), n});
     }
-    if (stage.thickness()) points *= 2;
-    if (stage.keep()) points = stage.keep()->points()->size();
-    if (stage.divide()) return unsupported(name + ": its skin divides its faces, which is not drawn yet", std::int32_t(i));
   }
   if (numbers > out.numbers.size()) return invalid(name + ": its skin takes more numbers than its rig's part gives", std::int32_t(i));
-  if (points != mesh->points()) return invalid(name + ": its skin leaves " + std::to_string(points) + " points, and its mesh has " + std::to_string(mesh->points()), std::int32_t(i));
+  if (const std::size_t points = skin_points(*out.data); points != mesh->points()) return invalid(name + ": its skin leaves " + std::to_string(points) + " points, and its mesh has " + std::to_string(mesh->points()), std::int32_t(i));
   std::vector<std::uint32_t> places = out.numbers;
   for (const std::uint32_t at : out.joints)
     for (std::uint32_t k = 0; k < 12; ++k) places.push_back(at + k);

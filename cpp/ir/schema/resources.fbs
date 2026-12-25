@@ -109,7 +109,7 @@ table SkinStage {
   lattice:SkinLattice (id: 2);
   smooth:SkinSmooth (id: 3);
   thickness:SkinThickness (id: 4);
-  keep:SkinKeep (id: 5);
+  shares:SkinShares (id: 5);
   divide:SkinDivide (id: 6);
 }
 /// Shape keys: each carries some points by its moves times its number.
@@ -158,18 +158,23 @@ table SkinThickness {
   corners:[uint] (id: 1);       // the faces' points in turn
   by:[float] (id: 2);           // how far each point's second is below it
 }
-/// These of the points, in this order.
-table SkinKeep {
-  points:[uint] (id: 0);
+/// Other points in place of these: each is some of them, by their shares.
+table SkinShares {
+  begins:[uint] (id: 0);        // where each new point's begin, and at the end how many there are in all
+  of:[uint] (id: 1);
+  share:[float] (id: 2);        // a point's make 1
 }
-/// The surface that the faces go to (Catmull and Clark), its points after `levels` divisions. The mesh is then of those points,
-/// as eval/divide.h numbers them.
+/// The surface that the faces go to (Catmull and Clark), at its points after `levels` divisions; the last stage where there is one. What
+/// divides them is worked out when a package is opened (eval/divide.h): a SkinnedMesh of this skin names no mesh and takes a slot's faces.
+/// An edge at which not two faces lie stays one.
 table SkinDivide {
-  levels:uint (id: 0);
-  sizes:[uint] (id: 1);
-  corners:[uint] (id: 2);
+  levels:uint (id: 0);          // 1 to 6
+  sizes:[uint] (id: 1);         // of each face, how many corners
+  corners:[uint] (id: 2);       // the faces' points in turn, counter-clockwise from the front
   edges:[uint] (id: 3);         // those that are sharp, two points each
-  sharp:[float] (id: 4);        // for how many divisions
+  sharp:[float] (id: 4);        // for how many divisions; over 6 for good
+  uvs:[float] (id: 5);          // u, v for each corner, or empty; straight across a face
+  slots:[uint] (id: 6);         // where each slot's faces begin, and at the end how many there are in all; empty: one slot
 }
 
 /// An image, decoded where it was imported: 8 bits of sRGB-encoded red, green and blue and of straight alpha per pixel,

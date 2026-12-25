@@ -529,4 +529,11 @@ void run_rig(const RigProgram& p, std::span<double> row, std::span<const std::ui
     for (const std::uint32_t k : which) step(p, k, r);
 }
 
+void turn_and_stretch(const double* joint, double* quat, double* stretch) {
+  const M3 m = m3(joint);
+  const Quat q = to_quat(right_angles(m, 1, true));
+  const M3 r = from_quat(q), back{{r(0, 0), r(0, 1), r(0, 2), r(1, 0), r(1, 1), r(1, 2), r(2, 0), r(2, 1), r(2, 2)}};
+  std::ranges::copy(q, quat), put(stretch, back * m);
+}
+
 }  // namespace palladion::eval

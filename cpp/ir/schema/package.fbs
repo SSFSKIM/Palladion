@@ -1128,10 +1128,11 @@ table RigReading {
 /// A mesh that a rig bends. Its points are in the surface's own space, as the rig gives them: beside the rig it stands where the
 /// figure stands, and anywhere else it is the same pose at another place, a statue of it.
 table SkinnedMesh {
-  mesh:ResourceRef (id: 0);     // a ShapeMesh, of the points that the skin's stages leave
+  mesh:ResourceRef (id: 0);     // a ShapeMesh of the points that the skin's stages leave; absent where the last of them divides faces
   skin:ResourceRef (id: 1);     // a SkinData
   rig:uint = 4294967295 (id: 2);  // the Rig
   part:uint (id: 3);            // RigProgram.parts': which of them bends it
+  slot:uint (id: 4);            // SkinDivide.slots': which of them this is; else 0
 }
 
 union SurfaceSource { ParametricSurface, MeshResource, SampledMesh, SkinnedMesh }
