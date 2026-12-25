@@ -140,6 +140,7 @@ void expect_everywhere(World world, const Vec& expected, const std::string& what
       mean += off / double(n), stated += e * e / double(n), squares += off * off / (e * e) / double(n);
     }
     const double error = std::sqrt(stated);
+    squares -= mean * mean / stated;  // about their own mean: what the sum here is off by is no part of the spread
     EXPECT_LT(std::fabs(mean), slack + 5 * error / std::sqrt(double(n))) << what << ", channel " << k << ": wants " << want[k] << ", off by " << mean << ", states " << error;
     if (error > 0.01) {
       EXPECT_GT(std::sqrt(squares), 0.8) << what << ": states more error than there is";
@@ -303,10 +304,63 @@ TEST(ExactLobes, WhatALayerKeeps) {
     expect_everywhere(w, {0.5, 0.5, 0.5}, "brushed", 0.03);
     p.coat = 0.7, p.coat_roughness = 0.1, w.bodies = {plane_of(p)};
     expect_everywhere(w, {0.5, 0.5, 0.5}, "coated", 0.03);
+    Page narrow{.color = {1, 1, 1}, .metalness = 1, .roughness = 0, .anisotropy = 1, .coat = 1, .coat_roughness = 0};
+    w.bodies = {plane_of(narrow)};
+    expect_everywhere(w, {0.5, 0.5, 0.5}, "as narrow as they get, one of them drawn out all the way", 0.03);
     p.sheen = {0.2, 0.9, 0.5}, w.bodies = {plane_of(p)};
     const double sent = Cloth(p.sheen_roughness, v).sent();
     expect_everywhere(w, Vec{1 - 0.7 * sent, 1, 1 - 0.4 * sent} * 0.5, "and with a sheen", 0.03);
   }
+}
+
+TEST(ExactLobes, NarrowOnesUnderAPanel) {
+  // Polished and drawn out: the panel is far wider than the one side of the lobe and narrower than the other.
+  const Vec v = slanted(40, 0.3 + kPi), at{0.6, 0.2, 0.8};
+  for (const Page& p : {Page{.color = {0.9, 0.6, 0.3}, .metalness = 1, .roughness = 0.12, .anisotropy = 0.65, .turn = 0.9, .rings = 4000, .sectors = 4000},
+                        Page{.color = {0.05, 0.02, 0.02}, .roughness = 0.6, .coat = 1, .coat_roughness = 0.12, .rings = 4000, .sectors = 4000}}) {
+    const auto a = p.answer(v);
+    World w = world_of({"", p}, v);
+    Lamp panel{.kind = Lamp::Kind::Panel, .middle = at, .right = {0.5, 0, 0}, .up = {0, 0.5, 0}, .way = {0, 0, -1}};
+    panel.lumens = kPi * 0.25 * 0.6;
+    w.lamps = {panel};
+    Vec want;
+    constexpr int n = 2500;
+    for (int i = 0; i < n; ++i)
+      for (int j = 0; j < n; ++j) {
+        const Vec q = at + panel.right * ((i + 0.5) / n - 0.5) + panel.up * ((j + 0.5) / n - 0.5), l = unit(q);
+        want += p.sent(a, v, l) * (l.z / dot(q, q) * 0.25 / n / n);
+      }
+    expect_everywhere(w, want * 0.6, p.coat > 0 ? "a polished coat" : "polished and drawn out", 0.03);
+  }
+}
+
+TEST(ExactLobes, CoatsThatMirrorOneAnother) {
+  // Of coats over black, and brushed metal, all the light is the chain of mirrored neighbours.
+  World room;
+  const auto wall = [&](const Vec& middle, const Vec& right, const Vec& up) {
+    Body b = plane_of({.color = {0, 0, 0}, .roughness = 0.5, .coat = 1, .coat_roughness = 0.3, .sheen = {0.5, 0.4, 0.3}});
+    b.place = {right / 50, up / 50, unit(cross(right, up)), middle};
+    b.specular = 0;
+    return b;
+  };
+  room.bodies = {wall({0, 0, -1}, {1, 0, 0}, {0, 1, 0}), wall({0, 1, 0}, {1, 0, 0}, {0, 0, 1}), wall({1, 0, 0}, {0, 1, 0}, {0, 0, 1}), wall({-1, 0, 0}, {0, 1, 0}, {0, 0, 1})};
+  room.bodies[1].coat = 0, room.bodies[1].sheen = {}, room.bodies[1].metalness = 1, room.bodies[1].color = {0.9, 0.7, 0.5}, room.bodies[1].anisotropy = 0.8;
+  room.sky = {{2, 2, 2}, {1, 1.5, 2}, {0.5, 0.5, 0.5}};
+  room.lamps = {{.kind = Lamp::Kind::Panel, .middle = {0, 0, 0.9}, .right = {0.4, 0, 0}, .up = {0, 0.4, 0}, .way = {0, 0, -1}, .lumens = 4}};
+  room.camera = {.place = {{1, 0, 0}, {0, std::sqrt(0.5), std::sqrt(0.5)}, {0, -std::sqrt(0.5), std::sqrt(0.5)}, {0, -0.9, 0.3}}, .height = 1.4, .ev100 = std::log2(1 / 1.2)};
+  room.look = "none";
+  const Ask ask{.width = 8, .height = 6, .tolerance = 0.5, .most = 65536, .threads = kThreads};
+  room.steps = 8;
+  const Picture chain = draw(Stage(room, kThreads), Look("none", ""), ask);
+  room.steps = 0, room.all_light = true;
+  const Picture whole = draw(Stage(room, kThreads), Look("none", ""), ask);
+  double squares = 0;
+  for (std::size_t i = 0; i < whole.value.size(); ++i) {
+    const double error = std::hypot(double(whole.error[i]), double(chain.error[i])) + 0.05;
+    squares += std::pow(double(whole.value[i] - chain.value[i]) * 255 / error, 2);
+    EXPECT_NEAR(double(whole.value[i]) * 255, double(chain.value[i]) * 255, 4.5 * error) << i;
+  }
+  EXPECT_LT(std::sqrt(squares / double(whole.value.size())), 1.4);
 }
 
 /// What a plane sends towards `v` of a sun of 1 lux that is a point in the way of `l`, over n·l: its f.
@@ -538,6 +592,30 @@ TEST(ExactLobes, AThreadInTheScene) {
       expect_everywhere(lit, wide * (1 / total), "a thread before a wide sun", 0.03);
     }
   }
+}
+
+TEST(ExactLobes, SmallThingsThatGlow) {
+  // A square of a centimetre, by all the light: over a plane with every layer, over a thread and behind one.
+  const double half = 0.005;
+  const auto lit = [&](World w, const Vec& at, const Vec& expected, const std::string& what) {
+    const Frame f(unit(at));
+    auto s = std::make_shared<Shape>();
+    s->points = {at - f.x * half - f.y * half, at + f.x * half - f.y * half, at + f.x * half + f.y * half, at - f.x * half + f.y * half}, s->triangles = {{0, 1, 2}, {0, 2, 3}};
+    const double sent = 0.3 / largest(expected) * dot(at, at) / (4 * half * half);
+    w.bodies.push_back({.name = "small", .shape = s, .color = {}, .emission = {sent, sent, sent}, .double_sided = true});
+    w.all_light = true;
+    expect_everywhere(w, expected * (0.3 / largest(expected)), what, 0.15, 10);
+  };
+  for (const Case& c : cases()) {
+    const Vec v = slanted(40, 2), at{0.4, -0.2, 1};
+    lit(world_of(c, v), at, c.page.sent(c.page.answer(v), v, unit(at)), c.name);
+  }
+  const Strand s{{0.6, 0.35, 0.15}, 0.4, 0.035, 1};
+  World w;
+  w.bodies = {{.name = "thread", .shape = thread_shape(1e-4, 0.5, 64), .color = s.color, .roughness = s.roughness}};
+  w.bodies[0].scale_tilt = s.tilt, w.bodies[0].strand = true;
+  w.camera = looking({0, 0, 1}, 1e-9);
+  for (const Vec& at : {Vec{0.3, 0.4, 0.6}, Vec{-0.2, 0.3, -0.7}}) lit(w, at, s.sent({0, 0, 1}, unit(at))[1], at.z > 0 ? "a thread" : "a thread before it");
 }
 
 TEST(ExactLobes, AHeadOfWhiteHair) {

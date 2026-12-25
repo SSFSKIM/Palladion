@@ -19,6 +19,7 @@ from palladion.core.tables import Copies, Table
 from palladion.expr import cos, sin
 from palladion.ir import schema_fb as fb
 from palladion.theme.colors import srgb_to_linear
+
 SHEET = dict(positions=[(-9, -9, 0), (9, -9, 0), (9, 9, 0), (-9, 9, 0)], indices=[(0, 1, 2), (0, 2, 3)])
 
 
@@ -763,10 +764,10 @@ def thread(h, l, color, b, tilt):
 @later("strand", "scale_tilt")
 def test_a_thread(tmp_path):
     color = np.array([.6, .35, .15])
-    s = Surface(lambda u, v: (u, .1 * cos(v), .1 * sin(v)), u_range=(-2, 2), v_range=(0, 2 * math.pi), samples=(4, 200), key="thread", double_sided=True)
-    s.base_color, s.roughness, s.strand, s.scale_tilt = tuple(color), .4, True, .06
     for y, to in ((.03, (.2, .5, .8)), (-.06, (-.3, -.4, .7)), (.0, (.1, .9, .2)), (.05, (.2, .1, -.9))):
         to = np.array(to) / np.linalg.norm(to)
-        want = thread(-y / .1, to, color, .4, .06)  # n · (e × t), of e = z and t = x
+        s = Surface(lambda u, v: (u, .1 * cos(v), .1 * sin(v)), u_range=(-2, 2), v_range=(0, 2 * math.pi), samples=(4, 200), key="thread", double_sided=True)
+        s.base_color, s.roughness, s.strand, s.scale_tilt = tuple(color), .4, True, .06
+        want = thread(y / .1, to, color, .4, .06)  # n · (e × t), of e = z and t = x
         lux = .5 / want.max()
         assert np.allclose(seen_at(tmp_path, s, to, lux, at=(0, y)), want * lux, atol=1.5e-3), (y, to)
