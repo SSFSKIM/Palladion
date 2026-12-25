@@ -453,6 +453,48 @@ P.run(scene)
 - **The whole field** is an object: move it, turn it, fade it, `P.FadeIn(field)`. One copy, `field[17]`, is there to be read: a label stands beside it, the camera follows it, `field[17].get_center()` places something else.
 - A row may read another, `nodes[r.start].place`, so that the edges of a network follow its nodes.
 
+## Maps and globes
+
+The world, a continent or one country, from real borders, as drawings:
+
+```python
+import palladion as P
+
+scene = P.Scene()
+earth = P.Globe(radius=3, look_at="Korea", relief=True)
+scene.add(earth)
+scene.play(earth["Korea"].animate.set_fill("#ff5a4d"), run_time=1)
+name = earth.label("Seoul")
+way = earth.route("Seoul", "Dubai", "Rotterdam", height=.05)
+scene.play(P.FadeIn(name), P.Create(way), earth.animate.set(look_at="Middle East"), run_time=4)
+scene.play(earth.animate.set(projection="equal earth"), run_time=3)            # the globe opens into a map
+scene.play(earth.animate.set(look_at="Egypt", zoom=1), run_time=3)
+P.run(scene)
+```
+
+- **The view is animated as a whole:** `earth.animate.set(look_at=, zoom=, tilt=, roll=, turn=, projection=)`. `look_at` is a country, a group ("Asia", "European Union"), a town, a `P.Place(lat=…, lon=…)` or a list of them, and `zoom=1` fills the room with it. Finer borders come by themselves as it gets nearer. `P.WorldMap("equal earth", within=page.area("map"))` is flat from the start; the projections are "globe", "equal earth", "natural earth", "winkel tripel", "mollweide", "mercator" and "equirectangular". `region=("Korea", "Japan")` draws only these lands.
+- **A country is a drawing**, `earth["Korea"]` or `earth["대한민국"]`: `set_fill`, `set_stroke`, `shadow=`, `glow=`, `animate`. `earth.others("Korea")` are all but it. `earth["Korea"].copy()` is a still drawing of it, off the map, to move, scale or `Transform` into something else. Other parts: `earth.sea`, `.coast`, `.borders`, `.rivers`, `.graticule`, `.relief`: each is there once it is asked for.
+- **Colour the lands by a number:** `world.animate.set(color_by={"Korea": 12.1, "Japan": 8.5}, palette="viridis", color_range=(0, 20))`.
+- **Names and places** stay where they belong while the view moves and go behind the globe with it: `earth.label("Seoul")`, `language="ko"` for the map or one label (with a `font=` that has the letters), `earth.point_at("Busan")` for anything else that follows a place.
+- **What lies under the borders:** `relief=True` is the light and shade of mountains. `ground="satellite.jpg"` is a picture of the whole Earth with even meridians and parallels, `P.GroundPicture("alps.png", box=(5, 43, 17, 49))` one of a part. `P.GroundField` is measured numbers in colours, still or changing:
+
+```python
+import numpy as np
+import palladion as P
+
+scene = P.Scene()
+lat = np.linspace(89, -89, 90)[:, None]
+warming = np.stack([year / 10 * (1 + 2 * np.clip(np.sin(np.radians(lat)), 0, 1)) * np.ones((1, 180)) for year in range(11)])
+heat = P.GroundField(warming, palette="coolwarm", color_range=(-3, 3))          # years by rows by columns
+earth = P.Globe(radius=3, look_at="Asia", ground=heat)
+scene.add(earth)
+scene.play(heat.moment.animate.set_value(10), run_time=4)                       # from the first year to the last
+P.run(scene)
+```
+
+  A row is a parallel, the northernmost first; `lat=` and `lon=` say otherwise. `steps=7` makes so many even colours of them, `lines=.5` draws a line at each half. NaN is a hole. `earth.lay(another)` lays one more over it, `P.FadeIn` brings it on.
+- **Disputed borders** are dashed, and a land belongs to whom most states recognise. `borders_by="France"` draws them as France does, `borders_by="control"` by who holds them.
+
 ## Graphs and flowcharts
 
 In `Graph`, `DiGraph` and `Flowchart` (`from palladion.chart import Flowchart`), links follow a moved vertex; take its label along: `P.VGroup(f.vertices["B"], f.labels["B"]).animate.shift(2*P.RIGHT)`. They look for no new way around others, so check the crossings. Move a vertex, do not morph it: a morphed one leaves its links behind. In a `Flex` or a `Grid` the links stay as they were laid out.
@@ -943,6 +985,7 @@ P.ShaderMaterial("look.slang", "Hatched", lamps=sun, ink="#2b2a33", paper="#f4ec
 | paint a shape with a pattern of your own | `P.Circle(fill_color=P.ShaderPaint("look.slang", "Hatch", gap=.25), fill_opacity=1)`: [above](#a-paint-of-your-own) |
 | make a 3D surface of a material of your own | `P.Sphere(material=P.ShaderMaterial("look.slang", "Marble", grain=.7))`: [above](#a-surface-of-your-own) |
 | paint a 3D thing in chosen colours of shade and light | `P.Sphere(material=P.PaintedMaterial("#d96a4a", lamp=sun))`, `P.PaintedMaterial(["#6a5c90", "#c79db4", "#ffeec4"])`: [above](#a-surface-that-is-painted) |
+| show a map, a globe, a country, a route, a field of temperature | `P.WorldMap("equal earth")`, `P.Globe(look_at="Korea")`, `earth["Korea"]`, `earth.route("Seoul", "Paris")`, `P.GroundField(numbers)`: [above](#maps-and-globes) |
 | **On screen** | |
 | lay one thing over another | `z_index=1`, `.set_z_index(-1)`, `.set_order("front")` or `"back"`, at any moment; else what comes on later lies on top, and what comes back lies under what still lies over it |
 | show something at once | `scene.add(mob)` between plays, `P.Add(mob)` in one |

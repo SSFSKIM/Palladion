@@ -1,6 +1,6 @@
 # Maps and globes from real borders and real places
 
-Written 2026-12-25 by `C3-maps`. For `C3-Manim-Advisor` (the words), `palladion-architecture-design` (one record), and whoever builds on it. Status: the words are agreed with C3, the record with the schema's owner, and the engine's part (`MappedPath`) is built on `c3/maps`; the drawing itself is next.
+Written 2026-12-25 by `C3-maps`. For `C3-Manim-Advisor` (the words), `palladion-architecture-design` (one record), and whoever builds on it. Status: built on `c3/maps`; the guide is "Maps and globes" in `docs/authoring.md`. What is still open is in the last section.
 
 ## What it is for
 
@@ -36,7 +36,7 @@ scene.play(earth.animate.set(look_at="Korea", tilt=35 * P.DEGREES, zoom=1.2), ru
 # 4. Countries coloured by a number, with measured numbers under the borders
 world = P.WorldMap("equal earth", within=page.area("map"), color_by=emissions, palette="viridis", color_range=(0, 20))
 scene.play(world.animate.set(color_by=emissions_2020))
-world.set(ground=P.Field(t2m, y=(90, -90), x=(-180, 180), wrap="x"))       # later P.FieldPaint(field, palette=, color_range=)
+heat = world.lay(P.GroundField(t2m, palette="coolwarm", color_range=(-4, 4)))   # numbers by rows and columns, still or by moments
 
 # 5. News in Korean: a region, one country out of it, its shape becoming something else
 east = P.WorldMap(region=("Korea", "Japan", "China"), language="ko", relief=True, within=page.area("map"))
@@ -51,8 +51,8 @@ scene.play(P.Transform(piece, bar))
 - `earth["Korea"]` is a country, `earth["Asia"]` a group of them, `earth.coast`, `earth.borders`, `earth.sea`, `earth.graticule` are its other parts. An unknown name lists near ones.
 - `P.Place(name)` is a town by its name in any of 26 languages, or `lat=`, `lon=` by name, since half of all people write them the other way round. `earth.point_at(place)` is where that is in the frame, followed.
 - `look_at` takes a country, a group, a place or several; `zoom` 1 fits them, `tilt` leans and `roll` turns the view. The way goes up and comes down as far as the distance asks (van Wijk and Nuij's path), so a long flight doesn't race over the ground.
-- `ground=` takes any paint, in longitude and latitude: a colour, an `ImagePaint`, a field.
-- `borders_by="Korea"` is whose borders are drawn. `borders="my.geojson"` takes another file: other centuries.
+- `ground=` takes a picture (a file, an array, `P.GroundPicture(picture, box=)` for a part of the Earth) or numbers (`P.GroundField`), and `world.lay(...)` one more over it at any line. `relief=True` is the light and shade of mountains over all colours.
+- `borders_by="France"` is whose borders are drawn, `"control"` by who holds what. Left out, they are drawn as South Korea and most states recognise them (the owner's choice, 2026-12-25), and wherever who holds a land and whose it is differ, the line between is there, dashed.
 
 ## How it works
 
@@ -68,6 +68,10 @@ The trial, in 8 steps of one play, is in `~/.local/share/palladion-maps/look/unr
 *The camera may also be the scene's own* (the schema owner's condition): perspective, place and lens of `scene.camera`, the ball a `P.Sphere`'s place and radius. Then borders, routes and names lie on a globe lit in 3D, with its clouds and air.
 
 **The ground goes through the same formula the other way:** a shader finds for each pixel the place on the Earth that it shows (near the horizon the mean over what the pixel covers, so that relief doesn't shimmer as the globe turns; with the scene's own ball it is the `P.Sphere`'s picture instead), so the sea, the relief or a field lies exactly under the borders at any zoom, on the ball, half unrolled and flat.
+
+How it is computed (`maps/ground.slang`, a `ShaderPaint`): the ray from the eye meets the ball, measured from the place that is looked at so that 32 bits do for a street as for the globe; from there up to eight damped steps of Newton's find the place on the sheet. Two neighbouring points give what the pixel covers, and up to 16 looks along its longer side the mean. Checked against the formula of the borders for every projection, leaned and half opened: within 0.1 of a pixel, but for a thin ring at 81 degrees in the middle of a play from Mercator to another map.
+
+**The sea's edge** is what everything on the map is cut by. It is the edge of the sheet, thrown on the horizon where it lies behind the ball, with its points close together where it passes the place opposite the eye. While the sheet doesn't reach that place, the edge goes round the disc; when it does, the edge goes round what isn't there, and the whole disc is added. Any other rule turns the map inside out for a moment in a flight over a map that is still opening.
 
 **Why in the plane and not as solids.** Borders stay sharp at any size, one screen width at any zoom, and every word that a drawing has works on a country. The light on the ball is a picture of its own: the sea and the relief below the countries, and the light above them multiplied, which is what a lit surface of that colour gives. It stands in a page beside words like any drawing. What this can't do is stand among solids and go behind one; a ball with a picture on it (`P.Sphere`) does that.
 
@@ -99,4 +103,24 @@ Natural Earth 5.1.2 at 1:10 million, public domain, made into one file of 2.7 MB
 - **Land is kept in pieces**, cut wherever anybody's border runs (Crimea, the Golan Heights, Dokdo, 80 more), with a table that says to which country each belongs in the eyes of each of 31 countries. That is what `borders_by=` reads.
 - The source's cuts at 180 degrees and at the south pole are taken out, so a map may be cut anywhere.
 
-Borders of other centuries: see the section that `C3-maps` adds here when it has looked at what exists.
+`tools/maps/build_relief.py` makes the picture of mountains (1.4 MB) from Natural Earth's shaded relief, 10800 by 5400, public domain. A film takes in as much of it as its nearest view shows. For a view nearer than about 600 km high an author's own picture with a `box` is sharper.
+
+### Borders of other centuries
+
+Not built. What exists (looked at on 2026-12-25):
+
+| Data | Covers | Detail | Licence |
+|---|---|---|---|
+| [Cliopatria](https://github.com/Seshat-Global-History-Databank/cliopatria) (Seshat) | 3400 BCE to 2024, over 1,600 states, each with the years it held; Goguryeo has 28 outlines, Silla 7, Joseon some 25 | coarse: 50 to 150 points a state of Korea's size, the Roman Empire 1,400 | CC BY 4.0: name the source |
+| [OpenHistoricalMap](https://www.openhistoricalmap.org) | what volunteers have drawn, good for some lands since about 1800 | fine, uneven | CC0 |
+| [CShapes 2.0](https://icr.ethz.ch/data/cshapes/) | every state from 1886 to 2019 | good | CC BY-NC-SA 4.0: not for a film that earns money |
+| [historical-basemaps](https://github.com/aourednik/historical-basemaps) | some 60 moments since the Stone Age | coarse, "work in progress" | GPL-3.0 |
+
+Cliopatria is the one to build on: open, dated, and it has Korea's states. Its coasts are far coarser than ours, so its outlines have to be cut to our land first, or two coasts show. The way in is open: `Atlas` gives a map `rings(code)` and `lines(which)`, and a second maker of these from a file with years, `P.WorldMap(borders=P.HistoricalBorders(year=1392))`, needs nothing else of the map. The year may be animated by fading from one outline to the next.
+
+## Still open
+
+- The scene's own camera: borders, routes and names on a `P.Sphere` that is lit in 3D and flown round by `scene.camera`.
+- Detail follows the map's own `zoom`, not a map that is scaled up as a drawing or a camera frame that closes in on it.
+- A legend of colours, for `color_by` and `P.GroundField`.
+- Taking a `P.Field` as the ground, and `P.FieldPaint` for flat shapes, once `P.Field` is on the line.
