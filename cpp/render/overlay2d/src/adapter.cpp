@@ -122,6 +122,7 @@ void display_list(const scene::OverlayStep& step, std::uint32_t index, const sce
     const std::string at = step_at + ".draws[" + std::to_string(di++) + "]";
     if (d.picture) fail(at, "is painted by a picture; Tier 0 draws solid paints only");
     if (d.form) fail(at, "is painted by a form; Tier 0 draws solid paints only");
+    if (d.shader) fail(at, "is painted by a shader of the package; Tier 0 draws solid paints only");
     if (d.field) fail(at, "is painted by a field; Tier 0 draws solid paints only");
     if (d.edge) fail(at, "has a soft edge; Tier 0 draws hard ones only");
     if (d.gradient) fail(at, "is painted by a gradient; Tier 0 draws solid paints only");

@@ -382,6 +382,7 @@ class ShaderPoint(object):
     FrameFilter = 2
     SurfaceMaterial = 3
     PaintedSurface = 4
+    Paint = 5
 
 
 # What the texture of a DataTexel holds at each texel. Its Texel type is the one with as many components, of floats or

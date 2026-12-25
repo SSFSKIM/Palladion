@@ -198,7 +198,7 @@ graph::WorldInputs world_inputs(const FrameWorld& w) {
   };
   out.layers = params(w.read);
   for (const Copy& c : w.copies) out.copies.push_back({copy_params(c.name), params(c.from), c.drawn != nullptr});
-  if (w.drawn) out.drawn = coverage2d::layers2d_params(*w.drawn), out.drawn_layers = params(w.drawn->names());
+  if (w.drawn) out.drawn = coverage2d::layers2d_params(*w.drawn), out.drawn_layers = params(w.drawn->names()), out.drawn_paints = coverage2d::shader_paints(w.drawn->shaders());
   return out;
 }
 

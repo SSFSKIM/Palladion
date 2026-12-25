@@ -59,6 +59,7 @@ void draw2_parts(Encoder& e, const Draw2& d) {
   }
   if (d.field) e.hash(d.field->hash);
   if (d.form) e.hash(d.form->hash);
+  if (d.shader) e.hash(d.shader->hash);
   if (d.edge) e.hash(d.edge->hash);
   if (d.rest) e.hash(d.rest->hash);
 }

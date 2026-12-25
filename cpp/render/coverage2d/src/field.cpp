@@ -143,6 +143,7 @@ Paint paint_draw(const scene::Draw2& d, const Affine2d& px, int width, int heigh
                  SoftStore& store, Placed& to, bool points, std::shared_ptr<const LayerView> layer) {
   const PlacedNet* net = nullptr;
   uint32_t at = 0;
+  if (d.rest && d.shader) throw std::invalid_argument("coverage2d: a shader's paint at rest");
   if (d.rest && (d.paint != scene::PaintKind::Solid || d.edge) && d.color[3] * d.opacity != 0) {
     at = to.nets.add(*d.rest, px, width, height);
     if (!at) return {{}, d.entity, BLEND_PLUS << 4};  // it stays in the records, and paints nothing
@@ -150,7 +151,8 @@ Paint paint_draw(const scene::Draw2& d, const Affine2d& px, int width, int heigh
   }
   const Affine2d& map = net ? net->frame : px;
   if (d.edge) points = false;  // its share is the same at the four
-  Paint p = d.form      ? paint_form(d, px, width, height, resources, store, to, net)
+  Paint p = d.shader ? paint_shader(d, *d.shader, px, width, height, resources, to.pictures)
+            : d.form    ? paint_form(d, px, width, height, resources, store, to, net)
             : d.field       ? paint_field(d, map, width, height, resources, store, to.pictures, net)
             : d.picture ? paint_picture(d, map, width, height, resources, store, to.pictures, points, net, std::move(layer))
                         : paint_of(d, map, width, height, to.gradients, net);

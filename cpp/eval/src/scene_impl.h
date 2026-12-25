@@ -273,6 +273,7 @@ struct FillSurfaces {
 struct PaintPrep {
   std::uint32_t node = 0;            // the definition
   bool soft = false, image = false, field = false;  // a SoftPicture, an ImagePaint, a FieldPaint; else a gradient
+  bool shader = false;               // or a Shader, whose values are NodePrep::shader_values
   std::uint32_t source = 0;          // a SoftPicture's
   std::int32_t common = -1;          // the nearest node above both, or the user where it holds the source; -1 for none
   bool placed = false;               // it, its user, or a node above one of them, may be ordered by another
@@ -659,8 +660,8 @@ struct NodePrep : SourcePrep {
   std::vector<MapPrep> maps;
   std::shared_ptr<const EdgePrep> edge;  // a path's
   float cut = 0;
-  /// The Shader node of its material (package.fbs Surface.shader), and what it is given: the ShaderValue nodes of that and of
-  /// those whose textures it reads, and the SampledField nodes they read, ascending.
+  /// The Shader node of a Surface's material (package.fbs Surface.shader), and what this one or those a path paints with are
+  /// given: the ShaderValue nodes of them and of those whose textures they read, and the SampledField nodes they read, ascending.
   std::int32_t shader = -1;
   std::vector<std::uint32_t> shader_values;
   std::uint32_t shader_from = kHere;  // as PaintPrep::seen_from, of those values
@@ -714,7 +715,7 @@ struct NodePrep : SourcePrep {
   bool layered = false;   // it has entries in Node.world (LayerPrep)
   bool in_layer = false;  // it or a node above it has
   bool in_paint_box() const {
-    return any_paint([](const PaintPrep& use) { return use.box; });
+    return any_paint([](const PaintPrep& use) { return use.box || use.shader; });  // a shader is told of the box
   }
   S::BlendMode blend = S::BlendMode::Normal;
   const Ordered* ordered = nullptr;  // in Impl::ordered, for a node with an order_by
@@ -772,7 +773,7 @@ template <class Any>
 bool gradient_follows(const NodePrep& p, bool geometry, Any&& any) {
   bool follows = geometry && p.repaints();
   p.each_paint([&](const NodePrep::PaintPrep& use) {
-    follows = follows || (use.box && geometry);
+    follows = follows || ((use.box || use.shader) && geometry);
     if (use.seen_from != kHere) return;  // at the user's own time alone, whatever becomes of it in the scene (own_time.h)
     follows = follows ||
               any(use.node, use.image || use.soft ? std::span<const S::PropertyId>(kImageProps) : std::span<const S::PropertyId>(kGradientProps)) ||
@@ -795,6 +796,7 @@ template <class Values, class Points, class Place>
 void each_taken(const std::vector<NodePrep>& nodes, std::uint32_t user, const PaintPrep& use, Values&& values, Points&& points,
                 Place&& place) {
   using Ids = std::span<const S::PropertyId>;
+  if (use.shader) return;  // it takes its values, which are NodePrep::shader_values
   if (use.rest != 0xFFFFFFFFu) points(use.rest);
   for (const std::uint32_t s : use.stops) values(s, Ids(kStopProps));
   if (use.form != 0xFFFFFFFFu) {

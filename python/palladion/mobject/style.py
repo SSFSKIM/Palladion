@@ -162,11 +162,13 @@ def _drawn_gradient(gradient, handle):
         return gradient
     who = "this" if handle is None else repr(handle)
     if handle is not None and handle._material() and not isinstance(gradient, Gradient):  # a surface wears a picture
+        if _gradients.shaded(gradient):
+            raise TypeError(f"{gradient!r} given to {who}: a ShaderPaint is for a flat shape. A surface wears a ShaderMaterial, `material=`")
         if _IN_CALL and CALL.get() is not None:
             raise NotImplementedError(f"{who}: an updater does not give a surface {gradient!r}: give it before the timeline")
         return gradient
     raise NotImplementedError(
-        f"{gradient!r} given to {who}, which is painted with one colour: shapes made of paths take a gradient or a picture. " + (
+        f"{gradient!r} given to {who}, which is painted with one colour: shapes made of paths take a gradient, a picture or a ShaderPaint. " + (
             "Lay it on a rectangle and see that through the letters, `P.Layer(panel, mask=words)`" + (
                 "; to colour them one by one, `set_color_by_gradient(a, b)`" if isinstance(gradient, Gradient) else "")
             if hasattr(handle, "_glyphs") else

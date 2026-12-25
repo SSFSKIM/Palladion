@@ -10,6 +10,7 @@ inline constexpr std::string_view kRestDomain = "palladion.scene.rest.v1";
 inline constexpr std::string_view kFieldDomain = "palladion.scene.field.v1";
 inline constexpr std::string_view kFormDomain = "palladion.scene.form.v1";
 inline constexpr std::string_view kFormUseDomain = "palladion.scene.form-use.v1";
+inline constexpr std::string_view kShaderUseDomain = "palladion.scene.shader-use.v1";
 inline constexpr std::string_view kEdgeDomain = "palladion.scene.edge.v1";
 inline constexpr std::string_view kGrainDomain = "palladion.scene.grain.v1";
 
@@ -18,6 +19,7 @@ Hash rest_hash(const Rest& r, Bytes* preimage = nullptr);
 Hash field_hash(const FieldUse& f, Bytes* preimage = nullptr);
 Hash form_hash(const Form& f, Bytes* preimage = nullptr);
 Hash form_use_hash(const FormUse& f, Bytes* preimage = nullptr);
+Hash shader_use_hash(const ShaderUse& u, Bytes* preimage = nullptr);
 Hash edge_hash(const EdgeUse& e, Bytes* preimage = nullptr);
 Hash grain_hash(const Grain& g, Bytes* preimage = nullptr);  // zero for none
 
@@ -29,6 +31,7 @@ std::shared_ptr<const FieldUse> make_field(FieldUse field);
 /// Without the pieces of a radius below 0.
 std::shared_ptr<const Form> make_form(double melt, std::vector<FormPiece> pieces);
 std::shared_ptr<const FormUse> make_form_use(FormUse form);
+std::shared_ptr<const ShaderUse> make_shader_use(ShaderUse use);
 /// `d` painted with the surface under its form alone.
 Draw2 surface_draw(const FormSurface& surface, Draw2 d);
 /// A grain with its hash, none without a strength.

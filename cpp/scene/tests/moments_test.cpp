@@ -5,6 +5,7 @@
 #include <cmath>
 
 #include "palladion/scene/moments.h"
+#include "palladion/scene/rest.h"
 
 namespace palladion::scene {
 namespace {
@@ -128,6 +129,20 @@ TEST(SceneMoments, WhatADrawIsPaintedWithMovesToo) {
   EXPECT_EQ(moments(*two({painted(0, sheet)}, {painted(.002, sheet)})).size(), 1u);
   EXPECT_EQ(moments(*two({painted(0, sheet)}, {painted(.5, sheet)})).size(), 8u);
   EXPECT_EQ(moments(*two({painted(0, GeometryRef::whole())}, {painted(.5, GeometryRef::whole())})).size(), 8u);
+}
+
+// And one by a shader whose values change has the frame described at each step.
+TEST(SceneMoments, AShadersValuesAreOtherThings) {
+  const auto shaded = [](std::uint32_t value, double x) {
+    Draw2 d = square(x);
+    d.paint = PaintKind::Shader, d.color = {0, 0, 0, 1};
+    auto call = std::make_shared<ShaderCall>();
+    call->hash.bytes[0] = std::uint8_t(value);
+    d.shader = make_shader_use({std::move(call), {1, 0, 0, 1, 0, 0}, {0, 0, 1, 1}, {}});
+    return d;
+  };
+  EXPECT_EQ(moments(*two({shaded(1, 0)}, {shaded(1, .5)})).size(), 8u);
+  EXPECT_TRUE(moments(*two({shaded(1, 0)}, {shaded(2, 0)})).empty());
 }
 
 TEST(SceneMoments, WhatTurnsGoesOnItsCircle) {

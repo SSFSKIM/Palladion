@@ -801,6 +801,10 @@ enum ShaderPoint : ubyte {
                     // all of them, in several passes, which states no reach
   SurfaceMaterial = 3,  // ISurfaceMaterial: how each point of a surface scatters light and what it emits (Surface.shader)
   PaintedSurface = 4,   // IPaintedSurface: what each point of a surface shows, from how much light arrives there (likewise)
+  Paint = 5,            // IPaint: the colour of each point of a path's fill or stroke, which uses it as it does a gradient
+                        // (PaintUse). It is told the point in its own space, which PaintUse.place takes to the user's
+                        // coordinates (its unit is User), and in the user's box as PaintUnit.Box has it, and never where
+                        // on the screen it is. Not in what a SoftPicture shows, or on an in-world card
 }
 
 /// What the texture of a DataTexel holds at each texel. Its Texel type is the one with as many components, of floats or
