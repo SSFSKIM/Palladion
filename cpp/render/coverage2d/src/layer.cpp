@@ -65,7 +65,7 @@ struct LayerStore::Impl {
   }
   struct Known {
     std::shared_ptr<const LayerFacts> facts;
-    Pictures pictures;
+    std::vector<std::weak_ptr<const PictureWords>> pictures;
     uint32_t begun = 0;  // how often begun() was asked
   };
   using Table = std::map<Name, Known>;
@@ -101,8 +101,12 @@ std::shared_ptr<const LayerFacts> LayerStore::facts(const LayerName& name) const
 LayerStore::Pictures LayerStore::begun(const LayerName& name) const {
   std::lock_guard lock(impl_->mutex);
   Impl::Known* known = impl_->find(Impl::of(name));
-  if (!known) return {};
-  return ++known->begun < kBegun ? known->pictures : std::exchange(known->pictures, {});  // they hold what they are made from
+  if (!known || known->begun >= kBegun) return {};
+  ++known->begun;
+  Pictures out;
+  for (const auto& p : known->pictures)
+    if (auto there = p.lock()) out.push_back(std::move(there));
+  return out;
 }
 std::shared_ptr<const LayerFacts> LayerStore::facts(const LayerName& name, const std::function<std::shared_ptr<const LayerFacts>()>& lay_out) {
   const auto key = Impl::of(name);
@@ -123,10 +127,10 @@ std::shared_ptr<const LayerFacts> LayerStore::facts(const LayerName& name, const
   } done{*impl_, key};
   return lay_out();
 }
-void LayerStore::keep(const LayerName& name, std::shared_ptr<const LayerFacts> facts, Pictures pictures) {
+void LayerStore::keep(const LayerName& name, std::shared_ptr<const LayerFacts> facts, const Pictures& pictures) {
   ++impl_->laid_out;
   std::lock_guard lock(impl_->mutex);
-  impl_->keep(Impl::of(name), {std::move(facts), std::move(pictures), 0});
+  impl_->keep(Impl::of(name), {std::move(facts), {pictures.begin(), pictures.end()}, 0});
 }
 
 void LayerStore::share(size_t n, const std::function<void(size_t)>& f) {
@@ -166,7 +170,7 @@ std::shared_ptr<const LayerData> LayerData::make(std::vector<std::shared_ptr<con
   if (!lie) return out;
   std::vector<PaintsWith> pictures;
   for (const LayerName& n : lie->parts)
-    for (auto& p : out->store_->begun(n)) pictures.push_back({std::move(p)});
+    for (auto& p : out->store_->begun(n)) pictures.push_back({p}), out->begun_.push_back(std::move(p));
   auto kept = keep_pictures(lie->store, pictures, lie->room);
   out->residents_ = std::move(kept.set), out->resident_ = std::move(kept.places);
   for (const auto& s : out->slots_) s->input.upload.paints.reside(out->resident_);  // the frame's others name no set, and make nothing
@@ -237,7 +241,7 @@ const LayerInput* LayerData::build(const LayerName& name, const CpuResources& re
     if (s->input.facts->error.empty()) {  // what went wrong here may not again
       LayerStore::Pictures pictures;
       for (const PaintTable::Source& of : s->input.upload.paints.sources) pictures.push_back(of.of);
-      store_->keep(name, s->input.facts, std::move(pictures));
+      store_->keep(name, s->input.facts, pictures);
     }
     s->input.upload.paints.reside(resident_);
     std::lock_guard lock(mutex_);

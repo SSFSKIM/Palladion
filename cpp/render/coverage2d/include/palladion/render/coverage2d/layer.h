@@ -68,11 +68,12 @@ class LayerStore {
   ~LayerStore();
   std::shared_ptr<const LayerFacts> facts(const LayerName&) const;
   using Pictures = std::vector<std::shared_ptr<const PictureWords>>;
-  void keep(const LayerName&, std::shared_ptr<const LayerFacts>, Pictures = {});  // `Pictures`: that its paints read
+  // `Pictures`: that its paints read. They hold the package they are made from, so they are known here only while a frame has them.
+  void keep(const LayerName&, std::shared_ptr<const LayerFacts>, const Pictures& = {});
   // facts(), or else what `lay_out` says, which one caller at a time runs for a name: the frames that are begun together
   // name the same new parts, and the others wait for the first one's. Nothing is kept here of what it says.
   std::shared_ptr<const LayerFacts> facts(const LayerName&, const std::function<std::shared_ptr<const LayerFacts>()>& lay_out);
-  // Those of a part that may not have been made yet: for the first kBegun askers after it was laid out, a frame each; then none.
+  // Those of a part that may not have been made yet, for the asker to hold: for the first kBegun after it was laid out, a frame each; then none.
   Pictures begun(const LayerName&) const;
   static constexpr uint32_t kBegun = 32;  // more than the frames that a render has begun at once
   uint64_t laid_out() const;  // parts, so far
@@ -120,6 +121,7 @@ class LayerData {
   std::shared_ptr<SoftStore> soft_;
   std::shared_ptr<const loop::ResidentSet> residents_;
   ResidentPlaces resident_;
+  LayerStore::Pictures begun_;  // for the frames after this one, which may make the same parts
   mutable std::mutex mutex_;
   mutable std::vector<std::shared_ptr<Slot>> slots_;
 };

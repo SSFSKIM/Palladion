@@ -503,6 +503,7 @@ TEST(CoverageNode, ThePartsOfALayerReadTheirPicturesFromResidentMemory) {
   scene::paint_with(blurred, scene::make_soft_picture(spot, {9., 9.}, schema::Interpolation::Encoded, true), {1, 0, 0, 1, 0, 0}, scene::Vec4{.2f, .3f, .4f, 1}, 1, false);
   const Frame f = KeptScenes::frame({KeptScenes::layer(scene::make_picture_content({blurred}), KeptScenes::even(1, 0, false, .4, 0), 1, 1)}, 3000, 400);
   const auto store = std::make_shared<LayerStore>();
+  std::shared_ptr<const LayerData> before;  // the frame begun last
   for (uint32_t frame = 0; frame <= LayerStore::kBegun; ++frame) {
     const FrameReads reads = read_layers(*f, 3000, 400, coverage2d::testing::scene_images, store);
     ASSERT_TRUE(reads.layers);
@@ -513,6 +514,7 @@ TEST(CoverageNode, ThePartsOfALayerReadTheirPicturesFromResidentMemory) {
     const auto data = LayerData::make(reads.layers->contents, store, nullptr, nullptr, {&reads.data, 1}, &lie);
     const bool young = frame < LayerStore::kBegun;
     ASSERT_EQ(data->residents() != nullptr, young) << frame;
+    before = data;
     if (frame && young) continue;  // it reads what another made
     size_t read = 0;
     for (const LayerName& n : names) {
@@ -525,6 +527,16 @@ TEST(CoverageNode, ThePartsOfALayerReadTheirPicturesFromResidentMemory) {
     }
     EXPECT_GT(read, young ? data->residents()->size() : 0);
   }
+  // They hold the package, so none outlives the frames.
+  before = nullptr;
+  std::vector<LayerName> names;
+  {
+    const FrameReads reads = read_layers(*f, 3000, 400, coverage2d::testing::scene_images, store);
+    names = reads.layers->steps.at(0).laid.names;
+    for (const LayerName& n : names) ASSERT_TRUE(reads.data->build(n, coverage2d::testing::scene_images));  // made again
+    EXPECT_TRUE(std::ranges::any_of(names, [&](const LayerName& n) { return !store->begun(n).empty(); }));
+  }
+  EXPECT_TRUE(std::ranges::all_of(names, [&](const LayerName& n) { return store->begun(n).empty(); }));
 }
 
 TEST(CoverageNode, AFrameReadsNoMoreThanItsShareOfMemory) {
