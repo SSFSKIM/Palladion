@@ -301,7 +301,7 @@ class DecimalNumber(SingleStringMathTex):
     value. It grows away from `edge_to_fix`, its left edge by default. `unit` is TeX;
     `unit_buff_per_font_unit=.005` sets it a little apart. In a line of words use `P.Readout`.
 
-    Its digits are an equation's. `font=`, `weight=` and `slant=`, as `P.Text` takes them, or
+    Its digits are an equation's. `font=`, `weight=`, `slant=` and `letter_spacing=`, as `P.Text` takes them, or
     `mob_class=P.Text` set it in a text's face and size, each digit as wide as the next, and its
     unit is words: `P.DecimalNumber(v.value, font="fonts/Recoleta.otf", weight=P.BOLD, unit=" °C")`.
     `P.set_theme(number_font=...)` does it for every number, but for one whose unit is TeX.
@@ -317,14 +317,15 @@ class DecimalNumber(SingleStringMathTex):
                  unit: str | None = None, unit_buff_per_font_unit: float = 0,
                  include_background_rectangle: bool = False, edge_to_fix=LEFT, font_size: float = DEFAULT_FONT_SIZE,
                  stroke_width: float = 0, fill_opacity: float = 1.0, *, value_range=None, font=None,
-                 weight=None, slant: str | None = None, **kwargs):
+                 weight=None, slant: str | None = None, letter_spacing: float | None = None, **kwargs):
         self._words = None
-        if (mob_class, font, weight, slant) == (None,) * 4 and not is_tex(unit) and kwargs.get("engine", "typst") == "typst":
+        if (mob_class, font, weight, slant, letter_spacing) == (None,) * 5 and not is_tex(unit) and kwargs.get("engine", "typst") == "typst":
             font = current_theme().number_font
-        if mob_class is Text or (font, weight, slant) != (None, None, None):
+        if mob_class is Text or (font, weight, slant, letter_spacing) != (None,) * 4:
             face = font_of(font or current_theme().font)
             self._KIND, self._words = "text", words(face.family)
-            self._face = dict(font=face, weight=weight or NORMAL, slant=slant or NORMAL, features=FEATURES)
+            self._face = dict(font=face, weight=weight or NORMAL, slant=slant or NORMAL,
+                              letter_spacing=0 if letter_spacing is None else letter_spacing, features=FEATURES)
             mob_class = mob_class or Text
         mob_class = mob_class or MathTex
         if not self._words and mob_class not in (MathTex, SingleStringMathTex):
