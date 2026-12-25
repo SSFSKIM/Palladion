@@ -22,6 +22,7 @@ from palladion.mobject.frame import add, mul
 from palladion.mobject.tracker import ValueTracker
 from palladion.mobject.values import fold, is_expr
 
+from . import pace as P
 from . import place as L
 from .solids import _refuse
 
@@ -236,7 +237,7 @@ class Course:
         if "distance" in ends:
             first = m._when_it_ends(s.distance, running) if running else s.distance
             times = L.nearing(first, ends["distance"][0])
-        elif to_place is not None:
+        elif to_place is not None and m._way is None:
             to = tuple(map(L.sub, to_place, [end for end, _ in looks] if looks else s.target))
             near, away = (L.ratio(X.sqrt, L.dot(v, v)) for v in (to, way_from(s)))
             if not is_expr(near) and near < 1e-12 * max(1.0, *(abs(v) for v in map(fold, to_place) if not is_expr(v)), 0.0):
@@ -253,7 +254,14 @@ class Course:
             elif to_home is not None:
                 n = replace(n, home=to_home)
         if to_place is not None:
-            n = replace(n, place=tuple(go(p, (end, False), times) for p, end in zip(n.place, to_place)))
+            if m._way is None:
+                n = replace(n, place=tuple(go(p, (end, False), times) for p, end in zip(n.place, to_place)))
+            else:
+                along = self._even(m, s, looks)
+                at = np.linspace(0, 1, len(along))
+                there = tuple(X.sampled(X.SampledTable(0, 1, along), own, k) for k in range(3)) if is_expr(own) else tuple(
+                    float(np.interp(own, at, along[:, k])) for k in range(3))
+                n = replace(n, place=there if ways is None else tuple(X.where(X.eq(own, 0.0), p, v) for p, v in zip(n.place, there)))
             by = tuple(map(L.sub, n.place, s.stands))
             n = replace(n, came=L.sub(n.came, L.dot(by, back)))
             if s.turned:
@@ -280,7 +288,7 @@ class Course:
             still = aimed(replace(n, place=s.stands, target=s.target), before, leans=self.leans)
             others = [k for k in running if any(k._moves(t) for t in (*camera._target, *(camera._values[x] for x in _ANGLES)))]
             way = None
-            if to_place is not None and not others:  # as itself: of a near end what is left of two far places is nothing
+            if to_place is not None and m._way is None and not others:  # as itself: of a near end what is left of two far places is nothing
                 a, left = way_from(s), L.left_by_ratio(own, times)
                 way = tuple(add(q, mul(left, L.sub(p, q))) for p, q in zip(a, to))
             n, first = aimed(n, before, way, self.leans), still.lean
@@ -362,7 +370,8 @@ class Course:
         if not _numbers(*start.way, *end.way):
             return self._onto(m, own, start, end, home, n, still)
         start = aimed(start)
-        v = self._way(m, np.array(start.way), np.array(end.way), np.linspace(0, 1, _STEPS + 1))
+        share = np.linspace(0, 1, _STEPS + 1)
+        v = self._way(m, np.array(start.way), np.array(end.way), share) if m._way is None else self._walked(m, share, start, end)
         far = np.linalg.norm(v, axis=1)
         if far.min() < 1e-3 * min(far[0], far[-1]):
             _refuse(f"camera.animate.set({'at' if m._to_place is not None else 'look_at'}=...): the way there goes straight through what "
@@ -383,6 +392,35 @@ class Course:
         left = np.where(same, 1 - share, (np.exp(times) - np.exp(share * times)) / np.where(same, 1.0, np.expm1(times)))
         return b + left[:, None] * (a - b)
 
+    def _even(self, m, s: Pose, looks) -> np.ndarray:
+        """The places of the way that `m` goes along, evenly for the eye, from `s`, where it starts."""
+        played = any(it is m for it in self.camera._own_moves())
+        if m._evened is not None and m._evened[0] == played:
+            return m._evened[1]
+        share = np.linspace(0, 1, 65)
+        ends = [*s.target, s.fov, *([end for end, _ in looks] if looks else s.target)]
+        begins, lasts = self.camera._when(m) if played and not _numbers(*ends) else (self.camera._now(), 0.0)
+        found = L.over_time(ends, begins + lasts * share, self.camera._animated())
+        target = None
+        if found is not None:
+            done = np.maximum.accumulate([float(m.rate_func(p)) for p in share.tolist()])  # what moves of itself goes by the time
+            a, b = (np.stack([np.interp(share, done, v) for v in found[:, k:k + 3].T], 1) for k in (0, 4))
+            target = a + (b - a) * share[:, None]
+        points = P.points_of(m._way, lambda says: _refuse(says, m.site))
+        along = P.evenly(points, target, 1.0 if found is None else float(found[0, 3]))
+        if along is None:
+            _refuse("MoveAlongPath(camera, way): the way goes through what the camera looks at, and from there it can't. Lead it past "
+                    "that, or have the camera look elsewhere", m.site)
+        m._evened = played, along
+        return along
+
+    def _walked(self, m, share: np.ndarray, start: Pose, end: Pose, times=None) -> np.ndarray | None:
+        """From what the camera looks at to it, at each `share` of the way that `m` goes along."""
+        along, moved = m._evened[1], self.camera._animated()
+        a, b = (L.over_time(p.target, np.zeros(len(share)) if times is None else times, moved) for p in (start, end))
+        at = np.linspace(0, 1, len(along))
+        return None if a is None or b is None else np.stack([np.interp(share, at, along[:, k]) for k in range(3)], 1) - a - (b - a) * share[:, None]
+
     def _onto(self, m, own, start: Pose, end: Pose, home: float, n: Pose, still: Pose) -> tuple:
         """The same on the way from or to a place that follows the time: as far as the script tells when `m` is, and its last
         tenth goes over into what the place it ends at has by itself."""
@@ -392,8 +430,9 @@ class Course:
         a, b = (L.over_time(p.way, times, moved) for p in (start, end))
         there, lean, first = self._over_time(end, n, n.lean), n.lean, still.lean
         if a is not None and b is not None:
-            v = self._way(m, a, b, np.array([float(m.rate_func(p)) for p in done.tolist()]))
-            if np.linalg.norm(v, axis=1).all():
+            share = np.array([float(m.rate_func(p)) for p in done.tolist()])
+            v = self._way(m, a, b, share) if m._way is None else self._walked(m, share, start, end, times)
+            if v is not None and np.linalg.norm(v, axis=1).all():
                 up = L.over_the_top(v, home, self._up_then(start, times[0], a[0], home), self._up_then(end, times[-1], b[-1], home))
                 lean = first = 0.0
                 if up is not None:

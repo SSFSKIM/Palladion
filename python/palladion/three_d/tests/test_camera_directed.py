@@ -1,4 +1,5 @@
-"""A camera that is directed by the picture: where in the frame a thing is seen (`Camera.seen_at`)."""
+"""A camera that is directed by the picture: where in the frame a thing is seen (`Camera.seen_at`), the way that it goes
+(`MoveAlongPath(camera, way)`), and how fast the picture goes (`picture_speed`)."""
 
 from __future__ import annotations
 
@@ -6,7 +7,9 @@ import numpy as np
 import pytest
 
 import palladion as P
+from palladion import expr as X
 from palladion.ir.diagnostics import DiagnosticError
+from palladion.three_d.pace import picture_speed
 from palladion.timeline.tests.test_at_distance import _map, _number, pld_ir  # noqa: F401
 
 from .test_camera_place import D, looking, poses, scene  # noqa: F401
@@ -109,3 +112,107 @@ def test_a_thing_on_the_frame_says_where(poses) -> None:
     assert seen(eye, turn, (0, 0, 0)) == pytest.approx((2, 1), abs=1e-4)
     with pytest.raises(DiagnosticError, match="which way is up"):
         s.camera.set(seen_at=P.LEFT, turn=(0, 0, 0, 1))
+
+
+# -- a way, and how fast the picture goes ----------------------------------------------------------------
+def speeds(eyes, turn, target=(0, 0, 0), fov=2 * np.arctan(4 / 20), fps=20) -> np.ndarray:
+    return picture_speed(np.arange(len(eyes)) / fps, eyes, target, fov, turn)
+
+
+def test_the_speed_of_a_picture_is_what_is_seen_of_it() -> None:
+    t = np.linspace(0, 1, 501)
+    one = 1.40625  # widths of the frame that a unit is, one unit away
+    still, zeros = np.zeros((501, 3)), 0 * t
+    eye = still + (0, -10, 0)
+    beside = np.stack([2 * t, zeros, zeros], 1)
+    round_ = 10 * np.stack([np.sin(.2 * t), -np.cos(.2 * t), zeros], 1)
+    fov = 2 * np.arctan(4 / 20)
+    for name, eyes, target, want in (("past it", eye + beside, beside, .2 * one), ("round it", round_, still, .2 * one),
+                                     ("a glance", eye, still + np.stack([10 * np.tan(.2 * t), zeros, zeros], 1), .2 * one),
+                                     ("nearer", eye * np.exp(-.5 * t)[:, None], still, .25)):
+        assert picture_speed(t, eyes, target, fov) == pytest.approx(want, rel=.01), name
+    c, s = np.cos(.3 * t), np.sin(.3 * t)
+    roll = np.stack([np.stack([c, zeros, s], 1), np.stack([-s, zeros, c], 1), np.stack([zeros, zeros - 1, zeros], 1)], 2)
+    assert picture_speed(t, eye, still, fov, roll) == pytest.approx(.15, rel=.01)
+    assert picture_speed(t, eye, still, 2 * np.arctan(np.exp(-t) * 4 / 20)) == pytest.approx(.5, rel=.01)
+
+
+def test_a_way_is_gone_evenly_for_the_eye(poses) -> None:
+    way = [(-12, -3, 1), (-4, -4, 2), (0, -6, 2), (3, -14, 4), (9, -20, 9)]
+    s = scene(fps=20, at=way[0], look_at=(1, 0, 0))
+    s.play(P.MoveAlongPath(s.camera, way), run_time=3, rate_func=P.linear)
+    s.wait(.2)
+    eyes, turn = poses(s, *range(61))
+    assert eyes[0] == pytest.approx(way[0], abs=1e-4) and eyes[-1] == pytest.approx(way[-1], abs=1e-4)
+    curve = P.Curve3D(way)._centre
+    assert max(np.linalg.norm(curve - e, axis=1).min() for e in eyes) < .3
+    assert seen(eyes[30], turn[30], (1, 0, 0)) == pytest.approx((0, 0), abs=1e-3)
+    got = speeds(eyes, None, (1, 0, 0))
+    assert np.ptp(got) < .02 * got.mean()
+    walked = np.linalg.norm(np.diff(eyes, axis=0), axis=1)
+    assert walked.max() > 3 * walked.min()  # far off it goes faster
+
+
+@pytest.mark.parametrize("way", [lambda: P.Curve3D(lambda t: (6 * X.cos(t), 6 * X.sin(t), 3), t_range=(0, 3)).shift((0, 0, 1)),
+                                 lambda: P.Line3D((5, 0, 1), (5, 6, 2)), lambda: P.Circle(radius=6).shift(2 * P.OUT)])
+def test_any_curve_is_a_way(poses, way) -> None:
+    s = scene(at=(0, -8, 3))
+    s.play(P.MoveAlongPath(s.camera, way()), run_time=1)
+    s.play(s.camera.animate(run_time=1).set(at=(0, -8, 3)))
+    ends = {0: ((6, 0, 4), (6 * np.cos(3), 6 * np.sin(3), 4)), 1: ((5, 0, 1), (5, 6, 2)), 2: ((6, 0, 2), (6, 0, 2))}
+    eyes, _ = poses(s, 0, 1, 10, 20)
+    assert eyes[0] == pytest.approx((0, -8, 3), abs=1e-4)
+    first, last = next(v for v in ends.values() if np.allclose(v[1], eyes[2], atol=1e-3))
+    assert np.linalg.norm(eyes[1] - first) < 1 and eyes[3] == pytest.approx((0, -8, 3), abs=1e-4)
+
+
+def test_a_way_over_the_top_turns_as_the_view_does(poses) -> None:
+    s = scene(fps=30, at=(0, -9, 1))
+    s.play(P.MoveAlongPath(s.camera, [(0, -9, 1), (.2, -5, 7), (.3, 0, 9), (.2, 5, 7), (0, 9, 1)]), run_time=2)
+    s.wait(.2)
+    _, turn = poses(s, *range(62))
+    assert (rolled(turn) < 6 * view(turn) + .5).all()
+
+
+def test_a_way_round_a_thing_that_moves_goes_evenly_too(poses) -> None:
+    s = scene(fps=20, at=(-9, -9, 2))
+    s.camera.look_at = (0, 1.5 * X.time(), 0)
+    s.play(P.MoveAlongPath(s.camera, [(-9, -9, 2), (0, -5, 2), (9, -9, 4)], rate_func=P.linear, run_time=2))
+    s.wait(.2)
+    eyes, turn = poses(s, *range(41))
+    got = speeds(eyes, None, np.linspace((0, 0, 0), (0, 3, 0), 41))
+    assert np.ptp(got) < .05 * got.mean()
+
+
+@pytest.mark.parametrize("move", [
+    lambda c: c.set(at=(6, -8, 3)), lambda c: c.orbit(1.2), lambda c: c.set(distance=2.5), lambda c: c.set(look_at=(3, 0, 1)), lambda c: c.travel(0, 4),
+    lambda c: c.set(roll=1), lambda c: c.set(seen_at=4 * P.LEFT), lambda c: c.set(at=(6, -8, 3), look_at=(1, 1, 1))])
+@pytest.mark.parametrize("speed", [.1, .3])
+def test_a_picture_goes_as_fast_as_it_is_told_where_it_goes_fastest(poses, move, speed) -> None:
+    s = scene(fps=20, at=(0, -10, 2))
+    s.play(s.camera.animate(run_time=.5).set(at=(1, -11, 2)))
+    s.play(move(s.camera.animate(picture_speed=speed)))
+    n = round(20 * s.timeline.items[-1].run_time)
+    s.wait(.5)
+    eyes, turn = poses(s, *range(10, 13 + n))
+    nearer = np.linalg.norm(eyes[-1] - eyes[0]) > 5 and np.allclose(turn[-1], turn[0], atol=1e-3)
+    fastest = speeds(eyes, turn, np.zeros(3) if nearer else eyes - turn[:, :, 2] * np.linalg.norm(eyes[0])).max()
+    assert fastest == pytest.approx(speed, rel=.06) and np.allclose(eyes[n:], eyes[n], atol=1e-5)
+
+
+def test_a_picture_speed_goes_with_a_way_and_gives_in_to_a_run_time() -> None:
+    s = scene(at=(0, -10, 2))
+    slow, fast = (P.MoveAlongPath(s.camera, [(0, -10, 2), (4, -9, 2), (9, 0, 3)], picture_speed=v).run_time for v in (.1, .4))
+    assert slow == pytest.approx(4 * fast, abs=.3)
+    s.play(s.camera.animate(picture_speed=.1).orbit(1), run_time=2)
+    assert s.timeline.items[-1].run_time == 2
+
+
+@pytest.mark.parametrize("wrong, says", [
+    (lambda s: s.camera.animate(run_time=1, picture_speed=.2), "State one"), (lambda s: s.camera.animate(picture_speed=0), "above 0"),
+    (lambda s: s.play(s.camera.animate(picture_speed=.2).set(bloom=1)), "moves no picture"),
+    (lambda s: s.play(P.Succession(s.camera.animate().orbit(1), s.camera.animate(picture_speed=.2).set(distance=3))) or s.to_wire(), "one after the other"),
+    (lambda s: s.play(P.MoveAlongPath(s.camera, [(0, -9, 0), (0, 9, 0)])) or s.to_wire(), "through what the camera looks at")])
+def test_a_pace_said_wrongly_is_refused(wrong, says) -> None:
+    with pytest.raises(DiagnosticError, match=says):
+        wrong(scene(at=(0, -10, 2)))

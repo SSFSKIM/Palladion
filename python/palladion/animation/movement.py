@@ -101,7 +101,16 @@ class MoveAlongPath(ManimAnimation):
     """Moves `mobject`'s centre along `path`, from the path's start to its end at the rate
     function of progress. Manim's `interpolate_mobject` applies `rate_func(alpha)` itself,
     so `reverse_rate_function` reaches nothing, as there, and a `lag_ratio`, which would
-    reach nothing either, is refused."""
+    reach nothing either, is refused.
+
+    `MoveAlongPath(scene.camera, way)` leads the camera along a curve in space, a flat path or a list of points, while it goes on
+    looking at what it looks at. The picture goes evenly, whatever the way's own pace; `picture_speed=.25` in place of a
+    `run_time` has it go a quarter of the frame's width a second."""
+
+    def __new__(cls, mobject=None, path=None, *args, **kwargs):
+        from palladion.three_d.camera import Camera
+
+        return mobject._along(path, *args, **kwargs) if isinstance(mobject, Camera) else super().__new__(cls)
 
     _NO_LAG = ("the subject travels as one, its centre on the path, so a lag starts nothing later; send its members "
                "along the path one after another as `LaggedStart(*(MoveAlongPath(m, path) for m in group), "
