@@ -10,6 +10,7 @@
 #include <set>
 #include <tuple>
 
+#include "claims.h"
 #include "elements.h"
 #include "ink.h"
 #include "palladion/daemon/lint/lint.h"
@@ -23,12 +24,6 @@ using P = S::PropertyId;
 
 namespace {
 
-std::string clock(double seconds) {
-  const auto tenths = static_cast<long long>(seconds * 10 + 1e-6);
-  char b[48];
-  std::snprintf(b, sizeof b, "%lld:%02lld.%lld", tenths / 600, tenths / 10 % 60, tenths % 10);
-  return b;
-}
 std::string fixed(double v) {
   char b[32];
   std::snprintf(b, sizeof b, "%.1f", v);
@@ -394,8 +389,12 @@ Storyboard storyboard(const ir::Container& package, const eval::SceneEvaluator& 
   const bool spoken = speech.has_words();
 
   std::vector<std::vector<std::string>> texts(out.frames.size());
+  const bool claims = pkg.composition()->claims() && pkg.composition()->claims()->size();
+  std::vector<std::vector<char>> drawn(claims ? out.frames.size() : 0);
   in_parallel(out.frames.size(), [&] { return Ink(evaluator, *pkg.composition()); }, [&](std::size_t k, Ink& ink) {
-    texts[k] = texts_on_screen(e, seen_at(evaluator, *pkg.composition(), grid.frame_start(out.frames[k])), ink);
+    const eval::EvaluatedScene s = seen_at(evaluator, *pkg.composition(), grid.frame_start(out.frames[k]));
+    texts[k] = texts_on_screen(e, s, ink);
+    if (claims) drawn[k] = drawn_nodes(e, s, ink);
   });
 
   char apart[32];
@@ -447,6 +446,8 @@ Storyboard storyboard(const ir::Container& package, const eval::SceneEvaluator& 
     md += "| " + std::to_string(a.start) + " | " + clock(seconds(a.start)) + " | " +
           (a.label == kSound ? "" : fixed(seconds(a.end) - seconds(a.start)) + " s") + " | " + cell(a.label, 40) + " | " + a.where + " | " + names + " |" + (spoken ? " " + cell(a.cue, 80) + " |" : "") + " " + cell(a.follows, 80) + " |\n";
   }
+
+  md += claims_listed(e, *pkg.composition(), drawn, speech);
 
   ir::Diagnostics found;
   lint(package, evaluator, found);

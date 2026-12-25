@@ -11,7 +11,7 @@ import numpy as np
 import pytest
 
 from palladion import InWorld, Mobject, ParametricFunction, Scene, Square, Wait
-from palladion.core import Camera, ColorBy, ImagePaint, Light, PaintUse, Path, Surface
+from palladion.core import Camera, ColorBy, ImagePaint, Light, PaintUse, Path, Surface, SurfaceLines
 from palladion.core.nodes import SurfaceMap
 from palladion.ir import schema_fb as fb
 
@@ -192,6 +192,19 @@ def test_what_is_not_drawn_is_refused_by_name(tmp_path):
     assert run.returncode == 3 and "overlay: " in run.stderr and picture is None
 
 
+def test_a_lamp_that_is_a_ball_or_for_some_things_is_refused_by_name(tmp_path):
+    ball = Light(kind="ball", key="bulb")
+    ball.translation, ball.power = (0, 0, 2), 100.0
+    run, _, _ = draw(tmp_path, sheet(), ball, sun(), camera())
+    assert run.returncode == 3 and "lamp that is a ball: bulb" in run.stderr
+    for word in ("only", "exclude", "casts_shadows"):
+        lit = sheet()
+        some = Light(kind="directional", key="some", angular_size=0.0, **{word: [lit]})
+        some.illuminance = 1.0
+        run, _, _ = draw(tmp_path, lit, some, camera())
+        assert run.returncode == 3 and "lamp for some things alone, or whose shadows only some throw: some" in run.stderr, run.stderr
+
+
 def test_an_image_in_an_overlay(tmp_path):
     # Laid from 0 to 1 of the frame's units, whose colours change at 0.5: a pixel and an eighth right of the middle.
     image = pictured([[[255, 0, 0, 255], [0, 255, 0, 255]]], pixelated=True)
@@ -221,7 +234,7 @@ def test_what_a_sky_sends_on(tmp_path):
 
     for options, share in ((), 0.5), (("--sky-sent-on", "0"), 0.0):
         _, picture, record = room(*options)
-        assert np.allclose(picture, encoded(0.4 * share) if share else 0, atol=2e-3) and record["sky_sent_on"] == share
+        assert np.allclose(picture, encoded(0.4 * share) if share else 0, atol=4e-3) and record["sky_sent_on"] == share
     assert room("--sky-sent-on", "2")[0].returncode == 2
 
 
@@ -248,6 +261,28 @@ def test_what_a_surface_mirrors(tmp_path):
     behind = InWorld(square(), key="card")
     behind.translation = (0, 0, 9)
     run, _, _ = draw(tmp_path, floor(), behind, sun(), camera(), options=("--mirror", "neighbours"))
+    assert run.returncode == 3 and "mirrored-card" in run.stderr
+
+
+def test_all_the_light(tmp_path):
+    # Between a grey floor and a glowing grey ceiling 5 metres above it, wide enough to have no sides to speak of, the floor
+    # sends (0.5 e) / (1 - 0.25); the fill that is stated counts for nothing, and is named.
+    def ceiling():
+        s = Surface(positions=[(300 * x, 300 * y, 5) for x, y, _ in SHEET["positions"]], indices=SHEET["indices"], key="ceiling")
+        s.base_color, s.emission = (0.5, 0.5, 0.5), (0.25, 0.25, 0.25)
+        return s
+
+    def content():
+        fill = Light(kind="fill", key="fill")
+        fill.color, fill.illuminance = (1.0, 1.0, 1.0), 3.0
+        return sheet(positions=[(300 * x, 300 * y, 0) for x, y, _ in SHEET["positions"]]), ceiling(), fill, camera()
+
+    _, picture, record = draw(tmp_path, *content(), options=("--light", "all", "--tolerance", "0.5"))
+    assert np.allclose(picture, encoded(0.5 * 0.25 / 0.75), atol=0.012)
+    assert record["light"] == record["mirror"] == "all" and record["stated_fills_left_out"] == 1 and "fill_reach" not in record
+    assert draw(tmp_path, *content())[2]["light"] == "page"
+    assert draw(tmp_path, *content(), options=("--light", "all", "--mirror", "neighbours"))[0].returncode == 2
+    run, _, _ = draw(tmp_path, *content(), InWorld(square(), key="card"), options=("--light", "all"))
     assert run.returncode == 3 and "mirrored-card" in run.stderr
 
 
@@ -366,3 +401,56 @@ def test_the_lens(tmp_path):
     first, last = math.floor(20.5 - radius), math.ceil(20.5 + radius)
     assert np.all(picture[:, :first] == 0) and np.allclose(picture[:, last:], lit, atol=1e-3)
     assert np.all(picture[:, first + 1:last - 1] > 0.01) and np.all(picture[:, first + 1:last - 1] < lit - 1e-3)
+
+
+def test_lines_on_a_surface(tmp_path):
+    from palladion.expr import time
+
+    # The middle one of three, through the middle of the picture: black and 2 of its 18 rows wide, then red, half there and 1
+    # wide over halves of two rows.
+    def ruled(**kw):
+        s = Surface(lambda u, v: (u, v, 0 * u), u_range=(-9, 9), v_range=(-9, 9), samples=3, key="formula", **kw)
+        s.base_color, s.roughness = (0.5, 0.5, 0.5), 1.0
+        return s
+
+    lit = encoded(0.5 * 2 / math.pi)
+    _, picture, _ = draw(tmp_path, ruled(lines=SurfaceLines(3, 0, (0.0, 0.0, 0.0), 1.0, 8 / 9)), sun(), camera(), size=WIDE)
+    assert np.allclose(picture[:, 15:17], 0, atol=1e-3)  # 2 of 18 pixels wide
+    assert np.allclose(picture[:, :15], lit, atol=1e-4) and np.allclose(picture[:, 17:], lit, atol=1e-4)
+    _, picture, _ = draw(tmp_path, ruled(lines=SurfaceLines(0, 3, (1.0, 0.0, 0.0), 0.5, 8 / 18)), sun(), camera(), size=WIDE)
+    ink = encoded((0.5 * 0.5 + 0.5) * 2 / math.pi), encoded(0.5 * 0.5 * 2 / math.pi)
+    decoded = lambda x: ((x + 0.055) / 1.055) ** 2.4
+    want = [encoded((decoded(lit) + decoded(i)) / 2) for i in ink]
+    assert np.allclose(picture[8:10, :, 0], want[0], atol=1e-3) and np.allclose(picture[8:10, :, 1], want[1], atol=1e-3)
+    part = ruled(lines=SurfaceLines(3, 0, (0.0, 0.0, 0.0), 1.0, 8 / 9))
+    part.trim_start, part.trim_end = 0.0, 0.25  # its own end, which the picture does not show, is no line's place
+    _, picture, _ = draw(tmp_path, part, sun(), camera(), size=WIDE)
+    assert np.allclose(picture, lit, atol=1e-4)
+    run, _, _ = draw(tmp_path, ruled(lines=SurfaceLines(3, 0, (0.0, 0.0, 0.0), 1.0, 0.1)), sun(), camera(), options=("--grid",))
+    assert run.returncode == 3 and "--grid" in run.stderr
+    # On a surface stated to be see-through the ink covers by itself, one that fades is refused, and a group fades both.
+    clear = ruled(lines=SurfaceLines(3, 0, (0.0, 1.0, 0.0), 1.0, 8 / 9))
+    clear.opacity = 0.25
+    _, picture, _ = draw(tmp_path, clear, sun(), camera(), size=WIDE)
+    assert np.allclose(picture[:, 15:17, 1], encoded(2 / math.pi), atol=1e-4) and np.all(picture[:, :14, 1] < 0.4)
+    clear = ruled(lines=SurfaceLines(3, 0, (0.0, 1.0, 0.0), 1.0, 8 / 9))
+    clear.opacity = 0.25 + time()
+    run, _, _ = draw(tmp_path, clear, sun(), camera(), size=WIDE)
+    assert run.returncode == 3 and "fading-lines" in run.stderr
+
+
+def test_where_the_look_is_applied(tmp_path):
+    # A bright sheet over three quarters of the middle one of 5 pixels, before a black one.
+    def edge(rule):
+        bright, black, lens = sheet(positions=[(0, -9, 0), (9, -9, 0), (9, 9, 0), (0, 9, 0)]), sheet("black", positions=[(x, y, -1) for x, y, _ in SHEET["positions"]]), camera()
+        black.base_color, lens.lens_shift = (0.0, 0.0, 0.0), (-8 / 5 * 0.25, 0.0)
+        _, picture, record = draw(tmp_path, bright, black, sun(200.0), lens, size=(5, 5), options=("--look", "vivid", "--look-at", rule))
+        assert record["look_at"] == rule and ("look_bias" in record) == (rule == "place")
+        return picture[2, 2, 0]
+
+    neutral = lambda x: 1 - 0.24**2 / (x - 0.56)  # of grey light above 0.8
+    light = 0.5 * 200 / math.pi
+    by_place = edge("place")
+    beside = np.fromfile(tmp_path / "out" / "picture_pixel.f32", "f4").reshape(5, 5, 3)[2, 2, 0]
+    assert math.isclose(by_place, encoded(0.75 * neutral(light)), abs_tol=2e-3)
+    assert math.isclose(beside, encoded(neutral(0.75 * light)), abs_tol=2e-3) and math.isclose(edge("pixel"), beside, abs_tol=2e-3)

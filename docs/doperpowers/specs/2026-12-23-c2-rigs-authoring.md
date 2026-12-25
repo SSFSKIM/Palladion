@@ -119,6 +119,7 @@ head = P.Drawings({"reading": reading, "rising": rising, "front": front}, marks=
 scene.play(P.Act(scholar, {0: READING, .5: LIFTED, .9: LOOKING}))      # the marks go smoothly, the drawing changes once
 ```
 
+- The files stand in a row by the numbers in their names. Without `trace=True` they are pictures, which bend as well, by what is painted of them.
 - A drawing is bent by its marks, and what lies between follows smoothly; it needs no bones. A mark is a named part like a joint: it moves, follows a value, is in a pose, springs.
 - Between two poses with different drawings the marks go from one to the other, and the drawing changes at the fastest frame; `P.Act(..., change="blink")` waits for the eyes.
 - `palladion parts` draws a sheet of the bends between two drawings and says where one folds. The answer to a fold is another drawing between them.

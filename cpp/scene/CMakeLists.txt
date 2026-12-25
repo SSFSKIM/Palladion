@@ -12,7 +12,7 @@ endfunction()
 
 pld_library(pld_scene
   SOURCES src/hashes.cpp src/description.cpp src/bridge.cpp src/frame_block.cpp
-          src/varies.cpp src/time_changes.cpp src/still.cpp src/layers.cpp src/presence.cpp src/writer.cpp src/open.cpp src/worker.cpp src/verify.cpp src/scene_cache.cpp
+          src/varies.cpp src/own_times.cpp src/still.cpp src/layers.cpp src/presence.cpp src/writer.cpp src/open.cpp src/worker.cpp src/verify.cpp src/scene_cache.cpp
           src/math_identity.cpp src/leaf4.cpp src/path_hasher.cpp src/compose.cpp src/compare.cpp src/view_forms.cpp src/readers.cpp src/carry.cpp
           src/pictures.cpp src/shaders.cpp src/rest.cpp src/around.cpp src/moments.cpp
   PUBLIC_DEPS pld_ir pld_eval BLAKE3::blake3)  # BLAKE3 public: encoder.h holds its hasher
@@ -40,10 +40,11 @@ pld_test(pld_scene_test SOURCES tests/hashes_test.cpp tests/bridge_test.cpp test
 pld_scene_private_eval(pld_scene_test)
 # leaf4_test.cpp and path_hasher_test.cpp read the many-input routine's prototype (src/blake3_many.h), N1's own.
 target_include_directories(pld_scene_test PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src")
-target_compile_definitions(pld_scene_test PRIVATE PLD_SCENE_GOLDENS="${CMAKE_CURRENT_SOURCE_DIR}/tests/data/golden_leaves.txt"
-  PLD_SCENE_LEAF4_GOLDENS="${CMAKE_CURRENT_SOURCE_DIR}/tests/data/golden_leaf4.txt"
-  PLD_SCENE_CENSUS="${CMAKE_CURRENT_SOURCE_DIR}/tests/data/readers_census.txt" PLD_SOURCE_ROOT="${CMAKE_SOURCE_DIR}"
-  PLD_SCENE_MIRRORS="${CMAKE_CURRENT_SOURCE_DIR}/tests/data/mirrors.txt")
+set(_scene_data ${CMAKE_CURRENT_SOURCE_DIR}/tests/data)
+pld_source_paths(tests/hashes_test.cpp PLD_SCENE_GOLDENS=${_scene_data}/golden_leaves.txt)
+pld_source_paths(tests/leaf4_test.cpp PLD_SCENE_LEAF4_GOLDENS=${_scene_data}/golden_leaf4.txt)
+pld_source_paths(tests/readers_census_test.cpp PLD_SCENE_CENSUS=${_scene_data}/readers_census.txt PLD_SOURCE_ROOT=${CMAKE_SOURCE_DIR})
+pld_source_paths(tests/mirrors_test.cpp PLD_SCENE_MIRRORS=${_scene_data}/mirrors.txt PLD_SOURCE_ROOT=${CMAKE_SOURCE_DIR})
 
 # The key's contract with N1's key, sections_digest.
 pld_test(pld_scene_key_contract_test SOURCES tests/key_contract_test.cpp DEPS pld_scene_key_contract)
@@ -57,8 +58,8 @@ function(pld_scene_kit target)
 endfunction()
 pld_test(pld_scene_corpus_test SOURCES tests/corpus_test.cpp tests/reads_test.cpp tests/generators_test.cpp
   tests/opening_test.cpp tests/carry_test.cpp tests/pin_traffic_test.cpp tests/redraw_slot_scene_test.cpp
-  tests/linear_path_scene_test.cpp tests/presence_test.cpp tests/shutter_opening_test.cpp tests/frame_block_test.cpp tests/runs3_test.cpp tests/still_test.cpp tests/layers_test.cpp tests/world_test.cpp tests/time_changes_test.cpp tests/shaders_test.cpp tests/around_test.cpp
-  tests/copies_test.cpp
+  tests/linear_path_scene_test.cpp tests/presence_test.cpp tests/shutter_opening_test.cpp tests/frame_block_test.cpp tests/runs3_test.cpp tests/density_test.cpp tests/still_test.cpp tests/layers_test.cpp tests/world_test.cpp tests/time_changes_test.cpp tests/shaders_test.cpp tests/around_test.cpp tests/footage_test.cpp
+  tests/copies_test.cpp tests/sky_picture_test.cpp tests/finish_test.cpp tests/own_times_test.cpp
   DEPS pld_scene pld_scene_key_contract pld_ir_build)
 pld_scene_kit(pld_scene_corpus_test)
 

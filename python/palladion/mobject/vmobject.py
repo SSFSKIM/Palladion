@@ -327,10 +327,11 @@ class VMobject(VectorFamily, Mobject):
     tolerance_for_point_equality = 1e-6
     _breaks: tuple[int, ...] = ()  # point offsets of explicit pen lifts, even at coincident anchors
     expression_points = False  # a class whose points are expressions sets it (AD6)
+    _bent = None  # what bends it, a part of a rig (`rig.figure.Bent`): its outline is then a `LinearPath`, and its edits its node's
 
     def __init__(self, fill_color=None, fill_opacity=None, stroke_color=None, stroke_opacity=None,
                  stroke_width=None, *, color=None, cap_style=None, joint_type=None, z_index=0, blend: str = "normal",
-                 shadow=None, glow=None, key: str | None = None, expression_points: bool | None = None):
+                 brightness=1, shadow=None, glow=None, key: str | None = None, expression_points: bool | None = None):
         """Paint not given is the current theme's (Manim's defaults in the default theme:
         white, no fill, strokes of width 4 at full opacity, mitred at a limit of 10 with
         butt caps, as Cairo leaves them; `cap_style="round"` and `joint_type="round"` round
@@ -356,7 +357,7 @@ class VMobject(VectorFamily, Mobject):
                           stroke_opacity)
         if z_index:
             self.z_index = z_index
-        self._first_effects(shadow, glow, blend)
+        self._first_effects(shadow, glow, blend, brightness)
         self._unlowered = True  # its node is given the points once, when they are made
         try:
             self.generate_points()
@@ -451,7 +452,7 @@ class VMobject(VectorFamily, Mobject):
         edit of where and how it stands is the node's."""
         if _IN_CALL and CALL.get() is not None:
             return False
-        return not self.node.is_unturned() and not numbers(self.node)
+        return self._bent is not None or not self.node.is_unturned() and not numbers(self.node)
 
     def _seen(self, a: np.ndarray) -> tuple:
         """Rows of the path's outline (`_outline`) where its node puts them, as a point group."""
@@ -460,7 +461,10 @@ class VMobject(VectorFamily, Mobject):
     @property
     def _outline(self) -> np.ndarray:
         """The points the path's own edits build on, and the coordinates `_local` gives a point of the scene in: its own
-        where its node turns or sizes it by a value, else the points as they read."""
+        where its node turns or sizes it by a value, else the points as they read. Of a part of a rig that bends, those of
+        the pose at this line."""
+        if self._bent is not None:
+            return self._bent.posed(self)
         if not self._live:
             return self._points
         return self._pts.view(Vector) if self._pts.dtype == object else self._pts
@@ -532,6 +536,9 @@ class VMobject(VectorFamily, Mobject):
         paint and its key, and all that refers to it does."""
         _guard_edit(self)
         if not self._expression_path:
+            if self._bent is not None:
+                raise TypeError(f"{self!r} bends with the figure it is a part of, and its outline is drawn from that: change it before "
+                                "it is put on the figure")
             if type(self.node) is not Path:
                 raise TypeError(f"{type(self).__name__}: its outline is the build's own ({type(self.node).__name__}), which no "
                                 "points of values can be: give them to a VMobject")
@@ -730,6 +737,8 @@ class VMobject(VectorFamily, Mobject):
         if "_unlowered" in self.__dict__:
             return
         _guard_edit(self)
+        if self._bent is not None:
+            self._follow_values()  # which says why not
         node = self.node
         verbs, points = self._lower()
         if isinstance(node, ExprPath):
