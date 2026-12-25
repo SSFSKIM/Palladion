@@ -255,12 +255,17 @@ std::uint32_t units_each(U width, U height) {
   return U(std::bit_floor(std::clamp<A>(kSamples * kRows / std::max<A>(A(width) * height, 1), 1, 64 * kRows)));
 }
 std::vector<U> parts_of(U width, U height, U samples) {
-  constexpr U kNodes = 8;  // some 0.1 s of an L4 in a room
-  const U each = std::max(units_each(width, height) * kNodes / kRows, 1u);
+  constexpr U kSums = 8;
+  const U each = units_each(width, height), all = (std::max(samples, 4u) * kRows + each - 1) / each;
   std::vector<U> out;
-  for (U n = each; n < samples; n += each) out.push_back(n);
-  out.push_back(samples);
+  for (U n = kSums; n < all; n += kSums) out.push_back(n);
+  out.push_back(all);
   return out;
+}
+
+U at_once(U width, U height, A limit) {
+  const A sums = limit / 4 * 3 / (A(width) * height * (2 * kQuarters + kTold));  // the rest is for the scene's structures
+  return U(std::clamp<A>(sums, 1, 3) - 1);  // two keep the card busy: a part is long
 }
 
 std::string refusal(const scene::FrameDescription& d) {
@@ -296,7 +301,7 @@ std::vector<std::shared_ptr<const rays::Casters>> Things::all() const {
   return out;
 }
 
-NodeRef add_view(GraphBuilder& b, const scene::FrameDescription& d, const Things& things, const std::vector<Input>& formulas, U width, U height, U samples) {
+NodeRef add_view(GraphBuilder& b, const scene::FrameDescription& d, const Things& things, const std::vector<Input>& formulas, U width, U height, U samples, U sums) {
   const auto scene = [&](const std::shared_ptr<const rays::Casters>& c) { return c ? std::vector{Input::of(rays::add_scene(b, *c))} : std::vector<Input>{}; };
   if (!things.seen) throw std::invalid_argument("ALL_LIGHT_UNSUPPORTED: a frame whose 3D shows no surface");
   const auto seen = scene(things.seen), casters = scene(things.casters.opaque), veils = scene(things.casters.translucent);
@@ -304,7 +309,7 @@ NodeRef add_view(GraphBuilder& b, const scene::FrameDescription& d, const Things
   const bool shown = shows_some(*d.scene3);
   const ir::Hash through = taken_by(*d.scene3).hash;
   std::vector<Input> before;
-  for (U first = 0; first < all; first += each)
+  for (U first = 0, k = 0; first < all && k < std::max(sums, 1u); first += each, ++k)
     before = {Input::of(b.add(kLightSum,
                               {Value::of(d.view->hash), Value::of(d.scene3->hash), Value::u32(steps / 2), Value::of(through), Value::boolean(shown), Value::u32(first), Value::u32(std::min(each, all - first))},
                               {formulas, seen, casters, veils, before}))};

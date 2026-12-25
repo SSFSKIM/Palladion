@@ -35,9 +35,12 @@ inline constexpr char kSumForm[] = "traced.sum.v1";
 /// size: about a million paths, some 10 ms of an L4 in a room.
 inline constexpr std::uint32_t kRows = 16;
 std::uint32_t units_each(std::uint32_t width, std::uint32_t height);
-/// How many samples a pixel a sum of so many has after each of its parts, rising: each part is a work of its own (source/sums.h),
-/// short enough for others to come between. Where it is cut changes no byte.
+/// How many sums, each made from the one before, a picture of so many samples a pixel has after each of its parts, rising: each part is
+/// a work of its own (source/sums.h), short enough for others to come between. Where it is cut changes no byte.
 std::vector<std::uint32_t> parts_of(std::uint32_t width, std::uint32_t height, std::uint32_t samples);
+/// How many parts may be on their way at once (the job's window), where the store of products holds `limit` bytes: each has its sum in
+/// it beside the one that the first goes on from. 0: there is no room for one. With more than it holds, sums would be made again.
+std::uint32_t at_once(std::uint32_t width, std::uint32_t height, std::uint64_t limit);
 
 /// Why a frame can't be drawn so yet, or "".
 std::string refusal(const scene::FrameDescription&);
@@ -49,10 +52,10 @@ struct Things {
   static Things of(const std::shared_ptr<const scene::FrameDescription>&, std::function<std::size_t(const ir::Hash&)> mesh_bytes);
   std::vector<std::shared_ptr<const rays::Casters>> all() const;  // `seen` first: of a regions::Producers' rays it is the first scene
 };
-/// The view with `samples` a pixel, rounded up to four at least. `formulas`: the surfaces given as a formula, as
+/// The view with `samples` a pixel, rounded up to four at least, of which `sums`: the first so many of its sums alone. `formulas`: the surfaces given as a formula, as
 /// graph::formula_surfaces adds them. None where the frame shows no surface.
 graph::NodeRef add_view(graph::GraphBuilder&, const scene::FrameDescription&, const Things&, const std::vector<graph::Input>& formulas, std::uint32_t width, std::uint32_t height,
-                        std::uint32_t samples);
+                        std::uint32_t samples, std::uint32_t sums = ~0u);
 
 /// After view3d's and rays' kinds. Vulkan with rays alone.
 void register_traced(graph::Registry&);

@@ -115,6 +115,8 @@ struct TodayRoots {
   /// Not 0: the 3D is drawn with all of its light, by so many samples a pixel over the whole shutter (cpp/render/traced), in one
   /// view that `traced` adds. The frame is then described with all_light, and none of what stands for that light is asked for.
   std::uint32_t samples = 0;
+  /// Of its sums, the first so many: a part of the picture, which nobody is shown (cpp/render/source/sums.h). ~0: all of them.
+  std::uint32_t sums = ~0u;
   std::function<NodeRef(GraphBuilder&, const std::vector<Input>& formulas)> traced{};
 };
 

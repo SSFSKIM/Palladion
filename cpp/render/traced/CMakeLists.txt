@@ -5,3 +5,8 @@ pld_library(pld_render_traced SOURCES src/traced.cpp
 add_executable(pld-traced-frames tests/frames_main.cpp)
 target_link_libraries(pld-traced-frames PRIVATE pld_render_traced pld_package_source pld_loop_engine pld_loop_outputs pld_loop_fused_outputs pld_loop_sinks pld_view3d_raster_outputs pld_view3d)
 set_target_properties(pld-traced-frames PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin")
+# A small film's frames through the frame loop, however their sums are made.
+pld_test(pld_render_traced_frames_gpu_test SOURCES tests/frames_gpu_test.cpp DEPS pld_render_traced pld_package_source pld_loop_engine pld_loop_outputs
+  pld_loop_fused_outputs pld_loop_sinks pld_view3d_raster_outputs pld_view3d pld_ir_build pld_eval pld_gpu_testkit LABELS gpu)
+target_include_directories(pld_render_traced_frames_gpu_test PRIVATE "${CMAKE_SOURCE_DIR}/cpp/eval/tests")
+set_tests_properties(pld_render_traced_frames_gpu_test PROPERTIES TIMEOUT 600)
