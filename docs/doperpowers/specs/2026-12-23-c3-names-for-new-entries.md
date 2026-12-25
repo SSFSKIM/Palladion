@@ -159,7 +159,7 @@ air = P.ShaderVolume("air.slang")                                               
 waves = P.ShaderVolume("waves.slang", size=(18, 8, 3), unlit=True, moments=8, detail=.5, casts_shadows=True)
 ```
 
-Of every shader's constructor only its own parameters are taken; any other keyword is a value of the shader's (of a `ShaderVolume` also where the name is one that means nothing on a gas), and one named as a parameter goes into `values={...}`.
+Of every shader's constructor only its own parameters are taken; any other keyword is a value of the shader's (of a `ShaderVolume` also where the name is one that means nothing on a gas), and one named as a parameter goes into `values={...}`. **Where an author's names and ours share a call, the author's win:** a keyword that the shader declares as a field is that field, also when a word of ours comes to bear the same name later. Only where `values={...}` already gives the field is the keyword ours.
 
 **Footage** (2026-12-25, for C7, which builds it; [the page](2026-12-25-footage.md)).
 
@@ -331,5 +331,13 @@ steps = P.Copies(P.Mark(sole, on=sand), prints)
 - `P.Mark(what, on=)`: `what` is a drawing, a paint, a curve in space or a rule of the place. It lies where its thing stands at the line that adds it, and goes along from there. `sheer=True` changes only what it states and lets the rest through; `blend=` is C2's. An animation of a drawing (`Create`, `Write`) given to its mark is the drawing's. `P.Mesh.from_samples(..., sliding=True)` says that the points slide through the material.
 
 **A point of light** (2026-12-25, for C4's glare; not built). `P.PointSource(at, strength=1, color=)`, in space and on drawings: a star, a far lamp, a spark, a welding arc. It is as bright in the picture however near the camera is. `strength=1` is the brightest that stays a point, above that the camera's glare shows; `color=P.color_of(temperature=5800)` goes there. It lights nothing: a lamp stands beside it. `P.Star` is Manim's shape.
+
+**A value through stops** (2026-12-25; C3 builds it for the 52nd from C5-cinematic-3d's first form). `view.distance = P.stops({0: 42, 1.2: 43, 3.2: 82, 8: 53}, ratio=True)` is what a shot is, second by second: a value for whatever takes one, copies' formulas included; numbers, points and colours. It never swings past a stop, starts and ends at rest, and a stop outside the shot makes it begin or end in motion. Seconds are the film's, as in `.at(...)`; `time=` is another clock. `ratio=True` goes by equal factors, for a distance or a size.
+
+**A window as a view** (2026-12-25, C7 builds it). `P.View(window, width=5)`: an outline without a fill is a window, which isn't in its own picture and gives the view its shape, so `P.Circle` is a round magnifier; anything else is a thing, shown in the rectangle of its box. `window.animate.move_to(...)` moves what is seen.
+
+**The camera's finish as one word** (2026-12-25, C4). `scene.camera.vignette = 1` darkens the corners as is usual; `scene.camera.finish = "film"` is the whole set and `None` takes it off, single words after it changing it. A camera move in a 3D scene for which nobody says a length takes one by its size. Named lights, if they come, are `P.Scene(light="evening")`, "day" being what stands without a word.
+
+**Clouds** (2026-12-25, C12-densities builds them). `P.Cloud("cumulus", at=, width=, density=1, age=1, wind=, seed=)`; "congestus" and "cumulonimbus" beside it. `at` is the middle of its base; `age` goes from 0, nothing yet, over 1, full grown, to 2, gone. A sky of many is a loop, later `P.Copies`.
 
 **Outputs** (P3, PQ) are chosen on the command line and not in the script: the same film can be made both ways. What a script says about it is a colour outside sRGB.
