@@ -102,10 +102,10 @@ uint placesOrArea(uint cov, uint places) {
 // of its fragments. Both of encoded values as in a flat drawing, or with LIGHT of light.
 uint4 partly(Drawn d, uint4 below, uint cov) {
 #ifdef LIGHT
-  const uint4 above = blend(d.mode,below,d.color);
+  const uint4 above = blend<true>(d.mode,below,d.color);
   return cov >= 65536u ? above : cov == 0u ? below : fixedOfLight(lerp(lightOfFixed(below),lightOfFixed(above),float(cov)*(1.0f/65536.0f)));
 #else
-  return blend(d.mode,below,scaled(d.color,cov));
+  return blend<true>(d.mode,below,scaled(d.color,cov));
 #endif
 }
 #ifdef LIGHT

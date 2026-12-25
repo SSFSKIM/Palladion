@@ -517,8 +517,8 @@ void fineTiles(uint3 group : SV_GroupID, uint lid : SV_GroupIndex) {
       const Drawn d = solidOf(sColor[s],sKeep[s],0u);
       uint points = 15u;
       if (((visible>>s)&1u) == 0u) {
-        if (complex) fragments.applyAll(d);
-        if (!complex || kLight) colour = blend(d.mode,colour,d.color);
+        if (complex) fragments.applyAll<true>(d);
+        if (!complex || kLight) colour = blend<true>(d.mode,colour,d.color);
 #ifdef LIGHT
         if (d.replaces()) uneven.sum = 0u;
 #endif
@@ -529,7 +529,7 @@ void fineTiles(uint3 group : SV_GroupID, uint lid : SV_GroupIndex) {
         colour = partly(d,colour,sSlotArea[at]);
 #endif
         ++at;
-        fragments.apply(mask,d);
+        fragments.apply<true>(mask,d);
         points = pointsOf(mask);
       } else {
         const uint v = sSlotA[at++];

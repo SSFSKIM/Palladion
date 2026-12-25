@@ -13,6 +13,7 @@
 
 #include "palladion/eval/resources.h"
 #include "palladion/render/regions/counters.h"
+#include "palladion/scene/description.h"
 
 namespace palladion::render::view3d {
 namespace {
@@ -153,6 +154,31 @@ void write(const schema::MeshData& mesh, const Metadata& layout, std::span<std::
   if (auto* counts = regions::CounterScope::current()) counts->mesh_upload_bytes += dst.size();
 }
 
+// scene::sky_box, as the MeshData that it would be: its faces wind for who stands inside.
+std::span<const std::uint8_t> sky_box() {
+  static const flatbuffers::DetachedBuffer bytes = [] {
+    std::vector<double> at;
+    for (int k = 0; k < 8; ++k)
+      for (int a = 0; a < 3; ++a) at.push_back(k >> a & 1 ? 1 : -1);
+    std::vector<uint32_t> corners;
+    for (uint32_t a = 0; a < 3; ++a)
+      for (uint32_t side = 0; side < 2; ++side) {
+        // The two other axes in their turn, so that u x v is this one's way; seen from its far end they wind the other way round.
+        const uint32_t u = 1u << (a + 1) % 3, v = 1u << (a + 2) % 3, on = side << a;
+        const uint32_t face[2][6] = {{on, on | u, on | u | v, on, on | u | v, on | v}, {on, on | u | v, on | u, on, on | v, on | u | v}};
+        corners.insert(corners.end(), face[side], face[side] + 6);
+      }
+    flatbuffers::FlatBufferBuilder b;
+    const auto positions = b.CreateVector(at);
+    const auto indices = b.CreateVector(corners);
+    schema::MeshDataBuilder mesh(b);
+    mesh.add_positions(positions), mesh.add_indices(indices);
+    b.Finish(mesh.Finish());
+    return b.Release();
+  }();
+  return {bytes.data(), bytes.size()};
+}
+
 const std::string kLayout = "view3d.mesh.packed";
 constexpr std::uint32_t kVersion = 3;
 
@@ -181,6 +207,7 @@ class Loader final : public loop::ResidentLoader {
 
  private:
   std::span<const std::uint8_t> bytes(const ir::Hash& id) const {
+    if (id == scene::sky_box()) return sky_box();
     return resources_ ? resources_(id) : std::span<const std::uint8_t>{};
   }
   const ResourceFn resources_;

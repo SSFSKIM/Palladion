@@ -814,8 +814,7 @@ void record(RecordContext& c, const Member& member, std::span<const Placed> orde
     case ShapesUnder: return record_shapes(c, c.pipelines[DrawShape], c.pipelines[DrawShapeCopies], 0, steps, width, height, false, 1);
     case BuildGlass:
       if (!glassy) {
-        const gpu::Attachment extent{.use = 10, .discard = true, .store = false};
-        if (auto* e = c.list.render(c.pass, {&extent, 1}, {})) e->end();
+        if (auto* e = c.list.render(c.pass, {&raster_step::kOverOpaque, 1}, {})) e->end();
         return;
       }
       return glass_step::record_build(c, images_step::of_draws(c.pipelines, GlassStep), c.pipelines[GlassStep + 1], view, part(view, steps).step, room, blends_films(c.frame));
@@ -1060,7 +1059,7 @@ void record(RecordContext& c, const Member& member, std::span<const Placed> orde
   }
   // The picture's.
   Push p;
-  p.flags = f.view() << 8 | 1 | (under ? kUnder : 0) | overlays << 16;
+  p.flags = f.look() << 8 | 1 | (under ? kUnder : 0) | overlays << 16;
   if (glassy) p.flags |= (display_glass(c.frame) ? kDisplayGlass : 0) | (one ? kSharpOne : 0);
   for (const auto& [s, to] : {std::pair{Tables, &p.tables}, {Values, &p.params}, {Refs, &p.views}, {Lists, &p.lists}, {Kinds, &p.kinds}, {Queue, &p.queue}}) *to = address(SlotRef::own(s));
   p.overlays = p.views + overlay_refs;
@@ -1317,17 +1316,21 @@ float depth_range(const scene::View& view, U step) {
 std::array<U, 2> shutter_steps(U steps) { return {part(0, steps).step, part(1, steps).step}; }
 std::uint32_t most_margin(std::uint32_t height) { return tiles((128 * height + 1079) / 1080) * kTile; }
 
-bool shutter_draws(const scene::FrameDescription& d, U width, U height) {
-  if (!d.scene3 || !d.view || !width || !height || d.scene3->draw_count + d.scene3->cards.size() > kCodedDraws) return false;
-  if (!d.scene3->densities.empty()) return false;  // what lies in the air before a thing at a moment is not asked there yet
+std::string shutter_refuses(const scene::FrameDescription& d, U width, U height) {
+  if (!d.scene3 || !d.view || !width || !height) return "it has no 3D";
+  if (const std::size_t n = d.scene3->draw_count + d.scene3->cards.size(); n > kCodedDraws)
+    return "it has " + std::to_string(n) + " things in 3D, and at most " + std::to_string(kCodedDraws) + " are told apart (copies of one thing count once)";
+  // What lies in the air before a thing at a moment is not asked there yet.
+  if (!d.scene3->densities.empty()) return "it has light or mist in the air, which isn't looked up in two views yet";
   const U margin = most_margin(height);
   // Every pixel may be listed then, 256 to a group of one dispatch.
-  if (d.overlay.size() > 1 && Address(width) * height > Address(65535) * 256) return false;
-  if (width > 32768 || height > 32768 || Address(tiles(width + 2 * margin)) * tiles(height + 2 * margin) > 65535) return false;
-  return true;
+  if (d.overlay.size() > 1 && Address(width) * height > Address(65535) * 256) return "the picture is too large under 2D that changes while the shutter is open";
+  if (width > 32768 || height > 32768 || Address(tiles(width + 2 * margin)) * tiles(height + 2 * margin) > 65535) return "the picture is too large";
+  return "";
 }
+bool shutter_draws(const scene::FrameDescription& d, U width, U height) { return shutter_refuses(d, width, height).empty(); }
 
-ShutterData::ShutterData(std::shared_ptr<const FrameData> data, bool wide) : view(std::move(data)) {
+ShutterData::ShutterData(std::shared_ptr<const FrameData> data, bool wide, bool glows) : view(std::move(data)) {
   const auto& f = *view;
   const auto& v = f.view3d;
   const U views = v.steps3d == 3 ? 1 : kViews;
@@ -1343,6 +1346,7 @@ ShutterData::ShutterData(std::shared_ptr<const FrameData> data, bool wide) : vie
     if (views > 1) motions[k] = std::move(both[k]);
     const auto holds = [&](U draw) { return views == 1 ? !poses.draws[draw].count : still(motions[k][draw]); };
     const ClipOf clip(*f.source, f.width, f.height, p.step);
+    const double reach = glows && k == 0 ? std::max(p.at, 1 - p.at) / (p.end - p.begin) : p.reach();
     const auto longest_of = [&](const regions::Box& box, const float (&to)[16], U draw) {
       longest = std::max(longest, longest_way(box, to, f.width, f.height, [&](double x, double y, double z) {
         double most = 0;
@@ -1353,7 +1357,7 @@ ShutterData::ShutterData(std::shared_ptr<const FrameData> data, bool wide) : vie
         }
         const auto& end = motions[k][draw].end;
         const auto a = shift(end[0][0], end[0][1], end[0][2], x, y, z), b = shift(end[1][0], end[1][1], end[1][2], x, y, z);
-        return std::max(std::fabs(b[0] - a[0]), std::fabs(b[1] - a[1])) * p.scale * p.reach();
+        return std::max(std::fabs(b[0] - a[0]), std::fabs(b[1] - a[1])) * p.scale * reach;
       }));
     };
     for (U draw : v.list->order) {

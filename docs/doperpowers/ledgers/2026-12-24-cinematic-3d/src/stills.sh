@@ -1,0 +1,5 @@
+#!/bin/bash
+# stills.sh <host> <shot> <frame> <scale> <samples> <variants...>: one frame of each variant, on one sheet frames/<shot>-stills-<frame>.jpg
+H=$1; S=$2; F=$3; SC=$4; SM=$5; shift 5; K=""; TH=""; [ "$H" = l40s ] && { K="flock look.lock"; TH="-t 3"; }; cd "$(dirname "$0")"; rsync -a --exclude __pycache__ ./ $H:cin3d/src/
+ssh $H "cd ~/cin3d; [ -f env.sh ] && . ./env.sh; for v in $*; do $K timeout 400 nice -n 10 blender-5.2.6-linux-x64/blender -b --factory-startup --disable-autoexec -noaudio $TH -P src/run.py -- $S --v \$v --f $F --scale $SC --samples $SM --still --out exr/stills/$S-$F/\$v 2>&1 | grep -E '^FRAME|Error:|line [0-9]'; mkdir -p exr/stills/$S-$F/all; mv exr/stills/$S-$F/\$v/*.exr exr/stills/$S-$F/all/\$v.exr; done; venv/bin/python src/finish.py exr/stills/$S-$F/all png/stills/$S-$F bloom=.08 halation=.03 vignette=.2 $FIN"
+mkdir -p ../frames/stills/$S-$F; rsync -a $H:cin3d/png/stills/$S-$F/ ../frames/stills/$S-$F/; cd ..; L=""; for v in $*; do L="$L frames/stills/$S-$F/$v.png"; done; venv/bin/python sheet.py frames/$S-stills-$F.jpg 4 640 $L; echo SHEET

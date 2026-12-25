@@ -566,7 +566,7 @@ std::shared_ptr<CardPictures> read_cards(const scene::FrameDescription& d, U wid
       Affine wider = to;
       wider[4] += before[0], wider[5] += before[1];
       const int across = int(std::ceil(reach->hi[0])) + before[0], down = int(std::ceil(reach->hi[1])) + before[1];
-      auto view = out->layers.lay(content, wider, 1, across, down, resources, cells);
+      auto view = out->layers.lay(content, wider, 1, coverage2d::fine_frame(width, height), across, down, resources, cells);
       if (!view) continue;
       if (!view->parts.empty()) out->contents.push_back(content);
       o = read_kept(std::move(view), to, U(across), U(down));

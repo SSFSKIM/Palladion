@@ -429,8 +429,8 @@ void fineTiles(uint3 group : SV_GroupID, uint lid : SV_GroupIndex) {
       buf ^= 1u;
     }
     if (complex) {
-      if (mask) fr.apply(M,one);
-      else if (cov!=0u) fr.applyAll(one);
+      if (mask) fr.apply<true>(M,one);
+      else if (cov!=0u) fr.applyAll<true>(one);
 #ifdef LIGHT
       if (cov == 65536u && one.replaces()) uneven.sum = 0u;
       else uneven.add(cov);
