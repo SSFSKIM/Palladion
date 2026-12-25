@@ -84,7 +84,8 @@ class Nets:
 class Lying:
     """A path of a figure as that was drawn: `M`, `t` take its coordinates to the figure's, and `verbs`, `points` are its outline in
     the latter, None where it has no plain one. What has the same `body` is one body; `one` names the drawing it belongs to, of
-    several that are seen in turn; `sheet` the way it is bent (`Posed._sheet`), None for what a joint carries whole."""
+    several that are seen in turn; `sheet` the way it is bent (`Posed._sheet`), None for what a joint carries whole; `throws`: a shadow; `turns`: all drawings seen in
+    turn that it is on, those of the figure's own holders too, each after what it is one of."""
 
     path: object
     by: object
@@ -95,6 +96,9 @@ class Lying:
     t: np.ndarray
     verbs: np.ndarray | None
     points: np.ndarray | None
+    throws: bool = True
+    turns: tuple = ()
+
 
 def lying(path, number: Callable | None = None) -> Lying | None:
     """How a path lies on the figure that moves it; None for one that is on none. `number`: how the values are read that it has of its
@@ -105,29 +109,31 @@ def lying(path, number: Callable | None = None) -> Lying | None:
     from .parts import Carried, map_of
     from .posed import Posed
 
-    ones, held, by, bent, top = [], None, None, getattr(path, "_bent", None), path
+    ones, turns, held, by, bent, top, found = [], [], None, None, getattr(path, "_bent", None), path, False
     while (top := owner_of(top)) is not None:
+        if isinstance(top, One):
+            turns.append((id(owner_of(top)), id(top)))
+        if found:  # what is above it says only when it is seen
+            continue
         if isinstance(top, One):
             ones.append(id(top))
         elif bent is None and isinstance(top, Carried):
             held = top
         elif isinstance(top, Posed):
-            by = top
-            if held is not None or bent is not None and bent.by() is top:
-                break
+            by, found = top, held is not None or bent is not None and bent.by() is top
     if by is None:
         return None
     node, plain = path.node, not isinstance(path.node.points, tuple)
     if bent is not None:
-        body, sheet = by._lies(bent.how)
+        (body, sheet), throws = by._lies(bent.how), by._throws(path)
         points, M, t = np.asarray(node.terms[0][0], float), bent.M, bent.t
-        return Lying(path, by, (id(by), body), tuple(ones), sheet, M, t, node.verbs, points @ M.T + t)
+        return Lying(path, by, (id(by), body if throws else ("behind", body)), tuple(ones), sheet, M, t, node.verbs, points @ M.T + t, throws, tuple(turns))
     M, t = map_of(path, held or by, number=number)
     if held is not None:  # where the joint stood as the figure was drawn
         turn = np.linalg.inv(held._Mi)
         M, t = turn @ M, turn @ t + np.array(by._rest(held._joint.name))
     points = np.asarray(node.points, float).reshape(-1, 2) @ M.T + t if plain else None
-    return Lying(path, by, (id(by), held and held._joint.name), tuple(ones), None, M, t, node.verbs if plain else None, points)
+    return Lying(path, by, (id(by), held and held._joint.name), tuple(ones), None, M, t, node.verbs if plain else None, points, turns=tuple(turns))
 
 
 def at_rest(core, node, made: dict) -> RestMesh | None:

@@ -265,6 +265,10 @@ class Posed(Posable, Layer):
         """Whether a path of it is rounded by itself, in light, on the body it belongs to."""
         return True
 
+    def _throws(self, path) -> bool:
+        """Whether a path of it throws a shadow, in light. What throws none is a body by itself."""
+        return True
+
     # What bends the paths of it, for light and for paints on them (`sheet`).
     def _lies(self, how) -> tuple:
         """Of what is bent by `how` (`parts.Bent`): the body it belongs to, and the name of the way it is bent."""

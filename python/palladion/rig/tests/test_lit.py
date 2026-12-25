@@ -397,3 +397,15 @@ def test_what_grows_on_a_figure_is_lit_as_what_it_grows_to() -> None:
     s.add(arm)
     s.play(v.animate.set_value(1), P.Act(arm, {1: {"b": 40 * D}}))
     assert as_written(lambda: len(paints(arm)), scene=s) == 2
+
+
+def test_a_hand_of_several_drawings_lies_where_its_joint_was_drawn_and_only_the_one_that_is_seen_throws_a_shadow() -> None:
+    r = Rig(joints={"hips": (0, 0), "chest": (0, 1), "shoulder": (.4, 1), "hand": (.4, .2)}, chains={"body": "hips chest", "arm": "chest shoulder hand"})
+    r.add(Limb(width=(.9, .8), color=P.RED, key="coat"), on="body")
+    hands = {n: P.Circle(size, key=n, fill_opacity=1).move_to((.4, .2, 0)) for n, size in (("open", .2), ("fist", .15))}
+    r.add(P.Drawings({"open": P.VGroup(hands["open"], P.Dot((.4, .3, 0), radius=.03)), "fist": hands["fist"]}), on="hand", name="hand drawing")
+    r.set_pose({"shoulder": 1.0})
+    on = {n: lying(h) for n, h in hands.items()}
+    assert all(o.by is r and np.allclose(o.points.mean(0), (.4, .2), atol=.02) for o in on.values())
+    assert on["open"].turns[0][0] == on["fist"].turns[0][0] and on["open"].turns != on["fist"].turns
+    assert _shaded(r.set_light(P.Lamp((3, 3)))) == [{"coat": {"open", "fist"}, "open": set(), "fist": set()}]
