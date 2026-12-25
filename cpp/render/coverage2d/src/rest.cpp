@@ -61,7 +61,7 @@ uint32_t Nets::add(const scene::Rest& rest, const scene::Affine2d& px, int width
     const double ax = t.at[0][0], ay = t.at[0][1];
     const double bx = (t.at[2][1] - ay) / area, by = (ax - t.at[2][0]) / area, cx = (ay - t.at[1][1]) / area, cy = (t.at[1][0] - ax) / area;
     t.l1 = {bx, by, -(bx * ax + by * ay)}, t.l2 = {cx, cy, -(cx * ax + cy * ay)};
-    now += .5 * std::fabs(area), turns[area < 0] += std::fabs(area);
+    now += .5 * std::fabs(area), turns[area < 0] += std::fabs(before);
     if (std::fabs(before) > 0) {  // J takes the triangle at rest to its place in pixels
       const double ux = t.rest[1][0] - t.rest[0][0], uy = t.rest[1][1] - t.rest[0][1], vx = t.rest[2][0] - t.rest[0][0], vy = t.rest[2][1] - t.rest[0][1];
       std::array<double, 2> jx, jy;

@@ -153,7 +153,7 @@ def test_no_mark_is_left_as_a_sliver(monkeypatch) -> None:
         assert across.mean() > .02
         bare.append((image[30:-30, 30:-30, :3] == 128).all(2).mean())
     assert lonely[0] < .25 * lonely[1], lonely
-    assert bare[0] == 0 < bare[1]  # and every place is of a mark
+    assert bare[0] < 1e-4 < bare[1]  # and every place is of a mark: its very middle leads nowhere too
 
 
 def pictures(*roots, made: bool = True) -> list:

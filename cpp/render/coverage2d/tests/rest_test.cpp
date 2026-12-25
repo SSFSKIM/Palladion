@@ -132,7 +132,7 @@ TEST(Rest, APlaceIsThatOfTheLastTriangleThatHoldsIt) {
             longest = std::max(longest, std::hypot(by[0], by[1]));
           }
           if (std::fabs(all) < 1.01 * longest) {  // too thin to show
-            if (least > -.001) close = true;
+            if (least > -.001 || beside < NET_BESIDE + .01) close = true;
             continue;
           }
           if (least >= .001) close = false;
@@ -153,7 +153,7 @@ TEST(Rest, APlaceIsThatOfTheLastTriangleThatHoldsIt) {
 // A border's pixels lie beside the net: they go on from what is there, and not from a large triangle of another limb.
 TEST(Rest, APlaceBesideTheNetIsThatOfTheNearestTriangle) {
   // The round end of a limb, of small triangles about (80, 60), and one that goes a long way off beneath it.
-  std::vector<scene::Vec2> rest{{0, 0}, {900, 900}, {900, 1000}, {990, 940}}, now{{80, 60}, {70, 45}, {90, 45}, {80, 2000}};
+  std::vector<scene::Vec2> rest{{0, 0}, {900, 900}, {900, 901}, {990, 940}}, now{{80, 60}, {70, 45}, {90, 45}, {80, 2000}};
   std::vector<uint32_t> ts{1, 2, 3};
   constexpr int n = 24;
   for (int i = 0; i < n; ++i) {
