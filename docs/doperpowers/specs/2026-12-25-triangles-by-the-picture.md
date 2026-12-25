@@ -1,0 +1,53 @@
+# Triangles by the picture
+
+Step 7a.3 of the [3D picture's design](2026-12-24-c12-3d-picture-design.md); row 5 of [dense shapes](../ledgers/2026-12-25-dense-shapes.md). By `gpu-driven-rendering`, 2026-12-25. Status: **a design to be tried, nothing built.** First user: `C5-water`'s open sea.
+
+## What it is for
+
+An author who writes a surface as a formula states today how many points it has. Too few, and a wave near the camera is a fold; "a grid with too few rows where the camera looks" cost the storm three hours, since no eye could tell it from bad foam. Too many, and each of them is worked out, drawn and put into the rays' structure in every frame, also where a pixel holds twenty of them. A sheet that reaches to the horizon can't be said at all.
+
+The author should say the formula and its range, and get a smooth surface at any distance, zoom and picture size.
+
+What must be true:
+- **No fold is seen:** the drawn surface is off the formula's by under a quarter of a pixel, and its shading too, so far as triangles are the reason.
+- **No crack** between parts of different fineness, and **no popping** when the camera moves or the shape changes.
+- **The same triangles for raster and rays,** or a surface shadows itself.
+- **A frame is a function of its time and settings.** Nothing is taken over from the frame before. What it depends on beside the scene is the camera and the picture's size.
+- What has a stated `resolution` is drawn as today, to the byte.
+
+## The form
+
+**One number at each place of the surface: how fine it should be there.** `L(u, v)` is a real number; at `L = n` cells are the range divided by `16 * 2^n`. Everything else follows from it.
+
+1. **`L` comes from a small table and the eye.** On a coarse grid over the range (64 x 64 tiles to begin with) the description holds the formula's place and how strongly the surface bends there. Between the grid's points both are mixed evenly, so `L` has no jump in place, and none in time either while the formula has none. `L` rises as the root of the bend, falls with the distance from the eye, and has a floor and a cap in pixels.
+2. **Patches of 16 x 16 cells, a quadtree over (u, v).** A patch is split while the largest `L` inside it is above its own level. The list of patches is part of the frame's description: the processor makes it, so that sizes are known before the frame is recorded and the frame's key covers it.
+3. **Points slide.** A patch's point stands on its own level's grid where `L` is at or above it. Where `L` is lower, the point slides along u or v toward its neighbour in the next coarser grid and has arrived when `L` is a whole level lower; then on toward the one after that. The formula is asked at the place where the point has slid to, once, so points never leave the surface.
+4. **So there are no cracks, without stitching.** A patch that wasn't split has `L` at or below its level everywhere, its edges included. The finer patch beside it computes the same `L` at the same edge, so its points there have slid onto the coarser one's, whatever the difference between the two levels is. The card subtracts a thousandth from `L`, since it computes in 32 bits what the processor compared in 64.
+5. **And there is no popping:** a patch splits at the very moment when its new points still lie on the old ones.
+
+**What a reader sees** is what it sees today: points with place and normal, and indices (posed points, [shapes by samples](2026-12-25-shapes-by-samples.md)). New is that a point's (u, v) no longer follows from its number; what reads u and v (pictures and lines on the surface, materials) takes them from the patch's record and the point's slide.
+
+**Outside the view** patches stay, by the same `L` with the distance alone, so that shadows and mirrors have them. The raster gets the patches inside the view first in the index list and stops there.
+
+**Closed ranges** (a sphere, a tube): a range that closes is known from the table's two ends, and the patches at them take each other's `L`. A pole's row is one point, as today.
+
+**The speed of a point** is the formula at a second moment at the same slid (u, v).
+
+## What is open, and how each is settled
+
+| | Question | Settled by |
+|---|---|---|
+| 1 | How the bend is measured so that small waves in a wide range aren't missed between the table's points | an offline trial before any engine code: the storm's sea, a ripple, a sharp crease, a formula with noise, against a grid 8 times as fine; largest error in pixels, and the number of triangles. The author's word for the smallest detail that matters is the way out if measuring isn't enough |
+| 2 | A formula that reads what only the card has (a texture made in the frame) | the processor takes the range that the texture states for the table, and the author's word for the bend |
+| 3 | What the table costs the processor: 4,225 points, two or three times over, in every frame in which the formula changes | the same trial, by the evaluator of many places at once (`formula_lanes`). Above half a millisecond of a worker it goes to the card, a frame ahead |
+| 4 | How many triangles are left over | the 1.9 million points of the storm's stand-in: a quarter of them would be a gain, near all of them would mean that the author had chosen well |
+| 5 | Jumps in a formula (`where`, `floor`) | cells on both sides of a jump are drawn as today, a wall; the bend is capped, or a jump would take all patches |
+
+It falls if the picture isn't within its quarter of a pixel with fewer points than the grid that a careful author would state, or if a moving camera shows the points sliding.
+
+## In steps
+
+1. The trial (rows 1, 3, 4), as a program outside the engine with pictures in motion.
+2. The table and the patches in the description; the evaluator over patches; readers of u and v. One kind of surface, `resolution="auto"` in the core; `C5-water`'s sheet and three films' surfaces as scenes.
+3. Large ranges, closed ranges, speeds, what lies outside the view.
+4. Whether it becomes what a surface without a stated resolution does: with pictures, by the owner of the words.
