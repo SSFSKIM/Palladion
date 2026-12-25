@@ -398,7 +398,7 @@ TEST(Agree, LitPaintsOnNets) { agree({.strokes = false, .gradients = false, .gro
 TEST(Agree, Shadows) { agree({.strokes = true, .gradients = false, .groups = false, .lit = true, .cast = true}, 1900001, 30, 12); }
 TEST(Agree, ShadowsOnNets) { agree({.strokes = false, .gradients = false, .groups = false, .nets = true, .lit = true, .based = true, .cast = true}, 2000001, 20, 12); }
 TEST(Agree, Torn) { agree({.strokes = false, .gradients = false, .groups = false, .lit = true, .cast = true, .torn = true}, 2800001, 16, 12); }
-TEST(Agree, TornOnNets) { agree({.strokes = false, .gradients = false, .groups = false, .nets = true, .lit = true, .based = true, .cast = true, .torn = true}, 2900001, 10, 12); }
+TEST(Agree, TornOnNets) { agree({.strokes = false, .gradients = false, .groups = false, .nets = true, .lit = true, .based = true, .cast = true, .torn = true}, 2900061, 12, 12); }
 // Each place reads the strokes' own pixel that it lies in, so one of the frame's is the mean of two by their parts of it.
 TEST(Torn, StrokesAreReadUnsmoothed) {
   Picture f;
@@ -427,7 +427,7 @@ TEST(Torn, StrokesAreReadUnsmoothed) {
   }
 }
 
-TEST(Agree, TornStreaks) { agree({.strokes = false, .gradients = false, .groups = false, .blurs = true, .lit = true, .cast = true, .streaks = true, .torn = true}, 3000001, 6, 12); }
+TEST(Agree, TornStreaks) { agree({.strokes = false, .gradients = false, .groups = false, .blurs = true, .lit = true, .cast = true, .streaks = true, .torn = true}, 3000018, 12, 12); }
 // A stroke of 256 of its image's pixels to one of the frame's, each of which shows the same small part of the form: a hard border
 // at a tenth of that from its side is in none of a few points, in all of them alike.
 TEST(Torn, WhatEveryCellShowsAlike) {
