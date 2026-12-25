@@ -657,6 +657,8 @@ public struct Arriving {
     public float3 highlight;  // what the surface mirrors of all lamps, by its own metal and roughness
     public float3 unshaded;   // `rest` as if nothing stood between and each lamp shone on the surface square: a colour of light that
                               // no shadow's edge changes
+    public Amount shine;      // how bright `highlight` is, for a step(): 1 is as bright as a white matte surface square to the strongest lamp,
+                              // and what is polished goes far above
 }
 
 // Five colours by how light a place is, each going over into the next at one of `edges`, within `width` (step()). They are mixed

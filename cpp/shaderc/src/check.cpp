@@ -160,6 +160,7 @@ std::array<std::uint32_t, kArrivingWords> arriving(std::uint32_t k, std::uint32_
   put(kind == 0 ? 0 : kind == 1 ? 1 : 2 * r.unit()), slopes();
   put(kind == 0 ? 0 : kind == 1 ? 1 : r.unit()), slopes();
   light(), light(), light(), light();
+  put(kind == 0 ? 0 : kind == 1 ? 1 : 40 * r.unit() * r.unit()), slopes();
   return words;
 }
 constexpr std::uint32_t kLeastFilm = 360;  // rows of the smallest film
