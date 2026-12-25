@@ -52,6 +52,23 @@ inline std::array<double, 2> stretches(const Nine& m, P2 p) {
   const double s = std::hypot(a + d, b - c), t = std::hypot(a - d, b + c);
   return {0.5 * (s + t), 0.5 * std::fabs(s - t)};
 }
+/// As it is next to `p`: a straight map, in SVG order.
+inline std::array<double, 6> next_to(const Nine& m, P2 p) {
+  const double w = at(row_of(m, 2), p);
+  const P2 q = on(m, p);
+  const double a = (m[0] - m[6] * q.x) / w, b = (m[3] - m[6] * q.y) / w, c = (m[1] - m[7] * q.x) / w, d = (m[4] - m[7] * q.y) / w;
+  return {a, b, c, d, q.x - a * p.x - c * p.y, q.y - b * p.x - d * p.y};
+}
+/// How much larger, at most, it lays down what is shown of it in a frame; 1 at least.
+inline double largest(const Nine& back, int width, int height) {
+  constexpr int kGrid = 20;
+  double large = 1;
+  for (int k = 0; k < (kGrid + 1) * (kGrid + 1); ++k) {
+    const P2 p{double(width) * (k % (kGrid + 1)) / kGrid, double(height) * (k / (kGrid + 1)) / kGrid};
+    if (at(row_of(back, 2), p) > 0) large = std::max(large, 1 / std::max(stretches(back, p)[1], 1e-300));
+  }
+  return large;
+}
 /// What of a polygon lies where `side` isn't below 0. An edge that two polygons share, run through in opposite
 /// directions, is cut at the same point in both.
 inline void cut(std::vector<P2>& q, const Row& side) {

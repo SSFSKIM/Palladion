@@ -59,7 +59,7 @@ Affine inverse(const Affine& m) {
 
 }  // namespace
 
-Reader::Reader(const Paint& paint, bool above_white) : paint_(paint), above_white_(above_white), back_(inverse(paint.from_rest)) {
+Reader::Reader(const Paint& paint) : paint_(paint), back_(inverse(paint.from_rest)) {
   if (paint.net) net_.emplace(*paint.net);
   const auto ramp = [&](const std::vector<Paint::Stop>& stops, Paint::Space space, bool premultiplied) {
     ramps_.emplace_back(stops, space, premultiplied);
@@ -69,7 +69,24 @@ Reader::Reader(const Paint& paint, bool above_white) : paint_(paint), above_whit
   if (paint.kind == Paint::Kind::Field) {
     ramp(paint.stops, paint.space, paint.premultiplied);
   } else {
-    for (const auto& l : paint.form->lights) ramp(l.stops, l.space, l.premultiplied);
+    const Paint::Form& f = *paint.form;
+    for (const auto& l : f.lights) ramp(l.stops, l.space, l.premultiplied);
+    for (const auto& c : f.casters) {
+      const double scale = std::sqrt(std::fabs(c.place[0] * c.place[3] - c.place[1] * c.place[2]));
+      const Affine across = after({scale, 0, 0, scale, 0, 0}, inverse(c.place));
+      for (const Piece& q : c.capsules) {
+        const auto mark = [&](const std::array<double, 4>& m) { return std::array{scale * m[0], scale * m[1], scale * m[2] / q.flat}; };
+        rounds_.push_back({across, c.rise, q.flat, c.alpha, mark(q.from), mark(q.to), scale * q.from[3], scale * q.to[3]});
+      }
+    }
+    for (std::size_t k = 0; k < f.lights.size(); ++k) {
+      const auto& l = f.lights[k];
+      shades_.push_back(-1);
+      if (!(l.shadowed > 0) || rounds_.empty()) continue;
+      const auto same = std::ranges::find_if(shaded_, [&](std::size_t o) { return f.lights[o].far == l.far && f.lights[o].lamp == l.lamp; });
+      shades_.back() = same - shaded_.begin();
+      if (same == shaded_.end()) shaded_.push_back(k);
+    }
   }
 }
 
@@ -165,10 +182,12 @@ Beside Reader::from(const Rgba& c, std::uint32_t k, P2 p) const {
   }
   out.grain = c.b;
   const Paint::Form& f = *paint_.form;
-  if (f.stroke_share == 0) return out;
+  if (f.stroke_share == 0 && shaded_.empty()) return out;
   const auto one = [&](double v) { return f.stroke_reach * (255 * v - 128) / 127; };
   const P2 way{one(c.r), one(c.g)};
-  out.middle = normal(where(k, p + (net_ ? net_->way_now(k, way) : way), rest(k, p) + way));
+  const Where middle = where(k, p + (net_ ? net_->way_now(k, way) : way), rest(k, p) + way);
+  out.middle = normal(middle);
+  out.stroke = middle.now, out.stroke_height = height(middle).h;
   for (double& v : out.middle) v *= f.stroke_share;
   return out;
 }
@@ -212,8 +231,49 @@ double Reader::field(P2 p, const Beside& beside) const {
   return (t - f.from) / (f.to - f.from);
 }
 
-void Reader::states(P2 p, const Beside& beside, std::vector<State>& out) const {
-  out.clear();
+// ---- the shadow of one part on another -------------------------------------------------------------------
+double Reader::Ball::shadow() const { return held(in) * held(wide) * held(on) * held(near); }
+
+// On the way from a place to the light's lamp.
+void Reader::balls(const std::array<double, 3>& p, const Paint::Form::Light& light, std::vector<Ball>& out) const {
+  using V = std::array<double, 3>;
+  const Paint::Form& f = *paint_.form;
+  const auto dot3 = [](const V& a, const V& b) { return a[0] * b[0] + a[1] * b[1] + a[2] * b[2]; };
+  const auto going = [](const V& a, double t, const V& v) { return V{a[0] + t * v[0], a[1] + t * v[1], a[2] + t * v[2]}; };
+  const V way = light.far ? light.lamp : going(light.lamp, -1, p);
+  const double w = std::max(f.shadow_softness, kLeast);
+  for (const Round& c : rounds_) {
+    const P2 q = on(c.across, {p[0], p[1]});
+    const V from{q.x, q.y, (p[2] - c.rise) / c.flat};
+    V to{c.across[0] * way[0] + c.across[2] * way[1], c.across[1] * way[0] + c.across[3] * way[1], way[2] / c.flat};
+    const double length = std::sqrt(dot3(to, to));
+    if (!(length > 0)) {  // the lamp is here, or nowhere
+      out.insert(out.end(), 3, Ball{0, 0, 0, 0});
+      continue;
+    }
+    for (double& v : to) v /= length;
+    const double over = std::hypot(way[0], way[1]) / length;  // of the form's space across the plane, for one along the way here
+    const auto ball = [&](const V& centre, double r) {
+      const V off = going(centre, -1, from);
+      const double along = std::min(dot3(off, to), light.far ? INFINITY : length), at = std::max(along, 0.0);
+      const V miss = going(off, -at, to);
+      const double d2 = dot3(miss, miss), far = (at - std::sqrt(std::max(r * r - d2, 0.0))) * over;
+      out.push_back({(r - std::sqrt(d2)) / w + 0.5, along / w, f.shadow_reach > 0 ? (f.shadow_reach - far) / (0.6 * f.shadow_reach) : 1, 2 * r / w,
+                     f.shadow_reach > 0 ? r * over / (0.6 * f.shadow_reach) : 0});
+    };
+    ball(c.a, c.ra);
+    ball(c.b, c.rb);
+    // The axis' point nearest to the whole line: both seen along the line.
+    const V e = going(c.b, -1, c.a), off = going(from, -1, c.a);
+    const V flat_e = going(e, -dot3(e, to), to), flat_off = going(off, -dot3(off, to), to);
+    const double e2 = dot3(flat_e, flat_e), u = e2 > 0 ? std::clamp(dot3(flat_off, flat_e) / e2, 0.0, 1.0) : 0;
+    ball(going(c.a, u, e), c.ra + u * (c.rb - c.ra));
+  }
+}
+
+void Reader::states(P2 p, const Beside& beside, States& all) const {
+  std::vector<State>& out = all.lights;
+  out.clear(), all.balls.clear();
   if (paint_.kind == Paint::Kind::Field) {
     out.push_back({field(p, beside), 1, 1});
     return;
@@ -224,7 +284,20 @@ void Reader::states(P2 p, const Beside& beside, std::vector<State>& out) const {
   const Height h = height(w);
   const double own = (paint_.image ? 1 - f.stroke_share : 1) / std::sqrt(1 + dot(h.slope, h.slope));
   const std::array<double, 3> n{beside.middle[0] - own * h.slope.x, beside.middle[1] - own * h.slope.y, beside.middle[2] + own};
-  for (const auto& l : f.lights) {
+  std::vector<double> shadows;
+  if (!shaded_.empty()) {
+    std::array<double, 3> from{w.now.x, w.now.y, h.h};
+    if (paint_.image) from = {0.5 * (from[0] + beside.stroke.x), 0.5 * (from[1] + beside.stroke.y), 0.5 * (from[2] + beside.stroke_height)};
+    from[2] += f.shadow_lift;
+    for (const std::size_t l : shaded_) {
+      const std::size_t first = all.balls.size();
+      balls(from, f.lights[l], all.balls);
+      double& most = shadows.emplace_back(0);
+      for (std::size_t k = first; k < all.balls.size(); ++k) most = std::max(most, rounds_[(k - first) / 3].alpha * all.balls[k].shadow());
+    }
+  }
+  for (std::size_t k = 0; k < f.lights.size(); ++k) {
+    const auto& l = f.lights[k];
     std::array<double, 3> to = l.lamp;
     double fall = 1;
     if (!l.far) {
@@ -236,32 +309,56 @@ void Reader::states(P2 p, const Beside& beside, std::vector<State>& out) const {
     const double q = n[0] * to[0] + n[1] * to[1] + n[2] * to[2];
     const double t = shifted((l.at - q) / std::max(l.softness, kLeast), l.grain, beside.grain);
     out.push_back({(t - l.from) / (l.to - l.from), l.gain * fall - l.cut,
-                   l.rim_from == 0 && l.rim_to == 0 ? 1 : (1 - n[2] - l.rim_from) / (l.rim_to - l.rim_from)});
+                   l.rim_from == 0 && l.rim_to == 0 ? 1 : (1 - n[2] - l.rim_from) / (l.rim_to - l.rim_from),
+                   shades_[k] < 0 ? 0 : l.shadowed * shadows[std::size_t(shades_[k])]});
   }
 }
 
-Rgba Reader::at(P2 p, const Beside& beside) const {
-  thread_local std::vector<State> now;
-  states(p, beside, now);
+Rgba Reader::at(P2 p, const Beside& beside, const Rgba* under) const {
+  thread_local States all;
+  states(p, beside, all);
+  const std::vector<State>& now = all.lights;
   if (paint_.kind == Paint::Kind::Field) {
     const auto [v, a] = ramps_[0].at(now[0].place);
     return {v[0] * a, v[1] * a, v[2] * a, a};
   }
-  const double base = held(paint_.color[3]);
-  Rgba c{held(paint_.color[0]) * base, held(paint_.color[1]) * base, held(paint_.color[2]) * base, base};
+  const Paint::Form& form = *paint_.form;
+  std::array<double, 3> own{held(paint_.color[0]), held(paint_.color[1]), held(paint_.color[2])};
+  double cover = held(paint_.color[3]), shine = 0;
+  const auto lit = [&](const std::array<double, 3>& factor, double sheen) {  // the base's colour as light, and what becomes of it
+    std::array<double, 3> v;
+    for (std::size_t q = 0; q < 3; ++q) v[q] = mix::encode(std::min(factor[q] * (own[q] + sheen * shine), 1.0));
+    return v;
+  };
+  Rgba c;
+  if (under != nullptr) {
+    const double k = under->a > 0 ? 1 / under->a : 0;
+    own = {mix::decode(held(under->r * k)), mix::decode(held(under->g * k)), mix::decode(held(under->b * k))};
+    const double y = std::min(20 * (0.2126 * own[0] + 0.7152 * own[1] + 0.0722 * own[2]), 1.0);
+    shine = y * y;
+    cover *= under->a;
+    const auto v = lit(form.shade, form.shade_sheen);
+    c = {v[0] * cover, v[1] * cover, v[2] * cover, cover};
+  } else {
+    c = {own[0] * cover, own[1] * cover, own[2] * cover, cover};
+  }
   for (std::size_t k = 0; k < now.size(); ++k) {
-    const double share = held(now[k].strength) * held(now[k].rim);
+    const double share = held(now[k].strength) * held(now[k].rim) * (1 - now[k].shadow);
     if (share == 0) continue;
-    const auto [v, alpha] = ramps_[k].at(now[k].place);
+    auto [v, alpha] = ramps_[k].at(now[k].place);
+    const Paint::Form::Light& l = form.lights[k];
     const double a = alpha * share;
-    if (paint_.form->lights[k].add) {
-      const double white = above_white_ ? INFINITY : 1;
-      c = {std::min(c.r + a * v[0], white), std::min(c.g + a * v[1], white), std::min(c.b + a * v[2], white), c.a};
+    if (l.on_base) {
+      v = lit(l.factor, l.sheen);
+      const double left = l.add ? 1 : 1 - a, on = a * c.a;
+      c = {on * v[0] + left * c.r, on * v[1] + left * c.g, on * v[2] + left * c.b, c.a};
+    } else if (l.add) {
+      c = {c.r + a * v[0], c.g + a * v[1], c.b + a * v[2], c.a};
     } else {
       c = {a * v[0] + (1 - a) * c.r, a * v[1] + (1 - a) * c.g, a * v[2] + (1 - a) * c.b, a + (1 - a) * c.a};
     }
   }
-  return c;
+  return {std::min(c.r, c.a), std::min(c.g, c.a), std::min(c.b, c.a), c.a};
 }
 
 // The outlines and axes of what is thin against the box and in it: none of a few points need fall on it.
@@ -318,9 +415,9 @@ void Reader::outline_small(P2 low, P2 high, const Affine& m, int level, std::vec
 
 double Reader::detail(P2 low, P2 high, const Affine& m, int level, const Beside* given, std::vector<std::pair<P2, P2>>& chords) const {
   const P2 centre = on(m, 0.5 * (low + high));
-  const auto look = [&](P2 p, std::vector<State>& out) { states(p, given != nullptr ? *given : beside(p), out); };
+  const auto look = [&](P2 p, States& out) { states(p, given != nullptr ? *given : beside(p), out); };
   const auto place = [&](double u, double v) { return P2{low.x + u * (high.x - low.x), low.y + v * (high.y - low.y)}; };
-  using Grid = std::vector<std::vector<State>>;
+  using Grid = std::vector<States>;
   const auto grid_of = [&](std::size_t n) {
     Grid grid((n + 1) * (n + 1));
     for (std::size_t k = 0; k < grid.size(); ++k) look(on(m, place(double(k % (n + 1)) / double(n), double(k / (n + 1)) / double(n))), grid[k]);
@@ -330,18 +427,20 @@ double Reader::detail(P2 low, P2 high, const Affine& m, int level, const Beside*
 
   // Where a light passes one of its stops, or its share 0 or 1, its colour bends or jumps.
   struct Bend {
-    std::size_t light;
+    std::size_t light;  // or ball
     double State::*of;
     double at;
+    double Ball::*ball = nullptr;
+    double less(const States& s) const { return (ball != nullptr ? s.balls[light].*ball : s.lights[light].*of) - at; }
   };
   std::vector<Bend> bends;
   double many = 0;
   if (paint_.form && !paint_.form->lights.empty()) outline_small(low, high, m, level, chords, many);
-  for (std::size_t l = 0; l < nine[0].size(); ++l) {
+  for (std::size_t l = 0; l < nine[0].lights.size(); ++l) {
     bool uneven = false;
     const auto range = [&](double State::*of, double much) {
       std::array<double, 9> v;
-      for (std::size_t k = 0; k < 9; ++k) v[k] = nine[k][l].*of;
+      for (std::size_t k = 0; k < 9; ++k) v[k] = nine[k].lights[l].*of;
       const auto [lo, hi] = std::minmax_element(v.begin(), v.end());
       const double wide = *hi - *lo;
       for (std::size_t k = 0; k < 3; ++k)
@@ -369,20 +468,56 @@ double Reader::detail(P2 low, P2 high, const Affine& m, int level, const Beside*
         if (!(slow(stops) && (k == 0 || at[k] - at[k - 1] > kSlow) && (k + 1 == at.size() || at[k + 1] - at[k] > kSlow)) && within(stops, at[k]) && (k == 0 || at[k] != at[k - 1])) bends.push_back({l, &State::place, at[k]});
     }
   }
+  // And where a ball's shadow begins and where it is full. None of a few points need fall on a small one.
+  constexpr std::size_t kMostShadows = 24;
+  const std::size_t of_lights = bends.size();
+  for (std::size_t b = 0; b < nine[0].balls.size(); ++b) {
+    const Round& c = rounds_[b % (3 * rounds_.size()) / 3];
+    if (b % 3 != 0 && c.a == c.b && c.ra == c.rb) continue;
+    const auto range = [&](double Ball::*of) {
+      double lo = INFINITY, hi = -INFINITY;
+      for (const States& s : nine) lo = std::min(lo, s.balls[b].*of), hi = std::max(hi, s.balls[b].*of);
+      return std::pair(lo, hi);
+    };
+    // Between the points one that is small may be all that it is at its middle.
+    auto in = range(&Ball::in), near = range(&Ball::near);
+    const auto way = range(&Ball::on), size = range(&Ball::wide);
+    const double wide = in.second - in.first;
+    in.second += wide;
+    near.second += range(&Ball::nearer).second;
+    const auto none = [](std::pair<double, double> r) { return !(r.second + 0.1 * (r.second - r.first) > 0); };
+    if (none(way) || none(near) || none(size) || !(in.second > 0)) continue;
+    if (const double times = wide / (size.second + 1); times > 2) many = std::max(many, times > 20 ? INFINITY : times / 2);
+    constexpr double kSlow = 0.2, kStep = 1e4;
+    for (const auto& [r, of] : {std::pair(in, &Ball::in), std::pair(way, &Ball::on), std::pair(near, &Ball::near)}) {
+      const double change = r.second - r.first, lo = r.first - 0.1 * change, hi = r.second + 0.1 * change;
+      if (change < kSlow) continue;
+      if (change > kStep) {
+        if (lo < 0.5 && hi > 0.5) bends.push_back({b, nullptr, 0.5, of});
+        continue;
+      }
+      for (const double v : {0.0, 1.0})
+        if (lo < v && hi > v) bends.push_back({b, nullptr, v, of});
+    }
+  }
+  if (bends.size() - of_lights > kMostShadows) {
+    many = std::max(many, double(bends.size() - of_lights) / 8);
+    bends.resize(of_lights);
+  }
   constexpr std::size_t kMost = 12;
-  if (bends.size() > kMost) {
-    many = std::max(many, double(bends.size()) / 4);
+  if (of_lights > kMost) {
+    many = std::max(many, double(of_lights) / 4);
   } else if (!bends.empty()) {
     // Chords of those curves between the sides of small squares, twice as many of them at each level.
     const std::size_t n = std::size_t(8) << std::min(level, 3);
     const Grid grid = grid_of(n);
-    std::vector<State> here;
+    States here;
     std::vector<double> values(grid.size());
     for (const Bend& b : bends) {
-      for (std::size_t k = 0; k < grid.size(); ++k) values[k] = grid[k][b.light].*b.of - b.at;
+      for (std::size_t k = 0; k < grid.size(); ++k) values[k] = b.less(grid[k]);
       trace(low, high, n, values, [&](P2 p) {
         look(on(m, p), here);
-        return here[b.light].*b.of - b.at;
+        return b.less(here);
       }, chords);
     }
   }

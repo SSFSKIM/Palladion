@@ -239,15 +239,16 @@ struct Film {
     e.on = on, e.on_as = S::OnLayer::Lies;
     return g;
   }
-  FlatFrame draw(std::int64_t frame, eval::Shutter shutter = {}) {
+  /// `later`: what no package says yet, for the renderer alone: the evaluator is the package's without it.
+  FlatFrame draw(std::int64_t frame, eval::Shutter shutter = {}, const std::function<void(ir::PackageBuild&)>& later = {}) {
     more.push_back(whole);
     s.t().root = s.par(more);
-    const auto built = build(s);
-    if (!built) return {};
+    const auto built = build(s), drawn = later ? build(s, later) : nullptr;
+    if (!built || (later && !drawn)) return {};
     ir::Diagnostics d;
     const auto e = eval::SceneEvaluator::create(*built->container, d);
     EXPECT_TRUE(e) << messages(d);
-    return e ? draw_flat(*built->container, *e, frame, shutter, 320, 180, 0.25, nullptr, 4) : FlatFrame{};
+    return e ? draw_flat(*(drawn ? drawn : built)->container, *e, frame, shutter, 320, 180, 0.25, nullptr, 4) : FlatFrame{};
   }
 };
 constexpr double kUnit = 180 / 8.0;  // pixels
@@ -363,7 +364,7 @@ std::array<P2, 4> corners(P2 about, double wide, double high) {
 }
 /// The light of one colour in the frame is the white four-sided shape with its corners there: its area and its middle.
 template <class Place>
-void shows(const FlatFrame& f, std::size_t color, const std::array<P2, 4>& drawn, const Hand& eye, const Place& place, const char* what) {
+void shows(const FlatFrame& f, std::size_t color, const std::array<P2, 4>& drawn, const Hand& eye, const Place& place, const char* what, bool flat = false) {
   std::array<P2, 4> at;
   for (std::size_t k = 0; k < 4; ++k) {
     const P2 q = eye.seen(place(drawn[k]));
@@ -379,7 +380,7 @@ void shows(const FlatFrame& f, std::size_t color, const std::array<P2, 4>& drawn
   double sum = 0, sx = 0, sy = 0;
   for (int j = 0; j < f.height; ++j)
     for (int i = 0; i < f.width; ++i) {
-      const double v = decoded(double(f.rgb[std::size_t(j * f.width + i) * 3 + color]));
+      const double shown = double(f.rgb[std::size_t(j * f.width + i) * 3 + color]), v = flat ? shown : decoded(shown);  // a flat one's edges are means of codes
       sum += v, sx += v * (i + 0.5), sy += v * (j + 0.5);
     }
   EXPECT_NEAR(sum, std::fabs(area), 2e-4 * std::fabs(area)) << what;
@@ -414,6 +415,51 @@ TEST(LayersOnPlanes, AFloorAPaintedOneAndADoor) {
       return standing::V3{-0.4 + along * std::cos(turn), p.y * 0.4, 12 - along * std::sin(turn)};
     }, "a door");
   }
+}
+
+// A door that stands open is taken off its hinges at frame 8, while the camera moves on: from there on it keeps the shape that
+// it was seen in, and goes with the frame, or stays. From frame 14 on a flat one is fixed. (The build and
+// the evaluator refuse a package that says so, as yet.)
+TEST(LayersOnPlanes, WhatIsTakenOffItsPlaneKeepsItsShape) {
+  for (const auto stands : {S::Stands::Flat, S::Stands::Fixed})
+    for (const int frame : {8, 12, 16}) {
+      Film f;
+      const auto door = f.on_plane(kInPlan, 8, {-1, 2}, about_y(1));
+      const auto off = f.after(8), again = f.after(14);
+      std::vector<S::Stands> ways;
+      for (const auto& [at, as] : {std::pair(off, stands), std::pair(again, S::Stands::Fixed)}) {
+        f.plane(door, S::LayerPlane::AsSeen, {0, 0}, at, true);
+        ways.push_back(as);
+      }
+      f.s.tween(door, P::WorldChoice, off, constant({1}), constant({2}));
+      f.s.tween(door, P::WorldChoice, again, constant({2}), constant({3}));
+      f.box(door, 1, 1, 2, 0.7, 1, kBlue);
+      // A line a third as wide as it is long, in the drawing's own units.
+      const auto line = f.s.path(door, path_data({S::PathVerb::MoveTo, S::PathVerb::LineTo}, {-0.5, -1, 2.5, -1}));
+      f.s.base(line, P::StrokeWidth, constant({1}));
+      f.s.base(line, P::StrokeColor, constant({1, 0, 0}));
+      f.s.base(line, P::StrokeOpacity, constant({1}));
+      f.s.base(line, P::FillOpacity, constant({0}));
+      f.s.tween(f.camera, P::Translation, f.whole, constant({0, 0, 20}), constant({1, 0.5, 18}));
+      f.s.tween(f.view, P::Scale, f.whole, constant({1, 1, 1}), constant({1.5, 1.5, 1}));
+      f.s.tween(f.view, P::Translation, f.whole, constant({0, 0, 0}), constant({-1, 0.5, 0}));
+      SCOPED_TRACE(std::to_string(frame) + (stands == S::Stands::Flat ? " flat" : " fixed"));
+      const FlatFrame at = f.draw(frame, {}, [&](ir::PackageBuild& b) {
+        auto& all = b.object().composition->nodes[door]->world;
+        for (std::size_t k = 0; k < ways.size(); ++k) all[k + 1]->plane = S::LayerPlane::Upright, all[k + 1]->stands = ways[k];
+      });
+      const auto zoom = [](double t) { return 1 + 0.5 * t; };
+      const auto move = [](double t) { return P2{-t, 0.5 * t}; };
+      const Hand then{{0.4, 0.2, 19.2}, zoom(0.4), move(0.4)};
+      const double now = stands == S::Stands::Flat ? std::min(frame, 14) / 20.0 : 0.4;
+      const auto place = [&](P2 p) {
+        const double along = (p.x + 1) * 0.4;
+        const P2 q = (1 / then.zoom) * (then.seen({-0.4 + along * std::cos(1.0), p.y * 0.4, 12 - along * std::sin(1.0)}) - then.move);
+        return standing::V3{zoom(now) * q.x + move(now).x, zoom(now) * q.y + move(now).y, 0};  // which `Hand{}` sees there
+      };
+      shows(at, 2, corners({1, 1}, 2, 0.7), Hand{}, place, "the door", true);
+      shows(at, 0, corners({1, -1}, 1.5, 0.5), Hand{}, place, "a line on it", true);
+    }
 }
 
 TEST(LayersOnPlanes, WhatLiesOnAFloorThatShowsNothing) {
@@ -610,6 +656,29 @@ TEST(LayersOnPlanes, WhatLiesIsAsSharpAsItsGround) {
     int between = 0;
     for (int i = 0; i < 320; ++i) between += at.rgb[std::size_t(90 * 320 + i) * 3] > 0.05F && at.rgb[std::size_t(90 * 320 + i) * 3] < 0.99F;
     EXPECT_EQ(between > 15, shutter == S::LayerShutter::Blurred) << between;
+  }
+}
+
+// A gradient under a form's shade, in a layer that the camera has come nearer to and passed by. (On a card a package can't have it.)
+TEST(Layers, WhatLiesUnderAFormsLightGoesWithIt) {
+  const auto lit = [](Package& s, std::uint32_t path) {
+    const auto n = [&](double v) { return s.b.constant(v).id; };
+    const auto paint = s.form_paint(s.form({n(0), n(0), n(0), n(1)}, {S::FormPieceT{}}), {1, 1, 1});
+    s.base(paint, P::Shade, constant({0.7, 0.7, 0.7}));
+    auto& t = *s.pkg->composition->nodes[paint]->kind.AsFormPaint();
+    t.base = std::make_unique<S::PaintUseT>();
+    t.base->node = s.gradient<S::LinearGradientT>(s.stop_list({{0, {0, 0, 0}}, {1, {1, 1, 1}}}), {-1, 0, 0}, {1, 0, 0});
+    s.paint_with(path, true, paint);
+  };
+  const auto shade = [](double x) { return encoded(decoded(0.7) * decoded((x + 1) / 2)); };  // x of the path's own
+  Film f;
+  lit(f.s, f.box(f.layer(10), 1, 0.5, 2, 1));
+  f.s.tween(f.camera, P::Translation, f.whole, constant({0, 0, 20}), constant({2, 0, 12}));
+  const FlatFrame at = f.draw(10);  // 6 before it now, and 1 to the side: a place x of the layout is seen at (10 x - 20) / 6
+  for (const double x : {-0.8, -0.3, 0.1, 0.7}) {
+    const int i = int(160 + kUnit * (1 + 2 * x) * 10 / 6 - kUnit * 20 / 6), j = int(90 - kUnit * 0.5 * 10 / 6);
+    const double own = (((i + 0.5 - 160 + kUnit * 20 / 6) / kUnit) * 6 / 10 - 1) / 2;
+    EXPECT_NEAR(double(at.rgb[std::size_t(j * 320 + i) * 3]), shade(own), 1e-4) << x;
   }
 }
 

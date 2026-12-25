@@ -53,7 +53,12 @@
 #     ShaderFieldType.Field1 to Field3), and columns of 16-bit floats (ColumnData.halves).
 #     A formula reads one (ExprOp.Field).
 # 60: light and mist in the air of a 3D scene: Density with its DensityKind, and Strength.
-# 61: the lens of a frame's camera (CameraStep.shift, aperture, focus); drawings on planes (LayerPlane, OnLayer,
+# 61: light on a painted surface: FormPaint.base, shade_sheen and Shade, FormLight.on_base, strength, power and sheen.
+#     A field's grain goes past its image's edges as that says of its sides, and has no alpha.
+# 62: the shadow of one part on another: FormPaint.casters (FormCaster), shadow_reach, shadow_softness, shadow_lift;
+#     LightShadowed.
+# 63: FormPaint.torn: borders of light that run along strokes.
+# 64: the lens of a frame's camera (CameraStep.shift, aperture, focus); drawings on planes (LayerPlane, OnLayer,
 #     WorldLayer.plane, on, on_as; PlaneTurn).
-version = 61
-fingerprint = "0eebb545135cf268e5769e5f7855d212edba1717aac69cccda1637d8bcea47cf"
+version = 64
+fingerprint = "ed6f0015894ac5f34f498fa62a4178e1c9746bc094d4bc9cf235d4e40d0cf89f"

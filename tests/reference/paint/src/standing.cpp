@@ -69,7 +69,7 @@ std::optional<Seen> Layers::seen_by(const Layout& l, const Eye& now, double dist
     // The frame's transform now, after that of the layout undone.
     const double scale = now.zoom / then.zoom;
     const Affine move = about(unturned(then.turn, now.turn), scale, {then.frame[4], then.frame[5]}, {now.frame[4], now.frame[5]});
-    return Seen{after(move, l.seen.map), l.seen.stroke * now.stroke / then.stroke, 0};
+    return Seen{after(move, l.seen.map), l.seen.stroke * (l.seen.beyond ? 1 : now.stroke / then.stroke), 0, l.seen.beyond};
   }
   // The anchor's place in the world, by the layout's camera, and where it is seen now.
   const P2 a = l.seen.beyond ? on(whole(l.seen), l.anchor) : on(l.seen.map, l.anchor), c0 = then.across(), flat = unturned(then.turn, a);
@@ -243,13 +243,10 @@ const Layers::Layout& Layers::layout(std::uint32_t node, std::uint32_t entry) co
       }
       if (!seen) throw Refused(name(node) + ": laid out as it is seen where it is behind the camera");
       l.seen = *seen;
-      if (l.seen.beyond) {
-        if (l.stands != S::Stands::World) throw Refused(name(node) + ": flat, and laid out as it was seen on a plane");
-        l.seen.beyond = whole(l.seen), l.seen.map = {1, 0, 0, 1, 0, 0};
-      }
     } else {
       l.seen = *seen_by(before, l.eye, 0);
     }
+    if (l.seen.beyond) l.seen.beyond = whole(l.seen), l.seen.map = {1, 0, 0, 1, 0, 0};
   } else if (l.as_seen || l.stands != S::Stands::Fixed) {
     l.seen = plain;
   }

@@ -242,7 +242,7 @@ TEST(Fields, WhatDoesNotFitTogetherIsRefusedByName) {
     return *field(s, f).grain;
   };
   const std::array<double, 2> ends{-100, 100};
-  const auto photo = [](Pkg& s) { return s.image_paint(image_data(1, 1, {1, 2, 3, 4})); };
+  const auto photo = [](Pkg& s) { return s.image_paint(image_data(1, 1, {1, 2, 3, 255})); };
   says("", [&](Pkg& s, std::uint32_t, std::uint32_t f) { s.field_set(f, line_data(8, 4, 2), ends), grain(s, f, photo(s), 1); });
   says("", [](Pkg&, std::uint32_t, std::uint32_t) {});
   says("lies under no FieldPaint", [&](Pkg& s, std::uint32_t n, std::uint32_t) { s.field_set(n, line_data(8, 4, 2), ends); });
@@ -255,6 +255,7 @@ TEST(Fields, WhatDoesNotFitTogetherIsRefusedByName) {
   says("a strength without a grain", [&](Pkg& s, std::uint32_t, std::uint32_t f) { field(s, f).grain_strength = 1; });
   says("which is no ImagePaint", [&](Pkg& s, std::uint32_t n, std::uint32_t f) { grain(s, f, n, 1); });
   says("its unit is User", [&](Pkg& s, std::uint32_t, std::uint32_t f) { grain(s, f, photo(s), 1).unit = S::PaintUnit::Box; });
+  says("its grain's image has alpha", [&](Pkg& s, std::uint32_t, std::uint32_t f) { grain(s, f, s.image_paint(image_data(1, 1, {1, 2, 3, 254})), 1); });
   says("holds colours, where numbers are read", [&](Pkg& s, std::uint32_t, std::uint32_t f) { s.field_set(f, image_data(1, 1, {1, 2, 3, 4}), ends); });
   says("holds numbers, which are no colours", [&](Pkg& s, std::uint32_t n, std::uint32_t) { s.paint_with(n, true, s.image_paint(line_data(8, 4, 2))); });
   says("8 numbers for 3 x 3 of 1", [&](Pkg& s, std::uint32_t, std::uint32_t f) { s.field_set(f, number_data(3, 3, 1, std::vector<std::uint16_t>(8)), ends); });
@@ -358,6 +359,9 @@ TEST(Forms, WhatDoesNotFitTogetherIsRefusedByName) {
   says("`from` not below `to`", [&](Pkg& s, const Made& m) { light(s, m).to = -1; });
   says("`rim_from` not below `rim_to`", [&](Pkg& s, const Made& m) { light(s, m).rim_from = 1; });
   says("strokes without a reach", [&](Pkg& s, const Made& m) { strokes(s, m, 255), paint(s, m).stroke_reach = 0; });
+  says("", [&](Pkg& s, const Made& m) { strokes(s, m, 255), paint(s, m).torn = 1; });
+  says("torn by a number outside 0 to 1", [&](Pkg& s, const Made& m) { strokes(s, m, 255), paint(s, m).torn = 1.5; });
+  says("torn by a number outside 0 to 1, or without strokes", [&](Pkg& s, const Made& m) { paint(s, m).torn = 1; });
   says("has alpha", [&](Pkg& s, const Made& m) { strokes(s, m, 254); });
   says("its unit is User", [&](Pkg& s, const Made& m) { strokes(s, m, 255).unit = S::PaintUnit::Box; });
   says("in no box; its unit is User", [&](Pkg& s, const Made& m) { s.paint_with(m.user, true, m.paint, S::PaintUnit::Box); });
@@ -365,6 +369,135 @@ TEST(Forms, WhatDoesNotFitTogetherIsRefusedByName) {
   says("holds its FormLights and StopLists alone", [&](Pkg& s, const Made& m) { square(s, m.paint); });
   says("is a FormLamp's or a FormLight's", [&](Pkg& s, const Made& m) { s.base(m.user, P::LightGain, constant({1})); });
   says("is a Form's", [&](Pkg& s, const Made& m) { s.base(m.lamp, P::FormMelt, constant({1})); });
+  const auto over = [&](Pkg& s, const Made& m, std::uint32_t node, S::PaintUnit unit = S::PaintUnit::User) {
+    paint(s, m).base = std::make_unique<S::PaintUseT>();
+    paint(s, m).base->node = node, paint(s, m).base->unit = unit;
+  };
+  const auto gradient = [](Pkg& s) { return s.gradient<Linear>(s.stop_list(red_to_blue()), {0, 0, 0}, {1, 0, 0}); };
+  says("", [&](Pkg& s, const Made& m) { over(s, m, gradient(s), S::PaintUnit::Box), light(s, m).on_base = true; });
+  says("", [&](Pkg& s, const Made& m) { over(s, m, s.image_paint(image_data(1, 1, {1, 2, 3, 4}))); });
+  says("which is no gradient, ImagePaint or FieldPaint", [&](Pkg& s, const Made& m) { over(s, m, m.paint); });
+  says("which is no gradient, ImagePaint or FieldPaint", [&](Pkg& s, const Made& m) { over(s, m, 9999); });
+  says("lights a blurred picture", [&](Pkg& s, const Made& m) { over(s, m, s.soft_picture(square(s, 0), {0.5, 0})); });
+  says("its unit is Rest too", [&](Pkg& s, const Made& m) { over(s, m, gradient(s), S::PaintUnit::Rest); });
+  says("below 0 or not finite", [&](Pkg& s, const Made& m) { light(s, m).power = -1; });
+  says("a sheen that is below 0", [&](Pkg& s, const Made& m) { paint(s, m).shade_sheen = -1; });
+  says("is a FormPaint's", [&](Pkg& s, const Made& m) { s.base(m.light, P::Shade, constant({1, 1, 1})); });
+  const auto by = [&](Pkg& s, const Made& m, std::uint32_t node, std::uint32_t form = 0xFFFFFFFFu) -> S::FormCasterT& { return s.cast(m.paint, node, form); };
+  says("", [&](Pkg& s, const Made& m) { by(s, m, square(s, s.group()), m.form), by(s, m, m.user), by(s, m, 0, m.form); });
+  says("which draws nothing in 2D", [&](Pkg& s, const Made& m) { by(s, m, m.lamp, m.form); });
+  says("which draws nothing in 2D", [&](Pkg& s, const Made& m) { by(s, m, 9999, m.form); });
+  says("which is no Form", [&](Pkg& s, const Made& m) { by(s, m, m.user, m.paint); });
+  says("which no form paints", [&](Pkg& s, const Made& m) { by(s, m, square(s, s.group())); });
+  says("as far as its fill is there, and that is no path", [&](Pkg& s, const Made& m) { by(s, m, 0, m.form).filled = true; });
+  says("raised by a number that is not finite", [&](Pkg& s, const Made& m) { by(s, m, m.user).raise = std::nan(""); });
+  says("a shadow whose reach, softness or spread is below 0", [&](Pkg& s, const Made& m) { paint(s, m).shadow_reach = -1; });
+  says("is a FormLight's", [&](Pkg& s, const Made& m) { s.base(m.lamp, P::LightShadowed, constant({1})); });
+}
+
+// What shades a form: where its form lies and stands there, and how much there is of it.
+TEST(Forms, WhatShadesThemIsTakenAsItStands) {
+  Package s;
+  const E zero = s.b.constant(0), one = s.b.constant(1);
+  const auto part = s.group(), body = s.group(), limb = s.group(body);
+  s.base(part, P::Scale, constant({2, 2, 1})), s.base(part, P::Opacity, constant({0.25}));
+  s.base(body, P::Translation, constant({3, 1, 0.5})), s.base(body, P::Opacity, constant({0.5}));
+  s.base(limb, P::Opacity, constant({0.5})), s.base(limb, P::LayerOpacity, constant({0.75}));
+  const auto n = square(s, part), arm = square(s, limb, 0.6), hidden = square(s, limb), late = square(s, limb), plain = square(s, limb, 0.6);
+  s.base(hidden, P::Visible, constant({0}));
+  const auto ball = [&](std::uint32_t r) { return s.form({zero.id, zero.id, zero.id, r}, {S::FormPieceT{}}); };
+  const auto lamp = s.form_lamp({1, 1, 1}), lit = ball(one.id), casts = ball(one.id), gone = ball(s.b.constant(-1).id);
+  const auto never = s.form({sqrt(s.b.time() - 9.0).id, zero.id, zero.id, one.id}, {S::FormPieceT{}});
+  const auto lights = s.stop_list(red_to_blue());
+  const auto paint = s.form_paint(lit, {1, 0, 0}), own = s.form_paint(casts, {0, 1, 0});
+  s.base(s.form_light(paint, lamp, lights), P::LightShadowed, constant({0.6})), s.form_light(paint, lamp, lights), s.form_light(own, lamp, lights);
+  auto& to = *s.pkg->composition->nodes[paint]->kind.AsFormPaint();
+  to.shadow_reach = 2, to.shadow_softness = 0.5, to.shadow_lift = 0.125, to.shadow_spread = 0.25;
+  s.paint_with(n, true, paint, S::PaintUnit::User, std::array<double, 6>{0.5, 0, 0, 0.5, 0.1, 0});
+  for (const auto x : {arm, hidden, late, plain}) s.paint_with(x, true, x == plain ? s.gradient<Linear>(lights, {0, 0, 0}, {1, 0, 0}) : own);
+  s.cast(paint, arm, 0xFFFFFFFFu, 0.25).filled = true, s.cast(paint, hidden), s.cast(paint, late, never), s.cast(paint, late, gone), s.cast(paint, n, casts), s.cast(paint, plain, lit), s.cast(paint, plain, casts);
+  s.t().root = s.frames(1);
+  const auto b = build(s);
+  ASSERT_TRUE(b);
+  const auto e = evaluator(*b);
+  ASSERT_TRUE(e);
+  const auto sc = e->evaluate(0);
+  const auto& f = *sc.nodes[n].paints->fill->form;
+  ASSERT_EQ(f.casters.size(), 2u);  // not one that is hidden, not one with what is no number or is not there, not itself, and nothing with the form that it lights
+  for (std::size_t k = 0; k < 6; ++k) EXPECT_NEAR(f.casters[0].place[k], (std::array<double, 6>{1, 0, 0, 1, 2.8, 1}[k]), 1e-12) << k;
+  EXPECT_NEAR(f.casters[0].rise, 0.75, 1e-12);
+  EXPECT_NEAR(f.casters[1].rise, 0.5, 1e-12);
+  EXPECT_NEAR(f.casters[0].alpha, 0.5 * 0.5 * 0.75 * 0.6, 1e-12);
+  EXPECT_EQ(f.casters[0].marks->points, (std::vector<double>{0, 0, 0, 1}));
+  EXPECT_EQ(f.lights[0].shadowed, 0.6);
+  EXPECT_EQ(f.lights[1].shadowed, 0);
+  EXPECT_EQ((std::array{f.shadow_reach, f.shadow_softness, f.shadow_lift, f.shadow_spread}), (std::array{2., 0.5, 0.125, 0.25}));
+  EXPECT_TRUE(sc.nodes[arm].paints->fill->form->casters.empty());
+}
+
+// The colours of lights `on_base`: worked out here where the surface is one colour, and left to each place where it isn't.
+TEST(Forms, LightsTakeTheSurfacesColour) {
+  const auto light_of = [](double c) { return c <= .04045 ? c / 12.92 : std::pow((c + .055) / 1.055, 2.4); };
+  const auto code_of = [](double v) { return v <= .0031308 ? 12.92 * v : 1.055 * std::pow(v, 1 / 2.4) - .055; };
+  const std::array<double, 3> own{0.1, 0.3, 0.05}, lamp_colour{1, 0.8, 0.6}, shade{0.3, 0.25, 0.45};
+  for (const int kind : {0, 1, 2, 3}) {  // one colour, one that lets through, a gradient, the same with a mark that is no number
+    Package s;
+    const auto n = square(s, 0);
+    const E zero = s.b.constant(0), one = s.b.constant(1);
+    const auto lamp = s.form_lamp({1, 1, 1});
+    s.base(lamp, P::FillColor, constant({lamp_colour[0], lamp_colour[1], lamp_colour[2]}));
+    const auto paint = s.form_paint(s.form({(kind == 3 ? sqrt(s.b.time() - 1.0) : zero).id, zero.id, zero.id, one.id}, {S::FormPieceT{}}), own);
+    s.base(paint, P::Shade, constant({shade[0], shade[1], shade[2]}));
+    if (kind == 1) s.base(paint, P::Opacity, constant({0.5}));
+    const auto light = s.form_light(paint, lamp, s.stop_list({{0, {1, 1, 1}, 0.75}, {1, {1, 1, 1}, 0}}));
+    auto& l = *s.pkg->composition->nodes[light]->kind.AsFormLight();
+    l.on_base = true, l.strength = 2, l.power = 1.5, l.sheen = 0.1;
+    auto& p = *s.pkg->composition->nodes[paint]->kind.AsFormPaint();
+    p.shade_sheen = 0.2;
+    if (kind >= 2) {
+      p.base = std::make_unique<S::PaintUseT>();
+      p.base->node = s.gradient<Linear>(s.stop_list(red_to_blue()), {0, 0, 0}, {1, 0, 0});
+      p.base->unit = S::PaintUnit::Box;
+    }
+    s.paint_with(n, true, paint);
+    s.t().root = s.frames(1);
+    const auto b = build(s);
+    ASSERT_TRUE(b);
+    const auto e = evaluator(*b);
+    ASSERT_TRUE(e);
+    const EvaluatedPaint g = *e->evaluate(0).nodes[n].paints->fill;
+    ASSERT_EQ(g.kind, EvaluatedPaint::Kind::Form);
+    if (kind == 3) {  // the surface as no light reaches it, and not FillColor
+      EXPECT_TRUE(g.form->lights.empty() && g.form->pieces->empty() && g.form->marks);
+      ASSERT_TRUE(g.form->base);
+      EXPECT_EQ(g.form->base->kind, EvaluatedPaint::Kind::Linear);
+      EXPECT_NEAR(g.form->shade[0], light_of(shade[0]), 1e-12);
+      continue;
+    }
+    const EvaluatedPaint::FormLight& got = g.form->lights.at(0);
+    std::array<double, 3> c, factor;
+    for (std::size_t k = 0; k < 3; ++k) c[k] = light_of(own[k]), factor[k] = 2 * std::pow(light_of(lamp_colour[k]), 1.5);
+    const double y = std::min(1.0, 20 * (.2126 * c[0] + .7152 * c[1] + .0722 * c[2]));
+    if (kind == 0) {
+      EXPECT_FALSE(g.form->base || got.on_base);
+      for (std::size_t k = 0; k < 3; ++k) {
+        EXPECT_NEAR(g.color[k], code_of(light_of(shade[k]) * (c[k] + 0.2 * y * y)), 1e-12);
+        for (const auto& stop : got.stops) EXPECT_NEAR(stop.color[k], code_of(std::min(1.0, factor[k] * (c[k] + 0.1 * y * y))), 1e-12);
+      }
+      EXPECT_EQ(got.stops[0].color[3], 0.75);
+      continue;
+    }
+    ASSERT_TRUE(g.form->base);
+    EXPECT_EQ(g.form->base->kind, kind == 1 ? EvaluatedPaint::Kind::Solid : EvaluatedPaint::Kind::Linear);
+    EXPECT_EQ(g.color[3], kind == 1 ? 0.5 : 1);
+    EXPECT_TRUE(got.on_base);
+    EXPECT_EQ(got.sheen, 0.1);
+    EXPECT_EQ(g.form->shade_sheen, 0.2);
+    for (std::size_t k = 0; k < 3; ++k) {
+      EXPECT_NEAR(got.factor[k], factor[k], 1e-12);
+      EXPECT_NEAR(g.form->shade[k], light_of(shade[k]), 1e-12);
+    }
+  }
 }
 
 // What the unit square's net has at rest, and its corners now: moved by `more` along x at the two upper ones.

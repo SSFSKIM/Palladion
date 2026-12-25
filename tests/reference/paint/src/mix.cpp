@@ -71,6 +71,32 @@ struct Shader::Bent {
   }
 };
 
+struct Shader::Base {
+  Draw draw;
+  Shader shader;
+  explicit Base(const Paint& form) : draw{0, 0, 0, at(form), 1, {}, nullptr, {1, 0, 0, 1, 0, 0}}, shader(draw, 1) {}
+  static Paint at(const Paint& form) {
+    Paint p = *form.base;
+    p.to_gradient = after(p.to_gradient, form.to_gradient);
+    p.pointwise = p.pointwise || form.pointwise;
+    return p;
+  }
+};
+
+double Shader::square_seams(P2 low, P2 high, std::vector<Line>& lines) const {
+  double many = 0;
+  for (const Lines& l : between_squares()) {
+    const double middle = 0.5 * (l.a * (low.x + high.x) + l.b * (low.y + high.y)) + l.c;
+    const double half = 0.5 * (std::fabs(l.a) * (high.x - low.x) + std::fabs(l.b) * (high.y - low.y));
+    if (2 * half > kMostEdges) {
+      many = std::max(many, half);
+      continue;
+    }
+    for (double n = std::max(l.first, std::ceil(middle - half)); n <= std::min(l.last, middle + half); ++n) lines.push_back({l.a, l.b, n - l.c});
+  }
+  return many;
+}
+
 // The triangles' edges in a box, and what each paints there.
 double Shader::seams_on_net(P2 low, P2 high, int level, std::vector<Line>& lines, std::vector<Circle>& circles, std::vector<std::pair<P2, P2>>& chords) const {
   const std::size_t before = lines.size();
@@ -81,16 +107,7 @@ double Shader::seams_on_net(P2 low, P2 high, int level, std::vector<Line>& lines
   for (const std::uint32_t k : shown.triangles) {
     const Shader& part = bent_->parts[k];
     many = std::max(many, part.paint_seams(low, high, level, lines, circles, chords, nullptr));
-    if (!part.squares()) continue;
-    for (const Lines& l : part.between_squares()) {
-      const double middle = 0.5 * (l.a * (low.x + high.x) + l.b * (low.y + high.y)) + l.c;
-      const double half = 0.5 * (std::fabs(l.a) * (high.x - low.x) + std::fabs(l.b) * (high.y - low.y));
-      if (2 * half > kMostEdges) {
-        many = std::max(many, half);
-        continue;
-      }
-      for (double n = std::max(l.first, std::ceil(middle - half)); n <= std::min(l.last, middle + half); ++n) lines.push_back({l.a, l.b, n - l.c});
-    }
+    if (part.squares()) many = std::max(many, part.square_seams(low, high, lines));
   }
   if (const std::size_t n = lines.size() - before; n > kMostEdges) {
     lines.resize(before);
@@ -105,7 +122,8 @@ Shader::Line Shader::line_through(P2 p, P2 q) const {
 }
 
 // ---- a paint --------------------------------------------------------------------------------------
-Shader::Shader(const Draw& draw, double near, bool above_white, const Shader* like) : draw_(&draw), to_own_(draw.paint.to_gradient) {
+Shader::Shader(const Draw& draw, double near, const Shader* like, const Nine* back) : draw_(&draw), to_own_(draw.paint.to_gradient) {
+  if (back) back_ = *back;
   const Paint& p = draw.paint;
   if (draw.edge) {
     // In the edge's coordinates a length is as long as this at least.
@@ -115,7 +133,11 @@ Shader::Shader(const Draw& draw, double near, bool above_white, const Shader* li
   }
   constant_ = p.kind == Paint::Kind::Solid;
   if (p.kind == Paint::Kind::Field || p.kind == Paint::Kind::Form) {
-    lit_ = std::make_shared<const lit::Reader>(p, above_white);
+    lit_ = std::make_shared<const lit::Reader>(p);
+    if (p.base) {
+      if (p.base->kind == Paint::Kind::Soft || p.base->kind == Paint::Kind::Form) throw std::invalid_argument("light on a blurred picture or on light");
+      base_ = std::make_shared<const Base>(p);
+    }
     return;
   }
   if (p.net) {
@@ -129,7 +151,14 @@ Shader::Shader(const Draw& draw, double near, bool above_white, const Shader* li
     return;
   }
   if (p.kind == Paint::Kind::Soft) {
-    field_ = like ? like->field_ : std::make_shared<const soft::Field>(p.source, p.sigma, p.space == Paint::Space::Linear);
+    const bool light = p.space == Paint::Space::Linear;
+    if (p.sigma[0] > 0 && p.sigma[1] > 0) {
+      field_ = like ? like->field_ : std::make_shared<const soft::Field>(p.source, p.sigma, light);
+    } else {
+      const auto& m = p.to_gradient;  // in the source's coordinates a length is as long as this at least
+      const double least = std::fabs(m[0] * m[3] - m[1] * m[2]) / std::max(stretch(m), 1e-300);
+      streak_ = like ? like->streak_ : std::make_shared<const soft::Streak>(*p.source, p.sigma, light, near * least);
+    }
     return;
   }
   if (p.kind == Paint::Kind::Image) {
@@ -219,18 +248,49 @@ Rgba Shader::painted(Rgba v) const {
   return {held(p.color[0]) * a * b, held(p.color[1]) * a * b, held(p.color[2]) * a * b, a};
 }
 
-bool Shader::known(P2 centre) const {
-  if (lit_) return lit_->known(centre, draw_->paint.to_gradient);
-  if (bent_) return bent_->parts[bent_->net.triangle(in_paint(centre.x, centre.y))].known(centre);
-  return image_->known();
+bool Shader::has_beside() const {
+  return lit_ && ((draw_->paint.image != nullptr && !draw_->paint.pointwise) || (base_ && (base_->shader.by_pixel() || base_->shader.has_beside())));
 }
-Rgba Shader::of_pixel(double i, double j, int level) const {
-  if (bent_) return bent_->parts[bent_->net.triangle(in_paint(i + 0.5, j + 0.5))].of_pixel(i, j, level);
-  return painted(image_->of_pixel(in_paint(i + 0.5, j + 0.5), level));
+bool Shader::known(P2 centre) const { return known(next(centre), centre); }
+bool Shader::known(const std::array<double, 6>& next, P2 centre) const {
+  if (lit_) return lit_->known(centre, after(draw_->paint.to_gradient, next)) && !(base_ && (base_->shader.by_pixel() || base_->shader.has_beside()) && !base_->shader.known(next, centre));
+  if (bent_) return bent_->parts[bent_->net.triangle(on(to_own_, on(next, centre)))].known(next, centre);
+  return image::Reader(*draw_->paint.image, draw_->paint.wrap, false, after(to_own_, next)).known();
+}
+Rgba Shader::of_pixel(double i, double j, int level) const { return of_pixel(next({i + 0.5, j + 0.5}), {i + 0.5, j + 0.5}, level); }
+Rgba Shader::of_pixel(const std::array<double, 6>& next, P2 centre, int level) const {
+  if (bent_) return bent_->parts[bent_->net.triangle(on(to_own_, on(next, centre)))].of_pixel(next, centre, level);
+  const auto to_image = after(to_own_, next);
+  return painted(image::Reader(*draw_->paint.image, draw_->paint.wrap, false, to_image).of_pixel(on(to_image, centre), level));
 }
 
-lit::Beside Shader::beside(double i, double j, int level) const { return lit_->of_pixel(i + 0.5, j + 0.5, draw_->paint.to_gradient, level); }
-Rgba Shader::at(double x, double y, const lit::Beside& beside, int level) const { return edged(painted(lit_->at(in_paint(x, y), beside)), x, y, level); }
+lit::Beside Shader::beside(double i, double j, int level) const {
+  return beside(next({i + 0.5, j + 0.5}), {i + 0.5, j + 0.5}, level);
+}
+lit::Beside Shader::beside(const std::array<double, 6>& next, P2 centre, int level) const {
+  lit::Beside out;
+  if (draw_->paint.image) out = lit_->of_pixel(centre.x, centre.y, after(draw_->paint.to_gradient, next), level);
+  if (base_ && base_->shader.by_pixel()) out.base = base_->shader.of_pixel(next, centre, level);
+  if (base_ && base_->shader.has_beside()) out.base_grain = base_->shader.beside(next, centre, level).grain;
+  return out;
+}
+Rgba Shader::at(double x, double y, const lit::Beside& beside, int level) const { return edged(lit(x, y, beside, true, level), x, y, level); }
+// `pixels`: `beside` has what is read once for all of a pixel.
+Rgba Shader::lit(double x, double y, const lit::Beside& beside, bool pixels, int level) const {
+  if (!base_) return painted(lit_->at(in_paint(x, y), beside));
+  const Shader& s = base_->shader;
+  Rgba under;
+  if (pixels && s.by_pixel()) {
+    under = beside.base;
+  } else if (pixels && s.has_beside()) {
+    lit::Beside own;
+    own.grain = beside.base_grain;
+    under = s.at(x, y, own, level);
+  } else {
+    under = s.at(x, y, level);
+  }
+  return painted(lit_->at(in_paint(x, y), beside, &under));
+}
 
 Rgba Shader::edged(Rgba v, double x, double y, int level) const {
   if (!edge_) return v;
@@ -241,9 +301,10 @@ Rgba Shader::edged(Rgba v, double x, double y, int level) const {
 Rgba Shader::at(double x, double y, int level) const { return edged(fill(x, y, level), x, y, level); }
 Rgba Shader::fill(double x, double y, int level) const {
   if (constant_) return solid_;
-  if (lit_) return painted(lit_->at(in_paint(x, y), lit_->beside(in_paint(x, y))));
+  if (lit_) return lit(x, y, lit_->beside(in_paint(x, y)), false, level);
   if (bent_) return bent_->parts[bent_->net.triangle(in_paint(x, y))].at(x, y, level);
   if (field_) return painted(field_->at(in_paint(x, y), level));
+  if (streak_) return painted(streak_->at(in_paint(x, y), level));
   if (image_) return painted(image_->at(in_paint(x, y)));
   double t;
   return coordinate(x, y, t) ? color(x, y, t) : Rgba{};
@@ -289,9 +350,9 @@ std::pair<P2, P2> Shader::box_in_paint(P2 low, P2 high) const {
 
 bool Shader::nothing(P2 low, P2 high) const {
   if (edge_ && edge_->nothing(low, high, draw_->to_edge)) return true;
-  if (!field_ || draw_->paint.inverse) return false;
+  if (!(field_ || streak_) || draw_->paint.inverse) return false;
   const auto [c, h] = box_in_paint(low, high);
-  return !field_->reaches(c - h, c + h);
+  return field_ ? !field_->reaches(c - h, c + h) : !streak_->reaches(c - h, c + h);
 }
 
 double Shader::seams(P2 low, P2 high, int level, int painted, std::vector<Line>& lines, std::vector<Circle>& circles, std::vector<std::pair<P2, P2>>& chords, const lit::Beside* beside) const {
@@ -339,10 +400,25 @@ double Shader::paint_seams(P2 low, P2 high, int level, std::vector<Line>& lines,
     const NetReader::Shown shown = lit_->net() ? lit_->net()->shown(low, high, draw_->paint.to_gradient) : NetReader::Shown{};
     if (shown.edges.size() <= kMostEdges)
       for (const auto& [p, q] : shown.edges) lines.push_back(line_through(p, q));
-    return std::max({shown.beyond ? 1.0 : 0.0, shown.edges.size() > kMostEdges ? std::sqrt(double(shown.edges.size())) : 0.0,
+    double under = 0;
+    if (base_ && !(beside != nullptr && base_->shader.by_pixel())) {
+      lit::Beside own;
+      if (beside != nullptr) own.grain = beside->base_grain;
+      under = base_->shader.paint_seams(low, high, level, lines, circles, chords, beside != nullptr && base_->shader.has_beside() ? &own : nullptr);
+      if (base_->shader.squares()) under = std::max(under, base_->shader.square_seams(low, high, lines));
+    }
+    return std::max({under, shown.beyond ? 1.0 : 0.0, shown.edges.size() > kMostEdges ? std::sqrt(double(shown.edges.size())) : 0.0,
                      lit_->detail(low, high, draw_->paint.to_gradient, level, beside, chords)});
   }
   if (bent_) return seams_on_net(low, high, level, lines, circles, chords);
+  if (streak_) {
+    const auto [c, h] = box_in_paint(low, high);
+    const double across = streak_->sigmas(c - h, c + h);
+    std::vector<std::pair<P2, P2>> found;
+    const double unnamed = streak_->seams(c - h, c + h, level, found);
+    for (const auto& [p, q] : found) chords.emplace_back(to_pixels(p), to_pixels(q));
+    return std::max(across > 2 ? across / 10 : 0, unnamed);
+  }
   if (field_ || image_) {
     const auto [c, h] = box_in_paint(low, high);
     if (image_) {
@@ -435,7 +511,8 @@ void Mixer::close() {
 
 Rgba Mixer::color(std::uint32_t draw, double x, double y, int level) {
   const Shader& shader = shaders_[draw];
-  if (!pixels_ || !(shader.by_pixel() || shader.has_beside())) return shader.at(x, y, level);
+  const P2 own = shader.own({x, y});
+  if (!pixels_ || !(shader.by_pixel() || shader.has_beside())) return shader.at(own.x, own.y, level);
   const double i = std::floor(x), j = std::floor(y);
   auto last = std::find_if(read_.begin(), read_.end(), [&](const Read& r) { return r.draw == draw; });
   if (last == read_.end()) last = read_.insert(read_.end(), {draw, NAN, NAN, 0, {}, {}});
@@ -444,7 +521,7 @@ Rgba Mixer::color(std::uint32_t draw, double x, double y, int level) {
     if (shader.by_pixel()) last->value = shader.of_pixel(i, j, level);
     else last->beside = shader.beside(i, j, level);
   }
-  return shader.by_pixel() ? shader.edged(last->value, x, y, level) : shader.at(x, y, last->beside, level);
+  return shader.by_pixel() ? shader.edged(last->value, own.x, own.y, level) : shader.at(own.x, own.y, last->beside, level);
 }
 
 Rgba Mixer::operator()(std::span<const std::uint32_t> covering, double x, double y, bool on_background, int level) {

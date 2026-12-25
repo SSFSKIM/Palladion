@@ -219,9 +219,36 @@ def test_what_stands_under_a_camera_or_a_tracker_is_drawn(tmp_path):
     close(at(image, .5, .5), (0, 1, 0))
 
 
+def test_a_line_whose_width_varies(tmp_path):
+    # 4 pixels wide at x = -6 and 12 at x = -2; its side goes through the pixel at x = -4 near 4 pixels up.
+    wedge = line([(-6, 0), (-2, 0)], (1, 1, 1), .8, widths=(.5, 1.5))
+    lean = 4 / 40  # half the width's growth: the side is the common tangent of the circles
+    at_minus_4 = (2 + 20.5 * lean) / math.sqrt(1 - lean**2)
+    # A box whose corners are as wide as one another, and one that comes back wider: closed, and with two ends.
+    loop = N.Path([0, 1, 1, 1, 4], [(1, -2), (3, -2), (3, 0), (1, 0)], widths=(1., 1., 3., 1.))
+    loop.stroke_color, loop.stroke_opacity, loop.stroke_width, loop.fill_opacity = (0, 0, 0), 1., .4, 0.
+    horn = line([(5, -2), (7, -2), (7, 0), (5, -2)], (0, 0, 0), .4, widths=(.5, 1., 1., 2.), cap="round")
+    # No length: a dot of its largest width.
+    dot = line([(5, 3), (5, 3)], (0, 0, 0), 1., widths=(.5, 2.), cap="round")
+    # Half of a wedge: as wide at the cut as it was there.
+    half = line([(-6, -3), (-2, -3)], (1, 1, 1), .8, widths=(.5, 1.5))
+    half.trim_end = .5
+    image = drawn(tmp_path, wedge, loop, horn, dot, half)
+    close(at(image, -4.1, -2.8), (1, 1, 1))
+    close(at(image, -4.1, -2.5), GROUND)
+    close(at(image, -4, -2.8), GROUND)
+    close(at(image, -4, .2), (1, 1, 1))
+    up = [at(image, -4, .1 * k)[0] for k in range(8)]  # one column: what it covers above the middle
+    covered = sum((v - GROUND[0]) / (1 - GROUND[0]) for v in up)
+    assert covered == pytest.approx(at_minus_4, abs=2e-3)
+    close(at(image, .8, -2.2), (0, 0, 0))  # the outer corner of a miter where it closes
+    close(at(image, .7, -2.2), GROUND)
+    close(at(image, 5, 3.8), (0, 0, 0))
+    close(at(image, 5, 4.1), GROUND)
+    close(at(image, 4.7, -2.1), (0, 0, 0))  # the wide end, round the point where the horn began narrow
+
+
 def test_what_is_not_drawn_is_named(tmp_path):
-    p = line([(-2, 0), (2, 0)], (1, 1, 1), .4, widths=(1., .5))
-    assert "width varies" in refused(tmp_path, p)
     # A soft edge about a picture that is not blurred.
     lamp = box(-1, -1, 1, 1)
     lamp.group_part = fb.Part.Source
@@ -446,6 +473,24 @@ def test_a_blurred_picture_is_its_source_spread_where_it_lies(tmp_path):
     a = .5 * (1 - spread(1.7, .5, .4, half=2.))  # twice as large, and so is its blur; the fade is on what is painted
     close(at(image, 5.7, 1.5), over((0, 0, 1), a))
     close(at(image, 6.2, 1.5), GROUND)
+
+
+def test_a_picture_blurred_along_one_axis(tmp_path):
+    # As a lamp's streak: along x of the source, which is turned by a quarter here, so up and down in the frame.
+    lamp = box(-1, -1, 1, 1, (1, 0, 0))
+    lamp.group_part = fb.Part.Source
+    lamp.translation, lamp.rotation = (-5., .03, 0.), (0., 0., math.sqrt(.5), math.sqrt(.5))
+    soft = N.SoftPicture(lamp, mix="srgb")
+    soft.blur_sigma = (.3, 0.)
+    glow = N.WholePicture(soft, soft)
+    glow.fill_opacity = 1.
+    image = drawn(tmp_path, glow, lamp)
+    at_x = (np.arange(200) + .5) / 200 / U
+    up = lambda y: np.mean(erfs(y - .03 + at_x - 1, .3) - erfs(y - .03 + at_x + 1, .3))
+    for y in (0., .9, 1.2, 1.9):
+        close(at(image, -5, y), over((1, 0, 0), up(y)))
+        close(at(image, -4.1, y), over((1, 0, 0), up(y)))
+        close(at(image, -4, y), GROUND)
 
 
 def test_a_paint_is_opaque_to_an_inverse_picture(tmp_path):
