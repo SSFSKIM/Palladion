@@ -370,8 +370,7 @@ std::shared_ptr<const Written> written_by(const schema::ScenePackage& package, s
         if (met != f->elements()) throw std::runtime_error(type + "." + name + ": not all of it is given");
       }
     }
-  const std::shared_ptr<const Written> made = code->with(std::move(values));
-  return {made.get(), [made, code](const Written*) {}};  // the code outlives it
+  return code->with(std::move(values));
 }
 
 Palette palette_of(const schema::ColorBy& by, double share, const schema::ScenePackage& package, std::uint32_t node) {

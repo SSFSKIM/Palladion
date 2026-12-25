@@ -75,14 +75,14 @@ class Code {
   Code(const std::string& module, const std::vector<File>& files, const std::string& type, std::vector<Field> fields);
   ~Code();
   Code(const Code&) = delete;
-  std::unique_ptr<const Written> with(Values values) const;  // it outlives what it gives
+  std::unique_ptr<const Written> with(Values values) const;
   /// Whose C++ it is.
   static std::string compiler();
 
  private:
   struct Library;
   std::vector<Field> fields_;
-  std::unique_ptr<const Library> library_;
+  std::shared_ptr<const Library> library_;
 };
 
 }  // namespace palladion::reference::scene

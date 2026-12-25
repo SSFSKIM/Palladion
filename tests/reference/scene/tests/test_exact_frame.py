@@ -6,11 +6,13 @@ import json
 import math
 import os
 import subprocess
+import sys
+import tempfile
 
 import numpy as np
 import pytest
 
-from palladion import InWorld, Mesh, Mobject, ParametricFunction, Scene, ShaderMaterial, ShaderSampler, Square, Wait
+from palladion import InWorld, Mobject, ParametricFunction, Scene, Square, Wait
 from palladion.core import Camera, ColorBy, Density, ImagePaint, Light, PaintUse, Path, Surface, SurfaceLines
 from palladion.core.nodes import SurfaceMap
 from palladion.ir import schema_fb as fb
@@ -493,32 +495,57 @@ def test_where_the_look_is_applied(tmp_path):
     assert math.isclose(beside, encoded(neutral(0.75 * light)), abs_tol=2e-3) and math.isclose(edge("pixel"), beside, abs_tol=2e-3)
 
 
+@pytest.mark.skipif("PLD_PALLADIOND" not in os.environ, reason="a shader is built by the engine's own build (PLD_PALLADIOND names palladiond)")
 def test_a_surface_that_wears_a_shader(tmp_path):
-    # Stripes along x of two colours, of which a hole takes every other pair; and the same in a mirror's place, by its own share.
+    # Stripes along x of two colours, of which every other pair is darker. (No package of the engine's holds an opacity yet.)
     (tmp_path / "stripes.slang").write_text("""
 import palladion.shader;
 struct Stripes : ISurfaceMaterial {
-    struct Params { [Color] float3 a, b; float wide; Tex2D cloth; Sampler way; };
+    struct Params { [Color] float3 a, b; float wide; [Color] Tex2D cloth; Sampler way; float2x2 turn; int less; [Range(0, 1)] float held; };
     static const uint reads = 0u;
     static Material eval(Params p, MaterialPoint at) {
-        const int k = int(floor(at.own.x / p.wide));
-        const float3 c = (k & 1) == 0 ? p.a : at.base * p.b;
-        return metalRough(c, 0.0, 1.0).withOpacity((k & 2) == 0 ? 1.0 : 0.25);
+        const int k = int(floor(at.own.x / p.wide)) - p.less;
+        const float3 c = (k & 1) == 0 ? p.a * p.turn[0].y * p.held : at.base * p.b * p.cloth.SampleLevel(p.way, float2(0.75, 0.25), 0.0).x;
+        return metalRough((k & 2) == 0 ? c : 0.25 * c, 0.0, 1.0);
     }
 };
 """)
-    stripes = ShaderMaterial(tmp_path / "stripes.slang", "Stripes", a=(1.0, 0.5, 0.25), b=(1.0, 1.0, 1.0), wide=0.5, cloth=np.zeros((2, 2, 4), np.uint8), way=ShaderSampler())
-    square_ = Mesh([(-9, -9, 0), (9, -9, 0), (9, 9, 0), (-9, 9, 0)], [(0, 1, 2), (0, 2, 3)], material=stripes, color=(0.2, 0.2, 0.2))
-    c = camera()
-    c.vertical_fov = 2 * math.atan(1 / 3)  # two metres high
-    run, picture, record = draw(tmp_path, square_, sun(), c, size=(8, 4), options=("--unchecked",))
+    (tmp_path / "scene.py").write_text("""
+import math
+import numpy as np
+import palladion as P
+from palladion.core import Light
+cloth = np.full((2, 2, 4), 255, np.uint8)
+cloth[0, 1, 0] = 128
+stripes = P.ShaderMaterial("stripes.slang", "Stripes", a=(1.0, 0.5, 0.25), b=(1.0, 1.0, 1.0), wide=0.5, cloth=cloth, way=P.ShaderSampler(smooth=False), turn=[[0, 1], [2, 3]], less=-4, held=7)
+sun = Light(kind="directional", angular_size=0.0, casts_shadows=True)
+sun.color, sun.illuminance = (1.0, 1.0, 1.0), 2
+scene = P.Scene(fps=60, background="#000000")
+scene.add(P.Mesh([(-9, -9, 0), (9, -9, 0), (9, 9, 0), (-9, 9, 0)], [(0, 1, 2), (0, 2, 3)], material=stripes, color=(0.5, 0.5, 0.5)), P.Mobject(sun))
+scene.camera.set(look_at=(0, 0, 0), distance=3, azimuth=-90 * P.DEGREES, elevation=90 * P.DEGREES, fov=2 * math.atan(1 / 3))
+scene.wait(1)
+P.run(scene)
+""")
+    runtime = tempfile.mkdtemp(prefix="exact3d-")  # a socket's path is short
+    env = dict(os.environ, PALLADION_DAEMON=os.environ["PLD_PALLADIOND"], PALLADION_RUNTIME_DIR=runtime, PALLADION_CACHE_DIR=str(tmp_path / "cache"))
+    built = subprocess.run([sys.executable, "scene.py", "--build", "--out", "build"], cwd=tmp_path, env=env, capture_output=True, text=True)
+    package = next((tmp_path / "build").glob("*.pldn"), None)
+    assert package, built.stdout + built.stderr
+
+    def drawn(*options):
+        out = tmp_path / "out"
+        run = subprocess.run([os.environ["PLD_EXACT_FRAME"], package, "--frame", "0", "--size", "16x4", "--threads", "2", "--out", out, "--surface", "matte", "--look", "none", "--unchecked", *options],
+                             capture_output=True, text=True)
+        return run, None if run.returncode else np.fromfile(out / "picture.f32", "<f4").reshape(4, 16, 3), None if run.returncode else json.loads((out / "record.json").read_text())
+
+    run, picture, record = drawn()
     assert picture is not None, run.stderr
-    lit = 2 / math.pi
-    a, b = np.array([1.0, srgb_to_linear(0.5), srgb_to_linear(0.25)]) * lit, np.array([srgb_to_linear(0.2)] * 3) * lit
-    # At -2 to 2 by half metres: k = -4 to 3, whose second bit makes the holes.
-    want = [a, b, a * 0.25, b * 0.25] * 2
+    lit, half = 2 / math.pi / 1.2, srgb_to_linear((0.5,) * 3)[0]
+    a, b = np.array([1.0, half, srgb_to_linear((0.25,) * 3)[0]]) * lit, np.full(3, half * srgb_to_linear((128 / 255,) * 3)[0] * lit)
+    # Two metres high, so that a pixel is a stripe; the second bit of its number darkens it.
+    want = [(b if k & 1 else a) * (0.25 if k & 2 else 1) for k in range(-4, 12)]
     assert np.allclose(picture[1], encoded(np.array(want)), atol=2e-3), picture[1]
     assert record["shaders"]["types"] == "Stripes" and record["shaders"]["compiler"].startswith("slangc ") and len(record["shaders"]["module"]) == 64
     assert record["shaders"]["shared"] == ""
-    run, _, _ = draw(tmp_path, square_, sun(), c, options=("--light", "all"))
+    run, _, _ = drawn("--light", "all")
     assert run.returncode == 3 and "shader" in run.stderr
