@@ -65,20 +65,20 @@ The structure above was read from plans. To test it, eight moments were drawn by
 
 | What an author wanted to say | Authors, moments | Did instead | Where it stands |
 |---|---|---|---|
-| *This is full of liquid, warm here and cold there; this is rock in layers; there is a path of light inside* | 4, 5 | 12,919 balls, two tinted sheets, flat lines laid over a brain, a shader for the whole frame | form 1 below |
+| *This is full of liquid, warm here and cold there; this is rock in layers; there is a path of light inside* | 4, 5 | 12,919 balls, two tinted sheets, flat lines laid over a brain, a shader for the whole frame | [inside a body](../specs/2026-12-25-inside-a-body.md), form 1 below |
 | *All of this bends together* | 1, 1 | one displacement written into each of 16 sheets, the land, the trees, the houses, the labels | form 2 |
 | *The same rule moves the picture and the thing taken out of it* | 4, 4 | said twice, in Python and in Slang or numpy; the largest work of the trial | form 3 |
-| *Light runs along it; it leaves its way behind it, fading; lines grow out of the tip* | 3, 5 | second wires, 18 short curves a trail, curves of time | [lines in space](2026-12-25-3d-picture-study-lines.md), whose points have colour, light and share; a round tube still tells its material no place along itself |
+| *Light runs along it; it leaves its way behind it, fading; lines grow out of the tip* | 3, 5 | second wires, 18 short curves a trail, curves of time | [lines in space](2026-12-25-3d-picture-study-lines.md), whose points have colour, light and share; a round tube tells its material no place along itself: asked of `C5-3d-content` |
 | *This picture, made by my rule, is a thing on the stage* | 3, 3 | an effect on the whole frame, with marks let through by their brightness | a shader as a paint, built the same day (`C3-maps`), for flat shapes |
-| *Many, each fading or shining by itself; many small drawings* | 4, 4 | shrinking in place of fading, shaders, loops of polygons | materials and opacity by row (`C5-3d-content`), drawings in rows (`C3`), both being built; a glow by row is still refused |
+| *Many, each fading or shining by itself; many small drawings* | 4, 4 | shrinking in place of fading, shaders, loops of polygons | materials and opacity by row (`C5-3d-content`), drawings in rows (`C3`), both being built; a glow by row: asked of `C12-densities` |
 | *Cut it open* | 3, 3 | everything built as already cut, or a shader | [solids cut open](../specs/2026-12-24-solids-cut-open.md), being built |
 | *They push each other, are drawn to it, hang from it* | 2, 3 | 25 to 91 lines of numpy | rows from samples took them at the first try; the solver is `P3`'s |
 
-**Three forms that were on no page.** All were put to the schema's owner the same day.
+**Three forms that were on no page.** The schema's owner gave each a place the same day.
 
-1. **What a body is made of, by the place in it.** A solid here is a skin. A cut face has one colour, light inside a thing takes its numbers from the skin where it came in, a clear solid is to have one colour, and what is marched is bounded by a box and never by a mesh: four partial answers, each being built. One would serve: a body names its inside, a function of the place in it at rest and of time, which gives colour, how dense, and light sent. The cut face wears it, the walk goes from skin to skin, and formulas, rows and solvers can ask how deep a point lies in a body. A liquid's level is then a cutter that stands in the scene.
-2. **A bending said once, over everything below a group.** A group's transform is affine. A map of place, time and values that acts after whatever posed the thing would bend solids, copies, lines and the labels' anchors alike: a coast, a beating heart with its vessels and names, a membrane that closes.
-3. **One rule, read by formulas and by shaders.** A shader's field that is a formula of the shader's own arguments, and rows made by a shader that a flat drawing or a label may read.
+1. **What a body is made of, by the place in it:** [inside a body](../specs/2026-12-25-inside-a-body.md). A solid here is a skin. A cut face had one colour, light inside a thing took its numbers from the skin where it came in, a clear solid was to have one colour, and what is marched was bounded by a box and never by a mesh: four partial answers, each being built. Now a body names its inside, a function of the place in it at rest and of time, and all four ask that. How deep a place lies in a body can be asked too, and a liquid's level is a cutter that stands in the scene.
+2. **A bending said once, over everything below a group:** [bending](../specs/2026-12-25-bending.md). A group's transform is affine. A map that acts after whatever posed the thing bends surfaces and lines, and what stands on them rides along: a coast with its town, a beating heart with its vessels and names, a membrane that closes.
+3. **One rule, read by formulas and by shaders:** ["A rule said once"](../specs/2026-12-25-data-from-data.md#a-rule-said-once). A shader's field may be a formula of the shader's own arguments. That a flat drawing or a label may read what a shader makes comes when a film needs it.
 
 **What the trial corrects on this page.** The census table below said of diagrams put together and of two views on one value that the engine lacks nothing. That holds for flat drawings. In space, or where one of the views is a picture by rule, all of the above was missing.
 
@@ -241,7 +241,7 @@ Any linear field over things that stay put is a sum of fixed tables, each times 
 - **Loss was judged by agents of one model** from sheets and runs of frames. Only the owner saw the clips play. The left-out clips were judged against the first version of each target; the ends of shots 2, 3 and 4 were redrawn after that.
 - **Costs are kernels by themselves** on one card at 72 W. None ran inside the engine's frame and none on Metal.
 - **The two reports from the engine** are of builds of the day (the fiftieth's line), on cards that others were using: their times are upper bounds.
-- **The structural reading is judgement,** tested on what 204 moments hold and on eight that were drawn. Those eight are two of each of four kinds, by authors of one model who probably carried the project's own instructions, which name none of the gaps; nobody has judged them at playing speed.
+- **The structural reading is judgement,** tested on what 204 moments hold and on eight that were drawn. Those eight are two of each of four kinds, by authors of one model who probably carried the project's own instructions, which name none of the gaps; nobody has judged them at playing speed. The next trial is of the same kinds once the first three steps of *inside a body* stand, by new authors, with one viewer who sees the film play.
 - **Two further shots exist in words and data only,** kept back for a new author once what this page asks for is built (`P1-D8`'s table of new samples). Nobody who builds knows what they are.
 - **No sound** was made or judged.
 
