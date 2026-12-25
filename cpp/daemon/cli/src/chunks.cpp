@@ -12,6 +12,7 @@
 #include <utility>
 
 #include "job_io.h"
+#include "on_processor.h"
 #include "palladion/daemon/ipc/frame_path.h"
 #include "palladion/daemon/jobs/schema_id.h"
 #include "palladion/media/store.h"
@@ -109,7 +110,8 @@ void add_on_processor(Picture& to, std::uint64_t frames, std::uint32_t draws, co
 // Once a render, whatever command it is of.
 void tell_processor(const std::optional<std::vector<Picture>>& pictures) {
   if (!pictures) return;
-  if (const std::string line = processor_line(together(*pictures)); !line.empty()) std::fprintf(stderr, "palladion: %s\n", line.c_str());
+  const Picture p = together(*pictures);
+  if (const std::string line = processor_line(p.processor_frames, p.rendered, p.processor_draws, p.processor_why); !line.empty()) std::fprintf(stderr, "palladion: %s\n", line.c_str());
 }
 
 // Where the chunks are, and how many were there before this run.
@@ -668,31 +670,6 @@ std::optional<std::vector<Picture>> make_pictures(Client& client, const PictureO
   }
   tell_processor(out);
   return out;
-}
-
-std::string processor_line(const Picture& p) {
-  if (!p.processor_frames) return {};
-  // The engine's names of what its passes on the card refuse (coverage2d/src/bin.cpp), as an author sees it in a drawing.
-  static const std::pair<const char*, std::initializer_list<std::string_view>> kSeen[] = {
-      {"too many shapes lie over one another in one place", {"P6 entries", "P4 rank pairs", "P5 steps"}},
-      {"too many pieces of outline run through one place", {"P6 tile segments", "P2 winding"}},
-      {"groups lie too deep in one another", {"groups in one another"}},
-      {"there are too many shapes", {"P0 draw index", "P1 scan"}},
-      {"there are too many blurred or painted pictures", {"pictures"}},
-      {"a shape reaches too far past the picture, or is too long a curve", {"P0 nonfinite map", "P2 clip range", "P2 clip depth", "P2 curve subdivision"}},
-      {"the picture is too large", {"P4 scan", "P6 groups"}},
-      {"all the shapes together cover too much for the card to hold at once",
-       {"a dispatch", "P0 groups", "P0 path offsets", "P1 path tiles", "P1 rows", "P1 verbs", "P2 chords", "P2 groups", "P2 incidences", "P2 pieces",
-        "P2 row visits", "P2 steps", "P3 groups", "P5 cover offsets", "P5 cover", "P5 covers", "P5 groups", "P5 layers", "P5 masks", "P5 pixels",
-        "P5 work offsets", "P5 work"}},
-  };
-  std::string why = "the engine says \"" + p.processor_why + "\"";
-  for (const auto& [words, names] : kSeen)
-    if (std::ranges::find(names, p.processor_why) != names.end()) why = words;
-  const std::uint64_t all = std::max(p.rendered, p.processor_frames);
-  return std::to_string(p.processor_frames) + " of " + std::to_string(all) + (all == 1 ? " frame" : " frames") +
-         (p.processor_frames == 1 ? " was" : " were") + " drawn on the processor, not on the graphics card: " + why + " (" +
-         std::to_string(p.processor_draws) + (p.processor_draws == 1 ? " shape" : " shapes") + "). The picture is correct, only slow to make.";
 }
 
 Picture together(const std::vector<Picture>& pictures) {

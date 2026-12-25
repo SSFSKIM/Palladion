@@ -102,7 +102,4 @@ std::optional<std::vector<Picture>> make_pictures(Client& client, const PictureO
 /// share. Its keys and epoch are empty, since each part has its own; `renderer` is "both" where the shots' differ.
 Picture together(const std::vector<Picture>& pictures);
 
-/// What an author is told where the processor drew what the card's passes refused; empty: nothing. make_pictures prints it.
-std::string processor_line(const Picture& all);
-
 }  // namespace palladion::daemon::cli

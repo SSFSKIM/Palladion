@@ -59,6 +59,9 @@ struct LoopRefusal : JobError {
   bool of_bits;           // no encoder for a stream of 10 bits, by either renderer: one of 8 may do
   bool of_mixed = false;  // it is about a picture made of two, which nobody else draws
   const ChunkFile* file = nullptr;  // of a chunk job's files, the one with the frame it is about; none where it is about none
+  std::uint64_t processor_frames = 0;  // of what was drawn before it, as ChunkCounts has them
+  std::uint32_t processor_draws = 0;
+  std::string processor_why;
 };
 
 /// The present renderer's device, created by the first job that needs it. JobError in a daemon of the frame loop alone,

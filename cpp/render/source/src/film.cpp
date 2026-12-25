@@ -4,6 +4,7 @@
 #include <stdexcept>
 #include <utility>
 
+#include "palladion/render/coverage2d/on_processor.h"
 #include "palladion/render/loop/mix.h"
 #include "palladion/render/regions/context.h"
 #include "planned.h"
@@ -223,6 +224,8 @@ std::shared_ptr<loop::Described> FilmSource::mixed(const Passage& p, const std::
                                    {{pictures[0]}, {pictures[1]}});
   b.picture(mix);
   graph::add_roots(b, mix, with_.roots);
+  if (out->contexts.size() == 2)
+    if (const auto& a = out->contexts[0]->producers.on_processor, &b = out->contexts[1]->producers.on_processor; a && b) b->of_one_frame_with(*a);
   // One preset for both pictures. A flat one beside one in 3D is still through the shutter, as it is in a job of steps.
   const std::size_t shown = out->contexts.size();
   if (with_.flat && std::size_t(std::ranges::count(flat, true)) == shown) out->preset = with_.flat;

@@ -37,7 +37,7 @@ std::shared_ptr<const FrameDescription> frame(std::vector<std::vector<Draw2>> st
 }
 
 regions::FrameContext context(std::shared_ptr<const FrameDescription> f, std::shared_ptr<const FrameData> data,
-                              std::shared_ptr<const ProcessorFrame> told = nullptr) {
+                              std::shared_ptr<ProcessorFrame> told = nullptr) {
   schema::PresetSettingsT settings;
   settings.output_width = 128, settings.output_height = 96;
   settings.shutter_steps = 1, settings.samples_3d = 4;
@@ -50,7 +50,7 @@ TEST(CoverageFrameData, CountsAFrameOnceThatTheFrontPassesRefuse) {
   const auto tally = std::make_shared<ProcessorTally>();
   const auto drawn = [&](const std::shared_ptr<const FrameDescription>& f, bool asked) {
     const auto data = FrameData::make(f);
-    const auto ctx = context(f, data, std::make_shared<const ProcessorFrame>(tally));
+    const auto ctx = context(f, data, std::make_shared<ProcessorFrame>(tally));
     for (const auto& step : f->overlay) {
       const FrontData* front = asked ? data->front(step->hash, ctx) : nullptr;
       if (front && front->upload) continue;  // the card's
@@ -67,6 +67,12 @@ TEST(CoverageFrameData, CountsAFrameOnceThatTheFrontPassesRefuse) {
   EXPECT_EQ(one.draws, G2_MAX_ENT + 2u);
   EXPECT_EQ(one.why, "P6 entries");
   EXPECT_EQ(tally->take().frames, 0u);
+  ProcessorFrame a(tally), b(tally);  // a frame made of two pictures
+  b.of_one_frame_with(a);
+  a.refused("P6 entries", 600), b.refused("P5 work", 700);
+  const OnProcessor both = tally->take();
+  EXPECT_EQ(both.frames, 1u);
+  EXPECT_EQ(both.why, "P5 work");
 }
 
 TEST(CoverageFrameData, DrawsEachDistinctStepOnceFromItsFirst) {

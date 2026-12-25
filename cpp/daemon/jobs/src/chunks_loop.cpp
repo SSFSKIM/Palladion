@@ -200,6 +200,7 @@ class LoopChunks final : public ChunkPath {
         if (!freed) {
           LoopRefusal said(by_.in_job(e), e.package, e.of_bits);
           said.file = e.file;
+          tell_refused(said);
           throw said;
         }
         std::fprintf(stderr, "palladiond: the frame loop tries again without what earlier jobs left: %s\n", e.what());
@@ -208,13 +209,15 @@ class LoopChunks final : public ChunkPath {
           tell_refused(out);
           return out;
         }
+        refused_->take();  // they are drawn again
       } catch (const std::runtime_error& e) {
         ended();
         by_.refuse(e);
       }
   }
 
-  void tell_refused(ChunkCounts& out) const {
+  template <class To>  // ChunkCounts, LoopRefusal
+  void tell_refused(To& out) const {
     auto [frames, draws, why] = refused_->take();
     out.processor_frames = frames, out.processor_draws = draws, out.processor_why = std::move(why);
   }

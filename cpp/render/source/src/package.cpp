@@ -481,7 +481,7 @@ std::shared_ptr<loop::Described> FrameMaker::make(
   }
 
   data.parts = kept.parts;
-  if (refused_) data.on_processor = std::make_shared<const coverage2d::ProcessorFrame>(refused_);
+  if (refused_) data.on_processor = std::make_shared<coverage2d::ProcessorFrame>(refused_);
   const auto& nodes = result->graph->nodes();
   const bool in_3d = std::ranges::any_of(
       nodes, [](const auto& n) { return view3d::reads_view(n.kind->id); });

@@ -38,15 +38,16 @@ class ProcessorTally {
   OnProcessor found_;
 };
 
-// A frame's (regions::Producers::on_processor), which counts it once.
+// A frame's (regions::Producers::on_processor), which counts it once. A frame made of two pictures has one for each.
 class ProcessorFrame {
  public:
   explicit ProcessorFrame(std::shared_ptr<ProcessorTally> job) : job_(std::move(job)) {}
-  void refused(std::string_view why, uint32_t draws) const { job_->add(!told_.exchange(true), why, draws); }
+  void refused(std::string_view why, uint32_t draws) const { job_->add(!told_->exchange(true), why, draws); }
+  void of_one_frame_with(const ProcessorFrame& other) { told_ = other.told_; }  // before either is drawn
 
  private:
   const std::shared_ptr<ProcessorTally> job_;
-  mutable std::atomic<bool> told_{false};
+  std::shared_ptr<std::atomic<bool>> told_ = std::make_shared<std::atomic<bool>>(false);
 };
 
 }  // namespace palladion::render::coverage2d

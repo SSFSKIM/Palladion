@@ -592,7 +592,7 @@ JobReply chunk_encode_job(const JobRequest& q) {
                        std::ranges::any_of(chunks, [](const Chunk& c) { return !c.mixed.empty(); }), r.passages()};
   const Drawn drawn = path_of(asked, r.renderer(), r.cache_write(), false);
   // The loop, a plan's choice, refuses: the client asks for the present renderer's plan.
-  const auto refused = [&](const std::string& why, std::uint32_t package, bool bits = false, const std::string& chunk = {}) {
+  const auto refused = [&](const std::string& why, std::uint32_t package, bool bits = false, const std::string& chunk = {}, const LoopRefusal* e = nullptr) {
     std::vector<flatbuffers::Offset<W::ChunkDone>> done;
     std::uint64_t frames = 0, rendered = 0;
     for (const Chunk& c : chunks)
@@ -605,6 +605,7 @@ JobReply chunk_encode_job(const JobRequest& q) {
     const auto dv = fbb.CreateVector(done);
     const auto text = fbb.CreateString(why);
     const auto key = fbb.CreateString(chunk);
+    const auto pw = fbb.CreateString(e ? e->processor_why : std::string());
     W::ChunkEncodeReplyBuilder b(fbb);
     b.add_outcome(oc);
     b.add_done(dv);
@@ -612,6 +613,7 @@ JobReply chunk_encode_job(const JobRequest& q) {
     b.add_rendered(rendered);
     b.add_reused(frames - rendered);
     b.add_refused(text);
+    if (e) b.add_processor_frames(e->processor_frames), b.add_processor_draws(e->processor_draws), b.add_processor_why(pw);
     b.add_refused_bits(bits);
     b.add_refused_package(package);
     b.add_refused_chunk(key);
@@ -685,13 +687,13 @@ JobReply chunk_encode_job(const JobRequest& q) {
     } catch (const LoopRefusal& e) {
       if (e.of_bits && drawn.may_shorten) {
         std::fprintf(stderr, "palladiond: TEN_BITS_REFUSED: this video's samples have 8 bits: %s\n", e.what());
-        return refused(e.what(), e.package, true);
+        return refused(e.what(), e.package, true, {}, &e);
       }
       if (!drawn.may_refuse || stops(asked, (*packages)[e.package])) throw;
       if (const std::string& what = (*packages)[e.package].facts.loop_only; !what.empty()) throw JobError(std::string(e.what()) + "; " + what);
       tell_refusal(e.what());
       keep_sources();
-      return refused(e.what(), e.package, false, e.file ? todo[std::size_t(e.file - files.data())]->key : "");
+      return refused(e.what(), e.package, false, e.file ? todo[std::size_t(e.file - files.data())]->key : "", &e);
     }
     keep_sources();
   }
