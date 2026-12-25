@@ -75,8 +75,8 @@ TEST(SceneFootage, ATurnedFilesPictureIsAsLargeAsItIsUpright) {
   const auto frame = Worker(o).describe(0, {}, d);
   ASSERT_TRUE(frame) << messages(d);
   const PictureUse& p = *frame->overlay[0]->draws[0]->picture;
-  EXPECT_NEAR(std::abs(p.place[0]) * 36, 1, 1e-6);  // over the unit square
-  EXPECT_NEAR(std::abs(p.place[3]) * 64, 1, 1e-6);
+  EXPECT_NEAR(std::abs(p.place[0]) * 36, 2, 1e-6);  // over a square of 2 units
+  EXPECT_NEAR(std::abs(p.place[3]) * 64, 2, 1e-6);
 }
 
 TEST(SceneFootage, ATimeThatStopsInsideAShutterLeavesNoOldPicture) {
