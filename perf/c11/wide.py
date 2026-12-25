@@ -1,6 +1,7 @@
 """The wide set: is what our authors can make as good as the films people watch, in every field? See wide.md.
 
     python3 -B -m perf.c11.wide pool TITLES                        # once: from each channel's list of films, FIELD.CHANNEL.tsv: id, seconds, views, title
+    python3 -B -m perf.c11.wide pairs ROUND_DIRECTORY OURS JUDGES    # OURS/FIELD-{1,2,3}.png are a quarter, half and three quarters through each author's shot
     python3 -B -m perf.c11.wide draw TREE DIRECTORY --hosts HOST ... [--count 12] [--kept ROUND]    # the films of a round, and a directory for each author
 
 A round lies in wide/ROUND/ once it is read: round.json, and for each film its author's script and report. Until then nobody who builds hears its films."""
@@ -9,6 +10,7 @@ from hashlib import sha256
 import json
 from pathlib import Path
 import re
+import subprocess
 
 from . import unseen_writers
 from .evidence import require
@@ -121,10 +123,75 @@ def stage(tree, directory, hosts, count, kept=None):
     return chosen
 
 
+# ---------------------------------------------------------------- the judges' pictures
+JUDGE = """Thirty years of films for people who want to understand or enjoy something: you have made them, and you have hired the people who make them. Below {dir} are {count} pairs of short films, each by its subject. Of each film you see three moments, a quarter, half and three quarters through: pair-NN/A1.jpg to A3.jpg are of the one, B1.jpg to B3.jpg of the other. subjects.txt says what each pair is about. You may recognise a film; judge by what you see, and guess at nobody's origin.
+
+Look at every picture (open each with Read, all six of a pair before you write about it). Then write {out}, a JSON list with one object for each pair:
+- "pair": its number
+- "rather": "A" or "B", the one you would rather have made, for its pictures
+- "other": how far the other one is behind it: "level" (as good, another taste), "nearly" (a day's work would do), "clearly"
+- "A_lacks", "B_lacks": for each the first thing that you would send its makers back for, concrete enough to act on: what, and where in which picture. One sentence.
+- "A_best", "B_best": the best thing in each. Half a sentence.
+Be as strict as with a film that has your name on it. Read nothing else on this machine, start no other agents, and message nobody. Your last message: "done"."""
+
+
+def real(film, to):
+    """Three moments of a public film, as its page has them: a quarter, half and three quarters through."""
+    for k in (1, 2, 3):
+        for name in (f"maxres{k}", f"hq{k}"):
+            at = to.with_name(f"{to.name}{k}.jpg")
+            if subprocess.run(["curl", "-sf", "-o", at, f"https://i.ytimg.com/vi/{film['id']}/{name}.jpg"]).returncode == 0 and at.stat().st_size > 3000:
+                break
+        else:
+            raise SystemExit(f"no picture {k} of {film['id']}")
+
+
+def like(picture, model, to):
+    """Our picture as large as the real film's, and as strongly compressed."""
+    size = subprocess.run(["ffprobe", "-v", "error", "-show_entries", "stream=width,height", "-of", "csv=p=0:s=x", model], check=True, capture_output=True, text=True).stdout.strip()
+    for q in range(2, 16):
+        subprocess.run(["ffmpeg", "-nostdin", "-v", "error", "-y", "-i", picture, "-vf", f"scale={size.replace('x', ':')}:flags=lanczos", "-q:v", str(q), "-pix_fmt", "yuvj420p", to], check=True)
+        if to.stat().st_size <= 1.3*model.stat().st_size:
+            break
+
+
+def pairs(directory, ours, judges, more=2):
+    """JUDGES/pair-NN/{A,B}{1,2,3}.jpg and subjects.txt; which side is whose goes beside the directory, for nobody to find in it."""
+    said = json.loads((directory/"round.json").read_text())
+    tree, chosen = said["tree"], said["films"]
+    pool = json.loads((HERE/"pool.json").read_text())
+    rows = [(f, "ours", film) for f, film in chosen.items()]
+    for f in sorted(chosen, key=lambda f: lot(tree, "two real ones", f))[:more]:  # real films both: how strict the judges are
+        others = sorted((r for r in pool[f] if r["id"] != chosen[f]["id"]), key=lambda r: lot(tree, "two real ones", r["title"]))
+        rows.append((f, others[0], others[1]))
+    rows.sort(key=lambda r: lot(tree, "order", r[0], str(r[1] == "ours")))
+    judges.mkdir(parents=True)
+    key, subjects = [], []
+    for n, (field, one, other) in enumerate(rows, 1):
+        at = judges/f"pair-{n:02}"
+        at.mkdir()
+        first = "AB"[int(lot(tree, "side", str(n)), 16) % 2]
+        second = "BA"["AB".index(first)]
+        real(other, at/second)
+        if one == "ours":
+            for k in (1, 2, 3):
+                like(ours/f"{field}-{k}.png", at/f"{second}{k}.jpg", at/f"{first}{k}.jpg")
+        else:
+            real(one, at/first)
+        key.append(dict(pair=n, field=field, **{first: one if one == "ours" else one["title"], second: other["title"]}))
+        subjects.append(f"{n:02}  {plain(other['title']) if one == 'ours' else field.replace('_', ' ')}")
+    (judges/"subjects.txt").write_text("\n".join(subjects)+"\n")
+    judges.with_name(judges.name+"-key.json").write_text(json.dumps(key, indent=1, ensure_ascii=False)+"\n")
+    return key
+
+
 if __name__ == "__main__":
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     do = p.add_subparsers(dest="do", required=True)
     do.add_parser("pool").add_argument("titles", type=Path)
+    j = do.add_parser("pairs")
+    for name in ("directory", "ours", "judges"):
+        j.add_argument(name, type=Path)
     d = do.add_parser("draw")
     d.add_argument("tree")
     d.add_argument("directory", type=Path)
@@ -137,6 +204,8 @@ if __name__ == "__main__":
         pool = films(a.titles)
         (HERE/"pool.json").write_text(json.dumps(pool, indent=0, ensure_ascii=False)+"\n")
         print(*(f"{f}: {len(r)}" for f, r in pool.items()), sep="\n")
+    elif a.do == "pairs":
+        print(len(pairs(a.directory, a.ours, a.judges)), "pairs")
     else:
         for field, film in stage(a.tree, a.directory.resolve(), a.hosts, a.count, a.kept and json.loads((HERE/a.kept/"round.json").read_text())["films"]).items():
             print(field, "3D" if film["spatial"] else "", plain(film["title"]), sep="\t")
