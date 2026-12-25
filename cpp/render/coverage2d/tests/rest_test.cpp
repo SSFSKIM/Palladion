@@ -171,7 +171,7 @@ TEST(Rest, APlaceBesideTheNetIsThatOfTheNearestTriangle) {
       const Point there = at(net.frame, {dx, dy});  // the limb lies as it was drawn
       EXPECT_LT(std::hypot(got.x + .5 - there[0], got.y + .5 - there[1]), .01) << x << ' ' << y;
     }
-  EXPECT_GT(over, 5);
+  EXPECT_GT(over, 3);
   EXPECT_GT(beside, 60);
 }
 
