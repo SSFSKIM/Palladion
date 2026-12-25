@@ -425,12 +425,14 @@ void csOneJoin(uint3 t : SV_DispatchThreadID) {
                     if (s.density <= 0.0) continue;
                     float3 way = octahedral(s.way);
                     float far = s.far;
-                    if (far < 1e29) { const float3 to = there + way * far - q.at; far = length(to), way = to / far; }
+                    // The pixel's own rays began along lobes of places all over it, which on a thing that bends stand further apart than the lobe is wide: each counts whole.
+                    const bool mine = x == 0 && y == 0;
+                    if (far < 1e29 && !mine) { const float3 to = there + way * far - q.at; far = length(to), way = to / far; }
                     const Answer a = answerOf(q, way);
-                    if (!(a.density > 0.0)) continue;
-                    const float w = beside * min(a.density / s.density, set.guides > 1u ? 8.0 : 2.0);
+                    if (!(a.density > 0.0) && !mine) continue;
+                    const float w = mine && set.guides <= 1u ? beside : beside * min(a.density / s.density, set.guides > 1u ? 8.0 : 2.0);
                     if (w < 1e-3) continue;
-                    const float3 share = a.mirrored / a.density * w;
+                    const float3 share = mine ? q.s.mirrored * w : a.mirrored / a.density * w;
                     whole += share, sum += share * float3(s.light), weights += w, squares += w * w;
                     const float b = luminance(float3(s.light));
                     light += b * w, lights += b * b * w;
@@ -673,7 +675,67 @@ void csRest(uint3 t : SV_DispatchThreadID) {
     float4* o = (float4*)p.e;
     o[i] = s.near / n, o[all + i] = float4(s.far.rgb / max(s.far.w, 1.0), 1.0), o[2u * all + i] = float4(s.discs.x / max(s.discs.y, 1.0), s.discs.w > 0.0 ? s.discs.z / s.discs.w : -1e6, 0.0, 0.0), o[3u * all + i] = s.mirror / n, o[7u * all + i] = s.paint / max(s.paint.w, 1.0);
 }
-// Where what is mirrored stands: see the lens study's csShift.
+// How a surface's normal turns with a move over it.
+float3 turnOf(uint instant, Hit h, float3 n, float3 by) {
+    const Shape sh = S->shapes[S->wears[instant * S->nbodies + h.body]];
+    const Pose m = S->poses[instant * S->nbodies + h.body];
+    uint* i = S->indices + sh.firstIndex + 3u * h.prim;
+    float3 a[3], k[3];
+    [ForceUnroll] for (uint j = 0; j < 3u; ++j) { const Vertex v = S->vertices[sh.firstVertex + i[j]]; a[j] = placed(m, v.p), k[j] = normalize(turned(m, octahedral(v.normal))); }
+    const float3 e = a[1] - a[0], f = a[2] - a[0], c = cross(e, f), sum = k[0] * (1.0 - h.bary.x - h.bary.y) + k[1] * h.bary.x + k[2] * h.bary.y;
+    const float all_ = max(dot(c, c), 1e-30);
+    const float3 d = (k[1] - k[0]) * (dot(cross(by, f), c) / all_) + (k[2] - k[0]) * (dot(cross(e, by), c) / all_), u = normalize(sum), o = (d - u * dot(u, d)) / length(sum);
+    return dot(u, n) < 0.0 ? -o : o;
+}
+struct Moves { float3 p, d; };  // of a ray's beginning and of its way
+Moves onto(Moves x, float3 way, float t, float3 g) { const float3 q = x.p + t * x.d; x.p = q - way * (dot(q, g) / dot(way, g)); return x; }
+Moves mirroredMoves(Moves x, uint instant, Hit h, float3 way, float3 n) { const float3 dn = turnOf(instant, h, n, x.p); x.d = x.d - 2.0 * ((dot(x.d, n) + dot(way, dn)) * n + dot(way, n) * dn); return x; }
+// One ray of a pixel's lobe, followed from mirror to mirror to what isn't one, with how its end moves (the lens study's chain): with the place in the picture, with the way it leaves
+// the first surface, with that surface's own place. D: columns for the lens's two axes; turns: 1 over how far off what it shows stands, below 0 where a hollow mirror turns it over.
+bool chainOf(Surface x, Hit h, float3 d, float3 n, float3 way, Moves onX, Moves onY, float3 lensX, float3 lensY, float radius, float z, uint instant, inout Rng rng, out float4 D, out float turns, out float light) {
+    const Basis across = basisOf(way);
+    Moves by[6];
+    D = 0.0, turns = 0.0, light = 0.0;
+    float3 kept = 1.0;
+    by[0] = mirroredMoves(onX, instant, h, d, n), by[1] = mirroredMoves(onY, instant, h, d, n);
+    by[2] = { float3(0.0), across.x }, by[3] = { float3(0.0), across.y }, by[4] = { across.x, float3(0.0) }, by[5] = { across.y, float3(0.0) };
+    float3 from = leaving(x, x.g);
+    float gone = z;
+    [loop] for (uint m = 0; m < 7u; ++m) {
+        const Hit o = closest(S, p.slot, instant, p.moment, from, way, 0.0, 1e30, false, rng);
+        float t = min(o.t, 1e5);
+        bool ends = !o.any() || m >= 6u;
+        float3 lamp = -1.0;
+        [loop] for (uint k = 0; k < min(S->nlamps, kLamps); ++k) { Towards w; if (meetsLamp(S->lamps[instant * S->nlamps + k], from, way, w) && w.reach < t) t = w.reach, ends = true, lamp = w.light; }
+        gone += t;
+        Surface y;
+        if (o.any() && lamp.x < 0.0) {
+            y = surfaceOf(S, instant, o.body, o.prim, o.bary, -way);
+            // A lobe wider than the lens looks from there shows the lens all the same light.
+            if (!ends && !(luminance(y.s.matte) > 0.1 * luminance(y.s.mirrored)) && y.clear <= 0.0 && radius / gone >= 1.2 * y.s.width) {
+                [ForceUnroll] for (uint k = 0; k < 6u; ++k) by[k] = mirroredMoves(onto(by[k], way, t, y.g), instant, o, way, y.n);
+                way = reflect(way, y.n), from = leaving(y, y.g), kept *= y.s.mirrored;
+                continue;
+            }
+        }
+        if (lamp.x >= 0.0) kept *= lamp; else if (o.any()) kept *= pathClosed(*(Cells*)p.d, y, 0.0, 0.0, 1.0, rng.two(), p.slot, instant, p.moment, rng); else kept = 0.0;
+        light = luminance(kept);
+        [ForceUnroll] for (uint k = 0; k < 6u; ++k) by[k].p += t * by[k].d;
+        break;
+    }
+    const Basis f = basisOf(way);
+    float2 v[6];
+    [ForceUnroll] for (uint k = 0; k < 6u; ++k) v[k] = f.into(by[k].p).xy;
+    turns = (dot(v[2], v[4]) + dot(v[3], v[5])) / max(dot(v[2], v[2]) + dot(v[3], v[3]), 1e-20);
+    const float det = v[0].x * v[1].y - v[1].x * v[0].y;
+    if (abs(det) < 1e-12 * dot(v[0], v[0]) + 1e-30) return false;
+    float2 c[2];
+    const float3 l[2] = { reflect(lensX, n), reflect(lensY, n) };
+    [ForceUnroll] for (uint k = 0; k < 2u; ++k) { const float2 o = across.into(l[k]).xy, y = v[2] * o.x + v[3] * o.y; c[k] = float2(v[1].y * y.x - v[1].x * y.y, v[0].x * y.y - v[0].y * y.x) / det; }
+    D = float4(c[0], c[1]);
+    return true;
+}
+// Where what is mirrored stands: see the lens study's csShift. x: rays along the lobe whose mean by light it is (CHAIN; d: Cells), 0: one, to the first thing it meets.
 [shader("compute")]
 [numthreads(8, 8, 1)]
 void csShift(uint3 t : SV_DispatchThreadID) {
@@ -721,6 +783,29 @@ void csShift(uint3 t : SV_DispatchThreadID) {
     const float3 d = e.way / size;
     const Surface x = surfaceOf(S, instant, h.body, h.prim, h.bary, -d);
     o[5u * all + i] = float4(float(h.body + 1u), x.n);
+#ifdef CHAIN
+    {
+        const float r = 0.5 * cam.aperture;
+        const float3 lensX = -normalize(cam.across) * r / h.t, lensY = -normalize(cam.down) * r / h.t, right = cam.across / float(S->width) / size, down = cam.down / float(S->height) / size;
+        const Moves onX = onto({ float3(0.0), right - d * dot(d, right) }, d, h.t, x.g), onY = onto({ float3(0.0), down - d * dot(d, down) }, d, h.t, x.g);
+        Surface one = x;
+        one.s.gloss = 1.0;
+        float4 sum = 0.0;
+        float turns = 0.0, all_ = 0.0;
+        [loop] for (uint k = 0; k < p.x; ++k) {
+            const float3 way = directionFrom(one, 0.0, evenly(k, pcg(i)));
+            if (dot(way, x.g) <= 0.0) continue;
+            float4 D;
+            float turn, light;
+            if (!chainOf(x, h, d, normalize(way - d), way, onX, onY, lensX, lensY, r, h.t, instant, rng, D, turn, light)) continue;
+            const float big = max(length(D.xy), length(D.zw)), most = 200.0 * S->height / 1080.0, by = light + 1e-4;
+            if (!(light < 1e9)) continue;
+            sum += (big > most ? D * (most / big) : D) * by, turns += turn * by, all_ += by;
+        }
+        if (all_ > 0.0) o[4u * all + i] = sum / all_, o[6u * all + i].y = turns / all_;
+        return;
+    }
+#endif
     const float3 m = reflect(d, x.n);
     float far = min(closest(S, p.slot, instant, p.moment, leaving(x, x.g), m, 0.0, 1e30, false, rng).t, 1e5);
     [loop] for (uint k = 0; k < min(S->nlamps, kLamps); ++k) { Towards w; if (meetsLamp(S->lamps[instant * S->nlamps + k], x.at, m, w)) far = min(far, w.reach); }
@@ -759,7 +844,7 @@ void csShift(uint3 t : SV_DispatchThreadID) {
 // Each pixel's place, where that frame's view shows it, gives the light that stays on the surface; the place there whose mirrored image is the one seen here gives the mirrored
 // light (as csLook finds it for the lens and the shutter). Each counts as far as the two views, both cleaned, agree there. The nearest pixel is read: noise that is mixed between
 // pixels would be taken for a drawing. a: float4[2 a pixel], added to: what stays, what is mirrored, with their weights; b: this frame's cleaned view, c: the other's (near, far,
-// discs, mirror); e: the other's view, all of it; x: the other frame; y: how far they may lie apart, 256ths of a code
+// discs, mirror); e: the other's view, all of it; x: the other frame; y: how far they may lie apart, 256ths of a code; z: 1: what it mirrors moves by itself too
 [shader("compute")]
 [numthreads(8, 8, 1)]
 void csCarry(uint3 t : SV_DispatchThreadID) {
@@ -787,12 +872,20 @@ void csCarry(uint3 t : SV_DispatchThreadID) {
     const float w = exp(-dot(apart, apart) / 3.0 / near2);
     sum[0] += float4(max(view[j].rgb - view[3u * plane + j].rgb, 0.0) / view[j].w, 1.0) * w;
     // Where what is mirrored here stood in the other view.
-    const float far = view[2u * plane + j].z;
+    const float turns = view[6u * plane + j].y;
     const float side = dot(there.n, eye.origin - there.at) < 0.0 ? -1.0 : 1.0;
     const float3 n0 = there.n * side, n1 = then.n * side, d0 = normalize(there.at - eye.origin), way0 = reflect(d0, n0), way1 = reflect(e.way / size, n1);
     const float dist = length(there.at - eye.origin), radius = max(0.5 * eye.aperture, 1e-9);
     const Basis f = basisOf(way0);
-    const float2 moved = f.into((then.at - there.at) / max(far, 1e-6) + way1 - way0).xy;
+    // What it mirrors may have moved by itself.
+    float3 went = then.at - there.at;
+    if (p.z != 0u) {
+        Surface x = {};
+        x.at = then.at, x.g = then.n * side;
+        const Hit y = closest(S, p.slot, instant, p.moment, leaving(x, x.g), way1, 0.0, 1e30, false, rng);
+        if (y.any()) { Vis b; b.body = y.body, b.prim = y.prim, b.bary = y.bary; went -= placeAt(b, instant).at - placeAt(b, mid).at; }
+    }
+    const float2 moved = f.into(went * turns + way1 - way0).xy;
     const float2 b0 = f.into(reflect(-normalize(eye.across) * radius / dist, n0)).xy, b1 = f.into(reflect(-normalize(eye.down) * radius / dist, n0)).xy;
     const float det = b0.x * b1.y - b1.x * b0.y;
     float2 of = abs(det) > 1e-3 * dot(b0, b0) ? float2(b1.y * moved.x - b1.x * moved.y, b0.x * moved.y - b0.y * moved.x) / det : float2(0.0);
@@ -815,7 +908,7 @@ void csCarry(uint3 t : SV_DispatchThreadID) {
     const float x = exp(-dot(wide, wide) / 3.0 / near2);
     sum[1] += float4(view[3u * plane + l].rgb / view[l].w, 1.0) * x;
 }
-// The view's own light joined with that. a: csCarry's; e: the view; f: float[2], added to
+// The view's own light joined with that. a: csCarry's; e: the view; f: float[2], added to; y: 1: its own counts for nothing where there is other
 [shader("compute")]
 [numthreads(8, 8, 1)]
 void csCarried(uint3 t : SV_DispatchThreadID) {
@@ -825,13 +918,25 @@ void csCarried(uint3 t : SV_DispatchThreadID) {
     const float a = view[i].w;
     if (!(a > 0.0)) return;
     const float3 m = view[3u * plane + i].rgb / a, r = max(view[i].rgb / a - m, 0.0);
-    const float3 m1 = (m + sum[1].rgb) / (1.0 + sum[1].w), r1 = (r + sum[0].rgb) / (1.0 + sum[0].w);
+    const float own = p.y != 0u ? 1e-3 : 1.0;
+    const float3 m1 = (m * own + sum[1].rgb) / (own + sum[1].w), r1 = (r * own + sum[0].rgb) / (own + sum[0].w);
     view[i].rgb = (m1 + r1) * a, view[3u * plane + i].rgb = m1 * a;
     InterlockedAdd(((uint*)p.f)[0], uint(sum[0].w * 16.0)), InterlockedAdd(((uint*)p.f)[1], uint(sum[1].w * 16.0));
 }
 
+// A whole path from a place that the view doesn't show; mirrored: only what is mirrored there. CLOSED: the lamps in closed form at everything it meets, what is matte by d: Cells.
+float3 pathSeen(Surface at, Hit h, uint instant, uint moment, bool mirrored, inout Rng rng) {
+#ifdef CLOSED
+    if (mirrored) at.emitted = 0.0, at.s.matte = 0.0;
+    return pathClosed(*(Cells*)p.d, at, 0.0, 0.0, 1.0, rng.two(), p.slot, instant, moment, rng);
+#else
+    const Parts o = pathFrom(at, p.slot, instant, moment, S->bounces, rng);
+    return mirrored ? o.lampMirrored + o.roundMirrored : at.emitted + o.lampMatte + o.lampMirrored + o.roundMatte + o.roundMirrored;
+#endif
+}
+
 // ---- the picture that the one view can give: true rays through the pixel, the lens and the shutter, whose light is read from the view. a: float4[2 a pixel], as csTruth's;
-// b: Vis; e: csRest's; x: 1: what is mirrored stays on what mirrors it, 2: whole paths for what the view doesn't show, things and what they mirror; y: 1: no lens or shutter; z: 1: only the shutter's middle; f: uint[2], added to: samples, those that the view doesn't show, and those whose mirrored light it doesn't
+// b: Vis; d: Cells (CLOSED); e: csRest's; x: 1: what is mirrored stays on what mirrors it, 2: whole paths for what the view doesn't show, things and what they mirror; y: 1: no lens or shutter; z: 1: only the shutter's middle; f: uint[2], added to: samples, those that the view doesn't show, and those whose mirrored light it doesn't
 [shader("compute")]
 [numthreads(8, 8, 1)]
 void csLook(uint3 t : SV_DispatchThreadID) {
@@ -862,7 +967,7 @@ void csLook(uint3 t : SV_DispatchThreadID) {
         const float2 part = from - float2(low);
         const float disc_ = discOf(eye, q.z);
         float3 light = 0.0;
-        float whole = 0.0, on_near = 0.0, far = 0.0;
+        float whole = 0.0, on_near = 0.0, turns = 0.0;
         float4 D = 0.0;
         if (q.z > 0.0) [ForceUnroll] for (uint s = 0; s < 4u; ++s) {
             const int2 xy = low + int2(int(s & 1u), int(s >> 1));
@@ -871,29 +976,28 @@ void csLook(uint3 t : SV_DispatchThreadID) {
             const float w = ((s & 1u) != 0u ? part.x : 1.0 - part.x) * ((s >> 1) != 0u ? part.y : 1.0 - part.y) + 1e-4;
             const float4 near = view[j], discs = view[2u * plane + j], own = view[5u * plane + j];
             // Along a slanted surface a pixel's disc changes; what another thing's lies nearer than that is taken for this one.
-            if (uint(own.x) == h.body + 1u && near.w > 0.0 && abs(discs.x - disc_) < slack * 4.0) { light += (near.rgb - (stuck ? 0.0 : view[3u * plane + j].rgb)) / near.w * w, far += discs.z * w, D += view[4u * plane + j] * w, whole += w, on_near += w; }
+            if (uint(own.x) == h.body + 1u && near.w > 0.0 && abs(discs.x - disc_) < slack * 4.0) { light += (near.rgb - (stuck ? 0.0 : view[3u * plane + j].rgb)) / near.w * w, turns += view[6u * plane + j].y * w, D += view[4u * plane + j] * w, whole += w, on_near += w; }
             else if (abs(discs.y - disc_) < slack && uint(own.x) != h.body + 1u) light += view[plane + j].rgb * w, whole += w;
         }
         if (whole <= 0.0) {
             ++missed;
             if ((p.x & 2u) == 0u) continue;
             const Surface at = surfaceOf(S, instant, h.body, h.prim, h.bary, -e.way / size);
-            const Parts o = pathFrom(at, p.slot, instant, moment, S->bounces, rng);
-            const float3 l = (at.emitted + o.lampMatte + o.lampMirrored + o.roundMatte + o.roundMirrored) * c.exposure;
+            const float3 l = pathSeen(at, h, instant, moment, false, rng) * c.exposure;
             if (all(l < 1e9)) sum[0] += float4(l, 1.0), sum[1].w += 1.0;
             continue;
         }
         light /= whole;
         if (on_near > 0.0 && !stuck) {
-            D /= on_near, far /= on_near;
-            // What is mirrored stood at Y = X + far r in the middle of the shutter, seen from the middle of the lens. For this point of the lens and this moment, with the
+            D /= on_near, turns /= on_near;
+            // What is mirrored stood at Y = X + r / turns in the middle of the shutter, seen from the middle of the lens. For this point of the lens and this moment, with the
             // thing where it is then, it stands elsewhere; the view shows it at another place of the surface, and D says where, as if the eye had moved over the lens.
             const Place then = placeAt(v, instant);
             const float side = dot(there.n, eye.origin - there.at) < 0.0 ? -1.0 : 1.0;
             const float3 n0 = there.n * side, n1 = then.n * side, d0 = normalize(there.at - eye.origin), r0 = reflect(d0, n0), r1 = reflect(e.way / size, n1);
             const float dist = length(there.at - eye.origin);
             const Basis f = basisOf(r0);
-            const float2 moved = f.into((then.at - there.at) / far + r1 - r0).xy;
+            const float2 moved = f.into((then.at - there.at) * turns + r1 - r0).xy;
             const float2 b0 = f.into(reflect(-normalize(eye.across) * radius / dist, n0)).xy, b1 = f.into(reflect(-normalize(eye.down) * radius / dist, n0)).xy;
             const float det = b0.x * b1.y - b1.x * b0.y;
             float2 of = abs(det) > 1e-3 * dot(b0, b0) ? float2(b1.y * moved.x - b1.x * moved.y, b0.x * moved.y - b0.y * moved.x) / det : float2(0.0);
@@ -939,8 +1043,7 @@ void csLook(uint3 t : SV_DispatchThreadID) {
             if (got > 0.0) light += mirror / got * (on_near / whole);
             else {
                 const Surface at = surfaceOf(S, instant, h.body, h.prim, h.bary, -e.way / size);
-                const Parts o = pathFrom(at, p.slot, instant, moment, S->bounces, rng);
-                const float3 l = (o.lampMirrored + o.roundMirrored) * c.exposure;
+                const float3 l = pathSeen(at, h, instant, moment, true, rng) * c.exposure;
                 if (at.clear <= 0.0 && all(l < 1e9)) light += l * (on_near / whole);
             }
         }

@@ -1,13 +1,13 @@
 """denoise.py W H OUT NEW NAME[:AUX]...: Intel's Open Image Denoise (as Blender ships it, on the card) over films written with aux=1 or truths with LINEAR=1: each part of a pixel
 (PLACES a side) is a pixel of the picture that is denoised, in linear light; then each is developed and the pixel is their mean. OUT/NAME/*.sum -> OUT/NAME+NEW/*.f32; AUX: the film whose .aux is told.
-NEW: hdr, or hdr1 (one part a pixel: the light's mean), ldr (the finished picture). KEEP=1: the .sum stay."""
+NEW: hdr, or hdr1 (one part a pixel: the light's mean), ldr (the finished picture). KEEP=1: the .sum stay. QUALITY: 6 high, 5 balanced, 4 fast."""
 import ctypes as C, os, sys, time
 from pathlib import Path
 import numpy as np
 L = C.CDLL(os.environ.get("OIDN", "/home/mik145/science/blender-5.2.6-linux-x64/lib/libOpenImageDenoise.so.2"))
 P, S = C.c_void_p, C.c_size_t
 for n, r, a in (("oidnNewDevice", P, [C.c_int]), ("oidnCommitDevice", None, [P]), ("oidnNewFilter", P, [P, C.c_char_p]), ("oidnNewBuffer", P, [P, S]), ("oidnWriteBuffer", None, [P, S, S, P]), ("oidnReadBuffer", None, [P, S, S, P]),
-                ("oidnSetFilterImage", None, [P, C.c_char_p, P, C.c_int, S, S, S, S, S]), ("oidnSetFilterBool", None, [P, C.c_char_p, C.c_bool]), ("oidnCommitFilter", None, [P]), ("oidnExecuteFilter", None, [P]),
+                ("oidnSetFilterImage", None, [P, C.c_char_p, P, C.c_int, S, S, S, S, S]), ("oidnSetFilterBool", None, [P, C.c_char_p, C.c_bool]), ("oidnSetFilterInt", None, [P, C.c_char_p, C.c_int]), ("oidnCommitFilter", None, [P]), ("oidnExecuteFilter", None, [P]),
                 ("oidnGetDeviceError", C.c_int, [P, C.POINTER(C.c_char_p)])):
     f = getattr(L, n); f.restype, f.argtypes = r, a
 dev = L.oidnNewDevice(3); L.oidnCommitDevice(dev)
@@ -24,7 +24,7 @@ def denoised(colour, albedo, normal, hdr):
             f = L.oidnNewFilter(dev, b"RT"); L.oidnSetFilterImage(f, name, bufs[i], 3, w, h, 0, 0, 0); L.oidnSetFilterImage(f, b"output", bufs[i], 3, w, h, 0, 0, 0); L.oidnCommitFilter(f); fs.append(f)
         f = L.oidnNewFilter(dev, b"RT")
         for name, i in ((b"color", 0), (b"albedo", 1), (b"normal", 2), (b"output", 3)): L.oidnSetFilterImage(f, name, bufs[i], 3, w, h, 0, 0, 0)
-        L.oidnSetFilterBool(f, b"hdr" if hdr else b"srgb", True), L.oidnSetFilterBool(f, b"cleanAux", True), L.oidnCommitFilter(f), check(); made[key] = bufs, fs+[f]
+        L.oidnSetFilterBool(f, b"hdr" if hdr else b"srgb", True), L.oidnSetFilterBool(f, b"cleanAux", True), L.oidnSetFilterInt(f, b"quality", int(os.environ.get("QUALITY", "6"))), L.oidnCommitFilter(f), check(); made[key] = bufs, fs+[f]
     bufs, fs = made[key]
     for b, x in zip(bufs, (colour, albedo, normal)): x = np.ascontiguousarray(x, np.float32); L.oidnWriteBuffer(b, 0, x.nbytes, x.ctypes.data)
     t = time.perf_counter()

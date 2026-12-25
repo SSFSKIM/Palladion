@@ -48,7 +48,9 @@ one csView -DEXACT=1
 one csView
 one csRest
 one csShift
+one csShift -DCHAIN=1
 one csLook
+one csLook -DCLOSED=1
 one csOneRays
 one csOneJoin
 one csSenders
