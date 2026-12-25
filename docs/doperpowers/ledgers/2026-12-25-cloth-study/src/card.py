@@ -3,6 +3,7 @@ import ctypes, os, struct, subprocess, hashlib
 import numpy as np
 HERE = os.path.dirname(os.path.abspath(__file__)); CACHE = os.path.expanduser(os.environ.get('P3_CACHE', '~/p3/cache')); os.makedirs(CACHE, exist_ok=True)
 DEPS = os.environ.get('PALLADION_INSTALL', ''); SLANGC = os.environ.get('SLANGC', 'slangc')
+EACH = os.environ.get('P3_EACH')       # every dispatch by itself, and how long each kernel held the card at most
 CMD = np.dtype([('pipe', 'u4'), ('x', 'u4'), ('y', 'u4'), ('z', 'u4'), ('indirect', 'u4'), ('barrier', 'u4'), ('off', 'u8'), ('push', 'u1', 128)])
 
 
@@ -22,7 +23,7 @@ class Card:
         so = f'{HERE}/vk.so'; s.vk = ctypes.CDLL(so); v = s.vk; v.vk_address.restype = ctypes.c_uint64; v.vk_run.restype = ctypes.c_double; v.vk_buffer.argtypes = [ctypes.c_uint64, ctypes.c_int]; v.vk_run.argtypes = [ctypes.c_void_p, ctypes.c_uint64]; v.vk_copy.argtypes = [ctypes.c_uint32, ctypes.c_void_p, ctypes.c_uint64, ctypes.c_uint64, ctypes.c_int]; v.vk_pipeline.argtypes = [ctypes.c_char_p, ctypes.c_uint64, ctypes.c_char_p]
         n = ctypes.create_string_buffer(256)
         if v.vk_open(want.encode(), n, 256): raise SystemExit(f'no card named {want}')
-        s.name = n.value.decode(); s.kernels = {}; s.list = []; s.seconds = 0.
+        s.name = n.value.decode(); s.kernels = {}; s.longest = {}; s.list = []; s.seconds = 0.
     def buffer(s, a=None, n=None, dtype=None, width=()):
         if a is not None: a = np.ascontiguousarray(a); b = Buffer(s, s.vk.vk_buffer(max(a.nbytes, 16), 0), a.nbytes, a.dtype, a.shape); return b.put(a) if a.nbytes else b
         shape = (int(n), *width); size = int(np.prod(shape)) * np.dtype(dtype).itemsize; b = Buffer(s, s.vk.vk_buffer(max(size, 16), 0), size, dtype, shape); s.fill(b); s.go(); return b
@@ -42,10 +43,14 @@ class Card:
     def go(s):
         if not s.list: return 0.
         c = np.concatenate(s.list); s.list = []; t = 0.       # short submissions, so that the card can turn to others between them
-        for i in range(0, len(c), 192): q = c[i:i + 192]; t += s.vk.vk_run(q.ctypes.data, len(q))
+        n = 1 if EACH else 192
+        for i in range(0, len(c), n):
+            q = c[i:i + n]; d = s.vk.vk_run(q.ctypes.data, len(q)); t += d
+            if EACH: k = int(q['pipe'][0]); s.longest[k] = max(s.longest.get(k, 0.), d)
         s.seconds += t; return t
 
 
+def held(card): n = {v: k[1] for k, v in card.kernels.items()}; return 'held the card at most, ms: ' + ', '.join(f'{n.get(k, "fill")} {t * 1e3:.2f}' for k, t in sorted(card.longest.items(), key=lambda x: -x[1]))
 def pin(path):
     """Marks every float operation NoContraction, as the engine's NO_CONTRACT does, so a driver may not fuse two of them."""
     w = np.fromfile(path, np.uint32); ops = {126, 127, 129, 131, 133, 136, 140, 141, 142, 143, 144, 145, 146, 147, 148}; i = 5; ids, have, first = [], set(), None
