@@ -693,7 +693,7 @@ TEST(HevcRepeats, RefusesCallsOutOfOrder) {
     EXPECT_EQ(twice.refusal(), HevcRefusal::CallOrder);
 }
 
-TEST(HevcRepeats, ASkipSliceCoversWholeRowsOfBlocksAndIsNotFiltered) {
+TEST(HevcRepeats, ASkipSliceCoversWholeRowsOfBlocksOrOfATile) {
     Failure failure;
     Sps sps;
     Pps pps;

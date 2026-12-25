@@ -550,13 +550,23 @@ private:
         const auto t = Clock::now();
         Input in;
         std::string why = cuda_.check("cuMemAlloc", cuda_.f->cuMemAlloc(&in.at, size_t(pitchOf(o_.format)) * e.most * 3 / 2));
-        if (!why.empty()) return why;
-        why = enlist(e, in.at, e.most, in.registered);
-        e.inputs.push_back(in);
-        at.input = int32_t(e.inputs.size()) - 1;
+        if (why.empty()) {
+            why = enlist(e, in.at, e.most, in.registered);
+            if (!why.empty()) cuda_.f->cuMemFree(in.at);
+        }
         slotsNs += since(t);
-        if (!why.empty()) at.input = -1;  // it is freed with the others
-        return why;
+        if (why.empty()) {
+            e.inputs.push_back(in);
+            at.input = int32_t(e.inputs.size()) - 1;
+            return {};
+        }
+        // A full card: those it has are enough, and pictures wait for them.
+        if (e.inputs.empty()) return why;
+        std::unique_lock l(buffersM_);
+        if (!given_.wait_for(l, kDrainBound, [&] { return !e.freeInputs.empty(); })) return why;
+        at.input = e.freeInputs.back();
+        e.freeInputs.pop_back();
+        return {};
     }
     // Has the card copy a cell to its input, before the encoder reads that (nvEncMapInputResource orders the two).
     std::string copyIn(const Session& e, const Slot& s, const Slot::Place& at) {

@@ -15,9 +15,10 @@ struct CtbRegion {
 // refers to it; only the header differs from one repeat to the next.
 class SkipSlice {
 public:
-    // `orderBits` is the width of the picture order field in the stream the slice goes into. A slice over part of the
-    // picture needs parameters that filter nothing across slices, and one narrower than the picture parameters whose tiles
-    // are cut there. A block has no neighbour in another slice, so its data is that of a picture of the part's size.
+    // `orderBits` is the width of the picture order field in the stream the slice goes into. A slice
+    // narrower than the picture needs parameters whose tiles are cut there. A block has no neighbour in another slice, so
+    // its data is that of a picture of the part's size. Over part of a picture whose parameters filter across slices,
+    // deblocking stays on: it changes nothing inside, and the edges to what has changed around the part need it.
     bool build(const Sps&, const Pps&, CtbRegion, uint32_t orderBits, Failure&);
 
     // Appends the NAL unit up to its slice data: header byte to alignment, without a start code.
