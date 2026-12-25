@@ -1919,7 +1919,7 @@ table NamePlace {
                                     // have to lie in, no matter how large at 0. Absent: always, and no matter
   /// Trackers whose values the build writes, each by a track of one Planned StepClip.
   end:uint = 4294967295 (id: 4);    // x and y in the frame: where a leader ends
-  seen:uint = 4294967295 (id: 5);   // how much it is seen, 0 to 1; and 0
+  seen:uint = 4294967295 (id: 5);   // how much it is seen, 0 to 1; and how much it is in the frame
   copy:uint = 4294967295 (id: 6);   // where `node` is a Copies: the row whose copy alone is meant, without a `point`
 }
 

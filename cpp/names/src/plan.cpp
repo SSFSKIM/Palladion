@@ -205,9 +205,15 @@ Planned plan(const Shot& shot) {
         if (std::hypot(m[t + 1][0] - m[t][0], m[t + 1][1] - m[t][1]) * rate > kTooFast) on[t] = 0;
       Runs whole = steady(on, rate), cut;
       for (auto [a, b] : whole) {
+        // Between two ends of its leader too it isn't there for less than is read.
+        const std::size_t from = a;
+        const auto add = [&](std::size_t end) {
+          if ((a == from && end == b) || double(end - a) >= kShortShow * rate) cut.push_back({a, end});
+          a = end;
+        };
         for (const std::size_t at : word.breaks)
-          if (at > take.first + a && at < take.first + b) cut.push_back({a, at - take.first}), a = at - take.first;
-        cut.push_back({a, b});
+          if (at > take.first + a && at < take.first + b) add(at - take.first);
+        add(b);
       }
       take.on.push_back(std::move(cut));
     }

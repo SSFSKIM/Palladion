@@ -323,19 +323,30 @@ class NamesBake {
       for (const std::size_t i : list[n].second) look_at(shoots_[i], std::size_t(list[n].first - shoots_[i].first), now);
     });
     for (Shoot& s : shoots_) {
-      // The reach was looked at where places are weighed, at every third or so.
-      const std::size_t step = weighed(s);
-      for (std::size_t t = 0; t < s.shot.reach.size(); ++t) {
-        const std::size_t a = t / step * step, b = std::min(a + step, s.shot.instants - 1) / step * step;
-        const double k = b > a ? double(t - a) / double(b - a) : 0;
-        const Area p = s.shot.reach[a], q = s.shot.reach[b];
-        if (t != a && t != b)
-          s.shot.reach[t] = {p.left + k * (q.left - p.left), p.low + k * (q.low - p.low), p.right + k * (q.right - p.right), p.high + k * (q.high - p.high)};
-      }
       s.shot.cuts = cuts(s);
+      if (s.strewn.empty()) continue;
+      // How far the thing reaches is looked at where places are weighed, at every third instant or so from each cut on, and
+      // between those in a line, across no cut.
+      std::vector<std::size_t> from{0}, at;
+      from.insert(from.end(), s.shot.cuts.begin(), s.shot.cuts.end());
+      from.push_back(s.shot.instants);
+      const std::size_t step = weighed();
+      for (std::size_t c = 0; c + 1 < from.size(); ++c) {
+        for (std::size_t t = from[c]; t < from[c + 1]; t += step) at.push_back(t);
+        if (at.back() + 1 < from[c + 1]) at.push_back(from[c + 1] - 1);
+      }
+      each(at.size(), [&](std::size_t i) {
+        if (s.shot.cover[at[i]].cells.empty()) reach_at(s, at[i], sight_->now(s.first + std::int64_t(at[i])));
+      });
+      for (std::size_t i = 0; i + 1 < at.size(); ++i)
+        for (std::size_t t = at[i] + 1; t < at[i + 1]; ++t) {
+          const double k = double(t - at[i]) / double(at[i + 1] - at[i]);
+          const Area p = s.shot.reach[at[i]], q = s.shot.reach[at[i + 1]];
+          s.shot.reach[t] = {p.left + k * (q.left - p.left), p.low + k * (q.low - p.low), p.right + k * (q.right - p.right), p.high + k * (q.high - p.high)};
+        }
     }
   }
-  std::size_t weighed(const Shoot&) const { return std::max<std::size_t>(1, std::size_t(std::lround(rate_ / 10))); }
+  std::size_t weighed() const { return std::max<std::size_t>(1, std::size_t(std::lround(rate_ / 10))); }
 
   void look_at(Shoot& s, std::size_t t, const Seeing::Now& now) const {
     const EvaluatedScene& scene = now.scene;
@@ -367,7 +378,14 @@ class NamesBake {
         if (p.said->node() != kNode) seen = shows(scene.nodes[p.said->node()]) && sight_->open(now, p.part, p.points[p.chosen[t]], x);
         out.sight[t] = seen ? Sight::Seen : Sight::Hidden;
       }
-    if (s.strewn.empty() || (t % weighed(s) && t + 1 != shot.instants)) return;
+    if (!s.strewn.empty() && t % weighed() == 0) reach_at(s, t, now);
+  }
+
+  /// How far the thing reaches in the frame, and what of it it covers.
+  void reach_at(Shoot& s, std::size_t t, const Seeing::Now& now) const {
+    const EvaluatedScene& scene = now.scene;
+    names::Shot& shot = s.shot;
+    const Area whole{-e_.frame_size[0] / 2, -e_.frame_size[1] / 2, e_.frame_size[0] / 2, e_.frame_size[1] / 2};
     constexpr double kFar = std::numeric_limits<double>::infinity();
     Area reach{kFar, kFar, -kFar, -kFar};
     names::Cover cover{kWide, kTall, std::vector<std::uint8_t>(kWide * kTall)};
@@ -486,10 +504,21 @@ class NamesBake {
             if (place.sight[t] != Sight::Out) last = place.at[t];
             return last;
           });
+          // While it is in the frame: a leader that stays, dimmed, stays no longer than that.
+          std::vector<names::Stretch> here;
+          for (std::size_t t = 0; t < place.sight.size(); ++t) {
+            if (place.sight[t] == Sight::Out) continue;
+            const bool cut = std::ranges::find(s.shot.cuts, t) != s.shot.cuts.end();
+            if (t == 0 || cut || place.sight[t - 1] == Sight::Out) here.push_back({t, t, t && !cut ? double(g.fade()) : 0, 0});
+            here.back().last = t + 1;
+          }
+          for (names::Stretch& x : here)
+            if (x.last < place.sight.size() && std::ranges::find(s.shot.cuts, x.last) == s.shot.cuts.end()) x.out = g.fade();
           add(of, n.places()->Get(q)->seen(), s, s.shot.cuts, [&](std::size_t t) -> Vec2 {
-            double most = 0;
+            double most = 0, in = 0;
             for (const names::Stretch& x : planned.places[q]) most = std::max(most, x.at(double(t), rate_));
-            return {most, 0};
+            for (const names::Stretch& x : here) in = std::max(in, x.at(double(t), rate_));
+            return {most, in};
           });
         }
       }
@@ -609,6 +638,8 @@ bool check_names(const S::ScenePackage& pkg, ir::Diagnostics& d) {
         const std::string place = one + ".places[" + std::to_string(q) + "]";
         if ((p.node() != kNode) == (p.at() != kNode)) refuse(name.words(), place + " is given by a node or by a Tracker, one of the two");
         if (p.node() != kNode && p.node() >= count) refuse(name.words(), place + " names node " + std::to_string(p.node()) + ", which does not exist");
+        if (p.node() != kNode && std::none_of(nodes->begin(), nodes->end(), [](const S::Node* n) { return n->kind_as_Camera() != nullptr; }))
+          refuse(name.words(), place + " is in space, and the composition has no camera that sees it");
         if (p.copy() != kNode && (p.point() || p.node() >= count || !nodes->Get(p.node())->kind_as_Copies()))
           refuse(name.words(), place + " is one copy: of a node that is a Copies, and no point of it");
         if (p.point() && !(std::isfinite(p.point()->x()) && std::isfinite(p.point()->y()) && std::isfinite(p.point()->z())))

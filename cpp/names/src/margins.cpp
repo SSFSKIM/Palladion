@@ -104,6 +104,8 @@ class Column {
   }
 
  private:
+  /// A name that was planned before: it stands where it does, and the others keep clear of it.
+  bool fixed(std::size_t word) const { return word >= shot_.words.size() - shot_.others.size(); }
   double room(std::size_t word) const { return shot_.words[word].height + shot_.gap; }
   std::size_t slide() const { return std::size_t(std::ceil(kSlide * take_.rate())); }
 
@@ -121,11 +123,12 @@ class Column {
     const double apart = (room(a) + room(b)) / 2;
     double ya = p[1], yb = q[1];
     if (ya - yb < apart) {
-      const double mid = (ya + yb) / 2;
+      const double mid = fixed(a) ? ya - apart / 2 : fixed(b) ? yb + apart / 2 : (ya + yb) / 2;
       ya = mid + apart / 2, yb = mid - apart / 2;
     }
+    const double none = (fixed(b) && ya + shot_.words[a].height / 2 > shot_.area.high) || (fixed(a) && yb - shot_.words[b].height / 2 < shot_.area.low) ? kNoRoom : 0;
     const double turn = edge_[t] - side_ * kShelf;
-    return (std::fabs(ya - p[1]) + std::fabs(yb - q[1])) / apart + (cross(p, {turn, ya}, q, {turn, yb}) ? kCrossing : 0);
+    return (std::fabs(ya - p[1]) + std::fabs(yb - q[1])) / apart + (cross(p, {turn, ya}, q, {turn, yb}) ? kCrossing : 0) + none;
   }
 
   /// The instants in which both are there or room for both is.
@@ -147,7 +150,7 @@ class Column {
       for (std::size_t j = 0; j < i; ++j) {
         const Stay &a = stays_[i], &b = stays_[j];
         const std::size_t s = std::max(a.first, b.first), e = std::min(a.last, b.last);
-        if (a.word == b.word || s >= e) continue;
+        if (a.word == b.word || s >= e || (fixed(a.word) && fixed(b.word))) continue;
         std::vector<double> costs;
         for (std::size_t t = s; t < e; t += step)
           costs.push_back(above(a.word, b.word, t) * dt), costs.push_back(above(b.word, a.word, t) * dt);
@@ -167,7 +170,7 @@ class Column {
       for (const Pass& p : passes)
         for (const std::size_t word : {p.a, p.b}) {
           const std::size_t i = stay_of(word, p.at);
-          if (i == stays_.size()) continue;
+          if (i == stays_.size() || fixed(word)) continue;
           const std::size_t before = p.at - stays_[i].first, after = stays_[i].last - p.at, rest = std::min(before, after);
           // At an end of the shot less will do: what the picture stops on has to be right.
           if (before < (stays_[i].first ? least : least / 2) || after < (stays_[i].last < take_.instants ? least : least / 2)) continue;
@@ -241,12 +244,13 @@ class Column {
   }
 
   /// The heights of all stays at an instant, NaN for those that have no room there.
-  void at(std::size_t t, const std::vector<Stay>& stays, std::vector<double>& out) {
+  /// `near`: the heights that they would have, else those of their places.
+  void at(std::size_t t, const std::vector<Stay>& stays, std::vector<double>& out, const std::vector<std::vector<double>>* near = nullptr) {
     live_.clear(), levels_.clear(), rooms_.clear(), weights_.clear();
     for (std::size_t i = 0; i < stays.size(); ++i)
       if (const double w = there(stays[i], t); w > 0) {
-        live_.push_back(i), levels_.push_back(take_.near[stays[i].word][t][1]);
-        rooms_.push_back(w * room(stays[i].word)), weights_.push_back(w);
+        live_.push_back(i), levels_.push_back(near && !fixed(stays[i].word) ? (*near)[i][t] : take_.near[stays[i].word][t][1]);
+        rooms_.push_back(w * room(stays[i].word)), weights_.push_back(fixed(stays[i].word) && t >= stays[i].first && t < stays[i].last ? 1e6 : w);
       }
     settle(levels_, rooms_, weights_, shot_.area.low, shot_.area.high, settled_);
     out.assign(stays.size(), std::numeric_limits<double>::quiet_NaN());
@@ -266,7 +270,7 @@ class Column {
       for (std::size_t i = 0; i < n; ++i) {
         if (t < stays[i].first || t >= stays[i].last) continue;
         const Vec2& p = take_.near[stays[i].word][t];
-        sum += dt * std::fabs(y[i] - p[1]) / room(stays[i].word);
+        sum += dt * std::fabs(y[i] - p[1]) / room(stays[i].word) * (fixed(stays[i].word) ? 20 : 1);
         for (std::size_t j = 0; j < i; ++j) {
           if (t < stays[j].first || t >= stays[j].last) continue;
           if (!cross(p, {turn, y[i]}, take_.near[stays[j].word][t], {turn, y[j]})) continue;
@@ -331,6 +335,13 @@ class Column {
       }
       if (fastest <= kCalm) break;
     }
+    // The bell took those that stand still for this column a little off their heights: the others give way to where they are.
+    if (std::ranges::any_of(stays_, [&](const Stay& s) { return fixed(s.word); }))
+      for (std::size_t t = 0; t < take_.instants; ++t) {
+        at(t, stays_, y, &out);
+        for (std::size_t i = 0; i < n; ++i)
+          if (!std::isnan(y[i])) out[i][t] = y[i];
+      }
     return out;
   }
 
@@ -347,14 +358,53 @@ class Column {
 
 bool margins_hold(const Take& take) { return columns(take).hold; }
 
-void margins(const Take& take, Pieces& out) {
-  const Shot& shot = *take.shot;
-  const Columns edges = columns(take);
+void margins(const Take& given, Pieces& out) {
+  const Columns edges = columns(given);
+  // The names that were planned before are words of these columns too, those that stand in them.
+  Take take = given;
+  Shot shot = *given.shot;
+  take.shot = &shot;
+  const std::size_t own = shot.words.size();
+  double wide = 0;
+  for (const Word& w : shot.words) wide = std::max(wide, w.width);
+  std::vector<Stay> before[2];
+  for (std::size_t o = 0; o < shot.others.size(); ++o) {
+    const Word& word = *given.shot->other_words[o];
+    shot.words.push_back(word);
+    std::vector<Vec2> at(take.instants);
+    for (const Piece& p : shot.others[o]->pieces) {
+      const std::size_t a = std::max(p.shown.first, take.first), b = std::min(p.shown.last, take.first + take.instants);
+      if (a >= b) continue;
+      bool in[2] = {false, false};
+      for (std::size_t t = a; t < b; ++t) {
+        const Vec2 q = p.where(double(t));
+        const double left = p.side > 0 ? q[0] : p.side < 0 ? q[0] - word.width : q[0] - word.width / 2;
+        const std::size_t i = t - take.first;
+        in[0] = in[0] || (left < edges.left[i] && left + word.width > edges.left[i] - wide);
+        in[1] = in[1] || (left < edges.right[i] + wide && left + word.width > edges.right[i]);
+        at[i] = {left + word.width / 2, q[1]};
+      }
+      for (int side = 0; side < 2; ++side)
+        if (in[side]) before[side].push_back({own + o, a - take.first, b - take.first, side ? 1 : -1});
+    }
+    // Before it comes and after it went it stands where it will and did.
+    const auto& pieces = shot.others[o]->pieces;
+    for (std::size_t i = 0, k = 0; i < take.instants && !pieces.empty(); ++i) {
+      const std::size_t t = take.first + i;
+      while (k + 1 < pieces.size() && pieces[k].shown.last <= t && t - pieces[k].shown.last > pieces[k + 1].shown.first - std::min(t, pieces[k + 1].shown.first)) ++k;
+      if (t < pieces[k].shown.first || t >= pieces[k].shown.last)
+        at[i] = {at[i][0], pieces[k].where(double(std::clamp(t, pieces[k].shown.first, pieces[k].shown.last - 1)))[1]};
+    }
+    take.near.push_back(at), take.smooth.push_back(at);
+  }
   const std::size_t step = take.step, moments = take.weighed();
   const double dt = double(step) / take.rate(), full = shot.area.high - shot.area.low + shot.gap;
   std::vector<double> load(2 * moments);  // of each side at each moment, by those that chose before
   std::vector<Stay> stays[2];
-  for (std::size_t w = 0; w < shot.words.size(); ++w)
+  for (int side = 0; side < 2; ++side)
+    for (const Stay& s : before[side])
+      for (std::size_t m = s.first / step; m < moments && m * step < s.last; ++m) load[2 * m + std::size_t(side)] += shot.words[s.word].height + shot.gap;
+  for (std::size_t w = 0; w < own; ++w)
     for (const auto& [first, last] : take.on[w]) {
       const double room = shot.words[w].height + shot.gap;
       std::vector<double> costs;
@@ -380,10 +430,12 @@ void margins(const Take& take, Pieces& out) {
     }
   for (int side = 0; side < 2; ++side) {
     if (stays[side].empty()) continue;
+    stays[side].insert(stays[side].end(), before[side].begin(), before[side].end());
     const std::vector<double>& edge = side ? edges.right : edges.left;
     std::vector<std::vector<double>> heights;
     const std::vector<Stay> placed = Column(take, side ? 1 : -1, edge, stays[side]).run(heights);
     for (std::size_t i = 0; i < placed.size(); ++i) {
+      if (placed[i].word >= own) continue;
       Piece p;
       p.shown.first = placed[i].first, p.shown.last = placed[i].last, p.side = placed[i].side;
       for (std::size_t t = p.shown.first; t < p.shown.last; ++t) p.at.push_back({edge[t], heights[i][t]});

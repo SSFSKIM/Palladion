@@ -341,6 +341,37 @@ TEST(Names, APlaceByFormula) {
   EXPECT_EQ(value(late, s.names[0].show)[1], 0);
 }
 
+TEST(Names, WhereACutFallsDecidesNothingAboutTheSeatsAfterIt) {
+  const auto seats = [](double when) {
+    Turning s(120, {{0, 0, 2}, {1, 1, 2}, {-1, -1.5, 2}}, 0);
+    s.entry().stand = S::NameStand::Beside;
+    s.expr_clip(s.eye, P::Translation, s.whole, {s.b.op(ExprOp::Select, s.b.op(ExprOp::Le, s.b.constant(when), s.b.time()), s.b.constant(6), s.b.constant(0)).id, s.b.constant(0).id, s.b.constant(20).id});
+    const auto b = build(s);
+    const auto e = evaluator(*b);
+    const EvaluatedScene now = e->evaluate(e->grid().frame_start(110));
+    std::vector<double> out;
+    for (const Asked& n : s.names)
+      for (const double v : value(now, n.at)) out.push_back(v);
+    return out;
+  };
+  const auto one = seats(1.5), other = seats(1.5 + 1 / 30.);
+  for (std::size_t k = 0; k < one.size(); ++k) EXPECT_NEAR(one[k], other[k], 1e-6) << k;
+}
+
+TEST(Names, APartOutOfTheFrameHasNoLeader) {
+  Turning s(60, {{0, 0, 2}}, 0);
+  s.entry().keeps_hidden = true;
+  s.entry().names[0]->places.push_back(std::make_unique<S::NamePlaceT>());
+  S::NamePlaceT& p = *s.entry().names[0]->places[1];
+  p.node = s.cube, p.point = std::make_unique<S::Vec3>(40, 0, 0), p.end = s.planned(), p.seen = s.planned();
+  const std::uint32_t there = p.seen;
+  const auto b = build(s);
+  ASSERT_TRUE(b && b->container);
+  const EvaluatedScene now = evaluator(*b)->evaluate(kFlicksPerSecond);
+  EXPECT_EQ(value(now, s.names[0].seen), (std::array<double, 2>{1, 1}));
+  EXPECT_EQ(value(now, there), (std::array<double, 2>{0, 0}));
+}
+
 TEST(Names, ACutIsNeverDrawnHalfway) {
   Turning s(120, {{0, 0, 2}, {1, 1, 2}}, 0);
   // The camera steps aside between two frames.

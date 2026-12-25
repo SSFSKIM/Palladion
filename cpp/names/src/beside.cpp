@@ -130,12 +130,13 @@ void beside(const Take& take, Pieces& out) {
         const double x = p.side > 0 ? q[0] : p.side < 0 ? q[0] - w.width : q[0] - w.width / 2;
         taken[n + o][m] = {true, false, {x, q[1] - w.height / 2, x + w.width, q[1] + w.height / 2}, q, q};
       }
-  std::vector<std::vector<std::size_t>> chosen(n, std::vector<std::size_t>(moments, none));
+  // The seats of each word's stretches, from the moment in which the stretch begins: two may share one.
+  std::vector<std::vector<std::vector<std::size_t>>> chosen(n);
   for (int sweep = 0; sweep < 2; ++sweep)
     for (std::size_t w = 0; w < n; ++w) {
       const Word& word = shot.words[w];
       for (std::size_t m = 0; m < moments; ++m) taken[w][m].there = false;
-      std::fill(chosen[w].begin(), chosen[w].end(), none);
+      chosen[w].clear();
       for (const auto& [first, last] : take.on[w]) {
         const std::size_t from = first / step, until = std::min((last + step - 1) / step, moments);
         std::vector<double> costs;
@@ -180,12 +181,12 @@ void beside(const Take& take, Pieces& out) {
         const auto way = course(costs, choices.size() + 1, kSeatChange);
         for (std::size_t k = 0; k < way.size(); ++k) {
           const std::size_t m = from + k;
-          chosen[w][m] = way[k];
           if (way[k] == none) continue;
           const Vec2 p = at[w][m * step];
           const Seat& s = choices[way[k]];
           taken[w][m] = {true, !on, words_at(p, s, word, on), p, {p[0] + s.x, p[1] + s.y}};
         }
+        chosen[w].push_back(way);
       }
     }
 
@@ -196,11 +197,12 @@ void beside(const Take& take, Pieces& out) {
   };
   std::vector<std::vector<Stay>> stays(n);
   for (std::size_t w = 0; w < n; ++w)
-    for (const auto& [first, last] : take.on[w])
-      for (std::size_t t = first; t < last;) {
-        const std::size_t now = chosen[w][t / step];
+    for (std::size_t r = 0; r < take.on[w].size(); ++r)
+      for (std::size_t first = take.on[w][r].first, last = take.on[w][r].second, t = first; t < last;) {
+        const auto seat = [&, &way = chosen[w][r]](std::size_t at) { return way[std::min(at / step - first / step, way.size() - 1)]; };
+        const std::size_t now = seat(t);
         std::size_t end = t;
-        while (end < last && chosen[w][end / step] == now) ++end;
+        while (end < last && seat(end) == now) ++end;
         if (now != none) {
           const bool after = t > first && !stays[w].empty() && stays[w].back().last == t;
           stays[w].push_back({t, end, now, after, false});

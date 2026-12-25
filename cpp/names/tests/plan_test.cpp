@@ -159,6 +159,41 @@ TEST(Plan, BesideNamesMoveOverInSight) {
   EXPECT_GT(std::hypot(q.at.back()[0] - q.at[0][0], q.at.back()[1] - q.at[0][1]), .3);
 }
 
+TEST(Plan, ALaterSetInTheSameMarginsKeepsClearOfTheEarlier) {
+  Shot a = turning(8, 3, .3), b = turning(8, 3, .3);
+  const Planned first = plan(a);
+  for (Word& w : b.words)
+    for (Vec2& p : w.places[0].at) p[1] += .05;
+  for (std::size_t w = 0; w < first.words.size(); ++w) b.others.push_back(&first.words[w]), b.other_words.push_back(&a.words[w]);
+  const Planned second = plan(b);
+  std::size_t shown = 0;
+  for (std::size_t t = 0; t < a.instants; ++t) {
+    const auto x = standing(a, first, double(t)), y = standing(b, second, double(t));
+    shown += y.size();
+    for (const Standing& i : x)
+      for (const Standing& j : y)
+        EXPECT_FALSE(i.box.left < j.box.right && j.box.left < i.box.right && i.box.low < j.box.high && j.box.low < i.box.high)
+            << "names " << i.word << " and " << j.word << " touch at " << t << ": " << i.side << " " << i.at[1] << " " << i.strength << "; " << j.side << " " << j.at[1] << " " << j.strength;
+  }
+  EXPECT_GT(shown, 2 * a.instants);
+}
+
+TEST(Plan, WhereALeadersEndChangesNothingFlashes) {
+  for (const Stand stand : {Stand::Beside, Stand::Margins})
+    for (std::size_t at = 31; at < 60; at += 3) {
+      Shot s = turning(6, 1, .4);
+      s.rate = 60, s.stand = stand;
+      for (Word& w : s.words) w.breaks = {at, at + 17};
+      for (const Named& n : plan(s).words)
+        for (const Piece& p : n.pieces)
+          if (p.shown.first > 0 && p.shown.last < s.instants) EXPECT_GE(p.shown.last - p.shown.first, 12u) << at;
+      Shot whole = s;
+      for (Word& w : whole.words) w.places[0].sight.assign(s.instants, Sight::Seen);
+      for (const Named& n : plan(whole).words)
+        for (const Piece& p : n.pieces) EXPECT_TRUE(p.shown.last <= at || p.shown.first >= at) << "one end of its leader for each";
+    }
+}
+
 TEST(Plan, OnItsPlaceTheFirstNameStaysWhereTwoDoNotFit) {
   Shot s;
   s.instants = 90, s.area = {-6.85, -3.75, 6.85, 3.75}, s.stand = Stand::On;

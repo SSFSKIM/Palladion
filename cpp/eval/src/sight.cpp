@@ -220,6 +220,7 @@ Eye Seeing::eye(const EvaluatedScene& scene) const {
   out.at = {c.world[12], c.world[13], c.world[14]};
   out.flat = e_.nodes[std::size_t(e_.camera)].projection == S::Projection::Orthographic;
   out.lens = out.flat ? e_.frame_size[1] / c[P::OrthoHeight][0] : e_.frame_size[1] / 2 / std::tan(c[P::VerticalFov][0] / 2);
+  out.shift = {c[P::LensShift][0], c[P::LensShift][1]};
   return out;
 }
 
