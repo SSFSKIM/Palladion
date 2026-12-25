@@ -48,16 +48,36 @@ void csGroups(uint3 id : SV_DispatchThreadID) {  // a.y: first group, a.z: group
 void csExchange(uint3 id : SV_DispatchThreadID) { uint i = id.x, M = uint(P.b.x); if (i >= uint(P.a.y)) return; float3 s = 0; for (uint k = 0; k < M; ++k) { uint j = rowI[i * M + k]; if (j == 0xffffffff) break; s += rowW[i * M + k].rgb * plE[j].rgb; } plB[i] = float4(s / max(places[i].colour, 1e-3), 1); }
 // Read at a surface: the light kept about it on its own side, by a smooth hat.
 StructuredBuffer<float4> sE;
+#ifndef READ
+#define READ 1.5
+#endif
 StructuredBuffer<float4> plEr, plBr;
 RWStructuredBuffer<float4> sOut, sDet;
+bool readAt(Obj o, float3 rest, float3 g, out float3 E, out float3 B) {
+    float side = o.pts.z, rho = side * READ; int3 c0 = int3(floor((rest - rho) / side)), c1 = int3(floor((rest + rho) / side)); uint m = asuint(o.mean.w), cb = uint(o.pts.w); float w = 0; E = 0; B = 0;
+    for (int x = c0.x; x <= c1.x; ++x) for (int y = c0.y; y <= c1.y; ++y) for (int z = c0.z; z <= c1.z; ++z) {
+        uint2 h = cells[cb + cellOf(int3(x, y, z), m)];
+        for (uint k = 0; k < h.y; ++k) { uint j = inCell[h.x + k]; float3 d = places[j].rest - rest; float q = 1 - dot(d, d) / (rho * rho); if (q <= 0) continue; float v = q * q * sameSide(places[j].n, g) + 1e-5 * q; E += v * plEr[j].rgb; B += v * plBr[j].rgb; w += v; }
+    }
+    if (w <= 0) return false; E /= w; B /= w; return true;
+}
+float3 restNormal(uint tri) { uint3 f = F[tri]; float3 a = R[f.x]; return normalize(cross(R[f.y] - a, R[f.z] - a)); }
 [shader("compute")][numthreads(64, 1, 1)]
 void csRead(uint3 id : SV_DispatchThreadID) {
     uint i = id.x; if (i >= uint(P.a.x)) return; sDet[i] = 0; if (!any1(i)) { sOut[i] = 0; return; } Surf s = surf(i); Obj o = objs[s.obj]; if (o.look.y != 1 || o.pts.y == 0) { sOut[i] = 0; return; }
-    float side = o.pts.z, rho = side * READ; uint3 f = F[s.tri]; float3 a = R[f.x], g = normalize(cross(R[f.y] - a, R[f.z] - a)); int3 c0 = int3(floor((s.rest - rho) / side)), c1 = int3(floor((s.rest + rho) / side)); uint m = asuint(o.mean.w), cb = uint(o.pts.w); float w = 0; float3 E = 0, B = 0; float near = 1e30; uint at = 0;
-    for (int x = c0.x; x <= c1.x; ++x) for (int y = c0.y; y <= c1.y; ++y) for (int z = c0.z; z <= c1.z; ++z) {
-        uint2 h = cells[cb + cellOf(int3(x, y, z), m)];
-        for (uint k = 0; k < h.y; ++k) { uint j = inCell[h.x + k]; float3 d = places[j].rest - s.rest; float r = dot(d, d), q = 1 - r / (rho * rho); if (q <= 0) { continue; } if (r < near) { near = r; at = j; } float v = q * q * sameSide(places[j].n, g) + 1e-5 * q; E += v * plEr[j].rgb; B += v * plBr[j].rgb; w += v; }
-    }
-    if (w > 0) { E /= w; B /= w; sOut[i] = float4(B * s.c, 1); sDet[i] = float4(sE[i].rgb - E, 1); } else sOut[i] = float4(sE[i].rgb * s.c, 1);
+    float3 E, B; if (readAt(o, s.rest, restNormal(s.tri), E, B)) { sOut[i] = float4(B * s.c, 1); sDet[i] = float4(sE[i].rgb - E, 1); } else sOut[i] = float4(sE[i].rgb * s.c, 1);
 }
+#ifdef THROUGH
+#include "detail.slang"
+RWStructuredBuffer<float4> sThru;   // the fine part of what comes through from the other side, and how far that is
+[shader("compute")][numthreads(64, 1, 1)]
+void csThrough(uint3 id : SV_DispatchThreadID) {
+    uint i = id.x; if (i >= uint(P.a.x)) return; sThru[i] = 0; if (!any1(i)) return; Surf s = surf(i); Obj o = objs[s.obj]; if (o.look.y != 1 || o.pts.y == 0) return;
+    float far = 5 * max(o.mfp.x, max(o.mfp.y, o.mfp.z)); Hit h = nearest(s.p - s.g * lift(s.p), -s.g, far, 1u << min(s.obj, 6)); if (!h.ok || h.obj != s.obj) return; uint tri = h.tri + uint(o.look.w); Spot y = spot(tri, h.bary); if (dot(y.g, s.g) > -.1) return;
+    float3 back, thru; layer(s.c, o.mfp.rgb, o.mfp.w, h.t, back, thru); float fade = saturate(2 - 2 * h.t / far); float3 Ek, Bk; if (!readAt(o, y.rest, restNormal(tri), Ek, Bk)) return; float3 E = 0, x = y.p + y.g * lift(y.p); uint n = P.n; uint q = hash(i); float2 r = float2(q & 0xffff, q >> 16) / 65536.;
+    for (uint k = 0; k < n; ++k) for (uint j = 0; j < P.lamps; ++j) { float2 u = frac(r + float2((k + .5) / n, k * .6180339887 + .25 * j)); float3 d; float dist; float3 e = towards(lamps[j], y.p, y.n, u, d, dist); if (any(e > 0) && dot(d, y.g) > 0 && reaches(x, d, dist * .9999)) E += e; }
+    if (any(P.skyUp.rgb > 0)) for (uint k = 0; k < n; ++k) { float3 d = cosine(y.n, frac(r + float2((k + .5) / n, k * .6180339887 + .77))); if (dot(d, y.g) > 0 && reaches(x, d, 1e3)) E += sky(d) * kPi; }
+    sThru[i] = float4(thru * (E / n - Ek) * fade / max(s.c, 1e-3), h.t); sDet[i].rgb *= back / max(clamp(s.c, .02, .995), 1e-3);
+}
+#endif
 #endif

@@ -1,14 +1,14 @@
 """Places kept on a thing, and how light goes from one to another inside it: found once, at build, from its shape at rest."""
 import math, os, time
 import numpy as np, numba as nb
-LEVELS = 3
+LEVELS = 3; K3 = nb.types.UniTuple(nb.types.int64, 3)
 
 
 @nb.njit(cache=True)
 def darts(P, N, d, order):
     """Points of P no nearer to each other than d, where they face the same way."""
-    c = {}; keep = np.empty(len(P), np.int64); n = 0; q = np.floor(P / d).astype(np.int64)
-    head = nb.typed.Dict.empty(nb.types.UniTuple(nb.types.int64, 3), nb.types.int64); nxt = np.full(len(P), -1, np.int64)
+    keep = np.empty(len(P), np.int64); n = 0; q = np.floor(P / d).astype(np.int64)
+    head = nb.typed.Dict.empty(K3, nb.types.int64); nxt = np.full(len(P), -1, np.int64)
     for i in order:
         ok = True; a, b, e = q[i]
         for x in (-1, 0, 1):

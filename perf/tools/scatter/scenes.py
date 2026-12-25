@@ -192,8 +192,11 @@ class Scene:
         s.sky = ((.05, .05, .08), (.05, .02, .02)); s.bg = (.03, .012, .016); s.ev = -.3; s.cam = lambda t: ((.35 - .25 * t, -2.35, 1.35), (.02 - .05 * t, 0, .33), 33)
 
     def check(s):
-        """The dragon in one grey medium on a grey table under one white panel behind it: for pbrt."""
-        s.jade(); d, b = s.things; d.color, d.mfp, d.spec, d.at = (.8,) * 3, (.0022,) * 3, 0, None; b.color, b.spec = (.3,) * 3, 0; s.lamps = lambda t: [Lamp('rect', (10., 10., 10.), at=(.18, .35, .30), look=(0, 0, .03), size=(.2, .2))]; s.sky = ((0, 0, 0), (0, 0, 0)); s.bg = (0, 0, 0)
+        """For pbrt: convex bodies in one grey medium, thick and thin, over a nearly black table, a panel behind and above, black rods between. Nothing here sends light back to another thing, so the walk inside is all that is compared."""
+        g = dict(color=(.8,) * 3, mfp=(.0022,) * 3, spec=0, rough=.5); V, F = roundbox((-.02, -.003, 0), (.02, .003, .03), .002); V2, F2 = roundbox((-.05, -.012, 0), (-.025, .012, .024), .004); s.things = [Thing('slab', V, F, **g), Thing('block', V2, F2, **g)]; V3, F3 = box((-1, -1, -.02), (1, 1, 0)); s.things.append(Thing('table', *flat(V3, F3)[:2], (.003,) * 3, spec=0, N=flat(V3, F3)[2]))
+        w = rods(np.array([[(-.06 + .012 * j, .02, .0), (-.058 + .012 * j, .022, .05)] for j in range(8)]), np.full((8, 2), .0014), 12); s.things.append(Thing('rods', w[0], w[1], (.003,) * 3, spec=0, N=w[2]))
+        s.lamps = lambda t: [Lamp('rect', (10., 10., 10.), at=(.06, .30, .20), look=(0, 0, .01), size=(.06, .06)), Lamp('rect', (3., 3., 3.), at=(-.20, -.25, .15), look=(0, 0, .01), size=(.03, .03))]; s.orbit((.02, -.16, .07), (-.012, 0, .010), 0, 26)
+        if s.how: del s.things[1]  # the slab alone, so that no light goes from body to body
 
 
 SCENES = 'candle face hand jade marble leaf tissue'.split()

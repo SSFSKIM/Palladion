@@ -23,7 +23,7 @@ class Study:
             inner = names.index(t.inner) if t.inner else -1; s.objs[i] = [[*t.color, t.rough], [*(t.mfp or (1, 1, 1)), t.g], [t.spec, 1 if t.mfp else 2 if t.sheet else 0, (t.tex + 1) if t.tex is not None else 0, s.nf[i]], [*(t.sheet or (0, 0, 0)), bits((1 << min(i, 6)) | ((1 << min(inner, 6)) if inner >= 0 else 0))], [*(T[inner].color if inner >= 0 else (0, 0, 0)), inner + 1], [0, 0, 0, 0], [*t.color, 0], [0, 0, 0, 0]]
         s.media = [i for i, t in enumerate(T) if t.mfp]; s.o32 = None; s.targets()
 
-    def buf(s, a, st, u=None): return s.d.create_buffer(usage=u or s.sr, struct_size=st, data=np.ascontiguousarray(a))
+    def buf(s, a, st, u=None): return s.d.create_buffer(usage=u or s.sr, struct_size=st, data=np.ascontiguousarray(a) if np.asarray(a).dtype.names is None else np.ascontiguousarray(a).view(np.uint8))
     def new(s, n, st=16): return s.d.create_buffer(usage=s.rw, struct_size=st, size=int(n) * st)
     def targets(s):
         n = s.px * 2; s.f = {k: s.new(n) for k in ('sP', 'sN', 'sG', 'sR', 'sC', 'sE', 'sBack', 'sS', 'sB', 'sT')}; s.f['more'] = s.new(s.px, 4); s.count = s.d.create_buffer(usage=s.rw | U.copy_source, struct_size=4, size=16); s.out = s.d.create_texture(format=FM.rgba32_float, width=s.w, height=s.h, usage=TU.unordered_access | TU.shader_resource)

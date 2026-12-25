@@ -1,0 +1,99 @@
+"""The ways to draw light inside things, beside the exact picture. ways.py SCENES [spp] [WxH] [t] [WAYS]"""
+import sys, time
+import numpy as np
+from study import *
+import kept
+env = lambda k, d: type(d)(os.environ.get(k, d))
+
+
+class Ways(Study):
+    READ = 1.5; LEVELS = 7
+    def build(s, most=env('MOST', 32768), S=env('SPOTS', 8), walks=env('WALKS', 4096), M=env('ROW', 96), spacing=env('SPACING', .5)):
+        """Places and rows of every thing with a medium."""
+        os.makedirs(f'{ROOT}/kept', exist_ok=True); s.K = K = [kept.Kept(s, i, spacing * max(s.S.things[i].mfp), most, S, walks, M) for i in s.media]; s.np_ = np.cumsum([0] + [k.n for k in K]); s.S_ = S; s.M = M; s.walks = walks; cells, inc, cb = [], [], 0; pl = np.zeros(s.np_[-1], dtype=[('rest', '<f4', 3), ('obj', '<u4'), ('n', '<f4', 3), ('area', '<f4'), ('c', '<f4', 3), ('pad', '<f4')]); sp = np.zeros((s.np_[-1] * S, 4), np.uint32)
+        for k, a in zip(K, s.np_):
+            q = pl[a:a + k.n]; q['rest'], q['obj'], q['n'], q['area'], q['c'] = k.P, k.i, k.N, k.area, k.colour; side = k.d * 1.25; h, o, m = kept.grid(k.P, side); h[:, 0] += sum(map(len, inc)); cells.append(h); inc.append((o + a).astype(np.uint32)); z = sp[a * S:(a + k.n) * S]; z[:, 0] = k.st.ravel() + s.nf[k.i]; z[:, 1:3] = k.sb.reshape(-1, 2).astype(np.float32).view(np.uint32)
+            s.objs[k.i, 5] = [a, k.n, side, cb]; s.objs[k.i, 6, 3] = bits(m); k.side, k.m, k.cb = side, m, cb; cb += m
+        s.g.update(places=s.buf(pl, 48), cells=s.buf(np.concatenate(cells), 8), inCell=s.buf(np.concatenate(inc), 4), spotsAt=s.buf(sp, 16)); s.pl = pl; s.groups()
+    def groups(s):
+        """All coarser levels of all things, after all places."""
+        n0 = s.np_[-1]; at = n0; s.lev = []; kids, kid = [np.zeros((n0, 2), np.uint32)], []; nk = 0
+        for l in range(1, kept.LEVELS):
+            first = at
+            for k, a in zip(s.K, s.np_):
+                k.base = getattr(k, 'base', [a]); up = k.up[l - 1]; n = k.nlev[l]; w = k.area if l == 1 else k.garea; k.garea = np.bincount(up, weights=w, minlength=n); o = np.argsort(up, kind='stable'); c = np.bincount(up, minlength=n); h = np.zeros((n, 2), np.uint32); h[:, 1] = c; f = np.r_[0, np.cumsum(c)[:-1]]; h[:, 0] = nk + 2 * f; q = np.zeros(2 * len(up), np.uint32)
+                for g in range(n): q[2 * f[g]:2 * f[g] + c[g]] = o[f[g]:f[g] + c[g]] + k.base[l - 1]; q[2 * f[g] + c[g]:2 * f[g] + 2 * c[g]] = w[o[f[g]:f[g] + c[g]]].astype(np.float32).view(np.uint32)
+                kids.append(h); kid.append(q); nk += len(q); k.base.append(at); at += n
+            s.lev.append((first, at - first))
+        s.g['kids'] = s.buf(np.concatenate(kids), 8); s.g['kid'] = s.buf(np.concatenate(kid), 4); s.f['plE'] = s.new(at); s.f['plB'] = s.new(n0); s.f['plEr'], s.f['plBr'] = s.f['plE'], s.f['plB']
+    def rows(s):
+        """The exchange, by walks through each thing at rest. Kept on disk."""
+        I, W = [], []; s.t_rows = 0.
+        for k, a in zip(s.K, s.np_):
+            if not os.path.exists(k.path):
+                T0 = time.time(); keep = s.g['V'], s.g['N']; B = min(256, max(8, int(1.2e8 / k.n / 12))); acc = s.d.create_buffer(usage=s.rw | U.copy_source, struct_size=4, size=B * k.n * 12); lost = s.d.create_buffer(usage=s.rw | U.copy_source, struct_size=4, size=4); e = s.d.create_command_encoder(); e.clear_buffer(lost); s.submit(e); ii, ww, tot = [], [], []; per = 64
+                for b in range(0, k.n, B):
+                    e = s.d.create_command_encoder(); e.clear_buffer(acc); s.submit(e)
+                    for z in range(0, s.walks, per): e = s.d.create_command_encoder(); s.go(e, s.kernel('kept', 'csRows', BUILD=1), (min(B, k.n - b),), {'a': [0., float(a + b), float(k.n), float(min(B, k.n - b))], 'b': [k.side, float(k.m), float(s.S_), float(k.i)], 'n': per, 'pass': z, 'seed': z + 5}, acc=acc, lost=lost); s.submit(e)
+                    s.d.wait_for_idle(); r = acc.to_numpy().view(np.uint32)[:min(B, k.n - b) * k.n * 3].reshape(-1, k.n, 3).astype(np.float32) / 65536 / s.walks; tot.append(r.sum(1)); x, w = kept.thin(r, k.up[0], k.up[1], k.nlev[1], k.nlev[2], s.M); ii.append(x); ww.append(w)
+                x, w = np.concatenate(ii), np.concatenate(ww); print(f'  {s.S.name}/{s.S.things[k.i].name}: {k.n} places {k.d * 1e3:.2f} mm apart, groups {k.nlev[1:]}, walks {time.time() - T0:.1f}s, lost {int(lost.to_numpy().view(np.uint32)[0]) / k.n / s.walks:.2%}, light out / colour {(np.concatenate(tot) / k.colour).mean(0).round(3)}, entries kept {(x >= 0).sum(1).mean():.0f}, told {w.sum((0, 1)) / np.concatenate(tot).sum(0)}', flush=True); np.savez(k.path, x=x, w=w)
+            z = np.load(k.path); x, w = z['x'], z['w']; g = np.where(x < k.n, x + a, np.where(x < k.n + k.nlev[1], x - k.n + k.base[1], x - k.n - k.nlev[1] + k.base[2])); I.append(np.where(x < 0, 0xffffffff, g).astype(np.uint32)); W.append(np.concatenate([w, np.zeros((*w.shape[:2], 1), np.float32)], 2))
+        s.g['rowI'] = s.buf(np.concatenate(I), 4); s.g['rowW'] = s.buf(np.concatenate(W), 16); s.I, s.W = I, W
+    def mark(s, e, n):
+        if getattr(s, 'clock', None) is not None: s.clock.append(n); e.write_timestamp(s.q, len(s.clock))
+    def keptlight(s, e):
+        n = int(s.np_[-1]); s.go(e, s.kernel('kept', 'csSpots'), (n,), {'a': [0., float(n), 0., 0.], 'b': [0., 0., float(s.S_), 0.]}, plE=s.f['plE']); s.mark(e, 'light at places')
+        for f, c in s.lev: s.go(e, s.kernel('kept', 'csGroups'), (c,), {'a': [0., float(f), float(c), 0.]})
+        s.go(e, s.kernel('kept', 'csExchange'), (n,), {'a': [0., float(n), 0., 0.], 'b': [float(s.M), 0., 0., 0.]}); s.mark(e, 'exchange'); s.go(e, s.kernel('kept', 'csRead', READ=s.READ), (s.ns,), {}, sOut=s.f['sB'], sDet=s.f['sD0']); s.mark(e, 'reading')
+    def detail(s, e, levels=None):
+        levels = levels or s.LEVELS; a, b = s.f['sD0'], s.f['sD1']
+        for l in range(levels + 1):
+            s.go(e, s.kernel('detail', 'csAdd'), (s.w, s.h), {'b': [float(l), float(levels), 0., 0.]}, sD=a, sSum=s.f['sB'])
+            if l < levels: s.go(e, s.kernel('detail', 'csSpread'), (s.w, s.h), {'b': [float(l), float(levels), 0., 0.]}, sD=a, sDo=b); a, b = b, a
+        s.mark(e, 'fine part')
+    def through(s, e, n=4, levels=None):
+        levels = levels or s.LEVELS; t = s.f.setdefault('sThru', s.new(s.px * 2)); s.go(e, s.kernel('kept', 'csThrough', READ=s.READ, THROUGH=1), (s.ns,), {'n': n}, sThru=t, sDet=s.f['sD0']); s.mark(e, 'other side')
+        a, b = t, s.f.setdefault('sD2', s.new(s.px * 2)); c = s.f['sD1']
+        for l in range(levels + 1):
+            s.go(e, s.kernel('detail', 'csAddThrough'), (s.w, s.h), {'b': [float(l), float(levels), 0., 0.]}, sD=a, sThruR=t, sSum=s.f['sB'])
+            if l < levels: s.go(e, s.kernel('detail', 'csSpread'), (s.w, s.h), {'b': [float(l), float(levels), 1., 0.]}, sD=a, sDo=b); a, b = b, (c if a is t else a)
+        s.mark(e, 'its fine part')
+    def way(s, name, e=None):
+        own = e is None; e = e or s.d.create_command_encoder(); s.f.setdefault('sD0', s.new(s.px * 2)); s.f.setdefault('sD1', s.new(s.px * 2)); n, _, how = name.partition(':')
+        if n == 'today': s.go(e, s.kernel('ways', 'csPlain'), (s.ns,), sOut=s.f['sB'])
+        elif n == 'screen': s.go(e, s.kernel('ways', 'csPlain'), (s.ns,), sOut=s.f['sB']); s.go(e, s.kernel('detail', 'csScreen'), (s.w, s.h), {'n': int(how or 256), 'b': [0., 0., 1., 0.]}, sSum=s.f['sB'])
+        elif n == 'walk': e.clear_buffer(s.f['sB']); s.go(e, s.kernel('frame', 'csWalk'), (s.ns,), dict(n=int(how or 4), seed=77), sT=s.f['sB'])
+        elif n == 'kept': s.keptlight(e)
+        elif n == 'both': s.keptlight(e); s.detail(e)
+        elif n == 'all': s.keptlight(e); s.through(e, int(how or 4)); s.detail(e)
+        if own: s.submit(e, True)
+    def see(s, t): s.frame(t); s.view(); s.light(64)
+
+
+def crop(a, c, r): return a[max(c[1] - r[1], 0):c[1] + r[1], max(c[0] - r[0], 0):c[0] + r[0]]
+def exact(s, n, t, spp, budget=60.):
+    """The exact light, two halves apart, kept on disk and added to by each run until each half has spp walks a pixel."""
+    p = f'{ROOT}/truth/{n.replace("@", "-")}-{s.w}x{s.h}-{t:.4f}.npz'; os.makedirs(f'{ROOT}/truth', exist_ok=True); H = [None, None]; done = 0; T0 = time.time()
+    if os.path.exists(p): z = np.load(p); done = int(z['spp']); H = [z['a'], z['b']]
+    add = min(spp - done, 1024) if done else min(spp, 1024)
+    while add > 0 and time.time() - T0 < budget:
+        for i in (0, 1): s.truth(add, per=4, seed=1 + done + 500000 * i); q = s.f['sT'].to_numpy().view(np.float32).reshape(-1, 4)[:s.ns].copy(); H[i] = q if H[i] is None else H[i] + q
+        done += add; add = min(spp - done, 1024)
+    if T0: np.savez(p, a=H[0], b=H[1], spp=done)
+    up = lambda q: s.buf(np.concatenate([q, np.zeros((s.px * 2 - len(q), 4), np.float32)]).astype(np.float32), 16); s.spp = done; return s.picture(up(H[0] + H[1])), s.picture(up(H[0])), s.picture(up(H[1]))
+def report(n, ways, spp, w, h, t, save_=True):
+    s = Ways(n, w, h); s.frame(t); s.build(); s.frame(t); s.rows(); s.see(t); a, h1, h2 = exact(s, n, t, spp); D = {}; ims = {'exact': a}; m = s.mask()
+    for y in ways + ['half']:  # half against half: twice the exact picture's own error, about
+        if y != 'half': s.way(y); b = ims[y] = s.picture(s.f['sB']); d = differ(a, b)
+        else: d = differ(h1, h2)
+        D[y] = d; g = blurred(ims[y], 4) if y != 'half' else blurred(h1, 4); g = differ(g, blurred(a if y != 'half' else h2, 4)); print(f'{n:7s} {y:10s} mean {d[m].mean():6.3f}  99th {np.percentile(d[m], 99):6.2f}  over 2: {(d[m] > 2).mean():6.2%}  over 5: {(d[m] > 5).mean():6.2%} | over 9 px: mean {g[m].mean():6.3f} 99th {np.percentile(g[m], 99):6.2f}', flush=True)
+    print(f'{n} exact picture: 2 x {s.spp} walks a pixel')
+    if save_: np.savez_compressed(f'{OUT}/{n}.npz', **{k: (v * 255 + .5).astype(np.uint8) for k, v in ims.items()}, d=D[ways[-1]].astype(np.float16)); save(np.concatenate([np.concatenate([ims[k] for k in list(ims)[i:i + 2]], 1) for i in range(0, len(ims) // 2 * 2, 2)]), f'{n}-ways.png')
+    return s, ims, D
+def blurred(e, r):
+    from scipy.ndimage import uniform_filter
+    c = np.where(e <= .04045, e / 12.92, ((e + .055) / 1.055)**2.4); c = uniform_filter(c, (2 * r + 1, 2 * r + 1, 0)); return np.where(c <= .0031308, c * 12.92, 1.055 * np.maximum(c, 1e-9)**(1 / 2.4) - .055)
+Ways.mask = lambda s: np.isin(s.f['sG'].to_numpy().view(np.uint32).reshape(-1, 4)[:s.px, 3].reshape(s.h, s.w), s.media) & (s.f['sP'].to_numpy().view(np.uint32).reshape(-1, 4)[:s.px, 3].reshape(s.h, s.w) != 0)
+if __name__ == '__main__':
+    names = scenes.SCENES if sys.argv[1] == 'all' else sys.argv[1].split(','); spp = int(sys.argv[2]) if len(sys.argv) > 2 else 256; w, h = map(int, (sys.argv[3] if len(sys.argv) > 3 else '960x540').split('x')); t = float(sys.argv[4]) if len(sys.argv) > 4 else 1.; W = sys.argv[5].split(',') if len(sys.argv) > 5 else ['today', 'screen', 'walk:4', 'kept', 'both', 'all']
+    for n in names: report(n, W, spp, w, h, t)
