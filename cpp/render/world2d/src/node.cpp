@@ -255,9 +255,9 @@ void register_world2d(Registry& r, const Options& options) {
   regions::add_package_picture(r);
   Component words;
   words.name = "words", words.kind = gpu::SlotKind::Bytes, words.record_bytes = 4;
-  graph::Form copies{kCopyForm, {words}, ""};
-  copies.together = true;  // a blurred frame makes hundreds, each in less time than a unit of its own takes
-  require(r.add_form(std::move(copies), &error));
+  graph::Form form{kCopyForm, {words}, ""};
+  form.together = true;  // a blurred frame makes hundreds, each in less time than a unit of its own takes
+  require(r.add_form(std::move(form), &error));
 
   const PortDecl layers = port("layers", Domain::Data, Structure::Records, graph::Coverage::None, true);
   NodeKind lens;
