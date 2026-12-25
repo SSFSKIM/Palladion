@@ -231,7 +231,7 @@ struct Session {
     std::vector<NV_ENC_OUTPUT_PTR> buffers;  // for bitstreams, every one; the committer's own
     std::vector<NV_ENC_OUTPUT_PTR> free;     // of them, those no picture has; under the encoder's buffersM_
     uint32_t most = 0;              // of a cell's session: the rows it was opened for, and an input has
-    std::vector<Input> inputs;      // the committer's own
+    std::vector<Input> inputs;      // the committer's own, but the first, which comes with the session
     std::vector<int32_t> freeInputs;  // of them, by number; under buffersM_
 };
 
@@ -548,25 +548,27 @@ private:
             }
         }
         const auto t = Clock::now();
-        Input in;
-        std::string why = cuda_.check("cuMemAlloc", cuda_.f->cuMemAlloc(&in.at, size_t(pitchOf(o_.format)) * e.most * 3 / 2));
-        if (why.empty()) {
-            why = enlist(e, in.at, e.most, in.registered);
-            if (!why.empty()) cuda_.f->cuMemFree(in.at);
-        }
+        const std::string why = addInput(e);
         slotsNs += since(t);
         if (why.empty()) {
-            e.inputs.push_back(in);
             at.input = int32_t(e.inputs.size()) - 1;
             return {};
         }
         // A full card: those it has are enough, and pictures wait for them.
-        if (e.inputs.empty()) return why;
         std::unique_lock l(buffersM_);
         if (!given_.wait_for(l, kDrainBound, [&] { return !e.freeInputs.empty(); })) return why;
         at.input = e.freeInputs.back();
         e.freeInputs.pop_back();
         return {};
+    }
+    std::string addInput(Session& e) {
+        Input in;
+        std::string why = cuda_.check("cuMemAlloc", cuda_.f->cuMemAlloc(&in.at, size_t(pitchOf(o_.format)) * e.most * 3 / 2));
+        if (!why.empty()) return why;
+        why = enlist(e, in.at, e.most, in.registered);
+        if (why.empty()) e.inputs.push_back(in);
+        else cuda_.f->cuMemFree(in.at);
+        return why;
     }
     // Has the card copy a cell to its input, before the encoder reads that (nvEncMapInputResource orders the two).
     std::string copyIn(const Session& e, const Slot& s, const Slot::Place& at) {
@@ -658,7 +660,11 @@ private:
         if (std::string why = openSession(e); !why.empty()) return why;
         std::string why;
         const auto writer = HevcCells::create(wholeSets(), CellFit::cuts(o_.format.width), true, &why);
-        return writer ? writer->takes(e.sets) : why;
+        if (writer) why = writer->takes(e.sets);
+        // Its first input here, where a card without room for it leaves the pictures whole.
+        if (why.empty()) why = addInput(e);
+        if (why.empty()) e.freeInputs.push_back(0);
+        return why;
     }
 
     std::string openSession(Session& e) {

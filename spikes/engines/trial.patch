@@ -1,5 +1,5 @@
 diff --git a/cpp/media/src/loop_nvenc.cpp b/cpp/media/src/loop_nvenc.cpp
-index 59fcbe6ecb..1f726c954c 100644
+index f41b24941e..1f1aeb4afe 100644
 --- a/cpp/media/src/loop_nvenc.cpp
 +++ b/cpp/media/src/loop_nvenc.cpp
 @@ -20,6 +20,8 @@
@@ -11,7 +11,15 @@ index 59fcbe6ecb..1f726c954c 100644
  #include <cstring>
  #include <deque>
  #include <functional>
-@@ -243,7 +245,7 @@ struct CellLimits {
+@@ -153,6 +155,7 @@ public:
+         const uint32_t engines = std::max(engines_, 1u);
+         // Below kSplitFrom a second one pays also where each uses both engines: a session is now and then without its next
+         // picture, and the other one then has them. At 4K, where pictures always wait for the engines, it gives nothing.
++        if (const char* n = std::getenv("PLD_ENCODERS")) return uint32_t(std::atoi(n));
+         return f.height >= kSplitFrom ? (engines + 1) / 2 : engines;
+     }
+     const Cuda& cuda() const { return cuda_; }  // after opened()
+@@ -243,7 +246,7 @@ struct CellLimits {
  };
  CellLimits cellLimits(const LoopEncoderOptions& o) {
      const VideoFormat& f = o.format;
@@ -20,7 +28,62 @@ index 59fcbe6ecb..1f726c954c 100644
      return {12, f.height >= kSplitFrom ? 7u : 8u};
  }
  // The height of the largest cell that the i-th tallest of a picture can be, from 1: both sides of a cut are as high as the
-@@ -660,7 +662,7 @@ private:
+@@ -444,6 +447,7 @@ public:
+         return first;
+     }
+ 
++    uint64_t inputNs = 0, copyNs = 0, mapNs = 0, encodeNs = 0, backNs = 0;
+     uint64_t slotsNs = 0;     // the committer's own: opening the slots and making buffers, over the encoder's life
+     std::vector<Slot> slots;  // their number and surfaces are fixed from open()
+     // Read only after opened():
+@@ -469,10 +473,14 @@ private:
+             if (std::string why = enlist(e, s.at, e.most, s.registered); !why.empty()) return why;
+             slotsNs += since(t);
+         }
++        auto tt = Clock::now();
+         if (e.cell)
+             if (std::string why = takeInput(e, at); !why.empty()) return why;
++        inputNs += since(tt);
+         std::string failed = takeBuffer(e, at);
++        tt = Clock::now();
+         if (failed.empty() && e.cell) failed = copyIn(e, s, at);
++        copyNs += since(tt), tt = Clock::now();
+         NV_ENC_MAP_INPUT_RESOURCE m{NV_ENC_MAP_INPUT_RESOURCE_VER};
+         m.registeredResource = e.cell ? e.inputs[size_t(at.input)].registered : s.registered;
+         if (failed.empty()) failed = nv(e, "nvEncMapInputResource", fl_.nvEncMapInputResource(e.enc, &m));
+@@ -481,6 +489,7 @@ private:
+             return failed;
+         }
+         at.mapped = m.mappedResource;
++        mapNs += since(tt);
+         NV_ENC_PIC_PARAMS p{NV_ENC_PIC_PARAMS_VER};
+         p.inputBuffer = m.mappedResource;
+         p.bufferFmt = samplesOf(o_.format);
+@@ -493,7 +502,9 @@ private:
+         if (key) p.encodePicFlags = NV_ENC_PIC_FLAG_FORCEIDR | NV_ENC_PIC_FLAG_OUTPUT_SPSPPS;
+         if (e.cell) p.codecPicParams.hevcPicParams.constrainedFrame = 1;
+         e.used = true;
++        tt = Clock::now();
+         std::string why = nv(e, "nvEncEncodePicture", fl_.nvEncEncodePicture(e.enc, &p));
++        encodeNs += since(tt);
+         if (!why.empty()) {
+             if (unmap(e, s, at).empty()) giveBack(e, at);
+         }
+@@ -507,11 +518,13 @@ private:
+             s.lost = true;
+             return why;
+         }
++        const auto tt = Clock::now();
+         const auto* p = static_cast<const uint8_t*>(b.bitstreamBufferPtr);
+         out.assign(p, p + b.bitstreamSizeInBytes);
+         why = nv(e, "nvEncUnlockBitstream", fl_.nvEncUnlockBitstream(e.enc, at.bitstream));
+         const std::string freed = unmap(e, s, at);
+         if (why.empty() && freed.empty()) giveBack(e, at);
++        backNs += since(tt);
+         return why.empty() ? freed : why;
+     }
+     // A picture's bitstream buffer: one that an earlier picture is done with, or a new one. Making one takes the driver
+@@ -670,7 +683,7 @@ private:
              return why;
          const VideoFormat& f = o_.format;
          const GUID codec = NV_ENC_CODEC_HEVC_GUID, preset = NV_ENC_PRESET_P1_GUID;
@@ -29,7 +92,7 @@ index 59fcbe6ecb..1f726c954c 100644
          e.config = {};
          e.config.version = NV_ENC_PRESET_CONFIG_VER;
          e.config.presetCfg.version = NV_ENC_CONFIG_VER;
-@@ -675,7 +677,7 @@ private:
+@@ -685,7 +698,7 @@ private:
          c.gopLength = gop;
          c.frameIntervalP = 1;  // I and P only: pictures leave in the order they came
          c.rcParams.rateControlMode = NV_ENC_PARAMS_RC_CONSTQP;
@@ -38,7 +101,7 @@ index 59fcbe6ecb..1f726c954c 100644
          c.rcParams.constQP = {q.qp, q.qp, q.qp};
          c.rcParams.cbQPIndexOffset = c.rcParams.crQPIndexOffset = q.chroma;
          c.rcParams.enableLookahead = 0;
-@@ -864,7 +866,9 @@ public:
+@@ -874,7 +887,9 @@ public:
                  encode(q, key, nullptr, 0);
                  continue;
              }
@@ -48,17 +111,17 @@ index 59fcbe6ecb..1f726c954c 100644
              if (const uint32_t cells = leant_ ? 0 : rule_->leans()) encoder_->openCellsSoon(cells), leant_ = true;
              encodePlanned();
          }
-@@ -898,6 +902,9 @@ public:
+@@ -908,6 +923,9 @@ public:
          if (file_ && !shared_ && next_ && failure_.empty()) failure_ = file_->failure();
          finished_ = true;
          encoder_->end(encoderFailed_);
-+        std::fprintf(stderr, "trial: rule %.1f frames %llu coded %llu equal %llu inCells %llu cells %llu submit %.1f cpu %.1f slots %.1f move %.1f wait %.1f write %.1f queued %u cellsWait %.1f\n",
++        std::fprintf(stderr, "trial: rule %.1f frames %llu coded %llu equal %llu inCells %llu cells %llu submit %.1f cpu %.1f slots %.1f move %.1f wait %.1f write %.1f queued %u cellsWait %.1f input %.1f copy %.1f map %.1f encode %.1f back %.1f collectCpu %.1f idle %.1f empty %.1f\n",
 +                     double(ruleNs_) / 1e6, (unsigned long long)stats_.frames, (unsigned long long)stats_.coded, (unsigned long long)stats_.equal, (unsigned long long)stats_.inCells, (unsigned long long)stats_.cells,
-+                     double(stats_.submitNs) / 1e6, double(stats_.submitCpuNs) / 1e6, double(stats_.slotsNs) / 1e6, double(stats_.cellsMoveNs) / 1e6, double(stats_.waitNs) / 1e6, double(stats_.writeNs) / 1e6, stats_.mostQueued, double(stats_.cellsWaitNs) / 1e6);
++                     double(stats_.submitNs) / 1e6, double(stats_.submitCpuNs) / 1e6, double(stats_.slotsNs) / 1e6, double(stats_.cellsMoveNs) / 1e6, double(stats_.waitNs) / 1e6, double(stats_.writeNs) / 1e6, stats_.mostQueued, double(stats_.cellsWaitNs) / 1e6, double(encoder_->inputNs) / 1e6, double(encoder_->copyNs) / 1e6, double(encoder_->mapNs) / 1e6, double(encoder_->encodeNs) / 1e6, double(encoder_->backNs) / 1e6, double(stats_.collectCpuNs) / 1e6, double(idleNs_) / 1e6, double(emptied_));
          return uint32_t(stats_.frames);
      }
  
-@@ -968,6 +975,13 @@ private:
+@@ -978,6 +996,13 @@ private:
              why = encoder_->seat(*seats);
              seats_ = std::move(seats);
              moving = since(t);
@@ -72,11 +135,22 @@ index 59fcbe6ecb..1f726c954c 100644
          }
          q.which = cells ? 0 : 1;
          if (cells) q.seats = seats_;
-@@ -1199,6 +1213,7 @@ private:
+@@ -1072,7 +1097,10 @@ private:
+             Queued q;
+             {
+                 std::unique_lock l(m_);
++                const auto ti = Clock::now();
++                emptied_ += queue_.empty();
+                 work_.wait(l, [&] { return !queue_.empty() || finishing_; });
++                idleNs_ += since(ti);
+                 if (!queue_.empty()) q = queue_.front();
+                 else if (!failure_.empty() || !stats_.coded) break;
+                 else q.count = 0;
+@@ -1209,6 +1237,7 @@ private:
      std::optional<CellRule<Queued>> rule_;
      std::vector<CellRule<Queued>::Planned> planned_;
      std::shared_ptr<const Seats> seats_;
-+    uint64_t ruleNs_ = 0;
++    uint64_t ruleNs_ = 0, idleNs_ = 0, emptied_ = 0;
      bool leant_ = false, cellsRefused_ = false;
      size_t cellsOpen_ = 0;
      std::unique_ptr<HevcCells> cells_;  // made by the committer before the first picture, then the collecting thread's
