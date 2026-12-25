@@ -366,6 +366,9 @@ struct InstanceContext {
   /// bound. The device reaches the instance only: the plan, its memo key and everything `lower` reads stay
   /// device-free (L1).
   gpu::Device* device = nullptr;
+  /// Every segment of a unit's recording is submitted in one gpu::Device::submit, one after another, so its temporaries
+  /// may all lie in the queue's memory (gpu.h). Off: the segments may go apart (gpu::PassGraph::pieces).
+  bool submitted_whole = false;
   /// Reuse one physical slot for disjoint private GPU temporaries. Off: distinct storage as a comparison.
   bool reuse_scratch = true;
   /// Test-only (graph-check's case f, dispatch_timing.h): a Timestamp pass before and after each dispatch (every Work

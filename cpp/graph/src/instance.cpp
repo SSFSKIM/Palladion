@@ -3805,6 +3805,7 @@ class Build {
           first_list = l;
         }
     }
+    g.pieces = !ctx_.submitted_whole && g.segments.size() > 1;
     const std::int32_t last_seg = g.segments.empty() ? 0 : std::int32_t(g.segments.size() - 1);
     for (std::uint32_t s = 0; s < a.slots.size(); ++s) {
       if (last_write[s] >= 0) u.slots[s].last_segment = std::int32_t(seg_of[std::size_t(last_write[s])]);

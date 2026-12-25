@@ -636,7 +636,7 @@ struct Event {
   std::string text;
   std::vector<IncidentNote> incidents;  // CountRead under final settlement: the incidents counted since the last read
   std::uint64_t ns = 0;  // when the world saw it (the record's timestamps; the core reads no clock)
-  // The frame's Frame::reserved() as read when the event was posted, after a record, a granted growth or a completion
+  // The frame's charge (Frame::reserved(), and its share of the queue's memory) as read when the event was posted, after a record, a granted growth or a completion
   // (0: not read). The coordinator's ruling on point 2: the core accounts from what was charged, never from a forecast;
   // a frame is charged beyond its admission's forecast without a growth when a placement lands past its kind's part
   // (or fragmentation needs a new chunk) and when holdReadback tops up a larger lent readback chunk.
