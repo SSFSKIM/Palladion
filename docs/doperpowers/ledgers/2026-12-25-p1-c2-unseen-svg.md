@@ -4,7 +4,9 @@
 
 **Question.** Does an illustration that nobody who built the importer has seen come out of Palladion's video path as the picture a browser shows of the same file?
 
-**Build judged.** `origin/c2/freeze`, 70fcff0cc3, on `mini` (Metal).
+**Answer, first round.** 23 of 30 are the picture the browser shows. Two are not because of a thing the importer refuses (u06, u17), and five because their text is in another typeface (u07, u10, u13, u21, u27).
+
+**Build judged.** `origin/c2/freeze`, 70fcff0cc3, on Vulkan (an NVIDIA L4). The browser's pictures are Chrome's, on `mini`.
 
 ## The files
 
@@ -69,3 +71,53 @@ Fixed, with their digests, before the first of them went through the importer (t
 | s20-beer | a glass of beer | Krita | 44 | [snorremd/snorreio](https://raw.githubusercontent.com/snorremd/snorreio/2f42fc67ecf9f178108a61371e2046b7d0fcbb5e/src/assets/images/beer.svg) | `ea6bf6b578534b68` |
 | s21-man | a man in a vest | Vectornator | 44 | [williamforster/chat-animator](https://raw.githubusercontent.com/williamforster/chat-animator/0c5b6d24aaf4047c1e71210df88cd987431d45ad/images/char1.svg) | `a9ee987c142f4018` |
 | s22-chips | chips and buses | LibreOffice | 216 | [sysprog21/jitboy](https://raw.githubusercontent.com/sysprog21/jitboy/418d1c5f10ac25d6a7a4bc693ec4fcef014a65e4/assets/mmu.svg) | `1c4cb95996ed120e` |
+
+## First round: 70fcff0cc3
+
+**How.** `P.SVGMobject(file, height=8, page=True)` on white, `--encode --preset master-1080p`, and the first frame of the finished film at full size, beside Chrome's picture of the same file as an `<img>` of the same size (so no script and nothing from outside the file, as in the importer). A page wider than the frame is `width=128/9` instead, so that all of it shows. Each pair was looked at whole, at the three places that differ most and the richest one at three times the size, and wherever else a difference was suspected. A difference that lies between two pixels was settled by Chrome's picture at four times the size.
+
+**Seconds** are those of the whole command, then of the script and of the encoding in it. The frame loop drew all 30. u01 ran first and alone, on a cold build; u02 started the daemon.
+
+| file | is it the same picture? | what the importer said it could not carry | shapes | seconds | script | encoding |
+|---|---|---|---|---|---|---|
+| u01-crown | same |  | 55 | 9.2 | 2.56 | 5.88 |
+| u02-television | same |  | 50 | 5.3 | 3.37 | 0.66 |
+| u03-flowers | same. The violet outline of the 35-pixel flower at the right is greyer: the film keeps colour at half the resolution |  | 1,230 | 13.1 | 9.00 | 1.26 |
+| u04-roses | same; Chrome shows pale hairlines between touching shapes, Palladion none |  | 5,848 | 9.3 | 6.56 | 0.45 |
+| u05-heme-pathway | same |  | 356 | 3.7 | 2.66 | 0.11 |
+| u06-archaea-cell | **not the same.** The halo round the cell is a flat grey ring with a hard edge. In Chrome it is lighter and fades to white outward, and the thin ring inside the wall is white, here grey | `feColorMatrix` on a group (line 25), which is what the halo's mask is made with; Times New Roman set in Liberation Serif; metadata | 422 | 5.5 | 4.21 | 0.13 |
+| u07-population-pyramid | **not the same: the typeface of the title.** Chrome shows Times, Palladion Noto Sans, and it runs wider. The chart is the same | Virgil set in Noto Sans; `@font-face` from outside | 54 | 2.6 | 1.84 | 0.07 |
+| u08-voice-messages | same; Chrome's thin rings break up, Palladion's are even |  | 61 | 2.5 | 1.71 | 0.06 |
+| u09-chilling | same |  | 2 | 2.4 | 1.67 | 0.07 |
+| u10-about-screen | **not the same: the typeface of "1.3"** beside the name. Chrome shows Times, Palladion Noto Sans. The painting is the same | Linux Libertine Display O and Foxlite Script set in Noto Sans; mesh gradients and the script that would draw them (Chrome, too, draws nothing for them here) | 295 | 3.0 | 1.98 | 0.21 |
+| u11-glass | same |  | 12 | 2.5 | 1.65 | 0.16 |
+| u12-morphogenesis | same |  | 2 | 2.6 | 1.83 | 0.07 |
+| u13-runner | **not the same: the typeface of the row labels and of the cell numbers.** Chrome shows Times, Palladion Noto Sans and Noto Sans Mono. The figures are the same | Bitstream Vera Sans set in Noto Sans, DejaVu Sans Mono in Noto Sans Mono | 357 | 3.3 | 2.25 | 0.12 |
+| u14-robot-workshop | same | Bitstream Vera Sans set in Noto Sans, in text that shows in neither picture | 420 | 2.7 | 1.87 | 0.09 |
+| u15-scimitar | same; the shadows are within 6 of 255 | two strokes that name gradients the file lacks | 86 | 2.6 | 1.76 | 0.07 |
+| u16-vehicles | same; Chrome's blurred parts have stepped edges, Palladion's are smooth | a mask the file lacks | 95 | 2.5 | 1.78 | 0.04 |
+| u17-globe | **not the same: the land is too saturated a blue.** South America is (58, 168, 225) in Chrome, (43, 173, 244) here, and North America's edge is more violet | `mix-blend-mode: color` on a group (line 34) | 20 | 2.5 | 1.78 | 0.04 |
+| u18-mountains | same; Chrome draws pale hairlines inside the mountains where shapes touch, which its own picture at four times the size all but loses |  | 22 | 3.4 | 2.52 | 0.04 |
+| u19-thumbs-up | same |  | 40 | 2.5 | 1.69 | 0.03 |
+| u20-magnifier | same. Chrome has a pale grey line one pixel wide right of the sheet, from two edges that coincide: it is one pixel wide at four times the size too, so it is no part of the drawing |  | 21 | 2.5 | 1.79 | 0.05 |
+| u21-microbit | **not the same: the typeface of the bold labels.** Chrome shows Helvetica, Palladion Noto Sans: "Power indictator" runs into its dot, "ST LSM303AGR" stops short of its own. The board is the same | GT Walsheim set in Noto Sans, Helvetica in Liberation Sans; `flowRoot`, `shape-inside` | 203 | 3.0 | 2.12 | 0.05 |
+| u22-ladder | same |  | 144 | 3.2 | 2.31 | 0.05 |
+| u23-books | same; the teal book is (10, 145, 170) for (13, 145, 171) | layers of two filters merged in linear light | 65 | 2.7 | 1.95 | 0.04 |
+| u24-fruits | same | an image that is not in the file; a text without letters | 269 | 2.8 | 1.91 | 0.03 |
+| u25-world-map | same |  | 22 | 2.5 | 1.77 | 0.02 |
+| u26-race-track | same |  | 61 | 2.5 | 1.76 | 0.02 |
+| u27-cpu-cluster | **not the same: the typeface of every label.** Chrome shows Times, Palladion Noto Sans, and several labels run over the edge of their boxes ("Control-Status", "System Control Unit") | Calibri set in Noto Sans | 124 | 2.7 | 1.90 | 0.03 |
+| u28-pose | same |  | 41 | 2.5 | 1.78 | 0.02 |
+| u29-network | same |  | 180 | 2.6 | 1.80 | 0.03 |
+| u30-atomic-swap | same; letters are a little lighter than macOS draws them |  | 138 | 2.6 | 1.86 | 0.03 |
+
+### What is wrong
+
+- **u06, a filter in a mask.** Illustrator writes an opacity mask as an image whose colours a `feColorMatrix` turns to their negatives. The filter is refused, and the ring behind the mask comes out even and in full.
+- **u17, `mix-blend-mode: color`.** The refused group is a pale blue at 0.6 over the whole globe.
+- **u07, u10, u13, u21, u27, the typeface.** None of these files holds its typeface and neither side has it, so each takes another. Chrome takes Times where the file names nothing else (u07, u10, u13, u27) and Helvetica for `sans-serif` (u21). The importer goes by the name (`fonts.rs`): an unknown one is Noto Sans, or Noto Serif or Noto Sans Mono if a word in it says so. "Libertine" says nothing to it, though it is a face with serifs (u10). Noto Sans is wider than what either the file or the browser uses, so labels overrun their boxes (u21, u27). An author who has the face installed sees a third picture, which neither side shows.
+
+### Not the importer's
+
+- The film keeps colour at half the resolution, so a coloured line one pixel wide has a faint fringe when enlarged (u03, u28). Lightness agrees to within a pixel everywhere outside text.
+- In u10 the words "inkscape.org", 5 % off white on white, are smeared past reading by the film's compression at `master-1080p`. In Chrome they are barely visible.
