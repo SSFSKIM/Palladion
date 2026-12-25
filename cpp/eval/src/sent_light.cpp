@@ -40,7 +40,7 @@ constexpr double kSteep = 1.5;           // how much more or less light than eve
 constexpr float kDullest = .3f;           // the square of a roughness
 constexpr double kEnough = 4, kNoStep = 4;
 constexpr float kNear = .25f;
-constexpr float kLeast = .1f;  // of the most that a place weighs there: what one has to weigh to count
+constexpr float kFar = 4.5f;  // how many times its reach a place counts at most
 constexpr std::size_t kNumbers = SentLight::kNumbers;
 double beside(double more, double less) { return more > less ? std::sqrt(more * more - less * less) : 0; }
 
@@ -918,13 +918,22 @@ struct Places {
 
   /// How much of the light at `x` is each place's (shaders/view3d/lamps_of.slang sentBack); together 1.
   void weigh(V3 x, std::span<float> out) const {
-    float most = 0, all = 0;
+    float all = 0;
     for (std::size_t k = 0; k < at.size(); ++k) {
       const V3 d = at[k] - x;
-      const float p = 1 / (12 * reach[k] * reach[k]), t = 1 / (1 + dot(d, d) * p);
-      most = std::max(most, out[k] = p * (t * t) * (t * t));
+      const float p = 1 / (kFar * kFar * reach[k] * reach[k]), t = std::max(1 - dot(d, d) * p, 0.f);
+      all += out[k] = p * t * t * t;
     }
-    for (float& w : out) all += w = std::max(w - kLeast * most, 0.f);
+    if (all > 0) {
+      for (float& w : out) w /= all;
+      return;
+    }
+    // Beyond them all, where no camera looked when they were made.
+    for (std::size_t k = 0; k < at.size(); ++k) {
+      const V3 d = at[k] - x;
+      const float p = 1 / (kFar * kFar * reach[k] * reach[k]), t = 1 / (1 + dot(d, d) * p);
+      all += out[k] = p * (t * t) * (t * t);
+    }
     for (float& w : out) w /= all;
   }
 

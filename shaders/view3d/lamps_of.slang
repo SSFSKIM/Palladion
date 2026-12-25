@@ -10,13 +10,16 @@
 #define VIEW_ALL_ROUND
 #include "sky/parts.slang"
 #endif
-static const uint kFillPlaces = 64u;  // at most
+static const uint kFillPlaces = 64u, kFillSlabs = 64u;  // places at most; slabs of an axis
 // What the scene's surfaces send back of its lights, as the build measured it (ir's): places in the world, each with what
 // arrives there on a surface that faces `way`: for a colour x + dot(yzw, way).
 struct FillPlace { float4 red, green, blue, less; };
 struct AroundLight {
     float4 overhead, horizon, ground, fill;  // fill.w: how many places there are
-    float4 at[kFillPlaces];  // w: 1 over twelve times the square of how far a place reaches
+    // Slabs across x, y and z, finer about the middle of the places: slab (asinh((x - middle) finer) - first) slabs.
+    float4 middle, finer, first, slabs;
+    uint2 near[3u * kFillSlabs];  // by axis, then slab: a bit for each place that reaches there
+    float4 at[kFillPlaces];       // w: 1 over the square of how far a place counts
     FillPlace place[kFillPlaces];
 };
 
@@ -114,27 +117,33 @@ struct AllArrives : IArriving {
 // the crowd, where the openness alone is 4 to 34 off, too dark.
 float3 openByBounces(float open, float3 color) { return open / (1.0 - .9 * saturate(color) * (1.0 - open)); }
 
-float placeWeighs(float4 place, float3 at) {
-    const float3 d = place.xyz - at;
-    const float near = 1.0 / (1.0 + dot(d, d) * place.w), two = near * near;
-    return place.w * two * two;
-}
-
 // The places' light at a point, by how near each is: on a surface that faces `n`, and from the way `r`; and what a hollow lacks
 // of the first, times what it does not keep of even light.
 void sentBack(AroundLight* c, float3 at, float3 n, float3 r, out float3 facing, out float3 from, out float3 less) {
     float all = 0.0;
     float4 red = 0.0, green = 0.0, blue = 0.0;
     float3 lacks = 0.0;
-    const uint places = uint(c->fill.w);
-    float most = 0.0;
-    [loop] for (uint k = 0; k < places; ++k) most = max(most, placeWeighs(c->at[k], at));
-    // A handful of them count, and the numbers of those alone are read.
-    [loop] for (uint k = 0; k < places; ++k) {
-        const float w = placeWeighs(c->at[k], at) - .1 * most;
-        if (w <= 0.0) continue;
-        const FillPlace f = c->place[k];
-        all += w, red += w * f.red, green += w * f.green, blue += w * f.blue, lacks += w * f.less.rgb;
+    // Of each axis the slab that the point lies in says which places reach there: a handful are in all three.
+    const float3 x = (at - c->middle.xyz) * c->finer.xyz, y = sign(x) * log(abs(x) + sqrt(x * x + 1.0));
+    const uint3 slab = uint3(clamp((y - c->first.xyz) * c->slabs.xyz, 0.0, float(kFillSlabs - 1u)));
+    uint2 left = c->near[slab.x] & c->near[kFillSlabs + slab.y] & c->near[2u * kFillSlabs + slab.z];
+    [loop] for (uint half = 0; half < 2u; ++half)
+        [loop] for (uint bits = left[half]; bits != 0u; bits &= bits - 1u) {
+            const uint k = 32u * half + firstbitlow(bits);
+            const float3 d = c->at[k].xyz - at;
+            const float t = 1.0 - dot(d, d) * c->at[k].w;
+            if (t <= 0.0) continue;
+            const FillPlace f = c->place[k];
+            const float w = c->at[k].w * t * t * t;
+            all += w, red += w * f.red, green += w * f.green, blue += w * f.blue, lacks += w * f.less.rgb;
+        }
+    if (all == 0.0) {  // beyond them all, where no camera looked when they were made
+        [loop] for (uint k = 0; k < uint(c->fill.w); ++k) {
+            const float3 d = c->at[k].xyz - at;
+            const float t = 1.0 / (1.0 + dot(d, d) * c->at[k].w), w = c->at[k].w * t * t * t * t;
+            const FillPlace f = c->place[k];
+            all += w, red += w * f.red, green += w * f.green, blue += w * f.blue, lacks += w * f.less.rgb;
+        }
     }
     const float4 a = float4(1.0, n), b = float4(1.0, r);
     facing = max(float3(dot(red, a), dot(green, a), dot(blue, a)), 0.0) / all;
