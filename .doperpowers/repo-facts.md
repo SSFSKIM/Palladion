@@ -141,7 +141,8 @@ requirements and never relaxes a plan.
 - All C, C++ and Objective-C++ code compiles with `-ffp-contract=off -fno-fast-math` (root `I3`).
 - The compiler cache (sccache) and what it holds are shared by every checkout on a machine: a C++
   file compiled in one is not compiled again in another whose preprocessed source and options are
-  the same. `cmake/sccache-launch` makes a compile's paths relative to the build directory for that.
+  the same. `cmake/sccache-launch` gives the cache one self-contained text for each compile, with paths
+  relative to the build directory.
   A definition that holds the checkout's absolute path (`-DX="${CMAKE_SOURCE_DIR}/..."`) keeps its
   file out of the sharing: give it to the one source that reads it, with `pld_source_paths`
   (`cmake/Palladion.cmake`), not to a target of many.
