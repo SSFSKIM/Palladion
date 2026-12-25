@@ -857,7 +857,7 @@ _LOOP_LEAVES = (Op.LoopIndex, Op.LoopState)
 _KIND = {Type.F64: "number", Type.Bool: "boolean", Type.Tuple: "tuple"}
 
 
-def replace_leaves(roots, leaf: Callable, known: dict | None = None) -> tuple[Expr, ...]:
+def replace_leaves(roots, leaf: Callable, known: dict | None = None, *, done: dict | None = None) -> tuple[Expr, ...]:
     """`roots` (expressions or numbers; a number is lifted) with their leaves replaced, as
     a tuple in the roots' order.
 
@@ -883,10 +883,17 @@ def replace_leaves(roots, leaf: Callable, known: dict | None = None) -> tuple[Ex
     variables belong to loops whose bodies are being traced here, as `loop()` accepts
     them; else ValueError.
 
-    `known`: whole expressions with what takes the place of each, by id, as they stand."""
+    `known`: whole expressions with what takes the place of each, by id, as they stand.
+
+    `done`, a dictionary the caller keeps, carries what was worked out from one call to the next with the same `leaf`,
+    which then has to answer the same each time: what the expressions of many calls share is rebuilt once."""
     roots = [lift(r) for r in roots]
     got: dict[int, Expr] = {}  # a replaced leaf's replacement
-    done: dict[int, Expr] = dict(known or {})  # each node's result, the same wherever it is read
+    if done is None:
+        done = dict(known or {})  # each node's result, the same wherever it is read
+    else:
+        done.setdefault("roots", []).append(roots)  # by id, so each is to live as long as this
+        done.update(known or {})
     loops: list[Expr] = []
     # One post-order walk over the whole graph, loop bodies included: leaves are met in
     # leaves()'s order, and each node is rebuilt once from its arguments' results.

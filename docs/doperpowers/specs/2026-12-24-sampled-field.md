@@ -66,7 +66,7 @@ table FieldRead { field:uint (id: 0); column:uint (id: 1); component:uint (id: 2
 
 What an engine doesn't read yet it refuses by name, as with tables.
 
-**Not in it.** Sparse volumes and files such as OpenVDB (`P2`). Values on the points of a mesh (`MeshData.values`). A field that a formula or a shader works out once a frame, for a surface or a density to read: that is a further `ColumnSource`, expected, so nobody should build it beside this record. `SampledFunction` stays for curves and tables along one axis in 64 bits.
+**Not in it.** Sparse volumes and files such as OpenVDB (`P2`). Values on the points of a mesh (`MeshData.values`). A field that a formula or a shader works out once a frame, for a surface, a density or [a shader in space](2026-12-25-shader-in-space.md) to read: that is a further `ColumnSource`, so nobody should build it beside this record. `C12-package-shaders` takes it up after its first kernel in space; the first user is the explosion, whose light is dimmed by how much gas lies on its way, worked out anew as the gas moves, on a small grid and in one sweep. `SampledFunction` stays for curves and tables along one axis in 64 bits.
 
 ## For the engine
 
@@ -74,7 +74,7 @@ Advisory.
 
 - **Mix in the shader, not in the sampler.** A hardware sampler's weights have 8 bits, which shows as 256 steps between two samples as soon as a camera goes in, and filtering 32-bit floats isn't there on every Apple GPU.
 - **A surface over a field** is lit by slopes that are mixed too, or a coarse map shows its cells; "A table along a surface" in `N6`'s plan has the rule for one axis.
-- **Seen small,** a field needs means over its places, or a fine map shimmers. Means are of the numbers. A palette with a hard edge then smears, which a reader may cure by asking at more places.
+- **Seen small,** a field needs means over its places, or a fine map shimmers. Two authors have needed it by now, so a shader gets `mean(from, to)` beside the value at a place: a whole page of measured data, seen from 40 rows to 2, is that one call (`science-animation`, 2026-12-25). Its form is `C12-package-shaders`'. Means are of the numbers. A palette with a hard edge then smears, which a reader may cure by asking at more places.
 - **Size.** 256 places a side at half precision are 32 MB a number and sample, 512 a side 268 MB. The format sets no limit on a package: only one resource, a FlatBuffer, stays under 2 GiB, and each sample may be a resource of its own. What limits a gas is the memory and the time to read it, which the next section is about.
 
 ## A gas over time: what comes with the density
