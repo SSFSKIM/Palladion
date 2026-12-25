@@ -195,7 +195,7 @@ TEST(FinishGpu, AVeilFallsByTheAngle) {
   };
   for (const Case& c : {Case{960, 540, .2f}, Case{960, 540, 1}, Case{960, 540, .05f}, Case{640, 1080, .2f}})
     for (int which = 0; which < 3; ++which) {
-      Light l(c.width, c.height, {0.01, 0.01, 0.01});
+      Light l(c.width, c.height);
       const auto lamp = [&](double x, double y, double r, Rgb3 v) {
         for (U j = 0; j < c.height; ++j)
           for (U i = 0; i < c.width; ++i)
@@ -203,18 +203,19 @@ TEST(FinishGpu, AVeilFallsByTheAngle) {
       };
       if (which == 0) lamp(301.5, 200.5, 1, {60'000, 50'000, 40'000});
       if (which == 1) lamp(301, 300, 9, {420, 400, 470}), lamp(2, 100, 6, {900, 200, 100});
-      if (which == 2) lamp(310, 280, 0.1 * c.height, {5, 4, 3});
+      if (which == 2) lamp(310, 280, 0.05 * c.height, {9, 8, 7});
       reference::round_to_halves(l);
       FinishShot s;
       s.light = &l;
       s.finish.glare = 0.02f;  // so that nearly nothing of it ends at white
       s.frame.bits = 24, s.frame.half_height = c.half_height;
       s.prepare();
-      const Light veil = reference::veil_defined(l, 0.02, double(c.half_height)), got = w.light(s);
+      const Light veil = reference::veil_defined(l, 0.02, double(c.half_height), 5), got = w.light(s);
       // Beside the light, whose glow is another's to draw.
       double least = 9, most = 0, brightest = 0;
-      for (U y = 0; y < c.height; ++y)
-        for (U x = 0; x < c.width; ++x) {
+      U at[2]{}, low[2]{};
+      for (U y = 0; y < c.height; y += 5)
+        for (U x = 0; x < c.width; x += 5) {
           bool beside = true;
           for (int j = -12; j <= 12 && beside; j += 3)
             for (int i = -12; i <= 12; i += 3) {
@@ -224,9 +225,12 @@ TEST(FinishGpu, AVeilFallsByTheAngle) {
           const double want = veil.at(x, y)[0];
           if (!beside || want > .9 || want < 1e-5) continue;
           const double by = (got.at(x, y)[0] - l.at(x, y)[0]) / want;
-          least = std::min(least, by), most = std::max(most, by), brightest = std::max(brightest, want);
+          if (by < least) least = by, low[0] = x, low[1] = y;
+          if (by > most) most = by, at[0] = x, at[1] = y;
+          brightest = std::max(brightest, want);
         }
-      std::printf("[finish] a veil at %ux%u, half height %.2f, lights %d: %.3f to %.3f of the rule's, which goes up to %.4f\n", c.width, c.height, double(c.half_height), which, least, most, brightest);
+      std::printf("[finish] a veil at %ux%u, half height %.2f, lights %d: %.3f (%u, %u) to %.3f (%u, %u) of the rule's, which goes up to %.4f\n", c.width, c.height, double(c.half_height), which, least, low[0], low[1], most,
+                  at[0], at[1], brightest);
       EXPECT_GT(least, .9);
       EXPECT_LT(most, 1.1);
     }

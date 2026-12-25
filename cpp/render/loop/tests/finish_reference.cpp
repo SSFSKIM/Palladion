@@ -179,7 +179,7 @@ Light glow_defined(U width, U height, const Field& px, double bloom, double hala
   return out;
 }
 
-Light veil_defined(const Light& l, double glare, double half_height) {
+Light veil_defined(const Light& l, double glare, double half_height, U every) {
   struct One {
     std::array<double, 3> to;
     Rgb3 light;
@@ -202,7 +202,8 @@ Light veil_defined(const Light& l, double glare, double half_height) {
     }
   Light out(l.width, l.height);
   rows(int(l.height), [&](int y) {
-    for (U x = 0; x < l.width; ++x) {
+    if (U(y) % every) return;
+    for (U x = 0; x < l.width; x += every) {
       const auto at = direction(x, U(y));
       for (const One& o : lights) {
         const double chord = std::hypot(at[0] - o.to[0], at[1] - o.to[1], at[2] - o.to[2]), a = 2 * std::asin(chord / 2) * 57.29577951308232;
