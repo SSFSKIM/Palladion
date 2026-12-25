@@ -45,49 +45,81 @@ What the comparison taught, which no reading of the rig shows: a point's place a
 
 ## The record
 
-**One native record, evaluated when the frame is described.** Not nodes of the scene: 2,166 of them would each carry an id, a transform and a place in the paint order that nobody reads. And not formulas of ours all through: 5,000 matrix steps are half a million scalar operations. The record's *inputs* are formulas of ours (a place or a turn is one input of several outputs), and so are its drivers.
+**One native record, evaluated when the frame is described.** Not nodes of the scene: 2,166 of them would each carry an id, a transform and a place in the paint order that nobody reads. And not formulas of ours all through: 5,000 matrix steps are half a million scalar operations. Its *inputs* are formulas of ours.
+
+**A program is recorded from the plain form, not written a second time.** `python/palladion/figures/tape.py`: the numpy evaluator is run once with numbers that remember how they were made, and what comes out is a list of steps. So a constraint, a driver or a word of the card is said in one place, the engine works out what was held against Blender, and the engine's part is small and closed: 24 steps over scalars (`ExprOp`'s, by the same rules) and some 28 over blocks of 3, 4, 9 or 12 doubles (a turn from angles, a product, axes made square, the pieces of a curved bone). Built 2026-12-25 for Rain's bones, shape keys, joints and lattice: with 674 of her controls told, 83,300 steps that differ from the plain form by .14 µm at most over 166 poses; recorded in 3 s.
+
+What follows from it:
+
+- **What isn't told is a number, not a step.** A program is made for the controls that a scene's poses, acts and trackers say, so a scene in which she only looks costs what looking costs.
+- **The words go into it too:** hands on goals, the look, the lids, the face by the card. What a scene tells the rig is a pose's own controls (`brows.sad`, how much of the right hand is at the chin, where the clock is), and a hand that lies on her chin follows it at every moment.
+- **One form of code runs over any program,** so many figures with one program are many sets of inputs side by side, on the card one day: a square full of people must not cost by the head.
+
+In `package.fbs`:
 
 ```
-/// A figure's bones and what moves them. A definition, as a Table is: it draws nothing.
+/// A figure's rig: what moves its bones, as steps over numbers. A definition, as a Table is: it draws nothing. Its place in the tree
+/// is where the figure stands.
 table Rig {
-  program:ResourceRef (id: 0);     // RigProgram, by hash: the same for every scene with this figure
-  inputs:[RigInput] (id: 1);       // what this scene says; every other control is at rest
+  program:ResourceRef (id: 0);   // a RigProgram
+  inputs:[uint] (id: 1);         // which of the program's inputs are told, ascending; every other is at rest
+  values:ExprRef (id: 2);        // an output for each of them
 }
-table RigInput { control:uint (id: 0); value:ExprRef (id: 1); }
-
 /// A fourth source of a Surface: a mesh that a rig bends.
 table SkinnedMesh {
-  mesh:ResourceRef (id: 0);        // faces, u and v, colours, as a SampledMesh's constant part
-  skin:ResourceRef (id: 1);        // the places at rest, weights, shape keys, and the stages below
-  rig:uint (id: 2);                // the Rig node
+  mesh:ResourceRef (id: 0);      // a ShapeMesh, in the build's order of points
+  skin:ResourceRef (id: 1);      // a SkinData, which leaves as many points
+  rig:uint (id: 2);              // the Rig node
+  part:uint (id: 3);             // which of the program's parts it is bent by
 }
-// ReadChannel Bone: element c (0 to 15, as World) of bone b's matrix (a prop in her hand, a camera at her eyes)
+// ReadChannel Bone = 6: of a Rig, component 16 b + e: element e, as World's, of the matrix of the program's bone b. With `frame` the
+// Rig itself in the figure's own space, else as World has it (a prop in her hand, a camera at her eyes)
 ```
 
-`RigProgram` is a list of steps over two arrays, places (a matrix each) and numbers:
+In `resources.fbs`:
 
-| Step | |
-|---|---|
-| a bone from its parent and its own turn, place and size | with the ways of inheriting that a rig may ask for |
-| a constraint | one of the kinds above, each with its numbers, spaces and influence |
-| an action | a set of curves, played by a number, added to a bone's own channels |
-| a curved bone | its pieces, from its ends and their handles |
-| a two-bone solve, a turn toward a point | also what we add to a plain skeleton, which has no controls of its own |
-| a channel of a bone read as a number, and a formula over numbers | the drivers, as `ExprIR` |
+```
+/// Steps over one row of doubles: the numbers that are known, the inputs at rest, then what each step gives, one after another.
+table RigProgram {
+  numbers:[double] (id: 0);      // known ones, then an input each
+  inputs:[string] (id: 1);       // their names, for messages
+  steps:[RigStep] (id: 2);
+  args:[uint] (id: 3);           // the steps' operands in turn: where each begins; the top bit: one number for all of the step's
+  tables:[RigCurve] (id: 4);     // of the steps that read a curve
+  bones:[RigBone] (id: 5);       // those that are read: name, and where their twelve numbers begin
+  parts:[RigPart] (id: 6);       // for each skin: where its matrices and its numbers begin
+}
+struct RigStep { op:RigOp; how:ushort; count:uint; }   // RigOp: ExprOp's below 256, the blocks' from there
+/// What bends a mesh, the same for every scene: places at rest and the stages in order. Its matrices and numbers are those of a RigPart,
+/// by their place in it.
+table SkinData {
+  points:uint (id: 0);
+  rest:[float] (id: 1);
+  stages:[SkinStage] (id: 2);    // shape keys; joints, linear or as turns; lattice; smooth; thickness; fixed shares (a division, an order)
+  boxes:[float] (id: 3);         // for each joint the box at rest of the points that it pulls: where the mesh can be, without its points
+}
+```
 
-The order is settled at import, by what each step reads, step by step and not bone by bone, since fourteen of Rain's bones read a channel of their own through a driver. A real circle is refused by name.
+The three things in `package.fbs` are settled with the schema's owner (2026-12-25), with four sentences that go into their comments:
 
-**A bone waits only for what its own steps read.** She looks at the letter in her hand, and the letter stands in the hand by `Bone`: for the rig as a whole that is a circle, and in truth it is none, since the hand's steps don't read the head's inputs. So the import settles which inputs reach each bone, a read of a bone has edges to those alone, and the evaluator can work out a part and go on. The numpy form works out only what is asked for already.
+- *Whose space.* A skinned surface's points lie in the surface's own space, as the rig gives them. Under the rig it stands where the figure stands; anywhere else it is the same pose at another place, a statue of her.
+- *The inputs are the only way in.* No step reads time, a node, a column or a field; what does is refused in a program. So what a bone waits for, what a frame's hash holds and what a crowd shares follow from the inputs alone.
+- *A crowd.* Below a `Copies`, `values` may read the copy's row, a phase or a height of its own: one program, a set of inputs a copy. Until the engine works that out it is refused by name.
+- *`boxes` never say too little.* They hold with every stage at its most, keys, lattice, smoothing and thickness included, since culling and shadows believe them.
 
-**One form of code runs over any program,** so many figures with one program are many sets of inputs side by side, on the card one day: a square full of people must not cost by the head.
+A program and a skin lie in the package as a mesh does. Should a figure's come to more than some 10 MB, they go into the store as blobs, as samples do: an edit of a scene must not carry them again.
 
-**The stages of a skin,** in the order that a mesh names: shape keys (the ones with weight alone are touched), linear or dual-quaternion blending over the pieces of curved bones too (the stage finds between which two pieces a point lies), a lattice, a corrective smooth, a thickness. Each reads points and writes points. A stage whose drivers stand at rest is skipped.
+**A bone waits only for what its own steps read.** She looks at the letter in her hand, and the letter stands in the hand by `Bone`: for the rig as a whole that is a circle, and in truth it is none, since the hand's steps don't read the head's inputs. The steps say it by themselves: going back from a bone gives its inputs, a read of a bone has edges to those alone, and the evaluator works out that part and goes on. So a rig has a step of evaluation for each bone that is read and for each skin.
 
-**What comes out are [posed points](2026-12-25-shapes-by-samples.md#the-meeting-point-posed-points),** and nothing after that knows of a rig. The speed is found by doing the whole a second time, with the inputs moved on by their own rate of change over half a shutter: right for every stage, and 0 where a pose is held or on twos. A frame's key names the program, the skin and the inputs with their rates, by value.
+**Nothing is kept by the figure alone.** What was worked out belongs to one evaluation, since a view may give a tracker another value: one figure, two poses at one moment.
+
+**The stages of a skin,** in the order that a mesh names: shape keys (the ones with weight alone are touched), linear or dual-quaternion blending over the pieces of curved bones too (the stage finds between which two pieces a point lies), a lattice, a corrective smooth, a thickness, and shares of points by a fixed table. Each reads points and writes points, in the rig's space.
+
+**What comes out are [posed points](2026-12-25-shapes-by-samples.md#the-meeting-point-posed-points),** in the form that `c5/shapes-card` has them, and nothing after that knows of a rig: a skin is a second way in which a frame's `Shape` says where its points come from, beside blocks of samples, and `engine.shapes` gets the stages before its own pass for the normals. That form has a step after another for each moment that a frame is described at, so the rig is worked out at each of them. A frame's hash holds what the stages read: the skin, the mesh, and the matrices and numbers by value; so an edit of a rig that moves nothing in a frame leaves the frame as it was.
 
 **Points can be had without a frame.** Cloth over her asks for her points at its own moments, a few hundred a second, and before the first moment for the way from rest to it, over a time that the bake names. So no stage knows of a frame, a camera or a shutter. The cage is what is posed; making it finer is the renderer's. Until that stands, a fixed table divides it, as the artist set it.
 
-**Where:** steps on the processor, in doubles, in one pass over the list (goal: under 1 ms for Rain; unmeasured); stages on the card, once a frame, in the graph's node that writes posed points.
+**Where:** steps on the processor, in doubles, in one pass over the list (goal: under 1 ms for Rain with everything told; unmeasured); stages on the card, once a frame. The stages have a plain form on the processor too, which the card's are held against.
 
 ## From an artist's file to the record
 
@@ -152,7 +184,7 @@ act.strip(4, 7, .125, path="strip.png")                              # and what 
 | 1 | The script in Blender; the evaluator in numpy, all frames at once; bones, then points, against Blender | nobody |
 | 2 | Built. Card, face controls, shapes, look, blink; sheet and strip; the shot again, its frames worked out in numpy and handed to the engine as the study's were: the road until 3 stands, for this shot only | `C5`'s step 1 of shapes by samples; `C2`'s `rig/` module |
 | 2b | Built. The VRM figure by the same words | 2 |
-| 3 | The record in the package; `P.Act` and the rest of `Posed` for solid figures, with `Posed` parted into what owns values and what is a layer; the steps in C++, held against 1; the stages on the card, writing posed points | schema (steward), `gpu-driven-rendering`: the node that writes posed points |
+| 3 | Begun: the tape. The record in the package; `P.Act` and the rest of `Posed` for solid figures, with `Posed` parted into what owns values and what is a layer; the steps in C++, held against 1; the stages on the card, writing posed points | schema (steward), `gpu-driven-rendering`: the node that writes posed points |
 | 4 | glTF and VRM into the same record | 3; `C5`'s import of files |
 | 5 | Guide, the new author, the second figure | 2 to 4 |
 
@@ -162,7 +194,7 @@ The numpy evaluator stays as the oracle, as the full path stays beside the frame
 
 ## What I need from others
 
-- **`palladion-architecture-design`** (agreed as a direction): the two tables and the read channel above; by fields when step 3 starts.
+- **`palladion-architecture-design`** (agreed as a direction): the two tables and the read channel above; proposed by fields 2026-12-25.
 - **`C5-3d-content`** (agreed): the constant part is `ShapeMesh` on `c5/shapes`; a skin's weights are a resource of their own by the build's order of points; normals come from its pass over any posed places.
 - **`gpu-driven-rendering`** (agreed): finer triangles are its [triangles by the picture](2026-12-25-triangles-by-the-picture.md) (on `c12/n4-dense-shapes`), where a figure's cage answers for a place by constant weights; our last product is the posed cage, and `tools/figures/divide.py` is the exact surface that it is judged by. Open: where a compute stage of ours writes `posed.points.v1`.
 - **`P3-simulation`** (agreed): a garment's contact is held against the cage divided once, at its places on the surface, with a gap of .7 mm (the middle of such a quad lies off the surface by up to .61 mm on her body, .39 at 99 %, in two poses).
