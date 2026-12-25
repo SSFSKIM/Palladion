@@ -420,7 +420,7 @@ TEST(LitGpu, AFlatFormulasImagesStayWhereTheyAre) {
   }
   std::printf("[lit] a sheet of three cells: %u pixels, %.6f of the light off at most\n", compared, apart / most);
   EXPECT_GT(compared, 300'000u);
-  EXPECT_LT(apart, 1e-3 * most);
+  EXPECT_LT(apart, .05 * most);  // a surface's normal is told in 11 bits a side, and an image leans from it there; places in steps of an 8,192nd of a cell would leave .45
   EXPECT_TRUE(tk::noErrors(*dev));
 }
 
