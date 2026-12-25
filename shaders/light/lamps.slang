@@ -537,7 +537,8 @@ LampLight ballLight(Scattering s, Lobe lobe, Lamp lamp, PixelOn pixel) {
     o.cosine = 1.0;
     o.diffuse = matteOfLamp(lobe.matte) * ballCosine(nl, s2);
     o.mirrored = 0.0;
-    const float wide = smoothstep(kWideFrom, kWideAt, s2);
+    // And that of one that the surface's horizon cuts, or nearly: a disc knows no horizon.
+    const float wide = max(smoothstep(kWideFrom, kWideAt, s2), 1.0 - smoothstep(1.0, 1.5, nl / sine));
     if (wide < 1.0) {
         const float chord2 = 2.0 * s2 / (1.0 + cosine);
         float vh;
