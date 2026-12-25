@@ -1442,7 +1442,7 @@ void Writer::shape(std::uint32_t i, const Passed& from, const Scene& sc, bool of
         while (above.back().first != std::uint32_t(prep(n).parent)) above.pop_back();
         const Passed& up = above.back().second;
         const EvaluatedNode& x = at(n);
-        const Passed own{eval::multiply(up.place, e_.local_of(x, n, sc.time, eval::Activation{})), up.opacity * x[P::Opacity][0],
+        const Passed own{eval::multiply(up.place, e_.local_in(sc, n)), up.opacity * x[P::Opacity][0],
                          eval::light_value(x[P::Brightness][0]) * up.light, up.scale * x[P::StrokeScale][0], up.light_of};
         above.emplace_back(n, own);
         shapes_.drawn.clear();
@@ -1507,7 +1507,8 @@ void Writer::copies(std::uint32_t i, const Stands& at, const Passed& from, const
   KeptPicture* const own = kept_picture(i);
   eval::RowColumns::Kept once;
   eval::RowColumns::Kept& worked = own ? own->rows : once;
-  rows.at({sc.time, sc.reads}, worked);
+  const Scene its = e_.seen_by(sc, i);
+  rows.at({its.time, its.reads}, worked);
   const eval::CopiedRows copied(c, worked);
   std::size_t most = 0;
   shapes_.of_row.resize(copied.rows());

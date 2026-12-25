@@ -492,6 +492,32 @@ TEST(FlatCopies, CountInTheBoxOfTheirGroup) {
       });
 }
 
+TEST(FlatCopies, GoByTheTimeOfWhatHoldsThem) {
+  // In a group that is held on threes, one that is late and slow, and one that is both, whose box something outside follows.
+  RowsOf r;
+  r.place = kFlowing;
+  r.turn = [](Builder& b, E x) { return std::vector<E>{x * .3 + b.time()}; };
+  r.own[0] = {{P::FillColor, [](Builder& b, E x) { return std::vector<E>{x / 9., b.time(), sin(x)}; }}};
+  for (const int how : {1, 2, 3})
+    expect_the_same_picture(r, how == 1 ? "held" : how == 2 ? "slow" : "held and slow", [&](Twice& t) {
+      const std::uint32_t g = t.s.group();
+      const auto say = [](E e) {
+        auto out = std::make_unique<S::ExprRefT>();
+        out->outputs = {e.id};
+        return out;
+      };
+      if (how & 1) t.s.pkg->composition->nodes[g]->shown_frame = say(floor(t.s.b.param(0) / 3.) * 3.);
+      if (how & 2) t.s.pkg->composition->nodes[g]->own_time = say(t.s.b.time() * .5 - .05);
+      return g;
+    }, [&](Twice& t) {
+      const std::uint32_t bounds = t.s.path(0, unit_square());
+      styled(t.s, bounds);
+      const auto side = [&](std::uint32_t k) { return read(t.s, t.host, C::PointsBox, k, P::Translation, false, eval::kWorldFrame); };
+      t.s.base(bounds, P::Translation, expr({((side(0) + side(3)) * .5).id, ((side(1) + side(4)) * .5).id, t.s.b.constant(0).id}));
+      t.s.base(bounds, P::Scale, expr({((side(3) - side(0)) * .5).id, ((side(4) - side(1)) * .5).id, t.s.b.constant(1).id}));
+    });
+}
+
 // Writes flow-<rows>-copies.pdl and flow-<rows>-nodes.pdl to the directory COPIES_OUT, for `pld-scene describe`: a thing of
 // two pieces (a filled square and a stroked curve) that goes along a wave, turns and fades, for each row.
 TEST(FlatCopies, DISABLED_WriteThoseThatAreTimed) {

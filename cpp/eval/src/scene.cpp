@@ -2720,7 +2720,8 @@ std::array<double, 6> SceneEvaluator::Impl::read_box(const ReadEntry& e, const S
     if (!nodes[c].copies || !nodes[c].copies->rows) continue;
     const NodePrep::CopiesPrep& p = *nodes[c].copies;
     RowColumns::Kept kept;
-    p.rows->at({scene.time, scene.reads}, kept);
+    const StepScene its = seen_by(scene, c);
+    p.rows->at({its.time, its.reads}, kept);
     const Mat4 base = in_frame ? in_frame(c) : scene.node(c).world;
     std::vector<std::uint32_t> of;  // by which child it is, the child
     for (const std::uint32_t k : content[c])
@@ -3942,7 +3943,8 @@ ir::Hash SceneEvaluator::copied_rows(std::uint32_t node, const EvaluatedScene& s
   if (!p.copies) return {};
   std::vector<std::uint8_t> all;
   const auto take = [&](const ir::Hash& h) { all.insert(all.end(), h.bytes.begin(), h.bytes.end()); };
-  const RowTables::Instant at{scene.time, scene.reads};
+  const auto [time, reads] = impl_->taken_by(node, scene);
+  const RowTables::Instant at{time, reads};
   take(impl_->rows->rows_key(p.copies->table, at));
   for (const std::uint32_t column : p.copies->columns) take(impl_->rows->key(p.copies->table, column, at));
   return ir::blake3(all);
