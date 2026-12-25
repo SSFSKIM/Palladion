@@ -61,7 +61,7 @@ void register_overlay(graph::Registry& r, const std::string& name, bool layers, 
 
 void register_two_views(graph::Registry& r, const view3d::ShutterOptions& with) {
   view3d::register_shutter(r, with);
-  if (r.kind(view3d::kWideLit)) view3d::register_shutter_lookup(r, with);
+  if (r.kind(view3d::kWideLit)) view3d::register_shutter_lookup(r, with), view3d::register_lens(r);
 }
 
 }  // namespace
@@ -82,7 +82,7 @@ std::shared_ptr<const graph::RegistrySnapshot> make_registry(gpu::DeviceClass cl
                           parts.tile_layers ? view3d::Layers::TileMemory : view3d::Layers::Lists);
   if (parts.lit && cls == gpu::DeviceClass::VulkanCore) {
     view3d::register_surfaces_kind(r), view3d::register_surfaces(r);
-    view3d::register_lit_kind(r), view3d::register_lit(r), view3d::register_lens(r);
+    view3d::register_lit_kind(r), view3d::register_lit(r);
     if (parts.rays) rays::register_rays(r), shadows::register_shadows(r), view3d::register_key_surfaces(r), sky::register_sky(r);
   }
   if (parts.folds) {

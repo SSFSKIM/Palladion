@@ -361,7 +361,7 @@ BuildResult build_today(const scene::FrameDescription& d, const RegistrySnapshot
     if (behind) {
       Params past = what(first);
       past.push_back(Value::f32(*roots.behind));
-      const NodeRef next = b.add("engine.surfaces.behind.wide", std::move(past), {surfaces, {need}, {need}});
+      const NodeRef next = b.add("engine.surfaces.behind.wide", std::move(past), {surfaces, {roots.lens ? Input::of(b.add("engine.lens.open", what(first), {{Input::of(one)}, {need}})) : need}, {need}});
       below.push_back(Input::of(next));
       lights.push_back(lit(next, first));
     }
@@ -376,7 +376,7 @@ BuildResult build_today(const scene::FrameDescription& d, const RegistrySnapshot
     }
     if (steps == 3 && roots.lens) {
       // One view of the mean over the lens and the shutter, whatever overlay lies over it when.
-      std::vector<std::vector<Input>> of{{Input::of(one)}, {lights[0]}, below, {}};
+      std::vector<std::vector<Input>> of{{Input::of(one)}, {lights[0]}, below, {}, glass, {need}};
       if (behind) of[3].push_back(lights[1]);
       const NodeRef seen = b.add("engine.lens", {Value::f32s(view.background), Value::of(view.hash), Value::of(s3.hash), Value::u32(steps)}, std::move(of));
       comp = b.add("engine.composite", {Value::f32s(view.background), Value::f32s(view.frame_size), look},

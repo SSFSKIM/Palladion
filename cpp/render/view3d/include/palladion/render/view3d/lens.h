@@ -23,6 +23,9 @@
 namespace palladion::render::view3d {
 
 inline constexpr char kLens[] = "engine.lens";
+/// The tiles of a view in which the lens, or what moves, sees behind its nearest surfaces (shaders/view3d/lens_open.slang), for the `open` of
+/// engine.surfaces.behind.wide: from the view's surfaces and its engine.shutter.need. Its product is kOpenForm's tiles alone.
+inline constexpr char kLensOpen[] = "engine.lens.open";
 
 /// The disc in px that a point spreads to: c = kr (1 / distance - focus), positive before what is in focus.
 struct Discs {
@@ -36,7 +39,8 @@ bool lens_shows(const scene::View&, std::uint32_t height);
 /// may reach farther.
 double lens_reach(const scene::View&, std::uint32_t height);
 
-/// The kind and its implementation, for Vulkan alone; after register_lit.
+/// The kind and its implementation, for Vulkan alone; after register_shutter_lookup.
 void register_lens(graph::Registry&);
+void register_lens_open(graph::Registry&);  // its part
 
 }  // namespace palladion::render::view3d

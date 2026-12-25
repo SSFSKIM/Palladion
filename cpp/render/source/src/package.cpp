@@ -193,9 +193,9 @@ std::shared_ptr<const scene::FrameDescription> Describer::at_two(std::int64_t fr
     scene::seal(*placed);
     two = std::move(placed);
   }
-  if (!still) two = trial_lens(two, false);
+  two = trial_lens(two, false);
   const bool pictures = keeps(blur) && !two->scene3->cards.empty();  // among which the views are still two
-  if (!blur.middle || pictures || (still && !(blur.still_too && has_3d(*two)))) return two;
+  if (!blur.middle || pictures || (still && !(has_3d(*two) && (blur.still_too || view3d::lens_shows(*two->view, blur.size[1]))))) return two;
   return still ? scene::middle_of_still(*two) : scene::with_middle(*two);
 }
 
