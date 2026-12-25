@@ -37,7 +37,7 @@ struct PushKeep {
   A frame, lists, own, work, edge, others, rest, k, s, more, light, a, b, kept_k, kept_rest;
 };
 struct PushTake {
-  A frame, lists, own, work, edge, others, rest, k, s, more, light, a, b, from;
+  A frame, lists, own, work, edge, others, rest, k, s, more, light, a, b, from, doubts;
 };
 struct From {  // a row of its pass's table
   A key_k[2], key_light[2], key_a[2], key_b[2], key_rest[2], now_k, now_more, now_light, now_a, now_b, now_others, now_rest;
@@ -124,6 +124,7 @@ std::vector<Step> make(Form form) {
     ask("ask", "csAskFront", "csAlone", "csOwnFront", "csAcross", "csDown", {{Scene, Read}});
   } else {
     const Uses from{{Table, Read}, {KeyViews, Read}, {Of::Now, Read}, {Of::Copies, Read}}, written{{Light, ReadWrite}, {OpenA, ReadWrite}, {OpenB, ReadWrite}};
+    out.push_back({"clear", "", {}, 0, {{Doubts, Write}}, gpu::PassKind::Fill});
     out.push_back({"knots", "csKnots", Module::Take, kKnots, with(with(seen, from), {{Work, Write}})});
     out.push_back({"fill", "csFill", Module::Take, 8, with(with(seen, opens), {{Tiles, ReadWrite}, {Own, ReadWrite}, {Edge, Write}, {Light, Write}, {Work, ReadWrite}, {Table, Read}})});
     out.push_back({"missing", "csMissing", Module::Take, kMissing, with(with(with(seen, from), written), {{Own, Read, true}, {Tiles, ReadWrite}, {Edge, ReadWrite}, {Rest, Write}, {Work, Read}})});
@@ -287,7 +288,7 @@ Sizes sizes(const SizeContext& c) {
     if (form != Form::Key && (!view.source->around || (form == Form::Frame && view.source->around->keys.size() < n.inputs[Keys].size())))
       throw std::invalid_argument("sky: the frame's light from all round is not the node's");
     s.slots = {frame_bytes(n, view), kTilesHead + 3 * 4 * tiles, kOwnHead + 8 * own, 4 * 16 * (pixels + rest) + 4096,
-               4 * A((c.width + 3) / 4) * ((c.height + 3) / 4), kOwnHead, sizeof(From) + (thens(n) ? copied_there(*view.source, n.params[kStep].u).size() * sizeof(CopiedThere) : 0)};
+               4 * A((c.width + 3) / 4) * ((c.height + 3) / 4), kOwnHead, sizeof(From) + (thens(n) ? copied_there(*view.source, n.params[kStep].u).size() * sizeof(CopiedThere) : 0), kOwnHead};
     s.slots.resize(c.fragment.slots.size());
   } catch (const std::exception& e) {
     s.error = e.what();
@@ -327,7 +328,7 @@ void record(RecordContext& c) {
   const bool key = form == Form::Key;
   const Step& s = steps(form)[c.template_index];
   if (s.kind == gpu::PassKind::Fill) {
-    c.list.fill(c.pass, 0, s.uses[0].what == Of::Own ? kOwnHead : kTilesHead, 0);
+    c.list.fill(c.pass, 0, s.uses[0].what == Of::Tiles ? kTilesHead : kOwnHead, 0);
     return;
   }
   if (s.kind == gpu::PassKind::Copy) {
@@ -402,7 +403,7 @@ void record(RecordContext& c) {
         }
       }
     }
-    p.take = {a(Of::Values), a(Of::Tiles), a(Of::Own), a(Of::Work), a(Of::Edge), a(Of::Others), a(Of::Rest), h(Of::K), h(Of::S), h(Of::More), h(Of::Light), h(Of::OpenA), h(Of::OpenB), row.address};
+    p.take = {a(Of::Values), a(Of::Tiles), a(Of::Own), a(Of::Work), a(Of::Edge), a(Of::Others), a(Of::Rest), h(Of::K), h(Of::S), h(Of::More), h(Of::Light), h(Of::OpenA), h(Of::OpenB), row.address, a(Of::Doubts)};
     bytes = sizeof(PushTake);
   } else if (s.module == Module::Keep) {
     p.keep = {a(Of::Values), 0, 0, a(Of::Work), 0, a(Of::Others), 0, h(Of::K), h(Of::S), h(Of::More), h(Of::Light), h(Of::OpenA), h(Of::OpenB), h(Of::KeptK), a(Of::KeptRest)};

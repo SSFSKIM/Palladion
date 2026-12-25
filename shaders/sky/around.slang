@@ -10,7 +10,7 @@
 //   key views (Ask::All)    every surface asks
 //   see-through ones (Ask::Front) a node of its own, over every second of a key view's pixels each way, of the nearest
 //                           see-through surfaces of a view, which no key view shows: all of them ask
-//   a frame (Ask::Fresh)    csKnots, csFill, csMissing: what the key views before and after it hold, each at the place on its thing where a surface
+//   a frame (Ask::Fresh)    csKnots, csFill, csMissing and csUneven: what the key views before and after it hold, each at the place on its thing where a surface
 //                           is, whether that moves or not; and the tiles where a surface finds nothing, or where what moves near
 //                           it takes light from it unevenly between the two, which then asks for itself
 //
@@ -170,6 +170,7 @@ struct Push {
     uint2 openA, openB;
 #ifdef TAKE
     uint64_t from;  // From
+    uint* doubts;   // csUneven's arguments, and how many it is to ask about
 #elif defined(KEEP)
     uint2 keptK;
     uint* keptRest;
@@ -808,35 +809,84 @@ bool uneven(Stood s) {
 
 // The light of a surface changes little from a pixel to the next, and a key view has fewer of them than a large picture. So
 // csKnots looks it up at every `apart`th pixel each way, and csFill gives a pixel between four that are its own surface what
-// they have. One that is not between such, and the surfaces behind a pixel's first, are listed and look for themselves.
-//   work: two words of 16 bytes a knot, its light and Opens and then its surface's k and what it is; then the list, pixel and
-//   surface, 8 bytes each
-static const uint kKnot = 1u;  // what a knot is, or 0: nothing
+// they have. One that is not between such, and the surfaces behind a pixel's first, are listed and look for themselves. What
+// either finds stands while no mover is near; csUneven comes after each of the two and says where one is.
+//   work: two words of 16 bytes a knot, its light and Opens and then its surface's k and what it is; then two lists: of what
+//   looks for itself, pixel and surface, 8 bytes each; and of what csUneven is to ask about, Doubt
+static const uint kKnot = 1u, kUnevenKnot = 2u;  // what a knot is, or 0: nothing
 uint2 knots() { return (size() - 1u) / g.frame->apart + 1u; }
 uint2* missing() {
     const uint2 n = knots();
     return (uint2*)(g.work + 2u * n.x * n.y);
 }
+uint2* doubted() { return missing() + size().x * size().y + g.frame->room; }
+// A pixel; and its surface, four bits, whether it is a knot, and Stood's last two, 13 bits each.
+void doubt(uint2 px, uint surface, bool knot, Stood s) {
+    if (g.frame->boxes == 0u || s.second < 0.0) return;
+    uint o;
+    InterlockedAdd(g.doubts[3], 1u, o);
+    if ((o & 63u) == 0u) InterlockedAdd(g.doubts[0], 1u);
+    const uint second = uint(s.second * 8190.0 + .5), apart = uint(saturate(s.apart) * 8191.0 + .5);
+    doubted()[o] = uint2(px.x | px.y << 16, surface | (knot ? 16u : 0u) | second << 5 | apart << 18);
+}
 [shader("compute")]
 [numthreads(8, 8, 1)]
-void csKnots(uint3 id : SV_DispatchThreadID, uint lane : SV_GroupIndex) {
+void csKnots(uint3 id : SV_DispatchThreadID) {
     const uint2 n = knots(), p = id.xy * g.frame->apart;
-    const bool here = all(id.xy < n);
-    const Pixel x = here ? pixelAt(int2(p)) : (Pixel)0;
-    Taken t = { kWaits, (Opens)0 };
-    Stood stood = (Stood)0;
-    stood.second = -1.0;
-    if (x.count != 0u) {
-        const Surface s = surfaceIn(x, int2(p), 0u);
-        if (s.lit) t = takenAt(p, s, stood);
-    }
-    findNear(lane, stood);
-    if (!here) return;
+    if (any(id.xy >= n)) return;
+    if (all(id.xy == 0u)) g.doubts[1] = g.doubts[2] = 1u;
     uint4* to = g.work + 2u * (id.y * n.x + id.x);
+    const Pixel x = pixelAt(int2(p));
     to[1] = 0u;
-    if (t.light.x < 0.0 || uneven(stood)) return;
+    if (x.count == 0u) return;
+    const Surface s = surfaceIn(x, int2(p), 0u);
+    if (!s.lit) return;
+    Stood stood;
+    const Taken t = takenAt(p, s, stood);
+    if (t.light.x < 0.0) return;
     to[0] = uint4(packAround(t.light), packOpens(t.opens));
     to[1] = uint4(x.first, kKnot, 0u);
+    doubt(p, 0u, true, stood);
+}
+// Its tile asks. The first to say so lists it, by a mark in one of its edges, which the asking writes.
+void waits(uint2 px, uint index) {
+    setProduct(int2(px), index, kWaits, (Opens)0);
+    const uint2 tile = px / 8u;
+    uint before;
+    InterlockedOr(g.edge[tile.y * 2u * blocks().x + tile.x * 2u], 1u, before);
+    if (before == 0u) list(kAsk, tile);
+}
+[shader("compute")]
+[numthreads(64, 1, 1)]
+void csUneven(uint3 id : SV_DispatchThreadID, uint lane : SV_GroupIndex) {
+    const bool here = id.x < g.doubts[3];
+    const uint2 what = here ? doubted()[id.x] : 0u, px = uint2(what.x & 0xffffu, what.x >> 16);
+    Stood stood = (Stood)0;
+    stood.second = -1.0;
+    uint index = 0u;
+    if (here) {
+        const Surface s = surfaceIn(pixelAt(int2(px)), int2(px), what.y & 15u);
+        const uint draw = drawOf(s);
+        const Spot spot = spotOf(px, s);
+        index = s.index;
+        stood.at[0] = spot.at, stood.flat[0] = spot.flat;
+        for (uint k = 0; k < 2; ++k) {
+            Spot there = spot;
+            if (k < g.frame->keys) thereIn(k, draw, s.triangle, there);
+            stood.at[k + 1u] = there.at, stood.flat[k + 1u] = there.flat;
+        }
+        const uint second = what.y >> 5 & 0x1fffu;
+        stood.second = float(second) / 8190.0, stood.apart = float(what.y >> 18 & 0x1fffu) / 8191.0;
+        if (abs(stood.second - g.frame->weight) < 1e-3) stood.second = g.frame->weight;
+    }
+    findNear(lane, stood);
+    if (!here || !uneven(stood)) return;
+    if ((what.y & 16u) != 0u) {
+        const uint2 k = px / g.frame->apart;
+        g.work[2u * (k.y * knots().x + k.x) + 1u].z = kUnevenKnot;
+    } else {
+        waits(px, index);
+    }
 }
 bool filled(uint2 id, Pixel x, Surface s, out Taken o) {
     o = (Taken)0;
@@ -858,6 +908,20 @@ bool filled(uint2 id, Pixel x, Surface s, out Taken o) {
     }
     return true;
 }
+// What the first of the four knots about a pixel that is of the same surface is; 0: none is.
+uint besideKnot(uint2 id, uint2 key) {
+    const uint apart = g.frame->apart;
+    const uint2 n = knots(), low = id / apart;
+    float2 side;
+    const Plane m = planeOf(id, key, side);
+    for (uint c = 0; c < 4; ++c) {
+        const uint2 at = low + uint2(c & 1u, c >> 1);
+        if (any(at >= n)) continue;
+        const uint4 k = g.work[2u * (at.y * n.x + at.x) + 1u];
+        if (k.z != 0u && abs(along(m, float2(at * apart) + .5, asfloat(k.x)) - m.at) * m.tolerance <= 1.0 && dot(fromOctahedral(k.y, 14), m.flat) >= .98) return k.z;
+    }
+    return 0u;
+}
 [shader("compute")]
 [numthreads(8, 8, 1)]
 void csFill(uint3 id : SV_DispatchThreadID, uint3 group : SV_GroupID, uint at : SV_GroupIndex) {
@@ -866,6 +930,7 @@ void csFill(uint3 id : SV_DispatchThreadID, uint3 group : SV_GroupID, uint at : 
     if (all(id.xy == 0u)) {
         openLists();
         g.own[kMissing + 1u] = g.own[kMissing + 2u] = 1u;
+        g.doubts[0] = g.doubts[3] = 0u;  // the knots' are answered
     }
     uint from = 0u, count = 0u, its = 0u;  // the first of the pixel's surfaces that look for themselves, and where the group lists them
     if (all(id.xy < size())) {
@@ -897,24 +962,20 @@ void csFill(uint3 id : SV_DispatchThreadID, uint3 group : SV_GroupID, uint at : 
 }
 [shader("compute")]
 [numthreads(64, 1, 1)]
-void csMissing(uint3 id : SV_DispatchThreadID, uint lane : SV_GroupIndex) {
-    const bool here = id.x < g.own[kMissing + 3u];
-    const uint2 what = here ? missing()[id.x] : 0u, px = uint2(what.x & 0xffffu, what.x >> 16);
-    Surface s = (Surface)0;
-    Taken t = { kWaits, (Opens)0 };
-    Stood stood = (Stood)0;
-    stood.second = -1.0;
-    if (here) s = surfaceIn(pixelAt(int2(px)), int2(px), what.y), t = takenAt(px, s, stood);
-    findNear(lane, stood);
-    if (!here) return;
-    if (uneven(stood)) t.light = kWaits;
+void csMissing(uint3 id : SV_DispatchThreadID) {
+    if (id.x >= g.own[kMissing + 3u]) return;
+    const uint2 what = missing()[id.x], px = uint2(what.x & 0xffffu, what.x >> 16);
+    const Pixel x = pixelAt(int2(px));
+    const Surface s = surfaceIn(x, int2(px), what.y);
+    Stood stood;
+    const Taken t = takenAt(px, s, stood);
+    if (t.light.x < 0.0) return waits(px, s.index);
+    // A knot beside it that is of its surface has said already whether a mover is near.
+    uint says = 0u;
+    if (g.frame->boxes != 0u && stood.second == g.frame->weight) says = besideKnot(px, keyIn(x, what.y));
+    if (says == kUnevenKnot) return waits(px, s.index);
     setProduct(int2(px), s.index, t.light, t.opens);
-    if (t.light.x >= 0.0) return;
-    // Its tile asks. The first to say so lists it, by a mark in one of its edges, which the asking writes.
-    const uint2 tile = px / 8u;
-    uint before;
-    InterlockedOr(g.edge[tile.y * 2u * blocks().x + tile.x * 2u], 1u, before);
-    if (before == 0u) list(kAsk, tile);
+    if (says == 0u) doubt(px, what.y, false, stood);
 }
 #else
 
