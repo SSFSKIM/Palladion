@@ -173,7 +173,7 @@ Paint paint_form(const scene::Draw2& d, const Affine2d& px, int width, int heigh
         if (!of) continue;
         std::array<double, FLAT_WORDS> one{};
         for (size_t k = 0; k < 6; ++k) one[FLAT_TURN + k] = of->to[k];
-        one[FLAT_HIGH] = c.rise, one[FLAT_STANDS] = !c.lies, one[FLAT_ALPHA] = c.alpha;
+        one[FLAT_HIGH] = c.rise, one[FLAT_STANDS] = !c.lies, one[FLAT_ALPHA] = c.alpha, one[FLAT_FAR] = c.far > 0 ? 1 / c.far : 0;
         if (!std::ranges::all_of(one, [](double v) { return fits(word(v)); })) continue;
         of->picture.reach = {0, 0, width, height};
         flats.push_back(one), flat_pictures.push_back(uint32_t(to.pictures.size() * (PICTURE_WORDS / 4)));

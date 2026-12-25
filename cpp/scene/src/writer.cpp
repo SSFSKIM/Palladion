@@ -198,7 +198,7 @@ bool finite_draws(std::span<const Draw2> draws) {
       if (!std::all_of(f.base.begin(), f.base.end(), share) || !std::all_of(f.lights.begin(), f.lights.end(), [&](const FormLight& l) { return shares(*l.stops); }))
         return false;
       for (const FormCaster& c : f.casters)
-        if (!std::all_of(c.place.begin(), c.place.end(), within) || !within(c.rise) ||
+        if (!std::all_of(c.place.begin(), c.place.end(), within) || !within(c.rise) || !within(c.far) ||
             (c.picture && (!std::all_of(c.picture->place.begin(), c.picture->place.end(), within) || !within(c.picture->soft->sigma[0]) || !within(c.picture->soft->sigma[1]) || !finite_draws(c.picture->soft->content->draws))))
           return false;
       if (!std::all_of(f.place.begin(), f.place.end(), within) || !std::all_of(f.strokes_place.begin(), f.strokes_place.end(), within)) return false;
@@ -1132,14 +1132,14 @@ bool Writer::painted_by(Draw2& d, const eval::EvaluatedPaint& g, const std::arra
       for (const auto& c : from.casters) {
         if (c.picture) {
           Draw2 by;
-          if (painted_by(by, *c.picture, {0, 0, 0, 1}, i, 1, nullptr) && by.picture) f.casters.push_back({nullptr, c.place, c.rise, c.alpha, by.picture, c.lies});
+          if (painted_by(by, *c.picture, {0, 0, 0, 1}, i, 1, nullptr) && by.picture) f.casters.push_back({nullptr, c.place, c.rise, c.alpha, by.picture, c.lies, c.far});
           continue;
         }
         std::vector<FormPiece> bodies;
         for (const auto& q : *c.pieces)
           if (q.shape == S::FormShape::Capsule && q.there(c.marks->points))
             bodies.push_back({.from = mark_of(c.marks->points, q.from), .to = mark_of(c.marks->points, q.to), .flat = q.flat});
-        if (!bodies.empty()) f.casters.push_back({scene::make_form(0, std::move(bodies)), c.place, c.rise, c.alpha, nullptr, false});
+        if (!bodies.empty()) f.casters.push_back({scene::make_form(0, std::move(bodies)), c.place, c.rise, c.alpha, nullptr, false, 0});
       }
     if (f.casters.empty())
       for (FormLight& l : f.lights) l.shadowed = 0;

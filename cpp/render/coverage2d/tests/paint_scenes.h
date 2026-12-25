@@ -309,7 +309,7 @@ class PaintScenes {
         if (!shown->tinted || shown->inverse) shown->soft = scene::make_soft_picture(shown->soft->content, shown->soft->sigma, schema::Interpolation::Encoded, true).picture, shown->tinted = true, shown->inverse = false;
         const double a = unit() * 6, g = std::exp2(signed_(1));
         const bool lies = pick(2);
-        f.casters.push_back({nullptr, {g * std::cos(a), g * std::sin(a), -g * std::sin(a), g * std::cos(a), signed_(.5 * unit_), signed_(.5 * unit_)}, lies ? .4 * unit_ * unit() : unit_ * unit(), pick(3) ? 1 : .1 + .9 * unit(), std::move(shown), lies});
+        f.casters.push_back({nullptr, {g * std::cos(a), g * std::sin(a), -g * std::sin(a), g * std::cos(a), signed_(.5 * unit_), signed_(.5 * unit_)}, lies ? .4 * unit_ * unit() : unit_ * unit(), pick(3) ? 1 : .1 + .9 * unit(), std::move(shown), lies, pick(2) ? .5 * unit_ * unit() : 0});
       }
     }
     rng_ = kept;

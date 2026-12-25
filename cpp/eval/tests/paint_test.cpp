@@ -407,6 +407,7 @@ TEST(Forms, WhatDoesNotFitTogetherIsRefusedByName) {
   says("which is no tinted SoftPicture of it", [&](Pkg& s, const Made& m) { by(s, m, m.user).picture = m.form; });
   says("with a form and with a picture", [&](Pkg& s, const Made& m) { flat(s, m, m.user).form = m.form; });
   says("raised by a number that is not finite", [&](Pkg& s, const Made& m) { flat(s, m, m.user).height = std::nan(""); });
+  says("no farther than a length below 0", [&](Pkg& s, const Made& m) { flat(s, m, m.user).far = -1; });
   says("for its ground, which is no Form", [&](Pkg& s, const Made& m) { paint(s, m).ground = m.lamp; });
   says("a shadow whose reach, softness or spread is below 0", [&](Pkg& s, const Made& m) { paint(s, m).shadow_reach = -1; });
   says("is a FormLight's", [&](Pkg& s, const Made& m) { s.base(m.lamp, P::LightShadowed, constant({1})); });
@@ -465,7 +466,7 @@ TEST(Forms, WhatIsFlatShadesThemByItsPicture) {
   s.base(s.form_light(paint, s.form_lamp({1, 1, 1}), s.stop_list(red_to_blue())), P::LightShadowed, constant({1}));
   for (const bool lies : {false, true}) {
     auto& c = s.cast(paint, lock, 0xFFFFFFFFu, 0.25);
-    c.picture = soft, c.height = 0.5, c.lies = lies;
+    c.picture = soft, c.height = 0.5, c.lies = lies, c.far = lies ? 0.2 : 0;
   }
   s.paint_with(n, true, paint, S::PaintUnit::User, std::array<double, 6>{0.5, 0, 0, 0.5, 0.1, 0});
   s.t().root = s.frames(120);
@@ -488,6 +489,7 @@ TEST(Forms, WhatIsFlatShadesThemByItsPicture) {
       EXPECT_NEAR(c.rise, 0.25 + 0.5 * 3, 1e-12);
       EXPECT_NEAR(c.alpha, 0.5, 1e-12);
       EXPECT_EQ(c.lies, k == 1);
+      EXPECT_NEAR(c.far, k ? 0.6 : 0, 1e-12);
     }
   }
 }

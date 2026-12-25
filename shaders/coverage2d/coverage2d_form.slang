@@ -140,10 +140,12 @@ struct FormReader {
             const float4 turn = asfloat(c[0]), from_ = asfloat(c[FLAT_FROM / 4]);
             const uint4 more = c[FLAT_ALPHA / 4];
             const float high = from_[FLAT_HIGH % 4] - from_[FLAT_STANDS % 4] * p.z;  // over the place
-            if (!(high > 0.0f && v.z > high * asfloat(0x39800000u))) continue;  // 2^-12
-            const float t = high * inverse(v.z);
+            const float per_far = asfloat(more[FLAT_FAR % 4]);
+            if (!(high > 0.0f && (v.z > high * asfloat(0x39800000u) || per_far > 0.0f))) continue;  // 2^-12
+            const float up = max(v.z, 0.0f) * inverse(high), side = across * per_far;
+            const float t = inverseRoot((up * up + side * side) + asfloat(0x21800000u));  // 2^-60
             const float2 to = p.xy + t * v.xy, at = (turn.xy * to.x + turn.zw * to.y) + from_.xy, first = floor(at);
-            const float free = far ? 1.0f : clamp((v.z - high) * inverse(high), 0.0f, 1.0f);  // less where the lamp comes down to it
+            const float free = far ? 1.0f : clamp(2.0f - 2.0f * t, 0.0f, 1.0f);  // less where the lamp comes down to it
             uint4* place = places + more[FLAT_PICTURE % 4];
             const uint size = place[PICTURE_SIZE / 4][PICTURE_SIZE % 4];
             const Cells cells = Cells(place[0].xy, size & 0xFFFFu, false);

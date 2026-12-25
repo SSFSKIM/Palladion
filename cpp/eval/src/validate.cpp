@@ -906,10 +906,11 @@ bool check_paints(const schema::ScenePackage& pkg, ir::Diagnostics& d) {
           const schema::SoftPicture* soft = c.picture() < count ? nodes->Get(c.picture())->kind_as_SoftPicture() : nullptr;
           if (!soft || soft->source() != c.node() || !soft->tinted() || soft->inverse()) bad(by + " with " + named(c.picture()) + ", which is no tinted SoftPicture of it");
           else if (c.form() != kNone) bad(by + " with a form and with a picture");
+          else if (!(c.far() >= 0)) bad(by + " no farther than a length below 0");
         } else if (c.form() != kNone && (c.form() >= count || kind(c.form()) != K::Form)) bad(by + " with " + named(c.form()) + ", which is no Form");
         else if (c.form() == kNone && fill_forms(*comp, *nodes->Get(c.node())).empty()) bad(by + ", which no form paints, and with no form of its own");
         if (c.filled() && c.node() < count && kind(c.node()) != K::Path2D) bad(by + " as far as its fill is there, and that is no path");
-        if (!std::isfinite(c.raise()) || !std::isfinite(c.height())) bad(by + ", raised by a number that is not finite");
+        if (!std::isfinite(c.raise()) || !std::isfinite(c.height()) || std::isinf(c.far())) bad(by + ", raised by a number that is not finite");
       }
       if (p->ground() != kNone && (p->ground() >= count || kind(p->ground()) != K::Form)) bad("has " + named(p->ground()) + " for its ground, which is no Form");
     }

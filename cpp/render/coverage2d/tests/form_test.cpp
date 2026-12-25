@@ -374,11 +374,13 @@ TEST(Form, WhatIsFlatShadesByWhatItCovers) {
       std::array<double, 6> whole;  // to the form's space
       double rise, alpha;
       bool lies;
+      double far;
     };
     std::vector<Flat> flats;
     std::vector<scene::FormCaster> by;
     for (int n = 1 + int(rng() % 2); n; --n) {
-      Flat q{{-14 - 10 * unit(), -8 - 8 * unit(), 10 + 10 * unit(), 6 + 10 * unit()}, {2 + 4 * unit(), 2 + 4 * unit()}, {}, 0, rng() % 2 ? 1 : .6, bool(rng() % 2)};
+      Flat q{{-14 - 10 * unit(), -8 - 8 * unit(), 10 + 10 * unit(), 6 + 10 * unit()}, {2 + 4 * unit(), 2 + 4 * unit()}, {}, 0, rng() % 2 ? 1 : .6, bool(rng() % 2), 0};
+      q.far = rng() % 2 ? 0 : 5 + 30 * unit();
       q.rise = q.lies ? 3 + 16 * unit() : 62 + 14 * unit();
       const double a = 6 * unit(), g = .7 + unit();
       const scene::Affine2d own{.5, 0, .1, .5, 3, -2}, place{g * std::cos(a), g * std::sin(a), -g * std::sin(a), g * std::cos(a), 40 + 80 * unit(), 30 + 60 * unit()};
@@ -390,7 +392,7 @@ TEST(Form, WhatIsFlatShadesByWhatItCovers) {
       box.color = {0, 0, 0, 1};
       auto shown = std::make_shared<scene::PictureUse>();
       shown->soft = scene::make_soft_picture(scene::make_picture_content({box}), q.sigma, schema::Interpolation::Encoded, true).picture, shown->tinted = true, shown->place = own;
-      by.push_back({nullptr, place, q.rise, q.alpha, shown, q.lies}), flats.push_back(q);
+      by.push_back({nullptr, place, q.rise, q.alpha, shown, q.lies, q.far}), flats.push_back(q);
     }
     auto f = shaded(ground.pieces, lamp, far, by);
     f.shadow_reach = k % 4 ? 20 + 60 * unit() : 0, f.shadow_softness = 1, f.shadow_lift = k % 2 ? 4 * unit() : 0;
@@ -406,12 +408,12 @@ TEST(Form, WhatIsFlatShadesByWhatItCovers) {
       double left = 1;
       for (const Flat& q : flats) {
         const double high = q.rise - (q.lies ? 0 : p[2]);
-        if (high <= 0 || v[2] <= 0) continue;
-        const double t = high / v[2], X = p[0] + t * v[0] - q.whole[4], Y = p[1] + t * v[1] - q.whole[5], det = q.whole[0] * q.whole[3] - q.whole[1] * q.whole[2];
+        if (high <= 0 || (v[2] <= 0 && q.far == 0)) continue;
+        const double across = std::hypot(v[0], v[1]), t = 1 / std::hypot(std::max(v[2], 0.) / high, q.far > 0 ? across / q.far : 0), X = p[0] + t * v[0] - q.whole[4], Y = p[1] + t * v[1] - q.whole[5], det = q.whole[0] * q.whole[3] - q.whole[1] * q.whole[2];
         const std::array<double, 2> at{(q.whole[3] * X - q.whole[2] * Y) / det, (q.whole[0] * Y - q.whole[1] * X) / det};
         double seen = 1;
         for (size_t i = 0; i < 2; ++i) seen *= cdf((q.box[i + 2] - at[i]) / q.sigma[i]) - cdf((q.box[i] - at[i]) / q.sigma[i]);
-        const double free = far ? 1 : held((v[2] - high) / high), ends = f.shadow_reach > 0 ? held((f.shadow_reach - t * std::hypot(v[0], v[1])) / (.6 * f.shadow_reach)) : 1;
+        const double free = far ? 1 : held(2 - 2 * t), ends = f.shadow_reach > 0 ? held((f.shadow_reach - t * across) / (.6 * f.shadow_reach)) : 1;
         left *= 1 - q.alpha * seen * free * ends * held(high);  // the softness is one
       }
       most = std::max(most, std::fabs(red(shot, x, y) - left)), dark += 1 - left, ++count;
@@ -445,7 +447,7 @@ TEST(Form, ItsShadowHasNoStep) {
     box.geometry = scene::GeometryRef::generated(scene::make_path32({0, 1, 1, 1, 4}, {{-15, -15}, {15, -15}, {15, 15}, {-15, 15}}));
     auto shown = std::make_shared<scene::PictureUse>();
     shown->soft = scene::make_soft_picture(scene::make_picture_content({box}), {3, 3}, schema::Interpolation::Encoded, true).picture, shown->tinted = true;
-    return scene::FormCaster{nullptr, {1, 0, 0, 1, x, 60}, rise, 1, shown, lies};
+    return scene::FormCaster{nullptr, {1, 0, 0, 1, x, 60}, rise, 1, shown, lies, lies ? 12. : 0.};
   };
   const std::function<scene::FormCaster(double)> moves[] = {
       [&](double u) { const double a = 6.2832 * u; return of({capsule({80, 60, 30, 9}, {80 + 30 * std::cos(a), 60 + 30 * std::sin(a), 30, 9})}); },

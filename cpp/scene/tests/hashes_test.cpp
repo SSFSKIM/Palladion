@@ -397,7 +397,7 @@ Pre form_use_pre(const FormUse& f) {
       if (!c.picture) continue;
       p.hash(ir::blake3(soft_picture_pre(*c.picture->soft).bytes()));
       for (double v : c.picture->place) p.f64(v);
-      p.u8(c.lies);
+      p.u8(c.lies).f64(c.far);
     }
     p.f64(f.shadow_reach).f64(f.shadow_softness).f64(f.shadow_lift).f64(f.shadow_spread);
     for (const FormLight& l : f.lights) p.f64(l.shadowed);
@@ -683,7 +683,7 @@ std::map<std::string, Computed> computed(const World& w, std::map<std::string, B
   FormUse flat = *w.o.form;
   auto shown = std::make_shared<PictureUse>(*w.p.picture);
   shown->tinted = true;
-  flat.casters.push_back({nullptr, {0.8, 0.1, -0.1, 0.9, 0.2, 1.0 / 7}, 0.3, 0.625, shown, true});
+  flat.casters.push_back({nullptr, {0.8, 0.1, -0.1, 0.9, 0.2, 1.0 / 7}, 0.3, 0.625, shown, true, 0.4});
   put("form-use-flat", form_use_pre(flat), [&](Bytes* b) { return form_use_hash(flat, b); });
   put("rest-net", rest_net_pre(*w.f.rest->net), [&](Bytes* b) { return rest_net_hash(*w.f.rest->net, b); });
   put("rest", rest_pre(*w.f.rest), [&](Bytes* b) { return rest_hash(*w.f.rest, b); });

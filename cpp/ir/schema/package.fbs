@@ -818,7 +818,9 @@ table FormPaint {
 /// What is as flat as paper takes it by what it covers: `picture`, the SoftPicture of `node`, tinted and no inverse, whose blur is how soft
 /// its shadow's edge is. It lies `height` over the node's plane, in the node's units, or where it `lies` that high over each place that it
 /// shades, as hair does over a brow. A place takes what the picture has where the way from there to the lamp goes through it, less towards
-/// the shadow's reach and where it is less than the shadow's softness away, and nothing where the lamp is no higher. A leaf, a railing, a fringe.
+/// the shadow's reach, where it is less than the shadow's softness away and where the lamp comes down to it, and nothing past that. What is
+/// thick down to what it lies on, as hair is, lets no light in under it however low the lamp is: its shadow goes no farther than `far` along
+/// the form, in the node's units (0: as far as the lamp has it go), and grows to that as the lamp goes down. A leaf, a railing, a fringe.
 table FormCaster {
   node:uint = 4294967295 (id: 0);  // a node of 2D
   form:uint = 4294967295 (id: 1);  // a Form in that node's coordinates; none: that of the fill that the node now draws
@@ -827,6 +829,7 @@ table FormCaster {
   lies:bool (id: 4);
   picture:uint = 4294967295 (id: 5);  // in place of `form`
   height:double (id: 6);
+  far:double (id: 7);
 }
 
 /// A light of the FormPaint it lies under.

@@ -267,6 +267,7 @@
 #define FLAT_STANDS 7     // 1: over the form's plane, 0: over the place that it shades
 #define FLAT_ALPHA 8      // how much of it is there
 #define FLAT_PICTURE 9    // whole: its place in fours of words
+#define FLAT_FAR 10       // 1 / the farthest its shadow goes; 0: as far as the lamp has it go
 // A light.
 #define LIGHT_WORDS 24
 #define LIGHT_LAMP 0      // x, y, z

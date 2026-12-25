@@ -303,7 +303,7 @@ struct PaintPrep {
     bool filled = false;                 // its fill's opacity counts
     bool lies = false;                   // on `ground`; a picture's, over each place
     std::shared_ptr<const PaintPrep> picture;  // in place of a form, a SoftPicture of `node`
-    double height = 0;
+    double height = 0, far = 0;
   };
   std::vector<CasterPrep> casters;
   std::shared_ptr<const Ground> ground;  // where one of them lies on it

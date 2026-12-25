@@ -51,8 +51,8 @@ def write(e, n: N.Node) -> tuple[int, int]:
         form, strokes, base = e.named(n, n.form, "lights the form"), e.paint_use(n, n.strokes), e.paint_use(n, n.base_paint)
         ground = None if n.ground is None else e.named(n, n.ground, "has for its ground")
         casters = [(e.named(n, c.node, "is shaded by"), None if c.form is None else e.named(n, c.form, "is shaded by the form"), c.up, c.filled, c.lies,
-                    None if c.picture is None else e.named(n, c.picture, "is shaded by the picture"), c.height) for c in n.casters]
-        for k, (node, own, up, filled, lies, picture, height) in enumerate(casters):
+                    None if c.picture is None else e.named(n, c.picture, "is shaded by the picture"), c.height, c.far) for c in n.casters]
+        for k, (node, own, up, filled, lies, picture, height, far) in enumerate(casters):
             fb.FormCasterStart(b)
             fb.FormCasterAddNode(b, node)
             if own is not None:
@@ -63,6 +63,7 @@ def write(e, n: N.Node) -> tuple[int, int]:
             if picture is not None:
                 fb.FormCasterAddPicture(b, picture)
                 fb.FormCasterAddHeight(b, float(height))
+                fb.FormCasterAddFar(b, float(far))
             casters[k] = fb.FormCasterEnd(b)
         if casters:
             fb.FormPaintStartCastersVector(b, len(casters))

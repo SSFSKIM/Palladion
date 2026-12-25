@@ -545,6 +545,7 @@ class Integrity {
       if (c.picture) {
         Draw2 by;
         by.paint = PaintKind::Picture, by.picture = c.picture, by.color = {0, 0, 0, 1};
+        if (!(c.far >= 0) || !std::isfinite(c.far)) fail(in + ".far", "below 0 or not finite");
         if (!c.picture->soft || !c.picture->tinted || c.picture->inverse) return fail(in + ".picture", "no blurred picture made to be tinted");
         picture(in, by);
         continue;

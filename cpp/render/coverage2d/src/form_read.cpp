@@ -122,9 +122,10 @@ struct Reader {
       const uint32_t* c = w + w[FORM_FLATS] + size_t(FLAT_WORDS) * k;
       const auto v = [&](size_t at) { return std::bit_cast<float>(c[at]); };
       const float high = v(FLAT_HIGH) - v(FLAT_STANDS) * z;  // over the place
-      if (!(high > 0.f && vz > high * 0x1p-12f)) continue;
-      const float t = high * inverse(vz), px = x + t * vx, py = y + t * vy;
-      const float free = far ? 1.f : std::clamp((vz - high) * inverse(high), 0.f, 1.f);  // less where the lamp comes down to it
+      if (!(high > 0.f && (vz > high * 0x1p-12f || v(FLAT_FAR) > 0.f))) continue;
+      const float up = std::max(vz, 0.f) * inverse(high), side = across * v(FLAT_FAR);
+      const float t = inverse_root((up * up + side * side) + 0x1p-60f), px = x + t * vx, py = y + t * vy;
+      const float free = far ? 1.f : std::clamp(2.f - 2.f * t, 0.f, 1.f);  // less where the lamp comes down to it
       const float seen = coverage_at(pictures[c[FLAT_PICTURE] / (PICTURE_WORDS / 4)], (v(FLAT_TURN) * px + v(FLAT_TURN + 2) * py) + v(FLAT_FROM), (v(FLAT_TURN + 1) * px + v(FLAT_TURN + 3) * py) + v(FLAT_FROM + 1));
       const float over = std::min(high * per, 1.f);  // from nothing where it touches the place
       const float takes = v(FLAT_ALPHA) * (((seen * free) * over) * std::clamp(left - (t * across) * less, 0.f, 1.f));

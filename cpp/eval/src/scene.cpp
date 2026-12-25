@@ -1256,7 +1256,7 @@ bool Preparer::paints(std::uint32_t i) {
           auto by = std::make_shared<NodePrep::PaintPrep>();
           by->node = c.picture();
           shows(*by, *comp_->nodes()->Get(c.picture())->kind_as_SoftPicture());
-          one.picture = std::move(by), one.height = c.height();
+          one.picture = std::move(by), one.height = c.height(), one.far = c.far();
           continue;
         }
         if (c.form() == kNone) continue;
@@ -3105,8 +3105,9 @@ std::optional<EvaluatedPaint::FormCaster> caster_of(const SceneEvaluator::Impl& 
   for (const double v : out.place)
     if (!std::isfinite(v)) return std::nullopt;
   if (c.picture) {
-    out.rise += c.height * std::sqrt(std::fabs(m[0] * m[3] - m[1] * m[2])) * shrink;
-    return std::isfinite(out.rise) ? std::optional(std::move(out)) : std::nullopt;
+    const double size = std::sqrt(std::fabs(m[0] * m[3] - m[1] * m[2])) * shrink;
+    out.rise += c.height * size, out.far = c.far * size;
+    return std::isfinite(out.rise) && std::isfinite(out.far) ? std::optional(std::move(out)) : std::nullopt;
   }
   const auto& marks = out.marks->points;
   bool any = false;
