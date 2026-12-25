@@ -448,7 +448,8 @@ struct NodePrep : SourcePrep {
     std::vector<std::pair<std::uint32_t, S::PropertyId>> look_of;
     /// Of 2D nodes (copies.h flat_copies): its rows are worked out here and each copy's draws written one after another, so it
     /// has neither `places` nor `looks`, but `rows`, whose wanted columns these are (kNone for none), the row itself where one
-    /// may be absent, and what a node below it has by the row. No frame paints what is below it but through it.
+    /// may be absent, and what a node below it has by the row. No frame paints what is below it but through it. One of solids
+    /// has `rows` too, of where the copies stand, where something reads a box that holds them.
     bool flat = false;
     std::shared_ptr<const RowColumns> rows;
     std::uint32_t place = kNone, turn = kNone, size = kNone, shown = kNone, which = kNone, itself = kNone;
@@ -982,7 +983,7 @@ struct SceneEvaluator::Impl {
   std::int64_t duration = 0;
   Graph graph;
   std::shared_ptr<const RowTables> rows;  // of a package with copies
-  /// Of a package with copies of 2D nodes: `content` without what lies below a Copies of them, whose box is its copies'.
+  /// Of a package with copies whose rows are worked out here: `content` without what lies below them, whose box is the copies'.
   std::vector<std::vector<std::uint32_t>> uncopied;
   std::vector<NodeFacts> facts;  // of the graph's nodes (validate)
   std::vector<NodePrep> nodes;

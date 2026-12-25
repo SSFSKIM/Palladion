@@ -518,3 +518,47 @@ def test_drawings_and_their_columns_are_written(film) -> None:
     s.play(P.FadeIn(f), P.FadeIn(several))
     s.play(P.Group(f, several).animate.shift(P.UP).scale(1.2))
     assert film(s, **each(f))["shown"].shape[1] == 4
+
+
+def test_an_object_with_a_line_of_its_own_gives_that_one() -> None:
+    for along, many in ((P.NumberLine([0, 5]), 1), (P.Arrow(P.LEFT, P.RIGHT), 1), (P.Axes([0, 3], [0, 3]), 2), (P.VGroup(line(), P.Circle(1)), 2)):
+        assert len(P.Flow(P.Dot(radius=.05), along=along, count=8)._course.ways) == many
+
+
+def paced(speed, **more):
+    return lambda: P.Flow(ball(), along=line(), speed=speed, **more)
+
+
+FLOW = P.ValueTracker(1.)
+ADVICE = {
+    "a list of values": (paced([FLOW.value, 1.]), "list of numbers", paced(lambda c: FLOW.value * c.pace, pace=[1., .5])),
+    "a sum of place and time": (paced(lambda c: FLOW.value + c.share, count=4), "not as a product", paced(lambda c: FLOW.value * (1 + c.share), count=4)),
+    "a row's number and no count": (paced(lambda c: 1 + c.number), "Say count=", paced(lambda c: 1 + c.number, count=4)),
+    "place": (lambda: P.Flow(ball(), along=line(), place=[[0, 0, 0]]), "at=.*offset=", lambda: P.Flow(ball(), along=line(), at=[1.], offset=.2)),
+    "too far along": (lambda: P.Flow(ball(), along=line(), at=[7.]), "Distances from its start", lambda: P.Flow(ball(), along=line(), at=[5.])),
+    "a word for a turn": (lambda: P.Flow(ball(), along=line(), count=4, turn="up"), "0 leaves them as they are made",
+                          lambda: P.Flow(ball(), along=line(), count=4, turn=0)),
+    "a drawing in space": (lambda: P.Flow(P.Dot(), along=P.Curve3D(lambda t: (t, 0, t), (0, 3)), count=4), "Let a solid flow there",
+                           lambda: P.Flow(P.Sphere(radius=.1), along=P.Curve3D(lambda t: (t, 0, t), (0, 3)), count=4)),
+    "a drawing among solids": (lambda: P.Flow([P.Dot(), ball()], along=line(), count=4, which=[0, 1, 0, 1]), "Let each flow by itself",
+                               lambda: P.Group(P.Flow(P.Dot(), along=line(), count=2), P.Flow(ball(), along=line(), count=2))),
+    "nothing to go along": (lambda: P.Flow(ball(), along=ball(1), count=4), "Give a line, a shape, a plotted function, a Curve3D, or points",
+                            lambda: P.Flow(ball(), along=[P.Square(1), P.Curve3D(lambda t: (t, 0, t), (0, 3)), [[0, 0], [1, 1]]], count=9)),
+}
+
+
+@pytest.mark.parametrize("said, match, advised", ADVICE.values(), ids=ADVICE.keys())
+def test_what_is_refused_says_what_to_write_and_that_is_drawn(said, match, advised) -> None:
+    with refused(match):
+        said()
+    scene(advised(), wait=.1).to_wire()
+
+
+def test_a_functions_speed_is_changed_by_the_value_in_it() -> None:
+    flow = P.ValueTracker(1.)
+    s, f = P.Scene(), P.Flow(ball(), along=line(), count=4, speed=lambda c: flow.value * (1 + c.share))
+    s.add(f)
+    with refused("Put a value into the function, `speed=lambda c: flow.value"):
+        f.speed = 2
+    s.play(flow.animate.set_value(0), run_time=.2)
+    s.to_wire()

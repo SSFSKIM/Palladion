@@ -104,7 +104,9 @@ def _of_object(h: Mobject) -> list[Way]:
     if isinstance(h.node, ParametricCurve):
         return _of_plot(h, said)
     own = getattr(h, "_local_points", None)
-    found = _of_path(h, np.asarray(own(False)), said) if own is not None and h.node is not None and len(own(False)) else []
+    if own is not None and h.node is not None and len(own(False)):  # and what it carries, ticks and a tip, is no part of the way
+        return _of_path(h, np.asarray(own(False)), said)
+    found = []
     for m in h.submobjects:
         if not isinstance(m, ArrowTip):
             found += _of_object(m)

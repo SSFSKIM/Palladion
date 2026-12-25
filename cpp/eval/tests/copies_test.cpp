@@ -318,5 +318,47 @@ TEST(Copies, AllRowsAtOnceAreEachRowsOwn) {
   }
 }
 
+TEST(Copies, ABoxOfWhatIsCopiedInSpaceTakesInEveryCopy) {
+  // Two meshes, one of them a unit up, each a quarter turned about z: the second row goes on along x, and the third stands
+  // far off and isn't shown. Read of a group that holds the Copies, and of the Copies in that group's space.
+  Field s;
+  auto& b = s.b;
+  const std::uint32_t t = s.table;
+  const float half = std::sqrt(.5f);
+  s.formula(t, "way", {b.param(0) * b.time() + b.param(0) * (b.param(0) - 1.) * 50., b.constant(0), b.constant(0)}, Kind::Place);  // 2
+  s.constants(t, "turn", Kind::Turn, 4, {0, 0, half, half, 0, 0, half, half, 0, 0, half, half});                                   // 3
+  s.constants(t, "shown", Kind::Number, 1, {1, 1, 0});                                                                            // 4
+  s.of_copies().place = 2, s.of_copies().turn = 3, s.of_copies().shown = 4;
+  s.base(s.second, P::Translation, constant({0, 0, 1}));
+  s.base(s.copies, P::Translation, constant({0, 0, 5}));
+  s.base(s.copies, P::Scale, constant({2, 2, 2}));
+  const auto ask = [&](std::uint32_t node) {
+    std::uint32_t of[2];
+    for (std::uint32_t side = 0; side < 2; ++side) {
+      std::vector<std::uint32_t> at;
+      for (std::uint32_t k = 0; k < 3; ++k) {
+        auto r = std::make_unique<S::ReadT>();
+        r->node = node, r->channel = S::ReadChannel::PointsBox, r->component = 3 * side + k;
+        s.pkg->composition->reads.push_back(std::move(r));
+        at.push_back(b.read(std::uint32_t(s.pkg->composition->reads.size() - 1)).id);
+      }
+      s.base(of[side] = s.group(), P::Translation, expr(at));
+    }
+    return std::pair(of[0], of[1]);
+  };
+  const auto [low, high] = ask(s.copies);
+  const auto built = build(s);
+  ASSERT_TRUE(built);
+  const auto e = evaluator(*built);
+  ASSERT_TRUE(e);
+  for (const int frame : {0, 7, 59}) {
+    const auto got = e->evaluate(frame * s.frame);
+    const double want[2][3] = {{-2, 0, 5}, {2 * FrameGrid::seconds(frame * s.frame), 2, 7}};
+    for (int side = 0; side < 2; ++side)
+      for (std::size_t k = 0; k < 3; ++k)
+        EXPECT_NEAR(got.nodes[side ? high : low][P::Translation][k], want[side][k], 1e-6) << (side ? "greatest " : "least ") << k << " at " << frame;
+  }
+}
+
 }  // namespace
 }  // namespace palladion::eval::test

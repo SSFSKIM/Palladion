@@ -96,3 +96,42 @@ def test_an_updater_goes_along_it_and_a_morph_of_it_is_refused(film) -> None:
     assert got["dot"][30] == pytest.approx(line.at(distance=.5).beside(.5) + [0, .5, 0], abs=1e-3)
     with pytest.raises(Exception, match="reads the points|read of"):
         made(lambda s, line: s.play(P.Transform(line, P.Circle())))[0].to_wire()
+
+
+# -- one of `P.Copies`, and all of them -------------------------------------------------------------------------------------------
+@pytest.mark.parametrize("thing", [lambda: P.Dot(radius=.1), lambda: P.Sphere(radius=.1)], ids=["a drawing", "a solid"])
+def test_what_follows_one_copy_goes_with_it_as_the_whole_is_moved(thing, film) -> None:
+    s, field, mark = P.Scene(), P.Copies(thing(), P.Rows(place=[[0, 0, 0], [2, 0, 0], [4, 1, 0]])), P.Dot()
+    mark.always.move_to(field[1])
+    s.add(field, mark)
+    s.play(field.animate.shift(P.UP * 3), run_time=.1)
+    s.play(field.animate.rotate(np.pi, about_point=P.ORIGIN), run_time=.1)
+    s.wait(.1)
+    got = film(s, mark=list(mark.live.get_center()))["mark"]
+    assert got[0] == pytest.approx([2, 0, 0], abs=1e-6) and got[6] == pytest.approx([2, 3, 0], abs=1e-6) and got[-1] == pytest.approx([-2, -3, 0], abs=1e-6)
+
+
+@pytest.mark.parametrize("thing", [lambda: P.Dot(radius=.1), lambda: P.Sphere(radius=.1)], ids=["drawings", "solids"])
+@pytest.mark.parametrize("held", [False, True], ids=["alone", "in a group"])
+def test_the_box_of_copies_at_each_moment_holds_them_all(thing, held, film) -> None:
+    rows = P.Rows(3, place=lambda r: (r.number * (1 + X.time()), r.number, 0))
+    s, field = P.Scene(), P.Copies(thing(), rows)
+    of = P.Group(field) if held else field
+    s.add(of)
+    s.wait(1)
+    got = film(s, middle=list(of.live.get_center()), width=of.live.width)
+    t = np.arange(len(got["width"])) / 60
+    assert got["width"] == pytest.approx(2 * (1 + t) + .2, abs=1e-3) and got["middle"][:, 0] == pytest.approx(1 + t, abs=1e-3)
+
+
+@pytest.mark.parametrize("edit", [lambda m: m.move_to(P.UP * 3), lambda m: m.scale(2), lambda m: m.rotate(1.), lambda m: m.next_to(P.ORIGIN, P.UP)])
+def test_solid_copies_are_moved_in_a_play_as_by_a_line(edit, film) -> None:
+    def field():
+        return P.Copies(P.Sphere(radius=.1), P.Rows(place=[[0, 0, 0], [2, 0, 0], [4, 1, 0]]))
+
+    s, played, said = P.Scene(), field(), edit(field())
+    s.add(played, said)
+    s.play(edit(played.animate), run_time=.1)
+    s.wait(.1)
+    got = film(s, **{n: [list(f[k].get_center()) for k in range(3)] for n, f in (("played", played), ("said", said))})
+    assert got["played"][-1] == pytest.approx(got["said"][-1], abs=1e-6)

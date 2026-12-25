@@ -7,9 +7,8 @@ import numpy as np
 from palladion.core import Copies as CopiesNode
 from palladion.core import Group
 from palladion.expr import call_site
-from palladion.mobject.frame import add
+from palladion.mobject.constant_points import mapped
 from palladion.mobject.handle import Mobject, is_view
-from palladion.mobject.membership import to_scene
 from palladion.mobject.owner import Owner
 from palladion.mobject.values import point
 from palladion.rows import Row, Rows, of_a_row
@@ -40,12 +39,12 @@ class Copy:
         self._copies, self._number = copies, number
 
     def get_center(self) -> np.ndarray:
-        """Where its row puts the thing's origin, at each moment."""
+        """Where its row puts the thing's origin, at each moment, wherever the whole has been moved and turned to."""
         copies = self._copies if is_view(self._copies) else self._copies.live
-        row = copies.rows[self._number]
-        at = np.array([list(row.place) if "place" in copies.rows.columns() else [0.0] * 3], dtype=object)
-        (a, off), = to_scene(copies, copies._member_groups(None, [(at, (None, None, None))]))
-        return point([a[0][k] if off[k] is None else add(a[0][k], off[k]) for k in range(3)])
+        row, node = copies.rows[self._number], copies._real.node
+        at = list(row.place) if "place" in copies.rows.columns() else [0.0] * 3
+        world = [[node.read_world(4 * k + j, captured=copies._vs.captured) for k in range(4)] for j in range(3)]
+        return point(mapped(world, [*at, 0.0][:3]))
 
     def __iter__(self):  # taken where a point is: `label.next_to(field[17])`
         return iter(self.get_center())
