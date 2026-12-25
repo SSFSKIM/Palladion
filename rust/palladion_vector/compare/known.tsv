@@ -4,10 +4,17 @@ commons/Scaphopoda.svg	Repeats ids, as above.
 suite/filters/feTurbulence/complex-transform.svg	The filter's region ends on a pixel boundary at this size; equal at others.
 suite/painting/context/with-pattern-on-marker.svg	The pattern's tile ends on a pixel boundary at this size; equal at others.
 suite/painting/context/with-viewbox.svg	The pattern's tile ends on a pixel boundary at this size; equal at others.
+suite/text/color-font/colrv1.svg	A character its font lacks: resvg sets the whole text in the next font, or stops at the first character none has (vendor/usvg/PATCHES.md, 7).
 suite/text/color-font/compound-emojis.svg	An emoji of two that no font has whole: resvg draws the flag of it, the import none.
-suite/text/text/bidi-reordering.svg	A character its font lacks: resvg sets the whole text in the next font, or stops at the first character none has (vendor/usvg/PATCHES.md, 7).
+suite/text/color-font/mixed-text.svg	A character its font lacks: resvg sets the whole text in the next font, or stops at the first character none has (vendor/usvg/PATCHES.md, 7).
+suite/text/direction/rtl.svg	As above.
+suite/text/letter-spacing/mixed-scripts.svg	As above.
+suite/text/letter-spacing/on-Arabic.svg	As above.
+suite/text/text-anchor/on-tspan-with-arabic.svg	As above.
+suite/text/text/bidi-reordering.svg	As above.
 suite/text/text/glyph-splitting.svg	As above.
 suite/text/textPath/writing-mode=tb.svg	As above.
+suite/text/tspan/bidi-reordering.svg	As above.
 suite/text/unicode-bidi/bidi-override.svg	As above.
 suite/text/writing-mode/mixed-languages-with-tb-and-underline.svg	As above.
 suite/text/writing-mode/mixed-languages-with-tb.svg	As above.

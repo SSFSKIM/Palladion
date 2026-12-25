@@ -558,6 +558,7 @@ P.run(scene)
 - **What the file hides is there and not shown**, so other mouths and hands can wait in it: fade one out and another in.
 - Its middle is at the origin. `height=` or `width=` sizes it. `fill_color=` and the other colours paint the whole file.
 - Gradients, clips, masks, shadows, blurs and images are the file's. SVG has no stroke whose width changes along it; a path may say one itself, `data-widths="0 .5 1 .2"`, a share of `stroke-width` for each point of its `d`, control points included. What could not be carried is said once, by element and line; `strict=True` stops there.
+- **A typeface that is neither in the file nor here is a limit.** Its text is set in a face of the same widths where there is one (Arial, Helvetica, Times, Courier, Calibri, Cambria, Verdana and their like), else in a plain one, and the import says which took the place of which. For the typeface itself, turn the text into outlines in the drawing program and export again.
 - `P.Transform` of one part into another is not there yet. Fade between two parts.
 
 ### A picture from a file
