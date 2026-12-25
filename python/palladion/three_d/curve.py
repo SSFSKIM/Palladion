@@ -114,9 +114,10 @@ def _trace(fn, t_range, what: str) -> _Traced:
     return _Traced(traced, lambda s: add(low, mul(s, add(high, mul(-1.0, low)))), ends, live, found)
 
 
-def _line_between(points, closed: bool, smooth: bool, what: str, finer: float = 1.0) -> tuple[np.ndarray, np.ndarray]:
+def _line_between(points, closed: bool, smooth: bool, what: str, finer: float = 1.0) -> tuple[np.ndarray, np.ndarray, int]:
     """The straight pieces of the curve through points, and the share of it that each of their ends stands at: as many points
-    as were given, evenly. A closed one's first point is not said again, and its shares have one more, the last."""
+    as were given, evenly; and how many those are. A closed one's first point is not said again, and its shares have one more,
+    the last."""
     try:
         p = np.array([[float(c) for c in as_point(q, "a point of the curve")] for q in points])
     except TypeError:
@@ -130,9 +131,9 @@ def _line_between(points, closed: bool, smooth: bool, what: str, finer: float = 
         _refuse(f"{what}(...): at least {'three' if closed else 'two'} points in different places")
     shares = np.append(apart, len(p)) / len(p) if closed else apart / apart[-1]
     if not smooth:
-        return p[apart], shares
+        return p[apart], shares, len(p)
     line, at = tubes.bent(p[apart], closed, finer * shapes.OUTLINE_ERROR / shapes.PIXELS_PER_UNIT)
-    return line, np.interp(np.append(at, len(apart)) if closed else at, np.arange(len(shares)), shares)
+    return line, np.interp(np.append(at, len(apart)) if closed else at, np.arange(len(shares)), shares), len(p)
 
 
 class Curve3D(LineHandle):
@@ -207,12 +208,11 @@ class Curve3D(LineHandle):
     @staticmethod
     def _rows_through(points, closed: bool, smooth: bool, what: str):
         """The rows of a line through points, each of those at an even share of it."""
-        line, shares = _line_between(points, closed, smooth, what, 1 / _CLOSER**2)
+        line, shares, given = _line_between(points, closed, smooth, what, 1 / _CLOSER**2)
         if not closed:
             line, shares = fine(line, shares)
             return table_of(line, along=shares), False
         # Its rows are even in the share, since a table's own shares have none for the piece that leads back.
-        given = len(points)
         most = int(np.bincount(np.minimum(shares[:-1] * given + 1e-9, given - 1).astype(int)).max())
         count = given * max(min(2 * most, max(8, _MOST * 4 // given)), -(-PIECES // given))
         line = np.vstack([line, line[:1]])
@@ -221,7 +221,7 @@ class Curve3D(LineHandle):
     def _of_points(self, points, r, closed: bool, smooth: bool, look: dict, what: str):
         r = _number(r, what, "thickness", "the curve is a fixed shape; animate its colour or opacity, or give the curve as "
                     "a function")
-        return self._tube_of(*_line_between(points, closed, smooth, what), r, closed, look)
+        return self._tube_of(*_line_between(points, closed, smooth, what)[:2], r, closed, look)
 
     def _tube_of(self, line: np.ndarray, shares: np.ndarray, r: float, closed: bool, look: dict):
         """The mesh of a tube along straight pieces."""
@@ -236,7 +236,7 @@ class Curve3D(LineHandle):
             if is_expr(r):
                 _refuse(f"{what}(thickness=...) follows a value, and this function needs numbers: write it with palladion's "
                         "functions (P.expr.sin, P.expr.where), not math's or an if")
-            return self._tube_of(*_line_between(_numbers(fn, np.linspace(*t.ends, n + 1)), False, False, what), r, False, look)
+            return self._tube_of(*_line_between(_numbers(fn, np.linspace(*t.ends, n + 1)), False, False, what)[:2], r, False, look)
         away = _away(np.diff(t.found, axis=0)) if t.found is not None and len(t.found) > 2 else (0.0, 0.0, 1.0)
         slope = _slope(t.traced, None if t.ends is None else t.ends[0] + (t.ends[1] - t.ends[0]) * np.linspace(0, 1, n + 1))
         self._formula = lambda start, end: _tube(t.traced, slope, t.at, r, n, away, start, end)

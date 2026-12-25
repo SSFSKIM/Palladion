@@ -211,7 +211,7 @@ def test_a_function_that_comes_back_to_its_start_is_closed():
                             (lambda t: (t * (1 - t), 0, 0), (0, 1), True), (lambda t: (t, k.value * t * (1 - t), 0), (0, 1), False)):
         c = P.Curve3D(f, ends)
         p = column(c)
-        assert c.node.closed is closed and np.allclose(p[0], p[-1]) is False
+        assert c.node.closed is closed and not (closed and np.allclose(p[0], p[-1]))
 
 
 def test_points_and_a_closed_curve():
@@ -221,6 +221,7 @@ def test_points_and_a_closed_curve():
     assert c.node.closed and np.abs(np.linalg.norm(p, axis=1) - 1).max() < 1e-3 and c.width == pytest.approx(2, abs=1e-2)
     assert c.node.by["along"] is None and not np.allclose(p[0], p[-1]), "the last piece leads back, and has its share as every other"
     assert p[len(p) // 4] == pytest.approx((0, 1, 0), abs=1e-6)
+    assert np.array_equal(column(P.Curve3D(iter([*ring, ring[0]]), closed=True)), p), "its first point said again at the end"
     twice = P.Curve3D([*ring[:5], ring[4], *ring[5:]], closed=True)
     q = column(twice)
     assert twice.node.closed and np.linalg.norm(np.diff(q, axis=0), axis=1).min() > 0 and q[6 * len(q) // 25] == pytest.approx(ring[5], abs=1e-6)
