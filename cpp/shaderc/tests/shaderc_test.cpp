@@ -710,7 +710,7 @@ TEST(Shaderc, APaintedSurfaceIsToldWhatArrives) {
 }
 
 TEST(Shaderc, TheBuildFindsWhichMaterialsLetLightThrough) {
-  constexpr std::uint32_t kLets = 1u << 21;
+  constexpr std::uint32_t kLets = 1u << 24;
   const auto of = [](const std::string& text) {
     const auto r = surface(text);
     EXPECT_EQ(said(r->compiled->messages), "") << text;

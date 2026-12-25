@@ -50,8 +50,8 @@ constexpr struct {
 } kLampParts[] = {{"arrives", 3, true}, {"facing", 3, true}, {"light", 3}, {"toLamp", 3}}, kArrivingParts[] = {{"together", 3, true}, {"open", 3, true}, {"around", 3}, {"rest", 3}, {"highlight", 3}};
 /// Of `reads` in what is baked: the bit of the first of kArrivingParts, set where the code looks at it (eval::ArrivingUses).
 constexpr std::uint32_t kUsesFrom = 16;
-/// And the bit after those: set where the code can give an opacity.
-constexpr std::uint32_t kLetsThrough = 1u << 21;
+/// And past room for more of those: set where the code can give an opacity.
+constexpr std::uint32_t kLetsThrough = 1u << 24;
 constexpr std::uint32_t kLampWords = 12, kArrivingWords = kMostLamps * kLampWords + 15;
 /// Where parts begin among a point's words; then a word with a 1 where the kernel is to store what the shader reads, and one that is
 /// always 1, which only code that can give an opacity looks at.
