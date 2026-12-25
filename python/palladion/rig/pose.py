@@ -427,7 +427,8 @@ def act(keys: Mapping[float, Pose], start: Pose, *, overlap: float | Mapping[str
     shoulder, `about` by the hand's name; `arc` 0 is straight.
 
     `within`: how long a change takes at most. Before it the control stands where it was, so that what isn't moving is still; as a dict by
-    joint, chain or part, and `...` for all others. `begins`: for a pose's moment, when the way to it begins, which goes before `within`."""
+    joint, chain or part, and `...` for all others. A pose that it only passes, going on the same way, it goes through where it would stand there
+    for less than that. `begins`: for a pose's moment, when the way to it begins, which goes before `within`."""
     if not keys:
         raise ValueError("an act has at least one pose at a moment")
     if not (isinstance(push, (int, float)) and math.isfinite(push) and push >= 0):
@@ -464,7 +465,13 @@ def act(keys: Mapping[float, Pose], start: Pose, *, overlap: float | Mapping[str
                     y[0] = keys[t][c]
                 else:
                     v, there = keys[t][c], max(t + behind, .5 * t)
-                    leaves = max(begins[t] + behind, .5 * begins[t]) if begins and t in begins else None if longest is None else there - longest
+                    leaves = None
+                    if begins and t in begins:
+                        leaves = max(begins[t] + behind, .5 * begins[t])
+                    elif longest is not None:
+                        # A pose it only passes, on its way, it goes through where a stop would be shorter than the way: that is a hitch.
+                        passes = len(y) > 1 and (y[-1] - y[-2]) * (v - y[-1]) > 0 and not is_place(c[1])
+                        leaves = None if passes and there - longest - x[-1] < longest else there - longest
                     if leaves is not None and leaves > x[-1] + 1e-6:
                         x.append(leaves), y.append(y[-1])
                     x.append(max(there, x[-1] + 1e-3)), y.append(v)

@@ -130,18 +130,22 @@ _WITHIN = {None: [1, 2, 3, 4, 5], "right": [1, 2, 3], "left": [0, 1, 2]}
 
 def _slopes(p: np.ndarray, x: np.ndarray) -> np.ndarray:
     """The curve's direction at each of its points, a parabola's through a point and its neighbours."""
-    h, d = np.diff(x)[:, None], np.diff(p, axis=0) / np.diff(x)[:, None]
+    h = (x[1:] - x[:-1])[:, None]
+    d = (p[1:] - p[:-1]) / h
     if len(d) == 1:
         return np.repeat(d, 2, axis=0)
-    inner = (d[:-1] * h[1:] + d[1:] * h[:-1]) / (h[1:] + h[:-1])
-    return np.r_[[1.5 * d[0] - .5 * inner[0]], inner, [1.5 * d[-1] - .5 * inner[-1]]]
+    out = np.empty_like(p)
+    out[1:-1] = (d[:-1] * h[1:] + d[1:] * h[:-1]) / (h[1:] + h[:-1])
+    out[0], out[-1] = 1.5 * d[0] - .5 * out[1], 1.5 * d[-1] - .5 * out[-2]
+    return out
 
 
 def curve(points) -> np.ndarray:
     """A smooth curve through the points, as cubics: its first point, then three for each of them."""
     p = np.asarray(points, float)
-    x = np.r_[0, np.cumsum(np.maximum(np.linalg.norm(np.diff(p, axis=0), axis=1), 1e-9) ** .5)]
-    m, h = _slopes(p, x), np.diff(x)[:, None] / 3
+    x, go = np.zeros(len(p)), p[1:] - p[:-1]
+    np.cumsum(np.maximum(np.sqrt((go * go).sum(1)), 1e-9) ** .5, out=x[1:])
+    m, h = _slopes(p, x), (x[1:] - x[:-1])[:, None] / 3
     out = np.empty((3 * len(p) - 2, 2))
     out[::3], out[1::3], out[2::3] = p, p[:-1] + h * m[:-1], p[1:] - h * m[1:]
     return out
@@ -150,19 +154,20 @@ def curve(points) -> np.ndarray:
 def along(c: np.ndarray, each: int) -> tuple[np.ndarray, np.ndarray]:
     """Points of a curve, `each` a cubic, and the unit normals there, left of the way along."""
     t = np.linspace(0, 1, each, endpoint=False)[:, None]
-    p = [np.r_[c[i:i + 4]] for i in range(0, len(c) - 1, 3)]
-    at = [(1 - t) ** 3 * a + 3 * t * (1 - t) ** 2 * b + 3 * t * t * (1 - t) * d + t ** 3 * e for a, b, d, e in p] + [c[-1:]]
-    way = [(1 - t) ** 2 * (b - a) + 2 * t * (1 - t) * (d - b) + t * t * (e - d) for a, b, d, e in p] + [c[-1:] - c[-2:-1]]
-    way = np.concatenate(way)
-    long = np.linalg.norm(way, axis=1, keepdims=True)
+    a, b, d, e = (c[i:len(c) - 3 + i:3, None] for i in range(4))
+    at, way = np.empty((len(a) * each + 1, 2)), np.empty((len(a) * each + 1, 2))
+    at[:-1] = ((1 - t) ** 3 * a + 3 * t * (1 - t) ** 2 * b + 3 * t * t * (1 - t) * d + t ** 3 * e).reshape(-1, 2)
+    way[:-1] = ((1 - t) ** 2 * (b - a) + 2 * t * (1 - t) * (d - b) + t * t * (e - d)).reshape(-1, 2)
+    at[-1], way[-1] = c[-1], c[-1] - c[-2]
+    long = np.sqrt((way * way).sum(1, keepdims=True))
     way = np.where(long > 1e-12, way / np.maximum(long, 1e-12), (1.0, 0.0))
-    return np.concatenate(at), np.c_[-way[:, 1], way[:, 0]]
+    return at, np.stack([-way[:, 1], way[:, 0]], 1)
 
 
 def between(a, b) -> tuple[list, np.ndarray]:
     """What lies between two curves that begin and end together, or are closed by straight lines."""
     a, b = curve(a), curve(b)[::-1]
-    return [_V.MoveTo, *[_V.CubicTo] * (len(a) // 3), _V.LineTo, *[_V.CubicTo] * (len(b) // 3), _V.Close], np.r_[a, b]
+    return [_V.MoveTo, *[_V.CubicTo] * (len(a) // 3), _V.LineTo, *[_V.CubicTo] * (len(b) // 3), _V.Close], np.concatenate([a, b])
 
 
 def line(points, thick, *, side: float = 0.0, each: int = 3) -> tuple[list, np.ndarray]:
@@ -171,13 +176,13 @@ def line(points, thick, *, side: float = 0.0, each: int = 3) -> tuple[list, np.n
     p, n = along(curve(points), each)
     at = np.linspace(0, len(thick) - 1, len(p))
     w = np.interp(at, np.arange(len(thick)), thick)
-    w = np.convolve(np.r_[w[0], w, w[-1]], [.25, .5, .25], "valid") * (w > 0)
+    w = np.convolve(np.concatenate([w[:1], w, w[-1:]]), [.25, .5, .25], "valid") * (w > 0)
     w[0], w[-1] = thick[0], thick[-1]
     mid = p + side * n * w[:, None]
     left, right = curve(mid + n * w[:, None]), curve(mid - n * w[:, None])[::-1]
     ends = [mid[k] + s * w[k] * np.array([n[k][1], -n[k][0]]) for k, s in ((-1, 1), (0, -1))]  # rounded a little
     cap = lambda a, tip, b: np.array([(a + 2 * tip) / 3, (b + 2 * tip) / 3, b])  # noqa: E731
-    return [_V.MoveTo, *[_V.CubicTo] * (2 * (len(left) // 3) + 2), _V.Close], np.r_[left, cap(left[-1], ends[0], right[0]), right[1:], cap(right[-1], ends[1], left[0])]
+    return [_V.MoveTo, *[_V.CubicTo] * (2 * (len(left) // 3) + 2), _V.Close], np.concatenate([left, cap(left[-1], ends[0], right[0]), right[1:], cap(right[-1], ends[1], left[0])])
 
 
 # -- a face ------------------------------------------------------------------------------------

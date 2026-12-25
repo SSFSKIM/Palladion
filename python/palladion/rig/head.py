@@ -189,7 +189,8 @@ class Acting(Sees):
     def _goes(self, was: Mapping, comes: Mapping, said: Mapping = {}, later: float = 0.0) -> tuple[float, float]:
         """By what angles the eyes and the head go from one look to another, each given by its shares, `later` seconds after this line; `said`: numbers
         of its poses as they are then. `gaze.ABOUT` where a script can't know it."""
-        self._settle()
+        if any(isinstance(c[1][1], str) for c in (*was, *comes)):  # a hand is where the figure has it by all that is said of that
+            self._settle()
         said, ends = self._numbers_said() | dict(said), []
         for shares in (was, comes):
             head, eyes = self._toward(said["turn"], said["nod"], {c: v for c, v in shares.items() if isinstance(v, X.Expr) or v})
@@ -311,6 +312,8 @@ class Acting(Sees):
         if odd := next((h for h in body.get_family() if isinstance(h, Posed)), None):
             raise ValueError(f"body: {odd!r} moves by itself, so the head is put on it, `rig.add(head, on=\"head\")`, and has no other body")
         _taken_out(body)
+        for h in outlines(body):  # once, and the copies have it from that
+            outline_of(h)
         copies = [body, *(body.copy() for _ in under[1:])]
         way = pairs = shapes = None
         self._body = None, None, []

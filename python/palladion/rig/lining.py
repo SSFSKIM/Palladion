@@ -31,7 +31,7 @@ HAIR = .3
 #: Its colours beside those of the hair, red, green and blue: dark, and a little colder.
 DARK = np.array([.48, .43, .52])
 #: How many squares it is found on along its longer side, and how many pixels its colours have there where the hair is a picture.
-FINE, COLOURS = 288, 48
+FINE, COLOURS = 192, 48
 
 
 class Lining:
@@ -94,7 +94,7 @@ def lining(parts: Sequence, skull: Sequence, half: float, head: Callable[[np.nda
     y, x = np.mgrid[:size[0], :size[1]] + .5
     at = np.stack([box[0] + x * pixel, box[3] - y * pixel], -1)
     colour, locks = _drawn(paths, hair, at, box)
-    _, whole = _drawn(heads, drawn, at, box)
+    whole = _drawn(heads, drawn, at, box, colours=False)[1]
     bare = whole & head(at.reshape(-1, 2)).reshape(size)  # a neck and shoulders have no hair behind them
     if not bare.any():
         return None
@@ -135,15 +135,15 @@ def _filled(h) -> bool:
     return fill > 0 or line * wide == 0
 
 
-def _drawn(paths: Sequence, lies: Sequence, at: np.ndarray, box: Sequence[float]) -> tuple[np.ndarray | None, np.ndarray]:
+def _drawn(paths: Sequence, lies: Sequence, at: np.ndarray, box: Sequence[float], colours: bool = True) -> tuple[np.ndarray | None, np.ndarray]:
     """The colours of the pictures among some paths, None where there is none, and where any of the paths is."""
     shapes = [p for h, p in zip(paths, lies) if not isinstance(h, ImageMobject)]
     colour, there = None, covered(shapes, box, at.shape[:2], apart=True) > .5 if shapes else np.zeros(at.shape[:2], bool)
     for h in paths:
         if isinstance(h, ImageMobject):
-            c = _painted(h, at)
-            colour = c if colour is None else np.where(c[..., 3:] > .6, c, colour)
-            there |= c[..., 3] > .6
+            c = _painted(h, at, slice(None) if colours else slice(3, None))
+            there |= (own := c[..., -1] > .6)
+            colour = c if colour is None or not colours else np.where(own[..., None], c, colour)
     return colour, there
 
 
@@ -151,6 +151,8 @@ def _closed(mask: np.ndarray, far: float) -> np.ndarray:
     """With its gaps closed: what no disc of the radius `far` gets at from outside."""
     from scipy import ndimage
 
+    if far < 1:  # nearer than two squares are to one another
+        return mask
     k = int(far) + 2
     wide = np.pad(mask, k, mode="edge")
     if wide.all() or not wide.any():
@@ -184,16 +186,18 @@ def _tone(paths: Sequence, lies: Sequence) -> VMobject:
     return paths[order[np.searchsorted(much, much[-1] / 2)]]
 
 
-def _painted(h: ImageMobject, at: np.ndarray) -> np.ndarray:
-    """A picture's pixels at places of the scene, rows x columns x 2, 0 to 1."""
+def _painted(h: ImageMobject, at: np.ndarray, which: slice) -> np.ndarray:
+    """A picture's pixels at places of the scene, rows x columns x 2, 0 to 1; `which` of their four numbers."""
     M, t = map_of(h, None)
     pixels = h.node.fill_paint.node.pixels
     a, b, c, d, x, y = h.node.fill_paint.place
-    u, v = np.moveaxis(((at - t) @ np.linalg.inv(M).T - (x, y)) @ np.linalg.inv(np.array([[a, b], [c, d]])), -1, 0)
+    to = np.linalg.inv(M).T @ (back := np.linalg.inv(np.array([[a, b], [c, d]])))
+    u, v = np.moveaxis(at @ to - (t @ to + (x, y) @ back), -1, 0)
     rows, columns = pixels.shape[:2]
     i, j = np.floor((1 - v) * rows).astype(int), np.floor(u * columns).astype(int)
-    inside = (i >= 0) & (i < rows) & (j >= 0) & (j < columns)
-    return np.where(inside[..., None], pixels[np.clip(i, 0, rows - 1), np.clip(j, 0, columns - 1)] / 255, 0)
+    out, inside = np.zeros((*at.shape[:2], len(range(4)[which]))), (i >= 0) & (i < rows) & (j >= 0) & (j < columns)
+    out[inside] = pixels[..., which][i[inside], j[inside]] / 255
+    return out
 
 
 def _round(ring: np.ndarray) -> np.ndarray:

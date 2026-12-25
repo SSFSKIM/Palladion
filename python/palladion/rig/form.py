@@ -91,15 +91,17 @@ class Form:
         """How far towards the viewer the form is at places counted from its centre, and how that changes along x and y. It is
         an ellipsoid's front, but for its rim, where an ellipsoid falls away without end and this meets 0 at a slope."""
         (a, b, c), k = self.radii, self.upright
-        s = (p[:, 0] / a) ** 2 + np.abs(p[:, 1] / b) ** k
+        x, y = p[:, 0] / a, np.abs(p[:, 1] / b)
+        up = y ** (k - 1)
+        s = x * x + up * y
         if self.soft:
             z = self.far * c * np.exp(-.5 * s - .9 * s * s)
             d = z * (-.5 - 1.8 * s)
         else:
-            inside = s < 1
-            z = np.where(inside, c * (1 - .5 * s - .125 * s ** 2 - .375 * s ** 4), 0.0)
-            d = np.where(inside, c * (-.5 - .25 * s - 1.5 * s ** 3), 0.0)
-        d = d[:, None] * np.stack([2 * p[:, 0] / a ** 2, k * np.abs(p[:, 1] / b) ** (k - 1) * np.sign(p[:, 1]) / b], 1)
+            inside, two = s < 1, s * s
+            z = np.where(inside, c * (1 - .5 * s - .125 * two - .375 * two * two), 0.0)
+            d = np.where(inside, c * (-.5 - .25 * s - 1.5 * two * s), 0.0)
+        d = d[:, None] * np.stack([2 * x / a, k * up * np.sign(p[:, 1]) / b], 1)
         for at, high, wide in raised:
             g = high * np.exp(-((p - at) ** 2).sum(1) / (2 * wide * wide))
             z, d = z + g, d - g[:, None] * (p - at) / (wide * wide)
@@ -109,7 +111,9 @@ class Form:
     def weights(self, points) -> np.ndarray:
         """The points in the head's own space: x, y and z, for a head that looks straight at us; and 1, for where it is."""
         p = np.asarray(points, float).reshape(-1, 2) - self.centre
-        return np.c_[np.c_[p, self._depth(p, self.raised)[0]] @ self._back.T, np.ones(len(p))]
+        out = np.ones((len(p), 4))
+        out[:, :3] = np.column_stack([p, self._depth(p, self.raised)[0]]) @ self._back.T
+        return out
 
     def slopes(self, points) -> np.ndarray:
         p = np.asarray(points, float).reshape(-1, 2) - self.centre
