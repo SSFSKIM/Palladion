@@ -616,6 +616,27 @@ TEST(Lights, ASkysPictureLightsAsMuchAsItHolds) {
   for (const auto& c : {overhead, horizon, ground}) EXPECT_NEAR(c[0], .5, .03);
 }
 
+// What it lights with is light; its colour stays as it is stated, for the picture that it is multiplied with is so too.
+TEST(Lights, ASkysPictureTimesItsColourIsTurnedWhole) {
+  Package s;
+  stage(s);
+  const auto n = s.light(0, K::Environment);
+  pictured(s, n, 4, 2, 0x4000);  // 2
+  s.base(n, P::LightColor, constant({1, .5, .25}));
+  s.base(n, P::Illuminance, constant({3}));
+  const auto b = build(s);
+  ASSERT_TRUE(b);
+  const auto e = evaluator(*b);
+  LightSteps light(impl_of(*e), std::array{n});
+  const EvaluatedScene at = e->evaluate(0);
+  light.add({0, 0, 0}, [&](std::uint32_t i) -> const EvaluatedNode& { return at.nodes[i]; }, [&](std::uint32_t i) -> const Mat4& { return at.nodes[i].world; });
+  const FrameLight got = light.done();
+  EXPECT_EQ(got.picture.at(0).color, (Floats{3, 1.5, .75}));
+  const ir::SkyValue& sky = got.sky.at(0);
+  const Floats fill = got.fill.at(0).color;
+  for (const Floats& side : {sky.overhead, sky.horizon, sky.ground}) is_light({side[0] + fill[0], side[1] + fill[1], side[2] + fill[2]}, {1, .5, .25}, 6);
+}
+
 TEST(Lights, ASkysPictureTurnsAndIsNeverShearedNorMirrored) {
   struct Case {
     std::vector<double> parent, own;
