@@ -646,6 +646,26 @@ class Placement:
         finally:
             call.turning.pop()
 
+    def float_on(self, water, *, draught=None, drifts: bool = True) -> Placement:
+        """Has it go with the waves of `water`, a `P.Sea`: placed as it would lie on still water at z = 0, it rises, leans and is
+        carried to and fro from there, a large thing by the long waves alone, a deep one slowly. `draught` is how deep it lies,
+        what of it is below 0 unless stated. `drifts=False` holds it at its place, as an anchor does. Where it goes by a value of
+        its own (`ship.move_to((speed * P.time(), 0, 0))`, stated before), the waves are those of where it is."""
+        from palladion.water.afloat import Body
+
+        if not hasattr(water, "_float"):
+            raise TypeError(f"float_on({water!r}): what it floats on is a P.Sea")
+        x, y = self.get_center()[:2]
+        low = self.get_critical_point(-C.OUT)[2]
+        half = [0.0 if is_expr(v) else float(v) / 2 for v in (self.width, self.length_over_dim(1))]
+        if draught is None:
+            draught = 0.0 if is_expr(low) else max(-float(low), 0.0)
+        along, across, up, lean_x, lean_y = water._float(x, y, Body(tuple(half), max(float(draught), .02 * max(half)), 0.0))
+        about = (x, y, 0.0)
+        self.rotate(-1.0 * X.arctan(lean_x), C.UP, about_point=about)
+        self.rotate(X.arctan(lean_y), C.RIGHT, about_point=about)
+        return self.shift((along, across, up) if drifts else (0.0, 0.0, up))
+
     def flip(self, axis=C.UP, *, about_point=None, about_edge=None) -> Placement:
         return self.rotate(C.TAU / 2, axis, about_point=about_point, about_edge=about_edge)
 

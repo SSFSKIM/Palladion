@@ -243,7 +243,8 @@ struct Water : ISurfaceMaterial {
         float2 clock;       // seconds since the newest moment, seconds between two
         float2 wind;        // which way it blows
         float streaks;      // how far it draws old foam out
-        [Range(0, 9)] int show;
+        int shaped;         // 1: the sheet has a form of the author's own under the waves
+        float2 cells;       // a column's and a row's share of the sheet
     };
     static const uint reads = kReadsUv;
 
@@ -252,18 +253,26 @@ struct Water : ISurfaceMaterial {
         const int a = min(int(l), 8), k = i * 12 + a;
         return lerp(p.slope_lost[k >> 2][k & 3], p.slope_lost[k + 1 >> 2][k + 1 & 3], l - float(a));
     }
-    static void tile(Params p, int i, Field2<float4> moved, Field2<float4> slopes, float2 x, float2 right, float2 below,
-                     inout float2 up, inout float3 squeeze, inout float3 lift, inout float fine) {
+    static Field2<float4> movedOf(Params p, int i) { return i == 0 ? p.moved0 : i == 1 ? p.moved1 : i == 2 ? p.moved2 : i == 3 ? p.moved3 : p.moved4; }
+    static Field2<float4> slopesOf(Params p, int i) { return i == 0 ? p.slopes0 : i == 1 ? p.slopes1 : i == 2 ? p.slopes2 : i == 3 ? p.slopes3 : p.slopes4; }
+
+    // What the waves say of a place of the water, over the cell between `right` and `below`.
+    struct Seen {
+        float2 up;        // the slopes
+        float3 squeeze;   // xx, yy, xy
+        float3 lift;      // how far it is moved
+        float fine;       // the mean square of the slopes that the cell doesn't show
+    };
+    static void add(Params p, int i, float2 x, float2 right, float2 below, inout Seen o) {
         const float L = p.lengths[i];
-        if (L <= 0.0) return;
         const float2 turn = p.turns[i], at = into(x, turn), r = into(right, turn), d = into(below, turn);
-        const float4 s = slopes.mean(at, r, d), m = moved.mean(at, r, d);
-        fine += lostOf(p, i, log2(max(sqrt(length(r) * length(d)) * 512.0 / L, 1.0)));
-        up += back(s.xy, turn);
-        lift += float3(back(m.xy, turn), m.z);
+        const float4 s = slopesOf(p, i).mean(at, r, d), m = movedOf(p, i).mean(at, r, d);
+        o.fine += lostOf(p, i, log2(max(sqrt(length(r) * length(d)) * 512.0 / L, 1.0)));
+        o.up += back(s.xy, turn);
+        o.lift += float3(back(m.xy, turn), m.z);
         const float c = turn.x, z = turn.y;
-        squeeze += float3(c * c * s.z + z * z * s.w - 2.0 * c * z * m.w, z * z * s.z + c * c * s.w + 2.0 * c * z * m.w,
-                          c * z * (s.z - s.w) + (c * c - z * z) * m.w);
+        o.squeeze += float3(c * c * s.z + z * z * s.w - 2.0 * c * z * m.w, z * z * s.z + c * c * s.w + 2.0 * c * z * m.w,
+                            c * z * (s.z - s.w) + (c * c - z * z) * m.w);
     }
 
     // The squeeze a number of moments ago, over a place `width` wide.
@@ -296,48 +305,58 @@ struct Water : ISurfaceMaterial {
             if (L > 0.0) lost += p.squeeze_all[i] * smoothstep(-0.5, 5.5, log2(max(width * float(kBox) / L, 1e-6)));
         }
         const float soft = sqrt(p.foam.y * p.foam.y + lost) * 1.6;
-        float a = least(squeezed(p, x, 0, width)), b = least(squeezed(p, x, 1, width)), prev = a;
+        float prev = 0.0, a = 0.0, b = 0.0;
         float2 all = 0.0;
-        for (int m = 0; m < kMoments - 2; ++m) {
+        for (int m = -2; m < kMoments - 2; ++m) {
             const float c = least(squeezed(p, x, m + 2, width));
-            for (int k = 0; k < 3; ++k) {
+            for (int k = 0; k < 3 && m >= 0; ++k) {
                 const float w = float(k) / 3.0;
                 const float v = a + w * (0.5 * (b - prev) + w * (prev - 2.5 * a + 2.0 * b - 0.5 * c + w * (1.5 * (a - b) + 0.5 * (c - prev))));
                 const float age = p.clock.x + (float(m) - 1.0 + w) * p.clock.y;
                 const float left = saturate(1.0 - age / (float(kMoments - 3) * p.clock.y)) * saturate(1.0 + age / (0.4 * p.clock.y));
                 // A strong fold throws up much foam, which stays long; a slight one a little, gone at once.
                 const float born = smoothstep(p.foam.x + soft, p.foam.x - 2.0 * soft, v);
-                const float now = born * exp(-max(age, 0.0) / (p.foam.z * (0.15 + 1.35 * born * born))) * left;
+                const float now = born * exp(-max(age, 0.0) / (p.foam.z * (0.15 + 0.85 * born))) * left;
                 if (now > all.x) all = float2(now, exp(-max(age, 0.0) / (0.25 * p.foam.z)));
             }
-            prev = a; a = b; b = c;
+            prev = m == -2 ? c : a; a = m == -2 ? c : b; b = c;
         }
         return saturate(all);
     }
 
-    // How thick the foam is at a place, 0 to about 1: its drawing, through which `covered` of the place shows.
-    static float thick(Params p, float2 q, float covered, float young, float4 levels) {
+    // How far into the foam a place lies, 0 at its edge: threads round cells of three sizes, which are the thinner the less there
+    // is of it, so that old foam is lace.
+    static float thick(Params p, float2 q, float covered, float2 levels) {
         const float size = p.foam.w * 8.0;
         const float4 round = p.lace.SampleLevel(p.smooth, q / size, levels.x);
-        const float4 drawn_out = p.lace.SampleLevel(p.smooth, q / (size * float2(4.5, 1.3)) + 0.13, levels.x);
-        const float4 large = p.lace.SampleLevel(p.smooth, q / (size * 3.7) + 0.37, levels.y);
-        const float4 lace = lerp(lerp(drawn_out, round, lerp(1.0, 0.45, p.streaks)), round, smoothstep(0.1, 0.5, covered));
-        const float rows = smoothstep(0.1, 0.75, 1.0 - drawn_out.x * 1.3) * smoothstep(0.0, 0.6, 1.1 - large.x);
-        const float there = covered * lerp(lerp(1.0, 0.25 + 1.5 * rows, p.streaks), 1.0, smoothstep(0.35, 0.8, covered));
-        const float drawn = saturate(1.02 - 0.75 * lace.x - 0.5 * lace.y - 0.3 * lace.z - 0.12 * large.x + 0.3 * (round.w - 0.5));
-        return (drawn - (1.0 - there)) / 0.4;
+        const float4 drawn_out = p.lace.SampleLevel(p.smooth, q / (size * float2(3.6, 1.2)) + 0.13, levels.x);
+        const float4 lace = lerp(round, drawn_out, 0.7 * p.streaks * smoothstep(0.75, 0.2, covered));
+        return 0.92 * covered - (0.5 * lace.x + 0.3 * lace.y + 0.17 * lace.z + 0.12 * (lace.w - 0.5));
     }
 
     static Material eval(Params p, MaterialPoint at) {
         Sheet sheet;
         sheet.foot = p.foot; sheet.ahead = p.ahead; sheet.looks = p.looks; sheet.rows = p.rows; sheet.within = p.within; sheet.turn = p.within_turn;
         const float2 x = sheet.place(at.uv), right = sheet.place(at.uv + at.uvX) - x, below = sheet.place(at.uv + at.uvY) - x;
-        float2 up = 0.0; float3 squeeze = 0.0, lift = 0.0; float fine = p.under;
-        tile(p, 0, p.moved0, p.slopes0, x, right, below, up, squeeze, lift, fine);
-        tile(p, 1, p.moved1, p.slopes1, x, right, below, up, squeeze, lift, fine);
-        tile(p, 2, p.moved2, p.slopes2, x, right, below, up, squeeze, lift, fine);
-        tile(p, 3, p.moved3, p.slopes3, x, right, below, up, squeeze, lift, fine);
-        tile(p, 4, p.moved4, p.slopes4, x, right, below, up, squeeze, lift, fine);
+        // With a form of the author's own under the waves, once more over the mesh's cell: what the mesh leans beyond that is the form's.
+        const float2 across = p.shaped != 0 ? sheet.place(at.uv + float2(p.cells.x, 0.0)) - x : right, on = p.shaped != 0 ? sheet.place(at.uv + float2(0.0, p.cells.y)) - x : below;
+        Seen seen = {}, mesh = {};
+        for (int i = 0; i < 10; ++i) {
+            if (i >= 5 && p.shaped == 0) break;
+            const int k = i % 5;
+            if (p.lengths[k] <= 0.0) continue;
+            Seen one = {};
+            add(p, k, x, i < 5 ? right : across, i < 5 ? below : on, one);
+            if (i < 5) { seen.up += one.up; seen.squeeze += one.squeeze; seen.lift += one.lift; seen.fine += one.fine; }
+            else { mesh.up += one.up; mesh.squeeze += one.squeeze; }
+        }
+        float2 up = seen.up;
+        const float3 squeeze = seen.squeeze, lift = seen.lift;
+        const float fine = seen.fine + p.under;
+        if (p.shaped != 0) {
+            const float3 m = at.normal * (at.normal.z < 0.0 ? -1.0 : 1.0);
+            up += clamp(-m.xy / max(m.z, 0.05), -8.0, 8.0) * max(1.0 + 0.5 * (mesh.squeeze.x + mesh.squeeze.y), 0.2) - mesh.up;
+        }
         const float3 tx = float3(1.0 + squeeze.x, squeeze.z, up.x), ty = float3(squeeze.z, 1.0 + squeeze.y, up.y);
         float3 n = cross(tx, ty);
         n = n.z > 0.02 * length(n) ? normalize(n) : normalize(float3(n.xy, 0.02 * length(n)));
@@ -347,28 +366,33 @@ struct Water : ISurfaceMaterial {
         // Light that comes through a crest before the sun.
         const float high = saturate(0.5 + 0.5 * lift.z / p.top);
         const float against = saturate(dot(-at.toEye, normalize(float3(p.sun.xy, p.sun.z * 0.3))));
-        const float3 lit = p.through * p.sun_light * (0.16 * against * against * against * high * high * high * saturate(0.4 + 1.5 * length(n.xy)));
+        const float3 lit = p.through * p.sun_light * (0.09 * against * against * against * high * high * high * saturate(0.4 + 1.5 * length(n.xy)));
 
         // Foam.
         const float narrow = min(length(right), length(below)), wide = max(length(right), length(below));
-        const float2 covered = p.foam.w > 0.0 ? foamed(p, x, max(narrow, 0.35 * wide)) : float2(0.0);
-        Material water = metalRough(p.body, 0.0, 0.05);
-        if (covered.x < 0.003) return water.withNormal(n, fine).emitting(lit);
+        float2 covered = p.foam.w > 0.0 ? foamed(p, x, max(narrow, 0.35 * wide)) : float2(0.0);
+        const Material water = metalRough(p.body, 0.0, 0.05);
         const float2 q = float2(dot(x, p.wind), dot(x, float2(-p.wind.y, p.wind.x)));
         const float texel = p.foam.w * 8.0 / 2048.0;
-        const float4 levels = float4(log2(max(narrow / texel, 1.0)), log2(max(narrow / (3.7 * texel), 1.0)), 0.0, 0.0);
-        const float e = max(1.5 * narrow, 0.02 * p.foam.w);
-        const float t = thick(p, q, covered.x, covered.y, levels);
-        const float2 rise = float2(thick(p, q + float2(e, 0.0), covered.x, covered.y, levels), thick(p, q + float2(0.0, e), covered.x, covered.y, levels)) - t;
-        const float detail = saturate(1.0 - log2(max(narrow / p.foam.w * 60.0, 1.0)) / 5.0);
-        const float share = lerp(covered.x * covered.x, smoothstep(0.0, 0.55, t), detail);
-        const float2 lean = (rise.x * p.wind + rise.y * float2(-p.wind.y, p.wind.x)) * (detail * 0.05 * p.foam.w / e);
-        const float3 bumped = normalize(n + float3(-lean, 0.0) * smoothstep(0.0, 0.3, share));
+        if (p.foam.w > 0.0) {  // what a storm has drawn out along itself, and no foam is the same all over
+            const float level = log2(max(narrow / (4.5 * texel), 1.0));
+            const float4 rows = p.lace.SampleLevel(p.smooth, q / (p.foam.w * float2(190.0, 14.0)) + 0.61, level), spots = p.lace.SampleLevel(p.smooth, q / (p.foam.w * 37.0) + 0.37, level);
+            covered.x = max(covered.x * (1.12 - 0.5 * spots.y), 0.3 * p.streaks * smoothstep(0.3, 0.0, rows.x) * smoothstep(0.0, 0.5, spots.x) * (0.6 + 0.8 * spots.w));
+        }
+        if (covered.x < 0.004) return water.withNormal(n, fine).emitting(lit);
+        const float2 levels = float2(log2(max(narrow / texel, 1.0)), 0.0);
+        const float e = max(1.5 * narrow, 0.03 * p.foam.w);
+        float3 deep = 0.0;
+        for (int i = 0; i < 3; ++i) deep[i] = thick(p, q + float2(i == 1 ? e : 0.0, i == 2 ? e : 0.0), covered.x, levels);
+        const float t = deep.x;
+        const float2 rise = deep.yz - t;
+        const float detail = saturate(1.0 - log2(max(narrow / p.foam.w * 8.0, 1.0)) / 4.0);  // from far away its mean
+        const float share = lerp(saturate(1.5 * covered.x * covered.x), smoothstep(-0.01, 0.13, t), detail), body = smoothstep(0.0, 0.5, t) * detail;
+        const float2 lean = (rise.x * p.wind + rise.y * float2(-p.wind.y, p.wind.x)) * (detail * 0.16 * p.foam.w / e);
+        const float3 bumped = normalize(n + float3(-lean, 0.0) * share);
         // What the crest took down with it: milk under and round the foam.
-        const float milk = saturate(covered.x * (0.35 + 0.65 * covered.y)) * 0.5;
-        const float3 under = lerp(p.body, p.through * 0.45, milk);
-        const float3 white = 0.62 + 0.3 * smoothstep(0.3, 1.2, t);
-        const float3 colour = lerp(under, lerp(p.through, white, 0.35 + 0.65 * smoothstep(0.1, 0.7, share)), share);
-        return metalRough(colour, 0.0, lerp(0.05, 0.9, share)).withNormal(bumped, lerp(fine, 0.3, share)).emitting(lit * (1.0 - share));
+        const float3 under = lerp(p.body, p.through * 0.42, saturate(1.3 * covered.x) * (0.3 + 0.5 * covered.y));
+        const float3 colour = lerp(under, lerp(float3(0.34, 0.40, 0.41), 0.68, body), share * (0.72 + 0.28 * body));
+        return metalRough(colour, 0.0, lerp(0.05, 0.85, share)).withNormal(bumped, lerp(fine, 0.25, share)).emitting(lit * (1.0 - share));
     }
 };

@@ -34,17 +34,19 @@ class Waves:
 
     @classmethod
     def of(cls, tiles: W.Tiles, states: list, chop: float, depth: float, most: int = STRONGEST) -> Waves:
-        """`states`: for each state of the sea the waves of its tiles."""
-        rows = []
-        for i, length in enumerate(tiles.lengths):
-            cs = np.stack([s[i].ravel() for s in states])
-            pick = np.argsort(-np.abs(cs).max(0))[:most]
-            _, (kx, ky) = W.lattice(W.N, length, tiles.turns[i])
-            rows.append(np.column_stack([kx.ravel()[pick], ky.ravel()[pick], *(v for c in cs[:, pick] for v in (c.real, c.imag))]))
-        rows = np.concatenate(rows).astype(float)
-        rows = rows[np.argsort(-np.hypot(rows[:, 2::2], rows[:, 3::2]).max(1))[:most]]
-        w = W.frequency(np.hypot(rows[:, 0], rows[:, 1]), depth)
-        return cls(np.column_stack([rows[:, :2], w, rows[:, 2:]]), chop, depth)
+        """The strongest waves of a sea. `states`: for each of its states the waves of its tiles."""
+        rows = np.concatenate([cls.of_tile(length, turn, [s[i] for s in states], chop, depth, most).rows
+                               for i, (length, turn) in enumerate(zip(tiles.lengths, tiles.turns))])
+        return cls(rows[np.argsort(-np.hypot(rows[:, 3::2], rows[:, 4::2]).max(1))[:most]], chop, depth)
+
+    @classmethod
+    def of_tile(cls, length: float, turn: float, states: list, chop: float, depth: float, most: int = STRONGEST) -> Waves:
+        """The same of one tile, `length` long and turned by `turn`."""
+        cs = np.stack([c.ravel() for c in states])
+        pick = np.argsort(-np.abs(cs).max(0))[:most]
+        _, (kx, ky) = W.lattice(W.N, length, turn)
+        kx, ky = kx.ravel()[pick].astype(float), ky.ravel()[pick].astype(float)
+        return cls(np.column_stack([kx, ky, W.frequency(np.hypot(kx, ky), depth), *(v for c in cs[:, pick].astype(complex) for v in (c.real, c.imag))]), chop, depth)
 
     def carried(self, body: Body) -> Waves:
         """The waves as a body follows them: it lies across the short ones, which then lift one end and sink the other, and a
@@ -81,10 +83,16 @@ class Waves:
 
         return X.loop(n, (0.0,) * (5 if lean else 3), wave)
 
-    def at(self, x, y, sets, *, lean: bool = False) -> tuple:
-        """The same of the water that has come to (x, y), and its place at rest first."""
-        rx, ry = x, y
-        for _ in range(ROUNDS):
-            dx, dy, *_ = self.summed(rx, ry, sets)
-            rx, ry = x - dx, y - dy
-        return rx, ry, self.summed(rx, ry, sets, lean=lean)
+
+def carried(groups: list, x, y) -> tuple:
+    """How the water that has come to (x, y) is moved there, along x, y and up, and its slopes along both. `groups`: Waves, each
+    with its sets."""
+    def moved(rx, ry, lean: bool = False) -> list:
+        each = [w.summed(rx, ry, sets, lean=lean) for w, sets in groups]
+        return [sum(v[1:], v[0]) for v in zip(*each)]
+
+    rx, ry = x, y
+    for _ in range(ROUNDS):
+        dx, dy, *_ = moved(rx, ry)
+        rx, ry = x - dx, y - dy
+    return tuple(moved(rx, ry, lean=True))

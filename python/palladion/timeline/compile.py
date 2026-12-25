@@ -147,6 +147,8 @@ def wire(scene, *, for_build: bool = False, at=None, last: bool = False) -> byte
     view = scene.__dict__.get("_view")  # the camera's view group, before any hook may make it (`view.py`)
     replaced = None
     try:
+        if (water := sys.modules.get("palladion.water")) is not None:
+            water.place(scene)
         compiler = Compiler(scene, for_build=for_build)
         if at is not None:
             from .oneframe import OneFrame
@@ -170,8 +172,6 @@ def wire(scene, *, for_build: bool = False, at=None, last: bool = False) -> byte
             light.settle(core)
             edge.settle(core)
             grain.settle(core)
-            if (water := sys.modules.get("palladion.water")) is not None:
-                water.settle(scene)
             from .view import emit
 
             emit(scene, compiler)

@@ -128,6 +128,28 @@ def swell(height: float, length: float, way: float = 0.0) -> Spectrum:
     return Spectrum(of, length, (height / 4 * k0) ** 2)
 
 
+def peak_of(of: Callable) -> float:
+    """The length of the strongest wave of a spectrum that is a function alone."""
+    k = np.geomspace(1e-3, 1e3, 1500)
+    a = np.linspace(-math.pi, math.pi, 73)[:-1]
+    kk, aa = np.meshgrid(k, a)
+    e = np.nan_to_num(np.asarray(of(kk * np.cos(aa), kk * np.sin(aa)), float), posinf=0.0).mean(0) * k
+    if not e.max() > 0:
+        raise ValueError("Sea(spectrum=...): f(kx, ky) is above 0 for no wave between 6 mm and 6 km long")
+    return 2 * math.pi / float(k[np.argmax(e)])
+
+
+def designed(height: float, length: float, way: float, at, tile: float, turn: float) -> np.ndarray:
+    """The waves that meet at `at` and make one of `height` there from trough to crest at the second 0: the likeliest form of a great
+    wave in a sea whose waves are `length` long (Tromans, Anaturk and Hagemeijer 1991), N x N on a tile."""
+    (kx, ky), (wx, wy) = lattice(N, tile, turn)
+    k, k0 = np.maximum(np.hypot(wx, wy), 1e-9), 2 * math.pi / length
+    q = np.sqrt(k / k0)
+    s = np.where(k < 1e-6, 0.0, q**-5 * np.exp(-1.25 * q**-4) * 3.3 ** np.exp(-((q - 1) ** 2) / (2 * np.where(q < 1, .07, .09) ** 2)) * q**-1 / k)
+    s = s * _spread(np.arctan2(wy, wx) - way, 18.0) * np.exp(-((k / (7 * k0)) ** 2))
+    return (height / 1.62 * s / s.sum() * np.exp(-1j * (wx * at[0] + wy * at[1]))).astype(np.complex64)
+
+
 # ---- Tiles ---------------------------------------------------------------------------------------------------------------
 
 N = 512  # texels a side
@@ -179,6 +201,12 @@ def small(c: np.ndarray) -> np.ndarray:
     """The longer waves of a tile, on SMALL x SMALL."""
     i = np.r_[0:SMALL // 2, N - SMALL // 2:N]
     return c[np.ix_(i, i)]
+
+
+def longer(c: np.ndarray, length: float, than: float) -> np.ndarray:
+    """The waves of a tile without those shorter than `than`: they break too, but no one sees foam of it."""
+    (kx, ky), _ = lattice(len(c), length)
+    return (c * np.exp(-((kx**2 + ky**2) * (than / (2 * math.pi)) ** 2))).astype(np.complex64)
 
 
 def slope_lost(c: np.ndarray, length: float, levels: int = 10) -> np.ndarray:
