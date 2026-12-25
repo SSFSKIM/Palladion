@@ -32,6 +32,7 @@ struct Shutter {
   bool ground = false;    // nothing but a still wall that fills the picture, with small cubes on it
   bool wires = false;     // nothing but upright and level wires, .8 to 2.2 px thick at 1080 rows, that cross a still wall slantwise
   bool beside = false;    // a bright wall that goes right, from behind a dark still pane to beside it, and bars before both that go up
+  bool haze = false;      // mist in the air
 };
 
 inline std::shared_ptr<const scene::FrameDescription> shutter_frame(const Meshes& meshes, const Shutter& s, U width, U height) {
@@ -49,6 +50,7 @@ inline std::shared_ptr<const scene::FrameDescription> shutter_frame(const Meshes
                             schema::Projection::Perspective, .9f, 0, .1f, 100.f});
   }
   b.view(v);
+  if (s.haze) b.density({scene::Density::Kind::Haze, true, schema::RadiometricDomain::SceneReferred, {.4f, .5f, .7f}, .04f, {}, {{}}, {}});
   if (s.dims) {
     scene::Lamp lamp;
     std::vector<scene::LampValue> each;
