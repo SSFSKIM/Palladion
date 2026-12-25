@@ -3341,6 +3341,11 @@ class SoftPicture(object):
             return bool(self._tab.Get(flatbuffers.number_types.BoolFlags, o + self._tab.Pos))
         return False
 
+    # Of a tinted one: one less that alpha (an inner shadow). In it a paint counts as opaque however faint it is, for the
+    # shadow inside a pane of glass is a card's: a colour, a FormPaint with a base, and a gradient that is clear nowhere; one
+    # that is clear somewhere, as a halo, counts by its strongest stop, and an image by its own alpha. What comes or goes
+    # (Opacity, LayerOpacity), a SoftPicture, a FieldPaint and light without a base count as they show; an Edge is as soft, and
+    # its colours don't count.
     # SoftPicture
     def Inverse(self):
         o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(8))
@@ -4666,10 +4671,12 @@ def RestMeshEnd(builder):
 # outside, the outline in the middle, and 0 as any path's. Its EdgePlace children make it wider here and narrower there: at a
 # point it is EdgeSoftness times the mean of their own, each counting by 1 / its distance squared. Across it the fill counts
 # as much as the share of a round kernel as wide, (1 - r^2)^2, that lies inside the outline, whatever it is painted with.
+# The kernel is round on the frame, where those distances are too: a length of the path's coordinates is there as long as
+# the root of its map's area makes it, so that a stretched shape is as soft across as along.
 #
 # With stops, the fill is multiplied by their colour at the depth instead, which has a share of its own where they say so:
 # their offset 0 stands for depth `from` and 1 for `to`, where the edge begins at depth -1/2, the outline is at 0 and 1/2 is
-# its end, all of them as over a straight outline.
+# its end, all of them as over a straight outline. Past the end nothing of it shows, whatever the last colour is.
 #
 # `grain`, an ImagePaint of which only the image and its sides count, breaks the edge up as strongly as Grain, 1 leaving
 # nothing of it but grains: they lie as thick as the share was. Its unit is User; where the fill is one colour or lies at
