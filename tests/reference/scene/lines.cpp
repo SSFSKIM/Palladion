@@ -185,6 +185,10 @@ Lines::Beyond Lines::beyond(std::uint32_t l, bool last, double x, double y, doub
 
 bool Lines::touch(const Strip& a, const Strip& b) const {
   const Piece p = piece(a.line, a.piece), q = piece(b.line, b.piece);
+  if (p.line == q.line) {  // two that follow one another always do, at their joint; there they are one, and elsewhere the nearer is
+    const std::uint32_t apart_by = p.number < q.number ? q.number - p.number : p.number - q.number;
+    if (apart_by == 1 || (lines_[p.line].closed && apart_by + 1 == lines_[p.line].points.size())) return false;
+  }
   constexpr double kTouch = 1e-4;
   return apart(corners_[p.a].at, corners_[p.b].at, corners_[q.a].at, corners_[q.b].at) <= kTouch * std::min(a.at, b.at);
 }
