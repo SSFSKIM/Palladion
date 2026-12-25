@@ -327,7 +327,7 @@ void register_mirror(Registry& r) {
     i.id = mirror_group(quality);
     i.classes = {gpu::DeviceClass::VulkanCore};
     i.needs = {{"rays", [](const gpu::DeviceFacts& f) { return f.rays.enabled; }}};
-    i.forms = {view3d::kMirrorForm, "", {view3d::surface_forms(), {view3d::kSurfacesForm}, {view3d::kLampSharesForm}, {view3d::kAroundForm}, {rays::kSceneForm}, {rays::kSceneForm}, {rays::kSceneForm}}};
+    i.forms = {view3d::kMirrorForm, "", {view3d::surface_forms(), {view3d::kSurfacesForm, view3d::kDrawnForm}, {view3d::kLampSharesForm}, {view3d::kAroundForm}, {rays::kSceneForm}, {rays::kSceneForm}, {rays::kSceneForm}}};
     auto& x = i.exec;
     x.modules = {addresses.module, shaders::mirror(), shaders::mirror_glass()};
     x.pipelines = {addresses};

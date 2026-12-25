@@ -171,7 +171,7 @@ BuildResult build_today(const scene::FrameDescription& d, const RegistrySnapshot
   const scene::Scene3& s3 = *d.scene3;
 
   // The 3D view: one node, or one per step when anything 3D varies inside the shutter.
-  const bool has3d = !s3.runs.empty() || !s3.cards.empty() || scene::lit(s3);
+  const bool has3d = s3.shows() || scene::lit(s3);
   const std::size_t all = has3d ? scene::scene3_steps(d) : 1;
   const bool lamps_alone = has3d && lamps_only(d, roots);
   const std::size_t light = scene::only_dims(s3) ? all : all / 2;
@@ -226,9 +226,9 @@ BuildResult build_today(const scene::FrameDescription& d, const RegistrySnapshot
   // The same of the nearest transparent surfaces of the view `what`, of those that fade and of glass: the products for
   // engine.lit3d's last three ports.
   using Fronts = std::array<First, 2>;
-  // `opened`: a wide view's port that says where it is drawn.
+  // `drawn`: the view's own surfaces, with its raster; `opened`: a wide view's port that says where it is drawn.
   using Opened = std::optional<std::vector<Input>>;
-  const auto fronts = [&](const char* kind, const Params& what, std::uint32_t step, bool whole, Fronts* taken = nullptr, const Opened& opened = {}) {
+  const auto fronts = [&](const char* kind, NodeRef drawn, const Params& what, std::uint32_t step, bool whole, Fronts* taken = nullptr, const Opened& opened = {}) {
     std::array<std::vector<Input>, 3> out;
     for (const bool glass : {false, true}) {
       float opacity = 0;
@@ -241,6 +241,7 @@ BuildResult build_today(const scene::FrameDescription& d, const RegistrySnapshot
       of.push_back(Value::u32(glass));
       std::vector<std::vector<Input>> of_view{surfaces};
       if (opened) of_view.push_back(*opened);
+      of_view.push_back({Input::of(drawn)});
       out[0].push_back(Input::of(b.add(kind, std::move(of), std::move(of_view))));
       const auto [shares, around] = arriving(out[0].back().node, step, whole, taken ? &(*taken)[glass] : nullptr, opacity);
       out[1].insert(out[1].end(), shares.begin(), shares.end());
@@ -255,11 +256,13 @@ BuildResult build_today(const scene::FrameDescription& d, const RegistrySnapshot
         v3[k] = b.add("engine.view3d", what, {surfaces, cards});
         continue;
       }
-      const NodeRef seen = b.add("engine.surfaces", what, {surfaces});
+      // What lies over the opaque things is held against their raster.
+      const bool over = !s3.cards.empty() || std::ranges::any_of(s3.runs, [](const auto& placed) { return placed.run->opaque < placed.run->draws.size(); });
+      const NodeRef seen = b.add(over ? "engine.surfaces.drawn" : "engine.surfaces", what, {surfaces});
       const std::uint32_t step = steps3 == 1 ? 0 : std::uint32_t(k);
       auto [shares, around] = arriving(seen, step, lamps_alone);
       std::array<std::vector<Input>, 3> front;
-      if (!shares.empty() || !around.empty()) front = fronts("engine.surfaces.front", what, step, lamps_alone);
+      if (!shares.empty() || !around.empty()) front = fronts("engine.surfaces.front", seen, what, step, lamps_alone);
       auto mirror = mirrored(seen, shares, around, step, step, lamps_alone);
       std::vector<std::vector<Input>> of{surfaces, {Input::of(seen)}, std::move(shares), std::move(around), std::move(mirror), std::move(front[0]), std::move(front[1]), std::move(front[2])};
       if (!worn.empty()) of.push_back(materials("engine.materials", what, seen));
@@ -343,23 +346,24 @@ BuildResult build_today(const scene::FrameDescription& d, const RegistrySnapshot
     // What is transparent in a view, by itself; `opened`: the tiles it is drawn in, or none for all.
     const bool layered = !s3.cards.empty() || std::ranges::any_of(s3.runs, [](const auto& placed) { return placed.run->opaque < placed.run->draws.size(); });
     std::vector<Input> glass;
-    const auto layer = [&](const Input& light, std::uint32_t step, const std::vector<Input>& opened) {
+    const auto layer = [&](NodeRef seen, const Input& light, std::uint32_t step, const std::vector<Input>& opened) {
       if (!layered) return;
       std::array<std::vector<Input>, 3> front;
-      if (shaded) front = fronts("engine.surfaces.front.wide", what(step), step, true, &taken_fronts, opened);
+      if (shaded) front = fronts("engine.surfaces.front.wide", seen, what(step), step, true, &taken_fronts, opened);
       glass.push_back(Input::of(b.add("engine.shutter.glass", {Value::of(view.hash), Value::of(s3.hash), Value::u32(step), Value::u32(steps / 2)},
-                                      {surfaces, {}, {}, {}, {}, std::move(front[0]), std::move(front[1]), std::move(front[2]), {light}, opened})));
+                                      {surfaces, {Input::of(seen)}, {}, {}, {}, std::move(front[0]), std::move(front[1]), std::move(front[2]), {light}})));
     };
     // All of the first view; by what it shows the second one, in the tiles where it is wanted.
     Params all = what(steps);
     all.push_back(Value::u32(ov.size() > 1 ? std::uint32_t(ov.size()) : 0));
-    const NodeRef one = b.add("engine.surfaces.wide", what(first), {surfaces, {}});
+    const char* const seen = layered ? "engine.surfaces.wide.drawn" : "engine.surfaces.wide";
+    const NodeRef one = b.add(seen, what(first), {surfaces, {}});
     const Input light = lit(one, first, &taken);
-    layer(light, first, {});
+    layer(one, light, first, {});
     const Input need = Input::of(b.add("engine.shutter.need", all, {surfaces, {Input::of(one)}, glass}));
-    const NodeRef two = b.add("engine.surfaces.wide", what(second), {surfaces, {need}});
+    const NodeRef two = b.add(seen, what(second), {surfaces, {need}});
     const Input later = lit(two, second, &taken);
-    layer(later, second, {need});
+    layer(two, later, second, {need});
     const Input motion = Input::of(b.add("engine.shutter.motion", std::move(all), {surfaces, {Input::of(two)}, layered ? std::vector<Input>{glass[1]} : std::vector<Input>{}, {need}}));
     const NodeRef under = b.add("engine.surfaces.under.wide", what(first), {surfaces, {motion}, {need}});
     const Input below = lit(under, first);

@@ -55,5 +55,9 @@ void record(graph::RecordContext&, const raster_step::Pipelines&, std::optional<
 /// after the pass's own uses come OpenTiles, as above, and OpenNear.
 gpu::RenderPipelineDesc under_pipeline(std::string label), open_pipeline(std::string label);
 void record_under(graph::RecordContext&, const raster_step::Pipelines& pipelines, gpu::Pipeline* open);
+/// The front things of a class alone, as `record` has them, before the opaque things of a view whose depth the pass's last
+/// use is; `pipelines` are this one's.
+gpu::RenderPipelineDesc over_pipeline(std::string label);
+void record_over(graph::RecordContext&, const raster_step::Pipelines& pipelines, bool glass);
 
 }  // namespace palladion::render::view3d::id_step
