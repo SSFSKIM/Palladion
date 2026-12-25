@@ -316,6 +316,25 @@ TEST(Image, TilesAreToldWhereItShowsNothingOrHidesAll) {
   EXPECT_GT(all.told[2], 1000);
 }
 
+// Much reduced, in a shape that goes on past it: there it is its outermost pixels, each of many of the image's.
+TEST(Image, TilesPastItsEdgesAreToldByAllThatItsLastPixelsAreOf) {
+  Images images;
+  ImageStore store;
+  Told all;
+  for (const bool inside : {false, true})
+    for (const uint32_t border : {1u, 3u, 8u, 20u}) {
+      const auto image = images.add(512, 384, [&](uint32_t x, uint32_t y) {
+        const bool in = std::min({x, y, 511 - x, 383 - y}) >= border;
+        return Pixel{.8, .4, .2, double(in == inside)};
+      });
+      for (const double size : {1. / 5, 1. / 8, 1. / 14, 1. / 32}) {
+        const Shot s = shoot(images, image, {size, 0, 0, size, 100.3, 90.6}, 320, 240, store);
+        all.look(s.paint, Paints({}, {}, {}, nullptr, s.placed), 320, 240);
+        if (HasFailure()) FAIL() << "a border of " << border << " at " << size << (inside ? ", clear" : ", opaque");
+      }
+    }
+}
+
 TEST(Image, CopiesAreMadeOnceAndTheOldestGoFirst) {
   Images images;
   ImageStore store(size_t(3) << 20);

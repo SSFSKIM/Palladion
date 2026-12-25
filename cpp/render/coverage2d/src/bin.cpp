@@ -1184,7 +1184,7 @@ Upload build(const scene::FrameDescription& frame, size_t step, int width, int h
   }
   std::vector<std::array<int,4>> boxes;  // the tiles of each
   for (const auto& e : extents) boxes.push_back({e.box.x,e.box.y,e.box.r,e.box.b});
-  if (soft) for (const Paint& p : paints) soft->look(p,drawn.pictures,resident);
+  if (soft) for (const Paint& p : paints) soft->look(p,drawn.pictures);
   if (u.folds) put_groups(u,groups,paints,placed,table,s.base ? std::optional(base_colour(*s.base,above)) : std::nullopt,boxes);
   u.paints = std::move(table);
   summary.finish(groups,paints,extents);

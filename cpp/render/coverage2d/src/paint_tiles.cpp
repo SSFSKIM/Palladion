@@ -94,8 +94,11 @@ void tell_image(const Paint& p, const PlacedPicture& picture, Teller& to) {
     std::array<double, 2> low, high;
     for (size_t i = 0; i < 2; ++i) {
       const double ax = turn[i] * q[0], bx = turn[i] * q[2], ay = turn[2 + i] * q[1], by = turn[2 + i] * q[3];
-      low[i] = from[i] + std::min(ax, bx) + std::min(ay, by) + std::min(on[i], 0.) - margin;
-      high[i] = from[i] + std::max(ax, bx) + std::max(ay, by) + std::max(on[i], 0.) + margin;
+      low[i] = from[i] + std::min(ax, bx) + std::min(ay, by) + std::min(on[i], 0.);
+      high[i] = from[i] + std::max(ax, bx) + std::max(ay, by) + std::max(on[i], 0.);
+      // Past an edge a copy goes on as its outermost pixel, which is of many of the image's.
+      if (!wraps[i]) low[i] = std::clamp(low[i], 0., sides[i]), high[i] = std::clamp(high[i], 0., sides[i]);
+      low[i] -= margin, high[i] += margin;
       if (wraps[i] && (low[i] < 0 || high[i] > sides[i])) return InTile::Some;
     }
     const uint8_t all = map->in(low[0], low[1], high[0], high[1]), seen = inverse ? all >> 1 : all, clear = inverse ? all : all >> 1;

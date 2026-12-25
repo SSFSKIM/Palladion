@@ -88,7 +88,7 @@ class Later final : public PictureWords {
   Later(const ir::Hash& name, uint32_t w, uint32_t h, size_t words, std::function<std::shared_ptr<const T>()> from)
       : PictureWords(name, words, T::kNanos), width(w), height(h), from_(std::move(from)) {}
   std::shared_ptr<const std::vector<uint32_t>> make() const override {
-    auto made = from_();
+    auto made = at_.load(std::memory_order_acquire) ? kept_ : from_();
     return {made, &made->words};
   }
   const T& operator*() const {  // kept from here on

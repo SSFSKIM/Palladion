@@ -1,7 +1,9 @@
 // What a paint does all over a tile: a picture of a table with nothing around it, or a pool of light in the dark, paints
 // nothing in most tiles of the frame, and the picture hides all that lies below where it is opaque. Each tile is told so
-// before anything is drawn, so that it is drawn without what doesn't show. Nothing here changes a pixel: a tile is named
-// only where every pixel's colour is exactly that, and one that isn't named is drawn as ever.
+// before anything is drawn, so that it is drawn without what doesn't show. A tile is named only where every pixel's colour is
+// exactly that. What is left out takes its edges with it: a pixel where another draw's edge is then the only one has that
+// one's exact area and not its samples (record.h). So what a tile is told depends on the paint and the tile alone, and never
+// on what a store happens to hold.
 #pragma once
 #include <array>
 #include <memory>
@@ -36,6 +38,11 @@ class AlphaMap {
   }
   // What lies in the blocks of its pixels from (x0, y0) to (x1, y1); past its edges are the outermost.
   uint8_t in(double x0, double y0, double x1, double y1) const;
+  size_t bytes() const {
+    size_t n = sizeof(AlphaMap);
+    for (const Level& l : levels_) n += sizeof(Level) + l.blocks.capacity();
+    return n;
+  }
   uint32_t width() const { return width_; }
   uint32_t height() const { return height_; }
 
