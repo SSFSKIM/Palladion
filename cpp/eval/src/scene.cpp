@@ -3021,13 +3021,20 @@ std::optional<EvaluatedPaint::FormCaster> caster_of(const SceneEvaluator::Impl& 
     const S::RestPlaces* net = use.rest == 0xFFFFFFFFu ? nullptr : e.nodes[use.rest].net;
     const auto corners = net ? scene.node(use.rest).geometry.path : nullptr;
     if (net && !corners) return std::nullopt;
-    const AtRest* rest = net ? &at_rest(*net, corners) : nullptr;
+    OnNet& on = on_net(net, corners);
+    OnNet::Lifted one{out.marks, at.geometry.path, form, use.ground->form, out.place, use.place, nullptr};
+    if (const auto known = std::find(on.lifted.rbegin(), on.lifted.rend(), one); known != on.lifted.rend()) {  // the shapes of a coat come one after another
+      out.marks = known->marks;
+      return out;
+    }
     auto lifted = std::make_shared<EvaluatedPath>(*out.marks);
     lift(*out.pieces, lifted->points, std::sqrt(area), [&](double x, double y) {
       const std::array<double, 2> here = moved(out.place, {x, y});
-      return use.ground->height(at.geometry.path->points, here, rest ? (*rest)(moved(use.place, here)) : std::optional(here));
+      return use.ground->height(at.geometry.path->points, here, on.rest ? (*on.rest)(moved(use.place, here)) : std::optional(here));
     });
-    out.marks = std::move(lifted);
+    one.marks = out.marks = std::move(lifted);
+    if (on.lifted.size() >= 64) on.lifted.erase(on.lifted.begin(), on.lifted.begin() + 32);
+    on.lifted.push_back(std::move(one));
   }
   return out;
 }
@@ -3469,7 +3476,7 @@ void SceneEvaluator::Impl::run_geometry(const StepScene& scene, std::uint32_t i,
       n.geometry = {};
       n.bounds = Bounds{};
       n.local_bounds = Bounds{};  // a shutter step's copy may hold an earlier step's item's
-      if (p.in_paint_box()) n.paint_box = tight_box(p, n);
+      if (p.in_paint_box()) n.paint_box = tight_box(p, n);  // none
       return;
     }
     if (p.switches) {  // its alternate, as if it were the node's own source
@@ -3639,7 +3646,8 @@ void SceneEvaluator::Impl::run_geometry(const StepScene& scene, std::uint32_t i,
       warped = true;
     }
   }
-  if (p.in_paint_box()) n.paint_box = tight_box(p, n);
+  if (p.lies_in_box()) n.paint_box = tight_box(p, n);
+  else if (p.in_paint_box()) n.paint_box = {local_bounds.min[0], local_bounds.min[1], local_bounds.max[0], local_bounds.max[1]};
   if (ops && p.ops.any) {  // C3 V2: trim and dash, before bounds are taken
     if (n.geometry.kind == NodeGeometry::Kind::PathResource) {
       // A resource (a Path2D's, a Glyph's outline): itself, by its hash, where the operations

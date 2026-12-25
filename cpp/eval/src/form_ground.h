@@ -70,39 +70,29 @@ class AtRest {
  public:
   AtRest(const schema::RestPlaces& net, std::span<const double> now) : of_(*net.triangles()), rest_(*net.places()), now_(now) {
     const std::uint32_t count = of_.size() / 3;
-    std::vector<std::array<double, 4>> boxes(count);
-    std::array<double, 4> all{INFINITY, INFINITY, -INFINITY, -INFINITY};
-    for (std::uint32_t k = 0; k < count; ++k) {
-      auto& b = boxes[k] = {INFINITY, INFINITY, -INFINITY, -INFINITY};
-      for (std::uint32_t i = 0; i < 3; ++i)
-        for (std::size_t a = 0; a < 2; ++a) {
-          const double v = now[2 * std::size_t(of_.Get(3 * k + i)) + a];
-          b[a] = std::isnan(v) ? -INFINITY : std::min(b[a], v), b[2 + a] = std::isnan(v) ? INFINITY : std::max(b[2 + a], v);
-        }
-      if (!std::ranges::all_of(b, [](double v) { return std::isfinite(v); })) continue;
-      for (std::size_t a = 0; a < 2; ++a) all[a] = std::min(all[a], b[a]), all[2 + a] = std::max(all[2 + a], b[2 + a]);
-    }
-    if (!(all[0] <= all[2])) return;
+    std::array<double, 2> low{INFINITY, INFINITY}, high{-INFINITY, -INFINITY};
+    for (std::size_t k = 0; k + 1 < now.size(); k += 2)
+      for (std::size_t a = 0; a < 2; ++a)
+        if (std::isfinite(now[k + a])) low[a] = std::min(low[a], now[k + a]), high[a] = std::max(high[a], now[k + a]);
+    if (!(low[0] <= high[0] && low[1] <= high[1])) return;
     side_ = std::clamp(int(std::sqrt(count / 2.)), 1, 64);
-    for (std::size_t a = 0; a < 2; ++a) from_[a] = all[a], per_[a] = all[2 + a] > all[a] ? side_ / (all[2 + a] - all[a]) : 0;
+    for (std::size_t a = 0; a < 2; ++a) from_[a] = low[a], per_[a] = high[a] > low[a] ? side_ / (high[a] - low[a]) : 0;
     first_.assign(std::size_t(side_) * std::size_t(side_) + 1, 0);
-    for (const bool fill : {false, true}) {  // how many each cell has, then which, in the net's order
-      if (fill) {
-        for (std::size_t c = 1; c < first_.size(); ++c) first_[c] += first_[c - 1];
-        in_.resize(first_.back());
+    std::vector<std::array<std::uint8_t, 4>> over(count);  // the cells that each lies over; none where a corner of it is nowhere
+    for (std::uint32_t k = 0; k < count; ++k) {
+      const double *p = now.data() + 2 * std::size_t(of_.Get(3 * k)), *q = now.data() + 2 * std::size_t(of_.Get(3 * k + 1)), *r = now.data() + 2 * std::size_t(of_.Get(3 * k + 2));
+      if (!std::isfinite((p[0] - p[0]) + (p[1] - p[1]) + (q[0] - q[0]) + (q[1] - q[1]) + (r[0] - r[0]) + (r[1] - r[1]))) {
+        over[k] = {1, 0, 1, 0};
+        continue;
       }
-      std::vector<std::uint32_t> put(fill ? first_ : std::vector<std::uint32_t>());
-      for (std::uint32_t k = 0; k < count; ++k) {
-        const auto& b = boxes[k];
-        if (!std::ranges::all_of(b, [](double v) { return std::isfinite(v); })) continue;
-        for (int y = cell(1, b[1]); y <= cell(1, b[3]); ++y)
-          for (int x = cell(0, b[0]); x <= cell(0, b[2]); ++x) {
-            const std::size_t c = std::size_t(y) * std::size_t(side_) + std::size_t(x);
-            if (fill) in_[put[c]++] = k;
-            else ++first_[c + 1];
-          }
-      }
+      over[k] = {std::uint8_t(cell(0, std::min({p[0], q[0], r[0]}))), std::uint8_t(cell(0, std::max({p[0], q[0], r[0]}))),
+                 std::uint8_t(cell(1, std::min({p[1], q[1], r[1]}))), std::uint8_t(cell(1, std::max({p[1], q[1], r[1]})))};
+      each_cell(over[k], [&](std::size_t c) { ++first_[c + 1]; });
     }
+    for (std::size_t c = 1; c < first_.size(); ++c) first_[c] += first_[c - 1];
+    in_.resize(first_.back());
+    std::vector<std::uint32_t> put(first_);
+    for (std::uint32_t k = 0; k < count; ++k) each_cell(over[k], [&](std::size_t c) { in_[put[c]++] = k; });  // in the net's order
   }
 
   /// In the later of two triangles that lie over one another (resources.fbs RestPlaces); nullopt past all of them.
@@ -126,6 +116,11 @@ class AtRest {
 
  private:
   int cell(std::size_t axis, double v) const { return int(std::clamp((v - from_[axis]) * per_[axis], 0., side_ - 1.)); }
+  template <class Use>
+  void each_cell(const std::array<std::uint8_t, 4>& over, Use&& use) const {
+    for (std::size_t y = over[2]; y <= over[3]; ++y)
+      for (std::size_t x = over[0]; x <= over[1]; ++x) use(y * std::size_t(side_) + x);
+  }
 
   const flatbuffers::Vector<std::uint32_t>& of_;
   const flatbuffers::Vector<float>& rest_;
@@ -135,20 +130,34 @@ class AtRest {
   std::vector<std::uint32_t> first_, in_;  // of each cell, where its triangles begin among `in_`
 };
 
-/// The same of the net whose corners now are `corners`, had once for all that lies on it: a coat is some twenty shapes on one. Each thread
-/// keeps those of the nets it asked for last, with their corners, so that no others come to have the address of these.
-inline const AtRest& at_rest(const schema::RestPlaces& net, const std::shared_ptr<const EvaluatedPath>& corners) {
-  struct Kept {
-    std::shared_ptr<const EvaluatedPath> corners;
-    std::optional<AtRest> net;
+/// What is known of the ground on a net whose corners now are `corners`, or on none: where its places lie at rest, and what was lifted onto
+/// it. A coat is some twenty shapes on one net and of one ground, and an arm before it is the same to them all.
+struct OnNet {
+  /// The marks of a caster's form lifted onto a ground, both as they stood: `place` takes the one to the other, and `use` that to the
+  /// user's own coordinates.
+  struct Lifted {
+    std::shared_ptr<const EvaluatedPath> of, onto;
+    std::uint32_t form = 0, ground = 0;
+    std::array<double, 6> place{}, use{};
+    std::shared_ptr<const EvaluatedPath> marks;
+    bool operator==(const Lifted& o) const { return of == o.of && onto == o.onto && form == o.form && ground == o.ground && place == o.place && use == o.use; }
   };
-  thread_local std::array<Kept, 8> kept;
+  std::shared_ptr<const EvaluatedPath> corners;
+  std::optional<AtRest> rest;
+  std::vector<Lifted> lifted;
+};
+
+/// The same of one of the nets that this thread asked for last, which it keeps with their corners, so that no others come to have the
+/// address of these.
+inline OnNet& on_net(const schema::RestPlaces* net, const std::shared_ptr<const EvaluatedPath>& corners) {
+  thread_local std::array<OnNet, 8> kept;
   thread_local std::size_t next = 0;
-  for (const Kept& k : kept)
-    if (k.corners == corners) return *k.net;
-  Kept& k = kept[next++ % kept.size()];
-  k.net.reset(), k.corners = corners, k.net.emplace(net, corners->points);
-  return *k.net;
+  for (OnNet& k : kept)
+    if (k.corners == corners && k.rest.has_value() == (net != nullptr)) return k;
+  OnNet& k = kept[next++ % kept.size()];
+  k.rest.reset(), k.lifted.clear(), k.corners = corners;
+  if (net) k.rest.emplace(*net, corners->points);
+  return k;
 }
 
 /// Lifts the marks of a caster's capsules (x, y, z, r) onto what is `under` a place of theirs, in lengths of which one of their own is

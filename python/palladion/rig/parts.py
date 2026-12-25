@@ -14,7 +14,7 @@ import numpy as np
 from palladion import expr as X
 from palladion.core import Group as GroupNode
 from palladion.core import PLACING, LinearPath, Path
-from palladion.core.linear import AT_REST, outline_columns
+from palladion.core.linear import AT_REST, moving, outline_columns
 from palladion.ir import schema_fb as fb
 from palladion.mobject.frame import add
 from palladion.mobject.handle import Mobject
@@ -287,8 +287,7 @@ def bend(path: VMobject, by: Bent, shape: Bendable, columns: np.ndarray, values:
             node.__dict__.pop(name, None)
         node.__class__ = LinearPath
     terms = [(outline_columns((shape.points - by.t) @ Mi.T), AT_REST)]
-    if len(values):
-        terms.append((np.asarray(columns, dtype=np.float32), list(values)))
+    terms += moving(columns, values)
     made = LinearPath(shape.verbs, terms, pieces=shape.pieces)
     for name in _OUTLINE:
         put(node, name, getattr(made, name))

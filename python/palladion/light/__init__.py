@@ -31,7 +31,7 @@ from palladion.mobject.tracker import ValueTracker
 from palladion.mobject.values import fold, is_expr
 from palladion.paint import node as _paint
 from palladion.rig.points import Place
-from palladion.rig.sheet import Lying, at_rest, bring, cuts, lying, ride
+from palladion.rig.sheet import Lying, _keeper, _top, at_rest, bring, cuts, lying, ride
 
 from . import form as F
 
@@ -756,12 +756,6 @@ def _under(*roots) -> list:
     return nodes
 
 
-def _top(node):
-    while node.parent is not None:
-        node = node.parent
-    return node
-
-
 def _look(nodes: list, scene) -> None:
     """Tells each body of what is lit how fine a frame shows it where it is seen the largest: as the film begins or as its plays leave
     it, from the nearest that the camera was at the end of one."""
@@ -871,13 +865,54 @@ def settle(core, nets: dict) -> None:
         node.rest = at_rest(core, node, nets)
         _on(node, paint)
         node.fill_paint = PaintUse(paint, unit="user" if node.rest is None else "rest")
-    _cast(core, [n for n in nodes if id(n) in lit and n.fill_paint is not None and isinstance(n.fill_paint.node, FormPaint)])
+    nodes = [n for n in nodes if id(n) in lit and n.fill_paint is not None and isinstance(n.fill_paint.node, FormPaint)]
+    _cast(core, nodes)
+    _share(nodes)
     if bare := [_paint._named(n) for said, n in bare.items() if said not in shone]:
         warnings.warn(f"set_light: {', '.join(sorted(bare))} never has a fill, and light is on what is filled: give it `fill_opacity=1`",
                       stacklevel=2)
     if kept:
         warnings.warn(f"set_light: {', '.join(sorted(set(kept)))} keep their gradient or picture and are not lit, for the palette has "
                       "all colours of the light: leave `palette=` out, and the lamps shine on what is there", stacklevel=2)
+
+
+def _share(nodes: list) -> None:
+    """Has the paints of what is lit name one form, one ground, one picture of brush marks and for their lights one list of stops where
+    theirs say the same, as most do: by themselves they would be nearly all of a package, and be looked at at every frame."""
+    there: dict = {}
+
+    def one(n):
+        if n is None or (key := _same(n)) is None:
+            return n
+        top = _keeper(n)
+        first = there.setdefault((id(top), key), n)
+        if first is not n:
+            for m in (n, *([first] if first.parent is not top else [])):
+                m.parent.children.remove(m)
+                m.parent = None
+            if first.parent is None:
+                top.add(first)
+        return first
+
+    for paint in {id(n.fill_paint.node): n.fill_paint.node for n in nodes}.values():
+        paint.form, paint.ground = one(paint.form), one(paint.ground)
+        if paint.strokes is not None:
+            paint.strokes = replace(paint.strokes, node=one(paint.strokes.node))
+        for light in (c for c in paint.children if isinstance(c, FormLight)):
+            light.stops = one(light.stop_list())
+
+
+def _same(n) -> tuple | None:
+    """What a form, a picture of marks or a list of stops says; None where clips are on it."""
+    if any(m.clips() for m in (n, *n.children)):
+        return None
+    said = lambda v: tuple(map(said, v)) if isinstance(v, tuple) else id(v) if is_expr(v := fold(v)) else v  # noqa: E731
+    more = ()
+    if isinstance(n, FormNode):
+        more = said(n.components), tuple((q.shape, q.ends, q.flat, id(q.heights), q.size, q.place, q.low, q.high) for q in n.pieces)
+    elif isinstance(n, ImagePaint):
+        more = id(n.pixels), n.pixelated, n.tinted, n.wrap
+    return n.KIND, tuple(sorted((pid, said(v)) for pid, v in n._props.items())), more, tuple(_same(c) for c in n.children)
 
 
 def _painted(root) -> dict:

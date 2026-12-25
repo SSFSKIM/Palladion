@@ -12,7 +12,7 @@ from typing import Callable, Hashable, NamedTuple, Sequence
 import numpy as np
 
 from palladion.core import ImagePaint, LinearGradient, PaintUse, RadialGradient, RestMesh, Tracker
-from palladion.core.linear import AT_REST, outline_columns
+from palladion.core.linear import AT_REST, moving, outline_columns
 from palladion.paint.node import _through, outline_box
 
 from .bend import Marks
@@ -156,6 +156,12 @@ def _keeper(node):
     return node
 
 
+def _top(node):
+    while node.parent is not None:
+        node = node.parent
+    return node
+
+
 def ride(node, points: np.ndarray) -> list[tuple]:
     """Where places of a figure as it was drawn now are, in the coordinates of a path that it bends: an (x, y) each."""
     bent = node.__dict__["bent"]
@@ -200,8 +206,9 @@ def bring(root, node, what) -> None:
     there, todo = {id(n) for n in (*root.children, *top.children)}, [what]
     while todo:
         for t in {id(r.node): r.node for r in _reads_in_scene(todo.pop(), ())}.values():
-            if isinstance(t, Tracker) and id(t) not in there and t.parent in (None, root, top):
-                if t.parent is None:
+            if isinstance(t, Tracker) and id(t) not in there and (t.parent in (None, root, top) or _top(t) is not root):
+                if t.parent not in (root, top):  # none, or what kept it as the package was written before
+                    t.parent = None
                     top.add(t)
                 else:  # the frame alone had left it out
                     t.parent.children.append(t)
@@ -257,8 +264,7 @@ def on_node(n: Net, values, M: np.ndarray, t: np.ndarray) -> RestMesh:
     places = (n.places - t) @ Mi.T
     if not np.array_equal(Mi, np.identity(2)):
         values = [(Mi[0, 0] * x + Mi[0, 1] * y, Mi[1, 0] * x + Mi[1, 1] * y) for x, y in values]
-    bent = [(n.weights.astype(np.float32), list(values))] if len(values) else []
-    return RestMesh(places, n.triangles, [(outline_columns(places), AT_REST), *bent])
+    return RestMesh(places, n.triangles, [(outline_columns(places), AT_REST), *moving(n.weights, values)])
 
 
 def spread(points: np.ndarray, most: int = 48) -> np.ndarray:

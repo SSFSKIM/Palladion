@@ -143,3 +143,15 @@ def test_a_strokes_widths_go_with_its_outline(pld_ir, tmp_path) -> None:  # noqa
     subprocess.run([pld_ir, "build", str(tmp_path / "s.wire"), "-o", str(tmp_path / "s.pldn")], check=True, capture_output=True)
     dump = json.loads(subprocess.run([pld_ir, "dump", str(tmp_path / "s.pldn")], check=True, capture_output=True, text=True).stdout)
     assert dump["composition"]["nodes"]
+
+
+def test_a_path_has_no_columns_for_what_moves_nothing_of_it() -> None:
+    import palladion as P
+    from palladion.rig import Limb, Rig
+
+    r = Rig(joints={"hips": (0, 0), "chest": (0, 2), "neck": (0, 4), "head": (0, 6)}, chains={"body": "hips chest neck head"})
+    r.add(Limb(width=.6, key="coat"), P.Circle(.1, fill_opacity=1, key="button"), on="body")
+    coat, button = ([m.node.terms[1] for m in r.get_family() if m.node is not None and m.node.key == k][0] for k in ("coat", "button"))
+    for weights, values in (coat, button):
+        assert weights.any(0).all() and 2 * weights.shape[1] == len(values)
+    assert len(button[1]) < len(coat[1])
