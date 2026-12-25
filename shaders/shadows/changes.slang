@@ -1,5 +1,5 @@
 //! targets spirv
-// How far each lamp's share of a surface goes down and up within the shutter, beside its mean, which is what the shares hold
+// The least and the greatest share of each lamp that a surface has within the shutter, beside its mean, which is what the shares hold
 // (shadows.h, engine.lamp_changes). Who shows colours of his own for so much light needs it: the picture is the mean of those
 // colours and not the colour of the mean, and under a shadow that goes by fast the mean is a light that was never there.
 //
@@ -15,11 +15,11 @@ struct Moving { float3 low; float pad0; float3 high; float pad1; };  // after th
 struct Push {
     ShadowFrame* frame;
     uint* list;          // kOwnHead words, and two a surface
-    uint* rest;          // what is written of pixels' other surfaces: 5 bits down and 5 up a lamp, in 31sts
+    uint2* rest;         // what is written of pixels' other surfaces: the least, ten bits a lamp, and the greatest
     uint* shares;        // what arrives: engine.lamp_shares' two
     uint4* others;       // Surfaces::rest
     uint* copies;
-    DescriptorHandle<RWTexture2D<uint>> first;
+    DescriptorHandle<RWTexture2D<uint2>> first;
     DescriptorHandle<Texture2D<uint>> firstShares;
     DescriptorHandle<Texture2D<uint2>> k;
     DescriptorHandle<Texture2D<uint2>> s;
@@ -29,7 +29,7 @@ struct Push {
 };
 [[vk::push_constant]] ConstantBuffer<Push> gChanges;
 uint* copies() { return gChanges.copies; }
-static const uint kAsked = 8u;  // points of a lamp at each moment
+static const uint kAsked = 16u;  // points of a lamp at each moment
 
 bool passes(Moving m, float3 from, float3 way, float far) {
     const float3 slope = select(abs(way) < 1e-12, float3(1e-12), way);
@@ -52,7 +52,7 @@ void csChanging(uint3 id : SV_DispatchThreadID, uint at : SV_GroupIndex) {
     if (all(id.xy == 0u)) gChanges.list[1] = gChanges.list[2] = 1u, gChanges.list[kOwnGiven] = f->list, gChanges.list[kOwnGiven + 1u] = f->room;
     if (all(id.xy < uint2(f->camera.width, f->camera.height))) {
         const int2 p = int2(id.xy);
-        gChanges.first.Store(p, 0u);
+        gChanges.first.Store(p, uint2(0u));
         const Moving moving = *(Moving*)(uint64_t(f) + uint64_t(gChanges.moving));
         const uint count = gChanges.k.Load(int3(p, 0)).y >> 28, more = count > 1u ? gChanges.more.Load(int3(p, 0)) : 0u;
         if (count > 1u) InterlockedMax(groupRest, more + count - 1u);
@@ -106,10 +106,10 @@ void csChanges(uint3 id : SV_DispatchThreadID) {
     const int2 p = int2(px);
     const Surface s = surfaceOf(p, k, k != 0u ? gChanges.more.Load(int3(p, 0)) : 0u);
     const Spot spot = spotOf(f, px, s);
-    uint word = 0u;
+    uint2 word = 0u;
     for (uint j = 0u; j < f->lamps; ++j) {
         if ((what >> (2u + j) & 1u) == 0u) continue;
-        float low = 1.0, high = 0.0, sum = 0.0, all = 0.0;
+        float low = 1.0, high = 0.0;
         for (uint m = 0u; m < kMoments; ++m) {
             Asked o = {};
             for (uint n = 0u; n < kAsked; ++n) {
@@ -119,11 +119,9 @@ void csChanges(uint3 id : SV_DispatchThreadID) {
             }
             if (o.sent <= 0.0) continue;
             const float share = o.arrived / o.sent;
-            low = min(low, share), high = max(high, share), sum += o.arrived, all += o.sent;
+            low = min(low, share), high = max(high, share);
         }
-        if (all <= 0.0 || high <= low) continue;
-        const float mean = sum / all;
-        word |= (uint(saturate(mean - low) * 31.0 + .5) | uint(saturate(high - mean) * 31.0 + .5) << 5) << (10u * j);
+        if (high - low > .02) word |= uint2(float2(low, high) * 1023.0 + .5) << (10u * j);
     }
     if (k == 0u) gChanges.first.Store(p, word);
     else if (s.index < f->room) gChanges.rest[s.index] = word;

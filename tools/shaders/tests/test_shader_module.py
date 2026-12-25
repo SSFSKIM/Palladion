@@ -539,10 +539,10 @@ export __extern_cpp void told(float* in, float* out) {
     Arriving at = nothingArrives();
     at.around = at.rest = at.highlight = at.unshaded = light;
     uint words[13];
-    writeArriving(&words[0], at);
-    writeArrivingLamp(&words[0], 0u, Amount(1.0), light, float3(0.0, 0.0, 1.0));
+    writeArriving(&words[0], at, 0u);
+    writeArrivingLamp(&words[0], 0u, Amount(1.0), light, float3(0.0, 0.0, 1.0), 0.5);
     MaterialNormals n = { float3(0.0, 0.0, 1.0), 0.0, 0.0 };
-    const Arriving o = readArriving(&words[0], 1u, n, 0.5);
+    const Arriving o = readArriving(&words[0], 1u, n, 0.5, false);
     const float3 v[5] = { o.around, o.rest, o.highlight, o.unshaded, o.lamps[0].light };
     for (uint k = 0u; k < 15u; ++k) out[k] = v[k / 3u][k % 3u];
 }

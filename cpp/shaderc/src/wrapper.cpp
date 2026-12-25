@@ -113,6 +113,21 @@ std::string surface_point(const std::string& words) {
          "    const MaterialLook look = pldPush.looks[pldFrom[1] & 0x7fffffffu];\n"
          "    PldValues* pldValues = (PldValues*)((uint*)pldPush.looks + look.values);\n";
 }
+/// What the author's code answers to the light at a point; and once more where a shadow goes past in the shutter and the light has a
+/// second record (material_points.slang). In a loop, so that a kernel has that code once.
+std::string painted_answers(const Kernel& k) {
+  return "    uint* pldLight = pldFrom + materialPointWords(" + k.type_name + "::reads);\n"
+         "    const uint pldSecond = pldLight[kSecondWord];\n"
+         "    Answer answer;\n"
+         "    [loop] for (uint turn = 0u; turn < 2u; ++turn) {\n"
+         "        const Answer one = " + k.type_name + "::eval(p, at, readArriving(pldLight, " + k.type_name + "::lamps, fromMaterialNormals(pldFrom), pldExposure, " + (k.placed ? "true" : "false") + "));\n"
+         "        if (turn == 0u) answer = one;\n"
+         "        else answer = mixedAnswers(answer, one, asfloat(pldPush.points[pldSecond]));\n"
+         "        if (pldSecond == 0u) break;\n"
+         "        pldLight = pldPush.points + (pldSecond + 1u);\n"
+         "    }\n"
+         "    const uint4 record = answer.packed(pldExposure);\n";
+}
 /// And on the points of one slab (find_materials.slang), a run of them to a group: `slab` is the slab's record, which is its own
 /// dispatch too, and `runs` begins with the slab's first.
 std::string shipped_surface(const Kernel& k, const std::string& values, const std::string& fill) {
@@ -122,9 +137,8 @@ std::string shipped_surface(const Kernel& k, const std::string& values, const st
          "[shader(\"compute\")] [numthreads(64, 1, 1)]\n"
          "void " + kEntry + "(uint3 g : SV_GroupID, uint i : SV_GroupIndex) {\n" + surface_point(words) +
          "    " + k.type_name + ".Params p;\n" + fill +
-         "    const uint4 record = " + k.type_name + "::eval(p, readMaterialPoint(pldFrom, " + k.type_name + "::reads, pldPush.view, look)" +
-         (painted ? ", readArriving(pldFrom + materialPointWords(" + k.type_name + "::reads), " + k.type_name + "::lamps, fromMaterialNormals(pldFrom), pldPush.view[0].exposure, " + (k.placed ? "true" : "false") + ")" : "") +
-         ").packed(pldPush.view[0].exposure);\n"
+         "    const float pldExposure = pldPush.view[0].exposure;\n"
+         "    const MaterialPoint at = readMaterialPoint(pldFrom, " + k.type_name + "::reads, pldPush.view, look);\n" + (painted ? painted_answers(k) : "    const uint4 record = " + k.type_name + "::eval(p, at).packed(pldExposure);\n") +
          "    const uint pldTo = pldFrom[0];\n"
          "    if ((pldTo & kOfRest) != 0u) pldPush.rest[pldTo & ~kOfRest] = record;\n"
          "    else pldPush.first[uint2(pldTo & 32767u, pldTo >> 15)] = record;\n"
@@ -254,7 +268,7 @@ Block block_of(const std::vector<std::unique_ptr<wire::FieldT>>& fields, bool re
 
 const char* kernel_name(Point p, Format f, bool repeats) {
   if (p == kMaterial) return "surface_material.v1";  // material_points.slang's layout
-  if (p == kPainted) return "painted_surface.v1";
+  if (p == kPainted) return "painted_surface.v2";
   if (p == kAlongRay) return "along_ray.v1";
   if (repeats) return p != kDataTexel ? "frame_passes" : f <= kHalf4 ? "data_passes.half" : "data_passes";
   return p == kFrameEffect ? "frame_effect" : p == kFrameFilter ? "frame_filter" : f <= kHalf4 ? "data_texel.half" : "data_texel";

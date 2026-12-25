@@ -1,6 +1,7 @@
 // What arrives at the points of painted surfaces (palladion.shader's Arriving), over the runs that find_materials.slang lists, and
 // before the authors' code reads it there. The light is asked for here and not where the points are found, so that what a point
 // says of itself may go before the light: a place of its own that it is lit at (shadows/placed.slang).
+// Where a shadow goes past in the shutter csFitted writes a second record of it (material_points.slang).
 //
 //   csGather  every painted point. One whose lamps' shares are uneven round about goes on a list
 //   csFitted  those: their shares are fitted to what is round them (arriving.slang), 32 neighbours for a lamp. Apart, since in one
@@ -34,6 +35,7 @@ struct Gather {
     uint* fits;            // where in `points` each of its points is
     ThroughEntry* entries; // VIEW_THROUGH
     PlacedLight placed;    // where some of them state places
+    uint* changes;         // ShareChanges, of a blurred frame, else 0
 };
 [[vk::push_constant]] ConstantBuffer<Gather> g;
 
@@ -49,14 +51,21 @@ bool gathered<let Longer : bool>(uint* from) {
     const uint place = placeNumber((PlacesHead*)g.placed.places, ask.place);
     const LitSpot spot = place == kNoPlace ? spotOf(at.position, at.normal) : spotOf(g.placed, place);
     bool fits = false;
+    Varied varied = variesNot();
 #ifdef VIEW_THROUGH
     const uint index = from[0] & ~kOfRest;
     const Surface s = throughSurface(g.entries[index], index);
-    const Arriving light = throughArriving<Longer>(ask.pixel, s, at, spot, told, look.lamps, to, lamps, fits);
+    const Arriving light = throughArriving<Longer>(ask.pixel, s, at, spot, told, look.lamps, to, lamps, varied, fits);
+    uint second = 0u;
 #else
-    const Arriving light = arrivingAt<Longer>(lit, ask.pixel, surfaceAt(lit->surfaces, ask.pixel, ask.surface), at, spot, told, look.lamps, to, lamps, fits);
+    const Surface s = surfaceAt(lit->surfaces, ask.pixel, ask.surface);
+    if (Longer) varied = variedAt(lit, (ShareChanges*)g.changes, ask.pixel, s, spot);
+    else fits = changes((ShareChanges*)g.changes, ask.pixel, s);
+    const Arriving light = arrivingAt<Longer>(lit, ask.pixel, s, at, spot, told, look.lamps, to, lamps, varied, fits);
+    uint second = 0u;
+    if (Longer) second = writeSecond((ShareChanges*)g.changes, g.points, to, light, varied, look.lamps, lamps);
 #endif
-    writeArriving(to, light);
+    writeArriving(to, light, second);
     return fits;
 }
 

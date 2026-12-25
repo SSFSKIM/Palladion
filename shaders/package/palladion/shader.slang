@@ -741,6 +741,23 @@ public Answer asLight(float3 amount) {
     return a;
 }
 
+// For the engine: an answer that is the one for a share 1 - w of the shutter, and for the rest the other. Of a drawing's colour and of
+// light there is no middle: the longer one stands.
+public Answer mixedAnswers(Answer a, Answer b, float w) {
+    const bool later = w > 0.5;
+    if (a.light != b.light) {
+        Answer o = a;
+        if (later) o = b;
+        o.share = lerp(a.share, b.share, w);
+        return o;
+    }
+    const float2 covers = float2((1.0 - w) * a.share, w * b.share);
+    const float all = covers.x + covers.y;
+    a.colour = all > 0.0 ? (covers.x * a.colour + covers.y * b.colour) / all : a.colour;
+    a.share = all;
+    return a;
+}
+
 // A surface that is painted: what it shows follows from how much light arrives there, by a rule of the author's. A shade with a
 // colour of its own, a shadow with a drawn edge. Nothing is added to the answer, and glass, air, bloom and focus lie over it as
 // over anything else. `reads` is of kReads*; `lamps` is how many the scene names, 0 to 4. In a blurred frame it is asked once, for

@@ -158,7 +158,7 @@ inline void register_check(Registry& r, std::shared_ptr<const Ask> ask) {
     Sizes s;
     s.slots = {sizeof(Frame) + after_bytes(v.taken, v.m, chunks) + insides_bytes(U(draws)) + (4 * chunks + 15) / 16 * 16, sizeof(Looks) + 16 * draws + 4 * chunks, bytes(c.width, c.height)};
     if (const auto& placed = c.nodes[0]->inputs.at(3); !placed.empty()) s.slots.push_back(8 * ask->places.size() * placed.size());
-    if (const auto& changes = c.nodes[0]->inputs.at(4); !changes.empty()) s.slots.push_back(A(4) * c.width * c.height * changes.size());
+    if (const auto& changes = c.nodes[0]->inputs.at(4); !changes.empty()) s.slots.push_back(A(8) * c.width * c.height * changes.size());
     return s;
   };
   i.exec.cpu = [ask](const CpuContext& c) {
@@ -205,7 +205,7 @@ inline void register_check(Registry& r, std::shared_ptr<const Ask> ask) {
   i.exec.record = [ask](RecordContext& c) {
     if (c.template_index == 1) return void(c.list.copy(c.pass, 0, 0, c.sizes.slots[2]));
     if (c.template_index && !c.nodes[0]->inputs.at(4).empty())
-      return void(c.list.copy(c.pass, 0, A(4) * c.width * c.height * (c.template_index - 2), A(4) * c.width * c.height, 0, c.width * 4));
+      return void(c.list.copy(c.pass, 0, A(8) * c.width * c.height * (c.template_index - 2), A(8) * c.width * c.height, 0, c.width * 8));
     if (c.template_index) {
       const A all = 8 * ask->places.size(), there = c.graph.slots[c.graph.uses[c.graph.passes[c.pass].firstUse].slot].bytes;  // fewer at first
       return void(c.list.copy(c.pass, 0, all * (c.template_index - 2), std::min(all, there)));
@@ -285,7 +285,7 @@ struct World {
   /// Of the last frame.
   std::vector<Seen> seen;
   std::vector<std::vector<float>> placed;  // of each of Ask::places, by lamp
-  std::vector<U> changed;                  // of each pixel's first surface, one node's after another's
+  std::vector<U> changed;                  // of each pixel's first surface two words, one node's after another's
   U attempts = 0;
   std::vector<std::pair<std::string, A>> times;     // each pass's name and nanoseconds, where they were timed
   std::map<std::string, std::vector<U>> reports;    // the head of each node's list of those that ask for themselves
