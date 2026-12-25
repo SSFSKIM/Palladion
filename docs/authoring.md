@@ -417,7 +417,35 @@ P.run(scene)
 - **An image on a surface:** `P.Sphere(color=P.ImagePaint("earth.jpg"))` wears a picture beside the script, or an array of pixels, once round and upright, its left edge at +x (a map of the Earth that begins at 180° W wants `.rotate(P.PI)`); so do a `Box` on each face, a `Cylinder`, a `Cone`, a `Torus`, a `ParametricSurface` over its domain and a `Mesh` by its `uvs=`. `repeat=(14, 20)` lays it so many times across and up, `angle=` turns it and `offset=` slides it, 1 a whole picture on, and each may follow a value (on a flat shape it does [more](#paper-cloth-a-photograph-on-a-shape)): `P.ImagePaint("stripes.png", repeat=8, offset=(X.time() / 4, 0))`. Where the picture is not opaque the surface lets light through; with `alpha_cutoff=.5` it has holes there instead, as leaves, a fence or lace need: `P.ImagePaint("leaf.png", alpha_cutoff=.5)`. `roughness=` and `metalness=` take one too, white for 1 and black for 0; `normal=P.ImagePaint("bricks_normal.png")` gives a flat wall its joints in the light, and `occlusion=` darkens what lies deep. Afterwards they are said by the same words, `ball.set(roughness=.2)`, `ball.set_color(P.ImagePaint(...))`, and a roughness or metalness that is a number is animated, `ball.animate.set(roughness=.9)`.
 - **A model from a file:** `robot = P.Model("robot.glb", height=2)` reads a glTF file beside the script, 2 high along z, its front towards you. `print(robot.parts())` lists its parts, and `robot["left arm/hand"]` is one of them, an object like any other: `robot["head"].animate.shift(P.OUT)`, `P.Rotate(robot["lid"], P.PI/2, axis=P.RIGHT)`, which turns about its middle, or about `about_point=`. `robot.made_of("paint").set_color(P.RED)` takes all parts in one material of the file. The images on it come with it. A file that has what is not drawn yet, a coat of lacquer or thick glass, stops the build and says what to write to go without. Its own cameras and lamps are not brought. `scene.play(robot.motion("walk", times=3), robot.animate.shift(4*P.RIGHT))` plays an animation of the file, three times over, while the whole of it moves; `print(robot.motions())` lists them. One that bends a body on a skeleton is refused by name: only parts that move as they are can be animated yet.
 - **Numbers and names of axes** (`numbers=True`, `names=`) face the camera and are never hidden, so leave the numbers off where a surface covers the axes.
-- **Light** is there without a word: three large lamps that fit what the camera first sees, a warm one from the side that casts the shadows and two softer ones, with a little light from all round (`P.Scene(fill_light=0)` leaves that out). Any lamp of your own (`from palladion.core import Light`) takes their place, and throws shadows where it says `casts_shadows=True`; so does a sky or an environment, `Light(kind="sky", casts_shadows=True)`, which things then darken where they shut it out. `casts_shadows=False` takes the shadow of one thing away, `metalness=` and `roughness=` say how it shines, `P.Scene(look=)` how the picture is developed.
+- **Light** is there without a word: three large lamps that fit what the camera first sees, a warm one from the side that casts the shadows and two softer ones, with a little light from all round (`P.Scene(fill_light=0)` leaves that out). Any lamp of your own takes their place ([below](#a-lamp-of-your-own)); so does a sky or an environment (`from palladion.core import Light`), `Light(kind="sky", casts_shadows=True)`, which things then darken where they shut it out. `ball.casts_shadows = False` takes the shadow of one thing away, `metalness=` and `roughness=` say how it shines, `P.Scene(look=)` how the picture is developed.
+
+### A lamp of your own
+
+```python
+import palladion as P
+
+scene = P.Scene(camera=P.Camera(look_at=(1, 0, 1), distance=13, azimuth=-80*P.DEGREES, elevation=18*P.DEGREES))
+floor = P.Box(14, 10, .1, color=P.GREY_B).move_to((0, 0, -.05))
+ball = P.Sphere(radius=1, color=P.BLUE).move_to((0, 0, 1))
+door = P.Box(1.6, .2, 2, color="#203040", roughness=.15).move_to((4, 0, 1))
+
+key = P.Lamp((-4, -5, 6), size=(2, 2), aim=ball)
+moon = P.Lamp(direction=(.8, .5, .6), color="#89a9ff", strength=.4)
+scene.add(floor, ball, door, key, moon)
+scene.play(ball.animate.shift(2*P.RIGHT), key.animate.set(strength=1.5, size=(4, 1)))
+scene.play(key.animate.aim_at(door), P.FadeOut(moon))
+
+glint = P.Lamp((2, -6, 5), size=(1, .6), strength=.5).mirror_in(door, at=(4, -1, 1), distance=4)
+scene.play(P.FadeIn(glint))
+P.run(scene)
+```
+
+- **`P.Lamp((-4, -5, 6), size=(2, 2), aim=ball)`** is an evenly bright panel that shines at the ball, wherever either goes; the larger, the softer its shadows and highlights. **`P.Lamp(direction=(.8, .5, .6))`** is far away on that side, a sun or a moon. A lamp isn't seen.
+- **`strength=1` is a well exposed picture** by that lamp alone, measured once as it comes on, so there is no number to find; a second lamp is usually weaker. `power=` in lumens (a panel) or `illuminance=` in lux says it in units instead.
+- **Every number is its own**, in `.animate.set(...)` as in `lamp.set(strength=1 + .1*X.sin(9*P.time()))`, which flickers. It moves, fades and is copied as a dot is. A lamp is no shape: from one to another it is `P.FadeTransform(a, b)`.
+- **It casts shadows**, softer the larger it is; `casts_shadows=False` takes them away, for the whole film. `P.Scene(fill_light=0)` leaves out the little light from all round.
+- **A highlight where you want it:** `glint.mirror_in(door, at=point, distance=4)` stands a panel where the camera sees it in the door at that point, as in a mirror; `glint.always.mirror_in(...)` keeps it there while camera and door move.
+- **A drawing beside solids** is lit by the same lamp: `fox.set_light(key)` ([below](#light-on-a-drawing)).
 
 ### Thousands of one thing
 
@@ -849,6 +877,7 @@ scene.play(marble.animate.set(grain=.3))
 | fill or stroke with a gradient, light a scene | `fill_color=P.LinearGradient(a, b)`, `P.RadialGradient(a, (a, 0))`, `blend="screen"`: [above](#paint-with-light) |
 | give a shape paper, cloth, a photograph, a brush's texture | `fill_color=P.ImagePaint("paper.png", width=3)`: [above](#paper-cloth-a-photograph-on-a-shape) |
 | lift a thing off the page, let it glow, blur it | `shadow=True`, `glow=True`, `.set_blur(.2)`: [above](#shadows-glows-focus) |
+| light solids by a lamp of your own | `scene.add(P.Lamp((-4, -5, 6), size=(2, 2), aim=ball))`: [above](#a-lamp-of-your-own) |
 | light a drawing by a lamp | `drawing.set_light(P.Lamp(candle))`: [above](#light-on-a-drawing) |
 | let a fill end softly, in one place more than in another, or in grain | `shade.set_edge([(P.LEFT, 0), (P.DOWN, .3)], grain=.6)`: [above](#soft-edges-washes-grain) |
 | throw a shadow on the wall or the ground | `P.CastShadow(man, lamp)`, `P.CastShadow(man, ground=y)`: [above](#shadows-glows-focus) |

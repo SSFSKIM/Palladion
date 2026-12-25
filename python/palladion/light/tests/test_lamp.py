@@ -5,7 +5,9 @@ from __future__ import annotations
 
 import inspect
 import math
+import re
 from fractions import Fraction
+from pathlib import Path
 
 import numpy as np
 import pytest
@@ -730,3 +732,15 @@ def test_seen_in_a_face_as_the_camera_moves(film) -> None:
         light = f.lights(frame)[1]
         mirrored(f, frame, light, at, normal), close(np.linalg.norm(light.at - at), far)
     assert np.linalg.norm(f.lights(4)[1].at - f.lights(4)[0].at) > .5  # the camera went on, and it stood
+
+
+def test_the_guides_scene_is_lit_as_it_says(film) -> None:
+    guide = (Path(__file__).resolve().parents[4] / "docs/authoring.md").read_text().split("### A lamp of your own")[1]
+    said = {}
+    exec(guide.split("```python\n")[1].split("```")[0].replace("P.run(scene)", ""), said)
+    f = film(said["scene"])
+    lit = [[lamp for lamp in f.lights(frame) if lamp.on] for frame in (0, len(f.ev.frames) - 1)]
+    assert [len(x) for x in lit] == [2, 2] and all(lamp.casts for x in lit for lamp in x)
+    close(lit[0][0].lux((0, 0, 1)), lighting.LAMPS[0][6], 2e-2)
+    for words in re.findall(r"`(P\.Lamp\([^`]*\))`", guide.split("\n###")[0]):
+        eval(words, said)
