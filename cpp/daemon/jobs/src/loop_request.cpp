@@ -360,13 +360,14 @@ loop::JobId Running::add(loop::EngineJob job) {
     jobs_.push_back(job.spec.id = ++by_.g.last_job);
     for (const auto& s : job.spec.streams) by_.g.positions += s.positions;
   }
+  bool first = false;  // of the request's that the guard may hold back: it is told once
   if (guarded) {
     const std::lock_guard l(by_.g.held.m);
-    by_.g.held.request = &by_;
+    first = std::exchange(by_.g.held.request, &by_) != &by_;
   }
   bool paused = false;
-  engine.read([&](const loop::Core& c) { paused = c.loadPaused(); });
-  if (guarded && paused) by_.note("waits: the host's load is above PALLADION_LOAD_CEILING=" + setting("PALLADION_LOAD_CEILING"));
+  if (first) engine.read([&](const loop::Core& c) { paused = c.loadPaused(); });
+  if (paused) by_.note("waits: the host's load is above PALLADION_LOAD_CEILING=" + setting("PALLADION_LOAD_CEILING"));
   engine.add(std::move(job));
   return jobs_.back();
 }
