@@ -18,8 +18,9 @@ Lobe::Lobe(double roughness, int places, int rings, int sectors) : alpha_(std::m
 Lobe::Lobe(double roughness, const Widths& widths)
     : alpha_(std::max(roughness * roughness, 0.002)), a2_(alpha_ * alpha_), along_(alpha_), roughness_(roughness), among_(&widths) {}
 
-Lobe Lobe::drawn(double roughness, double anisotropy) {
+Lobe Lobe::drawn(double roughness, double anisotropy, const DrawnOut* all) {
   Lobe out;
+  out.anisotropy_ = anisotropy, out.drawn_ = all;
   out.roughness_ = roughness, out.alpha_ = std::max(roughness * roughness, 0.002), out.a2_ = out.alpha_ * out.alpha_;
   out.along_ = out.alpha_ + (1 - out.alpha_) * anisotropy * anisotropy;
   return out;
@@ -129,14 +130,15 @@ namespace {
 struct Cubic {
   std::ptrdiff_t first;
   double w[4];
-  Cubic(double x, std::size_t n) : first(std::clamp<std::ptrdiff_t>(std::ptrdiff_t(x) - 1, 0, std::ptrdiff_t(n) - 4)) {
-    const double t = x - double(first);
+  Cubic(double x, std::size_t n) : first(n == 1 ? 0 : std::clamp<std::ptrdiff_t>(std::ptrdiff_t(x) - 1, 0, std::ptrdiff_t(n) - 4)) {
+    const double t = n == 1 ? 0 : x - double(first);
     w[0] = -(t - 1) * (t - 2) * (t - 3) / 6, w[1] = t * (t - 2) * (t - 3) / 2, w[2] = -t * (t - 1) * (t - 3) / 2, w[3] = t * (t - 1) * (t - 2) / 6;
   }
   template <class F>
   Lobe::Sent operator()(F&& at) const {
     Lobe::Sent out;
     for (int k = 0; k < 4; ++k) {
+      if (w[k] == 0) continue;
       const Lobe::Sent s = at(std::size_t(first + k));
       out.all += w[k] * s.all, out.edge += w[k] * s.edge;
     }
@@ -168,6 +170,60 @@ Widths::Widths(int threads, int widths) {
 Lobe::Sent Widths::sent(double roughness, double nv) const {
   const double x = std::sqrt(std::clamp((roughness - kNarrowest) / (1 - kNarrowest), 0.0, 1.0)) * double(at_.size() - 1);
   return Cubic(x, at_.size())([&](std::size_t k) { return at_[k].sent(nv); });
+}
+
+Lobe::Sent Lobe::sent(const Vec& v, double nv) const {
+  if (along_ == alpha_) return sent(nv);
+  return drawn_ ? drawn_->sent(roughness_, anisotropy_, v, nv) : integrate(v, nv, 128, 256);
+}
+
+namespace {
+// Evenly over the cube root of the slant, since a lobe is as narrow as 0.002; and from side to side by the logarithm of the
+// width that the lobe has towards the viewer, over that of its narrow side: the share x^2 of the squared sides that lie
+// along the drawing out gives log(1 + k x^2) / log(1 + k).
+double slant_at(double x) { return kLeastFacing + (1 - kLeastFacing) * x * x * x; }
+double wider(double roughness, double anisotropy) {
+  const double a = std::max(roughness * roughness, 0.002), ratio = 1 + (1 - a) / a * anisotropy * anisotropy;
+  return std::max(ratio * ratio - 1, 1e-9);
+}
+std::vector<double> squares(int n, double from) {
+  std::vector<double> out;
+  for (int k = 0; k < n; ++k) out.push_back(from + (1 - from) * std::pow(double(k) / (n - 1), 2));
+  return out;
+}
+}  // namespace
+
+DrawnOut::DrawnOut(int threads) : DrawnOut(squares(25, kNarrowest), squares(17, 0), 49, 13, 96, 192, threads) {}
+
+DrawnOut::DrawnOut(std::vector<double> roughness, std::vector<double> anisotropy, int slants, int sides, int rings, int sectors, int threads)
+    : widths_(roughness.size()), shares_(anisotropy.size()), slants_(std::size_t(slants)), sides_(std::size_t(sides)), at_(widths_ * shares_ * slants_ * sides_) {
+  std::atomic<std::size_t> next = 0;
+  std::vector<std::jthread> pool;
+  for (int i = 0; i < std::max(1, threads); ++i)
+    pool.emplace_back([&] {
+      for (std::size_t row; (row = next++) < widths_ * shares_ * slants_;) {
+        const double r = roughness[row / slants_ / shares_], a = anisotropy[row / slants_ % shares_], nv = slant_at(double(row % slants_) / double(slants_ - 1));
+        const Lobe lobe = Lobe::drawn(r, a);
+        const double k = wider(r, a);
+        for (std::size_t j = 0; j < sides_; ++j) {
+          const double c2 = std::clamp(std::expm1(double(j) / double(sides_ - 1) * std::log1p(k)) / k, 0.0, 1.0);
+          at_[row * sides_ + j] = lobe.integrate({std::sqrt(c2), std::sqrt(1 - c2), 0}, nv, rings, sectors);
+        }
+      }
+    });
+}
+
+Lobe::Sent DrawnOut::sent(double roughness, double anisotropy, const Vec& v, double nv) const {
+  const double flat = v.x * v.x + v.y * v.y, c2 = flat > 0 ? v.x * v.x / flat : 1, k = wider(roughness, anisotropy);
+  const Cubic r(std::sqrt(std::clamp((roughness - kNarrowest) / (1 - kNarrowest), 0.0, 1.0)) * double(widths_ - 1), widths_);
+  const Cubic a(std::sqrt(std::clamp(anisotropy, 0.0, 1.0)) * double(shares_ - 1), shares_);
+  const Cubic slant(std::cbrt(std::clamp((nv - kLeastFacing) / (1 - kLeastFacing), 0.0, 1.0)) * double(slants_ - 1), slants_);
+  const Cubic side(std::log1p(k * c2) / std::log1p(k) * double(sides_ - 1), sides_);
+  return r([&](std::size_t i) {
+    return a([&](std::size_t j) {
+      return slant([&](std::size_t m) { return side([&](std::size_t n) { return at_[((i * shares_ + j) * slants_ + m) * sides_ + n]; }); });
+    });
+  });
 }
 
 Cloth::Cloth(double roughness, const Vec& v) {

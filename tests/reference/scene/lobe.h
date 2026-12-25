@@ -11,6 +11,7 @@ namespace palladion::reference::scene {
 inline constexpr double kLeastFacing = 1e-4;
 
 class Widths;
+class DrawnOut;
 
 /// Of one width `alpha`, in the frame whose z is the shading normal; or of two, along that frame's x and its y.
 class Lobe {
@@ -19,8 +20,9 @@ class Lobe {
   explicit Lobe(double roughness, int places = 385, int rings = 256, int sectors = 384);
   /// One among `widths`, which outlives it, from whose tables it takes what is sent back.
   Lobe(double roughness, const Widths& widths);
-  /// Drawn out along x: `anisotropy` over 0, up to 1. It has no table, so what it sends back is integrated for each `v`.
-  static Lobe drawn(double roughness, double anisotropy);
+  /// Drawn out along x: `anisotropy` over 0, up to 1. One among `all`, which outlives it, from whose tables it takes what is
+  /// sent back.
+  static Lobe drawn(double roughness, double anisotropy, const DrawnOut* all = nullptr);
   double alpha() const { return alpha_; }
   double alpha_along() const { return along_; }
 
@@ -36,17 +38,17 @@ class Lobe {
   };
   Sent sent(double nv) const;
   /// Towards unit `v`, whose z counts as `nv`: a lobe that is drawn out sends otherwise to its sides.
-  Sent sent(const Vec& v, double nv) const { return along_ == alpha_ ? sent(nv) : integrate(v, nv, kDrawnRings, kDrawnSectors); }
+  Sent sent(const Vec& v, double nv) const;
   /// The same by integration, not from the table.
   Sent integrate(double nv, int rings, int sectors) const;
   Sent integrate(const Vec& v, double nv, int rings, int sectors) const;
-  static constexpr int kDrawnRings = 24, kDrawnSectors = 48;
 
  private:
   Lobe() = default;
   double alpha_ = 0, a2_ = 0, along_ = 0;
-  double roughness_ = 0;
+  double roughness_ = 0, anisotropy_ = 0;
   const Widths* among_ = nullptr;
+  const DrawnOut* drawn_ = nullptr;
   std::vector<Sent> table_;  // at nv = least + (1 - least) x^2, x even over [0, 1]
 };
 
@@ -58,6 +60,20 @@ class Widths {
 
  private:
   std::vector<Lobe> at_;  // by roughness from where a lobe is narrowest, closer together there
+};
+
+/// What lobes that are drawn out send back, by their two widths and by the slant and the side from which they are seen.
+class DrawnOut {
+ public:
+  /// Of one lobe, or of every one, where an image gives a roughness or a share of the drawing out from point to point.
+  DrawnOut(double roughness, double anisotropy, int threads) : DrawnOut({roughness}, {anisotropy}, 97, 21, 160, 320, threads) {}
+  explicit DrawnOut(int threads);
+  Lobe::Sent sent(double roughness, double anisotropy, const Vec& v, double nv) const;
+
+ private:
+  DrawnOut(std::vector<double> roughness, std::vector<double> anisotropy, int slants, int sides, int rings, int sectors, int threads);
+  std::size_t widths_, shares_, slants_, sides_;
+  std::vector<Lobe::Sent> at_;  // by roughness, anisotropy, slant and side
 };
 
 /// The layer of fibres that a cloth has over it: a cosine lobe moved by a matrix (Zeltner, Burley and Chiang 2022), by the
