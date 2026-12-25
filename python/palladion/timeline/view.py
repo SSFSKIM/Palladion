@@ -72,7 +72,6 @@ from pathlib import Path
 import numpy as np
 
 from palladion import expr as X
-from palladion import rate as _rate
 from palladion.core import UNPLACED, Camera, ExprPath, Group, Node, Shader, Table
 from palladion.expr.containers import expressions as _exprs, mapped as _mapped
 from palladion.ir.schema_fb import ExprOp, PropertyId

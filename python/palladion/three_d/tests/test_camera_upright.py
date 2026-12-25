@@ -11,7 +11,6 @@ import numpy as np
 import pytest
 
 import palladion as P
-from palladion.ir.diagnostics import DiagnosticError
 from palladion.timeline.tests.test_at_distance import _map, _number, pld_ir  # noqa: F401
 
 from .test_camera_place import D, follow, looking, poses, scene, turned_by  # noqa: F401
