@@ -29,12 +29,13 @@ struct MirrorFrame {  // lens_mirrors.slang's
   SurfaceCamera then[2];
   float depths[3][2];
   float kr, focus, radius;
-  U pad = 0;
+  U things = 0, pad[2]{};
+  float points[8][2];
 };
 struct Push {
   Address shaded = 0, frame = 0, posed = 0, ways = 0;
   U size[2];
-  Address light = 0, place = 0, whose = 0;
+  Address light = 0, place = 0, tint = 0, turn0 = 0, turn1 = 0, whose = 0;
 };
 static_assert(sizeof(Push) == shaders::push::lens_mirrors::g::size);
 
@@ -53,7 +54,9 @@ Fragment plan(std::span<const NodeShape> nodes, const PlanContext&) {
   mirrors.uses = id_step::uses(nodes.front());
   lit_step::uses(mirrors, nodes.front());
   for (const SlotRef& s : {SlotRef::own(Values), SlotRef::own(Poses_), SlotRef::input(kNeed, 0, ViewLists)}) mirrors.uses.push_back({s, Read, cs});
-  for (U k : {MirrorsLight, MirrorsPlace, MirrorsWhose}) mirrors.uses.push_back({out(k), Write, cs});
+  for (U k : {MirrorsTint, MirrorsTurn0, MirrorsTurn1}) mirrors.uses.push_back({out(k), Write, cs});
+  if (lens_things())
+    for (U k : {MirrorsLight, MirrorsPlace, MirrorsWhose}) mirrors.uses.push_back({out(k), Write, cs});
   mirrors.cost = Cost{Cost::Fs::fs(8'000'000'000ull), {}, {{"pixels", Cost::Fs::fs(100'000)}}, 1};
   f.passes = {std::move(addresses), std::move(mirrors)};
   return f;
@@ -96,6 +99,9 @@ void upload(const CpuContext& c) {
   std::ranges::copy(raster_depth(middle), m.depths[0]);
   const Discs lens = *discs_of(middle, f.height);
   m.kr = float(lens.kr), m.focus = float(lens.focus), m.radius = middle.aperture / 2;
+  m.things = lens_things();
+  const auto points = lens_points();
+  for (U k = 0; k < 8; ++k) m.points[k][0] = points[k][0], m.points[k][1] = points[k][1];
   std::memcpy(c.stream[Values].data(), &m, sizeof m);
   put_motions(data, 0, {c.width, c.height}, c.stream[Poses_]);
 }
@@ -109,7 +115,8 @@ void record(RecordContext& c) {
   p.shaded = by.address(SlotRef::own(id_step::kAddresses)) + lit_step::head_words(*c.nodes.front()) * sizeof(Address);
   p.frame = by.address(SlotRef::own(Values)), p.posed = by.address(SlotRef::own(Poses_));
   p.ways = by.address(SlotRef::input(kNeed, 0, ViewLists)) + kAllThings * Address(tiles(c.width)) * tiles(c.height);
-  p.light = by.handle(out(MirrorsLight)), p.place = by.handle(out(MirrorsPlace)), p.whose = by.handle(out(MirrorsWhose));
+  if (lens_things()) p.light = by.handle(out(MirrorsLight)), p.place = by.handle(out(MirrorsPlace)), p.whose = by.handle(out(MirrorsWhose));
+  p.tint = by.handle(out(MirrorsTint)), p.turn0 = by.handle(out(MirrorsTurn0)), p.turn1 = by.handle(out(MirrorsTurn1));
   p.size[0] = c.width, p.size[1] = c.height;
   e->dispatch(images_step::of_frame(c, !data_of(c.frame).view->view3d.images.empty())[1], &p, sizeof p, (c.width + 7) / 8, (c.height + 7) / 8);
   e->end();
@@ -126,7 +133,8 @@ void register_lens_mirrors(Registry& r) {
     c.name = name, c.format = format, c.usage = gpu::kTexSampled | gpu::kTexStorage | gpu::kTexCopySrc;
     return c;
   };
-  require(r.add_form({kLensMirrorsForm, {texture("light", gpu::Format::RGBA16Float), texture("place", gpu::Format::RGBA32Uint), texture("whose", gpu::Format::R32Uint)}, "", false}, &error));
+  require(r.add_form({kLensMirrorsForm, {texture("light", gpu::Format::RGBA16Float), texture("place", gpu::Format::RGBA32Uint), texture("whose", gpu::Format::R32Uint),
+                                         texture("tint", gpu::Format::RGBA16Float), texture("turn", gpu::Format::RGBA16Float), texture("turn 2", gpu::Format::RGBA16Float)}, "", false}, &error));
   NodeKind k = *glass;
   k.id = kLensMirrors;
   k.inputs.at(kNeed).name = "need";
@@ -143,7 +151,7 @@ void register_lens_mirrors(Registry& r) {
   const std::array<std::shared_ptr<const gpu::ShaderModule>, 2> pairs[] = {{module, shaders::lens_mirrors_images()}};
   images_step::with_images(x, pairs);
   x.plan = plan, x.sizes = sizes, x.cpu = upload, x.record = record;
-  x.outputs = [](const SizeContext&) { return std::vector<std::vector<Address>>{{0, 0, 0}}; };
+  x.outputs = [](const SizeContext&) { return std::vector<std::vector<Address>>{{0, 0, 0, 0, 0, 0}}; };
   require(r.add_implementation(std::move(i), &error));
   require(r.prefer(kLensMirrors, gpu::DeviceClass::VulkanCore, {kLensMirrors}, &error));
 }

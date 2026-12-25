@@ -14,13 +14,16 @@
 #include "shade.slang"
 #include "lit.slang"
 #include "view3d/poses.slang"
+#include "common/palladion/disc.slang"
 
 struct MirrorFrame {  // lens_mirrors.cpp's
     SurfaceCamera then[2];  // when the shutter opens and when it closes
     float2 depths[3];       // the raster's depth is x + y / distance: in the middle, then, then
     float kr, focus;        // a disc is kr (1 / distance - focus), px
     float radius;           // of the lens, in the world
-    uint pad;
+    uint things;            // whether what is mirrored of things is looked up too: then the light, where it stands and whose it is are written
+    uint pad[2];
+    float4 points[4];       // two each: of the lens, right and down of a unit disc, about which every k-th place of lens.slang lies
 };
 struct Mirrors {
     Shaded* shaded;
@@ -30,14 +33,25 @@ struct Mirrors {
     uint2 size;
     DescriptorHandle<WTexture2D<float4>> light;  // and how far M or the shutter takes it from its surface, px
     DescriptorHandle<WTexture2D<uint4>> place;   // halves: M by columns; its way from here to where it is when the shutter opens, and when it closes
+    DescriptorHandle<WTexture2D<float4>> tint, turn0, turn1;  // the light itself from the middle of the lens; and how much brighter, or less so, from each of the points
     DescriptorHandle<WTexture2D<uint>> whose;    // the draw, one more, 16 bits up, and the normal; 0: nothing is apart
 };
 [[vk::push_constant]] ConstantBuffer<Mirrors> g;
 
 float brightness(float3 c) { return dot(c, float3(0.2126, 0.7152, 0.0722)); }
 struct Mirrored { float3 light; float near; };
+struct Arrives { float share[9]; float3 about; Opens opens; bool some; };  // of each lamp, and of the sky: what the surface has of them wherever it is seen from
+Arrives arrivesAt(Lit* lit, Scattering s, Arriving arriving) {
+    Arrives o = {};
+    for (uint k = 0; k < min(lit->lamps, 9u); ++k) o.share[k] = arriving.share(k);
+    if ((lit->kinds & 1u << kLampSky) != 0u) {
+        const Round all = arriving.around(lit, s.normal.z);
+        o.about = all.about; o.opens = all.opens; o.some = all.opens.a.x < .997 * kAllOpen;
+    }
+    return o;
+}
 // Of the sky and of the lamps, and one over how far off that stands, a mean by light. What comes from all sides alike stays with the surface.
-Mirrored mirroredBy(Lit* lit, Scattering s, float open, Arriving arriving) {
+Mirrored mirroredBy(Lit* lit, Scattering s, float open, Arrives arrives) {
     Lamp* lamps = (Lamp*)(lit->camera + 1);
     const bool round = (lit->kinds & 1u << kLampSky) != 0u;
     AroundLight* around = (AroundLight*)(lamps + lit->lamps);
@@ -48,11 +62,10 @@ Mirrored mirroredBy(Lit* lit, Scattering s, float open, Arriving arriving) {
     }
     Mirrored o = {};
     if (round) {
-        const Round all = arriving.around(lit, s.normal.z);
         float3 comes = 1.0;
-        if (all.opens.a.x < .997 * kAllOpen) {
-            const float3 goes = s.normal * (2.0 * dot(s.normal, s.toEye)) - s.toEye, eye = all.about * (2.0 * dot(all.about, goes)) - goes;
-            comes = mirroredOpen(s.f0, s.width, mul(openFrame(all.about), eye), all.opens.a, all.opens.b);
+        if (arrives.some) {
+            const float3 goes = s.normal * (2.0 * dot(s.normal, s.toEye)) - s.toEye, eye = arrives.about * (2.0 * dot(arrives.about, goes)) - goes;
+            comes = mirroredOpen(s.f0, s.width, mul(openFrame(arrives.about), eye), arrives.opens.a, arrives.opens.b);
         }
         o.light = skyLight(s, lobe, around->overhead.rgb, around->horizon.rgb, around->ground.rgb).mirrored * comes * open;
     }
@@ -60,7 +73,7 @@ Mirrored mirroredBy(Lit* lit, Scattering s, float open, Arriving arriving) {
     for (uint k = 0; k < lit->lamps; ++k) {
         const LampLight one = lampLight<kLitLamps>(s, lobe, lamps[k]);
         if (one.cosine <= 0.0) continue;
-        const float3 light = one.mirroredPart() * arriving.share(k);
+        const float3 light = one.mirroredPart() * arrives.share[min(k, 8u)];
         o.light += light;
         if (lamps[k].kind == kLampRectangle) near += brightness(light) / max(length(lamps[k].at - s.position), 1e-6);
     }
@@ -95,10 +108,10 @@ float2 solve(float2 u, float2 v, float det, float2 y) { return float2(v.y * y.x 
 void csMirrors(uint3 i : SV_DispatchThreadID) {
     if (any(i.xy >= g.size)) return;
     const int2 p = int2(i.xy);
-    g.light.Store(p, float4(0));
-    g.whose.Store(p, 0u);
+    g.tint.Store(p, float4(0));
     Lit* lit = litOf(g.shaded);
     MirrorFrame* at = g.frame;
+    if (at->things != 0u) { g.light.Store(p, float4(0)); g.whose.Store(p, 0u); }
     if (surfaceCount(lit->surfaces, p) == 0u) return;
     const Surface f = surfaceAt(lit->surfaces, p, 0u);
     if (!f.lit) return;
@@ -115,6 +128,29 @@ void csMirrors(uint3 i : SV_DispatchThreadID) {
     // Where the lobe is wider than the lens looks from the surface, what is mirrored stays with it; and so with what the shutter turns.
     const float wide = max(2.0 * s.width, 1e-5);
     float apart = smoothstep(0.25, 1.0, at->radius / distance / wide);
+    const Arriving arriving = { lit->shares, f, p, leans };
+    const float sees = at->radius / distance / wide;
+    Arrives arrives;
+    Mirrored shows;
+    if (sees > 0.05) {
+        arrives = arrivesAt(lit, s, arriving);
+        shows = mirroredBy(lit, s, open, arrives);
+        const float bright = brightness(shows.light);
+        float turns[8];
+        for (uint k = 0; k < 8u; ++k) {
+            const float2 o = k % 2u == 0u ? at->points[k / 2u].xy : at->points[k / 2u].zw;
+            const float3 eye = camera.origin + (normalize(camera.across) * o.x + normalize(camera.down) * o.y) * at->radius;
+            Scattering then = s;
+            then.toEye = normalize(eye - s.position);
+            then.nv = viewCosine(then.normal, then.toEye);
+            turns[k] = brightness(mirroredBy(lit, then, open, arrives).light) - bright;
+        }
+        const float much = saturate(d.base.a);  // of glass, what its layer has
+        g.tint.Store(p, float4(roundHalf3(shows.light), 1.0));
+        g.turn0.Store(p, float4(turns[0], turns[1], turns[2], turns[3]) * much);
+        g.turn1.Store(p, float4(turns[4], turns[5], turns[6], turns[7]) * much);
+    }
+    if (at->things == 0u) return;
     if (apart <= 0.0 && !moving) return;
 
     const Chunk chunk = chunkOf(g.shaded, f.triangle);
@@ -131,8 +167,7 @@ void csMirrors(uint3 i : SV_DispatchThreadID) {
     const float3 n = b.normal * side, v = to / distance, r = reflect(v, n), flat = b.c / sqrt(b.all);
     if (dot(v, n) > -1e-3) return;  // over its own rim
 
-    const Arriving arriving = { lit->shares, f, p, leans };
-    const Mirrored shows = mirroredBy(lit, s, open, arriving);
+    if (sees <= 0.05) { arrives = arrivesAt(lit, s, arriving); shows = mirroredBy(lit, s, open, arrives); }
     if (brightness(shows.light) < 1e-5) return;
     // A, by the pixel to the right and the one below; B by the lens's point.
     const float3 way = viewWay(camera, px);
@@ -190,7 +225,7 @@ void csMirrors(uint3 i : SV_DispatchThreadID) {
         if (apart <= 0.0) return;
     }
     if (reach < 0.05) return;
-    const float c = at->kr * (1.0 / f.depth - at->focus);
+    const float c = discOf(float2(at->kr, at->focus), f.depth);
     x.x += c; y.y += c;
     g.light.Store(p, float4(roundHalf3(shows.light * apart), reach));
     g.place.Store(p, uint4(packHalf2(x.x, x.y), packHalf2(y.x, y.y), packHalf2(ways[0].x, ways[0].y), packHalf2(ways[1].x, ways[1].y)));
