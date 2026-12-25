@@ -378,6 +378,7 @@ P.run(scene)
 - **`camera.focus`** is what is sharp: an object, which it then follows, or a distance, counted as all are: 24 is where a thing `at_distance(24)` stands, however far the camera has travelled. **`camera.aperture`** is how soft the rest is; 0, as it starts, is all sharp, .1 is gentle, .4 strong, and more so the nearer the focus. In a finished video what the camera moves past also blurs by its movement; a figure that moves by itself stays sharp. `at_distance(d, motion_blur=True)` or `False` says otherwise.
 - **Half-transparent things in the world mix as light does**, so mist or a glass pane looks lighter there than flat. Give it less opacity.
 - Drawings at a distance and 3D solids do not share a scene yet.
+- **Solids have no lens yet**: `camera.aperture` and `.set_blur()` are refused for them. Paint the background soft, or put it on a card and blur that.
 
 ## A scene in 3D
 
