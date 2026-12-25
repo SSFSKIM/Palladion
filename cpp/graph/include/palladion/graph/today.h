@@ -174,6 +174,6 @@ struct WorldInputs {
 /// which changes no hash.
 BuildResult build_today(const scene::FrameDescription& d, const RegistrySnapshot& registry, const TodayRoots& roots = {},
                         std::span<const LayeredStep> layered = {}, std::span<const Params> pictures = {},
-                        const Params* drawn = nullptr, const PassesOf& passes = {}, const WorldInputs* world = nullptr);
+                        std::span<const Params> drawn = {}, const PassesOf& passes = {}, const WorldInputs* world = nullptr);
 
 }  // namespace palladion::graph

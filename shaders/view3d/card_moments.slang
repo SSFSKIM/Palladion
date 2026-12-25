@@ -27,9 +27,14 @@ struct Pixels {
     float3 over;    // of a card that leans: all of it is over this times the cell and 1
     __init(MomentPlace p) {
         if (p.leans) {
-            const float3 x = float3(p.turn.xy, p.bend.x), y = float3(p.turn.zw, p.bend.y), o = float3(p.from, 1.0);
+            const float3 x = float3(p.turn.xy, p.bend.x), y = float3(p.turn.zw, p.bend.y), o = float3(p.from, p.bend.z);
             const float3 a = cross(y, o), b = cross(o, x), c = cross(x, y);  // the inverse's rows
-            const float by = 1.0 / dot(x, a);
+            const float det = dot(x, a);
+            if (det == 0.0) {  // nowhere at that moment
+                across = float4(0), at = float2(0), over = float3(0);
+                return;
+            }
+            const float by = 1.0 / det;
             across = by * float4(a.x, b.x, a.y, b.y), at = by * float2(a.z, b.z), over = by * c;
             return;
         }
@@ -63,13 +68,16 @@ void csCardBins(uint3 t : SV_DispatchThreadID) {
             for (uint n = 0; n < kBends; ++n) {
                 const float4 a = places[n].across;
                 if (card->leans != 0u) {
+                    uint seen = 0u;
                     [ForceUnroll] for (uint c = 0; c < 4u; ++c) {
                         const float2 cell = corner + float2(uint2(c, c >> 1u) & 1u) * size;
                         const float w = dot(places[n].over, float3(cell, 1.0));
-                        if (w <= 1e-3) continue;  // no cell that is drawn: all of those are in front of the camera
+                        if (w <= 1e-3) continue;  // behind the camera
+                        ++seen;
                         const float2 p = (a.xy * cell.x + a.zw * cell.y + places[n].at) / w;
                         lo = min(lo, p - 0.01), hi = max(hi, p + 0.01);
                     }
+                    if (seen != 0u && seen != 4u) lo = float2(0), hi = float2(cards->size);  // it goes on without an end
                     continue;
                 }
                 const float2 mid = corner + 0.5 * size, middle = a.xy * mid.x + a.zw * mid.y + places[n].at;
@@ -81,6 +89,7 @@ void csCardBins(uint3 t : SV_DispatchThreadID) {
                 const uint2 b0 = uint2(ceil(lo)) / 8u, b1 = uint2(hi) / 8u;
                 for (uint v = b0.y; v <= b1.y; ++v)
                     for (uint u = b0.x; u <= b1.x; ++u) {
+                        if (card->cuts != 0u && cardWhole(cards, card->cuts, float2(u, v) * 8.0, float2(u + 1u, v + 1u) * 8.0) == 0u) continue;
                         uint* to = cards->bins + stride * (v * wide + u);
                         if (words > 1u) {
                             InterlockedOr(to[0], 1u << word);
@@ -105,7 +114,7 @@ struct RankPush {
     DescriptorHandle<Texture2D<float2>> layer;  // with `glass`: how near the view's transparent layer is, no more than 0 where there is none
     DescriptorHandle<WTexture2D<uint>> ranks;
     DescriptorHandle<WTexture2D<float4>> front;
-    DescriptorHandle<WTexture2D<uint>> behind;  // the cards that lean behind the two things, a half each; only where some lean
+    DescriptorHandle<WTexture2D<uint2>> behind;  // the planes that lean behind each of the two things; only where some lean
 };
 [[vk::push_constant]] ConstantBuffer<RankPush> g;
 
@@ -148,13 +157,13 @@ uint4 rankPixel(int2 xy, uint view, bool split) {
     uint other = first, underOther = under;
     if (!split && count < 2u) other = second, underOther = underSecond;
     g.ranks.Store(xy, split ? first | second << kRankBits | count << (2u * kRankBits) : other | other << kRankBits | 4u << (2u * kRankBits));
-    if (g.cards->leaningCount != 0u) g.behind.Store(xy, split ? under | underSecond << 16u : underOther | underOther << 16u);
+    if (g.cards->leaningCount != 0u) g.behind.Store(xy, split ? uint2(under, underSecond) : uint2(underOther, underOther));
     return uint4(first, last, under, underLast);
 }
 [shader("compute")]
 [numthreads(16, 16, 1)]
 void csCardRanks(uint3 gid : SV_GroupID, uint3 lid : SV_GroupThreadID, uint lane : SV_GroupIndex) {
-    if (lane == 0u) least = kRankMask, most = 0u, behindSome = 0u, behindAll = 0xffffu;
+    if (lane == 0u) least = kRankMask, most = 0u, behindSome = 0u, behindAll = ~0u;
     GroupMemoryBarrierWithGroupSync();
     const uint2 tiles = (g.size + 15u) / 16u;
     uint2 at = gid.xy;
@@ -179,7 +188,7 @@ void csCardRanks(uint3 gid : SV_GroupID, uint3 lid : SV_GroupThreadID, uint lane
         InterlockedMax(most, r.y);
     }
     GroupMemoryBarrierWithGroupSync();
-    if (lane == 0u) g.cards->spans[g.view * tiles.x * tiles.y + tile] = uint2(least | most << 16u, behindSome | behindAll << 16u);
+    if (lane == 0u) g.cards->spans[g.view * tiles.x * tiles.y + tile] = uint4(least | most << 16u, behindSome, behindAll, 0u);
 }
 [shader("compute")]
 [numthreads(16, 16, 1)]
@@ -219,11 +228,15 @@ void csCardLight(uint3 gid : SV_GroupID, uint3 lid : SV_GroupThreadID) {
             const uint k = bits.next();
             if (k >= until) break;
             CardReader card = CardReader(cards, k);
-            bool open = false;
+            bool open = false, had = false;
+            float4 v = float4(0);
             for (uint i = 0; i < each; ++i) {
                 if (left[i] <= 1.0 / 1024.0) continue;
                 open = true;
-                const float4 v = card.time(cards, xy, (float(i * runs + run) + 0.5) / float(n), still);
+                const float t = (float(i * runs + run) + 0.5) / float(n);
+                if (!card.there(cards, xy, t)) continue;
+                if (!still || !had) v = card.whole(cards, xy, t, still);  // at rest it is the same at all
+                had = true;
                 light += left[i] * v.rgb;
                 left[i] *= 1.0 - v.a;
             }

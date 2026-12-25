@@ -91,6 +91,8 @@ Cells encoded(Cells cells, bool kept);
 
 // The box of all a content shows, in its own space (y up): x0, y0, x1, y1. Nullopt: nothing.
 std::optional<std::array<double, 4>> content_box(const scene::PictureContent& content, const CpuResources& resources);
+// The same of one draw, whatever its colour.
+std::optional<std::array<double, 4>> draw_box(const scene::Draw2& draw, const CpuResources& resources);
 
 // The pixels that the blurred picture of `draw` can show in, x0, y0, x1, y1, of its content alone; nullopt: none.
 std::optional<std::array<double, 4>> picture_box(const scene::Draw2& draw, const scene::Affine2d& px, const CpuResources& resources);

@@ -189,6 +189,20 @@ struct RestNet {
   std::vector<std::uint32_t> triangles;
   Hash hash;
 };
+struct Draw2;
+/// A drawing on a plane seen at an angle, whose draws are laid out anew for each picture (coverage2d plane_draw.h): the
+/// draw as it is there, and a frame at rest that all of its paint is laid out in, `width` by `height` pixels large, y down.
+/// `frame` takes the drawing to that frame; `back` a place of the picture to it, (x, y, 1) times three rows, of which the
+/// third is what the first two are divided by: nowhere counted as less than `least`. `fine`: the most of the frame's pixels
+/// that the shorter side of one of the picture's spans. `shown`: what of the picture the draw shows in: x0, y0, x1, y1.
+struct OnPlane {
+  std::shared_ptr<const Draw2> of;
+  Affine2d frame{1, 0, 0, 1, 0, 0};
+  std::array<double, 9> back{};
+  double least = 0, fine = 1;
+  int width = 0, height = 0;
+  std::array<double, 4> shown{};
+};
 /// A net with its corners' places now. `place` takes these to the draw's geometry, whose transform follows. `hash` is
 /// over all of it (rest.h makes one).
 struct Rest {
@@ -196,6 +210,7 @@ struct Rest {
   std::vector<Vec2> corners;
   Affine2d place{1, 0, 0, 1, 0, 0};
   Hash hash;
+  std::shared_ptr<const OnPlane> plane;  // then it is this, and none of the above but the hash
 };
 
 /// A set of a field: how far each place is from a border, and how wide the edge is there, as channels of a picture of
@@ -493,9 +508,31 @@ struct Run3 {
 std::shared_ptr<const Run3> make_run3(BlockArray<Draw3> draws, BlockArray<Hash> leaves = {}, FrameBlock* block = nullptr,
                                       std::uint64_t serial = 0);
 
-/// An in-world card's content section: its 2D draws in paint order and their hash.
+using MaskKind = schema::MaskKind;
+
+/// A run of a step's draws, or of a card's, [first, last), that shows as one: its picture is faded, blended, clipped and masked whole. A
+/// clip is the first draw of its group, a fill whose paint shows nowhere. A mask is its last draws, from `mask_first` on
+/// (0 without a mask), whose alpha or luminance the group's picture is multiplied by.
+struct DrawGroup {
+  std::uint32_t first = 0, last = 0, mask_first = 0;
+  MaskKind mask = MaskKind::None;
+  bool clipped = false;
+  bool isolate = false;  // its draws blend among themselves alone, though nothing else sets it apart
+  schema::BlendMode blend = schema::BlendMode::Normal;
+  float opacity = 1;
+
+  /// Whether its draws meet nothing but one another before it is laid down. A clip alone does not do that.
+  bool isolated() const {
+    return ir::isolates(isolate, opacity, blend, mask);
+  }
+  bool operator==(const DrawGroup&) const = default;
+};
+
+/// What a card shows: its 2D draws in paint order, their groups, and their hash. It is a sheet of its own: what blends there blends
+/// with what lies below it on the sheet.
 struct CardContent {
   std::vector<Draw2> draws;
+  std::vector<DrawGroup> groups;
   Hash hash;
 };
 
@@ -632,26 +669,6 @@ struct OverlayHeader {
   Affine2d transform{};
   double stroke_scale = 1;
   bool operator==(const OverlayHeader&) const = default;
-};
-
-using MaskKind = schema::MaskKind;
-
-/// A run of a step's draws, [first, last), that shows as one: its picture is faded, blended, clipped and masked whole. A
-/// clip is the first draw of its group, a fill whose paint shows nowhere. A mask is its last draws, from `mask_first` on
-/// (0 without a mask), whose alpha or luminance the group's picture is multiplied by.
-struct DrawGroup {
-  std::uint32_t first = 0, last = 0, mask_first = 0;
-  MaskKind mask = MaskKind::None;
-  bool clipped = false;
-  bool isolate = false;  // its draws blend among themselves alone, though nothing else sets it apart
-  schema::BlendMode blend = schema::BlendMode::Normal;
-  float opacity = 1;
-
-  /// Whether its draws meet nothing but one another before it is laid down. A clip alone does not do that.
-  bool isolated() const {
-    return ir::isolates(isolate, opacity, blend, mask);
-  }
-  bool operator==(const DrawGroup&) const = default;
 };
 
 /// Draws that show as one picture, in a space of their own (y up) that no camera enters: each is Direct, its transform
@@ -804,6 +821,8 @@ struct SeenLayer {
 };
 /// A layer with its hash.
 SeenLayer make_seen_layer(SeenLayer l);
+/// A card's content with its hash.
+std::shared_ptr<const CardContent> make_card_content(std::vector<Draw2> draws, std::vector<DrawGroup> groups = {});
 
 struct FrameDescription {
   std::shared_ptr<const View> view;
@@ -882,6 +901,8 @@ class DescriptionBuilder {
   /// A card and its content, in paint order.
   void card(std::vector<Mat4> plane, schema::RadiometricDomain domain, std::vector<Draw2> content,
             std::uint32_t entity = 0, bool still = false);
+  /// The same with what else a card has given in `card`.
+  void card(Card card, std::vector<Draw2> content, std::vector<DrawGroup> groups = {});
   void density(Density d);
   /// The next layer in the world, from the back, with a content made before (one may stand in many frames).
   void world_layer(SeenLayer l);

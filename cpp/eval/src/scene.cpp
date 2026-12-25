@@ -2746,6 +2746,14 @@ std::array<double, 6> own_then_place(const NodePrep::PaintPrep& use, const Evalu
   return out;
 }
 
+/// Into whose spaces a paint's user and the source or lamp it takes are carried, to lie in one: that of the nearest node
+/// above both. Where they lie on two sheets, each its own, its card's or the scene's (package.fbs SoftPicture).
+std::array<std::uint32_t, 2> sheets_of(const SceneEvaluator::Impl& e, std::uint32_t user, std::uint32_t from, std::int32_t common) {
+  const std::int32_t a = e.nodes[user].card, b = e.nodes[from].card;
+  const auto of = [](std::int32_t node) { return node < 0 ? kWorldFrame : std::uint32_t(node); };
+  return a == b ? std::array{of(common), of(common)} : std::array{of(a), of(b)};
+}
+
 /// The picture as `user` paints with it: how it lies, what fades it, and by how much it is blurred.
 EvaluatedPaint picture_of(const SceneEvaluator::Impl& e, const NodePrep::PaintPrep& use, std::uint32_t user,
                           const StepScene& scene) {
@@ -2788,8 +2796,8 @@ EvaluatedPaint picture_of(const SceneEvaluator::Impl& e, const NodePrep::PaintPr
   if (!use.tinted) g.brightness = light;  // of a tinted one no colour is the source's, and so no light
   g.alpha = (opacity > 0 ? std::min(opacity, 1.0) : 0) * layers;
   if (g.alpha == 0) return g;
-  const std::uint32_t frame = use.common < 0 ? kWorldFrame : std::uint32_t(use.common);
-  const std::array<double, 6> u = affine2(e.relative(scene, user, frame, {})), s = affine2(e.relative(scene, use.source, frame, {}));
+  const auto [its, from] = sheets_of(e, user, use.source, use.common);
+  const std::array<double, 6> u = affine2(e.relative(scene, user, its, {})), s = affine2(e.relative(scene, use.source, from, {}));
   const double det = u[0] * u[3] - u[1] * u[2];
   if (det == 0 || s[0] * s[3] - s[1] * s[2] == 0) return g;  // the one or the other is a line
   // The source's space to the user's, u^-1 s; then the paint's own transform and the use's place.
@@ -2864,10 +2872,11 @@ EvaluatedPaint lit_form(const SceneEvaluator::Impl& e, const NodePrep::PaintPrep
     l.gain = light[P::LightGain][0] * lamp[P::LightGain][0], l.reach = std::max(lamp[P::LampReach][0], 0.0);
     finite = finite && std::isfinite(light[P::LightSoftness][0]) && std::isfinite(lamp[P::LampReach][0]);
     // The lamp and the user under the node above both; then into the user, and into the form's space.
-    const std::uint32_t frame = prep.common < 0 ? kWorldFrame : std::uint32_t(prep.common);
-    const std::array<double, 6> u = affine2(e.relative(scene, user, frame, {})), s = affine2(e.relative(scene, prep.lamp, frame, {}));
+    const auto [its, from] = sheets_of(e, user, prep.lamp, prep.common);
+    const std::array<double, 6> u = affine2(e.relative(scene, user, its, {})), s = affine2(e.relative(scene, prep.lamp, from, {}));
     const double det = u[0] * u[3] - u[1] * u[2];
     if (det == 0) return g;
+    const std::int32_t under = from == kWorldFrame ? -1 : std::int32_t(from);
     const auto into = [&](double x, double y) {
       const double a = (u[3] * x - u[2] * y) / det, b = (u[0] * y - u[1] * x) / det;
       return std::array{(use.place[3] * a - use.place[2] * b) / own, (use.place[0] * b - use.place[1] * a) / own};
@@ -2879,13 +2888,13 @@ EvaluatedPaint lit_form(const SceneEvaluator::Impl& e, const NodePrep::PaintPrep
       const auto& d = lamp[P::Translation];
       const std::int32_t up = e.nodes[prep.lamp].parent;  // in whose coordinates the direction is
       std::array<double, 6> m{1, 0, 0, 1, 0, 0};
-      if (up != prep.common) m = affine2(e.relative(scene, std::uint32_t(up), frame, {}));
+      if (up != under && prep.lamp != from) m = affine2(e.relative(scene, std::uint32_t(up), from, {}));
       const double unit = std::sqrt(std::fabs(m[0] * m[3] - m[1] * m[2])) * shrink;
       const auto to = into(m[0] * d[0] + m[2] * d[1], m[1] * d[0] + m[3] * d[1]);
       l.lamp = {to[0] / unit, to[1] / unit, d[2]};
     } else {
       double height = 0;  // over the frame, by what each node adds in the units of the one above it
-      for (std::int32_t m = std::int32_t(prep.lamp); m != prep.common; m = e.nodes[std::size_t(m)].parent) {
+      for (std::int32_t m = std::int32_t(prep.lamp); m != under; m = e.nodes[std::size_t(m)].parent) {
         const Mat4 local = e.local_of(scene.node(std::uint32_t(m)), std::uint32_t(m), scene.time, {});
         height = height * side(local) + local[14];
       }

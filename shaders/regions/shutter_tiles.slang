@@ -377,8 +377,8 @@ void csKinds(uint3 id : SV_DispatchThreadID) {
             word |= clamp(instantsOver(longest[k], forKinds.p->least), 1u, 255u) << (8u * k);
         }
     }
-    const uint own = forKinds.cards == nullptr ? 0u : forKinds.cards[tile];  // moment_cards.slang's CardWord, whose sixth bit says that they are still
-    const uint cards = (own & 35u) == 35u && (word & 0xffffu) == 0u ? 4u : own & 3u;
+    const uint own = forKinds.cards == nullptr ? 0u : forKinds.cards[tile];  // moment_cards.slang's CardWord, whose sixth bit says that they are still, and the eighteenth that one is cut
+    const uint cards = (own & (35u | 1u << 17u)) == 35u && (word & 0xffffu) == 0u ? 4u : own & 3u;
     if (cards == 1u) word |= kOverCards;
     word |= withCards(kindOf(word, still, alone), cards) << kKindAt;
     forKinds.kinds[tile] = word;

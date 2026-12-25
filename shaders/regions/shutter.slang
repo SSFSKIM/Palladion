@@ -170,7 +170,7 @@ struct CardsRef {
     View views[3];
     // And which of the cards that lean lie behind them; only where some do.
     struct Behind {
-        DescriptorHandle<Texture2D<uint>> of;
+        DescriptorHandle<Texture2D<uint2>> of;
         uint2 pad;
     };
     Behind behind[3];
@@ -188,7 +188,7 @@ uint slotOf(uint view, uint layer, uint whole, uint tile) { return ((layer * 2u 
 uint4 ranksAbout(Cards* cards, uint tile, bool see) {
     const uint2 tiles = g.p->tiles;
     const float2 at = float2(tile % tiles.x, tile / tiles.x);
-    uint4 all_ = uint4(kRankMask, 0u, 0u, 0xffffu);
+    uint4 all_ = uint4(kRankMask, 0u, 0u, ~0u);
     const bool one = (g.kinds[tile] & (kOne | kHeld)) != 0u;  // the first view's, for all of the shutter
     for (uint view = 0; view < (one ? 1u : g.p->views); ++view) {
         const float4 time = g.views[view].time;
@@ -207,9 +207,9 @@ uint4 ranksAbout(Cards* cards, uint tile, bool see) {
                     for (int y = lo.y; y <= hi.y; ++y)
                         for (int x = lo.x; x <= hi.x; ++x) {
                             const uint t = uint(y) * tiles.x + uint(x);
-                            uint2 span = uint2(cards->count | cards->count << 16u, 0u);  // of what was not drawn
+                            uint4 span = uint4(cards->count | cards->count << 16u, uint3(0u));  // of what was not drawn
                             if (view == 0u || (g.kinds[t] & kSecond) != 0u) span = cards->spans[view * tileCount() + t];
-                            all_ = uint4(min(all_.x, span.x & 0xffffu), max(all_.y, span.x >> 16u), all_.z | span.y & 0xffffu, all_.w & span.y >> 16u);
+                            all_ = uint4(min(all_.x, span.x & 0xffffu), max(all_.y, span.x >> 16u), all_.z | span.y, all_.w & span.z);
                         }
                 }
             }
@@ -235,7 +235,7 @@ void csCards(uint3 id : SV_DispatchThreadID) {
     const bool leaning = cards->leaningCount != 0u;
     uint until = leaning ? cards->count : ranks.y, last = ~0u;
     float farthest = 0.0;
-    bool hides = false, among = false, gap = false;
+    bool hides = false, among = false, gap = false, cut = false;
     uint* bins[4];
     [ForceUnroll] for (uint b = 0; b < 4u; ++b) {
         const uint2 at = min(lo / 8u + uint2(b & 1u, b >> 1u), (cards->size - 1u) / 8u);
@@ -248,6 +248,11 @@ void csCards(uint3 id : SV_DispatchThreadID) {
             bits &= bits - 1u;
             if (k >= until) break;
             MomentCard* card = cards->of + k;
+            if (leaning && card->cuts != 0u) {
+                const uint whole = cardWhole(cards, card->cuts, float2(lo), float2(hi));
+                if (whole == 0u) continue;
+                cut = cut || whole == 1u;
+            }
             if (leaning) {
                 const uint own = card->leans;
                 if (own != 0u ? (ranks.w >> (own - 1u) & 1u) != 0u : k >= ranks.y) {  // it lies behind all of the views
@@ -275,9 +280,9 @@ void csCards(uint3 id : SV_DispatchThreadID) {
     // Close together as far as eight go, half as far as a view's instants, of which there are two at least: a line that goes
     // by a pixel is not as sharp as one at rest. What goes faster is a wider smear, which hides wider steps.
     const uint least = uint(clamp(ceil(min(2.0 * farthest / g.p->close, max(float(kMoments), farthest / g.p->apart))), 1.0, 64.0));
-    const uint n = least == 1u ? 1u : 2u << firstbithigh(least - 1u);
+    const uint n = max(least == 1u ? 1u : 2u << firstbithigh(least - 1u), cut ? kMoments : 1u);
     const CardTile kind = among ? CardTile::AMONG : hides ? CardTile::COVER : CardTile::OVER;
-    cards->tiles[tile] = CardWord(kind, n, farthest < kStill, last + 1u).word;
+    cards->tiles[tile] = CardWord(kind, n, farthest < kStill, last + 1u, cut).word;
     if (kind == CardTile::AMONG) return;
     uint place;
     InterlockedAdd(listed[0], 1u, place);
@@ -1048,7 +1053,7 @@ uint instants(uint k, uint tile) { return g.kinds[tile] >> (8u * k) & 0xffu; }
 // The part of the shutter that a view is looked up for in a tile: its own half, or all of it.
 float2 partOf(uint k, uint tile) { return onlyFirst(tile) ? float2(0.0, 1.0) : g.views[k].time.yz; }
 #include "shutter_among.slang"
-bool cardsMove(uint tile) { const CardWord word = CardWord(cardsOf()->tiles[tile]); return word.word != 0u && !word.still(); }
+bool cardsMove(uint tile) { const CardWord word = CardWord(cardsOf()->tiles[tile]); return word.word != 0u && (!word.still() || word.cut()); }
 
 // The whole shutter at once, where one view is enough and all moves as one: an image that moves along a line leaves in a pixel
 // the image's integral along that line, which is a fixed weight for each texel about it. Along the line's longer side a column

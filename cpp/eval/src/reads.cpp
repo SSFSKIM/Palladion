@@ -941,11 +941,12 @@ std::optional<ReadGraph> read_graph(const S::ScenePackage& pkg, const Graph& gra
           waits_for(s, shown(source));
           picture(source);
           const std::int32_t common = common_above(i, source, up);
-          for (std::int32_t m = std::int32_t(i); m != common; m = up(std::uint32_t(m))) wait_place(s, std::uint32_t(m));
+          const auto [own, its] = sheets_of(*comp, i, source, common);
+          for (std::int32_t m = std::int32_t(i); m != own; m = up(std::uint32_t(m))) wait_place(s, std::uint32_t(m));
+          for (std::int32_t m = std::int32_t(source); m != its; m = up(std::uint32_t(m))) wait_place(s, std::uint32_t(m));
           constexpr S::PropertyId fades[] = {S::PropertyId::Opacity, S::PropertyId::Visible, S::PropertyId::LayerOpacity,
                                              S::PropertyId::Brightness};
-          for (std::int32_t m = std::int32_t(source); m != common; m = up(std::uint32_t(m)))
-            wait_place(s, std::uint32_t(m)), wait(s, std::uint32_t(m), fades);
+          for (std::int32_t m = std::int32_t(source); m != common; m = up(std::uint32_t(m))) wait(s, std::uint32_t(m), fades);
           layers(s, i, source);
         }
         if (comp->nodes()->Get(use->node())->kind_type() == S::NodeKind::FieldPaint) {
@@ -968,8 +969,9 @@ std::optional<ReadGraph> read_graph(const S::ScenePackage& pkg, const Graph& gra
             if (lamp >= count) continue;
             wait(s, lamp, kLampProps);
             const std::int32_t common = lit_above(i, lamp, up);
-            for (const std::uint32_t from : {i, lamp})
-              for (std::int32_t m = std::int32_t(from); m != common; m = up(std::uint32_t(m))) wait_place(s, std::uint32_t(m));
+            const auto [own, its] = sheets_of(*comp, i, lamp, common);
+            for (std::int32_t m = std::int32_t(i); m != own; m = up(std::uint32_t(m))) wait_place(s, std::uint32_t(m));
+            for (std::int32_t m = std::int32_t(lamp); m != its; m = up(std::uint32_t(m))) wait_place(s, std::uint32_t(m));
           }
         }
         const std::uint32_t list = stops_of(*comp->nodes()->Get(use->node()));

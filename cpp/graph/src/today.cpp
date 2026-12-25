@@ -164,7 +164,7 @@ bool looked_up(const scene::FrameDescription& d, const TodayRoots& roots) {
 }
 
 BuildResult build_today(const scene::FrameDescription& d, const RegistrySnapshot& registry, const TodayRoots& roots,
-                        std::span<const LayeredStep> layered, std::span<const Params> pictures, const Params* drawn,
+                        std::span<const LayeredStep> layered, std::span<const Params> pictures, std::span<const Params> drawn,
                         const PassesOf& passes, const WorldInputs* world) {
   GraphBuilder b(registry);
   const scene::View& view = *d.view;
@@ -184,7 +184,7 @@ BuildResult build_today(const scene::FrameDescription& d, const RegistrySnapshot
   }
   std::vector<Input> cards;
   for (const Params& p : pictures) cards.push_back(Input::of(b.add("engine.layer2d", p)));
-  if (drawn) cards.push_back(Input::of(b.add("engine.cards2d", *drawn)));
+  for (const Params& p : drawn) cards.push_back(Input::of(b.add("engine.cards2d", p)));
   const bool pair = has3d && views_of(d, roots) == Views::Two;
   const auto params = [&](const scene::ShaderCall& c) { return package_params(c, passes ? passes(c) : ShaderPasses{}); };
   // A texture that a shader makes reads those that others make for it, in the order of its fields.

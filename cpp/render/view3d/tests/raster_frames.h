@@ -441,13 +441,13 @@ inline void build_frame(gpu::Device& d, const std::shared_ptr<const RegistrySnap
     producers.layers = coverage2d::LayerData::make(pictures->contents, layers);
     producers.drawn = pictures->drawn;
   }
-  const auto drawn = producers.drawn ? std::optional(producers.drawn->params()) : std::nullopt;
+  const auto drawn = producers.drawn ? producers.drawn->params() : std::vector<Params>{};
   producers.view = std::make_shared<const FrameData>(desc, *settings, resources, store, std::vector<loop::ResidentRequest>{}, pictures);
   if (ask.two_views) producers.shutter = std::make_shared<const ShutterData>(producers.view, ask.wide);
   TodayRoots roots{{kind_of(ask.form)}, false, ask.ids, ask.two_views};
   roots.lit = ask.lit;
   if (ask.two_views && ask.wide && shutter_draws(*desc, ask.width, ask.height)) roots.wide = {ask.width + 2 * producers.shutter->margin, ask.height + 2 * producers.shutter->margin};
-  f.built = build_today(*desc, *reg, roots, {}, kept, drawn ? &*drawn : nullptr);
+  f.built = build_today(*desc, *reg, roots, {}, kept, drawn);
   ASSERT_TRUE(f.built.graph) << f.built.errors.at(0).message;
   producers.expressions = exprnodes::FrameData::make(*desc, exprnodes::Package::open(resources, exprnodes::surfaces_of({&desc, 1})));
   f.data = std::make_shared<const regions::FrameContext>(desc, *settings, resources, producers);

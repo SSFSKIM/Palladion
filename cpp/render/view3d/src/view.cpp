@@ -1832,7 +1832,7 @@ void record_addresses(RecordContext& c, gpu::Pipeline* pipeline, bool lit, bool 
     const std::size_t kept = f.pictures->layers.names.size();
     for (std::size_t i = 0; i < kept; ++i) put(addr(use[i]));
     if (f.pictures->drawn)
-      for (const auto& own : f.pictures->drawn->laid()) put(addr(use[kept]) + own.first);
+      for (const auto& own : f.pictures->drawn->laid()) put(addr(use[kept + own.maker]) + own.first);
     put(6), put(0), put(0), put(bin_words(f) | Bytes(f.pictures->ordered ? f.pictures->upright : 0) << 32);  // six vertices, no run yet; the bins' address comes with them
   }
   const abi::Addresses push{row.address, addr(0), U(row.bytes.size() / sizeof(Bytes)), 0};

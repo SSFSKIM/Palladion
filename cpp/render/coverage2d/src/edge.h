@@ -15,6 +15,6 @@ struct PlacedGrain {
   float strength = 0;
 };
 PlacedGrain place_grain(const scene::Grain& grain, const scene::Affine2d& px, const CpuResources& resources, SoftStore& store,
-                        std::vector<PlacedPicture>& pictures);
+                        std::vector<PlacedPicture>& pictures, bool leans = false);
 
 }  // namespace palladion::render::coverage2d

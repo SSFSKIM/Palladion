@@ -876,7 +876,7 @@ void record(RecordContext& c, const Member& member, std::span<const Placed> orde
     const std::size_t kept = pictures->layers.names.size();
     for (std::size_t i = 0; i < kept; ++i) products.push_back(product(i));
     if (pictures->drawn)
-      for (const auto& drawn : pictures->drawn->laid()) products.push_back(product(kept) + drawn.first);
+      for (const auto& drawn : pictures->drawn->laid()) products.push_back(product(kept + drawn.maker) + drawn.first);
     const float ranges[] = {depth_range(c.frame, part(0, steps).step), depth_range(c.frame, part(1, steps).step)};
     moment_step::record_addresses(*e, c.pipelines[card_first + moment_step::WriteAddresses], c.table(*e), *pictures, cards_shape, slots, products, ranges);
     e->end();

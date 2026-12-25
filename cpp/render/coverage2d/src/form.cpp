@@ -115,7 +115,7 @@ Paint paint_form(const scene::Draw2& d, const Affine2d& px, int width, int heigh
   double far = 0;  // the longest way to a stroke's middle, in pixels
   if (!f.strokes.is_zero() && f.stroke_reach > 0) {
     if (!store.images().extent({f.strokes, f.strokes_u, f.strokes_v}, resources).opaque) throw std::invalid_argument("coverage2d: strokes' numbers in an image with alpha");
-    if (auto of = place_image({f.strokes, f.strokes_u, f.strokes_v}, false, after(net ? net->frame : px, f.strokes_place), resources, store.images())) {
+    if (auto of = place_image({f.strokes, f.strokes_u, f.strokes_v}, false, after(net ? net->frame : px, f.strokes_place), resources, store.images(), net && net->leans)) {
       w[FORM_STROKES] = 1 + uint32_t(to.pictures.size() * (PICTURE_WORDS / 4));
       to.pictures.push_back(std::move(*of));
       const Affine2d& m = net ? net->frame : px;
@@ -140,7 +140,7 @@ Paint paint_form(const scene::Draw2& d, const Affine2d& px, int width, int heigh
     const auto [x0, y0, x1, y1] = cells_over(s);
     return size_t(x1 - x0 + 1 + 2 * more) * size_t(y1 - y0 + 1 + 2 * more) * std::max<size_t>(pieces.size(), 1);
   };
-  while (shift < 8 && (many(shift, 0) > 16384 || many(shift, reach_of(shift)) > 1 << 17)) ++shift;
+  while (shift < (net && net->leans ? 16 : 8) && (many(shift, 0) > 16384 || many(shift, reach_of(shift)) > 1 << 17)) ++shift;
   const auto [x0, y0, x1, y1] = cells_over(shift);
   const int reach = reach_of(shift), cell = 1 << shift;
   const int columns = x1 - x0 + 1, rows = y1 - y0 + 1, wide = columns + 2 * reach, tall = rows + 2 * reach;
@@ -216,7 +216,7 @@ Paint paint_form(const scene::Draw2& d, const Affine2d& px, int width, int heigh
     w.resize(at + PIECE_WORDS);
     w[at + PIECE_SHAPE] = uint32_t(s.shape);
     if (s.shape == Shape::Picture) {
-      auto of = place_numbers(s.picture, s.channel, scene::FieldSet::kNone, s.width, s.height, after(net ? net->frame : placed, s.place), resources);
+      auto of = place_numbers(s.picture, s.channel, scene::FieldSet::kNone, s.width, s.height, after(net && (net->within || !net->leans) ? net->frame : placed, s.place), resources);
       if (!of) return fail();
       w[at + PIECE_FROM] = uint32_t(to.pictures.size() * (PICTURE_WORDS / 4));
       real(at + PIECE_FROM + 2, s.from[2] + s.low), real(at + PIECE_FROM + 3, (s.high - s.low) * kWholeCell);

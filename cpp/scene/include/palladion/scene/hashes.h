@@ -44,6 +44,7 @@ inline constexpr std::string_view kSoftPictureDomain = "palladion.scene.soft-pic
 inline constexpr std::string_view kDraw3Domain = "palladion.scene.draw3.v2";
 inline constexpr std::string_view kRun3Domain = "palladion.scene.run3.v1";
 inline constexpr std::string_view kCardContentDomain = "palladion.scene.card-content.v3";
+inline constexpr std::string_view kCardGroupsDomain = "palladion.scene.card-groups.v1";
 inline constexpr std::string_view kCardDomain = "palladion.scene.card.v1";
 inline constexpr std::string_view kViewDomain = "palladion.scene.view.v1";
 inline constexpr std::string_view kScene3Domain = "palladion.scene.scene3.v3";
@@ -167,8 +168,9 @@ void put_draw3(const Draw3& d, std::uint8_t* out);
 /// H("palladion.scene.run3.v1", vec(draw's hash)), as stored.
 Hash run3_hash(std::span<const Hash> draws, Bytes* preimage = nullptr);
 
-/// L2("palladion.scene.card-content.v3", Q(its records in paint order)).
-Hash card_content_hash(std::span<const Draw2> draws, Bytes* preimage = nullptr);
+/// L2("palladion.scene.card-content.v3", Q(its records in paint order)); with groups,
+/// H("palladion.scene.card-groups.v1", vec(the groups as an overlay step's), that).
+Hash card_content_hash(std::span<const Draw2> draws, std::span<const DrawGroup> groups = {}, Bytes* preimage = nullptr);
 
 /// H("palladion.scene.card.v1", vec(f32x16 plane), u8 domain, content), and u8 1 where it is `still`; the content's hash as
 /// stored.

@@ -41,7 +41,7 @@
 # C12 densities read (schema 60): a snapshot of a scene with light or mist in its air is refused; of those only their light's
 # colour and strength vary beside their place.
 # N6 read (schema 58): a snapshot of a scene whose surface wears a shader is refused, as one with an effect is.
-frame_snapshot.cpp	8753d7866054c4771374ad4f76d79017
+frame_snapshot.cpp	d5af1f714f8cd9ae6fa4af1bf9844d67
 static_path.cpp	32b710b321900c1ffd2a803621eaf6c6
 read_dependencies	91141994ac665c0e703df85f0e8bd462
 # The 47th: the read graph and what varies are flat lists, with #811's gradient steps in them; what a step waits
@@ -63,7 +63,7 @@ facts_through_reads	96f52c4618a2869465d7f670be122c69
 # presence take the same through EdgePrep::each_value).
 # N6 (schema 58): and for the moment along the samples of the fields that shader reads (SampledField's SampleTime), by the
 # same list (NodePrep::shader_values, given_by).
-read_graph	22f980ce934b43d15584ecde121c01dc
+read_graph	ad8ae6f2c15962bd494c465269d288dc
 point_frames	9627fd6f8811129b3784611e7effeac3
 subtree_box(EvaluatedScene)	1a33b383abfb847ead869417addcf422
 subtree_box(StepScene)	fb6c19dfc26c26fb87a05bdbcd939e1b

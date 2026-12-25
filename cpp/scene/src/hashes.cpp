@@ -176,9 +176,13 @@ Hash run3_hash(std::span<const Hash> draws, Bytes* preimage) {
   return e.done();
 }
 
-Hash card_content_hash(std::span<const Draw2> draws, Bytes* preimage) {
-  return draw2_list_hash(kCardContentDomain, draws.size(),
-                         [&](std::size_t r, std::uint8_t* out) { return encode_draw2(draws[r], out); }, preimage);
+Hash card_content_hash(std::span<const Draw2> draws, std::span<const DrawGroup> groups, Bytes* preimage) {
+  const Hash list = draw2_list_hash(kCardContentDomain, draws.size(), [&](std::size_t r, std::uint8_t* out) { return encode_draw2(draws[r], out); },
+                                    groups.empty() ? preimage : nullptr);
+  if (groups.empty()) return list;
+  Encoder e(kCardGroupsDomain, preimage);
+  groups_parts(e, groups);
+  return e.hash(list).done();
 }
 
 Hash card_leaf(const Card& c, Bytes* preimage) {
