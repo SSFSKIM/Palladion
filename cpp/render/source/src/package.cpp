@@ -99,7 +99,8 @@ Blur blur_of(const graph::ResolvedPreset& preset, const graph::RegistrySnapshot&
 // Rays ask at every eighth of the shutter, and where a thing stands there two moments tell; not what shape it has. A small lit
 // surface that changes its shape is worked out at every step, then, and has as many structures for rays. A dense one shows its two
 // shapes, each for half of the shutter: at every step, 3.8 million triangles are 48 of a frame's 66 ms, and some 6 GB. Its light, which
-// both views take as it is at one step, is the mean of the two moments': a lantern on a ship goes a pixel or two meanwhile.
+// both views take as it is at one step, is the mean of all steps': a lantern on a ship goes a pixel or two meanwhile, and a flash
+// may be over between the two moments.
 constexpr std::uint64_t kDense = std::uint64_t(1) << 17;  // points of all that change, in a frame
 
 static std::uint64_t changing_points(const scene::FrameDescription& d) {
@@ -126,8 +127,12 @@ std::shared_ptr<const scene::FrameDescription> Describer::at_two(std::int64_t fr
   if (changes || (!still && (two->around || shadows::shadowed(*two) || view3d::needs_lit(*two->scene3)))) {
     const std::uint64_t points = changing_points(*two);
     if (!blur.lit || (points ? points < kDense : changes)) return nullptr;
+    if (points) {
+      const auto every = worker_.describe(frame, blur.shutter, later, keeps(blur));
+      if (!every || later.has_errors()) return nullptr;
+      two = scene::with_still_light(*two, *every);
+    }
   }
-  if (changes) two = scene::with_still_light(*two);
   auto steps = scene::overlay_moments(*two, double(blur.size[1]) / two->view->frame_size[1], [&](const ir::Hash& path) {
     const auto [at, is_new] = extents_.try_emplace(path);
     if (is_new) at->second = scene::path_extent(resources_of(scene_)(path));

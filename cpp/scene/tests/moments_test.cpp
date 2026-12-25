@@ -250,44 +250,62 @@ TEST(Between, AMiddleStepHasWhatLiesBetween) {
   EXPECT_NE(three->digest, two->digest);
 }
 
-// A light that changes between a frame's two moments, as one that holds still: each colour weighs by how much of it there is, a
-// sun that turns stands halfway, and a panel that is out at one of them stands where it shines.
-TEST(StillLight, IsTheMeanOfTheTwoMoments) {
+// The light of a frame at two moments, held still at its mean over eight steps: each colour weighs by how much of it there is, a
+// sun that turns stands halfway, and a lamp that is out at both moments stands where it shines, seen from the frame's own origin.
+TEST(StillLight, IsTheMeanOfEveryStep) {
   const auto turned = [](double a, float x) {
     const float c = float(std::cos(a)), s = float(std::sin(a));
     return Mat4{c, s, 0, 0, -s, c, 0, 0, 0, 0, 1, 0, x, 0, 3, 1};
   };
-  DescriptionBuilder b;
-  b.view(View{});
-  Draw3 still;
-  still.mesh.bytes[0] = 1, still.model = {Mat4{1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1}};
-  b.draw3(still);
-  Lamp sun{.value = {{{{1, 0, 0}, {}, {1, 0, 0}, 1}, {{0, 1, 0}, {}, {0, 1, 0}, 3}}, {0, 1}}};
-  Lamp panel{.kind = schema::LightKind::Rectangle, .angular_size = 0, .width = 1, .height = 2};
-  Lamp flash = panel;
-  panel.value = {{{{}, turned(0, 2), {1, 1, 1}, 4}, {{}, turned(1, 4), {1, 1, 1}, 4}}, {0, 1}};
-  flash.value = {{{}, {{}, turned(.3, 5), {1, .5f, 0}, 10}}, {0, 1}};
-  Lamp steady{.value = {{{{0, 0, 1}, {}, {1, 1, 1}, 5}}, {}}};
-  for (const Lamp& l : {sun, panel, flash, steady}) b.lamp(l);
-  b.sky({{{{1, 0, 0}, {2, 0, 0}, {3, 0, 0}}, {{3, 0, 0}, {4, 0, 0}, {5, 0, 0}}}, {0, 1}});
-  b.fill({{{{1, 1, 1}, {1, 0, 0}}, {{3, 3, 3}, {0, 0, 1}}}, {0, 1}});
-  const auto two = b.finish();
-  ASSERT_EQ(light_steps(*two->scene3), 2u);
-  const auto one = with_still_light(*two);
+  struct Of {
+    Within<LampValue> sun, panel, flash;
+    Within<SkyValue> sky;
+    Within<FillValue> fill;
+    Vec3d origin;
+  };
+  const auto frame = [&](const Of& of) {
+    DescriptionBuilder b;
+    b.view(View{}), b.origin(of.origin);
+    Draw3 still;
+    still.mesh.bytes[0] = 1, still.model = {Mat4{1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1}};
+    b.draw3(still);
+    b.lamp({.value = of.sun});
+    b.lamp({.kind = schema::LightKind::Rectangle, .angular_size = 0, .width = 1, .height = 2, .value = of.panel});
+    b.lamp({.kind = schema::LightKind::Rectangle, .angular_size = 0, .width = 1, .height = 2, .value = of.flash});
+    b.lamp({.value = {{{{0, 0, 1}, {}, {1, 1, 1}, 5}}, {}}});
+    b.sky(of.sky), b.fill(of.fill);
+    return b.finish();
+  };
+  const LampValue east{{1, 0, 0}, {}, {1, 0, 0}, 1}, north{{0, 1, 0}, {}, {0, 1, 0}, 3};
+  // The flash burns at the fourth of the eight steps alone, which neither moment sees.
+  const auto two = frame({.sun = {{east, north}, {0, 1}},
+                          .panel = {{{{}, turned(0, 2), {1, 1, 1}, 4}, {{}, turned(1, 4), {1, 1, 1}, 4}}, {0, 1}},
+                          .flash = {{{}}, {}},
+                          .sky = {{{{1, 0, 0}, {2, 0, 0}, {3, 0, 0}}}, {}},
+                          .fill = {{{{1, 1, 1}, {1, 0, 0}}, {{3, 3, 3}, {0, 0, 1}}}, {0, 1}},
+                          .origin = {10, 0, 0}});
+  const auto every = frame({.sun = {{east, north}, {0, 0, 0, 0, 1, 1, 1, 1}},
+                            .panel = {{{{}, turned(-.25, 1.5f), {1, 1, 1}, 4}, {{}, turned(1.25, 4.5f), {1, 1, 1}, 4}}, {0, 0, 0, 0, 1, 1, 1, 1}},
+                            .flash = {{{}, {{}, turned(.3, 5), {1, .5f, 0}, 80}}, {0, 0, 0, 1, 0, 0, 0, 0}},
+                            .sky = {{{{1, 0, 0}, {2, 0, 0}, {3, 0, 0}}, {{9, 0, 0}, {10, 0, 0}, {11, 0, 0}}}, {0, 0, 0, 1, 0, 0, 0, 0}},
+                            .fill = {{{{1, 1, 1}, {1, 0, 0}}, {{3, 3, 3}, {0, 0, 1}}}, {0, 0, 0, 0, 1, 1, 1, 1}},
+                            .origin = {12, 0, 0}});
+  const auto one = with_still_light(*two, *every);
   const Scene3& s = *one->scene3;
   EXPECT_EQ(light_steps(s), 1u);
-  const LampValue& sun_is = s.lamps[0].value.at(0);
+  const LampValue& sun = s.lamps[0].value.at(0);
   const float half = float(std::sqrt(.5));
-  for (int k = 0; k < 3; ++k) EXPECT_NEAR(sun_is.direction[k], (Vec3{half, half, 0})[k], 1e-6);
-  EXPECT_EQ(sun_is.strength, 2);
-  EXPECT_EQ(sun_is.color, (Vec3{.25f, .75f, 0}));
-  const LampValue& panel_is = s.lamps[1].value.at(0);
-  for (int k = 0; k < 16; ++k) EXPECT_NEAR(panel_is.place[k], turned(.5, 3)[k], 1e-6) << k;
-  EXPECT_TRUE(ir::square_panel(panel_is.place));
-  const LampValue& flash_is = s.lamps[2].value.at(0);
-  EXPECT_EQ(flash_is.place, turned(.3, 5));
-  EXPECT_EQ(flash_is.color, (Vec3{1, .5f, 0}));
-  EXPECT_EQ(flash_is.strength, 5);
+  for (std::size_t k = 0; k < 3; ++k) EXPECT_NEAR(sun.direction[k], (Vec3{half, half, 0})[k], 1e-6);
+  EXPECT_EQ(sun.strength, 2);
+  EXPECT_EQ(sun.color, (Vec3{.25f, .75f, 0}));
+  const LampValue& panel = s.lamps[1].value.at(0);
+  for (std::size_t k = 0; k < 16; ++k) EXPECT_NEAR(panel.place[k], turned(.5, 3)[k], 1e-6) << k;
+  EXPECT_TRUE(ir::square_panel(panel.place));
+  EXPECT_EQ(panel.strength, 4);
+  const LampValue& flash = s.lamps[2].value.at(0);
+  EXPECT_EQ(flash.place, turned(.3, 7)) << "2 further from an origin that is 2 behind";
+  EXPECT_EQ(flash.color, (Vec3{1, .5f, 0}));
+  EXPECT_EQ(flash.strength, 10);
   EXPECT_TRUE(ir::same_light(s.lamps[3].value.at(0), two->scene3->lamps[3].value.at(0)));
   EXPECT_EQ(s.sky.at(0).overhead, (Vec3{2, 0, 0}));
   EXPECT_EQ(s.sky.at(0).ground, (Vec3{4, 0, 0}));
@@ -295,7 +313,7 @@ TEST(StillLight, IsTheMeanOfTheTwoMoments) {
   EXPECT_EQ(s.fill.at(0).lean, (Vec3{.25f, 0, .75f}));
   EXPECT_EQ(s.hash, scene3_hash(s));
   EXPECT_NE(one->digest, two->digest);
-  EXPECT_EQ(with_still_light(*one)->digest, one->digest) << "one that holds still is as it was";
+  EXPECT_EQ(with_still_light(*one, *one)->digest, one->digest) << "one that holds still is as it was";
 }
 
 }  // namespace
