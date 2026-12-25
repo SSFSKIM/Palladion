@@ -53,5 +53,7 @@
 #     ShaderFieldType.Field1 to Field3), and columns of 16-bit floats (ColumnData.halves).
 #     A formula reads one (ExprOp.Field).
 # 60: light and mist in the air of a 3D scene: Density with its DensityKind, and Strength.
-version = 60
-fingerprint = "5c01e6f5ed8507844ad946f8977fdbe1ae0b0fc6f400638c99f79791aa0c311d"
+# 61: one scale from value to colour: ColorScale with its ScaleRange and ScaleSpacing, ExprOp.ScaleColor, ColorBy.scale. And
+#     chance in a formula: ExprOp.Random.
+version = 61
+fingerprint = "0d855999f7da5907b1e82d200289737cbb5411d5f401bc880ca17a76376382e1"

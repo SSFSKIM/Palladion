@@ -170,6 +170,7 @@ TEST(Derivatives, EachOperationAgreesWithFiniteDifferences) {
   std::mt19937_64 rng(7);
   for (const OpRow& row : op_table()) {
     if (row.flags & (kLeaf | kLoop | kResource)) continue;  // Sampled: sampled_test's own
+    if (row.op == ExprOp::Random) continue;  // steps where nothing says so: scales_test's own
     if (row.operands[0] == Operand::Bool && row.op != ExprOp::Select) continue;  // logic: no derivative
     Builder b;
     const E u = b.param(0), v = b.param(1);

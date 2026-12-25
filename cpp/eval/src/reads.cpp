@@ -928,6 +928,7 @@ std::optional<ReadGraph> read_graph(const S::ScenePackage& pkg, const Graph& gra
             if (comp->nodes()->Get(c)->kind_as_ShaderValue()) waits_for(gradient(i), prop(c, S::PropertyId::ShaderElement));
         for (const std::uint32_t f : fields_of(*comp, shader)) waits_for(gradient(i), prop(f, S::PropertyId::SampleTime));
       }
+      if (const std::uint32_t scale = scale_of(*comp->nodes()->Get(i)); scale < count) waits_for(gradient(i), prop(scale, S::PropertyId::ScaleRange));
       for (const S::PaintUse* use : paint_uses(*comp->nodes()->Get(i))) {
         if (use->node() >= count) continue;  // validation refuses it
         if (comp->nodes()->Get(use->node())->kind_as_ImagePaint() || comp->nodes()->Get(use->node())->kind_as_SoftPicture())

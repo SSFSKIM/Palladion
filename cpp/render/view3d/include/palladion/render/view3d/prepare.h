@@ -25,14 +25,15 @@ inline constexpr std::uint32_t kMaxLights = ir::kMostLamps;
 inline constexpr std::uint32_t kFlagTranslucent = 1, kFlagDisplay = 2, kFlagGlass = 256, kFlagDoubleSided = 512;
 // Of a draw's flags beside a chunk's run (abi::kRunFrom), which has no first entry.
 inline constexpr std::uint32_t kFlagColoured = 1u << 10;
-// Whether its entries say more than its images: lines, a colour at each corner, or a number there that its colour follows (ImageHead).
+// Whether its entries say more than its images: lines, a colour at each corner, a number there that its colour follows, or a
+// scale that its colour comes from (ImageHead).
 inline constexpr std::uint32_t kFlagMore = 1u << 11;
 // Between the first two and the others, a bit for each kind of image on the surface (schema::SurfaceMapKind); above all, the first of its entries.
 inline constexpr std::uint32_t kImageKindsFrom = 2, kFirstImageFrom = 12;
 // Of a look without entries, whose first one has that place: a package's shader gives its material (images.slang, wearsShader).
 inline constexpr std::uint32_t kWearsShader = 1u << kFirstImageFrom;
 inline bool says_more(const scene::Draw3& d) {
-  return d.lines || d.vertex_colors || (d.color_by && d.color_by->value > schema::SurfaceValue::Z);
+  return d.lines || d.vertex_colors || (d.color_by && (d.color_by->scale || d.color_by->value > schema::SurfaceValue::Z));
 }
 static_assert(kImageKindsFrom + std::uint32_t(schema::SurfaceMapKind::MAX) < 8);
 
@@ -210,7 +211,7 @@ struct PreparedView {
   std::vector<std::uint32_t> display;  // a bit for each draw, the cards' too, and for the air's
 
   // Per entry of `steps`: one that is nobody's, so that 0 names none; every card's, and the air's; every card's depth plane, each visible
-  // glyph's map, the colours of the surfaces coloured by value, each list once, and the images on surfaces (abi.h,
+  // glyph's map, the colours of the surfaces coloured by value, each list once and after them the scales' likewise, and the images on surfaces (abi.h,
   // SurfaceImage), kImagesARecord to a record.
   std::uint32_t record_count = 0;
   std::vector<DrawRecord> records;
@@ -221,6 +222,7 @@ struct PreparedView {
   // corners' coordinates lie, only what reads the frame's content on the device knows: FrameData::put_images.
   struct Images {
     std::uint32_t draw, first;
+    std::uint32_t scale;  // the first record of its scale's colours (scene::scale_list, four entries to a record), or 0
   };
   std::vector<Images> images;
 

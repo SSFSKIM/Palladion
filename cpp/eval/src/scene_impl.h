@@ -487,6 +487,12 @@ struct NodePrep : SourcePrep {
     std::vector<std::pair<float, std::array<float, 3>>> stops;  // place, sRGB-encoded colour
     S::Interpolation interpolation = S::Interpolation::OkLab;
     std::shared_ptr<const Program> formula;  // over (u, v), of SurfaceValue::Formula
+    /// Of a ColorScale: `low` and `high` are then its ScaleRange now, by NodePrep::shader_values.
+    struct Scale {
+      bool ratio = false;
+      std::optional<std::array<float, 3>> none;  // sRGB-encoded, of what has no value; nothing for the surface's own
+    };
+    std::optional<Scale> scale;
   };
   std::shared_ptr<const ColorByPrep> color_by;
   bool vertex_colors = false;  // its mesh has a colour at each vertex
@@ -611,7 +617,8 @@ struct NodePrep : SourcePrep {
   std::shared_ptr<const EdgePrep> edge;  // a path's
   float cut = 0;
   /// The Shader node of its material (package.fbs Surface.shader), and what it is given: the ShaderValue nodes of that and of
-  /// those whose textures it reads, and the SampledField nodes they read, ascending.
+  /// those whose textures it reads, and the SampledField nodes they read, ascending. Of a surface coloured by a scale the
+  /// ColorScale alone.
   std::int32_t shader = -1;
   std::vector<std::uint32_t> shader_values;
   /// The net that a RestMesh has at rest, in its package's resources; its corners now are its geometry's points.
@@ -622,7 +629,7 @@ struct NodePrep : SourcePrep {
            any_source([](const SourcePrep& s) { return s.grain_rest != 0xFFFFFFFFu; });
   }
   bool uses_paint() const {
-    return shader >= 0 || edge || any_paint([](const PaintPrep&) { return true; });
+    return !shader_values.empty() || shader >= 0 || edge || any_paint([](const PaintPrep&) { return true; });
   }
   /// Each of its own paints, and each that an alternate has in place of one.
   template <class F>
@@ -1090,7 +1097,10 @@ struct SceneEvaluator::Impl {
   bool densities = false;
   /// A surface's material is a shader's, which none holds either.
   bool materials = false;
-  bool has_snapshots() const { return !pictures && !effects && !materials && !rows && !densities; }
+  /// It has a ColorScale, whose colours on a surface none holds either; and one of which some value has no colour, so that a
+  /// colour that is no number is one that nothing is painted in.
+  bool scales = false, colourless = false;
+  bool has_snapshots() const { return !pictures && !effects && !materials && !rows && !densities && !scales; }
   /// The nodes with entries (package.fbs Node.world), and per entry how it is laid out (LayoutMemo), at entry_at[layer] on.
   /// `in_world`: an entry stands in the world, so the camera is asked for its pose and its lens.
   std::vector<LayerPrep> layers;

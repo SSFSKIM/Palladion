@@ -213,6 +213,11 @@ std::vector<OpCase> op_cases() {
        [](pe::Builder& b, E x) { return b.op(pe::ExprOp::Mod, 2.0 * x + 0.1, b.constant(-0.45)); }},
       {"Mod-varying-divisor", -1, 1,
        [](pe::Builder& b, E x) { return b.op(pe::ExprOp::Mod, x + 2.0, 0.6 + 0.3 * pe::sin(2.0 * x)); }},
+      {"Random", -1, 1,
+       [](pe::Builder& b, E x) {
+         const E n[3] = {pe::floor(6.0 * x + 0.25), b.constant(-3), b.constant(5e9)};
+         return b.random(7, {n, 1}) + b.random(0xDEADBEEF, {n, 3}) * x;
+       }},
       {"Min", -1, 1, [](pe::Builder&, E x) { return pe::min(x, 0.3 - x * x); }},
       {"Max", -2, 2, [](pe::Builder&, E x) { return pe::max(pe::sin(3.0 * x), pe::cos(2.0 * x)); }},
       {"Lt", -1, 1, [](pe::Builder&, E x) { return pe::select(pe::lt(x, x * x - 0.2), pe::sin(x), pe::cos(x)); }},
@@ -290,7 +295,7 @@ TEST_P(Evaluators, EveryOperationWithinTolerance) {
              std::string("{\"evaluator\":\"") + name(GetParam()) + "\",\"op\":\"" + c.id + "\",\"result\":" + r.json() + "}");
   }
   for (const pe::OpRow& row : pe::op_table())
-    if (row.op != pe::ExprOp::Time && !(row.flags & (pe::kOfRow | pe::kOfGrid)))
+    if (row.op != pe::ExprOp::Time && !(row.flags & (pe::kOfRow | pe::kOfGrid)) && row.op != pe::ExprOp::ScaleColor)
       EXPECT_TRUE(covered[row.op]) << "no GPU case uses " << row.name;
 }
 

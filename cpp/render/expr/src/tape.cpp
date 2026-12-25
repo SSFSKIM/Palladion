@@ -87,6 +87,11 @@ struct Compiler {
           for (int k = 0; k < 3; ++k)
             if (ops[k] != kNone) *regs[k] = operand(s, ops[k]);
           if (n.op == ExprOp::Sampled) i.b = kColumnHeader * L.column_of[x];  // from the first header on
+          if (n.op == ExprOp::Random) {
+            for (int k = 0; k < 3; ++k)
+              if (*regs[k] < 0) emit({TapeOp::Const, 0, *regs[k] = fresh()});
+            i.a = n.index << 16, i.b = n.index & 0xFFFF0000u;  // the seed, above their registers
+          }
           i.dst = vreg[s][x] = fresh();
           emit(i);
         }
@@ -215,7 +220,8 @@ std::optional<Tape> compile_tape(const Lowered& L, std::string& error) {
                               : i.dst >= 0        ? static_cast<std::uint32_t>(phys[i.dst])
                                                   : 0;
     const std::uint32_t b = i.b + (i.op == static_cast<TapeOp>(ExprOp::Sampled) ? t.headers() : 0);
-    auto field = [&](int reg, std::uint32_t literal) { return reg >= 0 ? static_cast<std::uint32_t>(phys[reg]) : literal; };
+    const std::uint32_t above = i.op == static_cast<TapeOp>(ExprOp::Random) ? 0xFFFF0000u : 0;  // what a register leaves of a field
+    auto field = [&](int reg, std::uint32_t literal) { return reg >= 0 ? static_cast<std::uint32_t>(phys[reg]) | (literal & above) : literal; };
     t.words.insert(t.words.end(), {i.code | dst << 8, field(i.ra, i.a), field(i.rb, b), field(i.rc, i.c)});
   }
   put_headers(t.words, L);
@@ -234,7 +240,8 @@ std::string tape_undefined_read(std::span<const std::uint32_t> tape) {
   std::vector<std::vector<bool>> outer;  // the defined set at each open LoopBegin
   for (std::uint32_t pc = 1; pc <= n; ++pc) {
     const std::uint32_t w0 = tape[4 * pc], op = w0 & 255u, dst = (w0 >> 8) & (kTapeRegisters - 1);
-    const std::uint32_t operands[3] = {tape[4 * pc + 1], tape[4 * pc + 2], tape[4 * pc + 3]};
+    const std::uint32_t held = op == static_cast<std::uint32_t>(ExprOp::Random) ? 0xFFFFu : 0xFFFFFFFFu;  // the seed is above
+    const std::uint32_t operands[3] = {tape[4 * pc + 1] & held, tape[4 * pc + 2] & held, tape[4 * pc + 3]};
     std::uint32_t reads = 0;
     bool writes = true;
     switch (static_cast<TapeOp>(op)) {
@@ -251,9 +258,10 @@ std::string tape_undefined_read(std::span<const std::uint32_t> tape) {
         break;
       default:
         if ((op < static_cast<std::uint32_t>(ExprOp::Add) || op > static_cast<std::uint32_t>(ExprOp::Select)) &&
-            op != static_cast<std::uint32_t>(ExprOp::Mod) && op != static_cast<std::uint32_t>(ExprOp::Sampled))
+            op != static_cast<std::uint32_t>(ExprOp::Mod) && op != static_cast<std::uint32_t>(ExprOp::Sampled) &&
+            op != static_cast<std::uint32_t>(ExprOp::Random))
           return "an unknown op " + std::to_string(op) + " at instruction " + std::to_string(pc);
-        reads = eval::op_row(static_cast<eval::ExprOp>(op)).arity;
+        reads = op == static_cast<std::uint32_t>(ExprOp::Random) ? 3 : eval::op_row(static_cast<eval::ExprOp>(op)).arity;
     }
     for (std::uint32_t k = 0; k < reads; ++k)
       if (operands[k] >= kTapeRegisters || !defined[operands[k]])

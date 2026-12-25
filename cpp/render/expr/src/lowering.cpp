@@ -95,6 +95,13 @@ constexpr LowerRow kRows[] = {
      "it in a parametric surface, and lower() in any graph it is given"},
     {ExprOp::Field, "Field", T::None, F::CpuOnly, 0, "none",
      "a field at a place: a kernel gets it as a leaf where the place is one for the whole surface, and any other is refused"},
+    {ExprOp::ScaleColor, "ScaleColor", T::None, F::CpuOnly, 0, "none",
+     "the colour of a value on a scale: written out in other operations before a row's kernel is lowered (eval/scales.h "
+     "without_scales); a surface gets it as a leaf where the value is one for all of it, and any other is refused"},
+    {ExprOp::Random, "Random", op_tape(ExprOp::Random), F::Composite, 0, "floor, ^, *, +, >>, float",
+     "the bits of the shader module's random(index, 0, int3(a, b, c)), each operand n = floor(x + 0.5) taken modulo 2^32 (|n| less "
+     "its whole part of 2^32, negated as a uint below 0), 0 for one that is absent; NaN where one is not finite. No tangent. The "
+     "tape has the seed's halves above the registers of a and b"},
 };
 
 }  // namespace
@@ -126,6 +133,7 @@ std::uint8_t node_tangents(const eval::ExprNode& n, F t) {
     case ExprOp::Not:
     case ExprOp::And:
     case ExprOp::Or:
+    case ExprOp::Random:
       return 0;
     case ExprOp::Param:
       return static_cast<std::uint8_t>(1u << n.index);
@@ -266,7 +274,7 @@ static std::optional<Lowered> lowered(const eval::Graph& graph, std::span<const 
     for (std::uint32_t o : nodes[x].operands()) stack.push_back(o);
   }
   for (std::uint32_t i = 0; i < nodes.size(); ++i)
-    if (a.live[i] && (nodes[i].op == (rows ? ExprOp::Sampled : ExprOp::Column) || nodes[i].op == ExprOp::Field)) {
+    if (a.live[i] && (nodes[i].op == (rows ? ExprOp::Sampled : ExprOp::Column) || nodes[i].op == ExprOp::Field || nodes[i].op == ExprOp::ScaleColor)) {
       error = "expression node " + std::to_string(i) + " is a " + std::string(eval::op_row(nodes[i].op).name) +
               " node, which only the CPU evaluates" + (rows ? " for the rows of a table" : "");
       return std::nullopt;

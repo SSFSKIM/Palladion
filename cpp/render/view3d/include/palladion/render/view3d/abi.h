@@ -134,7 +134,8 @@ struct ImageHead {
   std::uint32_t color;           // as uv: linear r, g, b and opacity at each corner, or 0
   std::uint32_t value, stride;   // as uv: a number at each corner, this many words apart, that the surface's colour follows; or 0
   float scale, shift;            // which make its place in the colours of it
-  std::uint32_t pad;
+  std::uint32_t list;            // the first record of a scale's colours, or 0. With one and no `value`, `stride` is the
+                                 // coordinate before the model that it takes for its number
 };
 struct SurfaceImage {
   float u[3], strength, v[3];
