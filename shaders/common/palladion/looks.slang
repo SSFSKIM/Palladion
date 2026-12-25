@@ -10,7 +10,7 @@
 // copies it.
 #ifndef PALLADION_LOOKS
 #define PALLADION_LOOKS
-#include "palladion/light_colour.slang"
+#include "light_colour.slang"
 
 static const float PEAK_PQ = 1000.0 / 203.0, PEAK_GLOW = 100.0;
 

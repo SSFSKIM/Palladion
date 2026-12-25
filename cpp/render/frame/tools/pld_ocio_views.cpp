@@ -18,7 +18,7 @@
 // the processor's context, so a changed LUT rebuilds and rehashes the views.
 //
 // A view whose config is a .slang file is written by hand, for a transform OpenColorIO has no operators for: the file
-// goes into the output as it is, once for all its views, with what it includes from shaders/common, under the same table,
+// goes into the output as it is, once for all its views, with what it includes from beside it, under the same table,
 // ids and hash. Its <view> is a function of the light, or with the display "light" a call that has the light as x, whose
 // value is display-linear and not that display's code.
 //
@@ -181,20 +181,20 @@ struct Generated {
   ir::Hash hash;
 };
 
-// A file of this checkout with the ones of shaders/common that it includes in their places.
-std::string with_included(const std::string& root, const std::string& path, std::set<std::string>& read) {
+// A file with the ones beside it that it includes in their places.
+std::string with_included(const std::string& path, std::set<std::string>& read) {
   std::string text = read_file(path);
   read.insert(path);
-  static const std::regex include(R"re((^|\n)#include "(palladion/[^"]+)")re");
+  static const std::regex include(R"re((^|\n)#include "([^"]+)")re");
   for (std::smatch m; std::regex_search(text, m, include);)
-    text = m.prefix().str() + m[1].str() + with_included(root, root + "/shaders/common/" + m[2].str(), read) + m.suffix().str();
+    text = m.prefix().str() + m[1].str() + with_included(path.substr(0, path.rfind('/') + 1) + m[2].str(), read) + m.suffix().str();
   return text;
 }
 
 // A view written by hand (config: a .slang file of this checkout, view: its function): the file as it is. `copied`: the files
 // that the output has already.
 Generated written(const std::string& root, const ViewArg& v, std::set<std::string>& read, std::set<std::string>& copied) {
-  const std::string text = with_included(root, root + "/" + v.config, read), function = v.view.substr(0, v.view.find('('));
+  const std::string text = with_included(root + "/" + v.config, read), function = v.view.substr(0, v.view.find('('));
   if (text.find("float3 " + function + "(float3 ") == std::string::npos) throw std::runtime_error(v.name + ": no function " + function + " in " + v.config);
   Generated g;
   g.light = v.display == "light";
