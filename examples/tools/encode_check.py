@@ -26,7 +26,6 @@ from __future__ import annotations
 import argparse
 import json
 import os
-import re
 import shutil
 import subprocess
 import sys
@@ -61,24 +60,55 @@ TAGS = {"color_range": "tv", "color_space": "bt709", "color_transfer": "iec61966
         "chroma_location": "center"}
 
 
-def yuv420(rgba: np.ndarray, bits: int = 8) -> bytes:
+def by_row(rgb: np.ndarray, row: np.ndarray) -> np.ndarray:
+    return rgb[..., 0] * row[0] + rgb[..., 1] * row[1] + rgb[..., 2] * row[2]
+
+
+def sharpened(c: np.ndarray, rgb: np.ndarray, weights: np.ndarray) -> np.ndarray:
+    """A plane of chroma as the frame loop writes it in samples of 10 bits: less an eighth of what its four neighbours
+    have more than it, where a neighbour past the edge of its own square of 8x8 samples is guessed from the pixels before
+    that edge (chromaNeighbours in shaders/loop/samples10.slang). `rgb`: the pixels' R'G'B'; `weights`: the matrix's row."""
+    v = by_row(rgb, weights)
+    tl, tr, bl, br = v[0::2, 0::2], v[0::2, 1::2], v[1::2, 0::2], v[1::2, 1::2]
+    more = np.zeros_like(c)
+    for axis, rise in ((1, (tr + br) - (tl + bl)), (0, (bl + br) - (tl + tr))):
+        n = c.shape[axis]
+        at = np.arange(n).reshape((1, n) if axis else (n, 1))
+        low, high = at > 0, at < n - 1
+        first, last = at % 8 == 0, at % 8 == 7
+        before = np.where(low & ~first, np.roll(c, 1, axis) - c, 0)
+        after = np.where(high & ~last, np.roll(c, -1, axis) - c, 0)
+        before = np.where(low & first, lesser(-rise, -after), before)
+        after = np.where(high & last, lesser(rise, -before), after)
+        more += before + after
+    return c - more * np.float32(0.125)
+
+
+def lesser(a: np.ndarray, b: np.ndarray) -> np.ndarray:
+    """Of two changes the smaller where they go one way, and none where they do not."""
+    return np.where(a > 0, np.maximum(np.minimum(a, b), 0), np.minimum(np.maximum(a, b), 0))
+
+
+def yuv420(rgba: np.ndarray, bits: int = 8, renderer: str = "loop") -> bytes:
     """A frame of RGBA8 in NV12, or in P010 for 10 bits, by TAGS and the arithmetic of the engine's own conversion
-    (shaders/loop/output_codes.slang, shaders/media/convert.slang): BT.709's matrix on the encoded values, limited
-    range, chroma the mean of each 2x2 block. The engine makes samples of 10 bits from the picture before it is
-    rounded to 8, so these are within a few codes of its own."""
+    (shaders/loop/output_codes.slang and samples10.slang, shaders/media/convert.slang): BT.709's matrix on the encoded
+    values, limited range, chroma the mean of each 2x2 block, which the frame loop sharpens in samples of 10 bits. It
+    makes those from the picture before it is rounded to 8, so these are within a few codes of its own."""
     c = rgba[..., :3].astype(np.float32) / np.float32(255)
     mean = (c[0::2, 0::2] + c[1::2, 0::2] + (c[0::2, 1::2] + c[1::2, 1::2])) * np.float32(0.25)
     kr, kb, one = 0.2126, 0.0722, 1 << (bits - 8)
     kg = 1 - kr - kb
 
-    def codes(rgb: np.ndarray, scale: float, r: float, g: float, b: float, offset: int) -> np.ndarray:
-        r, g, b = (np.float32(k * scale * one) for k in (r, g, b))
-        v = rgb[..., 0] * r + rgb[..., 1] * g + rgb[..., 2] * b + np.float32(offset * one)
-        return np.clip(np.floor(v + np.float32(0.5)), 0, 256 * one - 1)
+    def codes(scale: float, r: float, g: float, b: float, offset: int, chroma: bool = True) -> np.ndarray:
+        row = np.array([k * scale * one for k in (r, g, b)], np.float32)
+        v = by_row(mean if chroma else c, row)
+        if chroma and bits == 10 and renderer == "loop":
+            v = sharpened(v, c, row)
+        return np.clip(np.floor(v + np.float32(offset * one) + np.float32(0.5)), 0, 256 * one - 1)
 
-    y = codes(c, 219, kr, kg, kb, 16)
-    cb = codes(mean, 224 / (2 * (1 - kb)), -kr, -kg, 1 - kb, 128)
-    cr = codes(mean, 224 / (2 * (1 - kr)), 1 - kr, -kg, -kb, 128)
+    y = codes(219, kr, kg, kb, 16, chroma=False)
+    cb = codes(224 / (2 * (1 - kb)), -kr, -kg, 1 - kb, 128)
+    cr = codes(224 / (2 * (1 - kr)), 1 - kr, -kg, -kb, 128)
     planes = [y, np.stack([cb, cr], -1)]
     if bits == 10:  # at the top of 16
         return b"".join((p.astype("<u2") << 6).tobytes() for p in planes)
@@ -226,6 +256,8 @@ def check(scene: str, flags: list[str], scratch: Path, dest: Path, env: dict, re
             fail(f"{sink}: encoded at {got['rate']} fps, the package's rate is {rate} fps")
     if readback["renderer"] != hardware["renderer"]:
         fail(f"the finished video is {hardware['renderer']}'s and the lossless one {readback['renderer']}'s")
+    # The present renderer counts what it maps. The frame loop's figure is what its sink asked the engine to hold for the
+    # CPU, which is the one way there to a frame's bytes; it counts no barriers.
     if hardware["frame_bytes_read_on_cpu"]:
         fail(f"the hardware path read {hardware['frame_bytes_read_on_cpu']} frame bytes on the CPU: not zero-copy")
     # A frame with 3D in it has the present renderer read its counters back, and each of those is a host barrier.
@@ -249,7 +281,7 @@ def check(scene: str, flags: list[str], scratch: Path, dest: Path, env: dict, re
                 changed[len(changed) // 2] ^= 1
                 result["control_lossless"] = bytes(changed) != want
             if len(got) == w * h * 4:
-                out.write(yuv420(np.frombuffer(got, np.uint8).reshape(h, w, 4), bits))
+                out.write(yuv420(np.frombuffer(got, np.uint8).reshape(h, w, 4), bits, hardware["renderer"]))
     result["lossless"] = different is None and count == n
     if not result["lossless"]:
         result["first_lossless_difference"] = different

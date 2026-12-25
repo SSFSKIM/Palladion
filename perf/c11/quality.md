@@ -113,14 +113,13 @@ default or establish that the differences matter in motion.
 
 ## Existing evidence: the five preview scenes
 
-`bench.py quality GATE_RUN --host mac` (or `l4`) reads the completed
-K9 encode-check, not the examples job. K9 makes a package's finished and
-lossless videos without cache (`palladion master`) and compares the decoded
-HEVC on that device against **its own** lossless frames as NV12. (Runs before
-the 52nd took them from the encode job's NV12 sink.) It separately checks the
-lossless output against RGBA. Its [K4 comparator](../../tests/reference/README.md)
-supplies the measurements and existing gate verdict. Neither the archive nor
-this adapter supplies a paired timing.
+These come from K9's encode-check, not the examples job. At that commit it encoded each scene
+without cache and compared the decoded HEVC on that device against **its
+own** pre-encoder NV12, and separately checked lossless output against RGBA.
+Its [K4 comparator](../../tests/reference/README.md) supplies the measurements
+and the gate's verdict. The archive supplies no paired timing. (`bench.py`
+read such an archive until the 52nd, when the job that wrote the NV12 went;
+encode-check now takes its references from a lossless `palladion master`.)
 
 At `a356a2b7b`, run `20261214-164602-thirtieth-a356a2b-2633`, 640×360,
 each host rendered 1,612 fresh frames for hardware encode and reused

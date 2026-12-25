@@ -124,9 +124,6 @@ def main():
     work.add_argument("control", type=Path)
     work.add_argument("candidate", type=Path)
     commands.add_parser("replay-audit", help="test GPU and resolution proxies on C1's second replay")
-    clips = commands.add_parser("quality", help="read K9's hardware encode-check and K4 scene comparisons")
-    clips.add_argument("directory", type=Path)
-    clips.add_argument("--host", choices=("mac", "l4"), required=True)
     clip = commands.add_parser("quality-clip", help="reduce one time-aligned K4 YUV record without a new verdict")
     clip.add_argument("report", type=Path)
     clip.add_argument("--option", type=Path, help="active preset, encoder settings and artifact digests")
@@ -221,8 +218,6 @@ def main():
             result = reuse.compare(parse(args.control.read_text()), parse(args.candidate.read_text()))
         elif args.command == "replay-audit":
             result = history.replay_audit()
-        elif args.command == "quality":
-            result = quality.quality(args.directory, args.host)
         elif args.command == "quality-clip":
             raw = args.report.read_bytes()
             option = parse(args.option.read_text()) if args.option else None

@@ -81,3 +81,16 @@ def test_chroma_is_the_mean_of_its_own_2x2_block():
 def test_ten_bits_are_four_times_the_scale_at_the_top_of_sixteen():
     got = np.frombuffer(EC.yuv420(_frame([RED, RED], [RED, RED]), 10), "<u2")
     assert (got == np.array([250, 250, 250, 250, 409, 960]) << 6).all() and len(got) == 6
+
+
+def test_the_loops_chroma_of_ten_bits_is_sharpened_by_what_its_neighbours_have_more():
+    line = _frame([RED, RED, WHITE, WHITE, RED, RED], [RED, RED, WHITE, WHITE, RED, RED])
+    chroma = lambda by: (np.frombuffer(EC.yuv420(line, 10, by), "<u2")[12:] >> 6).tolist()  # noqa: E731
+    assert chroma("present") == [409, 960, 512, 512, 409, 960]
+    assert chroma("loop") == [397, 1016, 538, 400, 397, 1016]
+
+
+def test_an_even_gradient_keeps_its_chroma_over_the_edge_of_a_square():
+    ramp = _frame(*[[(4 * x, 0, 0) for x in range(40)]] * 2)
+    loop, plain = (np.frombuffer(EC.yuv420(ramp, 10, by), "<u2")[80:].reshape(-1, 2) for by in ("loop", "present"))
+    assert (loop[1:-1] == plain[1:-1]).all() and (loop[[0, -1]] != plain[[0, -1]]).any()
