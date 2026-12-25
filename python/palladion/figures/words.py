@@ -107,9 +107,9 @@ class Follows:
 
 class Goal:
     """A place that a hand goes to or a gaze: a name of the figure's own (`"mouth"`), a point of the scene, a thing of the scene, which it goes on
-    being on wherever that goes, or what gives a point for seconds."""
+    being on wherever that goes, or what gives a point for seconds. `on`: the limb that is put there, if it isn't looked at."""
 
-    def __init__(self, at, on: bool = False):
+    def __init__(self, at, on: str | None = None):
         from palladion.expr import Expr
 
         if hasattr(at, "get_center"):
@@ -120,14 +120,27 @@ class Goal:
                 raise ValueError(f"a place is a point (x, y, z), a thing of the scene or a name of the figure's own, not {at!r}")
             at = Follows(at) if any(isinstance(v, Expr) for v in at) else tuple(float(v) for v in at)
         self.at = at
-        #: Whether a hand or a foot is on it. A thing that its own hand holds is elsewhere for that hand than for a look (`holding.Held`).
-        self.on = on and isinstance(at, Follows)
+        #: The hand or foot on it. A thing that this hand holds is elsewhere for it than for a look or for the other hand (`holding.Held`).
+        self.on = on if isinstance(at, Follows) else None
+
+    def across(self):
+        """Half the size of the thing, along the scene's three ways as it is at this line of the script, or None of what has none."""
+        thing = self.at.of if isinstance(self.at, Follows) else None
+        if not hasattr(thing, "get_zenith"):
+            return None
+        from palladion.rig.reads import now
+
+        try:
+            ends = [now(tuple(end())[:3], "a size")[i % 3] for i, end in enumerate((thing.get_right, thing.get_top, thing.get_zenith, thing.get_left, thing.get_bottom, thing.get_nadir))]
+        except (TypeError, ValueError, NotImplementedError):
+            return None
+        return tuple(abs(float(a - b)) / 2 for a, b in zip(ends, ends[3:]))
 
     def __eq__(self, other):
         return isinstance(other, Goal) and self.at == other.at and self.on == other.on
 
     def __hash__(self):
-        return hash(self.at)
+        return hash((self.at, self.on))
 
     def __repr__(self):
         return repr(self.at) if not callable(self.at) else "what moves"
@@ -145,6 +158,10 @@ def _way(name: str, v, side: str | None):
     if v.shape != (3,) or not np.linalg.norm(v) > 1e-9:
         raise ValueError(f"{name}: a way is (left, forward, up), not all of them 0")
     return v / np.linalg.norm(v)
+
+
+#: What of a hand's fingers a pose says by itself, over how the hand is held: each finger's curl, 1 as in a fist, and how far they are apart.
+CURLS = ("thumb", "index", "middle", "ring", "pinky", "spread")
 
 
 class SolidControls(Controls):
@@ -240,8 +257,12 @@ class SolidControls(Controls):
             raise ValueError(f"{name!r}: a pose says {', '.join(among)} of it, {{{among[0]!r}: ...}}, not {odd[0] if isinstance(v, Mapping) else v!r}")
 
     def _joint(self, name, v, number):
-        self._parts(name, v, ("turn", "nod", "tilt", "shift"))
-        out = {(name, k): number(name, x) for k, x in v.items() if k != "shift"}
+        self._parts(name, v, ("turn", "nod", "tilt", "shift", *(("at", "by") if name == "hips" else ())))
+        out = {(name, k): number(name, x) for k, x in v.items() if k in ("turn", "nod", "tilt")}
+        if "at" in v:
+            if isinstance(v["at"], str):
+                raise ValueError(f"hips: it sits on a thing of the scene or at a point, not at {v['at']!r}")
+            out |= self._put(name, v["at"], v.get("by"), number)
         return out | ({(name, k): number(name, x) for k, x in zip("xyz", v["shift"], strict=True)} if "shift" in v else {})
 
     def _control(self, name, v, number):
@@ -252,7 +273,21 @@ class SolidControls(Controls):
         if v is None or not isinstance(v, Mapping):
             v = {"at": v}
         self._parts("gaze", v, ("at", "head", "blink"))
-        return (None if v.get("at") is None else Goal(v["at"]), float(v.get("head", .45)), bool(v.get("blink", True)))
+        head = v.get("head", .45)
+        if isinstance(head, str) and head != "still":
+            raise ValueError(f"gaze: how much of the way the head goes is a number, 0 to 1, or 'still', where it stays as it is, not {head!r}")
+        return (None if v.get("at") is None else Goal(v["at"]), None if head == "still" else float(head), bool(v.get("blink", True)))
+
+    def _put(self, name, at, by, number) -> dict:
+        """Something of the figure on a place. On a thing, and with nothing said of where, it is on that side of it that it comes from, and not in its
+        middle."""
+        goal = Goal(at, on=name)
+        if isinstance(goal.at, str) and goal.at not in self.places:
+            raise KeyError(f"{name!r} is put on {goal.at!r}, which is no place of this figure: {_near(goal.at, self.places)}")
+        out = {(name, ("on", goal)): 1.0} | {(name, ("by", goal, i)): number(name, x) for i, x in enumerate(by or ())}
+        if (half := goal.across()) is not None and any(half):
+            out |= {(name, ("half", goal, i)): x if by is None or name == "hips" else 0.0 for i, x in enumerate(half)}
+        return out
 
     def _limb(self, name, v, number):
         out = {}
@@ -268,10 +303,7 @@ class SolidControls(Controls):
                 raise ValueError(f"{name}: what of it is put there is one of {', '.join(GRIPS)}, not {part!r}")
             out |= {(name, ("with", k)): float(k == part) for k in GRIPS if k != "palm"}
         if "at" in v:
-            goal = Goal(v.pop("at"), on=True)
-            if isinstance(goal.at, str) and goal.at not in self.places:
-                raise KeyError(f"{name!r} is put on {goal.at!r}, which is no place of this figure: {_near(goal.at, self.places)}")
-            out |= {(name, ("on", goal)): 1.0} | {(name, ("by", goal, i)): number(name, x) for i, x in enumerate(by or ())}
+            out |= self._put(name, v.pop("at"), by, number)
         if "holds" in v:
             thing = v.pop("holds")
             if thing is not None and not hasattr(thing, "live"):
@@ -280,6 +312,9 @@ class SolidControls(Controls):
         for k in ("turn", "nod", "tilt"):
             if k in v:
                 out[name, k] = number(name, v.pop(k))
+        for k in CURLS:
+            if k in v:
+                out[name, ("curl", k)] = number(name, v.pop(k))
         return out | (self._drawing(name, v, number) if v else {})
 
     @staticmethod
@@ -300,8 +335,10 @@ class SolidControls(Controls):
             if isinstance(what, tuple):
                 if what[0] == "number":
                     back, what = what[1] in ("mouthTurn", "look x"), ("number", other(what[1]))
-                elif what[0] in ("on", "by") and isinstance(what[1].at, str):
-                    what = what[0], Goal(other(what[1].at)), *what[2:]
+                elif what[0] in ("on", "by", "half"):
+                    goal = Goal(other(what[1].at) if isinstance(what[1].at, str) else what[1].at)
+                    goal.on = what[1].on and other(what[1].on)
+                    what = what[0], goal, *what[2:]
                 back = back or what[0] in ("by", "fingers", "palm") and what[-1] == 0
             out[other(name), what] = -v if back else v
         return out

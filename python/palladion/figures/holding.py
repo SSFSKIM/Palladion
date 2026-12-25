@@ -8,8 +8,8 @@ first hand. So who reads where the thing is reads the truth, before, meanwhile a
 What it follows from are values (`Held.values`): which hand has it, how it lies in that, and where it lies by itself. An act sets them at the
 moment that a hand arrives (`stage.Figure._takes`), from what the plain form says of the hand then. The way out of the hand is such a moment too.
 
-A hand that was sent to a thing and then has it would follow itself. So the hand goes on being where the thing lay by itself (`Held.aside`), and a
-look at it goes by the hand as it is but for looks."""
+A hand that was sent to a thing and then has it would follow itself. So the hand goes on being where the thing lay by itself, or in the hands that had it
+before (`Held.aside`), and a look at it goes by the hand as it is but for looks."""
 
 from __future__ import annotations
 
@@ -99,9 +99,9 @@ class Held:
         """How it is moved from its own place at every moment. `still`: by the hand as it is but for looks."""
         return self._along(enumerate(self.hands, 1), still)
 
-    def aside(self, figure) -> tuple:
-        """The same for a hand of `figure`: of hands that had it before this one's did; what its own has done with it is apart."""
-        first = next(i for i, (f, _) in enumerate(self.hands) if f() is figure)
+    def aside(self, figure, hand: str) -> tuple:
+        """The same for a hand of `figure` that is put on it: of the hands that had it before this one did; what this one has done with it is apart."""
+        first = next((i for i, (f, h) in enumerate(self.hands) if f() is figure and h == hand), len(self.hands))
         return self._along(enumerate(self.hands[:first], 1), True)
 
     def seen(self, how: tuple) -> tuple:

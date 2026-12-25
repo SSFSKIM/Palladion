@@ -31,7 +31,7 @@ from palladion.three_d.images import ImagePaint
 
 from . import holding, record
 from . import turns as T
-from .figure import OVERLAP, WITHIN, Gazes, breathes, darting, darts, sways, went
+from .figure import OVERLAP, WITHIN, Gazes, breathes, darting, darts, shifts, sways, turned, went
 from .figure import Figure as Plain
 from .words import Follows, Goal
 
@@ -154,14 +154,16 @@ class Figure(Posable, SpaceHandle):
     A pose's moment is when it has arrived; until it has to set out a thing stands still. Hands, feet and looks go to a point, to a thing of the
     scene, which they stay on wherever that goes, or to a place of the figure's own ("chin"). `blinks=(2.5, 6.4)`: when it blinks beside those of its own.
 
-    `alive`: breath, blinks and the small unrest of eyes and head, a value of its own: `girl.alive.animate.set_value(0)` for a statue. `girl["head"]`
+    `alive`: breath, blinks and the small unrest of eyes, head and body, a value of its own: `girl.alive.animate.set_value(0)` for a statue. `blinking`:
+    of these the blinks, 0 where all of them are to be yours. `eye_light`: how
+    bright the spot of light in its eyes is, 1 as the scene's lamps have it, 0 for eyes without, a value too. `girl["head"]`
     goes with a part of it, and so does what is added to that: `girl["right hand"].add(cup)`. `levels`: how often its faces are divided, else as its
     maker has it. `girl.sheet(path=...)` draws every word it knows, `girl.act(poses).strip(path=...)` an act before it is played."""
 
     _ACTS = {"overlap": OVERLAP, "push": 0.0, "within": WITHIN, "blinks": ()}
-    _KEPT = (*Posable._KEPT, "alive", "_parts")
+    _KEPT = (*Posable._KEPT, "alive", "blinking", "eye_light", "_parts")
 
-    def __init__(self, name: str, *, alive: float = 1.0, levels: int | None = None, key: str | None = None):
+    def __init__(self, name: str, *, alive: float = 1.0, blinking: float = 1.0, eye_light: float = 1.0, levels: int | None = None, key: str | None = None):
         F = self.plain = name if isinstance(name, Plain) else Plain(name)
         self._speaks(F._controls)
         self._parts: dict[str, Part] = {}
@@ -173,13 +175,22 @@ class Figure(Posable, SpaceHandle):
             skin, own, rest, slots = _skins(F.file, mesh, levels)
             for i, slot in enumerate(slots):
                 s = rigs.BentSurface(rigs.Bent(self.rig, part, skin, own[i] if own else None, 0 if own else i), mesh=rest, uvs=np.zeros(2 * len(rest[0]) // 3), key=f"{mesh}/{slot}" if len(slots) > 1 else mesh, type_name="Mesh")
-                _look(F.file, s, mesh, slot)
+                _look(F.file, s, mesh, slot, mesh in F.card.clear)
                 self._drawn.append(s)
                 node.add(s)
         super().__init__(node)
         self.rig._figure = weakref.ref(self)
         holding._FIGURES.add(self)
         self.alive = self._own(ValueTracker(float(alive)))
+        self.blinking = self._own(ValueTracker(float(blinking)))
+        self.eye_light = self._own(ValueTracker(float(eye_light)))
+        if "glint" in F.card.eyes:  # at hand when the scene is compiled
+            for part in ("head", *(F.card.side(F.card.eyes["glint"][0], s) for s in ("left", "right"))):
+                self._part(part)
+
+    def _glinting(self) -> bool:
+        """Whether its eyes have a light of their own (`glints.py`)."""
+        return "glint" in self.plain.card.eyes and (_moves(self.eye_light) or fold(self.eye_light.node.base("value")[0]) != 0)
 
     def __repr__(self) -> str:
         return f"<P.Figure {self.plain.name!r}>"
@@ -194,6 +205,8 @@ class Figure(Posable, SpaceHandle):
         of the scene is where it is at this line of the script."""
         here = copy.copy(self.plain)
         here._standing(*self._stands_at())
+        for value in ("alive", "blinking"):
+            how.setdefault(value, float(now([current_value(getattr(self, value))], f"{value} of a figure")[0]))
         return here.act(poses, **how)
 
     def words(self) -> str:
@@ -313,9 +326,9 @@ class Figure(Posable, SpaceHandle):
         says = dict(keys[0.0]._says)
         if look is not None:
             goal, share, _ = look
-            says |= {c: 0.0 for c in said if c[0] == "gaze" and isinstance(c[1], tuple)}
+            says |= {c: 0.0 for c in said if c[0] == "gaze" and isinstance(c[1], tuple) and not (share is None and c[1][0] == "head")}
             if goal is not None:
-                says |= {("gaze", ("eyes", goal)): 1.0, ("gaze", ("head", goal, share)): 1.0}
+                says |= {("gaze", ("eyes", goal)): 1.0} | ({} if share is None else {("gaze", ("head", goal, share)): 1.0})
         return Pose(says | {c: w.values[-1] for c, w in steps.items()}, self._controls, self._itself)
 
     # -- an act of it ------------------------------------------------------------------------
@@ -341,9 +354,10 @@ class Figure(Posable, SpaceHandle):
             return ways
         now_at = {w: v for w, v in start.items() if w[0] == "gaze" and isinstance(w[1], tuple) and v > .5}
         first = next((w[1][1] for w in now_at if w[1][0] == "eyes"), None)
-        share = next((w[1][2] for w in now_at if w[1][0] == "head" and w[1][1] == first), 0.0)
+        head, share = next((w[1][1:] for w in now_at if w[1][0] == "head"), (first, 0.0))
         seen.sort(key=lambda g: g[0])
-        gazes = Gazes(seen if seen and seen[0][0] <= 0 else [(0.0, (first, share, True)), *seen])
+        began = [(0.0, (first, share, True))] if head == first else [(0.0, (head, share, True)), (0.0, (first, None, True))]  # its eyes left what its head is still turned to
+        gazes = Gazes(seen if seen and seen[0][0] <= 0 and seen[0][1][1] is not None else [*began, *seen])
         t = np.array([max(s, 0.0) for s, _ in gazes.looks])
         values = {w: np.broadcast_to(v, t.shape) for w, v in start.items() if w[0] != "gaze"} | {w: way(t) for w, way in ways.items()}
         values, over = self._numbered(values, [g for _, (g, _, _) in gazes.looks])
@@ -404,6 +418,7 @@ class Figure(Posable, SpaceHandle):
                 for g in goals:
                     if (hand, ("by", g, 0)) not in says:
                         says |= {(hand, ("by", g, i)): grip[i] for i in range(3)}
+                    says |= {c: 0.0 for c in says if c[0] == hand and isinstance(c[1], tuple) and c[1][:2] == ("half", g)}  # not the hand, the thing goes there
                 if not any((hand, (w, 0)) in says for w in ("fingers", "palm")):
                     says |= {(hand, (w, i)): grip[3 + 3 * k + i] for k, w in enumerate(("fingers", "palm")) for i in range(3)}
                 if (hand, ("with", "wrist")) not in says:
@@ -418,8 +433,13 @@ class Figure(Posable, SpaceHandle):
             ways = through({s: Pose(says, self._controls) for s, says in ((s, {k: v for k, v in says.items() if k != ("gaze", "at")}) for s, says in plain.items())})
             when = t + late.get(hand, late.get("hands", 0.0)) if t else 0.0
             values = {c: v for c, v in start.items() if c[0] not in ("gaze", "holds")} | {c: float(w(np.array([when]))[0]) for c, w in ways.items() if c[0] not in ("gaze", "holds")}
-            values, over = self._numbered(values, lies=lies)
-            S = F.rig(F.said(values, 1, looks=False), 1)
+            told = values
+
+            def stands(lies):
+                values, over = self._numbered(told, lies=lies)
+                return values, F.rig(F.said(values, 1, looks=False), 1)
+
+            values, S = stands(lies)
 
             def at(hand):
                 bone, M = self._goes_with(hand)
@@ -436,15 +456,21 @@ class Figure(Posable, SpaceHandle):
             number = of.number(it, hand)
             if (other := next((h for h, o in has.items() if o is of), None)) is not None:  # out of its other hand
                 there = holding.on(at(other)[1], pose(value(of, holding.IN)))
+                values, S = stands({**lies, (of, hand): there})  # on it where the other hand has it
                 del has[other]
             else:
                 there = pose(value(of, holding.AT)) if of in lies or not round(float(now([current_value(of.values[holding.WHO, 0])], "a hand")[0])) else of.now()
             M, hand_at = at(hand)
             middle = np.linalg.solve(A, np.array(holding.moved(there, of.middle())) - b)
             goals = [(c[1][1], v) for c, v in values.items() if c[0] == hand and isinstance(c[1], tuple) and c[1][0] == "on" and v > 1e-9]
-            by = sum((v * (F.where(g, S, values)[0] + [values.get((hand, ("by", g, i)), 0.0) for i in range(3)]) for g, v in goals), np.zeros(3)) / max(sum(v for _, v in goals), 1e-9) - middle if goals else np.zeros(3)
             shape = F.hand(hand.split(" ")[0]) if hand in F._controls.hands else None
-            way = (record._upright(M[None, :3, :3])[0][0] @ shape.frame)[:, [0, 2]].T * (1, -1, 1) if shape is not None else np.zeros((2, 3))
+            about = turned(*(values.get((hand, k), 0.0) for k in ("turn", "nod", "tilt")))[0] if shape is not None else np.eye(3)
+            frame = record._upright(M[None, :3, :3])[0][0] @ shape.frame if shape is not None else np.eye(3)
+            by, flat = np.zeros(3), 1 - sum(values.get((hand, ("with", w)), 0.0) for w in ("pinch", "wrist"))
+            for g, v in goals:
+                half = [values.get((hand, ("half", g, i)), 0.0) for i in range(3)]
+                by += v / max(sum(v for _, v in goals), 1e-9) * (F.where(g, S, values)[0] - middle + about @ [values.get((hand, ("by", g, i)), 0.0) for i in range(3)] - flat * np.linalg.norm(frame[:, 2] * half) * frame[:, 2])
+            by, way = about.T @ by, (about.T @ frame)[:, [0, 2]].T * (1, -1, 1) if shape is not None else np.zeros((2, 3))
             step(when, of, holding.IN, [x for v in holding.on(holding.back(hand_at), there) for x in v])
             step(when, of, holding.AT, [*there[0], *there[1]])
             step(when, of, holding.GRIP, [*by, *way.ravel(), *(values.get((hand, ("with", w)), 0.0) for w in ("fingers", "pinch", "wrist"))])
@@ -472,6 +498,9 @@ class Figure(Posable, SpaceHandle):
         if goals:
             A, b = self._stands_at()
             values |= {("place", (over[g], i)): x for g in goals for i, x in enumerate(np.linalg.solve(A, np.asarray(self._goal_now(g, lies or {}), float) - b))}
+            of = {w[:2]: n for n, w in values if isinstance(w, tuple) and w[0] == "half"}
+            for w, n in of.items():
+                values |= {(n, (*w, i)): x for i, x in enumerate(_along(A.T, [values.get((n, (*w, i)), 0.0) for i in range(3)]))}
         return values, over
 
     def _goal_now(self, goal: Goal, lies: dict):
@@ -479,11 +508,11 @@ class Figure(Posable, SpaceHandle):
         of = holding.held(goal.at.of) if isinstance(goal.at, Follows) and hasattr(goal.at.of, "get_center") else None
         if of is None or not of.hands:
             return goal_now(goal)
-        if not goal.on or all(f() is not self._itself for f, _ in of.hands):
+        if not goal.on:
             return holding.moved(of.now(), of.middle())
-        how = lies.get(of)
+        how = lies.get((of, goal.on)) or (lies.get(of) if any(f() is self._itself and h == goal.on for f, h in of.hands) else None)
         if how is None:
-            how = now([x for v in of.aside(self._itself) for x in v], "a place")
+            how = now([x for v in of.aside(self._itself, goal.on) for x in v], "a place")
             how = how[:3], how[3:]
         return holding.moved(how, of.middle())
 
@@ -510,7 +539,7 @@ class Figure(Posable, SpaceHandle):
         _looks_ahead(values)
         values, _ = self._numbered(values)
         bone, M = self._goes_with(name)
-        return self.plain.rig(self.plain.said(values, 1, looks=not still), 1).matrix(bone) @ M
+        return self.plain.rig(self.plain.said(values, 1, looks=not still, goes=not still), 1).matrix(bone) @ M
 
     def _numbers_now(self, part: int) -> np.ndarray:
         """What its rig says of a part at this line of the script, as `_reads` has it (`rig.reads` asks)."""
@@ -531,7 +560,7 @@ class Figure(Posable, SpaceHandle):
         """A goal in the figure's own coordinates at every moment."""
         at = goal.at
         of = holding.held(at.of) if isinstance(at, Follows) and hasattr(at.of, "get_center") else None
-        p = of.seen(of.aside(self._itself) if goal.on and any(f() is self._itself for f, _ in of.hands) else of.lies(still=True)) if of is not None and of.hands else at.of.figure._part(at.of.name, True)._stays() if isinstance(at, Follows) and isinstance(at.of, Part) and self._looks_back(at) else at(t) if callable(at) else at
+        p = of.seen(of.aside(self._itself, goal.on) if goal.on else of.lies(still=True)) if of is not None and of.hands else at.of.figure._part(at.of.name, True)._stays() if isinstance(at, Follows) and isinstance(at.of, Part) and self._looks_back(at) else at(t) if callable(at) else at
         m = [self._itself.node.read_world(i) for i in (0, 1, 2, 4, 5, 6, 8, 9, 10, 12, 13, 14)]
         x, y, z, at = m[:3], m[3:6], m[6:9], m[9:]
         cross = lambda a, b: (a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0])  # noqa: E731
@@ -557,20 +586,29 @@ class Figure(Posable, SpaceHandle):
         if _moves(self.alive) or fold(self.alive.node.base("value")[0]) != 0:
             b, w = ("face", ("number", "blink")), ("face", ("number", "breath"))
             own = _unrest(F.seed)
-            told[b] = np.maximum(told.get(b, 0.0), own[0] * np.minimum(20 * alive, 1.0))
+            told[b] = np.maximum(told.get(b, 0.0), own[0] * np.minimum(20 * alive, 1.0) * self.blinking.node.read("value", 0))
             told[w] = told.get(w, 0.0) + alive * breathes(t, F.seed)
+            for c, v in shifts(t, F).items():
+                told[c] = told.get(c, 0.0) + alive * v
             told |= {("gaze", ("sway", k)): alive * v for k, v in enumerate(sways(t, F.seed))} | {("gaze", ("dart", k)): alive * v for k, v in enumerate(own[1:])}
         # The program knows a goal by its number, so that one made for a scene serves wherever its goals are.
         over = {g: Goal(_Numbered()) for g in goals}
         names = {id(o.at): f"goal {i}" for i, o in enumerate(over.values())}
         inputs = {_with(c, over): X.lift(v) for c, v in told.items()} | {("place", (over[g], i)): X.lift(v) for g, p in goals.items() for i, v in enumerate(p)}
+        at = self._itself.node
+        for n, w in {(n, w[:2]): None for n, w in inputs if isinstance(w, tuple) and w[0] == "half" and at is not None}:  # a thing's size along the figure's own ways
+            R = np.array([[at.read_world(4 * j + i) for i in range(3)] for j in range(3)], object)
+            told_ = [inputs[n, (*w, i)] for i in range(3)]
+            inputs |= {(n, (*w, i)): X.lift(x) for i, x in enumerate(_along(R, told_))}
         called = {c: _called(c, names) for c in inputs}
         order = sorted(inputs, key=called.get)
         parts = {n: (*self._goes_with(p.name), n != p.name) for n, p in self._parts.items()}
 
         def make():
+            for hand in F._controls.hands:  # looked at in the skin, which is no part of the program
+                F.hand(hand.split(" ")[0])
             at_rest = {c: self._at_rest(c) if c[0] != "place" else 0.0 for c in order}
-            R = record.Recording(F, {called[c]: at_rest[c] for c in order}, lambda k: F.rig(F.said({c: k[called[c]] for c in order}, 1), 1), self.meshes, parts, lambda k: F.rig(F.said({c: k[called[c]] for c in order}, 1, looks=False), 1))
+            R = record.Recording(F, {called[c]: at_rest[c] for c in order}, lambda k: F.rig(F.said({c: k[called[c]] for c in order}, 1), 1), self.meshes, parts, lambda k: F.rig(F.said({c: k[called[c]] for c in order}, 1, looks=False, goes=False), 1))
             fields, readings = R.fields()
             return record.program_bytes(fields), fields["inputs"], readings, R.leans
 
@@ -630,7 +668,12 @@ def _moves(value: ValueTracker) -> bool:
 
 def _goals(controls) -> list:
     """The things that controls are about being on, or looking at."""
-    return [w[1] for _, w in controls if isinstance(w, tuple) and w[0] in ("on", "by", "eyes", "head") and isinstance(w[1], Goal)]
+    return [w[1] for _, w in controls if isinstance(w, tuple) and w[0] in ("on", "by", "half", "eyes", "head") and isinstance(w[1], Goal)]
+
+
+def _along(ways, half) -> list:
+    """Half the size of a thing along other ways, each given in those that `half` is told in, as a ball pressed into its box has it."""
+    return [np.sqrt(sum((a * h) * (a * h) for a, h in zip(way, half)) + 1e-18) / np.sqrt(sum(a * a for a in way)) ** 2 for way in ways]
 
 
 def _with(control, over):
@@ -664,12 +707,16 @@ def _unrest(seed: int) -> list:
     return [X.sampled(_table(seed), X.mod(X.time(), 61.0), i) for i in range(3)]
 
 
-def _look(file, node, name, slot):
+def _look(file, node, name, slot, clear=False):
     """As its file has it: a picture or a colour, how rough it is and how far a metal."""
     look = file.looks.get(name, {})
     of = list(look.get("materials", {}).values()) or [{}]
     k = of[slot] if slot < len(of) and isinstance(of[slot], dict) else {}
     own, tint = look.get("picture", f"{name}/color"), look.get("tint", (1, 1, 1, 1))
+    if clear:  # what a clear thing mirrors is a twenty-fifth of what a white metal does, and the rest is what lies behind it
+        surface_look(node, "Figure", material=None, color=(1.0, 1.0, 1.0), default=(1, 1, 1), metalness=1.0, roughness=.12)
+        node.opacity, node.double_sided = .04, False
+        return
     node.double_sided = bool(look.get("both", True))  # as Blender draws what says nothing else: one sees into an eye by its pupil
     rough = _rough(file, f"{name}/rough") if f"{name}/rough" in file.pictures else min(max(float(k.get("rough", .5)), .05), 1.0)
     encoded = lambda c: tuple(float(v) for v in np.where(np.asarray(c, float) <= .0031308, 12.92 * np.asarray(c, float), 1.055 * np.maximum(np.asarray(c, float), 0) ** (1 / 2.4) - .055))  # noqa: E731
@@ -677,9 +724,7 @@ def _look(file, node, name, slot):
     surface_look(node, "Figure", material=None, color=color, default=(.6, .6, .6), metalness=float(k.get("metal", 0.0)), roughness=rough)
     if look.get("alpha") == "mix" and own in file.pictures:  # `engine.shapes` doesn't draw such a picture under lamps yet: what shines on an eye, a veil
         node.visible = False
-    if "cornea" in name:
-        node.opacity = .12
-    elif own not in file.pictures and tint[3] < 1:
+    if own not in file.pictures and tint[3] < 1:
         node.opacity = float(tint[3])
 
 

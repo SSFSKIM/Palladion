@@ -111,6 +111,29 @@ def test_eyes_go_before_the_head(figure):
     assert act.gaze.timed[1].eyes(np.array([2.1]))[0] > .8 > act.gaze.timed[1].heads(np.array([2.1]))[0]
 
 
+def test_the_eyes_go_alone_where_the_head_is_to_be_still(figure):
+    act = figure.act({0: {"gaze": {"at": (2, -2, 1.6), "head": .8}}, 2: {"gaze": {"at": (.5, -1, 1), "head": "still"}}}, alive=0)
+    S, eyes = act.state([1, 3]).matrix("head"), act.gaze.values(np.array([1., 3.]))
+    assert np.allclose(S[0], S[1], atol=1e-6)
+    assert [v.round(6).tolist() for k, v in eyes.items() if k[1][0] == "eyes"] == [[1, 0], [0, 1]]
+    with pytest.raises(ValueError, match="'still', where it stays"):
+        figure.pose({"gaze": {"at": (0, -1, 1), "head": "yes"}})
+
+
+def test_blinks_of_ones_own_only(figure):
+    assert figure.act({0: {}}, seconds=30, blinks=(4.5,), blinking=0).blinks == [4.5] and len(figure.act({0: {}}, seconds=30, blinks=(4.5,)).blinks) > 4
+
+
+def test_a_body_goes_after_a_hand_and_sits_where_it_is_put(figure):
+    chest = lambda p: figure.state(p).matrix("chest")[0, :3, :3]  # noqa: E731
+    near, far = ({"right hand": {"at": at, "with": "wrist"}} for at in ((-.2, -.2, 1.25), (-.2, -.52, 1.45)))
+    turn = lambda R: np.degrees(np.arccos((np.trace(R.T @ chest({})) - 1) / 2))  # noqa: E731
+    assert turn(chest(near)) < 1.5 < 4 < turn(chest(far)) < 20
+    S = figure.state({"hips": {"at": (.1, .3, .5)}})
+    hip, knee, foot = (S.matrix(f"left{n}")[0, :3, 3] for n in ("UpperLeg", "LowerLeg", "Foot"))
+    assert .5 < hip[2] < .65 and abs(knee[2] - hip[2]) < .2 and abs(foot[1] - knee[1]) < .15 and foot[2] == pytest.approx(figure.state({}).matrix("leftFoot")[0, 2, 3])
+
+
 def test_any_moment_alone_is_the_moment_among_others(figure):
     act = figure.act({0: {}, 1: {"face": "happy", "right hand": {"at": "chin"}, "gaze": (1, -1, 1)}, 2: {"face": "sad"}})
     t = np.linspace(0, 2.5, 11)

@@ -2,6 +2,7 @@
 import functools
 import json
 import os
+import tomllib
 from pathlib import Path
 
 import numpy as np
@@ -38,6 +39,10 @@ class FigureFile:
     def _floats(self, picture):
         return self.pictures[picture].astype(np.float32)
 
+    @functools.cached_property
+    def _clear(self):
+        return tomllib.loads(Path(self.card).read_text()).get("clear", ())
+
     @functools.lru_cache(None)
     def drawn(self, mesh, levels=1):
         """A mesh for `draft`: its division so often, and the part."""
@@ -60,7 +65,7 @@ class FigureFile:
             of = self.pictures[f"{mesh}/rough"]
             rough = float(of[of > 0].mean()) / 255 if of.any() else rough  # 0 is where no face lies
         kw = dict(rough=min(max(rough, .3), .8))
-        if "cornea" in mesh:
+        if mesh in self._clear:
             kw |= dict(rough=.14, shines=6., clear=True)
         kw |= dict(alpha=look.get("alpha"), tint=look.get("tint", (1, 1, 1, 1)))
         if (own := look.get("picture", f"{mesh}/color")) in self.pictures:

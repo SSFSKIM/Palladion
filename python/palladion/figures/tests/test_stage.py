@@ -116,6 +116,29 @@ def test_hands_take_carry_put_down_and_hand_over(file, pld_ir, tmp_path):  # noq
     assert np.allclose(at[-1], (-.2, -.7, 1.2), atol=2e-3)
 
 
+def test_a_second_hand_goes_with_what_the_first_holds_and_both_tilt_it(file, pld_ir, tmp_path):  # noqa: F811
+    s, girl = P.Scene(fps=FPS), P.Figure(file, alive=0)
+    page = P.Box(.2, .12, .004, key="page").move_to((0, -.3, 1.2))
+    s.add(girl, page)
+    girl["left hand"]
+    s.play(P.Act(girl, {.5: {"right hand": {"at": page, "with": "wrist", "by": (-.1, 0, 0), "holds": page}}, 1: {"left hand": {"at": page, "with": "wrist", "by": (.1, 0, 0)}},
+                        1.8: {"right hand": {"at": (.05, -.34, 1.35), "nod": .6}}}))
+    s.wait(.2)
+    rows = values(s, tmp_path, pld_ir)
+    at = np.array([[float.fromhex(v) for v in r["page"]["world"]] for r in rows]).reshape(-1, 4, 4)
+    left = spots(rows, girl, "left hand")
+    assert np.allclose(at[-1, 3, :3], (.05, -.34, 1.35), atol=2e-3)
+    assert np.arctan2(at[-1, 1, 2], at[-1, 1, 1]) == pytest.approx(-.6, abs=.01)  # its further edge up, toward her
+    assert np.allclose(left[24:] - at[24:, 3, :3], (.1, 0, 0), atol=4e-3)
+
+
+def test_a_hand_lies_on_the_side_of_a_thing_that_its_palm_looks_at(file):
+    girl = P.Figure(file, alive=0)
+    box = P.Box(.1, .1, .3).move_to((-.2, -.3, 1.1))
+    by = lambda **how: girl.act({0: {"right hand": {"at": box, "palm": "down", "fingers": "forward", "flat": 1, **how}}}, alive=0).state([.1]).matrix("rightHand")[0, :3, 3]  # noqa: E731
+    assert np.allclose(by() - by(by=(0, 0, 0)), (0, 0, .15), atol=1e-6)
+
+
 def test_what_is_held_is_a_thing_of_the_scene(file):
     s, girl = P.Scene(fps=FPS), P.Figure(file)
     a, b = P.Sphere(radius=.03).move_to((-.2, -.3, 1)), P.Sphere(radius=.03)
