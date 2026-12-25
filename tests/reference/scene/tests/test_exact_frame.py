@@ -302,6 +302,26 @@ def test_light_and_mist_in_the_air(tmp_path):
     assert np.allclose(picture[16, 16], encoded(1 - (1 - 0.6) * 0.5), atol=6e-3), picture[16, 16]
 
 
+def test_looks_and_primaries(tmp_path):
+    # Three looks of one run, each beside its record; and a colour worked out in Rec. 2020's primaries comes back as it was where
+    # white light falls on it.
+    def paint():
+        s = sheet()
+        s.base_color = (0.6, 0.1, 0.2)
+        return s
+
+    _, one, _ = draw(tmp_path, paint(), sun(), camera())
+    _, picture, record = draw(tmp_path, paint(), sun(), camera(), options=("--look", "none,film,vivid", "--primaries", "rec2020"))
+    assert np.allclose(picture, one, atol=1e-4) and record["primaries"] == "rec2020" and record["look"] == "none"
+    for look in ("film", "vivid"):
+        beside = json.loads((tmp_path / "out" / look / "record.json").read_text())
+        assert beside["look"] == look and beside["look_definition"] and beside["pixels_above_tolerance"] == 0
+        assert (tmp_path / "out" / look / "error.f32").stat().st_size == picture.nbytes
+    alone = np.fromfile(tmp_path / "out" / "film" / "picture.f32", "f4")
+    draw(tmp_path, paint(), sun(), camera(), options=("--look", "film"))
+    assert np.allclose(np.fromfile(tmp_path / "out" / "picture.f32", "f4"), alone, atol=2e-4)
+
+
 def test_a_crop_is_part_of_the_picture(tmp_path):
     _, whole, _ = draw(tmp_path, sheet(), square(opacity=0.5), sun(), camera(), size=WIDE)
     run = subprocess.run([os.environ["PLD_EXACT_FRAME"], tmp_path / "a.pldn", "--frame", "0", "--size", "32x18", "--crop", "10,4,5x7", "--threads", "2",

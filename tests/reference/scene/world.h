@@ -207,6 +207,9 @@ enum class Surfaces : std::uint8_t {
 };
 
 struct World {
+  /// Of light: the lamps', the sky's, the fill's and the scene-lit air's colours here are over these primaries. What is written of
+  /// surfaces and cards is over sRGB's, is made whole there, and goes over where it meets light.
+  Primaries primaries = Primaries::Srgb;
   Surfaces surfaces = Surfaces::Defined;
   std::vector<Body> bodies;
   std::vector<Cutter> cutters;
@@ -235,11 +238,11 @@ struct Surroundings {
   Vec middle;
   double reach = 0;
 };
-Fill automatic_fill(const std::vector<Lamp>& lamps, const Surroundings& scene, double illuminance, double lean);
+Fill automatic_fill(const std::vector<Lamp>& lamps, const Surroundings& scene, double illuminance, double lean, Primaries primaries = Primaries::Srgb);
 
 /// What a sky sends on: `share` of its mean over all directions goes from it to the fill. Of the fill only an automatic one
 /// leans, and the whole of it as much less as that is of its light.
-void send_on(Sky& sky, Fill& fill, double share);
+void send_on(Sky& sky, Fill& fill, double share, Primaries primaries = Primaries::Srgb);
 
 /// What several instants of a scene have in common: a tree for each shape that moves, and one of all that never does.
 class Trees {
@@ -270,6 +273,7 @@ class Stage {
     Vec scene;     // the weight of what is scene-referred, by channel: W
     Vec light;     // its radiance, weighted, times the exposure: S
     Vec radiance;  // without the exposure
+    double much = 0;  // the luminance of `light`
     Vec sent;      // the cover at which it was sent, by channel, times its luminance (I4's o)
     bool air = false;  // there may be light that covers nothing
   };

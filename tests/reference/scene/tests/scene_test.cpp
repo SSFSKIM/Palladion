@@ -1563,6 +1563,70 @@ TEST(ExactScene, WhatStandsBeforeTheLight) {
   }
 }
 
+TEST(ExactScene, LightInWiderPrimaries) {
+  // A colour over sRGB's primaries is the same over Rec. 2020's and back, white is white, and red, green and blue are what the
+  // two recommendations make of them.
+  const Vec red = to_rec2020({1, 0, 0}), mixed{0.2, 0.7, 0.05};
+  EXPECT_LT(largest(to_rec2020({1, 1, 1}) - Vec{1, 1, 1}), 1e-12);
+  EXPECT_LT(largest(from_rec2020(to_rec2020(mixed)) - mixed), 1e-14);
+  EXPECT_LT(largest(red - Vec{0.6274, 0.0691, 0.0164}), 1e-4);
+  EXPECT_NEAR(luminance(to_rec2020(mixed), Primaries::Rec2020), luminance(mixed), 2e-4);
+  // A painted floor, whose colour a corner's multiplies, under a coloured lamp and a coloured sky, by the page: the matte part is
+  // the whole colour's in those primaries. A written card, a written glow and the background stay what they are.
+  const Vec base{0.9, 0.1, 0.05}, lamp{1, 0.6, 0.2}, sky{0.2, 0.3, 0.9};
+  World w;
+  w.primaries = Primaries::Rec2020, w.surfaces = Surfaces::Matte, w.look = "none";
+  w.bodies = {floor_of({base, 0, 1})};
+  auto shape = std::make_shared<Shape>(*w.bodies[0].shape);
+  shape->colors.assign(4, {0.5, 1, 1}), w.bodies[0].shape = shape;
+  w.lamps = {{.color = to_rec2020(lamp), .to = {0, 0, 1}, .lux = 1.5}};
+  w.sky = {to_rec2020(sky), to_rec2020(sky), to_rec2020(sky)};
+  w.camera = looking({0, 0, 1}, 1e-6), w.camera.far = 10;
+  w.background = {0.3, 0.6, 0.1};
+  const Vec lit = to_rec2020(base * Vec{0.5, 1, 1}) * (to_rec2020(lamp) * (1.5 / kPi) + to_rec2020(sky));
+  const auto drawn = [&] {
+    const Picture p = draw(Stage(w, kThreads), Look("none", "", Primaries::Rec2020), {.width = 8, .height = 8, .tolerance = 0.1, .threads = kThreads});
+    Vec mean;
+    for (std::size_t i = 0; i < 64; ++i) mean += Vec{p.value[i * 3], p.value[i * 3 + 1], p.value[i * 3 + 2]} * (255.0 / 64);
+    return mean;
+  };
+  expect_code(drawn(), from_rec2020(lit), "a floor", 0.1);
+  w.bodies.clear();
+  expect_code(drawn(), w.background, "nothing");
+  const Vec glow{0.1, 0.2, 0.7};
+  w.air = {{.kind = Density::Kind::Ball, .place = {{1, 0, 0}, {0, 1, 0}, {0, 0, 1}, {0, 0, -3}}, .display_referred = true, .color = glow}};
+  expect_code(drawn(), w.background + (Vec{1, 1, 1} - w.background) * glow, "a written glow", 0.01);
+  // White metal mirrors a written pane as it is.
+  w.air.clear(), w.surfaces = Surfaces::Defined, w.steps = 1, w.lamps.clear();
+  w.bodies = {floor_of({{1, 1, 1}, 1, 0.3}), pane(2, {}, 1)};
+  w.bodies[1].display_referred = true, w.bodies[1].color = {0.7, 0.2, 0.1}, w.bodies[1].double_sided = true;
+  w.camera.place.at.z = 0.05;
+  expect_code(drawn(), w.bodies[1].color, "a written pane in a mirror", 0.3);
+}
+
+TEST(ExactScene, SeveralLooksOfOnePicture) {
+  // Each look's picture of the same points is within what it states of what it is alone, and they go on until all are.
+  World w;
+  w.bodies = {floor_of({{0.7, 0.4, 0.2}, 0, 0.5}), quad("post", {0.3, 0, 0.5}, {0.1, 0, 0}, {0, 0, 0.5})};
+  w.lamps = {{.to = unit({1, 0.5, 1}), .lux = 9, .across = 0.3}};
+  w.sky = {{0.2, 0.3, 0.6}, {0.4, 0.4, 0.4}, {0.1, 0.1, 0.1}};
+  w.camera = looking(slanted(50), 2);
+  const Stage stage(w, kThreads);
+  const Look none("none", ""), vivid("vivid", "");
+  Ask ask{.width = 24, .height = 16, .tolerance = 0.4, .threads = kThreads};
+  const Picture a = draw(stage, none, ask), b = draw(stage, vivid, ask);
+  ask.also = {&vivid};
+  const Picture both = draw(stage, none, ask);
+  ASSERT_EQ(both.others.size(), 1u);
+  std::size_t above = 0;
+  for (const auto& [one, other] : {std::pair{&a, &both}, {&b, &both.others[0]}})
+    for (std::size_t i = 0; i < one->value.size(); ++i) {
+      EXPECT_NEAR(double(one->value[i]) * 255, double(other->value[i]) * 255, 6 * std::hypot(one->error[i], other->error[i]) + 0.01) << i;
+      above += other->error[i] > 0.4F;
+    }
+  EXPECT_LE(above, 12u);
+}
+
 TEST(ExactScene, HazeInAMirror) {
   // An even sky in an even haze, as far as the camera sees, in a white metal of any width of its lobe; a white wall has the sky
   // as if there were none. A small thing that glows reaches the metal through the haze, by both ways of finding it.
