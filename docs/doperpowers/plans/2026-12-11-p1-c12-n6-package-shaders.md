@@ -348,6 +348,19 @@ The page is `docs/doperpowers/specs/2026-12-25-shader-in-space.md` (palladion-ar
 - And between pictures with eight walks and with one: a fire that flies behind a pole, 66 dB apart, the most beside the pole's edge; panes round a gas 71; the camera inside one 59; mist everywhere 84; the church's incense 75. None of them is seen.
 - The time: to be measured.
 
+### M12: light at a mark's own place (planned 2026-12-25, `c12/n6-light-at-place` on 3d-light's cut `c5/placed-light`)
+
+*What is wanted* (`C5-cinematic-3d`'s painted film, shot 5; the form was settled with `3d-light` and `C5-3d-content`): a brush mark is told the light at its own middle, the same at every pixel of it. So no grain within a mark, none between frames, and a mark changes as a whole as the sun moves.
+
+*What an author writes:* `struct Stroke : ILitAtPlace`, a painted surface with one more function, `static LightPlace place(Params p, PlacePoint at)`. `PlacePoint` has only what does not hang on who looks: `own`, `normal` (of the front, in the surface's own space), `uv`, `uv2`, `color`, `value`. `LightPlace { float3 own, normal; float clear; }` is in the surface's own space, `clear` in metres of the scene along the normal: what is nearer shades nothing. The engine turns the normal to the side that is seen. `eval` stays as it is; the amounts it is told are the place's, without a slope, and `open` and `around` the pixel's own.
+
+- **One node, not three.** The first plan cut `engine.materials` in points, `engine.placed_light` and shading. Then the later two would need the sizes that the first had learned, which the graph gives to no other node. So the rays of `engine.placed_light` become passes inside `engine.materials` where a shader states a place, as `lit_step` and `id_step` are: find, *place*, *merge*, *rays*, gather, fitted, shade. `cpp/render/shadows` gives its passes as functions and keeps its node for its own tests. The node gets one more list of inputs, what casts shadows; empty in every other frame, which keeps its passes and its bytes.
+- **place:** the authors' function, one kernel a shader, over the runs of its points. It writes what the author said, raw, in the room where `Arriving` will lie (7 words of at least 9).
+- **merge:** the engine's. Its key is the look or the copy, the side that is seen, and what was said, held to a grid: `own` in steps of 2^-18 of its largest coordinate, the normal at 14 bits a side, `clear` without its last 6 bits. A table of slots, each taken by one point (compare and swap of the point's number); a point that finds a slot taken compares the two points' keys. Who took the slot makes the entry, from the key, so that whoever it was writes the same words. After 16 slots an entry is not merged: it costs its rays and changes nothing. A point keeps its slot's number, and the gathering looks up the entry's there.
+- **Room:** capacity "places", at first a 64th of the pixels; a frame with more is drawn again.
+- **The compiler:** a second kernel a type, `light_place.v1` in `BakedShader.codes`, so no field of the schema. The checker tries it where it tries `eval`: what it says is finite, its normal has a length, `clear` is 0 or more; it may read nothing that `PlacePoint` has not.
+- **Settled when:** in a test a mark of many pixels in a soft shadow is one colour to the byte while a mark beside it is another; two runs are the same bytes; a copy's and a moving thing's marks go with them; a shader without a place draws the same bytes as before the change; the checker's three refusals name the author's line. Tried on scenes of others: the painted test film's bay, and two of the examples' surfaces in brush marks.
+
 ## A table along a surface
 
 `expr.sampled(table, x)` in a `ParametricSurface`'s position, with `x` depending on `u` or `v`, is worked out on the GPU by both evaluators (`cpp/render/expr`, `columns.h`). What was decided:
