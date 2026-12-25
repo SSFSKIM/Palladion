@@ -238,7 +238,7 @@ class LoopChunks final : public ChunkPath {
     constexpr std::uint32_t kStripsRing = 32;    // the least with which every host's strips are chosen alike
     media::LoopEncoderOptions o;
     o.format = m_.format;
-    o.ring = std::max(LoopRequest::window() + kEncoderDepth, kStripsRing);
+    o.ring = std::max(LoopRequest::widest_window() + kEncoderDepth, kStripsRing);
     o.strips = true;  // from 1080p up; a smaller picture stays whole
     o.host = g_.host;
     return o;
@@ -492,7 +492,7 @@ class LoopChunks final : public ChunkPath {
         return run.extend(s.id, had, {.positions = s.positions, .starts = std::move(starts)});
       }
       loop::EngineJob job = job_of(by, s.film, s.positions, s.sink);
-      job.spec.window = LoopRequest::window();
+      job.spec.window = by_.window();
       job.spec.streams[0].open = true;
       s.id = run.add(std::move(job));
     };
