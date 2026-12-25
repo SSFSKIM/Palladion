@@ -179,8 +179,9 @@ def shot(source, directory, env, size, watched=False, flags=(), lean=False):
             return row
         for _ in range(0 if lean else 2):  # the first opens its encoders anew
             row["eight_bits"] = video(package, directory/"eight_bits.mp4", env, size, "--bits", "8", *flags)
-        shutil.copyfile(source/"changed.py", script)
-        row["changed"] = whole(film.finish(script, directory/"out", env, size, "--rehearse"))
+        if (source/"changed.py").exists():  # the wide set has none
+            shutil.copyfile(source/"changed.py", script)
+            row["changed"] = whole(film.finish(script, directory/"out", env, size, "--rehearse"))
     except (ValueError, subprocess.SubprocessError, OSError) as e:
         row["failed"] = str(e)[-2000:]
     return row
