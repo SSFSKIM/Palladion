@@ -128,8 +128,8 @@ act.strip(4, 7, .125, path="strip.png")                              # and what 
 
 - **A moment is when a thing has arrived.** The change before it takes at most `within` seconds, by part (eyes .16, brows .3, mouth .42, head .6; hands .3 to .9 by how far they go), and until it begins the part stands still. Keys alone, as most tools play them, drift from pose to pose, and that was the largest difference between a puppet and somebody. A moment as a pair, `(5.5, 7.3)`, says when a slow change begins. `overlap` gives how much later than the eyes each part comes.
 - **Hands and feet are put on things,** never turned by joints: `{"right hand": {"at": "chin", "with": "fingers", "palm": "back", "point": .5}}`. `at` is a place of the figure's own, which goes with it, or a point of the scene. `with` is what of the hand lies there: palm, fingers, pinch, wrist. Without `fingers` or `palm` the hand goes on as the arm does. `"right elbow": "out"` where the usual way won't do.
-- **A look** sets out with the eyes (two to three frames), the head after them by its share, a blink where the turn is large. Past what the eyes reach the head helps, so an eye never turns out of sight.
-- **`alive`** is breath, blinks of its own and small moves of eyes, head, chest and brows, from the figure's name as a seed. `blinks=(2.5, 6.4)` places some; `blinking=0` leaves only those.
+- **A look** sets out with the eyes (two to three frames), the head after them by its share, a blink where the turn is large. Past what the eyes reach the head helps, so an eye never turns out of sight. What asks for more than a neck has takes the trunk along (`figures/figure.py`, `_comes_round`, `_steps_round`; `rig/looks.py`, `Look.bodies`): the chest from some 50 degrees on and the hips of one who stands from 60 on, a little after the head and for longer, so that a head goes to its limit and is then carried on. A little way round the foot behind turns on its ball; further round it steps about the other, which has the weight meanwhile. How far a step is on its way is read from how much of each look there is, so every moment is still known alone. What is behind the back is looked for on the side that was nearer as the look began. A planted hand holds back, and who sits or walks turns the chest alone.
+- **`alive`** is breath, blinks of its own and small moves of eyes, head, chest and brows, from the figure's name as a seed, and the weight that rests on one leg and every five seconds or so goes to the other, hips and chest tilted against each other and the head upright over them (`RESTS`, `settles`). `blinks=(2.5, 6.4)` places some; `blinking=0` leaves only those.
 - **The body goes along.** Chest and shoulder go after a hand by how far it reaches, and the chest after a head that turns far; the hips sit on a thing (`{"hips": {"at": stool}}`), and feet that nothing is said of stand under the knees; hair and scarf hang (`[hangs]` in the card). All of it is worked out from the moment alone; what swings is the next page's.
 - **A raised hand beats time** (`rig/speech.py`, `beat`): it comes down a little with each stressed word, some hundredths of an arm, and up a little before. Only a hand at a mere point of the scene does (`Goal.point`): with a star between two hands a first form of it dipped one through the light. Fingers that hold nothing lift now and then. Nobody blinks by themselves while their eyes are wide, nor twice in a third of a second.
 - **What lies in a mouth is darker to the back** (a card's `inside`, `stage._shut_in`): teeth and tongue come from their pictures times how far behind the front teeth a place is. Lips and cheeks shut the light out there, and no lamp of a scene knows it; before that the last lit tooth stood before a black gap like a fang.
@@ -214,14 +214,13 @@ Rain's eight seconds are the first proof, not the measure, and the lamp shows th
 
 **From the fourth author's list.** Mended: a neck turned and bent too far, hands and what they hold in one's own head, a scarf in the chest, eyes bright in the shade, a walk to a seat for one who stands before it already, a finish beside a thing that leaves and comes back, and the guide where it was wrong or silent. Left, in this order:
 
-1. A look that asks for more than the neck has takes the chest along, then the feet. Held poses live more: weight, a breath that is seen, eyes that go before the head.
-2. Where strap and scarf part as an arm reaches, one sees into the shirt; a shoulder that reaches far is lumpy.
-3. A face from above or lit from below: a brow that is up reads as a frown, and folds at the cheeks are hard.
-4. Turned solids (`SolidOfRevolution`) show their facets in a close-up.
-5. Two spots of light in one eye: the lamp's own image beside ours.
-6. What nothing but the fill reaches, the inside of a hand, is nearly black: light thrown back by what is near.
-7. `girl.get_center()` is the middle of the figure as it was made, not of where its walk has brought its body.
-8. A hand's gesture before the face covers the mouth ("chin", "cheek"): places beside the mouth.
+1. Where strap and scarf part as an arm reaches, one sees into the shirt; a shoulder that reaches far is lumpy.
+2. A face from above or lit from below: a brow that is up reads as a frown, and folds at the cheeks are hard.
+3. Turned solids (`SolidOfRevolution`) show their facets in a close-up.
+4. Two spots of light in one eye: the lamp's own image beside ours.
+5. What nothing but the fill reaches, the inside of a hand, is nearly black: light thrown back by what is near.
+6. `girl.get_center()` is the middle of the figure as it was made, not of where its walk has brought its body.
+7. A hand's gesture before the face covers the mouth ("chin", "cheek"): places beside the mouth.
 
 - In a timeline written as one (`scene.timeline = ...`, no plays) an act after another ends up to 5 mm from its last pose: it doesn't know how the one before leaned (`figures/tests/test_ways_to_act.py`, the one way that is expected to fail). Acts that are played are exact.
 - What a figure keeps off (`girl.keep_off(table)`, `round_box`) is a box as it stands at the act's line, for its hands alone: a lower arm may still go through an edge.
