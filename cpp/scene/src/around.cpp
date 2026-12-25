@@ -52,25 +52,35 @@ AroundTimes::AroundTimes(const OpenedScene::Impl& o, const AroundRules& rules) :
 void AroundTimes::changes(const OpenedScene::Impl& o, std::int64_t frames) {
   const eval::FrameGrid& grid = o.evaluator->grid();
   goes_.assign(std::size_t(frames), 0), leaps_.assign(std::size_t(frames), 0);
-  std::vector<std::int32_t> more(std::size_t(frames) + 1, 0), at_once(std::size_t(frames), 0);
+  std::vector<std::int32_t> more(std::size_t(frames) + 1, 0), one_by_one(std::size_t(frames), 0), at_once(std::size_t(frames), 0);
+  std::vector<std::int64_t> goes, leaps;  // of one thing: where it sets off and stops, and where it is another from one frame to the next
   for (const Varies::Changes& c : o.varies->changes_of(surfaces_)) {
-    if (c.always) ++more[0];
+    if (c.always) {
+      ++more[0];
+      continue;
+    }
+    goes.clear(), leaps.clear();
     for (const Varies::Change& x : c.at) {
-      if (c.always || x.last < 0 || x.first >= grid.frame_start(frames)) continue;
+      if (x.last < 0 || x.first >= grid.frame_start(frames)) continue;
       const std::int64_t from = x.first <= 0 ? 0 : grid.frame_at(x.first);
       std::int64_t to = frames;
       if (x.last < grid.frame_start(frames)) {
         to = grid.frame_at(x.last);
         if (grid.frame_start(to) < x.last) ++to;
       }
-      if (to > from) ++more[std::size_t(from)], --more[std::size_t(to)];
-      else if (from > 0 && from < frames) ++at_once[std::size_t(from) - 1];  // another from `from` on
+      if (to > from) ++more[std::size_t(from)], --more[std::size_t(to)], goes.push_back(from), goes.push_back(to);
+      else if (from > 0 && from < frames) leaps.push_back(from);
+    }
+    for (const std::int64_t f : leaps) {
+      ++one_by_one[std::size_t(f) - 1];
+      // Where a move begins or ends the thing is said to change too, and goes on from where it is.
+      if (std::ranges::find(goes, f) == goes.end()) ++at_once[std::size_t(f) - 1];
     }
   }
   std::int32_t now = 0;
   for (std::size_t f = 0; f < goes_.size(); ++f) {
     now += more[f];
-    goes_[f] = f + 1 < goes_.size() && (now > 0 || at_once[f] > 0);
+    goes_[f] = f + 1 < goes_.size() && (now > 0 || one_by_one[f] > 0);
     leaps_[f] = double(at_once[f]) > rules_.jump * double(surfaces_.size());
   }
 }
@@ -125,7 +135,7 @@ void AroundTimes::place_keys(const OpenedScene::Impl& o, std::int64_t frames) {
   }
   const auto of = [&](std::int64_t f) -> const Camera& { return at[steps.empty() ? 0 : std::size_t(f)]; };
   const auto goes = [&](std::int64_t f) { return f >= 0 && f + 1 < frames && (goes_[std::size_t(f)] || !(of(f) == of(f + 1))); };
-  const std::int64_t moved = std::min(rules_.least, std::max<std::int64_t>(std::llround(rules_.moved / per_frame_), 4));
+  const std::int64_t moved = std::min(rules_.least, std::max<std::int64_t>(std::int64_t(std::floor(rules_.moved / per_frame_ + .5)), 4));
   std::int64_t key = 0, last_cut = -rules_.least, last_moved = -1;  // the last frame up to which a thing has moved
   double far = std::max(distance(boxes, of(key).at), 1e-9);
   bool held = true;  // the last key view stays, however near the next is

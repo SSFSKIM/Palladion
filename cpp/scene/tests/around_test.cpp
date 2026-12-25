@@ -139,12 +139,12 @@ TEST(SceneAround, AThingThatMovesIsInTheKeyViewsOfItsMove) {
     if (a.moving.empty()) continue;
     const Around::Moving& m = a.moving[0];
     ASSERT_EQ(std::tuple(m.now.draw, m.then[0].draw, m.then[1].draw), std::tuple(1u, 1u, 1u)) << f;
-    EXPECT_LT(at(*a.keys[0].seen, 1), at(*d[f], 1)) << f;
+    EXPECT_LE(at(*a.keys[0].seen, 1), at(*d[f], 1)) << f;
     EXPECT_GT(at(*a.keys[1].seen, 1), at(*d[f], 1)) << f;
     EXPECT_LT(m.now.lo[0], -1);
     EXPECT_GT(m.now.hi[1], 1);
   }
-  EXPECT_EQ(keys_of(*d[0]->around), keys_of(*d[60]->around)) << "a rest is lit once";
+  EXPECT_EQ(keys_of(*d[0]->around), keys_of(*d[59]->around)) << "a rest is lit once";
   EXPECT_EQ(keys_of(*d[120]->around), keys_of(*d[179]->around));
   EXPECT_EQ(seen.size(), 6u) << "every twelfth frame of the move";
 }
@@ -157,7 +157,7 @@ TEST(SceneAround, AThingThatComesIsNotInTheKeyViewBefore) {
   s.tween(n, P::Visible, s.span(70, 200), constant({1}), constant({1}));
   s.slide(s.thing(3, 0, 1), 60, 60, {3, 0, 1}, {4, 0, 1});
   const auto d = all(s.open(180));
-  const Around& a = *d[71]->around;
+  const Around& a = *d[70]->around;
   ASSERT_EQ(a.keys.size(), 2u);
   EXPECT_EQ(a.keys[0].draw, (std::vector<std::uint32_t>{0, KeyView::kNotThere, 1}));
   EXPECT_EQ(a.keys[1].draw, (std::vector<std::uint32_t>{0, 1, 2}));
