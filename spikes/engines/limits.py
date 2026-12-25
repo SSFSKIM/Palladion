@@ -4,24 +4,13 @@
 
 Makes each video again and again for six seconds or more by a daemon that has made it once, on a machine that does nothing else, and says how busy
 each part was meanwhile, in percent: both engines of NVENC, the GPU's drawing, the busiest thread of the daemon; and how many processors it kept."""
-import json, os, shutil, statistics, subprocess, sys, tempfile, threading, time
+import json, os, re, shutil, statistics, subprocess, sys, tempfile, threading, time
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
-SHOTS = "accumulation fourier vector_spaces ivt orbits kirchhoff forces rotation saddle hub_gear container_port reading_room cats".split()
+SHOTS = "accumulation fourier vector_spaces ivt orbits kirchhoff forces rotation saddle hub_gear container_port reading_room cats-trick cats-drops cats-branch cats-echoed".split()
 SIZE = ["--size", os.environ["SIZE"]] if "SIZE" in os.environ else []
 TICK = os.sysconf("SC_CLK_TCK")
-
-
-def daemon(runtime):
-    """The palladiond of this folder."""
-    for p in Path("/proc").iterdir():
-        try:
-            if p.name.isdigit() and (p / "comm").read_text().startswith("palladiond") and f"PALLADION_RUNTIME_DIR={runtime}".encode() in (p / "environ").read_bytes():
-                return p
-        except OSError:
-            pass
-    sys.exit("no daemon")
 
 
 def threads(p):
@@ -62,7 +51,8 @@ def main(packages, binaries, shots):
         for name in shots:
             try:
                 make(name)
-                p, jobs = daemon(runtime), []
+                status = subprocess.run([binaries / "palladion", "daemon", "status"], env=env, capture_output=True, text=True).stdout
+                p, jobs = Path("/proc") / re.search(r"pid (\d+)", status)[1], []
                 before, t0 = threads(p), time.monotonic()
                 while not jobs or time.monotonic() - t0 < 6:
                     jobs.append(make(name))

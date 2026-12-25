@@ -38,6 +38,13 @@ def packages(out, shots):
                 env = {**os.environ, "PALLADION_RUNTIME_DIR": at, "PALLADION_CACHE_DIR": at + "/cache", "PYTHONPATH": str(ROOT / "python")}
                 done = subprocess.run([sys.executable, ROOT / "perf/c11/unseen/1" / name / "scene.py", "--build", "--out", at + "/out"],
                                       env=env, cwd=ROOT, capture_output=True, text=True)
+                subprocess.run([BIN / "palladion", "daemon", "stop"], env=env, capture_output=True)
+                parts = sorted(Path(at).glob("out/*/scene.*.pldn"))  # a film of several packages
+                for part in parts:
+                    shutil.move(part, out / f"{name}-{part.parent.name}.pldn")
+                    print(f"{name}-{part.parent.name}", flush=True)
+                if parts:
+                    continue
                 made = Path(at) / "out/scene.pldn"
                 if not made.exists():
                     print(name, "FAILED", done.stderr[-400:], flush=True)
