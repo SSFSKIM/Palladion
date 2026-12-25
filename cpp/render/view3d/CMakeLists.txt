@@ -58,7 +58,7 @@ if(APPLE)  # Metal reads its validation switches when the process starts
     "${CMAKE_BINARY_DIR}/shaders/view3d/pld_view3d_shaders/view_tile_draw_images.metal")
   set_tests_properties(pld_view3d_tile_rate_test PROPERTIES LABELS gpu)
   set_tests_properties(pld_view3d_raster_gpu_test pld_view3d_shutter_gpu_test pld_view3d_glow_gpu_test pld_view3d_glass_gpu_test pld_view3d_surfaces_gpu_test
-    pld_view3d_lit_gpu_test pld_view3d_cards_gpu_test pld_view3d_images_gpu_test pld_view3d_shapes_gpu_test pld_view3d_copies_gpu_test PROPERTIES ENVIRONMENT
+    pld_view3d_lit_gpu_test pld_view3d_cards_gpu_test pld_view3d_images_gpu_test pld_view3d_shapes_gpu_test pld_view3d_copies_gpu_test pld_view3d_air_gpu_test PROPERTIES ENVIRONMENT
     "MTL_DEBUG_LAYER=1;MTL_SHADER_VALIDATION=1;MTL_DEBUG_LAYER_ERROR_MODE=assert")
 endif()
 

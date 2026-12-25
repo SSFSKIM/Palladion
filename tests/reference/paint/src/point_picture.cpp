@@ -1,5 +1,6 @@
 #include "palladion/reference/point_picture.h"
 
+#include <algorithm>
 #include <cmath>
 #include <vector>
 
