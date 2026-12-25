@@ -166,7 +166,7 @@ struct Alike {
 };
 /// Whether what it hides goes evenly from the one key view to the other for all that is near it: it moves by less than so much
 /// of its size, of which the light between the two is wrong by an eighth of the square.
-constexpr double kHardly = .3;
+const double kHardly = std::getenv("SKYHARDLY") ? std::atof(std::getenv("SKYHARDLY")) : .15;
 bool hardly_moves(const std::array<Thing, 3>& t) {
   if (!std::ranges::all_of(t, [](const Thing& x) { return x.there && !x.endless; })) return false;
   double size = 0;
