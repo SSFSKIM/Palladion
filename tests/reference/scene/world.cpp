@@ -14,16 +14,16 @@ namespace {
 Vec held(const Vec& c) { return {std::clamp(c.x, 0.0, 1.0), std::clamp(c.y, 0.0, 1.0), std::clamp(c.z, 0.0, 1.0)}; }
 }  // namespace
 
-Vec Fill::from(const Vec& at, const Vec& way) const {
+std::array<Vec, 2> Fill::from(const Vec& at, const Vec& way) const {
   double all = 0;
-  std::array<double, 3> sum{};
+  std::array<double, 3> sum{}, lacks{};
   for (const Place& p : places) {
     const double near = 1 / (12 * p.reach * p.reach), w = near / std::pow(1 + near * dot(at - p.at, at - p.at), 4);
     all += w;
-    for (std::size_t c = 0; c < 3; ++c) sum[c] += w * (p.light[c][0] + p.light[c][1] * way.x + p.light[c][2] * way.y + p.light[c][3] * way.z);
+    for (std::size_t c = 0; c < 3; ++c) sum[c] += w * (p.light[c][0] + p.light[c][1] * way.x + p.light[c][2] * way.y + p.light[c][3] * way.z), lacks[c] += w * p.light[c][4];
   }
-  Vec out = radiance;
-  if (all > 0) out += Vec{std::max(sum[0] / all, 0.0), std::max(sum[1] / all, 0.0), std::max(sum[2] / all, 0.0)};
+  std::array<Vec, 2> out{radiance, radiance};
+  if (all > 0) out[0] += Vec{std::max(sum[0] / all, 0.0), std::max(sum[1] / all, 0.0), std::max(sum[2] / all, 0.0)}, out[1] += Vec{lacks[0] / all, lacks[1] / all, lacks[2] / all};
   return out;
 }
 
@@ -543,10 +543,13 @@ Vec Stage::shade(const Spot& s, const Point& point, std::uint32_t k, const Searc
   if (!open_air && !others) return out;
 
   // The sky and the fill come from every side: one direction for the matte part and one for the mirrored part.
-  const Vec fill = world_.fill.from(s.at, s.frame.z), glossy = world_.fill.from(s.at, s.frame.out({-s.v.x, -s.v.y, s.v.z}));
-  const auto arrives = [&](const Vec& l, const Vec& fill) {
+  const std::array<Vec, 2> fill = world_.fill.from(s.at, s.frame.z), glossy = [&] {
+    const Vec there = world_.fill.from(s.at, s.frame.out({-s.v.x, -s.v.y, s.v.z}))[0];
+    return std::array{there, there};
+  }();
+  const auto arrives = [&](const Vec& l, const std::array<Vec, 2>& fill) {
     const Around a = around(s, s.way(l));
-    return (world_.sky.from(s.frame.out(l)) * a.sky + fill * a.fill) * s.shaded;
+    return (world_.sky.from(s.frame.out(l)) * a.sky + fill[0] - fill[1] * (1 - a.fill)) * s.shaded;
   };
   const std::uint32_t mirrored = search.mirrored ? search.mirrored : search.ways;
   const auto arrives_mirrored = [&](const Vec& l, std::uint32_t pair, std::uint32_t j) {
@@ -555,7 +558,7 @@ Vec Stage::shade(const Spot& s, const Point& point, std::uint32_t k, const Searc
     // Pairs that nothing else at the point uses.
     const std::uint32_t own = pair < 1u << 16 ? (pair + 64) << 10 : std::uint32_t(mix(pair)) & ~7u;
     const double through = neighbours(s, s.way(l), point.part(j, pair == mirrored_pair ? mirrored : search.ways), own, steps - 1, met);
-    return (met + (world_.sky.from(s.frame.out(l)) + glossy) * through) * s.shaded;
+    return (met + (world_.sky.from(s.frame.out(l)) + glossy[0]) * through) * s.shaded;
   };
   // Seen from under its shading normal the lobe's own directions miss most of the light, and the even ones share it.
   const bool odd = s.v.z < kLeastFacing;

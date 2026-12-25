@@ -13,7 +13,7 @@
 static const uint kFillPlaces = 64u;  // at most
 // What the scene's surfaces send back of its lights, as the build measured it (ir's): places in the world, each with what
 // arrives there on a surface that faces `way`: for a colour x + dot(yzw, way).
-struct FillPlace { float4 at, red, green, blue; };  // at.w: 1 over the square of how far such a place reaches
+struct FillPlace { float4 at, red, green, blue, less; };  // at.w: 1 over twelve times the square of how far it reaches
 struct AroundLight {
     float4 overhead, horizon, ground, fill;  // fill.w: how many places there are
     FillPlace place[kFillPlaces];
@@ -113,19 +113,22 @@ struct AllArrives : IArriving {
 // the crowd, where the openness alone is 4 to 34 off, too dark.
 float3 openByBounces(float open, float3 color) { return open / (1.0 - .9 * saturate(color) * (1.0 - open)); }
 
-// The places' light at a point, by how near each is: on a surface that faces `n`, and from the way `r`.
-void sentBack(AroundLight* c, float3 at, float3 n, float3 r, out float3 facing, out float3 from) {
+// The places' light at a point, by how near each is: on a surface that faces `n`, and from the way `r`; and what a hollow lacks
+// of the first, times what it does not keep of even light.
+void sentBack(AroundLight* c, float3 at, float3 n, float3 r, out float3 facing, out float3 from, out float3 less) {
     float all = 0.0;
     float4 red = 0.0, green = 0.0, blue = 0.0;
+    float3 lacks = 0.0;
     [loop] for (uint k = 0; k < uint(c->fill.w); ++k) {
         const FillPlace f = c->place[k];
         const float3 d = f.at.xyz - at;
         const float near = 1.0 / (1.0 + dot(d, d) * f.at.w), two = near * near, w = f.at.w * two * two;
-        all += w, red += w * f.red, green += w * f.green, blue += w * f.blue;
+        all += w, red += w * f.red, green += w * f.green, blue += w * f.blue, lacks += w * f.less.rgb;
     }
     const float4 a = float4(1.0, n), b = float4(1.0, r);
     facing = max(float3(dot(red, a), dot(green, a), dot(blue, a)), 0.0) / all;
     from = max(float3(dot(red, b), dot(green, b), dot(blue, b)), 0.0) / all;
+    less = lacks / all;
 }
 
 // The sky and the fill, of which what `round` says arrives: of the mirrored part of the sky as much as its lobe finds open. Where
@@ -139,14 +142,15 @@ float3 allRound(AroundLight* c, Scattering s, Lobe lobe, Round round) {
         const float3 goes = s.normal * (2.0 * dot(s.normal, s.toEye)) - s.toEye, eye = round.about * (2.0 * dot(round.about, goes)) - goes;
         open = mirroredOpen(s.f0, s.width, mul(openFrame(round.about), eye), round.opens.a, round.opens.b);
     }
-    float3 fill = c->fill.rgb, glossy = fill;
+    const float3 keeps = openByBounces(part.w, s.diffuse);
+    float3 fill = c->fill.rgb * keeps, glossy = c->fill.rgb * part.w;
     if (c->fill.w > 0.0) {
-        float3 facing, from;
-        sentBack(c, s.position, s.normal, s.normal * (2.0 * dot(s.normal, s.toEye)) - s.toEye, facing, from);
-        fill += facing, glossy += from;
+        float3 facing, from, less;
+        sentBack(c, s.position, s.normal, s.normal * (2.0 * dot(s.normal, s.toEye)) - s.toEye, facing, from, less);
+        fill += max(facing - less * (1.0 - keeps), 0.0), glossy += from * part.w;
     }
-    const LampLight near = evenLight(s, lobe, fill);
-    return lobe.matte * even + mirrored * open + near.diffuse * openByBounces(part.w, s.diffuse) * fill + near.mirrored * part.w * glossy;
+    const LampLight near = evenLight(s, lobe, 1.0);
+    return lobe.matte * even + mirrored * open + near.diffuse * fill + near.mirrored * glossy;
 }
 #endif
 

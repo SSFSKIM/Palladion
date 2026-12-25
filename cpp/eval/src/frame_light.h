@@ -260,7 +260,7 @@ class LightSteps {
       const double from = double(e_.grid.frame_start(s.frames[one])), to = double(e_.grid.frame_start(s.frames[next]));
       share = (double(time) - from) / (to - from);
     }
-    std::array<std::array<std::array<double, 4>, 3>, ir::kMostSentPlaces> sum{};
+    std::array<std::array<std::array<double, SentLight::kNumbers>, 3>, ir::kMostSentPlaces> sum{};
     for (std::size_t l = 0; l < lights; ++l)
       for (std::size_t c = 0; c < 3; ++c) {
         const bool shines = s.lights[l].of == SentLight::Of::Glow || s.lights[l].of == SentLight::Of::Shine;  // whatever fill there is
@@ -268,13 +268,13 @@ class LightSteps {
         if (much == 0) continue;
         for (std::size_t k = 0; k < places; ++k) {
           const auto &a = s.at(one, l, k)[c], &b = s.at(share > 0 ? next : one, l, k)[c];
-          for (std::size_t x = 0; x < 4; ++x) sum[k][c][x] += much * (double(a[x]) + (double(b[x]) - double(a[x])) * share);
+          for (std::size_t x = 0; x < SentLight::kNumbers; ++x) sum[k][c][x] += much * (double(a[x]) + (double(b[x]) - double(a[x])) * share);
         }
       }
     ir::SentValue v;
     for (std::size_t k = 0; k < places; ++k)
       for (std::size_t c = 0; c < 3; ++c)
-        for (std::size_t x = 0; x < 4; ++x) v.at[k][c][x] = float(sum[k][c][x]);
+        for (std::size_t x = 0; x < SentLight::kNumbers; ++x) v.at[k][c][x] = float(sum[k][c][x]);
     sent_.push_back(v);
   }
 

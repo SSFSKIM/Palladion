@@ -146,15 +146,15 @@ struct Fill {
   double reach = 1.2;
   bool whole = false;  // a see-through layer takes its opacity at any distance, as engines did until 2026-12-24
   /// What the scene's surfaces send on of its light (package.fbs SentLight), of all lights together at the instant: places, how
-  /// far each reaches, and for each colour what comes from everywhere alike and how that rises with a way's x, y and z.
+  /// far each reaches, and for each colour what comes from everywhere alike, how that rises with a way's x, y and z, and what a hollow lacks.
   struct Place {
     Vec at;
     double reach = 1;
-    std::array<std::array<double, 4>, 3> light{};
+    std::array<std::array<double, 5>, 3> light{};
   };
   std::vector<Place> places;
-  /// All of it at a point: on a surface that faces `way`, or what a mirror sees there.
-  Vec from(const Vec& at, const Vec& way) const;
+  /// All of it at a point: on a surface that faces `way`, or what a mirror sees there; and what it lacks where nothing arrives.
+  std::array<Vec, 2> from(const Vec& at, const Vec& way) const;
 };
 
 struct Camera {

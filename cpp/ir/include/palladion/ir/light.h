@@ -65,9 +65,10 @@ struct FillValue {
 /// The most places by which a scene says what its surfaces send on.
 inline constexpr std::uint32_t kMostSentPlaces = 64;
 /// What they send on at one step, scene-linear radiance (package.fbs SentLight): by place, then colour, what a surface gets that
-/// faces nowhere, and by the parts of its normal the slopes along x, y and z. Zero past the places that there are.
+/// faces nowhere, by the parts of its normal the slopes along x, y and z, and what a hollow lacks. Zero past the places that there are.
 struct SentValue {
-  std::array<std::array<std::array<float, 4>, 3>, kMostSentPlaces> at{};
+  static constexpr std::size_t kNumbers = 5;
+  std::array<std::array<std::array<float, kNumbers>, 3>, kMostSentPlaces> at{};
 };
 
 /// What all the light from all round is at a surface where nothing stands in its way, for the renderers that darken nothing:

@@ -38,7 +38,9 @@ constexpr Mat4 kIdentity{1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1};
 constexpr double kHeld = .01, kSmooth = 3;  // how firmly numbers are held to those of fewer places, and to those of places near by
 constexpr double kSteep = 1.5;           // how much more or less light than evenly comes from the way that has the most or the least
 constexpr float kDullest = .3f;           // the square of a roughness
-constexpr double kEnough = 4, kNoStep = 4, kNearer = 3;
+constexpr double kEnough = 4, kNoStep = 4;
+constexpr float kNear = .25f;
+constexpr std::size_t kNumbers = SentLight::kNumbers;
 double beside(double more, double less) { return more > less ? std::sqrt(more * more - less * less) : 0; }
 
 double decoded(double v) { return v <= .04045 ? v / 12.92 : std::pow((v + .055) / 1.055, 2.4); }
@@ -526,7 +528,6 @@ class Gatherer {
         };
         if (p.color != kNone && e_.rows->value(c->table(), p.color, row, at, own)) other().color = {float(own[0]), float(own[1]), float(own[2])};
         if (p.glow != kNone && e_.rows->value(c->table(), p.glow, row, at, own)) {
-          const NodePrep& of_it = e_.nodes[p.surface];
           if (!out.looks[look].unlit && !stood_for(p.surface)) other().glow = {float(own[0]), float(own[1]), float(own[2])}, strong_[p.surface] = std::max(strong_[p.surface], luminance(out.looks[look].glow));
         }
         if (p.metal != kNone && e_.rows->value(c->table(), p.metal, row, at, {own.data(), 1})) other().metal = std::clamp(float(own[0]), 0.f, 1.f);
@@ -1021,18 +1022,18 @@ Numbers carried(const Places& places, const Numbers& numbers, const Places& to, 
     for (std::size_t l = 0; l < lights; ++l)
       for (std::size_t k = 0; k < K; ++k)
         for (std::size_t c = 0; c < 3; ++c)
-          for (std::size_t x = 0; x < 4; ++x) out[l * to.at.size() + j][c][x] += w[k] * numbers[l * K + k][c][x];
+          for (std::size_t x = 0; x < kNumbers; ++x) out[l * to.at.size() + j][c][x] += w[k] * numbers[l * K + k][c][x];
   }
   return out;
 }
 
 /// The numbers whose blend comes nearest to what seen points got, each point counting by what a difference there would show of
 /// the light of `much` that `known` says; without that all alike. Where few points tell they are held towards `known`, else towards
-/// four numbers for the whole scene.
+/// the same few numbers for the whole scene.
 class Fit {
  public:
   Fit(const Places& places, const Seen& seen, std::size_t lights, unsigned threads, const std::vector<V3>& much, const Numbers* known = nullptr)
-      : places_(places), K_(places.at.size()), q_(4 * K_), lights_(lights), threads_(threads), towards_(known ? *known : whole(seen, K_, lights)) {
+      : places_(places), K_(places.at.size()), q_(kNumbers * K_), lights_(lights), threads_(threads), towards_(known ? *known : whole(seen, K_, lights)) {
     // The squares, a colour and a part of the points at a time: what is added up does not depend on how many threads do it. Of two
     // parts that are neighbours one has the even points and one the odd.
     each(3 * kParts, threads_, [&](std::size_t job) {
@@ -1046,15 +1047,15 @@ class Fit {
         const V3 n = seen.n[i];
         places.weigh(seen.x[i], w);
         for (std::size_t k = 0; k < K_; ++k) {
-          const float v = g * w[k];
-          row[4 * k] = v, row[4 * k + 1] = v * n.x, row[4 * k + 2] = v * n.y, row[4 * k + 3] = v * n.z;
+          float* v = &row[kNumbers * k];
+          v[0] = w[k], v[1] = w[k] * n.x, v[2] = w[k] * n.y, v[3] = w[k] * n.z, v[4] = w[k] * (g - 1);
         }
         float is = 0;
         for (std::size_t l = 0; l < lights_; ++l) {
           float said = 0;
           for (std::size_t k = 0; k < K_; ++k) {
-            const auto& four = towards_[l * K_ + k][c];
-            said += row[4 * k] * four[0] + row[4 * k + 1] * four[1] + row[4 * k + 2] * four[2] + row[4 * k + 3] * four[3];
+            const auto& of = towards_[l * K_ + k][c];
+            for (std::size_t x = 0; x < kNumbers; ++x) said += row[kNumbers * k + x] * of[x];
           }
           rest[l] = seen.sent[i * lights_ + l][int(c)] - said;
           is += said * much[l][int(c)];
@@ -1100,14 +1101,14 @@ class Fit {
   /// Holds places that see each other to numbers that are alike, the nearer the more, each by what a difference there shows.
   void smooth(std::vector<double>& a, std::vector<double>& b, std::size_t c) const {
     std::vector<double> much(K_);
-    for (std::size_t k = 0; k < K_; ++k) much[k] = a[4 * k * q_ + 4 * k];
+    for (std::size_t k = 0; k < K_; ++k) much[k] = a[kNumbers * k * (q_ + 1)];
     for (std::size_t k = 0; k < K_; ++k)
       for (std::size_t j = 0; j < k; ++j) {
         const V3 d = places_.at[k] - places_.at[j];
         const double near = double(places_.reach[k] * places_.reach[j]) / double(dot(d, d) + 1e-12f), tie = kSmooth * double(places_.seen[k * K_ + j]) * std::min(near, 1.) * near * std::sqrt(much[k] * much[j]);
         if (!(tie > 0)) continue;
-        for (std::size_t x = 0; x < 4; ++x) {
-          const std::size_t p = 4 * k + x, q = 4 * j + x;
+        for (std::size_t x = 0; x < kNumbers; ++x) {
+          const std::size_t p = kNumbers * k + x, q = kNumbers * j + x;
           a[p * q_ + p] += tie, a[q * q_ + q] += tie, a[p * q_ + q] -= tie;
           for (std::size_t l = 0; l < lights_; ++l) {
             const double off = tie * double(towards_[l * K_ + k][c][x] - towards_[l * K_ + j][c][x]);
@@ -1124,18 +1125,19 @@ class Fit {
     std::vector<double> x = b, firmer = a;
     solve(a, x, q_, lights_);
     const Numbers from = out;
-    const auto held = [&](const std::array<double, 4>& v) {
+    const auto held = [&](const std::array<double, kNumbers>& v) {
       const double steep = std::sqrt(v[1] * v[1] + v[2] * v[2] + v[3] * v[3]);
-      if (steep <= kSteep * std::max(v[0], 0.)) return v;
-      const double even = std::max(0., (v[0] + kSteep * steep) / (1 + kSteep * kSteep)), share = steep > 0 ? kSteep * even / steep : 0;
-      return std::array{even, v[1] * share, v[2] * share, v[3] * share};
+      if (steep <= kSteep * std::max(v[0], 0.) && v[4] >= 0 && v[4] <= kSteep * v[0]) return v;
+      const bool more = steep > kSteep * std::max(v[0], 0.);
+      const double even = more ? std::max(0., (v[0] + kSteep * steep) / (1 + kSteep * kSteep)) : v[0], share = more && steep > 0 ? kSteep * even / steep : more ? 0 : 1;
+      return std::array{even, v[1] * share, v[2] * share, v[3] * share, std::clamp(v[4], 0., kSteep * even)};
     };
     std::vector<std::size_t> wrong;
     for (std::size_t l = 0; l < lights_; ++l) {
       bool met = true;
       for (std::size_t k = 0; k < K_; ++k) {
-        std::array<double, 4> v;
-        for (std::size_t j = 0; j < 4; ++j) v[j] = double(out[l * K_ + k][c][j] += float(x[(4 * k + j) * lights_ + l]));
+        std::array<double, kNumbers> v;
+        for (std::size_t j = 0; j < kNumbers; ++j) v[j] = double(out[l * K_ + k][c][j] += float(x[(kNumbers * k + j) * lights_ + l]));
         met = met && held(v) == v;
       }
       if (!met) wrong.push_back(l);
@@ -1153,15 +1155,15 @@ class Fit {
       turn ? back(firmer, y, q_, W) : solve(firmer, y, q_, W);
       for (std::size_t w = 0; w < W; ++w)
         for (std::size_t k = 0; k < K_; ++k) {
-          std::array<double, 4> v;
-          for (std::size_t j = 0; j < 4; ++j) v[j] = double(from[wrong[w] * K_ + k][c][j]) + y[(4 * k + j) * W + w] + u[(4 * k + j) * W + w];
-          const std::array<double, 4> to = held(v);
-          for (std::size_t j = 0; j < 4; ++j) z[(4 * k + j) * W + w] = to[j] - double(from[wrong[w] * K_ + k][c][j]), u[(4 * k + j) * W + w] = v[j] - to[j];
+          std::array<double, kNumbers> v;
+          for (std::size_t j = 0; j < kNumbers; ++j) v[j] = double(from[wrong[w] * K_ + k][c][j]) + y[(kNumbers * k + j) * W + w] + u[(kNumbers * k + j) * W + w];
+          const std::array<double, kNumbers> to = held(v);
+          for (std::size_t j = 0; j < kNumbers; ++j) z[(kNumbers * k + j) * W + w] = to[j] - double(from[wrong[w] * K_ + k][c][j]), u[(kNumbers * k + j) * W + w] = v[j] - to[j];
         }
     }
     for (std::size_t w = 0; w < W; ++w)
       for (std::size_t k = 0; k < K_; ++k)
-        for (std::size_t j = 0; j < 4; ++j) out[wrong[w] * K_ + k][c][j] = from[wrong[w] * K_ + k][c][j] + float(z[(4 * k + j) * W + w]);
+        for (std::size_t j = 0; j < kNumbers; ++j) out[wrong[w] * K_ + k][c][j] = from[wrong[w] * K_ + k][c][j] + float(z[(kNumbers * k + j) * W + w]);
   }
 
   static Numbers whole(const Seen& seen, std::size_t K, std::size_t lights) {
@@ -1182,7 +1184,7 @@ class Fit {
       solve(a, b, 4, lights);
       for (std::size_t l = 0; l < lights; ++l)
         for (std::size_t k = 0; k < K; ++k)
-          for (std::size_t x = 0; x < 4; ++x) out[l * K + k][c][x] = float(b[x * lights + l]);
+          for (std::size_t x = 0; x < kNumbers; ++x) out[l * K + k][c][x] = float(b[x % 4 * lights + l]);
     }
     return out;
   }
@@ -1206,17 +1208,18 @@ double lacks(const Places& places, const Numbers& numbers, const Seen& seen, con
     std::array<float, 2> light{};
     for (int c = 0; c < 3; ++c) {
       float is = 0, said = 0;
+      const float less = lifted(seen.open[i], seen.matte[i][c]) - 1;
       for (std::size_t l = 0; l < lights; ++l) {
         is += seen.sent[i * lights + l][c] * much[l][c];
         if (much[l][c] == 0) continue;
         for (std::size_t k = 0; k < K; ++k) {
           const auto& f = numbers[l * K + k][std::size_t(c)];
-          said += much[l][c] * w[k] * (f[0] + f[1] * seen.n[i].x + f[2] * seen.n[i].y + f[3] * seen.n[i].z);
+          said += much[l][c] * w[k] * (f[0] + f[1] * seen.n[i].x + f[2] * seen.n[i].y + f[3] * seen.n[i].z + f[4] * less);
         }
       }
       const float part = c == 0 ? .2126f : c == 1 ? .7152f : .0722f;
       const float shade = part * (seen.matte[i][c] + seen.mirror[i][c]);
-      light[0] += shade * is, light[1] += shade * std::max(said, 0.f) * lifted(seen.open[i], seen.matte[i][c]);
+      light[0] += shade * is, light[1] += shade * std::max(said, 0.f);
     }
     const double off = double(shown(light[0] * seen.exposure[i]) - shown(light[1] * seen.exposure[i]));
     sum += off * off, ++many;
@@ -1311,7 +1314,7 @@ std::optional<SentLight> bake_sent_light(const ir::Container& package, ir::Diagn
   for (const Moment& m : looks) all.add(m.seen);
   if (!all.size()) return out;
   all.thin(options.still);
-  // How near things darken: what of some shares of the way that light goes freely leaves the least to say by a few places.
+  // How near things darken: a share of the way that light goes freely, which one hardly matters where how much is measured.
   {
     std::vector<float> met;
     for (const float t : all.free)
@@ -1319,20 +1322,8 @@ std::optional<SentLight> bake_sent_light(const ir::Container& package, ir::Diagn
     if (!met.empty()) {
       std::ranges::nth_element(met, met.begin() + std::ptrdiff_t(met.size() / 2));
       const float middle = met[met.size() / 2];
-      Seen some = all;
-      some.thin(2048);
-      const Places few = Places::among(some, 16, threads);
       times.middle = middle;
-      constexpr std::array kShares{.25f, .5f, .125f, 1.f, .0625f};  // the first of them that none is better than by much
-      std::array<double, kShares.size()> off{};
-      for (std::size_t k = 0; k < kShares.size(); ++k) {
-        some.open_by(kShares[k] * middle);
-        times.nears.push_back(off[k] = lacks(few, Fit(few, some, lights, threads, much).numbers(false), some, much, 1, 2));
-      }
-      const double least = std::ranges::min(off);
-      std::size_t k = 0;
-      while (beside(off[k], least) > kNearer) ++k;
-      near = kShares[k] * middle;
+      near = kNear * middle;
     }
     all.open_by(near);
     for (Moment& m : looks) m.seen.open_by(near);
@@ -1364,7 +1355,7 @@ std::optional<SentLight> bake_sent_light(const ir::Container& package, ir::Diagn
     Numbers between = a.numbers;
     for (std::size_t i = 0; i < between.size(); ++i)
       for (std::size_t c = 0; c < 3; ++c)
-        for (std::size_t x = 0; x < 4; ++x) between[i][c][x] += (b.numbers[i][c][x] - a.numbers[i][c][x]) * share;
+        for (std::size_t x = 0; x < kNumbers; ++x) between[i][c][x] += (b.numbers[i][c][x] - a.numbers[i][c][x]) * share;
     return between;
   };
   /// How much more is missing at a moment by some numbers than by its own.
@@ -1468,9 +1459,9 @@ std::shared_ptr<const SentLight> held_sent_light(const ir::Container& package, s
   if (std::ranges::adjacent_find(out->frames, std::ranges::greater_equal{}) != out->frames.end()) return wrong("has moments that are not ascending");
   const auto* numbers = s->numbers()->index() < package.resources.size() ? flatbuffers::GetRoot<S::ColumnData>(package.resource(s->numbers()->index()).data()) : nullptr;
   const std::size_t n = out->frames.size() * out->lights.size() * out->places.size();
-  if (!numbers || !numbers->singles() || numbers->singles()->size() != 12 * n) return wrong("has not twelve numbers for each moment, light and place");
+  if (!numbers || !numbers->singles() || numbers->singles()->size() != 3 * kNumbers * n) return wrong("has not fifteen numbers for each moment, light and place");
   out->numbers.resize(n);
-  std::memcpy(out->numbers.data(), numbers->singles()->data(), 12 * n * sizeof(float));
+  std::memcpy(out->numbers.data(), numbers->singles()->data(), 3 * kNumbers * n * sizeof(float));
   return out;
 }
 

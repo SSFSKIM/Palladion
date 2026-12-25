@@ -287,11 +287,11 @@ class Reader {
       for (const S::Vec3f* p : *s.places()) r.places.push_back(vec(*p));
     if (!s.reaches() || s.reaches()->size() != r.places.size()) return fail("tier1.sent.reaches: not one for each place"), std::nullopt;
     r.reaches.assign(s.reaches()->begin(), s.reaches()->end()), r.near = s.near(), r.light.values.clear();
-    const std::size_t each = 12 * r.places.size(), n = s.values() ? s.values()->size() : 0;
-    if (!each || r.places.size() > ir::kMostSentPlaces || n % each) return fail("tier1.sent.values: not twelve for each place of a value"), std::nullopt;
+    const std::size_t each = 3 * ir::SentValue::kNumbers * r.places.size(), n = s.values() ? s.values()->size() : 0;
+    if (!each || r.places.size() > ir::kMostSentPlaces || n % each) return fail("tier1.sent.values: not fifteen for each place of a value"), std::nullopt;
     for (std::size_t from = 0; from < n; from += each) {
       ir::SentValue v;
-      for (std::size_t i = 0; i < each; ++i) v.at[i / 12][i / 4 % 3][i % 4] = s.values()->Get(flatbuffers::uoffset_t(from + i));
+      for (std::size_t i = 0; i < each; ++i) v.at[i / (3 * ir::SentValue::kNumbers)][i / ir::SentValue::kNumbers % 3][i % ir::SentValue::kNumbers] = s.values()->Get(flatbuffers::uoffset_t(from + i));
       r.light.values.push_back(v);
     }
     if (!within(r.light, s.steps(), "tier1.sent")) return std::nullopt;

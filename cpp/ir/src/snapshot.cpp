@@ -473,9 +473,9 @@ struct Checker {
     }
     if (const S::SentAround* s = t.sent()) {
       const At sent = at(".sent");
-      const std::size_t places = s->places() ? s->places()->size() : 0, each = 12 * places, all = s->values() ? s->values()->size() : 0;
+      const std::size_t places = s->places() ? s->places()->size() : 0, each = 3 * SentValue::kNumbers * places, all = s->values() ? s->values()->size() : 0;
       if (!places || places > kMostSentPlaces) fail(sent(".places"), "not 1 to " + std::to_string(kMostSentPlaces) + " places");
-      else if (all % each) fail(sent(".values"), "not twelve numbers for each place of a value");
+      else if (all % each) fail(sent(".values"), "not fifteen numbers for each place of a value");
       else {
         if (!s->reaches() || s->reaches()->size() != places) fail(sent(".reaches"), "not one for each place");
         else if (std::ranges::any_of(*s->reaches(), [](float r) { return !(r > 0) || !std::isfinite(r); })) fail(sent(".reaches"), "one that is not finite and above 0");
@@ -484,7 +484,7 @@ struct Checker {
           if (!std::isfinite(p->x()) || !std::isfinite(p->y()) || !std::isfinite(p->z())) return fail(sent(".places"), "a place that is not finite");
         Within<SentValue> w;
         w.values.assign(all / each, {});
-        for (std::size_t i = 0; i < all; ++i) w.values[i / each].at[i % each / 12][i / 4 % 3][i % 4] = s->values()->Get(flatbuffers::uoffset_t(i));
+        for (std::size_t i = 0; i < all; ++i) w.values[i / each].at[i % each / (3 * SentValue::kNumbers)][i / SentValue::kNumbers % 3][i % SentValue::kNumbers] = s->values()->Get(flatbuffers::uoffset_t(i));
         within(sent, w, s->steps());
       }
     }

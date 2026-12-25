@@ -159,7 +159,7 @@ table FillLight {
 table SentAround {
   places:[Vec3f] (id: 0);   // view-relative, at most 64
   reaches:[float] (id: 1);  // of each
-  values:[float] (id: 2);   // for each distinct value, by place: four numbers for red, four for green, four for blue
+  values:[float] (id: 2);   // for each distinct value, by place: five numbers for red, five for green, five for blue
   steps:[ushort] (id: 3);
   near:float = 1.2 (id: 4);  // what stands nearer to a surface than this keeps some of it off, above 0; the same in all of a scene's frames
 }

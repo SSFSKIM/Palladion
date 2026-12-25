@@ -469,7 +469,7 @@ void sent_on(World& world, const ir::Container& package, const eval::SceneEvalua
     const double by[3] = {much.x, much.y, much.z};
     for (std::size_t k = 0; k < sent->places.size(); ++k)
       for (std::size_t c = 0; c < 3; ++c)
-        for (std::size_t x = 0; x < 4; ++x)
+        for (std::size_t x = 0; x < 5; ++x)
           world.fill.places[k].light[c][x] += by[c] * (double(sent->at(from, l, k)[c][x]) * (1 - on) + double(sent->at(to, l, k)[c][x]) * on);
   }
 }

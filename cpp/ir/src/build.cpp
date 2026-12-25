@@ -570,7 +570,7 @@ bool sent_light(PackageBuild& build, Diagnostics& diagnostics, unsigned threads)
   out->reaches = sent->reaches, out->near = sent->near, out->frames = sent->frames;
   for (const eval::SentLight::Light& l : sent->lights) out->lights.push_back(schema::SentLightKey(schema::SentLightOf(l.of), l.node));
   schema::ColumnDataT numbers;
-  numbers.singles.resize(12 * sent->numbers.size());
+  numbers.singles.resize(3 * eval::SentLight::kNumbers * sent->numbers.size());
   std::memcpy(numbers.singles.data(), sent->numbers.data(), numbers.singles.size() * sizeof(float));
   flatbuffers::FlatBufferBuilder fbb;
   fbb.Finish(schema::ColumnData::Pack(fbb, &numbers));

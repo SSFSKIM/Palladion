@@ -1,12 +1,13 @@
 // The light that a scene's surfaces send on, measured when its package is built: rays from what the camera sees gather, over
 // every bounce, how much of each lamp's, of the sky's and of what shines by itself comes back from things there.
 //
-// What a frame shades by is a few places in the world, each with four numbers a colour: what a surface that faces `n` there
+// What a frame shades by is a few places in the world, each with five numbers a colour: what a surface that faces `n` there
 // gets is x + yzw . n, and between the places it is the nearer ones' most (sent_weight). The numbers are for each light by
 // itself and for one unit of it, so a lamp that dims or changes its colour needs no measuring again; what moves does, at a few
 // moments, and between two of them the numbers go over evenly.
 //
-// They stand for a surface that is wholly open. What a hollow keeps of it is the surface's own openness's (lifted).
+// That is for a surface that is wholly open. The fifth number is what a hollow lacks of it, times what it doesn't keep of light
+// that is even (lifted): how dark hollows are is measured too, as places in one already are in its shade.
 #pragma once
 #include <array>
 #include <cstdint>
@@ -35,8 +36,8 @@ struct SentLight {
     std::uint32_t node = 0;
     bool operator==(const Light&) const = default;
   };
-  using Four = std::array<float, 4>;
-  using Place = std::array<Four, 3>;  // for red, green and blue
+  static constexpr std::size_t kNumbers = 5;
+  using Place = std::array<std::array<float, kNumbers>, 3>;  // for red, green and blue
 
   std::vector<std::array<double, 3>> places;  // in the world
   std::vector<float> reaches;                 // how far each of them does, about

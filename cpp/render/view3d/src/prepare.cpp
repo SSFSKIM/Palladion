@@ -383,8 +383,10 @@ void write_records(PreparedView& p, const scene::Scene3& s, const scene::View& v
     for (size_t i = 0; i < s.sent.places.size(); ++i) {
       std::copy_n(s.sent.places[i].data(), 3, a.place[i]), a.place[i][3] = 1 / (12 * s.sent.reaches[i] * s.sent.reaches[i]);
       const auto& at = s.sent.light.at(k).at[i];
-      for (size_t c = 0; c < 3; ++c)
+      for (size_t c = 0; c < 3; ++c) {
         for (size_t x = 0; x < 4; ++x) a.place[i][4 + 4 * c + x] = float(double(at[c][x]) * exposure);
+        a.place[i][16 + c] = float(double(at[c][4]) * exposure);
+      }
     }
     p.around.push_back(a);
   }
