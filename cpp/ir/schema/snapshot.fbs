@@ -57,8 +57,9 @@
 // The instant of everything else: a field that is not per step holds its value at
 // the frame's time, the shutter's opening. That covers the background, frame size,
 // materials, a card's draws, and every other field outside the vectors above and the
-// light's, but for exposure_ev100, which is the first step's. With one step the opening
-// is that step's time; with more, each step stands in the middle of its part of the
+// light's, but for exposure_ev100 and a background that changes (package.fbs
+// Composition.background_of), which are the first step's. With one step the opening is
+// that step's time; with more, each step stands in the middle of its part of the
 // shutter.
 //
 // Light within the shutter: a lamp, the sky and the fill each hold the distinct values
@@ -368,6 +369,33 @@ table SeenLayer {
 /// The layers in the world, from back to front, one at least.
 table WorldSection { layers:[SeenLayer] (id: 0); }
 
+/// What is done to the whole picture (package.fbs FrameFinish), narrowed and held to where each number counts. Absent in a frame
+/// where it changes nothing and whose picture stays under white. A number that does nothing beside the others holds its base
+/// value.
+table FinishSection {
+  bloom:float (id: 0);                   // at most 1
+  bloom_from:float = 1 (id: 1);          // 1 without bloom and halation
+  halation:float (id: 2);
+  contrast:float = 1 (id: 3);
+  contrast_around:float = 0.18 (id: 4);  // 0.18 without a contrast
+  saturation:float = 1 (id: 5);
+  tint_darks:Vec3f (id: 6);
+  tint_lights:Vec3f (id: 7);
+  grain:float (id: 8);
+  exposure:float = 1 (id: 9);            // what light is multiplied by, over 0
+  time:long (id: 10);                    // the frame's start, by which its grain is its own; 0 without grain
+  /// The drawings that lie over the finished picture, at step n / 2 of the shutter's n; absent for none. They are not in the
+  /// overlay. Without a base; each blends by Normal or Plus.
+  fixed:OverlayStep (id: 11);
+  /// The picture may hold light above white before its finish, which the conversion for a screen then bends to what that
+  /// shows. One for every frame of a scene, so that no frame of it begins to. Such is that of a scene with a layer
+  /// that may stand in the world, and that of one with a FrameFinish and shaders of its own (Composition.effects).
+  above_white:bool (id: 12);
+  /// The overlay's own light may pass white: a draw of it then has a brightness above 1, and what is added by Plus goes on.
+  /// One for every frame of a scene too: of one with a FrameFinish where something in it can. Never of `fixed`.
+  overlay_above:bool (id: 13);
+}
+
 table FrameSnapshot {
   view:ViewSection (id: 0);
   tier1:Tier1Section (id: 1);
@@ -375,4 +403,5 @@ table FrameSnapshot {
   /// Absent in a frame without a layer in the world, whose key is then that of the three sections above. In a frame that
   /// has one, whatever is not per step above, and the overlay, is taken at one instant, the middle of the shutter.
   world:WorldSection (id: 3);
+  finish:FinishSection (id: 4);
 }
