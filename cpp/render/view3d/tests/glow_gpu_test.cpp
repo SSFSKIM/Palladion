@@ -70,7 +70,7 @@ struct Drawer {
     Ask ask{.width = kWidth, .height = kHeight, .steps = U(times.size()), .two_views = two, .wide = two, .lit = true};
     ask.finish = [&](GraphBuilder& b, NodeRef light, const auto&, const std::optional<Seen>& seen) {
       std::optional<NodeRef> source;
-      if (f.spreads()) {
+      if (f.spreads() || f.veils()) {
         EXPECT_TRUE(seen);
         source = add_glow_light(b, *seen, f, schema::Look::Film);
       }
@@ -135,19 +135,28 @@ TEST(GlowGpu, OfWhatMovesIsTheMeanOfItsMoments) {
   PLD_GPU_OPEN(dev, tk::options());
   if (dev->deviceClass() != gpu::DeviceClass::VulkanCore) GTEST_SKIP() << "registered for VulkanCore alone";
   Drawer draw(*dev);
-  loop::Finish f;
-  f.bloom = 1, f.bloom_from = .1f;
+  loop::Finish bloom;
+  bloom.bloom = 1, bloom.bloom_from = .1f;
   const Box wall{{-2, 0, -1}, {9, 5, .1f}, {4, 0, 0}, kBlack};
-  const std::pair<const char*, Shot> shots[] = {
+  loop::Finish blinding;
+  blinding.glare = .02f;
+  const struct {
+    const char* name;
+    Shot shot;
+    bool veil = false;
+  } shots[] = {
       {"a lamp crosses behind a post", {{{{-3.4f, .5f, 0}, {.4f, .4f, .15f}, {4, 0, 0}, kWhite}, {{-1, 0, 1}, {.3f, 3, .1f}, {}, kBlack}}}},
       {"it comes in late", {{{{-9.4f, .5f, 0}, {.25f, .4f, .15f}, {3.4f, 0, 0}, kWhite}}}},
       {"it goes away", {{{{0, 0, 0}, {1.6f, 1.6f, .1f}, {0, 0, -5}, kWhite}}}},
       {"an overlay over a wall that moves", {{wall}, true}},
       {"a pane that glows before a wall that moves", {{wall, {{1, .5f, 1}, {.8f, .5f, .05f}, {}, {1, .9f, .7f, .98f}}}}},
       {"a lamp behind a pane", {{{{-1.5f, .5f, 0}, {.4f, .4f, .15f}, {3, 0, 0}, kWhite}, {{0, .5f, 1}, {3, .8f, .05f}, {}, {.02f, .02f, .02f, .3f}}}}},
+      {"an arc crosses behind a post", {{{{-3.4f, .5f, 0}, {.2f, .2f, .1f}, {4, 0, 0}, kBlack, 900}, {{-1, 0, 1}, {.3f, 3, .1f}, {}, kBlack}}}, true},
+      {"an arc behind a pane", {{{{-1.5f, .5f, 0}, {.2f, .2f, .1f}, {3, 0, 0}, kBlack, 900}, {{0, .5f, 1}, {3, .8f, .05f}, {}, {.02f, .02f, .02f, .3f}}}}, true},
   };
-  for (const auto& [name, shot] : shots) {
+  for (const auto& [name, shot, veil] : shots) {
     SCOPED_TRACE(name);
+    const loop::Finish& f = veil ? blinding : bloom;
     // Where nothing but glow is, so that how well the frame itself is blurred is no matter here, nor what the finish takes
     // from a streak, which is less than from a lamp.
     const auto with = draw.blurred(shot, f), bare = draw.blurred(shot, {}), all = draw.moments(shot, f), bares = draw.moments(shot, {});
