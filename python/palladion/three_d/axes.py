@@ -107,6 +107,7 @@ class Axis3D(Solids):
             radius = _TIP[0] * (bulk or 1.0)
             self.tip = _Tip(shapes.standing(shapes.cone, shapes.sides_for(radius)), place=(0.0, 0.0, self._reach - plan.tip),
                             size=(radius, radius, plan.tip), color=color, unlit=bulk is None, casts_shadows=False, key="tip")
+            self.tip.node.ends_a_line = bulk is None
             self.add(self.tip)
 
     def _seen_across(self) -> tuple:

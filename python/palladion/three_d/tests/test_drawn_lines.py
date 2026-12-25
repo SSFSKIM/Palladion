@@ -252,6 +252,17 @@ def test_it_is_painted_by_the_words_of_every_stroke():
         c.set_color(P.LinearGradient(P.RED, P.BLUE))
 
 
+def test_how_far_motion_smears_it():
+    most = lambda **kw: P.Curve3D(helix, **kw).node.most_smear  # noqa: E731
+    assert (most(), most(smears=True), most(smears=False)) == (3, 0, 3)
+    assert (most(emission=P.YELLOW), most(emission=P.YELLOW, smears=False), most(emission=P.YELLOW, smears=True)) == (0, 3, 0)
+    held = P.Line3D(stroke_width=2, smears=False)
+    held.emission = P.YELLOW
+    assert held.node.most_smear == 3 and held.copy().set(emission=P.RED).node.most_smear == 3
+    with refused("smears.*stroke_width="):
+        P.Curve3D(helix, thickness=.1, smears=False)
+
+
 def test_a_group_passes_on_what_each_can_take():
     ball, light, drawn = P.Sphere(), P.Curve3D(helix, emission=P.YELLOW), P.Curve3D(helix)
     g = P.Group(ball, light, drawn)

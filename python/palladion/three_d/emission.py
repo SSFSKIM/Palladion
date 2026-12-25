@@ -176,6 +176,9 @@ def give(node, what: str, closes=(False, False), **said) -> None:
         return
     if node.shader is not None:
         _drawn_by_a_shader(node, what, said)
+    if getattr(node, "ends_a_line", False) and "emission" in said:
+        said["unlit"] = said["emission"] is None
+        _drawn_or_light(node, said["unlit"])
     color, strength = light(node) if hasattr(type(node), "emission") else (_DARK, 1.0)
     image = kept = _image(node)
     unlit = bool(said.get("unlit", node.domain == _SHOWN))
@@ -209,6 +212,15 @@ def smear(node, shines_itself: bool) -> float:
     as far as it goes."""
     said = vars(node).get("smears")
     return 0.0 if (shines_itself if said is None else said) else SMEAR
+
+
+def _drawn_or_light(node, drawn: bool) -> None:
+    """The tip of a line is a drawing in its colour, or nothing but light, as its line is."""
+    if drawn and "drawn_in" in vars(node):
+        node.base_color, node.metalness = vars(node).pop("drawn_in")
+    elif not drawn and "drawn_in" not in vars(node):
+        node.drawn_in = node.base("base_color"), node.base("metalness")
+        node.base_color, node.metalness = (0.0, 0.0, 0.0), 1.0
 
 
 def _give_a_line(node, what: str, **said) -> None:

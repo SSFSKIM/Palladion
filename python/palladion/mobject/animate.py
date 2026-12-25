@@ -1802,6 +1802,8 @@ class _View:
         write it: on the node's paint, or a surface's fill on its material
         (`SURFACE_PAINT`), a line's stroke on its node (`LINE_PAINT`); what the handle's setter refuses is refused here too."""
         real = self._real
+        if (name := real._said_of(name)) is None:
+            return
         own = self.__dict__.get("_own_paint")
         if self._own_alone():
             # A typeset's own paint while its glyphs are undeclared: its own record, the real

@@ -8,6 +8,8 @@ import pytest
 
 import palladion as P
 from palladion import expr as X
+from palladion.animation.tests import golden
+from palladion.core import Lines, Surface, Tracker
 from palladion.ir.diagnostics import DiagnosticError
 from palladion.ir.schema_fb import ExprOp as Op
 from palladion.mobject import RecordedBoxes, using_measure_provider
@@ -55,6 +57,128 @@ def where(words) -> np.ndarray:
     return now(words.get_center())[:2]
 
 
+def rows(line) -> np.ndarray:
+    """The points of what is drawn as lines, in the scene."""
+    t, by = line.node.table, {c.name: c for c in line.node.table.columns}
+    if (at := by["place"].values) is None:
+        def leaf(row):
+            return lambda e: X.const(float(e.owner.table.columns[e.owner.column].values[row, e.owner.component])) if e.op == Op.Column else None
+        at = np.array([now(X.replace_leaves(by["place"].formula, leaf(k))) for k in range(t.rows)])
+    m = world(line.node)
+    return at @ m[:3, :3].T + m[:3, 3]
+
+
+SHOWN = Tracker.DOMAINS["display"]
+
+
+# -- what they are made of --------------------------------------------------------------------------------------------------------
+def test_they_are_a_drawing_in_their_colour_or_rods_by_one_word():
+    ax = P.ThreeDAxes(axis_config={"color": P.RED}, z_axis_config={"color": P.BLUE})
+    for a, c in zip(ax.axes, (P.RED, P.RED, P.BLUE)):
+        assert isinstance(a.line.node, Lines) and isinstance(a.ticks.node, Lines) and a.tip.unlit
+        assert a.line.get_stroke_width() == a.ticks.get_stroke_width() == 2.5 and {m.get_color() for m in (a.line, a.ticks, a.tip)} == {c}
+        assert np.allclose(rows(a.line)[[0, -1]], np.array([a.get_start(), a._on(a._reach - .22)], float)), "to the foot of its tip"
+    rods, thick = P.ThreeDAxes(thickness=.014), P.ThreeDAxes(thickness=.028)
+    for a, b in zip(rods.axes, thick.axes):
+        assert all(isinstance(m.node, Surface) and not m.unlit for m in (a.line, a.ticks, a.tip))
+        assert np.allclose(a.line.node.scale[:2], .014) and np.allclose(b.line.node.scale[:2], .028)
+        assert np.allclose((a.tip.node.scale, b.tip.node.scale), ((.07, .07, .22), (.14, .14, .44)))
+        assert np.ptp(a.ticks._points(), 0)[:2] == pytest.approx((.11, .11)) and np.ptp(b.ticks._points(), 0)[:2] == pytest.approx((.22, .22))
+        assert np.allclose(a.get_end(), b.get_end() - .22 * np.sign(b.get_end().astype(float)).clip(0))
+    assert P.ThreeDAxes(stroke_width=4, y_axis_config={"thickness": .03}).y_axis.line.node.scale[0] == .03
+    mixed = P.ThreeDAxes(thickness=.03, axis_config={"stroke_width": 1}, x_axis_config={"tick_size": .3})
+    assert mixed.x_axis.line.get_stroke_width() == 1 and np.ptp(mixed.x_axis.ticks._points(), 0)[:2] == pytest.approx((.6, .6))
+    size = [P.ThreeDAxes(numbers=True, thickness=.014)._plans[0].labels[0].mob.width, P.ThreeDAxes(numbers=True)._plans[0].labels[0].mob.width]
+    assert size[0] == size[1]
+
+
+@pytest.mark.parametrize("azimuth, elevation", [(-math.pi / 2, 0), (-1, .4), (0, .2), (2, -.7), (-math.pi / 2, 1.4)])
+def test_a_tick_is_square_to_its_axis_as_it_is_seen_from_any_side(azimuth, elevation):
+    ax = P.ThreeDAxes((0, 4), (-2, 2), (0, 3), 4, 4, 3).rotate(.3, axis=(1, 2, 0)).scale(1.3)
+    view = P.Camera(look_at=(.4, 0, .5), distance=9, azimuth=azimuth, elevation=elevation)
+    ax._seen_by(view)
+    eye = now([t.value for t in view._target]) + 9 * now(view._axes()[0])
+    for a in ax.axes:
+        ends = rows(a.ticks).reshape(-1, 2, 3)
+        along = now(a.get_end()) - now(a.get_start())
+        for v, (p, q) in zip([v for v in a.get_tick_range() if v], ends, strict=True):
+            assert np.allclose((p + q) / 2, now(a.n2p(v)))
+            assert np.linalg.norm(q - p) == pytest.approx(2 * .09 * 1.3) and abs((q - p) @ along) < 1e-9
+            assert abs((q - p) @ (eye - (p + q) / 2)) < 1e-9, "nothing of it goes away from who looks"
+
+
+def test_a_grid_rules_the_planes_that_are_named():
+    ax = P.ThreeDAxes((-1, 3, 1), (0, 2, 1), (0, 2, .5), 4, 2, 2, grid=True)
+    q = rows(ax.grid).reshape(-1, 32, 3)
+    want = [(ax.c2p(x, 0, 0), ax.c2p(x, 2, 0)) for x in (-1, 1, 2, 3)] + [(ax.c2p(-1, y, 0), ax.c2p(3, y, 0)) for y in (1, 2)]
+    assert np.allclose(q[:, [0, -1]], np.array(want, float)) and ax.node.children[0] is ax.grid.node, "drawn first, so all else lies over it"
+    assert ax.grid.get_stroke_width() == 1 and ax.grid.get_color() == P.GREY_C
+    ax.rotate(1, axis=P.UP).shift(P.OUT)
+    assert np.allclose(rows(ax.grid)[0], ax.c2p(-1, 0, 0).astype(float))
+    walls = P.ThreeDAxes((0, 3, 1), (0, 2, 1), (0, 1, 1), 3, 2, 1, grid=("xz", "zy"), thickness=.02)
+    assert len(rows(walls.grid)) == 32 * (3 + 1 + 2 + 1) and isinstance(walls.grid.node, Lines)
+    assert P.ThreeDAxes().grid is None and P.ThreeDAxes(grid=False).grid is None
+    from palladion.plot.scale import LogBase
+
+    log = P.ThreeDAxes((0, 2, 1), (0, 1, 1), (0, 1, 1), grid=True, x_axis_config={"scaling": LogBase()})
+    assert np.allclose(rows(log.grid)[0], log.c2p(10, 0, 0)) and np.allclose(rows(log.grid)[32], log.c2p(100, 0, 0))
+
+
+def test_what_is_said_of_a_stroke_is_said_of_all_of_a_drawn_axis():
+    ax = P.ThreeDAxes().set_stroke(P.RED, 4, .5)
+    for a in ax.axes:
+        assert {m.get_color() for m in (a.line, a.ticks, a.tip)} == {P.RED} and a.line.get_stroke_width() == 4
+        assert {m.node.base("opacity") for m in (a.line, a.ticks, a.tip)} == {.5}
+    ax.x_axis.set(emission=P.YELLOW, emission_strength=3)
+    tip = ax.x_axis.tip
+    assert not tip.unlit and tip.emission_strength == ax.x_axis.line.emission_strength == 3 and not any(tip.node.base("base_color"))
+    ax.x_axis.set(emission=None)
+    assert tip.unlit and tip.get_color() == P.RED and any(tip.node.base("base_color")) and ax.x_axis.line.node.domain == SHOWN
+    with pytest.raises(NotImplementedError, match="mesh lines"):
+        P.ThreeDAxes(thickness=.02).set_stroke(P.RED, 4)
+
+
+def test_a_copy_s_ticks_go_by_the_copy():
+    ax = P.ThreeDAxes((0, 4), (-2, 2), (0, 3), 4, 4, 3)
+    other = ax.copy().rotate(1, axis=(1, 1, 0)).shift((3, 0, 0))
+    for a, b in zip(ax.axes, other.axes):
+        p, q = rows(b.ticks).reshape(-1, 2, 3)[0]
+        assert abs((q - p) @ (now(b.get_end()) - now(b.get_start())).astype(float)) < 1e-9
+        assert a.line.node.table is b.line.node.table and a.ticks.node.table is not b.ticks.node.table
+    ball = P.Dot3D()
+    held = P.Group(ball, P.Curve3D(lambda t: ball.live.get_center() * t)).copy()
+    read = {e.owner.node for c in held[1].node.table.columns for root in c.formula for e in X.leaves(root) if e.op == Op.Read}
+    assert read == {held[0].node}
+
+
+def test_they_are_drawn_on_with_their_words_and_painted_while_the_scene_plays(pld_ir, tmp_path):  # noqa: F811
+    s = P.Scene(fps=10)
+    ax = P.ThreeDAxes((0, 2), (0, 2), (0, 1), grid=True)
+    for name in ("line", "ticks", "tip"):
+        getattr(ax.x_axis, name).node.key = name
+    ax.grid.node.key = "grid"
+    s.add(P.Sphere())
+    s.play(P.Create(ax), rate_func=P.linear)
+    s.play(ax.animate.set_stroke(P.RED, 5, .5))
+    ev = golden.Evaluated(pld_ir, s, tmp_path)
+    look = lambda key, prop: np.array([ev.prop(key, prop, f) for f in range(len(ev.frames))], float).reshape(len(ev.frames), -1)  # noqa: E731
+    first, last = look("ticks", "trim_start")[:, 0], look("ticks", "trim_end")[:, 0]
+    assert np.allclose(first + last, 1) and first[0] == .5 and last[10] == 1, "from the axis to both sides"
+    for part in ("line", "ticks"):
+        assert look(part, "stroke_color")[20] == pytest.approx(tuple(P.RED), abs=1e-6)
+        assert look(part, "stroke_width")[20, 0] == pytest.approx(.05)
+    assert look("tip", "opacity")[20, 0] == pytest.approx(.5)
+    assert look("grid", "stroke_width")[20, 0] == pytest.approx(.05)
+
+
+def test_the_lamps_that_come_by_themselves_leave_out_what_stands_nobody_knows_where_yet():
+    s, ball, arrow = P.Scene(), P.Sphere(), P.Arrow3D()
+    arrow.always.move_to(ball.live.get_top())
+    s.add(ball, P.Group(arrow))
+    assert s.to_wire()
+
+
+# -- the map ------------------------------------------------------------------------------------------------------------------------
 def test_the_map_and_its_inverse():
     rng = np.random.default_rng(2)
     ax = P.ThreeDAxes(x_range=(-1, 5), y_range=(2, 9, 1), z_range=(-3, 0, 1), x_length=6)
@@ -184,8 +308,11 @@ def test_plots_are_where_the_map_says():
 
 @pytest.mark.parametrize("make, says", [
     (lambda: P.ThreeDAxes(names=("x", "y")), "three axes"), (lambda: P.ThreeDAxes(x_range=(3, 1)), "low"),
-    (lambda: P.ThreeDAxes(x_range=(0, 1, 2, 3)), "low, high"), (lambda: P.ThreeDAxes(axis_config={"stroke_width": 3}), "stroke_width"),
-    (lambda: P.ThreeDAxes(z_length=0), "above 0")])
+    (lambda: P.ThreeDAxes(x_range=(0, 1, 2, 3)), "low, high"), (lambda: P.ThreeDAxes(axis_config={"tip_shape": 3}), "tip_shape"),
+    (lambda: P.ThreeDAxes(z_length=0), "above 0"), (lambda: P.ThreeDAxes(stroke_width=2, thickness=.1), "two widths"),
+    (lambda: P.ThreeDAxes(axis_config={"stroke_width": 2, "thickness": .1}), "two widths"), (lambda: P.ThreeDAxes(thickness=0), "thickness"),
+    (lambda: P.ThreeDAxes(thickness=P.ValueTracker(.1).value), "thickness.*one shape"), (lambda: P.ThreeDAxes(axis_config={"tick_size": -1}), "tick_size"),
+    (lambda: P.ThreeDAxes(grid="xq"), "grid"), (lambda: P.ThreeDAxes(grid=("xy", "xx")), "grid"), (lambda: P.ThreeDAxes(grid=3), "grid")])
 def test_what_they_cannot_be_is_named(make, says):
     with pytest.raises((DiagnosticError, ValueError), match=says):
         make()

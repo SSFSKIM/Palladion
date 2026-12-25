@@ -86,6 +86,8 @@ _BLENDS = {"normal": fb.BlendMode.Normal, "plus": fb.BlendMode.Plus, "screen": f
 # nothing there and stay on the handle. A surface's fill is its material's; of a line (`core.Lines`) there is a stroke alone.
 SURFACE_PAINT = {"fill_color": "base_color", "fill_opacity": "opacity"}
 LINE_PAINT = {"stroke_color": "stroke_color", "stroke_opacity": "opacity", "stroke_width": "stroke_width"}
+# A solid that ends a drawn line, its tip (`Surface.ends_a_line`), goes by what is said of a stroke, but for the width.
+_OF_A_TIP = {"stroke_color": "fill_color", "stroke_opacity": "fill_opacity", "stroke_width": None}
 
 STYLE_KEYWORDS = ("color", "fill_color", "fill_opacity", "stroke_color", "stroke_width", "stroke_opacity")
 
@@ -300,6 +302,10 @@ class StyleMixin:
         node = self.node
         return node is not None and hasattr(type(node), "base_color")
 
+    def _said_of(self, name: str) -> str | None:
+        """What of this object's paint is meant by `name`; None, nothing."""
+        return _OF_A_TIP.get(name, name) if getattr(self.node, "ends_a_line", False) else name
+
     def _is_line(self) -> bool:
         """Whether the node is a line in space: its paint is a stroke's, and it has no inside."""
         return isinstance(self.node, Lines)
@@ -408,6 +414,8 @@ class StyleMixin:
         call = CALL.get() if _IN_CALL else None
         if call is None:
             _handle._guard_edit(self)
+        if (name := self._said_of(name)) is None:
+            return
         if name.endswith("color"):
             value = _paint_color(value, self)
         else:
