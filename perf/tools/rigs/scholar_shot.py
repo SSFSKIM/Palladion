@@ -26,7 +26,9 @@ turn = P.TAU * (X.time() - 3.05) / 2                           # the lighthouse'
 flash = X.exp(7 * (X.cos(turn) - 1))
 moon = P.Lamp(direction=(.80, .52, .10), color="#5989ff", strength=.75 + .3 * flash)
 FAR_ARM = P.Lamp(fire, front=2.67, reach=4.4, strength=.95 * flicker), P.Lamp(direction=(.80, .52, .30), color="#5989ff", strength=.9 + .3 * flash)      # what of him is far from the lamp and near the window
-light = dict(edge=1.15, grain=1.0, brush=.45)
+import os  # noqa: E402
+BR, SOFT = float(os.environ.get("BR", ".45")), float(os.environ.get("SOFT", "6"))
+light = dict(edge=1.15, grain=1.0, brush=BR)
 
 
 def fold(p, dark=(.8, .8, .8), lit=.2):
@@ -50,7 +52,7 @@ def lit(shapes, form=None, lamps=(candle, moon)):
         by_stuff.setdefault(id(p := STUFF.get(P.rgb_to_hex(P.color_to_rgb(m.get_fill_color())).lower(), LINES)), (p, []))[1].append(m)
     for palette, them in by_stuff.values():
         plain = palette in (SKIN, HAIR, CLOTH, CLOAK)            # folds and lines have clean borders: a brush of their own is 4 MB each
-        P.VGroup(*them).set_light(*lamps, palette=palette, form=form, **(light | dict(brush=.25 if palette is HAIR else .45) if plain else dict(grain=0, brush=0)))
+        P.VGroup(*them).set_light(*lamps, palette=palette, form=form, **(light | dict(brush=.55 * BR if palette is HAIR else BR) if plain else dict(grain=0, brush=0)))
 
 
 def capsule(a, za, ra, b=None, zb=None, rb=None, flat=.9):
@@ -353,8 +355,8 @@ if os.environ.get("CAST", "1") != "0":
     ARM_L = P.Form(capsule(J(left, "root"), 40, 31, J(left, "elbow"), ze, 31), capsule(J(left, "elbow"), ze, 31, J(left, "hand"), zw, 26))
     ARM_R = P.Form(capsule(J(right, "root"), 30, 44, J(right, "hand"), 150 * (1 - out_) + 90 * out_, 42 * (1 - out_) + 26 * out_))
     amount = float(os.environ.get("CAST", "1"))
-    _L.TRIAL = [([(HEAD, 1.0), (ARM_L, X.clip(2.5 * up_ - .25, 0, 1)), (ARM_R, 1.0)], [body], amount, (130 / PX, 6 / PX, 11 / PX)),
-                ([(ARM_L, X.clip(2.5 * up_ - .25, 0, 1))], [man], amount, (130 / PX, 6 / PX, 11 / PX))]
+    _L.TRIAL = [([(HEAD, 1.0), (ARM_L, X.clip(2.5 * up_ - .25, 0, 1)), (ARM_R, 1.0)], [body], amount, (130 / PX, SOFT / PX, 11 / PX)),
+                ([(ARM_L, X.clip(2.5 * up_ - .25, 0, 1))], [man], amount, (130 / PX, SOFT / PX, 11 / PX))]
 
 scene.add(fire, *sky, *room, warm(.2), halo(.75), neck, body, on_him, *table, lies_r, bare_r, lies_l, man, eyes, lamp, bare_l, flame, halo(.5), dust, *props, warm(.13), *finish)
 
