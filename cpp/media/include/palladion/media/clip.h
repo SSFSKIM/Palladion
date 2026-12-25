@@ -19,7 +19,8 @@ namespace palladion::media {
 struct ClipFile {
     std::string file;
     uint32_t width = 0, height = 0;
-    int bits = 8;  // of the planes read() gives: 8 (NV12), or 10 (P010) for a deeper file
+    int bits = 8;  // of the planes read() gives: 8, or 10 for a deeper file
+    bool halfAcross = true, halfDown = true;  // its colour has half of the samples (ClipPlanes)
     int64_t frames = 0;
     Rate rate;
     std::vector<double> times;  // each frame's, in the file's own clock, seconds

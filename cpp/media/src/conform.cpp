@@ -151,9 +151,10 @@ std::vector<float> toRgb(const ClipPlanes& p, const ClipColour& c, const ColourM
         const uint8_t* row = plane + size_t(y) * pitch;
         return p.bits == 10 ? double((row[2 * x] | row[2 * x + 1] << 8) >> 6) : double(row[x]);
     };
-    const uint32_t cw = (p.width + 1) / 2, ch = (p.height + 1) / 2;
+    const uint32_t cw = p.halfAcross ? (p.width + 1) / 2 : p.width, ch = p.halfDown ? (p.height + 1) / 2 : p.height;
     // Where luma sample (x, y) falls among the chroma samples, in their own index.
     const double ox = c.chromaLocation == 1 ? 0.5 : 0, oy = c.chromaLocation == 2 ? 0 : 0.5;
+    const auto among = [](double v, double o, bool half) { return half ? (v - o) / 2 : v; };
     const auto place = [](double v, uint32_t n, uint32_t* a, uint32_t* b) {
         v = std::clamp(v, 0.0, double(n - 1));
         *a = uint32_t(v), *b = std::min(*a + 1, n - 1);
@@ -165,10 +166,10 @@ std::vector<float> toRgb(const ClipPlanes& p, const ClipColour& c, const ColourM
     std::vector<float> out(size_t(p.width) * p.height * 3);
     for (uint32_t y = 0; y < p.height; ++y) {
         uint32_t y0, y1;
-        const double fy = place((y - oy) / 2, ch, &y0, &y1);
+        const double fy = place(among(y, oy, p.halfDown), ch, &y0, &y1);
         for (uint32_t x = 0; x < p.width; ++x) {
             uint32_t x0, x1;
-            const double fx = place((x - ox) / 2, cw, &x0, &x1);
+            const double fx = place(among(x, ox, p.halfAcross), cw, &x0, &x1);
             const auto chroma = [&](uint32_t k) {
                 const auto s = [&](uint32_t cx, uint32_t cy) { return at(p.chroma, p.chromaPitch, 2 * cx + k, cy); };
                 return (((s(x0, y0) * (1 - fx) + s(x1, y0) * fx) * (1 - fy) + (s(x0, y1) * (1 - fx) + s(x1, y1) * fx) * fy) -
@@ -274,7 +275,7 @@ constexpr std::array<std::array<float, 8>, 8> kThresholds = [] {
 }  // namespace
 
 void toRgba(const ClipPlanes& p, const ClipColour& c, const ColourMatch& match, uint8_t* out) {
-    const size_t w = p.width, cw = (p.width + 1) / 2, ch = (p.height + 1) / 2;
+    const size_t w = p.width, cw = p.halfAcross ? (p.width + 1) / 2 : w, ch = p.halfDown ? (p.height + 1) / 2 : p.height;
     std::optional<ThroughLight> light;
     if (throughLight(c)) light.emplace(c);
     const Weights kw = weightsOf(c.matrix).value_or(Weights{0.2126, 0.0722});
@@ -301,7 +302,9 @@ void toRgba(const ClipPlanes& p, const ClipColour& c, const ColourMatch& match, 
                 const size_t next = std::min(i + 1, cw - 1);
                 return narrow[i] + (narrow[next] - narrow[i]) * share;
             };
-            if (c.chromaLocation == 1) {
+            if (!p.halfAcross) {
+                std::copy_n(narrow.data(), w, wide);
+            } else if (c.chromaLocation == 1) {
                 wide[0] = narrow[0];
                 for (size_t x = 1; x < w; ++x) wide[x] = mean((x - 1) / 2, x & 1 ? 0.25f : 0.75f);
             } else {
@@ -311,7 +314,7 @@ void toRgba(const ClipPlanes& p, const ClipColour& c, const ColourMatch& match, 
         return to;
     };
     for (size_t at = 0; at < p.height; ++at) {
-        const double place = std::clamp((double(at) - (c.chromaLocation == 2 ? 0 : 0.5)) / 2, 0.0, double(ch - 1));
+        const double place = !p.halfDown ? double(at) : std::clamp((double(at) - (c.chromaLocation == 2 ? 0 : 0.5)) / 2, 0.0, double(ch - 1));
         const size_t above = size_t(place);
         const float share = float(place - double(above));
         const Row &one = row(above), &two = share > 0 ? row(std::min(above + 1, ch - 1)) : one;

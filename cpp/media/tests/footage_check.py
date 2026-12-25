@@ -278,10 +278,9 @@ def main() -> int:
                 "transpose=cclock,select='not(eq(mod(n,7),3))',scale=out_color_matrix=bt709:out_range=tv,setparams=colorspace=bt709:"
                 "color_primaries=bt709:color_trc=bt709:range=tv", "-fps_mode", "passthrough", "-c:v", "prores_ks", "-c:a", "pcm_s16le", d / "flat.mov"])
         out_of([tool("ffmpeg"), "-v", "error", "-display_rotation", "-90", "-i", d / "flat.mov", "-c", "copy", d / "phone.mov"])
-        # Turned once it is RGB: a turned 4:2:2 has its colour halved downwards, which ffmpeg then places half a sample off.
-        own = np.frombuffer(out_of([tool("ffmpeg"), "-v", "error", "-noautorotate", "-i", d / "phone.mov", "-map", "0:v:0", "-fps_mode", "passthrough",
-                                    "-vf", "scale=in_color_matrix=bt709:in_range=tv:out_range=pc:flags=bilinear+accurate_rnd+full_chroma_int,"
-                                    "format=rgb24,transpose=clock", "-f", "rawvideo", "-pix_fmt", "rgb24", "-"]).stdout, np.uint8).reshape(-1, H, W, 3)
+        own = np.frombuffer(out_of([tool("ffmpeg"), "-v", "error", "-i", d / "phone.mov", "-map", "0:v:0", "-fps_mode", "passthrough", "-vf",
+                                    "scale=in_color_matrix=bt709:in_range=tv:out_range=pc:flags=bilinear+accurate_rnd+full_chroma_int", "-f",
+                                    "rawvideo", "-pix_fmt", "rgb24", "-"]).stdout, np.uint8).reshape(-1, H, W, 3)
         number = {k: i for i, k in enumerate(k for k in range(SHOWN) if k % 7 != 3)}
         hold(len(own) == len(number), f"the phone's file: {len(own)} frames, upright")
         seen = lossless(bench.build(d), "own")

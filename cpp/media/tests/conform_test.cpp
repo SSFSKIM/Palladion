@@ -3,6 +3,7 @@
 
 #include <gtest/gtest.h>
 
+#include <array>
 #include <cmath>
 #include <random>
 
@@ -111,21 +112,23 @@ TEST(Conform, ChromaIsReadWhereItSits) {
     }
 }
 
-// The renderer's bytes against the definition, on noise: every tag that takes the short way, odd sizes, both depths.
+// The renderer's bytes against the definition, on noise: every tag that takes the short way, odd sizes, both depths, and colour as fine as the
+// picture across, down, or not.
 TEST(Conform, ThePicturesBytesAreTheDefinitions) {
     std::mt19937 r(5);
-    constexpr uint32_t kW = 37, kH = 21, kCw = 19, kCh = 11;
+    constexpr uint32_t kW = 37, kH = 21;
     const ColourMatch match = {0.95f, 0.02f, 0, 0.01f, 0.01f, 1.03f, -0.02f, 0, 0, 0, 0.9f, 0.05f};
     for (const int bits : {8, 10})
         for (const uint8_t matrix : {1, 6, 9})
             for (const uint8_t location : {0, 1, 2})
                 for (const auto& [primaries, transfer] : {std::pair<uint8_t, uint8_t>(1, 13), {12, 13}, {9, 18}, {9, 16}})
-                    for (const bool full : {false, true}) {
+                    for (const auto& [full, across, down] : {std::array{false, true, true}, {true, true, true}, {false, true, false}, {true, false, false}}) {
+                        const uint32_t kCw = across ? 19 : kW, kCh = down ? 11 : kH;
                         const size_t each = bits == 10 ? 2 : 1;
                         std::vector<uint8_t> luma(kW * kH * each), chroma(2 * kCw * kCh * each);
                         for (auto* plane : {&luma, &chroma})
                             for (uint8_t& v : *plane) v = uint8_t(r());
-                        const ClipPlanes p{kW, kH, bits, luma.data(), kW * each, chroma.data(), 2 * kCw * each};
+                        const ClipPlanes p{kW, kH, bits, luma.data(), kW * each, chroma.data(), 2 * kCw * each, across, down};
                         const ClipColour c{primaries, transfer, matrix, full, location};
                         const std::vector<float> want = toRgb(p, c, match);
                         std::vector<uint8_t> got(kW * kH * 4);

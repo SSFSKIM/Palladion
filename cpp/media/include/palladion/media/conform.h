@@ -37,8 +37,9 @@ struct ClipColour {
 // An empty string if toRgb can read it; otherwise which tag it cannot.
 std::string validate(const ClipColour&);
 
-// A decoded frame: a luma plane and an interleaved CbCr plane of half its width and height (rounded up). `bits` 8 is
-// NV12; 10 is P010, 16-bit little-endian words with the value in the high ten bits.
+// A decoded frame: a luma plane and an interleaved CbCr plane of half its width and height (rounded up), or of the whole
+// where the file has its colour so. `bits` 8 is NV12, NV16 or NV24; 10 is P010, P210 or P410, 16-bit little-endian words
+// with the value in the high ten bits.
 struct ClipPlanes {
     uint32_t width = 0, height = 0;
     int bits = 8;
@@ -46,6 +47,7 @@ struct ClipPlanes {
     size_t lumaPitch = 0;  // bytes
     const uint8_t* chroma = nullptr;
     size_t chromaPitch = 0;
+    bool halfAcross = true, halfDown = true;  // the colour's plane
 };
 
 // Rows of (r, g, b, 1) -> r', g', b', on sRGB-encoded values.
