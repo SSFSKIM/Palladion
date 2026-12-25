@@ -251,13 +251,13 @@ uint4 formAt(uint* table, uint4* places, Row row, uint2 pixel, RestPlace p, uint
             apart = over * inverseRoot(over);
             if (middles > FORM_TWO_APART && asfloat(w[FORM_FAR]) > FORM_TWO_FAR) {
                 const TwoStrokes two = imageTwo(places + (strokes - 1u), fineOf(p.at));
+                apart = 1.0f;  // it is of the one alone, or of two that are
                 if (two.share > 1.0f - FORM_TWO_MOST && two.share < FORM_TWO_MOST) {
                     many = 2u;
                     first = two.share;
                     part = two.first;
                     second = two.second;
                     mixed = 0.0f;
-                    apart = 1.0f;
                 }
             }
         }
