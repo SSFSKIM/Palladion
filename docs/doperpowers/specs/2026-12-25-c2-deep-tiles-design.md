@@ -52,7 +52,7 @@ Groups, by folding's own rules (`groups.h`), so that nothing goes which folding 
 
 **What it costs**, one thread on `palladion-eng6`, unoptimized: 31 ms for the limpet at 1080p, 58 ms at 4K, 2.3 ms for `Anime_Girl`. `bin::build` takes 52 and 87 ms for the limpet now. That was the prototype. As built, `bin::build` with the walk takes 58–70 ms for the limpet at 1080p and 106–115 ms at 4K, and 4–5 ms for `Anime_Girl` where the boxes' form takes 1.2 ms. It walks each verb by itself where `near8` takes eight groups at once.
 
-**When it runs:** where the boxes' tiles come to more than `kDeepFrame` times the frame's, or where the boxes' form is refused for any reason. Both ways give the same bytes, so the number can be moved at any time.
+**When it runs:** where the boxes' form is refused for any reason, or as good as sure to be: where its tiles come to more than `kDeepFrame` (100) times the frame's. Both ways give the same bytes, so the number can be moved at any time.
 
 **What has to stay true for the bytes to stay equal** (also in `seen.h`):
 
@@ -70,7 +70,7 @@ A path tile is addressed today by its place in the draw's box. In a step with th
 - P3 carries the winding from one run of a row to the next.
 - P4 is unchanged.
 
-These are a second form of the same kernels, made from one source. A step without the walk runs those of today, so its speed cannot change. One form is less to keep: it takes over if ordinary frames lose less than about 3 % by it on the L4 (see Measured).
+These are a second form of the same kernels, made from one source. A step without the walk runs those of today, so its speed cannot change. One form would be less to keep, and was to take over if ordinary frames lost less than about 3 % by it on the L4; they lose far more (see Measured).
 
 Every promise is then smaller for the same reason: path tiles, entries, segments, and of a folding step the covers, pixels, heads and chunks. For the limpet at 1080p that is about 0.64 M × 24 bytes and at most 3.2 M segments of 16 bytes, against a limit of 128 MB.
 
@@ -117,7 +117,23 @@ On the Mac the CPU takes the coverage of every step, and it spends the same seco
 
 ## Measured
 
-MEASURED
+One L4 with nobody beside it, the head `4a9dde6e49`, medians. "Boxes" is the form without the walk, "walk" the one with it. The host's numbers are one thread's, for one step.
+
+| Step | tiles of paths, boxes / walk | card, boxes / walk | host, boxes / walk |
+|---|---|---|---|
+| `linearity_native@1203`, 1080p | 173 / 139 | 78 / 97 us | 0.26 / 0.51 ms |
+| `linearity_native@2163`, 1080p | 933 / 571 | 119 / 166 us | 0.16 / 0.47 ms |
+| the same, 4K | 2,872 / 1,391 | 219 / 316 us | 1.1 / 1.9 ms |
+| `recap_native@604`, 1080p | 1,291 / 1,067 | 124 / 146 us | 0.35 / 1.8 ms |
+| `Anime_Girl`, 1080p | 209,503 / 87,203 | 1.78 / 1.78 ms | 3.4 / 10.1 ms |
+| the same, 4K | 797,054 / 302,322 | 4.48 / 4.50 ms | 5.3 / 18.0 ms |
+| the limpet, 1080p | refused / 619,958 | – / 39.6 ms | – / 159 ms |
+| the same, 4K | refused / 1,381,095 | – / 57.4 ms | – / 266 ms |
+
+- **The limpet's film** (540 frames at 1080p, 421 of them drawn) is encoded in **21.4 s**, 100 s before, and no frame leaves the card. `Anime_Girl`'s takes 5.3 s.
+- **Two forms stay.** The walk's kernels take 17 to 44 % longer on ordinary frames, far over the 3 % at which one form was to do for both.
+- **The walk is for what doesn't fit, not for speed.** At 26 boxes a tile (`Anime_Girl`) finding a run costs the card what the fewer tiles save, and the host takes three times as long. So `kDeepFrame` went from 24 to 100, where the boxes' form is all but sure to be refused for its depth.
+- **What the limpet's 40 ms on the card are:** 24 ms the levels, 5 ms the folding, 4 ms the covers, 3 ms the laying out, 2 ms its pixels. The same step from the processor's records takes 19 ms, because they hold only what each level uses; that is where the next gain on the card lies (item 5).
 
 ## Order of work
 
