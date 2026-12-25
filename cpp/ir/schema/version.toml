@@ -65,6 +65,6 @@
 # 68: the shadow of one part on another: FormPaint.casters (FormCaster), shadow_reach, shadow_softness, shadow_lift,
 #     shadow_spread and ground, FormCaster.lies; LightShadowed. FormPaint.torn: borders of light that run along strokes.
 # 69: the W3C document's other blend modes: BlendMode.ColorDodge, ColorBurn, HardLight, Difference, Exclusion, Hue, Saturation,
-#     Color and Luminosity.
+#     Color, Luminosity and PlusLighter.
 version = 69
 fingerprint = "d1179d06eb9e5713a9540e5ea01f95444153a0b607dfd056cb7509018e494304"

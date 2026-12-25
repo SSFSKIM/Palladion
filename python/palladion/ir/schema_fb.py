@@ -74,6 +74,7 @@ class BlendMode(object):
     Saturation = 15
     Color = 16
     Luminosity = 17
+    PlusLighter = 18
 
 
 # What a group's picture is multiplied by: its mask's alpha, or its mask's luminance times its alpha, the luminance

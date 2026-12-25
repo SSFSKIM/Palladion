@@ -292,10 +292,6 @@ impl Lower<'_> {
         if items.is_empty() {
             return items;
         }
-        if node.blend == Blend::PlusLighter {
-            let what = "plus-lighter: adds light, and no alpha where nothing lies below";
-            self.altered.push(Remark { what: what.into(), node: id });
-        }
         let clip = match node.clip.as_ref().map(|u| doc.clip_region(&doc.clips(u, id))) {
             None => None,
             Some(Ok(region)) => region,

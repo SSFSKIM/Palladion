@@ -26,7 +26,6 @@ suite/filters/filter/multiple-primitives-4.svg	A filter merges its layers in lin
 suite/masking/mask/color-interpolation=linearRGB.svg	The renderer takes a mask's luminance in encoded values.
 suite/paint-servers/radialGradient/fr=0.5.svg	Two equal circles, which the suite itself calls undefined.
 suite/painting/mix-blend-mode/color.svg	Where a channel would fall below none, the W3C document draws all three together towards the grey; resvg cuts that one off.
-suite/painting/mix-blend-mode/plus-lighter.svg	The renderer adds light, and no alpha where nothing lies below.
 suite/painting/mix-blend-mode/saturation.svg	Where a channel would fall below none, the W3C document draws all three together towards the grey; resvg cuts that one off.
 suite/painting/stroke-dasharray/n-0.svg	Dashes that end in a corner: which of them the corner belongs to.
 suite/painting/stroke-linejoin/miter-clip.svg	The join has no counterpart, and is drawn as a miter.
