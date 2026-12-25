@@ -41,8 +41,10 @@
 # C12 densities read (schema 59): a snapshot of a scene with light or mist in its air is refused; of those only their light's
 # colour and strength vary beside their place.
 # N6 read (schema 58): a snapshot of a scene whose surface wears a shader is refused, as one with an effect is.
-frame_snapshot.cpp	8753d7866054c4771374ad4f76d79017
-static_path.cpp	32b710b321900c1ffd2a803621eaf6c6
+# C12 lines read (schema 60): a snapshot of a scene with lines in its space is refused, before the copies are; what a Lines
+# shows at the opening (kLineLooks) varies beside its place and its share, and its rows as a Copies' do (varies.cpp).
+frame_snapshot.cpp	5ca3294be805c945bcbc52a928680704
+static_path.cpp	72db657c4ec02342f37bbea95a51acf8
 read_dependencies	91141994ac665c0e703df85f0e8bd462
 # The 47th: the read graph and what varies are flat lists, with #811's gradient steps in them; what a step waits
 # for and which channels vary are the same.

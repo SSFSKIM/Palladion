@@ -52,4 +52,4 @@
 # 59: light and mist in the air of a 3D scene: Density with its DensityKind, and Strength.
 # 60: lines in a 3D scene and points of light: Lines with its LineWidth, and MotionBlur.
 version = 60
-fingerprint = "2271338d67924b4bf8d09b1d3f77901b1c126d785215c5465e19828d8e82670a"
+fingerprint = "24aa8c94c3f5eda5814080b020cfd23354d4ac9d4821f51a90b27e6425fae6aa"

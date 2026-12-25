@@ -45,6 +45,11 @@ struct Thread : eval::test::Rows {
     base(line, P::StrokeWidth, constant({.02}));
   }
   S::LinesT& of() { return of_lines(line); }
+  /// In place of what the line had of it.
+  void now(P id, const std::vector<double>& values) {
+    std::erase_if(pkg->composition->nodes[line]->properties, [&](const auto& p) { return p->id == id; });
+    base(line, id, constant(values));
+  }
 };
 
 TEST(SceneLines, EachSaysWhatItShows) {
@@ -123,7 +128,7 @@ TEST(SceneLines, WhatShowsNothingIsNotThere) {
   EXPECT_EQ(count([](Thread&) {}), 1u);
   EXPECT_EQ(count([](Thread& s) { s.base(s.line, P::Visible, constant({0})); }), 0u);
   EXPECT_EQ(count([](Thread& s) { s.base(s.line, P::Opacity, constant({0})); }), 0u);
-  EXPECT_EQ(count([](Thread& s) { s.base(s.line, P::StrokeWidth, constant({0})); }), 0u);
+  EXPECT_EQ(count([](Thread& s) { s.now(P::StrokeWidth, {0}); }), 0u);
   EXPECT_EQ(count([](Thread& s) { s.base(s.line, P::StrokeScale, constant({0})); }), 0u);
   EXPECT_EQ(count([](Thread& s) { s.base(s.line, P::StrokeOpacity, constant({0})); }), 1u) << "which is a drawing's";
   EXPECT_EQ(count([](Thread& s) {
@@ -131,7 +136,7 @@ TEST(SceneLines, WhatShowsNothingIsNotThere) {
               s.pkg->composition->nodes[s.line]->domain = S::RadiometricDomain::DisplayReferred;
             }),
             0u);
-  const auto dark = [](Thread& s) { s.base(s.line, P::Emission, constant({0, 0, 0})); };
+  const auto dark = [](Thread& s) { s.now(P::Emission, {0, 0, 0}); };
   EXPECT_EQ(count(dark), 1u) << "a black thread hides what is behind it";
   EXPECT_EQ(count([&](Thread& s) { dark(s), s.of().covers = false; }), 0u) << "one that only adds adds nothing";
 }
@@ -177,7 +182,7 @@ TEST(SceneLines, AFrameIsAnotherWhereItsRowsAre) {
   EXPECT_EQ(l.pose.size(), 1u);
   EXPECT_EQ(moving_steps(*open_shutter), 4u) << "its rows alone move, and the frame has steps";
   for (std::uint32_t k = 1; k < 4; ++k) EXPECT_GT(l.places->moment(k, t).share, l.places->moment(k - 1, t).share);
-  EXPECT_EQ(l.looks->moment(0, t).share, l.places->moment(0, t).share) << "as at the frame's instant";
+  EXPECT_EQ(l.looks->moment(0, t).share, x->scene3->lines[0].places->moment(0, t).share) << "at the instant that the frame opens";
   EXPECT_EQ(still->scene3->lines[0].places->steps, 1u);
   EXPECT_EQ(moving_steps(*still), 1u);
   const auto runs = o->runs(0, after + 8, {});
@@ -255,19 +260,19 @@ TEST(SceneLines, UnderACopiesItIsThereOnceWithItsCopies) {
   Thread s;
   const auto t = s.Rows::table(2);
   s.constants(t, "at", Kind::Place, 3, {0, 0, 0, 0, 4, 0});
+  s.constants(t, "which", Kind::Whole, 1, {0, 1});
   S::CopiesT c;
-  c.table = t, c.place = 0;
+  c.table = t, c.place = 0, c.which = 1;
   S::NodeKindUnion u;
   u.Set(std::move(c));
   const auto copies = s.add(std::move(u), 0, "Copies");
   s.base(copies, P::Translation, constant({0, 0, 5}));
-  const auto solid = s.mesh(copies);
+  s.mesh(copies);
   const auto g = s.group(copies);
   s.base(g, P::Translation, constant({0, 2, 0}));
   const auto line = s.lines(s.table, 0, g);
   s.base(line, P::StrokeWidth, constant({.02}));
   s.base(line, P::Translation, constant({3, 0, 0}));
-  (void)solid;
   const auto built = build(s);
   const auto o = open(built);
   ASSERT_TRUE(o);
@@ -281,14 +286,14 @@ TEST(SceneLines, UnderACopiesItIsThereOnceWithItsCopies) {
   const Lines& l = d->scene3->lines[1];
   const Draw3& solid3 = d->scene3->draw(0);
   ASSERT_TRUE(l.copied && solid3.copied);
-  EXPECT_EQ(l.copied->places, solid3.copied->places) << "worked out once for all that is copied";
+  EXPECT_EQ(l.copied->places->hash, solid3.copied->places->hash) << "one work, by its name, for all that is copied";
   EXPECT_EQ(solid3.copied->child, 0u);
   EXPECT_EQ(l.copied->child, 1u);
   EXPECT_EQ(l.copied->below, std::vector<Mat4>{(Mat4{1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 3, 2, 0, 1})});
 }
 
 TEST(SceneLines, AFramesNameHasAllThatShowsAndNothingElse) {
-  // Each field on its own changes the name of the lines; that of a frame without any is what it was before there were some.
+  // Each field on its own changes the name of the lines.
   Thread s;
   s.constants(s.table, "wide", Kind::Number, 1, {1, 2, 3});
   s.constants(s.table, "tint", Kind::Light, 3, std::vector<float>(9, 1.f));
@@ -310,7 +315,7 @@ TEST(SceneLines, AFramesNameHasAllThatShowsAndNothingElse) {
   };
   const auto other = [](const std::shared_ptr<const eval::RowWork>& of) {
     auto x = std::make_shared<eval::RowWork>(*of);
-    x->hash[0] = std::uint8_t(x->hash[0] ^ 1);
+    x->hash.bytes[0] ^= 1;
     return x;
   };
   changes("places", [&](Lines& x) { x.places = other(x.places); });

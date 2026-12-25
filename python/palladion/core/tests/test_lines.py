@@ -28,6 +28,12 @@ def points(rows: int = 4) -> Table:
     return t
 
 
+def styled(node: Lines, **values) -> Lines:
+    for name, value in values.items():
+        setattr(node, name, value)
+    return node
+
+
 def scene(*nodes) -> Scene:
     s = Scene(fps=10)
     s.beat(1)
@@ -60,7 +66,7 @@ def test_each_argument_is_written_as_the_schema_names_it(tmp_path) -> None:
 
 def test_what_it_shows_is_animated_as_any_nodes(tmp_path) -> None:
     t = points()
-    n = Lines(t, place="at", emission="#58C4DD", stroke_width=.02, motion_blur=.5)
+    n = styled(Lines(t, place="at"), emission="#58C4DD", stroke_width=.02, motion_blur=.5)
     assert n.base("emission") == pytest.approx(srgb_to_linear(color("#58C4DD"))), "a colour of the SDK's, in linear light"
     s = scene(t, n)
     beat = s.beat(1)
@@ -100,23 +106,23 @@ def test_a_frame_needs_what_its_rows_are_worked_out_from() -> None:
     t.formula("at", (wind.read("value"), t.row(), 0), "place")
     hidden = Group(t, wind, other)
     hidden.visible = 0.0
-    n = Lines(t, place="at", stroke_width=.02)
+    n = Lines(t, place="at")
     s, _ = _scene(1, N.Camera(), n, hidden)
     kept = _reached(s, 0).nodes
     assert [id(x) in kept for x in (n, t, wind, other)] == [True, True, True, False]
 
 
-def test_a_scene_brings_the_table_and_a_camera(tmp_path) -> None:
+def test_a_scene_brings_the_table_and_a_camera() -> None:
     t = points()
     s = Pl.Scene()
-    s.add(Pl.Mobject(Lines(t, place="at", emission=(1, 1, 1))))
+    s.add(Pl.Mobject(styled(Lines(t, place="at"), emission=(1, 1, 1))))
     s.wait(1)
     kinds = [n.KindType() for n in nodes_of(s)]
     assert [kinds.count(k) for k in (fb.NodeKind.Lines, fb.NodeKind.Table, fb.NodeKind.Camera)] == [1, 1, 1]
 
 
-def test_they_are_copied_with_solids(tmp_path) -> None:
+def test_they_may_be_copied(tmp_path) -> None:
     t, rows = points(), Table(3)
     rows.constant("place", np.zeros((3, 3)), "place")
-    field = Copies(rows, Lines(t, place="at", emission=(1, 1, 1)), place="place")
+    field = Copies(rows, Lines(t, place="at"), place="place")
     assert build(scene(t, rows, field), tmp_path) == ""
