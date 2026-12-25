@@ -537,6 +537,15 @@ void lightWithin(ViewRef r, float2 at, float2 way, out float4 c, out float3 d) {
 }
 // Whether a texel shows what goes by `motion`.
 bool goesBy(ViewRef r, int3 on, float2 motion) { return between(r.motion0.Load(on), motion) <= g.p->tolerance; }
+// Whether all of such a way about `at` does, as the texels tell that lie a pixel or so from each other on it.
+bool allGoesBy(ViewRef r, float2 at, float2 way, float2 motion) {
+    const uint n = dot(way, way) > 9.0 ? 2u : 1u;
+    for (uint i = 1u; i <= n; ++i) {
+        const float2 off = way * (0.5 * float(i) / float(n));
+        if (!goesBy(r, clamped(at - off), motion) || !goesBy(r, clamped(at + off), motion)) return false;
+    }
+    return true;
+}
 // Of the texels along such a way at a thing's edge, those that count for what goes by `motion` and is as near as `near`.
 //   All: each of them.
 //   Unhidden: not those of something nearer, which goes another way and is seen at other moments. The rest stand for them.
@@ -978,7 +987,9 @@ float lightUnder(ViewRef r, float2 at, float2 goes, Taken taken, Over over, Laye
     }
     if (all_ >= 0.125) return close<true>(sum, taken, all_, c, d);
     c = float4(0), d = float3(0);
-    return 0.0;
+    if (taken.take == Take.Itself) return 0.0;
+    texelUnder(r, clamped(at), over, layer, near, c, d);  // too little of the way counts, which leaves the middle
+    return 1.0;
 }
 #if defined(GIVEN) || defined(BARE)  // such a frame's cards are all in its views; and no tile that has some is bare
 static const bool kCards = false;
@@ -1152,9 +1163,10 @@ bool findAt<let kind : uint, let again : bool>(uint k, uint tile, float2 at, flo
 }
 // Whether one of the motions that the pixel's reads start from brings something here at an end of the moment that is nearer than
 // what was found in its middle, `passing.near`: a thing's edge, or a thing that is narrower than its way. `f` and `part`: the
-// moment's middle and length, over the view's part of the shutter.
+// moment's middle and length, over the view's part of the shutter. The nearest of them.
 bool passes(ViewRef r, Starts starts, float2 at, float f, float part, float2 found, inout Taken passing, out float2 place, out float2 goes) {
     place = goes = float2(0);
+    bool some = false;
     if (starts.own < 2u) return false;
     for (uint m = 0; m < min(starts.own, 4u); ++m) {
         const float2 v = starts.solid.v[m];
@@ -1164,12 +1176,13 @@ bool passes(ViewRef r, Starts starts, float2 at, float f, float part, float2 fou
             const float2 its = r.motion0.Load(on);
             if (between(its, v) > g.p->tolerance || solidNear(r, on) <= passing.near) continue;
             passing.motion = its;
+            passing.near = solidNear(r, on);
             place = at - f * its;
             goes = part * its;
-            return true;
+            some = true;
         }
     }
-    return false;
+    return some;
 }
 // A pixel's light then, in a moment that is `lasts` of the shutter.
 bool lightAt<let kind : uint, let again : bool>(uint k, uint tile, float2 at, float t, float lasts, inout Starts starts, inout bool moved, out float4 c, out float3 d) {
@@ -1191,7 +1204,7 @@ bool lightAt<let kind : uint, let again : bool>(uint k, uint tile, float2 at, fl
         if (v != found.v) continue;
         // What lies under the nearest surfaces is stored about the places alone that were asked for (openAround).
         const float2 goes = v == 2u ? float2(0) : past(g.views[v], g.views[v].time.x + lasts) * found.motion;
-        const bool edge = longWay(goes) && !(goesBy(g.views[v], clamped(found.at - 0.5 * goes), found.motion) && goesBy(g.views[v], clamped(found.at + 0.5 * goes), found.motion));
+        const bool edge = longWay(goes) && !allGoesBy(g.views[v], found.at, goes, found.motion);
         near = solidNear(g.views[v], clamped(found.at));
         const Taken taken = {edge ? Take.Unhidden : Take.All, found.motion, near};
         if (kind == GLASS) lightUnder(g.views[v], found.at, goes, taken, found.over, found.layer, found.near, c, d);
