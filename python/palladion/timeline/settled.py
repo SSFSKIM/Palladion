@@ -196,10 +196,11 @@ class Together:
             pose = self.state.state(self.of[id(edit)].handles[id(node)])
             with _edited((pose.node, "scale", (0.,) * 3)):
                 at = [plain_reads._box_component(pose, "anchor_box", i) for i in range(3)]
-            if (above := scene_affine(pose)) is None:
+            if (owner := owner_of(pose)) is None:
                 return at
-            return affine_vector(inverse(above[0]), [add(a, mul(-1., b)) for a, b in zip(at, above[1], strict=True)],
-                                 (0., 0., 0.))
+            for A, b in filter(None, (scene_affine(owner), (linear_of(owner.node), owner.node.base("translation")))):
+                at = affine_vector(inverse(A), [add(a, mul(-1., c)) for a, c in zip(at, b, strict=True)], (0., 0., 0.))
+            return at
 
     def _box(self, edit, r, linear):
         with self._at(edit.first):
