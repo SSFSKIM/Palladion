@@ -445,13 +445,13 @@ public struct MaterialPoint {
     // mirrors; a hand of 0 where the mesh has none.
     public float4 tangent;
 
-    // A texture over (u, v), filtered to what the pixel covers. (`nonuniform`: one dispatch shades surfaces whose textures
-    // differ.)
+    // A picture upright over (u, v) from 0 to 1, v upwards, filtered to what the pixel covers. (`nonuniform`: one dispatch shades
+    // surfaces whose textures differ.)
     public float4 sample(Tex2D texture, Sampler sampler) {
-        return nonuniform(texture).SampleGrad(nonuniform(sampler), uv, uvX, uvY);
+        return nonuniform(texture).SampleGrad(nonuniform(sampler), float2(uv.x, 1.0 - uv.y), float2(uvX.x, -uvX.y), float2(uvY.x, -uvY.y));
     }
     public float4 sample2(Tex2D texture, Sampler sampler) {
-        return nonuniform(texture).SampleGrad(nonuniform(sampler), uv2, uv2X, uv2Y);
+        return nonuniform(texture).SampleGrad(nonuniform(sampler), float2(uv2.x, 1.0 - uv2.y), float2(uv2X.x, -uv2X.y), float2(uv2Y.x, -uv2Y.y));
     }
 
     // The normal a normal map gives: `n` is its texel times 2 minus 1, x along u and y along falling v (glTF's), `scale`

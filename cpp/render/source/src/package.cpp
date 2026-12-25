@@ -32,6 +32,7 @@
 #include "palladion/render/view3d/shutter.h"
 #include "palladion/render/view3d/view.h"
 #include "palladion/render/world2d/node.h"
+#include "palladion/scene/compose.h"
 #include "palladion/scene/moments.h"
 #include "planned.h"
 
@@ -324,6 +325,8 @@ std::shared_ptr<loop::Described> FrameMaker::make(
     for (const auto& item : diagnostics.items()) why += "\n" + item.to_json();
     return refuse(why);
   }
+  // Which entity is where depends on no light, so its passes are asked for none; and what stands in the world is the overlay's.
+  if (roots_.ids_alone) description = scene::without_light(scene::laid_flat(std::move(description)));
   if (*output == ir::OutputTransform::Pq && shows_light(*description)) return no_output(std::string(ir::kNoPqSceneLight));
   if (flat_ && !has_3d(*description)) result->preset = flat_;
   const graph::ResolvedPreset& preset = result->preset ? *result->preset : *preset_;
@@ -344,6 +347,7 @@ std::shared_ptr<loop::Described> FrameMaker::make(
       return graph::ShaderPasses{};
     }
   };
+  const bool effects = !description->effects.empty() && !roots.ids_alone;  // nor any frame filter
   // Of all the scenes for rays, so that they cut what stands together in the same way and share its structures.
   const auto mesh_bytes = [&](const ir::Hash& mesh) { return resources(mesh).size(); };
   rays::Scenes casters;
@@ -439,7 +443,7 @@ std::shared_ptr<loop::Described> FrameMaker::make(
       for (const auto& w : rows::works_of(*k.seen->scene3))
         if (std::ranges::none_of(works, [&](const auto& x) { return x->hash == w->hash; })) works.push_back(w);
   try {
-    if ((worn || !description->effects.empty()) && shaders) also = package::pictures(*description, *shaders, resources);
+    if ((worn || effects) && shaders) also = package::pictures(*description, *shaders, resources);
     for (const auto& r : also) before_tables += r.contents.size();
     if (!works.empty()) {
       tables = std::make_shared<rows::Residents>(works, description);
@@ -528,7 +532,7 @@ std::shared_ptr<loop::Described> FrameMaker::make(
         const auto& m = data.view->mesh(draw);
         return rays::FrameData::Mesh{m, m.place};
       });
-    if (worn || !description->effects.empty())
+    if (worn || effects)
       data.shaders = std::make_shared<const package::FrameData>(*description, shaders, first, data.view ? data.view->first_also() : 0, *store_,
                                                                 std::array{std::uint32_t(settings.output_width), std::uint32_t(settings.output_height)});
     if (worn) data.materials = std::make_shared<const materials::FrameData>(data.view, data.shaders);

@@ -18,6 +18,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <span>
 #include <iterator>
 #include <optional>
 #include <string>
@@ -173,9 +174,7 @@ std::string effect_difference(const eval::EvaluatedNode& a, const eval::Evaluate
       (a.geometry.path->verbs != b.geometry.path->verbs || a.geometry.path->complete != b.geometry.path->complete ||
        (!a.geometry.path->complete &&
         (a.geometry.path->refusal != b.geometry.path->refusal || a.geometry.path->loose != b.geometry.path->loose)) ||
-       a.geometry.path->points.size() != b.geometry.path->points.size() ||
-       std::memcmp(a.geometry.path->points.data(), b.geometry.path->points.data(),
-                   a.geometry.path->points.size() * sizeof(double)) != 0))
+       !std::ranges::equal(std::as_bytes(std::span(a.geometry.path->points)), std::as_bytes(std::span(b.geometry.path->points)))))
     return "points";
   if (a.geometry.kind == eval::NodeGeometry::Kind::Trail &&  // C3 V7: the range, its head and window
       (a.geometry.first != b.geometry.first || a.geometry.last != b.geometry.last || a.geometry.head != b.geometry.head ||

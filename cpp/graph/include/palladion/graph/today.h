@@ -99,6 +99,9 @@ struct TodayRoots {
   /// The cards that can be are read by the 3D view as pictures (view3d::card_pictures), kept or drawn for the frame, and
   /// not drawn from their paths there. The caller asks for them, and gives build_today what they are made by.
   bool cards = false;
+  /// With `ids` and no output: nobody sees the picture. The graph has the shutter's first step alone, whose ids they are, and
+  /// no frame filter. Its frame key is then its own, and not the frame's.
+  bool ids_alone = false;
 };
 
 /// The roots of `roots` on `picture`: one node for each output asked for, each reading it, and the ids, of `ids` where that

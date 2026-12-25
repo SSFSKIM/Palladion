@@ -440,6 +440,7 @@ TEST(SceneWorld, AnyTreeWithLayersIsTheEvaluatorsOwn) {
     }
     ASSERT_FALSE(testing::Test::HasFailure()) << "seed " << seed;
   }
+  if (kSanitized) return;  // the reduced corpus has too few scenes for these shares
   EXPECT_GT(world, shown / 4) << "of " << shown;
   EXPECT_GT(kept, shown / 20) << "of " << shown;
 }
@@ -642,6 +643,85 @@ TEST(SceneWorld, TheSelfCheckComparesWhoseTheLayersDrawsAre) {
   draws[0].entity += 1;
   other.world[0].content = own_overlay_step(std::move(draws), {}, std::nullopt);
   EXPECT_NE(detail::compare_with_oracle(*d, other).find("layer 0 in the world, draw 0: entity"), std::string::npos);
+}
+
+TEST(SceneWorld, LaidFlatItsDrawsLieWhereTheLayersAreSeen) {
+  World w;
+  w.square(w.view, 0.02);
+  const auto near = w.layer(10), far = w.layer(40);
+  w.square(near, 0.1), w.square(far, 0.1);
+  // A picture of its own in each, and one in the overlay, so that all of their places in the list move.
+  const auto faded = [&](std::uint32_t parent) {
+    const auto g = w.s.group(parent);
+    w.node(g).isolate = true;
+    w.s.base(g, P::Opacity, constant({0.5}));
+    w.square(g);
+  };
+  faded(near), faded(w.view);
+  w.s.tween(w.camera, P::Translation, w.span(0, 10), constant({0, 0, 20}), constant({2, 0, 18}));
+  const Opened o = opened(w, 20);
+  for (const std::uint32_t steps : {1u, 4u}) {
+    const auto d = described(o, 5, steps);
+    ASSERT_TRUE(d);
+    ASSERT_EQ(d->world.size(), 2u);
+    const auto flat = laid_flat(d);
+    EXPECT_TRUE(flat->world.empty());
+    ASSERT_EQ(flat->overlay.size(), 1u);
+    EXPECT_TRUE(validate_description(*flat, 1).items().empty()) << messages(validate_description(*flat, 1));
+    const std::vector<Draw2> shown = composed(*flat->overlay[0]), own = composed(*d->overlay[0]);
+    const std::size_t behind = d->world[0].content->draws.size(), before = d->world[1].content->draws.size();
+    ASSERT_EQ(shown.size(), behind + before + own.size());
+    // A point of each layer's draw goes where the layer's map takes it, and its stroke is as wide as it is seen.
+    std::size_t at = 0;
+    for (const SeenLayer& l : d->world) {
+      const OverlayHeader& seen = l.seen[l.seen.size() / 2];
+      for (const Draw2* c : l.content->draws) {
+        const Affine2 &t = c->transform, &got = shown[at].transform;
+        EXPECT_EQ(shown[at].entity, c->entity) << at;
+        const Affine2d want = composed_affine(seen.transform, {t[0], t[1], t[2], t[3], t[4], t[5]});
+        for (std::size_t k = 0; k < 6; ++k) EXPECT_NEAR(got[k], want[k], 1e-6) << at;
+        if (c->stroke) EXPECT_NEAR(shown[at].stroke->width, seen.stroke_scale * c->stroke->width, 1e-7);
+        ++at;
+      }
+    }
+    for (std::size_t k = 0; k < own.size(); ++k) {
+      EXPECT_EQ(shown[at + k].transform, own[k].transform);
+      EXPECT_EQ(shown[at + k].entity, own[k].entity);
+    }
+    const auto &groups = flat->overlay[0]->groups, &there = d->world[1].content->groups, &here = d->overlay[0]->groups;
+    ASSERT_EQ(groups.size(), 2u);
+    ASSERT_EQ(there.size() + here.size(), 2u);
+    EXPECT_EQ(groups[0].first, behind + there[0].first);
+    EXPECT_EQ(groups[0].last, behind + there[0].last);
+    EXPECT_EQ(groups[1].first, behind + before + here[0].first);
+    EXPECT_EQ(groups[1].last, shown.size());
+  }
+  World plain;
+  plain.square(plain.view);
+  const auto d = described(opened(plain, 2), 0);
+  EXPECT_EQ(laid_flat(d), d);
+}
+
+// Whose a pixel is, neither a lamp nor an author's shader decides: without them a frame is the plain one, by its hash too.
+TEST(SceneWorld, WithoutLightItsSurfacesAreThePlainOnes) {
+  World plain, lit_too;
+  for (World* w : {&plain, &lit_too}) w->s.mesh(0);
+  lit_too.s.light();
+  const auto want = described(opened(plain, 2), 0), lamp = described(opened(lit_too, 2), 0);
+  ASSERT_TRUE(want && lamp && want->scene3 && lamp->scene3);
+  ASSERT_EQ(lamp->scene3->lamps.size(), 1u);
+  EXPECT_EQ(without_light(want), want);
+  EXPECT_EQ(without_light(lamp)->scene3->hash, want->scene3->hash);
+  auto worn = std::make_shared<FrameDescription>(*want);
+  auto surfaces = std::make_shared<Scene3>(*want->scene3);
+  BlockArray<Draw3> draws = surfaces->runs.at(0).run->draws;
+  draws.at(0).shader = std::make_shared<const ShaderCall>();
+  surfaces->runs[0].run = make_run3(std::move(draws));
+  worn->scene3 = surfaces;
+  ASSERT_TRUE(worn->scene3->runs[0].run->shaded);
+  const auto got = without_light(worn);
+  EXPECT_FALSE(got->scene3->runs[0].run->shaded);
+  EXPECT_EQ(got->scene3->hash, want->scene3->hash);
 }
 
 }  // namespace
