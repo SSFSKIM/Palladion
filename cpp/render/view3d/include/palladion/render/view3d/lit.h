@@ -61,6 +61,8 @@ std::vector<std::uint32_t> casting_lamps(const scene::Scene3&);
 /// of a stated width, whose highlight is as wide.
 bool has_panel(const scene::Scene3&);
 bool needs_lit(const scene::Scene3&);
+/// Whether what surfaces mirror of the light from all round is another than what their matte parts get (ir::SkyValue::apart).
+bool lit_apart(const scene::Scene3&);
 /// Those lamps by the nodes that make their shares, kNodeLamps at most each: a node's rays meet one scene, so its lamps have
 /// the same things in their way, but for what one stands in (scene::Lamp::stands_in). All of them in order where every
 /// lamp has everything in its way.

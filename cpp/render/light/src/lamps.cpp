@@ -1,5 +1,6 @@
 #include "palladion/render/light/lamps.h"
 
+#include <algorithm>
 #include <cmath>
 #include <numbers>
 
@@ -50,6 +51,17 @@ LampRecord rectangle(const Matrix& place, double width, double height, bool two_
   for (int c = 0; c < 3; ++c) r.x[c] = float(x[c]), r.y[c] = float(y[c]);
   const double area = 4 * std::sqrt(dot(normal, normal));
   if (area > 0) r.light = scaled(colour, lumens / (std::numbers::pi * area * (two_sided ? 2 : 1)) * exposure);
+  return r;
+}
+
+LampRecord with_parts(LampRecord r, float matte, float mirrored) {
+  if (matte == 1 && mirrored == 1) return r;
+  // The larger goes into the light, and the other part gets less of it.
+  const float most = std::max(matte, mirrored);
+  for (float& c : r.light) c *= most;
+  if (matte == mirrored) return r;
+  r.flags |= matte < mirrored ? kLessMatte : kLessMirrored;
+  r.less = std::min(matte, mirrored) / most;
   return r;
 }
 
