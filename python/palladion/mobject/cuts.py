@@ -21,6 +21,7 @@ import numpy as np
 
 from palladion.core import Node
 from palladion.core.bodies import asked, breaks, firsts, is_cut
+from palladion.core.lighting import _Start, _Unknown
 from palladion.core.nodes import Cutter, CutterPlace, ImagePaint
 from palladion.core.scene import WIRE_CHECKS
 from palladion.expr import call_site
@@ -48,14 +49,21 @@ class Blade:
     names: list = field(default_factory=list)
     on: bool = True
     switch: object = None  # the handle that shows and hides it
+    said: list = field(default_factory=list)  # of Cut: the statements it belongs to
 
 
 @dataclass(eq=False)
 class Cut:
-    """What the last `cut_by` of an object said: by which Cutters, and the nodes it wrote them on."""
+    """What the last `cut_by` of an object said: by which Cutters, and the nodes it wrote them on. A cut of a group and one of
+    a part of it are two statements, and both act."""
 
     by: tuple
     on: tuple
+
+    def __post_init__(self):
+        for c in self.by:
+            if (b := blade(c)) is not None:
+                b.said.append(self)
 
 
 def _refuse(message: str, code: str = "CUT_UNSUPPORTED"):
@@ -243,8 +251,11 @@ def whole(x, line: bool) -> list:
                 raise ValueError(f"cut_by(None): {x!r} is cut as a part of {of}: write `whole.cut_by(cutter, leave=part)`, or "
                                  "`whole.cut_by(None)` for all of it")
             up = up.parent
+    lost = {(id(c), id(n)): (c, n) for t in tops for n in _inside(t) for c in n.cut_by}
+    if line:
+        _few_apart(lost)
     x.__dict__.pop("_cut_said", None)
-    return _lose({(id(c), id(n)): (c, n) for t in tops for n in _inside(t) for c in n.cut_by}, line)
+    return _lose(lost, line)
 
 
 def cut(x, given: tuple, cut_color, leave, goes_along: bool, line: bool) -> list:
@@ -260,10 +271,10 @@ def cut(x, given: tuple, cut_color, leave, goes_along: bool, line: bool) -> list
     ids = {id(n) for n in nodes}
     said = x.__dict__.get("_cut_said")
     kept, lost = {}, {}
-    for n in [*nodes, *(said.on if said is not None else ())]:
+    for n in said.on if said is not None else ():
         for c in n.cut_by:
             b = blade(c)
-            if b is None or id(n) not in ids and c not in said.by:
+            if b is None or c not in said.by:  # another statement's: of a part, or of what holds `x`
                 continue
             # The same words again change nothing.
             if any(b.cutter is k for k in cutters) and b.on and {id(m) for m in b.names} == ids:
@@ -273,6 +284,8 @@ def cut(x, given: tuple, cut_color, leave, goes_along: bool, line: bool) -> list
     lost = {k: v for k, v in lost.items() if v[0] not in kept.values()}
     fresh = [c for c in cutters if id(c) not in kept]
     _few(x, nodes, len(fresh), {} if line else lost, {} if not line else {id(c): _again(c, ids) for c in fresh})
+    if line:
+        _few_apart(lost)
     bodies = _bodies(_surfaces(x, nodes), whole=True) if cut_color is not None else []
     if cut_color is not None:
         cut_color = _color(cut_color)
@@ -281,20 +294,30 @@ def cut(x, given: tuple, cut_color, leave, goes_along: bool, line: bool) -> list
                              "One that does bound a body says so where it is made, `closed=True`")
     from palladion.glyphs.typeset import _restore, _snapshot
 
-    along = [c for c in fresh if not _stands(c) and _home(x, c, goes_along, line)]
+    ways = {id(c): _way(x, c, goes_along, line) for c in cutters}
+    along = [c for c in cutters if ways[id(c)] == "joins"]
     own, L, t = _local(x, line) if along else (None,) * 3
-    was = [_snapshot(c) for c in fresh]
+    middle = [c for c in fresh if "_begins_in_middle" in c.__dict__]
+    was = [_snapshot(c) for c in cutters]
+    colors = []
     try:
         for c in fresh:
             _begin(x, c, line)
         for c in along:
             _join(x, c, L, t)
+        if line:  # which refuses a colour that nothing says how to change
+            from . import at_line
+
+            colors = [at_line.change(h, "cut_color", (cut_color,), setter=True) for h in bodies]
     except BaseException:
         for snap in was:
             _restore(snap)
         raise
     ANY[0] = True
-    items = _lose(lost, line)
+    items = _lose(lost, line, stay={k for k, way in ways.items() if way == "goes along"})
+    for c in cutters:
+        if ways[id(c)] == "leaves":
+            _part(c)
     for c in fresh:
         if not is_cutter(c):
             CutterPlace.of(c.node)
@@ -308,20 +331,17 @@ def cut(x, given: tuple, cut_color, leave, goes_along: bool, line: bool) -> list
             node = _made(c, nodes, on=not line)
         if line:
             items.append(_turn(node, True))
+            if along or middle:  # where `x` stands at the script's line, which an item of a play may come after (`check`)
+                items[-1].__dict__["_cut_where"] = x, bool(middle)
         by.append(node)
     x.__dict__["_cut_said"] = Cut(tuple(by), tuple(nodes))
     if line:
         from .handle import take_with
 
         take_with(x, *cutters)
-    for h in bodies:
-        if line:
-            from . import at_line
-
-            items.append(at_line.change(h, "cut_color", (cut_color,), setter=True))
-        else:
-            h.cut_color = cut_color
-    return items
+    for h in () if line else bodies:
+        h.cut_color = cut_color
+    return items + colors
 
 
 def _few(x, nodes: list, more: int, lost: dict, again: dict) -> None:
@@ -375,8 +395,9 @@ def _turn(node: Cutter, on: bool):
     return at_line.change(b.switch, "visible", (on,), setter=True)
 
 
-def _lose(lost: dict, line: bool) -> list:
-    """Has each node no longer cut by the Cutter it is paired with."""
+def _lose(lost: dict, line: bool, stay=frozenset()) -> list:
+    """Has each node no longer cut by the Cutter it is paired with. `stay`: the ids of the shapes that go on going along with
+    what they do, which others of their Cutters are to cut."""
     items, by = [], {}
     for c, n in lost.values():
         by.setdefault(id(c), (c, []))[1].append(n)
@@ -388,50 +409,73 @@ def _lose(lost: dict, line: bool) -> list:
         rest = [n for n in b.names if id(n) not in gone]
         if line:
             if rest:  # they go on, cut by one of their own
-                _few_more(rest)
-                items.append(_turn(_made(b.cutter, rest, on=False), True))
+                new = _made(b.cutter, rest, on=False)
+                for said in b.said:  # what is said of them again takes this one's place too
+                    if any(n is m for n in rest for m in said.on):
+                        said.by += (new,)
+                        blade(new).said.append(said)
+                items.append(_turn(new, True))
             items.append(_turn(c, False))
             continue
         b.names = rest
         for n in nodes:
             n.cut_by = tuple(o for o in n.cut_by if o is not c)
         if not rest:
-            _drop(c, b)
+            _drop(c, b, id(b.cutter) in stay)
     return items
 
 
-def _few_more(nodes: list) -> None:
-    for n in nodes:
-        by, up = set(), n
+def _few_apart(lost: dict) -> None:
+    """Refuses, before anything changes, where what was cut together ends apart and that makes too many Cutters."""
+    ends: dict = {}
+    for c, n in lost.values():
+        ends.setdefault(id(c), (c, set()))[1].add(id(n))
+    more: dict = {}
+    for c, gone in ends.values():
+        b = blade(c)
+        rest = [n for n in b.names if id(n) not in gone] if b is not None and b.on else ()
+        for m in {id(m): m for n in rest if len(rest) < len(b.names) for m in _inside(n) if m.KIND == fb.NodeKind.Surface}.values():
+            more.setdefault(id(m), [m, 0])[1] += 1
+    for m, k in more.values():
+        by, up = set(), m
         while up is not None:
             by |= set(map(id, up.cut_by))
             up = up.parent
-        if len(by) + 1 > MOST:
-            _refuse(f"cut_by(...): what was cut together ends apart, and {n.type_name} would be cut by {len(by) + 1} shapes over "
+        if len(by) + k > MOST:
+            _refuse(f"cut_by(...): what was cut together ends apart, and {m.type_name} would be cut by {len(by) + k} shapes over "
                     f"the film; {MOST} can act on one solid: cut them one by one from the start")
 
 
-def _drop(node: Cutter, b: Blade) -> None:
+def _drop(node: Cutter, b: Blade, stays: bool = False) -> None:
     """Takes a Cutter that nothing names out of the tree, and, where it was the last of its shape, the shape from what it
-    went along with."""
+    went along with, unless it `stays` there."""
     from .membership import owner_of
 
     place = b.cutter.node
     place.children[:] = [n for n in place.children if n is not node]
     node.parent = None
-    holder = owner_of(b.cutter)
-    if isinstance(holder, _holder()) and not any(isinstance(n, Cutter) for n in place.children):
-        x = holder.of()
-        try:
-            holder.remove(b.cutter)  # which stays where it was
-        except (TypeError, ValueError):  # nothing says where that is, as what it stood in follows a value
-            holder._filling = True
-            holder.remove(b.cutter)
-        if x is not None:
-            x._cut_along.remove(holder)
-            x.node.children[:] = [n for n in x.node.children if n is not holder.node]
-            holder.node.parent = None
-            _changed(x)
+    if not stays and isinstance(owner_of(b.cutter), _holder()) and not any(isinstance(n, Cutter) for n in place.children):
+        _part(b.cutter)
+
+
+def _part(c) -> None:
+    """Has a shape go along with nothing any more; it stays where it is."""
+    from .membership import owner_of
+
+    holder = owner_of(c)
+    if not isinstance(holder, _holder()):
+        return
+    x = holder.of()
+    try:
+        holder.remove(c)
+    except (TypeError, ValueError):  # nothing says where that is, as what it stood in follows a value
+        holder._filling = True
+        holder.remove(c)
+    if x is not None:
+        x._cut_along.remove(holder)
+        x.node.children[:] = [n for n in x.node.children if n is not holder.node]
+        holder.node.parent = None
+        _changed(x)
 
 
 # -- where a cutter stands ---------------------------------------------------------------------------------
@@ -441,12 +485,30 @@ def _holder():
     return Holder
 
 
-def _stands(c) -> bool:
-    """Whether where `c` belongs is settled: something is cut by it already, or it is the member of a group."""
+def _way(x, c, goes_along: bool, line: bool) -> str | None:
+    """What this statement has `c` do: it "joins" `x`, "goes along" with it as before, or "leaves" it; None where it stays
+    where it belongs: with what it cut first, or in its group."""
     from .membership import owner_of
 
-    return is_cutter(c) and any(isinstance(n, Cutter) for n in c.node.children) or owner_of(c) is not None or any(
-        (p := r()) is not None and any(m is c for m in p._submobjects) for r in c._parents.values())
+    owner = owner_of(c)
+    if isinstance(owner, _holder()):
+        first = owner.of()
+        if first is x:
+            if not goes_along and line:
+                raise ValueError(f"cut_by({c!r}, goes_along=False): it goes along with {x!r} since an earlier line, and from a play "
+                                 "on that stays: say goes_along=False where it first cuts it, or give a copy, `x.cut_by(shape.copy(), "
+                                 "goes_along=False)`")
+            return "goes along" if goes_along else "leaves"
+        if not goes_along:
+            raise ValueError(f"cut_by({c!r}, goes_along=False): it goes along with {first!r}, which it cuts too: say goes_along=False "
+                             "there, or give a copy, `x.cut_by(shape.copy(), goes_along=False)`")
+        return None
+    if owner is not None or any((p := r()) is not None and any(m is c for m in p._submobjects) for r in c._parents.values()):
+        return None
+    inside = {id(n) for t in _tops(x) for n in _inside(t)}
+    if is_cutter(c) and any(id(n) not in inside for k in c.node.children if isinstance(k, Cutter) for n in blade(k).names):
+        return None
+    return "joins" if _home(x, c, goes_along, line) else None
 
 
 def _home(x, c, goes_along: bool, line: bool) -> bool:
@@ -684,6 +746,10 @@ def copied(memo: dict, shadow: bool) -> None:
         for c in n.cut_by if isinstance(n, Node) else ():
             if (b := blade(c)) is not None and all(m is not n for m in b.names):
                 b.names.append(n)
+    for h in made.values():
+        for c in said.by if isinstance(h, Mobject) and (said := h.__dict__.get("_cut_said")) is not None else ():
+            if (b := blade(c)) is not None and all(s is not said for s in b.said):
+                b.said.append(said)
     for h in [h for h in made.values() if isinstance(h, Mobject) and h.node is not None and is_cutter(h)]:
         for c in [c for c in h.node.children if isinstance(c, Cutter)]:
             b = blade(c)
@@ -698,6 +764,155 @@ def node_copied(new: Node) -> None:
     """A copy of a node: what the SDK knows of a Cutter is the original's."""
     if (was := new.__dict__.pop(_BLADE, None)) is not None:
         new.__dict__[_COPIED] = was
+
+
+# -- what only the whole film shows ----------------------------------------------------------------------------------
+def check(compiler) -> None:
+    """Refuses, of the compiled film, a cut whose place was read at the script's line though its play moves what is cut
+    before it, and one that would end because its shape goes along with something else that leaves."""
+    if not ANY[0]:
+        return
+    core = compiler.core
+    there: list = [core.root]
+    for n in there:
+        there.extend(n.children)
+    inside = set(map(id, there))
+    acts: dict = {}  # each Cutter, and what names it
+    for n in there:
+        for c in n.cut_by:
+            if blade(c) is not None:
+                acts.setdefault(id(c), (c, []))[1].append(n)
+    where = [(top, k, item) for top, items in _plays(compiler) for k, item in enumerate(items) if "_cut_where" in vars(item)]
+    guests = [(c, n) for c, names in acts.values() for n in names if not _with(c, n)]
+    if not where and not guests:
+        return
+    from palladion.timeline import solve
+
+    try:
+        solved = solve.solved_frames(core.timing_wire()).intervals
+    except solve.SolverMissing:
+        return
+    frames = {id(iv): span for iv, span in zip(core.intervals(), solved)}
+    for top, k, item in where:
+        _in_its_place(compiler, frames, top, k, item)
+    for c, n in guests:
+        _outlives(frames, inside, c, n)
+
+
+def _plays(compiler) -> list:
+    """`(play, its items in order)` for each play of the film; a timeline that is set is one."""
+    scene, out = compiler.s, []
+    for top in scene._plays or ([scene.timeline] if scene.timeline is not None else []):
+        items, stack = [], [top]
+        while stack:
+            i = stack.pop()
+            items.append(i)
+            stack.extend(reversed(getattr(i, "items", None) or getattr(i, "animations", None) or ()))
+        out.append((top, items))
+    return out
+
+
+def _with(c: Cutter, n: Node) -> bool:
+    """Whether all that the shape of `c` hangs from holds `n` too, so that neither is there without the other."""
+    held, above = set(map(id, _above(n))), _above(blade(c).cutter.node.parent)
+    return bool(above) and all(id(up) in held or isinstance(up, CutterPlace) for up in above)
+
+
+def _in_its_place(compiler, frames: dict, top, k: int, item) -> None:
+    from palladion.core.nodes import _PLACED
+
+    x, middle = vars(item)["_cut_where"]
+    begins = frames.get(id(compiler.intervals.get(id(item))))
+    if begins is None:
+        return
+    nodes, stack = {}, _tops(x)
+    for n in stack if middle else ():
+        nodes.update((id(m), m) for m in _inside(n))
+    while stack:
+        n = stack.pop()
+        nodes[id(n)] = n
+        stack.extend([n.parent] if n.parent is not None else ())
+    order = {id(i): j for j, i in enumerate(dict(_plays(compiler))[top])}
+    for n in nodes.values():
+        for clip in n._clips:
+            at = order.get(id(compiler.item_of.get(id(clip.interval))))
+            span = frames.get(id(clip.interval))
+            if clip.prop.pid not in _PLACED or at is None or span is None:
+                continue
+            if span[0] < begins[0] or span == begins and at < k:
+                from palladion.ir.diagnostics import DiagnosticError
+
+                raise DiagnosticError(
+                    "CUT_UNSUPPORTED", f"{x!r} moves in the play in which {getattr(item, '_written_as', 'the cut')} cuts it, before it "
+                    "does, and where the shape goes along with it is read before that play: end the play there and write "
+                    "x.cut_by(...) on a line of its own, or have the shape stand in the scene, `goes_along=False`, a P.HalfSpace with "
+                    "its `at=`", *item.site[:2])
+
+
+def _outlives(frames: dict, inside: set, c: Cutter, n: Node) -> None:
+    from palladion.ir.diagnostics import DiagnosticError
+
+    shape = blade(c).cutter
+    holds, held = [h for h in _above(shape.node.parent) if not isinstance(h, CutterPlace)], _above(n)
+    lone = holds[0] if holds else None
+    if lone is not None and id(c) in inside:
+        turns = {s[0] for m in (c, shape.node, *holds, *held) for k in m._clips if (s := frames.get(id(k.interval)))}
+        hides = lambda h, f, **kw: not _shown(h, frames, f, **kw)  # noqa: E731
+        lone, ended = None, False
+        for f in sorted({0, *turns}):
+            gone = next((h for h in holds if hides(h, f)), None)
+            ended = hides(shape.node, f) and (ended or gone is None)  # the shape alone was taken off, which ends its cuts
+            if gone is not None and not ended and not hides(c, f, itself=True) and not any(hides(m, f) for m in held):
+                lone = gone
+                break
+    if lone is None:
+        return
+    first, other = _said(lone), _said(n)
+    raise DiagnosticError(
+        "CUT_UNSUPPORTED", f"{shape!r} cuts {other} and goes along with {first}, which is not in the film for as long, so {other} "
+        "would be whole without it: cut the two as one, `P.Group(a, b).cut_by(shape)`, whose shape stands in the scene, say "
+        f"goes_along=False where it cuts {first}, or give each a shape of its own, `shape.copy()`", *shape.node.site[:2])
+
+
+def _above(n: Node | None) -> list:
+    """`n` and all it hangs from."""
+    out = []
+    while n is not None:
+        out.append(n)
+        n = n.parent
+    return out
+
+
+def _said(n: Node) -> str:
+    return f"<{n.type_name}{'' if n.key is None else f' key={n.key!r}'}>"
+
+
+class _At(_Start):
+    """What follows only what the timeline puts there from one moment to the next, at a frame. `itself`: apart from the
+    coming and going of what it hangs from, which presence writes on it too."""
+
+    def __init__(self, frames: dict, frame: int, itself: bool):
+        super().__init__()
+        self.frames, self.frame, self.itself = frames, frame, itself
+
+    def component(self, node: Node, prop: int, k: int):
+        clips = [c for c in node._clips if c.prop.pid == prop]
+        if self.itself and clips:
+            if not (clips := [c for c in clips if c.interval.label != "presence"]):
+                return np.float64(1.0)
+        steps = [(s[0], j) for j, c in enumerate(clips) if (s := self.frames.get(id(c.interval))) and s[0] <= self.frame]
+        if not steps:
+            return super().component(node, prop, k)
+        v = clips[max(steps)[1]].end[k]
+        return self.at_start(v) if is_expr(v) else np.float64(v)
+
+
+def _shown(n: Node, frames: dict, frame: int, itself: bool = False) -> bool:
+    """Whether `n` shows at a frame, whatever it hangs from. What nothing says is taken to."""
+    try:
+        return bool(_At(frames, frame, itself).component(n, Node.visible.pid, 0) != 0)
+    except (_Unknown, TypeError):
+        return True
 
 
 # -- a body of several surfaces ------------------------------------------------------------------------------------
@@ -773,10 +988,12 @@ class CutsMixin:
         It says all that cuts `x`: what an earlier `x.cut_by(...)` said ends, so that `x.copy().cut_by(P.HalfSpace(P.LEFT))` is
         the other half. `x.cut_by(None)` makes it whole. After a play the line acts at that moment.
 
+        A part's own cut and that of the whole are two, and both act; `whole.cut_by(None)` ends them all.
+
         `cut_color=` is the colour of the faces, each body's own without it. `leave=` names parts that stay whole, one or
-        several. The cutter goes along with `x`; with `goes_along=False` it stands in the scene, as it does for a `P.VGroup`,
-        which has no place of its own. One that cuts several things goes along with the first, and one that is in a group
-        moves with that."""
+        several. The cutter goes along with `x`; with `goes_along=False` it stands in the scene, as it does for a `P.Group`,
+        which has no place of its own. One that cuts several things goes along with the first, which has to stay as long as they
+        do; `P.Group(a, b).cut_by(cutter)` cuts them as one. One that is in a group moves with that."""
         from .handle import guard_family, is_view
 
         if is_view(self):

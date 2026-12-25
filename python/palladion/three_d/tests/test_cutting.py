@@ -233,13 +233,11 @@ def test_a_line_after_a_play_cuts_there_and_makes_whole_there(built, scene) -> N
 
 
 def test_another_cut_after_a_play_takes_the_place_of_the_first(built, scene) -> None:
-    a, b = P.Sphere(key="a").shift((-3, 0, 0)), P.Sphere(key="b").shift((3, 0, 0))
-    group = P.Group(a, b).cut_by(P.HalfSpace(P.UP))
-    scene.add(group)
+    a = P.Sphere(key="a").shift((-3, 0, 0)).cut_by(P.HalfSpace(P.UP))
+    scene.add(a)
     scene.wait(1)
     a.cut_by(P.HalfSpace(P.DOWN), cut_color=P.RED)
     scene.wait(1)
-    b.cut_by(None)
     copy = a.copy().shift((3, 0, 0))
     copy.node.key = "copy"
     scene.add(copy)
@@ -247,11 +245,176 @@ def test_another_cut_after_a_play_takes_the_place_of_the_first(built, scene) -> 
     f = built(scene=scene)
     assert [f.gone("a", (-3, y, 0), 5) for y in (-.1, .1)] == [False, True]
     assert [f.gone("a", (-3, y, 0), 15) for y in (-.1, .1)] == [True, False]
-    assert [f.gone("b", (3, y, 0), 15) for y in (-.1, .1)] == [False, True]
-    assert [f.gone("b", (3, y, 0), 25) for y in (-.1, .1)] == [False, False]
     assert [f.gone("copy", (0, y, 0), 25) for y in (-.1, .1)] == [True, False] and len(f.cutters("copy")) == 1
     assert f.prop("a", "cut_color", 5) == f.prop("a", "base_color", 5)
     assert np.allclose(f.prop("a", "cut_color", 15), P.Sphere(cut_color=P.RED).node.cut_color)
+
+
+def test_a_part_ends_its_share_of_a_cut_and_the_group_s_next_takes_the_place_of_the_rest(built, scene) -> None:
+    a, b = P.Sphere(key="a").shift((-3, 0, 0)), P.Sphere(key="b").shift((3, 0, 0))
+    group = P.Group(a, b)
+    scene.add(group)
+    scene.wait(1)
+    group.cut_by(P.HalfSpace(P.UP))
+    scene.wait(1)
+    b.cut_by(None)
+    scene.wait(1)
+    group.cut_by(P.HalfSpace(P.DOWN))
+    scene.wait(1)
+    f = built(scene=scene)
+    gone = lambda k, x, t: [f.gone(k, (x, y, 0), t) for y in (-.1, .1)]  # noqa: E731
+    assert [gone("a", -3, t) for t in (5, 15, 25, 35)] == [[False, False], [False, True], [False, True], [True, False]]
+    assert [gone("b", 3, t) for t in (5, 15, 25, 35)] == [[False, False], [False, True], [False, False], [True, False]]
+
+
+@pytest.mark.parametrize("line", [False, True], ids=["before the first play", "after one"])
+@pytest.mark.parametrize("held", ["group", "arrow", "arrow but its tip"])
+def test_a_part_s_own_cut_and_that_of_the_whole_both_act(built, scene, held, line) -> None:
+    if held == "group":
+        part, other = P.Box(3, 1, 1, key="part"), P.Sphere(key="other").shift((0, 5, 0))
+        whole, leave = P.Group(part, other), None
+    else:
+        whole = P.Arrow3D((-1.5, 0, 0), (1.5, 0, 0), thickness=.5)
+        part, leave = whole.rod, whole.tip if held != "arrow" else None
+        part.node.key = "part"
+    if line:
+        scene.add(whole)
+        scene.wait(1)
+    part.cut_by(P.HalfSpace(P.LEFT, at=(-1, 0, 0)))
+    whole.cut_by(P.HalfSpace(P.UP, at=P.ORIGIN), leave=leave)
+    whole.cut_by(P.HalfSpace(P.DOWN, at=P.ORIGIN), leave=leave)
+    f = built(whole) if not line else built(scene=(scene.wait(1), scene)[1])
+    assert [f.gone("part", p, -1) for p in ((-1.2, .1, 0), (0, .1, 0), (0, -.1, 0))] == [True, False, True]
+    assert len(f.cutters("part")) == (3 if line else 2)
+
+
+def test_the_same_shape_said_again_of_more_or_less_goes_on_going_along(built) -> None:
+    arrow, plane = P.Arrow3D((0, 0, 0), (3, 0, 0), thickness=.2), P.HalfSpace(P.UP)
+    arrow.rod.node.key = "rod"
+    arrow.cut_by(plane, leave=arrow.tip)
+    arrow.cut_by(plane)
+    arrow.cut_by(plane, leave=arrow.tip)
+    arrow.shift((0, 5, 0))
+    assert np.allclose(plane.get_center(), (1.5, 5, 0), atol=.5) and plane.get_center()[1] == pytest.approx(5)
+    f = built(arrow)
+    assert f.gone("rod", (1, 5.1, 0)) and not f.gone("rod", (1, 4.9, 0)) and len(f.cutters("rod")) == 1
+
+
+def test_goes_along_can_be_said_anew_before_the_first_play(built, scene) -> None:
+    a, b = P.Sphere(key="a"), P.Sphere(key="b").shift((3, 0, 0))
+    a.cut_by(plane := P.HalfSpace(P.UP)).cut_by(plane, goes_along=False)
+    b.cut_by(other := P.HalfSpace(P.UP), goes_along=False).cut_by(other)
+    P.Group(a, b).shift((0, 5, 0))
+    assert plane.get_center()[1] == 0 and other.get_center()[1] == pytest.approx(5)
+    scene.add(a, b)
+    scene.wait(1)
+    with pytest.raises(ValueError, match="goes along with .* since an earlier line"):
+        b.cut_by(other, goes_along=False)
+    with pytest.raises(ValueError, match="goes along with nothing from here on"):
+        a.cut_by(plane, leave=[])
+    f = built(scene=scene)
+    assert f.gone("a", (0, 4.5, 0)) and f.gone("b", (3, 5.1, 0)) and not f.gone("b", (3, 4.9, 0))
+
+
+def test_a_shape_that_goes_along_with_what_leaves_first_is_refused(built, scene) -> None:
+    skin, heart, plane = P.Sphere(radius=2, key="skin"), P.Sphere(key="heart"), P.HalfSpace(P.UP)
+    skin.cut_by(plane)
+    heart.cut_by(plane)
+    scene.add(skin, heart)
+    scene.wait(1)
+    scene.play(P.FadeOut(skin))
+    scene.wait(1)
+    with pytest.raises(DiagnosticError, match="cuts <Sphere key='heart'> and goes along with <Sphere key='skin'>, which is not in the film"):
+        scene.to_wire()
+
+
+def test_a_shape_that_goes_along_with_what_is_never_shown_is_refused(scene) -> None:
+    skin, heart, plane = P.Sphere(radius=2), P.Sphere(), P.HalfSpace(P.UP)
+    skin.cut_by(plane)
+    scene.add(heart.cut_by(plane))
+    scene.wait(1)
+    with pytest.raises(DiagnosticError, match="which is not in the film for as long"):
+        scene.to_wire()
+
+
+def test_two_cut_as_one_group_or_by_what_stands_in_the_scene_may_leave_one_by_one(built, scene) -> None:
+    pairs = []
+    for k, x in enumerate((-4, 4)):
+        skin, heart = P.Sphere(radius=2, key=f"skin{k}").shift((x, 0, 0)), P.Sphere(key=f"heart{k}").shift((x, 0, 0))
+        pairs.append((skin, heart))
+    P.Group(*pairs[0]).cut_by(P.HalfSpace(P.UP))
+    plane = P.HalfSpace(P.UP)
+    for m in pairs[1]:
+        m.cut_by(plane, goes_along=False)
+    late = P.Sphere(key="late").shift((0, 0, 3))
+    pairs[0][1].cut_by(P.HalfSpace(P.LEFT))
+    scene.add(*pairs[0], *pairs[1])
+    scene.wait(1)
+    scene.play(P.FadeOut(pairs[0][0], pairs[1][0]))
+    scene.add(late)
+    scene.wait(1)
+    f = built(scene=scene)
+    for k, x in enumerate((-4, 4)):
+        assert f.gone(f"heart{k}", (x + .1, .1, 0), -1) and not f.gone(f"heart{k}", (x + .1, -.1, 0), -1)
+
+
+def test_one_that_comes_later_may_be_cut_by_what_goes_along_with_the_first(built, scene) -> None:
+    skin, heart, plane = P.Sphere(radius=2, key="skin"), P.Sphere(key="heart"), P.HalfSpace(P.UP)
+    skin.cut_by(plane)
+    heart.cut_by(plane)
+    scene.play(P.FadeIn(skin))
+    scene.play(P.FadeIn(heart))
+    scene.play(P.FadeOut(heart))
+    scene.play(P.FadeOut(skin))
+    scene.wait(1)
+    skin, heart, plane = P.Sphere(radius=2), P.Sphere(key="other"), P.HalfSpace(P.UP)
+    scene.add(skin.cut_by(plane), heart.cut_by(plane))
+    scene.wait(1)
+    heart.cut_by(None)  # and so may the first leave before it
+    scene.play(P.FadeOut(skin))
+    scene.wait(1)
+    f = built(scene=scene)
+    assert f.gone("heart", (0, .1, 0), 15) and f.gone("other", (0, .1, 0), 55) and not f.gone("other", (0, .1, 0), 65)
+
+
+def test_a_do_after_a_move_in_its_play_is_refused_where_the_place_counts(built, scene) -> None:
+    def film(*items, **said):
+        s, ball = P.Scene(fps=10, default_lights=False), P.Sphere(key="it")
+        s.add(ball)
+        s.wait(1)
+        s.play(P.Sequential(*(i(ball) for i in items), P.Do(ball.cut_by, P.HalfSpace(P.UP, **({"at": (0, 3, 0)} | said.pop("half", {}))), **said),
+                            ball.animate.shift((0, 1, 0)), P.Wait(1)))
+        return s
+    moved = lambda b: b.animate.shift((0, 3, 0))  # noqa: E731
+    for items in ([moved], [lambda b: P.Do(b.shift, (0, 3, 0))]):
+        with pytest.raises(DiagnosticError, match="moves in the play in which Do.cut_by. cuts it, before it does"):
+            film(*items).to_wire()
+    f = built(scene=film(moved, goes_along=False))
+    assert f.gone("it", (0, 3.1, 0), 21) and not f.gone("it", (0, 2.9, 0), 21) and not f.gone("it", (0, 3.1, 0), 15)
+    f = built(scene=film(lambda b: P.Wait(1)))
+    assert f.gone("it", (0, 4.1, 0), -1) and not f.gone("it", (0, 3.9, 0), -1)
+    with pytest.raises(DiagnosticError, match="moves in the play"):
+        film(moved, goes_along=False, half={"at": None}).to_wire()
+
+
+def test_what_is_refused_after_a_play_leaves_the_film_as_it_was(built, scene) -> None:
+    ball, plane = P.Sphere(key="it", color=P.BLUE), P.HalfSpace(P.UP)
+    scene.add(ball)
+    scene.play(ball.animate.set_color(P.RED))
+    with pytest.raises(NotImplementedError, match="none changes from there yet"):
+        ball.cut_by(plane, cut_color=P.GOLD)
+    ball.cut_by(plane)
+    scene.wait(1)
+    a, b = P.Sphere(key="a").shift((3, 0, 0)), P.Sphere().shift((6, 0, 0))
+    group = P.Group(a, b).cut_by(P.HalfSpace(P.UP), P.HalfSpace(P.LEFT, at=(2.5, 0, 0)), P.HalfSpace(P.IN, at=(0, 0, -.5)))
+    scene.add(group)
+    scene.wait(1)
+    with pytest.raises(DiagnosticError, match="what was cut together ends apart"):
+        a.cut_by(None)
+    scene.wait(1)
+    f = built(scene=scene)
+    assert f.gone("it", (0, .1, 0), -1) and not f.gone("it", (0, -.1, 0), -1)
+    assert f.gone("a", (3, .1, 0), -1) and f.gone("a", (2.4, -.1, 0), -1) and len(f.cutters("a")) == 3
 
 
 def test_a_cut_in_a_timeline_is_a_do(built, scene) -> None:

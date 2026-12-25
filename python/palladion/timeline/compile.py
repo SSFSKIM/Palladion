@@ -158,6 +158,7 @@ def wire(scene, *, for_build: bool = False, at=None, last: bool = False) -> byte
         with core.compiling(also=also, last=last), \
                 contextlib.nullcontext() if at is None else deferring():
             from palladion import light
+            from palladion.mobject import cuts
             from palladion.paint import edge, grain
             from palladion.mobject.effects import gather, settle_shadows
 
@@ -178,6 +179,8 @@ def wire(scene, *, for_build: bool = False, at=None, last: bool = False) -> byte
                 trails.bind_boxes(core.root)
             gather(core)
             moments.settle(compiler)  # last: every clip, and the frames each plays over
+            if at is None:
+                cuts.check(compiler)
             out = core.to_wire()
             compiler.check_solve(out)  # after presence and every other writer (the solve page's B3)
             compiler.__dict__["_compiled"] = True  # the table is rolled back from here: no solve to read
