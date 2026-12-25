@@ -714,8 +714,9 @@ Taken takenAt(uint2 id, Surface s, out Stood stood) {
 }
 
 // Between its key views a place's light goes evenly from the one to the other, unless what moves passes it in between, or
-// comes and goes there. That is told by how much the movers' boxes hide from it at the three times. Of all the movers a group
-// of 64 places first finds those that are near any of them.
+// comes and goes there; or it is on what moves, and passes something itself. That is told by how much their boxes, and those of
+// what holds still beside them, hide from it at the three times.
+
 // How near to a thing: places within `about` of `at` at one of the three times, of a thing with its middle `off` there. By its
 // box where it is long for how near it is.
 float nearTo(uint b, uint time, float size, float off, float3 at, float about) {
@@ -733,7 +734,9 @@ float leavesLine(float size, float near, float goes, float off, float second) {
     return part * min(even * bend * (3.0 * bend + 2.0 * close * d / reach) + 2.0 * aside, 1.0);
 }
 static const float kLittle = .002;  // no more than this of one thing is nothing
-static const uint kSeveral = 24u;   // where they could leave it by far, or are more than so many, it isn't worth a closer look
+static const uint kSeveral = 24u;   // places near more things than so many ask without a closer look, if what these could do adds up
+
+// Of all the things a group of 64 places first finds those that can matter to any of them.
 groupshared float3 groupAt[5][64], groupFrom[5], groupTo[5];  // where the places are at the three times; how far they go from the one key view to the
                                                               // other; and how far off that way they are in the frame
 groupshared bool groupHas[64], groupAny, groupAlone;  // the last: one key view alone shows some of them
@@ -775,6 +778,7 @@ void findNear(uint lane, Stood s) {
         }
     GroupMemoryBarrierWithGroupSync();
 }
+// Of one place; `far` as `hides` takes it.
 float leavesLine(Stood s, uint b, out bool far) {
     const MoverWay w = waysOf()[b];
     far = false;
@@ -787,6 +791,7 @@ float leavesLine(Stood s, uint b, out bool far) {
     const bool both = s.second > 0.0 && s.second < 1.0;
     return leavesLine(w.size, close, length(to[2] - to[1]) + w.turns, length(to[0] - lerp(to[1], to[2], s.second)) + w.turns * (both ? .25 : 1.0), s.second);
 }
+// Whether what arrives at a place is off that line, so that it has to ask.
 bool uneven(Stood s) {
     if (s.second < 0.0 || !groupAny) return false;
     const uint words = (g.frame->boxes + 31u) / 32u;
