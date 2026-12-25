@@ -53,5 +53,6 @@
 #     ShaderFieldType.Field1 to Field3), and columns of 16-bit floats (ColumnData.halves).
 #     A formula reads one (ExprOp.Field).
 # 60: light and mist in the air of a 3D scene: Density with its DensityKind, and Strength.
-version = 60
+# 61: numbers on a grid that a shader makes as a frame needs them: ColumnSource.Made, Column.maker, least and greatest.
+version = 61
 fingerprint = "5c01e6f5ed8507844ad946f8977fdbe1ae0b0fc6f400638c99f79791aa0c311d"

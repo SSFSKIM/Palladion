@@ -23,6 +23,7 @@ from palladion.expr import Expr, Graph, Op
 from . import nodes as N
 from . import timing as T
 from .bounds import Bounds
+from .fields import SampledField
 from .shaders import Shader
 from .tables import Table
 
@@ -295,6 +296,8 @@ class Reached:
                 self.need(c, t)
         if isinstance(n, Table):
             self._read(_exprs(n.expressions()), t, t)
+            for c in n.makers() if isinstance(n, SampledField) else ():
+                self.need(c, t)
         if n.NAMES:  # what paints it; of a picture, all that its source draws
             for c in n.named():
                 self.need(c, t, inside=isinstance(n, N.SoftPicture))

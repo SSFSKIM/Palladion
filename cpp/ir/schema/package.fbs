@@ -1232,7 +1232,13 @@ enum ColumnKind : ubyte {
                // alphas are mixed and divided by the mixed alpha, and where that is 0 it is x's colour
   Whole = 5,   // width 1 to 4: x. Which of several shapes, whether it is shown, a category
 }
-enum ColumnSource : ubyte { Constant = 0, Sampled = 1, Formula = 2 }
+enum ColumnSource : ubyte {
+  Constant = 0,
+  Sampled = 1,
+  Formula = 2,
+  Made = 3,    // of a SampledField: the texture that a DataTexel Shader makes, texel (i, j) the place (i, j), once for each
+               // instant at which the field is read
+}
 
 /// A value of each row of a Table.
 table Column {
@@ -1248,6 +1254,11 @@ table Column {
   /// then the cubic Hermite through the two values with these slopes (a Turn's is (velocity, 0) q / 2, y's with the sign that
   /// y was given, and the result is divided by its length).
   rate:uint = 4294967295 (id: 6);
+  /// Made: the node of the Shader whose texture it is, as wide and as high as the grid has places along its one or two axes,
+  /// a component for each of the column's `width`.
+  maker:uint = 4294967295 (id: 7);
+  least:[double] (id: 8);         // Made: what each component lies between. A made value is held to it, since the bound of
+  greatest:[double] (id: 9);      // what is drawn from the field rests on it
 }
 
 /// Samples of a Table's Sampled columns that follow one another and have the same rows. The entries of a Table go on
@@ -1294,7 +1305,7 @@ table FieldAxis {
 /// sample k at x - v w h and of sample k + 1 at x + v' (1 - w) h, v and v' the flow at x in k and in k + 1.
 table SampledField {
   axes:[FieldAxis] (id: 0);       // 1 to 3; along the first the values follow one another
-  columns:[Column] (id: 1);       // Constant or Sampled; Number, Color, Light or Whole
+  columns:[Column] (id: 1);       // Constant, Sampled or, with one or two axes, Made; Number, Color, Light or Whole
   samples:[TableSamples] (id: 2); // every place in each. Where they lie along time is the node's SampleTime
   sample_step:long (id: 3);       // a Table's
   /// The Sampled Number column that holds how fast the stuff itself moves, along each axis in the axis' units per second

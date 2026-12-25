@@ -521,6 +521,7 @@ class ColumnSource(object):
     Constant = 0
     Sampled = 1
     Formula = 2
+    Made = 3
 
 
 class NodeKind(object):
@@ -7222,8 +7223,71 @@ class Column(object):
             return self._tab.Get(flatbuffers.number_types.Uint32Flags, o + self._tab.Pos)
         return 4294967295
 
+    # Made: the node of the Shader whose texture it is, as wide and as high as the grid has places along its one or two axes,
+    # a component for each of the column's `width`.
+    # Column
+    def Maker(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(18))
+        if o != 0:
+            return self._tab.Get(flatbuffers.number_types.Uint32Flags, o + self._tab.Pos)
+        return 4294967295
+
+    # Column
+    def Least(self, j):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(20))
+        if o != 0:
+            a = self._tab.Vector(o)
+            return self._tab.Get(flatbuffers.number_types.Float64Flags, a + flatbuffers.number_types.UOffsetTFlags.py_type(j * 8))
+        return 0
+
+    # Column
+    def LeastAsNumpy(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(20))
+        if o != 0:
+            return self._tab.GetVectorAsNumpy(flatbuffers.number_types.Float64Flags, o)
+        return 0
+
+    # Column
+    def LeastLength(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(20))
+        if o != 0:
+            return self._tab.VectorLen(o)
+        return 0
+
+    # Column
+    def LeastIsNone(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(20))
+        return o == 0
+
+    # Column
+    def Greatest(self, j):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(22))
+        if o != 0:
+            a = self._tab.Vector(o)
+            return self._tab.Get(flatbuffers.number_types.Float64Flags, a + flatbuffers.number_types.UOffsetTFlags.py_type(j * 8))
+        return 0
+
+    # Column
+    def GreatestAsNumpy(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(22))
+        if o != 0:
+            return self._tab.GetVectorAsNumpy(flatbuffers.number_types.Float64Flags, o)
+        return 0
+
+    # Column
+    def GreatestLength(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(22))
+        if o != 0:
+            return self._tab.VectorLen(o)
+        return 0
+
+    # Column
+    def GreatestIsNone(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(22))
+        return o == 0
+
 def ColumnStart(builder):
-    builder.StartObject(7)
+    builder.StartObject(10)
 
 def ColumnAddName(builder, name):
     builder.PrependUOffsetTRelativeSlot(0, flatbuffers.number_types.UOffsetTFlags.py_type(name), 0)
@@ -7245,6 +7309,21 @@ def ColumnAddFormula(builder, formula):
 
 def ColumnAddRate(builder, rate):
     builder.PrependUint32Slot(6, rate, 4294967295)
+
+def ColumnAddMaker(builder, maker):
+    builder.PrependUint32Slot(7, maker, 4294967295)
+
+def ColumnAddLeast(builder, least):
+    builder.PrependUOffsetTRelativeSlot(8, flatbuffers.number_types.UOffsetTFlags.py_type(least), 0)
+
+def ColumnStartLeastVector(builder, numElems):
+    return builder.StartVector(8, numElems, 8)
+
+def ColumnAddGreatest(builder, greatest):
+    builder.PrependUOffsetTRelativeSlot(9, flatbuffers.number_types.UOffsetTFlags.py_type(greatest), 0)
+
+def ColumnStartGreatestVector(builder, numElems):
+    return builder.StartVector(8, numElems, 8)
 
 def ColumnEnd(builder):
     return builder.EndObject()

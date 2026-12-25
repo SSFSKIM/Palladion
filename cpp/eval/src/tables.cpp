@@ -12,6 +12,7 @@
 
 #include "palladion/eval/copies.h"
 #include "palladion/eval/fields.h"
+#include "palladion/eval/shaders.h"
 #include "palladion/eval/time.h"
 
 namespace palladion::eval {
@@ -122,6 +123,17 @@ std::uint64_t check_columns(const Columns* columns, const Samples* samples, std:
     if (!fits(x.kind(), x.width()))
       bad(std::to_string(x.width()) + " wide, which a " + S::EnumNameColumnKind(x.kind()) + " is not");
     const bool constant = x.source() == S::ColumnSource::Constant, formula = x.source() == S::ColumnSource::Formula;
+    const bool made = x.source() == S::ColumnSource::Made;
+    if (made != (x.maker() != kNone)) bad(made ? "which is Made, and names no shader that makes it" : "which names a shader that makes it, and is not Made");
+    if (!made && (x.least() || x.greatest())) bad("which states what it lies between; only what a shader makes does");
+    if (made && (size_of(x.least()) != x.width() || size_of(x.greatest()) != x.width())) {
+      bad("which is Made, and states its least and its greatest in " + std::to_string(size_of(x.least())) + " and " + std::to_string(size_of(x.greatest())) + " numbers; each has " +
+          std::to_string(x.width()) + ", one a component");
+    } else if (made) {
+      for (std::uint32_t k = 0; k < x.width(); ++k)
+        if (const double low = x.least()->Get(k), high = x.greatest()->Get(k); !std::isfinite(float(low)) || !std::isfinite(float(high)) || !(low <= high))
+          bad("whose component " + std::to_string(k) + " lies between " + std::to_string(low) + " and " + std::to_string(high) + "; both are finite, and the first is not above the second");
+    }
     sampled += x.source() == S::ColumnSource::Sampled;
     if (constant != (x.data() != nullptr) || formula != (x.formula() != nullptr))
       bad("which is " + std::string(S::EnumNameColumnSource(x.source())) + " and has " +
@@ -174,6 +186,8 @@ bool check_tables(const S::ScenePackage& pkg, ir::Diagnostics& d) {
     if (t->rows() == 0 || t->rows() > kMostRows)
       wrong("has " + std::to_string(t->rows()) + " rows; a table has 1 to 2^24");
     const std::uint64_t total = check_columns(t->columns(), t->samples(), t->sample_step(), wrong);
+    for (std::uint32_t c = 0; c < size_of(t->columns()); ++c)
+      if (t->columns()->Get(c)->source() == S::ColumnSource::Made) wrong("has " + column_name(*t->columns(), c) + ", made by a shader; those of a grid alone are so far");
     if (t->sample_time() && (total == 0 || size_of(t->sample_time()->outputs()) != 1))
       wrong(total ? "has a sample_time that is not one value" : "has a sample_time and no samples");
   }
@@ -258,6 +272,8 @@ void each_field_problem(const S::SampledField& f, const Wrong& wrong) {
   for (std::uint32_t c = 0; c < size_of(f.columns()); ++c) {
     const S::Column& x = *f.columns()->Get(c);
     const auto bad = [&](const std::string& what) { wrong("has " + column_name(*f.columns(), c) + ", " + what); };
+    if (x.source() == S::ColumnSource::Made && axes > 2) bad("made by a shader; a grid of three axes has none yet");
+    if (x.source() == S::ColumnSource::Made && x.kind() == S::ColumnKind::Color) bad("a Color made by a shader; what a shader makes is a Number, a Light or a Whole");
     if (x.source() == S::ColumnSource::Formula) bad("a formula, which a grid's columns are not: a surface or a shader works it out from the field");
     if (x.kind() == S::ColumnKind::Place || x.kind() == S::ColumnKind::Turn)
       bad("a " + std::string(S::EnumNameColumnKind(x.kind())) + "; a grid holds Numbers, Colors, Lights and Wholes");
@@ -290,6 +306,20 @@ bool check_fields(const S::ScenePackage& pkg, ir::Diagnostics& d) {
     const S::SampledField* f = n.kind_as_SampledField();
     if (!f) continue;
     each_field_problem(*f, wrong);
+    for (std::uint32_t c = 0; c < size_of(f->columns()); ++c) {
+      const S::Column& x = *f->columns()->Get(c);
+      if (x.source() != S::ColumnSource::Made || x.maker() == kNone || size_of(f->axes()) < 1 || size_of(f->axes()) > 2) continue;
+      const S::Shader* s = x.maker() < size_of(nodes) ? nodes->Get(x.maker())->kind_as_Shader() : nullptr;
+      const std::string is = "has " + column_name(*f->columns(), c) + ", made by " + named(*comp, x.maker());
+      const std::uint32_t across = f->axes()->Get(0)->count(), down = size_of(f->axes()) > 1 ? f->axes()->Get(1)->count() : 1;
+      static constexpr std::uint8_t kWidths[] = {1, 2, 4, 1, 2, 4};  // TexelFormat; past them whole numbers
+      if (!s || s->point() != S::ShaderPoint::DataTexel) wrong(is + ", which makes no texture; only a DataTexel Shader does");
+      else if (s->width() != across || s->height() != down)
+        wrong(is + ", a texture of " + std::to_string(s->width()) + " x " + std::to_string(s->height()) + "; the grid has " + std::to_string(across) + " x " + std::to_string(down) + " places");
+      else if (baked_shader(pkg, x.maker()) >= 0 &&  // its type alone says what a texel holds
+               (std::size_t(s->format()) >= std::size(kWidths) || kWidths[std::size_t(s->format())] != x.width()))
+        wrong(is + ", whose texels are " + S::EnumNameTexelFormat(s->format()) + "; the column is " + std::to_string(x.width()) + " numbers wide");
+    }
   }
   return ok;
 }

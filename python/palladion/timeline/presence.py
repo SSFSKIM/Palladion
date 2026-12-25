@@ -1933,6 +1933,7 @@ class PresenceMixin:
         Then keeps every other node the scene reads that nothing puts on it, off
         (`_keep_read_node`)."""
         from palladion.core import Shader, Tracker
+        from palladion.core.fields import SampledField
 
         view = self.s.__dict__.get("_view")  # the camera's group, put in only at the end (`view.py`)
         # its values (a followed centre); its clips are the camera's changes, already among extra_exprs
@@ -1969,7 +1970,7 @@ class PresenceMixin:
                         f"timeline, and read `mine` (tracker being {what!r})", *n.site[:2])
                 self.core.root.add(top)
                 stack.extend(r.node for r in _reads_in_scene(top, ()))
-                if isinstance(top, Shader):
+                if isinstance(top, (Shader, SampledField)):
                     stack.extend(top.makers())
         from palladion.animation.updaters import refuse_idle
 

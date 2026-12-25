@@ -92,8 +92,8 @@ class SampledField(tables.Table, Tracker):
         return self.type_name
 
     def makers(self) -> list:
-        """The shaders it reads: none (`Shader.makers`)."""
-        return []
+        """The shaders that make columns of it (`Shader.makers`)."""
+        return [c.maker for c in self.columns if c.maker is not None]
 
     def _flat(self, values, width: int | None, count: int, what: str) -> np.ndarray:
         a, own = np.asarray(values), self.shape
@@ -109,6 +109,17 @@ class SampledField(tables.Table, Tracker):
     def constant(self, name: str, values, kind: str = "number") -> tables.Column:
         """A column that never changes: an array with a number or a vector for each place."""
         return super().constant(name, self._flat(values, None, 0, f"column {name!r}"), kind)
+
+    def made(self, name: str, maker, least, greatest, kind: str = "number") -> tables.Column:
+        """A column that a Shader makes for each frame that needs it: `maker` makes a texture whose size is the grid's, texel
+        (i, j) the place (i, j). `least` and `greatest`: what its numbers lie between, a number or one a component; they are
+        held to it."""
+        if len(self.axes) > 2 or maker.size != (self.axes[0].count, self.axes[1].count if len(self.axes) > 1 else 1):
+            raise ValueError(f"column {name!r}: a shader makes a grid of one or two axes, of its texture's size {maker.size}, not {self.shape}")
+        low, high = (tuple(float(x) for x in np.atleast_1d(np.asarray(v, float))) for v in (least, greatest))
+        if len(low) != len(high) or not 1 <= len(low) <= 4 or not all(math.isfinite(a) and math.isfinite(b) and a <= b for a, b in zip(low, high, strict=True)):
+            raise ValueError(f"column {name!r}: its least and greatest are finite numbers, as many of each as a place has, and the least comes first; not {least!r} and {greatest!r}")
+        return self._with(tables.Column(name, kind, len(low), maker=maker, least=low, greatest=high))
 
     def formula(self, name, value, kind="number"):
         raise TypeError("a grid's columns are arrays; a formula reads the field, and is not in it")
@@ -135,6 +146,8 @@ class SampledField(tables.Table, Tracker):
         """A column at places, an array of numbers for each axis, all of one shape or numbers: an array of that shape by the
         column's width. A place or moment that is not a number gives none."""
         c = self.columns[column]
+        if c.maker is not None:
+            raise ValueError(f"column {c.name!r} is made by a shader in each frame, so no script and no label can read a number of it: work it out in Python too, or show it by a surface or a shader")
         q = np.broadcast_arrays(*(np.asarray(v, float) for v in place))
         with np.errstate(all="ignore"):
             q = [(v - a.first) / a.step for v, a in zip(q, self.axes, strict=True)]

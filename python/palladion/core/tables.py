@@ -24,7 +24,8 @@ ROW, NUMBER = 0xFFFFFFFE, 0xFFFFFFFF  # in place of a component: the row itself,
 @dataclass(frozen=True, eq=False)
 class Column:
     """A value of each row: `values`, rows by width; `formula`, an expression a component; or, with neither, of the samples.
-    `rate`: the sampled column of its change per second."""
+    `rate`: the sampled column of its change per second. `maker`: the Shader node whose texture it is, its numbers held from
+    `least` to `greatest`, one a component."""
 
     name: str
     kind: str
@@ -32,6 +33,9 @@ class Column:
     values: np.ndarray | None = None
     formula: tuple[Expr, ...] | None = None
     rate: str | None = None
+    maker: Node | None = None
+    least: tuple[float, ...] | None = None
+    greatest: tuple[float, ...] | None = None
 
 
 @dataclass(frozen=True, eq=False)
@@ -125,7 +129,7 @@ class Table(Node):
     def _with(self, c: Column) -> Column:
         if c.kind not in KINDS:
             raise ValueError(f"a column's kind is one of {', '.join(KINDS)}, not {c.kind!r}")
-        if c.values is None and c.formula is None and self.samples:
+        if c.values is None and c.formula is None and c.maker is None and self.samples:
             raise ValueError(f"column {c.name!r} is sampled and the table has samples already: name the columns first")
         self.columns = (*self.columns, c)
         return c
@@ -135,7 +139,7 @@ class Table(Node):
         1. `rows`: those that are there, ascending; None: all."""
         rows = None if rows is None else _rows(rows, "the rows of a sample")
         there = self.rows if rows is None else len(rows)
-        wanted = [c for c in self.columns if c.values is None and c.formula is None]
+        wanted = [c for c in self.columns if c.values is None and c.formula is None and c.maker is None]
         if sorted(values) != sorted(c.name for c in wanted):
             raise ValueError(f"a sample has a value for each sampled column ({', '.join(c.name for c in wanted) or 'none'}), "
                              f"not {', '.join(values) or 'none'}")
@@ -268,16 +272,21 @@ def columns_and_samples(emitter, n: Table) -> tuple[list, list]:
         name = emitter.string(c.name)
         formula = None if c.formula is None else emitter.expr_ref(c.formula)
         values = None if c.values is None else data(c.values)
+        between = None if c.maker is None else [b.CreateNumpyVector(np.asarray(v, np.float64)) for v in (c.least, c.greatest)]
         fb.ColumnStart(b)
         fb.ColumnAddName(b, name)
         fb.ColumnAddKind(b, KINDS[c.kind])
         fb.ColumnAddWidth(b, c.width)
-        fb.ColumnAddSource(b, fb.ColumnSource.Constant if values is not None else
+        fb.ColumnAddSource(b, fb.ColumnSource.Made if c.maker is not None else fb.ColumnSource.Constant if values is not None else
                            fb.ColumnSource.Sampled if formula is None else fb.ColumnSource.Formula)
         if values is not None:
             fb.ColumnAddData(b, fb.CreateResourceRef(b, values))
         if formula is not None:
             fb.ColumnAddFormula(b, formula)
+        if c.maker is not None:
+            fb.ColumnAddMaker(b, emitter.node_index[id(c.maker)])
+            fb.ColumnAddLeast(b, between[0])
+            fb.ColumnAddGreatest(b, between[1])
         if c.rate is not None:
             fb.ColumnAddRate(b, names.index(c.rate))
         columns.append(fb.ColumnEnd(b))
