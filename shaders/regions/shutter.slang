@@ -312,11 +312,17 @@ void hide(uint2 xy) { list(g.counts, xy); }  // where the counts were
 
 // ---------------------------------------------------------------- the lookup
 // With ONE_LIGHT defined (shutter_one.slang) no surface is display-referred: `ow` holds a pixel's radiance and the coverage of what has it, `s` is not
-// bound, and the rest of the pixel is background.
-#ifdef ONE_LIGHT
+// bound, and the rest of the pixel is background. With NO_LIGHT every surface is: `ow` holds what is shown, `s` is not bound, and shutter_shown.slang has
+// the picture's kernels.
+#if defined(ONE_LIGHT) || defined(NO_LIGHT)
 static const bool kTwoLights = false;
 #else
 static const bool kTwoLights = true;
+#endif
+#ifdef NO_LIGHT
+static const bool kLit = false;
+#else
+static const bool kLit = true;
 #endif
 #ifdef BARE
 static const bool kBare = true;  // for tiles that no overlay has anything in
@@ -325,7 +331,7 @@ static const bool kBare = false;
 #endif
 bool oneLight() { return !kTwoLights; }
 void apart(inout float4 ow, inout float3 s) {
-    if (!oneLight()) return;
+    if (!oneLight() || !kLit) return;
     s = ow.xyz;
     ow.xyz = (1.0 - ow.w) * float3(g.tables[0], g.tables[1], g.tables[2]);
 }
@@ -404,6 +410,7 @@ Cubic cubicAt(float2 at) {
     return r;
 }
 int3 texel(Cubic q, uint j) { return int3(clamp(q.at + int2(j & 3u, j >> 2u), int2(0), int2(g.p->size) - 1), 0); }
+bool innermost(uint j) { return j == 5u || j == 6u || j == 9u || j == 10u; }  // of the 16, the four about the place
 float weight(Cubic q, uint j) { return q.x[j & 3u] * q.y[j >> 2u]; }
 // The sum of such a read, kept between the least and the most of the four pixels about the place: beside something very
 // bright the cubic would leave a dark line. `both`: there is an `s` to add.
@@ -411,7 +418,7 @@ struct Read { float4 c, low, high; float3 d, lowS, highS; };
 Read reading() { return {float4(0), float4(1e30), float4(-1e30), float3(0), float3(1e30), float3(-1e30)}; }
 void add<let both : bool>(inout Read r, Cubic q, uint j, float4 c, float3 d) {
     const float w = weight(q, j);
-    const bool about = j == 5u || j == 6u || j == 9u || j == 10u;
+    const bool about = innermost(j);
     r.c += w * c;
     if (about) { r.low = min(r.low, c); r.high = max(r.high, c); }
     if (!both) return;
@@ -482,6 +489,8 @@ void sampleOf(ViewRef r, int3 on, uint j, bool whole, out float4 c, out float3 d
 #endif
 }
 
+struct Motions { float2 v[kMost]; };
+#ifndef NO_LIGHT
 // ---------------------------------------------------------------- a pixel's light over the shutter
 // Each of its four places has its own (compose_step.slang's Parts), since a place's light goes through the view before the
 // pixel is averaged. Most instants show all four the same and are added once.
@@ -510,7 +519,6 @@ Places placesOf(Exposure e) {
 // One instant's part of the exposure, `share` of it. During it the cards in front of all that the views show let `through`
 // so much, and what is seen goes `way` px on the screen. In intervals of the view that is looked up it lies `gone` from that
 // view's own instant and is `span` long; `motions`, `n` of them, are what else goes past there.
-struct Motions { float2 v[kMost]; };
 struct Moment { float share; float through; float2 way; float2 motion; float gone; float span; uint n; Motions motions; };
 // An instant's light in the picture's form. `parted`: c and d are O with W and S already.
 Parts placeFrom(float4 c, float3 d, float through, bool parted) {
@@ -524,6 +532,7 @@ uint placeNear(float2 at) {
     const uint2 square = uint2(frac(at) * 4.0);
     return 0xfe7a5240u >> 2u * (4u * square.y + square.x) & 3u;
 }
+#endif
 
 // The transparent layer's light at a place, and what it takes of the light behind it.
 struct Layer { float4 ow; float3 s; float through; };
@@ -586,6 +595,7 @@ Source sourceOf(ViewRef r, float2 at, Over over, Layer layer, float near, bool s
     const Source from = {r, over, layer, near, samples};
     return from;
 }
+#ifndef NO_LIGHT
 // One read for the whole pixel, and the least and the most light of the texel that the place lies in and those beside it:
 // where a texel has light of two surfaces, one of those shows either. `shows`: whether what is display-referred differs among them.
 void readAt<let layered : bool>(Source from, float2 at, out float4 c, out float3 d, out float3 low, out float3 high, out bool shows) {
@@ -685,6 +695,7 @@ void expose<let layered : bool>(Source from, float2 middle, float2 at, Moment mo
     }
     gather(sum.every, placeFrom(c, d, moment.through, layered), moment.share);
 }
+#endif
 // The transparent layer about a place that has the surface as near as `near`. Where something solid is before it the layer
 // has nothing, though the surface goes on behind: such pixels are left out. `none`: all of them are.
 struct Shares { int3 at[4]; float share[4]; bool none; };
@@ -918,7 +929,7 @@ struct Samples { float4 ow[4]; float3 s[4]; };
 void storedPixel(float4 a, float3 b, out float4 ow, out float3 s) {
     ow = a;
     s = b;
-    if ((g.flags & SHARP_ONE) == 0u) return;
+    if ((g.flags & SHARP_ONE) == 0u || !kLit) return;
     s = ow.xyz;
     ow.xyz = (1.0 - ow.w) * float3(g.tables[0], g.tables[1], g.tables[2]);
 }
@@ -1156,6 +1167,7 @@ bool findAt<let kind : uint, let again : bool>(uint k, uint tile, float2 at, flo
     }
     return true;
 }
+#ifndef NO_LIGHT
 // Adds a pixel's light at `t`, `share` of what is summed; `lasts`: how much of the shutter that stands for; the cards over
 // all of the views let `through` so much then.
 bool lightAt<let kind : uint, let again : bool>(uint k, uint tile, float2 at, float t, float lasts, float share, float through, inout Starts starts, inout bool moved, inout Exposure sum) {
@@ -1180,6 +1192,7 @@ bool lightAt<let kind : uint, let again : bool>(uint k, uint tile, float2 at, fl
     }
     return true;
 }
+#endif
 uint instants(uint k, uint tile) { return g.kinds[tile] >> (8u * k) & 0xffu; }
 // The part of the shutter that a view is looked up for in a tile: its own half, or all of it.
 float2 partOf(uint k, uint tile) { return onlyFirst(tile) ? float2(0.0, 1.0) : g.views[k].time.yz; }
@@ -1239,6 +1252,9 @@ void codes(uint2 tile, uint i) {
 #else
 void leave(uint2 out, float3 linear) { g.picture[out] = roundHalf4(float4(linear, 1)); }
 #endif
+#ifdef NO_LIGHT
+#include "shutter_shown.slang"
+#else
 void readAlong<let whole : bool>(ViewRef r, DescriptorHandle<SamplerState> between, float2 on, out float4 c, out float3 d) {
     d = float3(0);
 #ifdef GIVEN
@@ -1465,6 +1481,7 @@ void shadeOver<let kind : uint, let again : bool>(uint tile, uint2 xy) {
     }
     leave(out, picture / float(steps));
 }
+#endif
 #ifdef GIVEN
 static const bool kAgain = true;  // the layer under the nearest surfaces is there already
 #else
