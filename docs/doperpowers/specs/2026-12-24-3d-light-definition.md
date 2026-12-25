@@ -62,9 +62,11 @@ Light arrives once: no surface lights another *(for speed; the fill and the kept
 
 ### Gloss drawn out one way: brushed metal (`Anisotropy`, `AnisotropyTurn`; coming, 53rd)
 
-- `a = Anisotropy` held to 0 to 1, times its image's blue. The way `t` in the surface: the tangent (of the page's *normal image* frame, after the lean, made perpendicular to `n`), turned by `AnisotropyTurn` towards the third axis, and before that by the image's `(2r − 1, 2g − 1)`; `b = n × t` on the third axis's side.
+- `a = Anisotropy` held to 0 to 1, times its image's blue. The way `t` in the surface: the tangent (of the page's *normal image* frame, after the lean, made perpendicular to `n`), turned by `AnisotropyTurn` towards the third axis, and before that by the image's `(2r − 1, 2g − 1)`, read along the image's own `u` and `v` as its placing turns them, as a `Normal` image is, and not at all where both are 0; `b = n × t` on the third axis's side.
 - `α_t = α + (1 − α) a²` along `t`, `α_b = α`. The mirrored part's `D = 1 / (π α_t α_b ((h·t)²/α_t² + (h·b)²/α_b² + (h·n)²)²)`, and in `V` each `√(nv² (1 − α²) + α²)`-like root becomes `√((v·t)² α_t² + (v·b)² α_b² + nv²)`, for `l` alike. `F`, `B(v)` and `E(v)` are as stated, with `W` and `E` the integrals of this lobe (they then hang on the way of `v` about `n` too).
 - `t` is the way in which the glint is drawn out. Brushed metal has its scratches along `b`. This is `KHR_materials_anisotropy`, number for number.
+
+- A mesh that has neither tangents nor `u, v` has no such way: a surface with `Anisotropy` above 0 is refused by name on it, and so is a `strand`.
 
 ### Cloth (`Sheen`, `SheenRoughness`; coming, 53rd)
 
@@ -77,16 +79,20 @@ Fibres that stand off the surface: a rim that is bright and soft, and brightest 
 - *Order (choice, as OpenPBR's fuzz):* it lies over a coat, as fibres and dust lie on things. glTF has it under a clear coat; the two together are rare.
 - *Closed under a lamp:* the lobe is a linearly transformed cosine, so a panel, a ball and a cone's ball have it as exactly as they have the matte part.
 
+### Which of these mirror
+
+One split serves every rule of this page. *Mirrored* are the GGX part, the coat, the sheen, and of hair what the thread's outside sends back (`p = 0`): these bring the neighbours ("What a surface mirrors"), take `LightSpecular`, and take the glow under a lamp's `stands_in` by the mirrored rule. *Matte* are the matte part and what has gone into a hair. `lights_others` goes by each part's own width: `Roughness`, `CoatRoughness`, a hair's `Roughness`; the sheen takes `k` whole, being no mirror at any width. A face that a cut leaves has neither coat nor sheen nor drawn-out gloss, as it has no images; its `Specular` it keeps.
+
 ### Hair and fibres (`Surface.strand`, `scale_tilt`; coming, 53rd)
 
-The model of Chiang, Bitterli, Tappan and Burley (*A Practical and Controllable Hair and Fur Model for Production Path Tracing*, 2016), as `HairBxDF` of pbrt-v4 has it with `pMax = 3`; so an exact picture is pbrt's, number for number.
-- A thread along `t`, the unit way in which its `u` grows, from the root to the tip: the tangent of the page's *normal image* frame. Angles: `θ` of a direction is its angle from the plane across `t` (`sin θ = d·t`), `φ` its angle about `t`. `h` in −1 to 1 is where across the thread, seen by the eye, the place lies: `h = n · (t × e)`, `e` the unit way of `v` with its part along `t` taken out *(sign: with `n` turned a quarter about `t` it is the sine of `γ_o`)*. A thread so thin that its sides aren't told apart (narrower than a pixel) has the mean over `h`.
+The model of Chiang, Bitterli, Tappan and Burley (*A Practical and Controllable Hair and Fur Model for Production Path Tracing*, 2016), as `HairBxDF` of pbrt-v4 has it with `pMax = 3`, and with the true Bessel function `I₀` in `M` where pbrt sums a few terms of its series (which leaves its `M` up to about 2% short at a glint's peak). But for that an exact picture is pbrt's, number for number.
+- A thread along `t`, the unit way in which its `u` grows, from the root to the tip: the tangent of the page's *normal image* frame. Angles: `θ` of a direction is its angle from the plane across `t` (`sin θ = d·t`), `φ` its angle about `t`. `h` in −1 to 1 is where across the thread, seen by the eye, the place lies: `h = n · (e × t)`, `e` the unit way of `v` with its part along `t` taken out *(so that the glint off the outside goes where a mirror with the normal `n` sends it: `h` is the sine of pbrt's `γ_o`, the angle from `n` to `e` about `t`)*. A thread so thin that its sides aren't told apart (narrower than a pixel) has the mean over `h`.
 - `η = 1.55`. What it takes away inside, for each colour: `σ = (ln c / (5.969 − 0.215 q + 2.532 q² − 10.73 q³ + 5.574 q⁴ + 0.245 q⁵))²` with `c` the surface's `BaseColor` with its images, turned whole into light's primaries before it is held to 0.001 to 1 and before the logarithm, and `q` the width about the thread below: so a full head of it is seen in the colour that its author wrote. `Metalness`, `Coat`, `Anisotropy` and `Sheen` aren't read.
-- Widths: along the thread `β_m = Roughness`, about it `q = β_n = Roughness` *(choice: one number for both, as an author has one `Roughness`; 0.3 is pbrt's own for both)*. `α = scale_tilt`, 2 degrees unless stated: the outside's glint leans towards the root by `2α`, the light that goes through towards the tip by `α`, and the second glint by `4α`.
+- Widths: along the thread `β_m = Roughness`, about it `q = β_n = Roughness` *(choice: one number for both, as an author has one `Roughness`; 0.3 is pbrt's own for both)*. `α = scale_tilt`, 2 degrees unless stated: the outside's glint leans towards the root by `2α`, the light that goes through towards the tip by `α`, and the second glint by `4α`. Both widths are held to 0.0447 (`√0.002`) and up, as `α` of a surface is.
 - `f · |cos θ_i| = Σ_p M_p(θ_o, θ_i) · A_p(θ_o, h) · N_p(φ, h)`, `p` = 0 (off the outside, without colour), 1 (through it), 2 (through, off the far wall, and out: the coloured second glint), and all the rest together evenly about it. `M`, `N`, `A`, `v`, `s` as pbrt-v4's `bxdfs.cpp` has them.
-- `Specular = s` (as stated for the other surfaces) multiplies the share off the outside: `A_0 = min(s F, 1)`, and what isn't mirrored goes in: `1 − A_0` where the model has `1 − F`.
+- `Specular = s` (as stated for the other surfaces) multiplies the share off the outside: `A_0 = min(s F, 1)` stands in the place of `F` everywhere in the `A_p`, at the inner walls too. So a white thread sends back all at every `s`, and with `s = 0` light goes in, through and out once.
 - *What it conserves:* `Σ A_p = 1` where nothing is taken away, and `M` and `N` each have the integral 1: a white thread sends back all that falls on it.
-- *What it means for a renderer:* `f` is for the whole round of directions, and what goes in at a place comes out at the same place (the thread is thin): the thread's own far side stands in nobody's way there. Light that reaches the thread from behind lights it.
+- *What it means for a renderer:* `f` is for the whole round of directions, and what goes in at a place comes out at the same place (the thread is thin): the thread's own far side stands in nobody's way there. In a mesh of many threads: along a way that goes in under the true surface at `x`, the first meeting with the same surface isn't counted if it is met from within; every later one, and every other thread, is. Light that reaches the thread from behind lights it.
 - *Light in a head of hair* is this function and nothing else, over every bounce from thread to thread. The engine's faster form for that (its part 7) is an estimate of it, and says there what it leaves out.
 
 ## The lights
