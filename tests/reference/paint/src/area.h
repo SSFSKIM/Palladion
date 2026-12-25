@@ -381,8 +381,8 @@ struct Stack {
     Blend blend = Blend::Normal;  // Normal, Plus or Multiply
     Means means = Means::Layer;
     std::array<double, 2> fades{0, 0};  // as Plane has them (world.h)
-    double left(double nearness) const {  // of its opacity
-      if (!(nearness > 0)) return 0;
+    double left(double nearness) const {  // of its opacity; in a cell whose middle lies past its horizon all that is drawn is far away
+      if (!(nearness > 0)) return 1;
       const double z = 1 / nearness;
       return z <= fades[0] ? 0 : z >= fades[1] ? 1 : (z - fades[0]) / (fades[1] - fades[0]);
     }

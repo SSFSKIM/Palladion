@@ -1,0 +1,247 @@
+"""A head on a neck of its own, on a body that goes with its limbs: what each of the two holds for itself (`test_builds`, `test_bodies`) holds of the
+figure they are together, as it walks, turns its shoulders and stands in the light."""
+
+from __future__ import annotations
+
+import numpy as np
+import pytest
+
+import palladion as P
+from palladion.core import nodes as N
+from palladion.core.tests.test_order_and_skew import pld_ir  # noqa: F401  (a fixture)
+from palladion.rig.chain import Chain
+from palladion.rig.figure import Rig
+from palladion.rig.light import covered
+from palladion.rig.parts import outlines
+from palladion.rig.walk import Walk
+
+from .test_bodies import BODY, FRONT, LIMBS, SIDE_ON
+from .test_builds import HAIR, SWAY, _view_of, insides, painted
+from .test_lit import as_written
+from .test_turnaround import NECK, skull
+
+#: The size of the head on these figures, and its neck's foot and cut end in the head's own drawing.
+SIZE, FOOT, CUT = .36, (0, NECK[1] - .5), NECK[1] - 1.1
+STANDS = ("given", "added", "one", "group")
+
+
+def neck():
+    """From behind the jaw down into the coat, where it is cut off."""
+    return P.Polygon((-.3, NECK[1] + .3, 0), (-.3, CUT, 0), (.3, CUT, 0), (.3, NECK[1] + .3, 0), fill_color="#c08058", fill_opacity=1, stroke_width=0, key="neck")
+
+
+def together():
+    """The skull and the neck as one outline."""
+    a = np.linspace(-.40 * np.pi, 1.40 * np.pi, 60)
+    return P.Polygon(*((x, y, 0) for x, y in [*np.c_[np.cos(a), 1.3 * np.sin(a)], (-.3, CUT), (.3, CUT)]), fill_color="#eab38a", fill_opacity=1, stroke_width=0, key="neck")
+
+
+def figure(faces: str | None = "right", by: str = "drawn", stands: str = "given", hair: str | None = "bob") -> tuple[Rig, P.Face]:
+    """A figure in a coat, whose collar the neck comes out of, with an arm before it and one behind."""
+    k, given = (4, SIDE_ON) if faces else (2, FRONT)
+    joints = {n: (k * x, k * y) for n, (x, y) in given.items()}
+    paint = {"drawn": lambda m: m, "painted": painted}[by]
+    g = Rig(joints=joints, chains=BODY | LIMBS, sides=("arm", "leg"), profile=faces)
+    hx, hy = joints["head"]
+    art = {"given": lambda: [paint(neck()), paint(skull())], "added": lambda: [paint(skull())], "one": lambda: [paint(together())],
+           "group": lambda: [P.VGroup(paint(neck()), paint(skull()))]}[stands]()
+    f = _view_of({"right": 1.57, "left": -1.57, None: 0.0}[faces], art, collar=FOOT)
+    if stands == "added":
+        f.add(paint(neck()), behind=True)
+    if hair is not None:
+        f.add(paint(HAIR[hair]()), over=1.3, loose=SWAY)
+    f.scale(SIZE, about_point=P.ORIGIN).shift((hx, hy - SIZE * NECK[1], 0))
+    collar = hy + SIZE * (FOOT[1] - NECK[1])
+    wide, low = (.36, .5) if faces else (.55, .5), joints["hips"][1] - .3
+
+    x = joints["neck"][0]
+    coat = P.VMobject(fill_color="#7a3b52", fill_opacity=1, stroke_width=0, key="coat").set_points_smoothly(
+        [(x - .17, collar + .02, 0), (x - wide[0], collar - .35, 0), (x - wide[0], (collar + low) / 2, 0), (x - wide[1], low, 0), (x, low - .05, 0), (x + wide[1], low, 0),
+         (x + wide[0], (collar + low) / 2, 0), (x + wide[0], collar - .35, 0), (x + .17, collar + .02, 0), (x, collar - .03, 0), (x - .17, collar + .02, 0)])
+    thick = {"arm": .3, "leg": .36}
+
+    def drawn(side, chain, names, colour):
+        way = Chain([g[f"{side} {n}"].get_center()[:2] for n in names])
+        s = np.linspace(0, way.start[-1], 13)
+        p, on, _, _ = way.middle(s)
+        across = np.c_[-on[:, 1], on[:, 0]] * (.5 * thick[chain])
+        ring = np.concatenate([p + across, (p - across)[::-1]])
+        return P.VMobject(fill_color=colour, fill_opacity=1, stroke_width=0, key=f"{side} {chain}").set_points_smoothly([(*q, 0) for q in (*ring, ring[0])])
+
+    ways = {"arm": ("shoulder", "elbow", "hand"), "leg": ("hip", "knee", "foot")}
+    if faces:
+        g.add(drawn("left", "arm", ways["arm"], "#5f2f42"), on="left arm")
+    g.add(drawn("left", "leg", ways["leg"], "#2f3550"), on="left leg").add(drawn("right", "leg", ways["leg"], "#3d4568"), on="right leg")
+    g.add(f, on="head").add(coat, on="body")
+    if not faces:
+        g.add(drawn("left", "arm", ways["arm"], "#8d4863"), on="left arm")
+    return g.add(drawn("right", "arm", ways["arm"], "#8d4863"), on="right arm"), f
+
+
+def path(m, key: str):
+    return next(h for h in m.get_family() if h.node is not None and h.node.key == key)
+
+
+def where(h) -> np.ndarray:
+    return h.get_all_points()[:, :2]
+
+
+def held(h) -> tuple[np.ndarray, np.ndarray]:
+    """Which squares a path holds, a hundredth wide, rows from below, and where the first of them lies."""
+    t = np.linspace(0, 1, 5)[:4, None]
+    ring = np.einsum("tk,nkd->ntd", np.hstack([(1 - t) ** 3, 3 * t * (1 - t) ** 2, 3 * t * t * (1 - t), t ** 3]), where(h).reshape(-1, 4, 2)).reshape(-1, 2)
+    low = ring.min(0) - .5
+    cells = tuple(np.ceil((np.ptp(ring, axis=0)[::-1] + 1) * 100).astype(int).tolist())
+    verbs = [0, *[1] * (len(ring) - 1), 4]
+    return covered([(verbs, ring)], (*low, low[0] + cells[1] / 100, low[1] + cells[0] / 100), cells)[::-1] > .5, low
+
+
+def out_of(coat, points) -> float:
+    """How far the farthest of some places is out of the coat, 0 where all are in it."""
+    from scipy import ndimage
+
+    there, low = held(coat)
+    i = np.clip(((points - low) * 100).astype(int), 0, np.array(there.shape[::-1]) - 1)
+    return float(ndimage.distance_transform_edt(~there)[i[:, 1], i[:, 0]].max()) / 100
+
+
+def walked(g: Rig, mood: str, n: int = 12):
+    """Has the figure's body be as in a walk, moment by moment."""
+    s = g.skeleton
+    walk = Walk(s, 3.0 * (s.profile or 1), mood)
+    for q in np.linspace(.8, walk.steps - .8, n):
+        m = walk.moves(q, np)
+        g.set_pose({j: {"turn": float(m.turn.get(j, 0.0))} | ({"twist": float(m.twist.get(j, 0.0))} if j in s.carriers else {}) for j in ("hips", "chest", "neck", "head")})
+        yield q
+
+
+def lowest(h) -> np.ndarray:
+    """Which of a neck's places are at its cut end, as it is drawn."""
+    y = where(h)[:, 1]
+    return y < y.min() + .02
+
+
+@pytest.mark.parametrize("mood", ["old", "sneaky", "stomp", "run"])
+@pytest.mark.parametrize("stands", STANDS)
+def test_the_cut_end_of_a_neck_stays_in_the_coat(stands, mood) -> None:
+    for faces in ("right", "left"):
+        g, f = figure(faces, stands=stands, hair=None)
+        neck_, coat = path(f, "neck"), path(g, "coat")
+        end = lowest(neck_)
+        assert max(out_of(coat, where(neck_)[end]) for _ in walked(g, mood)) == 0, faces
+
+
+@pytest.mark.parametrize("stands", STANDS)
+def test_what_turns_away_of_a_head_lies_behind_what_is_nearer(stands) -> None:
+    _, f = figure(None, "drawn", stands)
+    a = np.linspace(.1 * np.pi, .9 * np.pi, 9)
+    rim, near = (f.form.centre + k * f.form.radii[:2] * np.c_[np.cos(a), np.sin(a)] for k in (.95, .5))
+    neck = f.form.centre * (1, 0) + np.array([(0, FOOT[1]), (0, CUT)])
+    orders = [f._sheet(how).over for how in f._ways if how != "body"]
+    assert orders and all((over(near) > over(rim)).all() for over in orders)
+    held = [over for (way, *_), over in zip((f._ways[how] for how in f._ways if how != "body"), orders) if hasattr(way, "over")]
+    assert held and all(over(rim).min() > over(neck).max() for over in held)
+
+
+def test_a_neck_that_is_carried_whole_with_its_head_comes_out_of_the_coat() -> None:
+    """So the test above would see one that did."""
+    g, _ = figure()
+    whole = P.VGroup(neck(), skull()).scale(SIZE, about_point=P.ORIGIN).shift((*(np.array(g.skeleton.rest["head"]) - (0, SIZE * NECK[1])), 0))
+    g.add(whole, on="head")
+    end = lowest(whole[0])
+    assert max(out_of(path(g, "coat"), where(whole[0])[end]) for _ in walked(g, "old")) > .05
+
+
+@pytest.mark.parametrize("faces", ["right", None])
+def test_shoulders_that_turn_leave_the_neck_where_it_is(faces) -> None:
+    g, f = figure(faces)
+    neck_, coat = path(f, "neck"), path(g, "coat")
+    foot = lambda: g["neck"].get_center()[:2]  # noqa: E731
+    was, sleeve, cloth = where(neck_) - foot(), where(path(g, "right arm")), where(coat)
+    g.set_pose({"chest": {"twist": .7}, "hips": {"twist": -.4}})
+    assert np.abs(where(neck_) - foot() - was).max() < 1e-6
+    assert np.abs(where(path(g, "right arm")) - sleeve).max() > .03 and np.abs(where(coat) - cloth).max() > .03
+
+
+def casters(g, f) -> dict:
+    """What takes the lamp from each part, by names: of a head its own is "head", hair and all, and "inside" that of its hair."""
+    views = getattr(f, "views", [f])
+    names = {id(m.node): m.node.key for m in g.get_family() if m.node is not None and m.node.key}
+    for i, v in enumerate(views):
+        of = f" {i}" if len(views) > 1 else ""
+        own = {id(h.node) for h in insides(v)}
+        art = [h for them in v._art.values() for h, *_ in them]
+        names |= {id(h.node): "body" + of for h in outlines(v._under)} | {id(h.node): ("inside" if id(h.node) in own else "neck" if h.node.key == "neck" and len(outlines(v._skin)) + len(outlines(v._behind)) - len(own) > 1 else "head") + of for h in art}
+
+    def look() -> dict:
+        out: dict = {}
+        for m in g.get_family():
+            if m.node is not None and id(m.node) in names and isinstance(paint := getattr(m.node.fill_paint, "node", None), N.FormPaint):
+                out.setdefault(names[id(m.node)], set()).update(names[id(c.node)] for c in paint.casters)
+        return out
+
+    return as_written(look, g)
+
+
+@pytest.mark.parametrize("by", ["drawn", "painted"])
+@pytest.mark.parametrize("stands", STANDS)
+def test_a_lit_head_shades_its_neck_and_the_coat_and_the_inside_of_its_hair_nothing(stands, by) -> None:
+    g, f = figure(by=by, stands=stands)
+    for h in outlines(f._skin) + outlines(f._behind):  # a picture has no name yet
+        if by == "painted" and h.node.key is None and not any(h is s for s in insides(f)):
+            h.node.key = "neck" if where(h)[:, 1].min() < g.skeleton.rest["head"][1] - .2 else "skull"
+    got = casters(g.set_light(P.Lamp((3, 6), front=2)), f)
+    assert not any("inside" in by_ for by_ in got.values())
+    assert {"head", "right arm"} <= got["coat"] | {"head"} and "right arm" in got["coat"] and "head" in got["inside"]
+    if stands in ("given", "added"):
+        assert "head" in got["neck"] and "coat" in got["neck"] and "neck" not in got["head"]
+    else:
+        assert "coat" in got["head"] and "head" not in got["head"]
+
+
+def test_a_view_of_a_head_that_is_not_seen_shades_none() -> None:
+    from .test_builds import FOOT as DOWN
+    from .test_builds import build, bust
+
+    h = P.Head(build("side", "drawn", "none", "bob"), build("front", "drawn", "none", "bob"), body=bust(), collar=DOWN)
+    got = casters(h.set_light(P.Lamp((3, 3), front=2)), h)
+    assert len(h.views) == 3 and all(name.split()[-1] == other.split()[-1] for name, by_ in got.items() for other in by_)
+    assert all(f"head {i}" in got[f"inside {i}"] for i in range(3))
+
+
+@pytest.mark.parametrize("a", [60, 100, 125])
+def test_what_throws_the_shadow_of_a_drawn_arm_lies_in_it_round_its_elbow(a) -> None:
+    from palladion.rig.reads import now
+
+    g, _ = figure(hair=None)
+    arm, coat = path(g, "right arm"), path(g, "coat")
+    g.set_light(P.Lamp((3, 6), front=2)).set_pose({"right elbow": np.radians(a)})
+
+    def marks() -> np.ndarray:
+        c = next(c for c in coat.node.fill_paint.node.casters if c.node is arm.node)
+        return now([v for v in c.form.components], "a mark").reshape(-1, 4)[np.array([p.ends for p in c.form.pieces])]
+
+    ends = as_written(marks, g)
+    there, low = held(arm)
+    y, x = np.mgrid[:there.shape[0], :there.shape[1]] / 100 + .005
+    at, thrown = np.stack([x, y], -1) + low, np.zeros(there.shape, bool)
+    for (p0, p1) in ends:
+        way = p1[:2] - p0[:2]
+        u = np.clip((at - p0[:2]) @ way / max(way @ way, 1e-12), 0, 1)
+        thrown |= np.hypot(*np.moveaxis(at - p0[:2] - u[..., None] * way, -1, 0)) < p0[3] + u * (p1[3] - p0[3])
+    assert (thrown & ~there).sum() < .06 * there.sum() and (thrown & there).sum() > .8 * there.sum()
+
+
+@pytest.mark.parametrize("mood", ["old", "sneaky"])
+def test_one_frame_of_a_lit_walk_is_the_films(mood, pld_ir, tmp_path) -> None:  # noqa: F811
+    from fractions import Fraction
+
+    from .test_lit import evaluated
+
+    g, _ = figure(by="painted" if mood == "old" else "drawn")
+    s = P.Scene(fps=10)
+    s.add(g.set_light(P.Lamp((3, 6), front=2)))
+    s.play(P.Walk(g, by=1.2, mood=mood), run_time=1.5)
+    for k in (0, 7):
+        whole, one = evaluated(s, k, pld_ir, tmp_path), evaluated(s, k, pld_ir, tmp_path, at=Fraction(k, 10))
+        assert len(one) > 30 and all(n["geometry"] == whole[i]["geometry"] and n["world"] == whole[i]["world"] for i, n in one.items())

@@ -96,7 +96,7 @@ void draw(const std::string& file, const std::filesystem::path& to) {
                              {"lighten", B::Lighten}, {"overlay", B::Overlay}, {"soft-light", B::SoftLight},
                              {"hard-light", B::HardLight}, {"color-dodge", B::ColorDodge},
                              {"color-burn", B::ColorBurn}, {"difference", B::Difference}, {"exclusion", B::Exclusion}, {"hue", B::Hue},
-                             {"saturation", B::Saturation}, {"color", B::Color}, {"luminosity", B::Luminosity}});
+                             {"saturation", B::Saturation}, {"color", B::Color}, {"luminosity", B::Luminosity}, {"plus-lighter", B::PlusLighter}});
       g.isolate = r.one_of<bool>({{"plain", false}, {"isolated", true}});
       g.clipped = r.one_of<bool>({{"open", false}, {"clipped", true}});
       g.mask = r.one_of<scene::MaskKind>({{"none", scene::MaskKind::None}, {"alpha", scene::MaskKind::Alpha}, {"luminance", scene::MaskKind::Luminance}});

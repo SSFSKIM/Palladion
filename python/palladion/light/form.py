@@ -106,7 +106,10 @@ class Grid:
 
 def _off(grid: Grid, outlines: list, near: np.ndarray) -> np.ndarray:
     """How far the cells `near` an outline are inside of the shapes, each given by its lines and whether it fills by even and odd;
-    below 0 outside. In cells."""
+    below 0 outside. In cells. Each cell is measured to the sixteen pieces of a shape's lines whose middles are the nearest to it:
+    with pieces no longer than half a cell, the nearest is one of them."""
+    from scipy.spatial import cKDTree
+
     out = np.where(near, -np.inf, 0.0)
     x, y = grid.middles()
     for lines, evenodd in outlines:
@@ -115,12 +118,17 @@ def _off(grid: Grid, outlines: list, near: np.ndarray) -> np.ndarray:
         j, i = np.nonzero(near & (x > x0 - m) & (x < x1 + m) & (y > y0 - m)[:, None] & (y < y1 + m)[:, None])
         if not len(i):
             continue
-        a, d = p, np.vstack([np.roll(line, -1, 0) - line for line in lines])
-        least, per = np.full(len(i), np.inf), 1 / np.maximum((d * d).sum(1), 1e-300)
-        for k in range(0, len(a), 256):
-            u, v = x[i][:, None] - a[k:k + 256, 0], y[j][:, None] - a[k:k + 256, 1]
-            t = np.clip((u * d[k:k + 256, 0] + v * d[k:k + 256, 1]) * per[k:k + 256], 0, 1)
-            np.minimum(least, np.hypot(u - t * d[k:k + 256, 0], v - t * d[k:k + 256, 1]).min(1), out=least)
+        d = np.vstack([np.roll(line, -1, 0) - line for line in lines])
+        n = np.maximum(np.ceil(np.hypot(*d.T) / (.5 * grid.cell)), 1).astype(int)
+        k = np.repeat(np.arange(len(p)), n)
+        d = d[k] / n[k, None]
+        a = p[k] + d * (np.arange(len(k)) - np.repeat(np.cumsum(n) - n, n))[:, None]
+        cells = np.stack([x[i], y[j]], 1)
+        by = cKDTree(a + .5 * d).query(cells, min(16, len(a)))[1].reshape(len(cells), -1)
+        a, d = a[by], d[by]
+        off = cells[:, None] - a
+        off -= np.clip((off * d).sum(2) / np.maximum((d * d).sum(2), 1e-300), 0, 1)[..., None] * d
+        least = np.sqrt((off * off).sum(2).min(1))
         out[j, i] = np.maximum(out[j, i], np.where(grid.inside(lines, evenodd)[j, i], least, -least) / grid.cell)
     return out
 
@@ -223,6 +231,8 @@ def share(own: float, whole: float) -> float:
 MARKS = (.105, .027, 2.2), (.072, .0185, 1.3), (.043, .013, .6)
 #: What is left of a mark between later ones is no narrower than twice this, of the same size.
 THIN = .0018
+#: And one of which less than this is left, in squares of that size, goes: an eighth of the smallest.
+SPECK = MARKS[-1][0] * MARKS[-1][1] / 8
 #: Where nothing drawn says how marks run, a hand draws them so.
 HAND = math.radians(62)
 # By how much an outline counts at what distance, a share of the drawing's size: so much more the nearer it is that round the end of
@@ -337,16 +347,19 @@ def strokes(grid: Grid, outlines: Sequence[list], inside: np.ndarray, brush: flo
             np.copyto(dx[y0:y1, x0:x1], -u, where=on)
             np.copyto(dy[y0:y1, x0:x1], v, where=on)  # upwards
             if fur is None:
-                np.copyto(blue[y0:y1, x0:x1], .5 + .3 * tone[q] + .12 * g, where=on)
-    # What later marks leave of one is a sliver here and there, whose middle lies far off: a line of another light. The marks beside
-    # it take its place; and again, for where three of them then meet.
+                # At its rim a mark is of one number: the bristles that reach the farthest there would all be of a low one, and go over by themselves.
+                within = np.clip(np.minimum((.76 - np.abs(over)) / .3, (.85 - np.abs(along)) / .15), 0, 1)
+                np.copyto(blue[y0:y1, x0:x1], .5 + .3 * tone[q] + .12 * g * within, where=on)
+    # What later marks leave of one is a sliver or a speck here and there, whose middle lies far off: a line or a dot of another light. The
+    # marks beside it take its place, and that of the few places that none has covered; and again, for where three of them then meet.
+    near = out <= 3 * grid.cell / fine.cell
     for thin in (2 * int(THIN * pixels) + 1, 3) if fur is None and THIN * pixels >= 1 else ():
         whole = ndimage.binary_dilation(ndimage.maximum_filter(mark, thin) == ndimage.minimum_filter(mark, thin), np.ones((thin, thin), bool))
+        whole &= (np.bincount(mark.ravel()) >= SPECK * pixels * pixels)[mark] & (mark > 0)
         if whole.any():
-            j, i = np.nonzero(~whole)
+            j, i = np.nonzero(~whole & (near | (mark > 0)))
             v, u = (k[j, i] for k in ndimage.distance_transform_edt(~whole, return_distances=False, return_indices=True))
-            on = mark[v, u] > 0  # else no mark lies there, which leads nowhere
-            dx[j, i], dy[j, i], blue[j, i], mark[j, i] = on * (dx[v, u] + (u - i)), on * (dy[v, u] - (v - j)), blue[v, u], mark[v, u]
+            dx[j, i], dy[j, i], blue[j, i], mark[j, i] = dx[v, u] + (u - i), dy[v, u] - (v - j), blue[v, u], mark[v, u]
     reach = float(max(np.abs(dx).max(), np.abs(dy).max(), 1))
     number = lambda a: np.clip(np.rint(128 + 127 * a / reach), 0, 255).astype(np.uint8)  # noqa: E731
     out = np.dstack([number(dx), number(dy), np.clip(np.rint(255 * blue), 0, 255).astype(np.uint8), np.full((h, w), 255, np.uint8)])

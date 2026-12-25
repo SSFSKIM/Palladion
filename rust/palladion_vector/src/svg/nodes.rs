@@ -800,7 +800,7 @@ impl Made {
 pub(super) fn mode(blend: Blend) -> &'static str {
     match blend {
         Blend::Normal => "Normal",
-        Blend::PlusLighter => "Plus",
+        Blend::PlusLighter => "PlusLighter",
         Blend::Screen => "Screen",
         Blend::Multiply => "Multiply",
         Blend::Darken => "Darken",
