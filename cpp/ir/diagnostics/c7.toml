@@ -4,3 +4,8 @@
 severity = "error"
 summary = "A generated video's bound file is one the engine does not decode as it stands: its frames are unevenly spaced, turned or of pixels that are not square, or its colour is not that of standard-range video."
 fix = "Convert the file to an evenly spaced, upright, square-pixel clip in BT.709 or BT.601 and import that, or order another; the message names what is wrong with this one."
+
+[FOOTAGE_INVALID]
+severity = "error"
+summary = "A video in the picture is not one that can be shown: it names no file or two, a generated clip that is not there or has no file yet, or a file whose frames, rate, size or colour cannot be. The message names the node and what is wrong."
+fix = "Show a bound generated clip, or a video file with a size, a rate and a colour that is stated; until a clip is bound its placeholder is a still picture."

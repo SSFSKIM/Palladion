@@ -28,7 +28,7 @@ from palladion.mobject.membership import owner_of, reachable, scene_affine, scen
 from palladion.mobject.style import undrawn_field
 from palladion.mobject.typeset import Typeset
 
-from .animation import TRANSFORM
+from .animation import TRANSFORM, Parallel
 from .mapped import Move, left_to, maps, moves_what_swings
 
 _UNKNOWN = plain_reads._NotNumbers
@@ -261,6 +261,9 @@ class Cut:
     def __init__(self, state, leaf, writing):
         self.writing, self.held = writing, leaf.held
         self.state, self.item = state, leaf.item
+        play = state._play
+        self.first = leaf.place is play or type(play) is Parallel and leaf.place._at is None and any(
+            leaf.place is x for x in play.items)  # whether it starts as the play does
         self.handles = {}
         self.cache, self.known = {}, ({}, {})  # (what expressions share, captured and then resolved)
         self.reason = ""
@@ -285,12 +288,16 @@ class Cut:
             return record[key]
         if not t.captured:
             return None  # resolve live controls together, including those in captured boxes
+        if t.channel == "property" and "_follows" in t.node.__dict__:  # a figure's (`rig.reads.write`): nothing but its expressions
+            return X.lift(_components(t.node.base(t.node.property_names()[t.property]))[t.component])
         h = self.handles.get(id(t.node))
         if h is None and isinstance(t.node, LightPart) and (h := self.inner.get(id(t.node))) is not None:
             word, own = light_with(h.node, t.node)
             if (mark := self.state.unknown.get(id(h))) and own & mark.fields.get(word, set()):
                 raise _UNKNOWN
             return _components(self.state.inner(h, t.node).base("value"))[t.component]
+        if h is None and getattr(type(owner := getattr(t.node, "_palladion_owner", None)), "_SETS_VALUES", False):
+            h = owner  # a figure, which its joints read for its place alone
         if h is None:
             raise _UNKNOWN
         start = self.state.state(h)
@@ -497,6 +504,6 @@ class Cut:
             for h, prop, result, style in self.writes:
                 self.state.settle_field(self.item, h, prop, result, style, self.reason)
             for h, kind, given, changes in self.casts:
-                restate(self.state.touch(h), kind, given, changes)
+                restate(self.state.touch(h), kind, given, changes, h)
             for placed in vars(self.item).get("_placed_in", ())[-1:]:  # what `place_in` leaves an object knowing
                 placed.settle(self.state, self.item.mobjects[0])

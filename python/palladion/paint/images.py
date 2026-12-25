@@ -6,14 +6,13 @@ Like a gradient it is a value: a shape that takes one gets a node of its own for
 
 from __future__ import annotations
 
-import functools
 import math
 import os
-import tempfile
 from pathlib import Path
 
 import numpy as np
 
+from palladion import claims
 from palladion import expr as X
 from palladion.expr import Expr, call_site
 from palladion.theme.colors import color as _color
@@ -40,27 +39,24 @@ def crop_of(crop) -> tuple:
 
 
 def _read(image) -> np.ndarray:
-    """The pixels of a file beside the script, by the rule for every file a script names."""
+    """The pixels of a file, one beside the script or an import (`palladion-materializer import`)."""
     from palladion import files
-
-    name = os.fsdecode(image)
-    try:
-        data = files.read(name, files.beside(call_site()[0]))
-    except files.FileUnread as e:
-        raise FileNotFoundError(f"ImagePaint({name!r}): {e}. Put the picture beside the script, or in a directory there") from None
-    if data.lstrip()[:1] == b"<":
-        raise ValueError(f"ImagePaint({name!r}): a picture is a PNG, a JPEG, a WebP and the like; for an SVG file there is `P.SVGMobject`")
-    return _decoded(data, name)
-
-
-@functools.lru_cache(maxsize=2)  # a sheet that many crops are taken of, one after another
-def _decoded(data: bytes, name: str) -> np.ndarray:
     from palladion.shader import source
 
-    with tempfile.TemporaryDirectory() as d:  # under its own ending, by which ffmpeg knows some kinds
-        file = Path(d) / f"image{Path(name).suffix}"
-        file.write_bytes(data)
-        return source.decoded(file, f"ImagePaint({name!r})")
+    name = os.fsdecode(image)
+    site = call_site()[0]
+    try:
+        blob = files.found(name, site)
+    except files.FileUnread as e:
+        try:
+            blob = files.kept(name, files.beside(site))
+        except files.FileUnread:
+            raise FileNotFoundError(f"ImagePaint({name!r}): {e}. Put the picture beside the script, or in a directory there") from None
+    with open(blob, "rb") as f:
+        begins = f.read(4096)
+    if begins.lstrip()[:1] == b"<":
+        raise ValueError(f"ImagePaint({name!r}): a picture is a PNG, a JPEG, a WebP and the like; for an SVG file there is `P.SVGMobject`")
+    return source.decoded(blob, f"ImagePaint({name!r})", Path(name).suffix)
 
 
 def _array(image) -> np.ndarray:
@@ -100,14 +96,19 @@ class ImagePaint(Paint):
     `ParametricSurface`, and by the `uvs=` of a `Mesh`. `repeat=4`, or `repeat=(8, 2)`: so many times across and up. It
     repeats where the surface closes and where `repeat`, a slide or a turn asks for more of it, and else pads. It has no
     `width`, `at`, `across` or `color` there. `strength`: of a `normal=`, how far it leans the surface; of an `occlusion=`,
-    how much of it counts, up to 1. As `emission=` it is the light of each place: the lamps of a night side. Where the picture is not opaque the surface lets light through; with `alpha_cutoff=.5` it
-    has holes instead, wherever the picture is under half opaque, and is solid elsewhere: leaves, a fence, lace."""
+    how much of it counts, up to 1. As `emission=` it is the light of each place: the lamps of a night side. Where the
+    picture is not opaque the surface lets light through; with `alpha_cutoff=.5` it has holes instead, wherever the picture is
+    under half opaque, and is solid elsewhere: leaves, a fence, lace.
+
+    `source="NASA Blue Marble, December 2004"`, or a `P.Source`, says where the picture is from, and `unit=` what its values
+    are in, where it is a map of numbers: the storyboard lists them, and nothing drawn depends on them."""
 
     def __init__(self, image, *, width=None, height=None, repeat=None, offset=(0, 0), angle=0, at=None, across=None,
                  spread=None, color=None, pixelated: bool = False, strength: float = 1.0,
-                 alpha_cutoff: float | None = None, crop=None):
+                 alpha_cutoff: float | None = None, crop=None, source=None, unit=None):
         named = isinstance(image, (str, bytes, os.PathLike))
         self.pixels, self.name = (_read if named else _array)(image), os.fsdecode(image) if named else "an array"
+        self.claims = claims.whole(repr(self), source, unit)
         if crop is not None:
             x, y, w, h = crop_of(crop)
             high, wide = self.pixels.shape[:2]

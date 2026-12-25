@@ -630,7 +630,7 @@ public:
     // limit it changes only as the system's budget is read: as the device opens, at each reclaim step, and once a second
     // while it is lowered. A rise is a marked change, which calls the admissions that wait under the frame budget; a fall
     // calls nobody (Reclaimed::frameBound tells it to who reclaims). It is an estimate's, not a limit: it counts the
-    // memory of the GPU's own heap alone, and a frame larger than it is admitted once no other frame holds any.
+    // memory of the GPU's own heap alone, and a frame larger than it is admitted once none but its asker's hold any.
     virtual uint64_t bound() const { return limit(); }
     virtual uint64_t used() const = 0;
     // Changes the limit, under the device's lock, from any thread (an owner's call). Raising it is a real return: every
@@ -985,8 +985,8 @@ struct SurfaceAnswer {
 // The bound, a share's or what is left (Budget::bound), counts that heap's memory alone, on a discrete GPU neither
 // staging nor readback memory. While it is lowered the device's reclaim thread reads the budget once a second; on a device
 // without one, each Device::reclaim its owner calls does. The bound is an
-// estimate's, so it refuses nothing for good: a frame larger than it waits until no other frame has memory of that
-// heap, and an admitted frame's growth goes by the limit. The budget's rise is a marked change (below).
+// estimate's, so it refuses nothing for good: a frame larger than it, alone or with those its asker holds for the same
+// work (Reservation::beside), waits until no other frame has memory of that heap, and an admitted frame's growth goes by the limit. The budget's rise is a marked change (below).
 // Refusals (the fourth form; Refusal, RoomTicket). Every refusing entry answers with a Refusal, returned with the
 // refusal: None, Wait with a ticket, OwnEvent naming the caller's own event, or Never. An attempt meets its obstacles
 // in its entry's order and the first one met names its ticket, which is called by that obstacle's events alone:
@@ -1133,6 +1133,8 @@ struct SurfaceAnswer {
 enum class FrameKind : uint8_t { Scratch, Stream, Readback, Textures };
 constexpr size_t kFrameKinds = 4;
 
+class Frame;
+
 struct Reservation {
     uint64_t scratch = 0, stream = 0, readback = 0, textures = 0;
     std::vector<std::shared_ptr<Surface>> surfaces;  // the surfaces the frame ends in
@@ -1150,6 +1152,10 @@ struct Reservation {
     bool noLoan = false;
     // A retry of a refused admission presents its refusal's lineage (Admission::refused.lineage()); empty: an arrival.
     Lineage retryOf = {};
+    // The frames that its asker holds for the same work: a picture made of several. Where the system leaves new frames less than
+    // the limit, one that is larger waits until no other frame has memory (Room, "The system's budget"), and these are no
+    // others: they come back only once this one is admitted. Read during the call alone; empty: every frame is another's.
+    std::vector<std::shared_ptr<Frame>> beside = {};
     uint64_t total() const { return scratch + stream + readback + textures; }
 };
 
@@ -1352,6 +1358,9 @@ struct RenderPipelineDesc {
     bool depthWrite = false;
     uint32_t samples = 1;
     std::string label;
+    // Added to a fragment's depth before it is compared (and written): depthBias units of the last place of the greatest
+    // depth in its triangle, and depthSlope times the triangle's change of depth over a pixel, the greater of its two.
+    float depthBias = 0, depthSlope = 0;
     bool operator==(const RenderPipelineDesc&) const = default;
 };
 // A tile kernel's pipeline (Metal): `entry`, an entry of stage Tile, reads and writes the colour attachments of a Render
@@ -1470,7 +1479,9 @@ constexpr uint32_t kNoResolve = ~0u;
 struct Attachment {
     uint32_t use = 0;  // the pass's use (index into its run of uses) this attachment records
     uint32_t level = 0, layer = 0;  // the mip level and array layer it draws into
-    // A Write clears to `clear` or discards (`discard`); a ReadWrite loads. Contradicting the use is refused.
+    // A Write clears to `clear` or discards (`discard`); a ReadWrite loads. Contradicting the use is refused. A Read is a depth
+    // attachment that a pass compares with and that keeps what it has: it loads, does not store, and its pipelines write no
+    // depth. The same use may be at the fragment stage too, whose shaders then read it as a texture.
     bool load = false, discard = false;
     float clear[4] = {0, 0, 0, 0};
     float clearDepth = 0;

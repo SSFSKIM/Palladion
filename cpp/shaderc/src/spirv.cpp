@@ -180,6 +180,16 @@ std::string about(std::uint32_t op) {
 /// What is known of each scalar without running it: which of these it may be.
 enum Known : std::uint8_t { kNumber = 1, kHandle = 2, kNever = 4 };
 
+/// A scalar. kNever alone: it was never set, or is made of one that was not. That is no fault by itself, for the compiler
+/// leaves such parts of a vector where nobody uses them; it is one where a branch, an address or the result hangs on it, and
+/// is told where the shader first computed with it.
+struct Scalar {
+  std::uint8_t may = 0;
+  std::uint32_t first = 0;  // of what is made of one never set, the instruction that first computed with that, plus 1
+  Scalar(std::uint8_t m = 0, std::uint32_t f = 0) : may(m), first(f) {}
+  bool never() const { return may == kNever; }
+};
+
 class Scan {
  public:
   Scan(const Module& m, const Given& g) : m_(m), g_(g), values_(m.where.size()), memory_(m.where.size()), pointers_(m.where.size()) {}
@@ -198,6 +208,11 @@ class Scan {
     const auto code = std::span(m_.instructions).subspan(std::size_t(std::find_if(m_.instructions.begin(), m_.instructions.end(), [](const Instruction& i) { return i.op == spv::OpFunction; }) - m_.instructions.begin()));
     for (bool more = true; std::exchange(more, false);)
       for (const Instruction& i : code) more |= step(i, false);
+    Place last;
+    for (const Instruction& i : code) {
+      author_line(i);
+      if (at_.line != last.line || at_.file != last.file) last = at_, authors_.emplace_back(index_of(i), at_);
+    }
     for (const Instruction& i : code) {
       author_line(i);
       step(i, true);
@@ -207,7 +222,8 @@ class Scan {
   std::vector<std::set<Pointer>> pointers() && { return std::move(pointers_); }
 
  private:
-  using Set = std::vector<std::uint8_t>;
+  using Set = std::vector<Scalar>;
+  std::uint32_t index_of(const Instruction& i) const { return std::uint32_t(&i - m_.instructions.data()); }
   void author_line(const Instruction& i) {
     if (i.op == spv::OpFunction) at_ = {};
     if (i.file && !g_.is_engines(m_.strings[i.file]))
@@ -217,6 +233,14 @@ class Scan {
     for (const Fault& f : faults_)
       if (f.what == what && f.at.file == at_.file && f.at.line == at_.line) return;
     faults_.push_back({at_, std::move(what)});
+  }
+  void say_never(Scalar s) {
+    const Place here = at_;
+    if (s.first)  // the author's line that instruction stands in
+      if (const auto after = std::upper_bound(authors_.begin(), authors_.end(), s.first - 1, [](std::uint32_t k, const auto& a) { return k < a.first; }); after != authors_.begin() && std::prev(after)->second.line)
+        at_ = std::prev(after)->second;
+    say("reads a value that was never set, wherever it comes to this line");
+    at_ = here;
   }
 
   void globals() {
@@ -293,21 +317,23 @@ class Scan {
     return {leaf, type};
   }
 
+  static bool add(Scalar& into, Scalar from) {
+    const Scalar both(into.may | from.may, into.first ? into.first : from.first);
+    const bool more = both.may != into.may || both.first != into.first;
+    into = both;
+    return more;
+  }
   bool merge(Set& into, const Set& from) {
     bool more = into.size() < from.size();
     if (more) into.resize(from.size(), 0);
-    for (std::size_t k = 0; k < from.size(); ++k) {
-      const std::uint8_t both = into[k] | from[k];
-      more |= both != into[k];
-      into[k] = both;
-    }
+    for (std::size_t k = 0; k < from.size(); ++k) more |= add(into[k], from[k]);
     return more;
   }
 
   Set load(const std::set<Pointer>& from, std::uint32_t leaves) const {
     Set s(leaves, 0);
     for (const Pointer& p : from)
-      for (std::uint32_t k = 0; k < leaves; ++k) s[k] |= p.leaf + k < memory_[p.variable].size() ? memory_[p.variable][p.leaf + k] : 0;
+      for (std::uint32_t k = 0; k < leaves && p.leaf + k < memory_[p.variable].size(); ++k) add(s[k], memory_[p.variable][p.leaf + k]);
     return s;
   }
 
@@ -318,15 +344,15 @@ class Scan {
     if (i.op == OpFunction) function_ = i.result, parameter_ = 0;
     const auto number = [&](std::uint32_t id) {
       if (!judge) return;
-      for (const std::uint8_t k : values_[id]) {
-        if (k & kHandle) return say("computes with the bits of a texture's or a sampler's handle, which are not the same on two backends");
-        if (k == kNever) return say("reads a value that was never set");
+      for (const Scalar k : values_[id]) {
+        if (k.may & kHandle) return say(kBits);
+        if (k.never()) return say_never(k);
       }
     };
     const auto handle = [&](std::uint32_t id) {
       if (!judge) return;
-      for (const std::uint8_t k : values_[id])
-        if (k != kHandle) return say("reads a texture or a sampler whose handle is not simply a field of Params: it was made of numbers or kept in an array");
+      for (const Scalar k : values_[id])
+        if (k.may != kHandle) return say("reads a texture or a sampler whose handle is not simply a field of Params: it was made of numbers or kept in an array");
     };
     const auto is = [&](Set s) { return merge(values_[i.result], s); };
     switch (Op(i.op)) {
@@ -391,10 +417,7 @@ class Scan {
         const Set& v = values_[o[1]];
         for (const Pointer& p : pointers_[o[0]]) {
           Set& to = memory_[p.variable];
-          for (std::size_t k = 0; k < v.size() && p.leaf + k < to.size(); ++k) {
-            more |= (to[p.leaf + k] | v[k]) != to[p.leaf + k];
-            to[p.leaf + k] |= v[k];
-          }
+          for (std::size_t k = 0; k < v.size() && p.leaf + k < to.size(); ++k) more |= add(to[p.leaf + k], v[k]);
         }
         return more;
       }
@@ -404,9 +427,19 @@ class Scan {
         return more;
       }
       case OpSelect: {
-        number(o[0]);
-        const bool more = is(values_[o[1]]);
-        return is(values_[o[2]]) || more;
+        const Set& by = values_[o[0]];
+        Set s(m_.types[i.type].leaves);
+        for (std::size_t k = 0; k < s.size(); ++k) {
+          const Scalar c = by.empty() ? Scalar{} : by[by.size() == 1 ? 0 : k % by.size()];
+          if (c.may & kHandle && judge) say(kBits);
+          if (c.never()) {
+            s[k] = made_of(c, i);
+            continue;
+          }
+          for (const std::uint32_t id : o.subspan(1))
+            if (k < values_[id].size()) add(s[k], values_[id][k]);
+        }
+        return is(s);
       }
       case OpCopyObject:
       case OpCopyLogical: return is(values_[o[0]]);
@@ -437,14 +470,14 @@ class Scan {
         right.resize(m_.types[m_.type_of[o[1]]].leaves, 0);
         both.insert(both.end(), right.begin(), right.end());
         Set s;
-        for (const std::uint32_t k : o.subspan(2)) s.push_back(k < both.size() ? both[k] : std::uint8_t(kNever));
+        for (const std::uint32_t k : o.subspan(2)) s.push_back(k < both.size() ? both[k] : Scalar(kNever));
         return is(s);
       }
       case OpVectorExtractDynamic:
       case OpVectorInsertDynamic: {
-        std::uint8_t any = 0;
-        for (const std::uint8_t k : values_[o[0]]) any |= k;
-        if (i.op == OpVectorInsertDynamic) any |= values_[o[1]].empty() ? 0 : values_[o[1]][0];
+        Scalar any;
+        for (const Scalar k : values_[o[0]]) add(any, k);
+        if (i.op == OpVectorInsertDynamic && !values_[o[1]].empty()) add(any, values_[o[1]][0]);
         number(o[i.op == OpVectorInsertDynamic ? 2 : 1]);
         return is(Set(m_.types[i.type].leaves, any));
       }
@@ -454,12 +487,16 @@ class Scan {
       case OpSwitch: return number(o[0]), false;
       case OpExtInst:
         if (by_lane(i)) return is(lanes(i, o.subspan(2), judge));
-        for (const std::uint32_t k : o.subspan(2))
-          if (m_.types[m_.type_of[k]].kind != Type::Pointer) number(k);
-          else  // Modf's and Frexp's second result
+        {
+          std::vector<std::uint32_t> from, to;
+          for (const std::uint32_t k : o.subspan(2)) (m_.types[m_.type_of[k]].kind == Type::Pointer ? to : from).push_back(k);
+          const Scalar s = whole(i, from, judge);
+          bool more = false;
+          for (const std::uint32_t k : to)  // Modf's and Frexp's second result
             for (const Pointer& p : pointers_[k])
-              for (std::uint8_t& at : memory_[p.variable]) at |= kNumber;
-        return is(Set(m_.types[i.type].leaves, kNumber));
+              for (Scalar& at : memory_[p.variable]) more |= add(at, s);
+          return is(Set(m_.types[i.type].leaves, s)) || more;
+        }
       case OpImageSampleExplicitLod:
       case OpImageFetch:
       case OpImageGather:
@@ -477,13 +514,30 @@ class Scan {
       default:
         if (!i.result || !i.type || i.op == OpFunction) return false;
         if (by_lane(i)) return is(lanes(i, o, judge));
-        for (const std::uint32_t k : o) number(k);
-        return is(Set(m_.types[i.type].leaves, kNumber));
+        return is(Set(m_.types[i.type].leaves, whole(i, o, judge)));
     }
   }
 
-  // An operation on each lane of its vectors: of a lane that was never set it makes one that was not, which the compiler
-  // leaves where nobody uses it. Whoever does is told so.
+  static constexpr const char* kBits = "computes with the bits of a texture's or a sampler's handle, which are not the same on two backends";
+  Scalar made_of(Scalar never, const Instruction& i) const { return {kNever, never.first ? never.first : index_of(i) + 1}; }
+
+  // Each part of what is made of all its operands' parts together: never set where one of those was not. Of the operations
+  // that may do without one, the run says (run.cpp), which knows the numbers.
+  Scalar whole(const Instruction& i, std::span<const std::uint32_t> from, bool judge) {
+    using namespace spv;
+    const bool some = i.op == OpAny || i.op == OpAll || i.op == OpTranspose || (i.op >= OpVectorTimesMatrix && i.op <= OpOuterProduct) || (i.op >= OpIAddCarry && i.op <= OpSMulExtended) ||
+                      (i.op == OpExtInst && m_.operands(i)[1] == GLSLstd450Cross);
+    Scalar s(kNumber);
+    for (const std::uint32_t id : from)
+      for (const Scalar k : values_[id]) {
+        if (k.may & kHandle && judge) say(kBits);
+        if (k.never() && s.may == kNumber) s = made_of(k, i);
+      }
+    if (some && s.never()) s.may |= kNumber;
+    return s;
+  }
+
+  // An operation on each lane of its vectors.
   static bool by_lane(const Instruction& i, std::uint32_t function) {
     using namespace spv;
     if (i.op == OpExtInst)
@@ -499,13 +553,16 @@ class Scan {
     for (const std::uint32_t id : from) {
       const Set& v = values_[id];
       for (std::size_t k = 0; k < v.size(); ++k) {
-        if (v[k] & kHandle && judge) say("computes with the bits of a texture's or a sampler's handle, which are not the same on two backends");
-        if (v[k] == kNever) {
-          if (v.size() == n) s[k] = kNever;
-          else s.assign(n, kNever);
-        }
+        if (v[k].may & kHandle && judge) say(kBits);
+        if (!v[k].never()) continue;
+        const std::size_t all = v.size() == n ? k + 1 : n;
+        for (std::size_t j = v.size() == n ? k : 0; j < all; ++j)
+          if (!s[j].never()) s[j] = made_of(v[k], i);
       }
     }
+    // `false && x` is false, whatever x is: the run says which.
+    if (i.op == spv::OpLogicalAnd || i.op == spv::OpLogicalOr)
+      for (Scalar& k : s) k.may |= kNumber;
     return s;
   }
 
@@ -517,6 +574,7 @@ class Scan {
   std::uint32_t function_ = 0, parameter_ = 0;
   bool in_code_ = false, pushed_ = false;
   Place at_;
+  std::vector<std::pair<std::uint32_t, Place>> authors_;  // the author's lines of the code, each from the instruction it begins at
   std::vector<Fault> faults_;
 };
 
