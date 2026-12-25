@@ -3221,7 +3221,7 @@ public:
         m_.changed();
     }
     std::shared_ptr<Recording> recordOnce(const std::shared_ptr<Frame>&, const PassGraph&, const Bindings&,
-                                          const GraphLabels&, Growth* need);
+                                          const GraphLabels&, const std::shared_ptr<const Layout>&, Growth* need);
     void giveChunk(BudgetImpl* root, const Allocation& a, const FramePool::Asked& asked, bool fresh = false);
     // The reclaim step: what is retired freed (a batch's chunks among it); under the device's pressure every pool's
     // idle chunks, the idle staging and the kept ranges freed (counted); once the device has been idle for its time,

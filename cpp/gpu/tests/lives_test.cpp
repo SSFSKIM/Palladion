@@ -3,6 +3,7 @@
 // symcheck_test.cpp's to judge; that the bytes are right, the battery's.
 #include "palladion/gpu/trace.h"
 
+#include "../src/core.h"
 #include "../src/lives.h"
 #include "builder.h"
 #include "random_graph.h"
