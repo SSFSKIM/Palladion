@@ -147,17 +147,14 @@ def test_a_net_goes_where_its_drawing_goes() -> None:
 
 
 def test_a_feature_has_the_form_of_all_the_head_that_it_moves_on() -> None:
-    head = face()
-    whole = P.Circle(1, color=P.RED, fill_opacity=1)
-    head.add(whole)
-    head.set_light(P.Lamp((2, 2)))
+    head = face().set_light(P.Lamp((2, 2)))
     scene = P.Scene()
     scene.add(head)
     scene.play(head.animate.set("laughing"))  # its mouth goes far past the place it had as it was lit
 
     def sizes() -> list:
         drawn = {id(h.node) for them in head._pieces.values() for h, *_ in them}
-        forms = {id(m.node) in drawn: m.node.fill_paint.node.form for m in head.get_family() if m.node is not None and isinstance(getattr(m.node.fill_paint, "node", None), N.FormPaint)}
+        forms = {id(m.node) in drawn: m.node.fill_paint.node.form for m in head.get_family() if m.node is not None and isinstance(getattr(m.node.__dict__.get("fill_paint"), "node", None), N.FormPaint)}
         return forms[True].pieces[0].size, forms[False].pieces[0].size
 
     features, own = as_written(sizes, scene=scene)
