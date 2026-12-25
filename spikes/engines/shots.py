@@ -2,7 +2,7 @@
 
   python3 spikes/engines/shots.py packages OUT [SHOT ...]      builds them (no GPU)
   python3 spikes/engines/shots.py times OUT ARMS [SHOT ...]    a daemon for each arm, there and back; the first video of each
-                                                               shot is thrown away. ARMS: names below, comma between."""
+                                                               shot is thrown away. ARMS: names below, or folders of another build's palladiond and palladion, comma between."""
 import json, os, re, shutil, statistics, subprocess, sys, tempfile
 from pathlib import Path
 
@@ -53,13 +53,16 @@ def times(out, arms, shots):
     for turn, arm in enumerate(arms + arms[::-1]):
         runtime = Path(tempfile.mkdtemp(prefix="pld-try-", dir=out))
         env = {**os.environ, "PALLADION_RUNTIME_DIR": str(runtime), "PALLADION_DAEMON": str(BIN / "palladiond"),
-               "PALLADION_CACHE_DIR": str(runtime / "cache"), **ARMS[arm]}
+               "PALLADION_CACHE_DIR": str(runtime / "cache"), **ARMS.get(arm, {})}
+        tool = BIN / "palladion"
+        if arm not in ARMS:
+            tool, env["PALLADION_DAEMON"] = Path(arm).resolve() / "palladion", str(Path(arm).resolve() / "palladiond")
         try:
             for name in shots:
                 row = rows.setdefault((name, arm), dict(s=[]))
                 for i in range(3 if turn < len(arms) else 2):
                     at = runtime / "v.mp4"
-                    p = subprocess.run([BIN / "palladion", "master", out / f"{name}.pldn", "--preset", "master-1080p", *SIZE, "--no-cache", "--out", at, "--json"],
+                    p = subprocess.run([tool, "master", out / f"{name}.pldn", "--preset", "master-1080p", *SIZE, "--no-cache", "--out", at, "--json"],
                                        env=env, capture_output=True, text=True)
                     if p.returncode:
                         print(name, arm, "FAILED", p.stderr[-600:], flush=True)
@@ -71,7 +74,7 @@ def times(out, arms, shots):
                 log = "".join(f.read_text(errors="replace") for f in runtime.rglob("*.log"))
                 row["said"] = re.findall(r"trial: (.*)", log)[-1 if arm.startswith("one") else -2:]
         finally:
-            subprocess.run([BIN / "palladion", "daemon", "stop"], env=env, capture_output=True)
+            subprocess.run([tool, "daemon", "stop"], env=env, capture_output=True)
             shutil.rmtree(runtime, ignore_errors=True)
     (out / "times.json").write_text(json.dumps([dict(name=k[0], arm=k[1], **v) for k, v in rows.items()]))
     print("shot frames chunks |", " ".join(arms), "s |", "bytes against the first |", f"what {arms[1 % len(arms)]}'s encoders did")
