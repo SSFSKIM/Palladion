@@ -177,13 +177,52 @@ def _solved(main: list, side: list, right: list) -> np.ndarray:
 
 
 # -- a turn from data ---------------------------------------------------------------------------------
-def quaternion(azimuth, elevation, roll) -> tuple:
-    """The turn of a camera, which looks along its own -z with y up."""
+def quaternion(azimuth, elevation, roll, aside=None) -> tuple:
+    """The turn of a camera, which looks along its own -z with y up. `aside` (`beside`): what it looks at is not in the middle
+    of its picture."""
+    if aside is not None:
+        pan, tilt = aside
+        q = quaternion(azimuth, elevation, add(roll, level(elevation, pan)))
+        q = multiplied(q, (0.0, X.sin(0.5 * pan), 0.0, X.cos(0.5 * pan)))
+        return tuple(multiplied(q, (X.sin(-0.5 * tilt), 0.0, 0.0, X.cos(0.5 * tilt))))
     tilt, turn = 0.5 * (math.pi / 2 - elevation), 0.5 * (azimuth + math.pi / 2)
     out = multiplied((0.0, 0.0, X.sin(turn), X.cos(turn)), (X.sin(tilt), 0.0, 0.0, X.cos(tilt)))
     if is_expr(roll) or roll:
         out = multiplied(out, (0.0, 0.0, X.sin(-0.5 * roll), X.cos(-0.5 * roll)))
     return tuple(out)
+
+
+# -- what it looks at, at another place of the picture than its middle -----------------------------------
+def beside(x, y, ahead) -> tuple:
+    """(pan, tilt): how far a camera that looks at something turns to the left and down for that to be seen at (x, y) of its
+    frame, which is `ahead` of it, as wide as its units there."""
+    return ratio(X.arctan2, x, ratio(X.sqrt, add(mul(y, y), mul(ahead, ahead)))), ratio(X.arctan2, y, ahead)
+
+
+def level(elevation, pan, over=None):
+    """The roll by which its horizon stays level, turned so far aside. Near straight above or below no camera has what it
+    looks at aside and a level horizon, and before that this goes over into none. `over`: (how much of what is up lies along
+    the way it looks, and how much across), where that is another than the scene's."""
+    along, across = over or (X.sin(elevation), X.cos(elevation))
+    reach = math.pi / 2 - abs(X.lift(pan))  # to where there is none
+    steep = X.arctan2(abs(X.lift(along)), abs(X.lift(across)))
+    gone = X.clip((steep - 0.6 * reach) / (0.35 * reach), 0.0, 1.0)
+    across = X.where(abs(X.lift(across)) < 1e-9, 1e-9, across)
+    return fold(X.arcsin(X.clip(-1.0 * X.tan(pan) * along / across, -1.0, 1.0)) * (1.0 - gone * gone * (3.0 - 2.0 * gone)))
+
+
+def towards(aside) -> tuple:
+    """Where what it looks at is, of its own axes: right, up and back."""
+    pan, tilt = aside
+    return X.sin(pan), X.cos(pan) * X.sin(tilt), -1.0 * X.cos(pan) * X.cos(tilt)
+
+
+def turned_aside(axes, aside) -> tuple:
+    """(back, right, up) of a camera once it is turned so far."""
+    back, right, up = axes
+    (sa, ca), (st, ct) = ((X.sin(v), X.cos(v)) for v in aside)
+    of = lambda a, b, c: tuple(add(mul(a, r), add(mul(b, u), mul(c, k))) for r, u, k in zip(right, up, back))  # noqa: E731
+    return of(sa * ct, st, ca * ct), of(ca, 0.0, -1.0 * sa), of(-1.0 * sa * st, ct, -1.0 * ca * st)
 
 
 def seen_by_turn(q, azimuth, home) -> tuple:
@@ -254,4 +293,4 @@ def over_time(values, times: np.ndarray, moved: set) -> np.ndarray | None:
     return out if np.isfinite(out).all() else None
 
 
-__all__ = ["between_turns", "by_ratio", "from_by_ratio", "lean", "left_by_ratio", "nearing", "over_the_top", "over_time", "quaternion", "seen_by_turn", "seen_from", "sub", "up_at", "wrapped"]
+__all__ = ["beside", "between_turns", "by_ratio", "from_by_ratio", "lean", "left_by_ratio", "level", "nearing", "over_the_top", "over_time", "quaternion", "seen_by_turn", "seen_from", "sub", "towards", "turned_aside", "up_at", "wrapped"]

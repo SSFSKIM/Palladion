@@ -47,11 +47,24 @@ class Pose:
     north: object = 0.0  # `home` at each moment
     up: tuple | None = None  # what of the world is up in the picture, if that is said in place of a roll
     tilt: object = 0.0  # what its roll still has beside that, on its way there
+    seen_x: object = None  # where in the frame it sees what it looks at, if that is said of it at all
+    seen_y: object = None
+    shifted: tuple = (0.0, 0.0)  # by the lens
+    half: float = 4.0  # of the frame's height
 
     @property
     def back(self) -> tuple:
         ca, sa, ce, se = (L.ratio(f, v) for v in (self.azimuth, self.elevation) for f in (X.cos, X.sin))
         return mul(ce, ca), mul(ce, sa), se
+
+    @property
+    def aside(self):
+        """How far it is turned aside of what it looks at (`place.beside`); None where that is in the middle."""
+        return None if self.seen_x is None else L.beside(L.sub(self.seen_x, self.shifted[0]), L.sub(self.seen_y, self.shifted[1]), self.ahead)
+
+    @property
+    def ahead(self):
+        return L.ratio(lambda v: self.half / X.tan(0.5 * v), self.fov)
 
     @property
     def stands(self) -> tuple:
@@ -107,13 +120,18 @@ def turned(s: Pose, q) -> Pose:
     """`s` turned by the four numbers `q`, where it stands."""
     back, azimuth, elevation, roll = L.seen_by_turn(q, s.azimuth, s.home)
     target = tuple(L.sub(p, mul(s.distance, b)) for p, b in zip(s.place, back))
-    return replace(s, target=target, azimuth=azimuth, elevation=elevation, roll=roll, lean=0.0, turned=True)
+    x, y = (None, None) if s.seen_x is None else s.shifted  # in the middle of what it sees
+    return replace(s, target=target, azimuth=azimuth, elevation=elevation, roll=roll, lean=0.0, seen_x=x, seen_y=y, turned=True)
 
 
 def held_up(s: Pose) -> Pose:
     """`s`, rolled so that what is said to be up is, as near as the way it looks allows; straight along that, the azimuth says it."""
-    _, right, up = camera_axes(replace(s, roll=0.0, lean=0.0))
-    return replace(s, roll=add(L.ratio(X.arctan2, L.dot(s.up, right), L.dot(s.up, up)), s.tilt), lean=0.0)
+    back, right, up = camera_axes(replace(s, roll=0.0, lean=0.0))
+    a, b = L.dot(s.up, right), L.dot(s.up, up)
+    roll = L.ratio(X.arctan2, a, b)
+    if (aside := s.aside) is not None:  # the horizon that is level goes by this, in place of the scene's
+        roll = add(roll, L.sub(L.level(None, aside[0], (L.dot(s.up, back), X.sqrt(a * a + b * b))), L.level(s.elevation, aside[0])))
+    return replace(s, roll=add(roll, s.tilt), lean=0.0)
 
 
 class Course:
@@ -185,7 +203,7 @@ class Course:
             return add(way, left)
 
         round_it, aim = any(n in ends for n in _ANGLES), False
-        if s.turned and to_turn is None and (looks or round_it or to_up or "roll" in ends):  # it is let go of
+        if s.turned and to_turn is None and (looks or round_it or to_up or "roll" in ends or "seen_x" in ends):  # it is let go of
             if any(k._to_turn is not None for k in running):
                 _refuse("camera: this goes on while another animation turns the camera by data (`turn=...`), which says which way it "
                         "looks and which way is up. Play them one after the other", m.site)
@@ -203,11 +221,14 @@ class Course:
         if s.place is not None and round_it:
             there = {n: keep(getattr(s, n)) for n in _ANGLES}
             s, aim = replace(s, place=None, lean=keep(s.lean), home=keep(s.home), **there), False
-        n, back, before = s, s.back, s.azimuth
+        n, before = s, s.azimuth
+        back = s.back if (aside := s.aside) is None else L.turned_aside(camera_axes(s), aside)[0]  # the way it looks
+        nearer = 1.0 if aside is None else L.dot(back, s.back)
         if s.place is None and (to_place is not None or to_turn is not None):
             before = _counted_from(s, s if ways is None else ways[0])
         if goes:
             axes = camera_axes(s if self.leans else replace(s, lean=settled(s)))
+            axes = axes if aside is None else L.turned_aside(axes, aside)
             way = [mul(own, sum_of(goes, axes, k)) for k in range(3)]
             n = replace(n, target=tuple(map(add, n.target, way)), place=n.place and tuple(map(add, n.place, way)),
                         came=add(n.came, mul(own, goes[0])))
@@ -244,15 +265,16 @@ class Course:
             if times is not None:
                 left = 0.0 if first is s.distance else L.sub(s.distance, first)
                 n = replace(n, distance=add(L.from_by_ratio(first, ends["distance"][0], times, own), left))
-            n = replace(n, came=L.sub(n.came, L.sub(n.distance, s.distance)))
+            n = replace(n, came=L.sub(n.came, mul(nearer, L.sub(n.distance, s.distance))))
             if "azimuth" in ends or "elevation" in ends:
                 n = replace(n, lean=mul(L.wrapped(s.lean), L.sub(1.0, own)), home=n.azimuth)
-        for name in ("fov", "roll"):
+        for name in ("fov", "roll", "seen_x", "seen_y"):
             if name in ends:
                 n = replace(n, **{name: go(getattr(n, name), ends[name])})
         if to_turn is not None:
             # From its turn as that is when this starts: between two that both go on, the shorter way may be another at any moment.
-            q = L.between_turns(L.quaternion(keep(s.azimuth), keep(s.elevation), keep(add(s.roll, s.lean))), to_turn, own)
+            now = keep(s.azimuth), keep(s.elevation), keep(add(s.roll, s.lean))
+            q = L.between_turns(L.quaternion(*now, aside and tuple(map(keep, aside))), to_turn, own)
             n = turned(replace(n, distance=keep(s.distance), azimuth=before), q)
         elif n.place is not None and not n.turned and (looks or to_place is not None or aim):
             still = aimed(replace(n, place=s.stands, target=s.target), before, leans=self.leans)
@@ -290,7 +312,7 @@ class Course:
         if ways is not None and n.place is not None:  # until it starts, what is the way before it
             mixed = s.mixed or s.place is None or to_turn is not None
             n = replace(n, mixed=mixed)
-            for name in ("lean", "azimuth", "elevation", "roll") if mixed else ("lean", "roll") if to_up is not None else ("lean",):  # no lean where the build finds it
+            for name in ("lean", "azimuth", "elevation", "roll", *(("seen_x", "seen_y") if to_turn is not None else ())) if mixed else ("lean", "roll") if to_up is not None else ("lean",):  # no lean where the build finds it
                 was, now = getattr(s, name), getattr(n, name)
                 same = was is now or not is_expr(now) and not is_expr(was) and was == now
                 if not same and (is_expr(was) or name in ("lean", "roll")):
