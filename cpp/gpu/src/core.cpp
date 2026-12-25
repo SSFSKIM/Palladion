@@ -6676,7 +6676,7 @@ bool DeviceImpl::makeChunk(Growth& g) {
 }
 
 void DeviceImpl::giveChunk(BudgetImpl* root, const Allocation& a, const FramePool::Asked& asked, bool fresh) {
-    if (!a.id) return;
+    if (!a.id || isShared(a.id)) return;
     root->marked();  // a chunk lent or claimed goes idle: room a waiter's decision may take or retire
     root->pool.idle.push(a, fresh, asked);
     if (idleLocked()) reclaimCv_.notify_all();
@@ -7334,6 +7334,12 @@ Admission DeviceImpl::makeCommitted(BudgetImpl* b, Commit& c) {
     return out;
 }
 
+// TRIAL: one chunk of scratch and one of textures for all frames, whose work the queue runs one after another.
+static std::mutex sharedM;
+static std::map<uint64_t, bool> sharedIds;
+static Allocation sharedChunk[4];
+static bool isShared(uint64_t id) { std::lock_guard l(sharedM); return sharedIds.contains(id); }
+
 std::shared_ptr<FrameImpl> DeviceImpl::finishCommit(Commit& c) {
     // What can throw (each arena's free list) is built before anything moves: a throw leaves the commit whole, the
     // frame still the commit's, for its caller to undo. The moves below cannot throw (the arenas were reserved).
@@ -7348,6 +7354,29 @@ std::shared_ptr<FrameImpl> DeviceImpl::finishCommit(Commit& c) {
     }
     for (int k = 0; k < 4; ++k)
         if (c.parts[k]) c.frame->arenas.push_back(std::move(built[k]));
+    static const bool shared = std::getenv("SHARE");
+    if (shared)
+        for (int k : {0, 3}) {
+            const uint64_t asked = k ? c.frame->asked_[3] : c.frame->asked_[0];
+            if (!asked) continue;
+            const uint64_t size = framepool::chunkSize(asked);
+            std::lock_guard l(sharedM);
+            Allocation& have = sharedChunk[k];
+            if (have.bytes < size) {
+                Allocation made;
+                if (!backend_->allocate(MemKind(k), size, made)) std::abort();
+                made.kind = MemKind(k);
+                countBackendAlloc(MemKind(k));
+                have = made;
+                sharedIds[made.id] = true;
+                if (std::getenv("PQ_MEM")) std::fprintf(stderr, "PQSHARED kind %d %.1f MB\n", k, size / 1e6);
+            }
+            Arena a;
+            a.alloc = have;
+            a.alloc.speculative = false;
+            a.free[0] = have.bytes;
+            c.frame->arenas.push_back(std::move(a));
+        }
     return std::move(c.frame);
 }
 
