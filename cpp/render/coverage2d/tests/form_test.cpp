@@ -488,37 +488,50 @@ TEST(Form, TornBordersRunAlongStrokes) {
     }
 }
 
-// Where strokes meet, a pixel shows how much of it each takes: a picture is the mean of one drawn four times as large.
+// Where strokes meet, a pixel shows how much of it each takes: a picture is the mean of one drawn four times as large. Those
+// of strokes with numbers, of ones that only their middles tell apart, under a far lamp, and of ones smaller than a pixel.
 TEST(Form, TornBordersHaveNoStairs) {
   Resources r;
-  scene::FormLight l;
-  l.stops = list_of({1, 1, 1, 1}, {0, 0, 0, 1}), l.lamp = {150, 20, 90}, l.at = .6, l.softness = .3, l.grain = .9;
-  FormUse f;
-  f.form = scene::make_form(0, {capsule({70, 60, 0, 50}, {90, 62, 0, 46})}), f.lights = {l}, f.base = {0, 0, 0, 1};
-  f.stroke_share = .5, f.torn = 1, Marks::put(f, r, 1);
-  const auto shot = shoot(lit(f), r.resources());
-  double off = 0, spread = 0;
-  size_t count = 0;
-  for (int j = 0; j < 4; ++j)
-    for (int i = 0; i < 4; ++i) {
-      auto g = f;
-      Marks::put(g, r, 4);
-      g.place = {4, 0, 0, 4, -double(W) * i, -double(H) * j}, g.strokes_place[4] = -double(W) * i, g.strokes_place[5] = -double(H) * j;
-      const auto part = shoot(lit(g), r.resources());
-      for (int y = 0; y < H / 4; ++y)
-        for (int x = 0; x < W / 4; ++x) {
-          const int X = i * W / 4 + x, Y = j * H / 4 + y;
-          if (std::hypot(X - 80, Y - 60) > 42) continue;
-          double mean = 0;
-          for (int b = 0; b < 4; ++b)
-            for (int a = 0; a < 4; ++a) mean += red(part, 4 * x + a, 4 * y + b) / 16;
-          if (mean < .03 || mean > .97) continue;
-          off += std::pow(red(shot, X, Y) - mean, 2), spread += std::pow(std::round(mean) - mean, 2), ++count;
-        }
+  for (const int kind : {0, 1, 2, 3}) {
+    const double size = kind == 2 ? 1 / 16. : 1;
+    FormUse f;
+    f.form = scene::make_form(0, {capsule({70, 60, 0, 50}, {90, 62, 0, 46})}), f.base = {0, 0, 0, 1};
+    if (kind == 3) {
+      f = shaded({capsule({80, 60, -300, 310}, {80, 60, -300, 310})}, {.3, .1, 1}, true, {{scene::make_form(0, {capsule({60, 50, 35, 14}, {100, 66, 35, 18})}), {1, 0, 0, 1, 0, 0}, 0, 1}});
+      f.shadow_softness = 12;
+    } else {
+      scene::FormLight l;
+      l.stops = list_of({1, 1, 1, 1}, {0, 0, 0, 1}), l.at = .6, l.softness = .3, l.grain = kind == 1 ? 0 : .9;
+      l.lamp = {150, 20, 90};
+      if (kind == 1) l.far = true, l.lamp = {.6, -.3, .74};
+      f.lights = {l};
     }
-  EXPECT_GT(count, 200u);
-  // Drawn with one or the other it would be `spread`.
-  EXPECT_LT(std::sqrt(off / double(count)), .6 * std::sqrt(spread / double(count))) << std::sqrt(off / double(count)) << ' ' << std::sqrt(spread / double(count));
+    f.stroke_share = .5, f.torn = 1, Marks::put(f, r, size);
+    f.strokes_u = f.strokes_v = schema::Spread::Repeat;
+    const auto shot = shoot(lit(f), r.resources());
+    double off = 0, spread = 0;
+    size_t count = 0;
+    for (int j = 0; j < 4; ++j)
+      for (int i = 0; i < 4; ++i) {
+        auto g = f;
+        Marks::put(g, r, 4 * size);
+        g.place = {4, 0, 0, 4, -double(W) * i, -double(H) * j}, g.strokes_place[4] = -double(W) * i, g.strokes_place[5] = -double(H) * j;
+        const auto part = shoot(lit(g), r.resources());
+        for (int y = 0; y < H / 4; ++y)
+          for (int x = 0; x < W / 4; ++x) {
+            const int X = i * W / 4 + x, Y = j * H / 4 + y;
+            if (std::hypot(X - 80, Y - 60) > 42) continue;
+            double mean = 0;
+            for (int b = 0; b < 4; ++b)
+              for (int a = 0; a < 4; ++a) mean += red(part, 4 * x + a, 4 * y + b) / 16;
+            if (mean < .03 || mean > .97) continue;
+            off += std::pow(red(shot, X, Y) - mean, 2), spread += std::pow(std::round(mean) - mean, 2), ++count;
+          }
+      }
+    EXPECT_GT(count, 150u) << kind;
+    // Drawn with one or the other it would be `spread`.
+    EXPECT_LT(std::sqrt(off / double(count)), .6 * std::sqrt(spread / double(count))) << kind << ": " << std::sqrt(off / double(count)) << ' ' << std::sqrt(spread / double(count)) << ' ' << count;
+  }
 }
 
 // As a shadow goes over the strokes, each darkens once and brightens once.

@@ -200,6 +200,8 @@
 #define FORM_CAST 48      // of their shadow: 1 / its softness; what is left where the way is none, and what a unit of it takes; how high its places are lifted
 #define FORM_TORN 52      // how torn its borders are
 #define FORM_TORN_PER 53  // 1 / what a border then keeps of its width; 0: not torn
+#define FORM_WAY_WIDE 54  // FORM_WAY's, as one number: a unit of red is that many pixels of the frame that its picture lies in
+#define FORM_CAST_PIXEL 55  // how much of a shadow's edge lies in one of the output's pixels
 // A piece.
 #define PIECE_WORDS 16
 #define PIECE_FROM 0      // the first mark: x, y, z, r. A picture: whole, its place in fours of words, -, the height of 0, and what 1 adds

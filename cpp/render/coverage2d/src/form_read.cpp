@@ -177,13 +177,15 @@ C4 form_at(const PlacedForm& form, std::span<const PlacedPicture> pictures, uint
   float sx_ = x, sy_ = y, sz = own.h;  // where shadows are read
   float nx = -(own.x * per), ny = -(own.y * per), nz = per, grain = 0, kept = 1;
   const float torn = real(FORM_TORN), torn_per = real(FORM_TORN_PER);
-  float mixed = 0;  // how far the hairs of the strokes in the pixel are apart, for what is torn
+  // For what is torn, of the strokes in the pixel: how far their hairs are apart, and their middles, in pixels and one.
+  float mixed = 0, middles = 0, apart = 1;
   if (w[FORM_STROKES]) {
     const PlacedPicture& strokes = pictures[(w[FORM_STROKES] - 1) / (PICTURE_WORDS / 4)];
-    F4 s;
+    std::array<float, 5> s;
     if (torn_per != 0.f) {
       s = image_spread(strokes, at_rest.x, at_rest.y);
       const float square = std::max(s[3] - s[2] * s[2], 0.f);
+      middles = (9.f * (real(FORM_WAY_WIDE) * real(FORM_WAY_WIDE))) * std::max(s[4] - (s[0] * s[0] + s[1] * s[1]), 0.f);
       mixed = 3.f * (square * inverse_root(square + 0x1p-60f));
     } else {
       const C4 c4 = image_at(strokes, {1, 1, 1, 1}, at_rest.x, at_rest.y);
@@ -195,6 +197,7 @@ C4 form_at(const PlacedForm& form, std::span<const PlacedPicture> pictures, uint
     // Back through the net to the output's pixels.
     const float det = turn[0] * turn[3] - turn[1] * turn[2], size = std::fabs(det);
     if (size > 0x1p-20f) {
+      if (torn_per != 0.f) apart = length(1.f, (middles * inverse_root(middles + 0x1p-60f)) * inverse_root(size));
       const float by = det < 0.f ? -inverse(size) : inverse(size), far = real(FORM_FAR);
       const float sx = std::clamp((gx * turn[3] - gy * turn[2]) * by, -far, far), sy = std::clamp((gy * turn[0] - gx * turn[1]) * by, -far, far);
       const float mx = real(FORM_TURN) * sx + real(FORM_TURN + 2) * sy, my = real(FORM_TURN + 1) * sx + real(FORM_TURN + 3) * sy;
@@ -214,6 +217,7 @@ C4 form_at(const PlacedForm& form, std::span<const PlacedPicture> pictures, uint
     sum[3] = own_colour.alpha;
     for (size_t i = 0; i < 3; ++i) sum[i] = own_colour.times(real(FORM_SHADE + i), real(FORM_SHADE + 3), i) * own_colour.alpha;
   }
+  const float turns = torn_per != 0.f ? 1.f : kept;  // what is torn has the form's own slope between its strokes
   uint32_t cast = 0;  // the cells that `taken` is by
   float taken = 0, there = 1;
   for (uint32_t k = 0; k < w[FORM_COUNT]; ++k) {
@@ -236,16 +240,16 @@ C4 form_at(const PlacedForm& form, std::span<const PlacedPicture> pictures, uint
       }
       float takes = taken;
       if (torn_per != 0.f) {
-        const float t = std::min(taken * inverse(there), 1.f) - .5f, rough = (torn * v(LIGHT_GRAIN)) * (1.f - (4.f * t) * t);
-        const float per_wide = std::max(std::min(torn_per, inverse(std::fabs(rough) * mixed + 0x1p-20f)), 1.f);
+        const float t = std::min(taken * inverse(there), 1.f) - .5f, room = 1.f - (4.f * t) * t, rough = (torn * v(LIGHT_GRAIN)) * room;
+        const float per_wide = std::max(std::min(torn_per, inverse(length((real(FORM_CAST_PIXEL) * apart) * room, rough * mixed) + 0x1p-20f)), 1.f);
         takes = there * std::clamp((t + rough * grain) * per_wide + .5f, 0.f, 1.f);
       }
       share = share * (1.f - v(LIGHT_SHADOWED) * takes);
     }
     if (!(share > 0.f)) continue;
     const float q = (nx * lx + ny * ly) + nz * lz, q0 = (-(own.x * per) * lx + -(own.y * per) * ly) + per * lz;
-    const float gx = q * (near * (lx + own.x * lz)) - kept * (per * (own.xx * lx + own.xy * ly) + bx * q0);
-    const float gy = q * (near * (ly + own.y * lz)) - kept * (per * (own.xy * lx + own.yy * ly) + by * q0);
+    const float gx = q * (near * (lx + own.x * lz)) - turns * (per * (own.xx * lx + own.xy * ly) + bx * q0);
+    const float gy = q * (near * (ly + own.y * lz)) - turns * (per * (own.xy * lx + own.yy * ly) + by * q0);
     const float slope = length(real(FORM_TURN) * gx + real(FORM_TURN + 1) * gy, real(FORM_TURN + 2) * gx + real(FORM_TURN + 3) * gy);
     const float edge = inverse(std::max(std::max(v(LIGHT_SOFTNESS), 0.f), std::max(slope * 0x1p-10f, 0x1p-20f)));
     const ColourList& colours = *form.lists[k];
@@ -253,7 +257,7 @@ C4 form_at(const PlacedForm& form, std::span<const PlacedPicture> pictures, uint
     float t = std::clamp((v(LIGHT_AT) - q) * edge, -0x1p20f, 0x1p20f), wide = slope * edge, rough = v(LIGHT_GRAIN) * grain;
     if (torn_per != 0.f) {
       const float some = v(LIGHT_GRAIN) * std::max(1.f - (4.f * t) * t, 0.f);
-      t = (t + some * grain) * torn_per, wide = length(wide, some * mixed) * torn_per, rough = 0;
+      t = (t + some * grain) * torn_per, wide = length(wide * apart, some * mixed) * torn_per, rough = 0;
     }
     F4 one = edge_colour(list, {v(LIGHT_PER), v(LIGHT_START), v(LIGHT_PLAIN)}, t, wide, rough);
     if (l[LIGHT_WHAT] & LIGHT_ON_BASE)  // as far as what it lies on covers, whose alpha stays
