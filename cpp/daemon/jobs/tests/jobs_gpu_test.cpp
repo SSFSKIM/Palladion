@@ -544,6 +544,8 @@ std::vector<std::uint8_t> lit_by_a_panel() {
   p.base(mesh, P::Scale, et::constant({3, 3, 1}));
   p.base(panel, P::Translation, et::constant({0, 0, 5}));
   p.base(panel, P::Power, et::constant({900}));
+  auto& of = *p.pkg->composition->nodes[panel]->kind.AsLight();
+  of.width = of.height = 1;
   ir::Diagnostics d;
   std::optional<ir::BuiltPackage> built = ir::build_package(p.wire(), d);
   if (!built) throw std::runtime_error("the test package does not build: " + et::messages(d));

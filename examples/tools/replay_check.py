@@ -245,7 +245,7 @@ def pack_frames(render: Path, m: dict, out: Path, threads: int | None = None) ->
                 at += len(ent)
             listed.append(entry)
     manifest = {"format": XB_FORMAT, "codec": XB_CODEC, "count": len(frames), "device": m["device"],
-                "width": m["width"], "height": m["height"], "frames": listed}
+                "width": m["width"], "height": m["height"], "undrawn": m.get("undrawn", []), "frames": listed}
     (out / "frames.json").write_text(json.dumps(manifest, indent=1) + "\n")
     return manifest
 

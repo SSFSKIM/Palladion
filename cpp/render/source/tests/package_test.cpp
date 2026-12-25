@@ -757,7 +757,12 @@ std::shared_ptr<const scene::OpenedScene> flat_scene(bool over_a_mesh = false, b
   const auto span = p.frames(10);
   p.t().root = span;
   if (over_a_mesh) p.camera(), p.mesh(0);
-  if (by_a_panel) p.base(p.light(0, schema::LightKind::Rectangle), PropertyId::Power, constant({900}));
+  if (by_a_panel) {
+    const auto panel = p.light(0, schema::LightKind::Rectangle);
+    auto& of = *p.pkg->composition->nodes[panel]->kind.AsLight();
+    of.width = of.height = 1;
+    p.base(panel, PropertyId::Power, constant({900}));
+  }
   const auto still = p.path(0, eval::test::unit_square()), moving = p.path(0, eval::test::unit_square());
   p.base(still, PropertyId::StrokeWidth, constant({.1}));
   p.base(moving, PropertyId::StrokeWidth, constant({.2}));
