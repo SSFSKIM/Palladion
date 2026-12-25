@@ -51,9 +51,9 @@ struct MirrorFrame {
     float reach;       // metres: what stands further off takes nothing of a fill
     uint lit;          // SurfaceCamera and what follows it,
     uint lamps, kinds; // how many of them, and Lit's
+    uint lights;       // which lamps light what (light/reach.slang); 0: every one all
     uint2 casts;       // LampShares::where
     uint stands;       // a word a draw, whose bits are the lamps that stand in it: it isn't in their way; 0: none does
-    uint lights;       // which lamps light what (light/reach.slang); 0: every one all
     uint takes;        // Takes; 0: nothing is translucent
     uint things;       // three words a draw: the number of its first triangle (shade.slang), or 0 and where, from here, the Chunk
                        // of a copied one is; and where the draws of a structure that begins with it are, the second first
@@ -66,6 +66,7 @@ struct MirrorFrame {
     float turns;       // csOver takes a neighbour whose normal differs by less than this much of the lobe's width
     float found;       // csFind a pixel of a record, whose way differs by less than so much of it
     float bent, dulls; // how much a lamp's highlight on a thing met is widened: by the thing's own bend, and by the lobes before
+    float pad;
     float4 trying;
 };
 // What a pass reads by address and handle, one row a pass; mirror.cpp's MirrorTable.
@@ -812,7 +813,7 @@ bool asideAt(SurfaceCamera v, Told* of, int2 q, Sought s, out float3 aside, out 
     const float3 at = placeOf(v, q, o.depth), eye = normalize(v.perspective != 0.0 ? v.origin - at : -v.ahead), normal = fromOctahedral(o.normal, 16);
     const float its = unpackHalf2(o.heard.near).x, near = s.near < 0.0 ? its : s.near;
     aside = (at - s.position) * near + (2.0 * dot(eye, normal) * normal - eye) - s.way;
-    apart = length(at - s.position) * (its - near);
+    apart = length(at - s.position) * max(abs(its - near) - g.frame->trying.w * max(its, near), 0.0);
     return true;
 }
 // What it changes by to the next pixel that way, as the side has it where it changes less: on the other an edge may lie.
@@ -940,7 +941,7 @@ void csOver(uint3 group : SV_GroupID, uint3 thread : SV_GroupThreadID) {
         const float grey = unpackHalf2(o.other.y).y, unsure = g.frame->trying.x * g.frame->trying.x * (off2.x + off2.y) + 1e-12;
         float4 other = 0.0;
         float2 near = 0.0;
-        float sum = 0.0, squares = 0.0, errors = 0.0;
+        float sum = 0.0, squares = 0.0, errors = 0.0, together = 0.0;
         static const float spread[3] = { .375, .25, .0625 };
         for (int y = -2; y <= 2; ++y)
             for (int x = -2; x <= 2; ++x) {
@@ -961,9 +962,9 @@ void csOver(uint3 group : SV_GroupID, uint3 thread : SV_GroupThreadID) {
                 if (base < 1e-4) continue;
                 const float count = unpackHalf2(k.off).y, e = unpackHalf2(k.off).x, w = base * count;
                 other += fromHalves(k.other) * w, near += unpackHalf2(k.near) * w;
-                errors += e * e * w * w, sum += w, squares += w * w / max(count, 1e-3);
+                errors += e * e * w * w, together += e * e * w, sum += w, squares += w * w / max(count, 1e-3);
             }
-        if (sum > 0.0) o.other = halves(other / sum), o.near = packHalf2(near.x / sum, near.y / sum), o.off = packHalf2(sqrt(errors) / sum, sum * sum / squares);
+        if (sum > 0.0) o.other = halves(other / sum), o.near = packHalf2(near.x / sum, near.y / sum), o.off = packHalf2(sqrt(float(g.pass) < g.frame->trying.z ? together / sum : errors / (sum * sum)), sum * sum / squares);
     }
     if (g.pass != 4u) (g.kept + (g.pass + 1u & 1u) * all.x * all.y)[here] = o;
     else keep(p, kFirstSurface, float4(fromHalves(o.other).xyz, own.x)), table()->near.Store(int2(p), unpackHalf2(o.near).y);
