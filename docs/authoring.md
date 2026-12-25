@@ -450,7 +450,7 @@ P.run(scene)
 - **Every number is its own**, in `.animate.set(...)` as in `lamp.set(strength=1 + .1*X.sin(9*P.time()))`, which flickers. It moves, fades and is copied as a dot is. A lamp is no shape: from one to another it is `P.FadeTransform(a, b)`.
 - **It casts shadows**, softer the larger it is; `casts_shadows=False` takes them away, for the whole film. `P.Scene(fill_light=0)` leaves out the little light from all round.
 - **A highlight where you want it:** `glint.mirror_in(door, at=point, distance=4)` stands a panel where the camera sees it in the door at that point, as in a mirror; `glint.always.mirror_in(...)` keeps it there while camera and door move. It throws no shadows then unless it says `casts_shadows=True`, for the place is often below the floor.
-- **A drawing beside solids** is lit by the same lamp: `fox.set_light(key)` ([below](#light-on-a-drawing)).
+- **A drawing beside solids** is lit by the same lamp, from where the camera sees it: `scene.add(key)`, and `fox.set_light(key)` ([below](#light-on-a-drawing)). A lamp that is only given to the drawing and not added stands in the picture, x to the right and y up, as in a scene of drawings.
 
 ### Thousands of one thing
 

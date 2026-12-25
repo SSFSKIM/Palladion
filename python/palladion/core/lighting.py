@@ -447,6 +447,12 @@ def _rows_of(order: list[tuple[N.Node, int]], n: N.Node, parent: int, copied: li
     return copied[parent] if parent >= 0 else None
 
 
+def _in(above: np.ndarray | None, place: np.ndarray) -> np.ndarray:
+    if above is None:  # nobody can say yet where it stands
+        raise _Unknown
+    return above @ place
+
+
 def _seen(order: list[tuple[N.Node, int]]) -> tuple[np.ndarray, float]:
     """The middle and the size, from there to the rim, of the lit surfaces that the first camera has in its picture as the
     scene starts: of all of them where none is, or where the authored values do not say what it sees. One that they do not
@@ -457,7 +463,7 @@ def _seen(order: list[tuple[N.Node, int]]) -> tuple[np.ndarray, float]:
         above = inherited[parent] if parent >= 0 else (0, 0)
         inherited.append((n.embedding or above[0], n.domain or above[1]))
         try:
-            place = start.placed(n) if parent < 0 else places[parent] @ start.placed(n)
+            place = start.placed(n) if parent < 0 else _in(places[parent], start.placed(n))
         except (_Unknown, RecursionError, TypeError):
             place = None
         places.append(place)
@@ -533,7 +539,7 @@ def surfaces(order: list[tuple[N.Node, int]]) -> tuple[tuple[float, float, float
                 place = start.placed(n)
             except (_Unknown, RecursionError, TypeError):
                 pass
-            place = place if parent < 0 else places[parent] @ place
+            place = place if parent < 0 else _in(places[parent], place)
         except (_Unknown, RecursionError, TypeError):
             place = None
         places.append(place)

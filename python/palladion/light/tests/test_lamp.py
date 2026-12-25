@@ -21,6 +21,7 @@ from palladion.core import nodes as N
 from palladion.core.scene import SceneInvalid
 from palladion.ir import container
 from palladion.ir import schema_fb as fb
+from palladion.ir.diagnostics import DiagnosticError
 from palladion.rate import linear
 
 RECTANGLE, SUN, FILL = fb.LightKind.Rectangle, fb.LightKind.Directional, fb.LightKind.Fill
@@ -368,8 +369,11 @@ def test_numbers_turn_a_sun(film) -> None:
 
 
 def test_a_panel_is_turned_by_its_aim() -> None:
-    with pytest.raises(NotImplementedError, match="aim_at"):
-        P.Lamp((0, 0, 4), size=(2, 1)).rotate(.3)
+    panel = P.Lamp((0, 0, 4), size=(2, 1))
+    for turned in (lambda: panel.rotate(.3), lambda: panel.animate.rotate(.3), lambda: P.Rotate(panel, .3), lambda: P.Rotating(panel, axis=P.RIGHT)):
+        with pytest.raises(NotImplementedError, match="aim_at"):
+            turned()
+    P.Rotate(panel, .3, about_point=(0, 0, 0)), P.Rotate(P.Lamp(direction=(1, 0, 0)), .3)
 
 
 def test_its_light_goes_up_and_down_with_it(film) -> None:
@@ -461,71 +465,44 @@ def test_a_frame_built_alone_is_lit_as_in_the_film() -> None:
         assert kinds(s, at=Fraction(at)).count(fb.NodeKind.Light) in (2, 3)
 
 
-@pytest.mark.parametrize("seed", range(12))
-def test_any_scene_of_moves_lights_as_worked_out(film, seed) -> None:
-    """Lamps and what they shine at, alone and in groups that hold one another, moved, turned and sized as a play and at a
-    line of its own, against the same moves done to the numbers."""
-    rng = np.random.default_rng(seed)
-    some = lambda by=2.: tuple(map(float, rng.uniform(-by, by, 3)))  # noqa: E731
-    ball, target, at, to = P.Sphere(radius=.2), P.Sphere(radius=.2), np.array(some()), np.array(some())
-    ball.move_to(at), target.move_to(to)
-    place, way, sides = np.array(some()) + (0, 0, 6), np.array(some()), rng.uniform(.3, 2, 2)
-    kinds = rng.integers(0, 3)
-    panel = P.Lamp(tuple(place), size=tuple(sides), aim=(ball, tuple(at), target)[kinds])
-    sun = P.Lamp(direction=tuple(way))
-    now = {"ball": at, "target": to, "panel": place, "sun": way}
-    inner = P.Group(panel, ball)
-    outer = P.Group(inner, sun)
-    of = [(panel, ("panel",)), (ball, ("ball",)), (target, ("target",)), (sun, ("sun",)), (inner, ("panel", "ball")),
-          (outer, ("panel", "ball", "sun")), (outer, ("panel", "ball", "sun"))]
-    shone = tuple(at)
-    grown = 1.0
+def test_its_direction_and_size_are_those_it_lights_with(film) -> None:
+    from palladion import expr as X
 
-    def change(plain: bool):
-        nonlocal grown
-        thing, names = of[rng.integers(len(of))]
-        do, about = rng.integers(3), some()
-        if do == 0:
-            v = some()
-            A, b, call = np.eye(3), np.array(v), lambda x: x.shift(v)
-        elif do == 1:
-            angle, axis = float(rng.uniform(-2, 2)), np.array(some())
-            axis /= np.linalg.norm(axis)
-            K = np.array([[0, -axis[2], axis[1]], [axis[2], 0, -axis[0]], [-axis[1], axis[0], 0]])
-            A = np.eye(3) + math.sin(angle) * K + (1 - math.cos(angle)) * K @ K
-            b, call = about - A @ about, lambda x: x.rotate(angle, axis=axis, about_point=about)
-        else:
-            k = float(rng.uniform(.6, 1.6))
-            A, b, call = k * np.eye(3), np.array(about) * (1 - k), lambda x: x.scale(k, about_point=about)
-            grown *= k if "panel" in names else 1
-        for name in names:
-            now[name] = A @ now[name] + (0 if name == "sun" else b)
-        return call(thing) if plain else call(thing.animate(run_time=.5))
-
-    for _ in range(rng.integers(0, 4)):
-        change(True)
-    s = scene_of(target, outer)
-    first = {k: v.copy() for k, v in now.items()} | {"grown": grown}
-    want = []
+    panel, sun, mark = P.Lamp((0, 0, 4), size=(2, 1), aim=(0, 0, 0)), P.Lamp(direction=(1, 0, 0)), P.Sphere(radius=.1)
+    mark.move_to(sun.direction)
+    s = scene_of(mark, panel, sun)
+    s.play(sun.animate(rate_func=linear).rotate(np.pi / 2), panel.animate(rate_func=linear).scale(2))
+    sun.direction, panel.size = (1, 0, 0), (3, 1)
+    s.play(sun.animate(rate_func=linear).rotate(np.pi / 2, axis=P.DOWN).set(direction=(0, 1, 0)), panel.animate(rate_func=linear).set(size=(1, 1)))
     s.wait(.25)
-    for _ in range(4):
-        if rng.random() < .7:
-            s.play(change(False))
-        else:
-            change(True)
-            s.wait(.5)
-        s.wait(.25)
-        want.append(({k: v.copy() for k, v in now.items()}, grown))
+    sun.set(direction=(0, X.sin(P.time()), X.cos(P.time())))
+    s.wait(.5)
     f = film(s)
-    aim = lambda have: (have["ball"], np.array(shone), have["target"])[kinds]  # noqa: E731
-    a, b = f.lights(0)
-    close(a.lux(aim(first)), 4, 3e-2)
-    for k, (have, larger) in enumerate(want):
-        panel_, sun_ = f.lights(3 * k + 3)
-        z = have["panel"] - aim(have)
-        close(panel_.at, have["panel"]), close(panel_.way, -z / np.linalg.norm(z)), close(panel_.across[2], 0)
-        close(panel_.size, sides * larger), close(panel_.power, a.power), close(sun_.illuminance, 4)
-        close(sun_.way, -have["sun"] / np.linalg.norm(have["sun"]))
+    node, = (str(n["id"]) for n in f.ev.nodes if n["kind"]["type"] == "Surface")
+    half = math.sqrt(.5)
+    for frame, way, size in ((0, (1, 0, 0), (2, 1)), (2, (half, half, 0), (3, 1.5)), (4, (1, 0, 0), (3, 1)), (6, None, (2, 1)), (8, (0, 1, 0), (1, 1)),
+                             (10, (0, math.sin(2.5), math.cos(2.5)), (1, 1))):
+        close(f.lights(frame)[0].size, size)
+        if way is not None:
+            close(f.lights(frame)[1].way, -np.array(way)), close([float.fromhex(v) for v in f.ev.frames[frame][node]["world"]][12:15], way)
+
+
+def test_a_group_of_lamps_is_sized_about_its_middle_wherever_its_sun_was_put(film) -> None:
+    panel, sun = P.Lamp((0, 0, 4), size=(1, 1), aim=(0, 0, 0)), P.Lamp(direction=(1, 0, 1)).shift((0, 0, -2))
+    s = scene_of(P.Box(), panel, sun)
+    s.wait(.25)
+    P.Group(panel, sun).scale(2)
+    s.wait(.25)
+    for _ in range(2):  # a second package of the scene has it so too
+        close(film(s).lights(1)[0].at, (0, 0, 7), 1e-4)
+
+
+def test_a_sun_that_is_shrunk_to_nothing_shines_from_where_it_did(film) -> None:
+    ball, sun = P.Sphere(), P.Lamp(direction=(1, 0, 1))
+    s = scene_of(P.Box(9, 9, .1))
+    s.play(P.GrowFromCenter(P.Group(ball, sun), rate_func=linear))
+    f = film(s)
+    close([f.light(k).way for k in range(4)], [(-math.sqrt(.5), 0, -math.sqrt(.5))] * 4)
 
 
 def test_a_lamp_in_a_layer_goes_as_it_does(film) -> None:
@@ -709,6 +686,35 @@ def test_seen_in_a_ball_and_on_a_box_at_a_point(film) -> None:
         panel.mirror_in(P.Square())
     for thing in (ball, box):  # as the refusals and the docstring say it
         panel.mirror_in(thing, at=thing.get_zenith())
+
+
+def test_seen_in_a_thing_as_it_stands_at_the_line(film) -> None:
+    """After plays, by a lamp that is not on the scene yet, and one that is."""
+    s, (body, other) = shot(), (P.Dodecahedron(1) for _ in range(2))
+    face, spot, normal = side(body, (0, -.3, 1))
+    s.add(body, other.shift((0, 0, -4)), kept := P.Lamp((0, 0, 9), size=(1, 1)))
+    s.play(body.animate.rotate(np.pi / 2).shift((1, 0, 1)))
+    panel, sun = P.Lamp((0, 0, 9), size=(1, 1)).mirror_in(face, distance=3), P.Lamp(direction=(0, 0, 1)).mirror_in(face)
+    kept.mirror_in(face, distance=2)
+    s.add(panel, sun)
+    s.wait(.25)
+    s.play(s.camera.animate.orbit(.3, .1))
+    with pytest.raises(DiagnosticError, match=r"moved it.*always\.mirror_in"):
+        P.Lamp((0, 0, 9), size=(1, 1)).mirror_in(face)
+    later = P.Lamp((0, 0, 9), size=(1, 1))
+    later.always.mirror_in(face, distance=3)
+    s.add(later)
+    kept.mirror_in(face, distance=2)
+    s.wait(.25)
+    R = np.array([[0, -1, 0], [1, 0, 0], [0, 0, 1]])
+    spot, normal = R @ spot + (1, 0, 1), R @ normal
+    f = film(s)
+    first, second, third = f.lights(4)[:3]
+    close(np.linalg.norm(first.at - spot), 2), close(np.linalg.norm(second.at - spot), 3)
+    for x in (first, second, third):
+        mirrored(f, 4, x, spot, normal)
+    first, _, _, last = f.lights(9)
+    close(np.linalg.norm(last.at - spot), 3), mirrored(f, 9, last, spot, normal), mirrored(f, 9, first, spot, normal)
 
 
 def test_a_highlight_comes_from_below_the_floor_too(film) -> None:

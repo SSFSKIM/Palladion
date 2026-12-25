@@ -7,10 +7,12 @@ import numpy as np
 
 from palladion import expr as X
 from palladion.core import Camera, Surface, lighting
+from palladion.ir.diagnostics import DiagnosticError
 from palladion.mobject import at_line
 from palladion.mobject.frame import add, mul
 from palladion.mobject.handle import Mobject
 from palladion.mobject.values import as_point, is_expr, point
+from palladion.rig import reads
 
 
 def _dot(a, b):
@@ -23,17 +25,34 @@ def _unit(v) -> list:
     return [c / size for c in v]
 
 
-def world(node) -> np.ndarray:
-    """Where a node stands as it was given: 4 x 4 numbers."""
-    start, m = lighting._Start(), np.eye(4)
-    while node is not None:
-        m, node = start.placed(node) @ m, node.parent
-    return m
+class _Now(lighting._Start):
+    """What a node's properties are at this line of the script, after the plays before it."""
+
+    def __init__(self, what: str):
+        super().__init__()
+        self.what = what
+
+    def component(self, node, prop: int, k: int) -> np.float64:
+        v = node.base(node.property_names()[prop])
+        try:
+            return np.float64(reads.now(v[k] if isinstance(v, tuple) else v, self.what))
+        except NotImplementedError as e:
+            raise _unknown(str(e)) from None
 
 
-def _numbers(what: str, node):
+def _unknown(why: str) -> DiagnosticError:
+    """What only the film knows: for a lamp on the scene it is then taken from there (`at_line`)."""
+    return DiagnosticError("PLAY_READ_UNKNOWN", f"mirror_in: {why}", *X.call_site(),
+                           fix="`lamp.always.mirror_in(...)` puts the lamp there, and keeps it there.")
+
+
+def _numbers(what: str, node) -> np.ndarray:
+    """Where a node stands at this line: 4 x 4 numbers."""
+    now, m = lighting._Start() if at_line.script() is None else _Now(what), np.eye(4)
     try:
-        return world(node)
+        while node is not None:
+            m, node = now.placed(node) @ m, node.parent
+        return m
     except (lighting._Unknown, RecursionError):
         raise ValueError(f"mirror_in: {what} follows a value, and the lamp is put there once: `lamp.always.mirror_in(...)` keeps it "
                          "there") from None
@@ -61,9 +80,23 @@ def camera_node(camera) -> Camera:
 def _eye(node, how: str) -> list:
     if how != "numbers":
         return [node.read_world(k, captured=how == "captured") for k in (12, 13, 14)]
-    at = _numbers("the camera", node)[:3, 3]
+    try:
+        at = _numbers("the camera", node)[:3, 3]
+    except DiagnosticError:
+        raise _unknown("where the camera is once a play has moved it, only the film knows.") from None
     handle = node.__dict__.get("_palladion_camera")
     return [float(v) for v in (at if handle is None else handle._before(at))]
+
+
+def _stood(thing):
+    """`thing` as it stands at this line."""
+    state = at_line.script()
+    return thing if state is None else state.copy_for(thing, "mirror_in")
+
+
+def _its_node(thing, now, node):
+    """The node of `thing` that `node` is in `now`, which stands for it."""
+    return node if now is thing else next(real for (real, *_), (shown, *_) in zip(_faces(thing), _faces(now), strict=True) if shown is node)
 
 
 def _faces(thing) -> list:
@@ -107,11 +140,9 @@ def _flat(thing) -> tuple | None:
     return node, ((a + b + c) / 3 * area[:, None]).sum(0) / area.sum(), big
 
 
-def _where(thing, at) -> tuple:
-    """The node of `thing` that the way from its middle through the point `at` leaves last, where, and which way it faces there."""
-    state, now = at_line.script(), thing
-    if state is not None:
-        now = state.state(thing)
+def _where(thing, now, at) -> tuple:
+    """The node of `now`, `thing` as it stands, that the way from its middle through the point `at` leaves last, where, and which
+    way it faces there."""
     middle = np.asarray(thing.get_center(), float)
     way = np.asarray(as_point(at, "mirror_in: at="), float) - middle
     if not np.linalg.norm(way) > 0:
@@ -141,10 +172,7 @@ def _where(thing, at) -> tuple:
             best = t[i], n, share @ of, facing / np.linalg.norm(facing)
     if best is None:
         raise ValueError(f"mirror_in: the way from the middle of {thing!r} through at={tuple(np.round(np.asarray(at, float), 3))} meets none of it")
-    _, n, p, facing = best
-    if now is not thing:  # the node of the real one, which stands for the same place in the shape
-        n = next(real for (real, *_), (shown, *_) in zip(_faces(thing), _faces(now), strict=True) if shown is n)
-    return n, p, facing
+    return best[1:]
 
 
 def seen_in(thing: Mobject, at, camera, how: str) -> tuple[list, list]:
@@ -154,7 +182,8 @@ def seen_in(thing: Mobject, at, camera, how: str) -> tuple[list, list]:
     if not isinstance(thing, Mobject):
         raise TypeError(f"mirror_in: a lamp is seen in a solid, `lamp.mirror_in(box, at=box.get_zenith())`, not in {thing!r}")
     node = camera_node(camera)
-    found = _where(thing, at) if at is not None else _flat(thing)
+    now = thing if at is None and how != "numbers" else _stood(thing)
+    found = _where(thing, now, at) if at is not None else _flat(now)
     if found is None:
         raise ValueError(f"mirror_in: {thing!r} is no flat face, and shows a lamp elsewhere at each of its points: say which, "
                          "`lamp.mirror_in(ball, at=ball.get_zenith())`. A polyhedron has its faces by number, `body.faces[3]`")
@@ -162,6 +191,7 @@ def seen_in(thing: Mobject, at, camera, how: str) -> tuple[list, list]:
     if how == "numbers":
         w = [float(v) for v in _numbers(repr(thing), n).T.ravel()]
     else:
+        n = _its_node(thing, now, n)
         w = [n.read_world(k, captured=how == "captured") for k in range(16)]
     p, facing = [float(v) for v in p], [float(v) for v in facing]
     turned = lambda v: [_dot(v, (w[k], w[4 + k], w[8 + k])) for k in range(3)]  # noqa: E731

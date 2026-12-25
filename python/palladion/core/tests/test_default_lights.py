@@ -180,6 +180,16 @@ def test_the_lamps_fit_what_the_camera_first_sees():
     assert set_of(1.0, (0.0, 0.0, 0.0), behind) == one
 
 
+def test_what_stands_by_the_box_of_another_is_lit_as_well():
+    """Where it is only the engine knows: the lamps fit the rest."""
+    s, one, beside = Scene(), surface(), Group(Group(surface()))
+    beside.translation = one.read_box("points", 3), 0.0, 0.0
+    s.add(one, beside)
+    alone = Scene()
+    alone.add(surface())
+    assert [toward(n) for n in lamps(s)] == [toward(n) for n in lamps(alone)]
+
+
 def test_the_key_alone_casts_shadows():
     s = Scene()
     s.add(Camera(), surface())

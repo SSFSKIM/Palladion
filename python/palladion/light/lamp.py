@@ -28,7 +28,7 @@ from palladion.geometry.arc import Dot
 from palladion.mobject import stepping as _stepping
 from palladion.mobject.at_line import FilmHolds
 from palladion.mobject.effects import _number
-from palladion.mobject.frame import add, direction_turn, mul
+from palladion.mobject.frame import add, direction_turn, inverse, linear_of, matmul3, mul
 from palladion.mobject.handle import Mobject, _guard_edit, is_view
 from palladion.mobject.stepping import CALL
 from palladion.mobject.tracker import ValueTracker
@@ -89,7 +89,8 @@ class Lamp(Dot):
       strong (None: as strong everywhere).
 
     `scene.add(lamp)` lights the solids, in the place of the lamps a scene has by itself; `fox.set_light(lamp)` lights a
-    drawing. It is seen by what it lights alone: draw the flame yourself.
+    drawing. In a scene of both, a lamp that is added as well lights the drawing from where the camera sees it; one that is not
+    stands in the picture, x to the right and y up. It is seen by what it lights alone: draw the flame yourself.
 
     `strength=1` lights what it is aimed at, or else the middle of what the camera first sees, as a well exposed picture wants.
     That is measured once, as the lamp comes on, each lamp by itself, and is a power from then on: a lamp that moves away
@@ -101,7 +102,8 @@ class Lamp(Dot):
 
     It is moved, coloured, faded, grouped and copied as a dot is, and its light goes with it. Every number is its own:
     `lamp.strength = 2`, `lamp.set(size=(3, 1))`, `lamp.animate.set(strength=.5)`, `lamp.set(strength=1 + .1 * X.sin(9 * P.time()))`;
-    `lamp.strength` itself is a tracker."""
+    `lamp.strength` itself is a tracker. Its `direction` and `size` are those it lights with, however it was turned and sized
+    before. What draws it with a place of its own, a `P.Layer` or a figure, turns and sizes that further."""
 
     def __init__(self, at=None, *, direction=None, size=None, aim=None, color=None, strength=None, power=None, illuminance=None,
                  front=None, reach=None, angular_size=None, casts_shadows=None, key: str | None = None, **later):
@@ -178,8 +180,8 @@ class Lamp(Dot):
                                        "said so; else None.")
     front = _word("front", "How far a lamp for drawings is before the picture, a tracker.")
     reach = _word("reach", "How far from a lamp for drawings its light is half as strong, a tracker; 0: as strong everywhere.")
-    direction = _word("direction", "Where the light of a lamp far away comes from.")
-    size = _word("size", "A panel's (width, height).")
+    direction = _word("direction", "Where the light of a lamp far away comes from, its own turn included.")
+    size = _word("size", "A panel's (width, height), its own size included.")
     aim = _word("aim", "The point a panel shines at, or None where nobody said one. Set to a point, a value, or an object, which it "
                        "follows.")
     angular_size = _word("angular_size", "How wide a lamp far away looks, in radians, over the whole film.")
@@ -195,7 +197,35 @@ class Lamp(Dot):
         values = () if name == "aim" and not self.__dict__.get("_aimed") else self._values_of(name)
         if name in _UNITS + ("front", "reach"):
             return values[0] if values else None
-        return point([t.value for t in values]) if len(values) == 3 else tuple(t.value for t in values) or None
+        now = [t.value for t in values]
+        if name in ("direction", "size") and now:
+            M, much = self._itself(live=True)
+            now = [mul(much, v) for v in now] if name == "size" else [_over(c, much) for c in _through(M, now)]
+        return point(now) if len(now) == 3 else tuple(now) or None
+
+    def _itself(self, live: bool = False) -> tuple:
+        """What its own node makes of the numbers of its direction and its size: the matrix of the node's turn and stretch, and how
+        many times larger that draws it. As the film has them (`live`, and in a chain, with what that has done so far), else as the
+        script has. Shrunk to nothing it keeps its direction."""
+        node, chain = self.node, self._ops if is_view(self) else ()
+        if not (live or is_view(self)) or _IN_CALL and CALL.get() is not None:
+            M = linear_of(node)
+            much = _larger(M)
+            return (M, much) if is_expr(much) or much else (np.identity(3), 1.0)
+        from palladion.mobject.lowering import _composed
+
+        done = _composed(self)[0] if chain else np.identity(3)
+        done = done if is_expr(k := _larger(done)) or k else np.identity(3)
+        now = _Drawn(node, lambda n, prop: tuple(n.read(prop, k, captured=is_view(self) and self._vs.captured) for k in range(
+            getattr(type(n), prop).components)))
+        if self.far:
+            size = now.current("scale")
+            now.instead["scale"] = tuple(X.where(_dot(size, size) > 0, v, 1.0) for v in size)
+        much = _larger(linear_of(_Drawn(now, rotation=(0.0, 0.0, 0.0, 1.0), angle=0.0)))  # a turn makes nothing larger
+        if not self.far and _even(done):
+            return None, mul(_larger(done), much)
+        M = matmul3(done, linear_of(now))
+        return M, mul(_larger(done), much) if _even(done) else _larger(M)
 
     def _values_of(self, name: str) -> tuple:
         """The trackers of a word: none where this lamp has no such word."""
@@ -229,12 +259,13 @@ class Lamp(Dot):
         if value is trackers[0]:  # `lamp.strength += 1`, which has changed it
             return
         values = self._taken(name, value)
+        if name in ("direction", "size"):  # of which its own turn and size make what is said
+            M, much = self._itself()
+            values = [_over(v, much) for v in values] if name == "size" else _through(inverse(M), [mul(much, v) for v in values])
         if not whole:
             _guard_edit(self)
             if name == "aim":
                 self._aimed = True
-            elif name == "direction":
-                self._lamp.translation = _unit(values)
         for tracker, v in zip(trackers, values, strict=True):
             tracker.set_value(v)
 
@@ -336,16 +367,62 @@ class Lamp(Dot):
         # The numbers turn its direction. The dot goes along unturned, or its node would turn the direction again.
         at = np.asarray(self.get_center(), float) - about
         self._shift_own(point(L @ at - at))
-        v = [t.base for t in self._toward]
-        for tracker, row in zip(self._toward, L, strict=True):
-            tracker.set_value(_dot([float(c) for c in row], v))
-        self._lamp.translation = _unit([t.base for t in self._toward])
+        for tracker, v in zip(self._toward, _through(L, [t.base for t in self._toward]), strict=True):
+            tracker.set_value(v)
 
     def rotate(self, angle, axis=(0.0, 0.0, 1.0), *, about_point=None, about_edge=None) -> Lamp:
-        if self._kind == "panel" and about_point is None and about_edge is None:
-            raise NotImplementedError("a panel faces what it is aimed at: turn it by `lamp.aim_at(point)`; its size=(width, height) says "
-                                      "which side is the long one")
+        if about_point is None and about_edge is None and self._no_turn is not None:
+            raise NotImplementedError(self._no_turn)
         return super().rotate(angle, axis, about_point=about_point, about_edge=about_edge)
+
+    @property
+    def _stands_high(self) -> bool:
+        """Whether its height goes onto its node as the film is handed over (`spin.stand_apart`), where a group that holds it finds it."""
+        return self.far
+
+    @property
+    def _no_turn(self) -> str | None:
+        """Why it does not turn about its own middle (`Rotate`)."""
+        return ("a panel faces what it is aimed at: turn it by `lamp.aim_at(point)`; its size=(width, height) says which side is the "
+                "long one") if self._kind == "panel" else None
+
+
+class _Drawn:
+    """A node's turn and size for `linear_of`, as `read` has them, but for what is said `instead`."""
+
+    def __init__(self, node, read=None, **instead):
+        self.node, self.read, self.instead = node, read or (lambda n, prop: n.current(prop)), instead
+
+    def current(self, prop: str):
+        v = self.instead[prop] if prop in self.instead else self.read(self.node, prop)
+        return v[0] if isinstance(v, tuple) and len(v) == 1 else v
+
+
+def _through(M, v) -> list:
+    return [_dot(row, v) for row in np.asarray(M).tolist()]
+
+
+def _over(v, k):
+    """`v / k`, and `v` where `k` is 0."""
+    if is_expr(k):
+        return v / X.where(k > 0, k, 1.0)
+    return v if k in (0, 1) else fold(v / k)
+
+
+def _larger(M):
+    """How many times larger a turn and stretch draws a panel, in the middle of its axes: by its nine numbers, or a size's three."""
+    if any(map(is_expr, of := np.ravel(M).tolist())):
+        return X.sqrt(sum((mul(v, v) for v in of[1:]), mul(of[0], of[0])) / 3)
+    k = math.sqrt(sum(float(v) ** 2 for v in of) / 3)
+    return 1.0 if abs(k - 1) < 1e-12 else k
+
+
+def _even(M) -> bool:
+    """Whether it stretches all ways alike."""
+    if any(map(is_expr, np.ravel(M).tolist())):
+        return False
+    square = np.asarray(M, float).T @ np.asarray(M, float)
+    return bool(np.abs(square - square[0, 0] * np.identity(3)).max() <= 1e-9 * square[0, 0])
 
 
 class _Things:
@@ -363,7 +440,8 @@ def _unit(v) -> tuple:
 
 # -- as the package is written ---------------------------------------------------------------------------------------------
 def _lamps(nodes) -> list[Lamp]:
-    return [lamp for n in nodes if (lamp := n.__dict__.get("_palladion_lamp")) is not None]
+    """The lamps whose dots are among `nodes`. What stands in for a dot while a line edits it names the lamp too, and is none."""
+    return [lamp for n in nodes if (lamp := n.__dict__.get("_palladion_lamp")) is not None and lamp.node is n]
 
 
 def _outer(node, root) -> list:
@@ -409,7 +487,7 @@ def stand(compiler) -> None:
     core = compiler.core
     order = lighting.preorder(core.root)
     for n, _ in order:
-        if isinstance(n, N.Morph) and _lamps((n.source, n.target)):
+        if isinstance(n, N.Morph) and any("_palladion_lamp" in x.__dict__ for x in (n.source, n.target)):
             raise SceneInvalid("a lamp is no shape, so it does not turn into another: `P.FadeTransform(a, b)`, or move the one there and "
                                "say the other's numbers, `a.animate.move_to(b).set(strength=2, aim=ball)`", n.during.site)
     uses = [lamp for n, _ in order if (lit := n.__dict__.get("lit")) is not None for lamp in lit.lamps]
@@ -546,6 +624,11 @@ class _Place:
         if lamp.far:
             v = [_now(t) for t in lamp._toward]
             self.back = [_dot(v, (self.w[k], self.w[4 + k], self.w[8 + k])) for k in range(3)]
+            if not all(_still(n, "scale") for n in self.round):  # shrunk to nothing, it keeps its direction
+                much = _dot(self.back, self.back)
+                for n in self.round:
+                    v = _through(linear_of(_Drawn(n, _own, scale=(1.0, 1.0, 1.0), skew=(0.0, 0.0, 0.0))), v)
+                self.back = [X.where(much > 0, a, b) for a, b in zip(self.back, v, strict=True)]
         else:
             self.aim = [_now(t) for t in lamp._aim]
             self.back = _less(self.at, self.aim)
@@ -566,12 +649,10 @@ class _Place:
 
     def _larger(self, w=None):
         """How many times its own size the groups that hold it draw it."""
+        if w is None and not self.still and all(_still(n, "scale", "skew") for n in self.round):
+            return math.prod(_larger(_base(n, "scale")) for n in self.round)
         w = w or self.w
-        if not any(map(is_expr, w[:12])):
-            return math.sqrt(sum(v * v for v in (*w[0:3], *w[4:7], *w[8:11])) / 3)
-        if all(_still(n, "scale", "skew") for n in self.round):
-            return math.prod(math.sqrt(sum(v * v for v in _base(n, "scale")) / 3) for n in self.round)
-        return X.sqrt(add(add(_dot(w[0:3], w[0:3]), _dot(w[4:7], w[4:7])), _dot(w[8:11], w[8:11])) / 3)
+        return _larger((*w[0:3], *w[4:7], *w[8:11]))
 
     def light(self) -> Light:
         lamp, (on, fades) = self.lamp, self._shown()
@@ -623,7 +704,7 @@ class _Place:
         def lumens(captured: bool):
             of = lambda t: t.node.read("value", 0, captured=captured)  # noqa: E731
             w = [self.node.read_world(k, captured=captured) for k in range(16)]
-            grown = X.sqrt(add(add(_dot(w[0:3], w[0:3]), _dot(w[4:7], w[4:7])), _dot(w[8:11], w[8:11])) / 3)
+            grown = _larger((*w[0:3], *w[4:7], *w[8:11]))
             sides = [X.maximum(of(t) * grown, 1e-4) for t in lamp._sides]
             return _lumens(*sides, X.maximum(_length(_less(w[12:15], [of(t) for t in lamp._aim])), 1e-4))
 
