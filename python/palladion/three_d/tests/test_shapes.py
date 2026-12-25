@@ -242,3 +242,71 @@ def test_a_build_finds_the_samples_where_the_script_put_them(own_store, tmp_path
     script = tmp_path / "scene.py"
     script.write_text("")
     assert runner.run(scene, ["--build", "--out", str(tmp_path / "out")], script=script) == runner.EXIT_OK, (tmp_path / "out/report.json").read_text()
+
+
+def test_a_generator_may_go_on_in_its_own_arrays(own_store):
+    points, faces = waves()
+
+    def moments():
+        foam = np.zeros(len(points[0]))
+        for p in points:
+            foam += 1
+            yield dict(place=p, foam=foam)
+
+    sea = P.Mesh.from_samples(24, moments(), faces, color_by="foam")
+    assert [s.values for s in sea.node.shape.samples] == [((float(k), float(k)),) for k in range(1, 6)]
+
+
+def test_no_speed_is_made_up_for_a_grid_that_the_thing_slides_through(own_store):
+    points, faces = waves()
+    sea = P.Mesh.from_samples(24, points, faces, sliding=True)
+    assert "velocity" not in read(own_store, sea.node.shape.samples[1])
+
+
+def test_the_record_says_how_fast_the_points_go(own_store):
+    points, faces = waves()
+    v = np.gradient(points, 1 / 24, axis=0)
+    sea = P.Mesh.from_samples(24, dict(place=points, velocity=v), faces)
+    for s, own in zip(sea.node.shape.samples, v, strict=True):
+        kept = np.abs(read(own_store, s)["velocity"]).max(0)
+        assert (kept <= np.array(s.fastest) + 1e-9).all() and s.fastest == pytest.approx(np.abs(own).max(0), rel=.01, abs=1e-6)
+
+
+def test_its_colour_goes_over_to_another_of_its_values(own_store):
+    points, faces = waves()
+    n = points.shape[:2]
+    sea = P.Mesh.from_samples(24, dict(place=points, foam=np.ones(n) * np.linspace(0, 1, n[1]), heat=np.ones(n) * np.linspace(5, 9, n[1])), faces, color_by="foam")
+    sea.color_by = "heat"
+    assert sea.node.shape_value == "heat" and sea.node.color_by.range == (5, 9)
+    sea.color_by = "height"
+    assert sea.color_by == "height"
+    with pytest.raises(DiagnosticError, match="'foam', 'heat'"):
+        sea.color_by = "speed"
+
+
+@pytest.mark.parametrize("how", ["scene", "flag", "scene within"])
+def test_a_build_finds_them_in_the_store_it_was_told(own_store, tmp_path, how):
+    from palladion import runner
+    from palladion.client.client import default_daemon
+    from palladion_materializer.blobstore import BlobStore
+    if not default_daemon().is_file():
+        pytest.skip("no palladiond is built")
+    points, faces = waves()
+    other = tmp_path / "other"
+
+    class Sea(P.Scene):
+        def construct(self):
+            self.blob_store = BlobStore(other)
+            self.add(P.Mesh.from_samples(24, points, faces))
+            self.wait(.2)
+
+    scene = Sea() if how == "scene within" else P.Scene()
+    if how != "scene within":
+        scene.add(P.Mesh.from_samples(24, points, faces))
+        scene.wait(.2)
+    if how == "scene":
+        scene.blob_store = BlobStore(other)
+    (script := tmp_path / "scene.py").write_text("")
+    more = ["--blob-root", str(other)] if how == "flag" else []
+    assert runner.run(scene, ["--build", "--out", str(tmp_path / "out"), *more], script=script) == runner.EXIT_OK, (tmp_path / "out/report.json").read_text()
+    assert len([f for f in (other / "sha256").rglob("*") if f.is_file()]) == len(points)

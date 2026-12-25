@@ -158,6 +158,9 @@ class SurfaceHandle(SpaceHandle):
             surface_color(self.node, type(self).__name__, color=None, default="height", color_by=value, palette=None, color_range=None)
         else:
             self.node.color_by = replace(self.node.color_by, value=_value(self.node, value, type(self).__name__))
+        if self.node.shape is not None and isinstance(value, str) and value in self.node.shape.names:  # its colours run over its own numbers
+            low, high = self.node.shape.value_range(value)
+            self.node.color_by = replace(self.node.color_by, range=(low, high) if low < high else (low - .5, high + .5))
 
     def set_fill_by_checkerboard(self, *colors, **kwargs):
         refuse_checkerboard(f"{type(self).__name__}.set_fill_by_checkerboard(...)")
@@ -278,6 +281,11 @@ def _value(node, color_by, what: str) -> str:
             _refuse(f"{what}(color_by=<function>): one number for each u and v, and this gives {len(number)}")
         node.components = (*node.components[:3], *number)
         return "formula"
+    if node.shape is not None:
+        if not isinstance(color_by, str) or color_by not in node.shape.names:
+            _refuse(f'{what}(color_by={color_by!r}): write "height", "x" or "y"' + "".join(f", {n!r}" for n in node.shape.names))
+        node.shape_value, node.values = color_by, np.zeros(0)
+        return "vertex"
     if node.mesh is not None and node.values is not None:
         return "vertex"
     _refuse(f'{what}(color_by={color_by!r}): write "height", "x" or "y", ' +

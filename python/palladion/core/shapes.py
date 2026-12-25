@@ -7,6 +7,7 @@ from __future__ import annotations
 import os
 from collections import deque
 from dataclasses import dataclass, field
+from pathlib import Path
 
 import numpy as np
 
@@ -16,7 +17,7 @@ from palladion.ir import schema_fb as fb
 from . import meshes
 
 GROUP = 64
-stored = False  # whether this process has put samples into the blob store
+kept: dict[str, Path] = {}  # by its digest in hex, each sample that this process has made, where the store has it
 MOST_VALUES = 4
 HEAD = np.dtype([("magic", "S24"), ("points", "<u4"), ("values", "<u4"), ("places", "<u4"), ("speeds", "<u4"), ("normals", "<u4"),
                  ("value_form", "<u4"), ("low", "<f4", 3), ("high", "<f4", 3), ("value_low", "<f4", 4), ("value_high", "<f4", 4),
@@ -205,6 +206,7 @@ class Written:
     high: tuple[float, float, float]
     error: float  # metres
     values: tuple[tuple[float, float], ...]  # the least and the greatest of each
+    fastest: tuple[float, float, float]  # along each axis, a second
 
 
 def block(c: Constant, place: np.ndarray, speed: np.ndarray | None, normal: np.ndarray | None, values: list[np.ndarray], *,
@@ -297,33 +299,38 @@ class Shape:
 
 
 def store():
-    """The blob store that this build's files go to."""
+    """The blob store that this build's files go to, as far as it is known yet: `files.hand` sees to the rest."""
     from palladion.core.invocation import build_scope
     from palladion_materializer.blobstore import BlobStore
 
     scope = build_scope.get()
+    if scope is not None and scope.blob_root is None and (own := getattr(scope.scene, "selected_blob_store", None)) is not None:
+        return own
     return BlobStore.default(scope.blob_root if scope is not None else None)
 
 
-def write_blocks(moments, c: Constant, seconds: float, *, exact: bool) -> list[Written]:
+def write_blocks(moments, c: Constant, seconds: float, *, exact: bool, sliding: bool = False) -> list[Written]:
     """`moments` gives a dict for each: place, and velocity, normal and values where there are some. Each is a file of the store
-    before many more are asked for. Where there are no velocities they are made from the moments beside it."""
+    before many more are asked for. Where there are no velocities they are made from the moments beside it, but of a grid that
+    the thing slides through, whose points' ways are not its own."""
     import hashlib
     from concurrent.futures import ThreadPoolExecutor  # which brings `queue`: not before a script asks for this (test_preview.py)
 
-    global stored
-    where, stored = store(), True
+    where = store()
 
     def one(m: dict, before, after) -> Written:
         speed = m.get("velocity")
-        if speed is None and (before is not None or after is not None):
+        if speed is None and not sliding and (before is not None or after is not None):
             a, b = before if before is not None else m["place"], after if after is not None else m["place"]
             speed = (b - a) / (seconds * ((before is not None) + (after is not None)))
         data, low, high, error, ranges = block(c, m["place"], speed, m.get("normal"), m["values"], exact=exact)
         digest = hashlib.sha256(data).hexdigest()
-        if not where.has("sha256:" + digest):
+        blob = where.get("sha256:" + digest) if where.has("sha256:" + digest) else None
+        if blob is None or blob.stat().st_size != len(data):
             where.put_bytes(data, expect="sha256:" + digest)
-        return Written(digest, len(data), tuple(map(float, low)), tuple(map(float, high)), error, ranges)
+        kept[digest] = where.get("sha256:" + digest)
+        fastest = np.zeros(3) if speed is None else np.abs(speed).max(0) * 1.002  # as it is kept
+        return Written(digest, len(data), tuple(map(float, low)), tuple(map(float, high)), error, ranges, tuple(map(float, fastest)))
 
     out: list[Written] = []
     workers = max(1, min(6, (os.cpu_count() or 2) // 2))
@@ -355,6 +362,8 @@ def write(emitter, n) -> tuple[int, int]:
         fb.ShapeSampleAddPoints(b, emitter.blob_of(s.digest))
         fb.ShapeSampleAddLow(b, fb.CreateVec3(b, *s.low))
         fb.ShapeSampleAddHigh(b, fb.CreateVec3(b, *s.high))
+        if shape.carried:
+            fb.ShapeSampleAddFastest(b, fb.CreateVec3(b, *s.fastest))
         samples.append(fb.ShapeSampleEnd(b))
     samples = emitter.vector(fb.SampledMeshStartSamplesVector, samples)
     names = emitter.vector(fb.SampledMeshStartValuesVector, names) if names else None

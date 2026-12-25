@@ -6231,8 +6231,18 @@ class ShapeSample(object):
             return obj
         return None
 
+    # ShapeSample
+    def Fastest(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(10))
+        if o != 0:
+            x = o + self._tab.Pos
+            obj = Vec3()
+            obj.Init(self._tab.Bytes, x)
+            return obj
+        return None
+
 def ShapeSampleStart(builder):
-    builder.StartObject(3)
+    builder.StartObject(4)
 
 def ShapeSampleAddPoints(builder, points):
     builder.PrependUint32Slot(0, points, 0)
@@ -6243,13 +6253,16 @@ def ShapeSampleAddLow(builder, low):
 def ShapeSampleAddHigh(builder, high):
     builder.PrependStructSlot(2, flatbuffers.number_types.UOffsetTFlags.py_type(high), 0)
 
+def ShapeSampleAddFastest(builder, fastest):
+    builder.PrependStructSlot(3, flatbuffers.number_types.UOffsetTFlags.py_type(fastest), 0)
+
 def ShapeSampleEnd(builder):
     return builder.EndObject()
 
 
 
 # A mesh whose points are data over time: water, cloth, a skin, a simulation, a surface that was solved elsewhere. Where
-# it lies along its samples is the node's SampleTime, or the scene's time where that is absent; before the first and
+# it lies along its samples is the node's SampleTime, which has to be there; before the first and
 # after the last it holds still. A frame reads the samples round its moments and no other.
 class SampledMesh(object):
     __slots__ = ['_tab']

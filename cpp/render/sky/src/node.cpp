@@ -662,12 +662,13 @@ Lit::Contexts Lit::contexts(const Graph& g, const std::shared_ptr<const view3d::
   }
   for (const Key& k : keys_) {
     if (!k.light) continue;
+    const bool shaped = samples && std::ranges::any_of(k.seen->scene3->runs, [](const auto& placed) { return placed.run->sampled; });
     // Of the frame's set of meshes too, whose places it holds.
     struct {
       ir::Hash seen;
       const void *residents, *formulas, *samples;
       U width, height, divide, pad;
-    } what{k.seen->digest, view->residents().get(), formulas.get(), samples ? samples->set().get() : nullptr, settings_.output_width, settings_.output_height, divide_, 0};
+    } what{k.seen->digest, view->residents().get(), formulas.get(), shaped ? samples->set().get() : nullptr, settings_.output_width, settings_.output_height, divide_, 0};
     const auto data = kept.get(hash_of(&what, sizeof what), [&] {
       schema::PresetSettingsT small = settings_;
       small.output_width = (small.output_width + divide_ - 1) / divide_, small.output_height = (small.output_height + divide_ - 1) / divide_;
@@ -677,7 +678,7 @@ Lit::Contexts Lit::contexts(const Graph& g, const std::shared_ptr<const view3d::
       data.rays = rays_of(k.casters, data.view), data.rows = rows;
       if (!data.view->view3d.list->copied.empty()) data.copies = view3d::Copies::of(data.view, 0);
       if (!k.formulas.empty()) data.expressions = exprnodes::FrameData::make(*k.seen, formulas);
-      if (samples) data.shapes = shapes::FrameData::make(*k.seen->scene3, samples);
+      if (shaped) data.shapes = shapes::FrameData::make(*k.seen->scene3, samples);
       return std::make_shared<const regions::FrameContext>(k.seen, small, resources, std::move(data));
     });
     for (const NodeRef n : {*k.surfaces, *k.light}) out.emplace(hash_of_node(n), data);

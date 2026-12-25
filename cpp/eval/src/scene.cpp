@@ -1842,6 +1842,8 @@ bool Preparer::shape(std::uint32_t i, const S::SampledMesh& s, std::uint32_t rea
     Bounds& box = out.boxes.emplace_back();
     extend(box, k->low()->x(), k->low()->y(), k->low()->z());
     extend(box, k->high()->x(), k->high()->y(), k->high()->z());
+    const S::Vec3* v = k->fastest();
+    out.fastest.push_back(v ? std::array{v->x(), v->y(), v->z()} : std::array{0., 0., 0.});
   }
   p.vertex_colors = surface.shader() == 0xFFFFFFFFu && mesh->colors() && mesh->colors()->size();
   if (const S::ColorBy* c = surface.color_by(); c && c->value() == S::SurfaceValue::Vertex) p.shape_value = c->of();
@@ -3246,8 +3248,13 @@ double NodePrep::ShapePrep::along(double seconds) const {  // tables.h, RowTable
 Bounds NodePrep::ShapePrep::box(double along) const {
   const std::size_t k = std::size_t(along);
   Bounds out = boxes[k];
-  if (const double w = along - double(k); w > 0)
-    for (int a = 0; a < 3; ++a) out.min[a] = std::lerp(out.min[a], boxes[k + 1].min[a], w), out.max[a] = std::lerp(out.max[a], boxes[k + 1].max[a], w);
+  if (const double w = along - double(k); w > 0) {
+    const double by = carried ? w * w * (3 - 2 * w) : w;  // shapes.slang's way between them
+    for (int a = 0; a < 3; ++a) {
+      const double more = carried ? w * (1 - w) * FrameGrid::seconds(step) * ((1 - w) * fastest[k][a] + w * fastest[k + 1][a]) : 0;
+      out.min[a] = std::lerp(out.min[a], boxes[k + 1].min[a], by) - more, out.max[a] = std::lerp(out.max[a], boxes[k + 1].max[a], by) + more;
+    }
+  }
   return out;
 }
 

@@ -484,12 +484,13 @@ struct NodePrep : SourcePrep {
   struct ShapePrep {
     std::vector<ir::Hash> blocks;  // the blobs' SHA-256, sample after sample
     std::vector<Bounds> boxes;
+    std::vector<std::array<double, 3>> fastest;  // ShapeSample.fastest of each
     std::int64_t step = 0;         // flicks
     bool carried = false;
     std::uint32_t points = 0, vertices = 0, triangles = 0;
     /// Where it stands so many seconds along its samples, counted in samples; at the first before it, and the last after it.
     double along(double seconds) const;
-    /// The box round it there: between two samples as far between their boxes.
+    /// The box round it there: between two samples as far between their boxes, and wider by what their speeds carry it past.
     Bounds box(double along) const;
   };
   std::shared_ptr<const ShapePrep> shape;

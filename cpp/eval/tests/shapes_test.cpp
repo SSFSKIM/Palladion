@@ -28,6 +28,7 @@ TEST(Shapes, StandWhereTheirSampleTimeSays) {
   };
   for (const Case& c : cases) {
     Sheet s;
+    s.shape().between = S::ShapeBetween::Mixed;
     s.along(expr({c.seconds(s.b).id}));
     const auto built = build(s);
     ASSERT_TRUE(built && built->container);
@@ -41,6 +42,25 @@ TEST(Shapes, StandWhereTheirSampleTimeSays) {
     EXPECT_NEAR(n.local_bounds.min[0], c.along, 1e-9);
     EXPECT_NEAR(n.local_bounds.max[0], c.along + 1, 1e-9);
     EXPECT_NEAR(n.local_bounds.max[2], 2 * c.along, 1e-9);
+  }
+}
+
+// A point that is carried goes along a curve, which may leave the boxes of both samples by what its speeds say.
+TEST(Shapes, ABoxHoldsThePointsBetweenTwoSamples) {
+  Sheet s;  // a corner at x = 1 and 2, that comes with a speed of 3 and leaves with one of -5
+  s.shape().samples[0]->fastest = std::make_unique<S::Vec3>(3, 0, 0), s.shape().samples[1]->fastest = std::make_unique<S::Vec3>(5, 0, 0);
+  s.along(expr({s.b.time().id}));
+  const auto built = build(s);
+  ASSERT_TRUE(built && built->container);
+  const auto e = evaluator(*built);
+  ASSERT_TRUE(e);
+  for (const double w : {0., .1, .3, .5, .7, .95, 1.}) {
+    const Bounds box = e->evaluate(std::int64_t(std::llround(w * 60)) * s.frame).nodes[s.mesh].local_bounds;
+    const double by = w * w * (3 - 2 * w), more = w * (1 - w) * (3 * (1 - w) + 5 * w);
+    EXPECT_GE(box.max[0], 1 + by + more - 1e-9) << w;
+    EXPECT_LE(box.min[0], by - more + 1e-9) << w;
+    EXPECT_LE(box.max[0], 2 + by + more + 1e-9) << w;
+    EXPECT_NEAR(box.max[2], 2 * by, 1e-9) << w;
   }
 }
 
@@ -67,6 +87,7 @@ TEST(Shapes, WhatIsWrongIsRefusedByName) {
       {"more than 4 values", [](Sheet& s) { s.shape().values = {"a", "b", "c", "d", "e"}; }},
       {"sample 2 is not in the package's blob table", [](Sheet& s) { s.shape().samples[2]->points = 9; }},
       {"sample 1 is a blob of another role", [](Sheet& s) { s.pkg->blobs[1]->role = "video"; }},
+      {"sample 2 goes at a speed that is none", [](Sheet& s) { s.shape().samples[2]->fastest = std::make_unique<S::Vec3>(0, -1, 0); }},
       {"sample 3 has no box round it", [](Sheet& s) { s.shape().samples[3]->low = std::make_unique<S::Vec3>(9, 0, 0); }},
       {"names none of its mesh's values", [](Sheet& s) { s.by_value(), s.surface().color_by->of = 1; }, "SURFACE_COLOR_INVALID"},
       {"leaves its range to the build", [](Sheet& s) { s.by_value(), s.surface().color_by->automatic = true; }, "SURFACE_COLOR_INVALID"},

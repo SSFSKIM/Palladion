@@ -111,8 +111,9 @@ Blur blur_of(const graph::ResolvedPreset& preset, const graph::RegistrySnapshot&
 // stands there the two tell; not what shape it has.
 static bool light_of_two(const scene::FrameDescription& d) {
   return std::ranges::none_of(d.scene3->runs, [](const auto& placed) {
-    return placed.run->formula && placed.run->steps > 1 && std::ranges::any_of(placed.run->draws, [](const scene::Draw3& w) {
-      return w.domain == schema::RadiometricDomain::SceneReferred && w.kind == scene::Draw3::Kind::Kernel && exprnodes::leaf_steps(w.kernel) > 1;
+    return (placed.run->formula || placed.run->sampled) && placed.run->steps > 1 && std::ranges::any_of(placed.run->draws, [](const scene::Draw3& w) {
+      if (w.domain != schema::RadiometricDomain::SceneReferred) return false;
+      return w.kind == scene::Draw3::Kind::Shape ? w.shape->at.size() > 1 : w.kind == scene::Draw3::Kind::Kernel && exprnodes::leaf_steps(w.kernel) > 1;
     });
   });
 }

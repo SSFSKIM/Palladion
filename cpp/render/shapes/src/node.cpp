@@ -48,7 +48,7 @@ class BlockLoader final : public loop::ResidentLoader {
     if (head && head->bytes >> 32) why = "has " + std::to_string(head->bytes) + " bytes, over 4 GiB";
     if (!why.empty()) throw std::runtime_error("SHAPE_INVALID: the sample sha256:" + id.hex() + " " + why);
     loop::ResidentLayout out;
-    out.bytes = head->bytes;
+    out.bytes = head->bytes, out.writeNs = 2 * head->bytes;  // its digest
     const Block b{head->points, head->values, U(head->normals)};
     std::memcpy(out.metadata.data(), &b, sizeof b);
     return out;
@@ -219,7 +219,7 @@ std::shared_ptr<const FrameData> FrameData::make(const scene::Scene3& s, std::sh
     out->prepared_.push_back(std::move(p));
     for (const Member& m : g.members) {
       const scene::Shape& shape = *s.draw(m.draw).shape;
-      if (m.again || shape.triangles < kRestFrom || !rests(shape) || !residents->has(shape.rest)) continue;
+      if (shape.triangles < kRestFrom || !rests(shape) || !residents->has(shape.rest)) continue;
       const scene::Shape still = at_rest(shape);
       Prepared rest;
       rest.hash = shape_hash(still);

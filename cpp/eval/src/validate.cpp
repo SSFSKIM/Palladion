@@ -1376,6 +1376,7 @@ bool check_shapes(const schema::ScenePackage& pkg, ir::Diagnostics& d) {
       const auto below = [](double low, double high) { return std::isfinite(low) && std::isfinite(high) && low <= high; };
       if (!at.low() || !at.high() || !below(at.low()->x(), at.high()->x()) || !below(at.low()->y(), at.high()->y()) || !below(at.low()->z(), at.high()->z()))
         refuse(which + "has no box round it");
+      if (const schema::Vec3* v = at.fastest(); v && !(below(0, v->x()) && below(0, v->y()) && below(0, v->z()))) refuse(which + "goes at a speed that is none");
       if (!ok) break;
     }
   }

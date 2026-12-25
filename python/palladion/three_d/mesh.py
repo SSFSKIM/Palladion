@@ -69,7 +69,7 @@ class Mesh(SurfaceHandle):
         a film's moments never have to be in memory together. Each is packed and written to the blob store at once.
 
         `sliding=True`: the points are a grid's, through which the thing moves (a height field, a sheet laid out anew for each
-        frame), and `velocity` is the thing's own. Else a point is a point of the thing, and goes from moment to moment along
+        frame), and `velocity` is the thing's own, which is kept and not drawn yet. Else a point is a point of the thing, and goes from moment to moment along
         a curve.
         `time=`: the seconds along the samples, an expression: `0.25 * P.expr.time()` for slow motion, a tracker's value to
         hold it or run it back. `exact=True` keeps the points as 32-bit floats; else `mesh.rounding` says by how many metres
@@ -112,7 +112,7 @@ class Mesh(SurfaceHandle):
                     strayed = None if ratio == 0 else strayed if ratio is None else [*strayed, ratio]
                 yield m
 
-        shape = shapes.Shape(held, shapes.write_blocks(all_of(), held, step / FLICKS_PER_SECOND, exact=exact), step, not sliding, names)
+        shape = shapes.Shape(held, shapes.write_blocks(all_of(), held, step / FLICKS_PER_SECOND, exact=exact, sliding=sliding), step, not sliding, names)
         node = Surface(mesh=(first["place"][held.numbers][held.vertices].reshape(-1), held.indices.reshape(-1).astype(np.uint32), np.zeros(0)),
                        uvs=None if held.uvs is None else held.uvs.reshape(-1).astype(float), double_sided=double_sided, casts_shadows=casts_shadows, key=key, type_name="Mesh")
         node.shape, node.colors = shape, None if held.colors is None else held.colors.reshape(-1)
@@ -193,7 +193,7 @@ def _moments(what: str, samples):
             if a.dtype.kind == "f" and not (good := np.isfinite(a) & (np.abs(a) < 1e30)).all():
                 at = int(np.flatnonzero(~(good.all(1) if wide else good))[0])
                 shapes.refuse(f"{what}: {name} at moment {k}, point {at}, is {a[at].tolist()}, which is not finite")
-            out[name] = a.astype(np.float64) if wide else a
+            out[name] = a.astype(np.float64) if wide else a.copy()  # whoever gives it may go on in the same array
         names = [n for n in out if n not in _OWN]
         if len(names) > shapes.MOST_VALUES:
             shapes.refuse(f"{what}: {len(names)} values at each point ({', '.join(names)}); there can be {shapes.MOST_VALUES}")

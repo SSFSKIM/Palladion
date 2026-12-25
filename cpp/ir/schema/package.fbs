@@ -1061,6 +1061,7 @@ table ShapeSample {
   points:uint (id: 0);          // an index into ScenePackage.blobs
   low:Vec3 (id: 1);             // the box round its places
   high:Vec3 (id: 2);
+  fastest:Vec3 (id: 3);         // of Carried, no point goes faster along x, y and z here, units a second; absent: they stand
 }
 
 /// What a point does between two samples. Carried: it is a point of the thing itself, and goes along the curve that has
@@ -1069,7 +1070,7 @@ table ShapeSample {
 enum ShapeBetween : ubyte { Carried = 0, Mixed = 1 }
 
 /// A mesh whose points are data over time: water, cloth, a skin, a simulation, a surface that was solved elsewhere. Where
-/// it lies along its samples is the node's SampleTime, or the scene's time where that is absent; before the first and
+/// it lies along its samples is the node's SampleTime, which has to be there; before the first and
 /// after the last it holds still. A frame reads the samples round its moments and no other.
 table SampledMesh {
   mesh:ResourceRef (id: 0);     // a ShapeMesh

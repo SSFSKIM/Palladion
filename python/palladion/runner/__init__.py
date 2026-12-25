@@ -1627,7 +1627,7 @@ def _reads_blobs(core) -> bool:
     """Whether the scene names files of the blob store, or a mesh of the script's put its samples there (`core.shapes`)."""
     from palladion.core import shapes
 
-    return bool(core.blobs) or shapes.stored
+    return bool(core.blobs) or bool(shapes.kept)
 
 
 def runner_of(scene, flags: argparse.Namespace, script_path: Path, out: Path) -> Runner:

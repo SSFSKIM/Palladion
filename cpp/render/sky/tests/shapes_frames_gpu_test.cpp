@@ -158,9 +158,14 @@ struct Film : eval::test::Package {
       if (shapes) base(n, P::SampleTime, constant({.4 * kStep}));
     }
     std::vector<st::Sample> goes;
-    for (int k = 0; k < (shapes ? 6 : 1); ++k) goes.push_back(wave(100, 60, 0, kFast * kStep * k));
-    const auto n = body(shapes, large, goes, {}, shapes ? constant({-1, 1, 1}) : expr({(b.constant(-1) + 1.1 * kFast * b.time()).id, b.constant(1).id, b.constant(1).id}), 1.1, {.3, .5, .8});
-    if (shapes) base(n, P::SampleTime, expr({b.time().id}));
+    for (int k = 0; k < (shapes ? 7 : 1); ++k) goes.push_back(wave(100, 60, 0, kFast * kStep * k));
+    // Twice: the second's record begins a sample later, so that both show the same points and have another first pose.
+    for (const bool later : {false, true}) {
+      const double size = later ? .4 : 1.1, y = later ? -2.6 : 1;
+      const auto n = body(shapes, large, later && shapes ? std::vector(goes.begin() + 1, goes.end()) : goes, {},
+                          shapes ? constant({-1, y, 1}) : expr({(b.constant(-1) + size * kFast * (b.time() + kStep)).id, b.constant(y).id, b.constant(1).id}), size, {.3, .5, .8});
+      if (shapes) base(n, P::SampleTime, expr({later ? b.time().id : (b.time() + kStep).id}));
+    }
     settle();
     const auto built = eval::test::build(*this);
     EXPECT_TRUE(built);
@@ -205,15 +210,16 @@ void same_film(bool cut) {
       if (made.bytes[k] != want[std::size_t(frames[k])]) other += " " + std::to_string(frames[k]);
     EXPECT_EQ(other, "") << how << ", " << steps << (film ? " steps looked up in two views" : " steps");
   };
-  for (const auto& [steps, film] : {std::pair{1u, false}, {8u, false}, {8u, true}}) {
-    if (film && !kLit) continue;
-    if (cut && steps == 8 && !film) continue;
+  for (const std::uint32_t steps : {1u, 8u}) {
+    constexpr bool film = false;
     std::vector<ir::Hash> want, other;
     Pictures posed, single;
     const gpu::DeviceOptions plain = tk::options();
     ASSERT_NO_FATAL_FAILURE(draw("in order", of_shapes, plain, all, 0, steps, film, want, &posed));
     if (::testing::Test::IsSkipped()) return;
     EXPECT_EQ(std::set<ir::Hash>(want.begin(), want.end()).size(), all.size());
+    // Rays ask for a shape that bends at every step, so nothing may be looked up in two views.
+    if (kLit && steps == 8) ASSERT_NO_FATAL_FAILURE(draw("in order", of_shapes, plain, all, 0, steps, true, want, nullptr));
     ASSERT_NO_FATAL_FAILURE(draw("one at a time", of_shapes, plain, all, 1, steps, film, want, nullptr));
     ASSERT_NO_FATAL_FAILURE(draw("backwards", of_shapes, plain, {all.rbegin(), all.rend()}, 0, steps, film, want, nullptr));
     ASSERT_NO_FATAL_FAILURE(draw("alone", of_shapes, plain, {5}, 0, steps, film, want, nullptr));
