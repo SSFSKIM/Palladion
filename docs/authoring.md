@@ -494,6 +494,32 @@ P.run(scene)
 - `crop=(x, y, width, height)`, in pixels, takes one part of a sheet, and `.at_pixel(x, y)` is where a pixel of the picture is in the scene.
 - Give a picture you push in on more pixels than the frame has: at twice the size it needs twice as many.
 
+### Painted frames, one after another
+
+A smith at his anvil in ten paintings, `art/smith/smith1.png` to `smith10.png`, on nothing. They are one object, which shows one of them at a time:
+
+```python
+import palladion as P
+
+scene = P.Scene(fps=24)
+room = P.FullScreenRectangle(fill_color="#3a3350", fill_opacity=1, stroke_width=0)
+smith = P.Drawings("art/smith/*.png", height=6, shadow=P.Shadow(offset=(.4, 0), blur=.3))
+fire = P.FullScreenRectangle(fill_color=P.LinearGradient("#ff9a3c", ("#ff9a3c", 0), direction=P.RIGHT), fill_opacity=1, stroke_width=0, blend="soft-light")
+scene.add(room, smith, fire)
+
+scene.play(P.Act(smith, [0, 1, (2, 3), (3, 6), (4, 1), 5], times=3))     # he strikes three times
+scene.play(P.Act(smith, {.5: [6, 7], 1.2: 9}), smith.animate(run_time=1.5).shift(P.RIGHT))
+P.run(scene)
+```
+
+- **A list is an exposure sheet**: `[0, (2, 3)]` holds the first picture for two frames of 24, on twos, and the third for three. `fps=12` counts frames of 12 a second. Each changes at its moment, with nothing between. `times=3` goes round and round, the last hold too.
+- **Or say when**: `P.Act(smith, {0: 3, .25: 4, .42: 5}, within=0)` holds each until the next moment. A list may be at a moment, and that may be a spoken word: `{voice.cue("strikes"): [2, 3, 4], voice.cue("rests"): 9}`. It goes on until the next moment and no further. Without `within=0` a row runs through the pictures on the way: `{.75: 8}`, a splash.
+- **Files go in the order of the numbers in their names**, and are counted from 0. With names of your own, `P.Drawings({"up": P.ImageMobject("up.png", height=6), "hits": ...})`, write `P.Act(smith, ["up", ("hits", 1)])`; these change at their moments unasked. `smith.set(drawing="hits")` is one at once.
+- **Paint all of them on one size of page**, the feet in one place: then he stands still. Pictures of other sizes lie by their middles; shift each before you give them.
+- **It moves, grows and fades as one thing**, and has one shadow, glow or blur, of whichever picture is shown: `smith.animate.set_blur(.1)`. One light over him and the room is a gradient above both, as here.
+- **A package keeps pictures as plain pixels**, 4 bytes each, but none of a frame's empty margin. Ten that fill 700 x 1100 are 31 MB. Paint them as large as they are seen.
+- A figure of parts that you pose, in place of a painting for each moment, is [below](#a-figure-that-acts).
+
 ### A drawn picture as shapes
 
 ```python
@@ -658,7 +684,7 @@ scene.play(ball.animate.shift(.8*P.UP))
 P.run(scene)
 ```
 
-- **Say the acting in poses at their seconds**, `P.Act(girl, {.4: UP, 1.7: girl.rest})`, not joint by joint. It draws back before it goes and passes where it stops, and the hand comes after the elbow. `push=0` takes that out, `push=1.5` says it louder; `overlap=` is how much later each joint is. A pose names only what it moves, so a walk and a wave go together. A moment may be a spoken word, `{voice.cue("hello"): UP}`. A pose at 0 is how the act begins, from its first frame.
+- **Say the acting in poses at their seconds**, `P.Act(girl, {.4: UP, 1.7: girl.rest})`, not joint by joint. It draws back before it goes and passes where it stops, and the hand comes after the elbow. `push=0` takes that out, `push=1.5` says it louder; `overlap=` is how much later each joint is. A pose names only what it moves, so a walk and a wave go together. A moment may be a spoken word, `{voice.cue("hello"): UP}`. A pose at 0 is how the act begins, from its first frame. `within=.4` is how long a change takes at most: she stands still until then. A moment that is a pair, `{(5.2, 6.4): UP}`, says when one begins and when it is there.
 - **`P.Act(value, {.3: 1, .8: .2, 1.4: 0})`** takes a `P.ValueTracker` through numbers in the same way, resting where two neighbours are equal: a blink, a flame, how far a door is open. `push` is 0 for it unless you say it.
 - `UP | {...}` changes a pose, `P.mix(A, B, .5)` is one between, `UP.mirrored()` the same on the other side, `UP.only("right arm")` a part of it.
 - **`{"hips": {"shift": (0, -.4)}}`** in a pose takes the body down and her knees bend: her feet stay where they stand whatever the body does. So she crouches before a jump, sits, leans over to one side. What takes her with her feet is `girl.shift(...)`.
@@ -671,7 +697,10 @@ P.run(scene)
 - `alive=1` lets her breathe and shift her weight by herself.
 - What hangs comes after: `loose={"tail": P.Spring(1.7, .25)}` for a chain, a braid, a sash. `P.Spring(2, .3).follow(x.value)` is the same for anything else.
 - **`P.Drawings({"open": hand, "fist": fist})`** is several drawings of one part, shown one at a time or, where they have the same paths, blended: `on="right hand"`, then `{"right hand": "fist"}` in a pose. `P.Drawings(..., along="turn")` is one value along a row of views, `P.Drawings("art/splash/*.png", height=2.4)` a row of files. `marks=` names the same places in each, by which one bends toward the next.
-- **`P.Face(head, eyes=..., brows=..., mouth=...)`** is a head that turns and a face that acts, on places you read off the drawing: `P.Act(face, {.2: {"surprised": 1, "nod": 5*D}, 1.4: "happy"})`, `face.animate.look_at(bird)`.
+- **`P.Face(head, eyes=..., brows=..., mouth=...)`** is a head that turns and a face that acts, on places you read off the drawing: `P.Act(face, {.2: {"surprised": 1, "nod": 5*D}, 1.4: "happy"})`.
+- **She looks at things**: `{"gaze": {"at": bird, "head": .3}}` in a pose, of a face or of a figure that wears one, at a point, a place by its name or an object, which she then follows. The eyes are there in two or three frames and the head comes after, `head` of the way, the eyes giving back what it takes on. She goes on looking until another pose says a gaze; `{"gaze": None}` ends it. By itself it is `face.animate.look_at(bird)`. `{"look": (.2, 0)}` moves the irises by themselves, 1 being the edge of the eye: for a last correction, not to aim.
+- **A face is still between its changes.** Lids take .16 seconds, brows .3, a mouth .4, a head .6, just before the pose's moment, but a turn that goes on through a pose doesn't stop there. `within={"brows": .1}` changes one of these, `within=float("inf")` has it move all the time.
+- **`overlap={"eyes": -.1, "mouth": .06}`**: the eyes a tenth of a second before the rest, the mouth after.
 
 ### Your own drawings, traced or painted
 
@@ -693,7 +722,7 @@ boy.add(arm, on="arm")                                             # the paintin
 - A forearm out of a sleeve is a stretch of the arm: `chains={"arm": "shoulder elbow hand", "fore": "elbow hand"}`, the forearm `on="fore"` and over it the sleeve `on="arm", round=.3`, which bends close about the elbow and keeps that inside.
 - A painted head turns and acts as a drawn one does: have the bald head without eyes, brows and mouth, and the hair apart, painted in register, then `face = P.Face(head, eyes=..., brows=..., mouth=..., ink={"white": P.LinearGradient("#b99a86", "#f3e6d6"), "iris": P.LinearGradient("#1c0a08", "#8a4a24"), "brow": "#4a2412"})` and `face.add(hair, over=1.32, loose=P.Spring(2.4, .26))`. What one sees behind his head between the locks, as he turns, is made of the hair by itself; `lined=False` leaves it out. Hair at the nape that you painted goes on with `behind=True`.
 - **A head stands on a neck of its own.** Have the head painted without a neck, and the neck and shoulders by themselves from the front, the neck going on up behind the jaw to the height of the nose: `P.Face(head, ..., neck=(x, y), collar=(x, y), body=bust)`, `neck` where the head turns and `collar` where the neck comes out of the shoulders. It stays as long and as thick as you drew it however he nods, and his shoulders come round a little after a large turn: `follows=.3` of it, 0 leaves them. `bends=.5` is how much of a nod is in the neck. Painted in one with its neck and shoulders, a head has `collar=` alone.
-- **A head that turns all the way is drawn from several sides**, a `P.Face` for each with its own hair, and is then one face: `head = P.Head(front, quarter, side)`, `P.Act(head, {.4: {"turn": 1.57, "happy": 1}, 2: {"turn": -1.57}})`, `head.animate.look_at(bird)`. `turn` is 0 at us and 1.57 at positive x, and the other side is the mirror picture. Say `view=` of each, .6 for three quarters, 1.57 from the side, where a face has one eye and brow, `eyes={"right": ...}, brows={"right": ...}`, and `mouth=` goes from its corner to the edge of the face. Views some 30 degrees apart, painted to one size, change without a jump: the eyes, the mouth and the outline of the hair of the two meet. Give the neck and shoulders once, under all of them: `P.Head(front, quarter, side, body=bust, collar=(x, y))`.
+- **A head that turns all the way is drawn from several sides**, a `P.Face` for each with its own hair, and is then one face: `head = P.Head(front, quarter, side)`, `P.Act(head, {.4: {"turn": 1.57, "happy": 1}, 2: {"gaze": {"at": bird, "head": .8}}})`. `turn` is 0 at us and 1.57 at positive x, and the other side is the mirror picture. Say `view=` of each, .6 for three quarters, 1.57 from the side, where a face has one eye and brow, `eyes={"right": ...}, brows={"right": ...}`, and `mouth=` goes from its corner to the edge of the face. Views some 30 degrees apart, painted to one size, change without a jump: the eyes, the mouth and the outline of the hair of the two meet. Give the neck and shoulders once, under all of them: `P.Head(front, quarter, side, body=bust, collar=(x, y))`.
 - **`hair.set_shadow(P.Shadow(atop=True, color="#4a1420", opacity=.55, blur=.09, offset=(-.12, -.2)))`** before it is added: its shadow falls on what of the figure lies below, the brow and the ear, and on nothing beyond. So does an arm's on the coat, a belt's, a hat's. It works in any `P.Layer`.
 - Cloth and hair bend by places on them: `boy.mark({"hem": (.2, .5)}, on="hips", loose=P.Spring(4, .5))`, then `boy.add(tunic, on=("collar", "waist", "hem"))`.
 
@@ -791,6 +820,7 @@ scene.play(look.animate.set(amount=.8))
 | let a figure walk, wave, take things, look | `P.Rig`, `P.Walk`, `P.Act`, `P.Face`: [above](#a-figure-that-acts) |
 | bring in drawn artwork and move its parts | `fox = P.SVGMobject("fox.svg", height=3)`, `fox["arm"]`: [above](#artwork-from-an-svg-file) |
 | take a drawn or painted picture apart and move its parts | `fox = P.trace("fox.png", height=4)`, `fox.select(inside=shape)`: [above](#a-drawn-picture-as-shapes) |
+| play painted or drawn frames one after another | `P.Act(P.Drawings("smith/*.png", height=6), [0, 1, (2, 3)])`: [above](#painted-frames-one-after-another) |
 | show a photograph or a painted picture | `P.ImageMobject("lake.jpg", width=16)`: [above](#a-picture-from-a-file) |
 | join, cut, grow or round shapes | `P.Union(a, b)`, `P.Difference(a, b)`, `P.Outset(a, .1)`, `a.round_corners(.2)`: [above](#shapes-from-shapes) |
 | give the whole picture a look of your own | `scene.camera.add_effects(P.ShaderEffect("look.slang", "Vignette", amount=.8))`: [above](#a-look-of-your-own) |
