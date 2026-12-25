@@ -160,7 +160,7 @@ def designed(height: float, length: float, way: float, at, tile: float, turn: fl
     s = np.where(k < 1e-6, 0.0, q**-5 * np.exp(-1.25 * q**-4) * 3.3 ** np.exp(-((q - 1) ** 2) / (2 * np.where(q < 1, .07, .09) ** 2)) * q**-1 / k)
     s = s * _spread(np.arctan2(wy, wx) - way, 18.0) * np.exp(-((k / (7 * k0)) ** 2))
     s[s < np.partition(s, -DESIGNED, axis=None)[-DESIGNED]] = 0  # few enough that what floats follows them all, since they add up in step
-    return (height / 1.41 * s / s.sum() * np.exp(-1j * (wx * at[0] + wy * at[1]))).astype(np.complex64)
+    return (height / 1.75 * s / s.sum() * np.exp(-1j * (wx * at[0] + wy * at[1]))).astype(np.complex64)
 
 
 DESIGNED = 900  # waves
