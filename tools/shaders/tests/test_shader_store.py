@@ -5,6 +5,7 @@ from __future__ import annotations
 import importlib.util
 import shutil
 import sys
+import zipfile
 from pathlib import Path
 
 import pytest
@@ -86,22 +87,29 @@ def test_a_file_that_would_be_found_first_is_compiled(machine):
     assert outputs(a)["mod.spv"] != outputs(b)["mod.spv"]
 
 
-def test_a_spoiled_entry_is_compiled_again_and_replaced(machine):
+@pytest.mark.parametrize("part", ["whole", "contents"])
+def test_a_spoiled_entry_is_compiled_again_and_replaced(machine, part):
     a, b = machine.checkout("a"), machine.checkout("b")
     machine.build(a)
     entry, = machine.store.glob("*/*.zip")
-    entry.write_bytes(bytes(entry.stat().st_size))  # as a machine that lost power may leave it
+    data = bytearray(entry.read_bytes())
+    with zipfile.ZipFile(entry) as z:
+        info = z.getinfo("mod.gen.cpp")
+    start, size = (0, len(data)) if part == "whole" else (info.header_offset + 30 + len(info.filename), info.compress_size)
+    data[start:start + size] = bytes(size)  # as a machine that lost power may leave it
+    entry.write_bytes(data)
     assert machine.build(b) and outputs(a) == outputs(b)
     assert not machine.build(a)
 
 
-def test_a_file_changed_during_the_compile_keeps_nothing(machine, monkeypatch):
+@pytest.mark.parametrize("place", ["common", "first"])  # the file it read, and one it would now find before that
+def test_a_file_changed_during_the_compile_keeps_nothing(machine, monkeypatch, place):
     a = machine.checkout("a")
     whole = shaderc.compile_gpu_module
 
     def edited(*args):
         whole(*args)
-        (a / "shaders/common/part.slang").write_text(PART % 9)
+        (a / f"shaders/{place}/part.slang").write_text(PART % 9)
 
     monkeypatch.setattr(shaderc, "compile_gpu_module", edited)
     assert machine.build(a) and not list(machine.store.glob("*/*.zip"))

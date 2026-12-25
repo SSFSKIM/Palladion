@@ -27,6 +27,7 @@ import shutil
 import sys
 import time
 import zipfile
+import zlib
 from pathlib import Path
 
 FORMAT = 1  # raise when what an entry holds or what keys it changes
@@ -67,11 +68,11 @@ class Store:
         """A file's place in the checkout. ValueError for one outside it."""
         return Path(path).resolve().relative_to(self.root).as_posix()
 
-    def empty_places(self, files: list[Path]) -> list[str]:
-        """Where a file of the same name as one of `files` could have been found, and none stands."""
+    def other_places(self, files: list[Path]) -> set[Path]:
+        """Where another file of the same name as one of `files` could have been found."""
         dirs = list(dict.fromkeys([*self.dirs, *(f.parent for f in files)]))
         names = {f.relative_to(d) for f in files for d in dirs if f.is_relative_to(d)}
-        return sorted({p.relative_to(self.root).as_posix() for d in dirs for n in names if not (p := d / n).exists()})
+        return {d / n for d in dirs for n in names} - set(files)
 
     def fetch(self, out_dir: Path) -> list[Path] | None:
         """Put a hit's outputs into `out_dir` and return the files its compile read, here; None on a miss."""
@@ -98,7 +99,7 @@ class Store:
                     outputs = {n: z.read(n) for n in listed["outputs"]}
             except FileNotFoundError:  # evicted meanwhile
                 continue
-            except (OSError, ValueError, KeyError, EOFError, zipfile.BadZipFile):
+            except (OSError, ValueError, KeyError, EOFError, NotImplementedError, zipfile.BadZipFile, zlib.error):
                 with contextlib.suppress(OSError):
                     entry.unlink()
                 continue
@@ -115,11 +116,14 @@ class Store:
         """Keep what a compile that read `files` wrote. Never fails a build."""
         try:
             files = list(dict.fromkeys(f.resolve() for f in files))
-            for f in files:
+            places = self.other_places(files)
+            empty = {p for p in places if not p.exists()}
+            for f in [*files, *(places - empty)]:  # a file passed over was there before, or the compile may have missed it
                 st = f.stat()
                 if max(st.st_mtime_ns, st.st_ctime_ns) >= self.started:
                     return
-            listed = {"read": [[self.place(f), sha(f)] for f in files], "empty": self.empty_places(files),
+            listed = {"read": [[self.place(f), sha(f)] for f in files],
+                      "empty": sorted(p.relative_to(self.root).as_posix() for p in empty),
                       "outputs": [o.name for o in outputs]}
             text = json.dumps(listed)
             self.dir.mkdir(parents=True, exist_ok=True)
