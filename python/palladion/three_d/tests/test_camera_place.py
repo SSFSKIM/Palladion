@@ -554,3 +554,17 @@ def test_a_glance_beside_a_travel_holds_in_either_order(poses, order, glance):
     (eye, turn), (first, as_first) = film(order), film(1)
     assert eye == pytest.approx(first, abs=1e-4) and turn == pytest.approx(as_first, abs=1e-5)
     assert turned_by(turn).max() < 4 and np.linalg.norm(np.diff(eye, axis=0), axis=1).max() < .8
+
+
+@pytest.mark.parametrize("placed", [True, False])
+@pytest.mark.parametrize("live", [True, False])
+def test_from_ten_thousand_to_one_it_begins_where_it_was(poses, placed, live):
+    s = scene(at=(0, -10000, 0)) if placed else scene(distance=10000, azimuth=-math.pi / 2, elevation=0)
+    v = P.ValueTracker(1.0)
+    s.wait(.5)
+    s.play(s.camera.animate(rate_func=P.linear).set(distance=v.get_value() if live else 1), v.animate.set_value(1.0))
+    s.wait(.1)
+    eye, _ = poses(s, 4, 5, 10, 15)
+    far = np.linalg.norm(eye, axis=1)
+    assert far[[0, 1, 3]] == pytest.approx((10000, 10000, 1), rel=1e-5)
+    assert (90 < far[2] < 110) if not live else far[2] < 1000

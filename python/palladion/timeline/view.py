@@ -38,9 +38,11 @@ never moves emits the bytes it emitted before the group existed.
   the camera's changes and `V7`'s plane lattice); any other read naming it, as the node
   read or as its frame, is refused. Where the camera is still and the group is not put
   in, the zoom read is its value.
-- **A camera that follows a value.** `set_frame` with a centre that is an expression
-  couples it to the zoom in effect (`-zoom · centre`), so it stays centred through a zoom;
-  a simultaneous pan needs an explicit offset in that expression, not a second centre.
+- **A camera that follows a value, or moves its size.** Its centre and its height are expressions, and the
+  group's transform is worked out from them: the scale `H / height`, the translation the zoom in effect
+  times the centre (`-zoom · centre`), so that the centre holds through a zoom. The animations of the frame then
+  write no clip on the group. Each goes by a share of its own, and `prepare` states the centre and the
+  height of the whole scene from these.
 - **What the group may hold.** Only screen 2D content: a scene whose camera moves and that
   holds an in-world card, `Curve3D` content, a `Surface`, a `Camera` or a `Light`, or
   whose root is in-world content the group would inherit, is refused before the wire,
@@ -49,14 +51,13 @@ never moves emits the bytes it emitted before the group existed.
   (`Composition.view_group`, `V1`), so the stroke's test of coincident ends reads scene
   units through the transforms below it, and the engine checks what the group holds,
   where its reads are framed and that it and its holders are not laid out or turned.
-- **What the camera's calls write.** Only a uniform, positive, finite `scale` and a
-  `translation`, the relative forms (`frame_changes`' `factor=` and `by=`) included: they
-  write nothing else on the group.
+- **What the camera's calls write.** Only a uniform `scale` and a `translation`: nothing else on the group.
 - **Strokes under zoom.** The pinned Manim thickens strokes as the frame shrinks (its line
   width is in scene units). The engine multiplies a stroke's width by the inherited
   `StrokeScale`, so `emit` writes the zoom read live into the group's `stroke_scale`. A
-  zoom's rate stays in [0, 1] (`_IN_UNIT`), so its height stays between two positive ones,
-  and a height whose magnification is not a finite number is refused.
+  zoom goes by ratio, so its height is above 0 under any rate; a height whose magnification is not a
+  finite number is refused, and one that follows a value to 0 or below by the engine at that frame
+  (`FRAME_SIZE_INVALID`).
 """
 
 from __future__ import annotations
@@ -497,7 +498,7 @@ def prepare(scene, compiler) -> None:
     what those before it give (which may follow a value, and does until this one is done) to its end; one that says its
     end by the start (`scale`, `shift`) is that much on top of them.
 
-    A frame that is only panned, from numbers to numbers, is written on the group itself (`pan`)."""
+    A frame that is only panned, from numbers to numbers, is written on the group itself (`_panned`)."""
     from palladion.core import Tracker
     from palladion.plot.camera import FrameAnimation
     from palladion.three_d.place import add, by_ratio, left_by_ratio, mul, nearing, sub

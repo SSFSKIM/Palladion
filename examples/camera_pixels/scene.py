@@ -11,11 +11,10 @@ measure (`tests/parity/measure.py`) reads each kind as one box:
 - blue: a filled square that morphs into a filled circle (`ReplacementTransform`);
 - white: typeset glyphs.
 
-The camera (`palladion.timeline.view`, Manim's `MovingCameraScene` frame) is placed once with
-`set_frame`. Its centre is an expression: two trackers, which the pans animate, plus the dot's
-displacement from where it rests, which only the follow moves. The zooms are `frame_changes`.
-At this head a followed centre holds for the whole scene, so the pans move trackers and never
-the frame itself. The same scene drawn by the pinned Manim is
+The camera's frame follows values for the whole scene. Its centre is two trackers, which the pans
+animate, plus the dot's displacement from where it rests, which only the follow moves. Its height is a
+third, so that a zoom goes evenly in the height as Manim's does (`frame.animate.set(height=2)`
+goes by ratio, each halving in the same time). The same scene drawn by the pinned Manim is
 `tests/parity/generators/v10_camera.py`, and the same content with the camera folded in by
 hand is `tests/parity/camera/twin.py`. Both are compared with this scene by
 `tests/parity/camera/compare.py`.
@@ -29,9 +28,6 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "python"))
 import palladion  # noqa: E402
 from palladion import (PURE_BLUE, PURE_GREEN, PURE_RED, WHITE, Circle, DashedVMobject, Dot, MathTex,  # noqa: E402
                        Parallel, Scene, ReplacementTransform, Sequential, Square, ValueTracker, VMobject, Wait)
-from palladion.rate import smooth  # noqa: E402
-from palladion.timeline import view  # noqa: E402
-from palladion.timeline.animation import Animation  # noqa: E402
 
 FPS = 30
 H = 8.0                          # the frame's height at rest
@@ -59,33 +55,20 @@ def content():
     return zigzag, square, circle, dashed, glyphs, dot
 
 
-class Frame(Animation):
-    """The camera's frame animated, as Manim's `camera.frame.animate.set(height=h)` is
-    (`view.frame_changes`). This scene's own few lines: V7's `scene.camera.frame` names
-    replace them."""
-
-    def __init__(self, scene, carrier, *, run_time, **to):
-        super().__init__(carrier, rate_func=smooth, run_time=run_time)
-        self.scene, self.to = scene, to
-
-    def changes(self):
-        return view.frame_changes(self.scene, rate=self.rate_func, **self.to)
-
-
 def build() -> Scene:
     scene = Scene(fps=FPS)
     zigzag, square, circle, dashed, glyphs, dot = content()
-    cx, cy = ValueTracker(0.0, key="cx"), ValueTracker(0.0, key="cy")
-    scene.add(cx, cy, zigzag, square, dashed, glyphs, dot)
+    cx, cy, height = ValueTracker(0.0, key="cx"), ValueTracker(0.0, key="cy"), ValueTracker(H, key="height")
+    scene.add(cx, cy, height, zigzag, square, dashed, glyphs, dot)
     here = dot.live.get_center()
-    view.set_frame(scene, center=(cx.value + here[0] - D0[0], cy.value + here[1] - D0[1]), height=H)
+    scene.camera.frame.move_to((cx.value + here[0] - D0[0], cy.value + here[1] - D0[1], 0.0)).set(height=height.value)
     scene.timeline = Sequential(
         Wait(REST, key="rest"),
-        Parallel(Frame(scene, cx, run_time=ZOOM, height=ZOOM_IN),
+        Parallel(height.animate(run_time=ZOOM).set_value(ZOOM_IN),
                  cx.animate(run_time=ZOOM).set_value(P1[0]), cy.animate(run_time=ZOOM).set_value(P1[1])),
         ReplacementTransform(square, circle, run_time=MORPH, key="morph"),
         Parallel(cx.animate(run_time=PAN).set_value(D0[0]), cy.animate(run_time=PAN).set_value(D0[1])),
-        Parallel(dot.animate(run_time=FOLLOW).shift([*STEP, 0.0]), Frame(scene, cx, run_time=FOLLOW, height=ZOOM_OUT)),
+        Parallel(dot.animate(run_time=FOLLOW).shift([*STEP, 0.0]), height.animate(run_time=FOLLOW).set_value(ZOOM_OUT)),
         Wait(END, key="end"),
     )
     return scene

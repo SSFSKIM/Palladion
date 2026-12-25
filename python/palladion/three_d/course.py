@@ -216,7 +216,7 @@ class Course:
                     n = replace(n, **{name: go(getattr(s, name), ends[name])})
             if times is not None:
                 left = 0.0 if first is s.distance else L.sub(s.distance, first)
-                n = replace(n, distance=add(L.by_ratio(ends["distance"][0], times, own), left))
+                n = replace(n, distance=add(L.from_by_ratio(first, ends["distance"][0], times, own), left))
             n = replace(n, came=L.sub(n.came, L.sub(n.distance, s.distance)))
             if "azimuth" in ends or "elevation" in ends:
                 n = replace(n, lean=mul(L.wrapped(s.lean), L.sub(1.0, own)), home=n.azimuth)

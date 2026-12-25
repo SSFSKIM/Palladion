@@ -957,7 +957,7 @@ class Camera(FrameCamera, Mobject):
                     left = 0.0 if then is value else add(value, mul(-1.0, then))
                     if t is far:
                         nearing[id(m)] = times = L.nearing(then, end)
-                        value = add(L.by_ratio(end, times, own), left)
+                        value = add(L.from_by_ratio(then, end, times, own), left)
                     elif id(m) in nearing and any(t is x for x in self._target):
                         value = add(add(end, mul(L.left_by_ratio(own, nearing[id(m)]), add(then, mul(-1.0, end)))), left)
                     else:
@@ -1247,7 +1247,7 @@ class CameraMove(Animation):
         far = view._values["distance"]
 
         def nearer(end):  # by ratio, each power of ten in the same time
-            return lambda p, cur: (L.by_ratio(end, L.nearing(cur[0], end), self.rate_func(p)), 0.0)
+            return lambda p, cur: (L.from_by_ratio(cur[0], end, L.nearing(cur[0], end), self.rate_func(p)), 0.0)
 
         def beside(end):  # what it looks at, on the straight way that this makes
             times = L.nearing(far.node.read("value", 0, captured=True), self._filled(self._ends[far][0], at_its_start)) if far in self._ends else None

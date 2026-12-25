@@ -18,6 +18,10 @@ A quantity read on one side and not the other disagrees. The two criteria:
 - the corner dot, in all 94 frames;
 - the three dots, in the 63 frames where Manim's frame holds all three.
 
+A second package plays the script's own two camera lines (`scene.py --own-camera`), which go between the same
+views at this engine's pace: it is read by the same measure where the two paces agree, before, at the
+start of and after each zoom (`OWN`).
+
 `--renderer gpu` (the default) renders with the daemon (`palladion frame`, the preview preset:
 Metal on macOS, Vulkan on Linux), after building the package as a scene run is timed: every
 artifact (`--all --preset preview`) at 640 x 360, on a daemon an earlier build warmed; its
@@ -62,6 +66,7 @@ BIN = ROOT / "build" / "release" / "bin"
 REGISTRATION = HERE / "registration.json"
 SCENE = HERE / "scene.py"
 CRITERIA = {"corner dot": 94, "three dots": 63}  # registered frames each quantity is read in
+OWN = (909, 910, 958, 987, 988, 1030)  # of these, those where the script's own zooms stand still, begin or have ended
 
 
 def build(out: Path, env: dict, full: bool, *flags: str) -> Path:
@@ -152,12 +157,24 @@ def main() -> int:
                 print(f"s14: frame {f['absolute']} (call {f['call']}, offset {f['offset']:2d}), {q['name']:10s}: "
                       f"{'agree' if v['agree'] else 'DIFFER'} ({v['worst_px']} px)", flush=True)
             rows.append(row)
-        ok = all(t["agree"] == t["of"] == CRITERIA[name] for name, t in tally.items())
+        package = build(scratch / "own", env, a.full, "--own-camera", "--build")
+        own = []
+        for f in (f for f in frames if f["absolute"] in OWN):
+            png = scratch / f"s14-own-{f['absolute']:04d}.png"
+            render(package, index[f["absolute"]], png, env)
+            frame = measure.read_png(png)
+            for q in f["quantities"]:
+                v = verdict(measure.read(frame, tuple(q["colour"]), window=q["window"]), q["manim"])
+                own.append({"absolute": f["absolute"], "name": q["name"], **v})
+                print(f"s14: the script's own camera, frame {f['absolute']}, {q['name']:10s}: "
+                      f"{'agree' if v['agree'] else 'DIFFER'} ({v['worst_px']} px)", flush=True)
+        ok = all(t["agree"] == t["of"] == CRITERIA[name] for name, t in tally.items()) and len(
+            {v["absolute"] for v in own}) == len(OWN) and all(v["agree"] for v in own)
         (out / "s14.json").write_text(json.dumps({
             "host": os.environ.get("PALLADION_GATE_HOST"), "renderer": a.renderer,
             "scene": "whole translation" if a.full else "registered fallback: cut to the stretch, calls 18 to 22", "size": f"{measure.WIDTH}x{measure.HEIGHT}",
             "device": timing["device"] if timing else "tier0-cpu", "build_seconds": built, "timed_run": timing,
-            "tolerance_px": measure.TOLERANCE / measure.PIXEL, "criteria": tally, "agree": ok, "frames": rows},
+            "tolerance_px": measure.TOLERANCE / measure.PIXEL, "criteria": tally, "own_camera": own, "agree": ok, "frames": rows},
             indent=1) + "\n")
         for name, t in tally.items():
             print(f"s14: {name}: {t['agree']} of {t['of']} agree, worst {t['worst_px']} px"

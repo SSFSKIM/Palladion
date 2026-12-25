@@ -69,6 +69,11 @@ def by_ratio(end, times, share):
     return mul(end, ratio(X.exp, mul(times, sub(share, 1.0))))
 
 
+def from_by_ratio(start, end, times, share):
+    """The same from `start`, which it is at 0 also where `times` is not all of the way, of an end that comes to nothing."""
+    return add(end, mul(left_by_ratio(share, times), sub(start, end))) if is_expr(times) else by_ratio(end, times, share)
+
+
 def left_by_ratio(share, times):
     """How much of a straight way is left by then, on which the distance goes `by_ratio`: 1 - share where it stays the same."""
     small = mul(share, sub(1.0, mul(mul(0.5, times), mul(sub(1.0, share), add(1.0, mul(mul(1 / 6, times), sub(mul(2.0, share), 1.0)))))))
@@ -233,4 +238,4 @@ def over_time(values, times: np.ndarray, moved: set) -> np.ndarray | None:
     return out if np.isfinite(out).all() else None
 
 
-__all__ = ["between_turns", "by_ratio", "lean", "left_by_ratio", "nearing", "over_the_top", "over_time", "quaternion", "seen_by_turn", "seen_from", "sub", "up_at", "wrapped"]
+__all__ = ["between_turns", "by_ratio", "from_by_ratio", "lean", "left_by_ratio", "nearing", "over_the_top", "over_time", "quaternion", "seen_by_turn", "seen_from", "sub", "up_at", "wrapped"]

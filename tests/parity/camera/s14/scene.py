@@ -1,14 +1,16 @@
 r"""The owner's `S14_P14Solve` (`amc10-u2c08-functions-graphs`, `scenes.py`, SHA-256 `bc9bfe79…a1da5f`;
 `style.py` `5987706b…bba3e1`), translated for C3 V10's camera evidence, head 2.
 
-    python3 tests/parity/camera/s14/scene.py [--full] --build --out <dir>
+    python3 tests/parity/camera/s14/scene.py [--full] [--own-camera] --build --out <dir>
 
 Translated by V10's registered rules: one `play` of the script is one item of the scene's root
 `Sequential` (a `Parallel` of its animations, each given the play's run time), one `wait` is a
-`Wait`. Its camera is the script's own lines through V7's names (`scene.camera.frame`):
-`frame.animate.scale(0.28).move_to(ax.c2p(0, 2.7))` over 1.6 s, a wait of 1 s, and
-`frame.animate.scale(1 / 0.28).move_to(ORIGIN)` over 1.4 s, the frame's own centre and size
-animated together.
+`Wait`. Its camera is the script's: `frame.animate.scale(0.28).move_to(ax.c2p(0, 2.7))` over 1.6 s, a
+wait of 1 s, and `frame.animate.scale(1 / 0.28).move_to(ORIGIN)` over 1.4 s. These lines zoom by ratio here, each
+halving in the same time, and Manim's go evenly in the frame's height. The registered frames are held to
+Manim's: the frame follows trackers of its centre and height, which go from the same values to the same as
+Manim's frame does. `--own-camera` plays the script's own two lines, which begin and end on the
+same views (`compare.py` reads them there).
 
 Two departures, declared in the registration (`docs/doperpowers/ledgers/2026-12-08-p1-c3-parity-registration.md`,
 "The camera on an owner scene"):
@@ -32,7 +34,7 @@ whole translation (`--full`) did not build: the problem statement `t`, made by t
 `tex_environment=None`, which the typesetter then refused. Since K3 2b a `Tex` is a paragraph and
 `--full` builds (`statement.py` compares its statement with Manim's); the object is on screen
 only until call 0 fades it out. The camera comparison keeps its registered fallback: by default
-`build()` authors the state at call 18's end (`build`'s docstring lists it) and makes calls 18 to 22 through the script's own lines, the camera's three among them.
+`build()` authors the state at call 18's end (`build`'s docstring lists it) and makes calls 18 to 22.
 """
 
 from __future__ import annotations
@@ -51,7 +53,7 @@ import palladion  # noqa: E402
 from palladion import (BLUE, DOWN, DR, GREEN, GREY_B, LEFT, ORANGE, ORIGIN, PINK, RIGHT, UP, WHITE,  # noqa: E402
                        YELLOW, Axes, Circumscribe, Create, Dot, FadeIn, FadeOut, Flash, GrowFromPoint, Indicate,
                        LaggedStart, MathTex, Parallel, Polygon, ReplacementTransform, Scene, Sequential,
-                       ShowPassingFlash, SurroundingRectangle, Tex, Text, VGroup, Wait, Write)
+                       ShowPassingFlash, SurroundingRectangle, Tex, Text, ValueTracker, VGroup, Wait, Write)
 
 FPS = 30
 
@@ -180,7 +182,7 @@ class Script:
         self.cue(HEAD + DURATIONS[BEAT] + PONDER + TAIL)
 
 
-def build(cut: bool = True) -> Scene:
+def build(cut: bool = True, own_camera: bool = False) -> Scene:
     """The scene. `cut=False` is the whole translation, every call as the script makes it.
     `cut=True` (the registered fallback, what the comparison builds) is the comparison cut to the
     stretch: the scene's state at call 18's end is authored directly, every object made by the
@@ -197,8 +199,8 @@ def build(cut: bool = True) -> Scene:
     parabola `par` (call 11's `Create`); the three orange corner dots `cdots` (calls 13 and 15's
     `FadeIn`, ended, and call 17's `Indicate`, which ends at their own size and colour). The
     problem statement `t` is gone (call 0's `FadeOut`). Nothing of the camera is authored: the
-    frame stands as the scene starts it (centre at the origin, 8 units high) until call 19,
-    and calls 19 to 21 are the script's own lines."""
+    frame stands as the scene starts it (centre at the origin, 8 units high) until call 19.
+    `own_camera`: calls 19 and 21 are the script's own lines, at this engine's pace."""
     scene = Scene(fps=FPS)
     self = Script(scene)
     rt = lambda s: {"run_time": s}  # noqa: E731  each animation of a play takes the play's run time
@@ -275,10 +277,20 @@ def build(cut: bool = True) -> Scene:
 
     # look closely at the top corner, then come back
     frame = scene.camera.frame
+    view = x, y, height = ValueTracker(0.0), ValueTracker(0.0), ValueTracker(8.0)
+    if not own_camera:
+        frame.move_to((x.get_value(), y.get_value(), 0)).set(height=height.get_value())
+
+    def zoom(factor, to, run_time):
+        if own_camera:
+            return self.play(frame.animate(**rt(run_time)).scale(factor).move_to(to), run_time=run_time)
+        ends = float(to[0]), float(to[1]), 8.0 * (factor if factor < 1 else 1.0)
+        self.play(*(v.animate(**rt(run_time)).set_value(end) for v, end in zip(view, ends)), run_time=run_time)
+
     self.cue("A sketch is least reliable")
-    self.play(frame.animate(**rt(1.6)).scale(0.28).move_to(ax.c2p(0, 2.7)), run_time=1.6)
+    zoom(0.28, ax.c2p(0, 2.7), 1.6)
     self.wait(1.0)
-    self.play(frame.animate(**rt(1.4)).scale(1 / 0.28).move_to(ORIGIN), run_time=1.4)
+    zoom(1 / 0.28, ORIGIN, 1.4)
 
     k4 = right(MathTex(r"(0,3):\ \ 0+9=9,\ \ 0+3=3", font_size=36), -1.4)
     k5 = right(MathTex(r"(\pm3,0):\ \ 9+0=9,\ \ 3+0=3", font_size=36), -2.1)
@@ -356,9 +368,8 @@ def call_starts(scene: Scene) -> dict[int, int]:
 
 
 if __name__ == "__main__":
-    full = "--full" in sys.argv  # the whole translation; without it, the registered fallback
-    if full:
-        sys.argv.remove("--full")
-    s = build(cut=not full)
+    full, own = "--full" in sys.argv, "--own-camera" in sys.argv  # the whole translation; without it, the registered fallback
+    sys.argv[1:] = [a for a in sys.argv[1:] if a not in ("--full", "--own-camera")]
+    s = build(cut=not full, own_camera=own)
     check_clock(s)
     palladion.run(s)

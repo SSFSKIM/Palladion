@@ -11,16 +11,21 @@ call reaches one of `view.py`'s three sites:
 
 - **A stated value** (`view.set_frame`): `move_to`, `shift`, `scale`, `set(width=|height=)`,
   `set_width`, `set_height`, `scale_to_fit_width`, `scale_to_fit_height`, `set_x`, `set_y`, and
-  assigning `width` or `height`. Where the frame is before the timeline. A centre that is an
-  expression (`frame.move_to(dot.live.get_center())`) is a camera that follows it; a size must be
-  a number.
-- **A clip** (`view.frame_changes`): `frame.animate(...)` followed by `move_to`, `shift`,
-  `scale(k)`, `set(width=|height=)`, `set_width`, `set_height`, `scale_to_fit_width`,
-  `scale_to_fit_height`, an animation of the timeline whose reads are the frame when it starts,
-  as every `.animate` (`mobject/animate.py`): `scale(0.5)` halves the height the frame has then.
-  The chain reduces to an end height (stated, or a factor of the start's) and an end centre
-  (stated, or an offset from the start's); Manim's frame interpolates its points, so the centre
-  and the height are linear in the rated progress.
+  assigning `width` or `height`. Before the first play it is where the frame begins; at a line after
+  one it cuts there. The centre and the size are each a number or a value that they follow
+  (`frame.move_to(dot.live.get_center())`, `frame.set(width=w.get_value())`), from that line on.
+- **An animation** (`view.prepare`, `view.frame_changes`): `frame.animate(...)` followed by `move_to`,
+  `shift`, `scale(k)`, `set(width=|height=)`, `set_width`, `set_height`, `scale_to_fit_width`,
+  `scale_to_fit_height`. The chain reduces to an end height (stated, or a factor of what it is) and an end
+  centre (stated, or so far from where it is). An end that is a value is followed from then on. A frame
+  that follows a value leaves it on the way to a stated end, and goes on following it, so much larger or
+  so far beside, after `scale` or `shift`.
+
+  **The pace differs from Manim's on purpose.** A size goes by ratio, each halving in the same time, and the
+  centre by the share of its way that the size has come. The views passed are Manim's own, which interpolates the
+  frame's points, so its size goes evenly in units and a zoom in looks ever faster towards its end:
+  from 8 high to 2 it is 5 high halfway, and 4 here. For Manim's own sizes let the frame follow a tracker,
+  `frame.set(height=h.get_value())`, and play `h.animate.set_value(2)`.
 - **A read** (`view.frame_of`): `width`, `height`, `get_width`, `get_height`, `get_center`,
   `get_x`, `get_y`, and the camera's `frame_width`, `frame_height`, `frame_center`: the frame
   before the timeline, or, in a script of `scene.play`, as the plays so far leave it, as every
@@ -32,21 +37,18 @@ call reaches one of `view.py`'s three sites:
 Manim's 2D camera reads its frame by its bounding box (`MovingCamera.frame_width`, and
 `Camera.get_cairo_context` builds an axis-aligned matrix), so a turned frame zooms the picture
 unevenly and never turns it. A stretch (`stretch`, `stretch_to_fit_*`, and Manim's
-`camera.frame_width = w`, which stretches): the zoom is one number. A size that follows a value
-(Manim's frame updater that sets its width from a tracker). Manim's per-frame and saved-state
-methods raise as on every mobject (MANIM_IDIOM), `save_state` and `restore` with the frame's own
-form. `clear_updaters` after an updater whose centre follows a value: the camera follows it
-for the whole scene (with nothing that follows, the call does nothing).
+`camera.frame_width = w`, which stretches): the zoom is one number. Manim's per-frame and
+saved-state methods raise as on every mobject (MANIM_IDIOM), `save_state` and `restore` with the
+frame's own form. A size of 0 or below: a number at the line, and a value that comes to one in the film
+at that frame, by the engine (`FRAME_SIZE_INVALID`).
 
 **A frame updater** (`frame.add_updater(fn)`, `fn` without `dt`) is read once, at its line:
-what it sets is recorded. A centre is the frame's (a camera that follows the value, from the
-scene's start, where the centre is an expression of one: the pinned Manim's starts following
-at the updater's line). `m.move_to(dot)` records the dot's live centre, so the camera follows
-the dot; `m.move_to(dot.get_center())` records the number `get_center()` returns at the line,
-so the camera stays where the dot was (Manim's calls it every frame and follows): write
-`m.move_to(dot)` or `dot.live.get_center()`. A size that follows a value is refused, its remedy an animation of the
-frame over the span in which the value changes. `scene.add(frame)` and `scene.remove(frame)`
-do nothing: Manim's frame draws nothing (`MovingCamera.default_frame_stroke_width` is 0).
+what it sets is recorded, a centre and a size, and followed from that line on where it is a value.
+`m.move_to(dot)` records the dot's live centre, so the camera follows the dot;
+`m.move_to(dot.get_center())` records the number `get_center()` returns at the line, so the camera
+stays where the dot was (Manim's calls it every frame and follows): write `m.move_to(dot)` or
+`dot.live.get_center()`. `clear_updaters()` leaves the frame as it is at its line. `scene.add(frame)` and
+`scene.remove(frame)` do nothing: Manim's frame draws nothing (`MovingCamera.default_frame_stroke_width` is 0).
 
 **A trap, named.** `frame.width` and `frame.height` are numbers, the frame where the line is
 read: a size written from them (Manim's `base * frame.width / config.frame_width` inside
@@ -354,9 +356,8 @@ class CameraFrame(_FrameReads):
     def add_updater(self, update_function, index=None, call_updater: bool = False) -> CameraFrame:
         """Manim's frame updater, read once here: what it sets is recorded (as `.always`
         records), and a centre it sets is the frame's, a camera that follows the value
-        where the centre is an expression of one. A size that follows a value is refused
-        (refusal 5, `_number`). An updater that takes the time step `dt` is Manim's per-frame
-        Python, refused as on every mobject."""
+        where the centre is an expression of one, and so is a size. An updater that takes the time
+        step `dt` is Manim's per-frame Python, refused as on every mobject."""
         import inspect
 
         try:
