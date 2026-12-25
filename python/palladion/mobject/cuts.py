@@ -834,7 +834,7 @@ def _in_its_place(compiler, frames: dict, top, k: int, item) -> None:
         stack.extend([n.parent] if n.parent is not None else ())
     order = {id(i): j for j, i in enumerate(dict(_plays(compiler))[top])}
     for n in nodes.values():
-        for clip in n._clips:
+        for clip in n.clips():
             at = order.get(id(compiler.item_of.get(id(clip.interval))))
             span = frames.get(id(clip.interval))
             if clip.prop.pid not in _PLACED or at is None or span is None:
@@ -856,7 +856,7 @@ def _outlives(frames: dict, inside: set, c: Cutter, n: Node) -> None:
     holds, held = [h for h in _above(shape.node.parent) if not isinstance(h, CutterPlace)], _above(n)
     lone = holds[0] if holds else None
     if lone is not None and id(c) in inside:
-        turns = {s[0] for m in (c, shape.node, *holds, *held) for k in m._clips if (s := frames.get(id(k.interval)))}
+        turns = {s[0] for m in (c, shape.node, *holds, *held) for k in m.clips() if (s := frames.get(id(k.interval)))}
         hides = lambda h, f, **kw: not _shown(h, frames, f, **kw)  # noqa: E731
         lone, ended = None, False
         for f in sorted({0, *turns}):
@@ -896,7 +896,7 @@ class _At(_Start):
         self.frames, self.frame, self.itself = frames, frame, itself
 
     def component(self, node: Node, prop: int, k: int):
-        clips = [c for c in node._clips if c.prop.pid == prop]
+        clips = [c for c in node.clips() if c.prop.pid == prop]
         if self.itself and clips:
             if not (clips := [c for c in clips if c.interval.label != "presence"]):
                 return np.float64(1.0)
