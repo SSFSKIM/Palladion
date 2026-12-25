@@ -890,7 +890,7 @@ TEST(LampChanges, AreHowFarAShareGoesFromItsMean) {
     ASSERT_EQ(w.changed.size(), 640u * 360u);
     const CastLamp l = cast_lamp(lamps[0], 0);
     double most = 0, mean = 0;
-    U changing = 0, wrong = 0, still = 0;
+    U changing = 0, wrong = 0, still = 0, unseen = 0;
     for (U y = 2; y < 360; y += 5)
       for (U x = 2; x < 640; x += 5) {
         const std::size_t k = std::size_t(y) * 640 + x;
@@ -906,16 +906,22 @@ TEST(LampChanges, AreHowFarAShareGoesFromItsMean) {
         }
         if (high - low < .02) still += w.changed[k] != 0;  // by a corner of what goes past, at the most
         if (high - low < .3 || sum < .03 || sum > .97) continue;
+        // A shadow that is here for one moment of the eight, which none of the shares' few rays met: they say all of it arrives, and
+        // changes of nothing are not asked for.
+        const bool missed = w.seen[k].arrives[0] > .995 || w.seen[k].arrives[0] < .005;
+        unseen += missed;
+        if (missed) continue;
         ++changing;
         const double off = std::max(std::abs(sum - low - down), std::abs(high - sum - up));
         mean += off, most = std::max(most, off), wrong += off > .15;
       }
-    std::printf("[shadows] a sun of %.3f: %u places under what goes past, %.3f off in the middle, %.3f at most, %u by .15; %u where nothing changes\n", double(wide), changing, mean / changing,
-                most, wrong, still);
+    std::printf("[shadows] a sun of %.3f: %u places under what goes past, %.3f off in the middle, %.3f at most, %u by .15; %u where nothing changes; %u that the shares say nothing of\n", double(wide), changing,
+                mean / changing, most, wrong, still, unseen);
     EXPECT_GT(changing, 300u);
     EXPECT_LT(mean / changing, .05);
     EXPECT_LT(wrong, changing / 20);
     EXPECT_LT(still, 40u);
+    EXPECT_LT(unseen, changing / 5);
   }
   EXPECT_TRUE(tk::noErrors(*dev));
 }
