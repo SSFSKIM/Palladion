@@ -3,7 +3,8 @@ import numpy as np
 import pytest
 
 from palladion import expr as X
-from palladion.figures import Figure, record, vrm
+from palladion.figures import record, vrm
+from palladion.figures.figure import Figure
 from palladion.figures.stage import OnStage, moves
 
 from .test_figures import small

@@ -375,13 +375,14 @@ class Figure:
                 for bone, R in self.hand(side).turns(how):
                     self._turn(out, bone, R)
 
-    def on_goals(self, keys):
+    def on_goals(self, keys, start=None):
         """A hand is on one thing at a time: a pose that names one has it on none of the others that the act names, and until it is said where a hand
         is, it is where the figure stands with it. On a place of the figure's own it is held as is usual there unless the same pose says how; over
-        points of the scene it stays as it was told."""
-        hold = dict.fromkeys(c for p in [self.stands, *keys.values()] for c in p if isinstance(c[1], tuple) and c[1][0] in ("fingers", "palm", "with"))
+        points of the scene it stays as it was told. `start`: what it does before the first of them."""
+        first = self.stands if start is None else start
+        hold = dict.fromkeys(c for p in [first, *keys.values()] for c in p if isinstance(c[1], tuple) and c[1][0] in ("fingers", "palm", "with"))
         for h in self._controls.limbs:
-            goals = dict.fromkeys(c for p in [self.stands, *keys.values()] for c in p if c[0] == h and isinstance(c[1], tuple) and c[1][0] == "on")
+            goals = dict.fromkeys(c for p in [first, *keys.values()] for c in p if c[0] == h and isinstance(c[1], tuple) and c[1][0] == "on")
             for t, p in keys.items():
                 mine = [c for c in p if c in goals]
                 if mine:
@@ -389,6 +390,14 @@ class Figure:
                     keys[t] = Pose({**{c: 0.0 for c in [*(g for g in goals if g not in mine), *usual]}, **p._says}, p.of)
 
     # -- acting ----------------------------------------------------------------------------
+    def ways(self, keys, start, *, within=None, overlap=None, push=0.0, begins=None, **_more):
+        """Each control's way through poses at their seconds, from `start`; `keys` without their looks."""
+        self.on_goals(keys, start)
+        hands = self._controls.hands
+        within = {n: v for n, v in _by_part(WITHIN, within).items() if n != "hands" or hands}
+        overlap = {n: v for n, v in _by_part(OVERLAP, overlap).items() if n != "hands" or hands}
+        return act(keys, start, overlap=overlap, push=push, within=within, begins=begins) if any(len(p) for p in keys.values()) else {}
+
     def act(self, poses, **how) -> "Acting":
         return Acting(self, poses, **how)
 
@@ -449,6 +458,11 @@ class Figure:
         if path:
             draft.write_png(path, page)
         return page
+
+
+def _by_part(usual, told):
+    """How long or how late by part, `told` as one number for all or by part over the `usual`."""
+    return {**usual, **({} if told is None else told if isinstance(told, Mapping) else dict.fromkeys(usual, told))}
 
 
 def _frame(f, p):
@@ -575,6 +589,35 @@ class Gazes:
         return out | {("gaze", "down"): down}
 
 
+# What a figure does by itself, of the time and its seed.
+def breathes(t, seed):
+    """What the breath adds to the chest."""
+    return .32 * (looks.breath(t, seed) - .3)
+
+
+def sways(t, seed):
+    """How far a held head turns, nods and tilts."""
+    return [a * looks.sway(t, seed + k, f) for k, (a, f) in enumerate(((.012, 1.0), (.009, 1.2), (.010, .8)))]
+
+
+def darts(seed, seconds):
+    """When eyes that rest on something jump by half a degree, every second or so, and to where."""
+    rng, at, out = numpy.random.default_rng(seed + 7), 0.0, []
+    while at < seconds:
+        at += float(rng.gamma(3.0, .28)) + .25
+        out.append((at, *(rng.normal(0, 1, 2) * (.55 * _D, .30 * _D))))
+    return out
+
+
+def darting(jumps, t):
+    """How far aside and up the eyes are by them."""
+    x, y, px, py = 0.0 * t, 0.0 * t, 0.0, 0.0
+    for at, a, b in jumps:
+        s = looks.smooth((t - at) / .035)
+        x, y, px, py = x + (a - px) * s, y + (b - py) * s, a, b
+    return x, y
+
+
 def went(way, t):
     """A `pose.Way` as an expression of the time: where it begins, and each stretch in which it moves as far as it has gone."""
     v = float(way.values[0])
@@ -605,12 +648,7 @@ class Acting:
             if start is not None:
                 begins[float(t)] = float(start)
         self.seconds = float(seconds if seconds is not None else max(keys) + .6)
-        figure.on_goals(keys)
-        within = {**WITHIN, **(within if isinstance(within, Mapping) else {} if within is None else dict.fromkeys(WITHIN, within))}
-        overlap = {**OVERLAP, **(overlap or {})}
-        hands = [h for h in c.hands]
-        whole = {n: v for n, v in within.items() if n is ... or n not in ("hands",) or hands}
-        self.ways = act(keys, figure.stands, overlap={n: v for n, v in overlap.items() if n != "hands" or hands}, push=push, within=whole, begins=begins) if any(len(p) for p in keys.values()) else {}
+        self.ways = figure.ways(keys, figure.stands, within=within, overlap=overlap, push=push, begins=begins)
         gazes.sort(key=lambda g: g[0])
         self.gaze = Gazes(gazes if gazes and gazes[0][0] <= 0 else [(0.0, (None, 0.0, True)), *gazes])
         #: What moves of the places that a hand goes to or a gaze, by its goal.
@@ -618,11 +656,7 @@ class Acting:
         self.gaze.measured(figure, self.values(np.array([max(s, 0.0) for s, _ in self.gaze.looks])))
         turns = [L.begins for L in self.gaze.timed[1:] if L.deep > .3]
         self.blinks = sorted([*blinks, *looks.blinks(figure.seed, self.seconds + 1, self.alive, (*blinks, *turns))])
-        rng = numpy.random.default_rng(figure.seed + 7)
-        at, self._darts = 0.0, []
-        while at < self.seconds + 1:
-            at += float(rng.gamma(3.0, .28)) + .25
-            self._darts.append((at, *(rng.normal(0, 1, 2) * (.55 * _D, .30 * _D))))
+        self._darts = darts(figure.seed, self.seconds + 1) if self.alive else ()
 
     def told(self, t):
         return t if isinstance(t, X.Expr) else np.atleast_1d(np.asarray(t, float))
@@ -638,15 +672,6 @@ class Acting:
             out |= {("place", (g, i)): p[:, i] for i in range(3)}
         return out
 
-    def darts(self, t):
-        """The small unrest of eyes that rest on something: a jump of half a degree every second or so."""
-        x, y = 0.0 * t, 0.0 * t
-        px = py = 0.0
-        for at, a, b in self._darts if self.alive else ():
-            s = looks.smooth((t - at) / .035)
-            x, y, px, py = x + (a - px) * s, y + (b - py) * s, a, b
-        return self.alive * x, self.alive * y
-
     def inputs(self, t):
         """All that `Figure.said` takes, at each moment: of the time alone."""
         t = self.told(t)
@@ -657,9 +682,9 @@ class Acting:
             down = np.maximum(down, looks.blink(t, at))
         values[b] = down
         if self.alive:
-            values[w] = values.get(w, 0.0) + self.alive * .32 * (looks.breath(t, seed) - .3)
-            values |= {("gaze", ("sway", k)): self.alive * a * looks.sway(t, seed + k, f) for k, (a, f) in enumerate(((.012, 1.0), (.009, 1.2), (.010, .8)))}
-            values |= {("gaze", ("dart", i)): v for i, v in enumerate(self.darts(t))}
+            values[w] = values.get(w, 0.0) + self.alive * breathes(t, seed)
+            values |= {("gaze", ("sway", k)): self.alive * v for k, v in enumerate(sways(t, seed))}
+            values |= {("gaze", ("dart", i)): self.alive * v for i, v in enumerate(darting(self._darts, t))}
         return values
 
     def said(self, t):

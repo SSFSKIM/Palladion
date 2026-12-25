@@ -25,6 +25,10 @@ class Rig(Node):
         self.values = {k: lift(values[k]) for k in sorted(values)}
         self.readings = tuple((str(n), int(count), tuple(sorted(waits))) for n, count, waits in readings)
 
+    def expressions(self) -> list[Expr]:
+        """What it is told."""
+        return list(self.values.values())
+
     def reading(self, name: str) -> list[Expr]:
         """The numbers of a reading, for the property of another node."""
         at = 0

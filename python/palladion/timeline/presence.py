@@ -28,6 +28,7 @@ from functools import cmp_to_key, reduce
 from operator import mul
 
 from palladion.core import Morph, Node, Surface, object_of
+from palladion.core import rigs
 from palladion.core import tables as row_tables
 from palladion.core import timing as T
 from palladion.ir.diagnostics import DiagnosticError
@@ -2387,7 +2388,7 @@ def _stated_exprs(n: Node) -> list:
         if isinstance(v, tuple):
             exprs.extend(x for x in v if isinstance(x, Expr))
     exprs.extend(e for e in (n.shown_frame, n.own_time) if e is not None)
-    if isinstance(n, row_tables.Table):
+    if isinstance(n, (row_tables.Table, rigs.Rig)):
         exprs.extend(n.expressions())
     return exprs
 

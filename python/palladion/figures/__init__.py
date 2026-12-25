@@ -1,5 +1,6 @@
-"""Solid figures that act: `Figure(name)`, its words, its card, and pictures of it made while a script is written."""
+"""Solid figures that act: `Figure(name)`, in a scene and in pictures made while a script is written (`stage`). Its plain form, in numpy
+(`figure`): a figure's file, its card (`card`), what poses may say of it (`words`), its rig and what bends its meshes (`bones`, `skins`)."""
 
-from .figure import Acting, Figure
+from .stage import Figure
 
-__all__ = ["Acting", "Figure"]
+__all__ = ["Figure"]

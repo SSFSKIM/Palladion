@@ -178,7 +178,7 @@ def _flat(M):
 
 class Recording:
     """The program of a figure for some scene. `inputs`: names and values at rest of what a scene tells; `make(told)` gives the rig's state for
-    them; `meshes`: which are drawn; `bones`: those whose places something reads."""
+    them; `meshes`: which are drawn; `bones`: those whose places something reads, by name, or `{name: (bone, a 4 x 4)}` for a frame that goes with one."""
 
     def __init__(self, figure, inputs, make, meshes, bones=()):
         K = figure.file.skins
@@ -206,7 +206,8 @@ class Recording:
                 o[0] = [x if type(x) is int else float(x) for x in numbers]
                 tape.output((name, "numbers"), V(o))
             for b in bones:
-                M = S.matrix(b)
+                of, at = bones[b] if isinstance(bones, dict) else (b, None)
+                M = S.matrix(of) if at is None else S.matrix(of) @ at
                 _, R, size = T.split(M)
                 tape.output(("bone", b), np.concatenate([M[:, :3, 3], T.to_quat(R), size], 1))
         self.program, self.meshes, self.bones = tape.program(), list(meshes), list(bones)

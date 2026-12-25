@@ -57,7 +57,8 @@ class FigureFile:
         kinds = [look.get("materials", {}).get(n) or {} for n in m.meta["materials"]] or [{}]
         rough = float(np.mean([k.get("rough", .5) for k in kinds]))
         if f"{mesh}/rough" in self.pictures:
-            rough = float(self.pictures[f"{mesh}/rough"].mean()) / 255
+            of = self.pictures[f"{mesh}/rough"]
+            rough = float(of[of > 0].mean()) / 255 if of.any() else rough  # 0 is where no face lies
         kw = dict(rough=min(max(rough, .3), .8))
         if "cornea" in mesh:
             kw |= dict(rough=.14, shines=6., clear=True)

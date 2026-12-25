@@ -5,7 +5,8 @@ import struct
 import numpy as np
 import pytest
 
-from palladion.figures import Figure, vrm
+from palladion.figures import vrm
+from palladion.figures.figure import Figure
 from palladion.figures.divide import Division
 
 #: Where each bone stands from its parent, y up and facing z, as VRM 1 has it.

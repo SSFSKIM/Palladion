@@ -75,22 +75,47 @@ WAYS = ("forward", "back", "up", "down", "in", "out")
 DOWN_FOR = {"blink": 0.0, "look x": 0.0, "look y": 0.0, "breath": 0.0}
 
 
+class Follows:
+    """The place of a thing of the scene, or a point said by values that change: numbers for a plain question, expressions for a scene."""
+
+    def __init__(self, of):
+        self.of = getattr(of, "_real", of) if hasattr(of, "get_center") else tuple(of)
+
+    def __call__(self, t):
+        from palladion import expr as X
+        from palladion.rig.reads import now
+
+        live = tuple(self.of.live.get_center())[:3] if hasattr(self.of, "get_center") else self.of
+        return live if isinstance(t, X.Expr) else now(live, "a place")
+
+    def __eq__(self, other):
+        return isinstance(other, Follows) and (self.of is other.of or isinstance(self.of, tuple) and isinstance(other.of, tuple) and len(self.of) == len(other.of) and all(a is b for a, b in zip(self.of, other.of)))
+
+    def __hash__(self):
+        return hash(tuple(map(id, self.of)) if isinstance(self.of, tuple) else id(self.of))
+
+
 class Goal:
-    """A place that a hand goes to or a gaze: a name of the figure's own (`"mouth"`), a point of the scene, or what gives one for seconds."""
+    """A place that a hand goes to or a gaze: a name of the figure's own (`"mouth"`), a point of the scene, a thing of the scene, which it goes on
+    being on wherever that goes, or what gives a point for seconds."""
 
     def __init__(self, at):
-        if not isinstance(at, str) and not callable(at):
-            at = at.get_center() if hasattr(at, "get_center") else at
-            at = tuple(float(v) for v in at)
+        from palladion.expr import Expr
+
+        if hasattr(at, "get_center"):
+            at = Follows(at)
+        elif not isinstance(at, str) and not callable(at):
+            at = tuple(at)
             if len(at) != 3:
-                raise ValueError(f"a place is a point (x, y, z) or a name of the figure's own, not {at!r}")
+                raise ValueError(f"a place is a point (x, y, z), a thing of the scene or a name of the figure's own, not {at!r}")
+            at = Follows(at) if any(isinstance(v, Expr) for v in at) else tuple(float(v) for v in at)
         self.at = at
 
     def __eq__(self, other):
-        return isinstance(other, Goal) and (self.at is other.at or not callable(self.at) and self.at == other.at)
+        return isinstance(other, Goal) and self.at == other.at
 
     def __hash__(self):
-        return hash(id(self.at) if callable(self.at) else self.at)
+        return hash(self.at)
 
     def __repr__(self):
         return repr(self.at) if not callable(self.at) else "what moves"
