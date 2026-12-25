@@ -7,6 +7,7 @@
 #include <list>
 #include <map>
 #include <mutex>
+#include <optional>
 #include <set>
 #include <stdexcept>
 #include <tuple>
@@ -109,6 +110,76 @@ std::string trouble(const Reply& r, const std::string& type, const char* what) {
   return "the shader compiler " + std::string(r->ended == W::Ended::OutOfTime ? "ran out of its time" : "crashed twice") + " as it " + what + " \"" + type + "\"";
 }
 
+/// The fields of `type` that its text states and never names again: what the scene gives them changes nothing.
+/// By the words alone, so that a field is told of only where nothing could read it.
+struct Unread {
+  std::string field, file;
+  std::uint32_t line = 0;
+};
+std::vector<Unread> unread_fields(const S::ShaderSource& source, std::string_view type, const std::vector<std::unique_ptr<W::FieldT>>& fields) {
+  struct Word {
+    std::string_view text;
+    std::uint32_t file, line;
+  };
+  std::vector<Word> words;  // the names, and { } ; between them
+  const auto letter = [](char c) { return c == '_' || (c >= '0' && c <= '9') || (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z'); };
+  for (std::uint32_t f = 0; f < source.files()->size(); ++f) {
+    const std::string_view t = source.files()->Get(f)->text() ? source.files()->Get(f)->text()->string_view() : "";
+    if (t.find("##") != t.npos) return {};  // a macro may put a field's name together
+    std::uint32_t line = 1;
+    for (std::size_t i = 0; i < t.size();) {
+      const std::size_t from = i;
+      if (t.substr(i, 2) == "//") i = std::min(t.find('\n', i), t.size());
+      else if (t.substr(i, 2) == "/*") i = std::min(t.find("*/", i + 2), t.size() - 2) + 2;
+      else if (t[i] == '"') {
+        for (++i; i < t.size() && t[i] != '"'; ++i) i += t[i] == '\\';
+        i = std::min(i + 1, t.size());
+      } else if (letter(t[i])) {
+        while (i < t.size() && letter(t[i])) ++i;
+        words.push_back({t.substr(from, i - from), f, line});
+      } else {
+        if (t[i] == '{' || t[i] == '}' || t[i] == ';') words.push_back({t.substr(i, 1), f, line});
+        ++i;
+      }
+      line += std::uint32_t(std::count(t.begin() + std::ptrdiff_t(from), t.begin() + std::ptrdiff_t(i), '\n'));
+    }
+  }
+  // Another shader's type of the same text has fields of its own, by the same names perhaps. What it says counts
+  // only where it speaks of this one.
+  struct Body {
+    std::size_t from, to;
+  };
+  std::optional<Body> own;
+  std::vector<Body> others;
+  for (std::size_t i = 0; i + 2 < words.size(); ++i) {
+    if (words[i].text != "struct") continue;
+    Body b{i, i + 2};
+    while (b.to < words.size() && words[b.to].text != "{" && words[b.to].text != ";") ++b.to;
+    if (b.to == words.size() || words[b.to].text == ";") continue;
+    for (int depth = 1; ++b.to < words.size();)
+      if (depth += words[b.to].text == "{" ? 1 : words[b.to].text == "}" ? -1 : 0; !depth) break;
+    const auto holds = [&](std::string_view w) {
+      return std::any_of(words.begin() + std::ptrdiff_t(i + 2), words.begin() + std::ptrdiff_t(b.to), [&](const Word& x) { return x.text == w; });
+    };
+    if (words[i + 1].text == type) own = b;
+    else if (holds("Params") && !holds(type)) others.push_back(b);
+    i = b.to;
+  }
+  std::vector<Unread> all;
+  for (const auto& f : fields) {
+    // A sampler has a value without the scene's; a name that says so is there to fill a place.
+    if (S::ShaderFieldType(f->type) == S::ShaderFieldType::Sampler || f->name.starts_with("unused") || f->name.starts_with("pad") || f->name.starts_with("_")) continue;
+    std::vector<std::size_t> at;
+    for (std::size_t i = 0; i < words.size(); ++i)
+      if (words[i].text == f->name) at.push_back(i);
+    const auto in = [](const Body& b, std::size_t i) { return i >= b.from && i < b.to; };
+    if (own && std::ranges::any_of(at, [&](std::size_t i) { return in(*own, i); }))  // stated there, and not in a type that several share
+      std::erase_if(at, [&](std::size_t i) { return std::ranges::any_of(others, [&](const Body& b) { return in(b, i); }); });
+    if (at.size() == 1) all.push_back({f->name, source.files()->Get(words[at[0]].file)->path()->str(), words[at[0]].line});
+  }
+  return all;
+}
+
 }  // namespace
 
 std::uint64_t ShaderStage::asked() { return g_asked.load(std::memory_order_relaxed); }
@@ -173,6 +244,11 @@ bool ShaderStage::write(ir::PackageBuild& build, ir::Diagnostics& d) {
       ok = ok && !m->error;
       if (!told.emplace(x.hash, m->file, m->line, m->text).second) continue;
       say(d, m->error ? ir::code("SHADER_SOURCE") : ir::code("SHADER_ADVICE"), node, m->text, m->file, m->line);
+    }
+    if (!ok) continue;
+    for (const Unread& u : unread_fields(*flatbuffers::GetRoot<S::ShaderSource>(build.resource(x.source).data()), x.type, x.got->compiled->fields)) {
+      const std::string text = "\"" + x.type + "\" is given `" + u.field + "` and never reads it: whatever the scene gives, the picture is the same";
+      if (told.emplace(x.hash, u.file, u.line, text).second) say(d, ir::code("SHADER_FIELD_UNREAD"), node, text, u.file, u.line);
     }
   }
   if (!ok) return false;

@@ -215,6 +215,25 @@ TEST(ShaderStage, AFaultIsToldWhereItIs) {
   holds(refused(std::move(a)), "the logarithm of");
 }
 
+TEST(ShaderStage, AFieldThatNothingReadsIsTold) {
+  const auto told = [](const std::string& text, const std::string& field, std::vector<double> value) {
+    Film f = film(text);
+    f.s.shader_value(f.smear, field, value);
+    ir::Diagnostics d;
+    EXPECT_TRUE(build(f, d)) << said(d);
+    return said(d);
+  };
+  const auto smear = [](const std::string& params) { return with("struct Params { float radius; };", "struct Params { float radius; " + params + " };"); };
+  // Its own name in a comment and the same name in another type, which reads it, are no reading of it.
+  const std::string one = told(smear("float amount; // the amount\n"), "amount", {1});
+  EXPECT_NE(one.find("SHADER_FIELD_UNREAD look.slang:15 \"Smear\" is given `amount` and never reads it"), one.npos) << one;
+  EXPECT_EQ(one.find("Grade"), one.npos) << one;
+  // A function beside the type may read it, and so may a type that speaks of this one.
+  EXPECT_EQ(told(smear("float speed;") + "float hurry(Smear.Params p) { return p.speed; }\n", "speed", {1}), "");
+  EXPECT_EQ(told(smear("float speed;") + "struct Other { struct Params { int n; }; float hurry(Smear.Params p) { return p.speed; } };\n", "speed", {1}), "");
+  EXPECT_EQ(told(smear("float unused;"), "unused", {1}), "");
+}
+
 TEST(ShaderStage, WhatTwoBuildsAskAtOnceIsAnsweredOnce) {
   const std::string text = with("float2(1.0, 0.5)", "float2(0.75, 0.5)");
   const std::uint64_t before = jobs::detail::ShaderStage::asked();
