@@ -1328,9 +1328,12 @@ struct Admission {
     std::string what;              // why, for people (a Never's says why it is final)
 };
 
-// The reservation one graph needs where it is the whole frame: each slot as a frame places it, rounded up to 256 bytes
+// The reservation one graph needs where it is the whole frame and no slot shares: each as a frame places it, rounded up to 256 bytes
 // (transient textures count nothing on apple_tile; carried slots are memory the frame holds already).
 Reservation needOf(const PassGraph&, DeviceClass);
+// The same with the slots that may share memory ("Slots that share memory") counted at the most of them that lives at once,
+// pass by pass: no device's need is less, its share of the queue's memory counted with the rest.
+Reservation leastOf(const PassGraph&, DeviceClass);
 uint64_t textureBytes(const TextureDesc&);
 
 // Whether a device with these facts makes a texture of `d`: empty when it has one sample (or none given), or when its
