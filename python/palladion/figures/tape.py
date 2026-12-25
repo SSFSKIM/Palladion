@@ -796,3 +796,26 @@ class Program:
                 o[(slice(None), *i)] = R[x] if type(x) is int else x
             out[name] = o
         return out
+
+
+#: The engine's numbers of the steps: schema.ExprOp's, and from 256 on cpp/eval/rig.h RigOp's.
+OPS = {n: i for i, n in enumerate("Const Time Param Add Sub Mul Div Neg Pow Sin Cos Tan Asin Acos Atan Atan2 Sinh Cosh Tanh Exp Log Sqrt Abs Floor Ceil Min Max Lt Le Eq Not And Or Select".split())} | {"Mod": 39}
+OPS |= {n: 256 + i for i, n in enumerate("Pack Mul12 Mul9 Turn Back12 Cross Length Unit About FromEuler ToEuler ToNearEuler Near FromQuat ToQuat FromAxis Straight Size Volume Split Columns RightAngles Between AlongY Curve Pieces".split())}
+_ORDERS = "XYZ", "XZY", "YXZ", "YZX", "ZXY", "ZYX"
+
+
+def laid_out(p: Program) -> dict:
+    """A program as the engine has it: `numbers`, how many of them are `inputs`, `steps` (op, how, count), `args`, `curves` (each with its
+    numbers in a row: how many keys, the slopes before and after, then x, y, and a way and eight numbers for each stretch)."""
+    steps, args, curves = numpy.zeros((len(p.steps), 3), numpy.uint32), [], {}
+    for i, (op, how, operands, _, gives) in enumerate(p.steps):
+        way = 0
+        if op == "Curve":
+            way = curves.setdefault(how[0], len(curves))
+        elif op == "RightAngles":
+            way = how[0] + 4 * bool(how[1])
+        elif op in BLOCKS and how:
+            way = _ORDERS.index(how[0]) if isinstance(how[0], str) else int(how[0])
+        steps[i] = OPS[op], way, gives
+        args += [at | (1 << 31 if one and op not in BLOCKS and op not in _TAKES and op != "Pack" else 0) for at, one in operands]
+    return dict(numbers=p.numbers, inputs=len(p.inputs), steps=steps, args=numpy.array(args, numpy.uint32), curves=[c.row() for c in curves])

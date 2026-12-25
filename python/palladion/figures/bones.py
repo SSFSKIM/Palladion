@@ -108,6 +108,11 @@ class Curve:
         exact = t[:, None] == self.x[None]
         return np.where(exact.any(1), self.y[exact.argmax(1)], out)
 
+    def row(self):
+        """Its numbers as the engine takes them (tape.laid_out)."""
+        way = {"CONSTANT": 0, "LINEAR": 1, "BEZIER": 2}
+        return np.array([len(self.x), self.before, self.after, *self.x, *self.y, *(v for k, p in zip(self.kind, self.pieces) for v in (way[k], *p.ravel()))], float)
+
 
 @block("Curve", ("option", 1), 1)
 def _along(curve, t):

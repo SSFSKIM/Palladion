@@ -110,7 +110,7 @@ table SkinData {
 
 **Points can be had without a frame.** Cloth over her asks for her points at its own moments, a few hundred a second, and before the first moment for the way from rest to it, over a time that the bake names. So no stage knows of a frame, a camera or a shutter. The cage is what is posed; making it finer is the renderer's. Until that stands, a fixed table divides it, as the artist set it.
 
-**Where:** steps on the processor, in doubles, in one pass over the list (goal: under 1 ms for Rain with everything told; unmeasured); stages on the card, once a frame. The stages have a plain form on the processor too, which the card's are held against.
+**Where:** steps on the processor, in doubles, in one pass over the list (`cpp/eval/rig.h`; 1.6 ms for Rain with 674 controls told and the joints of all her meshes, measured 2026-12-25 on a busy machine, .36 µm at most from the plain form; goal: under 1 ms); stages on the card, once a frame. The stages have a plain form on the processor too, which the card's are held against.
 
 ## From an artist's file to the record
 
@@ -175,7 +175,7 @@ act.strip(4, 7, .125, path="strip.png")                              # and what 
 | 1 | The script in Blender; the evaluator in numpy, all frames at once; bones, then points, against Blender | nobody |
 | 2 | Built. Card, face controls, shapes, look, blink; sheet and strip; the shot again, its frames worked out in numpy and handed to the engine as the study's were: the road until 3 stands, for this shot only | `C5`'s step 1 of shapes by samples; `C2`'s `rig/` module |
 | 2b | Built. The VRM figure by the same words | 2 |
-| 3 | Begun: the tape. The record in the package; `P.Act` and the rest of `Posed` for solid figures, with `Posed` parted into what owns values and what is a layer; the steps in C++, held against 1; the stages on the card, writing posed points | schema (steward), `gpu-driven-rendering`: the node that writes posed points |
+| 3 | Begun: the tape, and its steps in C++, held against 1. The record in the package; `P.Act` and the rest of `Posed` for solid figures, with `Posed` parted into what owns values and what is a layer; the steps in C++, held against 1; the stages on the card, writing posed points | schema (steward), `gpu-driven-rendering`: the node that writes posed points |
 | 4 | glTF and VRM into the same record | 3; `C5`'s import of files |
 | 5 | Guide, the new author, the second figure | 2 to 4 |
 
