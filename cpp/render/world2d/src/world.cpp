@@ -555,14 +555,15 @@ std::shared_ptr<const FrameWorld> frame_world(const scene::FrameDescription& fra
   for (const auto& l : frame.world)
     if (const auto at = make.sight(l)) seen.push_back(*at);
   // The copies' share is counted by what the frame sees of them, so that a pan across the parts' grid changes nothing.
-  std::vector<Blurred> blurred;
+  std::array<std::vector<Blurred>, 2> blurred;  // of pictures drawn for the frame, and of kept ones
   for (const Sight& at : seen) {
     const Box own = widened(mapped(at.m, at.box), .5 * at.disc, .5 * at.disc);
     const auto side = [&](std::size_t i) { return std::max(0., std::min(own[i + 2], at.looks[i + 2]) - std::max(own[i], at.looks[i])); };
-    blurred.push_back({at.disc, side(0) * side(1), at.nears && at.disc < kStepped ? 2 : 1});
+    blurred[at.own != nullptr].push_back({at.disc, side(0) * side(1), at.nears && at.disc < kStepped ? 2 : 1});
   }
-  const std::vector<double> coarse = coarser(blurred, most_copies);
-  for (std::size_t i = 0; i < seen.size(); ++i) make.layer(seen[i], coarse[i]);
+  const std::array coarse{coarser(blurred[0], std::uint64_t{1} << 30), coarser(blurred[1], most_copies)};
+  std::array<std::size_t, 2> next{};
+  for (const Sight& at : seen) make.layer(at, coarse[at.own != nullptr][next[at.own != nullptr]++]);
   out->layers = std::uint32_t(make.records.size());
   if (!make.pictures.empty()) {
     out->drawn = coverage2d::DrawnLayers::make(make.pictures, resources, cells, afresh);
