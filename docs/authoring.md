@@ -424,6 +424,29 @@ P.run(scene)
 - **Light** is there without a word: three large lamps that fit what the camera first sees, a warm one from the side that casts the shadows and two softer ones, with a little light from all round (`P.Scene(fill_light=0)` leaves that out). Any lamp of your own (`from palladion.core import Light`) takes their place, and throws shadows where it says `casts_shadows=True`; so does a sky or an environment, `Light(kind="sky", casts_shadows=True)`, which things then darken where they shut it out. `casts_shadows=False` takes the shadow of one thing away, `metalness=` and `roughness=` say how it shines, `P.Scene(look=)` how the picture is developed.
 - **A photograph as the sky:** `P.Scene(sky="harbour_dusk.hdr")` lights the scene with a picture of all directions and shows it behind everything, moving with the camera as the world would. It takes the place of the lamps that are there without a word, and the picture's sun is a lamp of its own that throws shadows. The file is a `.hdr` or an `.exr`, twice as wide as high (search for "HDRI"). `P.SkyPicture("harbour_dusk.hdr", ...)` in its place says more: `turn=30*P.DEGREES` brings another part of it before the camera, `strength=.5` dims it and `color=` tints it, `seen=False` leaves your `background` behind the scene and keeps the light. Later it is `scene.sky`: `scene.play(scene.sky.animate.set(strength=.2, turn=90*P.DEGREES))`, and `scene.sky.remove(scene.sky.suns[0])` takes the sun out of the light. Two things are not there yet: matte things are lit by how high the light comes from and not from which side, but for the sun, and shiny things don't mirror the picture. `P.Scene(sky="#9db8d8")` is a clear sky of a colour, which gives light alone.
 
+### Water
+
+```python
+scene = P.Scene(fps=24)
+sea = P.Sea(wind=(5, 6))                          # metres a second, the way it blows; a number blows along +x
+boat = P.Model("trawler.glb").always.float_on(sea)
+scene.add(sea, boat)
+scene.camera.set(look_at=(0, 0, 4), distance=95, azimuth=-70 * P.DEGREES, elevation=5 * P.DEGREES)
+sea.add_wave(14, at=(30, 20), when=7)             # one great wave, 14 high, its crest there at second 7
+scene.play(sea.animate(run_time=6).set(wind=17))  # the wind rises, and the same waves grow
+```
+
+One unit is a metre here. The sea lies at z = 0 and reaches to the horizon, whatever the camera does. Foam comes where waves fold and thins behind them. Nothing is simulated, so a frame drawn alone is the film's. [`examples/open_sea`](../examples/open_sea/scene.py) is a scene to start from.
+
+- **The wind makes the waves**: 2 ripples the water, 8 breaks a crest here and there, 14 is rough, 24 a storm. `fetch=` is how many metres of open water it has blown over: 2e4 makes short steep waves, 3e5, the open sea, long ones. `swell=` is how high the long waves are that come from elsewhere, and `foam=` how much of it there is beside what such a wind makes.
+- **A lake, a harbour, a canal** has a `size=(width, length)`, about `at=`. That is its fetch, too: `P.Sea(wind=5, size=(12, 400), depth=2.5)`. `current=(0, 2)` carries the waves along as a river does, `rain=.8` leaves its rings.
+- **Clear water** shows what lies under it: `ground=lambda x, y: ...`, a function of arrays that gives how high the ground is, below 0 under water. `ground_color=` is a colour or a picture of it from above, `clear=` how many metres down one sees. Where the ground is above 0 there is no water; draw the land there yourself.
+- **What floats**: `x.always.float_on(sea)` has a thing rise, lean and drift with the waves from where it was placed, as it would lie on still water at z = 0. A long ship goes with long waves alone. `drifts=False` holds it as an anchor does. `sea.point_at((x, y))` is the point of the surface there at each moment, for a label, a gauge, a camera: `buoy.always.move_to(sea.point_at((3, 9)))`.
+- **One wave, directed**: `sea.add_wave(height, at=, when=, length=, way=)` lets waves meet so that one stands there and then, and it goes down again as real ones do. `when=` takes seconds, an item of the timeline or a cue.
+- **Your own**: `spectrum=lambda kx, ky: ...` says how much of the height's variance each wave number has; `shape_by=lambda x, y: ...` is a formula under all the waves, a height or `(dx, dy, dz)`; `material=` another look, `P.PaintedMaterial([...])` say.
+- **Light**: with no lamp of yours it has a sun, before the camera and to one side, and a sky. The water mirrors the sky and its look is half that: give it the sky of your scene, `P.Scene(sky="dusk.hdr")`, or a sun and a sky by hand. A `P.Haze(half_at=9000)` softens the horizon.
+- Waves that break over, splashes and wakes are not there. It is drawn on Linux so far.
+
 ### Thousands of one thing
 
 `P.Copies(thing, rows)` draws a solid, a model or a group of them once for each row of a table. A hundred thousand cost a script and a frame hardly more than a few, where a loop of `P.Sphere` is slow from some hundreds on:
@@ -1033,6 +1056,41 @@ P.ShaderMaterial("look.slang", "Hatched", lamps=sun, ink="#2b2a33", paper="#f4ec
 - **An `Amount` knows how fast it changes from pixel to pixel**, and `step(amount, edge, width)` draws an edge that is smooth at any size and in motion. Keep sums and products in `Amount`s until then, and give a pattern of your own its change, as `from` above.
 - `asLight(amount)` in place of `shown(colour)` hands back light of the scene, which exposure and look then make a colour of, as of all light.
 
+### A field that a shader works out
+
+A heightfield, a vibrating plate, a wave in a tank, a temperature: numbers over a line or a plane, worked out anew for each frame on the graphics card. A surface is moved by them, its colours read them, and neither needs to know who made them. [`examples/plate`](../examples/plate/scene.py) sums a plate's own shapes and lets the sand gather where it stands still.
+
+```slang
+struct Ripples : IDataTexel {
+    struct Params { float seconds; };
+    typealias Texel = float;                          // or float2, float4
+    static float eval(Params p, uint2 xy, uint2 extent, uint seed) {
+        const float r = 4.0 * length(2.0 * float2(xy) / float2(extent - 1) - 1.0);
+        return 0.15 * cos(6.0 * r - 5.0 * p.seconds) * exp(-0.6 * r);
+    }
+};
+struct Tinted : ISurfaceMaterial {
+    struct Params { Field2<float> height; [Color] float3 low, high; };
+    static const uint reads = 0;
+    static Material eval(Params p, MaterialPoint at) {
+        const float z = p.height.mean(at.own.xy, at.ownX.xy, at.ownY.xy);  // over the pixel
+        return metalRough(lerp(p.low, p.high, smoothstep(-0.1, 0.1, z)), 0.0, 0.2);
+    }
+};
+```
+
+```python
+ripples = P.ShaderField("pond.slang", "Ripples", x=(-4, 4), y=(-4, 4), cells=(512, 512), range=(-.15, .15), seconds=P.time())
+pond = P.ParametricSurface(lambda u, v: (u, v, ripples.at(u, v)), u_range=(-4, 4), v_range=(-4, 4), resolution=300,
+                           material=P.ShaderMaterial("pond.slang", "Tinted", height=ripples, low="#0b3a55", high="#9fe3e0"))
+```
+
+- `x=` and `y=` are its first place and its last in units of your own, with a third word for what lies past them: `(-4, 4, "repeat")`, `"mirror"`, or `"edge"`, the last value going on. `cells=` is how many places there are along each. With `x=` alone it is a line.
+- `range=(least, greatest)` is what the values lie between, a tuple of one for each component where there are several: the engine knows by it where the surface can be, and holds the values to it.
+- `field.at(x, y)` is the value in a surface's formula, `component=1` the second of several. Where the surface's points stand further apart than the field's cells, `field.mean(x, y, width=)` takes the mean over that width and does not flicker.
+- A shader that takes several passes (`IDataPasses`) makes one just as well: a sum by Fourier's transform, a flood of distances.
+- The values are the card's alone: no script, label or plot can ask one. What such a thing needs is a formula in Python.
+
 ## What there is
 
 | To | Write |
@@ -1087,6 +1145,8 @@ P.ShaderMaterial("look.slang", "Hatched", lamps=sun, ink="#2b2a33", paper="#f4ec
 | draw on twos, repeat a walk, slow a thing down, let it go on later | `P.Layer(..., frames_held=2)`, `loop=1.2, drawings=12`, `speed=.5`, `delay=.4`: [above](#on-twos-round-and-round-slower) |
 | give the whole picture a look of your own | `scene.camera.add_effects(P.ShaderEffect("look.slang", "Vignette", amount=.8))`: [above](#a-look-of-your-own) |
 | make a 3D surface of a material of your own | `P.Sphere(material=P.ShaderMaterial("look.slang", "Marble", grain=.7))`: [above](#a-surface-of-your-own) |
+| move a surface by numbers that a shader works out: a plate, a heightfield | `P.ShaderField("pond.slang", "Ripples", x=(-4, 4), y=(-4, 4), cells=(512, 512), range=(-.2, .2))`: [above](#a-field-that-a-shader-works-out) |
+| show the sea, a lake, a river | `P.Sea(wind=14)`, `ship.always.float_on(sea)`: [above](#water) |
 | paint a 3D thing in chosen colours of shade and light | `P.Sphere(material=P.PaintedMaterial("#d96a4a", lamp=sun))`, `P.PaintedMaterial(["#6a5c90", "#c79db4", "#ffeec4"])`: [above](#a-surface-that-is-painted) |
 | **On screen** | |
 | lay one thing over another | `z_index=1`, `.set_z_index(-1)`, `.set_order("front")` or `"back"`, at any moment; else what comes on later lies on top, and what comes back lies under what still lies over it |

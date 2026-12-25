@@ -128,13 +128,6 @@ const char* package_texel_kind(schema::TexelFormat f);
 /// beside it (scene::MadeField), by the maker's form: one of floats. Its parameters: the least and the greatest, the
 /// column's kind, and the places along the grid's two axes.
 const char* package_field_kind(schema::TexelFormat f);
-/// How a call is made at an output's size (package::Package::passes says it): how many passes a shader that has several
-/// runs, 0 for one that runs once, and whether each gives its picture a size of its own.
-struct ShaderPasses {
-  std::uint32_t count = 0;
-  bool sized = false;
-};
-using PassesOf = std::function<ShaderPasses(const scene::ShaderCall&)>;
 /// One view of a frame with 3D and the overlay over it, as the frame's composite reads them, for what asks for the light
 /// before a look has ended it at white. Either `view`, of the picture's size, in the middle of the shutter; or `wide`, a view
 /// with a margin (engine.lit3d.wide), a quarter into it, with `motion`, how each pixel moves (engine.shutter.need), and over

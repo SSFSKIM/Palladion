@@ -1142,6 +1142,8 @@ class Scene:
 
             if isinstance(sky, Sky) and not any(m is sky for m in self._handles):  # else it is an author's own `self.sky`
                 self._handles.insert(0, sky)
+            if (stand := getattr(sky, "_stand", None)) is not None:
+                stand(self.camera)
         with settling():
             if "palladion.tex.external" in sys.modules:
                 from palladion.tex.external import prepare

@@ -145,7 +145,7 @@ class SkyPicture(Sky):
     is how many pixels wide the picture is kept, else what the file has up to 8192, and 2048 where it is not seen."""
 
     def __init__(self, picture, *, strength=1.0, turn=0.0, color=None, seen: bool = True, measured: bool = False, most_suns: int = 4,
-                 resolution: int | None = None, key: str | None = None):
+                 resolution: int | None = None, key: str | None = None, _suns: list[sky_suns.Sun] | None = None):
         named = isinstance(picture, (str, bytes, os.PathLike))
         what = f"SkyPicture({os.fsdecode(picture)!r})" if named else "SkyPicture(...)"
         if resolution is not None and not 2 <= int(resolution) <= SEEN:
@@ -155,12 +155,17 @@ class SkyPicture(Sky):
         light = _light(_read(os.fsdecode(picture)) if named else np.asarray(picture, np.float32), what,
                        int(resolution) if resolution is not None else SEEN if seen else UNSEEN)
         on_a_floor = float(sky_suns.facing(light) @ sky_suns.LUMINANCE)
+        if _suns:  # whose light the picture leaves out; a low one gives a wall more than the floor
+            on_a_floor += sum(max(s.direction[2], .45) * float(np.dot(s.light, sky_suns.LUMINANCE)) for s in _suns)
         if not on_a_floor > 0 and not measured:
             _refuse(f"{what}: nothing above its horizon gives any light")
         factor, most = 1.0 if measured else LEVEL / on_a_floor, float(light.max(initial=0))
         self._unit = max(1.0, most * factor / MOST)  # not 1 where a sun is brighter than a 16-bit float can be
         light = light * np.float32(factor / self._unit)
-        suns = sky_suns.find(light, int(most_suns)) if most_suns else []
+        if _suns is not None:
+            suns = [s._replace(level=s.level * factor / self._unit, light=tuple(v * factor / self._unit for v in s.light)) for s in _suns]
+        else:
+            suns = sky_suns.find(light, int(most_suns)) if most_suns else []
         node = Light(kind="environment", picture=np.minimum(light, MOST).astype(np.float16), unseen=not seen, key=key, type_name="SkyPicture",
                      caps=[(s.direction, s.half_angle, s.level) for s in suns], color=(1.0, 1.0, 1.0))
         node.picture.flags.writeable = False
@@ -193,6 +198,64 @@ class SkyPicture(Sky):
         self._set_number("angle", value)
 
 
+class ClearSky(SkyPicture):
+    """`P.Scene(sky=P.ClearSky(elevation=8*P.DEGREES, clouds=.4))`: the sky in the open air by the height of its sun, worked
+    out from what the air does to light: deep blue above and pale at the horizon by day, golden, red and violet as the sun
+    goes down. `elevation` is how high the sun stands; below 0 it has set, and all light is the sky's. The sun is a lamp that
+    throws shadows, `sky.suns[0]`, of the colour that the air has left it.
+
+    `from_camera` says where it stands by where the camera first does: 0 is behind the camera, which lights what is seen from
+    the front, `90*P.DEGREES` on its right, `180*P.DEGREES` behind what it looks at. `azimuth` says it by the world, as the
+    camera's own does: 0 on the side of +x, `90*P.DEGREES` on that of +y.
+
+    `haze` is how much dust and damp is in the air, 1 on a fair day: .2 is a mountain's, 4 a hot town's, with a white horizon
+    and a wide glow round the sun. `clouds`, 0 to 1, is how much of the sky thin high clouds cover, lit by the same sun; another
+    `seed` gives others. `ground` is the colour of what lies below the horizon, where no thing of the scene does.
+
+    The sky gives a scene as much light at each hour as one has that says nothing about light, as an eye gets used to the dusk:
+    `strength=.2` leaves it dark. The other words are `SkyPicture`'s."""
+
+    def __init__(self, elevation=25 * math.pi / 180, *, from_camera=None, azimuth=None, haze: float = 1.0, clouds: float = 0.0, seed: int = 3,
+                 ground="#5d5a50", strength=1.0, color=None, seen: bool = True, resolution: int | None = None, key: str | None = None):
+        from . import air_light as air
+
+        for name, value, low, high in (("elevation", elevation, -.35, math.pi / 2), ("haze", haze, 0.0, 20.0), ("clouds", clouds, 0.0, 1.0)):
+            if isinstance(value, bool) or not isinstance(value, (int, float, np.integer, np.floating)) or not low <= value <= high:
+                raise ValueError(f"ClearSky({name}={value!r}): a number from {low:g} to {high:.3g}" + (", in radians: 20*P.DEGREES" if name == "elevation" else ""))
+        if from_camera is not None and azimuth is not None:
+            raise ValueError("ClearSky(): the sun stands at an azimuth or so far round from the camera, not both")
+        elevation, haze = float(elevation), max(float(haze), 1e-3)
+        width = int(resolution) if resolution is not None else 3072 if clouds and seen else 1024
+        high = width // 2
+        # In the picture the sun stands in the middle; `turn` brings it round.
+        polar = (np.arange(high) + .5) * math.pi / high
+        light = air.sky(high // 2, elevation, haze, float(clouds), int(seed))
+        sun = air.sun_through(elevation, haze)
+        half = np.zeros_like(light)
+        level = sky_suns.facing(np.concatenate([light, half])) + sun * max(math.sin(elevation), 0)
+        below = np.array([float(v) for v in LightColor._linear(_color(ground))]) * level / math.pi
+        # The horizon goes on a little below, where a high camera sees it, and then over into the ground.
+        gone = np.clip((polar[high // 2:] - math.pi / 2) / .12, 0, 1)[:, None, None]
+        picture = np.concatenate([light, (light[-1:] * (1 - gone) + below * gone).astype(np.float32)])
+        suns = []
+        if float(sun.max()) > 1e-4:
+            way = (0.0, math.cos(elevation), math.sin(elevation))
+            glow, _ = air.View(elevation, haze)(np.array([elevation + .012]), np.zeros(1))
+            suns.append(sky_suns.Sun(way, math.radians(.8), float(glow[0] @ sky_suns.LUMINANCE), tuple(map(float, sun)), sky_suns.REAL_SUN))
+        self._against, self._stood = (128 * math.pi / 180 if from_camera is None else from_camera) if azimuth is None else None, None
+        super().__init__(np.ascontiguousarray(picture), strength=strength, color=color, seen=seen, resolution=width, key=key, _suns=suns)
+        self.node.angle = (azimuth if azimuth is not None else -math.pi / 3 + self._against) - math.pi / 2  # the picture has its sun at +y
+
+    def _stand(self, camera) -> None:
+        """Turns the sun to where it stands against a scene's camera, unless a script has turned it since."""
+        from .camera import _at_start
+
+        if self._against is None or self._stood not in (None, self.node.angle):
+            return
+        self.node.angle = _at_start(camera._values["azimuth"].base) + self._against - math.pi / 2
+        self._stood = self.node.angle
+
+
 def sky_of(said) -> Sky | None:
     """What `P.Scene(sky=)` is given: a sky, the name of its picture, or a colour."""
     if said is None or isinstance(said, Sky):
@@ -202,4 +265,4 @@ def sky_of(said) -> Sky | None:
     return Sky(said)
 
 
-__all__ = ["Sky", "SkyPicture", "sky_of"]
+__all__ = ["ClearSky", "Sky", "SkyPicture", "sky_of"]

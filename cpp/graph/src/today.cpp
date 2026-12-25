@@ -115,13 +115,6 @@ Value look_param(schema::Look look, float exposure) {
 }
 float look_exposure(std::uint32_t param) { return param >> 16 ? float(std::bit_cast<_Float16>(std::uint16_t(param >> 16))) : 1; }
 
-std::vector<Input> formula_surfaces(GraphBuilder& b, const scene::Scene3& s) {
-  std::vector<Input> out;
-  for (const render::exprnodes::Group& g : render::exprnodes::groups_of(s))
-    out.push_back(Input::of(b.add(kExprSurface, {Value::of(render::exprnodes::group_hash(s, g))})));
-  return out;
-}
-
 const char* package_texel_kind(schema::TexelFormat f) {
   static const char* const ids[] = {"package.texel.half", "package.texel.half2", "package.texel.half4", "package.texel.float", "package.texel.float2",
                                     "package.texel.float4", "package.texel.uint", "package.texel.uint2", "package.texel.uint4"};
