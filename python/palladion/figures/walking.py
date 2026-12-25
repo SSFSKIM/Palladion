@@ -36,6 +36,8 @@ RATE = 120
 SITS = "{!r} sits while it is to walk: have it stand up first, `P.Act(..., {{1.0: {{\"hips\": {{\"at\": None}}}}}})`, and sit down once it has come"
 #: The farthest that a figure on two legs turns within a step that takes it somewhere, and in a step on the spot, in radians.
 ALONG, ON_SPOT = .8, 1.0
+#: The farthest that it turns in the first two steps of a way instead.
+SETS_OUT = 1.25
 #: How much nearer to its middle line a foot is put down in a long step than where it stands.
 NARROW = .5
 #: How far the hips go over to the leg that carries them, as a share of its way aside, and by how much they hang on the other side, in radians.
@@ -44,8 +46,19 @@ OVER, HANGS = .75, .055
 NODS = 4.0
 #: How much of a way of walking is left in a step on the spot.
 STILL = {"swing": .35, "twist": .3, "lean": .3, "bounce": .45, "flex": .5, "lift": .8, "toes_up": .3}
-#: How much of a drawn figure's swing an arm has that is seen from everywhere.
-ARMS = {"arm": 1.0, "elbow": .85, "hand": 1.0}
+#: How much of a drawn figure's swing an arm has that is seen from everywhere, and how much of its way forward: seen from the side a hand far before the body reaches for something.
+ARMS, FORWARD = {"arm": 1.0, "elbow": .6, "hand": 1.5}, .7
+#: How the hips go over a leg that carries: where in a step they are lowest and highest, how far a gait's `bounce` brings them below where they are as the foot
+#: lands on a straight leg, and how far they keep from as high as that leg reaches, in legs.
+LOWEST, HIGHEST, GIVES, KEEPS = .15, .54, .42, .003
+#: The seconds in which one who stands brings the weight over the foot that stays, before the other leaves the ground.
+READY = .22
+#: How far hips and chest go on as the feet have stopped, in legs and in radians.
+ON, BOWED = .030, .045
+#: By how many steps the chest is ahead of the hips in a turn, and how much of that shows.
+TWISTS, AHEAD = .45, .45
+#: How many steps after the last one's landing it has come to rest.
+SETTLES = 1.6
 #: What a room is left between a figure and a thing that it goes to, in legs, and to another figure.
 ROOM, APART = .45, 1.15
 #: And how far before the middle of its seat one stands who is to sit on it.
@@ -270,7 +283,7 @@ class Way:
             begins, last = 0.0, 0.0
         on_spot = lambda a: 0 if abs(a) <= ALONG else math.ceil((abs(a) - .5 * ALONG) / ON_SPOT)  # noqa: E731
         more = self.ends - last
-        n0, n1 = on_spot(begins), on_spot(more)
+        n0, n1 = 0 if abs(begins) <= SETS_OUT else on_spot(begins), on_spot(more)
         if by:
             limbs = G.Limbs(self.side)
             gaits = acting.by_step(how, limbs.leg, sole, abs(by))
@@ -283,6 +296,8 @@ class Way:
             gaits, falls, n1 = [], np.zeros(0), max(n1, 1)
         falls = np.r_[np.zeros(n0), falls, np.full(n1, by)]
         turns = [begins * k / (n0 + .6) for k in range(1, n0 + 1)] + [float(self.path.turn(s)) if by > 0 else 0.0 for s in falls[n0:len(falls) - n1]]
+        if not n0 and by and len(turns) > 1 and abs(begins) > .5 * ALONG:  # it goes into its way over two steps
+            turns[0] -= .4 * begins
         if by and more:  # the step that arrives turns already
             turns[-1] += more * (.4 / (n1 + .4) if n1 else 1.0)
         start = .4 if by else 0.0
@@ -364,48 +379,70 @@ class Way:
         aside = OVER * _blurred(sum(carried[n] / whole * lie[n] for n in lie), .12 * a_step)
         lefts = sum((1 if x.side == 0 else -1) * carried[x.name] for x in self.F.legs) / whole
         hang = HANGS * _blurred(lefts, .06 * a_step) * going
-        up = rows["y"] - high
         if two:
             twist, lean, curve = rows["twist"], rows["lean"], rows["curve"]
-            hips, chest = (.5 * twist, .2 * lean, hang), (-1.25 * twist, .8 * lean + curve + rows["neck"], -1.5 * hang)
+            on = G._through([0, .42, .95, SETTLES], [0, 1, -.22, 0], np.clip(q - part.steps - .75, 0, SETTLES)) * min(float(np.abs(np.diff(part.falls)).mean()) / (.5 * self.leg), 1.0)  # what was under way goes on a little as the feet stop
+            hips, chest = (.5 * twist, .2 * lean, hang), (-1.25 * twist, .8 * lean + curve + rows["neck"] - BOWED * on, -1.5 * hang)
             head = rows["head"] - .8 * lean - .9 * curve
             out["fist", ""] = rows["fist"]
             for side in SIDES:
                 out |= {(f"{side} hand", k): much * rows[f"{side} {k}"] for k, much in ARMS.items()}
+                arm = out[f"{side} hand", "arm"]
+                out[f"{side} hand", "arm"] = arm - (1 - FORWARD) * np.maximum(arm, 0)
         else:
             hips, chest = (zero, rows["pitch"], hang), (zero, rows["arch"], -.6 * hang)
             out["neck", "nod"] = rows["neck"] - rows["arch"]
-            head = rows["head"] - .75 * (rows["neck"] + rows["pitch"])
-        early, late = np.interp(q + .8, q, turn), lambda v, by: np.interp(q - by, q, v)  # noqa: E731
-        bobs = NODS * (late(up, .12) - late(up, .24)) / self.leg * going  # a head comes after the body that carries it
-        out |= {("hips", k): v for k, v in zip(("turn", "nod", "tilt"), hips)} | {("chest", k): v for k, v in zip(("turn", "nod", "tilt"), chest)}
-        out |= {("head", "turn"): .8 * np.clip(_blurred(early - turn, .15 * a_step), -.8, .8) - .85 * late(hips[0] + chest[0], .14), ("head", "nod"): head + bobs, ("head", "tilt"): -.7 * late(hips[2] + chest[2], .14)}
-
-        # -- and no lower and no higher than its legs reach
+            head, on = rows["head"] - .75 * (rows["neck"] + rows["pitch"]), zero
+        # -- as high as the legs reach that carry it, and lower where they give
         from .figure import turned
 
         middle = np.asarray(self.F.rig.bones[self.F.card.body["hips"]]["rest"], float)[:3, 3] if "hips" in self.F.card.body else sum(x.top for x in self.pairs[0]) / 2
-        R, short = turned(*hips), []
+        R, most = turned(*hips), {}
         for leg in self.pairs[0] if not two else self.F.legs:
-            top, end = middle + np.einsum("nij,j->ni", R, leg.top - middle) + np.stack([aside, zero, up], 1), leg.end + feet[leg.name]
+            top, end = middle + np.einsum("nij,j->ni", R, leg.top - middle) + np.stack([aside, -ON * self.leg * on, zero], 1), leg.end + feet[leg.name]
             reach = max(leg.long, float(np.linalg.norm(leg.top - leg.end))) * (1 - .002)
-            aside_ = ((top - end)[:, :2] ** 2).sum(-1)
-            short.append(top[:, 2] - end[:, 2] - np.sqrt(np.maximum(reach ** 2 - aside_, (.3 * reach) ** 2)) - .5 * self.leg * G._smooth(air[leg.name] / .3))
+            most[leg.name] = end[:, 2] - top[:, 2] + np.sqrt(np.maximum(reach ** 2 - ((top - end)[:, :2] ** 2).sum(-1), (.3 * reach) ** 2))
+        up = self._carried(q, part, most) if two and all(g.double >= 0 for g in part.gaits) else rows["y"] - high
         ease = .006 * self.leg * np.maximum(going, .02)
-        up = up - ease * np.log(1 + sum(np.exp(v / ease) for v in short))
+        up = up - ease * np.log(1 + sum(np.exp((up - v - .5 * self.leg * G._smooth(air[n] / .3)) / ease) for n, v in most.items()))
+
+        early, late = lambda by: np.interp(q + by, q, turn), lambda v, by: np.interp(q - by, q, v)  # noqa: E731
+        bobs = NODS * (late(up, .12) - late(up, .24)) / self.leg * going  # a head comes after the body that carries it
+        ahead = AHEAD * np.clip(_blurred(early(TWISTS) - turn, .1 * a_step), -.7, .7) if two else zero  # a body turns from the head down
+        chest = chest[0] + ahead, *chest[1:]
+        out |= {("hips", k): v for k, v in zip(("turn", "nod", "tilt"), hips)} | {("chest", k): v for k, v in zip(("turn", "nod", "tilt"), chest)}
+        out |= {("head", "turn"): .8 * np.clip(_blurred(early(.8) - turn, .15 * a_step), -.8, .8) - ahead - .85 * late(hips[0] + chest[0] - ahead, .14), ("head", "nod"): head + bobs + .5 * BOWED * late(on, .12), ("head", "tilt"): -.7 * late(hips[2] + chest[2], .14)}
         settle = up[-1] * G._smooth((q - part.closed) / (part.end - part.closed)) + up[0] * (1 - G._smooth(q / .5))
-        out |= {("hips", "x"): aside, ("hips", "z"): up - settle, ("place", "x"): place[:, 0], ("place", "y"): place[:, 1], ("place", "z"): high, ("place", "turn"): turn,
+        out |= {("hips", "x"): aside, ("hips", "y"): -ON * self.leg * on, ("hips", "z"): up - settle, ("place", "x"): place[:, 0], ("place", "y"): place[:, 1], ("place", "z"): high, ("place", "turn"): turn,
                 ("held", ""): G._smooth(q / .2) * G._smooth((part.end - q) / .5)}
         t = part.seconds(q)
-        self.seconds = float(t[-1])
+        ready = READY if two else 0.0
+        self.seconds = float(t[-1]) + ready
         self.times = np.linspace(0, self.seconds, math.ceil(self.seconds * RATE) + 1)
-        at = np.interp(self.times, t, q)
+        at = np.interp(self.times - ready, t, q)
+        sooner = np.interp(self.times - ready * G._smooth(self.times / (2.5 * READY)), t, q)  # the weight goes over before the first foot leaves
         self.q, self.steps = at, part.steps
-        self.rows = {n: np.interp(at, q, v) for n, v in out.items() if np.ptp(v) > 1e-9 or abs(v[0]) > 1e-9}
+        self.rows = {n: np.interp(sooner if n in (("hips", "x"), ("hips", "tilt"), ("chest", "tilt"), ("head", "tilt")) else at, q, v) for n, v in out.items() if np.ptp(v) > 1e-9 or abs(v[0]) > 1e-9}
         for n, v in self.rows.items():  # it stands at last as it stood
             if n[0] != "place":
                 v -= v[-1] * np.linspace(0, 1, len(v)) ** 8 + v[0] * np.linspace(1, 0, len(v)) ** 8
         self.far = np.array([out["place", k][-1] for k in "xyz"]), float(turn[-1])
+
+
+    def _carried(self, q, part, most):
+        """How high the hips are over two legs that walk: the one that lands is straight and gives as the weight comes onto it, then carries them over itself as high
+        as it is long. `most`: how high each leg lets them be, by its name."""
+        L, at, up = self.leg, [0.0, .3], [0.0, -.1 * part.gaits[0].bounce * self.leg]
+        lands = {round(on): n for n, feet in self.feet.items() for _, on, *_ in feet}
+        for k in range(1, part.steps + 1):
+            g, high = part.gaits[k - 1], lambda x, n=lands[k]: float(np.interp(x, q, most[n]))
+            first, least = high(k) - .4 * g.crouch * L, high(k + LOWEST)
+            low = min(first, least) - (.6 * g.crouch + GIVES * g.bounce) * L
+            at += [float(k), k + LOWEST, k + HIGHEST]
+            up += [first, low, max(high(k + HIGHEST) - (KEEPS + g.crouch + .1 * g.bounce) * L, low)]
+        at += [part.closed + .12, part.closed + .9]
+        up += [min(-.3 * GIVES * part.gaits[-1].bounce * L, up[-1]), 0.0]
+        return G._through(at, up, q)
 
 
 class Walk(Animation):

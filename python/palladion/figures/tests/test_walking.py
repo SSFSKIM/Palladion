@@ -190,3 +190,29 @@ def test_a_body_that_cannot_turn_where_it_stands_goes_round_a_bend(to, ends):
     assert np.abs(np.gradient(turn, s)).max() < 1.3 / least and path.long < np.hypot(*to) + 4 * math.pi * .4
     if ends is not None:
         assert math.remainder(turn[-1] - ends, 2 * math.pi) == pytest.approx(0, abs=.08)
+
+
+def test_weight_shows_in_a_walk(file):  # noqa: F811
+    """The hips go over the foot that stays before the other leaves; a leg lands nearly straight, gives after that, and carries the hips highest over itself."""
+    F = Figure(file)
+    way = W.Way(F, W.Path([(0, 0), (0, -2.5)]), 2.5, [G.USUAL])
+    at = lambda n, q: float(np.interp(q, way.q, way.rows[n]))  # noqa: E731
+    first = min(way.feet, key=lambda n: way.feet[n][0][0])
+    stays = next(leg for leg in F.legs if leg.name != first)
+    assert at(("hips", "x"), way.feet[first][0][0]) * (1 if stays.side == 0 else -1) > .3 * abs(way.rows["hips", "x"]).max()
+    for k in (2, 3):
+        lands, low, high = (at(("hips", "z"), k + u) for u in (0.0, W.LOWEST, W.HIGHEST))
+        assert low < lands - .004 * way.leg and high > low + .02 * way.leg
+
+
+def test_who_sits_down_has_weight(file):  # noqa: F811
+    """It comes onto its seat without slowing, bows on the way there and before it rises, and its hands lie on its legs while nothing is said of them."""
+    F = Figure(file)
+    A = F.act({(0, 1): {"hips": {"at": (0, .3, .45)}}, (3, 4): {"hips": {"at": None}}}, alive=0, seconds=5)
+    on = next(w for c, w in A.ways.items() if c[0] == "hips" and c[1][0] == "on")
+    assert on(1.0) - on(.95) > .04 and on(1.0) == 1 and on(3.15) == 1 and on(4.0) == 0
+    bows = A.ways["hips", ("bows",)]
+    assert bows(.6) > .9 and bows(1.0) == 1 and bows(1.6) == 0 and bows(3.2) > .4 and bows(4.0) == 0
+    S = A.state(np.array([0.0, 2.5, 5.0]))
+    hand, hip = (S.matrix(F.card.side(F.card.body[k], "left"))[:, :3, 3] for k in ("hand", "leg"))
+    assert hand[1, 1] < hip[1, 1] - .1 and hand[1, 2] > hip[1, 2] and np.allclose(hand[0], hand[2], atol=1e-6)
