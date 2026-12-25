@@ -17,6 +17,7 @@ from palladion.core import Camera, ColorBy, Density, Group, ImagePaint, Light, P
 from palladion.core.nodes import SurfaceMap
 from palladion.core.tables import Copies, Table
 from palladion.expr import cos, sin
+from palladion.ir import container
 from palladion.ir import schema_fb as fb
 from palladion.theme.colors import srgb_to_linear
 
@@ -604,6 +605,29 @@ def test_copies_by_the_rows_of_a_table(tmp_path):
     assert run.returncode == 3 and "copies that are pressed flat" in run.stderr
 
 
+def blake3(data):
+    """The first four bytes, the lowest first, of BLAKE3 over up to 1024 bytes, by its paper."""
+    iv = (0x6A09E667, 0xBB67AE85, 0x3C6EF372, 0xA54FF53A, 0x510E527F, 0x9B05688C, 0x1F83D9AB, 0x5BE0CD19)
+    order, m32 = (2, 6, 3, 10, 7, 0, 4, 13, 1, 11, 12, 5, 9, 14, 15, 8), 0xFFFFFFFF
+    chain, blocks = list(iv), [data[k:k + 64] for k in range(0, len(data), 64)]
+    for n, block in enumerate(blocks):
+        m = [int.from_bytes(block.ljust(64, b"\0")[k:k + 4], "little") for k in range(0, 64, 4)]
+        v = chain + list(iv[:4]) + [0, 0, len(block), (n == 0) | ((n == len(blocks) - 1) * (2 | 8))]
+        for _ in range(7):
+            mixes = [(0, 4, 8, 12), (1, 5, 9, 13), (2, 6, 10, 14), (3, 7, 11, 15), (0, 5, 10, 15), (1, 6, 11, 12), (2, 7, 8, 13), (3, 4, 9, 14)]
+            for i, (a, b, c, d) in enumerate(mixes):
+                for word, (r, q) in zip(m[2 * i:2 * i + 2], ((16, 12), (8, 7)), strict=True):
+                    v[a] = (v[a] + v[b] + word) & m32
+                    x = v[d] ^ v[a]
+                    v[d] = (x >> r | x << 32 - r) & m32
+                    v[c] = (v[c] + v[d]) & m32
+                    x = v[b] ^ v[c]
+                    v[b] = (x >> q | x << 32 - q) & m32
+            m = [m[k] for k in order]
+        chain = [v[k] ^ v[k + 8] for k in range(8)]
+    return chain[0]
+
+
 def built(tmp_path, scene):
     """The package that the engine's own build makes of a scene's code."""
     (tmp_path / "scene.py").write_text(scene)
@@ -720,7 +744,16 @@ P.run(scene)
     x = np.arange(16) // 2
     assert np.allclose(picture[1, :, 0], encoded((x + 2) * 0.0625), atol=2e-3), picture[1, :, 0]
     assert np.allclose(picture[1, :, 2], encoded((np.arange(16) + .5) / 2 / 8 * 0.5), atol=2e-3), picture[1, :, 2]
-    assert np.ptp(picture[..., 1]) == 0 and 0 < picture[0, 0, 1] < 1
+    # And one number of a seed that is made from the source's hash and the type's name.
+    held = container.read(package.read_bytes())
+    named = fb.ScenePackage.GetRootAs(held.ir, 0).Baked().Shaders(0).Source().Index()
+    said = b"palladion.scene.shader-seed.v1"
+    seed = blake3(len(said).to_bytes(8, "little") + said + held.resources[named][0] + (4).to_bytes(8, "little") + b"Seed")
+    v = [(k * 1664525 + 1013904223) & 0xFFFFFFFF for k in (seed, 0x9E3779B9, (seed * 0x85EBCA6B + 1) & 0xFFFFFFFF)]
+    for turn in range(2):
+        v = [(v[k] + v[(k + 1) % 3] * v[(k + 2) % 3]) & 0xFFFFFFFF for k in range(3)]
+        v = [k ^ k >> 16 for k in v] if turn == 0 else v
+    assert np.allclose(picture[..., 1], encoded((v[0] >> 8) / 2**24), atol=2e-3), (picture[0, 0, 1], v)
     assert json.loads((out / "record.json").read_text())["shaders"]["types"] == "Reads, Seed, Steps"
 
 

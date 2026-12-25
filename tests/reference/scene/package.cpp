@@ -403,10 +403,14 @@ struct Shaders {
     const bool grids = !v.grids.empty();  // a grid's moment is not looked into
     Kept::Made& at = kept.made[node];
     if (at.texture && !grids && at.by == by) return at.texture;
-    // One number for a shader: of its source's bytes and its type's name.
-    const auto source = held(*s.source());
-    std::vector<std::uint8_t> bytes(source.begin(), source.end());
-    for (const char c : s.type_name()->str()) bytes.push_back(std::uint8_t(c));
+    // One number for a shader: by the page, of its source's hash and its type's name, each word's length before it.
+    std::vector<std::uint8_t> bytes;
+    const auto put = [&](const auto& what) { bytes.insert(bytes.end(), what.begin(), what.end()); };
+    const auto word = [&](const std::string& what) {
+      for (std::size_t k = 0; k < 8; ++k) bytes.push_back(std::uint8_t(std::uint64_t(what.size()) >> 8 * k));
+      put(what);
+    };
+    word("palladion.scene.shader-seed.v1"), put(ir::blake3(held(*s.source())).bytes), word(s.type_name()->str());
     const ir::Hash hash = ir::blake3(bytes);
     std::uint32_t seed = 0;
     for (std::size_t k = 0; k < 4; ++k) seed |= std::uint32_t(hash.bytes[k]) << 8 * k;
