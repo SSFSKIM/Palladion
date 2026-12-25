@@ -6,7 +6,7 @@ is an existing `.py` file Python was started on (`palladion.core.invocation.scen
 run elsewhere (`python3 -m`, `-c`, standard input, a REPL, a console script), `run` exits with
 the usage status unless it is given the script it means, `run(scene, script=...)`.
 
-    python3 scene.py [--build] [--lint] [--dump] [--sheet] [--storyboard] [--strip A-B] [--render] [--encode] [--all]
+    python3 scene.py [--build] [--lint] [--dump] [--sheet] [--storyboard] [--strip [A-B]] [--render] [--encode] [--all]
                      [--preset NAME] [--size WxH] [--look NAME] [--shutter-angle DEGREES]
                      [--shutter-steps N] [--sink hardware|readback] [--bits 8|10]
                      [--output-transform NAME] [--out DIR]
@@ -43,8 +43,9 @@ What a run leaves in `--out` (default `<script stem>.out/` beside the script):
                        time and source line, and lint's findings with the cells that show them.
                        With --every SECONDS the pictures are that far apart instead
     <stem>.sheet.png   the contact sheet (--sheet), with <stem>.sheet.png.json naming its frames
-    <stem>.strip.png   frames A to B (--strip A-B), at most twelve even ones, each with its frame and
-                       time: how something moves
+    <stem>.strip.png   how the scene moves (--strip), or its frames A to B (--strip A-B): at most twelve
+                       even ones, each with its frame, its time and how fast the picture goes; and
+                       <stem>.strip.both.png, the last strip beside this one (`runner/strip.py`)
     <stem>.frame.png   one frame (--at SECONDS), written before anything else the flags name, by
                        a copy of the process while this one builds the whole scene (`runner/first.py`)
     frames/            raw frames (--render): <frame>.rgba, and frames.json with their keys
@@ -168,6 +169,8 @@ from palladion.ir.diagnostics import DiagnosticError
 from . import jobs_fb as J
 from .measure import DaemonMeasure
 from .measured import Measured, _code
+from .strip import WHOLE, Motion
+from .strip import make as make_strip
 
 SCHEMA = Path(__file__).resolve().parents[3] / "cpp" / "daemon" / "jobs" / "schema" / "jobs.fbs"
 EXIT_OK, EXIT_ERROR, EXIT_USAGE, EXIT_DAEMON, EXIT_UNBOUND = 0, 1, 2, 3, 4
@@ -289,8 +292,9 @@ def _parser(strict: bool) -> _Parser:
         p.add_argument(flag, action="store_true", help=what)
     p.add_argument("--every", type=_step, default=0, metavar="SECONDS",
                    help="with --storyboard: a picture each that many seconds, in place of the ones the scene settles into")
-    p.add_argument("--strip", default=None, metavar="A-B",
-                   help="a sheet of frames A to B, at most twelve even ones: how something moves")
+    p.add_argument("--strip", nargs="?", const="", default=None, metavar="A-B",
+                   help="how the scene moves, or its frames A to B: at most twelve even ones, how fast the picture goes, and "
+                        "the last strip beside this one")
     p.add_argument("--preset", default="preview", help="render preset (default preview)")
     p.add_argument("--look", choices=LOOKS, default=None,
                    help="how 3D light becomes colour, whatever the scenes say (Scene(look=)): film (contrast), vivid "
@@ -410,9 +414,11 @@ def _step(text: str) -> float:
 
 
 def _strip(text: str | None) -> tuple[int, int] | None:
-    """`--strip A-B` as (A, B), None when not given. ValueError otherwise."""
+    """`--strip A-B` as (A, B), `--strip` alone as the whole scene, None when not given. ValueError otherwise."""
     if text is None:
         return None
+    if not text:
+        return WHOLE
     run = re.fullmatch(r"([0-9]+)-([0-9]+)", text, re.ASCII)
     if not run or int(run[2]) < int(run[1]) or int(run[2]) >= 1 << 31:
         raise ValueError(f"--strip takes a first and a last frame A-B, got {text!r}")
@@ -775,7 +781,7 @@ class Runner:
         return self._sheet(bytes(b.Output()))
 
     def sheet_of_parts(self, parts: list[tuple[Path, str, list[int], list[str] | None] | tuple[Mixed, str]], out: Path,
-                       preset: str, size: tuple[int, int], *, cache: bool = True, first_cell: int = 1) -> bool:
+                       preset: str, size: tuple[int, int], *, cache: bool = True, first_cell: int = 1, columns: int = 4) -> bool:
         """One captioned sheet of several packages: a cell for each frame of each `(package, hash, frames, labels)`,
         in order. A label is its cell's caption; with None for `labels` a caption is as `sheet` has it, the cell's
         number (from `first_cell`), frame and time. `(Mixed, label)` is the cell of a frame made of two pictures."""
@@ -821,7 +827,7 @@ class Runner:
         J.SheetRequestAddParts(b, pv)
         J.SheetRequestAddSettings(b, st)
         J.SheetRequestAddOut(b, o)
-        J.SheetRequestAddColumns(b, 4)
+        J.SheetRequestAddColumns(b, columns)
         J.SheetRequestAddCellWidth(b, 480)
         J.SheetRequestAddCache(b, cache)
         J.SheetRequestAddCaptions(b, True)
@@ -841,6 +847,26 @@ class Runner:
                                        "typeset_calls": r.TypesetCalls(), "backend_errors": r.BackendErrors(),
                                        "job_seconds": round(r.JobSeconds(), 6)})
         return bool(oc and oc.Ok()) and r.BackendErrors() == 0
+
+    def motion(self, package: Path) -> Motion | None:
+        """How fast the picture of the built scene moves, frame by frame (strip.py); None where the daemon refuses it."""
+        built = next(j for j in reversed(self.report["jobs"]) if j["job"] == "build")
+        b = flatbuffers.Builder(256)
+        sid, pkg, ph = b.CreateString(_schema_id()), b.CreateString(str(package)), b.CreateString(self.package_hash)
+        J.MotionRequestStart(b)
+        J.MotionRequestAddJobsSchema(b, sid)
+        J.MotionRequestAddPackage(b, pkg)
+        J.MotionRequestAddPackageHash(b, ph)
+        b.Finish(J.MotionRequestEnd(b))
+        payload, dt = self._job("motion", bytes(b.Output()), (), "MotionReply")
+        r = J.MotionReply.GetRootAs(payload, 0)
+        oc = r.Outcome()
+        self._record("motion", dt, oc, {"job_seconds": round(r.JobSeconds(), 6)})
+        if not (oc and oc.Ok()):
+            return None
+        n = r.FramesLength()
+        return Motion(Fraction(*built["rate"]), *([of(i) for i in range(n)] for of in (r.Frames, r.Picture, r.Part, r.Which)),
+                      [((p := r.Parts(i)).Name().decode(), p.Where().decode()) for i in range(r.PartsLength())])
 
     def storyboard(self, package: Path, out: Path, preset: str, size: tuple[int, int], *, cache: bool = True,
                    every: float = 0) -> bool:
@@ -1789,7 +1815,7 @@ def run(scene, argv: list[str] | None = None, *, script: str | os.PathLike | Non
                 status = EXIT_ERROR
             if want_storyboard and not runner.storyboard(package, out, flags.preset, size, cache=cache, every=flags.every):
                 status = EXIT_ERROR
-            if strip and not runner.sheet(package, out / f"{stem}.strip.png", flags.preset, size, cache=cache, run=strip):
+            if strip and not make_strip(runner, package, out, flags.preset, size, strip, cache=cache):
                 status = EXIT_ERROR
             if want_render and not runner.render(package, out, flags.preset, size, cache=cache):
                 status = EXIT_ERROR

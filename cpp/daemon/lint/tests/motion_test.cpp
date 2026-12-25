@@ -72,4 +72,54 @@ TEST(Motion, NothingToSeeHasNoSpeed) {
   for (const auto& s : m.steps) EXPECT_TRUE(std::isnan(s.picture)), EXPECT_EQ(s.which, -1);
 }
 
+// A wall 20 ahead of the camera, where the frame's units are true, and a leaf before a corner of it at half that way.
+struct Room : et::Package {
+  std::uint32_t eye = camera(), wall = mesh(0), leaf = mesh(0);
+  Room() {
+    base(eye, P::VerticalFov, constant({2 * std::atan(4. / 20)}));
+    base(eye, P::Translation, constant({0, 0, 20}));
+    base(wall, P::Scale, constant({80, 80, 1}));  // a triangle with a right angle at its origin
+    base(wall, P::Translation, constant({-20, -20, 0}));
+    base(leaf, P::Scale, constant({.6, .6, 1}));
+    base(leaf, P::Translation, constant({1, 1, 10}));
+    pkg->composition->nodes[leaf]->type_name = "Leaf";
+  }
+};
+
+TEST(Motion, WhatIsNearGoesByFasterThanWhatIsFar) {
+  Room p;
+  const std::uint32_t s = p.frames(30);
+  p.tween(p.eye, P::Translation, s, constant({0, 0, 20}), constant({.6, 0, 20}));
+  p.t().root = s;
+  const lint::Motion m = moves(p);
+  ASSERT_EQ(m.steps.size(), 29u);
+  const double a_step = .6 / 30 * rate(p) / width(p);
+  for (const auto& x : m.steps) {
+    EXPECT_NEAR(x.picture, a_step, 1e-4);
+    EXPECT_NEAR(x.part, 2 * a_step, 1e-4);
+    EXPECT_EQ(m.parts[std::size_t(x.which)].name, "Leaf");
+  }
+}
+
+TEST(Motion, APartBehindAWallIsNotTheFastest) {
+  Room p;
+  p.base(p.leaf, P::Translation, constant({1, 1, -5}));
+  const std::uint32_t s = p.frames(12);
+  p.tween(p.leaf, P::Translation, s, constant({1, 1, -5}), constant({2, 1, -5}));
+  p.t().root = s;
+  for (const auto& x : moves(p).steps) EXPECT_EQ(x.which, -1), EXPECT_FLOAT_EQ(x.picture, 0);
+}
+
+TEST(Motion, ACameraThatComesNearerOpensThePictureAboutItsMiddle) {
+  Room p;
+  const std::uint32_t s = p.frames(10);
+  p.tween(p.eye, P::Translation, s, constant({0, 0, 20}), constant({0, 0, 15}));
+  p.t().root = s;
+  const lint::Motion m = moves(p);
+  ASSERT_EQ(m.steps.size(), 9u);
+  // The middle of 15 places' ways: at (.2, .35) of the picture from its middle.
+  const double w = width(p), grows = 20. / 19.5 - 1;
+  EXPECT_NEAR(m.steps[0].picture, std::hypot(.2 * w, .35 * 8) * grows * rate(p) / w, 2e-3);
+}
+
 }  // namespace
