@@ -64,7 +64,7 @@ struct Slant::Square {
 
 // Of the shutter: the cells that lie on the frame of its middle.
 struct Slant::Part {
-  Stance stance;
+  std::vector<std::optional<Stance>> stances;  // of each sheet
   std::int64_t serial = 0;  // no two share one
   std::unique_ptr<area::Cells> cells;  // a pixel's size at level 0
   mutable area::Tiles<Square> tiles;
@@ -105,37 +105,43 @@ double Slant::largest(const Plane& plane, int width, int height) {
   return large;
 }
 
-Slant::Slant(std::shared_ptr<const area::Ready> picture, const Plane& plane, int width, int height, bool plus)
-    : picture_(std::move(picture)), plane_(plane), plus_(plus) {
-  moves_ = !(plane.seen[0] == plane.seen[1] && plane.seen[1] == plane.seen[2] && plane.drawing[0] == plane.drawing[1] && plane.drawing[1] == plane.drawing[2]);
-  if (!(plane.focus > 0) || !(plane.lens >= 0)) throw Refused("a layer on a plane before a lens that is none");
-  if (!(plane.fades[0] > 0 && plane.fades[1] >= plane.fades[0])) throw Refused("a layer on a plane that nothing hides where it reaches the eye");
-  grid_ = looked_at(plane, width, height);
-  const std::vector<P2>& grid = grid_;
-  const double nearest = plane.fades[0];
-  const auto in_sight = [&](const Stance& s, P2 p) { return this->in_sight(s, p); };
+Slant::Slant(std::vector<Sheet> sheets, int width, int height, bool through) : sheets_(std::move(sheets)), through_(through) {
+  std::vector<std::shared_ptr<const area::Ready>> pictures;
+  for (const Sheet& sheet : sheets_) {
+    const Plane& plane = sheet.plane;
+    moves_ = moves_ || !(plane.seen[0] == plane.seen[1] && plane.seen[1] == plane.seen[2] && plane.drawing[0] == plane.drawing[1] && plane.drawing[1] == plane.drawing[2]);
+    if (!(plane.focus > 0) || !(plane.lens >= 0)) throw Refused("a layer on a plane before a lens that is none");
+    if (!(plane.fades[0] > 0 && plane.fades[1] >= plane.fades[0])) throw Refused("a layer on a plane that nothing hides where it reaches the eye");
+    fades_ = {std::min(fades_[0], plane.fades[0]), std::max(fades_[1], plane.fades[1])};
+    pictures.push_back(sheet.picture);
+  }
+  picture_ = pictures.size() == 1 ? pictures.front() : std::make_shared<const area::Ready>(std::move(pictures));
+  grid_ = looked_at(sheets_.front().plane, width, height);
   int count = 1;
   if (moves_) {
     constexpr int steps = 32;
     // How far what is seen goes, in steps of half a pixel, or of a sixth of a wide disc.
-    std::vector<std::optional<Stance>> at;
-    for (int k = 0; k <= steps; ++k) at.push_back(Stance::at(plane, double(k) / steps));
-    for (P2 p : grid)
-      for (int k = 0; k < steps && p.x >= 0 && p.y >= 0 && p.x <= width && p.y <= height; ++k) {
-        const auto &now = at[std::size_t(k)], &next = at[std::size_t(k) + 1];
-        if (!now || !next || !in_sight(*now, p) || !now->from) continue;
-        if (reference::at(row_of(next->to, 2), on(now->back, p)) <= nearest) continue;
-        const P2 q = on(product(next->laid(), *now->from), p);
-        const double disc = 2 * std::min(std::fabs(reference::at(now->radius, p)), now->most);
-        steps_ = std::max(steps_, steps * std::hypot(q.x - p.x, q.y - p.y) / std::max(0.5, disc / 6));
-      }
+    for (const Sheet& sheet : sheets_) {
+      const Plane& plane = sheet.plane;
+      std::vector<std::optional<Stance>> at;
+      for (int k = 0; k <= steps; ++k) at.push_back(Stance::at(plane, double(k) / steps));
+      for (P2 p : grid_)
+        for (int k = 0; k < steps && p.x >= 0 && p.y >= 0 && p.x <= width && p.y <= height; ++k) {
+          const auto &now = at[std::size_t(k)], &next = at[std::size_t(k) + 1];
+          if (!now || !next || !sees(plane, *now, p) || !now->from) continue;
+          if (reference::at(row_of(next->to, 2), on(now->back, p)) <= plane.fades[0]) continue;
+          const P2 q = on(product(next->laid(), *now->from), p);
+          const double disc = 2 * std::min(std::fabs(reference::at(now->radius, p)), now->most);
+          steps_ = std::max(steps_, steps * std::hypot(q.x - p.x, q.y - p.y) / std::max(0.5, disc / 6));
+        }
+    }
     // The parts of the shutter that one moment's frame serves: in each no size in sight, nor distance, is far from its.
     constexpr int most = 64;
-    const auto alike = [&](const Stance& from, const Stance& to) {
+    const auto alike = [&](const Plane& plane, const Stance& from, const Stance& to) {
       if (!from.from) return true;
       const Nine m = product(to.laid(), *from.from);
-      for (P2 p : grid) {
-        if (!in_sight(from, p)) continue;
+      for (P2 p : grid_) {
+        if (!sees(plane, from, p)) continue;
         const P2 u = on(from.back, p);
         const double ratio = reference::at(row_of(to.to, 2), u) * reference::at(from.nearness, p);
         if (!(ratio > 0.6 && ratio < 1.7)) return false;
@@ -146,71 +152,104 @@ Slant::Slant(std::shared_ptr<const area::Ready> picture, const Plane& plane, int
     };
     for (; count < most; count *= 2) {
       bool fine = true;
-      for (int k = 0; k < count && fine; ++k) {
-        const auto middle = Stance::at(plane, (k + 0.5) / count);
-        for (double e : {0.0, 0.25, 0.75, 1.0}) {
-          const auto there = Stance::at(plane, (k + e) / count);
-          fine = fine && middle && there && alike(*there, *middle);
+      for (const Sheet& sheet : sheets_)
+        for (int k = 0; k < count && fine; ++k) {
+          const auto middle = Stance::at(sheet.plane, (k + 0.5) / count);
+          for (double e : {0.0, 0.25, 0.75, 1.0}) {
+            const auto there = Stance::at(sheet.plane, (k + e) / count);
+            fine = fine && middle && there && alike(sheet.plane, *there, *middle);
+          }
         }
-      }
       if (fine) break;
     }
   }
-  for (int k = 0; k < count; ++k) {
-    const auto stance = Stance::at(plane, (k + 0.5) / count);
-    // From its edge there is nothing of it, but there may be at a moment beside this.
-    parts_.push_back(stance ? part(*stance) : nullptr);
-  }
+  // From its edge there is nothing of it, but there may be at a moment beside this.
+  for (int k = 0; k < count; ++k) parts_.push_back(part((k + 0.5) / count, !moves_));
   if (std::all_of(parts_.begin(), parts_.end(), [](const auto& p) { return p == nullptr; })) parts_.clear();
 }
 
-bool Slant::in_sight(const Stance& s, P2 p) const { return sees(plane_, s, p); }
-
-std::shared_ptr<Slant::Part> Slant::part(const Stance& stance) const {
-  if (!stance.from) return nullptr;
+std::shared_ptr<Slant::Part> Slant::part(double s, bool own) const {
   auto out = std::make_shared<Part>();
-  out->stance = stance;
-  auto through = std::make_shared<area::Window::Through>();
-  through->forth = stance.laid();
-  through->back = *stance.from;
-  double large = largest_of(plane_, stance, grid_);
-  if (large == 0) large = 1;
-  const double clip = 0.4 * plane_.fades[0];
-  const Row shown = row_of(stance.drawing, 2), distance = row_of(through->forth, 2);
-  const Row ahead{distance[0] - clip * shown[0], distance[1] - clip * shown[1], distance[2] - clip * shown[2]};
-  const Nine forth = through->forth;
-  // Nor farther off the frame than any disc reaches: where a drawing ends short of what its rays never meet it goes on for ever.
-  constexpr double kFar = 1e6;
-  std::array<Row, 4> sides;
-  for (std::size_t k = 0; k < 4; ++k)
-    for (std::size_t c = 0; c < 3; ++c) sides[k][c] = kFar * forth[6 + c] + (k & 1 ? 1 : -1) * forth[3 * (k >> 1) + c];
-  const auto lay = [shown, ahead, forth, sides](std::vector<P2>& q) {
-    if (!std::all_of(q.begin(), q.end(), [&](P2 p) { return reference::at(shown, p) > 0; })) cut(q, shown);
-    if (!std::all_of(q.begin(), q.end(), [&](P2 p) { return reference::at(ahead, p) >= 0; })) cut(q, ahead);
-    for (const Row& side : sides)
-      if (!std::all_of(q.begin(), q.end(), [&](P2 p) { return reference::at(side, p) >= 0; })) cut(q, side);
-    for (P2& p : q) p = on(forth, p);
-  };
+  auto stack = std::make_shared<area::Stack>();
+  stack->through = through_;
+  bool any = false;
+  for (const Sheet& of : sheets_) {
+    auto stance = Stance::at(of.plane, s);
+    if (stance && !stance->from) stance = std::nullopt;
+    out->stances.push_back(stance);
+    area::Stack::Sheet& sheet = stack->sheets.emplace_back();
+    if (!stance) {
+      sheet.lay = [](std::vector<P2>& q) { q.clear(); };
+      continue;
+    }
+    any = true;
+    sheet.forth = stance->laid();
+    sheet.back = *stance->from;
+    double large = largest_of(of.plane, *stance, grid_);
+    if (large == 0) large = 1;
+    sheet.large = 1.5 * large;
+    sheet.opacity = of.opacity, sheet.brightness = of.brightness, sheet.blend = of.blend, sheet.fades = of.plane.fades;
+    sheet.means = of.plus ? area::Means::LayerWithPlus : area::Means::Layer;
+    if (own && sheets_.size() > 1) stack->nearness = stance->nearness;
+    const double clip = 0.4 * of.plane.fades[0];
+    const Row shown = row_of(stance->drawing, 2), distance = row_of(sheet.forth, 2);
+    const Row ahead{distance[0] - clip * shown[0], distance[1] - clip * shown[1], distance[2] - clip * shown[2]};
+    const Nine forth = sheet.forth;
+    // Nor farther off the frame than any disc reaches: where a drawing ends short of what its rays never meet it goes on for ever.
+    constexpr double kFar = 1e6;
+    std::array<Row, 4> sides;
+    for (std::size_t k = 0; k < 4; ++k)
+      for (std::size_t c = 0; c < 3; ++c) sides[k][c] = kFar * forth[6 + c] + (k & 1 ? 1 : -1) * forth[3 * (k >> 1) + c];
+    sheet.lay = [shown, ahead, forth, sides](std::vector<P2>& q) {
+      if (!std::all_of(q.begin(), q.end(), [&](P2 p) { return reference::at(shown, p) > 0; })) cut(q, shown);
+      if (!std::all_of(q.begin(), q.end(), [&](P2 p) { return reference::at(ahead, p) >= 0; })) cut(q, ahead);
+      for (const Row& side : sides)
+        if (!std::all_of(q.begin(), q.end(), [&](P2 p) { return reference::at(side, p) >= 0; })) cut(q, side);
+      for (P2& p : q) p = on(forth, p);
+    };
+  }
+  if (!any) return nullptr;
   static std::atomic<std::int64_t> serial{0};
   out->serial = ++serial;
   // At a quarter of a pixel a chord lies as near its curve as a flat drawing's, and an integral is as near.
   constexpr double kLarge = 1 << kLargest;
-  out->cells = std::make_unique<area::Cells>(picture_, P2{kLarge, kLarge}, area::chord_tolerance(0), plus_ ? area::Means::LayerWithPlus : area::Means::Layer, 0.25,
-                                             through, lay, 1.5 * large, kLargest + 2);
+  out->cells = std::make_unique<area::Cells>(picture_, P2{kLarge, kLarge}, area::chord_tolerance(0), area::Means::Layer, 0.25, std::move(stack), kLargest + 2);
   return out;
 }
 
 std::optional<Slant::Now> Slant::at(double s) const {
-  const auto stance = Stance::at(plane_, s);
-  if (!stance || !stance->from || parts_.empty()) return std::nullopt;
-  Now now{*stance, moves_ ? part(*stance) : parts_.front(), nullptr, {}, {}};
+  if (parts_.empty()) return std::nullopt;
+  const auto own = moves_ ? part(s, true) : parts_.front();
+  if (!own) return std::nullopt;
+  const auto there = std::size_t(std::ranges::find_if(own->stances, [](const auto& t) { return t.has_value(); }) - own->stances.begin());
+  Now now{*own->stances[there], own, nullptr, {}, {}};
   // Where the drawing itself slides on a plane that it is seen on, other parts of it lie past the horizon at each moment.
-  const auto& d = plane_.drawing;
-  const bool one_horizon = row_of(d[0], 2) == row_of(d[1], 2) && row_of(d[1], 2) == row_of(d[2], 2);
+  const bool one_horizon = std::ranges::all_of(sheets_, [](const Sheet& of) {
+    const auto& d = of.plane.drawing;
+    return row_of(d[0], 2) == row_of(d[1], 2) && row_of(d[1], 2) == row_of(d[2], 2);
+  });
   if (moves_ && one_horizon) {
     now.shared = parts_[std::min(parts_.size() - 1, std::size_t(s * double(parts_.size())))];
+    // One map leads from this moment's frame to theirs, if all of them go together.
+    for (std::size_t k = 0; now.shared && k < sheets_.size(); ++k) {
+      const auto &here = own->stances[k], &of = now.shared->stances[k];
+      if (!here && !of) continue;
+      if (!here || !of) {
+        now.shared = nullptr;
+        break;
+      }
+      const Nine to = product(of->laid(), *here->from);
+      if (k == there) {
+        now.to = to;
+      } else {
+        const auto away = [&](P2 p) {
+          const P2 a = on(to, p), b = on(now.to, p);
+          return !(std::hypot(a.x - b.x, a.y - b.y) < 1e-6);
+        };
+        if (std::ranges::any_of(grid_, [&](P2 p) { return reference::at(here->nearness, p) > 0 && away(p); })) now.shared = nullptr;
+      }
+    }
     if (now.shared) {
-      now.to = product(now.shared->stance.laid(), *stance->from);
       if (const auto from = inverse(now.to); from)
         now.from = *from;
       else
@@ -309,7 +348,8 @@ Rgba Slant::mean(const Now& moment, int i, int j, int halved) const {
   // others only very small ones would tell the pixel's sides.
   if (moment.own == nullptr) return {};
   bool same = moment.shared == nullptr || 2 * here < 2;
-  const auto fades = plane_.fades;
+  const auto fades = fades_;
+  const bool alone = sheets_.size() == 1;  // several fade each by itself, in the cells of this moment
   const auto left_at = [&](double nearness) {  // of its opacity
     if (!(nearness > 0)) return 0.0;
     const double z = 1 / nearness;
@@ -331,6 +371,10 @@ Rgba Slant::mean(const Now& moment, int i, int j, int halved) const {
     }
     return least * most > 0 && (high.x - low.x) * (high.y - low.y) < 1e6;
   };
+  double nearest = -INFINITY;  // where it fades, if at all
+  for (int k = 0; k < 4; ++k) nearest = std::max(nearest, reference::at(now.nearness, {middle.x + (k & 1 ? reach : -reach), middle.y + (k >> 1 ? reach : -reach)}));
+  const bool fading = nearest * fades[1] > 1;
+  if (fading && !alone) same = true;
   // Where the shared ones' own horizon runs through it, they serve nothing.
   if (!same) same = !among(moment.to);
   if (same) among({1, 0, 0, 0, 1, 0, 0, 0, 1});
@@ -356,10 +400,7 @@ Rgba Slant::mean(const Now& moment, int i, int j, int halved) const {
       }
     around.key = key;
   }
-  double nearest = -INFINITY;  // where it fades, if at all
-  for (int k = 0; k < 4; ++k) nearest = std::max(nearest, reference::at(now.nearness, {middle.x + (k & 1 ? reach : -reach), middle.y + (k >> 1 ? reach : -reach)}));
-  const bool fading = nearest * fades[1] > 1;
-  if (around.alike && (!fading || around.held.front()->drawn.same == Rgba{})) return around.held.front()->drawn.same;
+  if (around.alike && (!fading || !alone || around.held.front()->drawn.same == Rgba{})) return around.held.front()->drawn.same;
 
   Rgba sum;
   double weights = 0;
@@ -394,7 +435,7 @@ Rgba Slant::mean(const Now& moment, int i, int j, int halved) const {
           w *= share(d, r, g);
         if (w == 0) continue;
         weights += w;
-        if (fading) w *= left_at(reference::at(now.nearness, p));
+        if (fading && alone) w *= left_at(reference::at(now.nearness, p));
         const Rgba& c = line == nullptr ? tile.same : line[x - tx * kSide];
         sum.r += w * c.r, sum.g += w * c.g, sum.b += w * c.b, sum.a += w * c.a;
       }

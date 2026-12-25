@@ -210,8 +210,10 @@ class Laid {
 // ---- all of them ---------------------------------------------------------------------------------------------
 
 struct Layer {
-  const WorldLayer* of;
-  std::size_t index = 0;  // in the world
+  const WorldLayer* of;   // of a drawing of several, the first
+  std::size_t index = 0;  // in the world, or after all of its layers a drawing's
+  bool alone = true;      // it is one layer, whose opacity, brightness and blend are laid on it here
+  bool through = false;   // of a drawing: it is how much of each channel that lets through
   std::shared_ptr<const Ready> ready;
   std::unique_ptr<Lit> lit;
   std::unique_ptr<Slant> slant;  // of one on a plane
@@ -275,22 +277,44 @@ WorldImage draw_layers(const World& world, OverlayOptions options, const std::ui
     }
     if (of.ground && !of.leans() && of.blend == Blend::Multiply) refuse("it stands on a ground and blends by Multiply");
   }
+  const std::vector<std::vector<std::size_t>> by_plane = drawings(world);
+  const auto empty = [](const WorldLayer& of) { return of.picture->draws.empty() || !(of.opacity > 0); };
+  const auto sheet = [&](const WorldLayer& of) {
+    const Plane plane = plane_of(of);
+    const bool ends_softly = std::any_of(of.picture->draws.begin(), of.picture->draws.end(), [](const Draw& d) { return d.edge != nullptr; });
+    return Slant::Sheet{std::make_shared<const Ready>(*of.picture, area::chord_tolerance(0) / (ends_softly ? Slant::largest(plane, width, height) : 1)), plane,
+                        1, 1, Blend::Normal, adds_light(*of.picture)};
+  };
+  const auto lean = [&](const std::vector<Slant::Sheet>& sheets, Layer l) {
+    l.slant = std::make_unique<Slant>(sheets, width, height, l.through);
+    if (!l.slant->seen()) return;
+    l.moves = l.slant->moves();
+    l.moments = l.slant->moments();
+    planes = true;
+    layers.push_back(std::move(l));
+  };
+  for (std::size_t d = 0; d < by_plane.size(); ++d) {
+    std::vector<Slant::Sheet> sheets;
+    std::vector<const WorldLayer*> of;
+    for (const std::size_t k : by_plane[d])
+      if (const WorldLayer& layer = world.layers[k]; !empty(layer)) of.push_back(&layer), sheets.push_back(sheet(layer));
+    if (of.empty()) continue;
+    const auto one = [&](bool through) {
+      Layer l;
+      l.of = of.front(), l.index = world.layers.size() + d, l.alone = of.size() == 1, l.through = through;
+      return l;
+    };
+    for (std::size_t k = 0; of.size() > 1 && k < of.size(); ++k) sheets[k].opacity = of[k]->opacity, sheets[k].brightness = of[k]->brightness, sheets[k].blend = of[k]->blend;
+    lean(sheets, one(false));
+    if (of.size() > 1 && std::any_of(of.begin(), of.end(), [](const WorldLayer* l) { return l->blend == Blend::Multiply; })) lean(sheets, one(true));
+  }
   for (const WorldLayer& of : world.layers) {
-    if (of.picture->draws.empty() || !(of.opacity > 0)) continue;
+    if (empty(of) || of.leans()) continue;
     Layer l;
     l.of = &of;
     l.index = std::size_t(&of - world.layers.data());
     if (of.plane) {
-      l.plus = adds_light(*of.picture);
-      const Plane plane = plane_of(of);
-      const bool ends_softly = std::any_of(of.picture->draws.begin(), of.picture->draws.end(), [](const Draw& d) { return d.edge != nullptr; });
-      l.ready = std::make_shared<const Ready>(*of.picture, area::chord_tolerance(0) / (ends_softly ? Slant::largest(plane, width, height) : 1));
-      l.slant = std::make_unique<Slant>(l.ready, plane, width, height, l.plus);
-      if (!l.slant->seen()) continue;
-      l.moves = l.slant->moves();
-      l.moments = l.slant->moments();
-      planes = true;
-      layers.push_back(std::move(l));
+      lean({sheet(of)}, std::move(l));
       continue;
     }
     const auto back = inverse(of.seen[1]);
@@ -378,7 +402,7 @@ WorldImage draw_layers(const World& world, OverlayOptions options, const std::ui
         for (std::size_t k = 0; k < world.layers.size(); ++k) {
           if (world.layers[k].leans()) stances[k] = Stance::at(plane_of(world.layers[k]), s);
         }
-        order.emplace(world, stances, s);
+        order.emplace(world, by_plane, stances, s);
       }
       area::parallel_for(int(layers.size()), options.threads, [&](int k) {
         const Layer& l = layers[std::size_t(k)];
@@ -429,7 +453,7 @@ WorldImage draw_layers(const World& world, OverlayOptions options, const std::ui
                 c = (1 - l.blurred) * area::layer_light(sharp[i], l.plus);
               }
               if (l.blurred > 0) c = c + l.blurred * l.lit->mean(backs[k], 0.5 * l.of->blur, int(i), j, h[Cells], l.points << h[Points]);
-              const double a = l.of->opacity, b = a * l.of->brightness;
+              const double a = l.alone ? l.of->opacity : 1, b = l.alone ? a * l.of->brightness : 1;
               v[i] = {b * c.r, b * c.g, b * c.b, a * c.a};
             }
           }
@@ -450,10 +474,23 @@ WorldImage draw_layers(const World& world, OverlayOptions options, const std::ui
           }
         }
         if (planes) {
-          std::vector<Rgba> of(world.layers.size());
+          std::vector<Shown> of(world.layers.size() + by_plane.size());
           for (std::size_t i = 0; i < w; ++i) {
             if (open[i] == 0) continue;
-            for (std::size_t k = 0; k < layers.size(); ++k) of[layers[k].index] = all[k * w + i];
+            for (std::size_t k = 0; k < layers.size(); ++k) {
+              const Layer& l = layers[k];
+              const Rgba& c = all[k * w + i];
+              Shown& is = of[l.index];
+              const std::array<double, 3> color{c.r, c.g, c.b};
+              const Blend blend = l.alone ? l.of->blend : Blend::Normal;
+              if (l.through) {  // it comes after the light of the same; without an alpha there is nothing of it now
+                if (c.a > 0) is.through = color;
+              } else if (blend == Blend::Multiply) {
+                for (std::size_t q = 0; q < 3; ++q) is.light[q] = 0, is.through[q] = 1 - c.a + color[q];
+              } else {
+                is.light = color, is.through.fill(blend == Blend::Plus ? 1 : 1 - c.a);
+              }
+            }
             sum[i] = order->light(int(i), j, of, behind, rays[at + i]);
             left[i] = {0, 0, 0};
           }

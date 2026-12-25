@@ -496,7 +496,7 @@ TEST(LayersOnPlanes, WhatLiesOnACoverThatWentToAWallAndBack) {
   shows(at, 2, corners({2, -2}, 0.5, 0.5), eye(0.8), [&](P2 p) { return moved(Hand{}.meets(p, {0, -1.5, 0}, {0, 1, 0})); }, "what lies on it");
 }
 
-TEST(LayersOnPlanes, AGroundThatShowsNothingHasItsPlaceInPaintOrder) {
+TEST(LayersOnPlanes, WhatLiesOnAGroundThatShowsNothingKeepsItsPlaceInPaintOrder) {
   for (const int kind : {0, 1, 2}) {  // clear, without a drawing, hidden
     Film f;
     const auto ground = f.on_plane(kInPlan, 10, kFoot, about_x(-M_PI / 2)), paving = f.on_plane(kInPlan, 10, kFoot, about_x(-M_PI / 2));
@@ -508,8 +508,8 @@ TEST(LayersOnPlanes, AGroundThatShowsNothingHasItsPlaceInPaintOrder) {
     f.box(shadow, 0, 0, 3, 3, 1, kRed);
     const FlatFrame at = f.draw(0);
     const std::size_t p = std::size_t(int(90 + kUnit * 2.5) * 320 + 160) * 3;
-    EXPECT_NEAR(double(at.rgb[p]), 0, 1e-6) << kind << ": the paving is painted after what lies on the ground before it";
-    EXPECT_NEAR(double(at.rgb[p + 1]), 1, 1e-6) << kind;
+    EXPECT_NEAR(double(at.rgb[p]), 1, 1e-6) << kind << ": it is painted after the paving, which lies in the same plane";
+    EXPECT_NEAR(double(at.rgb[p + 1]), 0, 1e-6) << kind;
   }
 }
 
@@ -554,6 +554,11 @@ TEST(LayersOnPlanes, PaintOrderHoldsButNothingLiesUnderItsGround) {
     EXPECT_EQ(seen(all, {1, 2, 3, 0, 4}, clear), "rygb") << "all wait for the floor, and then go as they are painted " << clear;
     EXPECT_EQ(seen(all, {0, 2, 3, 1, 4}, clear), "rggb") << "the mat comes when its rug does, and so after the poster " << clear;
   }
+  // Two floors in one plane, a rug on the first: one drawing, in which paint order holds.
+  const std::vector<Sheet> two{{-1, 20, white}, {-1, 1.5, yellow}, {0, 3, kBlue}};
+  EXPECT_EQ(seen(two, {0, 1, 2}, false), "bbbb");
+  EXPECT_EQ(seen(two, {0, 2, 1}, false), "yybb");
+  EXPECT_EQ(seen(two, {2, 1, 0}, false), "bbbb") << "the second floor, the first, and the rug that waited for it";
 }
 
 TEST(LayersOnPlanes, WhoStandsOnWhatIsOnNoPlaneStandsByHimself) {
