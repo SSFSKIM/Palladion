@@ -1,0 +1,318 @@
+// Slots that share memory (gpu.h, "Slots that share memory"): where they are placed (src/lives.h), that a frame reserves
+// what record then takes, and what begins where. That the order of what runs holds over the shared bytes is
+// symcheck_test.cpp's to judge; that the bytes are right, the battery's.
+#include "palladion/gpu/trace.h"
+
+#include "../src/lives.h"
+#include "builder.h"
+#include "random_graph.h"
+
+#include <gtest/gtest.h>
+
+#include <algorithm>
+#include <random>
+#include <vector>
+
+namespace palladion::gpu {
+namespace {
+
+using namespace testing;
+using namespace detail;
+using trace::TraceDevice;
+
+constexpr uint64_t KiB = 1024, MiB = KiB * KiB;
+
+// The most that lives at once, and that no two which live at once meet.
+void judge(const std::vector<Life>& lives, const Packed& p) {
+    ASSERT_EQ(p.offset.size(), lives.size());
+    uint64_t end = 0, live = 0, apart = 0;
+    for (size_t i = 0; i < lives.size(); ++i) {
+        const Life& a = lives[i];
+        EXPECT_EQ(p.offset[i] % a.align, 0u);
+        EXPECT_EQ(p.align % a.align, 0u);
+        end = std::max(end, p.offset[i] + a.bytes), apart += a.bytes;
+        uint64_t now = 0;
+        for (size_t j = 0; j < lives.size(); ++j) {
+            const Life& b = lives[j];
+            if (b.first <= a.first && a.first <= b.last) now += b.bytes;
+            if (i < j && a.first <= b.last && b.first <= a.last)
+                EXPECT_TRUE(p.offset[i] + a.bytes <= p.offset[j] || p.offset[j] + b.bytes <= p.offset[i]) << "lives " << i << " and " << j << " meet";
+        }
+        live = std::max(live, now);
+    }
+    EXPECT_EQ(p.bytes, end);
+    EXPECT_EQ(p.live, live);
+    EXPECT_EQ(p.apart, apart);
+}
+
+TEST(Lives, OneAfterAnotherTakesTheLargestAndTheSmallShareIt) {
+    const std::vector<Life> lives{{0, 1, 4096, 256}, {2, 3, 1024, 256}, {2, 2, 2048, 256}, {4, 5, 3072, 256}};
+    const Packed p = pack(lives);
+    judge(lives, p);
+    EXPECT_EQ(p.bytes, 4096u);
+}
+
+TEST(Lives, ThoseThatLiveAtOnceLieInTheirOrder) {
+    const std::vector<Life> lives{{0, 1, 1024, 256}, {1, 3, 3072, 256}, {0, 2, 256, 256}};
+    const Packed p = pack(lives);
+    judge(lives, p);
+    EXPECT_EQ(p.offset, (std::vector<uint64_t>{0, 1024, 4096}));
+}
+
+TEST(Lives, ManyAreNearTheMostThatLivesAtOnce) {
+    double worst = 0, sum = 0;
+    constexpr uint32_t kSeeds = 400;
+    for (uint32_t seed = 1; seed <= kSeeds; ++seed) {
+        SCOPED_TRACE("seed " + std::to_string(seed));
+        std::mt19937 rng(seed);
+        const auto pick = [&](uint32_t n) { return uint32_t(rng() % n); };
+        std::vector<Life> lives(2 + pick(120));
+        for (Life& l : lives) {
+            l.first = pick(60), l.last = l.first + (pick(8) ? pick(6) : pick(40));
+            l.align = pick(4) ? 256 : pick(2) ? 1024 : 65536, l.bytes = 256 * (1 + pick(pick(4) ? 64 : 4096));
+        }
+        const Packed p = pack(lives);
+        judge(lives, p);
+        EXPECT_EQ(pack(lives).offset, p.offset) << "the same lives, placed another way";
+        const double over = double(p.bytes) / double(p.live);
+        worst = std::max(worst, over), sum += over;
+    }
+    ::testing::Test::RecordProperty("worst", std::to_string(worst));
+    ::testing::Test::RecordProperty("mean", std::to_string(sum / kSeeds));
+    EXPECT_LT(sum / kSeeds, 1.10);
+}
+
+// ---- The layer ------------------------------------------------------------------------------------------------------
+
+struct Fixture {
+    std::unique_ptr<TraceDevice> t;
+    explicit Fixture(bool queue = false, bool share = true, DeviceClass c = DeviceClass::VulkanCore) {
+        DeviceOptions o;
+        o.queueMemory = queue, o.shareMemory = share;
+        o.budgets.frame = o.budgets.resident = o.budgets.derived = o.budgets.surface = 64 * MiB;
+        o.reclaimThread = false;
+        t = TraceDevice::create(c, o);
+    }
+    ~Fixture() {
+        t->completeAll();
+        EXPECT_EQ(t->badFrees(), 0u);
+        EXPECT_EQ(t->lifetimeViolations(), 0u) << t->lastLifetimeViolation();
+    }
+    Device& d() { return t->device(); }
+    std::shared_ptr<Recording> record(const std::shared_ptr<Frame>& f, const PassGraph& g) {
+        for (const SlotDecl& s : g.slots)
+            if (s.own == Ownership::FrameLocal && s.memory == Memory::Stream) EXPECT_FALSE(f->stream(s.key, s.bytes).bytes.empty());
+        auto r = d().record(f, g);
+        for (uint32_t l = 0; l < g.lists.size() && r->state() == RecordingState::Recording; ++l) {
+            List* list = r->list(l);
+            for (uint32_t p = g.lists[l].firstPass; p < g.lists[l].firstPass + g.lists[l].passCount; ++p) switch (g.passes[p].kind) {
+                case PassKind::Copy: list->copy(p, 0, 0, 16); break;
+                case PassKind::Fill: list->fill(p, 0, 16, 0); break;
+                case PassKind::Timestamp: list->timestamp(p); break;
+                case PassKind::Native: list->native(p, NativeSafety::MutationSafe)->end(); break;
+                case PassKind::Render: {
+                    std::vector<Attachment> atts;
+                    for (uint32_t i = 0; i < g.passes[p].useCount; ++i) {
+                        const UseDecl& u = g.uses[g.passes[p].firstUse + i];
+                        if (!(u.stages & (kStageColorTarget | kStageDepthTarget))) continue;
+                        Attachment a;
+                        a.use = i, a.load = u.access != Access::Write, a.store = u.access != Access::Read;
+                        atts.push_back(a);
+                    }
+                    if (PassEncoder* e = list->render(p, atts)) e->end();
+                    break;
+                }
+                default:
+                    if (PassEncoder* e = list->compute(p)) e->end();
+            }
+            list->end();
+        }
+        return r;
+    }
+    std::vector<Location> places(const std::shared_ptr<Recording>& r) {
+        std::vector<SegmentRef> refs;
+        for (uint32_t s = 0; s < r->segments(); ++s) refs.push_back({r, s});
+        return t->submission(d().submit(refs))->segments[0].slotPlace;
+    }
+};
+
+// A chain in which each slot is written from the one before, so that every second one's life is over.
+PassGraph chain(const std::vector<uint64_t>& bytes) {
+    Builder b;
+    std::vector<uint32_t> s;
+    for (uint64_t n : bytes) s.push_back(b.scratch(n));
+    const uint32_t out = b.readback();
+    b.compute({{s[0], W, kStageCompute}});
+    for (size_t i = 1; i < s.size(); ++i) b.compute({{s[i - 1], R, kStageCompute}, {s[i], W, kStageCompute}});
+    b.compute({{s.back(), R, kStageCompute}, {out, W, kStageCompute}});
+    return b.build();
+}
+
+TEST(SharedMemory, AChainTakesItsLargestNeighboursAndRecordPlacesWhatNeedSays) {
+    for (const bool queue : {false, true}) {
+        Fixture f(queue);
+        const PassGraph g = chain({4 * MiB, 1 * MiB, 3 * MiB, 2 * MiB, 1 * MiB});
+        const Reservation r = f.d().need(g);
+        EXPECT_EQ(queue ? r.queueScratch : r.scratch, 5 * MiB);
+        EXPECT_EQ(queue ? r.scratch : r.queueScratch, 0u);
+        Admission a = f.d().admit(f.d().frameBudget(), r);
+        ASSERT_TRUE(a.frame) << a.what;
+        const uint64_t used = f.d().frameBudget().used();
+        EXPECT_EQ(a.frame->shortfall(g), 0u);
+        auto rec = f.record(a.frame, g);
+        ASSERT_EQ(rec->state(), RecordingState::Recording) << rec->refusal();
+        EXPECT_EQ(f.d().frameBudget().used(), used) << "record took more than need says";
+        const auto at = f.places(rec);
+        EXPECT_EQ(at[0].offset, at[2].offset) << "slots of other sizes whose lives are apart do not share";
+        a.frame->release();
+    }
+}
+
+TEST(SharedMemory, OffEverySlotHasItsOwn) {
+    const PassGraph g = chain({4 * MiB, 1 * MiB, 3 * MiB, 2 * MiB, 1 * MiB});
+    EXPECT_EQ(Fixture(false, false).d().need(g).scratch, 11 * MiB);
+    EXPECT_EQ(Fixture(true, false).d().need(g).queueScratch, 11 * MiB);
+    DeviceOptions o;
+    o.poison = true;
+    auto t = TraceDevice::create(DeviceClass::VulkanCore, o);
+    EXPECT_EQ(t->device().need(g).scratch, 11 * MiB) << "under poison a slot's bytes are its own";
+}
+
+// Passes with no barrier between them may run side by side: a slot takes over nothing a neighbour may still use.
+TEST(SharedMemory, SlotsOfPassesThatMayRunSideBySideKeepApart) {
+    Fixture f;
+    Builder b;
+    std::vector<uint32_t> s;
+    for (int i = 0; i < 4; ++i) s.push_back(b.scratch(1 * MiB));
+    for (uint32_t x : s) b.compute({{x, W, kStageCompute}});
+    for (uint32_t x : s) b.compute({{x, R, kStageCompute}});
+    EXPECT_EQ(f.d().need(b.build()).scratch, 4 * MiB);
+}
+
+// What is kept, carried, a structure, or read by the CPU has bytes of its own.
+TEST(SharedMemory, WhatOutlivesTheGraphKeepsItsOwn) {
+    Fixture f;
+    Builder b;
+    const uint32_t kept = b.scratch(1 * MiB), s = b.scratch(1 * MiB), t = b.scratch(1 * MiB), u = b.scratch(1 * MiB), rb = b.readback(1 * MiB);
+    b.slot(kept).kept = true;
+    b.compute({{kept, W, kStageCompute}});
+    b.compute({{kept, R, kStageCompute}, {s, W, kStageCompute}});
+    b.compute({{s, R, kStageCompute}, {t, W, kStageCompute}});
+    b.compute({{t, R, kStageCompute}, {u, W, kStageCompute}});
+    b.compute({{u, R, kStageCompute}, {rb, W, kStageCompute}});
+    const PassGraph g = b.build();
+    const Reservation r = f.d().need(g);
+    EXPECT_EQ(r.scratch, 3 * MiB) << "s and u share, kept and t do not";
+    EXPECT_EQ(r.readback, 1 * MiB);
+    Admission a = f.d().admit(f.d().frameBudget(), r);
+    ASSERT_TRUE(a.frame) << a.what;
+    const auto at = f.places(f.record(a.frame, g));
+    const auto meets = [&](uint32_t x, uint32_t y) { return at[x].buffer == at[y].buffer && at[x].offset < at[y].offset + MiB && at[y].offset < at[x].offset + MiB; };
+    EXPECT_TRUE(meets(s, u));
+    for (uint32_t x : {s, t, u}) EXPECT_FALSE(meets(kept, x));
+    a.frame->release();
+}
+
+// A texture in bytes that others had begins in a barrier of its own graph, and there alone; the first in its bytes at the
+// head of the next submission, as ever.
+TEST(SharedMemory, ATextureThatTakesOverBeginsBehindThoseWhoHadItsBytes) {
+    Fixture f;
+    Builder b;
+    const uint32_t x = b.texture(kTexStorage | kTexSampled, Format::RGBA8Unorm, 64, 64), y = b.texture(kTexStorage | kTexSampled, Format::R32Float, 32, 64),
+                   z = b.texture(kTexStorage | kTexSampled, Format::RGBA16Float, 32, 64), out = b.readback();
+    b.compute({{x, W, kStageCompute}});
+    b.render({{x, R, kStageFragment}, {y, W, kStageFragment}});
+    b.compute({{y, R, kStageCompute}, {z, W, kStageCompute}});
+    b.compute({{z, R, kStageCompute}, {out, W, kStageCompute}});
+    const PassGraph g = b.build();
+    Admission a = f.d().admit(f.d().frameBudget(), f.d().need(g));
+    ASSERT_TRUE(a.frame) << a.what;
+    auto r = f.record(a.frame, g);
+    ASSERT_EQ(r->state(), RecordingState::Recording) << r->refusal();
+    const auto rec = f.t->submission(f.d().submit(std::vector<SegmentRef>{{r, 0}}));
+    const auto begins = f.t->begins();
+    ASSERT_EQ(begins.size(), 1u);
+    EXPECT_EQ(begins[0].pass, 2u);
+    EXPECT_EQ(begins[0].dead.size(), 1u);
+    bool waits = false;
+    for (const Command& c : rec->segments[0].lists[0])
+        if (c.kind == Command::Barrier && c.barrier.begins) waits = (c.barrier.dep.srcStages & kStageFragment) && (c.barrier.dep.dstStages & kStageCompute);
+    EXPECT_TRUE(waits) << "it begins before the last pass that reads what had its bytes";
+    a.frame->release();
+}
+
+// Random graphs with slots of many sizes: what need says is what record takes, no two slots that live at once meet, and a
+// frame that holds two graphs one after another places both.
+TEST(SharedMemory, RandomGraphsTakeWhatNeedSays) {
+    uint64_t shared = 0;
+    for (const bool queue : {false, true})
+        for (const DeviceClass c : {DeviceClass::VulkanCore, DeviceClass::AppleTile})
+            for (uint32_t seed = 1; seed <= 300; ++seed) {
+                SCOPED_TRACE("seed " + std::to_string(seed) + (queue ? " queue" : ""));
+                std::mt19937 rng(seed);
+                GenOptions o;
+                o.maxPasses = 24, o.extraSlots = 14, o.surfaces = false, o.timestamps = false;
+                PassGraph g = randomGraph(rng, o).graph;
+                for (SlotDecl& s : g.slots)
+                    if (s.kind == SlotKind::Bytes && s.memory == Memory::Scratch) s.bytes = 1 + rng() % (64 * KiB);
+                g.pieces = rng() % 2;
+                Fixture f(queue, true, c);
+                const Reservation need = f.d().need(g), apart = needOf(g, c);
+                EXPECT_LE(need.scratch + need.queueScratch, apart.scratch);
+                EXPECT_LE(need.textures + need.queueTextures, apart.textures);
+                shared += apart.scratch + apart.textures - need.scratch - need.queueScratch - need.textures - need.queueTextures;
+                Admission a = f.d().admit(f.d().frameBudget(), need);
+                ASSERT_TRUE(a.frame) << a.what;
+                const uint64_t used = f.d().frameBudget().used();
+                auto r = f.record(a.frame, g);
+                ASSERT_EQ(r->state(), RecordingState::Recording) << r->refusal();
+                EXPECT_EQ(f.d().frameBudget().used(), used) << "record took more than need says";
+                const auto at = f.places(r);
+                std::vector<int> first(g.slots.size(), -1), last(g.slots.size(), -1);
+                for (uint32_t p = 0; p < g.passes.size(); ++p)
+                    for (uint32_t i = g.passes[p].firstUse; i < g.passes[p].firstUse + g.passes[p].useCount; ++i) {
+                        const uint32_t s = g.uses[i].slot;
+                        if (first[s] < 0) first[s] = int(p);
+                        last[s] = int(p);
+                    }
+                const auto size = [&](uint32_t s) { return g.slots[s].kind == SlotKind::Texture ? textureBytes(g.slots[s].texture) : g.slots[s].bytes; };
+                for (uint32_t s = 0; s < g.slots.size(); ++s)
+                    for (uint32_t u = s + 1; u < g.slots.size(); ++u) {
+                        if (!at[s].buffer || at[s].buffer != at[u].buffer) continue;
+                        if (at[s].offset >= at[u].offset + size(u) || at[u].offset >= at[s].offset + size(s)) continue;
+                        EXPECT_TRUE(shares(g.slots[s]) && shares(g.slots[u])) << "slots " << s << " and " << u;
+                        EXPECT_TRUE(last[s] < first[u] || last[u] < first[s]) << "slots " << s << " and " << u << " live at once";
+                    }
+                a.frame->release();
+            }
+    EXPECT_GT(shared, 100 * MiB) << "hardly anything shares";
+}
+
+// A frame's later graph places in what the earlier one gave back, and leaves what it kept alone.
+TEST(SharedMemory, ALaterGraphOfTheFrameLeavesWhatIsKeptAlone) {
+    Fixture f;
+    Builder b;
+    const uint32_t kept = b.scratch(1 * MiB, 77), s = b.scratch(1 * MiB), t = b.scratch(1 * MiB), u = b.scratch(1 * MiB);
+    b.slot(kept).kept = true;
+    b.compute({{kept, W, kStageCompute}, {s, W, kStageCompute}});
+    b.compute({{s, R, kStageCompute}, {t, W, kStageCompute}});
+    b.compute({{t, R, kStageCompute}, {u, W, kStageCompute}});
+    const PassGraph one = b.build();
+    Builder c;
+    const uint32_t carried = c.scratch(1 * MiB, 77), v = c.scratch(2 * MiB);
+    c.slot(carried).carried = true;
+    c.compute({{carried, R, kStageCompute}, {v, W, kStageCompute}});
+    const PassGraph two = c.build();
+    Admission a = f.d().admit(f.d().frameBudget(), f.d().need(one));
+    ASSERT_TRUE(a.frame) << a.what;
+    const auto first = f.places(f.record(a.frame, one));
+    f.t->completeAll();
+    EXPECT_EQ(a.frame->shortfall(two), 0u);
+    const auto second = f.places(f.record(a.frame, two));
+    EXPECT_EQ(second[carried].offset, first[kept].offset);
+    EXPECT_TRUE(second[v].offset + 2 * MiB <= second[carried].offset || second[carried].offset + MiB <= second[v].offset);
+    a.frame->release();
+}
+
+}  // namespace
+}  // namespace palladion::gpu

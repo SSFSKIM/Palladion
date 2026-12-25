@@ -9060,7 +9060,7 @@ Serial DeviceImpl::submit(std::span<const SegmentRef> refs) {
                 }
                 sr.recording = r->id_, sr.frame = r->frame ? r->frame->seq_ : 0, sr.segment = seg, sr.graph = r->graph;
                 for (const SlotBind& sb : r->slots) sr.slotPlace.push_back({sb.buffer, sb.offset});
-                sr.inQueue = r->inQueue;
+                sr.inQueue = r->inQueue, sr.derived = r->derived;
                 for (uint32_t li = g.segments[seg].firstList; li < g.segments[seg].firstList + g.segments[seg].listCount; ++li) {
                     if (st.empty) {  // the backend never gets it: it goes with the submission's state
                         s.unrun.push_back(std::move(r->lists_[li]->nat));

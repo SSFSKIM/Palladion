@@ -1012,6 +1012,7 @@ struct SegmentRec {
     std::vector<std::shared_ptr<NativeList>> native;  // per list: its native recording (null on the trace device)
     // Per slot, whether it is in the queue's memory (gpu.h); null: none is. For who reads what is recorded.
     std::shared_ptr<const std::vector<uint8_t>> inQueue;
+    std::shared_ptr<const Derivation> derived;  // for the same: with the dependencies that shared memory adds
 };
 
 // A staged copy recorded into a command buffer of its own at Staged::commit, on the caller's thread (NX3): a submission

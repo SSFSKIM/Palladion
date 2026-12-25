@@ -66,6 +66,8 @@ enum Stage : uint32_t {
     Host = 1u << 10,        // HOST: a pseudo-stage, the host's accesses; not among ALL_COMMANDS' (no queue runs it)
     IndexInput = 1u << 11,  // INDEX_INPUT: an indexed draw's fetch of its indices
     StructureBuild = 1u << 12,  // ACCELERATION_STRUCTURE_BUILD: builds and refits, and copies of structures
+    Transition = 1u << 13,  // no stage of Vulkan's: an image's leaving UNDEFINED, inside the barrier that has it, which
+                            // writes its memory after the first scope and before the second (sync, "Image Layout Transitions")
 };
 // VkAccessFlags2 bits the layer records.
 enum Access : uint32_t {
@@ -85,6 +87,7 @@ enum Access : uint32_t {
     IndexRead = 1u << 13,
     StructureRead = 1u << 14,
     StructureWrite = 1u << 15,
+    TransitionWrite = 1u << 16,
 };
 }  // namespace vk
 namespace mtl {

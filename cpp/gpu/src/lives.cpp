@@ -49,6 +49,7 @@ Packed pack(std::span<const Life> lives) {
     std::iota(order.begin(), order.end(), 0u);
     const auto span = [&](uint32_t i) { return uint64_t(lives[i].last - lives[i].first + 1); };
     const std::function<bool(uint32_t, uint32_t)> orders[] = {
+        [&](uint32_t, uint32_t) { return false; },  // as they come: the best where all live at once
         [&](uint32_t a, uint32_t b) { return lives[a].bytes > lives[b].bytes; },
         [&](uint32_t a, uint32_t b) { return double(lives[a].bytes) * double(span(a)) > double(lives[b].bytes) * double(span(b)); },
         [&](uint32_t a, uint32_t b) { return span(a) != span(b) ? span(a) > span(b) : lives[a].bytes > lives[b].bytes; },
