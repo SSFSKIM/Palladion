@@ -56,8 +56,7 @@ def settle(core) -> None:
     figures = [f for n, _ in order if n.KIND == fb.NodeKind.Rig and (f := getattr(n, "_figure", lambda: None)()) is not None and f._glinting()]
     if not figures:
         return
-    more = core._default_lamps = core._lamps_to_write(order)  # these and no others are written then
-    among: list[Node] = [*(n for n, _ in order), *more]
+    among: list[Node] = [*(n for n, _ in order), *core.lamps_beside(order)]
     camera = next((n for n in among if isinstance(n, Camera)), None)
     lamps = [n for n in among if isinstance(n, Light) and n.light_kind != fb.LightKind.Fill]
     if camera is None or not lamps:

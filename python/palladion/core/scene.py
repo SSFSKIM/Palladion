@@ -441,6 +441,12 @@ class Scene:
         lamps = lighting.default_lamps(order, self.fill_light) if self.default_lights else []
         return lamps if camera is None else [camera, *lamps]
 
+    def lamps_beside(self, order) -> list[N.Node]:
+        """The camera and the lamps that the wire adds to those stated in `order`, for who reads them before it is written: these are
+        then the ones."""
+        self._default_lamps = self._lamps_to_write(order)
+        return self._default_lamps
+
     def _fill_reads(self, lamp: N.Light) -> tuple | None:
         """What `lamp` reads of the scene's surfaces (`lighting.surfaces`) where it is an automatic fill: as settled."""
         if self._fills is not None:

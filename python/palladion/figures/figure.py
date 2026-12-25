@@ -20,7 +20,7 @@ from . import draft, files, sheet
 from . import turns as T
 from .card import Card, add
 from .tape import np
-from .words import BODY, HANDS, SIDED, WHOLE, Goal, SolidControls, face_of
+from .words import BODY, CURLS, HANDS, SIDED, WHOLE, Goal, SolidControls, face_of
 
 _D = math.pi / 180
 #: How far an eye goes from straight ahead, in degrees, before the head has to help: aside, up, down. A card may say its own.
@@ -131,9 +131,10 @@ class Figure:
             if "shoulder" in c.body and (up.any() or fore.any()):
                 x = 1 if s == "left" else -1
                 self._turn(out, c.side(c.body["shoulder"], s), T.about(1, -x * up) @ T.about(2, -x * fore))
-        if goes and "hand" in c.body:
-            self._reaches(out, values, n)
+        leans = self._reaches(out, values, n) if goes and "hand" in c.body else None
         head = np.stack([get("head", k) for k in ("turn", "nod", "tilt")], 1)
+        if leans is not None:  # its head stays up as well as it can
+            head = head - .7 * np.stack([leans[:, 2], -leans[:, 0], -leans[:, 1]], 1)
         if looks:
             head = self._follows(out, head, values, n)
             if goes and "chest" in c.body:  # far round, the shoulders come along
@@ -239,8 +240,10 @@ class Figure:
                         chest = chest + turn
                     else:
                         self._turn(out, bone, _rolled(turn))
-        if S is not None:
-            self._turn(out, c["chest"], _rolled(chest))
+        if S is None:
+            return None
+        self._turn(out, c["chest"], _rolled(chest))
+        return chest
 
     def _limbs(self, out, values, n, sits=None):
         """Puts hands and feet where poses have them. `sits`: how much of it does; then feet that nothing is said of stand before it."""
@@ -299,7 +302,7 @@ class Figure:
                 to = to - np.einsum("nij,nj->ni", F, np.broadcast_to(part, (n, 3)) + (rest * np.ones(n))[:, None] * hand.grip("palm", shape))
                 if np.ndim(half):  # onto the side of a thing that the palm looks at, not into its middle
                     palm = F[:, :, 2]
-                    flat = rest + sum(v for k, v in by_with if k == "fingers") if by_with else rest
+                    flat = rest + sum(v for k, v in by_with if k != "wrist") if by_with else rest
                     A = numpy.linalg.inv(self._to_own[0])
                     size = float(numpy.linalg.norm(A[:, 0]))
                     to = to - (flat / size * np.sqrt((((palm @ (A / size).T) * half) ** 2).sum(-1) + 1e-12))[:, None] * palm
@@ -530,6 +533,7 @@ class Figure:
         says["body"] = [n for n in BODY if n in self.card.body] + ["left shoulder", "right shoulder"] * ("shoulder" in self.card.body)
         says["hands and feet"] = c.limbs
         says["how a hand is held"] = HANDS if c.hands else ()
+        says["a finger alone"] = CURLS if c.hands else ()
         says["places"] = self.own_places
         low, high = self.size
         return "\n".join([f"{self.name}, {high[2] - low[2]:.2f} m tall as it stands", *(f"{n}: {', '.join(v)}" for n, v in says.items() if v)])
@@ -664,8 +668,9 @@ class _Hand:
                 at = at + M @ (v - u)
             tips[f] = at
         a, b = tips[first], tips[other]
-        if first == "thumb":  # halfway between the two pads
-            a = (a + b) / 2 + T.unit(b - a) * (thick[first] - thick[other]) / 2
+        if first == "thumb":  # halfway between the two pads, and as far out of the palm as the one that is further
+            mid, low = (a + b) / 2 + T.unit(b - a) * (thick[first] - thick[other]) / 2, np.maximum(a @ self.palm + thick[first], b @ self.palm + thick[other])
+            a = mid + (low - mid @ self.palm)[..., None] * self.palm
         else:
             a = (a + b) / 2 + (thick[first] + thick[other]) / 2 * self.palm
         return (a - self.wrist) @ self.frame

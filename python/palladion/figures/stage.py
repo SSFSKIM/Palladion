@@ -466,7 +466,7 @@ class Figure(Posable, SpaceHandle):
             shape = F.hand(hand.split(" ")[0]) if hand in F._controls.hands else None
             about = turned(*(values.get((hand, k), 0.0) for k in ("turn", "nod", "tilt")))[0] if shape is not None else np.eye(3)
             frame = record._upright(M[None, :3, :3])[0][0] @ shape.frame if shape is not None else np.eye(3)
-            by, flat = np.zeros(3), 1 - sum(values.get((hand, ("with", w)), 0.0) for w in ("pinch", "wrist"))
+            by, flat = np.zeros(3), 1 - values.get((hand, ("with", "wrist")), 0.0)
             for g, v in goals:
                 half = [values.get((hand, ("half", g, i)), 0.0) for i in range(3)]
                 by += v / max(sum(v for _, v in goals), 1e-9) * (F.where(g, S, values)[0] - middle + about @ [values.get((hand, ("by", g, i)), 0.0) for i in range(3)] - flat * np.linalg.norm(frame[:, 2] * half) * frame[:, 2])
