@@ -166,3 +166,13 @@ bool frontSurface<D : IDrawOf>(Surfaces front, SurfaceCamera* camera, D draws, i
     }
     return best < kSame;
 }
+// Of a fragment that is on none of them, the far side of a pane or of a bowl: the pixel's nearest surface of the same draw.
+bool frontOfSame<D : IDrawOf>(Surfaces front, D draws, int2 p, uint draw, out Surface found) {
+    found = {};
+    const uint count = surfaceCount(front, p);
+    for (uint k = 0; k < count; ++k) {
+        found = surfaceAt(front, p, k);
+        if (draws.draw(found.triangle) == draw) return true;
+    }
+    return false;
+}

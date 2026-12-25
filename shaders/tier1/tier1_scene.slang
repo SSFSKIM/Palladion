@@ -34,7 +34,7 @@ struct Look {
     float4 base;        // straight base colour: scene-linear (lit) or display-linear (DisplayReferred); alpha
     float4 emission;    // rgb: emitted radiance, pre-exposed; w: roughness
     float4 params;      // x: metalness; y: with base.rgb, a surface coloured by value (meta.w): its value's place, linear in the position before the model;
-                        // z: the share of the light from all sides that does not arrive
+                        // z: the share of the light from all sides that does not arrive; w: whether the surface is in light's way
     uint4 meta;         // x: flags, and what view3d/images.slang says; y: 1 when the model mirrors (its front faces wind clockwise on screen);
                         // z: the draw's first slot in the entity table (a card's sub-element k at z + k);
                         // w: a card's, the record of its depth plane (tier1_card.slang's cardDepth); a surface's
