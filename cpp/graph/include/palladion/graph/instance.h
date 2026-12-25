@@ -909,10 +909,10 @@ struct Verdict {
   std::vector<std::pair<std::uint32_t, std::uint64_t>> needs;
   /// Products this unit makes for the store that are right and larger than they have to be (Judgement::smaller): each an
   /// index into Plan::products (Instance::answers holds its key and its handle), its capacity in Instance::capacities, and
-  /// the demand at which it would be made smaller, which `needs` has as well. It sets neither `retry` nor `reject`: the
+  /// the demand at which it would be made smaller, which `needs` has as well where it has any. It sets neither `retry` nor `reject`: the
   /// product is read as any other, by frames that would size it smaller too, and what becomes of it is the loop's to
   /// say. With `retry` for another reason it is told all the same: where the unit is made again, `retry` sizes the
-  /// product so.
+  /// product so, if the capacity is its node's own (Fragment::node_capacities).
   struct Smaller {
     std::uint32_t product = 0, capacity = 0;
     std::uint64_t demand = 0;

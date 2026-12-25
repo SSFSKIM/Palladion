@@ -8017,6 +8017,32 @@ TEST(HostedProducts, AProductLargerThanItHasToBeIsNamedAndMakesNothingAgain) {
       }
 }
 
+// A capacity that several nodes share is sized for all of them: that one's product would be smaller says nothing of the
+// others, so a retry for another reason leaves it alone.
+TEST(HostedProducts, AProductThatWouldBeSmallerDoesNotSizeWhatOthersNeed) {
+  ManyParts m(2, 1, false);  // two of one capacity, and one of another
+  const Instantiated in = instantiate(m.ctx);
+  ASSERT_TRUE(in.instance) << in.error;
+  const Unit& u = in.instance->units.at(0);
+  Runner run(*m.w.td);
+  run.before = [&](std::uint32_t, std::uint32_t, gpu::Recording& rec) {
+    for (const JudgedSegment& j : u.judged) {
+      gpu::BumpCounterWords c;
+      c.capacity = 256, c.used = std::array{250u, 90u, 700u}[m.seed_of(*in.instance, j)];
+      run.words(rec, j.readbacks[0], c);
+    }
+  };
+  std::string e;
+  const std::vector<UnitOutcome> out = run.run(*in.instance, m.ctx, &e);
+  ASSERT_EQ(out.size(), 1u) << e;
+  EXPECT_EQ(out[0][0].verdict.smaller.size(), 1u);
+  const Instantiated rt = retry(*in.instance, out, m.ctx);
+  ASSERT_TRUE(rt.instance) << rt.error;
+  ASSERT_EQ(rt.instance->demands.size(), 1u);
+  EXPECT_EQ(rt.instance->demands.begin()->second, 700u);
+  run.release();
+}
+
 // A reader may update an input it is handed in place, which a kept product allows. One published is every reader's: the
 // reader is refused whether the product has a unit of its own or the frame's unit hosts it.
 TEST(HostedProducts, AReaderThatWritesItsInputIsRefusedWhereTheInputIsPublished) {

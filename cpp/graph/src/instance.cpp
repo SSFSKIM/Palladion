@@ -5514,6 +5514,7 @@ Instantiated retry(const Instance& prev, std::span<const UnitOutcome> outcomes, 
     carry.continues[id] = ui;
     for (const SegmentOutcome& o : outcomes[ui])  // rejected with their unit, they are made again: at once at that size
       for (const Verdict::Smaller& s : o.verdict.smaller) {
+        if (prev.capacities[s.capacity].node.is_zero()) continue;  // others' too, who may need more of it
         std::uint64_t& d = carry.demands[prev.capacities[s.capacity]];
         d = std::max(d, s.demand);
       }
