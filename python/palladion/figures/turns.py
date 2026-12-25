@@ -1,6 +1,6 @@
 """Turns, matrices and Blender's own conventions for them, for many moments at once: every array begins with the moments.
 A matrix is applied to columns; `M[..., :, i]` is its i-th axis."""
-import numpy as np
+from .tape import V, block, np
 
 ORDERS = {o: tuple("XYZ".index(c) for c in o) for o in ("XYZ", "XZY", "YXZ", "YZX", "ZXY", "ZYX")}
 EPS = 1e-300
@@ -10,12 +10,20 @@ def eye(n, k=4):
     return np.broadcast_to(np.eye(k), (n, k, k)).copy()
 
 
+@block("Unit", (3,), 3)
+def _unit(v):
+    return v / np.maximum(np.linalg.norm(v, axis=-1, keepdims=True), EPS)
+
+
 def unit(v, other=None):
+    if isinstance(v, V) and v.shape == (1, 3):
+        return _unit(v) if other is None else np.where(np.linalg.norm(v, axis=-1, keepdims=True) > 0, _unit(v), other)
     n = np.linalg.norm(v, axis=-1, keepdims=True)
     out = v / np.maximum(n, EPS)
     return out if other is None else np.where(n > 0, out, other)
 
 
+@block("About", ("option", 1), "turn")
 def about(axis: int, a):
     c, s, M = np.cos(a), np.sin(a), eye(len(a), 3)
     i, j = (axis + 1) % 3, (axis + 2) % 3
@@ -23,6 +31,7 @@ def about(axis: int, a):
     return M
 
 
+@block("FromEuler", (3, "option"), "turn")
 def from_euler(e, order="XYZ"):
     """The first letter's turn is done first."""
     i, j, k = ORDERS[order]
@@ -46,11 +55,13 @@ def two_eulers(R, order="XYZ"):
     return np.where(ok[:, None], a, flat), np.where(ok[:, None], b, flat)
 
 
+@block("ToEuler", ("turn", "option"), 3)
 def to_euler(M, order="XYZ"):
     a, b = two_eulers(straight(M[:, :3, :3]), order)
     return np.where((np.abs(a).sum(1) > np.abs(b).sum(1))[:, None], b, a)
 
 
+@block("Near", (3, 3), 3)
 def near(e, old):
     """The same turn with angles near those of another."""
     turn = 2 * np.pi
@@ -62,12 +73,14 @@ def near(e, old):
     return np.where((d > 3.2) & small, e - turn, np.where((d < -3.2) & small, e + turn, e))
 
 
+@block("ToNearEuler", ("turn", 3, "option"), 3)
 def to_near_euler(M, old, order="XYZ"):
     a, b = two_eulers(straight(M[:, :3, :3]), order)
     a, b = near(a, old), near(b, old)
     return np.where((np.abs(a - old).sum(1) > np.abs(b - old).sum(1))[:, None], b, a)
 
 
+@block("FromQuat", (4,), "turn")
 def from_quat(q):
     """w, x, y, z; made of length 1."""
     w, x, y, z = unit(q, np.array([1., 0, 0, 0])).T
@@ -75,6 +88,7 @@ def from_quat(q):
                      2 * (x * z - w * y), 2 * (y * z + w * x), 1 - 2 * (x * x + y * y)], 1).reshape(-1, 3, 3)
 
 
+@block("ToQuat", ("turn",), 4)
 def to_quat(M):
     """Of a matrix without scale: the one with w not below 0."""
     R = straight(M[:, :3, :3])
@@ -87,6 +101,7 @@ def to_quat(M):
     return np.where(q[:, :1] < 0, -q, q)
 
 
+@block("FromAxis", (3, 1), "turn")
 def from_axis(axis, a):
     c, s = np.cos(a)[:, None, None], np.sin(a)[:, None, None]
     x, y, z = axis.T
@@ -95,29 +110,44 @@ def from_axis(axis, a):
     return c * np.eye(3) + s * K + (1 - c) * axis[:, :, None] * axis[:, None, :]
 
 
+@block("Straight", ("turn",), "turn")
 def straight(R):
     """Each axis made of length 1."""
     return R / np.maximum(np.linalg.norm(R, axis=1, keepdims=True), EPS)
 
 
+@block("Size", ("turn",), 3)
 def size(M):
+    """How long each axis is."""
     return np.linalg.norm(M[:, :3, :3], axis=1)
 
 
+@block("Volume", ("turn",), 1)
 def volume(M):
     return np.linalg.det(M[:, :3, :3])
 
 
+@block("Split", ("turn",), ("turn", 3))
+def _split(M):
+    s, R = size(M), straight(M)
+    f = np.where(np.linalg.det(R) < 0, -1., 1.)
+    return R * f[:, None, None], s * f[:, None]
+
+
 def split(M):
     """Place, turn and size; a mirrored one has a turn that isn't, and sizes below 0."""
-    s, R = size(M), straight(M[:, :3, :3])
-    f = np.where(np.linalg.det(R) < 0, -1., 1.)
-    return M[:, :3, 3].copy(), R * f[:, None, None], s * f[:, None]
+    return M[:, :3, 3].copy(), *_split(M[:, :3, :3])
+
+
+@block("Columns", ("turn", 3), "turn")
+def columns(R, s):
+    """Each axis times its own number."""
+    return R * s[:, None, :]
 
 
 def join(loc, R, s=None):
     M = eye(len(R))
-    M[:, :3, :3] = R if s is None else R * s[:, None, :]
+    M[:, :3, :3] = R if s is None else columns(R, s)
     M[:, :3, 3] = loc
     return M
 
@@ -131,6 +161,13 @@ def aligned(A, B):
 
 def right_angles(M, axis=1, normal=True):
     """Its axes at right angles: `axis` stays, the two others share what has to be turned."""
+    M = M.copy()
+    M[:, :3, :3] = _right_angles(M[:, :3, :3], axis, normal)
+    return M
+
+
+@block("RightAngles", ("turn", "option", "option"), "turn")
+def _right_angles(M, axis, normal):
     M = M.copy()
     a, b, c = (M[:, :3, (axis + k) % 3].copy() for k in range(3))
     dot = lambda x, y: (x * y).sum(1, keepdims=True)  # noqa: E731
@@ -154,6 +191,7 @@ def right_angles(M, axis=1, normal=True):
     return M
 
 
+@block("Between", ("matrix", "matrix", 1), "matrix")
 def between(A, B, t):
     """Some of the way from A to B: the place straight, the turn round, and what each stretches."""
     def polar(M):
@@ -180,6 +218,7 @@ def slerp(a, b, t):
     return np.where(w, np.sin((1 - t) * o) / s, 1 - t) * a + np.where(w, np.sin(t * o) / s, t) * b
 
 
+@block("AlongY", (3, 1), "turn")
 def along_y(v, roll):
     """The turn whose y axis is `v` (of length 1), with the least twist from the upright one, then turned by `roll` about it."""
     x, y, z = v.T

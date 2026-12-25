@@ -7,9 +7,8 @@ import ast
 import math
 import re
 
-import numpy as np
-
 from . import turns as T
+from .tape import V, block, np, plainly
 
 AXES = {"X": 0, "Y": 1, "Z": 2}
 FULL, CHANNELS = "FULL", {"location": 3, "rotation_euler": 3, "rotation_quaternion": 4, "scale": 3}
@@ -82,6 +81,8 @@ class Curve:
         self.after = 0. if not go else rise(b[3] - K[-2][3], b[4] - K[-2][4]) if line(b) else rise(b[5] - b[3], b[6] - b[4])
 
     def __call__(self, t):
+        if isinstance(t, V):
+            return _along(self, t)
         t = np.asarray(t, float)
         out = np.where(t <= self.x[0], self.y[0] + (t - self.x[0]) * self.before, self.y[-1] + (t - self.x[-1]) * self.after)
         for i, p in enumerate(self.pieces):
@@ -106,6 +107,11 @@ class Curve:
             out[at] = v
         exact = t[:, None] == self.x[None]
         return np.where(exact.any(1), self.y[exact.argmax(1)], out)
+
+
+@block("Curve", ("option", 1), 1)
+def _along(curve, t):
+    return curve(t)
 
 
 class Rig:
@@ -582,10 +588,12 @@ class State:
             d = self.driven(f'pose.bones["{b}"].constraints["{k["name"]}"].targets[{i}].weight')
             w = np.full(self.n, float(w)) if d is None else d
             if w.any():
-                if k["use_deform_preserve_volume"] and (w * all_).any():
+                both = w * all_  # of a weight that isn't known yet: on the way from one bone to another it goes straight
+                if k["use_deform_preserve_volume"] and both.any() and not (isinstance(both, V) and both.known() is None):
                     raise ValueError(f"{b}: hangs from several bones at once and keeps its volume")
                 S, all_ = S + self.skins(t, at[None])[:, 0] * w[:, None, None], all_ + w
         S = np.where(all_[:, None, None] > 0, S / np.maximum(all_, T.EPS)[:, None, None], np.eye(4))
+        S[:, 3] = np.array([0., 0, 0, 1])
         return S @ M
 
     def skins(self, b, points):
@@ -647,7 +655,8 @@ class State:
         key = "rest pieces"
         d = self.rig.bones[b]
         if key not in d:
-            d[key] = self._bent(b, True)[0]
+            with plainly():
+                d[key] = self._bent(b, True)[0]
         return d[key]
 
     def pieces(self, b):
@@ -727,42 +736,55 @@ class State:
         end = np.zeros((n, 3))
         end[:, 1] = long
         C, m = np.stack([np.zeros((n, 3)), h1, end + h2, end], 1), c["segments"]
+        out = _pieces(C.reshape(n, 12), s1, s2, r1, r2, np.ones((n, 3)) if own is None else own, m)
+        return np.stack([_as_matrix(out[:, 12 * i:12 * i + 12]) for i in range(m + 1)], 1)
 
-        def at(t):
-            t = t[..., None]
-            return (1 - t) ** 3 * C[:, None, 0] + 3 * (1 - t) ** 2 * t * C[:, None, 1] + 3 * (1 - t) * t * t * C[:, None, 2] + t ** 3 * C[:, None, 3]
 
-        def slope(t):
-            t = t[..., None]
-            return 3 * ((1 - t) ** 2 * (C[:, None, 1] - C[:, None, 0]) + 2 * (1 - t) * t * (C[:, None, 2] - C[:, None, 1]) + t * t * (C[:, None, 3] - C[:, None, 2]))
+def _as_matrix(x):
+    """Twelve numbers, column after column, as a matrix."""
+    M = T.eye(len(x))
+    M[:, :3] = np.stack([x[:, 3 * c:3 * c + 3] for c in range(4)], 2)
+    return M
 
-        fine = np.tile(np.linspace(0, 1, 33), (n, 1))
-        p = at(fine)
-        dist = np.concatenate([np.zeros((n, 1)), np.cumsum(np.linalg.norm(np.diff(p, axis=1), axis=2), 1)], 1)
-        share = np.linspace(0, 1, m + 1)
-        # Each piece's length goes as the scale along the bone where it lies.
-        w = s1[:, 1:2] * (1 - share) + s2[:, 1:2] * share
-        w = np.concatenate([np.zeros((n, 1)), np.cumsum((w[:, 1:] + w[:, :-1]) / 2, 1)], 1)
-        w = w / np.maximum(w[:, -1:], T.EPS)
-        ts = np.stack([np.interp(w[i] * dist[i, -1], dist[i], fine[i]) for i in range(n)])
-        ts[:, 0], ts[:, -1] = 0, 1
-        pos, tan = at(ts), slope(ts)
-        bend = lambda i, j: 6 * (C[:, i] - 2 * C[:, i + 1] + C[:, i + 2])  # noqa: E731, ARG005
-        for col, first, second in ((0, 3 * (C[:, 1] - C[:, 0]), bend(0, 0)), (m, 3 * (C[:, 3] - C[:, 2]), -bend(1, 0))):
-            ratio = (first ** 2).sum(1) / np.maximum((second ** 2).sum(1), T.EPS)
-            tan[:, col] = first + np.where(ratio < .01, .1 - np.sqrt(np.minimum(ratio, 1)), 0)[:, None] * second
-        out = []
-        for i in range(m + 1):
-            f = i / m
-            K = T.join(pos[:, i], T.along_y(T.unit(tan[:, i], np.array([0., 1, 0])), r1 * (1 - f) + r2 * f))
-            if own is not None:
-                K = K.copy()
-                K[:, :3, :] = K[:, :3, :] / own[:, :, None]
-                K[:, :, :3] = K[:, :, :3] * own[:, None, :]
-            sc = s1 * (1 - f) + s2 * f
-            K[:, :3, :3] = K[:, :3, :3] * sc[:, None, :]
-            out.append(K)
-        return np.stack(out, 1)
+
+@block("Pieces", (12, 3, 3, 1, 1, 3, "option"), lambda m: 12 * (m + 1))
+def _pieces(C, s1, s2, r1, r2, own, m):
+    """The matrices at the ends of `m` pieces of a bone that is bent along the cubic C, evenly by its length: rolled from r1 to r2 and stretched
+    from s1 to s2; `own` is the bone's own stretch, in whose space they are."""
+    C, n = C.reshape(-1, 4, 3), len(C)
+
+    def at(t):
+        t = t[..., None]
+        return (1 - t) ** 3 * C[:, None, 0] + 3 * (1 - t) ** 2 * t * C[:, None, 1] + 3 * (1 - t) * t * t * C[:, None, 2] + t ** 3 * C[:, None, 3]
+
+    def slope(t):
+        t = t[..., None]
+        return 3 * ((1 - t) ** 2 * (C[:, None, 1] - C[:, None, 0]) + 2 * (1 - t) * t * (C[:, None, 2] - C[:, None, 1]) + t * t * (C[:, None, 3] - C[:, None, 2]))
+
+    fine = np.tile(np.linspace(0, 1, 33), (n, 1))
+    p = at(fine)
+    dist = np.concatenate([np.zeros((n, 1)), np.cumsum(np.linalg.norm(np.diff(p, axis=1), axis=2), 1)], 1)
+    share = np.linspace(0, 1, m + 1)
+    # Each piece's length goes as the scale along the bone where it lies.
+    w = s1[:, 1:2] * (1 - share) + s2[:, 1:2] * share
+    w = np.concatenate([np.zeros((n, 1)), np.cumsum((w[:, 1:] + w[:, :-1]) / 2, 1)], 1)
+    w = w / np.maximum(w[:, -1:], T.EPS)
+    ts = np.stack([np.interp(w[i] * dist[i, -1], dist[i], fine[i]) for i in range(n)])
+    ts[:, 0], ts[:, -1] = 0, 1
+    pos, tan = at(ts), slope(ts)
+    bend = lambda i: 6 * (C[:, i] - 2 * C[:, i + 1] + C[:, i + 2])  # noqa: E731
+    for col, first, second in ((0, 3 * (C[:, 1] - C[:, 0]), bend(0)), (m, 3 * (C[:, 3] - C[:, 2]), -bend(1))):
+        ratio = (first ** 2).sum(1) / np.maximum((second ** 2).sum(1), T.EPS)
+        tan[:, col] = first + np.where(ratio < .01, .1 - np.sqrt(np.minimum(ratio, 1)), 0)[:, None] * second
+    out = []
+    for i in range(m + 1):
+        f = i / m
+        K = T.join(pos[:, i], T.along_y(T.unit(tan[:, i], np.array([0., 1, 0])), r1 * (1 - f) + r2 * f))
+        K[:, :3, :] = K[:, :3, :] / own[:, :, None]
+        K[:, :, :3] = K[:, :, :3] * own[:, None, :]
+        K[:, :3, :3] = K[:, :3, :3] * (s1 * (1 - f) + s2 * f)[:, None, :]
+        out.append(np.swapaxes(K[:, :3], 1, 2).reshape(n, 12))
+    return np.concatenate(out, 1)
 
 
 def _times(a, b):

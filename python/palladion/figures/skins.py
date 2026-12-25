@@ -4,11 +4,10 @@
 space. The stages are those of the artist's mesh in the artist's order; the engine's are held against these."""
 import json
 
-import numpy as np
-
 from . import turns as T
 from .divide import Division
 from .bones import _piece
+from .tape import np
 
 
 class Mesh:
@@ -249,11 +248,11 @@ class Skins:
         b = self.rig.bones[l["parent"]]
         up = state.matrix(l["parent"]).copy()
         up[:, :3, 3] += up[:, :3, 1] * b["length"]
-        L = up @ np.array(l["inverse"]) @ np.array(l["basis"])
-        back, D = np.linalg.inv(L), np.zeros((state.n, len(l["rest"]), 3))
+        L = up @ _whole(l["inverse"]) @ _whole(l["basis"])
+        back = np.linalg.inv(L)
         Q = np.repeat(l["rest"][None], state.n, 0)
         for h in l["hooks"]:
-            M = back @ state.matrix(h["bone"]) @ np.array(h["inverse"])
+            M = back @ state.matrix(h["bone"]) @ _whole(h["inverse"])
             at = np.array(h["at"], int)
             if h["falloff"] == "NONE" or h["radius"] == 0:
                 w = np.ones(len(at))
@@ -263,7 +262,7 @@ class Skins:
             new = np.einsum("tij,pj->tpi", M[:, :3, :3], l["rest"][at]) + M[:, None, :3, 3]
             Q[:, at] += (new - np.einsum("pj->pj", l["rest"][at])) * (w * h["strength"])[None, :, None]
         D = Q - l["rest"]
-        return None if np.abs(D).max() < 1e-7 else (L, back, D)
+        return (L, back, D) if (np.abs(D) >= 1e-7).any() else None
 
     # -- corrective smooth ---------------------------------------------------------------
     def _smooth(self, m, s, P):
@@ -294,6 +293,14 @@ class Skins:
                 d = P[t][b] - P[t][a]
                 P[t] += np.stack([np.bincount(a, d[:, c], m.n) for c in range(3)], 1) * by[:, None]
         return P
+
+
+def _whole(M):
+    """A matrix from a file, whose corner is 1 but for a rounding."""
+    M = np.array(M, float)
+    M = M / M[3, 3]
+    M[3] = 0, 0, 0, 1
+    return M
 
 
 def _around(sizes):
