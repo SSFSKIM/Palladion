@@ -557,6 +557,10 @@ class Laid : public Over {
     return double(std::max({e[0], e[1], e[2]}) + e[3]);
   }
   double alpha(double x, double y) const override { return overlay_.alpha(x, y); }
+  Paint at(double x, double y) const override {
+    const Rgba c = overlay_.at(x, y);
+    return {{c.r, c.g, c.b}, c.a};
+  }
 
  private:
   std::size_t at(int x, int y) const { return (std::size_t(y) * std::size_t(image_.width) + std::size_t(x)) * 4; }
@@ -676,6 +680,26 @@ bool shows_ink(const eval::EvaluatedNode& e) {
 }
 }  // namespace
 
+std::optional<Finish> finish_of(const ir::Container& package, const eval::SceneEvaluator& evaluator, std::int64_t opens) {
+  const schema::Composition& scene = *package.package()->composition();
+  if (!scene.nodes() || scene.finish() >= scene.nodes()->size() || !scene.nodes()->Get(scene.finish())->kind_as_FrameFinish()) return {};
+  const eval::EvaluatedScene now = evaluator.evaluate(opens);
+  const eval::EvaluatedNode& node = now.nodes[scene.finish()];
+  std::string fault;
+  const auto said = eval::finish_at([&](PropertyId id, std::size_t k) { return node[id][k]; }, opens, &fault);
+  if (!fault.empty()) throw std::runtime_error("the finish's " + fault + " is no finite number");
+  if (!said) return eval::may_shine(scene) || eval::may_pass_white(scene) ? std::optional(Finish{}) : std::nullopt;
+  const auto of = [](const auto& n) {
+    const auto vec = [](const auto& v) { return Vec{v[0], v[1], v[2]}; };
+    Finish f{.exposure = n.exposure, .bloom = n.bloom, .bloom_from = n.bloom_from, .halation = n.halation, .contrast = n.contrast, .contrast_around = n.contrast_around,
+             .saturation = n.saturation, .darks = vec(n.tint_darks), .lights = vec(n.tint_lights), .grain = n.grain};
+    if constexpr (requires { n.glare; }) f.glare = n.glare;  // of the schema that states them
+    if constexpr (requires { n.vignette; }) f.corners = n.vignette;
+    return f;
+  };
+  return of(*said);
+}
+
 bool is_flat(const ir::Container& package, const eval::SceneEvaluator& evaluator, std::span<const std::int64_t> times) {
   const auto& nodes = *package.package()->composition()->nodes();
   for (const std::int64_t t : times) {
@@ -716,7 +740,7 @@ struct Reader::Kept {
   std::optional<std::int64_t> held_at;
   std::map<std::uint32_t, Traced> formulas;  // by node, as it was at the last instant read
   std::map<std::pair<std::uint32_t, std::size_t>, std::shared_ptr<const Drawn>> sheets;  // by node and part of it
-  std::shared_ptr<const Laid> overlay;
+  std::shared_ptr<const Laid> overlay, fixed;
 };
 
 Reader::Reader(const ir::Container& package, const eval::SceneEvaluator& evaluator, const Choices& choices)
@@ -847,7 +871,7 @@ Reading Reader::at(std::int64_t flicks, std::optional<std::int64_t> opening) {
       case schema::NodeKind::Shader:
       case schema::NodeKind::ShaderValue: break;  // definitions, which draw nothing by themselves
       case schema::NodeKind::FrameFinish:
-        if (eval::finish_at([&](PropertyId id, std::size_t k) { return shown[id][k]; }, flicks)) refuse("finish");
+        if (!choices.finished && eval::finish_at([&](PropertyId id, std::size_t k) { return shown[id][k]; }, flicks)) refuse("finish");
         break;
       case schema::NodeKind::Path2D:
       case schema::NodeKind::Text:
@@ -1110,8 +1134,32 @@ Reading Reader::at(std::int64_t flicks, std::optional<std::int64_t> opening) {
     if (picture.draws.empty()) return;
     out.traced += picture.traced.size();
     if (!picture.traced.empty()) out.traced_departure = std::max(out.traced_departure, choices.height * 0x1p-16);
-    if (!kept_->overlay || !(kept_->overlay->picture() == picture)) kept_->overlay = std::make_shared<const Laid>(std::move(picture), choices.threads);
-    out.overlay = kept_->overlay;
+    const auto laid = [&](std::shared_ptr<const Laid>& kept, Drawing&& picture) -> std::shared_ptr<const Over> {
+      if (picture.draws.empty()) return nullptr;
+      if (!kept || !(kept->picture() == picture)) kept = std::make_shared<const Laid>(std::move(picture), choices.threads);
+      return kept;
+    };
+    if (choices.finished && scene.finish() < nodes.size() && nodes.Get(scene.finish())->kind_as_FrameFinish()) {
+      const auto* over = nodes.Get(scene.finish())->kind_as_FrameFinish()->over();
+      const auto fixed = [&](std::size_t k) {
+        for (std::int64_t i = picture.draws[k].node; over && i >= 0; i = nodes.Get(std::uint32_t(i))->parent())
+          if (std::find(over->begin(), over->end(), std::uint32_t(i)) != over->end()) return true;
+        return false;
+      };
+      const std::size_t from = eval::over_finish(picture.draws.size(), fixed, [&](auto&& take) {
+        for (std::uint32_t g = 1; g < picture.groups.size(); ++g) {
+          std::size_t first = picture.draws.size(), last = 0;
+          for (std::size_t k = 0; k < picture.draws.size(); ++k)
+            for (std::uint32_t in = picture.draws[k].group; in; in = picture.groups[in].parent)
+              if (in == g) first = std::min(first, k), last = k + 1;
+          if (first < last) take(first, last);
+        }
+      });
+      Drawing above = picture;
+      above.draws.erase(above.draws.begin(), above.draws.begin() + std::ptrdiff_t(from)), picture.draws.resize(from);
+      out.fixed = laid(kept_->fixed, std::move(above));
+    }
+    out.overlay = laid(kept_->overlay, std::move(picture));
   });
   flat("card", carded, [&] {
     if (!has_camera) throw std::runtime_error("a scene with cards and no camera");

@@ -23,6 +23,8 @@ struct Reading {
   std::size_t formulas = 0;
   /// The 2D over the view, or none; the same one as an instant before that shows the same.
   std::shared_ptr<const Over> overlay;
+  /// And with Choices::finished what of it is fixed to the frame, over the finished picture.
+  std::shared_ptr<const Over> fixed;
   /// Of the cards: how far the chords of their curves lie from them at the most, in pixels.
   double chords = 0;
   /// Of the 2D: the curves that the evaluator gives as chords of its own, and how far those lie from them at the most, in
@@ -59,11 +61,17 @@ struct Choices {
   bool card_paths = false;
   /// Every card is a drawing, which mirrors: a package does not tell it from an annotation, which does not.
   bool cards_mirror = false;
+  /// The frame's finish is laid on by whoever asked (finish_of), so it is not among what isn't drawn.
+  bool finished = false;
 };
 
 /// Whether nothing of a frame is 3D at any of its instants: then it is a picture (palladion/reference/flat_frame.h), and
 /// needs no camera.
 bool is_flat(const ir::Container& package, const eval::SceneEvaluator& evaluator, std::span<const std::int64_t> times);
+
+/// The finish of a frame that starts at `opens`, or none where it changes nothing. One that changes nothing itself stands for the bend
+/// above white alone, which a scene that may go there has at every moment.
+std::optional<Finish> finish_of(const ir::Container& package, const eval::SceneEvaluator& evaluator, std::int64_t opens);
 
 /// Reads the instants of a frame, and gives them the shapes they have in common.
 class Reader {

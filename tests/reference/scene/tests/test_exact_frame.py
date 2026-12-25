@@ -917,3 +917,50 @@ def test_a_thread(tmp_path):
         want = thread(y / .1, to, color, .4, .06)  # n · (e × t), of e = z and t = x
         lux = .5 / want.max()
         assert np.allclose(seen_at(tmp_path, s, to, lux, at=(0, y)), want * lux, atol=1.5e-3), (y, to)
+
+
+def test_the_finish(tmp_path):
+    # An even sheet: twice the light, and more contrast about a middle grey. What is fixed to the frame lies over it as it is.
+    import palladion as P
+
+    def drawn(caption=None, options=(), **words):
+        scene = P.Scene(fps=60, background=(0.0, 0.0, 0.0))
+        if words:
+            scene.camera.set(**words)
+        scene.add(*(P.Mobject(n) for n in (sheet(), sun(), camera())))
+        if caption is not None:
+            scene.add(caption)
+        scene.timeline = Wait(1.0, key="length")
+        wire, package, out = tmp_path / "a.wire", tmp_path / "a.pldn", tmp_path / "out"
+        wire.write_bytes(scene.to_wire())
+        subprocess.run([os.environ["PLD_IR"], "build", wire, "-o", package], check=True)
+        run = subprocess.run([os.environ["PLD_EXACT_FRAME"], package, "--frame", "0", "--size", "32x18", "--threads", "2", "--out", out, "--surface", "matte", "--look", "none", *options],
+                             capture_output=True, text=True)
+        assert run.returncode == 0, run.stderr
+        return np.fromfile(out / "picture.f32", "f4").reshape(-1, 32, 3), json.loads((out / "record.json").read_text()), out
+
+    light = 0.5 * 2 / math.pi
+    seen, record, _ = drawn(exposure=1, contrast=1.3, contrast_around=.18)
+    a, z = encoded(2 * light), encoded(.18)
+    odds = (a / (1 - a)) ** 1.3 * (z / (1 - z)) ** -.3
+    assert np.allclose(seen, odds / (1 + odds), atol=1e-4)
+    assert record["finish"]["is"] == "finish-1" and record["finish"]["exposure"] == 2 and "finish" not in record["left_out"]
+    seen, record, _ = drawn(exposure=1, contrast=1.3, options=("--leave-out", "finish"))
+    assert np.allclose(seen, encoded(light), atol=1e-4) and record["finish"]["is"] == "left out"
+    assert drawn()[1]["finish"]["is"] == "none"
+    caption = square((0.2, 0.6, 0.4)).fix_in_frame()
+    seen, _, _ = drawn(caption, exposure=-3)
+    assert np.allclose(seen[9, 16], [.2, .6, .4], atol=1e-5) and np.allclose(seen[0, 0], encoded(light / 8), atol=1e-4)
+    # A frame in two parts, finished together: the same as whole, as far as the points of the two are the same.
+    whole, _, _ = drawn(caption, bloom=1, bloom_from=.1, halation=1)
+    parts = []
+    for y in (0, 9):
+        _, record, out = drawn(caption, bloom=1, bloom_from=.1, halation=1, options=("--crop", f"0,{y},32x9"))
+        assert record["finish"]["is"].startswith("not laid")
+        parts.append({f.name: f.read_bytes() for f in (out / "unfinished").iterdir()})
+    both = tmp_path / "both" / "unfinished"
+    both.mkdir(parents=True)
+    for name, data in parts[0].items():
+        (both / name).write_bytes(data if name == "about.txt" else data + parts[1][name])
+    subprocess.run([os.environ["PLD_EXACT_FRAME"], "--finish-of", tmp_path / "both", "--out", tmp_path / "joined"], check=True)
+    assert np.allclose(np.fromfile(tmp_path / "joined" / "picture.f32", "f4").reshape(-1, 32, 3), whole, atol=1e-3)
