@@ -1,0 +1,134 @@
+// Many soft copies, each a flat picture: one quad a copy that covers its way through one slice of the shutter (SLICES of them, a target each), far to near with the raster's blending.
+// At a pixel the way of the picture under it is a straight stretch in the picture's own coordinates, or PARTS of them. How much of that stretch lies in the picture, softened by the pixel's square, is worked
+// out in closed form; the picture is read once along it by the sampler's anisotropic filter.
+#include "lib.slang"
+#include "look.slang"
+#ifndef PARTS
+#define PARTS 1
+#endif
+#ifndef STILL       // 1: nothing moves within the shutter
+#define STILL 0
+#endif
+#ifndef ACROSS      // the sampler's tent over a texel of b pixels spreads by b b / 4, the pixel's square by 1 / 12: b = 0.577
+#define ACROSS 0.577
+#endif
+#ifndef ALONG
+#define ALONG 1.0
+#endif
+#ifndef CORE        // from which opacity on a copy parts what lies before it from what lies behind
+#define CORE 0.5
+#endif
+struct Key { float3 a, b, c, col; };
+struct Own { float op, pic, plus, pad; };
+struct Push { Key* keys; Own* own; uint* order; float4* back; float4* depth; float4* mid; uint w, h, nkeys, slice, slices, pics; float2 middle; float focal; uint flags; float3 bg; uint to; uint n; uint from[8]; };
+[[vk::push_constant]] ConstantBuffer<Push> g;
+static const uint NOHIDE = 1; static const float NEAR = 0.02;     // depth is NEAR over the distance
+struct V {
+    precise float4 at : SV_Position;
+    noperspective float3 q[PARTS + 1] : Q;     // the picture's coordinates and 1, over the depth: planes over the pixels
+    nointerpolation float4 col : C;
+    nointerpolation uint2 what : W;            // the picture; whether it is light alone
+};
+Key pose(uint i, float t) {
+    Key* k = g.keys + i * g.nkeys; Key o;
+    if (g.nkeys == 3) { const float a = (1 - t) * (1 - 2 * t), b = 4 * t * (1 - t), c = t * (2 * t - 1); o.a = k[0].a * a + k[1].a * b + k[2].a * c, o.b = k[0].b * a + k[1].b * b + k[2].b * c, o.c = k[0].c * a + k[1].c * b + k[2].c * c, o.col = k[0].col * a + k[1].col * b + k[2].col * c; return o; }
+    const float x = t * float(g.nkeys - 1); const uint j = min(uint(x), g.nkeys - 2); const float u = x - float(j); o.a = lerp(k[j].a, k[j + 1].a, u), o.b = lerp(k[j].b, k[j + 1].b, u), o.c = lerp(k[j].c, k[j + 1].c, u), o.col = lerp(k[j].col, k[j + 1].col, u); return o;
+}
+float2 onto(float3 p) { return p.xy / p.z * g.focal + g.middle; }
+float3x3 inverseOf(Key k) {     // rows: what a pixel (x, y, 1) is taken to
+    const float3 r0 = cross(k.b, k.c), r1 = cross(k.c, k.a), r2 = cross(k.a, k.b); float det = dot(k.a, r0); const float least = 1e-3 * length(r2) * length(k.c); if (abs(det) < least) det = det < 0 ? -least : least;
+    const float3x3 m = float3x3(r0, r1, r2) / det; float3x3 o; for (uint i = 0; i < 3; ++i) o[i] = float3(m[i].xy / g.focal, m[i].z - dot(m[i].xy, g.middle) / g.focal); return o;
+}
+float partTime(uint i) { return (float(g.slice) + float(i) / float(PARTS)) / float(g.slices); }
+[shader("vertex")]
+V main_vs(uint v : SV_VertexID) {
+    const uint i = g.order[v / 6], c = v % 6, e = c < 3 ? c : c == 3 ? 2 : c == 4 ? 1 : 3; V o; const Own own = g.own[i];
+    float2 p[(PARTS + 1) * 4]; float near = 1e9; float3x3 inv[PARTS + 1]; Key mid = {};
+    for (uint j = 0; j <= PARTS; ++j) {
+#if STILL
+        const Key k = pose(i, 0.5);
+#else
+        const Key k = pose(i, partTime(j));
+#endif
+        inv[j] = inverseOf(k); for (uint q = 0; q < 4; ++q) { const float3 x = k.c + ((q & 1) != 0 ? k.a : 0) + ((q & 2) != 0 ? k.b : 0); near = min(near, x.z), p[j * 4 + q] = onto(x); }
+        mid.col += k.col / float(PARTS + 1);
+    }
+    // the smaller of two rectangles round all of it: along its way, along its longer side
+    const float2 m0 = (p[0] + p[3]) * 0.5, m1 = (p[PARTS * 4] + p[PARTS * 4 + 3]) * 0.5; float2 best = float2(1, 0), lo = 0, hi = 0; float least = 1e30; const float2 ea = p[1] - p[0], eb = p[2] - p[0];
+    for (uint t = 0; t < 3; ++t) {
+        const float2 d = t == 0 ? m1 - m0 : t == 1 ? ea : eb; const float l = length(d); if (l < 1e-3 && t < 2) continue; const float2 u = l < 1e-3 ? float2(1, 0) : d / l; float2 a = 1e9, b = -1e9;
+        for (uint q = 0; q < (PARTS + 1) * 4; ++q) { const float2 x = float2(dot(p[q], u), dot(p[q], float2(-u.y, u.x))); a = min(a, x), b = max(b, x); }
+        const float2 room = b - a + 1.4; if (room.x * room.y < least) least = room.x * room.y, best = u, lo = a - 0.7, hi = b + 0.7;
+    }
+    const float2 x = float2((e & 1) != 0 ? hi.x : lo.x, (e & 2) != 0 ? hi.y : lo.y), at = best * x.x + float2(-best.y, best.x) * x.y;
+    for (uint j = 0; j <= PARTS; ++j) o.q[j] = mul(inv[j], float3(at, 1));
+    float deep = 0; for (uint j = 0; j <= PARTS; ++j) deep += o.q[j].z / float(PARTS + 1); o.at = near > NEAR ? float4(at / float2(g.w, g.h) * 2 - 1, deep * NEAR, 1) : float4(0, 0, -1, 1); o.col = float4(mid.col * own.op, own.op); o.what = uint2(uint(own.pic + 0.5), uint(own.plus + 0.5)); return o;
+}
+// ---- how much of a stretch lies in the picture
+float half2(float x) { x = max(x, 0.0); return 0.5 * x * x; }
+float ramp(float c, float s) { return c >= 0.5 * s ? c : c <= -0.5 * s ? 0.0 : half2(c + 0.5 * s) / s; }     // the integral of a step at 0 softened over s
+float upto(float c, float s) { c = clamp(c, -1.0 - s, 2.0 + s); return ramp(c, s) - ramp(c - 1.0, s); }      // the share of the time 0 to 1 before c, softened over s
+float inside(float x, float w) { return (clamp(x + 0.5 * w, 0.0, 1.0) - clamp(x - 0.5 * w, 0.0, 1.0)) / w; }  // how much of a width w round x lies in 0 to 1
+void axes(float2 jx, float2 jy, float2 dd, out float2 along, out float2 across) {     // the pixel's square and the stretch as one ellipse
+    const float xx = jx.x * jx.x + jy.x * jy.x + dd.x * dd.x, xy = jx.x * jx.y + jy.x * jy.y + dd.x * dd.y, yy = jx.y * jx.y + jy.y * jy.y + dd.y * dd.y, h = 0.5 * (xx + yy), k = sqrt(max(0.25 * (xx - yy) * (xx - yy) + xy * xy, 0.0)), l1 = h + k, l2 = max(h - k, 1e-12);
+    float2 e = abs(xy) > 1e-12 ? normalize(float2(l1 - yy, xy)) : xx >= yy ? float2(1, 0) : float2(0, 1); const float b = ACROSS * sqrt(l2); across = float2(-e.y, e.x) * b; along = e * max(ALONG * sqrt(max(l1 - l2, 0.0)), b);
+}
+struct Part { float cover; float2 uv, along, across; float t; };
+Part stretch(float2 a, float2 b, float2 jx, float2 jy) {
+    Part o; const float2 d = b - a, f = max(sqrt(jx * jx + jy * jy), 1e-6), r = abs(d) / f; float2 dd = d; float t1 = 0, t2 = 1;
+    if (max(r.x, r.y) < 0.1) { const float2 m = (a + b) * 0.5; o.cover = inside(m.x, f.x) * inside(m.y, f.y); o.t = 0.5; }
+    else {
+        const bool s = r.y > r.x; const float2 A = s ? a.yx : a, D = s ? d.yx : d, F = s ? f.yx : f;      // x: the way that is faster
+        const float c0 = -A.x / D.x, c1 = (1 - A.x) / D.x, soft = F.x / abs(D.x), ca = min(c0, c1), cb = max(c0, c1), len = upto(cb, soft) - upto(ca, soft); if (len <= 0) { o.cover = 0; return o; }
+        t1 = clamp(ca, 0.0, 1.0), t2 = clamp(cb, 0.0, 1.0); const float my = A.y + D.y * 0.5 * (t1 + t2), wy = sqrt(F.y * F.y + D.y * D.y * (t2 - t1) * (t2 - t1)); o.cover = len * inside(my, wy);
+        if (abs(D.y) > 1e-9) { const float e0 = -A.y / D.y, e1 = (1 - A.y) / D.y, q1 = max(t1, min(e0, e1)), q2 = min(t2, max(e0, e1)); if (q2 > q1) t1 = q1, t2 = q2; else { const float n = clamp(0.5 * (e0 + e1), t1, t2); t1 = t2 = n; } }
+        o.t = 0.5 * (t1 + t2), dd = d * (t2 - t1);
+    }
+    o.uv = saturate(a + d * o.t);
+    axes(jx, jy, dd, o.along, o.across); return o;
+}
+float seen(float2 x, float z, float t) {      // of the raster's four places at the middle of the shutter, how many see the copy there: its own place in the world, looked up in that view
+    if ((g.flags & NOHIDE) != 0) return 1; const float s = 2 * t - 1; const uint e = s > 0 ? 3 : 0; const float4 v = float4((x - g.middle) / g.focal * z, z, 1); const float3 w = lerp(v.xyz, float3(dot(g.mid[e], v), dot(g.mid[e + 1], v), dot(g.mid[e + 2], v)), abs(s));
+    const int2 q = clamp(int2(floor(onto(w))), 0, int2(g.w, g.h) - 1); return dot(float4(w.z < g.depth[q.y * g.w + q.x]), 0.25);
+}
+float4 shade(V i, out float area) {
+    float4 sum = 0; float touched = 0; float when = 0, z = 0; const float share = 1.0 / float(PARTS);
+#if STILL
+    { const float3 q = i.q[0], qx = ddx(q), qy = ddy(q); const float2 uv = q.xy / q.z, jx = (qx.xy - uv * qx.z) / q.z, jy = (qy.xy - uv * qy.z) / q.z, f = max(sqrt(jx * jx + jy * jy), 1e-6); const float c = inside(uv.x, f.x) * inside(uv.y, f.y); if (c <= 0) discard;
+      float2 al, ac; axes(jx, jy, 0, al, ac); sum = TA[NonUniformResourceIndex(g.pics)].SampleGrad(smp[3], float3(saturate(uv), float(i.what.x)), al, ac) ; const float vary = ddx(sum.a) * ddx(sum.a) + ddy(sum.a) * ddy(sum.a); touched = c * sum.a * sum.a / max(sum.a * sum.a + vary / 12.0, 1e-12); sum *= c; when = 0.5 * sum.a, z = sum.a / q.z; }
+#else
+    float3 q0 = i.q[0]; float2 a = q0.xy / q0.z;
+    for (uint p = 0; p < PARTS; ++p) {
+        const float3 q1 = i.q[p + 1], m = 0.5 * (q0 + q1), mx = ddx(m), my = ddy(m); const float2 b = q1.xy / q1.z, uv = m.xy / m.z, jx = (mx.xy - uv * mx.z) / m.z, jy = (my.xy - uv * my.z) / m.z; const Part s = stretch(a, b, jx, jy);
+        if (s.cover > 0) { const float4 c = TA[NonUniformResourceIndex(g.pics)].SampleGrad(smp[3], float3(s.uv, float(i.what.x)), s.along, s.across) * (s.cover * share); sum += c, when += c.a * (float(p) + s.t) * share, z += c.a / lerp(q0.z, q1.z, s.t); }
+        q0 = q1, a = b;
+    }
+#endif
+    area = touched; if (sum.a <= 1e-5) discard; const float t = (float(g.slice) + when / sum.a) / float(g.slices); sum *= seen(i.at.xy, z / sum.a, STILL ? 0.5 : t); if (sum.a <= 0) discard;
+    return float4(sum.rgb * i.col.rgb, i.what.y != 0 ? 0.0 : sum.a * i.col.a);
+}
+#ifdef AREA
+struct Out { float4 light : SV_Target0; float4 area : SV_Target1; };
+[shader("fragment")]
+Out main_fs(V i) { Out o; o.light = shade(i, o.area.x); o.area = o.area.x; return o; }
+#else
+[shader("fragment")]
+float4 main_fs(V i) : SV_Target0 {
+#ifdef FLOOR     // what the quads cost before any thought
+    return float4(0.001, 0.001, 0.001, 0.001);
+#endif
+    float area; return shade(i, area);
+}
+#endif
+[shader("fragment")]
+void core_fs(V i) { float area; if (shade(i, area).a < CORE) discard; }      // the nearest that is there with weight: its depth alone
+// ---- the pixel put together: the solids, finished with their blur, and the crowd over them
+float3 place(float3 L, float w) { w = saturate(w); const float3 k = saturate(g.bg); return (1 - w) * g.bg + (1 - k) * developed(DEVELOP_FILM, L) + k * w * developed(DEVELOP_FILM, L / max(w, 1e-6)); }
+[shader("compute")] [numthreads(8, 8, 1)]
+void lay(uint3 id : SV_DispatchThreadID) {
+    if (id.x >= g.w || id.y >= g.h) return; const float4 back = g.back[id.y * g.w + id.x]; float4 l = 0; for (uint k = 0; k < g.slices; ++k) { const float4 c = T2[g.from[k]].Load(int3(id.xy, 0)); l += float4(back.rgb * (1 - c.a) + c.rgb, 1 - (1 - back.a) * (1 - c.a)) / float(g.slices); }
+    if (g.slices == 1 && (g.flags & 2) != 0) {      // the part of the pixel that the crowd stands on, and the rest
+        const float4 c = T2[g.from[0]].Load(int3(id.xy, 0)); const float e = saturate(max(T2[g.from[1]].Load(int3(id.xy, 0)).x, c.a)); if (e > 0.004) { const float A = c.a / e; O2[g.to][id.xy] = float4((1 - e) * place(back.rgb, back.a) + e * place(back.rgb * (1 - A) + c.rgb / e, 1 - (1 - back.a) * (1 - A)), 1); return; }
+    }
+    O2[g.to][id.xy] = float4(place(l.rgb, l.a), 1);
+}
