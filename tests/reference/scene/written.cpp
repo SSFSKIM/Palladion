@@ -202,7 +202,7 @@ struct Code::Library {
 namespace {
 template <class Library>
 struct Asked : Written {
-  const Library* code;
+  std::shared_ptr<const Library> code;  // it outlives what is made in it
   std::vector<std::uint32_t> words;
   std::vector<std::unique_ptr<const Texels>> texels;
   std::vector<Code::Sampler> samplers;
@@ -295,7 +295,7 @@ Code::Code(const std::string& module, const std::vector<File>& files, const std:
   const char* cxx = std::getenv("CXX");
   if (!run({cxx && *cxx ? cxx : "c++", "-std=c++17", "-O2", "-ffp-contract=off", "-shared", "-fPIC", "-w", "-o", where / "code.so", where / "round.cpp"}, where, said))
     throw Refused("the shader " + type + ", whose C++ does not compile: " + said.substr(0, 4000));
-  auto library = std::make_unique<Library>();
+  auto library = std::make_shared<Library>();
   library->library = dlopen((where / "code.so").c_str(), RTLD_NOW | RTLD_LOCAL);
   if (!library->library) throw std::runtime_error(std::string("a shader's code: ") + dlerror());
   const auto find = [&](auto& to, const char* what) {
@@ -309,7 +309,7 @@ Code::~Code() = default;
 
 std::unique_ptr<const Written> Code::with(Values values) const {
   auto out = std::make_unique<Asked<Library>>();
-  out->code = library_.get();
+  out->code = library_;
   std::size_t at = 0, textures = 0, samplers = 0;
   for (const Field& f : fields_) {
     if (f.type == Field::Type::Texture) textures += f.elements;

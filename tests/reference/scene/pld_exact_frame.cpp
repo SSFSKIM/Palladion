@@ -280,6 +280,7 @@ int run(int argc, char** argv) {
       all.overlays.push_back(one.overlay);
       told.departure = std::max(told.departure, one.departure), told.chords = std::max(told.chords, one.chords);
       told.stated_fills = one.stated_fills;
+      if (!one.shaders.types.empty()) told.shaders = one.shaders;
       told.traced = std::max(told.traced, one.traced), told.traced_departure = std::max(told.traced_departure, one.traced_departure), told.formulas = one.formulas;
       for (auto& [kind, nodes] : one.undrawn) told.undrawn[kind] = nodes;
     }
