@@ -1,0 +1,216 @@
+// Triangles by the picture on the processor (grid.h): no crack between patches, to the bit; L never above the level of a
+// patch; how many triangles the trial's surfaces take and how far they are off
+// (docs/doperpowers/ledgers/2026-12-25-triangles-by-the-picture-trial.md); and what a camera's small step moves.
+#include <algorithm>
+#include <chrono>
+#include <map>
+#include <random>
+#include <set>
+#include <unordered_map>
+
+#include "world.h"
+
+namespace palladion::render::patches {
+namespace {
+using testing::Made;
+using testing::Shape;
+using testing::eye_of;
+using F2 = std::array<float, 2>;
+
+struct Side {
+  std::vector<F2> line;  // where the points of a patch's edge stand, those that stand together once
+};
+std::vector<F2> edge(const Grid& g, U i0, U k0, U di, U dk, U n) {
+  std::vector<F2> out;
+  for (U x = 0; x <= n; ++x) {
+    const F2 p = slide(g, i0 + di * x, k0 + dk * x);
+    if (out.empty() || out.back() != p) out.push_back(p);
+  }
+  return out;
+}
+
+/// Every edge of every patch against the patches on its other side, in whole numbers and 32 bits.
+struct Cracks {
+  long edges = 0, broken = 0;
+  std::map<int, long> by_difference;
+};
+Cracks cracks(const Grid& g) {
+  std::map<std::array<U, 3>, bool> have;
+  for (const Grid::Patch& p : g.patches) have[{p.level, p.a, p.b}] = true;
+  Cracks out;
+  for (const Grid::Patch& p : g.patches)
+    for (int side = 0; side < 4; ++side) {
+      const U na = g.range.bases[0] << p.level, nb = g.range.bases[1] << p.level;
+      std::int64_t a = std::int64_t(p.a) + (side == 0 ? -1 : side == 1 ? 1 : 0), b = std::int64_t(p.b) + (side == 2 ? -1 : side == 3 ? 1 : 0);
+      bool turned = false;  // over an end that closes
+      if (a < 0 || a >= na) {
+        if (!g.range.closed[0]) continue;
+        a = (a + na) % na, turned = true;
+      }
+      if (b < 0 || b >= nb) {
+        if (!g.range.closed[1]) continue;
+        b = (b + nb) % nb, turned = true;
+      }
+      // The finer one asks: whoever has this neighbour, or one it is part of.
+      U level = p.level;
+      while (level && !have.contains({level, U(a), U(b)})) --level, a >>= 1, b >>= 1;
+      if (!have.contains({level, U(a), U(b)})) continue;
+      ++out.edges, ++out.by_difference[int(p.level - level)];
+      const U w = 1u << (kUnit - p.level), cell = w / kCells;
+      const bool along_v = side < 2;
+      const U i = p.a * w + (side == 1 ? w : 0), k = p.b * w + (side == 3 ? w : 0);
+      const std::vector<F2> mine = along_v ? edge(g, i, k, 0, cell, kCells) : edge(g, i, k, cell, 0, kCells);
+      // The same stretch by the coarser one's points, from its side of an end.
+      const U wide = 1u << (kUnit - level), step = std::max(wide / kCells, 1u);
+      const U on = along_v ? (side == 0 ? U(a + 1) * wide : U(a) * wide) : (side == 2 ? U(b + 1) * wide : U(b) * wide);
+      const U from = along_v ? k : i;
+      std::vector<F2> theirs;
+      const U first = from / step * step, last = (from + w + step - 1) / step * step;
+      for (U x = first; x <= last; x += step) {
+        const F2 q = along_v ? slide(g, on, x) : slide(g, x, on);
+        if (theirs.empty() || theirs.back() != q) theirs.push_back(q);
+      }
+      // What a finer edge stands on: all of its points are the coarser one's, or lie on one cell of it.
+      const auto same = [&](const F2& p, const F2& q) { return along_v ? p[1] == q[1] && (turned || p[0] == q[0]) : p[0] == q[0] && (turned || p[1] == q[1]); };
+      bool ok = true;
+      for (const F2& q : mine) ok &= std::ranges::any_of(theirs, [&](const F2& t) { return same(q, t); });
+      if (w >= step) ok &= mine.size() == theirs.size();
+      if (!ok) ++out.broken;
+    }
+  return out;
+}
+
+TEST(Grid, PatchesOfAllLevelsMeetWithoutACrackToTheBit) {
+  long edges = 0;
+  std::map<int, long> by;
+  for (const Shape& s : eval::testing::shapes()) {
+    const Made m(s);
+    for (const double t : {0., .37, 1.}) {
+      const double time = s.morphs ? t : s.time + 2 * t;
+      const Grid g = m.grid(time, eye_of(s.flight(t), 1080), {.smallest = 16});
+      const Cracks c = cracks(g);
+      EXPECT_EQ(c.broken, 0) << s.name << " at " << t << ", of " << c.edges;
+      edges += c.edges;
+      for (const auto& [d, n] : c.by_difference) by[d] += n;
+    }
+  }
+  printf("%ld edges;", edges);
+  for (const auto& [d, n] : by) printf(" %ld between patches %d levels apart,", n, d);
+  printf(" none with a crack\n");
+  EXPECT_GT(by[1], 1000);
+}
+
+TEST(Grid, ACrackIsFoundWhereThereIsOne) {
+  const auto all = eval::testing::shapes();
+  const Shape& s = all[0];
+  Grid g = Made(s).grid(0, eye_of(s.flight(0), 1080), {.smallest = 16});
+  ASSERT_EQ(cracks(g).broken, 0);
+  // A table that says more than what the patches were chosen by.
+  for (Grid::Point& p : g.points) p.level += .5f;
+  EXPECT_GT(cracks(g).broken, 0);
+}
+
+TEST(Grid, NowhereIsLAboveTheLevelOfThePatchThere) {
+  for (const Shape& s : eval::testing::shapes()) {
+    const Made m(s);
+    const Grid g = m.grid(s.time, eye_of(s.flight(0), 1080), {.smallest = 16});
+    float over = -100;
+    for (const Grid::Patch& p : g.patches) {
+      if (p.level == kTop) continue;
+      const U w = 1u << (kUnit - p.level);
+      for (U k = 0; k <= 32; k += 3)
+        for (U i = 0; i <= 32; i += 3) {
+          const auto held = [&](U x, int way) { return g.range.closed[std::size_t(way)] && x == g.range.bases[std::size_t(way)] << kUnit ? 0u : x; };
+          over = std::max(over, g.level_at(held(p.a * w + i * (w / 32), 0), held(p.b * w + k * (w / 32), 1))[0] - float(p.level));
+        }
+    }
+    EXPECT_LT(over, kMargin) << s.name;
+  }
+}
+
+TEST(Grid, ClosedRangesAreFoundAndOpenOnesAreNot) {
+  for (const Shape& s : eval::testing::shapes()) {
+    const Made m(s);
+    EXPECT_EQ(m.range.closed[0], s.closed_u) << s.name;
+    EXPECT_EQ(m.range.closed[1], s.closed_v) << s.name;
+  }
+  const auto all = eval::testing::shapes();
+  const Shape& sheet = *std::ranges::find(all, "sheet", &Shape::name);
+  EXPECT_FALSE(closes(*Made(sheet).misses, Made(sheet).at(.9), Made(sheet).range.domain)[0]);
+}
+
+struct Off {
+  double most = 0, most_999 = 0;
+  std::size_t triangles = 0, seen = 0;
+  double stretch = 0;  // of its bound, where the smallest cell doesn't say
+};
+/// Of a grid's triangles in the picture, how far the formula is from the middles of their edges and of themselves, in pixels,
+/// along its normal.
+Off off(const Made& m, const Grid& g, double time, const eval::Eye& eye, std::size_t one_in) {
+  Off out;
+  std::vector<double> all;
+  std::size_t next = 0;
+  for (const Grid::Patch& p : g.patches) {
+    const U w = 1u << (kUnit - p.level), cell = w / kCells;
+    std::vector<F2> at(kPoints);
+    for (U i = 0; i < kPoints; ++i) at[i] = slide(g, p.a * w + i % kSide * cell, p.b * w + i / kSide * cell);
+    const bool look = next++ % one_in == 0;
+    for (U t = 0; t < 2 * kCells * kCells; ++t) {
+      const U c = t / 2, i = c / kCells * kSide + c % kCells;
+      const std::array<U, 3> k = t & 1 ? std::array{i, i + kSide + 1, i + kSide} : std::array{i, i + 1, i + kSide + 1};
+      if (at[k[0]] == at[k[1]] || at[k[1]] == at[k[2]] || at[k[0]] == at[k[2]]) continue;
+      ++out.triangles;
+      if (!look) continue;
+      std::array<double, 3> p3[3];
+      for (int x = 0; x < 3; ++x) p3[x] = m.place(at[k[std::size_t(x)]], time);
+      for (const auto& share : {std::array{.5, .5, 0.}, {0., .5, .5}, {.5, 0., .5}, {1 / 3., 1 / 3., 1 / 3.}}) {
+        std::array<double, 3> flat{};
+        double uv[2] = {0, 0};
+        for (int x = 0; x < 3; ++x)
+          for (std::size_t y = 0; y < 3; ++y) flat[y] += share[std::size_t(x)] * p3[x][y];
+        for (int x = 0; x < 3; ++x)
+          for (std::size_t y = 0; y < 2; ++y) uv[y] += share[std::size_t(x)] * std::lerp(m.range.domain[2 * y], m.range.domain[2 * y + 1], double(at[k[std::size_t(x)]][y]));
+        eval::Dual d[3];
+        m.program->evaluate(eval::Point{time, uv}, std::span<eval::Dual>(d));
+        const std::array<double, 3> n{d[1].d[0] * d[2].d[1] - d[2].d[0] * d[1].d[1], d[2].d[0] * d[0].d[1] - d[0].d[0] * d[2].d[1], d[0].d[0] * d[1].d[1] - d[1].d[0] * d[0].d[1]};
+        const double l = std::sqrt(n[0] * n[0] + n[1] * n[1] + n[2] * n[2]);
+        double by = 0, far = 0, along = 0;
+        for (std::size_t y = 0; y < 3; ++y) by += (d[y].v - flat[y]) * n[y], far += std::pow(flat[y] - eye.at[y], 2), along += (flat[y] - eye.at[y]) * eye.ahead[y];
+        far = std::sqrt(far);
+        if (!(l > 0) || !std::isfinite(by) || std::acos(along / far) > eye.corner) continue;
+        all.push_back(std::fabs(by) / l / (far * eye.pixel)), ++out.seen;
+      }
+    }
+  }
+  if (all.empty()) return out;
+  std::ranges::sort(all);
+  out.most = all.back(), out.most_999 = all[std::size_t(.999 * double(all.size() - 1))];
+  return out;
+}
+
+TEST(Grid, TheTrialsErrorsAndCounts) {
+  printf("%-12s %-5s %-5s | triangles, patches | off at most, 99.9%% | table: tiles, points | ms: all, with the bounds kept\n", "", "", "");
+  for (const Shape& s : eval::testing::shapes()) {
+    const Made m(s);
+    for (const double height : {1080., 2160.})
+      for (const double smallest : {8., 4.}) {
+        if (s.name == "wind" && height > 1080) continue;
+        const eval::Eye eye = eye_of(s.flight(0), height);
+        const auto now = m.at(s.time);
+        Bounds bounds(m.misses, now, m.range);
+        const auto t0 = std::chrono::steady_clock::now();
+        Grid g = grid_of(*m.misses, now, bounds, eval::kAtRest, eye, {.smallest = smallest});
+        const auto t1 = std::chrono::steady_clock::now();
+        g = grid_of(*m.misses, now, bounds, eval::kAtRest, eye, {.smallest = smallest});
+        const auto t2 = std::chrono::steady_clock::now();
+        const Off o = off(m, g, s.time, eye, std::max<std::size_t>(1, g.patches.size() / 300));
+        printf("%-12s %-5g %-5g | %8zu %6zu | %6.2f %6.2f | %6zu %6zu | %6.1f %6.1f\n", s.name.c_str(), height, smallest, o.triangles, g.patches.size(), o.most, o.most_999, g.tiles.size(), g.points.size(),
+               std::chrono::duration<double, std::milli>(t1 - t0).count(), std::chrono::duration<double, std::milli>(t2 - t1).count());
+        if (s.name == "sphere" || s.name == "torus") EXPECT_LT(o.most, .3) << s.name;
+        if (s.name == "plane") EXPECT_EQ(g.patches.size(), 1u);
+      }
+  }
+}
+
+}  // namespace
+}  // namespace palladion::render::patches

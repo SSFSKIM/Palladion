@@ -35,6 +35,7 @@ GridCheck check_grid(const Program& surface, const Misses& m, double time, std::
                      std::array<std::uint32_t, 2> cells, const Stand& stand, const Eye& eye, double enough) {
   if (m.outputs() != 3 || surface.output_count() != 3 || !cells[0] || !cells[1]) throw std::invalid_argument("a grid of cells on a surface of three numbers");
   const double du = (domain[1] - domain[0]) / cells[0], dv = (domain[3] - domain[2]) / cells[1], scale = longest(stand);
+  const std::array inside{std::min(domain[0], domain[1]), std::max(domain[0], domain[1]), std::min(domain[2], domain[3]), std::max(domain[2], domain[3])};
   Misses::Instant now;
   m.at(time, reads, now);
   GridCheck out;
@@ -75,8 +76,8 @@ GridCheck check_grid(const Program& surface, const Misses& m, double time, std::
     asked.clear();
     for (const Tile& t : fresh) {
       const double u0 = domain[0] + du * t.x, u1 = domain[0] + du * (t.x + t.w), v0 = domain[2] + dv * t.y, v1 = domain[2] + dv * (t.y + t.h), u = .5 * (u0 + u1), v = .5 * (v0 + v1);
-      if (!t.edges) asked.push_back({u0, u1, v0, v1, du, dv});
-      else asked.insert(asked.end(), {{u, u, v0, v0, du, 0}, {u, u, v1, v1, du, 0}, {u0, u0, v, v, 0, dv}, {u1, u1, v, v, 0, dv}, {u, u, v, v, du, dv}});
+      if (!t.edges) asked.push_back({u0, u1, v0, v1, du, dv, inside});
+      else asked.insert(asked.end(), {{u, u, v0, v0, du, 0, inside}, {u, u, v1, v1, du, 0, inside}, {u0, u0, v, v, 0, dv, inside}, {u1, u1, v, v, 0, dv, inside}, {u, u, v, v, du, dv, inside}});
     }
     e.resize(Misses::place(3, asked.size(), 0, 0, 0)), held.resize(3 * asked.size());
     m.bound(now, asked, e, held);

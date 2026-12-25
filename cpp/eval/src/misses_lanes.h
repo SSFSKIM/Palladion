@@ -22,7 +22,7 @@ struct alignas(64) Row {
 };
 /// The tiles of a block, by the middles of their ranges and how far those reach.
 struct alignas(64) Block {
-  double u[kTiles], v[kTiles], hu[kRanges][kTiles], hv[kRanges][kTiles];
+  double u[kRanges][kTiles], v[kRanges][kTiles], hu[kRanges][kTiles], hv[kRanges][kTiles];
   float du[kTiles], dv[kTiles];
 };
 /// What a rule makes of its operands' D and E at most, for each range and tile: D = sum of s D, and E = sum of s E and the

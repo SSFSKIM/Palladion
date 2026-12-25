@@ -150,7 +150,7 @@ Hash draw2_hash(const Draw2& d, Bytes* preimage = nullptr);
 
 /// H("palladion.scene.draw3.v2", u8 kind, then the mesh's hash, or the kernel's hash,
 ///   vec(u32 output), u32 leaf_count, vec(f32 param), u32 u_samples, u32 v_samples,
-///   f32x4 domain, or of a shape its mesh's hash, vec(its samples' SHA-256), vec(u32 from, u32 to, f32 share), those of its
+///   f32x4 domain and, where it asked for triangles by the picture, u32x2 bases and their hash (zeros until they are made), or of a shape its mesh's hash, vec(its samples' SHA-256), vec(u32 from, u32 to, f32 share), those of its
 ///   middle, f32 step, u8 carried (not `rest`, which no pixel tells, or a new first sample would make all frames new); then vec(f32x16 turn, f64x3 at), f32x4 base_color, f32 metalness, f32 roughness,
 ///   f32x3 emission, u8 translucent, u8 domain, u8 (1 double_sided, 2 casts_shadows, 4 a colour by value, 8 images on
 ///   it, 16 glass, 32 lines, 64 colours at its vertices, 128 copies); of a colour by value, u8 value, f32 low, f32 high, its stops'

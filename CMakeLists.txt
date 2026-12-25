@@ -35,6 +35,7 @@ set(PALLADION_DIRECTORIES
   cpp/render/loop                                   # N4 frame loop (C12)
   cpp/render/source                                 # N4 job source (C12)
   cpp/render/expr                                   # K8
+  cpp/render/patches                                # triangles by the picture (C12)
   cpp/render/exprnodes                              # N4 expression nodes (C12)
   cpp/render/rows                                   # the values of tables of rows (C5)
   cpp/render/shapes                                 # meshes whose points are data over time (C5)

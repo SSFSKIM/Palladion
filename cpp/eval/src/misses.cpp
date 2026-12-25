@@ -626,8 +626,14 @@ void Misses::bound(const Instant& at, std::span<const MissTile> tiles, std::span
     Block b;
     for (std::size_t i = 0; i < std::size_t(kTiles); ++i) {
       const MissTile& t = tiles[first + std::min(i, count - 1)];
-      b.u[i] = .5 * (t.u0 + t.u1), b.v[i] = .5 * (t.v0 + t.v1), b.du[i] = float(t.du), b.dv[i] = float(t.dv);
-      for (int r = 0; r < kRanges; ++r) b.hu[r][i] = .5 * std::fabs(t.u1 - t.u0) + widened(r) * std::fabs(t.du), b.hv[r][i] = .5 * std::fabs(t.v1 - t.v0) + widened(r) * std::fabs(t.dv);
+      b.du[i] = float(t.du), b.dv[i] = float(t.dv);
+      for (int r = 0; r < kRanges; ++r) {
+        const auto held = [&](double a, double c, double by, double least, double most, double& middle, double& half) {
+          const double lo = std::max(std::min(a, c) - widened(r) * std::fabs(by), least), hi = std::min(std::max(a, c) + widened(r) * std::fabs(by), most);
+          middle = .5 * (lo + hi), half = .5 * std::max(hi - lo, 0.);
+        };
+        held(t.u0, t.u1, t.du, t.inside[0], t.inside[1], b.u[r][i], b.hu[r][i]), held(t.v0, t.v1, t.dv, t.inside[2], t.inside[3], b.v[r][i], b.hv[r][i]);
+      }
     }
     for (const Steps::Step& x : s.steps) {
       using Do = Steps::Step::Do;
@@ -700,7 +706,7 @@ void Misses::bound(const Instant& at, std::span<const MissTile> tiles, std::span
           double lo = l[0].lo, hi = l[0].hi;
           for (int j = 0; j < 2; ++j) {
             const Both m = l[1 + j];
-            const double x0 = j ? b.v[i] - b.hv[1][i] : b.u[i] - b.hu[1][i], x1 = j ? b.v[i] + b.hv[1][i] : b.u[i] + b.hu[1][i];
+            const double x0 = j ? b.v[1][i] - b.hv[1][i] : b.u[1][i] - b.hu[1][i], x1 = j ? b.v[1][i] + b.hv[1][i] : b.u[1][i] + b.hu[1][i];
             const auto [least, most] = std::minmax({m.lo * x0, m.lo * x1, m.hi * x0, m.hi * x1});
             lo += least, hi += most;
           }

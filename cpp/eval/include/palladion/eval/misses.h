@@ -20,6 +20,8 @@
 //
 // The numbers are bounds of the real-valued formula and not of its roundings.
 #pragma once
+#include <array>
+#include <cmath>
 #include <cstdint>
 #include <memory>
 #include <optional>
@@ -33,10 +35,12 @@ namespace palladion::eval {
 
 /// Part of a formula's domain, u from u0 to u1 and v from v0 to v1, and the longest edges that are asked about there: `du`
 /// along u, `dv` along v, and both at once along the diagonal. Their middles lie in the tile, so their ends may lie outside.
-/// A bound holds for all of an edge and not for its middle alone.
+/// A bound holds for all of an edge and not for its middle alone. No edge leaves `inside`, u and then v from the least to the
+/// greatest: a formula need not be good past the end of its range.
 struct MissTile {
   double u0 = 0, u1 = 0, v0 = 0, v1 = 0;
   double du = 0, dv = 0;
+  std::array<double, 4> inside{-INFINITY, INFINITY, -INFINITY, INFINITY};
 };
 
 class Misses {

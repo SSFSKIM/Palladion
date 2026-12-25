@@ -1,0 +1,475 @@
+#include "palladion/render/patches/grid.h"
+
+#include <algorithm>
+#include <bit>
+#include <cmath>
+#include <cstring>
+#include <stdexcept>
+
+namespace palladion::render::patches {
+using V3 = std::array<double, 3>;
+using eval::Misses;
+using eval::MissTile;
+namespace {
+constexpr int W = Bounds::kWidths;
+double dot(const V3& a, const V3& b) { return a[0] * b[0] + a[1] * b[1] + a[2] * b[2]; }
+V3 less(const V3& a, const V3& b) { return {a[0] - b[0], a[1] - b[1], a[2] - b[2]}; }
+double length(const V3& a) { return std::sqrt(dot(a, a)); }
+std::uint64_t key(U a, U b) { return std::uint64_t(a) << 32 | b; }
+U log2_of(U n) { return U(std::bit_width(n) - 1); }
+}  // namespace
+
+// ------------------------------------------------------------------ bounds
+
+Bounds::Bounds(std::shared_ptr<const Misses> m, Misses::Instant now, const Range& r)
+    : range(r), q(6 - log2_of(std::max(r.bases[0], r.bases[1]))), misses_(std::move(m)), now_(std::move(now)) {
+  for (const U n : r.bases)
+    if (!std::has_single_bit(n) || n > kMostBases) throw std::invalid_argument("patches: a range has 1, 2, 4 and up to 64 bases each way");
+}
+
+void Bounds::make(U j, std::span<const At> tiles, Tile* out) const {
+  const double w = std::ldexp(1., -int(q + j)), du = (range.domain[1] - range.domain[0]) / range.bases[0], dv = (range.domain[3] - range.domain[2]) / range.bases[1];
+  const std::array inside{std::min(range.domain[0], range.domain[1]), std::max(range.domain[0], range.domain[1]), std::min(range.domain[2], range.domain[3]), std::max(range.domain[2], range.domain[3])};
+  thread_local std::vector<MissTile> asked;
+  thread_local std::vector<float> e;
+  asked.clear();
+  for (const At& t : tiles)
+    asked.push_back({range.domain[0] + du * w * t.a, range.domain[0] + du * w * (t.a + 1), range.domain[2] + dv * w * t.b, range.domain[2] + dv * w * (t.b + 1), 4 * w * du, 4 * w * dv, inside});
+  const std::size_t n = misses_->outputs();
+  e.resize(Misses::place(n, asked.size(), 0, 0, 0));
+  misses_->bound(now_, asked, e);
+  for (std::size_t t = 0; t < tiles.size(); ++t)
+    for (int k = 0; k < W; ++k) {
+      float off = 0, number = 0;
+      for (int way = 0; way < Misses::kWays; ++way) {
+        const auto at = [&](std::size_t o) { return e[Misses::place(n, t, o, way, k)]; };
+        off = std::max(off, std::sqrt(at(0) * at(0) + at(1) * at(1) + at(2) * at(2)));
+        if (n > 3) number = std::max(number, at(3));
+      }
+      out[t].off[std::size_t(k)] = off, out[t].number[std::size_t(k)] = number;
+    }
+}
+
+void Bounds::of(U j, std::span<const At> tiles, std::vector<Tile>& out) {
+  out.resize(tiles.size());
+  const U across = range.bases[0] << q;
+  if (j == 0) {
+    std::call_once(once_, [&] {
+      std::vector<At> all;
+      for (U b = 0; b < range.bases[1] << q; ++b)
+        for (U a = 0; a < across; ++a) all.push_back({a, b});
+      first_.resize(all.size());
+      make(0, all, first_.data());
+    });
+    for (std::size_t i = 0; i < tiles.size(); ++i) out[i] = first_[std::size_t(tiles[i].b) * across + tiles[i].a];
+    return;
+  }
+  const auto name = [&](const At& t) { return std::uint64_t(j) << 58 | std::uint64_t(t.a) << 29 | t.b; };
+  std::vector<At> missing;
+  std::vector<std::size_t> where;
+  {
+    std::lock_guard lock(mutex_);
+    for (std::size_t i = 0; i < tiles.size(); ++i) {
+      if (const auto it = deeper_.find(name(tiles[i])); it != deeper_.end()) out[i] = it->second;
+      else missing.push_back(tiles[i]), where.push_back(i);
+    }
+  }
+  if (missing.empty()) return;
+  std::vector<Tile> made(missing.size());
+  make(j, missing, made.data());
+  std::lock_guard lock(mutex_);
+  for (std::size_t i = 0; i < missing.size(); ++i) out[where[i]] = made[i], deeper_.emplace(name(missing[i]), made[i]);
+}
+
+// ------------------------------------------------------------------ the table
+
+namespace {
+/// Makes the tables from the coarsest on.
+class Maker {
+ public:
+  Maker(const Misses& m, const Misses::Instant& now, Bounds& bounds, const eval::Stand& stand, const eval::Eye& eye, const Rule& rule, double numbers)
+      : m_(m), now_(now), bounds_(bounds), stand_(stand), eye_(eye), rule_(rule), numbers_(numbers), scale_(eval::longest(stand)) {
+    out_.range = bounds.range;
+    out_.across = bounds.range.bases[0] << bounds.q, out_.down = bounds.range.bases[1] << bounds.q, out_.shift = kUnit - bounds.q;
+  }
+
+  Grid grid(double smallest) {
+    smallest_ = smallest, out_.smallest = smallest;
+    out_.tiles.clear(), out_.points.clear(), out_.patches.clear();
+    const U na = out_.across, nb = out_.down;
+    std::vector<At> tiles;
+    for (U b = 0; b < nb; ++b)
+      for (U a = 0; a < na; ++a) tiles.push_back({a, b});
+    level(0, tiles);
+    out_.tiles.resize(tiles.size());
+    for (std::size_t i = 0; i < tiles.size(); ++i) corners(0, tiles[i], out_.tiles[i]);
+    std::vector<U> at(tiles.size());
+    for (U i = 0; i < at.size(); ++i) at[i] = i;
+    for (U j = 0; !tiles.empty(); ++j) {
+      std::vector<At> parts;
+      std::vector<U> places;
+      for (std::size_t i = 0; i < tiles.size(); ++i) {
+        const std::array<U, 4> c = out_.tiles[at[i]].corner;
+        if (std::ranges::none_of(c, [&](U p) { return out_.points[p].more > 0; })) continue;
+        out_.tiles[at[i]].parts = U(out_.tiles.size());
+        for (U k = 0; k < 4; ++k) parts.push_back({2 * tiles[i].a + (k & 1), 2 * tiles[i].b + (k >> 1)}), places.push_back(U(out_.tiles.size())), out_.tiles.emplace_back();
+      }
+      if (!parts.empty()) level(j + 1, parts);
+      for (std::size_t i = 0; i < parts.size(); ++i) corners(j + 1, parts[i], out_.tiles[places[i]]);
+      tiles = std::move(parts), at = std::move(places);
+    }
+    choose();
+    return out_;
+  }
+
+ private:
+  using At = Bounds::At;
+  U across(U j) const { return out_.across << j; }
+  U down(U j) const { return out_.down << j; }
+  /// The name of a table point: an end that is the other one again has that one's.
+  At held(U j, At p) const {
+    if (bounds_.range.closed[0] && p.a == across(j)) p.a = 0;
+    if (bounds_.range.closed[1] && p.b == down(j)) p.b = 0;
+    return p;
+  }
+  /// The place or tile `by` further on, past an end that closes from the other one; false where there is none. `n`: how many.
+  static bool step(U& x, int by, U n, bool closed, bool points) {
+    const std::int64_t to = std::int64_t(x) + by, last = std::int64_t(n) - (points ? 0 : 1);
+    if (to >= 0 && to <= last) return x = U(to), true;
+    if (!closed) return false;
+    x = U(((to % n) + n) % n);
+    return true;
+  }
+  void corners(U j, At t, Grid::Tile& to) const {
+    for (U k = 0; k < 4; ++k) {
+      const At p = held(j, {t.a + (k & 1), t.b + (k >> 1)});
+      to.corner[k] = names_.at(key(p.a, p.b));
+    }
+  }
+
+  // The points of some tiles of table j: names_, and their entries of points.
+  void level(U j, std::span<const At> tiles) {
+    names_.clear();
+    std::vector<At> points;
+    const U before = U(out_.points.size());
+    for (const At& t : tiles)
+      for (U k = 0; k < 4; ++k) {
+        const At p = held(j, {t.a + (k & 1), t.b + (k >> 1)});
+        if (names_.try_emplace(key(p.a, p.b), before + U(points.size())).second) points.push_back(p);
+      }
+    // Where they and the ones beside them are.
+    std::unordered_map<std::uint64_t, U> placed;
+    std::vector<double> uv;
+    const double w = std::ldexp(1., -int(bounds_.q + j));
+    const Range& r = bounds_.range;
+    const auto place = [&](const At& p) {
+      const auto [it, fresh] = placed.try_emplace(key(p.a, p.b), U(placed.size()));
+      if (fresh) {
+        uv.push_back(std::lerp(r.domain[0], r.domain[1], w * p.a / r.bases[0])), uv.push_back(std::lerp(r.domain[2], r.domain[3], w * p.b / r.bases[1]));
+      }
+      return it->second;
+    };
+    constexpr U kNo = ~0u;
+    std::vector<std::array<U, 5>> beside(points.size());
+    for (std::size_t i = 0; i < points.size(); ++i) {
+      beside[i][0] = place(points[i]);
+      for (int k = 0; k < 4; ++k) {
+        At p = points[i];
+        const bool there = k < 2 ? step(p.a, k ? 1 : -1, across(j), r.closed[0], true) : step(p.b, k == 3 ? 1 : -1, down(j), r.closed[1], true);
+        beside[i][std::size_t(k) + 1] = there ? place(held(j, p)) : kNo;
+      }
+    }
+    std::vector<double> all(m_.outputs() * uv.size() / 2);
+    m_.places(now_, uv, all);
+    std::vector<V3> at(uv.size() / 2);
+    for (std::size_t i = 0; i < at.size(); ++i) {
+      const double* const p = &all[i * m_.outputs()];
+      for (std::size_t k = 0; k < 3; ++k) at[i][k] = stand_[k] * p[0] + stand_[3 + k] * p[1] + stand_[6 + k] * p[2] + stand_[9 + k];
+    }
+
+    // The tiles round each point: what they miss, the nearest four at once, and those a tile further off by the grade.
+    const int ring = j ? 2 : 1;
+    std::unordered_map<std::uint64_t, U> asked;
+    std::vector<At> wanted;
+    std::vector<U> of(points.size() * std::size_t(4 * ring * ring), kNo);
+    for (std::size_t i = 0; i < points.size(); ++i)
+      for (int k = 0; k < 4 * ring * ring; ++k) {
+        At t = points[i];
+        if (!step(t.a, k % (2 * ring) - ring, across(j), r.closed[0], false) || !step(t.b, k / (2 * ring) - ring, down(j), r.closed[1], false)) continue;
+        const auto [it, fresh] = asked.try_emplace(key(t.a, t.b), U(wanted.size()));
+        if (fresh) wanted.push_back(t);
+        of[i * std::size_t(4 * ring * ring) + std::size_t(k)] = it->second;
+      }
+    bounds_.of(j, wanted, curves_);
+
+    std::vector<double> width(points.size());  // the widest cell, in bases
+    std::vector<float> wide(points.size());    // how much too wide the tiles are for their distance
+    for (std::size_t i = 0; i < points.size(); ++i) {
+      const V3 way = less(at[beside[i][0]], eye_.at);
+      double side[2] = {INFINITY, INFINITY}, size = 0;
+      for (std::size_t k = 0; k < 4; ++k) {
+        if (beside[i][k + 1] == kNo) continue;
+        const double l = length(less(at[beside[i][k + 1]], at[beside[i][0]]));
+        if (!std::isfinite(l)) continue;
+        size = std::max(size, l), side[k / 2] = std::min(side[k / 2], l);
+      }
+      for (double& s : side)
+        if (!std::isfinite(s)) s = 0;
+      const double small = std::min(size, std::max(side[0], side[1]));  // without a jump beside it, or a wall would count as width
+      const double from = length(way), far = std::isfinite(from) ? std::max(from, 1e-6) : 1e30;
+      double grown = 1;
+      if (eye_.perspective && rule_.outside > 0) {
+        const double angle = std::acos(std::clamp(dot(way, eye_.ahead) / far, -1., 1.)) - eye_.corner - std::min(size / far, 1.);
+        grown = std::exp2(rule_.outside * std::clamp(angle / rule_.fades, 0., 1.));
+      }
+      const double pixel = eye_.pixel * (eye_.perspective ? far : 1) * grown;
+      const double tolerance = rule_.tolerance * pixel, least = smallest_ * pixel / std::max(small, 1e-30) * w;
+      double h = INFINITY;
+      for (int k = 0; k < 4 * ring * ring; ++k) {
+        const U t = of[i * std::size_t(4 * ring * ring) + std::size_t(k)];
+        if (t == kNo) continue;
+        const int x = k % (2 * ring) - ring, y = k / (2 * ring) - ring;
+        const double away = (x < -1 || x > 0 || y < -1 || y > 0) ? rule_.grade * w : 0;
+        double cell = widest(curves_[t].off, tolerance / scale_, w);
+        if (numbers_ > 0) cell = std::min(cell, widest(curves_[t].number, rule_.number * numbers_, w));
+        h = std::min(h, cell + away);
+      }
+      width[i] = std::max(h, least);
+      wide[i] = eye_.perspective && j < rule_.deepest && kUnit - bounds_.q - j > 2 ? float(std::clamp(size / (rule_.tile * far) - 1, 0., 1.)) : 0;
+    }
+    if (j == 0) graded(width, w);
+    for (std::size_t i = 0; i < points.size(); ++i) {
+      const float l = float(std::clamp(-4 - std::log2(width[i]), 0., double(kTop)));
+      const bool may = j < rule_.deepest && kUnit - bounds_.q - j > 2;
+      const float busy = may ? float(std::clamp(l + 4 - double(bounds_.q + j) - std::log2(rule_.busy), 0., 1.)) : 0;
+      out_.points.push_back({l, std::max(wide[i], busy)});
+    }
+  }
+
+  // The widest cell, in bases, that misses no more than `may`: between two widths by even steps of the logarithms.
+  static double widest(const std::array<float, W>& e, double may, double w) {
+    double y[W];
+    // A wider one never misses less.
+    y[W - 1] = std::log2(std::max(double(e[W - 1]), 1e-30));
+    for (int k = W - 2; k >= 0; --k) y[k] = std::max(std::log2(std::max(double(e[std::size_t(k)]), 1e-30)), y[k + 1] + .5);
+    const double x = std::log2(std::max(may, 1e-30)), first = std::log2(4 * w);
+    if (x >= y[0]) return std::exp2(first + (std::isfinite(x) ? x - y[0] : 60));
+    for (int k = 1; k < W; ++k)
+      if (x >= y[k]) return std::exp2(std::isfinite(y[k - 1]) ? first - k + (x - y[k]) / (y[k - 1] - y[k]) : first - k);
+    return std::isfinite(y[W - 1]) ? std::exp2(first - (W - 1) - (y[W - 1] - x)) : 1e-30;
+  }
+
+  // Of the first table: no cell is wider than another by over the grade's part of the way between them, however far.
+  void graded(std::vector<double>& h, double w) const {
+    const Range& r = bounds_.range;
+    const U nx = across(0) + (r.closed[0] ? 0 : 1), ny = down(0) + (r.closed[1] ? 0 : 1);
+    const double by = rule_.grade * w;
+    const auto at = [&](U a, U b) -> double& { return h[names_.at(key(a, b)) - 0]; };
+    std::vector<double*> grid(std::size_t(nx) * ny);
+    for (U b = 0; b < ny; ++b)
+      for (U a = 0; a < nx; ++a) grid[std::size_t(b) * nx + a] = &at(a, b);
+    // Round an end that closes a second time.
+    const auto near = [&](std::int64_t a, std::int64_t b, double& to) {
+      if (r.closed[0]) a = (a + nx) % nx;
+      if (r.closed[1]) b = (b + ny) % ny;
+      if (a >= 0 && b >= 0 && a < nx && b < ny) to = std::min(to, *grid[std::size_t(b) * nx + std::size_t(a)] + by);
+    };
+    for (int round = 0; round < (r.closed[0] || r.closed[1] ? 2 : 1); ++round) {
+      for (std::int64_t b = 0; b < ny; ++b)
+        for (std::int64_t a = 0; a < nx; ++a) {
+          double& x = *grid[std::size_t(b) * nx + std::size_t(a)];
+          near(a - 1, b, x), near(a - 1, b - 1, x), near(a, b - 1, x), near(a + 1, b - 1, x);
+        }
+      for (std::int64_t b = ny - 1; b >= 0; --b)
+        for (std::int64_t a = nx - 1; a >= 0; --a) {
+          double& x = *grid[std::size_t(b) * nx + std::size_t(a)];
+          near(a + 1, b, x), near(a + 1, b + 1, x), near(a, b + 1, x), near(a - 1, b + 1, x);
+        }
+    }
+  }
+
+  // ---------------------------------------------------------------- patches
+
+  // The most that L is in a tile, its parts counted where they count.
+  float most(U t) const { return most_[t]; }
+  void find_most() {
+    most_.assign(out_.tiles.size(), 0);
+    for (std::size_t t = out_.tiles.size(); t-- > 0;) {  // parts come after their tile
+      const Grid::Tile& x = out_.tiles[t];
+      float l = 0;
+      for (const U c : x.corner) l = std::max(l, out_.points[c].level);
+      if (x.parts)
+        for (U k = 0; k < 4; ++k) l = std::max(l, most_[x.parts + k]);
+      most_[t] = l;
+    }
+  }
+  // Whether L may be above n in a part of a tile that lies at (a, b) and is 2^shift wide, its edges included.
+  bool above(double n, U t, U shift, std::array<std::uint64_t, 4> box) const {
+    if (most(t) <= n) return false;
+    const Grid::Tile& x = out_.tiles[t];
+    const auto mixed = [&](std::uint64_t i, std::uint64_t k, float Grid::Point::*of) {
+      const double f = std::ldexp(double(i), -int(shift)), g = std::ldexp(double(k), -int(shift));
+      const auto c = [&](U m) { return double(out_.points[x.corner[m]].*of); };
+      return (c(0) * (1 - f) + c(1) * f) * (1 - g) + (c(2) * (1 - f) + c(3) * f) * g;
+    };
+    double l = 0, least = 1, greatest = 0;  // of even mixtures: at the corners of the box
+    for (int m = 0; m < 4; ++m) {
+      const std::uint64_t i = box[m & 1], k = box[2 + (m >> 1)];
+      l = std::max(l, mixed(i, k, &Grid::Point::level));
+      const double more = mixed(i, k, &Grid::Point::more);
+      least = std::min(least, more), greatest = std::max(greatest, more);
+    }
+    if (least < 1 && l > n) return true;
+    if (!(greatest > 0) || !x.parts) return false;
+    const std::uint64_t half = std::uint64_t(1) << (shift - 1);
+    for (U k = 0; k < 4; ++k) {
+      const std::uint64_t i = k & 1 ? half : 0, j = k & 2 ? half : 0;
+      const std::array<std::uint64_t, 4> part{std::max(box[0], i), std::min(box[1], i + half), std::max(box[2], j), std::min(box[3], j + half)};
+      if (part[0] >= part[1] || part[2] >= part[3]) continue;
+      if (above(n, x.parts + k, shift - 1, {part[0] - i, part[1] - i, part[2] - j, part[3] - j})) return true;
+    }
+    return false;
+  }
+  bool above(const Grid::Patch& p) const {
+    const std::uint64_t w = std::uint64_t(1) << (kUnit - p.level), i0 = p.a * w, k0 = p.b * w;
+    const U s = out_.shift;
+    for (std::uint64_t b = k0 >> s; b << s < k0 + w; ++b)
+      for (std::uint64_t a = i0 >> s; a << s < i0 + w; ++a) {
+        const std::uint64_t x = a << s, y = b << s, side = std::uint64_t(1) << s;
+        if (above(double(p.level), U(b * out_.across + a), s, {std::max(i0, x) - x, std::min(i0 + w, x + side) - x, std::max(k0, y) - y, std::min(k0 + w, y + side) - y})) return true;
+      }
+    return false;
+  }
+  void choose() {
+    find_most();
+    const auto walk = [&](const auto& self, const Grid::Patch& p) -> void {
+      if (out_.patches.size() > rule_.most) return;
+      if (p.level == kTop || !above(p)) {
+        out_.patches.push_back(p);
+        return;
+      }
+      for (U k = 0; k < 4; ++k) self(self, {p.level + 1, 2 * p.a + (k & 1), 2 * p.b + (k >> 1)});
+    };
+    for (U b = 0; b < bounds_.range.bases[1]; ++b)
+      for (U a = 0; a < bounds_.range.bases[0]; ++a) walk(walk, {0, a, b});
+  }
+
+  const Misses& m_;
+  const Misses::Instant& now_;
+  Bounds& bounds_;
+  const eval::Stand& stand_;
+  const eval::Eye& eye_;
+  const Rule& rule_;
+  const double numbers_, scale_;
+  double smallest_ = 0;
+  Grid out_;
+  std::unordered_map<std::uint64_t, U> names_;  // of a table's points, their entries
+  std::vector<Bounds::Tile> curves_;
+  std::vector<float> most_;
+};
+}  // namespace
+
+Grid grid_of(const Misses& m, const Misses::Instant& now, Bounds& bounds, const eval::Stand& stand, const eval::Eye& eye, const Rule& rule, double numbers) {
+  Maker maker(m, now, bounds, stand, eye, rule, numbers);
+  // A picture that asks for more patches than a frame should hold gets wider cells.
+  for (double smallest = rule.smallest;; smallest *= std::sqrt(2.)) {
+    Grid g = maker.grid(smallest);
+    if (g.patches.size() <= rule.most) return g;
+  }
+}
+
+std::array<bool, 2> closes(const Misses& m, const Misses::Instant& now, const std::array<double, 4>& domain) {
+  constexpr std::size_t n = 65;
+  std::array<bool, 2> out{};
+  for (int way = 0; way < 2; ++way) {
+    // The two ends, and the places next to them, whose way there says how large the surface is.
+    std::vector<double> uv;
+    for (const double end : {0., 1., 1 / 64., 63 / 64.})
+      for (std::size_t i = 0; i < n; ++i) {
+        const double along = std::lerp(domain[way ? 0 : 2], domain[way ? 1 : 3], double(i) / (n - 1)), at = std::lerp(domain[way ? 2 : 0], domain[way ? 3 : 1], end);
+        uv.push_back(way ? along : at), uv.push_back(way ? at : along);
+      }
+    std::vector<double> p(m.outputs() * uv.size() / 2);
+    m.places(now, uv, p);
+    const auto at = [&](std::size_t end, std::size_t i) {
+      const double* const q = &p[(end * n + i) * m.outputs()];
+      return V3{q[0], q[1], q[2]};
+    };
+    bool meets = true, moves = false;
+    for (std::size_t i = 0; i < n && meets; ++i) {
+      const V3 a = at(0, i), b = at(1, i);
+      const double step = std::max(length(less(at(2, i), a)), length(less(at(3, i), b)));
+      moves |= step > 0;
+      for (std::size_t k = 0; k < 3; ++k) meets &= std::fabs(a[k] - b[k]) <= std::ldexp(64 * step, -14) + std::ldexp(std::max(std::fabs(a[k]), std::fabs(b[k])), -18);
+    }
+    out[std::size_t(way)] = meets && moves;
+  }
+  return out;
+}
+
+// ------------------------------------------------------------------ the slide
+
+std::array<float, 2> Grid::level_at(U i, U k) const {
+  const U a = std::min(i >> shift, across - 1), b = std::min(k >> shift, down - 1);
+  U t = b * across + a, side = shift;
+  i -= a << shift, k -= b << shift;
+  float sum = 0, rest = 1, asked = 0;
+  for (;;) {
+    const Tile& x = tiles[t];
+    const float f = float(i) * std::ldexp(1.f, -int(side)), g = float(k) * std::ldexp(1.f, -int(side));
+    const auto mixed = [&](float Point::*of) {
+      const auto c = [&](U m) { return points[x.corner[m]].*of; };
+      const float low = c(0) + (c(1) - c(0)) * f, high = c(2) + (c(3) - c(2)) * f;
+      return low + (high - low) * g;
+    };
+    ++asked;
+    const float more = x.parts ? std::clamp(mixed(&Point::more), 0.f, 1.f) : 0.f;
+    if (more < 1) sum += rest * (1 - more) * mixed(&Point::level);
+    rest *= more;
+    if (!(rest > 0)) return {sum, asked};
+    --side;
+    const U right = i >> side ? 1u : 0u, up = k >> side ? 1u : 0u;  // the far edge belongs to the last part
+    const U r = std::min(right, 1u), h = std::min(up, 1u);
+    t = x.parts + 2 * h + r, i -= r << side, k -= h << side;
+  }
+}
+
+std::array<float, 2> slide(const Grid& g, U i, U k) {
+  const float ku = 1.f / (float(g.range.bases[0]) * std::ldexp(1.f, kUnit)), kv = 1.f / (float(g.range.bases[1]) * std::ldexp(1.f, kUnit));
+  const auto held = [&](U x, int way) { return g.range.closed[std::size_t(way)] && x == g.range.bases[std::size_t(way)] << kUnit ? 0u : x; };
+  float part = 1, u = float(i) * ku, v = float(k) * kv;
+  for (;;) {
+    const U bit = std::min(U(std::countr_zero(i | k)), kUnit);  // both nought, or a corner of a base: of level 0
+    const int own = int(kTop) - int(bit);
+    if (own <= 0) return {u, v};
+    const float w = std::clamp(float(own) - (g.level_at(held(i, 0), held(k, 1))[0] - kMargin), 0.f, 1.f);
+    if (!(w > 0)) return {u, v};
+    const U ni = i & ~(1u << bit), nk = k & ~(1u << bit);
+    const float nu = float(ni) * ku, nv = float(nk) * kv;
+    // One that has slid all the way is the coarser one, and not a sum that comes near it.
+    if (part == 1 && w == 1) u = nu, v = nv;
+    else part *= w, u += part * (nu - float(i) * ku), v += part * (nv - float(k) * kv);
+    i = ni, k = nk;
+  }
+}
+
+scene::Patches packed(const Grid& g) {
+  scene::Patches out;
+  out.count = U(g.patches.size());
+  constexpr U kHead = 8;
+  std::vector<U>& w = out.words;
+  const U tiles = kHead + 3 * out.count, points = tiles + 5 * U(g.tiles.size());
+  w = {out.count, g.range.bases[0], g.range.bases[1], (g.range.closed[0] ? 1u : 0u) | (g.range.closed[1] ? 2u : 0u), g.shift, g.across, tiles, points};
+  w.reserve(points + 2 * g.points.size());
+  for (const Grid::Patch& p : g.patches) w.insert(w.end(), {p.level, p.a, p.b});
+  for (const Grid::Tile& t : g.tiles) {
+    // Each by its place in the words, so that nothing is multiplied to find it.
+    for (const U c : t.corner) w.push_back(points + 2 * c);
+    w.push_back(t.parts ? tiles + 5 * t.parts : 0);
+  }
+  for (const Grid::Point& p : g.points) w.push_back(std::bit_cast<U>(p.level)), w.push_back(std::bit_cast<U>(p.more));
+  out.hash = ir::blake3({reinterpret_cast<const std::uint8_t*>(w.data()), w.size() * sizeof(U)});
+  return out;
+}
+
+}  // namespace palladion::render::patches

@@ -32,9 +32,9 @@ PLD_IN double half(Both b) { return .5 * (b.hi - b.lo); }
 PLD_IN double greatest(Both b) { return __builtin_fmax(__builtin_fabs(b.lo), __builtin_fabs(b.hi)); }
 // Of a line, its range over each tile, and what it changes along the longest edges.
 PLD_IN void reach(const Both* l, const Block& b, D* lo, D* hi, F* d) {
-  const D u = load(b.u), v = load(b.v), at = (D)middle(l[0]) + u * middle(l[1]) + v * middle(l[2]);
-  const D open = half(l[0]) + size(u) * half(l[1]) + size(v) * half(l[2]);  // nought at an instant
   PLD_RANGES {
+    const D u = load(b.u[r]), v = load(b.v[r]), at = (D)middle(l[0]) + u * middle(l[1]) + v * middle(l[2]);
+    const D open = half(l[0]) + size(u) * half(l[1]) + size(v) * half(l[2]);  // nought at an instant
     const D by = load(b.hu[r]) * greatest(l[1]) + load(b.hv[r]) * greatest(l[2]) + open;
     lo[r] = at - by, hi[r] = at + by;
   }

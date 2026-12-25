@@ -342,6 +342,14 @@ struct Draw2 {
 /// Whether pictures are made for what paints it, which nobody needs where it shows nothing.
 inline bool needs_pictures(const Draw2& d) { return d.picture || d.field || d.form || d.edge || (d.gradient && d.gradient->grain.strength != 0); }
 
+/// The triangles of a formula surface by the picture (render/patches): patches of 16 x 16 cells, and the table by which their
+/// points slide, in the words that shaders/exprnodes/patches.slang reads.
+struct Patches {
+  std::uint32_t count = 0;
+  std::vector<std::uint32_t> words;
+  Hash hash;
+};
+
 /// An ExprIR surface evaluated on the GPU (KernelGeometry).
 struct Kernel {
   Hash kernel;
@@ -350,6 +358,11 @@ struct Kernel {
   std::vector<float> params;  // per shutter step, step-major
   std::uint32_t u_samples = 0, v_samples = 0;
   Vec4 domain{};  // u_min, u_max, v_min, v_max
+  /// It asked for triangles by the picture, with so many of the coarsest patches along u and v; else noughts. `patches` are they,
+  /// once a camera and a picture's size have been said (render/patches), and the samples are theirs, 17 and 17 for each patch.
+  /// Until then, and for who doesn't draw such, the samples are an even grid's.
+  std::array<std::uint32_t, 2> bases{};
+  std::shared_ptr<const Patches> patches;
 };
 
 /// A mesh whose points are data over time (package.fbs SampledMesh), at each shutter step.

@@ -239,6 +239,16 @@ TEST(Misses, ALengthAndASineOverItsAngleAreOneOperationEach) {
   EXPECT_LE(f[7], 1.1 * .1 * .1 / std::pow(2, 14) / 8 / 3);
 }
 
+TEST(Misses, AFormulaIsNotAskedPastTheEndOfItsRange) {
+  Builder b;
+  const E x = b.param(0);
+  const Program p = compiled(b, {log(x + .02).id});
+  MissTile t{0, 1 / 64., 0, 1, 1 / 16., 1 / 16.};
+  EXPECT_TRUE(std::isinf(bound_at(p, t)[0]));
+  t.inside = {0, 1, 0, 1};
+  EXPECT_LT(bound_at(p, t)[0], 1.3);  // the width of its range
+}
+
 TEST(Misses, ConstantsAndReadsAreTheInstants) {
   Builder b;
   const E x = sin(b.param(0) * b.read(1) + b.time()) * (b.read(0) + 1.0);
@@ -308,8 +318,8 @@ TEST(Misses, EveryBuildOfItsKernelsGivesTheSame) {
     base.more(want, a, b, {-2.5, -2}), k->more(got, a, b, {-2.5, -2}), same("more");
     Block t;
     for (int i = 0; i < kTiles; ++i) {
-      t.u[i] = some(rng), t.v[i] = some(rng), t.du[i] = float(small(rng)), t.dv[i] = float(small(rng));
-      for (int r = 0; r < kRanges; ++r) t.hu[r][i] = small(rng), t.hv[r][i] = small(rng);
+      t.du[i] = float(small(rng)), t.dv[i] = float(small(rng));
+      for (int r = 0; r < kRanges; ++r) t.u[r][i] = some(rng), t.v[r][i] = some(rng), t.hu[r][i] = small(rng), t.hv[r][i] = small(rng);
     }
     const Both line[3] = {{.1, .3}, {-2, -1.5}, {4, 4}};
     base.line(want, line, t), k->line(got, line, t), same("line");
