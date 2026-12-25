@@ -272,11 +272,12 @@ inline std::shared_ptr<const scene::FrameDescription> panels_for(const scene::Fr
     const double side = 2 * kFar * std::tan(double(l.angular_size) / 2) * std::sqrt(std::numbers::pi) / 2;  // as large to see
     l.kind = schema::LightKind::Rectangle, l.width = l.height = float(side), l.angular_size = 0;
     for (scene::LampValue& v : l.value.values) {
-      const auto& to = v.direction;
+      const double length = std::hypot(double(v.direction[0]), double(v.direction[1]), double(v.direction[2]));
+      const std::array<double, 3> to{v.direction[0] / length, v.direction[1] / length, v.direction[2] / length};
       const double flat = std::hypot(to[0], to[1]);
       const std::array<double, 3> x = flat > 1e-6 ? std::array{-to[1] / flat, to[0] / flat, 0.} : std::array{1., 0., 0.};
       const std::array<double, 3> y{to[1] * x[2] - to[2] * x[1], to[2] * x[0] - to[0] * x[2], to[0] * x[1] - to[1] * x[0]};
-      for (U a = 0; a < 3; ++a) v.place[a] = float(x[a]), v.place[4 + a] = float(y[a]), v.place[8 + a] = to[a], v.place[12 + a] = float(to[a] * kFar);
+      for (U a = 0; a < 3; ++a) v.place[a] = float(x[a]), v.place[4 + a] = float(y[a]), v.place[8 + a] = float(to[a]), v.place[12 + a] = float(to[a] * kFar);
       v.place[15] = 1;
       v.strength = float(v.strength * std::numbers::pi * kFar * kFar);
       v.direction = {};
