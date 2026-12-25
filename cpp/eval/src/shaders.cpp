@@ -366,6 +366,15 @@ std::vector<std::uint32_t> shaders_in_use(const S::Composition& comp) {
   return led_to(comp, from);
 }
 
+std::vector<std::uint32_t> values_of(const S::Composition& comp, std::uint32_t node) {
+  std::vector<std::uint32_t> out;
+  const auto& nodes = *comp.nodes();
+  if (node >= nodes.size() || !nodes.Get(node)->kind_as_Shader()) return out;
+  for (std::uint32_t i = node + 1; i < nodes.size(); ++i)  // parents precede children
+    if (nodes.Get(i)->parent() == std::int32_t(node) && nodes.Get(i)->kind_as_ShaderValue()) out.push_back(i);
+  return out;
+}
+
 std::vector<std::uint32_t> lamps_of(const S::Composition& comp, std::uint32_t node) {
   const auto* lamps = comp.nodes()->Get(node)->kind_as_Shader()->lamps();
   return lamps ? std::vector<std::uint32_t>(lamps->begin(), lamps->end()) : std::vector<std::uint32_t>();

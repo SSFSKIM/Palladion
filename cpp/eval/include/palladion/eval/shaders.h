@@ -31,6 +31,8 @@ std::vector<std::uint32_t> fields_of(const schema::Composition& composition, std
 
 /// Whether a surface wears a shader of this point (Surface.shader).
 constexpr bool on_surface(schema::ShaderPoint p) { return p == schema::ShaderPoint::SurfaceMaterial || p == schema::ShaderPoint::PaintedSurface; }
+/// The ShaderValue nodes that give Shader node `node` its fields' numbers, ascending; none of a node that is no Shader.
+std::vector<std::uint32_t> values_of(const schema::Composition& composition, std::uint32_t node);
 /// The Light nodes that Shader node `node` names (Shader.lamps), in its order.
 std::vector<std::uint32_t> lamps_of(const schema::Composition& composition, std::uint32_t node);
 

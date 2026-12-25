@@ -383,9 +383,19 @@ std::shared_ptr<Copied> Writer::copied(std::uint32_t i, const Rows3& rows) const
   const eval::NodePrep::CopiesPrep& c = *prep(rows.node).copies;
   auto out = std::make_shared<Copied>();
   out->child = prep(i).child;
-  constexpr std::array ids{P::BaseColor, P::Metalness, P::Roughness, P::Emission};
-  for (std::uint32_t k = 0; k < c.look_of.size(); ++k)
-    if (c.look_of[k].first == i) out->own[std::size_t(std::find(ids.begin(), ids.end(), c.look_of[k].second) - ids.begin())] = k, out->looks = rows.looks;
+  constexpr std::array ids{P::BaseColor, P::Metalness, P::Roughness, P::Emission, P::Opacity};
+  const std::int32_t shader = prep(i).shader;
+  for (std::uint32_t k = 0; k < c.look_of.size(); ++k) {
+    const auto [node, property] = c.look_of[k];
+    if (node == i) {
+      out->own[std::size_t(std::find(ids.begin(), ids.end(), property) - ids.begin())] = k, out->looks = rows.looks;
+    } else if (shader >= 0 && property == P::ShaderElement && prep(node).parent == shader) {
+      const auto [first, size] = o_.shaders->words(std::uint32_t(shader), node);
+      for (std::uint32_t x = 0; x < size; ++x) out->params.push_back({first + x, k, x});
+      out->looks = rows.looks;
+    }
+  }
+  std::ranges::sort(out->params, {}, &Copied::Param::word);
   return out;
 }
 
@@ -3426,6 +3436,7 @@ std::optional<Draw3> Writer::draw3d(const Scene& sc, std::uint32_t i) {
     d.translucent = d.translucent || m.alpha;
     if (m.alpha) d.material.base_color[3] = f32(n.opacity);  // held to 0 .. 1 once the image's is multiplied in
   }
+  d.translucent = d.translucent || p.lets_through;
   if (p.shader >= 0) {
     d.material.emission = {0, 0, 0};
     d.shader = material_at(*o_.shaders, std::uint32_t(p.shader), [&](std::uint32_t v, S::PropertyId, std::uint32_t x) {
@@ -3440,8 +3451,8 @@ std::optional<Draw3> Writer::draw3d(const Scene& sc, std::uint32_t i) {
     d.material.emission = {0, 0, 0};
   }
   d.double_sided = p.double_sided;
-  d.casts_shadows = p.casts_shadows && d.domain == S::RadiometricDomain::SceneReferred;
-  d.glass = d.translucent && d.domain == S::RadiometricDomain::SceneReferred && e_.never_opaque(i);
+  d.casts_shadows = p.casts_shadows && !p.lets_through && d.domain == S::RadiometricDomain::SceneReferred;
+  d.glass = d.translucent && d.domain == S::RadiometricDomain::SceneReferred && (p.lets_through || e_.never_opaque(i));
   return d;
 }
 
