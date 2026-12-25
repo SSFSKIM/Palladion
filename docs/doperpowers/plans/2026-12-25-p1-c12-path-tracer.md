@@ -47,4 +47,4 @@ Four mirrored rays a pixel in one sharp view, lamps in closed form, matte light 
 ## Later, with what it should bring
 - The sum kept on disk, so that a crash costs minutes and no hours: with `C12`'s store.
 - A stopping rule by the stated error and not by a count: quiet pixels end early; perhaps half the samples in the rooms.
-- Ray-tracing pipelines with reordering for incoherent paths: not measured; 1.3 to 2 times by others' reports.
+- Ray-tracing pipelines with reordering for incoherent paths: not measured here; a third less time in one report on an RTX 5090.
