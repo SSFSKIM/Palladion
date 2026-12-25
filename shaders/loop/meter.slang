@@ -28,6 +28,7 @@ struct Unused { float* tables; uint flags; };
 static const Unused g = { nullptr, 0u };
 float3 ocioViewTransform(uint view, float3 x) { return x; }
 #include "../regions/compose_step.slang"
+#include "palladion/light_colour.slang"
 
 static const float LIGHT_FROM = 16.0, LIGHT_STEPS = 128.0, FAR_FROM = 8.0, FAR_STEPS = 170.0;  // meter.h's
 uint code(float v, float from, float steps) {  // 0 for nothing, and for what is no number
@@ -39,7 +40,7 @@ uint code(float v, float from, float steps) {  // 0 for nothing, and for what is
 void csMeter(uint3 t : SV_DispatchThreadID) {
     if (t.x >= gMeter.width || t.y >= gPush.rows) return;
     const uint2 xy = uint2(t.x, gPush.row0 + t.y);
-    float3 light;
+    float3 light;  // in light's own primaries
     float distance = 0.0;
     if ((gMeter.flags & HAS_VIEW) != 0u) {
         const OverlayRec ov = unpackOverlay((gMeter.flags & HAS_OVERLAY) != 0u ? overlayRecord(gMeter.overlay, gMeter.overlayTiles, xy, gMeter.width) : uint4(0u));
@@ -48,12 +49,12 @@ void csMeter(uint3 t : SV_DispatchThreadID) {
         float3 s;
         contribution(view, xy, ov, ow, s);
         light = ow.xyz + s;
-        if (ov.a != 0.0 || any(ov.o != 0.0)) light = overlayOver(ov.o, ov.a, light, (gMeter.flags & ABOVE) != 0u);
+        if (ov.a != 0.0 || any(ov.o != 0.0)) light = toLight(overlayOver(ov.o, ov.a, fromLight(light), (gMeter.flags & ABOVE) != 0u));
         if (ov.a <= 0.5) distance = gMeter.distance.Load(int3(int2(xy), 0));
     } else {
-        light = gMeter.ow.Load(int3(int2(xy), 0)).rgb;
+        light = toLight(gMeter.ow.Load(int3(int2(xy), 0)).rgb);  // a picture that is drawn is linear sRGB
     }
-    const uint bright = code(dot(light, float3(0.2126, 0.7152, 0.0722)), LIGHT_FROM, LIGHT_STEPS), away = code(distance, FAR_FROM, FAR_STEPS);
+    const uint bright = code(lightLuminance(light), LIGHT_FROM, LIGHT_STEPS), away = code(distance, FAR_FROM, FAR_STEPS);
     const uint3 bytes = uint3(bright >> 4, (bright & 15u) << 4 | away >> 8, away & 255u);
     gMeter.output[xy] = float4(srgbDecode(float3(bytes) / 255.0), 1.0);
 }
