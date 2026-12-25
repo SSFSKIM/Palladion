@@ -493,7 +493,7 @@ TEST(SceneLayers, WhatStandsBesideAnotherIsDrawnAsWithoutThem) {
     }
   }
   EXPECT_GT(some, 50u);
-  EXPECT_GT(beside, 200u);
+  EXPECT_GT(beside, 200u / (kSanitized ? 4 : 1));  // fewer scenes in the reduced corpus
 }
 
 }  // namespace
