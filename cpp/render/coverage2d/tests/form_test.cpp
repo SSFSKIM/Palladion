@@ -4,6 +4,8 @@
 
 #include <random>
 
+#include "palladion/render/coverage2d/maps.h"
+#include "palladion/scene/pictures.h"
 #include "rest_scenes.h"
 
 namespace palladion::render::coverage2d {
@@ -380,7 +382,7 @@ TEST(Form, WhatIsFlatShadesByWhatItCovers) {
       q.rise = q.lies ? 3 + 16 * unit() : 62 + 14 * unit();
       const double a = 6 * unit(), g = .7 + unit();
       const scene::Affine2d own{.5, 0, .1, .5, 3, -2}, place{g * std::cos(a), g * std::sin(a), -g * std::sin(a), g * std::cos(a), 40 + 80 * unit(), 30 + 60 * unit()};
-      q.whole = scene::after(place, own);
+      q.whole = after(place, own);
       for (double& v : q.box) v *= 2;
       for (double& v : q.sigma) v *= 2;
       scene::Draw2 box = bare();
