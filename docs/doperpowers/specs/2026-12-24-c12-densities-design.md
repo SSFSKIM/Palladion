@@ -38,6 +38,29 @@ Each has a space of its own in which it is simple, and an ordinary 3D transform 
 
 How much shows is stated for a line of sight through the middle, whatever the size and stretch. A haze is stated by the distance at which half of a thing is gone.
 
+### Exactly
+
+What a renderer that sums by small steps has to draw (written 2026-12-25 for `exact-3d` and `C9-reference-hardening`; the engine's own shortcuts are at the end). `(x, y, z)` is a place in the node's own space, `a` the `core`, `smooth(u) = u² (3 − 2u)` for `u` held to 0..1.
+
+| | How much there is at a place | The line it is stated for, and the sum `M` along it |
+|---|---|---|
+| Ball | `(1 − r²)²`, `r < 1` | any through the middle; `16/15` |
+| Halo | `1 / (r² + a²) · ((1 − r²) / (1 + a²))³`, `r < 1` | any through the middle |
+| Cone | `(1 − v²)² / ρ² · (1 − z²)³`, `ρ = a + (1 − a) z`, `v = √(x² + y²) / ρ < 1`, `0 < z < 1` | across the axis at `z = 1/2`; `16/15 · 2 / (1 + a) · 27/64` |
+| Shaft | `smooth((1 − abs x) / a) · smooth((1 − abs y) / a) · (1 − z²)³`, `0 < z < 1` | along x or along y through the axis at `z = 1/2`; `(2 − a) · 27/64` |
+| Haze | 1; with a `height` `exp(−max(h, 0) / height)`, `h` the metres above the node's place along the direction of its local +Z | a metre |
+
+- *Its share* of a stretch of a line of sight is the sum over that stretch divided by `M`, with lengths measured in the node's own space. So every line through the middle of a flattened Ball gets the whole amount, from whichever side one looks. A Cone and a Shaft start hard at `z = 0`, where the lamp or the window is.
+- *A Haze's metres and its `height` are the world's,* however the node is scaled; only where it stands and which way is up are the node's.
+- *A mist's optical depth* is `share · Strength · −ln(1 − min(Opacity, .9999))`; a Haze's `Strength · Opacity` for each metre, so its Opacity is no cover. An Opacity of 1 is therefore a depth of 9.2 through the middle and not a wall.
+- *Mists at one place mix along the line:* each sends its colour by its own rate there, and all are dimmed by all that lies before that place. Light is dimmed at each place by the mist before it, and dims no mist and no scene light.
+- *Scene light* adds `colour · share · Strength · Opacity`.
+- *Shown light* has the part `c = colour · share · Strength · Opacity` before the thing that is seen, dimmed by the mist before each place and held to 1; over what is seen there, developed first if it is scene light, comes `1 − (1 − below) (1 − c)`, by channel and in linear values, for each such light in turn. The share is that of the whole way from the eye to the thing, and is not cut on the way: `c` is a definition for the eye and no matter in the air. The form that holds under cutting, `1 − (1 − c)^share`, was looked at and is not taken: a channel that is full, as red is in a plain red or orange, would then be full at every share, and a soft glow would be a disc with an edge.
+- *A stack of surfaces* is this page's first sentence: each, by its own opacity, is seen through all that lies before it. A line of sight begins at the eye, not at the near distance, and over the bare background it ends at the camera's `far`, measured as depth is, along the view.
+- *A mirrored or refracted ray* meets densities as the eye does. A lamp's ray and the fill's darkening don't.
+
+*What the engine does more simply,* in codes of 255: the mist before a layer is asked at two places of it, exact for one density and .02 to .2 rms for up to six crossing ones (.7 at a depth of 5); everything is drawn as wide as itself and a pixel together, no thinner than 1.6 pixels, and a Cone and a Shaft begin over 1.6 pixels, which stands for the mean over the pixel; a lit thing behind a shown light of one hue, seen through glass, takes its luminance for all three channels. Mirrored rays leave densities out so far.
+
 **Several at one place.** Each asks, at two places of what is seen of it, how much mist lies before it. Light asks the mist alone, since light dims nothing. So lamps in a haze cost one question each, however many they are.
 
 ## How it is made
