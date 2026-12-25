@@ -66,9 +66,9 @@ inline constexpr char kSkyLight[] = "engine.sky_light";
 struct Quality {
   std::uint32_t lines, shared, own;
 };
-inline constexpr Quality kQualities[] = {{1080, 4, 16}, {1080, 4, 32}, {0, 4, 16}, {540, 4, 16}, {1080, 8, 64}, {1080, 2, 16}, {1080, 8, 256}, {1080, 16, 256}, {1080, 32, 256}, {540, 8, 256}, {540, 16, 256}, {720, 8, 256}, {540, 32, 256}, {360, 16, 256}};
+inline constexpr Quality kQualities[] = {{1080, 4, 16}, {1080, 4, 32}, {0, 4, 16}, {540, 4, 16}, {1080, 8, 64}};
 /// A key view serves the many frames about it, and is worth more rays than what a frame asks for itself.
-inline constexpr Quality kKeyQuality = kQualities[6];
+inline constexpr Quality kKeyQuality = kQualities[4];
 std::string group_of(const Quality&);  // "1080.4.16"
 /// What the key views' sides are divided by under a preset.
 std::uint32_t divide_of(const graph::ResolvedPreset&);

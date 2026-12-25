@@ -12,7 +12,7 @@
 
 namespace palladion::render::sky {
 
-inline constexpr std::uint32_t kPoints = 256, kBoxes = 512, kMoments = rays::kMoments, kMostKeys = 2;
+inline constexpr std::uint32_t kPoints = 256, kMostBoxes = 1024, kMoments = rays::kMoments, kMostKeys = 2;
 inline constexpr std::uint32_t kParts = 4, kFront = 8, kLoose = 16;  // Frame::flags
 inline constexpr std::uint32_t kNowBy = 2;  // of a key view's pixels, see-through surfaces ask at every second each way
 
@@ -46,18 +46,19 @@ struct Frame {
   view3d::SurfaceCamera camera;
   std::uint32_t rays, own, mask, room, list, keys, boxes, draws;
   float reach, weight;
-  std::uint32_t through, flags, by, carry, apart, then;
+  std::uint32_t through, flags, by, carry, apart, then, box, pad[3];
   KeyPlace key[kMostKeys], now;
-  MoverBox box[3 * kBoxes];  // in the frame, and in its key views
   SkyPoint point[kPoints];
 };
-static_assert(sizeof(Frame) == 128 + 384 + 3 * 64 * kBoxes + 8192);
+static_assert(sizeof(Frame) == 144 + 384 + 8192);
 
 /// The shutter's moments that a view of `step`, of `steps`, shows; or all.
 std::uint32_t moments_of(std::uint32_t step, std::uint32_t steps, bool whole);
-/// What moves between a frame's key views, as boxes in the frame's space: at a step of the frame, and in the first and the
-/// second of them. No more than kBoxes: past that, those near one another in one. How many, in `box`.
-std::uint32_t put_boxes(const scene::FrameDescription&, std::uint32_t step, std::span<MoverBox> box);
+/// What moves between a frame's key views, as boxes in the frame's space: all of them as they stand at a step of the frame, and
+/// then in the first and in the second of the key views. Past kMostBoxes those near one another are in one.
+std::vector<MoverBox> boxes_of(const scene::FrameDescription&, std::uint32_t step);
+/// The most there can be, for the three times.
+std::size_t most_boxes(const scene::FrameDescription&);
 /// By draw, for each key view one after another, where the draws' places at a step of the frame are in it.
 std::vector<Carried> carried(const scene::FrameDescription&, std::uint32_t step);
 /// Those of its copies that have other places in a key view: what Carried::copied counts, and whose rows they are. The addresses are left out.

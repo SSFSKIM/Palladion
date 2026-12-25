@@ -1,4 +1,3 @@
-#include <cstdlib>
 #include <algorithm>
 #include <array>
 #include <cmath>
@@ -271,7 +270,7 @@ bool carries(const Node& n, const scene::Scene3& s) {
 std::size_t frame_bytes(const Node& n, const view3d::FrameData& view) {
   const auto& s = *view.source->scene3;
   const std::size_t chunks = form_of(n) == Form::Key ? 0 : even(view3d::chunk_draws(view).size());
-  return sizeof(Frame) + 4 * chunks + (carries(n, s) ? 48 * s.draw_count : 0) + (thens(n) ? sizeof(Carried) * n.inputs[Keys].size() * s.draw_count : 0) + (n.params[kThrough].hash != ir::Hash{} ? taken_by(s).bytes() : 0);
+  return sizeof(Frame) + 4 * chunks + (carries(n, s) ? 48 * s.draw_count : 0) + (thens(n) ? sizeof(Carried) * n.inputs[Keys].size() * s.draw_count + sizeof(MoverBox) * most_boxes(*view.source) : 0) + (n.params[kThrough].hash != ir::Hash{} ? taken_by(s).bytes() : 0);
 }
 
 namespace {
@@ -310,15 +309,14 @@ void put_keys(const scene::Around& a, U w, U h, Frame& f) {
   f.keys = U(a.keys.size()), f.weight = a.weight;
   for (U k = 0; k < f.keys; ++k) f.key[k] = key_place(a.keys[k], w, h);
 }
-// What a frame's view of `step` reads beside its camera, the rooms and the points: all that its key covers by kValues.
-// `keys`: it reads key views, and so what moves between them.
+// What a frame's view of `step` reads beside its camera, the rooms and the points: all that its key covers by kValues,
+// with the boxes of what moves (boxes_of) and where things are in the key views (carried, copied_there).
 void put_values(const scene::FrameDescription& d, U step, bool whole, bool front, bool keys, Frame& f) {
   const scene::Around& a = *d.around;
   f.mask = moments_of(step, U(scene::scene3_steps(d)), whole);
   f.reach = a.reach;
   f.flags = front ? kFront : 0;
   if (!keys) return;
-  f.boxes = put_boxes(d, step, f.box);
   if (std::ranges::any_of(a.moving, [&](const auto& m) { return m.now.draw != scene::KeyView::kNotThere && d.scene3->draw(m.now.draw).copied; })) f.flags |= kLoose;
 }
 
@@ -496,6 +494,10 @@ void put_frame(const CpuContext& c, const Quality& quality) {
     shadows::put_carries(*d.scene3, step, n.params[kFrom].u, reinterpret_cast<std::byte*>(after.data() + f.carry));
   }
   if (thens(n)) {
+    const auto boxes = boxes_of(d, step);
+    f.boxes = U(boxes.size() / 3), f.box = U(after.size());
+    after.resize(after.size() + boxes.size() * sizeof(MoverBox) / 4);
+    if (!boxes.empty()) std::memcpy(after.data() + f.box, boxes.data(), boxes.size() * sizeof(MoverBox));
     const auto there = carried(d, step);
     f.then = U(after.size());
     after.resize(after.size() + there.size() * sizeof(Carried) / 4);
@@ -570,15 +572,17 @@ std::optional<NodeRef> Lit::add(GraphBuilder& b, NodeRef surfaces, U step, bool 
     Frame f{};
     const bool keys = of_frame && !alone && !keys_.empty();
     put_values(*d_, step, whole, alone, keys, f);
-    std::vector<Carried> there;
-    std::vector<CopiedThere> of_copies;
-    if (keys) put_keys(*d_->around, (settings_.output_width + divide_ - 1) / divide_, (settings_.output_height + divide_ - 1) / divide_, f), there = carried(*d_, step);
-    if (keys)
-      for (const CopiedIn& c : copied_there(*d_, step)) of_copies.push_back(c.there);
-    std::vector<std::uint8_t> bytes(sizeof f + there.size() * sizeof(Carried) + of_copies.size() * sizeof(CopiedThere));
-    std::memcpy(bytes.data(), &f, sizeof f);
-    if (!there.empty()) std::memcpy(bytes.data() + sizeof f, there.data(), there.size() * sizeof(Carried));
-    if (!of_copies.empty()) std::memcpy(bytes.data() + sizeof f + there.size() * sizeof(Carried), of_copies.data(), of_copies.size() * sizeof(CopiedThere));
+    std::vector<std::uint8_t> bytes;
+    const auto take = [&](const auto& of) {
+      const auto* at = reinterpret_cast<const std::uint8_t*>(of.data());
+      bytes.insert(bytes.end(), at, at + of.size() * sizeof of[0]);
+    };
+    if (keys) put_keys(*d_->around, (settings_.output_width + divide_ - 1) / divide_, (settings_.output_height + divide_ - 1) / divide_, f);
+    take(std::span(&f, 1));
+    if (keys) {
+      take(boxes_of(*d_, step)), take(carried(*d_, step));
+      for (const CopiedIn& c : copied_there(*d_, step)) take(std::span(&c.there, 1));
+    }
     return Value::of(hash_of(bytes.data(), bytes.size()));
   };
   // See-through surfaces, the first view's or a node of its own.
@@ -780,7 +784,7 @@ void register_sky(Registry& r) {
       x.cpu = [quality](const CpuContext& c) { put_frame(c, quality); };
       require(r.add_implementation(std::move(i), &error));
     }
-    require(r.prefer(id, gpu::DeviceClass::VulkanCore, {key && std::getenv("KEYQ") ? std::string(std::getenv("KEYQ")) : group_of(key ? kKeyQuality : kQualities[0])}, &error));
+    require(r.prefer(id, gpu::DeviceClass::VulkanCore, {group_of(key ? kKeyQuality : kQualities[0])}, &error));
   }
 }
 
