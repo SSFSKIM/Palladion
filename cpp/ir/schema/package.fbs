@@ -86,7 +86,8 @@ enum PropertyId : ushort {
                       // LinearGradient's first end (its radius is not read), a RadialGradient's focal circle
   GradientTo = 34,    // 3: the same of coordinate 1: the second end, or the end circle
   ColorByShare = 35,  // 1: of a Surface with a ColorBy, how much of its colour is that and not BaseColor. Base 1
-  Power = 36,         // 1: lumens of a Rectangle light, all of it whatever its size, both sides' together if it has two
+  Power = 36,         // 1: lumens of a Rectangle light, all of it whatever its size, both sides' together if it has two; and
+                      // of a Ball, all that it would give without a cone
   HorizonColor = 37,  // 3: linear, a Sky's at the horizon
   GroundColor = 38,   // 3: linear, a Sky's from below it
   LayerOpacity = 39,  // 1: fades the picture of what the node and its subtree draw, as one, where Opacity fades every
@@ -128,7 +129,22 @@ enum PropertyId : ushort {
   Grain = 60,        // 1: how far a grain breaks up an Edge, or the ways between a gradient's colours, from 0 to 1
   SampleTime = 61,    // 1: of a SampledField, the seconds along its samples, the first at 0. Unread where it has none
   Strength = 62,      // 1: of a Density, how much of it there is (Density says of what). Base 1; below 0 counts as 0
-  MotionBlur = 63,    // 1: the share of the shutter, about its middle, that the node is seen for: 1 as filmed, 0 sharp. What
+  // Of a FrameFinish (which says what they are); every one but BloomFrom, ContrastAround and Exposure is held to 0 and more.
+  Bloom = 63,         // 1: the share of the light that a lens scatters, at most 1. Base 0
+  BloomFrom = 64,     // 1: the light above which it does, white being 1; 0, and below, is all light. Base 1
+  Halation = 65,      // 1: how much of the light above white comes back red through the film. Base 0
+  Contrast = 66,      // 1: a power of the light about ContrastAround. Base 1
+  ContrastAround = 67, // 1: the light that keeps its place under it, over 0. Base 0.18
+  Saturation = 68,    // 1: base 1
+  TintDarks = 69,     // 3: added to the dark part, sRGB-encoded; of either sign. Base 0
+  TintLights = 70,    // 3: added to the light part. Base 0
+  FilmGrain = 71,     // 1: the film's grain, its deviation in encoded values. Base 0
+  Exposure = 72,      // 1: stops, by which all light is multiplied. Base 0
+  LampRadius = 73,    // 1: of a Ball, in metres. 0 is a point. Below 0 counts as 0
+  ConeAngle = 74,     // 1: of a Ball, the whole opening, rim to rim, of the cone that its light is held to, in radians, from 0,
+                      // no light, to 2 pi, every way, and held to these. Base 2 pi
+  ConeSoftness = 75,  // 1: of a Ball, the share of that opening over which the light falls off to the rim, held to [0, 1]
+  MotionBlur = 76,    // 1: the share of the shutter, about its middle, that the node is seen for: 1 as filmed, 0 sharp. What
                       // it sends is still the whole shutter's: only the way is shorter. Base 1; held between 0 and 1.
 }
 
@@ -1173,6 +1189,30 @@ table Camera {
   frame_distance:double = 20 (id: 1);
 }
 
+/// What the camera's lens, its film and the developing do to the whole picture (docs/doperpowers/specs/
+/// 2026-12-23-c4-one-camera-design.md, "The finish in a package"): its numbers are its properties Bloom to Exposure, and it
+/// states no other. It draws nothing. A composition has one at most, which Composition.finish names, a root or directly
+/// under the root of all; it holds nothing (FINISH_INVALID).
+///
+/// Its values are those at the frame's own instant, whatever the shutter, and those at the middle of the shutter in a frame
+/// with a layer in the world, as all else there. In this order: Exposure, on the light of 3D before its look and on what is
+/// drawn, the background with it, as light; bloom and halation; contrast, saturation and the tints; Composition.effects; the
+/// grain. All but what is fixed to the frame, which is laid over the finished picture (`over`).
+table FrameFinish {
+  /// The nodes whose flat drawings, with those under them, are fixed to the frame, in order, each once: outside the view
+  /// group and no other's child. Those that are painted after all that isn't lie over the finished picture, and the rest
+  /// under it. Each blends by Normal or Plus (FINISH_UNSUPPORTED). So does a layer while the entry of its that holds is
+  /// Stands.Fixed, and it is not named here.
+  over:[uint] (id: 0);
+}
+
+/// Some of a composition's things: nodes by their index, each with all that is below it. Those of `only`, or where that is
+/// absent all there are, but for those of `but`. Neither is empty where it is present.
+table Things {
+  only:[uint] (id: 0);
+  but:[uint] (id: 1);
+}
+
 /// A field of another kind than the light's holds its default.
 table Light {
   kind:LightKind (id: 0);
@@ -1181,7 +1221,7 @@ table Light {
   width:double (id: 2);                 // Rectangle: metres
   height:double (id: 3);
   two_sided:bool (id: 4);               // Rectangle: it shines along its local +Z too, with half of Power each way
-  /// Directional, Rectangle: what it lights has shadows. Environment, Sky: what stands in its way darkens it, as it does
+  /// Directional, Rectangle, Ball: what it lights has shadows. Environment, Sky: what stands in its way darkens it, as it does
   /// in any case beside a Fill, which holds true.
   casts_shadows:bool = true (id: 5);
   /// Fill: its light is what the composition's surfaces send on of what its suns and rectangles give at that instant,
@@ -1196,6 +1236,14 @@ table Light {
   /// gives, all lands on them where it stands within that, and from twice as far only what their size there would have.
   middle:Vec3 (id: 9);
   reach:double (id: 10);
+  /// Ball: a node, by its index, that the lamp stands in, as in its bulb or its shade. The surfaces of it and of all that is
+  /// below it are not in the way of this lamp's light. Nobody's: 0xFFFFFFFF.
+  stands_in:uint = 4294967295 (id: 11);
+  /// Directional, Rectangle, Ball: what its light reaches, the matte part and the mirrored. Absent: everything.
+  lights:Things (id: 12);
+  /// The same: what stands in the way of its light, of what casts shadows at all. Absent: what `lights` says, so what the
+  /// lamp doesn't light throws no shadow of it either. Without members: everything. What it `stands_in` never does.
+  casts:Things (id: 13);
 }
 
 /// What lies in the air of a 3D scene and has no surface: light, which adds its LightColor to whatever is seen through it, or
@@ -1389,7 +1437,7 @@ union NodeKind {
   Tracker, Glyph, GradientStop, StopList, LinearGradient, RadialGradient, SoftPicture, ImagePaint,
   Shader, ShaderValue, Table, FieldPaint, FieldSet, Form, FormLamp, FormPaint, FormLight, RestMesh,
   Edge, EdgePlace, Copies, SampledField,
-  Density,
+  Density, FrameFinish,
   Lines,
 }
 
@@ -1962,6 +2010,8 @@ table Composition {
   effects:[uint] (id: 14);
   /// What the scene's Column leaves read, by their `index`.
   column_reads:[ColumnRead] (id: 15);
+  /// The scene's FrameFinish node; 0xFFFFFFFF for none.
+  finish:uint = 4294967295 (id: 16);
 }
 
 /// A resource of the package. Its bytes live in the container; `hash` is their

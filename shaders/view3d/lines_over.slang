@@ -1,103 +1,132 @@
-// The picture of a view's lines (lines_draw.slang) laid over what lies behind them. A place of the pixel sees a line for a share
-// of the time, and different places for different shares: with the mean share and the largest the pixel is put together from
-// values that are developed one by one and then added by their areas (I4). So a bright line neither frays at rest nor
-// greys in motion.
+// The picture of a view's lines (lines_draw.slang) laid over what lies behind them, at a sample. A line is narrower than the
+// samples lie apart, so each of them gets the same: what the pixel's whole square sees of it. What a sample keeps is root I4's,
+// means of its own whose light the composite develops: the light goes there as light, with the cover at which it was sent (C),
+// and that is the part of the pixel that the line touches in the whole shutter. So a bright line neither frays at rest nor
+// greys in motion, though each of the shutter's steps knows of the others only how the line moves in its own.
 //
-// Where the picture is one of a shutter's steps the shares are of the whole shutter. A place that sees a line that moves in this
-// step alone shows here all that the line does to it, as much more as there are steps, and the steps' mean is right; of many
-// lines that pass a place one after another it is too bright. Before something lit, whose light the composite adds up over the
-// steps, a line that moves gives its own to that: its smear is even within a pixel.
-//
-// With gRes, viewAir() and developed().
+// With gRes, viewAir() and overItsOwn().
 #pragma once
 struct LinesSeen {      // cpp's abi.h
-    DescriptorHandle<RWTexture2D<float4>> light[2], more[2];  // of the lines that are light, and of those that are shown as they are
-    uint pictures, steps;  // a bit for each that there is; of the shutter
+    DescriptorHandle<Texture2D<float4>> light[2], more[2];  // of the lines that are light, and of those that are shown as they are
+    uint pictures, pad;  // a bit for each that there is
 };
 struct LineSpot {
-    float3 light;  // of all that the pixel gets: light, or what is shown
+    float3 light;  // of all that the pixel gets in this step: light, or what is shown
     float cover;   // how much it hides of what lies behind, of the pixel and the time
-    float area;    // of the pixel, for the time
-    float share, most;  // of the time that the places it touches see it for, the mean and the largest
-    float moves;        // how much of it can stay light
-    float times;        // the most that a place shows of it here, which other steps then lack
+    float area;    // of the pixel, what it touches in the whole shutter
+    float much;    // how much of it is in this step, of what each would have if all had the same
+    float high;    // how much longer than the mean the places see it that see it longest
+    float away;    // its distance along the view
     float z;       // the raster's depth
 };
 LineSpot lineAt(uint which, int2 p) {
     LineSpot o = (LineSpot)0;
     LinesSeen* seen = (LinesSeen*)gRes.lines;
     if (seen == nullptr || (seen->pictures >> which & 1u) == 0u) return o;
-    const float4 m = seen->more[which].Load(p);
+    const float4 m = seen->more[which].Load(int3(p, 0));
     if (m.a <= 0.0) return o;
-    const float4 l = seen->light[which].Load(p);
-    const float over = 1.0 / max(m.a, 1.0);
-    o.light = l.rgb * over, o.cover = min(l.a * over, 1.0), o.area = min(m.a, 1.0);
-    o.share = clamp(m.x / m.a, 1e-3, 1.0), o.most = clamp(m.y / m.a, o.share, 1.0);
-    if (seen->steps > 1u) o.moves = saturate(m.y / m.a), o.most = o.share;
-    o.times = min(float(seen->steps), 1.0 / o.share);
+    const float4 l = seen->light[which].Load(int3(p, 0));
+    o.light = l.rgb, o.cover = min(l.a, 1.0), o.area = min(m.a, 1.0);
+    o.high = clamp(m.x / m.a, 1.0, 2.0), o.much = max(m.y / m.a, 1e-3);
     AirHead* air = viewAir();
-    const float d = max(m.z / m.a, 1e-6);
-    o.z = air->depth.x + (air->perspective != 0u ? air->depth.y / d : air->depth.y * d);
+    o.away = max(m.z / m.a, 1e-6);
+    o.z = air->depth.x + (air->perspective != 0u ? air->depth.y / o.away : air->depth.y * o.away);
     return o;
 }
-// Light L, which hides the share w of what is behind it, over the light S, which has the part W, and beside it O, shown as it is.
-float3 linePlace(uint look, float3 O, float W, float3 S, float3 L, float w) {
-    const float3 o = O * (1.0 - w), s = S * (1.0 - w) + L;
-    const float all = saturate(W * (1.0 - w) + w);
-    if (all >= 1.0) return developed(look, s);
-    const float3 k = saturate(o / (1.0 - all));
-    return o + (1.0 - k) * developed(look, s) + (all > 0.0 ? k * all * developed(look, s / all) : float3(0.0));
+// The samples that see it: those whose solid surface doesn't lie before it. They have between them all that the pixel has.
+uint lineSamples(inout LineSpot l, int2 p) {
+    uint those = 0u;
+    [ForceUnroll] for (uint s = 0; s < 4; ++s) those |= loadMS(gRes.opaqueDepth, p, int(s)) <= l.z ? 1u << s : 0u;
+    if (those == 0u || those == 15u) return 15u;  // a thing that moves may hide it here and not where the line was looked for
+    const float up = 4.0 / float(countbits(those));
+    l.light *= up, l.cover = min(l.cover * up, 1.0), l.area = min(l.area * up, 1.0);
+    return those;
 }
-// The light of the pixel's places where the line is, developed: the mean over them. What is behind as above.
-float3 lineMean(LineSpot l, float3 O, float W, float3 S, out float area) {
-    const uint look = viewAir()->look;
-    float share = l.share, high = min(l.most / l.share, 2.0);  // a mean under half of the largest is a part of a ramp
-    area = l.area / share;
-    float3 L = l.light / l.area * share;
-    if (area > l.times) {  // more than one of them there
-        const float many = area / l.times;
-        L *= many, share = min(share * many, 1.0), high = lerp(1.0, high, 1.0 / many), area = l.times;
+// A place's light s with its C: how much of it the picture lacks, by x / (1 + x) for the look, which is not known here.
+float lookTakes(float s, float c) { return s > 0.0 ? s * s * s / (c + s * s) : 0.0; }
+float lookGives(float s, float c) { return s > 0.0 ? c * s / (c + s * s) : 0.0; }
+// Over one sample's words.
+void lineOn(uint which, LineSpot l, int2 p, inout uint4 w) {
+    const float2 last = unpackHalf2(w.w);
+    float3 O = float3(unpackHalf2(w.x), unpackHalf2(w.y).x), S = float3(unpackHalf2(w.z), last.x);
+    float W = unpackHalf2(w.y).y;
+    const float4 before = float4(O, W);
+    const float behind = luminanceOfLight(S), sentBehind = last.y > 0.0 ? last.y : W * behind;
+    float3 shown = float3(0), light = l.light;
+    float weight = l.cover, sent = 0.0;
+    if (which == 1u) {
+        shown = l.light, light = float3(0), weight = 0.0;
+        AirHead* air = viewAir();
+        if (air->layers != 0u) {  // what stands in the air is seen through it
+            const AirSum a = airSum(air, float2(p) + 0.5, l.away);
+            light = l.cover * (a.light + a.adds), weight = l.cover * a.weight, sent = a.open;
+            shown = shown * a.left + l.cover * a.plain;
+            shown = l.cover * (1.0 - a.hides) + shown * a.hides;
+        }
+    } else {
+        sent = 1.0;
     }
-    const float w = share * l.cover / l.area;
-    const float ramps = saturate(2.0 * (1.0 - 1.0 / high));  // of what it touches, the share where it comes and goes; the rest sees the most of it
-    if (ramps < 0.02) return linePlace(look, O, W, S, L, w);
-    const float3 flat = linePlace(look, O, W, S, L * high, min(w * high, 1.0));
-    const float a = high * 0.2113, b = high * 0.7887;
-    return (1.0 - ramps) * flat + 0.5 * ramps * (linePlace(look, O, W, S, L * a, w * a) + linePlace(look, O, W, S, L * b, min(w * b, 1.0)));
+    const float own = luminanceOfLight(light);
+    // As the whole shutter has it, at the places that it touches and at the others.
+    const float all = l.much * l.area, hides = min(l.cover / all, 1.0), adds = own / all;
+    const float ramps = saturate(2.0 - 2.0 / l.high);  // of what it touches, the share where it comes and goes; the rest sees the most of it
+    const float3 times = l.high * float3(1.0, 0.2113, 0.7887), parts = float3(1.0 - ramps, 0.5 * ramps, 0.5 * ramps);
+    float gives = 0.0, takes = 0.0;
+    [ForceUnroll] for (uint i = 0; i < 3; ++i) {
+        const float left = 1.0 - min(hides * times[i], 1.0), more = adds * times[i];
+        const float s = left * behind + more, c = left * sentBehind + sent * more;
+        gives += parts[i] * lookGives(s, c), takes += parts[i] * lookTakes(s, c);
+    }
+    gives = lerp(lookGives(behind, sentBehind), gives, l.area), takes = lerp(lookTakes(behind, sentBehind), takes, l.area);
+    const float sum = gives + takes;  // of its light; and the cover from which that gives the same picture
+    const float C = takes > 1e-20 ? min(gives / takes * sum, 1.0) * sum : sum;
+    float to = max(sentBehind + l.much * (C - sentBehind), 0.0);
+    O = (1.0 - l.cover) * O, W = (1.0 - l.cover) * W + weight, S = (1.0 - l.cover) * S + light;
+    if (which == 1u) {
+        // One that hides nothing lies over the rest as `screen` does.
+        const float3 left = 1.0 - saturate(shown - l.cover);
+        const float dim = dot(left, float3(1.0 / 3.0));  // light keeps its colour
+        O = shown + left * O, W *= dim, S *= dim, to *= dim * dim;
+        overItsOwn(S, to, before, float4(O, W));
+    }
+    w = uint4(packHalf2(O.r, O.g), packHalf2(O.b, W), packHalf2(S.r, S.g), packHalf2(S.b, to));
 }
-void lineOver(uint which, LineSpot l, inout uint4 words[4]) {
+void lineOver(uint which, LineSpot l, int2 p, inout uint4 words[4]) {
     if (l.area <= 0.0) return;
+    const uint those = lineSamples(l, p);
     uint4 before = uint4(0), after = uint4(0);
     bool done = false;
     [ForceUnroll] for (uint i = 0; i < 4; ++i) {
-        const uint4 w = words[i];
-        if (!done || any(before != w)) {  // most often all four are one
-            float3 O = float3(unpackHalf2(w.x), unpackHalf2(w.y).x), S = float3(unpackHalf2(w.z), unpackHalf2(w.w).x);
-            float W = unpackHalf2(w.y).y;
-            if (which == 0u) {
-                const float stays = l.moves * W, w = stays * l.cover;
-                if (stays < 1.0) {
-                    float area;
-                    const float3 mean = lineMean(l, O, W, S, area);
-                    area *= 1.0 - stays;
-                    O = (1.0 - area) * O + area * mean, W *= 1.0 - area, S *= 1.0 - area;
-                }
-                O *= 1.0 - w, W = W * (1.0 - w) + w, S = S * (1.0 - w) + stays * l.light;
-            } else {
-                // One that hides nothing lies over the rest as `screen` does.
-                const float3 left = (1.0 - l.cover) * (1.0 - saturate(l.light - l.cover));
-                const float dim = dot(left, float3(1.0 / 3.0));  // light keeps its colour
-                O = l.light + left * O, W *= dim, S *= dim;
-            }
-            before = w, after = uint4(packHalf2(O.r, O.g), packHalf2(O.b, W), packHalf2(S.r, S.g), packHalf2(S.b, 0.0)), done = true;
-        }
+        if ((those >> i & 1u) == 0u) continue;
+        if (!done || any(before != words[i])) before = after = words[i], done = true, lineOn(which, l, p, after);  // most often all four are one
         words[i] = after;
     }
 }
-// Its light as it is shown and its opacity, for a list of things that are seen through.
-float4 lineAlone(uint which, LineSpot l) {
-    if (which == 1u) return float4(l.light, l.cover);
-    float area;
-    const float3 mean = lineMean(l, float3(0.0), 0.0, float3(0.0), area);
-    return float4(area * mean, l.cover);
+
+// A list's layers from the front, and the lines among them. What lies before a line is a stack of its own, which ends in what
+// the line and all behind it come to.
+struct LineWalk {
+    LineSpot line[2];  // the nearer first
+    uint which[2];
+    Acc over[2];
+    uint count, met;
+};
+static LineWalk gWalk;
+void walkFrom(int2 p, uint s) {
+    gWalk.count = gWalk.met = 0u;
+    [ForceUnroll] for (uint k = 0; k < 2; ++k) {
+        LineSpot l = lineAt(k, p);
+        if (l.area <= 0.0 || (lineSamples(l, p) >> s & 1u) == 0u) continue;
+        const bool first = gWalk.count == 1u && l.z > gWalk.line[0].z;
+        if (first) gWalk.line[1] = gWalk.line[0], gWalk.which[1] = gWalk.which[0];
+        const uint at = first ? 0u : gWalk.count;
+        gWalk.line[at] = l, gWalk.which[at] = k, ++gWalk.count;
+    }
+}
+void walkTo(inout Acc acc, float z) {
+    while (gWalk.met < gWalk.count && gWalk.line[gWalk.met].z > z) {
+        gWalk.over[gWalk.met++] = acc;
+        const uint front = acc.front;
+        acc = emptyAcc(), acc.front = front;
+    }
 }

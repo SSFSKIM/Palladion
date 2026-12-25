@@ -53,7 +53,7 @@ def generate(old, out):
     uint more;                   // whose chunks are so many words after `draws`
     uint copied;                 // the first chunk of a copy's
     uint whole, lobes;           // bytes from `draws` to the view's lamps and to the table of lobes (whole_lamps.slang); 0: none
-    uint pad;
+    uint reach;                  // the same of the table of which lamps light what (light/reach.slang); 0: every one all
 """)
 
     # The GPU tool's include path is shaders/gpu only. Keep the relative includes
@@ -76,6 +76,8 @@ def generate(old, out):
     card = read("card")
     glyph = card[card.index("struct CardGlyph {"):card.index("struct CardParams {")]
     card = section(card, "struct CardGlyph {", "ParameterBlock<CardParams> gCard;")
+    card = replace(card, "    r.look.base = float4(g.color.rgb, 1.0);\n",
+                   "    r.look.base = float4(g.color.rgb, 1.0);\n#ifdef VIEW_LIT_THROUGH\n    shadingCard(g.meta.x);\n#elif defined(VIEW_WHOLE_LAMPS)\n    shadingThing(g.meta.x);\n#endif\n")
     emit("tier1_card", replace(card, "cardVertex(vid);", "cardVertex(gScene.first + vid);"))
     bindings = """
 import palladion.gpu.bump;
@@ -138,6 +140,9 @@ PER_PIXEL Look lookAt(VSOut i) {
     const Chunk chunk = chunkAt(i.triangle);
     Look d = lookOf(gScene.runs, chunk.looks, lookIn(chunk), gScene.step);
     d.meta.y = (i.faces & kFacesMirrored) != 0u ? 1u : 0u;
+#ifdef VIEW_WHOLE_LAMPS
+    shadingThing(i.draw);
+#endif
     return d;
 }
 // Whether a face is one of those that are left out (raster.slang's culledFaces).
@@ -398,6 +403,9 @@ void buildWrite(int2 p, uint key, float4 c, DepthPlane dp, uint m) {
     emit("view_shaded_tail_parallel128", ids + middle)
     emit("view_tail_parallel32", fours)
     emit("view_shaded_tail_parallel32", ids + fours)
+    # Where a frame has something in its air, lines may be among a list's layers.
+    for name in ("lists", "tail_512", "tail_4096", "tail_32", "tail_128", "tail_parallel32", "tail_parallel128"):
+        emit(f"view_shaded_{name}_air", "#define VIEW_AIR\n" + (out / f"view_shaded_{name}.slang").read_text())
     # The same lists of a view of engine.shutter, and of one that engine.shutter.glass is given: only what a pixel keeps
     # differs.
     for name, glass in (("glass", "#define VIEW_GLASS\n#define VIEW_PLACES\n"), ("given", "#define VIEW_GLASS\n#define VIEW_GIVEN\n#define VIEW_PLACES\n")):

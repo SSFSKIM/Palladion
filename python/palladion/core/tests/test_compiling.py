@@ -18,6 +18,7 @@ from palladion.core import (Camera, Dash, Equation, ExprPath, Flex, Glyph, Grid,
 from palladion.core import nodes as N
 from palladion.core import timing as T
 from palladion.core.fields import Axis, SampledField
+from palladion.core.finish import FrameFinish
 from palladion.core.shaders import Shader, ShaderValue
 from palladion.ir import container
 from palladion.ir import schema_fb as fb
@@ -182,7 +183,7 @@ def one_of(cls: type) -> N.Node:
         N.FormLight: lambda: N.FormLight(N.FormLamp(), N.StopList()),
         Table: lambda: a_table(), SampledField: lambda: a_field(),
         Copies: lambda: Copies(Table(1)), Lines: lambda: Lines(Table(1), place="at"),
-        ShaderValue: lambda: ShaderValue("tint", 0, 3),
+        ShaderValue: lambda: ShaderValue("tint", 0, 3), FrameFinish: lambda: FrameFinish(),
         Shader: lambda: Shader((("a.slang", "struct A {}"),), "A", textures={"grain": np.zeros((2, 3, 4), np.uint8)}, size=(4, 4)),
     }
     assert cls in makers, f"{cls.__name__}: add it here, and check compiling() restores what it holds"

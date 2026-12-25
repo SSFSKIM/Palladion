@@ -285,7 +285,7 @@ def emit(scene, compiler=None) -> None:
     camera has not moved. Refuses, first, anything on the group the camera's calls did not
     write and any read of it but the zoom."""
     root = scene.core.root
-    fixed = _in_frame.sides(root)
+    fixed = scene.core.in_frame = _in_frame.sides(root)
     g = scene.__dict__.get("_view")
     if g is None:
         if not fixed:
@@ -312,6 +312,7 @@ def emit(scene, compiler=None) -> None:
     # What sees layers in the world is a camera beside the picture, not in it.
     cameras = [c for c in root.children if isinstance(c, Camera)] if any(n.world for n in _subtree(root)) else []
     _screen_only(root, changed, cameras=not cameras)
+    cameras += [c for c in root.children if c is scene.core.finish]  # nor is what is done to the whole of it
     g.stroke_scale = stroke_scale_of(g)
     apart = {id(c) for c in (*fixed, *cameras)}
     content = [c for c in root.children if id(c) not in apart]

@@ -53,6 +53,11 @@
 #     ShaderFieldType.Field1 to Field3), and columns of 16-bit floats (ColumnData.halves).
 #     A formula reads one (ExprOp.Field).
 # 60: light and mist in the air of a 3D scene: Density with its DensityKind, and Strength.
-# 61: lines in a 3D scene and points of light: Lines with its LineWidth, and MotionBlur.
-version = 61
-fingerprint = "5c01e6f5ed8507844ad946f8977fdbe1ae0b0fc6f400638c99f79791aa0c311d"
+# 61: the finish: FrameFinish with its ten properties (Bloom to Exposure), Composition.finish and a snapshot's finish.
+# 62: a lamp at a place: LightKind.Ball with LampRadius, ConeAngle and ConeSoftness, and Light.stands_in; in a
+#     snapshot LampValue's at, radius, angle and softness, and Lamp.stands_in.
+# 63: what a lamp's light reaches and what stands in its way: Things, Light.lights and Light.casts; in a snapshot
+#     DrawLamps, Tier1Section.draw_lamps, Tier1Draw.lamps and InWorldCard.lamps.
+# 64: lines in a 3D scene and points of light: Lines with its LineWidth, and MotionBlur.
+version = 64
+fingerprint = "1186f61062c60a296532cbf25e00d8fe1361260b293542af568176731cb331de"

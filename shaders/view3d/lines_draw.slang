@@ -16,13 +16,14 @@ struct Push {
 [[vk::push_constant]] ConstantBuffer<Push> g;
 static const float kTiny = 1e-6, kHalfTurn = 1.57079632679;
 
+static const uint JOINED_FIRST = 1u << 16, JOINED_LAST = 1u << 17;  // above lines.h's flags
 struct Piece {
     float4 at : SV_Position;
     nointerpolation float4 l0 : A0;    // the line at the opening: its normal, how far the normal's line is off, and how far along the piece begins
     nointerpolation float4 l1 : A1;    // at the close
     nointerpolation float4 lm : A2;    // at the middle; and how the first joint moves
     nointerpolation float4 ja : A3;    // the planes of its joints at the middle; how the second one moves
-    nointerpolation float3 jb : A4;
+    nointerpolation float4 jb : A4;    // and how long the piece is, on the mean of the opening and the close
     nointerpolation float4 ends : A5;  // the whole line's length at the opening and the close, and the way from its start to this piece's
     nointerpolation float4 z : A6;     // the distance at both ends, and half of the width there
     nointerpolation float4 more : A7;  // its length at the middle; how its distance changes; when, of the shutter, the middle is, and how long half of it takes
@@ -99,17 +100,17 @@ Piece vsLine(uint vid : SV_VertexID) {
     if (spot) um = still;
     const float2 u0 = spot ? um : way(sB0, sC0, um), u1 = spot ? um : way(sB1, sC1, um), n0 = across(u0), n1 = across(u1), nm = across(um);
     o.l0 = float4(n0, dot(n0, sB0), dot(u0, sB0)), o.l1 = float4(n1, dot(n1, sB1), dot(u1, sB1));
+    const float2 k1 = stayB * (B1 - B0), k2 = stayC * (C1 - C0);
     const bool first = ibefore == i || cutB, last = iafter == inext || cutC;
     const float3 ja = first ? float3(0.0, 0.0, -1e9) : joint(A, Bm, Cm), jb = last ? float3(0.0, 0.0, 1e9) : joint(Bm, Cm, F);
-    const float2 k1 = stayB * (B1 - B0), k2 = stayC * (C1 - C0);
-    o.ja = float4(ja, last ? 0.0 : dot(jb.xy, k2)), o.jb = jb, o.lm = float4(nm, dot(nm, Bm), first ? 0.0 : dot(ja.xy, k1));
+    o.ja = float4(ja, last ? 0.0 : dot(jb.xy, k2)), o.jb = float4(jb, 0.5 * (distance(sB0, sC0) + distance(sB1, sC1))), o.lm = float4(nm, dot(nm, Bm), first ? 0.0 : dot(ja.xy, k1));
     o.ends = float4(sb.whole[0], sb.whole[1], sb.arc[0], sb.arc[1]);
     if (cutB) o.ends += float4(0.0, 0.0, distance(pixelOf(h, float3(b.p0[0], b.p0[1], max(b.p0[2], near))), B0), distance(pixelOf(h, float3(b.p1[0], b.p1[1], max(b.p1[2], near))), B1));
     o.z = float4(bm.z, cm.z, 0.5 * b.width, 0.5 * c.width);
     const float part = 1.0 / float(h->steps), blur = 0.5 * (b.blur + c.blur);
     o.more = float4(distance(Bm, Cm), 0.5 * (b1.z + c1.z - b0.z - c0.z), 0.5 + blur * ((float(g.step) + 0.5) * part - 0.5), 0.5 * blur * part);
     o.ca = float4(unpackHalf2(b.color[0]), unpackHalf2(b.color[1])), o.cb = float4(unpackHalf2(c.color[0]), unpackHalf2(c.color[1]));
-    o.tint = float4(d.color[0], d.color[1], d.color[2], d.color[3]), o.flags = d.flags;
+    o.tint = float4(d.color[0], d.color[1], d.color[2], d.color[3]), o.flags = d.flags | (first ? 0u : JOINED_FIRST) | (last ? 0u : JOINED_LAST);
     if ((d.flags & LINE_ENCODED) == 0u) o.ca.rgb *= b.light, o.cb.rgb *= c.light;
     else o.tint.rgb *= 0.5 * (b.light + c.light);
     // The room that it can touch: along the piece at the middle, and as wide as it moves across.
@@ -118,14 +119,15 @@ Piece vsLine(uint vid : SV_VertexID) {
     const float vl = max(abs(dot(B1 - B0, um)), abs(dot(C1 - C0, um))) * 0.5 + hw;
     const float2 ta = float2(dot(ja.xy, um), dot(ja.xy, nm)), tb = float2(dot(jb.xy, um), dot(jb.xy, nm));
     const float side = (e & 2u) != 0u ? va : -va;
-    // Its corners lie on the joints' planes, but not farther out than the line could reach.
-    float x0 = first ? -vl : ta.x > 0.2 ? clamp(-side * ta.y / ta.x, -va, va) - 0.01 : -va;
-    float x1 = last ? vl : tb.x > 0.2 ? clamp(-side * tb.y / tb.x, -va, va) + 0.01 : va;
+    // Its corners lie on the joints' planes; of one that lies along the piece rather than across it, as far out as the line reaches.
+    float x0 = first ? -vl : ta.x > 0.71 ? -side * ta.y / ta.x - 0.01 : -va;
+    float x1 = last ? vl : tb.x > 0.71 ? -side * tb.y / tb.x + 0.01 : va;
     x0 -= 0.5 * abs(dot(k1, um)), x1 += 0.5 * abs(dot(k2, um));
     // No farther than the picture's own size beside it: a piece may be longer than any picture.
     const float far = 2.0 * (h->size.x + h->size.y), from = dot(0.5 * h->size - Bm, um), len = dot(Cm - Bm, um);
     x0 = clamp(x0, from - far, from + far), x1 = clamp(len + x1, from - far, from + far);
-    if (x1 <= x0 || abs(dot(0.5 * h->size - Bm, nm)) > far + va) return o;
+    if (abs(dot(0.5 * h->size - Bm, nm)) > far + va) return o;
+    if (x1 < x0) x0 = x1 = 0.5 * (x0 + x1);  // the planes cross before they come so far out: a triangle holds what lies between them
     const float2 x = Bm + um * ((e & 1u) != 0u ? x1 : x0) + nm * side;
     o.at = float4(x.x / h->size.x * 2.0 - 1.0, 1.0 - x.y / h->size.y * 2.0, 0.5, 1.0);
     return o;
@@ -166,22 +168,25 @@ float upto(uint kind, float x, float len, float r) {
     if (kind != 1u) return 2.0 * r * (kind == 0u ? clamp(x, 0.0, len) : clamp(x + r, 0.0, len + 2.0 * r));  // cut at its end, or as far past it as it is wide
     return x < 0.0 ? cap(x, r) + kHalfTurn * r * r : x < len ? kHalfTurn * r * r + 2.0 * r * x : kHalfTurn * r * r + 2.0 * r * len + cap(x - len, r);
 }
-// The share of the whole shutter that the places which a line touches see it for, the mean and the largest, as if it went on
-// as it goes in this step.
-void shares(Box b, float d, float v, float a, float va, float len, float r, uint kind, float thin, out float mean, out float most) {
+// What the line does to the pixel in the whole shutter, as if it went on as it goes in this step: how much of the pixel it
+// touches, how much of the pixel and of the time it covers, and how much longer than the mean of the places that it touches
+// those see it that see it longest. `now`: how much of the pixel it covers at rest.
+void inAll(Box b, float d, float v, float a, float va, float len, float r, uint kind, float now, out float area, out float both, out float high) {
     const float steps = float(g.head->steps), from = 0.5 * steps - float(g.step) - 0.5;  // from this step's middle to the shutter's
-    const float all = abs(v) * steps, along = abs(va) * steps, reach = 0.5 * max(1.0, along);
+    const float all = abs(v) * steps, along = abs(va) * steps, reach = 0.5 * max(1.0, along), moves = max(all, along);
     a += va * from, d += v * from;
     const float w = a < r + reach || len - a < r + reach ? (upto(kind, a + reach, len, r) - upto(kind, a - reach, len, r)) / (2.0 * reach) : 2.0 * r;
-    float touched = strip(b, d, r + 0.5 * all);
-    touched *= lerp(w / (2.0 * r), 1.0, smoothstep(0.25, 1.0, max(all, along)));  // at rest its end covers a part of the pixel, for all the time
-    mean = clamp(swept(b, d - 0.5 * all, d + 0.5 * all, 0.5 * w) * thin / max(touched, 1e-4), 1e-3, 1.0);
-    most = max(mean, min(min(1.0, (len + 2.0 * r) / max(along, 1e-3)), 2.0 * r / max(all, 1e-3)) * thin);
-    if (steps > 1.0) most = smoothstep(0.5, 2.0, w < 2.0 * r ? max(all, along) : all);
+    area = strip(b, d, r + 0.5 * all) * lerp(w / (2.0 * r), 1.0, smoothstep(0.25, 1.0, moves));  // at rest its end covers a part of the pixel, for all the time
+    const float third = kind == 1u ? pow(w / (2.0 * r), 1.0 / 3.0) : 1.0;  // as in covers()
+    both = swept(b, d - 0.5 * all, d + 0.5 * all, r * third) * w / (2.0 * r * third);
+    const float still = 1.0 - smoothstep(0.0, 0.5, moves);
+    area = max(lerp(area, now, still), 1e-4), both = clamp(lerp(both, now, still), 1e-4, area);
+    high = max(min(min(1.0, (len + 2.0 * r) / max(along, 1e-3)), 2.0 * r / max(all, 1e-3)) * area / both, 1.0);
 }
 struct Cover {
     float c;          // how much of the pixel and of the time of its step
-    float mean, most; // shares()', of light; of many steps the second is how far it goes in all of them: 1 for over two pixels
+    float area, high; // inAll()'s
+    float much;       // how much of it is in this step, of what each would have if all had the same
     float s;          // where along the piece
     float when;       // the middle of its passage, 0 to 1
     float thin;       // of its half width to that of a pixel, up to 1
@@ -219,24 +224,33 @@ Cover covers(Piece i, float2 x) {
     else if (e1 + R < 0.0) t1 = min(t1, (-R - e0) / (e1 - e0));
     if (t1 <= t0) return o;
     const float tm = 0.5 * (t0 + t1), am = lerp(a0, a1, tm), len = lerp(i.ends.x, i.ends.y, tm), reach = 0.5 * max(1.0, abs(a1 - a0) * (t1 - t0));
-    float w = 2.0 * r, share = 1.0, disc = -1.0, wide = 0.0;
     const uint kind = len < 1.0 ? 1u : i.flags >> LINE_CAP & 3u;  // a point is round
+    float w = 2.0 * r, share = 1.0, disc = -1.0, wide = 0.0;
+    float past = am < 0.0 ? am : max(am - len, 0.0), left = 1.0, round = 1.0;  // which way, too
     if (am < r + reach || len - am < r + reach) {
-        const float left = (upto(kind, am + reach, len, r) - upto(kind, am - reach, len, r)) / (4.0 * reach * r);
-        // Of a cut end the pixel has that much along the line. Of a thin round one the line is as much thinner there; a wide
-        // one that hardly moves is a disc past the line's end.
-        if (kind == 1u) {
-            const float past = am < 0.0 ? am : max(am - len, 0.0);  // which way, too
-            wide = smoothstep(1.0, 1.75, r) * (1.0 - smoothstep(0.25, 1.0, max(abs(a1 - a0), abs(d1 - d0)) * (t1 - t0)));
-            w *= past != 0.0 ? left : lerp(left, 1.0, wide);
-            if (past != 0.0 && wide > 0.0) {
-                const float2 to = float2(lerp(d0, d1, tm), past);
-                const float far = length(to);
-                const float2 n = normalize(i.l0.xy + i.l1.xy);
-                disc = area1(square((n * to.x + float2(n.y, -n.x) * to.y) / max(far, kTiny)), r - far);
-            }
-        } else {
-            share = left;
+        left = (upto(kind, am + reach, len, r) - upto(kind, am - reach, len, r)) / (4.0 * reach * r);
+        // Of a cut end the pixel has that much along the line.
+        if (kind != 1u) share = left, left = 1.0;
+    }
+    if (past == 0.0) {  // where a line turns it is round, as a thread is
+        const float sm = lerp(s0, s1, tm);
+        past = sm < 0.0 && (i.flags & JOINED_FIRST) != 0u ? sm : sm > i.jb.w && (i.flags & JOINED_LAST) != 0u ? sm - i.jb.w : 0.0;
+        round = smoothstep(0.0, 0.5, abs(past));
+        if (round > 0.0) left = (upto(1u, reach - abs(past), 1e3, r) - upto(1u, -reach - abs(past), 1e3, r)) / (4.0 * reach * r);
+        else past = 0.0;
+    }
+    // Of a thin round end the line is thinner there and the pixel has less along it, both together as much (a third and two
+    // thirds are nearest to a round end); a wide one that hardly moves is a disc past the line's end.
+    if (left < 1.0) {
+        wide = smoothstep(0.7, 1.4, r) * (1.0 - smoothstep(0.25, 1.0, max(abs(a1 - a0), abs(d1 - d0)) * (t1 - t0)));
+        const float third = pow(max(left, 0.0), 1.0 / 3.0), full = past != 0.0 ? 0.0 : wide;
+        w *= lerp(1.0, lerp(third, 1.0, full), round), share *= lerp(1.0, lerp(third * third, 1.0, full), round);
+        wide *= round;
+        if (past != 0.0 && wide > 0.0) {
+            const float2 to = float2(lerp(d0, d1, tm), past);
+            const float far = length(to);
+            const float2 n = normalize(i.l0.xy + i.l1.xy);
+            disc = area1(square((n * to.x + float2(n.y, -n.x) * to.y) / max(far, kTiny)), r - far);
         }
     }
     if (abs(dm - 0.5 * (d0 + d1)) <= 0.06) {
@@ -247,13 +261,19 @@ Cover covers(Piece i, float2 x) {
         if (t0 < 0.5 && t1 > 0.5) o.c = swept(b, da, dm, 0.5 * w) * (0.5 - t0) + swept(b, dm, db, 0.5 * w) * (t1 - 0.5);
         else o.c = swept(b, da, db, 0.5 * w) * (t1 - t0);
     }
-    o.c = disc >= 0.0 ? lerp(o.c, disc * (t1 - t0), wide) : o.c * share;
+    o.c *= share;
+    if (disc >= 0.0) o.c = lerp(o.c, disc * (t1 - t0), wide);
     o.thin = hw / r;
     const float thin = o.thin * (len < 1.0 ? lerp(o.thin, 1.0, len) : 1.0);  // a point is small both ways
     o.c *= thin;
-    // The places of the pixel that it touches see it for unequal shares of the time: handed on are their mean and the largest.
-    o.mean = o.most = 1.0;
-    if (g.shown == 0u) shares(b, 0.5 * (d0 + d1), d1 - d0, 0.5 * (a0 + a1), a1 - a0, 0.5 * (i.ends.x + i.ends.y), r, kind, thin, o.mean, o.most);
+    o.much = o.high = 1.0;
+    if (thin > 0.0) {
+        float both;
+        inAll(b, 0.5 * (d0 + d1), d1 - d0, 0.5 * (a0 + a1), a1 - a0, 0.5 * (i.ends.x + i.ends.y), r, kind, o.c / thin, o.area, both, o.high);
+        if (g.head->steps > 1u) o.much = o.c / thin / both;
+    }
+    // What a line is thinner than a pixel, light has less of at each place, and what is shown has fewer places.
+    if (g.shown != 0u) o.area *= thin;
     float p0 = t0, p1 = t1;
     if (abs(d1 - d0) > 1e-3) {
         const float q0 = (-R - d0) / (d1 - d0), q1 = (R - d0) / (d1 - d0);
@@ -289,7 +309,7 @@ float sight(Piece i, Cover k, float2 x, float z) {
 float3 decoded(float3 c) { return select(c <= 0.04045, c / 12.92, pow((max(c, 0.04045) + 0.055) / 1.055, 2.4)); }
 struct Out {
     float4 light : SV_Target0;  // what it sends, and how much it covers
-    float4 more : SV_Target1;   // the mean share, the largest and the distance, each times the last, how much of it there is
+    float4 more : SV_Target1;   // Cover's `high` and `much` and the distance, each times the last, the area
 };
 [shader("fragment")]
 Out fsLine(Piece i) {
@@ -300,7 +320,7 @@ Out fsLine(Piece i) {
     float4 c = lerp(i.ca, i.cb, k.s);
     if ((i.flags & LINE_ENCODED) != 0u) c.rgb = decoded(saturate(c.rgb));
     c *= i.tint;
-    const float a = saturate(k.c) * c.a * sight(i, k, x, z);
+    const float seen = sight(i, k, x, z), a = saturate(k.c) * c.a * seen;
     if (a <= 0.0) discard;
     const bool hides = (i.flags & LINE_COVERS) != 0u;
     if (g.air != nullptr && g.shown == 0u) {
@@ -310,6 +330,10 @@ Out fsLine(Piece i) {
     }
     Out o;
     o.light = float4(min(c.rgb * a, 65024.0), hides ? a : 0.0);
-    o.more = float4(max(k.mean * c.a, 1e-3) * a, (g.head->steps > 1u ? k.most : max(k.most * c.a, 1e-3)) * a, min(z, 65024.0) * a, a);  // one that lets light through is as much less at each place
+    // The opacity of one that covers is a share of the picture, as a surface's is; of one that only adds it is a share of its light.
+    const float area = saturate(k.area) * seen * (hides ? c.a : 1.0);
+    // Before what it touches, by half of its width and what a half can't tell.
+    const float before = (z - max(lerp(i.z.z, i.z.w, k.s), 0.5) * (g.head->perspective != 0u ? z : 1.0) / lineCameras(g.head)[g.step].focal) * 0.999;
+    o.more = float4(min(k.high, 1e3), min(k.much, 1e3), clamp(before, 0.0, 65024.0), 1.0) * area;
     return o;
 }

@@ -315,7 +315,7 @@ void record(RecordContext& c, const Member& member) {
     return;
   }
   Push p;
-  p.flags = f.view() << 8 | 1 | (asked.below ? kUnder : 0) | overlays << 16;
+  p.flags = f.look() << 8 | 1 | (asked.below ? kUnder : 0) | overlays << 16;
   p.tables = by.address(SlotRef::own(Tables)), p.params = by.address(SlotRef::own(Values)), p.views = refs, p.overlays = refs + overlay_refs;
   p.lists = by.address(motion(ViewLists)), p.kinds = by.address(motion(ViewKinds)), p.queue = by.address(SlotRef::own(Queue));
   if (asked.glass) p.flags |= kKept | (display_glass(c.frame) ? kDisplayGlass : 0);

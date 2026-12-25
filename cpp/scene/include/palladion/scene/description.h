@@ -31,11 +31,13 @@
 #pragma once
 #include <array>
 #include <cstdint>
+#include <functional>
 #include <memory>
 #include <optional>
 #include <span>
 #include <vector>
 
+#include "palladion/eval/finish.h"
 #include "palladion/eval/loose_curves.h"
 #include "palladion/ir/diagnostics.h"
 #include "palladion/ir/draw_groups.h"
@@ -585,13 +587,14 @@ using ir::FillValue;
 using ir::SkyValue;
 using ir::Within;
 
-/// A sun or a panel (snapshot.fbs Lamp): what it is stands once, what it gives a value at a time.
+/// A sun, a panel or a ball (snapshot.fbs Lamp): what it is stands once, what it gives a value at a time.
 struct Lamp {
   schema::LightKind kind = schema::LightKind::Directional;
   float angular_size = float(ir::kSunAngularSize);  // a Directional's; else zero, as a field that is another kind's always is
   float width = 0, height = 0;
   bool two_sided = false, casts_shadows = true;
   Within<LampValue> value;
+  std::vector<std::uint32_t> stands_in{};  // a Ball's: the numbers of the draws that are not in its light's way, ascending
 };
 
 /// A Directional lamp that holds still.
@@ -621,6 +624,11 @@ struct Scene3 {
   std::vector<Placed> runs;
   std::uint32_t draw_count = 0;
   std::vector<Card> cards;
+  /// Which lamps have to do with a thing, where not every one of them lights every thing and is in the way of none but by its
+  /// shape (snapshot.fbs Tier1Section.draw_lamps): the rows, and for each draw and then each card 0, all the lamps, or 1 + its
+  /// row. Both empty in any other frame.
+  std::vector<ir::DrawLamps> draw_lamps;
+  std::vector<std::uint16_t> lamps_of;
   std::vector<Density> densities;
   std::vector<Lines> lines;
   /// The frame's look, where the view develops light because of them (develops), else Film.
@@ -647,6 +655,11 @@ struct Scene3 {
     const std::uint32_t first = draw_count;
     draw_count += std::uint32_t(run->draws.size());
     runs.push_back({std::move(run), first});
+  }
+  /// The lamps of a draw, or of card k as draw_count + k.
+  ir::DrawLamps lamps_at(std::uint32_t number) const {
+    const std::uint16_t row = lamps_of.empty() ? 0 : lamps_of[number];
+    return row ? draw_lamps[row - 1u] : ir::DrawLamps{ir::all_lamps(lamps.size()), ir::all_lamps(lamps.size())};
   }
   /// The draw of a number below draw_count. A reader of all of them goes through the runs.
   const Draw3& draw(std::uint32_t number) const;
@@ -715,6 +728,7 @@ struct OverlayStep {
   std::optional<OverlayHeader> header;
   std::optional<Vec3> base;
   bool over_scene = false;  // it shows blurred pictures over 3D, whose alphas then differ inside a pixel
+  bool above = false;       // its light may pass white (FrameDescription::overlay_above)
   std::vector<DrawGroup> groups;
   std::span<const Draw2* const> draws;
   std::vector<std::shared_ptr<const void>> blocks;
@@ -836,6 +850,14 @@ struct SeenLayer {
 };
 /// A layer with its hash.
 SeenLayer make_seen_layer(SeenLayer l);
+/// What is done to the whole picture at the frame's start (package.fbs FrameFinish), in a frame where it changes something.
+/// `fixed`: the drawings that lie over it, taken out of the overlay, as they are at the shutter's step in its middle or just
+/// after that; null for none. It has no base and is not over_scene. `earlier`: of a frame described at two steps, where what is
+/// fixed moves, the same at the first, by which the middle is found (moments.h); in no hash.
+struct Finish : eval::FinishNumbers {
+  std::shared_ptr<const OverlayStep> fixed, earlier;
+  Hash hash;
+};
 
 struct FrameDescription {
   std::shared_ptr<const View> view;
@@ -848,6 +870,12 @@ struct FrameDescription {
   std::shared_ptr<const Around> around;
   /// What is done to the whole frame then, in order, at its first instant. One that changes nothing is not here.
   std::vector<std::shared_ptr<const ShaderCall>> effects;
+  std::shared_ptr<const Finish> finish;
+  /// One for all frames of a scene: the picture may be brighter than white before its finish (snapshot.fbs).
+  bool above_white = false;
+  /// The overlay itself may pass white (snapshot.fbs FinishSection.overlay_above), and each of its steps says so
+  /// (OverlayStep::above): never without `above_white`.
+  bool overlay_above = false;
   /// sections_digest over the above.
   Hash digest;
   /// What the producer pins beyond the sections (the opened scene).
@@ -907,6 +935,8 @@ class DescriptionBuilder {
   /// A sky that holds still and is `e` on all sides.
   void environment(const Vec3& e);
   void fill(Within<FillValue> f);
+  /// Scene3's draw_lamps and lamps_of.
+  void draw_lamps(std::vector<ir::DrawLamps> rows, std::vector<std::uint16_t> of);
   /// The next draw, in one run with those before it since the last run3().
   void draw3(Draw3 d);
   void run3(std::shared_ptr<const Run3> run);
@@ -927,6 +957,9 @@ class DescriptionBuilder {
                     std::optional<Vec3> base = std::nullopt, std::vector<DrawGroup> groups = {}, bool over_scene = false);
   /// The frame's next effect. A call is sealed here, and what it reads before it (seal).
   void effect(ShaderCall c);
+  /// The frame's finish. Its hash is made here.
+  void finished(Finish f);
+  void above_white(bool may, bool overlay = false) { above_white_ = may, overlay_above_ = overlay; }
   void pin(std::shared_ptr<const void> p);
 
   /// The description; the builder is left empty.
@@ -941,6 +974,8 @@ class DescriptionBuilder {
   std::vector<SeenLayer> world_;
   std::vector<std::shared_ptr<const OverlayStep>> overlay_;
   std::vector<std::shared_ptr<const ShaderCall>> effects_;
+  std::shared_ptr<const Finish> finish_;
+  bool above_white_ = false, overlay_above_ = false;
   std::vector<std::shared_ptr<const void>> pins_;
 };
 
@@ -970,6 +1005,13 @@ std::shared_ptr<const OverlayStep> make_overlay_step(std::span<const Draw2* cons
 std::shared_ptr<const OverlayStep> with_header(std::shared_ptr<const OverlayStep> step,
                                                std::optional<OverlayHeader> header);
 
+/// Takes what lies over a finish out of `steps`, one of a frame's or its shutter's: `fixed` tells its draws by their entity
+/// (eval/finish.h over_finish). Steps that are equal then are stored once. Gives those of step n / 2 of the n, or null for none;
+/// in `earlier`, where it is given, those of the first of two that differ.
+std::shared_ptr<const OverlayStep> take_over_finish(std::vector<std::shared_ptr<const OverlayStep>>& steps,
+                                                    const std::function<bool(std::uint32_t)>& fixed,
+                                                    std::shared_ptr<const OverlayStep>* earlier = nullptr);
+
 /// Whether the frame's steps lie on a base (OverlayStep::base).
 bool needs_base(const FrameDescription& d);
 
@@ -982,6 +1024,9 @@ std::shared_ptr<const OverlayStep> with_base(std::shared_ptr<const OverlayStep> 
 /// The frame's steps that show a blurred picture where the frame has 3D, marked so (OverlayStep::over_scene).
 void mark_over_scene(FrameDescription& d);
 std::shared_ptr<const OverlayStep> with_over_scene(std::shared_ptr<const OverlayStep> step);
+/// The frame's steps marked as `overlay_above` says (OverlayStep::above).
+void mark_above(FrameDescription& d);
+std::shared_ptr<const OverlayStep> with_above(std::shared_ptr<const OverlayStep> step);
 
 /// `step` with `groups` over its draws, its order shared and not copied.
 std::shared_ptr<const OverlayStep> with_groups(std::shared_ptr<const OverlayStep> step, std::vector<DrawGroup> groups);

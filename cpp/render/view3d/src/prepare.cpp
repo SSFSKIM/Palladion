@@ -875,9 +875,10 @@ std::vector<DrawList::Surface> DrawList::surfaces_of(const scene::Scene3& s, uin
   std::ranges::sort(out, {}, &Surface::draw);
   return out;
 }
-// Light of the other kind in the air before a film would make it one of two fragments (see_through.slang).
+// Light of the other kind in the air before a film would make it one of two fragments (see_through.slang); and a line may lie
+// before it.
 bool DrawList::takes_films(const scene::Scene3& s) {
-  return std::ranges::none_of(s.densities, [](const scene::Density& d) { return d.domain == schema::RadiometricDomain::DisplayReferred; });
+  return s.lines.empty() && std::ranges::none_of(s.densities, [](const scene::Density& d) { return d.domain == schema::RadiometricDomain::DisplayReferred; });
 }
 DrawList::Part DrawList::part(const scene::Draw3& d) const {
   if (!d.translucent) return Part::Opaque;

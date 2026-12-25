@@ -82,6 +82,7 @@ struct Panel {
   D3 colour;
   double alpha = 1;
   D3 goes{};  // over the shutter
+  bool lit = false;  // it shows light of its own, as much as `colour` says, and no other
 };
 struct Shot {
   std::vector<Strand> strands;
@@ -108,8 +109,9 @@ struct Drawing : eval::test::Rows {
       const U n = mesh(0);
       const D3 b = p.at + p.u, c = b + p.v, d = p.at + p.v;
       resources.back() = eval::test::mesh_data({p.at[0], p.at[1], p.at[2], b[0], b[1], b[2], c[0], c[1], c[2], d[0], d[1], d[2]}, {0, 1, 2, 0, 2, 3});
-      pkg->composition->nodes[n]->domain = S::RadiometricDomain::DisplayReferred;
-      base(n, P::BaseColor, constant({p.colour[0], p.colour[1], p.colour[2]}));
+      if (!p.lit) pkg->composition->nodes[n]->domain = S::RadiometricDomain::DisplayReferred;
+      base(n, P::BaseColor, p.lit ? constant({0, 0, 0}) : constant({p.colour[0], p.colour[1], p.colour[2]}));
+      if (p.lit) base(n, P::Emission, constant({p.colour[0], p.colour[1], p.colour[2]}));
       if (p.alpha < 1) base(n, P::Opacity, constant({p.alpha}));
       if (p.goes != D3{}) tween_linear(n, p.goes);
     }
@@ -222,7 +224,6 @@ std::vector<Piece> pieces_of(const Shot& s) {
   }
   return out;
 }
-constexpr U kPlaces = 100;
 /// Without copies: the copied strand once for each of them.
 Shot spread(const Shot& s) {
   if (s.copies.empty()) return s;
@@ -276,8 +277,13 @@ std::vector<D3> exact(const Shot& shot, double exposure, U instants) {
     const D3 p = mix(a.world, b.world, t);
     return Point{{W / 2. + f * p[0] / kNear, H / 2. - f * p[1] / kNear, kNear}, a.w + t * (b.w - a.w), p};
   };
-  std::vector<D2> places(kPlaces);
-  for (U k = 0; k < kPlaces; ++k) places[k] = {std::fmod(.5 + k * .7548776662466927, 1.), std::fmod(.5 + k * .5698402909980532, 1.)};
+  // How opaque a line is that covers is a share of the picture (root I4), as is, of one that is shown, how much thinner than a pixel
+  // it is: so that many of the places see it whole and the others not at all. Before what is shown alone that makes no difference.
+  const bool light = s.mist > 0 || std::ranges::any_of(s.strands, &Strand::light) || std::ranges::any_of(s.panels, &Panel::lit);
+  const bool sifts = light && std::ranges::any_of(s.strands, [](const Strand& l) { return l.covers && (l.opacity < 1 || !l.light); });
+  const U many = sifts ? 400 : 100;
+  std::vector<D3> places(many);
+  for (U k = 0; k < many; ++k) places[k] = {std::fmod(.5 + k * .8191725133961645, 1.), std::fmod(.5 + k * .6710436067037893, 1.), std::fmod(.5 + k * .5497004779019703, 1.)};
   std::vector<D3> out(std::size_t(W) * H);
   std::atomic<U> next = 0;
   std::vector<std::jthread> hands;
@@ -288,6 +294,7 @@ std::vector<D3> exact(const Shot& shot, double exposure, U instants) {
       const Strand* of;
       D3 c;
       double a;
+      U from = 0, to = 0;  // of a line: the pieces of it that this place sees at one go
     };
     constexpr U kPanel = 1u << 30;
     std::vector<Hit> hits, all;
@@ -301,7 +308,7 @@ std::vector<D3> exact(const Shot& shot, double exposure, U instants) {
       }
     for (U x = 0; x < W; ++x) {
       D3 sum{};
-      for (const D2& place : places) {
+      for (const D3& place : places) {
         const double X = x + place[0], Y = y + place[1];
         const D3 ray{(X - W / 2.) / f, -(Y - H / 2.) / f, -1};
         // What each surface that lets something through sends to the eye, and what the last one does, is developed by itself, with
@@ -338,11 +345,23 @@ std::vector<D3> exact(const Shot& shot, double exposure, U instants) {
             const D3 ca = l.colours.empty() ? D3{1, 1, 1} : l.colours[p.a], cb = l.colours.empty() ? D3{1, 1, 1} : l.colours[p.b];
             D3 c = mix(ca, cb, u);
             for (int i = 0; i < 3; ++i) c[i] *= l.colour[i] * (l.light ? exposure : 1);
-            const auto it = std::ranges::find(hits, p.line, &Hit::line);
+            // Where a line crosses itself it is there twice, and where it bends it isn't.
+            const auto it = std::ranges::find_if(hits, [&](const Hit& h) { return h.line == p.line && (h.to + 1 == j || (l.closed && p.b == 0 && pieces[h.from].a == 0)); });
             const bool dot_ = p.a == p.b;
-            const Hit h{z - .5 * w * z / f, p.line, &l, c, l.opacity * (w / wide) * (dot_ ? w / wide : 1)};
-            if (it == hits.end()) hits.push_back(h);
-            else if (z < it->z) *it = h;
+            const double thin = (w / wide) * (dot_ ? w / wide : 1);
+            double a_ = l.opacity * thin;
+            if (sifts && l.covers) {
+              if (std::fmod(place[2] + p.line * .6180339887498949, 1.) >= (l.light ? l.opacity : a_)) continue;
+              a_ = l.light ? thin : 1;
+            }
+            Hit h{z - .5 * w * z / f, p.line, &l, c, a_, j, j};
+            if (it == hits.end()) {
+              hits.push_back(h);
+              continue;
+            }
+            if (j == it->to + 1) it->to = j;
+            h.from = it->from, h.to = it->to;
+            if (h.z < it->z) *it = h;
           }
           for (U i = 0; i < s.panels.size(); ++i) {
             const Panel& p = s.panels[i];
@@ -357,27 +376,31 @@ std::vector<D3> exact(const Shot& shot, double exposure, U instants) {
           double left = 1, clear = 1. / instants, cover = 0;
           D3 shown{}, light{}, open{1, 1, 1};
           std::size_t n = 0;
-          const auto ends = [&](double a, D3 behind) {
+          const auto ends = [&](double a, D3 behind, bool lit = false) {
             Path& p = paths.at(n++);
             const double w = clear * a;
-            p.share += w, p.cover += w * cover, p.light = p.light + w * light, p.shown = p.shown + w * (shown + left * behind);
+            p.share += w, p.cover += w * (cover + (lit ? left : 0));
+            p.light = p.light + w * (light + (lit ? left * exposure : 0) * behind), p.shown = p.shown + w * (shown + (lit ? 0 : left) * behind);
             for (int i = 0; i < 3; ++i) p.open[i] -= w * (1 - open[i]);
             clear *= 1 - a;
           };
           double before = 0;
           const auto mist = [&](double z) {  // up to there
             const double part = left * (1 - std::exp(-s.mist * (z - before) * std::sqrt(dot(ray, ray))));
-            light = light + part * exposure * s.mist_colour, cover += part, left -= part, before = z;
+            const D3 own = part * exposure * s.mist_colour;
+            light = light + own, cover += part, left -= part, before = z;
           };
           for (const Hit& h : hits) {
             if (clear <= 0) break;
             if (s.mist > 0) mist(h.z);
             if (!h.of) {
-              ends(h.a, h.c);
+              ends(h.a, h.c, s.panels[h.line - kPanel].lit);
               continue;
             }
             const bool adds = !h.of->covers;
-            if (h.of->light) light = light + (left * h.a) * h.c, cover += adds ? 0 : left * h.a;
+            if (h.of->light) {
+              light = light + (left * h.a) * h.c, cover += adds ? 0 : left * h.a;
+            }
             else if (adds)
               for (int i = 0; i < 3; ++i) open[i] *= 1 - std::min(1., left * h.a * h.c[i]);
             else shown = shown + (left * h.a) * h.c;
@@ -389,10 +412,11 @@ std::vector<D3> exact(const Shot& shot, double exposure, U instants) {
           if (p.share <= 0) continue;
           // Light over what is shown, by how bright that is (root I4).
           const double cover = p.cover / p.share;
-          const D3 light = (1 / p.share) * p.light, black = film(light), white = cover > 1e-9 ? film((1 / cover) * light) : D3{};
+          const D3 light = (1 / p.share) * p.light;
+          const D3 black = film(light), white = cover > 1e-9 ? film((1 / cover) * light) : D3{};
           for (int i = 0; i < 3; ++i) {
             const double shown = p.shown[i] / p.share, k = std::clamp(shown / std::max(1 - cover, 1e-9), 0., 1.), open = 1 - (1 - p.open[i]) / p.share;
-            sum[i] += p.share * (1 - (1 - (shown + (1 - k) * black[i] + k * cover * white[i])) * open) / kPlaces;
+            sum[i] += p.share * (1 - (1 - (shown + (1 - k) * black[i] + k * cover * white[i])) * open) / many;
           }
         }
       }
@@ -641,6 +665,20 @@ TEST_F(LinesOnTheGpu, OfLight) {
   EXPECT_LT(against(adds, "light-adds").mean, 6);
 }
 
+TEST_F(LinesOnTheGpu, BeforeWhatIsLit) {
+  for (const U steps : {1u, 8u}) {
+    Shot s = crossing(true, steps);
+    for (Panel& p : s.panels) p.lit = p.alpha == 1, p.colour = p.lit ? 6 * p.colour : p.colour;
+    for (U k = 0; k < s.strands.size(); ++k) {
+      Strand& l = s.strands[k];
+      if (k % 3 == 1) l.light = false, l.colour = {.02, .02, .02};
+      if (k % 3 == 2) l.covers = false;
+      if (k > 5) l.opacity = .5;
+    }
+    EXPECT_LT(against(s, steps == 1 ? "lit" : "lit-motion").mean, 6);
+  }
+}
+
 TEST_F(LinesOnTheGpu, PartsOfThemAndTheirRows) {
   Shot s;
   Strand part = curl(s.shape, 24, 24, 19, 80, 1.5);
@@ -663,6 +701,35 @@ TEST_F(LinesOnTheGpu, PartsOfThemAndTheirRows) {
   faint.opacity = .4;
   s.strands.push_back(faint);
   EXPECT_LT(against(s, "parts").mean, 4);
+}
+
+/// Rings seen almost from the edge, where they turn back within their own width, and a helix from the side.
+TEST_F(LinesOnTheGpu, WhereTheyTurnBack) {
+  for (const U steps : {1u, 8u}) {
+    Shot s;
+    s.steps = steps;
+    U row = 0;
+    for (const double px : {.8, 1.6, 3., 6.}) {
+      U column = 0;
+      for (const double flat : {.15, .8, 2.5}) {
+        Strand l{.px = px, .colour = {.9, .5 + .2 * column, .2}};
+        l.closed = true;
+        const double x = 25 + 42 * column++, y = 11 + 22 * row;
+        for (U k = 0; k < 90; ++k) {
+          const double a = 2 * kPi * (k + .3) / 90;
+          l.from.push_back(seen_at(s.shape, x + 15 * std::cos(a), y + 4 * std::cos(a) + flat * std::sin(a), 9 + std::sin(a)));
+        }
+        if (steps > 1) l.to = moved(l.from, [](D3 p) { return p + D3{.15, .4, 0}; });
+        s.strands.push_back(l);
+      }
+      Strand coil{.px = px};
+      for (U k = 0; k < 120; ++k) coil.from.push_back(seen_at(s.shape, 142 + 9 * std::cos(.35 * k), 4 + 22 * row + 14. * k / 119, 9 + std::sin(.35 * k)));
+      if (steps > 1) coil.to = moved(coil.from, [](D3 p) { return p + D3{.15, .4, 0}; });
+      s.strands.push_back(coil), ++row;
+    }
+    const Off o = against(s, steps == 1 ? "back" : "back-motion");
+    EXPECT_LT(o.mean, 6);
+  }
 }
 
 TEST_F(LinesOnTheGpu, WhatIsNearerLiesOverWhatIsFarther) {
@@ -774,6 +841,7 @@ TEST_F(LinesOnTheGpu, InMist) {
   s.panels.resize(2);
   s.panels.push_back({seen_at(s.shape, -20, 110, 12), seen_at(s.shape, 180, 110, 12) - seen_at(s.shape, -20, 110, 12), seen_at(s.shape, -20, -20, 12) - seen_at(s.shape, -20, 110, 12), {.05, .05, .08}});
   s.mist = .09;
+  for (U k = 0; k < s.strands.size(); k += 2) s.strands[k].light = false, s.strands[k].colour = {.9, .7, .2};
   EXPECT_LT(against(s, "mist").mean, 6);
 }
 
@@ -817,6 +885,9 @@ Shot any(U seed) {
   s.panels = stage(s.shape, s.steps > 1 && chance(.5));
   if (chance(.5)) s.panels.pop_back();
   if (s.steps > 1 && chance(.3)) s.camera = {in(-.5, .5), in(-.5, .5), in(-.5, .5)};
+  for (Panel& p : s.panels)
+    if (p.alpha == 1 && chance(.4)) p.lit = true, p.colour = in(.5, 12) * p.colour;
+  if (chance(.15)) s.mist = in(.02, .12);
   return s;
 }
 TEST_F(LinesOnTheGpu, OfAnyKind) {

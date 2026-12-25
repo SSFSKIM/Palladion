@@ -41,10 +41,15 @@
 # C12 densities read (schema 60): a snapshot of a scene with light or mist in its air is refused; of those only their light's
 # colour and strength vary beside their place.
 # N6 read (schema 58): a snapshot of a scene whose surface wears a shader is refused, as one with an effect is.
-# C12 lines read (schema 61): a snapshot of a scene with lines in its space is refused, before the copies are; what a Lines
+# C4 (schema 61): a scene's finish is written of the opening, and takes what is fixed to the frame out of the steps (finish.h,
+# which both use; writer.cpp run and layered, description.cpp take_over_finish). Its numbers are read as the frame opens.
+# And how bright a flat draw may be: scene_impl.h overlay_light, which both use.
+# 3d-light (schemas 62 and 63): a Ball, and lamps for some things: the realizer names the draws that a lamp stands in and which lamps are for which draw and
+# card, as the writer's tier1 does.
+# C12 lines read (schema 64): a snapshot of a scene with lines in its space is refused, before the copies are; what a Lines
 # shows at the opening (kLineLooks) varies beside its place and its share, and its rows as a Copies' do (varies.cpp).
-frame_snapshot.cpp	5ca3294be805c945bcbc52a928680704
-static_path.cpp	72db657c4ec02342f37bbea95a51acf8
+frame_snapshot.cpp	34a52258016005bd2c588680a9c66f50
+static_path.cpp	04632b016bfc544ee03cca1acb75514d
 read_dependencies	91141994ac665c0e703df85f0e8bd462
 # The 47th: the read graph and what varies are flat lists, with #811's gradient steps in them; what a step waits
 # for and which channels vary are the same.

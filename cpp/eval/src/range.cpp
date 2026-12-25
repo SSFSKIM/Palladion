@@ -892,6 +892,7 @@ void RangeEvaluator::Impl::geometry(std::uint32_t i, const TypesetIndex& typeset
     case S::NodeKind::RestMesh:
     case S::NodeKind::Edge:
     case S::NodeKind::EdgePlace:
+    case S::NodeKind::FrameFinish:
     case S::NodeKind::Table:
     case S::NodeKind::SampledField:
     case S::NodeKind::Copies:
@@ -1728,6 +1729,10 @@ bool RangeEvaluator::Impl::instant_property(std::uint32_t node, S::PropertyId id
     case S::PropertyId::ShaderElement:
     case S::PropertyId::ShaderReach:
     case S::PropertyId::SampleTime:
+    case S::PropertyId::Strength:
+    case S::PropertyId::LampRadius:
+    case S::PropertyId::ConeAngle:
+    case S::PropertyId::ConeSoftness:
     case S::PropertyId::FieldOffset:
     case S::PropertyId::FieldSoftness:
     case S::PropertyId::FieldWeight:
@@ -1744,6 +1749,16 @@ bool RangeEvaluator::Impl::instant_property(std::uint32_t node, S::PropertyId id
     case S::PropertyId::LensShift:
     case S::PropertyId::EdgeSoftness:
     case S::PropertyId::Grain:
+    case S::PropertyId::Bloom:
+    case S::PropertyId::BloomFrom:
+    case S::PropertyId::Halation:
+    case S::PropertyId::Contrast:
+    case S::PropertyId::ContrastAround:
+    case S::PropertyId::Saturation:
+    case S::PropertyId::TintDarks:
+    case S::PropertyId::TintLights:
+    case S::PropertyId::FilmGrain:
+    case S::PropertyId::Exposure:
     case S::PropertyId::FillColor:
     case S::PropertyId::FillOpacity:
     case S::PropertyId::StrokeColor:
@@ -1766,7 +1781,6 @@ bool RangeEvaluator::Impl::instant_property(std::uint32_t node, S::PropertyId id
     case S::PropertyId::TrimEnd:
     case S::PropertyId::DashOffset:
     case S::PropertyId::MorphProgress:
-    case S::PropertyId::Strength:
     case S::PropertyId::MotionBlur:
     case S::PropertyId::Choice: {
       known = true;
@@ -2057,6 +2071,10 @@ std::optional<Vec4i> RangeEvaluator::Impl::property(std::uint32_t node, S::Prope
     case S::PropertyId::ShaderElement:
     case S::PropertyId::ShaderReach:
     case S::PropertyId::SampleTime:
+    case S::PropertyId::Strength:
+    case S::PropertyId::LampRadius:
+    case S::PropertyId::ConeAngle:
+    case S::PropertyId::ConeSoftness:
     case S::PropertyId::FieldOffset:
     case S::PropertyId::FieldSoftness:
     case S::PropertyId::FieldWeight:
@@ -2073,6 +2091,16 @@ std::optional<Vec4i> RangeEvaluator::Impl::property(std::uint32_t node, S::Prope
     case S::PropertyId::LensShift:
     case S::PropertyId::EdgeSoftness:
     case S::PropertyId::Grain:
+    case S::PropertyId::Bloom:
+    case S::PropertyId::BloomFrom:
+    case S::PropertyId::Halation:
+    case S::PropertyId::Contrast:
+    case S::PropertyId::ContrastAround:
+    case S::PropertyId::Saturation:
+    case S::PropertyId::TintDarks:
+    case S::PropertyId::TintLights:
+    case S::PropertyId::FilmGrain:
+    case S::PropertyId::Exposure:
     case S::PropertyId::FillColor:
     case S::PropertyId::FillOpacity:
     case S::PropertyId::StrokeColor:
@@ -2095,7 +2123,6 @@ std::optional<Vec4i> RangeEvaluator::Impl::property(std::uint32_t node, S::Prope
     case S::PropertyId::TrimEnd:
     case S::PropertyId::DashOffset:
     case S::PropertyId::MorphProgress:
-    case S::PropertyId::Strength:
     case S::PropertyId::MotionBlur:
     case S::PropertyId::Choice:  // a scalar like any other; what it selects is visible()'s (a Glyph's)
       // Componentwise: a tween's linear mix, additive clips summed (tween_value).

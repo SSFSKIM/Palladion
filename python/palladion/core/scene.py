@@ -31,7 +31,7 @@ from palladion.ir import schema_fb as fb
 from palladion.ir.builder import builder
 from palladion.ir.diagnostics import DiagnosticError
 
-from . import forms, lighting
+from . import finish, forms, lighting
 from . import meshes
 from . import nodes as N
 from . import fields as grids
@@ -142,6 +142,9 @@ class Scene:
         self._layout_poses: list[N.LayoutPose] = []
         self._view_group: N.Node | None = None
         self.effects: list[shaders.Shader] = []  # done to the whole picture, in this order
+        self.finish: finish.FrameFinish | None = None  # and before them (`finish.say`), by what the scene says and its film
+        self.own_finish, self.film_finish = {}, {}
+        self.in_frame: list[N.Node] = []  # the root's children that are fixed to the frame, and lie over the finish
         if _register:  # a private measurement wire is never a script to report or materialize
             _made.append(weakref.ref(self, _made.remove))
 
@@ -460,6 +463,7 @@ class Scene:
     # of its attributes are fixed at construction (tests enumerate both).
     _RESTORED = ("timeline", "background", "frame_size", "_intervals", "_grouped", "_constraints", "_cues",
                  "_blobs", "_narrations", "_generated", "_sounds", "_layout_poses", "_view_group", "effects",
+                 "finish", "own_finish", "film_finish", "in_frame",
                  "_default_lamps", "_fills")
     _FIXED = ("_frame", "_frame_rate", "root", "default_lights", "look", "fill_light", "default_camera", "_compiling", "_saved", "_broken")
 
@@ -1247,6 +1251,8 @@ class _Emitter:
             return grids.write(self, n)
         if isinstance(n, (tables.Table, tables.Copies, tables.Lines)):
             return tables.write(self, n)
+        if isinstance(n, finish.FrameFinish):
+            return finish.write(b, sorted(self.node_index[id(x)] for x in self.s.in_frame if id(x) in self.node_index))
         if isinstance(n, N.Tracker):
             fb.TrackerStart(b)
             return fb.NodeKind.Tracker, fb.TrackerEnd(b)
@@ -1261,6 +1267,10 @@ class _Emitter:
             return fb.NodeKind.Density, fb.DensityEnd(b)
         if isinstance(n, N.Light):
             surfaces = self.s._fill_reads(n)
+            if n.stands_in is not None and id(n.stands_in) not in self.node_index:
+                raise SceneInvalid(self._absent("what a lamp stands in", n.stands_in), n.site)
+            lights = self.things(n, "what a lamp lights", n.only, n.exclude) if n.only or n.exclude else None
+            casts = self.things(n, "what throws a lamp's shadows", n.casters, None) if n.casters is not None else None
             fb.LightStart(b)
             fb.LightAddKind(b, n.light_kind)
             # Each only where it is stated: the builder stores defaults, and a wire holds what its scene says.
@@ -1273,6 +1283,12 @@ class _Emitter:
                 fb.LightAddTwoSided(b, True)
             if not n.casts_shadows:
                 fb.LightAddCastsShadows(b, False)
+            if n.stands_in is not None:
+                fb.LightAddStandsIn(b, self.node_index[id(n.stands_in)])
+            if lights is not None:
+                fb.LightAddLights(b, lights)
+            if casts is not None:
+                fb.LightAddCasts(b, casts)
             if surfaces is not None:
                 fb.LightAddAutomatic(b, True)
                 fb.LightAddMeanColor(b, fb.CreateVec3(b, *surfaces[0]))
@@ -1294,6 +1310,20 @@ class _Emitter:
             return fb.NodeKind.GradientStop, fb.GradientStopEnd(b)
         fb.GroupStart(b)
         return fb.NodeKind.Group, fb.GroupEnd(b)
+
+    def things(self, n: N.Light, what: str, *lists) -> int:
+        """Of nodes by `only` and by `but`, each None or empty where it has none."""
+        for m in (m for nodes in lists for m in nodes or ()):
+            if id(m) not in self.node_index:
+                raise SceneInvalid(self._absent(what, m), n.site)
+        only, but = (self.b.CreateNumpyVector(np.asarray([self.node_index[id(m)] for m in nodes], dtype=np.uint32)) if nodes else None
+                     for nodes in lists)
+        fb.ThingsStart(self.b)
+        if only is not None:
+            fb.ThingsAddOnly(self.b, only)
+        if but is not None:
+            fb.ThingsAddBut(self.b, but)
+        return fb.ThingsEnd(self.b)
 
     def color_by(self, n: N.Surface) -> int:
         b, c = self.b, n.color_by
@@ -1966,6 +1996,8 @@ class _Emitter:
             fb.CompositionAddSounds(b, sounds_vec)
         if effects_vec is not None:
             fb.CompositionAddEffects(b, effects_vec)
+        if s.finish is not None:
+            fb.CompositionAddFinish(b, self.node_index[id(s.finish)])
         if s._view_group is not None:  # none: no field, as before the member
             fb.CompositionAddViewGroup(b, view_group)
         if s.look not in (None, "film"):  # which a wire that states none reads as

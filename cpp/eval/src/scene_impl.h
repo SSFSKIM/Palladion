@@ -698,6 +698,8 @@ struct NodePrep : SourcePrep {
   bool casts_shadows = false;  // a Surface or a Light: package.fbs
   float angular_size = 0, width = 0, height = 0;
   bool two_sided = false;
+  std::int32_t stands_in = -1;  // a Ball's, a node; or -1
+  bool houses = false;          // some Ball stands in the node
   FillSurfaces surfaces;  // a Fill's
   struct {
     S::DensityKind kind = S::DensityKind::Ball;
@@ -972,6 +974,21 @@ class PlacedMemo {
 /// surface or a card stands, nor what a surface's formula is given: those a frame has for each step.
 bool read_at_opening(std::span<const NodePrep> nodes, const EvalStep& step);
 
+/// What the scene's lamps light and what stands in their way (package.fbs Light.lights, casts and stands_in), found once. The
+/// nodes that no set tells apart are of one sort; a scene without sets has none of it.
+struct LampReach {
+  struct Of {
+    std::int32_t lights = -1, casts = -1;  // of `sets`; or everything
+  };
+  std::vector<std::vector<bool>> sets;    // by node
+  std::vector<Of> of;                     // by node: a lamp's
+  std::vector<std::uint32_t> sort;        // by node; empty where every lamp has to do with everything
+  std::vector<std::uint32_t> first;       // one node of each sort
+  bool lights(std::uint32_t lamp, std::uint32_t s) const { return holds(of[lamp].lights, s); }
+  bool casts(std::uint32_t lamp, std::uint32_t s) const { return holds(of[lamp].casts, s); }
+  bool holds(std::int32_t set, std::uint32_t s) const { return set < 0 || sets[std::size_t(set)][first[s]]; }
+};
+
 struct SceneEvaluator::Impl {
   const ir::Container* container = nullptr;  // `verified`, or the caller's when it was Full
   ir::Container verified;
@@ -982,6 +999,7 @@ struct SceneEvaluator::Impl {
   std::shared_ptr<const RowTables> rows;  // of a package with copies or lines in space
   std::vector<NodeFacts> facts;  // of the graph's nodes (validate)
   std::vector<NodePrep> nodes;
+  LampReach lamp_reach;
   std::vector<Ordered> ordered;  // the nodes with an order_by (NodePrep::ordered)
   /// The nodes with an `ops_source` that can switch between the resource and its cut, ascending.
   std::vector<std::uint32_t> ops_on_resources;
@@ -1111,6 +1129,20 @@ struct SceneEvaluator::Impl {
   /// A surface's material is a shader's, which none holds either.
   bool materials = false;
   bool has_snapshots() const { return !pictures && !effects && !materials && !rows && !densities; }
+  /// The scene's FrameFinish node, or -1; and by entity, whether that is of what it says is fixed to the frame (finish.h
+  /// over_finish), empty for none.
+  std::int32_t finish = -1;
+  std::vector<char> fixed_entity;
+  bool fixed(std::uint32_t entity) const { return entity < fixed_entity.size() && fixed_entity[entity]; }
+  /// By entity, the layer it is of, counted from 1, where one of the layer's entries fixes it to the frame (frame_layers.h
+  /// fixed); empty for none.
+  std::vector<std::uint32_t> fixes_entity;
+  /// The mark of every frame of the scene (finish.h may_pass_white), and whether one may have grain.
+  bool above_white = false, grain = false;
+  /// The mark of its overlays (finish.h may_shine); and the light of a draw in one: no more than white without it, and never
+  /// more of what is fixed over the finish.
+  bool shines = false;
+  double overlay_light(double v, bool is_fixed) const { return shines && !is_fixed ? std::max(v, 0.0) : std::clamp(v, 0.0, 1.0); }
   /// The nodes with entries (package.fbs Node.world), and per entry how it is laid out (LayoutMemo), at entry_at[layer] on.
   /// `in_world`: an entry stands in the world, so the camera is asked for its pose and its lens.
   std::vector<LayerPrep> layers;
