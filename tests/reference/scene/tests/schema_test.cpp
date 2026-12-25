@@ -39,7 +39,8 @@ TEST(ExactSceneSchema, EveryFieldIsKnown) {
                 "provenance", "layout_item", "avoid", "mask_kind",
                 "order_by", "world"}},
       {"Surface", {"source", "double_sided", "color_by", "lines", "casts_shadows", "maps", "cut", "shader"}},
-      {"ColorBy", {"value", "formula", "palette", "interpolation", "automatic", "low", "high"}},
+      {"ColorBy", {"value", "formula", "palette", "interpolation", "automatic", "low", "high",
+                   "of"}},  // of a SampledMesh, which is refused
       {"ParametricSurface", {"x", "y", "z", "u_min", "u_max", "v_min", "v_max", "u_samples", "v_samples"}},
       {"MeshResource", {"data"}},
       {"MeshData", {"positions", "normals", "indices", "values", "colors",
@@ -55,7 +56,7 @@ TEST(ExactSceneSchema, EveryFieldIsKnown) {
 TEST(ExactSceneSchema, EveryValueIsKnown) {
   const std::map<std::string, Names> known = {
       {"LightKind", {"Directional", "Environment", "Rectangle", "Sky", "Fill"}},
-      {"SurfaceSource", {"NONE", "ParametricSurface", "MeshResource"}},
+      {"SurfaceSource", {"NONE", "ParametricSurface", "MeshResource", "SampledMesh"}},
       {"SurfaceValue", {"X", "Y", "Z", "Formula", "Vertex"}},
       {"Interpolation", {"Encoded", "Linear", "OkLab"}},
       {"Projection", {"Perspective", "Orthographic"}},

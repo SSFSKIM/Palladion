@@ -14,6 +14,7 @@
 #include "chunk_path.h"
 #include "loop_request.h"
 #include "mixed.h"
+#include "palladion/daemon/jobs/build.h"
 #include "palladion/media/loop_sinks.h"
 #include "palladion/media/sink.h"
 #include "palladion/render/frame/view_transform.h"
@@ -341,7 +342,7 @@ class LoopChunks final : public ChunkPath {
       s.duration = of.facts.frames;
       s.draws_3d = of.facts.draws_3d, s.scene = package;
       source::Brought brings = brought[package];
-      brings.blobs = blobs_at(a_.q.roots.blobs);
+      brings.blobs = jobs::blobs_at(a_.q.roots.blobs);
       s.open = [scenes = scenes_, package, of, brought = std::move(brings), &from] {
         return scenes->get(package, of, brought, [&from, package](std::int64_t frame) { return from.description(package, frame); });
       };
