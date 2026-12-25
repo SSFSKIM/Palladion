@@ -10,6 +10,7 @@ import numpy as np
 
 from palladion import expr as X
 from palladion.core import ColorBy
+from palladion.core.nodes import thrown
 from palladion.expr import call_site
 from palladion.mobject import frame, stepping
 from palladion.mobject.handle import Mobject
@@ -223,16 +224,17 @@ class SurfaceHandle(SpaceHandle):
 
     @casts_shadows.setter
     def casts_shadows(self, value) -> None:
-        self._for_the_film("casts_shadows", value, "whether it throws a shadow")
+        self._for_the_film("casts_shadows", bool(value), "whether it throws a shadow")
 
     @property
-    def lights_others(self) -> bool:
-        """Whether its emission lights what is about it. Without this it is only seen to shine."""
+    def lights_others(self) -> float:
+        """How much its emission lights other things, over what is seen of it: 1 as it is, 0 not at all, more than 1 as film crews
+        hide a lamp behind what glows."""
         return self.node.lights_others
 
     @lights_others.setter
     def lights_others(self, value) -> None:
-        self._for_the_film("lights_others", value, "whether it lights others")
+        self._for_the_film("lights_others", thrown(value), "how much it lights others")
 
     def _for_the_film(self, name: str, value, what: str) -> None:
         from palladion.mobject.at_line import FilmHolds
@@ -244,7 +246,7 @@ class SurfaceHandle(SpaceHandle):
         if _IN_CALL and (call := stepping.CALL.get()) is not None:
             call.refuse_edit(self, what)
         _guard_edit(self)
-        setattr(self.node, name, bool(value))
+        setattr(self.node, name, value)
 
 
 def grid_points(node, components=None) -> np.ndarray:

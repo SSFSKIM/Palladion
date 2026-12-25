@@ -1394,6 +1394,7 @@ bool check_maps(const schema::ScenePackage& pkg, ir::Diagnostics& d) {
       if (m.kind() == M::Color && s->color_by()) invalid(what + "stands beside a colour by value, which is the surface's colour");
     }
     const bool cuts = last == std::int32_t(M::Cut);
+    if (!(s->lights_others() >= 0 && std::isfinite(s->lights_others()))) invalid(" throws " + shortest(double(s->lights_others())) + " times what is seen of its glow, which is not 0 or more");
     if (cuts ? !(s->cut() > 0 && s->cut() <= 1) : s->cut() != 0)
       invalid(cuts ? " is cut out where an opacity is below " + shortest(s->cut()) + ", which is not over 0 and at most 1"
                   : std::string(" has a cut and no Cut image"));

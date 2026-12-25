@@ -670,7 +670,7 @@ struct NodePrep : SourcePrep {
   S::Projection projection = S::Projection::Perspective;
   S::LightKind light = S::LightKind::Directional;
   bool casts_shadows = false;  // a Surface or a Light: package.fbs
-  bool lights_others = true;   // a Surface
+  float lights_others = 1;     // a Surface
   float angular_size = 0, width = 0, height = 0;
   bool two_sided = false;
   std::int32_t stands_in = -1;  // a Ball's, a node; or -1

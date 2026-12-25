@@ -1122,8 +1122,8 @@ table Surface {
   /// and Emission are then not read, and BaseColor is the one colour that a Fill sees. Not on display-referred
   /// content, nor beside color_by, maps or opacity below 1; a mesh has what the type `reads`.
   shader:uint = 4294967295 (id: 8);
-  /// Its Emission lights what is about it. Without this it is only seen to shine.
-  lights_others:bool = true (id: 9);
+  /// What its Emission throws, over what is seen of it: 0 and up; at 0 it shines and lights nothing.
+  lights_others:float = 1 (id: 9);
 }
 
 enum Projection : ubyte { Perspective = 0, Orthographic = 1 }

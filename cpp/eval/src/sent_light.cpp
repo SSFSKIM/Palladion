@@ -37,6 +37,7 @@ constexpr Mat4 kIdentity{1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1};
 // own chance is in all that is compared, so it is squares that are taken from each other, and at points that no number was found by.
 constexpr double kHeld = .01, kSmooth = 3;  // how firmly numbers are held to those of fewer places, and to those of places near by
 constexpr double kSteep = 1.5;           // how much more or less light than evenly comes from the way that has the most or the least
+constexpr float kDullest = .3f;           // the square of a roughness
 constexpr double kEnough = 4, kNoStep = 4, kNearer = 3;
 double beside(double more, double less) { return more > less ? std::sqrt(more * more - less * less) : 0; }
 
@@ -85,6 +86,7 @@ struct Look {
   V3 color, glow;
   float rough = .5f, metal = 0, opacity = 1, share = 0, cut = 0;
   bool unlit = false, shades = true, palette = false, alpha = false;
+  float throws = 1;   // of its glow, over what is seen of it
   int shine = -1;     // which Shine its glow is counted with, for each unit of it: the glow is then 1
   float strong = 0;   // about how strongly it glows in the film
   std::shared_ptr<const Pressed> pressed, glows, metals, holes;
@@ -146,7 +148,7 @@ class Gatherer {
     for (const std::uint32_t i : surfaces_) {
       const bool changes = e_.nodes[i].base[std::size_t(P::Emission)].program ||
                            std::ranges::any_of(e_.tracks, [&](const TrackEval& t) { return t.node == i && t.property == P::Emission; });
-      if (changes && e_.nodes[i].lights_others && !stood_for(i) && e_.nodes[i].domain == S::RadiometricDomain::SceneReferred && shines_.size() < kShines) shines_.push_back(i);
+      if (changes && e_.nodes[i].lights_others > 0 && !stood_for(i) && e_.nodes[i].domain == S::RadiometricDomain::SceneReferred && shines_.size() < kShines) shines_.push_back(i);
     }
     strong_.resize(nodes.size(), 0);
   }
@@ -217,7 +219,7 @@ class Gatherer {
       const auto& m = b.to_world.m;
       const V3 x{m[0], m[4], m[8]}, y{m[1], m[5], m[9]}, z{m[2], m[6], m[10]};
       const double size = std::cbrt(double(dot(cross(x, y), cross(x, y))) * double(dot(cross(y, z), cross(y, z))) * double(dot(cross(z, x), cross(z, x))));
-      all += power[i] = double(std::max(strong_[b.node], 1e-6f) * look.opacity) * b.shape->areas.back() * std::sqrt(size);
+      all += power[i] = double(std::max(strong_[b.node], 1e-6f) * look.throws * look.opacity) * b.shape->areas.back() * std::sqrt(size);
     }
     if (!(all > 0) || !std::isfinite(all)) return;
     double until = 0;
@@ -427,7 +429,8 @@ class Gatherer {
     out.rough = std::clamp(float(n[P::Roughness][0]), 0.f, 1.f);
     out.metal = std::clamp(float(n[P::Metalness][0]), 0.f, 1.f), out.opacity = float(std::clamp(n.opacity, 0., 1.));
     out.unlit = n.domain == S::RadiometricDomain::DisplayReferred, out.shades = p.casts_shadows;
-    if (!p.lights_others || out.unlit || stood_for(i)) out.glow = {};
+    out.throws = p.lights_others;
+    if (out.unlit || stood_for(i)) out.glow = {};
     strong_[i] = std::max(strong_[i], luminance(out.glow));
     if (out.shine >= 0) out.glow = {1, 1, 1};
     if (p.color_by) out.palette = true, out.share = std::clamp(float(n[P::ColorByShare][0]), 0.f, 1.f);
@@ -524,7 +527,7 @@ class Gatherer {
         if (p.color != kNone && e_.rows->value(c->table(), p.color, row, at, own)) other().color = {float(own[0]), float(own[1]), float(own[2])};
         if (p.glow != kNone && e_.rows->value(c->table(), p.glow, row, at, own)) {
           const NodePrep& of_it = e_.nodes[p.surface];
-          if (of_it.lights_others && !out.looks[look].unlit) other().glow = {float(own[0]), float(own[1]), float(own[2])}, strong_[p.surface] = std::max(strong_[p.surface], luminance(out.looks[look].glow));
+          if (!out.looks[look].unlit && !stood_for(p.surface)) other().glow = {float(own[0]), float(own[1]), float(own[2])}, strong_[p.surface] = std::max(strong_[p.surface], luminance(out.looks[look].glow));
         }
         if (p.metal != kNone && e_.rows->value(c->table(), p.metal, row, at, {own.data(), 1})) other().metal = std::clamp(float(own[0]), 0.f, 1.f);
         wear(worn.at(p.surface), look, p.surface, multiply(there, p.below));
@@ -636,6 +639,11 @@ class Tracer {
   }
 
   int shine(const Hit& h) const { return look(h).shine; }
+  /// How much of what is seen of its glow it throws along a way that is not mirrored, or that something so rough mirrors.
+  float throws(const Hit& h, float rough = 1) const {
+    const float t = std::clamp((rough - .1f) / .3f, 0.f, 1.f);
+    return 1 + (look(h).throws - 1) * t * t * (3 - 2 * t);
+  }
 
   /// How likely `ask` gives the point of `h`, for each unit of its area.
   float asked(const Hit& h) const {
@@ -744,17 +752,40 @@ Seen look_about(const Instant& in, const Eye& eye, std::uint32_t first, std::uin
         const float z = 2 * r() - 1, a = 2 * std::numbers::pi_v<float> * r(), s = std::sqrt(std::max(0.f, 1 - z * z));
         return unit(n + V3{s * std::cos(a), s * std::sin(a), z} * .9999f);
       };
+      // What a lamp gives a place, by which one that sends all of it on evenly is lit: how much, from where, and how far that is.
+      const auto given = [&](const Lamp& lamp, V3 o, V3 n) {
+        V3 to = lamp.way;
+        float far = Extent::kFar, much = 0;
+        if (lamp.sun) much = std::max(0.f, dot(n, to)) * std::numbers::inv_pi_v<float>;
+        else if (lamp.radius >= 0) {  // of one lumen: a quarter of 1 / pi every way, but for its cone
+          const V3 middle = lamp.at - o;
+          const float square = std::max(dot(middle, middle), std::max(lamp.radius * lamp.radius, 1e-12f)), cosine = dot(unit(middle) * -1.f, lamp.way);
+          V3 side{2 * r() - 1, 2 * r() - 1, 2 * r() - 1};
+          side = side - middle * (dot(side, middle) / square);
+          const V3 q = middle + unit(side) * (lamp.radius * std::sqrt(r()));
+          far = std::sqrt(dot(q, q)), to = q * (1 / far);
+          much = std::max(0.f, dot(n, to)) * float(lamp.cone.at(double(cosine))) / (4 * square) * std::numbers::inv_pi_v<float> * std::numbers::inv_pi_v<float>;
+        } else {  // of one lumen: the light it gives is 1 / (pi area), over its sides
+          const V3 q = lamp.at + lamp.x * (2 * r() - 1) + lamp.y * (2 * r() - 1) - o;
+          far = std::sqrt(dot(q, q)), to = q * (1 / far);
+          float goes = -dot(lamp.way, to);
+          if (lamp.two_sided) goes = std::fabs(goes) / 2;
+          much = std::max(0.f, dot(n, to)) * std::max(0.f, goes) / (far * far) * std::numbers::inv_pi_v<float> * std::numbers::inv_pi_v<float>;
+        }
+        return std::tuple{much, to, far};
+      };
       for (std::uint32_t k = 0; k < rays; ++k) {
         V3 n = p.n, o = p.x + n * off(p.x), left{1, 1, 1};
         V3 way = turned(n);
         bool mirrored = false;  // the way is one that a metal mirrors
+        float dull = 1;         // how rough that metal is
         for (int bounce = 0; bounce < 16; ++bounce) {
           const V3 v = way;
           // Of what shines a point is asked for by its power, and the way that light comes from finds some too: each counts by how
           // likely it was to find the point, against both.
           const auto shone = [&](const Hit& hit, V3 light) {
             V3& to = e[tracer.shine(hit) < 0 ? L + 3 : L + 5 + std::size_t(tracer.shine(hit))];
-            to = to + light * tracer.matter(hit).glow;
+            to = to + light * tracer.matter(hit).glow * tracer.throws(hit, mirrored ? dull : 1);
           };
           if (const auto from = mirrored ? std::nullopt : tracer.ask(r)) {
             const V3 q = from->second - o;
@@ -790,40 +821,32 @@ Seen look_about(const Instant& in, const Eye& eye, std::uint32_t first, std::uin
           const Matter m = tracer.matter(h);
           met(h, went + h.t);
           n = tracer.normal(h, v), o = o + v * h.t, o = o + n * off(o);
-          // Of what it sends on, a metal's part goes the way that it mirrors: no lamp is asked for there.
+          // Of what it sends on, a metal's part goes about the way that it mirrors: of a lamp's light as if it were no smoother than
+          // kDullest, or few would ever meet the bright spots that a polished one throws.
           const float matte = luminance(m.matte), mirror = luminance(m.mirror) - .04f, share = mirror > .02f ? mirror / (matte + mirror) : 0;
+          const V3 evenly = share > 0 ? m.matte * .96f : m.matte * .96f + m.mirror;
+          for (std::size_t l = 0; l < L; ++l) {
+            const Lamp& lamp = in.lamps[l];
+            if (!lamp.lit || !tracer.lights(lamp.node, h)) continue;
+            const auto [much, to, far] = given(lamp, o, n);
+            if (!(much > 0)) continue;
+            V3 on = evenly;
+            if (share > 0) {
+              const float wide = std::max(m.rough * m.rough, kDullest), square = wide * wide, up = std::max(dot(n, to), 1e-3f), out = std::max(-dot(n, v), 1e-3f), z = dot(n, unit(to - v));
+              const float round = z * z * (square - 1) + 1, seen = .5f / (up * std::sqrt(out * out * (1 - square) + square) + out * std::sqrt(up * up * (1 - square) + square));
+              on = on + m.mirror * (square / (round * round) * seen);
+            }
+            if (!tracer.meet(o, to, far * .9999f, Tracer::Of::Way, r, lamp.node).any()) e[l] = e[l] + left * on * much;
+          }
           mirrored = share > 0 && r() < share;
           if (mirrored) {
-            left = left * m.mirror * (1 / share);
+            left = left * m.mirror * (1 / share), dull = m.rough;
             const float wide = m.rough * m.rough, u = r(), z = std::sqrt((1 - u) / (1 + (wide * wide - 1) * u)), s = std::sqrt(std::max(0.f, 1 - z * z)), a = 2 * std::numbers::pi_v<float> * r();
             const V3 side = unit(cross(n, std::fabs(n.x) < .7f ? V3{1, 0, 0} : V3{0, 1, 0})), other = cross(n, side), half = n * z + side * (s * std::cos(a)) + other * (s * std::sin(a));
             way = v - half * (2 * dot(v, half));
             if (!(dot(way, n) > 0)) break;
           } else {
-            left = left * (share > 0 ? m.matte * (.96f / (1 - share)) : m.matte * .96f + m.mirror), way = turned(n);
-          }
-          for (std::size_t l = 0; l < L; ++l) {
-            const Lamp& lamp = in.lamps[l];
-            if (!lamp.lit || mirrored || !tracer.lights(lamp.node, h)) continue;
-            V3 to = lamp.way;
-            float far = Extent::kFar, much = 0;
-            if (lamp.sun) much = std::max(0.f, dot(n, to)) * std::numbers::inv_pi_v<float>;
-            else if (lamp.radius >= 0) {  // of one lumen: a quarter of 1 / pi every way, but for its cone
-              const V3 middle = lamp.at - o;
-              const float square = std::max(dot(middle, middle), std::max(lamp.radius * lamp.radius, 1e-12f)), cosine = dot(unit(middle) * -1.f, lamp.way);
-              V3 side{2 * r() - 1, 2 * r() - 1, 2 * r() - 1};
-              side = side - middle * (dot(side, middle) / square);
-              const V3 q = middle + unit(side) * (lamp.radius * std::sqrt(r()));
-              far = std::sqrt(dot(q, q)), to = q * (1 / far);
-              much = std::max(0.f, dot(n, to)) * float(lamp.cone.at(double(cosine))) / (4 * square) * std::numbers::inv_pi_v<float> * std::numbers::inv_pi_v<float>;
-            } else {  // of one lumen: the light it gives is 1 / (pi area), over its sides
-              const V3 q = lamp.at + lamp.x * (2 * r() - 1) + lamp.y * (2 * r() - 1) - o;
-              far = std::sqrt(dot(q, q)), to = q * (1 / far);
-              float goes = -dot(lamp.way, to);
-              if (lamp.two_sided) goes = std::fabs(goes) / 2;
-              much = std::max(0.f, dot(n, to)) * std::max(0.f, goes) / (far * far) * std::numbers::inv_pi_v<float> * std::numbers::inv_pi_v<float>;
-            }
-            if (much > 0 && !tracer.meet(o, to, far * .9999f, Tracer::Of::Way, r, lamp.node).any()) e[l] = e[l] + left * much;
+            left = left * evenly * (1 / (1 - share)), way = turned(n);
           }
           if (bounce > 1) {
             const float stay = std::min(.95f, std::max({left.x, left.y, left.z}));
@@ -1220,7 +1243,7 @@ bool wants_sent_light(const S::ScenePackage& package) {
   for (std::uint32_t i = 0; nodes && i < nodes->size(); ++i) {
     const S::Node& n = *nodes->Get(i);
     camera = camera || n.kind_type() == S::NodeKind::Camera;
-    if (const S::Surface* f = n.kind_as_Surface(); f && f->lights_others() && n.domain() != S::RadiometricDomain::DisplayReferred && n.properties())
+    if (const S::Surface* f = n.kind_as_Surface(); f && f->lights_others() > 0 && n.domain() != S::RadiometricDomain::DisplayReferred && n.properties())
       asked = asked || std::ranges::any_of(*n.properties(), [](const S::Property* p) { return p->id() == P::Emission; });
     if (const S::Light* l = n.kind_as_Light())
       asked = asked || (l->kind() == S::LightKind::Fill ? l->automatic() : (l->kind() == S::LightKind::Sky || l->kind() == S::LightKind::Environment) && l->casts_shadows());

@@ -6628,13 +6628,13 @@ class Surface(object):
             return self._tab.Get(flatbuffers.number_types.Uint32Flags, o + self._tab.Pos)
         return 4294967295
 
-    # Its Emission lights what is about it. Without this it is only seen to shine.
+    # What its Emission throws, over what is seen of it: 0 and up; at 0 it shines and lights nothing.
     # Surface
     def LightsOthers(self):
         o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(22))
         if o != 0:
-            return bool(self._tab.Get(flatbuffers.number_types.BoolFlags, o + self._tab.Pos))
-        return True
+            return self._tab.Get(flatbuffers.number_types.Float32Flags, o + self._tab.Pos)
+        return 1.0
 
 def SurfaceStart(builder):
     builder.StartObject(10)
@@ -6670,7 +6670,7 @@ def SurfaceAddShader(builder, shader):
     builder.PrependUint32Slot(8, shader, 4294967295)
 
 def SurfaceAddLightsOthers(builder, lightsOthers):
-    builder.PrependBoolSlot(9, lightsOthers, 1)
+    builder.PrependFloat32Slot(9, lightsOthers, 1.0)
 
 def SurfaceEnd(builder):
     return builder.EndObject()
