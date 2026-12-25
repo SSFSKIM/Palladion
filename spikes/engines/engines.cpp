@@ -55,6 +55,8 @@ CUdeviceptr surfaces[SURFACES];
 //   COLS=n    strips are n columns wide, from column 128 on; WIDE=1: their arrays as wide as the picture
 //   HIGH=n    arrays are n rows high at least
 //   FILL=n    arrays are full of bytes n before their first picture: beside the picture they stay so (needs COPY=1)
+//   FINE=n    every EVERY-th picture (30) is quantised n finer, by QPMAP=1 a map of differences that is given with it, or by
+//             setting the session's constant quantiser before and after it. SIZES=1: each picture's bytes, the parameter sets
 //   HASH=1    a hash of each session's stream
 //   COPY=1    each session has inputs of its own, and the card copies its part of the surface there for each picture
 //   PLAIN=1   everything that the guide says runs in CUDA is switched off by name, whatever the preset says
@@ -302,6 +304,9 @@ struct Session {
         return {a, 0};
     }
     uint32_t copies = 0;
+    std::vector<int8_t> delta;
+    uint32_t told2 = 0;
+    bool finer = false;
     // Surface i's part to input `to`. Inputs are used in turn, 16 of them, so that one read too early shows in the hash.
     void copy(uint32_t i, uint32_t to) {
         if (VULKAN) {
@@ -374,6 +379,7 @@ struct Session {
             c.encodeCodecConfig.hevcConfig.tfLevel = NV_ENC_TEMPORAL_FILTER_LEVEL_0;
         }
         if (AQ) c.rcParams.enableAQ = 1;
+        if (told("QPMAP")) c.rcParams.qpMapMode = NV_ENC_QP_MAP_DELTA;
         auto& h = c.encodeCodecConfig.hevcConfig;
         h.idrPeriod = 120, h.repeatSPSPPS = 1, h.chromaFormatIDC = 1;
         h.inputBitDepth = h.outputBitDepth = BYTES == 2 ? NV_ENC_BIT_DEPTH_10 : NV_ENC_BIT_DEPTH_8;
@@ -466,6 +472,19 @@ struct Session {
         q.outputBitstream = p.out, q.pictureStruct = NV_ENC_PIC_STRUCT_FRAME, q.inputTimeStamp = n++;
         if (key) q.encodePicFlags = NV_ENC_PIC_FLAG_FORCEIDR | NV_ENC_PIC_FLAG_OUTPUT_SPSPPS;
         if (strip) q.codecPicParams.hevcPicParams.constrainedFrame = 1;
+        static const int FINE = int(Copier::number("FINE", 0)), EVERY = int(Copier::number("EVERY", 30));
+        const bool fine = FINE && int(n - 1) % EVERY == EVERY - 1;
+        if (fine && told("QPMAP")) {
+            delta.assign(size_t((columns + 31) / 32) * ((rows + 31) / 32), int8_t(-FINE));
+            q.qpDeltaMap = delta.data(), q.qpDeltaMapSize = uint32_t(delta.size());
+        } else if (FINE && !told("QPMAP") && fine != finer) {
+            finer = fine;
+            const uint32_t to = uint32_t(21 - (fine ? FINE : 0));
+            NV_ENC_RECONFIGURE_PARAMS r{NV_ENC_RECONFIGURE_PARAMS_VER};
+            config.presetCfg.rcParams.constQP = {to, to, to};
+            r.reInitEncodeParams = init;
+            NV(nv.nvEncReconfigureEncoder(enc, &r));
+        }
         if (!MAPS) NV(nv.nvEncEncodePicture(enc, &q));
         else usleep(rows == H ? 1070 : 100);
         std::lock_guard l(m);
@@ -488,6 +507,11 @@ struct Session {
         if (!MAPS) {
             NV(nv.nvEncLockBitstream(enc, &b));
             if (FILE* out = file()) std::fwrite(b.bitstreamBufferPtr, 1, b.bitstreamSizeInBytes, out);
+            if (told("SIZES") && told2++ < 95) {
+                std::printf("%u ", b.bitstreamSizeInBytes);
+                const uint8_t* d = static_cast<const uint8_t*>(b.bitstreamBufferPtr);
+                for (uint32_t i = 0; b.pictureType == NV_ENC_PIC_TYPE_IDR && i < 160; ++i) std::printf("%s%02x", i + 3 < 160 && !d[i] && !d[i + 1] && (d[i + 2] == 1) ? "\n  " : "", d[i]);
+            }
             if (HASH)
                 for (uint32_t i = 0; i < b.bitstreamSizeInBytes; ++i) hash = (hash ^ static_cast<uint8_t*>(b.bitstreamBufferPtr)[i]) * 1099511628211ull;
             NV(nv.nvEncUnlockBitstream(enc, p.out));
