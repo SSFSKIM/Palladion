@@ -1,5 +1,5 @@
-// The frame loop's NVENC sink (loop_encoder.h). The session's settings are nvenc_sink.cpp's (the present path's), so one
-// input gives one bitstream on both. CUDA and NVENC are loaded at run time through FFmpeg's nv-codec-headers. On Linux
+// The frame loop's NVENC sink (loop_encoder.h). The session's settings are nvenc_sink.cpp's (the present path's), except
+// that whole pictures of 1,080 lines and more are split over two engines. CUDA and NVENC are loaded at run time through FFmpeg's nv-codec-headers. On Linux
 // NVENC runs in synchronous mode: a picture is submitted on one thread, and its bitstream collected with a blocking lock
 // on another, in the order they were submitted.
 #include "loop_parts.h"
@@ -151,6 +151,8 @@ public:
         std::lock_guard l(counting_);
         if (!engines_) engines_ = countEngines();
         const uint32_t engines = std::max(engines_, 1u);
+        // Below kSplitFrom a second one pays also where each uses both engines: a session is now and then without its next
+        // picture, and the other one then has them. At 4K, where pictures always wait for the engines, it gives nothing.
         return f.height >= kSplitFrom ? (engines + 1) / 2 : engines;
     }
     const Cuda& cuda() const { return cuda_; }  // after opened()
