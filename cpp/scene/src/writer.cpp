@@ -1001,7 +1001,7 @@ void Writer::edged(Draw2& d, const eval::EvaluatedEdge& from, const std::array<d
 }
 
 /// The call of Shader node `shader`, by the values that `n`, node `p`, has of what it wears.
-std::shared_ptr<const ShaderCall> Writer::worn(const EvaluatedNode& n, const NodePrep& p, std::uint32_t shader) const {
+std::shared_ptr<const ShaderCall> Writer::worn(const EvaluatedNode& n, const eval::NodePrep& p, std::uint32_t shader) const {
   return material_at(*o_.shaders, shader, [&](std::uint32_t v, S::PropertyId, std::uint32_t x) {
     return n.paints->shader[std::size_t(std::lower_bound(p.shader_values.begin(), p.shader_values.end(), v) - p.shader_values.begin())][x];
   });
