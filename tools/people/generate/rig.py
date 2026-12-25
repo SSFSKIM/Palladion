@@ -125,7 +125,7 @@ def rigged(model, points, faces, *, person, fingers=False, hangs=False, seed=1, 
     at, normal = at.reshape(-1, 3), normal.reshape(-1, 3)
     P, N = (torch.from_numpy(a.astype(np.float32)).to(device) for a in (at, normal))
     script = Script(t, model.eos, model.tokens_per_skin, person, fingers, hangs)
-    first = [t.bos, t.cls_token_id.get(os.environ.get("RIG_CLASS", "vroid" if person else "articulation"), t.token_id_cls_none)]
+    first = [t.bos, t.cls_token_id["vroid"] if person else t.token_id_cls_none]
 
     clock = [time.time()]
 
