@@ -36,8 +36,8 @@ struct Gather {
 };
 [[vk::push_constant]] ConstantBuffer<Gather> g;
 
-// Whether it needs a fit, where `Fit` is false.
-bool gathered<let Fit : bool>(uint* from) {
+// Whether it needs a fit, where `Longer` is false.
+bool gathered<let Longer : bool>(uint* from) {
     MaterialLook look = g.looks[from[1] & 0x7fffffffu];
     const uint told = codeReads(g.tables, look.code), reads = told & 255u, lamps = told >> 8 & 15u;
     uint* to = from + materialPointWords(reads);
@@ -49,9 +49,9 @@ bool gathered<let Fit : bool>(uint* from) {
 #ifdef VIEW_THROUGH
     const uint index = from[0] & ~kOfRest;
     const Surface s = throughSurface(g.entries[index], index);
-    const Arriving light = throughArriving<Fit>(ask.pixel, s, at, told, look.lamps, to, lamps, fits);
+    const Arriving light = throughArriving<Longer>(ask.pixel, s, at, told, look.lamps, to, lamps, fits);
 #else
-    const Arriving light = arrivingAt<Fit>(lit, ask.pixel, surfaceAt(lit->surfaces, ask.pixel, ask.surface), at, told, look.lamps, to, lamps, fits);
+    const Arriving light = arrivingAt<Longer>(lit, ask.pixel, surfaceAt(lit->surfaces, ask.pixel, ask.surface), at, told, look.lamps, to, lamps, fits);
 #endif
     writeArriving(to, light);
     return fits;
