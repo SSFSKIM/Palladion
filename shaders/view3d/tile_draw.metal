@@ -36,6 +36,15 @@ static inline TileOut tileKeep(TileIn at, float z) {
     return o;
 }
 
+// A mesh's layer: its depth is not in front of the raster's, which tile.cpp moves forward by more than the two differ. So the
+// GPU leaves out what lies behind the opaque surface by more than that before it is shaded.
+struct TileLayerOut {
+    uint4 header [[color(0)]];
+    uint4 first [[color(1)]];
+    float depth [[depth(less)]];
+};
+static inline TileLayerOut tileBehind(TileOut o) { return {o.header, o.first, o.depth}; }
+
 struct TileLayerIn {
     float4 clip [[user(CLIPPOS)]];
     float3 world [[user(WORLDPOS)]];
@@ -46,8 +55,8 @@ struct TileLayerIn {
     uint faces [[user(FACES), flat]];
 };
 __attribute__((flatten))
-fragment TileOut fsTileLayer(TileLayerIn in [[stage_in]], TileIn at, float4 pos [[position]], bool front [[front_facing]],
-                             uint s [[sample_id]], Raster_0 constant* gScene [[buffer(0)]]) {
+fragment TileLayerOut fsTileLayer(TileLayerIn in [[stage_in]], TileIn at, float4 pos [[position]], bool front [[front_facing]],
+                                  uint s [[sample_id]], Raster_0 constant* gScene [[buffer(0)]]) {
     KernelContext_0 kernelContext;
     kernelContext.gScene_0 = gScene;
     const float z = tileNdcZ_0(in.clip);
@@ -55,8 +64,8 @@ fragment TileOut fsTileLayer(TileLayerIn in [[stage_in]], TileIn at, float4 pos 
     const float centre = tileCentreDepth_0(in.clip, slope, int2(pos.xy), &kernelContext);
     const uint4 layer = tileLayer_0(pos, in.clip, in.world, in.normal, in.value, in.draw, in.triangle, in.faces, front, &kernelContext);
     const float depth = tileSampleDepth_0(centre, slope, s);
-    if ((layer.w >> s & 1u) == 0u) return tileKeep(at, depth);
-    return tileAdd(at, depth, in.draw, layer.xyz, uint2(pos.xy), &kernelContext);
+    if ((layer.w >> s & 1u) == 0u) return tileBehind(tileKeep(at, depth));
+    return tileBehind(tileAdd(at, depth, in.draw, layer.xyz, uint2(pos.xy), &kernelContext));
 }
 
 struct TileCardIn {
