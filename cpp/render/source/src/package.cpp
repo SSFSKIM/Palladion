@@ -24,6 +24,7 @@
 #include "palladion/render/package/node.h"
 #include "palladion/render/rays/rays.h"
 #include "palladion/render/rows/rows.h"
+#include "palladion/render/shadows/placed.h"
 #include "palladion/render/shadows/shadows.h"
 #include "palladion/render/sky/sky.h"
 #include "palladion/render/source/setup.h"
@@ -388,6 +389,23 @@ std::shared_ptr<loop::Described> FrameMaker::make(
       return refuse("a surface wears a shader of the package (ShaderMaterial), which this engine draws on Vulkan alone so far");
     roots.lit = true;
   }
+  // Whether one that is worn states where its light is asked: so it is with the frame's lamps then, if they cast.
+  const bool places = worn && brought.shaders && std::ranges::any_of(scene::material_calls(*description->scene3), [&](const auto& c) {
+    const std::int64_t at = brought.shaders->find(*c);
+    return at >= 0 && brought.shaders->shaders()[std::size_t(at)].place;
+  });
+  if (places)
+    roots.placed = [&](graph::GraphBuilder& b, std::uint32_t step, bool whole) {
+      graph::TodayRoots::Placed out;
+      out.how = view3d::PlacesStated;
+      if (!roots.shares) return out;
+      if (!scenes) scenes = shadows::add_scenes(b, casters), scenes->copies = copied;
+      const auto how = shadows::placed::how_of(*description, *scenes, step, whole);
+      out.how |= view3d::PlacesInShadow | (how.glass ? view3d::PlacesGlass : 0u) | (how.moves ? view3d::PlacesMove : 0u) | (whole ? view3d::PlacesWhole : 0u);
+      for (const auto& n : {scenes->opaque, scenes->translucent})
+        if (n) out.casts.push_back(graph::Input::of(*n));
+      return out;
+    };
   if (description->scene3 && !scene::space_calls(*description->scene3).empty() && preset.group(view3d::kSpace).empty())
     return refuse("a shader of the package draws in space (ShaderVolume), which this engine draws on Vulkan alone so far");
   regions::Producers data;

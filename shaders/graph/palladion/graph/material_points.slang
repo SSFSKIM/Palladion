@@ -213,3 +213,9 @@ public void writeLightPlace(uint* arriving, LightPlace said) {
     arriving[5] = asuint(said.normal.x), arriving[6] = asuint(said.normal.y), arriving[7] = asuint(said.normal.z);
     arriving[8] = asuint(said.clear);
 }
+public LightPlace readLightPlace(uint* arriving) {
+    LightPlace o;
+    o.own = asfloat(uint3(arriving[2], arriving[3], arriving[4])), o.normal = asfloat(uint3(arriving[5], arriving[6], arriving[7]));
+    o.clear = asfloat(arriving[8]);
+    return o;
+}

@@ -89,6 +89,10 @@ inline constexpr char kThroughMaterials[] = "engine.materials.through", kWideThr
 inline constexpr char kThroughForm[] = "materials.through.v1";
 enum ThroughComponent : std::uint32_t { ThroughHeads, ThroughEntries, ThroughLooks };
 
+/// The last parameter of all four that are told what light arrives (kLitMaterials, kThroughMaterials and their wide ones), a u32 of its
+/// shape: how the places are asked that painted surfaces' shaders state for their light (palladion.shader's ILitAtPlace). Zero where
+/// none states one. Where something casts, the port `casts`, before `textures`, has shadows::CastScenes' nodes, and else nothing.
+enum PlacedBits : std::uint32_t { PlacesStated = 1, PlacesInShadow = 2, PlacesGlass = 4, PlacesMove = 8, PlacesWhole = 16 };
 /// The look of each surface that wears a shader, of the others nothing: palladion.shader's Material::packed or
 /// Answer::packed.
 ///   first  RGBA32Uint  a pixel's first surface

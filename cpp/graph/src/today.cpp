@@ -199,14 +199,17 @@ BuildResult build_today(const scene::FrameDescription& d, const RegistrySnapshot
   const auto worn = scene::material_calls(s3);
   // Painted surfaces are told what light arrives; a wide view then says whose step's light that is.
   const bool painted = std::ranges::any_of(worn, [](const auto& c) { return c->point == schema::ShaderPoint::PaintedSurface; });
-  const auto materials = [&](bool wide, Params what, NodeRef seen, const std::vector<Input>& shares, const std::vector<Input>& around, std::uint32_t light) {
+  const auto materials = [&](bool wide, Params what, NodeRef seen, const std::vector<Input>& shares, const std::vector<Input>& around, std::uint32_t light, bool whole) {
     std::vector<Input> textures;
     for (const auto& c : worn)
       for (Input& i : made(*c)) textures.push_back(std::move(i));
     std::vector<std::vector<Input>> of{surfaces, {Input::of(seen)}};
     if (painted) {
       of.push_back(shares), of.push_back(around), of.resize(8);
+      TodayRoots::Placed placed;
+      if (roots.placed) placed = roots.placed(b, what[2].u, whole);
       if (wide) what.push_back(Value::u32(light));
+      what.push_back(Value::u32(placed.how)), of.push_back(std::move(placed.casts));
     }
     of.push_back(std::move(textures));
     return std::vector<Input>{Input::of(b.add(painted ? wide ? "engine.materials.lit.wide" : "engine.materials.lit" : wide ? "engine.materials.wide" : "engine.materials", std::move(what), std::move(of)))};
@@ -216,14 +219,17 @@ BuildResult build_today(const scene::FrameDescription& d, const RegistrySnapshot
   const bool seen_through = std::ranges::any_of(s3.runs, [](const auto& placed) {
     return placed.run->shaded && std::ranges::any_of(placed.run->draws, [](const scene::Draw3& d) { return d.shader && d.translucent; });
   });
-  const auto through = [&](bool wide, Params what, NodeRef seen, const std::array<std::vector<Input>, 3>& front, std::uint32_t light) {
+  const auto through = [&](bool wide, Params what, NodeRef seen, const std::array<std::vector<Input>, 3>& front, std::uint32_t light, bool whole) {
     if (!seen_through) return std::vector<Input>{};
     std::vector<Input> textures;
     for (const auto& c : worn)
       for (Input& i : made(*c)) textures.push_back(std::move(i));
+    TodayRoots::Placed placed;
+    if (roots.placed) placed = roots.placed(b, what[2].u, whole);
     if (wide) what.push_back(Value::u32(light));
+    what.push_back(Value::u32(placed.how));
     return std::vector<Input>{Input::of(b.add(wide ? "engine.materials.through.wide" : "engine.materials.through", std::move(what),
-                                              {surfaces, {Input::of(seen)}, {}, {}, front[0], front[1], front[2], {}, std::move(textures)}))};
+                                              {surfaces, {Input::of(seen)}, {}, {}, front[0], front[1], front[2], {}, std::move(placed.casts), std::move(textures)}))};
   };
   // What says how much of the light arrives at a view's surfaces. Of a pair's, each lamp is asked at every moment of the
   // shutter; the light from all round as the view's own step has it.
@@ -293,7 +299,7 @@ BuildResult build_today(const scene::FrameDescription& d, const RegistrySnapshot
       std::array<std::vector<Input>, 3> front;
       if (!shares.empty() || !around.empty()) front = fronts("engine.surfaces.front", what, step, lamps_alone);
       std::vector<Input> made, clear;
-      if (!worn.empty()) made = materials(false, what, seen, shares, around, 0), clear = through(false, what, seen, front, 0);
+      if (!worn.empty()) made = materials(false, what, seen, shares, around, 0, lamps_alone), clear = through(false, what, seen, front, 0, lamps_alone);
       std::vector<std::vector<Input>> of{surfaces, {Input::of(seen)}, std::move(shares), std::move(around), std::move(front[0]), std::move(front[1]), std::move(front[2])};
       if (!worn.empty()) of.push_back(std::move(made)), of.push_back(std::move(clear));
       of.push_back(bodies(what[2].u));
@@ -370,7 +376,7 @@ BuildResult build_today(const scene::FrameDescription& d, const RegistrySnapshot
       auto [shares, around] = arriving(seen, step, true, taken);
       shaded = shaded || !shares.empty() || !around.empty();
       std::vector<Input> made;
-      if (!worn.empty()) made = materials(true, what(step), seen, shares, around, steps / 2);
+      if (!worn.empty()) made = materials(true, what(step), seen, shares, around, steps / 2, true);
       std::vector<std::vector<Input>> of{surfaces, {Input::of(seen)}, std::move(shares), std::move(around)};
       if (!worn.empty()) of.resize(7), of.push_back(std::move(made)), of.push_back({});
       return Input::of(b.add(worn.empty() ? "engine.lit3d.wide" : "engine.lit3d.materials.wide", {Value::of(view.hash), Value::of(s3.hash), Value::u32(step), Value::u32(steps / 2)}, std::move(of)));
@@ -382,7 +388,7 @@ BuildResult build_today(const scene::FrameDescription& d, const RegistrySnapshot
       if (!layered) return;
       std::array<std::vector<Input>, 3> front;
       if (shaded) front = fronts("engine.surfaces.front.wide", what(step), step, true, &taken_fronts, opened);
-      std::vector<Input> worn_through = through(true, what(step), seen, front, steps / 2);
+      std::vector<Input> worn_through = through(true, what(step), seen, front, steps / 2, true);
       std::vector<std::vector<Input>> of{surfaces, {}, {}, {}, std::move(front[0]), std::move(front[1]), std::move(front[2]), {light}, opened};
       const bool wears = !worn_through.empty();
       if (wears) of.push_back(std::move(worn_through));

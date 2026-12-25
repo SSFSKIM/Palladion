@@ -289,6 +289,10 @@ void register_lit_kind(Registry& r) {
   const std::vector<PortDecl> lit_ports(shaded_wide.inputs.begin(), shaded_wide.inputs.end() - 1);  // what makes materials reads none
   require(r.add_kind(std::move(shaded), &error));
   require(r.add_kind(std::move(shaded_wide), &error));
+  PortDecl casts;
+  casts.name = "casts", casts.structure = Structure::Records, casts.list = true;
+  ParamDecl placed;
+  placed.name = "placed", placed.type = ParamType::U32, placed.shape = true;
   for (const bool wide_view : {false, true}) {
     NodeKind m = *r.kind(wide_view ? kWideSurfaces : kSurfaces);
     m.reuse = Reuse::Frame;  // it names its fragments' triangles by their places in the frame
@@ -296,8 +300,9 @@ void register_lit_kind(Registry& r) {
     m.inputs = lit_ports;
     PortDecl textures;
     textures.name = "textures", textures.list = true;
-    m.inputs.push_back(textures);
+    m.inputs.push_back(casts), m.inputs.push_back(textures);
     if (wide_view) m.params.push_back(lit_as);
+    m.params.push_back(placed);
     require(r.add_kind(std::move(m), &error));
   }
   for (const bool painted : {false, true})
@@ -308,8 +313,10 @@ void register_lit_kind(Registry& r) {
       PortDecl textures;
       textures.name = "textures", textures.list = true;
       m.inputs = painted ? lit_ports : std::vector<PortDecl>{view->inputs.at(0), seen};
+      if (painted) m.inputs.push_back(casts);
       m.inputs.push_back(textures);
       if (painted && wide_view) m.params.push_back(lit_as);
+      if (painted) m.params.push_back(placed);
       require(r.add_kind(std::move(m), &error));
     }
 }

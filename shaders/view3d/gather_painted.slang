@@ -46,7 +46,8 @@ bool gathered<let Longer : bool>(uint* from) {
     MaterialPoint at = readMaterialPoint(from, reads, g.view, look);
     at.position -= g.view->scene;
     Lit* lit = litOf(g.shaded);
-    const LitSpot spot = ask.place == kOwnPlace ? spotOf(at.position, at.normal) : spotOf(g.placed, ask.place);
+    const uint place = placeNumber((PlacesHead*)g.placed.places, ask.place);
+    const LitSpot spot = place == kNoPlace ? spotOf(at.position, at.normal) : spotOf(g.placed, place);
     bool fits = false;
 #ifdef VIEW_THROUGH
     const uint index = from[0] & ~kOfRest;
