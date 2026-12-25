@@ -103,6 +103,7 @@ class LayerRule {
   struct Listed {
     std::uint32_t node = 0, first = 0, count = 0;
     bool apart = false;  // laid down as no walk of the tree places it: drawn
+    bool operator==(const Listed&) const = default;
   };
   /// `step` with its layers in place of their draws; null where it has none. `sc`: the scene at the step's instant.
   /// `check`: a picture that was found is made again and compared.
@@ -141,6 +142,32 @@ class LayerRule {
     std::uint64_t instant = 0;
     Stretch frames;
   };
+  /// A run of draws that may be a layer: whole groups, and draws in none.
+  struct Found {
+    std::size_t first, end;  // in the list
+    Standing at;
+    std::shared_ptr<const LayerPictures> pictures;
+    double under = 0;  // `grown` (LayerPictures::worth) up to which it isn't worth reading
+  };
+  /// The runs of the list asked last, and while what they follow from: most frames ask of the same draws, and few of what is
+  /// above those change whether it moves. A frame past `frames`, or in which one of `moving` no longer moves, finds them anew.
+  struct Memo {
+    bool known = false;
+    std::vector<Listed> listed;
+    std::vector<std::uint8_t> drawn;  // by draws of the list: Place::Own, strokes, blends otherwise than normally; their geometry
+    Stretch frames;
+    std::vector<std::pair<const StillTimes*, Held*>> moving;
+    struct Widened {
+      std::uint32_t space;
+      bool in_view;
+      Stretch frames;
+    };
+    std::vector<Widened> widened;
+    std::vector<Found> runs;
+  };
+  const Stretch& noted(const StillTimes& times, Held& held, std::int64_t frame);  // about(), for the memo that is being made
+  bool holds(std::span<const Listed> all, const OverlayStep& step, const Scene& sc, std::int64_t frame);  // memo_, whose list is `all` from here on
+  void find_runs(std::span<const Listed> all, const OverlayStep& step, const Scene& sc, std::int64_t frame);
   const Above& above(std::int32_t m, std::int64_t frame);
   const Stretch& widens(std::uint32_t space, bool in_view, const OverlayStep& step, const Scene& sc, std::int64_t frame);
   Affine2d own_place(const Scene& sc, std::int32_t node) const;  // in its parent's space
@@ -177,6 +204,7 @@ class LayerRule {
   std::uint64_t instant_ = 0;
   std::vector<Above> above_;
   std::vector<Widens> widens_;
+  Memo memo_;
   std::vector<std::array<Held, 2>> world_;  // by LayerTimes::world: content, size
   // The runs of the step before, whose pictures need no search while they stay.
   struct Run {
