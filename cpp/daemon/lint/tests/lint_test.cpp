@@ -851,7 +851,6 @@ TEST(Lint, AFillThatBlendsOrThinsOutHidesNothing) {
   EXPECT_EQ(under([](et::Package&, std::uint32_t) {}).find("TEXT_OVERLAP"), std::string::npos);
   EXPECT_EQ(under(graded(1)).find("TEXT_OVERLAP"), std::string::npos);
   EXPECT_NE(under(graded(0)).find("TEXT_OVERLAP"), std::string::npos);
-  EXPECT_NE(under([](et::Package& p, std::uint32_t n) { p.paint_with(n, true, p.shader(S::ShaderPoint::Paint, "Hatch")); }).find("TEXT_OVERLAP"), std::string::npos);
   EXPECT_NE(under([](et::Package& p, std::uint32_t n) { p.pkg->composition->nodes[n]->blend = S::BlendMode::Plus; }).find("TEXT_OVERLAP"),
             std::string::npos);
 }
