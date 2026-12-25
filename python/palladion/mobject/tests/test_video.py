@@ -336,6 +336,22 @@ def test_a_paint_has_the_clock_of_what_wears_it(files, seconds):
         P.VideoPaint("lake.mp4", color=P.RED)
 
 
+def test_in_a_layer_with_time_of_its_own_it_goes_by_that(files, seconds):
+    def layer(**words):
+        s = P.Scene(fps=60)
+        s.wait(1)
+        lake = P.VideoMobject("lake.mp4", width=4)
+        s.add(P.Layer(lake, **words))
+        s.wait(3)
+        return s
+
+    assert np.allclose(seconds(layer(speed=.5), [1, 2, 3]), [0, .5, 1])
+    assert np.allclose(seconds(layer(loop=.5), [1, 1.2, 1.5, 1.7]), [0, .2, 0, .2], atol=1e-6)  # a round shows the file's start
+    assert np.allclose(seconds(layer(frames_held=6), [1, 1.05, 1.1]), [0, 0, .1])
+    with pytest.warns(UserWarning, match="time of its own"):
+        assert not heard(layer(speed=2))
+
+
 def test_a_copy_plays_by_itself(files, seconds):
     s = P.Scene(fps=60)
     lake = P.VideoMobject("lake.mp4", width=4)
