@@ -375,7 +375,7 @@ TEST(Forms, WhatDoesNotFitTogetherIsRefusedByName) {
   says("", [&](Pkg& s, const Made& m) { over(s, m, s.image_paint(image_data(1, 1, {1, 2, 3, 4}))); });
   says("which is no gradient, ImagePaint, FieldPaint or Shader", [&](Pkg& s, const Made& m) { over(s, m, m.paint); });
   says("which is no gradient, ImagePaint, FieldPaint or Shader", [&](Pkg& s, const Made& m) { over(s, m, 9999); });
-  says("", [&](Pkg& s, const Made& m) { over(s, m, s.shader(S::ShaderPoint::Paint, "Hatch")), light(s, m).on_base = true; });
+  says("is a shader that no stage of this build compiled", [&](Pkg& s, const Made& m) { over(s, m, s.shader(S::ShaderPoint::Paint, "Hatch")), light(s, m).on_base = true; });
   says("which is no IPaint but a FrameEffect", [&](Pkg& s, const Made& m) { over(s, m, s.shader(S::ShaderPoint::FrameEffect, "Look")); });
   says("in the shape and in its box; its unit is User", [&](Pkg& s, const Made& m) { over(s, m, s.shader(S::ShaderPoint::Paint, "Hatch"), S::PaintUnit::Box); });
   says("is a form's light on a shader's, and", [&](Pkg& s, const Made& m) {
