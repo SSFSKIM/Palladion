@@ -4270,7 +4270,7 @@ TEST(TraceLoop, AJobTakesTheMostViewsThatFit) {
 TEST(TraceLoop, AFastFrameNeedsMoreOfThemAtOnce) {
   const std::map<std::uint32_t, std::uint64_t> members{{8, 4 * kMiB}};
   const std::uint64_t need = needWith(8, 4 * kMiB);
-  for (const auto& [ns, member] : {std::pair{10'000'000u, ".views8"}, std::pair{4'000'000u, ""}, std::pair{5'000'000u, ".views8"}}) {
+  for (const auto& [ns, member] : {std::pair{10'000'000u, ".views8"}, std::pair{500'000u, ""}, std::pair{5'000'000u, ".views8"}}) {
     FoldRig w(members, frameBudget(3 * need));
     EXPECT_EQ(w.run(6, 6, Class::Master, ns), Failure::None);
     EXPECT_EQ(w.members(), Members{member}) << ns;
@@ -4282,6 +4282,28 @@ TEST(TraceLoop, AFastFrameNeedsMoreOfThemAtOnce) {
   const auto down = std::ranges::find(w.made, "", &FoldRig::Made::member);
   EXPECT_LE(std::count_if(down, w.made.end(), [](const auto& x) { return x.member == ".views8"; }), 2)
       << "more than the other pool threads had under way";
+}
+
+// The GPU stands still at a frame in the middle of a wide window. Where each takes it 20 ms, one more is made meanwhile, and
+// where each takes a tenth of one, many are.
+TEST(TraceLoop, NoMoreFramesAreMadeThanKeepTheGpuBusy) {
+  constexpr std::uint32_t kStands = 12, kWindow = 16;
+  const auto made = [](std::uint64_t tookNs) {
+    FoldRig w({}, {}, [&](EngineOptions& o) { o.tookNs = tookNs; });
+    std::uint32_t frames = 0, most = 0;
+    w.r.gpu->decide = [&](const std::vector<SubmittedSegment>&) {
+      if (frames++ == kStands) {
+        std::this_thread::sleep_for(300ms);
+        std::lock_guard l(w.m);
+        for (const FoldRig::Made& x : w.made) most = std::max(most, x.pos);
+      }
+      return Decision{};
+    };
+    EXPECT_EQ(w.run(40, kWindow), Failure::None);
+    return most - kStands;
+  };
+  EXPECT_EQ(made(20'000'000), 1u);
+  EXPECT_GE(made(100'000), kWindow / 2);
 }
 
 // A master counts on the budget less the reserve that stands for edits, an edit on that reserve. Its frames need the same:
