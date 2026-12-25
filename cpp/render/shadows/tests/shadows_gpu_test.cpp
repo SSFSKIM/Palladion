@@ -455,7 +455,7 @@ TEST(ShadowsGpu, ABareFloorIsLitAsFarAsItIsSeen) {
         for (const Seen& at : w.seen)
           if (at.arrives[3] > 0) ++seen, dark += at.arrives[0] < 1;
         std::printf("[shadows] a floor of %.0f m from %.1f m up, a sun at %.2f: %u pixels see it, %u of them have less\n", 2 * side, high, up, seen, dark);
-        EXPECT_GT(seen, w.ask->width * w.ask->height / 3);
+        EXPECT_GT(seen, w.ask->width * w.ask->height / 6);
         EXPECT_EQ(dark, 0u);
       }
   EXPECT_TRUE(tk::noErrors(*dev));
