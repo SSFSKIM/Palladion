@@ -369,6 +369,7 @@ struct Shape {
   Hash rest;
   float step = 0;             // seconds from one sample to the next
   bool carried = false;       // schema::ShapeBetween::Carried
+  float uv_area = 0;          // SampledMesh.uv_area
   /// Of the mesh: how many there are of each.
   std::uint32_t points = 0, vertices = 0, triangles = 0;
 };

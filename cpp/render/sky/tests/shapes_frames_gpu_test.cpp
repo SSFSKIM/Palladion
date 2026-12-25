@@ -79,7 +79,7 @@ struct Film : eval::test::Package {
       pkg->blobs.push_back(std::move(blob)), s.samples.push_back(std::move(of));
     }
     if (shape) {
-      s.mesh = std::make_unique<S::ResourceRef>(ref(m.bytes()));
+      s.mesh = std::make_unique<S::ResourceRef>(ref(m.bytes())), s.uv_area = .25f;  // one by one, on two by two
       s.sample_step = std::int64_t(std::llround(kStep * double(eval::kFlicksPerSecond))), s.between = S::ShapeBetween::Mixed;
       S::SurfaceSourceUnion u;
       u.Set(std::move(s));
@@ -125,12 +125,12 @@ struct Film : eval::test::Package {
     return m;
   }
 
-  std::shared_ptr<const scene::OpenedScene> open(bool shapes, bool cut = false) {
-    if (cut) {  // six by six texels, every other one a hole
+  std::shared_ptr<const scene::OpenedScene> open(bool shapes, int cut = 0) {
+    if (cut) {  // six by six texels, every other one a hole; or as many as rays of a wide lamp don't tell apart
       std::vector<std::uint8_t> texels;
-      for (int i = 0; i < 36; ++i) texels.insert(texels.end(), {255, 255, 255, std::uint8_t((i % 6 + i / 6) % 2 ? 255 : 0)});
+      for (int i = 0; i < cut * cut; ++i) texels.insert(texels.end(), {255, 255, 255, std::uint8_t((i % cut + i / cut) % 2 ? 255 : 0)});
       S::ImagePaintT i;
-      i.data = std::make_unique<S::ResourceRef>(ref(eval::test::image_data(6, 6, texels)));
+      i.data = std::make_unique<S::ResourceRef>(ref(eval::test::image_data(std::uint32_t(cut), std::uint32_t(cut), texels)));
       S::NodeKindUnion q;
       q.Set(std::move(i));
       holes = add(std::move(q), 0, "ImagePaint");
@@ -176,7 +176,7 @@ struct Film : eval::test::Package {
   }
 };
 
-void same_film(bool cut) {
+void same_film(int cut) {
   Film shaped, meshes;
   const auto shapes = shaped.open(true, cut), plains = meshes.open(false, cut);
   ASSERT_TRUE(shapes && plains);
@@ -192,7 +192,7 @@ void same_film(bool cut) {
     options.rays = true;
     PLD_GPU_OPEN(dev, options);
     if (!dev->facts().rays.enabled) GTEST_SKIP() << gpu::rayRefusal(dev->facts());
-    FramesAsk ask{640, 360, steps, "", threads, threads, film, {}};
+    FramesAsk ask{640, 360, steps, "", threads, threads, film, {}, 360};  // over as much of a frame, film or none
     std::mutex m;
     if (pictures) {
       pictures->resize(frames.size());
@@ -247,9 +247,11 @@ void same_film(bool cut) {
   }
 }
 
-TEST(ShapesFrames, TheSameBytesWhoeverDrawsAndThePictureOfPlainMeshes) { same_film(false); }
+TEST(ShapesFrames, TheSameBytesWhoeverDrawsAndThePictureOfPlainMeshes) { same_film(0); }
 // The sun, the panel and the sky shine through the holes of an image.
-TEST(ShapesFrames, HolesByAnImageLetTheLightThrough) { same_film(true); }
+TEST(ShapesFrames, HolesByAnImageLetTheLightThrough) { same_film(6); }
+// Finer holes than its rays are apart: the image's smaller copies tell how much of it is open, as on a plain mesh.
+TEST(ShapesFrames, FineHolesLetTheLightThrough) { same_film(512); }
 
 // Without the blobs a frame is refused by name.
 TEST(ShapesFrames, WithoutTheirSamplesTheyAreRefused) {

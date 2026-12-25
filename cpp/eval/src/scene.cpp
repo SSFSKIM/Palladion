@@ -1833,7 +1833,7 @@ bool Preparer::shape(std::uint32_t i, const S::SampledMesh& s, std::uint32_t rea
   }
   NodePrep::ShapePrep out;
   out.step = s.sample_step();
-  out.carried = s.between() == S::ShapeBetween::Carried;
+  out.carried = s.between() == S::ShapeBetween::Carried, out.uv_area = s.uv_area();
   out.points = mesh->points(), out.triangles = mesh->indices()->size() / 3;
   out.vertices = mesh->vertices() && mesh->vertices()->size() ? mesh->vertices()->size() : out.points;
   for (const S::ShapeSample* k : *s.samples()) {  // check_shapes has been over them

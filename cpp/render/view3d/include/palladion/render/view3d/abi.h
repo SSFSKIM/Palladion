@@ -155,7 +155,7 @@ struct RayImage {
   SurfaceImage image;
   std::uint64_t mesh;         // its range's address; 0 for a formula
   std::uint32_t uv, indices;  // in words from there; of a formula, whether its triangles wind the other way about
-  std::uint32_t across, down, more;  // down: of a mesh, whether its vertices are elsewhere
+  std::uint32_t across, down, more;  // down: of a mesh 0, or where its vertices are elsewhere scene::Shape::uv_area's bits, which are not 0
   float opacity;
 };
 static_assert(sizeof(RayImage) == 80);

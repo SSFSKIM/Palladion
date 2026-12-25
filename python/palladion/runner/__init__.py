@@ -681,7 +681,7 @@ class Runner:
         J.BuildRequestAddPackage(b, pkg)
         J.BuildRequestAddShaderFiles(b, watching)
         b.Finish(J.BuildRequestEnd(b))
-        files.hand(self.connect(), wire)
+        files.hand(self.connect(), wire, package=True)
         payload, dt = self._job("build", bytes(b.Output()), [wire], "BuildReply", deadline=_build_deadline())
         r = J.BuildReply.GetRootAs(payload, 0)
         o = r.Outcome()

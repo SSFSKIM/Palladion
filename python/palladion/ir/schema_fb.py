@@ -6354,8 +6354,15 @@ class SampledMesh(object):
         o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(12))
         return o == 0
 
+    # SampledMesh
+    def UvArea(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(14))
+        if o != 0:
+            return self._tab.Get(flatbuffers.number_types.Float32Flags, o + self._tab.Pos)
+        return 0.0
+
 def SampledMeshStart(builder):
-    builder.StartObject(5)
+    builder.StartObject(6)
 
 def SampledMeshAddMesh(builder, mesh):
     builder.PrependStructSlot(0, flatbuffers.number_types.UOffsetTFlags.py_type(mesh), 0)
@@ -6377,6 +6384,9 @@ def SampledMeshAddValues(builder, values):
 
 def SampledMeshStartValuesVector(builder, numElems):
     return builder.StartVector(4, numElems, 4)
+
+def SampledMeshAddUvArea(builder, uvArea):
+    builder.PrependFloat32Slot(5, uvArea, 0.0)
 
 def SampledMeshEnd(builder):
     return builder.EndObject()

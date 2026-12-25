@@ -487,6 +487,7 @@ struct NodePrep : SourcePrep {
     std::vector<std::array<double, 3>> fastest;  // ShapeSample.fastest of each
     std::int64_t step = 0;         // flicks
     bool carried = false;
+    float uv_area = 0;             // SampledMesh.uv_area
     std::uint32_t points = 0, vertices = 0, triangles = 0;
     /// Where it stands so many seconds along its samples, counted in samples; at the first before it, and the last after it.
     double along(double seconds) const;

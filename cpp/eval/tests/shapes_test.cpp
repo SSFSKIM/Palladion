@@ -82,6 +82,7 @@ TEST(Shapes, WhatIsWrongIsRefusedByName) {
       {"names no mesh", [](Sheet& s) { s.shape().mesh = nullptr; }},
       {"has no sample", [](Sheet& s) { s.shape().samples.clear(); }},
       {"has samples 0 flicks apart", [](Sheet& s) { s.shape().sample_step = 0; }},
+      {"has no such area of u and v", [](Sheet& s) { s.shape().uv_area = -1; }},
       {"does not say where along its samples", [](Sheet& s) { s.pkg->composition->nodes[s.mesh]->properties.clear(); }},
       {"has two values of one name", [](Sheet& s) { s.shape().values = {"a", "a"}; }},
       {"more than 4 values", [](Sheet& s) { s.shape().values = {"a", "b", "c", "d", "e"}; }},

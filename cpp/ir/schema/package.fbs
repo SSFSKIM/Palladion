@@ -1078,6 +1078,8 @@ table SampledMesh {
   sample_step:long (id: 2);     // flicks from one sample to the next, over 0
   between:ShapeBetween (id: 3);
   values:[string] (id: 4);      // the names of the numbers that every block has at each point, 4 at most, unique
+  uv_area:float (id: 5);        // how much of its mesh's u and v a square unit of it has at the first sample, over all of it:
+                                // by it light that falls through its images asks their smaller copies; 0: not told
 }
 
 union SurfaceSource { ParametricSurface, MeshResource, SampledMesh }

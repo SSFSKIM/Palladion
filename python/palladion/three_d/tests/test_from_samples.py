@@ -292,6 +292,9 @@ def test_its_colour_goes_over_to_another_of_its_values(own_store):
     assert sea.node.shape_value == "heat" and sea.node.color_by.range == (5, 9)
     sea.color_by = "height"
     assert sea.color_by == "height" and sea.node.color_by.range == pytest.approx((-.2, .2), abs=.01)
+    stated = P.Mesh.from_samples(24, dict(place=points, heat=np.ones(n)), faces, color_by="height", color_range=(-5, 5))
+    stated.color_by = "heat"
+    assert stated.node.color_by.range == (-5, 5)
     with pytest.raises(DiagnosticError, match="'foam', 'heat'"):
         sea.color_by = "speed"
 
@@ -325,3 +328,26 @@ def test_a_build_finds_them_in_the_store_it_was_told(own_store, tmp_path, how):
     assert runner.run(scene, ["--build", "--out", str(tmp_path / "out"), *more], script=script) == runner.EXIT_OK, (tmp_path / "out/report.json").read_text()
     there = {f.name for f in (other / "sha256").rglob("*") if f.is_file()}
     assert {s.digest for s in made[0].node.shape.samples} <= there
+
+
+def test_only_a_package_hands_over_the_samples_that_it_names(own_store, tmp_path):
+    from types import SimpleNamespace
+
+    from palladion import files
+    from palladion.client.client import Roots
+    points, faces = waves()
+    scene = P.Scene()
+    scene.add(sea := P.Mesh.from_samples(24, points, faces))
+    P.Mesh.from_samples(24, points + 1, faces)
+    client = SimpleNamespace(roots=Roots(blobs=tmp_path / "other"))
+    files.hand(client, b"some text to measure")
+    assert not (tmp_path / "other").exists()
+    files.hand(client, scene.to_wire(), package=True)
+    assert {f.name for f in (tmp_path / "other/sha256").rglob("*") if f.is_file()} == {s.digest for s in sea.node.shape.samples}
+
+
+def test_how_much_of_an_image_a_square_metre_shows(own_store):
+    points, faces = waves(moments=1)
+    points[..., 2] = 0  # three metres by four
+    uvs = points[0, :, :2] / (2, 1)
+    assert shapes.constant(points[0], faces, normals="smooth", crease=None, uvs=uvs, colors=None).uv_area == pytest.approx(.5)

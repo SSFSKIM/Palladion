@@ -1361,6 +1361,7 @@ bool check_shapes(const schema::ScenePackage& pkg, ir::Diagnostics& d) {
     if (!s->samples() || !s->samples()->size()) refuse("has no sample");
     if (s->sample_step() <= 0) refuse("has samples " + std::to_string(s->sample_step()) + " flicks apart");
     if (s->between() > schema::ShapeBetween::MAX) refuse("goes from one sample to the next in no way there is");
+    if (!(s->uv_area() >= 0) || !std::isfinite(s->uv_area())) refuse("has no such area of u and v as it says");
     const auto* props = nodes->Get(i)->properties();
     if (!props || std::ranges::none_of(*props, [](const schema::Property* p) { return p->id() == schema::PropertyId::SampleTime; }))
       refuse("does not say where along its samples it stands (SampleTime)");
