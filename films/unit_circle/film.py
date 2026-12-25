@@ -784,11 +784,12 @@ def graph():
     def flat(s, height=0., y=None):                            # a place of the graph that stands beside a circle
         return (x0 + unit * s, (rim.y if y is None else y) + unit * height, 0.)
 
-    def paper(y=None):
-        return [P.Line(flat(-.08, 0, y), flat(last + .1, 0, y), color=DIM, stroke_width=2),
-                *(P.Line(flat(0, h, y), flat(last + .1, h, y), color=DIM, stroke_width=1.5) for h in (1, -1)),
-                *(P.Line(flat(s, -1.08, y), flat(s, 1.08, y), color=DIM, stroke_width=1.5) for s in (0, *QUARTERS)),
-                *(P.Line(flat(k, -.06, y), flat(k, .06, y), color=GOLD, stroke_width=3) for k in range(8))]
+    def paper(y=None):                                         # under all that is drawn on it, whichever comes first
+        under = dict(color=DIM, z_index=-1)
+        return [P.Line(flat(-.08, 0, y), flat(last + .1, 0, y), stroke_width=2, **under),
+                *(P.Line(flat(0, h, y), flat(last + .1, h, y), stroke_width=1.5, **under) for h in (1, -1)),
+                *(P.Line(flat(s, -1.08, y), flat(s, 1.08, y), stroke_width=1.5, **under) for s in (0, *QUARTERS)),
+                *(P.Line(flat(k, -.06, y), flat(k, .06, y), color=GOLD, stroke_width=3, z_index=-1) for k in range(8))]
 
     def wave(f, color, end, y=None, width=6):
         return P.ParametricFunction(lambda s: flat(s, f(s), y), t_range=(0., end), color=color, stroke_width=width)
