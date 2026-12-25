@@ -38,9 +38,9 @@ So a film rig is not exotic. It is some 5,000 small, known steps in a fixed orde
 | Eyes, teeth, scarf | .08 mm, at a few border points |
 | Jeans, shoes | .08 mm |
 | Body | .26 mm, at the stretched elbows |
-| 166 poses far beyond any acting, each control at an end | .11 mm for a bone's place |
+| 166 poses far beyond any acting, each control at an end | .11 mm for a bone's place; six or so curved bones that such a pose squashes to a fifth lie up to .14 rad off in their turn, not looked into |
 
-A pixel of the shot's closest frame is about .3 mm on her face. The elbows are over the bar of .2 mm set below: there Blender finds a stretched arm by trying and stops a little short, and ours is the exact one. One point of the hair that the artist modelled, which the study didn't use, is off by 1 mm; not looked into.
+A pixel of the shot's closest frame is .4 mm on her face (.86 m away, 42 mm, 1920 wide). The elbows are over the bar of .2 mm set below: there Blender finds a stretched arm by trying and stops a little short, and ours is the exact one. One point of the hair that the artist modelled, which the study didn't use, is off by 1 mm; not looked into.
 
 What the comparison taught, which no reading of the rig shows: a point's place along a curved bone follows its shape keys, so it is found at every moment; an action plays only the curves of the bone's own group, where it has one; a hidden driver sets how a hand's turn is read, and in Blender shows one pose late.
 
@@ -127,7 +127,7 @@ scene.play(P.Act(girl, {0: BENT_OVER_IT,
 
 ## The first slice, and how it is judged
 
-1. **Points against Blender.** Every bone and every point of the head, eyes, lashes, brows, body, top and scarf, over the study's 217 frames, and each control at both its ends. Bar: the largest error under a tenth of a pixel in the shot's closest frame, which is about .03 mm on the face; elsewhere under .2 mm. A viewer can't see ten times that; the bar is set where an error of method shows and rounding doesn't.
+1. **Points against Blender.** Every bone and every point of the head, eyes, lashes, brows, body, top and scarf, over the study's 217 frames, and each control at both its ends. Bar: the largest error under a tenth of a pixel in the shot's closest frame, which is .04 mm on the face; elsewhere under .2 mm. A viewer can't see ten times that; the bar is set where an error of method shows and rounding doesn't.
 2. **The study's shot again,** eight seconds, by the words above, drawn by the engine beside the study's own frames, and shown to the owner at playing speed. Carried in as they are: her shirt, which was simulated. Her hair is grown once and bound to the head, with a little lag of its own by a formula; whether that is enough is decided by looking.
 3. **A new author** (an agent that has our guide and nothing else) makes another eight seconds with her in under an hour by the clock, waiting for machines not counted. Judged on consecutive frames by somebody who didn't build this, then by the owner. Then the two edits, each a line.
 4. **A second figure of another kind** (a free VRM character) does the same script with the card that the import drafted. It is taken in as soon as bones and shapes stand, in step 2 and not at the end, so that the words don't become Rain's.
