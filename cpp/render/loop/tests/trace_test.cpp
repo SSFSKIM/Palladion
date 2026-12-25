@@ -4288,8 +4288,8 @@ TEST(TraceLoop, AFastFrameNeedsMoreOfThemAtOnce) {
 // where each takes a tenth of one, many are.
 TEST(TraceLoop, NoMoreFramesAreMadeThanKeepTheGpuBusy) {
   constexpr std::uint32_t kStands = 12, kWindow = 16;
-  const auto made = [](std::uint64_t tookNs) {
-    FoldRig w({}, {}, [&](EngineOptions& o) { o.tookNs = tookNs; });
+  const auto made = [](std::uint64_t frameNs) {
+    FoldRig w({});
     std::uint32_t frames = 0, most = 0;
     w.r.gpu->decide = [&](const std::vector<SubmittedSegment>&) {
       if (frames++ == kStands) {
@@ -4299,7 +4299,7 @@ TEST(TraceLoop, NoMoreFramesAreMadeThanKeepTheGpuBusy) {
       }
       return Decision{};
     };
-    EXPECT_EQ(w.run(40, kWindow), Failure::None);
+    EXPECT_EQ(w.run(40, kWindow, Class::Master, frameNs), Failure::None);
     return most - kStands;
   };
   EXPECT_EQ(made(20'000'000), 1u);
