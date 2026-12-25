@@ -379,7 +379,7 @@ struct Planes {
     }
     // Lays what lies in front of layer k, if that shows here, covering `b`; and gives what the planes leave of the layer's
     // light: of one that stands on a plane, all but that one.
-    [mutating] float3 upTo<let TURNS : bool, let BLURS : bool, let LAYER : bool>(inout Laid s, int k, uint mask, float b) {
+    [mutating] float3 upTo<let TURNS : bool, let BLURS : bool>(inout Laid s, int k, uint mask, float b) {
         float3 veil = float3(1.0f);
         if (many == 0u) return veil;
         const uint own = k >= 0 ? standsOn(uint(k)) : 0u;
@@ -403,23 +403,21 @@ struct Planes {
             const OpenPlane o = open[i];
             shown[i] = max(o.shown, now[i] * o.covers), past[i] = o.after;
             const float f = now[i], steep = dot(o.slope, o.slope);
-            if (!(LAYER && b > 0.0f && f > 1e-3f && f < 1.0f - 1e-3f && o.rest >= 1.0f && steep > 0.0f) || o.name == own) continue;
-            if (LAYER) {
-                const float gains = o.gains - runningNears(uint(k)), deep = sqrt((dot(o.past, o.past) + (1.0f / 3.0f) * (steep + gains * gains)) / steep) + 1.0f;
-                if (!(deep < 1024.0f)) continue;
-                const float2 line = float2(pixel) - ((o.near - runningNear(uint(k))) / steep) * o.slope, ahead = (deep / sqrt(steep)) * o.slope;
-                PlaneCover first;
-                first.p = o.which;
-                LayerCover<TURNS, BLURS> second;
-                second.top = uint(k), second.mask = mask;
-                const Meeting m = meet(o.covers, float3(b), coverBeside(first, line, ahead, o.covers, f), coverBeside(second, line, -ahead, float3(b), 1.0f - f), f);
-                shown[i] = max(o.shown, m.firstFront);
-                faces |= 1u << i;
-                veil *= m.second;
-                // Of what comes behind the layer.
-                open[i].lets *= 1.0f + m.more / max((1.0f - o.covers) * (1.0f - b), 1e-4f);
-                open[i].after = o.after * m.after.x;  // of the light that it lays after this step
-            }
+            if (!(b > 0.0f && f > 1e-3f && f < 1.0f - 1e-3f && o.rest >= 1.0f && steep > 0.0f) || o.name == own) continue;
+            const float gains = o.gains - runningNears(uint(k)), deep = sqrt((dot(o.past, o.past) + (1.0f / 3.0f) * (steep + gains * gains)) / steep) + 1.0f;
+            if (!(deep < 1024.0f)) continue;
+            const float2 line = float2(pixel) - ((o.near - runningNear(uint(k))) / steep) * o.slope, ahead = (deep / sqrt(steep)) * o.slope;
+            PlaneCover first;
+            first.p = o.which;
+            LayerCover<TURNS, BLURS> second;
+            second.top = uint(k), second.mask = mask;
+            const Meeting m = meet(o.covers, float3(b), coverBeside(first, line, ahead, o.covers, f), coverBeside(second, line, -ahead, float3(b), 1.0f - f), f);
+            shown[i] = max(o.shown, m.firstFront);
+            faces |= 1u << i;
+            veil *= m.second;
+            // Of what comes behind the layer.
+            open[i].lets *= 1.0f + m.more / max((1.0f - o.covers) * (1.0f - b), 1e-4f);
+            open[i].after = o.after * m.after.x;  // of the light that it lays after this step
         }
         Meeting met[kMet];
         uint meets = 0u;

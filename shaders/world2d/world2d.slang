@@ -221,31 +221,38 @@ void layTile<let TURNS : bool, let BLURS : bool, let SMEARS : bool, let PLANES :
     Planes planes;
     if (PLANES) planes = Planes(planeWords(tile), found, pixel);
     const uint stop = PLANES ? planes.hides() : 0u;
-    for (uint k = g.layers; k-- > 0u;) {
-        if (PLANES && k < stop) break;
-        const uint word = found[k / 8u];
-        if (word == 0u) {  // nothing of these eight
-            k = k / 8u * 8u;
-            continue;
+    // The planes that are left behind the last layer are a turn of their own of the same loop: a compiler writes all of what lays
+    // a plane into each place that asks for it.
+    for (int k = int(g.layers) - 1;; --k) {
+        const bool last = k < int(stop);
+        if (!PLANES && last) break;
+        const uint top = uint(k), flags = last ? 0u : flagsOf(top);
+        uint is = 0u, mask = 0u;
+        if (!last) {
+            const uint word = found[top / 8u];
+            if (word == 0u) {  // nothing of these eight
+                k = int(top / 8u * 8u);
+                continue;
+            }
+            is = word >> (4u * (top % 8u)), mask = (is & SEEN_SHOWS) != 0u ? 1u : 0u;
+            while ((flagsOf(uint(k)) & WORLD_IS_WITH) != 0u && (is & SEEN_HIDES) == 0u) {
+                --k;
+                const uint next = found[uint(k) / 8u] >> (4u * (uint(k) % 8u));
+                if ((next & SEEN_SHOWS) != 0u) mask |= 1u << (top - uint(k)), is |= next;
+            }
+            if (mask == 0u) continue;
         }
-        const uint top = k, flags = flagsOf(k);
-        uint is = word >> (4u * (k % 8u)), mask = (is & SEEN_SHOWS) != 0u ? 1u : 0u;
-        while ((flagsOf(k) & WORLD_IS_WITH) != 0u && (is & SEEN_HIDES) == 0u) {
-            --k;
-            const uint next = found[k / 8u] >> (4u * (k % 8u));
-            if ((next & SEEN_SHOWS) != 0u) mask |= 1u << (top - k), is |= next;
-        }
-        if (mask == 0u) continue;
-        if (PLANES) planes.ready<TURNS, BLURS, SMEARS>(s, int(top), corner, lane);
+        if (PLANES) planes.ready<TURNS, BLURS, SMEARS>(s, last ? -1 : int(top), corner, lane);
         const bool open = any(s.left > 0.0f) && s.mean > 0.0f, multiplies = (flags & WORLD_IS_MULTIPLY) != 0u;
-        uint4* L = layerOf(top);
+        uint4* L = layerOf(last ? 0u : top);
         float4 mean = float4(0.0f);  // the layer's over the shutter,
         bool apart = false;          // or it is laid part by part
         uint reads = 0u;
         float2 back = float2(0.0f), on = float2(0.0f);
         Path p = {};
         Half h[2] = {{}, {}};
-        if (PLANES && (flags & WORLD_IS_LEANING) != 0u) {
+        if (PLANES && last) {
+        } else if (PLANES && (flags & WORLD_IS_LEANING) != 0u) {
             const uint4 head = L[WORLD_FLAGS / 4];
             float4 v[2];
             meanOfPlane<SMEARS>(head.y, pixel, corner, lane, v);
@@ -274,7 +281,8 @@ void layTile<let TURNS : bool, let BLURS : bool, let SMEARS : bool, let PLANES :
         }
         // The planes before this layer, which only one that shows here asks for: they meet one another whole else. The cover of
         // one that adds or multiplies doesn't tell where it is.
-        if (PLANES && (apart || any(mean > 0.0f))) s.veil = planes.upTo<TURNS, BLURS, true>(s, int(top), mask, (flags & (WORLD_IS_PLUS | WORLD_IS_MULTIPLY)) != 0u ? 0.0f : mean.w);
+        if (PLANES && (last || apart || any(mean > 0.0f))) s.veil = planes.upTo<TURNS, BLURS>(s, last ? -1 : int(top), mask, (flags & (WORLD_IS_PLUS | WORLD_IS_MULTIPLY)) != 0u ? 0.0f : mean.w);
+        if (PLANES && last) break;
         if (open && !apart) s.lay(mean, multiplies);
         if (open && apart) {
             s.open();
@@ -297,13 +305,12 @@ void layTile<let TURNS : bool, let BLURS : bool, let SMEARS : bool, let PLANES :
             }
             s.close(multiplies, factors);
         }
-        if (PLANES) planes.passed<TURNS, BLURS, SMEARS>(s, k);
+        if (PLANES) planes.passed<TURNS, BLURS, SMEARS>(s, uint(k));
         if ((is & SEEN_HIDES) != 0u) {
             s.left = float3(0.0f);
             break;
         }
     }
-    if (PLANES) planes.ready<TURNS, BLURS, SMEARS>(s, -1, corner, lane), planes.upTo<TURNS, BLURS, false>(s, -1, 0u, 0.0f);
     if (inside) g.picture[pixel] = roundHalf4(float4(s.light + s.mean * s.left * g.background.xyz, 1.0f));
 }
 
