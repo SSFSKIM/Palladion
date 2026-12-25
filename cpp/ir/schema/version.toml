@@ -55,11 +55,15 @@
 # 60: light and mist in the air of a 3D scene: Density with its DensityKind, and Strength.
 # 61: light on a painted surface: FormPaint.base, shade_sheen and Shade, FormLight.on_base, strength, power and sheen.
 #     A field's grain goes past its image's edges as that says of its sides, and has no alpha.
-# 62: a background that changes (Composition.background_of), a stroke's width at each point of an outline whose points
-#     move (PathVerbs.widths), and time of its own for a node and all below it (Node.shown_frame, Node.own_time).
+# 62: what a film claims, and on what grounds: Composition.claims (Claim, ClaimSource, ClaimSubject, Grounds).
 # 63: a picture as the sky: Light.picture, unseen and caps, and pictures of linear light in 16-bit floats (ImageData.halves).
-# 64: a mesh whose points are given at moments of time: SampledMesh with its ShapeSamples, ShapeBetween, ShapeMesh, ColorBy.of,
+# 64: the finish: FrameFinish with its ten properties (Bloom to Exposure), Composition.finish and a snapshot's finish.
+# 65: footage: Footage, ImagePaint.footage, a shader's texture that is one, SampleTime of it.
+# 66: a background that changes (Composition.background_of), a stroke's width at each point of an outline whose points
+#     move (PathVerbs.widths), and time of its own for a node and all below it (Node.shown_frame, Node.own_time).
+# 67: a painted surface: ShaderPoint.PaintedSurface, Shader.lamps, BakedShader.lamps.
+# 68: a mesh whose points are given at moments of time: SampledMesh with its ShapeSamples, ShapeBetween, ShapeMesh, ColorBy.of,
 #     and a Surface's SampleTime.
-# 65: a figure that a rig bends: Rig, SkinnedMesh, ReadChannel.RigNumber, RigProgram and SkinData with their stages.
-version = 65
-fingerprint = "320bae4a1aa0656c13cb3b1ce56fb8ef1b54d951ba006bfba7ba2c4f4152a6fc"
+# 69: a figure that a rig bends: Rig, SkinnedMesh, ReadChannel.RigNumber, RigProgram and SkinData with their stages.
+version = 69
+fingerprint = "0"
