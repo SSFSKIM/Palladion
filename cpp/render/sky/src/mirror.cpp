@@ -29,7 +29,7 @@ namespace id_step = view3d::id_step;
 enum Param : U { kView, kScene, kStep, kLight, kWhole, kThrough, kReach };  // the first three are engine.view3d's, which id_step reads
 enum Port : U { Formulas, Seen, Shares, Round, Scene, Casters, Veils };
 enum Slot : U { StepRecord, Records, Addresses, Values, Own, Rays, Listed, More, Report, Table, Means, Sides, Meshes, Tiles };
-enum Pass : U { WriteAddresses, Clear, First, Share, List, OwnRays, Join, Over, Over2, Over4, Copy };
+enum Pass : U { WriteAddresses, Clear, ClearTiles, First, Share, List, OwnRays, Join, Over, Over2, Over4, Copy };
 
 // mirror.slang's.
 struct MirrorFrame {
@@ -105,7 +105,7 @@ Fragment plan(std::span<const NodeShape> nodes, bool own) {
   join.uses.push_back({SlotRef::own(Own), Read, cs | gpu::kStageIndirect});
   join.uses.push_back({SlotRef::own(Means), ReadWrite, cs});
   for (const U s : {U(Rays), U(Listed), U(More)}) join.uses.push_back({SlotRef::own(s), Read, cs});
-  f.passes = {id_step::addresses_pass(n, {StepRecord, Records, Addresses, Meshes}), {"mirror.clear", gpu::PassKind::Fill, 0, Axis::None, {{SlotRef::own(Own), Write, copy}, {SlotRef::own(Tiles), Write, copy}}, {}, {}}, std::move(first), std::move(share)};
+  f.passes = {id_step::addresses_pass(n, {StepRecord, Records, Addresses, Meshes}), {"mirror.clear", gpu::PassKind::Fill, 0, Axis::None, {{SlotRef::own(Own), Write, copy}}, {}, {}}, {"mirror.clear_tiles", gpu::PassKind::Fill, 0, Axis::None, {{SlotRef::own(Tiles), Write, copy}}, {}, {}}, std::move(first), std::move(share)};
   if (own) {
     PassTemplate list{"mirror.list", gpu::PassKind::Compute};
     shades(list);
@@ -221,7 +221,8 @@ void record(RecordContext& c, bool own) {
   const auto pipelines = view3d::images_step::of_frame(c, !view_of(c.frame).view3d.images.empty());
   switch (pass) {
     case WriteAddresses: return id_step::record_addresses(c, pipelines[0]);
-    case Clear: c.list.fill(c.pass, 0, kOwnHead, 0), c.list.fill(c.pass, 1, 16, 0); return;
+    case Clear: c.list.fill(c.pass, 0, kOwnHead, 0); return;
+    case ClearTiles: c.list.fill(c.pass, 0, 16, 0); return;
     case Copy: c.list.copy(c.pass, 0, 0, kOwnHead); return;
     default: break;
   }
