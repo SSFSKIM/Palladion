@@ -6,6 +6,7 @@ Like a gradient it is a value: a shape that takes one gets a node of its own for
 
 from __future__ import annotations
 
+import functools
 import math
 import os
 import tempfile
@@ -27,10 +28,20 @@ def _positive(v, what: str):
     return v
 
 
+def crop_of(crop) -> tuple:
+    """`crop=(x, y, width, height)` of a picture in whole pixels."""
+    try:
+        out = tuple(int(round(v)) for v in crop)
+    except (TypeError, ValueError, OverflowError):
+        out = ()
+    if len(out) != 4 or min(out) < 0 or 0 in out[2:]:
+        raise ValueError(f"crop={crop!r}: x, y, width and height in pixels, from the picture's upper left corner")
+    return out
+
+
 def _read(image) -> np.ndarray:
     """The pixels of a file beside the script, by the rule for every file a script names."""
     from palladion import files
-    from palladion.shader import source
 
     name = os.fsdecode(image)
     try:
@@ -39,6 +50,13 @@ def _read(image) -> np.ndarray:
         raise FileNotFoundError(f"ImagePaint({name!r}): {e}. Put the picture beside the script, or in a directory there") from None
     if data.lstrip()[:1] == b"<":
         raise ValueError(f"ImagePaint({name!r}): a picture is a PNG, a JPEG, a WebP and the like; for an SVG file there is `P.SVGMobject`")
+    return _decoded(data, name)
+
+
+@functools.lru_cache(maxsize=2)  # a sheet that many crops are taken of, one after another
+def _decoded(data: bytes, name: str) -> np.ndarray:
+    from palladion.shader import source
+
     with tempfile.TemporaryDirectory() as d:  # under its own ending, by which ffmpeg knows some kinds
         file = Path(d) / f"image{Path(name).suffix}"
         file.write_bytes(data)
@@ -74,7 +92,8 @@ class ImagePaint(Paint):
     its middle lies. `spread` is what lies past its edges: "repeat" for one that has a size, "reflect" (a photograph of
     paper has no seam then) or "pad", its outermost pixels; or two of them, across and up.
     `color=` paints in one colour where the picture is opaque, or dark in one without transparency: a brush, a stamp.
-    `pixelated=True` keeps its pixels square.
+    `pixelated=True` keeps its pixels square. `crop=(x, y, width, height)`, in the picture's own pixels from its upper left
+    corner, takes that much of it as if it were the whole picture: one drawing of a sheet.
 
     **On a 3D surface,** `P.Sphere(color=P.ImagePaint("earth.jpg"))`, it fills the surface's own square of u and v once, upright:
     round a sphere from pole to pole, round a cylinder's or a cone's side, on each face of a box, over the domain of a
@@ -86,9 +105,16 @@ class ImagePaint(Paint):
 
     def __init__(self, image, *, width=None, height=None, repeat=None, offset=(0, 0), angle=0, at=None, across=None,
                  spread=None, color=None, pixelated: bool = False, strength: float = 1.0,
-                 alpha_cutoff: float | None = None):
+                 alpha_cutoff: float | None = None, crop=None):
         named = isinstance(image, (str, bytes, os.PathLike))
         self.pixels, self.name = (_read if named else _array)(image), os.fsdecode(image) if named else "an array"
+        if crop is not None:
+            x, y, w, h = crop_of(crop)
+            high, wide = self.pixels.shape[:2]
+            if x + w > wide or y + h > high:
+                raise ValueError(f"crop={crop!r} reaches past the picture's edge: {self.name} is {wide} pixels wide and {high} high")
+            self.pixels = np.array(self.pixels[y:y + h, x:x + w], order="C")
+            self.pixels.flags.writeable = False
         self.color = None if color is None else _color(color)
         if self.color is not None:
             self.pixels = _as_ink(self.pixels)

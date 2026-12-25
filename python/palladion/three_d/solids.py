@@ -101,12 +101,13 @@ class Solid(_Closed):
     _closes = (False, False)
 
     def __init__(self, shape, *, place=(0., 0., 0.), turn=(0., 0., 0., 1.), size=(1., 1., 1.), color=None, default=BLUE,
-                 opacity=None, metalness=0.0, roughness=0.5, normal=None, occlusion=None, casts_shadows: bool = True,
-                 key: str | None = None):
+                 opacity=None, metalness=0.0, roughness=0.5, normal=None, occlusion=None, emission=None, emission_strength=1,
+                 unlit: bool = False, casts_shadows: bool = True, key: str | None = None):
         what = type(self).__name__
         node = Surface(mesh=shape.mesh, uvs=shape.uvs, casts_shadows=casts_shadows, key=key, type_name=what.lstrip("_"))
         surface_color(node, what, color=color, default=default, color_by=None, palette=None, color_range=None, closes=shape.closes)
-        finish(node, what, metalness=metalness, roughness=roughness, normal=normal, occlusion=occlusion, closes=shape.closes)
+        finish(node, what, metalness=metalness, roughness=roughness, normal=normal, occlusion=occlusion, emission=emission,
+               emission_strength=emission_strength, unlit=unlit, closes=shape.closes)
         if opacity is not None:
             node.opacity = opacity
             _see_through(node, opacity)
@@ -116,7 +117,11 @@ class Solid(_Closed):
 
 
 class Sphere(Solid):
-    """`Sphere(radius=1)` about `center`."""
+    """`Sphere(radius=1)` about `center`.
+
+    A picture on it, `color=P.ImagePaint("earth.jpg")`, goes once round, upright, its top at the pole of +z: its left edge is at
+    +x, and it runs from there by +y. So the middle of a picture is at -x; of a map of the world that begins at 180 degrees
+    west, `.rotate(P.PI)` brings Greenwich to +x, 90 degrees east to +y."""
 
     _HULL = Hull(((0., 0., 1.),))
 
@@ -433,7 +438,7 @@ class _Turned(Solid):
 class _Sweep(_Closed):
     """The side of a solid of revolution whose angle follows a value: a stretch of the profile without corners, turned."""
 
-    def __init__(self, arc, angle, n: int, color, opacity, metalness, roughness, casts_shadows, key):
+    def __init__(self, arc, angle, n: int, *, color, opacity, casts_shadows, key, **surface):
         def at(powers, t):
             out = powers[-1]
             for c in powers[-2::-1]:
@@ -444,7 +449,7 @@ class _Sweep(_Closed):
                        u_range=(0, 1), v_range=(-1, 1), samples=(n + 1, arc.sides + 1), casts_shadows=casts_shadows,
                        key=key, type_name="Sweep")
         surface_color(node, "SolidOfRevolution", color=color, default=BLUE, color_by=None, palette=None, color_range=None)
-        node.metalness, node.roughness = metalness, roughness
+        finish(node, "SolidOfRevolution", **surface)
         if opacity is not None:
             node.opacity = opacity
             _see_through(node, opacity)
@@ -462,7 +467,8 @@ class SolidOfRevolution(Solids):
     another."""
 
     def __init__(self, profile, axis=C.OUT, angle=C.TAU, *, about_point=C.ORIGIN, color=None, opacity=None, resolution=None,
-                 metalness: float = 0.0, roughness: float = 0.5, casts_shadows: bool = True, key: str | None = None):
+                 metalness: float = 0.0, roughness: float = 0.5, emission=None, emission_strength=1, unlit: bool = False,
+                 casts_shadows: bool = True, key: str | None = None):
         what = type(self).__name__
         turn = fold(angle)
         if not is_expr(turn) and not 0 < turn <= C.TAU * (1 + 1e-9):
@@ -494,7 +500,7 @@ class SolidOfRevolution(Solids):
         far = max(float(line.points[:, 0].max()) for line, _ in lines)
         n = _even(_sides(resolution, far, what))
         look = dict(color=ink if color is None else color, opacity=opacity, metalness=metalness, roughness=roughness,
-                    casts_shadows=casts_shadows)
+                    emission=emission, emission_strength=emission_strength, unlit=unlit, casts_shadows=casts_shadows)
         try:
             parts = self._swept(pieces, turn, n, look) if is_expr(turn) else [
                 _Turned(Shape(*shapes.join(*(shapes.revolved(p[0], p[1:], float(min(turn, C.TAU)), n) for p in pieces))),

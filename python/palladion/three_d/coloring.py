@@ -17,6 +17,7 @@ from palladion.theme.colors import srgb_to_linear
 from palladion.theme.colors import color as _color
 from palladion.theme.palettes import DEFAULT_PALETTE, palette_stops
 
+from .emission import renew
 from .images import ImagePaint, lay, lean, shine, shone, uncover, worn
 
 _IN_CALL = False  # this module's hint that a stepped bake's call is active (`stepping.register`)
@@ -105,6 +106,10 @@ class SurfaceHandle(Mobject):
             call.refuse_edit(self, "the frame")
         _guard_edit(self)
         frame.edit(self.node, L, about, v)
+
+    def _copied(self) -> None:
+        super()._copied()
+        renew(self.node)
 
     def _shine(self, name: str):
         image = shone(self.node, name)

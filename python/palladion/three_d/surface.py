@@ -81,8 +81,9 @@ class ParametricSurface(SurfaceHandle):
     Both sides are drawn unless `double_sided=False`. `casts_shadows=False`: it throws no shadow."""
 
     def __init__(self, fn, *, u_range=(0, 1), v_range=(0, 1), resolution=32, color=None, color_by=None, palette=None,
-                 color_range=None, lines=None, metalness=0.0, roughness=0.5, normal=None, occlusion=None, double_sided: bool = True,
-                 casts_shadows: bool = True, key: str | None = None, checkerboard_colors=None):
+                 color_range=None, lines=None, metalness=0.0, roughness=0.5, normal=None, occlusion=None, emission=None,
+                 emission_strength=1, unlit: bool = False, double_sided: bool = True, casts_shadows: bool = True,
+                 key: str | None = None, checkerboard_colors=None):
         if checkerboard_colors:
             refuse_checkerboard(f"{type(self).__name__}(checkerboard_colors=...)")
         nu, nv = surface_counts(resolution, 1, "resolution",
@@ -92,5 +93,6 @@ class ParametricSurface(SurfaceHandle):
         surface_color(node, type(self).__name__, color=color, default="height", color_by=color_by, palette=palette,
                       color_range=color_range)
         node.lines = _lines(node, type(self).__name__, lines, node.color_by is not None)
-        finish(node, type(self).__name__, metalness=metalness, roughness=roughness, normal=normal, occlusion=occlusion)
+        finish(node, type(self).__name__, metalness=metalness, roughness=roughness, normal=normal, occlusion=occlusion,
+               emission=emission, emission_strength=emission_strength, unlit=unlit)
         super().__init__(node)

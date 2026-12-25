@@ -16,6 +16,7 @@ from palladion.mobject.owner import Owner
 from palladion.theme import constants as C
 
 from . import gltf
+from .emission import put
 from .motion import ModelMotion
 from .solids import _Closed
 
@@ -151,7 +152,9 @@ def _surface(piece: gltf.Piece, name: str, key: str, hidden: bool) -> ModelSurfa
     node.base_color, node.opacity, node.metalness, node.roughness = (
         m.color, 0.0 if hidden else m.opacity, m.metalness, m.roughness)
     if any(m.emission):
-        node.emission = m.emission
+        put(node, m.emission, m.strength)
+    if m.unlit:
+        node.domain = Surface.DOMAINS["display"]
     laid: dict = {}
     for image in m.images:  # one definition for the images that are one picture in one place
         same = id(image.pixels), image.place, image.wrap, image.pixelated
@@ -216,7 +219,8 @@ class Model(ModelPart):
 
     `scene.play(robot.motion("walk"))` plays an animation of the file; `print(robot.motions())` lists them."""
 
-    def __init__(self, file: str | os.PathLike, *, height=None, width=None, depth=None, without=(), key: str | None = None):
+    def __init__(self, file: str | os.PathLike, *, height=None, width=None, depth=None, without=(), emission=None, emission_strength=None,
+                 unlit: bool | None = None, key: str | None = None):
         without = (without,) if isinstance(without, str) else tuple(without)
         if unknown := [w for w in without if w not in _LACKS]:
             raise ValueError(f"Model(without={unknown[0]!r}): one of {', '.join(map(repr, _LACKS))}")
@@ -240,6 +244,9 @@ class Model(ModelPart):
             _refuse("MODEL_INVALID", f"Model({name!r}): it holds nothing that is drawn.")
         self._name, self._motions = Path(name).stem, _Motions(found.motions, found.motion)
         self._sized(name, width=width, depth=depth, height=height)
+        light = {"emission": emission, "emission_strength": emission_strength, "unlit": unlit}
+        if light := {k: v for k, v in light.items() if v is not None}:
+            self._shines(**light)
         if found.left:
             from palladion.ir.diagnostics import warn_at
 

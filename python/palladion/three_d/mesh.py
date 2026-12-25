@@ -33,14 +33,15 @@ class Mesh(SurfaceHandle):
     array of n x 3; what lies between the vertices is mixed. `color` tints them."""
 
     def __init__(self, vertices, faces, *, normals=None, crease: float | None = None, color=None, color_by=None, palette=None,
-                 color_range=None, vertex_colors=None, uvs=None, opacity=None, metalness=0.0, roughness=0.5, normal=None, occlusion=None, double_sided: bool = False,
-                 casts_shadows: bool = True, key: str | None = None):
+                 color_range=None, vertex_colors=None, uvs=None, opacity=None, metalness=0.0, roughness=0.5, normal=None, occlusion=None, emission=None,
+                 emission_strength=1, unlit: bool = False, double_sided: bool = False, casts_shadows: bool = True, key: str | None = None):
         own = None if color_by is None or isinstance(color_by, str) or callable(color_by) else color_by
         node = Surface(values=own, colors=None if vertex_colors is None else _linear(vertex_colors), positions=vertices, indices=faces, normals=normals, crease=crease, double_sided=double_sided,
                        casts_shadows=casts_shadows, key=key, type_name="Mesh", uvs=uvs)
         surface_color(node, type(self).__name__, color=color, default=BLUE if vertex_colors is None else WHITE, color_by=color_by, palette=palette,
                       color_range=color_range)
-        finish(node, type(self).__name__, metalness=metalness, roughness=roughness, normal=normal, occlusion=occlusion)
+        finish(node, type(self).__name__, metalness=metalness, roughness=roughness, normal=normal, occlusion=occlusion,
+               emission=emission, emission_strength=emission_strength, unlit=unlit)
         if opacity is not None:
             node.opacity = opacity
         super().__init__(node)

@@ -47,7 +47,8 @@ _NOOP, _EDIT, _REPLACE, _POINTS_MOVED, _PARTIAL, _UNKNOWN = "noop", "edit", "rep
 _PAINT_READS = frozenset({
     "get_color", "get_colors", "get_fill_color", "get_fill_colors", "get_fill_opacity", "get_fill_opacities",
     "get_stroke_color", "get_stroke_colors", "get_stroke_width", "get_stroke_opacity", "get_stroke_opacities",
-    "get_opacity", "get_sheen_direction", "get_sheen_factor", "get_style", "color", "fill_color", "stroke_color"})
+    "get_opacity", "get_sheen_direction", "get_sheen_factor", "get_style", "color", "fill_color", "stroke_color",
+    "emission", "emission_strength", "roughness", "metalness"})
 _BOX_READS = frozenset({
     "get_gradient_start_and_end_points", "get_critical_point", "get_edge_center", "get_corner", "get_center",
     "get_bounding_box", "get_top", "get_bottom", "get_right", "get_left", "get_zenith", "get_nadir",
@@ -56,7 +57,7 @@ _BOX_READS = frozenset({
 _PAINT, _POINTS = frozenset({"paint"}), frozenset({"points"})
 # The properties of a node that say nothing of where it is, how large or of what shape.
 _PAINTED = frozenset({"fill_color", "fill_opacity", "stroke_color", "stroke_opacity", "stroke_width", "opacity", "layer_opacity",
-                      "base_color", "visible", "z_index"})
+                      "base_color", "emission", "roughness", "metalness", "visible", "z_index"})
 _PLACING = frozenset({"box", "points"})  # what a placement moves: every read but paint
 # The reads a translation leaves as they were: on an object placed by avoidance as a whole (it,
 # or an owner above it, avoids) they answer, since a placement only translates (package.fbs Avoid).
@@ -250,7 +251,7 @@ def _bystander(item) -> bool:
     from .animation import Hold, Wait
 
     if type(item) is AnimationBuilder and not item._layout_calls and item._said() and not any(
-            v._ops or v._paint or v._values for v in item._views.views.values()):
+            v._ops or v._paint or v._values or v.__dict__.get("_cast_ends") for v in item._views.views.values()):
         return True  # a `z_index`, an order or whether it shows, which `Facts` keep
     return isinstance(item, (Narration, Wait, Hold, _add.Add, _add._Say, _remove.Remove, Flash, Circumscribe, Broadcast, Rechoose,
                              ShowPassingFlashWithThinningStrokeWidth, FocusOn))
@@ -424,6 +425,10 @@ class _Unknown:
         if self.fields and kind == "paint":
             prop = name.removeprefix("get_")
             prop = prop.replace("opacities", "opacity").removesuffix("s")
+            if prop.startswith("emission"):
+                return "emission" in self.fields
+            if prop in ("roughnes", "metalnes"):
+                return f"{prop}s" in self.fields
             if prop in ("fill_opacity", "fill_color") and "opacity" in self.fields:
                 return True
             if prop in ("fill_opacity", "stroke_opacity", "stroke_width", "background_stroke_opacity",
@@ -1790,7 +1795,7 @@ class ScriptState:
             if not missing:
                 setattr(node, prop, result if len(result) > 1 else result[0])
                 return
-            prop, result = f"{part_with(h.node, prop_node)}_color", (None,) * 3
+            prop, result = part_with(h.node, prop_node), (None,) * 3
             missing = {0, 1, 2}
         if style and not missing:
             from palladion.mobject.style import undrawn_field

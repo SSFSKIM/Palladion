@@ -51,7 +51,7 @@ import numpy as np
 from palladion import expr as X
 from palladion.core.nodes import CAPS, JOINS, _Path2D
 from palladion.ir import schema_fb as fb
-from palladion.theme.colors import BLACK, Color, ManimColor, _computed, _live, linear_to_srgb, srgb_to_linear
+from palladion.theme.colors import BLACK, Color, ManimColor, _computed, _live, exact_srgb, srgb_to_linear
 from palladion.theme.colors import color as _color
 from palladion.paint import node as _gradients
 from palladion.paint.gradients import Gradient, Paint, faded, from_list
@@ -282,10 +282,7 @@ class StyleMixin:
                 # as the 8-bit colour it was made from when that decodes to it exactly.
                 if authored is not None and srgb_to_linear(authored) == base:
                     return authored
-                c = linear_to_srgb(base)
-                if not all(0.0 <= x <= 1.0 for x in c):
-                    return c  # a linear value above 1 has no 8-bit colour
-                return _color(c.hex) if srgb_to_linear(Color(c.hex)) == base else c
+                return exact_srgb(base)
             if name == "fill_opacity":
                 return self.node.base("opacity")
             return self._style[name]
@@ -299,6 +296,76 @@ class StyleMixin:
                 return gradient
             return _computed(tuple(v))  # what the node holds, unchecked: the SDK's own value
         return v
+
+    # -- what stands in the light ----------------------------------------------------------
+    @property
+    def emission(self):
+        """The colour of the light a thing of the 3D scene gives of its own, or an `ImagePaint` that says it at each place, or
+        None: `globe.emission = P.YELLOW`. It is added to what the lamps make of it."""
+        from palladion.three_d import emission
+
+        return emission.emission(self)
+
+    @emission.setter
+    def emission(self, value) -> None:
+        self._shines(emission=value)
+
+    @property
+    def emission_strength(self):
+        """How much of that light there is, from 0: at 1 a white one is as bright as white paper in full light, and above it
+        gives the glow of the camera's bloom."""
+        from palladion.three_d import emission
+
+        return emission.emission_strength(self)
+
+    @emission_strength.setter
+    def emission_strength(self, value) -> None:
+        self._shines(emission_strength=value)
+
+    @property
+    def unlit(self) -> bool:
+        """Whether it is seen in its colour as that is written, as a flat drawing is: no lamp on it, no shadow of it or on it, and
+        neither haze nor the film's look over it."""
+        from palladion.three_d import emission
+
+        return emission.unlit(self)
+
+    @unlit.setter
+    def unlit(self, value) -> None:
+        self._shines(unlit=value)
+
+    def _shines(self, **said) -> None:
+        from palladion.three_d import emission
+
+        emission.say(self, said)
+
+    def _get_light(self) -> tuple:
+        from palladion.three_d import emission
+
+        return emission.light(self.node)
+
+    @property
+    def roughness(self):
+        """How rough what it holds is (a `P.Sphere`'s and the like), from 0, polished, to 1, where that is all alike."""
+        return self._finish("roughness")
+
+    @roughness.setter
+    def roughness(self, value) -> None:
+        self._finish("roughness", value)
+
+    @property
+    def metalness(self):
+        """How much of what it holds is metal, from 0 to 1, where that is all alike."""
+        return self._finish("metalness")
+
+    @metalness.setter
+    def metalness(self, value) -> None:
+        self._finish("metalness", value)
+
+    def _finish(self, name: str, *value):
+        from palladion.three_d import emission
+
+        return emission.finish(self, name, *value)
 
     def _set_paint(self, name: str, value) -> None:
         call = CALL.get() if _IN_CALL else None

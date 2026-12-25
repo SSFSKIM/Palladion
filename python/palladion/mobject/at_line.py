@@ -203,7 +203,8 @@ def _only_read(made) -> bool:
     if "_views" not in getattr(made, "__dict__", ()):
         return made is None
     return not made._layout_calls and not any(
-        v._ops or v._paint or v._values or v.__dict__.get("_says") or v.__dict__.get("_casts_become")
+        v._ops or v._paint or v._values or v.__dict__.get("_says") or v.__dict__.get("_cast_ends")
+        or v.__dict__.get("_casts_become")
         for v in made._views.views.values())
 
 

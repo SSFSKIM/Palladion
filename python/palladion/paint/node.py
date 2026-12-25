@@ -25,7 +25,7 @@ from palladion.core import GradientStop, PaintUse, Path, StopList
 from palladion.core import ImagePaint as ImageNode
 from palladion.core import LinearGradient as LinearNode
 from palladion.core import RadialGradient as RadialNode
-from palladion.core import SoftPicture
+from palladion.core import SoftPicture, Tracker
 from palladion.core.nodes import MIXES, SPREADS, LatticeLines, _Path2D
 from palladion.expr import Expr
 from palladion.ir.schema_fb import PathVerb
@@ -651,8 +651,17 @@ def between(to, first, last, share) -> None:
             setattr(n, prop, v if len(v) > 1 else v[0])
 
 
+class LightPart(Tracker):
+    """Red and green, or blue, or the strength, of the light that the surface it lies below gives (`three_d/emission.py`)."""
+
+
+def lights(node) -> list:
+    """The three values that a surface's light is the product of, or none while it is numbers."""
+    return [c for c in node.children if isinstance(c, LightPart)]
+
+
 def nodes_of(node, parts=PARTS) -> list:
-    """The nodes of `node`'s gradients, and an author's pictures, that a clip may write."""
+    """The nodes of `node`'s gradients, and an author's pictures, that a clip may write, and the values of a surface's light."""
     out = []
     for part in parts:
         use = paint_of(node, part)
@@ -660,16 +669,23 @@ def nodes_of(node, parts=PARTS) -> list:
             out += [use.node, *use.node.stop_list().children]
         elif _pictured(use):
             out.append(use.node)
-    return out
+    return out + lights(node)
 
 
 def part_with(node, inner) -> str:
-    """The part of `node` that `inner`, a node of one of its gradients, paints."""
-    return next(p for p in PARTS if any(n is inner for n in nodes_of(node, (p,))))
+    """The property of `node` that `inner`, one of `nodes_of(node)`, is a part of."""
+    if any(n is inner for n in lights(node)):
+        return "emission"
+    return next(f"{p}_color" for p in PARTS if any(n is inner for n in nodes_of(node, (p,))))
 
 
 def alike(node, other) -> None:
-    """Gives `node`, a copy of `other` made before an animation found it another gradient, as many colours."""
+    """Gives `node`, a copy of `other` made before an animation found it another gradient, as many colours, and its light the
+    values an animation has found it."""
+    if lights(other):
+        from palladion.three_d.emission import like
+
+        like(node, other)
     for part in PARTS:
         like, now = read(other, part), read(node, part)
         if isinstance(like, Gradient) and (now is None or len(now.stops) != len(like.stops)):

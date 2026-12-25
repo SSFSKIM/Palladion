@@ -155,6 +155,14 @@ def linear_to_srgb(c) -> ManimColor:
     return _computed([12.92 * x if x <= 0.0031308 else 1.055 * x ** (1 / 2.4) - 0.055 for x in _triple(c)])
 
 
+def exact_srgb(c) -> ManimColor:
+    """`linear_to_srgb`, but a colour of 8 bits where that decodes to `c` exactly: the one it was made from."""
+    out = linear_to_srgb(c)
+    if isinstance(out, LiveColor) or not all(0.0 <= x <= 1.0 for x in out):  # a linear value above 1 has no 8-bit colour
+        return out
+    return color(out.hex) if srgb_to_linear(Color(out.hex)) == tuple(c) else out
+
+
 # Manim's colour methods Palladion does not carry (no scene calls them): reaching one says
 # what to write instead.
 _NOT_CARRIED = frozenset({
