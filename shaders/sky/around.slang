@@ -361,7 +361,7 @@ float2 hides(MoverBox b, float3 at, float3 normal) {
     const float3 n = float3(dot(b.row[0].xyz, normal), dot(b.row[1].xyz, normal), dot(b.row[2].xyz, normal));
     if (dot(abs(n), b.half) <= dot(n, q)) return 0.0;
     const float reach = g.frame->reach, d2 = dot(q, q);
-    if (dot(b.half, b.half) < .06 * d2) {  // far enough for one way to stand for all
+    if (dot(b.half, b.half) < min(.06 * d2, .04 * reach * reach)) {  // one way stands for all of them, and one distance
         const float3 e = abs(q);
         const float off = sqrt(d2), much = 4.0 * (b.half.y * b.half.z * e.x + b.half.x * b.half.z * e.y + b.half.x * b.half.y * e.z) / (3.14159265 * d2 * off);
         const float up = -dot(q, n) / off, rise = dot(abs(n), b.half) / off;
@@ -700,15 +700,16 @@ Taken takenAt(uint2 id, Surface s, out Stood stood) {
 // Between its key views a place's light goes evenly from the one to the other, unless what moves passes it in between, or
 // comes and goes there. That is told by how much the movers' boxes hide from it at the three times. Of all the movers a group
 // of 64 places first finds those that are near any of them.
-// How far what a thing hides can leave that line at most, for places so near it, by how far it goes from the one view to the
-// other as they see it, and how far it is off its own even way: what is hidden goes by the square of size over distance.
+// How far what a thing hides leaves that line, for places so near it, by how far it goes from the one view to the other as they
+// see it, and how far it is off its own even way: what is hidden goes by the square of size over distance, and what is taken
+// of a fill by the distance too, within the reach.
 float leavesLine(float size, float near, float goes, float off, float second) {
-    const float d = max(near - .7 * size, .2 * size), part = min(size * size / (d * d), 1.0);
-    const float bend = goes / d, aside = off / d;
-    return part * min(3.0 * second * (1.0 - second) * bend * bend + 2.0 * aside, 1.0);
+    const float d = max(near - .7 * size, .2 * size), part = min(size * size / (d * d), 1.0), reach = g.frame->reach;
+    const float bend = goes / d, aside = off / d, even = second * (1.0 - second), close = saturate(2.0 - d / reach);
+    return part * min(even * bend * (3.0 * bend + 2.0 * close * d / reach) + 2.0 * aside, 1.0);
 }
 static const float kLittle = .002;  // no more than this of one thing is nothing
-static const uint kSeveral = 10u;    // more things than so many are not looked at one by one: the place asks
+static const uint kSeveral = 24u;   // more things than so many are not looked at one by one: the place asks
 groupshared float3 groupAt[5][64], groupFrom[5], groupTo[5];  // where the places are at the three times; how far they go from the one key view to the
                                                               // other; and how far off that way they are in the frame
 groupshared bool groupHas[64], groupAny, groupAlone;  // the last: one key view alone shows some of them
@@ -750,35 +751,37 @@ void findNear(uint lane, Stood s) {
         }
     GroupMemoryBarrierWithGroupSync();
 }
+float leavesLine(Stood s, MoverWay w) {
+    if (w.known == 0u) return 1.0;
+    const float3 a = w.middle0 - s.at[0], c = w.middle1 - s.at[1], e = w.middle2 - s.at[2];
+    const float near = sqrt(min(dot(a, a), min(dot(c, c), dot(e, e))));
+    return leavesLine(w.size, near, length(e - c) + w.turns, length(a - lerp(c, e, s.second)) + w.turns * (s.second > 0.0 && s.second < 1.0 ? .25 : 1.0), s.second);
+}
 bool uneven(Stood s) {
     if (s.second < 0.0 || !groupAny) return false;
-    const uint n = g.frame->boxes;
-    uint its[kSeveral], many = 0u;
+    const uint words = (g.frame->boxes + 31u) / 32u;
+    uint many = 0u;
     float most = 0.0;
-    for (uint i = 0; i * 32u < n; ++i)
+    for (uint i = 0; i < words; ++i)
+        for (uint bits = groupNear[i]; bits != 0u; bits &= bits - 1u) {
+            const float much = leavesLine(s, waysOf()[i * 32u + firstbitlow(bits)]);
+            if (much > kLittle && ++many > kSeveral) return true;
+            most += much > kLittle ? much : 0.0;
+        }
+    if (most <= .5 * kUneven) return false;
+    float2 left[3] = { float2(1.0), float2(1.0), float2(1.0) };
+    for (uint i = 0; i < words; ++i)
         for (uint bits = groupNear[i]; bits != 0u; bits &= bits - 1u) {
             const uint b = i * 32u + firstbitlow(bits);
-            const MoverWay w = waysOf()[b];
-            float much = 1.0;
-            if (w.known != 0u) {
-                const float3 a = w.middle0 - s.at[0], c = w.middle1 - s.at[1], e = w.middle2 - s.at[2];
-                const float near = sqrt(min(dot(a, a), min(dot(c, c), dot(e, e))));
-                much = leavesLine(w.size, near, length(e - c) + w.turns, length(a - lerp(c, e, s.second)) + w.turns * (s.second > 0.0 && s.second < 1.0 ? .25 : 1.0), s.second);
-                if (much <= kLittle) continue;
+            if (leavesLine(s, waysOf()[b]) <= kLittle) continue;
+            for (uint k = 0; k < 3; ++k) {
+                if (k != 0u && (k == 1u ? s.second == 1.0 : s.second == 0.0)) continue;
+                const MoverBox x = boxesAt(k)[b];
+                if (x.there == 2u) return true;
+                const float2 it = hides(x, s.at[k], s.flat[k]);
+                if (x.there == 3u && it.x > 2.0 * kUneven) return true;
+                left[k] *= 1.0 - it;
             }
-            if (many == kSeveral) return true;
-            its[many++] = b, most += much;
-        }
-    if (most <= kUneven) return false;
-    float2 left[3] = { float2(1.0), float2(1.0), float2(1.0) };
-    for (uint i = 0; i < many; ++i)
-        for (uint k = 0; k < 3; ++k) {
-            if (k != 0u && (k == 1u ? s.second == 1.0 : s.second == 0.0)) continue;
-            const MoverBox x = boxesAt(k)[its[i]];
-            if (x.there == 2u) return true;
-            const float2 it = hides(x, s.at[k], s.flat[k]);
-            if (x.there == 3u && it.x > 2.0 * kUneven) return true;
-            left[k] *= 1.0 - it;
         }
     return any(abs(left[0] - lerp(left[1], left[2], s.second)) > kUneven);
 }
