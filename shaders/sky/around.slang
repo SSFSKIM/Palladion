@@ -115,13 +115,13 @@ Opens worked(uint4 w) {
 // cost is the memory that they touch. A cell tells of up to two things in it, each near enough flat there and with a light
 // that changes evenly: where it lies, its light in the cell's middle, and what a pixel to the right and one down add.
 struct KeyPatch {
-    uint flat;   // its normal in 28 bits, and kTold; 0: there is none
+    uint flat;   // its normal in 16 bits, and which of the cell's pixels it is, their rows in order; 0: there is none
     float at;    // its plane, as `along` has it
     uint2 light;
     uint2 more;  // eight numbers of eight bits (stepsOf)
     uint2 open;  // packOpens, in the middle; elsewhere it follows the light
 };
-static const uint kCell = 4u, kPatches = 2u, kTold = 1u << 28;
+static const uint kCell = 4u, kPatches = 2u;
 uint2 cellsOf(uint2 size) { return (size + kCell - 1u) / kCell; }
 static const float kStep = .7;
 float4 bytesOf(uint w) { return (float4(uint4(w, w >> 8, w >> 16, w >> 24) & 255u) - 127.0) / 127.0; }
@@ -511,12 +511,15 @@ bool fromCell(uint j, Corners all, float3 flat, float tolerance, out FromKey o) 
     From* of = (From*)g.from;
     const float2 px = float2(all.first) + all.part;
     const uint2 low = uint2(px + .5) / kCell;
+    const uint2 pixel = uint2(px + .5) - low * kCell;
+    const uint bit = 16u + pixel.y * kCell + pixel.x;
     KeyPatch* at = of->keyCells[j] + kPatches * (low.y * cellsOf(uint2(all.wide)).x + low.x);
     o = {};
     [ForceUnroll] for (uint k = 0; k < kPatches; ++k) {
         const KeyPatch v = at[k];
         if (v.flat == 0u) return false;
-        if (abs(all.plane - v.at) * tolerance > 1.0 || dot(fromOctahedral(v.flat, 14), flat) < .97) continue;
+        // Where the view shows another thing the light of this one isn't known.
+        if ((v.flat >> bit & 1u) == 0u || abs(all.plane - v.at) * tolerance > 1.0 || dot(fromOctahedral(v.flat, 8), flat) < .97) continue;
         patchAt(v, px - float2(low * kCell) - .5 * float(kCell - 1u), o.light, o.opens);
         o.found = 1.0, o.even = true;
         return true;
@@ -1485,7 +1488,7 @@ void csCells(uint3 id : SV_DispatchThreadID) {
         const float4 dx = (byX * about.y - byY * about.z) * over, dy = (byY * about.x - byX * about.z) * over;
         const float4 middle = max(sum * each - dx * mean.x - dy * mean.y, 0.0);
         KeyPatch v;
-        v.flat = seed.y & 0xfffffffu | kTold, v.at = m.at;
+        v.flat = octahedral(m.flat, 8) | its << 16, v.at = m.at;
         v.light = packAround(middle), v.more = uint2(stepBytes(middle, dx), stepBytes(middle, dy));
         // Its Opens in the middle: what they are at the mean of its pixels, by the light.
         const float lies = middle.x + middle.y + middle.z + 1e-4, has = (sum.x + sum.y + sum.z) * each + 1e-4;
