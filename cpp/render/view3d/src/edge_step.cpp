@@ -15,6 +15,7 @@
 #include "palladion/render/coverage2d/sample_layout.h"
 #include "palladion/render/regions/composite_step.h"
 #include "palladion/render/view3d/abi.h"
+#include "palladion/render/view3d/lens.h"
 #include "palladion/render/view3d/lit.h"
 #include "palladion/render/view3d/surfaces.h"
 #include "palladion/shaders/pld_view3d_edge_shaders.h"
@@ -114,7 +115,7 @@ std::vector<PassTemplate> passes(const NodeShape& view, const Own& o) {
   std::vector<PassTemplate> all;
   for (const Slot s : {Open, Picked, Parts})
     all.push_back({"clear " + slots()[s].role, gpu::PassKind::Fill, 0, Axis::None, {own(s, Write, copy)}, {}, {}});
-  all.push_back(compute("edges apart", {own(Tiles, Write, cs), out("edge", Read), out("store", Read)}));
+  all.push_back(compute("edges apart", {own(Tiles, Write, cs), out("edge", Read), out("store", Read), {o.depth, Read, cs}}));
   all.push_back(compute("edges open", {own(Tiles, Read, cs), own(Open, ReadWrite, cs)}));
   all.push_back(compute("edges name", {own(Open, Read, cs | ind), own(Picked, ReadWrite, cs), own(Triangles, Write, cs), {o.ids, Read, cs}}));
   for (U e = 0; e < view.inputs.at(0).size(); ++e)  // the surfaces given as a formula, whose triangles it reads too
@@ -185,9 +186,11 @@ void put_frame(const CpuContext& c, const FrameData& f, float contrast, std::byt
     return t;
   }();
   const U surfaces = lights_wide(c.nodes.front()->kind->id);  // read by who looks its pixels up one by one
+  const auto lens = surfaces ? discs_of(eye, f.height) : std::nullopt;
+  const auto disc = lens ? std::array{float(lens->kr / depth[1]), float(-lens->kr * (depth[0] / depth[1] + lens->focus))} : std::array{0.f, 0.f};
   const abi::EdgeFrame frame{half, contrast > 0 ? contrast : std::numeric_limits<float>::max(), look, U(room(c.sizes, Triangle)), U(room(c.sizes, Pixel)), U(room(c.sizes, Part)),
                              U(rings(f) * sizeof(abi::EdgeRing) / 4), {depth[0], depth[1]}, camera.pixel,
-                             camera.perspective, {tune[0], surfaces, tune[2], tune[3]}};
+                             camera.perspective, {tune[0], surfaces}, {disc[0], disc[1]}};
   std::memcpy(to, &frame, sizeof frame), to += sizeof frame;
   const auto put = [&](const abi::EdgeRing& r) { std::memcpy(to, &r, sizeof r), to += sizeof r; };
   for (const DrawSet::Mesh& m : f.set->meshes) put({sides.at(m.name), 0, 0});

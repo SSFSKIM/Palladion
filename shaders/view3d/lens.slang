@@ -691,7 +691,6 @@ uint apart(uint v) { v &= 0x55u; v = (v | v >> 1u) & 0x33u; return (v | v >> 2u)
 uint2 pixelOf<let step : uint>(uint kind, uint group, uint thread, out uint2 tile) {
     const uint groups = kGroups[kind], k = group % groups * 64u + thread;
     tile = tileOf(refs()->queue, kind, group, groups);
-    if (step == 0u && lens()->knobs.x == 0.0) return tile * kTile + 4u * uint2(apart(k & 15u), apart(k >> 1u & 7u)) + uint2(k >> 4u & 3u, k >> 6u);
     return tile * (kTile >> step) + uint2(apart(k), apart(k >> 1u));
 }
 
@@ -1408,6 +1407,15 @@ void csTogether(uint3 i : SV_DispatchThreadID) {
         if (m == 11u && (r->panes & kThings) != 0u) o.rgb = r->apart.Load(v).rgb;
         if (m == 12u && (r->panes & kThings) != 0u) o.rgb = saturate(d.w / 40.0);
         if (m == 14u && (r->panes & kThings) != 0u) o.rgb = r->over.Load(q).rgb;
+        if (m >= 16u && m < 20u) {
+            const uint e = r->edge.Load(v);
+            if ((e & kEdgeSurfaces) == 0u) o.rgb = m == 16u ? float3(0.0, 0.0, 0.0) : r->light.Load(v).rgb;
+            else {
+                EdgeSurface* its = (EdgeSurface*)(r->store + 4u * (e & ~kEdgeSurfaces));
+                if (m == 16u) o.rgb = float3(unpackHalf2(its[0].more).y, unpackHalf2(its[1].more).y, unpackHalf2(its[2].more).y);
+                else { const EdgeSurface x = its[m - 17u]; o.rgb = float3(unpackHalf2(x.light), unpackHalf2(x.more).x); }
+            }
+        }
         if (m == 13u && (r->panes & kThings) != 0u) o.rgb = r->glow.Load(q).rgb;
     }
     const float there = saturate(1.0 - o.w);

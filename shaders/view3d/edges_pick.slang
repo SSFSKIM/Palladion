@@ -12,6 +12,7 @@ float ocioTableAt(uint i) { return ((float*)(g.frame + 1))[g.frame->tables + i];
 #include "finished.slang"
 #include "edges.slang"
 
+static const float kEdgeSoft = 3.0;  // px of disc
 // A pixel whose samples differ at all has a record of them.
 groupshared uint groupApart[2];
 [shader("compute")]
@@ -21,7 +22,13 @@ void csApart(uint3 t : SV_DispatchThreadID, uint3 gid : SV_GroupID, uint lane : 
     GroupMemoryBarrierWithGroupSync();
     const int2 p = int2(t.xy);
     const uint edge = has(p) ? g.edge.Load(int3(p, 0)) : 0u;
-    if (edge != 0u) {
+    // Of what is far out of focus a lens takes the mean of many pixels, and their edges with it.
+    float disc = 0.0;
+    if (edge != 0u && g.frame->disc.x != 0.0) {
+        disc = 1e9;
+        [ForceUnroll] for (int s = 0; s < 4; ++s) disc = min(disc, abs(g.frame->disc.x * loadMS(g.depth, p, s) + g.frame->disc.y));
+    }
+    if (edge != 0u && disc < kEdgeSoft) {
         uint4 before = 0u;
         float3 lo = 1e9, hi = -1e9;
         float faint = 1e9, bright = 0.0;

@@ -14,7 +14,8 @@ struct EdgeFrame {
     float2 depth;       // Lit::depth's
     float pixel;        // SurfaceCamera::pixel, and
     float perspective;  // its
-    uint tune[4];       // the second: whether a cleaned pixel's record goes on with its surfaces (EdgeSurface)
+    uint tune[2];       // the second: whether a cleaned pixel's record goes on with its surfaces (EdgeSurface)
+    float2 disc;        // of a view that a lens looks through: a thing's disc in px is disc.x depth + disc.y. Else 0 and 0
 };
 // Where the triangles on the other sides of a triangle's three are.
 struct EdgeRing {
