@@ -56,4 +56,4 @@
 # 61: a painted surface: ShaderPoint.PaintedSurface, Shader.lamps, BakedShader.lamps.
 # 62: a fill or a stroke by a shader: ShaderPoint.Paint, a PaintUse of a Shader.
 version = 62
-fingerprint = "97a54cd2372fe6a17389f20687730385bca595f890ba3d0fe140d09618e15bc9"
+fingerprint = "611d2685de652a305da7d8ff35b538dc91183d9303d8cf14bde2cbd83dda81e1"
