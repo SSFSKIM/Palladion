@@ -768,6 +768,27 @@ TEST_F(PackageTest, ABrightnessInsideAPictureIsItsDraws) {
     }
 }
 
+// A lit surface that changes its shape is described at every step while it is small. A dense one is at two, and each half of the
+// shutter then shows one shape, to the views and to the rays.
+TEST_F(PackageTest, ADenseLitSurfaceThatChangesIsDescribedAtTwoMoments) {
+  for (const std::uint32_t side : {64u, 400u}) {
+    eval::test::Package p;
+    p.t().root = p.frames(10);
+    p.camera(), p.light(0, schema::LightKind::Directional);
+    const auto u = p.b.param(0), v = p.b.param(1);
+    p.surface(0, u, v, u * v * p.b.time(), side);
+    const auto package = eval::test::build(p);
+    ASSERT_TRUE(package);
+    ir::Diagnostics diag;
+    const std::shared_ptr<const scene::OpenedScene> scene = scene::OpenedScene::open(package->file, diag);
+    ASSERT_TRUE(scene) << eval::test::messages(diag);
+    const auto d = Describer(scene).describe(3, {.shutter = {8, 180}, .size = {320, 180}, .lit = true}, diag);
+    ASSERT_TRUE(d) << eval::test::messages(diag);
+    EXPECT_EQ(scene::scene3_steps(*d), side == 64 ? 8u : 2u) << side;
+    EXPECT_EQ(exprnodes::leaf_steps(d->scene3->draw(0).kernel), side == 64 ? 8u : 2u) << side;
+  }
+}
+
 // A scene that reads its clock could change at any frame, so the scene proves none equal; the caller's keys may.
 TEST_F(PackageTest, TheCallersKeysJoinWhatTheSceneCannotProve) {
   auto device = gpu::trace::TraceDevice::running(cls);

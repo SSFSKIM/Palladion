@@ -102,13 +102,20 @@ Blur blur_of(const graph::ResolvedPreset& preset, const graph::RegistrySnapshot&
 }
 
 // Whether a lit frame's light can be drawn from two moments: rays ask at every eighth of the shutter, and where a thing
-// stands there the two tell; not what shape it has.
+// stands there the two tell; not what shape it has. A small surface that changes its shape is worked out at every step, then, and has
+// as many structures for rays. A dense one shows its two shapes, each for half of the shutter: at every step, 3.8 million triangles
+// are 48 of a frame's 66 ms, and some 6 GB.
+constexpr std::uint64_t kDense = std::uint64_t(1) << 17;  // points of all that change, in a frame
+
 static bool light_of_two(const scene::FrameDescription& d) {
-  return std::ranges::none_of(d.scene3->runs, [](const auto& placed) {
-    return placed.run->formula && placed.run->steps > 1 && std::ranges::any_of(placed.run->draws, [](const scene::Draw3& w) {
-      return w.domain == schema::RadiometricDomain::SceneReferred && w.kind == scene::Draw3::Kind::Kernel && exprnodes::leaf_steps(w.kernel) > 1;
-    });
-  });
+  std::uint64_t changing = 0;
+  for (const auto& placed : d.scene3->runs) {
+    if (!placed.run->formula || placed.run->steps < 2) continue;
+    for (const scene::Draw3& w : placed.run->draws)
+      if (w.domain == schema::RadiometricDomain::SceneReferred && w.kind == scene::Draw3::Kind::Kernel && exprnodes::leaf_steps(w.kernel) > 1)
+        changing += std::uint64_t(w.kernel.u_samples) * w.kernel.v_samples;
+  }
+  return !changing || changing >= kDense;
 }
 
 std::shared_ptr<const scene::FrameDescription> Describer::at_two(std::int64_t frame, const Blur& blur) {
