@@ -370,6 +370,9 @@ TEST(ExactLobes, ImagesOfTheLayers) {
   same(seen(p, {turned}), seen(drawn, {}), "a turned picture turns the scratches", 2e-3);
   p.turn = 0.3, drawn.turn = way + 0.3;
   same(seen(p, {{.kind = SurfaceImage::Kind::Anisotropy, .image = texel({80, 200, 102, 255})}}), seen(drawn, {}), "and then the turn that is stated", 2e-3);
+  Page coated{.color = {0.2, 0.3, 0.4}, .roughness = 1, .coat = 0.9, .coat_roughness = 0.8}, thinner = coated;
+  thinner.coat = 0.9 * 153 / 255, thinner.coat_roughness = 0.8 * 102 / 255;
+  same(seen(coated, {{.kind = SurfaceImage::Kind::Coat, .image = texel({153, 102, 0, 255})}}), seen(thinner, {}), "a coat's image", 1e-3);
   Page cloth{.color = {0.2, 0.3, 0.4}, .roughness = 1, .sheen = {1, 0.5, 0.8}, .sheen_roughness = 0.9}, dyed = cloth;
   dyed.sheen = Vec{decode(120 / 255.0), decode(200 / 255.0), 1} * cloth.sheen, dyed.sheen_roughness = 0.9 * 100 / 255;
   same(seen(cloth, {{.kind = SurfaceImage::Kind::Sheen, .image = texel({120, 200, 255, 100})}}), seen(dyed, {}), "a sheen's image", 1e-6);

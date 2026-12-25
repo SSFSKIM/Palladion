@@ -194,6 +194,9 @@ namespace {
 bool rough_by_image(const Body& b) {
   return b.written || std::any_of(b.images.begin(), b.images.end(), [](const SurfaceImage& i) { return i.kind == SurfaceImage::Kind::MetalRoughness; });
 }
+bool coated_by_image(const Body& b) {
+  return std::any_of(b.images.begin(), b.images.end(), [](const SurfaceImage& i) { return i.kind == SurfaceImage::Kind::Coat; });
+}
 bool drawn_by_image(const Body& b) {
   return rough_by_image(b) || std::any_of(b.images.begin(), b.images.end(), [](const SurfaceImage& i) { return i.kind == SurfaceImage::Kind::Anisotropy; });
 }
@@ -226,7 +229,10 @@ Stage::Stage(World world, const Trees& trees, int threads) : world_(std::move(wo
     body_of_[body.node] = b;
     if (rough_by_image(body)) mapped = true;
     else by_roughness.insert(std::clamp(body.roughness, 0.0, 1.0));
-    if (body.coat > 0) by_roughness.insert(std::clamp(body.coat_roughness, 0.0, 1.0));
+    if (body.coat > 0) {
+      if (coated_by_image(body)) mapped = true;
+      else by_roughness.insert(std::clamp(body.coat_roughness, 0.0, 1.0));
+    }
     double grain = 0;
     if (const Shape& s = *body.shape; s.formula)
       for (const auto& t : s.triangles)
@@ -285,7 +291,7 @@ Stage::Stage(World world, const Trees& trees, int threads) : world_(std::move(wo
   if (!world_.cards.empty()) paper_ = made.at(1);
   static std::map<std::array<double, 2>, std::shared_ptr<const DrawnOut>> drawn;  // of one lobe each, and at (-1, -1) of all
   for (const Body& body : world_.bodies) {
-    coats_.push_back(body.coat > 0 ? made.at(std::clamp(body.coat_roughness, 0.0, 1.0)) : nullptr);
+    coats_.push_back(body.coat > 0 && !coated_by_image(body) ? made.at(std::clamp(body.coat_roughness, 0.0, 1.0)) : nullptr);
     drawn_.push_back(nullptr);
     if (!(body.anisotropy > 0) || body.strand) continue;
     const bool by_image = drawn_by_image(body);
@@ -554,7 +560,9 @@ struct Stage::Spot {
     Vec from;
     double much;       // its weight times its bounces
     double roughness;
-    const Lobe* lobe;
+    const Lobe* kept = nullptr;
+    std::optional<Lobe> own;  // or one of its own
+    const Lobe& lobe() const { return own ? *own : *kept; }
   };
   std::optional<Coat> coat;
   std::optional<Cloth> cloth;  // over the coat
@@ -575,7 +583,7 @@ struct Stage::Spot {
     part(roughness, own_gloss(l));
     if (coat)
       if (const Vec c = coat->in.in(l); c.z > 0) {
-        const double e = 1 - std::clamp(dot(coat->v, unit(coat->v + c)), 0.0, 1.0), e2 = e * e, sent = coat->much * coat->lobe->shape(coat->v, coat->nv, c) * (0.04 + 0.96 * (e2 * e2 * e));
+        const double e = 1 - std::clamp(dot(coat->v, unit(coat->v + c)), 0.0, 1.0), e2 = e * e, sent = coat->much * coat->lobe().shape(coat->v, coat->nv, c) * (0.04 + 0.96 * (e2 * e2 * e));
         part(coat->roughness, Vec{sent, sent, sent});
       }
     if (cloth) part(1.0, sheen * cloth->density(l));
@@ -610,12 +618,12 @@ struct Stage::Spot {
     for (; k < 2 && u >= chosen[k]; ++k) u -= chosen[k];
     while (!(chosen[k] > 0)) --k;
     p.a = std::clamp(u / chosen[k], 1e-15, 1 - 1e-15);
-    return k == 0 ? lobe().direction(from, p) : k == 1 ? coat->in.out(coat->lobe->direction(coat->from, p)) : cloth->direction(p);
+    return k == 0 ? lobe().direction(from, p) : k == 1 ? coat->in.out(coat->lobe().direction(coat->from, p)) : cloth->direction(p);
   }
   double density_mirrored(const Vec& l) const {
     if (hair) return hair->density_outside(l);
     if (!coat && !cloth) return lobe().density(from, l);
-    return (chosen[0] > 0 ? chosen[0] * lobe().density(from, l) : 0) + (chosen[1] > 0 ? chosen[1] * coat->lobe->density(coat->from, coat->in.in(l)) : 0) +
+    return (chosen[0] > 0 ? chosen[0] * lobe().density(from, l) : 0) + (chosen[1] > 0 ? chosen[1] * coat->lobe().density(coat->from, coat->in.in(l)) : 0) +
            (chosen[2] > 0 ? chosen[2] * cloth->density(l) : 0);
   }
   /// And as it is sent on evenly.
@@ -1430,9 +1438,9 @@ Stage::Spot Stage::spot(const Meeting& hit, const Vec& v, const Eye& eye) const 
   }
   s.color = body.palette ? body.palette->color(value, body.color) : shape.colors.empty() ? body.color : body.color * mixed(shape.colors);
   s.emission = body.emission;
-  double metalness = body.metalness, drawn = std::clamp(body.anisotropy, 0.0, 1.0), sheen_roughness = body.sheen_roughness;
+  double metalness = body.metalness, drawn = std::clamp(body.anisotropy, 0.0, 1.0);
   s.roughness = std::clamp(body.roughness, 0.0, 1.0), s.white = body.specular;
-  Vec sheen = body.sheen;
+  Layers over{.coat = body.coat, .coat_roughness = body.coat_roughness, .coat_normal = coat_normal, .sheen = body.sheen, .sheen_roughness = body.sheen_roughness};
   for (const SurfaceImage& i : body.images) {
     using Kind = SurfaceImage::Kind;
     if (i.kind == Kind::Cut || i.kind == Kind::Normal || i.kind == Kind::CoatNormal) continue;
@@ -1441,7 +1449,8 @@ Stage::Spot Stage::spot(const Meeting& hit, const Vec& v, const Eye& eye) const 
     else if (i.kind == Kind::Emission) s.emission = s.emission * Vec{t[0], t[1], t[2]};
     else if (i.kind == Kind::Occlusion) s.shaded = 1 - i.strength * (1 - t[0]);
     else if (i.kind == Kind::Specular) s.white *= t[3];
-    else if (i.kind == Kind::Sheen) sheen = sheen * Vec{t[0], t[1], t[2]}, sheen_roughness *= t[3];
+    else if (i.kind == Kind::Sheen) over.sheen = over.sheen * Vec{t[0], t[1], t[2]}, over.sheen_roughness *= t[3];
+    else if (i.kind == Kind::Coat) over.coat *= t[0], over.coat_roughness *= t[1];
     else if (i.kind == Kind::Anisotropy) {
       drawn *= t[2];
       if (const double p = 2 * t[0] - 1, q = 2 * t[1] - 1; ways_known && (p != 0 || q != 0)) {
@@ -1478,7 +1487,7 @@ Stage::Spot Stage::spot(const Meeting& hit, const Vec& v, const Eye& eye) const 
     s.own.emplace(Lobe::drawn(s.roughness, drawn, drawn_[hit.body].get()));
   }
   made_of(s, n, v, std::clamp(metalness, 0.0, 1.0), brushed ? &along : nullptr);
-  if (body.coat > 0 || largest(sheen) > 0) laid_over(s, body, coat_normal, v, sheen, sheen_roughness);
+  if (over.coat > 0 || largest(over.sheen) > 0) laid_over(s, over, v);
   return s;
 }
 
@@ -1529,29 +1538,28 @@ void Stage::made_of(Spot& s, const Answered& a, const Vec& n, const Vec& v) cons
   if (a.alone) s.matte = s.f0 = s.bounce = {};
 }
 
-void Stage::laid_over(Spot& s, const Body& body, const Vec& coat_normal, const Vec& v, const Vec& colour, double sheen_roughness) const {
+void Stage::laid_over(Spot& s, const Layers& over, const Vec& v) const {
   if (world_.surfaces != Surfaces::Defined) return;
   const Vec one{1, 1, 1};
   const Lobe::Sent own = s.lobe().sent(s.v, s.nv);
   const double base = largest((s.f0 * (own.all - own.edge) + one * (s.f90 * own.edge)) * s.bounce);
   double left = 1, coated = 0, fibres = 0;  // what is left of the light of all beneath
-  if (const Vec dyed = held(lit_in(world_.primaries, colour)); largest(dyed) > 0) {
-    s.cloth.emplace(sheen_roughness, s.v);
+  if (const Vec dyed = held(lit_in(world_.primaries, over.sheen)); largest(dyed) > 0) {
+    s.cloth.emplace(over.sheen_roughness, s.v);
     s.sheen = dyed * s.cloth->sent(), fibres = largest(s.sheen);
     left -= fibres;
   }
-  if (const double w = std::clamp(body.coat, 0.0, 1.0); w > 0) {
-    const Lobe& lobe = *coats_[s.body];
-    const Vec z = s.frame.in(coat_normal);
-    Spot::Coat c{.in = Frame(unit(z)), .roughness = std::clamp(body.coat_roughness, 0.0, 1.0), .lobe = &lobe};
+  if (const double w = std::clamp(over.coat, 0.0, 1.0); w > 0) {
+    Spot::Coat c{.in = Frame(unit(s.frame.in(over.coat_normal))), .roughness = std::clamp(over.coat_roughness, 0.0, 1.0), .kept = coats_[s.body].get()};
+    if (!c.kept) c.own.emplace(c.roughness, *widths_);
     c.v = c.in.in(s.frame.in(v)), c.nv = std::max(c.v.z, kLeastFacing);
     const double flat = std::hypot(c.v.x, c.v.y);
     c.from = c.v.z >= kLeastFacing ? c.v : unit(flat > 0 ? Vec{c.v.x / flat, c.v.y / flat, kLeastFacing} : Vec{1, 0, kLeastFacing});
-    const Lobe::Sent sent = lobe.sent(c.nv);
+    const Lobe::Sent sent = c.lobe().sent(c.nv);
     const double root = std::sqrt(sent.all), bounce = 1 + 0.04 * (1 / sent.all - 1) * root / (1 - 0.04 * (1 - root));
     const double all = bounce * (0.04 * (sent.all - sent.edge) + sent.edge);
     c.much = left * w * bounce, coated = left * w * all;
-    s.coat = c, left *= 1 - w * all;
+    s.coat = std::move(c), left *= 1 - w * all;
   }
   s.matte = s.matte * left, s.bounce = s.bounce * left, s.emission = s.emission * left;
   const double under = base * left;

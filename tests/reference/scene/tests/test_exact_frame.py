@@ -638,3 +638,130 @@ P.run(scene)
     assert record["shaders"]["shared"] == ""
     run, _, _ = drawn("--light", "all")
     assert run.returncode == 3 and "shader" in run.stderr
+
+
+# ---------------------------------------------------------------- coat, brushed metal, cloth and hair, summed here by the page
+
+def later(*words):
+    """The SDK refuses these words, and pld-ir a package that states them, until the engine draws them (the 53rd)."""
+    from palladion.core import nodes
+    return pytest.mark.skipif(any(isinstance(vars(Surface).get(w), getattr(nodes, "_Later", ())) for w in words), reason="the SDK does not write these yet")
+
+
+def quaternion(axis, angle):
+    return (*(math.sin(angle / 2) * np.asarray(axis, float) / np.linalg.norm(axis)), math.cos(angle / 2))
+
+
+def turned(q, v):
+    axis, v = np.asarray(q[:3]), np.asarray(v, float)
+    return v + 2 * np.cross(axis, np.cross(axis, v) + q[3] * v)
+
+
+def over(v, l, material):
+    """f (n·l) by the page, v and l in the surface's own space: n is z, its u grows along x and its v along y."""
+    m = dict(dict(coat=0, coat_roughness=0, sheen=(0, 0, 0), sheen_roughness=.3, anisotropy=0, turn=0), **material)
+    color, sheen = np.array(m["color"], float), np.array(m["sheen"], float)
+    n = 1200
+    z, p = np.meshgrid((np.arange(n) + .5) / n, (np.arange(n) + .5) / n * 2 * np.pi, indexing="ij")
+    every = np.stack([np.sqrt(1 - z * z) * np.cos(p), np.sqrt(1 - z * z) * np.sin(p), z], -1)
+
+    def lobe(l, a, b, turn):  # D V n·l, and (1 - v·h)^5
+        t, s = np.array([math.cos(turn), math.sin(turn), 0]), np.array([-math.sin(turn), math.cos(turn), 0])
+        h = (v + l) / np.linalg.norm(v + l, axis=-1, keepdims=True)
+        d = 1 / (np.pi * a * b * ((h @ t / a) ** 2 + (h @ s / b) ** 2 + h[..., 2] ** 2) ** 2)
+        root = [np.sqrt((w @ t * a) ** 2 + (w @ s * b) ** 2 + w[..., 2] ** 2) for w in (v, l)]
+        return d * .5 * l[..., 2] / (l[..., 2] * root[0] + v[2] * root[1]), (1 - h @ v) ** 5
+
+    def layer(a, b, turn, f0):  # F D V n·l B(v), and what it takes of an even light without B and with it
+        shape, edge = lobe(every, a, b, turn)
+        w, e = shape.mean() * 2 * np.pi, (shape * edge).mean() * 2 * np.pi
+        bounces = 1 + f0 * (1 / w - 1) * math.sqrt(w) / (1 - f0 * (1 - math.sqrt(w)))
+        shape, edge = lobe(l, a, b, turn)
+        takes = f0 * (w - e) + e
+        return (f0 + (1 - f0) * edge) * shape * bounces, takes, takes * bounces
+
+    metal, wide = m["metalness"], max(m["roughness"] ** 2, .002)
+    out, takes, _ = layer(wide + (1 - wide) * m["anisotropy"] ** 2, wide, m["turn"], .04 * (1 - metal) + color * metal)
+    out = out + color * (1 - metal) * (1 - takes) * l[2] / np.pi
+    narrow = max(m["coat_roughness"] ** 2, .002)
+    if m["coat"]:
+        top, _, takes = layer(narrow, narrow, 0, .04)
+        out = m["coat"] * top + (1 - m["coat"] * takes) * out
+    if sheen.any():
+        r, x = m["sheen_roughness"], v[2]
+        s, o = r * (.0206607 + 1.58491 * r) / (.0379424 + r * (1.32227 + r)), r * (.000654023 + r * (-.0207818 + .119681 * r)) / (1.26264 + r * (-1.92021 + r))
+        middle = r * (-.193854 + r * (-1.14885 + r * (1.7932 - .95943 * r * r))) / (.046391 + r)
+        back = np.clip(math.exp(-.5 * ((x - middle) / s) ** 2) / (s * math.sqrt(2 * np.pi)) + o, 0, 1)
+        a = r * (2.58126 * x + .813703 * r) / (1 + .310327 * x * x + 2.60994 * x * r)
+        b = math.sqrt(1 - x) * (r - 1) * r ** 3 / (.0000254053 + 1.71228 * x - 1.71506 * x * r + 1.34174 * r * r)
+        side = np.array([v[0], v[1], 0]) / math.hypot(v[0], v[1])
+        u = np.array([a * (l @ side) + b * l[2], a * (l @ np.cross([0, 0, 1], side)), l[2]])
+        out = sheen * back * u[2] / np.pi * (a / (u @ u)) ** 2 + (1 - sheen.max() * back) * out
+    return out
+
+
+def seen_at(tmp_path, surface, to_light, lux, at=(0, 0, 0)):
+    c, s = camera(), sun(lux)
+    c.vertical_fov, c.translation = 1e-5, (at[0], at[1], 3)
+    s.rotation = quaternion(np.cross((0, 0, 1), to_light), math.acos(to_light[2]))
+    run, picture, _ = draw(tmp_path, surface, s, c, size=(1, 1), options=("--surface", "defined", "--unchecked"))
+    assert picture is not None, run.stderr
+    v = picture[0, 0]
+    return np.where(v <= .04045, v / 12.92, ((v + .055) / 1.055) ** 2.4)
+
+
+@later("coat", "sheen", "anisotropy")
+@pytest.mark.parametrize("material", [
+    dict(color=(.9, .6, .3), metalness=1.0, roughness=.45, anisotropy=.7, turn=.5),
+    dict(color=(.7, .2, .1), metalness=0.0, roughness=.7, coat=.8, coat_roughness=.4),
+    dict(color=(.3, .1, .4), metalness=0.0, roughness=.8, sheen=(.9, .7, .5), sheen_roughness=.35),
+    dict(color=(.5, .6, .7), metalness=.5, roughness=.5, anisotropy=.6, turn=-.4, coat=1.0, coat_roughness=.5, sheen=(.4, .6, .3), sheen_roughness=.5)],
+    ids=["brushed metal", "coat", "cloth", "all of them"])
+def test_layers_by_a_sum_of_our_own(tmp_path, material):
+    rng = np.random.default_rng(3)
+    for _ in range(10):
+        q = quaternion((*rng.normal(size=2), 0), rng.uniform(.1, 1.3))
+        back = (-q[0], -q[1], -q[2], q[3])
+        normal = turned(q, (0, 0, 1))
+        to = normal + .8 * rng.normal(size=3)
+        to /= np.linalg.norm(to)
+        if to @ normal < .15:
+            to = to - 2 * (to @ normal) * normal
+        if to @ normal < .15:
+            continue
+        s = Surface(lambda u, v: (u, v, 0 * u), u_range=(-2, 2), v_range=(-2, 2), key="sheet", double_sided=True)
+        s.base_color, s.metalness, s.roughness, s.rotation = material["color"], material["metalness"], material["roughness"], q
+        for word, name in (("coat", "coat"), ("coat_roughness", "coat_roughness"), ("anisotropy", "anisotropy"), ("turn", "anisotropy_turn"), ("sheen", "sheen"),
+                           ("sheen_roughness", "sheen_roughness")):
+            if word in material:
+                setattr(s, name, material[word])
+        want = over(turned(back, (0, 0, 1)), turned(back, to), material)
+        lux = .5 / want.max()
+        assert np.allclose(seen_at(tmp_path, s, to, lux), want * lux, atol=1.5e-3), (q, to)
+
+
+@later("strand", "scale_tilt")
+def test_a_thread(tmp_path):
+    # Beside its middle, by the page's formula for a black one, which is what its outside throws alone.
+    s = Surface(lambda u, v: (u, .1 * v.cos(), .1 * v.sin()) if hasattr(v, "cos") else (u, .1 * math.cos(v), .1 * math.sin(v)), u_range=(-2, 2), v_range=(2 * math.pi, 0), samples=(4, 200), key="thread")
+    s.base_color, s.roughness, s.strand, s.scale_tilt = (0.0, 0.0, 0.0), .4, True, .06
+    for y, to in ((.03, (.2, .5, .8)), (-.06, (-.3, -.4, .7)), (.0, (.1, .9, .2))):
+        to = np.array(to) / np.linalg.norm(to)
+        h = -y / .1  # n · (e × t), e = z, t = x
+        n = np.array([0, y / .1, math.sqrt(1 - h * h)])
+        assert abs(n @ np.cross([0, 0, 1], [1, 0, 0]) + h) < 1e-12 or abs(n @ np.cross([0, 0, 1], [1, 0, 0]) - h) < 1e-12
+        h = float(n @ np.cross([0, 0, 1], [1, 0, 0]))
+        b, out = .4, 0
+        v = (.726 * b + .812 * b * b + 3.7 * b ** 20) ** 2
+        sin_i, cos_i = to[0], math.hypot(to[1], to[2])
+        lean = -2 * .06
+        along = math.exp(-sin_i * math.sin(lean) / v) * np.i0(cos_i * math.cos(lean) / v) / (2 * v * math.sinh(1 / v))
+        w = math.sqrt(math.pi / 8) * (.265 * b + 1.194 * b * b + 5.372 * b ** 22)
+        off = math.remainder(math.atan2(to[2], to[1]) - math.pi / 2 + 2 * math.asin(h), 2 * math.pi)
+        about = math.exp(-off / w) / (w * (1 + math.exp(-off / w)) ** 2) / math.tanh(math.pi / 2 / w)
+        c = math.sqrt(1 - h * h)
+        t = math.sqrt(1 - (1 - c * c) / 1.55 ** 2)
+        fresnel = (((1.55 * c - t) / (1.55 * c + t)) ** 2 + ((c - 1.55 * t) / (c + 1.55 * t)) ** 2) / 2
+        want = fresnel * along * about
+        lux = .4 / want
+        assert abs(seen_at(tmp_path, s, to, lux, at=(0, y))[0] - .4) < 4e-3 + .01 * (1 - fresnel) * lux, (y, to)

@@ -55,7 +55,7 @@ struct Image {
 
 /// An image's place on a surface and what it does there (package.fbs SurfaceMap).
 struct SurfaceImage {
-  enum class Kind : std::uint8_t { Color, MetalRoughness, Normal, Occlusion, Emission, Cut, Specular, CoatNormal, Anisotropy, Sheen } kind = Kind::Color;
+  enum class Kind : std::uint8_t { Color, MetalRoughness, Normal, Occlusion, Emission, Cut, Specular, Coat, CoatNormal, Anisotropy, Sheen } kind = Kind::Color;
   enum class Wrap : std::uint8_t { Pad, Reflect, Repeat } wrap_u = Wrap::Pad, wrap_v = Wrap::Pad;
   std::shared_ptr<const Image> image;
   std::array<double, 6> place{1, 0, 0, 1, 0, 0};  // from the image's unit square to (u, v)
@@ -134,7 +134,7 @@ struct Body {
   double anisotropy = 0, anisotropy_turn = 0;  // how far its gloss is drawn out, along its u turned by so many radians towards its v
   double coat = 0, coat_roughness = 0;         // a clear coat over all that
   Vec sheen;                                   // and fibres over the coat, over sRGB's primaries
-  double sheen_roughness = 0.5;
+  double sheen_roughness = 0.3;
   /// It is a thread along its u, or many: of what is above it reads `color`, `roughness`, `specular` and `emission`.
   bool strand = false;
   double scale_tilt = 2 * kPi / 180;
@@ -390,8 +390,15 @@ class Stage {
   /// With `along` the lobe is drawn out along that way in the surface.
   void made_of(Spot& spot, const Vec& shading_normal, const Vec& v, double metalness, const Vec* along = nullptr) const;
   void made_of(Spot& spot, const Answered& answered, const Vec& shading_normal, const Vec& v) const;
-  /// Lays the body's coat, with the normal `coat_normal`, and its sheen of the colour `sheen` over a spot that is made.
-  void laid_over(Spot& spot, const Body& body, const Vec& coat_normal, const Vec& v, const Vec& sheen, double sheen_roughness) const;
+  /// What lies over a surface at a place, each number held to its range later.
+  struct Layers {
+    double coat = 0, coat_roughness = 0;
+    Vec coat_normal;  // on the viewer's side, unit
+    Vec sheen;        // over sRGB's primaries
+    double sheen_roughness = 0;
+  };
+  /// Lays them over a spot that is made.
+  void laid_over(Spot& spot, const Layers& layers, const Vec& v) const;
   /// How opaque a body is where it is met.
   double opacity(const Body& body, const Meeting& meeting) const;
   /// What `lamp`, `reach` away, still sends through all that stands before it.
@@ -427,7 +434,7 @@ class Stage {
   std::vector<std::shared_ptr<const Lobe>> lobes_;  // by body
   std::shared_ptr<const Lobe> paper_;               // the cards'
   std::shared_ptr<const Widths> widths_;            // where an image gives a roughness
-  std::vector<std::shared_ptr<const Lobe>> coats_;       // by body: its coat's, where it has one
+  std::vector<std::shared_ptr<const Lobe>> coats_;       // by body: its coat's, where it has one of one roughness
   std::vector<std::shared_ptr<const DrawnOut>> drawn_;   // by body: what its lobe sends back, where that is drawn out
   /// The triangles that glow, in the world, where what stands about a thing is looked for.
   struct Glowing {
