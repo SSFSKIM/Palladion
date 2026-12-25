@@ -1,5 +1,5 @@
 diff --git a/cpp/media/src/loop_nvenc.cpp b/cpp/media/src/loop_nvenc.cpp
-index 0c95990c32..6f76f0712b 100644
+index 59fcbe6ecb..1f726c954c 100644
 --- a/cpp/media/src/loop_nvenc.cpp
 +++ b/cpp/media/src/loop_nvenc.cpp
 @@ -20,6 +20,8 @@
@@ -11,7 +11,7 @@ index 0c95990c32..6f76f0712b 100644
  #include <cstring>
  #include <deque>
  #include <functional>
-@@ -237,7 +239,7 @@ struct CellLimits {
+@@ -243,7 +245,7 @@ struct CellLimits {
  };
  CellLimits cellLimits(const LoopEncoderOptions& o) {
      const VideoFormat& f = o.format;
@@ -20,7 +20,7 @@ index 0c95990c32..6f76f0712b 100644
      return {12, f.height >= kSplitFrom ? 7u : 8u};
  }
  // The height of the largest cell that the i-th tallest of a picture can be, from 1: both sides of a cut are as high as the
-@@ -608,7 +610,7 @@ private:
+@@ -660,7 +662,7 @@ private:
              return why;
          const VideoFormat& f = o_.format;
          const GUID codec = NV_ENC_CODEC_HEVC_GUID, preset = NV_ENC_PRESET_P1_GUID;
@@ -29,7 +29,7 @@ index 0c95990c32..6f76f0712b 100644
          e.config = {};
          e.config.version = NV_ENC_PRESET_CONFIG_VER;
          e.config.presetCfg.version = NV_ENC_CONFIG_VER;
-@@ -623,7 +625,7 @@ private:
+@@ -675,7 +677,7 @@ private:
          c.gopLength = gop;
          c.frameIntervalP = 1;  // I and P only: pictures leave in the order they came
          c.rcParams.rateControlMode = NV_ENC_PARAMS_RC_CONSTQP;
@@ -38,17 +38,27 @@ index 0c95990c32..6f76f0712b 100644
          c.rcParams.constQP = {q.qp, q.qp, q.qp};
          c.rcParams.cbQPIndexOffset = c.rcParams.crQPIndexOffset = q.chroma;
          c.rcParams.enableLookahead = 0;
-@@ -854,6 +856,9 @@ public:
+@@ -864,7 +866,9 @@ public:
+                 encode(q, key, nullptr, 0);
+                 continue;
+             }
++            const auto tr = Clock::now();
+             rule_->add(q, o.rows, key, q.ends, planned_);
++            ruleNs_ += since(tr);
+             if (const uint32_t cells = leant_ ? 0 : rule_->leans()) encoder_->openCellsSoon(cells), leant_ = true;
+             encodePlanned();
+         }
+@@ -898,6 +902,9 @@ public:
          if (file_ && !shared_ && next_ && failure_.empty()) failure_ = file_->failure();
          finished_ = true;
          encoder_->end(encoderFailed_);
-+        std::fprintf(stderr, "trial: frames %llu coded %llu equal %llu inCells %llu cells %llu submit %.1f cpu %.1f slots %.1f move %.1f wait %.1f write %.1f queued %u cellsWait %.1f\n",
-+                     (unsigned long long)stats_.frames, (unsigned long long)stats_.coded, (unsigned long long)stats_.equal, (unsigned long long)stats_.inCells, (unsigned long long)stats_.cells,
++        std::fprintf(stderr, "trial: rule %.1f frames %llu coded %llu equal %llu inCells %llu cells %llu submit %.1f cpu %.1f slots %.1f move %.1f wait %.1f write %.1f queued %u cellsWait %.1f\n",
++                     double(ruleNs_) / 1e6, (unsigned long long)stats_.frames, (unsigned long long)stats_.coded, (unsigned long long)stats_.equal, (unsigned long long)stats_.inCells, (unsigned long long)stats_.cells,
 +                     double(stats_.submitNs) / 1e6, double(stats_.submitCpuNs) / 1e6, double(stats_.slotsNs) / 1e6, double(stats_.cellsMoveNs) / 1e6, double(stats_.waitNs) / 1e6, double(stats_.writeNs) / 1e6, stats_.mostQueued, double(stats_.cellsWaitNs) / 1e6);
          return uint32_t(stats_.frames);
      }
  
-@@ -924,6 +929,13 @@ private:
+@@ -968,6 +975,13 @@ private:
              why = encoder_->seat(*seats);
              seats_ = std::move(seats);
              moving = since(t);
@@ -62,3 +72,11 @@ index 0c95990c32..6f76f0712b 100644
          }
          q.which = cells ? 0 : 1;
          if (cells) q.seats = seats_;
+@@ -1199,6 +1213,7 @@ private:
+     std::optional<CellRule<Queued>> rule_;
+     std::vector<CellRule<Queued>::Planned> planned_;
+     std::shared_ptr<const Seats> seats_;
++    uint64_t ruleNs_ = 0;
+     bool leant_ = false, cellsRefused_ = false;
+     size_t cellsOpen_ = 0;
+     std::unique_ptr<HevcCells> cells_;  // made by the committer before the first picture, then the collecting thread's
