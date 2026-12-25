@@ -99,7 +99,7 @@ def write(e, n: N.Node) -> tuple[int, int]:
             fb.EdgeAddGrain(b, grain)
         return n.KIND, fb.EdgeEnd(b)
     lamp = e.named(n, n.lamp, "is lit by")
-    stops = e.named(n, next(c for c in n.children if isinstance(c, N.StopList)), "takes its colours from")
+    stops = e.named(n, n.stop_list(), "takes its colours from")
     fb.FormLightStart(b)
     fb.FormLightAddLamp(b, lamp)
     fb.FormLightAddStops(b, stops)

@@ -717,9 +717,13 @@ struct NodePrep : SourcePrep {
   bool pictured = false, sourced = false, whole = false;
   bool layered = false;   // it has entries in Node.world (LayerPrep)
   bool in_layer = false;  // it or a node above it has
-  /// Whether a paint asks for the node's box: one that lies in it, or a form that is shaded only by what comes near.
+  /// Whether a paint asks for the node's box: one that lies in it, or a form that is shaded only by what comes near, for which that of its
+  /// control points will do.
   bool in_paint_box() const {
     return any_paint([](const PaintPrep& use) { return use.boxed(); });
+  }
+  bool lies_in_box() const {
+    return any_paint([](const PaintPrep& use) { return use.box; });
   }
   S::BlendMode blend = S::BlendMode::Normal;
   const Ordered* ordered = nullptr;  // in Impl::ordered, for a node with an order_by

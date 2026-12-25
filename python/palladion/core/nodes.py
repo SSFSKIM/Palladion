@@ -1337,7 +1337,7 @@ class FormPaint(_Paint):
 
 
 class FormLight(Node):
-    """A light of the FormPaint it lies under (package.fbs FormLight), its colours those of its StopList child,
+    """A light of the FormPaint it lies under (package.fbs FormLight), its colours those of its StopList child or of `stops`, another's,
     or with `on_base`, (strength, power, sheen), the lamp's on what it lies on, the stops saying how much it covers."""
 
     KIND = fb.NodeKind.FormLight
@@ -1346,6 +1346,7 @@ class FormLight(Node):
     at = Prop(P.LightAt, 1)
     softness = Prop(P.LightSoftness, 1)
     shadowed = Prop(P.LightShadowed, 1)
+    stops: StopList | None = None
 
     def __init__(self, lamp: FormLamp, stops: StopList, *, ends: tuple[float, float] = (-.5, .5), cut: float = 0.0,
                  rim: tuple[float, float] = (0.0, 0.0), grain: float = 0.0, add: bool = False, mix: str = "srgb",
@@ -1356,7 +1357,10 @@ class FormLight(Node):
 
     def named(self) -> list[Node]:
         """Its lamp and all its stops: one of no opacity is where the light ends."""
-        return [self.lamp, *(n for c in self.children if isinstance(c, StopList) for n in (c, *c.children))]
+        return [self.lamp, *(n for c in [self.stop_list()] for n in (c, *c.children))]
+
+    def stop_list(self) -> StopList:
+        return self.stops if self.stops is not None else next(c for c in self.children if isinstance(c, StopList))
 
 
 class Edge(_Paint):

@@ -103,6 +103,8 @@ subtree_box(StepScene)	fb6c19dfc26c26fb87a05bdbcd939e1b
 # (varies.cpp takes read_at_opening from there); the description's oracle alone holds the writer to one.
 # C2 read (schema 63): of a node with time of its own those runs are of that time (ReadsAhead::node), and the memo's key asks
 # for them at it.
-run_geometry	0c5665f0e428a7769da03d1ffd7d93f1
+# C2 read (what lies on a lit form): the box of a node that is asked only for what comes near it is that of its control points, which
+# the memo's value holds as it does the tight one; which of the two is known at the opening.
+run_geometry	9d751c6a4db452179afa8d85bc008545
 run_step's geometry case	5bc637ad3a3ace8c49d2ee3a082cc9d2
 warp	4f932bc16783ca59422dd96c69fcdee8

@@ -525,6 +525,19 @@ def test_a_part_takes_the_lamp_from_what_comes_near_it_and_no_other() -> None:
     assert shaded(lambda s, h: h[1].shift(20 * P.RIGHT), far=.5) == 0
 
 
+def test_what_all_shapes_say_alike_is_in_the_package_once() -> None:
+    def nodes(count: int, **how) -> dict:
+        scene = P.Scene()
+        scene.add(P.VGroup(*(P.Circle(.5, fill_opacity=1).shift(k * P.RIGHT) for k in range(count))).set_light(P.Lamp((2, 2)), P.Lamp(direction=(-1, .5, .3)), **how))
+        return {k: len(v) for k, v in written(scene).items()}
+
+    few, many = nodes(2), nodes(9)
+    for kind in (fb.NodeKind.StopList, fb.NodeKind.GradientStop, fb.NodeKind.ImagePaint):
+        assert few[kind] == many[kind], kind
+    assert many[fb.NodeKind.FormLight] == 9 / 2 * few[fb.NodeKind.FormLight] and many[fb.NodeKind.Form] > 9  # each swells by itself
+    assert nodes(9, form=P.Form(P.Ball((4, 0), 5)), shadow=0)[fb.NodeKind.Form] == 1
+
+
 def spread(h) -> np.ndarray:
     """Where the middle, the right side and the top of the picture that is a shape's form come to lie in the scene."""
     _made(h.node)
