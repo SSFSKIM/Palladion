@@ -2900,7 +2900,7 @@ public:
     };
     // The oldest beyond it is retired. A blurred 3D frame has 30 to 60 textures in a chunk, which frames of three or four
     // layouts take in turn: with fewer kept than two layouts have, each frame makes most of its images anew.
-    static constexpr size_t kKeptPerChunk = 256;
+    static inline const size_t kKeptPerChunk = std::getenv("KEPT") ? size_t(std::atoi(std::getenv("KEPT"))) : 256;
     uint64_t takeImage(uint64_t chunk, uint64_t offset, const TextureDesc& d);
     void keepImage(uint64_t chunk, uint64_t offset, const TextureDesc& d, uint64_t texture);
     void retireImagesOf(uint64_t chunk, std::vector<Retired>& out);
@@ -7608,6 +7608,36 @@ std::shared_ptr<Recording> DeviceImpl::record(const std::shared_ptr<Frame>& fram
     // The call's exit (one hold): what it made and did not use goes idle, it leaves as a maker, and what makeChunk met
     // is answered now that it has left (gpu.h, "Room").
     auto ri = std::static_pointer_cast<RecordingImpl>(r);
+    if (static const bool on = std::getenv("PQ_SEG"); on) {
+        std::vector<uint32_t> segOf(graph.passes.size());
+        for (uint32_t g = 0; g < graph.segments.size(); ++g)
+            for (uint32_t l = graph.segments[g].firstList; l < graph.segments[g].firstList + graph.segments[g].listCount; ++l)
+                for (uint32_t p = graph.lists[l].firstPass; p < graph.lists[l].firstPass + graph.lists[l].passCount; ++p) segOf[p] = g;
+        std::vector<int> at(graph.slots.size(), -1);  // the segment that uses it; -2 more than one
+        for (uint32_t p = 0; p < graph.passes.size(); ++p)
+            for (uint32_t u = 0; u < graph.passes[p].useCount; ++u) {
+                int& x = at[graph.uses[graph.passes[p].firstUse + u].slot];
+                x = x == -1 || x == int(segOf[p]) ? int(segOf[p]) : -2;
+            }
+        uint64_t in[4] = {}, across[4] = {}, held[4] = {};
+        std::vector<std::array<uint64_t, 4>> per(graph.segments.size());
+        std::string names;
+        for (uint32_t i = 0; i < graph.slots.size(); ++i) {
+            const SlotDecl& sd = graph.slots[i];
+            if (!placed(sd)) continue;
+            const Place pl = placeOf(sd);
+            const int k = int(pl.kind);
+            if (sd.carried || sd.kept) held[k] += pl.bytes;
+            else if (at[i] == -2) across[k] += pl.bytes;
+            else in[k] += pl.bytes, at[i] >= 0 ? per[size_t(at[i])][size_t(k)] += pl.bytes : 0;
+            if ((sd.carried || sd.kept || at[i] == -2) && (k == 0 || k == 3) && pl.bytes >= (4u << 20))
+                names += (names.empty() ? "" : ", ") + (i < labels.slots.size() ? labels.slots[i] : std::string("?")) + " " + std::to_string(pl.bytes >> 20);
+        }
+        uint64_t top[4] = {};
+        for (const auto& x : per) for (int k = 0; k < 4; ++k) top[k] = std::max(top[k], x[size_t(k)]);
+        std::fprintf(stderr, "PQSEG {\"segs\":%zu,\"slots\":%zu,\"in\":[%.2f,%.2f],\"top\":[%.2f,%.2f],\"across\":[%.2f,%.2f],\"held\":[%.2f,%.2f],\"names\":\"%s\"}\n", graph.segments.size(), graph.slots.size(), in[0] / 1e6, in[3] / 1e6,
+                     top[0] / 1e6, top[3] / 1e6, across[0] / 1e6, across[3] / 1e6, held[0] / 1e6, held[3] / 1e6, names.c_str());
+    }
     if (static const bool on = std::getenv("PQ_MEM"); on) {
         static std::mutex pm; static std::set<std::string> told; std::lock_guard pl(pm);
         struct S { uint64_t b; uint32_t f, l; std::string n; bool fix; };
