@@ -23,7 +23,7 @@
 //           the one that is drawn into
 //   many    the same of more, up to kMostLevels, and any edged tile with a
 //           rare paint (PAINT_RARE)
-//   drawn   and any with a drawn one (PAINT_DRAWN), and all of a step whose colours may pass white
+//   drawn   and any with a drawn one (PAINT_DRAWN) or a group of such a blend, and all of a step whose colours may pass white
 //   complex, few_complex, many_complex, drawn_complex
 //           those of the four with a complex pixel, again: the same pair. The
 //           record's kHasComplex alone does not put a tile here, since two
@@ -39,7 +39,7 @@ namespace palladion::render::coverage2d {
 
 // Everything a kernel loops over in one tile, by its loops' trip counts.
 constexpr uint32_t kFewLevels = 2, kMostLevels = 16;
-constexpr uint32_t kEndWords = 4;  // the opacity in 2^-24 and as a float, blend | mask << 4, 0
+constexpr uint32_t kEndWords = 4;  // the opacity in 2^-24 and as a float, blend | mask << 8, whether colours are held lower than alphas
 
 struct TileWork {
   uint32_t entries = 0;        // the record's, solids included

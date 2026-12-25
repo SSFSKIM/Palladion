@@ -111,10 +111,10 @@ def test_the_core_draws_it() -> None:
 
 
 def test_a_loop_of_a_line_may_end_with_another_width_than_it_begins() -> None:
-    from palladion.rig.bend import widths_cut
+    from palladion.rig.bend import Bendable, widths_cut
 
     verbs, points = [0, 1, 1, 1, 4], [(0, 0), (1, 0), (1, 1), (0, 0)]
-    assert np.allclose(widths_cut(verbs, points, [1.0, .8, .6, .2], np.array([1, 2, 1])), [1, .933333, .866667, .8, .766667, .733333, .7, .666667, .633333, .6, .466667, .333333, .2], atol=1e-5)
+    assert np.allclose(widths_cut(verbs, points, [1.0, .8, .6, .2], Bendable(verbs, points, np.array([1, 2, 1]), np.zeros((4, 0)))), [1, .933333, .866667, .8, .766667, .733333, .7, .666667, .633333, .6, .466667, .333333, .2], atol=1e-5)
 
 
 def test_a_strokes_widths_go_with_its_outline(pld_ir, tmp_path) -> None:  # noqa: F811
@@ -143,3 +143,44 @@ def test_a_strokes_widths_go_with_its_outline(pld_ir, tmp_path) -> None:  # noqa
     subprocess.run([pld_ir, "build", str(tmp_path / "s.wire"), "-o", str(tmp_path / "s.pldn")], check=True, capture_output=True)
     dump = json.loads(subprocess.run([pld_ir, "dump", str(tmp_path / "s.pldn")], check=True, capture_output=True, text=True).stdout)
     assert dump["composition"]["nodes"]
+
+
+def test_a_path_has_no_columns_for_what_moves_nothing_of_it() -> None:
+    import palladion as P
+    from palladion.rig import Limb, Rig
+
+    r = Rig(joints={"hips": (0, 0), "chest": (0, 2), "neck": (0, 4), "head": (0, 6)}, chains={"body": "hips chest neck head"})
+    r.add(Limb(width=.6, key="coat"), P.Circle(.1, fill_opacity=1, key="button"), on="body")
+    coat, button = ([m.node.terms[1] for m in r.get_family() if m.node is not None and m.node.key == k][0] for k in ("coat", "button"))
+    for weights, values in (coat, button):
+        assert weights.any(0).all() and 2 * weights.shape[1] == len(values)
+    assert len(button[1]) < len(coat[1])
+
+
+@pytest.mark.parametrize("a", [.6, 1.75, 2.4])
+def test_a_long_straight_edge_of_a_thin_limb_goes_round_its_elbow(a) -> None:
+    """Its bend is short against the edge: the edge is cut first where the bend begins and ends, and a stroke's widths with it."""
+    from scipy.spatial import cKDTree
+
+    from palladion.rig.bend import bendables, widths_cut
+    from palladion.rig.chain import Chain
+
+    r = .04
+    chain = Chain([(0, 1.6), (0, 0), (0, -1.6)], across=r, hinges=(1,))
+    assert chain.hinges == (1,)
+    verbs, points = [0, 1, 1, 1, 4], np.array([(-r, 1.6), (r, 1.6), (r, -1.6), (-r, -1.6)])
+    shape, = bendables([(verbs, points)], chain, moves=chain.poses())
+    assert len(shape.pieces) == 4 and shape.pieces.sum() == len(shape.cuts) < 120
+    go = chain.moved([(0, 1.6), (0, 0), (1.6 * np.sin(a), -1.6 * np.cos(a))])
+    y = np.linspace(1.6, -1.6, 40001)
+    true = np.concatenate([p + chain.weights(p) @ go for p in (np.c_[0 * y + x, y] for x in (-r, r))])
+    now = shape.points + shape.weights @ go
+    (c, _), = cubics(shape.verbs, now)
+    side = np.repeat(np.arange(4), shape.pieces)
+    off, _ = cKDTree(true).query(on(c[side % 2 == 1], np.linspace(0, 1, 9)).reshape(-1, 2))  # the two long ones
+    assert off.max() < 2 * TOLERANCE
+    # What a stroke's widths say of a place they say of it still.
+    line = [0, 1], np.array([(r, 1.6), (r, -1.6)])
+    shape, = bendables([line], chain, moves=chain.poses())
+    at = shape.points[:, 1]
+    assert np.allclose(widths_cut(*line, [1.0, .2], shape), .2 + .8 * (at + 1.6) / 3.2, atol=1e-5)

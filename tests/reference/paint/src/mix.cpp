@@ -1,6 +1,7 @@
 #include "mix.h"
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 
 #include "trace.h"
@@ -18,35 +19,77 @@ double blended(Blend mode, double s, double as, double b, double ab) {
   switch (mode) {
     case Blend::Normal: return s + (1 - as) * b;
     case Blend::Plus: return s + b;
+    case Blend::PlusLighter: return std::min(1.0, s + b);
     case Blend::Multiply: return apart + s * b;
     case Blend::Screen: return apart + s * ab + b * as - std::min(s * b, b * as);
     case Blend::Darken: return apart + std::min(s * ab, b * as);
     case Blend::Lighten: return apart + std::max(s * ab, b * as);
     case Blend::Atop: return s * ab + (1 - as) * b;
-    case Blend::Overlay:
-    case Blend::SoftLight: break;
+    case Blend::Difference: return apart + std::fabs(s * ab - b * as);
+    case Blend::Exclusion: return apart + s * ab + b * as - 2 * s * b;
+    default: break;
   }
   if (as <= 0 || ab <= 0) return apart;
   const double cs = held(s / as), cb = held(b / ab);
   if (mode == Blend::Overlay) return apart + as * ab * (2 * cb <= 1 ? 2 * cs * cb : 1 - 2 * (1 - cb) * (1 - cs));
+  if (mode == Blend::HardLight) return apart + as * ab * (2 * cs <= 1 ? 2 * cs * cb : 1 - 2 * (1 - cb) * (1 - cs));
+  if (mode == Blend::ColorDodge) return apart + as * ab * (cb == 0 ? 0 : cs >= 1 ? 1 : std::min(1.0, cb / (1 - cs)));
+  if (mode == Blend::ColorBurn) return apart + as * ab * (cb >= 1 ? 1 : cs == 0 ? 0 : 1 - std::min(1.0, (1 - cb) / cs));
   if (2 * cs <= 1) return apart + as * ab * (cb - (1 - 2 * cs) * cb * (1 - cb));
   const double d = 4 * cb <= 1 ? ((16 * cb - 12) * cb + 4) * cb : std::sqrt(cb);
   return apart + as * ab * (cb + (2 * cs - 1) * (d - cb));
 }
-// In a layer in the world a colour above its alpha counts in these three by what is within the alpha, and by its rest.
-double blended_above_white(Blend mode, double s, double as, double b, double ab) {
-  if (mode != Blend::Screen && mode != Blend::Overlay && mode != Blend::SoftLight) return blended(mode, s, as, b, ab);
+// The four modes that take a colour's channels together, of straight colours held to 0 to 1.
+bool together(Blend mode) { return mode >= Blend::Hue && mode != Blend::PlusLighter; }
+using C3 = std::array<double, 3>;
+double luminosity(const C3& c) { return .3 * c[0] + .59 * c[1] + .11 * c[2]; }
+double saturation(const C3& c) { return std::ranges::max(c) - std::ranges::min(c); }
+C3 with_luminosity(C3 c, double l) {
+  const double by = l - luminosity(c);
+  for (double& v : c) v += by;
+  const double now = luminosity(c), least = std::ranges::min(c), most = std::ranges::max(c);
+  if (least < 0)
+    for (double& v : c) v = now + (v - now) * now / (now - least);
+  if (most > 1)
+    for (double& v : c) v = now + (v - now) * (1 - now) / (most - now);
+  return c;
+}
+C3 with_saturation(C3 c, double s) {
+  const double least = std::ranges::min(c), width = saturation(c);
+  for (double& v : c) v = width > 0 ? (v - least) * s / width : 0;
+  return c;
+}
+C3 mixed_together(Blend mode, const C3& cb, const C3& cs) {
+  switch (mode) {
+    case Blend::Hue: return with_luminosity(with_saturation(cs, saturation(cb)), luminosity(cb));
+    case Blend::Saturation: return with_luminosity(with_saturation(cb, saturation(cs)), luminosity(cb));
+    case Blend::Color: return with_luminosity(cs, luminosity(cb));
+    default: return with_luminosity(cb, luminosity(cs));
+  }
+}
+// In a layer in the world a colour above its alpha counts in the modes that take quotients by what is within the alpha, and
+// by its rest. `of_all`: what mixed_together gave of the channel.
+double blended_above_white(Blend mode, double s, double as, double b, double ab, double of_all) {
+  const bool parts = mode == Blend::Screen || mode == Blend::Overlay || (mode >= Blend::SoftLight && mode != Blend::Atop && mode != Blend::Difference);
+  if (!parts) return blended(mode, s, as, b, ab);
   const double s0 = std::min(s, as), b0 = std::min(b, ab), rs = s - s0, rb = b - b0;
-  const double t = blended(mode, s0, as, b0, ab) - ((1 - ab) * s0 + (1 - as) * b0);
-  return (1 - ab) * s + (1 - as) * b + t + rs * ab + rb * (mode == Blend::Screen ? as : s0);
+  const double t = together(mode) ? of_all * as * ab : blended(mode, s0, as, b0, ab) - ((1 - ab) * s0 + (1 - as) * b0);
+  return (1 - ab) * s + (1 - as) * b + t + rs * ab + rb * (mode == Blend::Screen || mode == Blend::PlusLighter ? as : s0);
 }
 void lay(Rgba& below, const Rgba& s, Blend mode, bool above_white) {
   const double ab = below.a;
-  const auto one = [&](double c, double b) { return above_white ? blended_above_white(mode, c, s.a, b, ab) : std::min(1.0, blended(mode, c, s.a, b, ab)); };
-  below.r = one(s.r, below.r);
-  below.g = one(s.g, below.g);
-  below.b = one(s.b, below.b);
-  if (mode != Blend::Plus && mode != Blend::Atop) below.a = std::min(1.0, s.a + (1 - s.a) * ab);
+  C3 all{};
+  if (together(mode) && s.a > 0 && ab > 0)
+    all = mixed_together(mode, {held(below.r / ab), held(below.g / ab), held(below.b / ab)}, {held(s.r / s.a), held(s.g / s.a), held(s.b / s.a)});
+  const auto one = [&](double c, double b, double of_all) {
+    if (above_white) return blended_above_white(mode, c, s.a, b, ab, of_all);
+    return std::min(1.0, together(mode) ? (1 - ab) * c + (1 - s.a) * b + s.a * ab * of_all : blended(mode, c, s.a, b, ab));
+  };
+  below.r = one(s.r, below.r, all[0]);
+  below.g = one(s.g, below.g, all[1]);
+  below.b = one(s.b, below.b, all[2]);
+  if (mode == Blend::PlusLighter) below.a = std::min(1.0, s.a + ab);
+  else if (mode != Blend::Plus && mode != Blend::Atop) below.a = std::min(1.0, s.a + (1 - s.a) * ab);
 }
 
 }  // namespace

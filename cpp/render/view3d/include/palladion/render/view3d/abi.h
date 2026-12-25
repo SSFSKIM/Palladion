@@ -129,14 +129,16 @@ inline constexpr std::uint32_t kAddressWords = 64;  // a group's
 
 // images.slang: a draw's images are entries of this size among the step's records, the first of them what its corners hold.
 struct ImageHead {
-  std::uint32_t uv[2], tangent;  // in words from the draw's vertices
+  std::uint32_t uv[2], tangent;  // in words from `skin`
+  std::uint32_t color;           // likewise linear r, g, b and opacity at each corner, or 0
   std::uint32_t across, down;    // the samples of a formula's grid; 0 for a mesh
-  std::uint32_t lines;           // whether SurfaceLines come after the images
-  std::uint32_t color;           // as uv: linear r, g, b and opacity at each corner, or 0
-  std::uint32_t value, stride;   // as uv: a number at each corner, this many words apart, that the surface's colour follows; or 0
-  float scale, shift;            // which make its place in the colours of it
-  std::uint32_t sky;             // whether its image is a sky's (scene::shows_sky)
+  std::uint64_t skin;            // of a mesh the address of what lies on it, which only an attempt's CPU work knows
+  std::uint32_t value;           // in words from the draw's vertices: a number at each corner that the surface's colour follows; or 0
+  std::uint32_t bits;            // kHead...
+  float scale, shift;            // of the number: which make its place in the colours of it
 };
+// Whether SurfaceLines come after the images; whether its image is a sky's (scene::shows_sky); and how many words the numbers are apart.
+inline constexpr std::uint32_t kHeadLines = 1, kHeadSky = 2, kHeadStride = 8;
 struct SurfaceImage {
   float u[3], strength, v[3];
   std::uint32_t bits;

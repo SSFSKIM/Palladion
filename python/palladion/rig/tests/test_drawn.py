@@ -12,6 +12,7 @@ from palladion.core.tests.test_order_and_skew import pld_ir  # noqa: F401  (a fi
 from palladion.rig.acting import Act
 from palladion.rig.drawn import Drawings
 from palladion.rig.figure import Rig
+from palladion.rig.reads import now
 from palladion.rig.spring import Spring
 
 from .test_figure import FPS, girl, keys, place, values, watched
@@ -331,3 +332,96 @@ def test_lines_that_swell_keep_their_widths_however_often_they_are_bent(pld_ir, 
     d["low"].shift((.1, 0, 0))
     swells()
     assert before > 4  # they are cut finer along the limb than the one curve each was drawn as
+
+
+def sheet(n: int = 6, **kw) -> Drawings:
+    """A row of painted frames of one size, a block that goes to the right in an empty picture."""
+    def painted(k):
+        a = np.zeros((270, 480, 4), np.uint8)
+        a[100:200, 60 + 40 * k:120 + 40 * k] = (200, 40 * k, 90, 255)
+        return P.ImageMobject(a, height=4)
+
+    return Drawings([painted(k) for k in range(n)] if not kw.get("named") else {f"d{k}": painted(k) for k in range(n)})
+
+
+def shown(s, d, tmp, pld_ir) -> list:  # noqa: F811
+    """Which of the drawings is seen on each frame."""
+    for n, one in d._ones.items():
+        one.node.key = f"drawing {n}"
+    out = []
+    for f in values(s, tmp, pld_ir):
+        seen = [n for n in d.names if (v := f.get(f"drawing {n}")) is not None and v["properties"].get("visible", [1])[0] not in (0, False, "0x0p+0")]
+        assert len(seen) == 1, seen
+        out += seen
+    return out  # the last frame is the film's end
+
+
+def runs(them: list) -> list[tuple]:
+    out: list = []
+    for n in them:
+        out = [*out[:-1], (n, out[-1][1] + 1)] if out and out[-1][0] == n else [*out, (n, 1)]
+    return out
+
+
+def test_a_list_of_drawings_holds_each_for_its_frames(pld_ir, tmp_path) -> None:  # noqa: F811
+    """On twos, or for as many frames as each says, from the film's first frame, round and round, and in frames of another rate."""
+    s, d = P.Scene(fps=24), sheet()
+    s.add(d)
+    s.play(Act(d, [3, (5, 4), (1, 1), 4]))
+    s.play(Act(d, [0, 2], times=3, fps=12))
+    assert d.get_pose()["drawing", ("along", "drawing")] == 2
+    s.play(Act(d, {0: 3, .25: 4, .5: 5}, within=0), P.Wait(.75))
+    assert runs(shown(s, d, tmp_path, pld_ir)) == [(3, 2), (5, 4), (1, 1), (4, 2), *[(0, 4), (2, 4)] * 3, (3, 6), (4, 6), (5, 7)]
+    for fps, first in ((60, [(3, 5), (5, 10)]), (25, [(3, 2), (5, 4)]), (30, [(3, 3), (5, 5)])):  # an act lasts a whole number of frames
+        s, d = P.Scene(fps=fps), sheet()
+        s.add(d)
+        s.play(Act(d, [3, (5, 4), 0]))
+        assert runs(shown(s, d, tmp_path, pld_ir))[:2] == first, fps
+
+
+def test_named_drawings_that_change_places_are_held_until_their_moment(pld_ir, tmp_path) -> None:  # noqa: F811
+    s, d = P.Scene(fps=20), sheet(named=True)
+    s.add(d)
+    s.play(Act(d, {.5: "d2", 1: "d4"}), P.Wait(1.2))
+    assert runs(shown(s, d, tmp_path, pld_ir)) == [("d0", 10), ("d2", 10), ("d4", 5)]
+    s, d = P.Scene(fps=20), sheet()  # and an act runs through a row
+    s.add(d)
+    s.play(Act(d, {1: 5}, push=0))
+    assert [n for n, _ in runs(shown(s, d, tmp_path, pld_ir))] == [0, 1, 2, 3, 4, 5]
+
+
+def test_lists_begin_at_other_actions_and_end_at_the_next(pld_ir, tmp_path) -> None:  # noqa: F811
+    s, d, ball = P.Scene(fps=24), sheet(), P.Dot(key="ball")
+    s.add(d, ball)
+    roll = ball.animate(run_time=1, rate_func=P.linear).shift(P.RIGHT)
+    s.play(roll, Act(d, {roll.start: [1, 2, 3, 4], roll.start + .25: [(5, 6)], roll.end: [0, 1]}))
+    them = runs(shown(s, d, tmp_path, pld_ir))
+    assert them == [(1, 2), (2, 2), (3, 2), (5, 18), (0, 2), (1, 3)]
+    s, v = P.Scene(), P.ValueTracker(0)  # a value is held too, and a figure in its poses
+    s.play(Act(v, [1, (0, 3)]), Act(g := girl(), [{"left elbow": 1}, {"left elbow": .5}]))
+    assert now([v.value], "it")[0] == 0 and g.get_pose()["left elbow", "turn"] == pytest.approx(.5)
+    for wrong, match in (([(1, 0)], "number of frames"), ([], "one at least"), ({(0, 1): [1, 2]}, "begins at one moment")):
+        with pytest.raises(ValueError, match=match):
+            Act(sheet(), wrong)
+    with pytest.raises(ValueError, match="how many frames a second"):
+        Act(sheet(), [1], fps=0)
+
+
+def test_drawings_keep_no_pixels_of_an_empty_margin() -> None:
+    a = np.zeros((864, 1536, 4), np.uint8)
+    a[300:500, 700:800] = 255
+    alone = P.ImageMobject(a, height=8).shift(P.RIGHT)
+    one = alone.copy()
+    d = Drawings([one, P.Square()])
+    pixels = one.node.fill_paint.node.pixels
+    assert pixels.shape[0] < 360 and pixels.shape[1] < 260 and pixels[..., 3].any() and not pixels[0, :, 3].any() and not pixels[:, -1, 3].any()
+    assert np.allclose(d.get_center(), alone.get_center()) and d.get_width() == pytest.approx(alone.get_width())
+    assert np.allclose(one.at_pixel(700, 300), alone.at_pixel(700, 300))
+    m = np.array(one.node.fill_paint.place)  # the painting lies where it lay
+    top = 1 - np.flatnonzero(pixels[..., 3].any(1))[0] / pixels.shape[0]
+    assert m[5] + m[3] * top == pytest.approx(alone.at_pixel(700, 300)[1])
+
+
+def test_a_tracker_in_place_of_its_value_is_told() -> None:
+    with pytest.raises(TypeError, match=r"write `x\.value`"):
+        sheet().set(drawing=P.ValueTracker(1))

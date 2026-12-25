@@ -1,0 +1,230 @@
+// A small film of meshes whose points are data over time, under a sun, a panel and a sky: each frame is the same bytes whoever
+// draws it, and the same picture as of plain meshes that have the same points.
+#include <cmath>
+#include <set>
+
+#include "block_build.h"
+#include "frames.h"
+#include "palladion/gpu/testkit.h"
+#include "scene_build.h"
+
+namespace palladion::render::sky::test {
+namespace {
+namespace tk = gpu::testkit;
+namespace S = schema;
+namespace st = shapes::testing;
+using eval::test::constant;
+using eval::test::expr;
+using P = schema::PropertyId;
+
+constexpr std::int64_t kFrames = 8;
+constexpr double kStep = .05;  // seconds from one sample to the next
+constexpr double kFast = 3;    // units a second that the large one goes
+#ifdef __APPLE__
+constexpr bool kLit = false;  // panels, and a blurred frame from two views, are Vulkan's alone (source::Parts)
+#else
+constexpr bool kLit = true;
+#endif
+
+struct Film : eval::test::Package {
+  std::shared_ptr<st::Blobs> blobs = std::make_shared<st::Blobs>();
+
+  std::uint32_t surface(S::SurfaceSourceUnion source, S::ValueUnion at, double size, std::array<double, 3> color) {
+    S::SurfaceT s;
+    s.source = std::move(source), s.double_sided = true;
+    S::NodeKindUnion k;
+    k.Set(std::move(s));
+    const auto n = add(std::move(k), 0, "Mesh", S::Embedding::Inherit, S::RadiometricDomain::SceneReferred);
+    base(n, P::Translation, std::move(at));
+    base(n, P::Scale, constant({size, size, size}));
+    base(n, P::BaseColor, constant({color[0], color[1], color[2]}));
+    return n;
+  }
+  std::uint32_t plain(const std::vector<double>& p, const std::vector<double>* normals, const std::vector<std::uint32_t>& t, S::ValueUnion at, double size, std::array<double, 3> color) {
+    flatbuffers::FlatBufferBuilder fb;
+    fb.Finish(S::CreateMeshDataDirect(fb, &p, normals, nullptr, &t));
+    S::MeshResourceT m;
+    m.data = std::make_unique<S::ResourceRef>(ref({fb.GetBufferPointer(), fb.GetBufferPointer() + fb.GetSize()}));
+    S::SurfaceSourceUnion u;
+    u.Set(std::move(m));
+    return surface(std::move(u), std::move(at), size, color);
+  }
+  /// A mesh with these samples: as itself, or as the plain mesh that it is at `at`.
+  std::uint32_t body(bool shape, const st::Mesh& m, const std::vector<st::Sample>& samples, scene::Shape::At at, S::ValueUnion where, double size, std::array<double, 3> color) {
+    scene::Shape is;
+    S::SampledMeshT s;
+    for (const st::Sample& k : samples) {
+      auto raw = st::block(k);
+      const std::uint64_t bytes = raw.size();
+      std::string why;
+      const auto head = *ir::shape_head(raw, bytes, why);
+      is.samples.push_back(blobs->add(std::move(raw)));
+      if (!shape) continue;
+      auto blob = std::make_unique<S::BlobT>();
+      blob->digest = std::make_unique<S::BlobDigest>(S::BlobHashAlgorithm::Sha256, flatbuffers::make_span(is.samples.back().bytes)), blob->size = bytes, blob->role = "shape";
+      auto of = std::make_unique<S::ShapeSampleT>();
+      of->points = std::uint32_t(pkg->blobs.size());
+      of->low = std::make_unique<S::Vec3>(head.low[0], head.low[1], head.low[2]), of->high = std::make_unique<S::Vec3>(head.high[0], head.high[1], head.high[2]);
+      pkg->blobs.push_back(std::move(blob)), s.samples.push_back(std::move(of));
+    }
+    if (shape) {
+      s.mesh = std::make_unique<S::ResourceRef>(ref(m.bytes()));
+      s.sample_step = std::int64_t(std::llround(kStep * double(eval::kFlicksPerSecond))), s.between = S::ShapeBetween::Mixed;
+      S::SurfaceSourceUnion u;
+      u.Set(std::move(s));
+      return surface(std::move(u), std::move(where), size, color);
+    }
+    is.step = float(kStep);
+    std::vector<double> p, n;
+    for (const st::Vertex& v : st::posed(m, is, at, *blobs)) {
+      for (const double x : v.place) p.push_back(float(x));
+      n.insert(n.end(), v.normal.begin(), v.normal.end());
+    }
+    return plain(p, &n, m.indices, std::move(where), size, color);
+  }
+  static st::Sample wave(std::uint32_t across, std::uint32_t down, double at, double far) {
+    st::Sample s;
+    s.place_form = ir::PlaceForm::Floats;
+    for (std::uint32_t i = 0; i < (across + 1) * (down + 1); ++i) {
+      const double x = 2. * (i % (across + 1)) / across - 1, y = 2. * (i / (across + 1)) / down - 1;
+      s.places.push_back({x + far, y, .25 * std::sin(5 * x + at) * std::cos(4 * y)});
+    }
+    return s;
+  }
+
+  /// The table of blobs in its order, each once.
+  void settle() {
+    auto& table = pkg->blobs;
+    const auto id = [](const S::BlobT& b) { return std::vector<std::uint8_t>(b.digest->bytes()->begin(), b.digest->bytes()->end()); };
+    std::vector<std::vector<std::uint8_t>> was, now;
+    for (const auto& b : table) was.push_back(id(*b));
+    std::ranges::sort(table, {}, [&](const auto& b) { return id(*b); });
+    table.erase(std::unique(table.begin(), table.end(), [&](const auto& a, const auto& b) { return id(*a) == id(*b); }), table.end());
+    for (const auto& b : table) now.push_back(id(*b));
+    for (const auto& n : pkg->composition->nodes)
+      if (auto* s = n->kind.AsSurface())
+        if (auto* of = s->source.AsSampledMesh())
+          for (const auto& k : of->samples) k->points = std::uint32_t(std::ranges::find(now, was[k->points]) - now.begin());
+  }
+
+  std::shared_ptr<const scene::OpenedScene> open(bool shapes) {
+    const auto eye = camera();
+    base(eye, P::Translation, constant({-.3, 0, 9}));
+    base(eye, P::ExposureEv100, constant({0}));
+    base(light(), P::Illuminance, constant({2}));
+    if (kLit) {
+      const auto lamp = light(0, S::LightKind::Rectangle);
+      auto& l = *pkg->composition->nodes[lamp]->kind.AsLight();
+      l.width = 1, l.height = 1;
+      base(lamp, P::Translation, constant({1, 1, 6})), base(lamp, P::Power, constant({150}));
+    }
+    const auto sky = light(0, S::LightKind::Sky), fill = light(0, S::LightKind::Fill);
+    base(sky, P::LightColor, constant({.4, .6, 1})), base(sky, P::HorizonColor, constant({.7, .8, 1})), base(sky, P::GroundColor, constant({.3, .3, .3}));
+    base(sky, P::Illuminance, constant({1})), base(fill, P::Illuminance, constant({.3}));
+    plain({-8, -6, 0, 8, -6, 0, 8, 6, 0, -8, 6, 0}, nullptr, {0, 1, 2, 0, 2, 3}, constant({0, 0, 0}), 1, {.6, .6, .6});
+    t().root = frames(kFrames);
+    // One that is held between two samples, twice, and a large one whose points all go along x.
+    const st::Mesh small = st::grid(30, 30), large = st::grid(100, 60);
+    const std::vector<st::Sample> held{wave(30, 30, 0, 0), wave(30, 30, 1, 0)};
+    for (const double x : {-2.4, 1.1}) {
+      const auto n = body(shapes, small, held, {0, 1, .4f}, constant({x, -1.2, .8}), .9, {.8, .4, .3});
+      if (shapes) base(n, P::SampleTime, constant({.4 * kStep}));
+    }
+    std::vector<st::Sample> goes;
+    for (int k = 0; k < (shapes ? 6 : 1); ++k) goes.push_back(wave(100, 60, 0, kFast * kStep * k));
+    const auto n = body(shapes, large, goes, {}, shapes ? constant({-1, 1, 1}) : expr({(b.constant(-1) + 1.1 * kFast * b.time()).id, b.constant(1).id, b.constant(1).id}), 1.1, {.3, .5, .8});
+    if (shapes) base(n, P::SampleTime, expr({b.time().id}));
+    settle();
+    const auto built = eval::test::build(*this);
+    EXPECT_TRUE(built);
+    ir::Diagnostics d;
+    auto o = built ? scene::OpenedScene::open(built->file, d) : nullptr;
+    EXPECT_TRUE(o) << eval::test::messages(d);
+    return o;
+  }
+};
+
+TEST(ShapesFrames, TheSameBytesWhoeverDrawsAndThePictureOfPlainMeshes) {
+  Film shaped, meshes;
+  const auto shapes = shaped.open(true), plains = meshes.open(false);
+  ASSERT_TRUE(shapes && plains);
+  source::Brought brought = source::brought_by(shapes);
+  brought.blobs = shaped.blobs;
+  const auto of_shapes = std::make_shared<source::SceneWorkers>(shapes, brought), of_plain = std::make_shared<source::SceneWorkers>(plains);
+  std::vector<std::int64_t> all;
+  for (std::int64_t f = 0; f < kFrames; ++f) all.push_back(f);
+  using Pictures = std::vector<std::vector<std::uint8_t>>;
+  const auto draw = [&](const char* how, const auto& workers, gpu::DeviceOptions options, const std::vector<std::int64_t>& frames, std::uint32_t threads, std::uint32_t steps, bool film,
+                        std::vector<ir::Hash>& want, Pictures* pictures) {
+    std::fprintf(stderr, "[shapes] %s, %u steps%s\n", how, steps, film ? ", looked up in two views" : "");
+    options.rays = true;
+    PLD_GPU_OPEN(dev, options);
+    if (!dev->facts().rays.enabled) GTEST_SKIP() << gpu::rayRefusal(dev->facts());
+    FramesAsk ask{640, 360, steps, "", threads, threads, film, {}};
+    std::mutex m;
+    if (pictures) {
+      pictures->resize(frames.size());
+      ask.deliver = [&](std::uint32_t at, std::span<const std::uint8_t> bytes) {
+        const std::lock_guard lock(m);
+        if (at < pictures->size()) (*pictures)[at].assign(bytes.begin(), bytes.end());
+      };
+    }
+    const auto made = make_frames(*dev, workers, frames, ask);
+    ASSERT_EQ(made.failure, "") << how;
+    EXPECT_TRUE(tk::noErrors(*dev));
+    if (want.empty()) want = made.bytes;
+    std::string other;
+    for (std::size_t k = 0; k < frames.size(); ++k)
+      if (made.bytes[k] != want[std::size_t(frames[k])]) other += " " + std::to_string(frames[k]);
+    EXPECT_EQ(other, "") << how << ", " << steps << (film ? " steps looked up in two views" : " steps");
+  };
+  for (const auto& [steps, film] : {std::pair{1u, false}, {8u, false}, {8u, true}}) {
+    if (film && !kLit) continue;
+    std::vector<ir::Hash> want, other;
+    Pictures posed, single;
+    const gpu::DeviceOptions plain = tk::options();
+    ASSERT_NO_FATAL_FAILURE(draw("in order", of_shapes, plain, all, 0, steps, film, want, &posed));
+    if (IsSkipped()) return;
+    EXPECT_EQ(std::set<ir::Hash>(want.begin(), want.end()).size(), all.size());
+    ASSERT_NO_FATAL_FAILURE(draw("one at a time", of_shapes, plain, all, 1, steps, film, want, nullptr));
+    ASSERT_NO_FATAL_FAILURE(draw("backwards", of_shapes, plain, {all.rbegin(), all.rend()}, 0, steps, film, want, nullptr));
+    ASSERT_NO_FATAL_FAILURE(draw("alone", of_shapes, plain, {5}, 0, steps, film, want, nullptr));
+    gpu::DeviceOptions how = plain;
+    how.budgets.derived = 64 << 10;  // nothing that is kept from one frame to the next
+    ASSERT_NO_FATAL_FAILURE(draw("nothing kept", of_shapes, how, all, 0, steps, film, want, nullptr));
+    how = plain, how.poison = true, how.poisonPattern = 0x7f7fffffu;
+    ASSERT_NO_FATAL_FAILURE(draw("poisoned", of_shapes, how, all, 0, steps, film, want, nullptr));
+    ASSERT_NO_FATAL_FAILURE(draw("plain meshes", of_plain, plain, all, 0, steps, film, other, &single));
+    for (std::size_t f = 0; f < all.size(); ++f) {
+      ASSERT_EQ(posed[f].size(), single[f].size());
+      std::size_t far = 0;
+      double sum = 0;
+      for (std::size_t i = 0; i < posed[f].size(); i += 4) {
+        int most = 0;
+        for (std::size_t c = 0; c < 3; ++c) most = std::max(most, std::abs(int(posed[f][i + c]) - int(single[f][i + c]))), sum += std::abs(int(posed[f][i + c]) - int(single[f][i + c]));
+        far += most > 12;
+      }
+      const double pixels = double(posed[f].size()) / 4;
+      std::fprintf(stderr, "[shapes] frame %zu: %.4f %% of the pixels are apart, %.4f of 255 in the mean\n", f, 100 * double(far) / pixels, sum / 3 / pixels);
+      // Not the same bytes: soft shadows are asked for with a chance of their own.
+      EXPECT_LT(double(far) / pixels, .004) << "frame " << f << ", " << steps << " steps";
+      EXPECT_LT(sum / 3 / pixels, .4) << "frame " << f << ", " << steps << " steps";
+    }
+  }
+}
+
+// Without the blobs a frame is refused by name.
+TEST(ShapesFrames, WithoutTheirSamplesTheyAreRefused) {
+  Film film;
+  const auto opened = film.open(true);
+  ASSERT_TRUE(opened);
+  gpu::DeviceOptions options = tk::options();
+  options.rays = true;
+  PLD_GPU_OPEN(dev, options);
+  if (!dev->facts().rays.enabled) GTEST_SKIP() << gpu::rayRefusal(dev->facts());
+  const auto made = make_frames(*dev, std::make_shared<source::SceneWorkers>(opened), {0}, {64, 36, 1, "", 0, 0, false, {}});
+  EXPECT_NE(made.failure.find("SHAPE_UNSUPPORTED"), std::string::npos) << made.failure;
+}
+
+}  // namespace
+}  // namespace palladion::render::sky::test

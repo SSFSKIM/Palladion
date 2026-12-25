@@ -36,6 +36,7 @@ even a pin to the child's own start.
 from __future__ import annotations
 
 import contextlib
+import sys
 from dataclasses import dataclass, replace
 from enum import Enum, auto
 from fractions import Fraction
@@ -161,7 +162,7 @@ def wire(scene, *, for_build: bool = False, at=None, last: bool = False) -> byte
             from palladion import light
             from palladion.paint import edge, grain
             from palladion.mobject.effects import gather, settle_shadows
-            from palladion.rig import sheet
+            from palladion.rig import joined, sheet
             from palladion.theme import tokens
 
             light.place(core, compiler)
@@ -178,11 +179,16 @@ def wire(scene, *, for_build: bool = False, at=None, last: bool = False) -> byte
             from .view import emit
 
             emit(scene, compiler)
+            if (held := sys.modules.get("palladion.figures.holding")) is not None and held._FIGURES:
+                from palladion.figures import glints
+
+                glints.settle(core)  # by the camera and the lamps as they are now
             if "lens" in compiler.__dict__:
                 compiler.lens.bind_live_boxes()
             if compiler.traces():  # after the camera and the lens have settled every read's node and frame
                 trails.bind_boxes(core.root)
             gather(core)
+            joined.settle(core)
             moments.settle(compiler)  # last: every clip, and the frames each plays over
             tokens.settle(scene, compiler)
             core._claims = [(c, tuple((n, *of) for x, *of in about for n in nodes_of(x))) for c, about in scene._claims]
@@ -782,8 +788,13 @@ class Compiler(PresenceMixin):
     # is not a `Sequential` is one child. Each as played.
     def _stand(self) -> None:
         """How each object stands before the camera, once every clip is written (`mobject/world.py`)."""
+        from palladion.mobject import membership
         from palladion.mobject.world import place
 
+        if membership.HELD[0]:
+            from palladion.figures import holding
+
+            holding.place(self)
         place(self)
 
     def _root_children(self) -> tuple[list, set]:

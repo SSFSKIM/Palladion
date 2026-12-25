@@ -47,6 +47,20 @@ For a light, `n` the form's normal (-slope, 1) / |..|, `P` the place with the fo
 
 **Strokes.** One image, read as numbers from its bytes, placed at rest or on the part: red and green are the way from a place to the middle of the stroke that covers it (128 is none, 127 more is `stroke_reach`, along the drawing's axes), blue is the hairs. An image with alpha is refused, since its holes would be numbers too. The normal that the lights read is (1 - `stroke_share`) of the place's own and `stroke_share` of the middle's (.55), as long as that comes out, a rim's `n.z` too: a stroke then has almost one light, and a border runs along strokes. `P`, and so the reach, is the place's own with its own height. Bent with the part's net, the way is turned with it, by the triangle that the place itself lies in, even where the middle lies in another: the middle's place now is the place and the turned way, and its place at rest, where a picture of heights is read, the place at rest and the way. Blue is every light's grain. Seen small, the image's own smoothing takes the way to 0 and the hairs to even, so a far figure is smooth and doesn't flicker. The colour that a stroke carries by itself is a draw of its own over the part, as paper grain is.
 
+**Torn borders.** A painter's border isn't soft: each stroke is on one side of it, in the light or in the shade, and the border is where the strokes change over. `torn` (0 to 1; 0 is all that is said above, to the bit) does that for every border of light on the form alike, the form's own and those of what casts on it. With `s = stroke_share + torn (1 - stroke_share)` in place of `stroke_share`, `w = 1 - .9 torn` and `h` the stroke's blue less a half:
+
+    light       t' = (t + grain h max(1 - 4 t^2, 0)) / w                                    in place of t with its grain
+    shadow      v = share taken - 1/2,    v' = (v + torn grain h (1 - 4 v^2)) / w,    taken' = clamp(v' + 1/2, 0, 1)
+
+- So one rule: **a mark reads the light at its own middle, moves its place in the border by a number of its own, and the border is w as wide as it was.** The shift is 0 at the border's two ends, so a torn border fills the width that `softness` gives it and scatters no marks beyond. It wants a mark's number the same over the mark (bristles may vary it a little) and spread over much of -.5 to .5.
+- **[binding] A mark flips once.** `t + g (1 - 4 t^2)` goes from -1/2 to 1/2 with one zero between, whatever `g` is, so as a lamp passes, a mark darkens once and brightens once. It lies on the figure, so nothing flickers but what the lamp makes flicker.
+- **[binding]** What is meant is the mean over the pixel's places, each by the mark that lies there: its way and its `h` are those of the one pixel of the strokes' picture, not smoothed, so nothing between two marks is a third. The engine comes near that as follows, and the exact renderer (exact-2d) takes the mean itself.
+- **[binding] It has no stairs.** A hard edge between marks can't be smoothed by the slope of `t`, since each mark has its own. The strokes' picture is read from a copy with two pixels to the output's, through a cubic B-spline, which over them is as wide as the pixel is, and gives the means of the way, of `h` and of their squares: from these how far the strokes in the pixel are apart, in `h` and in where their middles lie. The border's colours are averaged over that much more, `3 (1 - 4 t^2) grain spread(h)` and `3 slope spread(middle)`, `slope` how much `t` changes over a pixel of the form itself. Smaller copies carry in their alpha how far the blues were apart that they average. Where marks grow smaller than pixels the spread takes the hardness back, and a far figure is as smooth as before.
+- **Two strokes in a pixel are told apart.** Between the middles of two strokes may lie something else than at either: a crease of the form, or the other side of a border. Read at the mean of the two ways, the pixels where they meet then showed a light that neither has, and drew a dark line of a pixel round marks that are both lit. So where the middles in a pixel lie apart (`FORM_TWO_APART`), and strokes are larger than a pixel (`FORM_TWO_FAR`), the two of the picture's sixteen nearest pixels that lie the farthest from one another stand for the two strokes, the mean says how much of the pixel each takes, and the light is worked out for both. Measured against the same drawn twenty times as large, that takes between a tenth and nearly half off the error at such borders. It costs the lights a second time in those pixels alone. Where strokes are smaller, the spread serves as before. Soft borders (`torn` 0) are read so too, and a pixel that is nearly all of one stroke is read as of that one, with no width added for the other: else dots of a third light ran along the strokes and flickered.
+- **A pixel on the border of what bends** may lie beside every triangle of the net, or on a fold be held by one of another limb. Its place at rest is then that in the last triangle within .75 of a pixel, or in the nearest, measured in pixels; one that has folded over comes last, and rows squashed to less than a pixel are left out. By their shares a large triangle of another limb won, whose light showed as single bright pixels along an elbow. It rests on the order of a net's triangles, a later one over an earlier (`rig/net.py`, `Sheet.over`).
+- What casts and is only partly there (opacity .5) takes as much in its torn shadow as in its smooth one: `share taken` is of what is there, and it is torn as a whole.
+- The strokes' picture should have a pixel for each of the output's where the figure is largest; with fewer, marks are as soft as its pixels.
+
 ## 3. How it is drawn
 
 A rare paint: record, list of pieces by cells of 16 pixels, and the lights, in the step's paint table. The CPU goes through a cell's pieces in their order with the least and the most that the height can be there: what comes in more than `m` under it is left out, and what comes in more than `m` over it takes all before it out. Both are exact, swells or not. A stroke's reach joins the lists of the cells it can lead to. The kernel goes through its cell's pieces twice, at the place and at the stroke's middle, then through the lights. Expected on the L4: about 100 operations a piece, 5 to 10 pieces a cell, about 60 a light: some 1,500 a pixel with strokes, 0.1 to 0.2 ms for a figure that covers a quarter of a 1080p frame. **Measured** (b0245590e, L4, clocks held): the scholar's frame 150, all parts with their lights and strokes, filling the frame: 0.78 ms for the whole 2D node at 1080p, 0.55 of it colouring, and 1.45 at 4K; six such figures, three near and three far, 2.2 and 3.7 ms. Frames without forms, painted at 4K with images and blurs, lose 0.2 of 4.9 ms in the kernel for rare paints, which now also holds nets, fields and forms (2 to 4 %, three runs in turn).
@@ -78,38 +92,54 @@ So the first. An outline that its pieces don't fill casts a little less than it 
 A capsule is a row of balls. For a place with its height `P` (section 2), lifted by `lift` towards the viewer, and a lamp at `L`, or along `D` without an end, one ball at `C` with radius `r` gives
 
     A         the point of the line from P to the lamp that is nearest to C;  d = |A - C|
-    share     clamp((r - d) / w + 1/2, 0, 1) x clamp(2 r / w, 0, 1) x clamp(|A - P| / w, 0, 1)     w: softness, at least a pixel
+    share     clamp((r - d) / w + 1/2, 0, 1) x clamp(2 r / w, 0, 1) x clamp(|A - P| / w0, 0, 1)    w0: softness, at least a pixel; w = w0 + spread |A - P| across the drawing's plane
     way       from P to where the line meets the ball, across the drawing's plane: to A, less the part of sqrt(max(r^2 - d^2, 0)) that lies in it
-    shadow    share x clamp((reach - way) / (.6 reach), 0, 1)                                        without the second for a reach of 0
+    free      clamp((|L - C|^2 / r^2 - 1) / 8, 0, 1)                                                  1 for a far lamp
+    shadow    free x share x clamp((reach - way) / (.6 reach), 0, 1)                                 without the last for a reach of 0
 
-and a capsule the most of three: the balls at its two marks, and the one at the point of its axis that is nearest to the line. The most of all capsules counts, times the caster's own opacity.
+and a capsule the most of three: the balls at its two marks, and the one at the point of its axis that is nearest to the line. That times the caster's own opacity is what it takes of what the other capsules leave: with the most of them instead, a notch lies in the shadow of one limb wherever two of its capsules meet, which a flat style shows.
 
 - **[binding] It has no jumps**, as the place, the lamp or the marks move, or a radius grows from nothing. That is why the balls at the marks count too: where a limb turns through the way to the lamp, the nearest point of its axis leaps from one end to the other. And why the share goes to 0 with `|A - P|`: where two parts meet, a place lies in the other's body, and the shadow there has to begin at nothing.
+- `spread` makes an edge softer the farther it lies from what throws it, as a flame's size does: crisp where an arm lies on the coat, soft at the far end, where the balls of one arm would else show as fingers.
+- What the lamp is about to touch lets it by (`free`), and by itself: the hand that holds a flame would else darken the whole man, since every line to the lamp ends in it. It is asked of each ball, so the elbow of the same arm goes on casting. (It takes the place of `shadowed` going down as an arm reaches, which an author would have had to think of.)
 - **[binding] The line is taken into the caster's own coordinates**, its heights divided by the capsule's flattening, since its bodies are round there: exact for a caster or a part that is squashed or turned by its scale. `w` goes across by sqrt |A|; `way` is measured in the part's drawing.
-- **[binding]** Lengths are the drawing's, not pixels, so 1080p and 4K show the same shadow, each edge smoothed at its own size.
-- A light keeps `1 - shadowed x shadow` of its share. `shadowed` is a property of the light, base 0: the lamp's three lights are taken, the moon's is not, and an arm that reaches for the lamp is let off as it reaches.
-- With strokes the shadow is read half the way to the stroke's middle, at the mean of the two heights that are known, so its edge is painted as the light's are.
+- **[binding]** Lengths are the form's, as its marks' radii are, not pixels, so 1080p and 4K show the same shadow, each edge smoothed at its own size.
+- A light keeps `1 - shadowed x shadow` of its share. `shadowed` is a property of the light, base 0: the lamp's three lights are taken, the moon's is not.
+- With strokes the shadow is read `stroke_share` of the way to the stroke's middle, its height taken straight between the two that are known: one number says for every border how far a stroke decides as a whole. At 1 a stroke lies on one side of a border or on the other. `torn` (section 2) makes that edge a hard one.
 - Pictures of height and swells cast nothing.
 
 ```
 FormPaint   + casters:[FormCaster];
-            + shadow_reach:double; shadow_softness:double; shadow_lift:double;     // lengths of the figure, so not the lamp's; a reach of 0 has no end
+            + shadow_reach:double; shadow_softness:double; shadow_lift:double; shadow_spread:double;     // lengths of the form's space, so not the lamp's; a reach of 0 has no end
 FormCaster    node:uint;                    // a node of 2D: where the caster lies, and how much of it there is
               form:uint = none;             // the Form that casts, in that node's coordinates; without one, that of the node's paint as it is now drawn
               raise:double;                 // how far it stands over this part's plane, added to its marks, in the part's units
+              lies:bool;                    // its marks' heights count from what is under them, wherever they go
+FormPaint   + ground:uint = none;           // what such a caster lies on, where that is more than the part itself: the whole coat for a fold of it
 FormLight   + property LightShadowed: 0 to 1, base 0
 ```
 
 - `raise` is there because parts whose forms are swelled from their outlines all stand on height 0: a forearm over the chest would lie inside it and cast nothing. A rig that gives its marks real heights leaves it at 0.
+- A height that is said once is right where the caster was drawn. A forearm that is raised from the hip to the chest stands on another height at each place, .4 of the chest's width higher in its middle than at its rim, and a shadow comes off a limb that stands more than about its own radius too high. So one that `lies` is measured where it is: the height of the form under each mark (at rest, on a drawing that bends), and for a capsule as much more at both ends as the form stands over the line between them, for a limb is as stiff as a rod. What it is measured by need not be fine: pictures of heights are read straight between their cells, and pieces are not melted.
+- A caster that can't reach the part's box is left out of what is written for the frame: a figure has some twenty, a fold of the coat meets one or two.
 - A `form` of its own lets a hand that is lit by a picture cast with three capsules, a detailed head with four, a staff without light of its own at all, and an arm that shares one melted form with the chest throw its shadow on it.
-- A caster counts as far as it is there: the opacities and layer fades of its ancestors that the part doesn't share, as a SoftPicture's source has it. One that is hidden, masked away, without area or not finite casts nothing, and leaves the light alone. A drawing switched by a Choice casts with the paint that it has now.
+- A caster counts as far as it is there: the opacities and layer fades of its ancestors that the part doesn't share, as a SoftPicture's source has it. One that is hidden, without area or not finite casts nothing, and leaves the light alone. A mask or a clip on it cuts nothing from its shadow. A drawing switched by a Choice casts with the paint that it has now.
 - Nothing shades itself: for each user of the paint, a caster is passed over that is the user, or that casts with the Form that the user is lit by.
 - A caster may lie in another layer, by the lamp's rules.
 - A lamp at the place itself, or a far one without a direction, gives no shadow.
 
-Cells of 16 pixels list the capsules that can reach them: the line from the cell towards the lamp, as long as the reach, against the axis across the plane. Expected: some 60 operations a capsule, two or three in a cell that has any.
+Cells of 16 pixels list the capsules that can reach them: the line from the cell towards the lamp, as long as the reach, against the axis across the plane. Each lamp has cells of its own, and its lights share what was worked out for the first of them.
 
-Must be true at the end, beside what section 3's build had to show: the scholar's frames 20, 90 and 140 with `C2-rigs`' forms beside the target's; an elbow of two parts, a limb turning through the way to the lamp, a tapered one too, a piece growing from nothing and a caster fading out, each followed over frames without a step; a figure of 40 pixels without flicker; frames without casters cost what they do now.
+Built (2026-12-25), measured on the L4, clocks held, the whole 2D node's colouring in ms, 1080p / 4K; "shaded": before each lit part a limb of three capsules, a third of its size over it, that shades every light, far more than a shot has:
+
+| | before | no casters | shaded |
+|---|---|---|---|
+| a figure of one-coloured forms | .713 / .565 | .745 / .587 | .940 / .793 |
+| a head on a net under light | .656 / 1.770 | .673 / 1.825 | .904 / 2.427 |
+
+A form without casters pays 3 to 4 % for the code beside it; half of that is there with an empty function in its place. A kernel of its own for shaded forms would save it, and cost two pipelines more: not worth it at .02 to .06 ms. Asked to be a call and not laid into the light's loop, the function makes every form 70 % dearer.
+
+Must be true at the end, beside what section 3's build had to show: the scholar's frames 20, 90 and 140 with `C2-rigs`' forms beside the target's; an elbow of two parts, a limb turning through the way to the lamp, a tapered one too, a piece growing from nothing and a caster fading out, each followed over frames without a step; a figure of 40 pixels without flicker; frames without casters cost at most 5 % more.
 
 ## 5. The package
 
@@ -134,7 +164,7 @@ table FormLamp { kind:FormLampKind; }                       // properties LightG
 table FormPaint {                              // children: FormLight, in their order. Property Color: the base
   form:uint;                                   // a Form
   strokes:PaintUse;                            // an ImagePaint, unit User or Rest
-  stroke_reach:double; stroke_share:double;
+  stroke_reach:double; stroke_share:double; torn:double;
 }
 
 table FormLight {

@@ -725,27 +725,84 @@ double product_of(Blend mode, double cs, double as, double cb, double ab) {  // 
   if (mode == Blend::Screen) return cs * ab + cb * as - (cs > as ? cb * as : cb * cs);
   if (mode == Blend::Darken) return cs * ab < cb * as ? cs * ab : cb * as;
   if (mode == Blend::Lighten) return cs * ab > cb * as ? cs * ab : cb * as;
+  if (mode == Blend::Difference) return cs * ab > cb * as ? cs * ab - cb * as : cb * as - cs * ab;
+  if (mode == Blend::Exclusion) return cs * ab + cb * as - 2 * cs * cb;
   if (as == 0 || ab == 0) return 0;
   const double s = clip(cs / as), b = clip(cb / ab), all = as * ab;
+  if (mode == Blend::HardLight) return all * (s > 0.5 ? b + (2 * s - 1) - b * (2 * s - 1) : b * (2 * s));
+  if (mode == Blend::ColorDodge) return b == 0 ? 0 : b >= 1 - s ? all : all * b / (1 - s);
+  if (mode == Blend::ColorBurn) return b == 1 ? all : 1 - b >= s ? 0 : all * (1 - (1 - b) / s);
   // HardLight with its two pictures exchanged.
   if (mode == Blend::Overlay) return all * (b > 0.5 ? s + (2 * b - 1) - s * (2 * b - 1) : s * (2 * b));
   if (s <= 0.5) return all * (b - (1 - 2 * s) * b * (1 - b));
   return all * (b + (2 * s - 1) * ((b > 0.25 ? std::sqrt(b) : 16 * b * b * b - 12 * b * b + 4 * b) - b));
 }
+// T for the modes that aren't of each channel alone, W3C's as it writes them, `s` and `b` straight.
+struct Three {
+  double c[3];
+  double lum() const { return 0.3 * c[0] + 0.59 * c[1] + 0.11 * c[2]; }
+  double low() const { return std::fmin(c[0], std::fmin(c[1], c[2])); }
+  double high() const { return std::fmax(c[0], std::fmax(c[1], c[2])); }
+  Three lit(double l) const {
+    const double d = l - lum();
+    Three r{{c[0] + d, c[1] + d, c[2] + d}};
+    const double n = r.low(), x = r.high();
+    for (double& v : r.c) {
+      if (n < 0) v = l + (v - l) * l / (l - n);
+      if (x > 1) v = l + (v - l) * (1 - l) / (x - l);
+    }
+    return r;
+  }
+  Three spread(double s) const {
+    const double n = low(), x = high();
+    if (x == n) return {{0, 0, 0}};
+    return {{(c[0] - n) / (x - n) * s, (c[1] - n) / (x - n) * s, (c[2] - n) / (x - n) * s}};
+  }
+};
+bool of_three(Blend mode) { return mode == Blend::Hue || mode == Blend::Saturation || mode == Blend::Color || mode == Blend::Luminosity; }
+Three three_of(Blend mode, const Three& s, const Three& b) {
+  if (mode == Blend::Hue) return s.spread(b.high() - b.low()).lit(b.lum());
+  if (mode == Blend::Saturation) return b.spread(s.high() - s.low()).lit(b.lum());
+  return mode == Blend::Color ? s.lit(b.lum()) : b.lit(s.lum());
+}
 // The same in a layer in the world, whose colours may be above white: the modes that the 2D page gives a held quotient
 // take the part of each colour that its alpha covers, and what is beyond counts by itself.
 double product_above_white(Blend mode, double cs, double as, double cb, double ab) {
   const bool screens = mode == Blend::Screen;
-  if (!screens && mode != Blend::Overlay && mode != Blend::SoftLight) return product_of(mode, cs, as, cb, ab);
+  if (mode == Blend::Multiply || mode == Blend::Darken || mode == Blend::Lighten || mode == Blend::Difference) return product_of(mode, cs, as, cb, ab);
   const double beyond_s = std::fmax(cs - as, 0), beyond_b = std::fmax(cb - ab, 0), s = cs - beyond_s, b = cb - beyond_b;
   return product_of(mode, s, as, b, ab) + beyond_s * ab + beyond_b * (screens ? as : s);
 }
 Rgba laid(Rgba on, Rgba s, Blend mode, double white) {
   if (mode == Blend::Plus)
     return {std::fmin(on.r + s.r, white), std::fmin(on.g + s.g, white), std::fmin(on.b + s.b, white), on.a};
+  if (mode == Blend::PlusLighter) {
+    // Two veils that together cover: what of each its alpha covers, up to white, and the light beyond as it is.
+    const auto both = [&](double b, double c) {
+      if (white == 1) return std::fmin(b + c, 1);
+      const double of_b = std::fmin(b, on.a), of_c = std::fmin(c, s.a);
+      return std::fmin(of_b + of_c, 1) + (b - of_b) + (c - of_c);
+    };
+    return {both(on.r, s.r), both(on.g, s.g), both(on.b, s.b), std::fmin(on.a + s.a, 1)};
+  }
   if (mode == Blend::Atop) {  // where there is something it lies on it, and nowhere else
     const auto there = [&](double b, double c) { return std::fmin(b - b * s.a + c * on.a, white); };
     return {there(on.r, s.r), there(on.g, s.g), there(on.b, s.b), on.a};
+  }
+  if (of_three(mode)) {
+    const double c[3] = {s.r, s.g, s.b}, b[3] = {on.r, on.g, on.b};
+    Three t{{0, 0, 0}}, straight_s, straight_b;
+    if (s.a > 0 && on.a > 0) {
+      for (int k = 0; k < 3; ++k) straight_s.c[k] = clip(c[k] / s.a), straight_b.c[k] = clip(b[k] / on.a);
+      t = three_of(mode, straight_s, straight_b);
+    }
+    double r[3];
+    for (int k = 0; k < 3; ++k) {
+      r[k] = c[k] * (1 - on.a) + b[k] * (1 - s.a) + s.a * on.a * t.c[k];
+      if (white != 1) r[k] += std::fmax(c[k] - s.a, 0) * on.a + std::fmax(b[k] - on.a, 0) * std::fmin(c[k], s.a);
+      r[k] = std::fmin(r[k], white);
+    }
+    return {r[0], r[1], r[2], std::fmin(s.a + on.a * (1 - s.a), 1)};
   }
   const auto one = [&](double b, double c) {
     if (mode == Blend::Normal) return std::fmin(c + b * (1 - s.a), white);

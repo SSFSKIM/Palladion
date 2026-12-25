@@ -9,6 +9,7 @@
 #include <cmath>
 #include <optional>
 #include <random>
+#include <tuple>
 
 #include "palladion/render/tier0/fixed.h"
 
@@ -325,7 +326,37 @@ double straight_blend(uint32_t mode, double b, double s) {
       const double d = b <= .25 ? ((16 * b - 12) * b + 4) * b : std::sqrt(b);
       return b + (2 * s - 1) * (d - b);
     }
+    case BLEND_COLOR_DODGE: return b == 0 ? 0 : s >= 1 ? 1 : std::min(1., b / (1 - s));
+    case BLEND_COLOR_BURN: return b >= 1 ? 1 : s == 0 ? 0 : 1 - std::min(1., (1 - b) / s);
+    case BLEND_HARD_LIGHT: return s <= .5 ? 2 * b * s : 1 - 2 * (1 - b) * (1 - s);
+    case BLEND_DIFFERENCE: return std::abs(b - s);
+    case BLEND_EXCLUSION: return b + s - 2 * b * s;
     default: return s;
+  }
+}
+using D3 = std::array<double, 3>;
+D3 straight_blend(uint32_t mode, const D3& b, const D3& s) {
+  const auto lum = [](const D3& c) { return .3 * c[0] + .59 * c[1] + .11 * c[2]; };
+  const auto sat = [](const D3& c) { return std::ranges::max(c) - std::ranges::min(c); };
+  const auto set_lum = [&](D3 c, double l) {
+    const double d = l - lum(c);
+    for (double& v : c) v += d;
+    const double n = std::ranges::min(c), x = std::ranges::max(c), at = lum(c);
+    if (n < 0) for (double& v : c) v = at + (v - at) * at / (at - n);
+    if (x > 1) for (double& v : c) v = at + (v - at) * (1 - at) / (x - at);
+    return c;
+  };
+  const auto set_sat = [&](D3 c, double by) {
+    const double n = std::ranges::min(c), of = sat(c);
+    for (double& v : c) v = of > 0 ? (v - n) * by / of : 0;
+    return c;
+  };
+  switch (mode) {
+    case BLEND_HUE: return set_lum(set_sat(s, sat(b)), lum(b));
+    case BLEND_SATURATION: return set_lum(set_sat(b, sat(s)), lum(b));
+    case BLEND_COLOR: return set_lum(s, lum(b));
+    case BLEND_LUMINOSITY: return set_lum(b, lum(s));
+    default: return {straight_blend(mode, b[0], s[0]), straight_blend(mode, b[1], s[1]), straight_blend(mode, b[2], s[2])};
   }
 }
 TEST(CoveragePaint, Blends) {
@@ -333,7 +364,7 @@ TEST(CoveragePaint, Blends) {
   std::uniform_real_distribution<double> u(0, 1);
   const auto pick = [&](int i) { return i % 4 == 0 ? 1. : i % 4 == 1 ? 0. : u(rng); };
   for (int i = 0; i < 20000; ++i)
-    for (uint32_t mode = BLEND_NORMAL; mode <= BLEND_ATOP; ++mode) {
+    for (uint32_t mode = BLEND_NORMAL; mode < BLEND_MODES; ++mode) {
       const double ab = pick(int(rng())), as = pick(int(rng()));
       C4 below{0, 0, 0, tier0::to_fixed(float(ab))}, top{0, 0, 0, tier0::to_fixed(float(as))};
       std::array<double, 3> cb, cs;
@@ -341,15 +372,18 @@ TEST(CoveragePaint, Blends) {
         cb[k] = pick(int(rng())), cs[k] = pick(int(rng()));
         below[k] = std::min(tier0::to_fixed(float(cb[k] * ab)), below[3]), top[k] = std::min(tier0::to_fixed(float(cs[k] * as)), top[3]);
       }
+      if (mode > BLEND_ATOP)  // the colours as they are held: a dodge turns their last bit into much
+        for (size_t k = 0; k < 3; ++k) cb[k] = below[3] ? double(below[k]) / below[3] : 0, cs[k] = top[3] ? double(top[k]) / top[3] : 0;
       const C4 got = blend(mode, below, top);
+      const D3 mixed = straight_blend(mode, cb, cs);
       const double tight = mode == BLEND_SOFT_LIGHT && ab < .01 ? 1e-4 : 2e-6;
       for (size_t k = 0; k < 3; ++k) {
-        const double want = mode == BLEND_PLUS   ? std::min(1., cb[k] * ab + cs[k] * as)
+        const double want = mode == BLEND_PLUS || mode == BLEND_PLUS_LIGHTER ? std::min(1., cb[k] * ab + cs[k] * as)
                             : mode == BLEND_ATOP ? cs[k] * as * ab + cb[k] * ab * (1 - as)
-                                               : cs[k] * as * (1 - ab) + cb[k] * ab * (1 - as) + as * ab * straight_blend(mode, cb[k], cs[k]);
+                                               : cs[k] * as * (1 - ab) + cb[k] * ab * (1 - as) + as * ab * mixed[k];
         ASSERT_NEAR(got[k] * 0x1p-24, want, tight) << "mode " << mode << " below " << cb[k] << "," << ab << " top " << cs[k] << "," << as;
       }
-      ASSERT_NEAR(got[3] * 0x1p-24, BLEND_KEEPS(mode) ? ab : as + ab - as * ab, 1e-6);
+      ASSERT_NEAR(got[3] * 0x1p-24, BLEND_KEEPS(mode) ? ab : mode == BLEND_PLUS_LIGHTER ? std::min(1., as + ab) : as + ab - as * ab, 1e-6);
     }
 }
 
@@ -361,7 +395,7 @@ TEST(CoveragePaint, BlendsAboveWhite) {
   std::uniform_real_distribution<double> u(0, 1);
   const auto unit = [&](double c) { return tier0::to_fixed(float(c / kAboveWhite)); };
   for (int i = 0; i < 20000; ++i)
-    for (uint32_t mode = BLEND_NORMAL; mode <= BLEND_ATOP; ++mode) {
+    for (uint32_t mode = BLEND_NORMAL; mode < BLEND_MODES; ++mode) {
       const bool bright = i % 2;
       const double ab = i % 3 ? u(rng) : 1, as = i % 5 ? u(rng) : 1, most = bright ? 4 : 1;
       C4 below{0, 0, 0, tier0::to_fixed(float(ab))}, top{0, 0, 0, tier0::to_fixed(float(as))}, flat_below = below, flat_top = top;
@@ -374,25 +408,61 @@ TEST(CoveragePaint, BlendsAboveWhite) {
       const C4 got = blend(BLEND_ABOVE(mode), below, top), flat = blend(mode, flat_below, flat_top);
       ASSERT_EQ(got[3], flat[3]);
       ASSERT_EQ(blend(BLEND_ABOVE(mode), below, C4{}), below) << "mode " << mode;  // the kernels leave out what paints nothing
+      // Of a colour held 64 times lower: so many of its steps, which a dodge or a short way between channels makes larger.
       const double tight = mode == BLEND_SOFT_LIGHT && ab < .01 ? 2e-2 : mode == BLEND_SOFT_LIGHT ? 1e-3 : 4e-5;
+      D3 held_b, held_s;
+      const auto cut = [](uint32_t c, uint32_t a) { return (c << ABOVE_BITS) + 64 >= a ? 1. : double(c << ABOVE_BITS) / a; };
+      for (size_t k = 0; k < 3; ++k) {
+        held_b[k] = mode > BLEND_ATOP && mode != BLEND_DIFFERENCE ? cut(below[k], below[3]) : std::min(cb[k], ab) / ab;
+        held_s[k] = mode > BLEND_ATOP && mode != BLEND_DIFFERENCE ? cut(top[k], top[3]) : std::min(cs[k], as) / as;
+      }
+      const D3 mixed = straight_blend(mode, held_b, held_s);
       for (size_t k = 0; k < 3; ++k) {
         const double have = got[k] * 0x1p-24 * kAboveWhite;
-        if (!bright && mode != BLEND_PLUS) ASSERT_NEAR(have, flat[k] * 0x1p-24, tight) << "mode " << mode;
+        if (!bright && mode != BLEND_PLUS && !BLEND_FURTHER(mode)) ASSERT_NEAR(have, flat[k] * 0x1p-24, tight) << "mode " << mode;
         const double b0 = std::min(cb[k], ab), s0 = std::min(cs[k], as), rb = cb[k] - b0, rs = cs[k] - s0;
         double want = 0;
         switch (mode) {
           case BLEND_NORMAL: want = cs[k] + cb[k] * (1 - as); break;
           case BLEND_PLUS: want = cs[k] + cb[k]; break;
+          case BLEND_PLUS_LIGHTER: want = std::min(s0 + b0, 1.) + rs + rb; break;
           case BLEND_ATOP: want = cs[k] * ab + cb[k] * (1 - as); break;
           case BLEND_MULTIPLY: want = cs[k] * (1 - ab) + cb[k] * (1 - as) + cs[k] * cb[k]; break;
           case BLEND_DARKEN: want = cs[k] * (1 - ab) + cb[k] * (1 - as) + std::min(cs[k] * ab, cb[k] * as); break;
           case BLEND_LIGHTEN: want = cs[k] * (1 - ab) + cb[k] * (1 - as) + std::max(cs[k] * ab, cb[k] * as); break;
+          case BLEND_DIFFERENCE: want = cs[k] * (1 - ab) + cb[k] * (1 - as) + std::abs(cs[k] * ab - cb[k] * as); break;
           default:
-            want = cs[k] * (1 - ab) + cb[k] * (1 - as) + as * ab * straight_blend(mode, b0 / ab, s0 / as) + rs * ab + rb * (mode == BLEND_SCREEN ? as : s0);
+            want = cs[k] * (1 - ab) + cb[k] * (1 - as) + as * ab * mixed[k] + rs * ab + rb * (mode == BLEND_SCREEN ? as : s0);
         }
         ASSERT_NEAR(have, want, tight) << "mode " << mode << " below " << cb[k] << "," << ab << " top " << cs[k] << "," << as;
       }
     }
+}
+
+// White is white at every alpha, though a colour held 64 times lower can't say it to the alpha's last bit, and after a
+// group's opacity has rounded both: burnt by a channel of none it stays white, and a dodge by it gives white.
+TEST(CoveragePaint, WhiteAboveWhiteIsWhiteAtEveryAlpha) {
+  std::mt19937 rng(7);
+  std::uniform_real_distribution<float> u(0, 1);
+  for (int i = 0; i < 20000; ++i) {
+    const float alpha = i ? .001f + .999f * u(rng) : .6f;
+    const uint32_t opacity = i % 2 ? tier0::to_fixed(u(rng)) : 1u << 24;
+    const auto lit = [&](float c, float a) {
+      C4 r{};
+      for (size_t k = 0; k < 3; ++k) r[k] = tier0::mul_fixed(tier0::to_fixed(c * a / kAboveWhite), opacity);
+      r[3] = tier0::mul_fixed(tier0::to_fixed(a), opacity);
+      return r;
+    };
+    const auto flat = [&](float c, float a) {
+      const uint32_t all = tier0::mul_fixed(tier0::to_fixed(a), opacity);
+      return C4{tier0::mul_fixed(tier0::to_fixed(c * a), opacity), 0, 0, all};
+    };
+    for (const auto& [mode, below, above] : {std::tuple{BLEND_COLOR_BURN, 1.f, 0.f}, {BLEND_COLOR_BURN, 1.f, .01f}, {BLEND_COLOR_DODGE, .5f, 1.f}, {BLEND_COLOR_DODGE, 0.f, 1.f}}) {
+      const float as = i % 3 ? u(rng) : 1;
+      const C4 got = blend(BLEND_ABOVE(mode), lit(below, alpha), lit(above, as)), want = blend(mode, flat(below, alpha), flat(above, as));
+      ASSERT_NEAR(got[0] * 0x1p-24 * kAboveWhite, want[0] * 0x1p-24, 4e-5) << "mode " << mode << " of " << below << "," << alpha << " by " << above << "," << as << " at " << opacity;
+    }
+  }
 }
 
 // A brightness is a factor on the encoded colour, sRGB's curve taken at it, and leaves the alpha; it reaches a gradient by its

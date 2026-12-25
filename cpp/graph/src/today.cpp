@@ -8,6 +8,7 @@
 
 #include "palladion/graph/preset.h"
 #include "palladion/render/exprnodes/groups.h"
+#include "palladion/render/shapes/groups.h"
 
 namespace palladion::graph {
 
@@ -119,6 +120,8 @@ std::vector<Input> formula_surfaces(GraphBuilder& b, const scene::Scene3& s) {
   std::vector<Input> out;
   for (const render::exprnodes::Group& g : render::exprnodes::groups_of(s))
     out.push_back(Input::of(b.add(kExprSurface, {Value::of(render::exprnodes::group_hash(s, g))})));
+  for (const render::shapes::Group& g : render::shapes::groups_of(s))
+    out.push_back(Input::of(b.add(render::shapes::kKind, {Value::of(render::shapes::group_hash(s, g))})));
   return out;
 }
 

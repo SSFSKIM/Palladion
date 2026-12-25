@@ -137,10 +137,16 @@ impl Draws<'_> {
             Blend::Lighten => "lighten",
             Blend::Overlay => "overlay",
             Blend::SoftLight => "soft-light",
-            other => {
-                self.notes.push(format!("outside: the blend mode {other:?}"));
-                "normal"
-            }
+            Blend::HardLight => "hard-light",
+            Blend::ColorDodge => "color-dodge",
+            Blend::ColorBurn => "color-burn",
+            Blend::Difference => "difference",
+            Blend::Exclusion => "exclusion",
+            Blend::Hue => "hue",
+            Blend::Saturation => "saturation",
+            Blend::Color => "color",
+            Blend::Luminosity => "luminosity",
+            Blend::PlusLighter => "plus-lighter",
         };
         let mut open = |all: &mut Vec<Item>, opacity: f64, blend: &str, isolate: bool, clip: Option<Item>, mask: &str| {
             let (isolate, clipped) = (if isolate { "isolated" } else { "plain" }, if clip.is_some() { "clipped" } else { "open" });

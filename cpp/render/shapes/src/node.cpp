@@ -1,0 +1,382 @@
+#include <algorithm>
+#include <cstring>
+#include <stdexcept>
+#include <utility>
+
+#include "palladion/eval/resources.h"
+#include "palladion/eval/skin.h"
+#include "palladion/graph/graph.h"
+#include "palladion/ir/shape_block.h"
+#include "palladion/render/shapes/shapes.h"
+#include "palladion/shaders/pld_shapes_shaders.h"
+
+namespace palladion::render::shapes {
+namespace {
+
+using namespace graph;
+using U = std::uint32_t;
+using Bytes = std::uint64_t;
+constexpr U kFold = 32768, kThreads = 64;  // shapes.slang's
+
+struct Posed {
+  Bytes from, to, faces, out;  // of kPoints: plain points, and the shares of them or 0
+  float share, seconds;
+  U vertices, first, of_point, of_share, starts, corners, value, way;
+};
+enum : U { kStraight = 0, kCarried = 1, kPoints = 2 };
+static_assert(sizeof(Posed) == 72);
+struct Push {
+  Bytes records;
+  U base, end, first, count;
+};
+static_assert(sizeof(Push) == palladion::render::shapes::shaders::push::shapes::gPass::size);
+
+// What a block's reader has to know of it before it lies on the device.
+struct Block {
+  U points = 0, values = 0, normals = 0;
+};
+Block block_of(const loop::ResidentLayout& l) {
+  Block b;
+  std::memcpy(&b, l.metadata.data(), sizeof b);
+  return b;
+}
+
+class BlockLoader final : public loop::ResidentLoader {
+ public:
+  explicit BlockLoader(std::shared_ptr<const ir::Blobs> blobs) : blobs_(std::move(blobs)) {}
+  loop::ResidentLayout measure(const ir::Hash& id) const override {
+    const auto held = blobs_->open(id, false);
+    std::string why;
+    const auto head = ir::shape_head(held.bytes, held.bytes.size(), why);
+    if (head && head->bytes >> 32) why = "has " + std::to_string(head->bytes) + " bytes, over 4 GiB";
+    if (!why.empty()) throw std::runtime_error("SHAPE_INVALID: the sample sha256:" + id.hex() + " " + why);
+    loop::ResidentLayout out;
+    out.bytes = head->bytes;
+    const Block b{head->points, head->values, U(head->normals)};
+    std::memcpy(out.metadata.data(), &b, sizeof b);
+    return out;
+  }
+  void write(const ir::Hash& id, const loop::ResidentLayout& layout, std::span<std::byte> to) const override {
+    const auto held = blobs_->open(id);
+    if (to.size() != layout.bytes || held.bytes.size() != layout.bytes) throw std::runtime_error("SHAPE_INVALID: the sample sha256:" + id.hex() + " has changed its size");
+    std::memcpy(to.data(), held.bytes.data(), to.size());
+  }
+  std::string name(const ir::Hash& id) const override { return "shapes.sample sha256:" + id.hex(); }
+
+ private:
+  const std::shared_ptr<const ir::Blobs> blobs_;
+};
+
+// The shares of a skin's last stage.
+const schema::SkinShares* shares_of(const schema::SkinData& skin) {
+  const auto* stages = skin.stages();
+  return stages && stages->size() ? stages->Get(stages->size() - 1)->shares() : nullptr;
+}
+class SharesLoader final : public loop::ResidentLoader {
+ public:
+  explicit SharesLoader(regions::ResourceFn resources) : resources_(std::move(resources)) {}
+  loop::ResidentLayout measure(const ir::Hash& id) const override {
+    const auto& s = shares(id);
+    loop::ResidentLayout out;
+    out.bytes = 4ull * s.begins()->size() + 8ull * s.of()->size();
+    if (out.bytes >> 32) throw std::runtime_error("SURFACE_MESH_INVALID: the skin " + id.hex() + " has shares of " + std::to_string(out.bytes) + " bytes, over 4 GiB");
+    return out;
+  }
+  void write(const ir::Hash& id, const loop::ResidentLayout& layout, std::span<std::byte> to) const override {
+    const auto& s = shares(id);
+    const U n = s.begins()->size();
+    if (to.size() != layout.bytes) throw std::invalid_argument("shapes.shares " + id.hex() + ": invalid destination");
+    std::memcpy(to.data(), s.begins()->data(), 4ull * n);
+    std::byte* at = to.data() + 4ull * n;
+    for (U k = 0; k < s.of()->size(); ++k, at += 8) {
+      const U of = s.of()->Get(k);
+      const float share = s.share()->Get(k);
+      std::memcpy(at, &of, 4), std::memcpy(at + 4, &share, 4);
+    }
+  }
+  std::string name(const ir::Hash& id) const override { return "shapes.shares " + id.hex(); }
+
+ private:
+  const schema::SkinShares& shares(const ir::Hash& id) const { return *shares_of(*flatbuffers::GetRoot<schema::SkinData>(resources_(id).data())); }  // Residents::of has looked at it
+  const regions::ResourceFn resources_;
+};
+
+const FrameData& frame_data(const void* frame) {
+  const auto& data = regions::FrameContext::from(frame).producers.shapes;
+  if (!data) throw std::invalid_argument("the frame context holds no shapes (shapes::FrameData)");
+  return *data;
+}
+const FrameData::Prepared& prepared(const void* frame, const Node& node) {
+  const FrameData::Prepared* p = frame_data(frame).find(node.params[0].hash);
+  if (!p) throw std::invalid_argument("engine.shapes: the frame has no shapes of hash " + node.params[0].hash.hex());
+  return *p;
+}
+
+Fragment plan() {
+  using enum gpu::Access;
+  constexpr U cs = gpu::kStageCompute;
+  using Fs = Cost::Fs;
+  Fragment f;
+  // The second has the points of the skins behind its records.
+  f.slots = {{"records", gpu::SlotKind::Bytes, gpu::Memory::Stream}, {"points", gpu::SlotKind::Bytes, gpu::Memory::Stream}};
+  // A pass's fixed term is engine.rows'; a unit is 64 vertices: on an L4 20 and 27 ns, and room for a slower device, of which
+  // none is measured yet.
+  const auto pass = [&](const char* name, U table, gpu::Access to, Bytes unit) {
+    PassTemplate p;
+    p.name = name;
+    p.uses = {{SlotRef::own(table), Read, cs}, {SlotRef::output(Port::Main), to, cs}};
+    p.cost = Cost{Fs::fs(25'000'000'000), Fs::fs(unit), {}};
+    p.cut = CutAxis{"vertices", 1, std::nullopt};
+    p.table = table;
+    f.passes.push_back(std::move(p));
+  };
+  pass("shapes.places", 1, Write, 40'000'000);
+  pass("shapes.normals", 0, ReadWrite, 100'000'000);
+  return f;
+}
+
+Sizes sizes(const SizeContext& c) {
+  Sizes s;
+  try {
+    const auto& p = prepared(c.frame, *c.nodes.front());
+    if (c.slot_bytes_limit && p.bytes > c.slot_bytes_limit)
+      s.error = "engine.shapes: the posed points need " + std::to_string(p.bytes) + " bytes as one buffer; the device binds at most " + std::to_string(c.slot_bytes_limit);
+    if (p.units > UINT32_MAX) s.error = "engine.shapes: more vertices than are numbered";
+    std::size_t records = 0;
+    for (const auto& e : p.entries) records += e.layout.steps;
+    s.counts = {{"vertices", std::max<Bytes>(1, p.units), std::nullopt}};
+    const Bytes table = std::max<std::size_t>(1, records) * sizeof(Posed);
+    s.slots = {table, table + p.floats * sizeof(float)};
+  } catch (const std::exception& e) {
+    s.error = e.what();
+  }
+  return s;
+}
+
+void record(RecordContext& c) {
+  const auto& p = prepared(c.frame, *c.nodes.front());
+  const Residents& r = frame_data(c.frame).residents();
+  auto* e = c.open();
+  if (!e) return;
+  const auto pins = r.set()->pin(c);
+  const TableRow row = c.table(*e);
+  if (pins.empty() || row.bytes.empty()) return;  // the recording is refused
+  const Bytes out = e->address(c.uses[1][0]);
+  U records = 0, units = 0;
+  const bool places = c.template_index == 0;
+  Bytes floats = 0;
+  for (const auto& of : p.entries) floats += of.layout.steps * sizeof(Posed);  // the points begin behind the records
+  for (const auto& of : p.entries) {
+    const U place = r.faces(of.shape.mesh);
+    const Faces f = faces_of(r.set()->layout(place));
+    for (U k = 0; k < of.layout.steps; ++k) {
+      const auto& at = of.shape.at[k];
+      if (of.shape.skinned()) {
+        const auto shares = r.shares(of.shape.skin);
+        const Posed to{places ? row.address + floats : 0, shares ? pins[*shares] : 0, pins[place], out + of.offset + of.layout.vertices_at(k),
+                       0, 0, f.vertices, units, f.of_point, f.share, f.starts, f.corners, f.points, kPoints};
+        std::memcpy(row.bytes.data() + records++ * sizeof to, &to, sizeof to);
+        if (places) std::memcpy(row.bytes.data() + floats, of.points[k]->data(), of.points[k]->size() * sizeof(float)), floats += of.points[k]->size() * sizeof(float);
+        units += (f.vertices + kThreads - 1) / kThreads;
+        continue;
+      }
+      const Posed to{pins[r.block(of.shape.samples[at.from])], pins[r.block(of.shape.samples[at.to])], pins[place], out + of.offset + of.layout.vertices_at(k),
+                     at.share, of.shape.step, f.vertices, units, f.of_point, f.share, f.starts, f.corners, of.value, of.shape.carried ? kCarried : kStraight};
+      std::memcpy(row.bytes.data() + records++ * sizeof to, &to, sizeof to);
+      units += (f.vertices + kThreads - 1) / kThreads;
+    }
+  }
+  const Bytes begin = c.chunk.end ? c.chunk.begin : 0, end = std::min<Bytes>(units, c.chunk.end ? c.chunk.end : units);
+  if (begin < end) {
+    const Push push{row.address, U(begin), U(end), 0, records};
+    const U n = U(end - begin);
+    e->dispatch(c.pipelines[c.template_index], &push, sizeof push, std::min(n, kFold), (n + kFold - 1) / kFold);
+  }
+  e->end();
+}
+
+}  // namespace
+
+std::string refusal(const scene::FrameDescription& d, bool blobs, bool lit) {
+  if (!d.scene3) return {};
+  for (const auto& placed : d.scene3->runs)
+    for (std::size_t i = 0; placed.run->sampled && i < placed.run->draws.size(); ++i) {
+      const scene::Draw3& w = placed.run->draws[i];
+      if (w.kind != scene::Draw3::Kind::Shape) continue;
+      const auto refuse = [&](const std::string& what) { return "a mesh whose points are given at moments of time (entity " + std::to_string(w.entity) + ") " + what; };
+      if (!blobs && !w.shape->skinned()) return refuse("is drawn from its samples in the blob store, and who draws this frame was given none");
+      if (w.copied) return refuse("is copied for the rows of a table, which is not drawn yet; a mesh that keeps its points is");
+      for (const scene::SurfaceMap& m : w.maps) {
+        if (m.kind == schema::SurfaceMapKind::Normal) return refuse("has an image that leans its normals, which needs tangents at every moment and is not drawn yet");
+        if (m.uv_set) return refuse("has an image that lies by a second set of coordinates, which such a mesh does not bring");
+        if (lit && (m.kind == schema::SurfaceMapKind::Cut || (m.kind == schema::SurfaceMapKind::Color && m.alpha)))
+          return refuse("has an image that lets light through, which shadows do not follow yet; without shadows it is drawn");
+      }
+    }
+  return {};
+}
+
+std::optional<std::uint32_t> Residents::shares(const ir::Hash& skin) const {
+  const auto at = shares_.find(skin);
+  return at == shares_.end() ? std::nullopt : std::optional(at->second);
+}
+
+std::shared_ptr<const Residents> Residents::of(loop::ResidentStore& store, std::span<const scene::Scene3* const> scenes, const regions::ResourceFn& resources,
+                                               std::shared_ptr<const ir::Blobs> blobs, bool rest) {
+  std::vector<ir::Hash> meshes, samples, shares;
+  auto out = std::make_shared<Residents>();
+  for (const scene::Scene3* s : scenes) {
+    const auto named = faces_named(*s);
+    meshes.insert(meshes.end(), named.begin(), named.end());
+    for (const auto& placed : s->runs)
+      for (std::size_t i = 0; placed.run->sampled && i < placed.run->draws.size(); ++i)
+        if (const auto& d = placed.run->draws[i]; d.shape) {
+          if (d.shape->skinned()) {
+            if (const auto [at, fresh] = out->skins_.emplace(d.shape->skin, nullptr); fresh) {
+              const auto bytes = resources ? resources(d.shape->skin) : std::span<const std::uint8_t>{};
+              if (bytes.empty()) throw std::runtime_error("SURFACE_MESH_INVALID: the skin " + d.shape->skin.hex() + " is missing");
+              at->second = flatbuffers::GetRoot<schema::SkinData>(bytes.data());  // the evaluator has looked at it, or made it
+              if (shares_of(*at->second)) shares.push_back(d.shape->skin);
+            }
+            continue;
+          }
+          samples.insert(samples.end(), d.shape->samples.begin(), d.shape->samples.end());
+          if (rest && d.shape->triangles >= kRestFrom && rests(*d.shape)) samples.push_back(d.shape->rest);
+        }
+  }
+  if (meshes.empty()) return nullptr;
+  if (!blobs && !samples.empty()) throw std::invalid_argument("shapes: the samples of a mesh lie in the blob store, and none was given");
+  for (auto* all : {&meshes, &samples, &shares}) std::ranges::sort(*all), all->erase(std::ranges::unique(*all).begin(), all->end());
+  loop::ResidentRequest blocks;
+  blocks.layout = kBlockLayout, blocks.version = 1;
+  blocks.contents = samples;
+  if (!samples.empty()) blocks.loader = std::make_shared<BlockLoader>(std::move(blobs));
+  std::vector<loop::ResidentRequest> asked;
+  asked.push_back(faces_request(meshes, resources));
+  if (!samples.empty()) asked.push_back(std::move(blocks));
+  if (!shares.empty()) {
+    loop::ResidentRequest r;
+    r.layout = kSharesLayout, r.version = 1, r.contents = shares, r.loader = std::make_shared<SharesLoader>(resources);
+    asked.push_back(std::move(r));
+  }
+  out->set_ = store.request(asked);
+  for (std::size_t i = 0; i < meshes.size(); ++i) out->faces_.emplace(meshes[i], out->set_->place(i));
+  for (std::size_t i = 0; i < samples.size(); ++i) out->blocks_.emplace(samples[i], out->set_->place(meshes.size() + i));
+  for (std::size_t i = 0; i < shares.size(); ++i) out->shares_.emplace(shares[i], out->set_->place(meshes.size() + samples.size() + i));
+  return out;
+}
+
+std::shared_ptr<const FrameData> FrameData::make(const scene::Scene3& s, std::shared_ptr<const Residents> residents) {
+  auto out = std::make_shared<FrameData>();
+  if (!residents) throw std::invalid_argument("shapes: a frame's shapes without what they are read from");
+  // What several draws of one skin have at a moment is worked out once.
+  struct Pose {
+    ir::Hash skin;
+    std::vector<float> bent;
+    std::shared_ptr<const std::vector<float>> points;
+  };
+  std::vector<Pose> poses;
+  const auto points_at = [&](const scene::Shape& s, const scene::Shape::At& at) {
+    std::vector<float> bent = *s.bent.at(at.from);
+    if (at.share > 0)
+      for (std::size_t k = 0; k < bent.size(); ++k) bent[k] += ((*s.bent.at(at.to))[k] - bent[k]) * at.share;
+    for (const Pose& p : poses)
+      if (p.skin == s.skin && p.bent.size() == bent.size() && std::memcmp(p.bent.data(), bent.data(), bent.size() * sizeof(float)) == 0) return p.points;
+    const schema::SkinData& skin = residents->skin(s.skin);
+    auto points = std::make_shared<std::vector<float>>();
+    eval::pose_skin(skin, bent, *points, residents->shares(s.skin) ? skin.stages()->size() - 1 : ~std::size_t(0));
+    poses.push_back({s.skin, std::move(bent), points});
+    return std::shared_ptr<const std::vector<float>>(std::move(points));
+  };
+  const auto add = [&](Prepared& p, const scene::Shape& shape, std::uint32_t value, const PosedLayout& layout, std::uint64_t offset) {
+    const Faces f = faces_of(residents->set()->layout(residents->faces(shape.mesh)));
+    if (f.vertices != shape.vertices || f.index_count != 3ull * shape.triangles || f.points != shape.points)
+      throw std::invalid_argument("shapes: mesh " + shape.mesh.hex() + " has other counts than the frame says");
+    std::vector<std::shared_ptr<const std::vector<float>>> points;
+    if (shape.skinned())
+      for (const auto& at : shape.at) points.push_back(points_at(shape, at)), p.floats += points.back()->size();
+    for (const auto& at : shape.at) {
+      if (shape.skinned()) break;
+      const bool normals = block_of(residents->set()->layout(residents->block(shape.samples.at(at.from)))).normals;
+      for (const std::uint32_t i : {at.from, at.to}) {
+        const Block b = block_of(residents->set()->layout(residents->block(shape.samples.at(i))));
+        const std::string name = "SHAPE_INVALID: the sample sha256:" + shape.samples[i].hex();
+        if (b.points != shape.points) throw std::runtime_error(name + " has " + std::to_string(b.points) + " points, and its mesh " + std::to_string(shape.points));
+        if (value != kNoValue && value >= b.values) throw std::runtime_error(name + " has no value " + std::to_string(value) + ", which the colour follows");
+        if (normals != (b.normals != 0)) throw std::runtime_error(name + " has normals and the one beside it has none, or the other way round");
+      }
+    }
+    p.entries.push_back({shape, layout, offset, value, std::move(points)});
+    p.units += std::uint64_t(layout.steps) * ((layout.vertices + kThreads - 1) / kThreads);
+  };
+  for (const Group& g : groups_of(s)) {
+    Prepared p;
+    p.hash = group_hash(s, g), p.bytes = g.bytes;
+    for (const Member& m : g.members)
+      if (!m.again) add(p, *s.draw(m.draw).shape, value_of(s.draw(m.draw)), m.layout, m.offset);
+    out->prepared_.push_back(std::move(p));
+    for (const Member& m : g.members) {
+      const scene::Shape& shape = *s.draw(m.draw).shape;
+      if (m.again || shape.triangles < kRestFrom || !rests(shape) || (shape.skinned() ? false : !residents->has(shape.rest))) continue;
+      const scene::Shape still = at_rest(shape);
+      Prepared rest;
+      rest.hash = shape_hash(still);
+      if (out->find(rest.hash)) continue;
+      const PosedLayout l = layout_of(still, kNoValue);
+      rest.bytes = l.bytes();
+      add(rest, still, kNoValue, l, 0);
+      out->prepared_.push_back(std::move(rest));
+    }
+  }
+  out->residents_ = std::move(residents);
+  return out;
+}
+
+const FrameData::Prepared* FrameData::find(const ir::Hash& hash) const {
+  const auto it = std::ranges::find(prepared_, hash, &Prepared::hash);
+  return it == prepared_.end() ? nullptr : &*it;
+}
+
+void register_kind(Registry& r) {
+  NodeKind k;
+  k.id = kKind;
+  k.stage = Stage::Data;
+  k.conversion = Conversion::None;
+  k.scene_form = SceneForm::None;
+  ParamDecl shapes;
+  shapes.name = "shapes", shapes.type = ParamType::Hash;
+  k.params = {shapes};
+  k.output = fixed(ProductType{Domain::Data, Structure::Records, Coverage::None, {}});
+  k.ids = false;
+  k.reuse = Reuse::Shared;
+  k.stochastic = false;
+  k.frame_cache = false;
+  ensure_form(r);
+  std::string error;
+  if (!r.add_kind(std::move(k), &error)) throw std::logic_error("shapes: " + error);
+}
+
+void register_shapes(Registry& r) {
+  const auto module = palladion::render::shapes::shaders::shapes();
+  Implementation i;
+  i.kind = kKind, i.id = kImplementation, i.group = kGroup;
+  i.classes = {gpu::DeviceClass::AppleTile, gpu::DeviceClass::VulkanCore};
+  i.forms = {kForm, "", {}};
+  i.exec.modules = {module};
+  i.exec.pipelines = {gpu::ComputePipelineDesc{module, "shapesPlaces", "shapes.places"}, gpu::ComputePipelineDesc{module, "shapesNormals", "shapes.normals"}};
+  i.exec.plan = [](std::span<const NodeShape>, const PlanContext&) { return plan(); };
+  i.exec.sizes = sizes;
+  i.exec.outputs = [](const SizeContext& c) {
+    // What `sizes` refuses is laid out at one record, so that its refusal is the one it names.
+    const auto& data = regions::FrameContext::from(c.frame).producers.shapes;
+    const auto* p = data ? data->find(c.nodes.front()->params[0].hash) : nullptr;
+    return std::vector<std::vector<Bytes>>{{p ? p->bytes : 4}};
+  };
+  i.exec.record = record;
+  std::string error;
+  if (!r.add_implementation(std::move(i), &error)) throw std::logic_error("shapes: " + error);
+  for (const auto cls : {gpu::DeviceClass::AppleTile, gpu::DeviceClass::VulkanCore})
+    if (!r.prefer(kKind, cls, {kGroup}, &error)) throw std::logic_error("shapes: " + error);
+}
+
+}  // namespace palladion::render::shapes

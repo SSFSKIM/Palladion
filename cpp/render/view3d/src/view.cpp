@@ -16,6 +16,7 @@
 #include "palladion/graph/forms.h"
 #include "palladion/graph/graph.h"
 #include "palladion/render/exprnodes/form.h"
+#include "palladion/render/shapes/faces.h"
 #include "palladion/render/regions/counters.h"
 #include "palladion/render/pictures/pictures.h"
 #include "palladion/render/regions/worker.h"
@@ -161,13 +162,17 @@ bool looks_whole(const scene::Run3& r) { return !r.coloured && !r.images; }
 // scene::Run3::serial of a run that holds still, which can be kept; 0 of any other.
 std::uint64_t still(const scene::Run3& r) { return r.steps == 1 ? r.serial : 0; }
 
+// What of a set is found by what it is: a texture, or a mesh's faces.
+void find_place(Residence& r, std::uint32_t p) {
+  const loop::ResidentKey& key = r.residents->key(p);
+  if (r.residents->layout(p).texture.format != gpu::Format::Undefined) r.textures.emplace(std::pair{key.layout, key.content}, p);
+  else if (key.layout == shapes::kFacesLayout) r.faces.emplace(key.content, p);
+}
 // Where everything is in `residents`, which was asked for the meshes and then for `also` contents.
 void find_places(Residence& r, std::size_t also) {
   r.first_also = r.set->meshes.size();
   for (std::size_t i = 0; i < r.first_also; ++i) r.meshes.push_back(r.residents->place(i));
-  for (std::size_t i = r.first_also; i < r.first_also + also; ++i)
-    if (const std::uint32_t p = r.residents->place(i); r.residents->layout(p).texture.format != gpu::Format::Undefined)
-      r.textures.emplace(std::pair{r.residents->key(p).layout, r.residents->key(p).content}, p);
+  for (std::size_t i = r.first_also; i < r.first_also + also; ++i) find_place(r, r.residents->place(i));
 }
 std::size_t contents_of(std::span<const loop::ResidentRequest> asked) {
   std::size_t n = 0;
@@ -196,8 +201,8 @@ std::shared_ptr<const Residence> Residence::in(std::shared_ptr<const loop::Resid
   const std::uint32_t there = out->residents ? std::uint32_t(out->residents->size()) : 0;
   std::unordered_map<ir::Hash, std::uint32_t, ByName> places;
   for (std::uint32_t p = 0; p < there; ++p) {
-    if (out->residents->layout(p).texture.format == gpu::Format::Undefined) places.emplace(out->residents->key(p).content, p);
-    else out->textures.emplace(std::pair{out->residents->key(p).layout, out->residents->key(p).content}, p);
+    if (out->residents->layout(p).texture.format == gpu::Format::Undefined && out->residents->key(p).layout != shapes::kFacesLayout) places.emplace(out->residents->key(p).content, p);
+    find_place(*out, p);
   }
   for (const DrawSet::Mesh& m : out->set->meshes) out->meshes.push_back(places.at(m.name));
   out->first_also = out->meshes.size();
@@ -291,8 +296,10 @@ ImageRead read_as(const scene::Draw3& d, const scene::SurfaceMap& m) {
   if (m.kind == M::Cut) return {pictures::Kind::Cut, least_alpha(d.cut)};
   return {m.kind == M::Color || m.kind == M::Emission ? pictures::Kind::Color : m.kind == M::Normal ? pictures::Kind::Normals : pictures::Kind::Numbers, std::uint8_t(0)};
 }
-// `also`, and after it what the images on the scene's surfaces are read from: by how they are, each once and in order.
-std::vector<loop::ResidentRequest> with_images(const scene::Scene3& s, const ResourceFn& resources, std::vector<loop::ResidentRequest> also) {
+// `also`, and after it the faces of its meshes whose points are data over time, and what the images on the scene's surfaces are read
+// from: by how they are, each once and in order.
+std::vector<loop::ResidentRequest> with_content(const scene::Scene3& s, const ResourceFn& resources, std::vector<loop::ResidentRequest> also) {
+  if (auto faces = shapes::faces_named(s); !faces.empty()) also.push_back(shapes::faces_request(std::move(faces), resources));
   std::map<ImageRead, std::vector<ir::Hash>> shown;
   for (const auto& placed : s.runs)
     for (std::size_t i = 0; placed.run->images && i < placed.run->draws.size(); ++i)
@@ -309,7 +316,7 @@ std::vector<loop::ResidentRequest> with_images(const scene::Scene3& s, const Res
 FrameData::FrameData(std::shared_ptr<const scene::FrameDescription> d, const schema::PresetSettingsT& s, const ResourceFn& resources,
                      loop::ResidentStore& store, std::vector<loop::ResidentRequest> also, std::shared_ptr<const CardPictures> read, DrawSets* kept)
     : FrameData(std::move(d), s, resources, [&](const scene::Scene3& scene, std::uint32_t steps3d) {
-        auto all = with_images(scene, resources, std::move(also));
+        auto all = with_content(scene, resources, std::move(also));
         return kept ? kept->of(scene, steps3d, resources, store, std::move(all)) : residence_of(scene, steps3d, resources, store, std::move(all));
       }, store, std::move(read)) {}
 FrameData::FrameData(std::shared_ptr<const scene::FrameDescription> d, const schema::PresetSettingsT& s, const ResourceFn& resources,
@@ -352,23 +359,33 @@ FrameData::FrameData(std::shared_ptr<const scene::FrameDescription> d, const sch
   for (const auto& on : view3d.images) {
     const scene::Draw3& draw = scene.draw(on.draw);
     abi::ImageHead head{};
+    std::uint32_t skin_at = Residence::kNowhere;
     if (draw.kind == scene::Draw3::Kind::Mesh) {
       const PackedMesh::Skin skin = mesh(on.draw).skin;
       head.uv[0] = skin.uv, head.uv[1] = skin.uv2, head.tangent = skin.tangent, head.color = skin.color;
+      skin_at = mesh(on.draw).place;
+    } else if (draw.kind == scene::Draw3::Kind::Shape) {
+      skin_at = residence->faces.at(draw.shape->mesh);
+      const shapes::Faces faces = shapes::faces_of(residents()->layout(skin_at));
+      head.uv[0] = faces.uv, head.color = faces.color;
+      if (std::ranges::any_of(draw.maps, [&](const scene::SurfaceMap& m) { return !faces.uv || m.uv_set || m.kind == schema::SurfaceMapKind::Normal; }))
+        throw std::invalid_argument("view3d: an image on a mesh whose points are data over time (entity " + std::to_string(draw.entity) + "), by coordinates or tangents that it has not");
     } else {
       head.across = draw.kernel.u_samples, head.down = draw.kernel.v_samples;
     }
-    head.lines = draw.lines.has_value(), head.sky = scene::shows_sky(draw);
+    std::uint32_t stride = 0;
     if (const auto& by = draw.color_by; by && by->value > schema::SurfaceValue::Z) {
       if (by->value == schema::SurfaceValue::Vertex) {
-        head.value = mesh(on.draw).skin.value, head.stride = 1;
+        const auto* s = view3d.list->surface(on.draw);
+        head.value = s ? s->posed.values_at() : mesh(on.draw).skin.value, stride = 1;
       } else if (const auto* s = view3d.list->surface(on.draw)) {  // after the surface's own streams, laid out as they are
-        head.value = std::uint32_t(s->layout.bytes() / 4), head.stride = expr::abi::kStreamFloats;
+        head.value = std::uint32_t(s->layout.bytes() / 4), stride = expr::abi::kStreamFloats;
       }
       const auto place = scene::value_place(*by);
       head.scale = place[0], head.shift = place[3];
     }
-    heads_.emplace_back(on.first, head);
+    head.bits = (draw.lines ? abi::kHeadLines : 0u) | (scene::shows_sky(draw) ? abi::kHeadSky : 0u) | stride << abi::kHeadStride;
+    heads_.push_back({on.first, skin_at, head});
     std::uint32_t entry = on.first;
     for (const scene::SurfaceMap& m : draw.maps) {
       const ImageRead read = read_as(draw, m);
@@ -385,7 +402,11 @@ FrameData::FrameData(std::shared_ptr<const scene::FrameDescription> d, const sch
 }
 
 void FrameData::put_images(std::span<std::byte> records) const {
-  for (const auto& [entry, head] : heads_) std::memcpy(records.data() + std::size_t(entry) * sizeof head, &head, sizeof head);
+  for (const Head& h : heads_) {
+    abi::ImageHead head = h.head;
+    if (h.skin != Residence::kNowhere) head.skin = residents()->address(h.skin);
+    std::memcpy(records.data() + std::size_t(h.entry) * sizeof head, &head, sizeof head);
+  }
   for (const Image& m : images_) {
     auto* to = records.data() + std::size_t(m.entry) * sizeof(abi::SurfaceImage);
     const std::uint64_t handles[2] = {residents()->handle(m.place), m.sampler};
@@ -1260,8 +1281,8 @@ std::optional<abi::Shaded> put_table(RecordContext& c, const gpu::PassEncoder& e
   const auto uses = surface_uses(c, first);
   for (const auto& surface : f.view3d.list->surfaces) {
     const Bytes product = e.address(c.uses[uses[surface.group]][0]);
-    const U own = std::min(step, surface.layout.steps - 1);
-    put(abi::Mesh{product + surface.vertices(own), product + surface.triangles(own)});
+    const U own = std::min(step, surface.steps() - 1);
+    put(abi::Mesh{product + surface.vertices(own), surface.is_mesh() ? kept[f.residence->faces.at(surface.faces)] : product + surface.triangles(own)});
   }
   const Records in(f);
   const auto& ids = f.triangle_ids();

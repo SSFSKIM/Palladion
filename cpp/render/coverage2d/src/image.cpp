@@ -14,6 +14,7 @@
 #include "palladion/render/tier0/fixed.h"
 #include "palladion/scene/encoder.h"
 #include "path_input.h"
+#include "reads.h"
 
 namespace palladion::render::coverage2d {
 namespace {
@@ -140,11 +141,18 @@ Deep halved(const Deep& from, const ImageSides& sides, std::array<uint32_t, 2> w
   return to;
 }
 
-std::shared_ptr<const ImageCopy> pack(const Deep& d, const ImageSides& sides, std::array<uint32_t, 2> whole, size_t k) {
+// `squares`: with ImageSides.spread, the same copy of blue's square.
+std::shared_ptr<const ImageCopy> pack(const Deep& d, const ImageSides& sides, std::array<uint32_t, 2> whole, size_t k, const Deep* squares = nullptr) {
   return pack(d.width, d.height, sides.image, sides, whole, k, [&](uint32_t x, uint32_t y) {
-    const uint16_t* v = d.values.data() + (size_t(y) * d.width + x) * 4;
+    const size_t at = (size_t(y) * d.width + x) * 4;
+    const uint16_t* v = d.values.data() + at;
     const auto code = [&](size_t c) { return (uint32_t(v[c]) + 128) / 257; };
-    return code(0) | code(1) << 8 | code(2) << 16 | code(3) << 24;
+    uint32_t alpha = code(3);
+    if (squares) {
+      const double b = v[2] / 65535., all = squares->values[at] / 65535. - b * b;
+      alpha = uint32_t(std::lround(510 * std::sqrt(std::clamp(all, 0., .25))));
+    }
+    return code(0) | code(1) << 8 | code(2) << 16 | alpha << 24;
   });
 }
 
@@ -172,7 +180,7 @@ struct ImageStore::Impl {
     std::mutex mutex;
     Extent extent{};
     std::vector<std::shared_ptr<const ImageCopy>> copies;
-    Deep deep;  // the last of them, where there is one past the first
+    Deep deep, squares;  // the last of them, where there is one past the first
     std::list<ImageSides>::iterator used;
     size_t bytes = 0, counted = 0;  // of so many copies
   };
@@ -180,7 +188,7 @@ struct ImageStore::Impl {
     size_t operator()(const ImageSides& s) const {
       size_t v;
       std::memcpy(&v, s.image.bytes.data(), sizeof v);
-      return v + size_t(s.u) + 3 * size_t(s.v);
+      return v + size_t(s.u) + 3 * size_t(s.v) + 9 * size_t(s.spread);
     }
   };
   size_t limit;
@@ -265,6 +273,7 @@ std::shared_ptr<const ImageCopy> ImageStore::copy(const ImageSides& image, uint3
       e->copies.push_back(pack(e->extent.width, e->extent.height, image.image, image, whole, 0, [&](uint32_t x, uint32_t y) {
         const uint8_t* v = p + (y * width + x) * 4;
         const uint32_t a = v[3];
+        if (image.spread) return uint32_t(v[0]) | uint32_t(v[1]) << 8 | uint32_t(v[2]) << 16;  // one blue
         const auto of = [&](size_t c) { return (v[c] * a * 257 + 32768) >> 16; };  // v a / 255, to the nearest
         return of(0) | of(1) << 8 | of(2) << 16 | a << 24;
       }));
@@ -273,12 +282,22 @@ std::shared_ptr<const ImageCopy> ImageStore::copy(const ImageSides& image, uint3
     while (e->copies.size() <= k) {
       const size_t n = e->copies.size();
       e->deep = halved(n == 1 ? deepened(own.data, whole[0], whole[1]) : e->deep, image, whole, n - 1);
-      e->copies.push_back(pack(e->deep, image, whole, n));
+      if (image.spread) {
+        if (n == 1) {
+          e->squares = deepened(own.data, whole[0], whole[1]);
+          for (size_t i = 0; i < e->squares.values.size(); i += 4) {
+            const uint32_t b = e->squares.values[i + 2];
+            e->squares.values[i] = uint16_t((b * b + 32767) / 65535);
+          }
+        }
+        e->squares = halved(e->squares, image, whole, n - 1);
+      }
+      e->copies.push_back(pack(e->deep, image, whole, n, image.spread ? &e->squares : nullptr));
       ++s.made;
     }
     out = e->copies[k];
     for (const auto& c : e->copies) bytes += c->words.size() * 4;
-    bytes += e->deep.values.size() * 2, counted = e->copies.size();
+    bytes += (e->deep.values.size() + e->squares.values.size()) * 2, counted = e->copies.size();
   }
   std::vector<std::shared_ptr<Impl::Entry>> gone;  // freed outside the lock
   std::lock_guard lock(s.mutex);
@@ -298,7 +317,7 @@ std::shared_ptr<const Later<ImageCopy>> ImageStore::later(const ImageSides& imag
   const Extent whole = extent(image, resources);
   const auto side = [&](uint32_t of) { return uint32_t((uint64_t(of) + (uint64_t(1) << k) - 1) >> k); };
   const uint32_t W = side(whole.width), H = side(whole.height);
-  const ir::Hash name = scene::Encoder("palladion.coverage2d.image.v2").hash(image.image).u8(uint8_t(image.u)).u8(uint8_t(image.v)).u32(k).done();
+  const ir::Hash name = scene::Encoder("palladion.coverage2d.image.v2").hash(image.image).u8(uint8_t(image.u)).u8(uint8_t(image.v) | uint8_t(image.spread) << 7).u32(k).done();
   return std::make_shared<Later<ImageCopy>>(name, W, H, size_t(ImageCopy::pitch(W)) * (size_t(H) + IMAGE_BEFORE + IMAGE_AFTER),
                                             [store = *this, image, k, resources]() mutable { return store.copy(image, k, resources); });
 }
@@ -307,7 +326,7 @@ Paint paint_image(const scene::Draw2& d, const Affine2d& px, int width, int heig
                   ImageStore& store, std::vector<PlacedPicture>& pictures, const PlacedNet* net) {
   const scene::PictureUse& use = *d.picture;
   const float a = d.color[3] * d.opacity;
-  Paint p{{0, 0, 0, a}, d.entity, uint32_t(d.blend) << 4 | PAINT_IMAGE};
+  Paint p{{0, 0, 0, a}, d.entity, PAINT_BLENDS(uint32_t(d.blend)) | PAINT_IMAGE};
   const auto nothing = [&] {  // it stays in the records, and paints nothing
     p.color = {}, p.what = BLEND_PLUS << 4;
     return p;
@@ -319,7 +338,7 @@ Paint paint_image(const scene::Draw2& d, const Affine2d& px, int width, int heig
   const bool opaque = store.extent(image, resources).opaque;
   if (use.tinted && opaque) {
     if (use.inverse) return nothing();
-    p.color = {d.color[0] * a, d.color[1] * a, d.color[2] * a, a}, p.what = uint32_t(d.blend) << 4;
+    p.color = {d.color[0] * a, d.color[1] * a, d.color[2] * a, a}, p.what = PAINT_BLENDS(uint32_t(d.blend));
     return p;
   }
 
@@ -346,11 +365,13 @@ std::optional<PlacedPicture> place_image(const ImageSides& image, bool pixelated
   // The pixel's parallelogram as an ellipse: its longer side, `most`, and its shorter.
   const double A = t[0] * t[0] + t[2] * t[2], B = t[0] * t[1] + t[2] * t[3], C = t[1] * t[1] + t[3] * t[3];
   const double most = std::sqrt((A + C) / 2 + std::hypot((A - C) / 2, B)), turn = .5 * std::atan2(2 * B, A - C);
-  const double least = std::fabs(t[0] * t[3] - t[1] * t[2]) / most, side = std::max({1., least, most / kLongest});
+  // A copy with two pixels to the output's, for its spread: a cubic B-spline over them is as wide as the output's pixel is.
+  const double two = image.spread ? 2 : 1;
+  const double least = std::fabs(t[0] * t[3] - t[1] * t[2]) / most, side = std::max({1., least / two, most / kLongest / two});
   const uint32_t k = std::min(copies - 1, uint32_t(std::ilogb(side)));
   const double unit = std::ldexp(1, -int(k)), own = side * unit;  // of copy k
   const double share = k + 1 < copies ? fine((own * own - 1) / 3) : 0;
-  const double long_ = std::max(1., fine(most / side)), beside = std::ceil((long_ - 1) / 2), reads = 2 * beside + 1;
+  const double long_ = std::max(1., fine(most / (two * side))), beside = std::ceil((long_ - 1) / 2), reads = 2 * beside + 1;
   // A pixel's extent is below 2^(30 - bits) of the copy's. One of more than 2^14 is of a copy of one pixel.
   const int bits = std::clamp(30 - std::max(0, std::ilogb(most * unit) + 1), 16, 30);
   const auto put = [&](size_t to, double v) { w[to] = uint32_t(int32_t(std::llround(std::clamp(std::ldexp(v * unit, bits), -0x1p31, 0x1p31 - 1)))); };
@@ -362,7 +383,7 @@ std::optional<PlacedPicture> place_image(const ImageSides& image, bool pixelated
   w[IMAGE_READS] = uint32_t(reads), w[IMAGE_SHARE] = real(share), w[IMAGE_PER] = real(1 / long_);
   w[IMAGE_LAST] = real((long_ + 1) / 2 - beside);
   for (size_t i = 0; i < 2; ++i) {
-    const double step = (i ? std::sin(turn) : std::cos(turn)) * side, end = i ? H : W;
+    const double step = (i ? std::sin(turn) : std::cos(turn)) * two * side, end = i ? H : W;
     const schema::Spread wrap = i ? image.v : image.u;
     // Where it repeats, a gain counts as the nearest that comes to the same place, so a frame spans few of them.
     const double again = wrap == schema::Spread::Pad ? 0 : wrap == schema::Spread::Repeat ? end : 2 * end;
@@ -383,8 +404,13 @@ std::optional<PlacedPicture> place_image(const ImageSides& image, bool pixelated
 namespace {
 using F4 = std::array<float, 4>;
 
-F4 weights(float t, bool square, float sharp) {
-  if (square) {
+enum class Weigh { Cubic, Square, Spread };  // a B-spline's, all above 0, for image_spread
+F4 weights(float t, Weigh how, float sharp) {
+  if (how == Weigh::Spread) {
+    const float e = 1.f - t, tt = t * t, ee = e * e;
+    return {(ee * e) * 0x1.555556p-3f, (.5f * t - 1.f) * tt + 0x1.555556p-1f, (.5f * e - 1.f) * ee + 0x1.555556p-1f, (tt * t) * 0x1.555556p-3f};
+  }
+  if (how == Weigh::Square) {
     const float to = std::clamp((t - .5f) * sharp + .5f, 0.f, 1.f);
     return {0, 1.f - to, to, 0};
   }
@@ -401,16 +427,22 @@ int64_t wrapped(int64_t at, int64_t side, uint32_t wrap) {
   return at > side ? again - at : at;
 }
 
-F4 read(const ImageCopy& c, int64_t u, int64_t v, uint32_t bits, int64_t far_u, int64_t far_v, bool square, float sharp_u, float sharp_v) {
+using Seen = std::array<float, 5>;  // with Weigh::Spread the fourth is four times blue's square, and the fifth those of red and green
+Seen read(const ImageCopy& c, int64_t u, int64_t v, uint32_t bits, int64_t far_u, int64_t far_v, Weigh how, float sharp_u, float sharp_v) {
   const int64_t half = int64_t(1) << (bits - 1);
   const int64_t x = std::clamp(u, -half, far_u + half) - half, y = std::clamp(v, -half, far_v + half) - half;
   const auto part = [&](int64_t at) { return std::bit_cast<float>(uint32_t(at) << (32 - bits) >> 9 | 0x3f800000u) - 1.f; };
-  const F4 p = weights(part(x), square, sharp_u), q = weights(part(y), square, sharp_v);
+  const F4 p = weights(part(x), how, sharp_u), q = weights(part(y), how, sharp_v);
   const int i = int(x >> bits) - 1, j = int(y >> bits) - 1;
-  F4 out{};
+  Seen out{};
   for (int m = 0; m < 4; ++m)
-    for (size_t k = 0; k < 4; ++k) {
-      const auto at = [&](int n) { return float(c.at(i + n, j + m) >> (8 * k) & 255u); };
+    for (size_t k = 0; k < (how == Weigh::Spread ? 5u : 4u); ++k) {
+      const auto at = [&](int n) {
+        const uint32_t v = c.at(i + n, j + m);
+        if (how != Weigh::Spread || k < 3) return float(v >> (8 * k) & 255u);
+        const uint32_t r = v & 255u, g = v >> 8 & 255u, b = v >> 16 & 255u, apart = v >> 24;
+        return k == 3 ? float(4u * (b * b) + apart * apart) : float(r * r + g * g);
+      };
       const float along = ((p[0] * at(0) + p[1] * at(1)) + p[2] * at(2)) + p[3] * at(3);
       out[k] = m ? out[k] + q[size_t(m)] * along : q[0] * along;
     }
@@ -419,33 +451,88 @@ F4 read(const ImageCopy& c, int64_t u, int64_t v, uint32_t bits, int64_t far_u, 
 
 uint32_t fixed(float v) { return (std::bit_cast<uint32_t>(v + 1.f) - 0x3f800000u) << 1; }  // [0, 1] to 2^-24
 
-}  // namespace
-
-C4 image_at(const PlacedPicture& p, const std::array<float, 4>& tint, float px, float py) {
+// What the pixel sees of it, each number up to 255.
+Seen mean_at(const PlacedPicture& p, float px, float py, Weigh how) {
   const auto& w = p.place;
   const auto real = [&](size_t at) { return std::bit_cast<float>(w[at]); };
   const auto wide = [&](size_t at) { return int64_t(uint64_t(w[at + 1]) << 32 | w[at]); };
   const auto gain = [&](size_t at, int64_t by) { return int64_t(int32_t(w[at])) * by; };
   const int64_t x = int64_t(std::floor(px * 256.f + .5f)), y = int64_t(std::floor(py * 256.f + .5f));  // in 256ths
   const uint32_t flags = w[IMAGE_FLAGS], bits = IMAGE_BITS(flags), reads = w[IMAGE_READS];
-  const bool square = flags & IMAGE_SQUARE;
   const float share = real(IMAGE_SHARE);
   int64_t u = ((gain(IMAGE_TURN, x) + gain(IMAGE_TURN + 2, y)) >> 8) + wide(IMAGE_FROM);
   int64_t v = ((gain(IMAGE_TURN + 1, x) + gain(IMAGE_TURN + 3, y)) >> 8) + wide(IMAGE_FROM + 2);
   const int64_t far_u = wide(IMAGE_END), far_v = wide(IMAGE_END + 2);
-  F4 sum{};
+  Seen sum{};
   for (uint32_t k = 0; k < reads; ++k, u += int32_t(w[IMAGE_STEP]), v += int32_t(w[IMAGE_STEP + 1])) {
     const int64_t s = wrapped(u, far_u, IMAGE_WRAP_U(flags)), t = wrapped(v, far_v, IMAGE_WRAP_V(flags));
-    F4 c = read(**p.copies[0], s, t, bits, far_u, far_v, square, real(IMAGE_SHARP), real(IMAGE_SHARP + 1));
+    Seen c = read(**p.copies[0], s, t, bits, far_u, far_v, how, real(IMAGE_SHARP), real(IMAGE_SHARP + 1));
     if (share != 0) {  // half as large, so its coordinates have a bit more below a pixel
-      const F4 b = read(**p.copies[1], s, t, bits + 1, far_u, far_v, square, real(IMAGE_SHARP + 2), real(IMAGE_SHARP + 3));
-      for (size_t i = 0; i < 4; ++i) c[i] = (1.f - share) * c[i] + share * b[i];
+      const Seen b = read(**p.copies[1], s, t, bits + 1, far_u, far_v, how, real(IMAGE_SHARP + 2), real(IMAGE_SHARP + 3));
+      for (size_t i = 0; i < 5; ++i) c[i] = (1.f - share) * c[i] + share * b[i];
     }
     const float counts = k == 0 || k + 1 == reads ? real(IMAGE_LAST) : 1.f;
-    for (size_t i = 0; i < 4; ++i) sum[i] = reads == 1 ? c[i] : sum[i] + counts * c[i];
+    for (size_t i = 0; i < 5; ++i) sum[i] = reads == 1 ? c[i] : sum[i] + counts * c[i];
   }
-  constexpr float kCode = 1.f / 255;
-  for (float& c : sum) c = (reads == 1 ? c : c * real(IMAGE_PER)) * kCode;
+  if (reads != 1)
+    for (float& c : sum) c = c * real(IMAGE_PER);
+  return sum;
+}
+constexpr float kCode = 1.f / 255;
+}  // namespace
+
+std::array<float, 5> image_spread(const PlacedPicture& p, float px, float py) {
+  Seen sum = mean_at(p, px, py, Weigh::Spread);
+  for (size_t i = 0; i < 4; ++i) sum[i] = sum[i] * kCode;
+  sum[3] = (sum[3] * kCode) * .25f, sum[4] = sum[4] * (kCode * kCode);  // by one number: a compiler makes one of two
+  return sum;
+}
+
+TwoStrokes image_two(const PlacedPicture& p, float px, float py) {
+  const auto& w = p.place;
+  const auto wide = [&](size_t at) { return int64_t(uint64_t(w[at + 1]) << 32 | w[at]); };
+  const auto gain = [&](size_t at, int64_t by) { return int64_t(int32_t(w[at])) * by; };
+  const int64_t x = int64_t(std::floor(px * 256.f + .5f)), y = int64_t(std::floor(py * 256.f + .5f));  // in 256ths
+  const uint32_t flags = w[IMAGE_FLAGS], bits = IMAGE_BITS(flags);
+  const int64_t half = int64_t(1) << (bits - 1);
+  const auto from = [&](size_t k, uint32_t wrap) {  // the pixel's middle, where the middle one of its reads is
+    const int64_t first = ((gain(IMAGE_TURN + k, x) + gain(IMAGE_TURN + 2 + k, y)) >> 8) + wide(IMAGE_FROM + 2 * k);
+    const int64_t far = wide(IMAGE_END + 2 * k), at = first + gain(IMAGE_STEP + k, w[IMAGE_READS] >> 1);
+    return std::clamp(wrapped(at, far, wrap), -half, far + half) - half;
+  };
+  const auto part = [&](int64_t at) { return std::bit_cast<float>(uint32_t(at) << (32 - bits) >> 9 | 0x3f800000u) - 1.f; };
+  const int64_t u = from(0, IMAGE_WRAP_U(flags)), v = from(1, IMAGE_WRAP_V(flags));
+  const F4 a = weights(part(u), Weigh::Spread, 1), b = weights(part(v), Weigh::Spread, 1);
+  std::array<std::array<float, 3>, 16> each;
+  std::array<float, 16> counts;
+  float mx = 0, my = 0;
+  for (uint32_t k = 0; k < 16; ++k) {
+    const uint32_t c = (**p.copies[0]).at(int(u >> bits) - 1 + int(k & 3u), int(v >> bits) - 1 + int(k >> 2));
+    each[k] = {float(c & 255u) * kCode, float(c >> 8 & 255u) * kCode, float(c >> 16 & 255u) * kCode};
+    const float q = a[k & 3u] * b[k >> 2];
+    counts[k] = std::min(q * 40.f, 1.f), mx = mx + q * each[k][0], my = my + q * each[k][1];
+  }
+  const auto farthest = [&](float fx, float fy) {
+    uint32_t best = 0;
+    float most = -1;
+    for (uint32_t k = 0; k < 16; ++k) {
+      const float dx = each[k][0] - fx, dy = each[k][1] - fy, far = (dx * dx + dy * dy) * counts[k];
+      if (far > most) most = far, best = k;
+    }
+    return best;
+  };
+  TwoStrokes out;
+  out.first = each[farthest(mx, my)];
+  out.second = each[farthest(out.first[0], out.first[1])];
+  const float dx = out.first[0] - out.second[0], dy = out.first[1] - out.second[1];
+  out.share = std::clamp(((mx - out.second[0]) * dx + (my - out.second[1]) * dy) * reads::inverse((dx * dx + dy * dy) + 0x1p-60f), 0.f, 1.f);
+  return out;
+}
+
+C4 image_at(const PlacedPicture& p, const std::array<float, 4>& tint, float px, float py) {
+  const uint32_t flags = p.place[IMAGE_FLAGS];
+  Seen sum = mean_at(p, px, py, flags & IMAGE_SQUARE ? Weigh::Square : Weigh::Cubic);
+  for (float& c : sum) c = c * kCode;
   float alpha = flags & IMAGE_OPAQUE ? 1.f : std::clamp(sum[3], 0.f, 1.f);
   C4 out;
   for (size_t i = 0; i < 4; ++i) {

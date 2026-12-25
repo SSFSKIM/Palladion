@@ -76,7 +76,9 @@ std::shared_ptr<const Run3> make_run3(BlockArray<Draw3> draws, BlockArray<Hash> 
     r.casts |= d.casts_shadows, r.lit |= scene, r.display |= !scene, r.coloured |= d.color_by.has_value(), r.shaded |= d.shader != nullptr;
     r.images |= !d.maps.empty() || d.lines || d.vertex_colors || (d.color_by && d.color_by->value > schema::SurfaceValue::Z);
     if (d.copied) r.copied = true, r.steps = std::max({r.steps, std::uint32_t(d.copied->below.size()), d.copied->places->steps});
-    if (d.kind == Draw3::Kind::Kernel) {
+    if (d.kind == Draw3::Kind::Shape) {
+      r.sampled = true, r.steps = std::max(r.steps, std::uint32_t(d.shape->at.size()));
+    } else if (d.kind == Draw3::Kind::Kernel) {
       r.formula = true;
       if (d.kernel.leaf_count) r.steps = std::max(r.steps, std::uint32_t(d.kernel.params.size() / d.kernel.leaf_count));
     } else if (r.meshes.empty() || r.meshes.back() != d.mesh) {
@@ -512,6 +514,7 @@ class Integrity {
       if (s.field) field(in, s);
     }
     if (!(f.stroke_reach >= 0 && f.stroke_share >= 0 && f.stroke_share <= 1)) fail(at + ".stroke_reach", "is below 0, or a share outside [0, 1]");
+    if (!(f.torn >= 0 && f.torn <= 1)) fail(at + ".torn", "is outside [0, 1]");
     for (std::size_t k = 0; k < f.form->pieces.size(); ++k) {
       const FormPiece& p = f.form->pieces[k];
       const std::string in = at + ".form.pieces[" + std::to_string(k) + "]";
@@ -531,6 +534,19 @@ class Integrity {
       if (!(l.reach >= 0)) fail(in + ".reach", "is below 0");
       if (!(l.rim_from < l.rim_to) && !(l.rim_from == 0 && l.rim_to == 0)) fail(in + ".rim_to", "is not past `rim_from`");
       stop_list(in + ".stops", l.stops.get());
+    }
+    if (!finite(std::array{f.shadow_reach, f.shadow_softness, f.shadow_lift, f.shadow_spread}) || f.shadow_reach < 0 || f.shadow_softness < 0 || f.shadow_spread < 0) fail(at + ".shadow_reach", "is below 0, or a number that is not finite");
+    for (const FormLight& l : f.lights)
+      if (!(l.shadowed >= 0 && l.shadowed <= 1) || (l.shadowed != 0 && f.casters.empty())) fail(at + ".lights", "shadowed by a share outside [0, 1], or by nothing");
+    for (std::size_t k = 0; k < f.casters.size(); ++k) {
+      const FormCaster& c = f.casters[k];
+      const std::string in = at + ".casters[" + std::to_string(k) + "]";
+      if (!c.form || c.form->pieces.empty()) return fail(in + ".form", "absent or empty");
+      if (!finite(c.place) || !std::isfinite(c.rise) || c.place[0] * c.place[3] == c.place[1] * c.place[2]) fail(in, "a place without an area, or a number that is not finite");
+      if (!(c.alpha > 0 && c.alpha <= 1)) fail(in + ".alpha", "outside (0, 1]");
+      for (const FormPiece& p : c.form->pieces)
+        if (p.shape != FormPiece::Shape::Capsule || !(p.flat > 0) || !finite(p.from) || !finite(p.to) || !(p.from[3] >= 0) || !(p.to[3] >= 0)) fail(in + ".form", "a piece that is no capsule, or whose numbers make none");
+      check(in + ".form", c.form->hash, form_hash(*c.form), "hash");
     }
     check(at + ".form", f.form->hash, form_hash(*f.form), "hash");
     check(at, f.hash, form_use_hash(f), "hash");
@@ -777,8 +793,17 @@ ir::Diagnostics validate_description(const FrameDescription& d, std::uint32_t sh
       if (t.runs[j].first != number) in.fail(rj + ".first", "is not the draws before it");
       for (const Draw3& x : r.draws) {
         const std::string at = "tier1.draws[" + std::to_string(number++) + "]";
-        if (x.kind != Draw3::Kind::Mesh && x.kind != Draw3::Kind::Kernel)
+        if (x.kind != Draw3::Kind::Mesh && x.kind != Draw3::Kind::Kernel && x.kind != Draw3::Kind::Shape)
           in.fail(at + ".geometry", "kind " + std::to_string(unsigned(x.kind)) + " is not a Draw3 kind");
+        if ((x.kind == Draw3::Kind::Shape) != (x.shape != nullptr)) {
+          in.fail(at + ".shape", "is there without its kind, or missing");
+          return out;
+        }
+        const std::size_t moments = x.shape ? x.shape->skinned() ? x.shape->bent.size() : x.shape->samples.size() : 0;
+        const auto held = [&](const Shape::At& a) { return a.from < moments && a.to < moments && a.share >= 0 && a.share <= 1; };
+        if (x.shape && (x.shape->at.empty() || !held(x.shape->middle) || !std::ranges::all_of(x.shape->at, held))) in.fail(at + ".shape", "stands at no sample it has");
+        if (x.shape && (x.shape->skinned() == x.shape->skin.is_zero() || (x.shape->skinned() && !x.shape->samples.empty()))) in.fail(at + ".shape", "a rig bends it without a skin, or a skin has samples");
+        if (x.shape && !std::ranges::all_of(x.shape->bent, [&](const auto& b) { return b && b->size() == x.shape->bent[0]->size(); })) in.fail(at + ".shape", "is bent by nothing, or by other numbers at one step than at another");
         if (x.copied && (!x.copied->places || !x.copied->places->ask->placing || x.copied->below.empty()))
           in.fail(at + ".copied", "copies without places");
         for (const Pose& p : x.model)
@@ -789,7 +814,7 @@ ir::Diagnostics validate_description(const FrameDescription& d, std::uint32_t sh
       in.check(rj, r.hash, made->hash, "hash");
       if (r.leaves != made->leaves) in.fail(rj + ".leaves", "are not its draws' hashes, or its pieces not theirs");
       if (r.opaque != made->opaque || r.steps != made->steps || r.meshes != made->meshes || r.casts != made->casts ||
-          r.lit != made->lit || r.display != made->display || r.formula != made->formula ||
+          r.lit != made->lit || r.display != made->display || r.formula != made->formula || r.sampled != made->sampled ||
           r.coloured != made->coloured || r.images != made->images || r.shaded != made->shaded || r.copied != made->copied || r.reach != made->reach)
         in.fail(rj, "what it says of its draws is not theirs");
     }
@@ -905,7 +930,9 @@ ir::Diagnostics validate_description(const FrameDescription& d, std::uint32_t sh
     count.fail("overlay.steps", std::to_string(n) + " bit-identical entries; store them once (one frame has one encoding)");
   if (d.view && d.scene3 && steps_whole)
     in.check("digest", d.digest, sections_digest(d.view->hash, d.scene3->hash, steps, nullptr, d.view->look, d.effects, d.world, d.finish.get(), d.above_white), "sections digest");
-  if (out.items().empty()) {  // else the snapshot would read what is absent or misnamed
+  // No snapshot holds what is newer than it in 3D (bridge.cpp).
+  const bool held = !d.scene3 || std::ranges::none_of(d.scene3->runs, [](const Scene3::Placed& p) { return p.run->sampled || p.run->copied || p.run->images; });
+  if (out.items().empty() && held) {  // else the snapshot would read what is absent or misnamed
     FrameDescription bare = d;  // a snapshot has no pictures yet: a colour of each one's own stands for it
     const auto plain = [](std::shared_ptr<const OverlayStep>& step) {
       if (std::none_of(step->draws.begin(), step->draws.end(), [](const Draw2* x) { return needs_pictures(*x) || x->rest; })) return;

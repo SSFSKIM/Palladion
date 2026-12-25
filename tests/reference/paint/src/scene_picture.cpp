@@ -1080,6 +1080,16 @@ struct Maker {
       case S::BlendMode::Overlay: return Blend::Overlay;
       case S::BlendMode::SoftLight: return Blend::SoftLight;
       case S::BlendMode::Atop: return Blend::Atop;
+      case S::BlendMode::ColorDodge: return Blend::ColorDodge;
+      case S::BlendMode::ColorBurn: return Blend::ColorBurn;
+      case S::BlendMode::HardLight: return Blend::HardLight;
+      case S::BlendMode::Difference: return Blend::Difference;
+      case S::BlendMode::Exclusion: return Blend::Exclusion;
+      case S::BlendMode::Hue: return Blend::Hue;
+      case S::BlendMode::Saturation: return Blend::Saturation;
+      case S::BlendMode::Color: return Blend::Color;
+      case S::BlendMode::Luminosity: return Blend::Luminosity;
+      case S::BlendMode::PlusLighter: return Blend::PlusLighter;
     }
     throw Refused("a blend mode without a name");
   }

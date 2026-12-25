@@ -14,7 +14,7 @@ import numpy as np
 from palladion import expr as X
 from palladion.core import Group as GroupNode
 from palladion.core import PLACING, LinearPath, Path
-from palladion.core.linear import AT_REST, outline_columns
+from palladion.core.linear import AT_REST, moving, outline_columns
 from palladion.ir import schema_fb as fb
 from palladion.mobject.frame import add
 from palladion.mobject.handle import Mobject
@@ -25,8 +25,9 @@ from palladion.mobject.picture import ImageMobject
 from palladion.mobject.values import fold
 from palladion.mobject.vmobject import VMobject
 
-from .bend import Bendable, widths_cut
+from .bend import Bendable, cubics, widths_cut
 from .chain import Chain, outline
+from .net import FULL
 from .reads import NONE3, both, leaves_of, now, otherwise
 from .sheet import ANY
 from .skeleton import SIDES
@@ -181,6 +182,37 @@ def outline_of(path: VMobject) -> tuple[np.ndarray, np.ndarray]:
     return np.asarray(path.node.verbs), np.asarray(path.node.points, float).reshape(-1, 2)
 
 
+def all_along(verbs, points) -> np.ndarray:
+    """Places all along an outline, eight to each of its curves."""
+    t = np.linspace(0, 1, 9)[:, None]
+    by = np.stack([(1 - t) ** 3, 3 * t * (1 - t) ** 2, 3 * t * t * (1 - t), t ** 3])
+    return np.concatenate([np.einsum("ktj,nkd->ntd", by, c).reshape(-1, 2) for c, _ in cubics(verbs, points)] or [np.zeros((0, 2))])
+
+
+def half_stroke(path: VMobject, widths) -> float:
+    """How far the stroke of a path goes to either side of it, in units of the scene, `widths` its widths at its points if they differ; 0 where
+    it has none, or one whose width follows a value."""
+    node = path.node
+    wide, seen = fold(node.base("stroke_width")), fold(node.base("stroke_opacity"))
+    if isinstance(wide, X.Expr) or not isinstance(seen, X.Expr) and seen <= 0:
+        return 0.0
+    return .5 * float(wide) * (1.0 if widths is None else float(np.max(widths, initial=0.0)))
+
+
+def edge_of(path: VMobject, M: np.ndarray, t: np.ndarray) -> np.ndarray | None:
+    """Where the pixels of a picture begin to be whole, for its outline goes a little away from what is painted; None of what is no picture. `M`,
+    `t`: the map from its own coordinates."""
+    use = path.node.fill_paint
+    if not isinstance(path, ImageMobject) or use is None or not isinstance(use.place, tuple):
+        return None
+    whole = np.pad(use.node.pixels[:, :, 3] >= FULL * 255, 1)
+    inner = whole[1:-1, 1:-1] & ~(whole[:-2, 1:-1] & whole[2:, 1:-1] & whole[1:-1, :-2] & whole[1:-1, 2:])
+    y, x = np.nonzero(inner)
+    h, w = inner.shape
+    at = np.c_[(x + .5) / w, 1 - (y + .5) / h] @ np.reshape(use.place[:4], (2, 2)) + use.place[4:]
+    return at[::max(1, len(at) // 4000)] @ M.T + t if len(at) else None
+
+
 def map_of(part: Mobject, top, own: bool = True, number: Callable | None = None) -> tuple[np.ndarray, np.ndarray]:
     """From a part's own coordinates to those of the owner `top` it is in; not `own`: from those of what holds it. `number`: how the
     values are read that a part has of its own."""
@@ -282,13 +314,12 @@ def bend(path: VMobject, by: Bent, shape: Bendable, columns: np.ndarray, values:
     if type(node) is Path:
         _light_stays(node)
         if node.widths is not None:
-            node.widths = widths_cut(node.verbs, np.asarray(node.points, float).reshape(-1, 2), node.widths, shape.pieces)
+            node.widths = widths_cut(node.verbs, np.asarray(node.points, float).reshape(-1, 2), node.widths, shape)
         for name in ("verbs", "points"):
             node.__dict__.pop(name, None)
         node.__class__ = LinearPath
     terms = [(outline_columns((shape.points - by.t) @ Mi.T), AT_REST)]
-    if len(values):
-        terms.append((np.asarray(columns, dtype=np.float32), list(values)))
+    terms += moving(columns, values)
     made = LinearPath(shape.verbs, terms, pieces=shape.pieces)
     for name in _OUTLINE:
         put(node, name, getattr(made, name))

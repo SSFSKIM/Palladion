@@ -25,13 +25,14 @@ def _script():
     return None if state is None or state._scene() is None else state
 
 
-def now(values, what: str) -> np.ndarray:
-    """Expressions as numbers: at the line of the script that asks, else as the film begins."""
+def now(values, what: str, later: float = 0.0) -> np.ndarray:
+    """Expressions as numbers: at the line of the script that asks, else as the film begins. `later`: what goes by the time is so many seconds on."""
     from palladion.ir.diagnostics import DiagnosticError
     from palladion.timeline.script_state import CODE, _ValueUnknown
 
     state = _script()
     ev = _reader()(what, state)
+    ev.later = later
     a = np.asarray(values, dtype=object)
     try:
         with np.errstate(all="ignore"):
@@ -80,11 +81,13 @@ def _reader():
             self.state = state
 
         instead: Mapping = {}
+        later = 0.0
 
         def value(self, e, frame):
             if self.state is None and e.op in (X.Op.Time, X.SINCE):  # nothing has begun yet
-                return np.float64(self.instead.get("time", 0.0))
-            return super().value(e, frame)
+                return np.float64(self.instead.get("time", self.later))
+            v = super().value(e, frame)
+            return v + self.later if e.op == X.Op.Time else v
 
         def _read(self, target, frame):
             if target in self.instead:
@@ -93,6 +96,11 @@ def _reader():
                 return np.float64(target.node._at_rest[target.component])
             if target.channel == "property":
                 return super()._read(target, frame)
+            if target.channel == "rig_number":  # what a solid figure's rig says of a part of it (`figures.stage`)
+                said = self.__dict__.setdefault("rigs", {})
+                if (of := (id(target.node), target.component // 13)) not in said:
+                    said[of] = target.node._figure()._numbers_now(of[1])
+                return np.float64(said[of][target.component % 13])
             from palladion.mobject.plain_reads import _box_component
             from palladion.timeline.settled import _world
 
@@ -125,6 +133,19 @@ def write(node, prop: str, value) -> None:
         node._follows = True
     for n in both(node):
         setattr(n, prop, value)
+
+
+def held(kept: ValueTracker, comes: ValueTracker):
+    """What `hold` has `comes` come to, one value for all of a frame's exposure: for what is there or is not."""
+    # A film's first frame is where a step begins and is not stepped to: there it is what it comes to.
+    return X.where(kept.node.read("value", 1) > .5, kept.node.read("value", 0), comes.node.read("value", 0))
+
+
+def hold(kept: ValueTracker, comes: ValueTracker, value) -> None:
+    from palladion.timeline.stepped import Stepped
+
+    write(comes.node, "value", (value, 0.0))
+    kept.node._stepped = Stepped(lambda dt, n=kept.node, of=comes.node: [(n, lambda _: (of.read("value", 0), 1.0))], hold=True)
 
 
 def by_itself(value, at_rest: float) -> ValueTracker:

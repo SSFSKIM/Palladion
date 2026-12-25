@@ -168,7 +168,8 @@ Movers movers(const scene::FrameDescription& d, std::uint32_t step) {
         if (scene::rows_move(w) || by_place) out.any = out.copies = true;
         continue;
       }
-      const bool by_shape = w.kind == scene::Draw3::Kind::Kernel && w.kernel.params.size() > w.kernel.leaf_count;
+      const bool by_shape = (w.kind == scene::Draw3::Kind::Kernel && w.kernel.params.size() > w.kernel.leaf_count) ||
+                            (w.kind == scene::Draw3::Kind::Shape && w.shape->at.size() > 1);
       if (by_shape) out.shapes.push_back(first + k);
       else if (by_place) out.draws.push_back(first + k);
       out.any |= by_place || by_shape;

@@ -43,6 +43,140 @@ table MeshData {
   tangents:[double] (id: 7);
 }
 
+/// What holds at every moment of a mesh whose points are given anew at each (package.fbs SampledMesh): its triangles, and
+/// what lies on them. A triangle names three vertices, and a vertex a point: two vertices of one point, on the two sides of
+/// a crease or of a seam in the coordinates, always lie in one place. Points and triangles stand in the order in which
+/// they are drawn best, and `numbers` has the author's.
+table ShapeMesh {
+  points:uint (id: 0);          // how many
+  indices:[uint] (id: 1);       // three vertices per triangle, counter-clockwise from the front
+  vertices:[uint] (id: 2);      // per vertex its point; empty: vertex k is point k
+  /// Per vertex a number below how many vertices there are: those with one number share a normal, the mean over all of
+  /// their triangles, each by its angle there. Empty: each vertex has its own triangles'. Unread where the points have
+  /// normals.
+  shares:[uint] (id: 3);
+  numbers:[uint] (id: 4);       // per point the author's number of it, unique; empty: the same
+  uvs:[float] (id: 5);          // u, v per vertex, or empty
+  colors:[float] (id: 6);       // MeshData's
+}
+
+/// A figure's rig (package.fbs Rig): steps over one row of binary64. First the numbers that are known, then the inputs as they
+/// are at rest, then what each step gives, one after another. So a place in the row names a number of any of the three.
+table RigProgram {
+  numbers:[double] (id: 0);     // the known ones, then an input each
+  inputs:[string] (id: 1);      // the inputs' names, for messages; unique
+  steps:[RigStep] (id: 2);
+  /// The steps' operands in turn: where in the row each begins, before what its step gives. With the top bit it is one number
+  /// for all that an elementwise step gives.
+  args:[uint] (id: 3);
+  curves:[RigCurve] (id: 4);
+  outputs:[uint] (id: 5);       // the places of the numbers that a ReadChannel.RigNumber may read
+  parts:[RigPart] (id: 6);      // what bends each SkinnedMesh
+}
+/// eval/rig.h has the steps and what each means: below 256 `op` is an ExprOp over `count` numbers at once, from there on one of
+/// RigOp's, over turns (nine numbers, column after column) and matrices (twelve, their place last). `how`: which of its kinds.
+struct RigStep { op:ushort; how:ushort; count:uint; }
+/// A curve through keys: from key i to the next it is held (0), straight (1), or the cubic of four points (2).
+table RigCurve {
+  x:[double] (id: 0);           // rising
+  y:[double] (id: 1);
+  ways:[ubyte] (id: 2);         // one less than there are keys
+  cubics:[double] (id: 3);      // eight for each of `ways`: x and y of its four points
+  before:double (id: 4);        // its slope before the first key and after the last
+  after:double (id: 5);
+}
+/// What a skin takes of the row.
+table RigPart {
+  joints:[uint] (id: 0);        // where each joint's matrix begins: from its rest to where it is
+  numbers:[uint] (id: 1);       // the places of the other numbers that its stages take, which name them by their place here
+}
+
+/// What bends a mesh (package.fbs SkinnedMesh), the same in every scene: its points at rest, in the figure's own space, and
+/// the stages that they go through, in this order.
+table SkinData {
+  rest:[float] (id: 0);         // x, y, z
+  stages:[SkinStage] (id: 1);
+  /// The box of the points at rest that each joint pulls, low then high, as large as shape keys can make it. With `margin`, by
+  /// which the other stages can carry a point out of what the joints make of it (a lattice's part is in its numbers), they
+  /// never say too little: what is culled and what casts a shadow believes them.
+  boxes:[float] (id: 2);
+  margin:float (id: 3);
+}
+/// One of these.
+table SkinStage {
+  keys:SkinKeys (id: 0);
+  joints:SkinJoints (id: 1);
+  lattice:SkinLattice (id: 2);
+  smooth:SkinSmooth (id: 3);
+  thickness:SkinThickness (id: 4);
+  shares:SkinShares (id: 5);
+  divide:SkinDivide (id: 6);
+}
+/// Shape keys: each carries some points by its moves times its number.
+table SkinKeys {
+  first:uint (id: 0);           // of the part's numbers, the first key's; the others' follow
+  begins:[uint] (id: 1);        // where each key's points begin, and at the end how many there are in all
+  points:[uint] (id: 2);        // ascending within a key
+  moves:[float] (id: 3);        // x, y, z each
+}
+/// Each point goes where its joints carry it, by their shares. One that nothing pulls stays.
+table SkinJoints {
+  begins:[uint] (id: 0);        // where each point's pulls begin, and at the end how many there are in all
+  pulls:[SkinPull] (id: 1);
+  /// The joints of a bone that bends follow one another, one more than it has pieces. Which two of them a point lies between
+  /// goes by where it is along the bone when it comes here.
+  bends:[SkinBend] (id: 2);
+  turns:bool (id: 3);           // the joints' turns are mixed as turns (dual quaternions), which keeps an elbow's thickness, not their matrices
+}
+struct SkinPull { of:uint; share:float; }          // a joint, or with the top bit one of `bends`; a point's shares make 1
+struct SkinBend { first:uint; pieces:uint; along_x:float; along_y:float; along_z:float; from:float; }  // along . point + from: 0 at its head, 1 at its tail
+/// A block of points that the whole mesh is carried by, as uniform cubic B-splines.
+table SkinLattice {
+  u:uint (id: 0);
+  v:uint (id: 1);
+  w:uint (id: 2);
+  low:Vec3 (id: 3);             // its first and last point at rest, in its own space
+  high:Vec3 (id: 4);
+  first:uint (id: 5);           // of the part's numbers: twelve from the lattice's space, twelve to it, then each point's move there, u fastest
+  strength:float = 1.0 (id: 6);
+}
+/// Bends that joints crumple made smooth again: the points go toward their neighbours' mean, `rounds` times, and then what the
+/// same had taken away at rest is put back, in the frame of the edges that meet at each corner.
+table SkinSmooth {
+  rounds:uint (id: 0);
+  begins:[uint] (id: 1);        // of each point's neighbours, and at the end how many there are in all
+  near:[uint] (id: 2);
+  factor:[float] (id: 3);       // a point's step to its neighbours' mean, each round
+  corners:[uint] (id: 4);       // likewise of each point's corners
+  fan:[uint] (id: 5);           // a corner's point before it and its point after it, in their face
+  kept:[float] (id: 6);         // what was taken away there, x, y, z in its frame
+  scale:float = 1.0 (id: 7);
+}
+/// A second layer of the same points, in reverse and a way off along their normals: twice as many points come out.
+table SkinThickness {
+  sizes:[uint] (id: 0);         // of each face, how many corners
+  corners:[uint] (id: 1);       // the faces' points in turn
+  by:[float] (id: 2);           // how far each point's second is below it
+}
+/// Other points in place of these: each is some of them, by their shares.
+table SkinShares {
+  begins:[uint] (id: 0);        // where each new point's begin, and at the end how many there are in all
+  of:[uint] (id: 1);
+  share:[float] (id: 2);        // a point's make 1
+}
+/// The surface that the faces go to (Catmull and Clark), at its points after `levels` divisions; the last stage where there is one. What
+/// divides them is worked out when a package is opened (eval/divide.h): a SkinnedMesh of this skin names no mesh and takes a slot's faces.
+/// An edge at which not two faces lie stays one.
+table SkinDivide {
+  levels:uint (id: 0);          // 1 to 6
+  sizes:[uint] (id: 1);         // of each face, how many corners
+  corners:[uint] (id: 2);       // the faces' points in turn, counter-clockwise from the front
+  edges:[uint] (id: 3);         // those that are sharp, two points each
+  sharp:[float] (id: 4);        // for how many divisions; over 6 for good
+  uvs:[float] (id: 5);          // u, v for each corner, or empty; straight across a face
+  slots:[uint] (id: 6);         // where each slot's faces begin, and at the end how many there are in all; empty: one slot
+}
+
 /// An image, decoded where it was imported: 8 bits of sRGB-encoded red, green and blue and of straight alpha per pixel,
 /// rows from the top, without padding. Where a SurfaceMap that is no colour uses it, its bytes are numbers from 0 to 1.
 /// Or a picture of numbers, which nothing shows as colours: `channels` (1 to 4) a pixel in the same order, a number n
