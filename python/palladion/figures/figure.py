@@ -335,7 +335,7 @@ class _Hand:
                 M = M @ R[b]
                 at = at + M @ (v - u)
             tips[f] = at
-        a = (tips["thumb"] + tips["index"]) / 2 if which == "pinch" else (tips["index"] + tips["middle"]) / 2 + .008 * self.palm
+        a = (tips["thumb"] + tips["index"]) / 2 - .010 * self.along + .004 * self.palm if which == "pinch" else (tips["index"] + tips["middle"]) / 2 + .008 * self.palm
         return self.frame.T @ (a - self.wrist)
 
     def turns(self, how):

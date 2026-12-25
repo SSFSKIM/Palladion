@@ -59,7 +59,7 @@ HANDS: dict[str, dict] = {
     "open": dict(index=(-.12, .05, .03), middle=(-.08, .05, .03), ring=(-.08, .06, .04), pinky=(-.10, .08, .05), thumb=(-.25, -.05, -.05), spread=.16),
     "fist": dict(index=(1.35, 1.55, .95), middle=(1.40, 1.60, .95), ring=(1.42, 1.60, .95), pinky=(1.42, 1.55, .95), thumb=(.75, .55, .75), spread=-.02),
     "point": dict(index=(.02, .05, .04), middle=(1.25, 1.50, .9), ring=(1.35, 1.55, .9), pinky=(1.38, 1.50, .9), thumb=(.65, .45, .55), spread=0.0),
-    "pinch": dict(index=(.58, .72, .40), middle=(.55, .62, .35), ring=(.50, .55, .32), pinky=(.42, .50, .30), thumb=(.62, .25, .45), spread=.03),
+    "pinch": dict(index=(.55, .68, .53), middle=(.66, .78, .42), ring=(.62, .72, .40), pinky=(.52, .62, .35), thumb=(.70, .10, 0), spread=.02),
     "hold": dict(index=(.62, .78, .45), middle=(.70, .82, .48), ring=(.74, .85, .50), pinky=(.76, .85, .50), thumb=(.70, .20, .35), spread=.02),
 }
 
