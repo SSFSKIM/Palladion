@@ -271,6 +271,7 @@ class Body:
         self.evenodd = [bool(getattr(n, "fill_rule", 0)) for n in self.nodes]
         self.owns: dict = {}
         self.ups: dict = {}
+        self.cast: dict = {}  # `limbs` by the order of painting
         self.turned: dict = {}
 
     @functools.cached_property
@@ -322,16 +323,18 @@ class Body:
             self.owns[k] = own, np.rint((z - low) / (high - low) * 65535).astype(np.uint16), low, high
         return self.owns[k]
 
-    @functools.cached_property
-    def limbs(self) -> list[list]:
+    def limbs(self, order: tuple) -> list[list]:
         """For each shape the capsules that throw its shadow, over the drawing as it was lit: (x, y, height, radius) at both
         ends. They lie on the forms of what was drawn before, at the highest within the shape's thickness (a neck goes over the
         collar, and not down to where the coat ends), and are as high as the shape's own swell. None has what is as thin as a line, nor, unless it was
         named, what lies by itself on what was drawn before it: a cheek, a spot, a fold."""
-        out, below = [], np.zeros((self.grid.rows, self.grid.cols), bool)
+        if (known := self.cast.get(order)) is not None:
+            return known
+        out, below = [[] for _ in self.lines], np.zeros((self.grid.rows, self.grid.cols), bool)
         ids, top = [of for of, _ in self.objects], self.whole.astype(np.float64)
         x, y = self.grid.middles()
-        for k, (lines, evenodd, filled, (of, named)) in enumerate(zip(self.lines, self.evenodd, self.filled, self.objects)):
+        for k in order:
+            lines, evenodd, filled, (of, named) = self.lines[k], self.evenodd[k], self.filled[k], self.objects[k]
             ways = []
             if filled and lines:
                 inside = self.grid.inside(lines, evenodd)
@@ -345,11 +348,12 @@ class Body:
                     else:
                         floor = F.held(self.grid, top, thick)
             on = lambda a, b: F.DEPTH * max(float(self.grid.seen(floor, np.array(a), np.array(b))), 0)  # noqa: E731, B023
-            out.append([[(a, b, on(a, b) + max(SHADOW_STANDS * h - r, SHADOW_LIES * r), r) for a, b, r, h in way] for way in ways])
+            out[k] = [[(a, b, on(a, b) + max(SHADOW_STANDS * h - r, SHADOW_LIES * r), r) for a, b, r, h in way] for way in ways]
             if filled and lines:
                 below |= inside
                 own, z, low, high = self.own(k)
                 top = np.where(inside, own.seen(low + z * ((high - low) / 65535), x[None, :], y[:, None]), top)
+        self.cast[order] = out
         return out
 
     @functools.cached_property
@@ -455,8 +459,6 @@ def _light(lamp, name: str, border: tuple, said: Light, grain: float) -> FormLig
         stops.append(s)
     out = FormLight(lamp._lamp, StopList(*stops), ends=_ENDS, cut=cut, grain=grain, on_base=F.ON_BASE[name] if color is None else None)
     out.at, out.softness, out.gain = at - said.more.value, soft * said.edge.value, gain
-    if not lamp.far and said.shades():
-        out.shadowed = said.shadow.value
     return out
 
 
@@ -601,26 +603,50 @@ def _cast(nodes: list) -> None:
     figures: dict = {}
     for node in nodes:
         lit = node.lit
-        if lit.body.filled[lit.k] and lit.said.shades():
+        if lit.body.filled[lit.k] and lit.body.drawn and lit.said.shades() and any(not lamp.far for lamp in lit.lamps):
             figures.setdefault((id(lit.body), id(lit.figure)), []).append(node)
     for parts in figures.values():
         body = parts[0].lit.body
         z = [n.base("z_index") for n in parts]
+        if any(n.clips("z_index") or isinstance(v, Expr) for n, v in zip(parts, z)):
+            warnings.warn("set_light: a part of a lit drawing comes to lie over or under another later on (z_index), and their shadows "
+                          "on one another go by how they lie at first: leave them out, `shadow=0`, or light that part by itself", stacklevel=2)
         parts = [n for _, n in sorted(zip(z, parts), key=lambda p: (0 if isinstance(p[0], Expr) else float(p[0]), p[1].lit.k))]
-        thrown = []  # by what has been met so far, from the front: the node, its object and its form
-        objects = [body.objects[n.lit.k][0] for n in parts]
+        limbs = body.limbs(tuple(n.lit.k for n in parts))
+        thrown = []  # by what has been met so far, from the front: the node, its object, its form, how thick it is, its box, and what moves it
         for i, node in reversed(list(enumerate(parts))):
             k, inner = node.lit.k, _paint._inverse(node.lit.now(node))
             size, own = abs(inner[0] * inner[3] - inner[1] * inner[2]) ** .5, body.objects[k][0]
-            others = [(caster, thick) for of, caster, thick in thrown if of != own]
+            p, moved = np.vstack(body.lines[k]) if body.lines[k] else None, _moved(node)
+            box = None if p is None else (p.min(0), p.max(0))
+            others = [(caster, thick) for of, caster, thick, at, by in thrown
+                      if of != own and (by != moved or box is None or _near(box, at, (SHADOW_REACH + 1) * thick))]
             if others:
                 paint, reach = node.fill_paint.node, SHADOW_REACH * max(thick for _, thick in others) * size
                 paint.casters, paint.shadow = tuple(c for c, _ in others), (reach, reach * SHADOW_SOFT, reach * SHADOW_LIFT, SHADOW_SPREAD)
-            if any(of != own for of in objects[:i]) and (ways := body.limbs[k]):  # something lies under it
+                for light in (c for c in paint.children if isinstance(c, FormLight)):
+                    if any(light.lamp is lamp._lamp and not lamp.far for lamp in node.lit.lamps):
+                        light.shadowed = node.lit.said.shadow.value
+            if any(body.objects[n.lit.k][0] != own for n in parts[:i]) and (ways := limbs[k]):  # something lies under it
                 a, b, c, d, e, f = inner
                 marks = [(a * x + c * y + e, b * x + d * y + f, z * size, r * size) for way in ways for x, y, z, r in way]
                 node.add(form := FormNode([FormPiece("capsule", (2 * m, 2 * m + 1), flat=F.DEPTH) for m in range(len(ways))], marks))
-                thrown.append((own, FormCaster(node, form), max(r for way in ways for *_, r in way)))
+                thrown.append((own, FormCaster(node, form, filled=True), max(r for way in ways for *_, r in way), box, moved))
+
+
+def _moved(node) -> tuple:
+    """The nodes from it upwards that move, turn or grow: what these are the same of stays where it is beside one another."""
+    out = []
+    while node is not None:
+        if any(node.clips(p) or any(isinstance(v, Expr) for v in np.atleast_1d(np.asarray(node.base(p), object)))
+               for p in ("translation", "rotation", "scale")) or isinstance(node, Path) and isinstance(node.points, tuple):
+            out.append(id(node))
+        node = node.parent
+    return tuple(out)
+
+
+def _near(a: tuple, b: tuple, far: float) -> bool:
+    return bool((np.maximum(a[0] - b[1], b[0] - a[1]) < far).all())
 
 
 def _now(node) -> tuple:

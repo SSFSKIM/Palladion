@@ -253,7 +253,7 @@ def test_the_parts_of_a_drawing_take_the_lamp_from_one_another() -> None:
         return sorted(p.CastersLength() for p in paints), max(p.ShadowReach() for p in paints)
 
     figure = drawn().set_light(*lamps, shadow=.9)
-    limbs = figure[0].node.lit.body.limbs
+    limbs = figure[0].node.lit.body.limbs((0, 1, 2, 3))
     assert [bool(v) for v in limbs] == [True, False, True, True]  # the spot lies on the body: it is a marking
     assert all(z > 0 for way in limbs[2] for _, _, z, _ in way)  # they stand on the drawing's swell
     counts, reach = cast(figure)
@@ -266,6 +266,20 @@ def test_the_parts_of_a_drawing_take_the_lamp_from_one_another() -> None:
     assert cast(figure.set_light(*lamps, shadow=0)) == ([0, 0, 0, 0], 0)
     with pytest.raises(ValueError, match="is none"):
         figure.set_light(*lamps, shadow=1, casts=[P.Circle()])
+
+    assert cast(drawn().set_light(lamps[1])) == ([0, 0, 0, 0], 0)  # a lamp far away throws none
+    far = P.VGroup(*(P.Circle(.2, fill_opacity=1).shift(3*k*P.RIGHT) for k in range(4)))
+    assert cast(far.set_light(*lamps))[0] == [0, 0, 0, 0]  # out of one another's reach
+    back = drawn()
+    back[1].set_z_index(1), back[0].set_z_index(-1)
+    assert cast(back.set_light(*lamps))[0] == [0, 0, 2, 2]  # as painted, not as listed
+    late, scene = drawn().set_light(*lamps, shadow=0), P.Scene()
+    scene.add(late)
+    scene.play(late.light.shadow.animate.set_value(.9))
+    assert any(n.PropertiesLength() for n in written(scene)[fb.NodeKind.FormLight])
+    t = P.Tracker(1.0)
+    dots = [P.ParametricFunction(lambda u, k=k: (k + t*np.cos(u), t*np.sin(u), 0), t_range=(0, 6.28, .5), fill_opacity=1) for k in (0, 1)]
+    cast(P.VGroup(*dots).set_light(*lamps, form=P.Form(P.Ball((0, 0, 0), 1))))  # no outline to find a body in
 
 
 def spread(h) -> np.ndarray:

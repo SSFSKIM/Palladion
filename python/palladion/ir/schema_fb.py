@@ -4223,8 +4223,15 @@ class FormCaster(object):
             return self._tab.Get(flatbuffers.number_types.Float64Flags, o + self._tab.Pos)
         return 0.0
 
+    # FormCaster
+    def Filled(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(10))
+        if o != 0:
+            return bool(self._tab.Get(flatbuffers.number_types.BoolFlags, o + self._tab.Pos))
+        return False
+
 def FormCasterStart(builder):
-    builder.StartObject(3)
+    builder.StartObject(4)
 
 def FormCasterAddNode(builder, node):
     builder.PrependUint32Slot(0, node, 4294967295)
@@ -4234,6 +4241,9 @@ def FormCasterAddForm(builder, form):
 
 def FormCasterAddRaise(builder, raise_):
     builder.PrependFloat64Slot(2, raise_, 0.0)
+
+def FormCasterAddFilled(builder, filled):
+    builder.PrependBoolSlot(3, filled, 0)
 
 def FormCasterEnd(builder):
     return builder.EndObject()
