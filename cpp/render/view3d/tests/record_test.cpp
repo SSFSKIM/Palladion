@@ -688,8 +688,13 @@ TEST(View3dRecord, TailSortFollowsTheDeviceWithinTheSamePreset) {
       ASSERT_EQ(before->runnable.size(), 1u);
       ASSERT_EQ(after->runnable.size(), 1u);
       const std::string opaque = id + ".opaque";
-      EXPECT_EQ(before->runnable.front().second, (std::vector<std::string>{opaque, id}));
-      EXPECT_EQ(after->runnable.front().second, (std::vector<std::string>{opaque, id, id + other}));
+      const auto members = [&](std::vector<std::string> last) {
+        std::vector<std::string> all{opaque};
+        if (vulkan) all.insert(all.end(), {opaque + ".air", id + ".air"});
+        return all.insert(all.end(), last.begin(), last.end()), all;
+      };
+      EXPECT_EQ(before->runnable.front().second, members({id}));
+      EXPECT_EQ(after->runnable.front().second, members({id, id + other}));
       // One list member by default, so one set of its pipelines is warmed: parallel on Vulkan, serial on Apple.
       const auto serial = "view3d.tail0", parallel = "view3d.tail.parallel32";
       EXPECT_EQ(tail32_label(*base, id), vulkan ? parallel : serial);
