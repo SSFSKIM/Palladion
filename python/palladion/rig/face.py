@@ -139,6 +139,11 @@ EXPRESSIONS: dict[str, dict] = {
 #: How wide a mouth is that is seen from the side, against its height as from the front; how far past its far end at rest it can go, round the
 #: edge of the face; and how far back the lower jaw goes as it goes down.
 FROM_ASIDE, ROUND, BACK = .75, .12, .25
+#: How much of the way that the lower lip goes down the chin goes too.
+SWINGS = .5
+#: Seen from the side: how nearly the lower lip goes straight from the corner of the mouth to the front of the jaw, and how high the upper lip can go, in
+#: halves of a mouth's width.
+WEDGE, RISES = .6, .5
 #: How far at the front of an eye that is seen from the side its iris stands, in halves of the eye.
 AHEAD = .5
 #: How far an iris goes across its eye when `look` is 1, in halves of that.
@@ -454,6 +459,7 @@ class Features:
         def on(p, more=off, cut=cut) -> np.ndarray:
             p = np.array(p, float)[cut]
             if way:
+                p[:, 1] = np.where(p[:, 1] > 0, RISES * np.tanh(p[:, 1] / RISES), p[:, 1])  # the nose is over it
                 past = np.maximum(way * p[:, 0] - 1, 0)
                 p[:, 0] -= way * (past - ROUND * np.tanh(past / ROUND))
             p = at + p * size + more
@@ -462,19 +468,44 @@ class Features:
                 p[:, 0] -= way * (BACK * np.maximum(at[1] - .3 * high - p[:, 1], 0) + ROUND * size[0] * low * far)
             return p
 
+        front, corner = (0, -1) if way < 0 else (-1, 0)
+        edge = float(own[front, 0])
+
         def lips(s) -> dict:
             upper = on(s["upper"])
             lower = on(s["lower"]) if "lower" in s else upper
+            if aside and "lower" in s:  # a jaw that swings opens a wedge, and no bow
+                a, b = lower[corner], lower[front]
+                t = np.clip((lower[:, 0] - a[0]) / (b[0] - a[0]), 0, 1)
+                lower[:, 1] += WEDGE * (a[1] + (b[1] - a[1]) * t ** .8 - lower[:, 1])
             return {"upper": upper, "lower": lower, "teeth": on(s["teeth"]) if "teeth" in s else upper, "tongue": on(s["tongue"]) if "tongue" in s else lower,
                     "bite": on(s["bite"], off[_FIVE[aside]], five) if "bite" in s else ((upper + lower) / 2)[_WITHIN[aside]],
                     "chin": lower[len(lower) // 2] + np.array([(-.40, -.52), (0, -.36), (.40, -.52)]) * size, "s": s}
 
         made = {n: lips(s) for n, s in shapes.items()}
-        self._jaw = {n: float(max(0.0, -.55 - np.array(s["lower"])[:, 1].min()) * .36 * high) for n, s in shapes.items() if "lower" in s}
+        self._jaw = {n: float(max(0.0, -.55 - np.array(s["lower"])[:, 1].min()) * SWINGS * high) for n, s in shapes.items() if "lower" in s}
         part, self._open = "mouth", {n for n, s in shapes.items() if "lower" in s}
         self._size[part] = np.array([high, high])
         press = lambda w, cut=cut: np.array(w)[cut] * thick  # noqa: E731
-        self._add("mouth inside", part, lambda s: between(s["upper"], s["lower"]), made, ink.mouth)
+
+        def ends(s) -> tuple:
+            """Seen from the side: the front of the open mouth, the two places by which that goes in between the lips, and the way each lip goes round
+            to the edge of the face, the upper one and the lower."""
+            u, l = s["upper"][front], s["lower"][front]
+            tall = u[1] - l[1]
+            o = float(np.clip(tall / (.6 * high), 0, 1))
+            o, into = o * o * (3 - 2 * o), np.array([-way * .08 * tall, 0])
+            round_ = [np.array([p, p + (.30 * w, y * .08), p + (.75 * w, y * .45), p + (w, y)]) for p, y in ((u, .30 * high * o), (l, -.36 * high * o))
+                      for w in (way * (max(way * (edge - p[0]), 0) + .30 * high),)]
+            return into + (3 * u + l) / 4, into + (u + 3 * l) / 4, round_
+
+        def inside(s) -> tuple[list, np.ndarray]:
+            if aside is None:
+                return between(s["upper"], s["lower"])
+            a, b = (curve(s[n] if way > 0 else s[n][::-1]) for n in ("upper", "lower"))  # each from the corner to the front
+            return [_V.MoveTo, *[_V.CubicTo] * (len(a) // 3 + 1 + len(b) // 3), _V.Close], np.r_[a, ends(s)[:2], b[::-1]]
+
+        self._add("mouth inside", part, inside, made, ink.mouth)
         self._add("tongue", part, lambda s: between(s["tongue"], s["lower"]), made, ink.tongue, "mouth inside")
         self._add("teeth", part, lambda s: between(s["upper"], s["teeth"]), made, ink.teeth, "mouth inside")
         self._add("bite", part, lambda s: line(s["bite"], press([.0, .5, .5, .5, .0], five) * ("bite" in s["s"])), made, ink.line, "mouth inside")
@@ -482,12 +513,18 @@ class Features:
         self._add("upper lip", part, lambda s: line(s["upper"], press([.6, .95, 1, 1, 1, .95, .6])), made, ink.line)
         if aside is None:
             self._add("chin fold", part, lambda s: line(s["chin"], press([.0, .6, .0]) * s["s"].get("chin", 0.0)), made, ink.fold)
-        else:  # it opens the edge of the face: all of the head is seen but what lies before the open lips
-            far, front = 6 * float(max(self.form.radii)), -1 if aside == "right" else 0
-            verbs = [_V.MoveTo, *[_V.LineTo] * 7, _V.Close]
-            cut_out = {n: np.array([(-way * far, -far), (way * far, -far), (way * far, m["lower"][front, 1]), m["lower"][front], m["upper"][front],
-                                    (way * far, m["upper"][front, 1]), (way * far, far), (-way * far, far)]) for n, m in made.items()}
-            self.opens = Piece("before the lips", part, Alike(verbs, cut_out, self.form), ink.mouth)
+        else:  # it opens the edge of the face: all of the head is seen but what lies before the open lips, which go round to that edge
+            tip = lambda s: line(ends(s)[2][0], np.array([1, .8, .5, 0]) * thick * (np.ptp(ends(s)[2][0][:, 1]) > 0))  # noqa: E731
+            self._add("upper lip's edge", part, tip, made, ink.line)
+            far = 6 * float(max(self.form.radii))
+            verbs = [_V.MoveTo, *[_V.LineTo] * 3, *[_V.CubicTo] * 3, *[_V.LineTo] * 3, _V.Close]
+
+            def seen(m) -> np.ndarray:
+                a, b, (up, low) = ends(m)
+                return np.array([(-way * far, -far), (way * far, -far), (way * far, low[3, 1]), low[3], low[2], low[1], m["lower"][front], b, a, m["upper"][front], up[1], up[2], up[3],
+                                 (way * far, up[3, 1]), (way * far, far), (-way * far, far)])
+
+            self.opens = Piece("before the lips", part, Alike(verbs, {n: seen(m) for n, m in made.items()}, self.form), ink.mouth)
 
     def __deepcopy__(self, memo) -> "Features":
         return self  # never changed

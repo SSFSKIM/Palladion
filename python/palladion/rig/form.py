@@ -35,9 +35,15 @@ class Turn(NamedTuple):
 
 
 def rotation(yaw, pitch, m=np) -> list[list]:
-    """The two rows of the matrix that takes a point of the head (x, y, and z towards the viewer) to where it is seen."""
+    """The two rows of the matrix that takes a point of the head (x, y, and z towards the viewer) to where it is seen. A head nods about its
+    own ears, whichever way it is turned: seen from the side it rolls back as it looks up."""
     cy, sy, cp, sp = m.cos(yaw), m.sin(yaw), m.cos(pitch), m.sin(pitch)
-    return [[cy, 0.0, sy], [-sp * sy, cp, sp * cy]]
+    return [[cy, -sy * sp, sy * cp], [0.0, cp, sp]]
+
+
+def leaning(yaw, pitch, roll, m=X):
+    """How far a head's upright line is tilted in the picture, counterclockwise: by its tilt, and by its nod as far as it is seen from the side."""
+    return roll if _none(pitch) else roll + m.sin(yaw) * pitch
 
 
 class Form:
@@ -65,10 +71,11 @@ class Form:
     def __len__(self) -> int:
         return 4
 
-    def larger(self, by: float) -> "Form":
-        """The form of what lies over it, hair or a hat. What stands out past its rim, as hair does, bends on without a kink."""
+    def larger(self, by: float, far: float = 1.0) -> "Form":
+        """The form of what lies over it, hair or a hat. What stands out past its rim, as hair does, bends on without a kink. `far`: how deep it is
+        beside that, below 0 on the far side of the head, which goes the other way."""
         out = object.__new__(Form)
-        out.__dict__.update(self.__dict__, radii=self.radii * by, raised=(), soft=True)
+        out.__dict__.update(self.__dict__, radii=self.radii * by, raised=(), soft=True, far=far)
         return out
 
     def frame(self, turn: Sequence = Turn(), m=np) -> tuple[list, list]:
@@ -86,7 +93,7 @@ class Form:
         (a, b, c), k = self.radii, self.upright
         s = (p[:, 0] / a) ** 2 + np.abs(p[:, 1] / b) ** k
         if self.soft:
-            z = c * np.exp(-.5 * s - .9 * s * s)
+            z = self.far * c * np.exp(-.5 * s - .9 * s * s)
             d = z * (-.5 - 1.8 * s)
         else:
             inside = s < 1
