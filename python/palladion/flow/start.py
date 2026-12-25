@@ -12,6 +12,7 @@ from palladion.core.tables import NUMBER, ROW
 from palladion.expr import Op
 from palladion.layout.ink import _Over
 from palladion.mobject.frame import linear_of
+from palladion.mobject.plain_reads import _box_component
 from palladion.mobject.values import fold, is_expr
 
 
@@ -29,6 +30,10 @@ class _Start(_Over):
         if e.op == Op.Read and e.owner.channel == "world":
             r = e.owner
             return float(np.vstack((stands(r.node), (0, 0, 0, 1)))[r.component % 4, r.component // 4])
+        if e.op == Op.Read and e.owner.channel in ("anchor_box", "points_box") and (role := getattr(e.owner, "group", None)) is not None:
+            drawn = next(m for m in role.get_family() if m.node is e.owner.node)
+            v = fold(_box_component(drawn, e.owner.channel, e.owner.component))
+            return _Start(self.params, self.columns).value(v, None) if is_expr(v) else v
         if e.op != Op.Column:
             return super().value(e, frame)
         t, of = e.owner.table, e.owner
@@ -63,7 +68,8 @@ def starts(exprs, params=(), columns: dict | None = None) -> list | None:
     over = _Start(params, {} if columns is None else columns)
     try:
         with np.errstate(all="ignore"):
-            return [np.asarray(over.value(X.lift(e), None), float) for e in exprs]
+            exprs = [X.lift(e) for e in exprs]  # held while it runs: it keeps what it finds by identity
+            return [np.asarray(over.value(e, None), float) for e in exprs]
     except Exception:  # noqa: BLE001 -- as said
         return None
 

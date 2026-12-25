@@ -17,6 +17,7 @@ from palladion.core.reach import interval_frames
 from palladion.core.timing import FLICKS_PER_SECOND
 from palladion.expr import Expr, Op
 from palladion.mobject.values import fold, is_expr
+from palladion.timeline.presence import _subtree
 
 from .start import Begins, stands
 from .ways import _refuse
@@ -35,11 +36,12 @@ def settle(compiler) -> None:
         if n.__dict__.get("course") is not None:
             found.append(n)
         stack.extend(n.children)
-    for n in found:
-        _settle(compiler, n, n.course)
+    keyed = found and any(c.updater.key is not None for n in _subtree(compiler.core.root) for c in n.clips() if c.kind == "step")
+    for k, n in enumerate(found):  # before what an updater of the author's steps, which may follow one of them
+        _settle(compiler, n, n.course, [Updater(key=(-_AWAY, 2 * k + j)) for j in range(2)] if keyed else n.course.updaters)
 
 
-def _settle(compiler, node, course) -> None:
+def _settle(compiler, node, course, updaters: list) -> None:
     course.refresh()
     if compiler.only is None:
         for w in course.ways:
@@ -47,7 +49,7 @@ def _settle(compiler, node, course) -> None:
     course.frame.of(node if not _stands_still(node) or not _as_made(node) else None)
     course.lay(_stands_still)
     pace, leaving = course.values
-    core, u, line = compiler.core, Updater(), compiler.core.timeline
+    core, line = compiler.core, compiler.core.timeline
     shut = _shuts(compiler, leaving) if line is not None else []
     seen = None if course.full else _seen(node)
     how = []  # the rate of each where it never changes, else None
@@ -60,7 +62,7 @@ def _settle(compiler, node, course) -> None:
             continue
         now = X.lift(rate) if course.full else X.where(seen, rate, _AWAY)
         gone.value = (0.0, now)
-        gone.step("value", lambda s, now=now: (s.value[0] + _between(s.value[1], now, course.full) * s.dt, now), during=line, updater=u)
+        gone.step("value", lambda s, now=now: (s.value[0] + _between(s.value[1], now, course.full) * s.dt, now), during=line, updater=updaters[0])
         how.append(None)
 
     def mark(frame: int) -> list:
@@ -74,7 +76,7 @@ def _settle(compiler, node, course) -> None:
             t.value = (0.0, 0.0)
             core.enroll(t)
             t.step("value", lambda s, gone=gone: (X.where(s.elapsed < (frame + .5) * seconds, gone.read("value"), s.value[0]), 0.0),
-                   during=line, updater=u)
+                   during=line, updater=updaters[1])
             got.append(t.read("value"))
         return got
 

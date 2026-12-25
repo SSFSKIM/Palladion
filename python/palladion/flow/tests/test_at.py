@@ -81,3 +81,18 @@ def test_a_table_of_rows_goes_by_it(film) -> None:
     assert np.linalg.norm(got["turn"], axis=1) == pytest.approx(1, abs=1e-6)
     assert got["at"][0] == pytest.approx(knot.at(distance=1.4).place, abs=1e-5)
     assert knot.at(share=0).place == pytest.approx([0, -1, 0], abs=1e-6)
+
+
+def test_an_updater_goes_along_it_and_a_morph_of_it_is_refused(film) -> None:
+    def made(then):
+        s, line, dot = P.Scene(), bent(), P.Dot()
+        dot.add_updater(lambda m: m.move_to(line.at(distance=X.time()).beside(.5)))
+        s.add(line, dot)
+        then(s, line)
+        return s, line, dot
+
+    s, line, dot = made(lambda s, line: s.play(line.animate.shift(P.UP), run_time=1))
+    got = film(s, dot=list(dot.live.get_center()))
+    assert got["dot"][30] == pytest.approx(line.at(distance=.5).beside(.5) + [0, .5, 0], abs=1e-3)
+    with pytest.raises(Exception, match="reads the points|read of"):
+        made(lambda s, line: s.play(P.Transform(line, P.Circle())))[0].to_wire()

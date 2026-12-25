@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import contextlib
 import math
 from typing import NamedTuple
 
@@ -90,11 +91,12 @@ class Measured:
 
 def _measured(curve) -> Measured:
     found = ways(curve)
-    kept = curve.__dict__.get("_measured_ways")
+    held = found[0].node.__dict__
+    kept = held.get("_measured_ways")
     if kept is None or len(kept.ways) != len(found) or not all(_same(a, b) for a, b in zip(kept.ways, found, strict=True)):
         from palladion.three_d.curve import Curve3D
 
-        kept = curve.__dict__["_measured_ways"] = Measured(found, isinstance(curve, Curve3D))
+        kept = held["_measured_ways"] = Measured(found, isinstance(curve, Curve3D))
     return kept
 
 
@@ -134,6 +136,9 @@ def spot(curve, share=None, distance=None) -> Spot:
             if not is_expr(share) and not 0 <= share <= 1:
                 raise ValueError(f"Alpha {share} not between 0 and 1.") from None
         distance = _by_share(real, m, share) if place is not None else share * _whole(m, live)
+    elif live:  # and has the build see that no animation gives the path other points (`mobject/constant_points.py`)
+        with contextlib.suppress(NotImplementedError, TypeError, DiagnosticError):
+            curve.point_from_proportion(.5)
     distance = fold(distance)
     if not is_expr(distance) and not math.isfinite(distance):
         raise ValueError(f"at(distance={distance}): a finite number of scene units")

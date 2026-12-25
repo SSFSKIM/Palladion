@@ -10,6 +10,7 @@ import numpy as np
 
 from palladion import expr as X
 from palladion.core import Tracker
+from palladion.core.nodes import Updater
 from palladion.expr import Expr
 from palladion.mobject import at_line
 from palladion.mobject.frame import inverse
@@ -47,8 +48,8 @@ class One(Copy):
     the camera follows (`label.always.next_to(cells[17])`: from its middle on). `cells[flow.value]` is the one that a value names."""
 
     def _of(self, what: str) -> tuple:
-        flow = getattr(self._copies, "_real", self._copies)
-        return flow._course.seat(flow, flow.rows._row(self._number), what)
+        flow = self._copies  # or its view
+        return flow.node.course.seat(flow.rows._row(self._number), what)
 
     def get_center(self) -> np.ndarray:
         return point(self._of("in the scene"))
@@ -657,6 +658,7 @@ class Course:
         flow._pace, flow._leaving = self.pace, ValueTracker(1.0)
         flow.add(flow._pace, flow._leaving)
         self.values, self.seats = (flow._pace.node, flow._leaving.node), {}
+        self.updaters = [Updater(), Updater()]  # in whose place of a frame's steps it is found how far has been gone, and what is held of it
         self.lay()
         for gone, longer in self.gones:
             gone.value = (fold(self.pace.node.read("value") * X.time() / longer), 0.0)
@@ -765,10 +767,10 @@ class Course:
         for name in ("track", "roads", "rows"):
             rows = object.__new__(Rows)
             rows.__dict__.update(getattr(self, name).__dict__)
-            own[id(rows.table)] = rows.table = self._again(rows.table)
+            own[id(rows.table)] = rows.table = rows.table.copy()
             setattr(new, name, rows)
         for n in (*self.goings, *self.totals, *self.frame.nodes):
-            own[id(n)] = self._again(n)
+            own[id(n)] = n.copy()
         both = {**memo, **own}
         for t in (new.track.table, new.roads.table, new.rows.table):
             t.columns = tuple(replace(c, formula=C.under(c.formula, both)) if c.formula else c for c in t.columns)
@@ -781,10 +783,10 @@ class Course:
         if any(w.node is not None and id(w.node) in memo for w in self.ways):
             new.ways = ways(new.along)
         new.values = tuple(memo.get(id(n), n) for n in self.values)
-        new.seats = {}
+        new.seats, new.updaters = {}, [Updater(), Updater()]
         for (_, what), (row, width, nodes) in self.seats.items():
             row = C.under((row,), both)[0] if is_expr(row) else row
-            nodes = [memo.get(id(n), n) for n in nodes]
+            nodes = [memo.setdefault(id(n), n.copy()) for n in nodes]
             new.seats[id(row) if is_expr(row) else row, what] = row, width, nodes
             new._goes(what, nodes)
         new.formulas = {n: getattr(new, fn.__name__) if getattr(fn, "__self__", None) is self else fn for n, fn in self.formulas.items()}
@@ -795,24 +797,24 @@ class Course:
         stack = list(node.children)
         while stack:  # what flows reads its row
             n = stack.pop()
-            for pid, v in list(n._props.items()):
-                if isinstance(v, tuple) and any(is_expr(x) for x in v):
-                    n._props[pid] = C.under(v, {id(self.rows.table): new.rows.table})
+            said = n.stated_properties()
+            if any(isinstance(v, tuple) and any(map(is_expr, v)) for v in said.values()):
+                n.replace_stated_properties({k: C.under(v, {id(self.rows.table): new.rows.table}) if isinstance(v, tuple) and any(map(is_expr, v)) else v
+                                             for k, v in said.items()})
             stack.extend(n.children)
 
-    def seat(self, flow, row, what: str) -> tuple:
+    def seat(self, row, what: str) -> tuple:
         """What a row's thing has of `what`, one of `formulas`, as values of its own that anything of the scene may follow: said
         again when the package is written, by the path as it is then. `row`: its number, or an expression."""
         at = (id(row) if is_expr(row) else row, what)
         if at not in self.seats:
             v = self._told(row, what)
-            kept = [ValueTracker(0.0) for _ in v[::2]]
-            self.seats[at] = row, len(v), [t.node for t in kept]
-            self._goes(what, [t.node for t in kept])
-            flow.trackers = (*flow.trackers, *kept)
+            self.seats[at] = row, len(v), [self._tracker("FlowPlace") for _ in v[::2]]
+            self._goes(what, self.seats[at][2])
             self.reseat(at)
         _, width, nodes = self.seats[at]
-        return tuple(nodes[k // 2].read("value", k % 2) for k in range(width))
+        flat = self.flat and what == "in the scene"
+        return tuple(0.0 if flat and k == 2 else nodes[k // 2].read("value", k % 2) for k in range(width))
 
     def _goes(self, what: str, nodes: list) -> None:
         """Has the values of where a thing is say that it goes with the line, whose points an edit of a group moves
@@ -837,16 +839,6 @@ class Course:
             v = (*self._told(row, at[1]), 0.0)
             for k, n in enumerate(nodes):
                 n.value = v[2 * k:2 * k + 2]
-
-    @staticmethod
-    def _again(node):
-        import copy
-
-        new = copy.copy(node)
-        new.__dict__["_props"] = dict(getattr(node, "_props", {}))
-        new.parent, new.children, new._clips = None, [], []
-        new.__dict__.pop("_tracked", None)
-        return new
 
     # -- reads ---------------------------------------------------------------------------------------------------------------------
     def reach(self, flow) -> list:
