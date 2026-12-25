@@ -134,7 +134,7 @@ struct Ray {
     float density;  // of the ways that its surface takes, there; 0: it has none, less than 0: the surface asks nothing
 };
 [[vk::push_constant]] ConstantBuffer<Mirror> g;
-static MirrorTable t;    // each entry point reads it
+MirrorTable* table() { return (MirrorTable*)g.table; }
 
 uint* words() { return (uint*)g.frame; }
 SurfaceCamera* camera() { return (SurfaceCamera*)(words() + g.frame->lit); }
@@ -181,7 +181,7 @@ Asking askingOf(uint2 p, Surface f) {
     Look d;
     bool leans;
     float open;
-    const LitRound at = { t.roundRest, t.part, t.a, t.b, t.roundRoom, 0u };
+    const LitRound at = { table()->roundRest, table()->part, table()->a, table()->b, table()->roundRoom, 0u };
     Round round = roundIn(at, int2(p), f, false, 0.0);  // which can't say that nothing stands in a narrow lobe's way
     Scattering s = scatteringOf(camera(), nullptr, f, int2(p), d, leans, open);
     if (wearsShader(d)) return o;  // what a package's shader makes of it is not known here
@@ -214,7 +214,7 @@ Asking askingOf(uint2 p, Surface f) {
 
 // ---- the rays -----------------------------------------------------------------------------------------------------
 
-Hit hitOf(float3 from, float3 way, uint moment, float width) { return hitOf(t.scene, g.frame->reach, from, way, moment, width); }
+Hit hitOf(float3 from, float3 way, uint moment, float width) { return hitOf(table()->scene, g.frame->reach, from, way, moment, width); }
 
 // The `n`th of the shutter's moments that the view shows, as the structure's bit.
 uint momentOf(uint n) {
@@ -362,17 +362,17 @@ float lampOpen(Lamp l, Met m, Scattering s, float matte, inout Numbers u, uint m
     }
     if (dot(way, m.s.normal) <= 0.0) return 0.0;
     way = above(way, m.flat);
-    if ((t.has & 1u) != 0u) {
+    if ((table()->has & 1u) != 0u) {
         RayQuery<RAY_FLAG_FORCE_OPAQUE | RAY_FLAG_ACCEPT_FIRST_HIT_AND_END_SEARCH> q;
-        q.TraceRayInline(t.casters, RAY_FLAG_NONE, moment, rayOf(m.from, way, end));
+        q.TraceRayInline(table()->casters, RAY_FLAG_NONE, moment, rayOf(m.from, way, end));
         q.Proceed();
         if (q.CommittedStatus() == COMMITTED_TRIANGLE_HIT) return 0.0;
     }
     uint took = 0u;
 #ifdef GLASS
-    if ((t.has & 2u) != 0u) {
+    if ((table()->has & 2u) != 0u) {
         RayQuery<RAY_FLAG_NONE> q;
-        q.TraceRayInline(t.veils, RAY_FLAG_NONE, moment, rayOf(m.from, way, end));
+        q.TraceRayInline(table()->veils, RAY_FLAG_NONE, moment, rayOf(m.from, way, end));
         while (q.Proceed())
             if (q.CandidateType() == CANDIDATE_NON_OPAQUE_TRIANGLE)
                 took = min(took + takes(q.CandidateInstanceID() + q.CandidateGeometryIndex(), q.CandidatePrimitiveIndex(), q.CandidateTriangleBarycentrics(), q.CandidateObjectToWorld3x4(), .01), kTakesAll);
@@ -395,7 +395,7 @@ bool shownAt(Met m, out Surface found, out int2 p) {
     const float2 at = float2(dot(aside, v.across) / dot(v.across, v.across), dot(aside, v.down) / dot(v.down, v.down));
     if (any(at < 0.0) || any(at >= float2(v.width, v.height))) return false;
     p = int2(at);
-    const Surfaces surfaces = { t.others, t.k, t.s, t.more };
+    const Surfaces surfaces = { table()->others, table()->k, table()->s, table()->more };
     const uint count = min(surfaceCount(surfaces, p), 2u);
     for (uint k = 0; k < count; ++k) {
         found = surfaceAt(surfaces, p, k);
@@ -423,7 +423,7 @@ float3 sentBy(Hit h, float3 from, float3 way, float width, float3 share, uint mo
         light += part * m.s.emitted;
         Surface shown;
         int2 p;
-        const bool seen = (t.has & 4u) != 0u && shownAt(m, shown, p);
+        const bool seen = (table()->has & 4u) != 0u && shownAt(m, shown, p);
         // What a lamp gives is met on one way of all that the lobe before takes: it is as wide as the two lobes are together, and as
         // the thing's normal turns over what that lobe covers of it, so that a small bright one is not left to a few rays.
         Scattering dull = m.s;
@@ -442,7 +442,7 @@ float3 sentBy(Hit h, float3 from, float3 way, float width, float3 share, uint mo
             const float3 all = one.total();
             const float weighs = dot(all, float3(1));
             if (weighs <= 0.0) continue;
-            if (seen) light += part * all * lampArrives(t.shares, p, shown, k);
+            if (seen) light += part * all * lampArrives(table()->shares, p, shown, k);
             else if ((g.frame->casts >> 4u * k & 15u) == 0u) light += part * all;
             else {
                 sum += weighs;
@@ -456,7 +456,7 @@ float3 sentBy(Hit h, float3 from, float3 way, float width, float3 share, uint mo
         // What is not in the view gets its light from all round by one ray: a matte way or a mirrored one, as the two count.
         float mirrors = 1.0;
         if (seen) {
-            const LitRound at = { t.roundRest, t.part, t.a, t.b, t.roundRoom, 0u };
+            const LitRound at = { table()->roundRest, table()->part, table()->a, table()->b, table()->roundRoom, 0u };
             const float4 arrives = leantSky(roundIn(at, p, shown, false, 0.0).part, shown.normal.z, m.s.normal.z);
             light += round * lobe.matte * (c.overhead.rgb * arrives.x + c.horizon.rgb * arrives.y + c.ground.rgb * arrives.z + fill * arrives.w);
             if (shines <= 0.0) {
@@ -529,8 +529,8 @@ Ray rayFor(Asking v, Mirrors m, AroundLight c, uint2 p, uint i) {
     return o;
 }
 void keep(uint2 p, uint index, float4 v) {
-    if (index == kFirstSurface) t.light.Store(int2(p), v);
-    else t.rest[index] = packAround(v);
+    if (index == kFirstSurface) table()->light.Store(int2(p), v);
+    else table()->rest[index] = packAround(v);
 }
 float greyOf(Heard h) { return max(dot(h.whole, float3(1.0 / 3.0)), 1e-9); }
 float3 otherOf(Heard h) { return h.other / max(h.whole, 1e-9); }
@@ -570,15 +570,14 @@ Side sideOf(Surface f, Asking v) {
 [shader("compute")]
 [numthreads(8, 8, 1)]
 void csFirst(uint3 id : SV_DispatchThreadID, uint3 group : SV_GroupID, uint at : SV_GroupIndex) {
-    t = *(MirrorTable*)g.table;
     if (at == 0u) groupAsked = 0u;
     GroupMemoryBarrierWithGroupSync();
-    if (all(id.xy == 0u)) begin(id.xy), t.record->camera = *camera();
+    if (all(id.xy == 0u)) begin(id.xy), table()->record->camera = *camera();
     if (all(id.xy < size())) {
         const uint2 p = id.xy;
         const uint here = p.y * size().x + p.x, to = rayAt(p);
-        const Surfaces surfaces = { t.others, t.k, t.s, t.more };
-        g.rays[to].density = -1.0, g.sides[here].draw = 0u, toldBy(t.record)[here].width = 0.0;
+        const Surfaces surfaces = { table()->others, table()->k, table()->s, table()->more };
+        g.rays[to].density = -1.0, g.sides[here].draw = 0u, toldBy(table()->record)[here].width = 0.0;
         if (surfaceCount(surfaces, int2(p)) != 0u) {
             const Surface f = surfaceAt(surfaces, int2(p), 0u);
             const Asking v = askingOf(p, f);
@@ -614,7 +613,7 @@ static const float kAside = 4.0;
 // What a pixel's first rays and those of the 5 x 5 about it have heard. The outermost count half: these hold every one of the 4 x 4
 // by the same weight, so that a flat surface finds the same light from each of its pixels.
 Heard gather(uint2 p, Surface f, Asking v, Mirrors m) {
-    const Surfaces surfaces = { t.others, t.k, t.s, t.more };
+    const Surfaces surfaces = { table()->others, table()->k, table()->s, table()->more };
     const AroundLight c = *sky();
     const float3 fill = fillOf(c, v.s.normal);
     const float near = 4.0 * surfacePixel(camera(), f);
@@ -650,10 +649,9 @@ Heard gather(uint2 p, Surface f, Asking v, Mirrors m) {
 [shader("compute")]
 [numthreads(8, 8, 1)]
 void csShare(uint3 group : SV_GroupID, uint3 thread : SV_GroupThreadID) {
-    t = *(MirrorTable*)g.table;
     const uint2 p = tileAt(group, thread);
     if (any(p >= size()) || g.rays[rayAt(p)].density < 0.0) return;
-    const Surfaces surfaces = { t.others, t.k, t.s, t.more };
+    const Surfaces surfaces = { table()->others, table()->k, table()->s, table()->more };
     const Surface f = surfaceAt(surfaces, int2(p), 0u);
     const Asking v = askingOf(p, f);
     // The even set is surer than as many rays thrown would be.
@@ -694,7 +692,6 @@ static const float kRises = .7;
 [shader("compute")]
 [numthreads(8, 8, 1)]
 void csList(uint3 group : SV_GroupID, uint3 thread : SV_GroupThreadID) {
-    t = *(MirrorTable*)g.table;
     const uint2 p = tileAt(group, thread);
     if (any(p >= size())) return;
     const Side side = g.sides[p.y * size().x + p.x];
@@ -712,14 +709,13 @@ bool listedAt(uint n, out uint2 p, out Surface f, out uint time, out uint times)
     if (n >= min(g.own[kCount], g.frame->list)) return false;
     const uint at = g.own[kOwnHead + 2u * n], which = g.own[kOwnHead + 2u * n + 1u];
     p = uint2(at & 0xffffu, at >> 16);
-    const Surfaces surfaces = { t.others, t.k, t.s, t.more };
+    const Surfaces surfaces = { table()->others, table()->k, table()->s, table()->more };
     f = surfaceAt(surfaces, int2(p), which & 255u), time = which >> 8 & 255u, times = which >> 16;
     return true;
 }
 [shader("compute")]
 [numthreads(64, 1, 1)]
 void csOwn(uint3 id : SV_DispatchThreadID) {
-    t = *(MirrorTable*)g.table;
     uint2 p;
     Surface f;
     uint time, times;
@@ -732,7 +728,6 @@ void csOwn(uint3 id : SV_DispatchThreadID) {
 [shader("compute")]
 [numthreads(64, 1, 1)]
 void csJoin(uint3 id : SV_DispatchThreadID) {
-    t = *(MirrorTable*)g.table;
     uint2 p;
     Surface f;
     uint time, times;
@@ -762,7 +757,6 @@ void csJoin(uint3 id : SV_DispatchThreadID) {
 [shader("compute")]
 [numthreads(8, 8, 1)]
 void csTell(uint3 group : SV_GroupID, uint3 thread : SV_GroupThreadID) {
-    t = *(MirrorTable*)g.table;
     const uint2 p = tileAt(group, thread);
     if (any(p >= size())) return;
     const uint here = p.y * size().x + p.x;
@@ -770,7 +764,7 @@ void csTell(uint3 group : SV_GroupID, uint3 thread : SV_GroupThreadID) {
     if (side.draw == 0u) return;
     Told o;
     o.heard = g.kept[here], o.depth = side.depth, o.normal = side.normal, o.width = max(unpackHalf2(side.weight).y, 1e-6);
-    toldBy(t.record)[here] = o;
+    toldBy(table()->record)[here] = o;
 }
 
 // ---- a view of the same things ----------------------------------------------------------------------------------------
@@ -853,17 +847,16 @@ void findIn(inout Found o, Record* r, Sought s, float width) {
 [shader("compute")]
 [numthreads(8, 8, 1)]
 void csFind(uint3 id : SV_DispatchThreadID, uint3 group : SV_GroupID, uint at : SV_GroupIndex) {
-    t = *(MirrorTable*)g.table;
     if (at == 0u) groupRest = 0u, groupAsked = 0u;
     GroupMemoryBarrierWithGroupSync();
     begin(id.xy);
     if (all(id.xy < size())) {
         const uint2 p = id.xy;
         const uint here = p.y * size().x + p.x;
-        const Surfaces surfaces = { t.others, t.k, t.s, t.more };
+        const Surfaces surfaces = { table()->others, table()->k, table()->s, table()->more };
         const uint count = surfaceCount(surfaces, int2(p));
         g.sides[here].draw = 0u;
-        if (count == 0u) keep(p, kFirstSurface, 0.0), t.near.Store(int2(p), 0.0);
+        if (count == 0u) keep(p, kFirstSurface, 0.0), table()->near.Store(int2(p), 0.0);
         for (uint k = 0; k < count; ++k) {
             const Surface f = surfaceAt(surfaces, int2(p), k);
             if (k != 0u) InterlockedMax(groupRest, f.index + 1u);
@@ -871,15 +864,15 @@ void csFind(uint3 id : SV_DispatchThreadID, uint3 group : SV_GroupID, uint at : 
             const Asking v = askingOf(p, f);
             if (v.weight <= 0.0) {
                 keep(p, f.index, 0.0);
-                if (k == 0u) t.near.Store(int2(p), 0.0);
+                if (k == 0u) table()->near.Store(int2(p), 0.0);
                 continue;
             }
             InterlockedAdd(groupAsked, 1u);
             Sought s = { v.s.position, 2.0 * dot(v.s.toEye, v.s.normal) * v.s.normal - v.s.toEye, -1.0 };
             Found o = (Found)0;
-            findIn(o, t.of[0], s, v.s.width);  // this frame's own, or one of the same things and camera
+            findIn(o, table()->of[0], s, v.s.width);  // this frame's own, or one of the same things and camera
             if (o.weight > 0.0) s.near = o.near.x / o.weight;
-            for (uint i = 1; i < g.frame->records; ++i) findIn(o, t.of[i], s, v.s.width);
+            for (uint i = 1; i < g.frame->records; ++i) findIn(o, table()->of[i], s, v.s.width);
             const float all = 1.0 / max(o.weight, 1e-9);
             const bool few = o.weight < 2.0;  // half a ray
             if (few) list(p, k, 1u);
@@ -904,7 +897,6 @@ void csFind(uint3 id : SV_DispatchThreadID, uint3 group : SV_GroupID, uint at : 
 [shader("compute")]
 [numthreads(8, 8, 1)]
 void csOver(uint3 group : SV_GroupID, uint3 thread : SV_GroupThreadID) {
-    t = *(MirrorTable*)g.table;
     const uint2 all = size(), p = tileAt(group, thread);
     if (any(p >= all)) return;
     const uint here = p.y * all.x + p.x;
@@ -949,5 +941,5 @@ void csOver(uint3 group : SV_GroupID, uint3 thread : SV_GroupThreadID) {
         if (sum > 0.0) o.other = halves(other / sum), o.near = packHalf2(near.x / sum, near.y / sum), o.off = packHalf2(sqrt(errors) / sum, sum * sum / squares);
     }
     if (g.pass != 4u) (g.kept + (g.pass + 1u & 1u) * all.x * all.y)[here] = o;
-    else keep(p, kFirstSurface, float4(fromHalves(o.other).xyz, own.x)), t.near.Store(int2(p), unpackHalf2(o.near).y);
+    else keep(p, kFirstSurface, float4(fromHalves(o.other).xyz, own.x)), table()->near.Store(int2(p), unpackHalf2(o.near).y);
 }
