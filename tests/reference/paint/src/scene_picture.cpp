@@ -1185,10 +1185,10 @@ struct Maker {
   void through(std::uint32_t i, const standing::Seen& seen, std::uint32_t group, std::vector<std::uint32_t> clips) {
     const auto nine = [](const Affine& m) { return Nine{m[0], m[2], m[4], m[1], m[3], m[5], 0, 0, 1}; };
     const auto units = inverse(frame);
-    const Nine to = product(product(nine(times(frame, seen.map)), *seen.beyond), nine(units.value()));
+    const Nine to = reference::product(reference::product(nine(times(frame, seen.map)), *seen.beyond), nine(units.value()));
     for (double v : to)
       if (!std::isfinite(v)) refuse(i, "a place before the camera that is not finite");
-    const auto back = inverse(to);
+    const auto back = reference::inverse(to);
     if (!back) return hidden(i);  // from its edge
     const int tilt = int(out.tilts.size());
     const std::size_t regions = out.regions.size(), draws = out.draws.size();

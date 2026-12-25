@@ -296,10 +296,10 @@ Rgba imaged(const Paint& g, const Map& m, P2 p, const std::function<double()>* r
   if (g.pixelated) return own(g, long(std::floor(in(p).x)), long(std::floor(in(p).y)));
   if (!pixels || g.pointwise) return smoothed(g, in(p));
   const P2 middle = in(centre_of(p));
-  const Map& n = tilted != nullptr ? tilted->near : Map{1, 0, 0, 1, 0, 0};
+  const Map k = tilted != nullptr ? tilted->near : Map{1, 0, 0, 1, 0, 0};
   // The mean over a box that stands as the image does, where the picture's pixel is wider than one of the image's.
   const auto side = [](double c, double s) { return c * c + s * s > 1 ? std::sqrt(c * c + s * s - 1) : 0; };
-  const P2 a{side(m[0] * n[0] + m[2] * n[1], m[0] * n[2] + m[2] * n[3]), 0}, b{0, side(m[1] * n[0] + m[3] * n[1], m[1] * n[2] + m[3] * n[3])};
+  const P2 a{side(m[0] * k[0] + m[2] * k[1], m[0] * k[2] + m[2] * k[3]), 0}, b{0, side(m[1] * k[0] + m[3] * k[1], m[1] * k[2] + m[3] * k[3])};
   if (random != nullptr) return smoothed(g, middle + ((*random)() - 0.5) * a + ((*random)() - 0.5) * b);
   const int n = a == P2{} && b == P2{} ? 1 : 64;
   Rgba s;
@@ -686,7 +686,7 @@ Straight formed(const Paint& g, P2 p, bool pixels, double white) {
   if (g.image) {
     const Rgba c = beside(g, p, pixels);
     blue = c.b;
-    const Place centre = place(pixels ? through(g.to_gradient, {std::floor(p.x) + 0.5, std::floor(p.y) + 0.5}) : user);
+    const Place centre = place(pixels ? through(g.to_gradient, centre_of(p)) : user);
     const P2 way{(c.r * 255 - 128) / 127 * f.stroke_reach, (c.g * 255 - 128) / 127 * f.stroke_reach};
     P2 now = centre.now + way;
     if (centre.t) {  // by the triangle's own sides, now and at rest

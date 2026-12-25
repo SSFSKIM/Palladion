@@ -477,7 +477,7 @@ struct Window {
           bool ahead = true;  // of the horizon lies all of the frame
           for (int c = 0; c < 4; ++c) {
             const P2 p{c & 1 ? width + 1.0 : -1.0, c >> 1 ? height + 1.0 : -1.0}, q = on(tilt.back, p);
-            ahead = ahead && at(row_of(tilt.back, 2), p) > 0;
+            ahead = ahead && reference::at(row_of(tilt.back, 2), p) > 0;
             about = {std::min(about[0], q.x), std::min(about[1], q.y), std::max(about[2], q.x), std::max(about[3], q.y)};
           }
           o.edges = outline::edges(region, chord_tolerance(k) / tilt.large, ahead ? std::optional(about) : std::nullopt, tilt.lay);
