@@ -117,6 +117,7 @@ void StillFinder::follow(std::uint32_t slot) {
         for (std::uint32_t set : use.sets) take_properties(set, eval::kSetProps);
         for (std::uint32_t stop : use.stops) take_properties(stop, eval::kStopProps);
       });
+      if (p.edge) p.edge->each_value([&](std::uint32_t of, std::span<const P> ids) { take_properties(of, ids); });
       break;
     case Kind::Content: break;
   }
@@ -198,6 +199,17 @@ StillTimes StillFinder::size(std::uint32_t node) {
   found_.clear();
   scaled_ = eval::kWorldFrame, alone_ = false;
   take_size(node);
+  walk();
+  out_ = found_;
+  return joined();
+}
+
+StillTimes StillFinder::find_group(std::uint32_t node) {
+  ++search_;
+  found_.clear();
+  space_ = scaled_ = eval::kWorldFrame, alone_ = false;
+  take_properties(node, std::span<const P>({P::LayerOpacity}));
+  for (std::int32_t m = e_.nodes[node].mask; m >= 0; m = e_.nodes[std::size_t(m)].parent) take_properties(std::uint32_t(m), std::span<const P>({P::Visible}));
   walk();
   out_ = found_;
   return joined();

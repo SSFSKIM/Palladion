@@ -11,6 +11,7 @@
 #include "palladion/graph/instance.h"
 #include "palladion/render/coverage2d/layer.h"
 #include "palladion/render/exprnodes/form.h"
+#include "palladion/render/view3d/copies.h"
 #include "palladion/render/view3d/view.h"
 
 namespace palladion::render::view3d::tail_control {
@@ -28,15 +29,15 @@ struct Pick final : Chooser {
   }
 };
 
-enum Plane : U { Ow, S, Edge, Depth, Store, Counts, Planes };
-constexpr U bytes[] = {8, 8, 4, 4, 64, 4};
+enum Plane : U { Ow, S, Edge, Store, Counts, Planes };
+constexpr U bytes[] = {8, 8, 4, 64, 4};
 constexpr std::string_view prefix = "tail.check.";
 using Capture = std::array<std::vector<U>, Planes>;
 
 // Only for the pre-sized, non-recycled comparisons. There is exactly one
 // 64-byte store slot per pixel. The actual opening ID is read by the fold.
 inline void register_capture(Registry& r, CountLinks counts) {
-  exprnodes::ensure_streams_form(r);
+  ensure_surface_forms(r);
   coverage2d::ensure_layer_form(r);
   Registry source = r;
   register_view3d(source, ViewStorage::Stored, counts);

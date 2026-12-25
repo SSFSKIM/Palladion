@@ -1,4 +1,5 @@
 #pragma once
+#include <algorithm>
 #include <array>
 #include <cstddef>
 #include <functional>
@@ -27,7 +28,10 @@ struct TriangleIds {
 };
 // `triangles`: how many each numbered draw has, in their order, with its number among all draws. Throws where
 // they are more than 32 bits can tell apart.
-TriangleIds number_triangles(std::span<const std::pair<std::uint32_t, std::uint32_t>> triangles, std::size_t draws);
+// `copied`: the triangles of each copied draw, which have no numbers here, and how many copies it may have; they count for
+// `bits`.
+TriangleIds number_triangles(std::span<const std::pair<std::uint32_t, std::uint32_t>> triangles, std::size_t draws,
+                             std::span<const std::pair<std::uint32_t, std::uint32_t>> copied = {});
 
 // Chunks that follow one another.
 struct ChunkRange {
@@ -149,7 +153,10 @@ struct FrameData final {
   // The chunks of DrawList's parts. They are numbered whether or not the frame's graph has a node that looks for them, so
   // one that has it later finds the numbers as they are.
   ChunkRange opaque() const { return range(0, 1); }
-  ChunkRange front(bool glass) const { return glass ? range(3, 5) : range(1, 3); }  // engine.surfaces.front's
+  ChunkRange front(bool glass) const { return glass ? range(3, 5) : range(1, 3); }  // engine.surfaces.front's, and with them the
+  bool front_copies(bool glass) const {                                       // copies' of the class, where there are some
+    return std::ranges::any_of(view3d.list->copied, [&](const auto& c) { return c.kind == (glass ? DrawList::Copied::Kind::Glass : DrawList::Copied::Kind::Fading); });
+  }
   ChunkRange translucent() const { return range(1, 7); }
   std::array<ChunkRange, 2> films() const { return {range(2, 4), range(6, 7)}; }
   std::array<ChunkRange, 2> listed() const { return {range(1, 2), range(4, 6)}; }  // what of the transparent draws is no film
@@ -202,6 +209,11 @@ inline std::string tail_implementation(gpu::DeviceClass cls, CountLinks counts, 
 /// Whether a node of this kind needs the frame's FrameData (regions::Producers::view).
 bool reads_view(std::string_view kind);
 
+// Where Apple's GPUs keep the layers of a view's transparent surfaces: for each sample in the memory of the tile that is
+// drawn, by a member of the same group that has .tile after its name and takes the views with few enough triangles, or
+// for all in lists. The bytes are the same.
+enum class Layers { TileMemory, Lists };
+
 // Full-extent producer: cuts within the resolve bound dispatch work,
 // not pool storage. Oversized bindings require the separate band chain
 // across view and composite; this implementation refuses them by name.
@@ -209,7 +221,8 @@ bool reads_view(std::string_view kind);
 // glyphs can build a list. The general member still accepts every view, and
 // with `cards` (Vulkan alone) those whose cards are read as pictures.
 void register_view3d(graph::Registry&, ViewStorage storage = ViewStorage::Stored,
-                     CountLinks counts = CountLinks::Granted, TileResolve tiles = TileResolve::PerFrame, bool cards = false);
+                     CountLinks counts = CountLinks::Granted, TileResolve tiles = TileResolve::PerFrame, bool cards = false,
+                     Layers layers = Layers::Lists);
 
 // After register_view3d with the same count policy: adds the sort that is not
 // the device's own as a second list member of each identity group, for a

@@ -695,7 +695,12 @@ std::uint32_t usableCpus() {
 }
 
 std::uint32_t defaultWindow(std::uint32_t threads, std::size_t streams) {
-  return std::max(4u, 2 * threads / std::uint32_t(std::max<std::size_t>(1, streams)));
+#ifdef __APPLE__
+  const std::uint32_t frames = 2 * threads;
+#else
+  const std::uint32_t frames = threads + 3;
+#endif
+  return std::max(4u, frames / std::uint32_t(std::max<std::size_t>(1, streams)));
 }
 
 Engine::Engine(gpu::Device& device, EngineOptions options) : Engine(device, std::move(options), nullptr) {}
@@ -1423,7 +1428,8 @@ void Engine::learnTiming(const Event& e) {
   std::lock_guard l(estM_);
   auto it = timing_.find(e.serial);
   if (it == timing_.end()) return;
-  if (e.outcome == Outcome::Completed) estimates_.complete(it->second.units, it->second.submitNs, e.ns);
+  if (e.outcome == Outcome::Completed)
+    estimates_.complete(it->second.units, it->second.submitNs, options_.tookNs ? it->second.submitNs + options_.tookNs : e.ns);
   timing_.erase(it);
 }
 

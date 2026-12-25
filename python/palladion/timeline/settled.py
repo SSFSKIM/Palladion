@@ -29,7 +29,7 @@ from palladion.mobject.style import undrawn_field
 from palladion.mobject.typeset import Typeset
 
 from .animation import TRANSFORM
-from .mapped import Move, maps, moves_what_swings
+from .mapped import Move, left_to, maps, moves_what_swings
 
 _UNKNOWN = plain_reads._NotNumbers
 _HELD = ("moves a live value that another animation of its play holds (suspend_mobject_updating=True), and "
@@ -262,7 +262,7 @@ class Cut:
         self.writing, self.held = writing, leaf.held
         self.state, self.item = state, leaf.item
         self.handles = {}
-        self.cache = {}
+        self.cache, self.known = {}, ({}, {})  # (what expressions share, captured and then resolved)
         self.reason = ""
         self.changes = []  # those of a place, a turn or a size, each with how it is written where not by a clip
         self.paints = []  # `(handle, change)` of any other property
@@ -333,9 +333,7 @@ class Cut:
     def _read(self, v):
         """`v` with all that it reads as it is where the edit starts."""
         if isinstance(v, X.Expr):
-            v, = X.replace_leaves((v,), self._capture)
-            if v.has_time:  # a captured box or property may itself read a control
-                v, = self.state.resolve_controls((v,), self.writing)
+            v = self._captured(v)
             if v.has_time or v.has_loop:
                 raise _UNKNOWN
         return v
@@ -353,6 +351,12 @@ class Cut:
             X.param(i + 1) for i in range(getattr(type(c.node), c.prop).components)))))
         return SimpleNamespace(node=c.node, prop=c.prop, value=said(_said(c)), window=(0., 1.), by=(),
                                finish=None if finish is None else partial(finish, 1.))
+
+    def _captured(self, v):
+        v, = X.replace_leaves((v,), self._capture, done=self.known[0])
+        if v.has_time:  # a captured box or property may itself read a control
+            v, = self.state.resolve_controls((v,), self.writing, self.known[1])
+        return v
 
     def _end(self, h, change):
         if change.destination is not None:
@@ -393,9 +397,7 @@ class Cut:
 
         for v in edit:
             try:
-                v, = X.replace_leaves((v,), self._capture)
-                if v.has_time:
-                    v, = self.state.resolve_controls((v,), self.writing)
+                v = self._captured(v)
                 if v.has_time:
                     raise _UNKNOWN
                 yield fold(X.replace_leaves((v,), substitute)[0])
@@ -441,7 +443,14 @@ class Cut:
                 for prop in v.__dict__.get("_undrawn_paint", ()):
                     record, key = undrawn_field(v, prop)
                     yield h, prop, tuple(map(self._number, _components(record[key]))), True
+        def base(node, prop):
+            h = self.handles.get(id(node))
+            return (node if h is None else self.state.state(h).node).base(prop)
+
         for change in item.changes():
+            if change.prop in TRANSFORM and (change := left_to(
+                    change, (item,), base, outlines=self.state.outlines)) is None:
+                continue  # its outline is drawn from what goes along
             if change.node.casts is not None or change.node.parent is not None and change.node.parent.casts is not None:
                 continue  # of a shadow, a glow or a blur: said again of the state (`publish`)
             if id(change.node) in inner:  # a colour of a shape's gradient

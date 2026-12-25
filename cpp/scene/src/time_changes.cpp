@@ -121,6 +121,15 @@ TimeChanges::Holds TimeChanges::meet(const Holds& a, const Holds& b) {
 }
 
 // Two that have an instant in common are one: both have the value it has there.
+void TimeChanges::join(std::vector<TimeChange>& changes) {
+  std::sort(changes.begin(), changes.end(), [](const TimeChange& a, const TimeChange& b) { return a.first < b.first; });
+  std::size_t n = 0;
+  for (const TimeChange& c : changes)
+    if (n > 0 && c.first <= changes[n - 1].last) changes[n - 1].last = std::max(changes[n - 1].last, c.last);
+    else changes[n++] = c;
+  changes.resize(n);
+}
+
 TimeChanges::Holds TimeChanges::join(Holds a, const Holds& b) {
   a.insert(a.end(), b.begin(), b.end());
   std::sort(a.begin(), a.end(), [](const Hold& x, const Hold& y) { return x.from < y.from; });

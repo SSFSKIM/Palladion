@@ -480,6 +480,7 @@ class Node:
     waits = False
     # Of a picture of another object laid beside it (`mobject/effects.py`): "shadow", "glow" or "blur".
     casts: str | None = None
+    settled = False  # whether a layout itself says where it goes when all of the layout is moved (`LabelColumn`)
 
     def __init__(self, *children: Node, key: str | None = None, type_name: str | None = None,
                  label: str = "", embedding: str = "inherit", domain: str = "inherit"):
@@ -1135,9 +1136,11 @@ class _Gradient(_Paint):
     """Its colours are its StopList child's, or those of `stops`, another's. `ends`: x, y and radius of coordinate 0
     and of coordinate 1."""
 
-    NAMES = ("stops",)
+    NAMES = ("stops", "grain")
     start = Prop(P.GradientFrom, 3)
     end = Prop(P.GradientTo, 3)
+    strength = Prop(P.Grain, 1)
+    grain: PaintUse | None = None  # of an ImagePaint that breaks up the ways between its colours, as far as `strength`
 
     def __init__(self, *children: Node, stops: StopList | None = None, spread: str = "pad", mix: str = "oklab",
                  premultiplied: bool = False, **kw):
@@ -1268,6 +1271,27 @@ class FormLight(Node):
         self.lamp, self.ends, self.cut, self.rim, self.grain, self.add_, self.mix = lamp, ends, cut, rim, grain, add, MIXES[mix]
 
 
+class Edge(_Paint):
+    """How a path's fill ends at its outline (package.fbs Edge): `soft` wide, by its EdgePlace children, its colours those of its
+    StopList child. `grain`: the use of an ImagePaint that breaks it up, as far as `strength`."""
+
+    KIND = fb.NodeKind.Edge
+    NAMES = ("grain",)
+    soft = Prop(P.EdgeSoftness, 1)
+    strength = Prop(P.Grain, 1)
+
+    def __init__(self, *children: Node, grain: PaintUse | None = None, ends: tuple[float, float] = (-.5, .5), mix: str = "srgb", **kw):
+        super().__init__(*children, **kw)
+        self.grain, self.ends, self.mix = grain, ends, MIXES[mix]
+
+
+class EdgePlace(Node):
+    """A place of the Edge it lies under: its translation, in the coordinates of the path, and `soft`, a share of the edge's."""
+
+    KIND = fb.NodeKind.EdgePlace
+    soft = Prop(P.EdgeSoftness, 1)
+
+
 class _Path2D(_Shape):
     """What every Path2D source shares: the stroke's join, cap and miter limit, the
     visible range (TrimStart, TrimEnd, measured by `trim_mode`), a dash pattern,
@@ -1277,10 +1301,11 @@ class _Path2D(_Shape):
     trim_start = Prop(P.TrimStart, 1)
     trim_end = Prop(P.TrimEnd, 1)
     dash_offset = Prop(P.DashOffset, 1)
-    NAMES = ("fill_paint", "stroke_paint")
+    NAMES = ("fill_paint", "stroke_paint", "edge")
     # What paints it in place of its fill_color and its stroke_color.
     fill_paint: PaintUse | None = None
     stroke_paint: PaintUse | None = None
+    edge: Edge | None = None  # of its fill
 
     def __init__(self, *children: Node, fill_rule: str = "nonzero", join: str = "miter", cap: str = "butt",
                  miter_limit: float = 4.0, trim_mode: str = "proportion", dash: Dash | None = None, **kw):
@@ -2047,11 +2072,15 @@ class Surface(Node):
     a `color_by` of "vertex" colours it by.
 
     `trim_start` and `trim_end`: of a function's surface with `lines`, which share of the u range that the lines are counted
-    over its own `u_range` is. Create sets them as it uncovers the surface, so that the lines stay where they are."""
+    over its own `u_range` is. Create sets them as it uncovers the surface, so that the lines stay where they are.
+
+    `shader`: a `Shader` of a surface's material (`core/shaders.py`), which many surfaces may share. It gives the surface
+    all of its look; `base_color` is then the one colour that the light sent back onto its neighbours has."""
 
     KIND = fb.NodeKind.Surface
-    NAMES = ("maps",)
+    NAMES = ("maps", "shader")
     maps: tuple[SurfaceMap, ...] = ()
+    shader: Node | None = None
     cut = 0.0
     whole = None  # a function's components from before it was drawn on bit by bit: what the default lamps are fitted to
     uvs = uvs2 = tangents = values = colors = None  # of a mesh, flat arrays
@@ -2231,8 +2260,10 @@ class Light(Node):
       the scene's surfaces send on of its lamps' light.
 
     A scene has one sky or environments, and one fill. `casts_shadows=True`: what a sun or a rectangle lights has
-    shadows, on the machines that draw them; False: it has none. Not stated, it has none today
-    (`lighting.DEFAULT_SHADOWS`)."""
+    shadows, on the machines that draw them; False: it has none. Of a sky or an environment: things darken what they
+    shut it out from, corners, the ground under a table, a room; without it, it arrives everywhere, but for a scene with
+    a fill, where both are darkened. Not stated, no light has shadows today (`lighting.DEFAULT_SHADOWS`,
+    `DEFAULT_SKY_SHADOWS`)."""
 
     KIND = fb.NodeKind.Light
     color = LightColor(P.LightColor, 3)
@@ -2247,7 +2278,7 @@ class Light(Node):
             raise ValueError(f"Light(kind={kind!r}): a light is one of {', '.join(map(repr, LIGHT_KINDS))}")
         only = (("size", size is not None, ("rectangle",)), ("two_sided", two_sided, ("rectangle",)),
                 ("angular_size", angular_size is not None, ("directional",)), ("horizon", horizon is not None, ("sky",)),
-                ("ground", ground is not None, ("sky",)), ("casts_shadows", casts_shadows is not None, ("directional", "rectangle")))
+                ("ground", ground is not None, ("sky",)), ("casts_shadows", casts_shadows is not None, ("directional", "rectangle", "sky", "environment")))
         for what, stated, kinds in only:
             if stated and kind not in kinds:
                 raise TypeError(f"Light(kind={kind!r}): {what} is of a {' or '.join(kinds)} light")
@@ -2266,9 +2297,9 @@ class Light(Node):
         self.size = size
         self.two_sided = bool(two_sided)
         if casts_shadows is None:
-            from .lighting import DEFAULT_SHADOWS
+            from . import lighting
 
-            casts_shadows = DEFAULT_SHADOWS or kind not in ("directional", "rectangle")  # of another kind it says nothing
+            casts_shadows = kind == "fill" or (lighting.DEFAULT_SKY_SHADOWS if kind in ("sky", "environment") else lighting.DEFAULT_SHADOWS)
         self.casts_shadows = bool(casts_shadows)
         if color is not None:
             self.color = color

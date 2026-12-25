@@ -1,0 +1,309 @@
+// A scene at one instant, as the light definition (docs/doperpowers/specs/2026-12-24-3d-light-definition.md) speaks of
+// it: surfaces, what lights them, a camera. Made from a package (package.h) or by hand, for a closed form.
+#pragma once
+#include <array>
+#include <cstdint>
+#include <map>
+#include <memory>
+#include <optional>
+#include <span>
+#include <string>
+#include <vector>
+
+#include "lobe.h"
+#include "tree.h"
+#include "vec.h"
+
+namespace palladion::reference::scene {
+
+/// A surface given by a formula of two parameters, in its own space.
+class Formula {
+ public:
+  struct At {
+    Vec point, normal;  // the normal towards the front, unit
+    double value = 0;   // the number its colour is read by, where it has one
+  };
+  virtual ~Formula() = default;
+  virtual At at(double u, double v) const = 0;
+  /// The point and its two derivatives.
+  virtual std::array<Vec, 3> moves(double u, double v) const = 0;
+  /// Whether the surface has the place (u, v).
+  virtual bool has(double, double) const { return true; }
+};
+
+/// A colour by a number (package.fbs ColorBy).
+struct Palette {
+  enum class Space : std::uint8_t { Encoded, Linear, OkLab } space = Space::OkLab;
+  struct Stop {
+    double place;
+    Vec color;  // sRGB-encoded
+  };
+  std::vector<Stop> stops;
+  double low = 0, high = 1, share = 1;
+  /// Linear, `share` of the way from `base`, not held to any range.
+  Vec color(double value, const Vec& base) const;
+};
+
+/// An image on surfaces: 8 bits a number, r, g, b and straight alpha, rows from the top.
+struct Image {
+  std::uint32_t width = 0, height = 0;
+  std::vector<std::uint8_t> texels;
+};
+
+/// An image's place on a surface and what it does there (package.fbs SurfaceMap).
+struct SurfaceImage {
+  enum class Kind : std::uint8_t { Color, MetalRoughness, Normal, Occlusion, Emission, Cut } kind = Kind::Color;
+  enum class Wrap : std::uint8_t { Pad, Reflect, Repeat } wrap_u = Wrap::Pad, wrap_v = Wrap::Pad;
+  std::shared_ptr<const Image> image;
+  std::array<double, 6> place{1, 0, 0, 1, 0, 0};  // from the image's unit square to (u, v)
+  int set = 0;         // of the surface's coordinates
+  bool nearest = false, alpha = false;
+  double strength = 1;
+  /// At (u, v): r, g and b as light for a Color or an Emission, else as numbers from 0 to 1, and alpha; a Normal's are the
+  /// three numbers of its unit normals.
+  std::array<double, 4> at(double u, double v) const;
+};
+
+/// What a body is made of, in its own space.
+struct Shape {
+  std::vector<Vec> points;
+  std::vector<std::array<std::uint32_t, 3>> triangles;  // counter-clockwise seen from the front
+  std::vector<Vec> normals;    // per corner, towards the front, of any length; empty: flat
+  std::vector<Vec> colors;     // per corner, linear, which multiply the body's; or empty
+  std::vector<double> alphas;  // per corner, which multiply the body's opacity where that is under 1; or empty
+  std::vector<double> values;  // per corner: what a palette is read by, where there is no formula
+  std::shared_ptr<const Formula> formula;     // what the triangles stand for
+  std::vector<std::array<double, 2>> places;  // its parameters per corner
+  // For images: (u, v) per corner, two sets; and where a normal's first number leans, per corner, with 1 or -1 by which
+  // the second leans along the normal crossed with it. A formula's are its parameters over its `domain`.
+  std::array<std::vector<std::array<double, 2>>, 2> uvs;
+  std::vector<Vec> tangents;
+  std::vector<double> turns;
+  std::array<double, 4> domain{0, 1, 0, 1};  // u from and to, v from and to
+};
+
+struct Body {
+  std::string name;
+  std::uint32_t node = 0;  // of the package
+  std::shared_ptr<const Shape> shape;
+  Place place;  // its front stays its front where this mirrors
+  Vec color{0.5, 0.5, 0.5};
+  std::optional<Palette> palette;
+  double opacity = 1;
+  bool display_referred = false;  // shows `color` as it is, unlit, and is in no light's way
+  double metalness = 0, roughness = 0.5;
+  Vec emission;
+  bool double_sided = false, casts_shadows = true;
+  std::vector<SurfaceImage> images;  // color, metalness, roughness, emission and opacity are held to their range after them
+  double cut = 0;                    // where a Cut's alpha is under it there is no surface
+};
+
+/// 2D at a point: sRGB-encoded, premultiplied.
+struct Paint {
+  Vec color;
+  double alpha = 0;
+};
+
+/// 2D drawings on a plane, mixed into one picture as they are flat.
+class Sheet {
+ public:
+  virtual ~Sheet() = default;
+  virtual Paint at(double x, double y) const = 0;
+};
+
+/// A sheet in the world, in the plane z = 0 of its own space. In no light's way.
+struct Card {
+  std::string name;
+  std::uint32_t node = 0;
+  std::shared_ptr<const Sheet> sheet;
+  std::array<double, 4> box{};  // the lowest x and y and the highest that it may cover
+  Place place;
+  bool display_referred = false;  // unlit; else paper: roughness 1, both sides, no metal
+  bool mirrored = true;           // a surface may mirror it; an annotation it does not
+};
+
+struct Lamp {
+  enum class Kind : std::uint8_t { Sun, Panel } kind = Kind::Sun;
+  std::string name;
+  Vec color{1, 1, 1};
+  bool casts_shadows = true;
+  // Sun: unit, towards the light; lux on what faces it; radians across.
+  Vec to{0, 0, 1};
+  double lux = 0, across = 0;
+  // Panel: its middle, its two sides whole, the way it shines (unit); lumens.
+  Vec middle, right, up, way;
+  double lumens = 0;
+  bool two_sided = false;
+};
+
+struct Sky {
+  Vec overhead, horizon, ground;  // radiance
+  Vec from(const Vec& d) const { return d.z < 0 ? ground : horizon + (overhead - horizon) * d.z; }
+};
+
+struct Fill {
+  Vec radiance;
+  double reach = 1.2;
+  bool whole = false;  // a see-through layer takes its opacity at any distance, as engines did until 2026-12-24
+  Vec lean;  // g t of an automatic fill: at a normal n its radiance is times max(0, 1 + n·lean)
+};
+
+struct Camera {
+  Place place;  // rigid; it looks along its -z, its y up
+  bool perspective = true;
+  double height = 1;  // of what it sees: at distance 1 in perspective, else in metres
+  double near = 0, far = 1e300;
+  double ev100 = 0;
+  // A perspective camera's lens: an even round disc about the eye, `aperture` across (0: a point), parallel to the
+  // picture, through which what is `focus` ahead, along the axis, is sharp. The picture is moved by `shift`, as shares of
+  // its height, to the right and up.
+  double aperture = 0, focus = 1;
+  std::array<double, 2> shift{};
+  double exposure() const { return 1 / (1.2 * std::exp2(ev100)); }
+};
+
+/// The surface of the light definition, or half of it, by which another renderer can be compared.
+enum class Surfaces : std::uint8_t {
+  Defined,
+  Matte,   // base / π alone
+  Mirror,  // D V alone: F = 1, B = 1, no matte part
+};
+
+struct World {
+  Surfaces surfaces = Surfaces::Defined;
+  std::vector<Body> bodies;
+  std::vector<Card> cards;
+  std::vector<Lamp> lamps;
+  Sky sky;
+  Fill fill;
+  /// How many mirrored steps (the definition's "What a surface mirrors"). Along a mirrored direction comes the light of
+  /// what stands there, each thing's own with one step less; with none only the sky's and the fill's, and what stands
+  /// there is black.
+  int steps = 0;
+  Camera camera;
+  Vec background;  // display-linear
+  std::string look = "film";
+};
+
+/// An automatic fill (package.fbs Light.automatic): its radiance and lean from the lamps that shine. `sends`: the share of
+/// light that the scene's surfaces send on evenly; their area; the middle of the box about them and how far from it they reach.
+struct Surroundings {
+  Vec sends;
+  double area = 0;
+  Vec middle;
+  double reach = 0;
+};
+Fill automatic_fill(const std::vector<Lamp>& lamps, const Surroundings& scene, double illuminance, double lean);
+
+/// What a sky sends on: `share` of its mean over all directions goes from it to the fill. Of the fill only an automatic one
+/// leans, and the whole of it as much less as that is of its light.
+void send_on(Sky& sky, Fill& fill, double share);
+
+/// What several instants of a scene have in common: a tree for each shape that moves, and one of all that never does.
+class Trees {
+ public:
+  /// Of the instants of one frame.
+  explicit Trees(std::span<const World> instants);
+  bool still(const Body& body) const;  // has it one shape at one place at every instant
+  const std::shared_ptr<const Tree>& all_still() const { return still_; }
+  std::shared_ptr<const Tree> of(const std::shared_ptr<const Shape>& shape) const { return moving_.at(shape.get()); }
+
+ private:
+  std::shared_ptr<const Tree> still_;
+  std::vector<std::uint32_t> nodes_;  // of the still ones, sorted
+  std::map<const Shape*, std::shared_ptr<const Tree>> moving_;
+};
+
+/// A world made ready for rays.
+class Stage {
+ public:
+  /// Throws on what is not a scene (an index out of range, a corner that is not finite).
+  explicit Stage(World world, int threads = 1);  // an instant by itself, made by hand
+  Stage(World world, const Trees& trees, int threads);
+  const World& world() const { return world_; }
+
+  /// Where a ray from the camera ends: the light it brings (in the camera's exposure), or the background.
+  struct Seen {
+    Vec display;       // of what is display-referred, weighted: O
+    double scene = 0;  // the weight of what is scene-referred: W
+    Vec light;         // its radiance, weighted, times the exposure: S
+    Vec radiance;      // without the exposure
+  };
+  /// How the light from all round is looked for at a point.
+  struct Search {
+    std::uint32_t ways = 1;      // so many directions of each kind for one ray from the camera
+    const Bend* bend = nullptr;  // where they go oftener
+    Bend* learnt = nullptr;      // takes in where it was found, without a bend
+    double* parted = nullptr;    // with two ways: adds the square of half the difference between what the two brought
+    // With World::steps the mirrored directions, which cost more, have a number of their own.
+    std::uint32_t mirrored = 0;  // 0: as many as `ways`
+    const Bend* bend_mirrored = nullptr;  // as `bend` and `learnt`, of the lobe's own directions
+    Bend* learnt_mirrored = nullptr;
+    struct Parts {
+      double even = 0, mirrored = 0;  // as `parted`, of each kind of direction
+    };
+    Parts* parts = nullptr;
+  };
+  /// Of the picture's point (x, y), both 0 to 1 from its top left corner, `aspect` its width over its height.
+  Seen see(double x, double y, double aspect, const Point& point, const Search& search) const;
+
+  /// Rays traced so far by the calling thread.
+  static std::uint64_t& rays();
+
+ private:
+  struct Spot;
+  /// A body or a card that a ray meets.
+  struct Met {
+    double at;
+    std::uint32_t node, of;  // which body or card
+    bool card;
+    Meeting surface;
+    double x, y;     // of a card's own space
+    double opacity;  // of a body
+  };
+  /// With so many mirrored steps, of World::steps.
+  Vec shade(const Spot& spot, const Point& point, std::uint32_t pair, const Search& search, int steps) const;
+  /// Puts the cards that `ray` meets, or those of them that surfaces mirror, as far as `end` to what it met, and all in the order in which it is seen.
+  void put_cards(const Ray& ray, double end, bool mirrored, std::vector<Met>& met) const;
+  /// What shows of `met` towards `v`: `opacity` is a card's too, and with `display` only the spot's colour counts. False
+  /// where a card has nothing there.
+  bool shown(const Met& met, const Ray& ray, const Vec& v, Spot& spot, double& opacity, bool& display) const;
+  /// Adds the light of all that stands along `way`, of so many steps, to `light`, and gives what that lets through.
+  double neighbours(const Spot& spot, const Vec& way, const Point& point, std::uint32_t pair, int steps, Vec& light) const;
+  Vec lamp_light(const Spot& spot, const Lamp& lamp, Pair pair, const Vec& mirrored_way, double mirrored_density) const;
+  Spot spot(const Meeting& meeting, const Vec& v) const;
+  Spot spot(const Card& card, const Vec& at, const Vec& color, const Vec& v) const;
+  /// The rest of a spot that has its place, normals, colour and lobe.
+  void made_of(Spot& spot, const Vec& shading_normal, const Vec& v, double metalness) const;
+  /// How opaque a body is where it is met.
+  double opacity(const Body& body, const Meeting& meeting) const;
+  /// What a lamp `reach` away still sends through all that stands before it.
+  double open(const Spot& spot, const Vec& way, double reach) const;
+  /// What of the sky and of the fill comes along `way`.
+  struct Around {
+    double sky = 1, fill = 1;
+  };
+  Around around(const Spot& spot, const Vec& way) const;
+  bool own_grain(const Spot& spot, const Vec& way, const Meeting& meeting) const;
+  /// Calls `met(Meeting, reach)` for all that a ray meets of every body, as Tree::walk does; the meeting's triangle has
+  /// the body's place among the world's bodies.
+  template <class F>
+  void walk(const Ray& ray, double reach, F&& met) const;
+  World world_;
+  std::shared_ptr<const Tree> still_;
+  std::vector<std::uint32_t> body_of_;  // by node
+  struct Mover {
+    std::uint32_t body;
+    std::shared_ptr<const Tree> tree;
+    Place back;  // from the world to the shape
+    Vec low, high;
+  };
+  std::vector<Mover> movers_;
+  std::vector<std::shared_ptr<const Lobe>> lobes_;  // by body
+  std::shared_ptr<const Lobe> paper_;               // the cards'
+  std::shared_ptr<const Widths> widths_;            // where an image gives a roughness
+  std::vector<double> grain_;                       // by body: how far off a formula's triangles may meet its own points
+  bool skylit_ = false, filled_ = false;
+};
+
+}  // namespace palladion::reference::scene
