@@ -781,10 +781,11 @@ class Runner:
         return self._sheet(bytes(b.Output()))
 
     def sheet_of_parts(self, parts: list[tuple[Path, str, list[int], list[str] | None] | tuple[Mixed, str]], out: Path,
-                       preset: str, size: tuple[int, int], *, cache: bool = True, first_cell: int = 1, columns: int = 4) -> bool:
+                       preset: str, size: tuple[int, int], *, cache: bool = True, first_cell: int = 1, columns: int = 4,
+                       rows: bool = False) -> bool:
         """One captioned sheet of several packages: a cell for each frame of each `(package, hash, frames, labels)`,
         in order. A label is its cell's caption; with None for `labels` a caption is as `sheet` has it, the cell's
-        number (from `first_cell`), frame and time. `(Mixed, label)` is the cell of a frame made of two pictures."""
+        number (from `first_cell`), frame and time. `rows`: each part begins a row. `(Mixed, label)` is the cell of a frame made of two pictures."""
         b = flatbuffers.Builder(1024)
 
         def vector(start, items: list, prepend) -> int:
@@ -818,6 +819,7 @@ class Runner:
             J.SheetPartAddFrames(b, fv)
             if labels is not None:
                 J.SheetPartAddLabels(b, lv)
+            J.SheetPartAddNewRow(b, rows)
             made.append(J.SheetPartEnd(b))
         pv = vector(J.SheetRequestStartPartsVector, made, b.PrependUOffsetTRelative)
         sid, o, st = b.CreateString(_schema_id()), b.CreateString(str(out)), self._settings(b, preset, size)
@@ -848,8 +850,8 @@ class Runner:
                                        "job_seconds": round(r.JobSeconds(), 6)})
         return bool(oc and oc.Ok()) and r.BackendErrors() == 0
 
-    def motion(self, package: Path) -> Motion | None:
-        """How fast the picture of the built scene moves, frame by frame (strip.py); None where the daemon refuses it."""
+    def motion(self, package: Path, first: int, last: int) -> Motion | None:
+        """How fast the picture of the built scene moves between two frames (strip.py); None where the daemon refuses it."""
         built = next(j for j in reversed(self.report["jobs"]) if j["job"] == "build")
         b = flatbuffers.Builder(256)
         sid, pkg, ph = b.CreateString(_schema_id()), b.CreateString(str(package)), b.CreateString(self.package_hash)
@@ -857,6 +859,8 @@ class Runner:
         J.MotionRequestAddJobsSchema(b, sid)
         J.MotionRequestAddPackage(b, pkg)
         J.MotionRequestAddPackageHash(b, ph)
+        J.MotionRequestAddFirstFrame(b, first)
+        J.MotionRequestAddLastFrame(b, last)
         b.Finish(J.MotionRequestEnd(b))
         payload, dt = self._job("motion", bytes(b.Output()), (), "MotionReply")
         r = J.MotionReply.GetRootAs(payload, 0)

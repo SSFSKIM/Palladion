@@ -1037,8 +1037,12 @@ JobReply sheet_job(const JobRequest& q, std::optional<Painter> asked_for, bool a
   const bool named = r.frames() && r.frames()->size();
   std::int64_t first = 0, last = open_now[0]->frame_count() - 1;  // of the even cells
   std::uint64_t asked = 0;
+  // The cells that stay empty before a part that begins a row.
+  const auto to_row = [across = std::uint64_t(std::max(1u, r.columns()))](const W::SheetPart& p, std::uint64_t at) {
+    return p.new_row() ? (across - at % across) % across : 0;
+  };
   if (parts) {
-    for (const W::SheetPart* p : *parts) asked += mixes(*p) ? p->mixed()->size() : p->frames()->size();
+    for (const W::SheetPart* p : *parts) asked += to_row(*p, asked) + (mixes(*p) ? p->mixed()->size() : p->frames()->size());
   } else {
     const bool ranged = !named && (r.first_frame() != 0 || r.last_frame() != -1);
     if (ranged) first = r.first_frame();
@@ -1059,6 +1063,7 @@ JobReply sheet_job(const JobRequest& q, std::optional<Painter> asked_for, bool a
   std::optional<SheetGrid> grid;
   std::vector<std::uint8_t> sheet;
   std::vector<std::int64_t> frames;  // each cell's, of the packages so far
+  std::uint32_t empty = 0;           // cells before those of the part at hand
   std::string cells_json;
   std::uint64_t rendered = 0, cached = 0;
   std::uint32_t errors = 0;  // of the packages closed
@@ -1100,7 +1105,8 @@ JobReply sheet_job(const JobRequest& q, std::optional<Painter> asked_for, bool a
       return eval::FrameGrid::seconds(open_now[package(i)]->evaluator().grid().frame_start(shown[i]));
     };
     const auto* labels = part ? part->labels() : nullptr;
-    const std::uint32_t before = std::uint32_t(frames.size());
+    if (part) empty += std::uint32_t(to_row(*part, frames.size() + empty));
+    const std::uint32_t before = std::uint32_t(frames.size()) + empty;
     std::uint32_t index = 0;
     const auto deliver = [&](const Picture& f) {
       const std::uint32_t cell = before + index;
@@ -1112,7 +1118,7 @@ JobReply sheet_job(const JobRequest& q, std::optional<Painter> asked_for, bool a
       });
       if (grid->strip)
         draw_caption(labels ? labels->Get(index)->str()
-                            : caption_text(r.first_cell() + cell, shown[index], seconds(index)),
+                            : caption_text(r.first_cell() + cell - empty, shown[index], seconds(index)),
                      sheet, grid->width, grid->x(cell), grid->y(cell) + grid->cell_h, cw);
       ++index;
     };
@@ -1539,7 +1545,11 @@ JobReply motion_job(const JobRequest& q) {
   lint::Motion motion;
   if (pkg) {
     require_frames(*pkg, "motion");
-    motion = lint::motion(*pkg->container().package()->composition(), pkg->evaluator());
+    const std::int64_t frames = pkg->frame_count(), last = r.last_frame() == -1 ? frames - 1 : r.last_frame();
+    if (r.first_frame() < 0 || last < r.first_frame() || last >= frames)
+      throw JobError("frames " + std::to_string(r.first_frame()) + " to " + std::to_string(last) + " are not a run of the scene's " +
+                     std::to_string(frames) + " frames");
+    motion = lint::motion(*pkg->container().package()->composition(), pkg->evaluator(), r.first_frame(), last);
   }
   std::vector<std::int64_t> frames;
   std::vector<float> picture, part;

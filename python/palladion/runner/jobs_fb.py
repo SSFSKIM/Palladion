@@ -1029,8 +1029,15 @@ class SheetPart(object):
         o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(14))
         return o == 0
 
+    # SheetPart
+    def NewRow(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(16))
+        if o != 0:
+            return bool(self._tab.Get(flatbuffers.number_types.BoolFlags, o + self._tab.Pos))
+        return False
+
 def SheetPartStart(builder):
-    builder.StartObject(6)
+    builder.StartObject(7)
 
 def SheetPartAddPackage(builder, package):
     builder.PrependUOffsetTRelativeSlot(0, flatbuffers.number_types.UOffsetTFlags.py_type(package), 0)
@@ -1061,6 +1068,9 @@ def SheetPartAddMixed(builder, mixed):
 
 def SheetPartStartMixedVector(builder, numElems):
     return builder.StartVector(48, numElems, 8)
+
+def SheetPartAddNewRow(builder, newRow):
+    builder.PrependBoolSlot(6, newRow, 0)
 
 def SheetPartEnd(builder):
     return builder.EndObject()
@@ -4072,8 +4082,22 @@ class MotionRequest(object):
             return self._tab.String(o + self._tab.Pos)
         return None
 
+    # MotionRequest
+    def FirstFrame(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(10))
+        if o != 0:
+            return self._tab.Get(flatbuffers.number_types.Int64Flags, o + self._tab.Pos)
+        return 0
+
+    # MotionRequest
+    def LastFrame(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(12))
+        if o != 0:
+            return self._tab.Get(flatbuffers.number_types.Int64Flags, o + self._tab.Pos)
+        return -1
+
 def MotionRequestStart(builder):
-    builder.StartObject(3)
+    builder.StartObject(5)
 
 def MotionRequestAddJobsSchema(builder, jobsSchema):
     builder.PrependUOffsetTRelativeSlot(0, flatbuffers.number_types.UOffsetTFlags.py_type(jobsSchema), 0)
@@ -4083,6 +4107,12 @@ def MotionRequestAddPackage(builder, package):
 
 def MotionRequestAddPackageHash(builder, packageHash):
     builder.PrependUOffsetTRelativeSlot(2, flatbuffers.number_types.UOffsetTFlags.py_type(packageHash), 0)
+
+def MotionRequestAddFirstFrame(builder, firstFrame):
+    builder.PrependInt64Slot(3, firstFrame, 0)
+
+def MotionRequestAddLastFrame(builder, lastFrame):
+    builder.PrependInt64Slot(4, lastFrame, -1)
 
 def MotionRequestEnd(builder):
     return builder.EndObject()

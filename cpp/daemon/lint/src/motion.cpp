@@ -30,6 +30,7 @@ constexpr double kLooks = 4e6;             // at a node at an instant, at most, 
 constexpr std::int64_t kFewest = 60;
 constexpr double kSmall = .01;             // of the width: a part under it is no part one follows
 constexpr double kThere = .5;              // opacity
+constexpr eval::Mat4 kUnit{1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1};
 constexpr double kMoves = 1e-6;            // widths a second
 constexpr std::size_t kRays = 24;          // for the fastest solid
 
@@ -50,10 +51,12 @@ class Looking {
         screen_(evaluator, [](std::size_t n, const std::function<void(std::size_t)>& f) { in_parallel(n, [] { return 0; }, [&](std::size_t k, int) { f(k); }, 1); }),
         width_(c.frame_size()->x()), height_(c.frame_size()->y()) {}
 
-  Motion run() {
+  Motion run(std::int64_t first, std::int64_t last) {
     Motion out;
-    const std::int64_t frames = evaluator_.duration(), all = frames - 1;
-    if (all < 1) return out;
+    if (evaluator_.duration() < 2) return out;
+    if (first >= last) last = first + 1;
+    if (last >= evaluator_.duration()) last = evaluator_.duration() - 1, first = std::min(first, last - 1);
+    const std::int64_t all = last - first;
     const auto most = std::max(kFewest, std::min(kSteps, std::int64_t(kLooks / std::max(1., double(e_.nodes.size())))));
     const std::int64_t count = std::min(all, most);
     out.steps.resize(std::size_t(count));
@@ -63,14 +66,14 @@ class Looking {
     constexpr std::int64_t kRun = 8;
     in_parallel(std::size_t((count + kRun - 1) / kRun), [&] { return Ink(evaluator_, c_); }, [&](std::size_t r, Ink& ink) {
       std::int64_t held = -1;
-      std::shared_ptr<const Frame> now, next;
+      Look now, next;
       for (std::int64_t k = std::int64_t(r) * kRun; k < std::min(count, (std::int64_t(r) + 1) * kRun); ++k) {
-        const std::int64_t f = count == all ? k : (count == 1 ? 0 : k * (all - 1) / (count - 1));
-        now = held == f ? next : screen_.frame(f);
-        next = screen_.frame(held = f + 1);
+        const std::int64_t f = first + (count == all ? k : k * (all - 1) / (count - 1));
+        now = held == f ? std::move(next) : look(f);
+        next = look(held = f + 1);
         Motion::Step& s = out.steps[std::size_t(k)];
         s.frame = f;
-        step(*now, *next, ink, a_second / width_, s);
+        step(now, next, ink, a_second / width_, s);
       }
     }, 1);
     name(out);
@@ -78,39 +81,75 @@ class Looking {
   }
 
  private:
-  using Frame = eval::OnScreen::Frame;
+  struct Look {
+    std::shared_ptr<const eval::OnScreen::Frame> frame;
+    std::vector<double> left;  // of each node's opacity (faded)
+    const eval::EvaluatedScene& scene() const { return eval::OnScreen::scene(*frame); }
+  };
+  Look look(std::int64_t f) const {
+    Look out{screen_.frame(f), {}};
+    out.left = faded(evaluator_, c_, out.scene());
+    return out;
+  }
 
-  bool there(const eval::EvaluatedNode& n) const { return n.visible && n.opacity >= kThere; }
+  static bool card(const eval::EvaluatedNode& n) {
+    using K = eval::NodeGeometry::Kind;
+    return n.embedding == S::Embedding::PlanarInWorld && (n.geometry.kind == K::PathResource || n.geometry.kind == K::Path);
+  }
+  // How much is there of a node; of a drawing, of its fill, or its line where that is more.
+  static double there(const Look& l, std::uint32_t i) {
+    const eval::EvaluatedNode& n = l.scene().nodes[i];
+    return n.visible ? n.opacity * l.left[i] : 0;
+  }
+  static double filled(const Look& l, std::uint32_t i) { return there(l, i) * l.scene().nodes[i][P::FillOpacity][0]; }
+  static double inked(const Look& l, std::uint32_t i) {
+    const eval::EvaluatedNode& n = l.scene().nodes[i];
+    return there(l, i) * std::max(n[P::FillOpacity][0], half_stroke(n) > 0 ? n[P::StrokeOpacity][0] : 0.);
+  }
   bool in_frame(const Seen& s) const { return std::abs(s[0]) <= width_ / 2 && std::abs(s[1]) <= height_ / 2; }
 
-  // Flat drawings from the front to the back: a filled one hides what is behind it.
+  // Filled drawings from the front to the back: each hides what is behind it.
   struct Sheet {
     std::uint32_t node;
     eval::OnScreen::Flat at;
   };
-  std::vector<Sheet> sheets(const Frame& f) const {
-    const eval::EvaluatedScene& s = screen_.scene(f);
-    std::vector<Sheet> out;
+  void sheets(const Look& l, std::vector<Sheet>& out, std::vector<std::uint32_t>& cards) const {
+    const eval::EvaluatedScene& s = l.scene();
     for (const std::uint32_t i : paint_order(e_.children, e_.roots, e_.ordered, s)) {
       const eval::EvaluatedNode& n = s.nodes[i];
-      if (!flat(n) || n.bounds.empty() || n.geometry.kind == eval::NodeGeometry::Kind::Trail || !there(n) || n.opacity * n[P::FillOpacity][0] < kThere) continue;
-      const auto at = screen_.flat(f, i);
-      if (!at) continue;
-      out.push_back({i, *at});
+      if (n.bounds.empty() || screen_.copied(i) || filled(l, i) < kThere) continue;
+      if (card(n)) cards.push_back(i);
+      if (!flat(n) || n.geometry.kind == eval::NodeGeometry::Kind::Trail) continue;
+      const auto at = screen_.flat(*l.frame, i);
+      if (at && filled(l, i) * at->shows >= kThere) out.push_back({i, *at});
     }
     std::reverse(out.begin(), out.end());
+    std::reverse(cards.begin(), cards.end());
     // Those in the world by their distance, in the places that they have among what is plainly flat.
     std::vector<Sheet> deep;
     std::copy_if(out.begin(), out.end(), std::back_inserter(deep), [](const Sheet& x) { return x.at.ahead.has_value(); });
     std::stable_sort(deep.begin(), deep.end(), [](const Sheet& x, const Sheet& y) { return *x.at.ahead < *y.at.ahead; });
     for (std::size_t i = 0, k = 0; i < out.size(); ++i)
       if (out[i].at.ahead) out[i] = deep[k++];
-    return out;
   }
 
-  void step(const Frame& now, const Frame& next, Ink& ink, double scale, Motion::Step& out) {
-    const eval::EvaluatedScene &a = screen_.scene(now), &b = screen_.scene(next);
-    const std::vector<Sheet> drawn = sheets(now);
+  // Where a flat point of a node, in its own units, is seen.
+  std::optional<Seen> seen(const Look& l, std::uint32_t i, const Point& own) const {
+    const eval::Mat4& m = l.scene().nodes[i].world;
+    if (card(l.scene().nodes[i]))
+      return screen_.seen(*l.frame, std::array<double, 3>{m[0] * own[0] + m[4] * own[1] + m[12], m[1] * own[0] + m[5] * own[1] + m[13],
+                                                          m[2] * own[0] + m[6] * own[1] + m[14]});
+    const auto at = screen_.flat(*l.frame, i);
+    if (!at) return std::nullopt;
+    const Point p = through(at->map, through(plane(m), own));
+    return Seen{p[0], p[1], 0};
+  }
+
+  void step(const Look& now, const Look& next, Ink& ink, double scale, Motion::Step& out) const {
+    const eval::EvaluatedScene &a = now.scene(), &b = next.scene();
+    std::vector<Sheet> drawn;
+    std::vector<std::uint32_t> cards;
+    sheets(now, drawn, cards);
     std::map<std::uint32_t, Outline> outlines;
     std::vector<double> ways;
     double fastest = kMoves;
@@ -119,38 +158,39 @@ class Looking {
     const auto take = [&](std::uint32_t node, double w) {
       if (w > fastest) fastest = w, which = std::int32_t(node);
     };
-    // The sheet in front at a place, and that point of it, as the scene has it.
-    const auto sheet_at = [&](double x, double y) -> std::optional<std::pair<const Sheet*, Point>> {
-      for (const Sheet& s : drawn) {
-        const auto p = back(s.at.map, {x, y});
-        const eval::Bounds& box = a.nodes[s.node].bounds;
-        if (!p || (*p)[0] < box.min[0] || (*p)[0] > box.max[0] || (*p)[1] < box.min[1] || (*p)[1] > box.max[1]) continue;
-        auto shape = outlines.find(s.node);
-        if (shape == outlines.end()) shape = outlines.emplace(s.node, ink.outline(a, s.node)).first;
-        if (inside(shape->second, *p)) return std::pair{&s, *p};
-      }
-      return std::nullopt;
+    const auto covers = [&](std::uint32_t i, const Point& own) {
+      const eval::Bounds& box = a.nodes[i].local_bounds;
+      if (own[0] < box.min[0] || own[0] > box.max[0] || own[1] < box.min[1] || own[1] > box.max[1]) return false;
+      auto shape = outlines.find(i);
+      if (shape == outlines.end()) shape = outlines.emplace(i, ink.outline(a, i, kUnit)).first;
+      return inside(shape->second, own);
     };
     for (const double u : kAcross)
       for (const double v : kDown) {
         const Seen at{u * width_, v * height_, 0};
-        const auto sheet = sheet_at(at[0], at[1]);
-        if (!sheet || sheet->first->at.ahead) {
-          const auto solid = screen_.solid_at(now, at[0], at[1]);
-          if (solid && (!sheet || solid->ahead < *sheet->first->at.ahead)) {
-            if (!there(b.nodes[solid->node])) continue;
-            if (const auto to = screen_.seen(next, *solid)) ways.push_back(way(at, *to)), take(solid->node, ways.back());
-            continue;
-          }
+        // The drawing in front, and that point of it.
+        std::optional<std::pair<std::uint32_t, Point>> sheet;
+        double ahead = std::numeric_limits<double>::infinity();  // of what is in front so far
+        for (const Sheet& s : drawn) {
+          const auto p = back(s.at.map, {at[0], at[1]});
+          const auto own = p ? back(plane(a.nodes[s.node].world), *p) : std::nullopt;
+          if (!own || !covers(s.node, *own)) continue;
+          sheet.emplace(s.node, *own);
+          ahead = s.at.ahead.value_or(-1);  // over all that is in the world
+          break;
         }
-        if (!sheet) continue;
-        const std::uint32_t i = sheet->first->node;
-        const auto own = back(plane(a.nodes[i].world), sheet->second);
-        const auto then = screen_.flat(next, i);
-        if (!own || !then || !there(b.nodes[i])) continue;
-        const Point to = through(then->map, through(plane(b.nodes[i].world), *own));
-        ways.push_back(way(at, {to[0], to[1], 0}));
-        take(i, ways.back());
+        std::optional<eval::OnScreen::Point> solid;
+        if (ahead > 0) {
+          for (const std::uint32_t i : cards) {
+            const auto p = screen_.card_at(*now.frame, a.nodes[i].world, at[0], at[1]);
+            if (p && (*p)[2] < ahead * (1 - 1e-9) && covers(i, {(*p)[0], (*p)[1]})) sheet.emplace(i, Point{(*p)[0], (*p)[1]}), ahead = (*p)[2];
+          }
+          if (solid = screen_.solid_at(*now.frame, at[0], at[1]); solid && !(solid->ahead < ahead)) solid.reset();
+        }
+        if (!sheet && !solid) continue;
+        const std::uint32_t i = solid ? solid->node : sheet->first;
+        if (there(next, i) < kThere) continue;
+        if (const auto to = solid ? screen_.seen(*next.frame, *solid) : seen(next, i, sheet->second)) ways.push_back(way(at, *to)), take(i, ways.back());
       }
     if (ways.empty()) out.picture = std::numeric_limits<float>::quiet_NaN();
     else std::nth_element(ways.begin(), ways.begin() + std::ptrdiff_t(ways.size() / 2), ways.end()), out.picture = float(ways[ways.size() / 2]);
@@ -163,28 +203,16 @@ class Looking {
     };
     std::vector<Goes> goes;
     for (std::uint32_t i = 0; i < a.nodes.size(); ++i) {
-      const eval::EvaluatedNode &m = a.nodes[i], &n = b.nodes[i];
-      if (m.bounds.empty() || n.bounds.empty() || e_.unpainted[i] || !there(m) || !there(n)) continue;
-      const auto box = [&](const eval::Bounds& x, const Frame& f, double& size) -> std::optional<Seen> {
-        const std::array<double, 3> middle{(x.min[0] + x.max[0]) / 2, (x.min[1] + x.max[1]) / 2, (x.min[2] + x.max[2]) / 2};
-        if (!std::isfinite(middle[0] + middle[1] + middle[2])) return std::nullopt;
-        if (flat(m)) {
-          const auto at = screen_.flat(f, i);
-          if (!at) return std::nullopt;
-          const Point p = through(at->map, {middle[0], middle[1]});
-          size = std::hypot(at->map[0], at->map[1]) * std::max(x.max[0] - x.min[0], x.max[1] - x.min[1]);
-          return Seen{p[0], p[1], 0};
-        }
-        const auto p = screen_.seen(f, middle);
-        const auto q = p ? screen_.seen(f, std::array<double, 3>{x.max[0], x.max[1], x.max[2]}) : std::nullopt;
-        size = q ? 2 * std::hypot((*q)[0] - (*p)[0], (*q)[1] - (*p)[1]) : 0;
-        return p;
-      };
       using K = eval::NodeGeometry::Kind;
-      if (!flat(m) && m.geometry.kind != K::Mesh && m.geometry.kind != K::Kernel) continue;
-      if (m.geometry.kind == K::Trail) continue;  // its box is all its history's
+      const eval::EvaluatedNode &m = a.nodes[i], &n = b.nodes[i];
+      const bool drawing = flat(m) || card(m);
+      if (!drawing && m.geometry.kind != K::Mesh && m.geometry.kind != K::Kernel) continue;
+      if (m.geometry.kind == K::Trail || m.bounds.empty() || n.bounds.empty() || e_.unpainted[i] || screen_.copied(i)) continue;
+      if (drawing ? inked(now, i) < kThere || inked(next, i) < kThere : there(now, i) < kThere || there(next, i) < kThere) continue;
+      if (flat(m))
+        if (const auto at = screen_.flat(*now.frame, i); !at || inked(now, i) * at->shows < kThere) continue;
       double size = 0, later = 0;
-      const auto from = box(m.bounds, now, size), to = box(n.bounds, next, later);
+      const auto from = middle(now, i, size), to = middle(next, i, later);
       if (from && to && size >= kSmall * width_ && in_frame(*from) && in_frame(*to))
         if (const double by = way(*from, *to); by > fastest) goes.push_back({by, i, *from});
     }
@@ -195,12 +223,12 @@ class Looking {
       const Goes& g = goes[k];
       double by = g.by;
       if (!flat(a.nodes[g.node])) {
-        const auto front = screen_.solid_at(now, g.from[0], g.from[1]);
+        const auto front = screen_.solid_at(*now.frame, g.from[0], g.from[1]);
         if (front && front->node == g.node) {
-          const auto to = screen_.seen(next, *front);
+          const auto to = screen_.seen(*next.frame, *front);
           if (!to) continue;
           by = way(g.from, *to);
-        } else if ((front && front->ahead < g.from[2]) || screen_.eye_in(now, a.nodes[g.node].bounds)) {
+        } else if ((front && front->ahead < g.from[2]) || screen_.eye_in(*now.frame, a.nodes[g.node].bounds)) {
           continue;
         }
       }
@@ -208,6 +236,19 @@ class Looking {
     }
     out.part = which < 0 ? 0 : float(fastest);
     out.which = which;
+  }
+
+  // The middle of a node's box where it is seen, and how large it is there.
+  std::optional<Seen> middle(const Look& l, std::uint32_t i, double& size) const {
+    const eval::EvaluatedNode& n = l.scene().nodes[i];
+    const bool drawing = flat(n) || card(n);
+    const eval::Bounds& x = drawing ? n.local_bounds : n.bounds;
+    const std::array<double, 3> middle{(x.min[0] + x.max[0]) / 2, (x.min[1] + x.max[1]) / 2, (x.min[2] + x.max[2]) / 2};
+    if (!std::isfinite(middle[0] + middle[1] + middle[2])) return std::nullopt;
+    const auto at = [&](double u, double v, double w) { return drawing ? seen(l, i, {u, v}) : screen_.seen(*l.frame, std::array<double, 3>{u, v, w}); };
+    const auto p = at(middle[0], middle[1], middle[2]), q = at(x.max[0], x.max[1], x.max[2]);
+    size = p && q ? 2 * std::hypot((*q)[0] - (*p)[0], (*q)[1] - (*p)[1]) : 0;
+    return p;
   }
 
   // Nodes to parts: a letter is its text.
@@ -235,9 +276,9 @@ class Looking {
 
 }  // namespace
 
-Motion motion(const S::Composition& composition, const eval::SceneEvaluator& evaluator) {
+Motion motion(const S::Composition& composition, const eval::SceneEvaluator& evaluator, std::int64_t first, std::int64_t last) {
   if (!composition.nodes() || !composition.nodes()->size() || !composition.frame_size()) return {};
-  return Looking(composition, evaluator).run();
+  return Looking(composition, evaluator).run(first, last);
 }
 
 }  // namespace palladion::daemon::lint

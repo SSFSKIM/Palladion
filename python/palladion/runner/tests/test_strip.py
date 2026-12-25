@@ -33,13 +33,18 @@ def test_the_pace_in_numbers():
     assert strip.line(m, Fraction(24), was).endswith("at most 0.60 at 0.17 s (it was 0.90)")
     still = moving([0] * 4, part=[0, .5, .2, 0]).moves()
     assert strip.line(still, Fraction(2)) == "the picture stands still; the fastest part is Sphere (scene.py:14), 0.50 at 0.50 s"
-    assert strip.line(moving([NAN] * 3).moves(), Fraction(2)) == "the picture stands still"
+    assert "can't be told" in strip.line(moving([NAN] * 3).moves(), Fraction(2))
+    unseen = moving([NAN] * 2, part=[.5, .2]).moves()  # a line that crosses an empty picture
+    assert strip.line(unseen, Fraction(2)) == "the fastest part is Sphere (scene.py:14), 0.50 at 0.00 s"
+    for few in ([.2], [.2, .2], [.2, .2, NAN, NAN]):  # no thirds to speak of
+        assert strip.line(moving(few).moves(), Fraction(2)) == "the picture moves 0.20 widths a second, at most 0.20 at 0.00 s"
 
 
-def test_a_part_of_the_scene_has_its_own_pace():
-    m = moving([0, 0, 0, .4, .4, .4, 9]).of(3, 6)
-    assert m.frames == [3, 4, 5] and m.moves()["picture"]["most"] == .4
-    assert m.at(100) == .4 and math.isnan(moving([]).at(3))
+def test_the_speed_at_a_frame():
+    m = moving([.1, .2, NAN, .4])
+    m.frames = [100, 101, 102, 103]
+    assert [m.at(f) for f in (100, 101, 103, 104)] == [.1, .2, .4, .4]
+    assert all(math.isnan(m.at(f)) for f in (0, 99, 102, 105)) and math.isnan(moving([]).at(3))
 
 
 def test_what_stands_under_a_picture():
@@ -55,10 +60,11 @@ class Fake:
         self.client = type("Client", (), {"build_id": engine})
         self.sheets = []
 
-    def motion(self, package):
+    def motion(self, package, first, last):
         return self._motion
 
-    def sheet_of_parts(self, parts, out, preset, size, *, cache, columns=4):
+    def sheet_of_parts(self, parts, out, preset, size, *, cache, columns=4, rows=False):
+        assert rows == out.name.endswith(".both.png")
         self.sheets.append((out.name, columns, [(p.name, h, f, labels[0].split("  ")[0]) for p, h, f, labels in parts]))
         out.write_text("")
         return True
@@ -85,9 +91,11 @@ def test_the_last_strip_stands_above_this_one(tmp_path, capsys):
     said = capsys.readouterr().err
     assert "at most 0.10 at 0.00 s (it was 0.20)" in said and "scene.strip.both.png" in said
     assert (tmp_path / "scene.strip.pldn").read_text() == "b"
+    # What is said of the last pace is of the same moments, or nothing.
     # A longer scene's late moments lie beside the last one's end, and three frames in three columns.
     assert run(48, "c", moving([.1] * 47), frames=(40, 42))[1] == (
         "scene.strip.both.png", 3, [("scene.strip.pldn", "b", [23] * 3, "last"), ("scene.pldn", "c", [40, 41, 42], "#1")])
+    assert "it was" not in capsys.readouterr().err
     assert len(run(48, "d", moving([.1] * 47), engine="another")) == 1 and not (tmp_path / "scene.strip.both.png").exists()
     (tmp_path / "scene.strip.json").write_text("no numbers")
     assert len(run(48, "e", moving([NAN] * 47))) == 1

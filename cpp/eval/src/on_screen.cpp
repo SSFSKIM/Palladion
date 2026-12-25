@@ -1,6 +1,8 @@
 #include "palladion/eval/on_screen.h"
 
+#include <algorithm>
 #include <cmath>
+#include <utility>
 #include <vector>
 
 #include "scene_impl.h"
@@ -50,8 +52,9 @@ std::shared_ptr<const OnScreen::Frame> OnScreen::frame(std::int64_t frame) const
     std::copy_n(at.begin(), 6, flat->map.begin());
     if (e.view_group != kWorldFrame) flat->map = after(flat->map, affine2(inverse(scene.nodes[e.view_group].world)));  // from the layout's coordinates
     if (l.entries[*choice - 1].stands != schema::Stands::World) continue;
-    if (!(at[6] > 0)) flat.reset();  // behind the eye
-    else flat->ahead = at[6];
+    flat->ahead = at[6];
+    flat->shows = near_fade(at[6], e.frame_distance);
+    if (!(flat->shows > 0)) flat.reset();  // at the eye, or behind it
   }
   return out;
 }
@@ -61,12 +64,31 @@ std::optional<OnScreen::Flat> OnScreen::flat(const Frame& f, std::uint32_t node)
   return l < 0 ? Flat{} : f.layers[std::size_t(l)];
 }
 
+namespace {
+/// The ray at (x, y) of the picture, in the world.
+std::pair<Vec3, Vec3> ray(const Eye& eye, const Mat4& frame, double x, double y) {
+  const double k = eye.flat ? 1 / eye.lens : kFar / eye.lens;
+  const Vec3 to = through(frame, {x * k, y * k, -kFar});
+  return {eye.from(to), to};
+}
+}  // namespace
+
+std::optional<OnScreen::Seen> OnScreen::card_at(const Frame& f, const Mat4& world, double x, double y) const {
+  if (impl_->e.camera < 0) return std::nullopt;
+  const auto [from, to] = ray(f.now.eye, f.frame, x, y);
+  const Mat4 own = inverse(world);
+  const Vec3 a = through(own, from), b = through(own, to);
+  const double t = a[2] / (a[2] - b[2]);
+  if (!(t > 0 && t < 1)) return std::nullopt;
+  return Seen{a[0] + t * (b[0] - a[0]), a[1] + t * (b[1] - a[1]), f.now.eye.sees(between(from, to, t))[2]};
+}
+
+bool OnScreen::copied(std::uint32_t node) const { return impl_->e.nodes[node].copied >= 0; }
+
 std::optional<OnScreen::Point> OnScreen::solid_at(const Frame& f, double x, double y) const {
   if (impl_->e.camera < 0 || f.now.walls.empty()) return std::nullopt;
   const Eye& eye = f.now.eye;
-  const double k = kFar / eye.lens;
-  const Vec3 to = through(f.frame, {eye.flat ? x / eye.lens : x * k, eye.flat ? y / eye.lens : y * k, -kFar});
-  const Vec3 from = eye.from(to);
+  const auto [from, to] = ray(eye, f.frame, x, y);
   const std::optional<Seeing::Hit> hit = impl_->seeing.first(f.now, from, to);
   if (!hit) return std::nullopt;
   return Point{hit->spot.node, hit->spot.at, hit->spot.copied, hit->spot.row, eye.sees(between(from, to, hit->share))[2]};

@@ -1,6 +1,7 @@
 // MOTION: how fast the picture moves, on scenes whose speed is known by hand.
 #include <gtest/gtest.h>
 
+#include <algorithm>
 #include <cmath>
 #include <numbers>
 #include <optional>
@@ -19,11 +20,11 @@ namespace {
 using P = S::PropertyId;
 using et::constant;
 
-lint::Motion moves(et::Package& p) {
+lint::Motion moves(et::Package& p, std::int64_t first = 0, std::int64_t last = 1 << 20) {
   auto built = et::build(p);
   auto e = built ? et::evaluator(*built) : std::nullopt;
   EXPECT_TRUE(e);
-  return e ? lint::motion(*built->container->package()->composition(), *e) : lint::Motion{};
+  return e ? lint::motion(*built->container->package()->composition(), *e, first, last) : lint::Motion{};
 }
 
 std::uint32_t square(et::Package& p, double size, const char* name, std::uint32_t parent = 0) {
@@ -125,6 +126,58 @@ TEST(Motion, ACameraThatComesNearerOpensThePictureAboutItsMiddle) {
   // The middle of 15 places' ways: at (.2, .35) of the picture from its middle.
   const double w = width(p), grows = 20. / 19.5 - 1;
   EXPECT_NEAR(m.steps[0].picture, std::hypot(.2 * w, .35 * 8) * grows * rate(p) / w, 2e-3);
+}
+
+TEST(Motion, AShortRunOfALongSceneHasEachOfItsFrames) {
+  et::Package p;
+  const std::uint32_t dot = square(p, 60, "Field"), a = p.frames(700), b = p.frames(1), c = p.frames(700);
+  p.tween(dot, P::Translation, b, constant({0, 0, 0}), constant({2, 0, 0}));  // in one frame
+  p.t().root = p.seq({a, b, c});
+  EXPECT_EQ(moves(p).steps.size(), 600u);
+  const lint::Motion m = moves(p, 695, 705);
+  ASSERT_EQ(m.steps.size(), 10u);
+  double most = 0;
+  for (std::size_t k = 0; k < 10; ++k) {
+    EXPECT_EQ(m.steps[k].frame, std::int64_t(695 + k));
+    most = std::max(most, double(m.steps[k].picture));
+  }
+  EXPECT_NEAR(most, 2 * rate(p) / width(p), 1e-4);
+  ASSERT_EQ(moves(p, 700, 700).steps.size(), 1u);
+  EXPECT_EQ(moves(p, 1400, 1400).steps[0].frame, 1399);  // the scene's last frame: the way to it
+}
+
+TEST(Motion, WhatDrawsNothingIsNoPart) {
+  for (const P id : {P::FillOpacity, P::Opacity, P::LayerOpacity}) {
+    et::Package p;
+    const std::uint32_t group = p.group(), ghost = p.path(group, et::unit_square());
+    p.base(ghost, P::FillOpacity, constant({id == P::FillOpacity ? 0. : 1.}));
+    if (id == P::FillOpacity) p.base(ghost, P::StrokeOpacity, constant({0}));
+    if (id != P::FillOpacity) p.base(group, id, constant({.1}));
+    go(p, ghost, -3, 3, 10);
+    for (const auto& x : moves(p).steps) {
+      EXPECT_TRUE(std::isnan(x.picture));
+      EXPECT_EQ(x.which, -1);
+    }
+  }
+}
+
+TEST(Motion, ACardInTheWorldIsSeenAndGoesByTheCamera) {
+  et::Package p;
+  const std::uint32_t eye = p.camera(), card = p.group(0, S::Embedding::PlanarInWorld), sheet = p.path(card, et::unit_square());
+  p.base(eye, P::VerticalFov, constant({2 * std::atan(4. / 20)}));
+  p.base(eye, P::Translation, constant({0, 0, 20}));
+  p.base(card, P::Translation, constant({0, 0, 10}));
+  p.base(card, P::Scale, constant({30, 30, 1}));
+  p.base(sheet, P::FillOpacity, constant({1}));
+  const std::uint32_t s = p.frames(20);
+  p.tween(eye, P::Translation, s, constant({0, 0, 20}), constant({.6, 0, 20}));
+  p.t().root = s;
+  const lint::Motion m = moves(p);
+  ASSERT_EQ(m.steps.size(), 19u);
+  for (const auto& x : m.steps) {
+    EXPECT_NEAR(x.picture, 2 * .6 / 20 * rate(p) / width(p), 1e-4);  // at half the way to the frame's own plane
+    EXPECT_GE(x.which, 0);
+  }
 }
 
 }  // namespace

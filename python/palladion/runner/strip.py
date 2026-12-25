@@ -6,7 +6,7 @@ measures it (cpp/daemon/lint motion.h): how far what is seen at 15 places of the
 widths of the picture a second, and which part goes fastest.
 
     <stem>.strip.png        at most twelve even frames, the first and the last among them
-    <stem>.strip.json       the speed at each frame, and each frame's fastest part
+    <stem>.strip.json       the speed at each frame (of a run over 600 frames, at 600 of them), and its fastest part
     <stem>.strip.both.png   rows of the last strip's, each above the same moments now; when the scene has changed since
     <stem>.strip.pldn       this strip's scene, for the next one
 """
@@ -39,16 +39,10 @@ class Motion:
     which: list[int]
     parts: list[tuple[str, str]]  # name, where
 
-    def of(self, first: int, last: int) -> Motion:
-        """The steps between two frames."""
-        k = [i for i, f in enumerate(self.frames) if first <= f < last]
-        return Motion(self.rate, *([row[i] for i in k] for row in (self.frames, self.picture, self.part, self.which)), self.parts)
-
     def at(self, frame: int) -> float:
-        """The picture's speed at a frame: of the step that begins there, or the nearest."""
-        if not self.frames:
-            return math.nan
-        return self.picture[min(range(len(self.frames)), key=lambda i: abs(self.frames[i] - frame))]
+        """The picture's speed at a frame: of the step that begins there, or in a long scene of the nearest that was
+        measured; NaN beside them all."""
+        return _nearest(self.frames, self.picture, frame)
 
     def moves(self) -> dict:
         """The pace in a few numbers."""
@@ -56,8 +50,8 @@ class Motion:
         out: dict = {}
         if seen:
             n = len(self.picture)
-            out["picture"] = {"mean": _mean(self.picture), "thirds": [_mean(self.picture[n * k // 3:n * (k + 1) // 3]) for k in range(3)],
-                              "most": round(max(seen)[0], 4), "at": max(seen, key=lambda x: (x[0], -x[1]))[1]}
+            thirds = [_mean(self.picture[n * k // 3:n * (k + 1) // 3]) for k in range(3)]
+            out["picture"] = {"mean": _mean(self.picture), "thirds": thirds if n >= 3 and None not in thirds else [], "most": round(max(seen)[0], 4), "at": max(seen, key=lambda x: (x[0], -x[1]))[1]}
         best = max(range(len(self.part)), key=lambda i: self.part[i], default=None)
         if best is not None and self.which[best] >= 0:
             name, where = self.parts[self.which[best]]
@@ -65,9 +59,16 @@ class Motion:
         return out
 
 
-def _mean(values: list[float]) -> float:
+def _nearest(frames: list[int], values: list, frame: int) -> float:
+    if not frames or not frames[0] <= frame <= frames[-1] + 1:  # the last step's end is the run's last frame
+        return math.nan
+    v = values[min(range(len(frames)), key=lambda i: abs(frames[i] - frame))]
+    return math.nan if v is None else v
+
+
+def _mean(values: list[float]) -> float | None:
     seen = [v for v in values if not math.isnan(v)]
-    return round(math.fsum(seen) / len(seen), 4) if seen else 0.0
+    return round(math.fsum(seen) / len(seen), 4) if seen else None
 
 
 def even(first: int, last: int) -> list[int]:
@@ -95,11 +96,13 @@ def line(moves: dict, rate: Fraction, was: dict | None = None) -> str:
     out = []
     if "picture" in moves and moves["picture"]["most"] >= .005:
         p = moves["picture"]
-        thirds = ", ".join(f"{v:.2f}" for v in p["thirds"])
-        out.append(f"the picture moves {p['mean']:.2f} widths a second (by thirds {thirds}), at most {p['most']:.2f} at "
+        thirds = f" (by thirds {', '.join(f'{v:.2f}' for v in p['thirds'])})" if p["thirds"] else ""
+        out.append(f"the picture moves {p['mean']:.2f} widths a second{thirds}, at most {p['most']:.2f} at "
                    f"{seconds(p['at'])}{old('picture')}")
-    elif "picture" in moves or not moves:
+    elif "picture" in moves:
         out.append("the picture stands still")
+    elif "part" not in moves:
+        out.append("how fast it moves can't be told: nothing solid or filled is seen")
     if "part" in moves and moves["part"]["most"] >= .005:
         p = moves["part"]
         out.append(f"the fastest part is {p['name']}{f' ({p['where']})' if p['where'] else ''}, {p['most']:.2f} at {seconds(p['at'])}{old('part')}")
@@ -112,12 +115,10 @@ def make(runner, package: Path, out: Path, preset: str, size: tuple[int, int], r
 
     built = next(j for j in reversed(runner.report["jobs"]) if j["job"] == "build")
     rate, first, last = Fraction(*built["rate"]), run[0], built["frames"] - 1 if run == WHOLE else run[1]
-    if last >= built["frames"]:  # the daemon says so in its words
-        return runner.sheet(package, out / f"{package.stem}.strip.png", preset, size, cache=cache, run=run)
-    motion = runner.motion(package)
+    motion = runner.motion(package, first, last)
     if motion is None:
         return False
-    motion, frames = motion.of(first, last), even(first, last)
+    frames = even(first, last)
     moves, now = motion.moves(), [caption(f, rate, motion.at(f), f"#{k}  ") for k, f in enumerate(frames, 1)]
     picture = out / f"{package.stem}.strip.png"
     if not runner.sheet_of_parts([(package, runner.package_hash, frames, now)], picture, preset, size, cache=cache):
@@ -125,22 +126,21 @@ def make(runner, package: Path, out: Path, preset: str, size: tuple[int, int], r
     kept, said = out / f"{package.stem}.strip.pldn", out / f"{package.stem}.strip.json"
     was = _said(said)
     runner.report["motion"] = moves
-    print(f"palladion: {line(moves, rate, was and was['moves'])}: {picture}", file=sys.stderr, flush=True)
+    same = was is not None and was["run"] == list(run)  # else its pace is of other moments
+    print(f"palladion: {line(moves, rate, was['moves'] if same else None)}: {picture}", file=sys.stderr, flush=True)
     both = out / f"{package.stem}.strip.both.png"
     if was and was["package_hash"] != runner.package_hash:
         both.unlink(missing_ok=True)
     if was and was["package_hash"] != runner.package_hash and was["engine"] == runner.client.build_id and kept.is_file():
         then = Fraction(*was["rate"])
         old = [min(round(f / rate * then), was["frames"] - 1) for f in frames]
-        speeds = dict(zip(was["steps"]["frame"], was["steps"]["picture"]))
-        nearest = [min(speeds, key=lambda s: abs(s - f), default=None) for f in old]
-        under = [caption(f, then, math.nan if s is None or speeds[s] is None else speeds[s], "last  ") for f, s in zip(old, nearest)]
+        under = [caption(f, then, _nearest(was["steps"]["frame"], was["steps"]["picture"], f), "last  ") for f in old]
         rows = []
         for k in range(0, len(frames), COLUMNS):
             cut = slice(k, k + COLUMNS)
             rows += [(kept, was["package_hash"], old[cut], under[cut]), (package, runner.package_hash, frames[cut], now[cut])]
         with contextlib.suppress(JobFailed):  # of another shape: none to lay beside this one
-            if runner.sheet_of_parts(rows, both, preset, size, cache=cache, columns=min(COLUMNS, len(frames))):
+            if runner.sheet_of_parts(rows, both, preset, size, cache=cache, columns=min(COLUMNS, len(frames)), rows=True):
                 print(f"palladion: the last strip above this one: {both}", file=sys.stderr, flush=True)
     kept.unlink(missing_ok=True)
     try:
@@ -150,7 +150,7 @@ def make(runner, package: Path, out: Path, preset: str, size: tuple[int, int], r
     number = lambda v: None if math.isnan(v) else round(v, 5)  # noqa: E731
     said.write_text(json.dumps({
         "format": FORMAT, "engine": runner.client.build_id, "package_hash": runner.package_hash, "rate": [rate.numerator, rate.denominator], "frames": built["frames"],
-        "moves": moves, "parts": [{"name": n, "where": w} for n, w in motion.parts],
+        "run": list(run), "moves": moves, "parts": [{"name": n, "where": w} for n, w in motion.parts],
         "steps": {"frame": motion.frames, "picture": [number(v) for v in motion.picture], "part": [number(v) for v in motion.part],
                   "which": motion.which}}) + "\n")
     return True
@@ -160,6 +160,6 @@ def _said(file: Path) -> dict | None:
     """The last strip's numbers; None where there are none that this module wrote."""
     try:
         was = json.loads(file.read_text())
-        return was if was["format"] == FORMAT else None
+        return was if was["format"] == FORMAT and "run" in was else None
     except (OSError, ValueError, KeyError, TypeError):
         return None

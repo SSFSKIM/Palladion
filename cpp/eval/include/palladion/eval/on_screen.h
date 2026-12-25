@@ -42,6 +42,9 @@ class OnScreen {
   /// A point of the world by the scene's camera.
   std::optional<Seen> seen(const Frame& f, const std::array<double, 3>& world) const;
 
+  /// Where the plane of a card (z = 0 of the space that `world` places) is met at (x, y): in that space, and how far ahead.
+  std::optional<Seen> card_at(const Frame& f, const Mat4& world, double x, double y) const;
+
   /// Whether the scene's camera stands in a box of the world.
   bool eye_in(const Frame& f, const Bounds& box) const;
 
@@ -50,8 +53,12 @@ class OnScreen {
   struct Flat {
     std::array<double, 6> map{1, 0, 0, 1, 0, 0};
     std::optional<double> ahead;
+    double shows = 1;  // what is left of it as it comes close to the eye (near_fade)
   };
   std::optional<Flat> flat(const Frame& f, std::uint32_t node) const;
+
+  /// Whether a node is drawn for the rows of a table: its own place is then none of theirs.
+  bool copied(std::uint32_t node) const;
 
  private:
   struct Impl;
