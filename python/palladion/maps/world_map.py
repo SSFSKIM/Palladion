@@ -37,6 +37,9 @@ from .marks import MapLabel, MapPoint, Way
 DARK = {"land": "#3b4d63", "water": "#0f1c2e", "line": "#7f95ae"}
 LIGHT = {"land": "#f4f0e6", "water": "#cfdde6", "line": "#bdb6a6"}
 
+#: The borders of a map that says nothing of them: South Korea's view, which goes with most states' about every land that is disputed.
+BORDERS_BY = "KO"
+
 _SAID = ("projection", "look_at", "zoom", "tilt", "roll", "turn", "middle", "radius")
 
 
@@ -239,20 +242,21 @@ class WorldMap(Layer):
     `look_at`: a country, a group of them ("Asia", "European Union"), a `P.Place`, a list of these, or "world"; `zoom` 1 fills
     the room with that. `tilt` leans the view back, `roll` turns it, `turn` turns the Earth about its axis (radians, eastwards).
     `middle` is the longitude in the middle of a flat map, in degrees, or what stands there; left out, 0, or the middle of the
-    region. `region`: the lands that are drawn; left out, all. `borders_by`: in whose eyes borders are drawn ("Korea"); left out, by who holds what. All of the view is given
+    region. `region`: the lands that are drawn; left out, all. `borders_by`: in whose eyes borders are drawn ("France"), or "control", by who holds what;
+    left out, as most states recognise them. Disputed ones are dashed (`disputed`). All of the view is given
     later by `set`, still or in motion: `world.animate.set(projection="globe")`."""
 
     def __init__(self, projection: str = "equal earth", *, look_at=None, zoom: float | None = None, tilt: float = 0, roll: float = 0,
-                 turn=0, middle=None, radius: float | None = None, within=None, region=None, borders_by: str = "", color_by=None,
+                 turn=0, middle=None, radius: float | None = None, within=None, region=None, borders_by: str | None = None, color_by=None,
                  palette=DEFAULT_PALETTE, color_range=None, land=None, water=None, line=None, lakes: bool = True, graticule: bool = False,
                  rivers: bool = False, relief=False, ground=None, language: str = "en", key: str | None = None, **layer):
-        by = borders_by
+        by = BORDERS_BY if borders_by is None else "" if borders_by == "control" else borders_by
         if by and by not in at.text()["views"]:
             code = at.country(by)
             by = (at.text()["countries"][code]["iso"] or [""])[0] if code else by
             by = {"KR": "KO"}.get(by, by)
             if by not in at.text()["views"]:
-                raise ValueError(f"borders_by={borders_by!r}: Natural Earth knows how borders are seen by {', '.join(at.text()['views'])}")
+                raise ValueError(f"borders_by={borders_by!r}: Natural Earth knows how borders are seen by {', '.join(at.text()['views'])}, and by who holds them, 'control'")
         self.atlas = at.atlas(by)
         self.region = None if region is None else self._codes(region)
         self.language = language if at.tongue(language) >= 0 else "en"

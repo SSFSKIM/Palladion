@@ -193,6 +193,7 @@ class Atlas:
         owner = t["owner"]
         names = t["countries"]
         view = owner if not by else [v if v in names else o for v, o in zip(t["views"][by], owner)]
+        most = [v if v in names else o for v, o in zip(t["views"]["KO"], owner)]
         self.by = by
         self.owner: list[str] = [o or "" for o in view]  # of each piece
         self.claimed = [bool(p) and p in t["about"] and t["about"][p]["type"] != "Geo subunit" for p in t["pieces"]]
@@ -203,13 +204,17 @@ class Atlas:
         for k, (a, b) in enumerate(zip(left.tolist(), right.tolist())):
             u = self.owner[a] if a >= 0 else ""
             v = self.owner[b] if b >= 0 else ""
+            # Who holds a land and whose it is by most states' count don't agree: the line between is there, as a disputed one.
+            split = a >= 0 and b >= 0 and (owner[a] == owner[b]) != (most[a] == most[b])
             if u == v and a >= 0 and b >= 0:
+                if split:
+                    self.borders.append(Border(k, u, v, True))
                 continue
             if a >= 0:
                 mine.setdefault(u, []).append((k, False))
             if b >= 0:
                 mine.setdefault(v, []).append((k, True))
-            self.borders.append(Border(k, u, v, bool(f["land_kind"][k])))
+            self.borders.append(Border(k, u, v, split or bool(f["land_kind"][k])))
         self._mine = mine
         self.codes = [c for c in names if c in mine]
 

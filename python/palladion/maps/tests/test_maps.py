@@ -94,10 +94,12 @@ def test_neighbours_share_their_border_to_the_point() -> None:
 
 def test_borders_follow_whose_eyes_they_are_drawn_by() -> None:
     crimea = np.radians([[34.1, 45.0]])
-    for by, owner in (("", "RUS"), ("Ukraine", "UKR"), ("Korea", "UKR")):
+    for by, owner in (("control", "RUS"), ("Ukraine", "UKR"), (None, "UKR")):
         world = P.WorldMap(borders_by=by)
         inside = [c for c in ("RUS", "UKR") if atlas._inside(np.degrees(crimea) / atlas.UNIT, [world.atlas.rings(c)])[0]]
         assert inside == [owner], by
+        dashes = np.degrees(world.atlas.lines("disputed").at)
+        assert ((abs(dashes[:, 0] - 33.8) < .8) & (abs(dashes[:, 1] - 46.1) < .3)).any(), by  # across the neck of the Crimea
 
 
 def test_a_route_is_the_shortest_way() -> None:
