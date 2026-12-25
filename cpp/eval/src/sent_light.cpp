@@ -756,9 +756,13 @@ Seen look_about(const Instant& in, const Eye& eye, std::uint32_t first, std::uin
       p = {true, from + way * seen.t, tracer.normal(seen, way), tracer.matter(seen)};
       V3* e = &sent[std::size_t(i) * lights];
       const auto off = [](V3 at) { return 2e-5f + 5e-6f * std::max({std::fabs(at.x), std::fabs(at.y), std::fabs(at.z)}); };
-      const auto turned = [&](V3 n) {
-        const float z = 2 * r() - 1, a = 2 * std::numbers::pi_v<float> * r(), s = std::sqrt(std::max(0.f, 1 - z * z));
+      const auto evenly_about = [](V3 n, float u, float v) {  // by the cosine
+        const float z = 2 * u - 1, a = 2 * std::numbers::pi_v<float> * v, s = std::sqrt(std::max(0.f, 1 - z * z));
         return unit(n + V3{s * std::cos(a), s * std::sin(a), z} * .9999f);
+      };
+      const auto turned = [&](V3 n) {
+        const float u = r();
+        return evenly_about(n, u, r());
       };
       // What a lamp gives a place, by which one that sends all of it on evenly is lit: how much, from where, and how far that is.
       const auto given = [&](const Lamp& lamp, V3 o, V3 n) {
@@ -782,9 +786,12 @@ Seen look_about(const Instant& in, const Eye& eye, std::uint32_t first, std::uin
         }
         return std::tuple{much, to, far};
       };
+      const double at_u = double(r()), at_v = double(r());
       for (std::uint32_t k = 0; k < rays; ++k) {
         V3 n = p.n, o = p.x + n * off(p.x), left{1, 1, 1};
-        V3 way = turned(n);
+        // The first ways of a point lie evenly among each other: how open it is, and which way, is told by these few.
+        const float u = float(at_u + k * .7548776662466927), v = float(at_v + k * .5698402909980532);
+        V3 way = evenly_about(n, u - std::floor(u), v - std::floor(v));
         bool mirrored = false;  // the way is one that a metal mirrors
         float dull = 1;         // how rough that metal is
         for (int bounce = 0; bounce < 16; ++bounce) {

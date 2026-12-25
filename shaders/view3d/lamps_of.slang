@@ -159,13 +159,13 @@ float3 allRound(AroundLight* c, Scattering s, Lobe lobe, Round round) {
     const float3 even = c->overhead.rgb * part.x + c->horizon.rgb * part.y + c->ground.rgb * part.z;
     const float3 mirrored = skyLight(s, lobe, c->overhead.rgb, c->horizon.rgb, c->ground.rgb).mirrored;
     // Opens is told of all that stands in a sky's way, and without a sky of what does in the fill's, which is near. The near part of the
-    // first lies about where all of it does.
+    // first lies about where all of it does. A mirror that has a near thing in the way of the places' light sees that thing, which is lit less.
     float3 open = 1.0, toward = s.normal, glossily = part.w;
     if (round.opens.a.x < .997 * kAllOpen || part.w < .997) {
         const float3 goes = s.normal * (2.0 * dot(s.normal, s.toEye)) - s.toEye, eye = round.about * (2.0 * dot(round.about, goes)) - goes;
         open = mirroredOpen(s.f0, s.width, mul(openFrame(round.about), eye), round.opens.a, round.opens.b);
         const float near = saturate((1.0 - part.w) / max(1.0 - evenlyOpen(round.opens), 1e-3));
-        toward += (openToward(round.opens, round.about) - round.about) * near, glossily = 1.0 - (1.0 - open) * near;
+        toward += (openToward(round.opens, round.about) - round.about) * near, glossily = 1.0 - .75 * (1.0 - open) * near;
     }
     const float3 keeps = openByBounces(part.w, s.diffuse);
     float3 fill = c->fill.rgb * keeps, glossy = c->fill.rgb * glossily;

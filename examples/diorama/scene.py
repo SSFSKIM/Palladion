@@ -40,7 +40,7 @@ evening = Light(kind="sky", key="evening", color=(0.30, 0.40, 0.66), horizon=(0.
 evening.illuminance = 1.0
 fill = Light(kind="fill", key="fill")  # what the island and the table send back: its colour and strength follow from theirs, the sun's and the sky's
 eye = view.camera()
-eye.exposure = 0.0
+eye.exposure = 0.38
 
 # ---------------------------------------------------------------- materials, and the creases of what is made of them
 PAINT = {name: dict(colour=c, roughness=r) for name, c, r in (
