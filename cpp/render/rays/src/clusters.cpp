@@ -22,7 +22,7 @@ using U = std::uint32_t;
 using A = std::uint64_t;
 
 // clusters.slang's.
-constexpr U kAcross = 8, kDown = 4, kShapes = kAcross * kDown, kTemplates = 3 * kShapes, kCorners = 6 * kShapes;
+constexpr U kAcross = 8, kDown = 4, kShapes = kAcross * kDown, kTemplates = 2 * kShapes, kCorners = 6 * kShapes;
 constexpr U kTriangles = 2 * kShapes, kPoints = (kAcross + 1) * (kDown + 1);
 constexpr A kPlaces = 72 * kTemplates, kAsked = kPlaces + 8 * kTemplates, kIndices = kAsked + 32 * kTemplates,
             kApart = kIndices + 4 * kCorners * kTemplates, kFlat = kApart + 12 * kCorners * kShapes;

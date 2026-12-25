@@ -130,12 +130,15 @@ TEST(SceneRaysGpu, RaysMeetADenseSurfaceAsTheyMeetItsTriangles) {
     };
     auto backwards = dense_ring(steps, .1f);
     std::swap(backwards.kernel.domain[0], backwards.kernel.domain[1]);
+    auto nowhere = dense_ring(steps, .1f, true);  // all of it in a hole
+    nowhere.kernel.domain = {.25f, .2501f, 0, .0001f};
     struct Case {
       const char* name;
       scene::Draw3 of;
-      bool holes = false;
+      U tries = 1;
+      bool seen = true;
     };
-    const Case cases[] = {{"whole", dense_ring(steps)}, {"backwards", backwards}, {"torn", dense_ring(steps, .1f, true), true}, {"glass", dense_ring(steps, .1f, true, true), true}};
+    const Case cases[] = {{"whole", dense_ring(steps)}, {"backwards", backwards}, {"torn", dense_ring(steps, .1f, true), 2}, {"glass", dense_ring(steps, .1f, true, true), 2}, {"nowhere", nowhere, 1, false}};
     for (const Case& c : cases) {
       SCOPED_TRACE(std::string(c.name) + ", " + std::to_string(steps) + " steps");
       const auto d = frame({draw(meshes().hills, {turned(.15f, .2f, -.3f, 1, 4.4f)}), c.of});
@@ -145,7 +148,7 @@ TEST(SceneRaysGpu, RaysMeetADenseSurfaceAsTheyMeetItsTriangles) {
         w.resolver.forget();
         w.resolver.policy = [=](const ProductRequest&) { return answer; };
         ASSERT_NO_FATAL_FAILURE(w.frame(d, resources(), formulas(d)));
-        EXPECT_EQ(count(w), c.holes && answer == Answer::Publish ? 2u : 1u) << "how much a cluster takes is known, and how many tiles have holes is found out once";
+        EXPECT_EQ(count(w), answer == Answer::Publish ? c.tries : 1u) << "how much a cluster takes is known, and how many tiles have holes is found out once";
       }
       ASSERT_NO_FATAL_FAILURE(other.frame(d, resources(), formulas(d)));
       EXPECT_EQ(count(other), 0u);
@@ -156,7 +159,8 @@ TEST(SceneRaysGpu, RaysMeetADenseSurfaceAsTheyMeetItsTriangles) {
         differ += std::memcmp(&a, &b, sizeof a) != 0;
       }
       std::printf("[rays] %s: of %zu rays %u meet the surface and go through %u of its triangles; %u find something else in clusters\n", c.name, w.ask->rays.size(), met, layers, differ);
-      EXPECT_GT(met + layers, 10000u);
+      EXPECT_GE(met + layers, c.seen ? 10000u : 0u);
+      EXPECT_EQ(met + layers > 0, c.seen);
       EXPECT_EQ(differ, 0u);
       w.resolver.policy = {};
       w.capacities = {};

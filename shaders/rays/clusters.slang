@@ -1,7 +1,7 @@
 // What a dense formula surface that changes is built from (cpp/render/rays/src/clusters.cpp): its grid in tiles of 8 x 4
 // cells, each a cluster that a template of the same tile lying flat is filled into.
 //   csTemplates  the templates, one a thread: what to build and from where, and to ask how much a filled one takes.
-//   csMost       the most that any of them takes, after those.
+//   csMost       the most that any of them takes, after those sizes.
 //   csTiles      a tile a thread: which template its points of now go into, and where. A cluster may name no point that has no
 //                place, so a tile with a hole in it is filled as csCorners has triangles: each with corners of its own, and
 //                one that the surface leaves out in a point.
@@ -9,7 +9,7 @@ import palladion.gpu.clusters;
 
 static const uint kAcross = 8, kDown = 4;        // cells
 static const uint kShapes = kAcross * kDown;     // of the tiles at a grid's far edges, and the whole one last: (down - 1) * 8 + across - 1
-static const uint kTemplates = 3 * kShapes;      // sharing points, as the triangles go; or as those of a domain that runs backwards; or sharing none
+static const uint kTemplates = 2 * kShapes;      // of triangles that share their points, and of such as share none
 static const uint kCorners = 6 * kShapes;        // the most of a tile that shares none
 static const uint kFlagPosition = 4;             // the point has no place, and lies at zero
 
@@ -40,25 +40,26 @@ void put(uint64_t points, uint i, uint2 at) {
 void csTemplates(uint3 id: SV_DispatchThreadID) {
     const uint k = id.x;
     if (k >= kTemplates) return;
-    const uint shape = k % kShapes, kind = k / kShapes, across = shape % kAcross + 1, down = shape / kAcross + 1, cells = across * down;
+    const bool shared = k < kShapes;
+    const uint shape = k % kShapes, across = shape % kAcross + 1, down = shape / kAcross + 1, cells = across * down;
     const uint64_t told = gTemplates.told, to = told + kIndices + 4 * kCorners * k, apart = told + kApart + 12 * kCorners * shape;
     uint* indices = (uint*)to;
     for (uint c = 0; c < cells; ++c) {
         const uint2 at = uint2(c % across, c / across);
-        // Of two triangles, where corner i of the cell is (i & 1, i >> 1).
-        static const uint kTurns[2][6] = { { 0, 1, 3, 0, 3, 2 }, { 0, 3, 1, 0, 2, 3 } };
+        // Of two triangles, where corner i of the cell is (i & 1, i >> 1). The surface's go the other way round where its
+        // domain runs backwards, which no ray is told.
+        static const uint kTurn[6] = { 0, 1, 3, 0, 3, 2 };
         for (uint i = 0; i < 6; ++i) {
-            const uint turn = kTurns[kind & 1][i];
-            const uint2 p = at + uint2(turn & 1, turn >> 1);
-            indices[6 * c + i] = kind == 2 ? 6 * c + i : p.y * gTemplates.row + p.x;
-            if (kind == 2) put(apart, 6 * c + i, p);
+            const uint2 p = at + uint2(kTurn[i] & 1, kTurn[i] >> 1);
+            indices[6 * c + i] = shared ? p.y * gTemplates.row + p.x : 6 * c + i;
+            if (!shared) put(apart, 6 * c + i, p);
         }
     }
-    if (shape == kShapes - 1 && kind == 0)
+    if (k == kShapes - 1)
         for (uint y = 0; y <= kDown; ++y)
             for (uint x = 0; x <= kAcross; ++x) put(told + kFlat, y * gTemplates.row + x, uint2(x, y));
     ClusterTemplateRecord t;
-    t.cluster = clusterOf(0, 2 * cells, kind == 2 ? 6 * cells : (across + 1) * (down + 1), gTemplates.opaque != 0, to, kind == 2 ? apart : told + kFlat, 12);
+    t.cluster = clusterOf(0, 2 * cells, shared ? (across + 1) * (down + 1) : 6 * cells, gTemplates.opaque != 0, to, shared ? told + kFlat : apart, 12);
     t.bounds = 0;
     ClusterFillRecord ask;
     ask.id = 0, ask.geometry = 0, ask.from = gTemplates.named[0] + uint64_t(k) * gTemplates.each, ask.vertices = 0, ask.vertexStride = 0;
@@ -76,7 +77,7 @@ struct MostPush {
 [numthreads(1, 1, 1)]
 void csMost() {
     uint most[2] = { 0, 0 };
-    for (uint k = 0; k < kTemplates; ++k) most[k / (2 * kShapes)] = max(most[k / (2 * kShapes)], gMost.sizes[k]);
+    for (uint k = 0; k < kTemplates; ++k) most[k / kShapes] = max(most[k / kShapes], gMost.sizes[k]);
     gMost.sizes[kTemplates] = most[0], gMost.sizes[kTemplates + 1] = most[1];
 }
 
@@ -115,22 +116,19 @@ void csTiles(uint3 id: SV_DispatchThreadID) {
     if (k >= count) return;
     const uint64_t own = gTiles.named[1] + gTiles.at;
     const uint most = gTiles.sizes[kTemplates], mostHoled = gTiles.sizes[kTemplates + 1];
-    // Clusters that would take more than their room are not made at all: the frame is made again, and until it knows, this
-    // step's structure is over one cluster.
+    // Clusters that would take more than their room are not made at all, and the structure is over none: the frame is made again.
     const bool fits = most <= gTiles.each && mostHoled <= gTiles.holed;
     const uint64_t row = 8 * uint64_t(count), members = gTiles.told + kLists + 24 * steps, places = members + row * steps, records = places + row * steps;
     ClusterListRecord* list = (ClusterListRecord*)(gTiles.told + kLists) + gTiles.step;
-    const uint first = fits ? count * gTiles.step : gTiles.step;
     if (k == 0) {
         list->stride = 8, list->clusters = members + row * gTiles.step;
         ((uint64_t*)(gTiles.told + kLists + 16 * steps))[gTiles.step] = own;
         if (gTiles.step == 0) {
-            *(uint*)gTiles.told = fits ? count * steps : steps;
+            *(uint*)gTiles.told = fits ? count * steps : 0;
             gTiles.state[0] = gTiles.each, gTiles.state[1] = most, gTiles.state[2] = gTiles.holed, gTiles.state[3] = mostHoled, gTiles.state[4] = gTiles.holes;
         }
-    } else if (!fits) {
-        return;
     }
+    if (!fits) return;
     const uint2 tile = uint2(k % tiles.x, k / tiles.x), at = tile * uint2(kAcross, kDown), size = min(uint2(kAcross, kDown), cells - at);
     const uint corner = at.y * gTiles.u + at.x, cell = at.y * cells.x + at.x, shape = shapeOf(size.x, size.y);
     bool holes = false;
@@ -147,17 +145,13 @@ void csTiles(uint3 id: SV_DispatchThreadID) {
     uint64_t place = own + gTiles.under + uint64_t(k) * gTiles.each;
     r.vertices = uint64_t(gTiles.points + 6 * corner), r.vertexStride = 24;
     // Of a tile without a single point nothing is there to be met: it is in no structure, whatever its cluster is filled with.
-    // But the first, so that a structure is never over none.
-    bool among = kept != ~0u || k == 0;
-    if (!holes) {
-        if (gTiles.indices[6 * cell + 1] != corner + 1) from += kShapes;
-    } else if (fits && among) {
+    bool among = kept != ~0u;
+    if (holes && among) {
         uint n;
         InterlockedAdd(gTiles.state[kCounted + gTiles.step], 1, n);
         among = n < gTiles.holes;  // else the frame is made again
         if (among) {
             float* to = gTiles.corners + 3 * kCorners * n;
-            if (kept == ~0u) kept = corner;
             for (uint c = 0; c < size.x * size.y; ++c) {
                 uint* of = gTiles.indices + 6 * (cell + c / size.x * cells.x + c % size.x);
                 for (uint i = 0; i < 6; ++i) {
@@ -165,7 +159,7 @@ void csTiles(uint3 id: SV_DispatchThreadID) {
                     for (uint x = 0; x < 3; ++x) to[3 * (6 * c + i) + x] = gTiles.points[6 * p + x];
                 }
             }
-            from += 2 * kShapes;
+            from += kShapes;
             place = own + gTiles.under + uint64_t(count) * gTiles.each + uint64_t(n) * gTiles.holed;
             r.vertices = uint64_t(to), r.vertexStride = 12;
         }
@@ -176,6 +170,6 @@ void csTiles(uint3 id: SV_DispatchThreadID) {
         InterlockedAdd(list->count, 1, n);
         ((uint64_t*)(members + row * gTiles.step))[n] = place;
     }
-    ((uint64_t*)places)[first + k] = place;
-    ((ClusterFillRecord*)records)[first + k] = r;
+    ((uint64_t*)(places + row * gTiles.step))[k] = place;
+    ((ClusterFillRecord*)(records + 4 * row * gTiles.step))[k] = r;
 }

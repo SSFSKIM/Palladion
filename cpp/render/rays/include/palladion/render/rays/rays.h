@@ -47,8 +47,8 @@
 //                 frame: about a tenth of what a build takes, and the same whatever frame was drawn before.
 //   kClusterRays  a dense formula surface's in place of those, on a device that has clusters (gpu.h, "Clusters"): one for each
 //                 step too, over clusters of 8 x 4 cells, each filled with the points of now from
-//   kClusterTemplates  the few that grids of one row length need, made once. A third of a refit's time and a quarter of its
-//                 memory, and the same whatever frame was drawn before.
+//   kClusterTemplates  the few that grids of one row length need, made once. In less than a third of a refit's time and a
+//                 third of its memory, and the same whatever frame was drawn before.
 //   kSceneRays    the structure over all, by where each caster is, so a camera, a lamp or a colour builds nothing.
 // Every implementation needs the device's rays (gpu::RayFacts): a preset without them is refused by that name.
 #pragma once

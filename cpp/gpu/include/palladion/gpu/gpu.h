@@ -1987,7 +1987,7 @@ struct ClusterFillRecord {
     uint64_t vertices = 0, vertexStride = 12;  // the points that the template's indices name, now. A stride of 0 is not one point for all: a driver takes it for 12
 };
 struct ClusterListRecord {
-    uint32_t count = 0, stride = 8;
+    uint32_t count = 0, stride = 8;  // of 0 clusters it is a structure that no ray meets
     uint64_t clusters = 0;  // `count` addresses of clusters, each another
 };
 static_assert(sizeof(ClusterRecord) == 64 && sizeof(ClusterTemplateRecord) == 72 && sizeof(ClusterFillRecord) == 32 &&
