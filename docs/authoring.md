@@ -480,7 +480,7 @@ P.run(scene)
 - **Colour the lands by a number:** `world.animate.set(color_by={"Korea": 12.1, "Japan": 8.5}, palette="viridis", color_range=(0, 20))`.
 - **Names and places** stay where they belong while the view moves and go behind the globe with it: `earth.label("Seoul")`, `side=P.UP` puts a town's name off a line beside it, `language="ko"` for the map or one label (with a `font=` that has the letters), `earth.pin("Busan", P.Star(outer_radius=.1))` for a drawing of your own. `earth.point_at("Busan")` is the point itself, for the end of an arrow: a drawing moved there would shine through from behind the globe.
 - **Thousands of places from data** are one drawing: `quakes = earth.dots(lat=lats, lon=lons, radius=.014 * 1.7 ** (magnitudes - 4.5), times=years)`. `scene.play(P.Create(quakes), run_time=8)` brings each when its time comes, from the first to the last, and `quakes.time` is that time, to animate or for a counter to show, `P.Integer(quakes.time.value, group_with_commas=False)`.
-- **What lies under the borders:** `relief=True` is the light and shade of mountains. `ground="satellite.jpg"` is a picture of the whole Earth with even meridians and parallels, `P.GroundPicture("alps.png", box=(5, 43, 17, 49))` one of a part. `P.GroundField` is measured numbers in colours, still or changing:
+- **What lies under the borders:** `relief=True` is the light and shade of mountains. `ground="satellite.jpg"` is a picture of the whole Earth with even meridians and parallels, `P.GroundPicture("alps.png", box=(5, 43, 17, 49))` one of a part. `P.FieldPaint` is measured numbers in colours, still or changing:
 
 ```python
 import numpy as np
@@ -489,15 +489,41 @@ import palladion as P
 scene = P.Scene()
 lat = np.linspace(89, -89, 90)[:, None]
 warming = np.stack([year / 10 * (1 + 2 * np.clip(np.sin(np.radians(lat)), 0, 1)) * np.ones((1, 180)) for year in range(11)])
-heat = P.GroundField(warming, palette="coolwarm", color_range=(-3, 3))          # years by rows by columns
-earth = P.Globe(radius=3, look_at="Asia", ground=heat)
+heat = P.Field.from_samples(1, warming, y=(89, -89), x=(-179, 181), wrap="x", time=0)   # years by rows by columns, one a second
+earth = P.Globe(radius=3, look_at="Asia", ground=P.FieldPaint(heat, palette="coolwarm", color_range=(-3, 3)))
 scene.add(earth)
-scene.play(heat.moment.animate.set_value(10), run_time=4)                       # from the first year to the last
+scene.play(heat.animate.set(time=10), run_time=4)                                       # from the first year to the last
 P.run(scene)
 ```
 
-  A row is a parallel, the northernmost first; `lat=` and `lon=` say otherwise. `steps=7` makes so many even colours of them, `lines=.5` draws a line at each half. NaN is a hole. `earth.lay(another)` lays one more over it, `P.FadeIn` brings it on.
+  y is the latitude of the first and the last row and x the longitude of the columns, in degrees; under `wrap="x"` its second number is where the columns begin again. [The same paint](#numbers-on-a-grid-in-colours) goes on any shape. `earth.lay(another)` lays one more over it, `P.FadeIn` brings it on.
 - **Disputed borders** are dashed, and a land belongs to whom most states recognise. `borders_by="France"` draws them as France does, `borders_by="control"` by who holds them.
+
+## Numbers on a grid in colours
+
+`P.Field` is numbers at even places, and `P.FieldPaint` shows them where a colour goes: a heat map, heights, a spectrum.
+
+```python
+import numpy as np
+import palladion as P
+
+scene = P.Scene()
+x, y = np.meshgrid(np.linspace(0, 10, 101), np.linspace(0, 5, 51))
+heat = P.Field(20 + 60 * np.exp(-((x - 4) ** 2 + (y - 2) ** 2) / 3), y=(0, 5), x=(0, 10))      # rows are y, columns x
+axes = P.Axes([0, 10], [0, 5], x_length=10, y_length=5)
+sheet = axes.plot_field(heat, palette="magma", lines=10)                                       # a line at each ten degrees
+scene.add(sheet, axes)
+probe = P.Dot(axes.c2p(1, 1), color=P.WHITE)
+scene.play(P.FadeIn(probe), run_time=.5)
+scene.play(probe.animate.move_to(axes.c2p(9, 4)), sheet.get_fill_color().animate.set(color_range=(20, 50)), run_time=2)
+P.run(scene)
+```
+
+- **On any shape**, `P.Circle(fill_color=P.FieldPaint(heat), fill_opacity=1)`: the field fills the shape's box, `x=(2, 6)` a part of it does. One of a single axis is a band of colours.
+- `palette=` is a name, a list of colours, or of (colour, value) pairs; `color_range=(20, 80)` what its ends stand for; `steps=6` makes even steps. They are animated by the paint: `paint.animate.set(color_range=(0, 5))`.
+- **One that changes** is `P.Field.from_samples(fps, samples, y=…, x=…)`, moments first, and goes by its `field.time`.
+- **Places without a number** (a field takes no NaN) are a second column: `ok = np.isfinite(a)`, `f = P.Field(dict(heat=np.where(ok, a, 0), there=ok * 1.0), y=…, x=…)`, `P.FieldPaint(f["heat"], shown=f["there"])`; `missing="#888888"` gives them a colour.
+- The field is read in the script too: `heat(4, 2)` is the number there, and `heat(probe.x, 1)` follows.
 
 ## Graphs and flowcharts
 
@@ -1167,7 +1193,7 @@ P.ShaderMaterial("look.slang", "Hatched", lamps=sun, ink="#2b2a33", paper="#f4ec
 | paint a shape with a pattern of your own | `P.Circle(fill_color=P.ShaderPaint("look.slang", "Hatch", gap=.25), fill_opacity=1)`: [above](#a-paint-of-your-own) |
 | make a 3D surface of a material of your own | `P.Sphere(material=P.ShaderMaterial("look.slang", "Marble", grain=.7))`: [above](#a-surface-of-your-own) |
 | paint a 3D thing in chosen colours of shade and light | `P.Sphere(material=P.PaintedMaterial("#d96a4a", lamp=sun))`, `P.PaintedMaterial(["#6a5c90", "#c79db4", "#ffeec4"])`: [above](#a-surface-that-is-painted) |
-| show a map, a globe, a country, a route, a field of temperature | `P.WorldMap("equal earth")`, `P.Globe(look_at="Korea")`, `earth["Korea"]`, `earth.route("Seoul", "Paris")`, `P.GroundField(numbers)`: [above](#maps-and-globes) |
+| show a map, a globe, a country, a route, a field of temperature | `P.WorldMap("equal earth")`, `P.Globe(look_at="Korea")`, `earth["Korea"]`, `earth.route("Seoul", "Paris")`, `ground=P.FieldPaint(field)`: [above](#maps-and-globes) |
 | **On screen** | |
 | lay one thing over another | `z_index=1`, `.set_z_index(-1)`, `.set_order("front")` or `"back"`, at any moment; else what comes on later lies on top, and what comes back lies under what still lies over it |
 | show something at once | `scene.add(mob)` between plays, `P.Add(mob)` in one |

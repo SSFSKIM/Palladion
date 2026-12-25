@@ -36,7 +36,7 @@ scene.play(earth.animate.set(look_at="Korea", tilt=35 * P.DEGREES, zoom=1.2), ru
 # 4. Countries coloured by a number, with measured numbers under the borders
 world = P.WorldMap("equal earth", within=page.area("map"), color_by=emissions, palette="viridis", color_range=(0, 20))
 scene.play(world.animate.set(color_by=emissions_2020))
-heat = world.lay(P.GroundField(t2m, palette="coolwarm", color_range=(-4, 4)))   # numbers by rows and columns, still or by moments
+heat = world.lay(P.FieldPaint(t2m, palette="coolwarm", color_range=(-4, 4)))    # a P.Field with y the latitude and x the longitude
 
 # 5. News in Korean: a region, one country out of it, its shape becoming something else
 east = P.WorldMap(region=("Korea", "Japan", "China"), language="ko", relief=True, within=page.area("map"))
@@ -52,7 +52,7 @@ scene.play(P.Transform(piece, bar))
 - `P.Place(name)` is a town by its name in any of 26 languages, or `lat=`, `lon=` by name, since half of all people write them the other way round. `earth.point_at(place)` is where that is in the frame, followed. `earth.pin(place, thing)` is any drawing that stands there and goes behind the globe with it, and `earth.dots(lat=, lon=, radius=, times=)` thousands of places in one `MappedPath`, thirteen points a dot, each growing when `dots.time` comes to its time. (A film of earthquakes made of plain dots at `point_at` showed those of the far side through the globe.)
 - `look_at` takes a country, a group, a place or several; `zoom` 1 fits them, `tilt` leans and `roll` turns the view. The way goes up and comes down as far as the distance asks (van Wijk and Nuij's path), so a long flight doesn't race over the ground. `along=route` goes along a route at an even height instead, its corners taken in a curve, so that the end of a line that is being drawn stays in the middle. A globe that is seen whole and opens while another place is looked at opens into the whole map with that place in its middle.
 - `world["Greenland"].true_size()` is a land off the map in its true shape (Lambert's equal-area projection about its middle) at the scale of the map's equator, so that lands can be laid side by side.
-- `ground=` takes a picture (a file, an array, `P.GroundPicture(picture, box=)` for a part of the Earth) or numbers (`P.GroundField`), and `world.lay(...)` one more over it at any line. `relief=True` is the light and shade of mountains over all colours.
+- `ground=` takes a picture (a file, an array, `P.GroundPicture(picture, box=)` for a part of the Earth) or numbers (`P.FieldPaint(field)`, the paint that shows a `P.Field` on any shape; on a map x and y are degrees), and `world.lay(...)` one more over it at any line. `relief=True` is the light and shade of mountains over all colours.
 - `borders_by="France"` is whose borders are drawn, `"control"` by who holds what. Left out, they are drawn as South Korea and most states recognise them (the owner's choice, 2026-12-25), and wherever who holds a land and whose it is differ, the line between is there, dashed.
 
 ## How it works
@@ -70,7 +70,7 @@ The trial, in 8 steps of one play, is in `~/.local/share/palladion-maps/look/unr
 
 **The ground goes through the same formula the other way:** a shader finds for each pixel the place on the Earth that it shows (near the horizon the mean over what the pixel covers, so that relief doesn't shimmer as the globe turns; with the scene's own ball it is the `P.Sphere`'s picture instead), so the sea, the relief or a field lies exactly under the borders at any zoom, on the ball, half unrolled and flat.
 
-How it is computed (`maps/ground.slang`, a `ShaderPaint`): the ray from the eye meets the ball, measured from the place that is looked at so that 32 bits do for a street as for the globe; from there up to eight damped steps of Newton's find the place on the sheet. Two neighbouring points give what the pixel covers, and up to 16 looks along its longer side the mean. Checked against the formula of the borders for every projection, leaned and half opened: within 0.1 of a pixel, but for a thin ring at 81 degrees in the middle of a play from Mercator to another map.
+How it is computed (`shader/earth.slang`, a `ShaderPaint`): the ray from the eye meets the ball, measured from the place that is looked at so that 32 bits do for a street as for the globe; from there up to eight damped steps of Newton's find the place on the sheet. Two neighbouring points give what the pixel covers, and up to 16 looks along its longer side the mean. Checked against the formula of the borders for every projection, leaned and half opened: within 0.1 of a pixel, but for a thin ring at 81 degrees in the middle of a play from Mercator to another map.
 
 **The sea's edge** is what everything on the map is cut by. It is the edge of the sheet, thrown on the horizon where it lies behind the ball, with its points close together where it passes the place opposite the eye. While the sheet doesn't reach that place, the edge goes round the disc; when it does, the edge goes round what isn't there, and the whole disc is added. Any other rule turns the map inside out for a moment in a flight over a map that is still opening.
 
@@ -123,5 +123,5 @@ Cliopatria is the one to build on: open, dated, and it has Korea's states. Its c
 
 - The scene's own camera: borders, routes and names on a `P.Sphere` that is lit in 3D and flown round by `scene.camera`.
 - Detail follows the map's own `zoom`, not a map that is scaled up as a drawing or a camera frame that closes in on it.
-- A legend of colours, for `color_by` and `P.GroundField`.
+- A legend of colours, for `color_by` and `P.FieldPaint`.
 - Taking a `P.Field` as the ground, and `P.FieldPaint` for flat shapes, once `P.Field` is on the line.

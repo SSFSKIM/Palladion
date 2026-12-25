@@ -13,48 +13,30 @@ def _numbers(rows=18, columns=36):
     return lat[:, None] + lon[None] / 1000
 
 
-def _at(field, lon, lat):
-    return float(field._field.values(0, (lon, lat), field.moment.value if field._field.step else 0.0)[0])
-
-
-def test_numbers_lie_where_their_rows_and_columns_say() -> None:
-    whole = P.GroundField(_numbers())
-    assert _at(whole, 35.0, 45.0) == pytest.approx(45.035, abs=1e-3)
-    assert _at(whole, 180.0, 5.0) == pytest.approx(5.0, abs=1e-3)  # halfway from the last column to the first
-    south_first = P.GroundField(_numbers()[::-1], lat=(-85, 85), lon=(-175, 175))
-    assert _at(south_first, 35.0, 45.0) == pytest.approx(45.035, abs=1e-3)
-    from_greenwich = P.GroundField(np.roll(_numbers(), 18, axis=1), lon=np.arange(5, 360, 10))
-    assert _at(from_greenwich, 325.0, 45.0) == pytest.approx(44.965, abs=1e-3)
-    again = np.concatenate([_numbers(), _numbers()[:, :1]], axis=1)
-    assert P.GroundField(again, lon=(-175, 185))._field.axes[0].count == 36  # its last column is its first
+def _field(numbers=None, **kw):
+    return P.Field(_numbers() if numbers is None else numbers, **(dict(y=(85, -85), x=(-175, 185), wrap="x") | kw))
 
 
 def test_what_is_no_grid_of_the_earth_is_refused() -> None:
-    with pytest.raises(ValueError, match="rows by columns"):
-        P.GroundField(np.zeros(5))
-    with pytest.raises(ValueError, match="evenly"):
-        P.GroundField(_numbers(4, 4), lat=(80, 40, 10, -80))
-    with pytest.raises(ValueError, match="180 at most"):
-        P.GroundField(_numbers(4, 4), lat=(180, -180))
-    with pytest.raises(ValueError, match="no number"):
-        P.GroundField(np.full((4, 4), np.nan))
+    with pytest.raises(ValueError, match="degrees"):
+        P.Globe(ground=P.Field(_numbers(4, 4), y=(180, -180), x=(0, 90)))
+    with pytest.raises(ValueError, match="two axes"):
+        P.Globe(ground=P.Field(np.arange(5.), x=(0, 4)))
+    with pytest.raises(TypeError, match="P.FieldPaint"):
+        P.Globe(ground=_numbers())
     with pytest.raises(ValueError, match="box="):
         P.GroundPicture(np.zeros((2, 2, 4), np.uint8), box=(10, 0, 5, 20))
 
 
-def test_a_place_without_a_number_is_a_hole() -> None:
-    a = _numbers()
-    a[:4] = np.nan
-    f = P.GroundField(a, color_range=(-90, 90))
-    assert f.holes and f.span == (-90, 90)
-    assert f._field.values(0, (0.0, 75.0))[1] == 0 and f._field.values(0, (0.0, 0.0))[1] == 1
-    assert not P.GroundField(_numbers()).holes
-
-
-def test_moments_follow_a_tracker() -> None:
-    f = P.GroundField(np.stack([_numbers(), _numbers() + 10]))
-    f.moment.set_value(.5)
-    assert float(f._field.values(0, (5.0, 5.0), .5)[0]) == pytest.approx(10.005, abs=1e-3)
+def test_a_ground_follows_the_paint_it_is_made_of() -> None:
+    heat = P.Field.from_samples(1, np.stack([_numbers(), _numbers() + 10]), y=(85, -85), x=(-175, 185), wrap="x")
+    paint = P.FieldPaint(heat, palette="coolwarm", color_range=(-4, 4))
+    scene, earth = P.Scene(), P.Globe(ground=paint)
+    laid = earth.ground.get_fill_color()
+    assert "EarthNumbers" in repr(laid) and laid.fields["span"][0].node.parent is not paint.fields["span"][0].node.parent
+    scene.add(earth)
+    scene.play(heat.animate.set(time=1), paint.animate.set(color_range=(-8, 8)), run_time=1)
+    scene.to_wire()
 
 
 def test_the_land_is_there_under_a_ground_and_a_coloured_country_over_it() -> None:
@@ -62,7 +44,7 @@ def test_the_land_is_there_under_a_ground_and_a_coloured_country_over_it() -> No
     korea, japan = earth["Korea"], earth["Japan"]
     korea.set_fill(P.RED)
     before = len(earth._others())
-    part = earth.lay(P.GroundField(_numbers()))
+    part = earth.lay(_field())
     assert earth.ground is part and part in earth._earth._submobjects
     assert earth._earth._submobjects.index(part) < earth._earth._submobjects.index(earth.countries)
     assert korea.get_fill_opacity() == 1 and japan.get_fill_opacity() == 0

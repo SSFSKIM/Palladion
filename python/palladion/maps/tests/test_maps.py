@@ -11,6 +11,8 @@ from palladion.maps import projection as pr
 from palladion.maps.marks import Way
 from palladion.mobject import RecordedBoxes, using_measure_provider
 
+NUMBERS = P.Field(np.arange(200.).reshape(10, 20), y=(81, -81), x=(-171, 189), wrap="x")
+
 
 def drawn(earth, *names):
     """Where places are, by the numbers the script has come to."""
@@ -207,7 +209,7 @@ def test_a_country_is_drawn_round_and_coloured_in_motion() -> None:
 def test_a_ground_that_is_laid_later_changes_nothing_before_it() -> None:
     scene, earth = _film(lambda e: [e["Japan"].animate.set_opacity(.4), e["Korea"].animate.set_fill(P.RED)])
     before = len(earth._others())
-    part = earth.lay(P.GroundField(np.arange(200.).reshape(10, 20)))
+    part = earth.lay(NUMBERS)
     assert earth["Japan"].node.base("fill_opacity") == 1  # from the first frame on
     assert earth["Japan"].get_fill_opacity() == 0 and earth["Korea"].get_fill_opacity() == 1  # from here on
     assert len(earth._others()) == before and part.node.waits is not None
@@ -236,7 +238,7 @@ def test_towns_and_lands_are_looked_at_together() -> None:
 
 
 def test_a_copy_has_the_shape_of_what_is_copied() -> None:
-    earth = P.Globe(radius=3, look_at="Middle East", ground=P.GroundField(np.arange(200.).reshape(10, 20)), relief=True)
+    earth = P.Globe(radius=3, look_at="Middle East", ground=NUMBERS, relief=True)
     way = earth.route("Seoul", "Paris").copy()
     assert way.get_num_points() > 100 and way.get_center()[1] > 0
     assert earth.sea.copy().width == pytest.approx(6, abs=.01)
@@ -333,7 +335,7 @@ def test_a_map_is_resized_at_a_line_after_a_play() -> None:
 
 
 def test_a_land_without_a_number_any_more_shows_the_ground_again() -> None:
-    earth = P.Globe(ground=P.GroundField(np.arange(200.).reshape(10, 20)), color_by={"Korea": 1, "Japan": 2})
+    earth = P.Globe(ground=NUMBERS, color_by={"Korea": 1, "Japan": 2})
     earth.set(color_by={"Japan": 2})
     assert earth["Korea"].get_fill_opacity() == 0 and earth["Japan"].get_fill_opacity() == .6
 
@@ -342,7 +344,7 @@ def test_a_map_is_copied_as_the_plays_leave_it() -> None:
     scene, earth = P.Scene(), P.Globe(radius=2).shift(2 * P.LEFT)
     scene.add(earth)
     scene.play(earth["Korea"].animate.set_fill(P.RED), earth.animate.set(look_at="Korea").shift(P.UP))
-    scene.play(P.FadeIn(earth.lay(P.GroundField(np.arange(200.).reshape(10, 20)))))
+    scene.play(P.FadeIn(earth.lay(NUMBERS)))
     still = earth.copy()
     assert any("EarthNumbers" in repr(m.get_fill_color()) for m in still.submobjects if m.get_fill_opacity())
     assert np.allclose(still.get_center(), (-2, 1, 0), atol=.02)

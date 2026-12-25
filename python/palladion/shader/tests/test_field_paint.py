@@ -1,0 +1,67 @@
+"""`P.FieldPaint`: what it takes of a field, and what its shader is given."""
+
+import numpy as np
+import pytest
+
+import palladion as P
+
+HEAT = np.arange(12.).reshape(3, 4)
+
+
+def _given(paint, name):
+    return [r.node.base("value")[:r.node.size] for r in paint.fields[name]][0]
+
+
+def test_a_field_fills_the_shape_from_its_lesser_places_to_its_greater() -> None:
+    paint = P.FieldPaint(P.Field(HEAT, y=(10, -10), x=(0, 30)))
+    assert paint.reaches() == ((0, 30), (-10, 10)) and _given(paint, "span") == (0, 11)
+    round_ = P.FieldPaint(P.Field(HEAT, y=(0, 2), x=(0, 360), wrap="x"))
+    assert round_.reaches()[0] == (0, 360)
+    line = P.FieldPaint(P.Field(np.arange(5.), x=(400, 700)))
+    assert line.node.type_of == "FieldColours1" and line.reaches()[0] == (400, 700)
+
+
+def test_places_without_a_number_count_for_nothing() -> None:
+    there = HEAT < 6
+    field = P.Field(dict(heat=np.where(there, HEAT, 0), there=there.astype(float)), y=(0, 1), x=(0, 1))
+    paint = P.FieldPaint(field["heat"], shown=field["there"], missing="#ff0000")
+    assert _given(paint, "span") == (0, 5) and _given(paint, "holes") == (1,) and _given(paint, "missing") == (1, 0, 0, 1)
+    with pytest.raises(ValueError, match="same field"):
+        P.FieldPaint(field["heat"], shown=P.Field(HEAT, y=(0, 1), x=(0, 1)))
+
+
+def test_what_can_not_be_coloured_is_refused() -> None:
+    with pytest.raises(TypeError, match="An array becomes one"):
+        P.FieldPaint(HEAT)
+    with pytest.raises(ValueError, match="a cut through it"):
+        P.FieldPaint(P.Field(np.zeros((2, 2, 2)), z=(0, 1), y=(0, 1), x=(0, 1)))
+    with pytest.raises(ValueError, match="one number"):
+        P.FieldPaint(P.Field(np.zeros((2, 2, 3)), y=(0, 1), x=(0, 1)))
+    with pytest.raises(ValueError, match="twice"):
+        P.FieldPaint(P.Field(HEAT, y=(0, 1), x=(0, 1)), palette=[("#000000", 0), ("#ffffff", 5)], color_range=(0, 1))
+
+
+def test_its_words_are_set_and_animated() -> None:
+    gas = P.Field.from_samples(2, np.stack([HEAT, HEAT + 1]), y=(0, 1), x=(0, 1))
+    paint = P.FieldPaint(gas, lines=2, line_color="#ff0000", line_opacity=1)
+    plate = P.Rectangle(fill_color=paint, fill_opacity=1)
+    paint.set(line_width=3, line_opacity=.25)
+    assert _given(paint, "ink") == (1, 0, 0, .25) and _given(paint, "width") == (.03,)
+    scene = P.Scene()
+    scene.add(plate)
+    scene.play(paint.animate.set(color_range=(0, 5), x=(0, .5)), gas.animate.set(time=.5), run_time=1)
+    scene.to_wire()
+    with pytest.raises(ValueError, match="whole film"):
+        paint.set(palette="magma")
+
+
+def test_a_plot_of_a_field_lies_where_the_axes_have_its_places() -> None:
+    axes = P.Axes([0, 10], [0, 5], x_length=5, y_length=5)
+    sheet = axes.plot_field(P.Field(HEAT, y=(0, 5), x=(2, 14)), palette="magma")
+    assert sheet.get_left()[0] == pytest.approx(axes.c2p(2, 0)[0]) and sheet.get_right()[0] == pytest.approx(axes.c2p(10, 0)[0])
+    assert sheet.get_top()[1] == pytest.approx(axes.c2p(0, 5)[1])
+    assert sheet.get_fill_color().reaches() == ((2, 10), (0, 5))
+    with pytest.raises(ValueError, match="show none"):
+        axes.plot_field(P.Field(HEAT, y=(0, 5), x=(20, 30)))
+    with pytest.raises(ValueError, match="turned"):
+        axes.copy().rotate(.3).plot_field(P.Field(HEAT, y=(0, 5), x=(0, 10)))
