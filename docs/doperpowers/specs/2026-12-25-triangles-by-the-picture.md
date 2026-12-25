@@ -25,9 +25,13 @@ What must be true:
 4. **So there are no cracks, without stitching.** A patch that wasn't split has `L` at or below its level everywhere, its edges included. The finer patch beside it computes the same `L` at the same edge, so its points there have slid onto the coarser one's, whatever the difference between the two levels is. The card subtracts a thousandth from `L`, since it computes in 32 bits what the processor compared in 64.
 5. **And there is no popping:** a patch splits at the very moment when its new points still lie on the old ones.
 
+**Detail at all sizes** (`C5-water`). A wind sea, terrain and rock have no one bend: what a cell of width h misses goes as `c * h`, and the smallest wave alone would send every near patch to the finest level. For these the author states two numbers, "off by at most `rough * cell`, nothing finer than `finest`", and `L` rises with 1 over the distance and not with its root. A sea's spectrum gives both exactly.
+
+**A formula can ask how wide a cell is where it stands:** a third number beside u and v, at the place the point has slid to, changing as smoothly as `L`. It is known before the formula is asked, since `L` comes from the table. Without it a point on a coarse part reads one height of a wave that its cell can't show, at a random place of that wave, and the sheet crawls as the points slide. With it the formula reads a mean over its cell.
+
 **What a reader sees** is what it sees today: points with place and normal, and indices (posed points, [shapes by samples](2026-12-25-shapes-by-samples.md)). New is that a point's (u, v) no longer follows from its number; what reads u and v (pictures and lines on the surface, materials) takes them from the patch's record and the point's slide.
 
-**Outside the view** patches stay, by the same `L` with the distance alone, so that shadows and mirrors have them. The raster gets the patches inside the view first in the index list and stops there.
+**Outside the view** patches stay, by the same `L` with the distance alone, so that shadows and mirrors have them. The raster takes the patches inside the view, which come first in the list of triangles.
 
 **Closed ranges** (a sphere, a tube): a range that closes is known from the table's two ends, and the patches at them take each other's `L`. A pole's row is one point, as today.
 
