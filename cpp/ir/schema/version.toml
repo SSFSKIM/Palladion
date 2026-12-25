@@ -57,4 +57,4 @@
 # 62: a mesh whose points are given at moments of time: SampledMesh with its ShapeSamples, ShapeBetween, ShapeMesh, ColorBy.of,
 #     and a Surface's SampleTime.
 version = 62
-fingerprint = "f3444eff3f2ed6dbed04a138515efdbabde460336d754ad6f32ade18d227d593"
+fingerprint = "b7479ea61f1c910b94a002ebd2915ce413de35bce6898ceaaffd565040d13cf5"
