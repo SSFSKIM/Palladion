@@ -60,8 +60,8 @@ class Said:
         return list(given)
 
     def _none(self, moving: set[int]) -> bool:
-        """Whether `camera.finish = None` is all that is said."""
-        return self._named and self.name is None and not any(id(t) in moving for t in self.trackers()) and all(
+        """Whether all that is said is what a picture without a finish has, and stays so: `bloom = 0`, `finish = None`."""
+        return not any(id(t) in moving for t in self.trackers()) and all(
             t.node.base("value")[0] == v for word, of in self._of.items() for t, v in zip(of, WORDS[word] if word in TINTS else (WORDS[word],), strict=True))
 
     def write(self, core, moves) -> None:
@@ -74,7 +74,7 @@ class Said:
             base = t.node.base("value")[0]
             return t.value if id(t) in moving or is_expr(base) else base  # a number is one: the engine then knows it never moves
 
-        if self._said and (core.film_finish or not self._none(moving)):
+        if self._said and (core.film_finish or core.lit_finish or not self._none(moving)):
             say(core, {word: tuple(map(of, self.of(word))) if word in TINTS else of(self.of(word)[0]) for word in self._said})
 
 
