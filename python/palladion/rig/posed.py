@@ -88,6 +88,11 @@ class Posed(Layer):
     def _sheet(self, name) -> Sheet:
         raise NotImplementedError
 
+    @property
+    def bends_by_sheet(self) -> bool:
+        """Whether its outlines go as its sheets do to the last bit, and not about so."""
+        return True
+
     def _bind(self) -> None:
         for j in self._places.values():
             j._rig = j._parents[id(self)] = j.node._figure = weakref.ref(self)
