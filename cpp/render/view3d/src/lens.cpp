@@ -39,7 +39,7 @@ struct Numbers {  // Lens
   std::array<std::array<float, 4>, 16 * kPlaces> where;
 };
 inline constexpr Address kGo = 32, kOwnBytes = 32 + kOwnPoses * kGo, kCome = 4 + 12 * kFew, kTileBytes = 32, kState = 16;
-inline constexpr Address kQueueHead = 16 * kClasses;
+inline constexpr Address kQueueHead = 16 * kClasses, kRecord = 64;  // kRecord: of a stored view
 
 enum Slot : U { Values, Posed_, Chunks, Table, Near, Far, Disc, Sets, Bounds, Own, Come, First, Tiles, Queue, State,
                 Near0, Far0, Sharp, Mid, None0, Near1, Far1, None1, Near2, Far2, None2, kSlots };
@@ -55,18 +55,18 @@ struct Push { Address refs = 0; U which = 0, pad = 0; };
 static_assert(sizeof(Push) == shaders::push::lens::g::size);
 
 // In program order; Less once for each level.
-enum class Pass : U { ClearState, ClearQueue, Open, Take, Less, Own, Goes, Reach, Class, Sharp, Each, Half, Quarter, Together };
+enum class Pass : U { ClearState, ClearQueue, ClearStore, Open, Take, Less, Own, Goes, Reach, Class, Sharp, Each, Half, Quarter, Together };
 struct Step { Pass pass; U which = 0; };
 const std::vector<Step>& order() {
   static const std::vector<Step> all = [] {
-    std::vector<Step> out{{Pass::ClearState}, {Pass::ClearQueue}, {Pass::Open}, {Pass::Take}};
+    std::vector<Step> out{{Pass::ClearState}, {Pass::ClearQueue}, {Pass::ClearStore}, {Pass::Open}, {Pass::Take}};
     for (U l = 1; l < kLevels; ++l) out.push_back({Pass::Less, l});
     for (const Pass p : {Pass::Own, Pass::Goes, Pass::Reach, Pass::Class, Pass::Sharp, Pass::Each, Pass::Half, Pass::Quarter, Pass::Together}) out.push_back({p});
     return out;
   }();
   return all;
 }
-constexpr const char* kNames[] = {"clear.state", "clear.tiles", "open", "take", "less", "own", "goes", "reach", "classes", "copied", "each", "half", "quarter", "together"};
+constexpr const char* kNames[] = {"clear.state", "clear.tiles", "store", "open", "take", "less", "own", "goes", "reach", "classes", "copied", "each", "half", "quarter", "together"};
 constexpr const char* kEntries[] = {"csOpen", "csTake", "csLess", "csOwn", "csGoes", "csReach", "csClass", "csSharp", "csEach", "csHalf", "csQuarter", "csTogether"};
 constexpr U pipeline(Pass p) { return U(p) - U(Pass::Open); }
 
@@ -91,9 +91,9 @@ Fragment plan(std::span<const NodeShape> nodes, const PlanContext&) {
   for (const Step& step : order()) {
     PassTemplate p;
     p.name = "lens." + std::string(kNames[U(step.pass)]) + (step.pass == Pass::Less ? std::to_string(step.which) : "");
-    if (step.pass == Pass::ClearState || step.pass == Pass::ClearQueue) {
+    if (step.pass < Pass::Open) {
       p.kind = gpu::PassKind::Fill;
-      p.uses.push_back({own(step.pass == Pass::ClearState ? State : Queue), Write, gpu::kStageCopy});
+      p.uses.push_back({step.pass == Pass::ClearState ? own(State) : step.pass == Pass::ClearQueue ? own(Queue) : SlotRef::output(graph::Port::Main, Store), Write, gpu::kStageCopy});
       f.passes.push_back(std::move(p));
       continue;
     }
@@ -260,6 +260,7 @@ void record(RecordContext& c) {
   const auto [pass, which] = order()[c.template_index];
   if (pass == Pass::ClearState) return void(c.list.fill(c.pass, 0, kState, 0));
   if (pass == Pass::ClearQueue) return void(c.list.fill(c.pass, 0, kQueueHead, 0));
+  if (pass == Pass::ClearStore) return void(c.list.fill(c.pass, 0, kRecord, 0));  // no pixel has samples of its own
   auto* e = c.open();
   if (!e) return;
   const Named by{c, e};
@@ -340,7 +341,7 @@ void register_lens(Registry& r) {
   x.modules = {module};
   for (const char* entry : kEntries) x.pipelines.push_back(gpu::ComputePipelineDesc{module, entry, "lens." + std::string(entry)});
   x.plan = plan;
-  x.outputs = [](const SizeContext&) { return std::vector<std::vector<Address>>{{0, 0, 0, 64}}; };
+  x.outputs = [](const SizeContext&) { return std::vector<std::vector<Address>>{{0, 0, 0, kRecord}}; };
   x.sizes = sizes;
   x.cpu = upload;
   x.record = record;
