@@ -407,7 +407,7 @@ inline void learn_edges(const gpu::Device& d, const Ask& ask, const ResolvedPres
     capacities.learn({"engine.view3d", member, "edges", preset.key}, A(ask.width) * ask.height);
   if (ask.lit) {
     const A pixels = A(ask.width) * ask.height;
-    for (const char* member : {"lit.surfaces", "lit.surfaces.opaque"}) capacities.learn({kLit, member, "edges", preset.key}, pixels);
+    for (const std::string& member : {lit_implementation(d.deviceClass()), lit_implementation(d.deviceClass()) + ".opaque"}) capacities.learn({kLit, member, "edges", preset.key}, pixels);
     capacities.learn({kSurfaces, "surfaces.ids", "rest", preset.key}, 3 * pixels);
   }
   if (ask.wide) {
@@ -417,10 +417,10 @@ inline void learn_edges(const gpu::Device& d, const Ask& ask, const ResolvedPres
     capacities.learn({kShutterGlass, "shutter.glass", "edges", preset.key}, pixels);
   }
   for (const auto& [name, records] : ask.pools) {
-    capacities.learn({"engine.view3d", view, name, preset.key}, records);
+    for (const std::string& member : {view, view + ".tile"}) capacities.learn({"engine.view3d", member, name, preset.key}, records);
     capacities.learn({kShutter, ask.shutter, name, preset.key}, records);
     capacities.learn({kShutterGlass, "shutter.glass", name, preset.key}, records);
-    capacities.learn({kLit, "lit.surfaces", name, preset.key}, records);
+    capacities.learn({kLit, lit_implementation(d.deviceClass()), name, preset.key}, records);
   }
 }
 
