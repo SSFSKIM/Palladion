@@ -125,6 +125,7 @@
 #define NET_LIST 4
 #define NET_TRIANGLES 5  // a whole four of words
 #define NET_SHIFT 6      // a cell is 1 << that many pixels wide
+#define NET_MIRRORED 7   // 1 where its triangles go round the other way in the frame than at rest, but for those that have folded over
 // A triangle, binary32: the shares l1 and l2 of its second and third corner as forms of a pixel's number, its first
 // corner's place at rest, and the way from there to the others'. A pixel's place is that, l1 and l2 of the ways on.
 #define TRIANGLE_WORDS 12

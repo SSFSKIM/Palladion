@@ -41,7 +41,7 @@ uint32_t Nets::add(const scene::Rest& rest, const scene::Affine2d& px, int width
   static thread_local std::vector<Triangle> all;
   all.clear();
   all.reserve(rest.net->triangles.size() / 3);
-  double now = 0, then = 0;
+  double now = 0, then = 0, round = 0;  // round: below 0 where the net is mirrored
   std::array<double, 3> square{};  // the sum of J^T J times the area at rest: xx, xy, yy
   Box own{INFINITY, INFINITY, -INFINITY, -INFINITY}, seen = own;
   for (size_t i = 0; i + 2 < rest.net->triangles.size(); i += 3) {
@@ -52,8 +52,10 @@ uint32_t Nets::add(const scene::Rest& rest, const scene::Affine2d& px, int width
       t.at[k] = corners[c], t.rest[k] = {double(rest.net->places[c][0]), double(rest.net->places[c][1])};
     }
     const auto twice = [](const auto& p) { return (p[1][0] - p[0][0]) * (p[2][1] - p[0][1]) - (p[1][1] - p[0][1]) * (p[2][0] - p[0][0]); };
-    const double area = twice(t.at), before = twice(t.rest);
+    double area = twice(t.at), before = twice(t.rest);
     if (!(std::fabs(area) >= 1e-9 && std::fabs(area) <= 1e18)) continue;  // without an area, or without a place
+    if (before < 0) std::swap(t.at[1], t.at[2]), std::swap(t.rest[1], t.rest[2]), area = -area, before = -before;  // all go round one way at rest
+    round += area;
     const double ax = t.at[0][0], ay = t.at[0][1];
     const double bx = (t.at[2][1] - ay) / area, by = (ax - t.at[2][0]) / area, cx = (ay - t.at[1][1]) / area, cy = (t.at[1][0] - ax) / area;
     t.l1 = {bx, by, -(bx * ax + by * ay)}, t.l2 = {cx, cy, -(cx * ax + cy * ay)};
@@ -162,7 +164,7 @@ uint32_t Nets::add(const scene::Rest& rest, const scene::Affine2d& px, int width
   const size_t list = NET_HEADER + 2 * cell_count, triangles = (list + many + 3) / 4 * 4;
   w.assign(triangles + size_t(used) * TRIANGLE_WORDS, 0);
   w[NET_CORNER] = uint32_t(x0 * kCell), w[NET_CORNER + 1] = uint32_t(y0 * kCell), w[NET_COLUMNS] = columns, w[NET_ROWS] = rows, w[NET_SHIFT] = uint32_t(shift);
-  w[NET_LIST] = uint32_t(list), w[NET_TRIANGLES] = uint32_t(triangles);
+  w[NET_LIST] = uint32_t(list), w[NET_TRIANGLES] = uint32_t(triangles), w[NET_MIRRORED] = round < 0;
   for (uint32_t c = 0, first = 0; c < cell_count; ++c) w[NET_HEADER + 2 * c] = first, w[NET_HEADER + 2 * c + 1] = ends[c], first += std::exchange(ends[c], first);
   for (const auto& [cell, i] : named) w[list + ends[cell]++] = number[i];
   for (size_t c = 0; c < cell_count; ++c)
@@ -205,16 +207,23 @@ RestPlace rest_at(std::span<const uint32_t> net, int px, int py) {
     const float least = std::min(std::min(a, b), (1.f - a) - b);
     if (least > most) most = least, l1 = a, l2 = b, best = t;
   }
-  // Outside of all, as a border's pixels are: that of the nearest in pixels. By their shares it would be a large one, though of another limb.
+  // Outside of all, as a border's pixels are, that of the nearest in pixels: by their shares it would be a large one, though of
+  // another limb. One that has folded over counts as if it lay a pixel farther off.
   float near = 1.0e38f;
-  for (uint32_t k = most < -NET_SLACK && count > 1 ? count : 0; k-- > 0;) {
+  const auto turns = [&](const uint32_t* t) {
+    const auto real = [&](size_t i) { return std::bit_cast<float>(t[i]); };
+    return real(0) * real(4) - real(1) * real(3);
+  };
+  const auto folded = [&](float det) { return (det < 0.f) != (net[NET_MIRRORED] != 0); };
+  for (uint32_t k = count > 1 && (most < -NET_SLACK || folded(turns(best))) ? count : 0; k-- > 0;) {
     const uint32_t* t = triangle(k);
     const auto real = [&](size_t i) { return std::bit_cast<float>(t[i]); };
     const float a = (real(0) * x + real(1) * y) + real(2), b = (real(3) * x + real(4) * y) + real(5);
-    const float det = real(0) * real(4) - real(1) * real(3), one = reads::inverse(std::fabs(det)), per = det < 0.f ? -one : one;
+    const float det = turns(t), one = reads::inverse(std::fabs(det)), per = det < 0.f ? -one : one;
     const float ex = real(4) * per, ey = -(real(3) * per), fx = -(real(1) * per), fy = real(0) * per;  // its sides from the first corner
     const float qx = a * ex + b * fx, qy = a * ey + b * fy;
-    const float off = std::min(std::min(off_stretch(qx, qy, ex, ey), off_stretch(qx, qy, fx, fy)), off_stretch(qx - ex, qy - ey, fx - ex, fy - ey));
+    const float beside = std::min(std::min(off_stretch(qx, qy, ex, ey), off_stretch(qx, qy, fx, fy)), off_stretch(qx - ex, qy - ey, fx - ex, fy - ey));
+    const float off = (std::min(std::min(a, b), (1.f - a) - b) >= -NET_SLACK ? 0.f : beside) + (folded(det) ? 1.f : 0.f);
     if (off < near) near = off, l1 = a, l2 = b, best = t;
   }
   const auto real = [&](size_t i) { return std::bit_cast<float>(best[i]); };

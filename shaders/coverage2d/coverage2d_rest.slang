@@ -46,9 +46,11 @@ RestPlace restAt(uint* net, uint2 pixel) {
             b = v;
         }
     }
-    // Outside of all, as a border's pixels are: that of the nearest in pixels. By their shares it would be a large one, though of another limb.
+    // Outside of all, as a border's pixels are, that of the nearest in pixels: by their shares it would be a large one, though of
+    // another limb. One that has folded over counts as if it lay a pixel farther off.
+    const bool mirrored = next[NET_MIRRORED % 4] != 0u;
     float near_ = 1.0e38f;
-    k = most < -NET_SLACK && list.y > 1u ? list.y : 0u;
+    k = list.y > 1u && (most < -NET_SLACK || (a.x * b.x - a.y * a.w < 0.0f) != mirrored) ? list.y : 0u;
     [loop] while (k != 0u) {
         --k;
         const uint at = (TRIANGLE_WORDS / 4u) * names[k];
@@ -57,7 +59,8 @@ RestPlace restAt(uint* net, uint2 pixel) {
         const float det = u.x * v.x - u.y * u.w, by = inverse(abs(det)), per = det < 0.0f ? -by : by;
         const float2 e = float2(v.x * per, -(u.w * per)), f = float2(-(u.y * per), u.x * per);  // its sides from the first corner
         const float2 q = one * e + two * f;
-        const float off = min(min(offStretch(q, e), offStretch(q, f)), offStretch(q - e, f - e));
+        const float beside = min(min(offStretch(q, e), offStretch(q, f)), offStretch(q - e, f - e));
+        const float off = (min(min(one, two), (1.0f - one) - two) >= -NET_SLACK ? 0.0f : beside) + ((det < 0.0f) != mirrored ? 1.0f : 0.0f);
         if (off < near_) {
             near_ = off;
             l1 = one;
