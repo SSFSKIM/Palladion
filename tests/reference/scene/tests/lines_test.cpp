@@ -133,7 +133,7 @@ TEST(ExactLines, StripsAgainstPointsOfTheCurve) {
       }
     }
   }
-  EXPECT_GT(runs_met, 300), EXPECT_GT(crossed, 10), EXPECT_GT(narrow, 40);
+  EXPECT_GT(runs_met, 300); EXPECT_GT(crossed, 10); EXPECT_GT(narrow, 40);
 }
 
 TEST(ExactLines, EndsAndJoints) {
@@ -143,19 +143,19 @@ TEST(ExactLines, EndsAndJoints) {
     return met.size();
   };
   Line l = along_x(0, 0, 1, kOne);  // from -4 to 4, half a metre to each side
-  EXPECT_EQ(has(l, 4.49, 0), 1), EXPECT_EQ(has(l, 4.51, 0), 0), EXPECT_EQ(has(l, 4.4, 0.4), 0);
+  EXPECT_EQ(has(l, 4.49, 0), 1); EXPECT_EQ(has(l, 4.51, 0), 0); EXPECT_EQ(has(l, 4.4, 0.4), 0);
   l.cap = Line::Cap::Square;
-  EXPECT_EQ(has(l, 4.49, 0), 1), EXPECT_EQ(has(l, 4.51, 0), 0), EXPECT_EQ(has(l, 4.4, 0.4), 1), EXPECT_EQ(has(l, -4.4, -0.49), 1), EXPECT_EQ(has(l, -4.4, -0.51), 0);
+  EXPECT_EQ(has(l, 4.49, 0), 1); EXPECT_EQ(has(l, 4.51, 0), 0); EXPECT_EQ(has(l, 4.4, 0.4), 1); EXPECT_EQ(has(l, -4.4, -0.49), 1); EXPECT_EQ(has(l, -4.4, -0.51), 0);
   l.cap = Line::Cap::Butt;
-  EXPECT_EQ(has(l, 4.01, 0), 0), EXPECT_EQ(has(l, 3.99, 0.49), 1), EXPECT_EQ(has(l, -4.01, 0.3), 0);
+  EXPECT_EQ(has(l, 4.01, 0), 0); EXPECT_EQ(has(l, 3.99, 0.49), 1); EXPECT_EQ(has(l, -4.01, 0.3), 0);
   // Round a corner it is there once, and its outside is round; a closed one is there once at its seam as well.
   l.points = {{{-3, 0, 0}, 1, kOne}, {{0, 0, 0}, 1, kOne}, {{0, 3, 0}, 1, kOne}};
-  EXPECT_EQ(has(l, 0.3, -0.3), 1), EXPECT_EQ(has(l, 0.4, -0.4), 0), EXPECT_EQ(has(l, -0.2, 0.2), 1), EXPECT_EQ(has(l, -3.1, 0), 0);
+  EXPECT_EQ(has(l, 0.3, -0.3), 1); EXPECT_EQ(has(l, 0.4, -0.4), 0); EXPECT_EQ(has(l, -0.2, 0.2), 1); EXPECT_EQ(has(l, -3.1, 0), 0);
   l.points.push_back({{-3, 3, 0}, 1, kOne}), l.closed = true;
-  EXPECT_EQ(has(l, -3.3, -0.3), 1), EXPECT_EQ(has(l, -2.8, 0.2), 1), EXPECT_EQ(has(l, -3, 1.5), 1);
+  EXPECT_EQ(has(l, -3.3, -0.3), 1); EXPECT_EQ(has(l, -2.8, 0.2), 1); EXPECT_EQ(has(l, -3, 1.5), 1);
   // One that goes back on itself is there once at its tip and twice further back.
   l = line({{{-3, 0, 0}, 1, kOne}, {{3, 0, 0}, 1, kOne}, {{-3, 0.1, 0}, 1, kOne}});
-  EXPECT_EQ(has(l, 3.3, 0), 1), EXPECT_EQ(has(l, 0, 0.05), 2);
+  EXPECT_EQ(has(l, 3.3, 0), 1); EXPECT_EQ(has(l, 0, 0.05), 2);
 }
 
 TEST(ExactLines, LightAndCoverOfThinLines) {
@@ -272,7 +272,7 @@ TEST(ExactLines, LightThroughTheLensAndOverTime) {
       for (std::uint32_t k = 0; k < 4096; ++k) got += stage.see(x + off, y, 1, Point(4, k), {}).light.x;
       return got > 0;
     };
-    EXPECT_TRUE(lit(half * 0.95)), EXPECT_FALSE(lit(half * 1.02));
+    EXPECT_TRUE(lit(half * 0.95)); EXPECT_FALSE(lit(half * 1.02));
   }
   // A line two pixels wide that stands on another row at each of two instants: each pixel is half of it, and it is even across.
   std::vector<std::unique_ptr<const Stage>> instants;
