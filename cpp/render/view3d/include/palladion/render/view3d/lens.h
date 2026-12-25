@@ -27,6 +27,16 @@ inline constexpr char kLens[] = "engine.lens";
 /// engine.surfaces.behind.wide: from the view's surfaces and its engine.shutter.need. Its product is kOpenForm's tiles alone.
 inline constexpr char kLensOpen[] = "engine.lens.open";
 
+/// What the polished surfaces of a view mirror, apart, and where another point of the lens or another moment sees it on them
+/// (shaders/view3d/lens_mirrors.slang). Ports and parameters as engine.shutter.glass, of which it reads those of the opaque surfaces:
+/// for a transparent layer its nearest surfaces, engine.surfaces.front.wide's, stand there; and the view's engine.shutter.need last.
+///   light  what is mirrored of the lamps and the sky, a part of the view's light; and how far it goes from its surface at most, px
+///   place  eight halves: where a point o of the lens sees it, from here, M o, by columns; and its way from here to where it is
+///          when the shutter opens, and when it closes
+///   whose  0 where nothing is apart; else its draw, one more, and 16 bits down its normal
+inline constexpr char kLensMirrors[] = "engine.lens.mirrors", kLensMirrorsForm[] = "lens_mirrors.v1";
+enum LensMirrorsComponent : std::uint32_t { MirrorsLight, MirrorsPlace, MirrorsWhose };
+
 /// The disc in px that a point spreads to: c = kr (1 / distance - focus), positive before what is in focus.
 struct Discs {
   double kr = 0, focus = 0;
@@ -45,6 +55,7 @@ float lens_apart(const scene::View&, std::uint32_t height);
 
 /// The kind and its implementation, for Vulkan alone; after register_shutter_lookup.
 void register_lens(graph::Registry&);
-void register_lens_open(graph::Registry&);  // its part
+void register_lens_open(graph::Registry&);  // its parts
+void register_lens_mirrors(graph::Registry&);
 
 }  // namespace palladion::render::view3d

@@ -25,6 +25,7 @@
 #include "tile_step.h"
 #include "palladion/render/view3d/abi.h"
 #include "palladion/render/view3d/air.h"
+#include "palladion/render/view3d/lens.h"
 #include "palladion/render/view3d/lit.h"
 #include "palladion/render/view3d/raster_step.h"
 #include "palladion/render/view3d/shutter.h"
@@ -395,7 +396,7 @@ void FrameData::put_images(std::span<std::byte> records) const {
 bool reads_view(std::string_view kind) {
   return kind == "engine.view3d" || kind == kShutter || kind == kSurfaces || kind == kDrawnSurfaces || kind == kWideDrawnSurfaces || kind == kLit || kind == kWideSurfaces || kind == kWideLit ||
          kind == kMaterialLit || kind == kWideMaterialLit || kind == kMaterials || kind == kWideMaterials ||
-         kind == kShutterNeed || kind == kShutterMotion || kind == kShutterLookup || kind == kShutterGlass ||
+         kind == kShutterNeed || kind == kShutterMotion || kind == kShutterLookup || kind == kShutterGlass || kind == kLensMirrors ||
          kind == kFrontSurfaces || kind == kWideFrontSurfaces || kind == kWideUnderSurfaces || kind == kWideBehindSurfaces ||
          kind.starts_with(kKeySurfaces);
 }

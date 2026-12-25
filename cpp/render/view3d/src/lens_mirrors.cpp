@@ -1,0 +1,150 @@
+// engine.lens.mirrors (lens.h).
+#include <algorithm>
+#include <cstring>
+#include <stdexcept>
+
+#include "id_step.h"
+#include "images_step.h"
+#include "lit_step.h"
+#include "palladion/graph/forms.h"
+#include "palladion/graph/graph.h"
+#include "palladion/render/view3d/copies.h"
+#include "palladion/render/view3d/lens.h"
+#include "palladion/render/view3d/lit.h"
+#include "palladion/render/view3d/surfaces.h"
+#include "palladion/scene/moments.h"
+#include "palladion/shaders/pld_view3d_shaders.h"
+#include "shutter_step.h"
+
+namespace palladion::render::view3d {
+namespace {
+using namespace graph;
+using namespace shutter_step;
+using enum gpu::Access;
+
+// engine.shutter.glass's ports, with the view's engine.shutter.need in the place of its light.
+constexpr U kNeed = lit_step::Materials;
+enum Slot : U { Values = id_step::kSlots, Poses_, kSlots };
+struct MirrorFrame {  // lens_mirrors.slang's
+  SurfaceCamera then[2];
+  float depths[3][2];
+  float kr, focus, radius;
+  U pad = 0;
+};
+struct Push {
+  Address shaded = 0, frame = 0, posed = 0, ways = 0;
+  U size[2];
+  Address light = 0, place = 0, whose = 0;
+};
+static_assert(sizeof(Push) == shaders::push::lens_mirrors::g::size);
+
+SlotRef out(U component) { return SlotRef::output(graph::Port::Main, component); }
+
+Fragment plan(std::span<const NodeShape> nodes, const PlanContext&) {
+  constexpr U cs = gpu::kStageCompute;
+  Fragment f;
+  f.cpu = true;
+  f.slots = id_step::slots();
+  f.slots.push_back({"values", gpu::SlotKind::Bytes, gpu::Memory::Stream}), f.slots.push_back({"poses", gpu::SlotKind::Bytes, gpu::Memory::Stream});
+  PassTemplate addresses = id_step::addresses_pass(nodes.front()), mirrors;
+  addresses.name = "lens.mirrors.addresses";
+  lit_step::uses(addresses, nodes.front());
+  mirrors.name = "lens.mirrors";
+  mirrors.uses = id_step::uses(nodes.front());
+  lit_step::uses(mirrors, nodes.front());
+  for (const SlotRef& s : {SlotRef::own(Values), SlotRef::own(Poses_), SlotRef::input(kNeed, 0, ViewLists)}) mirrors.uses.push_back({s, Read, cs});
+  for (U k : {MirrorsLight, MirrorsPlace, MirrorsWhose}) mirrors.uses.push_back({out(k), Write, cs});
+  mirrors.cost = Cost{Cost::Fs::fs(8'000'000'000ull), {}, {{"pixels", Cost::Fs::fs(100'000)}}, 1};
+  f.passes = {std::move(addresses), std::move(mirrors)};
+  return f;
+}
+
+const ShutterData& data_of(const void* frame) { return *regions::FrameContext::from(frame).producers.shutter; }
+
+Sizes sizes(const SizeContext& c) {
+  Sizes s = id_step::sizes(c);
+  if (!s.error.empty()) return s;
+  const auto& f = regions::FrameContext::from(c.frame);
+  if (!f.producers.shutter || f.producers.shutter->view != f.producers.view) return s.error = "what the lens sees mirrored has no prepared shutter", s;
+  if (!discs_of(camera_of(c.frame, 1), f.producers.view->height)) return s.error = "the lens is closed in the middle of the shutter", s;
+  s.slots[1] += lit_step::bytes(*f.producers.view);
+  for (U t : {U(raster_step::kMeshes), U(id_step::kAddresses)}) s.slots[t] += lit_step::head_words(*c.nodes.front()) * sizeof(Address);
+  s.slots.resize(kSlots, 0);
+  s.extents.assign(kSlots, {0, 0});
+  s.absent = {id_step::kIds, raster_step::kDepth};
+  s.slots[Values] = sizeof(MirrorFrame), s.slots[Poses_] = motion_bytes(data_of(c.frame), 0);
+  s.counts.push_back({"pixels", Address(c.width) * c.height, std::nullopt});
+  return s;
+}
+
+void upload(const CpuContext& c) {
+  id_step::upload(c);
+  const auto& data = data_of(c.frame);
+  const auto& f = *data.view;
+  const auto& p = c.nodes.front()->params;
+  raster_step::light_at(c.frame, p[3].u, c.stream[0]);
+  lit_step::put(f, p[2].u, p[3].u, c.width, c.stream[1].data() + (c.stream[1].size() - lit_step::bytes(f)));
+  MirrorFrame m{};
+  const auto& steps = f.source->view->steps;
+  const scene::EyeBetween eye(steps);
+  for (U k = 0; k < 2; ++k) {
+    const scene::CameraStep then = eye.at(16. * k);
+    m.then[k] = surface_camera(then, f.width, f.height, data.margin);
+    std::ranges::copy(raster_depth(then), m.depths[1 + k]);
+  }
+  const scene::CameraStep& middle = camera_of(c.frame, 1);
+  std::ranges::copy(raster_depth(middle), m.depths[0]);
+  const Discs lens = *discs_of(middle, f.height);
+  m.kr = float(lens.kr), m.focus = float(lens.focus), m.radius = middle.aperture / 2;
+  std::memcpy(c.stream[Values].data(), &m, sizeof m);
+  put_motions(data, 0, {c.width, c.height}, c.stream[Poses_]);
+}
+
+void record(RecordContext& c) {
+  if (c.template_index == 0) return id_step::record_addresses(c, c.pipelines[0], true);
+  auto* e = c.open();
+  if (!e) return;
+  const Named by{c, e};
+  Push p;
+  p.shaded = by.address(SlotRef::own(id_step::kAddresses)) + lit_step::head_words(*c.nodes.front()) * sizeof(Address);
+  p.frame = by.address(SlotRef::own(Values)), p.posed = by.address(SlotRef::own(Poses_));
+  p.ways = by.address(SlotRef::input(kNeed, 0, ViewLists)) + kAllThings * Address(tiles(c.width)) * tiles(c.height);
+  p.light = by.handle(out(MirrorsLight)), p.place = by.handle(out(MirrorsPlace)), p.whose = by.handle(out(MirrorsWhose));
+  p.size[0] = c.width, p.size[1] = c.height;
+  e->dispatch(images_step::of_frame(c, !data_of(c.frame).view->view3d.images.empty())[1], &p, sizeof p, (c.width + 7) / 8, (c.height + 7) / 8);
+  e->end();
+}
+}  // namespace
+
+void register_lens_mirrors(Registry& r) {
+  std::string error;
+  const auto require = [&](bool ok) { if (!ok) throw std::logic_error("register_lens_mirrors: " + error); };
+  const NodeKind* glass = r.kind(kShutterGlass);
+  if (!glass) throw std::logic_error("register_lens_mirrors: after register_shutter_lookup");
+  const auto texture = [](const char* name, gpu::Format format) {
+    Component c;
+    c.name = name, c.format = format, c.usage = gpu::kTexSampled | gpu::kTexStorage | gpu::kTexCopySrc;
+    return c;
+  };
+  require(r.add_form({kLensMirrorsForm, {texture("light", gpu::Format::RGBA16Float), texture("place", gpu::Format::RGBA32Uint), texture("whose", gpu::Format::R32Uint)}, "", false}, &error));
+  NodeKind k = *glass;
+  k.id = kLensMirrors;
+  k.inputs.at(kNeed).name = "need";
+  k.output = as_port(lit_step::Seen);
+  require(r.add_kind(std::move(k), &error));
+  Implementation i;
+  i.kind = i.id = i.group = kLensMirrors;
+  i.classes = {gpu::DeviceClass::VulkanCore};
+  i.forms = {kLensMirrorsForm, "", {surface_forms(), {kSurfacesForm, kDrawnForm}, {kLampSharesForm}, {kAroundForm}, {kSurfacesForm}, {kLampSharesForm}, {kAroundForm}, {kShutterForm}}};
+  auto& x = i.exec;
+  const auto module = shaders::lens_mirrors();
+  x.modules = {shaders::addresses(), module};
+  x.pipelines = {id_step::addresses_pipeline(), gpu::ComputePipelineDesc{module, "csMirrors", "lens.mirrors"}};
+  const std::array<std::shared_ptr<const gpu::ShaderModule>, 2> pairs[] = {{module, shaders::lens_mirrors_images()}};
+  images_step::with_images(x, pairs);
+  x.plan = plan, x.sizes = sizes, x.cpu = upload, x.record = record;
+  x.outputs = [](const SizeContext&) { return std::vector<std::vector<Address>>{{0, 0, 0}}; };
+  require(r.add_implementation(std::move(i), &error));
+  require(r.prefer(kLensMirrors, gpu::DeviceClass::VulkanCore, {kLensMirrors}, &error));
+}
+}  // namespace palladion::render::view3d

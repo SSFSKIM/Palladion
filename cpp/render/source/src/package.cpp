@@ -169,6 +169,14 @@ std::shared_ptr<const scene::FrameDescription> Describer::at_two(std::int64_t fr
   ir::Diagnostics later;  // what is wrong is said by the description at every step
   auto two = solids_alone(worker_.describe(frame, {2, blur.shutter.angle}, later, keeps(blur)));
   if (!two || later.has_errors()) return nullptr;
+  // Where a card is read as a picture its pixels ask it at every moment, and none of them through a lens that is open: drawn from its
+  // paths it lies in the view's transparent layer, which the lens looks through.
+  bool pictures = keeps(blur) && has_3d(*two) && !two->scene3->cards.empty();
+  if (pictures && blur.middle && view3d::lens_shows(*trial_lens(two, false)->view, blur.size[1])) {
+    two = solids_alone(worker_.describe(frame, {2, blur.shutter.angle}, later, false));
+    pictures = false;
+    if (!two || later.has_errors()) return nullptr;
+  }
   const bool still = scene::scene3_steps(*two) == 1;
   if (!still && (scene::moving_steps(*two) != 2 || !view3d::shutter_draws(*two, blur.size[0], blur.size[1]))) return nullptr;
   if (!still && scene::light_steps(*two->scene3).value_or(2) > 1) return nullptr;  // both views are lit as at one step
@@ -194,7 +202,7 @@ std::shared_ptr<const scene::FrameDescription> Describer::at_two(std::int64_t fr
     two = std::move(placed);
   }
   two = trial_lens(two, false);
-  const bool pictures = keeps(blur) && !two->scene3->cards.empty();  // among which the views are still two
+  // Among pictures of cards the views are still two.
   if (!blur.middle || pictures || (still && !(has_3d(*two) && (blur.still_too || view3d::lens_shows(*two->view, blur.size[1]))))) return two;
   return still ? scene::middle_of_still(*two) : scene::with_middle(*two);
 }

@@ -68,6 +68,7 @@ class EyeBetween {
   double turn() const { return way_ ? way_->turn() : 0; }
   CameraStep lens(double sixteenths) const;  // its projection; the matrix is the first step's
   Between::Place world_from_view(double sixteenths) const;
+  CameraStep at(double sixteenths) const;  // both
 
  private:
   CameraStep a_, b_;

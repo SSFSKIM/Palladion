@@ -329,8 +329,23 @@ BuildResult build_today(const scene::FrameDescription& d, const RegistrySnapshot
     First taken;
     Fronts taken_fronts;
     bool shaded = false;
+    // What a lens needs beside to see what the first view mirrors, and what its layer does (engine.lens.mirrors), where something in it is polished:
+    // no lobe wider than this looks as narrowly as a lens is wide.
+    std::array<std::vector<std::vector<Input>>, 2> mirrors;
+    const auto polished = [&](bool layer) {
+      constexpr float kWidest = .7f;  // roughness
+      return std::ranges::any_of(s3.runs, [&](const auto& placed) {
+        const auto& draws = placed.run->draws;
+        return std::ranges::any_of(draws, [&](const scene::Draw3& d) {
+          return d.domain == schema::RadiometricDomain::SceneReferred && !d.shader && (std::size_t(&d - draws.data()) >= placed.run->opaque) == layer && (d.material.roughness < kWidest || !d.maps.empty() || (d.copied && d.copied->looks));
+        });
+      });
+    };
+    bool lit_first = false;
     const auto lit = [&](NodeRef seen, std::uint32_t step, First* taken = nullptr) {
       auto [shares, around] = arriving(seen, step, true, taken);
+      if (roots.lens && !lit_first && polished(false)) mirrors[0] = {surfaces, {Input::of(seen)}, shares, around, {}, {}, {}};
+      lit_first = true;
       shaded = shaded || !shares.empty() || !around.empty();
       std::vector<std::vector<Input>> of{surfaces, {Input::of(seen)}, std::move(shares), std::move(around)};
       if (!worn.empty()) of.resize(7), of.push_back(materials("engine.materials.wide", what(step), seen));
@@ -343,6 +358,11 @@ BuildResult build_today(const scene::FrameDescription& d, const RegistrySnapshot
       if (!layered) return;
       std::array<std::vector<Input>, 3> front;
       if (shaded) front = fronts("engine.surfaces.front.wide", seen, what(step), step, true, &taken_fronts, opened);
+      // Of the last of them, which is glass where there is some.
+      if (roots.lens && !front[0].empty() && polished(true)) {
+        const auto last = [&](const std::vector<Input>& of) { return std::vector<Input>(of.end() - std::ptrdiff_t(of.size() / front[0].size()), of.end()); };
+        mirrors[1] = {surfaces, last(front[0]), last(front[1]), last(front[2]), {}, {}, {}};
+      }
       glass.push_back(Input::of(b.add("engine.shutter.glass", {Value::of(view.hash), Value::of(s3.hash), Value::u32(step), Value::u32(steps / 2)},
                                       {surfaces, {Input::of(seen)}, {}, {}, std::move(front[0]), std::move(front[1]), std::move(front[2]), {light}})));
     };
@@ -380,6 +400,12 @@ BuildResult build_today(const scene::FrameDescription& d, const RegistrySnapshot
       // One view of the mean over the lens and the shutter, whatever overlay lies over it when.
       std::vector<std::vector<Input>> of{{Input::of(one)}, {lights[0]}, below, {}, glass, {need}, {*opened}};
       if (behind) of[3].push_back(lights[1]);
+      for (auto& in : mirrors) {
+        of.emplace_back();
+        if (in.empty()) continue;
+        in.push_back({need});
+        of.back().push_back(Input::of(b.add("engine.lens.mirrors", {Value::of(view.hash), Value::of(s3.hash), Value::u32(first), Value::u32(steps / 2)}, std::move(in))));
+      }
       const NodeRef seen = b.add("engine.lens", {Value::f32s(view.background), Value::of(view.hash), Value::of(s3.hash), Value::u32(steps)}, std::move(of));
       comp = b.add("engine.composite", {Value::f32s(view.background), Value::f32s(view.frame_size), look},
                    {std::vector<Input>(overlay_in.size(), Input::of(seen)), std::move(overlay_in)});

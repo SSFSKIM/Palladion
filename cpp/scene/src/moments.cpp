@@ -442,6 +442,11 @@ CameraStep EyeBetween::lens(double sixteenths) const {
   return out;
 }
 Between::Place EyeBetween::world_from_view(double sixteenths) const { return way_ ? way_->at(sixteenths) : still_; }
+CameraStep EyeBetween::at(double sixteenths) const {
+  CameraStep out = lens(sixteenths);
+  if (way_) out.view_from_world = narrow(reversed(way_->at(sixteenths)));
+  return out;
+}
 
 // What lies between two follows from them, and so does its name.
 static Hash named(const Hash& of) { return list_root("palladion.scene.middle.v1", 1, {&of, 1}); }
@@ -469,9 +474,7 @@ std::shared_ptr<const FrameDescription> with_middle(const FrameDescription& two)
   if (two.view->steps.size() == 2) {
     auto view = std::make_shared<View>(*two.view);
     const EyeBetween eye(view->steps);
-    CameraStep middle = eye.lens(8);
-    middle.view_from_world = narrow(reversed(eye.world_from_view(8)));
-    view->steps.insert(view->steps.begin() + 1, middle);
+    view->steps.insert(view->steps.begin() + 1, eye.at(8));
     view->hash = named(two.view->hash);
     out->view = std::move(view);
   }
