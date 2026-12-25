@@ -1,8 +1,9 @@
 // A number that counts is one number in a frame (python/palladion/tex/following.py): what reads its value is worked out at
-// the frame's start (package.fbs Node.shown_frame of Param 0), and all that is drawn of it follows that. A worker gives
+// the opening of the film's frame (package.fbs Node.at_opening), and all that is drawn of it follows that. A worker gives
 // every step of a frame the value at its start, in whatever order the frames come, runs what only follows it once a frame,
 // and shows in the next frame what changed after this one opened.
 #include <algorithm>
+#include <functional>
 
 #include "corpus.h"
 #include "program.h"
@@ -15,9 +16,7 @@ constexpr eval::Shutter kEight{8, 180};
 std::uint32_t held(Package& s, S::ValueUnion value) {
   const auto n = tracker(s);
   s.base(n, P::Value, std::move(value));
-  auto frame = std::make_unique<S::ExprRefT>();
-  frame->outputs = {s.b.param(0).id};
-  s.pkg->composition->nodes[n]->shown_frame = std::move(frame);
+  s.pkg->composition->nodes[n]->at_opening = true;
   return n;
 }
 E value_of(Package& s, std::uint32_t node) { return read(s, node, C::Property, 0, P::Value); }
@@ -164,6 +163,52 @@ TEST(SceneOneNumber, WhatChangesInsideAFrameShowsAtTheNext) {
   // Every step of a frame is at rest, but for the camera's: one overlay.
   Worker w(o);
   for (std::int64_t f = 0; f < 14; ++f) EXPECT_EQ(described(w, f, kEight)->overlay.size(), 1u) << f;
+}
+
+TEST(SceneOneNumber, InALayerOfAnyTime) {
+  // One in each of a set of layers whose frames begin at other moments than the film's, one in another; read in the layer,
+  // by the scene and by the next layer.
+  Package s(24);
+  Spans span{s, {}};
+  const E t = s.b.time(), zero = s.b.constant(0);
+  const auto says = [&](std::uint32_t n, E seconds) {
+    s.pkg->composition->nodes[n]->own_time = std::make_unique<S::ExprRefT>();
+    s.pkg->composition->nodes[n]->own_time->outputs = {seconds.id};
+  };
+  const std::vector<std::function<void(std::uint32_t)>> times = {
+      [&](std::uint32_t n) { says(n, t - 0.31); }, [&](std::uint32_t n) { says(n, t * 0.8); },
+      [&](std::uint32_t n) { says(n, t * 0.5); }, [&](std::uint32_t n) { says(n, t * 2.0); },
+      [&](std::uint32_t n) { says(n, t - floor(t / 0.35) * 0.35); },
+      [&](std::uint32_t n) { says(n, select(lt(t, s.b.constant(0.43)), t, s.b.constant(0.43))); },  // stops within a frame
+      [&](std::uint32_t n) { times[0](n), s.pkg->composition->nodes[n]->shown_frame = std::make_unique<S::ExprRefT>(),
+                             s.pkg->composition->nodes[n]->shown_frame->outputs = {(floor(s.b.param(0) / 2.0) * 2.0).id}; }};
+  std::vector<std::uint32_t> digits;
+  std::uint32_t last = held(s, expr({floor(t * 50.0).id, zero.id}));
+  for (std::size_t k = 0; k < 2 * times.size(); ++k) {
+    std::uint32_t around = 0;
+    if (k >= times.size()) around = s.group(), times[1](around);
+    const auto g = s.group(around);
+    times[k % times.size()](g);
+    const auto number = held(s, expr({floor(t * 50.0).id, zero.id}));
+    s.pkg->composition->nodes[number]->parent = std::int32_t(g);
+    for (const auto& [up, x] : {std::pair{g, value_of(s, number)}, {0u, value_of(s, number)}, {g, value_of(s, last)}}) {
+      digits.push_back(s.path(up, unit_square()));
+      styled(s, digits.back());
+      s.base(digits.back(), P::Translation, expr({(x * 0.1).id, zero.id, zero.id}));
+    }
+    last = number;
+  }
+  span.finish(24);
+  const auto built = build(s);
+  ASSERT_TRUE(built);
+  const auto o = same_in_any_order("in layers", *built);
+  ASSERT_TRUE(o);
+  Worker film(o), still(o);
+  for (std::int64_t f = 0; f < 24; ++f) {
+    const auto a = described(film, f, kEight), b = described(still, f, {});
+    ASSERT_EQ(a->overlay.size(), 1u) << f;  // nothing else moves
+    EXPECT_EQ(a->overlay[0]->hash, b->overlay[0]->hash) << f;
+  }
 }
 
 }  // namespace

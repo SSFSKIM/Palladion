@@ -18,7 +18,7 @@ import pytest
 from palladion.core import Glyph, Tracker
 from palladion.core.nodes import ReadTarget
 from palladion.glyphs.typeset import UnseenColorWarning
-from palladion.expr import Expr, Op, param, replace_leaves, time
+from palladion.expr import Expr, Op, replace_leaves, time
 from palladion.mobject import ValueTracker, VGroup
 from palladion.mobject.plain_reads import deepcopy_at_line
 from palladion.tex import DecimalNumber, Integer, Variable
@@ -478,7 +478,7 @@ def test_letters_coloured_after_a_live_colour_of_the_whole_are_not_warned_of(fak
 
 
 def test_the_registers_go_by_the_frame_and_the_value_does_not(fake) -> None:
-    """The registers are worked out at the frame's start (`Node.shown_frame`), so all that a frame shows of the number is of
+    """The registers are worked out at the frame's opening (`Node.at_opening`), so all that a frame shows of the number is of
     one value; the value, which other things follow too, goes on."""
     v = ValueTracker(3.0)
     numbers = [DecimalNumber(v.value), Integer(v.value), Variable(1.0, "x").value]
@@ -486,6 +486,6 @@ def test_the_registers_go_by_the_frame_and_the_value_does_not(fake) -> None:
     for d in numbers:
         d._declare()
         first, *rest = d._follow.registers
-        assert rest and all(t.shown_frame is param(0) and t.own_time is None for t in (first, *rest))
-        assert not d.value_tracker.node.keeps_time()
+        assert rest and all(t.at_opening for t in (first, *rest))
+        assert not d.value_tracker.node.at_opening
         assert id(d.value_tracker.node) in _trackers_read(first.base("value")[0])

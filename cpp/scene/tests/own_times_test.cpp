@@ -282,6 +282,10 @@ std::unique_ptr<Built> any_scene(std::uint64_t seed, std::int64_t frames, int& d
     if (how == 5) own_time(s, n, t - floor(t / 0.25) * 0.25);
     if (how == 6) own_time(s, n, read(s, seed % 2 ? last : trackers[0], C::Property, 0, P::Value));  // outside every group
   }
+  if (seed % 2 == 0)  // and some of it goes by the film's frame, in whatever time
+    for (const std::uint32_t n : all)
+      if (below(4) == 0) ++domains, s.pkg->composition->nodes[n]->at_opening = true;
+  if (seed % 2 == 0 && below(2)) s.pkg->composition->nodes[trackers[below(trackers.size())]]->at_opening = true;
   span.finish(frames);
   ir::Diagnostics d;
   auto built = ir::build_package(s.wire(), d);

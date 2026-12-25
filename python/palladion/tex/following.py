@@ -123,16 +123,16 @@ class TrackerRegisters:
     its register's name and has no key, so two numbers' registers never share an
     identity.
 
-    They are worked out at the start of the frame (`Node.shown_frame`): the number is one number
-    in a frame, however fast it counts and whatever the shutter, and what moves it as a whole
-    still moves within the frame."""
+    They are worked out at the opening of the film's frame (`Node.at_opening`): the number is one
+    number in a frame, however fast it counts, whatever the shutter and in a layer of any time,
+    and what moves it as a whole still moves within the frame."""
 
     def __init__(self):
         self.trackers: list[Tracker] = []
 
     def __call__(self, name: str, a, b):
         t = Tracker(label=name)
-        t.shown_frame = lambda k: k
+        t.at_opening = True
         t.value = (a, b)
         self.trackers.append(t)
         return t.read("value", 0), t.read("value", 1)

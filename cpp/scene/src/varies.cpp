@@ -355,6 +355,7 @@ bool Varies::own_changes(std::uint32_t slot, ChangesByTime& found, std::vector<s
     if (domain != 0) found.whenever[domain] = 1;
     return domain == 0;
   };
+  if (!e_.opened_outside.empty() && e_.opened_outside[s]) return true;  // from frame to frame, whatever its own time does
   if (domain != 0 && (found.whenever[domain] || e_.sees_outside(step))) return whenever();
   std::vector<Change>& out = of(step.node);
   auto take_track = [&](std::int32_t t) {
@@ -725,6 +726,9 @@ bool Varies::own_varies(std::uint32_t s, Span scene, const Scratch& sc) const {
   const eval::NodePrep& p = e_.nodes[step.node];
   const Span span = span_of(step.node, scene, sc);
   if (!sc.own.empty() && e_.domain_of[step.node] != 0) {
+    if (!e_.opened_outside.empty() && e_.opened_outside[s] &&
+        (scene.all() || e_.grid.frame_at(scene.t0) != e_.grid.frame_at(scene.t1)))
+      return true;
     if (span.t0 == span.t1) return false;  // nothing of its own changes, nor what it sees of the rest
     if (e_.sees_outside(step)) return true;
   }

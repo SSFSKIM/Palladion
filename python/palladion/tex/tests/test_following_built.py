@@ -299,3 +299,64 @@ def test_a_number_in_a_layer_on_twos_counts_on_twos(tmp_path, built) -> None:
             assert numbers(films[held](f)[0]) == want, (held, f)
             film = films[held](f, *FILM)
             assert len(film) == 8 and all(numbers(step) == want for step in film), (held, f)
+
+
+TIMES = {
+    "late": dict(delay=.31), "late by a fifth of a frame": dict(delay=.2 / 24), "at .8": dict(speed=.8), "at half": dict(speed=.5),
+    "at twice": dict(speed=2), "round": dict(loop=.17), "by a formula": dict(time=lambda t: t * 1.3 - .05),
+    "late and on twos": dict(delay=.31, frames_held=2), "one in another": (dict(speed=.8), dict(delay=.13)),
+}
+
+
+@pytest.mark.parametrize("name", TIMES)
+def test_in_a_layer_of_any_time_a_number_is_the_one_its_still_shows(tmp_path, built, name, monkeypatch) -> None:
+    """Whatever moment of the layer's time a film's frame opens at: the number, and what stands after it in the layer and out of
+    it, is the still's through the shutter, and the still is the one that a number without a mark had. What moves goes on."""
+    import palladion as P
+    from palladion.tex import following
+
+    pld_ir, tool = built
+    fps, count = 24, 16
+    outer, inner = ({}, TIMES[name]) if isinstance(TIMES[name], dict) else TIMES[name]
+
+    def film(marked: bool):
+        with monkeypatch.context() as m, using_measure_provider(TypesetToolProvider(tool)):
+            if not marked:
+                made = following.TrackerRegisters.__call__
+
+                def without(self, *args):
+                    got = made(self, *args)
+                    self.trackers[-1].at_opening = False
+                    return got
+
+                m.setattr(following.TrackerRegisters, "__call__", without)
+            v, s = P.ValueTracker(0), P.Scene(fps=fps)
+            number = P.DecimalNumber(v.value, num_decimal_places=0, value_range=(0, 999))
+            beside, outside, moves = P.Square(.3), P.Circle(.2), P.Triangle().scale(.2).shift(2 * P.DOWN)
+            beside.always.next_to(number, P.RIGHT)
+            outside.always.next_to(number, P.UP)
+            layer = P.Layer(number, beside, moves, **inner)
+            s.add(P.Layer(layer, **outer) if outer else layer, outside)
+            seconds = 2 * count / fps
+            s.play(v.animate(run_time=seconds, rate_func=linear).set_value(5 * 2 * count),
+                   moves.animate(run_time=seconds, rate_func=linear).shift(3 * P.RIGHT))
+            return _film(tool, pld_ir, tmp_path, s, f"times{int(marked)}")
+
+    after, before = film(True), film(False)
+    shown, went, blurred = set(), 0, 0
+
+    def apart(step) -> tuple:
+        """What stands still in a frame, and the triangle, the layer's last."""
+        low = len(step) - 2
+        return [(g, *m) for k, (g, m) in enumerate(step) if k != low], step[low][1][4]
+
+    for f in range(count):
+        still, x = apart(after(f)[0])
+        assert still == apart(before(f)[0])[0], f
+        shown.add(str(still))
+        for shutter in (FILM, ("--steps", "8", "--shutter-angle", "300")):
+            steps = [apart(step) for step in after(f, *shutter)]
+            assert all(got == still for got, _ in steps), f
+            went += any(at != x for _, at in steps)
+            blurred += len({str(apart(step)[0]) for step in before(f, *shutter)}) > 1
+    assert len(shown) > count / 3 and ("twos" in name or blurred > count / 2 and went > count)

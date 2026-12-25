@@ -287,14 +287,15 @@ def test_a_frame_of_things_with_time_of_their_own_by_itself_is_the_whole_scenes(
 
 @pytest.mark.parametrize("seed", range(40))
 def test_a_frame_with_counting_numbers_by_itself_is_the_whole_scenes(seed, tmp_path) -> None:
-    """Trackers that go by the frame, in times of other kinds and out of them: the wire holds them together (`_Emitter`)."""
+    """Trackers worked out at a frame's opening, in times of every kind and out of them: the wire holds them together
+    (`_Emitter`)."""
     s, r = timed(scene(seed), seed), random.Random(seed)
     places = [n for n in every(s.root) if type(n) is N.Group]
     beats = [iv for iv in s.intervals() if not iv.children]
     for k in range(5):
         clock, shown, reader = N.Tracker(), N.Tracker(), N.Path([0, 1], [(0., 0.), (1., 0.)])
         clock.tween("value", start=(0., 0.), to=(9., 0.), during=r.choice(beats))
-        shown.value, shown.shown_frame = (floor(clock.read("value")), 0.), lambda k: k
+        shown.value, shown.at_opening = (floor(clock.read("value")), 0.), True
         reader.stroke_opacity, reader.stroke_width, reader.translation = 1, .1, (shown.read("value"), k, 0.)
         for n in (clock, shown, reader):
             r.choice(places).add(n)

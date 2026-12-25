@@ -417,6 +417,9 @@ class DomainViews;  // own_time.h
 /// evaluated scene: its nodes are evaluated at this instant of its own time.
 struct DomainState {
   std::int64_t time = 0;  // Flicks
+  /// Its time at the opening of the film's frame that is asked about (package.fbs Node.at_opening): `time` where none is, and
+  /// in a package in which nothing goes by it.
+  std::int64_t opening = 0;
   /// Which of that instant's states (the track-semantics paragraph above): none left out, or the clips that start at
   /// `before`, with `steps` the zero-length ones too, and the clip `self`; `as_of`, the clips in force at that instant.
   std::int64_t before = std::numeric_limits<std::int64_t>::min();
@@ -429,7 +432,7 @@ struct DomainState {
   std::vector<double> reads;
   std::vector<char> has_read;
   bool same_instant(const DomainState& o) const {
-    return time == o.time && before == o.before && self == o.self && steps == o.steps && as_of == o.as_of;
+    return time == o.time && opening == o.opening && before == o.before && self == o.self && steps == o.steps && as_of == o.as_of;
   }
 };
 
