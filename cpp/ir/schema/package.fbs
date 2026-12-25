@@ -763,8 +763,10 @@ table FormLamp {
 ///   (t + grain h max(1 - 4 t^2, 0)) / w,
 /// and what the casters take together, T, counts as
 ///   A clamp((v + torn grain h (1 - 4 v^2)) / w + 1/2, 0, 1),     v = min(T / A - 1/2, 1/2),
-/// A how much of them is there: the mean by what each takes, no less than T. Where several strokes share a pixel it is their mean's, over
-/// as much as their h spread there.
+/// A how much of them is there: the mean by what each takes, no less than T. The strokes are then read at
+/// every place by itself, their numbers those of the image's pixel that it lies in, and what is seen of the paint is the
+/// mean of its colours over the pixel's places. (A `torn` near 0 needn't come near what 0 gives to the last bit: strokes are
+/// read once a pixel there, smoothed.)
 /// PaintUse.place takes the form and the lamp's place in the user on; its unit is User or Rest. A number that is not finite
 /// paints the surface that no light reaches. It is a definition as a gradient is.
 table FormPaint {
