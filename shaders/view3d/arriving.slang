@@ -143,7 +143,7 @@ Amount fitted<K : IKept>(Lit* lit, int2 p, Surface s, inout Near near, K kept, u
     Amount so = Amount(here);
     float2 across = 0.0, there = 0.0, close = float2(4.0 * here, 4.0);  // the change to both sides and how many tell of it; the nearest's sum
     float turns = 0.0, before = here;
-    bool had = false;
+    bool had = false, even = true;  // of its own surface: beside an outline the first sixteen are of others, too
     for (uint r = 0u; r < rings; ++r) {
         const uint2 ring = ringOf(r);
         const float held = 1.0 / (grain + 0.5 * so.change);
@@ -155,6 +155,7 @@ Amount fitted<K : IKept>(Lit* lit, int2 p, Surface s, inout Near near, K kept, u
             had = found && !second;
             if (!found) continue;
             const float v = kept.at(p + d, other), off = (v - so.value - dot(so.slope, float2(d))) * held;
+            even = even && abs(v - here) < 1.5 / 1023.0;
             if (r == 0u) {
                 if (pair) turns = max(turns, abs(v + before - 2.0 * here));
                 across += (v - here) * float2(d), there += abs(float2(d));
@@ -163,6 +164,7 @@ Amount fitted<K : IKept>(Lit* lit, int2 p, Surface s, inout Near near, K kept, u
             }
             fit.add(float2(d), v, r == 0u ? 1.0 : exp(-off * off));  // nothing before the first: they say what the next are held against
         }
+        if (r == 1u && even) return Amount(here);
         so = fit.found(0.05);
     }
     turns /= 2.4 * grain;
