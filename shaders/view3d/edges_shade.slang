@@ -1,70 +1,20 @@
-// The light of a cleaned pixel: each of its surfaces shaded once, in the middle of its places, and given to the pixel's four
-// parts by its share, as edges_areas.slang has listed them. What is transparent and the overlay are laid over those parts as
-// over any pixel's samples.
+// The light of a cleaned pixel: of each of its surfaces, given to the pixel's four parts by its share, as edges_areas.slang has
+// listed them. A lit view's surfaces have light already, where a sample sees them (edges_lend.slang); any other view's are
+// shaded here, in the middle of their places. What is transparent and the overlay are laid over those parts as over any
+// pixel's samples.
 #include "surfaces.slang"
 #ifdef VIEW_CARDS
 #include "fragments.slang"
 #endif
 
-// A surface's part of a pixel, on the triangle that has most of it.
-struct Piece {
-    uint id;
-    float2 place;   // in the pixel
-    float3 normal;  // zero: the triangle's
+// What a surface shows in its places of a pixel, in display-linear light, and one light for all of them.
+struct Shown {
+    float3 light;
+    bool radiant;  // the look makes the one of the other, or nearly
+    float3 seen;
 };
-#ifdef VIEW_LIT
-// Radiance with alpha 1 or display-linear light with alpha 0; false where no pixel near says how much light arrives.
-bool pieceLight(Piece piece, int2 p, out float4 colour) {
-    Lit* lit = litOf(gRes.shaded);
-    SurfaceCamera* camera = lit->camera;
-    const Chunk chunk = chunkOf(gRes.shaded, piece.id);
-    const Placed place = placeOf(chunk);
-    const Corners t = cornersOf(piece.id, chunk, place);
-    float3 w = max(t.shares(float2(p) + piece.place, pictureSize()), 0.0);
-    w /= max(w.x + w.y + w.z, 1e-30);
-    const float3 at = place.point(t.point(w));
-    StepUniforms* step = gRes.shaded->step;
-    const float3 toEye = step->camPos.w > 0.5 ? step->camPos.xyz - at : step->camBack.xyz;
-    Surface f;
-    f.depth = dot(step->camPos.xyz - at, step->camBack.xyz);
-    const float3 flat = place.normal(cross(t.pb - t.pa, t.pc - t.pa));
-    f.flat = flat / max(length(flat), 1e-30);
-    if (dot(f.flat, toEye) < 0.0) f.flat = -f.flat;
-    f.normal = any(piece.normal != 0.0) ? piece.normal : normalize(place.normal(t.normal(w)));
-    if (t.front == place.mirrored) f.normal = -f.normal;
-    f.place = piece.place, f.samples = 0u, f.triangle = piece.id, f.index = kFirstSurface;
-    f.lit = (chunk.looks & kFlagDisplay) == 0u;
-    Surface from = f;
-    int2 q = p;
-    if (f.lit) {
-        // From the pixel's own surface, else from the nearest pixel's that shows the same one.
-        const float near = 1.5 * surfacePixel(camera, f);
-        float best = 1e9;
-        const int2 size = int2(step->size.xy);
-        for (int ring = 0; ring < 3 && best > 1e8; ++ring)
-            for (int y = -ring; y <= ring; ++y)
-                for (int x = -ring; x <= ring; ++x) {
-                    const int2 o = p + int2(x, y);
-                    if (max(abs(x), abs(y)) != ring || any(o < 0) || any(o >= size)) continue;
-                    const uint count = surfaceCount(lit->surfaces, o);
-                    for (uint k = 0; k < count; ++k) {
-                        const Surface s = surfaceAt(lit->surfaces, o, k);
-                        if (drawOf(gRes.shaded, s.triangle) != chunk.draw || dot(s.normal, f.normal) < 0.8 || abs(dot(surfacePoint(camera, o, s) - at, f.flat)) > near * float(1 + ring)) continue;
-                        const float far = distance(float2(o) + s.place, float2(p) + piece.place);
-                        if (far < best) best = far, from = s, q = o;
-                    }
-                }
-        if (best > 1e8) return false;
-    }
-    colour = surfaceLight(lit, f, p, from, q);
-    return true;
-}
-#else
-bool pieceLight(Piece piece, int2 p, out float4 colour) {
-    colour = triangleColour<true>(piece.id, p, piece.place, piece.normal);
-    return true;
-}
-#endif
+// The mean of several lights that shows about what the mean of their pictures is: weighted by this.
+float shownWeight(float3 light) { return 1.0 / (1.0 + max(light.r, max(light.g, light.b))); }
 
 // The triangle that each sample sees, and one more than its draw; 0 for nothing opaque.
 void ownSamples(int2 p, out uint id[4], out uint own[4]) {
@@ -74,8 +24,21 @@ void ownSamples(int2 p, out uint id[4], out uint own[4]) {
     }
 }
 
-// The mean of several lights that shows about what the mean of their pictures is: weighted by this.
-float shownWeight(float3 light) { return 1.0 / (1.0 + max(light.r, max(light.g, light.b))); }
+// Where an open pixel is, x | y << 16.
+uint openPixel(uint n) { return ((EdgePixel*)((EdgeNamed*)(gRes.pixels + 1) + 1))[n].at; }
+#ifdef VIEW_LIT
+#include "edges_lend.slang"
+#else
+// A surface's part of a pixel, on the triangle that has most of it.
+struct Piece {
+    uint id;
+    float2 place;   // in the pixel
+    float3 normal;  // zero: the triangle's
+};
+bool pieceLight(Piece piece, int2 p, out float4 colour) {
+    colour = triangleColour<true>(piece.id, p, piece.place, piece.normal);
+    return true;
+}
 
 float3 pieceNormal(uint id, int2 p, float2 there) {
     const Chunk chunk = chunkOf(gRes.shaded, id);
@@ -86,12 +49,6 @@ float3 pieceNormal(uint id, int2 p, float2 there) {
 }
 static const float kTurns = 0.9995;  // a surface whose normals differ by more shows something else at each of its places
 static const float kOther = 0.9;     // and by more than this, another side of the thing
-// What a surface shows in its places of a pixel, in display-linear light, and one light for all of them.
-struct Shown {
-    float3 light;
-    bool radiant;  // the look makes the one of the other, or nearly
-    float3 seen;
-};
 // Shaded once in the middle of the places, or where it turns within the pixel, as a narrow bevel or a thin wire does, once in
 // each quarter, on the triangle that the sample there sees.
 bool shareLight(EdgeShare share, int2 p, uint draw, uint id[4], uint own[4], out Shown shown) {
@@ -139,6 +96,8 @@ bool shareLight(EdgeShare share, int2 p, uint draw, uint id[4], uint own[4], out
     return true;
 }
 
+#endif
+
 static const uint kPieces = 8u;
 // One of a pixel's four parts: what it shows, and the mean light of what has radiance in it, weighted so that the look makes
 // nearly the same of it.
@@ -168,30 +127,42 @@ void clean(int2 p, uint first, uint count) {
     // whatever is left goes where there is room. So the four add up to the places.
     uint id[4], own[4];
     ownSamples(p, id, own);
+#ifdef VIEW_LIT
+    Shown ofSample[4];
+    samplesShown(p, ofSample);
+#endif
     Shown shown[kPieces + 1u];
     float has[kPieces + 1u];
-    uint draw[kPieces + 1u];
+    uint by[kPieces + 1u];  // the samples that see it
     float all = 0.0;
     uint sky = 64u;
     for (uint k = 0; k < count; ++k) {
         const EdgeShare share = sharesOf(gRes.parts, gRes.room)[first + k];
         const uint n = count2(share.places);
         sky -= n;
-        has[k] = float(n), draw[k] = drawOf(gRes.shaded, share.triangle);
-        if (!shareLight(share, p, draw[k], id, own, shown[k])) has[k] = 0.0;  // the others have its places
+#ifdef VIEW_LIT
+        const bool there = lentLight(first + k, ofSample, by[k], shown[k]);
+#else
+        const uint draw = drawOf(gRes.shaded, share.triangle);
+        by[k] = 0u;
+        [ForceUnroll] for (uint s = 0; s < 4; ++s) by[k] |= own[s] == draw + 1u ? 1u << s : 0u;
+        const bool there = shareLight(share, p, draw, id, own, shown[k]);
+#endif
+        has[k] = there ? float(n) : 0.0;  // the others have its places
         all += has[k];
     }
-    has[count] = float(sky), draw[count] = ~0u, all += float(sky);
+    has[count] = float(sky), all += float(sky), by[count] = 0u;
+    [ForceUnroll] for (uint s = 0; s < 4; ++s) by[count] |= id[s] == 0u ? 1u << s : 0u;
     shown[count].seen = shown[count].light = gScene.step[0].background.rgb, shown[count].radiant = false;
     if (!(all > 0.0)) return;
-    const float by = 1.0 / all;
+    const float each64 = 1.0 / all;
     float room[4] = {0.25, 0.25, 0.25, 0.25};
     Part part[4] = {};
     float left[kPieces + 1u];
     for (uint k = 0; k <= count; ++k) {
-        const float a = has[k] * by;
+        const float a = has[k] * each64;
         uint seen = 0u;
-        [ForceUnroll] for (uint s = 0; s < 4; ++s) seen |= own[s] == draw[k] + 1u && room[s] > 0.0 ? 1u << s : 0u;
+        [ForceUnroll] for (uint s = 0; s < 4; ++s) seen |= (by[k] >> s & 1u) != 0u && room[s] > 0.0 ? 1u << s : 0u;
         float given = 0.0;
         if (seen != 0u && a > 0.0) {
             const float each = a / float(countbits(seen));
@@ -199,7 +170,11 @@ void clean(int2 p, uint first, uint count) {
                 if ((seen >> s & 1u) != 0u) {
                     const float here = min(each, room[s]);
                     room[s] -= here, given += here;
-                    part[s].add(here, shown[k]);
+#ifdef VIEW_LIT
+                    if (k < count) part[s].add(here, ofSample[s]);
+                    else
+#endif
+                        part[s].add(here, shown[k]);
                 }
         }
         left[k] = max(a - given, 0.0);
@@ -228,6 +203,6 @@ void csCleaned(uint3 gid : SV_GroupID, uint lane : SV_GroupIndex) {
     if (n == 0u)  // read back with the view's report
         gRes.counts->triangles = named->triangles, gRes.counts->cut = named->cut, gRes.counts->pixels = gRes.pixels->count, gRes.counts->shares = gRes.parts->shares;
     if (n >= min(gRes.pixels->count, gRes.room)) return;
-    const uint at = ((EdgePixel*)(named + 1))[n].at, part = partsOf(gRes.parts)[n];
+    const uint at = openPixel(n), part = partsOf(gRes.parts)[n];
     if (part != 0u) clean(int2(at & 0xffffu, at >> 16u), part & 0xfffffffu, min(part >> 28u, kPieces));
 }

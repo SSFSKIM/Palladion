@@ -19,7 +19,7 @@ SHADES = ["opaque", "coded", "under", "see", "glass_see", "tile_draw", "shade", 
 
 
 # What shades the pixels that are cleaned (edge_step.h).
-SHADES += ["cleaned", "cleaned_cards", "cleaned_lit", "cleaned_lit_around", "cleaned_lit_materials", "cleaned_lit_materials_around"]
+SHADES += ["cleaned", "cleaned_cards"]
 
 
 def replace(text, old, new):
@@ -186,7 +186,7 @@ PER_PIXEL uint coverAt(uint triangle, float4 pos) {
     emit("view_ids", (here / "ids.slang").read_text())
     emit("view_ids_over", "#define VIEW_IDS\n#define VIEW_OVER\n" + (here / "ids.slang").read_text())
     emit("view_ids_under", "#define VIEW_IDS\n#define VIEW_UNDER\n" + (here / "ids.slang").read_text())
-    for name in ("edge_types", "edges", "edges_plane", "edges_shade", "finished", "surfaces", "find_surfaces", "lit", "lamps_of", "lit_through", "corners", "images", "surface_image", "find_materials"):
+    for name in ("edge_types", "edges", "edges_plane", "edges_shade", "edges_lend", "finished", "surfaces", "find_surfaces", "lit", "lamps_of", "lit_through", "corners", "images", "surface_image", "find_materials"):
         emit(name, (here / f"{name}.slang").read_text())
     opaque = replace(read("opaque"), "    Look d = lookOf(i.draw);", "    Look d = lookAt(i);")
     opaque = replace(opaque, *worn)
@@ -354,8 +354,7 @@ void buildWrite(int2 p, uint key, float4 c, DepthPlane dp, uint m) {
         emit(f"view_{name}", lit + "".join(f"#define VIEW_{on}\n" for at, on in parts if at in name) + shallow)
     # The passes that clean a picture's edges (view.cpp's kinds with edges): the draws they read of the Shaded.
     edges = replace(shallow[:shallow.index("// The fused resolve: the lists")], '#include "tier1_list.slang"\n', '#include "tier1_list.slang"\n#include "resolve_pixel.slang"\n#include "edges_shade.slang"\n')
-    for name, defines in (("", ""), ("_cards", "#define VIEW_CARDS\n"), ("_lit", "#define VIEW_LIT\n"), ("_lit_around", "#define VIEW_LIT\n#define VIEW_AROUND\n"),
-                          ("_lit_materials", "#define VIEW_LIT\n#define VIEW_MATERIALS\n"), ("_lit_materials_around", "#define VIEW_LIT\n#define VIEW_MATERIALS\n#define VIEW_AROUND\n")):
+    for name, defines in (("", ""), ("_cards", "#define VIEW_CARDS\n"), ("_lit", "#define VIEW_LIT\n")):
         emit(f"view_cleaned{name}", ids + defines + "#define VIEW_RESOLVE\n#define VIEW_EDGES\n" + edges)
     pattern = (here / "../../cpp/render/coverage2d/include/palladion/render/coverage2d/sample_layout.h").read_text()
     xs, ys = ([int(v) for v in pattern.split(f"{n}[64] = {{")[1].split("}")[0].split(",")] for n in ("kG2SampleX", "kG2SampleY"))

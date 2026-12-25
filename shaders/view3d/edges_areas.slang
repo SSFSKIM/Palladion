@@ -8,7 +8,7 @@ import palladion.gpu.bump;
 #include "edges.slang"
 
 static const float kKey = 0.97;   // triangles of one draw whose planes' normals agree so far, and whose depths agree, are one surface
-static const float kReach = 3.0;  // to so many pixels' sides
+static const float kReach = 1.5;  // to so many pixels' sides
 static const float kTie = 0.02;   // and what is nearer to each other than this share of one is in front as the raster has it
 static const float kSame = 1e-5;  // nearer than this share of its depth it is in one plane, where the later drawn is in front
 

@@ -83,8 +83,9 @@ void read(PassTemplate& pass, const NodeShape& node, U port, std::span<const U> 
 }
 }  // namespace
 
+void seen_uses(PassTemplate& pass, const NodeShape& node) { read(pass, node, Seen, kSeen, gpu::kStageCompute); }
 void uses(PassTemplate& pass, const NodeShape& node) {
-  read(pass, node, Seen, kSeen, gpu::kStageCompute);
+  seen_uses(pass, node);
   read(pass, node, Shares, kShare, gpu::kStageCompute);
   read(pass, node, AllRound, kRound, gpu::kStageCompute);
   read(pass, node, Materials, kMade, gpu::kStageCompute);

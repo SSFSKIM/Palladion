@@ -20,8 +20,7 @@ struct Arriving : IArriving {
 
 // What the surface scatters at its point, by its draw and by what its images or its shader say there; whether one of them
 // leans it from its normal; and how much of the light from all round they let to it. Not of one that has its light already, which is d.base's colour.
-// A shader's are those worked out for surface `from` of pixel `q`.
-Scattering scatteringOf(Lit* lit, Surface f, int2 p, Surface from, int2 q, out Look d, out bool leans, out float open) {
+Scattering scatteringOf(Lit* lit, Surface f, int2 p, out Look d, out bool leans, out float open) {
     const Chunk chunk = chunkOf(SHADED, f.triangle);
     d = lookOf(chunk);
     leans = leansBy(chunk.looks);
@@ -48,7 +47,7 @@ Scattering scatteringOf(Lit* lit, Surface f, int2 p, Surface from, int2 q, out L
     float spread = 0.0;
     if (wearsShader(d)) {
         // Past the room for the others the frame is drawn again.
-        const uint4 words = from.index == kFirstSurface ? lit->materialFirst.Load(int3(q, 0)) : from.index < lit->materialRoom ? lit->materialRest[from.index] : 0u;
+        const uint4 words = f.index == kFirstSurface ? lit->materialFirst.Load(int3(p, 0)) : f.index < lit->materialRoom ? lit->materialRest[f.index] : 0u;
         const MaterialRecord r = unpackMaterial(words, normal);
         d.base.rgb = r.base, d.params.x = r.metal, d.emission = float4(r.emitted, r.roughness);
         open = r.open, spread = r.spread;
@@ -62,20 +61,16 @@ Scattering scatteringOf(Lit* lit, Surface f, int2 p, Surface from, int2 q, out L
     return s;
 }
 
-// Radiance with alpha 1, or display-linear light with alpha 0, rounded to halves as a target would keep them. As much light
-// arrives as at surface `from` of pixel `q`: another one where a surface is a part of a pixel that no sample sees
-// (edges_shade.slang).
-float4 surfaceLight(Lit* lit, Surface f, int2 p, Surface from, int2 q) {
+// Radiance with alpha 1, or display-linear light with alpha 0, rounded to halves as a target would keep them.
+float4 surfaceLight(Lit* lit, Surface f, int2 p) {
     Look d;
     bool leans;
     float open;
-    const Scattering s = scatteringOf(lit, f, p, from, q, d, leans, open);
+    const Scattering s = scatteringOf(lit, f, p, d, leans, open);
     if (!f.lit) return float4(roundHalf3(d.base.rgb), 0.0);
-    const Arriving arriving = { lit->shares, from, q, leans };
+    const Arriving arriving = { lit->shares, f, p, leans };
     return float4(roundHalf3(litLight(lit, s, SHADED->step[0].env.rgb, open, arriving)), 1.0);
 }
-
-float4 surfaceLight(Lit* lit, Surface f, int2 p) { return surfaceLight(lit, f, p, f, p); }
 
 // Of a pixel whose four samples see one surface, or nothing: what litSamples gives of each. False for another pixel.
 bool litWhole(Shaded* shaded, int2 p, float3 background, out float4 colour, out uint draw) {
@@ -98,9 +93,15 @@ bool litWhole(Shaded* shaded, int2 p, float3 background, out float4 colour, out 
 
 // The colours of a pixel's four samples; `background`, which is display-linear, where nothing opaque is. And the
 // draw that the first of them sees, one more than its number: 0 where there is none.
+#ifdef VIEW_AIR
+static float litAlong[4];  // and how far along the view each sample's surface lies: 0 where there is none
+#endif
 void litSamples(Shaded* shaded, int2 p, float3 background, out float4 colour[4], out uint draw) {
     Lit* lit = litOf(shaded);
     [ForceUnroll] for (uint s = 0; s < 4; ++s) colour[s] = float4(background, 0.0);
+#ifdef VIEW_AIR
+    [ForceUnroll] for (uint s = 0; s < 4; ++s) litAlong[s] = 0.0;
+#endif
     draw = 0u;
     const Surfaces surfaces = lit->surfaces;
     const uint count = surfaceCount(surfaces, p);
@@ -108,7 +109,12 @@ void litSamples(Shaded* shaded, int2 p, float3 background, out float4 colour[4],
         const Surface f = surfaceAt(surfaces, p, k);
         const float4 c = surfaceLight(lit, f, p);
         [ForceUnroll] for (uint s = 0; s < 4; ++s)
-            if ((f.samples >> s & 1u) != 0u) colour[s] = c;
+            if ((f.samples >> s & 1u) != 0u) {
+                colour[s] = c;
+#ifdef VIEW_AIR
+                litAlong[s] = f.depth;
+#endif
+            }
         if ((f.samples & 1u) != 0u) draw = drawOf(shaded, f.triangle) + 1u;
     }
 }

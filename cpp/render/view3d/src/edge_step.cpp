@@ -72,10 +72,10 @@ namespace edge_step {
 namespace {
 using enum gpu::Access;
 constexpr U cs = gpu::kStageCompute, copy = gpu::kStageCopy, ind = gpu::kStageIndirect;
-enum Pass : U { ClearTiles, ClearOpen, ClearPicked, ClearParts, Range, Near, Apart, Name, Areas, Crowd, Shade };
-static_assert(Shade + 1 == kPasses);
-enum Pipeline : U { PRange, PNear, PApart, PName, PAreas, PCrowd, PShade, PShadeOther };
-static_assert(PShadeOther + 1 == kPipelines);
+enum Pass : U { ClearTiles, ClearOpen, ClearPicked, ClearParts, Range, Near, Apart, Name, Areas, Crowd, Lend, Shade };
+static_assert(Shade + 1 == passes_of(true));
+enum Pipeline : U { PRange, PNear, PApart, PName, PAreas, PCrowd, PShade, PLend, PShadeCards = PLend };
+static_assert(PLend + 1 == kPipelines);
 static_assert(sizeof(abi::EdgeCounts) == kCountsBytes);
 using Block = shaders::push::edges_areas::g;
 static_assert(sizeof(abi::Edges) == Block::size && offsetof(abi::Edges, counts) == Block::offset::counts && offsetof(abi::Edges, triangles) == Block::offset::triangles &&
@@ -84,7 +84,7 @@ using CleanedBlock = shaders::push::view_cleaned::gScene;
 static_assert(sizeof(abi::Cleaned) == CleanedBlock::size && offsetof(abi::Cleaned, counts) == CleanedBlock::offset::counts && offsetof(abi::Cleaned, room) == CleanedBlock::offset::room &&
               offsetof(abi::Cleaned, edge) == CleanedBlock::offset::outEdge);
 
-constexpr U kList = 16, kNamed = 16, kPartsHead = 16, kPixel = 16, kTile = 16, kPlane = 64, kTouch = 8, kShare = 16;
+constexpr U kList = 16, kNamed = 16, kPartsHead = 16, kPixel = 16, kTile = 16, kPlane = 64, kTouch = 8, kShare = 16, kLight = 8;
 constexpr const char* kRoom[] = {"edge triangles", "edge pixels", "edge parts"};
 Bytes room(const Sizes& s, U which) { return std::ranges::find(s.counts, kRoom[which], &Count::name)->total; }
 Bytes tiles(U width, U height) { return Bytes((width + 7) / 8) * ((height + 7) / 8); }
@@ -110,11 +110,10 @@ std::vector<PassTemplate> passes(const NodeShape& view, const Own& o) {
     return p;
   };
   // And one that reads triangles: the surfaces given as a formula, and which triangles the samples see.
-  const auto triangles = [&](PassTemplate& p, bool light = false) {
+  const auto triangles = [&](PassTemplate& p) {
     for (U e = 0; e < view.inputs.at(0).size(); ++e)
       if (view.inputs[0][e].first_same == e) p.uses.push_back({SlotRef::input(0, std::int32_t(e)), Read, cs});
     p.uses.push_back({o.ids, Read, cs});
-    if (o.lit && light) lit_step::uses(p, view);
   };
   std::vector<PassTemplate> all;
   for (const Slot s : {Tiles, Open, Picked, Parts})
@@ -130,10 +129,17 @@ std::vector<PassTemplate> passes(const NodeShape& view, const Own& o) {
   triangles(all.back());
   all.push_back(compute("edges shade", {own(Picked, Read, cs | ind), own(Parts, Read, cs), node(o.counters, ReadWrite), out("ow", ReadWrite), out("s", ReadWrite), out("edge", ReadWrite),
                                         out("store", ReadWrite)}));
-  triangles(all.back(), true);
+  triangles(all.back());
+  if (o.lit) {
+    // Its module is the last pass's, which has the picture as storage images: so has it, though it writes none.
+    PassTemplate lend = compute("edges lend", {own(Picked, Read, cs | ind), own(Parts, ReadWrite, cs), out("ow", ReadWrite), out("s", ReadWrite), out("edge", ReadWrite), out("store", Read)});
+    triangles(lend), lit_step::seen_uses(lend, view);
+    all.insert(all.begin() + Lend, std::move(lend));
+  }
   if (o.depth != Own::kNot) all.back().uses.push_back(node(o.depth, Read));
   if (o.heads != Own::kNot) all.back().uses.push_back(node(o.heads, Read));
-  if (o.films != Own::kNot) all.back().uses.push_back(node(o.films, Read));
+  if (o.films != Own::kNot)
+    for (std::size_t k = Lend; k < all.size(); ++k) all[k].uses.push_back(node(o.films, Read));
   if (o.cards)
     for (U e = 0; e < view.inputs.at(1).size(); ++e)
       if (view.inputs[1][e].first_same == e) all.back().uses.push_back({SlotRef::input(1, std::int32_t(e)), Read, cs});
@@ -146,7 +152,7 @@ std::vector<PassTemplate> passes(const NodeShape& view, const Own& o) {
   all[Apart].cost = Cost{fixed, {}, {{"pixels", Price::fs(100'000)}}};
   all[Name].cost = Cost{fixed, {}, {{kRoom[0], Price::fs(2'000'000)}}};
   all[Areas].cost = all[Crowd].cost = Cost{fixed, {}, {{kRoom[1], Price::fs(3'000'000)}}};
-  all[Shade].cost = Cost{fixed, {}, {{kRoom[1], Price::fs(2'000'000)}}};
+  for (std::size_t k = Lend; k < all.size(); ++k) all[k].cost = Cost{fixed, {}, {{kRoom[1], Price::fs(2'000'000)}}};
   return all;
 }
 
@@ -170,7 +176,7 @@ void sizes(const SizeContext& c, U first, Sizes& s) {
   s.slots.push_back(kList + kTile * all);
   s.slots.push_back(kList + kNamed + kPixel * open);
   s.slots.push_back(kTouch * ((triangles + 1) / 2 * 2) + kPlane * triangles);
-  s.slots.push_back(kPartsHead + 4 * ((2 * open + 3) / 4 * 4) + kShare * parts);
+  s.slots.push_back(kPartsHead + 4 * ((2 * open + 3) / 4 * 4) + (kShare + kLight) * parts);
   const Bytes rooms[] = {triangles, open, parts};
   for (U k = 0; k < kCapacities; ++k) s.counts.push_back({kRoom[k], rooms[k], std::nullopt});
 }
@@ -228,16 +234,17 @@ void judge(Judgement& j, std::span<const std::byte> bytes, U first) {
 namespace {
 using Module = std::shared_ptr<const gpu::ShaderModule>;
 }
-void add_pipelines(Executable& x, bool lit, bool materials) {
+void add_pipelines(Executable& x, bool lit) {
   const Module pick = shaders::edges_pick(), name = shaders::edges_name(), areas = shaders::edges_areas();
-  const Module shade = materials ? shaders::view_cleaned_lit_materials() : lit ? shaders::view_cleaned_lit() : shaders::view_cleaned();
-  const Module other = materials ? shaders::view_cleaned_lit_materials_around() : lit ? shaders::view_cleaned_lit_around() : shaders::view_cleaned_cards();
-  x.modules.insert(x.modules.end(), {pick, name, areas, shade, other});
-  const std::array<std::pair<Module, const char*>, kPipelines> all{{{pick, "csRange"}, {pick, "csNear"}, {pick, "csApart"}, {name, "csName"}, {areas, "csAreas"}, {areas, "csCrowd"}, {shade, "csCleaned"}, {other, "csCleaned"}}};
+  const Module shade = lit ? shaders::view_cleaned_lit() : shaders::view_cleaned(), other = lit ? shade : shaders::view_cleaned_cards();
+  x.modules.insert(x.modules.end(), {pick, name, areas, shade});
+  if (!lit) x.modules.push_back(other);
+  const std::array<std::pair<Module, const char*>, kPipelines> all{{{pick, "csRange"}, {pick, "csNear"}, {pick, "csApart"}, {name, "csName"}, {areas, "csAreas"}, {areas, "csCrowd"}, {shade, "csCleaned"}, {other, lit ? "csLend" : "csCleaned"}}};
   for (const auto& [module, entry] : all) x.pipelines.push_back(gpu::ComputePipelineDesc{module, entry, std::string("view3d.edges.") + entry});
 }
 
-void record(RecordContext& c, U pass, const Own& o, Bytes frame, std::span<gpu::Pipeline* const> pipelines, bool around) {
+void record(RecordContext& c, U pass, const Own& o, Bytes frame, std::span<gpu::Pipeline* const> pipelines) {
+  if (!o.lit && pass >= Lend) ++pass;
   if (pass <= ClearParts) {
     c.list.fill(c.pass, 0, pass == ClearPicked ? kList + kNamed : kList, 0);
     return;
@@ -260,14 +267,14 @@ void record(RecordContext& c, U pass, const Own& o, Bytes frame, std::span<gpu::
   const auto out = [&](const char* component) { return SlotRef::output(Port::Main, y10(component)); };
   const Bytes shaded = node(o.shaded) + (o.lit ? lit_step::head_words(*c.nodes.front()) * sizeof(Bytes) : 0);
   const Bytes counters = node(o.counters), counts = counters ? counters + o.counts : 0;
-  if (pass == Shade) {
+  if (pass >= Lend) {
     const U store = U(find(SlotRef::own(o.counters)));
-    e->bump({store, o.report, U(c.sizes.output_bytes[0][y10("store")] / 4), 16, 0, gpu::BumpForm::Guarded});
+    if (pass == Shade) e->bump({store, o.report, U(c.sizes.output_bytes[0][y10("store")] / 4), 16, 0, gpu::BumpForm::Guarded});
     const bool films = o.films != Own::kNot && (c.sizes.extents.size() <= o.films || c.sizes.extents[o.films] != std::array<U, 2>{1, 1});
     const abi::Cleaned push{node(o.step), node(o.records) + frame, node(o.heads), counters + o.report, address(out("store")), shaded, counts, own(Picked), own(Parts), U(room(c.sizes, 1)), 0,
                             films ? image(o.films) : ~Bytes{0},
                             handle(o.ids), image(o.depth), handle(out("ow")), handle(out("s")), handle(out("edge"))};
-    e->dispatchIndirect(pipelines[o.lit ? around ? PShadeOther : PShade : o.cards ? PShadeOther : PShade], &push, sizeof push, c.uses[find(SlotRef::own(o.first + Picked))][0], 0);
+    e->dispatchIndirect(pipelines[pass == Lend ? PLend : o.cards ? PShadeCards : PShade], &push, sizeof push, c.uses[find(SlotRef::own(o.first + Picked))][0], 0);
     e->end();
     return;
   }

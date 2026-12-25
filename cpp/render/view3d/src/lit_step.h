@@ -13,6 +13,7 @@ enum Port : std::uint32_t { Formulas, Seen, Shares, AllRound, Front, FrontShares
 inline constexpr char kMaterialsPort[] = "materials";
 /// What a pass that shades from the opaque surfaces reads of the ports from the second to the fourth, and of the last.
 void uses(graph::PassTemplate&, const graph::NodeShape&);
+void seen_uses(graph::PassTemplate&, const graph::NodeShape&);  // of the surfaces alone
 /// And what one that shades transparent fragments reads of the rest, at `stage`.
 void front_uses(graph::PassTemplate&, const graph::NodeShape&, std::uint32_t stage);
 

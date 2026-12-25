@@ -65,7 +65,7 @@ static const uint kEdgeSky = 1u << 31u;  // a sample round it sees nothing opaqu
 static const uint kEdgeCut = 1u << 30u;  // its tile has more triangles in reach than it may name
 uint countOf(EdgePixel t) { return t.count & 0xffffu; }
 // And of each its surfaces, after this: a word that says where they begin and in the upper four bits how many, 0 to leave the
-// pixel as it is. Then the crowded pixels' numbers, and then the surfaces.
+// pixel as it is. Then the crowded pixels' numbers, the surfaces, and a light for each.
 struct EdgeParts { uint shares, pad[3]; };
 struct EdgeShare {
     uint triangle;
@@ -87,6 +87,7 @@ struct EdgePlane {
 uint* partsOf(EdgeParts* p) { return (uint*)(p + 1); }
 uint* crowdedOf(EdgeParts* p, uint room) { return partsOf(p) + room; }
 EdgeShare* sharesOf(EdgeParts* p, uint room) { return (EdgeShare*)(partsOf(p) + (2u * room + 3u) / 4u * 4u); }
+uint2* lightsOf(EdgeParts* p, uint room, uint shares) { return (uint2*)(sharesOf(p, room) + shares); }  // of a lit view's (edges_lend.slang)
 static const uint kPlaneLeaves = 1u;  // an image cuts holes into it, or it is a card's: a pixel with it stays as it is
 
 uint count2(uint2 m) { return countbits(m.x) + countbits(m.y); }
