@@ -371,9 +371,13 @@ Hash shader_call_hash(const ShaderCall& c, Bytes* preimage) {
 Hash around_hash(const Around& a, Bytes* preimage) {
   Encoder e(kAroundDomain, preimage);
   e.count(a.keys);
-  for (const KeyView& k : a.keys) e.hash(k.seen->digest).f32s(k.origin);
-  e.f32(a.weight).count(a.still).raw(a.still.data(), a.still.size()).f32(a.reach).count(a.moving);
-  for (const Around::Box& b : a.moving) e.u32(b.draw).f32s(b.lo).f32s(b.hi).f32(b.loose);
+  for (const KeyView& k : a.keys) {
+    e.hash(k.seen->digest).f32s(k.origin).count(k.draw);
+    for (const std::uint32_t d : k.draw) e.u32(d);
+  }
+  e.f32(a.weight).f32(a.reach).count(a.moving);
+  for (const Around::Moving& m : a.moving)
+    for (const Around::Moving::At* x : {&m.now, &m.then[0], &m.then[1]}) e.u32(x->draw).f32s(x->lo).f32s(x->hi);
   return e.done();
 }
 

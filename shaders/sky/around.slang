@@ -8,16 +8,16 @@
 // boils. Kernels come in the order below; `Ask` says whose rays they are.
 //
 //   key views (Ask::All)    every surface asks
-//   what moves (Ask::Moved) a node of its own, over every second of a key view's pixels each way, of a view's surfaces. csNear: tiles where a
-//                           moving thing shows or can cover much of a surface's half sphere. There a still surface asks
-//                           what is taken from it, a moving one for all of its light
-//   a frame (Ask::Fresh)    csKnots, csFill, csMissing: what the key views before and after it hold, less what is taken; what moves, from the
-//                           node before; and the tiles where a surface finds nothing, which then asks for itself
+//   see-through ones (Ask::Front) a node of its own, over every second of a key view's pixels each way, of the nearest
+//                           see-through surfaces of a view, which no key view shows: all of them ask
+//   a frame (Ask::Fresh)    csKnots, csFill, csMissing: what the key views before and after it hold, each at the place on its thing where a surface
+//                           is, whether that moves or not; and the tiles where a surface finds nothing, or where what moves near
+//                           it takes light from it unevenly between the two, which then asks for itself
 //
 // after each of which come csAsk, csEdges, csAlone, csOwn, csAcross, csDown and csSettle.
 //
-// While a frame is worked on its product says of a surface that waits for rays kWaits overhead, or kWaitsMoving, and of any
-// other what it has, which stands beside the rays of its neighbours in the filter as it is. A surface that no light falls on
+// While a frame is worked on its product says of a surface that waits for rays kWaits overhead, and of any other
+// what it has, which stands beside the rays of its neighbours in the filter as it is. A surface that no light falls on
 // is kNoLight, and no neighbour takes from it.
 #include "../view3d/surfaces.slang"
 #include "../view3d/copied.slang"
@@ -41,17 +41,19 @@ struct KeyPlace {
     float4 x, y;      // a point's pixel: dot(way, xyz) / depth, or dot(way, xyz) where nothing is in perspective
 };
 struct MoverBox {
-    float4 row[3];    // the frame's space to the thing's own, its box's middle at 0
+    float4 row[3];    // the frame's space to the thing's own axes, of length 1, its box's middle at 0
     float3 half;
-    float felt;       // how many times over what it can cover counts: more, as it nears the frame from which it is still
+    uint there;       // 0: it isn't, at that time; 2: nobody can say how much it hides, and each place asks for itself
+};
+struct Carried {      // a draw in a key view
+    float4 row[3];    // take a point of it to where it is there, in the frame's space
+    uint there;       // 0: its light is not in that view
+    uint pad0, pad1, pad2;
 };
 static const uint kPoints = 256u, kBoxes = 64u;
-static const uint kMoved = 1u;  // something moves, and `now` holds what it takes and what arrives at it
-static const uint kOpen = 2u;   // nothing that stands still is in anything's way: there are no key views, and none is needed
 static const uint kParts = 4u;  // the product is what an open surface's light is to be multiplied by, not that light
-static const uint kFront = 8u;  // the nearest see-through surfaces, which are in no key view: all of them ask as what moves does
-static const float4 kWaits = float4(-1, 0, 0, 0), kWaitsMoving = float4(-2, 0, 0, 0), kNoLight = float4(0, 0, 0, -1);
-static const float kOfMoving = 2.0;  // engine.sky_now adds it to the fill's part where it is a moving surface's own light
+static const uint kFront = 8u;  // the nearest see-through surfaces, which are in no key view; `now` holds what arrives at them
+static const float4 kWaits = float4(-1, 0, 0, 0), kNoLight = float4(0, 0, 0, -1);
 
 // A node's values, in stream memory; sky.h's Frame. After it, by `draws` and `through`, two tables: view3d::chunk_draws,
 // with the upper bit of a draw that moves; and view3d::Takes (rays/let_by.slang), where some caster is translucent or has holes.
@@ -63,20 +65,20 @@ struct SkyFrame {
     uint room;        // records of the pixels' other surfaces
     uint list;        // surfaces that may ask for themselves
     uint keys;        // key views: 0 to 2
-    uint boxes;       // things that move
+    uint boxes;       // things that move between the key views, or groups of them
     uint draws;       // where that table begins, in words from the end of this
     float reach;      // metres: what stands further off takes nothing of a fill
     float weight;     // of the second key view
     uint through;     // as `draws`; 0: nothing is translucent
-    uint flags;       // kMoved, kOpen, kParts
+    uint flags;       // kParts, kFront
     uint by;          // the view's surfaces are those of every `by`th pixel each way
     uint carry;       // as `draws`: three rows a draw, which take a point of its to where it was in the view that `now` is of;
                       // 0: nothing has moved since
     uint apart;       // csKnots looks light up at every so many pixels each way: 2 or 4
-    uint pad0;
+    uint then;        // as `draws`: a Carried a draw, for each key view one after another
     KeyPlace key[2];
-    KeyPlace now;     // the view that holds what moves
-    MoverBox box[kBoxes];
+    KeyPlace now;     // the view that holds what arrives at see-through surfaces
+    MoverBox box[3 * kBoxes];  // in the frame, and at the times of its key views
     SkyPoint point[kPoints];
 };
 uint* after(SkyFrame* f) { return (uint*)(f + 1); }
@@ -152,8 +154,6 @@ struct Push {
     uint* keptRest;
 #else
     CastScene scene;   // all that casts
-    CastScene moving;  // of that, what moves, and what stands still
-    CastScene still;
 #endif
 };
 [[vk::push_constant]] ConstantBuffer<Push> g;
@@ -253,9 +253,7 @@ void setProduct(int2 p, uint index, float4 v, Opens opens) {
     if (index == kFirstSurface) setLight(p, v), setOpens(p, opens);
     else if (roomFor(index)) g.rest[index] = uint4(packAround(v), packOpens(opens));
 }
-uint drawOf(Surface s) { return drawIn(after(g.frame) + g.frame->draws, s.triangle); }  // the upper bit: it moves
-// Whether a surface's light is asked for by itself, and not taken from a key view.
-bool ofItsOwn(uint draw) { return draw >> 31 != 0u || (g.frame->flags & kFront) != 0u; }
+uint drawOf(Surface s) { return drawIn(after(g.frame) + g.frame->draws, s.triangle); }
 
 // A ray begins as far off its surface as the greater of eight of the last bits that its place is told in and a tenth of a
 // pixel, as the lamps' do (shadows/trace.slang), or it would meet the triangle it leaves.
@@ -322,26 +320,47 @@ Plane planeOf(uint2 p, uint2 key, out float2 side) {
     m.tolerance = 1.0 / (side.x * 1.5 + kBits * asfloat(key.x));
     return m;
 }
-// ---- what is taken by what moves -----------------------------------------------------------------------------------
+// ---- what moves between the key views -----------------------------------------------------------------------------------
 
-// How much of a surface's half sphere the moving things can cover at most: each one's box as it is seen from there, and no
-// more than its height above the surface's own horizon lets it; by how much it is to be felt.
-float coveredBy(Spot s) {
-    float sum = 0.0;
-    for (uint k = 0; k < g.frame->boxes; ++k) {
-        const MoverBox b = g.frame->box[k];
-        const float3 q = float3(dot(b.row[0], float4(s.at, 1)), dot(b.row[1], float4(s.at, 1)), dot(b.row[2], float4(s.at, 1)));
-        const float3 n = float3(dot(b.row[0].xyz, s.normal), dot(b.row[1].xyz, s.normal), dot(b.row[2].xyz, s.normal));
-        const float up = dot(abs(n), b.half) - dot(n, q);
-        if (up <= 0.0) continue;
-        const float3 outside = max(abs(q) - b.half, 0.0), e = abs(q) / max(length(q), 1e-6);
-        const float d2 = dot(outside, outside), area = 4.0 * (b.half.y * b.half.z * e.x + b.half.x * b.half.z * e.y + b.half.x * b.half.y * e.z);
-        sum += b.felt * area / (area + 3.14159265 * d2) * saturate(up / sqrt(max(d2, 1e-8)));
-    }
-    return sum;
+// A side of a polygon's sum by Lambert, from the ways to its two ends, over 2 pi (the fit of Heitz, Dupuy, Hill and Neubelt 2016).
+float3 sideOf(float3 u, float3 v) {
+    const float x = dot(u, v), y = abs(x);
+    const float t = (.8543985 + (.4965155 + .0145206 * y) * y) / (3.4175940 + (4.1616724 + y) * y);
+    return cross(u, v) * (x > 0.0 ? t : .5 * rsqrt(max(1.0 - x * x, 1e-7)) - t);
 }
-static const float kFelt = .1, kWhole = .3;  // from the first on it is asked for, coming in fully at the second
-float felt(Spot s) { return smoothstep(kFelt, kWhole, coveredBy(s)); }
+// How much of what falls evenly on a place is behind the things that move, as their boxes stand at one of three times: of each
+// box the sum over its sides that look this way, and what of it is under the horizon as of a round thing of that size.
+float hidden(uint time, float3 at, float3 normal) {
+    float left = 1.0;
+    for (uint k = 0; k < g.frame->boxes; ++k) {
+        const MoverBox b = g.frame->box[time * kBoxes + k];
+        if (b.there == 2u) return time == 0u ? 1.0 : 0.0;
+        const float3 q = float3(dot(b.row[0], float4(at, 1)), dot(b.row[1], float4(at, 1)), dot(b.row[2], float4(at, 1)));
+        const float d2 = dot(q, q);
+        if (b.there == 0u || dot(b.half, b.half) < .004 * d2) continue;
+        const float3 n = float3(dot(b.row[0].xyz, normal), dot(b.row[1].xyz, normal), dot(b.row[2].xyz, normal));
+        if (dot(abs(n), b.half) <= dot(n, q)) continue;
+        float3 sum = 0.0;
+        [ForceUnroll] for (uint a = 0; a < 3; ++a) {
+            if (abs(q[a]) <= b.half[a]) continue;
+            const uint i = (a + 1u) % 3u, j = (a + 2u) % 3u;
+            float3 v[4];
+            [ForceUnroll] for (uint c = 0; c < 4; ++c) {
+                float3 to = -q;
+                to[a] += q[a] > 0.0 ? b.half[a] : -b.half[a];
+                to[i] += c == 1u || c == 2u ? b.half[i] : -b.half[i];
+                to[j] += c >= 2u ? b.half[j] : -b.half[j];
+                v[c] = to * rsqrt(max(dot(to, to), 1e-20));
+            }
+            const float3 one = sideOf(v[0], v[1]) + sideOf(v[1], v[2]) + sideOf(v[2], v[3]) + sideOf(v[3], v[0]);
+            sum += q[a] > 0.0 ? -one : one;
+        }
+        const float l = length(sum);
+        left *= 1.0 - saturate((l * l + dot(sum, n)) / (l + 1.0));
+    }
+    return 1.0 - left;
+}
+static const float kUneven = .012;  // off the line between the two key views by so much of the half sphere, a place asks for itself
 
 groupshared uint groupSome, groupRest;
 void clearEdges(uint2 group, uint at) {
@@ -365,11 +384,8 @@ void csNear(uint3 id : SV_DispatchThreadID, uint3 group : SV_GroupID, uint at : 
         if (x.count == 0u) setLight(p, 0.0);
         for (uint k = 0; k < x.count; ++k) {
             const Surface s = surfaceIn(x, p, k);
-            float4 now = s.lit ? 0.0 : kNoLight;
-            if (s.lit && ofItsOwn(drawOf(s))) now = kWaitsMoving;
-            else if (s.lit && coveredBy(spotOf(id.xy, s)) > kFelt) now = kWaits;
-            some |= now.x < 0.0;
-            setProduct(p, s.index, now, (Opens)0);
+            some |= s.lit;
+            setProduct(p, s.index, s.lit ? kWaits : kNoLight, (Opens)0);
         }
         if (some) InterlockedOr(groupSome, 1u);
     }
@@ -488,14 +504,11 @@ FromKey fromKey(uint j, Spot s, float tolerance) {
     }
     return o;
 }
-// The same of `now`: what is taken from a still surface, or what arrives at a moving one, as kParts has it. The two may lie
-// in one plane, and neither says anything of the other.
-void add(inout FromKey o, float4 light, Opens opens, float share, bool moving) {
-    if (light.w < 0.0 || (light.w >= kOfMoving) != moving) return;
-    if (moving) light.w -= kOfMoving;
-    o.light += light * share, o.found += share, o.opens = plus(o.opens, opens, share);
+// The same of `now`: what arrives at a see-through surface, as kParts has it.
+void add(inout FromKey o, float4 light, Opens opens, float share) {
+    if (light.w >= 0.0) o.light += light * share, o.found += share, o.opens = plus(o.opens, opens, share);
 }
-FromKey fromNow(float3 at, float3 flat, float tolerance, bool moving) {
+FromKey fromNow(float3 at, float3 flat, float tolerance) {
     From* of = (From*)g.from;
     const KeyPlace v = g.frame->now;
     FromKey o = {};
@@ -513,7 +526,7 @@ FromKey fromNow(float3 at, float3 flat, float tolerance, bool moving) {
         if (n == 0u) continue;
         float w = isIt(q, all, key, flat, tolerance);
         if (w > 0.0) {
-            add(o, lights.Load(int3(q.at, 0)), opensAt(of->nowA, of->nowB, q.at), q.share * w, moving);
+            add(o, lights.Load(int3(q.at, 0)), opensAt(of->nowA, of->nowB, q.at), q.share * w);
             continue;
         }
         if (n == 1u) continue;
@@ -522,13 +535,24 @@ FromKey fromNow(float3 at, float3 flat, float tolerance, bool moving) {
             if (more + l >= of->nowRoom) break;
             w = isIt(q, all, of->nowOthers[more + l].xy, flat, tolerance);
             if (w <= 0.0) continue;
-            add(o, aroundOf(of->nowRest[more + l].xy), opensOf(of->nowRest[more + l].zw), q.share * w, moving);
+            add(o, aroundOf(of->nowRest[more + l].xy), opensOf(of->nowRest[more + l].zw), q.share * w);
             break;
         }
     }
     return o;
 }
-// A moving surface goes to where it was in that view.
+// A normal by a matrix: by two ways across it, which any matrix takes with it. One that is mirrored on the way has its other side out.
+float3 turned(float3x3 turn, float3 normal) {
+    const float3 a = normalize(abs(normal.z) < .7 ? cross(normal, float3(0, 0, 1)) : cross(normal, float3(1, 0, 0))), b = cross(normal, a);
+    const float3 n = cross(mul(turn, a), mul(turn, b));
+    return dot(n, n) > 0.0 ? normalize(determinant(turn) < 0.0 ? -n : n) : normal;
+}
+void carry(float4 row[3], inout float3 at, inout float3 flat, inout float3 normal) {
+    const float3x3 turn = float3x3(row[0].xyz, row[1].xyz, row[2].xyz);
+    at = mul(turn, at) + float3(row[0].w, row[1].w, row[2].w);
+    flat = turned(turn, flat), normal = turned(turn, normal);
+}
+// A see-through surface goes to where it was in the view that `now` is of.
 void carried(uint draw, uint triangle, inout float3 at, inout float3 flat) {
     if (g.frame->carry == 0u) return;
     From* of = (From*)g.from;
@@ -539,59 +563,68 @@ void carried(uint draw, uint triangle, inout float3 at, inout float3 flat) {
     } else if (of->copies == nullptr || !copyCarried(of->copies, &of->places, copyOf(of->copies, &of->places, triangle), of->places.then[0], row)) {
         return;
     }
-    const float3x3 turn = float3x3(row[0].xyz, row[1].xyz, row[2].xyz);
-    at = mul(turn, at) + float3(row[0].w, row[1].w, row[2].w);
-    // Its plane by two ways along it, which any matrix takes with it.
-    const float3 a = normalize(abs(flat.z) < .7 ? cross(flat, float3(0, 0, 1)) : cross(flat, float3(1, 0, 0))), b = cross(flat, a);
-    const float3 n = cross(mul(turn, a), mul(turn, b));
-    if (dot(n, n) > 0.0) flat = normalize(n);
+    float3 normal = flat;
+    carry(row, at, flat, normal);
+}
+// And any surface to where its thing is in a key view. False: it isn't there, or is of another shape.
+bool thereIn(uint key, uint draw, inout Spot s) {
+    const uint draws = ((From*)g.from)->draws;
+    if (draw >= draws) return false;
+    const Carried c = *((Carried*)(after(g.frame) + g.frame->then) + draws * key + draw);
+    if (c.there == 0u) return false;
+    carry(c.row, s.at, s.flat, s.normal);
+    return true;
 }
 
 struct Taken {
     float4 light;  // kWaits: nothing has it
     Opens opens;
 };
+// What of the sky a surface got while it faced elsewhere, as it faces now: by the parts of the sky's three that got through.
+float3 refaced(float3 light, float then, float now) {
+    if (abs(then - now) < 1e-3) return light;
+    const float3 all = openSky(then), to = openSky(now);
+    const float through = saturate((light.x + light.y + light.z) / max(all.x + all.y + all.z, 1e-6));
+    return to * lerp(float3(through), saturate(light / max(all, 1e-6)), saturate(all * 20.0));
+}
 Taken takenAt(uint2 id, Surface s) {
     SkyFrame* f = g.frame;
     Taken o = { kNoLight, (Opens)0 };
     if (!s.lit) return o;
     const Spot spot = spotOf(id, s);
-    float4 taken = 0.0;  // from a still surface; or a moving one's whole light
-    Opens less = (Opens)0;
-    bool done = false;
-    if ((f->flags & kMoved) != 0u) {
-        const uint draw = drawOf(s);
-        done = ofItsOwn(draw);
+    const uint draw = drawOf(s);
+    if ((f->flags & kFront) != 0u) {
         float3 at = spot.at, flat = spot.flat;
-        if (done) carried(draw & 0x7fffffffu, s.triangle, at, flat);
-        const FromKey now = fromNow(at, flat, 1.0 / (length(spot.across) * 1.5 * float(((From*)g.from)->nowBy) + spot.off), done);
-        if (now.found > .2) {
-            taken = now.light / now.found * float4(openSky(s.normal.z), 1.0), less = times(now.opens, 1.0 / now.found);
-        } else if (done || coveredBy(spot) > kFelt) {
-            o.light = kWaits;
-            return o;
-        }
-    }
-    if (done) {
-        o.light = taken, o.opens = less;
-    } else if ((f->flags & kOpen) != 0u) {
-        o.light = max(float4(openSky(s.normal.z), 1.0) - taken, 0.0), o.opens = plus(allOpen(1.0), less, -1.0);
-    } else {
-        FromKey a = {}, b = {};
-        if (f->keys != 0u) {
-            const float larger = max(float(f->camera.width) / float(f->key[0].camera.width), 1.0);
-            const float tolerance = 1.0 / (length(spot.across) * 1.5 * larger + spot.off);
-            a = fromKey(0u, spot, tolerance);
-            if (f->keys > 1u) b = fromKey(1u, spot, tolerance);
-        }
-        const bool first = a.found > .2, second = b.found > .2;
+        carried(draw, s.triangle, at, flat);
+        const FromKey now = fromNow(at, flat, 1.0 / (length(spot.across) * 1.5 * float(((From*)g.from)->nowBy) + spot.off));
         o.light = kWaits;
-        if (!first && !second) return o;
-        const float ca = first ? saturate((a.found - .2) * 4.0 + .001) * (1.0 - f->weight) : 0.0, cb = second ? saturate((b.found - .2) * 4.0 + .001) * f->weight : 0.0;
-        const float t = !second ? 0.0 : !first ? 1.0 : cb / (ca + cb);
-        const float u = (1.0 - t) / max(a.found, 1e-6), v = t / max(b.found, 1e-6);
-        o.light = max(a.light * u + b.light * v - taken, 0.0), o.opens = plus(plus(times(a.opens, u), b.opens, v), less, -1.0);
+        if (now.found > .2) o.light = now.light / now.found * float4(openSky(s.normal.z), 1.0), o.opens = times(now.opens, 1.0 / now.found);
+        return o;
     }
+    FromKey from[2] = { (FromKey)0, (FromKey)0 };
+    Spot there[2] = { spot, spot };
+    if (f->keys != 0u) {
+        const float larger = max(float(f->camera.width) / float(f->key[0].camera.width), 1.0);
+        const float tolerance = 1.0 / (length(spot.across) * 1.5 * larger + spot.off);
+        for (uint k = 0; k < f->keys; ++k)
+            if (thereIn(k, draw, there[k])) {
+                FromKey o = fromKey(k, there[k], tolerance);
+                if (o.found > 0.0) o.light.xyz = refaced(o.light.xyz / o.found, there[k].normal.z, spot.normal.z) * o.found;
+                from[k] = o;
+            }
+    }
+    const FromKey a = from[0], b = from[1];
+    const bool first = a.found > .2, second = b.found > .2;
+    o.light = kWaits;
+    if (!first && !second) return o;
+    const float ca = first ? saturate((a.found - .2) * 4.0 + .001) * (1.0 - f->weight) : 0.0, cb = second ? saturate((b.found - .2) * 4.0 + .001) * f->weight : 0.0;
+    const float t = !second ? 0.0 : !first ? 1.0 : cb / (ca + cb);
+    if (f->boxes != 0u) {
+        const float then = (t < 1.0 ? (1.0 - t) * hidden(1u, there[0].at, there[0].flat) : 0.0) + (t > 0.0 ? t * hidden(2u, there[1].at, there[1].flat) : 0.0);
+        if (abs(hidden(0u, spot.at, spot.flat) - then) > kUneven) return o;
+    }
+    const float u = (1.0 - t) / max(a.found, 1e-6), v = t / max(b.found, 1e-6);
+    o.light = a.light * u + b.light * v, o.opens = plus(times(a.opens, u), b.opens, v);
     return o;
 }
 
@@ -600,13 +633,12 @@ Taken takenAt(uint2 id, Surface s) {
 // they have. One that is not between such, and the surfaces behind a pixel's first, are listed and look for themselves.
 //   work: two words of 16 bytes a knot, its light and Opens and then its surface's k and what it is; then the list, pixel and
 //   surface, 8 bytes each
-static const uint kKnot = 1u, kKnotOwn = 2u;  // what a knot is, or 0: nothing. The second: its light is of its own (ofItsOwn)
+static const uint kKnot = 1u;  // what a knot is, or 0: nothing
 uint2 knots() { return (size() - 1u) / g.frame->apart + 1u; }
 uint2* missing() {
     const uint2 n = knots();
     return (uint2*)(g.work + 2u * n.x * n.y);
 }
-uint knotOf(Surface s) { return kKnot | ((g.frame->flags & kMoved) != 0u && ofItsOwn(drawOf(s)) ? kKnotOwn : 0u); }
 [shader("compute")]
 [numthreads(8, 8, 1)]
 void csKnots(uint3 id : SV_DispatchThreadID) {
@@ -621,11 +653,11 @@ void csKnots(uint3 id : SV_DispatchThreadID) {
     const Taken t = takenAt(p, s);
     if (t.light.x < 0.0) return;
     to[0] = uint4(packAround(t.light), packOpens(t.opens));
-    to[1] = uint4(x.first, knotOf(s), 0u);
+    to[1] = uint4(x.first, kKnot, 0u);
 }
 bool filled(uint2 id, Pixel x, Surface s, out Taken o) {
     o = (Taken)0;
-    const uint apart = g.frame->apart, is = knotOf(s);
+    const uint apart = g.frame->apart;
     const uint2 n = knots(), low = id / apart;
     const float2 part = float2(id - low * apart) / float(apart);
     float2 side;
@@ -637,7 +669,7 @@ bool filled(uint2 id, Pixel x, Surface s, out Taken o) {
         if (any(at >= n)) return false;
         uint4* knot = g.work + 2u * (at.y * n.x + at.x);
         const uint4 k = knot[1];
-        if (k.z != is || abs(along(m, float2(at * apart) + .5, asfloat(k.x)) - m.at) * m.tolerance > 1.0 || dot(fromOctahedral(k.y, 14), m.flat) < .98) return false;
+        if (k.z != kKnot || abs(along(m, float2(at * apart) + .5, asfloat(k.x)) - m.at) * m.tolerance > 1.0 || dot(fromOctahedral(k.y, 14), m.flat) < .98) return false;
         const uint4 v = knot[0];
         o.light += aroundOf(v.xy) * share, o.opens = plus(o.opens, opensOf(v.zw), share);
     }
@@ -695,7 +727,7 @@ void csMissing(uint3 id : SV_DispatchThreadID) {
 
 // ---- rays ---------------------------------------------------------------------------------------------------------
 
-enum Ask : uint { All, Moved, Fresh };
+enum Ask : uint { All, Front, Fresh };
 
 // A pixel's place among the directions: in its block of 4 x 4 by quarters, and which of four blocks.
 uint shareOf(uint2 p) {
@@ -819,7 +851,7 @@ float skyPast(Met m) { return m.blocked ? 0.0 : m.through; }
 // How a distance goes into the mean over a block's rays that says how wide neighbours may share. A plain mean follows the
 // far things, and a wall's shade at its foot is then spread as wide as the far trees'; the mean of 1 / sqrt follows the near.
 float nearness(float d) { return rsqrt(max(d, 1e-4)); }
-void ask(Ask whose, bool moving, Spot s, float3x3 axes, float2 turn, SkyPoint a, inout Rays o) {
+void ask(Spot s, float3x3 axes, float2 turn, SkyPoint a, inout Rays o) {
     const float3 about = float3(a.way.x * turn.x - a.way.y * turn.y, a.way.x * turn.y + a.way.y * turn.x, a.way.z), way = mul(about, axes);
     const Opens says = opensAlong(about);
     // Under the triangle's own plane there is only the surface itself. Where a smooth normal leans out, that is no shade.
@@ -831,23 +863,6 @@ void ask(Ask whose, bool moving, Spot s, float3x3 axes, float2 turn, SkyPoint a,
     const float3 band = bands(way.z);
     const float reach = g.frame->reach;
     o.sum.asked += band, o.sum.whole += 1.0;
-    if (whose == Ask::Moved && !moving) {
-        const Met m = meet(g.moving, from, way);
-        if (!m.blocked && m.through >= 1.0) return;
-        Met still;
-        still.through = still.fill = 1.0, still.far = still.near = 1e9, still.blocked = false;
-        if ((g.frame->flags & kOpen) == 0u) still = meet(g.still, from, way);
-#ifdef GLASS
-        const Met both = meet(g.scene, from, way);  // the layers of the one stand between those of the other
-#else
-        const Met both = still.far <= m.far ? still : m;
-#endif
-        const float sky = skyPast(still) - skyPast(both), fill = still.fill - both.fill;
-        if (sky <= 0.0 && fill <= 0.0) return;
-        o.sum.out += band * max(sky, 0.0), o.sum.free += max(fill, 0.0), o.sum.opens = plus(o.sum.opens, says, a.weight * max(sky, 0.0));
-        o.wide += float2(nearness(m.near), nearness(min(m.near, reach))), o.met += 1.0;
-        return;
-    }
     const Met m = meet(g.scene, from, way);
     o.sum.out += band * skyPast(m), o.sum.free += m.fill, o.sum.opens = plus(o.sum.opens, says, a.weight * skyPast(m));
     if (m.near < 1e9) {
@@ -855,15 +870,15 @@ void ask(Ask whose, bool moving, Spot s, float3x3 axes, float2 turn, SkyPoint a,
         o.met += float2(1.0, m.near < reach ? 1.0 : 0.0);
     }
 }
-Rays rayed(Ask whose, bool moving, Spot s, uint first, uint count, float2 turn = float2(1, 0)) {
+Rays rayed(Spot s, uint first, uint count, float2 turn = float2(1, 0)) {
     const float3x3 axes = openFrame(s.normal);
     Rays o = {};
-    for (uint q = 0; q < count; ++q) ask(whose, moving, s, axes, turn, g.frame->point[(first + q) % kPoints], o);
-    const float each = whose == Ask::Moved && !moving ? felt(s) : 1.0, asked = o.sum.asked.x + o.sum.asked.y + o.sum.asked.z;
+    for (uint q = 0; q < count; ++q) ask(s, axes, turn, g.frame->point[(first + q) % kPoints], o);
+    const float asked = o.sum.asked.x + o.sum.asked.y + o.sum.asked.z;
     // Those under the plane are as open as the others are.
     if (asked > 0.0) o.sum.opens = plus(o.sum.opens, o.under, (o.sum.out.x + o.sum.out.y + o.sum.out.z) / asked);
-    o.sum.opens = times(o.sum.opens, each / float(count));
-    o.sum.out *= each / float(count), o.sum.free *= each / float(count), o.sum.asked /= float(count), o.sum.whole /= float(count);
+    o.sum.opens = times(o.sum.opens, 1.0 / float(count));
+    o.sum.out /= float(count), o.sum.free /= float(count), o.sum.asked /= float(count), o.sum.whole /= float(count);
     return o;
 }
 
@@ -907,7 +922,7 @@ void askTile<let W : Ask>(uint2 tile, uint2 lane, uint at) {
                 }
             }
             Rays r = {};
-            if (s.lit) r = rayed(W, W == Ask::Moved && ofItsOwn(drawOf(s)), spotOf(id, s), share * g.frame->rays, g.frame->rays, W == Ask::All ? turnOf(tile) : float2(1, 0));
+            if (s.lit) r = rayed(spotOf(id, s), share * g.frame->rays, g.frame->rays, W == Ask::All ? turnOf(tile) : float2(1, 0));
             keepFound(workAt(p, s.index), r.sum);
             if (!s.lit) continue;
             const float2 v = openness(r.sum);
@@ -936,7 +951,7 @@ void askTile<let W : Ask>(uint2 tile, uint2 lane, uint at) {
 void csAskAll(uint3 group : SV_GroupID, uint3 lane : SV_GroupThreadID, uint at : SV_GroupIndex) { askTile<Ask::All>(group.xy, lane.xy, at); }
 [shader("compute")]
 [numthreads(8, 8, 1)]
-void csAskMoved(uint3 group : SV_GroupID, uint3 lane : SV_GroupThreadID, uint at : SV_GroupIndex) { askTile<Ask::Moved>(tileAt(kAsk, group.x), lane.xy, at); }
+void csAskFront(uint3 group : SV_GroupID, uint3 lane : SV_GroupThreadID, uint at : SV_GroupIndex) { askTile<Ask::Front>(tileAt(kAsk, group.x), lane.xy, at); }
 [shader("compute")]
 [numthreads(8, 8, 1)]
 void csAskFresh(uint3 group : SV_GroupID, uint3 lane : SV_GroupThreadID, uint at : SV_GroupIndex) { askTile<Ask::Fresh>(tileAt(kAsk, group.x), lane.xy, at); }
@@ -1007,13 +1022,12 @@ float2 weightAt(Reach r, int a) {
 }
 
 // What a neighbour lends to a surface of which the product says `asks` overhead: its rays, or what it has already as if they
-// had found that, of `open`, which the one that asks would have with nothing in the way; with `Whole` its Opens too. False: nothing. What is taken from
-// a still surface and what arrives at a moving one are two things.
+// had found that, of `open`, which the one that asks would have with nothing in the way; with `Whole` its Opens too. False: nothing.
 bool lent<let Whole : bool>(bool all, int2 p, uint index, float asks, float3 open, bool between, out Found o) {
     o = (Found)0;
     if (!all) {
         const float4 has = productAt(p, index);
-        if (has.w < 0.0 || (has.x == kWaitsMoving.x) != (asks == kWaitsMoving.x)) return false;
+        if (has.w < 0.0) return false;
         if (has.x >= 0.0) {
             o.out = has.xyz, o.free = has.w, o.asked = open, o.whole = 1.0, o.goes = 3u;
             if (Whole) o.opens = productOpens(p, index);
@@ -1100,7 +1114,7 @@ void own<let W : Ask>(uint id) {
     const uint goes = what >> 2, set = goes == 1u ? px.x & 3u : goes == 2u ? px.y & 3u : 0u;
     const Surface s = surfaceIn(pixelAt(p), p, what & 3u);
     if (!s.lit) return;
-    Rays r = rayed(W, W == Ask::Moved && ofItsOwn(drawOf(s)), spotOf(px, s), 16u * set, g.frame->own);
+    Rays r = rayed(spotOf(px, s), 16u * set, g.frame->own);
     r.sum.goes = goes;
     keepFound(workAt(p, s.index), r.sum);
 }
@@ -1109,7 +1123,7 @@ void own<let W : Ask>(uint id) {
 void csOwnAll(uint3 id : SV_DispatchThreadID) { own<Ask::All>(id.x); }
 [shader("compute")]
 [numthreads(64, 1, 1)]
-void csOwnMoved(uint3 id : SV_DispatchThreadID) { own<Ask::Moved>(id.x); }
+void csOwnFront(uint3 id : SV_DispatchThreadID) { own<Ask::Front>(id.x); }
 [shader("compute")]
 [numthreads(64, 1, 1)]
 void csOwnFresh(uint3 id : SV_DispatchThreadID) { own<Ask::Fresh>(id.x); }
@@ -1254,7 +1268,6 @@ void settle(bool all, uint2 id) {
         float4 light = s.lit ? settled(found, s.normal.z) : kNoLight;
         Opens opens = (Opens)0;
         if (s.lit) opens = settledOpens(found);
-        if (asks == kWaitsMoving.x) light.w += kOfMoving;
 #ifdef KEEP
         if (k == 0u) {
             setLight(p, light), setOpens(p, opens);

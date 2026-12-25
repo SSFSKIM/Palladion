@@ -302,6 +302,17 @@ std::vector<loop::ResidentRequest> with_images(const scene::Scene3& s, const Res
 }
 }  // namespace
 
+void add_reads(const scene::Scene3& other, const scene::Scene3& frame, const ResourceFn& resources, std::vector<loop::ResidentRequest>& also) {
+  auto meshes = named_meshes(other);
+  const auto has = named_meshes(frame);
+  std::erase_if(meshes, [&](const ir::Hash& m) {
+    return std::ranges::binary_search(has, m) || std::ranges::any_of(also, [&](const auto& r) { return std::ranges::find(r.contents, m) != r.contents.end(); });
+  });
+  if (!meshes.empty()) also.push_back(mesh_request(std::move(meshes), resources));
+  auto images = with_images(other, resources, {});
+  std::ranges::move(images, std::back_inserter(also));
+}
+
 FrameData::FrameData(std::shared_ptr<const scene::FrameDescription> d, const schema::PresetSettingsT& s, const ResourceFn& resources,
                      loop::ResidentStore& store, std::vector<loop::ResidentRequest> also, std::shared_ptr<const CardPictures> read, DrawSets* kept)
     : FrameData(std::move(d), s, resources, [&](const scene::Scene3& scene, std::uint32_t steps3d) {

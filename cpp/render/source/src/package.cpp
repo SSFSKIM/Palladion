@@ -448,6 +448,8 @@ std::shared_ptr<loop::Described> FrameMaker::make(
   } catch (const std::exception& e) {
     return failed(e);
   }
+  if (lit)
+    for (const scene::KeyView& k : description->around->keys) view3d::add_reads(*k.seen->scene3, *description->scene3, resources, also);
   std::size_t asked = 0;
   for (const auto& r : also) asked += r.contents.size();
   const auto view_of = [&] {

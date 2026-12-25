@@ -25,13 +25,13 @@ using U = std::uint32_t;
 using A = std::uint64_t;
 using enum gpu::Access;
 
-// Parameters: of a key view's node the first two; of what moves without the last two; of a frame's all.
+// Parameters: of a key view's node the first two; of see-through surfaces' without the last two; of a frame's all.
 enum : U { kThrough, kReach, kValues, kStep, kWhole, kOpacity, kAlone, kDivide, kFrom, kPlaces };
 enum Port : U { Seen, Scenes, Keys, Now, NowSeen, Copied };  // a frame's has all, the others two
 
 // around.slang's, by what a module is built for.
 struct Push {
-  A frame, lists, own, work, edge, others, rest, k, s, more, light, a, b, scene, moving, still;
+  A frame, lists, own, work, edge, others, rest, k, s, more, light, a, b, scene;
 };
 struct PushKeep {
   A frame, lists, own, work, edge, others, rest, k, s, more, light, a, b, kept_k, kept_rest;
@@ -54,7 +54,7 @@ constexpr U kOwnCount = 4, kOwnRest = 5;     // words of the latter
 constexpr U kKeptWords = 6;                  // of one of a key view's other surfaces
 
 // The nodes' own slots, in this order, and what else a pass uses.
-enum class Of : U { Values, Tiles, Own, Work, Edge, Report, Table, K, S, More, Others, Scene, Moving, Still, Light, OpenA, OpenB, Rest, KeptK, KeptRest, KeyViews, Now, Copies };
+enum class Of : U { Values, Tiles, Own, Work, Edge, Report, Table, K, S, More, Others, Scene, Light, OpenA, OpenB, Rest, KeptK, KeptRest, KeyViews, Now, Copies };
 struct Used {
   Of what;
   gpu::Access access;
@@ -72,12 +72,12 @@ constexpr U kList = 1000;
 constexpr U kAsk = kList, kEdge = kList + 16, kNear = kList + 32, kMissing = kList + 32;  // the last of `own`
 constexpr U kKnots = 999;  // `over`: a group's side times how far the knots are apart
 
-enum class Form : U { Key, Moving, Frame };  // of a node: a key view, what moves in a view, a frame's view
-Form form_of(const NodeShape& n) { return n.inputs.size() > 2 ? Form::Frame : n.inputs[Scenes].size() > 1 ? Form::Moving : Form::Key; }
-Form form_of(const Node& n) { return n.inputs.size() > 2 ? Form::Frame : n.inputs[Scenes].size() > 1 ? Form::Moving : Form::Key; }
+enum class Form : U { Key, Front, Frame };  // of a node: a key view, what moves in a view, a frame's view
+Form form_of(const NodeShape& n) { return n.inputs.size() > 2 ? Form::Frame : n.inputs[Scenes].size() > 1 ? Form::Front : Form::Key; }
+Form form_of(const Node& n) { return n.inputs.size() > 2 ? Form::Frame : n.inputs[Scenes].size() > 1 ? Form::Front : Form::Key; }
 U apart_of(const Node& n) { return std::min(2 * n.params[kDivide].u, 4u); }  // a frame's knots, in pixels
 U now_by(const Node& n) { return kNowBy * n.params[kDivide].u; }  // of a frame's and of what moves
-const char* name_of(Form f) { return f == Form::Key ? "key_light." : f == Form::Moving ? "sky_now." : "sky_light."; }
+const char* name_of(Form f) { return f == Form::Key ? "key_light." : f == Form::Front ? "sky_now." : "sky_light."; }
 
 using Uses = std::vector<Used>;
 Uses with(Uses a, const Uses& b) {
@@ -119,9 +119,9 @@ std::vector<Step> make(Form form) {
     report();
     return out;
   }
-  if (form == Form::Moving) {
+  if (form == Form::Front) {
     out.push_back({"near", "csNear", Module::Rays, 8, with(with(seen, opens), {{Tiles, ReadWrite}, {Own, ReadWrite}, {Edge, Write}, {Light, Write}, {Rest, Write}})});
-    ask("ask", "csAskMoved", "csAlone", "csOwnMoved", "csAcross", "csDown", {{Scene, Read}, {Of::Moving, Read}, {Still, Read}});
+    ask("ask", "csAskFront", "csAlone", "csOwnFront", "csAcross", "csDown", {{Scene, Read}});
   } else {
     const Uses from{{Table, Read}, {KeyViews, Read}, {Of::Now, Read}, {Of::Copies, Read}}, written{{Light, ReadWrite}, {OpenA, ReadWrite}, {OpenB, ReadWrite}};
     out.push_back({"knots", "csKnots", Module::Take, kKnots, with(with(seen, from), {{Work, Write}})});
@@ -134,7 +134,7 @@ std::vector<Step> make(Form form) {
   return out;
 }
 const std::vector<Step>& steps(Form f) {
-  static const std::array<std::vector<Step>, 3> all{make(Form::Key), make(Form::Moving), make(Form::Frame)};
+  static const std::array<std::vector<Step>, 3> all{make(Form::Key), make(Form::Front), make(Form::Frame)};
   return all[U(f)];
 }
 
@@ -150,7 +150,7 @@ const std::vector<Made>& made(Form form) {
       if (s.kind == gpu::PassKind::Compute && std::ranges::none_of(out, [&](const Made& m) { return m.entry == s.entry; })) out.push_back({s.module, s.entry});
     return out;
   };
-  static const std::array<std::vector<Made>, 3> all{list(Form::Key), list(Form::Moving), list(Form::Frame)};
+  static const std::array<std::vector<Made>, 3> all{list(Form::Key), list(Form::Front), list(Form::Frame)};
   return all[U(form)];
 }
 
@@ -161,8 +161,6 @@ SlotRef slot(Of what, bool key) {
     case Of::More: return SlotRef::input(Seen, 0, view3d::SurfacesMore);
     case Of::Others: return SlotRef::input(Seen, 0, view3d::SurfacesRest);
     case Of::Scene: return SlotRef::input(Scenes, 0);
-    case Of::Moving: return SlotRef::input(Scenes, 1);
-    case Of::Still: return SlotRef::input(Scenes, 2);
     case Of::Light: return SlotRef::output(graph::Port::Main, key ? U(KeyLightPart) : U(view3d::AroundLightPart));
     case Of::OpenA: return SlotRef::output(graph::Port::Main, key ? U(KeyA) : U(view3d::AroundA));
     case Of::OpenB: return SlotRef::output(graph::Port::Main, key ? U(KeyB) : U(view3d::AroundB));
@@ -205,13 +203,11 @@ Fragment plan(std::span<const NodeShape> nodes, const PlanContext&) {
         for (const U part : {view3d::SurfacesK, view3d::SurfacesMore, view3d::SurfacesRest}) p.uses.push_back({SlotRef::input(NowSeen, 0, part), u.access, stages});
         continue;
       }
-      if (u.what >= Of::Scene && u.what <= Of::Still)
-        if (const U e = U(u.what) - U(Of::Scene); n.inputs[Scenes][e].first_same != e) continue;  // another's name for the same
       p.uses.push_back({slot(u.what, key), u.access, stages});
     }
     f.passes.push_back(std::move(p));
   }
-  f.judged = {{key ? "key light" : form == Form::Moving ? "sky now" : "sky light", {U(Of::Report)}}};
+  f.judged = {{key ? "key light" : form == Form::Front ? "sky now" : "sky light", {U(Of::Report)}}};
   f.capacities = {"own", "rest"};
   return f;
 }
@@ -224,8 +220,8 @@ A own_room(const SizeContext& c) {
   return (std::min(4 * pixels, c.learned[0] ? roomier(*c.learned[0]) : view3d::first_room(pixels, 4, 360)) + 63) / 64 * 64;
 }
 A rest_room(const SizeContext& c) {
-  // Of what moves too the surfaces' records are those of the whole view.
-  const A by = form_of(*c.nodes[0]) == Form::Moving ? now_by(*c.nodes[0]) : 1, pixels = A(c.width) * c.height * by * by;
+  // Of see-through ones too the surfaces' records are those of the whole view.
+  const A by = form_of(*c.nodes[0]) == Form::Front ? now_by(*c.nodes[0]) : 1, pixels = A(c.width) * c.height * by * by;
   return std::min(3 * pixels, c.learned[1] ? roomier(*c.learned[1]) : view3d::first_rest(pixels));
 }
 // Of a frame's key views.
@@ -252,10 +248,11 @@ const view3d::FrameData& view_of(const void* frame) {
 U margin_of(const Node& n, U width, const view3d::FrameData& view) {
   const Form form = form_of(n);
   if (form == Form::Key) return 0;
-  const U by = form == Form::Moving ? now_by(n) : 1, own = (view.width + by - 1) / by;
+  const U by = form == Form::Front ? now_by(n) : 1, own = (view.width + by - 1) / by;
   return width < own ? 0 : (width - own) * by / 2;
 }
 constexpr std::size_t even(std::size_t words) { return (words + 3) / 4 * 4; }  // what is read in fours begins at one
+bool thens(const Node& n) { return form_of(n) == Form::Frame && !n.inputs[Keys].empty(); }
 bool carries(const Node& n, const scene::Scene3& s) {
   return form_of(n) == Form::Frame && !n.inputs[Now].empty() && shadows::moved(s, n.params[kStep].u, n.params[kFrom].u);
 }
@@ -265,7 +262,7 @@ bool carries(const Node& n, const scene::Scene3& s) {
 std::size_t frame_bytes(const Node& n, const view3d::FrameData& view) {
   const auto& s = *view.source->scene3;
   const std::size_t chunks = form_of(n) == Form::Key ? 0 : even(view3d::chunk_draws(view).size());
-  return sizeof(Frame) + 4 * chunks + (carries(n, s) ? 48 * s.draw_count : 0) + (n.params[kThrough].hash != ir::Hash{} ? taken_by(s).bytes() : 0);
+  return sizeof(Frame) + 4 * chunks + (carries(n, s) ? 48 * s.draw_count : 0) + (thens(n) ? sizeof(Carried) * n.inputs[Keys].size() * s.draw_count : 0) + (n.params[kThrough].hash != ir::Hash{} ? taken_by(s).bytes() : 0);
 }
 
 namespace {
@@ -277,7 +274,7 @@ Sizes sizes(const SizeContext& c) {
     const auto& view = view_of(c.frame);
     const Node& n = *c.nodes[0];
     const Form form = form_of(n);
-    const U margin = margin_of(n, c.width, view), by = form == Form::Moving ? now_by(n) : 1;
+    const U margin = margin_of(n, c.width, view), by = form == Form::Front ? now_by(n) : 1;
     if (c.width != (view.width + 2 * margin + by - 1) / by || c.height != (view.height + 2 * margin + by - 1) / by) throw std::invalid_argument("sky: the node's data is of another size");
     if (form != Form::Key && (!view.source->around || (form == Form::Frame && view.source->around->keys.size() < n.inputs[Keys].size())))
       throw std::invalid_argument("sky: the frame's light from all round is not the node's");
@@ -305,16 +302,13 @@ void put_keys(const scene::Around& a, U w, U h, Frame& f) {
   for (U k = 0; k < f.keys; ++k) f.key[k] = key_place(a.keys[k], w, h);
 }
 // What a frame's view of `step` reads beside its camera, the rooms and the points: all that its key covers by kValues.
-void put_values(const scene::FrameDescription& d, U step, bool whole, bool open, bool moved, Frame& f) {
+// `keys`: it reads key views, and so what moves between them.
+void put_values(const scene::FrameDescription& d, U step, bool whole, bool front, bool keys, Frame& f) {
   const scene::Around& a = *d.around;
   f.mask = moments_of(step, U(scene::scene3_steps(d)), whole);
   f.reach = a.reach;
-  f.flags = (moved ? kMoved : 0) | (open ? kOpen : 0);
-  if (moved) {
-    const auto boxes = boxes_at(d, step);
-    f.boxes = U(boxes.size());
-    std::ranges::copy(boxes, f.box);
-  }
+  f.flags = front ? kFront : 0;
+  if (keys) f.boxes = put_boxes(d, step, f.box);
 }
 
 void record(RecordContext& c) {
@@ -391,9 +385,7 @@ void record(RecordContext& c) {
     p.keep = {a(Of::Values), 0, 0, a(Of::Work), 0, a(Of::Others), 0, h(Of::K), h(Of::S), h(Of::More), h(Of::Light), h(Of::OpenA), h(Of::OpenB), h(Of::KeptK), a(Of::KeptRest)};
     bytes = sizeof(PushKeep);
   } else {
-    p.rays = {a(Of::Values), a(Of::Tiles), a(Of::Own), a(Of::Work), a(Of::Edge), a(Of::Others), a(Of::Rest), h(Of::K), h(Of::S), h(Of::More), h(Of::Light), h(Of::OpenA), h(Of::OpenB), h(Of::Scene), 0, 0};
-    if (n.inputs[Scenes].size() > 1)
-      p.rays.moving = handle(SlotRef::input(Scenes, first(Scenes, 1))), p.rays.still = handle(SlotRef::input(Scenes, first(Scenes, 2)));
+    p.rays = {a(Of::Values), a(Of::Tiles), a(Of::Own), a(Of::Work), a(Of::Edge), a(Of::Others), a(Of::Rest), h(Of::K), h(Of::S), h(Of::More), h(Of::Light), h(Of::OpenA), h(Of::OpenB), h(Of::Scene)};
     if (key) p.rays.light = p.rays.a = p.rays.b = p.rays.rest = 0;
     bytes = sizeof(Push);
   }
@@ -447,9 +439,7 @@ void put_frame(const CpuContext& c, const Quality& quality) {
   if (form == Form::Key) {
     f.mask = (1u << kMoments) - 1, f.reach = n.params[kReach].f[0];
   } else {
-    const bool alone = n.params[kAlone].u != 0, open = form == Form::Frame && n.inputs[Keys].empty() && !alone && !d.around->keys.empty();
-    put_values(d, step, n.params[kWhole].u != 0, open, form == Form::Moving || !n.inputs[Now].empty(), f);
-    if (alone) f.flags |= kFront;
+    put_values(d, step, n.params[kWhole].u != 0, n.params[kAlone].u != 0, thens(n), f);
     if (form == Form::Frame && !n.inputs[Keys].empty()) {
       // The key views' sizes are their products'.
       const auto [w, h] = key_size(c.frame, n);
@@ -460,7 +450,7 @@ void put_frame(const CpuContext& c, const Quality& quality) {
     const U by = now_by(n);
     return every(by, of, (of.width + by - 1) / by, (of.height + by - 1) / by);
   };
-  if (form == Form::Moving) f.camera = less(f.camera), f.by = now_by(n), f.flags |= kParts;
+  if (form == Form::Front) f.camera = less(f.camera), f.by = now_by(n), f.flags |= kParts;
   if (form == Form::Frame) f.apart = apart_of(n);
   if (form == Form::Frame && !n.inputs[Now].empty()) f.now = place_of(less(camera(n.params[kFrom].u)));
   // A veil's light counts by its opacity, and so does what is wrong with it.
@@ -474,18 +464,18 @@ void put_frame(const CpuContext& c, const Quality& quality) {
   std::vector<U> after;
   if (form != Form::Key) {
     after = view3d::chunk_draws(view);
-    const auto moves = [&](U i, const scene::Draw3& w) { return w.domain == schema::RadiometricDomain::SceneReferred && !d.around->still[i]; };
-    bool copies = false;  // the last word is all of theirs
-    d.scene3->each_draw([&](U i, const scene::Draw3& w) { copies = copies || (w.copied && moves(i, w)); });
-    if (copies) after.back() |= 1u << 31;
-    for (std::size_t k = 1; k + 1 < after.size(); ++k)
-      if (moves(after[k], d.scene3->draw(after[k]))) after[k] |= 1u << 31;
   }
   after.resize(even(after.size()));
   if (carries(n, *d.scene3)) {
     f.carry = U(after.size());
     after.resize(after.size() + 12 * d.scene3->draw_count);
     shadows::put_carries(*d.scene3, step, n.params[kFrom].u, reinterpret_cast<std::byte*>(after.data() + f.carry));
+  }
+  if (thens(n)) {
+    const auto there = carried(d, step);
+    f.then = U(after.size());
+    after.resize(after.size() + there.size() * sizeof(Carried) / 4);
+    std::memcpy(after.data() + f.then, there.data(), there.size() * sizeof(Carried));
   }
   if (n.params[kThrough].hash != ir::Hash{}) {
     f.through = U(even(after.size()));
@@ -519,31 +509,24 @@ U divide_of(const ResolvedPreset& p) {
 
 Casting Casting::of(const std::shared_ptr<const scene::FrameDescription>& d, U steps, const std::function<std::size_t(const ir::Hash&)>& bytes) {
   const scene::Around& a = *d->around;
-  const auto of = [&](std::span<const std::uint8_t> only) { return rays::Casters::of(d, steps, kMoments, {.blockers = true, .only = only, .bytes = bytes}); };
   Casting out;
-  out.all = of({});
+  out.all = rays::Casters::of(d, steps, kMoments, {.blockers = true, .bytes = bytes});
   if (!out.all) return out;
-  std::vector<std::uint8_t> moving(a.still.size());
-  for (std::size_t i = 0; i < moving.size(); ++i) {
-    moving[i] = !a.still[i];
-    out.moves = out.moves || (moving[i] && d->scene3->draw(i).domain == schema::RadiometricDomain::SceneReferred);
-  }
-  out.still = out.moves ? of(a.still) : out.all;
-  if (out.moves) out.moving = of(moving);
-  if (out.still)
-    for (const scene::KeyView& k : a.keys) out.keys.push_back(rays::Casters::of(k.seen, 1, kMoments, {.blockers = true, .bytes = bytes}));
+  for (const scene::KeyView& k : a.keys) out.keys.push_back(rays::Casters::of(k.seen, 1, kMoments, {.blockers = true, .bytes = bytes}));
+  // Of one in which nothing is in the way there is no scene to ask, and a frame does without them.
+  if (std::ranges::any_of(out.keys, [](const auto& c) { return !c; })) out.keys.clear();
   return out;
 }
 
 Lit Lit::of(std::shared_ptr<const scene::FrameDescription> d, const ResolvedPreset& preset, const std::function<std::size_t(const ir::Hash&)>& bytes) {
   if (!d || !d->around) throw std::invalid_argument("sky: a frame that no light from all round falls on");
   const scene::Around& a = *d->around;
-  if (a.still.size() != d->scene3->draw_count || a.keys.size() > kMostKeys) throw std::invalid_argument("sky: the frame's draws or key views are not what it says of them");
+  if (a.keys.size() > kMostKeys || std::ranges::any_of(a.keys, [&](const scene::KeyView& k) { return k.draw.size() != d->scene3->draw_count; })) throw std::invalid_argument("sky: the frame's draws or key views are not what it says of them");
   Lit l;
   const auto& settings = *preset.table.settings;
   l.settings_ = settings, l.divide_ = divide_of(preset);
   Casting c = Casting::of(d, U(scene::scene3_steps(*d)), bytes);
-  l.all_ = std::move(c.all), l.moving_ = std::move(c.moving), l.still_ = std::move(c.still), l.moved_ = c.moves;
+  l.all_ = std::move(c.all);
   l.d_ = d;
   if (!l.all_) return l;
   if (scene::scene3_steps(*d) > kMoments)
@@ -557,30 +540,29 @@ std::optional<NodeRef> Lit::add(GraphBuilder& b, NodeRef surfaces, U step, bool 
   if (!all_at_) all_at_ = rays::add_scene(b, *all_);
   const NodeRef all = *all_at_;
   const ir::Hash through = through_hash(*d_->scene3);
-  const bool alone = nearest && still_;
+  const bool alone = nearest && !keys_.empty();
   // All that upload writes but the camera, which the surfaces' node has, and the rooms.
   const auto values = [&](bool of_frame) {
     Frame f{};
-    put_values(*d_, step, whole, of_frame && !still_ && !d_->around->keys.empty(), moved_, f);
-    if (of_frame && !alone && (still_ || d_->around->keys.empty()))
-      put_keys(*d_->around, (settings_.output_width + divide_ - 1) / divide_, (settings_.output_height + divide_ - 1) / divide_, f);
-    std::vector<std::uint8_t> bytes(sizeof f + d_->around->still.size());
+    const bool keys = of_frame && !alone && !keys_.empty();
+    put_values(*d_, step, whole, alone, keys, f);
+    std::vector<Carried> there;
+    if (keys) put_keys(*d_->around, (settings_.output_width + divide_ - 1) / divide_, (settings_.output_height + divide_ - 1) / divide_, f), there = carried(*d_, step);
+    std::vector<std::uint8_t> bytes(sizeof f + there.size() * sizeof(Carried));
     std::memcpy(bytes.data(), &f, sizeof f);
-    std::ranges::copy(d_->around->still, bytes.begin() + sizeof f);
+    if (!there.empty()) std::memcpy(bytes.data() + sizeof f, there.data(), there.size() * sizeof(Carried));
     return Value::of(hash_of(bytes.data(), bytes.size()));
   };
-  // What moves, and see-through surfaces whether they do or not: the first view's, or a node of its own.
-  std::optional<Moving> now;
-  if ((moved_ || alone) && first)
+  // See-through surfaces, the first view's or a node of its own.
+  std::optional<Front> now;
+  if (alone && first)
     if (const auto it = now_.find(first->surfaces.index); it != now_.end()) now = it->second;
   const bool taken = now.has_value();
-  if ((moved_ || alone) && !now) {
-    if (moving_ && !moving_at_) moving_at_ = still_ ? rays::add_scene(b, *moving_) : all;
-    if (still_ && !still_at_) still_at_ = moving_ ? rays::add_scene(b, *still_) : all;
-    // Without one of the two nobody asks it.
-    now = Moving{b.add(kSkyNow, {Value::of(through), Value::f32(d_->around->reach), values(false), Value::u32(step), Value::boolean(whole), Value::f32(opacity), Value::boolean(alone), Value::u32(divide_)},
-                       {{Input::of(surfaces)}, {Input::of(all), Input::of(moving_at_.value_or(all)), Input::of(still_at_.value_or(all))}}),
-                 surfaces, step};
+  if (alone && !now) {
+    // A second name of the scene tells this kind of node from a key view's.
+    now = Front{b.add(kSkyNow, {Value::of(through), Value::f32(d_->around->reach), values(false), Value::u32(step), Value::boolean(whole), Value::f32(opacity), Value::boolean(alone), Value::u32(divide_)},
+                      {{Input::of(surfaces)}, {Input::of(all), Input::of(all)}}),
+                surfaces, step};
     now_.emplace(surfaces.index, *now);
   }
   std::vector<Input> keys;
@@ -602,10 +584,10 @@ std::optional<NodeRef> Lit::add(GraphBuilder& b, NodeRef surfaces, U step, bool 
     }
     keys.push_back(Input::of(*k.light));
   }
-  std::vector<Input> moving, seen, copied;
+  std::vector<Input> front, seen, copied;
   U from = step;
   ir::Hash places{};  // where each draw is, now and in the view taken from, which the two views' own keys leave out
-  if (now) moving.push_back(Input::of(now->light)), from = now->step;
+  if (now) front.push_back(Input::of(now->light)), from = now->step;
   if (taken) {
     seen.push_back(Input::of(now->surfaces));
     if (shadows::moved(*d_->scene3, step, from)) {
@@ -621,7 +603,7 @@ std::optional<NodeRef> Lit::add(GraphBuilder& b, NodeRef surfaces, U step, bool 
   return b.add(kSkyLight,
                {Value::of(through), Value::f32(d_->around->reach), values(true), Value::u32(step), Value::boolean(whole), Value::f32(opacity), Value::boolean(alone), Value::u32(divide_),
                 Value::u32(from), Value::of(places)},
-               {{Input::of(surfaces)}, {Input::of(all)}, keys, moving, seen, copied});
+               {{Input::of(surfaces)}, {Input::of(all)}, keys, front, seen, copied});
 }
 
 Lit::Contexts Lit::contexts(const Graph& g, const std::shared_ptr<const view3d::FrameData>& view, const regions::ResourceFn& resources,
@@ -642,13 +624,9 @@ Lit::Contexts Lit::contexts(const Graph& g, const std::shared_ptr<const view3d::
     });
   };
   if (all_at_) {
-    std::vector<std::pair<std::shared_ptr<const rays::Casters>, NodeRef>> own{{all_, *all_at_}};
-    if (moving_ && still_) own.emplace_back(moving_, *moving_at_), own.emplace_back(still_, *still_at_);
-    for (const auto& [casters, node] : own) {
-      regions::Producers data;
-      data.view = view, data.rays = rays_of(casters, view), data.rows = rows;
-      give(node, std::make_shared<const regions::FrameContext>(d_, settings_, resources, std::move(data)));
-    }
+    regions::Producers data;
+    data.view = view, data.rays = rays_of(all_, view), data.rows = rows;
+    give(*all_at_, std::make_shared<const regions::FrameContext>(d_, settings_, resources, std::move(data)));
   }
   for (const Key& k : keys_) {
     if (!k.light) continue;
@@ -710,10 +688,10 @@ void register_sky(Registry& r) {
   rest.name = "rest", rest.kind = gpu::SlotKind::Bytes, rest.record_bytes = 4, rest.defined_by = "k";
   require(r.add_form({kKeyForm, {texture("k", gpu::Format::RG32Uint, ""), texture("light", gpu::Format::RGBA16Float, "k"),
                                  texture("open", gpu::Format::RGBA16Float, "k"), texture("open 2", gpu::Format::RGBA16Float, "k"), rest}, "", false}, &error));
-  for (const Form form : {Form::Key, Form::Moving, Form::Frame}) {
+  for (const Form form : {Form::Key, Form::Front, Form::Frame}) {
     const bool key = form == Form::Key;
     NodeKind k;
-    k.id = key ? kKeyLight : form == Form::Moving ? kSkyNow : kSkyLight;
+    k.id = key ? kKeyLight : form == Form::Front ? kSkyNow : kSkyLight;
     k.stage = Stage::Data;
     const auto port = [&](const char* name, bool list) {
       PortDecl p;
@@ -734,7 +712,7 @@ void register_sky(Registry& r) {
     if (!key) param("values", ParamType::Hash), param("step", ParamType::U32), param("whole", ParamType::Bool), param("opacity", ParamType::F32), param("alone", ParamType::Bool), param("divide", ParamType::U32);
     if (form == Form::Frame) param("from", ParamType::U32), param("places", ParamType::Hash);
     k.output = as_port(0);  // as large as the surfaces
-    if (form == Form::Moving)
+    if (form == Form::Front)
       k.output = [as = as_port(0)](const TypeArgs& a) {
         ProductType t = as(a);
         Grid& of = t.raster.grid;

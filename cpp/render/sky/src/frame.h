@@ -2,6 +2,7 @@
 #pragma once
 #include <cstdint>
 #include <optional>
+#include <span>
 #include <vector>
 
 #include "palladion/graph/exec.h"
@@ -12,8 +13,8 @@
 namespace palladion::render::sky {
 
 inline constexpr std::uint32_t kPoints = 256, kBoxes = 64, kMoments = rays::kMoments, kMostKeys = 2;
-inline constexpr std::uint32_t kMoved = 1, kOpen = 2, kParts = 4, kFront = 8;  // Frame::flags
-inline constexpr std::uint32_t kNowBy = 2;  // of a key view's pixels, what moves is asked about at every second each way
+inline constexpr std::uint32_t kParts = 4, kFront = 8;  // Frame::flags
+inline constexpr std::uint32_t kNowBy = 2;  // of a key view's pixels, see-through surfaces ask at every second each way
 
 struct SkyPoint {
   float way[3], x, y, weight, pad[2];
@@ -26,24 +27,33 @@ struct KeyPlace {
 };
 static_assert(sizeof(KeyPlace) == 128);
 struct MoverBox {
-  float row[3][4], half[3], felt;
+  float row[3][4], half[3];
+  std::uint32_t there = 0;
 };
 static_assert(sizeof(MoverBox) == 64);
+struct Carried {  // a draw in a key view
+  float row[3][4];
+  std::uint32_t there = 0, pad[3]{};
+};
+static_assert(sizeof(Carried) == 64);
 struct Frame {
   view3d::SurfaceCamera camera;
   std::uint32_t rays, own, mask, room, list, keys, boxes, draws;
   float reach, weight;
-  std::uint32_t through, flags, by, carry, apart, pad;
+  std::uint32_t through, flags, by, carry, apart, then;
   KeyPlace key[kMostKeys], now;
-  MoverBox box[kBoxes];
+  MoverBox box[3 * kBoxes];  // in the frame, and in its key views
   SkyPoint point[kPoints];
 };
-static_assert(sizeof(Frame) == 128 + 384 + 4096 + 8192);
+static_assert(sizeof(Frame) == 128 + 384 + 3 * 4096 + 8192);
 
 /// The shutter's moments that a view of `step`, of `steps`, shows; or all.
 std::uint32_t moments_of(std::uint32_t step, std::uint32_t steps, bool whole);
-/// What moves at a step, as boxes in the frame's space, no more than kBoxes: past that, those near one another in one.
-std::vector<MoverBox> boxes_at(const scene::FrameDescription&, std::uint32_t step);
+/// What moves between a frame's key views, as boxes in the frame's space: at a step of the frame, and in the first and the
+/// second of them. No more than kBoxes: past that, those near one another in one. How many, in `box`.
+std::uint32_t put_boxes(const scene::FrameDescription&, std::uint32_t step, std::span<MoverBox> box);
+/// By draw, for each key view one after another, where the draws' places at a step of the frame are in it.
+std::vector<Carried> carried(const scene::FrameDescription&, std::uint32_t step);
 /// A key view as a frame reads it, `width` by `height`.
 KeyPlace key_place(const scene::KeyView&, std::uint32_t width, std::uint32_t height);
 KeyPlace place_of(const view3d::SurfaceCamera&);

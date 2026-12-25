@@ -18,11 +18,6 @@ D3 minus(const D3& a, const D3& b) { return {a[0] - b[0], a[1] - b[1], a[2] - b[
 double dot(const D3& a, const D3& b) { return a[0] * b[0] + a[1] * b[1] + a[2] * b[2]; }
 double length(const D3& a) { return std::sqrt(dot(a, a)); }
 
-/// Frames [first, end) within which a thing changes; with none, that it is another from `first` on.
-struct Changing {
-  std::int64_t first = 0, end = 0;
-};
-
 /// How far from `at` the boxes stand, those that could cover more of all round counting for more; none: 0.
 double distance(const std::vector<eval::Bounds>& boxes, const D3& at) {
   double sum = 0, all = 0;
@@ -47,93 +42,49 @@ double distance(const std::vector<eval::Bounds>& boxes, const D3& at) {
 }  // namespace
 
 AroundTimes::AroundTimes(const OpenedScene::Impl& o, const AroundRules& rules) : rules_(rules) {
-  const eval::FrameGrid& grid = o.evaluator->grid();
   const std::int64_t frames = std::max<std::int64_t>(o.evaluator->duration(), 1);
-  per_frame_ = eval::FrameGrid::seconds(grid.frame_start(1)) * 60;
-  place_.assign(o.e->nodes.size(), -1);
-  for (const std::uint32_t i : o.parts3.nodes) {
-    place_[i] = std::int32_t(surfaces_.size());
-    surfaces_.push_back(i);
-  }
-  cut(o, frames);
-  place_keys(o);
+  per_frame_ = eval::FrameGrid::seconds(o.evaluator->grid().frame_start(1)) * 60;
+  surfaces_.assign(o.parts3.nodes.begin(), o.parts3.nodes.end());
+  changes(o, frames);
+  place_keys(o, frames);
 }
 
-void AroundTimes::cut(const OpenedScene::Impl& o, std::int64_t frames) {
+void AroundTimes::changes(const OpenedScene::Impl& o, std::int64_t frames) {
   const eval::FrameGrid& grid = o.evaluator->grid();
-  const std::vector<Varies::Changes> changes = o.varies->changes_of(surfaces_);
-  const std::int64_t last = grid.frame_start(frames);
-  std::vector<std::vector<Changing>> of(surfaces_.size());
-  std::vector<std::int64_t> cuts{0, frames};
-  for (std::size_t n = 0; n < surfaces_.size(); ++n) {
-    if (changes[n].always) continue;
-    for (const Varies::Change& c : changes[n].at) {
-      if (c.last < 0 || c.first >= last) continue;
-      const std::int64_t from = c.first <= 0 ? 0 : grid.frame_at(c.first);
+  goes_.assign(std::size_t(frames), 0), leaps_.assign(std::size_t(frames), 0);
+  std::vector<std::int32_t> more(std::size_t(frames) + 1), at_once(std::size_t(frames));
+  for (const Varies::Changes& c : o.varies->changes_of(surfaces_)) {
+    if (c.always) ++more[0];
+    for (const Varies::Change& x : c.at) {
+      if (c.always || x.last < 0 || x.first >= grid.frame_start(frames)) continue;
+      const std::int64_t from = x.first <= 0 ? 0 : grid.frame_at(x.first);
       std::int64_t to = frames;
-      if (c.last < last) {
-        to = grid.frame_at(c.last);
-        if (grid.frame_start(to) < c.last) ++to;
+      if (x.last < grid.frame_start(frames)) {
+        to = grid.frame_at(x.last);
+        if (grid.frame_start(to) < x.last) ++to;
       }
-      if (to == from && (from == 0 || from == frames)) continue;
-      of[n].push_back({from, std::max(from, to)});
-      cuts.push_back(from), cuts.push_back(std::max(from, to));
+      if (to > from) ++more[std::size_t(from)], --more[std::size_t(to)];
+      else if (from > 0 && from < frames) ++at_once[std::size_t(from) - 1];  // another from `from` on
     }
   }
-  std::ranges::sort(cuts);
-  cuts.erase(std::ranges::unique(cuts).begin(), cuts.end());
-  const auto index = [&](std::int64_t f) { return std::size_t(std::ranges::lower_bound(cuts, f) - cuts.begin()); };
-
-  // What changes between two neighbouring cuts, and what does so all at once at one.
-  std::vector<std::vector<std::uint32_t>> during(cuts.size()), at(cuts.size());
-  for (std::uint32_t n = 0; n < of.size(); ++n)
-    for (const Changing& s : of[n]) {
-      if (s.first == s.end) at[index(s.first)].push_back(n);
-      for (std::size_t k = index(s.first); cuts[k] < s.end; ++k) during[k].push_back(n);
-    }
-  // The cheapest way to cut up to each: a stretch costs `rest` and, for each thing that changes in it, its frames.
-  std::vector<double> best(cuts.size(), std::numeric_limits<double>::infinity());
-  std::vector<std::size_t> from(cuts.size(), 0);
-  std::vector<std::size_t> seen(of.size(), 0);
-  best[0] = 0;
-  for (std::size_t j = 1; j < cuts.size(); ++j) {
-    std::size_t things = 0;
-    const auto add = [&](const std::vector<std::uint32_t>& which) {
-      for (const std::uint32_t n : which)
-        if (std::exchange(seen[n], j) != j) ++things;
-    };
-    for (std::size_t i = j; i-- > 0;) {
-      add(during[i]);
-      if (i + 1 < j) add(at[i + 1]);
-      // What changes in a shorter one moves in a longer. The ends of the scene may be short, so that there is a way.
-      if (cuts[j] - cuts[i] < rules_.least && i > 0 && j + 1 < cuts.size()) continue;
-      const double cost = rules_.rest + double(things) * double(cuts[j] - cuts[i]) * per_frame_;
-      if (cost >= best[j]) break;
-      if (best[i] + cost < best[j]) best[j] = best[i] + cost, from[j] = i;
-    }
-  }
-  for (std::size_t j = cuts.size() - 1; j > 0; j = from[j]) stretches_.push_back({cuts[from[j]], cuts[j], {}, {}, false});
-  std::ranges::reverse(stretches_);
-  for (Stretch& s : stretches_) {
-    s.still.assign(surfaces_.size(), 0);
-    for (std::size_t n = 0; n < surfaces_.size(); ++n)
-      s.still[n] = !changes[n].always && std::ranges::none_of(of[n], [&](const Changing& c) {
-        return c.first == c.end ? s.first < c.first && c.first < s.end : c.first < s.end && c.end > s.first;
-      });
-    s.any = std::ranges::any_of(s.still, [](char x) { return x != 0; });
+  std::int32_t now = 0;
+  for (std::size_t f = 0; f < goes_.size(); ++f) {
+    now += more[f];
+    goes_[f] = f + 1 < goes_.size() && (now > 0 || at_once[f] > 0);
+    leaps_[f] = double(at_once[f]) > rules_.jump * double(surfaces_.size());
   }
 }
 
-void AroundTimes::place_keys(const OpenedScene::Impl& o) {
-  for (Stretch& s : stretches_) s.keys = {s.first};
-  if (o.e->camera < 0) return;
-  const std::uint32_t node = std::uint32_t(o.e->camera);
-  const std::vector<std::uint32_t> steps = o.varies->placing(node);
+void AroundTimes::place_keys(const OpenedScene::Impl& o, std::int64_t frames) {
+  keys_ = {0};
+  if (surfaces_.empty()) return;
+  const bool has_camera = o.e->camera >= 0;
+  const std::uint32_t node = has_camera ? std::uint32_t(o.e->camera) : 0;
+  const std::vector<std::uint32_t> steps = has_camera ? o.varies->placing(node) : std::vector<std::uint32_t>{};
   camera_steps_ = steps.size();
-  if (steps.empty()) return;
 
   const eval::FrameGrid& grid = o.evaluator->grid();
-  const bool perspective = o.e->nodes[node].projection == S::Projection::Perspective;
+  const bool perspective = has_camera && o.e->nodes[node].projection == S::Projection::Perspective;
   EvaluatedScene scene = o.resident;
   const Scene view(scene);
   std::vector<std::uint32_t> reads;
@@ -165,75 +116,67 @@ void AroundTimes::place_keys(const OpenedScene::Impl& o) {
   const double turn = std::cos(rules_.turn * std::numbers::pi / 180), jump = std::cos(rules_.turn / 2 * std::numbers::pi / 180);
   const auto turned = [](const Camera& a, const Camera& b) { return std::min(dot(a.back, b.back), dot(a.up, b.up)); };
   const auto wider = [](const Camera& a, const Camera& b) { return a.lens > 0 && b.lens > 0 ? std::max(a.lens / b.lens, b.lens / a.lens) : 1.0; };
-  std::vector<Camera> at;
-  for (Stretch& s : stretches_) {
-    if (!s.any) continue;
-    at.clear();
-    for (std::int64_t f = s.first; f < s.end; ++f) at.push_back(camera(f));
-    const auto of = [&](std::int64_t f) -> const Camera& { return at[std::size_t(f - s.first)]; };
-    const auto goes = [&](std::int64_t f) { return f >= s.first && f + 1 < s.end && !(of(f) == of(f + 1)); };
-    const bool last = &s == &stretches_.back();
-    std::int64_t key = s.first, last_cut = s.first - rules_.least;
-    double far = std::max(distance(boxes, of(key).at), 1e-9);
-    bool held = true;  // the last key view stays, however near the next is
-    const auto put = [&](std::int64_t f, bool stays) {
-      if (f == key) return void(held = held || stays);
-      if (stays && !held && f - key < rules_.least) s.keys.pop_back();
-      s.keys.push_back(key = f), held = stays;
-      far = std::max(distance(boxes, of(f).at), 1e-9);
-    };
-    const auto rests = [&](std::int64_t f) {  // from f on, for as long as is worth a key view, or for good
-      std::int64_t to = f;
-      while (to < s.end - 1 && to - f < rules_.least && !goes(to)) ++to;
-      return to - f >= rules_.least || (last && to == s.end - 1);
-    };
-    for (std::int64_t f = s.first; f < s.end; ++f) {
-      if (goes(f) && f + 1 - last_cut >= rules_.least) {
-        const Camera &a = of(f), &b = of(f + 1);
-        if (length(minus(a.at, b.at)) > rules_.jump * far || turned(a, b) < jump || wider(a, b) > rules_.lens) {
-          put(f, true), put(f + 1, true);
-          last_cut = f + 1;
-          continue;
-        }
-      }
-      if (f == s.first || f == key) continue;
-      // The frames of a rest are one picture, its first frame's: that has the key view. Where it ends the same view is one again.
-      if (goes(f - 1) && !goes(f) && rests(f)) {
-        put(f, true);
-      } else if (goes(f) && !goes(f - 1) && of(f) == of(key)) {
-        put(f, true);
-      } else if (goes(f) && f - key >= rules_.least && (last || s.end - f >= rules_.least)) {
-        const Camera &next = of(f + 1), &from = of(key);
-        const double gone = double(f + 1 - key) * per_frame_;
-        if (gone > rules_.most || gone * length(minus(from.at, next.at)) > rules_.way * far || turned(from, next) < turn || wider(from, next) > rules_.lens)
-          put(f, false);
+  std::vector<Camera> at(1);
+  if (!steps.empty()) {
+    at.resize(std::size_t(frames));
+    for (std::int64_t f = 0; f < frames; ++f) at[std::size_t(f)] = camera(f);
+  } else if (has_camera) {
+    at[0] = camera(0);
+  }
+  const auto of = [&](std::int64_t f) -> const Camera& { return at[steps.empty() ? 0 : std::size_t(f)]; };
+  const auto goes = [&](std::int64_t f) { return f >= 0 && f + 1 < frames && (goes_[std::size_t(f)] || !(of(f) == of(f + 1))); };
+  const std::int64_t moved = std::min(rules_.least, std::max<std::int64_t>(std::llround(rules_.moved / per_frame_), 4));
+  std::int64_t key = 0, last_cut = -rules_.least, last_moved = -1;  // the last frame up to which a thing has moved
+  double far = std::max(distance(boxes, of(key).at), 1e-9);
+  bool held = true;  // the last key view stays, however near the next is
+  const auto put = [&](std::int64_t f, bool stays) {
+    if (f == key) return void(held = held || stays);
+    if (stays && !held && f - key < rules_.least) keys_.pop_back();
+    keys_.push_back(key = f), held = stays;
+    far = std::max(distance(boxes, of(f).at), 1e-9);
+  };
+  const auto rests = [&](std::int64_t f) {  // from f on, for as long as is worth a key view, or for good
+    std::int64_t to = f;
+    while (to < frames - 1 && to - f < rules_.least && !goes(to)) ++to;
+    return to - f >= rules_.least || to == frames - 1;
+  };
+  for (std::int64_t f = 0; f < frames; ++f) {
+    if (f > 0 && goes_[std::size_t(f) - 1]) last_moved = f;
+    if (goes(f) && f + 1 - last_cut >= rules_.least) {
+      const Camera &a = of(f), &b = of(f + 1);
+      if (leaps_[std::size_t(f)] || length(minus(a.at, b.at)) > rules_.jump * far || turned(a, b) < jump || wider(a, b) > rules_.lens) {
+        put(f, true), put(f + 1, true);
+        last_cut = f + 1;
+        continue;
       }
     }
+    if (f == 0 || f == key) continue;
+    // The frames of a rest are one picture, its first frame's: that has the key view. Where it ends the same view is one again.
+    if (goes(f - 1) && !goes(f) && rests(f)) {
+      put(f, true);
+    } else if (goes(f) && !goes(f - 1) && last_moved <= key && of(f) == of(key)) {
+      put(f, true);
+    } else if (last_moved > key && f - key >= moved) {
+      put(f, false);
+    } else if (goes(f) && f - key >= rules_.least) {
+      const Camera &next = of(f + 1), &from = of(key);
+      const double gone = double(f + 1 - key) * per_frame_;
+      if (gone > rules_.most || gone * length(minus(from.at, next.at)) > rules_.way * far || turned(from, next) < turn || wider(from, next) > rules_.lens)
+        put(f, false);
+    }
   }
+  if (last_moved > key) put(frames - 1, true);  // the last frames too stand between two
 }
 
-std::size_t AroundTimes::stretch_at(std::int64_t frame) const {
-  const auto it = std::ranges::upper_bound(stretches_, frame, {}, &Stretch::first);
-  return it == stretches_.begin() ? 0 : std::size_t(it - stretches_.begin()) - 1;
-}
-
-AroundTimes::Between AroundTimes::between(const Stretch& s, std::int64_t frame) const {
-  const auto after = std::ranges::upper_bound(s.keys, frame);
-  if (after == s.keys.begin()) return {s.keys.front(), s.keys.front(), 0};
+AroundTimes::Between AroundTimes::between(std::int64_t frame) const {
+  const auto after = std::ranges::upper_bound(keys_, frame);
+  if (after == keys_.begin()) return {keys_.front(), keys_.front(), 0};
   const std::int64_t a = *(after - 1);
-  if (after == s.keys.end() || a == frame) return {a, a, 0};
+  if (after == keys_.end() || a == frame) return {a, a, 0};
   return {a, *after, float(double(frame - a) / double(*after - a))};
 }
 
-float AroundTimes::loose(std::size_t stretch, std::int64_t frame, std::uint32_t node) const {
-  const Stretch& s = stretches_[stretch];
-  std::int64_t near = std::numeric_limits<std::int64_t>::max();
-  if (stretch > 0 && still(stretches_[stretch - 1], node)) near = frame - s.first + 1;
-  if (stretch + 1 < stretches_.size() && still(stretches_[stretch + 1], node)) near = std::min(near, s.end - frame);
-  return float(std::clamp(double(near) * per_frame_ / rules_.loose, 0.0, 1.0));
-}
-
-std::shared_ptr<const FrameDescription> only_still(const FrameDescription& d, std::span<const std::uint8_t> still) {
+std::shared_ptr<const FrameDescription> only_lit(const FrameDescription& d, std::span<const std::uint8_t> keep) {
   DescriptionBuilder b;
   View v;
   v.frame_size = d.view->frame_size;
@@ -242,7 +185,7 @@ std::shared_ptr<const FrameDescription> only_still(const FrameDescription& d, st
   b.view(std::move(v));
   b.origin(d.scene3->origin);
   d.scene3->each_draw([&](std::uint32_t i, const Draw3& seen) {
-    if (!still[i]) return;
+    if (!keep[i]) return;
     Draw3 w = seen;
     const float alpha = w.translucent ? w.material.base_color[3] : 1;  // what gets through it
     w.material = {};
@@ -266,19 +209,19 @@ const AroundTimes& AroundCache::times(const OpenedScene::Impl& o) const {
   return *times_;
 }
 
-std::shared_ptr<const KeyScene> AroundCache::find(std::size_t stretch, std::int64_t frame) const {
+std::shared_ptr<const KeyScene> AroundCache::find(std::int64_t frame) const {
   const std::lock_guard lock(m_);
-  const auto it = std::ranges::find_if(kept_, [&](const Entry& e) { return e.stretch == stretch && e.frame == frame; });
+  const auto it = std::ranges::find_if(kept_, [&](const Entry& e) { return e.frame == frame; });
   if (it == kept_.end()) return nullptr;
   std::rotate(it, it + 1, kept_.end());
   return kept_.back().scene;
 }
 
-std::shared_ptr<const KeyScene> AroundCache::keep(std::size_t stretch, std::int64_t frame, std::shared_ptr<const KeyScene> made) const {
-  if (auto held = find(stretch, frame)) return held;
+std::shared_ptr<const KeyScene> AroundCache::keep(std::int64_t frame, std::shared_ptr<const KeyScene> made) const {
+  if (auto held = find(frame)) return held;
   const std::lock_guard lock(m_);
   if (kept_.size() == kKept) kept_.erase(kept_.begin());
-  kept_.push_back({stretch, frame, made});
+  kept_.push_back({frame, made});
   return made;
 }
 

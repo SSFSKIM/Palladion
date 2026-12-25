@@ -867,6 +867,26 @@ bool lit_around(const Scene3& s) {
          std::ranges::any_of(s.runs, [](const Scene3::Placed& p) { return p.run->lit; });
 }
 
+/// Whether a place on the one is one on the other by the draws' matrices alone.
+bool same_shape(const Draw3& a, const Draw3& b) {
+  if (a.kind != b.kind || a.translucent != b.translucent || !a.copied != !b.copied) return false;
+  if (a.copied && (a.copied->places->hash != b.copied->places->hash || a.copied->child != b.copied->child || a.copied->below != b.copied->below)) return false;
+  if (a.kind == Draw3::Kind::Mesh) return a.mesh == b.mesh;
+  const Kernel &x = a.kernel, &y = b.kernel;
+  return x.kernel == y.kernel && x.outputs == y.outputs && x.params == y.params && x.u_samples == y.u_samples && x.v_samples == y.v_samples && x.domain == y.domain;
+}
+/// Whether the two take the same light from the things beside them.
+bool stands_as(const Draw3& a, const Draw3& b) {
+  const auto holes = [](const Draw3& d) {  // the images that let light through, as only_lit leaves them
+    std::vector<std::pair<Hash, Affine2>> out;
+    for (const SurfaceMap& m : d.maps)
+      if (m.kind == schema::SurfaceMapKind::Cut || (d.translucent && m.alpha && m.kind == schema::SurfaceMapKind::Color)) out.emplace_back(m.image, m.to_image);
+    return out;
+  };
+  return same_shape(a, b) && a.model.size() == 1 && b.model.size() == 1 && a.model.at(0) == b.model.at(0) && a.cut == b.cut && holes(a) == holes(b) &&
+         (!a.translucent || a.material.base_color[3] == b.material.base_color[3]);
+}
+
 }  // namespace
 
 std::shared_ptr<const FrameDescription> Worker::describe_oracle(std::int64_t frame,
@@ -919,61 +939,92 @@ std::int64_t Worker::State::first_alike(std::int64_t frame, const eval::Shutter&
 std::shared_ptr<const Around> Worker::State::around_of(const FrameDescription& d, std::span<const detail::Drawn3> drawn,
                                                        const std::array<double, 3>& at, std::int64_t f) {
   const detail::AroundTimes& times = o.around->times(o);
-  const std::size_t which = times.stretch_at(f);
-  const detail::AroundTimes::Stretch& stretch = times.stretches()[which];
-  const auto still_in = [&](const Scene3& t, std::span<const detail::Drawn3> of) {
-    std::vector<std::uint8_t> out(t.draw_count);
-    t.each_draw([&](std::uint32_t i, const Draw3& draw) {
-      out[i] = draw.domain == schema::RadiometricDomain::SceneReferred && times.still(stretch, of[i].node);
-    });
-    return out;
-  };
   auto out = std::make_shared<Around>();
-  out->still = still_in(*d.scene3, drawn);
   out->reach = float(times.reach());
-  d.scene3->each_draw([&](std::uint32_t i, const Draw3& draw) {
-    const eval::Bounds& held = drawn[i].box;
-    if (out->still[i] || draw.domain != schema::RadiometricDomain::SceneReferred || held.empty()) return;
-    Around::Box b{i, {}, {}, times.loose(which, f, drawn[i].node)};
-    for (int k = 0; k < 3; ++k) {
-      // Never smaller than it is.
-      b.lo[k] = std::nextafter(float(held.min[k]), -INFINITY), b.hi[k] = std::nextafter(float(held.max[k]), INFINITY);
-      if (draw.copied) b.lo[k] = -INFINITY, b.hi[k] = INFINITY;  // how far its copies reach is known on the GPU alone
+  const auto key_at = [&](std::int64_t frame) {
+    if (auto held = o.around->find(frame)) return held;
+    // One describes for all, and who comes for a scene that is being described waits for it.
+    const std::lock_guard lock(o.key_scenes_mutex);
+    if (auto held = o.around->find(frame)) return held;
+    auto keys = std::static_pointer_cast<State>(o.key_scenes);
+    if (!keys) {
+      // Of the scene that holds it, so it does not hold that itself.
+      o.key_scenes = keys = std::make_shared<State>(std::shared_ptr<const OpenedScene>(std::shared_ptr<const OpenedScene>(), scene.get()), WorkerOptions{});
+      keys->bare = true;
     }
-    out->moving.push_back(b);
-  });
-  if (std::ranges::any_of(out->still, [](std::uint8_t x) { return x != 0; })) {
-    const auto key_at = [&](std::int64_t frame) {
-      if (auto held = o.around->find(which, frame)) return held;
-      // One describes for all, and who comes for a scene that is being described waits for it.
-      const std::lock_guard lock(o.key_scenes_mutex);
-      if (auto held = o.around->find(which, frame)) return held;
-      auto keys = std::static_pointer_cast<State>(o.key_scenes);
-      if (!keys) {
-        // Of the scene that holds it, so it does not hold that itself.
-        o.key_scenes = keys = std::make_shared<State>(std::shared_ptr<const OpenedScene>(std::shared_ptr<const OpenedScene>(), scene.get()), WorkerOptions{});
-        keys->bare = true;
+    ir::Diagnostics none;
+    const auto seen = describe_in(*keys, frame, {}, none, false);
+    if (!seen) return std::shared_ptr<const detail::KeyScene>();
+    auto made = std::make_shared<detail::KeyScene>();
+    std::vector<std::uint8_t> lit(seen->scene3->draw_count);
+    seen->scene3->each_draw([&](std::uint32_t i, const Draw3& draw) {
+      if ((lit[i] = draw.domain == schema::RadiometricDomain::SceneReferred)) made->drawn.push_back(keys->drew[i]);
+    });
+    made->seen = detail::only_lit(*seen, lit);
+    made->origin = keys->origin;
+    return o.around->keep(frame, std::move(made));
+  };
+  const auto between = times.between(f);
+  std::vector<std::shared_ptr<const detail::KeyScene>> scenes;
+  for (const std::int64_t frame : {between.before, between.after}) {
+    if (!scenes.empty() && frame == between.before) continue;
+    const auto key = key_at(frame);
+    if (!key) return nullptr;  // refused as a frame of its own is
+    if (!scenes.empty() && key->seen->digest == scenes[0]->seen->digest && key->origin == scenes[0]->origin) continue;
+    if (key->drawn.empty() && scenes.empty() && between.before == between.after) break;
+    scenes.push_back(key);
+  }
+  if (scenes.size() == 2) out->weight = between.weight;
+  for (const auto& key : scenes)
+    out->keys.push_back({key->seen, {float(at[0] - key->origin[0]), float(at[1] - key->origin[1]), float(at[2] - key->origin[2])}, std::vector<std::uint32_t>(d.scene3->draw_count, KeyView::kNotThere)});
+  // Which draw is which: a scene's nodes keep their numbers, and a node's draws their order.
+  struct Seen {
+    std::vector<std::pair<std::uint32_t, std::uint32_t>> by_node;  // and then by draw
+    std::vector<const Draw3*> draw;
+    std::span<const detail::Drawn3> drawn;
+  };
+  const auto listed = [](const Scene3& s, std::span<const detail::Drawn3> of) {
+    Seen o;
+    o.drawn = of, o.draw.resize(s.draw_count);
+    s.each_draw([&](std::uint32_t i, const Draw3& x) {
+      o.draw[i] = &x;
+      if (x.domain == schema::RadiometricDomain::SceneReferred) o.by_node.emplace_back(of[i].node, i);
+    });
+    std::ranges::sort(o.by_node);
+    return o;
+  };
+  std::vector<Seen> seen{listed(*d.scene3, drawn)};
+  for (const auto& key : scenes) seen.push_back(listed(*key->seen->scene3, key->drawn));
+  std::array<std::size_t, 3> next{};
+  for (;;) {
+    // The next thing that any of them shows, and its draw in each that does.
+    std::pair<std::uint32_t, std::uint32_t> first{~0u, 0};
+    for (std::size_t k = 0; k < seen.size(); ++k)
+      if (next[k] < seen[k].by_node.size()) first.first = std::min(first.first, seen[k].by_node[next[k]].first);
+    if (first.first == ~0u) break;
+    std::array<std::uint32_t, 3> is{KeyView::kNotThere, KeyView::kNotThere, KeyView::kNotThere};
+    for (std::size_t k = 0; k < seen.size(); ++k)
+      if (next[k] < seen[k].by_node.size() && seen[k].by_node[next[k]].first == first.first) is[k] = seen[k].by_node[next[k]++].second;
+    const Draw3* here = is[0] == KeyView::kNotThere ? nullptr : seen[0].draw[is[0]];
+    for (std::size_t k = 1; k < seen.size() && here; ++k)
+      if (is[k] != KeyView::kNotThere && same_shape(*here, *seen[k].draw[is[k]])) out->keys[k - 1].draw[is[0]] = is[k];
+    if (seen.size() < 3) continue;
+    const Draw3 *a = is[1] == KeyView::kNotThere ? nullptr : seen[1].draw[is[1]], *b = is[2] == KeyView::kNotThere ? nullptr : seen[2].draw[is[2]];
+    if (here && a && b && stands_as(*here, *a) && stands_as(*a, *b)) continue;
+    Around::Moving m;
+    for (std::size_t k = 0; k < 3; ++k) {
+      if (is[k] == KeyView::kNotThere) continue;
+      const eval::Bounds& held = seen[k].drawn[is[k]].box;
+      if (held.empty()) continue;
+      Around::Moving::At& to = k ? m.then[k - 1] : m.now;
+      to.draw = is[k];
+      for (int x = 0; x < 3; ++x) {
+        // Never smaller than it is.
+        to.lo[x] = std::nextafter(float(held.min[x]), -INFINITY), to.hi[x] = std::nextafter(float(held.max[x]), INFINITY);
+        if (seen[k].draw[is[k]]->copied) to.lo[x] = -INFINITY, to.hi[x] = INFINITY;  // how far its copies reach is known on the GPU alone
       }
-      ir::Diagnostics none;
-      const auto seen = describe_in(*keys, frame, {}, none, false);
-      if (!seen) return std::shared_ptr<const detail::KeyScene>();
-      auto made = std::make_shared<detail::KeyScene>();
-      made->seen = detail::only_still(*seen, still_in(*seen->scene3, keys->drew));
-      made->origin = keys->origin;
-      return o.around->keep(which, frame, std::move(made));
-    };
-    const auto between = times.between(stretch, f);
-    const auto add = [&](std::int64_t frame) {
-      const auto key = key_at(frame);
-      if (!key) return false;  // refused as a frame of its own is
-      out->keys.push_back({key->seen, {float(at[0] - key->origin[0]), float(at[1] - key->origin[1]), float(at[2] - key->origin[2])}});
-      return true;
-    };
-    if (!add(between.before) || (between.after != between.before && !add(between.after))) return nullptr;
-    if (out->keys.size() == 2) {
-      if (out->keys[0].seen->digest == out->keys[1].seen->digest && out->keys[0].origin == out->keys[1].origin) out->keys.pop_back();
-      else out->weight = between.weight;
     }
+    out->moving.push_back(m);
   }
   out->hash = around_hash(*out);
   return out;

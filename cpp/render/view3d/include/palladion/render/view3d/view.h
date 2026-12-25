@@ -114,6 +114,10 @@ class DrawSets {
   std::vector<std::shared_ptr<const Kept>> kept_;  // the last used last
 };
 
+/// Asks for what another view of the same frame reads and the frame does not, as its key views show things in other shapes:
+/// at the end of `also`, for FrameData's first constructor, so that the second one finds it.
+void add_reads(const scene::Scene3& other, const scene::Scene3& frame, const ResourceFn&, std::vector<loop::ResidentRequest>& also);
+
 // Prepared by the owner only for candidates that need a view. The caller
 // supplies the same description and settings to the shared FrameContext.
 // The recording borrows no worker scratch or device address.

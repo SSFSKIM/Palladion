@@ -9,6 +9,8 @@
 #include <stdexcept>
 #include <vector>
 
+#include "../../shadows/src/frame.h"
+
 namespace palladion::render::sky {
 namespace {
 
@@ -25,14 +27,14 @@ struct Box {
     for (int k = 0; k < 3; ++k) lo[k] = std::min(lo[k], p[k]), hi[k] = std::max(hi[k], p[k]);
   }
 };
-MoverBox upright(const Box& b, float felt) {
+MoverBox upright(const Box& b) {
   MoverBox out{};
   for (int k = 0; k < 3; ++k) {
     out.row[k][k] = 1;
     out.row[k][3] = float(-(b.lo[k] + b.hi[k]) / 2);
     out.half[k] = float((b.hi[k] - b.lo[k]) / 2);
   }
-  out.felt = felt;
+  out.there = 1;
   return out;
 }
 
@@ -47,6 +49,54 @@ std::uint32_t curve(const D3& p, const Box& all) {
   return out;
 }
 
+// A thing's box at one time.
+struct Thing {
+  bool there = false, endless = false;  // the second: nobody can say how much it hides
+  D3 middle{};
+  std::array<D3, 3> half{};  // its half axes
+  Box world;
+};
+constexpr double kEnd = 1e12;
+Thing thing_at(const scene::Draw3& w, std::uint32_t step, const scene::Around::Moving::At& at, const scene::Vec3d& origin) {
+  Thing t;
+  if (!rays::Casters::blocks(w, true)) return t;
+  const scene::Mat4 m = seen_from(w.model.at(w.model.size() == 1 ? 0 : step), origin);
+  t.there = true, t.middle = {m[12], m[13], m[14]};
+  D3 aside{};
+  for (int a = 0; a < 3; ++a) {
+    const double middle = (double(at.lo[a]) + at.hi[a]) / 2, half = (double(at.hi[a]) - at.lo[a]) / 2;
+    for (int k = 0; k < 3; ++k) t.middle[k] += m[4 * a + k] * middle, t.half[a][k] = m[4 * a + k] * half, aside[k] += std::abs(t.half[a][k]);
+  }
+  for (int k = 0; k < 3; ++k) t.world.lo[k] = t.middle[k] - aside[k], t.world.hi[k] = t.middle[k] + aside[k];
+  if (!std::isfinite(dot(t.world.lo, t.world.lo) + dot(t.world.hi, t.world.hi)) || dot(aside, aside) > kEnd * kEnd)
+    t.endless = true, t.middle = {}, t.half = {}, t.world = {};
+  return t;
+}
+MoverBox box_of(const Thing& t) {
+  if (!t.there) return {};
+  if (t.endless) return MoverBox{{}, {}, 2};
+  std::array<double, 3> size;
+  for (int a = 0; a < 3; ++a) size[a] = std::sqrt(dot(t.half[a], t.half[a]));
+  const double most = std::max({size[0], size[1], size[2]});
+  // A flat one has two axes, which say the third; one that is sheared is taken by its world box.
+  std::array<D3, 3> axis;
+  int flat = -1, thin = 0;
+  for (int a = 0; a < 3; ++a) {
+    if (size[a] > 1e-9 * most) for (int k = 0; k < 3; ++k) axis[a][k] = t.half[a][k] / size[a];
+    else flat = a, ++thin;
+  }
+  if (!(most > 0) || thin > 1) return upright(t.world);
+  if (thin == 1) axis[flat] = cross(axis[(flat + 1) % 3], axis[(flat + 2) % 3]);
+  if (std::max({std::abs(dot(axis[0], axis[1])), std::abs(dot(axis[1], axis[2])), std::abs(dot(axis[2], axis[0]))}) > 1e-3) return upright(t.world);
+  MoverBox b{};
+  for (int a = 0; a < 3; ++a) {
+    for (int k = 0; k < 3; ++k) b.row[a][k] = float(axis[a][k]);
+    b.row[a][3] = float(-dot(axis[a], t.middle));
+    b.half[a] = float(size[a]);
+  }
+  b.there = 1;
+  return b;
+}
 }  // namespace
 
 std::uint32_t moments_of(std::uint32_t step, std::uint32_t steps, bool whole) {
@@ -56,82 +106,57 @@ std::uint32_t moments_of(std::uint32_t step, std::uint32_t steps, bool whole) {
   return mask;
 }
 
-// So many times over at most: a surface is then asked about what covers a thousandth of its half sphere (around.slang, kFelt).
-constexpr float kMostFelt = 100;
-
-std::vector<MoverBox> boxes_at(const scene::FrameDescription& d, std::uint32_t step) {
-  struct Thing {
-    D3 middle;
-    std::array<D3, 3> half;  // its box's half axes
-    Box world;
-    float felt;
-  };
-  // Of what has no end nobody can say that it is far.
-  constexpr float kEverywhere = 1e12f;
-  std::vector<Thing> things;
+std::uint32_t put_boxes(const scene::FrameDescription& d, std::uint32_t step, std::span<MoverBox> box) {
+  using At = scene::Around::Moving::At;
+  std::vector<std::array<Thing, 3>> things;
   Box all;
-  for (const scene::Around::Box& b : d.around->moving) {
-    const scene::Draw3& w = d.scene3->draw(b.draw);
-    if (!rays::Casters::blocks(w, true)) continue;
-    const scene::Mat4 m = seen_from(w.model.at(w.model.size() == 1 ? 0 : step), d.scene3->origin);
-    Thing t{{m[12], m[13], m[14]}, {}, {}, 1 / std::max(b.loose, 1 / kMostFelt)};
-    for (int a = 0; a < 3; ++a) {
-      const double middle = (double(b.lo[a]) + b.hi[a]) / 2, half = (double(b.hi[a]) - b.lo[a]) / 2;
-      for (int k = 0; k < 3; ++k) t.middle[k] += m[4 * a + k] * middle, t.half[a][k] = m[4 * a + k] * half;
-    }
-    D3 aside{};
-    for (const D3& h : t.half)
-      for (int k = 0; k < 3; ++k) aside[k] += std::abs(h[k]);
-    D3 lo, hi;
-    for (int k = 0; k < 3; ++k) lo[k] = t.middle[k] - aside[k], hi[k] = t.middle[k] + aside[k];
-    if (!std::isfinite(dot(lo, lo) + dot(hi, hi)) || dot(aside, aside) > double(kEverywhere) * kEverywhere)
-      return {upright({{-kEverywhere, -kEverywhere, -kEverywhere}, {kEverywhere, kEverywhere, kEverywhere}}, t.felt)};
-    t.world.take(lo), t.world.take(hi), all.take(lo), all.take(hi);
+  for (const scene::Around::Moving& m : d.around->moving) {
+    std::array<Thing, 3> t;
+    const auto put = [&](std::size_t k, const At& at, const scene::Scene3& s, std::uint32_t of) {
+      if (at.draw != scene::KeyView::kNotThere) t[k] = thing_at(s.draw(at.draw), of, at, d.scene3->origin);
+    };
+    put(0, m.now, *d.scene3, step);
+    for (std::size_t k = 0; k < d.around->keys.size() && k < 2; ++k) put(k + 1, m.then[k], *d.around->keys[k].seen->scene3, 0);
+    if (std::ranges::none_of(t, &Thing::there)) continue;
+    for (const Thing& x : t)
+      if (x.there && !x.endless) all.take(x.world.lo), all.take(x.world.hi);
     things.push_back(t);
   }
-  std::vector<MoverBox> out;
-  if (things.size() > kBoxes) {
-    std::vector<std::pair<std::uint32_t, std::uint32_t>> order;
-    for (std::uint32_t i = 0; i < things.size(); ++i) order.emplace_back(curve(things[i].middle, all), i);
-    std::ranges::sort(order);
-    for (std::size_t k = 0; k < kBoxes; ++k) {
+  if (things.size() <= kBoxes) {
+    for (std::size_t i = 0; i < things.size(); ++i)
+      for (std::size_t k = 0; k < 3; ++k) box[k * kBoxes + i] = box_of(things[i][k]);
+    return std::uint32_t(things.size());
+  }
+  std::vector<std::pair<std::uint32_t, std::uint32_t>> order;
+  for (std::uint32_t i = 0; i < things.size(); ++i) order.emplace_back(curve(std::ranges::find_if(things[i], &Thing::there)->middle, all), i);
+  std::ranges::sort(order);
+  for (std::size_t g = 0; g < kBoxes; ++g)
+    for (std::size_t k = 0; k < 3; ++k) {
       Box some;
-      float felt = 1;
-      for (std::size_t i = k * order.size() / kBoxes; i < (k + 1) * order.size() / kBoxes; ++i)
-        some.take(things[order[i].second].world.lo), some.take(things[order[i].second].world.hi), felt = std::max(felt, things[order[i].second].felt);
-      out.push_back(upright(some, felt));
+      bool any = false, endless = false;
+      for (std::size_t i = g * order.size() / kBoxes; i < (g + 1) * order.size() / kBoxes; ++i)
+        if (const Thing& t = things[order[i].second][k]; t.there) {
+          if (t.endless) endless = true;
+          else some.take(t.world.lo), some.take(t.world.hi), any = true;
+        }
+      box[k * kBoxes + g] = endless ? MoverBox{{}, {}, 2} : any ? upright(some) : MoverBox{};
     }
-    return out;
-  }
-  for (const Thing& t : things) {
-    std::array<double, 3> size;
-    for (int a = 0; a < 3; ++a) size[a] = std::sqrt(dot(t.half[a], t.half[a]));
-    const double most = std::max({size[0], size[1], size[2]});
-    // A flat one has two axes, which say the third; one that is sheared is taken by its world box.
-    std::array<D3, 3> axis;
-    int flat = -1, thin = 0;
-    for (int a = 0; a < 3; ++a) {
-      if (size[a] > 1e-9 * most) for (int k = 0; k < 3; ++k) axis[a][k] = t.half[a][k] / size[a];
-      else flat = a, ++thin;
-    }
-    if (!(most > 0) || thin > 1) {
-      out.push_back(upright(t.world, t.felt));
-      continue;
-    }
-    if (thin == 1) axis[flat] = cross(axis[(flat + 1) % 3], axis[(flat + 2) % 3]);
-    if (std::max({std::abs(dot(axis[0], axis[1])), std::abs(dot(axis[1], axis[2])), std::abs(dot(axis[2], axis[0]))}) > 1e-3) {
-      out.push_back(upright(t.world, t.felt));
-      continue;
-    }
-    MoverBox b{};
-    for (int a = 0; a < 3; ++a) {
-      for (int k = 0; k < 3; ++k) b.row[a][k] = float(axis[a][k]);
-      b.row[a][3] = float(-dot(axis[a], t.middle));
-      b.half[a] = float(size[a]);
-    }
-    b.felt = t.felt;
-    out.push_back(b);
-  }
+  return kBoxes;
+}
+
+std::vector<Carried> carried(const scene::FrameDescription& d, std::uint32_t step) {
+  std::vector<Carried> out;
+  out.reserve(d.around->keys.size() * d.scene3->draw_count);
+  for (const scene::KeyView& key : d.around->keys)
+    d.scene3->each_draw([&](std::uint32_t i, const scene::Draw3& w) {
+      Carried& c = out.emplace_back();
+      if (key.draw[i] == scene::KeyView::kNotThere) return;
+      const scene::Draw3& there = key.seen->scene3->draw(key.draw[i]);
+      const scene::Pose &a = w.model.at(w.model.size() == 1 ? 0 : step), &b = there.model.at(0);
+      const float same[3][4] = {{1, 0, 0, 0}, {0, 1, 0, 0}, {0, 0, 1, 0}};
+      std::memcpy(c.row, same, sizeof same);
+      c.there = a == b || shadows::carry(seen_from(a, d.scene3->origin), seen_from(b, d.scene3->origin), c.row);
+    });
   return out;
 }
 

@@ -77,9 +77,8 @@ struct KeptViews;
 
 /// What is in the way of a frame's light from all round, each null where it holds nothing; without `all` nothing is.
 struct Casting {
-  std::shared_ptr<const rays::Casters> all, moving, still;  // where nothing moves, `still` is `all`
-  bool moves = false;
-  std::vector<std::shared_ptr<const rays::Casters>> keys;  // by Around::keys: what stands in each
+  std::shared_ptr<const rays::Casters> all;
+  std::vector<std::shared_ptr<const rays::Casters>> keys;  // by Around::keys: what stands in each; none where one holds nothing
   /// `bytes`: rays::Casters::Choice's. As the lamps' scenes have it, so that all of them share the meshes' structures.
   static Casting of(const std::shared_ptr<const scene::FrameDescription>&, std::uint32_t steps, const std::function<std::size_t(const ir::Hash&)>& bytes);
 };
@@ -108,18 +107,17 @@ class Lit {
     std::vector<graph::Input> formulas;
     std::optional<graph::NodeRef> surfaces, scene, light;
   };
-  struct Moving {
+  struct Front {
     graph::NodeRef light, surfaces;
     std::uint32_t step = 0;
   };
   std::shared_ptr<const scene::FrameDescription> d_;
   schema::PresetSettingsT settings_;
   std::uint32_t divide_ = 1;
-  std::shared_ptr<const rays::Casters> all_, moving_, still_;  // Casting's
-  bool moved_ = false;
+  std::shared_ptr<const rays::Casters> all_;  // Casting's
   std::vector<Key> keys_;
-  std::map<std::uint32_t, Moving> now_;  // by the surfaces' node
-  std::optional<graph::NodeRef> all_at_, moving_at_, still_at_;
+  std::map<std::uint32_t, Front> now_;  // by the surfaces' node
+  std::optional<graph::NodeRef> all_at_;
 };
 
 /// The last key views' data. Thread-safe.
