@@ -12,6 +12,7 @@
 #include <filesystem>
 #include <fstream>
 #include <iterator>
+#include <regex>
 #include <sstream>
 
 #include "palladion/reference/picture.h"
@@ -294,9 +295,13 @@ std::string Code::compiler() {
 Code::Code(const std::string& module, const std::vector<File>& files, const std::string& type, std::vector<Field> fields, bool painted)
     : fields_(std::move(fields)), painted_(painted) {
   if (files.empty()) throw std::runtime_error("a shader without a file");
-  if (module.find("float steps;") == std::string::npos) throw Refused("a shader built before a point said how many of its changes go to a pixel");
+  // Before a point had `steps`, how wide its pixel is followed from its changes alone, which are a 1024th here.
+  const bool counted = module.find("float steps;") != std::string::npos;
+  if (!counted)
+    for (const File& f : files)
+      if (std::regex_search(f.text, std::regex("\\.\\s*pixel\\b"))) throw Refused("a shader that asks how wide a pixel is, built before a point said how many of its changes go to one");
   std::string caller = "import palladion.shader;\nimport \"" + files[0].path + "\";\n";
-  caller += kCaller;
+  caller += counted ? kCaller : std::regex_replace(kCaller, std::regex(" p\\.steps = t\\.steps;"), "");
   if (painted) caller += kArrives;
   caller += "export __extern_cpp void exact_call(Given* g, Told* t, Answered* o) {\n    " + type + ".Params p;\n";
   std::size_t word = 0, textures = 0, samplers = 0;
@@ -338,6 +343,8 @@ Code::Code(const std::string& module, const std::vector<File>& files, const std:
     write(where / "of" / path, f.text);
   }
   write(where / "module" / "palladion" / "shader.slang", module + kReads + (painted ? kReadsPainted : ""));
+  // What the module includes for its packing, which nothing here calls: an answer's fields are read as they are given.
+  write(where / "module" / "palladion" / "light_colour.slang", "float3 toLight(float3 c) { return c; }\n");
   write(where / "call.slang", caller);
   write(where / "round.cpp", "#include \"" + (slang() / "include" / "slang-cpp-prelude.h").string() + "\"\n#include <cstring>\n#define TOLD " + std::to_string(sizeof(ToldWords)) + "\n#define ANSWERED " + std::to_string(sizeof(AnsweredWords)) + "\n" + kRound);
   std::string said;
