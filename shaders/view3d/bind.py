@@ -7,10 +7,13 @@ from pathlib import Path
 import sys
 
 
+# engine.lit3d's for the pixels that show one surface: with lists or without, with light from all round or none, of any lamps or
+# of suns alone, and with a package's materials; and for the pixels that those leave.
+LIT = [form + "lit" + around + suns for form in ("", "opaque_") for around in ("", "_around") for suns in ("", "_suns")]
+LIT += [form + "_materials" + around for form in ("lit", "opaque_lit", "lit_left") for around in ("", "_around")] + ["lit_left", "lit_left_around"]
 # The modules that shade surfaces, whose draws may have images. CMakeLists.txt and view3d's images_step.cpp list them too.
 SHADES = ["opaque", "coded", "under", "see", "glass_see", "tile_draw", "shade", "shade_cards", "opaque_shade", "shaded_lists",
-          "lit", "opaque_lit", "lit_around", "opaque_lit_around", "lit_materials", "opaque_lit_materials",
-          "lit_materials_around", "opaque_lit_materials_around", "lit_see",
+          *LIT, "lit_see",
           "count_build_metal", "requested_build_metal", "see_air", "shade_air", "shade_cards_air", "opaque_shade_air",
           "lit_air", "opaque_lit_air", "lit_around_air", "opaque_lit_around_air", "lit_see_air",
           "lit_materials_air", "opaque_lit_materials_air", "lit_materials_around_air", "opaque_lit_materials_around_air",
@@ -62,6 +65,7 @@ def generate(old, out):
     emit("palladion/msaa", (old / "../common/palladion/msaa.slang").read_text())
     emit("palladion/tile_list", (old / "../common/palladion/tile_list.slang").read_text())
     emit("palladion/mirrored", (old / "../common/palladion/mirrored.slang").read_text())
+    emit("palladion/light_colour", (old / "../common/palladion/light_colour.slang").read_text())
     emit("half16", (old / "half16.slang").read_text())
     for name in ("depth", "card_map"):
         emit("tier1_" + name, read(name))
@@ -183,6 +187,7 @@ PER_PIXEL uint coverAt(uint triangle, float4 pos) {
     model = geom[geom.index("[ForceInline]\nfloat ggxD"):geom.index("// Where a triangle's corners are")]
     emit("shading", "#pragma once\n#include \"palladion/mirrored.slang\"\n" + model.replace("gScene.step.", "SHADED->step[0].").replace("gScene.draws[", "SHADED->draws["))
     emit("view_ids", (here / "ids.slang").read_text())
+    emit("view_ids_over", "#define VIEW_IDS\n#define VIEW_OVER\n" + (here / "ids.slang").read_text())
     emit("view_ids_under", "#define VIEW_IDS\n#define VIEW_UNDER\n" + (here / "ids.slang").read_text())
     for name in ("surfaces", "find_surfaces", "lit", "lamps_of", "lit_through", "whole_lamps", "corners", "images", "surface_image", "find_materials"):
         emit(name, (here / f"{name}.slang").read_text())
@@ -282,8 +287,8 @@ CutOut fsCut(VSOut i, bool front : SV_IsFrontFace) {
 #else
     uint od = loadMS(gBuild.opaqueDraw, p, s);
 #endif
-    if (od == 0u) return true;
     float zo = loadMS(gBuild.opaqueDepth, p, s);
+    if (od == 0u) return zo == 0.0;  // elsewhere the view is not drawn: engine.surfaces.wide's `open`
 #ifdef VIEW_IDS
     return zs > zo || (zs == zo && draw > drawn(od));
 #else
@@ -341,7 +346,7 @@ void buildWrite(int2 p, uint key, float4 c, DepthPlane dp, uint m) {
         resolve = replace(resolve, before, after)
     emit("view_resolve", "#define VIEW_RESOLVE\n" + resolve)
     for name in ("tail_order", "fours_order", "tail_route", "tail_enqueue", "resolve_pixel", "resolve_store",
-                 "pixels", "lists", "samples"):
+                 "pixels", "lists", "samples", "left_over"):
         emit(name, (here / f"{name}.slang").read_text())
     shallow = resolve[:resolve.index("// A 32-lane group")] + '#include "pixels.slang"\n'
     shallow = replace(shallow, "guard < kMaxWalk", "guard < kReg")
@@ -376,19 +381,15 @@ void buildWrite(int2 p, uint key, float4 c, DepthPlane dp, uint m) {
     emit("sort_cards", (here / "sort_cards.slang").read_text())
     tiles = (here / "card_tiles.slang").read_text()
     emit("view_card_ids", tiles)
-    # The same two over a view's surfaces and lamps' light (lit.slang).
-    emit("view_lit", ids + "#define VIEW_LIT\n#define VIEW_RESOLVE\n" + shallow)
-    emit("view_opaque_lit", ids + "#define VIEW_LIT\n#define VIEW_RESOLVE\n#define VIEW_OPAQUE_ONLY\n" + shallow)
-    # And with light from all round, which reads the table of lobes: apart, so that a frame without it pays nothing.
-    emit("view_lit_around", ids + "#define VIEW_LIT\n#define VIEW_AROUND\n#define VIEW_RESOLVE\n" + shallow)
-    emit("view_opaque_lit_around", ids + "#define VIEW_LIT\n#define VIEW_AROUND\n#define VIEW_RESOLVE\n#define VIEW_OPAQUE_ONLY\n" + shallow)
-    # And with the materials of a package's shaders, which engine.materials has worked out.
-    for around in ("", "_around"):
-        for air in ("", "_air"):
-            head = ids + "#define VIEW_LIT\n#define VIEW_MATERIALS\n#define VIEW_RESOLVE\n" + ("#define VIEW_AROUND\n" if around else "")
-            head += "#define VIEW_AIR\n" if air else ""
-            emit("view_lit_materials" + around + air, head + shallow)
-            emit("view_opaque_lit_materials" + around + air, head + "#define VIEW_OPAQUE_ONLY\n" + shallow)
+    # The same two over a view's surfaces and lamps' light (lit.slang). Light from all round reads the table of lobes, and so
+    # does a rectangle: apart, so that a frame without them pays nothing; and so are the materials of a package's shaders,
+    # which engine.materials has worked out.
+    lit = ids + "#define VIEW_LIT\n#define VIEW_RESOLVE\n"
+    parts = (("opaque_", "OPAQUE_ONLY"), ("_left", "LEFT"), ("_materials", "MATERIALS"), ("_around", "AROUND"), ("_suns", "SUNS"))
+    # Those with materials that ask the air too.
+    parts += (("_air", "AIR"),)
+    for name in [*LIT, *(f"{form}lit_materials{around}_air" for form in ("", "opaque_") for around in ("", "_around"))]:
+        emit(f"view_{name}", lit + "".join(f"#define VIEW_{on}\n" for at, on in parts if at in name) + shallow)
     emit("view_opaque_resolve", "#define VIEW_RESOLVE\n#define VIEW_OPAQUE_ONLY\n" + shallow + '#include "samples.slang"\n')
     emit("view_poison", "#define VIEW_RESOLVE\n#define VIEW_POISON_EXTERIOR\n" + lists)
     emit("view_poison_shade", ids + "#define VIEW_RESOLVE\n#define VIEW_POISON_EXTERIOR\n" + shallow)
