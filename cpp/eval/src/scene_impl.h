@@ -28,6 +28,7 @@
 #include "palladion/eval/expr_graph.h"
 #include "palladion/eval/expr_path.h"
 #include "palladion/eval/linear_path.h"
+#include "palladion/eval/lines.h"
 #include "palladion/eval/expr_program.h"
 #include "palladion/eval/glyph_nodes.h"
 #include "palladion/eval/lattice_lines.h"
@@ -437,20 +438,36 @@ struct NodePrep : SourcePrep {
   std::int32_t card = -1;  // the in-world card this 2D content lies on (its root node)
   std::int32_t copied = -1;  // the Copies above it, whose rows it is drawn for
   std::uint32_t child = 0;   // and which of that one's children it is or lies below
-  /// Of a Copies (package.fbs): the columns by which its rows are placed; its table is `table`'s of Impl::rows.
-  struct CopiesPrep {
+  /// What a node asks of the rows of a table, a Copies or a Lines (package.fbs); its table is `table`'s of Impl::rows.
+  struct RowsPrep {
     std::uint32_t table = kNone;
-    std::shared_ptr<const RowAsk> places;
-    /// What the surfaces below it have by the row, one for all of them: null for nothing. The k-th value wanted is a
-    /// surface's property.
-    std::shared_ptr<const RowAsk> looks;
-    std::vector<std::pair<std::uint32_t, S::PropertyId>> look_of;
+    std::shared_ptr<const RowAsk> places;  // at every step of a shutter
+    std::shared_ptr<const RowAsk> looks;   // at the frame's instant; null for nothing
     // What its Geometry step follows: the rows, as another node's follows its shape (row_sources).
     std::vector<std::uint32_t> outputs;
     std::int64_t sampled_until = 0;  // the last sample of a table that is read by the scene's own time
     bool time = false;               // the rows change by themselves as time goes on
   };
+  /// Of a Copies: the columns by which its rows are placed. Its looks are what the surfaces below it have by the row, one
+  /// ask for all of them, whose k-th value wanted is look_of[k]: a surface's property.
+  struct CopiesPrep : RowsPrep {
+    std::vector<std::pair<std::uint32_t, S::PropertyId>> look_of;
+  };
   std::shared_ptr<const CopiesPrep> copies;
+  /// Of a Lines: what a row says (lines.h LineValue), by its place among the values of `places` or `looks`, kNone for
+  /// nothing; and what the node says itself.
+  struct SpaceLinesPrep : RowsPrep {
+    std::array<std::uint32_t, kLineValues> values = [] { std::array<std::uint32_t, kLineValues> v; v.fill(kNone); return v; }();
+    std::array<double, 3> origin{};  // what its places are counted from in 32 bits
+    std::uint32_t rows = 0;
+    std::uint8_t color_width = 0;
+    bool color_encoded = false;
+    bool dots = false, closed = false, covers = true, in_space = false;
+    S::LineCap cap = S::LineCap::Round;
+    float most_smear = 0;
+  };
+  std::shared_ptr<const SpaceLinesPrep> space_lines;
+  const RowsPrep* by_rows() const { return copies ? static_cast<const RowsPrep*>(copies.get()) : space_lines.get(); }
   /// Below the composition's view group (package.fbs Composition.view_group): its overlay
   /// draws carry Draw2D.scene_map, the product of the locals below the group (relative).
   bool in_view = false;
@@ -687,6 +704,8 @@ struct NodePrep : SourcePrep {
     float core = 0, height = 0;
   } density;  // a Density's
 
+  /// It is drawn in the 3D scene, by itself and not as a card's content.
+  bool in_space() const { return kind == S::NodeKind::Surface || kind == S::NodeKind::Density || kind == S::NodeKind::Lines; }
   bool draws_2d() const {
     return kind == S::NodeKind::Path2D || kind == S::NodeKind::Text || kind == S::NodeKind::Equation ||
            kind == S::NodeKind::Glyph;
@@ -959,7 +978,7 @@ struct SceneEvaluator::Impl {
   FrameGrid grid{1, 1};
   std::int64_t duration = 0;
   Graph graph;
-  std::shared_ptr<const RowTables> rows;  // of a package with copies
+  std::shared_ptr<const RowTables> rows;  // of a package with copies or lines in space
   std::vector<NodeFacts> facts;  // of the graph's nodes (validate)
   std::vector<NodePrep> nodes;
   std::vector<Ordered> ordered;  // the nodes with an order_by (NodePrep::ordered)
@@ -1086,8 +1105,8 @@ struct SceneEvaluator::Impl {
   bool pictures = false;
   /// The scene has effects (Composition.effects), which none holds either.
   bool effects = false;
-  /// It has a Density, which none holds either.
-  bool densities = false;
+  /// It has a Density, or a Lines (which has `rows`), and none holds either.
+  bool densities = false, space_lines = false;
   /// A surface's material is a shader's, which none holds either.
   bool materials = false;
   bool has_snapshots() const { return !pictures && !effects && !materials && !rows && !densities; }

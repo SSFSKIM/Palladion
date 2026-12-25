@@ -1311,6 +1311,7 @@ std::uint32_t most_margin(std::uint32_t height) { return tiles((128 * height + 1
 bool shutter_draws(const scene::FrameDescription& d, U width, U height) {
   if (!d.scene3 || !d.view || !width || !height || d.scene3->draw_count + d.scene3->cards.size() > kCodedDraws) return false;
   if (!d.scene3->densities.empty()) return false;  // what lies in the air before a thing at a moment is not asked there yet
+  if (!d.scene3->lines.empty()) return false;      // each step's view has them smeared over its own part of the shutter (lines.h)
   const U margin = most_margin(height);
   // Every pixel may be listed then, 256 to a group of one dispatch.
   if (d.overlay.size() > 1 && Address(width) * height > Address(65535) * 256) return false;

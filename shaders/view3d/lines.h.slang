@@ -1,0 +1,69 @@
+// What lines in space are drawn from (scene::Lines, package.fbs Lines): the product of engine.lines, which cpp's lines.h
+// describes. Lengths across the picture are pixels of the view, whose margin is in them.
+#pragma once
+static const uint kNone = 0xFFFFFFFFu;
+static const uint LINE_PLACE = 0u, LINE_SHOWN = 1u, LINE_START = 2u, LINE_END = 3u;  // scene::Lines::Of
+static const uint LINE_LINE = 4u, LINE_WIDTH = 5u, LINE_COLOR = 6u, LINE_LIGHT = 7u, LINE_ALONG = 8u;
+static const uint LINE_DOTS = 1u, LINE_CLOSED = 2u, LINE_COVERS = 4u, LINE_SPACE = 8u, LINE_LIT = 16u, LINE_ENCODED = 32u, LINE_ALPHA = 64u;
+static const uint LINE_CAP = 8u;  // the bits from here on: LineCap
+
+struct LinesHead {
+    uint draws, points, steps, ordered;  // `points`: of all draws, at one step
+    uint camerasAt, drawsAt, stepsAt, pointsAt, slidAt, orderAt;  // in words from the head
+    float2 middle;       // of the view, px
+    uint perspective, moves;  // `moves`: the camera is not where it was at another step
+    float2 size;         // of the view, px
+};
+struct LineCamera {
+    float4 view[3], back[3];  // from the scene, from its origin on, to what the camera sees (x to the right, y down, z ahead), and back
+    float focal, near;        // px at the distance 1, or for each unit where lines of sight are parallel
+    float2 depth;             // air.slang's: the raster's depth at a distance
+};
+struct LineDraw {
+    float* places;    // rows.v1, at the first step
+    float* looks;
+    float* matrices;  // of copies, and which child each shows; null where it is drawn once
+    uint* which;
+    uint at[9];       // words from places or looks to each value of the first row, kNone: none
+    uint stride[4];   // of the first four, words from a step to the next
+    uint matrixStride, whichStride, child;
+    uint first, count, rows, flags;
+    float color[4];   // linear, and its opacity
+    float width;      // px, or units of its space
+    float most, blur;
+    uint shown;       // 1: shown as it is, else light
+};
+struct LineStep {
+    float4 space[3];    // from where its rows are counted from to what the camera sees; of copies from where their matrices lead to
+    float4 below[3];    // of copies: from where its rows are counted from to the copied thing's space
+    float scale;        // of a width in its own space
+    float2 part;
+    uint pad;
+};
+struct LinePoint {
+    float p0[3], pm[3], p1[3];  // at the opening, the middle and the close: px from the middle of the view times the distance, and that
+    float width;                // px at the middle; below 0: it is not there
+    uint color[2];              // four halves: its colour as its column has it, and its opacity
+    float light, blur;          // the share of the shutter that it is seen for
+    uint arc[2];                // how far along its line, in 256ths of a pixel
+    uint first, last;           // its line's points
+};
+struct LineSlid {
+    float a0[2], a1[2];   // where its line stands on the point's cross-section at the opening and at the close,
+    float arc[2];         // and how far along itself that is, from its first end
+    float stay;           // 1 where it keeps to its own place, since the line turns too much on the way
+    float whole[2];       // from its first end to its last
+    uint draw;
+};
+
+LineCamera* lineCameras(LinesHead* h) { return (LineCamera*)((uint*)h + h->camerasAt); }
+LineDraw* lineDraws(LinesHead* h) { return (LineDraw*)((uint*)h + h->drawsAt); }
+LineStep* lineSteps(LinesHead* h) { return (LineStep*)((uint*)h + h->stepsAt); }
+LinePoint* linePoints(LinesHead* h) { return (LinePoint*)((uint*)h + h->pointsAt); }
+LineSlid* lineSlid(LinesHead* h) { return (LineSlid*)((uint*)h + h->slidAt); }
+
+float3 v3(float a[3]) { return float3(a[0], a[1], a[2]); }
+float2 v2(float a[2]) { return float2(a[0], a[1]); }
+float3 mapped(float4 m[3], float3 p) { return float3(dot(m[0], float4(p, 1.0)), dot(m[1], float4(p, 1.0)), dot(m[2], float4(p, 1.0))); }
+// Where in the view something is seen.
+float2 pixelOf(LinesHead* h, float3 p) { return h->middle + (h->perspective != 0u ? p.xy / p.z : p.xy); }

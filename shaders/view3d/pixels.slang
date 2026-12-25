@@ -13,6 +13,20 @@ void resolvePixel(int2 p, bool alone = false) {
     opaqueSamples(p, words, front);
 #ifdef VIEW_AIR
     wordsInAir(p, words);
+    // The lines, the farther of their two pictures first, and what is flat behind, between and before them.
+    const LineSpot light = lineAt(0u, p), drawn = lineAt(1u, p);
+    const uint far = light.area > 0.0 && (drawn.area <= 0.0 || light.z <= drawn.z) ? 0u : 1u;
+    [ForceUnroll] for (uint k = 0; k < 2; ++k) {
+        const uint which = k ^ far;
+        const LineSpot l = which == 0u ? light : drawn;
+        if (l.area <= 0.0) continue;
+#ifdef VIEW_CARDS
+        flatTo = l.z;
+        if (alone) flatsOver(p, words);
+        flatFrom = l.z, flatTo = 2.0;
+#endif
+        lineOver(which, l, words);
+    }
 #endif
 #ifdef VIEW_CARDS
     if (alone) flatsOver(p, words);
@@ -165,6 +179,69 @@ void csPixelsLimited(uint3 gid : SV_GroupID, uint3 at : SV_GroupThreadID, uint l
             GroupMemoryBarrierWithGroupSync();
         }
 }
+
+#ifdef VIEW_AIR
+#include "seen.slang"
+// Puts a colour, times its opacity, into a pixel's list, unless there is no place for it.
+bool joins(int2 p, uint cell, uint cells, float4 v, float z, uint draw) {
+    const float alpha = max(v.a, max(v.r, max(v.g, v.b)) / 64.0);  // light that hides nothing needs some to be a colour of
+    const uint opacity = packOpacity(alpha), links = gRes.heads[cells + cell];
+    if (opacity == 0u) return true;
+    const uint4 words = uint4(draw << 16 | opacity | 15u, asuint(z), packSlopes(z, float2(0.0)), packLight(v.rgb / alpha));
+    if (links < kNear) {
+        *(uint4*)(gRes.nodes + seenNear(p, links)) = words;
+    } else {
+        BumpCounter* pool = (BumpCounter*)(uint64_t(gRes.report) - 16ull);
+        const uint base = bumpTakeGuarded(pool, 8u);
+        if (bumpRefused(base)) return false;
+        uint* node = seenPool() + base;
+        node[0] = gRes.heads[cell];
+        *(uint4*)(node + 4u) = words;
+        gRes.heads[cell] = base / 8u + 1u;
+    }
+    gRes.heads[cells + cell] = links + 1u;
+    return true;
+}
+// Before the resolve, and before the cards: where a pixel has a list, the lines stay under it if all of it lies before them,
+// as in most pixels. Else they join it, and leave their own picture.
+void joinLine(int2 p, uint cells, uint cell, uint which) {
+    const LineSpot l = lineAt(which, p);
+    const uint links = gRes.heads[cells + cell];
+    if (l.area <= 0.0) return;
+    bool under = false;
+    uint link = gRes.heads[cell];
+    for (uint i = 0u; i < links && !under; ++i) {
+        uint place = seenNear(p, i);
+        if (i >= kNear) {
+            if (link == 0u) break;
+            place = seenFar(link), link = seenNext(link);
+        }
+        under = asfloat(gRes.nodes[place + 1u]) < l.z;
+    }
+#ifdef VIEW_CARDS
+    CardDraws* draws = cardDraws(gRes.shaded, cardPictures(gRes.shaded)[0]);
+    if (!under && draws->words != 0u) {
+        const FlatGround ground = FlatGround(p);
+        for (FlatBits bits = FlatBits(draws, p); !under && bits.more();) {
+            const Flat f = flatAt(bits.next(), p, ground);
+            under = f.samples != 0u && f.z.x < l.z;
+        }
+    }
+#endif
+    if (!under) return;
+    if (!joins(p, cell, cells, lineAlone(which, l), l.z, viewAir()->own)) return;  // the frame is drawn again with a pool for all of them
+    ((LinesSeen*)gRes.lines)->more[which].Store(p, float4(0.0));
+}
+[shader("compute")]
+[numthreads(8, 8, 1)]
+void csJoinLines(uint3 t : SV_DispatchThreadID) {
+    const uint2 p = t.xy, size = gScene.step[0].size.xy;
+    if (any(p >= size)) return;
+    const uint cells = cellCount(size), cell = cellOf(p, size.x);
+    if (gRes.heads[cells + cell] == 0u) return;
+    joinLine(int2(p), cells, cell, 0u), joinLine(int2(p), cells, cell, 1u);
+}
+#endif
 
 #ifdef VIEW_CARDS
 // Before the resolve: where a pixel has a list, its cards join it. The push block is csPixels'.
