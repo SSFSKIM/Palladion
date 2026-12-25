@@ -27,6 +27,8 @@ struct CardPictures {
     std::uint32_t card = 0;                 // in the scene
     std::shared_ptr<const coverage2d::LayerView> view;
     std::array<float, 4> plane{};           // a place in cells, from the first part's corner, on the plane: times the first two, plus the others
+    bool leans = false;                     // at an angle to the picture: drawn for the frame through its plane's map, and `plane` has its
+                                            // depth: what that gains by a pixel along x, along y, and its number at the picture's corner
     std::array<double, 6> pixels{};         // the same place to the frame's pixels
     float depth = 0;                        // everywhere on it, as `nearer` moves it
     bool drawn = false;                     // for this frame
@@ -36,12 +38,20 @@ struct CardPictures {
     // (k + 0.5) / kMoments of it; and its depth in each of engine.shutter's two views.
     std::array<std::array<double, 6>, 8> moments{};
     std::array<float, 2> depths{};
+    // Of one that leans, in such a frame: at each moment a place in the frame's pixels to one in cells, by columns, of which
+    // the third number divides the others; and its depth in each view, as `plane` has it.
+    std::array<std::array<double, 9>, 8> bent{};
+    std::array<std::array<double, 3>, 2> depth_at{};
   };
   static constexpr std::uint32_t kMoments = 8;
-  // At most kMost. Where `ordered` they are in the order of depth at every pixel, the nearest first; else the last of the
-  // scene's comes first. Of two at the same depth the later one is in front, either way.
-  static constexpr std::size_t kMost = 32 * 32;
+  // At most kMost: `upright` of them parallel to the picture, then those that lean. Where `ordered` the first are in the
+  // order of depth at every pixel, the nearest first; else, as the others always, the last of the scene's comes first. Of
+  // two at the same depth the later one is in front, either way.
+  // With a shutter all are in one order, which holds in both views wherever two of them lie over one another; at most
+  // kMostLeaning of those that lean.
+  static constexpr std::size_t kMost = 32 * 32, kMostLeaning = 16;
   std::vector<Card> cards;
+  std::size_t upright = 0;
   bool ordered = true;
   bool shutter = false;                     // each at its moments; all else is as at the first view's
   std::vector<std::uint32_t> words;         // the places, one after another
@@ -57,14 +67,15 @@ struct CardPictures {
   bool has(std::uint32_t card) const { return pictured.at(card); }
 };
 
-// Those of the frame's cards that lie parallel to the picture and are of display-referred light. Null: none. A card whose
+// Those of the frame's cards that are of display-referred light and lie parallel to the picture, or at any angle to it, of
+// solid paints. Null: none. An upright card whose
 // content stands still for long enough (scene::Card::still) is read from kept parts, one that changes is drawn for the
 // frame, or left to its paths where the 2D function's front passes don't take it. `ordered`: false has each pixel put them
 // in order by itself, as cards at an angle to one another need, for a test.
 //
 // `shutter`: for a frame that engine.shutter makes; without it only one whose 3D is the same throughout has them. That
 // node lays what is drawn from paths, and transparent surfaces, as one sheet among the pictures, so a card between two of
-// those, or that goes through one, is drawn from its paths too. `store` tells where the meshes are, and `about` where a
+// those, or that goes through one, is drawn from its paths too, as are cards at an angle that go through another. `store` tells where the meshes are, and `about` where a
 // surface given as a formula lies about at a step, in its own space, its least and then its greatest; without them they
 // may be anywhere.
 using FormulaBox = std::function<std::optional<std::array<float, 6>>(const scene::Kernel&, std::uint32_t step)>;

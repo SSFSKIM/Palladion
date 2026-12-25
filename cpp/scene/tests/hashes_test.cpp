@@ -835,6 +835,13 @@ TEST(SceneHashes, LightBeyondStillSunsIsHashedByEachStepsValues) {
       {"horizon", [](Scene3& s) { s.sky.values[0].horizon = {1, 1, 1}; }},
       {"ground", [](Scene3& s) { s.sky.values[0].ground = {1, 1, 1}; }},
       {"fill", [](Scene3& s) { s.fill.values = {{1, 1, 1}}; }},
+      {"a picture", [](Scene3& s) { s.picture = SkyPicture{filled(3), true, {}, {{{{1, 1, 1}, {1, 0, 0, 0, 1, 0, 0, 0, 1}}}, {}}}; }},
+      {"another", [](Scene3& s) { s.picture = SkyPicture{filled(4), true, {}, {{{{1, 1, 1}, {1, 0, 0, 0, 1, 0, 0, 0, 1}}}, {}}}; }},
+      {"unseen", [](Scene3& s) { s.picture = SkyPicture{filled(3), false, {}, {{{{1, 1, 1}, {1, 0, 0, 0, 1, 0, 0, 0, 1}}}, {}}}; }},
+      {"turned", [](Scene3& s) { s.picture = SkyPicture{filled(3), true, {}, {{{{1, 1, 1}, {0, 1, 0, -1, 0, 0, 0, 0, 1}}}, {}}}; }},
+      {"dimmed", [](Scene3& s) { s.picture = SkyPicture{filled(3), true, {}, {{{{0, 0, 0}, {1, 0, 0, 0, 1, 0, 0, 0, 1}}}, {}}}; }},
+      {"with a cap", [](Scene3& s) { s.picture = SkyPicture{filled(3), true, {{{0, 0, 1}, .1f, 2}}, {{{{1, 1, 1}, {1, 0, 0, 0, 1, 0, 0, 0, 1}}}, {}}}; }},
+      {"of another level", [](Scene3& s) { s.picture = SkyPicture{filled(3), true, {{{0, 0, 1}, .1f, 1}}, {{{{1, 1, 1}, {1, 0, 0, 0, 1, 0, 0, 0, 1}}}, {}}}; }},
       {"a second value", [](Scene3& s) {
          s.lamps[0].value.values.push_back({{0, 1, 0}, {}, {1, 0.9f, 0.8f}, 1000});
          s.lamps[0].value.steps = {0, 1, 1};

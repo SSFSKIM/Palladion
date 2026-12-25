@@ -31,11 +31,13 @@
 #pragma once
 #include <array>
 #include <cstdint>
+#include <functional>
 #include <memory>
 #include <optional>
 #include <span>
 #include <vector>
 
+#include "palladion/eval/finish.h"
 #include "palladion/eval/loose_curves.h"
 #include "palladion/ir/diagnostics.h"
 #include "palladion/ir/draw_groups.h"
@@ -465,8 +467,8 @@ struct Draw3 {
   std::optional<ValueColor> color_by;
   std::vector<SurfaceMap> maps;  // by kind; no FrameSnapshot holds one
   float cut = 0;                 // of a Cut's
-  /// The shader that gives its material at every point (ShaderPoint::SurfaceMaterial): then `material` is its base colour
-  /// alone. No FrameSnapshot holds one.
+  /// The shader that gives its look at every point (ShaderPoint::SurfaceMaterial or PaintedSurface): then `material` is its
+  /// base colour alone, and of a painted one the metal and the roughness of its highlight. No FrameSnapshot holds one.
   std::shared_ptr<const ShaderCall> shader;
   std::shared_ptr<const Copied> copied;  // null: drawn once. No FrameSnapshot holds one
   std::optional<SurfaceLines> lines;  // Kind::Kernel alone; no FrameSnapshot holds them
@@ -478,6 +480,13 @@ struct Draw3 {
   bool glass = false;          // of a translucent one: it is never opaque in the whole scene, not only fading now
   std::uint32_t entity = 0;
 };
+/// The mesh on which the camera sees a sky's picture (Scene3::picture): a box of side 2 that is seen from inside, which no
+/// package holds and every renderer has by this name. Its one draw is as large as the camera sees far and stands wherever
+/// that does, turned as the sky is, so that it moves over the picture as any other thing. Its image is the sky's, read by
+/// the direction from the box's middle, and its emission what the picture's values are multiplied by. DisplayReferred, as
+/// no lamp shines on it and no ray meets it, and still radiance, as the look and the lens take it.
+const Hash& sky_box();
+inline bool shows_sky(const Draw3& d) { return d.kind == Draw3::Kind::Mesh && d.mesh == sky_box(); }
 /// Whether an image cuts holes into it: whether a ray passes is then asked where it meets the surface.
 inline bool has_holes(const Draw3& d) { return !d.maps.empty() && d.maps.back().kind == schema::SurfaceMapKind::Cut; }
 
@@ -507,8 +516,8 @@ struct Run3 {
   std::uint32_t steps = 1;   // the most shutter steps a draw of it has values for: 1 where it all holds still
   std::vector<Hash> meshes;  // of its mesh draws, each once, ascending
   bool casts = false;        // whether a draw throws a shadow,
-  bool lit = false;          // is scene-referred,
-  bool display = false;      // is display-referred,
+  bool lit = false;          // is radiance: scene-referred, or a sky's picture (shows_sky),
+  bool display = false;      // is not,
   bool formula = false;      // is a kernel surface,
   bool coloured = false;     // has a colour by value,
   bool images = false;       // or images on it, lines, or a colour by numbers or colours of its own,
@@ -538,7 +547,7 @@ struct Card {
   schema::RadiometricDomain domain = schema::RadiometricDomain::DisplayReferred;
   std::shared_ptr<const CardContent> content;
   /// Its content stands still for so many frames about this one that a picture of it, made once, is worth keeping. Said
-  /// where the frame is described with kept layers (Worker::describe).
+  /// where the frame is described with kept layers, or for a reader of cards as pictures (Worker::describe).
   bool still = false;
   std::uint32_t entity = 0;
   Hash leaf;
@@ -587,6 +596,7 @@ struct View {
 
 using ir::LampValue;
 using ir::FillValue;
+using ir::PictureValue;
 using ir::SkyValue;
 using ir::Within;
 
@@ -597,12 +607,27 @@ struct Lamp {
   float width = 0, height = 0;
   bool two_sided = false, casts_shadows = true;
   Within<LampValue> value;
+  std::uint32_t named = 0;  // 1 + its place among the scene's suns and panels where a painted surface names it (ShaderCall::lamps), else 0
 };
 
 /// A Directional lamp that holds still.
 struct Light {
   Vec3 direction{}, color{};
   float illuminance = 0;
+};
+
+/// A sky that is a picture (package.fbs Light.picture): it lights, is mirrored and stands behind everything. No FrameSnapshot
+/// holds one.
+struct SkyPicture {
+  Hash image;
+  bool seen = true;  // by the camera; the view's background shows otherwise
+  struct Cap {
+    Vec3 direction{};  // unit, in the picture's own space
+    float half_angle = 0, level = 0;
+    bool operator==(const Cap&) const = default;
+  };
+  std::vector<Cap> caps;
+  Within<PictureValue> value;
 };
 
 /// The 3D section (Tier1Section).
@@ -615,6 +640,7 @@ struct Scene3 {
   std::vector<Lamp> lamps;
   Within<SkyValue> sky;  // dark where there is none, as the fill
   Within<FillValue> fill;
+  std::optional<SkyPicture> picture;  // where one is there at a step
   /// The view-relative world's origin in the world: the camera's place at the first shutter step. The view, the
   /// lamps and the cards are in that world as they are; a draw is seen from here (seen_from). Zero in a
   /// frame without a draw.
@@ -716,6 +742,7 @@ struct OverlayStep {
   std::optional<OverlayHeader> header;
   std::optional<Vec3> base;
   bool over_scene = false;  // it shows blurred pictures over 3D, whose alphas then differ inside a pixel
+  bool above = false;       // its light may pass white (FrameDescription::overlay_above)
   std::vector<DrawGroup> groups;
   std::span<const Draw2* const> draws;
   std::vector<std::shared_ptr<const void>> blocks;
@@ -804,6 +831,7 @@ struct ShaderCall {
   /// A FrameFilter's reach, not below 0.
   schema::ReachUnit reach_unit = schema::ReachUnit::Frame;
   float reach = 0;
+  std::vector<std::uint32_t> lamps;  // of a PaintedSurface: Lamp::named of those it names, in its order; one may give no light now
   std::uint32_t shader = 0;  // its place in Baked.shaders, for whoever draws it; in no hash
   bool finite = true;        // whether the scene gave it finite numbers alone; else no frame has it. In no hash
   Hash hash;
@@ -811,6 +839,8 @@ struct ShaderCall {
 
 /// The calls that give a frame's surfaces their material (Draw3::shader), each once, in the order of the first draw that wears it.
 std::vector<std::shared_ptr<const ShaderCall>> material_calls(const Scene3&);
+/// Whether a draw's shader is told how much light arrives (IPaintedSurface).
+inline bool answers_light(const Draw3& d) { return d.shader && d.shader->point == schema::ShaderPoint::PaintedSurface; }
 /// A picture that stands in the world, seen by the scene's camera (package.fbs WorldLayer; eval/world_layers.h).
 ///
 /// `content` is what lies below the layer's node, in the node's own space: draws that are each Direct, in paint order,
@@ -837,6 +867,14 @@ struct SeenLayer {
 };
 /// A layer with its hash.
 SeenLayer make_seen_layer(SeenLayer l);
+/// What is done to the whole picture at the frame's start (package.fbs FrameFinish), in a frame where it changes something.
+/// `fixed`: the drawings that lie over it, taken out of the overlay, as they are at the shutter's step in its middle or just
+/// after that; null for none. It has no base and is not over_scene. `earlier`: of a frame described at two steps, where what is
+/// fixed moves, the same at the first, by which the middle is found (moments.h); in no hash.
+struct Finish : eval::FinishNumbers {
+  std::shared_ptr<const OverlayStep> fixed, earlier;
+  Hash hash;
+};
 
 struct FrameDescription {
   std::shared_ptr<const View> view;
@@ -849,6 +887,12 @@ struct FrameDescription {
   std::shared_ptr<const Around> around;
   /// What is done to the whole frame then, in order, at its first instant. One that changes nothing is not here.
   std::vector<std::shared_ptr<const ShaderCall>> effects;
+  std::shared_ptr<const Finish> finish;
+  /// One for all frames of a scene: the picture may be brighter than white before its finish (snapshot.fbs).
+  bool above_white = false;
+  /// The overlay itself may pass white (snapshot.fbs FinishSection.overlay_above), and each of its steps says so
+  /// (OverlayStep::above): never without `above_white`.
+  bool overlay_above = false;
   /// sections_digest over the above.
   Hash digest;
   /// What the producer pins beyond the sections (the opened scene).
@@ -904,6 +948,7 @@ class DescriptionBuilder {
   void lamp(Lamp l);
   void light(const Light& l);
   void sky(Within<SkyValue> s);
+  void sky(SkyPicture p);
   /// A sky that holds still and is `e` on all sides.
   void environment(const Vec3& e);
   void fill(Within<FillValue> f);
@@ -926,6 +971,9 @@ class DescriptionBuilder {
                     std::optional<Vec3> base = std::nullopt, std::vector<DrawGroup> groups = {}, bool over_scene = false);
   /// The frame's next effect. A call is sealed here, and what it reads before it (seal).
   void effect(ShaderCall c);
+  /// The frame's finish. Its hash is made here.
+  void finished(Finish f);
+  void above_white(bool may, bool overlay = false) { above_white_ = may, overlay_above_ = overlay; }
   void pin(std::shared_ptr<const void> p);
 
   /// The description; the builder is left empty.
@@ -940,6 +988,8 @@ class DescriptionBuilder {
   std::vector<SeenLayer> world_;
   std::vector<std::shared_ptr<const OverlayStep>> overlay_;
   std::vector<std::shared_ptr<const ShaderCall>> effects_;
+  std::shared_ptr<const Finish> finish_;
+  bool above_white_ = false, overlay_above_ = false;
   std::vector<std::shared_ptr<const void>> pins_;
 };
 
@@ -969,6 +1019,13 @@ std::shared_ptr<const OverlayStep> make_overlay_step(std::span<const Draw2* cons
 std::shared_ptr<const OverlayStep> with_header(std::shared_ptr<const OverlayStep> step,
                                                std::optional<OverlayHeader> header);
 
+/// Takes what lies over a finish out of `steps`, one of a frame's or its shutter's: `fixed` tells its draws by their entity
+/// (eval/finish.h over_finish). Steps that are equal then are stored once. Gives those of step n / 2 of the n, or null for none;
+/// in `earlier`, where it is given, those of the first of two that differ.
+std::shared_ptr<const OverlayStep> take_over_finish(std::vector<std::shared_ptr<const OverlayStep>>& steps,
+                                                    const std::function<bool(std::uint32_t)>& fixed,
+                                                    std::shared_ptr<const OverlayStep>* earlier = nullptr);
+
 /// Whether the frame's steps lie on a base (OverlayStep::base).
 bool needs_base(const FrameDescription& d);
 
@@ -981,6 +1038,9 @@ std::shared_ptr<const OverlayStep> with_base(std::shared_ptr<const OverlayStep> 
 /// The frame's steps that show a blurred picture where the frame has 3D, marked so (OverlayStep::over_scene).
 void mark_over_scene(FrameDescription& d);
 std::shared_ptr<const OverlayStep> with_over_scene(std::shared_ptr<const OverlayStep> step);
+/// The frame's steps marked as `overlay_above` says (OverlayStep::above).
+void mark_above(FrameDescription& d);
+std::shared_ptr<const OverlayStep> with_above(std::shared_ptr<const OverlayStep> step);
 
 /// `step` with `groups` over its draws, its order shared and not copied.
 std::shared_ptr<const OverlayStep> with_groups(std::shared_ptr<const OverlayStep> step, std::vector<DrawGroup> groups);

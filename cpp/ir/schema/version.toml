@@ -55,10 +55,14 @@
 # 60: light and mist in the air of a 3D scene: Density with its DensityKind, and Strength.
 # 61: light on a painted surface: FormPaint.base, shade_sheen and Shade, FormLight.on_base, strength, power and sheen.
 #     A field's grain goes past its image's edges as that says of its sides, and has no alpha.
-# 62: the shadow of one part on another: FormPaint.casters (FormCaster), shadow_reach, shadow_softness, shadow_lift,
-#     shadow_spread; LightShadowed.
-# 63: a background that changes (Composition.background_of), a stroke's width at each point of an outline whose points
+# 62: what a film claims, and on what grounds: Composition.claims (Claim, ClaimSource, ClaimSubject, Grounds).
+# 63: a picture as the sky: Light.picture, unseen and caps, and pictures of linear light in 16-bit floats (ImageData.halves).
+# 64: the finish: FrameFinish with its ten properties (Bloom to Exposure), Composition.finish and a snapshot's finish.
+# 65: footage: Footage, ImagePaint.footage, a shader's texture that is one, SampleTime of it.
+# 66: a background that changes (Composition.background_of), a stroke's width at each point of an outline whose points
 #     move (PathVerbs.widths), and time of its own for a node and all below it (Node.shown_frame, Node.own_time).
-#     What shades a part lies on it wherever it goes: FormCaster.lies, FormPaint.ground.
-version = 63
-fingerprint = "f01af88ba8d701d434ec874fead072d05e894e7b007858bb122792b649b008e6"
+# 67: a painted surface: ShaderPoint.PaintedSurface, Shader.lamps, BakedShader.lamps.
+# 68: the shadow of one part on another: FormPaint.casters (FormCaster), shadow_reach, shadow_softness, shadow_lift,
+#     shadow_spread and ground; LightShadowed.
+version = 68
+fingerprint = "dc2132eca14c8750d7081f68806e448bd0667f7eeab77c4c1901f679b02bda91"

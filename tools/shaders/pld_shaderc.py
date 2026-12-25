@@ -50,6 +50,7 @@ cannot express to the emitted code (the S3 patch step):
 from __future__ import annotations
 
 import argparse
+import contextlib
 import json
 import os
 import re
@@ -58,6 +59,9 @@ import subprocess
 import sys
 import tempfile
 from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import shader_store  # noqa: E402
 
 
 class ShaderError(Exception):
@@ -826,9 +830,7 @@ def compile_module(src: Path, out_dir: Path, namespace: str, includes: list[str]
     if not gen.exists() or gen.read_text() != text:
         gen.write_text(text)
     if depfile:
-        # slangc names its own output; the build tracks the generated source.
-        deps = [str((base / d).resolve()) for d in make_prerequisites(dep.read_text())]
-        Path(depfile).write_text(f"{make_escape(str(gen))}: " + " ".join(make_escape(d) for d in deps) + "\n")
+        write_depfile(depfile, gen, [(base / d).resolve() for d in make_prerequisites(dep.read_text())])
 
 
 # ----------------------------------------------------------------------------------------------- the GPU layer's mode
@@ -1371,8 +1373,7 @@ def compile_gpu_module(src: Path, out_dir: Path, namespace: str, includes: list[
     if not gen.exists() or gen.read_text() != text:
         gen.write_text(text)
     if depfile:
-        deps = [str((base / d).resolve()) for d in make_prerequisites(dep.read_text())] + [str(f) for f in files]
-        Path(depfile).write_text(f"{make_escape(str(gen))}: " + " ".join(make_escape(d) for d in deps) + "\n")
+        write_depfile(depfile, gen, [(base / d).resolve() for d in make_prerequisites(dep.read_text())] + files)
 
 
 def make_prerequisites(text: str) -> list[str]:
@@ -1390,6 +1391,34 @@ def make_prerequisites(text: str) -> list[str]:
 def make_escape(path: str) -> str:
     """A path as one word of a Makefile rule."""
     return path.replace(" ", "\\ ").replace("#", "\\#").replace("$", "$$")
+
+
+def write_depfile(depfile: str, gen: Path, files: list) -> None:
+    # slangc names its own output; the build tracks the generated source.
+    Path(depfile).write_text(f"{make_escape(str(gen))}: " + " ".join(make_escape(str(f)) for f in files) + "\n")
+
+
+OUTPUTS = (".gen.cpp", ".push.json", ".spv", ".metal", ".json", ".metal.json")
+
+
+def stored(a: argparse.Namespace, tools: list[str], command: list, compile_it) -> None:
+    """compile_it(), or what an earlier compile of the same content on this machine wrote (shader_store.py)."""
+    where, out, store = shader_store.store_dir(), a.out_dir.resolve(), None
+    gen = out / f"{a.src.stem}.gen.cpp"
+    if where and a.depfile:  # the build's own calls: the dependency file says what a compile read
+        with contextlib.suppress(OSError, ValueError):  # a file outside the checkout, a tool that is not there
+            store = shader_store.Store(where, ROOT, a.src, a.includes, tools,
+                                       [Path(__file__), Path(shader_store.__file__)], command)
+    if store:
+        out.mkdir(parents=True, exist_ok=True)
+        files = store.fetch(out)
+        if files is not None:
+            write_depfile(a.depfile, gen, files)
+            return
+    compile_it()
+    if store:
+        store.keep([Path(f) for f in make_prerequisites(Path(a.depfile).read_text())],
+                   [o for x in OUTPUTS if (o := out / f"{a.src.stem}{x}").exists()])
 
 
 def main(argv: list[str]) -> int:
@@ -1425,8 +1454,9 @@ def main(argv: list[str]) -> int:
     a = ap.parse_args(argv)
     try:
         if a.cmd == "gpu":
-            compile_gpu_module(a.src, a.out_dir, a.namespace, a.includes, a.slangc, a.spirv_val, a.depfile,
-                               a.no_contract)
+            stored(a, [a.slangc, a.spirv_val], ["gpu", a.namespace, a.no_contract],
+                   lambda: compile_gpu_module(a.src, a.out_dir, a.namespace, a.includes, a.slangc, a.spirv_val,
+                                              a.depfile, a.no_contract))
         elif a.cmd == "gpu-header":
             layouts = {n: json.loads((a.layouts / f"{n}.push.json").read_text()) for n in a.names} if a.layouts else None
             text = emit_gpu_header(a.namespace, a.names, layouts)
@@ -1434,7 +1464,9 @@ def main(argv: list[str]) -> int:
                 a.out.parent.mkdir(parents=True, exist_ok=True)
                 a.out.write_text(text)
         elif a.cmd == "compile":
-            compile_module(a.src, a.out_dir, a.namespace, a.includes, a.slangc, a.spirv_val, a.depfile, a.spirv_cross)
+            stored(a, [a.slangc, a.spirv_val, a.spirv_cross], ["compile", a.namespace],
+                   lambda: compile_module(a.src, a.out_dir, a.namespace, a.includes, a.slangc, a.spirv_val, a.depfile,
+                                          a.spirv_cross))
         else:
             text = emit_header(a.namespace, a.names)
             if not a.out.exists() or a.out.read_text() != text:

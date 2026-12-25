@@ -271,13 +271,13 @@ void register_test_forms(Registry& r, bool lies_as_inputs) {
   r.add_form({"t.ids", {tex("entity", gpu::Format::R32Uint)}, "exact", false});
 }
 
-void register_exec_kinds(Registry& r) {
+void register_exec_kinds(Registry& r, Reuse shared) {
   r.add_kind(pointwise("t.tint", {f32("colour", 3)}));
   r.add_kind(pointwise("t.offset", {f32("amount")}));
   r.add_kind(pointwise("t.rawtint", {f32("colour", 3)}));
-  r.add_kind(pointwise("t.tint_shared", {f32("colour", 3)}, Reuse::Shared));
+  r.add_kind(pointwise("t.tint_shared", {f32("colour", 3)}, shared));
   r.add_kind(pointwise("t.pool", {u32("seed")}));
-  r.add_kind(pointwise("t.pool_shared", {u32("seed")}, Reuse::Shared));
+  r.add_kind(pointwise("t.pool_shared", {u32("seed")}, shared));
   r.add_kind(pointwise("t.sneaky", {}));
   NodeKind mix;
   mix.id = "t.mix";
@@ -293,7 +293,7 @@ void register_exec_kinds(Registry& r) {
   stack.inputs = {layers};
   stack.output = as_port(0);
   r.add_kind(std::move(stack));
-  NodeKind ids_shared = pointwise("t.ids_shared", {f32("colour", 3)}, Reuse::Shared);
+  NodeKind ids_shared = pointwise("t.ids_shared", {f32("colour", 3)}, shared);
   ids_shared.ids = true;
   r.add_kind(std::move(ids_shared));
   NodeKind ids_offset = pointwise("t.ids_offset", {f32("amount")});
@@ -320,7 +320,7 @@ void register_exec_kinds(Registry& r) {
 void register_exec(Registry& r, const ExecOptions& o) {
   register_test_forms(r, o.lies_as_inputs);
   register_test_kinds(r);
-  register_exec_kinds(r);
+  register_exec_kinds(r, o.lies_as_inputs ? Reuse::Frame : Reuse::Shared);  // no such product is kept
   if (o.tuning) register_graph_tuning(r);
   // Every implementation registered here goes through `wrap` first.
   const auto add = [&](Registry& into, Implementation i) {

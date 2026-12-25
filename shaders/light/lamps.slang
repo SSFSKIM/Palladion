@@ -297,7 +297,7 @@ interface ILobeTable {
 };
 struct LobeTableAt : ILobeTable {
     uint4* cells;
-    uint4 cell(uint index) { return cells[index]; }
+    [ForceInline] uint4 cell(uint index) { return cells[index]; }  // or Slang breaks off on a Metal module that inlines the rest
 };
 static const uint kLobeCells = 32u;
 static const float kLobeRange = 2.5;
@@ -380,6 +380,9 @@ float3 parallelogramFlux(float3 c, float3 x, float3 y) {
 // The same for one that the horizon of `n` cuts; h holds the heights of c, x and y above it. What lies below is cut away
 // exactly: an edge keeps its plane and loses angle, and one more edge runs along the horizon from where the outline goes
 // down to where it comes up.
+#ifdef PER_PIXEL  // a view's tile fragments, where a call is a cost (view3d/tile_draw.slang)
+PER_PIXEL
+#endif
 float3 parallelogramFluxCut(float3 c, float3 x, float3 y, float3 h, float3 n) {
     float3 xy = cross(x, y), cx = cross(c, x), cy = cross(c, y);
     const float3 e[4] = { xy + cx, xy + cy, xy - cx, xy - cy };
