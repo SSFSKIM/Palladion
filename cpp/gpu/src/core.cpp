@@ -6717,6 +6717,9 @@ DeviceImpl::DeviceImpl(std::unique_ptr<BackendImpl> b, const DeviceOptions& o, D
     // A mutated device keeps to its own memory unless it is the queue's that it mutates: a full dependency before each
     // graph would hide what the others drop.
     const bool asIs = !opts_.poison && !opts_.guard && (opts_.mutation == Mutation::None || opts_.mutation == Mutation::QueueMemory);
+    // Trial, never to land: PALLADION_GPU_QUEUE_MEMORY=0 or 1, PALLADION_GPU_QUEUE_CHUNKS=1..4.
+    if (const char* v = std::getenv("PALLADION_GPU_QUEUE_MEMORY"); v && *v && !opts_.queueMemory) opts_.queueMemory = *v != '0';
+    if (const char* v = std::getenv("PALLADION_GPU_QUEUE_CHUNKS"); v && *v) opts_.queueChunks = uint32_t(std::atoi(v));
     queueTurns_ = std::clamp(opts_.queueChunks, 1u, DeviceOptions::kMostQueueChunks);
     queueOn_ = asIs && opts_.queueMemory.value_or(api_ == Api::Vulkan && !backend_->runsNoKernel());
     window_.resize(completions::kWindow);
