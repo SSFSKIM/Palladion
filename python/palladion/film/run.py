@@ -51,7 +51,7 @@ INSIDE = R.FILM_SHOT  # in the environment of a film's scenes: a film there is r
 
 def _environment(film: Film) -> dict[str, str]:
     """Of a scene's own process."""
-    return {**os.environ, INSIDE: "1", R.FILM_LOOK: film.look or ""}
+    return {**os.environ, INSIDE: "1", R.FILM_LOOK: film.look or "", R.FILM_LIGHT: film.light or ""}
 
 
 def _say(text: str) -> None:
@@ -96,6 +96,7 @@ def pick(film: Film, flags: argparse.Namespace, argv: list[str] | None, script):
     core = getattr(scene, "core", scene)
     if core.look is None:
         core.look = film.look
+    core.film_light = film.light
     return scene
 
 
@@ -614,7 +615,7 @@ def run_film(film: Film, argv: list[str] | None, script) -> int:
     runner = Runner(out=out, stem=stem, project=R._project_root(script_path.parent),
                     shutter=(flags.shutter_angle, flags.shutter_steps), look=flags.look or "")
     runner.report.update({"script": script_path.name, "preset": flags.preset, "size": list(size), "look": runner.look,
-                          "film_look": film.look or "",
+                          "film_look": film.look or "", "film_light": film.light or "",
                           "shots": []})
     ahead = None
     try:

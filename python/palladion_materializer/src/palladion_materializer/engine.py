@@ -198,7 +198,7 @@ def film_scenes(script: Path, out: Path) -> list[FilmScene]:
         report = json.loads((out / "report.json").read_text())
     except FileNotFoundError:
         return []
-    look = {"PALLADION_FILM_LOOK": report.get("film_look", "")}
+    look = {"PALLADION_FILM_LOOK": report.get("film_look", ""), "PALLADION_FILM_LIGHT": report.get("film_light", "")}
     scenes = {}
     for shot in report.get("shots") or []:
         name = Path(shot["report"]).parent.name

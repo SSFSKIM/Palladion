@@ -121,7 +121,8 @@ class Scene:
         if fill_light not in (None, 0):
             raise TypeError(f"Scene(fill_light={fill_light!r}): fill_light=0 leaves out the fill that a scene with a lamp gets; state one "
                             'of your own as a Light(kind="fill", color=...)')
-        self.light = lighting.light(light)  # a set of `default_light`'s, or None: the film's, else what `default_lamps` finds
+        self.light = lighting.light(light)  # a set of `default_light`'s, or None: what `default_lamps` finds
+        self.film_light: str | None = None  # its film's, which it has where it states neither that nor a lamp
         self.clean = False  # whether it is mathematics on a bare page, whose light is even
         self.fill_light = fill_light  # None: `lighting.DEFAULT_FILL`'s, where a lamp and nothing from all round is stated
         self.default_lights = bool(default_lights)  # `lighting.default_lamps` where no Light is stated
@@ -439,7 +440,7 @@ class Scene:
         camera = None if self.default_camera is None else self.default_camera(order)
         if camera is not None:
             order.append((camera, 0))
-        lamps = lighting.default_lamps(order, self.fill_light, self._when(), self.light, self.clean) if self.default_lights else []
+        lamps = lighting.default_lamps(order, self.fill_light, self._when(), self.light, self.film_light, self.clean) if self.default_lights else []
         return lamps if camera is None else [camera, *lamps]
 
     def _when(self) -> Callable:
@@ -479,7 +480,7 @@ class Scene:
     _RESTORED = ("timeline", "background", "frame_size", "_intervals", "_grouped", "_constraints", "_cues",
                  "_blobs", "_narrations", "_generated", "_sounds", "_layout_poses", "_view_group", "effects",
                  "_default_lamps", "_fills")
-    _FIXED = ("_frame", "_frame_rate", "root", "default_lights", "look", "light", "clean", "fill_light", "default_camera", "_compiling", "_saved", "_broken")
+    _FIXED = ("_frame", "_frame_rate", "root", "default_lights", "look", "light", "film_light", "clean", "fill_light", "default_camera", "_compiling", "_saved", "_broken")
 
     @contextlib.contextmanager
     def compiling(self, also=(), *, last: bool = False):

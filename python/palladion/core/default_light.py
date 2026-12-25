@@ -57,19 +57,19 @@ class Set:
 SETS = {
     # One strong warm lamp from the side, which shows form, and a cool edge from behind, wide, so that the second shadow that it
     # throws towards the camera is too soft to be seen.
-    "day": Set((Far("key", -65, 30, 6.0, (1.0, .88, .72), .3), Far("rim", 140, 22, 1.5, (.55, .72, 1.0), .4)),
+    "day": Set((Far("main", -65, 30, 6.0, (1.0, .88, .72), .3), Far("edge", 140, 22, 1.5, (.55, .72, 1.0), .4)),
                least=(.2, (.80, .87, 1.0))),
     # Even and nearly white, for colours that are read: the main lamp high behind the subject, an edge from the other side and a
     # soft light beside the camera.
-    "clean": Set((Far("key", -141, 57, 4.0, (1.0, .94, .86), .61),
-                  Far("rim", 110, 20, 1.7, (.50, .70, 1.0), .42, casts=False),
+    "clean": Set((Far("main", -141, 57, 4.0, (1.0, .94, .86), .61),
+                  Far("edge", 110, 20, 1.7, (.50, .70, 1.0), .42, casts=False),
                   Far("fill", 15, -8, 1.0, (.70, .78, 1.0), .46, casts=False, of_camera=True)),
                  least=(.2, (.92, .95, 1.0)), sent=False),
-    "evening": Set((Far("key", -50, 18, 6.0, (1.0, .62, .33), .02), Far("rim", 150, 22, .95, (.50, .60, 1.0), .4)),
+    "evening": Set((Far("main", -50, 18, 6.0, (1.0, .62, .33), .02), Far("edge", 150, 22, .95, (.50, .60, 1.0), .4)),
                    sky=(.5, (.36, .52, .95), (.85, .62, .60), (.28, .22, .20))),
-    "backlit": Set((Far("key", 160, 26, 5.5, (1.0, .80, .58), .15), Far("front", -60, 24, .9, (.82, .90, 1.0), .3, casts=False)),
+    "backlit": Set((Far("main", 160, 26, 5.5, (1.0, .80, .58), .15), Far("front", -60, 24, .9, (.82, .90, 1.0), .3, casts=False)),
                    least=(.12, (.90, .94, 1.0))),
-    "night": Set((Far("key", -150, 30, 2.6, (.50, .68, 1.0), .06), Far("lamp", 70, 14, .9, (1.0, .62, .30), .2)),
+    "night": Set((Far("main", -150, 30, 2.6, (.50, .68, 1.0), .06), Far("lamp", 70, 14, .9, (1.0, .62, .30), .2)),
                  least=(.1, (.50, .65, 1.0))),
 }
 # What each looks like, for who asks for another.
