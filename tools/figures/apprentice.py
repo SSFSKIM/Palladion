@@ -33,8 +33,8 @@ A = F.act({
     (2.7, 3.7): {"brows": {"sad": .85}, "mouth": {"frown": .4}, "mouthLeft": 0, "breath": .45},                   # doubt
     3.92: {"gaze": {"at": ASIDE, "head": .25}, "head": {"nod": .86, "turn": -.10, "tilt": .03}},
     4.55: {"eyes": {"wide": .1}},                                                                                # it ticks
-    4.80: {"gaze": {"at": CLOCK, "head": .3}, "head": {"nod": .77, "turn": -.24, "tilt": .10}, "eyes": {"wide": .45}},
-    5.20: {"brows": {"up": .9}, "mouth": {"oh": .35}, "breath": 1.15},
+    4.80: {"gaze": {"at": CLOCK, "head": .3}, "head": {"nod": .77, "turn": -.24, "tilt": .10}, "eyes": {"wide": .8}},
+    5.20: {"brows": {"up": .9}, "mouth": {"oh": .5}, "breath": 1.15},
     (5.5, 7.3): {"brows": {"up": .3, "sad": .15}, "mouthSmileLeft": .85, "mouth": {"oh": .05}, "breath": .1},
     (5.9, 7.5): {"mouthSmileRight": .68, "eyes": {"smile": .6}, "head": {"tilt": .28}},
 }, blinks=(2.56, 6.42, 8.2), alive=.6, seconds=9)
