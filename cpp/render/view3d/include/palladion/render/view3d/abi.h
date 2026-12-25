@@ -113,7 +113,7 @@ struct SortCards {
   std::uint64_t shaded, bins, runs;
   std::uint32_t card, product;
   std::uint32_t x0, y0, x1, y1;
-  std::uint32_t x, y, across, pad;
+  std::uint32_t x, y, across, apart;
 };
 static_assert(sizeof(SortCards) == 64);
 inline constexpr std::uint32_t kRunTiles = 16;  // the most tiles of one run

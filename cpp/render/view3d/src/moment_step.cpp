@@ -33,6 +33,8 @@ struct BinPush {
 };
 static_assert(sizeof(BinPush) == shaders::push::card_moments::bin::size);
 static_assert(sizeof(RankPush) == shaders::push::card_moments::g::size);
+static_assert(sizeof(GivenRankPush) == shaders::push::card_moments::given::size);
+static_assert(sizeof(GivenUnderPush) == shaders::push::card_moments::below::size);
 static_assert(sizeof(LightPush) == shaders::push::card_moments::l::size);
 
 U words(const CardPictures& p) { return p.tiles ? U(p.cards.size() + 31) / 32 : 0; }
@@ -80,6 +82,29 @@ void sizes(const CardPictures& p, const Shape& s, U base, graph::Sizes& to) {
   to.slots[base + Spans] = Bytes(2) * s.tiles() * 4 * sizeof(U);
   for (U t : {Ranks, Front, Ranks1, Front1, RanksUnder}) to.extents[base + t] = {s.room_width, s.room_height};
   for (U v = 0; v < 3; ++v) to.extents[base + behind(v)] = {leans(p) ? s.room_width : 1, leans(p) ? s.room_height : 1};
+}
+
+std::array<Bytes, 4> asks_bytes(const CardPictures& p, const Shape& s) {
+  graph::Sizes all;
+  sizes(p, s, 0, all);
+  std::array<Bytes, 4> to{};
+  for (std::size_t i = 0; i < to.size(); ++i) to[i] = all.slots[kAsks[i]];
+  return to;
+}
+
+std::vector<Bytes> products(const CardPictures& p, const shutter_step::Named& by, U port) {
+  const auto& list = by.c.nodes.front()->inputs[port];
+  const auto product = [&](std::size_t i) {
+    std::size_t same = 0;
+    while (list[same].node != list[i].node) ++same;
+    return by.address(graph::SlotRef::input(port, std::int32_t(same)));
+  };
+  std::vector<Bytes> to;
+  const std::size_t kept = p.layers.names.size();
+  for (std::size_t i = 0; i < kept; ++i) to.push_back(product(i));
+  if (p.drawn)
+    for (const auto& drawn : p.drawn->laid()) to.push_back(product(kept + drawn.maker) + drawn.first);
+  return to;
 }
 
 void upload(const CardPictures& p, const Shape& s, std::span<std::byte> to) {
@@ -139,9 +164,9 @@ void upload(const CardPictures& p, const Shape& s, std::span<std::byte> to) {
 }
 
 std::vector<std::shared_ptr<const gpu::ShaderModule>> modules() { return {shaders::addresses(), shaders::card_moments()}; }
-std::vector<gpu::ComputePipelineDesc> pipelines() {
+std::vector<gpu::ComputePipelineDesc> pipelines(bool given) {
   std::vector<gpu::ComputePipelineDesc> out{id_step::addresses_pipeline()};
-  for (const auto& [entry, label] : {std::pair{"csCardBins", "cards.bins"}, {"csCardRanks", "cards.ranks"}, {"csCardRanksUnder", "cards.ranks.under"}, {"csCardLight", "cards.light"}})
+  for (const auto& [entry, label] : {std::pair{"csCardBins", "cards.bins"}, {given ? "csCardRanksGiven" : "csCardRanks", "cards.ranks"}, {given ? "csCardRanksUnderGiven" : "csCardRanksUnder", "cards.ranks.under"}, {"csCardLight", "cards.light"}})
     out.push_back(gpu::ComputePipelineDesc{shaders::card_moments(), entry, std::string("shutter.") + label});
   return out;
 }

@@ -32,7 +32,7 @@ pld_gpu_shader_library(pld_loop_finish_shaders NAMESPACE palladion::render::loop
 
 # What bloom and halation start from in a frame with 3D, from the composite's own views (cpp/render/view3d's glow.h).
 pld_gpu_shader_library(pld_loop_light_shaders NAMESPACE palladion::render::loop::shaders NO_CONTRACT SOURCES finish_light.slang
-  INCLUDES "${CMAKE_SOURCE_DIR}/shaders/common" "${CMAKE_SOURCE_DIR}/shaders/tier1")
+  INCLUDES "${CMAKE_SOURCE_DIR}/shaders/common" "${CMAKE_SOURCE_DIR}/shaders/tier1" "${CMAKE_SOURCE_DIR}/shaders/coverage2d")
 
 # A frame's light before a look and how far away it stands, for `--measure-exposure` (cpp/render/view3d's meter.h).
 pld_gpu_shader_library(pld_loop_meter_shaders NAMESPACE palladion::render::loop::shaders NO_CONTRACT SOURCES meter.slang meter_distance.slang

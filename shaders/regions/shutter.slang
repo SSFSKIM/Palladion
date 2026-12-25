@@ -184,7 +184,7 @@ Cards* cardsOf() { return cardsRef()->cards; }
 uint tileCount() { return g.p->tiles.x * g.p->tiles.y; }
 uint slotOf(uint view, uint layer, uint whole, uint tile) { return ((layer * 2u + view) * 2u + whole) * tileCount() + tile; }
 
-#ifndef GIVEN
+#ifndef MOTION
 // ---- the cards' part of a tile
 // The ranks (moment_cards.slang) of all that a tile's reads can meet in the views, the least and the most of them; and of the
 // cards that lean those behind something of it, and those behind all.
@@ -469,6 +469,12 @@ void pixelOf(ViewRef r, int3 on, bool whole, out float4 c, out float3 d) {
 bool listed(ViewRef r, uint2 xy) { return r.layered != 0u && r.near1.Load(int3(xy, 0)).y != 0.0; }
 #else
 bool listed(ViewRef r, uint2 xy) { return (g.p->flags & LAYERED) != 0u && r.near1.Load(int3(xy, 0)).y != 0.0; }
+#endif
+// Whether its light is kept with what is transparent there alone: at the edge of something solid before that, in a given view.
+#ifdef GIVEN
+bool wholeThere(ViewRef r, int3 on) { return r.layered != 0u && r.near1.Load(on).x == kNone; }
+#else
+bool wholeThere(ViewRef r, int3 on) { return false; }
 #endif
 void lightOf<let glass : bool>(ViewRef r, float2 at, out float4 c, out float3 d) {
     const Cubic q = cubicAt(at);
@@ -832,11 +838,7 @@ void lightUnder(ViewRef r, float2 at, Over over, Layer layer, float near, out fl
         const int3 on = texel(q, j);
         float4 a;
         float3 b;
-        bool whole = over == Over.Whole && listed(r, uint2(on.xy));
-#ifdef GIVEN
-        whole = whole || (r.layered != 0u && r.near1.Load(on).x == kNone);
-#endif
-        pixelOf(r, on, whole, a, b);
+        pixelOf(r, on, wholeThere(r, on) || (over == Over.Whole && listed(r, uint2(on.xy))), a, b);
         apart(a, b);
         bool covered = over == Over.Found && solidNear(r, on) <= near;
         if (over == Over.Own) {
@@ -856,7 +858,7 @@ void lightUnder(ViewRef r, float2 at, Over over, Layer layer, float near, out fl
     }
     close<true>(sum, c, d);
 }
-#if defined(GIVEN) || defined(BARE)  // such a frame's cards are all in its views; and no tile that has some is bare
+#if defined(MOTION) || defined(BARE)  // no tile that has some is bare
 static const bool kCards = false;
 Samples samplesAmong(uint2 xy, uint tile) { return samplesOf<false>(xy); }
 #else
@@ -921,6 +923,10 @@ Samples samplesAmong(uint2 xy, uint tile) {
     const ViewRef r = g.views[0];
     Samples to;
     float2 sheet = float2(0);
+#ifdef GIVEN
+    if (r.layered != 0u) sheet = r.near1.Load(int3(xy, 0));
+    to = samplesOf<true>(xy);
+#else
     if ((g.p->flags & LAYERED) != 0u) sheet = r.near1.Load(int3(xy, 0));
     if (overlays() < 2u && sheet.y != 0.0) {
         float4 ow;
@@ -929,6 +935,7 @@ Samples samplesAmong(uint2 xy, uint tile) {
         for (uint j = 0; j < 4u; ++j) to.ow[j] = ow, to.s[j] = s;
     } else if (overlays() < 2u) to = samplesOf<false>(xy);
     else to = samplesOf<true>(xy);
+#endif
     const DescriptorHandle<Texture2DMS<float>> depth = cardsRef()->depth;
     CardsTo cards = CardsTo();
     const float near = sheet.x;
@@ -938,8 +945,8 @@ Samples samplesAmong(uint2 xy, uint tile) {
     uint rank[4];
     for (uint j = 0; j < 4u; ++j) {
         rank[j] = places.until;
-        if (loadMS(r.raster, int2(xy), int(j)).w != 0.0) {
-            const float z = loadMS(depth, int2(xy), int(j));
+        const float z = loadMS(depth, int2(xy), int(j));
+        if (z > 0.0) {
             rank[j] = places.of(cardRank(all_, 0u, z), cardsBehind(all_, 0u, float2(xy), z), 0.5);
         }
         cards.ask(rank[j]);
@@ -955,12 +962,8 @@ Samples samplesAmong(uint2 xy, uint tile) {
         if ((g.flags & DISPLAY_GLASS) != 0u) display = r.display.Load(int3(xy, 0));
         layer = layerOf(r.glass.Load(int3(xy, 0)), display);
     }
+    if (between) to = samplesOf<false>(xy);
     for (uint j = 0; j < 4u; ++j) {
-        if (between) {
-            const float4 c = loadMS(r.raster, int2(xy), int(j));
-            to.ow[j] = c.w > 0.0 ? float4(0, 0, 0, 1) : float4(c.xyz, 0);
-            to.s[j] = c.w > 0.0 ? c.xyz : float3(0);
-        }
         cardsBefore(cards, between ? rank[j] : min(rank[j], glass), 1.0, between, glass, layer, to.ow[j], to.s[j]);
     }
     return to;
@@ -1367,15 +1370,6 @@ void csHidden(uint3 id : SV_DispatchThreadID) { shadeListed<GENERAL, true>(g.cou
 void csHiddenGlass(uint3 id : SV_DispatchThreadID) { shadeListed<GLASS, true>(g.counts, id.x); }
 #endif
 [shader("compute")]
-[numthreads(16, 16, 1)]
-void csCovered(uint3 gid : SV_GroupID, uint3 lid : SV_GroupThreadID, uint i : SV_GroupIndex) { shadeTile<COVERED>(gid, lid, i); }
-[shader("compute")]
-[numthreads(16, 16, 1)]
-void csAmong(uint3 gid : SV_GroupID, uint3 lid : SV_GroupThreadID, uint i : SV_GroupIndex) { shadeTile<AMONG_CARDS>(gid, lid, i); }
-[shader("compute")]
-[numthreads(16, 16, 1)]
-void csAmongStill(uint3 gid : SV_GroupID, uint3 lid : SV_GroupThreadID, uint i : SV_GroupIndex) { shadeTile<AMONG_STILL>(gid, lid, i); }
-[shader("compute")]
 [numthreads(256, 1, 1)]
 void csHiddenCards(uint3 id : SV_DispatchThreadID) { shadeListed<AMONG_CARDS, true>(g.counts, id.x); }
 // In a frame of several overlays every such pixel is made as one where they differ, which gives the same where they don't.
@@ -1387,10 +1381,19 @@ void csHiddenOverCards(uint3 id : SV_DispatchThreadID) {
     const uint2 xy = uint2(at & 0xffffu, at >> 16u);
     shadeOver<AMONG_CARDS, true>(xy.y / kTile * g.p->tiles.x + xy.x / kTile, xy);
 }
+#endif
+[shader("compute")]
+[numthreads(16, 16, 1)]
+void csCovered(uint3 gid : SV_GroupID, uint3 lid : SV_GroupThreadID, uint i : SV_GroupIndex) { shadeTile<COVERED>(gid, lid, i); }
+[shader("compute")]
+[numthreads(16, 16, 1)]
+void csAmong(uint3 gid : SV_GroupID, uint3 lid : SV_GroupThreadID, uint i : SV_GroupIndex) { shadeTile<AMONG_CARDS>(gid, lid, i); }
+[shader("compute")]
+[numthreads(16, 16, 1)]
+void csAmongStill(uint3 gid : SV_GroupID, uint3 lid : SV_GroupThreadID, uint i : SV_GroupIndex) { shadeTile<AMONG_STILL>(gid, lid, i); }
 [shader("compute")]
 [numthreads(256, 1, 1)]
 void csOverCards(uint3 id : SV_DispatchThreadID) { shadeListed<AMONG_CARDS, false>(g.varied, id.x); }
-#endif
 #ifndef UPRIGHT
 [shader("compute")]
 [numthreads(256, 1, 1)]

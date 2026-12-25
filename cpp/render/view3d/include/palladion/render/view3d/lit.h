@@ -87,9 +87,9 @@ enum MaterialsComponent : std::uint32_t { MaterialsFirst, MaterialsRest };
 
 /// The kinds and their forms; after register_surfaces_kind.
 void register_lit_kind(graph::Registry&);
-/// Their implementations, for Vulkan alone, as register_view3d's.
-void register_lit(graph::Registry&, ViewStorage storage = ViewStorage::Stored, TileResolve tiles = TileResolve::PerFrame);
+/// Their implementations, for Vulkan alone, as register_view3d's; with `cards` those that take cards read as pictures too.
+void register_lit(graph::Registry&, ViewStorage storage = ViewStorage::Stored, TileResolve tiles = TileResolve::PerFrame, bool cards = false);
 /// Those of kMaterialLit and kWideMaterialLit, for a registry of a package that has such a shader.
-void register_material_lit(graph::Registry&, ViewStorage storage = ViewStorage::Stored, TileResolve tiles = TileResolve::PerFrame);
+void register_material_lit(graph::Registry&, ViewStorage storage = ViewStorage::Stored, TileResolve tiles = TileResolve::PerFrame, bool cards = false);
 
 }  // namespace palladion::render::view3d

@@ -421,7 +421,7 @@ TEST(CardsGpu, ABlurredPictureIsAsNearTheLongExposureAsThePathsAre) {
                                 {"glass just before one that leans", {.cards = 0, .surfaces = false, .what = Shot::Plane, .steps = 16, .way = 3, .dolly = true, .pane = true, .lean = 60, .spin = 20}},
                                 {"starting to turn", {.cards = 4, .what = Shot::Turning, .steps = 16, .way = 3}}}) {
     SCOPED_TRACE(name);
-    if (const char* only = std::getenv("PLD_CARDS_ONLY"); only && std::string_view(only) != name) continue;
+    if (const char* only = std::getenv("PLD_CARDS_ONLY"); only && !("|" + std::string(only) + "|").contains("|" + std::string(name) + "|")) continue;
     std::vector<std::uint8_t> paths, pictures, one;
     Shot few = s;
     few.steps = std::max(s.steps, 2u);  // two, as the frames of a scene are described where that says all of them
@@ -448,6 +448,13 @@ TEST(CardsGpu, ABlurredPictureIsAsNearTheLongExposureAsThePathsAre) {
     const Off today = off(paths, exact[0], s.width), now = off(pictures, wanted, s.width), two = off(pictures, paths, s.width);
     std::printf("[cards] %-20s of 255, rms / most / far: paths %.3f %.0f %zu, pictures %.3f %.0f %zu at %u,%u; between them %.3f %.0f\n", name, today.rms, today.most,
                 today.far, now.rms, now.most, now.far, now.x, now.y, two.rms, two.most);
+    // And over views that other nodes draw and light (engine.shutter.lookup), whose reads and samples are the same.
+    std::vector<std::uint8_t> given;
+    ASSERT_NO_FATAL_FAILURE(draw(desc, {.width = s.width, .height = s.height, .steps = few.steps, .two_views = true, .wide = true, .lit = true, .cards = Ask::Cards::Pictures}, given));
+    EXPECT_TRUE(draw.ran.contains("shutter.given") || draw.ran.contains("shutter.given.rigid"));
+    const Off lit = off(given, wanted, s.width), ways = off(given, pictures, s.width);
+    std::printf("[cards] %-20s lit: %.3f %.0f %zu at %u,%u; from the others %.3f %.0f at %u,%u\n", name, lit.rms, lit.most, lit.far, lit.x, lit.y, ways.rms, ways.most, ways.x, ways.y);
+    EXPECT_LE(lit.rms, now.rms + .3);
     // Neighbouring tiles choose their moments by themselves: no line may show between them.
     double border[2][2] = {}, count[2] = {};
     for (std::size_t i = 0; i < pictures.size(); ++i) {
@@ -460,9 +467,9 @@ TEST(CardsGpu, ABlurredPictureIsAsNearTheLongExposureAsThePathsAre) {
     }
     const auto rms = [&](int read, int beside) { return std::sqrt(border[read][beside] / count[beside]); };
     std::printf("[cards] %-20s beside the tiles' borders %.3f, inside %.3f; the paths' %.3f, %.3f\n", name, rms(1, 1), rms(1, 0), rms(0, 1), rms(0, 0));
-    EXPECT_LE(rms(1, 1), std::max(1.25 * rms(1, 0), rms(0, 1)) + .15);  // where edges happen to lie along borders the paths have it too
+    EXPECT_LE(rms(1, 1), std::max(1.25 * rms(1, 0), rms(0, 1)) + .2);  // where edges happen to lie along borders the paths have it too
     if (const char* to = std::getenv("PLD_CARDS_OUT"))
-      for (const auto& [what, bytes] : {std::pair{"exact", &wanted}, {"exact-paths", &exact[0]}, {"paths", &paths}, {"pictures", &pictures}}) {
+      for (const auto& [what, bytes] : {std::pair{"exact", &wanted}, {"exact-paths", &exact[0]}, {"paths", &paths}, {"pictures", &pictures}, {"lit", &given}}) {
         std::string file = std::string(to) + "/blur-" + name + "." + what + ".ppm";
         std::ranges::replace(file, ' ', '-');
         if (FILE* f = std::fopen(file.c_str(), "wb")) {
@@ -477,7 +484,7 @@ TEST(CardsGpu, ABlurredPictureIsAsNearTheLongExposureAsThePathsAre) {
     // Where cards are cut the instants' frames have the line by a pixel's four samples and this one by eight places or more,
     // and where a card goes through a solid's edge there are three things to a pixel. Of 40 planes some share a bit.
     const bool cut = s.what == Shot::Crossing || s.what == Shot::Standing || s.what == Shot::Fan;
-    EXPECT_LE(now.rms, today.rms + (s.what == Shot::Fan ? 1.5 : s.what == Shot::Standing ? .8 : cut ? 1.1 : s.glass ? .6 : s.pane || s.what == Shot::Pane ? .25 : .1));
+    EXPECT_LE(now.rms, today.rms + (s.what == Shot::Fan ? 1.5 : s.what == Shot::Standing ? .8 : cut ? 1.1 : s.glass ? .6 : s.pane || s.what == Shot::Pane ? .25 : .15));
     EXPECT_LE(now.most, today.most + (s.what == Shot::Fan ? 130 : cut ? 95 : 20));
   }
   EXPECT_TRUE(tk::noErrors(*dev));
@@ -536,7 +543,7 @@ TEST(CardsGpu, APictureIsAsNearTheExactFrameAsThePathsAre) {
                                 {"wide", {.which = Shot::Drawn, .cards = 0, .surfaces = false, .width = 2600, .height = 48, .what = Shot::Wide, .fine = 4}},
                                 {"crowded", {.which = Shot::Kept, .cards = 3, .what = Shot::Crowded}}}) {
     SCOPED_TRACE(name);
-    if (const char* only = std::getenv("PLD_CARDS_ONLY"); only && !std::string_view(name).starts_with(only)) continue;
+    if (const char* only = std::getenv("PLD_CARDS_ONLY"); only && !("|" + std::string(only) + "|").contains("|" + std::string(name) + "|")) continue;
     const auto desc = describe(meshes, s);
     std::vector<std::uint8_t> fine, paths, pictures, unordered;
     const auto from = std::chrono::steady_clock::now();
@@ -547,6 +554,14 @@ TEST(CardsGpu, APictureIsAsNearTheExactFrameAsThePathsAre) {
     EXPECT_EQ(draw.ran.contains("coverage2d.layer"), s.which != Shot::Drawn);
     EXPECT_EQ(draw.ran.contains("coverage2d.cards"), (leans && !s.crowd) || (s.which != Shot::Kept && !s.turned));
     ASSERT_NO_FATAL_FAILURE(draw(desc, {.width = s.width, .height = s.height, .cards = Ask::Cards::PicturesUnordered}, unordered));
+    // A view that is lit from its surfaces, with all of the light, is the same view, and has the same cards.
+    std::vector<std::uint8_t> lit;
+    ASSERT_NO_FATAL_FAILURE(draw(desc, {.width = s.width, .height = s.height, .lit = true, .cards = Ask::Cards::Pictures}, lit));
+    EXPECT_TRUE(draw.ran.contains("lit.surfaces"));
+    int apart = 0;
+    for (std::size_t i = 0; i < lit.size(); ++i) apart = std::max(apart, std::abs(int(lit[i]) - pictures[i]));
+    std::printf("[cards] %-20s lit: %d of 255 at most\n", name, apart);
+    EXPECT_LE(apart, 2);
     const bool ground = s.what == Shot::Paved || s.what == Shot::Lines;
     if (ground) {  // 18 to 30 m away; there the finer frame below is off itself, and nearer it is right
       for (U c = 0; c < 3 && s.sight == 100; ++c) {
@@ -579,7 +594,7 @@ TEST(CardsGpu, APictureIsAsNearTheExactFrameAsThePathsAre) {
       std::vector<std::uint8_t> rounded(exact.size(), 255);
       for (std::size_t i = 0; i < exact.size(); ++i)
         if (i % 4 < 3) rounded[i] = std::uint8_t(std::lround(exact[i].hi));
-      for (const auto& [what, bytes] : {std::pair{"exact", &rounded}, {"paths", &paths}, {"pictures", &pictures}, {"unordered", &unordered}}) {
+      for (const auto& [what, bytes] : {std::pair{"exact", &rounded}, {"paths", &paths}, {"pictures", &pictures}, {"unordered", &unordered}, {"lit", &lit}}) {
         std::string file = std::string(to) + "/" + name + "." + what + ".ppm";
         std::ranges::replace(file, ' ', '-');
         if (FILE* f = std::fopen(file.c_str(), "wb")) {

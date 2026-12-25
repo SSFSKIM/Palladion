@@ -22,6 +22,7 @@ struct Box {
 struct Shot {
   std::vector<Box> boxes;
   bool overlay = false;
+  std::vector<Box> cards{};  // rectangles, which are read as pictures
 };
 
 // `times`: of the shutter.
@@ -42,6 +43,17 @@ std::shared_ptr<const scene::FrameDescription> frame(const Meshes& meshes, const
     d.material = {box.colour, 0, 1, {box.emits, box.emits, box.emits}};
     d.translucent = box.colour[3] < 1;
     b.draw3(d);
+  }
+  for (const Box& c : shot.cards) {
+    const float x = c.half[0], y = c.half[1];
+    scene::Draw2 d;
+    d.geometry = scene::GeometryRef::generated(scene::make_path32(std::vector<std::uint8_t>{0, 1, 1, 1, 4}, std::vector<scene::Vec2>{{-x, -y}, {x, -y}, {x, y}, {-x, y}}));
+    d.transform = {1, 0, 0, 1, 0, 0};
+    d.color = c.colour, d.opacity = 1;
+    std::vector<scene::Mat4> plane;
+    for (const float t : times) plane.push_back({1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, c.at[0] + c.way[0] * t, c.at[1] + c.way[1] * t, c.at[2] + c.way[2] * t, 1});
+    if (c.way == scene::Vec3{}) plane.resize(1);
+    b.card(std::move(plane), schema::RadiometricDomain::DisplayReferred, {d}, 0, true);
   }
   if (shot.overlay) b.overlay_step({scene::Draw2{}});
   return b.finish();
@@ -67,7 +79,7 @@ struct Drawer {
   std::vector<double> operator()(const Shot& shot, const std::vector<float>& times, const loop::Finish& f) {
     const bool two = times.size() > 1;
     const auto desc = frame(meshes, shot, times);
-    Ask ask{.width = kWidth, .height = kHeight, .steps = U(times.size()), .two_views = two, .wide = two, .lit = true};
+    Ask ask{.width = kWidth, .height = kHeight, .steps = U(times.size()), .two_views = two, .wide = two, .lit = true, .cards = shot.cards.empty() ? Ask::Cards::Paths : Ask::Cards::Pictures};
     ask.finish = [&](GraphBuilder& b, NodeRef light, const auto&, const std::optional<Seen>& seen) {
       std::optional<NodeRef> source;
       if (f.spreads()) {
@@ -130,7 +142,8 @@ constexpr scene::Vec4 kWhite{1, 1, 1, 1}, kBlack{0, 0, 0, 1};
 // Light goes with what it is of: the glow of a frame that moves is the mean of its moments'. A lamp that crosses the frame
 // before a wall and behind a post; one that comes in late in the shutter, from farther than a view's own half needs; a wide
 // one that goes away; what the overlay gives, which stands still over a wall that moves; a pane that stands still and glows
-// before one; and one that moves behind a still pane.
+// before one; and one that moves behind a still pane. Cards that are read as pictures are in no view: one hides a lamp in its
+// turn, whether that moves or not, one lets a part of it through, and one glows itself.
 TEST(GlowGpu, OfWhatMovesIsTheMeanOfItsMoments) {
   PLD_GPU_OPEN(dev, tk::options());
   if (dev->deviceClass() != gpu::DeviceClass::VulkanCore) GTEST_SKIP() << "registered for VulkanCore alone";
@@ -145,6 +158,9 @@ TEST(GlowGpu, OfWhatMovesIsTheMeanOfItsMoments) {
       {"an overlay over a wall that moves", {{wall}, true}},
       {"a pane that glows before a wall that moves", {{wall, {{1, .5f, 1}, {.8f, .5f, .05f}, {}, {1, .9f, .7f, .98f}}}}},
       {"a lamp behind a pane", {{{{-1.5f, .5f, 0}, {.4f, .4f, .15f}, {3, 0, 0}, kWhite}, {{0, .5f, 1}, {3, .8f, .05f}, {}, {.02f, .02f, .02f, .3f}}}}},
+      {"a card passes before a lamp that stands", {{{{0, .5f, 0}, {.5f, .5f, .1f}, {}, kWhite}}, false, {{{-2.5f, .5f, 1}, {1, 1.5f, 0}, {4, 0, 0}, kBlack}}}},
+      {"a lamp crosses behind a card that is seen through, and before another", {{{{-2.5f, .5f, 0}, {.4f, .4f, .15f}, {4, 0, 0}, kWhite}}, false, {{{0, .5f, 1}, {.8f, 1.5f, 0}, {}, {0, 0, 0, .5f}}, {{1, .5f, -1}, {3, 2, 0}, {.5f, 0, 0}, kBlack}}}},
+      {"a card that glows, partly behind a post", {{{{-1, 0, 1}, {.3f, 3, .1f}, {}, kBlack}}, false, {{{-2, .5f, 0}, {.8f, .5f, 0}, {3, 0, 0}, {1, .9f, .7f, 1}}}}},
   };
   for (const auto& [name, shot] : shots) {
     SCOPED_TRACE(name);

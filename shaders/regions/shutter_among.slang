@@ -5,7 +5,7 @@
 // layer, and what is solid under it, which about an edge is two things. They are found first, and then the pixel's cards
 // are gone through once, from the nearest, each at all of its moments. As cards mostly lie wholly before all of the views or
 // wholly behind it, that is nearly always one part, the light that the views would show without cards.
-#ifndef GIVEN  // such a frame's cards are all in its views
+#ifndef MOTION
 
 // Where a part lies among the pixel's cards. Where none leans that is the next one behind it, or `until` where there is none
 // that is seen. Where some do it is the part's rank with the bits of those that lean behind it, as the cards' order is that
@@ -185,9 +185,9 @@ void partsOf(Found found, uint v, CardPlaces places, out Parts to) {
         const int3 on = texel(q, j);
         const float w = weight(q, j);
         const bool about = innermost(j);
-        float4 a = r.ow.Load(on);
-        float3 b = float3(0);
-        if (!oneLight()) b = r.s.Load(on).xyz;
+        float4 a;
+        float3 b;
+        pixelOf(r, on, wholeThere(r, on), a, b);
         apart(a, b);
         Layer layer = found.layer;
         bool covered = found.over == Over.Found && solidNear(r, on) <= near;

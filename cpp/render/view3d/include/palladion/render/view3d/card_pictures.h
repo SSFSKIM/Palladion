@@ -1,6 +1,7 @@
 // The cards of a frame whose content the 3D view reads as pictures (docs/doperpowers/specs/2026-12-23-c12-card-pictures-design.md):
 // parts of kept layers (engine.layer2d), where each lies on the frame, and which of its tiles the frame can show.
 #pragma once
+#include <algorithm>
 #include <array>
 #include <cstdint>
 #include <functional>
@@ -82,6 +83,10 @@ struct CardPictures {
   std::vector<double> nearer;
   bool has(std::uint32_t card) const { return pictured.at(card); }
 };
+// Whether some card of the frame is none of `pictures`, which may be null: it is drawn from its paths.
+inline bool cards_in_views(const scene::Scene3& s, const CardPictures* pictures) {
+  return pictures ? std::ranges::find(pictures->pictured, false) != pictures->pictured.end() : !s.cards.empty();
+}
 
 // Those of the frame's cards that are of display-referred light, parallel to the picture or at any angle to it. Null: none.
 // An upright card whose content stands still for long enough (scene::Card::still) is read from kept parts, one that changes

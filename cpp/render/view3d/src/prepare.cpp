@@ -265,7 +265,7 @@ std::vector<uint32_t> pack_cards(PreparedView& p, const scene::Scene3& s, const 
         if (d.stroke) throw std::invalid_argument("cards require solid fills");
         if (only_as_picture({&d, 1}, card.content->groups))
           throw std::invalid_argument("only a card's picture has a gradient, an image or another paint, a soft edge, a blend mode or a group that shows as one, and here "
-                                      "the card is drawn from its paths: in a frame with lights, surfaces or an air that it takes part in, of a scene-referred card, on Metal, "
+                                      "the card is drawn from its paths: in a moving frame that is drawn step by step, as one with light or mist in its air is, of a scene-referred card, on Metal, "
                                       "or where the frame's cards have more on them than its pictures hold");
         for (float v : {d.color[0], d.color[1], d.color[2], d.color[3], d.opacity})
           if (!(v >= 0 && v <= 1)) throw std::invalid_argument("colour or opacity outside [0, 1]");
