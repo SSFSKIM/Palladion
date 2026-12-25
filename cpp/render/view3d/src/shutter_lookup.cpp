@@ -251,6 +251,7 @@ void upload(const CpuContext& c, const ShutterOptions& with, const Member& membe
   const Asked asked(*c.nodes.front(), member);
   const U steps = c.nodes.front()->params[Steps].u, width = f.width() + 2 * data.margin, height = f.height() + 2 * data.margin;
   Params p = params_of(c.frame, width, height, steps, with);
+  if (member.middle && asked.below) p.flags &= ~kFollows;  // as engine.shutter.need had it
   // The nearness kept is one over the distance, but where it is compared with a transparent layer's (kKept).
   if (asked.glass) p.flags |= kLayered;
   else p.far = 0;

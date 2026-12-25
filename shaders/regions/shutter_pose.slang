@@ -11,8 +11,8 @@
 // are is a constant here (VIEWS), and each one's instant a value (ViewRef's `time`): one, in the middle of the shutter, is enough.
 //
 // Behind a view's nearest surfaces there may be the next ones, drawn from the same moment (UNDER; engine.surfaces.behind.wide):
-// read as one more view, that is asked where something stands in the way, in the tiles that csNeed opened. What bends isn't
-// found there.
+// a view of its own after the whole ones, that is asked where something stands in the way (searchBehind). It is drawn in the
+// tiles that csNeed opened. What bends isn't found there.
 static const uint VIEWS = 1u, kBehind = VIEWS;
 // What a view has for this beside its ViewRef; csRefs writes both. Of the layer behind there are no `ways`.
 struct PosedRef {
@@ -119,7 +119,11 @@ Found search<let layer : uint>(uint k, uint slot, float2 x, float t, inout Last 
     for (uint m = 0; m < n; ++m) {
         if (best.any && best.depth >= list->near[m]) break;  // the rest are farther
         const uint set = list->set[m];
-        if (set == kNothing) continue;
+        if (set == kNothing) {
+            // Where the view has something, that may hide more than the background.
+            if (layer == 0u && !best.any && (g.flags & UNDER) != 0u) hider = max(hider, shownAt<0>(r, q, int2(floor(x))).z);
+            continue;
+        }
         Found f = { x, -1.0, 0.0, set, false };
         if (posesIn(set) == 1u) {
             const Shown s = shownAt<layer>(r, q, int2(floor(x)));
@@ -128,8 +132,6 @@ Found search<let layer : uint>(uint k, uint slot, float2 x, float t, inout Last 
             f.depth = s.z;
             // Another thing in front of it here hides it, if it goes on behind that; the list knows only that it is about.
             if (!f.any && s.z > list->z[m]) hider = max(hider, s.z);
-        } else if (bends(set) && q.ways == nullptr) {
-            hider = 1.0;
         } else if (bends(set)) {
             const float2 from = unpacked(asuint(list->z[m]));
             const float by = beforeOrAfter(r, t);
@@ -248,7 +250,8 @@ void lightOfThing<let glass : bool>(uint k, Found f, Over over, Layer layer, flo
     for (uint j = 0; j < 16u; ++j) {
         const int3 on = texel(q, j);
         const Shown s = shownAt<0>(r, p, on.xy);
-        if (s.set != f.set && s.z > f.z * 1.01) { others = true; continue; }
+        // Nor, in the layer behind, those that have nothing.
+        if (s.set != f.set && (s.z > f.z * 1.01 || (k == kBehind && s.set == kNothing))) { others = true; continue; }
         float4 a;
         float3 b;
         pixelOf(r, on, false, a, b);
@@ -280,9 +283,9 @@ void lightOfThing<let glass : bool>(uint k, Found f, Over over, Layer layer, flo
     else if (weights > 1e-3) { c = own / weights; d = ownS / weights; }
     else { c = most; d = mostS; }
 }
-struct Starts { float2 here; Last solid, glassy, behind; };
+struct Starts { float2 here; Last solid, glassy; };
 Starts startsOf<let kind : uint>(uint k, uint tile, uint2 xy) {
-    Starts from = { float2(0.0), none(), none(), none() };
+    Starts from = { float2(0.0), none(), none() };
     const float2 at = float2(xy) + 0.5;
     if ((g.kinds[tile] & kOne) != 0u) from.here = kind == ALONG_GLASS || kind == GLASS ? oneMotion<1>(tile, at) : oneMotion<0>(tile, at);
     return from;
@@ -306,15 +309,47 @@ Found searchAll<let layer : uint>(inout uint k, uint tile, float2 x, float t, in
     }
     return f;
 }
-// What the view hides, in the layer behind it. True where that tells, and be it that nothing is there.
-bool searchBehind(uint k, uint tile, float2 x, float t, inout Last last, inout Found f, inout uint seen) {
-    if ((g.flags & UNDER) == 0u || (g.kinds[tile] & kSecond) == 0u) return false;
-    float hider;
-    const Found there = search<0>(kBehind, slotOf(k, 0, 0, tile), x, t, last, hider);
-    if (!there.any) return hider == 0.0;
-    f = there;
-    seen = kBehind;
-    return true;
+// What the view hides, in the layer behind it. Of that no list tells, so each thing listed says where to look first, and from
+// there on what the layer has at a place says by its own pose where it is seen. True where the layer tells, and be it that
+// nothing is there.
+bool searchBehind(uint slot, float2 x, float t, inout Found f, inout uint seen) {
+    if ((g.flags & UNDER) == 0u) return false;
+    const ViewRef r = g.views[kBehind];
+    const PosedRef q = posedOf(kBehind);
+    Things* list = (Things*)g.lists + slot;
+    PoseRows* rows = rowsOf(q.posed);
+    bool told = false;
+    const uint n = min(list->n & 0xffu, kMost);
+    for (uint m = 0; m <= n; ++m) {  // and the place itself, for what holds still
+        const uint first = m < n ? list->set[m] : kNothing;
+        const bool goesOn = posesIn(first) > 1u && !bends(first);
+        if (!goesOn && m < n) continue;
+        float2 at = x;
+        if (goesOn) at = comes(poseAt(rows, first, t), x, list->z[m]);
+        for (uint i = 0; i < 6u; ++i) {
+            if (!inside(at)) break;
+            const uint2 tile = uint2(at) / kTile;
+            if ((g.kinds[tile.y * g.p->tiles.x + tile.x] & kSecond) == 0u) break;  // not drawn there
+            const Shown s = shownAt<0>(r, q, int2(floor(at)));
+            if (bends(s.set)) break;
+            if (s.set == kNothing) { told = true; break; }
+            const bool rests = posesIn(s.set) == 1u;
+            PoseRows pose;
+            if (!rests) pose = poseAt(rows, s.set, t);
+            const float2 to = rests ? x : comes(pose, x, s.z);
+            const bool there = all(abs(to - at) < 0.75);
+            at = to;
+            if (!there) continue;
+            told = true;
+            const float depth = rests ? s.z : goes(pose, to, s.z).z;
+            if (!f.any || depth > f.depth) {
+                f = { to, depth, s.z, s.set, true };
+                seen = kBehind;
+            }
+            break;
+        }
+    }
+    return told;
 }
 // A pixel's light at the moment t. Always true: what no view shows comes from beside it.
 bool lightAt<let kind : uint, let again : bool>(uint k, uint tile, uint2 xy, float2 at, float t, inout Starts starts, inout bool moved, out float4 c, out float3 d) {
@@ -331,7 +366,7 @@ bool lightAt<let kind : uint, let again : bool>(uint k, uint tile, uint2 xy, flo
     float hider;
     uint seen = k;
     Found hit = searchAll<0>(seen, tile, at, t, starts.solid, hider);
-    if (!hit.any && hider > 0.0 && !searchBehind(k, tile, at, t, starts.behind, hit, seen)) hit = beside(k, slotOf(k, 0, 0, tile), at, t);
+    if (!hit.any && hider > 0.0 && !searchBehind(slotOf(k, 0, 0, tile), at, t, hit, seen)) hit = beside(k, slotOf(k, 0, 0, tile), at, t);
     if (hit.any) moved = moved || any(abs(hit.at - at) > kStill);
     else moved = moved || shownAt<0>(r, posedOf(k), int2(floor(at))).set != kNothing;
     Over over = Over.Nothing;
