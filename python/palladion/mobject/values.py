@@ -82,6 +82,8 @@ class Vector(np.ndarray):
     points (a path's control points). A concrete read of the whole (`float()`, `int()`,
     `bool()`, an index) obeys root I1's guards (`guards.py`)."""
 
+    __hash__ = object.__hash__  # a key by what it is and not by its numbers: `scene.camera.labels({town: "Seoul"})`
+
     def __new__(cls, components):
         a = np.empty(len(components), dtype=object)
         a[:] = [fold(c) for c in components]

@@ -10,13 +10,16 @@ import numpy as np
 
 from palladion import files
 from palladion.core import Group, ImagePaint, PaintUse, Surface
+from palladion.core.bodies import all_bound
 from palladion.core.nodes import SurfaceMap
 from palladion.expr import call_site
 from palladion.mobject.owner import Owner
 from palladion.theme import constants as C
 
 from . import gltf
+from .coloring import say_all_closed
 from .motion import ModelMotion
+from .coloring import SpaceHandle
 from .solids import _Closed
 
 # What `without=` may name: what a file can have and is not drawn yet.
@@ -140,8 +143,20 @@ class ModelSurface(_Named, _Closed):
 class ModelPart(_Named, Owner):
     """Several parts and surfaces of a model that move as one."""
 
+    _made_at, point_at = SpaceHandle._made_at, SpaceHandle.point_at
+
     def _has_own_points(self) -> bool:
         return False
+
+    @property
+    def closed(self) -> bool:
+        """Whether all that is drawn of it bounds bodies (`SurfaceHandle.closed`). Set, it says so of each mesh, one in several
+        materials as a whole: `model.closed = True` fills one that has a hole, which else is cut as a sheet."""
+        return all_bound([m.node for m in self.get_family() if isinstance(m, ModelSurface)])
+
+    @closed.setter
+    def closed(self, value) -> None:
+        say_all_closed([m for m in self.get_family() if isinstance(m, ModelSurface)], value)
 
 
 def _surface(piece: gltf.Piece, name: str, key: str, hidden: bool) -> ModelSurface:
@@ -150,6 +165,7 @@ def _surface(piece: gltf.Piece, name: str, key: str, hidden: bool) -> ModelSurfa
     node = Surface(mesh=piece.mesh, uvs=uvs, uvs2=uvs2, tangents=tangents, double_sided=m.double_sided, key=key, type_name="ModelSurface")
     node.base_color, node.opacity, node.metalness, node.roughness = (
         m.color, 0.0 if hidden else m.opacity, m.metalness, m.roughness)
+    node.closed, node.skin = piece.body, piece.together
     if any(m.emission):
         node.emission = m.emission
     laid: dict = {}

@@ -156,13 +156,18 @@ PER_PIXEL void wearAt(inout Look d, inout VSOut i) {
     if (wearImages(d, place, gScene.draws, t, floor(i.pos.xy) + 0.5, float2(gScene.step.size.xy), n)) i.nrm = n;
 }
 
-// Which of a pixel's samples see this triangle, of a draw that an image cuts holes into.
+// Which of a pixel's samples see this triangle, of a draw that an image or a cutter cuts holes into.
 PER_PIXEL uint coverAt(uint triangle, float4 pos) {
     const Chunk chunk = chunkAt(triangle);
     const Placed place = placeOf(gScene.runs, chunk.places, chunk.place, gScene.step);
     uint own;
     const Corners t = cornersIn(triangle, chunk, place, own);
-    return cutCover(lookOf(gScene.runs, chunk.looks, lookIn(chunk), gScene.step), gScene.draws, t, uint2(pos.xy), float2(gScene.step.size.xy), chunk.place, own);
+    const Look d = lookOf(gScene.runs, chunk.looks, lookIn(chunk), gScene.step);
+    const uint2 pixel = uint2(pos.xy);
+    const float2 size = float2(gScene.step.size.xy);
+    uint cover = isOpened(chunk.looks) ? openCover(d, gScene.draws, t, pixel, size) : 15u;
+    if (cover != 0u && isHoled(chunk.looks)) cover &= cutCover(d, gScene.draws, t, pixel, size, chunk.place, own);
+    return cover;
 }
 
 // A fragment's premultiplied colour:""")
@@ -183,7 +188,7 @@ PER_PIXEL uint coverAt(uint triangle, float4 pos) {
     emit("view_ids", (here / "ids.slang").read_text())
     emit("view_ids_over", "#define VIEW_IDS\n#define VIEW_OVER\n" + (here / "ids.slang").read_text())
     emit("view_ids_under", "#define VIEW_IDS\n#define VIEW_UNDER\n" + (here / "ids.slang").read_text())
-    for name in ("surfaces", "find_surfaces", "lit", "lamps_of", "arriving", "lit_through", "whole_lamps", "corners", "images", "surface_image", "find_materials", "painted_points"):
+    for name in ("surfaces", "find_surfaces", "lit", "lamps_of", "arriving", "lit_through", "whole_lamps", "corners", "images", "cutter", "surface_image", "find_materials", "painted_points"):
         emit(name, (here / f"{name}.slang").read_text())
     emit("find_painted", "#define VIEW_PAINTED\n" + (here / "find_materials.slang").read_text())
     opaque = replace(read("opaque"), "    Look d = lookOf(i.draw);", "    Look d = lookAt(i);")

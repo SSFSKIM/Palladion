@@ -5,6 +5,7 @@
 //       Writes the frames one after another to OUT, and a line of JSON for each on standard output: its number, the hash
 //       of its bytes and its key views; then of the whole, how many key views it has and how often one was lit.
 #include <cstdio>
+#include <cstdlib>
 #include <iostream>
 #include <map>
 #include <sstream>
@@ -45,6 +46,7 @@ int main(int argc, char** argv) try {
   std::string why;
   gpu::DeviceOptions options;
   options.validation = false, options.rays = true;
+  if (const char* asked = std::getenv("PALLADION_GPU_ADAPTER")) options.adapter = asked;
   auto device = gpu::Device::create(options, &why);
   require(device != nullptr, why);
   require(device->facts().rays.enabled, gpu::rayRefusal(device->facts()));

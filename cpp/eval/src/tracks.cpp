@@ -290,6 +290,11 @@ bool Resolver::check_structure() {
               ok = invalid(t, c, "a traced StepClip declares no reads: only an external one does") && ok;
             break;
           }
+          if (st.source() == S::StepSource::Planned) {
+            if (st.step() || st.order() || (st.reads() && st.reads()->size()) || track(t).clips()->size() != 1)
+              ok = invalid(t, c, "a planned StepClip is its track's only clip, with no step, reads or order: the build writes it") && ok;
+            break;
+          }
           // The external form (the stage plan, section 4): the builder's samples, no step.
           if (!external_order) external_order = {t, c, st.order()};
           if (st.order() != std::get<2>(*external_order))
@@ -415,7 +420,7 @@ void Resolver::zero_length_releases(std::uint32_t t) {
 
 void Resolver::zero_length_steps(std::uint32_t t) {
   for (std::uint32_t c = 0; c < track(t).clips()->size(); ++c)
-    if (clip(t, c).content_type() == S::ClipContent::StepClip && span(t, c).empty()) {
+    if (const S::StepClip* st = clip(t, c).content_as_StepClip(); st && st->source() != S::StepSource::Planned && span(t, c).empty()) {
       // An external one is the bake scene's record of an updater (the stage page, section 4): one
       // written at a single frame is refusal 6, a defect of that scene's compile, not the author's.
       const bool external = clip(t, c).content_as_StepClip()->source() != S::StepSource::Traced;

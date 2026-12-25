@@ -27,7 +27,7 @@ from palladion.theme import constants as C
 from palladion.theme.colors import BLUE, WHITE
 
 from . import shapes
-from .coloring import SurfaceHandle, surface_look
+from .coloring import SpaceHandle, SurfaceHandle, surface_look
 from .shapes import Shape
 
 _LIVE_SIDES = 128  # of a round thing whose size is not known when it is made
@@ -96,15 +96,17 @@ class _Closed(SurfaceHandle):
 class Solid(_Closed):
     """A mesh drawn moved, turned and stretched: what the solids below are. `color`, `roughness` and `metalness` are each one
     for all of it or an `ImagePaint`; `normal` and `occlusion` are images (`three_d/images.py`). `material` is a
-    `ShaderMaterial` in place of them all."""
+    `ShaderMaterial` in place of them all. `inside` is its colour inside, seen where it is cut open
+    (`cut_by`), the same as outside unless given."""
 
     _closes = (False, False)
 
     def __init__(self, shape, *, place=(0., 0., 0.), turn=(0., 0., 0., 1.), size=(1., 1., 1.), color=None, default=BLUE,
                  opacity=None, metalness=0.0, roughness=0.5, normal=None, occlusion=None, material=None,
-                 casts_shadows: bool = True, glow=None, key: str | None = None):
+                 casts_shadows: bool = True, glow=None, inside=None, key: str | None = None):
         what = type(self).__name__
         node = Surface(mesh=shape.mesh, uvs=shape.uvs, casts_shadows=casts_shadows, key=key, type_name=what.lstrip("_"))
+        node.closed = shape.body
         surface_look(node, what, material=material, color=color, default=default, metalness=metalness, roughness=roughness,
                      normal=normal, occlusion=occlusion, closes=shape.closes)
         if opacity is not None:
@@ -113,7 +115,21 @@ class Solid(_Closed):
         node.translation, node.rotation, node.scale = tuple(place), tuple(turn), tuple(size)
         super().__init__(node)
         self._closes = shape.closes
+        self._stood = tuple(place), tuple(turn), tuple(size)
         self._first_effects(None, glow)
+        if inside is not None:
+            self.inside = inside
+
+    def _made_at(self, p) -> tuple:
+        place, turn, size = self._stood  # the mesh is one of size 1, which these make the thing that was asked for
+        if is_live(*place, *turn, *size):
+            _refuse(f"{type(self).__name__}.point_at(...): its size, place or direction follows a value, so it was made nowhere in "
+                    "particular: give the point as one of the world that follows the value too")
+        x, y, z, w = np.array(turn, float) / np.linalg.norm(np.array(turn, float))
+        back = np.array([[1 - 2 * (y * y + z * z), 2 * (x * y + z * w), 2 * (x * z - y * w)],
+                         [2 * (x * y - z * w), 1 - 2 * (x * x + z * z), 2 * (y * z + x * w)],
+                         [2 * (x * z + y * w), 2 * (y * z - x * w), 1 - 2 * (x * x + y * y)]])
+        return tuple(back @ (np.array(p, float) - np.array(place, float)) / np.array(size, float))
 
 
 class Sphere(Solid):
@@ -261,6 +277,8 @@ class _Tip(_Rod):
 
 class Solids(Owner):
     """An object made of several solids: a reveal draws them on one after another, itself nothing."""
+
+    _made_at, point_at = SpaceHandle._made_at, SpaceHandle.point_at
 
     def _has_own_points(self) -> bool:
         return False
@@ -463,7 +481,7 @@ class SolidOfRevolution(Solids):
 
     def __init__(self, profile, axis=C.OUT, angle=C.TAU, *, about_point=C.ORIGIN, color=None, opacity=None, resolution=None,
                  metalness: float = 0.0, roughness: float = 0.5, material=None, casts_shadows: bool = True,
-                 key: str | None = None):
+                 inside=None, key: str | None = None):
         what = type(self).__name__
         turn = fold(angle)
         if not is_expr(turn) and not 0 < turn <= C.TAU * (1 + 1e-9):
@@ -497,9 +515,12 @@ class SolidOfRevolution(Solids):
         look = dict(color=ink if color is None else color, material=material, opacity=opacity, metalness=metalness, roughness=roughness,
                     casts_shadows=casts_shadows)
         try:
+            if inside is not None and is_expr(turn):
+                _refuse(f"{what}(inside=...): with an angle that follows a value it is made of sheets, whose cut has no face: give "
+                        "the angle as a number")
             parts = self._swept(pieces, turn, n, look) if is_expr(turn) else [
                 _Turned(Shape(*shapes.join(*(shapes.revolved(p[0], p[1:], float(min(turn, C.TAU)), n) for p in pieces))),
-                        key="body", **look)]
+                        key="body", inside=inside, **look)]
         except ValueError as e:
             _refuse(f"{what}(profile=...): {e}")
         node = Group(key=key, type_name=what)
@@ -545,7 +566,7 @@ class SolidOfRevolution(Solids):
                         parts += [_Sweep(arc, angle, n, key=f"side{len(parts) + i}", **look)
                                   for i, arc in enumerate(outlines.arcs(line, a, b))]
             for name, facing, spin in (("start", -1.0, (0., 0., 0., 1.)), ("end", 1.0, (0., 0., X.sin(half), X.cos(half)))):
-                face = Shape(*shapes.cut(piece[0], piece[1:], 0.0, facing))
+                face = Shape(*shapes.cut(piece[0], piece[1:], 0.0, facing), body=False)
                 parts.append(_Turned(face, turn=spin, key=f"{name}{len(parts)}", **look))
         return parts
 
