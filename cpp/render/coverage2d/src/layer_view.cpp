@@ -135,13 +135,15 @@ LayerWords pack_layer(const Cells& cells, const LayerPlace& at) {
     else if (kind == LAYER_EIGHTH) {
       for (int k = 0; k < 9; ++k) put(inside(8 * (k % 3), 8 * (k / 3)));
     } else {
+      for (size_t i = 0; i < 4; ++i) {  // from a whole 255th on, and a whole number of steps to each, so that 8-bit colours stay themselves
+        least[i] = uint16_t(least[i] - least[i] % 257u);
+        const uint32_t steps = 65535u / std::max(uint32_t(most[i]) - least[i], 1u);
+        span[i] = uint16_t((65535u + steps / 2) / steps);
+      }
       put(least), put(span);
       for (const auto& c : own) {
         uint32_t w = 0;
-        for (size_t i = 0; i < 4; ++i) {
-          const uint32_t of = std::max<uint16_t>(span[i], 1);
-          w |= (uint32_t(c[i] - least[i]) * 510 + of) / (2 * of) << (8 * i);
-        }
+        for (size_t i = 0; i < 4; ++i) w |= (uint32_t(c[i] - least[i]) * 510 + span[i]) / (2u * span[i]) << (8 * i);
         out.push_back(w);
       }
     }
