@@ -31,7 +31,7 @@ Landed:
 - [x] In landing #827 (the forty-seventh): a unit may write several products #796, whose `graph-check` passes on the L4, on Metal and on KosmicKrisp; a timed sample is taken once #782. One timed `graph-cost` on the L4 at #782's head passes with no sample waiting for room.
 - [x] In landing #892 (the forty-eighth): the instance chooses which published products the frame's unit writes, #835, which ends "Publishing inside the frame's unit" on the graph's side; a retry grows by what placing it takes, its stream regions included, #882. The whole `graph-check` passes on the L4, on Metal and on KosmicKrisp.
 - [x] In landing #941 (the forty-ninth): a table a pass writes as it is recorded ("Smaller open rows"), #893; three clients. The whole `graph-check` passes on the L4, on Metal and on KosmicKrisp, `TableAPassWritesAsItIsRecorded` included.
-- [x] In landing #980 (the fiftieth): an own slot that is absent for a frame, #955, and a slot asked for by its name, #968 (both "Smaller open rows"). The whole `graph-check` passes on a Spot L4 (28 of 28), and 120 frames keep their plans and bytes; asking by name costs 0.4 to 1.6 µs of recording a frame. Owed: the result of its first run on Metal, `AFrameWithoutAnOwnSlot` above all, which the landing's description doesn't give.
+- [x] In landing #980 (the fiftieth): an own slot that is absent for a frame, #955, and a slot asked for by its name, #968 (both "Smaller open rows"). The whole `graph-check` passes on a Spot L4 (28 of 28), and 120 frames keep their plans and bytes; asking by name costs 0.4 to 1.6 µs of recording a frame. On the mini it passes on Metal and on KosmicKrisp, `AFrameWithoutAnOwnSlot` included (all 56, on the fifty-first's line at 23167153f2, 2026-12-25).
 
 Built, not on `main`:
 
