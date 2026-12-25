@@ -74,8 +74,10 @@ class PackageBuild {
   /// The same package to be evaluated and not written: its resources are the build's own bytes, which stay as they are, and
   /// its package hash is zero. A scene's textures may be tens of megabytes, and every stage that bakes asks for this anew.
   struct Standing {
+    Standing() = default;
+    Standing(Standing&&) = default;  // never copied: `container` lies over `ir`
     std::vector<std::uint8_t> ir;
-    Container container;  // over `ir`
+    Container container;
   };
   std::optional<Standing> standing(Diagnostics& diagnostics);
 

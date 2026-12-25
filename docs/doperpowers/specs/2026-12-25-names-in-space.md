@@ -93,7 +93,7 @@ Schema 69 (`package.fbs` `Names`, `Name`, `NamePlace`, `NameStand`; the number i
 
 Each frame in which names are used is looked at once, all names together, with one ray a place; at up to 24 instants 140 points a part are looked at. What was worked out for that:
 
-- **Of a frame's scene only what is looked at is evaluated** (`Takes` in `sight.h`): the camera, the places of the surfaces, copies and cutters, whether they show, the reads of formulas, and what those wait for. Whole scenes were most of the cost before: materials, texts and pictures at every frame. Under the self-check each part is held against the whole scene.
+- **Of a frame's scene only what is looked at is evaluated** (`Takes` in `sight.h`): the camera, the places of the surfaces, copies and cutters, whether they show, the reads of formulas, and what those wait for. Whole scenes were most of the cost before: materials, texts and pictures at every frame. Under the self-check the plan is made a second time from whole scenes and has to be the same.
 - **A mesh's tree of boxes is kept by what the mesh holds**, 128 MB of them, for as long as the program runs. Scenes are built in `palladiond`, so a scanned model's trees are made at the first build and not after an edit.
 - **A stage that bakes evaluates the package as it stands** (`PackageBuild::standing`), its resources where they lie, and not a file of it: every bake copied the scene's textures before, 46 MB for the car.
 

@@ -26,10 +26,12 @@ inline Vec3 between(const Vec3& a, const Vec3& b, double k) { return {a[0] + k *
 inline double span_of(const Vec3& a, const Vec3& b) { return std::hypot(a[0] - b[0], a[1] - b[1], a[2] - b[2]); }
 inline bool shows(const EvaluatedNode& n) { return n.visible && n.opacity > 0; }
 
-/// What is taken of the scene at many instants: only that is evaluated there, with what it waits for.
+/// What is taken of the scene at many instants: only that is evaluated there, with what it waits for. What is read and
+/// was not named is blank; bake_names' self-check finds that.
 class Takes {
  public:
-  explicit Takes(const SceneEvaluator::Impl& e) : e_(e) {}
+  /// `whole`: every scene is evaluated whole, whatever is named.
+  explicit Takes(const SceneEvaluator::Impl& e, bool whole) : e_(e), whole_(whole) {}
   void place(std::uint32_t node);  // where it is, whether it shows and how much
   void value(std::uint32_t node, schema::PropertyId property);
   void inputs(std::uint32_t node);  // the reads of its formulas (Impl::taken_by)
@@ -41,6 +43,7 @@ class Takes {
  private:
   void take(std::uint32_t node, EvalStep::Kind kind, schema::PropertyId property = schema::PropertyId::Translation);
   const SceneEvaluator::Impl& e_;
+  bool whole_;
   std::vector<std::uint32_t> from_, steps_;  // in ReadGraph::order, and in Impl::order
 };
 

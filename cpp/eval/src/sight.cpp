@@ -1,16 +1,12 @@
 #include "sight.h"
 
 #include <algorithm>
-#include <cstdio>
-#include <cstdlib>
-#include <cstring>
 #include <limits>
 #include <map>
 #include <mutex>
 
 #include "palladion/eval/reads.h"
 #include "palladion/eval/tables.h"
-#include "palladion/ir/self_check.h"
 
 namespace palladion::eval {
 namespace {
@@ -222,32 +218,8 @@ void Takes::ready() {
 
 std::shared_ptr<const EvaluatedScene> Takes::at(std::int64_t frame) const {
   const std::int64_t t = e_.grid.frame_start(frame);
-  if (!e_.clip_graph) return std::make_shared<const EvaluatedScene>(e_.evaluate(t));
-  auto out = e_.run_at(t, {}, steps_);
-  if (ir::self_check()) {
-    // Every step that ran gave what it gives in the whole scene, and every read that was taken is that scene's.
-    const EvaluatedScene whole = e_.evaluate(t);
-    const auto same = [](const auto& a, const auto& b) { return std::memcmp(&a, &b, sizeof a) == 0; };
-    bool ok = true;
-    for (const std::uint32_t s : steps_) {
-      const EvalStep& step = e_.order[s];
-      const EvaluatedNode &a = out->nodes[step.node], &b = whole.nodes[step.node];
-      if (step.kind == EvalStep::Kind::Property) ok = ok && same(a[step.property], b[step.property]);
-      if (step.kind == EvalStep::Kind::Transform) ok = ok && same(a.local, b.local) && same(a.world, b.world);
-      if (step.kind == EvalStep::Kind::Paint) ok = ok && a.visible == b.visible && same(a.opacity, b.opacity);
-      if (step.kind == EvalStep::Kind::Geometry) {
-        const auto [t0, r0] = e_.taken_by(step.node, *out);
-        const auto [t1, r1] = e_.taken_by(step.node, whole);
-        ok = ok && t0 == t1;
-        for (const std::uint32_t r : step.reads) ok = ok && same(r0[r], r1[r]);
-      }
-    }
-    if (!ok) {
-      std::fprintf(stderr, "palladion: a part of frame %lld differs from the whole scene's\n", static_cast<long long>(frame));
-      std::abort();
-    }
-  }
-  return out;
+  if (whole_ || !e_.clip_graph) return std::make_shared<const EvaluatedScene>(e_.evaluate(t));
+  return e_.run_at(t, {}, steps_);
 }
 
 Seeing::Seeing(const SceneEvaluator& evaluator, Takes takes, const Each& each)

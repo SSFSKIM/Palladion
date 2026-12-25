@@ -4,6 +4,8 @@
 #include <array>
 #include <atomic>
 #include <cmath>
+#include <cstdio>
+#include <cstdlib>
 #include <limits>
 #include <map>
 #include <memory>
@@ -13,6 +15,7 @@
 #include "palladion/eval/scene.h"
 #include "palladion/names/plan.h"
 #include "palladion/names/solids.h"
+#include "palladion/ir/self_check.h"
 #include "scene_impl.h"
 #include "shown.h"
 #include "sight.h"
@@ -60,14 +63,15 @@ struct Shoot {
 
 class NamesBake {
  public:
-  NamesBake(const SceneEvaluator& evaluator, unsigned threads, ir::Diagnostics& d)
-      : evaluator_(evaluator), e_(impl_of(evaluator)), comp_(*e_.pkg->composition()), d_(d),
+  /// `whole`: as Takes has it.
+  NamesBake(const SceneEvaluator& evaluator, unsigned threads, ir::Diagnostics& d, bool whole = false)
+      : evaluator_(evaluator), e_(impl_of(evaluator)), comp_(*e_.pkg->composition()), d_(d), whole_(whole),
         threads_(std::max(1u, threads ? threads : std::thread::hardware_concurrency())),
         frames_(std::max<std::int64_t>(evaluator.duration(), 1)), rate_(1 / FrameGrid::seconds(e_.grid.frame_start(1))) {}
 
   std::optional<std::vector<Bake>> run() {
     if (!follow_nothing()) return std::nullopt;
-    Takes takes(e_);
+    Takes takes(e_, whole_);
     for (const S::Names* g : *comp_.names())
       for (const S::Name* n : *g->names())
         for (const S::NamePlace* p : *n->places()) {
@@ -128,7 +132,7 @@ class NamesBake {
       for (std::size_t s = 0; s < of[k].size(); ++s) probes[of[k][s].first + (of[k][s].second - of[k][s].first) / 2].push_back({k, s});
     }
     std::vector<Frames> shown(of.size());
-    Takes takes(e_);
+    Takes takes(e_, whole_);
     for (const S::Name* name : *g.names()) takes.place(name->words());
     takes.ready();
     for (const auto& [frame, asks] : probes) {
@@ -580,6 +584,7 @@ class NamesBake {
   const SceneEvaluator::Impl& e_;
   const S::Composition& comp_;
   ir::Diagnostics& d_;
+  bool whole_;
   std::size_t threads_;
   std::int64_t frames_;
   double rate_;
@@ -673,7 +678,17 @@ std::optional<std::vector<Bake>> bake_names(const ir::Container& package, unsign
   options.defer_missing_bakes = true;
   const auto evaluator = SceneEvaluator::create(package, d, options);
   if (!evaluator) return std::nullopt;
-  return NamesBake(*evaluator, threads, d).run();
+  auto out = NamesBake(*evaluator, threads, d).run();
+  if (out && ir::self_check()) {
+    // What is looked at of a frame's scene is all that decides: whole scenes give the same plan.
+    ir::Diagnostics unsaid;
+    const auto whole = NamesBake(*evaluator, threads, unsaid, true).run();
+    if (!whole || !std::ranges::equal(*out, *whole, [](const Bake& a, const Bake& b) { return a.track == b.track && a.clip == b.clip && a.data == b.data; })) {
+      std::fputs("palladion: names are placed otherwise where every frame's scene is evaluated whole\n", stderr);
+      std::abort();
+    }
+  }
+  return out;
 }
 
 }  // namespace palladion::eval

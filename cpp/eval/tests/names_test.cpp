@@ -15,7 +15,7 @@ namespace {
 
 using P = S::PropertyId;
 
-/// Under the self-check every part of a scene that the plan looks at is held against the whole scene (sight.cpp, Takes).
+/// Under the self-check every plan is made a second time from whole scenes, and is the same (bake_names).
 class Names : public ::testing::Test {
  protected:
   void SetUp() override { ir::set_self_check(true); }
