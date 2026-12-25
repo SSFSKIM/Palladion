@@ -194,7 +194,7 @@ TEST(WholeLampsGpu, APanelFarOffIsASunAndADarkOneIsNothing) {
                         {"glass", {.hills = true, .glass = true, .matte = true}, false, TailSort::Parallel},
                         {"a pile", {.matte = true, .pile = 30}, false},
                         {"at another step", {.hills = true, .steps = 4, .matte = true}, false}};
-  const auto reg = registry(false, true, false, 64, true, true);
+  const auto reg = registry(false, true, false, {}, true);
   std::string why;
   const auto pl = Pipelines::warm(*reg, *dev, nullptr, &why);
   ASSERT_TRUE(pl) << why;
@@ -220,7 +220,7 @@ TEST(WholeLampsGpu, APanelFarOffIsASunAndADarkOneIsNothing) {
       for (const auto& [k, desc] : {std::pair<int, std::shared_ptr<const scene::FrameDescription>>{0, suns}, {1, panels_for(*suns)}, {2, dark}}) {
         Ask ask{.form = form, .width = width, .height = height, .steps = x.scene.steps, .fused = x.fused, .output = outputs_of(form)[0]};
         if (x.sort != TailSort::Serial) ask.view = tail_implementation(dev->deviceClass(), CountLinks::Granted, x.sort);
-        if (x.tile) ask.view = view_implementation(dev->deviceClass(), CountLinks::Granted) + ".tile";
+        if (x.tile) ask.view = std::string(view_implementation(dev->deviceClass(), CountLinks::Granted)) + ".tile";
         if (x.scene.pile) ask.pools = {{"nodes", A(width) * height * x.scene.pile}, {"tail32", 1}, {"tail128", 1}};
         for (std::size_t known = ~std::size_t(0); known != ask.pools.size();) {  // drawn again where a list's room was too small
           known = ask.pools.size();
