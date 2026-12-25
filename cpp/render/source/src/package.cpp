@@ -397,8 +397,8 @@ std::shared_ptr<loop::Described> FrameMaker::make(
   const graph::ResolvedPreset& preset = result->preset ? *result->preset : *preset_;
   const auto& settings = *preset.table.settings;
   auto roots = roots_;
-  const bool alone = world2d::world_alone(*description);  // layers there, and nothing else in 3D
-  roots.two_views = roots.two_views && !alone && !preset_->group(view3d::kShutter).empty() &&
+  const bool layers_only = world2d::world_alone(*description);  // layers there, and nothing else in 3D
+  roots.two_views = roots.two_views && !layers_only && !preset_->group(view3d::kShutter).empty() &&
                     view3d::shutter_draws(*description, settings.output_width, settings.output_height);
   const bool two = looked_up(*description, roots) && registry_->kind(view3d::kShutterLookup) &&
                    view3d::shutter_draws(*description, settings.output_width, settings.output_height);
@@ -474,9 +474,9 @@ std::shared_ptr<loop::Described> FrameMaker::make(
   world2d::WorldReads world;
   std::optional<graph::WorldInputs> in_world;
   std::vector<graph::LayeredStep> read;
-  if ((alone || !description->world.empty()) && (!layers || preset.group(graph::kWorld2d).empty()))
+  if ((layers_only || !description->world.empty()) && (!layers || preset.group(graph::kWorld2d).empty()))
     return refuse("LAYER_UNSUPPORTED: a layer stands in the world, which only the frame loop on Vulkan draws, with layers kept and without entity ids");
-  if (!alone && description->scene3 && std::ranges::any_of(description->scene3->cards, [](const scene::Card& c) { return c.layer.has_value(); }))
+  if (!layers_only && description->scene3 && std::ranges::any_of(description->scene3->cards, [](const scene::Card& c) { return c.layer.has_value(); }))
     return refuse("LAYER_UNSUPPORTED: a layer lies on a plane beside things in 3D, which no pass draws yet");
   // How far a moving frame's two views reach past it is known before they are nodes. Those of a scene with a finish are nodes
   // in all its frames: its glow reads one.
@@ -485,7 +485,7 @@ std::shared_ptr<loop::Described> FrameMaker::make(
   std::vector<graph::Params> card_parts;
   std::optional<graph::Params> drawn;
   try {
-    if (alone || !description->world.empty()) {
+    if (layers_only || !description->world.empty()) {
       world = world2d::read_world(*description, int(settings.output_width), int(settings.output_height), resources, layers, paths_, soft_);
       in_world = world2d::world_inputs(*world.world);
     }
