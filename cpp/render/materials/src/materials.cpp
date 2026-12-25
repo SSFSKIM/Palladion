@@ -47,7 +47,7 @@ enum PassAt : U { WriteAddresses, Initialize, Handles, Find, Shade, Keep };
 // material_points.slang's and find_materials.slang's.
 struct View {
   float origin[3], perspective, ahead[3], exposure, across[3];
-  U pad0 = 0;
+  float high = 0;
   float down[3];
   U pad1 = 0;
   float scene[3];
@@ -337,7 +337,7 @@ void cpu(const CpuContext& c, gpu::DeviceClass cls) {
   for (U s = 0; s < l.slab_count; ++s) put(l.slabs + s * sizeof(Slab), Slab{});
   View v{};
   std::ranges::copy(camera.origin, v.origin), std::ranges::copy(camera.ahead, v.ahead), std::ranges::copy(camera.across, v.across), std::ranges::copy(camera.down, v.down);
-  v.perspective = camera.perspective;
+  v.perspective = camera.perspective, v.high = float(f.height);
   v.exposure = float(1.0 / (1.2 * std::exp2(double(f.source->view->exposure_ev100))));
   const auto& origin = f.source->scene3->origin;
   for (std::size_t a = 0; a < 3; ++a) v.scene[a] = float(origin[a]);

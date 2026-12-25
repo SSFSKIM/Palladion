@@ -24,9 +24,11 @@ float smoothNoise(float3 at) {
     }
     return sum;
 }
-// Fixed to the thing, and about `pixels` wide however near it is: between two sizes, each twice the other, one goes over into the next.
-float grainOf(MaterialPoint at, float pixels) {
-    const float size = log2(max(pixels * at.pixel, 1e-12)), whole = floor(size);
+// Fixed to the thing, and about `share` of the picture's height wide however near it is: between two sizes, each twice the other,
+// one goes over into the next.
+float grainOf(MaterialPoint at, float share) {
+    const float own = (length(at.ownX) + length(at.ownY)) / max(length(at.positionX) + length(at.positionY), 1e-30);
+    const float size = log2(max(share * at.frame * own, 1e-12)), whole = floor(size);
     return lerp(smoothNoise(at.own * exp2(-whole)), smoothNoise(at.own * exp2(-whole - 1.0)), size - whole);
 }
 
@@ -44,7 +46,7 @@ void follow(float3 base, float3 lamp, float3 shade, out float3 c[4]) {
 
 Answer painted(Look p, MaterialPoint at, Arriving light, Amount lit, float3 lamp) {
     Amount s = p.fill + (1.0 - p.fill) * lit - 1.4 * p.fill * (1.0 - light.open);
-    if (p.grain > 0.0) s = s + p.grain * (0.85 * grainOf(at, 11.0) + 0.5 * grainOf(at, 4.0));
+    if (p.grain > 0.0) s = s + p.grain * (0.9 * grainOf(at, 0.035) + 0.35 * grainOf(at, 0.012));
     if (p.count > 1u) {
         float3 c = p.colors[0];
         for (uint k = 1u; k < kMost; ++k)
@@ -54,7 +56,7 @@ Answer painted(Look p, MaterialPoint at, Arriving light, Amount lit, float3 lamp
     float3 of[4];
     const float top = max(lamp.r, max(lamp.g, lamp.b));
     follow(p.count == 1u ? p.colors[0] : at.base, top > 0.0 ? max(lamp / top, 0.0) : float3(1.0), p.shade, of);
-    float3 c = of[0];
+    float3 c = of[0] * lerp(0.66, 1.0, smoothstep(0.15, 0.9, light.open.value));  // the shade deepens where things close it in
     for (uint k = 1u; k < 4u; ++k) c = mixed(c, of[k], step(s, p.edges[k - 1u], p.softness));
     return shown(c);
 }

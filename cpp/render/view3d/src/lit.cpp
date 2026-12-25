@@ -52,7 +52,6 @@ struct Round {  // LitRound there
 struct Lit {
   Bytes camera = 0;
   U lamps = 0, kinds = 0;
-  float depth[2]{};
   Surfaces surfaces;
   LampShares shares;
   Round around;
@@ -124,6 +123,14 @@ Bytes bytes(const FrameData& f) {
          (lobes(f) ? light::lobe_table().size_bytes() : 0);
 }
 
+bool whole(const FrameData& f) { return needs_lit(*f.source->scene3); }
+WholeAt whole_at(const FrameData& f, Bytes records) {
+  WholeAt out;
+  out.lamps = U(records + sizeof(SurfaceCamera));
+  if (lobes(f)) out.lobes = U(records + bytes(f) - light::lobe_table().size_bytes());
+  return out;
+}
+
 void put(const FrameData& f, U k, U light, U width, std::byte* to) {
   const auto& cameras = f.source->view->steps;
   const SurfaceCamera camera = surface_camera(cameras[std::min<std::size_t>(k, cameras.size() - 1)], f.width, f.height, (width - f.width) / 2);
@@ -155,9 +162,6 @@ std::vector<Bytes> head(const RecordContext& c, const gpu::PassEncoder& e, const
   lit.camera = camera, lit.lamps = f.view3d.lights;
   if (has_panel(*f.source->scene3)) lit.kinds |= 1u << light::kRectangle;
   if (!f.view3d.around.empty()) lit.kinds |= 1u << light::kSky;
-  const auto& cameras = f.source->view->steps;
-  const auto& eye = cameras[std::min<std::size_t>(c.nodes.front()->params[2].u, cameras.size() - 1)];
-  std::ranges::copy(raster_depth(eye), lit.depth);
   const auto& in = c.nodes.front()->inputs;
   const auto surfaces = [&](U port, U k) {
     return Surfaces{e.address(use(port, k, SurfacesRest)), e.handle(use(port, k, SurfacesK)), e.handle(use(port, k, SurfacesS)), e.handle(use(port, k, SurfacesMore))};
@@ -266,6 +270,7 @@ void register_lit_kind(Registry& r) {
   for (const bool painted : {false, true})
     for (const bool wide_view : {false, true}) {
       NodeKind m = *r.kind(wide_view ? kWideSurfaces : kSurfaces);
+      m.reuse = Reuse::Frame;  // it lies in the order of those very surfaces, which another making of them has otherwise
       m.id = painted ? wide_view ? kWideLitMaterials : kLitMaterials : wide_view ? kWideMaterials : kMaterials;
       PortDecl textures;
       textures.name = "textures", textures.list = true;

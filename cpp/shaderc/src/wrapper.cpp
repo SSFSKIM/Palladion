@@ -82,7 +82,7 @@ std::string examined_surface(const Kernel& k, const std::string& values, const s
     s += std::string("    at.") + part.name + " = " + value(f, "pldPush.pldPoint", at) + ";\n";
     at += part.size;
   }
-  if (!painted) return s + "    pldPush.output[t.xy] = " + k.type_name + "::eval(p, at).packed(1.0);\n}\n";
+  if (!painted) return s + "    pldPush.output[t.xy] = " + k.type_name + "::eval(p, at).packed(1.0, pldPush.pldPoint[" + std::to_string(std::uint32_t(kPointOne)) + "]);\n}\n";
   s += "    Arriving light;\n";
   at = kPointWords;
   const auto part = [&](const std::string& to, const auto& x) {
@@ -95,7 +95,7 @@ std::string examined_surface(const Kernel& k, const std::string& values, const s
   for (std::uint32_t l = 0; l < kMostLamps; ++l)
     for (const auto& x : kLampParts) part("lamps[" + std::to_string(l) + "].", x);
   for (const auto& x : kArrivingParts) part("", x);
-  return s + "    pldPush.output[t.xy] = " + k.type_name + "::eval(p, at, light).packed(1.0);\n}\n";
+  return s + "    pldPush.output[t.xy] = " + k.type_name + "::eval(p, at, light).packed(1.0, pldPush.pldPoint[" + std::to_string(std::uint32_t(kPointOne)) + "]);\n}\n";
 }
 
 /// And on the points of one slab (find_materials.slang), a run of them to a group: `slab` is the slab's record, which is its own

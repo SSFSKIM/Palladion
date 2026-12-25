@@ -473,6 +473,7 @@ class Job {
     for (const Part& p : parts)
       if (!(out_->reads & p.flag) && std::any_of(used.begin() + p.from, used.begin() + p.to, [](bool b) { return b; }))
         return say(std::string("reads the point's ") + p.called + ", and its `reads` is without " + p.name + ": it would be 0");
+    if (used[kPointOne]) out_->reads |= kLetsThrough;
     if (const auto from = used.begin() + kPointWords; block.painted && std::any_of(from + out_->lamps * kLampWords, from + kMostLamps * kLampWords, [](bool b) { return b; }))
       return say("reads more of light.lamps than its `lamps`, which is " + std::to_string(out_->lamps) + ": the others would be dark");
     if (block.painted) {  // what it is told and looks at, so that the engine works out no more

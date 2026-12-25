@@ -254,10 +254,11 @@ export __extern_cpp void roundTrip(float* in, float* out, uint* words) {
     const float3 n = float3(in[8], in[9], in[10]);
     Material m = metalRough(base, in[3], in[4]).emitting(light).occluded(in[12]);
     if (in[13] != 0.0) m = m.withNormal(n, in[11]);
+    if (in[14] < 1.0) m = m.withOpacity(in[14]);
     const uint4 w = m.packed(1.0);
     const MaterialRecord r = unpackMaterial(w, float3(0.0, 0.0, 1.0));
     const float o[14] = { r.base.x, r.base.y, r.base.z, r.metal, r.roughness, r.emitted.x, r.emitted.y, r.emitted.z,
-                          r.normal.x, r.normal.y, r.normal.z, r.spread, r.open, 0.0 };
+                          r.normal.x, r.normal.y, r.normal.z, r.spread, r.open, r.opacity };
     for (uint i = 0u; i < 14u; ++i) out[i] = o[i];
     for (uint i = 0u; i < 4u; ++i) words[i] = w[i];
 }
@@ -278,20 +279,22 @@ def test_a_packed_material_reads_back(tmp_path):
     call = on_the_cpu(tmp_path, ROUND_TRIP, "roundTrip")
 
     def through(values: list[float]) -> tuple[list[float], list[int]]:
-        i, o, w = (ctypes.c_float * 14)(*values), (ctypes.c_float * 14)(), (ctypes.c_uint32 * 4)()
+        i, o, w = (ctypes.c_float * 15)(*values, *[1.0] * (15 - len(values))), (ctypes.c_float * 14)(), (ctypes.c_uint32 * 4)()
         call(i, o, w)
         return list(o), list(w)
 
     rnd = random.Random(6)
     worst = 0.0
     for case in range(4000):
+        cover = rnd.choice([0.0, 0.5, rnd.random()]) if case % 3 == 0 else 1.0
         base = [rnd.random() for _ in range(3)]
         light = [rnd.random() * 10 ** rnd.uniform(-4, 4) for _ in range(3)]
         n = [rnd.gauss(0, 1) for _ in range(3)]
         size = math.sqrt(sum(x * x for x in n))
         bends = float(case % 4 != 0)
         spread = rnd.random() ** 4
-        o, _ = through([*base, rnd.random(), rnd.random(), *light, *n, spread, rnd.random(), bends])
+        o, _ = through([*base, rnd.random(), rnd.random(), *light, *n, spread, rnd.random(), bends, cover])
+        assert abs(o[13] - cover) <= (0.501 / 127 if bends else 0.501 / 65535) if cover < 1 else o[13] == 1.0
         for a, b in zip(base, o):
             assert abs(math.sqrt(a) - math.sqrt(b)) <= 0.501 / 1023
         top = max(light)
@@ -300,7 +303,7 @@ def test_a_packed_material_reads_back(tmp_path):
         if bends:
             dot = min(1.0, sum(a / size * b for a, b in zip(n, o[8:11])))
             cross = math.dist([a / size for a in n], o[8:11])
-            worst = max(worst, cross)
+            worst = max(worst, cross if cover == 1.0 else cross / 4)  # 12 bits a side beside an opacity
             assert dot > 0
             assert abs(math.sqrt(spread) - math.sqrt(o[11])) <= 0.501 / 255
         else:
@@ -313,8 +316,9 @@ def test_a_packed_material_reads_back(tmp_path):
     for axis in range(3):
         for sign in (-1.0, 1.0):
             n = [sign * float(k == axis) for k in range(3)]
-            o, _ = through([0.5] * 5 + [0] * 3 + n + [0, 1, 1])
-            assert o[8:11] == n
+            for cover in (1.0, 0.25):
+                o, _ = through([0.5] * 5 + [0] * 3 + n + [0, 1, 1, cover])
+                assert o[8:11] == n
     # No direction, or none that is a number: the point's own normal.
     for n in ([0.0] * 3, [math.nan, 0.0, 1.0], [math.inf, 0.0, 0.0]):
         o, w = through([0.5] * 5 + [0] * 3 + n + [0.5, 1, 1])
