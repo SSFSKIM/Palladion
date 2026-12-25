@@ -21,7 +21,7 @@ What must be true:
 
 1. **`L` comes from a small table and the eye.** On a coarse grid over the range (64 x 64 tiles to begin with) the description holds the formula's place and how strongly the surface bends there. Between the grid's points both are mixed evenly, so `L` has no jump in place, and none in time either while the formula has none. `L` rises as the root of the bend, falls with the distance from the eye, and has a floor and a cap in pixels.
 2. **Patches of 16 x 16 cells, a quadtree over (u, v).** A patch is split while the largest `L` inside it is above its own level. The list of patches is part of the frame's description: the processor makes it, so that sizes are known before the frame is recorded and the frame's key covers it.
-3. **Points slide.** A patch's point stands on its own level's grid where `L` is at or above it. Where `L` is lower, the point slides along u or v toward its neighbour in the next coarser grid and has arrived when `L` is a whole level lower; then on toward the one after that. The formula is asked at the place where the point has slid to, once, so points never leave the surface.
+3. **Points slide.** A patch's point stands on its own level's grid where `L` is at or above it. Where `L` is lower, the point slides along u or v toward its neighbour in the next coarser grid and has arrived when `L` is a whole level lower. From there it goes on by the `L` of the point that it has arrived at, not by its own: the coarser patch's own point moves by that one. The formula is asked at the place where the point has slid to, once, so points never leave the surface.
 4. **So there are no cracks, without stitching.** A patch that wasn't split has `L` at or below its level everywhere, its edges included. The finer patch beside it computes the same `L` at the same edge, so its points there have slid onto the coarser one's, whatever the difference between the two levels is. The card subtracts a thousandth from `L`, since it computes in 32 bits what the processor compared in 64.
 5. **And there is no popping:** a patch splits at the very moment when its new points still lie on the old ones.
 
@@ -30,6 +30,12 @@ What must be true:
 **A formula can ask how wide a cell is where it stands:** a third number beside u and v, at the place the point has slid to, changing as smoothly as `L`. It is known before the formula is asked, since `L` comes from the table. Without it a point on a coarse part reads one height of a wave that its cell can't show, at a random place of that wave, and the sheet crawls as the points slide. With it the formula reads a mean over its cell.
 
 **What a reader sees** is what it sees today: points with place and normal, and indices (posed points, [shapes by samples](2026-12-25-shapes-by-samples.md)). New is that a point's (u, v) no longer follows from its number; what reads u and v (pictures and lines on the surface, materials) takes them from the patch's record and the point's slide.
+
+**Who answers for a place is a slot, not "a formula"** (`Palladion-advisor`). A posed cage with a rule of subdivision, a cloth made finer than its solver's points and a height from samples want the same patches. So the record says: place and normal at (u, v) of domain `k`, and a table of which edge of which domain meets which, with corners where three or five meet. A formula with a closed range is the first case of that table. Only the formula is built now.
+
+**A surface at rest under a moving camera** must cost no more than today, where it is worked out once for a film. The camera's path is in the package, so `L` is taken from the nearest that the camera comes to each place over a stretch of the shot, and one mesh serves the stretch. That is still a function of the package and the time.
+
+**Blur and lens** may lower `L` later, by a factor that changes as smoothly: the record leaves room for one.
 
 **Outside the view** patches stay, by the same `L` with the distance alone, so that shadows and mirrors have them. The raster takes the patches inside the view, which come first in the list of triangles.
 
@@ -41,11 +47,12 @@ What must be true:
 
 | | Question | Settled by |
 |---|---|---|
-| 1 | How the bend is measured so that small waves in a wide range aren't missed between the table's points | an offline trial before any engine code: the storm's sea, a ripple, a sharp crease, a formula with noise, against a grid 8 times as fine; largest error in pixels, and the number of triangles. The author's word for the smallest detail that matters is the way out if measuring isn't enough |
+| 1 | How the bend is found so that small waves in a wide range aren't missed between the table's points. First the range of the formula's second differences over a tile, by the interval evaluator: it misses nothing, and falls to nothing on a flat part. Samples second, if the range is too wide to be useful | an offline trial before any engine code: the storm's sea, a ripple, a sharp crease, a formula with noise, against a grid 8 times as fine; largest error in pixels, and the number of triangles. The author's word for the smallest detail that matters is the way out if measuring isn't enough |
 | 2 | A formula that reads what only the card has (a texture made in the frame) | the processor takes the range that the texture states for the table, and the author's word for the bend |
 | 3 | What the table costs the processor: 4,225 points, two or three times over, in every frame in which the formula changes | the same trial, by the evaluator of many places at once (`formula_lanes`). Above half a millisecond of a worker it goes to the card, a frame ahead |
 | 4 | How many triangles are left over | the 1.9 million points of the storm's stand-in: a quarter of them would be a gain, near all of them would mean that the author had chosen well |
-| 5 | Jumps in a formula (`where`, `floor`) | cells on both sides of a jump are drawn as today, a wall; the bend is capped, or a jump would take all patches |
+| 5 | What has to be right. An error along the line of sight moves nothing in the picture; it is the shading that suffers, and the normal can be asked of the formula at the pixel | the trial counts triangles both ways, and looks at a shadow's edge on the coarser form |
+| 6 | Jumps in a formula (`where`, `floor`) | cells on both sides of a jump are drawn as today, a wall; the bend is capped, or a jump would take all patches |
 
 It falls if the picture isn't within its quarter of a pixel with fewer points than the grid that a careful author would state, or if a moving camera shows the points sliding.
 
