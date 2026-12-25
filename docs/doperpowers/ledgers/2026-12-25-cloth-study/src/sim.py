@@ -66,7 +66,7 @@ class Run:
         if held_b is not None:
             q, a = s.bodyOrder[0]; i = np.empty(len(q), int); i[q] = np.arange(len(q)); held_b = i[np.asarray(held_b)] + a      # of the first body
             s.pinbuf = B(np.stack([held_c, np.asarray(held_b)], 1).astype(np.uint32))
-        s.again = 0; s.calm = t0 + calm; s.shortest = 1 / fps / per; s.flip = 0; s.v0 = np.zeros((s.n, 3), np.float32); s.pose(s.t); s.setbodies(s.t); s.lastcount = None
+        s.again = 0; s.fewest = per; s.steps = per * subs; s.calls = 0; s.calm = t0 + calm; s.shortest = 1 / fps / per; s.flip = 0; s.v0 = np.zeros((s.n, 3), np.float32); s.pose(s.t); s.setbodies(s.t); s.lastcount = None
         if verbose: print(f'{c.name}: {s.n} points {s.h * 1e3:.1f} mm apart, {s.bn} of bodies; wobble {w1:.0f} and {w2:.0f} rad/s; {per} x {subs} steps of {s.dt * 1e6:.1f} us a frame of 1/{fps}; tiles read {T.most}', flush=True)
     @staticmethod
     def n64(n): return (n + 63) // 64 * 64
@@ -74,8 +74,8 @@ class Run:
         order = 'away X S0 S1 F w m push tiles rim tri hin off gat otri oedge near face fold faces fgat foff boxes pairs hits count bodyP bodyV bodyP1 bodyV1 many room lumps way'.split(); s.scene.put(np.frombuffer(np.array([s.b[k].at for k in order], np.uint64).tobytes() + push('10I', *list(s.num.values())[:10]) + push('7fI17f', *list(s.num.values())[10:]), np.uint8))
     def state(s):
         """All that the next frame hangs on."""
-        return s.t, s.b['S1' if s.flip else 'S0'].get(), *(s.b[k].get() for k in ('X', 'many', 'way'))
-    def resume(s, q): s.t = q[0]; s.b['S1' if s.flip else 'S0'].put(q[1]); [s.b[k].put(a) for k, a in zip(('X', 'many', 'way'), q[2:])]; s.setbodies(s.t); return s
+        return (s.t, s.per, s.calls), s.b['S1' if s.flip else 'S0'].get(), *(s.b[k].get() for k in ('X', 'many', 'way'))
+    def resume(s, q): s.t, per, s.calls = q[0]; s.periods(per, s.steps); s.b['S1' if s.flip else 'S0'].put(q[1]); [s.b[k].put(a) for k, a in zip(('X', 'many', 'way'), q[2:])]; s.setbodies(s.t); return s
     def periods(s, per, steps):
         """A frame in so many periods, of not fewer steps in all."""
         if per == s.per: return
@@ -89,11 +89,15 @@ class Run:
     def step(s):
         """One frame of film. A list that ran over is made longer and the frame done again, so no pair is ever left out."""
         b, c = s.b, s.c; old = s.t, s.now, s.flip, b['S1' if s.flip else 'S0'].get(), b['X'].get(), b['many'].get(), b['way'].get(); spent = 0.
-        per = s.per; steps = s.per * s.subs; slow = .4 * (s.gap * 2) * s.per * s.fps if s.t < s.calm - 1e-9 else 0.      # a start under strain comes loose slowly: no further in a period than what is looked for
+        steps = s.steps; slow = .4 * (s.gap * 2) * s.fewest * s.fps if s.t < s.calm - 1e-9 else 0.      # a start under strain comes loose slowly: no further in a period than what is looked for
         if slow != s.num['calm']: s.num['calm'] = slow; s.write()
+        began = s.per
         while True:
             spent += s.once(); k = b['count'].get(); p, h, astray = int(k[1]), int(k[2]), int(k[3]) if s.contact else 0; s.lastcount = k.copy(); k[1] = k[2] = k[3] = 0; b['count'].put(k)
-            if p <= s.maxPairs and h <= s.maxHits and (not astray or s.subs == 1): s.shortest = min(s.shortest, 1 / s.fps / s.per); s.periods(per, steps); return spent
+            if p <= s.maxPairs and h <= s.maxHits and (not astray or s.subs == 1): 
+                s.shortest = min(s.shortest, 1 / s.fps / s.per); s.calls = 0 if astray or s.per != began else s.calls + 1      # periods stay as short as the last frame needed, and are tried longer after four that went well
+                if s.calls >= 4 and s.per > s.fewest: s.periods(s.per // 2, steps); s.calls = 0
+                return spent
             s.again += 1
             if astray and s.subs > 1: s.periods(2 * s.per, steps)
             if p > s.maxPairs: s.maxPairs = int(p * 1.5); b['pairs'].free(); b['pairs'] = c.buffer(None, s.maxPairs, 'u4', (2,)); s.num['maxPairs'] = s.maxPairs
@@ -125,6 +129,6 @@ class Run:
         """Of each body the points that are no obstacle in this frame, by the author's numbers."""
         a = s.b['away'].get(); return [np.sort(q[a[o:o + len(q)] != 0]) for q, o in s.bodyOrder]
     def read(s):
-        """Places and speeds in the author's own order; what was found; whether a list ran over."""
-        S = s.b['S1' if s.flip else 'S0'].get(s.n); X = s.b['X'].get(s.n); x = np.empty_like(X); v = np.empty_like(X); x[s.numbers] = X + S[:, :3]; v[s.numbers] = S[:, 3:]
+        """Places in the author's own order, and speeds: the mean over the last period, for the momentary one quivers."""
+        S = s.b['S1' if s.flip else 'S0'].get(s.n); X = s.b['X'].get(s.n); x = np.empty_like(X); v = np.empty_like(X); x[s.numbers] = X + S[:, :3]; v[s.numbers] = s.b['way'].get()
         return x, v
