@@ -878,7 +878,7 @@ bool lit_around(const Scene3& s) {
 /// Whether a place on the one is one on the other by the matrices alone: the draws', and of copies those of their rows.
 bool same_shape(const Draw3& a, const Draw3& b) {
   if (a.kind != b.kind || a.translucent != b.translucent || !a.copied != !b.copied) return false;
-  if (a.copied && (a.copied->places->rows != b.copied->places->rows || a.copied->child != b.copied->child)) return false;
+  if (a.copied && (a.copied->places->ask != b.copied->places->ask || a.copied->child != b.copied->child)) return false;
   if (a.kind == Draw3::Kind::Mesh) return a.mesh == b.mesh;
   const Kernel &x = a.kernel, &y = b.kernel;
   return x.kernel == y.kernel && x.outputs == y.outputs && x.params == y.params && x.u_samples == y.u_samples && x.v_samples == y.v_samples && x.domain == y.domain;

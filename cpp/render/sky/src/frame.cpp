@@ -1,4 +1,5 @@
 #include "frame.h"
+#include "palladion/render/rows/rows.h"
 
 #include <algorithm>
 #include <array>
@@ -59,7 +60,7 @@ struct Thing {
 constexpr double kEnd = 1e12;
 Thing thing_at(const scene::Draw3& w, std::uint32_t step, const scene::Around::Moving::At& at, const scene::Vec3d& origin) {
   Thing t;
-  if (!rays::Casters::blocks(w, true)) return t;
+  if (!rays::Casters::blocks(w)) return t;
   const scene::Mat4 m = seen_from(w.model.at(w.model.size() == 1 ? 0 : step), origin);
   t.there = true, t.middle = {m[12], m[13], m[14]};
   D3 aside{};
@@ -166,7 +167,7 @@ std::vector<CopiedIn> copied_there(const scene::FrameDescription& d, std::uint32
       const scene::Mat4 space = seen_from(there.model.at(0), d.scene3->origin), &below = there.copied->below.at(0);
       for (int row = 0; row < 3; ++row)
         for (int at = 0; at < 4; ++at) c.there.space[row][at] = float(space[4 * at + row]), c.there.below[row][at] = float(below[4 * at + row]);
-      c.there.child = there.copied->child, c.there.rows = there.copied->places->rows;
+      c.there.child = there.copied->child, c.there.rows = rows::layout_of(*there.copied->places).rows;
       c.key = k, c.rows = there.copied->places;
     });
   }
