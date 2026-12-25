@@ -719,6 +719,11 @@ void widen(float (&clip)[16], uint32_t width, uint32_t height, const std::array<
   }
 }
 
+bool lit_apart(const scene::Scene3& s) {
+  const auto apart = [](const auto& v) { return v.apart != 0; };
+  return std::ranges::any_of(s.sky.values, apart) || std::ranges::any_of(s.fill.values, apart);
+}
+
 abi::Place place_of(const scene::Pose& pose) {
   abi::Place p{};
   for (int c = 0; c < 3; ++c)

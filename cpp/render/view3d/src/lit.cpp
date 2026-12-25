@@ -33,10 +33,6 @@ bool has(const scene::Scene3& s, schema::LightKind kind) {
 bool has_panel(const scene::Scene3& s) {
   return std::ranges::any_of(s.lamps, [](const scene::Lamp& l) { return l.kind != schema::LightKind::Directional; });
 }
-bool lit_apart(const scene::Scene3& s) {
-  const auto apart = [](const auto& v) { return v.apart != 0; };
-  return std::ranges::any_of(s.sky.values, apart) || std::ranges::any_of(s.fill.values, apart);
-}
 bool needs_lit(const scene::Scene3& s) {
   return has_panel(s) || reach_bytes(s) || lit_apart(s) || std::ranges::any_of(s.lamps, [](const scene::Lamp& l) {
            return (l.kind == schema::LightKind::Directional && l.angular_size != 0 && l.angular_size != float(ir::kSunAngularSize)) ||

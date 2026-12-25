@@ -188,6 +188,8 @@ struct DrawList {
 // Of a run of draws, what lies on the device already and is not prepared: bits of what prepare_view is given for each.
 inline constexpr std::uint8_t kKeptPlaces = 1, kKeptLooks = 2;
 abi::Place place_of(const scene::Pose&);
+/// Whether what surfaces mirror of the light from all round is another than what their matte parts get (ir::SkyValue::apart).
+bool lit_apart(const scene::Scene3&);
 abi::Look look_of(const scene::Draw3&);  // but for a surface's colours by value and its images, which a step's records have
 
 struct PreparedView {

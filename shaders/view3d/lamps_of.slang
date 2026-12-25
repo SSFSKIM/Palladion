@@ -115,16 +115,16 @@ struct AllArrives : IArriving {
 #ifdef VIEW_ALL_ROUND
 // The sky and the fill, of which what `round` says arrives: of the mirrored part of the sky as much as its lobe finds open. Where
 // the shaded normal is not the one that this is told about, the eye is put where that one would mirror it alike.
-// `glints`: what of them is mirrored where that is another light, else null.
-float3 allRound(AroundLight* c, AroundLight* glints, Scattering s, Lobe lobe, Round round) {
-    const bool apart = uint64_t(glints) != 0u;
-    const AroundLight* seen = apart ? glints : c;
+// `apart`: what of them is mirrored is another light, `glints`.
+float3 allRound(AroundLight* c, bool apart, AroundLight* glints, Scattering s, Lobe lobe, Round round) {
+    AroundLight seen = *c;
+    if (apart) seen = *glints;
     const float4 part = round.part;
     const float3 even = c->overhead.rgb * part.x + c->horizon.rgb * part.y + c->ground.rgb * part.z;
-    const float3 mirrored = skyLight(s, lobe, seen->overhead.rgb, seen->horizon.rgb, seen->ground.rgb).mirrored;
+    const float3 mirrored = skyLight(s, lobe, seen.overhead.rgb, seen.horizon.rgb, seen.ground.rgb).mirrored;
     const float leans = max(1.0 + dot(c->lean.xyz, s.normal), 0.0);
     const float3 fill = c->fill.rgb * leans;
-    const float3 both = apart ? bothParts(lobe.matte * fill, withBounces(lobe.reflected, lobe.bounces) * (seen->fill.rgb * leans)) : evenLight(s, lobe, fill).total();
+    const float3 both = apart ? bothParts(lobe.matte * fill, withBounces(lobe.reflected, lobe.bounces) * (seen.fill.rgb * leans)) : evenLight(s, lobe, fill).total();
     float3 open = 1.0;
     if (round.opens.a.x < .997 * kAllOpen) {
         const float3 goes = s.normal * (2.0 * dot(s.normal, s.toEye)) - s.toEye, eye = round.about * (2.0 * dot(round.about, goes)) - goes;
@@ -147,15 +147,15 @@ float3 litLight<A : IArriving>(Lit* lit, Scattering s, float3 flat, float3 env, 
 #endif
     AroundLight* around = (AroundLight*)(lamps + lit->lamps);
     Lobe lobe = lobeOf(s);
-    uint4* const shapes = (uint4*)(around + (round ? 1 : 0));
+    uint4* shapes = (uint4*)(around + (round ? 1 : 0));
     if (round || lampsNeedShape(lit->kinds & kLitLamps)) {
         const LobeTableAt table = { shapes };
         shapeLobe(lobe, s, table);
     }
     float3 light = s.emitted;
 #ifdef VIEW_ALL_ROUND
-    AroundLight* const glints = (AroundLight*)((lit->kinds & kApart) != 0u ? uint64_t(shapes) + uint64_t(kLobeTableBytes) : uint64_t(0));
-    if (round) light += allRound(around, glints, s, lobe, arriving.around(lit, s.normal.z)) * open;
+    AroundLight* glints = (AroundLight*)(uint64_t(shapes) + uint64_t(kLobeTableBytes));
+    if (round) light += allRound(around, (lit->kinds & kApart) != 0u, glints, s, lobe, arriving.around(lit, s.normal.z)) * open;
 #endif
     if (!round) light += evenLight(s, lobe, env * open).total();
     const PixelOn pixel = pixelOn(lit, s.position, flat);
