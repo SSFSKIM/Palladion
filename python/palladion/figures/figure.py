@@ -457,7 +457,7 @@ class Figure:
                     p, swings = p + way, (share * much, lower)
                 if kind == "hand" and sits is not None and g.at == f"{side} side" and self._thigh(side):
                     on, fore, down = self._lap(side, S, sits)
-                    lies = np.clip((sits - .5) / .5, 0.0, 1.0)[:, None]
+                    lies = np.clip((sits - .15) / .85, 0.0, 1.0)[:, None]
                     lies = lies * lies * (3 - 2 * lies)
                     p, lap = p + lies * (on - p), (share * lies, fore, down)
                 if kind == "foot" and g is not goals[-1][0] and not isinstance(g.at, str):  # its sole is there, and on top of a thing
@@ -473,6 +473,15 @@ class Figure:
                 long = float(np.linalg.norm(self.rig.bones[bone]["rest"][:3, 3] - self.rig.bones[top]["rest"][:3, 3]))
                 to = to + long * (free * np.clip(1.6 + 2.5 * to[:, 2] / long, 0.0, 1.0))[:, None] * sway
             to = to + shoulder
+            if kind == "hand" and self._room is not None:  # its own head is in nobody's way: a hand that isn't put on the face goes round it
+                free = sum((share for (g, _), (share, _, _) in zip(goals, places) if not isinstance(g.at, str)), 0.0 * np.ones(n))
+                last, middle, size = self._room
+                H = S.matrix(last)[:, :3, :3] @ self.rig.bones[last]["rest"][:3, :3].T
+                off = np.einsum("nji,nj->ni", H, to - self._goes(S, last, middle))
+                deep = np.sqrt(((off / size) ** 2).sum(-1) + 1e-4)
+                out_ = np.maximum(deep, .25)
+                more = free * (np.sqrt(np.sqrt(np.sqrt(1.0 + out_ ** -8.0))) - 1.0) * np.clip((1.6 - deep) / .4, 0.0, 1.0)
+                to = to + more[:, None] * np.einsum("nij,nj->ni", H, off)
             trails = None
             if kind == "hand" and any((limb, ("rate", g)) in values for g, _ in goals):
                 pace = 0.0  # metres a second
@@ -744,6 +753,25 @@ class Figure:
         H = S.matrix(self.card.body["hips"])[:, :3, :3] @ self.rig.bones[self.card.body["hips"]]["rest"][:3, :3].T
         ahead = H @ np.array([0.0, -.46 * float(np.linalg.norm(np.asarray(rest - stands, float))), 0.0])
         return (np.clip(8 * sits, 0.0, 1.0)[:, None] * (hip - rest) + sits[:, None] * ahead) * np.array([1.0, 1.0, 0.0])
+
+    @functools.cached_property
+    def _room(self):
+        """The room that its head takes from a hand: the bone it goes with, its middle at rest and half its size, a hand's own thickness with it; None for one
+        whose head and hands its card doesn't name."""
+        c, B = self.card, self.rig.bones
+        if not {"head", "hand", "chest"} <= set(c.body):
+            return None
+        last = c.body["head"][-1][0]
+        x, _, low = numpy.asarray(B[last]["rest"], float)[:3, 3]
+        skin = numpy.concatenate([self.file.skins.points(m, self._at_rest, "cage")[0] for m in self.file.skins.meshes if m not in c.hidden])
+        skin = skin[skin[:, 2] > low]
+        if len(skin) < 8:
+            return None
+        wide = float(numpy.quantile(abs(skin[:, 0] - x), .97))
+        near = skin[abs(skin[:, 0] - x) < wide]
+        front, high = float(near[:, 1].min()), float(near[:, 2].max())
+        thick = .10 * float(numpy.linalg.norm(numpy.asarray(B[c.side(c.body["hand"], "left")]["rest"], float)[:3, 3] - numpy.asarray(B[c.side(c.body["arm"], "left")]["rest"], float)[:3, 3])) if "arm" in c.body else 0.0
+        return last, numpy.array([x, front + 1.1 * wide, (low + high) / 2]), numpy.array([wide, 1.1 * wide, (high - low) / 2]) + thick
 
     @functools.cached_property
     def _leg(self):

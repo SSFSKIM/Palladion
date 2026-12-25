@@ -861,6 +861,7 @@ class Figure(Posable, SpaceHandle):
             lies = {}
             if any(c[0] == "hips" and isinstance(c[1], tuple) and c[1][0] == "on" for c in order):
                 [F._thigh(side) for side in ("left", "right")]  # measured on its skin, which is no part of what is recorded
+            F._room  # noqa: B018  (and so is this)
             R = record.Recording(F, {called[c]: at_rest[c] for c in order}, lambda k: F.rig(F.said({c: k[called[c]] for c in order}, 1, settled=lies), 1), self.meshes, parts, more=lies, still={w: lambda k, goes=w is not True: F.rig(F.said({c: k[called[c]] for c in order}, 1, looks=False, goes=goes), 1) for w in ("looks", True)})
             fields, readings = R.fields()
             return record.program_bytes(fields), fields["inputs"], readings, R.leans

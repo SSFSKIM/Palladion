@@ -1,0 +1,67 @@
+{
+  "format": "palladion.requests/1",
+  "project": "palladion-example-tag",
+  "requests": [
+    {
+      "id": "there/1",
+      "kind": "speech",
+      "origin": {
+        "file": "scene.py",
+        "line": 179
+      },
+      "spec": {
+        "model": "eleven_multilingual_v2",
+        "provider": "elevenlabs",
+        "seed": 1,
+        "settings": {
+          "speed": "0.9",
+          "stability": "0.35",
+          "style": "0.35"
+        },
+        "text": "There you are.",
+        "voice": "EXAVITQu4vr4xnSDxMaL"
+      }
+    },
+    {
+      "id": "there/2",
+      "kind": "speech",
+      "origin": {
+        "file": "scene.py",
+        "line": 179
+      },
+      "spec": {
+        "model": "eleven_multilingual_v2",
+        "provider": "elevenlabs",
+        "seed": 2,
+        "settings": {
+          "speed": "0.9",
+          "stability": "0.35",
+          "style": "0.35"
+        },
+        "text": "There you are.",
+        "voice": "EXAVITQu4vr4xnSDxMaL"
+      }
+    },
+    {
+      "id": "there/3",
+      "kind": "speech",
+      "origin": {
+        "file": "scene.py",
+        "line": 179
+      },
+      "spec": {
+        "model": "eleven_multilingual_v2",
+        "provider": "elevenlabs",
+        "seed": 3,
+        "settings": {
+          "speed": "0.9",
+          "stability": "0.35",
+          "style": "0.35"
+        },
+        "text": "There you are.",
+        "voice": "EXAVITQu4vr4xnSDxMaL"
+      }
+    }
+  ],
+  "scene": "scene"
+}

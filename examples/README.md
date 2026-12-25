@@ -19,4 +19,5 @@ states none and takes the SDK's default set). They make their shapes and their m
 Mac.
 
 `caught_star` is two solid figures who talk, in seven shots of one scene: it needs their files (`PALLADION_FIGURES`, "A solid
-figure that acts" in the authoring guide) and draws on Linux, so `SUPPORTED` leaves it out.
+figure that acts" in the authoring guide) and draws on Linux, so `SUPPORTED` leaves it out. So does `behind_the_tag`,
+a girl and a pot of earth in nine shots: its author had the guide and nothing else, and 47 minutes.
