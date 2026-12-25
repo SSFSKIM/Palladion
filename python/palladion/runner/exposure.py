@@ -216,8 +216,8 @@ def unstated(scene) -> bool:
 
 
 def suggest(runner, package, preset: str, at) -> None:
-    """Says so where the frame at `at` seconds, which was drawn just now, is much lighter or darker than a middle grey, and no
-    exposure is stated."""
+    """Says by how much the frame at `at` seconds, which was drawn just now, is lighter or darker than a middle grey, where that
+    is much and no exposure is stated. It states the measure and judges nothing: most such scenes are meant so."""
     drawn = next(j for j in reversed(runner.report["jobs"]) if j["job"] == "frame")
     if drawn["source"] == "cached":  # it was said when it was drawn
         return
@@ -226,9 +226,9 @@ def suggest(runner, package, preset: str, at) -> None:
     r = _asked(runner, package, preset, (max(1, round(size[0] * high / size[1])), high), at, None, [])
     if r is None or r.None_() != J.Unmetered.No or r.BackendErrors() or abs(r.Exposure()) <= _FAR:
         return
-    print(f"palladion: this frame is {abs(r.Exposure()):.1f} stops {'darker' if r.Exposure() > 0 else 'lighter'} than a middle grey, "
-          f"by what is lit in it, and the script states no exposure. To see it so: scene.camera.exposure = {r.Exposure():.1f}. If it is "
-          "meant as it is, scene.camera.exposure = 0 says so, and ends this line", file=sys.stderr, flush=True)
+    print(f"palladion: what is lit in this frame measures {abs(r.Exposure()):.1f} stops {'darker' if r.Exposure() > 0 else 'lighter'} than a "
+          f"middle grey; scene.camera.exposure changes it ({r.Exposure():.1f} is a middle grey, 0 is as it is now), and a script that "
+          "states it isn't told", file=sys.stderr, flush=True)
 
 
 __all__ = ["Things", "measure", "suggest", "unstated"]

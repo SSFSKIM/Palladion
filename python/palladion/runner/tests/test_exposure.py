@@ -160,9 +160,9 @@ def test_the_flag_goes_with_at_and_with_one_scene(tmp_path, capsys) -> None:
 def test_a_drawn_frame_far_from_a_middle_grey_says_so_by_itself(capsys) -> None:
     drawn = {"source": "rendered", "size": (1920, 1080)}
     _, said, asked = answered(capsys, frame=drawn, Exposure=2.6)
-    assert "2.6 stops darker" in said and "scene.camera.exposure = 2.6" in said and "scene.camera.exposure = 0" in said
+    assert "measures 2.6 stops darker than a middle grey" in said and "scene.camera.exposure" in said and "(2.6 is" in said
     assert (asked["request"].Settings().Width(), asked["request"].Settings().Height()) == (640, 360), "a small picture of it"
-    assert "2.1 stops lighter" in answered(capsys, frame=drawn, Exposure=-2.1)[1]
+    assert "measures 2.1 stops lighter" in answered(capsys, frame=drawn, Exposure=-2.1)[1]
     for quiet in (dict(Exposure=1.9), dict(Exposure=-1.9), dict(None_=J.Unmetered.Drawn), dict(None_=J.Unmetered.Dark)):
         assert not answered(capsys, frame=drawn, **quiet)[1], quiet
     assert not answered(capsys, frame=drawn | {"source": "cached"}, Exposure=3.)[1], "it was said when it was drawn"
