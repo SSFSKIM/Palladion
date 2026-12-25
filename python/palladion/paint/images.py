@@ -8,7 +8,6 @@ from __future__ import annotations
 
 import math
 import os
-import tempfile
 from pathlib import Path
 
 import numpy as np
@@ -36,18 +35,17 @@ def _read(image) -> np.ndarray:
     name = os.fsdecode(image)
     site = call_site()[0]
     try:
-        data = files.found(name, site).read_bytes()
+        blob = files.found(name, site)
     except files.FileUnread as e:
         try:
-            data = files.read(name, files.beside(site))
+            blob = files.kept(name, files.beside(site))
         except files.FileUnread:
             raise FileNotFoundError(f"ImagePaint({name!r}): {e}. Put the picture beside the script, or in a directory there") from None
-    if data.lstrip()[:1] == b"<":
+    with open(blob, "rb") as f:
+        begins = f.read(4096)
+    if begins.lstrip()[:1] == b"<":
         raise ValueError(f"ImagePaint({name!r}): a picture is a PNG, a JPEG, a WebP and the like; for an SVG file there is `P.SVGMobject`")
-    with tempfile.TemporaryDirectory() as d:  # under its own ending, by which ffmpeg knows some kinds
-        file = Path(d) / f"image{Path(name).suffix}"
-        file.write_bytes(data)
-        return source.decoded(file, f"ImagePaint({name!r})")
+    return source.decoded(blob, f"ImagePaint({name!r})", Path(name).suffix)
 
 
 def _array(image) -> np.ndarray:

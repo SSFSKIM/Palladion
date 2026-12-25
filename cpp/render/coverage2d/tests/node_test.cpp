@@ -4,6 +4,7 @@
 #include <map>
 #include <set>
 
+#include "chunk_work.h"
 #include "kept_scenes.h"
 #include "layers2d_fixture.h"
 #include "node_fixture.h"
@@ -173,6 +174,95 @@ TEST(CoverageNode, AChunkMayRunFromOneListIntoTheNext) {
     for (uint32_t i = 0; i < n; ++i) all[i] = i;
     EXPECT_EQ(seen.tiles[list], all) << list;
   }
+}
+
+// Draws with and without complex pixels, in groups below one another, dense in one place.
+std::shared_ptr<const scene::FrameDescription> leveled(int width, int height) {
+  using coverage2d::testing::KeptScenes;
+  std::vector<scene::Draw2> draws;
+  for (uint32_t i = 0; i < 90; ++i) {
+    const float t = float(i), near = i < 60 ? 6.f : 60.f;
+    draws.push_back(square(i % 3 ? 4.f : 11.f, {.8f, .6f, -.6f, .8f, near * std::sin(2.4f * t), near * .6f * std::cos(1.7f * t)}, {1, .5f, 0, .5f}, i + 1));
+  }
+  return KeptScenes::frame(std::move(draws), width, height, {{.first = 5, .last = 40, .opacity = .5f}, {.first = 10, .last = 30, .opacity = .5f}, {.first = 12, .last = 20, .opacity = .5f}});
+}
+
+// The runs that the lowering cuts by are those of the pass's axis: every tile's record, then the lists as they are
+// dispatched, a tile with complex pixels in two of them, and one picture behind the other.
+TEST(CoverageNode, TheAlignedRunsAreTheAxiss) {
+  auto dev = gpu::trace::TraceDevice::running(DeviceClass::AppleTile);
+  const Frame d = leveled(160, 96);
+  {
+    NodeFrame f(*dev, registry(records()), d, nothing(), {160, 96});
+    ASSERT_TRUE(f.error.empty()) << f.error;
+    const auto in = graph::instantiate(f.ic);
+    ASSERT_TRUE(in.instance) << in.error;
+    const StepData* step = f.data->find(d->overlay[0]->hash);
+    const TileLists& l = step->lists;
+    ASSERT_TRUE(l.edged.count && l.few.count && l.many.count && l.complex.count && l.few_complex.count && l.many_complex.count);
+    bool any = false;
+    for (const graph::Work& w : in.instance->works)
+      if (w.implementation == kRecords) {
+        any = true;
+        EXPECT_EQ(runs_error(w.sizes.counts, axis_work({&step, 1})), "");
+      }
+    EXPECT_TRUE(any);
+  }
+  test::PicturesWorld world(*dev, records());
+  size_t looked = 0;
+  world.look = [&](const graph::Instance& in, const FrameData& data) {
+    const std::array drawn{data.find_picture(0), data.find_picture(1), data.find_picture(2)};
+    for (const graph::Work& w : in.works)
+      if (w.implementation == "coverage2d.layers.records") {
+        ++looked;
+        EXPECT_EQ(runs_error(w.sizes.counts, axis_work(drawn)), "");
+      }
+  };
+  const std::vector<LayerPicture> list{{d->overlay[0], 160, 96, 1}, {leveled(48, 80)->overlay[0], 48, 80, 1}, {d->overlay[0], 160, 96, 1}};
+  const auto drawn = DrawnLayers::make(list, coverage2d::testing::scene_images, nullptr);
+  EXPECT_EQ(test::run_pictures(world, drawn, coverage2d::testing::scene_images, {}, false).error, "");
+  EXPECT_EQ(looked, 1u);
+}
+
+// A frame whose work lies in one place is cut by what its chunks hold, on a class that holds a bound: no chunk is
+// charged less than it holds, and none is over the bound. Without a bound the runs aren't counted.
+TEST(CoverageNode, NoChunkHoldsMoreThanItIsCharged) {
+  uint64_t aligned = 0;
+  for (const auto& [d, size] : {std::pair{knots(3000, 3), Size{1920, 1080}}, {leveled(320, 180), Size{320, 180}}})
+    for (const DeviceClass cls : kClasses) {
+      SCOPED_TRACE(std::string(gpu::className(cls)) + ", " + std::to_string(size.width));
+      auto dev = gpu::trace::TraceDevice::running(cls);
+      uint64_t least = 0, whole = 0;  // the estimate of one tile, and of the pass
+      const auto check = [&](uint64_t bound_ns) {
+        SCOPED_TRACE(bound_ns);
+        NodeFrame f(*dev, registry(records()), d, nothing(), size, 1, {{"dispatch_ns", bound_ns}});
+        ASSERT_TRUE(f.error.empty()) << f.error;
+        const auto in = graph::instantiate(f.ic);
+        ASSERT_TRUE(in.instance) << in.error;
+        const StepData* step = f.data->find(d->overlay[0]->hash);
+        const AxisWork axis = axis_work({&step, 1});
+        for (const graph::Work& w : in.instance->works)
+          for (size_t p = 0; p < w.cuts.size(); ++p) {
+            if (w.fragment->passes[p].name != kComposePass) continue;
+            const graph::PassCut& cut = w.cuts[p];
+            least = cut.single(1), whole = cut.single(cut.extent);
+            ChunkWork held;
+            add_chunk_work(held, w.fragment->passes[p], cut, axis);
+            EXPECT_EQ(held.wrong, "");
+            EXPECT_EQ(held.chunks, (cut.extent + cut.most - 1) / cut.most);
+            if (!bound_ns) {
+              for (const auto& t : cut.terms) EXPECT_TRUE(t.runs.empty());
+              continue;
+            }
+            EXPECT_LE(cut.single(cut.most), bound_ns * 1000);
+            aligned += cut.aligned != 0;
+          }
+      };
+      if (cls == DeviceClass::VulkanCore) check(0);  // Metal always holds one
+      check(25'000'000);
+      for (const uint64_t part : {2, 5, 20}) check((least + (whole - least) / part) / 1000 + 1);
+    }
+  EXPECT_GE(aligned, 4u) << "of twelve cuts";
 }
 
 TEST(CoverageNode, TheStreamsHoldWhatTheCpuHalfWrites) {

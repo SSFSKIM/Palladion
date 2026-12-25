@@ -5,7 +5,7 @@ two, which are the same. It holds what it was computed from (`contents.Inputs.pa
 function printed, and the result: a pickle, and its arrays beside it, each with its digest.
 
 Together they hold at most 4 GB ($PALLADION_RESULTS_GB), the least recently used going first. Deleting them is always
-safe.
+safe. The SDK's own (`results.by_content`) lie in folders beside that one, each with a limit of its own.
 """
 
 from __future__ import annotations
@@ -83,7 +83,7 @@ class Packed:
     @classmethod
     def of(cls, result, inputs) -> Packed:
         body = io.BytesIO()
-        pickler = _Pickler(body, inputs.seen)
+        pickler = _Pickler(body, inputs.seen if inputs else {})
         try:
             pickler.dump(result)
         except Refused:
@@ -123,8 +123,14 @@ def _spread_out(a: np.ndarray, strides: tuple) -> np.ndarray:
 
 
 class Store:
-    def __init__(self, root: Path):
-        self.root, self._held = root, None
+    def __init__(self, root: Path, share: float = 1):
+        self.root, self._share, self._held, self._others = root, share, None, {}
+
+    def beside(self, name: str, share: float) -> Store:
+        """Another, in a folder beside this one's, that holds `share` as much."""
+        if name not in self._others:
+            self._others[name] = Store(self.root.with_name(name), share)
+        return self._others[name]
 
     def path(self, name: str, key: str) -> Path:
         return self.root / f"{name.strip('<>')}-{key}"
@@ -155,7 +161,7 @@ class Store:
 
     def save(self, path: Path, result: Packed, parts: dict, seconds: float, said: list) -> None:
         """Raises Refused where it can't be written."""
-        size, most = result.size(), holds()
+        size, most = result.size(), holds() * self._share
         if size > most:
             raise Refused(f"what it gives is {size / 1e9:.1f} GB, and the store holds {most / 1e9:g} ($PALLADION_RESULTS_GB)")
         head = {"parts": parts, "seconds": seconds, "said": said, "body": len(result.body),

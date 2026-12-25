@@ -447,6 +447,9 @@ struct PassCut {
   Axis axis = Axis::None;
   std::uint64_t extent = 1;
   std::uint64_t most = 1;   // the most units one chunk may hold within the bound (the extent where nothing bounds it)
+  /// Where `most` is the axis's finest chunk times a power of two, chosen by the counts' aligned runs (Count::runs): that
+  /// finest chunk. Every chunk then lies in an aligned run of its length, rounded up. Else 0, and no run is read.
+  std::uint64_t aligned = 0;
   bool estimated = false;   // the template declares a Cost
   /// The template-level flag: its finest chunk is above the bound, so it is cut at that chunk. Whether an emitted chunk
   /// is itself over the bound (a remainder chunk may be within it) is the per-site check: Instance::over_bound_chunks
@@ -460,6 +463,7 @@ struct PassCut {
     Cost::Fs coefficient;
     std::uint64_t total = 0, per_unit = 0;
     bool per_dispatch = false;
+    std::vector<std::uint64_t> runs = {};  // Count::runs, on an axis of its own
     bool operator==(const Term&) const = default;
   };
   std::vector<Term> terms;
@@ -506,7 +510,7 @@ struct PassCut {
   std::uint64_t single(std::uint64_t units) const;
   /// The charged columns of that chunk over `times` dispatches (none: the declared `dispatches`), which `at` prices at
   /// the declared count and `single` at 1: the fixed term's multiplier (`times`), the units (0 with no axis, where the
-  /// unit term is not charged), then per term of `terms` its charged count (min(total, per_unit x units), times `times`
+  /// unit term is not charged), then per term of `terms` its charged count (min(total, per_unit x units, its aligned run), times `times`
   /// for a per-dispatch count), saturating. Before the site's final fs-to-ps rounding and any range adjustments,
   /// the calibration prices the same columns at each chunk's recorded count (dispatch_timing.h, RunTime::columns).
   std::vector<std::uint64_t> charged(std::uint64_t units, std::optional<std::uint32_t> times = std::nullopt) const;

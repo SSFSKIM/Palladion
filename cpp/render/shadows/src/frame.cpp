@@ -219,6 +219,21 @@ std::size_t put_after(const scene::FrameDescription& d, const view3d::FrameData*
   return after_bytes(taken, m, chunks.size());
 }
 
+std::vector<std::uint32_t> answering(const scene::Scene3& s) {
+  std::vector<std::uint32_t> out;
+  s.each_draw([&](std::uint32_t i, const scene::Draw3& d) {
+    if (scene::answers_light(d)) out.push_back(i);
+  });
+  return out;
+}
+std::size_t answers_bytes(std::size_t chunks) { return aligned(4 * chunks); }
+std::size_t put_answers(std::span<const std::uint32_t> draws, std::span<const std::uint32_t> chunks, std::byte* to) {
+  std::vector<std::uint32_t> of(chunks.begin(), chunks.end());  // the first is not a chunk's
+  for (std::size_t k = 1; k < of.size(); ++k) of[k] = std::ranges::binary_search(draws, of[k]);
+  std::memcpy(to, of.data(), of.size() * 4);
+  return answers_bytes(of.size());
+}
+
 bool moved(const scene::Scene3& s, std::uint32_t step, std::uint32_t from) {
   return std::ranges::any_of(s.runs, [&](const scene::Scene3::Placed& p) {
     return p.run->steps > 1 && std::ranges::any_of(p.run->draws, [&](const scene::Draw3& d) { return moves(d, step, from) || scene::rows_move(d); });

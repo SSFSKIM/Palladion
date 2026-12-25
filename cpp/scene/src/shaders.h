@@ -67,6 +67,7 @@ struct ShaderPlan {
   std::span<const eval::NodePrep> nodes;
   std::vector<ShaderPrep> shaders;     // each after those whose textures it reads
   std::vector<std::uint32_t> effects;  // the scene's, by their places there
+  std::map<std::uint32_t, std::uint32_t> lamps;  // Lamp::named of the Light nodes that they name
   std::int64_t place(std::uint32_t node) const;  // of a Shader node, there; or -1
 };
 

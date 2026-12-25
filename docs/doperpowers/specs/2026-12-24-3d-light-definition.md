@@ -2,11 +2,26 @@
 
 > The definition that the exact renderer draws ([its plan](../plans/2026-12-24-p1-c9-exact-renderer.md)) and that the engine approximates. Root `I4` states the domains, the pixel, the overlays and the looks; [the 3D light design](2026-12-23-c5-3d-light-design.md) states what an author gets. This page states the integral between them, which until 2026-12-24 stood only in code. Written by `C9`, confirmed and corrected by `3d-light` on 2026-12-24, who owns its content. A line marked *(choice)* is Palladion's and has no outside authority; the rest is standard.
 
-At a point `x` of a surface with shading normal `n`, seen from the direction `v`, the radiance is
+**What defines and what stands in for it (the owner, 2026-12-25).** 3D light is *all the light*: what surfaces, lamps and skies throw on one another, followed to its end (["All the light"](#all-the-light)). The air is part of it (["The air, with all the light"](#the-air-with-all-the-light)). Everything else on this page is a rule by which the engine draws a level in less time: light that arrives once, the fill, the end of a mirrored chain. Each such rule is an approximation of all the light, says what it leaves out, and is judged by how far it lies from it. A rule that is there for the look and not for speed is a *(choice)* and says so. What a new kind of thing does (glass, skin, hair, a cloud) is stated for all the light first, and then for the levels that draw it faster.
+
+**The engine's rule for surfaces.** At a point `x` of a surface with shading normal `n`, seen from the direction `v`, the radiance is
 
 `L(x, v) = emission + Σ lamps and the sky ∫ f(v, l) · light(x, l) · open(x, l) · max(n·l, 0) dl + the fill's part, below`
 
-Light arrives once: no surface lights another *(choice)*. All light is multiplied by the camera's `1 / (1.2 · 2^EV100)` before the look. Everything is in linear light over sRGB's primaries, channel by channel. Camera, surface, blocker and lamp are taken at one instant, and the picture is the mean over the shutter: a moving thing's shadow on a still floor is blurred over all of it.
+Light arrives once: no surface lights another *(for speed; the fill and the kept light of a room stand in for the rest)*. All light is multiplied by the camera's `1 / (1.2 · 2^EV100)` before the look. Everything is in linear light, channel by channel, over Rec. 2020's primaries from the 52nd on ([below](#in-which-primaries)) and over sRGB's until then. Camera, surface, blocker and lamp are taken at one instant, and the picture is the mean over the shutter: a moving thing's shadow on a still floor is blurred over all of it.
+
+## In which primaries
+
+*(From the 52nd, `3d-light` and `C9`, 2026-12-25; [why](../ledgers/2026-12-25-p1-c9-render-primaries.md): with sRGB's, a teal wall under a warm lamp looks like another paint.)* Light is worked out over the primaries of Rec. 2020, whose white is daylight, D65, as sRGB's is.
+
+- **What an author writes keeps its meaning.** Every colour is stated in linear sRGB, components below 0 or above 1 allowed as before. It is made whole there (a base colour times its image times its corner's value, the mix between two corners, a palette's), and the finished colour passes the matrix once, where it enters light: a surface's base colour, a lamp's colour, emission, a sky's or an environment's, a fill's, the colours of the air, a body's `C` and a sheet's `c` and `T`, and what a package's shader answers. The matrix (linear sRGB to linear Rec. 2020, rows): .627404, .329283, .043313; .069097, .919540, .011362; .016391, .088013, .895595. White stays white and grey grey.
+- **After it come this page's rules of holding** (0 to 1, 0 and up). So a colour past sRGB, but not past Rec. 2020, is now a colour as any other, in `f0` too.
+- **Numbers by channel that are no colours pass as they are:** the mean free path `ℓ` of a body, a cover, an opacity, the part `c` that a shown light takes *(choice)*.
+- **Brightness** of light (`Y`, in `o` and wherever this page weighs light) is .2627, .6780, .0593.
+- **The look takes the light in Rec. 2020** and gives display-linear sRGB (or the output's own primaries). `film` begins there by itself.
+- **What is shown as written** doesn't pass through light and stays as it is. Where a mirror or a wall takes its colour as light, that passes the matrix as well.
+- **A painted surface** is told what arrives, and answers, in linear sRGB; the turning lies between.
+- An exact picture's record names its primaries. Pictures up to the 51st's are sRGB's and judge those engines alone.
 
 ## The surface
 
@@ -17,7 +32,7 @@ Light arrives once: no surface lights another *(choice)*. All light is multiplie
 - `matte = d/π · (1 − E(v))`, where `E(v)` is the integral of `mirrored` over the half sphere: the matte part gets what the first bounce leaves, for every kind of light *(choice, as OpenPBR layers a gloss over a matte base)*.
 - A surface that is not `double_sided` is not seen from behind. A mesh's front is its local front carried along by the transform, a mirroring one too (as in glTF); a formula's is that of `S_u × S_v`.
 - Metalness, roughness and opacity are held to 0 to 1 and emission to 0 and up before anything else: the finished value at the point, after the tween or formula and after a corner's or an image's value is multiplied in. Base colour (each channel, linear) likewise, but not in the matte part `d`, which takes it as stated: above 1 *(choice; authors state such colours under light that is as much fainter)*, and with a component below 0, which is a colour past what the primaries hold. In `f0`, in a display-referred colour and in a fill's mean colour it is held to 1.
-- *Light below 0:* such a colour can make a channel of a point's radiance negative. It is averaged over pixel, lens and shutter as it is, and the look alone holds it, in the primaries the look begins with (Rec. 2020 for `film`), so a colour past sRGB keeps its hue there. The engine holds a see-through surface's radiance to 0 at each point, which is a difference at such paints alone.
+- *Light below 0:* such a colour can make a channel of a point's radiance negative. It is averaged over pixel, lens and shutter as it is, and the look alone holds it, in the primaries that light is worked out in, so a colour past sRGB keeps its hue there. The engine holds a see-through surface's radiance to 0 at each point, which is a difference at such paints alone.
 - A mesh's colours are mixed between corners in linear light, and `ColorByShare` mixes the palette's colour with `BaseColor` in linear light. A display-referred surface shows its base colour and no emission.
 - Near and far cut what the camera sees, by depth along its axis, and nothing that is in light's way. Of two opaque surfaces at one depth the later in node order is on top.
 
@@ -84,6 +99,100 @@ The rules above say what the engine is to draw. Where they stand in for light th
 - The surfaces, lamps, skies, what is in the way, the pixel and the look are this page's. What a direction meets sends its whole light towards the point, `L` with its matte and its mirrored part and its emission, by the same rule again, and so on until what is left is below the stated error. Both parts of `f` gather it, over the whole half sphere.
 - There is no automatic fill, and a sky gives all of its light by itself: `b = 0`, nothing sent on and nothing darkened by what is near. A fill that the author states is left out and named in the record.
 - What the scene does not light sends its own colour as light, as in a mirror.
+- **What a thing shows and what it throws** *(`Surface.lights_others`, `k`, 1 unless stated, 0 and up; coming with the measured fill, for the 52nd)*. A picture that shows the colour of lava or of a neon tube can't hold as much light as such a thing gives, which is why film crews hide lamps behind it. So the emission of a surface is seen by the camera as it is stated, straight and through glass, and is times `k` where it lights: along every matte way, and in any fill. Along a mirrored way it is times `1 + (k − 1) · t² (3 − 2t)`, `t = clamp((r − .1) / .3, 0, 1)`, `r` the roughness of the surface that mirrors *(choice: a polished thing shows it as the camera does, and brushed iron beside molten metal is lit as the floor is)*. `k = 0` is a thing that glows and lights nothing. Under a lamp's `stands_in` that lamp's rule holds instead. It isn't held to what light would do in a room: with `k` 1 the picture is true.
+
+### The air, with all the light
+
+*(`3d-light` and `C9`, 2026-12-25. The exact renderer refuses all the light by name in a frame with a density in it until it draws this.)* What a density is made of stands in `C12-densities`' [page](2026-12-24-c12-densities-design.md). Here it is matter and light like any other: it dims and spreads what one thing throws to another, what glows in it lights walls and air, and light that it has spread goes on.
+
+At a place of the air, by channel: `σ`, the depth that its mists have there for each metre; `a`, the share of what they take that goes on as light, their albedo; `p`, where it goes, Henyey and Greenstein's function of `g`; and `q`, the light that is sent there for each metre and each direction alike. Along **every** way, seen, mirrored, matte or towards a lamp, that begins at `x` and meets its next surface `y` at the distance `t`,
+
+`L(x, l) = T(t) · L(y, l) + ∫₀ᵗ T(s) · [ q(s) + a(s) σ(s) · ∫ p(l, l′) · light(s, l′) dl′ ] ds`, `T(s) = e^(−∫₀ˢ σ)`,
+
+`light(s, l′)` being all that arrives at that place of the air, from lamps through what is in the way and by the same rule on, over the whole sphere. A lamp's light reaches `x`, a surface or a place of the air, times the `T` of the way between them, beside the `open` of what stands there.
+
+- **A mist that states what it is made of** (its `a` and its `g`) sends nothing by itself unless it says so. *(No record has these two yet; they come with the clouds, on `c12/bodies`.)* In it the glow about a lamp, the shaft through a window and the bright rim of a cloud come by themselves.
+- **A mist that states a colour alone** has written down what others would have worked out: how bright it looks where it covers. That is taken at its word: `a = 0` and `q = σ` times its colour. It takes light from what is behind it on every way, and gives its own.
+- **A light** (a glow, a halo, a cone, a shaft) is `q`, its scene light spread over the metres as its shape says, and no `σ`. Under a lamp's `stands_in` it is that lamp's picture in the air: it is seen, straight and in mirrors, and lights nothing, as every such glow. Without one it is a light of its own, a flame, and lights walls and air. So a halo drawn about a lamp belongs under its `stands_in`; and in a mist that states what it is made of it would be counted twice, as the mist makes one itself.
+- **What is shown as written** brings its colour as light, white at 1 after the exposure: a shown mist as one that states a colour, a shown light of the part `c` as `below · (1 − c) + c`.
+- **Skies, environments and suns are stated as they arrive at the scene** *(choice)*. A haze without an end would otherwise leave nothing of them, and how thick the air above is nobody has said. So a `Haze` doesn't dim them on their way to a surface or to a place of the air, and a matte way that meets nothing brings the sky as it is stated, with nothing added by the haze. Every bounded body (a cloud, smoke, a ball of mist) does dim them, and throws its shadow. A way that is *seen*, straight or in a mirror, and meets nothing goes the camera's `far` through the haze and then finds the sky dimmed by that, as the engine draws it.
+
+## Light inside things
+
+*(Coming; from the study on `c5/scatter-study`, 2026-12-25. Its three choices are `3d-light`'s: nothing is thrown back at the border, the colour of the place seen holds for the whole way, and a fill gives its part where light comes in. No picture is judged by it yet. Two cases: a **body**, a closed thing that light enters, wanders in and leaves elsewhere, such as skin, wax, marble, milk, jade, snow; and a **sheet**, a surface without a thickness that lets part of its light through spread, such as paper, linen or a leaf drawn as one face. Glass and clear water are neither.)*
+
+### What an author states
+
+For a body, by colour channel:
+
+- `C`, its colour: what a thick, flat piece of it sends back of even light. It is the surface's base colour, from an image too, after all that is multiplied in. `m` and `r` stay what they are, and a metal has no inside: the matte part alone is replaced.
+- `ℓ`, its mean free path: how far light goes on average before it meets something. `σ = 1/ℓ`. It is a length in the body's own space at rest and grows with the body: scaled by a matrix `M`, a body has `ℓ · |det M|^(1/3)` in the scene *(choice, 2026-12-25: so a candle drawn twice as large, or one that grows in from nothing, looks like the same candle; as a mist keeps its depth when it is scaled, and unlike a haze, whose metres are the world's)*.
+- `g`, from −1 to 1, 0 unless stated: whether light goes on forwards after a meeting (0.8 for tissue as measured) or evenly.
+- `w`, from 0 to 1, 1 unless stated: how much of the matte part is this; the rest stays matte.
+
+From `C` and `g` follows the share of light that goes on at each meeting (van de Hulst's formula, as in OpenPBR 1.1 and glTF's `KHR_materials_volume_scatter`), with `C` held to 0 to 0.999:
+
+`s = 4.09712 + 4.20863 C − √(9.59217 + 41.6808 C + 17.7126 C²)`, `a = (1 − s²) / (1 − g s²)`.
+
+For a sheet: `c`, what it sends back, and `T`, what it lets through, each by channel, `c + T ≤ 1` held by scaling both.
+
+### A body
+
+In place of `d/π · (light)` the matte part sends from `x`
+
+`(1 − E(v)) / π · [ (1 − w) d · H(x) + w · (1 − m) · S(x) ]`,
+
+`H(y) = ∫ light(y, l) · open(y, l) · max(n(y)·l, 0) dl` over the half sphere of `y`, and `S(x)` the mean of `W · H(y)` over **ways** that begin at `x`:
+
+1. *In.* The way goes in from `x` in a direction spread by the cosine about `−n(x)`. A direction that would start on the outer side of the flat face `g(x)` (on a coarse mesh with smoothed normals) is mirrored at the face's plane, so every way starts inside. `W = 1`. All its numbers (`a`, `σ`, `g`) are those of `x`, to its end *(choice: a spot of colour stays the colour that was painted, as in Cycles; light from beside it is not tinted by where it came in)*.
+2. *Inside* it flies a distance `t` of density `σ e^(−σ t)`. If it meets nothing on that stretch, there is a meeting: `W` is multiplied by `a`, and the way goes on in a direction by Henyey and Greenstein's function of `g`. Then again.
+3. *Out.* Where the stretch meets the body's own surface from within, at `y`, it ends, and takes `H(y)` there. Nothing is thrown back inside and nothing is bent *(choice, see below)*.
+4. *Where it meets another surface within the body:* a solid without an inside (a bone, a vessel) sends the way back by the cosine about its normal, `W` times that solid's `d`; what is see-through lets it pass by `1 − opacity` and does this by its opacity. Another body it enters as in 1, and goes on with that body's numbers until it leaves it, then with its own again. Display-referred things are not met.
+5. *A way that meets nothing more* (the mesh is open and it left through a hole) brings nothing. A body should be closed; the engine says so to an author whose mesh loses more than a hundredth of its ways.
+
+- The shape is that of the instant, as everywhere on this page.
+- `y` is any place of the body, whether the camera sees it, whether it faces `x` or not. Another thing that touches or crosses the body is never entered by the way out: a finger on a cheek takes no light from it but by the light it sends through the air.
+- **With all the light** `H(y)` gathers all that arrives at `y`, by the same rule on. So a body lights what is near it, a candle's wall the table, and light that came through an ear falls on the shoulder. In the engine's rule for surfaces, light arrives once: at `y`, from lamps and sky; the fill gives `H(y)` its part, leaning and darkened by what is near as at any surface.
+- **It blocks light as before**, by its opacity. What comes through it does so as light that it sends, never as a paler shadow.
+- **As `ℓ → 0` it becomes the matte surface** with `d = C (1 − m)`, as near as `a`'s formula gives `C` back (within 0.002, the table below). So a body far away, or one with an `ℓ` far under a pixel, is an ordinary surface, and the engine may draw it as one.
+- *`x` within the pixel, lens and shutter* is averaged as for any surface.
+
+- **An inside stated by place** *(from [What is inside a body](2026-12-25-inside-a-body.md); 2026-12-25)*. Where a body names an `Inside`, `C`, `ℓ`, `g` and a light of its own are functions of the place in the body at rest, and a way takes them **where it is**: the stretch it flies has density `σ(p) e^(−∫σ)`, and each meeting multiplies `W` by the `a` of its own place. *For speed* the engine may take them all at `x`; what that leaves out is that light which has crossed a red layer comes out reddened. A body that names none has its skin's colour, and 1 holds as it stands.
+- **Light of its own**, `e(p)` for each unit of length: along every stretch a way gathers `W ∫ e(p) e^(−∫σ)`, whatever `σ` is. In a body that light doesn't enter, it is the emission of the place where it is cut.
+- **Glass is the end `C = 0` of the same numbers.** Then `a = 0`: what is met is swallowed, and light that crosses a length `t` keeps `e^(−t/ℓ)` by channel. A tint `T` stated for a length `t` is `ℓ = −t / ln T`. Between glass and milk lies a small `C`: from what a metre swallows (`σ_a`) and what it turns aside (`σ_s`), `ℓ = 1/(σ_a + σ_s)` and `a = σ_s ℓ`, and `C` follows from the formula above read backwards. So no fourth number for cloudiness is needed. Whether light is bent and thrown back at the border is a matter of the skin and not of the inside: the same inside in a skin that bends is a boiled sweet, in one that doesn't it is wax.
+
+**The border (choice).** What light does at a real border is left out: part of what comes from within is thrown back, and what enters at a slant is bent. `C` then would no longer be the colour seen but a lighter one than that, and an author would tune it by eye. Cycles' random walk makes the same choice, and OpenPBR's formula for `a` assumes it. The gloss on top is the surface's own, and the inside gets what the gloss leaves, `1 − E(v)`, once, as the matte part does. It is wrong for a body that one sees into (cloudy glass, a boiled sweet, clear gel); those are clear solids with something in them, and come with refraction.
+
+### A sheet
+
+With `n` on the side of the viewer, the matte part is
+
+`(1 − E(v)) / π · (1 − m) · [ c · H₊(x) + T · H₋(x) ]`,
+
+`H₊` the light on the viewer's side and `H₋` the same integral over the half sphere of `−n`, with what is in the way on that side. Light passes without going sideways. A sheet blocks light by its opacity, and what it lets through is light that it sends (so a lampshade glows and its shadow stays a shadow). glTF's `KHR_materials_diffuse_transmission` is `c = (1 − k) · baseColor`, `T = k · diffuseTransmissionColor`.
+
+*A sheet from a body's numbers.* A layer `h` thick of a body's stuff, in even light, sends back and lets through, with `k = q / √(1 + q²/1.82) · h/ℓ`, `q = 0.75 (1 − g)(1 − C²) / (2C)`:
+
+`c = C (1 − e^(−2k)) / (1 − C² e^(−2k))`, `T = (1 − C²) e^(−k) / (1 − C² e^(−2k))`.
+
+(Kubelka and Munk's two streams, the rate bent for dark colours. Against walks at `g = 0`, `C` 0.1 to 0.95 and `h/ℓ` 0.25 to 8: within 0.02 nearly everywhere, 0.03 at the most.) This is for authors, to state paper or a leaf by what it is made of; the exact renderer takes `c` and `T` as they come.
+
+### Known answers, to prove a walk by
+
+An endless flat layer `h` thick in even light `H` on one side: what comes back, and what comes through, each over `H`. One million ways a number, one standard error in the last digit's place ±5 or less. These are independent of our shaders (a program of thirty lines for flat layers).
+
+| g | C | a | back, through at h/ℓ = 0.5 | at 2 | at 8 | endless: back |
+|---|---|---|---|---|---|---|
+| 0 | 0.1 | 0.384240 | .0780, .5091 | .1011, .0907 | .1019, .0002 | .1020 |
+| 0 | 0.4 | 0.850796 | .2261, .6407 | .3781, .2274 | .4011, .0052 | .4019 |
+| 0 | 0.8 | 0.990589 | .2910, .6997 | .5898, .3737 | .7797, .0980 | .8000 |
+| 0 | 0.95 | 0.999505 | .2955, .7040 | .6096, .3884 | .8535, .1387 | .9500 |
+| 0.8 | 0.1 | 0.757285 | .0527, .7453 | .0900, .3534 | .0990, .0232 | .0985 |
+| 0.8 | 0.4 | 0.966115 | .0902, .8769 | .2219, .6552 | .3718, .2528 | .4000 |
+| 0.8 | 0.8 | 0.998103 | .0978, .9003 | .2623, .7302 | .5455, .4249 | .7999 |
+| 0.8 | 0.95 | 0.999901 | .0978, .9021 | .2646, .7350 | .5592, .4392 | .9502 |
+
+Two more checks. In light that is even from all sides a body of `C → 1` (`a = 1`) sends back all of it, whatever its shape. And pbrt-v4's `volpath` draws the same picture with a `diffusetransmission` surface (reflectance 0, transmittance 1) about a homogeneous medium: our walk on the GPU and pbrt agree on a slab 6 mm thick with `ℓ` = 2.2 mm behind black rods, within 1 % over its bright and dark parts (scene and program: `perf/tools/scatter/pbrtcheck.py` on `c5/scatter-study`).
 
 ## See-through surfaces
 
@@ -95,15 +204,16 @@ What a density is and what it sends stands in `C12-densities`' [page](2026-12-24
 
 - **What is shown before a light is no ground beside it.** In root `I4`'s formula `b = O / (1 − W)` is the shown colour beside or behind the light, by which the light covers instead of adding. A shown thing that stands *before* the light (a card before a glow or before a lamp that crosses, a shown mist, a shown light) is in `O` too, and counted there it takes light away for nothing: a glow that alone shows as white over black, seen through a half-opaque white card, came to 191 where 255 is right. So
   `b = (O − F) / (1 − W − V)`, 0 where nothing is left below the line,
-  with `V` the share of the picture that shown things nearer than the light take, by channel, and `F` the colour that they show there. For the light sent at one depth both are means over **all** the instants and places on the lens that `O` is a mean over, whether light arrives at that instant or not; over the depths from which light comes, `V` and `F` are then the means weighted by luminance. (Taken only at the instants at which light arrives, they would be set against an `O` of the whole time: a card and a lamp that are there together for a tenth of the shutter before a middle grey gave 239 for 189.) Then `F ≤ O` always. Without a shown thing before a light it is `I4`'s formula as it stood, and a frame in which nothing moves and no density is seen does not change at all. In a still frame one sees `F + (1 − V)` times the picture of the rest, to the end.
-- **The air is for the eye and for mirrors.** A mirrored way meets densities as the eye does; where it meets no thing it goes as many metres through the air as the camera's `far`, and then finds the sky, dimmed by those. A matte way of "All the light" takes no notice of them: a haze dims nothing on it, neither a thing nor the sky, and a glow lights nothing, as a haze dims no lamp's light and darkens no fill. (So an author who wants a glow to light the room puts a lamp in it. A haze that dimmed the walls' light for each other, and not the lamps', would be neither one rule nor the other.)
+  with `V` the share of the picture that shown things nearer than the light take, by channel, and `F` the colour that they show there. For the light sent at one depth both are means over **all** the instants and places on the lens that `O` is a mean over, whether light arrives at that instant or not; over the depths from which light comes, `V` and `F` are then the means weighted by luminance. (Taken only at the instants at which light arrives, they would be set against an `O` of the whole time: a card and a lamp that are there together for a tenth of the shutter before a middle grey gave 239 for 189.) Then `F ≤ O` always. A shown light in the air takes its part `c` from all that is seen through it: light that the air itself sends on that line of sight has the whole of it before itself, from whichever depth it comes, and a surface's light has before itself what of the shown light lies nearer (`exact-3d`). Without a shown thing before a light it is `I4`'s formula as it stood, and a frame in which nothing moves and no density is seen does not change at all. In a still frame one sees `F + (1 − V)` times the picture of the rest, to the end.
+- **`o` by channel, and a density's light in it by `1 − V`.** `V` is the share of the picture that shown things before the light take, not a product of what each lets through: a lit pane of .5, then a shown card of .5, then a glow, and the glow counts by .75, as a lit wall in its place would. Each channel has its own `o`, as its own `W`, weighted by the light's luminance; so behind a shown glow that takes more red than blue, light keeps its colour.
+- **The air is for the eye and for mirrors** *(for speed)*. That is the engine's rule, and the exact picture's by the page. It leaves out, against [all the light](#the-air-with-all-the-light): that air dims lamps and what walls throw on one another, so a lamp far off in a fog lights too strongly and a cloud throws no shadow; that a glow lights its room; that lamps light a mist, so its glow about a lamp and its shafts are drawn by hand; and that spread light goes on. A mirrored way meets densities as the eye does, a shown light of the part `c` as `below · (1 − c) + c` also where `below` is brighter than white; where it meets no thing it goes as many metres through the air as the camera's `far`, and then finds the sky, dimmed by those. It dims no lamp's light and darkens no fill, and a glow lights nothing. (So an author who wants a glow to light the room puts a lamp in it, and the glow under the lamp's `stands_in`.)
 
 ## From lit to shown
 
 Root `I4`'s rule of 2026-12-25 (`science-animation`), in this page's words. What stands in the world has a share `h` from 0, lit, to 1, shown as written, instead of being one or the other; the two are what the other sections call scene-referred and display-referred. No picture is judged by it until the engine draws one; a share between is refused by name.
 
 - **At the point that the eye meets,** with the opacity `a` (an image's alpha, ink and fades included, all the same at every `h`), it gives `(1 − h) · a · L` as light with the cover `(1 − h) · a`, and `h · a · c` as shown colour, `c` what the display-referred thing would show there. It is one layer: what is behind it comes through by `1 − a` whatever `h` is.
-- **What takes light and what takes picture away.** For a density's light behind it, which `I4` counts in `o` by what the shown things before it let through, it lets `1 − h · a` of the count through and `1 − a` of the light.
+- **What takes light and what takes picture away.** Of a density's light behind it, it lets `1 − a` through; in `o`, where that light counts by `1 − V`, it takes only its shown part's share of the picture, `h · a` of what comes through to it.
 - **A density** (a glow, a haze) has no cover for its light to count by, so its light, `1 − h` of it, counts in `o` by `1 − h` in place of in full *(reading)*. Else a glow far above white would stay at its lit brightness until `h` is nearly 1 and then drop.
 - **In light's way** it takes `(1 − h) · a`. Whether it counts as opaque there is asked of `a`, so that nothing jumps at the first step from 0.
 - **In a mirror, and with all the light,** it is met with its whole `a`, and sends `(1 − h) · L + h · c`, the `c` as light with white at 1 after the exposure *(reading: a mirror shows a display-referred thing by this page, so what fades there is its light and not the thing)*.

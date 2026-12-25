@@ -1,5 +1,9 @@
 #include "palladion/render/coverage2d/node.h"
 
+#include <cstdlib>
+#include <string>
+#include <vector>
+
 namespace palladion::render::coverage2d {
 
 std::span<const CostRow> cost_rows() {
@@ -20,7 +24,9 @@ std::span<const CostRow> cost_rows() {
     for (const auto& [name, ps] : counts) c.counts.push_back({name, Cost::Fs::fs(ps * 1'000)});
     return c;
   };
-  static const CostRow rows[] = {
+  // THROWAWAY: PLD_CUTS_RATE=12 makes the Mac's rates that much lower.
+  static const uint64_t lower = std::getenv("PLD_CUTS_RATE") ? std::stoull(std::getenv("PLD_CUTS_RATE")) : 1;
+  static std::vector<CostRow> rows = {
       {gpu::DeviceClass::AppleTile,
        cost(100'000'000, 20'000,
             {{kEdgedTiles, 2'000'000}, {kEdgedEntries, 500'000}, {kEdgedPayload, 8'000}, {kEdgedDepth, 4'000'000},
@@ -41,6 +47,14 @@ std::span<const CostRow> cost_rows() {
        // about 10 names (1,800 points) in a sharp frame, and at 2 in a
        // blurred one, whose steps count together (2,800).
        1'500}};
+  static const bool once = [] {
+    CostRow& r = rows[0];
+    const auto by = [](Cost::Fs& f) { f = Cost::Fs::fs(f.value() / lower); };
+    by(r.compose.fixed), by(r.compose.unit), by(r.ids);
+    for (auto& n : r.compose.counts) by(n.price);
+    return true;
+  }();
+  (void)once;
   return rows;
 }
 

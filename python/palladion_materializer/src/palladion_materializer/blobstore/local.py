@@ -2,8 +2,8 @@
 
 A blob appears only by atomic rename of a fully written and flushed temporary file
 from ``<root>/tmp/``; a corrupt blob is replaced by rename, never repaired in
-place, because the daemon maps blobs read-only (a put of bytes already stored also
-renames over the old file, so a blob's inode may change while its bytes never do).
+place, because the daemon maps blobs read-only (a put of bytes already stored may
+rename over the old file, so a blob's inode may change while its bytes never do).
 
 Root (``blob_root``; the native binary ports this rule): ``--blob-root`` where a tool
 takes one, else ``$PALLADION_BLOB_ROOT``, else ``$PALLADION_HOME/blobs``, with
@@ -17,6 +17,7 @@ from __future__ import annotations
 import hashlib
 import os
 import tempfile
+import time
 from pathlib import Path
 from typing import BinaryIO, Mapping
 
@@ -25,6 +26,7 @@ from ..durable import fsync_dir, full_fsync, make_dirs
 from ..formats._check import BLOB_ID_RE
 
 _CHUNK = 1 << 20
+_FLUSHED = 60  # seconds: `put_stream` flushes a blob within a moment of giving it its name
 
 
 def default_home(env: Mapping[str, str] | None = None) -> Path:
@@ -48,6 +50,13 @@ def _hex(blob_id: str) -> str:
     if not isinstance(blob_id, str) or not BLOB_ID_RE.fullmatch(blob_id):
         raise ValueError(f"not a blob id: {blob_id!r}")
     return blob_id[len("sha256:"):]
+
+
+def _digest(f: BinaryIO) -> str:
+    h = hashlib.sha256()
+    for chunk in iter(lambda: f.read(_CHUNK), b""):
+        h.update(chunk)
+    return h.hexdigest()
 
 
 class BlobStore:
@@ -94,11 +103,8 @@ class BlobStore:
         p = self.path(blob_id)
         if not p.is_file():
             return False
-        h = hashlib.sha256()
         with open(p, "rb") as f:
-            for chunk in iter(lambda: f.read(_CHUNK), b""):
-                h.update(chunk)
-        return h.hexdigest() == _hex(blob_id)
+            return _digest(f) == _hex(blob_id)
 
     def put_bytes(self, data: bytes, *, expect: str | None = None) -> str:
         import io
@@ -106,7 +112,20 @@ class BlobStore:
         return self.put_stream(io.BytesIO(data), expect=expect)
 
     def put_file(self, path: str | os.PathLike[str], *, expect: str | None = None) -> str:
+        """`put_stream` of a file. A script names its files at every run, so one that is here already, whole and since long
+        enough that whoever put it has flushed it, is only looked at: each flush of a write takes milliseconds."""
         with open(path, "rb") as f:
+            if not f.seekable():  # a pipe
+                return self.put_stream(f, expect=expect)
+            blob_id = "sha256:" + _digest(f)
+            if expect in (None, blob_id):
+                try:
+                    s = self.path(blob_id).stat()
+                    if time.time() - s.st_ctime > _FLUSHED and not s.st_mode & 0o222 and self.verify(blob_id):
+                        return blob_id
+                except OSError:
+                    pass
+            f.seek(0)
             return self.put_stream(f, expect=expect)
 
     def put_stream(self, stream: BinaryIO, *, expect: str | None = None) -> str:

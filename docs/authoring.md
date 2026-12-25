@@ -378,6 +378,7 @@ P.run(scene)
 - **`camera.focus`** is what is sharp: an object, which it then follows, or a distance, counted as all are: 24 is where a thing `at_distance(24)` stands, however far the camera has travelled. **`camera.aperture`** is how soft the rest is; 0, as it starts, is all sharp, .1 is gentle, .4 strong, and more so the nearer the focus. To have a group sharp from front to back, `camera.sharp_between(girl, 40)` sets both, by things or distances. In a finished video what the camera moves past also blurs by its movement; a figure that moves by itself stays sharp. `at_distance(d, motion_blur=True)` or `False` says otherwise.
 - **Half-transparent things in the world mix as light does**, so mist or a glass pane looks lighter there than flat. Give it less opacity.
 - Drawings at a distance and 3D solids do not share a scene yet.
+- **Solids have no lens yet**: `camera.aperture` and `.set_blur()` are refused for them. Paint the background soft, or put it on a card and blur that.
 
 ## A scene in 3D
 
@@ -985,9 +986,52 @@ scene.play(marble.animate.set(grain=.3))
 
 - **It goes on any surface**: a solid, a `Mesh`, a `ParametricSurface`, `robot["head"].material = marble`. Many share one, and move with its values; `marble.copy()` goes its own way.
 - **Return `metalRough(colour, metal, roughness)`**, and where you like `.emitting(light)`, `.withNormal(direction)` and `.occluded(share)`.
-- **`at.own` is the place on the thing itself**, so a pattern moves and turns with it. A solid is made in one size and stretched: `own` runs over a ball from -1 to 1 whatever its radius. `at.position` is in the scene, `at.normal` faces the viewer, and `...X` and `...Y` are the change to the next pixel.
+- **`at.own` is the place on the thing itself**, so a pattern moves and turns with it. A solid is made in one size and stretched: `own` runs over a ball from -1 to 1 whatever its radius. `at.position` is in the scene, `at.normal` faces the viewer already, so never turn it round (`if (dot(n, e) < 0) n = -n` draws a dark line along outlines, where a round thing's normal leans a little past the viewer), and `...X` and `...Y` are the change to the next pixel.
 - **`reads = kReadsUv`** gives `at.uv`, and `at.sample(p.picture, p.smooth)` a picture by it; `at.tangentNormal(texel * 2 - 1)` turns a normal map's texel for `withNormal`.
-- It is all of the surface's look, so no `color_by=`, image or `roughness=` beside it. A `color=` beside it is the one colour of the light it throws on its neighbours. It cannot cut holes, move the surface or let light through, so it comes on by `GrowFromCenter`, not `FadeIn`. It is drawn on Linux so far.
+- **`at.base` is the surface's own `color=`**, so one material goes on many things, each in its colour: `P.Sphere(color=P.RED, material=clay)`, and `ball.animate.set_color(...)` moves it.
+- It is all of the surface's look, so no `color_by=`, image or `roughness=` beside it. Where it does not read `at.base`, a `color=` beside it is the one colour of the light it throws on its neighbours. It cannot cut holes, move the surface or let light through, so it comes on by `GrowFromCenter`, not `FadeIn`. It is drawn on Linux so far.
+
+### A surface that is painted
+
+A painter chooses the colour of the shade as freely as that of the light. `P.PaintedMaterial` gives a 3D surface such colours, each going over into the next at an edge, and the light and shadow of the scene say where:
+
+```python
+sun = P.Mobject(Light(kind="directional", casts_shadows=True))   # from palladion.core import Light
+scene.add(sun, P.Sphere(material=P.PaintedMaterial("#d96a4a", lamp=sun)))                      # shade and light follow from one colour
+scene.add(P.Cube(color="#3f8fc4", material=P.PaintedMaterial(shade="#463e73")))                # or from the thing's own `color=`
+wall.material = P.PaintedMaterial(["#6a5c90", "#8f7cab", "#c79db4", "#ffd9a6", "#ffeec4"],      # or all are yours, the deepest first
+                                  edges=[.10, .36, .62, .93], grain=.08, lamp=sun)
+scene.play(wall.material.animate.set(fill=.4))
+```
+
+- **The colours are shown as you write them**, whatever the scene's look and exposure, as those of a thing with `unlit=True`. A 3D thing then sits beside flat drawings in one picture.
+- `softness` is how far each edge goes over (small for cut paper, .3 for wash), `fill` how light the shade is, `grain` a little unevenness of the edges, `lamp` the one lamp that it follows; without it, all together.
+
+**A rule of your own** is an `IPaintedSurface`: told how much light arrives at each point, it answers with what the picture shows there.
+
+```slang
+struct Hatched : IPaintedSurface {
+    struct Params { [Color] float3 ink, paper; [Range(0.02, 1)] float gap; };
+    static const uint reads = 0;
+    static const uint lamps = 1;
+    static Answer eval(Params p, MaterialPoint at, Arriving light) {
+        const Amount shade = 1.0 - light.lamps[0].lit;
+        const float3 along = float3(2.0 / p.gap);
+        const float across = abs(frac(0.5 * dot(at.own, along)) * 2.0 - 1.0);
+        const Amount from = Amount(across, float2(dot(at.ownX, along), dot(at.ownY, along)));  // how it changes to the next pixel
+        const float line = step(shade - from, 0.0, 0.05), seen = resolved(2.0, from.change);  // finer than pixels, lines are a tone
+        return shown(lerp(p.paper, p.ink, lerp(shade.value, line, seen)));
+    }
+};
+```
+
+```python
+P.ShaderMaterial("look.slang", "Hatched", lamps=sun, ink="#2b2a33", paper="#f4ecd8", gap=.12)
+```
+
+- `light.lamps[k]` is the lamp that `lamps=[...]` names in that place: `arrives` (the shadow alone), `facing` (the angle alone), `lit` (both), `light` and `toLamp`. `light.together` is all lamps, `light.open` how much of what is all round a place sees, `light.around`, `light.rest`, `light.unshaded` and `light.highlight` light in cd/m2. `light.shine` is how bright the highlight is, 1 being as bright as white paper square to the strongest lamp: `step(light.shine, 1, .3)` is where metal or water flashes, with a clean edge.
+- **An `Amount` knows how fast it changes from pixel to pixel**, and `step(amount, edge, width)` draws an edge that is smooth at any size and in motion. Keep sums and products in `Amount`s until then, and give a pattern of your own its change, as `from` above.
+- `asLight(amount)` in place of `shown(colour)` hands back light of the scene, which exposure and look then make a colour of, as of all light.
 
 ## What there is
 
@@ -1043,6 +1087,7 @@ scene.play(marble.animate.set(grain=.3))
 | draw on twos, repeat a walk, slow a thing down, let it go on later | `P.Layer(..., frames_held=2)`, `loop=1.2, drawings=12`, `speed=.5`, `delay=.4`: [above](#on-twos-round-and-round-slower) |
 | give the whole picture a look of your own | `scene.camera.add_effects(P.ShaderEffect("look.slang", "Vignette", amount=.8))`: [above](#a-look-of-your-own) |
 | make a 3D surface of a material of your own | `P.Sphere(material=P.ShaderMaterial("look.slang", "Marble", grain=.7))`: [above](#a-surface-of-your-own) |
+| paint a 3D thing in chosen colours of shade and light | `P.Sphere(material=P.PaintedMaterial("#d96a4a", lamp=sun))`, `P.PaintedMaterial(["#6a5c90", "#c79db4", "#ffeec4"])`: [above](#a-surface-that-is-painted) |
 | **On screen** | |
 | lay one thing over another | `z_index=1`, `.set_z_index(-1)`, `.set_order("front")` or `"back"`, at any moment; else what comes on later lies on top, and what comes back lies under what still lies over it |
 | show something at once | `scene.add(mob)` between plays, `P.Add(mob)` in one |

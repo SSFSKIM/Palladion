@@ -566,8 +566,13 @@ std::string resolve_cut(const Fragment& f, std::size_t t, std::span<const Count>
                                 ((unsigned __int128)(n->total) * kCostMargin + std::max<std::uint64_t>(c.extent, 1) - 1) /
                                     std::max<std::uint64_t>(c.extent, 1),
                                 std::numeric_limits<std::uint64_t>::max()));
-    return PassCut::Term{price, n->total, per_unit, n->per_dispatch};
+    PassCut::Term x{price, n->total, per_unit, n->per_dispatch};
+    if (c.axis == PassCut::Axis::Own && !n->per_dispatch) x.runs = n->runs;
+    return x;
   };
+  for (const Count& n : counts)
+    if (!std::ranges::is_sorted(n.runs) || (!n.runs.empty() && n.runs.back() > n.total))
+      return "work count '" + n.name + "' has aligned runs that fall as they grow, or one above its total (Count::runs)";
   for (const auto& [name, price] : pt.cost->counts) {
     const std::optional<PassCut::Term> x = term(name, price);
     if (!x) return "its estimate names work count '" + name + "', which its sizes do not give";
@@ -826,7 +831,7 @@ class Build {
         o += "]}";
       }
     }
-    o += "],\"units\":" + n(I.units.size()) + ",\"pass_sites\":" + n(passes);
+    o += "],\"units\":" + n(I.units.size()) + ",\"pass_sites\":" + n(passes) + ",\"print\":" + n(made.instance ? std::hash<std::string>{}(made.instance->print()) : 0);
     // Per pass of an implementation at a raster, over the works of the instance that have it.
     struct Sum {
       std::uint64_t works = 0, sites = 0, over = 0, sum_ps = 0, whole_ps = 0, finest_ps = 0, finest_units = 0, site_ps = 0;
@@ -1172,6 +1177,14 @@ class Build {
         else hi = mid - 1;
       }
       c.most = std::max<std::uint64_t>(units(lo), 1);
+      // Where counts have the totals of aligned runs, the longest chunk of the finest times a power of two that is
+      // within the bound at its greatest run, unless the one above is longer.
+      if (c.most == extent || std::ranges::all_of(c.terms, [](const PassCut::Term& x) { return x.runs.empty(); })) continue;
+      std::uint64_t run = step;
+      c.aligned = step;
+      while (run <= extent / 2 && c.single(2 * run) <= bound_ps_) run *= 2;
+      if (run >= c.most) c.most = run;
+      else c.aligned = 0;
     }
     return {};
   }
@@ -4487,8 +4500,13 @@ constexpr U kMaxFs = U(std::numeric_limits<std::uint64_t>::max()) * 1000;
 U cap_fs(U v) { return std::min(v, kMaxFs); }
 
 /// A count term's column for a chunk of `units` units: min(total, per unit x units), saturating (a per-dispatch
-/// count's, one dispatch's).
-U count_column(const PassCut::Term& x, std::uint64_t units) { return std::min<U>(U(x.total), U(x.per_unit) * units); }
+/// count's, one dispatch's); of aligned chunks (`aligned`, PassCut::aligned) no more than the greatest run that long.
+U count_column(const PassCut::Term& x, std::uint64_t units, std::uint64_t aligned) {
+  U n = std::min<U>(U(x.total), U(x.per_unit) * units);
+  if (aligned && units > aligned)
+    if (const std::size_t k = std::size_t(std::bit_width((units - 1) / aligned)) - 1; k < x.runs.size()) n = std::min<U>(n, x.runs[k]);
+  return n;
+}
 
 /// Whether a chunk of `units` units is outside the swept ranges: some ranged term's column, at the declared dispatches,
 /// above its maximum. With `fit`, the first such term and its column, or each ranged term below its minimum.
@@ -4496,7 +4514,7 @@ bool outside(const PassCut& c, std::uint64_t units, PassCut::Fit* fit) {
   for (std::size_t k = 0; k < c.swept.size(); ++k) {
     const PassCut::Swept& r = c.swept[k];
     if (!r.ranged) continue;
-    const U v = k == 0 ? U(c.dispatches) : k == 1 ? U(c.axis == PassCut::Axis::None ? 0 : units) : count_column(c.terms[k - 2], units);
+    const U v = k == 0 ? U(c.dispatches) : k == 1 ? U(c.axis == PassCut::Axis::None ? 0 : units) : count_column(c.terms[k - 2], units, c.aligned);
     if (v > r.max) {
       if (fit) fit->outside = true, fit->term = std::uint32_t(k), fit->value = std::uint64_t(v), fit->clamped.clear();
       return true;
@@ -4510,7 +4528,7 @@ bool outside(const PassCut& c, std::uint64_t units, PassCut::Fit* fit) {
 /// `swept`, each ranged term below its minimum taken at its minimum (the row's clamp). The fixed term's range is in
 /// dispatches a chunk, so it clamps the chunk's total alone (`total`): one dispatch (PassCut::single) is charged the
 /// fixed term exactly once.
-U price(Cost::Fs fixed, Cost::Fs unit, const std::vector<PassCut::Term>& terms,
+U price(Cost::Fs fixed, Cost::Fs unit, const std::vector<PassCut::Term>& terms, std::uint64_t aligned,
         const std::vector<PassCut::Swept>* swept, std::uint64_t units, std::uint32_t times, bool total) {
   const auto lift = [&](std::size_t k, U v) {
     return swept && k < swept->size() && (*swept)[k].ranged ? std::max<U>(v, U((*swept)[k].min)) : v;
@@ -4519,7 +4537,7 @@ U price(Cost::Fs fixed, Cost::Fs unit, const std::vector<PassCut::Term>& terms,
   U t = cap_fs(cap_fs(fixed_times * U(fixed.value())) + cap_fs(U(unit.value()) * lift(1, U(units))));
   for (std::size_t i = 0; i < terms.size(); ++i) {
     const PassCut::Term& x = terms[i];
-    U term = cap_fs(U(x.coefficient.value()) * lift(2 + i, count_column(x, units)));
+    U term = cap_fs(U(x.coefficient.value()) * lift(2 + i, count_column(x, units, aligned)));
     if (x.per_dispatch) term = cap_fs(term * U(times));
     t = cap_fs(t + term);
   }
@@ -4530,10 +4548,10 @@ U price(Cost::Fs fixed, Cost::Fs unit, const std::vector<PassCut::Term>& terms,
 /// chunk's total, or with `total` false one dispatch of it): the row (clamped up to its ranges' minimums), and outside
 /// its ranges the larger of that and the provisional figure.
 U estimate_fs(const PassCut& c, std::uint64_t units, std::uint32_t times, bool total) {
-  U t = price(c.fixed, c.unit, c.terms, c.swept.empty() ? nullptr : &c.swept, units, times, total);
+  U t = price(c.fixed, c.unit, c.terms, c.aligned, c.swept.empty() ? nullptr : &c.swept, units, times, total);
   if (c.provisional && outside(c, units, nullptr))
-    t = std::max(t, price(c.provisional->fixed, c.provisional->unit, c.provisional->terms, nullptr, units, times,
-                          total));
+    t = std::max(t, price(c.provisional->fixed, c.provisional->unit, c.provisional->terms, c.aligned, nullptr, units,
+                          times, total));
   return t;
 }
 
@@ -4561,7 +4579,7 @@ std::vector<std::uint64_t> PassCut::charged(std::uint64_t units, std::optional<s
   const std::uint32_t d = times.value_or(dispatches);
   std::vector<std::uint64_t> out{d, axis == Axis::None ? 0 : units};
   for (const Term& x : terms) {
-    const U n = std::min<U>(U(x.total), sat(U(x.per_unit) * units));
+    const U n = count_column(x, units, aligned);
     out.push_back(sat(x.per_dispatch ? n * U(d) : n));
   }
   return out;

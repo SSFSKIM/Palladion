@@ -61,5 +61,6 @@
 # 65: footage: Footage, ImagePaint.footage, a shader's texture that is one, SampleTime of it.
 # 66: a background that changes (Composition.background_of), a stroke's width at each point of an outline whose points
 #     move (PathVerbs.widths), and time of its own for a node and all below it (Node.shown_frame, Node.own_time).
-version = 66
-fingerprint = "7e398f1cc522aea03e738bcd8291fbb34574dc72c540febb07f93232785e6016"
+# 67: a painted surface: ShaderPoint.PaintedSurface, Shader.lamps, BakedShader.lamps.
+version = 67
+fingerprint = "801c7044f8dc060623a842d90666faa6b7c7356fb44b057309874c5a4682fa1b"

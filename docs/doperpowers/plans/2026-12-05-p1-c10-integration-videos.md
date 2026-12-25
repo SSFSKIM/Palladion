@@ -89,7 +89,7 @@ The 20 words were drawn by seed 20261224 and marked on waveforms and spectrogram
 - [x] (2026-12-24) Its speech: 42 takes, 3,477 ElevenLabs credits, each bought once. The owner approved up to 12,000 credits for (a), (b) and (c). A speech recogniser heard every number and letter as written.
 - [x] (2026-12-24) The film on the real voice: 9 min 58 s, 4K at 60 pictures a second with captions, encoded in 32 s on an L4. It built at the first try on the bought voice, with two moves late by 0.03 and 0.1 s. Its author was told 30 pictures a second by my mistake; one number made it 60.
 - [ ] Shown to the owner on 2026-12-24.
-- [ ] Its landing with the gate job `films`, in the 49th with or after #897 (lint's false alarm on it).
-- [ ] (b)'s story and script are written (`Light comes in lumps`, 5 min 50 s), in the style the owner chose on 2026-12-24: scenes in painterly light, explanations in refined motion design. Its scenes wait for C2's and C4's painterly tools. C8 is told before its author writes the first line.
-- [x] (2026-12-24) `palladion-materializer run film.py` buys a whole film's speech (#878, for the 49th).
+- [ ] Its landing with the gate job `films` (#917), in the 50th or the 51st. The job takes 17 s on an L4 with the 50th's engine. On the mini it took 105 s with the 49th's; it hasn't run there with the 50th's and with its new comparison of pictures.
+- [ ] (b), `Light comes in lumps` (5 min 50 s): its story, script and board are written, in the style the owner chose on 2026-12-24, scenes in painterly light and explanations in refined motion design. Its author, a fresh agent, began on 2026-12-25 on the 50th's line (7dd3305d3d), with rooms and light. The tree moves to the 51st's for figures that act, before the author first runs lint or the storyboard. The owner allowed up to 15 dollars for painted pictures from an image model.
+- [x] (2026-12-24) `palladion-materializer run film.py` buys a whole film's speech (#878, on `main` with the 49th).
 - Findings so far, and where each stands: [the ledger](../ledgers/2026-12-23-p1-c10-findings.md).

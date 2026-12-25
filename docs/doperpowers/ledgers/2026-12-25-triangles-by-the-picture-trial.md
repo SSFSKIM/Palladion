@@ -1,0 +1,162 @@
+# Triangles by the picture: the trial
+
+The offline trial of [the design](../specs/2026-12-25-triangles-by-the-picture.md), 2026-12-25. Program: `perf/tools/by_the_picture/` (`trial.cpp` says how to build and run it). No engine code, no GPU. Everything below is measured unless it says *estimate*.
+
+## Verdict
+
+**As written it falls. With the changes below it holds, and brings more than the page hoped for.**
+
+- *As written* (a quarter of a pixel, normals mixed from the corners) the storm takes 8.9 million triangles where its author stated 3.8 million, and it cracks at nearly every change of level.
+- *What decides it is not the triangles but the pixel.* Each pixel's hit is moved along its ray onto the formula, and the normal is taken there. The storm at 1080p then needs **0.62 million triangles and flickers less than half as much as today's 3.8 million** (4.3 codes against 9.4). With 2.5 million it is 2.5 codes. A plain sampling error of 16 places a pixel is 5.8.
+- *The slide must lead to where the coarser point itself stands.* Then there are neither cracks nor jumps.
+- *A sea to the horizon* (40 km, eye 3 m up), which no even grid can say, takes 1.9 to 2.0 million triangles at 1080p, all directions included.
+- *Where it brings nothing:* a small closed body at one distance. For the same error a sphere takes 8,174 points where an even grid takes 2,789. Nobody will notice at that size.
+
+## Errors and counts
+
+The setting proposed below: a quarter of a pixel, no cell under 8 pixels ("fast") or under 4 ("best"), 16 times coarser outside the picture. Error: distance between triangle and formula in pixels, largest and 99.9th percentile over the visible surface, before the hit is moved. Normal: corner-mixed against exact, 99.9th percentile. "Even grid": points for the same largest error as this scheme at a tolerance of one pixel (points of that in brackets).
+
+| Surface | fast 1080p: triangles; error | best 1080p: triangles; error | fast 2160p | best 2160p | normal, best 1080p | even grid (this scheme) |
+|---|---|---|---|---|---:|---|
+| Storm, 24 waves | 0.62 M; 2.4, 1.3 | 2.5 M; 1.1, 0.59 | 2.5 M; 2.3, 1.2 | 8.9 M; 0.95, 0.40 | 35° | 1.94 M (1.09 M) |
+| Storm from above | 0.36 M; 2.4, 1.6 | 1.4 M; 1.1, 0.70 | 1.4 M; 2.2, 1.4 | 5.8 M; 0.72, 0.43 | 43° | 0.64 M (0.80 M) |
+| Storm to the horizon | 1.9 M; 2.2, 1.2 | 7.3 M; 0.97, 0.54 | 7.5 M; 2.1, 1.1 | 26.9 M; 1.0, 0.47 | 59° | none |
+| Wind sea, 96 waves, 150 m to 8 cm | 0.61 M; 1.2, 0.71 | 2.4 M; 0.55, 0.33 | 2.4 M; 1.1, 0.67 | 9.8 M; 0.60, 0.29 | 19° | 7.1 M (2.0 M) |
+| Wind sea to the horizon | 2.0 M; 1.1, 0.64 | 7.8 M; 0.51, 0.29 | 7.8 M; 1.1, 0.58 | 29.9 M; 0.54, 0.26 | 22° | none |
+| Rock, nine octaves of noise | 0.59 M; 4.0, 2.3 | 2.4 M; 1.8, 1.0 | 2.4 M; 3.9, 2.0 | 9.8 M; 1.9, 0.88 | 47° | 28.8 M (8.9 M) |
+| Ripple, 400 wide | 0.34 M; 0.61, 0.25 | 0.45 M; 0.26, 0.19 | 0.81 M; 0.31, 0.19 | 1.0 M; 0.26, 0.19 | 1.0° | 2.8 M (0.09 M) |
+| Ripple, 4,000 wide | 0.42 M; 0.57, 0.25 | 0.55 M; 0.22, 0.17 | 0.92 M; 0.28, 0.19 | 1.1 M; 0.24, 0.19 | 1.5° | 268 M or more (0.11 M) |
+| Crease, 4 mm in 20 m | 0.10 M; 4.2, 1.6 | 0.18 M; 2.0, 0.49 | 0.26 M; 4.0, 1.0 | 0.47 M; 1.8, 0.21 | 19° | 2.2 M (0.12 M) |
+| Sphere | 64 k; 0.26, 0.24 | the same | 66 k | the same | 0.02° | 2.8 k (8.2 k) |
+| Torus | 84 k; 0.24, 0.23 | the same | 131 k | the same | 0.03° | 4.1 k (11.8 k) |
+| Sheet that bends into a tube, at 0.7 | 67 k; 0.41, 0.36 | 93 k; 0.23, 0.21 | 262 k | the same | 0.35° | 8.1 k (13 k) |
+| Jump (`floor`) | 0.12 M; beside the walls exact | 0.33 M | 0.35 M | 0.99 M | – | – |
+| Plane | 512; 0 | 512; 0 | 512 | 512 | 0° | 2 triangles |
+
+Largest normal errors of the seas are 70° to 90°, at crests where the storm folds over itself.
+
+**The quarter of a pixel everywhere, for comparison:** storm 8.9 M (largest error 0.23), wind sea 22 M, wind sea to the horizon 102 M, rock 44 M. That is no fault in the counting. These surfaces have detail at every size: halving the error halves the cell, so it takes four times the triangles, and at a quarter pixel cells are 1 to 5 pixels wide. The advisor's 40,000 triangles are right for a smooth wave, and the smooth surfaces above agree.
+
+## Corners, pixels, moved hits
+
+The same triangles, three ways to shade. "Flicker" is the change between neighbouring frames that the exact surface doesn't have, in 8-bit codes, rms over the picture, 16 places a pixel, 1080p, a sharp highlight, 2 m/s. "Noise" is the exact surface against itself, its samples moved by half a sample: what the picture's own sampling does.
+
+| | triangles | corner normals | normal at the pixel | hit moved, 1 step | 2 steps | noise |
+|---|---:|---:|---:|---:|---:|---:|
+| Storm, today's grid | 3.8 M | 9.4 | 3.7 | | | 5.8 |
+| Storm | 8.9 M | 5.1 | 2.5 | 1.0 | 0.8 | 5.8 |
+| Storm | 2.2 M | 13.1 | 6.0 | 2.6 | 1.9 | 5.8 |
+| Storm, best | 2.5 M | 11.6 | 6.3 | | 2.5 | 5.8 |
+| Storm | 0.42 M | 21.9 | 13.4 | 6.3 | 4.5 | 5.8 |
+| Storm, fast | 0.62 M | | | | 4.3 | 5.8 |
+| Wind sea | 0.45 M | 24.7 | 12.4 | 6.2 | 4.1 | 9.3 |
+| Wind sea to the horizon (720p) | 0.54 M | 24.3 | 12.7 | 7.2 | 5.4 | 9.3 |
+| Storm to the horizon (720p) | 0.61 M | 17.9 | 13.6 | 8.7 | 7.3 | 9.0 |
+| Rock | 2.8 M | 28.6 | 20.8 | 13.8 | 11.6 | 15.8 |
+| Ripple | 0.085 M | 3.7 | 3.0 | 1.0 | 0.4 | 1.0 |
+| Torus | 6.7 k | 0.51 | 0.49 | 0.45 | 0.34 | 0.18 |
+
+Taking the normal at the pixel halves the flicker. Moving the hit halves it again or better, and is the larger step for smooth surfaces, where the pixel normal alone brings nearly nothing. What remains lies on outlines only. That is also why the tolerance can't simply be 4 pixels for everything: a torus of 2,510 triangles is perfect inside and has a polygon for its outline.
+
+**Do the slides show?** With corner normals, plainly: patches of light flow into one another as the points move. With moved hits I can't see them: a row of the picture laid out over the 48 frames of a flight looks like the exact one's (storm and wind sea; looked at as stills, crops and such rows, not played). Over 48 frames of a zoom by 3.3 the storm flickers with 6.1 codes on 0.34 million triangles, today's grid with 12.3 (720p, 9 places a pixel). The slide itself adds nothing measurable: with normals at the pixel, flicker is 1.2 times the standing error for sliding points and 1.3 times for a fixed grid.
+
+**A mesh that goes with the camera** (a fan with even angles, rows by logarithm of distance, 0.99 M triangles: a projected grid) flickers with 31 codes where the sliding one has 25, both with corner normals. Its points swim over the waves; ours stand still where L does.
+
+## What to change in the design
+
+1. **The slide (point 3).** For a point p whose own level is n: `w = clamp(n - L(p), 0, 1)` and `stand(p) = p + w * (stand(q) - p)`, with q its neighbour in the next coarser grid, and `stand(q)` by the same rule. The last step uses `stand(q)` itself when w = 1, not a sum. The cell's width goes along in the same mix.
+   - *As the page has it* (L read once at p): a crack at 614 of 614 changes of level in the storm, up to 0.6 of a cell on a rough field.
+   - *L read again at arrival* (the advisor's): no crack, but a point jumps when it arrives, since L(q) isn't L(p): up to a third of a cell at a crease for one step of the camera.
+   - *The mix:* no crack and no jump. Checked to the bit in 32 bits against patches chosen in 64, along whole edges, seams of closed ranges included: 12 surfaces, six frames each, some 460,000 edges, with level differences of 1 and 2; differences of 3 at other tolerances (816 edges, at the jump).
+   - *Cost:* a point asks L 1.7 to 2.4 times on average (3.0 at worst among these). It stops as soon as w = 0. Each asking reads four table points on each table level that has a part there: 1 to 3 levels as a rule, 6 to 7 near a horizon camera, since it walks down from the coarsest; a patch's record can name the level to begin with.
+   - *The processor's choice still covers it.* `stand(p)` depends on p alone, never on the patch that asks. A patch that wasn't split has L at or under its level on its closed rectangle, so on its edges every finer point has w = 1 and goes to a point of that same edge. L was never above a chosen patch's level (checked at all points and between them).
+2. **The bend is replaced by "what a cell of width h misses",** bounded over a tile. Next section.
+3. **The table is itself as fine as the picture asks.** 64 x 64 tiles over 40 km are 625 m each, and a table point beside the camera is off by whole waves. A tile is halved while it is wider than a quarter of its distance from the eye, or while more than 16 to 32 cells lie across it. Between the two states the levels are mixed, so L still has no jump. Without the second rule the ripple of 4,000 takes 12.6 million triangles instead of 1.2.
+4. **A limit on how fast cells widen:** a cell may be wider than another by a quarter of the way between them. Without it points beside a very fine spot slide off it; one ripple was 13 pixels off, others 480. It costs at most 3% (12% at a coarse crease).
+5. **A cell never under 4 or 8 pixels,** in place of the cap in L. This is what makes rough surfaces cheap, and it holds jumps to a narrow band. "Pixels" by a tile's side without a jump in it, or a wall counts as width.
+6. **Hits are moved onto the formula,** and the normal is taken there.
+7. **Outside the picture** tolerance and smallest cell grow to 16 times over 20 degrees. Without it the wind sea to the horizon takes 5.5 million in place of 1.2 (tolerance 4).
+8. **u and v in whole numbers.** The fraction inside a table tile must come from the point's whole-number coordinates, or L is off by more than its thousandth. And 32 bits for u and v don't hold a 40 km sea: normals are off by up to 0.7° in the middle and 1.2° at 15 km (rms 0.11° and 0.26°). The formula needs the patch's corner and a small rest, or the place relative to the eye.
+
+Dropped: **counting only errors across the line of sight.** It saves nothing at sea (the eye looks along the surface) and 14% to 37% on torus and ripple, and a cone of normals taken from samples missed the ripple's tip by 200 pixels. The moved hit gives the same gain without a rule.
+
+## How the bend should be measured
+
+**Bounds over each tile, by an arithmetic of its own.** Beside its range, each expression carries for a cell of width h: D, what it can change along the cell's edge, and E, how far its middle can be from the mean of its ends. That is `Dev` in `surfaces.h`:
+
+- `x + y`: D and E add. A linear part has E = 0.
+- `x * y`: `E = |x| Ey + |y| Ex + Dx Dy / 4`.
+- `f(x)`: `E = max|f'| Ex + max|f''| Dx² / 8`.
+- each: never more than the width of the expression's own range.
+
+Then `h = the widest cell with E(h) <= tolerance * distance * pixel`, and `L = log2(range / 16 h)`. E is kept at widths one octave apart, along u, v and the diagonal; a table point holds the most of the four tiles around it.
+
+The last rule does the work: **a wave shorter than the cell counts with twice its height, a longer one with its bend,** each by itself. So detail at all sizes gets E ~ h and a smooth surface E ~ h², without being told which it is.
+
+| Measure (tolerance 1 pixel) | storm: largest error, triangles | ripple, 4,000 wide | crease |
+|---|---|---|---|
+| second difference as wide as the tile | 12.1, 0.04 M | 20.7, 3.5 k | 9.9, 10 k |
+| and one 64 times smaller | 4.9, 0.43 M | 11.0, 33 k | 9.9, 10 k |
+| the same, the most of the tiles around | 2.6, 0.62 M | 5.4, 63 k | 6.1, 16 k |
+| four places in each tile | 1.8, 0.86 M | 2.0, 92 k | 5.8, 39 k |
+| the formula's second derivative at the table's points | 4.9, 0.43 M | 11.0, 33 k | 21.2, 6 k |
+| the same at four places a tile | 1.8, 0.87 M | 2.0, 93 k | 15.7, 25 k |
+| error at 11 widths, four places a tile | 2.3, 0.52 M | 47, 59 k | 5.6, 38 k |
+| **bounds** | **0.66, 2.2 M** | **0.74, 0.22 M** | **0.83, 0.23 M** |
+
+- *All sampling misses* narrow things in wide tiles, and none keeps its tolerance. The page's first form misses nearly everything smaller than a tile.
+- *Bounds keep it:* at a tolerance of 1 the largest error was 1.03 (sphere), at a quarter 1.06 times the tolerance on the smooth surfaces and 1.4 times on noise, crease and the storm to the horizon. A slid triangle is stretched by up to an eighth, and an edge's bound isn't quite the triangle's.
+- *How much too wide are they?* The error that really occurs is 0.9 to 1.0 of the bound on sphere, torus and ripple, 0.66 in the storm, 0.43 in the wind sea. At equal largest error they take about as many triangles as the best sampling, or fewer: the storm 0.46 M (between two runs) against 0.52 M.
+- *Trap:* `sqrt(x² + c²)` taken apart is bounded far too wide near nought (the crease took four times the triangles). The length of a vector must be one operation with its own rule: it is convex and never steeper than 1. `sin(r) / r` is unbounded in the one tile that holds r = 0; small tiles there keep it cheap.
+- *Bounds of the second derivative alone* need one width in place of eleven and do as well on most, but take twice the triangles in the wind sea (7.8 M against 4.1 M): they can't know that a wave is smaller than a cell.
+
+**The author's word.** `rough * cell, nothing finer than finest` saves the search altogether, and nothing else: one evaluation a table point in place of twelve. With rough = .03 for the wind sea (C5-water's upper end) the largest error is 4.2 pixels at a tolerance of one, with .06 for the storm 4.1. Both numbers would have to be some four times as large to keep the promise, which no author would guess. So it is a word for formulas that can't be bounded (a texture made on the card), and "the smallest detail" alone isn't enough: it tells where to look, not how high the detail is.
+
+## The table's cost
+
+4,232 places, 24 waves, compiled, double precision, one core, the best of 300 (`cost.cpp`):
+
+| | AVX-512 (8 lanes) | AVX2 (4 lanes) |
+|---|---:|---:|
+| value | 0.08 ms | 0.22 ms |
+| value, first and second derivatives | 0.24 | 0.61 |
+| bounds, one width | 0.30 | 0.73 |
+| bounds, eleven widths, the waves' ranges taken once | 0.96 | 1.9 |
+
+The refined table has 4,300 to 11,000 points for the bounded surfaces and 13,000 (fast) to 35,000 (best) for a sea to the horizon at 1080p, so 3 to 8 ms of one core there (*estimate*, by count). That is above the page's half millisecond in every frame in which the formula changes. Ways down, not tried: only the four or so widths that a tile's distance can ask for, several workers, or the card. Not measured: the engine's own evaluator, and the choosing of patches (the trial's is slow and locks).
+
+## One mesh for a stretch of the shot
+
+L from the nearest that the camera comes to each place, against one mesh a frame (fast): flight of 2 s, storm 0.70 M against 0.62 (+13%), wind sea +10%, horizon +13%. Zoom by 3.3: +31%, +32%, +27% over the zoom's finest frame, 4.8 times its first. So: one mesh for a flight of a few seconds, stretches for a zoom. The change between two stretches wasn't tried.
+
+## What the moved hit needs from the renderer
+
+- **Where:** the kernel that turns the triangle's number in a sample into place and normal for the light. From the triangle's corners it takes (u, v) at the pixel, asks the formula for place and both derivatives, and solves for (u, v, distance) along the ray.
+- **How often:** two steps are three evaluations a pixel and surface (the last for the normal), one step two. *Estimate* from the storm's stand-in (1.7 ms for 1.9 million points): 4 to 6 ms at 1080p, against some 10 ms saved in formula, structures and raster at two moments. The kernel's real cost is the first thing to measure in the engine.
+- **When it says no:** the ray runs along the surface, the place leaves the range, or the hit would move by over 1% of its distance. The drawn hit stays, with the formula's normal at its (u, v). In the storm 0.05% of the pixels at 1 pixel of tolerance, 0.4% at 4.
+- **Two folds close together:** the hit lands on another fold than the exact one in 0.1% (tolerance 1) to 0.4% (4) of the storm's pixels, always at a crest. Nothing seen in the pictures but sub-pixel changes along crests. Normals within one degree of the exact ones: 90% before moving, 98.9% after one step, 99.5% after two (tolerance 1); 65%, 95%, 98% (tolerance 4).
+- **Outlines stay the triangles'.** Hit by one form and not by the other: under 0.02% of the picture at sea, 0.04% for the torus at tolerance 1.
+- **Shadow rays** must not start at the moved hit: 63% of the lit storm then shadows itself. Start at the outer one of the two points (drawn hit, moved hit) along the normal, lifted by an eighth of the tolerance there:
+
+| Tolerance 2 pixels; share of the lit side | falsely dark | falsely light |
+|---|---:|---:|
+| moved hit, lifted by half the tolerance: storm | 0.03% | 0.99% |
+| drawn hit, lifted by an eighth: storm; torus | 0.09%; 0.74% | 0.34%; 0.01% |
+| **outer of both, lifted by an eighth:** storm; wind; torus; rock | **0.12%; 0.04%; 0.004%; 0.51%** | **0.33%; 0.03%; 0.03%; 1.2%** |
+
+  At a tolerance of 4 a few dark specks remain along crests (0.10%); a lift of a quarter leaves 0.01% and loses 1.3% of contact shadow in place of 0.8%. The edges of the storm's shadows on 0.42 M triangles look like the exact ones; with corner normals they are ragged.
+
+## The cell's width as a third parameter
+
+With moved hits a sea to the horizon doesn't crawl without it. Averaged over 100 places a pixel, the strip under the horizon changes by 8.1 codes from frame to frame on both the exact surface and ours. Waves faded by cell and pixel change by 4.5, and are further from the exact picture (21.7 codes against 15.7): the glitter is gone, since a faded wave no longer roughens the light. With only 9 places a pixel it helps (11 against 21 codes). So it is worth offering, for calm at few samples; the lost slopes would have to go to the material's roughness. With corner normals it halves the crawl near the horizon and doesn't save the picture.
+
+## Against what others do
+
+- *Dicing to pixels (REYES)* is what a quarter pixel with corner normals comes to: one to five pixels a cell, and rays need it all.
+- *Projected grids* swim (above).
+- *Hardware tessellation with fractional edges* gives rays no triangles.
+- *CDLOD* is this scheme with L by distance alone. The mix toward the coarser point is its morph, carried over several levels.
+
+## Not tried
+
+Anisotropic cells (a tube needs few along its length), a smallest cell that counts foreshortening (a far sea has cells 8 pixels wide and a fraction of one tall, so a factor of several may lie there), moved hits for mirror rays, and speeds of points.

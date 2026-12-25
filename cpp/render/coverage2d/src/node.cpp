@@ -1,6 +1,9 @@
 #include "palladion/render/coverage2d/node.h"
 
 #include <algorithm>
+#include <atomic>
+#include <chrono>
+#include <cstdlib>
 #include <cstring>
 #include <iterator>
 #include <stdexcept>
@@ -8,6 +11,7 @@
 
 #include "palladion/graph/forms.h"
 #include "palladion/graph/graph.h"
+#include "palladion/graph/run_totals.h"
 #include "palladion/render/loop/residency.h"
 #include "palladion/render/regions/composite.h"
 #include "palladion/render/regions/context.h"
@@ -169,6 +173,36 @@ std::vector<Count> list_counts(const TileLists& l) {
           {kLevelEntries, l.level_entries, l.most_level_entries}};
 }
 
+// The aligned runs of the counts that differ from tile to tile (Count::runs), of lists that lie behind one another on the
+// pass's axis, as compose() dispatches them.
+constexpr std::array kRunCounts{kEdgedTiles, kEdgedEntries, kEdgedPayload, kComplexTiles, kComplexEntries, kComplexMasks, kLevelEntries};
+using ListRuns = graph::RunTotals<kRunCounts.size()>;
+// `base` as compose's; the first unit behind these lists.
+uint64_t add_runs(ListRuns& to, const TileLists& l, const CpuStep& step, uint64_t base) {
+  uint64_t at = base + tiles_of(l);
+  const auto each = [&](const TileList& list, bool complex, bool levels) {
+    for (uint32_t k = 0; k < list.count; ++k, ++at) {
+      const uint32_t t = l.tiles[list.first + 2 * k];
+      const TileWork w = complex ? complex_work(step, t) : edged_work(step, t);
+      const uint64_t entries = complex ? w.batch_entries : w.entries;
+      const uint64_t more = levels ? std::max<uint32_t>(step.counts()[t].levels, kFewLevels) * entries : 0;
+      if (complex) to.add(at, {0, 0, 0, 1, entries, w.payload, more});
+      else to.add(at, {1, entries, w.payload, 0, 0, 0, more});
+    }
+  };
+  each(l.edged, false, false), each(l.few, false, true), each(l.many, false, true), each(l.drawn, false, true);
+  each(l.complex, true, false), each(l.few_complex, true, true), each(l.many_complex, true, true), each(l.drawn_complex, true, true);
+  return at;
+}
+void take_runs(ListRuns& from, std::vector<Count>& counts) {
+  auto runs = from.take();
+  for (size_t k = 0; k < runs.size(); ++k)
+    std::ranges::find(counts, std::string_view(kRunCounts[k]), [](const Count& c) { return std::string_view(c.name); })->runs = std::move(runs[k]);
+}
+
+}  // namespace
+std::atomic<uint64_t> runs_ns, runs_calls;  // THROWAWAY: what the counting takes
+namespace {
 Sizes sizes_records(const SizeContext& c, const Options& o) {
   return sizes(c, [&](const StepData& step, Sizes& s) {
     const TileLists& l = step.lists;
@@ -181,6 +215,15 @@ Sizes sizes_records(const SizeContext& c, const Options& o) {
     if (o.found) s.slots.push_back(tiles * kFoundWords * 4);
     if (const size_t layers = product_count(c)) s.slots.push_back(product_table_bytes(0, layers));
     s.counts = list_counts(l);
+    static const bool on = !std::getenv("PLD_CUTS_RUNS") || std::string(std::getenv("PLD_CUTS_RUNS")) != "0";  // THROWAWAY
+    if (c.dispatch_bound_ps && on) {
+      const auto start = std::chrono::steady_clock::now();
+      ListRuns runs;
+      runs.reserve((s.counts[1].total + s.counts[5].total) / 2 + 2);  // the edged tiles and the complex
+      add_runs(runs, l, *step.drawn, 0);
+      take_runs(runs, s.counts);
+      runs_ns += uint64_t(std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now() - start).count()), ++runs_calls;
+    }
   });
 }
 
@@ -296,6 +339,8 @@ Sizes sizes_pictures(const SizeContext& c) {
     const FrameData& data = frame_data(ctx);
     const DrawnLayers& all = drawn_layers(ctx);
     size_t places = 0;
+    ListRuns runs;
+    uint64_t base = 0;
     for (size_t i = 0; i < all.pictures().size() && s.error.empty(); ++i) {
       const StepData& step = data.build_picture(i, ctx);
       s.error = step.error.empty() ? lists_error(step.lists) : step.error;
@@ -310,7 +355,9 @@ Sizes sizes_pictures(const SizeContext& c) {
           to.total = most ? std::max(to.total, own[k].total) : to.total + own[k].total;
           to.worst = std::max(to.worst, own[k].worst);
         }
+      if (c.dispatch_bound_ps) base = add_runs(runs, step.lists, *step.drawn, base);
     }
+    if (c.dispatch_bound_ps && !s.counts.empty()) take_runs(runs, s.counts);
     if (places > kMostPlaces) s.error = "coverage2d: more than " + std::to_string(kMostPlaces) + " pictures in the layers";
     if (!s.error.empty()) return s;
     std::array<uint64_t, 4> bytes;

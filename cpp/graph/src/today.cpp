@@ -202,11 +202,19 @@ BuildResult build_today(const scene::FrameDescription& d, const RegistrySnapshot
   };
   // What the package's shaders make of the surfaces that wear one, of a view and its surfaces: for the last port of what lights it.
   const auto worn = scene::material_calls(s3);
-  const auto materials = [&](const char* kind, const Params& what, NodeRef seen) {
+  // Painted surfaces are told what light arrives; a wide view then says whose step's light that is.
+  const bool painted = std::ranges::any_of(worn, [](const auto& c) { return c->point == schema::ShaderPoint::PaintedSurface; });
+  const auto materials = [&](bool wide, Params what, NodeRef seen, const std::vector<Input>& shares, const std::vector<Input>& around, std::uint32_t light) {
     std::vector<Input> textures;
     for (const auto& c : worn)
       for (Input& i : made(*c)) textures.push_back(std::move(i));
-    return std::vector<Input>{Input::of(b.add(kind, what, {surfaces, {Input::of(seen)}, std::move(textures)}))};
+    std::vector<std::vector<Input>> of{surfaces, {Input::of(seen)}};
+    if (painted) {
+      of.push_back(shares), of.push_back(around), of.resize(8);
+      if (wide) what.push_back(Value::u32(light));
+    }
+    of.push_back(std::move(textures));
+    return std::vector<Input>{Input::of(b.add(painted ? wide ? "engine.materials.lit.wide" : "engine.materials.lit" : wide ? "engine.materials.wide" : "engine.materials", std::move(what), std::move(of)))};
   };
   // What says how much of the light arrives at a view's surfaces. Of a pair's, each lamp is asked at every moment of the
   // shutter; the light from all round as the view's own step has it.
@@ -266,8 +274,10 @@ BuildResult build_today(const scene::FrameDescription& d, const RegistrySnapshot
       auto [shares, around] = arriving(seen, step, lamps_alone);
       std::array<std::vector<Input>, 3> front;
       if (!shares.empty() || !around.empty()) front = fronts("engine.surfaces.front", seen, what, step, lamps_alone);
+      std::vector<Input> made;
+      if (!worn.empty()) made = materials(false, what, seen, shares, around, 0);
       std::vector<std::vector<Input>> of{surfaces, {Input::of(seen)}, std::move(shares), std::move(around), std::move(front[0]), std::move(front[1]), std::move(front[2])};
-      if (!worn.empty()) of.push_back(materials("engine.materials", what, seen));
+      if (!worn.empty()) of.push_back(std::move(made));
       v3[k] = b.add(worn.empty() ? "engine.lit3d" : "engine.lit3d.materials", what, std::move(of));
     }
 
@@ -344,8 +354,10 @@ BuildResult build_today(const scene::FrameDescription& d, const RegistrySnapshot
     const auto lit = [&](NodeRef seen, std::uint32_t step, First* taken = nullptr) {
       auto [shares, around] = arriving(seen, step, true, taken);
       shaded = shaded || !shares.empty() || !around.empty();
+      std::vector<Input> made;
+      if (!worn.empty()) made = materials(true, what(step), seen, shares, around, steps / 2);
       std::vector<std::vector<Input>> of{surfaces, {Input::of(seen)}, std::move(shares), std::move(around)};
-      if (!worn.empty()) of.resize(7), of.push_back(materials("engine.materials.wide", what(step), seen));
+      if (!worn.empty()) of.resize(7), of.push_back(std::move(made));
       return Input::of(b.add(worn.empty() ? "engine.lit3d.wide" : "engine.lit3d.materials.wide", {Value::of(view.hash), Value::of(s3.hash), Value::u32(step), Value::u32(steps / 2)}, std::move(of)));
     };
     // What is transparent in a view, by itself; `opened`: the tiles it is drawn in, or none for all.

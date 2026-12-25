@@ -66,15 +66,16 @@ def draw(tree, scene, first, count, size, out, forms):
     (out/"drawn.json").write_text(json.dumps(record, indent=1) + "\n")
 
 
-def file(tree, package, movie, first, count, out, own=None):
+def file(tree, package, movie, first, count, out, own=None, screen=None, spread="bilinear"):
     """Three folders of pictures for `compare`: drawn/ as `palladion frame` gives them, which is what a finished video is made from; file/ as a player shows
     the finished file on a screen of 8 bits; and halved/, the drawn ones with their colour at half the size and back and no other loss.
-    `own` is the package's frame that the movie's `first` shows, where the movie is a film of several."""
+    `own` is the package's frame that the movie's `first` shows, where the movie is a film of several. With `screen`, WxH, all three are what a
+    screen of that size shows of a larger movie. `spread` is bilinear or bicubic, how the player spreads the colour."""
     out.mkdir(parents=True)
     for name in ("drawn", "halved", "file"):
         (out/name).mkdir()
     tools = tree/"build/release/bin"
-    said = json.loads(subprocess.run(["ffprobe", "-v", "error", "-select_streams", "v:0", "-show_entries", "stream=width,height,r_frame_rate", "-of", "json", movie], check=True, stdout=subprocess.PIPE).stdout)["streams"][0]
+    said = json.loads(subprocess.run(["ffprobe", "-v", "error", "-select_streams", "v:0", "-show_entries", "stream=width,height,r_frame_rate,chroma_location", "-of", "json", movie], check=True, stdout=subprocess.PIPE).stdout)["streams"][0]
     size = f"{said['width']}x{said['height']}"
     with tempfile.TemporaryDirectory(prefix="c11-stretch-", dir="/tmp", ignore_cleanup_errors=True) as root:
         env = dict(os.environ, PALLADION_RUNTIME_DIR=root, PALLADION_CACHE_DIR=f"{root}/cache", PALLADION_DAEMON=str(tools/"palladiond"))
@@ -86,13 +87,21 @@ def file(tree, package, movie, first, count, out, own=None):
                     run("--shutter-angle", "180")
         finally:
             subprocess.run([tools/"palladion", "daemon", "stop", "--wait", "30"], env=env, stdout=subprocess.DEVNULL)
-    careful = "flags=bicubic+accurate_rnd+full_chroma_int"
-    shown = f"scale=in_color_matrix=bt709:in_range=tv:{careful},format=rgb24"
+    # A player's work: half-size colour spread bilinearly from where the file says its samples lie (swscale by itself takes them to lie in the middle), as browsers and the systems' players do.
+    across, down = dict(topleft=(0, 0), center=(128, 128)).get(said.get("chroma_location"), (0, 128))
+    fitted = f"scale={screen.replace('x', ':')}:flags=bicubic+accurate_rnd" if screen else "null"
+    shown = (f"scale=in_h_chr_pos={across}:in_v_chr_pos={down}:flags={spread}+accurate_rnd,format=yuv444p10le,"
+             f"scale=in_color_matrix=bt709:in_range=tv:flags=accurate_rnd+full_chroma_int,format=gbrp10le,{fitted},format=rgb24")
     pictures = lambda name: ("-fps_mode", "passthrough", "-pred", "up", "-start_number", str(first), out/name/"%d.png")  # a filter that read_png undoes a line at a time
     run = lambda *command: subprocess.run(["ffmpeg", "-nostdin", "-v", "error", *command], check=True)
     run("-i", movie, "-vf", f"select=between(n\\,{first}\\,{first+count-1}),{shown}", *pictures("file"))
-    run("-start_number", str(first), "-i", out/"drawn/%d.png", "-vf", f"scale=out_color_matrix=bt709:out_range=tv:{careful},format=yuv420p10le,{shown}", *pictures("halved"))
-    (out/"file.json").write_text(json.dumps(dict(package=str(package), movie=str(movie), first=first, count=count, size=size, rate=said["r_frame_rate"]), indent=1) + "\n")
+    run("-start_number", str(first), "-i", out/"drawn/%d.png", "-vf",
+        f"scale=out_color_matrix=bt709:out_range=tv:out_h_chr_pos={across}:out_v_chr_pos={down}:flags=bicubic+accurate_rnd+full_chroma_inp,format=yuv420p10le,{shown}", *pictures("halved"))
+    if screen:
+        (out/"drawn").rename(out/"whole")
+        (out/"drawn").mkdir()
+        run("-start_number", str(first), "-i", out/"whole/%d.png", "-vf", f"format=gbrp10le,{fitted},format=rgb24", *pictures("drawn"))
+    (out/"file.json").write_text(json.dumps(dict(package=str(package), movie=str(movie), first=first, count=count, size=size, rate=said["r_frame_rate"], colour_at=said.get("chroma_location"), spread=spread, screen=screen), indent=1) + "\n")
 
 
 # ---------------------------------------------------------------- numbers
@@ -379,7 +388,7 @@ def main():
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = p.add_subparsers(dest="command", required=True)
     d, j, c, f = (sub.add_parser(n) for n in ("draw", "judge", "compare", "file"))
-    f.add_argument("tree", type=Path), f.add_argument("package", type=Path), f.add_argument("movie", type=Path), f.add_argument("first", type=int), f.add_argument("count", type=int), f.add_argument("--out", type=Path, required=True)
+    f.add_argument("--spread", choices=("bilinear", "bicubic"), default="bilinear", help="how the player spreads the colour"), f.add_argument("--screen", metavar="WxH", help="what a screen of this size shows of a larger movie"), f.add_argument("tree", type=Path), f.add_argument("package", type=Path), f.add_argument("movie", type=Path), f.add_argument("first", type=int), f.add_argument("count", type=int), f.add_argument("--out", type=Path, required=True)
     c.add_argument("original", type=Path), c.add_argument("other", type=Path), c.add_argument("--fps", type=float, default=60), c.add_argument("--out", type=Path, required=True)
     d.add_argument("tree", type=Path), d.add_argument("scene", choices=SCENES), d.add_argument("first", type=int), d.add_argument("count", type=int), d.add_argument("--size", required=True)
     j.add_argument("exact", type=Path), j.add_argument("drawn", type=Path), j.add_argument("--partly", action="store_true", help="with the first eight frames or more")
@@ -389,7 +398,7 @@ def main():
         forms = {n: shlex.split(f) for n, _, f in (s.partition("=") for s in a.form)}
         return draw(a.tree.resolve(), a.scene, a.first, a.count, a.size, a.out.resolve(), forms or {"delivered": ["--shutter-angle", "180"]})
     if a.command == "file":
-        return file(a.tree.resolve(), a.package.resolve(), a.movie.resolve(), a.first, a.count, a.out.resolve())
+        return file(a.tree.resolve(), a.package.resolve(), a.movie.resolve(), a.first, a.count, a.out.resolve(), screen=a.screen, spread=a.spread)
     result = compare(a.original, a.other, a.fps, a.out) if a.command == "compare" else judge(a.exact, a.drawn, a.partly)
     print(table([result]))
     if result["unlike"]:

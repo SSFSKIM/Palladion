@@ -48,7 +48,7 @@ Each has cost us wrong pictures or stuck authors when it was not kept.
 | `from_samples(fps, samples, ...)` | what was worked out elsewhere, moment by moment: rows, a field, a mesh, strands. Moments come first in each array, and `velocity` says what happens between them |
 | `only=`, `exclude=` | which things something is for: a lamp, a view |
 | `Shader...` | made by an author's shader, and named by what comes out: `ShaderTexture`, `ShaderEffect`, `ShaderMaterial`, `ShaderVolume`, `ShaderField`, `ShaderRows` |
-| `...Paint` | goes wherever a colour goes: `ImagePaint`, `VideoPaint`, `FieldPaint`, `ViewPaint` |
+| `...Paint` | goes wherever a colour goes: `ImagePaint`, `VideoPaint`, `FieldPaint`, `ViewPaint`, `ShaderPaint` |
 | `specular` | how much of the light is mirrored, 1 as it comes: a surface's and a lamp's |
 | `reach` | what a limb does (rigs), and how far beyond an object an author's shader draws |
 | yes and no | what the thing does: `casts_shadows=False`, `numbers=True` |
@@ -119,6 +119,17 @@ Lines in space are `C12-lines-3d`'s layer: `thickness=` and `stroke_width=` are 
 
 **One camera, and layers at a distance** (C4's page `2026-12-23-c4-one-camera-design.md`). `scene.camera` has `look_at`, `distance`, `azimuth`, `elevation`, `fov`, `focus`, `aperture` and `frame`; to these come `at`, where it stands, in place of the distance and the two angles, and `roll` (`P.Camera(at=(0, -10, 2), look_at=ship)`; a move between two `at` goes straight, a move of the angles goes round), and `turn=` for a camera that comes as data (C4, 51st or after); `P.Camera(...)` is another one, and `page.area("inset").place(P.View(camera))` shows the scene through it. `hills.at_distance(90)` lays a layer out and keeps its look; `figure.animate.move_to_distance(12)` moves it, and it grows. The word is `distance`, since Manim's `depth` is an extent along z. What has no distance is flat, so `hills.at_distance(None)` takes it out of the world again, where it is seen. A thing on the glass is `fix_in_frame()`.
 
+**A camera that is directed by the picture** (2026-12-25, from the cinematic study's shots; for C4; not built).
+
+```python
+camera.set(look_at=ship, seen_at=2*P.LEFT + P.UP)                  # the ship stays at that place of the frame, however the camera travels
+scene.play(P.MoveAlongPath(camera, way), run_time=6)               # Manim's word; the way is any curve, the pace even for the eye
+scene.play(camera.animate(picture_speed=.25).set(at=(4, -6, 3)))   # a quarter of the frame's width a second, in place of run_time
+scene.play(camera.animate(run_time=6).set(at=end), camera.animate(run_time=2).set(look_at=door).delay(1.5))   # eyes arrive before the feet
+```
+
+`seen_at` is a point of the frame, its middle unless stated, a number of the camera's own like the others (it is animated, and takes an area's middle). Pace is the motion of the picture at the distance of what is looked at: `run_time` under the play's `rate_func`, or `picture_speed` at its fastest, from which the time follows. It is the rule of the zooms and distances (by ratio, even for the eye) for a whole way. How a glance and a travel overlap needs no word: two moves of one camera, each with a time of its own.
+
 **Drawings on planes** (agreed with C4 on 2026-12-24; C4's page `2026-12-24-c4-leaning-layers-design.md`; not built). One rule: `at_distance` and `stand_on` never change what is seen; `lay_flat` and `lay_on` take a plan and put it there in true size; a card turns by Manim's `rotate`.
 
 ```python
@@ -138,7 +149,7 @@ A read of a thing on a plane is that of its picture in the frame, and `square.po
 
 **Light and mist that fill space** (words agreed with C12-densities and C5 on 2026-12-24; not built). `glow=True` or `P.Glow(...)` is the object's own word in 3D as in 2D, on a lamp too; `P.Halo(radius=, color=)` is light round a bare point; `P.Light(..., beam=True)` and `lamp.set_beam()` show its light in the air; `P.LightShaft(window, direction=, length=)`, `P.LightCone(at, to, radius)`; `P.Haze(half_at=40, color=)` covers half of what is 40 away; `P.Cloud(points, radius=)`. `unlit=True` gives a surface its colour as written.
 
-**Shaders an author writes** (agreed with C12-package-shaders on 2026-12-23, for the 49th). `P.ShaderTexture(...)` is a paint and goes wherever a colour goes; `P.ShaderEffect(..., reach=, reach_unit="frame" | "pixels", values={...})` changes a picture, on an object, a layer or the camera (`scene.camera.add_effects(...)`, `remove_effects`; one put back takes its old place). `effect.value("name")` is animated like a tracker. `P.ShaderSampler(smooth=, wrap=)` says how it reads an image.
+**Shaders an author writes** (agreed with C12-package-shaders on 2026-12-23, for the 49th). `P.ShaderPaint("look.slang", "Hatch", gap=.25)` is a paint and goes wherever a colour goes (C3-maps, on its way; not yet on letters and in 3D), `P.ShaderTexture(...)` is numbers over a picture, which other shaders read (as a fill: not yet); `P.ShaderEffect(..., reach=, reach_unit="frame" | "pixels", values={...})` changes a picture, on an object, a layer or the camera (`scene.camera.add_effects(...)`, `remove_effects`; one put back takes its old place). `effect.value("name")` is animated like a tracker. `P.ShaderSampler(smooth=, wrap=)` says how it reads an image.
 
 **A shader that draws in space** (agreed with palladion-architecture-design on 2026-12-25; not built; [the page](2026-12-25-shader-in-space.md)). `P.ShaderVolume` is an ordinary object that stands among solids; a solid by formula beside it, later, is `P.ShaderSolid`.
 
@@ -196,6 +207,8 @@ hair  = P.Strands(points, thickness=.0002, color="#2a1a12", specular=0)   # take
 - `specular` and `diffuse` are shares, 1 as it comes, and a lamp's own numbers (rule 4). They are the words that Blender, USD and glTF have, so no `gloss` beside them. On a surface `specular=` scales what `roughness` spreads; a matt thing is `specular=0`, and never a guess at `metalness`.
 - A lamp that shines all round is `P.Lamp(candle, radius=.03)`, above.
 
+A thing that shines lights what is about it, without a word, from the 52nd; `lights_others=False` leaves it seen to shine only, as `casts_shadows=False` leaves it seen and without a shadow (3d-light).
+
 **A turn in space** (2026-12-25; C4 builds it for the 52nd). `P.turn(angle, axis)`, `P.turn(x=tangent, z=normal)`: where the thing's own axes point, the first exactly, the second as nearly as it can, one alone by the shortest way; of arrays, a row each. It takes the place of `P.quaternion`, and wherever a turn is taken a 3 × 3 rotation matrix is too, its columns the thing's own axes in the world. For a camera there is `up=` beside `look_at`, in place of `roll`: `scene.camera.set(at=p, look_at=p + forward, up=up)`, also from arrays. `thing.turn_to(turn)` turns a thing to it from how it was made, at a line, in `.animate` and in `.always` (C3, after the change of shape).
 
 **Shapes by samples** (2026-12-25, for C5-3d-content; not built; [the page](2026-12-25-shapes-by-samples.md)). The same form as rows and fields, and one word for both kinds: the faces are given once, or with each sample.
@@ -226,6 +239,7 @@ wall.set_color(P.ViewPaint(cell))                                       # on a s
 
 - What comes first says what is looked at or through: a camera (this scene), a stage, or another shot. `trim`, `speed`, `loop` and `time` are footage's words and mean the same. `P.View` is the object, `P.ViewPaint` the paint, as with images and footage.
 - `P.Stage` and not `Space`, which in a kit with layouts reads as room between things. What stands on a stage is an ordinary object: played, moved and lit on the same timeline, `cell.add(x)`, `cell.camera`.
+- `P.View(only=pendulum, given={mass: 4})`: a tracker with another value in this view alone, for one machine light and heavy side by side. A script can't read such a tracker as a plain number.
 
 **Data made from data** (2026-12-25; not built; [the page](2026-12-25-data-from-data.md)).
 
@@ -258,6 +272,22 @@ kind = P.ColorScale({"ill": P.RED, "well": P.BLUE})          # names in place of
 **Chance in a formula** (2026-12-25; not built). `X.random(seed, r.number)` is a number from 0 to 1 that holds still, the same function under the same name as in an author's shader. Where the numbers don't depend on a formula, a column by `np.random.default_rng(4)` does as well today.
 
 `unlit=` takes a share from 0 to 1 and is animated, once it is drawn: from lit to its own colour.
+
+**Cloth, wind and the sea** (2026-12-25; not built; P3-simulation's page, `2026-12-25-simulation-design.md`, and C5-water's, `2026-12-25-water.md`).
+
+```python
+scene.add(P.Wind((7, 0, 0), gusts=.5))                                   # blows on all that gives way: cloth, strands, smoke; only=, exclude=
+flag   = P.Cloth(width=3, height=2, fabric="nylon", pinned={P.LEFT: pole})   # stands, as a box of that width and height
+spread = P.Cloth(width=1.8, depth=1.8, fabric="linen", touches=[table, floor])   # lies
+clew = sail.pin(corner, to=yard, slack=.02);  sail.release(clew)          # at a line, or P.Do(...).at(cue)
+scene.play(P.Push(flag, (0, -40, 0), near=corner, radius=.3, run_time=.2))
+scene.play(flag.animate(run_time=3).guide_to(folded, strength=.7))       # in this shape when the play ends
+sea = P.Sea(wind=14, fetch=200_000, swell=1.5, foam=1)                   # wind: a number, a vector or a P.Wind
+P.Do(sea.add_wave, height=18, at=(0, 60)).at(voice.cue("then"))          # its crest stands there at that moment
+ship.always.float_on(sea);  buoy.always.move_to(sea.point_at((3, 9)))
+```
+
+What pushes, waves and guides is placed on the timeline and never by `at=4` or `time=6`, since a film hangs on its words. A relation is said by the thing that follows.
 
 **One vocabulary of acting** for a drawn figure and a solid one (2026-12-25; C2-rigs builds it for drawings). A word that says something of the figure holds for both: `P.Act`, `P.Walk`, expressions by name with amounts, `blink`, `look_at(thing, head=.8)`, `turn`/`nod`/`tilt` counted from the body's own front, `hand.reach(thing)`, `.release()`, `alive`, `P.Spring`. A word that says something of the drawing keeps a name of its own: `P.Drawings`, `along`, `marks`, `over`, `behind`, `ink`, `view`, a joint's angle in the picture's plane, an arm's `stretch`. A solid figure gets a direction or a place where a drawing has such an angle, and nothing is renamed for it.
 

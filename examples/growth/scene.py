@@ -19,7 +19,7 @@ def build():
     s = P.Scene(fps=30)
     s.add(P.FullScreenRectangle(fill_color=P.RadialGradient("#12283a", "#060a12"), fill_opacity=1, stroke_width=0))
     coral = P.ShaderTexture(LOOK, "Coral", size=(448, 252), steps=1, feed=.0545, decay=.062)
-    relief = P.ShaderEffect(LOOK, "Relief", pattern=coral, coral="#c2375a", tip="#ffc9a3", values={"light": .25})
+    relief = P.ShaderEffect(LOOK, "Relief", pattern=coral, coral="#c2375a", tip="#ffc9a3", light=.25)
     glow = P.ShaderEffect(LOOK, "Glow", radius=.4, amount=.4)
     s.camera.add_effects(relief, glow)
 

@@ -42,6 +42,13 @@ def others(_):
     yield [*SIZES[1], "preset=master-4k", "most=20"]
 
 
+def runs(_):
+    for size, steps in itertools.product(SIZES, (1, 8)):
+        yield [*size, f"steps={steps}", "overlay=coverage2d", "most=200" if steps == 1 else "most=40", "refine=1", *(["every=3"] if steps == 8 else [])]
+    for size, more in itertools.product(SIZES, (["overlay=tier0"], ["store=publish"], ["out=surface10", "transform=Rec.709"], ["ids=1"], ["film=1"])):
+        yield [*size, *more, "most=8"]
+
+
 def caps(_):
     for size, steps in itertools.product(SIZES, (1, 8)):
         yield [*size, f"steps={steps}", "caps=full", "most=6"]

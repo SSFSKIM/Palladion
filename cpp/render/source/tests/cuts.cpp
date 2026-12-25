@@ -21,6 +21,7 @@
 #include "palladion/gpu/trace.h"
 #include "palladion/graph/instance.h"
 #include "palladion/graph/key.h"
+#include "../../coverage2d/tests/chunk_work.h"
 #include "palladion/media/loop_sinks.h"
 #include "palladion/render/coverage2d/node.h"
 #include "palladion/render/exprnodes/package.h"
@@ -30,6 +31,7 @@
 #include "palladion/render/source/package.h"
 #include "palladion/render/source/setup.h"
 
+namespace palladion::render::coverage2d { extern std::atomic<uint64_t> runs_ns, runs_calls; }
 using namespace palladion;
 using namespace palladion::render;
 using U = std::uint32_t;
@@ -191,6 +193,11 @@ int run(const std::shared_ptr<const scene::OpenedScene>& scene, const std::strin
   int refused = 0;
   std::uint64_t most_single = 0, most_sum = 0;
   std::int64_t at_single = 0, at_sum = 0;
+  std::uint64_t held_chunks = 0, held_works = 0, wrong = 0;
+  double nearest = 0;
+  const bool no_runs = std::getenv("PLD_CUTS_RUNS") && std::string(std::getenv("PLD_CUTS_RUNS")) == "0";
+  const auto graphless = [&](std::string e) { return no_runs ? std::string() : e; };
+  const std::uint64_t ns0 = coverage2d::runs_ns, calls0 = coverage2d::runs_calls;
   const auto workers = std::make_shared<source::SceneWorkers>(scene, brought);
   const auto survey = [&](std::int64_t frame, const loop::Described& d) {
     const std::string line = fields + ",\"frame\":" + std::to_string(frame);
@@ -242,6 +249,21 @@ int run(const std::shared_ptr<const scene::OpenedScene>& scene, const std::strin
       if (single > most_single) most_single = single, at_single = frame;
       if (sum > most_sum) most_sum = sum, at_sum = frame;
     }
+    if (made.instance && ctx.frame) {  // what each chunk of the composite holds, against what it is charged
+      const auto& rc = regions::FrameContext::from(ctx.frame);
+      for (const graph::Work& x : made.instance->works)
+        for (std::size_t p = 0; p < x.cuts.size(); ++p) {
+          if (x.implementation != coverage2d::kRecords || x.fragment->passes[p].name != coverage2d::kComposePass || x.frame != ctx.frame) continue;
+          const coverage2d::StepData* step = rc.producers.coverage->find(x.nodes.front()->params[0].hash);
+          const auto axis = coverage2d::test::axis_work({&step, 1});
+          const std::string wrong_runs = graphless(coverage2d::test::runs_error(x.sizes.counts, axis));
+          coverage2d::test::ChunkWork held;
+          coverage2d::test::add_chunk_work(held, x.fragment->passes[p], x.cuts[p], axis);
+          held_chunks += held.chunks, nearest = std::max(nearest, held.nearest), ++held_works;
+          if (!held.wrong.empty() || !wrong_runs.empty())
+            ++wrong, std::cout << name << " [" << how << "] " << w << "x" << h << " frame " << frame << " WRONG " << held.wrong << " " << wrong_runs << std::endl;
+        }
+    }
     made = {};
     graph::survey::bound(std::pair{none, none});
     make("no bound");
@@ -280,7 +302,9 @@ int run(const std::shared_ptr<const scene::OpenedScene>& scene, const std::strin
     frames.insert(more.begin(), more.end());
   }
   std::cout << name << " [" << how << "] " << w << "x" << h << ": " << frames.size() << " of " << end << " frames, refused " << refused << ", dearest pass "
-            << double(most_single) / 1e9 << " ms at " << at_single << ", dearest frame " << double(most_sum) / 1e9 << " ms at " << at_sum << std::endl;
+            << double(most_single) / 1e9 << " ms at " << at_single << ", dearest frame " << double(most_sum) / 1e9 << " ms at " << at_sum << "; held " << held_chunks << " chunks of " << held_works << " works, " << wrong << " wrong works, nearest " << nearest
+            << "; runs counted " << coverage2d::runs_calls - calls0 << " times, "
+            << (coverage2d::runs_calls > calls0 ? double(coverage2d::runs_ns - ns0) / 1e3 / double(coverage2d::runs_calls - calls0) : 0.) << " us each" << std::endl;
   return refused;
 }
 }  // namespace

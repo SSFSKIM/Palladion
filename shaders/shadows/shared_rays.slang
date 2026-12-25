@@ -277,8 +277,10 @@ static const uint kNeedHere = kNeed;
 #endif
 // A window of few pixels holds few points: 32 of two rays each, where an edge is some ten pixels wide, and what those are
 // uneven by shows as dots along it. Such a tile asks all four. In pixels, what weightAt lets into the window of one lamp's edge.
+// So does one with a surface that answers light by colours of its own: under the step between two of them what two rays leave
+// uneven flickers as the shadow slides.
 static const float kHoldsEnough = 40.0;
-groupshared uint groupMeets, groupFew;
+groupshared uint groupMeets, groupFew, groupAnswers;
 float windowOf(float width, float2 side, float2 part) {
     const float2 v = clamp(width * part * .5 / max(side, 1e-9), 1.0, 8.0);
     return v.x * v.y;
@@ -297,9 +299,11 @@ void csRest(uint3 group : SV_GroupID, uint3 lane : SV_GroupThreadID, uint at : S
     if (here) x = pixelAt(p);
     uint rays = f->rays;
     if (rays < kEach) {
-        if (at == 0u) groupMeets = 0u, groupFew = 0u;
+        if (at == 0u) groupMeets = 0u, groupFew = 0u, groupAnswers = 0u;
         GroupMemoryBarrierWithGroupSync();
         if (x.count > 0u) {  // by the first surface's first rays
+            for (uint k = 0; f->answers != 0u && k < x.count; ++k)
+                if (answersLight(f, surfaceIn(x, p, k))) InterlockedOr(groupAnswers, 1u);
             const Surface s = surfaceIn(x, p, 0u);
             const float3 width = widthOf(read(g.width, p));
             if (s.lit && any(width > 0.0)) {
@@ -313,7 +317,7 @@ void csRest(uint3 group : SV_GroupID, uint3 lane : SV_GroupThreadID, uint at : S
             }
         }
         GroupMemoryBarrierWithGroupSync();
-        if (2u * groupFew > groupMeets) rays = kEach;
+        if (2u * groupFew > groupMeets || groupAnswers != 0u) rays = kEach;
     }
     if (here) {
         const uint share = shareOf(id), first = firstOf(share, f->rays);
@@ -335,7 +339,8 @@ void csRest(uint3 group : SV_GroupID, uint3 lane : SV_GroupThreadID, uint at : S
                     const CastPoint a = pointFor(f, j, spot, pointOf(share, first));
                     const Spot then = spotThen(f, spot, momentOf(a));
                     float far, weight;
-                    towards(lampAt(f, j, a), then.start(a.pixel), a.lamp, then.normal, far, weight);
+                    const CastLamp l = lampAt(f, j, a);
+                    towards(l, then.start(a.pixel), a.lamp, then.normal * sideTo(l, then), far, weight);
                     if (weight > 0.0) o.arrived = weight * light0[j], o.sent = weight, o.width = width0[j], o.met = width0[j] > 0.0 ? 1.0 : 0.0;
                 }
 #ifdef GLASS

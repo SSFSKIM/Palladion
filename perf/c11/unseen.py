@@ -82,7 +82,7 @@ def video(package, out, env, size, *flags):
     wall, beside = time.monotonic() - start, others(before, look())
     require(done.returncode == 0, f"no video: {done.stderr[-1500:]}")
     said = json.loads(done.stdout)["encode"]
-    return dict(seconds=round(wall, 3), others=beside, fps=said["rate"][0]/said["rate"][1], **{k: said[k] for k in ("frames", "rendered", "renderer", "loop_refused")})
+    return dict(seconds=round(wall, 3), others=beside, bytes=Path(out).stat().st_size, fps=said["rate"][0]/said["rate"][1], **{k: said[k] for k in ("frames", "rendered", "renderer", "loop_refused")})
 
 
 def look():
@@ -179,8 +179,9 @@ def shot(source, directory, env, size, watched=False, flags=(), lean=False):
             return row
         for _ in range(0 if lean else 2):  # the first opens its encoders anew
             row["eight_bits"] = video(package, directory/"eight_bits.mp4", env, size, "--bits", "8", *flags)
-        shutil.copyfile(source/"changed.py", script)
-        row["changed"] = whole(film.finish(script, directory/"out", env, size, "--rehearse"))
+        if (source/"changed.py").exists():  # the wide set has none
+            shutil.copyfile(source/"changed.py", script)
+            row["changed"] = whole(film.finish(script, directory/"out", env, size, "--rehearse"))
     except (ValueError, subprocess.SubprocessError, OSError) as e:
         row["failed"] = str(e)[-2000:]
     return row
