@@ -133,6 +133,7 @@ class DaemonMeasure(VectorProvider):
                 if kept is not None:
                     name = "layout", request.protocol_id, request.name
                     if (known := kept.open(request.build_id).get(name)) is not None:
+                        request.write.clear()  # as below
                         return LayoutResult(known[0], dict(known[1]))
                 # The daemon ends a typesetting call after 60 s and says what it was setting: this
                 # is for a hang elsewhere, so it comes later.
