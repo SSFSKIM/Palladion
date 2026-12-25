@@ -245,8 +245,9 @@ std::array<double, 2> shift(const float (&dx)[4], const float (&dy)[4], const fl
 }
 // The longest way, in px along either side, that a draw has where a view with the widest margin shows the faces of its
 // box: `way` says it of a place there. A box round the camera has things nearer than its faces; they are left out.
+// Of a box round others that the near plane cuts, any: what is in it may be nearer than its faces are.
 template <class Way>
-double longest_way(const regions::Box& box, const float (&mvp)[16], U width, U height, const Way& way) {
+double longest_way(const regions::Box& box, const float (&mvp)[16], U width, U height, const Way& way, bool round_others = false) {
   const double across = 1 + 2. * most_margin(height) / width, down = 1 + 2. * most_margin(height) / height;
   std::array<Point, 8> corner;
   for (std::size_t i = 0; i < 8; ++i)
@@ -268,6 +269,7 @@ double longest_way(const regions::Box& box, const float (&mvp)[16], U width, U h
     for (std::size_t k = 0; k < 6; ++k) out[k] += in[k] < 0;
   }
   if (std::ranges::find(out, 8) != out.end()) return 0;
+  if (round_others && (out[0] || out[1])) return INFINITY;
   if (out == std::array<int, 6>{}) {
     for (const Point& p : corner) take(p);
     return longest;
@@ -285,7 +287,7 @@ double longest_way(const regions::Box& box, const float (&mvp)[16], U width, U h
 
 // The boxes in the scene's space of what stands still, and round them the boxes of sixteen that follow one another, and of
 // sixteen of those, up to one. All of it has one motion, and the longest way in a box is no shorter than in one within it: where a
-// box asks for no wider margin than there is, nothing in it does. A frame has thousands, and a few boxes answer for them.
+// box asks for no wider margin than there is, nothing in it does (longest_way's round_others). A frame has thousands, and a few boxes answer for them.
 class StillBoxes {
  public:
   void add(const regions::Box& own, const std::array<double, 12>& place) {  // columns of three
@@ -1399,7 +1401,7 @@ ShutterData::ShutterData(std::shared_ptr<const FrameData> data, bool wide) : vie
     if (views > 1) motions[k] = std::move(both[k]);
     const auto holds = [&](U draw) { return views == 1 ? !poses.draws[draw].count : still(motions[k][draw]); };
     const ClipOf clip(*f.source, f.width, f.height, p.step);
-    const auto way_of = [&](const regions::Box& box, const float (&to)[16], U draw) {
+    const auto way_of = [&](const regions::Box& box, const float (&to)[16], U draw, bool round_others = false) {
       return longest_way(box, to, f.width, f.height, [&](double x, double y, double z) {
         double most = 0;
         if (views == 1) {
@@ -1410,7 +1412,7 @@ ShutterData::ShutterData(std::shared_ptr<const FrameData> data, bool wide) : vie
         const auto& end = motions[k][draw].end;
         const auto a = shift(end[0][0], end[0][1], end[0][2], x, y, z), b = shift(end[1][0], end[1][1], end[1][2], x, y, z);
         return std::max(std::fabs(b[0] - a[0]), std::fabs(b[1] - a[1])) * p.scale * p.reach();
-      });
+      }, round_others);
     };
     const auto longest_of = [&](const regions::Box& box, const float (&to)[16], U draw) { longest = std::max(longest, way_of(box, to, draw)); };
     const auto place = [&](const scene::Pose& at, float (&to)[16]) { std::ranges::copy(clip(at), to); };
@@ -1419,7 +1421,7 @@ ShutterData::ShutterData(std::shared_ptr<const FrameData> data, bool wide) : vie
     origin.at = f.source->scene3->origin;
     place(origin, world);
     if (!standing.empty() && !holds(standing.front()))
-      boxes.visit([&](const regions::Box& box) { return margin_of(way_of(box, world, standing.front())) > margin_of(longest); },
+      boxes.visit([&](const regions::Box& box) { return margin_of(way_of(box, world, standing.front(), true)) > margin_of(longest); },
                   [&](std::size_t i) {
                     float to[16];
                     place(f.source->scene3->draw(standing[i]).model.front(), to), longest_of(f.mesh(standing[i]).bounds, to, standing[i]);
