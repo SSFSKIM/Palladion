@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import numpy as np
+import pytest
 
 from palladion.rig.bend import TOLERANCE, Marks
 from palladion.rig.chain import Chain, outline
@@ -69,3 +70,65 @@ def test_a_drawing_that_does_not_bend_needs_few_triangles_and_no_side_has_a_gap(
     rim = np.array([n.places[list(s)].mean(0) for s, ts in sides.items() if len(ts) == 1])
     assert np.all((rim[:, 0] / 1.3) ** 2 + rim[:, 1] ** 2 > .97)
     assert SLACK > TOLERANCE
+
+
+R, DEGREES = .22, np.pi / 180
+
+
+def elbow(a: float) -> tuple:
+    """An arm with a hinge, its outline, and its moves with the elbow turned by `a`."""
+    chain = Chain([(0, 1), (0, 0), (0, -1)], across=R, hinges=(1,))
+    c, s = np.cos(a), np.sin(a)
+    return chain, outline(chain, 2 * R), chain.moved([(0, 1), (0, 0), (s, -c)])
+
+
+def seen_of(arm, chain):
+    """How much of the arm is at places at rest, as a figure has it for what it draws."""
+    s, half = 1.0, R
+
+    def seen(p):
+        p = np.asarray(p, float).reshape(-1, 2)
+        away = np.hypot(p[:, 0], p[:, 1] - np.clip(p[:, 1], -s, s))
+        return np.clip((half - away) / .004 + .5, 0, 1)
+
+    return seen
+
+
+def turned(m: np.ndarray) -> np.ndarray:
+    """How far each of these maps turns, in degrees."""
+    return np.arctan2(m[:, 0, 1] - m[:, 1, 0], m[:, 0, 0] + m[:, 1, 1]) / DEGREES
+
+
+@pytest.mark.parametrize("a", [60, 77, 90, 105, 125, -90])
+def test_light_goes_round_an_elbow_without_facets(a) -> None:
+    """The engine turns the light with each triangle: where the arm is seen, its triangle turns as the bend does there, within a few degrees."""
+    chain, arm, go = elbow(a * DEGREES)
+    seen = seen_of(arm, chain)
+    n = net([arm], chain, moves=[*chain.poses(), go], over=lambda p: chain.place(p)[0], seen=seen, lit=True)
+    assert len(n.triangles) < 1500
+    q = np.stack([v.ravel() for v in np.meshgrid(np.linspace(-.5, .5, 120), np.linspace(-.5, .5, 120))], 1)  # as a picture has it
+    was, now = n.places[n.triangles], n.bent(go)[n.triangles]
+    was, now, at = was[:, 1:] - was[:, :1], now[:, 1:] - now[:, :1], now[:, 0]
+    full = np.abs(np.linalg.det(now)) > 1e-12
+    was, now, at, first = was[full], now[full], at[full], n.places[n.triangles[full, 0]]
+    u = np.einsum("qtk,tkj->qtj", q[:, None] - at, np.linalg.inv(now))
+    held = (u >= 0).all(2) & (u.sum(2) <= 1)
+    k = held.shape[1] - 1 - np.argmax(held[:, ::-1], 1)  # the last that holds it
+    back = first[k] + np.einsum("qj,qjk->qk", u[np.arange(len(q)), k], was[k])
+    drawn = held.any(1) & (seen(back) > .9)
+    k, back = k[drawn], back[drawn]
+    bend = np.eye(2) + np.einsum("qdk,ke->qde", chain.slopes(back), go)
+    off = np.abs((turned(np.linalg.solve(was[k], now[k])) - turned(bend) + 180) % 360 - 180)
+    assert off.mean() < .8 and np.percentile(off, 99) < 5.5
+
+
+@pytest.mark.parametrize("a", [77, 90, 105, 125, -105])
+def test_the_light_of_a_drawn_elbow_is_that_of_the_drawing_up_to_its_crease(a) -> None:
+    """What is beyond the forearm's edge lies over nothing of the upper arm."""
+    chain, arm, go = elbow(a * DEGREES)
+    seen = seen_of(arm, chain)
+    n = net([arm], chain, moves=[*chain.poses(), go], over=lambda p: chain.place(p)[0], seen=seen, lit=True)
+    y, x = (v.ravel() for v in np.mgrid[-.9:.9:120j, -.93 * R:.93 * R:31j])
+    p = np.c_[x, y]
+    back = n.at_rest(p + chain.weights(p) @ go, go)
+    assert not np.isnan(back).any() and (seen(back) > .9).mean() > .999

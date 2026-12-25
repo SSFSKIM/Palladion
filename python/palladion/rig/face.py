@@ -29,6 +29,7 @@ from palladion.core import Group, LinearPath
 from palladion.ir import schema_fb as fb
 
 from .bend import Marks
+from .expressions import EXPRESSIONS as EXPRESSIONS
 from .form import Alike, Form, Turn, _none
 from .skeleton import SIDES, _list, _near
 
@@ -106,39 +107,14 @@ MOUTHS: dict[str, dict] = {
 _SAYS = {"eyes": (("upper", "lower"), ("lash", "crease", "iris")), "brows": (("line", "thick"), ("furrow",)),
          "mouth": (("upper",), ("lower", "teeth", "tongue", "bite", "chin"))}
 
-#: Expressions, for `Controls.pose`: what each says of the features.
-EXPRESSIONS: dict[str, dict] = {
-    "calm": {"brows": "rest", "eyes": "rest", "mouth": "rest"},
-    "content": {"brows": {"glad": .4}, "eyes": {"smile": .5}, "mouth": "smile"},
-    "happy": {"brows": "glad", "eyes": {"smile": .7}, "mouth": "grin"},
-    "laughing": {"brows": {"glad": 1.1}, "eyes": "glad", "mouth": "laugh"},
-    "sad": {"brows": "sad", "eyes": "sad", "mouth": "frown"},
-    "angry": {"brows": "angry", "eyes": "angry", "mouth": "snarl"},
-    "surprised": {"brows": "up", "eyes": "wide", "mouth": "oh"},
-    "afraid": {"brows": "afraid", "eyes": "wide", "mouth": "wail"},
-    "suspicious": {"right brow": "low", "left brow": {"up": .75}, "eyes": "narrow", "mouth": "smirk"},
-    "sleepy": {"brows": "lazy", "eyes": "low", "mouth": "yawn"},
-    "determined": {"brows": {"low": .8}, "eyes": {"angry": .5}, "mouth": "press"},
-    "excited": {"brows": "up", "eyes": {"wide": .8}, "mouth": {"laugh": .85}},
-    "tender": {"brows": {"sad": .45}, "eyes": {"smile": .6, "low": .2}, "mouth": {"smile": .8}},
-    "proud": {"brows": {"lazy": .7}, "eyes": {"low": .55}, "mouth": "smile"},
-    "mischievous": {"right brow": {"angry": .7}, "left brow": {"up": .5}, "eyes": {"smile": .7, "narrow": .35}, "mouth": "sly"},
-    "winking": {"right brow": {"up": .5}, "left brow": {"low": .4}, "right eye": {"smile": .4}, "left eye": "glad", "mouth": {"grin": .75}},
-    "shy": {"brows": {"sad": .6}, "eyes": {"low": .45}, "mouth": {"smile": .5}},
-    "bored": {"brows": {"low": .25}, "eyes": {"low": .85}, "mouth": {"press": .5, "frown": .3}},
-    "confused": {"right brow": {"sad": .7}, "left brow": {"up": .7}, "eyes": {"wide": .15}, "mouth": {"smirk": .7}},
-    "worried": {"brows": {"afraid": .75}, "eyes": {"wide": .3}, "mouth": {"frown": .6}},
-    "sulking": {"brows": {"angry": .6}, "eyes": {"narrow": .5}, "mouth": "pout"},
-    "disgusted": {"brows": {"angry": .6, "low": .3}, "right eye": {"narrow": .9}, "left eye": {"narrow": .55, "smile": .8}, "mouth": "sneer"},
-    "in pain": {"brows": {"angry": .45, "sad": .45}, "eyes": "shut", "mouth": "snarl"},
-    "crying": {"brows": {"sad": 1.1}, "eyes": "shut", "mouth": {"wail": .85}},
-    "amazed": {"brows": {"up": .9}, "eyes": {"wide": .7}, "mouth": {"oh": .5, "grin": .35}},
-}
-
-
 #: How wide a mouth is that is seen from the side, against its height as from the front; how far past its far end at rest it can go, round the
 #: edge of the face; and how far back the lower jaw goes as it goes down.
 FROM_ASIDE, ROUND, BACK = .75, .12, .25
+#: How much of the way that the lower lip goes down the chin goes too.
+SWINGS = .5
+#: Seen from the side: how nearly the lower lip goes straight from the corner of the mouth to the front of the jaw, and how high the upper lip can go, in
+#: halves of a mouth's width.
+WEDGE, RISES = .6, .5
 #: How far at the front of an eye that is seen from the side its iris stands, in halves of the eye.
 AHEAD = .5
 #: How far an iris goes across its eye when `look` is 1, in halves of that.
@@ -152,56 +128,84 @@ _WITHIN = {None: [1, 2, 3, 4, 5], "right": [1, 2, 3], "left": [0, 1, 2]}
 # -- lines -------------------------------------------------------------------------------------
 
 
+# Each takes many lines of as many points at once, lines x points x 2: a face has hundreds.
+
+
 def _slopes(p: np.ndarray, x: np.ndarray) -> np.ndarray:
     """The curve's direction at each of its points, a parabola's through a point and its neighbours."""
-    h, d = np.diff(x)[:, None], np.diff(p, axis=0) / np.diff(x)[:, None]
-    if len(d) == 1:
-        return np.repeat(d, 2, axis=0)
-    inner = (d[:-1] * h[1:] + d[1:] * h[:-1]) / (h[1:] + h[:-1])
-    return np.r_[[1.5 * d[0] - .5 * inner[0]], inner, [1.5 * d[-1] - .5 * inner[-1]]]
+    h = (x[..., 1:] - x[..., :-1])[..., None]
+    d = (p[..., 1:, :] - p[..., :-1, :]) / h
+    if d.shape[-2] == 1:
+        return np.repeat(d, 2, axis=-2)
+    out = np.empty_like(p)
+    out[..., 1:-1, :] = (d[..., :-1, :] * h[..., 1:, :] + d[..., 1:, :] * h[..., :-1, :]) / (h[..., 1:, :] + h[..., :-1, :])
+    out[..., 0, :], out[..., -1, :] = 1.5 * d[..., 0, :] - .5 * out[..., 1, :], 1.5 * d[..., -1, :] - .5 * out[..., -2, :]
+    return out
 
 
 def curve(points) -> np.ndarray:
     """A smooth curve through the points, as cubics: its first point, then three for each of them."""
     p = np.asarray(points, float)
-    x = np.r_[0, np.cumsum(np.maximum(np.linalg.norm(np.diff(p, axis=0), axis=1), 1e-9) ** .5)]
-    m, h = _slopes(p, x), np.diff(x)[:, None] / 3
-    out = np.empty((3 * len(p) - 2, 2))
-    out[::3], out[1::3], out[2::3] = p, p[:-1] + h * m[:-1], p[1:] - h * m[1:]
+    x, go = np.zeros(p.shape[:-1]), p[..., 1:, :] - p[..., :-1, :]
+    np.cumsum(np.maximum(np.sqrt((go * go).sum(-1)), 1e-9) ** .5, axis=-1, out=x[..., 1:])
+    m, h = _slopes(p, x), (x[..., 1:] - x[..., :-1])[..., None] / 3
+    out = np.empty((*p.shape[:-2], 3 * p.shape[-2] - 2, 2))
+    out[..., ::3, :], out[..., 1::3, :], out[..., 2::3, :] = p, p[..., :-1, :] + h * m[..., :-1, :], p[..., 1:, :] - h * m[..., 1:, :]
     return out
 
 
 def along(c: np.ndarray, each: int) -> tuple[np.ndarray, np.ndarray]:
     """Points of a curve, `each` a cubic, and the unit normals there, left of the way along."""
-    t = np.linspace(0, 1, each, endpoint=False)[:, None]
-    p = [np.r_[c[i:i + 4]] for i in range(0, len(c) - 1, 3)]
-    at = [(1 - t) ** 3 * a + 3 * t * (1 - t) ** 2 * b + 3 * t * t * (1 - t) * d + t ** 3 * e for a, b, d, e in p] + [c[-1:]]
-    way = [(1 - t) ** 2 * (b - a) + 2 * t * (1 - t) * (d - b) + t * t * (e - d) for a, b, d, e in p] + [c[-1:] - c[-2:-1]]
-    way = np.concatenate(way)
-    long = np.linalg.norm(way, axis=1, keepdims=True)
+    t, many = np.linspace(0, 1, each, endpoint=False)[:, None], c.shape[-2] - 1
+    a, b, d, e = (c[..., i:many - 2 + i:3, None, :] for i in range(4))
+    at, way = (np.empty((*c.shape[:-2], many // 3 * each + 1, 2)) for _ in range(2))
+    flat = (*c.shape[:-2], -1, 2)
+    at[..., :-1, :] = ((1 - t) ** 3 * a + 3 * t * (1 - t) ** 2 * b + 3 * t * t * (1 - t) * d + t ** 3 * e).reshape(flat)
+    way[..., :-1, :] = ((1 - t) ** 2 * (b - a) + 2 * t * (1 - t) * (d - b) + t * t * (e - d)).reshape(flat)
+    at[..., -1, :], way[..., -1, :] = c[..., -1, :], c[..., -1, :] - c[..., -2, :]
+    long = np.sqrt((way * way).sum(-1, keepdims=True))
     way = np.where(long > 1e-12, way / np.maximum(long, 1e-12), (1.0, 0.0))
-    return np.concatenate(at), np.c_[-way[:, 1], way[:, 0]]
+    return at, np.stack([-way[..., 1], way[..., 0]], -1)
 
 
-def between(a, b) -> tuple[list, np.ndarray]:
+class Between(NamedTuple):
     """What lies between two curves that begin and end together, or are closed by straight lines."""
-    a, b = curve(a), curve(b)[::-1]
-    return [_V.MoveTo, *[_V.CubicTo] * (len(a) // 3), _V.LineTo, *[_V.CubicTo] * (len(b) // 3), _V.Close], np.r_[a, b]
+
+    a: np.ndarray
+    b: np.ndarray
+
+    @staticmethod
+    def outlines(them: Sequence["Between"]) -> tuple[list, np.ndarray]:
+        a, b = (curve(np.array(v, float)) for v in zip(*them))
+        return [_V.MoveTo, *[_V.CubicTo] * (a.shape[1] // 3), _V.LineTo, *[_V.CubicTo] * (b.shape[1] // 3), _V.Close], np.concatenate([a, b[:, ::-1]], 1)
 
 
-def line(points, thick, *, side: float = 0.0, each: int = 3) -> tuple[list, np.ndarray]:
+class Stroke(NamedTuple):
     """A line drawn with a pen that presses and lifts: `thick` is half its thickness at each of the points. `side`: -1 has it
-    lie wholly on the right of the way along, 1 on the left."""
-    p, n = along(curve(points), each)
-    at = np.linspace(0, len(thick) - 1, len(p))
-    w = np.interp(at, np.arange(len(thick)), thick)
-    w = np.convolve(np.r_[w[0], w, w[-1]], [.25, .5, .25], "valid") * (w > 0)
-    w[0], w[-1] = thick[0], thick[-1]
-    mid = p + side * n * w[:, None]
-    left, right = curve(mid + n * w[:, None]), curve(mid - n * w[:, None])[::-1]
-    ends = [mid[k] + s * w[k] * np.array([n[k][1], -n[k][0]]) for k, s in ((-1, 1), (0, -1))]  # rounded a little
-    cap = lambda a, tip, b: np.array([(a + 2 * tip) / 3, (b + 2 * tip) / 3, b])  # noqa: E731
-    return [_V.MoveTo, *[_V.CubicTo] * (2 * (len(left) // 3) + 2), _V.Close], np.r_[left, cap(left[-1], ends[0], right[0]), right[1:], cap(right[-1], ends[1], left[0])]
+    lie wholly on the right of the way along, 1 on the left. `to`: what all of it is made larger by then, x and y."""
+
+    points: np.ndarray
+    thick: np.ndarray
+    side: float = 0.0
+    to: Sequence = (1.0, 1.0)
+
+    @staticmethod
+    def outlines(them: Sequence["Stroke"], each: int = 3) -> tuple[list, np.ndarray]:
+        points, thick, side, to = (np.array(v, float) for v in zip(*them))
+        p, n = along(curve(points), each)
+        at = np.linspace(0, thick.shape[1] - 1, p.shape[1])
+        k = np.minimum(at.astype(int), thick.shape[1] - 2)
+        w = thick[:, k] + (at - k) * (thick[:, k + 1] - thick[:, k])
+        by = np.pad(w, ((0, 0), (1, 1)), mode="edge")
+        w = (.25 * by[:, :-2] + .5 * w + .25 * by[:, 2:]) * (w > 0)
+        w[:, 0], w[:, -1] = thick[:, 0], thick[:, -1]
+        off = n * w[..., None]
+        mid = p + side[:, None, None] * off
+        left, right = curve(mid + off), curve(mid - off)[:, ::-1]
+        first, last = (mid[:, k] + s * w[:, k, None] * n[:, k, ::-1] * (1, -1) for k, s in ((0, -1), (-1, 1)))  # rounded a little
+        cap = lambda a, tip, b: np.stack([(a + 2 * tip) / 3, (b + 2 * tip) / 3, b], 1)  # noqa: E731
+        out = np.concatenate([left, cap(left[:, -1], last, right[:, 0]), right[:, 1:], cap(right[:, -1], first, left[:, 0])], 1)
+        return [_V.MoveTo, *[_V.CubicTo] * (2 * (left.shape[1] // 3) + 2), _V.Close], out * to[:, None]
 
 
 # -- a face ------------------------------------------------------------------------------------
@@ -352,9 +356,12 @@ class Features:
         self.pairs = {"eyes": ("right eye", "left eye"), "brows": ("right brow", "left brow")}
 
     def _add(self, name, part, draw, shapes, colour, inside=None, **paint) -> None:
-        made = {n: draw(s) for n, s in shapes.items()}
-        verbs = next(iter(made.values()))[0]
-        self.pieces.append(Piece(name, part, Alike(verbs, {n: p for n, (_, p) in made.items()}, self.form), colour, inside, **paint))
+        made = [draw(s) for s in shapes.values()]
+        if hasattr(made[0], "outlines"):
+            verbs, points = made[0].outlines(made)
+        else:
+            verbs, points = made[0][0], np.array([p for _, p in made], float)
+        self.pieces.append(Piece(name, part, Alike(verbs, dict(zip(shapes, points)), self.form), colour, inside, **paint))
 
     def _eye(self, part: str, own: np.ndarray, shapes: dict) -> None:
         rest = shapes["rest"]
@@ -366,13 +373,13 @@ class Features:
         out = 1.0 if own[4, 0] > own[0, 0] else -1.0  # which side of the way from the outer corner is up
         lids = {n: (on(s["upper"]), np.r_[on(s["upper"])[:1], on(s["lower"]), on(s["upper"])[-1:]], s) for n, s in shapes.items()}
         ink, thick = self.ink, self.ink.lash * half[1]
-        self._add(f"{part} white", part, lambda s: between(s[0], s[1]), lids, ink.white)
+        self._add(f"{part} white", part, lambda s: Between(s[0], s[1]), lids, ink.white)
         self._iris(part, middle, half, f"{part} white")
-        self._add(f"{part} shade", part, lambda s: between(s[0], s[0] + .09 * (s[1] - s[0])), lids, ink.shade, f"{part} white")
-        self._add(f"{part} under", part, lambda s: line(along(curve(s[1]), 2)[0][3:7], np.array([.0, .3, .3, .0]) * thick), lids, ink.line)
-        self._add(f"{part} crease", part, lambda s: line(on(np.array([(-1.0, .55), (-.62, 1.02), (0, 1.22), (.62, 1.05), (.98, .62)])),
+        self._add(f"{part} shade", part, lambda s: Between(s[0], s[0] + .09 * (s[1] - s[0])), lids, ink.shade, f"{part} white")
+        self._add(f"{part} under", part, lambda s: Stroke(along(curve(s[1]), 2)[0][3:7], np.array([.0, .3, .3, .0]) * thick), lids, ink.line)
+        self._add(f"{part} crease", part, lambda s: Stroke(on(np.array([(-1.0, .55), (-.62, 1.02), (0, 1.22), (.62, 1.05), (.98, .62)])),
                                                         np.array([.0, .22, .28, .20, .0]) * thick * s[2].get("crease", 0.0)), lids, ink.line)
-        self._add(f"{part} lashes", part, lambda s: line(s[0], np.array([.12, .72, 1.0, .85, .12]) * thick * s[2].get("lash", 1.0), side=out), lids, ink.line)
+        self._add(f"{part} lashes", part, lambda s: Stroke(s[0], np.array([.12, .72, 1.0, .85, .12]) * thick * s[2].get("lash", 1.0), side=out), lids, ink.line)
         self._shrink[part] = {n: s.get("iris", 1.0) for n, s in shapes.items()}
         self._closed = {n for n, s in shapes.items() if [*s["upper"][1:4]] == [*s["lower"]]}
 
@@ -383,9 +390,9 @@ class Features:
             w, middle = (.36 + .8 * (1 - abs(ahead))) * half[0], middle + (self.ahead * half[0], 0)
         add = lambda name, shape, colour: self.pieces.append(Piece(f"{part} {name}", part, Iris(self.form, middle, *shape), colour, inside))  # noqa: E731
         add("iris", ellipse((0, 0), (w, h)), self.ink.iris)
-        verbs, p = between([(-.86, -.30), (-.62, -.10), (-.34, -.42), (0, -.55), (.34, -.42), (.62, -.10), (.86, -.30)],
-                           [(-.86, -.30), (-.74, -.56), (-.44, -.80), (0, -.90), (.44, -.80), (.74, -.56), (.86, -.30)])
-        add("glow", (verbs, p * (w, h)), self.ink.glow)
+        verbs, p = Between.outlines([Between([(-.86, -.30), (-.62, -.10), (-.34, -.42), (0, -.55), (.34, -.42), (.62, -.10), (.86, -.30)],
+                                             [(-.86, -.30), (-.74, -.56), (-.44, -.80), (0, -.90), (.44, -.80), (.74, -.56), (.86, -.30)])])
+        add("glow", (verbs, p[0] * (w, h)), self.ink.glow)
         add("light", ellipse((-.02 * w, .50 * h), (.27 * w, .22 * h)), self.ink.light)
 
     def _brow(self, part: str, own: np.ndarray, shapes: dict, tall: float = 0.0, edge: bool = False) -> None:
@@ -412,11 +419,7 @@ class Features:
                 self._add(part if k == 0 else f"{part} {k}", part, lambda s, v=d.verbs, p=at_front: (v, carry.bent(p, on(s["line"]) + off - own)), shapes, d.colour,
                           filled=d.filled, line=d.line)
         else:
-            def stroke(s):
-                verbs, p = line((on(s["line"]) + off) / narrow, np.array(s["thick"]) * size)
-                return verbs, p * narrow
-
-            self._add(part, part, stroke, shapes, ink.line if ink.brow is None else ink.brow)
+            self._add(part, part, lambda s: Stroke((on(s["line"]) + off) / narrow, np.array(s["thick"]) * size, to=narrow), shapes, ink.line if ink.brow is None else ink.brow)
         if self.form.side:  # the folds between the brows are not seen from there
             return
         for k, (x, y, long) in enumerate(((.20, .10, .40), (.36, .22, .26))):
@@ -424,7 +427,7 @@ class Features:
             def furrow(s, x=x, y=y, long=long):
                 end = on(s["line"])[-1] + off[-1]
                 p = [(x - .10, y - long), (x + .07, y - .1 * long), (x + .05, y + long)]  # it bends about the brow's end
-                return line(end + np.array(p) * (out * wide, size), np.array([.0, .045, .0]) * size * s.get("furrow", 0.0))
+                return Stroke(end + np.array(p) * (out * wide, size), np.array([.0, .045, .0]) * size * s.get("furrow", 0.0))
 
             self._add(f"{part} furrow {k}", part, furrow, shapes, ink.fold)
 
@@ -454,6 +457,7 @@ class Features:
         def on(p, more=off, cut=cut) -> np.ndarray:
             p = np.array(p, float)[cut]
             if way:
+                p[:, 1] = np.where(p[:, 1] > 0, RISES * np.tanh(p[:, 1] / RISES), p[:, 1])  # the nose is over it
                 past = np.maximum(way * p[:, 0] - 1, 0)
                 p[:, 0] -= way * (past - ROUND * np.tanh(past / ROUND))
             p = at + p * size + more
@@ -462,32 +466,63 @@ class Features:
                 p[:, 0] -= way * (BACK * np.maximum(at[1] - .3 * high - p[:, 1], 0) + ROUND * size[0] * low * far)
             return p
 
+        front, corner = (0, -1) if way < 0 else (-1, 0)
+        edge = float(own[front, 0])
+
         def lips(s) -> dict:
             upper = on(s["upper"])
             lower = on(s["lower"]) if "lower" in s else upper
+            if aside and "lower" in s:  # a jaw that swings opens a wedge, and no bow
+                a, b = lower[corner], lower[front]
+                t = np.clip((lower[:, 0] - a[0]) / (b[0] - a[0]), 0, 1)
+                lower[:, 1] += WEDGE * (a[1] + (b[1] - a[1]) * t ** .8 - lower[:, 1])
             return {"upper": upper, "lower": lower, "teeth": on(s["teeth"]) if "teeth" in s else upper, "tongue": on(s["tongue"]) if "tongue" in s else lower,
                     "bite": on(s["bite"], off[_FIVE[aside]], five) if "bite" in s else ((upper + lower) / 2)[_WITHIN[aside]],
                     "chin": lower[len(lower) // 2] + np.array([(-.40, -.52), (0, -.36), (.40, -.52)]) * size, "s": s}
 
         made = {n: lips(s) for n, s in shapes.items()}
-        self._jaw = {n: float(max(0.0, -.55 - np.array(s["lower"])[:, 1].min()) * .36 * high) for n, s in shapes.items() if "lower" in s}
+        self._jaw = {n: float(max(0.0, -.55 - np.array(s["lower"])[:, 1].min()) * SWINGS * high) for n, s in shapes.items() if "lower" in s}
         part, self._open = "mouth", {n for n, s in shapes.items() if "lower" in s}
         self._size[part] = np.array([high, high])
         press = lambda w, cut=cut: np.array(w)[cut] * thick  # noqa: E731
-        self._add("mouth inside", part, lambda s: between(s["upper"], s["lower"]), made, ink.mouth)
-        self._add("tongue", part, lambda s: between(s["tongue"], s["lower"]), made, ink.tongue, "mouth inside")
-        self._add("teeth", part, lambda s: between(s["upper"], s["teeth"]), made, ink.teeth, "mouth inside")
-        self._add("bite", part, lambda s: line(s["bite"], press([.0, .5, .5, .5, .0], five) * ("bite" in s["s"])), made, ink.line, "mouth inside")
-        self._add("lower lip", part, lambda s: line(s["lower"], press([.55, .9, 1, 1, 1, .9, .55])), made, ink.line)
-        self._add("upper lip", part, lambda s: line(s["upper"], press([.6, .95, 1, 1, 1, .95, .6])), made, ink.line)
+
+        def ends(s) -> tuple:
+            """Seen from the side: the front of the open mouth, the two places by which that goes in between the lips, and the way each lip goes round
+            to the edge of the face, the upper one and the lower."""
+            u, l = s["upper"][front], s["lower"][front]
+            tall = u[1] - l[1]
+            o = float(np.clip(tall / (.6 * high), 0, 1))
+            o, into = o * o * (3 - 2 * o), np.array([-way * .08 * tall, 0])
+            round_ = [np.array([p, p + (.30 * w, y * .08), p + (.75 * w, y * .45), p + (w, y)]) for p, y in ((u, .30 * high * o), (l, -.36 * high * o))
+                      for w in (way * (max(way * (edge - p[0]), 0) + .30 * high),)]
+            return into + (3 * u + l) / 4, into + (u + 3 * l) / 4, round_
+
+        def inside(s) -> tuple[list, np.ndarray]:
+            if aside is None:
+                return Between(s["upper"], s["lower"])
+            a, b = (curve(s[n] if way > 0 else s[n][::-1]) for n in ("upper", "lower"))  # each from the corner to the front
+            return [_V.MoveTo, *[_V.CubicTo] * (len(a) // 3 + 1 + len(b) // 3), _V.Close], np.r_[a, ends(s)[:2], b[::-1]]
+
+        self._add("mouth inside", part, inside, made, ink.mouth)
+        self._add("tongue", part, lambda s: Between(s["tongue"], s["lower"]), made, ink.tongue, "mouth inside")
+        self._add("teeth", part, lambda s: Between(s["upper"], s["teeth"]), made, ink.teeth, "mouth inside")
+        self._add("bite", part, lambda s: Stroke(s["bite"], press([.0, .5, .5, .5, .0], five) * ("bite" in s["s"])), made, ink.line, "mouth inside")
+        self._add("lower lip", part, lambda s: Stroke(s["lower"], press([.55, .9, 1, 1, 1, .9, .55])), made, ink.line)
+        self._add("upper lip", part, lambda s: Stroke(s["upper"], press([.6, .95, 1, 1, 1, .95, .6])), made, ink.line)
         if aside is None:
-            self._add("chin fold", part, lambda s: line(s["chin"], press([.0, .6, .0]) * s["s"].get("chin", 0.0)), made, ink.fold)
-        else:  # it opens the edge of the face: all of the head is seen but what lies before the open lips
-            far, front = 6 * float(max(self.form.radii)), -1 if aside == "right" else 0
-            verbs = [_V.MoveTo, *[_V.LineTo] * 7, _V.Close]
-            cut_out = {n: np.array([(-way * far, -far), (way * far, -far), (way * far, m["lower"][front, 1]), m["lower"][front], m["upper"][front],
-                                    (way * far, m["upper"][front, 1]), (way * far, far), (-way * far, far)]) for n, m in made.items()}
-            self.opens = Piece("before the lips", part, Alike(verbs, cut_out, self.form), ink.mouth)
+            self._add("chin fold", part, lambda s: Stroke(s["chin"], press([.0, .6, .0]) * s["s"].get("chin", 0.0)), made, ink.fold)
+        else:  # it opens the edge of the face: all of the head is seen but what lies before the open lips, which go round to that edge
+            tip = lambda s: Stroke(ends(s)[2][0], np.array([1, .8, .5, 0]) * thick * (np.ptp(ends(s)[2][0][:, 1]) > 0))  # noqa: E731
+            self._add("upper lip's edge", part, tip, made, ink.line)
+            far = 6 * float(max(self.form.radii))
+            verbs = [_V.MoveTo, *[_V.LineTo] * 3, *[_V.CubicTo] * 3, *[_V.LineTo] * 3, _V.Close]
+
+            def seen(m) -> np.ndarray:
+                a, b, (up, low) = ends(m)
+                return np.array([(-way * far, -far), (way * far, -far), (way * far, low[3, 1]), low[3], low[2], low[1], m["lower"][front], b, a, m["upper"][front], up[1], up[2], up[3],
+                                 (way * far, up[3, 1]), (way * far, far), (-way * far, far)])
+
+            self.opens = Piece("before the lips", part, Alike(verbs, {n: seen(m) for n, m in made.items()}, self.form), ink.mouth)
 
     def __deepcopy__(self, memo) -> "Features":
         return self  # never changed
