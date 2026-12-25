@@ -28,7 +28,7 @@ static_assert(sizeof(Range) == 64);
 constexpr U kKeepsCorners = UINT32_MAX, kLists = 32, kHead = 4;
 // The most that one formula may do at a place; one that does more keeps its corners' normals. On an L4 at 1200 MHz a sea of 24
 // waves takes its own kernel 2 ms at 1080p, and the interpreter 45, which would be most of a preview's frame.
-constexpr Bytes kMostOperations = 16'384, kMostInstructions = 64;
+constexpr Bytes kMostOperations = 16'384, kMostInstructions = 96;
 struct Table {
   Bytes all;
   U first, count;
@@ -76,7 +76,6 @@ std::vector<PipelineDesc> FormulaHits::pipelines() const {
 }
 std::optional<U> FormulaHits::answers(const exprnodes::Surface& s) const {
   if (!s.lowered || !s.slopes) return {};
-  if (std::getenv("PLD_COUNT")) std::fprintf(stderr, "counts %llu %llu\n", (unsigned long long)s.operations, (unsigned long long)s.tape_operations);
   if (tape_) return s.tape.empty() || s.tape_operations > kMostInstructions ? std::nullopt : std::optional(0u);
   const auto it = kernel_of_.find(s.structure);
   return it == kernel_of_.end() || s.operations > kMostOperations ? std::nullopt : std::optional(it->second);
@@ -132,7 +131,7 @@ void FormulaHits::plan(Fragment& f, const NodeShape& n, U slot) {
   PassTemplate move = tiles;
   move.name = "formula hits";
   move.uses[0] = {own(Lists), Read, cs | gpu::kStageIndirect};
-  for (const U k : {2u, 3u, 5u}) move.uses[k].access = ReadWrite;
+  for (const U k : {2u, 3u, 4u, 5u}) move.uses[k].access = ReadWrite;
   for (const auto& use : id_step::uses(n)) tiles.uses.push_back(use), move.uses.push_back(use);
   // Provisional: the tiles as engine.surfaces' own finding; the hits by what a formula of 300 operations took an L4 for each.
   tiles.cost = Cost{Cost::Fs::fs(20'000'000), {}, {{"pixels", Cost::Fs::fs(200'000)}}};

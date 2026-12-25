@@ -21,7 +21,7 @@ struct Hits {
     uint* moved;
     uint lists_count, room;
     uint asks, list;     // the kernel's number, and whose tiles it takes
-    DescriptorHandle<Texture2D<uint2>> k;
+    DescriptorHandle<RWTexture2D<uint2>> k;
     DescriptorHandle<RWTexture2D<uint2>> s;
     DescriptorHandle<Texture2D<uint>> more;
 };
@@ -105,6 +105,7 @@ void moveOnto(int2 p, inout uint2 k, inout uint2 s, uint index, uint moved) {
         if (dot(sum, sum) > .01) normal = normalize(sum);
     }
 #endif
+    if (hit.what == HitIs::Moved && hit.t < f.depth) k.x = asuint(hit.t);
     s.x = withNormal(s.x, normal, liftFor(off / pixel));
     if (of->follows == 0u) return;
     const float2 to = (hit.uv - of->range.xy) / cell - a;
@@ -121,21 +122,24 @@ void csFormulaHits(uint3 group : SV_GroupID, uint3 lane : SV_GroupThreadID) {
     const uint2 xy = uint2(tile & 0xffffu, tile >> 16) * 8u + lane.xy, size = uint2(pictureSize());
     if (any(xy >= size)) return;
     const int2 p = int2(xy);
-    uint2 k = g.k.Load(int3(p, 0)), s = g.s.Load(p);
+    uint2 k = g.k.Load(p), s = g.s.Load(p);
     const uint count = k.y >> 28;
     if (count == 0u) return;
     const uint2 had = s;
+    const uint depth = k.x;
     const uint first = count > 1u ? g.more.Load(int3(p, 0)) : 0u;
     for (uint i = 0u; i < count; ++i) {
         if (i == 0u) {
             moveOnto(p, k, s, kFirstSurface, xy.y * size.x + xy.x);
             if (any(s != had)) g.s.Store(p, s);
+            if (k.x != depth) g.k.Store(p, k);
             continue;
         }
         const uint index = first + i - 1u;
         uint4 r = g.rest[index];
         uint2 rk = r.xy, rs = r.zw;
         moveOnto(p, rk, rs, index, size.x * size.y + index);
+        if (rk.x != r.x) g.rest[index].x = rk.x;
         if (any(rs != r.zw)) g.rest[index].zw = rs;  // or it is another kernel's, which writes it now
     }
 }
