@@ -20,7 +20,10 @@
 #define SHADED g.shaded
 #include "shade.slang"
 #include "lit.slang"
-#include "rays/let_by.slang"
+#define MET_WORDS words()
+#define MET_THINGS g.frame->things
+#define MET_TAKES g.frame->takes
+#include "view3d/met.slang"
 
 typedef DescriptorHandle<RaytracingAccelerationStructure> CastScene;
 
@@ -183,72 +186,7 @@ Asking askingOf(uint2 p, Surface f) {
 
 // ---- the rays -----------------------------------------------------------------------------------------------------
 
-struct Hit {
-    float through;       // of light from beyond all things
-    float before;        // and from what blocks: what the layers before it let by
-    float fill;          // of a fill: what each thing on the way leaves of it by how far off it stands
-    float far;           // of what blocks, which the rest is of; 1e9: nothing does
-    uint draw, triangle; // the triangle by its place in the draw
-    float2 corner;
-    float3x4 placed;     // the thing, from its mesh to the scene
-};
-float leaves(float t, float reach) { return t < reach ? .5 * t / reach : 1.0; }  // of a fill, what a thing at `t` does
-#ifdef GLASS
-uint takes(uint draw, uint triangle, float2 corner, float3x4 placed, float wide) {
-    const uint word = words()[g.frame->takes + draw];
-    return imaged(word) ? takenAt(uint64_t(g.frame), word, triangle, corner, placed, wide) : word;
-}
-#endif
-RayDesc rayOf(float3 from, float3 way, float end) {
-    RayDesc r;
-    r.Origin = from, r.Direction = way, r.TMin = 0.0, r.TMax = end;
-    return r;
-}
-// `width`: how far apart, at each metre, the rays are that share an answer.
-Hit hitOf(float3 from, float3 way, uint moment, float width) {
-    Hit o = { 1.0, 1.0, 1.0, 1e9, 0u, 0u, 0.0 };
-    const RayDesc r = rayOf(from, way, 1e6);
-#ifdef GLASS
-    bool some = false;
-    RayQuery<RAY_FLAG_NONE> q;
-    q.TraceRayInline(t.scene, RAY_FLAG_NONE, moment, r);
-    while (q.Proceed())
-        if (q.CandidateType() == CANDIDATE_NON_OPAQUE_TRIANGLE) {
-            const uint take = takes(q.CandidateInstanceID() + q.CandidateGeometryIndex(), q.CandidatePrimitiveIndex(), q.CandidateTriangleBarycentrics(), q.CandidateObjectToWorld3x4(), width * q.CandidateTriangleRayT());
-            if (take >= kTakesAll) q.CommitNonOpaqueTriangleHit();
-            else some = some || take != 0u;
-        }
-#else
-    RayQuery<RAY_FLAG_FORCE_OPAQUE> q;
-    q.TraceRayInline(t.scene, RAY_FLAG_NONE, moment, r);
-    q.Proceed();
-#endif
-    if (q.CommittedStatus() == COMMITTED_TRIANGLE_HIT) {
-        o.through = 0.0, o.far = q.CommittedRayT(), o.fill = leaves(o.far, g.frame->reach);
-        o.draw = q.CommittedInstanceID(), o.triangle = q.CommittedPrimitiveIndex(), o.corner = q.CommittedTriangleBarycentrics(), o.placed = q.CommittedObjectToWorld3x4();
-        const uint geometry = q.CommittedGeometryIndex();
-        if (geometry != 0u) {
-            uint* things = words() + g.frame->things;
-            o.draw = things[things[3u * o.draw + 2u] + geometry - 1u];
-        }
-    }
-#ifdef GLASS
-    if (some) {  // what the layers before it take, in whole numbers, whose sums are the same in any order
-        uint took = 0u, filled = 0u;
-        RayQuery<RAY_FLAG_CULL_OPAQUE> l;
-        l.TraceRayInline(t.scene, RAY_FLAG_NONE, moment, rayOf(from, way, min(o.far, 1e6)));
-        while (l.Proceed())
-            if (l.CandidateType() == CANDIDATE_NON_OPAQUE_TRIANGLE && l.CandidateTriangleRayT() < o.far) {
-                const float at = l.CandidateTriangleRayT();
-                const uint take = takes(l.CandidateInstanceID() + l.CandidateGeometryIndex(), l.CandidatePrimitiveIndex(), l.CandidateTriangleBarycentrics(), l.CandidateObjectToWorld3x4(), width * at);
-                took = min(took + take, kTakesAll);
-                filled += uint(-log2(max(1.0 - (1.0 - lets(take)) * (1.0 - leaves(at, g.frame->reach)), 1e-6)) * float(kTakes) + .5);
-            }
-        o.before = lets(took), o.through *= o.before, o.fill *= lets(filled);
-    }
-#endif
-    return o;
-}
+Hit hitOf(float3 from, float3 way, uint moment, float width) { return hitOf(t.scene, g.frame->reach, from, way, moment, width); }
 
 // The `n`th of the shutter's moments that the view shows, as the structure's bit.
 uint momentOf(uint n) {
@@ -340,54 +278,6 @@ float3 shareOf(Mirrors m, Scattering s, float3 way, out float density) {
 
 // ---- what a thing sends ---------------------------------------------------------------------------------------------
 
-struct Met {
-    Scattering s;
-    float3 flat, from;  // its triangle's normal, to the side that it is seen from; and where rays begin
-    float shut;         // of the light from all round, what its images take
-    float bent;         // how much its smooth normal turns in a metre, over all ways along it
-};
-// What a ray met, as the eye would see it from where the ray began. `wide`: the ray's width there.
-Met metAt(Hit h, float3 from, float3 way, float wide) {
-    Met o;
-    uint* things = words() + g.frame->things;
-    const uint id = things[3u * h.draw];
-    const Chunk chunk = id != 0u ? chunkOf(SHADED, id) : *(Chunk*)(things + things[3u * h.draw + 1u]);
-    Look d = lookOf(chunk);
-    Placed place;
-    place.x = h.placed._m00_m10_m20, place.y = h.placed._m01_m11_m21, place.z = h.placed._m02_m12_m22, place.at = h.placed._m03_m13_m23;
-    place.side = dot(cross(place.x, place.y), place.z) < 0.0 ? -1.0 : 1.0, place.mirrored = false;
-    const Mesh mesh = ((Mesh*)(SHADED + 1))[chunk.mesh];
-    uint* corners = mesh.indices + chunk.indices + 3u * h.triangle;
-    Corners c = (Corners)0;
-    c.vertices = mesh.vertices, c.at = uint3(corners[0], corners[1], corners[2]);
-    c.pa = words3(c.vertices + 6u * c.at.x), c.pb = words3(c.vertices + 6u * c.at.y), c.pc = words3(c.vertices + 6u * c.at.z);
-    const float3 w = float3(1.0 - h.corner.x - h.corner.y, h.corner);
-    const float3 b = place.way(c.pb - c.pa), e = place.way(c.pc - c.pa), n = cross(b, e) * place.side;
-    const float area = max(dot(n, n), 1e-30);
-    const bool front = dot(n, way) < 0.0;
-    o.flat = n * ((front ? 1.0 : -1.0) / sqrt(area));
-    if (d.meta.w != 0u) d.base.rgb = surfaceColour(d, dot(d.base.rgb, c.point(w)) + d.params.y);
-    float3 normal = place.normal(c.normal(w)), leant;
-    if (hasImages(chunk.looks)) {
-        const float3 x = normalize(b) * wide, y = cross(o.flat, x), turned = n * place.side;
-        const float2 dx = float2(dot(cross(x, e), turned), dot(cross(b, x), turned)) / area, dy = float2(dot(cross(y, e), turned), dot(cross(b, y), turned)) / area;
-        if (wearImagesAt(d, place, SHADED->draws, c, w, float3(-dx.x - dx.y, dx), float3(-dy.x - dy.y, dy), leant)) normal = leant;
-    }
-    const float3 of = normalize(place.normal(c.normal(float3(1.0, 0.0, 0.0)))), beside = normalize(place.normal(c.normal(float3(0.0, 1.0, 0.0)))) - of,
-                 over = normalize(place.normal(c.normal(float3(0.0, 0.0, 1.0)))) - of;
-    const float side = length(b), along = dot(b, e) / (side * side);
-    const float3 turnsX = beside / side, turnsY = (over - beside * along) * (side / sqrt(area));
-    o.bent = sqrt(.5 * (dot(turnsX, turnsX) + dot(turnsY, turnsY)));
-    normal = normalize(normal);
-    if (!front) normal = -normal;
-    holdMaterial(d);
-    const float3 at = from + way * h.far;
-    o.s = metalRough(d.base.rgb, d.params.x, d.emission.w, d.emission.rgb, at, normal, -way);
-    o.shut = d.params.z;
-    const float3 large = abs(at);
-    o.from = at + o.flat * (8.0 / 8388608.0 * max(max(large.x, large.y), max(large.z, h.far)) + 1e-5 * h.far);
-    return o;
-}
 float3 above(float3 way, float3 flat) {
     const float over = dot(way, flat);
     return over < 0.0 ? normalize(way - flat * over) : way;
