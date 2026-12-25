@@ -227,10 +227,19 @@ float draw_code(U draw) { return std::ldexp(1.f + float(draw % 1024) / 1024, int
 constexpr float kChanges = 1e30f;  // DrawMotion's mark (moves.slang)
 constexpr U kSharpOne = 32;  // shutter.slang's
 
-// The views' textures have one of two sizes, whatever the frame's margin is, so that a shot whose motion changes keeps
+// How wide the margin may become: of one view twice what each of two has, for from the middle of the shutter all goes twice as far.
+U widest_margin(U width, U height, bool middle) {
+  const U one = most_margin(height), two = 2 * one;
+  return middle && Address(tiles(width + 2 * two)) * tiles(height + 2 * two) <= 65535 ? two : one;
+}
+// The size that has room for a margin.
+U room_of(U width, U height, U margin, bool middle) {
+  return margin <= usual_margin(height) ? usual_margin(height) : margin <= most_margin(height) ? most_margin(height) : widest_margin(width, height, middle);
+}
+// The views' textures have one of two sizes, one view's of three, whatever the frame's margin is, so that a shot whose motion changes keeps
 // taking the ones it has.
 raster_step::Target target(U width, U height, U margin) {
-  const U room = margin <= usual_margin(height) ? usual_margin(height) : most_margin(height);
+  const U room = room_of(width, height, margin, true);
   return {width + 2 * room, height + 2 * room, margin};
 }
 
@@ -265,8 +274,8 @@ std::array<double, 2> shift(const float (&dx)[4], const float (&dy)[4], const fl
 // The longest way, in px along either side, that a draw has where a view with the widest margin shows the faces of its
 // box: `way` says it of a place there. A box round the camera has things nearer than its faces; they are left out.
 template <class Way>
-double longest_way(const regions::Box& box, const float (&mvp)[16], U width, U height, const Way& way) {
-  const double across = 1 + 2. * most_margin(height) / width, down = 1 + 2. * most_margin(height) / height;
+double longest_way(const regions::Box& box, const float (&mvp)[16], U width, U height, U margin, const Way& way) {
+  const double across = 1 + 2. * margin / width, down = 1 + 2. * margin / height;
   std::array<Point, 8> corner;
   for (std::size_t i = 0; i < 8; ++i)
     for (std::size_t k = 0; k < 4; ++k)
@@ -1455,7 +1464,7 @@ bool shutter_draws(const scene::FrameDescription& d, U width, U height) {
 ShutterData::ShutterData(std::shared_ptr<const FrameData> data, bool wide, U more) : view(std::move(data)) {
   const auto& f = *view;
   const auto& v = f.view3d;
-  const U views = v.steps3d == 3 ? 1 : kViews;
+  const U views = v.steps3d == 3 ? 1 : kViews, widest = widest_margin(f.width, f.height, views == 1);
   double longest = 0;  // of the ways from a view's instant to its half's ends
   bool unknown = false;
   const auto still = [](const DrawMotion& m) { return std::ranges::all_of(std::as_bytes(std::span(&m, 1)), [](std::byte b) { return b == std::byte{}; }); };
@@ -1469,7 +1478,7 @@ ShutterData::ShutterData(std::shared_ptr<const FrameData> data, bool wide, U mor
     const auto holds = [&](U draw) { return views == 1 ? !poses.draws[draw].count : still(motions[k][draw]); };
     const ClipOf clip(*f.source, f.width, f.height, p.step);
     const auto longest_of = [&](const regions::Box& box, const float (&to)[16], U draw) {
-      longest = std::max(longest, longest_way(box, to, f.width, f.height, [&](double x, double y, double z) {
+      longest = std::max(longest, longest_way(box, to, f.width, f.height, widest, [&](double x, double y, double z) {
         double most = 0;
         if (views == 1) {
           for (const PoseRows& r : std::span(poses.rows).subspan(poses.draws[draw].first, poses.draws[draw].count))
@@ -1507,9 +1516,9 @@ ShutterData::ShutterData(std::shared_ptr<const FrameData> data, bool wide, U mor
   for (const auto& c : v.list->copied)  // where they stand the GPU alone knows
     unknown |= changes(f.source->scene3->draw(c.draw)) || !still(motions[0][c.draw]) || !still(motions[1][c.draw]);
   // Two px more, for the reads between pixels.
-  margin = std::min(most_margin(f.height), tiles(U(std::min(longest + 2, 65535.))) * kTile);
+  margin = std::min(widest, tiles(U(std::min(longest + 2, 65535.))) * kTile);
   if (unknown) margin = std::max(margin, usual_margin(f.height));
-  if (wide) margin = margin <= usual_margin(f.height) ? usual_margin(f.height) : most_margin(f.height);
+  if (wide) margin = room_of(f.width, f.height, margin, views == 1);
   margin += tiles(more) * kTile;
   // The same motions where the frame begins `margin` px in: with x = x' - margin, and all of it moved by as much.
   for (auto& view_motions : motions)
