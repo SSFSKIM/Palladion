@@ -10,6 +10,7 @@
 
 #include "palladion/ir/light_colour.h"
 #include "palladion/ir/look.h"
+#include "palladion/ir/output_transform.h"
 #include "palladion/render/view3d/prepare.h"
 
 namespace palladion::render::view3d {
@@ -345,10 +346,10 @@ std::vector<BodyArea> body_areas(const scene::FrameDescription& d, const AirPict
   return out;
 }
 
-U air_look(const scene::FrameDescription& d, std::string_view asked) {
+U air_look(const scene::FrameDescription& d, const schema::PresetSettingsT& s) {
   if (!d.scene3->develops()) return 0;
-  const auto look = ir::shown_by(asked, d.scene3->air_look);
-  return look == "Khronos PBR Neutral" ? 1 : look == "AgX" ? 2 : 3;
+  const auto look = ir::shown_by(s.view_transform, d.scene3->air_look);
+  return (look == "Khronos PBR Neutral" ? 1 : look == "AgX" ? 2 : 3) + (s.output_transform == ir::name(ir::OutputTransform::Pq) ? 3 : 0);
 }
 
 std::uint64_t air_bytes(const scene::FrameDescription& d, const AirPicture& p) {
