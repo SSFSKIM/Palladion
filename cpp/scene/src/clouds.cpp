@@ -106,13 +106,19 @@ struct Builder {
 };
 
 void fair(Builder& b, float wide, float high) {
-  b.turn(b.lot(.55f, .9f));
-  const int n = 6 + int(b.lot(0, 4));
+  b.turn(b.lot(.5f, .8f));
   const V lean{b.lot(-.15f, .25f), b.lot(-.1f, .1f), 0};
-  for (int k = 0; k < n; ++k) {
-    const float angle = 2 * kPi * (float(k) + b.lot(0, 1)) / float(n), far = k == 0 ? .1f : std::sqrt(b.lot(.05f, 1));
-    const float radius = wide * b.lot(.13f, .2f) * (1.1f - .35f * far), top = k == 0 ? high : high * b.lot(.45f, .95f) * (1 - .45f * far * far);
-    b.turret(b.round(angle, far * (.5f * wide - radius)), std::min(radius, .55f * top + .1f * radius), top, lean, 5, .3f, k == 0 ? b.life(0, .05f) : b.life(.05f, .5f));
+  // Two or three heads side by side, one the highest, on a low bank of many smaller ones that ends in thin rims.
+  constexpr int kHeads = 3, kBank = 13;
+  const float first = b.lot(-.12f, .12f), hand = b.lot(0, 1) < .5f ? -1.f : 1.f;
+  for (int k = 0; k < kHeads + kBank; ++k) {
+    const bool head = k < kHeads;
+    const float by_lot = b.lot(-1, 1), among = (float(k - kHeads) + .5f) / float(kBank);
+    const float angle = 2.39996f * float(k) + .4f * by_lot, far = head ? 0 : std::sqrt(among);
+    const float radius = wide * (head ? .15f - .015f * float(k) : mix(.13f, .075f, far)) * b.lot(.85f, 1.15f);
+    const float top = high * (k == 0 ? 1 : head ? b.lot(.55f, .9f) : b.lot(.35f, .7f) * (1 - .6f * far * far));
+    const V at = head ? b.across * (hand * wide * (first + (k == 0 ? 0 : k == 1 ? .21f : -.24f) + .04f * by_lot)) + b.along * (wide * .05f * by_lot) : b.round(angle, far * (.5f * wide - radius));
+    b.turret(at, std::min(radius, .55f * top + .1f * radius), top, lean, 6, .25f, k == 0 ? b.life(0, .05f) : b.life(.05f, .5f));
   }
   for (int k = 0; k < 5; ++k) {  // torn bits beside it
     const float angle = b.lot(0, 2 * kPi), radius = wide * b.lot(.03f, .07f), far = .5f * wide * b.lot(.95f, 1.15f), up = high * b.lot(.1f, .4f);

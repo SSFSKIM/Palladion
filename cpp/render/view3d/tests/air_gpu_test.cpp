@@ -765,8 +765,9 @@ TEST(AirTiming, AFrameWithThisAndThatInTheAir) {
     return d;
   };
   // Clouds from words: one over the whole picture, or many small ones of different forms.
-  const auto named = [](scene::CloudWords::Kind kind, float width, float height, std::uint32_t seed, double across, D3 at, float divide) {
-    const auto made = scene::named_cloud({kind, width, height, seed});
+  const auto named = [](scene::CloudWords::Kind kind, float width, float height, std::uint32_t seed, double across, D3 at, float divide, double age = 1) {
+    const scene::CloudWords words{kind, width, height, seed};
+    const auto made = age == 1 ? scene::named_cloud(words) : scene::named_cloud(words, age, scene::cloud_box(words));
     const float s = float(across) / width;
     auto d = density(Kind::Cloud, true, kScene, {1, 1, 1}, made.amount / s, {}, divide);
     d.pose.front().turn = {s, 0, 0, 0, 0, 0, -s, 0, 0, s, 0, 0, 0, 0, 0, 1};  // up is the picture's
@@ -831,6 +832,7 @@ TEST(AirTiming, AFrameWithThisAndThatInTheAir) {
     add("a fair-weather cloud", {named(Words::Cumulus, 1200, 520, 3, 17, {0, -4, 0}, 1)});
     add("the same at half ", {named(Words::Cumulus, 1200, 520, 3, 17, {0, -4, 0}, 2)});
     add("a towering cloud, half", {named(Words::Congestus, 4200, 4200, 3, 12, {0, -5, 0}, 2)});
+    add("the same as it grows, half", {named(Words::Congestus, 4200, 4200, 3, 12, {0, -5, 0}, 2, .8)});
     add("a storm, half", {named(Words::Cumulonimbus, 11000, 11000, 3, 7, {-3, -4.5, 0}, 2)});
     add("20 fair-weather clouds, half", heap20(2));
     add("that in a haze", {heap(2), haze});
