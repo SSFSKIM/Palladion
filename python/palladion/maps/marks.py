@@ -10,6 +10,7 @@ import numpy as np
 from palladion import expr as X
 from palladion.core import MappedPath
 from palladion.geometry import Dot
+from palladion.mobject.effects import Shadow
 from palladion.mobject.layer import Layer
 from palladion.mobject.tracker import ValueTracker
 from palladion.mobject.values import Vector, fold
@@ -144,18 +145,22 @@ def route_verbs(rows: np.ndarray) -> np.ndarray:
     return outline.verbs_of(np.r_[starts, len(rows)], False)
 
 
+#: What holds a name off the ground it stands on, whatever its colour.
+HALO = [Shadow(opacity=.55, blur=.05, offset=(0, 0)), Shadow(opacity=.4, blur=.14, offset=(0, 0))]
+
+
 class MapLabel(Layer):
     """A name on a map: `earth.label("Korea")`, `earth.label("Seoul")`. It goes with its place, and out of sight with it. `text` is its
     words, `dot` the mark of a town."""
 
-    def __init__(self, point: MapPoint, words: str, *, dot: bool, side=C.RIGHT, font_size: float = 24, color="#ffffff", dot_radius: float = .055,
+    def __init__(self, point: MapPoint, words: str, *, dot: bool, side=C.RIGHT, font_size: float | None = None, color="#ffffff", dot_radius: float = .045,
                  dot_color=None, buff: float = .1, **text):
         self.dot = Dot(radius=dot_radius, color=color if dot_color is None else dot_color) if dot else None
-        self.text = Text(words, font_size=font_size, color=color, **text)
+        said = dict(font_size=font_size or (20 if dot else 24), color=color, shadow=HALO) | text
+        self.text = Text(words, **said)
         if self.dot is not None:
             self.text.next_to(self.dot, side, buff=buff)
         super().__init__(*([self.dot] if dot else []), self.text)
-        self.move = point
         self.node.translation = tuple(point)
         self.node.opacity = pr.held(12 * point.seen, 0.0, 1.0)
 

@@ -230,22 +230,58 @@ class Atlas:
         return _made(out, worth, True, np.array(turns, bool))
 
     @functools.cache
-    def lines(self, which: str) -> Lines:
-        """"coast", "borders" or "disputed": each line once."""
+    def lines(self, which: str, region: frozenset | None = None) -> Lines:
+        """"coast", "borders" or "disputed": each line once; of a region those that lie in it."""
         points, starts, detail = _lines("land")
         want = {"coast": lambda b: not b.right or not b.left, "borders": lambda b: b.left and b.right and not b.disputed,
                 "disputed": lambda b: b.left and b.right and b.disputed}[which]
-        k = [b.line for b in self.borders if want(b)]
+        k = [b.line for b in self.borders if want(b) and (region is None or {b.left, b.right} - {""} <= region)]
         return _made([points[starts[i]:starts[i + 1]] for i in k], [detail[starts[i]:starts[i + 1]] for i in k], False)
 
 
 @functools.cache
-def water(kind: str) -> Lines:
+def water(kind: str, by: str = "", region: frozenset | None = None) -> Lines:
+    """The lakes or the rivers; of a region those that begin in it."""
     points, starts, detail = _lines(kind)
     n = len(starts) - 1
     cut = 1 if kind == "lake" else 0
-    return _made([points[starts[i]:starts[i + 1] - cut] for i in range(n)],
-                 [detail[starts[i]:starts[i + 1] - cut] for i in range(n)], kind == "lake")
+    which = range(n) if region is None else np.flatnonzero(_inside(points[(starts[:-1] + starts[1:]) // 2], [atlas(by).rings(c) for c in region])).tolist()
+    return _made([points[starts[i]:starts[i + 1] - cut] for i in which],
+                 [detail[starts[i]:starts[i + 1] - cut] for i in which], kind == "lake")
+
+
+def _inside(points: np.ndarray, lands: list[Lines]) -> np.ndarray:
+    """Which points, in units, lie in one of the lands: a way north from it crosses the outline an odd number of times."""
+    x, y = np.radians((points * UNIT).astype(float)).T
+    odd = np.zeros(len(x), bool)
+    for land in lands:
+        a = land.at
+        b = np.roll(a, -1, axis=0)
+        b[land.starts[1:] - 1] = a[land.starts[:-1]]
+        for turn in (-1, 0, 1):
+            u = x + turn * 2 * np.pi
+            for i in range(len(x)):
+                k = (a[:, 0] > u[i]) != (b[:, 0] > u[i])
+                p, q = a[k], b[k]
+                odd[i] ^= bool(np.count_nonzero(p[:, 1] + (u[i] - p[:, 0]) / (q[:, 0] - p[:, 0]) * (q[:, 1] - p[:, 1]) > y[i]) % 2)
+    return odd
+
+
+@functools.cache
+def net(step: int = 15) -> Lines:
+    """Meridians and parallels every `step` degrees, the meridians to 5 degrees from the poles. A point's detail is that of a parallel's
+    chord: finer ones halve it."""
+    at, detail, starts = [], [], [0]
+    for lines, ends in (([(np.full(171, x), np.arange(-85, 86)) for x in range(-180, 180, step)], 85),
+                        ([(np.arange(-180, 181), np.full(361, y)) for y in range(-90 + step, 90, step)], 180)):
+        for x, y in lines:
+            k = np.arange(-ends, ends + 1)
+            fine = np.where(k % 8 == 0, np.inf, np.where(k % 4 == 0, 8.0, np.where(k % 2 == 0, 4.0, 2.0)))
+            d = np.radians(fine) ** 2 / 8
+            d[[0, -1]] = np.inf
+            at.append(np.stack([x, y], axis=1)), detail.append(d), starts.append(starts[-1] + len(k))
+    at = np.radians(np.concatenate(at).astype(float))
+    return Lines(at, np.concatenate(detail), at, np.array(starts), False, np.zeros(len(starts) - 1, bool))
 
 
 @functools.cache
@@ -266,6 +302,16 @@ ALSO = {
     "CPV": ("Cape Verde",), "PSX": ("Palestine",), "TWN": ("Taiwan", "대만", "타이완"), "CHN": ("China", "PRC", "중국"), "HKG": ("Hong Kong", "홍콩"),
     "MAC": ("Macau", "Macao", "마카오"), "DEU": ("Germany", "독일"), "JPN": ("Japan", "일본"), "FRA": ("France", "프랑스"),
     "SAH": ("Western Sahara",), "BIH": ("Bosnia",), "TTO": ("Trinidad",), "KNA": ("St Kitts",), "VCT": ("St Vincent",), "FLK": ("Falklands", "Malvinas"),
+}
+#: What a film calls a land where the source has its full name in state papers, or another land's (`PGA`).
+CALLED = {
+    "CHN": {"en": "China", "ko": "중국", "de": "China", "fr": "Chine", "ja": "中国", "zh": "中国", "zht": "中國", "ru": "Китай", "uk": "Китай",
+            "it": "Cina", "nl": "China", "pl": "Chiny", "tr": "Çin", "el": "Κίνα", "fa": "چین", "he": "סין", "hi": "चीन", "id": "Tiongkok",
+            "bn": "চীন", "ur": "چین"},
+    "PRK": {"ko": "북한", "ja": "北朝鮮"}, "KOR": {"ja": "韓国", "zh": "韩国", "zht": "韓國"}, "TWN": {"ko": "대만", "ja": "台湾", "zh": "台湾", "zht": "臺灣"},
+    "TUR": {"ko": "튀르키예"}, "USA": {"en": "United States"}, "GMB": {"en": "Gambia"}, "BHS": {"en": "Bahamas"}, "CYN": {"en": "Northern Cyprus"},
+    "COD": {"en": "DR Congo", "ko": "콩고민주공화국"}, "COG": {"en": "Congo", "ko": "콩고공화국"}, "FSM": {"en": "Micronesia", "ko": "미크로네시아"},
+    "CZE": {"en": "Czechia"}, "PGA": {"en": "Spratly Islands", "ko": "난사 군도", "ja": "南沙諸島", "zh": "南沙群岛", "zht": "南沙群島"},
 }
 CONTINENTS = {
     "Africa": ("아프리카",), "Antarctica": ("남극", "남극 대륙"), "Asia": ("아시아",), "Europe": ("유럽",), "North America": ("북아메리카", "북미"),
@@ -334,6 +380,14 @@ def _named() -> tuple[dict[str, str], dict[str, tuple[str, ...]], dict[str, str]
 def country(name: str) -> str | None:
     """The code of a country by any of its names."""
     return _named()[0].get(key(name))
+
+
+def called(code: str, language: str) -> str:
+    """What a country is called in a language."""
+    about = text()["countries"][code]
+    k = tongue(language)
+    said = CALLED.get(code, {}).get(text()["tongues"][k].lower())
+    return said or about["names"][k] or about["name"]
 
 
 def group(name: str) -> tuple[str, ...] | None:
