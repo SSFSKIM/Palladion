@@ -187,6 +187,30 @@ TEST_P(ShutterGpu, AllThatGoesFarAsOneIsReadOverItsWholeWay) {
   EXPECT_TRUE(tk::noErrors(*dev));
 }
 
+// How far, rms in codes, a frame of 1080 rows is from 64 steps: in two views, and as eight steps. The card holds no frame of
+// 64 at that size, so they are eight frames of eight, and their mean light.
+std::array<double, 2> from_exposure(Drawer& draw, const Shutter& s) {
+  draw.width = 1920, draw.height = 1080;
+  const auto two = draw(s, true), eight = draw(s);
+  const auto linear = [](double code) { return code <= .04045 * 255 ? code / 255 / 12.92 : std::pow((code / 255 + .055) / 1.055, 2.4); };
+  std::vector<double> light(two.size());
+  for (U k = 0; k < 8; ++k) {
+    Shutter part = s;
+    part.from = float(k) / 8, part.to = float(k + 1) / 8;
+    const auto picture = draw(part);
+    for (std::size_t i = 0; i < light.size(); ++i) light[i] += linear(picture[i]) / 8;
+  }
+  const auto from = [&](const auto& picture) {
+    double sum = 0;
+    for (std::size_t i = 0; i < light.size(); ++i) {
+      const double code = 255 * (light[i] <= .0031308 ? 12.92 * light[i] : 1.055 * std::pow(light[i], 1 / 2.4) - .055);
+      sum += (picture[i] - code) * (picture[i] - code);
+    }
+    return std::sqrt(sum / double(light.size()));
+  };
+  return {from(two), from(eight)};
+}
+
 // Wires about as thin as a px, at 1080 rows, where the moments of a tile lie up to 2.5 px apart. Before a wall that stands
 // still they are read at closer ones, and where the wall goes with them each read covers the way to the next moment: read at
 // a place each 2.5 px, both show as a comb.
@@ -196,32 +220,26 @@ TEST_P(ShutterGpu, WiresThatCrossThePictureLeaveNoComb) {
   const Meshes meshes;
   Drawer draw(*dev, meshes);
   set(draw);
-  draw.width = 1920, draw.height = 1080;
   for (const bool together : {false, true}) {
-    const Shutter s{.wires = true, .together = together};
-    const auto two = draw(s, true), eight = draw(s);
-    // 64 steps in a frame are more than the card holds at this size: eight frames of eight, and their mean light.
-    const auto linear = [](double code) { return code <= .04045 * 255 ? code / 255 / 12.92 : std::pow((code / 255 + .055) / 1.055, 2.4); };
-    std::vector<double> light(two.size());
-    for (U k = 0; k < 8; ++k) {
-      Shutter part = s;
-      part.from = float(k) / 8, part.to = float(k + 1) / 8;
-      const auto picture = draw(part);
-      for (std::size_t i = 0; i < light.size(); ++i) light[i] += linear(picture[i]) / 8;
-    }
-    const auto from_exposure = [&](const auto& picture) {
-      double sum = 0;
-      for (std::size_t i = 0; i < light.size(); ++i) {
-        const double code = 255 * (light[i] <= .0031308 ? 12.92 * light[i] : 1.055 * std::pow(light[i], 1 / 2.4) - .055);
-        sum += (picture[i] - code) * (picture[i] - code);
-      }
-      return std::sqrt(sum / double(light.size()));
-    };
-    const double ours = from_exposure(two), steps = from_exposure(eight);
+    const auto [ours, steps] = from_exposure(draw, {.wires = true, .together = together});
     std::printf("[shutter] wires%s: rms from 64 steps: two views %.3f, eight steps %.3f\n", together ? " with their wall" : "", ours, steps);
     // Read at places 2.5 px apart it is .39 before the still wall, and read at places alone .25 with one that goes along.
     EXPECT_LT(ours, (together ? .21 : .3) * steps);
   }
+  EXPECT_TRUE(tk::noErrors(*dev));
+}
+
+// A camera that goes round: the ground goes by faster than what stands before it, and comes out from under that at one side
+// between the views' instants, where both have it hidden. It is the ground that is seen then.
+TEST_P(ShutterGpu, WhatComesOutFromUnderAThingIsNotThatThing) {
+  PLD_GPU_OPEN(dev, tk::options());
+  if (dev->deviceClass() != gpu::DeviceClass::VulkanCore) GTEST_SKIP() << "registered for VulkanCore alone";
+  const Meshes meshes;
+  Drawer draw(*dev, meshes);
+  set(draw);
+  const auto [ours, steps] = from_exposure(draw, {.pan = true, .ground = true});
+  std::printf("[shutter] ground: rms from 64 steps: two views %.3f, eight steps %.3f\n", ours, steps);
+  EXPECT_LT(ours, .7 * steps);
   EXPECT_TRUE(tk::noErrors(*dev));
 }
 
