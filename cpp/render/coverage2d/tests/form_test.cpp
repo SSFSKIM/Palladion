@@ -564,6 +564,28 @@ TEST(Form, TornBordersStayWhereTheyAreInPicturesOfAnySize) {
   for (size_t k = 0; k < fine.size(); ++k) EXPECT_LT(far[k], .55) << fine[k][0] << " by " << fine[k][1];
 }
 
+// Between two strokes on one side of a border a pixel that is nearly all of one is as dark as they are, and no dot of a line along them.
+TEST(Form, NoPixelStandsOutBetweenStrokesOfOneSide) {
+  Resources r;
+  auto f = shaded({capsule({80, 60, -300, 310}, {80, 60, -300, 310})}, {.3, .1, 1}, true, {{scene::make_form(0, {capsule({20, 50, 35, 14}, {140, 66, 35, 18})}), {1, 0, 0, 1, 0, 0}, 0, 1}});
+  f.shadow_softness = 40, f.stroke_share = .5, f.torn = .8;
+  f.strokes_u = f.strokes_v = schema::Spread::Repeat;
+  int out = 0;
+  for (const std::array<double, 2>& fine : {std::array{2., 2.}, {1.3, 1.3}, {2.6, 2.7}}) {
+    Marks::put(f, r, 1, fine);
+    const auto shot = shoot(lit(f), r.resources());
+    for (int y = 1; y < H - 1; ++y)
+      for (int x = 1; x < W - 1; ++x) {
+        double least = 1, most = 0;
+        for (int j = -1; j <= 1; ++j)
+          for (int i = -1; i <= 1; ++i)
+            if (i || j) least = std::min(least, red(shot, x + i, y + j)), most = std::max(most, red(shot, x + i, y + j));
+        out += red(shot, x, y) < least - .06 || red(shot, x, y) > most + .06;
+      }
+  }
+  EXPECT_LE(out, 4);
+}
+
 // Soft borders are read so too: between two strokes on both sides of a crease the mean of their ways leads into it, and drew a line of its light.
 TEST(Form, SoftBordersHaveNoLinesBetweenStrokes) {
   Resources r;
