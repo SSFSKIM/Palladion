@@ -230,6 +230,36 @@ def test_an_inner_shadow_lies_on_the_object_alone(monkeypatch) -> None:
     assert not a._laid_over and scene.core.root.children[-1] is a.node
 
 
+def test_a_shadow_atop_falls_on_what_the_layer_has_drawn_below() -> None:
+    """It stands right under its object, whether or not that has a group for what else it casts, and fades with it."""
+    seen_order = []
+    scene = P.Scene()
+    coat, plain, both = (card(z_index=k) for k in (1, 2, 3))
+    plain.set_shadow([P.Shadow(atop=True)])
+    both.set_shadow([P.Shadow(atop=True), P.Shadow()])
+    scene.add(man := P.Layer(both, plain, coat))
+    scene.play(P.FadeOut(both), P.FadeOut(plain))
+
+    def seen(core):
+        up = next(n for n in core.root.children if n.key == man.node.key)
+        z = lambda n: n.base("z_index")  # noqa: E731
+        shadows = [n for n in up.children if n.casts == "shadow"]
+        assert [(n.blend, z(n)) for n in shadows] == [(fb.BlendMode.Atop, 3.0), (fb.BlendMode.Atop, 2.0)]
+        after = [up.children[up.children.index(n) + 1] for n in shadows]
+        assert [n.type_name for n in after] == ["Whole", plain.node.type_name] and [n.casts for n in after[0].children] == ["shadow", None]
+        assert not isinstance(shadows[0].base("opacity"), float) and shadows[1].base("opacity") == 1 and not shadows[1].clips("opacity")  # the engine brings a plain object's own
+
+    compiled(scene, seen)
+    assert scene.to_wire(at=.5)
+    wide, near = card(shadow=P.Shadow(atop=True, blur=.3))._said_casts["shadow"][0]
+    assert wide.atop and near.atop and not wide.inner
+    a, b, scene = card(), card(shadow=[P.Shadow(atop=True)]), P.Scene()
+    scene.add(b, a)
+    b.node.paint_order = b.node.beside(a.node)  # and it goes where its object is drawn
+    compiled(scene, lambda core: seen_order.append([(n.order_by[0][0] is a.node, n.base("paint_order")) for n in core.root.children if n.order_by]))
+    assert seen_order == [[(True, 1.0)] * 2]
+
+
 def test_what_an_animation_left_is_read_and_copied_after_it() -> None:
     scene = P.Scene()
     a = P.Square(fill_opacity=1, shadow=True)

@@ -99,9 +99,9 @@ uint placesOrArea(uint cov, uint places) {
 // drawing, or with LIGHT light.
 uint4 partly(Drawn d, uint4 below, uint cov) {
 #ifdef LIGHT
-  return mixedLight(below,blend(d.mode,below,d.color),cov);
+  return mixedLight(below,blend<true>(d.mode,below,d.color),cov);
 #else
-  return blend(d.mode,below,scaled(d.color,cov));
+  return blend<true>(d.mode,below,scaled(d.color,cov));
 #endif
 }
 #ifdef LIGHT

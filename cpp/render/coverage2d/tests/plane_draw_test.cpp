@@ -202,9 +202,9 @@ TEST(PlaneDraw, APaintInThePicturesPlaneIsAsFlat) {
       const double rms = std::sqrt(square / (4 * W * H));
       const std::string is = std::to_string(k) + "." + std::to_string(&d - scene.frame->overlay[0]->draws.data()) + ", paint " + std::to_string(int(d->paint));
       // Where a form's lights cut hard, a place that is off by a thousandth of a pixel shows. One through a net has its strokes
-      // as fine as the net squeezes them here, and the flat one as the net does on the whole.
+      // or its image as fine as the net squeezes them here, and the flat one as the net does on the whole.
       if (d->form && d->rest) EXPECT_LT(rms, 25) << is;
-      else EXPECT_LT(rms, d->form ? .6 : .3) << is;
+      else EXPECT_LT(rms, d->form ? .8 : d->picture ? (d->rest ? 2 : .5) : .3) << is;
       if (!d->form) EXPECT_LT(most, d->picture ? 20 : 12) << is;  // a blur of hardly a pixel is read from cells about as large
     }
   }

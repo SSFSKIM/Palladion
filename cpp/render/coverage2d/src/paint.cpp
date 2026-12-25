@@ -802,8 +802,8 @@ C4 list_colour(const ColourList& l, float at) {
   return out;
 }
 
-C4 to_linear(const C4& c) { return straight(c, light_of); }
-C4 to_encoded(const C4& c) { return straight(c, code_of); }
+C4 to_linear(const C4& c) { return straight(c, [](uint32_t v) { return light_of(v); }); }
+C4 to_encoded(const C4& c) { return straight(c, [](uint32_t v) { return code_of(v); }); }
 
 // Where a pixel's number lies for the draw's paint.
 static PixelPlace place_of(const Paint& p, const Paints& of, int x, int y) {
@@ -822,7 +822,7 @@ static PixelPlace place_of(const Paint& p, const Paints& of, int x, int y) {
   return r;
 }
 
-static C4 paint_at(const Paint& p, const Paints& of, const PixelPlace& place) {
+static C4 paint_at(const Paint& p, const Paints& of, int px, int py, const PixelPlace& place) {
   C4 c;
   const auto [x, y, turn] = place.at;
   if (p.kind() == PAINT_PICTURE) {
@@ -838,7 +838,11 @@ static C4 paint_at(const Paint& p, const Paints& of, const PixelPlace& place) {
     return c;
   }
   if (p.kind() == PAINT_FIELD) return field_at(p.what, of.pictures.subspan(p.gradient), of.pictures, p.color, place);
-  if (p.kind() == PAINT_FORM) return form_at(of.forms[p.gradient], of.pictures, p.what, p.color, place);
+  if (p.kind() == PAINT_FORM) {
+    const PlacedForm& f = of.forms[p.gradient];
+    const C4 under = f.under ? colour_at(*f.under, of, px, py) : C4{};
+    return form_at(f, of.pictures, p.what, p.color, place, f.under ? &under : nullptr);
+  }
   if (p.kind() == PAINT_IMAGE) return image_at(of.pictures[p.gradient], p.color, place);
   const auto gradients = of.gradients;
   if (p.kind() == PAINT_SOLID || p.kind() == PAINT_SOFT) {
@@ -850,7 +854,7 @@ static C4 paint_at(const Paint& p, const Paints& of, const PixelPlace& place) {
 
 C4 colour_at(const Paint& p, const Paints& of, int px, int py) {
   const PixelPlace place = place_of(p, of, px, py);
-  C4 c = paint_at(p, of, place);
+  C4 c = paint_at(p, of, px, py, place);
   if (p.what & PAINT_EDGE) {
     const C4 by = edge_at(of.edges[p.edge - 1], of.pictures, place.leans ? float(of.nets[p.net - 1].fine) : 1.f, place);
     for (size_t k = 0; k < 4; ++k) c[k] = mul_fixed(c[k], by[k]);
@@ -1014,12 +1018,6 @@ PaintTable paint_table(const Paints& paints, size_t row_words, const ResidentPla
     }
     t.at.push_back({at, list});
   }
-  for (const PlacedForm& f : paints.forms) {
-    std::vector<uint32_t> words = f.words;
-    if (f.net) words[FORM_NET] = t.nets[f.net - 1];
-    for (size_t k = 0; k < f.lists.size(); ++k) words[words[FORM_LIGHTS] + k * LIGHT_WORDS + LIGHT_LIST] = listed(*f.lists[k]);
-    t.forms.push_back(put(words));
-  }
   std::unordered_map<ir::Hash, uint32_t, NameHash> known;
   for (const auto& p : paints.pictures) {
     // A layer has an empty place, so that a picture's place is where it stands among them (paint_field's and paint_form's words).
@@ -1045,6 +1043,13 @@ PaintTable paint_table(const Paints& paints, size_t row_words, const ResidentPla
       if (!s.resident) t.own_words += (of->words + 3) / 4 * 4;
       t.sources.push_back(std::move(s));
     }
+  }
+  for (const PlacedForm& f : paints.forms) {
+    std::vector<uint32_t> words = f.words;
+    if (f.net) words[FORM_NET] = t.nets[f.net - 1];
+    for (size_t k = 0; k < f.lists.size(); ++k) words[words[FORM_LIGHTS] + k * LIGHT_WORDS + LIGHT_LIST] = listed(*f.lists[k]);
+    if (f.under) std::ranges::copy(paint_row(*f.under, paints, t), words.begin() + FORM_ROW);
+    t.forms.push_back(put(words));
   }
   for (const PlacedEdge& e : paints.edges) {
     std::vector<uint32_t> words = e.words;
