@@ -662,7 +662,7 @@ def replace_reads(root: Node, leaf=None, *, of_node=None, known: dict | None = N
             if nv is not v:
                 setattr(n, attr, nv)
                 if numbers and attr == "points" and type(n) is ExprPath and not any(isinstance(fold(e), X.Expr) for e in nv):
-                    n.settled = np.array([fold(e) for e in nv])
+                    n.points_in_numbers = np.array([fold(e) for e in nv])
         for c in n.clips():
             was = _fields(c)
             nv = chosen(was)

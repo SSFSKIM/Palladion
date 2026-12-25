@@ -17,6 +17,7 @@
 #include "palladion/render/view3d/abi.h"
 #include "palladion/render/view3d/air.h"
 #include "palladion/render/view3d/resources.h"
+#include "palladion/render/view3d/turning.h"
 #include "palladion/scene/description.h"
 
 namespace palladion::render::view3d {
@@ -36,6 +37,10 @@ inline bool says_more(const scene::Draw3& d) {
   return d.lines || d.vertex_colors || (d.color_by && d.color_by->value > schema::SurfaceValue::Z) ||
          (!d.maps.empty() && d.maps.back().kind > schema::SurfaceMapKind::Cut);  // in the order of their kinds
 }
+static_assert(LOOK_SHOWN == kFlagDisplay && LOOK_SAYS_MORE == kFlagMore && LOOK_COLOUR_IMAGE == 1u << kImageKindsFrom << std::uint32_t(schema::SurfaceMapKind::Color) &&
+              LOOK_EMISSION_IMAGE == 1u << kImageKindsFrom << std::uint32_t(schema::SurfaceMapKind::Emission));
+constexpr bool look_turns_at_pixel(std::uint32_t flags) { return LOOK_TURNS_AT_PIXEL(flags); }
+constexpr bool emission_turns_at_pixel(std::uint32_t flags) { return EMISSION_TURNS_AT_PIXEL(flags); }
 static_assert(kImageKindsFrom + std::uint32_t(schema::SurfaceMapKind::Cut) < 8);  // those after it are ImageHead::kinds
 
 // Shader records. The band and pool fields not known until recording are zero.
