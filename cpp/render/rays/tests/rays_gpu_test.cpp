@@ -361,7 +361,8 @@ TEST(SceneRaysGpu, CopiesAreMetWhereSuchThingsAre) {
     ASSERT_NO_FATAL_FAILURE(w.open());
     const auto copied = frame(draws), alone = frame(each);
     const auto casters = Casters::of(copied, steps);
-    ASSERT_EQ(casters->instances, 1 + kRows * (moving ? 4 * 8 : 2 * 8 + 2));
+    // A row shows one of three children, so theirs share its places; the first has a second mesh.
+    ASSERT_EQ(casters->instances, 1 + kRows * (moving ? 2 * 8 : 8 + 1));
     for (const auto answer : {Answer::Publish, Answer::Keep}) {
       w.resolver.forget();
       w.resolver.policy = [=](const ProductRequest&) { return answer; };

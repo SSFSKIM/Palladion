@@ -118,7 +118,7 @@ struct CopiesOf {
   float space[12], below[12];     // from where the rows' matrices lead to the scene; from the mesh to where they begin
   std::uint32_t matrices, which;  // words in the product of engine.rows, of that step (rows::Layout)
   std::uint32_t rows, child;
-  std::uint32_t first;            // its first instance
+  std::uint32_t first;            // its first instance, which others may have with it: of a row, at most one of them shows
   std::uint32_t index, what;      // Placed's
   std::uint32_t work;             // of Casters::works
 };

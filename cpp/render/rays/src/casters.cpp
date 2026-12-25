@@ -350,7 +350,24 @@ std::shared_ptr<const Casters> Casters::of(std::shared_ptr<const scene::FrameDes
   }
   if (out->placed.empty() && out->copies.empty()) return nullptr;
   std::uint64_t instances = out->placed.size();
-  for (CopiesOf& c : out->copies) c.first = std::uint32_t(instances), instances += c.rows;
+  // A row shows one child, so what one child's copies leave out another's fill: the k-th meshes of all children that stand by
+  // the same rows for the same moments share a place for each row, and are written together (csCopies).
+  {
+    std::map<std::array<std::uint32_t, 4>, std::uint32_t> had;  // of a child, how many of its meshes came before
+    std::map<std::array<std::uint32_t, 4>, std::vector<std::uint32_t>> sets;
+    for (std::uint32_t k = 0; k < out->copies.size(); ++k) {
+      const CopiesOf& c = out->copies[k];
+      const std::uint32_t rank = had[{c.work, c.which, c.index >> 24, c.child}]++;
+      sets[{c.work, c.which, c.index >> 24, rank}].push_back(k);
+    }
+    std::vector<CopiesOf> sorted;
+    sorted.reserve(out->copies.size());
+    for (const auto& [of, members] : sets) {
+      for (const std::uint32_t k : members) sorted.push_back(out->copies[k]), sorted.back().first = std::uint32_t(instances);
+      instances += sorted.back().rows;
+    }
+    out->copies = std::move(sorted);
+  }
   if (instances > (1u << 24)) throw std::length_error("rays: " + std::to_string(instances) + " things and copies of things in one frame, over the 16,777,216 that rays can meet");
   out->instances = std::uint32_t(instances);
   if (out->structures.size() > (1u << 24)) throw std::length_error("rays: more structures than an instance's 24 bits name");
