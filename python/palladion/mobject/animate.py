@@ -75,7 +75,7 @@ from palladion.timeline.animation import Animation, Change, _length
 
 from . import at_line, baseline
 from .at_line import IN_PLACE
-from .frame import add, affine_vector, less, mul
+from .frame import _alike, add, affine_vector, along_axes, less, mul
 from . import constant_points as CP
 from . import manim_math as mm
 from .edits import name as _named
@@ -1264,20 +1264,20 @@ class _View:
         known[id(node)] = out
         return out
 
-    def _goes_by(self, node) -> tuple:
-        """What the place of `node` goes by, as the plays before this line have left that."""
+    def _goes_by(self, node, prop: str = "translation") -> tuple:
+        """What the place of `node` goes by, or its size, as the plays before this line have left that."""
         from palladion.timeline.script_state import _ValueUnknown
 
         from .plain_reads import line
 
-        v, state = node.current("translation"), line()
+        v, state = node.current(prop), line()
         if state is None or not any(map(is_expr, v)):
             return v
         try:
-            return state.goes_by(node, "translation")
+            return state.goes_by(node, prop)
         except _ValueUnknown as e:
             raise NotImplementedError(
-                f"{_caller_name()} under `.animate` reads the box of {self._real!r}, whose place follows another's, and {e}: "
+                f"{_caller_name()} under `.animate` goes by the box of {self._real!r}, which follows another, and {e}: "
                 "write the move that reads the box as a play of its own") from None
 
     def _edited_box(self, which: str, ops: list, role) -> tuple[list, list]:
@@ -1604,6 +1604,25 @@ class _View:
         if turn is not None:
             self._turned = True
         _check_edit(self)  # refused at the author's line if it cannot follow its owners' edits before it
+        self._check_size_followed()
+
+    def _check_size_followed(self) -> None:
+        """Refuses a second stretch in the chain of what takes its size from another part: how much of the two goes along with
+        that part is not what the two make together."""
+        def uneven(op) -> bool:
+            along = along_axes(op[1]) if op[0] == "affine" else (1.0, 1.0)
+            return along is None or not _alike(along[0], along[1])
+
+        node = self._real.node
+        if node is None or sum(map(uneven, self._ops)) < 2:
+            return
+        from palladion.timeline.presence import _read_targets
+
+        moved = {id(w._real.node) for w in self._vs.views.values() if w is not self and w._ops}
+        if any(id(r.node) in moved for r in _read_targets([v for v in self._goes_by(node, "scale") if is_expr(v)])):
+            raise NotImplementedError(
+                f"{_caller_name()} under `.animate` stretches {self._real!r} a second time in one chain, and its size follows "
+                "another part of what the chain moves: write each stretch as a play of its own")
 
     def _frame_edit(self, L, about, v) -> None:
         if v is not None:
