@@ -700,15 +700,15 @@ Taken takenAt(uint2 id, Surface s, out Stood stood) {
 // Between its key views a place's light goes evenly from the one to the other, unless what moves passes it in between, or
 // comes and goes there. That is told by how much the movers' boxes hide from it at the three times. Of all the movers a group
 // of 64 places first finds those that are near any of them.
-static const float kLittle = .002;
-// Whether what a thing hides can leave that line by more than kLittle, for places so near it, by how far it goes from the one
-// view to the other as they see it, and how far it is off its own even way: what is hidden goes by the square of size over
-// distance.
-bool leavesLine(float size, float near, float goes, float off, float second) {
+// How far what a thing hides can leave that line at most, for places so near it, by how far it goes from the one view to the
+// other as they see it, and how far it is off its own even way: what is hidden goes by the square of size over distance.
+float leavesLine(float size, float near, float goes, float off, float second) {
     const float d = max(near - .7 * size, .2 * size), part = min(size * size / (d * d), 1.0);
     const float bend = goes / d, aside = off / d;
-    return part * (3.0 * second * (1.0 - second) * bend * bend + 2.0 * aside) > kLittle;
+    return part * min(3.0 * second * (1.0 - second) * bend * bend + 2.0 * aside, 1.0);
 }
+static const float kLittle = .002;  // no more than this of one thing is nothing
+static const uint kSeveral = 4u;    // more things than so many are not looked at one by one: the place asks
 groupshared float3 groupAt[5][64], groupFrom[5], groupTo[5];  // where the places are at the three times; how far they go from the one key view to the
                                                               // other; and how far off that way they are in the frame
 groupshared bool groupHas[64], groupAny, groupAlone;  // the last: one key view alone shows some of them
@@ -744,7 +744,7 @@ void findNear(uint lane, Stood s) {
                 // The most over the places.
                 const float3 way = w.middle2 - w.middle1, goes = max(abs(way - groupFrom[3]), abs(way - groupTo[3]));
                 const float3 aside = w.middle0 - lerp(w.middle1, w.middle2, g.frame->weight), off = max(abs(aside - groupFrom[4]), abs(aside - groupTo[4]));
-                near = leavesLine(w.size, sqrt(d2), length(goes) + w.turns, length(off) + (groupAlone ? length(goes) : 0.0) + w.turns, .5);
+                near = leavesLine(w.size, sqrt(d2), length(goes) + w.turns, length(off) + (groupAlone ? length(goes) : 0.0) + w.turns, .5) > kLittle;
             }
             if (near) InterlockedOr(groupNear[b >> 5], 1u << (b & 31u));
         }
@@ -753,24 +753,32 @@ void findNear(uint lane, Stood s) {
 bool uneven(Stood s) {
     if (s.second < 0.0 || !groupAny) return false;
     const uint n = g.frame->boxes;
-    float2 left[3] = { float2(1.0), float2(1.0), float2(1.0) };
+    uint its[kSeveral], many = 0u;
+    float most = 0.0;
     for (uint i = 0; i * 32u < n; ++i)
         for (uint bits = groupNear[i]; bits != 0u; bits &= bits - 1u) {
             const uint b = i * 32u + firstbitlow(bits);
             const MoverWay w = waysOf()[b];
+            float much = 1.0;
             if (w.known != 0u) {
                 const float3 a = w.middle0 - s.at[0], c = w.middle1 - s.at[1], e = w.middle2 - s.at[2];
                 const float near = sqrt(min(dot(a, a), min(dot(c, c), dot(e, e))));
-                if (!leavesLine(w.size, near, length(e - c) + w.turns, length(a - lerp(c, e, s.second)) + w.turns * (s.second > 0.0 && s.second < 1.0 ? .25 : 1.0), s.second)) continue;
+                much = leavesLine(w.size, near, length(e - c) + w.turns, length(a - lerp(c, e, s.second)) + w.turns * (s.second > 0.0 && s.second < 1.0 ? .25 : 1.0), s.second);
+                if (much <= kLittle) continue;
             }
-            for (uint k = 0; k < 3; ++k) {
-                if (k != 0u && (k == 1u ? s.second == 1.0 : s.second == 0.0)) continue;
-                const MoverBox x = boxesAt(k)[b];
-                if (x.there == 2u) return true;
-                const float2 it = hides(x, s.at[k], s.flat[k]);
-                if (x.there == 3u && it.x > 2.0 * kUneven) return true;
-                left[k] *= 1.0 - it;
-            }
+            if (many == kSeveral) return true;
+            its[many++] = b, most += much;
+        }
+    if (most <= kUneven) return false;
+    float2 left[3] = { float2(1.0), float2(1.0), float2(1.0) };
+    for (uint i = 0; i < many; ++i)
+        for (uint k = 0; k < 3; ++k) {
+            if (k != 0u && (k == 1u ? s.second == 1.0 : s.second == 0.0)) continue;
+            const MoverBox x = boxesAt(k)[its[i]];
+            if (x.there == 2u) return true;
+            const float2 it = hides(x, s.at[k], s.flat[k]);
+            if (x.there == 3u && it.x > 2.0 * kUneven) return true;
+            left[k] *= 1.0 - it;
         }
     return any(abs(left[0] - lerp(left[1], left[2], s.second)) > kUneven);
 }
