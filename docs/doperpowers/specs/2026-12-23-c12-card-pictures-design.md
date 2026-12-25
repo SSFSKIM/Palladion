@@ -129,14 +129,25 @@ The clocks dipped in 9 of 123 samples; an earlier run gave `branch` 1.17. Its pa
 
 Eight cards of one flat colour take 0.97 and 1.31, little less than eight full of drawing, so most of the cost is finding a card's record and tile, not reading its cells. With the depth in the record and not worked out at each pixel, 32 flat cards whose order is found at the pixel went from 15.1 to 9.4, and busy ones from 11.9 to 10.6.
 
-**Floors** (step 3), sharp, 1080p, an L4 with nothing else on it, ms a frame, the camera moving:
+**Floors** (step 3), 1080p, an L4 (`palladion-l4-spot2`), 120 frames, the camera moving, ms a frame:
 
-| | paths | pictures |
-|---|---|---|
-| 400 lines to the horizon, one draw | 16.2 | 1.44 |
-| the same, a draw each | 42.9 | 1.48 |
-| 6400 stones, four draws | 10.9 | 1.04 |
-| the same, a draw each | 1.26 | 1.87 (the GPU's 1.05; the rest is the CPU handing over 6400 draws a frame) |
+| | sharp, paths | sharp, pictures | blurred, paths | blurred, pictures |
+|---|---|---|---|---|
+| 400 lines to the horizon, one draw | 16.3 | 1.43 | 29.0 | 2.65 |
+| the same, a draw each | 43.2 | 1.48 | 83.8 | 2.72 |
+| 6400 stones, four draws | 11.0 | 1.03 | 19.9 | 1.65 |
+| the same, a draw each | 1.56 | 2.18 (the GPU's 1.04; the rest is the CPU handing over 6400 draws a frame) | 4.13 | 2.24 |
+
+The four shots with it on the 51st, the same way, frames from 460 on (`drops`: 360):
+
+| | sharp, paths | sharp, pictures | blurred, paths | blurred, pictures |
+|---|---|---|---|---|
+| `branch` | 14.3 | 2.24 (the GPU's 1.47) | 20.6 | 4.03 |
+| `echoed` | 13.3 | 1.75 | 16.4 | 2.71 |
+| `trick` | 8.59 | 3.27 | 11.7 | 5.45 |
+| `drops` | 2.21 | 1.07 | 3.95 | 2.71 |
+
+`trick` would take 2.1 and 3.3 with every card drawn anew in every frame: its camera moves along the view, a card's cells grow by the root of two at a time, and the frames in flight wait for each part that this makes. The frame loop is to be asked for such parts ahead (`N4`).
 
 **In the 50th** (9f837ffedd, 2026-12-24, L4 `palladion-l4-spot` beside other jobs, so only good for a rough comparison; blurred frames described at two moments):
 
