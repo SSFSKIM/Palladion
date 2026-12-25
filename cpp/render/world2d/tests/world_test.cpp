@@ -176,6 +176,23 @@ TEST(Reads, AKeptPictureTooManyIsDrawnAnew) {
     before = got.bytes;
   }
   EXPECT_EQ(before, 0u);
+  // Copies get coarser before a picture goes, and no sooner than they must; those of what is drawn for the frame aren't kept.
+  const auto two = test::world({test::standing(large, {kHome}, 30, 8 * 8.f / 1080), test::changing(large, {kHome}, 8 * 8.f / 1080)});
+  const auto cell = [](const WorldReads& w, bool drawn) {
+    for (const Copy& c : w.world->copies)
+      if ((c.drawn != nullptr) == drawn) return c.name.cell[0];
+    return 0.f;
+  };
+  const auto whole = read_world(*two, 1920, 1080, nothing, store);
+  std::uint64_t copied = 0;
+  for (const Copy& c : whole.world->copies) copied += c.drawn ? 0 : 4 * c.words();
+  ASSERT_GT(copied, 0u);
+  const std::uint64_t some = whole.bytes - copied / 3;
+  const auto all_kept = read_world(*two, 1920, 1080, nothing, store, nullptr, nullptr, whole.bytes), tight = read_world(*two, 1920, 1080, nothing, store, nullptr, nullptr, some);
+  EXPECT_EQ(cell(all_kept, false), cell(whole, false));
+  EXPECT_GT(cell(tight, false), cell(whole, false));
+  EXPECT_LE(tight.bytes, some);
+  EXPECT_EQ(cell(tight, true), cell(whole, true));
   EXPECT_GT(read_world(*lens, 1920, 1080, nothing, store).bytes, read_world(*test::world({test::standing(large, {kHome}, 10), test::standing(small, {kHome})}), 1920, 1080, nothing, store).bytes);
 
   // What was laid out on the way is there for the frame that makes the parts.
