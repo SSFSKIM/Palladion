@@ -2380,6 +2380,90 @@ TEST(ExactScene, TheAirWithAllTheLight) {
   same(small, Vec{1, 1, 1} * (100 * 4 / kPi * side * std::atan(side) * std::exp(-0.9 * (1 + half * half / 3))), "a small thing that glows", 0.1);
 }
 
+TEST(ExactScene, APictureAsTheSky) {
+  // Which way it lies: of four columns and two rows the second of the upper row is a little left of +y and up.
+  const auto shade = [](int x, int y) { return Vec{x + 1.0, y + 1.0, x * 10.0 + y}; };
+  std::vector<float> colors;
+  for (int y = 0; y < 2; ++y)
+    for (int x = 0; x < 4; ++x)
+      for (int k = 0; k < 3; ++k) colors.push_back(float(shade(x, y)[k]));
+  const auto to = [](double u, double v) { return Vec{std::sin(kPi * v) * std::sin(2 * kPi * (u - 0.5)), std::sin(kPi * v) * std::cos(2 * kPi * (u - 0.5)), std::cos(kPi * v)}; };
+  EXPECT_LT(largest(to(0.5, 0.5) - Vec{0, 1, 0}), 1e-12);
+  EXPECT_LT(largest(to(0.75, 0.5) - Vec{1, 0, 0}), 1e-12);
+  const SkyPicture small(4, 2, colors);
+  const auto is = [&](double u, double v, const Vec& want) { EXPECT_LT(largest(small.seen(to(u, v)) - want), 1e-6) << u << ", " << v; };
+  is(1.5 / 4, 0.25, shade(1, 0));
+  is(2.0 / 4, 0.5, (shade(1, 0) + shade(2, 0) + shade(1, 1) + shade(2, 1)) * 0.25);
+  is(0, 0.75, (shade(3, 1) + shade(0, 1)) * 0.5);           // round at the sides
+  is(0.5 / 4, 0.05, shade(0, 0) * 0.6 + shade(2, 0) * 0.4);  // on over the pole
+  // Its mean over all directions, by many.
+  Vec mean;
+  for (int j = 0; j < 400; ++j)
+    for (int i = 0; i < 400; ++i) mean += small.seen(to((i + 0.5) / 400, std::acos(1 - 2 * (j + 0.5) / 400) / kPi)) / 160000;
+  EXPECT_LT(largest(mean - small.mean()), 1e-3 * largest(mean));
+  // A cap scales down what is brighter in it, for what is lit alone.
+  std::vector<float> even(64 * 32 * 3, 1.0F);
+  const std::size_t bright = (std::size_t(8) * 64 + 40) * 3;
+  even[bright] = 200, even[bright + 1] = 100, even[bright + 2] = 0;
+  const Vec there = to(40.5 / 64, 8.5 / 32);
+  const SkyPicture capped(64, 32, even, {{there * 3, 0.02, 2}, {{0, 0, -1}, 0.1, 0.5}});
+  const double y = 200 * 0.2126 + 100 * 0.7152;
+  EXPECT_LT(largest(capped.seen(there) - Vec{200, 100, 0}), 1e-3);
+  EXPECT_LT(largest(capped.lights(there) - Vec{400 / y, 200 / y, 0}), 1e-5);
+  EXPECT_LT(largest(capped.lights(to(41.5 / 64, 8.5 / 32)) - Vec{1, 1, 1}), 1e-6);
+  EXPECT_LT(largest(capped.lights({0, 0, -1}) - Vec{0.5, 0.5, 0.5}), 1e-6);
+
+  // One that is the same all round is the environment of its colour; half of it goes to the fill.
+  const auto plain = std::make_shared<const SkyPicture>(8, 4, std::vector<float>(96, 0.5F));
+  World w;
+  w.bodies = {floor_of(kGloss)};
+  w.camera = looking(slanted(40), 1e-6);
+  World by_picture = w;
+  w.sky = {{0.4, 0.2, 0.1}, {0.4, 0.2, 0.1}, {0.4, 0.2, 0.1}};
+  by_picture.sky.pictures = {{plain, {1, 0, 0}, {0, 1, 0}, {0, 0, 1}, {0.8, 0.4, 0.2}}};
+  for (World* at : {&w, &by_picture}) send_on(at->sky, at->fill, 0.5);
+  EXPECT_LT(largest(by_picture.fill.radiance - Vec{0.2, 0.1, 0.05}), 1e-7);
+  EXPECT_LT(largest(by_picture.sky.from({0.6, 0, 0.8}) - Vec{0.2, 0.1, 0.05}), 1e-7);
+  const auto brought = [](const World& at) {
+    const Stage stage(at);
+    Vec sum;
+    for (std::uint32_t k = 0; k < 256; ++k) sum += stage.see(0.5, 0.5, 1, Point(5, k), {}).radiance / 256;
+    return sum;
+  };
+  EXPECT_LT(largest(brought(w) - brought(by_picture)), 1e-6);
+  // The half above +y lights a wall that faces it with what is above, by the cosine: its lower half is dark.
+  std::vector<float> halves;
+  for (int row = 0; row < 64; ++row) halves.insert(halves.end(), 128 * 3, row < 32 ? 1.0F : 0.0F);
+  const auto above = std::make_shared<const SkyPicture>(128, 64, halves);
+  World wall;
+  wall.surfaces = Surfaces::Matte;
+  wall.bodies = {quad("wall", {0, 0, 0}, {-3, 0, 0}, {0, 0, 3})};
+  wall.bodies[0].color = {1, 1, 1};
+  wall.camera = looking({0, 1, 0}, 1e-6);
+  wall.sky.pictures = {{above, {1, 0, 0}, {0, 1, 0}, {0, 0, 1}, {0.6, 0.6, 0.6}}};
+  expect_everywhere(wall, {0.3, 0.3, 0.3}, "a wall under half a sky", 0.3);
+  // Turned a quarter about y, what was above is to the side: +z of its own is +x.
+  wall.sky.pictures[0].x = {0, 0, -1}, wall.sky.pictures[0].z = {1, 0, 0};
+  wall.bodies = {floor_of({{1, 1, 1}, 0, 1})}, wall.camera = looking({0, 0, 1}, 1e-6);
+  expect_everywhere(wall, {0.3, 0.3, 0.3}, "a floor beside half a sky", 0.3);
+
+  // The camera sees it whole behind everything, in light, through glass and mist, and not its flat background.
+  World behind;
+  behind.background = {0.9, 0.9, 0.9};
+  behind.behind = {{std::make_shared<const SkyPicture>(64, 32, even), {1, 0, 0}, {0, 1, 0}, {0, 0, 1}, {0.01, 0.01, 0.02}}};
+  behind.camera = {.place = {{1, 0, 0}, {0, 0, 1}, {0, -1, 0}, {5, 6, 7}}, .height = 1e-6, .far = 10, .ev100 = std::log2(1 / 1.2) + 1};
+  const auto seen = Stage(behind).see(0.5, 0.5, 1, Point(1, 0), {});  // along +y
+  EXPECT_LT(largest(seen.radiance - Vec{0.01, 0.01, 0.02}), 1e-9);
+  EXPECT_LT(largest(seen.light - Vec{0.005, 0.005, 0.01}), 1e-9);
+  EXPECT_EQ(seen.scene, (Vec{1, 1, 1}));
+  EXPECT_EQ(seen.display, Vec{});
+  behind.air = {{.kind = Density::Kind::Haze, .covers = true, .color = {0.5, 0, 0}, .amount = 0.1}};
+  behind.bodies = {quad("glass", {5, 9, 7}, {1, 0, 0}, {0, 0, 1})};
+  behind.bodies[0].double_sided = true, behind.bodies[0].color = {}, behind.bodies[0].opacity = 0.25, behind.surfaces = Surfaces::Matte;
+  const auto through = Stage(behind).see(0.5, 0.5, 1, Point(1, 0), {});
+  EXPECT_LT(largest(through.radiance - Vec{0.5 * 0.25 * (1 - std::exp(-0.3)) + 0.75 * (0.5 * (1 - std::exp(-1.0)) + 0.01 * std::exp(-1.0)), 0.75 * 0.01 * std::exp(-1.0), 0.75 * 0.02 * std::exp(-1.0)}), 1e-6);
+}
+
 TEST(ExactScene, MistThatSpreadsLight) {
   // The room again, whose walls send c of what they get and glow by the rest: a mist that sends on a of what it takes, and by itself
   // 1 - a of the even light there is, changes nothing, whichever way it throws, seen straight, in a mirror and by the walls.

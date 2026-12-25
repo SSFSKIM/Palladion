@@ -231,6 +231,32 @@ def test_what_a_sky_sends_on(tmp_path):
     assert room("--sky-sent-on", "2")[0].returncode == 2
 
 
+def test_a_picture_as_the_sky(tmp_path):
+    # Bright below, where the camera looks, and behind a floor that is lit by the rest of it.
+    picture = np.zeros((8, 16, 3), np.float16)
+    picture[:4], picture[7] = (.5, .25, .125), (.25, .5, 1)
+
+    def scene(*content, options=(), **kw):
+        sky = Light(kind="environment", key="sky", picture=picture, **kw)
+        sky.color, sky.illuminance = (1.0, 1.0, .5), 0.8
+        return draw(tmp_path, *content, sky, camera(), options=options, size=(2, 2))
+
+    run, seen, _ = scene()
+    assert run.returncode == 0, run.stderr
+    assert np.allclose(seen, encoded(np.array([.2, .4, .4])), atol=2e-3)
+    _, seen, _ = scene(unseen=True)
+    assert seen is None or not seen.any()  # with nothing in it, it is a flat frame
+    floor = sheet()
+    floor.base_color = (1.0, 1.0, 1.0)
+    _, lit, _ = scene(floor, options=("--sky-sent-on", "0", "--tolerance", "0.4"))
+    # Down to the equator the upper half is even; the row on it goes over into the dark below it, half a row's height each way.
+    edge = [min(1, max(0, .5 + a * 8 / np.pi)) for a in (np.arange(4000) + .5) / 4000 * np.pi / 2]
+    share = np.mean([e * np.sin(2 * a) for e, a in zip(edge, (np.arange(4000) + .5) / 4000 * np.pi / 2, strict=True)]) * np.pi / 2
+    assert np.allclose(lit, encoded(np.array([.4, .2, .05]) * share), atol=4e-3)
+    _, dim, _ = scene(floor, caps=[((0, 0, 1), .17, 0.0)], options=("--sky-sent-on", "0", "--tolerance", "0.4"))
+    assert (dim < lit).all()
+
+
 def test_what_a_surface_mirrors(tmp_path):
     def floor():
         s = sheet("floor")

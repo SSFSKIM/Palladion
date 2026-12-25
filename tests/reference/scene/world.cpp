@@ -53,9 +53,74 @@ Fill automatic_fill(const std::vector<Lamp>& lamps, const Surroundings& scene, d
   return {.radiance = kept * (illuminance / kPi), .lean = weights > 0 ? way * (lean / weights) : Vec{}};
 }
 
+SkyPicture::SkyPicture(std::uint32_t width, std::uint32_t height, std::vector<float> colors, const std::vector<Cap>& caps) : width_(width), height_(height), colors_(std::move(colors)) {
+  if (!width || !height || colors_.size() != std::size_t(width) * height * 3) throw std::runtime_error("a picture of the sky that lacks some");
+  if (!caps.empty()) {
+    capped_ = colors_;
+    for (std::uint32_t y = 0; y < height; ++y)
+      for (std::uint32_t x = 0; x < width; ++x) {
+        const double turn = 2 * kPi * ((x + 0.5) / width - 0.5), down = kPi * (y + 0.5) / height;
+        const Vec to{std::sin(down) * std::sin(turn), std::sin(down) * std::cos(turn), std::cos(down)};
+        float* const t = &capped_[(std::size_t(y) * width + x) * 3];
+        const double bright = luminance({t[0], t[1], t[2]});
+        double least = bright;
+        for (const Cap& c : caps) {
+          const Vec middle = unit(c.to);
+          if (std::atan2(length(cross(to, middle)), dot(to, middle)) <= c.half) least = std::min(least, c.level);
+        }
+        if (least < bright)
+          for (int k = 0; k < 3; ++k) t[k] = float(t[k] * (least / bright));
+      }
+  }
+  // Along a row what is linear between its texels has their mean; from row to row it counts by the ring's width.
+  const std::vector<float>& of = capped_.empty() ? colors_ : capped_;
+  std::vector<Vec> rows(height);
+  for (std::uint32_t y = 0; y < height; ++y)
+    for (std::uint32_t x = 0; x < width; ++x) {
+      const float* t = &of[(std::size_t(y) * width + x) * 3];
+      rows[y] += Vec{t[0], t[1], t[2]} / width;
+    }
+  for (std::uint32_t y = 0; y < height; ++y) {
+    // A row's part of the mean: a triangle from the row before to the one after, times sin / 2; the ends keep to the pole.
+    const auto cumulative = [&](double from, double to, double a, double b) {  // of (a + (b - a) (t - from) / (to - from)) sin t / 2
+      const double slope = (b - a) / (to - from), at = a - slope * from;
+      const auto F = [&](double t) { return -at * std::cos(t) + slope * (std::sin(t) - t * std::cos(t)); };
+      return (F(to) - F(from)) / 2;
+    };
+    const double step = kPi / height, middle = (y + 0.5) * step;
+    double part = 0;
+    if (height == 1) part = 1;
+    else {
+      part += y ? cumulative(middle - step, middle, 0, 1) : cumulative(0, middle, 1, 1);
+      part += y + 1 < height ? cumulative(middle, middle + step, 1, 0) : cumulative(middle, kPi, 1, 1);
+    }
+    mean_ += rows[y] * part;
+  }
+}
+
+Vec SkyPicture::at(const Vec& d, const std::vector<float>& of) const {
+  const double x = (0.5 + std::atan2(d.x, d.y) / (2 * kPi)) * width_ - 0.5, y = std::acos(std::clamp(d.z, -1.0, 1.0)) / kPi * height_ - 0.5;
+  const double a = std::floor(x), b = std::floor(y), p = x - a, q = y - b;
+  const auto texel = [&](double i, double j) {
+    // Past the top or the bottom row the way goes on over the pole, half the picture further round.
+    double round = i;
+    if (j < 0) j = -1 - j, round += width_ / 2.0;
+    else if (j >= height_) j = 2.0 * height_ - 1 - j, round += width_ / 2.0;
+    const double low = std::floor(round), part = round - low;  // between two of an uneven number of columns
+    const auto one = [&](double c) {
+      const float* t = &of[(std::size_t(j) * width_ + std::size_t(c - width_ * std::floor(c / width_))) * 3];
+      return Vec{t[0], t[1], t[2]};
+    };
+    return part > 0 ? one(low) * (1 - part) + one(low + 1) * part : one(low);
+  };
+  return (texel(a, b) * (1 - p) + texel(a + 1, b) * p) * (1 - q) + (texel(a, b + 1) * (1 - p) + texel(a + 1, b + 1) * p) * q;
+}
+
 void send_on(Sky& sky, Fill& fill, double share, Primaries primaries, Sky* sky_mirrored, Vec* fill_mirrored) {
-  const Vec sent = ((sky.overhead + sky.horizon) * 0.5 + sky.ground) * (0.5 * share);
+  const Vec sent = sky.mean() * share;
   for (Sky* one : {&sky, sky_mirrored})
+    if (one && !one->pictures.empty()) one->less += sent;
+    else
     for (Vec* part : one ? std::initializer_list<Vec*>{&one->overhead, &one->horizon, &one->ground} : std::initializer_list<Vec*>{}) {
       const Vec less = *part - sent;
       *part = {std::max(less.x, 0.0), std::max(less.y, 0.0), std::max(less.z, 0.0)};
@@ -318,7 +383,7 @@ Stage::Stage(World world, const Trees& trees, int threads) : world_(std::move(wo
   if (world_.sky_mirrored && !world_.fill_mirrored) world_.fill_mirrored = world_.fill.radiance;
   if (world_.fill_mirrored && !world_.sky_mirrored) world_.sky_mirrored = world_.sky;
   for (const Sky* s : {&world_.sky, world_.sky_mirrored ? &*world_.sky_mirrored : nullptr})
-    if (s && (largest(s->overhead) > 0 || largest(s->horizon) > 0 || largest(s->ground) > 0)) skylit_ = true;
+    if (s && (!s->pictures.empty() || largest(s->overhead) > 0 || largest(s->horizon) > 0 || largest(s->ground) > 0)) skylit_ = true;
   filled_ = largest(world_.fill.radiance) > 0 || (world_.fill_mirrored && largest(*world_.fill_mirrored) > 0);
   layered_ = std::any_of(world_.bodies.begin(), world_.bodies.end(), [](const Body& b) { return b.display_referred; }) ||
              std::any_of(world_.cards.begin(), world_.cards.end(), [](const Card& c) { return c.display_referred; }) ||
@@ -2160,7 +2225,16 @@ Stage::Seen Stage::see(double x, double y, double aspect, const Point& point, co
     left *= 1 - opacity;
     if (left <= 0) break;
   }
-  if (left > 0) out.display += world_.background * leaves(cam.far, left);
+  if (left > 0) {
+    const Vec share = leaves(cam.far, left);
+    if (world_.behind.empty()) out.display += world_.background * share;
+    else {
+      Vec light;
+      for (const Sky::Pictured& p : world_.behind) light += p.seen(-v);
+      light = light * share;
+      out.scene += share, out.radiance += light, out.light += light * cam.exposure(), put(cam.far, {}, {}, light * cam.exposure());
+    }
+  }
   const std::size_t of_surfaces = own.size();
   if (air) {
     out.air = true;

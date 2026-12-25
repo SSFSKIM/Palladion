@@ -210,9 +210,49 @@ struct Lamp {
   bool holds(std::uint32_t body) const { return std::binary_search(stands_in.begin(), stands_in.end(), body); }
 };
 
+/// A picture of all directions of its node's space: the middle column along +y, a quarter of it further right +x, the top row +z.
+struct SkyPicture {
+  struct Cap {  // a spot that lamps stand for, where what is brighter than `level` is scaled down to it
+    Vec to;
+    double half = 0, level = 0;
+  };
+  /// `colors`: three to a texel, linear and over sRGB's primaries, rows from the top.
+  SkyPicture(std::uint32_t width, std::uint32_t height, std::vector<float> colors, const std::vector<Cap>& caps = {});
+  /// From the unit direction `d`: linear between the texels' middles, round at the sides and on over the poles.
+  Vec seen(const Vec& d) const { return at(d, colors_); }
+  Vec lights(const Vec& d) const { return at(d, capped_.empty() ? colors_ : capped_); }  // with its caps filled
+  const Vec& mean() const { return mean_; }  // of what it lights with, over all directions
+
+ private:
+  Vec at(const Vec& d, const std::vector<float>& of) const;
+  std::uint32_t width_, height_;
+  std::vector<float> colors_, capped_;
+  Vec mean_;
+};
+
 struct Sky {
   Vec overhead, horizon, ground;  // radiance
-  Vec from(const Vec& d) const { return d.z < 0 ? ground : horizon + (overhead - horizon) * d.z; }
+  struct Pictured {
+    std::shared_ptr<const SkyPicture> picture;
+    Vec x, y, z;  // the axes of its node's space, turned alone
+    Vec color;    // over sRGB's primaries, times its strength
+    Primaries primaries = Primaries::Srgb;
+    Vec seen(const Vec& d) const { return lit_in(primaries, picture->seen({dot(d, x), dot(d, y), dot(d, z)}) * color); }
+    Vec lights(const Vec& d) const { return lit_in(primaries, picture->lights({dot(d, x), dot(d, y), dot(d, z)}) * color); }
+  };
+  std::vector<Pictured> pictures;
+  Vec less;  // what of the light from each direction goes to the fill, where there are pictures; without them it is off the three
+  Vec from(const Vec& d) const {
+    Vec out = d.z < 0 ? ground : horizon + (overhead - horizon) * d.z;
+    if (pictures.empty()) return out;
+    for (const Pictured& p : pictures) out += p.lights(d);
+    return {std::max(out.x - less.x, 0.0), std::max(out.y - less.y, 0.0), std::max(out.z - less.z, 0.0)};
+  }
+  Vec mean() const {
+    Vec out = ((overhead + horizon) * 0.5 + ground) * 0.5;
+    for (const Pictured& p : pictures) out += lit_in(p.primaries, p.picture->mean() * p.color);
+    return out;
+  }
 };
 
 struct Fill {
@@ -270,6 +310,7 @@ struct World {
   bool all_light = false;
   Camera camera;
   Vec background;  // display-linear
+  std::vector<Sky::Pictured> behind;  // what the camera sees in its place, as the scene's light: all of them together
   std::string look = "film";
 };
 

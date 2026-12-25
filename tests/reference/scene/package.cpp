@@ -682,6 +682,7 @@ bool is_flat(const ir::Container& package, const eval::SceneEvaluator& evaluator
     const eval::EvaluatedScene now = evaluator.evaluate(t);
     for (std::uint32_t i = 0; i < nodes.size(); ++i) {
       const eval::EvaluatedNode& e = now.nodes[i];
+      if (const schema::Light* light = nodes.Get(i)->kind_as_Light(); light && light->picture() && !light->unseen() && e.visible) return false;
       if (nodes.Get(i)->kind_type() == schema::NodeKind::Surface || nodes.Get(i)->kind_type() == schema::NodeKind::Density ? e.visible && eval::opacity_shows(e.opacity)
                                                                  : e.embedding != schema::Embedding::Screen && shows_ink(e))
         return false;
@@ -693,6 +694,7 @@ bool is_flat(const ir::Container& package, const eval::SceneEvaluator& evaluator
 struct Reader::Kept {
   std::map<ir::Hash, std::shared_ptr<const Image>> images;
   Shaders::Kept shaders;
+  std::map<std::uint32_t, std::shared_ptr<const SkyPicture>> skies;  // by node
   std::optional<eval::Graph> graph;
   std::vector<eval::NodeFacts> facts;
   void open(const ir::Container& package) {
@@ -858,7 +860,6 @@ Reading Reader::at(std::int64_t flicks, std::optional<std::int64_t> opening) {
       }
       case schema::NodeKind::Light: {
         const schema::Light& light = *node.kind_as_Light();
-        if (light.picture()) refuse("picture as the sky");
         const auto of = [&](PropertyId id) { return lit_in(choices.primaries, vec(e[id])); };
         const Vec color = of(PropertyId::LightColor);
         const double strength = e[PropertyId::Illuminance][0];
@@ -888,9 +889,36 @@ Reading Reader::at(std::int64_t flicks, std::optional<std::int64_t> opening) {
             if (lamp.lumens > 0) shines(lamp);
             break;
           }
-          case schema::LightKind::Environment:
-            lies_in(color, color, color);
+          case schema::LightKind::Environment: {
+            if (!light.picture()) {
+              lies_in(color, color, color);
+              break;
+            }
+            // Of its transform the turn alone counts.
+            const Vec x = unit(place.x), y = unit(place.y), z = unit(place.z);
+            if (!(finite(x) && finite(y) && finite(z)) || std::fabs(dot(x, y)) > 1e-6 || std::fabs(dot(y, z)) > 1e-6 || std::fabs(dot(z, x)) > 1e-6 || !(dot(cross(x, y), z) > 0)) {
+              refuse("picture as the sky whose node is mirrored or sheared");
+              break;
+            }
+            std::shared_ptr<const SkyPicture>& picture = kept_->skies[i];
+            if (!picture) {
+              const schema::ImageData& data = *flatbuffers::GetRoot<schema::ImageData>(package.resource(light.picture()->index()).data());
+              if (!data.halves() || data.channels() != 3) throw Refused("a picture as the sky that is none of light");
+              std::vector<float> colors;
+              for (const std::uint16_t v : *data.halves()) colors.push_back(eval::half_value(v));
+              std::vector<SkyPicture::Cap> caps;
+              if (light.caps())
+                for (const schema::SkyCap* c : *light.caps()) caps.push_back({vec(&c->direction()), c->half_angle(), c->level()});
+              picture = std::make_shared<const SkyPicture>(data.width(), data.height(), std::move(colors), caps);
+            }
+            const Vec own = vec(e[PropertyId::LightColor]) * strength;
+            if (largest(own) > 0) {
+              world.sky.pictures.push_back({picture, x, y, z, own * matte, choices.primaries}), sky_mirrored.pictures.push_back({picture, x, y, z, own * glint, choices.primaries});
+              weighed = weighed || matte != glint;
+            }
+            if (!light.unseen()) world.behind.push_back({picture, x, y, z, own, choices.primaries});
             break;
+          }
           case schema::LightKind::Sky:
             lies_in(color, of(PropertyId::HorizonColor), of(PropertyId::GroundColor));
             break;
