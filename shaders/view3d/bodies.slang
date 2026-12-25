@@ -15,6 +15,7 @@ struct WalkHead {
     uint cloudsAt;               // words from here, to the clouds and then the lamps
     float wide;                  // a texel, as wide as it is at the distance 1, or everywhere where lines of sight are parallel
     float shown;                 // how much of all this there is to see
+    float3 plain; uint sky;      // what is seen behind everything: one colour, or, with `sky`, the lamps' sky
 };
 struct Push {
     WalkHead* head;
@@ -111,7 +112,8 @@ void csWalkBodies(uint3 gid : SV_GroupID, uint3 tid : SV_GroupThreadID) {
     bool begun = false, gap = true;
     // The optical depth so far, all of it; and what light takes for it that has been thrown about, which goes deeper.
     float gone = 0.0, last = 0.0;
-    float3 deep = float3(0), behind = float3(0);
+    float3 deep = float3(0);
+    float behind = 0.0;  // of a cloud that is lit, what light's 1 stands for
     float before = 0.0;  // how thick it was at the last place, for a metre
     const bool alone = (met & (met - 1u)) == 0u;
     Cloud c = clouds[met != 0u ? firstbitlow(met) : 0u];
@@ -161,15 +163,15 @@ void csWalkBodies(uint3 gid : SV_GroupID, uint3 tid : SV_GroupThreadID) {
             const float3 on1 = select(share < 1e-3, 1.0 - 0.5 * share, (1.0 - exp(-share)) / max(share, 1e-20));
             light += part * c.level * (sunsAt(c, lamps, shapes, p, gone + 0.5 * depth, fine, !inner, angle)
                                        + exp(-deep) * on1 * c.colour * ((1.0 - kThrown) / (4.0 * 3.14159265)) * thrownAt(c, p));
-            lose += part * k, behind = float3(c.level);
+            lose += part * k, behind = c.level;
         }
         if (whole > 0.0) grown.rgb += depth / whole * light, deep += depth / whole * lose;
         gone += depth, grown.a = 1.0 - exp(-gone);
         walk.met(s, grown);
         gap = false, before = now, last = s, s += ahead;
     }
-    // Of the sky behind it a part is thrown forward, and so still comes nearly from there.
-    const float3 through = max(exp(-deep) - exp(-gone), 0.0) * behind * lamps->sky(toward);
+    // Of what is behind it a part is thrown forward, and so still comes nearly from there: that is why a cloud's edge is soft.
+    const float3 through = behind > 0.0 ? max(exp(-deep) - exp(-gone), 0.0) * (h->sky != 0u ? behind * lamps->sky(toward) : h->plain) : float3(0);
     if (any(through > 0.0) && grown.a > 0.0)
         [ForceUnroll] for (int k = 0; k < 10; ++k) walk.place[k].grown.rgb += through * (walk.place[k].grown.a / grown.a);
     [ForceUnroll] for (int k = 0; k < 10; ++k) walk.place[k].grown *= h->shown;

@@ -82,14 +82,14 @@ struct Builder {
     return Life::of(age, born, full, frays, frays + lasts);
   }
 
-  /// A stack of balls that rises from `at` to `top`, and leans, with bulges on it; widest above its middle. Younger, it is as far
+  /// A stack of balls that rises from `at` to `top`, and leans, with bulges on it; widest above its middle, and round at its top. Younger, it is as far
   /// below as its head still has to come, and stands in the base; older, it is drawn out.
   void turret(V at, float radius, float top, V lean, int bulges, float least, const Life& l) {
     const auto up = [&](float z) { return (l.high - 1) * top * (l.high < 1 ? 1 : (z - at.z) / std::max(top - at.z, 1e-6f)); };
     float z = at.z + .25f * radius;
     V side{};
     for (bool last = false; !last;) {
-      const float k = unit((z - at.z) / std::max(top - at.z, 1e-6f)), now = radius * (.85f + .3f * std::sin(2.6f * k)) * lot(.85f, 1.1f);
+      const float k = unit((z - at.z) / std::max(top - at.z, 1e-6f)), now = radius * (.85f + .3f * std::sin(2.6f * k) - .3f * smooth(.6f, 1, k)) * lot(.85f, 1.1f);
       last = z + now >= top * .97f;
       if (last) z = std::max(at.z + .1f * now, top - now);
       const V middle = V{at.x, at.y, z} + side + lean * (z - at.z), moved = (V{0, 0, 1} + lean) * up(z), stands = V{at.x, at.y, z} + side * l.wide + lean * (z - at.z) + moved;
@@ -128,7 +128,7 @@ Life towering(Builder& b, float wide, float high, V lean, float slim) {
   const Life tallest = b.life(.1f, .15f);
   for (int k = 0; k < kTurrets; ++k) {  // the tallest about its middle
     const float angle = 2.39996f * float(k) + b.lot(0, .7f), far = std::sqrt(float(k) / float(kTurrets)) * b.lot(.85f, 1.1f);
-    const float radius = wide * mix(.19f, .10f, far) * b.lot(.85f, 1.2f), top = high * (k == 0 ? 1 : b.lot(.5f, .95f) * (1 - .72f * std::pow(far, 1.2f)));
+    const float radius = wide * mix(.23f, .11f, far) * b.lot(.85f, 1.15f), top = high * (k == 0 ? 1 : b.lot(.6f, .97f) * (1 - .7f * std::pow(far, 1.3f)));
     b.turret(b.round(angle, far * slim * (.5f * wide - .8f * radius)), std::min(radius, .7f * top), top, lean, 8, .2f, k == 0 ? tallest : b.life(0, .5f));
   }
   for (int k = 0; k < kFeet; ++k) {  // a foot wider than what stands on it: low, flat, ragged at its rim

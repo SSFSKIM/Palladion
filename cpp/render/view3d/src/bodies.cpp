@@ -376,8 +376,10 @@ struct WalkHead {
   U size[2];
   U walked, clouds_at;
   float wide, shown;
+  float plain[3];
+  U sky;
 };
-static_assert(sizeof(WalkHead) == 112);
+static_assert(sizeof(WalkHead) == 128);
 struct WalkPush {
   Bytes head, places;
   U first, pad;
@@ -441,6 +443,8 @@ void walk_cpu(const CpuContext& c) {
   h.size[0] = a.width, h.size[1] = a.height, h.walked = a.walked;
   const auto clouds = clouds_of(scene, a.domain);
   h.wide = float(2. * a.divide / f.width * std::hypot(e.across[0], e.across[1], e.across[2])), h.shown = a.shown;
+  h.sky = scene.picture && scene.picture->seen;
+  for (std::size_t k = 0; k < 3; ++k) h.plain[k] = f.view3d.steps.front().background[k];
   h.clouds = U(clouds.size()), h.clouds_at = U((sizeof h + listed(a.list.size())) / sizeof(U));
   std::byte* to = c.stream[0].data();
   std::memcpy(to, &h, sizeof h), to += sizeof h;
