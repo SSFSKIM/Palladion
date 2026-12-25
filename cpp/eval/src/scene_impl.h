@@ -118,6 +118,9 @@ struct LayerPrep {
     S::LayerPlane plane = S::LayerPlane::Upright;
     std::int32_t on = -1;  // its ground, a place in Impl::layers
     bool lies = false;     // on the ground's plane; else, with a ground, it stands on it
+    /// Of a ground's, on a plane, after another: how it does not follow that one just at its moment, and so takes along
+    /// nothing that lay there (check_layouts). Empty where it does.
+    std::string apart;
   };
   std::vector<Entry> entries;
   bool ground = false;  // something lies on it
@@ -1128,8 +1131,9 @@ struct SceneEvaluator::Impl {
   /// The same of the ground of an entry that lies, by the entry in force of it, which comes first in its `grounds`.
   std::optional<OnPlane> under(const LayerPrep::Entry& lies, const StepScene& scene, std::string& why) const;
   /// Takes a place on the plane of what `lies` lies on along, from when that and what it lies on in turn had the entries
-  /// `from` to when they have `to`: wherever one of them was laid out again, to where it was seen on the new plane.
-  bool carry(const LayerPrep::Entry& lies, std::span<const std::uint32_t> from, std::span<const std::uint32_t> to, std::optional<Homography>& place,
+  /// `from`, at frame `since`, to when they have `to`: wherever one of them was laid out again, to where it was seen on the
+  /// new plane.
+  bool carry(const LayerPrep::Entry& lies, std::int64_t since, std::span<const std::uint32_t> from, std::span<const std::uint32_t> to, std::optional<Homography>& place,
              std::string& why) const;
   /// The camera of `scene` as layers are seen by it, the steps of ClipGraph::layout_steps having run there; nothing and
   /// `why` where it shows none.
@@ -1142,7 +1146,7 @@ struct SceneEvaluator::Impl {
   /// A Seen read (package.fbs). NaN where the frame could not show it.
   std::array<double, 10> seen(std::uint32_t node, const StepScene& scene) const;
   /// Every layout made, refused by name where one is none, or begins as seen where the film shows another entry just before.
-  bool check_layouts(ir::Diagnostics& diagnostics) const;
+  bool check_layouts(ir::Diagnostics& diagnostics);
   /// The scene at `t` with the steps `from` (positions in ReadGraph::order) and all they wait for run there.
   std::shared_ptr<const EvaluatedScene> steps_at(std::int64_t t, const Activation& activation, std::vector<std::uint32_t> from) const;
   // Scenes the computations of captures.h run their steps in, reused: a free one

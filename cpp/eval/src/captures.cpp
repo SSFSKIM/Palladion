@@ -1314,12 +1314,12 @@ std::optional<OnPlane> SceneEvaluator::Impl::on_plane(std::uint32_t layer, std::
   std::optional<OnPlane> now = under(e, scene, why);
   if (!now) return std::nullopt;
   now->place = memo.laid.plane->place;
-  if (!carry(e, memo.grounds, now->grounds, now->place, why)) return std::nullopt;
+  if (!carry(e, e.moment, memo.grounds, now->grounds, now->place, why)) return std::nullopt;
   return now;
 }
 
-bool SceneEvaluator::Impl::carry(const LayerPrep::Entry& e, std::span<const std::uint32_t> from, std::span<const std::uint32_t> to,
-                                 std::optional<Homography>& place, std::string& why) const {
+bool SceneEvaluator::Impl::carry(const LayerPrep::Entry& e, std::int64_t since, std::span<const std::uint32_t> from,
+                                 std::span<const std::uint32_t> to, std::optional<Homography>& place, std::string& why) const {
   if (!e.lies) return true;
   const std::uint32_t on = std::uint32_t(e.on);
   const std::vector<LayerPrep::Entry>& entries = layers[on].entries;
@@ -1327,13 +1327,16 @@ bool SceneEvaluator::Impl::carry(const LayerPrep::Entry& e, std::span<const std:
   if (to[0] < from[0]) return why = ground + "is back at an entry from before the one on which it was laid", false;
   std::span<const std::uint32_t> had = from.subspan(1);
   for (std::uint32_t k = from[0];; ++k) {
-    if (k == to[0]) return carry(entries[k], had, to.subspan(1), place, why);
+    if (k == to[0]) return carry(entries[k], since, had, to.subspan(1), place, why);
     if (entries[k + 1].plane == S::LayerPlane::Upright) return why = ground + "was on no plane meanwhile", false;
+    if (!entries[k + 1].apart.empty()) return why = ground + entries[k + 1].apart, false;
+    if (entries[k + 1].moment <= since)
+      return why = ground + "had its entry " + std::to_string(k + 2) + " at frame " + std::to_string(entries[k + 1].moment) + ", before it was laid on the one before that", false;
     const LayoutMemo& next = layout_of(on, k + 1);
     if (!next.plane_before) return why = ground + "was not there just before its entry " + std::to_string(k + 2) + ": " + next.fault_before, false;
-    if (!carry(entries[k], had, next.plane_before->grounds, place, why)) return false;
+    if (!carry(entries[k], since, had, next.plane_before->grounds, place, why)) return false;
     place = place && next.carried ? std::optional(after(*next.carried, *place)) : std::nullopt;
-    had = next.grounds;
+    had = next.grounds, since = entries[k + 1].moment;
   }
 }
 
@@ -1519,8 +1522,21 @@ std::array<double, 3> SceneEvaluator::Impl::place_in(std::uint32_t lamp, std::ui
   return place_between(from->plane, {from->own[4], from->own[5]}, height, to->plane, to->own);
 }
 
-bool SceneEvaluator::Impl::check_layouts(ir::Diagnostics& d) const {
+bool SceneEvaluator::Impl::check_layouts(ir::Diagnostics& d) {
   bool ok = true;
+  const auto choice_at = [&](std::uint32_t l, std::int64_t frame) {
+    const std::vector<std::uint32_t> at{clip_graph->steps().position[step_index(layers[l].node, EvalStep::Kind::Property, S::PropertyId::WorldChoice)]};
+    return steps_at(grid.frame_start(frame), {}, at)->nodes[layers[l].node][S::PropertyId::WorldChoice][0];
+  };
+  for (std::uint32_t l = 0; l < layers.size(); ++l)
+    for (std::uint32_t k = 1; layers[l].ground && k < layers[l].entries.size(); ++k) {
+      LayerPrep::Entry& e = layers[l].entries[k];
+      if (e.plane == S::LayerPlane::Upright || e.moment <= 0) continue;  // nothing was laid down before the first frame
+      const double before = choice_at(l, e.moment - 1), then = choice_at(l, e.moment);
+      if (before != double(k) || then != double(k + 1))
+        e.apart = "went to its entry " + std::to_string(k + 1) + " by choice " + std::to_string(before) + " and then " + std::to_string(then) + " about frame " +
+                  std::to_string(e.moment) + ", and not from the one before it right to it";
+    }
   for (std::uint32_t l = 0; l < layers.size(); ++l) {
     const S::Node& n = *pkg->composition()->nodes()->Get(layers[l].node);
     for (std::uint32_t k = 0; k < layers[l].entries.size(); ++k) {
@@ -1538,10 +1554,7 @@ bool SceneEvaluator::Impl::check_layouts(ir::Diagnostics& d) const {
       };
       if (const LayoutMemo& memo = layout_of(l, k); !memo.fault.empty()) refuse(memo.fault);
       if (!e.as_seen || e.moment <= 0) continue;
-      const std::vector<std::uint32_t> at{
-          clip_graph->steps().position[step_index(layers[l].node, EvalStep::Kind::Property, S::PropertyId::WorldChoice)]};
-      const auto before = steps_at(grid.frame_start(e.moment - 1), {}, at);
-      if (const double v = before->nodes[layers[l].node][S::PropertyId::WorldChoice][0]; v != double(k))
+      if (const double v = choice_at(l, e.moment - 1); v != double(k))
         refuse("it begins as the one before it is seen, but the frame before shows it by choice " + std::to_string(v) + " and not " + std::to_string(k));
     }
   }
