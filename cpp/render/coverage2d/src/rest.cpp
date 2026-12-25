@@ -77,6 +77,17 @@ uint32_t Nets::add(const scene::Rest& rest, const scene::Affine2d& px, int width
     }
     all.push_back(t);
   }
+  // A row that is squashed to less than a pixel across, as where a limb bends at once, has no place to show: what lies beside goes on.
+  if (then > 0) {
+    const double size = std::sqrt(2 * now / then);
+    const auto high = [](const std::array<std::array<double, 2>, 3>& p) {
+      double longest = 0;
+      for (size_t k = 0; k < 3; ++k) longest = std::max(longest, std::hypot(p[k][0] - p[(k + 1) % 3][0], p[k][1] - p[(k + 1) % 3][1]));
+      return std::fabs((p[1][0] - p[0][0]) * (p[2][1] - p[0][1]) - (p[1][1] - p[0][1]) * (p[2][0] - p[0][0])) / longest;
+    };
+    const auto squashed = [&](const Triangle& t) { return high(t.at) < std::min(1., .25 * size * high(t.rest)); };
+    if (!std::ranges::all_of(all, squashed)) std::erase_if(all, squashed);
+  }
   // The symmetric root of the mean of J^T J.
   const double xx = square[0] / then, xy = square[1] / then, yy = square[2] / then, root = std::sqrt(std::max(0., xx * yy - xy * xy)), by = 1 / std::sqrt(xx + yy + 2 * root);
   const scene::Affine2d stretch{(xx + root) * by, -xy * by, xy * by, -(yy + root) * by, 0, 0};  // y down
