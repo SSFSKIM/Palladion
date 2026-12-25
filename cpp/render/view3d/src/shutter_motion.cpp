@@ -12,6 +12,7 @@
 #include "palladion/shaders/pld_shutter_shaders.h"
 #include "palladion/shaders/pld_view3d_shaders.h"
 #include "shutter_step.h"
+#include "tile_sort.h"
 
 namespace palladion::render::view3d {
 namespace {
@@ -26,7 +27,7 @@ enum Pass : U { ClearLists, ClearKinds, CopyLists, CopyKinds, ClearView, DrawSha
                 ClearTiles, Need, ClearQueue, Sort, Search, Count, Open };
 constexpr const char* kNames[] = {"clear.lists", "clear.kinds", "copy.lists", "copy.kinds", "clear.view", "shapes", "moved", "shapes.glass", "moved.glass", "views.given", "clear.counts", "clear.over",
                                   "sweep", "clear.full", "again", "lists", "clear.tiles", "need", "clear.queue", "kinds", "search", "count", "open"};
-enum Pipeline : U { CsMoved, CsRefs, CsSweep, CsClear, CsAgain, CsLists, CsNeed, CsKinds, CsSearch, CsCount, CsOpen, CsGlassMotion, DrawShape, DrawShapeCopies };
+enum Pipeline : U { CsMoved, CsRefs, CsSearch, CsCount, CsOpen, CsGlassMotion, Tiles, DrawShape = Tiles + tile_sort::kPipelines, DrawShapeCopies };
 
 struct Asked {
   bool later, shapes, glass;  // later: the second view
@@ -53,6 +54,24 @@ SlotRef out(U component) { return SlotRef::output(graph::Port::Main, component);
 SlotRef first(U component) { return SlotRef::input(First, 0, component); }
 SlotRef layer(U component) { return SlotRef::input(Layer, 0, component); }
 
+// Where the sorted tiles' passes have what they read and write: what a later node reads is a product.
+// The first view's queue has the tiles of it whose finished picture some tile reads, where it has a transparent layer.
+tile_sort::Where tiles_at(const Asked& a) {
+  return {SlotRef::own(Values), out(ViewLists), out(ViewLists), SlotRef::own(Counts), SlotRef::own(Given), SlotRef::own(Over),
+          out(ViewKinds), out(ViewQueue), out(ViewTiles), !a.later && a.glass ? std::optional(out(ViewQueue)) : std::nullopt, {}};
+}
+std::optional<tile_sort::Pass> tiles_of(Pass p) {
+  switch (p) {
+    case Sweep: return tile_sort::Pass::Sweep;
+    case Clear: return tile_sort::Pass::Clear;
+    case Again: return tile_sort::Pass::Again;
+    case Distinct: return tile_sort::Pass::Lists;
+    case Need: return tile_sort::Pass::Need;
+    case Sort: return tile_sort::Pass::Kinds;
+    default: return {};
+  }
+}
+
 Fragment plan(std::span<const NodeShape> nodes, const Asked& a) {
   constexpr U cs = gpu::kStageCompute, copy = gpu::kStageCopy, indirect = cs | gpu::kStageIndirect;
   using enum gpu::SlotKind;
@@ -76,6 +95,7 @@ Fragment plan(std::span<const NodeShape> nodes, const Asked& a) {
     return compute(std::move(uses), dispatches, price);
   };
   const auto pass = [&](Pass which) -> PassTemplate {
+    if (const auto of = tiles_of(which)) return tile_sort::uses(*of, tiles_at(a), a.layers(), false);
     switch (which) {
       case ClearLists: return fill(product(ViewLists, Write, copy));
       case ClearKinds: return fill(product(ViewKinds, Write, copy));
@@ -119,13 +139,6 @@ Fragment plan(std::span<const NodeShape> nodes, const Asked& a) {
         if (a.later) p.uses.push_back({first(ViewNear), Read, cs}), p.uses.push_back({first(ViewMotion), Read, cs});
         return p;
       }
-      case Sweep: return lists({product(ViewLists, Read, cs), own(Counts, ReadWrite, cs), own(Over, ReadWrite, cs), own(Given, Write, cs), product(ViewKinds, ReadWrite, cs)}, a.layers(), 10'000);
-      case Clear:
-      case Again:
-        return lists({product(ViewLists, Read, cs), own(Counts, Read, cs), own(Over, Read, indirect), own(Given, ReadWrite, cs), product(ViewKinds, ReadWrite, cs)}, a.layers(), 10'000);
-      case Distinct: return lists({own(Counts, Read, cs), own(Given, Read, cs), product(ViewKinds, Read, cs), product(ViewLists, ReadWrite, cs)}, a.layers(), 40'000);
-      case Need: return lists({product(ViewLists, Read, cs), product(ViewKinds, ReadWrite, cs), product(ViewTiles, ReadWrite, cs)}, 1, 10'000);
-      case Sort: return lists({product(ViewLists, Read, cs), product(ViewKinds, ReadWrite, cs), product(ViewQueue, ReadWrite, cs)}, 1, 10'000);
       case Search: {
         auto p = lists({product(ViewLists, Read, cs), product(ViewKinds, ReadWrite, cs), product(ViewQueue, Read, indirect)}, a.layers(), 1'000'000);
         for (U k : {ViewNear, ViewMotion}) p.uses.push_back(product(k, Read, cs)), p.uses.push_back({first(k), Read, cs});
@@ -133,8 +146,8 @@ Fragment plan(std::span<const NodeShape> nodes, const Asked& a) {
       }
       case Count: return lists({product(ViewKinds, Read, cs), own(Counts, Write, cs)}, 1, 1'000);
       case Open: return lists({product(ViewKinds, Read, cs), own(Counts, Read, cs), product(ViewTiles, Write, cs)}, 1, 1'000);
+      default: throw std::logic_error("shutter motion: no such pass");
     }
-    throw std::logic_error("shutter motion: no such pass");
   };
   for (const Pass which : a.order()) {
     f.passes.push_back(pass(which));
@@ -195,18 +208,18 @@ Sizes sizes(const SizeContext& c, bool shapes) {
 std::vector<std::vector<Address>> outputs(const SizeContext& c) {
   const Address n = tile_count(c.width, c.height);
   const bool later = c.nodes.front()->inputs.size() > First;
-  return {{(kOpenWords + n) * 4, 0, 0, 0, n * (2 * kLists + kOwn) * kList, n * 4, later ? (4 + n) * kKinds * 4 : 16}};
+  return {{(kOpenWords + n) * 4, 0, 0, 0, n * (2 * kLists + kOwn) * kList, n * 4, later ? tile_sort::queue_bytes(n) : has_layer(*regions::FrameContext::from(c.frame).description->scene3) ? regions::tile_list::bytes(1, U(n)) : 16}};
 }
 
-void upload(const CpuContext& c, U fits, bool shapes) {
+void upload(const CpuContext& c, const ShutterOptions& with, bool shapes) {
   const auto& data = data_of(c.frame);
   const U steps = c.nodes.front()->params[Steps].u;
   put_motions(data, asked(*c.nodes.front(), shapes).later, {c.width, c.height}, c.stream[Motions]);
   const auto chunks = chunk_draws(*data.view);
   std::memcpy(c.stream[Chunks].data(), chunks.data(), chunks.size() * sizeof(U));
-  Params p = params_of(c.frame, c.width, c.height, steps, fits);
+  Params p = params_of(c.frame, c.width, c.height, steps, with);
   p.far = 0;  // the nearness kept is one over the distance
-  p.glass = has_layer(*regions::FrameContext::from(c.frame).description->scene3);
+  if (has_layer(*regions::FrameContext::from(c.frame).description->scene3)) p.flags |= kLayered;
   std::memcpy(c.stream[Values].data(), &p, sizeof p);
 }
 
@@ -224,7 +237,7 @@ void record(RecordContext& c, bool shapes) {
     case ClearTiles: c.list.fill(c.pass, 0, kOpenWords * 4, 0); return;
     case ClearCounts: c.list.fill(c.pass, 0, c.sizes.slots[Counts], 0); return;
     case ClearOver: c.list.fill(c.pass, 0, c.sizes.slots[Over], 0); return;
-    case ClearQueue: c.list.fill(c.pass, 0, view ? 16 * kKinds : 16, 0); return;
+    case ClearQueue: c.list.fill(c.pass, 0, view ? tile_sort::kHead : 16, 0); return;
     case CopyLists: c.list.copy(c.pass, 0, 0, bytes[ViewLists]); return;
     case CopyKinds: c.list.copy(c.pass, 0, 0, bytes[ViewKinds]); return;
     case ClearView: {
@@ -274,22 +287,22 @@ void record(RecordContext& c, bool shapes) {
     e->end();
     return;
   }
+  if (const auto of = tiles_of(pass)) {
+    tile_sort::record(by, c.pipelines.subspan(Tiles, tile_sort::kPipelines), *of, tiles_at(a), {.tiles = n, .layers = a.layers(), .view = view, .own = own - lists});
+    e->end();
+    return;
+  }
   Push p;
   p.flags = kUnder | c.nodes.front()->params[Overlays].u << 16;
   p.params = by.address(SlotRef::own(Values)), p.views = by.address(SlotRef::own(Refs));
-  p.counts = by.if_named(SlotRef::own(Counts)), p.over = by.if_named(SlotRef::own(Over));
-  p.given = by.if_named(pass == Open || pass == Need ? out(ViewTiles) : SlotRef::own(Given));
-  p.lists = lists, p.own = own, p.kinds = by.if_named(out(ViewKinds)), p.queue = by.if_named(out(ViewQueue));
-  const auto each = [&](auto&& go) { for (U layer = 0; layer < a.layers(); ++layer) p.which = 2 * layer + view, go(); };
+  p.counts = by.if_named(SlotRef::own(Counts)), p.given = by.if_named(out(ViewTiles));
+  p.lists = lists, p.kinds = by.if_named(out(ViewKinds)), p.queue = by.if_named(out(ViewQueue));
   switch (pass) {
-    case Sweep: each([&] { e->dispatch(c.pipelines[CsSweep], &p, sizeof p, (n + 63) / 64); }); break;
-    case Clear: each([&] { e->dispatchIndirect(c.pipelines[CsClear], &p, sizeof p, by.use(SlotRef::own(Over)), 0); }); break;
-    case Again: each([&] { e->dispatchIndirect(c.pipelines[CsAgain], &p, sizeof p, by.use(SlotRef::own(Over)), 0); }); break;
-    case Distinct: each([&] { e->dispatch(c.pipelines[CsLists], &p, sizeof p, n, 2); }); break;
-    case Need: e->dispatch(c.pipelines[CsNeed], &p, sizeof p, (n + 63) / 64); break;
-    case Sort: e->dispatch(c.pipelines[CsKinds], &p, sizeof p, (n + 63) / 64); break;
     case Search:
-      for (U k = kGeneral; k <= (a.glass ? kGlass : kGeneral); ++k) p.which = k, e->dispatchIndirect(c.pipelines[CsSearch], &p, sizeof p, by.use(out(ViewQueue)), 16 * k);
+      for (U k : {tile_sort::kGeneral, tile_sort::kGlass}) {
+        if (k == tile_sort::kGlass && !a.glass) continue;
+        p.which = k, e->dispatchIndirect(c.pipelines[CsSearch], &p, sizeof p, by.use(out(ViewQueue)), regions::tile_list::arguments(k));
+      }
       break;
     case Count: e->dispatch(c.pipelines[CsCount], &p, sizeof p, (n + 1023) / 1024); break;
     case Open: e->dispatch(c.pipelines[CsOpen], &p, sizeof p, (n + 1023) / 1024); break;
@@ -300,11 +313,11 @@ void record(RecordContext& c, bool shapes) {
 
 }  // namespace
 
-void register_shutter_motion(Registry& r, U fits) {
+void register_shutter_motion(Registry& r, const ShutterOptions& with) {
   std::string error;
   const auto require = [&](bool ok) { if (!ok) throw std::logic_error("register_shutter_lookup: " + error); };
   const NodeKind *view = r.kind("engine.view3d"), *wide = r.kind(kWideSurfaces);
-  if (!view || !wide || !fits || fits > kGiven) throw std::logic_error("register_shutter_lookup: after the views' kinds and the surfaces', for 1 to 64 motions");
+  if (!view || !wide || !with.fits || with.fits > kGiven) throw std::logic_error("register_shutter_lookup: after the views' kinds and the surfaces', for 1 to 64 motions");
   NodeKind k;
   k.stage = Stage::Data;
   PortDecl seen, glass, need;
@@ -335,20 +348,21 @@ void register_shutter_motion(Registry& r, U fits) {
       if (shapes) i.needs = {{"4x MSAA", [](const auto& f) { return (f.sampleCounts & 4) != 0; }},
                              {"4x sampled RGBA16Float", [](const auto& f) { return (f.msaa.sampledTargetRGBA16Float & 4) != 0; }},
                              {"4x depth-only Depth32Float", [](const auto& f) { return (f.msaa.targetDepth32Float & 4) != 0; }}};
-      i.forms = {kShutterForm, "", {surface_forms(), {kSurfacesForm}, {kGlassForm}}};
+      i.forms = {kShutterForm, "", {surface_forms(), {kSurfacesForm, kDrawnForm}, {kGlassForm}}};
       if (later) i.forms.inputs.push_back({kShutterForm});
       const auto moved = shaders::view_moved(), lookup = regions::shaders::shutter_motion(), glasses = shaders::view_motion();
       auto& x = i.exec;
-      x.modules = {moved, lookup, glasses};
+      x.modules = {moved, lookup, glasses, tile_sort::module()};
       x.pipelines = {gpu::ComputePipelineDesc{moved, shapes ? "csMovedShapes" : "csMoved", "shutter.moved"}};
-      for (const char* entry : {"csRefs", "csSweep", "csClear", "csAgain", "csLists", "csNeed", "csKinds", "csSearch", "csCount", "csOpen"})
+      for (const char* entry : {"csRefs", "csSearch", "csCount", "csOpen"})
         x.pipelines.push_back(gpu::ComputePipelineDesc{lookup, entry, std::string("shutter.motion.") + entry});
       x.pipelines.push_back(gpu::ComputePipelineDesc{glasses, "csGlassMotion", "shutter.given.csGlassMotion"});
+      std::ranges::copy(tile_sort::pipelines(), std::back_inserter(x.pipelines));
       if (shapes) x.modules.push_back(shaders::view_shape()), x.modules.push_back(shaders::view_shape_copies()), x.pipelines.push_back(shape_pipeline()), x.pipelines.push_back(shape_copies_pipeline());
       x.plan = [shapes](std::span<const NodeShape> nodes, const PlanContext&) { return plan(nodes, asked(nodes.front(), shapes)); };
       x.outputs = outputs;
       x.sizes = [shapes](const SizeContext& c) { return sizes(c, shapes); };
-      x.cpu = [fits, shapes](const CpuContext& c) { upload(c, fits, shapes); };
+      x.cpu = [with, shapes](const CpuContext& c) { upload(c, with, shapes); };
       x.record = [shapes](RecordContext& c) { record(c, shapes); };
       x.fits = [shapes](const FitContext& c) { return shapes || c.within("surfaces that change shape", data_of(c.frame).changing.size(), 0); };
       require(r.add_implementation(std::move(i), &error));

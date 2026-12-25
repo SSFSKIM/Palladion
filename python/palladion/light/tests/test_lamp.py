@@ -711,6 +711,18 @@ def test_seen_in_a_ball_and_on_a_box_at_a_point(film) -> None:
         panel.mirror_in(thing, at=thing.get_zenith())
 
 
+def test_a_highlight_comes_from_below_the_floor_too(film) -> None:
+    """A camera above sees an upright face mirror what lies under the floor, and there the lamp stands."""
+    s, floor, door = shot(), P.Box(9, 9, .1), P.Box(1, .2, 2).move_to((0, 0, 1.05))
+    glint, said, key = (P.Lamp((2, -6, 5), size=(1, 1), aim=door, casts_shadows=c) for c in (None, True, None))
+    for lamp in (glint, said):
+        lamp.mirror_in(door, 4, at=(0, -1, 1))
+    s.add(floor, door, glint, said, key, glint.copy())
+    s.play(key.animate.mirror_in(door, 4, at=(0, -1, 1)))
+    lights = film(s).lights()
+    assert lights[0].at[2] < 0 and [x.casts for x in lights] == [False, True, True, False]
+
+
 def test_seen_in_a_face_as_the_camera_moves(film) -> None:
     s, body = shot(), P.Octahedron(2)
     face, spot, normal = side(body, (.3, -1, .6))
@@ -740,7 +752,7 @@ def test_the_guides_scene_is_lit_as_it_says(film) -> None:
     exec(guide.split("```python\n")[1].split("```")[0].replace("P.run(scene)", ""), said)
     f = film(said["scene"])
     lit = [[lamp for lamp in f.lights(frame) if lamp.on] for frame in (0, len(f.ev.frames) - 1)]
-    assert [len(x) for x in lit] == [2, 2] and all(lamp.casts for x in lit for lamp in x)
+    assert [len(x) for x in lit] == [2, 2] and [lamp.casts for x in lit for lamp in x] == [True, True, True, False]
     close(lit[0][0].lux((0, 0, 1)), lighting.LAMPS[0][6], 2e-2)
     for words in re.findall(r"`(P\.Lamp\([^`]*\))`", guide.split("\n###")[0]):
         eval(words, said)

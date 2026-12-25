@@ -44,35 +44,29 @@ std::optional<int64_t> PlacedClip::sourceAt(int64_t frame) const {
 }
 
 ir::Hash PlacedClip::picture(int64_t source) const {
-    const auto n = [](auto v) { return std::to_string(v); };
-    const std::string s = "palladion.clip-picture.v1 " + blob + " " + n(source) + " " + n(colour.primaries) + " " +
-                          n(colour.transfer) + " " + n(colour.matrix) + (colour.fullRange ? " full " : " limited ") +
-                          n(colour.chromaLocation) + " bilinear " + (opening.empty() ? "-" : opening) + " " +
-                          (ending.empty() ? "-" : ending);
-    return ir::blake3({reinterpret_cast<const uint8_t*>(s.data()), s.size()});
+    ir::FootageClip c;
+    c.name = name;
+    return c.picture(source);
+}
+
+PlacedClip placedClip(const schema::ScenePackage& p, const ir::FootageClip& f) {
+    PlacedClip x;
+    x.key = f.clip && f.clip->key() ? f.clip->key()->str() : "";
+    x.first = f.first;
+    x.timing = {f.cadence.frames, {f.cadence.num, f.cadence.den}, f.cadence.slot, {f.cadence.master_num, f.cadence.master_den}, f.cadence.pinned};
+    x.colour = {f.file->primaries(), f.file->transfer(), f.file->matrix(), f.file->full_range(), f.file->chroma_location()};
+    x.width = f.file->width(), x.height = f.file->height();
+    x.blob = digestOf(p, f.file->blob());
+    if (f.clip) x.opening = digestOf(p, f.clip->first()), x.ending = digestOf(p, f.clip->last());
+    x.name = f.name;
+    return x;
 }
 
 std::vector<PlacedClip> placedClips(const schema::ScenePackage& p) {
     std::vector<PlacedClip> out;
     const auto* clips = p.composition() ? p.composition()->generated() : nullptr;
-    const auto* solved = p.baked() ? p.baked()->solved() : nullptr;
-    if (!clips || !solved || !p.frame_rate()) return out;
-    for (const schema::GeneratedClip* c : *clips) {
-        const schema::ClipFile* f = c->interpolated() ? c->interpolated() : c->file();
-        if (!f || c->interval() >= solved->size()) continue;
-        const schema::SolvedInterval& at = *solved->Get(c->interval());
-        if (at.end() <= at.start()) continue;
-        PlacedClip x;
-        x.key = c->key() ? c->key()->str() : "";
-        x.first = at.start();
-        x.timing = {f->frames(), {uint32_t(f->rate()->num()), uint32_t(f->rate()->den())}, at.end() - at.start(),
-                    {uint32_t(p.frame_rate()->num()), uint32_t(p.frame_rate()->den())},
-                    c->first() != kNone && c->last() != kNone};
-        x.colour = {f->primaries(), f->transfer(), f->matrix(), f->full_range(), f->chroma_location()};
-        x.width = f->width(), x.height = f->height();
-        x.blob = digestOf(p, f->blob()), x.opening = digestOf(p, c->first()), x.ending = digestOf(p, c->last());
-        out.push_back(std::move(x));
-    }
+    for (uint32_t i = 0; clips && i < clips->size(); ++i)
+        if (const auto f = ir::footage_of(p, i); f && f->cadence.slot > 0) out.push_back(placedClip(p, *f));
     return out;
 }
 

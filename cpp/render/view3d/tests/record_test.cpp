@@ -688,8 +688,13 @@ TEST(View3dRecord, TailSortFollowsTheDeviceWithinTheSamePreset) {
       ASSERT_EQ(before->runnable.size(), 1u);
       ASSERT_EQ(after->runnable.size(), 1u);
       const std::string opaque = id + ".opaque";
-      EXPECT_EQ(before->runnable.front().second, (std::vector<std::string>{opaque, id}));
-      EXPECT_EQ(after->runnable.front().second, (std::vector<std::string>{opaque, id, id + other}));
+      const auto members = [&](std::vector<std::string> last) {
+        std::vector<std::string> all{opaque};
+        if (vulkan) all.insert(all.end(), {opaque + ".air", id + ".air"});
+        return all.insert(all.end(), last.begin(), last.end()), all;
+      };
+      EXPECT_EQ(before->runnable.front().second, members({id}));
+      EXPECT_EQ(after->runnable.front().second, members({id, id + other}));
       // One list member by default, so one set of its pipelines is warmed: parallel on Vulkan, serial on Apple.
       const auto serial = "view3d.tail0", parallel = "view3d.tail.parallel32";
       EXPECT_EQ(tail32_label(*base, id), vulkan ? parallel : serial);
@@ -1445,14 +1450,15 @@ void check_rows(const Instance& instance, std::uint64_t bound_ps, bool split, bo
         EXPECT_TRUE(site.estimated);
         EXPECT_EQ(row, 0u);
         if (pass.name == "build") {
-          // This depth target sets the sample count and extent only. It
-          // must never be the opaque depth that this same pass samples.
+          // On Vulkan the depth target is the opaque depth that this same pass samples, which it therefore only reads. Apple's sets
+          // the sample count and extent only, and is never that one.
           const U p = U(&site - unit.passes.data());
           const auto first = unit.graph.passes.at(p).firstUse;
-          const auto& target = unit.graph.uses.at(first + site.uses.at(10).at(0));
-          EXPECT_NE(target.slot, unit.graph.uses.at(first + site.uses.at(5).at(0)).slot);
-          EXPECT_EQ(target.access, gpu::Access::Write);
-          EXPECT_EQ(target.stages, gpu::kStageDepthTarget);
+          const auto& opaque = unit.graph.uses.at(first + site.uses.at(5).at(0));
+          const auto& target = vulkan ? opaque : unit.graph.uses.at(first + site.uses.at(10).at(0));
+          if (!vulkan) EXPECT_NE(target.slot, opaque.slot);
+          EXPECT_EQ(target.access, vulkan ? gpu::Access::Read : gpu::Access::Write);
+          EXPECT_EQ(target.stages, gpu::kStageDepthTarget | (vulkan ? gpu::kStageFragment : 0u));
           const auto& tex = unit.graph.slots.at(target.slot).texture;
           EXPECT_EQ(tex.samples, 4u);
           EXPECT_EQ(tex.format, gpu::Format::Depth32Float);
@@ -1502,7 +1508,7 @@ void check_rows(const Instance& instance, std::uint64_t bound_ps, bool split, bo
                 << ", chunks=" << chunks << ", longest=" << longest << ", max_ps=" << most << "\n";
   }
   EXPECT_EQ(extents.size(), vulkan ? 1u : unit.judged.size())
-      << "Vulkan should not allocate a separate discarded extent for each view";
+      << "on Vulkan the steps draw one after another over the same depth";
 }
 
 TEST(View3dRecord, SerialCapacityAdmitsAfterIdleScratchChangesClass) {

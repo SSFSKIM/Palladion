@@ -166,6 +166,17 @@ std::vector<Input> made() {
     s.close();
     out.push_back({"groups, a fade", testing::frame_of(s), 1, {40, 40}, std::cref(paths)});
   }
+  {  // groups of every blend that cover whole tiles in one colour
+    testing::Scene s(60, 50);
+    s.draw(testing::box(-9, -9, 80, 80), {.2f, .5f, .9f, 1});
+    for (const uint32_t blend : {BLEND_MULTIPLY, BLEND_SCREEN, BLEND_OVERLAY, BLEND_SOFT_LIGHT, BLEND_DARKEN, BLEND_LIGHTEN}) {
+      s.open({.blend = blend, .opacity = .9f});
+      s.draw(testing::box(-9, -9, 80, 80), {.7f, .1f * blend, .4f, .8f});
+      s.draw(testing::poly({{3, 4.f + blend}, {20, 9}, {11, 27}}), {.3f, .8f, .1f * blend, .6f});
+      s.close();
+    }
+    out.push_back({"groups, blends of whole tiles", testing::frame_of(s), 1, {60, 50}, std::cref(paths)});
+  }
   {  // a group that adds light over 3D, and a mask, half of it white, where more draws meet in a pixel than it has fragments
     testing::Scene s(40, 40);
     const auto fan = [&](float x, float y) {
@@ -287,11 +298,20 @@ void each_real(F&& f) {
 }
 
 // A painted pixel is worked out in binary32, whose operations the kernels ask to be rounded each by itself (NoContraction).
-// KosmicKrisp, the Vulkan driver over Metal that no film is made on, does not keep to that: a half float may be one off.
+// KosmicKrisp, the Vulkan driver over Metal that no film is made on, does not keep to that: a half float may be one off, and
+// near 0, where half floats lie closer together than those sums are rounded, off by 2^-16, a 250th of the least step of a screen.
 bool rounds_alike(uint32_t a, uint32_t b) {
   if (a == b) return true;
   static const bool loose = gpu::testkit::executor() == "kosmickrisp";
-  const auto near = [](uint32_t x, uint32_t y) { return x + 1 >= y && y + 1 >= x; };
+  const auto near = [](uint32_t x, uint32_t y) {
+    if (x + 1 >= y && y + 1 >= x) return true;
+    const auto units = [](uint32_t h) {  // of 2^-24
+      const uint32_t e = h >> 10 & 31, m = h & 1023;
+      const int64_t v = e ? int64_t(1024 + m) << (e - 1) : m;
+      return h & 0x8000 ? -v : v;
+    };
+    return std::abs(units(x) - units(y)) <= 256;
+  };
   return loose && near(a & 0xffffu, b & 0xffffu) && near(a >> 16, b >> 16);
 }
 
@@ -638,7 +658,7 @@ TEST(CoverageCompose, TheKernelsLoopAsOftenAsThePassWasPriced) {
         c.total += n, c.worst = std::max(*c.worst, n);
       };
       std::set<uint32_t> leveled;  // drawn by the kernels of levels: with some, or with a rare paint
-      for (const TileList* l : {&s.lists.few, &s.lists.many})
+      for (const TileList* l : {&s.lists.few, &s.lists.many, &s.lists.drawn})
         for (uint32_t k = 0; k < l->count; ++k) leveled.insert(s.lists.tiles[l->first + 2 * k]);
       const uint32_t* w = got.found[0].data();
       for (size_t t = 0; t < got.found[0].size() / kFoundWords; ++t, w += kFoundWords) {

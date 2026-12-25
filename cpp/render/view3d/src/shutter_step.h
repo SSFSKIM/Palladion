@@ -20,33 +20,35 @@ using U = std::uint32_t;
 using Address = std::uint64_t;
 
 inline constexpr U kViews = 2;
-inline constexpr U kTile = 16, kMost = 8, kGiven = 64, kKinds = 7, kLists = 2 * 2;  // lists a tile: of layer and view, near and far
+inline constexpr U kTile = 16, kMost = 8, kGiven = 64, kLists = 2 * 2;  // lists a tile: of layer and view, near and far
 // MotionLists: `kLists` lists a tile, then `kOwn` lists of a tile's own.
 inline constexpr Address kOwn = 2 * kViews;
-inline constexpr U kGeneral = 2, kGlass = 3;  // the kinds of tile that search
 inline constexpr Address kList = 8 + 4 * kMost;
 inline constexpr U kOverlays = 8;  // the most that a shutter has
 constexpr bool overlays_fit(std::size_t n) { return n < 3 || n == 4 || n == kOverlays; }
 // Two: the frame is described at its views' own instants (scene/moments.h).
 constexpr bool steps_fit(U n) { return n == 2 || (n && n % 4 == 0); }
 inline constexpr Address kOverlayRef = 16;
+inline constexpr Address kRefsEnd = kOverlays * kOverlayRef + 16;  // after the views': the overlays, then the filter between texels
 struct Params {
   U width, height, tiles_across, tiles_down;
   float apart, tolerance;
-  U most, least, views, glass, fits, margin;
+  U most, least, views, flags, fits, margin;
   float close, far;
   float range[2];
   float depth[4];
+  float time[2][4];
 };
-static_assert(sizeof(Params) == 80);
+inline constexpr U kLayered = 1, kFollows = 2;  // Params' flags
+static_assert(sizeof(Params) == 112);
 struct Push {
-  Address tables = 0, params = 0, views = 0, own = 0, counts = 0, over = 0, given = 0, lists = 0, kinds = 0, overlay = 0, queue = 0;
+  Address tables = 0, params = 0, views = 0, counts = 0, over = 0, given = 0, lists = 0, kinds = 0, overlay = 0, queue = 0;
   U flags = 0, which = 0;
   Address overlays = 0, varied = 0;
   Address picture = 0;
 };
 struct OverlayPush { Address to = 0, pixels = 0, tiles = 0; };
-inline constexpr U kUnder = 8, kDisplayGlass = 16, kKept = 64, kCards = 128;  // flags
+inline constexpr U kUnder = 8, kDisplayGlass = 16, kKept = 64;  // flags
 // A given view's ViewRef.
 struct GivenRef {
   float at = 0, from = 0, until = 0, none = 0;
@@ -54,7 +56,7 @@ struct GivenRef {
   U records = 0, index = 0;
   U whole_records = 0, layered = 0;
   Address whole_samples = 0;
-  U pad[4]{};
+  Address sharp_ow = 0, sharp_s = 0;  // the finished picture, of the first view alone
   Address ow = 0, s = 0, edge = 0, motion = 0, near = 0, glass_motion = 0, glass_near = 0, glass = 0, display = 0, whole_ow = 0, whole_s = 0, whole_edge = 0;
 };
 inline constexpr Address kGivenRef = sizeof(GivenRef);
@@ -98,6 +100,12 @@ struct GlassPush {
   float range;
   U pad;
   Address near, solid, motion, shapes = 0;
+};
+
+struct FinishGivenPush {
+  Address tiles;
+  U width, height;
+  Address near, ow, s, whole_ow, whole_s, out_ow, out_s;
 };
 
 // moved.slang's.
@@ -152,7 +160,7 @@ const scene::CameraStep& camera_of(const void* frame, U step);
 float depth_range(const void* frame, U step);
 
 // The Params of a node whose views have this size, margin and all.
-Params params_of(const void* frame, U width, U height, U steps, U fits);
+Params params_of(const void* frame, U width, U height, U steps, const ShutterOptions&);
 
 // A view's motions as its kernels read them: the draws', then the ends of those that change their shape.
 Address motion_bytes(const ShutterData&, U view);
@@ -202,5 +210,7 @@ namespace palladion::render::view3d {
 // engine.shutter.glass' kind, form and implementation (shutter_glass.cpp).
 void register_shutter_glass(graph::Registry&);
 // engine.shutter.need's and engine.shutter.motion's kinds and implementations (shutter_motion.cpp), register_shutter_lookup's first part.
-void register_shutter_motion(graph::Registry&, std::uint32_t fits);
+void register_shutter_motion(graph::Registry&, const ShutterOptions&);
+// engine.shutter.lookup's two members (shutter_lookup.cpp), or with `bits` their forms that end in an encoder's samples (codes_step.h).
+graph::Executable lookup_executable(bool shapes, const ShutterOptions&, std::uint32_t bits = 0);
 }  // namespace palladion::render::view3d

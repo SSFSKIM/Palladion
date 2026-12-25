@@ -183,12 +183,15 @@ class Lamp(Dot):
     aim = _word("aim", "The point a panel shines at, or None where nobody said one. Set to a point, a value, or an object, which it "
                        "follows.")
     angular_size = _word("angular_size", "How wide a lamp far away looks, in radians, over the whole film.")
-    casts_shadows = _word("casts_shadows", "Whether what it lights casts shadows, over the whole film: yes unless it says not to.")
+    casts_shadows = _word("casts_shadows", "Whether what it lights casts shadows, over the whole film: yes unless it says not to, or was put in place by "
+                                           "`mirror_in`.")
 
     def _read_word(self, name: str):
         if name in ("angular_size", "casts_shadows"):
-            v = self.__dict__["_" + name]
-            return N.SUN_SIZE if v is None and name == "angular_size" and self.far else v
+            v, what = self.__dict__["_" + name], vars(vars(self).get("_real", self))
+            if v is None and name == "casts_shadows" and self._kind != "near":
+                return "_mirrored" not in what
+            return N.SUN_SIZE if v is None and self.far else v
         values = () if name == "aim" and not self.__dict__.get("_aimed") else self._values_of(name)
         if name in _UNITS + ("front", "reach"):
             return values[0] if values else None
@@ -269,10 +272,8 @@ class Lamp(Dot):
             value = fold(value)
             if is_expr(value) or isinstance(value, bool) or not isinstance(value, (int, float)) or not 0 <= value <= math.pi:
                 raise ValueError(f"angular_size={value!r}: how wide the lamp looks, a number in radians, `2 * P.DEGREES`")
-        if name == "casts_shadows":
-            value = True if value is None else value
-            if not isinstance(value, (bool, np.bool_)):
-                raise ValueError(f"casts_shadows={value!r}: whether what the lamp lights casts shadows, True or False")
+        if name == "casts_shadows" and value is not None and not isinstance(value, (bool, np.bool_)):
+            raise ValueError(f"casts_shadows={value!r}: whether what the lamp lights casts shadows, True or False")
         _guard_edit(self)
         self.__dict__["_" + name] = value
 
@@ -291,13 +292,16 @@ class Lamp(Dot):
         at=box.get_zenith(), distance=3)` lays a clean highlight there. `at` is a point of the thing, which one flat face does not
         need. `distance` is how far from there the lamp stands, as far as now unless stated; one far away takes the direction.
         The camera is that of the scene made last, or `camera`, as it stands at this line: `lamp.always.mirror_in(...)` keeps the
-        lamp there as camera and thing move."""
+        lamp there as camera and thing move. One put in place so casts no shadows unless it says `casts_shadows=True`: what an
+        upright thing mirrors to a camera above it lies below the floor, which would shut the light out."""
         from .mirror import seen_in
 
         if self._kind == "near":
             raise ValueError(f"mirror_in is for a lamp that lights solids, {_PANEL}")
         how = "captured" if is_view(self) else "live" if isinstance(thing, Mobject) and is_view(thing) else "numbers"
         spot, way = seen_in(thing, at, camera, how)
+        if not is_view(self):
+            self.__dict__["_mirrored"] = True
         if self.far:
             if distance is not None:
                 raise ValueError("a lamp far away has no distance: `sun.mirror_in(face)`")
@@ -573,13 +577,13 @@ class _Place:
         lamp, (on, fades) = self.lamp, self._shown()
         much = mul(_now(lamp._much), fades)
         if lamp.far:
-            out = Light(kind="directional", angular_size=lamp._angular_size, casts_shadows=lamp._casts_shadows)
+            out = Light(kind="directional", angular_size=lamp._angular_size, casts_shadows=lamp.casts_shadows)
             out.illuminance = mul(much, ONE if lamp._unit == "strength" else 1.0)
         else:
             sides, grown = [_now(t) for t in lamp._sides], self._larger()
             sides = [mul(v, grown) for v in sides]
             fixed = not any(map(is_expr, sides))
-            out = Light(kind="rectangle", size=sides if fixed and min(sides) > 0 else (1.0, 1.0), casts_shadows=lamp._casts_shadows)
+            out = Light(kind="rectangle", size=sides if fixed and min(sides) > 0 else (1.0, 1.0), casts_shadows=lamp.casts_shadows)
             if not fixed:
                 out.scale = (*(X.maximum(v, 1e-4) for v in sides), 1.0)
             out.translation = tuple(self.at)

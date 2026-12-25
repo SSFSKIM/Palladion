@@ -431,10 +431,11 @@ def in_use() -> bool:
     return _ANY[0]
 
 
-def note_sight(scene, values: tuple, whole) -> None:
-    """`values`, where a point of the world is seen by a camera whose frame stands still; `whole()` gives them for one
-    whose frame moves, and is asked in the compile where it does, or where something stands at a distance."""
-    scene.__dict__.setdefault("_sights", []).append((values, whole))
+def note_sight(scene, values: tuple, by, *, whole: bool = False, rolled=0.0) -> None:
+    """`values`, where a point of the world is seen by a camera whose frame stands still; `by()` gives them for one whose
+    frame moves, and is asked in the compile where it does, or where something stands at a distance. `whole`: they are for
+    such a one already. `rolled`: the camera's roll that they are for; the lines after may say another."""
+    scene.__dict__.setdefault("_sights", []).append((values, by, whole, rolled))
 
 
 def on_glass(scene, x, y) -> tuple:
@@ -1012,11 +1013,12 @@ def _see(compiler, of: dict, camera) -> None:
     still = not moved(view)
     known = {}
     shifted = camera is not None and "lens_shift" in camera.node.stated_properties()
-    if of or not still or shifted:
-        for values, whole in scene.__dict__.get("_sights", ()):
-            known.update((id(v), X.lift(w)) for v, w in zip(values, whole(), strict=True) if is_expr(v))
+    for values, by, whole, rolled in scene.__dict__.get("_sights", ()):
+        now = 0.0 if camera is None else camera._rolled()
+        if not whole and (of or not still or shifted) or now is not rolled and (is_expr(now) or now != rolled):
+            known.update((id(v), X.lift(w)) for v, w in zip(values, by(), strict=True) if is_expr(v))
     pane = scene.__dict__.get("_glass")
-    if pane is None:
+    if pane is None and not known:
         return
     ahead = float(CameraNode.frame_distance if camera is None else camera.node.frame_distance)
     flat = (1.0, 0.0, 0.0, 1.0, 0.0, 0.0, ahead)

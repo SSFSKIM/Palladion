@@ -60,7 +60,7 @@ def lay(node, what: str, image: ImagePaint, kind: str, *, closes=(False, False),
     paint = next((c for c in node.children if isinstance(c, ImageNode) and c.pixels is pixels and c._from is image), None)
     if paint is None:
         paint = _node(image, what, pixels, closes)
-        paint._from = image
+        paint._from, paint.claims = image, image.claims
         node.add(paint)
     alpha = kind == "color" and image.alpha_cutoff is None and bool((pixels[..., 3] != 255).any())
     if image.alpha_cutoff is not None and kind != "color":
@@ -111,6 +111,11 @@ def worn(node, kind: str):
     """The `ImagePaint` that `node` was given as its `kind`; a model's own answers None."""
     on = _map(node, kind)
     return None if on is None else on.paint.node.__dict__.get("_from")
+
+
+def shines_by_image(node) -> bool:
+    """Whether an image says where it sends out light itself."""
+    return _map(node, "emission") is not None
 
 
 def shone(node, name: str):

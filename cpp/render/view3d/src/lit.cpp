@@ -123,6 +123,14 @@ Bytes bytes(const FrameData& f) {
          (lobes(f) ? light::lobe_table().size_bytes() : 0);
 }
 
+bool whole(const FrameData& f) { return needs_lit(*f.source->scene3); }
+WholeAt whole_at(const FrameData& f, Bytes records) {
+  WholeAt out;
+  out.lamps = U(records + sizeof(SurfaceCamera));
+  if (lobes(f)) out.lobes = U(records + bytes(f) - light::lobe_table().size_bytes());
+  return out;
+}
+
 void put(const FrameData& f, U k, U light, U width, std::byte* to) {
   const auto& cameras = f.source->view->steps;
   const SurfaceCamera camera = surface_camera(cameras[std::min<std::size_t>(k, cameras.size() - 1)], f.width, f.height, (width - f.width) / 2);
@@ -174,7 +182,7 @@ std::vector<Bytes> head(const RecordContext& c, const gpu::PassEncoder& e, const
     }
     return out;
   };
-  if (!in.at(Seen).empty()) lit.surfaces = surfaces(Seen, 0);
+  if (std::ranges::contains(c.tmpl.uses, SlotRef::input(Seen, 0, SurfacesRest), &UseTemplate::slot)) lit.surfaces = surfaces(Seen, 0);  // engine.shutter.glass reads their raster alone
   lit.shares = shares(Shares, 0, U(in.at(Shares).size()));
   if (!in.at(AllRound).empty()) lit.around = round(AllRound, 0);
   // A kind that has these ports and others of its own (engine.shutter's glass) has something else there.
@@ -256,17 +264,21 @@ void register_lit_kind(Registry& r) {
   NodeKind shaded_wide = wide;
   require(r.add_kind(std::move(wide), &error));
   shaded_wide.id = kWideMaterialLit;
-  shaded_wide.inputs = shaded.inputs;
+  const std::vector<PortDecl> lit_ports = shaded_wide.inputs = shaded.inputs;
   require(r.add_kind(std::move(shaded), &error));
   require(r.add_kind(std::move(shaded_wide), &error));
-  for (const bool wide_view : {false, true}) {
-    NodeKind m = *r.kind(wide_view ? kWideSurfaces : kSurfaces);
-    m.id = wide_view ? kWideMaterials : kMaterials;
-    PortDecl textures;
-    textures.name = "textures", textures.list = true;
-    m.inputs = {view->inputs.at(0), seen, textures};
-    require(r.add_kind(std::move(m), &error));
-  }
+  for (const bool painted : {false, true})
+    for (const bool wide_view : {false, true}) {
+      NodeKind m = *r.kind(wide_view ? kWideSurfaces : kSurfaces);
+      m.reuse = Reuse::Frame;  // it lies in the order of those very surfaces, which another making of them has otherwise
+      m.id = painted ? wide_view ? kWideLitMaterials : kLitMaterials : wide_view ? kWideMaterials : kMaterials;
+      PortDecl textures;
+      textures.name = "textures", textures.list = true;
+      m.inputs = painted ? lit_ports : std::vector<PortDecl>{view->inputs.at(0), seen};
+      m.inputs.push_back(textures);
+      if (painted && wide_view) m.params.push_back(lit_as);
+      require(r.add_kind(std::move(m), &error));
+    }
 }
 
 }  // namespace palladion::render::view3d
