@@ -348,6 +348,15 @@ Found seenAt(inout uint k, uint tile, float2 x, float t, bool place, inout Last 
     if (!hit.any && hider > 0.0 && !searchBehind(slot, x, t, hit, k)) hit = beside(own, slot, x, t);
     return hit;
 }
+// The empty background's, one colour everywhere, with the layer over it where there is one.
+void backgroundLight<let glass : bool>(Over over, Layer layer, out float4 c, out float3 d) {
+    c = float4(0);
+    d = float3(0);
+    if (kTwoLights || glass) c.xyz = float3(g.tables[0], g.tables[1], g.tables[2]);
+    if (over != Over.Found) return;
+    c = layer.through * c + layer.ow;
+    d = layer.through * d + layer.s;
+}
 // How often each of the pixel's places looks within a moment that lasts `lasts` of the shutter, where things part by `apart` px over
 // all of it: close enough for what is thin, and where they hardly part, for an edge that goes by a part of a pixel.
 uint looks(float apart, float lasts) { return clamp(uint(ceil(max(1.5 * apart, min(8.0 * apart, 8.0)) * lasts)), 1u, 8u); }
@@ -402,63 +411,53 @@ bool lightAt<let kind : uint, let again : bool>(uint k, uint tile, float2 at, fl
     }
     bool one = seen == k && (!hit.any || isAlone(r, q, hit));
     const uint n = looks(starts.apart, lasts);
-    // What is thin may go by between two moments.
-    [loop] for (uint i = 0u; one && i < n && n > 1u; ++i) {
-        Last from = starts.solid;
+    // First, what is thin may go by between two moments: then the middle looks n times more, and if it sees another thing or an
+    // edge, or where an edge is about anyway, the places do. One loop for both, for the search is large.
+    Last from = none();
+    [loop] for (uint i = one && n > 1u ? 0u : n; i < (one ? n : 5u * n); ++i) {
+        const bool middle = i < n;
+        const uint j = middle ? 0u : i / n - 1u, m = i % n;
+        const float2 x = middle ? at : at + kPlaces[j] - 0.5;
+        if (middle || m == 0u) from = starts.solid;
+        // Each place at instants of its own, so that together they look four times as often.
+        const float then = t + ((float(m) + (middle ? 0.5 : (float(j) + 0.5) * 0.25)) / float(n) - 0.5) * lasts;
+        uint view = k;
         float hides;
-        const Found f = search<0>(k, slotOf(k, 0, 0, tile), at, t + ((float(i) + 0.5) / float(n) - 0.5) * lasts, false, from, hides);
-        one = f.any == hit.any && f.set == hit.set && (!f.any || isAlone(r, q, f));
+        const Found f = seenAt(view, tile, x, then, !middle, from, hides);
+        if (middle) {
+            one = view == k && f.any == hit.any && f.set == hit.set && (!f.any || isAlone(r, q, f));
+            if (!one) i = n - 1u;
+            continue;
+        }
+        float4 c = float4(0);
+        float3 d = float3(0);
+        if (f.any) {
+            const PosedRef p = posedOf(view);
+            const int2 on = clamp(int2(floor(f.at)), int2(0), int2(g.p->size) - 1);
+            uint sample = placeNear(f.at);
+            const Shown s = shownAt<0>(r, p, on);
+            // Beside what hides it a thing's own sample.
+            if (hides > 0.0 && s.set == f.set && (s.samples >> sample & 1u) == 0u && s.samples != 0u) sample = firstbitlow(s.samples);
+            sourceOf(g.views[view], f.at, over, layer, near, true).read<kind == GLASS, true>(int3(on, 0), sample, c, d);
+            moved = moved || any(abs(f.at - x) > kStill);
+        } else {
+            backgroundLight<kind == GLASS>(over, layer, c, d);
+            const Shown s = shownAt<0>(r, q, int2(floor(x)));
+            moved = moved || (s.set != kNothing && (s.samples >> j & 1u) != 0u);
+        }
+        sum.apart = true;
+        gather(sum.at[j], placeFrom(c, d, through, kind == GLASS), share / float(n));
     }
-    if (one && hit.any) {
+    if (!one) return true;
+    if (hit.any) {
         moment.motion = r.motion0.Load(clamped(hit.at));
         moment.way = interval * moment.motion;
         expose<kind == GLASS>(sourceOf(r, hit.at, over, layer, near, true), at, hit.at, moment, sum);
         return true;
     }
-    if (one) {
-        // The empty background, one colour everywhere.
-        float4 c = float4(0);
-        float3 d = float3(0);
-        if (kTwoLights || kind == GLASS) c.xyz = float3(g.tables[0], g.tables[1], g.tables[2]);
-        if (over == Over.Found) {
-            c = layer.through * c + layer.ow;
-            d = layer.through * d + layer.s;
-        }
-        gather(sum.every, placeFrom(c, d, through, kind == GLASS), share);
-        return true;
-    }
-    sum.apart = true;
-    [loop] for (uint j = 0u; j < 4u; ++j) {
-        const float2 x = at + kPlaces[j] - 0.5;
-        Last from = starts.solid;
-        [loop] for (uint i = 0u; i < n; ++i) {
-            // Each place at instants of its own, so that together they look four times as often.
-            const float then = t + ((float(i) + (float(j) + 0.5) * 0.25) / float(n) - 0.5) * lasts;
-            uint view = k;
-            float hides;
-            const Found f = seenAt(view, tile, x, then, true, from, hides);
-            float4 c = float4(0);
-            float3 d = float3(0);
-            if (f.any) {
-                const PosedRef p = posedOf(view);
-                const int2 on = int2(floor(f.at));
-                uint sample = placeNear(f.at);
-                const Shown s = shownAt<0>(r, p, on);
-                // Beside what hides it a thing's own sample.
-                if (hides > 0.0 && s.set == f.set && (s.samples >> sample & 1u) == 0u && s.samples != 0u) sample = firstbitlow(s.samples);
-                sourceOf(g.views[view], f.at, over, layer, near, true).read<kind == GLASS, true>(int3(clamp(on, int2(0), int2(g.p->size) - 1), 0), sample, c, d);
-                moved = moved || any(abs(f.at - x) > kStill);
-            } else {
-                if (kTwoLights || kind == GLASS) c.xyz = float3(g.tables[0], g.tables[1], g.tables[2]);
-                if (over == Over.Found) {
-                    c = layer.through * c + layer.ow;
-                    d = layer.through * d + layer.s;
-                }
-                const Shown s = shownAt<0>(r, q, int2(floor(x)));
-                moved = moved || (s.set != kNothing && (s.samples >> j & 1u) != 0u);
-            }
-            gather(sum.at[j], placeFrom(c, d, through, kind == GLASS), share / float(n));
-        }
-    }
+    float4 c;
+    float3 d;
+    backgroundLight<kind == GLASS>(over, layer, c, d);
+    gather(sum.every, placeFrom(c, d, through, kind == GLASS), share);
     return true;
 }
