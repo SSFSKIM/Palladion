@@ -99,6 +99,9 @@ Varies::Varies(const EvalImpl& e, bool every_step, const Carry* carry, std::int6
     for (std::size_t k = 0; k < eval::kPropertyCount; ++k) {
       if (!p.base[k].time) continue;
       bool time = true;
+      // A view at a stated second stands among what may change all the same: its picture is another under another shutter.
+      const bool stated = p.footage && p.footage->view && !p.footage->own_clock && k == std::size_t(P::SampleTime);
+      if (stated) time = false;
       if (node && node->properties())
         for (const S::Property* prop : *node->properties())
           if (std::size_t(prop->id()) == k)
@@ -112,6 +115,7 @@ Varies::Varies(const EvalImpl& e, bool every_step, const Carry* carry, std::int6
           for (const Change& c : view->scene->impl().varies->changes()) moves.push_back({c.first, c.last});
         if (!p.footage->view || view == views.end() || !view->scene->impl().varies->always()) keep(i * eval::kPropertyCount + k, moves);
       }
+      if (stated && !std::exchange(time, true)) keep(i * eval::kPropertyCount + k, {});
       base_time_[i * eval::kPropertyCount + k] = time;
     }
     if (p.source_timed() || (p.surface && p.surface_time)) {

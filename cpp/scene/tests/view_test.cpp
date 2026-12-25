@@ -123,6 +123,20 @@ TEST(SceneView, AStatedTimeShowsAnotherMomentOfTheScene) {
   EXPECT_TRUE(o->holds_between(0, 3, {}));
 }
 
+TEST(SceneView, AStatedTimeUnderAnotherShutterIsAnotherPicture) {
+  Scene2 s({}, false);
+  s.s.base(s.view, P::SampleTime, constant({6. / 60}));
+  const auto o = s.open();
+  ASSERT_TRUE(o);
+  ir::Diagnostics d;
+  Worker w(o);
+  const eval::Shutter blurred{.steps = 8};
+  const auto sharp = w.describe(0, {}, d), then = w.describe(0, blurred, d);
+  ASSERT_TRUE(sharp && then);
+  EXPECT_NE(view_in(sharp)->frame->digest, view_in(then)->frame->digest);
+  EXPECT_EQ(then->digest, w.describe_oracle(0, blurred)->digest);
+}
+
 TEST(SceneView, TwoThatWouldShowEachOtherAreLeftOutOfEachOther) {
   Scene2 s({}, false);
   const auto second = s.s.view(S::ViewT{});
