@@ -405,7 +405,7 @@ const std::map<std::string, std::string>& may_leave_out() {
       {"curve-in-space", "lines in the world that face the viewer"},
       {"surface-lines", "surfaces with lines of constant u and v"},
       {"frame-effect", "shaders over the whole frame"},
-      {"finish", "the bloom, halation, grade, grain and exposure of the whole picture"},
+      {"finish", "the bloom, halation, veil, grade, grain and exposure of the whole picture"},
       {"air", "light and mist in the air"},
   };
   return kinds;
