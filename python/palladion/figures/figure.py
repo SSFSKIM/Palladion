@@ -1015,6 +1015,43 @@ def shifts(t, figure):
         ("face", ("number", n)): a * looks.sway(t, seed + 17 + k, .7) for k, (n, a) in enumerate((("browInnerLiftLeft", .07), ("browInnerLiftRight", .06), ("browOuterUpLeft", .04), ("mouthPressLeft", .05))) if not figure._controls.lacks(n)}
 
 
+def speaks(told: dict, line: Mapping, seen, said) -> None:
+    """Puts what a spoken line has of a figure over what its poses say, in `told`: `line`, the channels of a `speech.Spoken`; `seen`, the figure's own unrest,
+    which gives way to it; `said`, the shapes of its mouth by their names. A mouth that a pose has open is the line's while it speaks, one that smiles goes on smiling."""
+    talk, calm = line.get("talk", 0.0), line.get("calm", 0.0)
+    if "talk" in line:
+        for c in [c for c in told if c[0] == "mouth" and isinstance(c[1], tuple) and c[1][0] == "drawing"]:
+            told[c] = told[c] * (1 - (.9 if said[c[1][1]].get("jawOpen", 0) > .1 else .25) * talk)
+        if (c := ("face", ("number", "jawOpen"))) in told:
+            told[c] = told[c] * (1 - .8 * talk)
+    if "calm" in line:
+        for c in seen:
+            told[c] = told[c] * (1 - .55 * calm)
+    for name, v in line.items():
+        if name in ("talk", "calm", "lids"):
+            continue
+        if name == "blink":
+            c = ("face", ("number", "blink"))
+            told[c] = numpy.maximum(told.get(c, 0.0), v)
+            continue
+        if name == "brow":
+            for n, share in (("browInnerLift", .8), ("browOuterUp", 1.0)):
+                for s in ("Left", "Right"):
+                    c = ("face", ("number", n + s))
+                    told[c] = told.get(c, 0.0) + share * v
+            continue
+        c = {"breath": ("face", ("number", "breath")), "turn": ("gaze", ("sway", 0)), "nod": ("gaze", ("sway", 1)), "tilt": ("gaze", ("sway", 2))}.get(name, ("mouth", ("says", name)))
+        told[c] = told.get(c, 0.0) + v
+
+
+def spoken(figure: "Figure", line, *, push: float = 1.0, beats: float = 1.0, english: bool | None = None, hears: bool = False):
+    """What a voice of the scene has of a figure that says it, or hears it (`rig.speech.Spoken`)."""
+    from palladion.narration import sounds
+    from palladion.rig.speech import Spoken
+
+    return Spoken(sounds.of(line, english=english), line.text.split(), figure._controls.shapes["mouth"], figure.seed, push=push, beats=beats, hears=hears)
+
+
 def darts(seed, seconds):
     """When eyes that rest on something jump by half a degree, every second or so, and to where."""
     rng, at, out = numpy.random.default_rng(seed + 7), 0.0, []
@@ -1048,10 +1085,12 @@ class Acting:
 
     A change takes no longer than `within` (seconds, or a dict by part), and until then she holds still; a moment that is a pair, `(5.2, 6.4)`,
     says when a change begins and when it is there. `overlap`: how much later than the eyes each part comes. `blinks`: moments at which she
-    blinks; `alive` (0 to 1): breath, blinks of her own, and the small unrest of eyes, head and body; `blinking` 0: without those blinks."""
+    blinks; `alive` (0 to 1): breath, blinks of her own, and the small unrest of eyes, head and body; `blinking` 0: without those blinks. `says`, `hears`: a voice of the scene that it says or
+    hears from the act's start, or several by when each begins, `says={.5: line}`, as `P.Says` and `P.Hears` play them."""
 
-    def __init__(self, figure: Figure, poses: Mapping, *, within=None, overlap=None, push: float = 0.0, blinks=(), alive: float = 1.0, blinking: float = 1.0, seconds: float | None = None):
+    def __init__(self, figure: Figure, poses: Mapping, *, within=None, overlap=None, push: float = 0.0, blinks=(), alive: float = 1.0, blinking: float = 1.0, seconds: float | None = None, says=None, hears=None):
         self.figure, self.alive = figure, float(alive)
+        self.lines = [(at, spoken(figure, line, hears=which)) for lines, which in ((says, False), (hears, True)) if lines is not None for at, line in (lines.items() if isinstance(lines, Mapping) else ((0.0, lines),))]
         c, keys, begins, gazes = figure._controls, {}, {}, []
         for at, p in poses.items():
             start, t = at if isinstance(at, tuple) else (None, at)
@@ -1064,7 +1103,7 @@ class Acting:
             keys[float(t)] = Pose(says, c)
             if start is not None:
                 begins[float(t)] = float(start)
-        self.seconds = float(seconds if seconds is not None else max(keys) + .6)
+        self.seconds = float(seconds if seconds is not None else max([max(keys, default=0.0) + .6, *(at + L.long + .4 for at, L in self.lines)]))
         self.ways = figure.ways(keys, figure.stands, within=within, overlap=overlap, push=push, begins=begins)
         gazes.sort(key=lambda g: g[0])
         self.gaze = Gazes(gazes if gazes and gazes[0][0] <= 0 else [(0.0, (None, 0.0, True)), *gazes])
@@ -1072,6 +1111,7 @@ class Acting:
         self.moving = [g for g in dict.fromkeys([*(g for _, (g, _, _) in self.gaze.looks), *(w[1] for _, w in self.ways if isinstance(w, tuple) and w[0] == "on")]) if g is not None and callable(g.at)]
         self.gaze.measured(figure, self.values(np.array([max(s, 0.0) for s, _ in self.gaze.looks])))
         turns = [L.begins for L in self.gaze.timed[1:] if L.deep > .3]
+        self._told = set(blinks)
         self.blinks = sorted([*blinks, *(looks.blinks(figure.seed, self.seconds + 1, self.alive, (*blinks, *turns)) if blinking > .5 else ())])
         self._darts = darts(figure.seed, self.seconds + 1) if self.alive else ()
 
@@ -1095,8 +1135,9 @@ class Acting:
         values, seed = self.values(t) | self.gaze.values(t), self.figure.seed
         b, w = ("face", ("number", "blink")), ("face", ("number", "breath"))
         down = values.get(b, 0.0) + 0.0 * t
+        own = [1.0 - L.at(t - at).get("lids", 0.0) for at, L in self.lines]
         for at in self.blinks:
-            down = np.maximum(down, looks.blink(t, at))
+            down = np.maximum(down, looks.blink(t, at) * (1.0 if at in self._told else math.prod(own)))
         values[b] = down
         if self.alive:
             values[w] = values.get(w, 0.0) + self.alive * breathes(t, seed)
@@ -1104,6 +1145,8 @@ class Acting:
             for c, v in shifts(t, self.figure).items():
                 values[c] = values.get(c, 0.0) + self.alive * v
             values |= {("gaze", ("dart", i)): self.alive * v for i, v in enumerate(darting(self._darts, t))}
+        for at, line in self.lines:
+            speaks(values, line.at(t - at), [("gaze", ("sway", k)) for k in range(3)] + list(shifts(t, self.figure)) if self.alive else (), self.figure._controls.shapes["mouth"])
         return values
 
     def said(self, t):

@@ -1,0 +1,388 @@
+"""The sounds of a spoken line, each with when it is said: what a mouth goes by (`rig.speech`).
+
+A narration's lock entry has its words' times, and beside it the provider's own reply has the times of its letters. A word's sounds come from a
+pronouncing dictionary (English, `words/`), from its spelling where that says them (Hangul, kana, and the languages that are written as they
+are spoken), or from the usual ways of English spelling for a name that no dictionary has. Letters and sounds of a word are then laid beside each
+other, and each sound lasts as long as its letters do.
+
+Sounds have the dictionary's names (ARPABET: `AA` as in "father", `IY` as in "see"), whatever the language; `UE` is the vowel that English lacks, said
+with the tongue of "see" and the lips of "too". A diphthong is its two vowels. `-` is silence.
+"""
+
+from __future__ import annotations
+
+import functools
+import gzip
+import json
+import struct
+import unicodedata
+from dataclasses import dataclass, replace
+from pathlib import Path
+from typing import Sequence
+
+import numpy as np
+
+FLICKS = 705_600_000
+
+VOWELS = ("AA", "AE", "AH", "AO", "EH", "ER", "IH", "IY", "UH", "UW", "UE", "EY", "OW")
+#: Vowels that end on another than they begin with, and how much of the time the first one has.
+GLIDES = {"AW": ("AA", "UW", .55), "AY": ("AA", "IY", .55), "OY": ("AO", "IY", .5), "EY": ("EH", "IY", .5), "OW": ("AO", "UW", .5)}
+#: How long a sound is beside others where only its word's time is known.
+LONG = {**dict.fromkeys(VOWELS, 1.3), **dict.fromkeys(GLIDES, 1.7), "AH": 1.0, "IH": 1.0, "S": 1.1, "SH": 1.1, "F": 1.0, "HH": .6, "T": .7, "D": .6, "DH": .5, "L": .7, "R": .7, "Y": .5, "W": .7}
+
+
+@dataclass(frozen=True)
+class Sound:
+    """A sound and its time, in seconds from the voice's first sample. `stress`: 1 for the vowel that its word leans on, 2 for one that it leans
+    on less, else 0. `loud`: 0 to 1 and a little more, 1 as this voice is where it leans on a word. `word`: its word's place in the line, -1 for silence."""
+
+    name: str
+    start: float
+    end: float
+    stress: int = 0
+    word: int = -1
+    loud: float = 1.0
+
+    @property
+    def vowel(self) -> bool:
+        return self.name in VOWELS
+
+
+# -- what a word sounds like --------------------------------------------------------------------------------------------------------------------
+@functools.lru_cache(None)
+def _dictionary() -> bytes:
+    return gzip.decompress((Path(__file__).parent / "words" / "en.txt.gz").read_bytes())
+
+
+@functools.lru_cache(4096)
+def _known(word: str) -> tuple[str, ...] | None:
+    book = _dictionary()
+    i = book.find(b"\n" + word.encode() + b" ")
+    return None if i < 0 else tuple(book[i + 1:book.index(b"\n", i + 1)].decode().split()[1:])
+
+
+#: The usual sounds of English letters, the longest that fits first. `V` in a key: a vowel must follow, `$`: the word ends there.
+_SPELLED = {
+    "tion$": "SH AH N", "sion$": "ZH AH N", "ious$": "IY AH S", "eigh": "EY", "ough": "AO", "augh": "AO", "tch": "CH", "igh": "AY", "sch": "S K", "dge": "JH", "qu": "K W",
+    "ch": "CH", "sh": "SH", "th": "TH", "ph": "F", "wh": "W", "ck": "K", "ng": "NG", "kn": "N", "wr": "R", "gh": "G", "ce$": "S", "ge$": "JH", "le$": "AH L",
+    "ee": "IY", "ea": "IY", "oo": "UW", "ou": "AW", "ow": "OW", "oi": "OY", "oy": "OY", "ai": "EY", "ay": "EY", "au": "AO", "aw": "AO", "ie": "IY", "ei": "IY", "ey$": "IY",
+    "oa": "OW", "ue": "UW", "ew": "UW", "ar": "AA R", "er": "ER", "ir": "ER", "ur": "ER", "or": "AO R",
+    "a$": "AH", "e$": "", "i$": "IY", "o$": "OW", "u$": "UW", "y$": "IY",
+    "ci": "S IH", "ce": "S EH", "cy": "S IY", "x": "K S", "yV": "Y", "y": "IH", "a": "AE", "e": "EH", "i": "IH", "o": "AA", "u": "AH",
+    "b": "B", "c": "K", "d": "D", "f": "F", "g": "G", "h": "HH", "j": "JH", "k": "K", "l": "L", "m": "M", "n": "N", "p": "P", "q": "K", "r": "R", "s": "S", "t": "T", "v": "V", "w": "W", "z": "Z",
+}
+#: Letters of the languages that are written much as they are spoken, for a line that isn't English.
+_AS_WRITTEN = {
+    "sch": "SH", "tsch": "CH", "ch": "CH", "sh": "SH", "ll": "L", "ñ": "N Y", "gn": "N Y", "qu": "K", "ph": "F", "th": "T", "ß": "S", "ç": "S", "ou": "UW", "eau": "AO", "au": "AW",
+    "eu": "OY", "ei": "AY", "ai": "AY", "oi": "OY", "ie": "IY", "ü": "UE", "ö": "ER", "ä": "EH", "ø": "ER", "å": "AO", "œ": "ER", "æ": "EH",
+    "a": "AA", "e": "EH", "i": "IY", "o": "AO", "u": "UW", "y": "IY", "b": "B", "c": "K", "d": "D", "f": "F", "g": "G", "h": "HH", "j": "Y", "k": "K", "l": "L", "m": "M", "n": "N",
+    "p": "P", "q": "K", "r": "R", "s": "S", "t": "T", "v": "V", "w": "V", "x": "K S", "z": "Z",
+}
+_NAMES = {"a": "EY", "b": "B IY", "c": "S IY", "d": "D IY", "e": "IY", "f": "EH F", "g": "JH IY", "h": "EY CH", "i": "AY", "j": "JH EY", "k": "K EY", "l": "EH L", "m": "EH M", "n": "EH N",
+          "o": "OW", "p": "P IY", "q": "K Y UW", "r": "AA R", "s": "EH S", "t": "T IY", "u": "Y UW", "v": "V IY", "w": "D AH B AH L Y UW", "x": "EH K S", "y": "W AY", "z": "Z IY",
+          "0": "Z IH R OW", "1": "W AH N", "2": "T UW", "3": "TH R IY", "4": "F AO R", "5": "F AY V", "6": "S IH K S", "7": "S EH V AH N", "8": "EY T", "9": "N AY N"}
+_LEADS = "K,K,N,T,T,L,M,P,P,S,S,,CH,CH,CH,K,T,P,HH".split(",")
+_MIDDLES = "AA,EH,Y AA,Y EH,AO,EH,Y AO,Y EH,OW,W AA,W EH,W EH,Y OW,UW,W AO,W EH,UE,Y UW,IH,IH IY,IY".split(",")
+_TAILS = ",K,K,K,N,N,N,T,L,K,M,L,L,T,P,L,M,P,P,T,T,NG,T,T,K,T,P,T".split(",")
+_KANA = {"a": "あア", "i": "いイ", "u": "うウ", "e": "えエ", "o": "おオ", "ka": "かカ", "ki": "きキ", "ku": "くク", "ke": "けケ", "ko": "こコ", "sa": "さサ", "si": "しシ", "su": "すス", "se": "せセ", "so": "そソ",
+         "ta": "たタ", "ci": "ちチ", "tu": "つツ", "te": "てテ", "to": "とト", "na": "なナ", "ni": "にニ", "nu": "ぬヌ", "ne": "ねネ", "no": "のノ", "ha": "はハ", "hi": "ひヒ", "fu": "ふフ", "he": "へヘ", "ho": "ほホ",
+         "ma": "まマ", "mi": "みミ", "mu": "むム", "me": "めメ", "mo": "もモ", "ya": "やヤ", "yu": "ゆユ", "yo": "よヨ", "ra": "らラ", "ri": "りリ", "ru": "るル", "re": "れレ", "ro": "ろロ", "wa": "わワ", "o ": "をヲ", "n": "んン"}
+_JP = {"k": "K", "s": "S", "c": "CH", "t": "T", "n": "N", "h": "HH", "f": "HH", "m": "M", "y": "Y", "r": "L", "w": "W", "g": "G", "z": "Z", "d": "D", "b": "B", "p": "P", "a": "AA", "i": "IY", "u": "UW", "e": "EH", "o": "AO"}
+_KANA = {c: [_JP[x] for x in k.strip()] for k, cs in _KANA.items() for c in cs}
+_SMALL = {"ゃ": "AA", "ャ": "AA", "ゅ": "UW", "ュ": "UW", "ょ": "AO", "ョ": "AO", "ぁ": "AA", "ァ": "AA", "ぃ": "IY", "ィ": "IY", "ぅ": "UW", "ゥ": "UW", "ぇ": "EH", "ェ": "EH", "ぉ": "AO", "ォ": "AO"}
+
+
+def _spelled(word: str, table: dict) -> list[tuple[str, int, int]]:
+    """A word's sounds by its letters, each with the letters that say it: `(sound, first, after the last)`."""
+    out, i = [], 0
+    long = max(len(k.rstrip("$V")) for k in table)
+    while i < len(word):
+        for n in range(min(long, len(word) - i), 0, -1):
+            part, ends = word[i:i + n], i + n == len(word)
+            after = word[i + n:i + n + 1]
+            key = next((k for k in (part + "$" * ends, part + "V" * (after in "aeiou" and after != ""), part) if k in table), None)
+            if key is not None:
+                said = table[key].split()
+                if table is _SPELLED and n == 1 and part in "aeiou" and len(word) - i == 3 and word[-1] == "e" and after not in "aeiouyrxw" and i:  # "Kade", "Rone"
+                    said = [{"a": "EY", "e": "IY", "i": "AY", "o": "OW", "u": "UW"}[part]]
+                out += [(s, i, i + n) for s in said]
+                i += n
+                if i < len(word) and word[i] == word[i - 1] and word[i] not in "aeiou":  # a double letter is one sound
+                    i += 1
+                break
+        else:
+            i += 1
+    return out
+
+
+def _syllables(word: str) -> list[tuple[str, int, int]] | None:
+    """The sounds of what is written by syllables, or None of another word."""
+    out = []
+    for i, c in enumerate(word):
+        n = ord(c) - 0xAC00
+        base = unicodedata.normalize("NFD", c)
+        if 0 <= n < 11172:
+            out += [(s, i, i + 1) for part in (_LEADS[n // 588], _MIDDLES[n % 588 // 28], _TAILS[n % 28]) for s in part.split()]
+        elif base[0] in _KANA:
+            said = list(_KANA[base[0]])
+            if len(base) > 1 and len(said) > 1:
+                said[0] = "P" if base[1] == "゚" else {"K": "G", "S": "Z", "CH": "JH", "T": "D", "HH": "B"}.get(said[0], said[0])
+            out += [(s, i, i + 1) for s in said]
+        elif c in _SMALL:
+            if out and out[-1][0] == "IY":
+                out.pop()
+            out.append((_SMALL[c], i, i + 1))
+        elif c in "ーっッ":
+            if out and c == "ー":
+                out.append((out[-1][0], i, i + 1))
+        elif "CJK" in unicodedata.name(c, ""):  # its reading isn't in it: a mouth that opens and shuts once
+            out += [("HH", i, i + 1), ("AH", i, i + 1)]
+        elif not c.isalnum():
+            continue
+        else:
+            return None
+    return out
+
+
+_BY = {"B": "b", "CH": "ct", "D": "d", "DH": "t", "F": "fpg", "G": "gx", "HH": "hwj", "JH": "jgd", "K": "ckqxg", "L": "l", "M": "m", "N": "nkg", "NG": "n", "P": "p", "R": "r", "S": "scxz", "SH": "sctx", "T": "td",
+       "TH": "t", "V": "vf", "W": "wuo", "Y": "yuije", "Z": "zsx", "ZH": "sgzj", "AA": "aoe", "AE": "a", "AH": "aueoi", "AO": "oau", "AW": "oa", "AY": "iyae", "EH": "eaiu", "ER": "eiuoa", "EY": "aei", "IH": "ieyua", "IY": "eiya",
+       "OW": "oae", "OY": "o", "UH": "uo", "UW": "uoew"}
+
+
+def _laid(word: str, said: Sequence[str]) -> list[tuple[str, int, int]]:
+    """The sounds of a dictionary beside the letters of the word: `(sound, first, after the last)`. Letters that say nothing go with the sound
+    before them, and a sound that no letter says shares one."""
+    n, m = len(word), len(said)
+    cost = [[0.0] * (m + 1) for _ in range(n + 1)]
+    came = [[None] * (m + 1) for _ in range(n + 1)]
+    for i in range(n + 1):
+        for j in range(m + 1):
+            ways = []
+            if i and j:
+                may = _BY.get(said[j - 1].rstrip("012"), "")
+                k = may.find(word[i - 1])
+                ways.append((cost[i - 1][j - 1] + (.03 * k if k >= 0 else .9 if (word[i - 1] in "aeiouy") == (said[j - 1][0] in "AEIOU") else 2.0), "both"))
+            if i:
+                ways.append((cost[i - 1][j] + (.3 if i > 1 and word[i - 1] == word[i - 2] else .4 if word[i - 1] in "aeiouyhgw'" else .6), "letter"))
+            if j:
+                ways.append((cost[i][j - 1] + .7, "sound"))
+            if ways:
+                cost[i][j], came[i][j] = min(ways, key=lambda w: w[0])
+    owner, own, i, j = [None] * n, [None] * m, n, m
+    while i or j:
+        how = came[i][j]
+        if how == "both":
+            owner[i - 1], own[j - 1] = j - 1, i - 1
+        i, j = i - (how != "sound"), j - (how != "letter")
+    last = next((o for o in owner if o is not None), 0)
+    for k in range(n):
+        last = owner[k] = last if owner[k] is None else owner[k]
+    out = []
+    for j, s in enumerate(said):
+        mine = [k for k in range(n) if owner[k] == j]
+        if own[j] is None:  # it shares the letter of the sound before it, or of the one after it
+            near = next((own[k] for k in range(j - 1, -1, -1) if own[k] is not None), None)
+            mine = [near if near is not None else next((own[k] for k in range(j, m) if own[k] is not None), 0)]
+        out.append((s, min(mine), max(mine) + 1))
+    return out
+
+
+def said(word: str, *, english: bool = True) -> list[tuple[str, int, int]]:
+    """What a word, of letters and what stands among them, sounds like: `(sound, the first of its letters, after the last)`, a vowel that the word leans on
+    with a 1 or a 2 after its name."""
+    low = "".join(c if len(c.lower()) != 1 else c.lower() for c in word)
+    if (got := _syllables(low)) is not None:
+        return got
+    out, i = [], 0
+    while i < len(low):
+        if not low[i].isalnum():
+            i += 1
+            continue
+        j = i
+        while j < len(low) and (low[j].isalnum() or low[j] in "'’" and j + 1 < len(low) and low[j + 1].isalpha()):
+            j += 1
+        part = low[i:j].replace("’", "'")
+        out += [(s, i + a, i + b) for s, a, b in _one(part, english)]
+        i = j
+    return out
+
+
+@functools.lru_cache(4096)
+def _one(part: str, english: bool) -> tuple:
+    if any(c.isdigit() for c in part):
+        return tuple((s, k, k + 1) for k, c in enumerate(part) for s in _NAMES.get(c, "").split())
+    if not english:
+        return tuple(_spelled(part, _AS_WRITTEN))
+    plain = "".join(c for c in unicodedata.normalize("NFKD", part) if not unicodedata.combining(c))
+    if (got := _known(plain)) is not None:
+        return tuple(_laid(part, got) if len(part) == len(plain) else [(s, 0, len(part)) for s in got])
+    for tail, more in (("'s", "Z"), ("s'", "Z"), ("s", "Z"), ("es", "IH0 Z"), ("ed", "D"), ("ing", "IH0 NG"), ("er", "ER0"), ("ly", "L IY0")):
+        if plain.endswith(tail) and len(plain) > len(tail) + 2 and (got := _known(plain[:-len(tail)]) or tail in ("ed", "ing", "er") and _known(plain[:-len(tail)] + "e")):
+            return tuple(_laid(part, (*got, *more.split()))) if len(part) == len(plain) else tuple((s, 0, len(part)) for s in (*got, *more.split()))
+    if len(plain) == 1 or not any(c in "aeiouy" for c in plain):  # "TV"
+        return tuple((s, k, k + 1) for k, c in enumerate(part) for s in _NAMES.get(c, "").split())
+    out = _spelled(plain, _SPELLED)
+    lean = next((k for k, (s, _, _) in enumerate(out) if s in VOWELS or s in GLIDES), None)  # most names lean on their first vowel
+    return tuple((s + ("1" if k == lean else ""), min(a, len(part) - 1), min(b, len(part))) for k, (s, a, b) in enumerate(out))
+
+
+def is_english(text: str) -> bool:
+    """Whether most of a text's words are in the dictionary."""
+    words = [w for w in ("".join(c for c in t.lower() if c.isalpha() or c in "'’") for t in text.split()) if w and w[0].isascii()]
+    return not words or 2 * sum(_known(w.replace("’", "'")) is not None and (len(w) > 1 or w in "ai") for w in words) > len(words)
+
+
+# -- when --------------------------------------------------------------------------------------------------------------------------------------
+def spoken(words: Sequence[dict], letters: Sequence[tuple[float, float]] | None = None, *, english: bool | None = None, until: float | None = None) -> list[Sound]:
+    """The sounds of a line from its words, as a lock entry has them (`c0`, `t0`, `t1`, `w`; flicks), with each letter's start and end in seconds if they are
+    known; silence between them. `english`: whether to look words up; else as the text seems to be."""
+    if english is None:
+        english = is_english(" ".join(w["w"] for w in words))
+    out: list[Sound] = []
+    for k, w in enumerate(words):
+        t0, t1 = w["t0"] / FLICKS, w["t1"] / FLICKS
+        sounds = said(w["w"], english=english)
+        if not sounds or t1 <= t0:
+            continue
+        if letters is not None:
+            spans = _timed(w["w"], w["c0"], sounds, letters)
+        else:
+            long = [LONG.get(s.rstrip("012"), .9) * (1.3 if s.endswith("1") else 1.0) for s, _, _ in sounds]
+            edges = [t0 + (t1 - t0) * sum(long[:i]) / sum(long) for i in range(len(long) + 1)]
+            spans = list(zip(edges, edges[1:]))
+        for (s, _, _), (a, b) in zip(sounds, spans):
+            name, stress = s.rstrip("012"), int(s[-1]) if s[-1] in "012" else 0
+            if name in GLIDES:
+                first, then, part = GLIDES[name]
+                out += [Sound(first, a, a + part * (b - a), stress, k), Sound(then, a + part * (b - a), b, 0, k)]
+            else:
+                out.append(Sound(name, a, b, stress, k))
+    return _silences(out, until)
+
+
+def _timed(word: str, first: int, sounds, letters) -> list[tuple[float, float]]:
+    """Each sound from its first letter's start to its last one's end; sounds of the same letters have a part each."""
+    out, i = [], 0
+    while i < len(sounds):
+        j = i
+        while j < len(sounds) and sounds[j][1:] == sounds[i][1:]:
+            j += 1
+        a, b = letters[first + sounds[i][1]][0], letters[first + sounds[i][2] - 1][1]
+        b = max(b, a + .01)
+        long = [LONG.get(s.rstrip("012"), .9) for s, _, _ in sounds[i:j]]
+        out += [(a + (b - a) * sum(long[:k]) / sum(long), a + (b - a) * sum(long[:k + 1]) / sum(long)) for k in range(j - i)]
+        i = j
+    for k in range(1, len(out)):  # none begins before the one before it has, whatever the letters say
+        a = max(out[k][0], out[k - 1][0] + .01)
+        out[k - 1] = (out[k - 1][0], min(out[k - 1][1], max(a, out[k - 1][0] + .01)))
+        out[k] = (a, max(out[k][1], a + .01))
+    return out
+
+
+def _silences(sounds: list[Sound], until: float | None) -> list[Sound]:
+    """With what lies between: a gap too short to be heard belongs to the sound before it."""
+    out, at = [], 0.0
+    for s in sounds:
+        if s.start - at > .06:
+            out.append(Sound("-", at, s.start, loud=0.0))
+        elif out and s.start > at:
+            out[-1] = replace(out[-1], end=s.start)
+        out.append(s)
+        at = s.end
+    if until is not None and until - at > .02:
+        out.append(Sound("-", at, until, loud=0.0))
+    return out
+
+
+# -- how loud --------------------------------------------------------------------------------------------------------------------------------------
+RATE = 100  # times a second
+
+
+def loudness(pcm: bytes, rate: int, channels: int = 1):
+    """How loud a voice is, `RATE` times a second, against how loud it is where it is loud: about 1 there, near 0 in silence. None of silence throughout."""
+    x = np.frombuffer(pcm, "<i2").astype(np.float32).reshape(-1, channels).mean(1) / 32768
+    if not len(x) or not np.any(np.abs(x) > 1e-4):
+        return None
+    step, wide = rate / RATE, int(.03 * rate)
+    total = np.concatenate([[0.0], np.cumsum(x.astype(np.float64) ** 2)])
+    at = (np.arange(int(len(x) / step) + 1) * step).astype(int)
+    a, b = np.clip(at - wide // 2, 0, len(x)), np.clip(at + wide // 2, 0, len(x))
+    power = (total[b] - total[a]) / np.maximum(b - a, 1)
+    level = 10 * np.log10(np.maximum(power, 1e-9))
+    top = np.percentile(level[level > level.max() - 30], 85)
+    return np.clip(1 + (level - top) / 24, 0.0, 1.3)
+
+
+def heard(sounds: list[Sound], level) -> list[Sound]:
+    """The sounds with how loud each is in the voice, and those that shut the lips at the moment in which it is quietest near where they are said to be:
+    letters' times are right to some hundredths of a second, and a mouth that is shut a frame too late is seen."""
+    if level is None:
+        return [replace(s, loud=0.0 if s.name == "-" else 1.0 if s.stress == 1 else .8) for s in sounds]
+    out = list(sounds)
+    for i, s in enumerate(out):
+        if s.name in ("P", "B", "M") and 0 < i:
+            a, b = int((s.start - .05) * RATE), int(s.end * RATE) + 1
+            a = max(a, int((out[i - 1].start + .02) * RATE), 0)
+            part = level[a:b]
+            if s.name != "M" and len(part) > 2:  # its closure: the quietest three in a row
+                k = a + int(np.argmin(np.convolve(part, np.ones(3), "valid")))
+                start, end = k / RATE - .005, max(k / RATE + .03, min(s.end, k / RATE + .06))
+                if start > out[i - 1].start + .015 and (i + 1 == len(out) or end < out[i + 1].end - .015):
+                    out[i - 1] = replace(out[i - 1], end=start)
+                    out[i] = replace(s, start=start, end=end)
+                    if i + 1 < len(out):
+                        out[i + 1] = replace(out[i + 1], start=end)
+
+    def at(s):
+        part = level[int(s.start * RATE):max(int(s.end * RATE), int(s.start * RATE) + 1)]
+        return float(part.max()) if len(part) else 0.0
+
+    return [replace(s, loud=0.0 if s.name == "-" else at(s)) for s in out]
+
+
+# -- of a narration ---------------------------------------------------------------------------------------------------------------------------------
+def of(narration, *, english: bool | None = None) -> list[Sound]:
+    """The sounds of a narration, by its letters' times where the store has them, and by its audio."""
+    from palladion.narration.narration import SPEECH_DURATION
+
+    entry = narration.entry
+    if entry is None:
+        narration.duration_flicks  # raises, and says what to do
+        raise AssertionError(SPEECH_DURATION)
+    speech, store = entry["speech"], narration.scene.blob_store
+    until = entry["media"]["duration_flicks"] / FLICKS
+    letters = None
+    if blob := speech.get("alignment_blob"):
+        letters = _letters(_read(store, blob), narration.text)
+    wav = _read(store, entry["blob"])
+    level = None
+    if wav is not None and len(wav) > 44:
+        channels, rate = struct.unpack("<HI", wav[22:28])
+        level = loudness(wav[44:], rate, channels)
+    return heard(spoken(speech["words"], letters, english=english, until=until), level)
+
+
+def _read(store, blob: str) -> bytes | None:
+    try:
+        return Path(store.path(blob)).read_bytes()
+    except (OSError, KeyError, AttributeError):
+        return None
+
+
+def _letters(reply: bytes | None, text: str) -> list[tuple[float, float]] | None:
+    """Each letter's start and end from a provider's reply, if it has them for this text."""
+    try:
+        al = json.loads(reply)
+        al = al.get("alignment", al)
+        ends = al["character_end_times_seconds"]
+        starts = al["character_start_times_seconds"]
+        if "".join(al["characters"]) != text or not len(starts) == len(ends) == len(text):
+            return None
+        if any(e < s for s, e in zip(starts, ends)):  # an item of the provider's history has how long each letter is
+            ends = [s + e for s, e in zip(starts, ends)]
+        return [(float(a), float(b)) for a, b in zip(starts, ends)]
+    except (TypeError, ValueError, KeyError, AttributeError):
+        return None
+
+
+__all__ = ["Sound", "said", "spoken", "heard", "loudness", "of", "is_english"]

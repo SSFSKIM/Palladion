@@ -50,6 +50,14 @@ MOUTHS: dict[str, dict] = {
     "snarl": {"noseSneer": 1.0, "mouthUpperUp": 1.0, "mouthLowerDown": .8, "mouthStretch": .4, "jawOpen": .05},
     "oh": {"jawOpen": .45, "mouthFunnel": .9}, "wail": {"jawOpen": .45, "mouthFrown": .9, "mouthStretch": .8, "mouthLowerDown": .5, "mouthUpperUp": .3},
     "yawn": {"jawOpen": 1.0, "mouthFunnel": .5, "mouthUpperUp": .2},
+    # As it says a sound: what a spoken line is made of (`rig.speech`).
+    "ah": {"jawOpen": .60, "mouthLowerDown": .25, "mouthUpperUp": .15}, "eh": {"jawOpen": .36, "mouthStretch": .35, "mouthLowerDown": .40, "mouthUpperUp": .30},
+    "uh": {"jawOpen": .30, "mouthLowerDown": .20, "mouthUpperUp": .10}, "ee": {"jawOpen": .10, "mouthStretch": .65, "mouthSmile": .12, "mouthLowerDown": .45, "mouthUpperUp": .35},
+    "aw": {"jawOpen": .46, "mouthFunnel": .75, "mouthNarrow": .15}, "oo": {"jawOpen": .12, "mouthPucker": .75, "mouthFunnel": .45}, "er": {"jawOpen": .18, "mouthFunnel": .45, "mouthNarrow": .30, "mouthLowerDown": .25},
+    "mm": {"mouthPress": .35, "mouthRollUpper": .30, "mouthRollLower": .35, "mouthClose": .12}, "ff": {"jawOpen": .06, "mouthRollLower": .85, "mouthUpperUp": .45},
+    "th": {"jawOpen": .14, "tongueOut": .35, "mouthLowerDown": .35, "mouthUpperUp": .25}, "ss": {"jawOpen": .05, "mouthStretch": .25, "mouthLowerDown": .50, "mouthUpperUp": .30},
+    "sh": {"jawOpen": .07, "mouthFunnel": .75, "mouthNarrow": .20, "mouthLowerDown": .30, "mouthUpperUp": .30}, "ll": {"jawOpen": .22, "mouthLowerDown": .30, "mouthUpperUp": .18},
+    "kk": {"jawOpen": .20, "mouthLowerDown": .22},
 }
 
 #: How a hand is held: the curl of each finger's three joints in radians, from the palm out, and how far the thumb lies across the palm and
@@ -392,6 +400,9 @@ def face_of(values: Mapping, controls: SolidControls) -> dict:
     for (part, what), v in values.items():
         if part == "face" and what[0] == "number" and (what[1] in _FACE or what[1] in controls.words):
             add(what[1], v)
+        elif part == "mouth" and what[0] == "says":  # what a line adds to it
+            for name in (what[1] + "Left", what[1] + "Right") if what[1] in SIDED else (what[1],):
+                add(name, v)
         elif part in ("mouth",) or part.split(" ")[-1] in ("eye", "brow"):
             side = part.split(" ")[0].title() if part != "mouth" else None
             for name, w in controls.shapes["mouth" if side is None else part.split(" ")[-1] + "s"][what[1]].items():

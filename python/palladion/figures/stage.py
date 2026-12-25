@@ -33,7 +33,7 @@ from palladion.timeline.stepped import Stepped
 
 from . import holding, record
 from . import turns as T
-from .figure import OVERLAP, WITHIN, Gazes, breathes, darting, darts, shifts, sways, turned, went
+from .figure import OVERLAP, WITHIN, Gazes, breathes, darting, darts, shifts, speaks, spoken, sways, turned, went
 from .figure import Figure as Plain
 from .words import Follows, Goal
 
@@ -165,7 +165,7 @@ class Figure(Posable, SpaceHandle):
     maker has it. `girl.sheet(path=...)` draws every word it knows, `girl.act(poses).strip(path=...)` an act before it is played."""
 
     _ACTS = {"overlap": OVERLAP, "push": 0.0, "within": WITHIN, "blinks": ()}
-    _KEPT = (*Posable._KEPT, "alive", "blinking", "eye_light", "_parts", "_swings")
+    _KEPT = (*Posable._KEPT, "alive", "blinking", "eye_light", "_parts", "_swings", "_lines")
 
     def __init__(self, name: str, *, alive: float = 1.0, blinking: float = 1.0, eye_light: float = 1.0, levels: int | None = None, loose=None, key: str | None = None):
         F = self.plain = name if isinstance(name, Plain) else Plain(name)
@@ -189,6 +189,7 @@ class Figure(Posable, SpaceHandle):
         self.alive = self._own(ValueTracker(float(alive)))
         self.blinking = self._own(ValueTracker(float(blinking)))
         self.eye_light = self._own(ValueTracker(float(eye_light)))
+        self._lines = {}  # what spoken lines have of it, by whether it hears them and the channel's name (`rig.speech`)
         self.loose = {n: F.card.swings[n] for n in F.card.hangs} | self._springs(loose)
         self._swings = {(n, i, k): self._own(ValueTracker(0.0)) for n, how in self.loose.items() if how is not None for i in range(len(F.card.hangs[n]["bones"])) for k in range(4)}
         if "glint" in F.card.eyes:  # at hand when the scene is compiled
@@ -360,6 +361,21 @@ class Figure(Posable, SpaceHandle):
             if goal is not None:
                 says |= {("gaze", ("eyes", goal)): 1.0} | ({} if share is None else {("gaze", ("head", goal, share)): 1.0})
         return Pose(says | {c: w.values[-1] for c, w in steps.items()}, self._controls, self._itself)
+
+    # -- a line that it says or hears (`rig.speech`) --------------------------------------------
+    def _spoken(self, line, **how):
+        """What a voice's line has of it."""
+        return spoken(self.plain, line, **how)
+
+    def _speech(self, hears: bool, names) -> list:
+        """The values of a line's channels, one for each name."""
+        it = self._itself
+        for n in names:
+            if (hears, n) not in it._lines:
+                got = it._lines[hears, n] = it._own(ValueTracker(0.0))
+                got.node._called = repr(it), f"what it {'hears' if hears else 'says'}: {n}"
+                it._unsettled = True
+        return [it._lines[hears, n] for n in names]
 
     # -- an act of it ------------------------------------------------------------------------
     def _starts(self, poses) -> Pose:
@@ -728,14 +744,21 @@ class Figure(Posable, SpaceHandle):
             told.setdefault(_LIDS, 0.0)
         goals = {g: self._place(g, t) for g in dict.fromkeys(_goals(told)) if not isinstance(g.at, str)}
         alive = self.alive.node.read("value", 0)
+        lines = [{n: v.node.read("value", 0) for (h, n), v in self._lines.items() if h == hears} for hears in (False, True)]
         if _moves(self.alive) or fold(self.alive.node.base("value")[0]) != 0:
             b, w = ("face", ("number", "blink")), ("face", ("number", "breath"))
             own = _unrest(F.seed)
-            told[b] = np.maximum(told.get(b, 0.0), own[0] * np.minimum(20 * alive, 1.0) * self.blinking.node.read("value", 0))
+            told[b] = np.maximum(told.get(b, 0.0), own[0] * np.minimum(20 * alive, 1.0) * self.blinking.node.read("value", 0) * math.prod(1 - n["lids"] for n in lines if "lids" in n))
             told[w] = told.get(w, 0.0) + alive * breathes(t, F.seed)
             for c, v in shifts(t, F).items():
                 told[c] = told.get(c, 0.0) + alive * v
             told |= {("gaze", ("sway", k)): alive * v for k, v in enumerate(sways(t, F.seed))} | {("gaze", ("dart", k)): alive * v for k, v in enumerate(own[1:])}
+            own = [("gaze", ("sway", 0)), ("gaze", ("sway", 1)), ("gaze", ("sway", 2)), *shifts(t, F)]
+        else:
+            own = ()
+        for line in lines:
+            if line:
+                speaks(told, line, own, self._controls.shapes["mouth"])
         # The program knows a goal by its number, so that one made for a scene serves wherever its goals are.
         told |= self._swung()
         over = {g: Goal(_Numbered()) for g in goals}
