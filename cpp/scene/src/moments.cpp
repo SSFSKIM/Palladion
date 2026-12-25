@@ -527,7 +527,10 @@ std::shared_ptr<const FrameDescription> with_still_light(const FrameDescription&
     if (dark(is)) {
       for (const LampValue& v : value.values)
         if (v.strength >= is.strength && !dark(v)) is = v;
-      for (std::size_t k = 0; k < 3; ++k) is.place[12 + k] = float(is.place[12 + k] + (from.origin[k] - scene->origin[k]));
+      for (std::size_t k = 0; k < 3; ++k) {
+        const double by = from.origin[k] - scene->origin[k];
+        (lamp.kind == schema::LightKind::Ball ? is.at[k] : is.place[12 + k]) += float(by);
+      }
     } else if (!dark(a) && !dark(b)) {
       if (a.place != b.place) is.place = narrow(Between(wide(a.place), wide(b.place)).at(8));
       if (a.direction != b.direction) {
@@ -535,6 +538,8 @@ std::shared_ptr<const FrameDescription> with_still_light(const FrameDescription&
         if (const double length = std::hypot(sum[0], sum[1], sum[2]); length > 1e-3)
           for (std::size_t k = 0; k < 3; ++k) is.direction[k] = float(sum[k] / length);
       }
+      is.at = mix(a.at, b.at, .5);
+      is.radius = mix(a.radius, b.radius, .5), is.angle = mix(a.angle, b.angle, .5), is.softness = mix(a.softness, b.softness, .5);
     }
     Coloured light;
     for (std::size_t k = 0; k < *all; ++k) light.add(value.at(k).color, value.at(k).strength);
@@ -561,6 +566,22 @@ std::shared_ptr<const FrameDescription> with_still_light(const FrameDescription&
     is.lean = lean.mean(is.lean);
     return is;
   });
+  if (from.picture && (from.picture->value.values.size() > 1 || !scene->picture || scene->picture->value.values.size() > 1)) {
+    const auto there = [](const PictureValue& v) { return v.turn != std::array<float, 9>{}; };
+    const Within<PictureValue>& value = from.picture->value;
+    if (!scene->picture) scene->picture = from.picture, scene->picture->value = {};  // it is there between the two moments alone
+    Within<PictureValue>& own = scene->picture->value;
+    const PictureValue a = own.at(0), b = own.at(own.steps.empty() ? 0 : *given - 1);
+    PictureValue is = there(a) ? a : b;
+    if (!there(is)) is = *std::ranges::find_if(value.values, there);
+    else if (there(a) && there(b) && a.turn != b.turn) {
+      const auto in_space = [](const std::array<float, 9>& t) { return Mat4{t[0], t[1], t[2], 0, t[3], t[4], t[5], 0, t[6], t[7], t[8], 0, 0, 0, 0, 1}; };
+      const Mat4 m = narrow(Between(wide(in_space(a.turn)), wide(in_space(b.turn))).at(8));
+      is.turn = {m[0], m[1], m[2], m[4], m[5], m[6], m[8], m[9], m[10]};
+    }
+    is.color = mean(value, &PictureValue::color).color;
+    own = {{is}, {}};
+  }
   scene->hash = scene3_hash(*scene);
   out->scene3 = std::move(scene);
   seal(*out);
