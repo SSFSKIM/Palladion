@@ -316,7 +316,7 @@ class ParametricFunction(Mobject):
 
     def _init_style(self, fill_color=None, fill_opacity=None, stroke_color=None, stroke_opacity=None,
                     stroke_width=None, *, color=None, cap_style=None, joint_type=None, z_index=0, blend: str = "normal",
-                    shadow=None, glow=None) -> None:
+                    brightness=1, shadow=None, glow=None) -> None:
         """VMobject's keywords and defaults (the current theme's paint)."""
         theme = current_theme()
         self.set_color(theme.color if color is None else color, family=False)
@@ -326,7 +326,7 @@ class ParametricFunction(Mobject):
         self._init_stroke_form(cap_style, joint_type)
         if z_index:
             self.z_index = z_index
-        self._first_effects(shadow, glow, blend)
+        self._first_effects(shadow, glow, blend, brightness)
 
     # -- the node ------------------------------------------------------------------------
     def _boundary_times(self) -> list:

@@ -23,6 +23,9 @@ void resolvePixel(int2 p, bool alone = false) {
     uint front = kNoDraw;
 #ifdef VIEW_IDS
     opaqueSamples(p, words, front);
+#ifdef VIEW_AIR
+    wordsInAir(p, words);
+#endif
 #ifdef VIEW_CARDS
     if (alone) flatsOver(p, words);
 #endif
@@ -52,7 +55,11 @@ void csLeftPixels(uint3 t : SV_DispatchThreadID) {
     if (leftPixel(gRes.left, t.xy, p)) resolvePixel(p);
 }
 #else
-#ifdef VIEW_LIT
+// A kernel that asks what the air holds does every pixel itself.
+#if defined(VIEW_LIT) && !defined(VIEW_AIR)
+#define VIEW_LEAN
+#endif
+#ifdef VIEW_LEAN
 // A pixel that is one surface whole, or none, under one film at most. False for another.
 bool resolveWhole(int2 p) {
 #ifndef VIEW_OPAQUE_ONLY
@@ -77,7 +84,7 @@ bool resolveWhole(int2 p) {
 
 #ifdef VIEW_OPAQUE_ONLY
 void visit(int2 p, bool ours, uint lane) {
-#ifdef VIEW_LIT
+#ifdef VIEW_LEAN
     bool left = false;
     if (ours) left = !resolveWhole(p);
     fileLeft(gRes.left, p, left, lane);
@@ -124,7 +131,7 @@ void visit(int2 p, bool ours, uint lane) {
     const uint links = ours ? gRes.heads[cells + cell] : 0u;
     const uint work = tailClass(links);
     const bool listed = links != 0u && work == 0u;
-#ifdef VIEW_LIT
+#ifdef VIEW_LEAN
     bool left = false;
     if (ours) left = !resolveWhole(p);
     fileLeft(gRes.left, p, left, lane);

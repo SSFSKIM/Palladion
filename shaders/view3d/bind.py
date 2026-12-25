@@ -14,7 +14,9 @@ LIT += [form + "_materials" + around for form in ("lit", "opaque_lit", "lit_left
 # The modules that shade surfaces, whose draws may have images. CMakeLists.txt and view3d's images_step.cpp list them too.
 SHADES = ["opaque", "coded", "under", "see", "glass_see", "tile_draw", "shade", "shade_cards", "opaque_shade", "shaded_lists",
           *LIT, "lit_see",
-          "count_build_metal", "requested_build_metal",
+          "count_build_metal", "requested_build_metal", "see_air", "shade_air", "shade_cards_air", "opaque_shade_air",
+          "lit_air", "opaque_lit_air", "lit_around_air", "opaque_lit_around_air", "lit_see_air",
+          "lit_materials_air", "opaque_lit_materials_air", "lit_materials_around_air", "opaque_lit_materials_around_air",
           *(f"shaded_tail_{size}" for size in ("32", "128", "512", "4096", "parallel32", "parallel128"))]
 
 
@@ -53,13 +55,15 @@ def generate(old, out):
     uint chunks;                 // how many the surfaces' triangles have; the numbers after them are cards', of the pictures
     uint more;                   // whose chunks are so many words after `draws`
     uint copied;                 // the first chunk of a copy's
-    uint3 pad;
+    uint whole, lobes;           // bytes from `draws` to the view's lamps and to the table of lobes (whole_lamps.slang); 0: none
+    uint pad;
 """)
 
     # The GPU tool's include path is shaders/gpu only. Keep the relative includes
     # local to this directory; use the same sources for the depth and half helpers.
     (out / "palladion").mkdir(exist_ok=True)
     emit("palladion/msaa", (old / "../common/palladion/msaa.slang").read_text())
+    emit("palladion/tile_list", (old / "../common/palladion/tile_list.slang").read_text())
     emit("palladion/mirrored", (old / "../common/palladion/mirrored.slang").read_text())
     emit("half16", (old / "half16.slang").read_text())
     for name in ("depth", "card_map"):
@@ -168,6 +172,8 @@ PER_PIXEL uint coverAt(uint triangle, float4 pos) {
     # A view of engine.lit3d lights what is transparent as it lights the rest.
     emit("tier1_geometry", replace(geom, "// A surface's own colour at a point:", '''#ifdef VIEW_LIT_THROUGH
 #include "lit_through.slang"
+#elif defined(VIEW_WHOLE_LAMPS)
+#include "whole_lamps.slang"
 #endif
 
 // A surface's own colour at a point:'''))
@@ -177,7 +183,7 @@ PER_PIXEL uint coverAt(uint triangle, float4 pos) {
     emit("view_ids", (here / "ids.slang").read_text())
     emit("view_ids_over", "#define VIEW_IDS\n#define VIEW_OVER\n" + (here / "ids.slang").read_text())
     emit("view_ids_under", "#define VIEW_IDS\n#define VIEW_UNDER\n" + (here / "ids.slang").read_text())
-    for name in ("surfaces", "find_surfaces", "lit", "lamps_of", "lit_through", "corners", "images", "surface_image", "find_materials"):
+    for name in ("surfaces", "find_surfaces", "lit", "lamps_of", "lit_through", "whole_lamps", "corners", "images", "surface_image", "find_materials"):
         emit(name, (here / f"{name}.slang").read_text())
     opaque = replace(read("opaque"), "    Look d = lookOf(i.draw);", "    Look d = lookAt(i);")
     opaque = replace(opaque, *worn)
@@ -198,7 +204,8 @@ CutOut fsCut(VSOut i, bool front : SV_IsFrontFace) {
     return o;
 }
 """
-    emit("view_opaque", replace(opaque, "    OpaqueOut o;", "    if (culled(i.faces, front)) discard;\n    OpaqueOut o;"))
+    whole = "#define VIEW_WHOLE_LAMPS\n"  # what Metal draws
+    emit("view_opaque", whole + replace(opaque, "    OpaqueOut o;", "    if (culled(i.faces, front)) discard;\n    OpaqueOut o;"))
     # The views of engine.shutter: one target, the draw's number in its alpha.
     coded = replace(opaque, "    OpaqueOut o;", "    if (culled(i.faces, front)) discard;\n    OpaqueOut o;")
     coded = replace(coded, "    uint draw : SV_Target1;     // r32uint\n", "")
@@ -240,8 +247,8 @@ CutOut fsCut(VSOut i, bool front : SV_IsFrontFace) {
 
     # VulkanCore's opaque raster holds triangle numbers (ids.slang), Metal's colours and draw numbers.
     ids = "#define VIEW_IDS\n#define VIEW_PLACES\n"
-    variants("build_metal", build)
-    variants("card_build_metal", cards)
+    variants("build_metal", whole + build)
+    variants("card_build_metal", whole + cards)
     cards = cards[:cards.index("// Metal: the node")]
     if "SV_SampleIndex" in cards:
         raise ValueError("sample-rate entry in a VulkanCore module")
@@ -286,12 +293,31 @@ CutOut fsCut(VSOut i, bool front : SV_IsFrontFace) {
     at = abuf.index("// Appends the node of a fragment")
     emit("tier1_abuf", abuf[:at] + """#ifdef VIEW_PLACES
 #include "place_build.slang"
+#ifdef VIEW_AIR
+#include "air.slang"
+#endif
 void buildWrite(int2 p, uint key, float4 c, DepthPlane dp, uint m) {
-    const uint alpha = f2h(c.a);
+    uint alpha = f2h(c.a);
     if (alpha == 0u) return;
+    const float z = depthAt(dp, float2(p) + 0.5);
+    float3 straight = c.rgb / h2f(alpha);
+#ifdef VIEW_AIR
+    // As see_through.slang's keepSeen.
+    AirHead* air = (AirHead*)(gScene.step + 1);
+    const AirSum before = airSum(air, float2(p) + 0.5, airDistance(air, z));
+    if (displayReferred(key >> 16)) straight = airOnShown(air, before).over(straight);
+    else {
+        const AirFragment a = throughFragment(airOver(before), straight, h2f(alpha));
+        const uint other = packOpacity(a.opacity);
+        const float behind = z - abs(z) * 0x1p-20;
+        if (other != 0u) keepFragment(p, uint4(air->own << 16 | other | m, asuint(behind), packSlopes(behind, dp.slope), packLight(a.other)));
+        alpha = f2h(h2f(alpha) * a.share), straight = a.colour;
+        if (alpha == 0u) return;
+    }
+#endif
     uint fine, light;
-    packCardLight(c.rgb / h2f(alpha), fine, light);
-    keepFragment(p, uint4((key & 0xffff0000u) | fine | kCard | m, asuint(depthAt(dp, float2(p) + 0.5)), (key & 0xffffu) | alpha << 16, light));
+    packCardLight(straight, fine, light);
+    keepFragment(p, uint4((key & 0xffff0000u) | fine | kCard | m, asuint(z), (key & 0xffffu) | alpha << 16, light));
 }
 #else
 """ + abuf[at:] + "#endif\n")
@@ -326,6 +352,19 @@ void buildWrite(int2 p, uint key, float4 c, DepthPlane dp, uint m) {
     emit("view_opaque_shade", ids + "#define VIEW_RESOLVE\n#define VIEW_OPAQUE_ONLY\n" + shallow)
     # The same where some of the surfaces are opaque tiles of cards' pictures, and what draws those and the others.
     emit("view_shade_cards", ids + "#define VIEW_CARDS\n#define VIEW_RESOLVE\n" + shallow)
+    # The same of frames whose air holds light or mist (air.slang).
+    emit("air", (here / "air.slang").read_text())
+    emit("developed", (here / "developed.slang").read_text())
+    airy = ids + "#define VIEW_AIR\n#define VIEW_RESOLVE\n"
+    emit("view_shade_air", airy + shallow)
+    emit("view_shade_cards_air", "#define VIEW_CARDS\n" + airy + shallow)
+    emit("view_opaque_shade_air", "#define VIEW_OPAQUE_ONLY\n" + airy + shallow)
+    emit("view_lit_air", "#define VIEW_LIT\n" + airy + shallow)
+    emit("view_opaque_lit_air", "#define VIEW_LIT\n#define VIEW_OPAQUE_ONLY\n" + airy + shallow)
+    emit("view_lit_around_air", "#define VIEW_LIT\n#define VIEW_AROUND\n" + airy + shallow)
+    emit("view_opaque_lit_around_air", "#define VIEW_LIT\n#define VIEW_AROUND\n#define VIEW_OPAQUE_ONLY\n" + airy + shallow)
+    for name in ("see", "cards", "lit_see", "lit_cards"):
+        emit(f"view_{name}_air", "#define VIEW_AIR\n" + (out / f"view_{name}.slang").read_text())
     layout = here / "../../cpp/render/coverage2d/include/palladion/render/coverage2d/layer_layout.h"
     emit("layer_layout", layout.read_text())
     emit("coverage2d_layer", replace((here / "../coverage2d/coverage2d_layer.slang").read_text(),
@@ -341,7 +380,9 @@ void buildWrite(int2 p, uint key, float4 c, DepthPlane dp, uint m) {
     # which engine.materials has worked out.
     lit = ids + "#define VIEW_LIT\n#define VIEW_RESOLVE\n"
     parts = (("opaque_", "OPAQUE_ONLY"), ("_left", "LEFT"), ("_materials", "MATERIALS"), ("_around", "AROUND"), ("_suns", "SUNS"))
-    for name in LIT:
+    # Those with materials that ask the air too.
+    parts += (("_air", "AIR"),)
+    for name in [*LIT, *(f"{form}lit_materials{around}_air" for form in ("", "opaque_") for around in ("", "_around"))]:
         emit(f"view_{name}", lit + "".join(f"#define VIEW_{on}\n" for at, on in parts if at in name) + shallow)
     emit("view_opaque_resolve", "#define VIEW_RESOLVE\n#define VIEW_OPAQUE_ONLY\n" + shallow + '#include "samples.slang"\n')
     emit("view_poison", "#define VIEW_RESOLVE\n#define VIEW_POISON_EXTERIOR\n" + lists)
