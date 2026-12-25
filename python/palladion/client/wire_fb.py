@@ -50,6 +50,7 @@ class Body(object):
     Call = 10
     Turn = 11
     Value = 12
+    Note = 13
 
 
 class MeasureItem(object):
@@ -1991,8 +1992,15 @@ class Submit(object):
         o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(12))
         return o == 0
 
+    # Submit
+    def Notes(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(14))
+        if o != 0:
+            return bool(self._tab.Get(flatbuffers.number_types.BoolFlags, o + self._tab.Pos))
+        return False
+
 def SubmitStart(builder):
-    builder.StartObject(5)
+    builder.StartObject(6)
 
 def SubmitAddRequest(builder, request):
     builder.PrependUint64Slot(0, request, 0)
@@ -2014,6 +2022,9 @@ def SubmitAddResources(builder, resources):
 
 def SubmitStartResourcesVector(builder, numElems):
     return builder.StartVector(8, numElems, 8)
+
+def SubmitAddNotes(builder, notes):
+    builder.PrependBoolSlot(5, notes, 0)
 
 def SubmitEnd(builder):
     return builder.EndObject()
@@ -2146,6 +2157,56 @@ def StartedAddRequest(builder, request):
     builder.PrependUint64Slot(0, request, 0)
 
 def StartedEnd(builder):
+    return builder.EndObject()
+
+
+
+class Note(object):
+    __slots__ = ['_tab']
+
+    @classmethod
+    def GetRootAs(cls, buf, offset=0):
+        n = flatbuffers.encode.Get(flatbuffers.packer.uoffset, buf, offset)
+        x = Note()
+        x.Init(buf, n + offset)
+        return x
+
+    @classmethod
+    def GetRootAsNote(cls, buf, offset=0):
+        """This method is deprecated. Please switch to GetRootAs."""
+        return cls.GetRootAs(buf, offset)
+    @classmethod
+    def NoteBufferHasIdentifier(cls, buf, offset, size_prefixed=False):
+        return flatbuffers.util.BufferHasIdentifier(buf, offset, b"\x50\x4C\x44\x44", size_prefixed=size_prefixed)
+
+    # Note
+    def Init(self, buf, pos):
+        self._tab = flatbuffers.table.Table(buf, pos)
+
+    # Note
+    def Request(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(4))
+        if o != 0:
+            return self._tab.Get(flatbuffers.number_types.Uint64Flags, o + self._tab.Pos)
+        return 0
+
+    # Note
+    def Text(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(6))
+        if o != 0:
+            return self._tab.String(o + self._tab.Pos)
+        return None
+
+def NoteStart(builder):
+    builder.StartObject(2)
+
+def NoteAddRequest(builder, request):
+    builder.PrependUint64Slot(0, request, 0)
+
+def NoteAddText(builder, text):
+    builder.PrependUOffsetTRelativeSlot(1, flatbuffers.number_types.UOffsetTFlags.py_type(text), 0)
+
+def NoteEnd(builder):
     return builder.EndObject()
 
 

@@ -91,6 +91,7 @@ struct Pending {  // a Submit waiting for its resource frames
   Bytes payload;
   std::vector<std::uint64_t> sizes;
   std::vector<Bytes> resources;
+  bool notes = false;
 };
 
 struct Conn {
@@ -271,7 +272,7 @@ void Server::dispatch(std::uint64_t id, Conn& c, Pending p) {
   const std::uint64_t request = p.request;
   if (job->calls == Calls::Yes) c.session = std::make_shared<SessionChannel>(id, request, [this] { wake(); });
   const std::uint32_t ahead = jobs_.push(QueuedJob{id, request, std::move(p.job), job, std::move(p.roots),
-                                                   std::move(p.payload), std::move(p.resources), c.session, c.no_edit});
+                                                   std::move(p.payload), std::move(p.resources), c.session, c.no_edit, p.notes});
   flatbuffers::FlatBufferBuilder fbb;
   const auto body = wire::CreateQueued(fbb, request, ahead);
   fbb.Finish(wire::CreateMessage(fbb, wire::Body::Queued, body.Union()), wire::MessageIdentifier());
@@ -352,6 +353,7 @@ void Server::on_message(std::uint64_t id, Conn& c, const wire::Message& m) {
   Pending p;
   p.request = submit->request();
   p.job = submit->job() ? submit->job()->str() : "";
+  p.notes = submit->notes();
   if (const wire::Roots* r = submit->roots()) {
     auto str = [](const flatbuffers::String* s) { return s ? s->str() : std::string(); };
     p.roots = Roots{str(r->project()), str(r->cache()), str(r->blobs()), str(r->output())};
@@ -589,6 +591,15 @@ void Server::handle_events() {
       gates_[e.worker] = Gate{e.conn, it->second.queued_total, true};
       flush(it->second);
       check_gates();
+      continue;
+    }
+    if (e.note) {
+      if (it == conns_.end() || it->second.closing) continue;
+      flatbuffers::FlatBufferBuilder fbb;
+      const auto body = wire::CreateNoteDirect(fbb, e.request, e.message.c_str());
+      fbb.Finish(wire::CreateMessage(fbb, wire::Body::Note, body.Union()), wire::MessageIdentifier());
+      send(it->second, fbb);
+      flush(it->second);
       continue;
     }
     last_activity_ = Clock::now();

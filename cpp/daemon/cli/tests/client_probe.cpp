@@ -4,7 +4,7 @@
 //   pld-client-probe [--socket P] [--daemon D] [--project DIR] [--raw-project DIR] [--hello S]
 //                    [--stall S] [--start S] [--no-replay] [--daemon-arg A]... [--resource TEXT]...
 //                    [--resource-zeros N]... [--payload-zeros N] [--progress DIR]
-//                    [--progress-throw queued|started] [--hold-after-throw FILE] [--go FILE]
+//                    [--progress-throw queued|started] [--notes] [--hold-after-throw FILE] [--go FILE]
 //                    [--between DIR] [--at-stop-expiry DIR] [--out FILE] COMMAND...
 //   COMMAND: connect | running | stop WAIT | call JOB PAYLOAD
 //   pld-client-probe --build-id-of D
@@ -16,7 +16,8 @@
 // DIR/queued and DIR/started as the call reports them; --progress-throw throws from the
 // progress callback at that report (the probe prints kind "Interrupted"), and with
 // --hold-after-throw the probe then touches FILE.waiting and, with the client still alive,
-// waits for FILE before it exits. --at-stop-expiry: when a stop's budget is spent with the
+// waits for FILE before it exits. --notes takes the daemon's notes, each among the report lines as
+// "note: ...". --at-stop-expiry: when a stop's budget is spent with the
 // connection open, the probe touches DIR/expired and waits for DIR/drain before the client
 // takes what is waiting.
 //
@@ -114,6 +115,7 @@ int main(int argc, char** argv) {
     else if (a == "--stall") o.stall_timeout = std::stod(next());
     else if (a == "--start") o.start_timeout = std::stod(next());
     else if (a == "--no-replay") o.replay = false;
+    else if (a == "--notes") o.note = [&](const std::string& what) { events.push_back("note: " + what); };
     else if (a == "--daemon-arg") o.daemon_args.push_back(next());
     else if (a == "--resource") {
       const std::string t = next();
