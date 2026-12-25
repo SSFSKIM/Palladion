@@ -6,6 +6,7 @@ that nobody knows yet: a tracker with a constant that the build finds."""
 
 from __future__ import annotations
 
+import contextlib
 import math
 
 from palladion.expr import call_site
@@ -62,6 +63,31 @@ def measured_exposure(thing=None, *, at: float | None = None):
         asked.number = before[len(ASKED)]
     ASKED.append(asked)
     return asked.tracker.value
+
+
+@contextlib.contextmanager
+def placing(scene):
+    """The places of the nodes in the wire of `scene` that is written within, where the script asks for a measured exposure: a
+    dict, by the node's id, filled when the wire is written."""
+    from palladion.core import scene as core
+
+    of, found = getattr(scene, "core", scene), {}
+
+    def written(scene, _wire, places) -> None:
+        if scene is of and ASKED:
+            found.clear()
+            found.update(places)
+
+    core.WRITTEN_CHECKS.append(written)
+    try:
+        yield found
+    finally:
+        core.WRITTEN_CHECKS.remove(written)
+
+
+def wanted(places: dict) -> list[Asked]:
+    """The exposures to measure that the scene whose nodes are in `places` reads."""
+    return [a for a in ASKED if id(a.tracker.node) in places]
 
 
 __all__ = ["measured_exposure"]

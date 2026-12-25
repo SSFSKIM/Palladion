@@ -240,9 +240,9 @@ class Meter:
             self.package_hash = str(hash(self.built[-1]))
             return True
 
-        with exposure.placing(scene) as places:
+        with metered.placing(scene) as places:
             build()
-            ok = exposure.hold(self, scene, tmp_path / "scene.py", tmp_path / "scene.pldn", places, build) if exposure.wanted(places) else True
+            ok = exposure.hold(self, scene, tmp_path / "scene.py", tmp_path / "scene.pldn", places, build) if metered.wanted(places) else True
         return scene, ok, self.built[-1]
 
 

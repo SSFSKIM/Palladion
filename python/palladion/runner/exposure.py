@@ -286,39 +286,11 @@ def kept(script: Path | None = None) -> Kept:
     return _kept[1]
 
 
-@contextlib.contextmanager
-def placing(scene):
-    """The places of the nodes in the wire of `scene` that is written within, where it asks for a measured exposure: a dict, by
-    the node's id, filled when the wire is written."""
-    from palladion.core import scene as core
-
-    of, found = getattr(scene, "core", scene), {}
-
-    def written(scene, _wire, places) -> None:
-        if scene is of and _asks():
-            found.clear()
-            found.update(places)
-
-    core.WRITTEN_CHECKS.append(written)
-    try:
-        yield found
-    finally:
-        core.WRITTEN_CHECKS.remove(written)
-
-
-def wanted(places: dict) -> list:
-    """The exposures to measure that the scene whose nodes are in `places` reads."""
-    return [a for a in _asks() if id(a.tracker.node) in places]
-
-
-def _asks() -> list:
-    metered = sys.modules.get("palladion.three_d.metered")
-    return [] if metered is None else metered.ASKED
-
-
 def hold(runner, scene, script: Path, package: Path, places: dict, again) -> bool | None:
     """Measures what the scene in `package` asks to be measured, and says what it found. Where that is what the package has, it is
     done. Else the numbers are set and `again()` builds the scene once more, with them. None where a thing can't be measured."""
+    from palladion.three_d.metered import wanted
+
     asked, mine = wanted(places), kept(script)
     numbers = [a.number for a in asked]
     of = f"{getattr(runner.client, 'build_id', '')} {{}}".format  # what the daemon of that build measures of a package
@@ -334,12 +306,13 @@ def hold(runner, scene, script: Path, package: Path, places: dict, again) -> boo
         if (new := [v for v, _ in found]) != numbers:
             for a, v in zip(asked, new, strict=True):
                 a.number = v
+            runner.exposures_moved = True
             if not again():
                 return False
             numbers = new
         mine.keep(numbers, of(runner.package_hash), said)
     for a, v, text in zip(asked, numbers, said, strict=True):
-        print(f"palladion: {a.called()} is {v:.1f}, {text}", file=sys.stderr, flush=True)
+        print(f"palladion: {a.called()} is {v:.1f}: {text}", file=sys.stderr, flush=True)
     runner.report["measured_exposures"] = numbers
     return True
 
@@ -368,14 +341,13 @@ def _held(runner, package: Path, asked, places: dict, shape: tuple[int, int]) ->
         if got:
             numbers = [v for v, _, _ in got]
             what = "" if asked.thing is not None else "of what is in focus, " if got[0][2] == J.Metered.Focus else "of the middle of the frame, "
-            if asked.at is not None:
-                return numbers[0], f"measured {what}at {asked.at:g} s"
             low, high = min(numbers), max(numbers)
-            spread = f"which measure {low:.1f}" if low == high else f"which measure {low:.1f} to {high:.1f}"
-            return statistics.median_low(numbers), f"measured {what}as the median of {len(got)} moment{'s' if len(got) > 1 else ''}, {spread}"
+            when = f"at {float(got[0][1]):.3g} s" if len(got) == 1 else f"the same at {len(got)} moments" if low == high else \
+                f"the middle one of {len(got)} moments, {low:.1f} to {high:.1f}"
+            return statistics.median_low(numbers), what + when
     what = "it" if asked.thing is not None else "the frame"
     print(f"palladion: {asked.called()}: {_why(none, what, f'{float(when):g} s' if asked.at is not None else 'any moment looked at')}", file=sys.stderr)
     return None
 
 
-__all__ = ["Things", "hold", "kept", "measure", "placing", "suggest", "unstated", "wanted"]
+__all__ = ["Things", "hold", "kept", "measure", "suggest", "unstated"]

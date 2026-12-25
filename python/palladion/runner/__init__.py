@@ -569,6 +569,7 @@ class Runner:
     project: Path
     blob_root: Path | None = None
     needs_blobs: bool = False  # the scene names a blob: the build checks it in C6's store
+    exposures_moved: bool = False  # what the script asks to be measured is another than it was (`exposure.hold`)
     package_hash: str = ""  # the build's: every later request names the package by it (Y8)
     shutter: tuple[int, int] = (0, 0)  # --shutter-angle and --shutter-steps, 0 where not given: of every picture
     look: str = ""  # --look, of every picture too; the scene's own when empty
@@ -1032,10 +1033,11 @@ class Runner:
                 jobs.append(drawn)
                 first["jobs"].remove(drawn)
                 return True
-            print("palladion: what comes later changes this frame; drawing it again" if later else
+            print("palladion: the exposure is measured, and is another than before; drawing the frame again" if self.exposures_moved else
+                  "palladion: what comes later changes this frame; drawing it again" if later else
                   "palladion: the first picture was not this frame's; drawing it again (please report the scene)",
                   file=sys.stderr)
-            wrong = later
+            wrong = later and not self.exposures_moved
         if wrong:
             kept, name = self._later
             kept.put(name, WHOLE_RUNS)
@@ -1631,11 +1633,13 @@ def _constructed(runner: Runner, scene, script: Path, out: Path, flags: argparse
 
 def _exposures_held(runner: Runner, scene, script: Path, package: Path, places: dict, to_wire, flags: argparse.Namespace) -> bool:
     """Measures the exposures that the scene asks to be measured (`P.measured_exposure`), and builds it with them."""
-    from .exposure import hold, wanted
+    from palladion.three_d.metered import wanted
 
     if not wanted(places):
         return True
     from palladion.core.invocation import building
+
+    from .exposure import hold
 
     def again() -> bool:
         with building(scene, script, flags.blob_root), _builder_diagnostics(runner):
@@ -1775,7 +1779,7 @@ def run(scene, argv: list[str] | None = None, *, script: str | os.PathLike | Non
         if flags.measure_exposure is not None:
             from .exposure import Things
             things = Things(scene)
-        from .exposure import placing
+        from palladion.three_d.metered import placing
         with things.watching() if things else contextlib.nullcontext(), placing(scene) as places, building(scene, script_path, flags.blob_root), \
                 _builder_diagnostics(runner):
             # what Manim's body declares is what the requests and the store read
