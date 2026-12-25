@@ -643,6 +643,7 @@ FrameData::FrameData(std::shared_ptr<const view3d::FrameData> view, std::shared_
       }
     if (fields_.size() != w.first + w.count) throw std::invalid_argument("the copies of draw " + std::to_string(i) + " have numbers of their own that their shader has no field for");
   });
+  for (Wear& w : wears_) w.first += U(wears_.size());  // they lie after these
 }
 
 void add_materials(Registry& r, std::shared_ptr<const package::Package> package) {

@@ -60,7 +60,7 @@ struct Copies {
   abi::CopyHead head;
   std::vector<abi::CopyStep> places;  // draw after draw, each at every step
   std::uint32_t chunks() const { return head.first_chunk[4]; }  // the most there may be
-  std::uint64_t bytes() const { return 4 * (std::uint64_t(head.places_at)) + std::uint64_t(steps) * head.places * sizeof(abi::Place) + (looks ? head.places * sizeof(abi::Look) : 0) + 4 * std::uint64_t(head.places) * head.own_stride; }
+  std::uint64_t bytes() const { return 4 * (std::uint64_t(head.places_at)) + std::uint64_t(steps) * head.places * sizeof(abi::Place) + (looks ? head.places * sizeof(abi::Look) : 0) + (4 * std::uint64_t(head.places) * head.own_stride + 15) / 16 * 16; }
   std::vector<abi::CopyParam> params;  // draw after draw, in the order of scene::Copied::params
   bool looks = false;  // whether some copies have their own
 };
