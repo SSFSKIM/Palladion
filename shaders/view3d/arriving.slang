@@ -47,8 +47,8 @@ LitSpot spotOf(PlacedLight light, uint place) {
 // Something that is kept for each surface of a pixel.
 interface IKept {
     float at(int2 p, Surface s);
-    // Whether what is kept for the first surface of pixel `q` is `here` too, to what it is kept to.
-    bool same(int2 q, float here);
+    float first(int2 q);  // for the first surface of a pixel
+    float least();        // what it is kept to: two closer than that are the same
 }
 
 // A surface's plane, by the view's lines through the pixels' middles.
@@ -107,41 +107,42 @@ int2 ringAt(uint2 ring, uint k) {
     return (k & 1u) != 0u ? -d : d;
 }
 
-// The neighbours in the first two rings that are on the same surface: found once for all that is fitted there, and where
-// nothing is not at all.
+// What all that is fitted at a surface shares.
 struct Near {
     bool found;
     SeenPlane plane;
     int2 last;
-    uint first;   // a bit each: it is the pixel's first
-    uint others;  // it may be another of the pixel's, which is looked for when it is asked for
-    bool find(Surfaces v, int2 p, int2 d, uint r, uint k, out uint index) {
-        index = kFirstSurface;
-        const uint bit = 1u << (8u * r + k);
-        if (r < 2u && ((first | others) & bit) == 0u) return false;
-        if (r < 2u && (first & bit) != 0u) return true;
-        const int2 q = p + d;
-        return !(any(q < 0) || any(q > last)) && continues(v, plane, q, 1.5 + 0.1 * length(float2(d)), index);
-    }
-}
-void findNear(inout Near n, Lit* lit, int2 p, Surface s) {
-    n.found = true;
-    n.plane = planeOf(lit->camera, p, s);
-    n.first = n.others = 0u;
-    for (uint k = 0u; k < 16u; ++k) {
-        const int2 d = ringAt(ringOf(k >> 3), k & 7u), q = p + d;
-        if (any(q < 0) || any(q > n.last)) continue;
-        const uint2 first = lit->surfaces.k.Load(int3(q, 0));
-        if ((first.y >> 28) == 0u) continue;
-        const bool on = abs(n.plane.along(q, asfloat(first.x)) - n.plane.at) < (1.5 + 0.1 * length(float2(d))) * n.plane.pixel && dot(fromOctahedral(first.y, 14), n.plane.flat) > 0.9;
-        if (on) n.first |= 1u << k;
-        else if ((first.y >> 28) > 1u) n.others |= 1u << k;
-    }
 }
 Near nearOf(Lit* lit) {
     Near n = (Near)0;
     n.last = int2(lit->camera->width, lit->camera->height) - 1;
     return n;
+}
+// Which of a ring's eight are on the same surface, a bit each; and which of their pixel's surfaces that is. All eight are read at
+// once and not each after the one before it: a kernel waits for what it reads far longer than it works on it.
+uint ringOn(Surfaces v, Near n, int2 p, uint2 ring, out uint index[8]) {
+    uint2 key[8];
+    [ForceUnroll] for (uint k = 0u; k < 8u; ++k) key[k] = v.k.Load(int3(clamp(p + ringAt(ring, k), 0, n.last), 0));
+    uint on = 0u, others = 0u;
+    [ForceUnroll] for (uint k = 0u; k < 8u; ++k) {
+        const int2 d = ringAt(ring, k), q = p + d;
+        index[k] = kFirstSurface;
+        const uint count = any(q < 0) || any(q > n.last) ? 0u : key[k].y >> 28;
+        const bool lies = abs(n.plane.along(q, asfloat(key[k].x)) - n.plane.at) < (1.5 + 0.1 * length(float2(d))) * n.plane.pixel && dot(fromOctahedral(key[k].y, 14), n.plane.flat) > 0.9;
+        on |= count != 0u && lies ? 1u << k : 0u;
+        others |= count > 1u && !lies ? 1u << k : 0u;
+    }
+    while (others != 0u) {
+        const uint k = firstbitlow(others);
+        others &= others - 1u;
+        const int2 d = ringAt(ring, k);
+        uint found;
+        if (!continues(v, n.plane, p + d, 1.5 + 0.1 * length(float2(d)), found)) continue;
+        on |= 1u << k;
+        [ForceUnroll] for (uint j = 0u; j < 8u; ++j)
+            if (j == k) index[j] = found;
+    }
+    return on;
 }
 
 // Weighted sums for the plane value = a + slope . (x, y) that passes nearest to what it was given.
@@ -172,30 +173,45 @@ struct Fit {
 // Without `Longer`: what is kept alone, and whether it has to be fitted, in `fits`.
 Amount fitted<K : IKept, let Longer : bool>(Lit* lit, int2 p, Surface s, inout Near near, K kept, uint rings, float grain, inout bool fits) {
     const float here = kept.at(p, s);
-    bool same = true;  // all or nothing, as nearly everywhere: one load each, whatever surface it is
-    for (uint k = 0u; same && k < 16u; ++k) same = kept.same(clamp(p + ringAt(ringOf(k >> 3), k & 7u), 0, near.last), here);
+    float round[16];
+    [ForceUnroll] for (uint k = 0u; k < 16u; ++k) round[k] = kept.first(clamp(p + ringAt(ringOf(k >> 3), k & 7u), 0, near.last));
+    bool same = true;  // all or nothing, as nearly everywhere, whatever surface it is
+    [ForceUnroll] for (uint k = 0u; k < 16u; ++k) same = same && abs(round[k] - here) < kept.least();
     if (same) return Amount(here);
     fits = true;
     if (!Longer) return Amount(here);
-    if (!near.found) findNear(near, lit, p, s);
+    if (!near.found) near.found = true, near.plane = planeOf(lit->camera, p, s);
+    const Surfaces seen = lit->surfaces;
     Fit fit = (Fit)0;
     fit.add(0.0, here, 1.0);
     Amount so = Amount(here);
     float2 across = 0.0, there = 0.0, close = float2(4.0 * here, 4.0);  // the change to both sides and how many tell of it; the nearest's sum
     float turns = 0.0, before = here;
-    bool had = false, even = true;  // of its own surface: beside an outline the first sixteen are of others, too
+    bool even = true;  // of its own surface: beside an outline the first sixteen are of others, too
     for (uint r = 0u; r < rings; ++r) {
         const uint2 ring = ringOf(r);
         const float held = 1.0 / (grain + 0.5 * so.change);
-        for (uint k = 0u; k < 8u; ++k) {
-            const int2 d = ringAt(ring, k);
+        uint index[8];
+        const uint on = ringOn(seen, near, p, ring, index);
+        float share[8];
+        uint others = 0u;
+        [ForceUnroll] for (uint k = 0u; k < 8u; ++k) share[k] = kept.first(clamp(p + ringAt(ring, k), 0, near.last)), others |= index[k] != kFirstSurface ? 1u << k : 0u;
+        while (others != 0u) {
+            const uint k = firstbitlow(others);
+            others &= others - 1u;
             Surface other = s;
-            const bool found = near.find(lit->surfaces, p, d, r, k, other.index), second = (k & 1u) != 0u;
-            const bool pair = second && had;
-            had = found && !second;
-            if (!found) continue;
-            const float v = kept.at(p + d, other), off = (v - so.value - dot(so.slope, float2(d))) * held;
-            even = even && abs(v - here) < 1.5 / 1023.0;
+            [ForceUnroll] for (uint j = 0u; j < 8u; ++j)
+                if (j == k) other.index = index[j];
+            const float v = kept.at(p + ringAt(ring, k), other);
+            [ForceUnroll] for (uint j = 0u; j < 8u; ++j)
+                if (j == k) share[j] = v;
+        }
+        [ForceUnroll] for (uint k = 0u; k < 8u; ++k) {
+            if ((on >> k & 1u) == 0u) continue;
+            const int2 d = ringAt(ring, k);
+            const bool pair = (k & 1u) != 0u && (on >> (k - 1u) & 1u) != 0u;
+            const float v = share[k], off = (v - so.value - dot(so.slope, float2(d))) * held;
+            even = even && abs(v - here) < kept.least();
             if (r == 0u) {
                 if (pair) turns = max(turns, abs(v + before - 2.0 * here));
                 across += (v - here) * float2(d), there += abs(float2(d));
@@ -216,11 +232,12 @@ struct KeptShare : IKept {
     LampShares shares;
     uint lamp;
     float at(int2 p, Surface s) { return lampArrives(shares, p, s, lamp); }
-    bool same(int2 q, float here) {
+    float first(int2 q) {
         Surface first = (Surface)0;
         first.lit = true, first.index = kFirstSurface;
-        return abs(lampArrives(shares, q, first, lamp) - here) < 1.5 / 1023.0;
+        return lampArrives(shares, q, first, lamp);
     }
+    float least() { return 1.5 / 1023.0; }
 }
 // How much of a lamp arrives: its shadow alone, 0 to 1. `lamp`: its place in the frame's list. 1 of one that does not cast.
 Amount lampShare<let Longer : bool>(Lit* lit, int2 p, Surface s, LitSpot spot, inout Near near, uint lamp, inout bool fits) {
@@ -243,11 +260,12 @@ struct KeptRound : IKept {
     float3 normal;
     float whole;
     float at(int2 p, Surface s) { return dot(roundLight(aroundOf(lit), roundIn(lit->around, p, s, false, normal.z), normal), kBright) / whole; }
-    bool same(int2 q, float here) {
+    float first(int2 q) {
         Surface first = (Surface)0;
         first.normal = first.flat = normal, first.lit = true, first.index = kFirstSurface;
-        return abs(at(q, first) - here) < 1e-3;
+        return at(q, first);
     }
+    float least() { return 1e-3; }
 }
 #endif
 // How much of the light from all round, sky and fill together, is not hidden from the surface: 0 to 1.
