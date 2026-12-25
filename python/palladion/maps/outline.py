@@ -74,7 +74,7 @@ def sheet_rows(lines: Lines, stretch=None, cuts=None) -> tuple[np.ndarray, np.nd
     twice = ~turns
     if cuts is not None:
         twice &= np.any([np.abs(pr.turned(spans[:, 0] - c)) + spans[:, 1] > math.pi - .12 for c in cuts], axis=0)
-    caps = np.c_[lines.caps[:, :3], np.cos(np.where(turns, math.pi, np.minimum(lines.caps[:, 3], math.pi)))]
+    caps = np.c_[lines.caps[:, :3], np.cos(np.minimum(lines.caps[:, 3], math.pi))]
     n = ball(lines.at)
     detail = lines.detail if stretch is None else lines.detail * stretch(lines.at[:, 1])
 

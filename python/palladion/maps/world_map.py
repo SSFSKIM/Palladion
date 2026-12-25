@@ -34,7 +34,7 @@ from .marks import MapLabel, MapPoint, Way
 #: What a map is painted with where nothing else is said, on a dark ground and on a light one: quiet, so that what the voice
 #: speaks of is what a viewer sees first.
 DARK = {"land": "#3b4d63", "water": "#0f1c2e", "line": "#7f95ae"}
-LIGHT = {"land": "#f4f0e6", "water": "#cfdde6", "line": "#a9a392"}
+LIGHT = {"land": "#f4f0e6", "water": "#cfdde6", "line": "#bdb6a6"}
 
 _SAID = ("projection", "look_at", "zoom", "tilt", "roll", "turn", "middle", "radius")
 
@@ -243,6 +243,7 @@ class WorldMap(Layer):
         self.language = language if at.tongue(language) >= 0 else "en"
         theme = current_theme()
         ground = DARK if sum(theme.background.to_rgb()) < 1.5 else LIGHT
+        self._dark = ground is DARK
         self._colors = {"land": land or ground["land"], "water": water or ground["water"], "line": line or ground["line"]}
         super().__init__(key=key, **layer)
         self.node.type_name = "WorldMap"
@@ -308,9 +309,12 @@ class WorldMap(Layer):
         # Where the ball has opened one sees into it.
         deep, within = Color(tuple(.45 * c for c in color(self._colors["water"]).to_rgb())), 0 if self.region is not None else b
         falls = [(0, "#ffffff"), (.38, "#f3f5f8"), (.62, "#cfd6e0"), (.80, "#97a4b8"), (.92, "#5f6f88"), (1, "#3a4861")]
+        thin = 1.0
+        if not self._dark:  # on paper: a drawn ball, not a lit one
+            falls, thin = [(0, "#ffffff"), (.5, "#fbfbfc"), (.72, "#eef1f4"), (.9, "#d3dbe4"), (1, "#b4c1cf")], .4
         return dict(
             shade=RadialGradient({at_: (c, n) for at_, c in falls}, focus=.62 * UL, mix="linear"),
-            air=RadialGradient({0: (deep, within), 1 / over - .002: (deep, within), 1 / over: ("#7db6f5", .42 * b), .6 / over + .4: ("#5a97e0", .13 * b), 1: ("#4a86d8", 0)}),
+            air=RadialGradient({0: (deep, within), 1 / over - .002: (deep, within), 1 / over: ("#7db6f5", .42 * thin * b), .6 / over + .4: ("#5a97e0", .13 * thin * b), 1: ("#4a86d8", 0)}),
             rim=RadialGradient({0: ("#8cc4ff", 0), 1 - inside: ("#8cc4ff", 0), 1: ("#9ccfff", .3 * edge.value)}, center=(.03, -.03)))
 
     # -- its lands ------------------------------------------------------------------------------------------------------
@@ -545,6 +549,8 @@ class WorldMap(Layer):
         land = isinstance(place, Country) or isinstance(place, str) and (at.country(place) or at.group(place))
         if text is None:
             text = self._name(place, language or self.language)
+        if not self._dark:
+            style = dict(color="#2a2e35", shadow=marks.PAPER) | style
         return MapLabel(self.point_at(place), text, dot=not land if dot is None else dot, **style)
 
     def _name(self, place, language: str) -> str:

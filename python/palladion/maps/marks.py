@@ -148,6 +148,8 @@ def route_verbs(rows: np.ndarray) -> np.ndarray:
 #: What holds a name off the ground it stands on, whatever its colour.
 HALO = [Shadow(opacity=.55, blur=.05, offset=(0, 0)), Shadow(opacity=.4, blur=.14, offset=(0, 0))]
 
+PAPER = [Shadow(color="#ffffff", opacity=.8, blur=.04, offset=(0, 0)), Shadow(color="#ffffff", opacity=.5, blur=.1, offset=(0, 0))]
+
 
 class MapLabel(Layer):
     """A name on a map: `earth.label("Korea")`, `earth.label("Seoul")`. It goes with its place, and out of sight with it. `text` is its
