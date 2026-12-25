@@ -1186,14 +1186,21 @@ class SoftPicture(_Paint):
 class ImagePaint(_Paint):
     """An image as a paint, from (0, 0) to (1, 1) of its own space, upright: `pixels` is height by width by 4, 8 bits
     of encoded sRGB and straight alpha, the first row the top one. `wrap`: what lies past its edges across and along, two
-    of SPREADS; its translation, angle and scale move it before a use's place."""
+    of SPREADS; its translation, angle and scale move it before a use's place. `footage` (`core/footage.py`): the video
+    whose frame it shows instead of `pixels`, which are None then."""
 
     KIND = fb.NodeKind.ImagePaint
+    NAMES = ("footage",)
 
     def __init__(self, pixels, *children: Node, pixelated: bool = False, tinted: bool = False,
-                 wrap: tuple[str, str] = ("pad", "pad"), **kw):
+                 wrap: tuple[str, str] = ("pad", "pad"), footage: Node | None = None, **kw):
         super().__init__(*children, **kw)
-        self.wrap = tuple(SPREADS[w] for w in wrap)
+        self.wrap, self.footage = tuple(SPREADS[w] for w in wrap), footage
+        if footage is not None:
+            if pixels is not None:
+                raise ValueError("a paint shows an image or a video, one of the two")
+            self.pixels, self.pixelated, self.tinted = None, bool(pixelated), bool(tinted)
+            return
         pixels = np.asarray(pixels)
         if pixels.dtype != np.uint8 or pixels.ndim != 3 or pixels.shape[2] != 4 or not pixels.size:
             raise ValueError(f"an image is height by width by 4 bytes, not {pixels.shape} of {pixels.dtype}")

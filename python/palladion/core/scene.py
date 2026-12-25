@@ -36,6 +36,7 @@ from . import finish, forms, lighting
 from . import meshes
 from . import nodes as N
 from . import fields as grids
+from . import footage
 from . import shaders, tables
 from . import timing as T
 from .invocation import scene_script
@@ -905,6 +906,7 @@ class _Emitter:
         self._mesh_index: dict[tuple, int] = {}
         self._strings: dict[str, int] = {}
         self._fonts: set[bytes] = set()  # the digests of the font files the styles name
+        self._footage: dict[bytes, int] = {}  # the videos' files its Footages name, with their sizes
         # Equal tables are written once and shared (a buffer may be a DAG): most
         # nodes repeat the same constants, provenance lines and property lists.
         self._shared: dict[tuple, int] = {}
@@ -1256,6 +1258,8 @@ class _Emitter:
             return shaders.write(self, n)
         if isinstance(n, grids.SampledField):
             return grids.write(self, n)
+        if isinstance(n, footage.Footage):
+            return footage.write(self, n, {g[0]: i for i, g in enumerate(self.s._generated)})
         if isinstance(n, (tables.Table, tables.Copies)):
             return tables.write(self, n)
         if isinstance(n, finish.FrameFinish):
@@ -1453,14 +1457,18 @@ class _Emitter:
             fb.SoftPictureAddInverse(b, n.inverse)
             fb.SoftPictureAddInterpolation(b, n.mix)
             return n.KIND, fb.SoftPictureEnd(b)
-        r = self._images.get(id(n.pixels))  # one picture may paint many
-        if r is None:
+        seen = None if n.footage is None else self.named(n, n.footage, "shows")
+        r = None if n.pixels is None else self._images.get(id(n.pixels))  # one picture may paint many
+        if n.pixels is not None and r is None:
             height, width, _ = n.pixels.shape
             r = self._images[id(n.pixels)] = self.resource(self._flat_resource(fb.ImageDataStart, [
                 (fb.ImageDataAddWidth, width), (fb.ImageDataAddHeight, height),
                 (fb.ImageDataAddPixels, n.pixels.reshape(-1))], fb.ImageDataEnd))
         fb.ImagePaintStart(b)
-        fb.ImagePaintAddData(b, fb.CreateResourceRef(b, r))
+        if seen is None:
+            fb.ImagePaintAddData(b, fb.CreateResourceRef(b, r))
+        else:
+            fb.ImagePaintAddFootage(b, seen)
         fb.ImagePaintAddPixelated(b, n.pixelated)
         fb.ImagePaintAddTinted(b, n.tinted)
         fb.ImagePaintAddWrapU(b, n.wrap[0])
@@ -1812,7 +1820,10 @@ class _Emitter:
                 tracks.setdefault((self.node_index[id(n)], c.prop.pid), []).append(c)
         self.tracks = tracks
         self.track_index = {k: i for i, k in enumerate(sorted(tracks))}
-        node_offsets = [self.node(n, parent) for n, parent in order]
+        # A video's file last, when every blob is known: it is written by its place among them.
+        self._footage = {bytes.fromhex(n.file[0]): n.file[1] for n, _ in order if isinstance(n, footage.Footage) and n.file}
+        node_offsets = [None if isinstance(n, footage.Footage) else self.node(n, parent) for n, parent in order]
+        node_offsets = [self.node(*order[i]) if at is None else at for i, at in enumerate(node_offsets)]
 
         # Step clips (C3 AD13): their updaters' order (by key when keyed, else as made),
         # numbered densely per scene; one updater's clips share it.
@@ -1873,28 +1884,12 @@ class _Emitter:
             fb.NarrationClipAddCueGrade(b, cue_grade)
             clip_offsets.append(fb.NarrationClipEnd(b))
 
-        def clip_file(digest: bytes, media: ClipMedia | None) -> int:
-            fb.ClipFileStart(b)
-            fb.ClipFileAddBlob(b, digests.index(digest))
-            if media is not None:
-                fb.ClipFileAddFrames(b, media.frames)
-                fb.ClipFileAddRate(b, fb.CreateRational(b, media.rate.numerator, media.rate.denominator))
-                fb.ClipFileAddWidth(b, media.width)
-                fb.ClipFileAddHeight(b, media.height)
-                fb.ClipFileAddPrimaries(b, media.primaries)
-                fb.ClipFileAddTransfer(b, media.transfer)
-                fb.ClipFileAddMatrix(b, media.matrix)
-                fb.ClipFileAddChromaLocation(b, media.chroma_location)
-                fb.ClipFileAddFullRange(b, media.full_range)
-                fb.ClipFileAddSound(b, media.sound)
-            return fb.ClipFileEnd(b)
-
         generated = []
         for key, iv, duration, file, faster, first, last in s._generated:
             if id(iv) not in self.interval_index:
                 raise ValueError(f"generated clip {key!r}: its interval is not one of this scene's")
             k_off = self.string(key)
-            files = [None if f is None else clip_file(*f) for f in (file, faster)]
+            files = [None if f is None else self.clip_file(*f) for f in (file, faster)]
             fb.GeneratedClipStart(b)
             fb.GeneratedClipAddKey(b, k_off)
             fb.GeneratedClipAddInterval(b, self.interval_index[id(iv)])
@@ -2047,13 +2042,32 @@ class _Emitter:
         b.Finish(fb.ScenePackageEnd(b), file_identifier=b"PLIR")
         return container.write_wire(bytes(b.Output()), self.resources)
 
+    def clip_file(self, digest: bytes, media: ClipMedia | None) -> int:
+        """A ClipFile: the blob, and what its file is."""
+        b = self.b
+        fb.ClipFileStart(b)
+        fb.ClipFileAddBlob(b, sorted(self._blob_table()).index(digest))
+        if media is not None:
+            fb.ClipFileAddFrames(b, media.frames)
+            fb.ClipFileAddRate(b, fb.CreateRational(b, media.rate.numerator, media.rate.denominator))
+            fb.ClipFileAddWidth(b, media.width)
+            fb.ClipFileAddHeight(b, media.height)
+            fb.ClipFileAddPrimaries(b, media.primaries)
+            fb.ClipFileAddTransfer(b, media.transfer)
+            fb.ClipFileAddMatrix(b, media.matrix)
+            fb.ClipFileAddChromaLocation(b, media.chroma_location)
+            fb.ClipFileAddFullRange(b, media.full_range)
+            fb.ClipFileAddSound(b, media.sound)
+        return fb.ClipFileEnd(b)
+
     def _blob_table(self) -> dict[bytes, tuple[int, str]]:
-        """The scene's blobs and its texts' font files, which are bytes the package reads like any other."""
-        if not self._fonts:
+        """The scene's blobs, its texts' font files and its videos', which are bytes the package reads like any other."""
+        if not self._fonts and not self._footage:
             return self.s._blobs
         from palladion import files
 
-        return {**{d: (files.size(d.hex()), "font") for d in self._fonts}, **self.s._blobs}
+        return {**{d: (files.size(d.hex()), "font") for d in self._fonts},
+                **{d: (size, "footage") for d, size in self._footage.items()}, **self.s._blobs}
 
     def track(self, node: int, pid: int, clips: list[N.Clip]) -> int:
         b = self.b

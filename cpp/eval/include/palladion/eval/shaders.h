@@ -26,7 +26,7 @@ std::vector<std::uint32_t> shaders_in_use(const schema::Composition& composition
 /// Those that Shader node `node` leads to, itself among them, likewise.
 std::vector<std::uint32_t> shaders_of(const schema::Composition& composition, std::uint32_t node);
 
-/// The SampledField nodes that those read, ascending, each once.
+/// The SampledField and the Footage nodes that those read, ascending, each once.
 std::vector<std::uint32_t> fields_of(const schema::Composition& composition, std::uint32_t node);
 
 /// What an ISurfaceMaterial's `reads` asks for (shaders/package/palladion/shader.slang, kReads*).

@@ -939,6 +939,23 @@ bool Preparer::node(std::uint32_t i) {
     }
   }
 
+  if (const S::Footage* f = n.kind_as_Footage()) {
+    auto made = std::make_shared<NodePrep::FootagePrep>();
+    const auto clip = e_.pkg ? ir::footage_of(*e_.pkg, *f) : std::nullopt;
+    if (!clip || clip->cadence.frames <= 0 || clip->cadence.num == 0 || clip->cadence.den == 0)
+      return invalid(node_name(i) + ": it has no file to show, or a clip without a time", std::int32_t(i));
+    made->clip = *clip;
+    made->own_clock = clip->clip != nullptr;
+    if (n.properties())
+      for (const S::Property* x : *n.properties()) made->own_clock = made->own_clock && x->id() != S::PropertyId::SampleTime;
+    if (made->own_clock) {
+      made->from = e_.grid.frame_start(clip->first), made->until = e_.grid.frame_start(clip->first + std::max<std::int64_t>(clip->cadence.slot, 1));
+      p.base.set(std::size_t(S::PropertyId::SampleTime)).time = true;
+      e_.active[std::size_t(S::PropertyId::SampleTime)] = true;  // stated nowhere, and it moves
+    }
+    p.footage = std::move(made);
+  }
+
   // Embedding and domain, resolved through the parents.
   const NodePrep* parent = p.parent >= 0 ? &e_.nodes[std::size_t(p.parent)] : nullptr;
   p.embedding = n.embedding() != S::Embedding::Inherit ? n.embedding()
@@ -976,6 +993,7 @@ bool Preparer::node(std::uint32_t i) {
     case S::NodeKind::EdgePlace:
     case S::NodeKind::SampledField:
     case S::NodeKind::FrameFinish:
+    case S::NodeKind::Footage:
       return true;
     case S::NodeKind::Copies: {
       const S::Copies& c = *n.kind_as_Copies();
@@ -1188,10 +1206,17 @@ bool Preparer::paints(std::uint32_t i) {
       }
     }
     if (const auto* g = def.kind_as_ImagePaint()) {
-      const auto* data = held(g->data(), use->node(), &out->data, image_data_problem);
-      if (!data) return nullptr;
+      if (g->footage() < e_.nodes.size()) {
+        const auto& shown = e_.nodes[g->footage()].footage;
+        if (!shown) return ok = false, nullptr;  // said where the node was read
+        out->footage = g->footage();
+        out->size = {shown->clip.file->width(), shown->clip.file->height()};
+      } else {
+        const auto* data = held(g->data(), use->node(), &out->data, image_data_problem);
+        if (!data) return nullptr;
+        out->size = {data->width(), data->height()};
+      }
       out->image = true;
-      out->size = {data->width(), data->height()};
       out->tinted = g->tinted();
       out->pixelated = g->pixelated();
       out->wrap_u = g->wrap_u(), out->wrap_v = g->wrap_v();
@@ -2695,6 +2720,10 @@ void base_value_of(const SceneEvaluator::Impl& e, std::uint32_t node, S::Propert
   // C3 AD15: a morph's fill and stroke are its bake's at its progress, whose step this one
   // waits for (reads.h); none where its bake is not made yet (a build stage before it).
   if (p.morph && morph_style(p.morph_prep, property, n[S::PropertyId::MorphProgress][0], out)) return;
+  if (p.footage && p.footage->own_clock && property == S::PropertyId::SampleTime) {
+    out = {p.footage->clip.slot_seconds(e.grid.frame_at(t))};
+    return;
+  }
   read(p.base[std::size_t(property)], t, reads, property_info(property)->components, out);
 }
 
@@ -2973,7 +3002,7 @@ EvaluatedPaint lit_form(const SceneEvaluator::Impl& e, const NodePrep::PaintPrep
   return g;
 }
 
-EvaluatedPaint gradient_of(const NodePrep::PaintPrep& use, const EvaluatedNode& user, const StepScene& scene) {
+EvaluatedPaint gradient_of(const SceneEvaluator::Impl& e, const NodePrep::PaintPrep& use, const EvaluatedNode& user, const StepScene& scene) {
   using K = EvaluatedPaint::Kind;
   EvaluatedPaint g;
   if (use.stops.empty() && !use.image) return g;
@@ -2994,6 +3023,7 @@ EvaluatedPaint gradient_of(const NodePrep::PaintPrep& use, const EvaluatedNode& 
   if (use.image) {
     g.kind = K::Image;
     g.image = use.data;
+    if (use.footage != 0xFFFFFFFFu) g.footage = use.footage, g.image = footage_picture(e.nodes, use.footage, scene.node(use.footage));
     g.size = use.size;
     g.tinted = use.tinted;
     g.pixelated = use.pixelated;
@@ -3069,7 +3099,7 @@ std::shared_ptr<const NodePaints> node_paints(const SceneEvaluator::Impl& e, std
                                               const StepScene& scene) {
   auto out = std::make_shared<NodePaints>();
   const auto of = [&](const NodePrep::PaintPrep& use) {
-    EvaluatedPaint g = use.soft ? picture_of(e, use, i, scene) : use.form != 0xFFFFFFFFu ? lit_form(e, use, i, scene) : gradient_of(use, n, scene);
+    EvaluatedPaint g = use.soft ? picture_of(e, use, i, scene) : use.form != 0xFFFFFFFFu ? lit_form(e, use, i, scene) : gradient_of(e, use, n, scene);
     if (use.rest != 0xFFFFFFFFu && g.kind != EvaluatedPaint::Kind::None && g.kind != EvaluatedPaint::Kind::Solid)  // one colour lies alike everywhere
       g.net = e.nodes[use.rest].net, g.corners = scene.node(use.rest).geometry.path;
     return g;

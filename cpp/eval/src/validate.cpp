@@ -471,7 +471,7 @@ bool property_on_wrong_kind(const schema::Node& n, schema::PropertyId id) {
     case schema::PropertyId::BlurSigma: return kind != schema::NodeKind::SoftPicture;
     case schema::PropertyId::ShaderElement: return kind != schema::NodeKind::ShaderValue;
     case schema::PropertyId::ShaderReach: return kind != schema::NodeKind::Shader;
-    case schema::PropertyId::SampleTime: return kind != schema::NodeKind::SampledField;
+    case schema::PropertyId::SampleTime: return kind != schema::NodeKind::SampledField && kind != schema::NodeKind::Footage;
     case schema::PropertyId::FieldOffset:
     case schema::PropertyId::FieldSoftness: return kind != schema::NodeKind::FieldPaint;
     case schema::PropertyId::FieldWeight: return kind != schema::NodeKind::FieldSet;
@@ -582,7 +582,7 @@ bool check_property_kinds(const schema::ScenePackage& pkg, ir::Diagnostics& d) {
     }
     if (id == P::ShaderElement || id == P::ShaderReach || id == P::SampleTime) {
       refuse(i, "node " + std::to_string(i) + " (" + kind_name(i) + "): " + std::string(property_info(id)->name),
-             id == P::ShaderElement ? " is what a ShaderValue gives a shader's field" : id == P::ShaderReach ? " is a Shader's" : " is a SampledField's", "");
+             id == P::ShaderElement ? " is what a ShaderValue gives a shader's field" : id == P::ShaderReach ? " is a Shader's" : " is a SampledField's or a Footage's", "");
       continue;
     }
     if (id == P::StopOffset || id == P::GradientFrom || id == P::GradientTo) {
@@ -834,6 +834,8 @@ bool check_paints(const schema::ScenePackage& pkg, ir::Diagnostics& d) {
   const auto check_image = [&](std::uint32_t i, const schema::PaintUse* use, const std::string& what) {
     if (use->node() >= count || kind(use->node()) != K::ImagePaint)
       refuse(ir::code("PAINT_INVALID"), i, name(i) + what + " is " + named(use->node()) + ", which is no ImagePaint");
+    else if (nodes->Get(use->node())->kind_as_ImagePaint()->footage() != kNone)
+      refuse(ir::code("PAINT_UNSUPPORTED"), i, name(i) + what + " is a video, and it stands still: give it a picture");
     if (use->unit() != schema::PaintUnit::User)
       refuse(ir::code("PAINT_INVALID"), i, name(i) + what + " lies in a box; its unit is User");
     const auto* m = use->place() ? use->place()->m() : nullptr;
@@ -2594,6 +2596,7 @@ bool check_view_group(const schema::ScenePackage& pkg, ir::Diagnostics& d) {
       case schema::NodeKind::EdgePlace:
       case schema::NodeKind::Table:
       case schema::NodeKind::SampledField:
+      case schema::NodeKind::Footage:
       case schema::NodeKind::FlexContainer:
       case schema::NodeKind::GridContainer:
         break;
@@ -3467,6 +3470,62 @@ bool check_generated(const schema::ScenePackage& pkg, ir::Diagnostics& diagnosti
 }
 
 // ---------------------------------------------------------------- sound effects (C7)
+
+bool check_footage(const schema::ScenePackage& pkg, ir::Diagnostics& diagnostics) {
+  constexpr std::uint32_t kUnset = 0xFFFFFFFFu;
+  const schema::Composition* comp = pkg.composition();
+  const auto* nodes = comp ? comp->nodes() : nullptr;
+  // A blob has one role, and a file that is footage may be a generated clip elsewhere in the scene, or heard.
+  const auto shown = [](std::string_view role) { return role == "footage" || role == "generated-video" || role == "sound"; };
+  bool ok = true;
+  for (std::uint32_t i = 0; nodes && i < nodes->size(); ++i) {
+    const schema::Node& n = *nodes->Get(i);
+    const auto fail = [&](const std::string& why) {
+      Context ctx;
+      ctx.node = i;
+      locate(diagnostics.add(ir::code("FOOTAGE_INVALID"), "node " + std::to_string(i) + " (" + schema::EnumNameNodeKind(n.kind_type()) + "): " + why), pkg, ctx);
+      ok = false;
+    };
+    if (const schema::ImagePaint* image = n.kind_as_ImagePaint()) {
+      if ((image->data() != nullptr) == (image->footage() != kUnset)) fail("it shows an image or a video, one of the two");
+      else if (image->footage() != kUnset && (image->footage() >= nodes->size() || !nodes->Get(image->footage())->kind_as_Footage())) fail("it shows node " + std::to_string(image->footage()) + ", which is no Footage");
+      continue;
+    }
+    const schema::Footage* f = n.kind_as_Footage();
+    if (!f) continue;
+    const schema::ClipFile* file = f->file();
+    if ((file != nullptr) == (f->clip() != kUnset)) {
+      fail("it is a generated clip's picture or a file's, one of the two");
+      continue;
+    }
+    if (!file) {
+      const auto* clips = comp->generated();
+      if (!clips || f->clip() >= clips->size()) {
+        fail("there is no generated clip " + std::to_string(f->clip()));
+        continue;
+      }
+      const schema::GeneratedClip& c = *clips->Get(f->clip());  // the file itself is check_generated's
+      if (file = c.interpolated() ? c.interpolated() : c.file(); !file) {
+        fail("the generated clip " + std::to_string(f->clip()) + (c.key() ? " \"" + c.key()->str() + "\"" : "") + " has no file yet; what stands in for it is a still picture");
+        continue;
+      }
+    } else {
+      if (!pkg.blobs() || file->blob() >= pkg.blobs()->size()) fail("its blob " + std::to_string(file->blob()) + " is not in the package's blob table");
+      else if (!pkg.blobs()->Get(file->blob())->role() || !shown(pkg.blobs()->Get(file->blob())->role()->string_view())) fail("its blob's role is not \"footage\", nor that of a generated video or a sound");
+      if (file->frames() <= 0) fail("its file has no frames");
+      if (!file->rate() || file->rate()->num() <= 0 || file->rate()->den() <= 0 || file->rate()->num() > 0xFFFFFFFFll || file->rate()->den() > 0xFFFFFFFFll)
+        fail("its file's frame rate is not positive, in 32-bit terms");
+      for (const std::uint8_t c : {file->primaries(), file->transfer(), file->matrix()})
+        if (c == 0 || c == 2) {
+          fail("its file's colour is not specified, or not that of video planes (H.273 code points)");
+          break;
+        }
+    }
+    if (file->width() == 0 || file->height() == 0 || file->width() > 16384 || file->height() > 16384)
+      fail("its picture is " + std::to_string(file->width()) + " x " + std::to_string(file->height()) + "; one has 1 to 16384 pixels a side");
+  }
+  return ok;
+}
 
 bool check_sounds(const schema::ScenePackage& pkg, ir::Diagnostics& diagnostics) {
   const schema::Composition* comp = pkg.composition();

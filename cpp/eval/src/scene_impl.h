@@ -41,6 +41,7 @@
 #include "palladion/eval/scene.h"
 #include "palladion/eval/tables.h"
 #include "palladion/eval/trail.h"
+#include "palladion/ir/footage.h"
 
 namespace palladion::eval {
 
@@ -245,7 +246,8 @@ struct PaintPrep {
   std::int32_t common = -1;          // the nearest node above both, or the user where it holds the source; -1 for none
   bool placed = false;               // it, its user, or a node above one of them, may be ordered by another
   bool tinted = false, inverse = false, pixelated = false;
-  ir::Hash data;                     // an ImagePaint's
+  ir::Hash data;                     // an ImagePaint's; zero for one that shows a Footage
+  std::uint32_t footage = 0xFFFFFFFFu;  // the node
   std::array<std::uint32_t, 2> size{};
   std::vector<std::uint32_t> stops;  // its GradientStop nodes
   EvaluatedPaint::Field light;       // a FieldPaint's, but for its weights, offset and softness
@@ -454,6 +456,14 @@ struct NodePrep : SourcePrep {
     bool time = false;               // the rows change by themselves as time goes on
   };
   std::shared_ptr<const CopiesPrep> copies;
+  /// A Footage (package.fbs): its file and the names of its pictures. `own_clock`: it states no SampleTime, and its slot's
+  /// counts. `from` and `until`: the instants between which that one moves.
+  struct FootagePrep {
+    ir::FootageClip clip;
+    bool own_clock = false;
+    std::int64_t from = 0, until = 0;
+  };
+  std::shared_ptr<const FootagePrep> footage;
   /// Below the composition's view group (package.fbs Composition.view_group): its overlay
   /// draws carry Draw2D.scene_map, the product of the locals below the group (relative).
   bool in_view = false;
@@ -718,7 +728,8 @@ bool gradient_follows(const NodePrep& p, bool geometry, Any&& any) {
   p.each_paint([&](const NodePrep::PaintPrep& use) {
     follows = follows || (use.box && geometry) ||
               any(use.node, use.image || use.soft ? std::span<const S::PropertyId>(kImageProps) : std::span<const S::PropertyId>(kGradientProps)) ||
-              (use.field && any(use.node, std::span<const S::PropertyId>(kFieldProps)));
+              (use.field && any(use.node, std::span<const S::PropertyId>(kFieldProps))) ||
+              (use.footage != 0xFFFFFFFFu && any(use.footage, std::span<const S::PropertyId>(kFootageProps)));
     for (std::uint32_t s : use.stops) follows = follows || any(s, std::span<const S::PropertyId>(kStopProps));
     for (std::uint32_t s : use.sets) follows = follows || any(s, std::span<const S::PropertyId>(kSetProps));
   });
@@ -968,6 +979,11 @@ class PlacedMemo {
 /// surfaces and in-world cards show, what a surface is made of, what lies on a card, a shader's values. Not where a
 /// surface or a card stands, nor what a surface's formula is given: those a frame has for each step.
 bool read_at_opening(std::span<const NodePrep> nodes, const EvalStep& step);
+/// The name of what Footage node `node` shows at the instant that `at`, itself evaluated, is of.
+inline ir::Hash footage_picture(std::span<const NodePrep> nodes, std::uint32_t node, const EvaluatedNode& at) {
+  const ir::FootageClip& clip = nodes[node].footage->clip;
+  return clip.picture(clip.frame_at(at[schema::PropertyId::SampleTime][0]));
+}
 
 struct SceneEvaluator::Impl {
   const ir::Container* container = nullptr;  // `verified`, or the caller's when it was Full

@@ -576,6 +576,7 @@ class NodeKind(object):
     SampledField = 38
     Density = 39
     FrameFinish = 40
+    Footage = 41
 
 
 # How 2D content sits in the frame. Inherit takes the parent's; a root that
@@ -3396,6 +3397,7 @@ def SoftPictureEnd(builder):
 # An image as a paint: it fills (0, 0) to (1, 1) of its own space upright, its first row along y = 1. PaintUse.place and
 # unit act as on a gradient. Before them its own Translation, turn about z (Angle) and Scale act, x and y alone, so that
 # it slides, turns and grows as anything else does. Its Rotation is not read, and a Skew but a constant 0 is refused.
+# Its image is one of the package's, or the frame that a Footage stands at.
 class ImagePaint(object):
     __slots__ = ['_tab']
 
@@ -3457,8 +3459,15 @@ class ImagePaint(object):
             return self._tab.Get(flatbuffers.number_types.Uint8Flags, o + self._tab.Pos)
         return 0
 
+    # ImagePaint
+    def Footage(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(14))
+        if o != 0:
+            return self._tab.Get(flatbuffers.number_types.Uint32Flags, o + self._tab.Pos)
+        return 4294967295
+
 def ImagePaintStart(builder):
-    builder.StartObject(5)
+    builder.StartObject(6)
 
 def ImagePaintAddData(builder, data):
     builder.PrependStructSlot(0, flatbuffers.number_types.UOffsetTFlags.py_type(data), 0)
@@ -3474,6 +3483,9 @@ def ImagePaintAddWrapU(builder, wrapU):
 
 def ImagePaintAddWrapV(builder, wrapV):
     builder.PrependUint8Slot(4, wrapV, 0)
+
+def ImagePaintAddFootage(builder, footage):
+    builder.PrependUint32Slot(5, footage, 4294967295)
 
 def ImagePaintEnd(builder):
     return builder.EndObject()
@@ -4295,7 +4307,8 @@ def FormLightEnd(builder):
 
 
 # The texture a field of a shader's Params reads: an image, or what a DataTexel Shader node makes; one of the two. Or, for a
-# Field1, Field2 or Field3 of it, a column of the SampledField that `node` is.
+# Field1, Field2 or Field3 of it, a column of the SampledField that `node` is. A texture may be the frame that a Footage
+# stands at too, `node` being the Footage.
 # Whether an image holds colours or numbers is the field's own mark, so it is in the source.
 class ShaderTexture(object):
     __slots__ = ['_tab']
@@ -8214,6 +8227,70 @@ def PointSplatCloudStart(builder):
     builder.StartObject(0)
 
 def PointSplatCloudEnd(builder):
+    return builder.EndObject()
+
+
+
+# A picture that changes with time: a generated clip's, or a file's. A definition, as a Table is: it draws nothing itself, and
+# an ImagePaint or a ShaderTexture names it where it would name an ImageData.
+#
+# The frame shown is the source's nearest in time to SampleTime, ties to the earlier, and none is blended; before the start
+# it is the first and after the end the last. SampleTime is read as the shutter opens, so the picture holds through it.
+# Where a generated clip's states no SampleTime, the slot's clock counts: at output frame k of the slot the source's nearest
+# to k frames' time; but a clip whose first and last frames were both conditioned, and whose last would not come so exactly
+# in time for the slot's end, is spread over the slot whole, its first frame at the first and its last at the last.
+#
+# Its colours are the file's (ClipFile), as sRGB-encoded values in BT.709 primaries; a generated clip's are matched to the
+# pictures its ends were conditioned on, by one correction for the whole clip. It is opaque.
+class Footage(object):
+    __slots__ = ['_tab']
+
+    @classmethod
+    def GetRootAs(cls, buf, offset=0):
+        n = flatbuffers.encode.Get(flatbuffers.packer.uoffset, buf, offset)
+        x = Footage()
+        x.Init(buf, n + offset)
+        return x
+
+    @classmethod
+    def GetRootAsFootage(cls, buf, offset=0):
+        """This method is deprecated. Please switch to GetRootAs."""
+        return cls.GetRootAs(buf, offset)
+    @classmethod
+    def FootageBufferHasIdentifier(cls, buf, offset, size_prefixed=False):
+        return flatbuffers.util.BufferHasIdentifier(buf, offset, b"\x50\x4C\x49\x52", size_prefixed=size_prefixed)
+
+    # Footage
+    def Init(self, buf, pos):
+        self._tab = flatbuffers.table.Table(buf, pos)
+
+    # Footage
+    def Clip(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(4))
+        if o != 0:
+            return self._tab.Get(flatbuffers.number_types.Uint32Flags, o + self._tab.Pos)
+        return 4294967295
+
+    # Footage
+    def File(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(6))
+        if o != 0:
+            x = self._tab.Indirect(o + self._tab.Pos)
+            obj = ClipFile()
+            obj.Init(self._tab.Bytes, x)
+            return obj
+        return None
+
+def FootageStart(builder):
+    builder.StartObject(2)
+
+def FootageAddClip(builder, clip):
+    builder.PrependUint32Slot(0, clip, 4294967295)
+
+def FootageAddFile(builder, file):
+    builder.PrependUOffsetTRelativeSlot(1, flatbuffers.number_types.UOffsetTFlags.py_type(file), 0)
+
+def FootageEnd(builder):
     return builder.EndObject()
 
 

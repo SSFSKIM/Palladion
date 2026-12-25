@@ -114,6 +114,7 @@ void StillFinder::follow(std::uint32_t slot) {
       p.each_paint([&](const eval::PaintPrep& use) {
         take_properties(use.node, use.image || use.soft ? std::span<const P>(eval::kImageProps) : std::span<const P>(eval::kGradientProps));
         if (use.field) take_properties(use.node, eval::kFieldProps);
+        if (use.footage != eval::kNone) take_properties(use.footage, eval::kFootageProps);
         for (std::uint32_t set : use.sets) take_properties(set, eval::kSetProps);
         for (std::uint32_t stop : use.stops) take_properties(stop, eval::kStopProps);
       });

@@ -937,6 +937,8 @@ std::optional<ReadGraph> read_graph(const S::ScenePackage& pkg, const Graph& gra
           for (S::PropertyId p : kImageProps) waits_for(gradient(i), prop(use->node(), p));
         else
           for (S::PropertyId p : kGradientProps) waits_for(gradient(i), prop(use->node(), p));
+        if (const S::ImagePaint* image = comp->nodes()->Get(use->node())->kind_as_ImagePaint(); image && image->footage() < count)
+          waits_for(gradient(i), prop(image->footage(), S::PropertyId::SampleTime));
         if (const S::SoftPicture* soft = comp->nodes()->Get(use->node())->kind_as_SoftPicture(); soft && soft->source() < count) {
           const std::size_t s = gradient(i);
           const std::uint32_t source = soft->source();
