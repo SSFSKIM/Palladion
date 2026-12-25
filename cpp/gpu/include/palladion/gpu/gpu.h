@@ -442,7 +442,7 @@ namespace detail {
 struct TicketAccess;  // the core builds and judges tickets and refusals; callers only pass them back
 struct LineageShape {
     uint64_t digest = 0, operation = 0;
-    uint64_t fields[7] = {};  // the largest fixed shape is a TextureDesc; a list uses its count and second digest
+    uint64_t fields[8] = {};  // the largest fixed shape is an admission; a list uses its count and second digest
     bool operator==(const LineageShape&) const = default;
 };
 }
@@ -488,7 +488,9 @@ public:
     // The obstacle the attempt met first, in its entry's order of checks (None for an empty ticket).
     RoomObstacle obstacle() const { return RoomObstacle(obstacle_); }
     // The request's bytes, as the budget it was refused under charges them (0 for an empty ticket):
-    //  - an admission: its frame charge (Device::frameCharge, each part at its chunk size);
+    //  - an admission: its frame charge (Device::frameCharge, each part at its chunk size), what a frame admitted without
+    //    loans has to reserve of its share as its own included; and its share's charge (Device::queueCharge) where some
+    //    budget on its chain is not charged as much for the chunk it would join, a chunk still to be made included;
     //  - a creation: a range's or a texture's aligned bytes, a product's components' total, a surface's planes' total;
     //    Product::resize, the component's new aligned size; a staged copy, its staging charge;
     //  - a placement (record, Frame::stream, a readback hold): the reservation its frame needs with the placement made
@@ -950,31 +952,34 @@ struct SurfaceAnswer {
 // to the queue: one of bytes and one of textures under each root, from its start in every recording, no two slots of one
 // graph in the same bytes.
 //  - Which slots: frame-local, neither carried nor kept, Scratch bytes or a texture (never a Structure, whose driver
-//    object stays with its place), used by the graph. A recording that has any there is submitted whole: every segment in
-//    one Device::submit, one after another, or that submit is refused by name. A graph whose segments go apart says so
+//    object stays with its place). A recording that has any there is submitted whole: every segment in one
+//    Device::submit, one after another, or that submit is refused by name. A graph whose segments go apart says so
 //    (PassGraph::pieces), and then only the slots that one segment uses are such.
 //  - What orders it: a recording that uses the queue's memory begins the first segment that does (in pieces, every
 //    segment that does) behind a full dependency on everything submitted before it, and there its textures' contents
-//    are dead. So two recordings may share the bytes in whatever order they were recorded, of one frame or of two.
+//    are dead: each leaves UNDEFINED inside that dependency. So two recordings may share the bytes in whatever order they
+//    were recorded, of one frame or of two.
 //  - Who holds it: a frame that reserved a share (Reservation::queueScratch, queueTextures), from its admission to its
 //    finish. A graph's slots of a kind go there when the share holds them all, else into the frame's own memory, where
 //    they count as any slot does (Frame::shortfall). So a recording never waits for the queue's memory.
-//  - How it is made: a share no larger than the chunk that stands joins it. A larger one takes a new chunk, of the pool's
-//    size class, in the commit of its own admission (Room, below), and that chunk stands from then on. The one it
-//    replaces stays with the frames that hold it. One is made at a time: an admission that asks for more than
-//    the chunk that stands while another makes one waits as at the pool's bound.
-//  - What it is charged: a chunk of the queue's is charged once to every budget with a frame under it that holds it (so
-//    once at the root, however many of its budgets do), beside what the frames reserved (Frame::queued,
-//    Device::queueCharge), and credited to each as the last holder under that one finishes. So a frame that holds nothing
-//    of its own can still be what a refused request waits for: ending the last frame that holds a chunk returns it.
+//  - How it is made: a share no larger than the chunk that stands joins it. A larger one takes a chunk of its own size
+//    class, an idle one or a new one, in the commit of its own admission (Room, below), and that chunk stands from then
+//    on. The one it replaces stays with the frames that hold it. One is made at a time: an admission that needs another
+//    than the chunk that stands while one is made waits as at the pool's bound, and is called as that make ends.
+//  - What it is charged: a share is charged its size class (Device::queueCharge, Frame::queued), beside what the frame
+//    reserved. The frames that hold one chunk use the same bytes in turn, so together they charge a budget only the most
+//    that one of them under it is charged: the root once, however many hold it, and nothing more for a frame that joins
+//    others who asked for as much. What a frame's finish leaves uncharged is credited. So a frame that holds nothing of
+//    its own holds memory all the same (Stalls, below), and its end can be what a refused request waits for.
 //  - When it goes: with its last holder it is an idle chunk of the pool, and what frees one frees it. The next share takes
-//    the same chunk again, unless it is more than twice what is asked.
-//  - A share may join a larger chunk than it asked for. Where that is what keeps the frame's own request from ever
-//    fitting, the answer is OwnEvent(LoansEnd). A frame admitted without loans (Reservation::noLoan) joins, or takes from
-//    the idle, a chunk of its own share's size class alone. Where a larger one stands it has no share, and what it asked
-//    for is reserved as its own memory, charged with the rest.
-// Room. One rule decides a frame pool's room, for a whole request (an admission's parts, or a placement's one chunk),
-// under the device's lock. With `held` the pool's physical bytes (every chunk lent to a frame, idle, taken by a call,
+//    the same chunk again, unless it is more than twice what is asked, or leaves no room for the rest of its request.
+//  - A share may join a larger chunk than it is charged for, which is then as a loan is: where its frame alone holds that
+//    chunk, and a request of the frame's would fit the pool without what is beyond its charge, the answer is
+//    OwnEvent(LoansEnd). A frame admitted without loans (Reservation::noLoan) joins, or takes from the idle, a chunk of
+//    its own share's size class alone. Where a larger one stands it has no share, and what it asked for is reserved as
+//    its own memory, charged with the rest (so Frame::reserved is then more than Device::frameCharge of what it asked).
+// Room. One rule decides a frame pool's room, for a whole request (an admission's parts, with the chunk it makes of the
+// queue's memory, if it makes one; or a placement's one chunk), under the device's lock. With `held` the pool's physical bytes (every chunk lent to a frame, idle, taken by a call,
 // reserved for a make, or on its way to its free), `retiring` those whose free has started and L its root's limit: each
 // part takes an exact idle chunk of its shape when there is one (one its same request last held, whose kept images are
 // that request's, if one of the 64 most recently used of the shape is; else the most recently used of the shape), else
@@ -1205,8 +1210,8 @@ public:
     // the frame loop needs for what a job holds of the pool: the chunks themselves, where reserved() is what its budget
     // charged.
     virtual uint64_t held() const = 0;
-    // The bytes of the queue's chunks the frame holds a share of (whole chunks, as held() counts its own), beside held()
-    // and reserved(); 0 once it has finished.
+    // What its share of the queue's memory is charged (Budget, "The queue's memory"), beside reserved(): of the frames that
+    // hold one chunk, a budget is charged the most of these, once. 0 with no share, and once it has finished.
     virtual uint64_t queued() const = 0;
     // The CPU pointer of the frame's stream region under `key`, of at least `bytes`, before or after a graph names it.
     // A Stream slot binds to the region of its key in every graph of the frame, with no kept and no carried, and a
@@ -2282,8 +2287,8 @@ public:
     // refusal then carries the new shortfall, and one more grow converges unless another return lands in the new
     // window.
     virtual uint64_t frameCharge(const Reservation& r) const = 0;
-    // The chunks of the queue's memory that admit(budget, r) makes for r's share where none stands that holds it: what it
-    // then charges beside frameCharge(r). A share that joins a chunk its budget is charged for already adds nothing.
+    // What r's share of the queue's memory is charged beside frameCharge(r), where no frame under the budget that holds the
+    // same chunk is charged as much already (Frame::queued).
     virtual uint64_t queueCharge(const Reservation& r) const = 0;
     // What Frame::grow(key, bytes) charges the frame's budget when granted (at once, or when its wait is served).
     virtual uint64_t growCharge(uint64_t bytes) const = 0;
