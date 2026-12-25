@@ -83,12 +83,12 @@ facts_through_reads	8ce0b9ef6d0bc7102bc207c2d44783e8
 # N6 (schema 58): and for the moment along the samples of the fields that shader reads (SampledField's SampleTime), by the
 # same list (NodePrep::shader_values, given_by).
 # C3 read (copies of 2D nodes, c3/flow-engine): a flat Copies' Content step waits for its rows and for every step of what is
-# below it, as a layer's; varies.cpp takes both (follows, geometry_time_).
+# below it, as a layer's; varies.cpp takes both (follows, geometry_time_). Read again as it met schema 67: the two stand side by side.
 # C2 read (light on a painted surface): a form's light waits for the paint under it as its user would (NodePrep::each_paint
 # has both).
 # C7 (schema 65, varies.cpp written with it): an ImagePaint waits for its Footage's SampleTime (kFootageProps, given_by), and a
 # shader that reads one does by the list of its fields'.
-read_graph	31ae853b24d33b1ea3d35cda3da15dbc
+read_graph	f3910194cd9cc3cb58f2cae1cc32cd1c
 point_frames	9627fd6f8811129b3784611e7effeac3
 subtree_box(EvaluatedScene)	1a33b383abfb847ead869417addcf422
 subtree_box(StepScene)	fb6c19dfc26c26fb87a05bdbcd939e1b

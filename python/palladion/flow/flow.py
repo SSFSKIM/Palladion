@@ -833,6 +833,10 @@ class Course:
         v = getattr(c, what) if fn is None else fn(c)
         return tuple(X.where(x, 1.0, 0.0) if X.lift(x).type == X.Type.Bool else x for x in (v if isinstance(v, (tuple, list)) else (v,)))
 
+    def places(self) -> list:
+        """The values that `seat` has made."""
+        return [n for _, _, nodes in self.seats.values() for n in nodes]
+
     def reseat(self, *which) -> None:
         for at in which or self.seats:
             row, _, nodes = self.seats[at]

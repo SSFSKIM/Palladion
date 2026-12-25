@@ -16,6 +16,7 @@ from palladion.core.nodes import Updater
 from palladion.core.reach import interval_frames
 from palladion.core.timing import FLICKS_PER_SECOND
 from palladion.expr import Expr, Op
+from palladion.mobject.own_time import Word
 from palladion.mobject.values import fold, is_expr
 from palladion.timeline.presence import _subtree
 
@@ -30,16 +31,25 @@ def settle(compiler) -> None:
     """Settles every flow of the scene; asked once a compile, before what the scene reads is put on it."""
     if not _ANY[0]:
         return
-    stack, found = [compiler.core.root], []
+    stack, found, keepers = [compiler.core.root], [], set()
     while stack:
         n = stack.pop()
         if n.__dict__.get("course") is not None:
             found.append(n)
+        elif isinstance(n, Word):
+            keepers.add(id(n.of))
         stack.extend(n.children)
     # All of a film's updaters have a key or none has (`Updater`): these have one unless an updater without is there.
     keyed = found and all(c.updater.key is not None for n in _subtree(compiler.core.root) for c in n.clips() if c.kind == "step")
     for k, n in enumerate(found):  # before what an updater of the author's steps, which may follow one of them
         _settle(compiler, n, n.course, [Updater(key=(-_AWAY, 2 * k + j)) for j in range(2)] if keyed else n.course.updaters)
+        if (keeper := next((a for a in _above(n) if id(a) in keepers), None)) is not None:
+            for m in n.course.places():  # in a layer with time of its own, and so is where each is, whoever follows it
+                compiler.core.enroll(m)
+                if m.parent is not None:
+                    m.parent.children[:] = [c for c in m.parent.children if c is not m]
+                    m.parent = None
+                keeper.add(m)
 
 
 def _settle(compiler, node, course, updaters: list) -> None:
@@ -84,6 +94,11 @@ def _settle(compiler, node, course, updaters: list) -> None:
     course.shut([(mark(a), None if b is None else mark(b)) for a, b in shut])
     course.reseat()
     course.rows.table.begins = Begins(course.rows.table)
+
+
+def _above(node):
+    while (node := node.parent) is not None:
+        yield node
 
 
 def _between(was, now, full: bool):

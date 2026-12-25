@@ -562,3 +562,21 @@ def test_a_functions_speed_is_changed_by_the_value_in_it() -> None:
         f.speed = 2
     s.play(flow.animate.set_value(0), run_time=.2)
     s.to_wire()
+
+
+@pytest.mark.parametrize("words, at", [(dict(speed=.5), lambda t: t / 2), (dict(loop=.75), lambda t: (t + 1e-9) % .75), (dict(frames_held=6), lambda t: (t * 60 + 1e-6) // 6 / 10)],
+                         ids=["slow", "in a loop", "held"])
+@pytest.mark.parametrize("steady", [True, False], ids=["steady", "faster and faster"])
+def test_in_a_layer_with_time_of_its_own_they_go_by_that(words, at, steady, film) -> None:
+    s, f = P.Scene(), P.Flow(P.Dot(radius=.1), along=line(), at=[0, 2], speed=1, grow=0)
+    s.add(P.Layer(f, **words))
+    if steady:
+        s.wait(1.5)
+    else:
+        s.play(f.animate.set(speed=2), run_time=1.5, rate_func=P.linear)
+    one, middle = f[0].get_center()[0], f.live.get_center()[0]
+    assert s.to_wire() == s.to_wire()
+    got = film(s, one=one, middle=middle)
+    t = at(np.arange(len(got["one"])) / 60)
+    gone = t if steady else t + t * t / 3
+    assert got["one"] == pytest.approx(gone - 3, abs=1e-4) and got["middle"] == pytest.approx(gone - 2, abs=1e-4)
