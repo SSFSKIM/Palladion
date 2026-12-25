@@ -195,17 +195,12 @@ struct Slot {
     // CUDA's view of the surface, made ahead of its first picture. Under importM_ until Done.
     enum class Import { None, Running, Done } import = Import::None;
     std::string importFailure;
-    // With each of the encoder's sessions:
+    NV_ENC_REGISTERED_PTR registered = nullptr;  // with the whole pictures' session, from its first one there on
+    // While a picture of it is with a session, for each of them:
     struct Place {
-        // It from a corner on, for each cell the session has coded of it; the newest last. The size does not matter.
-        struct Registered {
-            uint32_t left, top;
-            NV_ENC_REGISTERED_PTR resource;
-        };
-        std::vector<Registered> corners;
-        // While a picture of it is with the session:
         NV_ENC_OUTPUT_PTR bitstream = nullptr;
         NV_ENC_INPUT_PTR mapped = nullptr;
+        int32_t input = -1;  // of a cell: which of the session's
     };
     std::vector<Place> places;
     // Its bitstream or its input did not come back: the encoder may still read it, so nothing writes it again. The
@@ -213,8 +208,16 @@ struct Slot {
     bool lost = false;
 };
 
-// How many corners of a surface stay registered with a session. A new one costs 0.03 ms, and one taken back 0.07.
-constexpr size_t kCorners = 16;
+// Where a cell waits for its session: the card copies it there from the surface. A session could read the surface itself, but
+// only from a place that was registered with it, and for each surface at each new cell that took the submitting thread
+// 0.1 to 0.3 ms while the encoder was busy, more than the encoder takes for a small cell. A copy takes it 0.01.
+struct Input {
+    CUdeviceptr at = 0;
+    NV_ENC_REGISTERED_PTR registered = nullptr;
+};
+// How many a session has at most: a submission then waits for one, which paces it as a full ring does. A large cell keeps
+// the encoder busy for longer, and its inputs are most of the memory.
+constexpr size_t inputs(uint32_t rows, uint32_t height) { return 2 * rows > height ? 4 : 8; }
 
 // An encoder session: the whole picture's, or one for a cell, which can be another at each key frame.
 struct Session {
@@ -227,6 +230,9 @@ struct Session {
     bool used = false;                // since it was opened or reset
     std::vector<NV_ENC_OUTPUT_PTR> buffers;  // for bitstreams, every one; the committer's own
     std::vector<NV_ENC_OUTPUT_PTR> free;     // of them, those no picture has; under the encoder's buffersM_
+    uint32_t most = 0;              // of a cell's session: the rows it was opened for, and an input has
+    std::vector<Input> inputs;      // the committer's own
+    std::vector<int32_t> freeInputs;  // of them, by number; under buffersM_
 };
 
 // How many cells a picture has at most, and under how many tenths of whole pictures' cost they are chosen
@@ -276,10 +282,13 @@ public:
                 if (!enc) continue;
                 for (Slot& s : slots) {
                     if (s.places[i].mapped) fl_.nvEncUnmapInputResource(enc, s.places[i].mapped);
-                    for (const auto& corner : s.places[i].corners) fl_.nvEncUnregisterResource(enc, corner.resource);
+                    if (!i && s.registered) fl_.nvEncUnregisterResource(enc, s.registered);
                 }
+                for (const Input& in : sessions_[i].inputs)
+                    if (in.registered) fl_.nvEncUnregisterResource(enc, in.registered);
                 for (NV_ENC_OUTPUT_PTR b : sessions_[i].buffers) fl_.nvEncDestroyBitstreamBuffer(enc, b);
                 fl_.nvEncDestroyEncoder(enc);
+                for (const Input& in : sessions_[i].inputs) cuda_.f->cuMemFree(in.at);
             }
             for (Slot& s : slots) {
                 if (s.at) cuda_.f->cuMemFree(s.at);
@@ -298,7 +307,7 @@ public:
         const VideoFormat& f = o_.format;
         sessions_ = std::vector<Session>(1 + limits.most);
         for (uint32_t i = 0; i < sessions_.size(); ++i)
-            sessions_[i].cell = i != 0, sessions_[i].at = {0, 0, f.width, i ? tallest(i, f.height) : f.height};
+            sessions_[i].cell = i != 0, sessions_[i].most = i ? tallest(i, f.height) : f.height, sessions_[i].at = {0, 0, f.width, sessions_[i].most};
         slots.resize(std::max(o_.ring, 1u));
         for (Slot& s : slots) s.places.resize(sessions_.size());
         for (size_t i = 0; i < slots.size(); ++i)
@@ -454,20 +463,22 @@ private:
         return nv(e, "nvEncReconfigureEncoder", fl_.nvEncReconfigureEncoder(e.enc, &r));
     }
     std::string submit(Session& e, Slot& s, Slot::Place& at, uint64_t frame, bool key) {
-        const auto corner = [&] {
-            return std::ranges::find_if(at.corners, [&](const auto& c) { return c.left == e.at.left && c.top == e.at.top; });
-        };
-        if (corner() == at.corners.end()) {  // its first picture there
+        if (std::string why = import(s); !why.empty()) return why;
+        if (!e.cell && !s.registered) {  // its first picture there
             const auto t = Clock::now();
-            if (std::string why = openCorner(e, s, at); !why.empty()) return why;
+            if (std::string why = enlist(e, s.at, e.most, s.registered); !why.empty()) return why;
             slotsNs += since(t);
         }
-        if (std::string why = takeBuffer(e, at); !why.empty()) return why;
+        if (e.cell)
+            if (std::string why = takeInput(e, at); !why.empty()) return why;
+        std::string failed = takeBuffer(e, at);
+        if (failed.empty() && e.cell) failed = copyIn(e, s, at);
         NV_ENC_MAP_INPUT_RESOURCE m{NV_ENC_MAP_INPUT_RESOURCE_VER};
-        m.registeredResource = corner()->resource;
-        if (std::string why = nv(e, "nvEncMapInputResource", fl_.nvEncMapInputResource(e.enc, &m)); !why.empty()) {
-            giveBuffer(e, at);
-            return why;
+        m.registeredResource = e.cell ? e.inputs[size_t(at.input)].registered : s.registered;
+        if (failed.empty()) failed = nv(e, "nvEncMapInputResource", fl_.nvEncMapInputResource(e.enc, &m));
+        if (!failed.empty()) {
+            giveBack(e, at);
+            return failed;
         }
         at.mapped = m.mappedResource;
         NV_ENC_PIC_PARAMS p{NV_ENC_PIC_PARAMS_VER};
@@ -484,8 +495,7 @@ private:
         e.used = true;
         std::string why = nv(e, "nvEncEncodePicture", fl_.nvEncEncodePicture(e.enc, &p));
         if (!why.empty()) {
-            unmap(e, s, at);
-            giveBuffer(e, at);
+            if (unmap(e, s, at).empty()) giveBack(e, at);
         }
         return why;
     }
@@ -500,8 +510,8 @@ private:
         const auto* p = static_cast<const uint8_t*>(b.bitstreamBufferPtr);
         out.assign(p, p + b.bitstreamSizeInBytes);
         why = nv(e, "nvEncUnlockBitstream", fl_.nvEncUnlockBitstream(e.enc, at.bitstream));
-        if (why.empty()) giveBuffer(e, at);
         const std::string freed = unmap(e, s, at);
+        if (why.empty() && freed.empty()) giveBack(e, at);
         return why.empty() ? freed : why;
     }
     // A picture's bitstream buffer: one that an earlier picture is done with, or a new one. Making one takes the driver
@@ -524,9 +534,51 @@ private:
         e.buffers.push_back(at.bitstream = b.bitstreamBuffer);
         return {};
     }
-    void giveBuffer(Session& e, Slot::Place& at) {
+    // A cell's input: one that an earlier picture is done with, a new one, or the next to come back.
+    std::string takeInput(Session& e, Slot::Place& at) {
+        {
+            std::unique_lock l(buffersM_);
+            if (e.freeInputs.empty() && e.inputs.size() >= inputs(e.most, o_.format.height) &&
+                !given_.wait_for(l, kDrainBound, [&] { return !e.freeInputs.empty(); }))
+                return "no input came back from the encoder";
+            if (!e.freeInputs.empty()) {
+                at.input = e.freeInputs.back();
+                e.freeInputs.pop_back();
+                return {};
+            }
+        }
+        const auto t = Clock::now();
+        Input in;
+        std::string why = cuda_.check("cuMemAlloc", cuda_.f->cuMemAlloc(&in.at, size_t(pitchOf(o_.format)) * e.most * 3 / 2));
+        if (!why.empty()) return why;
+        why = enlist(e, in.at, e.most, in.registered);
+        e.inputs.push_back(in);
+        at.input = int32_t(e.inputs.size()) - 1;
+        slotsNs += since(t);
+        if (!why.empty()) at.input = -1;  // it is freed with the others
+        return why;
+    }
+    // Has the card copy a cell to its input, before the encoder reads that (nvEncMapInputResource orders the two).
+    std::string copyIn(const Session& e, const Slot& s, const Slot::Place& at) {
+        const uint32_t pitch = pitchOf(o_.format), sample = o_.format.bits == 10 ? 2 : 1;
+        CUDA_MEMCPY2D c{};
+        c.srcMemoryType = c.dstMemoryType = CU_MEMORYTYPE_DEVICE;
+        c.srcPitch = c.dstPitch = pitch;
+        c.WidthInBytes = size_t(e.at.width) * sample;
+        c.srcDevice = s.at + uint64_t(e.at.top) * pitch + e.at.left * sample;
+        c.dstDevice = e.inputs[size_t(at.input)].at;
+        c.Height = e.at.height;
+        if (std::string why = cuda_.check("cuMemcpy2DAsync", cuda_.f->cuMemcpy2DAsync(&c, nullptr)); !why.empty()) return why;
+        c.srcDevice = s.at + uint64_t(o_.format.height + e.at.top / 2) * pitch + e.at.left * sample;
+        c.dstDevice += uint64_t(e.most) * pitch;
+        c.Height = e.at.height / 2;
+        return cuda_.check("cuMemcpy2DAsync", cuda_.f->cuMemcpy2DAsync(&c, nullptr));
+    }
+    void giveBack(Session& e, Slot::Place& at) {
         std::lock_guard l(buffersM_);
-        e.free.push_back(std::exchange(at.bitstream, nullptr));
+        if (at.bitstream) e.free.push_back(std::exchange(at.bitstream, nullptr));
+        if (at.input >= 0) e.freeInputs.push_back(std::exchange(at.input, -1));
+        given_.notify_one();
     }
     std::string unmap(Session& e, Slot& s, Slot::Place& at) {
         if (!at.mapped) return {};
@@ -709,28 +761,19 @@ private:
         return {};
     }
 
-    // A surface from a session's corner on: at its first picture there, since one thread submits.
-    std::string openCorner(Session& e, Slot& s, Slot::Place& at) {
-        if (std::string why = import(s); !why.empty()) return why;
-        if (at.corners.size() == kCorners) {  // no picture of this surface is with the session now
-            if (std::string why = nv(e, "nvEncUnregisterResource", fl_.nvEncUnregisterResource(e.enc, at.corners.front().resource)); !why.empty())
-                return why;
-            at.corners.erase(at.corners.begin());
-        }
-        const uint32_t pitch = pitchOf(o_.format), sample = o_.format.bits == 10 ? 2 : 1;
+    // Memory of the picture's pitch and so many rows, and the colours' behind them, as a session's input.
+    std::string enlist(const Session& e, CUdeviceptr at, uint32_t rows, NV_ENC_REGISTERED_PTR& as) {
         NV_ENC_REGISTER_RESOURCE r{NV_ENC_REGISTER_RESOURCE_VER};
         r.resourceType = NV_ENC_INPUT_RESOURCE_TYPE_CUDADEVICEPTR;
-        // NVENC looks for a picture's colour rows as far below its first row as the registered height says. A cell that
-        // starts at row t has them H - t/2 rows below: H - t to the end of the luma, and t/2 rows of colour.
-        r.resourceToRegister = reinterpret_cast<void*>(s.at + uint64_t(e.at.top) * pitch + e.at.left * sample);
-        r.width = o_.format.width - e.at.left;
-        r.height = o_.format.height - e.at.top / 2;
-        r.pitch = pitch;
+        r.resourceToRegister = reinterpret_cast<void*>(at);
+        r.width = o_.format.width;
+        r.height = rows;
+        r.pitch = pitchOf(o_.format);
         r.bufferFormat = samplesOf(o_.format);
         r.bufferUsage = NV_ENC_INPUT_IMAGE;
-        if (std::string why = nv(e, "nvEncRegisterResource", fl_.nvEncRegisterResource(e.enc, &r)); !why.empty()) return why;
-        at.corners.push_back({e.at.left, e.at.top, r.registeredResource});
-        return {};
+        std::string why = nv(e, "nvEncRegisterResource", fl_.nvEncRegisterResource(e.enc, &r));
+        if (why.empty()) as = r.registeredResource;
+        return why;
     }
 
     const LoopEncoderOptions o_;
@@ -749,6 +792,7 @@ private:
     std::string cellsFailure_;               // why there are no more
     uint64_t cellsNs_ = 0;
     std::mutex buffersM_;
+    std::condition_variable given_;  // a cell's input came back
     std::mutex importM_;
     std::condition_variable imported_;
     std::atomic<bool> leaving_ = false;

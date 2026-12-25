@@ -3,7 +3,9 @@ build's PLD_LOSSLESS, PLD_NO_CELLS and PLD_SAY_CELLS). What an eye joins into a 
 each video's error against the frames before encoding: the step across an edge, averaged along 64 pixels, in 10-bit luma, at
 the edges of the cells of that part and at every other edge of 32 px, which is one of a coding block and no cell's.
 
-  python3 spikes/engines/seams.py OUT PACKAGE.pldn ...       writes OUT/NAME.json, and OUT/NAME.png of the worst place"""
+  python3 spikes/engines/seams.py OUT PACKAGE.pldn ...       writes OUT/NAME.json, and OUT/NAME-rows.npy and -columns.npy of the
+                                                             worst places, each arm's 256x256 px
+ARMS="finer:PLD_EDGE_QP=-9 ..." adds arms, each cells with a variable set (KEY=VALUE,KEY=VALUE)."""
 import json, os, re, shutil, subprocess, sys, tempfile
 from pathlib import Path
 
@@ -13,6 +15,9 @@ ROOT = Path(__file__).resolve().parents[2]
 BIN = Path(os.environ.get("BINS", ROOT / "build/release/bin")).resolve()
 SIZE, LONG = os.environ.get("SIZE", "1920x1080"), 64
 W, H = map(int, SIZE.split("x"))
+ARMS = {"lossless": {"PLD_LOSSLESS": "1"}, "whole": {"PLD_NO_CELLS": "1"}, "cells": {"PLD_SAY_CELLS": "1"}}
+for a in os.environ.get("ARMS", "").split():
+    ARMS[a.split(":")[0]] = dict(x.split("=") for x in a.split(":")[1].split(","))
 
 
 def frames(video):
@@ -48,7 +53,7 @@ def main():
         name, at = package.stem, Path(tempfile.mkdtemp(prefix="pld-seam-", dir=out))
         try:
             parts = {}
-            for arm, asked in (("lossless", {"PLD_LOSSLESS": "1"}), ("whole", {"PLD_NO_CELLS": "1"}), ("cells", {"PLD_SAY_CELLS": "1"})):
+            for arm, asked in ARMS.items():
                 env = {**os.environ, "PALLADION_RUNTIME_DIR": str(at / arm), "PALLADION_CACHE_DIR": str(at / "cache"), "PALLADION_DAEMON": str(BIN / "palladiond"), **asked}
                 (at / arm).mkdir(mode=0o700)
                 p = subprocess.run([BIN / "palladion", "master", package, "--preset", "master-1080p", "--size", SIZE, "--no-cache", "--bits", "10", "--json", "--out", at / f"{arm}.mp4"],
@@ -60,7 +65,8 @@ def main():
                         parts[int(first)] = [tuple(map(int, c.split(","))) for c in rest.split()]
             total, count, worst = {}, {}, {}
             mask, coded, n = None, 0, 0
-            for i, (true, whole, cells) in enumerate(zip(*(frames(at / f"{a}.mp4") for a in ("lossless", "whole", "cells")))):
+            for i, all_ in enumerate(zip(*(frames(at / f"{a}.mp4") for a in ARMS))):
+                true, got_of = all_[0], dict(zip(list(ARMS)[1:], all_[1:]))
                 n += 1
                 if i in parts:
                     now = parts[i]
@@ -68,7 +74,7 @@ def main():
                 if mask is None:
                     continue
                 coded += 1
-                for arm, got in (("whole", whole), ("cells", cells)):
+                for arm, got in got_of.items():
                     for way, s, m in zip(("rows", "columns"), steps(got - true), mask):
                         for where, k in (("cell", m), ("other", ~m)):
                             v = s[k]
@@ -84,9 +90,9 @@ def main():
                                 if arm == "cells" and where == "cell":
                                     x, y = worst[key][2:]
                                     x0, y0 = min(max(x - 96, 0), W - 256), min(max(y - 96, 0), H - 256)
-                                    crop = [f[y0:y0 + 256, x0:x0 + 256] for f in (true, whole, cells)]
+                                    crop = [f[y0:y0 + 256, x0:x0 + 256] for f in all_]
                                     np.save(out / f"{name}-{way}.npy", np.stack(crop))
-            row = dict(name=name, frames=n, in_cells=coded, bytes={a: (at / f"{a}.mp4").stat().st_size for a in ("whole", "cells")},
+            row = dict(name=name, frames=n, in_cells=coded, bytes={a: (at / f"{a}.mp4").stat().st_size for a in list(ARMS)[1:]},
                        rms={k: round((v / count[k]) ** .5, 4) for k, v in total.items()}, worst={k: [round(v[0], 3), *v[1:]] for k, v in worst.items()})
             (out / f"{name}.json").write_text(json.dumps(row, indent=1))
             print(json.dumps(row), flush=True)
