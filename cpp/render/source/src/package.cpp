@@ -489,7 +489,7 @@ std::shared_ptr<loop::Described> FrameMaker::make(
     if (layers) kept = coverage2d::read_layers(*description, int(settings.output_width), int(settings.output_height), resources, layers, paths_, soft_,
                                                  coverage2d::kMostLayerBytes, alone && !preset.group(coverage2d::kPartsKind).empty());
     if (kept.layers) read = coverage2d::layered_steps(*kept.layers, kept.parts.get());
-    const graph::Views views = graph::views_of(*description, roots);
+    const graph::Views views = wide ? graph::Views::Two : graph::views_of(*description, roots);  // its roots know that below
     if (roots.cards && layers_ && !roots.ids && !preset.group(coverage2d::kCardsKind).empty() && views != graph::Views::Each)
       pictures = view3d::card_pictures(*description, settings.output_width, settings.output_height, resources, layers_->cells(), paths_, soft_, true, views == graph::Views::Two, store_.get(),
                                        [&](const scene::Kernel& k, std::uint32_t step) { return brought.formulas ? exprnodes::about(*brought.formulas, k, step) : std::nullopt; });

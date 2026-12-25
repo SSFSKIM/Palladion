@@ -261,11 +261,17 @@ void glowMoved<let cards : bool>(uint3 t) {
         // Over 200 is brighter than any look is.
         const float4 glow = min(glowOf(light.all, gLight.level), 200.0);
         if (cards && all(xy >= 0) && all(xy < extent)) {  // what glows of the cards themselves, under the overlay; the moments' turn goes round the cell
-            const float4 own = cardsBefore(gLight.cards, uint2(xy), (float((5u * k) % 16u) + 0.5) / 16.0, solidAt(float2(on) + 0.5).x);
-            if (most(own.xyz) * gLight.exposure > gLight.level) {
+            const float t = (float((5u * k) % 16u) + 0.5) / 16.0, solidNear = solidAt(float2(on) + 0.5).x;
+            float3 own = cardsBefore(gLight.cards, uint2(xy), t, solidNear).xyz;
+            const float pane = layered ? layerAt(float2(on) + 0.5).x : 0.0;
+            if (pane > solidNear && most(own) * gLight.exposure > gLight.level) {  // the layer dims what lies behind it
+                const float3 before = cardsBefore(gLight.cards, uint2(xy), t, pane).xyz;
+                own = before + max(through(int3(on, 0)), 0.0) * max(own - before, float3(0.0));
+            }
+            if (most(own) * gLight.exposure > gLight.level) {
                 float left = 1.0;
                 if ((gLight.flags & HAS_OVERLAY) != 0u) left -= unpackOverlay(overlayRecord(gLight.overlay, gLight.overlayTiles, uint2(xy), uint(extent.x))).a;
-                still.add(at, min(glowOf(left * own.xyz * gLight.exposure, gLight.level), 200.0), float2(0.0), float2(0.0));
+                still.add(at, min(glowOf(left * own * gLight.exposure, gLight.level), 200.0), float2(0.0), float2(0.0));
             }
         }
         if (all(glow == 0.0)) continue;

@@ -144,6 +144,13 @@ bool foldFlat(int2 p, FlatGround ground, uint at, uint samples, inout FlatFold f
     }
     return true;
 }
+// Whether a card may show there.
+bool flatsNear(int2 p) {
+    CardDraws* draws = cardDraws(gRes.shaded, cardPictures(gRes.shaded)[0]);
+    if (draws->words == 0u) return false;
+    FlatBits bits = FlatBits(draws, p);
+    return bits.more();
+}
 // Whether any shows.
 bool flatsOver(int2 p, inout uint4 words[4]) {
     CardDraws* draws = cardDraws(gRes.shaded, cardPictures(gRes.shaded)[0]);

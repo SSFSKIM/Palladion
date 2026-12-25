@@ -175,6 +175,30 @@ TEST(PlaneDraw, WhatIsPlacedInViewIsRefusedAndWhatIsOutOfSightLeftOut) {
   EXPECT_FALSE(plane_drawing(content, map, {0, 0, kWide, kHigh}, {}));
 }
 
+// A blur of a wide ground is as many pixels wide in the nearest row as a drawing of its own could be, so its cells are not
+// made for that row: no more of them than 2^23, whatever its width.
+TEST(PlaneDraw, ABlurOnAWideGroundTakesNoMoreCellsThanANarrowOne) {
+  constexpr uint32_t W = 1920, H = 1080;
+  constexpr double f = 1303;  // 45 degrees high, level, a unit and a half above the ground
+  const PlaneMap::Row X{1, 0, 0}, Y{0, 0, -1.5}, Z{0, -1, 0};
+  PlaneMap map;
+  for (size_t i = 0; i < 3; ++i) map.w[i] = -Z[i], map.x[i] = f * X[i] - .5 * W * Z[i], map.y[i] = -f * Y[i] - .5 * H * Z[i];
+  map.keep = {{map.w[0], map.w[1], map.w[2] - kNear}};
+  for (const double sigma : {.01, .02, .2}) {
+    scene::PictureContent content;
+    auto& d = content.draws.emplace_back(fill({0, 1, 1, 1}, {{-52, -52}, {52, -52}, {52, 52}, {-52, 52}}));
+    auto inner = scene::make_picture_content({fill({0, 1, 1, 1}, {{-50, -50}, {50, -50}, {50, 50}, {-50, 50}})});
+    scene::paint_with(d, scene::make_soft_picture(std::move(inner), {sigma, sigma}, schema::Interpolation::Encoded, false), {1, 0, 0, 1, 0, 0}, {}, 1, false);
+    const auto drawing = plane_drawing(content, map, {0, 0, W, H}, {});
+    ASSERT_TRUE(drawing);
+    SoftStore soft;
+    Cells got;
+    ASSERT_NO_THROW(got = draw_cells({drawing->content, {1, 0, 0, 1, 0, 0}, W, H, {true, false, 0}, {}, {}}, {}, soft)) << sigma;
+    EXPECT_GT(got.at(W / 2, H - 9, 3), 65000u) << sigma;
+    EXPECT_LT(got.at(W / 2, H / 2 - 9, 3), 500u) << sigma;
+  }
+}
+
 TEST(PlaneDraw, APaintInThePicturesPlaneIsAsFlat) {
   constexpr uint32_t W = 200, H = 120;
   const CpuResources images = [](const ir::Hash& h) { return testing::scene_images(h); };

@@ -158,8 +158,8 @@ TEST(SceneCorpus, BlendModes) {
 // all of it under a view group that zooms past K5.d's switch, where a clip far off the view is left out of its record.
 // The same on a card in the world, whose content has its groups.
 TEST(SceneCorpus, GroupsThatShowAsOne) {
-  for (const std::string name : {"groups", "groups-moving", "groups-zoomed", "groups-on-a-card"}) {
-    const bool moving = name != "groups", card = name == "groups-on-a-card";
+  for (const std::string name : {"groups", "groups-moving", "groups-zoomed", "groups-on-a-card", "groups-on-a-card-that-fades"}) {
+    const bool moving = name != "groups", card = name.starts_with("groups-on-a-card"), fades = name.ends_with("fades");
     Package s;
     Spans span{s, {}};
     if (card) s.base(s.camera(), P::Translation, constant({0, -5, 0}));
@@ -178,6 +178,7 @@ TEST(SceneCorpus, GroupsThatShowAsOne) {
     const auto faded = s.group(view);
     shape(faded), shape(faded);
     s.tween(faded, P::LayerOpacity, span(2, 6), constant({1}), constant({0.25}));
+    if (fades) s.tween(view, P::LayerOpacity, span(16, 4), constant({1}), constant({0.5}));  // once all else on it stands still
     const auto cut = s.group(view);
     const auto low = shape(cut), high = shape(cut);
     s.base(high, P::ZIndex, constant({2}));
@@ -224,6 +225,10 @@ TEST(SceneCorpus, GroupsThatShowAsOne) {
       return !desc ? std::vector<DrawGroup>{} : card ? desc->scene3->cards.at(0).content->groups : desc->overlay[0]->groups;
     };
     const auto first = of(0), later = of(19);
+    if (fades) {
+      EXPECT_LT(of(18).at(0).opacity, of(17).at(0).opacity);
+      continue;
+    }
     ASSERT_EQ(first.size(), 3u);  // the fade is at 1, and nothing blends in it
     EXPECT_TRUE(first[0].clipped);
     EXPECT_EQ(first[0].mask, MaskKind::Luminance);

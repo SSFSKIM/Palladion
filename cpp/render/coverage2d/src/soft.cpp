@@ -637,9 +637,18 @@ Paint paint_picture(const scene::Draw2& d, const Affine2d& px, int width, int he
   const double wide = widths(ax, ay, cx, cy)[0];
   const bool even = std::max(sx, sy) <= kUneven * std::min(sx, sy) && sx > 0 && sy > 0;
   // To 2^-20, so that no rounding of a map asks for a picture that nothing is seen of.
+  const Box frame = net ? net->box : Box{0, 0, double(width), double(height)};
   // At rest there are no pixels of the output's own to draw it on: a blur too narrow for cells of its own width, or none, is
   // drawn in cells of the picture's own space, up to 1.4 of them a pixel there or twice that of hardly a blur, and read alike.
-  const bool laid = net && (!(sx > 0 && sy > 0) || (net->leans && (!even || wide < ir::kSoftCells)));
+  // No more of them than 2^23 for all that is seen: a floor's nearest row alone may show each as large as a pixel, so there
+  // a blur whose own cells are finer than that is laid in these as well.
+  const double rest = widths(m[0], m[1], m[2], m[3])[0] * (wide > 1.5 ? 1 : 2);  // cells of a pixel, to a unit
+  const double finest = !net ? 0 : [&] {
+    const Box all = widened(*box, ir::kSoftReach * sx, ir::kSoftReach * sy), in = mapped(*back, frame);
+    const double x = std::min(all[2], in[2]) - std::max(all[0], in[0]), y = std::min(all[3], in[3]) - std::max(all[1], in[1]);
+    return std::max({1 / rest, std::sqrt(std::max(0., x) * std::max(0., y) * 0x1p-23), std::max(x, y) / 60000});
+  }();
+  const bool laid = net && (!(sx > 0 && sy > 0) || (net->leans && (!even || wide < ir::kSoftCells || std::min(sx, sy) / ir::kSoftCells < finest)));
   const double share = net ? 1 : even ? std::round(std::clamp((wide - kKeptFrom) / (kKeptAlone - kKeptFrom), 0., 1.) * 0x1p20) * 0x1p-20 : 0;
   const bool colour = !soft.alpha, linear = colour && soft.light == schema::Interpolation::Linear;
   p.what |= (colour ? PICTURE_COLOUR : 0) | (use.inverse ? PICTURE_INVERSE : 0);
@@ -647,7 +656,6 @@ Paint paint_picture(const scene::Draw2& d, const Affine2d& px, int width, int he
   p.what |= share < 1 ? PICTURE_OWN : 0;
   w[PICTURE_READS] = 1;
   for (size_t k = 0; k < 3; ++k) p.color[k] = use.tinted ? d.color[k] * a : a;
-  const Box frame = net ? net->box : Box{0, 0, double(width), double(height)};
   Box reach{INFINITY, INFINITY, -INFINITY, -INFINITY};
   const auto shows = [&](const Box& b) { reach = {std::min(reach[0], b[0]), std::min(reach[1], b[1]), std::max(reach[2], b[2]), std::max(reach[3], b[3])}; };
 
@@ -666,13 +674,7 @@ Paint paint_picture(const scene::Draw2& d, const Affine2d& px, int width, int he
   };
   if (share > 0) {
     double u = sx / ir::kSoftCells, v = sy / ir::kSoftCells;
-    if (laid) {  // in steps, so that a picture is made once for many frames; and no more of them than 2^23 for all that is seen
-      const double a = widths(m[0], m[1], m[2], m[3])[0], reach = ir::kSoftReach, most = wide > 1.5 ? 1 : 2;
-      const Box all = widened(*box, reach * sx, reach * sy), in = mapped(*back, frame);
-      const double x = std::min(all[2], in[2]) - std::max(all[0], in[0]), y = std::min(all[3], in[3]) - std::max(all[1], in[1]);
-      const double finest = std::max({1 / (a * most), std::sqrt(std::max(0., x) * std::max(0., y) * 0x1p-23), std::max(x, y) / 60000});
-      u = v = std::exp2(.5 * std::floor(2 * std::log2(finest) + (finest * a * most > 1 ? 1 : 0)));
-    }
+    if (laid) u = v = std::exp2(.5 * std::floor(2 * std::log2(finest) + (finest * rest > 1 ? 1 : 0)));  // in steps, so that a picture is made once for many frames
     // The window in cells, y down: all that the kernel reaches; of a very large picture what this frame can read.
     const double kAround = (laid ? std::ceil(3 * std::max(sx, sy) / u) + 1 : ir::kSoftTaps) + kEmptyAround;
     Box cells{std::floor((*box)[0] / u) - kAround, std::floor(-(*box)[3] / v) - kAround,

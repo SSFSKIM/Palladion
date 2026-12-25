@@ -14,6 +14,7 @@
 #include "palladion/render/view3d/plane_place.h"
 #include "palladion/render/view3d/prepare.h"
 #include "palladion/render/view3d/shutter.h"
+#include "palladion/scene/pictures.h"
 
 namespace palladion::render::view3d {
 namespace {
@@ -420,7 +421,8 @@ std::shared_ptr<CardPictures> read_cards(const scene::FrameDescription& d, U wid
       const auto moments = moments_of(c);
       leans[c] = !moments || !shown(c, *moments);
     }
-    if (!leans[c]) order.push_back(c);
+    if (const Placed& p = at[c][seen_at[0]]; !leans[c] && alone[c] && p.seen) leans[c] = !scene::reads_kept(p.to);  // turned and stretched: no kept layer is read so
+    if (std::ranges::all_of(at[c], &Placed::parallel)) order.push_back(c);
   }
   std::array<std::vector<double>, 2> depths;  // by view and card, of one plane or about one each a hair nearer than those under it
   for (std::size_t v = 2; v-- > 0;) {
@@ -434,6 +436,13 @@ std::shared_ptr<CardPictures> read_cards(const scene::FrameDescription& d, U wid
       if (!v) out->nearer[c] = behind / p.depth;
     }
   }
+  std::erase_if(order, [&](U c) { return bool(leans[c]); });
+  // One of these that is parallel to the picture all the same keeps its place among those that are read as such.
+  const auto leaning_at = [&](U c, std::size_t v) {
+    auto lean = leaning(d, c, seen_at[v], width, height);
+    if (lean && depths[v][c] > 0) lean->depth = {0, 0, depths[v][c]};
+    return lean;
+  };
   const auto takes = [&](U c) {
     const auto& card = scene_cards[c];
     return card.domain == schema::RadiometricDomain::DisplayReferred && !card.content->draws.empty() && (barred.empty() || !barred[c]);
@@ -459,7 +468,7 @@ std::shared_ptr<CardPictures> read_cards(const scene::FrameDescription& d, U wid
         const auto box = cells->box(content_of(scene_cards[c]), resources);
         for (std::size_t v = 0; box && v < 2; ++v) {
           if (leans[c]) {
-            if (const auto lean = leaning(d, c, seen_at[v], width, height)) lying[c][v] = {lean->depth, card_order::outline_of(*box, lean->map, width, height)};
+            if (const auto lean = leaning_at(c, v)) lying[c][v] = {lean->depth, card_order::outline_of(*box, lean->map, width, height)};
           } else if (const Placed& p = at[c][seen_at[v]]; p.seen) {
             const coverage2d::PlaneMap map{{p.to[0], p.to[2], p.to[4]}, {p.to[1], p.to[3], p.to[5]}, {0, 0, 1}, {}};
             lying[c][v] = {{0, 0, p.depth}, card_order::outline_of(*box, map, width, height)};
@@ -490,11 +499,11 @@ std::shared_ptr<CardPictures> read_cards(const scene::FrameDescription& d, U wid
   // One at an angle to the picture, as far as it is seen. False: it isn't read as a picture.
   const auto lean_one = [&](U c) {
     const auto& card = scene_cards[c];
-    auto lean = leaning(d, c, seen_at[0], width, height);
+    auto lean = leaning_at(c, 0);
     if (!lean && !shutter) return true;  // edge on: nothing to see
     std::array<std::array<double, 3>, 2> depth_at{};
     if (shutter) {
-      auto later = leaning(d, c, seen_at[1], width, height);
+      auto later = leaning_at(c, 1);
       if ((!lean || !later) && !alone[c]) return false;
       for (U s = 0; s < steps && !lean && !later; ++s) later = leaning(d, c, s, width, height);
       if (!lean && !later) return true;
@@ -636,7 +645,7 @@ std::shared_ptr<const CardPictures> card_pictures(const scene::FrameDescription&
                                                   const std::shared_ptr<coverage2d::LayerCells>& cells, std::shared_ptr<coverage2d::bin::PathStore> paths,
                                                   std::shared_ptr<coverage2d::SoftStore> soft, bool ordered, bool shutter, loop::ResidentStore* store,
                                                   const FormulaBox& about) {
-  if (!d.scene3 || d.scene3->cards.empty() || (!shutter && scene::scene3_steps(d) != 1)) return nullptr;
+  if (!d.scene3 || d.scene3->cards.empty() || (!shutter && scene::moving_steps(d) != 1)) return nullptr;  // lamps alone may change
   Barred barred;
   auto out = read_cards(d, width, height, resources, cells, paths.get(), soft.get(), ordered, shutter, barred);
   if (!shutter) {

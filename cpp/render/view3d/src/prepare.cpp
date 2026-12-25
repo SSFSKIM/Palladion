@@ -262,9 +262,8 @@ std::vector<uint32_t> pack_cards(PreparedView& p, const scene::Scene3& s, const 
       p.entities.push_back(d.entity ? d.entity : card.entity);
       std::shared_ptr<const SlugShape> shape;
       try {
-        if (d.stroke) throw std::invalid_argument("cards require solid fills");
         if (only_as_picture({&d, 1}, card.content->groups))
-          throw std::invalid_argument("only a card's picture has a gradient, an image or another paint, a soft edge, a blend mode or a group that shows as one, and here "
+          throw std::invalid_argument("only a card's picture has a stroke, a gradient, an image or another paint, a soft edge, a blend mode or a group that shows as one, and here "
                                       "the card is drawn from its paths: in a moving frame that is drawn step by step, as one with light or mist in its air is, of a scene-referred card, on Metal, "
                                       "or where the frame's cards have more on them than its pictures hold");
         for (float v : {d.color[0], d.color[1], d.color[2], d.color[3], d.opacity})
@@ -978,7 +977,7 @@ double unit_ahead(const M4& world) { return std::hypot(world.at(0, 2), world.at(
 }  // namespace
 
 bool only_as_picture(std::span<const scene::Draw2> draws, std::span<const scene::DrawGroup> groups) {
-  return !groups.empty() || std::ranges::any_of(draws, [](const scene::Draw2& d) { return d.paint != scene::PaintKind::Solid || d.edge || d.blend != schema::BlendMode::Normal; });
+  return !groups.empty() || std::ranges::any_of(draws, [](const scene::Draw2& d) { return d.paint != scene::PaintKind::Solid || d.stroke || d.edge || d.blend != schema::BlendMode::Normal; });
 }
 
 SurfaceCamera surface_camera(const scene::CameraStep& c, uint32_t width, uint32_t height, uint32_t margin) {
