@@ -24,7 +24,6 @@ static const uint kSecond = 1u << 23u;    // the second view is drawn there, sin
 static const uint kKindAt = 24u;          // four bits
 static const uint kFinished = 1u << 28u;  // some ALONG_GLASS tile reads it: its finished pixels are stored
 static const uint kOverCards = 1u << 29u;  // cards lie over all that the views show there
-static const uint kNarrow = 1u << 30u;    // something so narrow reaches it that the moments have to lie closer (distinct.slang)
 static const uint kOpened = 1u << 31u;    // what lies under the nearest surfaces is drawn there
 uint kindIn(uint word) { return word >> kKindAt & 0xfu; }
 

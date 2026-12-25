@@ -549,6 +549,8 @@ bool allGoesBy(ViewRef r, float2 at, float2 way, float2 motion) {
 // Of the texels along such a way at a thing's edge, those that count for what goes by `motion` and is as near as `near`.
 //   All: each of them.
 //   Unhidden: not those of something nearer, which goes another way and is seen at other moments. The rest stand for them.
+//   Nearer by more than one object's own depth, here and in passes(): what lies close to a wall and nearly goes with it counts as
+//   one motion with it in the tile's list, so nothing else would bring its light.
 //   Itself: its own alone, and no more light than their share: what else is there is another read's.
 enum Take { All, Unhidden, Itself };
 struct Taken {
@@ -557,7 +559,7 @@ struct Taken {
     float near;
     bool has(ViewRef r, int3 on) {
         if (take == Take.All || goesBy(r, on, motion)) return true;
-        return take == Take.Unhidden && solidNear(r, on) <= near;
+        return take == Take.Unhidden && !behind(near, solidNear(r, on));
     }
 };
 // The sum over them, whose weights come to `all_`, as light, and the share of the way that it is of.
@@ -1174,7 +1176,7 @@ bool passes(ViewRef r, Starts starts, float2 at, float f, float part, float2 fou
         for (int side = -1; side <= 1; side += 2) {
             const int3 on = clamped(at - (f + 0.5 * float(side) * part) * v);
             const float2 its = r.motion0.Load(on);
-            if (between(its, v) > g.p->tolerance || solidNear(r, on) <= passing.near) continue;
+            if (between(its, v) > g.p->tolerance || !behind(passing.near, solidNear(r, on))) continue;
             passing.motion = its;
             passing.near = solidNear(r, on);
             place = at - f * its;
