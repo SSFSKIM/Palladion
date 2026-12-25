@@ -236,19 +236,23 @@ void layTile<let TURNS : bool, let BLURS : bool, let SMEARS : bool, let PLANES :
             if ((next & SEEN_SHOWS) != 0u) mask |= 1u << (top - k), is |= next;
         }
         if (mask == 0u) continue;
-        if (PLANES) {
-            planes.upTo<TURNS, BLURS, SMEARS>(s, int(top), corner, lane);
-            s.veil = planes.veil(standsOn(top));
-        }
+        if (PLANES) planes.ready<TURNS, BLURS, SMEARS>(s, int(top), corner, lane);
+        bool there = !PLANES;  // the planes before this layer are laid, which only one that shows here asks for: they meet one another whole else
+        #define LAY_PLANES(V) if (PLANES && !there && any(V > 0.0f)) there = true, planes.upTo(s, int(top)), s.veil = planes.veil(standsOn(top))
         const bool open = any(s.left > 0.0f) && s.mean > 0.0f, multiplies = (flags & WORLD_IS_MULTIPLY) != 0u;
         if (PLANES && (flags & WORLD_IS_LEANING) != 0u) {
             uint4* L = layerOf(top);
             const uint4 head = L[WORLD_FLAGS / 4];
             float4 v[2];
             meanOfPlane<SMEARS>(head.y, pixel, corner, lane, v);
+            LAY_PLANES(v[0]);
             if (open) s.lay(float4(asfloat(head.w) * v[0].xyz, (flags & WORLD_IS_PLUS) != 0u ? 0.0f : asfloat(head.z) * v[0].w), multiplies);
         } else if (!SMEARS || (flags & WORLD_IS_SMEARED) == 0u) {
-            if (open) s.lay(together<TURNS, BLURS, false>(top, mask, q), multiplies);
+            if (open) {
+                const float4 v = together<TURNS, BLURS, false>(top, mask, q);
+                LAY_PLANES(v);
+                s.lay(v, multiplies);
+            }
         } else {
             uint4* L = layerOf(top);
             const float2 back = gain(L, 0u, q), on = gain(L, 1u, q);
@@ -268,9 +272,13 @@ void layTile<let TURNS : bool, let BLURS : bool, let SMEARS : bool, let PLANES :
                 }
                 if (shares && (!apart || all(mean < 1.0f / 16384.0f) || (s.even && mean.w >= 1.0f - 1.0f / 1024.0f))) {
                     // Alone, or not there, or all there with nothing before it: the parts would tell nothing more.
+                    LAY_PLANES(mean);
                     s.lay(mean, multiplies);
                 } else {
-                    if (apart) s.open();
+                    if (apart) {
+                        LAY_PLANES(float4(1.0f));
+                        s.open();
+                    }
                     float3 factors = float3(0.0f);
                     float4 before = float4(0.0f);  // the sum up to where the part begins
                     for (uint i = 0u; i < reads; ++i) {
@@ -286,6 +294,7 @@ void layTile<let TURNS : bool, let BLURS : bool, let SMEARS : bool, let PLANES :
                             v = max((after - before) * (1.0f / (across * step)), float4(0.0f));
                             before = after;
                         }
+                        LAY_PLANES(v);
                         if (apart) s.layPart(v, multiplies, i * kParts / reads, kParts / reads, factors);
                         else mean += v * (1.0f / float(reads));
                     }
@@ -300,7 +309,7 @@ void layTile<let TURNS : bool, let BLURS : bool, let SMEARS : bool, let PLANES :
             break;
         }
     }
-    if (PLANES) planes.upTo<TURNS, BLURS, SMEARS>(s, -1, corner, lane);
+    if (PLANES) planes.ready<TURNS, BLURS, SMEARS>(s, -1, corner, lane), planes.upTo(s, -1);
     if (inside) g.picture[pixel] = roundHalf4(float4(s.light + s.mean * s.left * g.background.xyz, 1.0f));
 }
 

@@ -209,6 +209,7 @@ TEST_F(PlanesGpu, WherePlanesMeet) {
   struct Case {
     const char* name;
     std::function<void(Town&)> make;
+    double mean = .15, high = 9;
   };
   const auto corner = [&](double left, double right, bool through, double opacity) {
     return [=](Town& t) {
@@ -219,7 +220,7 @@ TEST_F(PlanesGpu, WherePlanesMeet) {
   const std::vector<Case> cases{
       {"an inner corner", corner(.9, -.7, false, 1)},
       {"an outer corner", corner(-.7, .9, false, 1)},
-      {"walls through one another", corner(.9, -.7, true, 1)},
+      {"walls through one another", corner(.9, -.7, true, 1), .2, 16},  // where their soft tops meet, half covered both
       {"half-opaque walls that end there", corner(.9, -.7, false, .5)},
       {"half-opaque walls through one another", corner(.9, -.7, true, .5)},
       {"a wall on a floor",
@@ -245,7 +246,7 @@ TEST_F(PlanesGpu, WherePlanesMeet) {
          t.box(t.floor(), 0, 14, 40, 40, kStone);
          const auto l = t.plane(14, {0, 0}, turned(1, .9)), r = t.plane(14, {0, 0}, turned(1, -.7));
          t.box(l, -3, 0, 10, 6, a), t.box(r, 3, 0, 10, 6, b);
-       }},
+       }, .95, 23},  // and what of them lies under the floor, past its soft edge
   };
   for (const Case& c : cases)
     for (const char* how : {"sharp", "soft", "in a travel"}) {
@@ -264,8 +265,8 @@ TEST_F(PlanesGpu, WherePlanesMeet) {
       keep(name + "-gpu", got), keep(name + "-exact", want);
       const Off o = apart(got, want);
       std::printf("%-60s mean %6.3f  99.9%% %6.2f  most %6.1f\n", name.c_str(), o.mean, o.high, o.most);
-      EXPECT_LE(o.mean, .3);
-      EXPECT_LE(o.high, 13);
+      EXPECT_LE(o.mean, c.mean);
+      EXPECT_LE(o.high, c.high);
     }
 }
 
