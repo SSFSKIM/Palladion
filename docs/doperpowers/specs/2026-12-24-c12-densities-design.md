@@ -62,7 +62,7 @@ The same work once stood in the lookup between two views, which now goes (commit
 
 ## Bodies that are marched: clouds, gas, an author's shader in space
 
-*Settled 2026-12-25 with `C12-package-shaders`, the schema's owner and `Palladion-advisor`; nothing built yet.* What a formula can't sum (a cloud that holds up in a film, the gas of an explosion, [a function of the author's](2026-12-25-shader-in-space.md)) is walked through in steps, by a kernel of its own and before the view is resolved. The whole question is what that kernel leaves behind for those who ask.
+*Settled 2026-12-25 with `C12-package-shaders`, the schema's owner and `Palladion-advisor`; the place, its reading and the walk's helper stand since the same day (`c12/bodies`), with clouds of soft balls in it; noise and light come next.* What a formula can't sum (a cloud that holds up in a film, the gas of an explosion, [a function of the author's](2026-12-25-shader-in-space.md)) is walked through in steps, by a kernel of its own and before the view is resolved. The whole question is what that kernel leaves behind for those who ask.
 
 **It leaves the way the body fills up along each line of sight, and not one sum with one distance.** For each pixel, eight places along the ray, where the line between their neighbours would miss the most, so that a body that only shines has places too. For each place: the distance, the cover so far, and the light so far. Then `D(s)` and `C(s)` are known at any distance, by a search among eight and a mix, and a marched body answers what a haze answers: to a solid's four samples, to panes, cards and labels, and to other layers that lie in it. So:
 
@@ -93,6 +93,10 @@ What lies behind the whole body, or the sky, gets the end value itself, which is
 
 *Size.* An author's body is drawn at full size unless `detail=` says less, since a thread or a hard edge doesn't survive half; clouds at half. That is 40 bytes a pixel of the body's own size: at half size 21 MB at 1080p and 83 at 4K for a body that fills the picture, for each frame in flight, and as much less as it is smaller. *Later:* only the tiles in which something stands before the body's far end need the eight, which the raster's depth can say.
 
+
+*Where it is in the code.* `shaders/view3d/body.slang`: the form, `BodyTexels` that reads it, and `BodyWalk` for whoever walks (`begin` where the body begins, `met(s, grown)` with what has been met so far after each step that brought something, once more before a step that follows a gap, `end` writes the texel). `bodies.h`: the kinds, the form `bodies.v1` and the view's last port, "bodies", with a product for each body; `BodyArea` in `air.h` says where in the picture a body may show and between which distances, for the walk and for the reading alike. `TodayRoots::bodies` adds the nodes. To the air a body is one more kind of layer.
+
+*Checked* against many small steps, 160 by 90, clouds of six balls: over nothing, with cubes and panes inside, in a haze with a glow, in each other, with the eye inside: .09 to .12 of 255 rms. One line of sight for 2 by 2 pixels: .5 rms there, where a ball is thirty pixels wide.
 
 What it costs: the part of a body behind a wall is walked for nothing. A list of tiles that a solid shuts out, from the raster's depth, can leave that out later.
 
@@ -143,6 +147,8 @@ From `science-animation`'s shots, 2026-12-25. Times are an L40S's; an L4 takes t
 
 - **Balls of a molecule** (before the clouds): 4,516 atoms over 55 px across, 574 residues at 55 to 35, 160 balls at 35 to 25, 64 at 25 to 15; closer in, 16 balls and a skin never pass. Coarser sets come out 2 to 13% too bright, which one number for each corrects; a hard swap shows, one spread over four frames doesn't. Leaving out what is hidden matters more than fewer balls: of 4,552 placed, 385 are seen. By rays against boxes with the hit by formula .23 to .5 ms, mesh-shader squares with the depth by formula .5 to .7.
 - **Lines of light, stars and the aurora** are `C12-lines-3d`'s (2026-12-25).
+- **Gas in motion** (`s1` of theirs, judged blind): 256 cells a side, 36 moments and 8 bits can't be told from 512, if a coarser grid is made of the mean of the *light* in a cell and not of the density: the rule is steep, so the mean of the density loses the threads. Where the camera passes close, a small finer field inside the large one, with a soft change between them. Moments first, flow second: with 12 moments, carrying by the flow in one straight line looks worse than mixing in place, so leave room for two or three short steps along it.
+- **Mist** (`C5-cinematic-3d`, the storm and the candle room, by eye): it is missed for its shape and place, thicker in the trough and lit by the lantern beside it; its own shadow hardly. So light on mist from lamps near it comes before shadow in it.
 - **Gas from a grid** of 512: mixed once a frame into one of 256, and one reading a step, 4 ms at 1080p; 8 bits are enough, and a grid of 128 shows.
 
 ## An author's own

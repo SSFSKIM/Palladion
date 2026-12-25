@@ -98,7 +98,7 @@ struct CloudRecord {  // cloud.slang's
   float own[3][4];
   float colour[3], thick;
   U cells[3], per_row, at[2];
-  float metres, pad;
+  float pad[2];
 };
 static_assert(sizeof(CloudRecord) == 96);
 struct WalkPush {
@@ -174,15 +174,11 @@ void walk_cpu(const CpuContext& c) {
     if (d.domain != a.domain) continue;
     CloudRecord r{};
     const auto in = air_inverse(*f.source, d, step);  // the view's world to the cloud's own space, by rows
-    double longest = 0;
-    for (std::size_t k = 0; k < 3; ++k) {
+    for (std::size_t k = 0; k < 3; ++k)
       for (std::size_t j = 0; j < 4; ++j) r.own[k][j] = float((in[k][j] - (j == 3 ? g.low[k] : 0)) / g.cell);
-      longest = std::max(longest, std::hypot(in[k][0], in[k][1], in[k][2]));
-    }
     const bool shown = d.domain == schema::RadiometricDomain::DisplayReferred;
     for (std::size_t k = 0; k < 3; ++k) r.colour[k] = float(d.color[k] * (shown ? 1. : exposure)), r.cells[k] = g.cells[k];
     r.thick = d.amount, r.per_row = g.per_row, r.at[0] = g.x, r.at[1] = g.y;
-    r.metres = float(longest > 0 ? g.cell / longest : 0);
     std::memcpy(to, &r, sizeof r), to += sizeof r;
   }
   if (auto* counts = regions::CounterScope::current()) counts->view_stream_bytes += c.stream[0].size();

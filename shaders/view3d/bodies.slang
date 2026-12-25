@@ -82,7 +82,8 @@ void csWalkBodies(uint3 gid : SV_GroupID, uint3 tid : SV_GroupThreadID) {
         float3 light = float3(0);
         for (uint todo = met; todo != 0u; todo &= todo - 1u) {
             const Cloud c = clouds[firstbitlow(todo)];
-            const float cell = c.metres / sight.metres;  // how far a cell is, along the view
+            const float3 d = float3(dot(c.own[0].xyz, sight.way), dot(c.own[1].xyz, sight.way), dot(c.own[2].xyz, sight.way));
+            const float cell = 1.0 / length(d);  // how far a cell is, along the view
             const float4 p = float4(sight.from + (s + 0.5 * cell) * sight.way, 1.0);
             const float2 there = shapes.at(c, float3(dot(c.own[0], p), dot(c.own[1], p), dot(c.own[2], p)));
             fine = min(fine, cell);

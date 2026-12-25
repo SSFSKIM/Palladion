@@ -379,7 +379,7 @@ TEST(AirGpu, EverySurfaceIsSeenThroughWhatLiesBeforeIt) {
       {"a cloud of scene light, a haze and a glow", {with_glass(), {cloud(kScene, {.8f, .7f, .6f}, 1.5f, kHeap), even(kScene), glow(kScene, 1.2, .6)}}},
       {"clouds in each other, parallel lines of sight", {with_glass(), {cloud(kShown, {.9f, .4f, .2f}, 1, kHeap), cloud(kShown, {.2f, .5f, .9f}, 2, kHeap, 1, placed({.6, .3, -.8}, {.8, .5, 1.2}, .7))}, true}},
       {"the eye in a cloud that is walked through", {with_glass(), {cloud(kShown, {.7f, .7f, .7f}, .3f, {{{0, 0, float(kEye) - 1}, 5}, {{1, 0, 2}, 3}})}}},
-      {"a thin sheet of cloud", {with_glass(), {cloud(kScene, {.9f, .9f, .9f}, 12, kHeap, 1, placed({0, -.4, 0}, {1.4, .06, 1.4}))}}},
+      {"a thin sheet of cloud", {with_glass(), {cloud(kScene, {.9f, .9f, .9f}, 12, kHeap, 1, placed({0, -.4, 0}, {1.4, 1.2, .05}, .5))}}},
   };
   const char* only = std::getenv("PLD_AIR_ONLY");
   for (const auto& [name, s] : shots) {
@@ -422,8 +422,10 @@ TEST(AirGpu, EverySurfaceIsSeenThroughWhatLiesBeforeIt) {
     // sample or two of the raster's falls beside a cube's edge that the exact line hits, a quarter of what the two sides differ by. A pixel asks the air along one line,
     // so where a cone is but a few pixels wide its sides are as sharp as that, and the four samples a little softer.
     const bool narrow = std::ranges::any_of(s.air, [](const auto& a) { return a.kind == Kind::Cone; });
-    EXPECT_LE(rms, .5);
-    EXPECT_LE(wrong, narrow ? 40u : 4u);
+    // One line of sight for two by two pixels, where a ball is thirty pixels wide.
+    const bool half = std::ranges::any_of(s.air, [](const auto& a) { return a.kind == Kind::Cloud && a.shape[0] > 1; });
+    EXPECT_LE(rms, half ? .6 : .5);
+    EXPECT_LE(wrong, half ? 150u : narrow ? 40u : 4u);
     EXPECT_LE(most, 64);
   }
   EXPECT_TRUE(tk::noErrors(*dev));
@@ -559,6 +561,9 @@ TEST(AirTiming, AFrameWithThisAndThatInTheAir) {
   const auto glow = wide(Kind::Halo, {14, 14, 14}, .1f), ball = wide(Kind::Ball, {14, 14, 14}, 0);
   const auto cone = wide(Kind::Cone, {6, 6, 16}, .1f), shaft = wide(Kind::Shaft, {5, 5, 16}, .2f);
   const auto with = [](std::vector<scene::Density> a, const std::vector<scene::Density>& b) { return a.insert(a.end(), b.begin(), b.end()), a; };
+  const auto heap = [](float divide) {
+    return cloud(kScene, {.8f, .82f, .85f}, .7f, {{{-5.5f, -.5f, 0}, 4}, {{-1, .6f, -1}, 4.5f}, {{4, -.2f, .6f}, 4.2f}, {{7, 1.5f, -.4f}, 3}, {{-3, 2.6f, .8f}, 2.5f}, {{1.5f, -2.8f, 0}, 2.8f}}, divide);
+  };
   std::vector<scene::Density> glows, cones;
   for (int k = 0; k < 8; ++k) glows.push_back(wide(Kind::Halo, {14, 14, 14}, .1f, k * .4 - 1.4)), cones.push_back(wide(Kind::Cone, {6, 6, 16}, .1f, k * .2 - .7));
   struct Shot {
@@ -602,6 +607,10 @@ TEST(AirTiming, AFrameWithThisAndThatInTheAir) {
     add("24 lamps in a haze", with(lamps(24), {haze}));
     add("8 glows everywhere", glows);
     add("8 cones", cones);
+    add("a cloud everywhere", {heap(1)});
+    add("a cloud everywhere, half", {heap(2)});
+    add("that in a haze", {heap(2), haze});
+    add("that, 24 lamps, a haze", with(lamps(24), {heap(2), haze}));
   }
   for (Shot& s : shots) {
     const auto desc = describe(meshes, s.s);

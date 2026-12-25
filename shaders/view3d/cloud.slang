@@ -7,8 +7,7 @@ struct Cloud {
     uint3 cells;
     uint perRow;      // slices beside each other in the picture that holds the grid
     uint2 at;         // where they begin there
-    float metres;     // a cell's side, in the view's world
-    float pad0;
+    float2 pad0;
 };
 // A grid's cells hold how thick it is there, 0 to 1, and how many cells it is at least to where it begins.
 struct CloudShapes {
