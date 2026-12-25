@@ -135,6 +135,22 @@ class AtRest {
   std::vector<std::uint32_t> first_, in_;  // of each cell, where its triangles begin among `in_`
 };
 
+/// The same of the net whose corners now are `corners`, had once for all that lies on it: a coat is some twenty shapes on one. Each thread
+/// keeps those of the nets it asked for last, with their corners, so that no others come to have the address of these.
+inline const AtRest& at_rest(const schema::RestPlaces& net, const std::shared_ptr<const EvaluatedPath>& corners) {
+  struct Kept {
+    std::shared_ptr<const EvaluatedPath> corners;
+    std::optional<AtRest> net;
+  };
+  thread_local std::array<Kept, 8> kept;
+  thread_local std::size_t next = 0;
+  for (const Kept& k : kept)
+    if (k.corners == corners) return *k.net;
+  Kept& k = kept[next++ % kept.size()];
+  k.net.reset(), k.corners = corners, k.net.emplace(net, corners->points);
+  return *k.net;
+}
+
 /// Lifts the marks of a caster's capsules (x, y, z, r) onto what is `under` a place of theirs, in lengths of which one of their own is
 /// `scale`: onto the highest there is within their radius, for a neck goes over the collar and not down to where the coat ends. A
 /// capsule is as stiff as a rod: where the ground stands over the line between its two ends, both go up.

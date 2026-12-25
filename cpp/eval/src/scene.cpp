@@ -2969,10 +2969,9 @@ bool comes_near(const NodePrep::PaintPrep& use, const EvaluatedPaint::FormCaster
   });
 }
 
-/// What `c` takes the lamps from `user` with as it stands (package.fbs FormCaster), or nothing: `drawn` is that node as the frame has it,
-/// and `at_rest` how its net lies, once one has asked.
+/// What `c` takes the lamps from `user` with as it stands (package.fbs FormCaster), or nothing: `drawn` is that node as the frame has it.
 std::optional<EvaluatedPaint::FormCaster> caster_of(const SceneEvaluator::Impl& e, const NodePrep::PaintPrep& use, const NodePrep::PaintPrep::CasterPrep& c, std::uint32_t user,
-                                                    const EvaluatedNode& drawn, const StepScene& scene, const StepScene& frame, std::optional<AtRest>& at_rest) {
+                                                    const EvaluatedNode& drawn, const StepScene& scene, const StepScene& frame) {
   EvaluatedPaint::FormCaster out;
   // One that lies beside another shows as it stands in the frame, as a picture's source does.
   const auto shows = alone_of(e, c.node, user, c.common, c.placed, c.placed ? frame : scene);
@@ -3020,11 +3019,11 @@ std::optional<EvaluatedPaint::FormCaster> caster_of(const SceneEvaluator::Impl& 
     const S::RestPlaces* net = use.rest == 0xFFFFFFFFu ? nullptr : e.nodes[use.rest].net;
     const auto corners = net ? scene.node(use.rest).geometry.path : nullptr;
     if (net && !corners) return std::nullopt;
-    if (net && !at_rest) at_rest.emplace(*net, corners->points);
+    const AtRest* rest = net ? &at_rest(*net, corners) : nullptr;
     auto lifted = std::make_shared<EvaluatedPath>(*out.marks);
     lift(*out.pieces, lifted->points, std::sqrt(area), [&](double x, double y) {
       const std::array<double, 2> here = moved(out.place, {x, y});
-      return use.ground->height(at.geometry.path->points, here, net ? (*at_rest)(moved(use.place, here)) : std::optional(here));
+      return use.ground->height(at.geometry.path->points, here, rest ? (*rest)(moved(use.place, here)) : std::optional(here));
     });
     out.marks = std::move(lifted);
   }
@@ -3091,8 +3090,8 @@ EvaluatedPaint lit_form(const SceneEvaluator::Impl& e, const NodePrep::PaintPrep
     f.lights.push_back(std::move(l));
   }
   if (std::any_of(f.lights.begin(), f.lights.end(), [](const auto& l) { return l.shadowed > 0; }))
-    for (std::optional<AtRest> at_rest; const auto& c : use.casters)
-      if (auto now = caster_of(e, use, c, user, drawn, scene, frame, at_rest)) f.casters.push_back(std::move(*now));
+    for (const auto& c : use.casters)
+      if (auto now = caster_of(e, use, c, user, drawn, scene, frame)) f.casters.push_back(std::move(*now));
   if (f.casters.empty()) {
     for (EvaluatedPaint::FormLight& l : f.lights) l.shadowed = 0;
     f.shadow_reach = f.shadow_softness = f.shadow_lift = f.shadow_spread = 0;

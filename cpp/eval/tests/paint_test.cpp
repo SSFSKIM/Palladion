@@ -388,7 +388,7 @@ TEST(Forms, WhatDoesNotFitTogetherIsRefusedByName) {
   says("which no form paints", [&](Pkg& s, const Made& m) { by(s, m, square(s, s.group())); });
   says("raised by a number that is not finite", [&](Pkg& s, const Made& m) { by(s, m, m.user).raise = std::nan(""); });
   says("for its ground, which is no Form", [&](Pkg& s, const Made& m) { paint(s, m).ground = m.lamp; });
-  says("a shadow whose reach or softness is below 0", [&](Pkg& s, const Made& m) { paint(s, m).shadow_reach = -1; });
+  says("a shadow whose reach, softness or spread is below 0", [&](Pkg& s, const Made& m) { paint(s, m).shadow_reach = -1; });
   says("is a FormLight's", [&](Pkg& s, const Made& m) { s.base(m.lamp, P::LightShadowed, constant({1})); });
 }
 

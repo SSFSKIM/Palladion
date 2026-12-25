@@ -918,7 +918,7 @@ def _cast(core, nodes: list) -> None:
                 if on.form is None and any(c.lies for c in paint.casters):
                     node.add(ground := _swelled(body.ground, inner))
                     paint.ground = ground
-            ways = body.limbs[k] if body.thing is None else body.limb if stands[body][1] is node else []
+            ways = [] if not body.drawn else body.limbs[k] if body.thing is None else body.limb if stands[body][1] is node else []
             if (thick := _thickest(ways) * body.scale) > (0 if body.thing is None else least):
                 thrown.append((of, functools.partial(_caster, core, node, on, ways, made.setdefault((id(body), id(node)), {})), thick))
 
