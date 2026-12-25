@@ -57,6 +57,7 @@ kind of figure carries](confidence.md) has the rest, and what nothing here cover
 | **Revisions** | How much of a video does an edit encode again? | [32 videos](chunk-edits.md) |
 | | How many frames does an edit leave as they were? | [edits](edits.md), [with other arguments](native-panel.md) |
 | | Does the contact sheet show the edit? | [21 edits](sheet-audit.md) |
+| | Does what outside authors wrote for an earlier landing still build? | [`still_builds.py`](still_builds.py), before each landing closes: on the 51st two of 42 films stopped at a new word of ours, and were cured before it landed |
 | **Hard conditions** | Can an author work while a film is made? | [120 edits beside three films](edit-during-master.md) |
 | | Does a daemon slow down with use? | [250 edits and 80 videos](used-daemon.md) |
 | | What fills the lists of see-through 3D? | [pressure by size](resolution.md) |

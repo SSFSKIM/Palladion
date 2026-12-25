@@ -13,21 +13,22 @@ import subprocess
 import sys
 
 HERE = Path(__file__).parent
-ROOT = HERE.parents[1]
+NOT_HERE = {"wide/1/astronomy/scene.py": "art"}  # what a script reads and the repository doesn't have (wide-1.md)
 
 
 def scripts():
-    return [s for s in sorted([*HERE.glob("unseen/*/*/*.py"), *HERE.glob("wide/*/*/*.py")]) if s.name in ("scene.py", "changed.py")]
+    found = [s for s in sorted([*HERE.glob("unseen/*/*/*.py"), *HERE.glob("wide/*/*/*.py")]) if s.name in ("scene.py", "changed.py")]
+    return [s for s in found if (s.parent/NOT_HERE.get(str(s.relative_to(HERE)), ".")).exists()]
 
 
 def built(script, directory):
     """None, or what the script said when it stopped."""
     at = directory/"-".join((*script.parent.relative_to(HERE).parts, script.stem))
     shutil.copytree(script.parent, at)
-    env = dict(os.environ, PYTHONPATH=str(ROOT/"python"), PALLADION_CACHE_DIR=str(directory/"cache"))
-    done = subprocess.run([sys.executable, "-B", script.name, "--build", "--out", "out"], cwd=at, env=env, stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=1800)
+    env = dict(os.environ, PALLADION_CACHE_DIR=str(directory/"cache"))
+    done = subprocess.run([sys.executable, "-B", script.name, "--build", "--rehearse", "--out", "out"], cwd=at, env=env, stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=1800)
     shutil.rmtree(at)
-    return done.returncode and (done.stderr.strip().splitlines() or ["nothing"])[-1]
+    return done.returncode and "\n    ".join(done.stderr.strip().splitlines()[-3:] or ["nothing"])
 
 
 if __name__ == "__main__":
