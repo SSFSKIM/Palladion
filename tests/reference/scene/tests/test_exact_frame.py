@@ -16,6 +16,7 @@ from palladion import InWorld, Mobject, ParametricFunction, Scene, Square, Wait
 from palladion.core import Camera, ColorBy, Density, Group, ImagePaint, Light, PaintUse, Path, Surface, SurfaceLines
 from palladion.core.nodes import SurfaceMap
 from palladion.core.tables import Copies, Lines, Table
+from palladion.core.timing import FLICKS_PER_SECOND
 from palladion.expr import cos, sin
 from palladion.ir import container
 from palladion.ir import schema_fb as fb
@@ -968,7 +969,7 @@ def test_lines_in_space(tmp_path):
 
     # A line across its way by four pixels while the shutter is open: as filmed, for half of the shutter, and held to twice its width.
     def moving(blur, smear):
-        t = Table(2, step=1 / 60)
+        t = Table(2, step=FLICKS_PER_SECOND // 60)
         t.sampled("at", 3, "place")
         t.sample({"at": np.array([[(-9, -2, 0), (9, -2, 0)], [(-9, 2, 0), (9, 2, 0)]], np.float32)}, count=2)
         return picture(Lines(t, place="at", most_smear=smear), t, stroke_width=1.0, emission=(.5, .5, .5), motion_blur=blur,
