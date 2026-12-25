@@ -135,7 +135,7 @@ gpu::StructureDesc description(std::span<const FrameData::Mesh> meshes, const No
   return d;
 }
 
-// `published`: and of one mesh, whose structure is found compact. Several are as built.
+// `published`: and of one mesh that stays, whose structure is found compact. Several, and a fleeting one, are as built.
 Fragment plan(bool published) {
   Fragment f;
   f.slots = {scratch()};

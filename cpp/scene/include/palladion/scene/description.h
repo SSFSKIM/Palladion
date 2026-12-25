@@ -429,6 +429,18 @@ inline Mat4 seen_from(const Pose& p, const Vec3d& origin) {
   return m;
 }
 
+/// An affine map in binary64: the columns of its matrix, then its translation.
+using CutterPlace = std::array<double, 12>;
+
+/// A shape that takes part of the solids away (package.fbs Cutter): where it stands, per shutter step. Its turn is zero
+/// where it takes nothing. `exact`: the same places as they were worked out, one that stands for all or one for each step,
+/// or none; so that where a cutter
+/// lies in a body that it moves with is the same in every frame, and as fine as a picture can ask from however near.
+struct Cutter {
+  schema::CutterShape shape = schema::CutterShape::HalfSpace;
+  std::vector<Pose> place;
+  std::vector<CutterPlace> exact{};
+};
 /// The rows of a table that a draw is drawn for (package.fbs Copies): a copy is the draw's shape taken through `below`, then
 /// through its row's matrix, which engine.rows works out from `places` (eval/tables.h), then through the draw's model,
 /// which is the Copies' own with what its places are counted from.
@@ -463,9 +475,19 @@ struct Draw3 {
   bool vertex_colors = false;    // its mesh has a colour at each vertex, which multiplies base_color; no FrameSnapshot holds one
   bool translucent = false;
   schema::RadiometricDomain domain = schema::RadiometricDomain::DisplayReferred;
-  bool double_sided = false;
+  bool double_sided = false;   // also where something cuts it and it bounds no body: its inside shows then
   bool casts_shadows = false;  // it throws a shadow; never a display-referred draw
   bool glass = false;          // of a translucent one: it is never opaque in the whole scene, not only fading now
+  /// Which of the scene's cutters take part of it away, ascending, four at most; no FrameSnapshot holds any. Where there
+  /// are some: whether it bounds a body, whose cut faces are filled, and their linear colour, else the surface's own.
+  std::vector<std::uint32_t> cut_by;
+  /// Of several draws that bound one body together, the number that they share, over 0, and `body` is the first's alone.
+  bool body = false;
+  std::uint32_t joint = 0;
+  std::optional<Vec3> cut_color;
+  std::vector<CutterPlace> exact{};  // `model` as Cutter::exact is; of a draw that is cut alone
+  /// Its mesh is likely this frame's alone, a cut face's: no work is worth it that pays off over many frames. In no hash.
+  bool fleeting = false;
   std::uint32_t entity = 0;
 };
 /// The mesh on which the camera sees a sky's picture (Scene3::picture): a box of side 2 that is seen from inside, which no
@@ -475,8 +497,8 @@ struct Draw3 {
 /// no lamp shines on it and no ray meets it, and still radiance, as the look and the lens take it.
 const Hash& sky_box();
 inline bool shows_sky(const Draw3& d) { return d.kind == Draw3::Kind::Mesh && d.mesh == sky_box(); }
-/// Whether an image cuts holes into it: whether a ray passes is then asked where it meets the surface.
-inline bool has_holes(const Draw3& d) { return !d.maps.empty() && d.maps.back().kind == schema::SurfaceMapKind::Cut; }
+/// Whether an image or a cutter cuts holes into it: whether a ray passes is then asked where it meets the surface.
+inline bool has_holes(const Draw3& d) { return !d.cut_by.empty() || (!d.maps.empty() && d.maps.back().kind == schema::SurfaceMapKind::Cut); }
 
 /// A stretch of a list's leaves, with the pieces of the list (hashes.h, C) that lie whole in it where they are made
 /// once for many lists: of leaves [begin, end), which are none where no piece was made.
@@ -509,6 +531,7 @@ struct Run3 {
   bool formula = false;      // is a kernel surface,
   bool coloured = false;     // has a colour by value,
   bool images = false;       // or images on it, lines, or a colour by numbers or colours of its own,
+  bool cut = false;          // or names a cutter
   bool shaded = false;       // or a shader's material
   bool copied = false;       // is drawn for the rows of a table
   double reach = 0;          // the largest coordinate of a place in it; infinity where one or a matrix is not finite
@@ -640,6 +663,7 @@ struct Scene3 {
   std::vector<Placed> runs;
   std::uint32_t draw_count = 0;
   std::vector<Card> cards;
+  std::vector<Cutter> cutters;  // the scene's, in node order: all of them in every frame that has a draw
   std::vector<Density> densities;
   /// The frame's look, where the view develops light because of them (develops), else Film.
   schema::Look air_look = schema::Look::Film;
@@ -909,7 +933,7 @@ bool rows_move(const Draw3& d);
 /// The number of distinct 3D shutter steps: the largest count among the per-step vectors of the
 /// view and the 3D section, which the one encoding collapses to one entry when their steps are
 /// equal: the view's camera `steps`, every run's `steps` (each Draw3's `model`, and a kernel's `params`
-/// counted in slices of `leaf_count`), every Card's `plane`, and the steps of every lamp, the sky and the
+/// counted in slices of `leaf_count`), the places of the cutters that a draw names, every Card's `plane`, and the steps of every lamp, the sky and the
 /// fill. So 1 when each holds one entry, else the preset's count. (An overlay step's count is the description's `overlay.size()`.)
 std::size_t scene3_steps(const FrameDescription& d);
 /// The same without the light: 1 where the camera, the draws and the cards all hold still.
@@ -943,6 +967,7 @@ class DescriptionBuilder {
   /// The next draw, in one run with those before it since the last run3().
   void draw3(Draw3 d);
   void run3(std::shared_ptr<const Run3> run);
+  void cutters(std::vector<Cutter> c);
   /// Where the camera stands (Scene3::origin): zero until told, so that a draw given by a matrix is seen as given.
   void origin(const Vec3d& at);
   /// A card and its content, in paint order.

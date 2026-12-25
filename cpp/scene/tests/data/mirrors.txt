@@ -53,13 +53,14 @@
 # camera and what lies above it, at the frame's instant (frame_layers.cpp). A path's edge goes by its user's time as its
 # paints do (EdgePrep::seen_from: node_paints; presence.cpp, still.cpp and varies.cpp follow neither then).
 # N6 read (schema 58): a snapshot of a scene whose surface wears a shader is refused, as one with an effect is.
+# C5 (schema 68): a snapshot refuses a Cutter and what is cut by name; the colour of cut faces varies as a surface's others do.
 # C4 (schema 64): a scene's finish is written of the opening, and takes what is fixed to the frame out of the steps (finish.h,
 # which both use; writer.cpp run and layered, description.cpp take_over_finish). Its numbers are read as the frame opens.
 # And how bright a flat draw may be: scene_impl.h overlay_light, which both use.
 frame_snapshot.cpp	5504fadcb8f6d557d532f1cf12388313
 # C7 (schema 65, varies.cpp written with it): a Footage's SampleTime is read as the shutter opens, as a shader's values are, and
 # by what shows it alone: an ImagePaint that shows one varies with its picture, in its slot where nothing sets its time.
-static_path.cpp	37e057fe09b147004a6b972eba05d861
+static_path.cpp	bac45f8440fdc5e04c5241443a3d52fa
 read_dependencies	91141994ac665c0e703df85f0e8bd462
 # The 47th: the read graph and what varies are flat lists, with #811's gradient steps in them; what a step waits
 # for and which channels vary are the same.
@@ -80,11 +81,13 @@ facts_through_reads	96f52c4618a2869465d7f670be122c69
 # presence take the same through EdgePrep::each_value).
 # N6 (schema 58): and for the moment along the samples of the fields that shader reads (SampledField's SampleTime), by the
 # same list (NodePrep::shader_values, given_by).
+# C3 names (schema 69): a step clip that the build's plan of names writes (StepSource.Planned) is no external piece: its samples
+# are the package's, as a traced one's, and nothing is read for them.
 # C2 read (light on a painted surface): a form's light waits for the paint under it as its user would (NodePrep::each_paint
 # has both).
 # C7 (schema 65, varies.cpp written with it): an ImagePaint waits for its Footage's SampleTime (kFootageProps, given_by), and a
 # shader that reads one does by the list of its fields'.
-read_graph	31ae853b24d33b1ea3d35cda3da15dbc
+read_graph	0b087e4ae64d35307c5209a665af56a2
 point_frames	9627fd6f8811129b3784611e7effeac3
 subtree_box(EvaluatedScene)	1a33b383abfb847ead869417addcf422
 subtree_box(StepScene)	fb6c19dfc26c26fb87a05bdbcd939e1b
@@ -100,6 +103,8 @@ subtree_box(StepScene)	fb6c19dfc26c26fb87a05bdbcd939e1b
 # no step evaluates that yet.
 # C2 read (schema 50): a Form's marks and a RestMesh's corners are their step's, which no memo holds: they draw nothing.
 # N1 D2 read (c12/n1-shots): a surface's bounds convert the reads the surface has, not all of the scene's; same bounds.
+# C5 (schema 61): read_at_opening also names CutColor, which one frame has one value of, as a surface's other colours; no
+# rule changes.
 # N1 D2 read (c12/n1-curve-cuts): a curve that moves takes the cuts of the run of frames about it; the box of values
 # that they are for is in the memo's key.
 # C12-densities read (schema 53): a snapshot refuses a Density by name, whose colour and strength are read at the opening

@@ -6,12 +6,13 @@
 #include <stdexcept>
 
 #include "palladion/render/view3d/view.h"
+#include "palladion/scene/cutting.h"
 #include "palladion/scene/encoder.h"
 
 namespace palladion::render::view3d {
 namespace {
 using U = std::uint32_t;
-constexpr U kImaged = 1u << 31, kAll = 1u << 30;
+constexpr U kImaged = 1u << 31, kOpened = 1u << 30, kAll = 1u << 30;  // kOpened beside kImaged alone
 constexpr std::size_t aligned(std::size_t bytes) { return (bytes + 15) / 16 * 16; }
 // Whether light goes through a surface by what this image says.
 bool lets(const scene::Draw3& d, const scene::SurfaceMap& m) {
@@ -30,11 +31,11 @@ Takes takes_of(const scene::Scene3& s, const std::function<bool(const scene::Dra
   const auto open = [&](const scene::Draw3& d) { return (d.translucent || scene::has_holes(d)) && asks(d); };
   const auto some = [&](const auto& placed) {
     const scene::Run3& run = *placed.run;
-    return (run.opaque < run.draws.size() || run.images) && std::ranges::any_of(run.draws, open);
+    return (run.opaque < run.draws.size() || run.images || run.cut) && std::ranges::any_of(run.draws, open);
   };
   if (std::ranges::none_of(s.runs, some)) return out;
   out.words.reserve(s.draw_count);
-  scene::Encoder images("palladion.rays.images.v1");
+  scene::Encoder images("palladion.rays.images.v1"), cutters("palladion.rays.cutters.v1");
   s.each_draw([&](U, const scene::Draw3& d) {
     U first = out.images;
     if (open(d))
@@ -44,11 +45,23 @@ Takes takes_of(const scene::Scene3& s, const std::function<bool(const scene::Dra
         images.hash(m.image).u32(U(m.kind)).raw(m.to_image.data(), sizeof m.to_image).u32(U(m.wrap_u)).u32(U(m.wrap_v));
         images.u32(m.pixelated).u32(m.uv_set).f32(d.cut).f32(d.translucent ? d.material.base_color[3] : 1);
       }
-    out.words.push_back(!open(d) ? 0 : out.images > first ? kImaged | first : takes(d.material.base_color[3]));
+    const U word = !open(d) ? 0 : out.images > first ? kImaged | first : d.translucent ? takes(d.material.base_color[3]) : kAll;
+    if (!open(d) || d.cut_by.empty()) return out.words.push_back(word);
+    out.words.push_back(kImaged | kOpened | U(out.cuts.size()));
+    out.cuts.push_back({U(out.words.size()) - 1, word});
+    for (const U c : d.cut_by) {
+      const scene::Cutter& cutter = s.cutters.at(c);
+      cutters.u32(U(cutter.shape)).u32(word);
+      for (std::size_t k = 0; k < std::max(cutter.place.size(), d.model.size()); ++k) {
+        const auto into = scene::into_cutter(cutter, d, k);
+        cutters.present(into.has_value()).raw(into ? into->data() : nullptr, into ? sizeof *into : 0);
+      }
+    }
   });
   const auto of = [](const void* data, std::size_t bytes) { return ir::blake3({static_cast<const std::uint8_t*>(data), bytes}); };
   out.hash = of(out.words.data(), out.words.size() * 4);
   if (out.images) out.hash = images.hash(out.hash).done();
+  if (!out.cuts.empty()) out.hash = cutters.hash(out.hash).done();
   return out;
 }
 
@@ -56,18 +69,41 @@ bool Takes::at_most(U most) const {
   return std::ranges::all_of(words, [&](U w) { return w <= most; });
 }
 
-std::size_t Takes::bytes() const { return aligned(words.size() * 4) + images * sizeof(abi::RayImage); }
+std::size_t Takes::bytes() const { return aligned(words.size() * 4) + images * sizeof(abi::RayImage) + cuts.size() * sizeof(abi::RayCuts); }
 
-void Takes::put(const FrameData* f, std::byte* base, std::size_t at) const {
-  if (images && !f) throw std::invalid_argument("view3d: images that let light through, of no frame's data");
-  const std::size_t records = at + aligned(words.size() * 4);
-  static_assert(sizeof(abi::RayImage) % 16 == 0);
+void Takes::put(const FrameData* f, U step, std::byte* base, std::size_t at) const {
+  if ((images || !cuts.empty()) && !f) throw std::invalid_argument("view3d: surfaces that let light through in part, of no frame's data");
+  const std::size_t records = at + aligned(words.size() * 4), opened = records + images * sizeof(abi::RayImage);
+  static_assert(sizeof(abi::RayImage) % 16 == 0 && sizeof(abi::RayCuts) % 16 == 0);
+  // A word as the kernel has it, the images of its draw written.
+  const auto told = [&](U w, U draw) {
+    if (!(w & kImaged)) return w;
+    const std::size_t to = records + (w & ~kImaged) * sizeof(abi::RayImage);
+    f->put_ray_images(draw, base + to);
+    return kImaged | U(to / 16);
+  };
   for (std::size_t i = 0; i < words.size(); ++i) {
     U w = words[i];
-    if (w & kImaged) {
-      const std::size_t to = records + (w & ~kImaged) * sizeof(abi::RayImage);
-      f->put_ray_images(U(i), base + to);
-      w = kImaged | U(to / 16);
+    if ((w & (kImaged | kOpened)) == (kImaged | kOpened)) {
+      const U n = w & ~(kImaged | kOpened);
+      const std::size_t to = opened + n * sizeof(abi::RayCuts);
+      const scene::Scene3& s = *f->source->scene3;
+      const scene::Draw3& d = s.draw(U(i));
+      abi::RayCuts r{};
+      for (const U c : d.cut_by) {
+        const scene::Cutter& cutter = s.cutters.at(c);
+        const auto into = scene::into_cutter(cutter, d, step);
+        if (!into || r.count == 4) continue;
+        r.shape[r.count] = U(cutter.shape);
+        for (std::size_t col = 0; col < 4; ++col)
+          for (std::size_t row = 0; row < 3; ++row) r.places[r.count].rows[row][col] = float((*into)[3 * col + row]);
+        ++r.count;
+      }
+      r.next = told(cuts[n].next, U(i));
+      std::memcpy(base + to, &r, sizeof r);
+      w = kImaged | kOpened | U(to / 16);
+    } else {
+      w = told(w, U(i));
     }
     std::memcpy(base + at + 4 * i, &w, 4);
   }

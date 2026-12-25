@@ -22,7 +22,7 @@ struct Run {
   std::uint32_t first, pad;  // the draw of the first of each
 };
 static_assert(sizeof(Run) == 24);
-inline constexpr std::uint32_t kRunFrom = 12;  // of Chunk::looks and places: the run, over the flags of its draw
+inline constexpr std::uint32_t kRunFrom = 13;  // of Chunk::looks and places: the run, over the flags of its draw
 inline constexpr std::uint32_t kMostRuns = 1u << (32 - kRunFrom);
 
 // Per recording only. Handles follow pointers and scalars in both Slang targets.
@@ -131,7 +131,8 @@ inline constexpr std::uint32_t kAddressWords = 64;  // a group's
 struct ImageHead {
   std::uint32_t uv[2], tangent;  // in words from the draw's vertices
   std::uint32_t across, down;    // the samples of a formula's grid; 0 for a mesh
-  std::uint32_t lines;           // whether SurfaceLines come after the images
+  std::uint32_t after;           // what comes after the images: 1 for SurfaceLines, and twice as many as there are cutters for
+                                 // the shapes of those that take part of the draw away, with as many CutterPlaces
   std::uint32_t color;           // as uv: linear r, g, b and opacity at each corner, or 0
   std::uint32_t value, stride;   // as uv: a number at each corner, this many words apart, that the surface's colour follows; or 0
   float scale, shift;            // which make its place in the colours of it
@@ -148,7 +149,14 @@ struct SurfaceLines {  // after the images'
   float width;              // px
   std::uint32_t pad[3];
 };
-static_assert(sizeof(ImageHead) == 48 && sizeof(SurfaceImage) == 48 && sizeof(SurfaceLines) == 48);
+struct CutterShapes {
+  std::uint32_t shape[4];  // schema::CutterShape
+  std::uint32_t pad[8];
+};
+struct CutterPlace {
+  float rows[3][4];  // from the draw's own space to the cutter's; one that takes nothing at the step is a half space far off
+};
+static_assert(sizeof(ImageHead) == 48 && sizeof(SurfaceImage) == 48 && sizeof(SurfaceLines) == 48 && sizeof(CutterShapes) == 48 && sizeof(CutterPlace) == 48);
 // shaders/rays/let_by.slang: an image that lets light through its surface, for a kernel that asks rays.
 struct RayImage {
   SurfaceImage image;
@@ -158,6 +166,14 @@ struct RayImage {
   float opacity;
 };
 static_assert(sizeof(RayImage) == 80);
+// And the cutters that take part of a surface away: what lies in one of them takes nothing of a ray.
+struct RayCuts {
+  std::uint32_t count, shape[4];
+  std::uint32_t next;  // what is left of the surface takes this: a draw's word without cutters
+  std::uint32_t pad[2];
+  CutterPlace places[4];
+};
+static_assert(sizeof(RayCuts) == 224);
 
 // resolve.slang: entities is zero without an ID output. report points to the edge
 // pool header (16 bytes, capacity in words), then max layers and truncated walk.
