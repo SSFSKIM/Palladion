@@ -1,7 +1,7 @@
 """Where what flows stands: the formulas and tables under `Flow` (C3).
 
 **Three tables.** `track` has the ways as samples that are even in the time they take, each with its place and the way it goes
-there, in the coordinates of the path's own node; `ways` has a row for each way: where its samples begin, how long it is, how
+there, in the coordinates of the path's own node; `roads` has a row for each way: where its samples begin, how long it is, how
 far has been gone on it, and the path's transform; `rows` has a row for each thing. A thing's place is a formula of its row, so
 the engine works out ten thousand of them from one number that changes.
 
@@ -13,7 +13,7 @@ since what goes by it goes evenly.
 **A line that changes** keeps its measure's shares: a thing stays at its share of the way, and the rate at which it goes on is
 divided by how much longer the line is now, so the speed stays what was said and nothing jumps. A move, a turn and a size of
 the path are its node's transform. Where its shape or the width follows a value, `track` holds formulas and each thing finds
-its place by going along the line's pieces (`_searched`)."""
+its place by going along the line's pieces (`along`)."""
 
 from __future__ import annotations
 

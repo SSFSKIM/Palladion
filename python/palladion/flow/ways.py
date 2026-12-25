@@ -1,7 +1,8 @@
 """What things go along: any curve the SDK draws, read once and in one form (`ways`), so that a new kind of curve is one
 case more here and none elsewhere.
 
-A **way** is one unbroken stroke. A path of several strokes, a group and a list give one each, in order. A way says where it
+A **way** is one unbroken stroke. A path of several strokes, a group and a list give one each, in order; an
+object with a line of its own gives that, and not what it carries (a number line's ticks, an arrow's tip). A way says where it
 is in the coordinates of the node that draws it, by numbers where its shape is one for the whole film (`points`, as close to
 the curve as `CLOSE`), or by a formula of the share of its parameter where the shape follows a value (`formula`)."""
 

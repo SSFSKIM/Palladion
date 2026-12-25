@@ -181,7 +181,7 @@ class Flow(Copies):
 
 
 class Course:
-    """The tables and values of one `Flow` (`course.py`), on its node: a copy of it has its own (`under`)."""
+    """The tables and values of one `Flow` (`course.py`), on its node: a copy of it has its own (`copied`)."""
 
     def __init__(self, flow, along, how: dict, speed, width, offset, turn, size, shown, grow, full: bool, columns: dict, thing):
         self.along, self.how, self.full = along, how, full
