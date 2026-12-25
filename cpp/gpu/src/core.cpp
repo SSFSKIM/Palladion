@@ -1840,6 +1840,8 @@ public:
     uint64_t refusalShortfall() const override;
     uint32_t lists() const override { return uint32_t(lists_.size()); }
     uint32_t segments() const override { return uint32_t(segs.size()); }
+    uint32_t sharedSlots() const override { return shared_; }
+    uint32_t shared_ = 0;  // Layout::sharing
     List* list(uint32_t i) override { return i < lists_.size() ? lists_[i].get() : nullptr; }
     Pin pin(const std::shared_ptr<ResidentRange>&) override;
     std::span<const uint64_t> pin(const std::shared_ptr<ResidentGroup>&) override;
@@ -6751,6 +6753,7 @@ DeviceImpl::DeviceImpl(std::unique_ptr<BackendImpl> b, const DeviceOptions& o, D
     queueTurns_ = std::clamp(opts_.queueChunks, 1u, DeviceOptions::kMostQueueChunks);
     // As it does the dependencies that shared places add: the others would hide behind them.
     shareOn_ = opts_.shareMemory && !opts_.poison && !opts_.guard && (opts_.mutation == Mutation::None || opts_.mutation == Mutation::SharedMemory);
+    opts_.shareMemory = shareOn_;
     queueOn_ = asIs && opts_.queueMemory.value_or(api_ == Api::Vulkan && !backend_->runsNoKernel());
     window_.resize(completions::kWindow);
     failures_.resize(completions::kFailures);
@@ -8329,6 +8332,7 @@ std::shared_ptr<Recording> DeviceImpl::recordOnce(const std::shared_ptr<Frame>& 
         r->graph = std::make_shared<const PassGraph>(graph);
         r->labels = labels;
         r->derived = layout->derived;
+        r->shared_ = layout->sharing;
         const PassGraph& g = *r->graph;
         const Derivation& dv = *r->derived;
         live_[r->id_] = r;

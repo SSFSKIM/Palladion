@@ -105,10 +105,14 @@ std::shared_ptr<const Layout> layoutOf(const PassGraph& g, std::shared_ptr<const
             Layout::Block& b = out->block[size_t(c) - 1][k];
             b.bytes = p.bytes, b.align = p.align, b.live = p.live, b.apart = p.apart, b.slots = uint32_t(lives.size());
             for (size_t i = 0; i < lives.size(); ++i) {
+                bool with = false;
                 out->offset[slot[i]] = p.offset[i], out->of[slot[i]] = c;
                 for (size_t j = 0; j < lives.size(); ++j)
-                    if (lives[j].last < lives[i].first && p.offset[j] < p.offset[i] + lives[i].bytes && p.offset[i] < p.offset[j] + lives[j].bytes)
-                        earlier[slot[i]].push_back(slot[j]), any = true;
+                    if (j != i && p.offset[j] < p.offset[i] + lives[i].bytes && p.offset[i] < p.offset[j] + lives[j].bytes) {
+                        with = true;
+                        if (lives[j].last < lives[i].first) earlier[slot[i]].push_back(slot[j]), any = true;
+                    }
+                out->sharing += with;
             }
         }
     if (!any) return out;

@@ -187,6 +187,7 @@ TEST(SharedMemory, AChainTakesItsLargestNeighboursAndRecordPlacesWhatNeedSays) {
         ASSERT_EQ(rec->state(), RecordingState::Recording) << rec->refusal();
         EXPECT_EQ(f.d().frameBudget().used(), used) << "record took more than need says";
         const auto at = f.places(rec);
+        EXPECT_GE(rec->sharedSlots(), 2u);
         EXPECT_EQ(at[0].offset, at[2].offset) << "slots of other sizes whose lives are apart do not share";
         a.frame->release();
     }
@@ -194,7 +195,13 @@ TEST(SharedMemory, AChainTakesItsLargestNeighboursAndRecordPlacesWhatNeedSays) {
 
 TEST(SharedMemory, OffEverySlotHasItsOwn) {
     const PassGraph g = chain({4 * MiB, 1 * MiB, 3 * MiB, 2 * MiB, 1 * MiB});
-    EXPECT_EQ(Fixture(false, false).d().need(g).scratch, 11 * MiB);
+    Fixture f(false, false);
+    EXPECT_FALSE(f.d().options().shareMemory);
+    EXPECT_EQ(f.d().need(g).scratch, 11 * MiB);
+    Admission a = f.d().admit(f.d().frameBudget(), f.d().need(g));
+    ASSERT_TRUE(a.frame) << a.what;
+    EXPECT_EQ(f.record(a.frame, g)->sharedSlots(), 0u);
+    a.frame->release();
     EXPECT_EQ(Fixture(true, false).d().need(g).queueScratch, 11 * MiB);
     DeviceOptions o;
     o.poison = true;

@@ -824,6 +824,7 @@ struct Tap {
     std::uint64_t refusalShortfall() const override { return in->refusalShortfall(); }
     std::uint32_t lists() const override { return in->lists(); }
     std::uint32_t segments() const override { return in->segments(); }
+    std::uint32_t sharedSlots() const override { return in->sharedSlots(); }
     gpu::List* list(std::uint32_t i) override {
       if (lists_.size() <= i) lists_.resize(i + 1);
       gpu::List* l = in->list(i);

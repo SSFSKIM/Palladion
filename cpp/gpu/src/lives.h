@@ -56,6 +56,7 @@ struct Layout {
     };
     Block block[kLifeClasses][kLifeKinds];
     const Block& blockOf(LifeClass c, LifeKind k) const { return block[size_t(c) - 1][size_t(k)]; }
+    uint32_t sharing = 0;                // the slots with bytes that another has too, before or after
     uint32_t waits = 0, waitsApart = 0;  // the passes that wait, and those that would without sharing
 };
 inline LifeKind lifeKindOf(const SlotDecl& d) { return d.kind == SlotKind::Texture ? LifeKind::Textures : LifeKind::Bytes; }

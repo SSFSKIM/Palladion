@@ -193,7 +193,8 @@ struct DeviceOptions {
     bool guard = false;
     // Whether slots of one graph share memory where one's passes are over before the other's begin ("Slots that share
     // memory"). Off, each lies in bytes of its own: the control in tests and timings, for the pictures are the same. Never
-    // under poison or guard. PALLADION_GPU_SHARE_MEMORY=0 or 1 in the environment sets it.
+    // under poison or guard: Device::options says what the device took. PALLADION_GPU_SHARE_MEMORY=0 or 1 in the
+    // environment sets it.
     bool shareMemory = true;
     // Whether Device::need gives frames a share of the queue's memory (Budget, "The queue's memory"). None given: where it
     // has been measured to pay, which is Vulkan. Never under poison or guard, whose memory is each slot's own.
@@ -1183,8 +1184,8 @@ struct SurfaceAnswer {
 //    counts on more, or that reaches a slot from a pass that does not declare it. Nothing else of a slot changes: it has its
 //    own index, place and textures, and a bump pool's header is told from every other by its slot.
 //  - DeviceOptions::shareMemory turns it off. Under poison and guard every slot has bytes of its own.
-// A graph that needs more than the frame holds, where its slots
-// place, is a growth (Frame::grow(graph)).
+//    Recording::sharedSlots counts those that share.
+// A graph that needs more than the frame holds, where its slots place, is a growth (Frame::grow(graph)).
 //
 // Growths cannot wait on each other for ever. A growth larger than its budget could ever hold fails by name at once. A
 // growth that waits is served before any new admission, placement credit or readback's rest on a chain it shares
@@ -2110,6 +2111,8 @@ public:
     // A recording refused at record has none: lists() is 0, and list() is null.
     virtual uint32_t lists() const = 0;
     virtual uint32_t segments() const = 0;
+    // How many of its slots have bytes that another of its slots has too ("Slots that share memory").
+    virtual uint32_t sharedSlots() const = 0;
     virtual List* list(uint32_t i) = 0;
     // Pins a resident range this recording's passes read, and returns its address and handle. A pin of a range that
     // is not Uploading or Published is refused: the recording becomes Refused at once, naming the range.
