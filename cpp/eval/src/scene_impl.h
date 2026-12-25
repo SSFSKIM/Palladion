@@ -480,6 +480,20 @@ struct NodePrep : SourcePrep {
   bool surface_varies = false;
   bool surface_time = false;  // it reads time, itself or through a read (K1.e)
   KernelInfo kernel;
+  /// A mesh whose points are given over time (package.fbs SampledMesh).
+  struct ShapePrep {
+    std::vector<ir::Hash> blocks;  // the blobs' SHA-256, sample after sample
+    std::vector<Bounds> boxes;
+    std::int64_t step = 0;         // flicks
+    bool carried = false;
+    std::uint32_t points = 0, vertices = 0, triangles = 0;
+    /// Where it stands so many seconds along its samples, counted in samples; at the first before it, and the last after it.
+    double along(double seconds) const;
+    /// The box round it there: between two samples as far between their boxes.
+    Bounds box(double along) const;
+  };
+  std::shared_ptr<const ShapePrep> shape;
+  std::uint32_t shape_value = kNone;  // which of its values its colour by value follows
   /// A Surface coloured by value (package.fbs ColorBy), its range found where the build found it.
   struct ColorByPrep {
     S::SurfaceValue value = S::SurfaceValue::Z;

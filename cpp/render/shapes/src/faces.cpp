@@ -3,11 +3,11 @@
 #include <flatbuffers/flatbuffers.h>
 
 #include <algorithm>
-#include <cmath>
 #include <cstring>
 #include <stdexcept>
 #include <utility>
 
+#include "palladion/eval/resources.h"
 #include "palladion/ir/schema.h"
 
 namespace palladion::render::shapes {
@@ -95,25 +95,7 @@ class Loader final : public loop::ResidentLoader {
 
 }  // namespace
 
-std::string faces_problem(std::span<const std::uint8_t> bytes) {
-  if (bytes.empty()) return "is missing";
-  if (bytes.size() >= FLATBUFFERS_MAX_BUFFER_SIZE) return "exceeds the ShapeMesh buffer limit";
-  flatbuffers::Verifier::Options options;
-  options.max_size = FLATBUFFERS_MAX_BUFFER_SIZE;
-  flatbuffers::Verifier verifier(bytes.data(), bytes.size(), options);
-  if (!verifier.VerifyBuffer<schema::ShapeMesh>(nullptr)) return "is not a ShapeMesh buffer";
-  const auto& m = *flatbuffers::GetRoot<schema::ShapeMesh>(bytes.data());
-  const U points = m.points(), vertices = size_of(m.vertices()) ? m.vertices()->size() : points;
-  if (!points || !size_of(m.indices())) return "has no points or no triangles";
-  const auto below = [](const auto* values, U most) { return !values || std::ranges::all_of(*values, [&](U v) { return v < most; }); };
-  if (m.indices()->size() % 3 || !below(m.indices(), vertices) || !below(m.vertices(), points) || (size_of(m.shares()) && m.shares()->size() != vertices) ||
-      !below(m.shares(), vertices) || (size_of(m.numbers()) && m.numbers()->size() != points) || (size_of(m.uvs()) && m.uvs()->size() != 2ull * vertices) ||
-      (size_of(m.colors()) && m.colors()->size() != 3ull * vertices && m.colors()->size() != 4ull * vertices))
-    return "is malformed (counts, or a number past what it names)";
-  for (const auto* values : {m.uvs(), m.colors()})
-    if (values && !std::ranges::all_of(*values, [](float v) { return std::isfinite(v); })) return "has a coordinate or a colour that is not finite";
-  return {};
-}
+std::string faces_problem(std::span<const std::uint8_t> bytes) { return bytes.empty() ? "is missing" : eval::shape_mesh_problem(bytes); }
 
 Faces faces_of(const loop::ResidentLayout& l) {
   Faces f;

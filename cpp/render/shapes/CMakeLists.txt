@@ -7,7 +7,7 @@ target_include_directories(pld_shapes_layout INTERFACE "${CMAKE_CURRENT_SOURCE_D
 
 pld_library(pld_shapes
   SOURCES src/faces.cpp src/node.cpp
-  DEPS pld_shapes_shaders
+  DEPS pld_shapes_shaders pld_eval
   PUBLIC_DEPS pld_shapes_layout pld_ir pld_graph pld_gpu pld_scene pld_render_context pld_loop_residency)
 
 pld_test(pld_shapes_test SOURCES tests/block_test.cpp DEPS pld_shapes)
