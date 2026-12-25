@@ -352,7 +352,7 @@ Found seenAt(inout uint k, uint tile, float2 x, float t, bool place, inout Last 
 void backgroundLight<let glass : bool>(Over over, Layer layer, out float4 c, out float3 d) {
     c = float4(0);
     d = float3(0);
-    if (kTwoLights || glass) c.xyz = float3(g.tables[0], g.tables[1], g.tables[2]);
+    if (kTwoLights || glass || !kLit) c.xyz = float3(g.tables[0], g.tables[1], g.tables[2]);
     if (over != Over.Found) return;
     c = layer.through * c + layer.ow;
     d = layer.through * d + layer.s;
