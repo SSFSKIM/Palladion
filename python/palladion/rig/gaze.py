@@ -15,7 +15,7 @@ from typing import Callable, Mapping, Sequence
 import numpy as np
 
 from . import looks
-from .places import target
+from .places import STEP, target
 
 GAZE, AT, LIDS, STEADY = "gaze", ("gaze", "at"), ("gaze", "lids"), ("gaze", "steady")
 #: How much of the way a head goes with the eyes unless it is said.
@@ -77,6 +77,21 @@ class Fit:
         return self.eyes, self.begins, self.begins + self.dart
 
 
+class AtOnce:
+    """A look that is there at its moment, the head too, and at nothing else before: of a pose that is held until then."""
+
+    deep = 0.0
+
+    def __init__(self, at: float):
+        self.at = self.ends = at
+
+    def goes_over(self, t):
+        return np.where(np.asarray(t) >= self.at - .5 * STEP, 1.0, 0.0)
+
+    def goes(self, control) -> tuple:
+        return self.goes_over, self.at - STEP, self.at
+
+
 # -- in an act ---------------------------------------------------------------------------------
 
 
@@ -85,6 +100,8 @@ class Course:
 
     def __init__(self, was: float, steps: list):
         self.was, self.steps, self.first = was, steps, steps[0][2:] if steps else None
+        #: When it changes at once.
+        self.jumps = np.array([ends for *_, begins, ends in steps if ends - begins < 1.5 * STEP])
         self.times = np.array(sorted({0.0, *(t for *_, begins, ends in steps for t in (begins, ends))}))
         self.values = np.asarray(self(self.times))
 
@@ -115,17 +132,22 @@ def apart(poses: Mapping[float, Mapping]) -> tuple[dict, dict]:
 
 def ways(says: Mapping[float, Mapping], start: Mapping, angles: Sequence[tuple], begins: Mapping[float, float], *, late: float = 0.0) -> dict:
     """The way of each control of a gaze through what an act's moments say of it. The eyes are on a thing at its moment, `late` seconds later;
-    one in `begins` sets out there, and the head has come at the moment. `angles`: by how much the eyes and the head go at each, in their order."""
+    one in `begins` sets out there, and the head has come at the moment; at the moment itself, all of it is there at once. `angles`: by how much the eyes and the head go at each, in their order."""
     of = dict.fromkeys((AT, *(c for p in (start, *says.values()) for c in p if is_share(c))))
     was, steps, fits = {c: start.get(c, 0.0) for c in of}, {c: [] for c in of}, []
     for (turn, head), (t, p) in zip(angles, sorted(says.items(), key=lambda s: s[0])):
         if t == 0:
             was = {c: p.get(c, 0.0) for c in of}
             continue
-        at, slow = max(t + late, .5 * t), t in begins
+        at, sets_out = max(t + late, .5 * t), begins.get((t, GAZE), begins.get(t))
+        slow = sets_out is not None
+        if sets_out == t:  # it is held until then
+            for c in of:
+                steps[c].append((p.get(c, 0.0), *AtOnce(t).goes(c)))
+            continue
         look = looks.Look(at, turn, head, not p.get(STEADY))
         if slow:
-            sets_out = max(begins[t] + late, .5 * begins[t])
+            sets_out = max(sets_out + late, .5 * sets_out)
             look = looks.Look(sets_out + look.dart, turn, head, look.blinks)
         fit = Fit(look, until=at if slow else math.inf, slow=slow)
         fits.append(fit)

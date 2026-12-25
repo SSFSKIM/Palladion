@@ -27,7 +27,7 @@ from palladion.mobject.values import as_point, fold
 
 from .bend import TOLERANCE, Bendable, Marks, _piece, bendables, cubics, widths_cut
 from .chain import Chain
-from .drawings import DrawnKeys, along, largest, switched
+from .drawings import DrawnKeys, along, changes_at, largest, switched
 from .parts import Bent, bend, bent_by, dots, due, map_of, outline_of, outlines, part_called
 from .points import Mark
 from .pose import Controls, Pose
@@ -241,7 +241,7 @@ class Drawings(Posed):
         w, first = self._weights, self.names[0]
         if self._row is not None and not w:
             at = list(self._row[1].values())
-            now_on = switched(read(self._said[ALONE, ("along", self._row[0])]), [(a + b) / 2 + 2e-6 for a, b in zip(at, at[1:])], range(len(at)))
+            now_on = switched(read(self._said[ALONE, ("along", self._row[0])]), [v + 2e-6 for v in changes_at(at)], range(len(at)))
         elif self._row is not None:
             name, places = self._row
             for t, v in zip(w.values(), along(read(self._said[ALONE, ("along", name)]), list(places.values()))):
