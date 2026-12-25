@@ -13,7 +13,8 @@ bool bends(float3 low, float3 high) {
     return any(128.0 * d * d > (1.0 + low) * (1.0 + high) * (2.0 + low + high));
 }
 // Whether a pixel's mean would show in the place of its samples: not over a slope of one surface, and most of glass is that.
-bool samplesShow(uint4 samples[4]) {
+// `lit`: O is light too (GLASS_ONE).
+bool samplesShow(uint4 samples[4], bool lit) {
     float4 low = float4(1e30), high = float4(-1e30);
     float3 lowS = float3(1e30), highS = float3(-1e30);
     [ForceUnroll] for (uint j = 0; j < 4u; ++j) {
@@ -23,11 +24,12 @@ bool samplesShow(uint4 samples[4]) {
         const float3 b = float3(unpackHalf2(w.z), sb.x);
         low = min(low, a), high = max(high, a), lowS = min(lowS, b), highS = max(highS, b);
     }
-    return any(high - low > 1.0 / 512.0) || bends(lowS, highS);
+    const float4 apart = high - low;
+    return apart.w > 1.0 / 512.0 || (!lit && any(apart.xyz > 1.0 / 512.0)) || bends(lowS, highS);
 }
-void putSamples(uint* list, uint2 size, uint2 xy, uint4 samples[4]) {
+void putSamples(uint* list, uint2 size, uint2 xy, uint4 samples[4], bool lit) {
     uint at = 0u;
-    if (samplesShow(samples)) {
+    if (samplesShow(samples, lit)) {
         InterlockedAdd(list[0], 1u, at);
         if (at < samplesRoom(size))
             [ForceUnroll] for (uint j = 0; j < 4u; ++j) ((uint4*)list)[samplesFrom(size) + 4u * at + j] = samples[j];

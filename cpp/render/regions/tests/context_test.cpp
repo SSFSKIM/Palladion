@@ -100,12 +100,12 @@ TEST(FrameContext, LocalInkOnlyKeepsGeneralHistoryWhereEitherInputCanChange) {
   const auto d = shot(false, false);
   // The final horizontal edge at y=2096 can change the next strip's classification.
   constexpr auto src = OverlaySource::Tier0;
-  const auto full = 3840ull * 2160 * (64 + 96);
+  const auto full = 3840ull * 2160 * 64;
   EXPECT_EQ(FrameContext(d, s, {}, {}, {}, true).run_bytes(), full);
   EXPECT_EQ(FrameContext(d, s, {}, {}, {}, false, src).run_bytes(), full);
   const FrameContext local(d, s, {}, {}, {}, true, src);
   EXPECT_FALSE(local.single_run());
-  EXPECT_EQ(local.run_bytes(), 3840ull * 24 * (64 + 96));
+  EXPECT_EQ(local.run_bytes(), 3840ull * 24 * 64);
   const auto movers = shot(true, false);
   // Opening and intermediate positions outside the ink, then overlap.
   const auto bounds = [](size_t, Region& out) {
@@ -115,7 +115,7 @@ TEST(FrameContext, LocalInkOnlyKeepsGeneralHistoryWhereEitherInputCanChange) {
   const FrameContext both(movers, s, {}, {}, bounds, true, src);
   ASSERT_TRUE(both.local());
   EXPECT_EQ(both.active(), 480u * 3 + 3);
-  EXPECT_EQ(both.run_bytes(), local.run_bytes() + 3 * 64 * (64 + 96));
+  EXPECT_EQ(both.run_bytes(), local.run_bytes() + 3 * 64 * 64);
   EXPECT_EQ(FrameContext(movers, s, {}, {}, {}, true, src).run_bytes(), full);
   EXPECT_EQ(FrameContext(shot(true, true), s, {}, {}, bounds, true, src).run_bytes(), full);
 }
@@ -147,7 +147,7 @@ TEST(FrameContext, ChangingInkIncludesOldAndTransientRowsButNeverAssumesUnknownS
   auto off = bar(100, 99);
   const auto empty = plan({}, {off}, {});
   EXPECT_TRUE(empty.local());
-  EXPECT_EQ(empty.run_bytes(), 64u + 96);
+  EXPECT_EQ(empty.run_bytes(), 64u);
   auto unknown = top;
   unknown.geometry = scene::GeometryRef::resource({});
   EXPECT_FALSE(plan({top}, {unknown}, {top}).local());
