@@ -16,7 +16,7 @@ from palladion import expr as X
 from palladion.rig import looks
 from palladion.rig.pose import Pose, act
 
-from . import draft, files, sheet
+from . import draft, files, limbs, sheet
 from . import turns as T
 from .card import Card, add
 from .tape import np
@@ -55,8 +55,9 @@ class Figure:
         self.seed = zlib.crc32(self.name.encode())
         self.own_places = {**{n: self._place(v) for n, v in c.places.items()}, **self._sides()}
         self._controls = SolidControls(expressions=c.data.get("expressions"), shapes=c.data.get("shapes"), hands=("right", "left") if "hand" in c.body else (), feet=("right foot", "left foot") if "foot" in c.body else (),
-            places=self.own_places, own=self.rig.bones,
+            limbs={n: limb.to is None for n, limb in c.limbs.items()}, places=self.own_places, own=self.rig.bones,
             words=c.own, has=c.face, sees=self.sees, key_sides=tuple(c.key_sides.values()))
+        self.chains = {n: limbs.Chain(limb, self.rig.bones) for n, limb in c.limbs.items()}
         self.stands = self._controls.pose(c.data.get("stands", {}))
         self._standing(turned(facing, 0, 0)[0], place)
 
@@ -157,6 +158,8 @@ class Figure:
         self._hangs(out, values, n, settled)
         if "hand" in c.body or "foot" in c.body:
             self._limbs(out, values, n, sits)
+        if self.chains:
+            self._others(out, values, n)
         self._fingers(out, values, n)
         return {k: v for k, v in out.items() if not k.startswith("_")}
 
@@ -246,15 +249,32 @@ class Figure:
         goals = [(w[1], v) for (name, w), v in values.items() if name == "hips" and isinstance(w, tuple) and w[0] == "on"]
         if not goals:
             return 0.0, None
-        B, c = self.rig.bones, self.card
-        hip, foot = (B[c.side(c.body[k], "left")]["rest"][:3, 3] for k in ("leg", "foot"))
-        seat, by, total = np.array([0.0, float(hip[1]), float(hip[2] - .105 * (hip[2] - foot[2]))]), 0.0, 0.0  # what one sits on is under the hips' joints
+        B, c, by, total = self.rig.bones, self.card, 0.0, 0.0
+        if "foot" in c.body:  # what one sits on is under the hips' joints
+            hip, foot = (B[c.side(c.body[k], "left")]["rest"][:3, 3] for k in ("leg", "foot"))
+            seat = np.array([0.0, float(hip[1]), float(hip[2] - .105 * (hip[2] - foot[2]))])
+        else:  # and one without legs is on it with what is lowest under its hips
+            seat = np.array([*(float(v) for v in B[c.body["hips"]]["rest"][:2, 3]), self._under(c.body["hips"])])
         for g, v in goals:
             v = np.asarray(v, float) * np.ones(n)
             told = [np.broadcast_to(np.asarray(values.get(("hips", (k, g, i)), 0.0), float), (n,)) for k in ("by", "half") for i in range(3)]
             by = by + v[:, None] * (self.where(g, None, values, n) + np.stack([told[0], told[1], told[2] + told[5]], 1) - seat)
             total = total + v
         return by, total
+
+    @functools.lru_cache(None)
+    def _under(self, bone):
+        """How high the lowest is, at rest, of what is drawn and goes with a bone more than with any other."""
+        low = []
+        for name, m in self.file.skins.meshes.items():
+            if name in self.card.hidden or bone not in m.meta["groups"]:
+                continue
+            g, most = m.meta["groups"].index(bone), numpy.zeros(len(m.points))
+            numpy.maximum.at(most, m.weight_point, m.weight)
+            mine = m.weight_point[(m.weight_group == g) & (m.weight >= most[m.weight_point] - 1e-9)]
+            if len(mine):
+                low.append(float(m.points[mine][:, 2].min()))
+        return min(low, default=float(self.rig.bones[bone]["rest"][2, 3]))
 
     def _reaches(self, out, values, n):
         """What the body does for a hand that is put on something of the scene: the further that lies, the more shoulder and chest go after it."""
@@ -318,6 +338,8 @@ class Figure:
                 if (limb, ("half", g, 0)) in values:
                     half = half + share * np.stack([np.broadcast_to(np.asarray(values[limb, ("half", g, i)], float), (n,)) for i in range(3)], 1)
                 p = self.where(g, S, values) + by
+                if kind == "foot" and g is not goals[-1][0] and not isinstance(g.at, str):  # its sole is there, and on top of a thing
+                    p = p + np.array([0.0, 0.0, float(stands[2])]) + np.stack([0.0 * by[:, 0], 0.0 * by[:, 0], np.broadcast_to(np.asarray(values.get((limb, ("half", g, 2)), 0.0), float), (n,))], 1)
                 if kind == "foot" and sits is not None and g is goals[-1][0]:  # under the knees
                     p = p + sits[:, None] * self._before(limb, S, stands, n)
                 to, far = to + share * p, far + share[:, 0] * np.linalg.norm(p - shoulder, axis=1)
@@ -325,7 +347,7 @@ class Figure:
             to = shoulder + d * (far / np.maximum(np.linalg.norm(d, axis=1), 1e-9))[:, None]  # round the shoulder and not through it
             get = lambda k: np.stack([np.broadcast_to(np.asarray(values.get((limb, (k, i)), 0.0), float), (n,)) for i in range(3)], 1) * (1, -1, 1)  # noqa: E731, B023
             f, p = get("fingers"), get("palm")
-            R = np.repeat(np.eye(3)[None], n, 0)
+            R = np.repeat(np.eye(3)[None], n, 0) if about is None else about
             hand = self.hand(side) if kind == "hand" else None
             if hand is not None:
                 body = S.matrix(self.card.body["chest"])[:, :3, :3] @ self.rig.bones[self.card.body["chest"]]["rest"][:3, :3].T
@@ -369,6 +391,56 @@ class Figure:
                 usual = T.unit(usual + T.unit(R @ np.array([.10 * x, -1., 0])))
             way = _else(np.einsum("nij,nj->ni", about, way), usual)
             self._bends(out, S, [top, self.card.side(low, side), bone], to, R, way, np.array([0, 1. if kind == "hand" else -1., 0]), n)
+
+    def _others(self, out, values, n):
+        """Puts the limbs that only this figure has (`limbs.py`) where poses have them."""
+        S, B = self.rig(out, n), self.rig.bones
+        full = lambda v: np.broadcast_to(np.asarray(v, float), (n,))  # noqa: E731
+        for name, chain in self.chains.items():
+            limb = chain.limb
+            goals = [(w[1], full(v)) for (at, w), v in values.items() if at == name and isinstance(w, tuple) and w[0] == "on"]
+            if not goals and not limb.stands:
+                continue
+            first, last = limb.bones[0], limb.bones[-1]
+            hangs, above = S.matrix(first)[:, :3, 3], B[first]["parent"]
+            body = S.matrix(above)[:, :3, :3] @ B[above]["rest"][:3, :3].T if above else np.repeat(np.eye(3)[None], n, 0)
+            about = turned(*(full(values.get((name, k), 0.0)) for k in ("turn", "nod", "tilt"))) if any((name, k) in values for k in ("turn", "nod", "tilt")) else None
+            total = sum((v for _, v in goals), 0.0 * np.ones(n))
+            # As far as nothing is said of it, it stands where it stands, or its end stays where the body has it.
+            own = np.broadcast_to(np.asarray(chain.end, float), (n, 3)) if limb.stands else self._goes(S, last, chain.end)
+            to, far = 0.0, 0.0
+            for g, v in [*goals, (None, np.maximum(1.0 - total, 0.0))]:
+                share = v / np.maximum(total, 1.0)
+                p = own
+                if g is not None:
+                    p = self.where(g, S, values) + np.stack([full(values.get((name, ("by", g, i)), 0.0)) for i in range(3)], 1)
+                    half = np.stack([full(values.get((name, ("half", g, i)), 0.0)) for i in range(3)], 1)
+                    if limb.stands and not isinstance(g.at, str):
+                        p = p + half * np.array([0.0, 0.0, 1.0]) + np.array([0.0, 0.0, float(chain.end[2])])
+                    elif not limb.stands:  # to the side of a thing that it comes from
+                        d = T.unit(p - hangs)
+                        p = p - d * np.sqrt(((d * half) ** 2).sum(-1) + 1e-12)[:, None]
+                to, far = to + share[:, None] * p, far + share * np.linalg.norm(p - hangs, axis=1)
+            if not limb.stands:  # round where it hangs and not through it
+                d = to - hangs
+                to = hangs + d * (far / np.maximum(np.linalg.norm(d, axis=1), 1e-9))[:, None]
+            told = np.stack([full(values.get((name, ("bends", i)), 0.0)) for i in range(3)], 1) * (1, -1, 1)
+            turns = chain.bent(hangs, to, np.einsum("nij,nj->ni", body, _else(told, np.broadcast_to(np.asarray(chain.up if limb.bends is None else limb.bends, float), (n, 3)))))
+            if limb.to is None:
+                end = np.repeat(np.eye(3)[None], n, 0) if limb.stands else turns[-1]
+                turns = [*turns, end if about is None else about @ end]
+            row = [last]
+            while row[-1] != first:
+                row.append(B[row[-1]]["parent"])
+            was, k = body, -1
+            for x in row[::-1]:
+                k += x in limb.bones
+                M = B[x]["rest"][:3, :3]
+                out.pop(f"{x}|rotation_euler", None)
+                out[f"{x}|rotation_quaternion"] = T.to_quat(M.T @ np.swapaxes(was, 1, 2) @ turns[k] @ M)
+                if "rot_mode" in B[x]["props"]:
+                    out[f"{x}|prop:rot_mode"] = np.zeros(n)
+                was = turns[k]
 
     def _bends(self, out, S, bones, to, R, way, usual, n):
         """Bends a limb of plain bones so that its end is somewhere, turned by R from how it is at rest; its joint goes out to `way`, and at rest would to
@@ -555,7 +627,8 @@ class Figure:
         """Each control's way through poses at their seconds, from `start`; `keys` without their looks."""
         self.on_goals(keys, start)
         hands = self._controls.hands
-        within = {n: v for n, v in _by_part(WITHIN, within).items() if n != "hands" or hands}
+        usual = WITHIN if self._controls.has - self._controls.words else {**WITHIN, **dict.fromkeys(self._controls.words, WITHIN[...])}  # the words of one without a face are of its body
+        within = {n: v for n, v in _by_part(usual, within).items() if n != "hands" or hands}
         overlap = {n: v for n, v in _by_part(OVERLAP, overlap).items() if n != "hands" or hands}
         return act(keys, start, overlap=overlap, push=push, within=within, begins=begins) if any(len(p) for p in keys.values()) else {}
 
@@ -574,12 +647,13 @@ class Figure:
         for part in ("eyes", "brows", "mouth"):
             says[part] = [n for n in c.shapes[part] if n == "rest" or not c.lacks(part, n)]
         says["one side"] = [f"{s} {n}" for n in ("eye", "brow") for s in ("left", "right")]
-        if not c.words and all(says[p] == ["rest"] for p in ("eyes", "brows", "mouth")):
+        if not c.has - c.words and all(says[p] == ["rest"] for p in ("eyes", "brows", "mouth")):
             says = {}  # one without a face
-        says["its own of the face"] = sorted(c.words)
+        says["its own words"] = sorted(c.words)
         says["single controls of the face"] = [n for n in (*SIDED, *WHOLE) if not c.lacks(n)]
         says["body"] = [n for n in BODY if n in self.card.body] + ["left shoulder", "right shoulder"] * ("shoulder" in self.card.body)
-        says["hands and feet"] = c.limbs
+        says["hands and feet"] = [*c.hands, *c.feet]
+        says["its own limbs"] = c.limbs[len(c.hands) + len(c.feet):]
         says["how a hand is held"] = HANDS if c.hands else ()
         says["a finger alone"] = CURLS if c.hands else ()
         says["places"] = self.own_places
@@ -602,18 +676,26 @@ class Figure:
         way = np.array([math.sin(aside), -math.cos(aside), up])
         if of == "body":
             low, high = self.size
-            wide = 1.12 * max(high[2] - low[2], .7 * (high[0] - low[0])) if wide is None else wide
-            mid = np.array([*S.matrix(self.card.body["hips"])[:, :2, 3].mean(0), (low[2] + high[2]) / 2])
+            size, mid = high - low, np.asarray((low + high) / 2, float)
+            wide = 1.12 * max(size[2], .7 * abs(math.cos(aside)) * size[0], (.7 * abs(math.cos(aside)) + abs(math.sin(aside))) * size[1] * (size[1] > size[2])) if wide is None else wide
+            if "hips" in self.card.body:  # it goes where the figure goes
+                mid = mid + (S.matrix(self.card.body["hips"])[:, :3, 3].mean(0) - self.rig.bones[self.card.body["hips"]]["rest"][:3, 3]) * np.array([1.0, 1.0, 0.0])
             return [draft.Eye(mid + 4 * wide * way, mid, wide)] * S.n
         if of != "face":
             limb = of.split(" ")[-1] in ("hand", "foot") and of.split(" ")[-1] in self.card.body
-            at = S.matrix(self.card.side(self.card.body[of.split(" ")[-1]], of.split(" ")[0]))[:, :3, 3] if limb else self.own_places[of](S)
+            if of in self.chains:
+                at = self._goes(S, self.card.limbs[of].bones[-1], self.chains[of].end)
+            else:
+                at = S.matrix(self.card.side(self.card.body[of.split(" ")[-1]], of.split(" ")[0]))[:, :3, 3] if limb else self.own_places[of](S)
             wide = .28 if wide is None else wide
             return [draft.Eye(p + 4.6 * wide * way, p, wide) for p in at]
-        wide = .36 if wide is None else wide
+        if "head" not in self.card.body:
+            raise ValueError(f"{self.name} has no head that its card names, so there is no face to look at: say of=\"body\", a place or a limb of its own")
+        wide = (.36 if self.card.face else .5 * float(max(self.size[1] - self.size[0]))) if wide is None else wide
         b = self.card.body["head"][-1][0]
         M = S.matrix(b) @ self.rig.bones[b]["back"]
-        mid = np.array(self.card.data["face_middle"], float)
+        e = self.card.eyes
+        mid = np.array(self.card.data["face_middle"] if "face_middle" in self.card.data else (np.array(e["left"][1:]) + e["right"][1:]) / 2 if "left" in e else self.rig.bones[b]["rest"][:3, 3], float)
         far = 4.6 * wide
         at = mid + far * way
         go = lambda p: M[:, :3, :3] @ p + M[:, :3, 3]  # noqa: E731
@@ -786,6 +868,8 @@ class Gazes:
 
     def measured(self, figure, values):
         """By what angle each look goes, found once from where the head is then: `values` at the looks' moments."""
+        if len(self.looks) < 2:
+            return self
         S = figure.rig(figure.said(values, len(self.looks), looks=False), len(self.looks))
         _, frame = figure.middle(S)
         D = [figure.way_to(g, S, values)[k] for k, (_, (g, _, _)) in enumerate(self.looks)]

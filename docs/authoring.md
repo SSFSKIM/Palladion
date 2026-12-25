@@ -878,19 +878,73 @@ scene.play(P.Act(girl, {
 P.run(scene)
 ```
 
-- **Which there are:** a figure is a folder of files, in `~/.local/share/palladion/figures` or where `PALLADION_FIGURES` says; a name that isn't there is answered with those that are. `print(girl.words())` says all that poses may say of this one: its expressions, the shapes of eyes, brows and mouth, the places its hands go to. `girl.sheet(path="words.png")` draws each of them as a small picture of its face.
+- **Which there are:** a figure is a folder of files, in `~/.local/share/palladion/figures` or where `PALLADION_FIGURES` says; a name that isn't there is answered with those that are, and [a model of your own](#a-figure-of-your-own) becomes one with a command. `print(girl.words())` says all that poses may say of this one: its expressions, the shapes of eyes, brows and mouth, the places its hands go to. `girl.sheet(path="words.png")` draws each of them as a small picture of its face.
 - **Look at the acting before you draw the film.** `girl.act(POSES).strip(3, 5, .125, path="strip.png")` draws moment after moment with what moves under each, in seconds and without the scene; `of="body"`, `of="right hand"` or `of="mouth"` says what of it. An act is good or bad by its timing, and only a run of moments shows that. Then draw a few frames of the scene for light and composition, `python3 scene.py --at 2.5`, or a run of its frames, `--strip 60-90`.
-- **A pose's moment is when it is there.** Until it has to set out a thing stands still: eyes take .16 s, brows .3, a mouth .4, head and hands .6 at most, one after the other. That is what makes it look alive, so say a slow change as a pair, `(3.6, 5.0): {...}`, when it begins and when it is there. `within={"head": 1}` and `overlap={"mouth": .3}` change it for a whole act. A pose names only what it changes: what it doesn't name stays. Say no `run_time` on an act: that stretches every moment of it. It lasts to its last pose, and `scene.wait(1)` or another animation beside it holds the end.
+- **A pose's moment is when it is there.** Until it has to set out a thing stands still: eyes take .16 s, brows .3, a mouth .4, head and hands .6 at most, one after the other. That is what makes it look alive, so say a slow change as a pair, `(3.6, 5.0): {...}`, when it begins and when it is there. `within={"head": 1}` and `overlap={"mouth": .3}` change it for a whole act, of a part or of one control or word, `within={"jawOpen": .15}`. A pose names only what it changes: what it doesn't name stays. Say no `run_time` on an act: that stretches every moment of it. It lasts to its last pose, and `scene.wait(1)` or another animation beside it holds the end.
 - **`"gaze": cup`** has it look at a thing, wherever that goes, at a point, or at a part of another figure, `boy["head"]`; `None` is straight ahead. The eyes go first and the head follows by its share: `{"at": bird, "head": .6}`. With 0 the head goes back to where its pose has it; `"head": "still"` leaves it where it is, so that the eyes alone slip to a thing. What `"head": {"turn": ..., "nod": ...}` says is added to the share. For a thing on a table .1 to .2 is enough: with more, hair hides the eyes. It blinks as it turns far, which can hide the very glance you mean: `"blink": False` leaves that out. When and at what somebody looks tells more than any expression, so begin there.
 - **The face:** an expression by its name, `"face": "worried"` or `{"happy": .6}`; a feature's shape, `"brows": {"sad": .6}`, `"eyes": {"wide": .5, "smile": .2}`, `"mouth": {"smile": .7}`, one side alone, `"left brow": {"up": 1}`; or a single control, `"mouthSmileLeft": .4`, `"jawOpen": .2`. Little is much in a close-up: begin at half. A feature that a pose names has what the pose says and nothing of before, so a smile goes by `"mouth": "rest"`. Real feelings don't set in everywhere at once: `7.0: {"mouthSmileLeft": .5}, 7.12: {"mouthSmileRight": .5}, 7.4: {"eyes": {"smile": .4}}` is one side first and the lids last.
 - **The body** is `"hips"`, `"chest"`, `"neck"`, `"head"`, each `{"turn": left, "nod": up, "tilt": to its right shoulder}` in radians, and the hips `"shift": (left, forward, up)` besides: `{"hips": {"shift": (0, 0, -.2)}}` bends the knees, since the feet stay. **It sits** by `{"hips": {"at": stool}}`, on top of what is there, with its feet under its knees; a seat is .45 high and its table .72. Chest and shoulders go after a hand that reaches and after a look far aside by themselves; what you say is added. `"right shoulder": {"up": .3}` shrugs. `"breath": 1` is a chest that is full.
-- **Hands are put on things,** never bent joint by joint: `{"right hand": {"at": cup}}`, a thing, a point `(x, y, z)`, or a place of its own, `"chin"`, `"mouth"`, `"left hip"`; `"right side"` lets it hang. `"with"` is what of the hand is there: `"palm"` unless you say `"fingers"`, `"pinch"` or `"wrist"`. On a thing, palm and fingers lie on the side that the palm looks at. `"by": (x, y, z)` says it yourself, how far from the thing's middle, x to the figure's left and -y forward: `"by": (-.075, 0, 0)` with a `"pinch"` is the left edge of a letter 15 cm wide. `"fingers"` and `"palm"` are where they point: `"forward"`, `"back"`, `"up"`, `"down"`, `"in"` to its middle, `"out"`, or several, `{"up": 1, "in": .3}`. How it is held: `"relaxed"`, `"flat"`, `"open"`, `"fist"`, `"point"`, `"pinch"`, `"hold"`, `{"at": cup, "hold": 1}`, or two by halves, `"relaxed": .5, "fist": .5`; a finger alone is added to that, `"index": .3` or `"thumb": -.2`, 1 as in a fist, and `"spread": 1` parts them. `"turn"`, `"nod"` and `"tilt"` turn the hand about what it is on. `"right elbow": "out"` where the arm goes the wrong way. An arm is as long as it is: what is too far is not reached, so step or lean first. `"left foot"` is put the same way.
+- **Hands are put on things,** never bent joint by joint: `{"right hand": {"at": cup}}`, a thing, a point `(x, y, z)`, or a place of its own, `"chin"`, `"mouth"`, `"left hip"`; `"right side"` lets it hang. `"with"` is what of the hand is there: `"palm"` unless you say `"fingers"`, `"pinch"` or `"wrist"`. On a thing, palm and fingers lie on the side that the palm looks at. `"by": (x, y, z)` says it yourself, how far from the thing's middle, x to the figure's left and -y forward: `"by": (-.075, 0, 0)` with a `"pinch"` is the left edge of a letter 15 cm wide. `"fingers"` and `"palm"` are where they point: `"forward"`, `"back"`, `"up"`, `"down"`, `"in"` to its middle, `"out"`, or several, `{"up": 1, "in": .3}`. How it is held: `"relaxed"`, `"flat"`, `"open"`, `"fist"`, `"point"`, `"pinch"`, `"hold"`, `{"at": cup, "hold": 1}`, or two by halves, `"relaxed": .5, "fist": .5`; a finger alone is added to that, `"index": .3` or `"thumb": -.2`, 1 as in a fist, and `"spread": 1` parts them. `"turn"`, `"nod"` and `"tilt"` turn the hand about what it is on. `"right elbow": "out"` where the arm goes the wrong way. An arm is as long as it is: what is too far is not reached, so step or lean first. `{"left foot": {"at": step}}` puts its sole on top of a thing, or at a point; `"nod"` below 0 lifts the heel.
 - **`"holds": cup`** in a hand's pose: from that moment the thing goes with the hand, as it lies there then. While it does, `"at"` says where the thing goes, upright as it was taken: `{"right hand": {"at": aside, "holds": None}}` puts it down there and lets go. `{"at": (0, -.33, 1.2), "nod": 45*P.DEGREES}` lifts a letter and turns its face to the reader. The other hand helps by `{"left hand": {"at": letter, "with": "pinch", "by": (.075, 0, 0), "palm": "up"}}` a moment later, and then goes where the letter goes. Another hand, or another figure's, takes it by saying the same. What flies to a hand is caught in the same play, `ball.animate.shift(...)` beside the act; if a later line reads where the thing is, let it arrive in a play before. What it has from the first frame on is added to the hand, `girl["right hand"].add(pen)`, and so is a hat to `girl["head"]`; there x is to its left, -y forward and z up.
 - **Where it stands:** `girl.shift((1, 0, 0))`, `girl.rotate(40*P.DEGREES, axis=P.OUT)` turns it to its left. Places in poses are the scene's, wherever it stands. One unit is a metre, so a face fills the frame from 1.2 m with `fov=20*P.DEGREES`, and a head and shoulders from 1.8. `look_at=girl["head"]` keeps the camera on it.
 - **`alive`** is breath, blinks and small unrest, 1 unless you say `P.Figure("rain", alive=.5)`; `girl.alive.animate.set_value(0)` freezes it. `P.Act(girl, POSES, blinks=(2.5, 6.4))` places blinks beside its own: one before a change of mind reads as a thought. `P.Figure("rain", blinking=0)` has none but those.
 - **What hangs swings by itself:** a ponytail stays behind as she sets out, swings past as she stops, and comes to rest. `P.Figure("rain", loose={"ponytail": P.Spring(1.2, .2)})` has it slower and longer about it, `inertia=1.5` thrown further, `None` held still; a name that isn't there is answered with those that are.
 - **Light:** without a word of yours it has a portrait's three lamps. For your own, a large lamp near the face is soft and a small one hard: `lamp = Light(kind="rectangle", size=(.8, .8), casts_shadows=True)` (`from palladion.core import Light`), `lamp.translation, lamp.color = (-1, -1.6, 2.2), "#ffd9ae"`, `scene.add(P.Mobject(lamp.aim((0, 0, 1.45), illuminance=5)))`, and `Light(kind="fill")` for what a room sends back. A lamp behind it, on the other side, parts hair and shoulders from the ground. For a dim room 5 to 7 lux for the lamp that leads, 3 to 4 from behind and under 1 for the rest is a good beginning; a fill's strength is how light its colour is. The spot of light in its eyes comes from your lamps by itself; `P.Figure("rain", eye_light=.5)` has it half as bright, 0 leaves it out.
 - `P.mix`, `|`, `.mirrored()`, spoken words as moments, `girl.animate.set_pose(...)` and two acts at once are as [above](#a-figure-that-acts). It doesn't walk yet, and it is drawn on Linux so far.
+
+### A figure of your own
+
+Any model with bones in a binary glTF (`.glb`) or a VRM becomes a figure: a person, an animal, a machine, a plant.
+
+```sh
+python3 -m palladion.figures fox.glb ~/.local/share/palladion/figures/fox --height .55     # metres; --turn 180 if it comes out facing away
+```
+
+This writes the figure's folder and in it `fox.card.toml`, the card: which bones stand for the words of a pose. For a VRM it is filled in, and for any other file it lists the bones, each with its place in metres. The figure faces -y, x is to its left and z up. You write the card once, look, and change it; every scene after that uses the words. This is a whole one, for a fox:
+
+```toml
+breath = ["b_Spine01_02 scale.x .02"]            # what a full breath does
+
+[body]                                           # leave out what it hasn't
+hips = "b_Hip_01"                                # moves all of it, and its legs bend
+chest = "b_Spine02_03"
+neck = "b_Neck_04"
+head = [["b_Neck_04", 0.35], ["b_Head_05", 0.65]]   # what turns as it looks, and which share each has
+
+[eyes]                                           # with these it has a "gaze"
+left = ["b_Head_05", 0.03, -0.36, 0.47]          # the bone they go with, and where they are
+right = ["b_Head_05", -0.03, -0.36, 0.47]
+reach = [15, 10, 10]                             # degrees they go aside, up and down alone; painted eyes that can't turn: small numbers
+
+[limbs]                                          # what is put somewhere, by names that you give; the bones from where it hangs to its end
+"left front paw" = { bones = ["b_LeftUpperArm_09", "b_LeftForeArm_010", "b_LeftHand_011"], stands = true, bends = "back" }
+"right front paw" = { bones = ["b_RightUpperArm_06", "b_RightForeArm_07", "b_RightHand_08"], stands = true, bends = "back" }
+"left hind paw" = { bones = ["b_LeftLeg01_015", "b_LeftLeg02_016", "b_LeftFoot01_017", "b_LeftFoot02_018"], stands = true }
+"right hind paw" = { bones = ["b_RightLeg01_019", "b_RightLeg02_020", "b_RightFoot01_021", "b_RightFoot02_022"], stands = true }
+
+[places]                                         # what a limb or a look can be put on, and what a thing can be added to
+nose = ["b_Head_05", 0, -0.46, 0.42]
+
+[own]                                            # words that only this figure has: how far each bone goes where the word is 1
+wag = ["b_Tail01_012 turn.z .7", "b_Tail02_013 turn.z .4", "b_Tail03_014 turn.z .3"]
+"tail up" = ["b_Tail01_012 turn.x .6", "b_Tail02_013 turn.x .5"]
+```
+
+```python
+fox = P.Figure("fox")
+print(fox.words())
+fox.sheet({"stands": {}, "crouches": {"hips": {"shift": (0, 0, -.1)}},
+           "sits": {"hips": {"nod": .55, "shift": (0, 0, -.13)}, "gaze": (-.6, -1, .6)},
+           "bows": {"hips": {"nod": -.35}, "tail up": 1},
+           "gives a paw": {"left front paw": {"at": (.05, -.32, .16)}, "wag": .8}}, of="body", aside=1.0, path="fox.png")
+```
+
+- **`sheet`** draws poses side by side without a scene: write a few that use every line of the card, and look. `of="body"`, or a limb's or place's name; `aside` is how far round to its left one stands, in radians, `wide` how many metres the picture shows.
+- **`[body]`:** three joints that turn, nod and tilt, and a head, whatever they are on this body: a lamp's foot, its two arms and its shade are `hips`, `chest`, `neck` and `head`. Then `gaze`, breath and unrest work for it as for a person.
+- **`[limbs]`:** the end goes where a pose puts it, `{"left front paw": {"at": ball}}`, with `"by"`, `"holds"` and, if the last bone is its end, `"turn"`, `"nod"` and `"tilt"`, all as for a hand; the joints between bend by themselves, two of them or ten. `stands = true` keeps it where it stands while the body moves. A limb whose end is not a bone, a trunk, a tail or a rod, says where that is at rest: `to = [0, .61, .2]`. `bends` is the way its joint goes out, `"forward"`, `"back"`, `"up"`, `"out"` or `[left, forward, up]`; without it it bends on as it is bent. Where the bones of both sides are called alike but for the side, one line does for both: `sides = ["L", "R"]` at the top, and `"* paw" = { bones = ["arm.*", "hand.*"] }` is a left and a right one.
+- **A line of `[own]`, `breath` or `[face]`** is `"<bone> <turn, move or scale>.<x, y or z> <how much>"`, turns in radians about the figure's own ways: about x it nods, about y it tilts, about z it turns. `"key:<name> 1"` is a shape key of the model. An open beak, a wing that beats, an ear that turns are such words. `[face]` gives those of a [face](#a-solid-figure-that-acts), `eyeBlink`, `jawOpen`, `mouthSmile`, their lines, and then `"smile"` and `"surprised"` work too.
+- **`[hangs]`** is what swings by itself: `ears = { bones = ["ear 1", "ear 2"], gives = [.3, .5], swings = [2.4, .25] }`, how much each gives way to the ground, how often a second it swings and how soon it is still (1: at once). `to` is where the last one ends.
+- A bone that no word moves is told by its own name: `{"b_Head_05": {"turn": (0, .2, 0)}}`.
 
 ## One scene by day and by night
 

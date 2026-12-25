@@ -436,11 +436,12 @@ def act(keys: Mapping[float, Pose], start: Pose, *, overlap: float | Mapping[str
     out = {}
     for c in dict.fromkeys(c for t in moments for c in keys[t]):
         x, y = [0.0], [start.get(c, of.value_at_rest(c))]
-        longest = at_most.get(c[0], others)
+        number = c[1][1] if isinstance(c[1], tuple) and c[1][0] == "number" else None  # a number of a part has times of its own if they are told
+        longest = at_most.get(number, at_most.get(c[0], others))
         behind = 0.0
         chain, k = ("", 0) if is_place(c[1]) else late.get(c[0], ("", 0))
         if isinstance(overlap, _Mapping):
-            behind = alone.get(c[0], k * chains.get(chain, 0.0) + sum(v for j, v in more.items() if late[j][0] == chain and 0 < late[j][1] <= k))
+            behind = alone.get(number if number in alone else c[0], k * chains.get(chain, 0.0) + sum(v for j, v in more.items() if late[j][0] == chain and 0 < late[j][1] <= k))
         else:
             behind = k * overlap
         for t in moments:

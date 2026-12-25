@@ -14,10 +14,11 @@ from pathlib import Path
 
 from palladion.rig.spring import Spring
 
+from . import limbs
 from .tape import np
 from .words import FACE, HANDS, SIDED
 
-_LINE = re.compile(r"^(?P<bone>\S+)\s+(?P<flip>~?)(?P<what>move|turn|scale)\.(?P<axis>[xyz])\s+(?P<much>[-+.\deE]+)$|^(?P<owner>\S+)\s+prop:(?P<prop>\S+)\s+(?P<value>[-+.\deE]+)$")
+_LINE = re.compile(r"^(?P<bone>\S.*?)\s+(?P<flip>~?)(?P<what>move|turn|scale)\.(?P<axis>[xyz])\s+(?P<much>[-+.\deE]+)$|^(?P<owner>\S.*?)\s+prop:(?P<prop>\S+)\s+(?P<value>[-+.\deE]+)$")
 _CHANNEL = {"move": "location", "turn": "rotation_euler", "scale": "scale"}
 _AXIS = {"x": 0, "y": 1, "z": 2}
 SIDES = ("Left", "Right")
@@ -53,7 +54,7 @@ class Card:
                 continue  # the rig's own control: its limb comes after it
             if without:
                 raise KeyError(f"the card's [body] has a {limb} and no {' and no '.join(without)}: what carries it is needed to put it somewhere")
-        self.fingers = data.get("fingers", {})
+        self.fingers, self.limbs = data.get("fingers", {}), limbs.read(data.get("limbs", {}), bones, self.side)
         self.hidden, self.clear = tuple(data.get("hidden", ())), tuple(data.get("clear", ()))
         self.places, self.hangs = data.get("places", {}), data.get("hangs", {})
         self.swings = {n: Spring(*of.get("swings", (1.8, .28))) for n, of in self.hangs.items()}

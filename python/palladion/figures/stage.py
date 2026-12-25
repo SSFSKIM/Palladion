@@ -291,6 +291,8 @@ class Figure(Posable, SpaceHandle):
         side, _, what = name.rpartition(" ")
         if name in c.places:
             bone, *p = c.places[name]
+        elif name in c.limbs:
+            bone, p = c.limbs[name].bones[-1], F.chains[name].end
         elif name in B:
             bone, p = name, B[name]["rest"][:3, 3]
         else:
@@ -299,7 +301,7 @@ class Figure(Posable, SpaceHandle):
             if bone is None:
                 from palladion.rig.skeleton import _near
 
-                raise KeyError(f"{name!r} is no part of {self!r}: {_near(name, (*c.places, *(k for k in c.body), *B))}")
+                raise KeyError(f"{name!r} is no part of {self!r}: {_near(name, (*c.places, *c.limbs, *(k for k in c.body), *B))}")
             p = B[bone]["rest"][:3, 3]
         M = np.eye(4)
         M[:3, 3] = p
@@ -494,9 +496,9 @@ class Figure(Posable, SpaceHandle):
             middle = np.linalg.solve(A, np.array(holding.moved(there, of.middle())) - b)
             goals = [(c[1][1], v) for c, v in values.items() if c[0] == hand and isinstance(c[1], tuple) and c[1][0] == "on" and v > 1e-9]
             shape = F.hand(hand.split(" ")[0]) if hand in F._controls.hands else None
-            about = turned(*(values.get((hand, k), 0.0) for k in ("turn", "nod", "tilt")))[0] if shape is not None else np.eye(3)
+            about = turned(*(values.get((hand, k), 0.0) for k in ("turn", "nod", "tilt")))[0]
             frame = record._upright(M[None, :3, :3])[0][0] @ shape.frame if shape is not None else np.eye(3)
-            by, flat = np.zeros(3), 1 - values.get((hand, ("with", "wrist")), 0.0)
+            by, flat = np.zeros(3), 1 - values.get((hand, ("with", "wrist")), 0.0) if shape is not None else 0.0
             for g, v in goals:
                 half = [values.get((hand, ("half", g, i)), 0.0) for i in range(3)]
                 by += v / max(sum(v for _, v in goals), 1e-9) * (F.where(g, S, values)[0] - middle + about @ [values.get((hand, ("by", g, i)), 0.0) for i in range(3)] - flat * np.linalg.norm(frame[:, 2] * half) * frame[:, 2])
@@ -676,8 +678,6 @@ class Figure(Posable, SpaceHandle):
         parts = {n: (*self._goes_with(p.name), p.still) for n, p in self._parts.items()}
 
         def make():
-            for hand in F._controls.hands:  # looked at in the skin, which is no part of the program
-                F.hand(hand.split(" ")[0])
             at_rest = {c: self._at_rest(c) if c[0] not in ("place", "hangs") else 0.0 for c in order}
             lies = {}
             R = record.Recording(F, {called[c]: at_rest[c] for c in order}, lambda k: F.rig(F.said({c: k[called[c]] for c in order}, 1, settled=lies), 1), self.meshes, parts, more=lies, still={w: lambda k, goes=w is not True: F.rig(F.said({c: k[called[c]] for c in order}, 1, looks=False, goes=goes), 1) for w in ("looks", True)})

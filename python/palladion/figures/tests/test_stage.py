@@ -275,3 +275,35 @@ def test_a_figure_without_eyes_or_stretched_says_what_it_cannot(file, tmp_path):
         s.play(P.Act(girl, {.5: {"right hand": {"at": cup, "holds": cup}}}))
     with pytest.raises(TypeError, match="loose"):
         P.Figure(file, loose=True)
+
+
+def test_a_creatures_limbs_are_the_plain_ones_in_a_scene(file, pld_ir, tmp_path):  # noqa: F811
+    d = tmp_path / "small"
+    shutil.copytree(file, d)
+    card = next(d.glob("*.card.toml"))
+    text = card.read_text()
+    a, b = text.index("[body]"), text.index("[eyes]")
+    card.write_text(text[:a].replace("[body]", "") + """[body]
+hips = "hips"
+chest = "chest"
+head = [["neck", 0.3], ["head", 0.7]]
+[limbs]
+"* hoof" = { bones = ["*UpperLeg", "*LowerLeg", "*Foot"], stands = true, bends = "forward" }
+"* feeler" = { bones = ["*Shoulder", "*UpperArm", "*LowerArm", "*Hand"], bends = "back" }
+
+""" + text[b:text.index("[stands]")] + text[text.index("[face]"):])
+    s, it = P.Scene(fps=FPS), P.Figure(str(d), alive=0)
+    ball = P.Sphere(radius=.05).move_to((.35, -.4, 1.4))
+    it["left feeler"], it["right hoof"]  # asked for, so that their places are in the picture's numbers
+    s.add(it, ball)
+    s.play(P.Act(it, {.5: {"left feeler": {"at": ball}, "hips": {"shift": (0, 0, -.15)}, "right hoof": {"at": (-.2, -.2, .1), "nod": .3}}}))
+    s.play(ball.animate.shift((0, .1, .1)), run_time=.5)
+    s.play(P.Act(it, {.4: {"left feeler": {"at": (.3, -.3, 1.2), "holds": ball}}}))
+    rows = values(s, tmp_path, pld_ir)
+    ends = np.array([[float.fromhex(v) for v in r["at left feeler"]["properties"]["translation"]] for r in rows])
+    where = {t: it.plain._goes(it.plain.state({"left feeler": {"at": p}, "hips": {"shift": (0, 0, -.15)}}), "leftHand", it.plain.chains["left feeler"].end)[0] for t, p in ((-1, (.3, -.3, 1.2)),)}
+    assert np.allclose(ends[-1], where[-1], atol=1e-5)
+    middle = np.array([.35, -.3, 1.5])
+    assert np.allclose(np.linalg.norm(ends[int(FPS)] - middle), .05, atol=2e-3)  # on the side of the ball that it comes from
+    hoof = np.array([[float.fromhex(v) for v in r["at right hoof"]["properties"]["translation"]] for r in rows])
+    assert np.allclose(hoof[-1], (-.2, -.2, .1 + it.plain.rig.bones["rightFoot"]["rest"][2, 3]), atol=1e-5)

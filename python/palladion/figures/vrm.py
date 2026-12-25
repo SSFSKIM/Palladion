@@ -1,17 +1,18 @@
 """A VRM or a glTF figure as a figure's file, with a first draft of its card.
 
-    python3 -m palladion.figures.vrm figure.vrm <folder>/<name>
+    python3 -m palladion.figures figure.glb <folder>/<name> [--height 1.2] [--turn 180]
 
-VRM 1 and 0 are read, and any glTF with a skin; of a glTF without VRM's names for the bones the card is left to be written by hand. Bones get the
+VRM 1 and 0 are read, and any glTF with a skin; of a glTF without VRM's names for the bones the card is a list of its bones, to be written by hand.
+`--height` is how high it stands in metres, `--turn` by how many degrees to its left it is turned, for a file that doesn't face its z. Bones get the
 names that VRM gives them (`leftUpperArm`), the others keep the file's. At rest every bone stands straight in the figure's space, which faces -y
 with its left at x and up at z. Shape keys are numbers of a control `keys`."""
 from __future__ import annotations
 
+import argparse
 import json
 import re
 import struct
 import subprocess
-import sys
 from pathlib import Path
 
 import numpy as np
@@ -81,7 +82,7 @@ def _matrix(n):
 class Source:
     """What a VRM or glTF says, in the figure's own space."""
 
-    def __init__(self, path):
+    def __init__(self, path, height: float | None = None, turn: float = 0.0):
         self.file = f = Glb(path)
         g = f.json
         x = g.get("extensions", {})
@@ -92,6 +93,7 @@ class Source:
         self.turn = np.array([[1, 0, 0], [0, 0, -1], [0, 1, 0]], float)
         if self.version == 0:
             self.turn = np.diag([-1., -1, 1]) @ self.turn
+        self.turn = T.about(2, np.radians([float(turn)]))[0] @ self.turn
         nodes = g["nodes"]
         self.parent = {c: i for i, n in enumerate(nodes) for c in n.get("children", ())}
         self.at = [None] * len(nodes)
@@ -117,6 +119,12 @@ class Source:
                 self.names[i] = name
                 taken.add(name)
         self._meshes()
+        if height is not None:
+            z = np.concatenate([m["points"][:, 2] for m in self.meshes.values()])
+            size = float(height) / float(np.ptp(z))
+            self.turn = self.turn * size
+            for m in self.meshes.values():
+                m["points"], m["keys"] = m["points"] * size, [(k, d * size) for k, d in m["keys"]]
 
     def _stands(self, i):
         if self.at[i] is None:
@@ -282,9 +290,28 @@ class Source:
         np.savez_compressed(folder / f"{name}.skin.npz", meta=json.dumps(meta), **A)
         np.savez_compressed(folder / f"{name}.look.npz", meta=json.dumps(looks), **pictures)
         card = folder / f"{name}.card.toml"
-        if self.human and not card.exists():
-            card.write_text(draft(self, name))
+        if not card.exists():
+            card.write_text(draft(self, name) if self.human else self._listed(bones))
         return folder
+
+    def _listed(self, bones):
+        """A card of one whose bones no names tell apart: them, and where each begins."""
+        rows, kids = [], {}
+        for b in bones:
+            kids.setdefault(b["parent"], []).append(b)
+        low, high = (f(np.concatenate([m["points"] for m in self.meshes.values()])) for f in (lambda p: p.min(0), lambda p: p.max(0)))
+
+        def row(b, deep):
+            if b["name"] != "keys":
+                rows.append(f"#   {'  ' * deep}{b['name']}: " + ", ".join(f"{b['rest'][i][3]:.3f}" for i in range(3)))
+            for k in kids.get(b["name"], ()):
+                row(k, deep + 1)
+        for b in kids[None]:
+            row(b, 0)
+        keys = sorted({k for m in self.meshes.values() for k, d in m["keys"] if np.abs(d).max() > 1e-6})
+        return "\n".join(["# Which of its bones stand for the words of a pose is yours to say: \"A figure of your own\" in the authors' guide.",
+                          f"# At rest it fills {', '.join(f'{v:.3f}' for v in low)} to {', '.join(f'{v:.3f}' for v in high)}: x to its left, y behind it, z up. Its bones, each under what it hangs from, and where it begins:",
+                          *rows, *([f"# Its shape keys: {', '.join(keys)}"] if keys else []), "", "[body]", ""])
 
     def _look(self, m, pictures):
         p = m.get("pbrMetallicRoughness", {})
@@ -494,7 +521,13 @@ def _front(s, x, z):
     return np.array([x, y if np.isfinite(y) else -.1, z])
 
 
+def main():
+    said = argparse.ArgumentParser(prog="python3 -m palladion.figures", description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    said.add_argument("file"), said.add_argument("folder"), said.add_argument("--height", type=float), said.add_argument("--turn", type=float, default=0.0)
+    a = said.parse_args()
+    folder = Source(a.file, a.height, a.turn).write(a.folder)
+    print(f"{folder}: its card is {folder / folder.name}.card.toml")
+
+
 if __name__ == "__main__":
-    if len(sys.argv) != 3:
-        sys.exit(__doc__)
-    print(Source(sys.argv[1]).write(sys.argv[2]))
+    main()

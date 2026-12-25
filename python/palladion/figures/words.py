@@ -169,7 +169,7 @@ class SolidControls(Controls):
     the face that this figure alone has. `has`: the face controls that its card gives a meaning, if not all: a pose that says another of them, or
     a shape made of others alone, shows nothing, and a warning says so."""
 
-    def __init__(self, *, expressions: Mapping | None = None, shapes: Mapping[str, Mapping[str, dict]] | None = None, hands=("right", "left"), places=(), own=(), feet=(), words=(), has=None, key_sides=("L", "R"), sees: bool = True):
+    def __init__(self, *, expressions: Mapping | None = None, shapes: Mapping[str, Mapping[str, dict]] | None = None, hands=("right", "left"), places=(), own=(), feet=(), words=(), has=None, key_sides=("L", "R"), sees: bool = True, limbs: Mapping[str, bool] | None = None):
         shapes = shapes or {}
         self.shapes = {"eyes": {**EYES, **shapes.get("eyes", {})}, "brows": {**BROWS, **shapes.get("brows", {})}, "mouth": {**MOUTHS, **shapes.get("mouth", {})}}
         eyes, brows = ({f"{s} {p}": tuple(self.shapes[p + "s"]) for s in SIDES} for p in ("eye", "brow"))
@@ -184,17 +184,24 @@ class SolidControls(Controls):
             self.pairs["hands"] = self.hands
         self.sees = sees  # whether it has eyes and a head to look with
         #: Limbs that are put somewhere.
-        self.limbs = (*self.hands, *self.feet)
+        self.more = dict(limbs or {})  # those that this figure alone has, and whether the end of each is a bone that turns
+        if both := self.more.keys() & {*self.hands, *self.feet, *BODY, *self.places, *self.drawings, "gaze", "face", "hands"}:
+            raise ValueError(f"the card calls a limb {sorted(both)[0]!r}, which poses have as something else")
+        self.limbs = (*self.hands, *self.feet, *self.more)
 
     def names(self):
         n = self.numbers["face"]
-        return [*self.whole["face"], *self.pairs, *self.drawings, *BODY, *(f"{s} shoulder" for s in SIDES), *(f"{s} elbow" for s in SIDES), *self.feet, *(f"{f.split(' ')[0]} knee" for f in self.feet), *self.words, *["gaze"] * self.sees, *(k for k in n if " " not in k), *SIDED, "look"]
+        return [*self.whole["face"], *self.pairs, *self.drawings, *BODY, *(f"{s} shoulder" for s in SIDES), *(f"{s} elbow" for s in SIDES), *self.feet, *self.more, *(f"{f.split(' ')[0]} knee" for f in self.feet), *self.words, *["gaze"] * self.sees, *(k for k in n if " " not in k), *SIDED, "look"]
 
     def named(self, name):
         if name in ("face", "gaze"):
             return (*self.parts["face"], "face") if name == "face" else (name,)
         if name in self.pairs or name in self.drawings:
             return self.pairs.get(name, (name,))
+        if name in SIDED:
+            return name + "Left", name + "Right"
+        if name in self.words or name in _FACE:
+            return (name,)
         return (name,) if name in BODY or name in self.limbs or name.split(" ")[-1] in ("shoulder", "elbow", "knee") or name in self.own else self._none(name)
 
     def _none(self, name):
@@ -297,6 +304,10 @@ class SolidControls(Controls):
         if isinstance(v, str):
             return self._drawing(name, v, number)
         v = dict(v)
+        if name not in self.hands:
+            self._parts(name, v, ("at", "by", "holds", *(("turn", "nod", "tilt") if self.more.get(name, True) else ()), *(("bends",) if name in self.more else ())))
+        if "bends" in v:
+            out |= {(name, ("bends", i)): x for i, x in enumerate(_way(f"{name}: bends", v.pop("bends"), name.split(" ")[0]))}
         for k in ("fingers", "palm"):
             if k in v:
                 out |= {(name, (k, i)): x for i, x in enumerate(_way(f"{name}: {k}", v.pop(k), name.split(" ")[0]))}
@@ -342,7 +353,7 @@ class SolidControls(Controls):
                     goal = Goal(other(what[1].at) if isinstance(what[1].at, str) else what[1].at)
                     goal.on = what[1].on and other(what[1].on)
                     what = what[0], goal, *what[2:]
-                back = back or what[0] in ("by", "fingers", "palm") and what[-1] == 0
+                back = back or what[0] in ("by", "fingers", "palm", "bends") and what[-1] == 0
             out[other(name), what] = -v if back else v
         return out
 

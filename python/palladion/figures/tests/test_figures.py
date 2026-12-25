@@ -1,12 +1,13 @@
 """A small VRM made here (bones, a face of nine points, two keys), read, drafted a card, and told to do things."""
 import json
+import shutil
 import struct
 import tomllib
 
 import numpy as np
 import pytest
 
-from palladion.figures import vrm
+from palladion.figures import limbs, vrm
 from palladion.figures.card import Card
 from palladion.figures.figure import Figure
 from palladion.figures.divide import Division
@@ -76,7 +77,8 @@ def test_a_foot_stands_until_it_is_put_elsewhere(figure):
     act = figure.act({1: {"left foot": {"at": (.3, -.2, .1)}, "hips": {"shift": (0, 0, -.1)}}, 2: {"left foot": {"at": (.3, .1, .1)}}}, alive=0)
     foot = act.state([0, .4, 1.2, 2.2]).matrix(figure.card.side(figure.card.body["foot"], "left"))[:, :3, 3]
     assert np.allclose(foot[:2], figure.rig.bones[figure.card.side(figure.card.body["foot"], "left")]["rest"][:3, 3], atol=1e-6)
-    assert np.allclose(foot[2:], [(.3, -.2, .1), (.3, .1, .1)], atol=1e-6)
+    high = figure.rig.bones[figure.card.side(figure.card.body["foot"], "left")]["rest"][2, 3]
+    assert np.allclose(foot[2:], [(.3, -.2, .1 + high), (.3, .1, .1 + high)], atol=1e-6)  # it is its sole that is put there
 
 
 def test_a_pose_on_the_other_side(figure):
@@ -103,6 +105,13 @@ def test_a_change_waits_and_is_there_at_its_moment(figure):
     act = figure.act({0: {}, 3: {"jawOpen": 1}, (4, 6): {"jawOpen": 0}}, within=.4, alive=0)
     jaw = act.said([0, 2.55, 3, 4, 5, 6])["keys|prop:aa"]
     assert np.allclose(jaw[[0, 1, 2, 3, 5]], [0, 0, 1, 1, 0], atol=1e-6) and .2 < jaw[4] < .8
+
+
+def test_a_word_of_the_face_may_take_its_own_time(figure):
+    act = figure.act({3: {"jawOpen": 1, "eyeBlinkLeft": 1}}, within={"jawOpen": 1.5}, overlap={"eyeBlink": .2}, alive=0)
+    said = act.said([1.4, 1.8, 2.8, 2.95, 3.2])
+    jaw, lid = said["keys|prop:aa"], said["keys|prop:blinkLeft"]
+    assert jaw[0] == 0 < jaw[1] < jaw[2] < 1 and np.allclose(lid[[0, 1, 2]], 0, atol=1e-6) and 0 < lid[3] < 1 and np.isclose(lid[4], 1)
 
 
 def test_eyes_go_before_the_head(figure):
@@ -177,3 +186,80 @@ def test_a_limb_that_its_rig_bends_needs_no_forearm_said():
     Card({"body": body | {"forearm": "fore.*"}}, bones)
     with pytest.raises(KeyError, match="no arm"):
         Card({"body": {"hand": "hand.*", "chest": "chest"}}, bones)
+
+
+@pytest.mark.parametrize("joints", [2, 3, 5, 8])
+def test_a_limb_of_any_number_of_joints_gets_there(joints):
+    """Its end is where it is put as near and as far as it reaches, every bone as long as it is, and put where it is at rest it is as it was."""
+    rng = np.random.default_rng(joints)
+    points = np.cumsum(np.concatenate([[(0, 0, 1)], rng.uniform((-.02, -.1, -.3), (.02, .1, -.15), (joints, 3))]), 0)
+    bones = {f"b{i}": {"rest": np.block([[np.eye(3), p[:, None]], [np.zeros((1, 3)), np.ones((1, 1))]]), "parent": f"b{i - 1}" if i else None} for i, p in enumerate(points)}
+    limb = limbs.read({"leg": {"bones": list(bones), "bends": "forward"}}, bones, None)["leg"]
+    chain = limbs.Chain(limb, bones)
+
+    def end(to, way=(0, -1, 0)):
+        R = chain.bent(np.repeat(points[:1], len(to), 0), np.asarray(to, float), np.tile(np.array(way, float), (len(to), 1)))
+        at = points[0]
+        for M, a, b in zip(R, points, points[1:]):
+            assert np.allclose(M @ np.swapaxes(M, 1, 2), np.eye(3), atol=1e-12)
+            at = at + M @ (b - a)
+        return R, at
+    long, near = float(chain.long), float(chain.near)
+    ways = rng.normal(size=(40, 3))
+    to = points[0] + ways / np.linalg.norm(ways, axis=1, keepdims=True) * np.linspace(near * 1.001 + 1e-3, long * .9999, 40)[:, None]
+    assert np.allclose(end(to)[1], to, atol=1e-6)
+    R, _ = end(points[-1:])
+    if np.ptp(chain.first) >= .5:
+        assert np.allclose(np.stack(R), np.eye(3), atol=1e-7)
+    far, _ = end(points[:1] + (0, -9, 0), (0, 0, 1))
+    assert all(np.isfinite(M).all() for M in far)
+
+
+def test_a_creature_says_its_limbs_itself(figure, tmp_path):
+    d = tmp_path / "small"
+    shutil.copytree(figure.file.folder, d)
+    card = d / "small.card.toml"
+    text = card.read_text().split("[body]")[0]
+    card.write_text(text + """[body]
+hips = "hips"
+chest = "chest"
+head = [["neck", 0.3], ["head", 0.7]]
+[limbs]
+"* hoof" = { bones = ["*UpperLeg", "*LowerLeg", "*Foot"], stands = true, bends = "forward" }
+"* feeler" = { bones = ["*Shoulder", "*UpperArm", "*LowerArm"], to = [0.67, 0, 1.45], bends = "back" }
+""".replace('to = [0.67', f'to = [{figure.rig.bones["leftHand"]["rest"][0, 3]}'))
+    it = Figure(str(d))
+    assert it._controls.limbs == ("left hoof", "right hoof", "left feeler", "right feeler") and "left feeler" in it.words() and "hand" not in it.words()
+    at = np.array([.25, -.3, 1.5])
+    S = it.state({"hips": {"shift": (0, 0, -.2)}, "right hoof": {"at": (-.2, -.3, .1)}, "left feeler": {"at": tuple(at)}})
+    stands = it.rig.bones["leftFoot"]["rest"][:3, 3]
+    assert np.allclose(S.matrix("leftFoot")[0, :3, 3], stands, atol=1e-6)
+    assert np.allclose(S.matrix("rightFoot")[0, :3, 3], (-.2, -.3, .1 + stands[2]), atol=1e-6)
+    assert np.allclose(it._goes(S, "leftLowerArm", it.chains["left feeler"].end)[0], at, atol=1e-6)
+    assert np.allclose(S.matrix("rightLowerArm")[0, :3, :3], np.eye(3) @ it.rig.bones["rightLowerArm"]["rest"][:3, :3], atol=1e-6)
+    p = it.pose({"left hoof": {"at": (.1, 0, 0), "bends": "out", "turn": .2}})
+    assert dict(p.mirrored().mirrored()) == dict(p) and any(c[0] == "right hoof" for c in p.mirrored())
+    with pytest.raises(ValueError, match="says at, by, holds, bends"):
+        it.pose({"left feeler": {"at": (0, 0, 1), "turn": 1}})
+    with pytest.raises(ValueError, match="does not hang from"):
+        limbs.read({"x": {"bones": ["leftFoot", "leftUpperLeg"]}}, it.rig.bones, None)
+    with pytest.raises(KeyError, match="no bone"):
+        limbs.read({"* x": {"bones": ["*UpperLeg", "*Paw"]}}, it.rig.bones, it.card.side)
+
+
+def test_a_file_without_names_for_its_bones_gets_a_card_that_lists_them(tmp_path):
+    whole = small(tmp_path / "small.vrm").read_bytes()
+    n = struct.unpack("<I", whole[12:16])[0]
+    g = json.loads(whole[20:20 + n])
+    del g["extensions"]
+    text = json.dumps(g).encode()
+    text += b" " * (-len(text) % 4)
+    (tmp_path / "plain.glb").write_bytes(b"glTF" + struct.pack("<II", 2, 0) + struct.pack("<I", len(text)) + b"JSON" + text + whole[20 + n:])
+    d = vrm.Source(tmp_path / "plain.glb", height=.3, turn=90).write(tmp_path / "plain")
+    card = (d / "plain.card.toml").read_text()
+    assert "#     bspine" in card and "[body]" in card
+    it = Figure(str(d))
+    assert np.isclose(it.size[1][2] - it.size[0][2], .3) and it.size[0][0] > 0  # what looked to its front looks to its left
+    it.sheet({"as it is": {}}, of="body", size=40)
+    with pytest.raises(ValueError, match="no head"):
+        it.sheet({"as it is": {}})
