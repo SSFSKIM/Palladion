@@ -654,6 +654,8 @@ def between(to, first, last, share) -> None:
 class LightPart(Tracker):
     """Red and green, or blue, or the strength, of the light that the surface it lies below gives (`three_d/emission.py`)."""
 
+    takes_over = False
+
 
 def lights(node) -> list:
     """The three values that a surface's light is the product of, or none while it is numbers."""
@@ -673,10 +675,14 @@ def nodes_of(node, parts=PARTS) -> list:
 
 
 def part_with(node, inner) -> str:
-    """The property of `node` that `inner`, one of `nodes_of(node)`, is a part of."""
-    if any(n is inner for n in lights(node)):
-        return "emission"
-    return next(f"{p}_color" for p in PARTS if any(n is inner for n in nodes_of(node, (p,))))
+    """The part of `node` that `inner`, a node of one of its gradients, paints."""
+    return next(p for p in PARTS if any(n is inner for n in nodes_of(node, (p,))))
+
+
+def light_with(node, inner) -> tuple | None:
+    """What `inner`, one of `lights(node)`, says of the light of `node`: the word, and which numbers of its."""
+    at = next((i for i, n in enumerate(lights(node)) if n is inner), None)
+    return None if at is None else (("emission", {0, 1}), ("emission", {2}), ("emission_strength", {0}))[at]
 
 
 def alike(node, other) -> None:

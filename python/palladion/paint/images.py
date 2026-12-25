@@ -100,7 +100,7 @@ class ImagePaint(Paint):
     `ParametricSurface`, and by the `uvs=` of a `Mesh`. `repeat=4`, or `repeat=(8, 2)`: so many times across and up. It
     repeats where the surface closes and where `repeat`, a slide or a turn asks for more of it, and else pads. It has no
     `width`, `at`, `across` or `color` there. `strength`: of a `normal=`, how far it leans the surface; of an `occlusion=`,
-    how much of it counts, up to 1. Where the picture is not opaque the surface lets light through; with `alpha_cutoff=.5` it
+    how much of it counts, up to 1. As `emission=` it is the light of each place: the lamps of a night side. Where the picture is not opaque the surface lets light through; with `alpha_cutoff=.5` it
     has holes instead, wherever the picture is under half opaque, and is solid elsewhere: leaves, a fence, lace."""
 
     def __init__(self, image, *, width=None, height=None, repeat=None, offset=(0, 0), angle=0, at=None, across=None,

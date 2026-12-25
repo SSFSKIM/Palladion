@@ -339,10 +339,10 @@ class Cut:
         for change in item.changes():
             if change.node.casts is not None or change.node.parent is not None and change.node.parent.casts is not None:
                 continue  # of a shadow, a glow or a blur: said again of the state (`publish`)
-            if id(change.node) in inner:  # a colour of a shape's gradient
-                if resumes_binding(change.node, change.prop):
+            if (h := inner.get(id(change.node))) is not None:  # a colour of a shape's gradient, a value of a surface's light
+                shadow = self.state.inner(h, change.node)
+                if resumes_binding(shadow, change.prop):
                     continue  # it follows a value, which comes back at the end
-                h, shadow = inner[id(change.node)], self.state.inner(inner[id(change.node)], change.node)
                 start = _components(shadow.base(change.prop))
                 to = change.destination if change.destination is not None else change.value(1., start)
                 yield h, (change.node, change.prop), tuple(map(self._number, to)), False

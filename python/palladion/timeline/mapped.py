@@ -930,7 +930,7 @@ class Bindings:
                     f"{_called(item)} changes it, and nothing says which of the two is first. "
                     f"{c.put_in_order(item, x)}", *item.site[:2])
         live = self._made_live(node, prop) if found is None else found
-        return _Said(live and prop != "value", later, False)  # a tracker's own assignments take over from its driver
+        return _Said(live and not (prop == "value" and node.takes_over), later, False)  # a tracker's own assignments take over from its driver
 
     def _made_live(self, node, prop) -> bool:
         from .compile import resumes_binding

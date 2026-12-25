@@ -425,8 +425,8 @@ class _Unknown:
         if self.fields and kind == "paint":
             prop = name.removeprefix("get_")
             prop = prop.replace("opacities", "opacity").removesuffix("s")
-            if prop.startswith("emission"):
-                return "emission" in self.fields
+            if prop in ("emission", "emission_strength"):
+                return prop in self.fields
             if prop in ("roughnes", "metalnes"):
                 return f"{prop}s" in self.fields
             if prop in ("fill_opacity", "fill_color") and "opacity" in self.fields:
@@ -1787,23 +1787,29 @@ class ScriptState:
 
         shadow = self.touch(h)
         missing = {i for i, v in enumerate(result) if v is None}
-        if isinstance(prop, tuple):  # a node of its gradient's
-            from palladion.paint.node import part_with
+        if isinstance(prop, tuple):  # a node of its gradient's, or a value of its light's
+            from palladion.paint.node import light_with, part_with
 
             prop_node, prop = prop
             node = self.inner(h, prop_node)
             if not missing:
                 setattr(node, prop, result if len(result) > 1 else result[0])
+            if (light := light_with(h.node, prop_node)) is not None:
+                prop, own = light
+                mark = self.unknown.get(id(h))
+                missing = (mark.fields.get(prop, set()) if mark else set()) - own | (own if missing else set())
+            elif not missing:
                 return
-            prop, result = part_with(h.node, prop_node), (None,) * 3
-            missing = {0, 1, 2}
+            else:
+                prop, missing = f"{part_with(h.node, prop_node)}_color", {0, 1, 2}
+            result = ()  # written already, where it is known
         if style and not missing:
             from palladion.mobject.style import undrawn_field
             from palladion.theme.colors import _computed
 
             record, key = undrawn_field(shadow, prop)
             record[key] = _computed(result) if prop.endswith("color") else result[0]
-        elif not style and len(missing) < len(result):
+        elif not style and result and len(missing) < len(result):
             if missing:
                 old = shadow.node.base(prop)
                 result = tuple(old[i] if v is None else v for i, v in enumerate(result))
@@ -2400,6 +2406,8 @@ def _remedy(h, name: str) -> str:
                 "For a changing formula, animate a tracker in one plot instead")
     place = (f"To place another object where {h!r} stands at this line, have the scene hold it first (`scene.add(other)`): "
              f"`other.next_to({h!r}, UP)` is then worked out by the film, when it is there")
+    if name in ("emission", "emission_strength", "roughness", "metalness"):
+        return f"`{h!r}.live.{name}` reads it as it is at each instant, as the timeline plays"
     if name in LIVE_READS:
         return f"{place}; `{h!r}.live.{_read(name)}` reads where it is at each instant, as the timeline plays"
     return (f"{place}. A read of {_read(name)} has no live form here: `.live` reads a box or a position (get_center, "

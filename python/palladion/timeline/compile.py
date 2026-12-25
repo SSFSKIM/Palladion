@@ -3294,7 +3294,7 @@ def resumes_binding(node: Node, prop: str) -> bool:
     A transform maps it; a temporary override releases it. Tracker
     assignments instead take over from their driver.
     """
-    if prop in ("z_index", "value"):
+    if prop == "z_index" or prop == "value" and node.takes_over:
         return False
     if node.KIND in _GRADIENTS:  # one paint, which follows a value where a number of it does
         from palladion.paint.node import whole

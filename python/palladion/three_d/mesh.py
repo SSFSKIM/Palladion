@@ -26,6 +26,7 @@ class Mesh(SurfaceHandle):
     or one normal a vertex, as an imported model has them.
     `uvs` (n x 2, v upwards) says where on an image each vertex lies: `color`, `roughness` and `metalness` may each be an
     `ImagePaint`, and `normal` and `occlusion` are.
+    `emission` is light of its own, a colour or an image, times `emission_strength`; `unlit=True` shows its colour as written.
     `opacity` below 1 lets light through; a closed mesh then shows its far side with `double_sided=True`.
     `color_by="height"` (or "x", "y") with `palette` and `color_range` colours it by value, as `ParametricSurface`, and
     `color_by=numbers`, one for each vertex, by those: a temperature, a pressure, a probability.

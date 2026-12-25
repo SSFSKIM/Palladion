@@ -312,8 +312,8 @@ class StyleMixin:
 
     @property
     def emission_strength(self):
-        """How much of that light there is, from 0: at 1 a white one is as bright as white paper in full light, and above it
-        gives the glow of the camera's bloom."""
+        """How much of that light there is, from 0: at 1 a white one is as bright as white paper in full light, and what is
+        above it blooms, where the frame has a bloom."""
         from palladion.three_d import emission
 
         return emission.emission_strength(self)

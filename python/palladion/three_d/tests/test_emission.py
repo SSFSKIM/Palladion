@@ -236,6 +236,98 @@ def test_it_follows_a_value_and_can_be_followed(film):
         assert got[k, 3] * 2 == pytest.approx(got[k, 2], abs=1e-6)
 
 
+def followed(film, script, word, start):
+    """What `script` makes of a ball's `word`, and what it answers at its reads."""
+    film.scene = P.Scene(fps=FPS)
+    t = P.ValueTracker(.2)
+    ball = P.Sphere(emission=P.WHITE, key="ball", **{word: start})
+    film.scene.add(ball)
+    read = []
+    script(film.scene, ball, lambda v: {word: v}, t, lambda: read.append(getattr(ball, word)))
+    ev = golden.Evaluated(film.exe, film.scene, film.tmp)
+    return [ev.prop("ball", {"emission_strength": "emission"}.get(word, word), f)[0] for f in range(len(ev.frames))], read
+
+
+def to_a_number_and_back(s, ball, say, t, read):
+    ball.set(**say(t.value))
+    s.play(ball.animate.set(**say(.9)), t.animate.set_value(.4))
+    s.play(t.animate.set_value(.6))
+
+
+def from_a_line_on(s, ball, say, t, read):
+    s.play(ball.animate.shift(P.UP))
+    read()
+    ball.set(**say(t.value))
+    s.play(t.animate.set_value(.6))
+    ball.set(**say(.25))
+    read()
+    s.play(t.animate.set_value(.1))
+
+
+def to_a_value(s, ball, say, t, read):
+    s.play(ball.animate.set(**say(t.value)), t.animate.set_value(.4))
+    s.play(t.animate.set_value(.6))
+    s.play(ball.animate.set(**say(.8)))
+    read()
+
+
+def one_after_another(s, ball, say, t, read):
+    s.play(P.Succession(ball.animate.set(**say(.9)), P.Do(ball.set, **say(.1)), ball.animate.set(**say(.5))))
+    read()
+    s.play(ball.animate(rate_func=P.there_and_back).set(**say(1.)))
+    read()
+
+
+@pytest.mark.parametrize("script", [to_a_number_and_back, from_a_line_on, to_a_value, one_after_another])
+def test_it_goes_by_a_value_as_the_rest_of_a_surface_does(film, script):
+    got, want = (followed(film, script, word, .3) for word in ("emission_strength", "roughness"))
+    np.testing.assert_allclose(got[0], want[0], atol=1e-6)
+    assert got[1] == pytest.approx(want[1])
+
+
+@pytest.mark.parametrize("word, prop", [("emission_strength", "emission"), ("roughness", "roughness"), ("metalness", "metalness")])
+@pytest.mark.parametrize("early", [True, False])
+def test_a_line_after_a_play_ends_what_it_went_by(film, word, prop, early):
+    t = P.ValueTracker(.2)
+    ball = P.Sphere(emission=P.WHITE, key="ball", **{word: t.value if early else .3})
+    film.scene.add(ball)
+    film.scene.play(t.animate.set_value(.4))
+    if not early:
+        ball.set(**{word: t.value})
+    film.scene.play(t.animate.set_value(.6))
+    ball.set(**{word: .25})
+    assert getattr(ball, word) == .25
+    film.scene.play(t.animate.set_value(.1))
+    ev = golden.Evaluated(film.exe, film.scene, film.tmp)
+    got = [ev.prop("ball", prop, f)[0] for f in range(len(ev.frames))]
+    assert got[FPS] == pytest.approx(.4) and max(got[FPS:2 * FPS]) > .55 and got[2 * FPS:] == pytest.approx([.25] * (len(got) - 2 * FPS))
+
+
+def test_a_read_that_nothing_here_can_answer_names_the_live_one():
+    ball, scene = P.Sphere(emission=P.RED), P.Scene()
+    scene.add(ball)
+    scene.play(ball.animate(rate_func=lambda t: .5 * t).set(emission_strength=3))
+    for word in ("emission", "emission_strength"):
+        with pytest.raises(DiagnosticError, match=f"live.{word}. reads it"):
+            getattr(ball, word)
+
+
+def test_an_updater_that_has_to_run_is_told_to_give_a_value_instead():
+    from palladion.animation import bake
+
+    ball, scene, state = P.Sphere(emission=P.RED), P.Scene(), {"v": 1.0}
+
+    def step(m, dt):
+        state["v"] = state["v"] * 1.7 % 1
+        m.emission_strength = state["v"]
+
+    ball.add_updater(step)
+    scene.add(ball)
+    scene.wait(1)
+    with pytest.raises(Exception, match="(?s)changes its emission_strength.*emission_strength=t.value"):
+        bake.record(scene)
+
+
 def test_a_copy_and_a_group_have_their_own(film):
     ball = P.Sphere(emission=P.RED, key="ball")
     ball.live.emission_strength  # read as it goes from here on
@@ -394,7 +486,7 @@ def test_one_frame_alone_has_the_light_of_the_film(film):
         assert got == pytest.approx(whole[frame], abs=1e-6)
 
 
-@pytest.mark.parametrize("seed", range(12))
+@pytest.mark.parametrize("seed", range(40))
 def test_random_scripts_against_the_sum_by_hand(seed, film):
     """Things that shine or don't, alone and in groups, plays beside and after one another, lines between them, reads and
     copies: each colour and each strength goes straight from what it was to what it is told."""
@@ -471,3 +563,57 @@ def test_random_scripts_against_the_sum_by_hand(seed, film):
                 if of == key and frame >= first:
                     now[which] = b if frames == 0 or frame >= first + frames else a + (b - a) * (frame - first) / frames
             np.testing.assert_allclose(got[frame, i], now["color"] * now["strength"], atol=1e-5, err_msg=f"{key} at {frame}")
+
+
+def _one_step(rng, step, t, things, scene):
+    both = lambda v: {"emission_strength": v, "roughness": v}  # noqa: E731
+    amount = rng.choice([round(rng.random(), 2), t.value, t.value * .5])
+    some = rng.sample(things, rng.randint(1, len(things)))
+    kind = rng.choice(["play", "group", "line", "value", "after", "copy", "back"])
+    if kind == "play":
+        scene.play(*(m.animate(run_time=.5).set(**both(amount)) for m in some), t.animate(run_time=.3).set_value(rng.random()))
+    elif kind == "group":
+        scene.play(P.Group(*some).animate(run_time=.5, lag_ratio=.2).set(**both(amount)))
+    elif kind == "line":
+        some[0].set(**both(amount))
+    elif kind == "value":
+        scene.play(t.animate(run_time=.5).set_value(rng.random()))
+    elif kind == "after":
+        scene.play(P.Succession(some[0].animate(run_time=.3).set(**both(amount)), some[0].animate(run_time=.3).set(**both(.7))))
+    elif kind == "back":
+        scene.play(some[0].animate(run_time=.5, rate_func=P.there_and_back).set(**both(amount)))
+    elif len(things) < 6:
+        twin = some[0].copy()
+        things.append(twin)
+        twin.node.key = f"c{step}"
+        scene.add(twin)
+
+
+@pytest.mark.parametrize("seed", range(60))
+def test_random_scripts_with_values_go_as_roughness_goes(seed, film):
+    """The strength of a white light and the roughness of one thing, told the same all through: numbers and values, at lines
+    and in plays, in groups, one after another, and by copies."""
+    rng, t = random.Random(seed), P.ValueTracker(.5)
+    things = [P.Sphere(emission=P.WHITE, emission_strength=v, roughness=v, key=f"m{k}")
+              for k, v in enumerate((.3, t.value, 1 - t.value))]
+    film.scene.add(*things)
+    for step in range(9):
+        try:
+            _one_step(rng, step, t, things, film.scene)
+        except DiagnosticError as e:  # how one stands is not known here, of its roughness either
+            assert "roughness" in str(e)
+            continue
+        some = things[-1:] + things[:1]
+        said = []
+        for word in ("emission_strength", "roughness"):
+            try:
+                v = getattr(some[step % 2], word)
+                said.append(float(v) if isinstance(v, (int, float)) else "goes by a value")
+            except DiagnosticError as e:
+                said.append(str(e).replace(word, "").partition(" is read after ")[0])
+        assert said[0] == (pytest.approx(said[1]) if isinstance(said[1], float) else said[1])
+    film.scene.wait(.2)
+    ev = golden.Evaluated(film.exe, film.scene, film.tmp)
+    for m in things:
+        got, want = ([ev.prop(m.node.key, prop, f)[0] for f in range(len(ev.frames))] for prop in ("emission", "roughness"))
+        np.testing.assert_allclose(got, want, atol=1e-6, err_msg=m.node.key)

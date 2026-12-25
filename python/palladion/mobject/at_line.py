@@ -486,13 +486,24 @@ def _as_it_is(h, given):
 
 def _paints_what_follows(chain) -> bool:
     """Whether the chain gives a paint to what has one that follows a value now."""
+    from palladion.paint.node import LightPart
     from palladion.timeline.compile import _follows
 
     from .animate import MATERIAL_PAINT
 
     state = script()
-    return any(_follows((v._real if state is None else state.state(v._real)).node, MATERIAL_PAINT.get(p, p) if v._material() else p)
-               for v in chain._views.views.values() if v._real.node is not None for p in v._paint if p in _PAINT)
+    for v in chain._views.views.values():
+        if v._real.node is None:
+            continue
+        node = (v._real if state is None else state.state(v._real)).node
+        own = v._material()
+        if any(_follows(node, MATERIAL_PAINT.get(p, p) if own else p) for p in v._paint if p in _PAINT) or \
+                own and any(_follows(node, p) for p in v._values):
+            return True
+        light = [n for n, *_ in v.__dict__.get("_cast_ends", {}).values() if isinstance(n, LightPart)]
+        if any(_follows(n if state is None else state.inner(v._real, n), "value") for n in light):
+            return True
+    return False
 
 
 def always_item(handle, name: str, args, kwargs):
@@ -525,6 +536,13 @@ def _followed(h, name: str, args, kwargs, setter: bool, always: bool = False):
     for x in h.get_family():
         lie_flat(x, False)
     state = script()
+    if {name, *kwargs} & {"emission", "emission_strength"}:
+        from palladion.three_d.emission import apart, surfaces
+
+        for s in surfaces(h):  # the copies below have these values too
+            held = apart(s.node, type(s).__name__)
+            if state is not None:
+                state.inner(s, held[0])
     if name in _CASTS:  # what it casts lies beside it, and a chain makes that
         chain = getattr(h.animate(run_time=0), name)(*args, **kwargs)
         ends = [x for v in chain._views.views.values() for x in v.__dict__.get("_cast_ends", {}).values()]

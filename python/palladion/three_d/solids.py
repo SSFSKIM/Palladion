@@ -96,7 +96,16 @@ class _Closed(SurfaceHandle):
 
 class Solid(_Closed):
     """A mesh drawn moved, turned and stretched: what the solids below are. `color`, `roughness` and `metalness` are each one
-    for all of it or an `ImagePaint`; `normal` and `occlusion` are images (`three_d/images.py`)."""
+    for all of it or an `ImagePaint`; `normal` and `occlusion` are images (`three_d/images.py`).
+
+    `emission=P.YELLOW`, or an `ImagePaint`, is light of its own, added to what the lamps make of it, and `emission_strength=`
+    how much: at 1 it is as bright as a thing of that colour in full light, at 4 a lamp in a lit room; what is above 1 blooms,
+    where the frame has a bloom. Both are read, set, animated and follow values (`ball.animate.set(emission_strength=6)`). With
+    `color=P.BLACK` it is light alone. The look of the film softens it as it softens all light; and it lights nothing round it:
+    a lamp beside it does that.
+
+    `unlit=True` shows the colour as it is written, as a flat drawing has it: no lamp shines on it, it throws no shadow, and the
+    film's look, haze and glow leave it alone. What mirrors it does not show it lit."""
 
     _closes = (False, False)
 

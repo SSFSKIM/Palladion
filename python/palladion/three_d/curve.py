@@ -54,7 +54,9 @@ class Curve3D(SurfaceHandle):
     it bends and has a corner where it turns by more than 30 degrees; `smooth=False` joins them by straight lines, and
     `closed=True` joins the last to the first. `Create` draws either on.
     `samples=` states how many pieces a function is drawn in; not stated, as many as keep it smooth in a 4K picture.
-    The thickness may follow a value on a curve given by a function."""
+    The thickness may follow a value on a curve given by a function.
+    `color=P.BLACK, emission=P.YELLOW, emission_strength=4` makes it a thread of light, and `unlit=True` a line in its colour as
+    written, whatever light there is."""
 
     def __init__(self, curve, t_range=(0, 1), thickness=0.02, color=PURE_YELLOW, *, closed: bool = False, smooth: bool = True,
                  samples: int | None = None, metalness: float = 0.0, roughness: float = 0.5, emission=None, emission_strength=1,

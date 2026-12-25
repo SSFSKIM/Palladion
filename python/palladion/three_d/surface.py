@@ -78,6 +78,8 @@ class ParametricSurface(SurfaceHandle):
     put while the surface moves. State it where colours are to be read as numbers: a longer scene can have another range.
     `lines=` are thin lines of constant u and of constant v on it: (10, 36) divides it into 10 cells along u and 36 along v,
     True into as many as fit its shape, and a `P.SurfaceLines` says their colour and width too. A surface coloured by value has them, one of a stated colour has none, and `lines=False` takes them away.
+    `emission=` is light of its own, a colour or an image, times `emission_strength=`; `unlit=True` shows its colours as written,
+    with no light on them.
     Both sides are drawn unless `double_sided=False`. `casts_shadows=False`: it throws no shadow."""
 
     def __init__(self, fn, *, u_range=(0, 1), v_range=(0, 1), resolution=32, color=None, color_by=None, palette=None,

@@ -214,8 +214,11 @@ class Model(ModelPart):
 
     What a file holds and is not drawn yet stops the build, and names what to write to bring the model without it.
     `without=("textures",)` brings each material in its plain colour, with no metal and no light of its own where an image
-    says how much. Its cameras and
-    lamps are not brought: the scene has its own.
+    says how much. Its cameras and lamps are not brought: the scene has its own.
+
+    A part's own light is read and said as any thing's: `robot["eye"].emission`, `robot["eye"].animate.set(emission_strength=6)`.
+    `Model(..., emission_strength=0)` says it of every part that shines, `emission=` and `unlit=True` of all parts. A material that the
+    file calls unlit is; `without=("unlit materials",)` brings it lit.
 
     `scene.play(robot.motion("walk"))` plays an animation of the file; `print(robot.motions())` lists them."""
 
