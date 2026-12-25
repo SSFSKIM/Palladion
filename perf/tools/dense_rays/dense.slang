@@ -88,8 +88,9 @@ groupshared float3 low[64], high[64];
 [shader("compute")]
 [numthreads(64, 1, 1)]
 void csGather(uint3 group : SV_GroupID, uint t : SV_GroupIndex) {
-    if (group.x >= g.count) return;
-    const Tile c = g.tiles[group.x];
+    const uint k0 = group.x + 65535 * group.y;
+    if (k0 >= g.count) return;
+    const Tile c = g.tiles[k0];
     float3 lo = 1e30, hi = -1e30;
     for (uint i = t; i < c.points; i += 64) {
         const float3 p = at(g.grid[c.first + i]);
@@ -102,7 +103,7 @@ void csGather(uint3 group : SV_GroupID, uint t : SV_GroupIndex) {
     GroupMemoryBarrierWithGroupSync();
     if (t == 0) {
         for (uint k = 1; k < 64; ++k) low[0] = min(low[0], low[k]), high[0] = max(high[0], high[k]);
-        g.boxes[group.x] = { low[0], high[0] };
+        g.boxes[k0] = { low[0], high[0] };
     }
 }
 
@@ -199,6 +200,25 @@ void csFill(uint3 t : SV_DispatchThreadID) {
     if (here(t.xy, p, n)) o = closest(p, hemisphere(n, noise(t.xy, 9)), tri, b);
     g.to[t.y * g.width + t.x] = o;
 }
+// A hit's triangle, from the ray query's numbers: `order` triangles for each cluster before it. Whether it is the right
+// one shows in the place it gives.
+float place_off(uint2 px, bool by_cluster) {
+    RayDesc r = { g.eye, 0, ahead(px), 1e4 };
+    RayQuery<RAY_FLAG_FORCE_OPAQUE> q;
+    q.TraceRayInline(scene, RAY_FLAG_NONE, 0xFF, r);
+    q.Proceed();
+    if (q.CommittedStatus() != COMMITTED_TRIANGLE_HIT) return -1;
+    const uint tri = q.CommittedPrimitiveIndex() + g.order * (by_cluster ? uint(q.CommittedClusterID()) : q.CommittedGeometryIndex());
+    const float2 b = q.CommittedTriangleBarycentrics();
+    const float3 x = at(g.indices[3 * tri]), y = at(g.indices[3 * tri + 1]), z = at(g.indices[3 * tri + 2]);
+    return distance(x + b.x * (y - x) + b.y * (z - x), r.Origin + q.CommittedRayT() * r.Direction);
+}
+[shader("compute")]
+[numthreads(8, 8, 1)]
+void csByGeometry(uint3 t : SV_DispatchThreadID) { if (t.x < g.width && t.y < g.height) g.to[t.y * g.width + t.x] = place_off(t.xy, false); }
+[shader("compute")]
+[numthreads(8, 8, 1)]
+void csByCluster(uint3 t : SV_DispatchThreadID) { if (t.x < g.width && t.y < g.height) g.to[t.y * g.width + t.x] = place_off(t.xy, true); }
 // counts: answers that differ at all; those that are more than a hundred-thousandth off; those that hit where the other
 // misses; the largest share that two hits differ by, in millionths. `order` 1: words of bits, told apart bit by bit.
 [shader("compute")]
@@ -245,7 +265,7 @@ bool in_view(Box b) {
                      abs(float4(z.w + z.x, z.w - z.x, z.w + z.y, z.w - z.y)) * e.z;
     return all(v + a >= 0.0);
 }
-// a cluster a group, left out where it lies outside the view; `points` are the clusters' own corners
+// a cluster of `order` triangles a group, left out where it lies outside the view
 [shader("mesh")]
 [numthreads(64, 1, 1)]
 [outputtopology("triangle")]
@@ -257,11 +277,11 @@ void msTile(uint3 group : SV_GroupID, uint t : SV_GroupIndex, out indices uint3 
     if (!in) return;
     [unroll] for (uint h = 0; h < 2; ++h) {
         const uint i = t + 64 * h;
-        if (i < c.points) verts[i].pos = clip(at(c.first + i));
+        if (i < c.points) verts[i].pos = clip(at(g.grid[c.first + i]));
         if (i < c.triangles) {
-            uint8_t* b = g.bytes + 3 * (128 * k + i);
+            uint8_t* b = g.bytes + 3 * (g.order * k + i);
             tris[i] = uint3(b[0], b[1], b[2]);
-            prims[i].id = 128 * k + i + 1;
+            prims[i].id = g.order * k + i + 1;
         }
     }
 }
