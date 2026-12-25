@@ -57,8 +57,8 @@ const std::vector<Step>& steps() {
     const std::vector<Used> seen{{Values, Read}, {K, Read}, {S, Read}, {More, Read}, {Others, Read}, {Scene, Read}};
     const std::vector<Used> keys{{Values, Read}, {K, Read}, {More, Read}, {Others, Read}, {Edge, Read}};
     const auto with = [](std::vector<Used> a, const std::vector<Used>& b) { return a.insert(a.end(), b.begin(), b.end()), a; };
-    const auto rest = with(seen, {{Tiles, Read, true}, {Spare, Read}, {Width, Read}, {Edge, ReadWrite}, {Light, ReadWrite}, {Rest, ReadWrite}});
-    const auto own = with(seen, {{Own, Read, true}, {Tiles, ReadWrite}, {Spare, ReadWrite}, {Width, Write}, {Light, ReadWrite}, {Rest, ReadWrite}});
+    const auto rest = with(seen, {{Tiles, Read, true}, {Spare, ReadWrite}, {Width, ReadWrite}, {Edge, ReadWrite}, {Light, ReadWrite}, {Rest, ReadWrite}});
+    const auto own = with(seen, {{Own, Read, true}, {Tiles, ReadWrite}, {Spare, ReadWrite}, {Width, ReadWrite}, {Light, ReadWrite}, {Rest, ReadWrite}});
     return std::vector<Step>{
         {"first", "csFirst", 8, with(seen, {{Tiles, ReadWrite}, {Own, ReadWrite}, {Spare, Write}, {Width, Write}, {Seen, Write}, {Light, Write}, {Rest, Write}}), false, false, Edge},
         {"through", "csThrough", kList + 16, with(seen, {{Tiles, Read, true}, {Spare, ReadWrite}, {Width, ReadWrite}, {Seen, Write}, {Light, ReadWrite}, {Rest, ReadWrite}}), true, true, Edge},
