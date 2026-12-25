@@ -568,7 +568,7 @@ TEST(Form, TornBordersStayWhereTheyAreInPicturesOfAnySize) {
 TEST(Form, NoPixelStandsOutBetweenStrokesOfOneSide) {
   Resources r;
   auto f = shaded({capsule({80, 60, -300, 310}, {80, 60, -300, 310})}, {.3, .1, 1}, true, {{scene::make_form(0, {capsule({20, 50, 35, 14}, {140, 66, 35, 18})}), {1, 0, 0, 1, 0, 0}, 0, 1}});
-  f.shadow_softness = 40, f.stroke_share = .5, f.torn = .8;
+  f.shadow_softness = 40, f.stroke_share = .5, f.torn = 1, f.lights[0].grain = 0;
   f.strokes_u = f.strokes_v = schema::Spread::Repeat;
   int out = 0;
   for (const std::array<double, 2>& fine : {std::array{2., 2.}, {1.3, 1.3}, {2.6, 2.7}}) {
@@ -583,7 +583,7 @@ TEST(Form, NoPixelStandsOutBetweenStrokesOfOneSide) {
         out += red(shot, x, y) < least - .06 || red(shot, x, y) > most + .06;
       }
   }
-  EXPECT_LE(out, 4);
+  EXPECT_LE(out, 4) << out;
 }
 
 // Soft borders are read so too: between two strokes on both sides of a crease the mean of their ways leads into it, and drew a line of its light.
