@@ -876,10 +876,11 @@ bool rows_move(const Draw3& d);
 /// The number of distinct 3D shutter steps: the largest count among the per-step vectors of the
 /// view and the 3D section, which the one encoding collapses to one entry when their steps are
 /// equal: the view's camera `steps`, every run's `steps` (each Draw3's `model`, and a kernel's `params`
-/// counted in slices of `leaf_count`), every Card's `plane`, and the steps of every lamp, the sky and the
-/// fill. So 1 when each holds one entry, else the preset's count. (An overlay step's count is the description's `overlay.size()`.)
+/// counted in slices of `leaf_count`), every Card's `plane`, every Density's `pose`, every Lines' `pose`, `part` and rows
+/// (those that it is copied for, too), and the steps of every lamp, the sky and the fill. So 1 when each
+/// holds one entry, else the preset's count. (An overlay step's count is the description's `overlay.size()`.)
 std::size_t scene3_steps(const FrameDescription& d);
-/// The same without the light: 1 where the camera, the draws and the cards all hold still.
+/// The same without the light: 1 where the camera, the draws, the cards, the air and the lines all hold still.
 std::size_t moving_steps(const FrameDescription& d);
 /// And of the light alone. None where its lamps, sky and fill do not agree on the count, or a step names a value that is
 /// not there: neither a hash nor a picture can be made of it.
