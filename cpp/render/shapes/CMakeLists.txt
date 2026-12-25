@@ -10,7 +10,7 @@ pld_library(pld_shapes
   DEPS pld_shapes_shaders pld_eval
   PUBLIC_DEPS pld_shapes_layout pld_ir pld_graph pld_gpu pld_scene pld_render_context pld_loop_residency)
 
-pld_test(pld_shapes_test SOURCES tests/block_test.cpp DEPS pld_shapes)
+pld_test(pld_shapes_test SOURCES tests/block_test.cpp tests/refusal_test.cpp DEPS pld_shapes)
 # What the node writes against the same on the processor.
 pld_test(pld_shapes_gpu_test SOURCES tests/shapes_gpu_test.cpp DEPS pld_shapes pld_gpu_testkit pld_motion_composite LABELS gpu)
 target_include_directories(pld_shapes_gpu_test PRIVATE "${CMAKE_SOURCE_DIR}/cpp/render/view3d/tests")
