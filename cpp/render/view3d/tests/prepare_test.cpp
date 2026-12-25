@@ -13,6 +13,7 @@
 
 #include "placed.h"
 #include "plane_proxy.h"
+#include "palladion/ir/light_colour.h"
 #include "palladion/perf/w3d.h"
 #include "palladion/render/view3d/abi.h"
 #include "palladion/render/view3d/prepare.h"
@@ -664,6 +665,56 @@ TEST(View3dPrepare, WhatLiesInTheAirHasANumberAfterAllDraws) {
   EXPECT_FALSE(q.list->films_taken);
   EXPECT_EQ(q.list->films, q.list->films_end);
   EXPECT_EQ(q.list->order.size(), 1u);
+}
+
+// A lit surface's colours are light where they are written, but where an image or a corner's value is still to be multiplied in
+// (turning.h): for everything that a draw can be, and never for what is shown as it is.
+TEST(View3dPrepare, AColourBecomesLightOnce) {
+  const std::array<float, 3> stated{.05f, .42f, .4f}, light = ir::to_light(stated), glow{1, .1f, .02f}, glow_light = ir::to_light(glow);
+  const auto stops = scene::make_stop_list({{0, {0, 1, 0, 1}}, {1, {1, 0, 0, 1}}}, schema::Interpolation::Linear, false);
+  std::vector<scene::Draw3> draws;
+  for (uint32_t k = 0; k < 64; ++k)
+    for (const auto value : {std::optional<schema::SurfaceValue>{}, std::optional{schema::SurfaceValue::Z}, std::optional{schema::SurfaceValue::Vertex}}) {
+      scene::Draw3 d;
+      d.model = {identity};
+      d.mesh.bytes[0] = 7;
+      d.material = {{stated[0], stated[1], stated[2], 1}, 0, .5f, {glow[0], glow[1], glow[2]}};
+      d.domain = k & 1 ? RadiometricDomain::DisplayReferred : RadiometricDomain::SceneReferred;
+      if (k & 1) d.material.emission = {};
+      for (const auto& [bit, kind] : {std::pair{2u, schema::SurfaceMapKind::Color}, {4u, schema::SurfaceMapKind::MetalRoughness}, {8u, schema::SurfaceMapKind::Emission}}) {
+        if (!(k & bit)) continue;
+        d.maps.emplace_back().kind = kind;
+        d.maps.back().image.bytes[0] = 3;
+      }
+      if (k & 16) d.lines = scene::SurfaceLines{5, 5, {1, 0, .5f, 1}, .02f};
+      d.vertex_colors = k & 32;
+      if (value) d.color_by = scene::ValueColor{*value, 0, 1, stops};
+      draws.push_back(d);
+    }
+  scene::DescriptionBuilder b;
+  b.view(ortho());
+  for (const auto& d : draws) b.draw3(d);
+  const auto p = prepare_view(*b.finish(), preset(), {});
+  uint32_t late = 0;
+  for (uint32_t i = 0; i < draws.size(); ++i) {
+    const scene::Draw3& d = draws[i];
+    const abi::Look& look = p.looks[i];
+    const bool lit = d.domain == RadiometricDomain::SceneReferred;
+    const bool colours = std::ranges::contains(d.maps, schema::SurfaceMapKind::Color, &scene::SurfaceMap::kind) || d.lines || d.vertex_colors ||
+                         (d.color_by && d.color_by->value == schema::SurfaceValue::Vertex);
+    EXPECT_EQ(look_turns_at_pixel(look.meta[0]), lit && colours) << i;
+    EXPECT_EQ(emission_turns_at_pixel(look.meta[0]), lit && std::ranges::contains(d.maps, schema::SurfaceMapKind::Emission, &scene::SurfaceMap::kind)) << i;
+    EXPECT_EQ(look_turns_at_pixel(p.list->flags[i]), look_turns_at_pixel(look.meta[0])) << "a chunk's flags say it too: " << i;
+    late += lit && colours;
+    if (!d.color_by) {
+      EXPECT_EQ(std::vector(look.base, look.base + 3), std::vector(lit && !colours ? light.begin() : stated.begin(), lit && !colours ? light.end() : stated.end())) << i;
+    } else {
+      const float* first = p.records.at(look.meta[3]).mvp;  // the list's first colour, a green
+      EXPECT_EQ(first[0], lit && !colours ? ir::to_light(std::array{0.f, 1.f, 0.f})[0] : 0) << i;
+    }
+    if (lit) EXPECT_EQ(look.emission[0], emission_turns_at_pixel(look.meta[0]) ? glow[0] : glow_light[0]) << i;
+  }
+  EXPECT_EQ(late, 32 * 3 - 4 * 2) << "all of the lit but those of plain colours and of a value by place, with or without other images";
 }
 
 // The lines are one entry more, after the images', in what the shader counts by.

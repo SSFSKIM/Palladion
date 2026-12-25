@@ -17,6 +17,7 @@
 #include "palladion/render/view3d/abi.h"
 #include "palladion/render/view3d/air.h"
 #include "palladion/render/view3d/resources.h"
+#include "palladion/render/view3d/turning.h"
 #include "palladion/scene/description.h"
 
 namespace palladion::render::view3d {
@@ -35,13 +36,10 @@ inline bool says_more(const scene::Draw3& d) {
   return d.lines || d.vertex_colors || (d.color_by && d.color_by->value > schema::SurfaceValue::Z);
 }
 static_assert(kImageKindsFrom + std::uint32_t(schema::SurfaceMapKind::MAX) < 8);
-// Where the colours of a look that is lit become light: surface_image.slang, which has the same two questions of its flags.
-constexpr bool look_turns_at_pixel(std::uint32_t flags) {
-  return !(flags & kFlagDisplay) && flags & (kFlagMore | 1u << kImageKindsFrom << std::uint32_t(schema::SurfaceMapKind::Color));
-}
-constexpr bool emission_turns_at_pixel(std::uint32_t flags) {
-  return !(flags & kFlagDisplay) && flags & 1u << kImageKindsFrom << std::uint32_t(schema::SurfaceMapKind::Emission);
-}
+static_assert(LOOK_SHOWN == kFlagDisplay && LOOK_SAYS_MORE == kFlagMore && LOOK_COLOUR_IMAGE == 1u << kImageKindsFrom << std::uint32_t(schema::SurfaceMapKind::Color) &&
+              LOOK_EMISSION_IMAGE == 1u << kImageKindsFrom << std::uint32_t(schema::SurfaceMapKind::Emission));
+constexpr bool look_turns_at_pixel(std::uint32_t flags) { return LOOK_TURNS_AT_PIXEL(flags); }
+constexpr bool emission_turns_at_pixel(std::uint32_t flags) { return EMISSION_TURNS_AT_PIXEL(flags); }
 
 // Shader records. The band and pool fields not known until recording are zero.
 struct StepUniforms {
