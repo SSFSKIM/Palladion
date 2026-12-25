@@ -206,6 +206,18 @@ class Table(Node):
 
         self.columns = tuple(moved(c) for c in self.columns)
 
+    def reading(self, leaf) -> Table:
+        """This table, or where `leaf` (as of `expr.replace_leaves`) has another for what its formulas read, a copy that reads that."""
+        told = self.expressions()
+        if all(a is b for a, b in zip(told, X.replace_leaves(told, leaf), strict=True)):
+            return self
+        new = self.copy()
+        old = new.expressions()
+        now = {id(a): b for a, b in zip(old, X.replace_leaves(old, leaf), strict=True)}
+        new.along = None if new.along is None else now[id(new.along)]
+        new.columns = tuple(replace(c, formula=tuple(now[id(e)] for e in c.formula)) if c.formula else c for c in new.columns)
+        return new
+
 
 class Copies(Node):
     """What its children draw, once for each row of `table` that is there (package.fbs Copies). `place`, `turn`, `size`,

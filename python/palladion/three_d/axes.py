@@ -36,8 +36,9 @@ _STROKE, _MARK = 2.5, 0.09  # how wide a drawn axis is, and how far its ticks re
 _GRID = 1.0  # how wide its grid's lines are
 _NEAREST_TICKS = 0.8  # between two ticks of an axis that chooses its own
 _NAME_BUFF, _NUMBER_BUFF = 0.12, 0.08
-_CONFIG = {"include_ticks", "include_tip", "color", "font_size", "scaling", "numbers_to_exclude", "decimal_number_config",
-           "label_constructor", "label_direction", "stroke_width", "thickness", "tick_size"}
+_LOOK = {"stroke_width", "thickness", "tick_size"}
+_CONFIG = _LOOK | {"include_ticks", "include_tip", "color", "font_size", "scaling", "numbers_to_exclude", "decimal_number_config",
+                   "label_constructor", "label_direction"}
 _PROBE = np.vstack([np.zeros(3), np.identity(3)])
 
 
@@ -297,9 +298,10 @@ class ThreeDAxes(Owner):
             if unknown := sorted(set(config) - _CONFIG):
                 _refuse(f"{says}({axis}_axis_config=...): {', '.join(map(repr, unknown))} is not of an axis in space, which "
                         f"takes {', '.join(sorted(_CONFIG))}")
-            plan = _fit.Plan(says, f"{axis}_range", int(i == 2), self._terms(ranges[i]), {**config, "tip_height": look.get("thickness", _LINE) / _LINE * _TIP[1]},
-                             False if numbers[i] is None else numbers[i], exclude=config["numbers_to_exclude"],
-                             choose=_fit.chooses(ranges[i]))
+            words = {n: v for n, v in config.items() if n not in _LOOK}
+            words["tip_height"] = _TIP[1] * look.get("thickness", _LINE) / _LINE
+            plan = _fit.Plan(says, f"{axis}_range", int(i == 2), self._terms(ranges[i]), words, False if numbers[i] is None else numbers[i],
+                             exclude=config["numbers_to_exclude"], choose=_fit.chooses(ranges[i]))
             while plan.chosen and plan.step / (plan.high - plan.low) * lengths[i] < _NEAREST_TICKS and plan.coarser():
                 pass
             low, high = plan.shown

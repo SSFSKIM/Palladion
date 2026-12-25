@@ -549,6 +549,7 @@ def rebind_reads(memo: dict) -> None:
     Internal shadows and compiler copies are not new authoring graphs.
     """
     from palladion import expr as X
+    from palladion.core import Lines
     from palladion.expr.containers import PLAIN, expressions, mapped
 
     leaf = read_in_copy(memo)
@@ -557,6 +558,8 @@ def rebind_reads(memo: dict) -> None:
         if not (isinstance(obj, (Mobject, Node)) or hasattr(type(obj), "in_copy")) or id(obj) in seen or k == id(obj):
             continue
         seen.add(id(obj))
+        if isinstance(obj, Lines):  # what a line runs through is a formula in a table, which a line and its copy share
+            obj.table = obj.table.reading(leaf)
         for name, value in vars(obj).items():
             if name == "_goes_with":  # the nodes of what it was made about (`in_frame.goes_with`)
                 obj.__dict__[name] = tuple(tuple(tuple(memo.get(id(n), n) for n in nodes) for nodes in way) for way in value)
