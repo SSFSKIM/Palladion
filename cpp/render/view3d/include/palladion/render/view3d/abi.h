@@ -104,9 +104,10 @@ struct CardPicture {
   std::uint32_t products;  // of the addresses after Shaded, the first picture's
   float across[4], from[2];  // cells to pixels
   std::uint32_t rest;      // of the addresses after Shaded, those that follow the pictures': an indirect draw's four words, the bins, their words
-  float depth;             // everywhere on it
+  float depth;             // everywhere on it; or kLeaning: then `plane` has the depth, what it gains by a pixel along x, along y, and its number at the corner of the picture
 };
 static_assert(sizeof(CardPicture) == 64);
+inline constexpr float kLeaning = -1;
 // sort_cards.slang: some tiles of one part of one card's picture.
 struct SortCards {
   std::uint64_t shaded, bins, runs;
@@ -130,11 +131,12 @@ inline constexpr std::uint32_t kAddressWords = 64;  // a group's
 struct ImageHead {
   std::uint32_t uv[2], tangent;  // in words from the draw's vertices
   std::uint32_t across, down;    // the samples of a formula's grid; 0 for a mesh
-  std::uint32_t lines;           // whether SurfaceLines come after the images
+  std::uint32_t after;           // what comes after the images: 1 for SurfaceLines, and twice as many as there are cutters for
+                                 // the shapes of those that take part of the draw away, with as many CutterPlaces
   std::uint32_t color;           // as uv: linear r, g, b and opacity at each corner, or 0
   std::uint32_t value, stride;   // as uv: a number at each corner, this many words apart, that the surface's colour follows; or 0
   float scale, shift;            // which make its place in the colours of it
-  std::uint32_t cutters;         // how many cutters take part of the draw away: their shapes and as many CutterPlaces come last
+  std::uint32_t sky;             // whether its image is a sky's (scene::shows_sky)
 };
 struct SurfaceImage {
   float u[3], strength, v[3];

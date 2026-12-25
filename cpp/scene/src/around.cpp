@@ -135,12 +135,13 @@ void AroundTimes::place_keys(const OpenedScene::Impl& o) {
   const eval::FrameGrid& grid = o.evaluator->grid();
   const bool perspective = o.e->nodes[node].projection == S::Projection::Perspective;
   EvaluatedScene scene = o.resident;
+  scene.waited = false;  // of the rest it holds another instant
   const Scene view(scene);
   std::vector<std::uint32_t> reads;
   for (const std::uint32_t s : steps) reads.insert(reads.end(), o.e->order[s].reads.begin(), o.e->order[s].reads.end());
   const auto camera = [&](std::int64_t frame) {
     const std::int64_t t = grid.frame_start(frame);
-    scene.time = t;
+    o.e->stand_at(scene, t);
     for (const std::uint32_t r : reads)
       if (r < scene.has_read.size()) scene.has_read[r] = 0;
     scene.in_frame.clear();

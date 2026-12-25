@@ -3,6 +3,7 @@
 // which reads the clip's ends.
 #pragma once
 
+#include "palladion/ir/footage.h"
 #include "palladion/ir/hash.h"
 #include "palladion/media/clip.h"
 #include "palladion/media/conform.h"
@@ -32,11 +33,14 @@ struct PlacedClip {
     // The identity of that picture: the same for equal pixels of one engine, so a run of output frames that show one
     // source frame is a run of equal values. What the match is made from stands in it for the match.
     ir::Hash picture(int64_t source) const;
+    ir::Hash name;  // of its pictures together (ir/footage.h FootageClip)
 };
 
 // The clips that are bound and take up a frame, in declaration order. The package is a built one (its times solved, its
 // clips validated).
 std::vector<PlacedClip> placedClips(const schema::ScenePackage&);
+// One Footage of it, a generated clip's or a file's, whose slot is then 0.
+PlacedClip placedClip(const schema::ScenePackage&, const ir::FootageClip&);
 
 // The clip's file in a blob store (<blobs>/sha256/<2 hex>/<64 hex>), opened and held to what the package says of it.
 std::optional<ClipFile> openClip(const PlacedClip&, const std::filesystem::path& blobs, std::string* error);

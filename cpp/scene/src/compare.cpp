@@ -234,6 +234,10 @@ std::string compare_with_oracle(const FrameDescription& got, const FrameDescript
         return "overlay step " + std::to_string(s) + ", draw " + std::to_string(j) + ": entity " +
                std::to_string(a[j]->entity) + " against the oracle's " + std::to_string(b[j]->entity);
   }
+  if (got.finish && got.finish->fixed && oracle.finish && oracle.finish->fixed)  // the digest has the rest
+    for (std::size_t j = 0; j < std::min(got.finish->fixed->draws.size(), oracle.finish->fixed->draws.size()); ++j)
+      if (got.finish->fixed->draws[j]->entity != oracle.finish->fixed->draws[j]->entity)
+        return "over the finish, draw " + std::to_string(j) + ": its entity differs from the oracle's";
   if (got.world.size() != oracle.world.size()) return "the layers in the world differ in count from its oracle's";
   for (std::size_t l = 0; l < got.world.size(); ++l) {
     const SeenLayer &a = got.world[l], &b = oracle.world[l];

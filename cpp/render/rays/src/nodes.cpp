@@ -1,6 +1,7 @@
 #include <algorithm>
 #include <cstddef>
 #include <cstring>
+#include <span>
 #include <limits>
 #include <stdexcept>
 #include <string>
@@ -541,7 +542,7 @@ std::vector<std::vector<std::uint64_t>> outputs(const SizeContext& c) {
 void cpu(const CpuContext& c) {
   const Casters& k = data_of(c.frame).casters(c.nodes[0]->params[0].hash);
   std::memcpy(c.stream[PlacedAt].data(), k.placed.data(), k.placed.size() * sizeof(Placed));
-  std::memcpy(c.stream[PlacedAt].data() + copies_at(k), k.copies.data(), k.copies.size() * sizeof(CopiesOf));
+  std::ranges::copy(std::as_bytes(std::span(k.copies)), c.stream[PlacedAt].begin() + copies_at(k));
 }
 
 void record(RecordContext& c) {

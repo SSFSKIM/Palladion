@@ -1243,7 +1243,9 @@ void settle(bool all, uint2 id) {
     DescriptorHandle<RWTexture2D<uint2>>(g.keptK).Store(p, x.count == 0u || surfaceIn(x, p, 0u).lit ? x.first : uint2(asuint(1e30), x.first.y));
     const uint pixels = size().x * size().y;
     if (x.count > 1u) g.keptRest[uint(p.y) * size().x + uint(p.x)] = x.more;
-    if (x.count == 0u) setLight(p, 0.0);
+    // All of the product, also where nothing shows: a frame reads it filtered (fromKey), and the sampler, which rounds its place,
+    // may touch the texel beside those that were looked at. That one's weight is 0, and still a NaN there would come through.
+    if (x.count == 0u) setLight(p, 0.0), setOpens(p, (Opens)0);
 #endif
     for (uint k = 0; k < x.count; ++k) {
         const Surface s = surfaceIn(x, p, k);
