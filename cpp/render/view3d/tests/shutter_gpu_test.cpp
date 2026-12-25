@@ -302,6 +302,24 @@ TEST_P(ShutterGpu, WhatComesOutFromUnderAThingIsNotThatThing) {
   EXPECT_TRUE(tk::noErrors(*dev));
 }
 
+// A fence that runs away from the camera: bars as thin as a px and as near each other, before a sky that goes by hardly
+// faster than they do.
+TEST_P(ShutterGpu, AFenceKeepsItsBars) {
+  PLD_GPU_OPEN(dev, tk::options());
+  if (dev->deviceClass() != gpu::DeviceClass::VulkanCore) GTEST_SKIP() << "registered for VulkanCore alone";
+  const Meshes meshes;
+  Drawer draw(*dev, meshes);
+  set(draw);
+  const auto [ours, steps] = from_exposure(draw, {.fence = true});
+  // Of light, which the look bends, the mean of eight pictures is no picture of a longer exposure: that is held against eight steps.
+  const Shutter light{.fence = true, .sends = true};
+  const double sent = rms(draw(light, true), draw(light));
+  std::printf("[shutter] fence: rms from 64 steps: two views %.3f, eight steps %.3f; of light, two views from eight steps %.3f\n", ours, steps, sent);
+  EXPECT_LT(ours, 1.5);  // 1.66 where motions 2 px apart count as one; of light 2.16
+  EXPECT_LT(sent, 1.85);
+  EXPECT_TRUE(tk::noErrors(*dev));
+}
+
 // Each step's overlay lies over that step's own part of the light: where nothing else moves the picture is that of eight
 // plain steps, samples and all, and where something does it is about as near a long exposure under the same eight overlays, or nearer.
 TEST_P(ShutterGpu, AnOverlayThatChangesLiesOverItsOwnPartOfTheShutter) {
