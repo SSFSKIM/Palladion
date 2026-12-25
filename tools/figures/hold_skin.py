@@ -1,12 +1,12 @@
-"""Holds `skin_eval.py` against Blender: python3 hold_skin.py rain.rig.json rain.skin.npz poses.json points.npz"""
+"""Holds `palladion.figures.skins` against Blender: python3 hold_skin.py rain.rig.json rain.skin.npz poses.json points.npz"""
 import json
 import sys
 import time
 
 import numpy as np
 
-import rig_eval
-import skin_eval
+from palladion.figures import bones as rig_eval
+from palladion.figures import skins as skin_eval
 
 
 def nearest(A, B, cell=.004):

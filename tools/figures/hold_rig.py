@@ -5,7 +5,7 @@ import time
 
 import numpy as np
 
-import rig_eval
+from palladion.figures import bones as rig_eval
 
 
 def main(rig, poses, truth):
