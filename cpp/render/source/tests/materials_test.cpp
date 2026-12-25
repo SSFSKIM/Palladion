@@ -173,15 +173,17 @@ struct Ask {
   U steps = 1, frames = 1;
   std::uint64_t dispatch_ns = 0;
   std::function<void(eval::test::Package&, U hills, U card)> more = {};
+  bool corners = false;  // card_mesh's
   bool two_views = false;  // a frame of several steps is blurred from two views of it
 };
 
-std::vector<std::uint8_t> card_mesh() {
+/// `corners`: with a colour and a value of each of its vertices, by which an engine's own surface is coloured too.
+std::vector<std::uint8_t> card_mesh(bool corners = false) {
   schema::MeshDataT m;
   // Two triangles that meet at an edge and lean from each other, of one side each.
   m.positions = {-2, -2, 0, 2, -2, 0.4, 2, 2, 0, -2, 2, 0.4};
   m.indices = {0, 1, 2, 0, 2, 3};
-  for (int k = 0; k < 4; ++k) {
+  for (int k = 0; corners && k < 4; ++k) {
     const double x = m.positions[3 * k], y = m.positions[3 * k + 1];
     for (const double c : {x / 4 + .5, y / 4 + .5, .5, 1.}) m.colors.push_back(float(c));
     m.values.push_back(float(3 * x - y));
@@ -208,7 +210,7 @@ std::shared_ptr<const scene::OpenedScene> built(const Ask& ask) {
   const auto x = u * 4.0 - 2.0, y = v * 2.0 - 2.0;
   const U hills = s.surface(0, x, y, eval::sin(x * 3.0) * eval::sin(y * 2.0) * 0.2, 40);
   const U card = s.mesh(0);
-  s.resources.back() = card_mesh();
+  s.resources.back() = card_mesh(ask.corners);
   const auto place = [&](U n, double angle, double size, std::vector<double> at, const Look& look, bool formula) {
     s.base(n, P::Rotation, constant({0, 0, std::sin(angle / 2), std::cos(angle / 2)}));
     s.base(n, P::Scale, constant({size, size, size}));
@@ -266,6 +268,7 @@ class Materials : public ::testing::Test {
     parts.rays = device->facts().rays.enabled, parts.two_views = ask.two_views;
     auto registry = make_registry(device->deviceClass(), parts);
     if (workers->brought.shaders) registry = add_shaders(*registry, workers->brought.shaders);
+    if (workers->brought.rows) registry = add_rows(*registry, workers->brought.rows);
     const auto preset = make_preset("preview", *registry, *device, [&](schema::PresetT& p) {
       p.settings->output_width = kWide, p.settings->output_height = kHigh, p.settings->shutter_steps = ask.steps, p.settings->shutter_angle = 360;
       if (!ask.dispatch_ns) return;
@@ -651,8 +654,8 @@ TEST_F(Materials, AMaterialIsToldTheColourAndTheValueOfItsVertices) {
     };
   };
   Pictures told, same;
-  ASSERT_NO_FATAL_FAILURE(draw({.more = dress("Vertices")}, told));
-  ASSERT_NO_FATAL_FAILURE(draw({.more = dress("Same")}, same));
+  ASSERT_NO_FATAL_FAILURE(draw({.more = dress("Vertices"), .corners = true}, told));
+  ASSERT_NO_FATAL_FAILURE(draw({.more = dress("Same"), .corners = true}, same));
   expect_alike(told, same);
 }
 
