@@ -214,6 +214,23 @@ The preset decides, and nothing of the job.
 
 **The rows that decide,** as delivered files on an L4 at held clocks, seconds and the most memory taken, with layers and without: `orbits`, a pan over many layers with figures drawn anew, and two scenes of which the rule keeps little or nothing (`illustration`, `raindrop`). None may be slower beyond the scatter of its runs.
 
+## What is worth keeping (2026-12-25)
+
+A layer pays where drawing it takes more than reading it, and that depends on its paints, not on how many shapes it has. 216 forms in twelve layers that pan, each time with another paint, 1080p on an L4, layers off and on:
+
+| paint | drawn: the overlay on the GPU | a frame delivered | processor, all threads | kept: a frame delivered |
+|---|---|---|---|---|
+| plain fills | 0.45 ms | 1.75 ms | 3.3 ms | 1.83 ms |
+| gradients | 0.53 | 1.79 | 4.0 | 2.37 |
+| shadows | 1.58 | 2.27 | 9.7 | 1.81 |
+| blurs | 1.98 | 2.64 | 5.8 | 2.20 |
+| forms under a light | 1.95 | 3.28 | 14.3 | 2.21, but the first frames take 6 s (below) |
+| soft edges | 3.11 | 3.86 | 25.0 | 2.46 |
+| glows | 3.73 | 4.72 | 15.6 | 1.87 |
+| soft edges with grain | 5.01 | 6.00 | 24.9 | 2.70 |
+
+The clocks fell below their hold in part of these runs, and a kept film's rate has its making in it where frames were drawn again. So the rule (`cost_of`, `LayerPictures::worth` in `cpp/scene/src/layers.cpp`) counts a layer in readings: one reading of a layer that covers the frame takes 0.057 ms. A pixel of a plain fill is 0.6 of one, of a blur 0.9, of a form under a light 4, of a soft edge's band 7, with grain 11; an outline's points and a soft edge's lists count besides, as the processor's threads make them. A layer is kept from **five readings** on, which also pays for its making and for the run that it cuts from the draws about it. Before, every draw counted by its area alone, so layers of plain fills were kept at a loss.
+
 ## Layers that change: `engine.layers2d` (2026-12-24)
 
 A layer in the world (`2026-12-24-c4-world-layers-engine-design.md`) that changes in this frame can't be kept, yet the lens and the world's pass need it as a picture of its own. One node draws them all:
