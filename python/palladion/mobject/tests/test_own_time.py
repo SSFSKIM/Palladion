@@ -151,6 +151,20 @@ def test_a_line_at_the_end_of_a_play_leaves_the_play_as_it_was(pld_ir, before, p
         assert near(got[14:], np.arange(14, 18) % 4 / 10)
 
 
+def test_rows_and_fields_that_a_layer_shows_are_where_its_time_has_them(pld_ir) -> None:
+    """Both stand beside the layer as a tracker does: what goes on with the film, and what a play moves."""
+    moments = 10 * np.arange(4.)
+    birds = P.Rows.from_samples(2, dict(place=moments[:, None, None] * np.ones((4, 2, 3))))
+    gas = P.Field.from_samples(2, moments[:, None] * np.ones(3), x=(0, 1), time=0)
+    s = scene(P.Layer(P.Dot(key="row").move_to(birds[1].place), P.Dot(key="field").move_to((gas.live(.3), 0, 0)),
+                      P.Copies(P.Cube(1), birds), delay=.4), P.Dot(key="film").move_to((gas.live(.3), birds[1].place[1], 0)))
+    s.play(gas.animate(rate_func=P.linear).set(time=1.5))
+    s.wait(1)
+    late = np.maximum(T - .4, 0)
+    assert near(places(pld_ir, s, "row"), 20 * np.minimum(late, 1.5)) and near(places(pld_ir, s, "field"), 30 * np.minimum(late, 1))
+    assert near(places(pld_ir, s, "film"), 30 * np.minimum(T, 1)) and gas(.3) == 30
+
+
 def test_a_layer_on_ones_in_one_on_twos(pld_ir) -> None:
     s = scene(P.Layer(runner("ones", frames_held=1), face := runner("later"), unsaid := runner("twos", frames_held=3), frames_held=2))
     unsaid.set(frames_held=None)
