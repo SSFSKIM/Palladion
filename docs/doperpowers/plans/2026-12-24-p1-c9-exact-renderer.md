@@ -201,3 +201,39 @@ A later kind of visual (textures, holes cut by an image, package shaders, many l
 - [x] (2026-12-25) **The twelve lit frames by the 50th's light** are drawn (480 by 270, 0.25 code, the old pixel rule), with `hub_gear` 1595; the engine's follow when the 50th has closed.
 - [x] (2026-12-25) **`paint_note` 133 at 1920 by 1080** (6759 s on 8 threads): flat 0.27, edges 2.3 RMS, largest 21, against 0.2 to 0.4 at frame 111. It is the moment at which a whole note starts to blur, by less than a pixel: the engine blurs the finished pixels, and a dotted row of small errors runs along each outline, with no shift and no change of width. Nobody sees it in a still; it is the one 2D paint whose edges aren't at rounding.
 - [x] (2026-12-25) Limits to keep out of comparisons, named by the engine's authors: pixels more than about two outside a net's triangles; a field's border in the last cell of its pictures; an outline with a soft edge where it crosses itself; fine grain pixel by pixel, which the engine reads once a pixel (its mean over some pixels counts).
+- [x] (2026-12-25) **Soft edges and light on a flat drawing**, both new with the 50th, at its candidate 4b3ac101a7 on processors, against `exact-2d` 1970e3b9bf (RMS in codes at 480 by 270 and 1920 by 1080, three frames each):
+
+  | Scene | Flat | Edges | Largest | Seen |
+  |---|---|---|---|---|
+  | paint_edge (no grain) | 0.10, 0.15 | 0.45, 1.2 | 12, 19 | a soft edge's outline is taken as a polygon: about 0.35 pixel too far in at 1080 lines (with `C2`) |
+  | paint_lit (clean borders) | 0.05, 0.06 | 0.8, 0.34 | 18, 7 | nothing |
+  | the same with grain and strokes, means over blocks of 24 pixels | 0.03 to 0.5 over the frame | | 0.3 to 3 | grain is read once a pixel, as said |
+
+  `paint_fox` and `paint_grad` at that head as before (edges 0.31 to 0.37).
+- [x] (2026-12-25) **Closed forms on the 50th:** the lit sphere's expected picture still had the shading before the light page (up to 2.6 codes off); worked out again from the page, checked by a second derivation, and an L4 agrees within a code. All 29 closed-form fixtures pass there.
+- [ ] **A picture as the sky** (51st) is on the light page; `exact-3d` builds it after cut solids.
+- [ ] **All the light:** a second exact picture of a lit frame, with everything that surfaces throw on one another (light page, "All the light"). It judges the page's own rules, which a picture by the page cannot: `C12-film-light`'s path tracer showed that the automatic fill was two to three times too strong. `exact-3d` builds it on its chain of mirrored neighbours; pbrt with many bounces and `C12-film-light`'s pictures check it. The owner's large mirror pairs become three pictures a frame: today's rule, neighbours in the mirror, all the light. From the 51st the fill's guesses are likely to give way to light that the build traces (`3d-light`), and no large set by automatic fills or skies is drawn before that is settled.
+- [x] (2026-12-25) **Lamps, fourth look: the 50th's candidate** 4b3ac101a7 on an L4, by the new light, new lamps and new packages of the three scenes, so not one to one with the third look (480 by 270, sharp, the old pixel rule on both sides; RMS in codes):
+
+  | Scene | Whole | Flat places | Edges | Mean |
+  |---|---|---|---|---|
+  | diorama, 4 frames | 4.0 to 4.1 | 0.35 | 6.3 to 6.5 | +0.2 |
+  | gearbox, 4 | 4.1 | 1.1 | 6.3 to 6.4 | +1.1 |
+  | classroom, 4 | 7.9 to 9.4 | 0.9 to 1.5 | 10 to 11 | +1.2 to 1.4 |
+
+  The light's head 383ae9ed84 gives the same within 0.02. No shift at edges (under 0.04 pixel). What is left has names: in `classroom` the metal trays under the desks are a flat grey, up to 27 codes too light, where they should show a dark band, and the chairs' tubes lose their dark rims, since what a metal finds open of the sky is kept in eight numbers; the border of the soft sun shadow is notched; in `gearbox` the wheels behind the glass are up to 12 too light at the lower rim. The mirrored rays of the 51st are the cure for the first. `hub_gear` 1595, from the right package since 2026-12-25, against 383ae9ed84: 5.6 over the frame, 0.31 in flat places, 8.1 at edges, nearly all of it spokes about a pixel wide. (The candidate leaves this scene's sky open and the exact picture darkens it, so it isn't compared.)
+- [x] (2026-12-25) **Neighbours in the mirror, two small pictures** (`gearbox` and `classroom` 300, 480 by 270, the 50th's light, old pixel rule, 0.5 code), each followed to the end of its chain. RMS over the frame in codes, and at edges:
+
+  | Against the whole chain | gearbox | classroom |
+  |---|---|---|
+  | Only the sky in the mirror, exact (today's rule) | 10.7, 16.7 | 8.8, 10.9 |
+  | One neighbour, exact | 2.4, 3.8 | 1.7, 2.1 |
+  | Two neighbours, exact | 0.9, 1.4 | 0.5, 0.6 |
+  | The 50th's candidate, which mirrors only the sky | 10.0, 15.5 | 9.2, 11.3 |
+
+  So what a metal mirrors is now the largest thing missing from these pictures, more than all that the engine gets wrong by today's rule in `gearbox` (4.1). The first neighbour brings nearly all of it; after two, what is left lies in 1 to 2% of the pixels.
+  By `benchmark-evidence-audit`'s model of a viewer, worst place of the paused picture (the floor is 9.75): only the sky 6.65 and 6.32, one neighbour 8.84 and 9.54, two 9.68 and 9.87. So one isn't enough and two nearly are.
+- [ ] **Lines and points in space** are on the light page, confirmed by `C12-lines-3d`; `exact-3d` builds them when their record is in a schema.
+- [x] (2026-12-25) **All the light against pbrt** with 200 bounces, ten cases (five lamps, two surfaces): the whole light agrees within 0.032%, eight of the ten within 0.010%. Where single pixels of rough metal lay 8 to 24% above pbrt, pbrt was short of samples (a million a pixel give our value). The same look found two pixels of 32,640 that lack the bounced light and state no error for it; `exact-3d` looks for the cause, and no large picture with all the light is drawn before it is mended.
+- [x] (2026-12-25) **In motion, `classroom` 300 to 307** (480 by 270, the whole 180° shutter, 0.5 code), the 50th's 9366e9e6f2 by the old pixel rule: RMS 7.8 to 8.0, flat places 1.0, edges 9.6 to 9.8, mean +1.2, the same as standing still. By the new rule the same frames are 8.6, and 1.9 too light in the mean. `gearbox` 301 to 307: 3.9 to 4.0, 1.1, 6.1 to 6.2, mean +1.1, again as standing still; 4.4 to 4.5 by the new rule. So motion adds no error of its own in either.
+- [x] (2026-12-25) **Neighbours in the mirror, `diorama` 300:** only the sky, exact, 3.0 over the frame; the 50th's candidate 4.8. The water along the far shore is 13 codes too red in the engine, where the exact picture with the sky alone is 5 too dark: the engine takes the sky's mean where the mirrored direction is shut.
