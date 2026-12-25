@@ -249,7 +249,10 @@ Rooms rooms() {
   out.whole = open(*out.built, every);
   Worker w(out.scene);
   const auto d = described(w, 0);
-  if (!d || d->scene3->draw_count != Rooms::kStones + 6) return ADD_FAILURE(), out;
+  if (!d || d->scene3->draw_count != Rooms::kStones + 6) {
+    ADD_FAILURE();
+    return out;
+  }
   std::uint32_t k = Rooms::kStones;
   for (std::uint32_t* e : {&out.crossed, &out.passed, &out.outside, &out.ball, &out.riding, &out.falling}) *e = d->scene3->draw(k++).entity;
   return out;
