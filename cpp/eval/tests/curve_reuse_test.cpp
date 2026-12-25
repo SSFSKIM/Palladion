@@ -275,12 +275,12 @@ int in_runs(const Built& built, std::uint32_t node, std::int64_t from, std::int6
     const auto held = impl.timed_cuts(p, t, values, p.last->exponent);
     if (!held) continue;
     ++out;
-    // Every vertex is where its cuts say, and the curve's own point there.
+    // Every vertex is where its cuts say, and the curve's own point there (a sine may differ by an ulp of its own, expr_line.h).
     const EvaluatedPath& path = *scene.nodes[node].geometry.path;
     EXPECT_EQ(path.verbs.size(), held->cuts->t.size()) << f;
     const auto [x, y] = curve_at(p, values, held->cuts->t.back());
-    EXPECT_EQ(path.points[path.points.size() - 2], x) << f;
-    EXPECT_EQ(path.points.back(), y) << f;
+    EXPECT_DOUBLE_EQ(path.points[path.points.size() - 2], x) << f;
+    EXPECT_DOUBLE_EQ(path.points.back(), y) << f;
   }
   return out;
 }
