@@ -1436,7 +1436,7 @@ void csKeep(uint3 id : SV_DispatchThreadID) { settle(true, id.xy); }
 // What a patch may leave out of the light, of its most in the cell: so much at a pixel, and so much by the mean square; and of
 // what there is where the surface is open. A pixel of a frame is then off by a step of its 256 or two, and a patch by less
 // than one, in a dark room too.
-static const float kAtOne = .03, kAtAll = .012, kOpenAtOne = .08, kLeast = .0005;
+static const float kAtOne = .05, kAtAll = .02, kOpenAtOne = .16, kLeast = .0005;
 [shader("compute")]
 [numthreads(8, 8, 1)]
 void csCells(uint3 id : SV_DispatchThreadID) {
