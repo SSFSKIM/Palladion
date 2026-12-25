@@ -22,7 +22,7 @@ pld_library(pld_eval
           src/paint_order.cpp
           src/shaders.cpp
           src/world_layers.cpp
-          src/tables.cpp src/copies.cpp src/fields.cpp
+          src/tables.cpp src/row_columns.cpp src/copies.cpp src/fields.cpp
           src/time_changes.cpp
   PUBLIC_DEPS pld_ir pld_curve)
 

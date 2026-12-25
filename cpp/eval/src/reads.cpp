@@ -1,4 +1,5 @@
 #include "palladion/eval/reads.h"
+#include "palladion/eval/copies.h"
 
 #include <algorithm>
 #include <bit>
@@ -760,8 +761,11 @@ std::optional<ReadGraph> read_graph(const S::ScenePackage& pkg, const Graph& gra
           external = st->source() != S::StepSource::Traced;
   bool stands = false;  // a node with entries: its layout is made at its moment, from a part of the scene (captures.h)
   for (std::uint32_t i = 0; i < count && !stands; ++i) stands = has_layers(*comp->nodes()->Get(i));
+  // Copies of 2D nodes: their Copies draws what lies below it, so its Content step follows it all, and its rows.
+  const std::vector<char> flat = comp ? flat_copies(*comp) : std::vector<char>{};
+  const bool copied = std::ranges::find(flat, char(1)) != flat.end();
   if ((reads == nullptr || reads->size() == 0) && !warps && !morphs && !gradients && ordered.empty() &&
-      !external && !stands) {  // node by node, as without reads
+      !external && !stands && !copied) {  // node by node, as without reads
     out.order = std::move(natural);
     return out;
   }
@@ -792,7 +796,7 @@ std::optional<ReadGraph> read_graph(const S::ScenePackage& pkg, const Graph& gra
   found.reserve(steps);
   const auto waits_for = [&](std::size_t step, std::size_t dep) { found.emplace_back(std::uint32_t(step), std::uint32_t(dep)); };
   const auto children = content_of(*comp);
-  std::vector<std::vector<std::uint32_t>> painted_children(gradients || stands ? count : 0);  // each node's but for Sources
+  std::vector<std::vector<std::uint32_t>> painted_children(gradients || stands || copied ? count : 0);  // each node's but for Sources
   for (std::uint32_t i = 0; i < painted_children.size(); ++i)
     if (const S::Node& n = *comp->nodes()->Get(i); n.parent() >= 0 && n.part() != S::Part::Source)
       painted_children[std::size_t(n.parent())].push_back(i);
@@ -886,8 +890,8 @@ std::optional<ReadGraph> read_graph(const S::ScenePackage& pkg, const Graph& gra
           if (known.insert(e->node()).second) over.push_back(e->node());
     }
   };
-  for (std::uint32_t i = 0; stands && i < count; ++i)
-    if (has_layers(*comp->nodes()->Get(i))) picture(i);
+  for (std::uint32_t i = 0; (stands || copied) && i < count; ++i)
+    if (has_layers(*comp->nodes()->Get(i)) || flat[i]) picture(i);
   std::vector<std::vector<std::size_t>> read_deps(read_count);
   // The nodes under a box read in a frame whose geometry steps need not wait for their
   // transforms: their points do not follow their current placement (not a curve; a

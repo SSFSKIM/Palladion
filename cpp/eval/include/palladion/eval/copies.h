@@ -13,8 +13,15 @@ namespace palladion::eval {
 /// The most rows that copies are drawn of: as many as one step of a stored result holds (render/expr/abi.h).
 inline constexpr std::uint32_t kMostCopies = 1u << 22;
 
-/// The properties of a Surface that each copy may have its own of.
-bool own_of_each_copy(schema::PropertyId id);
+/// The same of 2D nodes, whose every copy is a draw of its own in the frame's description.
+inline constexpr std::uint32_t kMostFlatCopies = 1u << 18;
+
+/// By node: whether it is a Copies of 2D nodes, one without a Surface below it. Its rows are worked out on the processor,
+/// each copy's draws written one after another at the Copies' own place in the paint order.
+std::vector<char> flat_copies(const schema::Composition& comp);
+
+/// The properties that each copy may have its own of, of a node of this kind.
+bool own_of_each_copy(schema::NodeKind kind, schema::PropertyId id);
 
 /// Every Copies node: its columns, what is below it, and the values below it that are each copy's own (COPIES_INVALID,
 /// NOT_DRAWN_YET). `graph` is a valid one's whose column reads passed check_column_reads. `over`: of each node the Copies

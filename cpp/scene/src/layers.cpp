@@ -205,7 +205,7 @@ bool LayerRule::beside(std::uint32_t node, const Scene& sc) const {
 
 LayerRule::Standing LayerRule::standing(const Listed& l, const OverlayStep& step, const Scene& sc, std::int64_t frame) {
   const eval::NodePrep& p = e_.nodes[l.node];
-  if (p.lattice || p.clipped_curve || l.apart) return {};
+  if (p.lattice || p.clipped_curve || p.copies || l.apart) return {};
   bool strokes = false;
   for (const Draw2* d : step.draws.subspan(l.first, l.count)) {
     if (d->place == Place::Own) return {};
@@ -367,7 +367,7 @@ std::shared_ptr<const OverlayStep> LayerRule::kept_content(std::uint32_t node, c
   const OverlayStep& step = *seen.content;
   Stretch still = about(times_.world[l].content, world_[l][0], frame);
   if (still.length() <= kReach || all.empty() || !std::ranges::all_of(seen.seen, [](const OverlayHeader& m) { return reads_kept(m.transform); })) return nullptr;
-  if (std::ranges::any_of(all, [&](const Listed& x) { return beside(x.node, sc); })) return nullptr;
+  if (std::ranges::any_of(all, [&](const Listed& x) { return e_.nodes[x.node].copies || beside(x.node, sc); })) return nullptr;
   if (may_pass_white(step)) return nullptr;  // light past white is more than a kept part's words hold
   bool strokes = false;
   for (const Draw2* d : step.draws) {

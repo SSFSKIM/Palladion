@@ -2534,9 +2534,10 @@ bool check_view_group(const schema::ScenePackage& pkg, ir::Diagnostics& d) {
   // Below it, Screen 2D content only, by an allow-list closed by default (C3's ruling): groups,
   // 2D draws, trackers (V3's compile hangs a scene's read trackers at its root) and layout
   // containers, whose stage works in the container's own coordinates and reads no ancestor of it
-  // (V8). A 2D camera moves nothing through the world.
+  // (V8), and copies of 2D nodes. A 2D camera moves nothing through the world.
+  const std::vector<char> flat = flat_copies(*comp);
   for (std::uint32_t i = 0; i < count; ++i) {
-    if (!below[i]) continue;
+    if (!below[i] || flat[i]) continue;
     const schema::NodeKind kind = nodes->Get(i)->kind_type();
     switch (kind) {
       case schema::NodeKind::Group:
@@ -2569,7 +2570,8 @@ bool check_view_group(const schema::ScenePackage& pkg, ir::Diagnostics& d) {
         break;
       default:
         fail(i, name(i) + " is a " + schema::EnumNameNodeKind(kind) + " under the view group " + group +
-                    ", which holds groups, trackers, layout containers and Screen 2D draws only");
+                    ", which holds groups, trackers, layout containers and Screen 2D draws only" +
+                    (kind == schema::NodeKind::Copies ? ", with copies of them" : ""));
         continue;
     }
     if (embedding[i] != schema::Embedding::Screen)

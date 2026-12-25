@@ -2,12 +2,14 @@
 #include <gtest/gtest.h>
 
 #include <cmath>
+#include <cstring>
 #include <functional>
 #include <string>
 #include <vector>
 
 #include "palladion/eval/copies.h"
 #include "palladion/eval/tables.h"
+#include "../src/row_columns.h"
 #include "table_build.h"
 
 namespace palladion::eval::test {
@@ -143,6 +145,176 @@ TEST(Copies, WhatIsWrongIsRefusedByName) {
     EXPECT_FALSE(ir::build_package(s.wire(), d)) << c.what;
     EXPECT_NE(messages(d).find(c.what), std::string::npos) << c.what << "\n" << messages(d);
     EXPECT_NE(messages(d).find(c.code), std::string::npos) << messages(d);
+  }
+}
+
+/// A square and a group of another, copied for the rows of a table of three.
+struct Flat : Rows {
+  std::uint32_t table, copies, square, inner, other;
+  Flat() {
+    table = Rows::table(3);
+    constants(table, "at", Kind::Place, 2, {0, 0, 1, 0, 2, 0});
+    constants(table, "kind", Kind::Whole, 1, {0, 1, 0});
+    constants(table, "shade", Kind::Number, 1, {.2f, .5f, 1});
+    S::CopiesT c;
+    c.table = table, c.place = 0, c.which = 1;
+    S::NodeKindUnion k;
+    k.Set(std::move(c));
+    copies = add(std::move(k), 0, "Copies");
+    square = path(copies, unit_square());
+    inner = group(copies);
+    other = path(inner, unit_square());
+  }
+  S::CopiesT& of_copies() { return *pkg->composition->nodes[copies]->kind.AsCopies(); }
+  S::NodeT& of_node(std::uint32_t i) { return *pkg->composition->nodes[i]; }
+  E shade() { return b.column(reads(table, 2)); }
+  void grey(std::uint32_t node, P id) { base(node, id, id == P::FillColor || id == P::StrokeColor ? expr({shade().id, shade().id, shade().id}) : expr({shade().id})); }
+};
+
+TEST(Copies, OfTwoDimensionsHaveWhatTheySay) {
+  const std::vector<std::function<void(Flat&)>> all{
+      [](Flat&) {},
+      [](Flat& s) { s.of_copies().turn = 3, s.constants(s.table, "angle", Kind::Number, 1, {0, 1, 2}); },
+      [](Flat& s) { s.of_copies().turn = 3, s.constants(s.table, "turn", Kind::Turn, 4, {0, 0, 0, 1, 0, 0, 0, 1, 1, 0, 0, 1}); },
+      [](Flat& s) { s.of_copies().size = 3, s.constants(s.table, "size", Kind::Number, 2, {1, 1, 2, 1, 1, 2}); },
+      [](Flat& s) { s.of_copies().place = 3, s.constants(s.table, "at3", Kind::Place, 3, {1, 1, 2, 1, 1, 2, 0, 0, 0}); },
+      [](Flat& s) { s.grey(s.square, P::FillColor), s.grey(s.square, P::StrokeOpacity), s.grey(s.other, P::StrokeColor), s.grey(s.other, P::FillOpacity), s.grey(s.inner, P::Opacity), s.grey(s.other, P::Opacity); },
+      [](Flat& s) {  // a sampled function: in 2D the processor works it out
+        const std::uint32_t r = s.resource(sampled_function(0, 2, 2, {0, 0, 1, 2, 3, 1}));
+        const auto t = std::make_shared<SampledTable>();
+        t->domain_max = 2, t->dims = 2, t->values = {0, 0, 1, 2, 3, 1};
+        s.of_copies().place = 3;
+        s.formula(s.table, "along", {s.b.sampled(t, r, s.b.param(0) * .5 + s.b.time(), 0), s.b.sampled(t, r, s.b.param(0) * .5, 1)}, Kind::Place);
+      },
+  };
+  for (std::size_t k = 0; k < all.size(); ++k) {
+    Flat s;
+    all[k](s);
+    const auto built = build(s);
+    ASSERT_TRUE(built && built->container) << k;
+    EXPECT_TRUE(evaluator(*built)) << k;
+  }
+}
+
+TEST(Copies, WhatCannotBeCopiedIn2DYetIsRefusedByName) {
+  struct Case {
+    std::string what;
+    std::function<void(Flat&)> change;
+    std::string code = "NOT_DRAWN_YET";
+  };
+  const auto kind = [](auto of) {
+    S::NodeKindUnion k;
+    k.Set(std::move(of));
+    return k;
+  };
+  const Case cases[] = {
+      {"is 2D and stands beside 3D surfaces below", [](Flat& s) { s.camera(), s.mesh(s.inner); }},
+      {"is a Camera below", [](Flat& s) { s.camera(s.inner); }},
+      {"is a Copies below", [&](Flat& s) {
+         S::CopiesT c;
+         c.table = s.table;
+         s.path(s.add(kind(std::move(c)), s.inner, "Copies"), unit_square());
+       }},
+      {"on PlanarInWorld content", [](Flat& s) { s.camera(), s.of_node(s.copies).embedding = S::Embedding::PlanarInWorld; }},
+      {"is PlanarInWorld content below", [](Flat& s) { s.camera(), s.of_node(s.inner).embedding = S::Embedding::PlanarInWorld; }},
+      {"clips its group below", [](Flat& s) { s.of_node(s.other).part = S::Part::Clip; }},
+      {"is a group that shows as one picture", [](Flat& s) { s.of_node(s.inner).isolate = true; }},
+      {"is a group that shows as one picture", [](Flat& s) { s.of_node(s.inner).blend = S::BlendMode::Multiply; }},
+      {"fades as one picture (LayerOpacity)", [](Flat& s) { s.base(s.inner, P::LayerOpacity, constant({.5})); }},
+      {"fades as one picture (LayerOpacity)", [](Flat& s) { s.tween(s.inner, P::LayerOpacity, s.frames(5), constant({0}), constant({1})); }},
+      {"has a StrokeWidth that each copy has its own of; only the FillColor", [](Flat& s) { s.grey(s.square, P::StrokeWidth); }},
+      {"has a FillColor that each copy has its own of; only", [](Flat& s) { s.base(s.inner, P::FillColor, expr({s.shade().id, s.shade().id, s.shade().id})); }},
+      {"has a FillColor that each copy has its own of, and a gradient or a picture paints it", [](Flat& s) {
+         s.grey(s.square, P::FillColor);
+         s.paint_with(s.square, true, s.gradient<S::LinearGradientT>(s.stop_list({{0, {1, 0, 0}}, {1, {0, 0, 1}}}), {0, 0, 0}, {1, 0, 0}));
+       }},
+      {"is painted by a picture of", [](Flat& s) { s.paint_with(s.square, true, s.soft_picture(s.path(0, unit_square()), {.1, .1})); }},
+      {"which is one for all copies yet", [](Flat& s) { s.grey(s.other, P::FillColor), s.paint_with(s.square, true, s.soft_picture(s.inner, {.1, .1})); }},
+      {"and an animation of it", [](Flat& s) { s.grey(s.square, P::Opacity), s.tween(s.square, P::Opacity, s.frames(5), constant({0}), constant({1})); }},
+      {"are drawn yet in 2D", [](Flat& s) { s.of(s.table).rows = kMostFlatCopies + 1, s.of(s.table).columns.clear(), s.of_copies().place = s.of_copies().which = kNone, s.of_node(s.inner).parent = std::int32_t(s.square); }},
+      {"it is a Turn or a Number 1 wide", [](Flat& s) { s.of_copies().turn = 0; }, "COPIES_INVALID"},
+      {"it is a Place 2 or 3 wide", [](Flat& s) { s.of_copies().place = 1; }, "COPIES_INVALID"},
+      {"has a FillColor of 1 values", [](Flat& s) { s.base(s.square, P::FillColor, expr({s.shade().id})); }, "COPIES_INVALID"},
+  };
+  for (const Case& c : cases) {
+    Flat s;
+    c.change(s);
+    ir::Diagnostics d;
+    EXPECT_FALSE(ir::build_package(s.wire(), d)) << c.what;
+    EXPECT_NE(messages(d).find(c.what), std::string::npos) << c.what << "\n" << messages(d);
+    EXPECT_NE(messages(d).find(c.code), std::string::npos) << messages(d);
+  }
+}
+
+TEST(Copies, AllRowsAtOnceAreEachRowsOwn) {
+  Rows s;
+  auto& b = s.b;
+  const std::uint32_t n = 21;
+  const auto t = s.table(n), other = s.table(5);
+  std::vector<std::uint32_t> named;
+  std::vector<float> at, turns, light;
+  for (std::uint32_t r = 0; r < n; ++r) {
+    named.push_back(100 - r);
+    for (const double v : {.3 * r, -1. * r}) at.push_back(float(v));
+    for (const double v : {std::sin(r), .1 * r, -.4, 1.}) turns.push_back(float(v));
+    light.push_back(r == 4 ? 0.f : float(r));
+  }
+  s.of(t).numbers = std::make_unique<S::ResourceRef>(s.ref(list(named)));
+  s.constants(t, "at", Kind::Place, 2, at);       // 0
+  s.constants(t, "turn", Kind::Turn, 4, turns);   // 1
+  s.column(t, "moves", Kind::Place, 2, S::ColumnSource::Sampled);  // 2
+  s.column(t, "kind", Kind::Whole, 1, S::ColumnSource::Sampled);   // 3
+  const std::vector<std::uint32_t> some{0, 2, 3, 9, 20};
+  const auto sample = [&](std::size_t rows, double k) {
+    std::vector<std::vector<double>> v(2);
+    for (std::size_t r = 0; r < rows; ++r) v[0].push_back(r == 3 ? -0. : k * double(r)), v[0].push_back(k + double(r)), v[1].push_back(double(r % 3));
+    return v;
+  };
+  s.samples(t, sample(n, 1));
+  s.samples(t, sample(n, 4));
+  s.samples(t, sample(some.size(), 2), 1, &some);
+  s.samples(t, sample(n, 3));
+  s.constants(other, "light", Kind::Number, 1, {1, 2, 4, 8, 16});  // of the other table
+  const E row = b.param(0), number = b.param(1);
+  s.formula(t, "phase", {sin(number * b.time()) + b.column(s.reads(t, 2, 0))});                                                   // 4
+  s.formula(t, "beside", {b.column(s.reads(t, 4), row + 1) + b.column(s.reads(other, 0), row - 2), b.column(s.reads(t, 0, 1), b.column(s.reads(t, 3), row - 1) + 3.)}, Kind::Number);  // 5
+  s.formula(t, "way", {row, b.constant(1), b.column(s.reads(t, 4)), number * .01}, Kind::Turn);                                   // 6
+  std::vector<E> sum = b.loop(3, {b.constant(0)}, [&](E k, std::span<const E> x) { return std::vector<E>{x[0] + b.column(s.reads(t, 0, 0), row + k)}; });
+  s.formula(t, "sum", {sum[0]});                                                                                                  // 7
+  const auto f = std::make_shared<SampledTable>();
+  f->domain_max = 20, f->dims = 1, f->values = {0, 5, 1, 7};
+  s.formula(t, "along", {b.sampled(f, s.resource(sampled_function(0, 20, 1, f->values)), row + b.time(), 0)});                      // 8
+  (void)light;
+  const auto built = build(s);
+  ASSERT_TRUE(built && built->container);
+  const ir::Container& c = *built->container;
+  const PackageResources resources{[&c](std::uint32_t i) { return c.resource(i); }, std::uint32_t(c.resources.size())};
+  std::string error;
+  const Graph graph = package_graph(*c.package(), resources);
+  auto opened = RowTables::open(*c.package(), graph, resources, error);
+  ASSERT_TRUE(opened) << error;
+  const auto tables = std::make_shared<const RowTables>(std::move(*opened));
+  std::vector<std::pair<std::uint32_t, std::uint32_t>> wanted;
+  for (std::uint32_t k = 0; k < 9; ++k) wanted.push_back({t, k});
+  const auto rows = RowColumns::make(tables, graph, wanted, t, error);
+  ASSERT_TRUE(rows) << error;
+  EXPECT_EQ(rows->by_row(), 1u) << "only the loop that asks for a row of its own is worked out a row at a time";
+  EXPECT_EQ(rows->rows(), n);
+  RowColumns::Kept kept;
+  for (const std::int64_t flicks : {std::int64_t(0), kStep / 3, kStep, kStep + kStep / 2, 2 * kStep, 2 * kStep + 5, 3 * kStep, 9 * kStep, kStep / 3}) {
+    const RowTables::Instant at{flicks, {}};
+    rows->at(at, kept);
+    for (std::uint32_t k = 0; k < 9; ++k)
+      for (std::uint32_t r = 0; r < n; ++r) {
+        double one[4] = {NAN, NAN, NAN, NAN};
+        const bool there = tables->value(t, k, r, at, {one, tables->width(t, k)});
+        EXPECT_EQ(std::isnan(rows->values(9, kept)[r]), !there);
+        for (std::uint32_t j = 0; j < rows->width(k); ++j) {
+          const double x = rows->values(k, kept)[r * rows->width(k) + j];
+          EXPECT_TRUE(there ? std::memcmp(&x, &one[j], sizeof x) == 0 || (std::isnan(x) && std::isnan(one[j])) : std::isnan(x))
+              << "column " << k << " row " << r << " component " << j << " at " << flicks << ": " << x << " and " << one[j];
+        }
+      }
   }
 }
 

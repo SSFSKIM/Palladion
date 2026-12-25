@@ -17,6 +17,7 @@
 #include <unordered_map>
 
 #include "palladion/eval/bake.h"
+#include "palladion/eval/copies.h"
 #include "palladion/eval/plot.h"
 #include "palladion/eval/resources.h"
 #include "palladion/eval/properties.h"
@@ -409,7 +410,7 @@ class Preparer {
   bool geometry(std::uint32_t i);
   bool paints(std::uint32_t i);
   void groups();
-  void copies();
+  bool copies();
   void layers();
   void timed_curves();
   bool source(std::uint32_t i, const S::Path2D& path);
@@ -453,6 +454,7 @@ class Preparer {
   std::unordered_map<ProgramKey, std::shared_ptr<const Program>, ProgramKeyHash> programs_;
   std::optional<std::vector<NodeFacts>> through_;  // facts_ with reads' binding times (facts_through_reads)
   std::map<std::pair<std::uint32_t, std::uint32_t>, std::int32_t> resolved_;  // (track, clip) -> predecessor
+  std::vector<char> flat_copies_;                           // copies.h's
   std::map<std::uint32_t, std::uint32_t> copied_children_;  // of a Copies: how many of its children that are content were met
   std::map<std::pair<std::uint32_t, std::uint32_t>, const S::BakedTrackData*> bakes_;
   std::set<std::uint32_t> path_ops_tracked_;  // nodes with a TrimStart or TrimEnd track holding a clip
@@ -590,6 +592,7 @@ bool Preparer::run() {
     auto rows = RowTables::open(pkg, e_.graph, resources, error);
     if (!rows) return invalid(error);
     e_.rows = std::make_shared<const RowTables>(std::move(*rows));
+    flat_copies_ = flat_copies(*comp_);
   }
   e_.nodes.resize(count);
   if (const auto* entities = pkg.entities())
@@ -659,16 +662,21 @@ bool Preparer::run() {
       e_.nodes[row.node()].travels.push_back(std::move(tr));
     }
   }
-  if (!tracks()) return false;
-  copies();
+  if (!tracks() || !copies()) return false;
   for (NodePrep& p : e_.nodes) {
     p.clipped_curve = p.clipped_curve && clips_curve(p);
     // Below a layer a curve is drawn whole: what the camera shows of it is not what its place in the layout would.
     const NodePrep* up = p.parent >= 0 ? &e_.nodes[std::size_t(p.parent)] : nullptr;
     p.in_layer = has_layers(*comp_->nodes()->Get(std::uint32_t(&p - e_.nodes.data()))) || (up && up->in_layer);
-    p.clipped_curve = p.clipped_curve && !p.in_layer;
+    p.clipped_curve = p.clipped_curve && !p.in_layer && !(p.copied >= 0 && e_.nodes[std::size_t(p.copied)].flat_copies());
   }
   groups();
+  for (std::uint32_t i = 0; i < count; ++i)
+    if (const NodePrep& p = e_.nodes[i]; p.picture && p.copied >= 0 && e_.nodes[std::size_t(p.copied)].flat_copies()) {
+      add(ir::code("NOT_DRAWN_YET"), node_name(i) + ": it blends as one picture below " + node_name(std::uint32_t(p.copied)) +
+                                         ", which cannot be copied yet; what is a fill or a stroke alone can blend there", std::int32_t(i));
+      return false;
+    }
   if (e_.defer_missing_bakes)  // a Morph without its bake is deferred as a Spring is (EvaluatorOptions)
     for (std::uint32_t i = 0; i < count; ++i)
       if (e_.nodes[i].morph && !e_.nodes[i].morph_prep.data) e_.unbaked.push_back({.node = i, .morph = true});
@@ -687,11 +695,12 @@ bool Preparer::run() {
   // unset value (and so no read waits on it).
   const auto runs = [&](const EvalStep& step) {
     if (step.kind == EvalStep::Kind::Gradient) return e_.nodes[step.node].uses_paint();
-    if (step.kind == EvalStep::Kind::Content) return e_.nodes[step.node].pictured || e_.nodes[step.node].layered;
+    if (step.kind == EvalStep::Kind::Content) return e_.nodes[step.node].pictured || e_.nodes[step.node].layered || e_.nodes[step.node].flat_copies();
     return step.kind != EvalStep::Kind::Property || e_.active[std::size_t(step.property)];
   };
   // Below, the clip graph takes the read graph and all its steps with it; without one they are this order's.
   bool layered = false;  // a node has entries, or something reads how one is seen
+  const bool copied = std::ranges::any_of(e_.nodes, &NodePrep::flat_copies);
   for (std::uint32_t i = 0; i < count; ++i) layered = (e_.nodes[i].layered = has_layers(*comp_->nodes()->Get(i))) || layered;
   const bool parts = !graph->waits.empty() || e_.step_stage;
   e_.order_of.assign(graph->order.size(), -1);
@@ -705,8 +714,8 @@ bool Preparer::run() {
     std::erase_if(graph->order, [&](const EvalStep& step) { return !runs(step); });
     e_.order = std::move(graph->order);
   }
-  // A graph with a picture has waits, so its order is still there.
-  for (std::size_t s = 0; (e_.pictures || layered) && s < graph->order.size(); ++s) {
+  // A graph with a picture or with copies in 2D has waits, so its order is still there.
+  for (std::size_t s = 0; (e_.pictures || layered || copied) && s < graph->order.size(); ++s) {
     const EvalStep& step = graph->order[s];
     const std::int32_t at = e_.order_of[s];
     const NodePrep& p = e_.nodes[step.node];
@@ -948,7 +957,9 @@ bool Preparer::node(std::uint32_t i) {
       return true;
     case S::NodeKind::Copies: {
       const S::Copies& c = *n.kind_as_Copies();
-      p.copies = std::make_shared<const NodePrep::CopiesPrep>(NodePrep::CopiesPrep{c.table(), nullptr, nullptr, {}});  // copies() has the rest
+      auto made = std::make_shared<NodePrep::CopiesPrep>();  // copies() has the rest
+      made->table = c.table(), made->flat = flat_copies_[i] != 0;
+      p.copies = std::move(made);
       return true;
     }
     case S::NodeKind::Form: {  // its marks, as an ExprPath's points
@@ -1007,8 +1018,8 @@ bool Preparer::node(std::uint32_t i) {
 
 /// The definitions node i uses, once every node is there (validate.cpp check_paints holds what a use may name).
 bool Preparer::paints(std::uint32_t i) {
-  e_.nodes[i].sourced = comp_->nodes()->Get(i)->part() == S::Part::Source ||
-                        (e_.nodes[i].parent >= 0 && e_.nodes[std::size_t(e_.nodes[i].parent)].sourced);
+  const NodePrep* above = e_.nodes[i].parent >= 0 ? &e_.nodes[std::size_t(e_.nodes[i].parent)] : nullptr;
+  e_.nodes[i].sourced = comp_->nodes()->Get(i)->part() == S::Part::Source || (above && (above->sourced || above->flat_copies()));
   const S::Path2D* path = comp_->nodes()->Get(i)->kind_as_Path2D();
   const S::Surface* surface = comp_->nodes()->Get(i)->kind_as_Surface();
   if (const std::uint32_t shader = material_of(*comp_->nodes()->Get(i)); shader != 0xFFFFFFFFu) {
@@ -1193,17 +1204,37 @@ bool Preparer::paints(std::uint32_t i) {
 }
 
 /// What each Copies asks of its table's rows, once every node is there.
-void Preparer::copies() {
+bool Preparer::copies() {
   for (std::uint32_t i = 0; e_.rows && i < e_.nodes.size(); ++i) {
     if (!e_.nodes[i].copies) continue;
     auto made = std::make_shared<NodePrep::CopiesPrep>(*e_.nodes[i].copies);
-    made->places = std::make_shared<const RowAsk>(e_.rows->placing(*comp_->nodes()->Get(i)->kind_as_Copies(), copied_children_[i]));
-    std::vector<std::uint32_t> columns;
-    for (std::uint32_t k = i + 1; k < e_.nodes.size(); ++k)
-      for (const S::PropertyId id : {S::PropertyId::BaseColor, S::PropertyId::Metalness, S::PropertyId::Roughness, S::PropertyId::Emission})
-        if (e_.nodes[k].copied == std::int32_t(i))
-          if (const std::uint32_t column = e_.rows->own(k, id); column != kNone) columns.push_back(column), made->look_of.push_back({k, id});
-    if (!columns.empty()) made->looks = std::make_shared<const RowAsk>(e_.rows->keeping(made->table, columns));
+    const S::Copies& c = *comp_->nodes()->Get(i)->kind_as_Copies();
+    if (made->flat) {
+      std::vector<std::pair<std::uint32_t, std::uint32_t>> wanted;
+      const auto want = [&](std::uint32_t column) {
+        if (column == kNone) return kNone;
+        wanted.push_back({made->table, column});
+        return std::uint32_t(wanted.size() - 1);
+      };
+      made->place = want(c.place()), made->turn = want(c.turn()), made->size = want(c.size()), made->shown = want(c.shown()), made->which = want(c.which());
+      for (std::uint32_t k = i + 1; k < e_.nodes.size(); ++k)
+        for (const S::PropertyId id : {S::PropertyId::Opacity, S::PropertyId::FillColor, S::PropertyId::FillOpacity, S::PropertyId::StrokeColor, S::PropertyId::StrokeOpacity})
+          if (e_.nodes[k].copied == std::int32_t(i))
+            if (const std::uint32_t column = e_.rows->own(k, id); column != kNone) made->own.push_back({k, id, want(column)});
+      const bool absent = e_.rows->table(made->table)->ever_absent() || wanted.empty();
+      if (absent) made->itself = std::uint32_t(wanted.size());
+      std::string error;
+      made->rows = RowColumns::make(e_.rows, e_.graph, wanted, absent ? made->table : kNone, error);
+      if (!made->rows) return invalid(node_name(i) + "'s rows: " + error, std::int32_t(i));
+    } else {
+      made->places = std::make_shared<const RowAsk>(e_.rows->placing(c, copied_children_[i]));
+      std::vector<std::uint32_t> columns;
+      for (std::uint32_t k = i + 1; k < e_.nodes.size(); ++k)
+        for (const S::PropertyId id : {S::PropertyId::BaseColor, S::PropertyId::Metalness, S::PropertyId::Roughness, S::PropertyId::Emission})
+          if (e_.nodes[k].copied == std::int32_t(i))
+            if (const std::uint32_t column = e_.rows->own(k, id); column != kNone) columns.push_back(column), made->look_of.push_back({k, id});
+      if (!columns.empty()) made->looks = std::make_shared<const RowAsk>(e_.rows->keeping(made->table, columns));
+    }
     RowSources from = row_sources(*comp_, e_.graph, i);
     made->time = timed(from.outputs);
     for (const std::uint32_t t : from.tables)
@@ -1212,6 +1243,7 @@ void Preparer::copies() {
     made->outputs = std::move(from.outputs);
     e_.nodes[i].copies = std::move(made);
   }
+  return true;
 }
 
 /// Which nodes show as one (NodePrep::picture), once every node and track is there (validate.cpp check_groups holds
