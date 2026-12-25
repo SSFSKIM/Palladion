@@ -252,6 +252,7 @@ inline std::shared_ptr<const scene::FrameDescription> describe(const Meshes& mes
       d.entity = samples;
       if (scene.images)
         for (const auto kind : schema::EnumValuesSurfaceMapKind()) {
+          if (kind > schema::SurfaceMapKind::Cut) break;  // not drawn yet
           scene::SurfaceMap m;
           m.kind = kind, m.image = meshes.pattern;
           m.to_image = {1, 0, 0, -1, 0, 1};

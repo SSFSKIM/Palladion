@@ -2195,6 +2195,10 @@ std::vector<std::uint8_t> rich_snapshot(Package& s, std::unique_ptr<Built>& b, s
   s.base(mesh, P::Opacity, constant({0.5}));
   s.base(mesh, P::Emission, constant({1, 2, 3}));
   s.tween(mesh, P::Translation, all, constant({0, 0, 0}), constant({1, 0, 0}));
+  const auto spot = s.light(0, S::LightKind::Ball);
+  s.pkg->composition->nodes[spot]->kind.AsLight()->stands_in = mesh;
+  s.base(spot, P::Translation, constant({1, 2, 3})), s.base(spot, P::Power, constant({500})), s.base(spot, P::LampRadius, constant({0.1}));
+  s.base(spot, P::ConeAngle, constant({1})), s.base(spot, P::ConeSoftness, constant({0.25}));
   const auto card = s.group(0, S::Embedding::PlanarInWorld);
   s.tween(card, P::Translation, all, constant({0, 1, 0}), constant({0, 2, 0}));
   const auto label = s.path(card, unit_square());
