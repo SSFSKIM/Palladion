@@ -45,7 +45,7 @@ float4 at(float* from, uint row, uint width) {
     return v;
 }
 // Written out: a driver may fuse inside an intrinsic, which no mark forbids (gpu.h noContract).
-float lengthOf(float4 v) { return sqrt(dot(v, v)); }
+float lengthOf(float4 v) { return sqrt(v.x * v.x + v.y * v.y + v.z * v.z + v.w * v.w); }
 // (w, 0) q / 2: the change per second of the turn q that goes round at w.
 float4 turning(float3 w, float4 q) {
     return float4(.5 * (w.x * q.w + w.y * q.z - w.z * q.y), .5 * (w.y * q.w + w.z * q.x - w.x * q.z),

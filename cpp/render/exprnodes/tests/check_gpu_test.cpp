@@ -394,7 +394,8 @@ TEST_F(Check, EverySurfaceIsItsFormulas) {
 }
 
 // Each operation being rounded by itself, a surface's own kernel gives the interpreter's bytes: a preview's surface is the
-// finished video's. A zero's sign may differ, which software Vulkan loses in the interpreter alone.
+// finished video's. Only a zero's sign may differ: the kernel has +0 for a tangent that is zero by the formula's form, and
+// the interpreter works it out.
 TEST_F(Check, TheKernelsGiveTheInterpretersBytes) {
   if (!tk::runsKernels(*dev_)) GTEST_SKIP() << "the trace device runs no kernel";
   for (Entry& e : entries()) {
