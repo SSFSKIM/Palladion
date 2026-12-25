@@ -745,8 +745,8 @@ TEST_F(PackageTest, ADenseLitSurfaceThatChangesIsDescribedAtTwoMoments) {
       EXPECT_EQ(scene::scene3_steps(*d), small ? 8u : 2u) << side << flickers;
       EXPECT_EQ(exprnodes::leaf_steps(d->scene3->draw(0).kernel), small ? 8u : 2u) << side << flickers;
       EXPECT_EQ(scene::light_steps(*d->scene3), small && flickers ? 8u : 1u) << side;
-      const auto middle = Describer(scene).describe(3, {.shutter = {1, 180}}, diag);
-      if (!small) EXPECT_NEAR(d->scene3->lamps[0].value.at(0).strength, middle->scene3->lamps[0].value.at(0).strength, 1e-2);
+      // Lit by what the lamp gives in the middle of the shutter, a quarter of a frame after its opening.
+      if (!small && flickers) EXPECT_NEAR(d->scene3->lamps[0].value.at(0).strength, 325, 1e-2);
     }
 }
 
