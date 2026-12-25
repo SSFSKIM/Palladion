@@ -32,6 +32,7 @@ from palladion.plot.camera import CameraFrame
 from palladion.theme import constants as C
 from palladion.theme.default import current_theme
 from palladion.timeline.animation import Animation, Change
+from palladion.rate import smootherstep
 from palladion.turns import as_turn
 
 from . import finish
@@ -795,7 +796,8 @@ class Camera(FrameCamera, Mobject):
         what is stated, so that the camera swings round. What is said by what the camera has, `set(at=camera.at + (0, 0, 3))`, is
         that as it is when the animation starts. `scene.camera.animate(run_time=4)` gives the timing, or
         `scene.camera.animate(picture_speed=.25)`: as long as it takes for the picture to go no faster than a quarter of the
-        frame's width a second."""
+        frame's width a second. With neither, a move takes 2 seconds for each time that the picture grows or shrinks e-fold, or a
+        second for each 20 degrees that it turns, whichever is longer; from 1 to 6 seconds."""
         return CameraMove(self)
 
     # -- the scene it is handed over with --------------------------------------------------------
@@ -1272,6 +1274,8 @@ class CameraMove(Animation):
         super().__init__(*view._target, *view._values.values(), **timing)
         self._view, self._ends, self._by = view, {}, None
         self._pace = None if picture_speed is None else float(speed)
+        self._unsaid = "run_time" not in timing and picture_speed is None  # how long it takes: then by how far it goes (`pace.natural`)
+        self._own_ease = "rate_func" not in timing
         self._way = self._evened = None  # what it goes along, in place of straight to `_to_place`; and that evenly for the eye
         # The place it goes to, the turn, and the azimuth that says which way is up straight above (`Camera._placing`).
         self._to_place = self._to_turn = self._to_home = None
@@ -1287,11 +1291,27 @@ class CameraMove(Animation):
 
     @property
     def length(self):
-        return self._length if self._pace is None else ("fixed", self._takes())
+        by_itself = self._pace is not None or self._unsaid and self._until is None and self._view._scene is not None and self._turns_or_goes()
+        return ("fixed", self._takes()) if by_itself else self._length
 
     @length.setter
     def length(self, value) -> None:
-        self._length, self._pace = value, None
+        self._length, self._pace, self._unsaid = value, None, False
+
+    @property
+    def rate_func(self):
+        """The camera's own ease, Manim's for what is done to the picture alone; or the one that is stated."""
+        return smootherstep if self._own_ease and self._turns_or_goes() else self._rate_func
+
+    @rate_func.setter
+    def rate_func(self, value) -> None:
+        self._rate_func, self._own_ease = value, False
+
+    def _turns_or_goes(self) -> bool:
+        """Whether it moves the camera, and not the lens or the picture alone."""
+        view = self._view
+        return bool(self._by or self._to_place or self._to_turn or self._to_up) or any(
+            t in self._ends for t in (*view._target, *view._values.values()))
 
     def _copy_tree(self, made: dict):
         new = super()._copy_tree(made)
@@ -1308,8 +1328,11 @@ class CameraMove(Animation):
             return self._found[2]
         placed, before = (False, []) if whole is None else _before(whole, self)
         before = [m for m in before if m._view is view]
-        by = [*map(id, before)], len(self._ends), self.rate_func, self._to_place, self._to_turn, self._to_up, self._by
+        by = [*map(id, before)], len(self._ends), self.rate_func, *map(id, (self._to_place, self._to_turn, self._to_up, self._by))
         if self._found is not None and self._found[0] == by:
+            self._found = by, placed, self._found[2]
+            return self._found[2]
+        if self._found is not None and placed and self._unsaid:  # in a group, which has counted with it
             self._found = by, placed, self._found[2]
             return self._found[2]
         if self._found is not None and placed:
@@ -1326,7 +1349,7 @@ class CameraMove(Animation):
         return self._found[2]
 
     def _timed(self, before: list, starts: float) -> float:
-        view, fine = self._view, np.linspace(0, 1, 241)
+        view, fine = self._view, np.linspace(0, 1, 49 if self._unsaid else 241)
         course = Course(view, view._pose(view._levelled_base), before, None)
         s, of = course.settled(), []
         for p in fine.tolist():
@@ -1335,6 +1358,8 @@ class CameraMove(Animation):
             back, right, up = axes if aside is None else L.turned_aside(axes, aside)
             of += [*n.stands, *n.target, n.fov, *right, *up, *back]
         found = L.over_time(of, np.array([starts]), view._animated())
+        if found is None and self._unsaid:
+            return 1.0
         if found is None:
             _refuse("camera.animate(picture_speed=...): where this goes from or to is known only as the film plays, and so is how long it "
                     "takes. State its run_time", self.site)
@@ -1342,6 +1367,8 @@ class CameraMove(Animation):
         turned = self._to_turn is not None or self._to_up is not None or any(
             view._values[n] in self._ends for n in ("roll", "seen_x") if n in view._values)
         turns = found[:, 7:].reshape(-1, 3, 3).transpose(0, 2, 1) if turned else None
+        if self._unsaid:
+            return P.natural(found[:, :3], found[:, 3:6], found[:, 6], turns)
         wide, high = view._scene.core.frame_size
         took = P.lasts(self._pace, fine, found[:, :3], found[:, 3:6], found[:, 6], turns, float(wide) / float(high))
         if took is None:

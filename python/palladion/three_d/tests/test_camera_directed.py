@@ -216,3 +216,44 @@ def test_a_picture_speed_goes_with_a_way_and_gives_in_to_a_run_time() -> None:
 def test_a_pace_said_wrongly_is_refused(wrong, says) -> None:
     with pytest.raises(DiagnosticError, match=says):
         wrong(scene(at=(0, -10, 2)))
+
+
+# -- a move that nobody gave a time ------------------------------------------------------------------------
+@pytest.mark.parametrize("move, want", [
+    (lambda c: c.set(distance=10 * np.e), 2), (lambda c: c.set(distance=70), 3.9), (lambda c: c.set(distance=1e6), 6), (lambda c: c.set(distance=11), 1),
+    (lambda c: c.orbit(60 * D), 3), (lambda c: c.orbit(300 * D), 6), (lambda c: c.set(roll=40 * D), 2), (lambda c: c.travel(0, 10 * np.tan(40 * D)), 2.4),
+    (lambda c: c.set(fov=2 * np.arctan(.2 / np.e**1.5)), 3), (lambda c: c.set(exposure=-3), 1)])
+def test_a_move_takes_as_long_as_it_goes_far(move, want) -> None:
+    s = scene(fps=30, at=(0, -10, 0))
+    s.play(move(s.camera.animate))
+    assert s.timeline.items[-1].run_time == pytest.approx(want, abs=.15)
+
+
+def test_a_time_that_is_stated_stays_and_what_plays_beside_it_keeps_its_own() -> None:
+    s = scene(fps=30, at=(0, -10, 0))
+    ball = P.Sphere()
+    s.add(ball)
+    far = dict(distance=10 * np.e**2)
+    s.play(s.camera.animate(run_time=1).set(**far))
+    s.play(s.camera.animate.set(distance=10), run_time=2)
+    turn, up = s.camera.animate.orbit(80 * D), ball.animate.shift(P.OUT)
+    s.play(turn, up)
+    assert [a.run_time for a in (turn, up)] == [pytest.approx(4), 1]
+    eased = s.camera.animate(rate_func=P.linear).set(**far)
+    s.play(eased)
+    assert eased.run_time == pytest.approx(4, abs=.05) and eased.rate_func is P.linear
+    assert turn.rate_func is P.rate_functions.smootherstep and s.camera.animate.set(bloom=1).rate_func is P.smooth
+    s.wait(1)
+    assert s.timeline.items[-1].run_time == 1
+    s.to_wire()
+
+
+def test_the_end_that_is_read_of_it_is_the_real_one(poses) -> None:
+    s = scene(fps=10, at=(0, -10, 0))
+    ball = P.Sphere(radius=.3)
+    s.add(ball)
+    turn = s.camera.animate.orbit(60 * D)
+    s.play(turn, s.camera.animate(run_time=1).set(look_at=(0, 0, 2)).at(turn.end))
+    s.wait(.2)
+    _, frames = poses(s, 0, 30, 40)
+    assert frames[1][:, 2] == pytest.approx((np.sin(60 * D), -np.cos(60 * D), 0), abs=1e-4) and frames[2][2, 2] < -.1

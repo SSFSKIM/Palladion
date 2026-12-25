@@ -21,9 +21,14 @@ def picture_speed(seconds, eye, target, fov, turn=None, aspect: float = 16 / 9) 
     It is that of what stands still as far off as the target, in the middle of the picture, or of what is far behind it, whichever
     goes faster: so going round a thing counts as going past it does. Coming nearer, zooming and rolling count by what they
     move at the frame's left and right edge."""
-    seconds = np.asarray(seconds, float)
+    passes, grows, rolls = _seen(seconds, eye, target, fov, turn)
+    lens = 0.5 / (aspect * np.tan(0.5 * np.broadcast_to(np.asarray(fov, float), len(passes) + 1)))  # of the frame's width, one off
+    return np.sqrt((np.sqrt(lens[1:] * lens[:-1]) * passes) ** 2 + (0.5 * grows) ** 2 + (0.5 * rolls) ** 2) / np.diff(seconds)
+
+
+def _seen(seconds, eye, target, fov, turn) -> tuple:
+    """From each moment to the next: by what angle things go past, by what share they grow, and how far the picture rolls."""
     eye, target = (np.broadcast_to(np.asarray(v, float), (len(seconds), 3)) for v in (eye, target))
-    lens = 0.5 / (aspect * np.tan(0.5 * np.broadcast_to(np.asarray(fov, float), len(seconds))))  # of the frame's width, one off
     off = eye - target
     far = np.linalg.norm(off, axis=1)
     back = off / np.maximum(far, 1e-300)[:, None]
@@ -31,7 +36,7 @@ def picture_speed(seconds, eye, target, fov, turn=None, aspect: float = 16 / 9) 
     along = np.diff(eye, axis=0) / np.maximum(distance, 1e-300)
     if turn is None:  # how the picture is turned is not asked, only which way it looks
         ahead = 0.5 * (back[1:] + back[:-1])
-        rolls, turns = 0.0, np.diff(back, axis=0)  # the way the picture of what is far off goes, seen from behind
+        rolls, turns = np.zeros(len(along)), np.diff(back, axis=0)  # the way the picture of what is far off goes, seen from behind
     else:
         turn = np.asarray(turn, float)
         ahead = 0.5 * (turn[1:, :, 2] + turn[:-1, :, 2])
@@ -40,11 +45,10 @@ def picture_speed(seconds, eye, target, fov, turn=None, aspect: float = 16 / 9) 
         rolls = np.arctan2(moved[:, 1, 0] - moved[:, 0, 1], moved[:, 0, 0] + moved[:, 1, 1])
     ahead = ahead / np.maximum(np.linalg.norm(ahead, axis=1, keepdims=True), 1e-300)
     across = along - (along * ahead).sum(1, keepdims=True) * ahead
-    wide = np.sqrt(lens[1:] * lens[:-1])
     # Of what is far behind only the turn is seen; of what is at the target's distance the way that the eye goes too.
-    passes = np.maximum(np.linalg.norm(turns, axis=1), np.linalg.norm(across - turns, axis=1)) * wide
-    grows = 0.5 * ((along * ahead).sum(1) - np.diff(np.log(lens)))
-    return np.sqrt(passes**2 + grows**2 + (0.5 * rolls) ** 2) / np.diff(seconds)
+    passes = np.maximum(np.linalg.norm(turns, axis=1), np.linalg.norm(across - turns, axis=1))
+    grows = (along * ahead).sum(1) + np.diff(np.log(np.tan(0.5 * np.broadcast_to(np.asarray(fov, float), len(seconds)))))
+    return passes, grows, np.abs(rolls)
 
 
 def points_of(way, refuse) -> np.ndarray:
@@ -106,6 +110,15 @@ def evenly(points: np.ndarray, target, fov) -> np.ndarray | None:
         share = went / went[-1]
     even = np.interp(np.linspace(0, 1, _KEPT + 1), share, fine)
     return np.stack([np.interp(even, fine, at[:, k]) for k in range(3)], 1)
+
+
+def natural(eye, target, fov, turn=None) -> float:
+    """How many seconds a move takes that nobody gave a time: by how many times wider or narrower the picture gets on the way, and
+    by how far it turns, or goes past what the camera looks at (docs/doperpowers/ledgers/2026-12-25-c5-wide-set-read-by-a-director.md)."""
+    n = len(eye)
+    grows = np.abs(np.diff(np.log(np.maximum(np.linalg.norm(eye - target, axis=1), 1e-300) * np.tan(0.5 * np.broadcast_to(fov, n))))).sum()
+    passes, _, rolls = _seen(np.arange(float(n)), eye, target, fov, turn)
+    return float(np.clip(max(2.0 * grows, max(passes.sum(), rolls.sum()) / math.radians(20)), 1.0, 6.0))
 
 
 def lasts(speed: float, moments, eye, target, fov, turn, aspect: float) -> float | None:
