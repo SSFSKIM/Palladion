@@ -25,7 +25,7 @@ EdgeList* these() { return g.many; }
 static const uint kMost = 96u, kTable = 256u, kHash = 24u, kLanes = 64u;
 EdgeList* these() { return g.open; }
 #endif
-static const uint kSteps = 12u;   // from what the samples see to a rim
+static const uint kSteps = 6u;   // from what the samples see to a rim
 static const uint kEach = kTable / kLanes, kBlocks = kMost / 32u;
 static const uint kAsked = 400u;  // the samples of the tile's pixels and of those round them, four by four
 static const uint kMemory = 6u * kMost > kAsked ? 6u * kMost : kAsked;
