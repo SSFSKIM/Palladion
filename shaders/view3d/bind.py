@@ -352,7 +352,7 @@ void buildWrite(int2 p, uint key, float4 c, DepthPlane dp, uint m) {
     emit("view_shade_cards", ids + "#define VIEW_CARDS\n#define VIEW_RESOLVE\n" + shallow)
     # The same of frames whose air holds light or mist (air.slang).
     emit("air", (here / "air.slang").read_text())
-    emit("body", (here / "body.slang").read_text())
+    emit("body", (here.parent / "package" / "palladion" / "body.slang").read_text())
     emit("developed", (here / "developed.slang").read_text())
     airy = ids + "#define VIEW_AIR\n#define VIEW_RESOLVE\n"
     emit("view_shade_air", airy + shallow)

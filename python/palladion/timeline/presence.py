@@ -27,7 +27,7 @@ from dataclasses import dataclass, field
 from functools import cmp_to_key, reduce
 from operator import mul
 
-from palladion.core import Morph, Node, Surface, object_of
+from palladion.core import Density, Morph, Node, Surface, object_of
 from palladion.core import tables as row_tables
 from palladion.core import timing as T
 from palladion.ir.diagnostics import DiagnosticError
