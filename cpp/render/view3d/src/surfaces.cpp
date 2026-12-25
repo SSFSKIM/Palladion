@@ -180,7 +180,7 @@ Judgement judge(U, std::span<const std::span<const std::byte>> words) {
   if (words.size() > 1 && words[1].size() >= 32) {  // TRIAL
     U t[8];
     std::memcpy(t, words[1].data(), 32);
-    std::fprintf(stderr, "told triangles %u drawn %u moved %u asked %u %u %u\n", t[0], t[1], t[2], t[4], t[5], t[6]);
+    std::fprintf(stderr, "told triangles %u drawn %u moved %u meant %u asked %u %u %u\n", t[0], t[1], t[2], t[3], t[4], t[5], t[6]);
   }
   gpu::BumpCounterWords pool;
   if (!words.empty() && words[0].size() >= sizeof pool) std::memcpy(&pool, words[0].data(), sizeof pool);

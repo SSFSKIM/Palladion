@@ -26,6 +26,10 @@ pld_test(pld_view3d_shutter_gpu_test SOURCES tests/shutter_gpu_test.cpp DEPS ${_
 pld_test(pld_view3d_glass_gpu_test SOURCES tests/glass_gpu_test.cpp DEPS ${_raster_deps} pld_view3d_control_shaders LABELS gpu)
 # What a view's readers get of its pixels' surfaces (surfaces.h), against the scene's triangles.
 pld_test(pld_view3d_surfaces_gpu_test SOURCES tests/surfaces_gpu_test.cpp DEPS ${_raster_deps} pld_view3d_control_shaders LABELS gpu)
+# What a formula answers at a place, by the interpreter and by its own instructions, and where a line meets it.
+pld_test(pld_view3d_formula_hits_gpu_test SOURCES tests/formula_hits_gpu_test.cpp DEPS ${_raster_deps} pld_view3d_place_check_shaders pld_eval_testing LABELS gpu)
+target_include_directories(pld_view3d_formula_hits_gpu_test PRIVATE "${CMAKE_SOURCE_DIR}/cpp/render/exprnodes/tests")
+target_compile_definitions(pld_view3d_formula_hits_gpu_test PRIVATE "PLD_SPIRV_VAL=\"${PLD_SPIRV_VAL}\"")
 # The view shaded from them, by known shares of the lamps' light (lit.h).
 pld_test(pld_view3d_lit_gpu_test SOURCES tests/lit_gpu_test.cpp DEPS ${_raster_deps} pld_view3d_control_shaders LABELS gpu)
 # Cards read as pictures (card_pictures.h), against the same drawn from their paths and against a frame of many more pixels.

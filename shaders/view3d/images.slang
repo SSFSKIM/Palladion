@@ -128,8 +128,9 @@ PER_PIXEL float linesCover(float at, float2 by, float width) {
 
 // `d` gets what its images say at `p`, in pixels of a picture of `size`; params.z the share of the light from all
 // sides that does not arrive. True where an image leans the surface: `normal` is then its normal in the scene. `onto`: the
-// surface is seen where its corners have the shares `moved`, and not where the triangle is (moved_place.slang).
-PER_PIXEL bool wearImages(inout Look d, Placed place, DrawRec* draws, Corners t, float2 p, float2 size, out float3 normal, bool onto = false, float3 moved = 0.0) {
+// surface is seen where its corners have the shares `moved`, and not where the triangle is (moved_place.slang), and its normal
+// there, without an image, is `upright`.
+PER_PIXEL bool wearImages(inout Look d, Placed place, DrawRec* draws, Corners t, float2 p, float2 size, out float3 normal, bool onto = false, float3 moved = 0.0, float3 upright = 0.0) {
     float3 wx, wy, w = sharesAt(t, p, size, wx, wy);
     if (onto) w = moved;
     const float3 past = w;
@@ -180,8 +181,8 @@ PER_PIXEL bool wearImages(inout Look d, Placed place, DrawRec* draws, Corners t,
                 const float4 a = cornerTangent(head, t.vertices, t.at.x), b = cornerTangent(head, t.vertices, t.at.y),
                              e = cornerTangent(head, t.vertices, t.at.z);
                 // In the scene, so that a surface that is stretched unevenly leans as far as another.
-                const float3 upright = t.normal(w), on = a.xyz * w.x + b.xyz * w.y + e.xyz * w.z;
-                const float3 up = normalize(place.normal(upright));
+                const float3 on = a.xyz * w.x + b.xyz * w.y + e.xyz * w.z;
+                const float3 up = onto ? upright : normalize(place.normal(t.normal(w)));
                 float3 along = place.way(on);
                 along -= up * dot(up, along);
                 along /= max(length(along), 1e-30);

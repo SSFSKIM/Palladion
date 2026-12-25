@@ -37,7 +37,7 @@ Scattering scatteringOf(Lit* lit, Surface f, int2 p, out Look d, out bool leans,
             d.base.rgb = surfaceColour(d, dot(d.base.rgb, t.point(w / (w.x + w.y + w.z))) + d.params.y);
         }
         float3 leant;
-        if (hasImages(chunk.looks) && wearImages(d, place, SHADED->draws, t, float2(p) + f.place, pictureSize(), leant, onto, moved)) {
+        if (hasImages(chunk.looks) && wearImages(d, place, SHADED->draws, t, float2(p) + f.place, pictureSize(), leant, onto, moved, t.front == place.mirrored ? -f.normal : f.normal)) {
             normal = normalize(leant);
             if (t.front == place.mirrored) normal = -normal;
         }

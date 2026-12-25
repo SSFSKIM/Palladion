@@ -3,9 +3,6 @@
 // formula's at the place that the pixel's line of sight meets; the triangle, its plane and the depth on it stay what the raster
 // and the rays have. So a ray starts where it always did, on the triangles that it may meet, and Surface::lift says how much
 // further off them, as they are further off the surface that is shaded.
-//
-// The kernel is made once and its answer twice: from the tape by formula_hits_tape.slang, and by the formula's own
-// instructions, which take the place of formulaPlace below (cpp/render/exprnodes, place.h).
 #include "scene_types.slang"
 #include "half16.slang"
 #define SHADED g.shaded
@@ -14,6 +11,7 @@
 #include "surface_place.slang"
 #include "formula_table.slang"
 #include "moved_place.slang"
+#include "formula_place.slang"
 
 struct Hits {
     Shaded* shaded;      // a SurfaceCamera follows its step's record
@@ -30,29 +28,6 @@ struct Hits {
     DescriptorHandle<Texture2D<uint>> more;
 };
 [[vk::push_constant]] ConstantBuffer<Hits> g;
-
-#ifdef FORMULA_TAPE
-#define EXPR_TAPE_ALONE
-struct ExprParams { uint* job; float* leaves; uint* aux; float* uv; uint* outw; };
-static ExprParams gExpr;
-#define kPi kExprPi  // shading.slang has one of its own
-#include "expr/expr_interp.slang"
-#undef kPi
-SurfacePlace formulaPlace(float2 uv, float* leaves, uint* aux) {
-    gExpr.leaves = leaves, gExpr.aux = aux;
-    const Sample at = { uv.x, uv.y, 0u };
-    SurfacePlace o;
-    tapeAt(at, o.at, o.u, o.v);
-    return o;
-}
-#else
-// Of no use as it stands: reads what the formula reads, so that nothing of it is taken away as unused.
-[noinline]
-SurfacePlace formulaPlace(float2 uv, float* leaves, uint* aux) {
-    const SurfacePlace o = { float3(uv, leaves[1]), float3(uv.y, asfloat(aux[1]), uv.x), float3(leaves[0], uv) };
-    return o;
-}
-#endif
 
 struct Formula : ISurfacePlace {
     FormulaRange* of;
@@ -95,7 +70,9 @@ void moveOnto(int2 p, inout uint2 k, inout uint2 s, uint index, uint moved) {
     const float side = (t.front == stand.mirrored ? -1.0 : 1.0) * stand.side;
     MayMove may;
     may.low = min(of->range.xy, of->range.zw), may.high = max(of->range.xy, of->range.zw);
-    may.aside = abs(cell) * 2.0, may.along = .01 * f.depth, may.pixel = pixel, may.side = side;
+    // As far as its triangle is long, or a hundredth of the way to it.
+    const float3 ab = stand.way(t.pb - t.pa), ac = stand.way(t.pc - t.pa);
+    may.aside = abs(cell) * 2.0, may.along = max(.01 * f.depth, sqrt(max(dot(ab, ab), dot(ac, ac)))), may.pixel = pixel, may.side = side;
     Stood<Formula> surface = { { of }, stand };
     const MovedHit hit = movedHit<Stood<Formula>>(surface, of->moment, sight, uv, f.depth, may, g.steps);
     if (g.told != nullptr) {
@@ -105,7 +82,25 @@ void moveOnto(int2 p, inout uint2 k, inout uint2 s, uint index, uint moved) {
     if (hit.what == HitIs::Triangles) return;
 
     const float off = max(bendOf(t, stand), abs(dot(sight.way, f.flat) * (hit.t - f.depth)));
-    s.x = withNormal(s.x, normalize(hit.normal * (side / max(max(abs(hit.normal.x), abs(hit.normal.y)), max(abs(hit.normal.z), 1e-30)))), (g.mode & 1u) != 0u ? 0u : liftFor(off / pixel));
+    float3 normal = normalize(hit.normal * (side / max(max(abs(hit.normal.x), abs(hit.normal.y)), max(abs(hit.normal.z), 1e-30))));
+    if ((g.mode & 16u) == 0u) {  // TRIAL
+        float3 w = max(shares, 0.0);
+        w /= max(w.x + w.y + w.z, 1e-30);
+        const float3 spread = f.normal - normalize(stand.normal(t.normal(w))) * (t.front == stand.mirrored ? -1.0 : 1.0);
+        if (dot(spread, spread) > (1e-3)) {
+            float3 sum = 0.0;
+            for (uint i = 0u; i < 4u; ++i) {
+                if ((f.samples >> i & 1u) == 0u) continue;
+                const float3 there = t.shares(float2(p) + kSurfaceSamples[i], pictureSize()) - shares;
+                const SurfacePlace at = surface.place(clamp(hit.uv + (b * there.y + c * there.z) * cell, may.low, may.high), of->moment);
+                const float3 n = cross(at.u, at.v) * side;
+                if (dot(n, n) > 0.0 && dot(n, n) < 1e30) sum += normalize(n);
+                if (g.told != nullptr) InterlockedAdd(g.told[3u], 1u);
+            }
+            if (dot(sum, sum) > .01) normal = normalize(sum);
+        }
+    }
+    s.x = withNormal(s.x, normal, (g.mode & 1u) != 0u ? 0u : liftFor(off / pixel));
     if (of->follows == 0u) return;
     const float2 to = (hit.uv - of->range.xy) / cell - a;
     const float turn = 1.0 / (b.x * c.y - b.y * c.x);

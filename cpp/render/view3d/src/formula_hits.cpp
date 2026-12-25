@@ -185,7 +185,6 @@ void FormulaHits::upload(const CpuContext& c, U slot) const {
 
 void FormulaHits::record(RecordContext& c, Pass pass, std::span<gpu::Pipeline* const> pipelines) const {
   const Work w = work(c.frame, c.nodes.front()->params[2].u);
-  if (w.asked.empty() && pass != Clear && pass != Told) return;
   const U lists = std::max<U>(1, U(std::min<std::size_t>(w.asked.size(), kLists))), room = tiles_of(c.width, c.height);
   if (pass == Clear) {
     c.list.fill(c.pass, 0, Bytes(lists + told_lists()) * kHead * sizeof(U), 0);
@@ -197,6 +196,7 @@ void FormulaHits::record(RecordContext& c, Pass pass, std::span<gpu::Pipeline* c
   }
   auto* e = c.open();
   if (!e) return;
+  if (w.asked.empty()) return e->end();  // every formula of the frame's keeps its corners' normals
   const auto address = [&](U use) { return e->address(c.uses[use][0]); };
   const auto handle = [&](U use) { return e->handle(c.uses[use][0]); };
   const FrameData& f = data_of(c.frame);

@@ -675,6 +675,33 @@ TEST(ExprEvaluator, EachBuiltinPresetTakesTheGroupItsSettingNames) {
   }
 }
 
+// So does the line of any other kind that the registry gives "tape" alone; a line that names something else is left.
+TEST(ExprEvaluator, AnotherKindWhoseLineIsTheTapeFollowsTheSetting) {
+  Registry r = with_expr();
+  std::string e;
+  for (const char* id : {"t.asks", "t.asks.not"}) {
+    NodeKind k = *r.kind("t.grade");
+    k.id = id;
+    ASSERT_TRUE(r.add_kind(std::move(k), &e)) << e;
+    for (const char* group : {"tape", "kernel"}) ASSERT_TRUE(r.add_implementation({id, std::string("asks.") + group, {kApple, kVulkan}, {}, group}, &e)) << e;
+    for (DeviceClass c : {kApple, kVulkan})
+      ASSERT_TRUE(std::string_view(id) == "t.asks" ? r.prefer(id, c, {"tape"}, &e) : r.prefer(id, c, {"tape", "kernel"}, &e)) << e;
+  }
+  for (const char* n : {"preview", "master-1080p", "master-4k"}) {
+    const auto p = builtin_preset(n, *r.freeze());
+    ASSERT_TRUE(p);
+    const bool kernel = p->settings->expr_evaluator == S::ExprEvaluator::Kernel;
+    EXPECT_EQ(kernel, std::string_view(n) != "preview");
+    for (const auto& l : p->class_preferences) {
+      if (l->node == "t.asks") EXPECT_EQ(l->implementations, std::vector<std::string>{kernel ? "kernel" : "tape"}) << n;
+      if (l->node == "t.asks.not") EXPECT_EQ(l->implementations, (std::vector<std::string>{"tape", "kernel"})) << n;
+    }
+    // And where the two disagree it is refused, whichever kind it is.
+    EXPECT_EQ(resolve(*p, r, kVulkan, &e).has_value(), !kernel) << n;
+    if (kernel) EXPECT_NE(e.find("'t.asks.not'"), std::string::npos) << e;
+  }
+}
+
 // "shared" keeps its own rule, the first group that needs nothing: where that is not the group its setting names, it
 // does not resolve, and says so.
 TEST(ExprEvaluator, SharedArrivesAtItsSettingsGroupByItsOwnRuleOrIsRefused) {

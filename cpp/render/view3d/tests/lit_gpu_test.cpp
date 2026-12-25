@@ -240,13 +240,13 @@ double share(U at, U lamp) { return double((at * (37 + 10 * lamp) + 101 * lamp) 
 const std::array<std::tuple<const char*, Scene, Case>, 14> kCases{{{"opaque", {.back = true}, {}},
                                                                   {"hills", {.hills = true}, {.width = 250, .height = 141}},
                                                                   {"cut", {.hills = true, .camera = .3f}, {.dispatch_ns = 300'000}},
-                                                                  {"formula", {.formula = true}, {}},
-                                                                  {"images", {.formula = true, .images = true}, {}},
-                                                                  {"margin, images", {.formula = true, .images = true}, {.margin = 16}},
+                                                                  {"formula", {.formula = true, .sampled = true}, {}},
+                                                                  {"images", {.formula = true, .sampled = true, .images = true}, {}},
+                                                                  {"margin, images", {.formula = true, .sampled = true, .images = true}, {.margin = 16}},
                                                                   {"glass", {.translucent = true, .hills = true}, {.width = 200, .height = 112}},
                                                                   {"margin", {.back = true, .fov = .5f}, {.margin = 48}},
                                                                   {"margin, hills, cut", {.hills = true, .camera = .3f}, {.width = 131, .height = 61, .dispatch_ns = 300'000, .margin = 21}},
-                                                                  {"margin, formula", {.formula = true}, {.margin = 16}},
+                                                                  {"margin, formula", {.formula = true, .sampled = true}, {.margin = 16}},
                                                                   {"margin, glass left out, another step's light",
                                                                    {.translucent = true, .hills = true, .steps = 4, .lamp_goes = true}, {.margin = 32, .step = 1, .light = 3}},
                                                                   {"air", {.hills = true, .air = true}, {}},
@@ -361,6 +361,41 @@ TEST(LitGpu, APanelFarOffIsASun) {
     // where a hill sees it flat; a box that has none before the camera shows the rest of the light.
     EXPECT_LT(apart, (scene.hills || scene.formula || scene.translucent ? .1 : .02) * light);
     EXPECT_GT(light, 100.);
+  }
+  EXPECT_TRUE(tk::noErrors(*dev));
+}
+
+// What is shaded of a ring given as a formula, and the images on it, are the formula's and not the triangles': coarse or fine,
+// they say only where it is seen.
+TEST(LitGpu, AFormulaIsShadedAsItIsAndNotAsItsTrianglesAre) {
+  PLD_GPU_OPEN(dev, tk::options());
+  if (dev->deviceClass() != gpu::DeviceClass::VulkanCore) GTEST_SKIP() << "registered for VulkanCore alone";
+  const Meshes meshes;
+  Reader read(*dev);
+  for (const bool images : {false, true}) {
+    const Case ask{.width = 800, .height = 450};
+    std::vector<Pixel> want, got[2];
+    const auto draw = [&](bool sampled, U finer, std::vector<Pixel>& out) {
+      ASSERT_NO_FATAL_FAILURE(read(describe(meshes, {.empty = true, .formula = true, .sampled = sampled, .finer = finer, .images = images}, ask.width, ask.height), meshes, ask, out));
+    };
+    draw(true, 4, want), draw(true, 1, got[0]), draw(false, 1, got[1]);
+    if (HasFatalFailure()) return;
+    double apart[2]{}, light = 0;
+    U compared = 0;
+    for (std::size_t i = 0; i < want.size(); ++i) {
+      bool whole = true;  // not where the triangles make another outline
+      for (const auto* p : {&want[i], &got[0][i], &got[1][i]})
+        for (U j = 0; j < 4; ++j) whole &= p->count == 1 && p->surface[j] > 0;
+      if (!whole) continue;
+      ++compared;
+      for (U c = 0; c < 7; ++c) {
+        light += want[i].samples[0][c];
+        for (int k = 0; k < 2; ++k) apart[k] += std::abs(got[k][i].samples[0][c] - want[i].samples[0][c]);
+      }
+    }
+    std::printf("[lit] a coarse ring%s: %u pixels, %.4f of the light off by its corners, %.4f moved onto it\n", images ? " with images" : "", compared, apart[0] / light, apart[1] / light);
+    EXPECT_GT(compared, 20'000u);
+    EXPECT_LT(apart[1], apart[0] / 3);
   }
   EXPECT_TRUE(tk::noErrors(*dev));
 }

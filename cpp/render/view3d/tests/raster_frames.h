@@ -158,6 +158,8 @@ struct Scene {
   bool overlay = false, translucent = false, empty = false, hills = false;
   bool back = false;     // a lit surface with two sides, seen from behind
   bool formula = false;  // three rings, two of them the same surface in two places
+  bool sampled = false;  // these read samples: no hit on them is moved (surfaces.h)
+  U finer = 1;           // so many times their samples, along each way
   bool glass = false;    // lit transparent things through the opaque ones, and before them two that no light is asked for
   float camera = 0;  // where the camera is on its way
   U steps = 1;
@@ -243,7 +245,7 @@ inline std::shared_ptr<const scene::FrameDescription> describe(const Meshes& mes
     for (const auto& [x, y, time, samples] : {std::tuple{-1.9f, -1.6f, .4f, 24u}, {2.2f, 1.4f, 1.9f, 33u}, {.4f, 1.7f, .4f, 24u}}) {
       scene::Draw3 d;
       d.kind = scene::Draw3::Kind::Kernel;
-      d.kernel = {meshes.ring, meshes.ring_outputs, 1, {}, samples, 17, {0, 1, 0, 1}};
+      d.kernel = {scene.sampled ? meshes.sampled_ring : meshes.ring, scene.sampled ? meshes.sampled_outputs : meshes.ring_outputs, 1, {}, (samples - 1) * scene.finer + 1, 16 * scene.finer + 1, {0, 1, 0, 1}};
       for (U k = 0; k < scene.steps; ++k) d.kernel.params.push_back(time + .1f * float(k));
       d.model = {scene::Mat4{1, 0, 0, 0, 0, .8f, .6f, 0, 0, -.6f, .8f, 0, x, y, 1.5f, 1}};
       d.domain = schema::RadiometricDomain::SceneReferred;
@@ -320,6 +322,7 @@ struct Ask {
   enum class Cards { Paths, Pictures, PicturesUnordered } cards = Cards::Paths;  // the last: each pixel puts them in order
   const char* shutter = "shutter.lookup";  // the member of engine.shutter that the preset names
   std::function<Answer(const ProductRequest&)> store = [](const ProductRequest&) { return Answer::Keep; };
+  bool kernels = false;  // formulas are answered for by kernels of their own, as the masters have it
 };
 
 /// The linear plane without what its rows hold past the even width, which is unspecified.
@@ -367,7 +370,7 @@ struct Frame {
 inline void preset_of(const gpu::Device& d, const RegistrySnapshot& reg, const Ask& ask,
                       const std::vector<std::pair<std::string, A>>& extra, std::optional<ResolvedPreset>& out,
                       std::shared_ptr<const schema::PresetSettingsT>* settings = nullptr) {
-  auto p = builtin_preset("preview", reg);
+  auto p = builtin_preset(ask.kernels ? "master-1080p" : "preview", reg);
   ASSERT_TRUE(p);
   p->settings->output_width = ask.width;
   p->settings->output_height = ask.height;

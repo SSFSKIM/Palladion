@@ -3,7 +3,10 @@
 // structure key.
 #include <gtest/gtest.h>
 
+#include <array>
 #include <bit>
+#include <functional>
+#include <memory>
 #include <set>
 
 #include "palladion/eval/expr_ops.h"
@@ -219,6 +222,26 @@ TEST(Lowering, ConstantOnlyEditKeepsTheStructure) {
   // that makes two constants one (or one two) keeps the structure.
   EXPECT_EQ(a.structure, c.structure);
   EXPECT_EQ(c.constants.size(), a.constants.size());
+}
+
+// Samples read along the surface leave it to the normals at its corners; read at a time, or at a place that neither u nor v
+// moves, they are numbers as others are.
+TEST(Lowering, SlopesAreMeantButAlongSamples) {
+  auto table = std::make_shared<pe::SampledTable>();
+  table->domain_min = 0, table->domain_max = 1, table->dims = 1, table->values = {0, 1, 4};
+  const auto meant = [&](const std::function<pe::Builder::E(pe::Builder&)>& height) {
+    pe::Builder b;
+    const auto u = b.param(0), v = b.param(1), z = height(b);
+    const std::array<std::uint32_t, 3> out{u.id, v.id, z.id};
+    std::string error;
+    const auto l = lower(b.graph, out, 2, error);
+    EXPECT_TRUE(l) << error;
+    return l && slopes_are_meant(*l);
+  };
+  EXPECT_TRUE(meant([](pe::Builder& b) { return pe::sin(b.param(0) * b.param(1) + b.time()); }));
+  EXPECT_TRUE(meant([&](pe::Builder& b) { return b.param(0) * b.sampled(table, 0, b.time()); }));
+  EXPECT_FALSE(meant([&](pe::Builder& b) { return b.sampled(table, 0, b.param(0)); }));
+  EXPECT_FALSE(meant([&](pe::Builder& b) { return b.sampled(table, 0, b.time() * pe::cos(b.param(1))); }));
 }
 
 TEST(Lowering, RefusesWhatThePrepassCannotRun) {
