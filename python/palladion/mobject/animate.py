@@ -1219,6 +1219,9 @@ class _View:
 
         lo = [edge(d) for d in range(3)]
         hi = [edge(d + 3) for d in range(3)]
+        own = self._real._room_box() if c else None  # what fills a room of its own, by where the chain has taken it
+        if own is not None:
+            lo, hi = ([Lin.of(fold(node.read_world(5 * d, captured=c) * v[d] + node.read_world(12 + d, captured=c))) for d in range(3)] for v in own)
         for op in ops:
             if op[0] in _ENDS:
                 raise _after_ends(self)

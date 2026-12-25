@@ -686,6 +686,13 @@ class WorldMap(Layer):
         return ([max(float(x.min()) + x0, -w / 2), max(float(y.min()) + y0, -h / 2), 0.0],
                 [min(float(x.max()) + x0, w / 2), min(float(y.max()) + y0, h / 2), 0.0])
 
+    def _room_box(self):
+        return self._base_box("points")
+
+    def _placed_local_groups(self, anchors: bool) -> list:
+        """The room it fills, with the map where it was moved to."""
+        return self._member_groups(self._earth, super()._placed_local_groups(anchors))
+
     def _frozen(self) -> Layer:
         """A copy of it: the map as it stands, as drawings that are on no map any more. A second map is another `P.WorldMap`."""
         parts = [m for p in self._earth._submobjects for m in ([p] if isinstance(p, MapPath) else p)]

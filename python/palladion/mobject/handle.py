@@ -520,6 +520,11 @@ class Mobject(Placement, StyleMixin, EffectsMixin):
         """An owner's members' nodes are its node's children: they come with it."""
         return False
 
+    def _room_box(self):
+        """The box (lo, hi) in its own coordinates of an object that an edit under `.animate` may size otherwise than by its node's
+        transform (a map, whose view opens it), as the edits made so far have it; None of every other."""
+        return None
+
     def _base_box(self, which: str):
         """`(lo, hi)`, two 3-lists of numbers in this handle's own coordinates (where its
         points are), that placement reads take in place of its points (`which`: "anchor"

@@ -57,4 +57,4 @@
 # 62: a fill or a stroke by a shader: ShaderPoint.Paint, a PaintUse of a Shader.
 # 63: an outline whose points go through one formula of numbers they bring (MappedPath).
 version = 63
-fingerprint = "0"
+fingerprint = "b687c77fec4e5e8364cbe808ad32663d20e1e671a99f50ad7a5d73c6854b925d"

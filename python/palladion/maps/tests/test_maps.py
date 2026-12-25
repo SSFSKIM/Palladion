@@ -176,3 +176,13 @@ def test_a_town_has_its_everyday_name_in_korean() -> None:
     said = {n: atlas.town_called(atlas.town(n), "ko") for n in ("Seoul", "Busan", "Tokyo", "Osaka", "Paris", "Beijing")}
     assert said["Seoul"] == "서울" and said["Busan"] == "부산" and said["Osaka"] == "오사카" and said["Paris"] == "파리"
     assert atlas.town_called(atlas.town("Seoul"), "en") == "Seoul"
+
+
+def test_a_map_is_moved_as_any_object_while_it_opens() -> None:
+    scene, earth = P.Scene(), P.Globe(radius=2.9, look_at="Korea").shift(2.2 * P.RIGHT)
+    assert np.allclose(earth.get_center(), (2.2, 0, 0), atol=1e-2) and earth.width == pytest.approx(5.8, abs=.01)
+    scene.add(earth)
+    scene.play(earth.animate.set(projection="natural earth").move_to(P.ORIGIN))
+    assert np.allclose(earth.get_center(), 0, atol=1e-2) and earth.width == pytest.approx(13.2, abs=.1)
+    scene.play(earth.animate.set(projection="globe", look_at="Brazil").scale(.5).to_corner(P.UL))
+    assert np.allclose(earth.get_corner(P.UL), (-P.config.frame_width / 2 + .5, P.config.frame_height / 2 - .5, 0), atol=.02)
