@@ -305,7 +305,7 @@ TEST_F(Traced, ADenseSurfaceIsOverClusters) {
   EXPECT_EQ(count("cluster_templates"), 5u);
   EXPECT_EQ(count("cluster_rays"), 7u);
   EXPECT_EQ(count(kRefitted) + count(kRebuilt) + count("sheet_rays"), 0u);
-  ASSERT_NO_FATAL_FAILURE(ask(frame({dense_ring(8, .2f, true), dense_ring(1, .1f, false, false, 323, 401)})));
+  ASSERT_NO_FATAL_FAILURE(ask(frame({dense_ring(8, .2f, true), dense_ring(1, .1f, false, false, 331, 401)})));
   EXPECT_EQ(count("cluster_templates"), 0u);
   EXPECT_EQ(count("cluster_rays"), 14u);
   ASSERT_NO_FATAL_FAILURE(ask(frame({dense_ring(8, .2f, false, true)})));

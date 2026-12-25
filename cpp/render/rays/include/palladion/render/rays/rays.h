@@ -194,8 +194,9 @@ inline constexpr std::size_t kTogether = 32u << 20;
 /// From how many cells on a formula surface is refitted from a flat grid of its own. A smaller one builds as fast.
 inline constexpr std::uint32_t kSheetFrom = 4096;
 
-/// From how many cells on one is over clusters, where the graph's registry has them.
-inline constexpr std::uint32_t kDenseFrom = 1u << 16;
+/// From how many cells on one is over clusters, where the graph's registry has them. An L4 makes one of this size as fast as it
+/// refits it, in half the memory; one of half the size takes .19 ms in place of .16.
+inline constexpr std::uint32_t kDenseFrom = 1u << 17;
 /// Whether a part is such a one. Not with an image that light goes through by: the kernels that look there find the place on
 /// the surface by the triangle's number among all of its, and a cluster numbers its own.
 bool dense(const Casters&, const Casters::Part&);

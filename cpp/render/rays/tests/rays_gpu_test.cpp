@@ -178,14 +178,14 @@ TEST(SceneRaysGpu, RaysMeetADenseSurfaceAsTheyMeetItsTriangles) {
     ASSERT_NO_FATAL_FAILURE(expect_the_scene(w, d, "dense"));
     // What the holes are: whole tiles of 8 x 4 cells, the first among them, and parts of others.
     const auto& s = w.ask->streams.at(1);
-    const auto l = exprnodes::streams_layout(323, 211, steps);
+    const auto l = exprnodes::streams_layout(643, 211, steps);
     std::map<U, U> tiles;  // by how many of their points are missing
     for (U y = 0; y + 4 < 211; y += 4)
-      for (U x = 0; x + 8 < 323; x += 8) {
+      for (U x = 0; x + 8 < 643; x += 8) {
         U none = 0;
         for (U k = 0; k < 45; ++k) {
           U flags;
-          std::memcpy(&flags, s.data() + l.flags_offset(0) / 4 + (y + k / 9) * 323 + x + k % 9, 4);
+          std::memcpy(&flags, s.data() + l.flags_offset(0) / 4 + (y + k / 9) * 643 + x + k % 9, 4);
           none += flags >> 2 & 1;
         }
         if (!x && !y) EXPECT_EQ(none, 45u);
