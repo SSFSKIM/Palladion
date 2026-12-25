@@ -22,6 +22,21 @@ def lattice(w, h, s, kind='free', seed=1):
     F = Delaunay(P).simplices; a = x2(P[F[:, 1]] - P[F[:, 0]], P[F[:, 2]] - P[F[:, 0]]); F = np.where((a < 0)[:, None], F[:, [0, 2, 1]], F); return P, F[np.abs(a) > 1e-6 * s * s]
 
 
+def within(p, rim):
+    """Which of the points p lie inside the closed line rim."""
+    a, b = rim, np.roll(rim, -1, 0); n = np.zeros(len(p), bool)
+    for i in range(len(a)): c = (a[i, 1] > p[:, 1]) != (b[i, 1] > p[:, 1]); n ^= c & (p[:, 0] < (b[i, 0] - a[i, 0]) * (p[:, 1] - a[i, 1]) / (b[i, 1] - a[i, 1] + 1e-300) + a[i, 0])
+    return n
+def panel(rim, s, seed=1):
+    """A flat piece of any outline: rim's points stay, first and in order; even triangles inside without a lattice's directions."""
+    from scipy.spatial import cKDTree
+    lo, hi = rim.min(0), rim.max(0); P = lattice(*(hi - lo), s, 'even')[0] + lo; near = cKDTree(rim); P = P + np.random.default_rng(seed).uniform(-.3, .3, P.shape) * s; P = P[within(P, rim)]; P = P[near.query(P)[0] > .62 * s]; m = len(rim); P = np.concatenate([rim, P])
+    def faces(P): F = Delaunay(P).simplices; a = x2(P[F[:, 1]] - P[F[:, 0]], P[F[:, 2]] - P[F[:, 0]]); F = np.where((a < 0)[:, None], F[:, [0, 2, 1]], F); F = F[np.abs(a) > 1e-3 * s * s]; return F[within(P[F].mean(1), rim)]
+    for _ in range(12):
+        F = faces(P); c = P[F].mean(1); a = np.abs(x2(P[F[:, 1]] - P[F[:, 0]], P[F[:, 2]] - P[F[:, 0]])); W = np.bincount(F.ravel(), np.repeat(a, 3), len(P)); Q = np.stack([np.bincount(F.ravel(), np.repeat(c[:, k] * a, 3), len(P)) for k in (0, 1)], 1); P[m:] = (Q / W[:, None])[m:]
+    F = faces(P); e = set(map(tuple, edges(F)[0])); lost = [i for i in range(m) if tuple(sorted((i, (i + 1) % m))) not in e]; assert not lost, f'the outline is broken at {rim[lost][:4]}'; assert len(np.unique(F)) == len(P); return P, F
+
+
 def cut(P, F, inside):
     k = inside(P[F].mean(1)); F = F[k]; u, i = np.unique(F, return_inverse=True); return P[u], i.reshape(-1, 3)
 

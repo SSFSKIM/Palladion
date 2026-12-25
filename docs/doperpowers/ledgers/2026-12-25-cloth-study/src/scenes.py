@@ -18,4 +18,7 @@ def scene(name, s, kind='free', **o):
         W, H = 2 * np.pi * (R + .012), .46; P0, F0 = mesh.lattice(W, H, s, 'grid'); nx = np.unique(np.round(P0[:, 0], 9)).size; col = np.arange(len(P0)) % nx; keep = col < nx - 1; ix = np.where(keep, np.cumsum(keep) - 1, 0); ix[~keep] = ix[np.where(~keep)[0] - (nx - 1)]
         a = P0[:, 0] / (R + .012); X = np.stack([P0[:, 1] - H / 2, (R + .012) * np.cos(a), (R + .012) * np.sin(a) + 1], 1)[keep]; ends = np.where(X[:, 0] < 1e-6 - H / 2)[0]; hold = X[ends] - (0, 0, 1)      # held above the elbow, at its own distance from the arm; the cuff is free
         F = ix[F0]; P = P0; r = dict(fabric='cotton', held=(ends, np.arange(len(ends))), bodies=[(hold, np.zeros((0, 3), int), lambda t: bent(hold, t)), (A, B, lambda t: bent(A, t))], corners=(P0, F0), pattern_of=np.where(keep)[0], fold=(1,) if name == 'crushed' else ()); v = dict(eye=(.25, -1.25, 1.3), at=(.03, 0, 1.08), fov=30, reach=.5, line=.03, color=(.32, .42, .62)); r.update(o); return P0, F, X, r, v
+    elif name == 'shirt':                     # the figure of the candle shot
+        from figure import Figure, shirt
+        g = Figure(); C, CF, F, X, of = shirt(g, s); r = dict(fabric=(.13, 2000, 1800, 90, 1.4e-5, 1.1e-5), bodies=[(q[0], f, g.pose(k)) for k, (q, f) in enumerate(g.parts)], corners=(C, CF), pattern_of=of, fold=((0, 1),), t0=g.first); v = dict(eye=(1.1, -2.1, 1.35), at=(.03, -.1, .98), fov=26, reach=.8, line=.05, color=(.66, .58, .46), other=(.62, .45, .36)); r.update(o); return C, F, X, r, v
     r.update(o); return P, F, X, r, v

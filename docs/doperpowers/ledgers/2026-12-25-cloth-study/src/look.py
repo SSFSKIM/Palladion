@@ -4,12 +4,12 @@ from sim import Run
 from scenes import scene
 from view import View, sheet, film
 from through import count
-name, s, T = sys.argv[1], float(sys.argv[2]), float(sys.argv[3]); every = int(sys.argv[4]) if len(sys.argv) > 4 else 6; o = {k: eval(v) for k, v in (a.split('=') for a in sys.argv[5:])}; tag = o.pop('tag', name); size = o.pop('size', (640, 360)); clip = o.pop('clip', False); lead = o.pop('lead', 0.); budget = o.pop('budget', 1e9); thru = o.pop('through', False)
-P, F, X, r, v = scene(name, s, **o); R = Run(P, F, X, t0=-lead, **r); B = r.get('bodies', []); V = View(R.c, F, P if len(P) == len(X) else P[r['pattern_of']], [(b[0], b[1]) for b in B], size=size, **v); pics = []; keep = []; at = []; card = 0.; t0 = time.time(); n = round((T + lead) * R.fps)
+name, s, T = sys.argv[1], float(sys.argv[2]), float(sys.argv[3]); every = int(sys.argv[4]) if len(sys.argv) > 4 else 6; o = {k: eval(v) for k, v in (a.split('=') for a in sys.argv[5:])}; tag = o.pop('tag', name); size = o.pop('size', (640, 360)); clip = o.pop('clip', False); lead = o.pop('lead', 0.); shown = o.pop('shown', 0.); budget = o.pop('budget', 1e9); thru = o.pop('through', False)
+P, F, X, r, v = scene(name, s, **o); r.setdefault('t0', -lead); lead = -r['t0']; R = Run(P, F, X, **r); B = r.get('bodies', []); V = View(R.c, F, P if len(P) == len(X) else P[r['pattern_of']], [(b[0], b[1]) for b in B], size=size, **v); pics = []; keep = []; at = []; card = 0.; t0 = time.time(); n = round((T + lead) * R.fps)
 for i in range(n):
     if time.time() - t0 > budget: print(f'stopped at {R.t:.2f} s of film by the clock', flush=True); break
     g = R.step(); card += g
-    if R.t < -1e-6: continue
+    if R.t < shown - 1e-6: continue
     if clip or (i + 1) % every == 0:
         x, w = R.read(); q = V.frame(x, [b[2](R.t) for b in B]); pics.append(q); keep.append(x); at.append(R.t)
         if (i + 1) % every == 0:
