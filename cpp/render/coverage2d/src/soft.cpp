@@ -21,7 +21,8 @@
 #include "palladion/scene/compose.h"
 #include "palladion/scene/encoder.h"
 #include "palladion/scene/hashes.h"
-#include "maps.h"
+#include "palladion/render/coverage2d/maps.h"
+#include "palladion/scene/rest.h"
 #include "path_input.h"
 
 namespace palladion::render::coverage2d {
@@ -256,6 +257,12 @@ std::optional<Box> content_box(const scene::PictureContent& content, const CpuRe
       const double out = .5 * double(d.stroke->width) * widest * std::max(miter, d.stroke->cap == schema::LineCap::Square ? 1.4142136 : 1.);
       b = widened(b, out, out);
     }
+    if (d.edge) {
+      double most = d.edge->places.empty() ? 1 : 0;
+      for (const auto& p : d.edge->places) most = std::max(most, p.softness);
+      const double out = .5 * std::max(d.edge->softness, 0.) * most * std::sqrt(std::fabs(m[0] * m[3] - m[1] * m[2]));
+      b = widened(b, out, out);
+    }
     join(all, b);
   }
   if (all && !std::ranges::all_of(*all, [](double v) { return std::isfinite(v); })) throw std::invalid_argument("coverage2d: a blurred content without bounds");
@@ -394,14 +401,30 @@ std::shared_ptr<const scene::FrameDescription> cells_frame(const CellsJob& job, 
       d.geometry = {scene::GeometryRef::Kind::Generated, scene::path32_hash(outline->verbs, outline->points), outline};
       d.placement = {1, 0, 0, -1, double(d.transform[4]), double(d.transform[5])};
       d.fill_rule = schema::FillRule::NonZero;
-      if (d.gradient) {  // whose place is before the draw's transform
+      // What a paint's place goes to lies before the draw's transform.
+      const auto carried = [&](const Affine2d& place) {
+        return after({1, 0, 0, -1, 0, 0}, after({double(d.transform[0]), double(d.transform[1]), double(d.transform[2]), double(d.transform[3]), 0, 0}, place));
+      };
+      if (d.rest) d.rest = scene::make_rest(d.rest->net, d.rest->corners, carried(d.rest->place));
+      if (d.form) {  // of which the net holds the pictures alone
+        scene::FormUse f = *d.form;
+        f.place = carried(f.place);
+        if (!d.rest) f.strokes_place = carried(f.strokes_place);
+        d.form = scene::make_form_use(std::move(f));
+      } else if (d.rest) {  // its place alone is carried
+      } else if (d.field) {
+        scene::FieldUse f = *d.field;
+        f.place = carried(f.place), f.grain_place = carried(f.grain_place);
+        d.field = scene::make_field(std::move(f));
+      } else if (d.gradient) {
         auto g = std::make_shared<scene::Gradient>(*d.gradient);
-        g->place = after({1, 0, 0, -1, 0, 0}, after({double(d.transform[0]), double(d.transform[1]), double(d.transform[2]), double(d.transform[3]), 0, 0}, g->place));
+        g->place = carried(g->place);
+        if (g->grain.strength > 0) g->grain.place = carried(g->grain.place), g->grain = scene::make_grain(g->grain);
         d.gradient = std::move(g);
       }
-      if (d.picture) {
+      else if (d.picture) {
         auto u = std::make_shared<scene::PictureUse>(*d.picture);
-        u->place = after({1, 0, 0, -1, 0, 0}, after({double(d.transform[0]), double(d.transform[1]), double(d.transform[2]), double(d.transform[3]), 0, 0}, u->place));
+        u->place = carried(u->place);
         d.picture = std::move(u);
       }
       d.stroke.reset();
@@ -553,12 +576,13 @@ Paint paint_layer(const scene::Draw2& d, std::shared_ptr<const LayerView> layer,
 }
 
 Paint paint_picture(const scene::Draw2& d, const Affine2d& px, int width, int height, const CpuResources& resources,
-                    SoftStore& store, std::vector<PlacedPicture>& pictures, bool points, std::shared_ptr<const LayerView> layer) {
+                    SoftStore& store, std::vector<PlacedPicture>& pictures, bool points, const PlacedNet* net,
+                    std::shared_ptr<const LayerView> layer) {
   in_range(d);
   if (d.blend > schema::BlendMode::MAX) throw std::invalid_argument("coverage2d: an unknown blend mode");
   if (!d.picture || d.paint != scene::PaintKind::Picture) throw std::invalid_argument("coverage2d: a picture's draw without one");
   const scene::PictureUse& use = *d.picture;
-  if (!use.soft) return paint_image(d, px, width, height, resources, store.images(), pictures);
+  if (!use.soft) return paint_image(d, px, width, height, resources, store.images(), pictures, net);
   const scene::SoftPicture& soft = *use.soft;
   const float a = d.color[3] * d.opacity;
   Paint p{{0, 0, 0, a}, d.entity, uint32_t(d.blend) << 4 | PAINT_PICTURE};
@@ -590,14 +614,16 @@ Paint paint_picture(const scene::Draw2& d, const Affine2d& px, int width, int he
   const double wide = widths(ax, ay, cx, cy)[0];
   const bool even = std::max(sx, sy) <= kUneven * std::min(sx, sy) && sx > 0 && sy > 0;
   // To 2^-20, so that no rounding of a map asks for a picture that nothing is seen of.
-  const double share = even ? std::round(std::clamp((wide - kKeptFrom) / (kKeptAlone - kKeptFrom), 0., 1.) * 0x1p20) * 0x1p-20 : 0;
+  // At rest there are no pixels of the output's own to draw it on.
+  if (net && !(sx > 0 && sy > 0)) throw std::invalid_argument("coverage2d: a picture without a blur, at rest, is not drawn yet");
+  const double share = net ? 1 : even ? std::round(std::clamp((wide - kKeptFrom) / (kKeptAlone - kKeptFrom), 0., 1.) * 0x1p20) * 0x1p-20 : 0;
   const bool colour = !soft.alpha, linear = colour && soft.light == schema::Interpolation::Linear;
   p.what |= (colour ? PICTURE_COLOUR : 0) | (use.inverse ? PICTURE_INVERSE : 0);
   w[PICTURE_SHARE] = real(share);
   p.what |= share < 1 ? PICTURE_OWN : 0;
   w[PICTURE_READS] = 1;
   for (size_t k = 0; k < 3; ++k) p.color[k] = use.tinted ? d.color[k] * a : a;
-  const Box frame{0, 0, double(width), double(height)};
+  const Box frame = net ? net->box : Box{0, 0, double(width), double(height)};
   Box reach{INFINITY, INFINITY, -INFINITY, -INFINITY};
   const auto shows = [&](const Box& b) { reach = {std::min(reach[0], b[0]), std::min(reach[1], b[1]), std::max(reach[2], b[2]), std::max(reach[3], b[3])}; };
 
@@ -691,7 +717,8 @@ Paint paint_picture(const scene::Draw2& d, const Affine2d& px, int width, int he
     }
   }
   if (!at.kept && !at.narrow) return everywhere();
-  at.reach = {int(std::clamp(std::floor(reach[0]), 0., frame[2])), int(std::clamp(std::floor(reach[1]), 0., frame[3])),
+  if (net) at.reach = {0, 0, width, height};
+  else at.reach = {int(std::clamp(std::floor(reach[0]), 0., frame[2])), int(std::clamp(std::floor(reach[1]), 0., frame[3])),
               int(std::clamp(std::ceil(reach[2]), 0., frame[2])), int(std::clamp(std::ceil(reach[3]), 0., frame[3]))};
   if (!use.inverse && (at.reach[0] >= at.reach[2] || at.reach[1] >= at.reach[3])) return nothing();
   if (points) p.what |= PICTURE_POINTS;
@@ -706,27 +733,27 @@ std::vector<DrawnPicture> pictures_of(const scene::FrameDescription& frame, size
   std::vector<DrawnPicture> out;
   if (!frame.view || !frame.overlay.at(step)) return out;
   const scene::OverlayStep& s = *frame.overlay[step];
-  std::vector<PlacedPicture> one;
+  Placed one;
   size_t group = 0;
   uint32_t hidden = 0;  // draws before this one lie in a group that lets nothing through
   for (size_t at = 0; at < s.draws.size(); ++at) {
     const auto& d = s.draws[at];
     for (; group < s.groups.size() && s.groups[group].first <= at; ++group)
       if (s.groups[group].opacity == 0) hidden = std::max(hidden, s.groups[group].last);
-    if (!d->picture || at < hidden || !scene::composed_shows(*d, s.header) || (layers && layers->of(*d))) continue;
-    one.clear();
+    if (!scene::needs_pictures(*d) || at < hidden || !scene::composed_shows(*d, s.header) || (layers && layers->of(*d))) continue;
+    one = {};
     try {
-      paint_picture(*d, to_pixels(*d, s.header, float(width) / frame.view->frame_size[0], width, height), width, height, resources, store, one, s.over_scene);
+      paint_draw(*d, to_pixels(*d, s.header, float(width) / frame.view->frame_size[0], width, height), width, height, resources, store, one, s.over_scene);
     } catch (const std::exception&) {  // who draws it says why
       continue;
     }
-    for (PlacedPicture& p : one) out.push_back({d->entity, std::move(p)});
+    for (PlacedPicture& p : one.pictures) out.push_back({d->entity, std::move(p)});
   }
   return out;
 }
 
-scene::Path32 whole_path(const PlacedPicture& picture) {
-  const auto [x0, y0, x1, y1] = std::array{float(picture.reach[0]), float(picture.reach[1]), float(picture.reach[2]), float(picture.reach[3])};
+scene::Path32 whole_path(const std::array<int, 4>& reach) {
+  const auto [x0, y0, x1, y1] = std::array{float(reach[0]), float(reach[1]), float(reach[2]), float(reach[3])};
   scene::Path32 p;
   p.verbs = {uint8_t(curve::Verb::Move), uint8_t(curve::Verb::Line), uint8_t(curve::Verb::Line), uint8_t(curve::Verb::Line), uint8_t(curve::Verb::Close)};
   p.points = {{x0, y0}, {x1, y0}, {x1, y1}, {x0, y1}};

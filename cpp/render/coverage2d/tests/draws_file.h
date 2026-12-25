@@ -39,7 +39,7 @@ struct Reader {
 inline schema::BlendMode blend(Reader& r) {
   using B = schema::BlendMode;
   return r.one_of<B>({{"normal", B::Normal}, {"plus", B::Plus}, {"multiply", B::Multiply}, {"screen", B::Screen},
-                      {"darken", B::Darken}, {"lighten", B::Lighten}, {"overlay", B::Overlay}, {"soft-light", B::SoftLight}});
+                      {"darken", B::Darken}, {"lighten", B::Lighten}, {"overlay", B::Overlay}, {"soft-light", B::SoftLight}, {"atop", B::Atop}});
 }
 
 inline scene::GeometryRef path(Reader& r) {

@@ -17,6 +17,7 @@
 // beside the job's first frames: at 4K on an M2 Pro a picture takes about 30 ms and a session 9.
 #import <Foundation/Foundation.h>
 
+#include "loop_parts.h"
 #include "mux.h"
 #include "palladion/gpu/gpu.h"
 #include "palladion/gpu/import.h"
@@ -39,7 +40,6 @@
 #include <functional>
 #include <cstdio>
 #include <mutex>
-#include <numeric>
 #include <span>
 #include <thread>
 #include <utility>
@@ -268,7 +268,7 @@ public:
             session_ = nullptr;
             return failed("VTCompressionSessionCreate (HEVC, hardware)", s);
         }
-        const ColourTags& tags = videoTags(f.output);
+        const ColourTags tags = videoTags(f);
         primaries_ = CVColorPrimariesGetStringForIntegerCodePoint(tags.primaries);
         transfer_ = CVTransferFunctionGetStringForIntegerCodePoint(tags.transfer);
         matrix_ = CVYCbCrMatrixGetStringForIntegerCodePoint(tags.matrix);
@@ -354,8 +354,10 @@ public:
         if (CVReturn r = CVPixelBufferCreateWithIOSurface(kCFAllocatorDefault, memory, nullptr, buffer.out());
             r != kCVReturnSuccess)
             return failed("CVPixelBufferCreateWithIOSurface", r);
-        const CFStringRef sits = videoTags(format_.output).chromaLocation == 2 ? kCVImageBufferChromaLocation_TopLeft
-                                                                               : kCVImageBufferChromaLocation_Center;
+        const uint8_t place = videoTags(format_).chromaLocation;
+        const CFStringRef sits = place == 0   ? kCVImageBufferChromaLocation_Left
+                                 : place == 2 ? kCVImageBufferChromaLocation_TopLeft
+                                              : kCVImageBufferChromaLocation_Center;
         const std::pair<CFStringRef, CFTypeRef> tags[] = {
             {kCVImageBufferColorPrimariesKey, primaries_},
             {kCVImageBufferTransferFunctionKey, transfer_},
@@ -447,6 +449,10 @@ public:
         std::unique_lock l(m_);
         opened_.wait(l, [&] { return open_; });
         return failure_;
+    }
+    bool ready() const override {
+        std::lock_guard l(m_);
+        return open_;
     }
     std::string refused() const override {
         std::lock_guard l(m_);
@@ -575,8 +581,8 @@ private:
 class VtLoopSink final : public LoopEncoderSink {
 public:
     VtLoopSink(std::shared_ptr<VtLoopEncoder> e, const LoopEncoderSinkOptions& o)
-        : encoder_(std::move(e)), shared_(o.file != nullptr), segment_(o.segment), parts_(o.parts), tap_(o.bytes),
-          written_(o.written), partEnd_(parts_.empty() ? UINT32_MAX : parts_[0]),
+        : encoder_(std::move(e)), shared_(o.file != nullptr), segment_(o.segment), parts_(o.parts, o.growing), tap_(o.bytes),
+          written_(o.written),
           repeats_([this](const HevcAccessUnit& u) { return putOut(u); }) {}
     ~VtLoopSink() override { finish(); }
 
@@ -628,8 +634,8 @@ public:
             else if (encoder_->slots[size_t(o.surface)].surface->state() != gpu::SurfaceState::ConsumerHeld)
                 failure_ = "position " + std::to_string(o.position) +
                            " came with a surface its frame did not write (does its graph have an engine.out.surface root?)";
-            else if (!parts_.empty() && o.count > total_ - next_)
-                failure_ = "position " + std::to_string(o.position) + " runs past the last part's end, " + std::to_string(total_);
+            else if (const auto all = parts_.frames(); all && o.count > *all - next_)
+                failure_ = "position " + std::to_string(o.position) + " runs past the last part's end, " + std::to_string(*all);
             next_ += o.count;
             if (finishing_ || !failure_.empty()) why = "refused";
         }
@@ -640,15 +646,14 @@ public:
         uint32_t taken = 0;  // of the run, the pictures the encoder took
         for (uint32_t at = 0, count = 0; why.empty() && at < o.count; at += count) {
             const uint32_t first = o.position + at;
-            const bool cut = first == partEnd_;
-            if (cut) partEnd_ += parts_[++part_];
-            count = std::min({o.count - at, most, partEnd_ - first});
+            const auto [end, cut] = parts_.of(first);
+            count = std::min({o.count - at, most, end - first});
             if (at && !roomToQueue()) break;
             const bool key = !submitted_ || cut || first - key_ >= encoder_->interval || first + count - last_ > kReach;
             // Every one after the first is asked for. The session counts to its interval from its own last key frame, and
             // it may place one early (VTCompressionProperties.h, MaxKeyFrameInterval), at a scene's cut say.
             const bool force = key && submitted_;
-            const Queued q{index, count, at + count == o.count, first + count == partEnd_, key};
+            const Queued q{index, count, at + count == o.count, first + count == end, key};
             // The source draws every position of a time in which something may change, also where nothing does.
             if (!at && !key && encoder_->repeats() && shows(o)) {
                 hold(q);
@@ -751,6 +756,7 @@ public:
         std::lock_guard l(m_);
         return stats_;
     }
+    void addPart(uint32_t frames) override { parts_.add(frames); }
 
 private:
     struct Queued {
@@ -975,8 +981,7 @@ private:
     std::shared_ptr<LoopFile> file_;  // fixed from start(), as the options below; null: `bytes` alone
     const bool shared_;
     const uint32_t segment_;
-    const std::vector<uint32_t> parts_;
-    const uint32_t total_ = std::accumulate(parts_.begin(), parts_.end(), 0u);
+    LoopParts parts_;
     const std::function<void(uint32_t, std::span<const uint8_t>)> tap_;
     const std::function<void(uint32_t)> written_;
     mutable std::mutex m_;
@@ -991,7 +996,6 @@ private:
     uint32_t key_ = 0, last_ = 0;
     uint64_t shownKey_ = 0;  // the last picture's, as its commit gave them; the committer's own, as the next
     std::shared_ptr<const render::loop::RowHashes> shownRows_;
-    uint32_t part_ = 0, partEnd_;  // the committer's own: the part it is in, and the first frame after it
     uint32_t writing_ = 0;         // the collecting thread's own: the part it is in
     HevcRepeats repeats_;  // the collecting thread's
     uint64_t released_ = 0;
@@ -1013,7 +1017,7 @@ std::string streamSettings(const LoopEncoderOptions& o) {
     char quality[32];
     std::snprintf(quality, sizeof quality, "%.17g", qualityOf(o));
     return std::string("loop/2 videotoolbox ") + build + " hevc speed quality " + quality + " key " +
-           std::to_string(keyInterval(o)) + (o.format.bits == 10 ? " main10" : "") + outputSettings(o.format) + (o.repeats ? " repeats" : " every");
+           std::to_string(keyInterval(o)) + (o.format.bits == 10 ? " main10 left" : "") + outputSettings(o.format) + (o.repeats ? " repeats" : " every");
 }
 
 std::shared_ptr<LoopEncoderHost> createLoopEncoderHost(gpu::Device& d, std::string* error) {

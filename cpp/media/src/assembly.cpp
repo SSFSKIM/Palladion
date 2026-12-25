@@ -332,7 +332,7 @@ bool assemble(const AssemblyRequest& q, std::string* error) {
         return !ec || fail(error, "renaming the video to " + out.string() + ": " + ec.message());
     };
     if (!matroska)
-        return writeMp4({.chunks = q.chunks, .frames = q.frames, .rate = q.rate, .output_transform = q.output_transform, .sound = q.sound, .soundSamples = q.soundSamples,
+        return writeMp4({.chunks = q.chunks, .frames = q.frames, .rate = q.rate, .output_transform = q.output_transform, .bits = q.bits, .sound = q.sound, .soundSamples = q.soundSamples,
                          .output = file.path.string(), .head = head.path.string(), .ffmpeg = q.ffmpeg}, error) && finish();
     if (!sameParameters(q, error)) return false;
     {

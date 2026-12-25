@@ -136,8 +136,22 @@ bool needs_lengths(const PathOpsPrep& ops) {
 
 using SourceSpline = PathOpsPrep::SourceSpline;
 
+/// `part`, made from `source`, is as near the curve as `source` is.
+void as_complete_as(const EvaluatedPath& source, EvaluatedPath& part) {
+  part.complete = source.complete;
+  part.refusal = source.refusal;
+  part.loose = source.loose;
+}
+/// A part with no line of a curve that is drawn is nothing to draw, and that is what it should be.
+void settle_empty(const EvaluatedPath& source, EvaluatedPath& part) {
+  if (source.drawable() && !source.loose.nothing && !part.joined()) part.complete = true;
+}
+
 std::shared_ptr<const SourceSpline> spline_of(const PathOpsPrep& ops, const EvaluatedPath& source) {
-  auto out = std::make_shared<SourceSpline>(SourceSpline{curve::Spline::of(path_d(source)), {}});
+  auto out = std::make_shared<SourceSpline>(SourceSpline{
+      curve::Spline::of(path_d(source),
+                        source.pieces ? std::span<const std::uint32_t>(*source.pieces) : std::span<const std::uint32_t>()),
+      {}});
   if (out->spline.size() && needs_lengths(ops)) out->lengths.emplace(out->spline);
   return out;
 }
@@ -155,8 +169,7 @@ std::shared_ptr<const EvaluatedPath> compute(const PathOpsPrep& ops, const Evalu
   b = std::max(a, std::clamp(b, 0.0, 1.0));
   const bool recount = ops.dash && ops.manim && ops.dash_length > 0;  // the count is the source's
   if (ops.dash && ops.manim && !recount && ops.manim_dash.count == 0) return out;  // no dashes: likewise
-  out->complete = source.complete;
-  out->refusal = source.refusal;
+  as_complete_as(source, *out);
   if (!ops.dash && a <= 0 && b >= 1) {  // curve::trim's whole range: the path itself
     out->verbs = source.verbs;
     out->points = source.points;
@@ -207,10 +220,12 @@ std::shared_ptr<const EvaluatedPath> compute(const PathOpsPrep& ops, const Evalu
     curve::PathD drawn;
     curve::draw_dashes(spline, dashes, span ? &*span : nullptr, drawn);
     take(*out, std::move(drawn));
+    settle_empty(source, *out);
   } catch (const std::length_error&) {
     out->verbs.clear();
     out->points.clear();
     out->complete = false;
+    out->refusal = EvaluatedPath::Refusal::Dashes;
   }
   return out;
 }
@@ -237,6 +252,7 @@ std::shared_ptr<const EvaluatedPath> apply_path_ops(const PathOpsPrep& ops,
     // source realized anew is compared by its bits.
     if (c.result && same_bits(c.a, a) && same_bits(c.b, b) && same_bits(c.offset, offset) &&
         (c.source == shared || (c.source->verbs == source.verbs && same_bits(c.source->points, source.points) &&
+                                c.source->pieces == source.pieces &&
                                 same_bits(c.source->widths, source.widths) &&
                                 c.source->complete == source.complete)))
       return c.result;
@@ -267,8 +283,52 @@ double curve_param(double s, double t_min, double t_max) {
 
 namespace {
 
+/// A sampling's vertices, one a verb: the point a verb ends at, and the control points before it.
+class Vertices {
+ public:
+  explicit Vertices(const EvaluatedPath& path) : path_(path) {
+    if (path.points.size() == 2 * path.verbs.size()) return;  // chords alone
+    at_.reserve(path.verbs.size());
+    std::size_t end = 0;
+    for (std::uint8_t v : path.verbs) at_.push_back((end += v == std::uint8_t(S::PathVerb::CubicTo) ? 6 : 2) - 2);
+  }
+  const double* operator()(std::ptrdiff_t k) const {
+    return path_.points.data() + (at_.empty() ? std::size_t(2 * k) : at_[std::size_t(k)]);
+  }
+  bool curved(std::ptrdiff_t k) const { return path_.verbs[std::size_t(k)] == std::uint8_t(S::PathVerb::CubicTo); }
+  /// The point at share t of the cubic that ends at vertex k, and its derivative there.
+  std::array<std::array<double, 2>, 2> knot(std::ptrdiff_t k, double t) const {
+    const double *p = (*this)(k - 1), *q = (*this)(k) - 4, u = 1 - t;
+    std::array<std::array<double, 2>, 2> out;
+    for (int j = 0; j < 2; ++j) {
+      const double a = p[j], b = q[j], c = q[2 + j], d = q[4 + j];
+      out[0][j] = u * u * u * a + 3 * u * u * t * b + 3 * u * t * t * c + t * t * t * d;
+      out[1][j] = 3 * (u * u * (b - a) + 2 * u * t * (c - b) + t * t * (d - c));
+    }
+    return out;
+  }
+  /// The part of it from share a to share b: four points.
+  std::array<double, 8> part(std::ptrdiff_t k, double a, double b) const {
+    const double *p = (*this)(k - 1), *q = (*this)(k) - 4;
+    const auto at = [&](int i, int j) { return i == 0 ? p[j] : q[2 * (i - 1) + j]; };
+    const auto mix = [](double x, double y, double t) { return t == 0 ? x : t == 1 ? y : x + (y - x) * t; };
+    const auto blossom = [&](int j, double t0, double t1, double t2) {
+      const double x = mix(at(0, j), at(1, j), t0), y = mix(at(1, j), at(2, j), t0), z = mix(at(2, j), at(3, j), t0);
+      return mix(mix(x, y, t1), mix(y, z, t1), t2);
+    };
+    std::array<double, 8> out;
+    for (int j = 0; j < 2; ++j)
+      out[j] = blossom(j, a, a, a), out[2 + j] = blossom(j, a, a, b), out[4 + j] = blossom(j, a, b, b), out[6 + j] = blossom(j, b, b, b);
+    return out;
+  }
+
+ private:
+  const EvaluatedPath& path_;
+  std::vector<std::size_t> at_;
+};
+
 /// Where one end of a curve's visible part lies on its sampling (apply_curve_ops): at vertex
-/// `vertex`, or, `inside`, at `point` on the chord from vertex - 1 to vertex, `along` of the way.
+/// `vertex`, or, `inside`, at `point` on the chord or cubic from vertex - 1 to vertex, `along` of the way.
 /// A vertex index of -1 or of the vertex count is before the first or past the last vertex.
 struct CurveEnd {
   std::ptrdiff_t vertex = 0;
@@ -287,17 +347,43 @@ struct CurveCut {
   bool single = false;
 };
 
-CurveCut cut_ends(const EvaluatedPath& path, const std::vector<double>& params, bool descending, double ta,
-                  double tb, const CurveContext& context) {
+CurveCut cut_ends(const EvaluatedPath& path, const Vertices& vertex, const std::vector<double>& params, bool descending,
+                  double ta, double tb, const CurveContext& context) {
   const std::ptrdiff_t n = std::ptrdiff_t(params.size());
   auto run_start = [&](std::ptrdiff_t k) { return path.verbs[std::size_t(k)] == std::uint8_t(S::PathVerb::MoveTo); };
   // The parameters in the range's own direction ascend along the vertices.
   auto before = [descending](double x, double y) { return descending ? y < x : x < y; };
-  // The chord's point nearest the curve's at t (the chord from vertex k - 1 to k).
+  // The chord's, or the cubic's, point nearest the curve's at t (from vertex k - 1 to k).
   auto on_chord = [&](std::ptrdiff_t k, double t) {
     CurveEnd e{k, true, {}, 0};
-    const double* a = &path.points[std::size_t(2 * (k - 1))];
-    const double* b = &path.points[std::size_t(2 * k)];
+    if (vertex.curved(k)) {
+      const double t0 = params[std::size_t(k - 1)], t1 = params[std::size_t(k)];
+      e.along = std::clamp((t - t0) / (t1 - t0), 0.0, 1.0);
+      // On a steep run the two are as near as the tolerance, but not at the same share: from that one,
+      // Newton's steps to the foot of the perpendicular, each as far as it comes nearer (beside a cusp the
+      // slope is next to nothing, and a whole step goes anywhere).
+      const std::array<double, 2> q = context.at(t);
+      if (std::isfinite(q[0]) && std::isfinite(q[1])) {
+        const auto gap = [&](double along) {
+          const auto at = vertex.knot(k, along)[0];
+          return std::hypot(q[0] - at[0], q[1] - at[1]);
+        };
+        double nearest = gap(e.along), step = 1;
+        for (int i = 0; i < 8 && std::abs(step) > 1e-12; ++i) {
+          const auto [at, slope] = vertex.knot(k, e.along);
+          const double l2 = slope[0] * slope[0] + slope[1] * slope[1];
+          if (!(l2 > 0)) break;
+          step = std::clamp(e.along + ((q[0] - at[0]) * slope[0] + (q[1] - at[1]) * slope[1]) / l2, 0.0, 1.0) - e.along;
+          double off = gap(e.along + step);
+          for (int h = 0; h < 12 && !(off < nearest); ++h) off = gap(e.along + (step *= 0.5));
+          if (!(off < nearest)) break;
+          e.along += step, nearest = off;
+        }
+      }
+      e.point = vertex.knot(k, e.along)[0];
+      return e;
+    }
+    const double *a = vertex(k - 1), *b = vertex(k);
     const double dx = b[0] - a[0], dy = b[1] - a[1], l2 = dx * dx + dy * dy;
     const std::array<double, 2> q = context.at(t);
     if (std::isfinite(q[0]) && std::isfinite(q[1])) {
@@ -332,17 +418,21 @@ CurveCut cut_ends(const EvaluatedPath& path, const std::vector<double>& params, 
 }
 
 /// The undashed visible part (apply_curve_ops' contract).
-std::shared_ptr<const EvaluatedPath> undashed_cut(const EvaluatedPath& path, const CurveCut& cut) {
+std::shared_ptr<const EvaluatedPath> undashed_cut(const EvaluatedPath& path, const Vertices& vertex, const CurveCut& cut) {
   auto out = std::make_shared<EvaluatedPath>();
-  out->complete = path.complete;
-  out->refusal = path.refusal;
+  as_complete_as(path, *out);
   auto put = [&](S::PathVerb verb, const double* xy) {
     const double x = xy[0], y = xy[1];  // read first: `xy` may point into out->points
     out->verbs.push_back(std::uint8_t(verb));
     out->points.push_back(x);
     out->points.push_back(y);
   };
-  auto vertex = [&](std::ptrdiff_t k) { return &path.points[std::size_t(2 * k)]; };
+  // The cubic that ends at vertex k, from its share a to its share b.
+  auto cubic = [&](std::ptrdiff_t k, double a, double b) {
+    const auto part = vertex.part(k, a, b);
+    out->verbs.push_back(std::uint8_t(S::PathVerb::CubicTo));
+    out->points.insert(out->points.end(), part.begin() + 2, part.end());
+  };
   if (cut.single) {  // a subpath of coincident points, as a path's trim gives at equal ends
     put(S::PathVerb::MoveTo, vertex(cut.from.vertex));
     put(S::PathVerb::LineTo, vertex(cut.from.vertex));
@@ -360,24 +450,29 @@ std::shared_ptr<const EvaluatedPath> undashed_cut(const EvaluatedPath& path, con
     const auto verb = S::PathVerb(path.verbs[std::size_t(k)]);
     // A start on a piece's last vertex leaves that piece one point: written twice, as equal ends are.
     if (verb == S::PathVerb::MoveTo && out->verbs.size() == 1) put(S::PathVerb::LineTo, &out->points[0]);
-    put(verb, vertex(k));
+    if (verb == S::PathVerb::CubicTo) cubic(k, cut.from.inside && k == first ? cut.from.along : 0, 1);
+    else put(verb, vertex(k));
   }
-  if (cut.to.inside) put(S::PathVerb::LineTo, cut.to.point.data());
+  const bool one = cut.from.inside && cut.from.vertex == cut.to.vertex;
+  if (cut.to.inside && vertex.curved(cut.to.vertex) && !(one && cut.from.along == cut.to.along))
+    cubic(cut.to.vertex, one ? cut.from.along : 0, cut.to.along);
+  else if (cut.to.inside)
+    put(S::PathVerb::LineTo, cut.to.point.data());
   // An end on a piece's first vertex leaves that piece one point: likewise.
   if (out->verbs.back() == std::uint8_t(S::PathVerb::MoveTo))
     put(S::PathVerb::LineTo, &out->points[out->points.size() - 2]);
   return out;
 }
 
-/// An end as a position on the sampling's spline, whose curves are its chords in order: the
+/// An end as a position on the sampling's spline, whose curves are its chords and cubics in order: the
 /// chord ending at vertex k is curve (the chords up to k) - 1. A start on a vertex is the start
 /// of the chord after it, else the end of the one before; an end the reverse.
 curve::CurvePos spline_pos(const EvaluatedPath& path, const CurveEnd& e, bool start) {
   const auto& v = path.verbs;
   const std::ptrdiff_t n = std::ptrdiff_t(v.size());
-  auto line = [&](std::ptrdiff_t k) { return k > 0 && k < n && v[std::size_t(k)] == std::uint8_t(S::PathVerb::LineTo); };
+  auto line = [&](std::ptrdiff_t k) { return k > 0 && k < n && v[std::size_t(k)] != std::uint8_t(S::PathVerb::MoveTo); };
   auto chord = [&](std::ptrdiff_t k) {  // the curve index of the chord ending at vertex k
-    return std::uint32_t(std::count(v.begin() + 1, v.begin() + k + 1, std::uint8_t(S::PathVerb::LineTo)) - 1);
+    return std::uint32_t(k - std::count(v.begin() + 1, v.begin() + k + 1, std::uint8_t(S::PathVerb::MoveTo)) - 1);
   };
   if (e.inside) return {chord(e.vertex), e.along};
   const std::ptrdiff_t k = e.vertex;
@@ -420,6 +515,8 @@ std::shared_ptr<const EvaluatedPath> apply_curve_ops(const PathOpsPrep& ops, con
   const bool descending = sampling.t_max < sampling.t_min;
   if (empty) {
     result = std::make_shared<EvaluatedPath>();
+  } else if (!path.complete && !path.joined() && ta != tb) {
+    result = sampling.path;  // no part of it is a line either
   } else if ((!path.complete && !ops.dash) || (sampling.params->empty() && ta == tb)) {
     // The visible range sampled anew (5.5); at equal ends, or on a range of one parameter whose
     // sampling holds no point, the curve's single point there, written twice.
@@ -433,9 +530,9 @@ std::shared_ptr<const EvaluatedPath> apply_curve_ops(const PathOpsPrep& ops, con
     if (in_gap || ta == tb) {
       auto q = context.at(in_gap ? (descending ? *edge : edge[-1]) : ta);
       if (in_gap && !(std::isfinite(q[0]) && std::isfinite(q[1])) && !sampling.params->empty()) {
-        const auto cut = cut_ends(path, *sampling.params, descending, ta, tb, context);
-        const auto k = std::size_t(cut.from.vertex);
-        q = {path.points[2 * k], path.points[2 * k + 1]};
+        const Vertices vertex(path);
+        const double* v = vertex(cut_ends(path, vertex, *sampling.params, descending, ta, tb, context).from.vertex);
+        q = {v[0], v[1]};
       }
       if (std::isfinite(q[0]) && std::isfinite(q[1])) {
         out->verbs = {std::uint8_t(S::PathVerb::MoveTo), std::uint8_t(S::PathVerb::LineTo)};
@@ -444,13 +541,17 @@ std::shared_ptr<const EvaluatedPath> apply_curve_ops(const PathOpsPrep& ops, con
     } else {
       *out = context.sample(ta, tb);
     }
-    result = std::move(out);
-  } else if (sampling.params->empty()) {  // no point to cut: the sampling as it is (every point not finite)
+    // A part that does not resolve either is cut from the whole curve's line, below: a reveal then
+    // uncovers the line that stays when it is over, not one that differs in every frame.
+    if (out->complete) result = std::move(out);
+  }
+  if (!result && sampling.params->empty()) {  // no point to cut: the sampling as it is (every point not finite)
     result = sampling.path;
-  } else {
-    const CurveCut cut = cut_ends(path, *sampling.params, descending, ta, tb, context);
+  } else if (!result) {
+    const Vertices vertex(path);
+    const CurveCut cut = cut_ends(path, vertex, *sampling.params, descending, ta, tb, context);
     if (!ops.dash) {
-      result = undashed_cut(path, cut);
+      result = undashed_cut(path, vertex, cut);
     } else {
       if (!spline) spline = spline_of(ops, path);
       const curve::CurvePos from = spline_pos(path, cut.from, true);
@@ -458,6 +559,11 @@ std::shared_ptr<const EvaluatedPath> apply_curve_ops(const PathOpsPrep& ops, con
       if (to < from) to = from;  // two ends inside one chord whose nearest points cross
       const curve::Span span{from, to};
       result = compute(ops, path, spline, sa, sb, offset, &span);
+      if (!result->complete && ta == tb) {  // one point shows nothing of how the curve runs
+        auto point = std::make_shared<EvaluatedPath>(*result);
+        point->complete = true, point->loose = {};
+        result = std::move(point);
+      }
     }
   }
   if (ops.cache) {
@@ -600,6 +706,32 @@ curve::PathD raised_to_cubics(const curve::PathD& path, const Closes& closes) {
   return out;
 }
 
+/// `start`'s pieces for the verbs a warp gives it: the line a close drew is a segment there, a curve by itself.
+std::shared_ptr<const std::vector<std::uint32_t>> warped_pieces(const EvaluatedPath& start,
+                                                                const std::vector<std::uint8_t>& warped) {
+  if (!start.pieces) return nullptr;
+  const auto is = [&](std::size_t k, curve::Verb v) { return k < warped.size() && warped[k] == std::uint8_t(v); };
+  auto out = std::make_shared<std::vector<std::uint32_t>>();
+  std::size_t at = 0, cut = 0;
+  std::uint32_t left = 0;
+  bool open = false;  // as curve::warp has it: a close of no open subpath is dropped
+  for (std::uint8_t v : start.verbs) {
+    const bool close = curve::Verb(v) == curve::Verb::Close;
+    if (close && !open) continue;
+    open = !close;
+    if (curve::Verb(v) == curve::Verb::Move) continue;
+    while (is(at, curve::Verb::Move)) ++at;
+    if (close) {
+      if (is(at, curve::Verb::Cubic)) out->push_back(1), ++at;
+      if (is(at, curve::Verb::Close)) ++at;
+      continue;
+    }
+    if (left == 0) out->push_back(left = (*start.pieces)[cut++]);
+    --left, ++at;
+  }
+  return out;
+}
+
 }  // namespace
 
 EvaluatedPath apply_warp(const EvaluatedPath& start, const Mat4& m, const WarpMap& map, bool smooth_handles) {
@@ -621,8 +753,9 @@ EvaluatedPath apply_warp(const EvaluatedPath& start, const Mat4& m, const WarpMa
   constexpr double kTau = 0x1p-20;   // σ2 / σ1 above this: F0's inverse
   constexpr double kTiny = 0x1p-200;  // σ1 below this: no displacement comes back
   EvaluatedPath out;
-  out.complete = start.complete;
-  out.refusal = start.refusal;
+  as_complete_as(start, out);
+  // The map may stretch what lies between the points by any factor.
+  if (!start.complete && !start.loose.nothing) out.loose.bound = std::numeric_limits<double>::infinity();
   curve::PathD in = path_d(start);
   if (finite && s2 > kTau * s1) {
     for (std::size_t k = 0; k + 1 < in.points.size(); k += 2) {
@@ -638,6 +771,7 @@ EvaluatedPath apply_warp(const EvaluatedPath& start, const Mat4& m, const WarpMa
       warped.points[k + 1] = (a * y - b * x) / det;
     }
     take(out, std::move(warped));
+    out.pieces = warped_pieces(start, out.verbs);
     return out;
   }
   (void)curve::Spline::of(in);  // the path's own checks, as curve::warp makes them
@@ -648,6 +782,7 @@ EvaluatedPath apply_warp(const EvaluatedPath& start, const Mat4& m, const WarpMa
     curve::PathD q = raised_to_cubics(
         in, [](double sx, double sy, double cx, double cy) { return warp_close(sx, cx) && warp_close(sy, cy); });
     take(out, std::move(q));
+    out.pieces = warped_pieces(start, out.verbs);
     return out;
   }
   // The close test where curve::warp takes it, on the embedded points, so the verbs agree.
@@ -662,6 +797,7 @@ EvaluatedPath apply_warp(const EvaluatedPath& start, const Mat4& m, const WarpMa
   }
   const curve::PathD warped = curve::warp(emb, map, smooth_handles);
   take(out, std::move(q));
+  out.pieces = warped_pieces(start, out.verbs);
   if (warped.verbs != out.verbs || warped.points.size() != out.points.size()) return out;  // not reached
   // G = A⁺ of rank 1, v1 u1ᵀ / σ1, as Âᵀ (Â Âᵀ − r² I) / ((1 − r²) σ1) with Â = A / σ1 and
   // r = σ2 / σ1 ≤ τ: the projection onto A's larger singular direction, taken back. Â's entries are

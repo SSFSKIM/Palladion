@@ -69,8 +69,10 @@ void encode_element(scene::Encoder& e, const PortDecl& port, const Input& in, co
 ir::Hash hash_node(const Node& n, const std::vector<Node>& nodes, std::vector<std::uint8_t>* tap) {
   scene::Encoder e(kNodeDomain, tap);
   e.u64(n.kind->id.size()).raw(n.kind->id.data(), n.kind->id.size());
-  e.u64(n.params.size());
-  for (std::size_t k = 0; k < n.params.size(); ++k) encode_value(e, n.kind->params[k], n.params[k]);
+  const auto& declared = n.kind->params;
+  e.u64(std::uint64_t(std::count_if(declared.begin(), declared.end(), [](const ParamDecl& d) { return !d.derived; })));
+  for (std::size_t k = 0; k < n.params.size(); ++k)
+    if (!declared[k].derived) encode_value(e, declared[k], n.params[k]);
   e.u64(n.inputs.size());
   for (std::size_t p = 0; p < n.inputs.size(); ++p) {
     const PortDecl& port = n.kind->inputs[p];
@@ -141,7 +143,7 @@ bool converts(Conversion c, Domain in, Domain out) {
     case Conversion::Ingest: return false;  // reads data only
     case Conversion::View3d: return in == Domain::SceneLinear && out == Domain::BackdropTriple;
     case Conversion::Composite:
-      return (in == Domain::BackdropTriple || in == Domain::SrgbEncoded) && out == Domain::DisplayLinear;
+      return (in == Domain::BackdropTriple || in == Domain::SrgbEncoded || in == Domain::DisplayLinear) && out == Domain::DisplayLinear;
     case Conversion::OutputEncode: return in == Domain::DisplayLinear && out == Domain::SrgbEncoded;
     case Conversion::RenderToTexture:
       return (in == Domain::SrgbEncoded || in == Domain::DisplayLinear) && out == Domain::Data;

@@ -308,3 +308,44 @@ def test_a_member_under_an_owner_collapsed_before_the_spring_is_refused(by) -> N
         with pytest.raises(NotImplementedError, match=r"SpringTo at .* moves .* inside Owned box, collapsed to a "
                                                       r"scale of 0 before it"):
             scene.to_wire()
+
+
+VALUES = {"placed": lambda x, v: x.shift((v, 0, 0)), "turned": lambda x, v: x.rotate(v, about_point=(2, 0, 0))}
+
+
+@pytest.mark.parametrize("follow", VALUES)
+def test_an_object_that_follows_a_value_springs_as_a_group_and_goes_on_with_the_value(follow, pld_ir, tmp_path) -> None:
+    """Held to numbers: what the value does after the spring is added to where the spring brought the centre."""
+    def film(live):
+        k = ValueTracker(.7)
+        x = VALUES[follow](Triangle(key="x"), k.value if live else .7)
+        scene = Scene(fps=20)
+        scene.add(k, x)
+        scene.play(SpringTo(VGroup(x), TARGET, **SPRING))
+        scene.wait(.2)
+        if live:
+            scene.play(k.animate.set_value(1.5), run_time=.2)
+        scene.wait(.1)
+        ev = golden.Evaluated(pld_ir, scene, tmp_path)
+        return [np.asarray(ev.points("x", f))[:, :2] for f in range(len(ev.frames))]
+
+    live, still = film(True), film(False)
+    for a, b in zip(live[:20], still[:20], strict=True):
+        np.testing.assert_allclose(a, b, atol=1e-6)
+    from_, to = (VALUES[follow](Triangle(), v).get_center()[:2] for v in (.7, 1.5))
+    ends = [(p.min(0) + p.max(0)) / 2 for p in (live[-1], still[-1])]
+    if follow == "placed":
+        np.testing.assert_allclose(ends[0] - ends[1], to - from_, atol=1e-6)
+    assert np.abs(ends[1] - np.array(TARGET)).max() < .05
+
+
+@pytest.mark.parametrize("follow", VALUES)
+def test_a_lone_spring_of_an_object_whose_place_follows_a_value_names_the_group(follow) -> None:
+    k = ValueTracker(.7)
+    x = VALUES[follow](Triangle(), k.value)
+    scene = Scene()
+    scene.add(k, x)
+    scene.play(SpringTo(x, TARGET, **SPRING))
+    with pytest.raises(NotImplementedError, match=r"(?s)SpringTo of <Triangle.*test_spring\.py.*follows a value.*"
+                                                  r"SpringTo\(VGroup\(x\), target\)"):
+        scene.to_wire()

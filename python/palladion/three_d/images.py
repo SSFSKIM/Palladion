@@ -12,10 +12,9 @@ from palladion.core import PaintUse
 from palladion.core.nodes import SURFACE_MAPS, SurfaceMap
 from palladion.expr import call_site
 from palladion.ir.diagnostics import DiagnosticError
+from palladion.mobject.frame import is_live
 from palladion.mobject.values import fold
 from palladion.paint.images import ImagePaint
-
-from .placing import is_live
 
 
 def _refuse(message: str, fix: str):
@@ -112,6 +111,11 @@ def worn(node, kind: str):
     """The `ImagePaint` that `node` was given as its `kind`; a model's own answers None."""
     on = _map(node, kind)
     return None if on is None else on.paint.node.__dict__.get("_from")
+
+
+def shines_by_image(node) -> bool:
+    """Whether an image says where it sends out light itself."""
+    return _map(node, "emission") is not None
 
 
 def shone(node, name: str):

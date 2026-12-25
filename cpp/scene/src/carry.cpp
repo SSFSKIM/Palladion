@@ -34,7 +34,17 @@ bool allowed_under_group(const eval::NodePrep& p) {
     case S::NodeKind::ImagePaint:
     case S::NodeKind::Shader:
     case S::NodeKind::ShaderValue:
+    case S::NodeKind::FieldPaint:
+    case S::NodeKind::FieldSet:
+    case S::NodeKind::Form:
+    case S::NodeKind::FormLamp:
+    case S::NodeKind::FormPaint:
+    case S::NodeKind::FormLight:
+    case S::NodeKind::RestMesh:
+    case S::NodeKind::Edge:
+    case S::NodeKind::EdgePlace:
     case S::NodeKind::Table:
+    case S::NodeKind::SampledField:
     case S::NodeKind::FlexContainer:
     case S::NodeKind::GridContainer:
       return p.embedding == S::Embedding::Screen;
@@ -63,6 +73,7 @@ Carry carry_of(const EvalImpl& e, const OpenOptions& options) {
   c.off = OpenCounts::Carry::On;
   if (options.every_step_varies) off(OpenCounts::Carry::EveryStep, "every step is treated as varying (D5's oracle mode)");
   if (options.carry_off) off(OpenCounts::Carry::Switched, "turned off by OpenOptions::carry_off");
+  if (!e.layers.empty()) off(OpenCounts::Carry::Layers, "node " + std::to_string(e.layers[0].node) + " stands before the camera in ways of its own");
   for (std::uint32_t i = 0; i < count; ++i)
     if (c.under[i] && !allowed_under_group(e.nodes[i]))
       off(OpenCounts::Carry::KindUnderGroup,
@@ -79,12 +90,14 @@ Carry carry_of(const EvalImpl& e, const OpenOptions& options) {
     const std::string at = "read " + std::to_string(r) + " (of node " + std::to_string(x.node) + ")";
     const bool test_unknown = options.unknown_read >= 0 && std::uint32_t(options.unknown_read) == r;
     const bool known = !test_unknown && (x.channel == C::Property || x.channel == C::World ||
-                                         x.channel == C::AnchorBox || x.channel == C::PointsBox);
+                                         x.channel == C::AnchorBox || x.channel == C::PointsBox || x.channel == C::Seen || x.channel == C::PlaceIn);
     if (!known) {
       off(OpenCounts::Carry::UnknownChannel, at + ": a channel N1 has no rule for");
       continue;
     }
-    if (x.channel == C::Property || x.node >= count) continue;
+    // A Seen read takes the group's own world, which is always exact, and a node's own properties; a PlaceIn read what
+    // lies below the group.
+    if (x.channel == C::Property || x.channel == C::Seen || x.channel == C::PlaceIn || x.node >= count) continue;
     const bool box = x.channel != C::World;
     if (box && above[x.node]) {
       off(OpenCounts::Carry::BoxAboveGroup, at + ": a box read of a node that holds the view group");
@@ -102,7 +115,7 @@ Carry carry_of(const EvalImpl& e, const OpenOptions& options) {
   // no read node has a parent whose world is not exact).
   for (std::uint32_t i = 0; i < count; ++i) {
     const eval::NodePrep& p = e.nodes[i];
-    if (!c.under[i] || !(p.curve || p.clipped_curve || p.lattice)) continue;
+    if (!c.under[i] || !(p.samples_curve() || p.clipped_curve || p.lattice)) continue;
     for (std::int32_t m = std::int32_t(i); m >= 0 && std::uint32_t(m) != c.group && !c.read_node[std::size_t(m)];
          m = e.nodes[std::size_t(m)].parent)
       c.read_node[std::size_t(m)] = 1;
@@ -124,6 +137,7 @@ const char* carry_name(OpenCounts::Carry c) {
     case OpenCounts::Carry::BoxAboveGroup: return "box_above_group";
     case OpenCounts::Carry::KindUnderGroup: return "kind_under_group";
     case OpenCounts::Carry::UnknownChannel: return "unknown_channel";
+    case OpenCounts::Carry::Layers: return "layers";
   }
   return "unknown";
 }

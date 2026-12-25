@@ -85,6 +85,10 @@ requirements and never relaxes a plan.
     encoders' surfaces. `PALLADION_GPU_ADAPTER` picks its device
     by a part of the name; Mesa's CPU driver is taken only so (`llvmpipe`, with
     `VK_DRIVER_FILES=$PALLADION_LAVAPIPE_ICD`).
+  - `PALLADION_MARKS=1`, for a hung GPU on Vulkan (`cpp/gpu`; Metal ignores it): as the stall watchdog
+    ends the process it first prints, for each submission outstanding on the device, the dispatch, draw,
+    copy or fill the device had not finished and its neighbours. Each of them then writes a timestamp, so
+    set it for a diagnosis, never for a timed run. `cpp/gpu/src/watchdog.h` (`marksAsked`) says more.
 - Release `ctest` runs with `PALLADION_SELF_CHECK=1` (the test preset sets it; debug and
   sanitizer builds have it always): every snapshot is checked in full where it is produced,
   and every canonical encoding the frame key's plan writes is compared with the reflective
@@ -104,6 +108,9 @@ requirements and never relaxes a plan.
     that one test on Apple, with the reason in a comment.
   Build directories are `build/<preset>/`.
 - Test: `tools/env ctest --preset release` and `tools/env python3 -m pytest -q -n auto`.
+  - Of the frame loop's model (`pld_loop_model_test`) that searches a share. `PALLADION_LOOP_MODEL_WHOLE=1` before `ctest`
+    is the whole search, half an hour of a processor: the hosted check sets it, and a change to `cpp/render/loop`'s core or
+    model runs it before it is handed on.
   - `-n` runs pytest on pytest-xdist's workers, as `unit` does. A shared machine's `test_workers`
     (`ci/hosts.toml`) is how many `-n auto` starts there, in a gate node and through `tools/on`. Each worker gets a daemon runtime
     directory of its own (the root `conftest.py`), so a test that reaches the default daemon shares
@@ -401,6 +408,9 @@ landing is admitted on.
 2. Before landing:
    - merge `main` into the branch and push;
    - get a clean milestone review;
+   - run `tools/gate run landing-frames` and read its two reports: which frames of its set changed since the landing on `main`,
+     and whether towards the exact picture. A change that no row declares is traced first
+     (`python3 tests/landing/frames.py --before REF|CHECKOUT --after REF|CHECKOUT SCENE` compares any two trees);
    - with a clean worktree at the pushed head, run `tools/gate run premerge --post`. It
      sets the commit statuses `premerge (mac)`, `premerge (l4)` and `premerge (cross)`
      on that exact commit;

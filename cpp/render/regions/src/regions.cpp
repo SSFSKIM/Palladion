@@ -204,6 +204,7 @@ bool visit_backdrop(const scene::FrameDescription& f, const schema::PresetSettin
   const auto& s = *f.scene3;
   if (!s.sky.steps.empty() || !s.fill.steps.empty() || std::ranges::any_of(s.lamps, [](const auto& l) { return !l.value.steps.empty(); }))
     return false;  // light that changes changes what it falls on, wherever that is
+  if (!s.densities.empty()) return false;  // what the air shows anywhere follows from every thing's depth there
   const bool camera = !held(f.view->steps);
   const auto& cards = f.scene3->cards;
   // Refusals first: they cost nothing, projection does.
@@ -212,6 +213,7 @@ bool visit_backdrop(const scene::FrameDescription& f, const schema::PresetSettin
     if (!camera && placed.run->steps == 1) continue;  // all of it holds still
     for (const auto& d : placed.run->draws) {
       if (d.kind == scene::Draw3::Kind::Kernel && d.kernel.params.size() > d.kernel.leaf_count) return false;
+      if (d.copied && (camera || !held(d.model) || scene::rows_move(d))) return false;  // where they stand is known on the GPU alone
       if (!camera && held(d.model)) continue;
       if (d.kind != scene::Draw3::Kind::Mesh || !posed(d.model)) return false;
       moves = true;

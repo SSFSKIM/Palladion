@@ -242,14 +242,16 @@ TEST_F(Assembly, AnMp4SaysWhatItsOutputIs) {
     struct Case {
         ir::OutputTransform output;
         const char* tags;
+        uint32_t bits = 10;
     };
-    for (const Case& c : {Case{ir::OutputTransform::Srgb, "tv,bt709,iec61966-2-1,bt709,center"}, Case{ir::OutputTransform::Rec709, "tv,bt709,bt709,bt709,center"},
-                          Case{ir::OutputTransform::DisplayP3, "tv,bt709,iec61966-2-1,smpte432,center"}, Case{ir::OutputTransform::Pq, "tv,bt2020nc,smpte2084,bt2020,topleft"}}) {
+    for (const Case& c : {Case{ir::OutputTransform::Srgb, "tv,bt709,iec61966-2-1,bt709,center", 8}, Case{ir::OutputTransform::Srgb, "tv,bt709,iec61966-2-1,bt709,left"},
+                          Case{ir::OutputTransform::Rec709, "tv,bt709,bt709,bt709,left"},
+                          Case{ir::OutputTransform::DisplayP3, "tv,bt709,iec61966-2-1,smpte432,left"}, Case{ir::OutputTransform::Pq, "tv,bt2020nc,smpte2084,bt2020,topleft"}}) {
         SCOPED_TRACE(std::string(ir::name(c.output)));
         AssemblyRequest q;
         q.chunks = hevc("nvenc-360p.hevc", 2);
         q.frames = 48;
-        q.output_transform = c.output;
+        q.output_transform = c.output, q.bits = c.bits;
         q.output = at("out.mp4");
         std::string error;
         ASSERT_TRUE(assemble(q, &error)) << error;

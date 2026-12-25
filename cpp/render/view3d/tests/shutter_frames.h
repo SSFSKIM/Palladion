@@ -6,7 +6,8 @@
 namespace palladion::render::view3d::raster_test {
 
 struct Shutter {
-  U steps = 8;
+  U steps = 8;  // each in the middle of its part of the shutter
+  U overlays = 0;         // of `moving_overlay`, where they are not as many as the steps
   int only = -1;          // one step alone, as a held frame at that instant has it
   float way = 1;          // of the motion below
   bool display = false;   // one still draw is display-referred
@@ -15,17 +16,21 @@ struct Shutter {
   bool glass = false;     // a transparent cube that stands still over the still draws, and one that crosses, turning
   bool display_glass = false;  // they are display-referred
   bool cards = false;     // a card of two shapes that stands still, and one that crosses
+  bool wall = false;      // right behind them, in their plane, a still wall
   bool shapes = false;    // two surfaces given as a formula that change their shape, one of them transparent, and a still one
   int deep = 0;           // so many more transparent cubes, one inside another, that cross
   float turn = 1.2f;      // radians, times `way`, of the crossing cube
   bool covered = false;   // a small still cube that the crossing one, going twice as far, hides in both views, not at its ends
   bool covered_shape = false;  // a small surface there that changes its shape and moves
   bool ortho = false;     // an orthographic camera with a long range, whose `pan` goes sideways: all of it moves alike
+  bool upward = false;    // or down, and all of it goes up
   bool valued = false;    // two still draws coloured by value, a lit cube by its height and a display-referred one by x
   bool dims = false;      // another light, from the front, that goes out over the shutter and changes its colour
   bool close = false;     // a slow wall, and right behind it a fast cube
   bool edges = false;     // nothing but solid things that creep past panes: a dark pane over a bright ground, a bright one over a dark
+  bool ground = false;    // nothing but a still wall that fills the picture, with small cubes on it
   bool beside = false;    // a bright wall that goes right, from behind a dark still pane to beside it, and bars before both that go up
+  bool haze = false;      // mist in the air
 };
 
 inline std::shared_ptr<const scene::FrameDescription> shutter_frame(const Meshes& meshes, const Shutter& s, U width, U height) {
@@ -35,14 +40,15 @@ inline std::shared_ptr<const scene::FrameDescription> shutter_frame(const Meshes
   v.frame_size = {8.f * float(width) / float(height), 8.f};
   std::vector<float> times;
   for (U k = 0; k < s.steps; ++k)
-    if (s.only < 0 || int(k) == s.only) times.push_back(s.way * float(k) / float(s.steps));
+    if (s.only < 0 || int(k) == s.only) times.push_back(s.way * (float(k) + .5f) / float(s.steps));
   for (float t : s.pan ? times : std::vector{0.f}) {
     const float a = .12f * t;
-    if (s.ortho) v.steps.push_back({{1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, .6f * t, 0, -9, 1}, schema::Projection::Orthographic, 0, 8, .1f, 12000.f});
+    if (s.ortho) v.steps.push_back({{1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, s.upward ? 0 : .6f * t, s.upward ? -.6f * t : 0, -9, 1}, schema::Projection::Orthographic, 0, 8, .1f, 12000.f});
     else v.steps.push_back({{std::cos(a), 0, std::sin(a), 0, 0, 1, 0, 0, -std::sin(a), 0, std::cos(a), 0, 0, 0, -9, 1},
                             schema::Projection::Perspective, .9f, 0, .1f, 100.f});
   }
   b.view(v);
+  if (s.haze) b.density({scene::Density::Kind::Haze, true, schema::RadiometricDomain::SceneReferred, {.4f, .5f, .7f}, .04f, {}, {{}}, {}});
   if (s.dims) {
     scene::Lamp lamp;
     std::vector<scene::LampValue> each;
@@ -78,9 +84,9 @@ inline std::shared_ptr<const scene::FrameDescription> shutter_frame(const Meshes
   using P = std::array<float, 5>;
   const auto overlays = [&] {
     if (s.overlay || s.moving_overlay)
-      for (std::size_t k = 0; k < (s.moving_overlay ? times.size() : 1); ++k) {
+      for (std::size_t k = 0, n = !s.moving_overlay ? 1 : s.overlays ? s.overlays : times.size(); k < n; ++k) {
         scene::Draw2 d;
-        d.opacity = 1 - .01f * float(s.moving_overlay ? 8 * k / times.size() : 0);
+        d.opacity = 1 - .01f * float(8 * k / n);
         b.overlay_step({d});
       }
   };
@@ -114,6 +120,19 @@ inline std::shared_ptr<const scene::FrameDescription> shutter_frame(const Meshes
     // Still, and at 640x360 from 128.5 to 207.5 px across and from 80.5 to 111.5 down: tiles that it fills but for half of
     // the pixels at their borders, so that these are all of the pane that the tiles see.
     box({-3.09944f, 1.71285f, 1.4f}, {.80545f, .31606f, .002f}, {.1f, .04f, .02f, 1});
+    overlays();
+    return b.finish();
+  }
+  if (s.ground) {
+    scene::Draw3 d;
+    d.mesh = meshes.cube;
+    d.model = {scene::Mat4{16, 0, 0, 0, 0, 10, 0, 0, 0, 0, .1f, 0, 0, 0, -2, 1}};
+    d.domain = schema::RadiometricDomain::DisplayReferred;
+    d.material = {{.08f, .1f, .16f, 1}, 0, .45f, {}};
+    b.draw3(d);
+    for (int y = -9; y <= 9; ++y)
+      for (int x = -16; x <= 16; ++x)
+        put(meshes.cube, [=](float) { return P{.8f * float(x) + .3f * float(y % 3), .7f * float(y), 0, .18f, .2f * float(x + y)}; }, {.95f, .5f + .1f * float(x % 5), .5f - .05f * float(y), 1}, false);
     overlays();
     return b.finish();
   }
@@ -169,6 +188,15 @@ inline std::shared_ptr<const scene::FrameDescription> shutter_frame(const Meshes
   for (int k = 0; k < s.deep; ++k)
     put(meshes.cube, [k](float t) { return P{.2f + t, -1.5f, 1.5f, .9f - .8f * float(k) / 64, .2f}; }, {.4f, .8f, .9f, .04f}, true, true);
   if (s.cards) {
+    const float z = s.wall ? 2.f : 2.1f;
+    if (s.wall) {
+      scene::Draw3 d;
+      d.mesh = meshes.cube;
+      d.model = {scene::Mat4{4, 0, 0, 0, 0, 1.5f, 0, 0, 0, 0, .5f, 0, -.5f, .5f, 1.5f, 1}};
+      d.domain = schema::RadiometricDomain::DisplayReferred;
+      d.material = {{.1f, .3f, .2f, 1}, 0, .45f, {}};
+      b.draw3(d);
+    }
     const auto shape = [](float x) {
       scene::Draw2 d;
       d.geometry = scene::GeometryRef::generated(scene::make_path32({0, 1, 1, 1, 1, 1, 4}, {{x, 0}, {x + .5f, 0}, {x + .5f, .12f}, {x + .14f, .12f}, {x + .14f, .8f}, {x, .8f}}));
@@ -179,7 +207,7 @@ inline std::shared_ptr<const scene::FrameDescription> shutter_frame(const Meshes
     };
     const auto card = [&](auto&& x) {
       std::vector<scene::Mat4> planes;
-      for (float t : times) planes.push_back({1.2f, .2f, 0, 0, -.2f, 1.2f, 0, 0, 0, 0, 1, 0, x(t), .2f, 2.1f, 1});
+      for (float t : times) planes.push_back({1.2f, .2f, 0, 0, -.2f, 1.2f, 0, 0, 0, 0, 1, 0, x(t), .2f, z, 1});
       if (std::ranges::all_of(planes, [&](const auto& m) { return m == planes[0]; })) planes.resize(1);
       b.card(planes, schema::RadiometricDomain::DisplayReferred, {shape(0), shape(.65f)});
     };

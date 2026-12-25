@@ -92,7 +92,7 @@ def test_a_static_line_read_live_builds() -> None:
 
 
 @pytest.mark.parametrize("anim", [lambda l: P.FadeIn(l), lambda l: P.Indicate(l), lambda l: P.FadeOut(l),
-                                  lambda l: l.animate.set_color(P.RED).shift(P.UP)],
+                                  lambda l: l.animate.set_color(P.RED).set_brightness(.5).shift(P.UP)],
                          ids=["FadeIn", "Indicate", "FadeOut", "animate"])
 def test_a_line_whose_transform_or_paint_changes_builds(anim) -> None:
     _built(lambda l: l.live.point_from_proportion(0.4), lambda l: [anim(l)])
@@ -1226,14 +1226,11 @@ def test_a_copy_of_served_points_is_the_authors_and_a_served_read_still_builds()
     scene.to_wire()
 
 
-def test_set_points_keeps_its_refusal() -> None:
-    """Manim's other idiom, `pts = m.points; ...; m.set_points(pts)`, is refused by the same
-    row on trunk and here: the head serves reads, not writes."""
-    from palladion.ir.diagnostics import DiagnosticError
-
+def test_set_points_takes_what_was_read() -> None:
+    """Manim's other idiom, `pts = m.points; ...; m.set_points(pts)`."""
     line = _line()
-    with pytest.raises(DiagnosticError, match=re.escape(POINTS_ROW)):
-        line.set_points(np.array(line.points))
+    pts = 2 * np.array(line.points)
+    assert np.array_equal(line.set_points(pts).points, pts)
 
 
 def test_a_served_read_and_its_copy_pickle_and_the_copy_is_plain_and_writable() -> None:

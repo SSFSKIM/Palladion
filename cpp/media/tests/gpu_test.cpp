@@ -167,7 +167,7 @@ void expectStream(const std::string& file, const VideoFormat& f, const char* cod
     EXPECT_EQ(m["color_transfer"], videoTags(ir::OutputTransform::Srgb).transferName);
     EXPECT_EQ(m["color_space"], videoTags(ir::OutputTransform::Srgb).matrixName);
     EXPECT_EQ(m["color_range"], videoTags(ir::OutputTransform::Srgb).rangeName);
-    EXPECT_EQ(m["chroma_location"], videoTags(ir::OutputTransform::Srgb).chromaLocationName);
+    EXPECT_EQ(m["chroma_location"], f.bits == 10 ? "left" : "center");
     if (std::string(codec) == "hevc") EXPECT_EQ(m["profile"], f.bits == 10 ? "Main 10" : "Main");
 }
 
@@ -1510,6 +1510,25 @@ TEST_F(Encode, TheLoopsSinkWritesPartsThatStandAlone) {
                 ASSERT_TRUE(x.y == y.y && x.u == y.u && x.v == y.v) << "part " << i << ", its frame " << k;
             }
             at += parts[i];
+        }
+
+        // The same parts, none of them there at the start and each told of only when a frame of it is next.
+        {
+            std::vector<std::vector<uint8_t>> grown(parts.size());
+            uint32_t next = 0, told = 0;
+            written.clear();
+            feeder.sink.parts.clear(), feeder.sink.growing = true;
+            feeder.sink.bytes = [&](uint32_t part, std::span<const uint8_t> b) {
+                grown.at(part).insert(grown.at(part).end(), b.begin(), b.end());
+            };
+            feeder.before = [&, i = size_t(0)](LoopEncoderSink& sink, uint32_t frame) mutable {
+                for (const uint32_t end = frame + counts[i++]; told < end; ++next) sink.addPart(parts[next]), told += parts[next];
+            };
+            EXPECT_EQ(feeder.run(pictures, "", loopfeed::Fault::None, &failure, counts), 185u);
+            EXPECT_EQ(failure, "");
+            EXPECT_EQ(written, (std::vector<uint32_t>{0, 1, 2, 3, 4}));
+            EXPECT_TRUE(grown == got);
+            feeder.before = nullptr;
         }
 
         // Stopped inside the third part, and given more than the parts hold: what was told of stays good.

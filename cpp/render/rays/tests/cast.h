@@ -21,11 +21,11 @@
 #include "palladion/graph/preset.h"
 #include "palladion/graph/today.h"
 #include "palladion/render/exprnodes/frame_data.h"
-#include "palladion/render/exprnodes/groups.h"
 #include "palladion/render/exprnodes/layout.h"
 #include "palladion/render/exprnodes/node.h"
 #include "palladion/render/rays/rays.h"
 #include "palladion/render/regions/context.h"
+#include "palladion/render/rows/rows.h"
 #include "palladion/shaders/pld_rays_check_shaders.h"
 #include "scratch.h"
 #include "store.h"
@@ -41,7 +41,7 @@ struct Ray {
   U mask, pad[3];
 };
 struct Hit {
-  U draw;  // and one; 0: no opaque triangle
+  U draw;  // and one; 0: no opaque triangle. As the kernel gives it, an instance and a geometry: World::frame says which draw
   float at;
   U layers;  // triangles that are not opaque before it
   float through;
@@ -138,7 +138,7 @@ inline void register_cast(Registry& r, std::shared_ptr<Ask> ask) {
     const auto& scene = *regions::FrameContext::from(c.frame).description->scene3;
     s.slots = {std::max<A>(ask->rays.size() * sizeof(Ray), 48), std::max<A>(A(scene.draw_count) * 4, 4),
                std::max<A>(ask->rays.size() * sizeof(Hit), 4)};
-    for (const exprnodes::Group& g : exprnodes::groups_of(scene))
+    for (const exprnodes::Group& g : exprnodes::groups_of(*regions::FrameContext::from(c.frame).description->scene3))
       if (s.slots.size() < c.fragment.slots.size()) s.slots.push_back(g.bytes);
     return s;
   };
@@ -226,6 +226,7 @@ struct World {
   std::function<void(InstanceContext&)> change;  // of a frame's context
   std::function<void(Registry&)> also;           // registers more, before open
   std::string asker = kCast;                     // the kind that asks the scene
+  std::shared_ptr<const rows::Package> tables;   // of the frames' copies
   bool ids = false;                              // with an ids root on it
   /// Of the last frame: its instances, first attempt first, and each pass's name and nanoseconds where it was timed.
   std::vector<Instance> attempts;
@@ -264,12 +265,16 @@ struct World {
     std::shared_ptr<const loop::ResidentSet> residents;
     std::shared_ptr<const regions::FrameContext> context;
     std::vector<exprnodes::Group> streamed;  // the surfaces whose streams are read back
+    std::shared_ptr<const Casters> casters;
   };
   void make(Made& m, loop::ResidentStore& meshes, const std::shared_ptr<const scene::FrameDescription>& desc,
             const regions::ResourceFn& resources, std::shared_ptr<const exprnodes::Package> formulas, U camera, bool streams, U moments,
             bool output = false) const {
-    const auto casters = Casters::of(desc, steps, moments);
+    Casters::Choice choice;
+    choice.bytes = [&](const ir::Hash& mesh) { return resources(mesh).size(); };
+    const auto casters = Casters::of(desc, steps, moments, choice);
     ASSERT_TRUE(casters);
+    m.casters = casters;
     GraphBuilder b(*registry);
     const NodeRef scene = add_scene(b, *casters);
     std::vector<Input> products;
@@ -289,11 +294,16 @@ struct World {
     std::vector<ir::Hash> named;
     std::map<U, U> place_of;
     for (const Casters::Part& p : casters->parts)
-      if (p.mesh) place_of[p.draw] = U(named.size()), named.push_back(desc->scene3->draw(p.draw).mesh);
+      for (U k = 0; p.mesh && k <= p.more.size(); ++k) place_of[p.draw_of(k)] = U(named.size()), named.push_back(desc->scene3->draw(p.draw_of(k)).mesh);
     if (!named.empty()) m.residents = view3d::resident_meshes(meshes, named, resources);
     regions::Producers producers;
+    if (const auto works = rows::works_of(*desc->scene3); !works.empty()) {
+      auto held = std::make_shared<rows::Residents>(works, desc);
+      held->found(meshes.request(held->requests()), 0);
+      producers.rows = std::make_shared<const rows::FrameData>(rows::FrameData{tables, works, std::move(held)});
+    }
     producers.expressions = exprnodes::FrameData::make(*desc, std::move(formulas));
-    producers.rays = std::make_shared<const FrameData>(casters, m.residents, [&](U draw) {
+    producers.rays = std::make_shared<const FrameData>(std::vector{casters}, m.residents, [&](U draw) {
       const U place = m.residents->place(place_of.at(draw));
       return FrameData::Mesh{view3d::packed_mesh(m.residents->layout(place)), place};
     });
@@ -324,6 +334,11 @@ struct World {
       for (const auto& [id, demand] : demanded(outcomes, attempts.back())) capacities.learn(id, demand);
       inst = retry(attempts.back(), outcomes, ctx);
     }
+    std::map<U, const Casters::Part*> parts;  // by an instance's index
+    const auto part = [&](const auto& p) { parts[p.index & 0xFFFFFF] = &m.casters->parts[m.casters->structures[p.what & 0xFFFFFF].part]; };
+    std::ranges::for_each(m.casters->placed, part), std::ranges::for_each(m.casters->copies, part);
+    for (Hit& h : ask->hits)
+      if (h.draw && parts.at((h.draw & 0xFFFF) - 1)->draw == (h.draw & 0xFFFF) - 1) h.draw = parts.at((h.draw & 0xFFFF) - 1)->draw_of(h.draw >> 16) + 1;
   }
 
   std::map<std::string, A> spent() const {  // nanoseconds by pass

@@ -14,8 +14,8 @@
 // the camera's once in the section, in runs that frames share (Run3, D21). Every one-encoding rule
 // of the snapshot's header holds of it (validate_description).
 //
-// Sections: the view; the 3D scene; one content section per in-world card; one overlay section
-// per shutter step. A section's boundary is semantic, never a grouping the engine chose; that of a
+// Sections: the view; the 3D scene; one content section per in-world card; the layers in the world, each
+// with its content; one overlay section per shutter step. A section's boundary is semantic, never a grouping the engine chose; that of a
 // run of 3D draws is the engine's, chosen once for a package.
 //
 // Ownership (the pin of the plan's D7): a description is immutable and holds shared ownership
@@ -36,12 +36,15 @@
 #include <span>
 #include <vector>
 
+#include "palladion/eval/loose_curves.h"
 #include "palladion/ir/diagnostics.h"
 #include "palladion/ir/draw_groups.h"
 #include "palladion/ir/hash.h"
 #include "palladion/ir/light.h"
 #include "palladion/ir/schema.h"
 #include "palladion/scene/frame_block.h"
+
+namespace palladion::eval { struct RowWork; }
 
 namespace palladion::scene {
 
@@ -105,8 +108,8 @@ struct Stroke {
   float miter_limit = 4.0f;
 };
 
-/// Paint2D's members, in the schema's order (a record's paint kind is the union tag less one).
-enum class PaintKind : std::uint8_t { Solid = 0, Linear = 1, Radial = 2, Picture = 3 };
+/// Paint2D's members, in the schema's order (a record's paint kind is the union tag less one), and those no snapshot has.
+enum class PaintKind : std::uint8_t { Solid = 0, Linear = 1, Radial = 2, Picture = 3, Field = 4, Form = 5 };
 
 /// A gradient's colours by place, sRGB-encoded with straight alpha, places in [0, 1] and never falling; two stops at one
 /// place are a hard edge. How the colours between two stops are found is part of it. Lists are shared by hash.
@@ -125,6 +128,15 @@ struct StopList {
 std::shared_ptr<const StopList> make_stop_list(std::vector<GradientStop> stops, schema::Interpolation interpolation,
                                                bool premultiplied);
 
+/// An image whose light breaks up the ways between colours, as strongly as `strength`, 0 to 1 (package.fbs LinearGradient,
+/// Edge). `place` is a PictureUse's; a zero image without a strength is none.
+struct Grain {
+  Hash image;
+  Affine2d place{1, 0, 0, 1, 0, 0};
+  schema::Spread wrap_u = schema::Spread::Pad, wrap_v = schema::Spread::Pad;  // past its edges
+  double strength = 0;
+  Hash hash;  // over all of it (rest.h); zero for none
+};
 /// Where a gradient lies: its coordinate is 0 at `from` and 1 at `to`, whose circles have the radii of a radial one
 /// (0 for a linear). `place` takes its own coordinates to the draw's geometry, whose transform follows.
 struct Gradient {
@@ -133,6 +145,7 @@ struct Gradient {
   Affine2d place{1, 0, 0, 1, 0, 0};
   std::array<double, 2> from{}, to{};
   double from_radius = 0, to_radius = 0;
+  Grain grain;
 };
 
 struct PictureContent;
@@ -169,6 +182,119 @@ struct PictureUse {
   schema::Spread wrap_u = schema::Spread::Pad, wrap_v = schema::Spread::Pad;  // of an image
 };
 
+/// A drawing at rest, as a net of triangles: its corners' places there, and three corners for each triangle, of which a
+/// later one lies over an earlier (package.fbs RestMesh).
+struct RestNet {
+  std::vector<Vec2> places;
+  std::vector<std::uint32_t> triangles;
+  Hash hash;
+};
+/// A net with its corners' places now. `place` takes these to the draw's geometry, whose transform follows. `hash` is
+/// over all of it (rest.h makes one).
+struct Rest {
+  std::shared_ptr<const RestNet> net;
+  std::vector<Vec2> corners;
+  Affine2d place{1, 0, 0, 1, 0, 0};
+  Hash hash;
+};
+
+/// A set of a field: how far each place is from a border, and how wide the edge is there, as channels of a picture of
+/// numbers. A number's value is `low` + n (`high` - `low`), n from 0 to 1; a softness goes from 0 to `softness_high`.
+struct FieldSet {
+  static constexpr std::uint8_t kNone = 255;
+  Hash picture;
+  std::uint8_t distance = 0, softness = kNone;  // channels
+  double weight = 0;
+  double low = 0, high = 1, softness_high = 0;
+};
+/// A paint by the distance from a border that several pictures give together (package.fbs FieldPaint): the list's colour
+/// at t = (sum of weight distance + offset) / ((sum of |weight| softness + softness) r), its place 0 being t = `from` and
+/// 1 being t = `to`, r what keeps an edge between two sets as wide as asked. The pictures fill (0, 0) to (`width`,
+/// `height`), their first row along y = `height`, and all its lengths are of that space; `place` takes it on as a
+/// gradient's does. No set has the weight 0. `grain`: an image whose light moves the place where the list is read, by
+/// `grain_strength`, its own `grain_place` being a PictureUse's; zero for none. `hash` is over all of it (rest.h).
+struct FieldUse {
+  std::shared_ptr<const StopList> stops;
+  double from = -.5, to = .5;
+  Affine2d place{1, 0, 0, 1, 0, 0};
+  double width = 1, height = 1;
+  double offset = 0, softness = 0;
+  std::vector<FieldSet> sets;
+  bool keeps_width = true;  // else r is 1
+  Hash grain;
+  Affine2d grain_place{1, 0, 0, 1, 0, 0};
+  double grain_strength = 0;
+  Hash hash;
+};
+
+/// A part's form under light (package.fbs Form): bodies between marks, melted into one height over the plane, and heights at
+/// rest. A piece is a capsule from `from` to `to`, x, y, z and r each, a ball where both are one; a swell that adds `from`'s
+/// z within its r; or a picture of numbers whose channel is a height, `from`'s z + `low` + n (`high` - `low`), over
+/// (0, 0) to (`width`, `height`) under `place`. No piece has a radius below 0.
+struct FormPiece {
+  enum class Shape : std::uint8_t { Capsule = 0, Swell = 1, Picture = 2 };
+  Shape shape = Shape::Capsule;
+  std::array<double, 4> from{}, to{};
+  double flat = 1;
+  Hash picture;
+  std::uint8_t channel = 0;
+  Affine2d place{1, 0, 0, 1, 0, 0};
+  double width = 1, height = 1, low = 0, high = 1;
+};
+struct Form {
+  double melt = 0;  // the width of what two pieces melt over
+  std::vector<FormPiece> pieces;
+  Hash hash;
+};
+/// A light on a form (package.fbs FormLight). q = n . (lamp - P) / |lamp - P|, or n . lamp of a far one, n the form's normal
+/// and P the place at the form's height; its colour is the list's at t = (at - q) / softness, place 0 being t = `from` and 1
+/// t = `to`, times clamp(gain / (1 + (|lamp - P| / reach)^2) - cut, 0, 1), and times
+/// clamp((1 - n.z - rim_from) / (rim_to - rim_from), 0, 1) unless both are 0. `reach` 0: the light does not fall off.
+struct FormLight {
+  std::shared_ptr<const StopList> stops;
+  double from = -.5, to = .5;
+  bool far = false, add = false;
+  std::array<double, 3> lamp{};
+  double at = 0, softness = 0, gain = 1, cut = 0, reach = 0;
+  double rim_from = 0, rim_to = 0;
+  double grain = 0;  // of the strokes' blue
+};
+/// The paint that a form gives under its lights, laid over one another and over `base` (package.fbs FormPaint). `place`
+/// takes the form's and the lamps' space on to the draw's geometry. `strokes`: an image whose red and green are the way to
+/// the middle of the stroke that covers a place, along the geometry's axes, or those at rest where the draw has a net
+/// (which is the strokes' and the pictures' alone); zero for none. `hash` is over all of it (rest.h).
+struct FormUse {
+  std::shared_ptr<const Form> form;
+  Affine2d place{1, 0, 0, 1, 0, 0};
+  Vec4 base{};  // straight
+  std::vector<FormLight> lights;
+  Hash strokes;
+  Affine2d strokes_place{1, 0, 0, 1, 0, 0};
+  schema::Spread strokes_u = schema::Spread::Pad, strokes_v = schema::Spread::Pad;  // past their edges
+  double stroke_reach = 0, stroke_share = 0;
+  Hash hash;
+};
+
+/// How soft a fill's edge is about a place of the draw's geometry.
+struct EdgePlace {
+  std::array<double, 2> at{};
+  double softness = 0;  // a share of EdgeUse's
+};
+/// A fill's edge that is soft (package.fbs Edge): the outline seen through a kernel as wide as the softness, a length of the
+/// draw's geometry from where the edge begins inside to where it ends outside, 0 for a hard one. With `places` it is
+/// `softness` times their shares' mean at a point, each weighed by 1 / its distance squared. The draw's colour counts as much
+/// as the share of the kernel that lies inside; with `stops` it is multiplied by their colour at the depth, place 0 being
+/// `from` and 1 `to`, where -1/2 is the edge's beginning inside, 0 the outline and 1/2 its end. `hash` is over all of it
+/// (rest.h).
+struct EdgeUse {
+  double softness = 0;
+  std::vector<EdgePlace> places;
+  std::shared_ptr<const StopList> stops;
+  double from = -.5, to = .5;
+  Grain grain;
+  Hash hash;
+};
+
 /// How a 2D draw places its points (D18), chosen by structure and never by what varies:
 /// `Direct`, its `transform` (a draw outside the view group, a card's); `InView`, its `placement`
 /// in the view group's coordinates in binary64 (the affine of Impl::relative to the group), the
@@ -200,9 +326,21 @@ struct Draw2 {
   float opacity = 0;
   std::shared_ptr<const Gradient> gradient;   // exactly where `paint` is one
   std::shared_ptr<const PictureUse> picture;  // the same
+  std::shared_ptr<const FieldUse> field;      // the same
+  std::shared_ptr<const FormUse> form;        // the same
+  std::shared_ptr<const EdgeUse> edge;        // of a fill of any paint but a clip's, whose geometry is not Whole; null: a hard one
+  /// Its paint lies on the drawing at rest: the paint's `place` goes there, and not to the draw's geometry. Never on a
+  /// solid one without an edge, or on one whose geometry is Whole.
+  std::shared_ptr<const Rest> rest;
   schema::BlendMode blend = schema::BlendMode::Normal;
+  /// What multiplies the light of its colours, at least 0. Its paint applies it as one factor on the encoded,
+  /// premultiplied colour, sRGB's curve taken at it: exact for white, somewhat deeper in the darks. In the encoding only
+  /// where it is not 1.
+  float brightness = 1;
   std::uint32_t entity = 0;
 };
+/// Whether pictures are made for what paints it, which nobody needs where it shows nothing.
+inline bool needs_pictures(const Draw2& d) { return d.picture || d.field || d.form || d.edge || (d.gradient && d.gradient->grain.strength != 0); }
 
 /// An ExprIR surface evaluated on the GPU (KernelGeometry).
 struct Kernel {
@@ -227,6 +365,7 @@ struct ValueColor {
   float low = 0, high = 0;
   std::shared_ptr<const StopList> stops;
   float share = 1;
+  std::uint32_t output = 0xFFFFFFFFu;  // Formula: the number's place among the outputs of the draw's own kernel; no FrameSnapshot holds it
 };
 
 /// An image on a surface (package.fbs SurfaceMap), and where on it a point of the surface is.
@@ -238,6 +377,14 @@ struct SurfaceMap {
   bool pixelated = false, alpha = false;
   std::uint8_t uv_set = 0;
   float strength = 1;
+};
+
+/// Thin lines on a kernel surface (package.fbs SurfaceLines).
+struct SurfaceLines {
+  std::uint32_t u = 0, v = 0;  // how many of constant u and v
+  Vec4 color{};                // sRGB-encoded, straight alpha
+  float width = 0;             // frame units
+  Vec2 part{0, 1};             // the surface's shares of the u range that the lines are counted over
 };
 
 /// Where an object stands in the world at one shutter step: its matrix without the translation (those
@@ -259,7 +406,22 @@ inline Mat4 seen_from(const Pose& p, const Vec3d& origin) {
   return m;
 }
 
+/// The rows of a table that a draw is drawn for (package.fbs Copies): a copy is the draw's shape taken through `below`, then
+/// through its row's matrix, which engine.rows works out from `places` (eval/tables.h), then through the draw's model,
+/// which is the Copies' own with what its places are counted from.
+struct Copied {
+  std::shared_ptr<const eval::RowWork> places;
+  std::uint32_t child = 0;  // the rows that show it are those whose word is this
+  std::vector<Mat4> below;  // from the draw's own space to that of the Copies' child; per shutter step, or one
+  /// What of its material each copy has its own of, at the frame's instant: null for nothing; and for the colour, the
+  /// metalness, the roughness and the emission which of `looks`' values it is, eval::kNone for the material's own.
+  std::shared_ptr<const eval::RowWork> looks;
+  std::array<std::uint32_t, 4> own{0xFFFFFFFFu, 0xFFFFFFFFu, 0xFFFFFFFFu, 0xFFFFFFFFu};
+};
+
 /// A Tier-1 draw (Tier1Draw): a mesh by its hash, or a kernel surface.
+struct ShaderCall;
+
 struct Draw3 {
   enum class Kind : std::uint8_t { Mesh = 0, Kernel = 1 };
   Kind kind = Kind::Mesh;
@@ -270,12 +432,21 @@ struct Draw3 {
   std::optional<ValueColor> color_by;
   std::vector<SurfaceMap> maps;  // by kind; no FrameSnapshot holds one
   float cut = 0;                 // of a Cut's
+  /// The shader that gives its material at every point (ShaderPoint::SurfaceMaterial): then `material` is its base colour
+  /// alone. No FrameSnapshot holds one.
+  std::shared_ptr<const ShaderCall> shader;
+  std::shared_ptr<const Copied> copied;  // null: drawn once. No FrameSnapshot holds one
+  std::optional<SurfaceLines> lines;  // Kind::Kernel alone; no FrameSnapshot holds them
+  bool vertex_colors = false;    // its mesh has a colour at each vertex, which multiplies base_color; no FrameSnapshot holds one
   bool translucent = false;
   schema::RadiometricDomain domain = schema::RadiometricDomain::DisplayReferred;
   bool double_sided = false;
   bool casts_shadows = false;  // it throws a shadow; never a display-referred draw
+  bool glass = false;          // of a translucent one: it is never opaque in the whole scene, not only fading now
   std::uint32_t entity = 0;
 };
+/// Whether an image cuts holes into it: whether a ray passes is then asked where it meets the surface.
+inline bool has_holes(const Draw3& d) { return !d.maps.empty() && d.maps.back().kind == schema::SurfaceMapKind::Cut; }
 
 /// A stretch of a list's leaves, with the pieces of the list (hashes.h, C) that lie whole in it where they are made
 /// once for many lists: of leaves [begin, end), which are none where no piece was made.
@@ -307,7 +478,9 @@ struct Run3 {
   bool display = false;      // is display-referred,
   bool formula = false;      // is a kernel surface,
   bool coloured = false;     // has a colour by value,
-  bool images = false;       // or images on it
+  bool images = false;       // or images on it, lines, or a colour by numbers or colours of its own,
+  bool shaded = false;       // or a shader's material
+  bool copied = false;       // is drawn for the rows of a table
   double reach = 0;          // the largest coordinate of a place in it; infinity where one or a matrix is not finite
   /// Of a run that frames share, a number no other run of this process has; 0 of a frame's own. What a
   /// reader keeps of more than the look (the entity ids) goes by it: an address may come again for
@@ -338,6 +511,29 @@ struct Card {
   Hash leaf;
 };
 
+/// Light or mist in the air, whose sum along any line of sight a formula gives (shaders/view3d/air.slang): a glow, a
+/// haze, a ball of a cloud. No FrameSnapshot holds one. Each is a simple shape in a space of its own, which `pose` places:
+/// Ball: (1 - r^2)^2 within the unit ball. Halo: 1 / (r^2 + a^2) there, less its value at the rim, a = shape[0]. Haze:
+/// everywhere, even; or where shape[0], its height in metres, is over 0, as thick at the pose's place and below, and
+/// above it thinning along the pose's third axis, to 1/e at that height.
+/// Two go along the third axis from 0 to 1, times (1 - z^2)^2, and are light alone. Cone: round it, r = a at 0 and 1 at 1
+/// between them, a = shape[0], (1 - (d/r)^2)^2 / r^2 at the distance d from the axis; a beam where a is 1. Shaft: from -1 to 1 along
+/// the other two axes, with sides that rise smoothly within shape[0] of them.
+struct Density {
+  enum class Kind : std::uint8_t { Ball = 0, Halo = 1, Haze = 2, Cone = 3, Shaft = 4 };
+  Kind kind = Kind::Ball;
+  /// Mist covers what lies behind it, in its colour. Light only adds its own.
+  bool covers = false;
+  schema::RadiometricDomain domain = schema::RadiometricDomain::SceneReferred;
+  Vec3 color{};      // linear: the radiance of something that emits it, or what is shown if display-referred
+  /// Of light, how much of its colour a line of sight through the middle gets; of mist, its optical depth there. Of a
+  /// Haze, optical depth a metre.
+  float amount = 0;
+  std::array<float, 2> shape{};
+  std::vector<Pose> pose;  // per shutter step
+  std::uint32_t entity = 0;
+};
+
 struct CameraStep {
   Mat4 view_from_world{};
   schema::Projection projection = schema::Projection::Perspective;
@@ -357,6 +553,7 @@ struct View {
 };
 
 using ir::LampValue;
+using ir::FillValue;
 using ir::SkyValue;
 using ir::Within;
 
@@ -384,8 +581,8 @@ struct Light {
 struct Scene3 {
   std::vector<Lamp> lamps;
   Within<SkyValue> sky;  // dark where there is none, as the fill
-  Within<Vec3> fill;
-  /// The view-relative world's origin in the world: the camera's place at the frame's instant. The view, the
+  Within<FillValue> fill;
+  /// The view-relative world's origin in the world: the camera's place at the first shutter step. The view, the
   /// lamps and the cards are in that world as they are; a draw is seen from here (seen_from). Zero in a
   /// frame without a draw.
   Vec3d origin{};
@@ -396,8 +593,24 @@ struct Scene3 {
   std::vector<Placed> runs;
   std::uint32_t draw_count = 0;
   std::vector<Card> cards;
+  std::vector<Density> densities;
+  /// The frame's look, where the view develops light because of them (develops), else Film.
+  schema::Look air_look = schema::Look::Film;
+  /// Of three steps the second lies in the middle of the shutter, between the two moments that the frame is described at
+  /// (moments.h, with_middle).
+  bool middle = false;
   Hash hash;
 
+  /// Whether a frame with it has a 3D picture.
+  bool shows() const { return !runs.empty() || !cards.empty() || !densities.empty(); }
+  bool lights_air() const {
+    return std::any_of(densities.begin(), densities.end(), [](const Density& a) { return a.domain == schema::RadiometricDomain::SceneReferred; });
+  }
+  /// Whether the view has to develop light by itself: theirs, over a bare background, or a lit thing's behind light that is
+  /// shown as it is.
+  bool develops() const {
+    return std::any_of(densities.begin(), densities.end(), [](const Density& a) { return a.domain == schema::RadiometricDomain::SceneReferred || !a.covers; });
+  }
   void add(std::shared_ptr<const Run3> run) {
     const std::uint32_t first = draw_count;
     draw_count += std::uint32_t(run->draws.size());
@@ -443,11 +656,13 @@ struct DrawGroup {
 
 /// Draws that show as one picture, in a space of their own (y up) that no camera enters: each is Direct, its transform
 /// taking its geometry there, and they lie on nothing. Their entities count for nothing. A draw may be painted by
-/// another picture. `hash` is over the draws and the groups.
+/// another picture. `hash` is over the draws and the groups. `loose`: its curves that were not resolved, and those of the
+/// pictures that paint its draws, at no time (0): what a frame that shows it says of them. In no hash.
 struct PictureContent {
   std::vector<Draw2> draws;
   std::vector<DrawGroup> groups;
   Hash hash;
+  std::vector<eval::IncompleteDraw> loose = {};
 };
 
 /// One shutter step's overlay section: its header, present exactly when the composition has a
@@ -475,6 +690,57 @@ struct OverlayStep {
   Hash hash;
 };
 
+struct FrameDescription;
+
+/// A view of what stands still about a frame, made for the light from all round: a frame whose only content is the still
+/// scene-referred surfaces as the scene's camera sees them at one instant, with no light, no colour and no exposure.
+/// Frames near one another share it.
+struct KeyView {
+  std::shared_ptr<const FrameDescription> seen;
+  Vec3 origin{};  // where the frame's own origin lies in it
+  bool operator==(const KeyView&) const = default;
+};
+
+/// What a frame that a sky, an environment or a fill lights says of that light beside its colours: how much of it arrives
+/// is found in the key views and carried over. Which they are follows from the whole scene (cpp/scene's around.h), never
+/// from the frames asked for.
+struct Around {
+  /// One; or the one before the frame and the one after, where they differ.
+  std::vector<KeyView> keys;
+  float weight = 0;  // how far the frame stands from the first to the second
+  std::vector<std::uint8_t> still;  // by draw of the 3D section: it is in the key views; what moves is not
+  struct Box {
+    std::uint32_t draw = 0;
+    Vec3 lo{}, hi{};  // in the draw's own space, over the whole shutter
+    float loose = 1;  // towards 0 as the frame nears the one at which it comes to rest or left it: it is in the key views
+                      // on the other side, so what little it takes from things has to be all there on this one
+    bool operator==(const Box&) const = default;
+  };
+  std::vector<Box> moving;  // the scene-referred draws that are not still and have triangles, ascending
+  float reach = 0;  // metres: what stands further off takes nothing of a fill
+  Hash hash;
+};
+
+/// One sample of a column of a SampledField (package.fbs), as a shader reads it: a texture of its grid (eval::GridTexture).
+struct FieldSample {
+  Hash hash;                  // of its values, their width and its grid's shape; what a frame's hash holds of it
+  Hash resource;              // where the values lie, in no hash: a ColumnData of the package
+  std::uint64_t first = 0;    // and there, its first number
+  std::uint8_t bits = 32;     // to a number there: 16, 32 or 64
+  std::uint8_t width = 1;     // numbers to a place, 1 to 4
+  std::array<std::uint32_t, 3> count{1, 1, 1};  // places along each axis
+  std::uint32_t across = 1;   // GridTexture's
+};
+/// The textures that a field of a shader which is a Field1, Field2 or Field3 has, in their order: the sample at or before
+/// the frame's moment, the one after it, then of the flow or the rate at each. One that nothing reads is the first again.
+inline constexpr std::uint32_t kFieldTextures = 4;
+/// How a field is read (its word after its axes, shader.slang Grid): what lies between the two samples, in the two lowest
+/// bits, then what its numbers are, then for each axis two bits of what lies past its ends (Spread).
+enum FieldForm : std::uint32_t { kFieldStill = 0, kFieldMixed = 1, kFieldCubic = 2, kFieldFollowed = 3, kFieldNearest = 4, kFieldLight = 8, kFieldEncoded = 16, kFieldPast = 5 /* the shift */ };
+/// The words of one with `axes` axes: each axis' count, each one's first place, each one's step, then the form, the share of
+/// the way from the first sample to the second, the seconds between them, and FieldSample::across.
+constexpr std::uint32_t field_words(std::uint32_t axes) { return 3 * axes + 4; }
+
 /// A shader of the package as a frame calls it (package.fbs Shader): its code by name, and what its Params holds.
 struct ShaderCall {
   schema::ShaderPoint point = schema::ShaderPoint::FrameEffect;
@@ -483,13 +749,15 @@ struct ShaderCall {
   /// Its random numbers' only source, whatever its values are (hashes.h shader_seed).
   std::uint32_t seed = 0;
   /// The fields that hold numbers, in the order of Params, one 32-bit word a number (eval::field_bits), held to the range
-  /// the field states. A colour as the scene gives it, sRGB-encoded.
+  /// the field states. A colour as the scene gives it, sRGB-encoded. After all of them the words of the fields that are
+  /// numbers on a grid (field_words), in that order too.
   std::vector<std::uint32_t> values;
   /// The textures and the samplers, likewise. A texture is an image of the package by its resource's hash, or what another
   /// shader makes.
   struct Texture {
-    Hash image;  // zero where `made` is there
+    Hash image;  // zero where one of the others is there
     std::shared_ptr<const ShaderCall> made;
+    std::shared_ptr<const FieldSample> sample;  // kFieldTextures of them for a field that is numbers on a grid
   };
   struct Sampler {
     bool smooth = true;
@@ -504,23 +772,60 @@ struct ShaderCall {
   schema::ReachUnit reach_unit = schema::ReachUnit::Frame;
   float reach = 0;
   std::uint32_t shader = 0;  // its place in Baked.shaders, for whoever draws it; in no hash
+  bool finite = true;        // whether the scene gave it finite numbers alone; else no frame has it. In no hash
   Hash hash;
 };
+
+/// The calls that give a frame's surfaces their material (Draw3::shader), each once, in the order of the first draw that wears it.
+std::vector<std::shared_ptr<const ShaderCall>> material_calls(const Scene3&);
+/// A picture that stands in the world, seen by the scene's camera (package.fbs WorldLayer; eval/world_layers.h).
+///
+/// `content` is what lies below the layer's node, in the node's own space: draws that are each Direct, in paint order,
+/// with their groups, and neither header nor base. The picture's own opacity, brightness and blend are not in it, nor
+/// anything of the camera's or of what is above the node, so it is the same object for as long as the drawing holds
+/// still. The groups the node itself makes of its content (its clip, its mask) are in it.
+///
+/// `seen` takes the node's space to the frame: the camera's map times the node's own place, and what multiplies the
+/// width of a stroke. One, or three where the shutter smears the picture: at its opening, its middle, and just before
+/// its closing, with a parabola through them. Everything else of a frame that has a layer in the world is taken at one
+/// instant, the middle of an open shutter: `z` (of the anchor, ahead of the eye), `blur` (the diameter of the lens's
+/// disc, in units of the frame), the order of the layers, every content, and the overlay, which is then one step.
+///
+/// The picture is laid down as light: its colour to linear, times `opacity` and `brightness`, on what is behind it by
+/// `blend`, which is Normal, Plus or Multiply.
+struct SeenLayer {
+  std::shared_ptr<const OverlayStep> content;
+  std::vector<OverlayHeader> seen;
+  float z = 0, blur = 0;
+  float opacity = 1, brightness = 1;  // over 0 and at most 1; at least 0
+  schema::BlendMode blend = schema::BlendMode::Normal;
+  std::uint32_t entity = 0;  // the layer's node; in no hash
+  Hash hash;
+};
+/// A layer with its hash.
+SeenLayer make_seen_layer(SeenLayer l);
 
 struct FrameDescription {
   std::shared_ptr<const View> view;
   std::shared_ptr<const Scene3> scene3;
+  /// The layers in the world, from back to front; the overlay is drawn over them.
+  std::vector<SeenLayer> world;
   /// One, or the preset's shutter steps when their hashes differ.
   std::vector<std::shared_ptr<const OverlayStep>> overlay;
+  /// Null where nothing scene-referred is lit from all round, or by a sky or an environment alone that casts no shadows.
+  std::shared_ptr<const Around> around;
   /// What is done to the whole frame then, in order, at its first instant. One that changes nothing is not here.
   std::vector<std::shared_ptr<const ShaderCall>> effects;
   /// sections_digest over the above.
   Hash digest;
   /// What the producer pins beyond the sections (the opened scene).
   std::vector<std::shared_ptr<const void>> pins;
+  /// The curves it draws unresolved, a node once, at the step where it is farthest off
+  /// (eval/loose_curves.h). Beside the sections, and in no hash.
+  std::vector<eval::IncompleteDraw> loose;
 };
 
-enum class SectionKind : std::uint8_t { View, Scene3, CardContent, Overlay };
+enum class SectionKind : std::uint8_t { View, Scene3, CardContent, World, Overlay };
 
 struct Section {
   SectionKind kind;
@@ -531,9 +836,11 @@ struct Section {
 bool lit(const Scene3& s);
 
 /// Every section's kind and hash: the view, the 3D scene, each card's content in card order,
-/// each overlay step in step order.
+/// each layer in the world from back to front, each overlay step in step order.
 std::vector<Section> sections(const FrameDescription& d);
-
+/// Whether the copies of a draw go about over the shutter otherwise than with the draw's own model, so that no one matrix says where its
+/// surface went; not of one that is no copy.
+bool rows_move(const Draw3& d);
 /// The number of distinct 3D shutter steps: the largest count among the per-step vectors of the
 /// view and the 3D section, which the one encoding collapses to one entry when their steps are
 /// equal: the view's camera `steps`, every run's `steps` (each Draw3's `model`, and a kernel's `params`
@@ -551,7 +858,7 @@ std::optional<std::size_t> light_steps(const Scene3& s);
 bool only_dims(const Scene3& s);
 
 /// The digest of the section list (NX2), as the description holds it. Injective on the list
-/// of view, 3D and overlay-step hashes (the cards' content is inside the 3D section's hash).
+/// of view, 3D, layer and overlay-step hashes (the cards' content is inside the 3D section's hash).
 inline const Hash& sections_digest(const FrameDescription& d) { return d.digest; }
 
 /// Writes a description by hand: every hash is computed here from the values given, so a
@@ -566,7 +873,7 @@ class DescriptionBuilder {
   void sky(Within<SkyValue> s);
   /// A sky that holds still and is `e` on all sides.
   void environment(const Vec3& e);
-  void fill(Within<Vec3> f);
+  void fill(Within<FillValue> f);
   /// The next draw, in one run with those before it since the last run3().
   void draw3(Draw3 d);
   void run3(std::shared_ptr<const Run3> run);
@@ -575,6 +882,11 @@ class DescriptionBuilder {
   /// A card and its content, in paint order.
   void card(std::vector<Mat4> plane, schema::RadiometricDomain domain, std::vector<Draw2> content,
             std::uint32_t entity = 0, bool still = false);
+  void density(Density d);
+  /// The next layer in the world, from the back, with a content made before (one may stand in many frames).
+  void world_layer(SeenLayer l);
+  /// The same with its content given: draws that are Direct, in paint order, and their groups.
+  void world_layer(SeenLayer l, std::vector<Draw2> content, std::vector<DrawGroup> groups = {});
   /// The next shutter step's overlay, in resolved paint order, with its header.
   /// `over_scene`: whatever 3D the frame has (OverlayStep::over_scene).
   void overlay_step(std::vector<Draw2> draws, std::optional<OverlayHeader> header = std::nullopt,
@@ -592,6 +904,7 @@ class DescriptionBuilder {
   std::shared_ptr<Scene3> scene3_ = std::make_shared<Scene3>();
   BlockArray<Draw3> run3_;  // the run being written
   Vec3d origin_{};
+  std::vector<SeenLayer> world_;
   std::vector<std::shared_ptr<const OverlayStep>> overlay_;
   std::vector<std::shared_ptr<const ShaderCall>> effects_;
   std::vector<std::shared_ptr<const void>> pins_;
@@ -599,6 +912,13 @@ class DescriptionBuilder {
 
 /// Sets a call's hash from its values.
 void seal(ShaderCall& c);
+/// The digest from the sections' hashes.
+void seal(FrameDescription& d);
+
+/// An overlay step that owns `draws`, in resolved paint order, with `groups` over them: a layer's content, or a step
+/// written by hand.
+std::shared_ptr<const OverlayStep> own_overlay_step(std::vector<Draw2> draws, std::vector<DrawGroup> groups = {},
+                                                    std::optional<OverlayHeader> header = std::nullopt);
 
 /// An overlay step over `draws` (pointers into `blocks`) with `header`, and its hashes.
 std::shared_ptr<const OverlayStep> make_overlay_step(std::vector<const Draw2*> draws,
@@ -618,6 +938,9 @@ std::shared_ptr<const OverlayStep> with_header(std::shared_ptr<const OverlayStep
 
 /// Whether the frame's steps lie on a base (OverlayStep::base).
 bool needs_base(const FrameDescription& d);
+
+/// Whether a step that lies on light, as over a world, blends with it otherwise than by Normal or Plus.
+bool blends_with_light(const OverlayStep& s);
 
 /// `step` lying on `base` (OverlayStep::base), its order shared and not copied.
 std::shared_ptr<const OverlayStep> with_base(std::shared_ptr<const OverlayStep> step, const Vec3& base);

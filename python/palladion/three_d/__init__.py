@@ -1,12 +1,16 @@
 """palladion.three_d — 3D mobjects (C3 AD1; V7, and C5 in files of its own)."""
 
+from .air import Halo, Haze, LightCone, LightShaft
 from .axes import ThreeDAxes
 from .camera import Camera
+from .copies import Copies
 from .curve import Curve3D
 from .mesh import Mesh
 from .model import Model
+from .polyhedra import ConvexHull3D, Dodecahedron, Icosahedron, Octahedron, Polyhedron, Tetrahedron
 from .solids import Arrow3D, Box, Cone, Cube, Cylinder, Dot3D, Extrusion, Line3D, Prism, SolidOfRevolution, Sphere, Torus
-from .surface import ParametricSurface
+from .surface import ParametricSurface, SurfaceLines
 
-__all__ = ["Camera", "Mesh", "Model", "ParametricSurface", "Sphere", "Dot3D", "Box", "Cube", "Prism", "Cylinder", "Cone", "Torus", "Line3D", "Extrusion",
-           "SolidOfRevolution", "Arrow3D", "Curve3D", "ThreeDAxes"]
+__all__ = ["Camera", "Mesh", "Model", "ParametricSurface", "SurfaceLines", "Sphere", "Dot3D", "Box", "Cube", "Prism", "Cylinder", "Cone", "Torus", "Line3D", "Extrusion",
+           "SolidOfRevolution", "Arrow3D", "Curve3D", "ThreeDAxes", "Polyhedron", "Tetrahedron", "Octahedron", "Dodecahedron",
+           "Icosahedron", "ConvexHull3D", "Copies", "Halo", "Haze", "LightCone", "LightShaft"]

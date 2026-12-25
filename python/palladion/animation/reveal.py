@@ -101,8 +101,8 @@ def refuse_typeset_items(subject, what: str) -> None:
     node = subject.node
     if _declares_on_demand(subject) or (node is not None and node.KIND in (fb.NodeKind.Text, fb.NodeKind.Equation)):
         raise NotImplementedError(f"{what} shows the members of {subject!r} one by one, and in Manim those are its "
-                                  "letters or glyphs: letters and glyphs as members arrive with the typeset reveals; "
-                                  "until then fade it in whole, or put the pieces in a group of their own")
+                                  "letters or glyphs: `AddTextLetterByLetter(text)` types them, `FadeIn(text, lag_ratio=.3)` "
+                                  "fades them in one after another, and pieces of it may be members of a group of their own")
 
 
 __all__ = ["declared", "drawn_members", "paint_nodes", "refuse_typeset_items"]
