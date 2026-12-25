@@ -45,18 +45,18 @@ TEST(Shutter, TakesTheFramesItDrawsAndLeavesTheOthersTheirSteps) {
   EXPECT_NE(ran({.way = 0, .dims = true}, 8, false), ran({.way = 0}, 8));
 }
 
-// One block serves the lookup's kernels, and each pass fills in what its own reads: the shader tool finds out what that is, and
-// the layer refuses a null pointer there and nowhere else. Those that count the overlays may go without their list.
+// One block serves the picture's kernels, and each pass fills in what its own read: the shader tool finds out what that is,
+// and the layer refuses a null pointer there and nowhere else. What they read under a flag alone may be missing.
 TEST(Shutter, ANullPointerIsRefusedToTheKernelsThatReadItAlone) {
   using Block = regions::shaders::push::shutter::g;
   const auto d = gpu::trace::TraceDevice::running(gpu::DeviceClass::VulkanCore);
   gpu::testing::Builder b;
   b.compute({{b.scratch(), gpu::Access::Write, gpu::kStageCompute}});
   const gpu::PassGraph graph = b.build();
-  const std::pair kinds{"kinds", Block::offset::kinds}, overlays{"overlays", Block::offset::overlays};
+  const std::pair kinds{"kinds", Block::offset::kinds}, lists{"lists", Block::offset::lists}, counts{"counts", Block::offset::counts}, varied{"varied", Block::offset::varied};
   for (const auto& [entry, field, reads] :
-       {std::tuple{"csSweep", kinds, true}, {"csKinds", kinds, true}, {"csPlain", kinds, true}, {"csGeneral", kinds, true}, {"csClear", kinds, false},
-        {"csAgain", kinds, false}, {"csLists", kinds, true}, {"csStill", kinds, true}, {"csCovered", kinds, false}, {"csOver", overlays, true}, {"csGeneral", overlays, false}}) {
+       {std::tuple{"csCards", kinds, true}, {"csGeneral", kinds, true}, {"csPlain", kinds, true}, {"csCovered", kinds, false}, {"csAlong", lists, true},
+        {"csStill", lists, false}, {"csHidden", counts, true}, {"csGeneral", counts, false}, {"csOver", counts, false}, {"csOver", varied, true}, {"csGeneral", varied, false}}) {
     SCOPED_TRACE(std::string(entry) + ", " + field.first);
     const auto pipeline = d->computePipeline({regions::shaders::shutter(), entry, entry});
     ASSERT_TRUE(pipeline);
