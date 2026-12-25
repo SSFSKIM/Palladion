@@ -27,6 +27,7 @@ using U = std::uint32_t;
 enum Port : U { View, Wide, Glass, Overlay, Motion };
 enum LitComponent : U { Ow, S, Edge, Store };  // graph::kStoredView's
 enum Own : U { Row, Sums, Away };
+enum Param : U { Level, Exposure, Veils, LookOf };
 // finish_light.slang's LightParams.
 struct Params {
   std::uint64_t records = 0, sums = 0, samples = 0, overlay = 0, overlay_tiles = 0, glass_samples = 0;
@@ -61,7 +62,7 @@ Implementation implementation(bool two) {
   i.forms = {loop::kGlowSource, "", {{kStoredView}, {kStoredView}, {two ? kGlassForm : kStoredView}, {regions::kOverlay, regions::kOverlayTiled}, {two ? kShutterForm : kStoredView}}};
   const auto module = loop::shaders::finish_light();
   i.exec.modules = {module};
-  for (const char* entry : {"csGlowLight", "csGlowClear", "csGlowMoved", "csGlowCollect"}) i.exec.pipelines.push_back(gpu::ComputePipelineDesc{module, entry, std::string("view3d.glow.") + entry});
+  for (const char* entry : {"csGlowLight", "csGlowClear", "csGlowMoved", "csGlowCollect", "csGlowLightVeil", "csGlowMovedVeil"}) i.exec.pipelines.push_back(gpu::ComputePipelineDesc{module, entry, std::string("view3d.glow.") + entry});
   i.exec.plan = [](std::span<const NodeShape> nodes, const PlanContext& pc) {
     const NodeShape& n = nodes[0];
     if (present(n, View) == present(n, Wide)) throw std::logic_error("engine.finish.source3d reads one view");
@@ -108,10 +109,11 @@ Implementation implementation(bool two) {
     }
     return f;
   };
-  i.exec.outputs = [](const SizeContext& c) -> std::vector<std::vector<std::uint64_t>> { return {{loop::glow_source_bytes(c.width, c.height)}, {}}; };
+  i.exec.outputs = [](const SizeContext& c) -> std::vector<std::vector<std::uint64_t>> { return {{loop::glow_source_bytes(c.width, c.height, c.nodes[0]->params[Veils].u != 0)}, {}}; };
   i.exec.sizes = [](const SizeContext& c) {
     Sizes z;
-    const std::uint64_t cells = std::uint64_t(groups(c.width, 4)) * groups(c.height, 4);
+    // A veil has cells of its own, as many.
+    const std::uint64_t cells = std::uint64_t(groups(c.width, 4)) * groups(c.height, 4) * (c.nodes[0]->params[Veils].u ? 2 : 1);
     z.slots = {sizeof(Params)};
     if (c.fragment.slots.size() > Sums) z.slots.push_back(cells * kSumWords * 4), z.slots.push_back(std::max<std::size_t>(1, regions::FrameContext::from(c.frame).producers.shutter->motions[0].size()) * 16);
     z.counts = {{"glow.rows", groups(c.height, 4), 1}, {"glow.texels", std::uint64_t(c.width) * c.height, std::uint64_t(c.width) * 4}, {"glow.cells", cells, std::nullopt}};
@@ -183,23 +185,25 @@ Implementation implementation(bool two) {
       if (l.view_transform == shown) p.flags |= U(l.id) << kLookShift;
     if (f.description->overlay_above) p.flags |= kAbove;
     p.extent = c.width | c.height << 16;
-    p.level = n.params[0].f[0], p.exposure = n.params[1].f[0];
+    p.level = n.params[Level].f[0], p.exposure = n.params[Exposure].f[0];
+    const bool veils = n.params[Veils].u != 0;
     const TableRow row = c.table(*e);
     if (row.bytes.empty()) return e->end();
     std::memcpy(row.bytes.data(), &p, sizeof p);
     const U across = groups(c.width, 4), down = groups(c.height, 4);
     Push push{row.address, 0, down};
     if (pass == Clear) {
-      push.rows = across * down * U(kSumWords), push.row0 = 64 * 256;
+      push.rows = across * down * U(kSumWords) * (veils ? 2 : 1), push.row0 = 64 * 256;
       e->dispatch(c.pipelines[1], &push, sizeof push, 256, groups(push.rows, push.row0));
     } else if (pass == Collect) {
-      e->dispatch(c.pipelines[3], &push, sizeof push, groups(across, 16), groups(down, 4));
+      if (veils) push.rows *= 2;
+      e->dispatch(c.pipelines[3], &push, sizeof push, groups(across, 16), groups(push.rows, 4));
     } else if (moves) {
       const U beside = 2 * (p.margin + 3) / 4 + 1;
-      e->dispatch(c.pipelines[2], &push, sizeof push, groups(across + beside, 8), groups(down + beside, 8));
+      e->dispatch(c.pipelines[veils ? 5 : 2], &push, sizeof push, groups(across + beside, 8), groups(down + beside, 8));
     } else {
       push.row0 = U(c.chunk.begin), push.rows = U(c.chunk.end - c.chunk.begin);
-      e->dispatch(c.pipelines[0], &push, sizeof push, groups(across, 16), groups(push.rows, 4));
+      e->dispatch(c.pipelines[veils ? 4 : 0], &push, sizeof push, groups(across, 16), groups(push.rows, 4));
     }
     e->end();
   };
@@ -230,7 +234,7 @@ void register_glow_light(Registry& r) {
 }
 
 NodeRef add_glow_light(GraphBuilder& b, const Seen& seen, const loop::Finish& f, schema::Look look) {
-  return b.add(kGlowLight, {Value::f32(f.bloom_from), Value::f32(f.exposure), look_param(look, 1)}, {{seen.view}, {seen.wide}, {seen.glass}, {seen.overlay}, {seen.motion}});
+  return b.add(kGlowLight, {Value::f32(f.bloom_from), Value::f32(f.exposure), Value::boolean(f.veils()), look_param(look, 1)}, {{seen.view}, {seen.wide}, {seen.glass}, {seen.overlay}, {seen.motion}});
 }
 
 }  // namespace palladion::render::view3d
