@@ -46,7 +46,7 @@
 # And how bright a flat draw may be: scene_impl.h overlay_light, which both use.
 # A Ball, and lamps for some things: the realizer names the draws that a lamp stands in and which lamps are for which draw and
 # card, as the writer's tier1 does.
-frame_snapshot.cpp	0
+frame_snapshot.cpp	324c89bc7ec194402848b2b8dee15962
 # C7 (schema 65, varies.cpp written with it): a Footage's SampleTime is read as the shutter opens, as a shader's values are, and
 # by what shows it alone: an ImagePaint that shows one varies with its picture, in its slot where nothing sets its time.
 static_path.cpp	dedc2284418c2547ca1ebee9edc222bf

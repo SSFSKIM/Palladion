@@ -64,4 +64,4 @@
 #     Coat, CoatRoughness, Anisotropy, AnisotropyTurn, Sheen and SheenRoughness with their images, and Surface.strand and scale_tilt.
 #     What surfaces send on of the light: SentLight, Baked.sent_light and Surface.lights_others. In a snapshot the same.
 version = 66
-fingerprint = "0"
+fingerprint = "2f1be848df2dbc791f4d9db48e7a9ccdfa1d5bfd972cfadbbd4a9f1fc0b33f72"
