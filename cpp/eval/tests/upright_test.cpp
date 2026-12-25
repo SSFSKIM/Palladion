@@ -68,5 +68,66 @@ TEST(Upright, OverTheTopThePictureTurnsWithTheView) {
   }
 }
 
+/// A camera that wanders about straight above for `seconds` and never stands, `after` the 30th otherwise.
+Way wander(double seconds, double after) {
+  Way way;
+  return way.go(seconds, [&](double u) {
+    const double t = u * seconds, x = .5 * std::sin(.9 * t) + .3 * std::cos(2.3 * t), y = .6 * std::sin(1.3 * t + 1);
+    return std::array{x + (t > 30 ? after * (t - 30) : 0), y, 8.};
+  }, -kPi / 2, false);
+}
+
+TEST(Upright, WhatComesLaterThanItsReachChangesNoBit) {
+  const Way one = wander(40, 0), other = wander(40, .7);
+  const auto a = hold_upright(one.looks, kStep), b = hold_upright(other.looks, kStep);
+  for (std::size_t i = 0; double(i) * kStep < 30 - kUprightReach; ++i) {
+    ASSERT_EQ(a[i].x, b[i].x) << i;
+    ASSERT_EQ(a[i].y, b[i].y) << i;
+    ASSERT_EQ(a[i].share, 1) << i;
+  }
+  EXPECT_LT(most(one.looks, a).first, 4);
+  EXPECT_LT(most(other.looks, b).first, 6);
+  // Nor does it matter where the film before it began, but for that.
+  const std::size_t from = std::size_t(4 / kStep);
+  const auto rest = hold_upright(std::span(one.looks).subspan(from), kStep, std::int64_t(from));
+  for (std::size_t i = std::size_t((kUprightReach + 1) / kStep); i < rest.size(); ++i) ASSERT_EQ(rest[i].x, a[i + from].x) << i;
+}
+
+TEST(Upright, ACutAndAStopAreBorders) {
+  const auto high = [](double t) { return std::array{.2, -8 + 8.5 * t, 8.}; };
+  Way one, other;
+  one.go(1, high, -kPi / 2).go(1, [](double t) { return std::array{.2 + 7 * t, .5, 8.}; }, -kPi / 2);
+  other.go(1, high, -kPi / 2).go(1, [](double t) { return std::array{.2, .5 + 7 * t, 8.}; }, -kPi / 2);
+  const auto a = hold_upright(one.looks, kStep), b = hold_upright(other.looks, kStep);
+  const std::size_t stop = std::size_t(std::lround(1 / kStep));
+  for (std::size_t i = 0; i <= stop; ++i) ASSERT_EQ(a[i].x, b[i].x) << i;
+  // It stands by the azimuth stated last.
+  EXPECT_NEAR(std::remainder(std::atan2(a[stop].y, a[stop].x) + kPi / 2, 2 * kPi), 0, 1e-9);
+  // Of a cut each side is as the shot alone would be.
+  Way shot;
+  shot.go(1, [](double t) { return std::array{-1 + 3 * t, .3, 8.}; }, 0, false);
+  Way both;
+  both.go(1, high, -kPi / 2);
+  const std::size_t cut = both.looks.size();
+  both.looks.insert(both.looks.end(), shot.looks.begin(), shot.looks.end());
+  both.looks[cut].cut = true;
+  const auto alone = hold_upright(shot.looks, kStep), of = hold_upright(both.looks, kStep);
+  for (std::size_t i = 0; i < alone.size(); ++i) ASSERT_EQ(of[cut + i].x, alone[i].x) << i;
+}
+
+TEST(Upright, WhatTheAuthorTurnsByStaysTheAuthors) {
+  Way way;
+  way.go(2, [](double t) { return std::array{.1 * std::cos(6 * t), .1 * std::sin(6 * t), 8.}; }, 0);
+  for (UprightLook& l : way.looks) l.said = true;
+  for (const UprightRow& r : hold_upright(way.looks, kStep)) ASSERT_EQ(r.share, 0);
+}
+
+TEST(Upright, APassWithinAFrameIsRightAtEveryMomentOfIt) {
+  Way way;
+  way.go(.05, [](double t) { return std::array{.02, -5 + 10 * t, 3.}; }, -kPi / 2);
+  const auto rows = hold_upright(way.looks, kStep);
+  EXPECT_LT(most(way.looks, rows).first, 6);
+}
+
 }  // namespace
 }  // namespace palladion::eval

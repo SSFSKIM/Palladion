@@ -887,7 +887,7 @@ class Camera(FrameCamera, Mobject):
             t.node.value = value, 0.0
         azimuth, elevation = self._values["azimuth"], self._values["elevation"]
         self._leans.node.value = L.lean_to_come(azimuth.value, elevation.value), 0.0
-        self.node.upright = Upright(*(t.node for t in (azimuth, elevation, *self._north, self._leans)), L.TO_COME,
+        self.node.upright = Upright(*(t.node for t in (azimuth, elevation, *self._north, self._leans)), L.to_come(),
                                     self._values["roll"].node if "roll" in self._values else None)
 
     def _join_to(self, t, value) -> None:

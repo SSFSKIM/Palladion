@@ -6,6 +6,7 @@
 #include <map>
 #include <numbers>
 #include <set>
+#include <thread>
 
 #include "palladion/eval/scene.h"
 #include "scene_impl.h"
@@ -88,7 +89,7 @@ class Stretch {
   /// The azimuths by which the picture stands at each of [first, last]. `starts`, `ends`: the film or a shot does so there.
   std::vector<double> solve(std::size_t first, std::size_t last, bool starts, bool ends) const {
     const std::size_t n = last - first + 1;
-    std::vector<double> azimuth(n), main(n, 0), beside(n, 0), right(n, 0), out(n);
+    std::vector<double> azimuth(n), main(n, 0), beside(n, 0), right(n, 0), out(n), stands(n, NAN);
     double upright = 0, home = 0, off = 0;
     bool inside = false;
     const auto pull = [&](std::size_t i, double weight, double to) { main[i] += weight, right[i] += weight * to; };
@@ -115,7 +116,8 @@ class Stretch {
       pull(i, 1e-9, standing(k, upright, home));
       if (i == 0 || i + 1 == n) {
         const bool shot = i == 0 ? starts : ends;
-        if (shot || settles(first + i)) pull(i, settles(first + i) ? kHeld : kOpen, standing(k, upright, home));
+        if (settles(first + i)) pull(i, kHeld, stands[i] = standing(k, upright, home));
+        else if (shot) pull(i, kOpen, standing(k, upright, home));
       }
     }
     for (std::size_t i = 0; i + 1 < n; ++i) {
@@ -130,7 +132,7 @@ class Stretch {
     }
     for (std::size_t i = n; i-- > 0;) {
       right[i] = (right[i] - (i + 1 < n ? beside[i] * right[i + 1] : 0)) / main[i];
-      out[i] = azimuth[i] - side(looks_[first + i]) * right[i];
+      out[i] = azimuth[i] - side(looks_[first + i]) * (std::isnan(stands[i]) ? right[i] : stands[i]);
     }
     return out;
   }
@@ -260,25 +262,28 @@ class Goes {
     scene_ = e.blank_scene(0);
   }
 
-  UprightLook at(std::int64_t t, bool left = false) {
-    for (const std::uint32_t s : steps_) scene_.nodes[e_.order[s].node] = e_.blank;
-    std::ranges::fill(scene_.has_read, 0);
-    scene_.in_frame.clear();
-    scene_.time = t;
-    const StepScene view(scene_);
-    const Activation activation = left ? Activation{t, nullptr, true} : Activation{};
-    for (const std::uint32_t s : steps_) e_.run_step(view, s, t, activation);
-    const auto value = [&](std::size_t k) { return scene_.nodes[of_[k]][schema::PropertyId::Value][0]; };
-    return {.azimuth = value(0), .elevation = value(1), .home = value(2), .roll = of_.size() > 4 ? value(4) : 0, .said = value(3) > .5};
+  UprightLook at(std::int64_t t, bool left = false) { return at(scene_, t, left); }
+  /// At each of many moments, on several threads where they are many: each is a value of its moment alone.
+  std::vector<UprightLook> at(std::span<const std::int64_t> times) const {
+    std::vector<UprightLook> out(times.size());
+    const std::size_t threads = std::clamp<std::size_t>(times.size() / 1000, 1, std::clamp(std::thread::hardware_concurrency(), 1u, 16u));
+    const auto run = [&](std::size_t k) {
+      EvaluatedScene scene = e_.blank_scene(0);
+      for (std::size_t i = times.size() * k / threads; i < times.size() * (k + 1) / threads; ++i) out[i] = at(scene, times[i], false);
+    };
+    std::vector<std::thread> pool;
+    for (std::size_t k = 1; k < threads; ++k) pool.emplace_back(run, k);
+    run(0);
+    for (std::thread& t : pool) t.join();
+    return out;
   }
 
   /// The frames at which a clip starts or ends that any of it follows, sorted.
   std::vector<std::int64_t> turns() const {
     std::set<std::int64_t> out;
-    if (e_.clip_graph)
-      for (const auto& tr : e_.clip_graph->tracks())
-        if (std::ranges::any_of(waits_, [&](const EvalStep& s) { return s.node == tr.node && s.property == tr.property; }))
-          for (const auto& c : tr.clips) out.insert({c.start, c.end});
+    for (const EvalStep& s : waits_)
+      if (const std::int32_t t = s.kind == EvalStep::Kind::Property ? e_.clip_graph->track_of(s.node, s.property) : -1; t >= 0)
+        for (const auto& c : e_.clip_graph->tracks()[std::size_t(t)].clips) out.insert({c.start, c.end});
     return {out.begin(), out.end()};
   }
   /// Whether all that it follows is there before the layout.
@@ -299,6 +304,18 @@ class Goes {
   const std::vector<std::uint32_t>& of() const { return of_; }
 
  private:
+  UprightLook at(EvaluatedScene& scene, std::int64_t t, bool left) const {
+    for (const std::uint32_t s : steps_) scene.nodes[e_.order[s].node] = e_.blank;
+    std::ranges::fill(scene.has_read, 0);
+    scene.in_frame.clear();
+    scene.time = t;
+    const StepScene view(scene);
+    const Activation activation = left ? Activation{t, nullptr, true} : Activation{};
+    for (const std::uint32_t s : steps_) e_.run_step(view, s, t, activation);
+    const auto value = [&](std::size_t k) { return scene.nodes[of_[k]][schema::PropertyId::Value][0]; };
+    return {.azimuth = value(0), .elevation = value(1), .home = value(2), .roll = of_.size() > 4 ? value(4) : 0, .said = value(3) > .5};
+  }
+
   const SceneEvaluator::Impl& e_;
   std::vector<std::uint32_t> of_;
   std::vector<EvalStep> waits_;
@@ -314,8 +331,9 @@ std::vector<std::uint8_t> table_of(Goes& goes, const FrameGrid& grid, std::int64
   std::vector<char> bound(std::size_t(frames) + 1, 0), cut(bound);
   for (const std::int64_t f : goes.turns())
     if (f >= 0 && f <= frames) bound[std::size_t(f)] = 1;
-  std::vector<UprightLook> at;
-  for (std::int64_t f = 0; f <= frames; ++f) at.push_back(goes.at(grid.frame_start(f)));
+  std::vector<std::int64_t> times;
+  for (std::int64_t f = 0; f <= frames; ++f) times.push_back(grid.frame_start(f));
+  const std::vector<UprightLook> at = goes.at(times);
   const auto close = [](const UprightLook& a, const UprightLook& b) {
     if (a.said && b.said) return false;
     return std::max(steep(a), steep(b)) + angle(back_of(a), back_of(b)) / 2 > kClose;
@@ -338,11 +356,10 @@ std::vector<std::uint8_t> table_of(Goes& goes, const FrameGrid& grid, std::int64
   std::vector<UprightRow> rows;
   std::int64_t first = 0;  // of `rows`
   for (const auto& [a, b] : parts) {
-    std::vector<UprightLook> looks;
-    for (std::int64_t k = a; k <= b; ++k) {
-      looks.push_back(k % kFine == 0 ? at[std::size_t(k / kFine)] : goes.at(moment(k)));
-      looks.back().cut = k > a && k % kFine == 0 && cut[std::size_t(k / kFine)];
-    }
+    times.clear();
+    for (std::int64_t k = a; k <= b; ++k) times.push_back(moment(k));
+    std::vector<UprightLook> looks = goes.at(times);
+    for (std::int64_t k = a + 1; k <= b; ++k) looks[std::size_t(k - a)].cut = k % kFine == 0 && cut[std::size_t(k / kFine)];
     const auto speed = [&](const UprightLook& x, const UprightLook& y, std::int64_t over) { return link(x, y).turns / FrameGrid::seconds(over); };
     std::vector<double> speeds(looks.size(), 0);  // from each to the next
     for (std::size_t i = 0; i + 1 < looks.size(); ++i)

@@ -54,5 +54,6 @@
 #     A formula reads one (ExprOp.Field).
 # 60: light and mist in the air of a 3D scene: Density with its DensityKind, and Strength.
 # 61: the finish: FrameFinish with its ten properties (Bloom to Exposure), Composition.finish and a snapshot's finish.
+# 68: which way is up in the picture of a camera near straight above what it looks at: Camera.upright, Upright.
 version = 68
-fingerprint = "ed9b96c21b576ab167b965dd0bfce927753d71640e37c31f8ff06f781925de51"
+fingerprint = "b317c25087349e9b60e84202001fc1622afc46676e74313f39db02a85ba19c84"
