@@ -272,14 +272,15 @@ def test_the_parts_of_a_drawing_take_the_lamp_from_one_another() -> None:
     assert cast(far.set_light(*lamps))[0] == [0, 0, 0, 0]  # out of one another's reach
     back = drawn()
     back[1].set_z_index(1), back[0].set_z_index(-1)
-    assert cast(back.set_light(*lamps))[0] == [0, 0, 2, 2]  # as painted, not as listed
+    assert cast(back.set_light(*lamps))[0] == [0, 0, 0, 2]  # as painted, not as listed: the spot lies over the arm now
     late, scene = drawn().set_light(*lamps, shadow=0), P.Scene()
     scene.add(late)
     scene.play(late.light.shadow.animate.set_value(.9))
     assert any(n.PropertiesLength() for n in written(scene)[fb.NodeKind.FormLight])
-    t = P.Tracker(1.0)
-    dots = [P.ParametricFunction(lambda u, k=k: (k + t*np.cos(u), t*np.sin(u), 0), t_range=(0, 6.28, .5), fill_opacity=1) for k in (0, 1)]
-    cast(P.VGroup(*dots).set_light(*lamps, form=P.Form(P.Ball((0, 0, 0), 1))))  # no outline to find a body in
+    t, scene = P.ValueTracker(1.0), P.Scene()
+    dots = [P.ParametricFunction(lambda u, k=k: (k + t.value * np.cos(u), t.value * np.sin(u), 0), t_range=(0, 6.28, .5), fill_opacity=1) for k in (0, 1)]
+    scene.add(t, P.VGroup(*dots).set_light(*lamps, form=P.Form(P.Ball((0, 0, 0), 1))))
+    scene.to_wire()  # no outline to find a body in
 
 
 def spread(h) -> np.ndarray:

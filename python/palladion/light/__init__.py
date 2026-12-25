@@ -589,7 +589,7 @@ def settle(core) -> None:
                 for stop in light.children[0].children:
                     stop.fill_color = color
         node.fill_paint = PaintUse(paint)
-    _cast([n for n in nodes if id(n) in lit and n.fill_paint is not None and isinstance(n.fill_paint.node, FormPaint)])
+    _cast(core, [n for n in nodes if id(n) in lit and n.fill_paint is not None and isinstance(n.fill_paint.node, FormPaint)])
     if bare := [_paint._named(n) for said, n in bare.items() if said not in shone]:
         warnings.warn(f"set_light: {', '.join(sorted(bare))} never has a fill, and light is on what is filled: give it `fill_opacity=1`",
                       stacklevel=2)
@@ -598,7 +598,7 @@ def settle(core) -> None:
                       "all colours of the light: leave `palette=` out, and the lamps shine on what is there", stacklevel=2)
 
 
-def _cast(nodes: list) -> None:
+def _cast(core, nodes: list) -> None:
     """Has the parts of each lit drawing take the lamps from those drawn before them."""
     figures: dict = {}
     for node in nodes:
@@ -623,6 +623,8 @@ def _cast(nodes: list) -> None:
                       if of != own and (by != moved or box is None or _near(box, at, (SHADOW_REACH + 1) * thick))]
             if others:
                 paint, reach = node.fill_paint.node, SHADOW_REACH * max(thick for _, thick in others) * size
+                if _top(node.lit.said.shadow.node) is not core.root:  # nothing read it before
+                    core.root.add(node.lit.said.shadow.node)
                 paint.casters, paint.shadow = tuple(c for c, _ in others), (reach, reach * SHADOW_SOFT, reach * SHADOW_LIFT, SHADOW_SPREAD)
                 for light in (c for c in paint.children if isinstance(c, FormLight)):
                     if any(light.lamp is lamp._lamp and not lamp.far for lamp in node.lit.lamps):
