@@ -29,7 +29,7 @@ from . import nodes as N
 from . import timing as T
 from .bounds import Bounds
 from .shaders import Shader
-from .tables import Table
+from .tables import Table, may_read
 
 ALL = -1  # as an instant: every one of the timeline
 _BEFORE = -2  # any frame before the scene's first: nothing has begun
@@ -513,7 +513,7 @@ class Reached:
 
     def _read(self, n: N.Node | None, exprs, t: int, captured: int) -> None:
         """What `exprs`, of `n`, read at frame `t` of its own time, and at `captured` what they capture."""
-        varying = [e for e in exprs if e.has_time]  # as a read does
+        varying = [e for e in exprs if may_read(e)]  # as a read does
         if not varying:
             return
         if t != ALL and X.moments_made and (past := [e for e in varying if X.holds(e, X.AT, X.DRAWN)]):

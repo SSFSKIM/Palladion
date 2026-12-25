@@ -357,7 +357,7 @@ class _OfRow(_Start):
 
     def sample(self):
         """The samples that show the start, which of theirs, and the row's place among those that are there, or None."""
-        along = 0.0 if self.table.along is None else float(_Start().at_start(self.table.along))
+        along = float(_Start().component(self.table, type(self.table).value.pid, 0))
         at = max(math.floor(along * FLICKS_PER_SECOND / self.table.step), 0) if self.table.step > 0 and math.isfinite(along) else 0
         for s in self.table.samples:
             if at < s.count or s is self.table.samples[-1]:

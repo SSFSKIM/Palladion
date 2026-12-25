@@ -140,7 +140,7 @@ def _in_a_test(cls: type) -> bool:
 
 
 def a_table() -> Table:
-    t = Table(2, numbers=[4, 7], step=100, along=E.time() * 2)
+    t = Table(2, numbers=[4, 7], step=100, time=E.time() * 2)
     t.constant("size", [1.0, 2.0])
     t.sampled("place", 2, "place")
     t.sample({"place": [(0, 0), (1, 1)]}, rows=[0, 1])

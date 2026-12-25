@@ -63,6 +63,8 @@
 #     move (PathVerbs.widths), and time of its own for a node and all below it (Node.shown_frame, Node.own_time).
 # 67: a painted surface: ShaderPoint.PaintedSurface, Shader.lamps, BakedShader.lamps.
 # 68: a fill or a stroke by a shader: ShaderPoint.Paint, a PaintUse of a Shader.
-# 69: an outline whose points go through one formula of numbers they bring (MappedPath).
-version = 69
+# 69: where a Table stands along its samples is its node's SampleTime, as a SampledField's is, and no longer an expression
+#     of its own (Table.sample_time).
+# 70: an outline whose points go through one formula of numbers they bring (MappedPath).
+version = 70
 fingerprint = "8cc0cdd5fed7ab25ad4d0ed6222b2b61e6906a375df444f8cc57e2d4e94cf1b5"
