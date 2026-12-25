@@ -2,6 +2,7 @@
 sides = ["L", "R"]
 face_middle = [0.0, -0.10, 1.475]
 always = ["Properties_Character_Rain prop:Quality 2", "Properties_Face prop:sticky_eyelids .3"]
+hidden = ["GEO-rain-eye_dots"]                 # marks for whoever works in Blender
 breath = ["MSTR-Chest_Parent turn.x -.03", "MSTR-Chest_Parent move.y .012", "MSTR-Chest_Parent move.z .006", "MSTR-Clavicle.* ~turn.z .10"]
 
 [body]
@@ -19,6 +20,7 @@ foot = "MSTR-Foot_Parent.*"
 [eyes]
 bone = "MSTR-Eye.*"
 aim = "TGT-Eye.*"                              # a control that the eye looks at, in the rig's own space
+reach = [25, 17, 24]                           # degrees aside, up and down before the head has to help
 converge = 0.45                                # large eyes that meet on a near thing wholly look crossed
 
 [fingers]
@@ -45,13 +47,13 @@ belly = ["MSTR-Hips", 0.0, -0.14, 1.0]
 
 [face]
 eyeBlink = ["ACT-Eyelid_Upper.* move.y -.0245", "ACT-Eyelid_Lower.* move.y .002"]
-eyeWide = ["ACT-Eyelid_Upper.* move.y .010", "ACT-Eyelid_Lower.* move.y -.002", "ACT-Eyering_Upper.* move.y .002"]
-eyeSquint = ["ACT-Eyelid_Lower.* move.y .011", "ACT-Eyelid_Upper.* move.y -.003", "ACT-Eyering_Lower.* move.y .003"]
+eyeWide = ["ACT-Eyelid_Upper.* move.y .0085", "ACT-Eyelid_Lower.* move.y -.002", "ACT-Eyering_Upper.* move.y .002"]
+eyeSquint = ["ACT-Eyelid_Lower.* move.y .011", "ACT-Eyelid_Upper.* move.y -.003"]
 eyeLookUp = ["ACT-Eyelid_Upper.* move.y .006", "ACT-Eyelid_Lower.* move.y .002"]
 eyeLookDown = ["ACT-Eyelid_Upper.* move.y -.011", "ACT-Eyelid_Lower.* move.y -.003"]
 eyeLidFall = ["ACT-Eyelid_Upper.* turn.x .35"]
 eyeLidLowFall = ["ACT-Eyelid_Lower.* turn.x .35"]
-cheekSquint = ["ACT-Cheek_Outer.* move.y .022", "ACT-Cheek_Inner.* move.y .010", "ACT-Eyering_Lower.* move.y .003"]
+cheekSquint = ["ACT-Cheek_Outer.* move.y .022", "ACT-Cheek_Inner.* move.y .010"]
 browDown = ["MSTR-Eyebrow.* move.y -.017", "GRP-Eyebrow_4.* move.y -.004"]
 browInnerUp = ["MSTR-Eyebrow.* move.y .008", "GRP-Eyebrow_4.* move.y .008", "GRP-Eyebrow_3.* move.y .005", "MSTR-Eyebrow.* ~turn.z -.12"]
 browInnerLift = ["MSTR-Eyebrow.* move.y .008", "GRP-Eyebrow_4.* move.y .008", "GRP-Eyebrow_3.* move.y .005", "MSTR-Eyebrow.* ~turn.z -.12"]
@@ -61,7 +63,7 @@ browIn = ["MSTR-Eyebrow.* ~move.x -.009"]
 noseSneer = ["ACT-Sneer.* move.y .020", "ACT-Cheek_Inner.* move.y .006"]
 cheekPuff = ["SK-Cheek_Puff.* move.y .020"]
 cheekPuffOne = ["SK-Cheek_Puff.* move.y .020"]
-jawOpen = ["MSTR-Jaw turn.x .35"]
+jawOpen = ["MSTR-Jaw turn.x .35", "Teeth.B move.z .008", "MSTR-LowerLip move.y .002"]
 jawForward = ["MSTR-Jaw move.y .008"]
 jawLeft = ["MSTR-Jaw move.x .009"]
 jawRight = ["MSTR-Jaw move.x -.009"]

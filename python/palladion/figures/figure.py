@@ -21,8 +21,8 @@ from .card import Card, add
 from .words import HANDS, Goal, SolidControls, face_of
 
 _D = math.pi / 180
-#: How far an eye goes from straight ahead before the head has to help: aside, up, down.
-REACH = 32 * _D, 22 * _D, 34 * _D
+#: How far an eye goes from straight ahead, in degrees, before the head has to help: aside, up, down. A card may say its own.
+REACH = 32, 22, 34
 #: How long a change takes at most unless an act says otherwise, and how much later than the eyes each part comes.
 WITHIN = {"eyes": .16, "brows": .30, "mouth": .42, "face": .30, "head": .60, "neck": .60, "chest": .75, "hips": .85, "hands": .60, ...: .60}
 OVERLAP = {"eyes": 0.0, "brows": .10, "mouth": .17, "head": .06, "neck": .06, "hands": .10}
@@ -48,6 +48,7 @@ class Figure:
         self.rig = self.file.rig
         self.card = Card.read(self.file.card, self.rig.bones)
         c = self.card
+        self.reach = [v * _D for v in c.eyes.get("reach", REACH)]
         self.seed = zlib.crc32(self.name.encode())
         self.own_places = {**{n: self._place(v) for n, v in c.places.items()}, **self._sides()}
         self._controls = SolidControls(expressions=c.data.get("expressions"), shapes=c.data.get("shapes"), hands=("right", "left") if "hand" in c.body else (), feet=("right foot", "left foot") if "foot" in c.body else (),
@@ -58,6 +59,13 @@ class Figure:
     def _place(self, v):
         bone, *p = v
         return lambda S, bone=bone, p=np.array(p, float): self._goes(S, bone, p)
+
+    def _faces(self, name, S):
+        """Which way a palm looks that lies on a place of her own: into the body, away from where the place looks."""
+        bone, *p = self.card.places[name]
+        R = S.matrix(bone)[:, :3, :3] @ self.rig.bones[bone]["back"][:3, :3]
+        inward = self.rig.bones[bone]["rest"][:3, 3] - np.array(p, float)
+        return R @ T.unit(inward * (1, 1, .25))
 
     def _goes(self, S, bone, p):
         """Where a point of the figure at rest goes with a bone."""
@@ -73,7 +81,7 @@ class Figure:
             top, hand = (self.rig.bones[self.card.side(self.card.body[k], s)]["rest"][:3, 3] for k in ("arm", "hand"))
             long, x = np.linalg.norm(hand - top), 1 if s == "left" else -1
             by = np.array([.17 * x, -.10, -.97])
-            out[f"{s} side"] = lambda S, s=s, by=by / np.linalg.norm(by) * long * .985: S.matrix(self.card.side(self.card.body["arm"], s))[:, :3, 3] + by
+            out[f"{s} side"] = lambda S, s=s, by=by / np.linalg.norm(by) * long * 1.10: S.matrix(self.card.side(self.card.body["arm"], s))[:, :3, 3] + by
         return out
 
     def pose(self, says=None, **more) -> Pose:
@@ -163,6 +171,9 @@ class Figure:
             total = sum(np.asarray(v, float) for _, v in goals)
             shoulder = S.matrix(top)[:, :3, 3]
             to, far = 0.0, 0.0
+            if kind == "hand":
+                by_with = [(w[1], np.asarray(v, float)) for (name, w), v in values.items() if name == limb and isinstance(w, tuple) and w[0] == "with"]
+                heavy = {w[1]: float(np.max(v)) for (name, w), v in values.items() if name == limb and isinstance(w, tuple) and w[0] == "drawing"}
             for g, v in goals:
                 share = (np.asarray(v, float) / np.maximum(total, 1e-9) * np.ones(n))[:, None]
                 by = np.stack([np.broadcast_to(np.asarray(values.get((limb, ("by", g, i)), 0.0), float), (n,)) for i in range(3)], 1)
@@ -180,8 +191,15 @@ class Figure:
                 # Not told, the fingers go on as the arm does, and the palm looks to the body.
                 along = T.unit(T.unit(to - shoulder) + .35 * (body @ np.array([-.3 * x, -1., 0])))
                 f = np.where(np.abs(f).sum(1, keepdims=True) > 1e-9, f, along)
-                p = np.where(np.abs(p).sum(1, keepdims=True) > 1e-9, p, body @ np.array([-1. * x, .35, -.2]))
-                R = _frame(f, p) @ hand.frame.T
+                usual = sum((np.asarray(v, float) * np.ones(n))[:, None] * (self._faces(g.at, S) if g.at in self.card.places else body @ np.array([-1. * x, .35, -.2])) for g, v in goals)
+                p = np.where(np.abs(p).sum(1, keepdims=True) > 1e-9, p, usual)
+                F = _frame(f, p)
+                R = F @ hand.frame.T
+                # What is put there is the palm, or the part of the hand that is named.
+                shape = {k: v for k, v in HANDS[max(heavy, key=heavy.get) if heavy else "relaxed"].items()}
+                part = sum((v * np.ones(n))[:, None] * hand.grip(k, shape) for k, v in by_with) if by_with else 0.0
+                rest = 1 - sum(v for _, v in by_with) if by_with else 1.0
+                to = to - np.einsum("nij,nj->ni", F, np.broadcast_to(part, (n, 3)) + (rest * np.ones(n))[:, None] * hand.grip("palm", shape))
             if f"{limb}|elbow" not in out and kind == "hand" and "elbow" in self.card.body:
                 e = np.stack([np.broadcast_to(np.asarray(values.get((f"{side} elbow", k), 0.0), float), (n,)) for k in "xyz"], 1) * (1, -1, 1)
                 e = np.where(np.abs(e).sum(1, keepdims=True) > 1e-9, e, np.array([.55 * x, .50, -.75]))
@@ -241,15 +259,21 @@ class Figure:
         return Acting(self, {0: pose or {}}, alive=0).state(np.atleast_1d(t))
 
     # -- pictures --------------------------------------------------------------------------
-    def face_eye(self, S, wide=.36, aside=.22, up=.02):
-        """An eye before the face for each moment, which goes with the head."""
+    def face_eye(self, S, wide=.36, aside=.22, up=.02, turns=False):
+        """An eye before the face for each moment, which goes where the head goes and doesn't turn with it unless told."""
         b = self.card.body["head"][-1][0]
         M = S.matrix(b) @ self.rig.bones[b]["back"]
         mid = np.array(self.card.data["face_middle"], float)
         far = 4.6 * wide
         at = mid + far * np.array([math.sin(aside), -math.cos(aside), up])
         go = lambda p: M[:, :3, :3] @ p + M[:, :3, 3]  # noqa: E731
-        return [draft.Eye(a, b_, wide, up=M[i, :3, :3] @ np.array([0, 0, 1.])) for i, (a, b_) in enumerate(zip(go(at), go(mid)))]
+        if turns:
+            return [draft.Eye(a, b_, wide, up=M[i, :3, :3] @ np.array([0, 0, 1.])) for i, (a, b_) in enumerate(zip(go(at), go(mid)))]
+        # The way it looks is that of the head at its middle turn, held; so what turns is seen to turn.
+        way = T.unit(np.median(np.einsum("nij,j->ni", M[:, :3, :3], np.array([0, -1., 0])), 0))
+        yaw, pitch = toward(way)
+        from_ = turned(yaw * .6 - aside + .22, pitch * .8, 0)[0] @ np.array([math.sin(aside), -math.cos(aside), up])
+        return [draft.Eye(m + far * from_, m, wide) for m in go(mid)]
 
     def sheet(self, says=None, path=None, columns=8, size=240, wide=.36, aside=.22):
         """A page of the face in each of the words it knows, or in those of `says`, `{"her words": pose}`."""
@@ -259,8 +283,8 @@ class Figure:
         poses = [self.pose(v) for v in says.values()]
         keys = dict.fromkeys(k for p in poses for k in p)
         values = {k: np.array([p.get(k, c.value_at_rest(k)) for p in poses]) for k in keys if k[0] != "gaze"}
-        S = self.rig(self.said(values, len(poses)), len(poses))
-        page = sheet.page(sheet.shots(self.file, S, self.face_eye(S, wide, aside), size, size), list(says), columns)
+        S = self.rig(self.said(values, len(poses), Gaze(_Still(len(poses)), [(0.0, (None, 0.0, True))])), len(poses))
+        page = sheet.page(sheet.shots(self.file, S, self.face_eye(S, wide, aside, turns=True), size, size, hidden=self.card.hidden), list(says), columns)
         if path:
             draft.write_png(path, page)
         return page
@@ -287,11 +311,32 @@ class _Hand:
         along = T.unit((first["index"] + first["pinky"]) / 2 - wrist)
         across = T.unit(first["index"] - first["pinky"])
         x = 1 if side == "left" else -1
-        palm = T.unit(np.cross(across, along)) * x  # for a left hand with the thumb forward, down
+        palm = T.unit(np.cross(along, across)) * x  # of a left hand that points left with its thumb forward: down
         self.along, self.palm, self.across = along, palm, T.unit(np.cross(palm, along)) * x
         self.frame = _frame(along, palm)
         self.x = x
-        self.ways = {f: [B[b]["rest"][:3, 1] for b in bs] for f, bs in self.bones.items()}
+        self.wrist, self.joints = wrist, {f: [at(b) for b in bs] for f, bs in self.bones.items()}
+        ends = c.data.get("fingertips")  # bones past the last joints; without them the last joint is as long as the one before
+        self.joints = {f: [*p, at(c.side(ends[f], side)) if ends else p[-1] + .8 * (p[-1] - p[-2])] for f, p in self.joints.items()}
+        self.ways = {f: [T.unit(b - a) for a, b in zip(p, p[1:])] for f, p in self.joints.items()}
+        self.knuckles = (first["index"] + first["pinky"]) / 2
+
+    def grip(self, which, how):
+        """Where the part of the hand is that is put on a place, from the wrist, in the hand's own frame: the "palm", the "fingers"' tips, between
+        "pinch"ing thumb and forefinger, or the "wrist"."""
+        if which == "wrist":
+            return np.zeros(3)
+        if which == "palm":
+            return self.frame.T @ (.35 * self.wrist + .65 * self.knuckles + .012 * self.palm - self.wrist)
+        tips, R = {}, {b: r[0] for b, r in self.turns({k: np.atleast_2d(np.asarray(v, float)) for k, v in how.items()})}
+        for f, p in self.joints.items():
+            M, at = np.eye(3), p[0]
+            for b, u, v in zip(self.bones[f], p, p[1:]):
+                M = M @ R[b]
+                at = at + M @ (v - u)
+            tips[f] = at
+        a = (tips["thumb"] + tips["index"]) / 2 if which == "pinch" else (tips["index"] + tips["middle"]) / 2 + .008 * self.palm
+        return self.frame.T @ (a - self.wrist)
 
     def turns(self, how):
         """Each bone and its rotation in the figure's space, for the numbers of a held hand."""
@@ -320,11 +365,23 @@ def _spun(axis, by):
     return np.eye(3) * c + s * K + (1 - c) * np.outer(axis, axis)
 
 
+class _Still:
+    """What `Gaze` asks of an act, for poses that go nowhere."""
+
+    alive = 0.0
+
+    def __init__(self, n):
+        self.now = np.zeros(n)
+
+    def darts(self, t):
+        return 0.0, 0.0
+
+
 class Gaze:
     """What an act's looks come to at each moment: how the head follows, where each eye aims, and how the lids go with them."""
 
     def __init__(self, acting, looks_):
-        self.acting, self.looks = acting, looks_  # [(seconds, (goal, head, blinks)), ...]
+        self.acting, self.looks, self.timed = acting, looks_, [None]  # [(seconds, (goal, head, blinks)), ...]
 
     def measured(self, figure):
         """By what angle each look goes, found once from where the head is then."""
@@ -381,7 +438,7 @@ class Gaze:
             else:
                 a, b = toward(np.einsum("nji,nj->ni", frame, self._way(figure, g, S, t)))
                 more = np.stack([a - head[:, 0], b - head[:, 1]], 1)
-                need = np.stack([_over(more[:, 0], REACH[0], REACH[0]), _over(more[:, 1], REACH[2], REACH[1])], 1)
+                need = np.stack([_over(more[:, 0], figure.reach[0], figure.reach[0]), _over(more[:, 1], figure.reach[2], figure.reach[1])], 1)
                 a, b = (head[:, i] + share * more[:, i] + (1 - share) * need[:, i] for i in (0, 1))
             yaw, pitch = yaw + w * a, pitch + w * b
         down = 0.0
@@ -407,14 +464,15 @@ class Gaze:
         look = lambda k: np.asarray(values.get(("face", ("number", f"look {k}")), 0.0)) * np.ones(n)  # noqa: E731
         yaw, pitch = toward(np.einsum("nji,nj->ni", H, T.unit(to)))
         jit = self.acting.darts(t)
-        yaw, pitch = yaw + REACH[0] * look("x") + jit[0], pitch + REACH[1] * look("y") + jit[1]
-        yaw, pitch = _within(yaw, 1.15 * REACH[0], 1.15 * REACH[0]), _within(pitch, 1.15 * REACH[2], 1.15 * REACH[1])
+        side, high, low = figure.reach
+        yaw, pitch = yaw + side * look("x") + jit[0], pitch + high * look("y") + jit[1]
+        yaw, pitch = _within(yaw, 1.08 * side, 1.08 * side), _within(pitch, 1.1 * low, 1.1 * high)
         d = np.stack([np.sin(yaw) * np.cos(pitch), -np.cos(yaw) * np.cos(pitch), np.sin(pitch)], 1)
         d, r = np.einsum("nij,nj->ni", H, d), 1 / far
         for s in ("left", "right"):
             eye = S.matrix(c.side(c.eyes["bone"], s))[:, :3, 3]
             figure._aim(out, s, eye, mid + d * r + (1 - c.eyes.get("converge", 1.0)) * (eye - mid), H, n)
-        up, down = np.clip(pitch / REACH[1], 0, 1.2), np.clip(-pitch / REACH[2], 0, 1.2)
+        up, down = np.clip(pitch / high, 0, 1.2), np.clip(-pitch / low, 0, 1.2)
         return {"eyeLookUpLeft": up, "eyeLookUpRight": up, "eyeLookDownLeft": down, "eyeLookDownRight": down}
 
 
@@ -521,19 +579,28 @@ class Acting:
         words = [f"{x:.2f}" for x in t]
         if names:
             words = [w + self.moves(x, every) for w, x in zip(words, t)]
-        page = sheet.page(sheet.shots(F.file, S, eyes, size, size), words, columns)
+        page = sheet.page(sheet.shots(F.file, S, eyes, size, size, hidden=F.card.hidden), words, columns)
         if path:
             draft.write_png(path, page)
         return page
 
     def moves(self, t, every):
         """What changes between a moment and the next, in words."""
-        a, b, out = self.values(t), self.values(t + every), []
+        a, b, out = self.values(t), self.values(t + every), {}
         for c in self.ways:
             x, y = float(a[c][0]), float(b[c][0])
-            if abs(x - y) > .02 and not (isinstance(c[1], tuple) and c[1][0] == "drawing" and c[1][1] in ("rest", "relaxed")):
-                n = c[1] if isinstance(c[1], str) else c[1][1]
-                out.append(f"{c[0]} {n} {y:.2f}" if c[0] != "face" else f"{n} {y:.2f}")
+            what = c[1]
+            if abs(x - y) > .02 and not (isinstance(what, tuple) and what[0] in ("on", "by", "with", "fingers", "palm") or isinstance(what, tuple) and what[0] == "drawing" and what[1] in ("rest", "relaxed")):
+                part = "" if c[0] == "face" else c[0] + " "
+                out[f"{part}{what if isinstance(what, str) else what[1]}"] = y
+            elif abs(x - y) > .02 and what[0] != "drawing":
+                out[c[0]] = None
+        for k in [k for k in out if k.startswith("left ")]:  # both sides at once
+            two = k[5:].split(" ")
+            if out.get("right " + k[5:], 1e9) == out[k]:
+                out[" ".join([two[0] + "s", *two[1:]])] = out.pop(k)
+                del out["right " + k[5:]]
+        out = [k if v is None else f"{k} {v:.2f}" for k, v in out.items()]
         for (at, _), L in zip(self.gaze.looks, self.gaze.timed):
             if L is not None and L.begins < t + every and L.ends > t:
                 out.append("looks")

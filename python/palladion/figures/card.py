@@ -38,6 +38,7 @@ class Card:
         self.always = {self._line(x, "left")[0]: self._line(x, "left")[2] for x in data.get("always", ())}
         self.body, self.eyes = data.get("body", {}), data.get("eyes", {})
         self.fingers = data.get("fingers", {})
+        self.hidden = tuple(data.get("hidden", ()))
         self.places = data.get("places", {})
 
     @classmethod

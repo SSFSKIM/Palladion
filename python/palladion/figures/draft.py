@@ -157,7 +157,7 @@ def draw(parts, eye, w, h, ground=(.32, .33, .35), times=2):
         for r in (.004, .014):
             k = max(1, round(r * scale))
             deep = D - _blurred(np.minimum(D, _blurred(D, k) + 3 * r), k)
-            dark = dark + .5 * np.clip(deep / r, 0, 1)
+            dark = dark + .5 * np.clip(deep / r, 0, 1) * np.clip(3 - deep / r, 0, 1)  # what stands far before it throws nothing
         color = color * np.where(seen, 1 - .55 * np.minimum(dark, 1), 1).reshape(-1, 1)
     picture = encoded(color / (1 + .12 * color)).reshape(h, times, w, times, 3).mean((1, 3))
     return (picture * 255 + .5).astype(np.uint8)

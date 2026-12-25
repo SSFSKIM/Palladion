@@ -29,7 +29,7 @@ FACE = tuple(n + s for n in SIDED for s in ("Left", "Right")) + WHOLE
 LIDS = ("eyeWide", "eyeSquint", "eyeLookUp", "eyeLookDown", "eyeLidFall", "eyeLidLowFall")
 
 EYES: dict[str, dict] = {
-    "rest": {}, "wide": {"eyeWide": 1.0}, "smile": {"eyeSquint": .7, "cheekSquint": .5}, "glad": {"eyeBlink": .72, "eyeSquint": 1.5, "cheekSquint": 1.0},
+    "rest": {}, "wide": {"eyeWide": 1.0}, "smile": {"eyeSquint": .7, "cheekSquint": .5}, "glad": {"eyeBlink": .54, "eyeSquint": 1.6, "cheekSquint": 1.0},
     "shut": {"eyeBlink": 1.0}, "low": {"eyeBlink": .45}, "narrow": {"eyeBlink": .28, "eyeSquint": .9},
     "angry": {"eyeLidFall": -.8, "eyeSquint": .4, "eyeBlink": .10}, "sad": {"eyeLidFall": .8, "eyeBlink": .14, "eyeSquint": .15},
 }
@@ -43,7 +43,7 @@ MOUTHS: dict[str, dict] = {
     "rest": {}, "smile": {"mouthSmile": .7, "mouthDimple": .2}, "grin": {"mouthSmile": .95, "mouthUpperUp": .55, "jawOpen": .16, "mouthLowerDown": .2},
     "laugh": {"mouthSmile": 1.0, "mouthUpperUp": .5, "jawOpen": .62, "mouthLowerDown": .2}, "frown": {"mouthFrown": .8, "mouthShrugLower": .4},
     "smirk": {"mouthSmileLeft": .35, "mouthFrownRight": .35, "mouthPress": .5, "mouthLeft": .3}, "sly": {"mouthSmileLeft": .85, "mouthDimpleLeft": .4, "mouthPressRight": .3},
-    "pout": {"mouthShrugLower": 1.0, "mouthRollOut": .6, "mouthNarrow": .4, "mouthFrown": .25},
+    "pout": {"mouthShrugLower": 1.2, "mouthRollOut": 1.0, "mouthNarrow": .35, "mouthFrown": .35},
     "sneer": {"noseSneerLeft": 1.0, "noseSneerRight": .3, "mouthUpperUpLeft": 1.0, "mouthUpperUpRight": .3, "mouthFrown": .3},
     "press": {"mouthPress": 1.0, "mouthRollUpper": .5, "mouthRollLower": .5},
     "snarl": {"noseSneer": 1.0, "mouthUpperUp": 1.0, "mouthLowerDown": .8, "mouthStretch": .4, "jawOpen": .05},
@@ -62,6 +62,9 @@ HANDS: dict[str, dict] = {
     "pinch": dict(index=(.58, .72, .40), middle=(.55, .62, .35), ring=(.50, .55, .32), pinky=(.42, .50, .30), thumb=(.62, .25, .45), spread=.03),
     "hold": dict(index=(.62, .78, .45), middle=(.70, .82, .48), ring=(.74, .85, .50), pinky=(.76, .85, .50), thumb=(.70, .20, .35), spread=.02),
 }
+
+#: What of a hand is put on a place: `{"at": cup, "with": "pinch"}`.
+GRIPS = ("palm", "fingers", "pinch", "wrist")
 
 #: The numbers of a joint of the body: turned to its left, raised, tilted to its right, and out of its place to its left, forward and up.
 JOINT = ("turn", "nod", "tilt", "x", "y", "z")
@@ -197,6 +200,10 @@ class SolidControls(Controls):
             if k in v:
                 out |= {(name, (k, i)): x for i, x in enumerate(_way(f"{name}: {k}", v.pop(k), name.split(" ")[0]))}
         by = v.pop("by", None)
+        if (part := v.pop("with", None)) is not None:
+            if part not in GRIPS:
+                raise ValueError(f"{name}: what of it is put there is one of {', '.join(GRIPS)}, not {part!r}")
+            out |= {(name, ("with", k)): float(k == part) for k in GRIPS if k != "palm"}
         if "at" in v:
             goal = Goal(v.pop("at"))
             if isinstance(goal.at, str) and goal.at not in self.places:

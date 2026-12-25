@@ -66,12 +66,12 @@ def page(pictures, words, columns, ground=(38, 40, 44)):
     return out
 
 
-def shots(file, state, eyes, w, h, only=None, times=2, levels=1):
+def shots(file, state, eyes, w, h, only=None, hidden=(), times=2, levels=1):
     """A picture for each moment of a state of the rig, `eyes` one for each or one for all."""
     n = state.n
     eyes = [eyes] * n if isinstance(eyes, draft.Eye) else eyes
     parts = []
-    for name in file.skins.meshes if only is None else only:
+    for name in [n for n in (file.skins.meshes if only is None else only) if n not in hidden]:
         way, part = file.drawn(name, levels)
         P = file.skins.points(name, state, "cage")
         seen = [((s := e.seen(p, w, h))[:, 0] > 0) & (s[:, 0] < w) & (s[:, 1] > 0) & (s[:, 1] < h) & (s[:, 2] > 0) for e, p in zip(eyes, P)]
