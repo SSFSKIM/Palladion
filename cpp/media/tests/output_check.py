@@ -6,7 +6,8 @@ Flat patches of every colour of the SDK's palette and of 4,096 random ones, draw
 samples, and taken back to CIE XYZ here, by the standards' formulas and by nothing but the tags that the file states:
 
 - each patch is within a CIEDE2000 of 1 of the authored colour, PQ's by its white of 203 cd/m2, or as near as the output's
-  10 bits hold it: of all sRGB's colours one in 2,000, light and nearly grey, is up to 1.4 from the nearest codes of PQ;
+  10 bits hold it: of all sRGB's colours one in 2,000, light and nearly grey, is up to 1.4 from the nearest codes of PQ.
+  Where a colour lies in the middle between two codes, to within what sixteen-bit floats leave open (TIE), either will do;
 - ffprobe reads each output's tags in the .mp4 and in its stream alone, and of PQ the mastering display and the light level;
 - in the stream those two messages stand once in each key frame, and in no other picture;
 - no chunk of one output is another's;
@@ -27,6 +28,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+from itertools import product
 from pathlib import Path
 
 import numpy as np
@@ -114,15 +116,18 @@ def shown(ycc: np.ndarray, tags: dict[str, str]) -> np.ndarray:
     return LIGHT[tags["color_transfer"]](rgb) @ to_xyz(tags["color_primaries"]).T
 
 
-def nearest(xyz: np.ndarray, tags: dict[str, str]) -> np.ndarray:
-    """The codes nearest to it, by the same tags."""
+TIE = 0.03  # of a code: the rounding of a card's colour, kept in halves or as finely, moves a sample of PQ by up to about 0.02
+
+
+def nearest(xyz: np.ndarray, tags: dict[str, str], lean: tuple[float, float, float] = (0, 0, 0)) -> np.ndarray:
+    """The codes nearest to it, by the same tags; `lean` is added to the three before they are rounded."""
     light = np.maximum(xyz @ np.linalg.inv(to_xyz(tags["color_primaries"])).T, 0)
     p = (light * 203 / 10000) ** (2610 / 16384)
     v = {"iec61966-2-1": lambda: np.where(light <= 0.0031308, light * 12.92, 1.055 * light ** (1 / 2.4) - 0.055), "bt709": lambda: light ** (1 / 2.4),
          "smpte2084": lambda: ((3424 / 4096 + 2413 / 128 * p) / (1 + 2392 / 128 * p)) ** (2523 / 32)}[tags["color_transfer"]]()
     kr, kb = WEIGHTS[tags["color_space"]]
     y = v @ (kr, 1 - kr - kb, kb)
-    return np.round(np.stack([64 + 876 * y, 512 + 896 * (v[:, 2] - y) / 2 / (1 - kb), 512 + 896 * (v[:, 0] - y) / 2 / (1 - kr)], 1))
+    return np.round(np.stack([64 + 876 * y, 512 + 896 * (v[:, 2] - y) / 2 / (1 - kb), 512 + 896 * (v[:, 0] - y) / 2 / (1 - kr)], 1) + lean)
 
 
 def lab(xyz: np.ndarray) -> np.ndarray:
@@ -255,7 +260,10 @@ def main() -> int:
                 hold(result["encode"]["bits"] == 10 and result["encode"]["renderer"] == "loop", f"{what}: 10 bits by the frame loop")
                 stated, display = told(video)
                 stream = video.with_suffix(".hevc")
-                out_of([tool("ffmpeg"), "-v", "error", "-y", "-i", video, "-map", "0:v:0", "-c", "copy", "-f", "hevc", stream])
+                # Its filter by name: ffmpeg takes a first slice of 256 to 511 bytes, whose length begins 00 00 01, for Annex B
+                # and copies the .mp4's units as they are.
+                out_of([tool("ffmpeg"), "-v", "error", "-y", "-i", video, "-map", "0:v:0", "-c", "copy", "-bsf:v", "hevc_mp4toannexb",
+                        "-f", "hevc", stream])
                 for file in (video, stream):
                     s, d = told(file)
                     got = tuple(s.get(k, "") for k in ("color_range", "color_space", "color_transfer", "color_primaries", "chroma_location"))
@@ -272,10 +280,11 @@ def main() -> int:
                 far = ciede2000(want, lab(shown(patches(video), stated)))
                 worst = int(far.argmax())
                 best = ciede2000(want, lab(shown(nearest(light, stated), stated)))
+                either = np.max([ciede2000(want, lab(shown(nearest(light, stated, lean), stated))) for lean in product((-TIE, TIE), repeat=3)], 0)
                 measured[what] = {"bytes": result["encode"]["bitstream_bytes"], "past_99_of_100": float(np.percentile(far, 99)),
                                   "most": float(far.max()), "mean": float(far.mean()), "palette_most": float(far[:len(palette)].max()),
                                   "at": codes[worst], "past_1": int((far >= 1).sum()), "nearest_codes_most": float(best.max())}
-                hold((far < np.maximum(1, best + 0.01)).all(),
+                hold((far < np.maximum(1, either + 0.01)).all(),
                      f"{what}: {len(codes)} colours, {len(palette)} the palette's, are within {far.max():.3f} of the authored one (CIEDE2000; "
                      f"{far.mean():.3f} on average, {far[:len(palette)].max():.3f} at most of the palette's), the farthest {codes[worst]}; the nearest codes are "
                      f"within {best.max():.3f}, and {(far >= 1).sum()} colours are past 1")

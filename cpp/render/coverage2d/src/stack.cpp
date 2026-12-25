@@ -74,7 +74,7 @@ Sizes sizes(const SizeContext& c) {
     if (!step) s.error = "coverage2d: a step that is drawn as it is";
     else if (ctx.settings.output_width != c.width || ctx.settings.output_height != c.height)
       s.error = "coverage2d: the step was not laid out at the node's size";
-    else if (in.at(0).size() != step->laid.names.size() || in.at(1).size() != step->runs)
+    else if (in.at(0).size() != (step->laid.made.empty() ? step->laid.names.size() : step->laid.makers.size()) || in.at(1).size() != step->runs)
       s.error = "coverage2d: the node reads other than its step's layers and runs";
     if (!s.error.empty()) return s;
     s.slots = {4 * step->stack->words.size(), product_table_bytes(step->runs, step->laid.names.size())};
@@ -102,7 +102,7 @@ void record(RecordContext& c) {
   StackPush p;
   p.paints = e->address(c.uses[0][0]);
   p.pixels = e->address(c.uses[1][regions::OverlayPixels]), p.records = e->address(c.uses[1][regions::OverlayTiles]);
-  p.products = write_products(c, *e);
+  p.products = write_products(c, *e, &step.laid);
   p.width = c.width, p.height = c.height;
   p.begin = uint32_t(c.chunk.begin), p.count = uint32_t(c.chunk.end - c.chunk.begin);
   const uint32_t rows = (p.count - 1) / 65535 + 1;

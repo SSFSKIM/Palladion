@@ -11,7 +11,7 @@ import pytest
 
 import palladion
 from palladion.core import Glyph
-from palladion.tex import DecimalNumber, Integer, MathTex, Variable
+from palladion.tex import DecimalNumber, Integer, MathTex, Tex, Variable
 from palladion.text import Text
 from palladion.theme import BLUE, DOWN, LEFT, ORIGIN, PI, RED, RIGHT, UL, UP, WHITE
 
@@ -218,8 +218,8 @@ def test_what_is_not_available_says_so(fake) -> None:
         DecimalNumber(1 + 2j)
     with pytest.raises(ValueError, match="at most 15"):
         DecimalNumber(1e14, num_decimal_places=2)
-    with pytest.raises(NotImplementedError, match="mob_class"):
-        DecimalNumber(1, mob_class=Text)
+    with pytest.raises(NotImplementedError, match="mob_class=Tex.*font="):
+        DecimalNumber(1, mob_class=Tex)
     with pytest.raises(NotImplementedError, match="include_background_rectangle"):
         DecimalNumber(1, include_background_rectangle=True).set_value(2)
     with pytest.raises(ValueError, match="value_range"):

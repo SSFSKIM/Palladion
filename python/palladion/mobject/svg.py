@@ -59,7 +59,7 @@ class PaintedShape(VMobject):
         uses = [(p, u) for p in ("fill_paint", "stroke_paint") if (u := getattr(self.node, p)) is not None
                 and u.unit == "user" and isinstance(u.place, tuple)]
         if uses and old is not None and len(old) == len(new) and len(new) and new.dtype != object:
-            m = _affine(old[:, :2], new[:, :2])
+            m = _gradients.affine(old[:, :2], new[:, :2])
             for p, u in uses:
                 setattr(self.node, p, replace(u, place=_gradients._through(m, u.place)))
 
@@ -67,22 +67,6 @@ class PaintedShape(VMobject):
         use = getattr(self.node, name.replace("_color", "_paint"), None) if name.endswith("_color") else None
         if use is None or not isinstance(use.node, ImagePaint) or hasattr(use.node, "said") or isinstance(value, Paint):
             super()._set_paint(name, value)
-
-
-def _affine(old: np.ndarray, new: np.ndarray) -> tuple:
-    """The affine map that takes the points `old` to `new`, as a paint's place has it. Points on one line, or at one place,
-    do not say what becomes of the rest: it is turned and scaled as they are."""
-    a, b = old.mean(0), new.mean(0)
-    u, s, vt = np.linalg.svd(old - a, full_matrices=False)
-    rank = int(np.sum(s > 1e-9 * max(s[0], 1e-300))) if len(s) else 0
-    if rank == 2:
-        m = vt.T @ np.diag(1 / s) @ u.T @ (new - b)
-    elif rank == 1:
-        along, to = vt[0], (u[:, 0] @ (new - b)) / s[0]
-        m = np.outer(along, to) + np.outer((-along[1], along[0]), (-to[1], to[0]))
-    else:
-        m = np.identity(2)
-    return (*m.reshape(-1).tolist(), *(b - a @ m).tolist())
 
 
 class SVGShape(PaintedShape):

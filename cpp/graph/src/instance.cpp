@@ -218,7 +218,10 @@ struct Carry {
   std::vector<std::uint32_t> picks;
   std::vector<Instance::Settled> settled;
   std::optional<std::vector<std::uint32_t>> only;  // Instance::only
+  std::map<Instance::WorkId, std::vector<std::uint32_t>> absent;
 };
+
+Instance::WorkId work_id(const Work& w) { return {w.node, w.member, w.chain, w.ids, w.shadow, w.published}; }
 
 /// One pass before ordering.
 struct Pending {
@@ -503,6 +506,26 @@ bool native_render(const PassTemplate& pt) {
   return false;
 }
 
+/// Whether a slot reference names one of the own slots `absent` (exec.h, Sizes::absent).
+bool names_absent(const SlotRef& r, std::span<const std::uint32_t> absent) {
+  return r.space == SlotRef::Space::Own && std::ranges::find(absent, r.index) != absent.end();
+}
+
+/// Whether a frame with none of the own slots `absent` does not emit pass `t`: it writes, and only slots among them. What
+/// the layer writes for a Build pass as that is recorded (SlotTemplate::recorded) is written by the pass that reads it.
+bool not_emitted(const Fragment& f, std::size_t t, std::span<const std::uint32_t> absent) {
+  const PassTemplate& pt = f.passes[t];
+  bool wrote = false;
+  for (const UseTemplate& u : pt.uses) {
+    const bool recorded = pt.kind == gpu::PassKind::BuildStructures && u.slot.space == SlotRef::Space::Own &&
+                          f.slots[u.slot.index].recorded;
+    if (u.access == gpu::Access::Read && !recorded) continue;
+    if (!names_absent(u.slot, absent)) return false;
+    wrote = true;
+  }
+  return wrote;
+}
+
 /// Pass template `t`'s axis and extent, and its estimate's terms from the work's counts, into `c` (a fresh PassCut); or
 /// what cannot be resolved. Of a Copy or a Fill, nothing.
 std::string resolve_cut(const Fragment& f, std::size_t t, std::span<const Count> counts, std::uint32_t width,
@@ -674,6 +697,7 @@ class Build {
       if (carry_->settled.size() != N || carry_->picks.size() != N) return fail("the retry's plan is not its instance's");
       I_.settled = carry_->settled;
       I_.picks = carry_->picks;  // with it: a node this attempt does not reach keeps its pick for the next
+      I_.absent = carry_->absent;
     }
     if (carry_) I_.only = carry_->only;
     else if (!ctx_.only.empty()) I_.only = ctx_.only;
@@ -780,6 +804,11 @@ class Build {
     if (fresh) it->second = at(n.frame);
     return it->second;
   }
+  const void* data_of(std::uint32_t node) {
+    if (ctx_.plan->nodes[node].frame == 0 && ctx_.node_frame)
+      if (const void* own = ctx_.node_frame(gnode(node)->hash)) return own;
+    return frame_of(node);
+  }
 
   /// A node's raster: its grid over the preset's output size, every frame's extent, or its explicit extent.
   std::pair<std::uint32_t, std::uint32_t> raster(std::uint32_t node) const {
@@ -801,7 +830,7 @@ class Build {
     Work& w = d.w;
     w.nodes.clear();
     for (std::uint32_t v : w.links) w.nodes.push_back(gnode(v));
-    w.frame = frame_of(w.node);
+    w.frame = data_of(w.node);
     std::tie(w.width, w.height) = raster(w.node);
     d.caps.clear();
     const ir::Hash node = w.fragment->node_capacities ? w.nodes.back()->hash : ir::Hash{};
@@ -864,6 +893,7 @@ class Build {
                           caps[k].role + "' was demanded beyond any size it may take (a request its judge saw at a "
                           "capacity held permanently at zero, or one no capacity holds), so a retry would repeat "
                           "identical work");
+    if (std::string e = take_absent(w); !e.empty()) return e;
     w.sizes.slots.resize(w.fragment->slots.size(), 256);
     w.sizes.reserve.resize(w.fragment->slots.size(), 0);
     w.sizes.extents.resize(w.fragment->slots.size(), {0, 0});
@@ -890,6 +920,48 @@ class Build {
     return cut(w);
   }
 
+  // ---- The own slots a frame has none of (exec.h, Sizes::absent) ------------------------------------------------
+
+  /// Sorts what a work's `sizes` named absent, and refuses a judged point left with some of its readbacks, and in a retry
+  /// a choice other than an earlier attempt's (L7). What a pass cannot do without is refused where it is emitted.
+  std::string take_absent(Work& w) {
+    const Fragment& f = *w.fragment;
+    std::vector<std::uint32_t>& absent = w.sizes.absent;
+    if (absent.empty() && I_.absent.empty()) return {};
+    std::ranges::sort(absent);
+    absent.erase(std::unique(absent.begin(), absent.end()), absent.end());
+    const std::string head = who(w.node) + ", implementation '" + w.implementation + "': ";
+    const auto defect = [&](std::string text) { return refuse(Refusal::Kind::Defect, w.node, head + std::move(text)); };
+    const auto listed = [&](const std::vector<std::uint32_t>& slots) {
+      std::string out;
+      for (std::uint32_t t : slots) out += (out.empty() ? "" : ", ") + slot_ref_name(f, SlotRef::own(t));
+      return out.empty() ? std::string("no own slot") : out;
+    };
+    if (!absent.empty() && absent.back() >= f.slots.size())
+      return defect("its sizes name own slot " + std::to_string(absent.back()) + " absent, and its fragment has " +
+                    std::to_string(f.slots.size()));
+    if (const auto was = I_.absent.find(work_id(w)); was != I_.absent.end() && was->second != absent)
+      return defect("its sizes name " + listed(absent) + " absent, and in an earlier attempt at this frame " +
+                    listed(was->second) + ": the choice follows from the frame's own data, never from a learned capacity "
+                    "or a demand (Sizes::absent)");
+    for (const JudgedPoint& j : f.judged) {
+      const auto there = std::ranges::find_if(j.readbacks, [&](std::uint32_t t) { return !w.sizes.lacks(t); });
+      const auto gone = std::ranges::find_if(j.readbacks, [&](std::uint32_t t) { return w.sizes.lacks(t); });
+      if (there != j.readbacks.end() && gone != j.readbacks.end())
+        return defect("judged point '" + j.name + "' reads " + slot_ref_name(f, SlotRef::own(*there)) + ", and " +
+                      slot_ref_name(f, SlotRef::own(*gone)) + " is absent this frame: its judge is handed every readback "
+                      "it names, or is not called (Sizes::absent)");
+    }
+    return {};
+  }
+
+  /// Whether a judged point of a sized work is judged this frame, and whether any of its points is. All of a point's
+  /// readbacks are there, or none (take_absent).
+  static bool is_judged(const Work& w, const JudgedPoint& j) { return !w.sizes.lacks(j.readbacks.front()); }
+  static bool is_judged(const Work& w) {
+    return std::ranges::any_of(w.fragment->judged, [&](const JudgedPoint& j) { return is_judged(w, j); });
+  }
+
   // ---- The bound on one dispatch (exec.h, Cost and CutAxis; dispatch_ns) ----------------------------------------
 
   /// How each pass template of a sized work is cut: its axis and extent, its estimate's terms from the work's counts,
@@ -907,8 +979,9 @@ class Build {
     w.cuts.assign(f.passes.size(), {});
     for (std::size_t t = 0; t < f.passes.size(); ++t) {
       const PassTemplate& pt = f.passes[t];
-      if (!has_dispatch(pt)) continue;
       PassCut& c = w.cuts[t];
+      c.absent = not_emitted(f, t, w.sizes.absent);
+      if (!has_dispatch(pt) || c.absent) continue;
       const std::string pass = where + ", pass " + std::to_string(t) + " '" + pt.name + "'";
       if (std::string e = resolve_cut(f, t, w.sizes.counts, w.width, w.height, by_rows(w), c); !e.empty())
         return refuse(Refusal::Kind::Defect, w.node, pass + ": " + e);
@@ -1010,9 +1083,9 @@ class Build {
                                  std::to_string(rows) + " to stay within dispatch_ns, and a product it writes is in parts";
         if (cls_ == gpu::DeviceClass::AppleTile) {
           // Its finest chunk is the whole raster: the pass the time rule cuts finest, estimated whole.
-          std::uint32_t t = 0;
+          std::uint32_t t = std::uint32_t(W.cuts.size());
           for (std::uint32_t k = 0; k < W.cuts.size(); ++k)
-            if (W.cuts[k].axis == PassCut::Axis::Rows && W.cuts[k].most < W.cuts[t].most) t = k;
+            if (W.cuts[k].axis == PassCut::Axis::Rows && (t == W.cuts.size() || W.cuts[k].most < W.cuts[t].most)) t = k;
           if (!refusal_)
             refusal_ = Refusal{past_limit(W), W.node, t, t < W.cuts.size() ? W.cuts[t].single(W.cuts[t].extent) : 0,
                                bound_ps_};
@@ -1049,9 +1122,8 @@ class Build {
     d.w.node = i;
     d.w.member = m;
     d.w.exec = &impl->exec;
-    d.w.fragment = with_ids                                              ? &pn.ids_fragments[m]
-                   : published && has_published(pn, m) ? &*pn.published_fragments[m]
-                                                                         : &pn.fragments[m];
+    d.w.published = !with_ids && published && has_published(pn, m);
+    d.w.fragment = with_ids ? &pn.ids_fragments[m] : d.w.published ? &*pn.published_fragments[m] : &pn.fragments[m];
     d.w.ids = with_ids;
     d.w.links = {i};
     d.w.implementation = impl->id;
@@ -1126,7 +1198,7 @@ class Build {
     for (std::uint32_t v : links) nodes.push_back(gnode(v));
     const std::uint32_t node = links.back();
     const auto [w, h] = raster(node);
-    const void* frame = frame_of(node);
+    const void* frame = data_of(node);
     for (const Fragment* f : {&plain, with_ids, published}) {
       if (!f) continue;
       const FitContext c{nodes, *f, w, h, frame, bound_ps_, ceiling_ps_, by_rows(x, node)};
@@ -2510,7 +2582,9 @@ class Build {
       }
     };
     switch (r.space) {
-      case SlotRef::Space::Own: out.push_back({slot_own(a, w, r.index), false}); break;
+      case SlotRef::Space::Own:
+        if (!work.sizes.lacks(r.index)) out.push_back({slot_own(a, w, r.index), false});
+        break;
       case SlotRef::Space::Input: {
         const std::uint32_t node = work.links[r.link];
         const auto& port = P.nodes[node].wiring[r.index];
@@ -2631,7 +2705,7 @@ class Build {
       else if (!ctx_.reuse_scratch) why = "reuse is off (InstanceContext::reuse_scratch), so no storage would be shared";
       else if (!here) why = "its reader is in another unit";
       else if (I_.works[wr].chain >= 0 && !asked_for(I_.works[wr], std::get<0>(readers.front()))) why = "its reader is in fused form '" + P.chains[std::size_t(I_.works[wr].chain)].id + "'";
-      else if (!I_.works[wr].fragment->judged.empty())
+      else if (is_judged(I_.works[wr]))
         why = "its reader, implementation '" + I_.works[wr].implementation + "', is judged";
       else if (wrun && wrun->works.size() > 1)
         why = "it is written by a stage of a run of " + std::to_string(wrun->works.size()) + " stages";
@@ -2705,7 +2779,8 @@ class Build {
       // The slots it declares it writes, by name, for each refusal.
       std::string declared;
       for (const UseTemplate& ut : pt.uses)
-        if (ut.access != gpu::Access::Read) declared += (declared.empty() ? "" : ", ") + slot_ref_name(f, ut.slot);
+        if (ut.access != gpu::Access::Read && !names_absent(ut.slot, work.sizes.absent))
+          declared += (declared.empty() ? "" : ", ") + slot_ref_name(f, ut.slot);
       if (pt.cut->combine)
         return head + ", and it has a combine (template " + std::to_string(*pt.cut->combine) + " '" +
                f.passes[*pt.cut->combine].name + "'), which is not built for a count of 0" +
@@ -2720,7 +2795,7 @@ class Build {
         return head + ": it declares no write and is a member of no complementary set, so none authorizes it to have "
                       "no chunks" + tail;
       for (const UseTemplate& ut : pt.uses) {
-        if (ut.access == gpu::Access::Read) continue;
+        if (ut.access == gpu::Access::Read || names_absent(ut.slot, work.sizes.absent)) continue;
         const bool covered = set && std::find(f.complements[*set].slots.begin(), f.complements[*set].slots.end(),
                                               ut.slot) != f.complements[*set].slots.end();
         if (!covered)
@@ -2747,18 +2822,82 @@ class Build {
     }
     return {};
   }
-  /// A use's slot by its template's name for it: an own slot by role, an output or an input by port.
-  static std::string slot_ref_name(const Fragment& f, const SlotRef& r) {
-    std::string s;
-    switch (r.space) {
-      case SlotRef::Space::Own:
-        return "own slot " + std::to_string(r.index) + (r.index < f.slots.size() ? " '" + f.slots[r.index].role + "'" : "");
-      case SlotRef::Space::Input: s = "input " + std::to_string(r.index); break;
-      case SlotRef::Space::Output: s = r.index == std::uint32_t(Port::Ids) ? "its ids output" : "its main output"; break;
+  /// The works of the unit that L4 orders abreast (Fragment::abreast), each with the first of its row. A row is works of
+  /// one implementation, none of which waits on another through any chain of `succ`, the passes' dependencies, and
+  /// whose own scratch comes to at most `abreast_bytes`. Its works start together: the first passes of each are made to
+  /// wait on all that any of them waits on, so once one is taken nothing else is waited for until the last is done. That
+  /// makes no circle, since a pass a row waits on waits on none of the row: a work that waits on itself through another,
+  /// as the dependencies of an earlier row can make one do, is in no row.
+  std::map<std::uint32_t, std::uint32_t> set_abreast(const Unit& u, const Asm& a, const std::vector<std::uint32_t>& work_of_pass,
+                                                     std::vector<std::vector<std::size_t>>& succ, std::vector<std::uint32_t>& indeg) const {
+    std::map<std::uint32_t, std::uint32_t> first_of;
+    const std::uint64_t room = ctx_.plan->context.tuning_value("abreast_bytes");
+    if (!room) return first_of;
+    std::map<std::string, std::vector<std::uint32_t>> alike;  // implementation -> its works not in a row yet
+    for (std::uint32_t w : u.works) {
+      const Work& W = I_.works[w];
+      // A row is one segment, and judges with capacities of each node's own could report more than one holds
+      // (kMaxCapacitiesPerSegment).
+      if (W.fragment->abreast && !W.fragment->node_capacities && !run_of(u, w)) alike[W.implementation].push_back(w);
     }
-    if (r.link) s = "link " + std::to_string(r.link) + "'s " + s;
-    if (r.component != SlotRef::kAll) s += " (component " + std::to_string(r.component) + ")";
-    return s;
+    const auto scratch = [&](std::uint32_t w) {
+      std::uint64_t bytes = 0;
+      for (auto it = a.own.lower_bound({w, 0}); it != a.own.end() && it->first.first == w; ++it)
+        if (const gpu::SlotDecl& d = a.slots[it->second]; d.memory == gpu::Memory::Scratch)
+          bytes += d.kind == gpu::SlotKind::Texture ? gpu::textureBytes(d.texture) : d.bytes;
+      return bytes;
+    };
+    const std::size_t n = succ.size();
+    // The works with a pass that waits on one of w's; w itself where another work is between.
+    const auto waiting_on = [&](std::uint32_t w) {
+      std::vector<std::uint8_t> seen(n, 0);
+      std::vector<std::size_t> todo;
+      std::set<std::uint32_t> works;
+      for (std::size_t i = 0; i < n; ++i)
+        if (work_of_pass[i] == w) todo.push_back(i);
+      while (!todo.empty()) {
+        const std::size_t i = todo.back();
+        todo.pop_back();
+        for (std::size_t j : succ[i]) {
+          if (work_of_pass[i] != w || work_of_pass[j] != w) works.insert(work_of_pass[j]);
+          if (!seen[j]) seen[j] = 1, todo.push_back(j);
+        }
+      }
+      return works;
+    };
+    for (auto& [implementation, left] : alike)
+      while (left.size() > 1) {
+        std::map<std::uint32_t, std::set<std::uint32_t>> row;  // its works -> those that wait on each
+        std::vector<std::uint32_t> later;
+        std::uint64_t bytes = 0;
+        for (std::uint32_t w : left) {
+          const std::uint64_t own = scratch(w);
+          std::set<std::uint32_t> waits = waiting_on(w);
+          if (waits.count(w)) continue;
+          const bool joins = row.empty() || (bytes + own <= room && std::ranges::none_of(row, [&](const auto& other) {
+            return other.second.count(w) || waits.count(other.first);
+          }));
+          if (joins) bytes += own, row.emplace(w, std::move(waits));
+          else later.push_back(w);
+        }
+        left = std::move(later);
+        if (row.size() < 2) continue;
+        for (const auto& [w, waits] : row) first_of[w] = row.begin()->first;
+        std::vector<std::uint8_t> begins(n, 1);  // of a pass of the row: it waits on none of the row
+        std::vector<std::size_t> waited;         // the passes outside it that it waits on
+        for (std::size_t i = 0; i < n; ++i) {
+          const bool in = row.count(work_of_pass[i]);
+          bool on = false;
+          for (std::size_t j : succ[i])
+            if (row.count(work_of_pass[j])) (in ? void(begins[j] = 0) : void(on = true));
+          if (on) waited.push_back(i);
+        }
+        for (std::size_t j = 0; j < n; ++j)
+          if (begins[j] && row.count(work_of_pass[j]))
+            for (std::size_t i : waited)
+              if (std::ranges::find(succ[i], j) == succ[i].end()) succ[i].push_back(j), ++indeg[j];
+      }
+    return first_of;
   }
 
   std::string assemble(Unit& u, std::uint32_t unit_id) {
@@ -2776,9 +2915,11 @@ class Build {
       if (!a.error.empty()) return;  // the first refusal stands; the work's later passes are not made
       const Work& work = I_.works[w];
       const PassTemplate& pt = work.fragment->passes[t];
+      if (work.cuts[t].absent) return;
       Pending pd;
       pd.decl.kind = pt.kind;
       pd.decl.flags = pt.flags;
+      pd.decl.tileWidth = pt.tile_width, pd.decl.tileHeight = pt.tile_height;
       pd.site.kind = PassSite::Kind::Work;
       pd.site.work = w;
       pd.site.tmpl = std::uint32_t(t);
@@ -2839,6 +2980,18 @@ class Build {
         const UsePart by_rows = rows ? rows(ut) : UsePart{};
         const std::vector<std::pair<std::uint32_t, bool>> resolved = resolve(a, w, ut, rep, count);
         if (!a.error.empty()) return;  // resolve refused: its text and type stand, and no later use is made
+        if (resolved.empty() && names_absent(ut.slot, work.sizes.absent)) {  // what no pass can do without
+          const char* as = ut.stages & (gpu::kStageColorTarget | gpu::kStageDepthTarget) ? "a target of its rasteriser"
+                           : pt.kind == gpu::PassKind::Copy                              ? "a side of its copy"
+                                                                                         : nullptr;
+          if (as) {
+            a.error = who(work.node) + ", implementation '" + work.implementation + "': pass " + std::to_string(t) + " '" +
+                      pt.name + "' is emitted, and " + slot_ref_name(*work.fragment, ut.slot) + ", " + as +
+                      ", is absent this frame (Sizes::absent)";
+            a.refusal = Refusal{Refusal::Kind::Defect, work.node, std::uint32_t(t)};
+            return;
+          }
+        }
         for (const auto& [slot, whole] : resolved) {
           if (!whole && part_n && (part_n > 0xFFFF || part_k >= part_n)) {
             a.error = "L5.parts: pass '" + pd.label + "' writes part " + std::to_string(part_k) + " of " +
@@ -2900,7 +3053,7 @@ class Build {
       // an extent of 0 (zero_chunks decides whether it may have none); a combine is handed the count of the chunks it
       // combines.
       const auto chunks_of = [&](std::size_t t) -> std::uint64_t {
-        if (t >= work.cuts.size() || work.cuts[t].axis != PassCut::Axis::Own) return 1;
+        if (work.cuts[t].axis != PassCut::Axis::Own) return 1;
         const PassCut& c = work.cuts[t];
         return c.extent / c.most + (c.extent % c.most != 0);  // no wrap near 2^64
       };
@@ -2910,22 +3063,36 @@ class Build {
         return;
       }
       std::vector<std::optional<Chunk>> combines(f.passes.size());
-      for (std::size_t t = 0; t < f.passes.size(); ++t)
-        if (f.passes[t].cut && f.passes[t].cut->combine && t < work.cuts.size())
-          combines[*f.passes[t].cut->combine] = Chunk{0, work.cuts[t].extent, 0, std::uint32_t(chunks_of(t))};
+      for (std::size_t t = 0; t < f.passes.size(); ++t) {
+        if (!f.passes[t].cut || !f.passes[t].cut->combine) continue;
+        const std::uint32_t c = *f.passes[t].cut->combine;
+        if (work.cuts[t].absent && !work.cuts[c].absent) {
+          a.error = who(work.node) + ", implementation '" + work.implementation + "': pass " + std::to_string(t) + " '" +
+                    f.passes[t].name + "' writes only slots absent this frame, and its combine, template " +
+                    std::to_string(c) + " '" + f.passes[c].name + "', is emitted, with no chunk to combine (Sizes::absent)";
+          a.refusal = Refusal{Refusal::Kind::Defect, work.node};
+          return;
+        }
+        combines[c] = Chunk{0, work.cuts[t].extent, 0, std::uint32_t(chunks_of(t))};
+      }
       // Complementary sets: per set and repetition, whether a chunk of a member was emitted (its slots written).
       std::vector<std::optional<std::size_t>> set_of(f.passes.size());
       for (std::size_t k = 0; k < f.complements.size(); ++k)
         for (std::uint32_t m : f.complements[k].members)
           if (m < set_of.size()) set_of[m] = k;
       std::vector<std::vector<std::uint8_t>> set_written(f.complements.size());
-      for (std::size_t i = 0; i < f.passes.size();) {
+      std::vector<std::size_t> passes;  // without those not emitted, which end no run of one axis (Axis)
+      for (std::size_t t = 0; t < f.passes.size(); ++t)
+        if (!work.cuts[t].absent) passes.push_back(t);
+      for (std::size_t i = 0; i < passes.size();) {
+        const Axis axis = f.passes[passes[i]].repeat;
         std::size_t j = i;
-        while (j < f.passes.size() && f.passes[j].repeat == f.passes[i].repeat) ++j;
-        const std::uint32_t count = count_of(f.passes[i].repeat);
+        while (j < passes.size() && f.passes[passes[j]].repeat == axis) ++j;
+        const std::uint32_t count = count_of(axis);
         for (auto& x : set_written) x.resize(std::max(x.size(), std::size_t(count)), 0);
         for (std::uint32_t rep = 0; rep < count; ++rep)
-          for (std::size_t t = i; t < j; ++t) {
+          for (std::size_t x = i; x < j; ++x) {
+            const std::size_t t = passes[x];
             const std::uint64_t n = chunks_of(t);
             if (t < work.cuts.size() && work.cuts[t].axis == PassCut::Axis::Own) {
               const PassCut& c = work.cuts[t];
@@ -3169,6 +3336,7 @@ class Build {
     // L4's order.
     const std::size_t n = prog.size();
     std::vector<std::size_t> order;
+    std::map<std::uint32_t, std::uint32_t> abreast;  // a work ordered abreast of others (Fragment::abreast) -> the first of them
     if (timed_) {
       for (std::size_t i = 0; i < n; ++i) order.push_back(i);
     } else {
@@ -3178,7 +3346,7 @@ class Build {
       std::vector<std::vector<std::size_t>> readers(a.slots.size());
       std::vector<std::uint8_t> late(n, 0);
       for (std::size_t j = 0; j < n; ++j) {
-        late[j] = !I_.works[work_of_pass[j]].fragment->judged.empty();
+        late[j] = is_judged(I_.works[work_of_pass[j]]);
         std::set<std::size_t> preds;
         for (const gpu::UseDecl& use : prog[j].uses) {
           if (last_write[use.slot] >= 0) preds.insert(std::size_t(last_write[use.slot]));
@@ -3200,15 +3368,31 @@ class Build {
           late[j] |= late[p];
         }
       }
+      abreast = set_abreast(u, a, work_of_pass, succ, indeg);
+      // A pass's place in program order, where works abreast stand at the first one's: the first pass of each, then the
+      // second of each.
+      std::vector<std::size_t> place_of(n), pass_at(n);
+      {
+        std::map<std::uint32_t, std::size_t> begin;
+        for (std::size_t i = n; i-- > 0;)
+          if (const auto it = abreast.find(work_of_pass[i]); it != abreast.end()) begin[it->second] = i;
+        const auto key = [&](std::size_t i) {
+          const auto it = abreast.find(work_of_pass[i]);
+          return it == abreast.end() ? std::tuple(i, 0u, i) : std::tuple(begin.at(it->second), prog[i].site.tmpl, i);
+        };
+        for (std::size_t i = 0; i < n; ++i) pass_at[i] = i;
+        if (!abreast.empty()) std::ranges::sort(pass_at, {}, key);
+        for (std::size_t k = 0; k < n; ++k) place_of[pass_at[k]] = k;
+      }
       // Within each precedence class, consume a ready step before starting
       // more producers. The accumulator's ReadWrite edges serialize the sum.
       if (P.context.tuning_value("stream_steps")) {
         for (std::size_t i = 0; i < n; ++i) {
-          const auto& f = *I_.works[work_of_pass[i]].fragment;
-          const auto& pt = f.passes[prog[i].site.tmpl];
+          const Work& work = I_.works[work_of_pass[i]];
+          const auto& pt = work.fragment->passes[prog[i].site.tmpl];
           // Never open a judged fold ahead of a later step's judged producer:
           // the producer's boundary could split the fold's readback.
-          const bool fold = f.judged.empty() && pt.repeat == Axis::Step &&
+          const bool fold = !is_judged(work) && pt.repeat == Axis::Step &&
                             std::any_of(pt.uses.begin(), pt.uses.end(), [](const UseTemplate& v) { return v.accumulate; });
           late[i] = 2 * late[i] + !fold;
         }
@@ -3217,7 +3401,7 @@ class Build {
       const bool apple = cls_ == gpu::DeviceClass::AppleTile;
       // A judged work, once started, finishes writing its judged readbacks before another judged work's pass is taken,
       // so that each judged point's readbacks are written inside its own segment (L5.readback): the encoder preference
-      // and program order may interleave two works, never two judged points.
+      // and program order may interleave two works, never two judged points. Works abreast are one here, and one segment.
       std::vector<std::int64_t> judged_work(n, -1);
       std::vector<std::uint8_t> writes_readback(n, 0);
       std::map<std::uint32_t, std::uint32_t> readback_writes;  // judged work -> its passes that write a readback
@@ -3229,8 +3413,9 @@ class Build {
             if (std::find(j.readbacks.begin(), j.readbacks.end(), key.second) != j.readbacks.end()) readbacks.insert(slot);
         }
         for (std::size_t i = 0; i < n; ++i) {
-          const std::uint32_t w = work_of_pass[i];
-          if (I_.works[w].fragment->judged.empty()) continue;
+          std::uint32_t w = work_of_pass[i];
+          if (!is_judged(I_.works[w])) continue;
+          if (const auto it = abreast.find(w); it != abreast.end()) w = it->second;
           judged_work[i] = w;
           for (const gpu::UseDecl& use : prog[i].uses)
             if (writes(use.access) && readbacks.count(use.slot)) writes_readback[i] = 1;
@@ -3339,19 +3524,19 @@ class Build {
         const auto eligible = [&](std::size_t i) {
           return allowed(i) && (open < 0 || judged_work[i] < 0 || judged_work[i] == open);
         };
-        std::set<std::pair<std::uint8_t, std::size_t>> ready[2];
+        std::set<std::pair<std::uint8_t, std::size_t>> ready[2];  // by precedence, then place
         const auto head = [&](int k) -> std::optional<std::pair<std::uint8_t, std::size_t>> {
           for (const auto& x : ready[k])
-            if (eligible(x.second)) return x;
+            if (eligible(pass_at[x.second])) return x;
           return std::nullopt;
         };
         const auto first = [&](int k) -> std::optional<std::pair<std::uint8_t, std::size_t>> {
           for (const auto& x : ready[k])
-            if (allowed(x.second)) return x;
+            if (allowed(pass_at[x.second])) return x;
           return std::nullopt;
         };
         for (std::size_t i = 0; i < n; ++i)
-          if (!indeg[i]) ready[apple ? encoder(i) : 0].insert({late[i], i});
+          if (!indeg[i]) ready[apple ? encoder(i) : 0].insert({late[i], place_of[i]});
         int last_enc = -1;
         while (order.size() < n) {
           std::optional<std::pair<std::uint8_t, std::size_t>> h0 = head(0), h1 = apple ? head(1) : std::nullopt;
@@ -3370,7 +3555,7 @@ class Build {
             pick = h0 ? 0 : 1;
           }
           const auto chosen = pick == 0 ? *h0 : *h1;
-          const std::size_t i = chosen.second;
+          const std::size_t i = pass_at[chosen.second];
           ready[pick].erase(chosen);
           order.push_back(i);
           last_enc = apple ? encoder(i) : 0;
@@ -3381,16 +3566,17 @@ class Build {
           }
           for (std::uint32_t t : touches[i]) --pending[t];
           for (std::size_t s : succ[i])
-            if (!--indeg[s]) ready[apple ? encoder(s) : 0].insert({late[s], s});
+            if (!--indeg[s]) ready[apple ? encoder(s) : 0].insert({late[s], place_of[s]});
         }
         return true;
       };
       // No order may keep the rule for every group: two groups whose batches wait on each other. The groups that hold
       // several products at a time decline first, by name, so none takes the recycling of one that goes one at a time;
       // then every one the rule gates. A group that is one batch gates nothing, and stays. So the third attempt has no
-      // gate, and it cannot stall: each dependency is on a pass earlier in `prog` (the edges above), so while any pass is
-      // left the first of them is ready.
+      // gate, and it cannot stall: the dependencies make no circle (those of `prog` are on passes earlier in it, and
+      // set_abreast), so while any pass is left one of them is ready.
       for (std::uint32_t most = 2; !take(); --most) {
+        if (!most) return refuse(Refusal::Kind::Defect, Refusal::kUnknown, "the unit's passes wait on one another in a circle");
         std::set<std::size_t> held;
         for (const auto& [slot, at] : member)
           if (const Recycle::Group& gr = rc.groups[at.first]; gr.batch.back() > 0 && gr.held() >= most) held.insert(at.first);
@@ -3554,7 +3740,7 @@ class Build {
       const Fragment& f = *work.fragment;
       for (const JudgedPoint& j : f.judged)
         for (std::uint32_t r : j.readbacks)
-          if (auto it = a.own.find({w, r}); it == a.own.end() || last_write[it->second] < 0)
+          if (auto it = a.own.find({w, r}); is_judged(work, j) && (it == a.own.end() || last_write[it->second] < 0))
             return refuse(Refusal::Kind::Defect, work.node,
                           "L5.readback: " + who(work.node) + ", implementation '" + work.implementation +
                               "': judged point '" + j.name + "' names readback slot " + std::to_string(r) + " ('" +
@@ -3599,8 +3785,15 @@ class Build {
       const Work& work = I_.works[w];
       const Fragment& f = *work.fragment;
       for (const JudgedPoint& j : f.judged) {
+        if (!is_judged(work, j)) continue;
         std::int64_t at = -1;
         for (std::uint32_t r : j.readbacks) at = std::max(at, last_write[a.own.at({w, r})]);
+        if (const auto it = abreast.find(w); it != abreast.end())  // one segment for all of them
+          for (const auto& [other, lead] : abreast)
+            if (lead == it->second)
+              for (const JudgedPoint& k : I_.works[other].fragment->judged)
+                if (is_judged(I_.works[other], k))
+                  for (std::uint32_t r : k.readbacks) at = std::max(at, last_write[a.own.at({other, r})]);
         if (hosts || (seg_bound && at >= *seg_bound)) continue;
         std::size_t start = std::size_t(at + 1);
         // A surface goes to its encoder with what wrote it: a hand-off is no work, and alone it would be a submission more.
@@ -3708,14 +3901,16 @@ class Build {
       const bool root = P.products[site.index].root && !held;
       // A recycled product's slot is never kept (no root is recycled): its storage serves the group's next product, so
       // what a retry would carry is no longer this one's. The retry draws the group again from its first step.
-      // Nor is one that names other products' structures: a retry may make those anew, and this is made again over them.
+      // Nor is one that names other products' structures, or whose records lie as another's do: a retry may make those
+      // anew, and this is made again over them.
       const Form* form = ctx_.registry->form(P.products[site.index].form);
-      if (form && form->names_inputs) continue;
+      if (form && (form->names_inputs || form->lies_as_inputs)) continue;
       d.kept = d.carried || root || (!member.count(s) && site.last_segment >= 0 && site.last_segment < last_seg);
     }
     for (std::uint32_t w : u.works) {
       const Fragment& f = *I_.works[w].fragment;
       for (std::uint32_t j = 0; j < f.judged.size(); ++j) {
+        if (!is_judged(I_.works[w], f.judged[j])) continue;
         JudgedSegment js;
         js.work = w;
         js.point = j;
@@ -3946,7 +4141,7 @@ class Build {
       const PassTemplate& pt = I_.works[site.work].fragment->passes[site.tmpl];
       if (!pt.table) continue;
       for (std::size_t t = 0; t < pt.uses.size(); ++t)
-        if (pt.uses[t].slot.space == SlotRef::Space::Own && pt.uses[t].slot.index == *pt.table)
+        if (pt.uses[t].slot.space == SlotRef::Space::Own && pt.uses[t].slot.index == *pt.table && !site.uses[t].empty())
           site.row = rows[u.graph.uses[u.graph.passes[p].firstUse + site.uses[t].at(0)].slot]++;
     }
     for (std::uint32_t s = 0; s < rows.size(); ++s) {
@@ -4290,11 +4485,15 @@ std::vector<std::uint64_t> PassCut::charged(std::uint64_t units, std::optional<s
 }
 
 FinestDispatches finest_dispatches(const Fragment& f, std::span<const Count> counts, std::uint32_t width,
-                                   std::uint32_t height, bool by_rows) {
+                                   std::uint32_t height, bool by_rows, std::span<const std::uint32_t> absent) {
   FinestDispatches out;
   for (const Count& c : counts)
     if (c.name == kTexels) return {{}, "the counts name '" + c.name + "', which is the lowering's own"};
   for (std::size_t t = 0; t < f.passes.size(); ++t) {
+    if (not_emitted(f, t, absent)) {
+      out.passes.push_back({});
+      continue;
+    }
     PassCut c;
     if (std::string e = resolve_cut(f, t, counts, width, height, by_rows, c); !e.empty())
       return {{}, "pass " + std::to_string(t) + " '" + f.passes[t].name + "': " + e};
@@ -4303,8 +4502,8 @@ FinestDispatches finest_dispatches(const Fragment& f, std::span<const Count> cou
   return out;
 }
 
-bool FitContext::within(std::span<const Count> promised) const {
-  const FinestDispatches x = finest(promised);
+bool FitContext::within(std::span<const Count> promised, std::span<const std::uint32_t> absent) const {
+  const FinestDispatches x = finest(promised, absent);
   if (!x.error.empty()) {
     misfit = {"its fit check promises counts its passes cannot be priced by: " + x.error, ~0u, 0, 0, true};
     return false;
@@ -4688,6 +4887,7 @@ class CountingEncoder final : public gpu::PassEncoder {
                    std::uint32_t indices, std::uint32_t instances) override {
     inner->drawIndexed(pl, push, bytes, src, indices, instances);
   }
+  void tile(gpu::Pipeline* pl, const void* push, std::uint32_t bytes) override { inner->tile(pl, push, bytes); }
   void bump(const gpu::BumpPool& pool) override { inner->bump(pool); }
   void buildBottom(std::span<const gpu::BottomBuild> b) override { inner->buildBottom(b); }
   void buildTop(const gpu::TopBuild& b) override { inner->buildTop(b); }
@@ -4772,6 +4972,7 @@ class CheckedEncoder final : public gpu::PassEncoder {
                    std::uint32_t indices, std::uint32_t instances) override {
     in_->drawIndexed(p, push, bytes, src, indices, instances);
   }
+  void tile(gpu::Pipeline* p, const void* push, std::uint32_t bytes) override { in_->tile(p, push, bytes); }
   void buildBottom(std::span<const gpu::BottomBuild> b) override { in_->buildBottom(b); }
   void buildTop(const gpu::TopBuild& b) override { in_->buildTop(b); }
   void references(std::span<const gpu::StructurePlace> from, std::uint32_t use, std::uint64_t at) override {
@@ -4874,12 +5075,13 @@ class SeeingEncoder final : public gpu::PassEncoder {
   void drawIndexed(gpu::Pipeline* p, const void*, std::uint32_t, const gpu::IndexSource&, std::uint32_t, std::uint32_t) override {
     see(p);
   }
+  void tile(gpu::Pipeline* p, const void*, std::uint32_t) override { see(p); }
   void bump(const gpu::BumpPool&) override {}
   void buildBottom(std::span<const gpu::BottomBuild>) override {}
   void buildTop(const gpu::TopBuild&) override {}
-  void references(std::span<const gpu::StructurePlace>, std::uint32_t, std::uint64_t) override {}
   void compactedSizes(std::span<const gpu::StructurePlace>, std::uint32_t, std::uint64_t) override {}
   void compact(const gpu::StructurePlace&, const gpu::StructurePlace&) override {}
+  void references(std::span<const gpu::StructurePlace>, std::uint32_t, std::uint64_t) override {}
   void* native() override { return nullptr; }  // as on the trace device
   void end() override {}
 
@@ -4916,18 +5118,22 @@ RecordContext context_of(const Unit& u, std::uint32_t p, const Work& work, std::
           work.fragment->passes[site.tmpl], site.tmpl,     site.repetition, site.count, site.uses,
           work.nodes,     work.sizes,     work.width,      work.height, work.frame,
           rec ? RecordingReach(*rec) : RecordingReach::none_needed(),
-          site.region,    site.chunk,     site.needed,     site.row};
+          site.region,    site.chunk,     site.needed,     site.row,    work.fragment};
 }
 
-/// Adds the stand-ins among `pipelines` that the pass uses to `seen`.
-void see_pass(const Unit& u, std::uint32_t p, const Work& work, std::span<gpu::Pipeline* const> pipelines,
-              const gpu::Device& device, std::vector<gpu::Pipeline*>& seen) {
+/// Adds the stand-ins among `pipelines` that the pass uses to `seen`. Returns what its callback was refused, or that it threw.
+std::string see_pass(const Unit& u, std::uint32_t p, const Work& work, std::span<gpu::Pipeline* const> pipelines,
+                     const gpu::Device& device, std::vector<gpu::Pipeline*>& seen) {
   SeeingList list(seen);
   RecordContext rc = context_of(u, p, work, pipelines, list, device, nullptr);
   try {
     work.exec->record(rc);
-  } catch (...) {  // and again when it records, where it is told
+  } catch (const std::exception& e) {
+    return std::string("it throws: ") + e.what();
+  } catch (...) {
+    return "it throws";
   }
+  return rc.refusal();
 }
 
 }  // namespace
@@ -4938,9 +5144,25 @@ std::vector<gpu::Pipeline*> unmade(const Instance& inst, const gpu::Device& devi
     for (std::uint32_t p = 0; p < u.passes.size(); ++p) {
       if (u.passes[p].kind != PassSite::Kind::Work) continue;
       const Work& work = inst.works[u.passes[p].work];
-      if (work.unmade && work.exec->record) see_pass(u, p, work, work.pipelines, device, seen);
+      // What is refused here is refused again, and told, when it records.
+      if (work.unmade && work.exec->record) (void)see_pass(u, p, work, work.pipelines, device, seen);
     }
   return seen;
+}
+
+std::vector<std::string> record_refusals(const Instance& inst, const gpu::Device& device) {
+  std::vector<std::string> out;
+  std::vector<gpu::Pipeline*> seen;
+  for (const Unit& u : inst.units)
+    for (std::uint32_t p = 0; p < u.passes.size(); ++p) {
+      if (u.passes[p].kind != PassSite::Kind::Work) continue;
+      const Work& work = inst.works[u.passes[p].work];
+      if (!work.exec->record) continue;
+      const std::string why = !work.warmed ? "its implementation is not in the instance's warmed pipelines"
+                                           : see_pass(u, p, work, work.pipelines, device, seen);
+      if (!why.empty()) out.push_back(pass_name(u, p) + ": " + why);
+    }
+  return out;
 }
 
 bool record_list(const Instance& inst, std::uint32_t ui, std::uint32_t l, gpu::Recording& rec, const gpu::Device& device,
@@ -5007,7 +5229,7 @@ bool record_list(const Instance& inst, std::uint32_t ui, std::uint32_t l, gpu::R
         now = work.pipelines;
         if (!Pipelines::fill(now)) {
           std::vector<gpu::Pipeline*> used;
-          see_pass(u, p, work, now, device, used);
+          (void)see_pass(u, p, work, now, device, used);
           if (const std::string refused = inst.pipelines->await(used); !refused.empty()) return fail(pass_name(u, p) + ": " + refused);
           Pipelines::fill(now);
           for (gpu::Pipeline*& x : now)
@@ -5031,7 +5253,10 @@ bool record_list(const Instance& inst, std::uint32_t ui, std::uint32_t l, gpu::R
       }
       // A Calibrated row's chunk records exactly its declared count: its fit charged that many fixed terms a chunk, so a
       // chunk recording fewer would be priced for dispatches it never makes. A count that varies by chunk is Provisional.
-      if (counting && pt.cost->provenance == Cost::Provenance::Calibrated && counting->dispatches != pt.cost->dispatches) {
+      // A pass that lacks a slot this frame may leave out the dispatches that needed it (Sizes::absent).
+      const bool whole = std::ranges::none_of(pt.uses, [&](const UseTemplate& x) { return names_absent(x.slot, work.sizes.absent); });
+      if (counting && whole && pt.cost->provenance == Cost::Provenance::Calibrated &&
+          counting->dispatches != pt.cost->dispatches) {
         if (refusal) *refusal = Refusal{Refusal::Kind::Defect, work.node};
         return fail(pass_name(u, p) + ": its record call made " + std::to_string(counting->dispatches) +
                     " dispatches, and its Calibrated Cost declares exactly " + std::to_string(pt.cost->dispatches) +
@@ -5079,6 +5304,17 @@ gpu::Pin RecordContext::pin(const std::shared_ptr<gpu::ResidentRange>& range) co
     return {};
   }
   return recording.recording_->pin(range);
+}
+std::span<const std::uint64_t> RecordContext::pin(const std::shared_ptr<gpu::ResidentGroup>& group) const {
+  if (recording.recording_) return recording.recording_->pin(group);
+  if (recording.pretends_) {
+    static thread_local std::vector<std::uint64_t> any;  // read before the next is asked
+    if (group && any.size() < group->size()) any.resize(group->size(), 1u << 16);
+    return std::span<const std::uint64_t>(any).first(group ? group->size() : 0);
+  }
+  if (recording.refusal_.empty())
+    recording.refusal_ = "pin of a group of resident ranges refused: the record context holds no recording (it was not made by record)";
+  return {};
 }
 
 bool record(const Instance& inst, std::uint32_t ui, gpu::Recording& rec, const gpu::Device& device,
@@ -5339,6 +5575,9 @@ Instantiated retry(const Instance& prev, std::span<const UnitOutcome> outcomes, 
           (a.asked ? a.answer == Answer::Publish : !a.names_private) && !(a.unit && !cutoff(outcomes[*a.unit])))
         carry.only->push_back(q);
   }
+  carry.absent = prev.absent;
+  for (const Unit& u : prev.units)
+    for (std::uint32_t w : u.works) carry.absent.insert_or_assign(work_id(prev.works[w]), prev.works[w].sizes.absent);
   for (std::uint32_t ui = 0; ui < prev.units.size(); ++ui) {
     const Unit& u = prev.units[ui];
     for (const SegmentOutcome& o : outcomes[ui])
@@ -5481,6 +5720,16 @@ std::string Instance::print() const {
     for (const JudgedSegment& j : u.judged)
       o += "  judged segment " + std::to_string(j.segment) + " node " + std::to_string(works[j.work].node) + " point " +
            std::to_string(j.point) + "\n";
+  }
+  // What a work's frame has none of (Sizes::absent), and the passes not emitted for want of it.
+  for (std::size_t w = 0; w < works.size(); ++w) {
+    if (works[w].sizes.absent.empty()) continue;
+    o += "work " + std::to_string(w) + " node " + std::to_string(works[w].node) + " absent:";
+    for (std::uint32_t t : works[w].sizes.absent) o += " '" + works[w].fragment->slots[t].role + "'";
+    o += "; passes not emitted:";
+    for (std::size_t t = 0; t < works[w].cuts.size(); ++t)
+      if (works[w].cuts[t].absent) o += " '" + works[w].fragment->passes[t].name + "'";
+    o += "\n";
   }
   // A cut on an axis of its own with an extent of 0 is no chunk, so no pass shows it: printed here.
   for (std::size_t w = 0; w < works.size(); ++w)

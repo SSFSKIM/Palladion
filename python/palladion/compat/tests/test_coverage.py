@@ -104,6 +104,9 @@ SAMPLES = {
     "MathTex": lambda cls: cls("x"),
     "TransformMatchingTex": lambda cls: cls(palladion.MathTex("x"), palladion.MathTex("2x")),
     "SingleStringMathTex": lambda cls: cls("x"),
+    "MarkupText": lambda cls: cls("a <b>b</b>"),
+    "Paragraph": lambda cls: cls("a", "b"),
+    "Code": _grouped(lambda cls: cls(code_string="a = 1", language="python")),
     "Tex": lambda cls: cls("x"),
     "Title": _structured(lambda cls: cls("x")),
     "BulletedList": _structured(lambda cls: cls("x")),
@@ -156,6 +159,8 @@ SAMPLES = {
     "FunctionGraph": lambda cls: cls(lambda x: x * x),
     "ArrowVectorField": lambda cls: cls(lambda p: (-p[1], p[0]), x_range=(0, 1), y_range=(0, 1)),
     "VectorField": lambda cls: cls(lambda p: (p[0], -p[1]), x_range=(0, 1), y_range=(0, 1)),
+    "StreamLines": lambda cls: cls(lambda p: (1, 0), x_range=(0, 1), y_range=(0, 1)),
+    "AnimatedBoundary": lambda cls: cls(_path()),
     "ParametricFunction": lambda cls: cls(lambda t: (t, t * t, 0.0)),
     "ImplicitFunction": lambda cls: cls(lambda x, y: x * x + y * y - 4, max_quads=200),
     "squish_rate_func": lambda f: f(palladion.smooth)(0.5),
@@ -207,6 +212,8 @@ ARGUMENTS = {
 CALLS = {
     "Mobject.apply_complex_function": lambda m: m(lambda z: z * (1 + 0.5j)),
     "Mobject.shift": lambda m: m(np.array((1.0, 0.0, 0.0))),
+    "Mobject.set_points": lambda m: m([(0, 0), (1, 0), (1, 1), (0, 1)]),
+    "Mobject.append_points": lambda m: m([(0, 0), (1, 0), (1, 1), (0, 1)]),
     "Mobject.set_color_by_gradient": lambda m: m(palladion.RED, palladion.BLUE),
     "Mobject.set_submobject_colors_by_gradient": lambda m: m(palladion.RED, palladion.BLUE),
     "Mobject.proportion_from_point": lambda m: m(np.array((1.0, 0.5, 0.0))),
@@ -219,6 +226,7 @@ CALLS = {
     "class:DecimalNumber.set_value": _structured(lambda m: m(0)),
     "class:BraceLabel.change_label": _measured(lambda m: m("y")),
     "class:Brace.get_text": _measured(lambda m: m("x")),
+    "class:Table.create": _structured(lambda m: m()),  # its labels are written letter by letter
     "class:Vector.coordinate_label": _measured(lambda m: m()),
     "class:DecimalNumber.increment_value": _structured(lambda m: m(0)),
     # V7's coordinate systems
@@ -241,6 +249,8 @@ CALLS = {
     "class:ArrowVectorField.get_vector": lambda m: m((1., 2.)),
     "class:ArrowVectorField.scale_func": lambda m: m(lambda p: p, 2.),
     "class:BarChart.get_bar_labels": _measured(lambda m: m()),
+    "class:SampleSpace.divide_vertically": lambda m: m(.3),
+    "class:StreamLines.end_animation": lambda m: (m.__self__.start_animation(), m()),
     "class:BarChart.change_bar_values": lambda m: m([2, 1]),
     "class:NumberPlane.get_vector": lambda m: m((1.0, 1.0)),
     "class:ComplexPlane.n2p": lambda m: m(1 + 1j),
@@ -349,14 +359,15 @@ def _op(row):
     if row.access == "set":
         return lambda: setattr(target, row.name, None)
     if row.access == "call":
-        return lambda: getattr(target, row.name)()
+        given = (VMobject(),) if (row.receiver, row.name) == ("Mobject", "become") else ()
+        return lambda: getattr(target, row.name)(*given)
     return lambda: getattr(target, row.name)
 
 
 # Methods the SDK has under Manim's name whose work another child builds: (receiver,
 # name) -> that child. Each raises NotImplementedError until then (a strict xfail, so a
 # built one passes the gate only once it leaves this list).
-DEFERRED = {("Mobject", "set_sheen"): "C2", ("Mobject", "set_cap_style"): "V1",
+DEFERRED = {("Mobject", "set_sheen"): "C2",
             # `.animate` refuses these, naming V5's animation (owners.ROW_CHILD)
             ("animate", "apply_function"): "V5", ("animate", "apply_complex_function"): "V5"}
 

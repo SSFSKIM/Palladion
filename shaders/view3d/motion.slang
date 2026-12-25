@@ -5,38 +5,26 @@
 #include "half16.slang"
 #include "palladion/msaa.slang"
 #include "draw_code.slang"
+#include "moves.slang"
 #include "distinct.slang"
 #include "tail_route.slang"
 #include "tail_enqueue.slang"
+#include "palladion/tile_list.slang"
+#include "fragments.slang"
 import palladion.gpu.bump;
 
-// Where the draw's surface at p = (x px, y px, depth, 1) is at one end of the interval: (x + dot(dx, p), y + dot(dy, p))
-// / (1 + dot(dw, p)) with dx, dy as x' - x: all zero for one that stands still.
-struct End { float4 dx, dy, dw; };
-struct DrawMotion { End from, to; };  // a large from.dw.w: the draw changes its shape
-bool changes(DrawMotion d) { return d.from.dw.w > 1e29; }
-// Of the draw with this code at a pixel, by shape.slang: its nearest sample's.
-float2 shapeMotion(DescriptorHandle<Texture2DMS<float4>> shapes, int2 xy, float code) {
-    float2 motion = float2(0);
-    float near = -1.0;
-    for (int k = 0; k < 4; ++k) {
-        const float4 s = loadMS(shapes, xy, k);
-        if (s.w == abs(code) && s.z > near) { near = s.z; motion = s.xy; }
-    }
-    return motion;
-}
 struct MotionPush {
     DrawMotion* draws;
     uint2 size;
-    float scale;  // of the way between the two ends, where the later one is short of the interval's
+    float scale;  // of the way between the two ends, which are inside the interval's
     float tolerance;  // px between motions that count as one
     List* own;        // the tile's list, row after row; csUnder's: the tiles it resolves, a word each
     uint* heads;      // csMotionGlass': the transparent surfaces' lists and their lengths, for `target` px, then the tickets
     BumpCounter* queues;  // of those lists, for the view's own kernels (resolve_store.slang, tail.slang)
     uint* seen;       // the tiles that have one: a dispatch's three words, one more, the tiles
-    uint2 target;
+    uint target;      // its width and, 16 bits up, its height
     float range;      // draw_code.slang's
-    uint pad;
+    uint* tiles;      // the tiles that the view is drawn in, x | y << 16, or null: all of them
     DescriptorHandle<Texture2DMS<float4>> color;
     DescriptorHandle<Texture2DMS<float>> depth;
     DescriptorHandle<WTexture2D<float4>> ow;
@@ -46,11 +34,6 @@ struct MotionPush {
     DescriptorHandle<Texture2DMS<float4>> shapes;  // shape.slang's, where some draw changes its shape
 };
 [[vk::push_constant]] ConstantBuffer<MotionPush> g;
-
-float2 shift(End e, float4 p) {
-    const float w = dot(e.dw, p);
-    return (float2(dot(e.dx, p), dot(e.dy, p)) - p.xy * w) / max(1.0 + w, 1e-3);  // behind the camera there: far off
-}
 
 // What a pixel of the raster holds, and its motion.
 float2 resolve<let one : bool>(int2 xy) {
@@ -77,9 +60,9 @@ float2 resolve<let one : bool>(int2 xy) {
     float2 motion = float2(0);
     if (code != 0.0) {
         const DrawMotion d = g.draws[drawOf(code)];
-        const float4 p = float4(float2(xy) + 0.5, near, 1.0);
         if (changes(d)) motion = shapeMotion(g.shapes, xy, code);
-        else motion = clamp((shift(d.to, p) - shift(d.from, p)) * g.scale, -8192.0, 8192.0);
+        else motion = motionOf(d, xy, near, g.scale);
+        motion = resting(motion);
     }
     if (one) ow.rgb = s;
     g.ow.Store(xy, roundHalf4(ow * 0.25));
@@ -96,8 +79,9 @@ void route(uint2 xy, bool ours, uint i, uint tile) {
     if (i < 8u) listedRows[i] = 0u;
     if (i == 0u) { groupSeen = 0u; groupLong = 0u; }
     GroupMemoryBarrierWithGroupSync();
-    const uint pixels = g.target.x * g.target.y, pixel = xy.y * g.target.x + xy.x;
-    const uint links = ours ? g.heads[pixels + pixel] : 0u, work = tailClass(links);
+    const uint across = g.target & 0xffffu, pixel = xy.y * across + xy.x;
+    const uint cells = cellCount(uint2(across, g.target >> 16u)), cell = cellOf(xy, across);
+    const uint links = ours ? g.heads[cells + cell] : 0u, work = tailClass(links);
     const bool listed = links != 0u && work == 0u;
     if (listed) InterlockedOr(listedRows[i / 32u], 1u << (i % 32u));
     if (links != 0u) InterlockedOr(groupSeen, 1u);
@@ -125,22 +109,26 @@ void route(uint2 xy, bool ours, uint i, uint tile) {
     uint ticket = 0xFFFFFFFFu;  // bumpRefused's
     if (!listed) ticket = tailTicket(g.queues, work - 1u);
     else if (!bumpRefused(groupBase[quarter])) ticket = queueStart(g.queues, kListQueue) + groupBase[quarter] + 2u * before;
-    if (!bumpRefused(ticket)) putTicket(g.heads + max(2u * pixels, 5u * 4096u), ticket, pixel, g.heads[pixel]);
+    if (!bumpRefused(ticket)) putTicket(g.heads + max(2u * cells, 8u * 4096u), ticket, listed ? pixel | links << 28 : pixel, g.heads[cell]);
 }
 
 void tile<let one : bool, let glass : bool>(uint2 group, uint2 place, uint i) {
+    const uint2 tiles = (g.size + 15u) / 16u;
+    if (g.tiles != nullptr) {
+        const uint listed = g.tiles[group.x];
+        group = uint2(listed & 0xffffu, listed >> 16u);
+    }
     const uint2 xy = group * 16u + place;
     const bool ours = all(xy < g.size);
     if (i == 0u) sharedGlass = 0u;
     sharedMotion[i] = 0u;
     if (ours) sharedMotion[i] = packed(resolve<one>(int2(xy)));
     GroupMemoryBarrierWithGroupSync();
-    const uint2 tiles = (g.size + 15u) / 16u;
     const uint at = group.y * tiles.x + group.x;
     distinct(i, ours, kMost, g.tolerance, g.own + at);
     if (!glass) return;
     // The transparent layer's motions are the solid one's where it has nothing.
-    if (i == 0u) g.own[tiles.x * tiles.y + at] = g.own[at];
+    if (i == 0u) g.own[2u * tiles.x * tiles.y + at] = g.own[at];
     route(xy, ours, i, at);
 }
 [shader("compute")]
@@ -156,6 +144,14 @@ void csMotionGlass(uint3 gid : SV_GroupID, uint3 lid : SV_GroupThreadID, uint i 
 [shader("compute")]
 [numthreads(16, 16, 1)]
 void csMotionGlassOne(uint3 gid : SV_GroupID, uint3 lid : SV_GroupThreadID, uint i : SV_GroupIndex) { tile<true, true>(gid.xy, lid.xy, i); }
+
+// The tickets by themselves, for a view that is given (engine.shutter.glass): of a raster of g.size.
+[shader("compute")]
+[numthreads(16, 16, 1)]
+void csRoute(uint3 gid : SV_GroupID, uint3 lid : SV_GroupThreadID, uint i : SV_GroupIndex) {
+    const uint2 xy = gid.xy * 16u + lid.xy;
+    route(xy, all(xy < g.size), i, gid.y * ((g.size.x + 15u) / 16u) + gid.x);
+}
 
 // The transparent layer's motions, once glass_pixel.slang has said which of its surfaces is nearest, in the tiles that have
 // one; where a pixel has none, the solid one's is listed.
@@ -190,21 +186,46 @@ void csGlassMotion(uint3 gid : SV_GroupID, uint3 lid : SV_GroupThreadID, uint i 
         float2 motion;
         if (near.x > 0.0) {
             const DrawMotion d = layer.draws[drawOf(near.y)];
-            const float4 p = float4(float2(xy) + 0.5, depthOf(near.x, layer.range), 1.0);
             if (changes(d)) motion = shapeMotion(layer.shapes, int2(xy), near.y);
-            else motion = clamp((shift(d.to, p) - shift(d.from, p)) * layer.scale, -8192.0, 8192.0);
+            else motion = motionOf(d, int2(xy), depthOf(near.x, layer.range), layer.scale);
+            motion = resting(motion);
             layer.motion.Store(xy, motion);
         } else motion = layer.solid.Load(int3(xy, 0));
         sharedMotion[i] = packed(motion);
     }
     GroupMemoryBarrierWithGroupSync();
-    distinct(i, ours, kMost, layer.tolerance, layer.own + tiles.x * tiles.y + at);
+    distinct(i, ours, kMost, layer.tolerance, layer.own + 2u * tiles.x * tiles.y + at);
 }
+
+// The finished picture of the first view, in the tiles that some reader wants it in: glass_pixel.slang has stored the pixels
+// that have something transparent, whole; the others are what motion.slang stored of them.
+struct FinishPush {
+    uint* tiles;  // common/palladion/tile_list.slang's, of one class
+    uint2 size;
+    DescriptorHandle<Texture2D<float2>> near;  // the transparent layer's
+    DescriptorHandle<Texture2D<float4>> ow;
+    DescriptorHandle<Texture2D<float4>> s;
+    DescriptorHandle<WTexture2D<float4>> sharpOw;
+    DescriptorHandle<WTexture2D<float4>> sharpS;
+};
+[[vk::push_constant]] ConstantBuffer<FinishPush> finish;
+void finished<let one : bool>(uint group, uint2 place) {
+    const uint2 xy = tileOf(finish.tiles, 0u, group) * 16u + place;
+    if (any(xy >= finish.size) || finish.near.Load(int3(xy, 0)).y != 0.0) return;
+    finish.sharpOw.Store(xy, finish.ow.Load(int3(xy, 0)));
+    if (!one) finish.sharpS.Store(xy, finish.s.Load(int3(xy, 0)));
+}
+[shader("compute")]
+[numthreads(16, 16, 1)]
+void csFinish(uint3 gid : SV_GroupID, uint3 lid : SV_GroupThreadID) { finished<false>(gid.x, lid.xy); }
+[shader("compute")]
+[numthreads(16, 16, 1)]
+void csFinishOne(uint3 gid : SV_GroupID, uint3 lid : SV_GroupThreadID) { finished<true>(gid.x, lid.xy); }
 
 // The layer under the nearest surfaces, in the tiles that it was drawn in; its motions are listed nowhere.
 void under<let one : bool>(uint group, uint2 place) {
-    const uint across = (g.size.x + 15u) / 16u, at = ((uint*)g.own)[group];
-    const uint2 xy = uint2(at % across, at / across) * 16u + place;
+    const uint at = ((uint*)g.own)[group];
+    const uint2 xy = uint2(at & 0xffffu, at >> 16u) * 16u + place;
     if (all(xy < g.size)) resolve<one>(int2(xy));
 }
 [shader("compute")]

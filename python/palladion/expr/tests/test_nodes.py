@@ -431,3 +431,56 @@ for _ in range(3): gc.collect()
 assert (X.time() + np.float32(1.25)).args[1].value == 1.25
 """
     subprocess.run([sys.executable, "-c", program], check=True, env={**os.environ, "PALLADION_EXPR_NODES": nodes})
+
+
+def _constants(rng) -> list:
+    """Expressions that read nothing: every operation, over numbers and what they made."""
+    special = [0.0, -0.0, 1.0, -1.0, 2.0, 0.5, float("inf"), float("-inf"), float("nan"), 1e308, 5e-324]
+    pool = [const(v) for v in special] + [const(v) for v in rng.uniform(-4, 4, 20)]
+    unary = [X.sin, X.cos, X.tan, X.arcsin, X.arccos, X.arctan, X.sinh, X.cosh, X.tanh, X.exp, X.log, X.sqrt, X.floor, X.ceil,
+             abs, lambda a: -a]
+    binary = [lambda a, b: a + b, lambda a, b: a - b, lambda a, b: a * b, lambda a, b: a / b, lambda a, b: a**b, X.arctan2,
+              X.minimum, X.maximum, X.mod]
+    tests = [lambda a, b: a < b, lambda a, b: a <= b, lambda a, b: a == b, lambda a, b: a != b,
+             lambda a, b: X.logical_and(a < b, b < 1), lambda a, b: X.logical_or(a < b, a < 1)]
+    pick = lambda of: of[rng.integers(len(of))]  # noqa: E731
+    table = X.SampledTable(-1.0, 1.0, [0.0, 2.0, 1.0])
+    out = []
+    for _ in range(3000):
+        a, b = pick(pool), pick(pool)
+        kind = rng.integers(20)
+        e = pick(unary)(a) if kind < 8 else pick(binary)(a, b) if kind < 16 else pick(tests)(a, b) if kind == 16 else \
+            X.where(pick(tests)(a, b), a, b) if kind == 17 else X.sampled(table, a) if kind == 18 else \
+            X.loop(3, a, lambda k, s: s * b + k)
+        out.append(e)
+        if e.type == Type.F64:
+            pool.append(e)
+    return out
+
+
+def test_values_worked_out_together_are_each_ones_own_to_the_bit() -> None:
+    expressions = _constants(np.random.default_rng(1))
+    with np.errstate(all="ignore"):
+        want = np.array([float(X._Eval().value(e, None)) for e in expressions])
+    got = np.array(X._numbers(expressions))
+    same = got.view(np.uint64) == want.view(np.uint64)
+    assert (same | np.isnan(got) & np.isnan(want)).all(), [
+        (e, a, b) for e, a, b, s in zip(expressions, got, want, same) if not s and not (a != a and b != b)][:3]
+    assert all(float(e) == v or v != v for e, v in zip(expressions[:200], got))
+
+
+def test_values_worked_out_together_are_numbers_a_float_holds() -> None:
+    x = const(2.0) + 1
+    assert X._numbers([x, 1, 2.5, np.float64(.1), -0.0]) == [3.0, 1.0, 2.5, .1, 0.0]
+    assert all(type(v) is float for v in X._numbers([x, 1, np.float64(.1)])) and X._numbers([]) == []
+    for other in (time(), param(), True, 2**53 + 1, 10**400, "1", None, np.int64(1), np.array(1.0), time() * 0):
+        assert X._numbers([x, other]) is None
+
+
+def test_a_deep_expression_has_a_value() -> None:
+    if _nodes.report()["nodes"] != "compiled":
+        pytest.skip("Python's own evaluation goes as deep as Python calls")
+    e = const(0.0)
+    for _ in range(100_000):
+        e = e + 1.0
+    assert float(e) == 100_000.0

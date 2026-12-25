@@ -276,8 +276,14 @@ class Axes(Owner, CoordinateSystem):
       `ax.x_axis.numbers` (labels by value: `ax.x_axis.labels`). `axis_config` still styles
       them: `font_size`, `label_direction`, `decimal_number_config={"color": ...}`. A label by
       value may also be an object, `{1: P.Text("1 year", color=P.BLUE)}`, drawn as it is.
+      The number where the axes cross, left out by `True`, shows where it is listed,
+      `numbers=([-1, 0, 1], True)`: beside the other axis's line, once where both ask for it.
+      `decimal_number_config={"include_background_rectangle": True}` backs each number, over a
+      curve too once the axes are over it, `ax.set_z_index(1)`.
     - `numbers=(lambda v: f"{100 * v:g}%", True)` writes each number the axis shows; the axis
       still chooses which.
+    - `font="fonts/Recoleta.otf"`, as `P.Text` takes it, sets the names and the numbers in one face.
+      Without it the names have the theme's and the numbers an equation's, or the theme's `number_font`.
 
     Each axis crosses the other at 0, or at the end nearest 0 of a range without it.
     `cross_at=(x, y)` says otherwise: the x where the vertical axis stands and the y where the
@@ -312,13 +318,14 @@ class Axes(Owner, CoordinateSystem):
     def __init__(self, x_range=_X_RANGE, y_range=_Y_RANGE, *, x_length: float | None = _X_LENGTH,
                  y_length: float | None = _Y_LENGTH, tips: bool = True, axis_config: dict | None = None,
                  x_axis_config: dict | None = None, y_axis_config: dict | None = None, key: str | None = None,
-                 within=None, names=None, numbers=None, equal_units: bool = False, cross_at=None, _share=None):
+                 within=None, names=None, numbers=None, equal_units: bool = False, cross_at=None, font=None,
+                 _share=None):
         Owner.__init__(self, Group(key=key, type_name=type(self).__name__))
         views = [r if isinstance(r, LiveRange) else None for r in (x_range, y_range)]
         x_range, y_range = (v.stops[0] if v else r for v, r in zip(views, (x_range, y_range)))
         fit = None
         CoordinateSystem.__init__(self, x_range, y_range, x_length, y_length)
-        self.axis_config = {"include_tip": tips, "numbers_to_exclude": [0]}
+        self.axis_config = {"include_tip": tips, "numbers_to_exclude": [0], **({} if font is None else {"font": font})}
         self.x_axis_config: dict = {}
         self.y_axis_config: dict = {"rotation": 90 * DEGREES, "label_direction": LEFT}
         self._update_default_configs((self.axis_config, self.x_axis_config, self.y_axis_config),
@@ -524,7 +531,8 @@ class Axes(Owner, CoordinateSystem):
     def _held_map(self):
         """`coords_to_point` for many (x, y) numbers at once, the axes read once, where they
         are now: `points(xs, ys)` gives an (n, 3) array whose rows are `c2p(x, y)` bit for
-        bit (the same IEEE operations in the same order, a row at a time). None where the
+        bit (the same IEEE operations in the same order, a row at a time), and with a mask of rows
+        `traced`, there `c2p(x, y)` of a y that was a constant expression, on a linear axis. None where the
         conversion is not this class's two-axis one, or an expression moved an axis. Valid
         while the axes do not move (a plot's construction: `graphing.py` `_plot`)."""
         if (type(self).coords_to_point is not Axes.coords_to_point or len(self.axes) != 2
@@ -547,9 +555,13 @@ class Axes(Owner, CoordinateSystem):
             alphas = ((inv - lo) / size)[:, None]
             return (1 - alphas) * start + alphas * end
 
-        def points(xs, ys) -> np.ndarray:
-            return on_line(np.asarray(xs, dtype=np.float64), lines[0]) + (
-                on_line(np.asarray(ys, dtype=np.float64), lines[1]) - origin)
+        def points(xs, ys, traced=None) -> np.ndarray:
+            up = on_line(np.asarray(ys, dtype=np.float64), lines[1])
+            if traced is not None:  # `interpolate` of an expression goes along the line from its start
+                start, end, scaling, lo, size = lines[1]
+                alphas = (scaling.inverse_function(np.asarray(ys, dtype=np.float64)[traced]) - lo) / size
+                up[traced] = start + alphas[:, None] * (end - start)
+            return on_line(np.asarray(xs, dtype=np.float64), lines[0]) + (up - origin)
 
         return points
 

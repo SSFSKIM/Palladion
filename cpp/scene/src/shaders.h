@@ -2,14 +2,41 @@
 #pragma once
 #include <cstdint>
 #include <functional>
+#include <map>
 #include <memory>
+#include <mutex>
 #include <optional>
 #include <vector>
 
+#include "palladion/eval/tables.h"
 #include "palladion/scene/description.h"
 #include "program.h"
 
 namespace palladion::scene::detail {
+
+/// A SampledField node that shaders read.
+struct FieldPrep {
+  std::uint32_t node = 0;
+  std::shared_ptr<const eval::RowTable> rows;
+  std::vector<std::uint32_t> axes;  // the words of its axes: the counts, the first places, the steps
+  std::uint32_t past = 0;           // the form's bits of them
+  std::uint32_t flow = 0xFFFFFFFFu;
+  struct Column {
+    schema::ColumnKind kind;
+    std::uint8_t width;
+    std::uint32_t rate;
+  };
+  std::vector<Column> columns;
+  FieldSample shape;                // of each sample, but for where it lies
+  std::vector<Hash> resources;      // the package's, by their index
+  /// Those that frames asked for already, by column and sample.
+  struct Kept {
+    std::mutex lock;
+    std::map<std::pair<std::uint32_t, std::uint32_t>, std::shared_ptr<const FieldSample>> samples;
+  };
+  std::unique_ptr<Kept> kept = std::make_unique<Kept>();
+  std::shared_ptr<const FieldSample> sample(std::uint32_t column, std::uint32_t k) const;
+};
 
 struct ShaderPrep {
   std::uint32_t node = 0;
@@ -25,11 +52,19 @@ struct ShaderPrep {
   };
   std::vector<Value> values;
   std::vector<std::int32_t> made;  // per texture, the place in ShaderPlan::shaders of what makes it, or -1
+  /// Its fields that are numbers on a grid.
+  struct Grid {
+    std::shared_ptr<const FieldPrep> field;
+    std::uint32_t column = 0;
+    std::uint32_t first = 0;  // of its textures
+  };
+  std::vector<Grid> grids;
 };
 
 struct ShaderPlan {
   std::vector<ShaderPrep> shaders;     // each after those whose textures it reads
   std::vector<std::uint32_t> effects;  // the scene's, by their places there
+  std::int64_t place(std::uint32_t node) const;  // of a Shader node, there; or -1
 };
 
 /// Nothing, with the diagnostics, where the build has not compiled one of them.
@@ -41,5 +76,8 @@ using PropertyAt = std::function<double(std::uint32_t node, S::PropertyId proper
 /// What the frame whose first instant `value` tells of does to its whole picture. False in `finite` where a value or a reach is
 /// no finite number: a frame with one has no picture.
 std::vector<std::shared_ptr<const ShaderCall>> effects_at(const ShaderPlan& plan, const PropertyAt& value, bool& finite);
+/// The call that gives a surface its material then: that of Shader node `node`, which the plan holds. A value that is no finite
+/// number is said in the call (ShaderCall::finite).
+std::shared_ptr<const ShaderCall> material_at(const ShaderPlan& plan, std::uint32_t node, const PropertyAt& value);
 
 }  // namespace palladion::scene::detail

@@ -61,7 +61,10 @@
 //     point precedes first (so the segments a retry would carry come
 //     before a segment that can be judged to have overflowed), then (with stream_steps) ready unjudged Step accumulations, then
 //     on apple_tile the current encoder kind, then program order (canonical node order, production before shadow,
-//     fragment order). A judged work writes all its judged readbacks before another judged work's pass is taken. In a
+//     fragment order). A judged work writes all its judged readbacks before another judged work's pass is taken. Works
+//     abreast (Fragment::abreast: of one implementation, none waiting on another, their scratch together within
+//     `abreast_bytes`) stand at the first one's place and are taken template by template, all of them once all that any
+//     of them waits on is done: one judged work here, and one segment. In a
 //     recycled group (Recycling) no pass of a product's work is taken before every use of the batch before its own has
 //     been (a batch: the products its reader's passes read together), and a reader in a run of one is emitted a step at
 //     a time (each template's bands before the next's), so the rule never meets the band order; a unit that cannot be
@@ -71,6 +74,10 @@
 //     grant is made after every check that can still decline a group, and is never changed: a
 //     retry's instance decides again. It moves no size, estimate, cut, order or plan, and a granted slot is never kept
 //     (Defect); every other product is needed whole, with the reason in Unit::needed.
+//     A work emits none of its passes that write only own slots its frame has none of (Sizes::absent), nor any use of
+//     such a slot. Every rule here speaks of what is emitted: a judged point left without readbacks is none, so it ends
+//     no segment, and a work with no other counts as unjudged. Only the choice of what to host, made before anything is
+//     sized, goes by what the fragment declares.
 //     With `timed`, program order, with a timestamp before and after each node's passes; with the test-only
 //     InstanceContext::time_each_dispatch, a timestamp before and after each dispatch instead, and with the test-only
 //     InstanceContext::time_each_pass, before and after each pass template's consecutive dispatches. With the
@@ -115,7 +122,9 @@
 //     includes writes to inputs, which must be restored before replay. The judgment belongs to this unit's work,
 //     not to all works sharing a learned capacity. A retry that cannot be sized fails the frame by name.
 //     It keeps the picks and takes exactly the matches of the attempts before it over every node they lowered, and so
-//     asks nothing of the products those matches elide (retry, below). There is no retry for a judge that found more
+//     asks nothing of the products those matches elide (retry, below). A work that names other slots absent
+//     (Sizes::absent) than the same work of an attempt before it did (Instance::WorkId) is refused by name (Defect):
+//     the choice did not come from the frame. There is no retry for a judge that found more
 //     than its executable promised (Judgement::exceeded): the frame ends by name, a Defect (Verdict::broken_fit).
 // L8. Runs of regional nodes (plan.h, Runs). A unit takes a plan's run where two or more of its consecutive stages are
 //     works of the unit, none a shadow production, each of whose implementation (the chooser's pick, or a fused form
@@ -130,7 +139,7 @@
 //     rectangle of a lagged stage is cut again to the time rule. A band's uses carry their rows (UsePart), and L5.parts checks reads by rows against the writes before
 //     them. Where the answers or the picks leave fewer than two stages, the stages lower whole-extent, except that a
 //     regional work the time rule cuts is a run of one node (RunSite::kAlone), whatever `band_bytes` is.
-// The bound on one dispatch (exec.h, Cost and CutAxis; tuning `dispatch_ns`). When a work is sized, each pass's
+// The bound on one dispatch (exec.h, Cost and CutAxis; tuning `dispatch_ns`). When a work is sized, each emitted pass's
 //     estimate is made from its counts; a pass on an axis of its own is cut into the fewest chunks whose worst single
 //     dispatch stays within the bound (PassCut::single), at multiples of its finest chunk, each one record call of at
 //     most Cost::dispatches dispatches handed its range (PassSite::chunk), a later chunk's Write kept as a ReadWrite. A
@@ -354,6 +363,9 @@ struct InstanceContext {
   /// extent is the preset's, as this frame's is). N4 supplies it (its worker describes the frames of its window; N1's
   /// description is random-access). Null: this frame's data for every node.
   std::function<const void*(std::int32_t offset)> frame_at;
+  /// The data of one node of this frame that is made from other data than the frame's own, by its hash (a key view, whose
+  /// camera is another; its own `sizes` must check it as the frame's is checked). Null, or null for a node: the frame's.
+  std::function<const void*(const ir::Hash& node)> node_frame;
   /// The data of the frame's other contexts (graph.h), from context 1 on: what `frame` and `frame_at` are for context 0.
   /// An instance whose plan has a node of a context, or of a context's neighbour, that is not here is refused by name.
   struct Context {
@@ -450,6 +462,9 @@ float lifetime_fill_texel(std::uint32_t fill, std::uint32_t lifetime, gpu::Forma
 /// How one pass template of a work is cut under dispatch_ns (Cost, CutAxis): the extent of its axis (rows of the
 /// raster for a regional work, its CutAxis's count otherwise, 1 with no axis) and the most units one chunk may hold.
 struct PassCut {
+  /// The pass writes own slots only, and this frame has none of them (Sizes::absent): it is not emitted, and the rest of
+  /// this says nothing.
+  bool absent = false;
   enum class Axis : std::uint8_t { None, Rows, Own };
   Axis axis = Axis::None;
   std::uint64_t extent = 1;
@@ -530,6 +545,7 @@ struct Work {
   std::vector<std::uint32_t> links;  // canonical nodes: the node, or the chain's links
   std::vector<const Node*> nodes;    // the same, in the graph, with their values
   bool ids = false;     // its fragment writes the ids of its links whose ids are demanded
+  bool published = false;  // its fragment is the one for a published product (Executable::plan_published)
   bool shadow = false;  // a production for ids alone: its main product goes into a shadow slot (L3)
   const void* frame = nullptr;  // the data of the frame its node belongs to
   Sizes sizes;
@@ -787,6 +803,15 @@ struct Instance {
     bool operator==(const Settled&) const = default;
   };
   std::vector<Settled> settled;
+  /// A retry's: the own slots (Sizes::absent, sorted) the works of the attempts before it named absent, which its own
+  /// works must name too (L7). A fresh instance's is empty.
+  struct WorkId {  // a node's own fragments number their slots each its own way
+    std::uint32_t node = 0, member = 0;  // as Work's
+    std::int32_t chain = -1;
+    bool ids = false, shadow = false, published = false;
+    auto operator<=>(const WorkId&) const = default;
+  };
+  std::map<WorkId, std::vector<std::uint32_t>> absent;
   std::vector<CapacityId> capacities;
   /// What it reports and does not refuse, one line each. Of the choice of what to host (L4): each product the resolver
   /// permits the frame's unit to write that has a unit of its own, and the rule that decided. Of the bound on one
@@ -872,6 +897,11 @@ bool prepare(const Instance& instance, std::uint32_t unit, gpu::Frame& frame, co
 /// themselves use, each run once with a list that records nothing (one that throws there throws again when it records).
 /// Empty for a set that was complete.
 std::vector<gpu::Pipeline*> unmade(const Instance& instance, const gpu::Device& device);
+/// What the record callbacks of the instance would be refused for what they ask of their context (RecordContext::use),
+/// each with its pass's name, and what they throw: each is run once with a list that records nothing, so it needs no GPU,
+/// no admitted frame and no pipeline that is made. For a test that takes a kind over all its shapes; `record` refuses the
+/// same by itself. What the layer checks of a call (a dispatch's arguments, an attachment) isn't among it.
+std::vector<std::string> record_refusals(const Instance& instance, const gpu::Device& device);
 
 /// Records list `list` of the unit's recording: each pass by its implementation's record callback (or opened as
 /// declared), each hand-off and timestamp by the lowering. In the layer's threading model it is the Recording role:

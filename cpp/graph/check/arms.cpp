@@ -1121,6 +1121,49 @@ void only_arm(const Exec& base) {
   }
 }
 
+void absent_arm(const Exec& base) {
+  std::string error;
+  Exec ex = lifetime_exec(base, &error);
+  ASSERT_TRUE(ex.pipelines) << error;
+  const auto outcome = [&](const std::string& between, bool reuse, std::uint32_t fill) {
+    ex.reuse_scratch = reuse;
+    ex.lifetime_fill = fill;
+    return go(ex, run("absent." + between, [between](const RegistrySnapshot& reg) {
+      GraphBuilder b(reg);
+      NodeRef at = b.add("g.source", {Value::u32(61)});
+      at = b.add("g.pane", {Value::u32(1), Value::u32(1)}, {{Input::of(at)}});
+      at = b.add(between, {Value::u32(2), Value::u32(0)}, {{Input::of(at)}});
+      at = b.add("g.pane", {Value::u32(3), Value::u32(1)}, {{Input::of(at)}});
+      encode(b, at);
+      return b.build();
+    }));
+  };
+  for (const auto& [reuse, fill] :
+       {std::pair{false, 0u}, std::pair{true, 0u}, std::pair{false, 1u}, std::pair{true, 1u}, std::pair{true, 2u}}) {
+    const std::string where = std::string("absent, reuse ") + (reuse ? "on" : "off") + ", fill " + std::to_string(fill);
+    const Outcome has = outcome("g.pane", reuse, fill), never = outcome("g.pane.never", reuse, fill);
+    EXPECT_EQ(has.count(".make"), 2u) << where << ": a pass for each pane there is";
+    EXPECT_EQ(has.passes.size(), never.passes.size()) << where;
+    EXPECT_EQ(has.segments, never.segments) << where;
+    EXPECT_EQ(has.own_byte_slots, never.own_byte_slots) << where;
+    EXPECT_EQ(has.fills(".glass"), reuse && fill ? 2u : 0u) << where << ": the panes' slots are one";
+    const std::vector<std::uint8_t>*a = picture(has, where), *b = picture(never, where);
+    if (!a || !b || !ex.kernels) continue;
+    EXPECT_TRUE(*a == *b) << where << ": the frame without the pane differs from the member that has none";
+    EXPECT_EQ(picture_differs(*a,
+                              [](std::uint32_t x, std::uint32_t y) {
+                                std::array<float, 4> v = source_texel(x, y, 61);
+                                for (const std::uint32_t seed : {1u, 3u}) {
+                                  const std::array<float, 4> pane = pane_texel(x, y, kW, seed);
+                                  for (int c = 0; c < 4; ++c) v[c] += pane[c];
+                                }
+                                return v;
+                              }),
+              0u)
+        << where;
+  }
+}
+
 std::vector<std::vector<std::uint8_t>> job_captures(const Exec& ex) {
   std::vector<std::vector<std::uint8_t>> out;
   for (const Run& r : acceptance_runs()) {

@@ -59,6 +59,8 @@ def test_a_shots_script_is_told_from_its_renderer_and_a_missing_video_from_a_slo
     record = dict(shots=dict(a=dict(family="science"), b=dict(family="science")), sizes={"1920x1080": dict(a=made, b=dict(failed="no video")), "3840x2160": dict(a=made, b={})})
     assert unseen.table(record)[-2:] == ["| `a` | 30 | 50% | 30.0 | 30.0 | 10.0 | 3.5 | 8.0 | 1.5 |", "| `b` | – | – | – | – | – | – | – | – |"]
     assert unseen.held(record, "science") == pytest.approx(30*13900/9000)
+    record["shots"]["a"].update(maker="one model", level="drawn")
+    assert unseen.table(record)[-2].startswith("| `a`, one model, drawn | 30 |") and unseen.families(record)[-1].startswith("| science, *drawn* | 10 |")
 
 
 def test_a_shot_whose_passes_disagree_stands_with_the_second_quickest_of_four():
@@ -69,6 +71,41 @@ def test_a_shot_whose_passes_disagree_stands_with_the_second_quickest_of_four():
     assert [unseen.five_minutes(record["sizes"]["x"][n]) for n in "ab"] == [10., 15.]
     with pytest.raises(ValueError, match="don't agree"):
         unseen.settle(reading(a=10.), "x", [reading(a=12.)])
+
+
+def test_the_newest_landings_tables_go_by_the_first_video_and_leave_out_what_was_not_read():
+    row = lambda first, *later: dict(first=dict(seconds=first), masters=[dict(seconds=s, frames=9000) for s in later])
+    shots = dict(a=dict(family="science"), b=dict(family="science"))
+    small, large = "1920x1080", "3840x2160"
+    before = dict(shots=shots, sizes={small: {n: dict(nothing=dict(plan_s=1., draw_s=2., join_s=1.), masters=row(0, 2., 2.)["masters"]) for n in "ab"}})
+    now = dict(shots=shots, sizes={small: dict(a=row(3., 1., 1.), b=row(7., 5., 5.)), large: dict(a=row(9., 8., 8.))})
+    unseen.settle(now, small, [dict(sizes={small: dict(a=row(4., 1., 1.05))})])
+    assert now["sizes"][small]["a"]["firsts"] == [3., 4.]
+    beside = row(9., 1., 1.)
+    beside["first"]["others"] = 2.5
+    unseen.settle(now, small, [dict(sizes={small: dict(a=row(4., 1., 1.05))}), dict(sizes={small: dict(a=beside)})])
+    assert now["sizes"][small]["a"]["firsts"] == [3., 4.] and now["sizes"][small]["a"]["disturbed"] == [9.]
+    lines = unseen.landings(before, now, dict(shots=dict(b=shots["b"]), sizes={small: dict(b=row(2., 1., 1.))}))
+    assert "| science | 10 | 8.0 | **10.5** | 6.0 | 5.5 | – | – |" in lines  # 4K has one of the two: no figure of the family's
+    assert lines[-2:] == ["| `a` | 4.0 | **3.5** | 1.0 | has none | 9.0 | 8.0 |", "| `b` | 4.0 | **7.0** | 5.0 | 2.0 | – | – |"]
+
+
+def test_what_a_daemon_compiled_is_there_for_the_next_one(tmp_path, monkeypatch):
+    from perf.c11 import executor, film
+    found = []
+
+    def finish(script, out, env, *_):
+        kept = Path(env["PALLADION_CACHE_DIR"])/"pipelines"
+        found.append(sorted(p.name for p in kept.iterdir()) if kept.exists() else [])
+        kept.mkdir(parents=True, exist_ok=True)
+        (kept/f"{len(found)}.bin").write_bytes(b"x")
+    monkeypatch.setattr(film, "finish", finish)
+    monkeypatch.setattr(film, "stage", lambda directory, names: [directory/"scene.py"])
+    monkeypatch.setattr(executor, "stop_private", lambda *_: None)
+    for reading in ("one", "two"):
+        with unseen.warm(tmp_path/reading/"1920x1080/warm", "1920x1080", tmp_path/reading/"blobs"):
+            pass
+    assert found == [[], ["1.bin"]] and len(list((tmp_path/"pipelines").iterdir())) == 2
 
 
 def test_a_reading_in_parts_is_packed_whole_and_one_of_two_trees_refused(tmp_path, monkeypatch):
@@ -168,7 +205,7 @@ def test_the_forty_eighths_page_says_what_its_records_hold():
     of = {line.split("|")[1].strip(): [c.strip(" *") for c in line.split("|")[2:-1]] for line in lines if line.startswith("| ") and "→" not in line}
     whole = lambda *cells: tuple(f"{float(c):.0f}" for c in cells)
     aim, before, now, bare, *_ = of["3D with light"]
-    assert "take {} s as a user gets them, {} without blur, and took {} before".format(*whole(now, bare, before)) in page
+    assert "take {} s with it, {} without, and took {} before".format(*whole(now, bare, before)) in page
     took = lambda record, size, n: sum(m["seconds"] for m in record["sizes"][size][n]["masters"])/2
     seven = {n: (took(judged, "1920x1080", n), took(later, "1920x1080", n), sharp["sizes"]["1920x1080"][n]["masters"][-1]["seconds"]) for n in sharp["shots"] if n != "orbits"}
     faster = {n: a/c for n, (a, _, c) in seven.items()}
@@ -200,3 +237,72 @@ def test_the_forty_eighths_page_says_what_its_records_hold():
     assert all(max(m["seconds"] for m in r["masters"]) < 1.04*min(m["seconds"] for m in r["masters"]) for size in later["sizes"].values() for r in size.values())
     starts = [(unseen.script(judged["sizes"]["1920x1080"][n][k]), unseen.script(r[k])) for n, r in later["sizes"]["1920x1080"].items() if n != "ivt" for k in ("nothing", "changed")]
     assert all(b < 1.02*a for a, b in starts)
+
+
+def test_the_confidence_page_says_how_far_the_unseen_shots_spread():
+    first, later, newest = (json.loads((unseen.SETS/"1"/f"{n}.json").read_text()) for n in ("reading", "reading-48", "reading-49"))
+    raw = unseen.SETS.with_name("confidence.md").read_text()
+    assert "\n".join(unseen.spread(newest)) in raw
+    small = unseen.score(first, "1920x1080")
+    off = [small[f]["seconds"]/float(unseen.AIMS[f]["library"]) for f in ("mathematics", "science", "illustrated film")]
+    assert f"took {min(off):.0f} to {max(off):.0f} times what our library's shots" in " ".join(raw.split())
+    five = lambda size, n: unseen.five_minutes(later["sizes"][size][n])
+    larger = [five("3840x2160", n)/five("1920x1080", n) for n in later["shots"]]
+    assert f"{min(larger):.1f} to {max(larger):.1f} times among the thirteen" in raw
+    apart = sorted(p[-1]/p[0]-1 for p in first["passes"].values())
+    assert len(apart) == 12 and apart[-3] < .1 and f"{100*apart[-2]:.0f} and {apart[-1]:.0%} apart" in raw
+
+
+def test_the_first_time_is_told_from_the_later_ones():
+    records = [json.loads((unseen.SETS/"1"/f"{n}.json").read_text()) for n in ("reading", "reading-48")]
+    lines, pages = unseen.firsts(*records), {n: " ".join(unseen.SETS.with_name(n).read_text().replace("**", "").split()) for n in ("unseen-1-48.md", "unseen-1.md")}
+    assert "\n".join(lines) in unseen.SETS.with_name("unseen-1-48.md").read_text()
+    maths, science, solid, film = ([c.strip() for c in line.split("|")[2:-1]] for line in lines)
+    assert f"takes {maths[2]} s for five minutes of mathematics, not {maths[3]}, and {science[2]} for science, {solid[2]} for 3D and {film[2]} for the film" in pages["unseen-1-48.md"]
+    assert f"mathematics {maths[0]} s and not {maths[1]}, of science {science[0]}; the film the same" in pages["unseen-1.md"]
+    rows = records[1]["sizes"]["1920x1080"]
+    longer = lambda n: (unseen.newly(rows[n]), sum(m["seconds"] for m in rows[n]["masters"])/2)
+    assert "`ivt` ({:.1f} s, then {:.1f})".format(*longer("ivt")) in pages["unseen-1-48.md"] and "`fourier` ({:.1f}, {:.1f})".format(*longer("fourier")) in pages["unseen-1-48.md"]
+    assert [round(a-b) for a, b in map(longer, ("container_port", "saddle"))] == [8, 11]
+    assert unseen.newly(dict(first=dict(seconds=3.), nothing=dict(plan_s=9.))) == 3.
+
+
+def test_a_shots_first_video_is_another_daemons_who_finds_what_stands_in_for_its_speech(tmp_path, monkeypatch):
+    from perf.c11 import executor, film
+    sets, said, stopped = tmp_path/"sets", [], []
+    (sets/"9").mkdir(parents=True)
+    (sets/"9/set.json").write_text(json.dumps(dict(shots=dict(a=dict(family="science"), b=dict(family="science")))))
+    monkeypatch.setattr(unseen, "SETS", sets)
+    monkeypatch.setattr(film, "host", lambda: dict(commit="c", gpu="g"))
+    monkeypatch.setattr(film, "stage", lambda root, names: [root/"scene.py"])
+    monkeypatch.setattr(film, "finish", lambda *a: None)
+    monkeypatch.setattr(executor, "stop_private", lambda program, env: stopped.append(env["PALLADION_RUNTIME_DIR"]))
+
+    def shot(source, directory, env, size, watched, flags, lean):
+        silence = Path(env["PALLADION_BLOB_ROOT"])/directory.name
+        silence.parent.mkdir(exist_ok=True)
+        silence.write_text("")
+        return dict(package="scene.pldn", masters=[dict(seconds=1.)]*2)
+
+    def video(package, out, env, size, *flags):
+        assert (Path(env["PALLADION_BLOB_ROOT"])/out.parent.name).exists()
+        said.append((out.parent.name, env["PALLADION_RUNTIME_DIR"]))
+        return dict(seconds=float(len(said)))
+    monkeypatch.setattr(unseen, "shot", shot)
+    monkeypatch.setattr(unseen, "video", video)
+    unseen.read("9", tmp_path/"new", ["1920x1080"])
+    rows, (one, other) = json.loads((tmp_path/"new/reading.json").read_text())["sizes"]["1920x1080"], stopped
+    assert said == [("a", one), ("a", one), ("b", one), ("b", one), ("a", other), ("b", other)] and one != other
+    assert [(r["used"]["seconds"], r["first"]["seconds"]) for r in rows.values()] == [(2., 5.), (4., 6.)]
+    unseen.read("9", tmp_path/"lean", ["1920x1080"], lean=True)
+    assert [name for name, _ in said[6:]] == ["a", "b"]  # only the other daemon's
+
+
+def test_the_page_says_which_shots_the_others_before_them_slow():
+    later, sharp = (json.loads((unseen.SETS/"1"/f"{n}.json").read_text()) for n in ("reading-48", "reading-48-sharp"))
+    page, slow = " ".join(unseen.SETS.with_name("unseen-1-48.md").read_text().split()), unseen.slowed(later)
+    assert set(slow) == {"accumulation", "hub_gear", "kirchhoff"} and slow["kirchhoff"][1] < slow["kirchhoff"][0]
+    assert "`accumulation` takes {1:.1f} s and not {0:.1f}, `hub_gear` {3:.1f} and not {2:.1f}".format(*slow["accumulation"], *slow["hub_gear"]) in page
+    bare = lambda n: (sharp["sizes"]["1920x1080"][n]["used"]["seconds"], sharp["sizes"]["1920x1080"][n]["masters"][-1]["seconds"])
+    assert "take {:.1f} s and not {:.1f}, and {:.1f} and not {:.1f}".format(*bare("kirchhoff"), *bare("forces")) in page
+    assert "two are {:.0f} and {:.0%} slower".format(*(100*(slow["hub_gear"][1]/slow["hub_gear"][0]-1), slow["accumulation"][1]/slow["accumulation"][0]-1)) in unseen.SETS.with_name("confidence.md").read_text()

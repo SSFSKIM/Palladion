@@ -13,6 +13,7 @@
 #include "palladion/graph/instance.h"
 #include "palladion/render/coverage2d/layer.h"
 #include "palladion/render/exprnodes/form.h"
+#include "palladion/render/view3d/copies.h"
 #include "palladion/render/view3d/view.h"
 
 namespace palladion::render::view3d::breakdown {
@@ -109,7 +110,7 @@ inline void print_group(const Group& group, const Workload& work) {
 inline std::string suffix(Proxy p) { return p == Proxy::Pixel ? ".pixel" : ".empty"; }
 
 inline void register_proxy(graph::Registry& r, Proxy proxy) {
-  exprnodes::ensure_streams_form(r);
+  ensure_surface_forms(r);
   coverage2d::ensure_layer_form(r);
   graph::Registry source = r;
   register_view3d(source, ViewStorage::Recyclable);
@@ -192,7 +193,7 @@ inline void bracket(graph::Instance& inst, const gpu::Device& d, Meter& meter) {
             }
           }
         } else if (name == "clear heads" || name == "initialize pools") stage = ClearInit;
-        else if (name == "build") stage = Build;
+        else if (name == "build" || name == "films") stage = Build;
         else if (name == "resolve") {
           stage = Shallow;
           // Proxies restrict the raster only. A cut resolve is one site per chunk.

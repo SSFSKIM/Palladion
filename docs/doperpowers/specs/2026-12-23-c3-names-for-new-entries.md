@@ -39,6 +39,11 @@ Each has cost us wrong pictures or stuck authors when it was not kept.
 | `set_order(...)` | an object's place among those that lie over and under it; `z_index` is Manim's number for the same |
 | `attach_to`, `detach` | goes along with something that isn't its group |
 | `frames_held` | how many frames a drawing is held |
+| `at_distance`, `stand_on` | puts a drawing into the world and leaves its look as it is (`stand_on(ground, at=)` alone sets his size too) |
+| `lay_flat`, `lay_on` | puts a plan on a plane, one unit drawn being one unit there |
+| `strength` | how bright light that adds is, 1 as it comes; `opacity` is for what covers |
+| `delay`, `speed`, `loop`, `drawings`, `time` | a thing's own time: seconds later, how many times as fast, seconds a round, pictures a round is held to, any formula of the scene's time |
+| `place`, `turn`, `size`, `shown`, `which` | a copy's own, one row each, in `P.Rows` |
 | `reach` | what a limb does (rigs), and how far beyond an object an author's shader draws |
 | yes and no | what the thing does: `casts_shadows=False`, `numbers=True` |
 
@@ -52,10 +57,100 @@ Settled for 3D light (schema 41): `Light(kind="rectangle" | "directional" | "sky
 
 **Drawn timing.** Holding a motion on twos or threes, as animators do, belongs to the object that is drawn so and not to the scene or the play: `fox.set(frames_held=2)`. The camera and everything else stay on ones, and what follows the fox follows where it is drawn.
 
-**3D content** (agreed with C5-3d-content on 2026-12-23). Manim's solids by Manim's names and sizes, and `P.Box(width, depth, height, bevel=)`, of which `Prism` is Manim's spelling. A solid made from a shape is a noun, since a capital verb is an animation: `P.Extrusion(outline, depth)`, `P.SolidOfRevolution(profile, axis=, angle=)`. `scene.camera.project(point_or_object)` is the live point of the frame, by which 2D words and arrows stand beside 3D things. Proposed: `P.Model("robot.glb", height=2)` with parts by name and its own motions as animations, `scene.play(robot.motion("walk", run_time=3))`; the material words are the surface's own (`roughness`, `metallic`, a `color` that takes an image).
+**A time of its own** (words settled 2026-12-24; one record in the package for a layer and for a copy, the interface ledger's row "Time of its own"). They are the object's own as `frames_held` is: in the constructor, in `.set(...)`, from a moment on by a line after a play or `P.Do(walker.set, speed=.5)`.
 
-**One camera, and layers at a distance** (C4's page `2026-12-23-c4-one-camera-design.md`). `scene.camera` has `look_at`, `distance`, `azimuth`, `elevation`, `fov`, `focus`, `aperture` and `frame`; `P.Camera(...)` is another one, and `page.area("inset").place(P.View(camera))` shows the scene through it. `hills.at_distance(90)` lays a layer out and keeps its look; `figure.animate.move_to_distance(12)` moves it, and it grows. The word is `distance`, since Manim's `depth` is an extent along z. A thing on the glass is `fix_in_frame()`.
+```python
+walker = P.Layer(body, arm, leg, loop=1.2, drawings=12)       # comes round every 1.2 s, in twelve pictures
+friend = walker.copy().set(delay=.4)                          # the same, .4 s later
+ghost.set(speed=.5)                                           # half as fast
+clouds.set(time=lambda t: 3 * X.sin(t / 3))                   # to and fro: any formula of the scene's time
+crowd = P.Copies(walker, P.Rows(place=spots, delay=lags, speed=paces))
+```
+
+- `delay` and `speed` are read first: at the scene's `t` it is at `speed * (t - delay)`. `loop` brings that round, `drawings` holds a round to so many pictures, and `frames_held` counts frames of the film instead. `time=` stands for all of them and is refused beside them.
+- **A speed changed in the film goes on from where the thing is:** after a line at `t0` it is at `u0 + speed * (t - t0)`, where `u0` is what it showed then; nothing jumps. `walker.animate.set(speed=0)` slows it to a stop, by the sum of its speed over the time. A new `delay`, `loop` or `drawings` counts at once, since there the jump is what was asked for.
+- `delay` is the word an action has too (`.delay(.4)`), and means the same: this much later.
+- In `P.Rows` a copy may have a `delay` and a `speed` of its own; `loop` and `drawings` belong to what is copied. Fifty walkers in twelve drawings cost twelve outlines, so the guide shows `drawings=` first where it shows a crowd.
+
+**3D content** (agreed with C5-3d-content on 2026-12-23). Manim's solids by Manim's names and sizes, and `P.Box(width, depth, height, bevel=)`, of which `Prism` is Manim's spelling. A solid made from a shape is a noun, since a capital verb is an animation: `P.Extrusion(outline, depth)`, `P.SolidOfRevolution(profile, axis=, angle=)`. `scene.camera.project(point_or_object)` is the live point of the frame, by which 2D words and arrows stand beside 3D things. **Many copies as one object** (2026-12-24, 2D and 3D alike): `P.Copies(what, rows)`, where `rows = P.Rows(place=, turn=, size=, shown=, which=, ...)` holds arrays with a row each or formulas of the row; further columns are the author's, read in `P.Copies(lambda leaf: P.Dot(color=leaf.tint), rows)`. `field[17]` is one copy's place, followed. (`P.Table` is Manim's table of cells.) A picture's holes: `P.ImagePaint("leaf.png", alpha_cutoff=.5)`. Proposed: `P.Model("robot.glb", height=2)` with parts by name and its own motions as animations, `scene.play(robot.motion("walk", run_time=3))`; the material words are the surface's own (`roughness`, `metallic`, a `color` that takes an image).
+
+**Numbers on a grid** (2026-12-24; not built): `P.Field(heights, y=(-90, 90), x=(-180, 180))`, its axes in the array's own order, read as `relief(u, v)` in any formula; `P.Field.from_samples(24, dict(heat=t, velocity=v), ...)` over time. [The page](2026-12-24-sampled-field.md#what-a-script-says) has the rest.
+
+**Solids cut open** (2026-12-24; not built): `heart.cut_by(P.HalfSpace(P.RIGHT), cut_color="#a33a3a")`. What is given is the region that goes away, a half space or an ordinary box, ball or cylinder; it goes along with the body unless `goes_along=False`; `leave=` names parts that stay whole. [The page](2026-12-24-solids-cut-open.md#what-an-author-writes) has the rest.
+
+**One lamp for drawings and solids** (2026-12-24, agreed with 3d-light; C3 builds it for the 51st). What kind it is follows from what is said of it:
+
+```python
+key  = P.Lamp((-3, -4, 5), size=(2, 1), aim=clock)              # an even panel
+sun  = P.Lamp(direction=(-.8, -.5, .6))                         # far away; angular_size= makes its shadow's edge soft
+bulb = P.Lamp(candle, radius=.03)                               # a small ball (with the local lamps, later)
+spot = P.Lamp((0, 0, 4), radius=.05, angle=30 * P.DEGREES, aim=stage)   # a cone (later)
+scene.add(key, sun)                                             # lights the solids; fox.set_light(lamp) lights a drawing
+key.set(strength=.6 + .1 * X.sin(9 * X.time()))
+panel.mirror_in(face, distance=3)                               # stands where the camera sees it in that face
+```
+
+- `strength=1` lights what it is aimed at, or else the middle of what the camera first sees, as a well exposed picture wants. It is measured once and is a power from then on: a lamp that moves away lights less. `power=` in lumens or `illuminance=` in lux says it in units. `color`, `casts_shadows` and `beam` are as agreed; `picture=` and `soft=` are kept free.
+- The package's `Light(kind=)` gets no name in `P`. The sky and the light from all round are the scene's: `P.Scene(sky=, fill_light=, fill_reach=)`.
+- `scene.camera.sharp_between(near, far)` sets focus and aperture by two distances, points or objects; `--at 2 --measure-exposure` prints the `camera.exposure` that a frame wants (C4, 51st).
+- **Motion that comes in as data** has the form of the crowds: `motion = P.Rows.from_samples(24, dict(place=p, turn=q))`, then `wheel.move_to(motion[3].place)`. A mesh that bends is `P.Mesh(rows, faces)`, a row a point.
+
+**What gives light, and lines in space** (2026-12-25, from an author's Earth shot; not built, for the 51st or after).
+
+```python
+wire = P.Curve3D(f, color=P.BLACK, emission=P.YELLOW, emission_strength=4)   # light of its own; a picture too
+globe = P.Sphere(2, color=P.ImagePaint("earth.png"), unlit=True)             # its colour as written, no light on it
+arc  = P.Curve3D(f, stroke_width=4)                                          # as wide on the screen wherever it stands
+track.pointwise_become_partial(track, 0, share.value)                        # as far as the ship is
+```
+
+Lines in space are `C12-lines-3d`'s layer: `thickness=` and `stroke_width=` are both in its record.
+
+- `emission_strength=1` shows the colour as written where no other light falls and the exposure is 0; above 1 it is what blooms. In `P.Copies` a row has its own.
+- `stroke_width` is the unit of every other stroke and stands in place of `thickness`, which is in scene units. No width is given in pixels: a preview and the film would then be different pictures.
+
+**One camera, and layers at a distance** (C4's page `2026-12-23-c4-one-camera-design.md`). `scene.camera` has `look_at`, `distance`, `azimuth`, `elevation`, `fov`, `focus`, `aperture` and `frame`; to these come `at`, where it stands, in place of the distance and the two angles, and `roll` (`P.Camera(at=(0, -10, 2), look_at=ship)`; a move between two `at` goes straight, a move of the angles goes round), and `turn=` for a camera that comes as data (C4, 51st or after); `P.Camera(...)` is another one, and `page.area("inset").place(P.View(camera))` shows the scene through it. `hills.at_distance(90)` lays a layer out and keeps its look; `figure.animate.move_to_distance(12)` moves it, and it grows. The word is `distance`, since Manim's `depth` is an extent along z. What has no distance is flat, so `hills.at_distance(None)` takes it out of the world again, where it is seen. A thing on the glass is `fix_in_frame()`.
+
+**Drawings on planes** (agreed with C4 on 2026-12-24; C4's page `2026-12-24-c4-leaning-layers-design.md`; not built). One rule: `at_distance` and `stand_on` never change what is seen; `lay_flat` and `lay_on` take a plan and put it there in true size; a card turns by Manim's `rotate`.
+
+```python
+houses.at_distance(left=6, right=60)            # as seen: a wall
+road.at_distance(bottom=3, top=80)              # as seen: a floor or a ramp painted in perspective
+floor.at_distance(below=1.6)                    # as seen: a level floor painted in perspective, 1.6 under the eye (above=3: a ceiling)
+shadow.at_distance(on=square)                   # as seen, on the square's plane
+square = paving.lay_flat(below=1.6, near=2)     # a plan: its bottom edge 2 ahead, its up away from us
+cover.lay_on(square)                            # a plan, in the square's own drawing
+boy.stand_on(square)                            # upright, at the distance of the ground under his foot
+girl.stand_on(square, at=(3, 12))               # at a place of the plan, in her own size
+ground = P.Ground(below=1.6)                    # a plane that shows nothing, to stand and lie on
+scene.play(door.animate.rotate(80 * P.DEGREES, axis=P.UP, about_edge=P.LEFT))
+```
+
+A read of a thing on a plane is that of its picture in the frame, and `square.point_at((3, 12))` is a spot on it, which a label, an arrow or the focus can follow.
+
+**Light and mist that fill space** (words agreed with C12-densities and C5 on 2026-12-24; not built). `glow=True` or `P.Glow(...)` is the object's own word in 3D as in 2D, on a lamp too; `P.Halo(radius=, color=)` is light round a bare point; `P.Light(..., beam=True)` and `lamp.set_beam()` show its light in the air; `P.LightShaft(window, direction=, length=)`, `P.LightCone(at, to, radius)`; `P.Haze(half_at=40, color=)` covers half of what is 40 away; `P.Cloud(points, radius=)`. `unlit=True` gives a surface its colour as written.
 
 **Shaders an author writes** (agreed with C12-package-shaders on 2026-12-23, for the 49th). `P.ShaderTexture(...)` is a paint and goes wherever a colour goes; `P.ShaderEffect(..., reach=, reach_unit="frame" | "pixels", values={...})` changes a picture, on an object, a layer or the camera (`scene.camera.add_effects(...)`, `remove_effects`; one put back takes its old place). `effect.value("name")` is animated like a tracker. `P.ShaderSampler(smooth=, wrap=)` says how it reads an image.
+
+**A shader that draws in space** (agreed with palladion-architecture-design on 2026-12-25; not built; [the page](2026-12-25-shader-in-space.md)). `P.ShaderVolume` is an ordinary object that stands among solids; a solid by formula beside it, later, is `P.ShaderSolid`.
+
+```python
+nebula = P.ShaderVolume("nebula.slang", size=(4, 4, 2), density=.3).move_to((0, 3, 1))   # its own space: 0 is its middle, in scene units
+air = P.ShaderVolume("air.slang")                                                         # no size: everywhere round the camera
+waves = P.ShaderVolume("waves.slang", size=(18, 8, 3), unlit=True, moments=8, detail=.5, casts_shadows=True)
+```
+
+Of every shader's constructor only its own parameters are taken; any other keyword is a value of the shader's, and one named as a parameter goes into `values={...}`.
+
+**The finish of the picture** (words agreed with C4 on 2026-12-24; being built by C4). They are the camera's, plain or animated, and the same words serve a whole film where `look` is given:
+
+```python
+scene.camera.set(bloom=1, halation=.5, grain=1)                    # 0 is none, 1 the natural amount
+scene.camera.set(exposure=-.5, contrast=1.1, saturation=.9)        # exposure in stops, over the whole picture
+scene.camera.set(tint_darks=P.BLUE_E, tint_lights=P.YELLOW_A, tint=.3)
+scene.play(scene.camera.animate.set(bloom=2.5, exposure=1))        # animated like any number
+```
+
+`bloom` goes a little over 3.5, and `bloom_from=1` is the brightness it starts from; `contrast_around=` is the grey that a contrast leaves alone; a tint colours and brings no brightness of its own. A `P.View` has none of them and refuses them: the finish is one for the frame.
 
 **Outputs** (P3, PQ) are chosen on the command line and not in the script: the same film can be made both ways. What a script says about it is a colour outside sRGB.

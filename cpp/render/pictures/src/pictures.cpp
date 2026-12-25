@@ -157,9 +157,6 @@ void cuts(std::uint32_t width, std::uint32_t height, std::span<const std::uint8_
 }
 
 constexpr std::uint32_t kVersion = 1;
-std::string layout_name(Kind k, std::uint8_t cut) {
-  return k == Kind::Cut ? "picture.cut." + std::to_string(cut) : k == Kind::Color ? "picture.color" : k == Kind::Normals ? "picture.normals" : "picture.numbers";
-}
 
 class Loader final : public loop::ResidentLoader {
  public:
@@ -216,6 +213,10 @@ void write(Kind kind, std::uint32_t width, std::uint32_t height, std::span<const
   if (kind == Kind::Color) copies<Kind::Color>(width, height, pixels, rest);
   else if (kind == Kind::Normals) copies<Kind::Normals>(width, height, pixels, rest);
   else copies<Kind::Numbers>(width, height, pixels, rest);
+}
+
+std::string layout_name(Kind k, std::uint8_t cut) {
+  return k == Kind::Cut ? "picture.cut." + std::to_string(cut) : k == Kind::Color ? "picture.color" : k == Kind::Normals ? "picture.normals" : "picture.numbers";
 }
 
 loop::ResidentRequest request(Kind kind, std::vector<ir::Hash> pictures, ResourceFn resources, std::uint8_t cut) {
