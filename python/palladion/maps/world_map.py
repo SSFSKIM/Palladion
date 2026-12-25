@@ -22,10 +22,11 @@ from palladion.theme.constants import UL
 from palladion.theme.default import current_theme
 
 from . import atlas as at
-from . import looking, outline
+from . import looking, marks, outline
 from . import projection as pr
 from .atlas import Lines
 from .looking import Aim, share
+from .marks import MapLabel, MapPoint, Way
 
 #: What a map is painted with where nothing else is said, on a dark ground and on a light one: quiet, so that what the voice
 #: speaks of is what a viewer sees first.
@@ -119,13 +120,52 @@ class Country(MapPath):
         self.node.label = about["name"]
 
 
+class Route(MapPath):
+    """A way over the Earth along great circles: `earth.route("Seoul", "Paris", height=.1)`. `Create` draws it from its first place to its last,
+    at one speed over the ground, `MoveAlongPath` moves something along it, `route.tip` is the drawn end."""
+
+    def __init__(self, on, way: Way, **style):
+        super().__init__("a route", **(dict(stroke_width=3, fill_opacity=0, stroke_color="#ffb545", cap_style="round") | style))
+        self.way, self._on = way, on
+        self.drawn = ValueTracker(0), ValueTracker(1)
+
+    def _reveal(self, start, end) -> list:
+        from palladion.timeline.animation import Change
+
+        return [Change(t.node, "value", lambda p, cur, f=f: (X.minimum(X.maximum(X.lift(f(p)), 0.0), 1.0), 0.0))
+                for t, f in zip(self.drawn, (start, end)) if f is not None]
+
+    def point_from_proportion(self, alpha) -> MapPoint:
+        """Where a share of the way is, at each moment."""
+        return self._on._mark(lambda t=alpha: self.way.at(t))
+
+    def _point_along(self, alpha) -> tuple:
+        """The same for a share that an animation counts, which is nobody else's to read."""
+        view, x0, y0 = self._on._ready()
+        x, y, _ = marks.on_map(view, *self.way.at(X.lift(alpha)))
+        return self._on._placed(x + x0, y + y0)
+
+    def _hand_over(self) -> None:
+        super()._hand_over()
+        now = self._on._ready()
+        rows = self.way.rows(bool(now[0].shares))
+        self._take(marks.route_verbs(rows), rows, (marks.route_formula(now[0], self.way, *(t.value for t in self.drawn), lambda x, y: self._on._placed(x + now[1], y + now[2])[:2]),))
+
+    @property
+    def tip(self) -> MapPoint:
+        """The end of what is drawn of it, at each moment."""
+        return self.point_from_proportion(X.maximum(self.drawn[0].value, self.drawn[1].value))
+
+
 class _Shared:
     """What a map and the views of it have in common."""
 
     def __init__(self):
+        self.marks: list[tuple] = []     # what stands on the map: two trackers and the place they are of
         self.flats: set[str] = set()     # every flat map it is ever seen as
         self.views: list[dict] = []      # the views it is ever seen in, and some on the way between them
         self.last: dict = {}             # the numbers of the latest
+        self.now: tuple | None = None    # the numbers every outline reads, once the scene is handed over
 
 
 class WorldMap(Layer):
@@ -144,7 +184,7 @@ class WorldMap(Layer):
 
     def __init__(self, projection: str = "equal earth", *, look_at=None, zoom: float | None = None, tilt: float = 0, roll: float = 0,
                  turn=0, middle=0, radius: float | None = None, within=None, region=None, borders_by: str = "", land=None,
-                 water=None, line=None, lakes: bool = True, key: str | None = None, **layer):
+                 water=None, line=None, lakes: bool = True, language: str = "en", key: str | None = None, **layer):
         by = borders_by
         if by and by not in at.text()["views"]:
             code = at.country(by)
@@ -154,6 +194,7 @@ class WorldMap(Layer):
                 raise ValueError(f"borders_by={borders_by!r}: Natural Earth knows how borders are seen by {', '.join(at.text()['views'])}")
         self.atlas = at.atlas(by)
         self.region = None if region is None else self._codes(region)
+        self.language = language if at.tongue(language) >= 0 else "en"
         theme = current_theme()
         ground = DARK if sum(theme.background.to_rgb()) < 1.5 else LIGHT
         self._colors = {"land": land or ground["land"], "water": water or ground["water"], "line": line or ground["line"]}
@@ -319,9 +360,12 @@ class WorldMap(Layer):
         real = self._real if is_view(self) else self
         before = real.said["projection"]
         real.said = self.said = {**real.said, **said}
+        flats = set(self._shared.flats)
         to, known = self._numbers(self.said), self._shared
         known.views += looking.sampled(known.last, to, before, self.said["projection"], self._frame) if is_view(self) else [to]
         known.last = to
+        if known.flats != flats:  # what stands on it is now also seen on this flat map
+            real._set_marks(real._view(), real.state["x"].value, real.state["y"].value)
         if is_view(self):
             start = {n: t._real.node.read("value", 0, captured=True) for n, t in self.state.items()}
             along = looking.ways(start, to, before, self.said["projection"], self._frame)
@@ -336,6 +380,78 @@ class WorldMap(Layer):
     def _takes_room(self, area):
         return self.set(within=area)
 
+    # -- what stands on it ----------------------------------------------------------------------------------------------
+    def _spot(self, of) -> tuple[float, float]:
+        """The longitude and the latitude (radians) of a place, or of where the name of a land stands."""
+        if isinstance(of, Country):
+            return tuple(np.radians(of.about["label"]))
+        if isinstance(of, str) and not (at.country(of) or at.group(of)):
+            of = Place(of)
+        if isinstance(of, Place):
+            return of.radians
+        codes = self._codes(of)
+        spots = at.ball(np.radians([at.text()["countries"][c]["label"] for c in codes])).sum(0) if len(codes) > 1 else None
+        if spots is None:
+            return tuple(np.radians(at.text()["countries"][codes[0]]["label"]))
+        return math.atan2(spots[1], spots[0]), math.atan2(spots[2], math.hypot(spots[0], spots[1]))
+
+    def _mark(self, spot) -> MapPoint:
+        """A point of the scene that stays on a place of the map. `spot`: gives its longitude, latitude and height."""
+        a, b = ValueTracker(0), ValueTracker(0)
+        self._shared.marks.append((a, b, spot))
+        self._set_mark(a, b, spot, self._view(), self.state["x"].value, self.state["y"].value)
+        return MapPoint(self._placed(*(a.node.read("value", i) for i in (0, 1))), b.node.read("value", 0))
+
+    def _placed(self, x, y) -> tuple:
+        """A point of the map's own coordinates in the scene."""
+        n = self.node
+        return tuple(n.read_world(i) * x + n.read_world(4 + i) * y + n.read_world(12 + i) for i in range(3))
+
+    def _set_mark(self, a, b, spot, view, x0, y0) -> None:
+        x, y, here = marks.on_map(view, *spot())
+        left, low, right, top = self._room()
+        within = pr.least(pr.least(x - left, right - x), pr.least(y - low, top - y))
+        a.node.value = fold(x + x0), fold(y + y0)
+        b.node.value = fold(pr.least(here, within)), 0.0
+
+    def _room(self) -> tuple:
+        """How far the frame reaches from the map's middle to each side."""
+        w, h = self._frame
+        x, y = self.state["x"].value, self.state["y"].value
+        return -w / 2 - x, -h / 2 - y, w / 2 - x, h / 2 - y
+
+    def point_at(self, place) -> MapPoint:
+        """Where a place is in the scene, while the map turns, travels and unrolls: a town ("Seoul"), a `P.Place`, or the
+        middle of a land ("Brazil"). `.seen` of it is above 0 where it can be seen."""
+        spot = (*map(float, self._spot(place)), 0.0)
+        return self._mark(lambda: spot)
+
+    def route(self, *places, height: float = 0, **style) -> Route:
+        """The shortest way between places, along a great circle, `height` radii of the Earth high in its middle."""
+        if len(places) < 2:
+            raise ValueError("a route goes from one place to another: earth.route(\"Seoul\", \"Paris\")")
+        return Route(self, Way([self._spot(p) for p in places], float(height)), **style)
+
+    def label(self, place, text: str | None = None, *, language: str | None = None, dot: bool | None = None, **style) -> MapLabel:
+        """A name that stays on its place and goes out of sight with it: a land's stands in its middle, a town's beside a dot."""
+        land = isinstance(place, Country) or isinstance(place, str) and (at.country(place) or at.group(place))
+        if text is None:
+            text = self._name(place, language or self.language)
+        return MapLabel(self.point_at(place), text, dot=not land if dot is None else dot, **style)
+
+    def _name(self, place, language: str) -> str:
+        """What a place is called in a language."""
+        code = place.code if isinstance(place, Country) else at.country(place) if isinstance(place, str) else None
+        if code:
+            about = at.text()["countries"][code]
+            return about["name"] if language == "en" else about["names"][at.tongue(language)] or about["name"]
+        row = place.row if isinstance(place, Place) else at.town(place) if isinstance(place, str) else None
+        if row is None:
+            if isinstance(place, str):
+                return place
+            raise ValueError(f"{place!r} has no name of its own: give earth.label(place, \"its name\")")
+        return row[0] if language == "en" else row[7][at.tongue(language)] or row[0]
+
     # -- the hand-over --------------------------------------------------------------------------------------------------
     def _view(self, of=None) -> pr.View:
         v = {n: t.node.read("value", 0) for n, t in self.state.items()}
@@ -344,13 +460,24 @@ class WorldMap(Layer):
         return pr.view(lon=v["lon"] - v["turn"], lat=v["lat"], size=v["size"], tilt=v["tilt"], roll=v["roll"], shares=shares, cut=v["cut"],
                        eye=looking.EYE, half=(w / 2, h / 2), error=looking.ERROR, ball=not shares)
 
+    def _set_marks(self, view, x, y) -> None:
+        for a, b, spot in self._shared.marks:
+            self._set_mark(a, b, spot, view, x, y)
+
+    def _ready(self) -> tuple:
+        """The numbers of an instant that every outline and mark of the map reads, each worked out once: the view, and where its
+        middle is. Nothing is said of the map any more once they are made."""
+        if self._shared.now is None:
+            live = _Kept()
+            self._shared.now = live.view(self._view()), *live.keep((self.state["x"].value, self.state["y"].value))
+            self._set_marks(*self._shared.now)
+        return self._shared.now
+
     def _hand_over(self) -> None:
         super()._hand_over()
-        whole = self._view()
-        live, held = _Kept(), _Kept()
-        now, frame = live.view(whole), held.view(whole)
-        x, y = self.state["x"].node.read("value", 0), self.state["y"].node.read("value", 0)
-        x, y = live.keep((x, y))
+        now, x, y = self._ready()
+        held = _Kept()
+        frame = held.view(self._view())
         make = _Maker(now, frame, looking.finest(self._shared.views, self._frame), (x, y), self._shared.flats,
                       sorted({round(float(v["cut"]), 2) for v in self._shared.views if any(v[share(n)] for n in pr.FLAT_MAPS)}))
         for code, h in self._of.items():
