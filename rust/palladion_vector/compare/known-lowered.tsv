@@ -6,6 +6,8 @@ suite/filters/feBlend/with-subregion-on-input-1.svg	A filter blends in linear li
 suite/filters/feBlend/with-subregion-on-input-2.svg	A filter blends in linear light, and the renderer in encoded values.
 suite/filters/feColorMatrix/type=matrix-with-non-normalized-values.svg	A gradient's colours times 50 and more: each step of its own 8 bits shows, and resvg's steps lie elsewhere.
 suite/filters/feColorMatrix/type=saturate-with-a-large-coefficient.svg	A gradient through a matrix that makes every step hard, which takes more stops than it gets.
+suite/filters/feComposite/operator=arithmetic-with-large-k1-4.svg	A filter adds its layers in linear light, and the renderer in encoded values.
+suite/filters/feComposite/operator=lighter.svg	A filter adds its layers in linear light, and the renderer in encoded values.
 suite/filters/feComposite/with-subregion-on-input-1.svg	A filter merges its layers in linear light, and the renderer in encoded values.
 suite/filters/feMerge/color-interpolation-filters=linearRGB.svg	A filter merges its layers in linear light, and the renderer in encoded values.
 suite/filters/feMerge/complex-transform.svg	A filter merges its layers in linear light, and the renderer in encoded values.
