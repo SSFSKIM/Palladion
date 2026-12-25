@@ -7,11 +7,12 @@ commons/Hawaii_Island_topographic_map-fr.svg	Fine edges that many shapes share: 
 commons/Mercury__planet_.svg	An image enlarged or reduced: read with a sharper spline than resvg's, and without its aliasing
 commons/Saltwater_Limpet_Diagram-en.svg	An image enlarged or reduced: read with a sharper spline than resvg's, and without its aliasing
 fluentui-emoji/assets_Couch_and_lamp_Color_couch_and_lamp_color.svg	Edges of a clip and a filter in one place, which resvg draws jagged.
+suite/filters/feBlend/mode=hue.svg	A filter blends in linear light, and the renderer in encoded values.
 suite/filters/feBlend/mode=screen.svg	A filter blends in linear light, and the renderer in encoded values.
 suite/filters/feBlend/with-subregion-on-input-1.svg	A filter blends in linear light, and the renderer in encoded values.
 suite/filters/feBlend/with-subregion-on-input-2.svg	A filter blends in linear light, and the renderer in encoded values.
+suite/filters/feColorMatrix/type=matrix-with-non-normalized-values.svg	A gradient's colours times 50 and more: each step of its own 8 bits shows, and resvg's steps lie elsewhere.
 suite/filters/feColorMatrix/type=saturate-with-a-large-coefficient.svg	A gradient through a matrix that makes every step hard, which takes more stops than it gets.
-suite/filters/feColorMatrix/type=saturate-with-negative-coefficient.svg	As above, by less.
 suite/filters/feComposite/with-subregion-on-input-1.svg	A filter merges its layers in linear light, and the renderer in encoded values.
 suite/filters/feImage/preserveAspectRatio=none.svg	An image enlarged or reduced: read with a sharper spline than resvg's, and without its aliasing
 suite/filters/feImage/with-subregion-1.svg	An image enlarged or reduced: read with a sharper spline than resvg's, and without its aliasing
@@ -22,10 +23,10 @@ suite/filters/feImage/with-subregion-5.svg	An image enlarged or reduced: read wi
 suite/filters/feMerge/color-interpolation-filters=linearRGB.svg	A filter merges its layers in linear light, and the renderer in encoded values.
 suite/filters/feMerge/complex-transform.svg	A filter merges its layers in linear light, and the renderer in encoded values.
 suite/filters/filter/multiple-primitives-4.svg	A filter merges its layers in linear light, and the renderer in encoded values.
-suite/filters/filter/on-the-root-svg.svg	A blur that the edge of the picture cuts.
 suite/masking/mask/color-interpolation=linearRGB.svg	The renderer takes a mask's luminance in encoded values.
 suite/paint-servers/radialGradient/fr=0.5.svg	Two equal circles, which the suite itself calls undefined.
-suite/painting/mix-blend-mode/plus-lighter.svg	The renderer adds light, and no alpha where nothing lies below.
+suite/painting/mix-blend-mode/color.svg	Where a channel would fall below none, the W3C document draws all three together towards the grey; resvg cuts that one off.
+suite/painting/mix-blend-mode/saturation.svg	Where a channel would fall below none, the W3C document draws all three together towards the grey; resvg cuts that one off.
 suite/painting/stroke-dasharray/n-0.svg	Dashes that end in a corner: which of them the corner belongs to.
 suite/painting/stroke-linejoin/miter-clip.svg	The join has no counterpart, and is drawn as a miter.
 suite/painting/stroke/control-points-clamping-1.svg	A control point next to a corner: resvg bevels the turn, the renderer rounds it.
@@ -39,9 +40,17 @@ suite/structure/image/preserveAspectRatio=xMidYMid-meet.svg	An image enlarged or
 suite/structure/image/preserveAspectRatio=xMidYMid-slice.svg	An image enlarged or reduced: read with a sharper spline than resvg's, and without its aliasing
 suite/structure/image/preserveAspectRatio=xMinYMin-meet.svg	An image enlarged or reduced: read with a sharper spline than resvg's, and without its aliasing
 suite/structure/image/preserveAspectRatio=xMinYMin-slice.svg	An image enlarged or reduced: read with a sharper spline than resvg's, and without its aliasing
+suite/text/color-font/colrv1.svg	A character its font lacks: resvg sets the whole text in the next font, or stops at the first character none has (vendor/usvg/PATCHES.md, 7).
 suite/text/color-font/compound-emojis.svg	An emoji of two that no font has whole: resvg draws the flag of it, the import none.
-suite/text/text/glyph-splitting.svg	A character its font lacks: resvg sets the whole text in the next font, or stops at the first character none has (vendor/usvg/PATCHES.md, 7).
+suite/text/color-font/mixed-text.svg	A character its font lacks: resvg sets the whole text in the next font, or stops at the first character none has (vendor/usvg/PATCHES.md, 7).
+suite/text/letter-spacing/mixed-scripts.svg	As above.
+suite/text/letter-spacing/on-Arabic.svg	As above.
+suite/text/text-anchor/on-tspan-with-arabic.svg	As above.
+suite/text/text/bidi-reordering.svg	As above.
+suite/text/text/glyph-splitting.svg	As above.
 suite/text/textPath/writing-mode=tb.svg	As above.
+suite/text/tspan/bidi-reordering.svg	As above.
+suite/text/unicode-bidi/bidi-override.svg	As above.
 suite/text/writing-mode/mixed-languages-with-tb-and-underline.svg	As above.
 suite/text/writing-mode/mixed-languages-with-tb.svg	As above.
 suite/text/writing-mode/tb-with-rotate-and-underline.svg	As above.

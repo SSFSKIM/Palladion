@@ -78,10 +78,13 @@ TileLists tile_lists(const CpuStep& step, const ResidentPlaces* resident) {
   std::vector<FlatValue> values;
   Record last;  // the entries behind the last value
   const auto kind_of = [&](uint32_t entry) -> size_t {
-    const uint32_t what = entry < kBorder ? paints[entry & kIndexMask].what : 0;
-    return !(what & PAINT_RARE) ? 0 : PAINT_DRAWN(what) ? 3 : 2;
+    if (entry >= kBorder)
+      return ((entry & ~kBorder) >> kBorderShift) == 2 && BLEND_FURTHER(paints.groups->ends[entry & kEndMask].blend) ? 3 : 0;
+    const uint32_t what = paints[entry & kIndexMask].what;
+    return PAINT_DRAWN(what) ? 3 : what & PAINT_RARE ? 2 : 0;
   };
-  const bool some = std::ranges::any_of(paints.draws, [](const Paint& p) { return p.what & PAINT_RARE; });
+  const bool some = std::ranges::any_of(paints.draws, [](const Paint& p) { return p.what & PAINT_RARE || PAINT_DRAWN(p.what); }) ||
+                    (paints.groups && std::ranges::any_of(paints.groups->ends, [](const LevelEnd& e) { return BLEND_FURTHER(e.blend); }));
   out.tiles.reserve(v.index.size() + 64);
   for (size_t t = 0; t < v.index.size(); ++t) {
     const Index& ix = v.index[t];
@@ -166,7 +169,7 @@ void write_streams(const TileLists& lists, const CpuStep& step, std::span<std::b
   put(lists.paints.words.data(), lists.paints.words.size() * 4);
   if (from.groups)
     for (const LevelEnd& e : from.groups->ends) {
-      const std::array<uint32_t, kEndWords> row{e.fixed, std::bit_cast<uint32_t>(e.opacity), e.blend | uint32_t(e.mask) << 4, e.above ? 1u : 0u};
+      const std::array<uint32_t, kEndWords> row{e.fixed, std::bit_cast<uint32_t>(e.opacity), e.blend | uint32_t(e.mask) << 8, e.above ? 1u : 0u};
       put(row.data(), sizeof row);
     }
   lists.paints.put_pictures(at);

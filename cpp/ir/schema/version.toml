@@ -55,8 +55,16 @@
 # 60: light and mist in the air of a 3D scene: Density with its DensityKind, and Strength.
 # 61: light on a painted surface: FormPaint.base, shade_sheen and Shade, FormLight.on_base, strength, power and sheen.
 #     A field's grain goes past its image's edges as that says of its sides, and has no alpha.
-# 62: the shadow of one part on another: FormPaint.casters (FormCaster), shadow_reach, shadow_softness, shadow_lift;
-#     LightShadowed.
-# 63: FormPaint.torn: borders of light that run along strokes.
-version = 63
-fingerprint = "ed6f0015894ac5f34f498fa62a4178e1c9746bc094d4bc9cf235d4e40d0cf89f"
+# 62: what a film claims, and on what grounds: Composition.claims (Claim, ClaimSource, ClaimSubject, Grounds).
+# 63: a picture as the sky: Light.picture, unseen and caps, and pictures of linear light in 16-bit floats (ImageData.halves).
+# 64: the finish: FrameFinish with its ten properties (Bloom to Exposure), Composition.finish and a snapshot's finish.
+# 65: footage: Footage, ImagePaint.footage, a shader's texture that is one, SampleTime of it.
+# 66: a background that changes (Composition.background_of), a stroke's width at each point of an outline whose points
+#     move (PathVerbs.widths), and time of its own for a node and all below it (Node.shown_frame, Node.own_time).
+# 67: a painted surface: ShaderPoint.PaintedSurface, Shader.lamps, BakedShader.lamps.
+# 68: the shadow of one part on another: FormPaint.casters (FormCaster), shadow_reach, shadow_softness, shadow_lift,
+#     shadow_spread and ground, FormCaster.lies; LightShadowed. FormPaint.torn: borders of light that run along strokes.
+# 69: the W3C document's other blend modes: BlendMode.ColorDodge, ColorBurn, HardLight, Difference, Exclusion, Hue, Saturation,
+#     Color, Luminosity and PlusLighter.
+version = 69
+fingerprint = "cb7c4a457b479860e79155cc69784a9e9887a39625654f10bd8e79cf39e08f87"

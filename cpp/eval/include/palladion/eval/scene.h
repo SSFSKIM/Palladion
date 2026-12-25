@@ -64,6 +64,9 @@
 // Node.order_by). An Inherit embedding takes the parent's, Screen at a root; an
 // Inherit domain takes the parent's, and at a root the kind's own: SceneReferred for
 // a Surface, DisplayReferred for 2D content and in-world cards.
+//
+// A node with time of its own, and all below it, is evaluated at that time (package.fbs Node.shown_frame states what that
+// means; eval/src/own_time.h how it is done).
 #pragma once
 #include <algorithm>
 #include <array>
@@ -292,6 +295,8 @@ struct EvaluatedPaint {
     std::array<double, 6> place{1, 0, 0, 1, 0, 0};
     double rise = 0, alpha = 1;
   };
+  /// How much of the way to a stroke's middle its light and its shadows are read at (package.fbs FormPaint).
+  static double share_of_way(double stroke_share, double torn) { return stroke_share + torn * (1 - stroke_share); }
   struct Form {
     std::shared_ptr<const std::vector<FormPiece>> pieces;
     std::shared_ptr<const EvaluatedPath> marks;
@@ -336,6 +341,7 @@ struct EvaluatedPaint {
   double brightness = 1;  // of a Soft that is not tinted: its source's, as EvaluatedNode::brightness has it
   bool tinted = false, inverse = false, pixelated = false;
   ir::Hash image;
+  std::uint32_t footage = 0xFFFFFFFFu;  // the Footage node whose picture at this instant `image` names (ir/footage.h); a frame shows that of its opening
   std::array<std::uint32_t, 2> size{};  // the image's, in pixels
   Field field;
   /// Of one that lies on its user's drawing at rest: the net, in the package's resources, and x, y of each of its corners
@@ -408,13 +414,36 @@ struct EvaluatedNode {
   /// this box carried through `world` (world_bounds), and a read in a frame carries it
   /// through the frame's product.
   Bounds local_bounds;
-  /// Of a node that uses a gradient in its box (package.fbs PaintUnit::Box): that box, x and y of its lowest corner and
+  /// Of a node that uses a gradient in its box (package.fbs PaintUnit::Box), or a form that others shade: that box, x and y of its lowest corner and
   /// then of its highest; empty (lowest above highest) where it has no point. Zeros on any other node.
   std::array<double, 4> paint_box{};
   /// Of a node that uses a gradient; null on any other.
   std::shared_ptr<const NodePaints> paints;
 
   const std::array<double, 4>& operator[](schema::PropertyId id) const { return properties[std::size_t(id)]; }
+};
+
+struct ClipEval;    // scene_impl.h
+class DomainViews;  // own_time.h
+
+/// Where a domain (package.fbs Node.shown_frame, Node.own_time: a node with time of its own and all below it) stands in an
+/// evaluated scene: its nodes are evaluated at this instant of its own time.
+struct DomainState {
+  std::int64_t time = 0;  // Flicks
+  /// Which of that instant's states (the track-semantics paragraph above): none left out, or the clips that start at
+  /// `before`, with `steps` the zero-length ones too, and the clip `self`; `as_of`, the clips in force at that instant.
+  std::int64_t before = std::numeric_limits<std::int64_t>::min();
+  const ClipEval* self = nullptr;
+  bool steps = false;
+  std::optional<std::int64_t> as_of;  // Activation::as_of
+  bool made = false;   // worked out (SceneEvaluator::Impl::domain), as it is when a step of a node in it runs
+  bool known = true;   // false where its expressions give no time: `time` is then that around it
+  /// The reads its nodes take, as EvaluatedScene's, where some of them are not what the scene's own hold; else empty.
+  std::vector<double> reads;
+  std::vector<char> has_read;
+  bool same_instant(const DomainState& o) const {
+    return time == o.time && before == o.before && self == o.self && steps == o.steps && as_of == o.as_of;
+  }
 };
 
 struct EvaluatedScene {
@@ -429,6 +458,14 @@ struct EvaluatedScene {
   /// the evaluator's, dropped with the reads taken (a copy for another instant, a
   /// scratch scene given back), so no two states share one.
   std::unordered_map<std::uint64_t, Mat4> in_frame;
+  /// The domain as whose nodes see it the scene stands, `time` being that domain's: 0, the scene's own, for a frame.
+  std::uint32_t domain = 0;
+  /// By domain; empty in a package where no node has time of its own. `domains[domain]` is `time`.
+  std::vector<DomainState> domains;
+  std::shared_ptr<DomainViews> views;  // the evaluator's, while it evaluates
+  /// Whether all that a step waits for has run before it. Where only what a frame shows does (cpp/scene's workers), what a
+  /// domain sees outside it is taken from a view though it may stand at the scene's own time.
+  bool waited = true;
 };
 
 struct Memo;  // captures.h
@@ -554,6 +591,16 @@ class SceneEvaluator {
   /// Under EvaluatorOptions::defer_missing_bakes, a node that reaches a Spring or Morph
   /// without its bake holds NaN throughout (EvaluatorOptions): check `bakes_available`.
   EvaluatedScene evaluate(std::int64_t flicks) const;
+
+  /// The scene as `node` sees it when its own time (package.fbs Node.shown_frame) is `flicks`: `evaluate` in a package
+  /// where it has none.
+  EvaluatedScene evaluate_as(std::uint32_t node, std::int64_t flicks) const;
+  /// The instant, in Flicks, at which `node` is evaluated in `scene`: the scene's, or its own.
+  std::int64_t time_of(std::uint32_t node, const EvaluatedScene& scene) const;
+  /// Whether every node's own time is a time at every frame of the scene (OWN_TIME_INVALID, at the first where one isn't),
+  /// and nothing that a clip takes once needs itself by way of a node that shows another time (EXPR_READ_CYCLE). A
+  /// snapshot refuses the frames that meet either; the build asks for all of them. Free in a package without such a node.
+  bool own_times_hold(ir::Diagnostics& diagnostics) const;
 
   /// The scene at `t` in S1 (LeftLimit) or S2 (StepsApplied), the states of an
   /// instant before what starts there is active (the track-semantics paragraph

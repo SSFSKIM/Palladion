@@ -55,7 +55,7 @@ EASY = Stance()
 def breathing(of: Skeleton, seconds, much=1.0, *, back: str, arms: tuple[str, ...] = (), every: float = 3.6, m=X) -> Moves:
     """A figure that stands breathes, once in `every` seconds, and its head is never quite still. `much`: how much of it there
     is, 0 to 1 or more."""
-    spine = [j for j in of.own[back] if of.parent[j]]
+    spine = [j for j in of.find(back) if of.parent[j]]
     trunk = math.hypot(*of.bone(spine[0]))
     round_ = 2 * math.pi * seconds / every
     full = much * m.sin(round_ + .35 * m.sin(round_))  # in quicker than out
@@ -86,11 +86,11 @@ def leaned(of: Skeleton, turn: Mapping[str, object], arms, m=X):
 
 def answer(of: Skeleton, turn: Mapping[str, object], *, back: str, arms, much: float = 1.0,
            late: Callable[[str, object], object] = lambda key, v: v, m=X) -> Moves:
-    """What the body does about its arms. `late(key, value)` gives the value as it follows on a spring: the chest goes first
-    and the head after it."""
-    spine = [j for j in of.own[back] if of.parent[j]]
+    """What the body does about its arms: it leans against them, and turns its shoulders after them. `late(key, value)` gives the value as it
+    follows on a spring: the chest goes first and the head after it."""
+    spine = [j for j in of.find(back) if of.parent[j]]
     trunk = math.hypot(*of.bone(spine[0]))
-    carrier, shift, raised = None, {}, 0.0
+    carrier, shift, twist, raised = None, {}, {}, 0.0
     for c in arms:
         top, mid, end = of.limb(c)
         if top in of.own[c]:
@@ -99,7 +99,11 @@ def answer(of: Skeleton, turn: Mapping[str, object], *, back: str, arms, much: f
             shift[top] = 0.0, .16 * much * math.hypot(*of.bone(mid)) * up
             raised = raised + (of.profile or of.side[end]) * up  # it takes its side of the chest up with it
     lean = late("lean", much * (leaned(of, turn, arms, m) + .8 * raised))
-    out = Moves(swing={spine[0]: .085 * lean}, turn={}, shift=shift, at=(-.05 * trunk * lean, 0.0))
+    first = of.limb(next(iter(arms)))[0] if arms else None
+    if of.profile and first in of.carries:  # seen from the side, an arm that goes out takes its shoulder along
+        forward = {c: leaned(of, turn, (c,), m) * of.profile * (1 if c.startswith("left ") else -1) for c in arms}
+        twist[first] = late("twist", .24 * much * sum(forward.values()))
+    out = Moves(swing={spine[0]: .085 * lean}, turn={}, shift=shift, at=(-.05 * trunk * lean, 0.0), twist=twist)
     if carrier in spine:
         out.turn[carrier] = .05 * lean
     if len(spine) > 1:

@@ -74,7 +74,12 @@ inline constexpr char kMaterialLit[] = "engine.lit3d.materials", kWideMaterialLi
 /// What makes it, of kSurfaces' product and of kWideSurfaces': engine.view3d's port and parameters (a wide one's), the
 /// surfaces, and the textures that shaders of the package make for those materials, in the order of scene::material_calls.
 inline constexpr char kMaterials[] = "engine.materials", kWideMaterials[] = "engine.materials.wide";
-/// The material of each surface that wears a shader, of the others nothing: palladion.shader's Material::packed.
+/// And of a frame where some of those shaders are painted surfaces' (ShaderPoint::PaintedSurface), which are told how much light
+/// arrives: the same product. Its ports are kMaterialLit's, those of transparent surfaces and `materials` always empty, and then
+/// the textures; the wide one has one parameter more, the step whose lamps and sky light it, as kWideLit has.
+inline constexpr char kLitMaterials[] = "engine.materials.lit", kWideLitMaterials[] = "engine.materials.lit.wide";
+/// The look of each surface that wears a shader, of the others nothing: palladion.shader's Material::packed or
+/// Answer::packed.
 ///   first  RGBA32Uint  a pixel's first surface
 ///   rest   16 bytes    the others', by Surface::index
 inline constexpr char kMaterialsForm[] = "materials.v1";

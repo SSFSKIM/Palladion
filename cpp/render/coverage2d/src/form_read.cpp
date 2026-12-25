@@ -174,105 +174,124 @@ C4 form_at(const PlacedForm& form, std::span<const PlacedPicture> pictures, uint
   const uint32_t* c = w + FORM_HEADER + 2 * (cell(pixel_y, w[FORM_CORNER + 1], w[FORM_ROWS]) * w[FORM_COLUMNS] + cell(pixel_x, w[FORM_CORNER], w[FORM_COLUMNS]));
   const Bump own = reader.at(c[0], c[1], x, y, at_rest.x, at_rest.y);
   const float per = inverse_root((own.x * own.x + own.y * own.y) + 1.f);
-  float sx_ = x, sy_ = y, sz = own.h;  // where shadows are read
-  float nx = -(own.x * per), ny = -(own.y * per), nz = per, grain = 0, kept = 1;
   const float torn = real(FORM_TORN), torn_per = real(FORM_TORN_PER);
-  // For what is torn, of the strokes in the pixel: how far their hairs are apart, and their middles, in pixels and one.
-  float mixed = 0, middles = 0, apart = 1;
+  // Back through the net to the output's pixels.
+  const float det = turn[0] * turn[3] - turn[1] * turn[2], size = std::fabs(det);
+  // The strokes in the pixel, as numbers of their picture, and for what is torn how far their hairs are apart, and their middles, in
+  // pixels and one, where they are read as one. Two of them are told apart, for between their middles may lie another light than at
+  // either: then `first` is how much of the pixel the first takes.
+  struct Read {
+    float red = 0, green = 0, blue = 0, mixed = 0, apart = 1;
+  };
+  std::array<Read, 2> read;
+  uint32_t many = 1;
+  float first = 1;
   if (w[FORM_STROKES]) {
     const PlacedPicture& strokes = pictures[(w[FORM_STROKES] - 1) / (PICTURE_WORDS / 4)];
-    std::array<float, 5> s;
-    if (torn_per != 0.f) {
-      s = image_spread(strokes, at_rest.x, at_rest.y);
-      const float square = std::max(s[3] - s[2] * s[2], 0.f);
-      middles = (9.f * (real(FORM_WAY_WIDE) * real(FORM_WAY_WIDE))) * std::max(s[4] - (s[0] * s[0] + s[1] * s[1]), 0.f);
-      mixed = 3.f * (square * inverse_root(square + 0x1p-60f));
-    } else {
-      const C4 c4 = image_at(strokes, {1, 1, 1, 1}, at_rest.x, at_rest.y);
-      for (size_t k = 0; k < 4; ++k) s[k] = float(c4[k] >> 4) * 0x1p-20f;
-    }
-    const float red = s[0] - 128.f / 255, green = s[1] - 128.f / 255;
-    grain = s[2] - .5f;
-    const float gx = real(FORM_WAY) * red + real(FORM_WAY + 2) * green, gy = real(FORM_WAY + 1) * red + real(FORM_WAY + 3) * green;
-    // Back through the net to the output's pixels.
-    const float det = turn[0] * turn[3] - turn[1] * turn[2], size = std::fabs(det);
+    const auto s = image_spread(strokes, at_rest.x, at_rest.y);
+    const float square = std::max(s[3] - s[2] * s[2], 0.f), spread = std::max(s[4] - (s[0] * s[0] + s[1] * s[1]), 0.f);
+    read[0] = {s[0], s[1], s[2], 3.f * (square * inverse_root(square + 0x1p-60f)), 1};
     if (size > 0x1p-20f) {
-      if (torn_per != 0.f) {  // a stroke's own way is not even over a pixel: 1.5 is its share
-        const float square = 1.f + std::max(middles * inverse(size) - 1.5f, 0.f);
-        apart = square * inverse_root(square);
+      const float middles = ((9.f * (real(FORM_WAY_WIDE) * real(FORM_WAY_WIDE))) * spread) * inverse(size);
+      const float over = 1.f + std::max(middles - 1.5f, 0.f);  // a stroke's own way is not even over a pixel: 1.5 is its share
+      read[0].apart = over * inverse_root(over);
+      if (middles > FORM_TWO_APART && real(FORM_FAR) > FORM_TWO_FAR) {
+        const TwoStrokes two = image_two(strokes, at_rest.x, at_rest.y);
+        read[0].apart = 1.f;  // it is of the one alone, or of two that are
+        if (two.share > 1.f - FORM_TWO_MOST && two.share < FORM_TWO_MOST) {
+          many = 2, first = two.share;
+          read[0] = {two.first[0], two.first[1], two.first[2], 0, 1};
+          read[1] = {two.second[0], two.second[1], two.second[2], 0, 1};
+        }
       }
-      const float by = det < 0.f ? -inverse(size) : inverse(size), far = real(FORM_FAR);
-      const float sx = std::clamp((gx * turn[3] - gy * turn[2]) * by, -far, far), sy = std::clamp((gy * turn[0] - gx * turn[1]) * by, -far, far);
-      const float mx = real(FORM_TURN) * sx + real(FORM_TURN + 2) * sy, my = real(FORM_TURN + 1) * sx + real(FORM_TURN + 3) * sy;
-      const Bump other = reader.at(c[0], c[1], x + mx, y + my, at_rest.x + gx, at_rest.y + gy);
-      const float share = real(FORM_SHARE);
-      sx_ = x + share * mx, sy_ = y + share * my, sz = own.h + share * (other.h - own.h);
-      const float one = inverse_root((other.x * other.x + other.y * other.y) + 1.f) * share;
-      kept = 1.f - share;
-      nx = kept * nx - other.x * one, ny = kept * ny - other.y * one, nz = kept * nz + one;
     }
   }
   // What the own normal gains along the form's axes, less its part along itself.
   const float bx = ((own.x * own.xx + own.y * own.xy) * per) * per, by = ((own.x * own.xy + own.y * own.yy) * per) * per;
-  F4 sum{real(FORM_BASE), real(FORM_BASE + 1), real(FORM_BASE + 2), real(FORM_BASE + 3)};
   const Surface own_colour(under ? *under : C4{});
-  if (w[FORM_UNDER]) {
-    sum[3] = own_colour.alpha;
-    for (size_t i = 0; i < 3; ++i) sum[i] = own_colour.times(real(FORM_SHADE + i), real(FORM_SHADE + 3), i) * own_colour.alpha;
-  }
-  const float turns = torn_per != 0.f ? 1.f : kept;  // what is torn has the form's own slope between its strokes
-  uint32_t cast = 0;  // the cells that `taken` is by
-  float taken = 0, there = 1;
-  for (uint32_t k = 0; k < w[FORM_COUNT]; ++k) {
-    const uint32_t* l = w + w[FORM_LIGHTS] + size_t(LIGHT_WORDS) * k;
-    const auto v = [&](size_t at) { return std::bit_cast<float>(l[at]); };
-    float lx = v(LIGHT_LAMP), ly = v(LIGHT_LAMP + 1), lz = v(LIGHT_LAMP + 2), fall = 1, near = 0;
-    if (!(l[LIGHT_WHAT] & LIGHT_FAR)) {
-      lx = lx - x, ly = ly - y, lz = lz - own.h;
-      const float square = ((lx * lx + ly * ly) + lz * lz) + 0x1p-60f;
-      near = inverse_root(square);
-      lx = lx * near, ly = ly * near, lz = lz * near;
-      fall = inverse(1.f + square * v(LIGHT_REACH_PER));
-    }
-    float share = std::clamp(v(LIGHT_GAIN) * fall - v(LIGHT_CUT), 0.f, 1.f);
-    if (v(LIGHT_RIM_PER) != 0.f) share = share * std::clamp(((1.f - nz) - v(LIGHT_RIM)) * v(LIGHT_RIM_PER), 0.f, 1.f);
-    if ((l[LIGHT_WHAT] & LIGHT_SHADED) && share > 0.f) {
-      if (l[LIGHT_CAST] != cast) {
-        cast = l[LIGHT_CAST];
-        taken = reader.shadow(w + cast + (c - (w + FORM_HEADER)), sx_, sy_, sz + real(FORM_CAST + 3), v(LIGHT_LAMP), v(LIGHT_LAMP + 1), v(LIGHT_LAMP + 2), (l[LIGHT_WHAT] & LIGHT_FAR) != 0, there);
+  F4 shown{};
+  for (uint32_t i = 0; i < many; ++i) {
+    const auto& [red, green, blue, mixed, apart] = read[i];
+    float sx_ = x, sy_ = y, sz = own.h;  // where shadows are read
+    float nx = -(own.x * per), ny = -(own.y * per), nz = per, grain = 0, kept = 1;
+    if (w[FORM_STROKES]) {
+      const float r = red - 128.f / 255, g = green - 128.f / 255;
+      grain = blue - .5f;
+      const float gx = real(FORM_WAY) * r + real(FORM_WAY + 2) * g, gy = real(FORM_WAY + 1) * r + real(FORM_WAY + 3) * g;
+      if (size > 0x1p-20f) {
+        const float by = det < 0.f ? -inverse(size) : inverse(size), far = real(FORM_FAR);
+        const float sx = std::clamp((gx * turn[3] - gy * turn[2]) * by, -far, far), sy = std::clamp((gy * turn[0] - gx * turn[1]) * by, -far, far);
+        const float mx = real(FORM_TURN) * sx + real(FORM_TURN + 2) * sy, my = real(FORM_TURN + 1) * sx + real(FORM_TURN + 3) * sy;
+        const Bump other = reader.at(c[0], c[1], x + mx, y + my, at_rest.x + gx, at_rest.y + gy);
+        const float share = real(FORM_SHARE);
+        sx_ = x + share * mx, sy_ = y + share * my, sz = own.h + share * (other.h - own.h);
+        const float one = inverse_root((other.x * other.x + other.y * other.y) + 1.f) * share;
+        kept = 1.f - share;
+        nx = kept * nx - other.x * one, ny = kept * ny - other.y * one, nz = kept * nz + one;
       }
-      float takes = taken;
+    }
+    F4 sum{real(FORM_BASE), real(FORM_BASE + 1), real(FORM_BASE + 2), real(FORM_BASE + 3)};
+    if (w[FORM_UNDER]) {
+      sum[3] = own_colour.alpha;
+      for (size_t i = 0; i < 3; ++i) sum[i] = own_colour.times(real(FORM_SHADE + i), real(FORM_SHADE + 3), i) * own_colour.alpha;
+    }
+    const float turns = torn_per != 0.f ? 1.f : kept;  // what is torn has the form's own slope between its strokes
+    uint32_t cast = 0;  // the cells that `taken` is by
+    float taken = 0, there = 1;
+    for (uint32_t k = 0; k < w[FORM_COUNT]; ++k) {
+      const uint32_t* l = w + w[FORM_LIGHTS] + size_t(LIGHT_WORDS) * k;
+      const auto v = [&](size_t at) { return std::bit_cast<float>(l[at]); };
+      float lx = v(LIGHT_LAMP), ly = v(LIGHT_LAMP + 1), lz = v(LIGHT_LAMP + 2), fall = 1, near = 0;
+      if (!(l[LIGHT_WHAT] & LIGHT_FAR)) {
+        lx = lx - x, ly = ly - y, lz = lz - own.h;
+        const float square = ((lx * lx + ly * ly) + lz * lz) + 0x1p-60f;
+        near = inverse_root(square);
+        lx = lx * near, ly = ly * near, lz = lz * near;
+        fall = inverse(1.f + square * v(LIGHT_REACH_PER));
+      }
+      float share = std::clamp(v(LIGHT_GAIN) * fall - v(LIGHT_CUT), 0.f, 1.f);
+      if (v(LIGHT_RIM_PER) != 0.f) share = share * std::clamp(((1.f - nz) - v(LIGHT_RIM)) * v(LIGHT_RIM_PER), 0.f, 1.f);
+      if ((l[LIGHT_WHAT] & LIGHT_SHADED) && share > 0.f) {
+        if (l[LIGHT_CAST] != cast) {
+          cast = l[LIGHT_CAST];
+          taken = reader.shadow(w + cast + (c - (w + FORM_HEADER)), sx_, sy_, sz + real(FORM_CAST + 3), v(LIGHT_LAMP), v(LIGHT_LAMP + 1), v(LIGHT_LAMP + 2), (l[LIGHT_WHAT] & LIGHT_FAR) != 0, there);
+        }
+        float takes = taken;
+        if (torn_per != 0.f) {
+          const float t = std::min(taken * inverse(there), 1.f) - .5f, room = 1.f - (4.f * t) * t, rough = (torn * v(LIGHT_GRAIN)) * room;
+          const float per_wide = std::max(std::min(torn_per, inverse(length((real(FORM_CAST_PIXEL) * apart) * room, rough * mixed) + 0x1p-20f)), 1.f);
+          takes = there * std::clamp((t + rough * grain) * per_wide + .5f, 0.f, 1.f);
+        }
+        share = share * (1.f - v(LIGHT_SHADOWED) * takes);
+      }
+      if (!(share > 0.f)) continue;
+      const float q = (nx * lx + ny * ly) + nz * lz, q0 = (-(own.x * per) * lx + -(own.y * per) * ly) + per * lz;
+      const float gx = q * (near * (lx + own.x * lz)) - turns * (per * (own.xx * lx + own.xy * ly) + bx * q0);
+      const float gy = q * (near * (ly + own.y * lz)) - turns * (per * (own.xy * lx + own.yy * ly) + by * q0);
+      const float slope = length(real(FORM_TURN) * gx + real(FORM_TURN + 1) * gy, real(FORM_TURN + 2) * gx + real(FORM_TURN + 3) * gy);
+      const float edge = inverse(std::max(std::max(v(LIGHT_SOFTNESS), 0.f), std::max(slope * 0x1p-10f, 0x1p-20f)));
+      const ColourList& colours = *form.lists[k];
+      const List list{colours.words.data(), colours.entries(), l[LIGHT_WHAT] >> 8};
+      float t = std::clamp((v(LIGHT_AT) - q) * edge, -0x1p20f, 0x1p20f), wide = slope * edge, rough = v(LIGHT_GRAIN) * grain;
       if (torn_per != 0.f) {
-        const float t = std::min(taken * inverse(there), 1.f) - .5f, room = 1.f - (4.f * t) * t, rough = (torn * v(LIGHT_GRAIN)) * room;
-        const float per_wide = std::max(std::min(torn_per, inverse(length((real(FORM_CAST_PIXEL) * apart) * room, rough * mixed) + 0x1p-20f)), 1.f);
-        takes = there * std::clamp((t + rough * grain) * per_wide + .5f, 0.f, 1.f);
+        const float some = v(LIGHT_GRAIN) * std::max(1.f - (4.f * t) * t, 0.f);
+        t = (t + some * grain) * torn_per, wide = length(wide * apart, some * mixed) * torn_per, rough = 0;
       }
-      share = share * (1.f - v(LIGHT_SHADOWED) * takes);
+      F4 one = edge_colour(list, {v(LIGHT_PER), v(LIGHT_START), v(LIGHT_PLAIN)}, t, wide, rough);
+      if (l[LIGHT_WHAT] & LIGHT_ON_BASE)  // as far as what it lies on covers, whose alpha stays
+        for (size_t i = 0; i < 3; ++i) one[i] = own_colour.times(v(LIGHT_FACTOR + i), v(LIGHT_FACTOR + 3), i) * (one[3] * sum[3]);
+      const float much = share * kWhole, less = l[LIGHT_WHAT] & LIGHT_ADD ? 1.f : 1.f - much * one[3];
+      for (size_t i = 0; i < 3; ++i) sum[i] = much * one[i] + less * sum[i];
+      if (!(l[LIGHT_WHAT] & (LIGHT_ADD | LIGHT_ON_BASE))) sum[3] = much * one[3] + less * sum[3];
     }
-    if (!(share > 0.f)) continue;
-    const float q = (nx * lx + ny * ly) + nz * lz, q0 = (-(own.x * per) * lx + -(own.y * per) * ly) + per * lz;
-    const float gx = q * (near * (lx + own.x * lz)) - turns * (per * (own.xx * lx + own.xy * ly) + bx * q0);
-    const float gy = q * (near * (ly + own.y * lz)) - turns * (per * (own.xy * lx + own.yy * ly) + by * q0);
-    const float slope = length(real(FORM_TURN) * gx + real(FORM_TURN + 1) * gy, real(FORM_TURN + 2) * gx + real(FORM_TURN + 3) * gy);
-    const float edge = inverse(std::max(std::max(v(LIGHT_SOFTNESS), 0.f), std::max(slope * 0x1p-10f, 0x1p-20f)));
-    const ColourList& colours = *form.lists[k];
-    const List list{colours.words.data(), colours.entries(), l[LIGHT_WHAT] >> 8};
-    float t = std::clamp((v(LIGHT_AT) - q) * edge, -0x1p20f, 0x1p20f), wide = slope * edge, rough = v(LIGHT_GRAIN) * grain;
-    if (torn_per != 0.f) {
-      const float some = v(LIGHT_GRAIN) * std::max(1.f - (4.f * t) * t, 0.f);
-      t = (t + some * grain) * torn_per, wide = length(wide * apart, some * mixed) * torn_per, rough = 0;
+    const float alpha = what & PAINT_OPAQUE ? 1.f : std::clamp(sum[3], 0.f, 1.f), counts = i ? 1.f - first : first;
+    for (size_t k = 0; k < 4; ++k) {
+      const float one = k == 3 ? alpha : std::clamp(sum[k], 0.f, alpha);
+      shown[k] = many == 1 ? one : shown[k] + counts * one;
     }
-    F4 one = edge_colour(list, {v(LIGHT_PER), v(LIGHT_START), v(LIGHT_PLAIN)}, t, wide, rough);
-    if (l[LIGHT_WHAT] & LIGHT_ON_BASE)  // as far as what it lies on covers, whose alpha stays
-      for (size_t i = 0; i < 3; ++i) one[i] = own_colour.times(v(LIGHT_FACTOR + i), v(LIGHT_FACTOR + 3), i) * (one[3] * sum[3]);
-    const float much = share * kWhole, less = l[LIGHT_WHAT] & LIGHT_ADD ? 1.f : 1.f - much * one[3];
-    for (size_t i = 0; i < 3; ++i) sum[i] = much * one[i] + less * sum[i];
-    if (!(l[LIGHT_WHAT] & (LIGHT_ADD | LIGHT_ON_BASE))) sum[3] = much * one[3] + less * sum[3];
   }
-  const float alpha = what & PAINT_OPAQUE ? 1.f : std::clamp(sum[3], 0.f, 1.f);
   C4 out;
-  for (size_t k = 0; k < 3; ++k) out[k] = fixed(std::clamp(sum[k], 0.f, alpha) * times[k]);
-  out[3] = fixed(alpha * times[3]);
+  for (size_t k = 0; k < 4; ++k) out[k] = fixed(shown[k] * times[k]);
   return out;
 }
 

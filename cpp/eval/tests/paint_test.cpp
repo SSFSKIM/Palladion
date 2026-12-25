@@ -391,6 +391,7 @@ TEST(Forms, WhatDoesNotFitTogetherIsRefusedByName) {
   says("which no form paints", [&](Pkg& s, const Made& m) { by(s, m, square(s, s.group())); });
   says("as far as its fill is there, and that is no path", [&](Pkg& s, const Made& m) { by(s, m, 0, m.form).filled = true; });
   says("raised by a number that is not finite", [&](Pkg& s, const Made& m) { by(s, m, m.user).raise = std::nan(""); });
+  says("for its ground, which is no Form", [&](Pkg& s, const Made& m) { paint(s, m).ground = m.lamp; });
   says("a shadow whose reach, softness or spread is below 0", [&](Pkg& s, const Made& m) { paint(s, m).shadow_reach = -1; });
   says("is a FormLight's", [&](Pkg& s, const Made& m) { s.base(m.lamp, P::LightShadowed, constant({1})); });
 }
@@ -433,6 +434,67 @@ TEST(Forms, WhatShadesThemIsTakenAsItStands) {
   EXPECT_EQ(f.lights[1].shadowed, 0);
   EXPECT_EQ((std::array{f.shadow_reach, f.shadow_softness, f.shadow_lift, f.shadow_spread}), (std::array{2., 0.5, 0.125, 0.25}));
   EXPECT_TRUE(sc.nodes[arm].paints->fill->form->casters.empty());
+}
+
+// A limb whose shadow ends before what is painted counts as far as a stroke looks for it, the whole way to its middle where it is torn.
+TEST(Forms, TornStrokesLookFartherForShadows) {
+  for (const double torn : {0., 1.}) {
+    Package s;
+    const E zero = s.b.constant(0), small = s.b.constant(0.1);
+    const auto n = square(s), arm = s.group();  // from 0 to 1
+    s.base(arm, P::Translation, constant({2, 0, 0}));
+    S::FormPieceT bone;
+    const auto body = s.form({zero.id, zero.id, zero.id, s.b.constant(1).id}, {bone}), bones = s.form({zero.id, zero.id, zero.id, small.id}, {bone});
+    const auto paint = s.form_paint(body, {1, 0, 0});
+    s.base(s.form_light(paint, s.form_lamp({1, 1, 1}), s.stop_list(red_to_blue())), P::LightShadowed, constant({1}));
+    auto& to = *s.pkg->composition->nodes[paint]->kind.AsFormPaint();
+    to.strokes = std::make_unique<S::PaintUseT>();
+    to.strokes->node = s.image_paint(image_data(1, 1, {1, 2, 3, 255}));
+    to.stroke_reach = 1, to.stroke_share = 0.25, to.torn = torn, to.shadow_reach = 0.25;  // it ends at 1.65: .25 is too short a way, 1 is enough
+    s.cast(paint, arm, bones);
+    s.paint_with(n, true, paint);
+    s.t().root = s.frames(1);
+    const auto b = build(s);
+    ASSERT_TRUE(b);
+    const auto e = evaluator(*b);
+    ASSERT_TRUE(e);
+    EXPECT_EQ(e->evaluate(0).nodes[n].paints->fill->form->casters.size(), torn > 0 ? 1u : 0u) << torn;
+  }
+}
+
+// What lies on a form goes over it wherever it is moved, as stiff as a rod.
+TEST(Forms, WhatShadesThemLiesOnThem) {
+  Package s;
+  const E zero = s.b.constant(0), one = s.b.constant(1), high = s.b.constant(0.1), thin = s.b.constant(0.2);
+  const auto n = square(s), arm = s.group(), big = s.group();
+  s.base(arm, P::Translation, expr({zero.id, (s.b.time() * 10.0).id, zero.id})), s.base(big, P::Scale, constant({2, 2, 1}));
+  S::FormPieceT dome, limb, tip;
+  dome.flat = 0.5, limb.to = 1, tip.from = tip.to = 2;
+  const auto body = s.form({zero.id, zero.id, zero.id, one.id}, {dome}), flat = s.form({zero.id, zero.id, s.b.constant(-9).id, one.id}, {dome});
+  const auto bones = s.form({s.b.constant(-2).id, zero.id, high.id, thin.id, s.b.constant(2).id, zero.id, high.id, thin.id, s.b.constant(0.6).id, zero.id, high.id, thin.id}, {limb, tip});
+  const auto paint = s.form_paint(body, {1, 0, 0}), low = s.form_paint(body, {1, 0, 0});
+  for (const auto p : {paint, low}) {
+    s.base(s.form_light(p, s.form_lamp({1, 1, 1}), s.stop_list(red_to_blue())), P::LightShadowed, constant({1}));
+    s.cast(p, arm, bones).lies = true, s.cast(p, big, bones).lies = true, s.cast(p, arm, bones);
+  }
+  s.pkg->composition->nodes[low]->kind.AsFormPaint()->ground = flat;
+  const auto other = square(s);
+  s.paint_with(n, true, paint), s.paint_with(other, true, low);
+  s.t().root = s.frames(60);
+  const auto b = build(s);
+  ASSERT_TRUE(b);
+  const auto e = evaluator(*b);
+  ASSERT_TRUE(e);
+  const auto heights = [&](double t, std::uint32_t node, std::size_t caster) {
+    const auto& m = e->evaluate(std::int64_t(t * 60) * s.frame).nodes[node].paints->fill->form->casters.at(caster).marks->points;
+    return std::array{m[2], m[6], m[10]};
+  };
+  const auto near = [](const std::array<double, 3>& a, const std::array<double, 3>& b) { for (std::size_t k = 0; k < 3; ++k) EXPECT_NEAR(a[k], b[k], 1e-12) << k; };
+  near(heights(0, n, 0), {0.6, 0.6, 0.1 + 0.5 * std::sqrt(1 - 0.16)});  // the rod lies over the middle, .5 high, and the ball .2 from its own
+  near(heights(0, n, 1), {0.35, 0.35, 0.1 + 0.25 * 0.6});              // twice as large, at 1.2 past the rim: a height of its own counts twice
+  near(heights(0, n, 2), {0.1, 0.1, 0.1});
+  near(heights(0.5, n, 0), {0.1, 0.1, 0.1});  // it has gone
+  near(heights(0, other, 0), {0.1, 0.1, 0.1});
 }
 
 // The colours of lights `on_base`: worked out here where the surface is one colour, and left to each place where it isn't.
@@ -606,6 +668,32 @@ TEST(AtRest, AFormsHeightsLieThereAndItsMarksDoNot) {
   ASSERT_TRUE(g.net);
   EXPECT_EQ(g.place, (Six{2, 0, 0, 2, 1, 0}));
   EXPECT_EQ((*g.form->pieces)[1].place, (Six{2, 0, 0, 2, 7, 8}));
+}
+
+// What lies on a drawing that is bent stands as high as that is, at rest, where it now is.
+TEST(AtRest, WhatShadesAFormLiesOnItsHeightsWhereTheyHaveGone) {
+  Package s;
+  const auto n = square(s), arm = s.group();
+  const E zero = s.b.constant(0), tenth = s.b.constant(0.1);
+  S::FormPieceT ball, heights;
+  heights.shape = S::FormShape::Picture, heights.low = 1, heights.high = 3, heights.width = heights.height = 2;
+  heights.picture = std::make_unique<S::ResourceRef>(s.ref(number_data(3, 3, 1, {0, 32768, 65535, 0, 32768, 65535, 0, 32768, 65535})));
+  heights.place = std::make_unique<S::Affine2d>(flatbuffers::span<const double, 6>(std::array<double, 6>{1, 0, 0, 1, -1, -1}));
+  const auto paint = s.form_paint(s.form({zero.id, zero.id, zero.id, zero.id}, {heights}), {1, 0, 0});
+  s.base(s.form_light(paint, s.form_lamp({1, 1, 1}), s.stop_list(red_to_blue())), P::LightShadowed, constant({1}));
+  s.cast(paint, arm, s.form({s.b.constant(0.25).id, zero.id, zero.id, tenth.id}, {ball})).lies = true;
+  s.cast(paint, arm, s.form({s.b.constant(5).id, zero.id, zero.id, tenth.id}, {ball})).lies = true;
+  s.lies_on(n, square_net(s, s.b.time()));
+  s.paint_with(n, true, paint, S::PaintUnit::Rest);
+  s.t().root = s.frames(60);
+  const auto b = build(s);
+  ASSERT_TRUE(b);
+  const auto e = evaluator(*b);
+  ASSERT_TRUE(e);
+  const auto height = [&](std::int64_t frame, std::size_t caster) { return e->evaluate(frame * s.frame).nodes[n].paints->fill->form->casters.at(caster).marks->points[2]; };
+  EXPECT_NEAR(height(0, 0), 2 + 0.35 * 1.5, 1e-4);  // a picture's cells are 2/3 apart, and it is a tenth wide
+  EXPECT_NEAR(height(30, 0), 2 + 0.1 * 1.5, 1e-4);  // the drawing leans by then, its middle a quarter to the right
+  EXPECT_EQ(height(0, 1), 0);
 }
 
 // The picture lies where its source lies, whatever turns and scales either of them, and a frame of it is no snapshot.
@@ -892,6 +980,31 @@ E read(Package& s, std::uint32_t node, C channel, std::uint32_t component) {
   r->component = component;
   s.pkg->composition->reads.push_back(std::move(r));
   return s.b.read(std::uint32_t(s.pkg->composition->reads.size() - 1));
+}
+
+TEST(Footage, WhatCannotBeShownIsRefusedByName) {
+  const auto says = [](const char* what, const std::function<void(Package&, std::uint32_t)>& make) {
+    const std::string said = said_of(make);
+    EXPECT_NE(said.find(what), std::string::npos) << what << "\nsaid: " << said;
+  };
+  const auto with = [&](const char* what, std::function<void(S::FootageT&)> change) {
+    says(what, [&](Package& s, std::uint32_t n) { s.paint_with(n, true, s.video_paint(s.footage(0, change))); });
+  };
+  EXPECT_EQ(said_of([](Package& s, std::uint32_t n) { s.paint_with(n, true, s.video_paint(s.footage())); }), "");
+  with("one of the two", [](S::FootageT& f) { f.clip = 0; });
+  with("there is no generated clip 0", [](S::FootageT& f) { f.file.reset(), f.clip = 0; });
+  with("its file has no frames", [](S::FootageT& f) { f.file->frames = 0; });
+  with("frame rate is not positive", [](S::FootageT& f) { f.file->rate = std::make_unique<S::Rational>(0, 1); });
+  with("colour is not specified", [](S::FootageT& f) { f.file->matrix = 2; });
+  with("1 to 16384 pixels a side", [](S::FootageT& f) { f.file->width = 20000; });
+  with("not in the package's blob table", [](S::FootageT& f) { f.file->blob = 7; });
+  says("which is no Footage", [](Package& s, std::uint32_t n) { s.paint_with(n, true, s.video_paint(n)); });
+  says("an image or a video, one of the two", [](Package& s, std::uint32_t n) {
+    const auto image = s.image_paint(image_data(1, 1, {1, 2, 3, 4}));
+    s.pkg->composition->nodes[image]->kind.AsImagePaint()->footage = s.footage();
+    s.paint_with(n, true, image);
+  });
+  says("is a SampledField's or a Footage's", [](Package& s, std::uint32_t n) { s.base(n, P::SampleTime, constant({1})); });
 }
 
 TEST(Paints, ADefinitionIsInTheBoxOfNothing) {

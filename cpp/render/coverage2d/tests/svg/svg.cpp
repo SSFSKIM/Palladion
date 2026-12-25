@@ -93,7 +93,10 @@ void draw(const std::string& file, const std::filesystem::path& to) {
       g.opacity = float(r.number());
       using B = schema::BlendMode;
       g.blend = r.one_of<B>({{"normal", B::Normal}, {"multiply", B::Multiply}, {"screen", B::Screen}, {"darken", B::Darken},
-                             {"lighten", B::Lighten}, {"overlay", B::Overlay}, {"soft-light", B::SoftLight}});
+                             {"lighten", B::Lighten}, {"overlay", B::Overlay}, {"soft-light", B::SoftLight},
+                             {"hard-light", B::HardLight}, {"color-dodge", B::ColorDodge},
+                             {"color-burn", B::ColorBurn}, {"difference", B::Difference}, {"exclusion", B::Exclusion}, {"hue", B::Hue},
+                             {"saturation", B::Saturation}, {"color", B::Color}, {"luminosity", B::Luminosity}, {"plus-lighter", B::PlusLighter}});
       g.isolate = r.one_of<bool>({{"plain", false}, {"isolated", true}});
       g.clipped = r.one_of<bool>({{"open", false}, {"clipped", true}});
       g.mask = r.one_of<scene::MaskKind>({{"none", scene::MaskKind::None}, {"alpha", scene::MaskKind::Alpha}, {"luminance", scene::MaskKind::Luminance}});

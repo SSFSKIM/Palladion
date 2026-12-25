@@ -139,6 +139,18 @@ std::vector<Run> runs_of(const Verbs& verbs, std::size_t verb_count, const Point
 enum class Of { Flat, Screen, Card, Soft, Layer };
 constexpr std::uint32_t kNone = 0xFFFFFFFFu;
 
+/// The scene's background then. A frame has that of its opening.
+std::array<double, 3> background_of(const S::Composition& c, const eval::EvaluatedScene& scene) {
+  std::array<double, 3> out{};
+  if (const S::Vec3* b = c.background()) out = {b->x(), b->y(), b->z()};
+  if (c.background_of() != kNone) {
+    const auto& color = scene.nodes[c.background_of()][S::PropertyId::FillColor];
+    out = {color[0], color[1], color[2]};
+  }
+  for (double& v : out) v = std::clamp(v, 0.0, 1.0);
+  return out;
+}
+
 struct Maker {
   const ir::Container& package;
   const eval::SceneEvaluator& evaluator;
@@ -1068,6 +1080,16 @@ struct Maker {
       case S::BlendMode::Overlay: return Blend::Overlay;
       case S::BlendMode::SoftLight: return Blend::SoftLight;
       case S::BlendMode::Atop: return Blend::Atop;
+      case S::BlendMode::ColorDodge: return Blend::ColorDodge;
+      case S::BlendMode::ColorBurn: return Blend::ColorBurn;
+      case S::BlendMode::HardLight: return Blend::HardLight;
+      case S::BlendMode::Difference: return Blend::Difference;
+      case S::BlendMode::Exclusion: return Blend::Exclusion;
+      case S::BlendMode::Hue: return Blend::Hue;
+      case S::BlendMode::Saturation: return Blend::Saturation;
+      case S::BlendMode::Color: return Blend::Color;
+      case S::BlendMode::Luminosity: return Blend::Luminosity;
+      case S::BlendMode::PlusLighter: return Blend::PlusLighter;
     }
     throw Refused("a blend mode without a name");
   }
@@ -1174,6 +1196,7 @@ struct Maker {
       case S::NodeKind::RadialGradient:
       case S::NodeKind::SoftPicture:
       case S::NodeKind::ImagePaint:
+      case S::NodeKind::Footage:
       case S::NodeKind::FieldPaint:
       case S::NodeKind::FieldSet:
       case S::NodeKind::Form:
@@ -1254,8 +1277,7 @@ struct Maker {
   }
 
   void begin() {
-    if (const S::Vec3* b = c.background()) out.background = {b->x(), b->y(), b->z()};
-    for (double& v : out.background) v = std::clamp(v, 0.0, 1.0);
+    out.background = background_of(c, scene);
     if (c.generated() && c.generated()->size() > 0) throw Refused("a generated clip");
     const std::uint32_t count = c.nodes()->size();
     children.resize(count);
@@ -1406,6 +1428,7 @@ Before before_the_camera(const ir::Container& package, const eval::SceneEvaluato
       Maker m = maker(package, evaluator, scene);
       m.layers = &layers;
       m.make(width, height);
+      m.out.background = background_of(m.c, opening);
       out.flat.push_back(std::move(m.out));
     }
     return out;
@@ -1422,7 +1445,7 @@ Before before_the_camera(const ir::Container& package, const eval::SceneEvaluato
   Maker flat_ones = maker(package, evaluator, middle);
   flat_ones.layers = &layers;
   flat_ones.make(width, height);
-  out.world.background = flat_ones.out.background;
+  out.world.background = background_of(flat_ones.c, opening);
   for (const Group& g : flat_ones.out.groups)
     if (g.parent == 0 && !g.is_mask && g.blend != Blend::Normal && g.blend != Blend::Plus)
       flat_ones.refuse(g.node, "a flat drawing that blends otherwise than by Normal or Plus with layers in the world");

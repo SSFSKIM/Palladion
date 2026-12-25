@@ -76,10 +76,27 @@ fix = "Correct it in the file if it should be seen."
 
 [SVG_FONT_SUBSTITUTED]
 severity = "warning"
-summary = "A text's fonts are not among those given; it is set in the one named, whose letters may have another width."
-fix = "Add the font, or convert the text to outlines before exporting."
+summary = "A text's typeface is neither in the file nor here; it is set in the one named, whose letters are as wide or nearly."
+fix = "Convert the text to outlines where the typeface is installed, before exporting, if it has to be that one."
 
 [SVG_CHARACTER_MISSING]
 severity = "warning"
 summary = "A character that none of the fonts given has; an empty box may stand for it."
 fix = "Add a font that has it, or convert the text to outlines before exporting."
+
+# Time of its own (Node.shown_frame, Node.own_time).
+
+[OWN_TIME_INVALID]
+severity = "error"
+summary = "The time of its own that a node keeps is no time at some frame: not finite, or more than 73 days from the scene's start."
+fix = "Look at what the message names at that frame: a division by zero or a power that overflows is the usual cause."
+
+[OWN_TIME_UNSUPPORTED]
+severity = "error"
+summary = "What keeps time of its own uses something from outside that time which cannot be drawn or placed there yet."
+fix = "Put both inside the same layer, or give both the same time of their own."
+
+[OWN_TIME_NOT_REACHED]
+severity = "error"
+summary = "A part of a layer changes at a moment that the layer's own time never comes to, so no frame would show it."
+fix = "Say it within the layer's round, as a value of the time (`X.time()`), or of the layer itself, whose own place, size and opacity go by the film's time."
