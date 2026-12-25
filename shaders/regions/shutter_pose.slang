@@ -65,8 +65,6 @@ Last none() { return { ~0u, 0.0, float2(0.0), 0u }; }
 
 // How far a moment is from the view's instant towards the shutter's opening or its close: -1 to 1.
 float beforeOrAfter(ViewRef r, float t) { return t < r.time.x ? (t - r.time.x) / r.time.x : (t - r.time.x) / (1.0 - r.time.x); }
-// What is `from` at -1, 0 at 0 and `to` at 1, along a parabola.
-float2 onWay(float2 from, float2 to, float by) { return 0.5 * by * (to - from + by * (to + from)); }
 // A thing that bends: each point has a way of its own. The place whose way leads here, by the last two that were read (Broyden's
 // step).
 Found bent<let layer : uint>(ViewRef r, PosedRef q, uint set, float2 x, float t, float2 start) {

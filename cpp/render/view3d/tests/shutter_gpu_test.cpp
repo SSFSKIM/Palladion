@@ -146,7 +146,11 @@ TEST(ShutterGpuOwn, AStillSceneUnderALightThatDimsIsOneViewUnderItsMean) {
 
 // How far two views may be from a long exposure where eight steps are at 1. Eight steps have eight times the samples of an
 // edge, which counts where little moves; and a formula's corners go straight between the instants that it is known at.
-double allowed(const Shutter& s) { return s.shapes ? 1.7 : s.ortho ? 1.3 : 1; }
+// From one view everything goes twice as far, with the four samples that an edge has in it where two views have eight.
+double allowed(const Shutter& s, bool one = false) {
+  if (one) return s.shapes ? s.glass ? 2.4 : 1.8 : s.close ? 1.6 : 1.4;
+  return s.shapes ? 1.7 : s.ortho ? 1.3 : 1;
+}
 
 TEST_P(ShutterGpu, WhatMovesIsAboutAsNearALongExposureAsEightSteps) {
   PLD_GPU_OPEN(dev, tk::options());
@@ -165,7 +169,7 @@ TEST_P(ShutterGpu, WhatMovesIsAboutAsNearALongExposureAsEightSteps) {
     const auto exposure = draw(many);
     const double ours = rms(two, exposure), steps = rms(eight, exposure);
     std::printf("[shutter] rms from 64 steps: two views %.3f, eight steps %.3f\n", ours, steps);
-    EXPECT_LT(ours, allowed(s) * steps);
+    EXPECT_LT(ours, allowed(s, one()) * steps);
     EXPECT_GT(steps, .25);
   }
   EXPECT_TRUE(tk::noErrors(*dev));
@@ -230,7 +234,7 @@ TEST_P(ShutterGpu, AnOverlayThatChangesLiesOverItsOwnPartOfTheShutter) {
     std::printf("[shutter] under changing overlays: %zu still values differ by more than one code, at most by %d; rms from 64 steps: two views %.3f, %u steps %.3f\n",
                 differ, most, ours, s.steps, steps);
     EXPECT_LE(differ, 2 * 3u);
-    if (s.steps == 8) EXPECT_LT(ours, allowed(s) * steps);  // the exposure has eight overlays
+    if (s.steps == 8) EXPECT_LT(ours, allowed(s, one()) * steps);  // the exposure has eight overlays
   }
   EXPECT_TRUE(tk::noErrors(*dev));
 }
@@ -316,6 +320,7 @@ TEST_P(ShutterGpu, WhatComesOutFromBehindAPaneLeavesItsColour) {
 }
 
 TEST_P(ShutterGpu, WhatBothViewsHideIsFoundUnderWhatHidesIt) {
+  if (one()) GTEST_SKIP() << "what one view hides is taken from beside it";
   PLD_GPU_OPEN(dev, tk::options());
   if (dev->deviceClass() != gpu::DeviceClass::VulkanCore) GTEST_SKIP() << "registered for VulkanCore alone";
   const Meshes meshes;
@@ -385,6 +390,7 @@ TEST_P(GivenViewsGpu, OfOtherNodesGiveTheSamePicture) {
 // Where the empty background goes along with what moves in front of it, tiles with a thing that doesn't turn are read from one
 // view: a picture that is hardly farther from the exposure, since the background is one colour wherever it is read.
 TEST_P(ShutterGpu, TheEmptyBackgroundMayGoAlongWithWhatMovesInFrontOfIt) {
+  if (one()) GTEST_SKIP() << "with one view it always does";
   PLD_GPU_OPEN(dev, tk::options());
   if (dev->deviceClass() != gpu::DeviceClass::VulkanCore) GTEST_SKIP() << "registered for VulkanCore alone";
   const Meshes meshes;

@@ -24,6 +24,8 @@ struct Posed {
 // Of what bends, by the pixel and the layer of the view: from here to where it is when the shutter opens and when it closes, px,
 // and its depths there, each over the one here. Six halves.
 struct Ways { uint3 packed; };
+// Where such a point is, from here: `from` at -1, when the shutter opens, 0 at 0 and `to` at 1, when it closes, along a parabola.
+float2 onWay(float2 from, float2 to, float by) { return 0.5 * by * (to - from + by * (to + from)); }
 uint* setsOf(Posed* p) { return (uint*)(p + 1); }
 PoseRows* rowsOf(Posed* p) { return (PoseRows*)(uint64_t(p) + p->rows); }
 

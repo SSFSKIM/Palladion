@@ -24,11 +24,15 @@ Leads leadsOf(PoseRows* rows, uint set, float z, float2 from, float2 over, float
     Leads to;
     to.at[0] = at;
     to.at[1] = at;
-    const bool turns = !bends(set) && !goesStraight(set);
+    const bool turns = !goesStraight(set);
     if (bends(set)) {
         to.at[0] = at - from;
         to.at[1] = at - (from + over);
-    } else if (posesIn(set) > 1u) {
+        to.at[2] = at - onWay(from, from + over, -0.5);
+        to.at[3] = at - onWay(from, from + over, 0.5);
+        return to;
+    }
+    if (posesIn(set) > 1u) {
         to.at[0] = comes(poseAt(rows, set, 0.0), at, z);
         to.at[1] = comes(poseAt(rows, set, 1.0), at, z);
         if (turns) {

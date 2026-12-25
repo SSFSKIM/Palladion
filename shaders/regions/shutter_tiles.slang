@@ -120,14 +120,14 @@ void sweep<G : IGive>(Params* p, Things* owns, Posed* posed, uint which, uint ti
     const float2 at = float2(tile % p->tiles.x, tile / p->tiles.x), middle = (at + 0.5) * float(kTile);
     PoseRows* rows = rowsOf(posed);
     for (uint m = 0; m < min(own.n & 0xffu, kMost); ++m) {
-        const uint set = own.set[m], poses = bends(set) ? 3u : max(posesIn(set), 1u);
-        const float slack = goesStraight(set) ? 0.0 : 0.25;  // a square that turns
+        const uint set = own.set[m], poses = bends(set) ? 5u : max(posesIn(set), 1u);
+        const float slack = goesStraight(set) ? 0.0 : 0.25;  // a square that turns, or bends
+        const float2 from = unpacked(asuint(own.z[m]));      // of what bends its way from the opening is where its depth would be (motion.slang)
         float2 last = float2(0.0);
         int2 hadLow = int2(0), hadHigh = int2(-1);
         for (uint k = 0; k < poses; ++k) {
             float2 next = float2(0.0);
-            // Of what bends the way from the opening is where its depth would be (motion.slang), as nothing asks for that.
-            if (bends(set)) next = k == 0u ? unpacked(asuint(own.z[m])) : k == 2u ? unpacked(asuint(own.z[m])) + unpacked(own.v[m]) : float2(0.0);
+            if (bends(set)) next = onWay(from, from + unpacked(own.v[m]), 0.5 * float(k) - 1.0);
             else if (poses > 1u) next = goes(rows[(set & 0xffffffu) + k], middle, own.z[m]).xy - middle;
             next = clamp(next, -8192.0, 8192.0) / float(kTile);
             const float2 d = next - last;
