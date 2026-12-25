@@ -6,6 +6,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <limits>
+#include <system_error>
 
 #include "palladion/ir/soft_reach.h"
 #include "palladion/scene/compose.h"
@@ -78,7 +79,7 @@ constexpr Stretch kAlways{std::numeric_limits<std::int64_t>::min(), std::numeric
 
 }  // namespace
 
-double LayerPictures::worth(double grown) const {
+double LayerPictures::worth(std::span<const Draw> draws, double grown) {
   double out = 0;
   for (const Draw& d : draws) out += std::min(1., double(d.area) * grown) * d.each + std::min(1., double(d.soft) * grown) * d.soft_each + d.work;
   return out;
@@ -136,7 +137,7 @@ std::shared_ptr<const LayerPictures> SharedLayers::put(const Key& key, std::shar
 }
 
 LayerRule::LayerRule(const OpenedScene::Impl& o, double least)
-    : o_(o), e_(*o.e), times_((o.make_layers(), *o.layer_times_made)), shared_(*o.shared_layers_made), least_(least) {}
+    : o_(o), e_(*o.e), least_(least) {}
 
 std::int32_t LayerRule::outermost(std::uint32_t node, std::int32_t stop) const {
   std::int32_t g = e_.grouped.empty() ? -1 : e_.group_of[node];
@@ -211,9 +212,9 @@ void LayerRule::under(const eval::Shutter& shutter) {
   if (!links_.empty() && shutter == shutter_) return;
   shutter_ = shutter;
   links_.assign(e_.nodes.size(), {}), sizes_.assign(e_.nodes.size(), {});
-  groups_.assign(times_.groups.size(), {});
+  groups_.assign(e_.grouped.size(), {});
   above_.assign(e_.nodes.size(), {}), widens_.assign(e_.nodes.size(), {}), memo_ = {};
-  world_.assign(times_.world.size(), {});
+  world_.assign(e_.layers.size(), {});
 }
 
 std::size_t LayerRule::bytes() const {
@@ -258,7 +259,7 @@ const LayerRule::Above& LayerRule::above(std::int32_t m, std::int64_t frame) {
   if (m < 0) return none;
   Above& out = above_[std::size_t(m)];
   if (out.instant == instant_) return out;
-  const Stretch& still = noted(times_.links[std::size_t(m)], links_[std::size_t(m)], frame);
+  const Stretch& still = noted(times().links[std::size_t(m)], links_[std::size_t(m)], frame);
   if (still.length() <= kReach) return out = {instant_, {m, kAlways}, true};
   const Above& up = above(e_.nodes[std::size_t(m)].parent, frame);
   const Stretch frames = both(still, up.at.frames);
@@ -273,7 +274,7 @@ const Stretch& LayerRule::widens(std::uint32_t space, bool in_view, const Overla
   if (in_view && !(grown && std::fabs(*grown / step.header->stroke_scale - 1) <= 1e-9)) return out.frames;
   Stretch frames = kAlways;
   for (std::int32_t a = std::int32_t(space); a >= 0 && std::uint32_t(a) != (in_view ? e_.view_group : eval::kWorldFrame); a = e_.nodes[std::size_t(a)].parent) {
-    frames = both(frames, about(times_.sizes[std::size_t(a)], sizes_[std::size_t(a)], frame));
+    frames = both(frames, about(times().sizes[std::size_t(a)], sizes_[std::size_t(a)], frame));
     if (frames.length() <= kReach || !even_size(own_place(sc, a))) return out.frames;
   }
   out.frames = frames;
@@ -288,14 +289,14 @@ LayerRule::Standing LayerRule::standing(const Listed& l, const OverlayStep& step
     if (d->place == Place::Own || d->brightness > 1) return {};  // a kept part ends at white
     strokes = strokes || d->stroke;
   }
-  Standing out{-1, noted(times_.links[l.node], links_[l.node], frame)};
+  Standing out{-1, noted(times().links[l.node], links_[l.node], frame)};
   if (out.frames.length() <= kReach) return {};
   std::int32_t m = p.parent;
   if (const Above& up = above(m, frame); up.whole && both(out.frames, up.at.frames).length() > kReach) {
     out.frames = both(out.frames, up.at.frames), m = up.at.space;
   } else {
     for (; m >= 0; m = e_.nodes[std::size_t(m)].parent) {
-      const Stretch& still = noted(times_.links[std::size_t(m)], links_[std::size_t(m)], frame);
+      const Stretch& still = noted(times().links[std::size_t(m)], links_[std::size_t(m)], frame);
       const Stretch all = both(out.frames, still);
       if (still.length() <= kReach || all.length() <= kReach) break;
       out.frames = all;
@@ -335,6 +336,23 @@ std::array<double, 4> LayerRule::covered(std::uint32_t node, const Affine2d& m, 
   return box_of(all, composed_affine(m, blurred.place), 0);
 }
 
+LayerRule::Laid LayerRule::lay(std::span<const Listed> nodes, std::uint32_t space, Widths widths, const OverlayStep& step, const Scene& sc, bool alone) const {
+  Laid out;
+  for (const Listed& l : nodes) {
+    const Affine2d& m = out.places.emplace_back(space == e_.view_group && !alone ? step.draws[l.first]->placement : eval::affine2(relative(sc, l.node, space)));
+    for (const Draw2* d : step.draws.subspan(l.first, l.count)) {
+      const double width = d->stroke ? (widths.in_view ? d->width_in_view : double(d->stroke->width)) / widths.size : 0;
+      const auto box = out.boxes.emplace_back(covered(l.node, m, sc, width / 2));
+      const double area = std::max(0., box[2] - box[0]) * std::max(0., box[3] - box[1]);
+      const auto& path = d->geometry.path;
+      const auto* data = e_.nodes[l.node].path_data;
+      const std::size_t verbs = path ? path->verbs.size() : data && data->verbs() ? data->verbs()->size() : 32;
+      out.draws.push_back(cost_of(*d, box, area, verbs, std::sqrt(std::fabs(m[0] * m[3] - m[1] * m[2]))));
+    }
+  }
+  return out;
+}
+
 std::shared_ptr<const LayerPictures> LayerRule::pictures(std::span<const Listed> nodes, std::uint32_t space, Widths widths, const OverlayStep& step, const Scene& sc, std::int64_t frame, bool alone) const {
   const auto [in_view, size] = widths;
   const std::int32_t stop = alone ? outside(space) : -1;
@@ -354,27 +372,16 @@ std::shared_ptr<const LayerPictures> LayerRule::pictures(std::span<const Listed>
     draws.clear();
     from = to;
   };
-  std::vector<Affine2d> places;
+  Laid laid = lay(nodes, space, widths, step, sc, alone);
+  made->draws = std::move(laid.draws);
+  const auto& places = laid.places;
   // How much of the layer each draw covers, so that no picture lies deeper than whoever draws it takes.
-  std::vector<std::array<double, 4>> boxes;
-  for (const Listed& l : nodes) {
-    places.push_back(space == e_.view_group && !alone ? step.draws[l.first]->placement : eval::affine2(relative(sc, l.node, space)));
-    const Affine2d& m = places.back();
-    for (const Draw2* d : step.draws.subspan(l.first, l.count)) {
-      const double width = d->stroke ? (widths.in_view ? d->width_in_view : double(d->stroke->width)) / size : 0;
-      const auto box = boxes.emplace_back(covered(l.node, m, sc, width / 2));
-      const double area = std::max(0., box[2] - box[0]) * std::max(0., box[3] - box[1]);
-      all = {std::min(all[0], box[0]), std::min(all[1], box[1]), std::max(all[2], box[2]), std::max(all[3], box[3])};
-      const auto& path = d->geometry.path;
-      const auto* data = e_.nodes[l.node].path_data;
-      const std::size_t verbs = path ? path->verbs.size() : data && data->verbs() ? data->verbs()->size() : 32;
-      made->draws.push_back(cost_of(*d, box, area, verbs, std::sqrt(std::fabs(m[0] * m[3] - m[1] * m[2]))));
-    }
-  }
+  const auto& boxes = laid.boxes;
+  for (const auto& box : boxes) all = {std::min(all[0], box[0]), std::min(all[1], box[1]), std::max(all[2], box[2]), std::max(all[3], box[3])};
   // By cells of the layer, how many draws of the picture lie over each.
   constexpr std::size_t kCells = 32;
   std::array<double, kCells * kCells> lie{}, with{};
-  const auto lay = [&](const std::array<double, 4>& box) {
+  const auto cover = [&](const std::array<double, 4>& box) {
     std::array<std::array<double, kCells>, 2> over{};
     for (std::size_t axis = 0; axis < 2; ++axis) {
       const double size = (all[axis + 2] - all[axis]) / double(kCells);
@@ -395,11 +402,11 @@ std::shared_ptr<const LayerPictures> LayerRule::pictures(std::span<const Listed>
     std::size_t count = 0;
     for (std::size_t x = n; x < end; ++x) count += nodes[x].count;
     with = lie;
-    for (std::size_t x = 0; x < count; ++x) lay(boxes[at + x]);
+    for (std::size_t x = 0; x < count; ++x) cover(boxes[at + x]);
     if (n > from && *std::ranges::max_element(with) > kDeepest) {
       close(n);
       with = {};
-      for (std::size_t x = 0; x < count; ++x) lay(boxes[at + x]);
+      for (std::size_t x = 0; x < count; ++x) cover(boxes[at + x]);
     }
     lie = with;
     at += count;
@@ -428,10 +435,11 @@ std::shared_ptr<const LayerPictures> LayerRule::made_for(const SharedLayers::Key
                                                          const OverlayStep& step, const Scene& sc, std::int64_t frame, bool alone, bool check) {
   std::shared_ptr<const LayerPictures> held;
   if (const auto it = std::ranges::find(last_, key, &Run::key); it != last_.end()) held = it->made;
-  if (!held) held = shared_.find(key);
+  o_.make_layers();
+  if (!held) held = o_.shared_layers_made->find(key);
   if (held && !check) return held;
   auto again = pictures(nodes, space, widths, step, sc, frame, alone);
-  if (!held) return shared_.put(key, std::move(again));
+  if (!held) return o_.shared_layers_made->put(key, std::move(again));
   if (!std::ranges::equal(held->contents, again->contents, {}, [](const auto& c) { return c->hash; }, [](const auto& c) { return c->hash; })) {
     std::fprintf(stderr, "palladion: N1 frame %lld: the kept picture of node %u's space changed while it was held still\n",
                  static_cast<long long>(frame), space);
@@ -444,7 +452,7 @@ std::shared_ptr<const OverlayStep> LayerRule::kept_content(std::uint32_t node, c
                                                            std::span<const Listed> all, const Scene& sc, std::int64_t frame, bool check) {
   const std::uint32_t l = std::uint32_t(e_.clip_graph->layer_of(node));
   const OverlayStep& step = *seen.content;
-  Stretch still = about(times_.world[l].content, world_[l][0], frame);
+  Stretch still = about(times().world[l].content, world_[l][0], frame);
   if (still.length() <= kReach || all.empty() || !std::ranges::all_of(seen.seen, [](const OverlayHeader& m) { return reads_kept(m.transform); })) return nullptr;
   if (std::ranges::any_of(all, [&](const Listed& x) { return beside(x.node, sc); })) return nullptr;
   if (may_pass_white(step)) return nullptr;  // light past white is more than a kept part's words hold
@@ -464,7 +472,7 @@ std::shared_ptr<const OverlayStep> LayerRule::kept_content(std::uint32_t node, c
     places *= size.value_or(1);
     if (std::uint32_t(a) != node) scales *= sc.node(std::uint32_t(a))[P::StrokeScale][0];
   }
-  const Stretch& sized = about(times_.world[l].size, world_[l][1], frame);
+  const Stretch& sized = about(times().world[l].size, world_[l][1], frame);
   if (strokes) {  // a picture's strokes grow with it, and a frame's by the scales alone
     still = both(still, sized);
     if (!even || still.length() <= kReach) return nullptr;
@@ -481,7 +489,7 @@ std::shared_ptr<const OverlayStep> LayerRule::kept_content(std::uint32_t node, c
   // Several lie over one another as pictures do, by Normal alone.
   if (pictures->paints.size() > 1 && blends(all, step, outside(node))) return nullptr;
   const Affine2d& m = seen.seen[seen.seen.size() / 2].transform;
-  const double worth = pictures->worth(std::fabs(m[0] * m[3] - m[1] * m[2]) / (e_.frame_size[0] * e_.frame_size[1]));
+  const double worth = LayerPictures::worth(pictures->draws, std::fabs(m[0] * m[3] - m[1] * m[2]) / (e_.frame_size[0] * e_.frame_size[1]));
   if (!(seen.blur > 0) && seen.seen.size() == 1 && worth < kLeastSeen * double(pictures->paints.size())) return nullptr;
   auto made = std::make_shared<std::vector<Draw2>>();
   for (const SoftPaint& paint : pictures->paints) {
@@ -533,7 +541,7 @@ void LayerRule::find_runs(std::span<const Listed> all, const OverlayStep& step, 
     if (at.space >= 0) {
       if (const std::int32_t top = g < 0 ? -1 : std::int32_t(e_.grouped[std::size_t(g)]); at.space == top) {
         // The layer itself moves, and its cut, its mask and its fading with it.
-        at.frames = both(at.frames, noted(times_.groups[std::size_t(g)], groups_[std::size_t(g)], frame));
+        at.frames = both(at.frames, noted(times().groups[std::size_t(g)], groups_[std::size_t(g)], frame));
         if (at.frames.length() <= kReach) at.space = -1;
       } else if (top >= 0 && inside(at.space, std::uint32_t(top))) {
         at.space = -1;  // the group is more than what moves
@@ -550,7 +558,7 @@ void LayerRule::find_runs(std::span<const Listed> all, const OverlayStep& step, 
       runs.back().end = end;
       runs.back().at.frames = together;
     } else {
-      runs.push_back({n, end, at, nullptr, 0});
+      runs.push_back({n, end, at, {}, nullptr, 0});
       open = true;
     }
     n = end;
@@ -578,39 +586,45 @@ std::shared_ptr<const OverlayStep> LayerRule::layered(const std::shared_ptr<cons
   };
   std::vector<Instead> instead;
   now_.clear();
-  const bool found = std::ranges::any_of(runs, [](const Found& r) { return !r.pictures; });
   const double frame_area = std::max(1e-300, e_.frame_size[0] * e_.frame_size[1]);
   for (Found& r : runs) {
     const std::uint32_t space = std::uint32_t(r.at.space);
     const std::span<const Listed> nodes = all.subspan(r.first, r.end - r.first);
     const bool in_view = space == e_.view_group || e_.nodes[space].in_view;
+    const eval::Mat4 turned = relative(sc, space, in_view ? e_.view_group : eval::kWorldFrame);
+    const Affine2d place = eval::affine2(turned);
+    const Affine2d shown = in_view ? composed_affine(step->header->transform, place) : place;
+    if (!reads_kept(shown) || (leans(turned) && std::ranges::any_of(nodes, [&](const Listed& l) { return deep(relative(sc, l.node, space)); }))) continue;
+    // What they take grows with `grown`: a frame that shows the run a little larger than one that didn't read it needs no sum,
+    // and pictures are made of one that may be worth it alone, as making them takes longer than all else here.
+    const double grown = std::fabs(shown[0] * shown[3] - shown[1] * shown[2]) / frame_area;
+    if (grown <= r.under && !check) continue;
+    // What a stroke's width in the frame is divided by, where the space's size is not the header's.
+    const auto widths = [&] {
+      double size = 1;
+      for (std::int32_t a = std::int32_t(space); a >= 0 && std::uint32_t(a) != (in_view ? e_.view_group : eval::kWorldFrame); a = e_.nodes[std::size_t(a)].parent)
+        size *= even_size(own_place(sc, a)).value_or(1);  // of an uneven one no stroke is taken
+      return Widths{in_view, size};
+    };
+    if (r.draws.empty()) r.draws = lay(nodes, space, widths(), *step, sc, false).draws;
+    const auto worth = [&](std::size_t pictures) {
+      const double least = least_ * double(pictures);
+      if (LayerPictures::worth(r.draws, grown) >= least) return true;
+      r.under = LayerPictures::worth(r.draws, 1.1 * grown) < least ? 1.1 * grown : grown;
+      return false;
+    };
+    if (!worth(1)) continue;
     if (!r.pictures) {
       SharedLayers::Key key{space, std::uint64_t(r.at.frames.first), std::uint64_t(r.at.frames.end)};
       // How its geometry goes out too: at several shutter steps a frame is written first as the one before it was, and a
       // picture made then may name as a path what the frame itself names as a resource.
       for (const Listed& l : nodes)
         key.push_back(std::uint64_t(l.node) << 32 | std::uint64_t(step->draws[l.first]->geometry.kind) << 28 | l.count);
-      // What a stroke's width in the frame is divided by, where the space's size is not the header's.
-      double size = 1;
-      for (std::int32_t a = std::int32_t(space); a >= 0 && std::uint32_t(a) != (in_view ? e_.view_group : eval::kWorldFrame); a = e_.nodes[std::size_t(a)].parent)
-        size *= even_size(own_place(sc, a)).value_or(1);  // of an uneven one no stroke is taken
-      r.pictures = made_for(key, nodes, space, {in_view, size}, *step, sc, frame, false, check);
+      r.pictures = made_for(key, nodes, space, widths(), *step, sc, frame, false, check);
       now_.push_back({key, r.pictures});
     }
     const std::shared_ptr<const LayerPictures>& pictures = r.pictures;
-
-    const eval::Mat4 turned = relative(sc, space, in_view ? e_.view_group : eval::kWorldFrame);
-    const Affine2d place = eval::affine2(turned);
-    const Affine2d shown = in_view ? composed_affine(step->header->transform, place) : place;
-    if (!reads_kept(shown) || (leans(turned) && std::ranges::any_of(nodes, [&](const Listed& l) { return deep(relative(sc, l.node, space)); }))) continue;
-    const double grown = std::fabs(shown[0] * shown[3] - shown[1] * shown[2]) / frame_area;
-    // It grows with `grown`: a frame that shows the layer a little larger than one that didn't read it needs no sum.
-    if (const double least = least_ * double(pictures->contents.size()); grown <= r.under) {
-      continue;
-    } else if (pictures->worth(grown) < least) {
-      r.under = pictures->worth(1.1 * grown) < least ? 1.1 * grown : grown;
-      continue;
-    }
+    if (pictures->contents.size() > 1 && !worth(pictures->contents.size())) continue;
     if (!made) made = std::make_shared<std::vector<Draw2>>();
     instead.push_back({r.first, r.end, made->size(), pictures->paints.size()});
     for (const SoftPaint& paint : pictures->paints) {
@@ -623,7 +637,7 @@ std::shared_ptr<const OverlayStep> LayerRule::layered(const std::shared_ptr<cons
       made->push_back(std::move(d));
     }
   }
-  if (found) std::swap(last_, now_);
+  if (!now_.empty()) std::swap(last_, now_);
   if (!made) return nullptr;
 
   std::vector<const Draw2*> draws;
@@ -657,6 +671,15 @@ void OpenedScene::Impl::make_layers() const {
   std::call_once(layers_once, [&] {
     shared_layers_made = std::make_shared<detail::SharedLayers>();
     layer_times_made = std::make_shared<const detail::LayerTimes>(*this);
+  });
+}
+
+void OpenedScene::Impl::begin_layers() const {
+  std::call_once(layers_begun, [&] {
+    try {
+      layers_making = std::async(std::launch::async, [this] { make_layers(); });
+    } catch (const std::system_error&) {  // no thread is to be had: the first to ask makes them
+    }
   });
 }
 

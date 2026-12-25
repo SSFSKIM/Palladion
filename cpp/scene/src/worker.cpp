@@ -1005,6 +1005,7 @@ std::shared_ptr<const FrameDescription> Worker::State::describe_in(State& s, std
                                                                    ir::Diagnostics& diagnostics, bool layers, bool cards) {
   const OpenedScene::Impl& o = s.o;
   const eval::SceneEvaluator& ev = *o.evaluator;
+  if (layers) o.begin_layers();
   ir::Diagnostics own;
   std::shared_ptr<const FrameDescription> out, layered;
   std::vector<std::int64_t> times;

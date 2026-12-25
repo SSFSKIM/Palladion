@@ -58,7 +58,7 @@ struct LayerPictures {
   std::vector<std::shared_ptr<const PictureContent>> contents;  // the lowest first
   std::vector<SoftPaint> paints;
   std::vector<Draw> draws;  // of all of them
-  double worth(double grown) const;  // `grown`: what a unit's square covers of the frame
+  static double worth(std::span<const Draw> draws, double grown);  // `grown`: what a unit's square covers of the frame
 };
 
 /// Those made for a scene's frames lately, by what they are made from. Any thread.
@@ -160,7 +160,8 @@ class LayerRule {
   struct Found {
     std::size_t first, end;  // in the list
     Standing at;
-    std::shared_ptr<const LayerPictures> pictures;
+    std::vector<LayerPictures::Draw> draws;         // what they take, from the first frame that asks
+    std::shared_ptr<const LayerPictures> pictures;  // made for the first that may read them
     double under = 0;  // `grown` (LayerPictures::worth) up to which it isn't worth reading
   };
   /// The runs of the list asked last, and while what they follow from: most frames ask of the same draws, and few of what is
@@ -195,6 +196,12 @@ class LayerRule {
   /// What a node draws covers this of the space that `m` takes its own to, a blurred picture by what it is of.
   std::array<double, 4> covered(std::uint32_t node, const Affine2d& m, const Scene& sc, double grown) const;
   /// `alone`: `nodes` are all of the layer in the world `space`, whose own groups alone count.
+  struct Laid {
+    std::vector<Affine2d> places;                // by node, in the layer's space
+    std::vector<std::array<double, 4>> boxes;    // and by draw
+    std::vector<LayerPictures::Draw> draws;
+  };
+  Laid lay(std::span<const Listed> nodes, std::uint32_t space, Widths widths, const OverlayStep& step, const Scene& sc, bool alone) const;
   std::shared_ptr<const LayerPictures> pictures(std::span<const Listed> nodes, std::uint32_t space, Widths widths, const OverlayStep& step, const Scene& sc, std::int64_t frame, bool alone) const;
   /// Those that are held for `key`, else made (LayerRule::pictures's arguments).
   std::shared_ptr<const LayerPictures> made_for(const SharedLayers::Key& key, std::span<const Listed> nodes, std::uint32_t space, Widths widths, const OverlayStep& step, const Scene& sc, std::int64_t frame, bool alone, bool check);
@@ -212,8 +219,8 @@ class LayerRule {
 
   const OpenedScene::Impl& o_;
   const EvalImpl& e_;
-  const LayerTimes& times_;
-  SharedLayers& shared_;
+  const LayerTimes& times() { return times_ ? *times_ : (o_.make_layers(), *(times_ = o_.layer_times_made.get())); }
+  const LayerTimes* times_ = nullptr;
   double least_;
   eval::Shutter shutter_;
   std::vector<Held> links_, sizes_, groups_;
