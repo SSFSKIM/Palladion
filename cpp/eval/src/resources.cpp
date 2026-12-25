@@ -95,6 +95,7 @@ std::optional<SampledTable> sampled_table(std::span<const std::uint8_t> bytes) {
   t.dims = f->dims();
   t.values.assign(f->values()->begin(), f->values()->end());
   t.corners = f->corners();
+  t.find_ranges();
   return t;
 }
 
