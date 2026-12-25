@@ -252,8 +252,8 @@ TEST(WholeLampsGpu, APanelFarOffIsASunAndADarkOneIsNothing) {
         std::printf("[lamps] %s, %s%s, %s: %.3f of 255 apart on average, %.1f at most, %.2f %% of the numbers by more than %.0f\n", x.name, std::string(loop::name(form)).c_str(), x.fused ? " in one pass" : "",
                     k == 1 ? "panels" : "a dark one", off / size, most, 100 * double(far) / size, few);
         // A sun without a width and a panel end their highlights apart: a glossy surface has wider limits.
-        EXPECT_LT(off, (k == 2 ? .02 : x.scene.matte ? .3 : 1.2) * size);
-        EXPECT_LT(double(far), (k == 2 ? .001 : x.scene.matte ? .01 : .1) * size);
+        EXPECT_LT(off, (k == 2 ? .02 : x.scene.matte ? .25 : .45) * size);
+        EXPECT_LT(double(far), (k == 2 ? .001 : x.scene.matte ? .01 : .03) * size);
         EXPECT_GT(std::set<std::uint8_t>(seen[k].begin(), seen[k].end()).size(), 32u);
       }
     }
