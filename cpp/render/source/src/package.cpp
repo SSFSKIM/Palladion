@@ -11,6 +11,7 @@
 #include "palladion/eval/scene.h"
 #include "palladion/graph/neighbours.h"
 #include "palladion/graph/preset.h"
+#include "palladion/ir/look.h"
 #include "palladion/ir/output_transform.h"
 #include "palladion/render/coverage2d/frame_parts.h"
 #include "palladion/render/coverage2d/frame_data.h"
@@ -46,7 +47,7 @@ namespace palladion::render::source {
 
 // Whether a frame shows light that a look takes to the screen.
 static bool shows_light(const scene::FrameDescription& d) {
-  return d.scene3 && (std::ranges::any_of(d.scene3->runs, [](const auto& placed) { return placed.run->lit; }) ||
+  return d.scene3 && (d.scene3->lights_air() || std::ranges::any_of(d.scene3->runs, [](const auto& placed) { return placed.run->lit; }) ||
                       std::ranges::any_of(d.scene3->cards, [](const scene::Card& c) {
                         return c.domain == schema::RadiometricDomain::SceneReferred;
                       }));
@@ -492,7 +493,9 @@ std::shared_ptr<loop::Described> FrameMaker::make(
   }
   // Which entity is where depends on no light, so its passes are asked for none; and what stands in the world is the overlay's.
   if (roots_.ids_alone) description = scene::without_light(scene::laid_flat(std::move(description)));
-  if (*output == ir::OutputTransform::Pq && shows_light(*description)) return no_output(std::string(ir::kNoPqSceneLight));
+  if (*output == ir::OutputTransform::Pq && shows_light(*description) &&
+      !ir::shows_on_pq(ir::shown_by(preset_->table.settings->view_transform, description->view->look)))
+    return no_output(std::string(ir::kNoPqSceneLight));
   if (flat_ && !has_3d(*description)) result->preset = flat_;
   const graph::ResolvedPreset& preset = result->preset ? *result->preset : *preset_;
   const auto& settings = *preset.table.settings;
