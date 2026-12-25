@@ -63,7 +63,7 @@ class Kept:
         k.level = [np.arange(k.n)]; k.nlev = [k.n]; k.up = []; Q, M_, q = k.P, k.N, k.r
         for l in range(1, LEVELS): s = darts(Q, M_, q * 2.4**l, np.random.default_rng(l).permutation(len(Q))); s = np.sort(s); k.up.append(nearest(Q, M_, Q[s], M_[s])); Q, M_, q = Q[s], M_[s], q[s]; k.nlev.append(len(s))
         k.t_places = time.time() - t0
-        key = f'{study.S.name}-{T.name}-{k.n}-{d:.5g}-{walks}-{M}-v8-{np.round(T.mfp, 7)}-{np.round(T.color, 4)}-{V.shape}-{relief}-{seen}-{S if False else round(float(k.r.sum()), 6)}'.replace(' ', ''); import hashlib; k.path = f'{os.path.expanduser(os.environ.get("SCATTER_ROOT", "~/3d-scatter"))}/kept/{study.S.name}-{T.name}-{hashlib.md5(key.encode()).hexdigest()[:10]}.npz'
+        key = f'{study.S.name}-{T.name}-{k.n}-{d:.5g}-{walks}-{M}-v9-{np.round(T.mfp, 7)}-{np.round(T.color, 4)}-{V.shape}-{relief}-{seen}-{S if False else round(float(k.r.sum()), 6)}'.replace(' ', ''); import hashlib; k.path = f'{os.path.expanduser(os.environ.get("SCATTER_ROOT", "~/3d-scatter"))}/kept/{study.S.name}-{T.name}-{hashlib.md5(key.encode()).hexdigest()[:10]}.npz'
         k.walks, k.M = walks, M
 
 
@@ -99,18 +99,31 @@ def tree(k):
     """All levels in one numbering, places first: parent of each, first number of each level, centres, radii, members' lists."""
     c, q, a = centres(k); base = np.r_[0, np.cumsum(k.nlev)]; up = np.full(base[-1], -1, np.int64)
     for l in range(LEVELS - 1): up[base[l]:base[l + 1]] = k.up[l] + base[l + 1]
-    r = np.concatenate([np.full(k.nlev[l], 0.) + np.sqrt(a[l] / math.pi) for l in range(LEVELS)]); o = np.argsort(up[:base[-2]], kind='stable'); cnt = np.bincount(up[:base[-2]], minlength=base[-1]); return up, base.astype(np.int64), np.concatenate(c), r, np.r_[0, np.cumsum(cnt)].astype(np.int64), o.astype(np.int64)
+    r = np.concatenate([np.full(k.nlev[l], 0.) + np.sqrt(a[l] / math.pi) for l in range(LEVELS)]); o = np.argsort(up[:base[-2]], kind='stable'); cnt = np.bincount(up[:base[-2]], minlength=base[-1]); return up, base.astype(np.int64), np.concatenate(c), r, np.r_[0, np.cumsum(cnt)].astype(np.int64), o.astype(np.int64), np.concatenate(a)
 @nb.njit(parallel=True, cache=True)
-def thin(rows, first, up, base, C, rad, kid0, kid, M):
-    """Dense rows (places, places, 3) to M entries each. It begins with the coarsest groups and opens, again and again, the one whose light is told worst: by its weight and its size over its distance. Nothing is left out: light from far behind may be all that a dark place gets."""
+def thin(rows, first, up, base, C, rad, kid0, kid, area, M, walks):
+    """Dense rows (places, places, 3) to M entries each. It begins with the coarsest groups and opens, again and again, the one whose light is told worst. A group's light is the mean over its area, so what is told wrong is how far its members' weights are from their areas: the near side of a group sends more, and often it is the dark side. Less what chance alone makes of it. Nothing is left out: light from far behind may be all that a dark place gets."""
     R, n0 = rows.shape[0], rows.shape[1]; nt = base[-1]; idx = np.full((R, M), -1, np.int64); w = np.zeros((R, M, 3), np.float32); top = base[len(base) - 2]
     for r in nb.prange(R):
-        g = np.zeros((nt, 3), np.float32); g[:n0] = rows[r]; p = C[first + r]
+        g = np.zeros((nt, 3), np.float32); g[:n0] = rows[r]
         for j in range(top):
             for c in range(3): g[up[j], c] += g[j, c]
         s = g[:, 0] + g[:, 1] + g[:, 2]; at = np.empty(M, np.int64); pr = np.empty(M, np.float32); k = 0
+        # by colour, each beside what the whole place gets in it: a dark red matters as much as a bright one
+        whole = np.zeros(3)
         for j in range(top, nt):
-            if s[j] > 0 and k < M: d = max(np.sqrt(((C[j] - p)**2).sum()), rad[j] * .5); at[k] = j; pr[k] = s[j] * min(1., (rad[j] / d)**2); k += 1
+            for c in range(3): whole[c] += g[j, c]
+        bad = np.zeros(nt, np.float32)
+        for j in range(n0, nt):
+            if s[j] <= 0: continue
+            for c in range(3):
+                e = 0.
+                for q in range(kid0[j], kid0[j + 1]): u = kid[q]; e += max(abs(g[u, c] - g[j, c] * area[u] / area[j]) - np.sqrt(1.5 * g[j, c] * area[u] / area[j] / walks), 0.)
+                bad[j] += e / max(whole[c], 1e-6)
+        for l in range(1, len(base) - 2):  # what is wrong further down shows when a group is opened: a part of it counts already
+            for j in range(base[l], base[l + 1]): bad[up[j]] += .5 * bad[j]
+        for j in range(top, nt):
+            if s[j] > 0 and k < M: at[k] = j; pr[k] = bad[j]; k += 1
         while True:
             b = -1; v = 0.
             for i in range(k):
@@ -126,7 +139,7 @@ def thin(rows, first, up, base, C, rad, kid0, kid, M):
                 if s[u] <= 0: continue
                 i = b if f else k
                 if not f: k += 1
-                f = False; at[i] = u; d = max(np.sqrt(((C[u] - p)**2).sum()), rad[u] * .5); pr[i] = 0. if u < n0 else s[u] * min(1., (rad[u] / d)**2)
+                f = False; at[i] = u; pr[i] = 0. if u < n0 else bad[u]
         for i in range(k): idx[r, i] = at[i]; w[r, i] = g[at[i]]
     return idx, w
 @nb.njit(parallel=True, cache=True)

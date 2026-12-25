@@ -103,6 +103,13 @@ class Scene:
         def lamps(t): f = 1 + .12 * math.sin(9 * t) + .06 * math.sin(23.1 * t + 1); return [Lamp('ball', np.array((1., .50, .17)) * .36 * f, at=(.0022 + .0016 * math.sin(3.1 * t), .0006 + .0012 * math.sin(4.3 * t + 1), H + .0165 + .001 * math.sin(5 * t)), radius=.0045), Lamp('rect', np.array((.35, .55, 1.)) * 5., at=(-.5, -.25, .32), look=(0, 0, .05), size=(.25, .4))]
         s.lamps = lamps; s.sky = ((.010, .014, .024), (.006, .004, .003)); s.ev = -2.7; s.orbit((.05, -.25, .135), (-.017, 0, .046), 24, 27)
 
+    def melt(s):
+        """The candle sinks to half its height within the scene and grows as much thicker: as large a change of shape as points alone can make."""
+        s.candle(); c = s.things[0]; V = c.V; H = V[:, 2].max(); L = s.lamps; k = lambda t: 1 - .5 * min(max(t / 2, 0), 1)
+        def at(t): q = k(t); P = V.copy(); P[:, 2] *= q; P[:, :2] *= 1 / math.sqrt(q); return P
+        c.at = at; w = s.things[2]; W = w.V; w.at = lambda t: W + (0, 0, H * (k(t) - 1))
+        def lamps(t): a = L(t); a[0].at = a[0].at + (0, 0, H * (k(t) - 1)); return a
+        s.lamps = lamps
     # ---- the apprentice (Rain, Blender Studio, CC-BY): head, hands, curls, from the film shot's own arrays
     def rain(s, head=True, hair=True):
         z = s.z = np.load(f'{ROOT}/mesh/rain.npz'); T = np.arange(100, 151); s.fps = 24; s.dur = 2.; fr = lambda t: 100 + min(max(t, 0), 2.08) * 24

@@ -9,7 +9,7 @@ env = lambda k, d: type(d)(os.environ.get(k, d))
 class Ways(Study):
     READ = 1.5; LEVELS = 7; patience = env('PATIENCE', 75.); born = time.time()  # a turn on the shared card is 2 minutes: rows not done by then are gone on with in the next
     BUILD_T = env('BUILD_T', -1.)  # the time whose shapes the ways inside are found in; -1: the time drawn
-    def build(s, most=env('MOST', 16384), S=env('SPOTS', 8), walks=env('WALKS', 768), M=env('ROW', 96), spacing=env('SPACING', .5)):
+    def build(s, most=env('MOST', 16384), S=env('SPOTS', 8), walks=env('WALKS', 384), M=env('ROW', 256), spacing=env('SPACING', .5)):
         """Places and rows of every thing with a medium."""
         os.makedirs(f'{ROOT}/kept', exist_ok=True); s.K = K = []; at = {}
         for i in s.media: T = s.S.things[i]; k = at[i] = kept.Kept(s, i, spacing * float(np.median(T.mfp)), most, S, walks, M, env('RELIEF', 1) > 0, env('SEEN', 1) > 0) if T.same is None else kept.copied(at[T.same], i, *T.pose); K.append(k)
@@ -35,8 +35,9 @@ class Ways(Study):
         I, Z = [], []; s.t_rows = 0.
         for k, a in zip(s.K, s.np_):
             if s.BUILD_T >= 0 and not k.path.endswith(f'-at{s.BUILD_T:g}.npz') and s.S.things[k.i].at is not None: k.path = k.path[:-4] + f'-at{s.BUILD_T:g}.npz'
-            raw = k.path[:-4] + '.raw.npz'
-            if not os.path.exists(k.path) and os.path.exists(raw): z = np.load(raw); np.savez(k.path, x=z['x'], w=kept.smooth_far(k, z['x'], z['w'], [z[f'G{l}'] for l in range(kept.LEVELS)], int(z['W']), kept.diffusion_length(k.colour.mean(0).clip(.02, .999), np.array(s.S.things[k.i].mfp))))
+            if not env('SMOOTH', 0): k.path = k.path[:-4] + '-plain.npz'
+            raw = k.path[:-4].replace('-plain', '') + '.raw.npz'
+            if not os.path.exists(k.path) and os.path.exists(raw): z = np.load(raw); np.savez(k.path, x=z['x'], w=z['w'] if not env('SMOOTH', 0) else kept.smooth_far(k, z['x'], z['w'], [z[f'G{l}'] for l in range(kept.LEVELS)], int(z['W']), kept.diffusion_length(k.colour.mean(0).clip(.02, .999), np.array(s.S.things[k.i].mfp))))
             if not os.path.exists(k.path):
                 T0 = time.time(); keep = s.g['V'], s.g['N']; B = min(256, max(8, int(1.2e8 / k.n / 12))); acc = s.d.create_buffer(usage=s.rw | U.copy_source, struct_size=4, size=B * k.n * 12); lost = s.d.create_buffer(usage=s.rw | U.copy_source, struct_size=4, size=4); e = s.d.create_command_encoder(); e.clear_buffer(lost); s.submit(e); ii, ww, tot = [], [], []; at0 = 0; W = max(2048, s.walks * 1000000 // k.n // 256 * 256); per = max(64, 64 * int(16384 / max(k.n, 2048))); G = [np.zeros((n, n, 3), np.float32) if 0 < l < kept.LEVELS - 1 else np.zeros(1) for l, n in enumerate(k.nlev)]; T = kept.tree(k)
                 part = k.path[:-4] + '.part.npz'
@@ -47,8 +48,8 @@ class Ways(Study):
                         np.savez(part, b=b, **{f'G{l}': q for l, q in enumerate(G)}, x=np.concatenate(ii), w=np.concatenate(ww), tot=np.concatenate(tot), lost=lost0 + int(lost.to_numpy().view(np.uint32)[0])); print(f'  {s.S.name}/{s.S.things[k.i].name}: {b} of {k.n} places done, more next time', flush=True); sys.exit(3)
                     e = s.d.create_command_encoder(); e.clear_buffer(acc); s.submit(e)
                     for z in range(0, W, per): e = s.d.create_command_encoder(); s.go(e, s.kernel('kept', 'csRows', BUILD=1), (min(B, k.n - b),), {'a': [min(65536., 1.5e9 / W), float(a + b), float(k.n), float(min(B, k.n - b))], 'b': [k.side, float(k.m), float(s.S_), float(k.i)], 'n': per, 'pass': z, 'seed': z + 5}, acc=acc, lost=lost); s.submit(e)
-                    s.d.wait_for_idle(); r = acc.to_numpy().view(np.uint32)[:min(B, k.n - b) * k.n * 3].reshape(-1, k.n, 3).astype(np.float32) / min(65536., 1.5e9 / W) / W; tot.append(r.sum(1)); kept.gather_groups(r, b, k, G); x, w = kept.thin(r, b, *T, s.M); ii.append(x); ww.append(w)
-                x, w = np.concatenate(ii), np.concatenate(ww); w0 = w; env('RAW', 0) and np.savez(k.path[:-4] + '.raw.npz', x=x, w=w0, W=W, **{f'G{l}': q for l, q in enumerate(G)}); w = kept.smooth_far(k, x, w0, G, W, kept.diffusion_length(k.colour.mean(0).clip(.02, .999), np.array(s.S.things[k.i].mfp))); print(f'  {s.S.name}/{s.S.things[k.i].name}: {k.n} places {k.d * 1e3:.2f} mm apart, groups {k.nlev[1:]}, {W} walks each {time.time() - T0:.1f}s, lost {(lost0 + int(lost.to_numpy().view(np.uint32)[0])) / k.n / W:.2%}, light out / colour {(np.concatenate(tot) / k.colour).mean(0).round(3)}, entries kept {(x >= 0).sum(1).mean():.0f}, told {w0.sum((0, 1)) / np.concatenate(tot).sum(0)}, smoothed {w.sum((0, 1)) / np.concatenate(tot).sum(0)}', flush=True); np.savez(k.path, x=x, w=w); os.path.exists(part) and os.remove(part)
+                    s.d.wait_for_idle(); r = acc.to_numpy().view(np.uint32)[:min(B, k.n - b) * k.n * 3].reshape(-1, k.n, 3).astype(np.float32) / min(65536., 1.5e9 / W) / W; tot.append(r.sum(1)); kept.gather_groups(r, b, k, G); x, w = kept.thin(r, b, *T, s.M, W); ii.append(x); ww.append(w)
+                x, w = np.concatenate(ii), np.concatenate(ww); w0 = w; env('RAW', 0) and np.savez(k.path[:-4] + '.raw.npz', x=x, w=w0, W=W, **{f'G{l}': q for l, q in enumerate(G)}); w = w0 if not env('SMOOTH', 0) else kept.smooth_far(k, x, w0, G, W, kept.diffusion_length(k.colour.mean(0).clip(.02, .999), np.array(s.S.things[k.i].mfp))); print(f'  {s.S.name}/{s.S.things[k.i].name}: {k.n} places {k.d * 1e3:.2f} mm apart, groups {k.nlev[1:]}, {W} walks each {time.time() - T0:.1f}s, lost {(lost0 + int(lost.to_numpy().view(np.uint32)[0])) / k.n / W:.2%}, light out / colour {(np.concatenate(tot) / k.colour).mean(0).round(3)}, entries kept {(x >= 0).sum(1).mean():.0f}, told {w0.sum((0, 1)) / np.concatenate(tot).sum(0)}, smoothed {w.sum((0, 1)) / np.concatenate(tot).sum(0)}', flush=True); np.savez(k.path, x=x, w=w); os.path.exists(part) and os.remove(part)
             z = np.load(k.path); x, w = z['x'], z['w'].astype(np.float32); g = s.number(k, x); I.append(np.where(x < 0, 0xffffffff, g).astype(np.uint32)); c = np.concatenate(kept.centres(k)[0]); k.D = 1.5 * float(np.median(s.S.things[k.i].mfp)) + float(np.median(k.r[k.seen])); far = 1 - np.exp(-(((c[np.maximum(x, 0)] - k.P[:, None])**2).sum(2) / k.D**2)); Z.append(np.concatenate([w, far[..., None].astype(np.float32)], 2)); s.relief(k, a, w, far)
         s.g['rowI'] = s.buf(np.concatenate(I), 4); s.g['rowW'] = s.buf(np.concatenate(Z), 16); s.I, s.W = I, Z; s.g['relief'] = s.buf(s.fac, 12)
     def relief(s, k, a, w, far, walks=env('FINE', 8192)):
@@ -70,7 +71,7 @@ class Ways(Study):
         I, Z = [], []
         for k, a in zip(s.K, s.np_):
             T = kept.tree(k); x, w = [], []
-            for b in range(0, k.n, 256): r = kept.by_formula(k.P, k.N, k.area, k.colour, np.array(s.S.things[k.i].mfp), b, min(256, k.n - b)); q = kept.thin(r, b, *T, s.M); x.append(q[0]); w.append(q[1])
+            for b in range(0, k.n, 256): r = kept.by_formula(k.P, k.N, k.area, k.colour, np.array(s.S.things[k.i].mfp), b, min(256, k.n - b)); q = kept.thin(r, b, *T, s.M, 1 << 30); x.append(q[0]); w.append(q[1])
             x, w = np.concatenate(x), np.concatenate(w); I.append(np.where(x < 0, 0xffffffff, s.number(k, x)).astype(np.uint32)); Z.append(np.concatenate([w, np.zeros((*w.shape[:2], 1), np.float32)], 2))
         return dict(rowI=s.buf(np.concatenate(I), 4), rowW=s.buf(np.concatenate(Z), 16))
     def mark(s, e, n):
