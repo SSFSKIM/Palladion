@@ -37,13 +37,13 @@ face.set_light(flame, moon, form=form, palette=P.Palette(shade="#46263f", seam="
 
 **The form.** A shape's outline is swelled: the height is the root of the solution of `lap u = -4` with 0 on the outline, which is a ball for a disc and a smooth cushion for anything else. In a group, each shape has the group's whole outline swelled, and a share of its own on top: with its own alone every part is a separate cushion, and with the group's alone a wing has no edge. The share is .45 for a part whose swell is .3 as high as the whole's or more, and falls smoothly to nothing at .06, so that lips and eyes take the light of the face they are on. A limb of a rig has the capsules of its bones.
 
-**The colours** come from the shape's own colour `b`, the lamp's `E` and the shade's `A`, all in linear light:
+**The colours** come from the shape's own colour `b`, at each place of a gradient or a picture that place's, the lamp's `E` and the shade's `A`, all in linear light:
 
     shade  A (b + .16 s)       seam  .42 E^2.06 (b + .08 s)
     light  .9 E (b + .08 s)    hot   min(2.4 E^1.7 (.88 b + .12 s), 1)     another lamp   .7 E (b + .5 s)
-    s = min(1, Y(b) / .05)^1.8
+    s = min(1, Y(b) / .05)^2
 
-This is a lamp shining on a colour with a little sheen; the seam is the lamp's colour taken twice. What is nearly black has no sheen (`s`, by its luminance `Y`): an eye, a line or a boot stays the darkest thing in the figure. The numbers were fitted to the painter's own palettes for skin, cloth and a dark cloak in the scholar's shot: twelve colours, off by .034 on average in OKLab, about what a painter's hand varies. A lamp of another colour then needs no new palette. `P.Palette` replaces them for one shape.
+This is a lamp shining on a colour with a little sheen; the seam is the lamp's colour taken twice. What is nearly black has no sheen (`s`, by its luminance `Y`): an eye, a line or a boot stays the darkest thing in the figure. The numbers were fitted to the painter's own palettes for skin, cloth and a dark cloak in the scholar's shot: twelve colours, off by .034 on average in OKLab, about what a painter's hand varies. A lamp of another colour then needs no new palette. `P.Palette` replaces them for one shape of one colour. The engine works them out (`FormPaint.base`, `FormLight.on_base` on the engine's page), so the package has the lamp's colour once, whatever it lights, and a lamp that changes colour is one clip.
 
 **The strokes** are one image of brush marks made in the SDK, laid along the form's lines of one height, as strong as `brush=` says.
 
@@ -53,13 +53,22 @@ A group is one body, as it stands when it is lit. A part that will move in front
 
 A form is in the coordinates of what `set_light` was called on. Typed places stay on it as it moves; a place that is an object is taken into those coordinates at every instant. A shape inside a group has the group's form through its own fixed place in it, so a part that an author moves inside a lit group takes its piece of the form along.
 
+## The shadow of one part on another
+
+`shadow=` is how much of the near lamps the parts take from one another (the engine page's section 4). It is .9 by itself (palladion-architecture-design, 2026-12-25, for the owner to turn round): without it a figure is lit in pieces, in a flat style too. What an author would have to say for it is found:
+
+- **Who throws one:** the members of what is lit, each as one, on what was drawn before it. A head doesn't darken itself, for its shapes are one thing. A member of one shape that lies wholly on what is below it is a marking and throws none, nor does what is as thin as a line. `casts=` says it by hand.
+- **With what body:** the fewest capsules in each outline, up to eight, that leave nothing bare thicker than .22 of its thickest. A bar is one, a bent arm three. More of them fill it better and look worse: one that only fills a corner throws a finger beside the limb's shadow. Coarser, a wrist lets light through.
+- **How high:** a part lies on the form of what is under it, on the highest within its own thickness, and is as high over that as its outline swells. On the common swell of the whole drawing an arm is sunk in the coat and throws nothing; where the coat ends a neck would sink with it, and throw a torn edge.
+- **How far:** 3 of the thickest radius, which in a drawing reaches into the dark side; shorter, a lit strip is left between the two. Its edge begins crisp and grows by a quarter of the way.
+
+A lamp that a hand holds is let by the hand and by what else it touches; the engine does that.
+
 ## Not yet
 
 Refused by name, or left flat with a warning in a lit group:
 
-- **What has more than one colour**: a shape with a gradient, a picture (an `ImageMobject` or an `ImagePaint`), and so many shapes of an imported SVG. A light's colours are worked out once from the shape's one colour, and the record has no other way to say them. It comes first after the 50th landing: the pixel works the colours out from the paint there, and `set_light(lamp)` stays as it is.
 - **Text**, and a shape that turns into another (after `c3/core-shape`).
-- **The shadow of one part on another** (the engine page's section 4).
 
 ## What must be true at the end
 

@@ -243,20 +243,27 @@ bool same_field(const eval::EvaluatedPaint::Field& a, const eval::EvaluatedPaint
   const auto bits = [](const auto& x, const auto& y) { return std::memcmp(x.data(), y.data(), sizeof x) == 0; };
   const auto numbers = [](const eval::EvaluatedPaint::Field& f) { return std::array{f.from, f.to, f.width, f.height, f.offset, f.softness, f.grain_strength}; };
   const auto of = [](const eval::EvaluatedPaint::FieldSet& s) { return std::array{s.weight, s.low, s.high, s.softness_high}; };
-  return bits(numbers(a), numbers(b)) && a.grain == b.grain && bits(a.grain_place, b.grain_place) && a.grain_size == b.grain_size && a.keeps_width == b.keeps_width &&
+  return bits(numbers(a), numbers(b)) && a.grain == b.grain && bits(a.grain_place, b.grain_place) && a.grain_size == b.grain_size && a.grain_u == b.grain_u && a.grain_v == b.grain_v && a.keeps_width == b.keeps_width &&
          std::ranges::equal(a.sets, b.sets, [&](const auto& x, const auto& y) {
            return x.picture == y.picture && x.distance == y.distance && x.softness == y.softness && bits(of(x), of(y));
          });
 }
 
+bool same_paint(const std::optional<eval::EvaluatedPaint>& a, const std::optional<eval::EvaluatedPaint>& b);
 bool same_form(const eval::EvaluatedPaint::Form* a, const eval::EvaluatedPaint::Form* b) {
   if (!a || !b) return a == b;
   const auto bits = [](const auto& x, const auto& y) { return x.size() == y.size() && (x.empty() || std::memcmp(x.data(), y.data(), sizeof(x[0]) * x.size()) == 0); };
   const auto of = [](const eval::EvaluatedPaint::FormLight& l) {
-    return std::array{l.lamp[0], l.lamp[1], l.lamp[2], l.at, l.softness, l.gain, l.reach, l.from, l.to, l.cut, l.rim_from, l.rim_to, l.grain};
+    return std::array{l.lamp[0], l.lamp[1], l.lamp[2], l.at, l.softness, l.gain, l.reach, l.from, l.to, l.cut, l.rim_from, l.rim_to, l.grain, l.factor[0], l.factor[1], l.factor[2], l.sheen, double(l.on_base), l.shadowed};
+  };
+  const auto shades = [&](const eval::EvaluatedPaint::FormCaster& x, const eval::EvaluatedPaint::FormCaster& y) {
+    return x.pieces == y.pieces && bits(x.marks->points, y.marks->points) && bits(x.place, y.place) && bits(std::array{x.rise, x.alpha}, std::array{y.rise, y.alpha});
   };
   return a->pieces == b->pieces && bits(a->marks->points, b->marks->points) && bits(std::array{a->melt, a->stroke_reach, a->stroke_share}, std::array{b->melt, b->stroke_reach, b->stroke_share}) &&
-         a->strokes == b->strokes && bits(a->strokes_place, b->strokes_place) &&
+         bits(std::array{a->shade[0], a->shade[1], a->shade[2], a->shade_sheen}, std::array{b->shade[0], b->shade[1], b->shade[2], b->shade_sheen}) && a->base_at_rest == b->base_at_rest &&
+         !a->base == !b->base && (!a->base || same_paint(*a->base, *b->base)) &&
+         bits(std::array{a->shadow_reach, a->shadow_softness, a->shadow_lift, a->shadow_spread}, std::array{b->shadow_reach, b->shadow_softness, b->shadow_lift, b->shadow_spread}) && std::ranges::equal(a->casters, b->casters, shades) &&
+         a->strokes == b->strokes && a->strokes_u == b->strokes_u && a->strokes_v == b->strokes_v && bits(a->strokes_place, b->strokes_place) &&
          std::ranges::equal(a->lights, b->lights, [&](const auto& x, const auto& y) { return bits(of(x), of(y)) && bits(x.stops, y.stops); });
 }
 
