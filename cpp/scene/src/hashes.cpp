@@ -217,7 +217,10 @@ Hash cloud_hash(const Cloud& c, Bytes* preimage) {
   Encoder e(kCloudDomain, preimage);
   e.count(c.balls);
   for (const Cloud::Ball& b : c.balls) e.f32s(b.at).f32(b.radius);
-  if (c.billow > 0) e.f32(c.billow).f32(c.wisp).f32(c.floor).f32s(c.seed);
+  if (c.billow > 0) {
+    for (const Cloud::Ball& b : c.balls) e.f32(b.flat).f32(b.lumps).f32(b.torn).f32(b.thin).f32(b.sheet);
+    e.f32(c.billow).f32(c.lump).f32(c.torn).f32(c.floor).f32s(c.wind).f32s(c.seed);
+  }
   return e.done();
 }
 namespace {

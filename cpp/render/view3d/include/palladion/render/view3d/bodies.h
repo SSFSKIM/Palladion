@@ -2,7 +2,8 @@
 //
 //   engine.clouds.noise   what eats billows into clouds, the same for all of them and for good
 //   engine.clouds.sent    how a cloud's droplets throw light from a sun toward the eye: a table, the same for good
-//   engine.clouds.shape   of a frame's clouds alone: a grid for each, how far below its surface a place lies. It follows from
+//   engine.clouds.shape   of a frame's clouds alone: a grid for each, how far below its surface a place lies, or how far from
+//                         it, and how torn and thin it is there. It follows from
 //                         their shapes, so what only moves or is only seen from elsewhere makes none again
 //   engine.clouds.light   the light in those that lamps light, a grid for each: it follows from where they stand to the
 //                         lamps and to each other, and not from the camera
@@ -27,7 +28,7 @@ namespace palladion::render::view3d {
 
 inline constexpr char kBodies[] = "engine.bodies", kCloudShapes[] = "engine.clouds.shape", kCloudNoise[] = "engine.clouds.noise", kCloudSent[] = "engine.clouds.sent",
                       kCloudLight[] = "engine.clouds.light";
-inline constexpr char kBodiesForm[] = "bodies.v1", kCloudShapesForm[] = "clouds.shape.v2", kCloudNoiseForm[] = "clouds.noise.v1", kCloudSentForm[] = "clouds.sent.v1",
+inline constexpr char kBodiesForm[] = "bodies.v1", kCloudShapesForm[] = "clouds.shape.v3", kCloudNoiseForm[] = "clouds.noise.v1", kCloudSentForm[] = "clouds.sent.v1",
                       kCloudLightForm[] = "clouds.light.v1", kBodiesPort[] = "bodies";
 enum BodiesComponent : std::uint32_t { BodiesWhole, BodiesPlaces };
 
@@ -40,6 +41,8 @@ struct CloudAtlas {
     std::array<double, 3> low;  // where its first cell begins, in the cloud's own space
     double cell;                // a cell's side
     double blend;               // over which way the surfaces of its balls run into each other; 0 without billows
+    double grown;               // by how much its balls are larger, since lumps are eaten into them
+    double top;                 // of its highest ball
   };
   std::vector<Grid> grids;       // of each shape once
   std::vector<std::uint32_t> of; // by the clouds' order in the frame

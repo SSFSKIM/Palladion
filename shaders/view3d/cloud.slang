@@ -1,7 +1,9 @@
 // The clouds of a frame (scene::Cloud) as a kernel has them. What a cloud is made of stands in pictures, a grid's slices
 // beside each other, each texel with its own slice's two numbers and the next one's, so that one look finds a place's:
-//   grids   how far a place lies below the common surface of the cloud's balls, in cells, and how many cells it is at
-//           least to where it begins; of a cloud of soft balls the first number is how thick it is, 0 to 1
+//   form    how far a place lies below the cloud's surface (cloud_shape.slang), in billows, and how far outside, below 0, so
+//           that a third of that is a way on which nothing begins; of a cloud of soft balls above 0 how thick it is, 0 to 1, and
+//           below in cells
+//   mood    how torn it is there, 0 round heads to 1 threads, and how thin
 //   noise   what eats billows into that and frays their edges (cloud_noise.slang), the same for all clouds
 //   light   what the cloud's own mist sends on of the light that has been thrown about in it (cloud_light.slang)
 //   reach   how much cloud lies between a place and each sun, as an optical depth
@@ -14,7 +16,7 @@ struct Cloud {
     uint perRow;      // slices beside each other in the picture that holds the grid
     uint2 at;         // where they begin there
     float tile;       // tiles of the noise that a cell is long; 0: a cloud of soft balls
-    float wisp;       // 0: round heads, 1: torn threads
+    uint moods;       // 1: `mood` has something to say
     float3 seed;
     float level;      // what light's 1 stands for; 0: no lamp lights it
     uint3 lit;        // the cells of its light's grid, each two of its shape's a side
@@ -54,48 +56,53 @@ static const uint CLOUD_TILE = 128u, CLOUD_TILES_ACROSS = 16u, CLOUD_RIM = CLOUD
 static const float2 kCloudNoiseTexel = 1.0 / float2(float(CLOUD_RIM * CLOUD_TILES_ACROSS), float(CLOUD_RIM * (CLOUD_TILE / CLOUD_TILES_ACROSS)));
 // In billows, of which a tile has four: how deep the large ones are eaten in, and the small ones after them; over what depth it
 // comes to its whole thickness; and how much finer the small ones are.
-static const float kEat = 0.8, kFray = 0.16, kSoft = 0.08, kFiner = 6.13;
+static const float kEat = 1.2, kFray = 0.3, kSoft = 0.08, kTornSoft = 7.0, kFiner = 6.13;
 static const float kFrayMean = 0.39;   // of the small ones, where they aren't seen
-static const float kFrayWide = 0.0208; // and how much softer an edge is without them
+static const float kFrayWide = 0.039;  // and how much softer an edge is without them
+static const float kFree = 0.35;       // of a way that the form or the noise says is far: how much of it is safe
+float2 cloudBillows(DescriptorHandle<Texture2D<float4>> noise, DescriptorHandle<SamplerState> linear, float3 p) {  // p in tiles
+    p = frac(p) * float(CLOUD_TILE);
+    const float z = p.z - 0.5, k = floor(z);
+    const uint a = uint(int(k) + int(CLOUD_TILE)) % CLOUD_TILE;
+    const float2 at = p.xy + 1.0 + float2(uint2(a % CLOUD_TILES_ACROSS, a / CLOUD_TILES_ACROSS) * CLOUD_RIM);
+    const float4 v = noise.SampleLevel(linear, at * kCloudNoiseTexel, 0.0);
+    return lerp(v.xy, v.zw, z - k);
+}
 struct CloudShapes {
     float2 one;       // 1 / the grids' size
-    DescriptorHandle<Texture2D<float4>> grids, noise;
+    DescriptorHandle<Texture2D<float2>> form;
+    DescriptorHandle<Texture2D<float4>> mood, noise;
     DescriptorHandle<SamplerState> linear;
-    float2 grid(Cloud c, float3 g) {
+    float2 billows(float3 p) { return cloudBillows(noise, linear, p); }
+    // At the place g: how thick it is, 0 to 1; and on how many cells from there that stays so, about. `fine`, 0 to 1: how much of
+    // the small billows is seen from as far as one looks.
+    float2 look(Cloud c, float3 g, float fine) {
         float t;
-        const float2 p = shapeGrid(c).place(g, t);
-        const float4 v = grids.SampleLevel(linear, p * one, 0.0);
-        return lerp(v.xy, v.zw, t);
-    }
-    float2 billows(float3 p) {  // p in tiles
-        p = frac(p) * float(CLOUD_TILE);
-        const float z = p.z - 0.5, k = floor(z);
-        const uint a = uint(int(k) + int(CLOUD_TILE)) % CLOUD_TILE;
-        const float2 at = p.xy + 1.0 + float2(uint2(a % CLOUD_TILES_ACROSS, a / CLOUD_TILES_ACROSS) * CLOUD_RIM);
-        const float4 v = noise.SampleLevel(linear, at * kCloudNoiseTexel, 0.0);
-        return lerp(v.xy, v.zw, z - k);
-    }
-    // How thick it is at the place g, 0 to 1, where the grid says `under`; `fine`, 0 to 1: how much of the small billows is
-    // seen from as far as one looks.
-    float thick(Cloud c, float3 g, float under, float fine) {
-        if (c.tile == 0.0) return under;
-        const float q = under * c.tile * 4.0;
-        if (!(q > 0.0) || q > kEat + kFray + kSoft + kFrayWide) return q > 0.0 ? 1.0 : 0.0;
+        const float2 at = shapeGrid(c).place(g, t) * one, v = form.SampleLevel(linear, at, 0.0);
+        const float q = lerp(v.x, v.y, t), billow = c.tile != 0.0 ? 0.25 / c.tile : 1.0;
+        if (!(q > 0.0)) return float2(0.0, -q * kFree * billow);
+        if (c.tile == 0.0) return float2(q, 0.0);
+        float torn = 0.0, thin = 1.0;
+        if (c.moods != 0u) {
+            const float4 m = mood.SampleLevel(linear, at, 0.0);
+            torn = lerp(m.x, m.z, t), thin = lerp(m.y, m.w, t);
+        }
+        const float soft = kSoft * (1.0 + kTornSoft * torn * torn);
+        if (q > kEat + kFray + soft + kFrayWide) return float2(thin, (q - kEat - kFray - soft) * kFree * billow);
         const float3 p = g * c.tile + c.seed;
         const float2 a = billows(p);
-        float e = kEat * lerp(1.0 - a.x, a.y, c.wisp);
-        if (q <= e - kFrayWide) return 0.0;
-        if (fine > 0.0 && q < e + kFray + kSoft + kFrayWide) {
+        float e = kEat * lerp(1.0 - a.x, a.y, torn);
+        if (q <= e - kFrayWide) return float2(0.0, (e - kFrayWide - q) * kFree * billow);
+        if (fine > 0.0 && q < e + kFray + soft + kFrayWide) {
             const float3 turned = float3(0.36 * p.x + 0.48 * p.y - 0.8 * p.z, -0.8 * p.x + 0.6 * p.y, 0.48 * p.x + 0.64 * p.y + 0.6 * p.z);
             const float2 b = billows(turned * kFiner + float3(0.37, 0.11, 0.71));
-            e += kFray * lerp(kFrayMean, lerp(1.0 - b.x, b.y, c.wisp), fine);
+            e += kFray * lerp(kFrayMean, lerp(1.0 - b.x, b.y, torn), fine);
         } else {
             e += kFray * kFrayMean;
         }
         const float wide = kFrayWide * (1.0 - fine);
-        return saturate((q - e + wide) / (kSoft + 2.0 * wide));
+        return float2(thin * saturate((q - e + wide) / (soft + 2.0 * wide)), 0.0);
     }
-    float thick(Cloud c, float3 g, float fine) { return thick(c, g, grid(c, g).x, fine); }
 };
 // Where the small billows are as small as what one sees of it, `cells` wide, they fade.
 float cloudFine(Cloud c, float cells) { return smoothstep(0.0, 1.0, (4.0 - cells * c.tile * kFiner * 32.0) / 3.0); }

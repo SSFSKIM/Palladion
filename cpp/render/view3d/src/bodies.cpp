@@ -32,16 +32,19 @@ const FrameData& data_of(const void* frame) {
 // ---- engine.clouds.shape ----
 constexpr U kGroup = 8;
 struct BallRecord {  // cloud_shape.slang's
-  float at[3], radius;
+  float at[3], radius, flat, lumps, torn, thin, sheet, pad[3];
 };
-struct ShapePush {
-  Bytes balls;
+static_assert(sizeof(BallRecord) == 48);
+struct FormRecord {
   U cells[3], per_row, at[2], count;
-  float blend, floor;
-  U pad;
-  Bytes grids;
+  float blend, low[3], lump, seed[3], billow, wind[2], floor, high, torn, pad[3];
+};
+static_assert(sizeof(FormRecord) == 96);
+struct ShapePush {
+  Bytes head, balls, noise, linear, form, mood;
 };
 static_assert(sizeof(ShapePush) == shaders::push::cloud_shape::g::size);
+enum ShapeComponent : U { FormPicture, MoodPicture };
 
 Sizes shape_sizes(const SizeContext& c) {
   Sizes s;
@@ -53,17 +56,28 @@ Sizes shape_sizes(const SizeContext& c) {
   const CloudAtlas atlas = cloud_atlas(scene);
   Bytes balls = 0, asked = 0;
   for (const auto& g : atlas.grids) balls += g.cloud->balls.size(), asked += g.cloud->balls.size() * Bytes(g.cells[0]) * g.cells[1] * g.cells[2];
-  s.slots = {balls * sizeof(BallRecord)};
+  s.slots = {atlas.grids.size() * sizeof(FormRecord) + balls * sizeof(BallRecord)};
   s.counts = {{"balls", asked, std::nullopt}};
   return s;
 }
 void shape_cpu(const CpuContext& c) {
   const CloudAtlas atlas = cloud_atlas(*data_of(c.frame).source->scene3);
   std::byte* to = c.stream[0].data();
+  for (const auto& g : atlas.grids) {
+    const scene::Cloud& of = *g.cloud;
+    FormRecord f{};
+    std::ranges::copy(g.cells, f.cells), f.per_row = g.per_row, f.at[0] = g.x, f.at[1] = g.y, f.count = U(of.balls.size());
+    f.blend = float(g.blend / g.cell), f.lump = float(of.lump / g.cell), f.billow = float(of.billow / g.cell), f.torn = of.torn;
+    for (std::size_t k = 0; k < 3; ++k) f.low[k] = float(g.low[k] / g.cell), f.seed[k] = of.seed[k];
+    f.wind[0] = of.wind[0], f.wind[1] = of.wind[1];
+    const double floor = std::max(double(of.floor), g.low[2] - 1e3 * (g.top - g.low[2]));
+    f.floor = float((floor - g.low[2]) / g.cell), f.high = float((g.top - floor) / g.cell);
+    std::memcpy(to, &f, sizeof f), to += sizeof f;
+  }
   for (const auto& g : atlas.grids)
     for (const auto& b : g.cloud->balls) {
       const auto in = [&](std::size_t k) { return float((double(b.at[k]) - g.low[k]) / g.cell); };
-      const BallRecord r{{in(0), in(1), in(2)}, float(b.radius / g.cell)};
+      const BallRecord r{{in(0), in(1), in(2)}, float((b.radius + g.grown * (1 - b.sheet)) / g.cell), b.flat, b.lumps, b.torn, b.thin, b.sheet, {}};
       std::memcpy(to, &r, sizeof r), to += sizeof r;
     }
 }
@@ -71,13 +85,11 @@ void shape_record(RecordContext& c) {
   const CloudAtlas atlas = cloud_atlas(*data_of(c.frame).source->scene3);
   auto* e = c.open();
   if (!e) return;
-  Bytes at = e->address(c.uses[0][0]);
+  ShapePush push{e->address(c.uses[0][0]), 0, e->handle(c.uses[2][0]), data_of(c.frame).smooth(), e->handle(c.uses[1][FormPicture]), e->handle(c.uses[1][MoodPicture])};
+  push.balls = push.head + atlas.grids.size() * sizeof(FormRecord);
   for (const auto& g : atlas.grids) {
-    const ShapePush push{at, {g.cells[0], g.cells[1], g.cells[2]}, g.per_row, {g.x, g.y}, U(g.cloud->balls.size()), float(g.blend / g.cell),
-                         float((double(g.cloud->floor) - g.low[2]) / g.cell), 0, e->handle(c.uses[1][0])};
-    const U down = (g.cells[2] + g.per_row - 1) / g.per_row;
-    e->dispatch(c.pipelines[0], &push, sizeof push, (g.per_row * g.cells[0] + kGroup - 1) / kGroup, (down * g.cells[1] + kGroup - 1) / kGroup);
-    at += g.cloud->balls.size() * sizeof(BallRecord);
+    e->dispatch(c.pipelines[0], &push, sizeof push, (g.cells[0] + kGroup - 1) / kGroup, (g.cells[1] + kGroup - 1) / kGroup, (g.cells[2] + kGroup - 1) / kGroup);
+    push.head += sizeof(FormRecord), push.balls += g.cloud->balls.size() * sizeof(BallRecord);
   }
   e->end();
 }
@@ -87,7 +99,8 @@ struct CloudRecord {
   float own[3][4];
   float colour[3], thick;
   U cells[3], per_row, at[2];
-  float tile, wisp;
+  float tile;
+  U moods;
   float seed[3], level;
   U lit[3], lit_per_row, lit_at[2], suns, lit_rows;
 };
@@ -197,10 +210,10 @@ CloudRecord record_of(const Density& d, const CloudAtlas::Grid& g, const std::ar
   for (std::size_t k = 0; k < 3; ++k) {
     for (std::size_t j = 0; j < 4; ++j) r.own[k][j] = float((in[k][j] - (j == 3 ? g.low[k] : 0)) / g.cell);
     r.colour[k] = float(d.color[k]), r.cells[k] = g.cells[k], r.seed[k] = g.cloud->seed[k];
-    if (g.cloud->billow > 0) r.seed[k] = float(r.seed[k] + std::fmod(g.low[k] / (4. * g.cloud->billow), 1.));  // the noise stands in the cloud's space, not in its grid
+    if (g.cloud->billow > 0) r.seed[k] = float(r.seed[k] + g.low[k] / (4. * g.cloud->billow));  // the noise stands in the cloud's space, not in its grid
   }
   r.thick = d.amount, r.per_row = g.per_row, r.at[0] = g.x, r.at[1] = g.y;
-  if (g.cloud->billow > 0) r.tile = float(g.cell / (4. * g.cloud->billow)), r.wisp = g.cloud->wisp;
+  if (g.cloud->billow > 0) r.tile = float(g.cell / (4. * g.cloud->billow)), r.moods = g.cloud->torn > 0 || std::ranges::any_of(g.cloud->balls, [](const auto& b) { return b.torn > 0 || b.thin < 1; });
   if (lit) {
     std::ranges::copy(lit->cells, r.lit);
     r.lit_per_row = lit->per_row, r.lit_at[0] = lit->x, r.lit_at[1] = lit->y, r.suns = all.suns, r.lit_rows = all.rows, r.level = 1;
@@ -209,7 +222,8 @@ CloudRecord record_of(const Density& d, const CloudAtlas::Grid& g, const std::ar
 }
 
 // ---- engine.clouds.light ----
-constexpr U kGroup3 = 4, kSpreads = 24;  // half of them of either kind of blocks
+constexpr U kGroup3 = 4;
+constexpr std::array kSpreads{12, 6, 6};  // over the blocks, half of them of either kind; between these what goes through the air
 struct LightHead {
   Lamps lamps;
   U clouds, pad[3];
@@ -219,11 +233,11 @@ struct LightPush {
   Bytes head, work;
   U cloud, colour;
   float one[2], lit[2];
-  Bytes grids, noise, from, density, linear, to, pairs;
+  Bytes form, mood, noise, from, density, linear, to, pairs;
 };
 static_assert(sizeof(LightPush) == shaders::push::cloud_light::g::size);
-enum LightEntry : U { Thick, Pairs, Reach, Coarse, Spread, First, Look };
-constexpr const char* kLightEntries[] = {"csThick", "csPairs", "csReach", "csCoarse", "csSpread", "csFirst", "csLook"};
+enum LightEntry : U { Thick, Pairs, Reach, Coarse, Spread, Cross, First, Look };
+constexpr const char* kLightEntries[] = {"csThick", "csPairs", "csReach", "csCoarse", "csSpread", "csCross", "csFirst", "csLook"};
 enum LightSlot : U { LightStream, Work, DensityPairs, PictureA, PictureB };
 enum LightPart : U { LightPicture, ReachPicture };
 struct LightStep {
@@ -235,8 +249,11 @@ struct LightStep {
 const std::vector<LightStep>& light_steps() {
   static const std::vector<LightStep> all = [] {
     std::vector<LightStep> out{{"clouds.thick", Thick, {}, {}}, {"clouds.density", Pairs, {}, {}}, {"clouds.reach", Reach, {}, {}}, {"clouds.reach.pairs", Pairs, {}, {}, 1}, {"clouds.coarse", Coarse, {}, {}}};
-    for (U k = 0; k < kSpreads; ++k) out.push_back({"clouds.spread", Spread, {}, {}, k & 1});
-    out.insert(out.end(), {{"clouds.first", First, {}, PictureA}, {"clouds.look", Look, PictureA, PictureB}, {"clouds.look", Look, PictureB, PictureA}, {"clouds.look", Look, PictureA, {}, 1}});
+    for (const int spreads : kSpreads) {
+      if (out.back().entry == Spread) out.push_back({"clouds.cross", Cross, {}, {}});
+      for (int k = 0; k < spreads; ++k) out.push_back({"clouds.spread", Spread, {}, {}, U(k & 1)});
+    }
+    out.insert(out.end(), {{"clouds.first", First, {}, PictureA}, {"clouds.look", Look, PictureA, PictureB}, {"clouds.look", Look, PictureB, {}, 1}});
     return out;
   }();
   return all;
@@ -294,8 +311,8 @@ void light_record(RecordContext& c) {
   p.linear = data_of(c.frame).smooth();
   std::size_t use = 2;
   const auto handle = [&](Bytes& to) { to = e->handle(c.uses[use++][0]); };
-  if (s.entry == Thick) handle(p.grids), handle(p.noise);
-  if (s.entry == Reach || s.entry == Coarse || s.entry == Look) handle(p.density);
+  if (s.entry == Thick) p.form = e->handle(c.uses[use][FormPicture]), p.mood = e->handle(c.uses[use++][MoodPicture]), handle(p.noise);
+  if (s.entry == Reach || s.entry == Coarse || s.entry == Cross || s.entry == Look) handle(p.density);
   if (s.entry == Look) handle(p.from);
   if (s.entry == Pairs) handle(p.pairs);
   if (s.entry == First || s.entry == Look) handle(p.to);
@@ -303,7 +320,7 @@ void light_record(RecordContext& c) {
     const auto& g = lights.grids[k];
     p.cloud = k, p.work = work + g.work * sizeof(float);
     std::array<U, 3> n = g.cells;
-    if (s.entry == Coarse || s.entry == Spread)
+    if (s.entry == Coarse || s.entry == Spread || s.entry == Cross)
       for (U& x : n) x = (x + 1) / 2;
     if (s.entry == Spread)
       for (std::size_t a = 0; a < 3; ++a) n[a] = (n[a] + (a ? 7 : 15)) / (a ? 8 : 16);
@@ -341,7 +358,7 @@ struct WalkPush {
   Bytes head, places;
   U first, pad;
   float one[2], lit[2];
-  Bytes grids, noise, light, reach, sent, linear, whole;
+  Bytes form, reach, mood, noise, light, sent, linear, whole;
 };
 static_assert(sizeof(WalkPush) == shaders::push::bodies::g::size);
 
@@ -433,7 +450,7 @@ void walk_record(RecordContext& c) {
   const CloudLights lit = cloud_lights(*f.source->scene3, atlas, c.nodes.front()->params[Step].u);
   const auto& out = c.uses[1];
   WalkPush push{e->address(c.uses[0][0]), e->address(out[BodiesPlaces]), U(c.chunk.begin) * kPerRow, 0,
-                {1.f / float(atlas.width), 1.f / float(atlas.height)}, {}, e->handle(c.uses[2][0]), e->handle(c.uses[3][0]), 0, 0, e->handle(c.uses[4][0]), f.smooth(), e->handle(out[BodiesWhole])};
+                {1.f / float(atlas.width), 1.f / float(atlas.height)}, {}, e->handle(c.uses[2][FormPicture]), 0, e->handle(c.uses[2][MoodPicture]), e->handle(c.uses[3][0]), 0, e->handle(c.uses[4][0]), f.smooth(), e->handle(out[BodiesWhole])};
   if (!lit.grids.empty()) {
     push.lit[0] = 1.f / float(lit.width), push.lit[1] = 1.f / float(lit.height());
     push.light = e->handle(c.uses[5][LightPicture]), push.reach = e->handle(c.uses[5][ReachPicture]);
@@ -458,6 +475,7 @@ ParamDecl param(const char* name, ParamType type, bool shape = false) {
 
 CloudAtlas cloud_atlas(const scene::Scene3& s) {
   constexpr U kWide = 4096, kMostSide = 16384, kMostAlong = 160;
+  constexpr double kMostCells = 3.5e6, kLongest = 480, kFinest = .3;  // of one form; and of a billow, below which there is nothing to see
   CloudAtlas out;
   for (const Density& d : s.densities) {
     if (d.kind != Density::Kind::Cloud) continue;
@@ -466,19 +484,27 @@ CloudAtlas cloud_atlas(const scene::Scene3& s) {
     if (same != out.grids.end()) continue;
     std::array<double, 3> lo{INFINITY, INFINITY, INFINITY}, hi{-INFINITY, -INFINITY, -INFINITY};
     double least = INFINITY;
-    for (const auto& b : d.cloud->balls) {
-      least = std::min(least, double(b.radius));
-      for (std::size_t k = 0; k < 3; ++k) lo[k] = std::min(lo[k], double(b.at[k]) - b.radius), hi[k] = std::max(hi[k], double(b.at[k]) + b.radius);
-    }
     CloudAtlas::Grid g{};
-    g.cloud = d.cloud.get();
+    g.cloud = d.cloud.get(), g.top = -INFINITY;
+    const double lump = d.cloud->lump;
+    g.grown = .25 * lump;
+    for (const auto& b : d.cloud->balls) {
+      const double radius = b.radius + g.grown * (1 - b.sheet);
+      least = std::min(least, radius), g.top = std::max(g.top, b.at[2] + radius * b.flat);
+      for (std::size_t k = 0; k < 3; ++k) {
+        const double r = k == 2 ? radius * b.flat : radius;
+        lo[k] = std::min(lo[k], b.at[k] - r), hi[k] = std::max(hi[k], b.at[k] + r);
+      }
+    }
     if (d.cloud->billow > 0) {
-      for (const auto& b : d.cloud->balls) g.blend += .1 * b.radius / double(d.cloud->balls.size());
-      for (std::size_t k = 0; k < 3; ++k) lo[k] -= g.blend, hi[k] += g.blend;
-      lo[2] = std::min(std::max(lo[2], double(d.cloud->floor)), hi[2] - g.blend);
+      if (lump > 0) g.blend = .1 * lump;
+      else for (const auto& b : d.cloud->balls) g.blend += .1 * b.radius / double(d.cloud->balls.size());
+      const double rim = lump > 0 ? .45 * lump : g.blend;
+      for (std::size_t k = 0; k < 3; ++k) lo[k] -= rim, hi[k] += rim;
+      lo[2] = std::min(std::max(lo[2], double(d.cloud->floor) - .15 * lump), hi[2] - g.blend);
     }
     const double longest = std::max({hi[0] - lo[0], hi[1] - lo[1], hi[2] - lo[2]});
-    g.cell = std::clamp(least / 8, longest / kMostAlong, longest / 32);
+    g.cell = lump > 0 ? std::max({kFinest * d.cloud->billow, std::cbrt((hi[0] - lo[0]) * (hi[1] - lo[1]) * (hi[2] - lo[2]) / kMostCells), longest / kLongest}) : std::clamp(least / 8, longest / kMostAlong, longest / 32);
     for (std::size_t k = 0; k < 3; ++k) {  // a cell around it that is empty
       g.cells[k] = U(std::ceil((hi[k] - lo[k]) / g.cell - 1e-6)) + 2;
       g.low[k] = .5 * (lo[k] + hi[k]) - .5 * g.cells[k] * g.cell;
@@ -512,7 +538,7 @@ CloudLights cloud_lights(const scene::Scene3& s, const CloudAtlas& atlas, U step
     g.y = out.rows, g.work = out.floats;
     out.width = std::max(out.width, g.per_row * g.cells[0]), out.rows += (g.cells[2] + g.per_row - 1) / g.per_row * g.cells[1];
     const Bytes n = Bytes(g.cells[0]) * g.cells[1] * g.cells[2], half = Bytes((g.cells[0] + 1) / 2) * ((g.cells[1] + 1) / 2) * ((g.cells[2] + 1) / 2);
-    out.floats += ((n * (1 + out.suns + (out.panels ? 3 : 0)) + 3) / 4 * 4 + 8 * half + 63) / 64 * 64;
+    out.floats += ((n * (1 + out.suns + (out.panels ? 3 : 0)) + 3) / 4 * 4 + 16 * half + 63) / 64 * 64;
     out.grids.push_back(g);
   }
   if (out.height() > kMostSide) throw std::invalid_argument("the clouds of one frame that are lit are more than there is room for");
@@ -525,8 +551,9 @@ std::vector<NodeRef> add_bodies(GraphBuilder& b, const scene::FrameDescription& 
   const auto areas = body_areas(d, {16, 16, 0}, step);  // whose size no kind asks
   if (areas.empty()) return out;
   const CloudAtlas atlas = cloud_atlas(s);
-  const Input shapes = Input::of(b.add(kCloudShapes, {Value::of(scene::cloud_shapes_hash(s)), Value::u32(atlas.width), Value::u32(atlas.height)}));
-  const Input noise = Input::of(b.add(kCloudNoise, {})), sent = Input::of(b.add(kCloudSent, {}));
+  const Input noise = Input::of(b.add(kCloudNoise, {}));
+  const Input shapes = Input::of(b.add(kCloudShapes, {Value::of(scene::cloud_shapes_hash(s)), Value::u32(atlas.width), Value::u32(atlas.height)}, {{noise}}));
+  const Input sent = Input::of(b.add(kCloudSent, {}));
   Input in = Input::absent();
   ir::Hash lit{};
   if (lights(s)) {
@@ -557,7 +584,7 @@ void ensure_bodies_form(Registry& r) {
 void register_bodies(Registry& r) {
   ensure_bodies_form(r);
   std::string error;
-  if (!r.add_form({.id = kCloudShapesForm, .components = {texture("grids", gpu::Format::RGBA16Float)}, .rounding = ""}, &error) ||
+  if (!r.add_form({.id = kCloudShapesForm, .components = {texture("form", gpu::Format::RG16Float), texture("mood", gpu::Format::RGBA8Unorm)}, .rounding = ""}, &error) ||
       !r.add_form({.id = kCloudNoiseForm, .components = {texture("noise", gpu::Format::RGBA8Unorm)}, .rounding = ""}, &error) ||
       !r.add_form({.id = kCloudSentForm, .components = {texture("sent", gpu::Format::R16Float)}, .rounding = ""}, &error) ||
       !r.add_form({.id = kCloudLightForm, .components = {texture("light", gpu::Format::RGBA16Float), texture("reach", gpu::Format::RG16Float)}, .rounding = ""}, &error))
@@ -571,18 +598,21 @@ void register_bodies(Registry& r) {
   k.stage = Stage::Data, k.reuse = Reuse::Shared;
   NodeKind shape = k;
   shape.id = kCloudShapes;
+  PortDecl noise_port;
+  noise_port.name = "noise";
+  shape.inputs = {noise_port};
   shape.params = {param("shapes", ParamType::Hash), param("width", ParamType::U32, true), param("height", ParamType::U32, true)};
   shape.output = [data](const TypeArgs& a) { return data(Grid::extent(a.params[1].u, a.params[2].u)); };
   Implementation i;
   i.id = "clouds.shape";
-  i.forms = {kCloudShapesForm, "", {}};
+  i.forms = {kCloudShapesForm, "", {std::vector<std::string>{kCloudNoiseForm}}};
   i.exec.modules = {shaders::cloud_shape()};
-  i.exec.pipelines = {gpu::ComputePipelineDesc{shaders::cloud_shape(), "csCloudShape", "clouds.shape"}};
+  i.exec.pipelines = {gpu::ComputePipelineDesc{shaders::cloud_shape(), "csCloudForm", "clouds.shape"}};
   i.exec.plan = [](std::span<const NodeShape>, const PlanContext&) {
     Fragment f;
     f.cpu = true;
     f.slots = {{"balls", gpu::SlotKind::Bytes, gpu::Memory::Stream}};
-    f.passes = {{"clouds' shapes", gpu::PassKind::Compute, 0, Axis::None, {{SlotRef::own(0), Read, cs}, {SlotRef::output(), Write, cs}}, {}, {}}};
+    f.passes = {{"clouds' shapes", gpu::PassKind::Compute, 0, Axis::None, {{SlotRef::own(0), Read, cs}, {SlotRef::output(), Write, cs}, {SlotRef::input(0), Read, cs}}, {}, {}}};
     f.passes[0].cost = Cost{Cost::Fs::fs(5'000'000'000), {}, {{"balls", Cost::Fs::fs(2'000)}}, 32};  // provisional
     return f;
   };
@@ -620,8 +650,8 @@ void register_bodies(Registry& r) {
   once(kCloudNoise, kCloudNoiseForm, "csCloudNoise", 130 * 16, 130 * 8);  // cloud.slang's
   once(kCloudSent, kCloudSentForm, "csCloudSent", 256, 160);
 
-  PortDecl shape_port, noise_port;
-  shape_port.name = "shapes", noise_port.name = "noise";
+  PortDecl shape_port;
+  shape_port.name = "shapes";
   NodeKind light = k;
   light.id = kCloudLight;
   light.inputs = {shape_port, noise_port};
@@ -643,7 +673,7 @@ void register_bodies(Registry& r) {
       const bool reads = s.entry == Pairs || s.entry == First || s.entry == Look;
       p.uses = {{SlotRef::own(LightStream), Read, cs}, {SlotRef::own(Work), s.entry == Thick ? Write : reads ? Read : ReadWrite, cs}};
       if (s.entry == Thick) p.uses.push_back({SlotRef::input(0), Read, cs}), p.uses.push_back({SlotRef::input(1), Read, cs});
-      if (s.entry == Reach || s.entry == Coarse || s.entry == Look) p.uses.push_back({SlotRef::own(DensityPairs), Read, cs});
+      if (s.entry == Reach || s.entry == Coarse || s.entry == Cross || s.entry == Look) p.uses.push_back({SlotRef::own(DensityPairs), Read, cs});
       if (s.from) p.uses.push_back({SlotRef::own(*s.from), Read, cs});
       if (s.entry == Pairs) p.uses.push_back({s.colour ? SlotRef::output(graph::Port::Main, ReachPicture) : SlotRef::own(DensityPairs), Write, cs});
       if (s.entry == First || s.entry == Look) p.uses.push_back({s.to ? SlotRef::own(*s.to) : SlotRef::output(graph::Port::Main, LightPicture), Write, cs});

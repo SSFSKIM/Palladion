@@ -131,6 +131,7 @@ struct Scene {
   vector<Ball> balls;
   float floor = -1e30f, floor_soft = 1;
   float sigma = .06f;         // extinction a metre inside
+  V place() const { V v = V{.13f, .57f, .31f} * float(seed); for (int k = 0; k < 3; ++k) v[k] -= std::floor(v[k]); return v; }
   float top = 1000, torn = .8f; float lumps = 200, blend = .1f; U seed = 1; V wind{1, 0, 0};  // the way the upper wind goes
    // the lumps the form itself has: the largest, metres
   float billow = 60;          // size of the largest billows, metres
@@ -144,7 +145,9 @@ struct Scene {
   Grid shape;
 };
 static float opt_coarse = 1.4f, opt_out = .12f;
-static Grid grid_of(const Scene& s, float longest_cells) {
+static Grid grid_of(const Scene& s0, float longest_cells) {
+  Scene s = s0; for (auto& b : s.balls) b.r += opt("GROW", .25f) * s.lumps * (1 - b.sheet);
+  s.top = s.floor; for (auto& b : s.balls) s.top = std::max(s.top, b.at.z + b.r * b.flat);
   V lo{1e30f, 1e30f, 1e30f}, hi{-1e30f, -1e30f, -1e30f};
   for (auto& b : s.balls) { for (int k = 0; k < 3; ++k) { const float r = k == 2 ? b.r * b.flat : b.r; lo[k] = std::min(lo[k], b.at[k] - r), hi[k] = std::max(hi[k], b.at[k] + r); } }
   const float rim = .45f * s.lumps; for (int k = 0; k < 3; ++k) lo[k] -= rim, hi[k] += rim;
@@ -164,13 +167,13 @@ static Grid grid_of(const Scene& s, float longest_cells) {
         const float mine = std::exp(-std::min(far / .3f, 40.f)); all += mine, lump += mine * b.lump, wisp += mine * b.wisp, thin += mine * b.thin, sheet += mine * b.sheet, up += mine * u; }
       float under = -away + s.blend * s.lumps * std::log(std::max(m, 1.f));
       lump /= all, wisp /= all, thin /= all, up /= all, sheet /= all;
-      const V q = p * (1 / tile) + V{.13f, .57f, .31f} * float(s.seed);
+      const V q = p * (1 / tile) + s.place();
       const float high = sat((p.z - s.floor) / (s.top - s.floor));
       const auto wide = noise(q * .21f + V{.3f, .6f, .1f});  // where it grows now, and where it has stopped: over several lumps
       const float lives = sat(wide[0] * 1.5f - .3f + .5f * (high - .5f) + .3f * up);
       wisp = sat(wisp + s.torn * smooth(.65f, .2f, lives) * smooth(.75f, .25f, high) * (1 - sheet));
       auto a = noise(q);
-      if (sheet > .01f) { const float along = dot(p, s.wind); const auto b = noise((p - s.wind * (along * .85f)) * (1.6f / tile) + V{.4f, .2f, .9f}); a[0] = mix(a[0], b[0], sheet), a[1] = mix(a[1], b[1], sheet); }
+      if (sheet > .01f) { const float along = dot(p, s.wind); const auto b = noise((p - s.wind * (along * .85f)) * (1.6f / tile) + V{.4f, .2f, .9f} + s.place()); a[0] = mix(a[0], b[0], sheet), a[1] = mix(a[1], b[1], sheet); }
       const float amount = lump * mix(.35f, 1.f, smooth(-.6f, .2f, up)) * mix(.6f, 1.1f, lives);
       under += (opt_out - mix(1 - a[0], a[1], wisp)) * opt_coarse * s.lumps * amount;
       const float base = (p.z - s.floor) * 1.4f + (a[1] - .5f) * .5f * s.lumps + (wide[1] - .5f) * .5f * s.lumps, round = .35f * s.lumps;  // flat, a little ragged, its rim rounded
@@ -191,12 +194,13 @@ static float density_of(V p, const Grid::C4& form, float fine, float* free = nul
   const float q = under / s.billow, wisp = sat(form[2] + s.wisp), soft = s.soft * (1 + 7 * wisp * wisp);  // in billows
   if (q > s.eat + s.fray + soft) { if (free) *free = (q - s.eat - s.fray - soft) * s.billow * opt_far; return form[3]; }
   const float tile = s.billow * 4;
-  const auto a = noise(p * (1 / tile));
+  p = p * (1 / tile) + s.place();
+  const auto a = noise(p);
   float e = s.eat * mix(1 - a[0], a[1], wisp);
   if (q <= e - opt_wide * s.fray) { if (free) *free = (e - opt_wide * s.fray - q) * s.billow * opt_near; return 0; }
   if (fine > 0 && q < e + s.fray + soft + opt_wide * s.fray) {
     const V r{.36f * p.x + .48f * p.y - .8f * p.z, -.8f * p.x + .6f * p.y, .48f * p.x + .64f * p.y + .6f * p.z};
-    const auto b = noise(r * (kFine / tile) + V{.37f, .11f, .71f});
+    const auto b = noise(r * kFine + V{.37f, .11f, .71f});
     const float n = mix(kMeanB, kMeanW, wisp);
     e += s.fray * mix(n, mix(1 - b[0], b[1], wisp), fine);
   } else e += s.fray * mix(kMeanB, kMeanW, wisp);
@@ -614,9 +618,10 @@ int main(int argc, char** argv) {
   const int w = argc > 4 ? atoi(argv[4]) : 480, h = w * 9 / 16; const int spp = argc > 5 ? atoi(argv[5]) : 64;
   kG1 = opt("G1", kG1), kW1 = opt("W1", kW1);
   make_noise(), make_phase();
-  Scene s; scenes.at(name)(s);
+  Scene s; s.lumps = 0, scenes.at(name)(s);
+  if (!s.lumps) s.lumps = 1.5f * s.billow, s.billow = s.lumps / 5;  // the first study's
   s.exposure *= opt("EXPOSE", 1), s.sigma *= opt("SIGMA", 1), s.eat = opt("EAT", s.eat), s.fray = opt("FRAY", s.fray), s.soft = opt("SOFT", s.soft), s.wisp = opt("WISP", s.wisp), s.billow *= opt("BILLOW", 1), s.lumps *= opt("LUMPS", 1), s.blend = opt("BLEND", s.blend), s.torn = opt("TORN", s.torn);
-  s.top = s.floor; for (auto& b : s.balls) b.r += opt("GROW", .25f) * s.lumps * (1 - b.sheet); for (auto& b : s.balls) s.top = std::max(s.top, b.at.z + b.r * b.flat);
+  s.top = s.floor; for (auto& b : s.balls) (void)b; for (auto& b : s.balls) s.top = std::max(s.top, b.at.z + b.r * b.flat);
   furnace = opt("FURNACE", 0) > 0; s.fov /= opt("ZOOM", 1); s.look.z += opt("LOOKZ", 0), s.look.x += opt("LOOKX", 0);
   s.sun = s.sun * opt("SUNK", 1), s.zenith = s.zenith * opt("SKYK", 1), s.horizon = s.horizon * opt("SKYK", 1), s.ground = s.ground * opt("SKYK", 1);
   S = &s; s.shape = grid_of(s, opt("CELLS", 160));
@@ -629,8 +634,8 @@ int main(int argc, char** argv) {
   }
   if (mode == "scene") {  // as text, for the engine's own test: what it is, and its balls
     FILE* f = fopen(out.c_str(), "w"); const auto v3 = [&](V v) { fprintf(f, "%.9g %.9g %.9g\n", v.x, v.y, v.z); };
-    fprintf(f, "%.9g %.9g %.9g %.9g %.9g\n", s.fov * PI / 180, s.sigma, s.billow, s.wisp, s.floor); v3(s.eye), v3(s.look), v3(s.albedo), v3(s.sun_dir), v3(s.sun), v3(s.zenith), v3(s.horizon), v3(s.ground);
-    fprintf(f, "%zu\n", s.balls.size()); for (auto& b : s.balls) fprintf(f, "%.9g %.9g %.9g %.9g\n", b.at.x, b.at.y, b.at.z, b.r); fclose(f); return 0;
+    fprintf(f, "%.9g %.9g %.9g %.9g %.9g %.9g %.9g %.9g\n", s.fov * PI / 180, s.sigma, s.billow, s.lumps, s.torn, s.floor, s.wind.x, s.wind.y); v3(s.place()); v3(s.eye), v3(s.look), v3(s.albedo), v3(s.sun_dir), v3(s.sun), v3(s.zenith), v3(s.horizon), v3(s.ground);
+    fprintf(f, "%zu\n", s.balls.size()); for (auto& b : s.balls) fprintf(f, "%.9g %.9g %.9g %.9g %.9g %.9g %.9g %.9g %.9g\n", b.at.x, b.at.y, b.at.z, b.r, b.flat, b.lump, std::min(b.wisp + s.wisp, 1.f), b.thin, b.sheet); fclose(f); return 0;
   }
   const Camera cam(s, w, h); vector<std::array<float, 4>> px(w * h); vector<std::array<float, 3>> behind(w * h);
   const auto t0 = std::chrono::steady_clock::now(); const auto since = [&] { return std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count(); };

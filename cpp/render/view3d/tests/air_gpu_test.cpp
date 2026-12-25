@@ -16,6 +16,7 @@
 
 #include "palladion/gpu/testkit.h"
 #include "palladion/render/view3d/air.h"
+#include "palladion/scene/clouds.h"
 #include "palladion/scene/hashes.h"
 #include "raster_frames.h"
 
@@ -609,13 +610,14 @@ TEST(AirGpu, CloudsOfTheStudy) {
     std::ifstream in(name);
     CloudShot s;
     const auto v3 = [&](auto& v) { in >> v[0] >> v[1] >> v[2]; };
-    in >> s.fov >> s.amount >> s.cloud.billow >> s.cloud.wisp >> s.cloud.floor;
+    in >> s.fov >> s.amount >> s.cloud.billow >> s.cloud.lump >> s.cloud.torn >> s.cloud.floor >> s.cloud.wind[0] >> s.cloud.wind[1];
+    v3(s.cloud.seed);
     v3(s.eye), v3(s.look), v3(s.colour), v3(s.sun_at), v3(s.sun), v3(s.overhead), v3(s.horizon), v3(s.ground);
     std::size_t n = 0;
     in >> n;
     ASSERT_TRUE(in && n) << name;
     s.cloud.balls.resize(n);
-    for (auto& b : s.cloud.balls) v3(b.at), in >> b.radius;
+    for (auto& b : s.cloud.balls) v3(b.at), in >> b.radius >> b.flat >> b.lumps >> b.torn >> b.thin >> b.sheet;
     constexpr float kDim = .25f;  // so that the brightest of it is no more than white
     for (auto* v : {&s.sun, &s.overhead, &s.horizon, &s.ground})
       for (float& c : *v) c *= kDim;
@@ -708,6 +710,21 @@ TEST(AirTiming, AFrameWithThisAndThatInTheAir) {
     c->hash = scene::cloud_hash(*c), d.cloud = c;
     return d;
   };
+  // Clouds from words: one over the whole picture, or many small ones of different forms.
+  const auto named = [](scene::CloudWords::Kind kind, float width, float height, std::uint32_t seed, double across, D3 at, float divide) {
+    const auto made = scene::named_cloud({kind, width, height, seed});
+    const float s = float(across) / width;
+    auto d = density(Kind::Cloud, true, kScene, {1, 1, 1}, made.amount / s, {}, divide);
+    d.pose.front().turn = {s, 0, 0, 0, 0, 0, -s, 0, 0, s, 0, 0, 0, 0, 0, 1};  // up is the picture's
+    d.pose.front().at = {at[0], at[1], at[2]}, d.lit = true, d.cloud = std::make_shared<scene::Cloud>(made.cloud);
+    return d;
+  };
+  using Words = scene::CloudWords::Kind;
+  const auto heap20 = [&](float divide) {
+    std::vector<scene::Density> out;
+    for (std::uint32_t k = 0; k < 20; ++k) out.push_back(named(Words::Fair, 1200, 500, k + 1, 3.4, {-7. + 3.5 * (k % 5), -4. + 2.1 * (k / 5), -1. * (k % 3)}, divide));
+    return out;
+  };
   std::vector<scene::Density> glows, cones;
   for (int k = 0; k < 8; ++k) glows.push_back(wide(Kind::Halo, {14, 14, 14}, .1f, k * .4 - 1.4)), cones.push_back(wide(Kind::Cone, {6, 6, 16}, .1f, k * .2 - .7));
   struct Shot {
@@ -757,6 +774,11 @@ TEST(AirTiming, AFrameWithThisAndThatInTheAir) {
     add("billows in daylight", {billows(1)});
     add("the same at half", {billows(2)});
     add("a deck of clouds, half", {deck(2)});
+    add("a fair-weather cloud", {named(Words::Fair, 1200, 520, 3, 17, {0, -4, 0}, 1)});
+    add("the same at half ", {named(Words::Fair, 1200, 520, 3, 17, {0, -4, 0}, 2)});
+    add("a towering cloud, half", {named(Words::Towering, 4200, 4200, 3, 12, {0, -5, 0}, 2)});
+    add("a storm, half", {named(Words::Storm, 11000, 11000, 3, 7, {-3, -4.5, 0}, 2)});
+    add("20 fair-weather clouds, half", heap20(2));
     add("that in a haze", {heap(2), haze});
     add("that, 24 lamps, a haze", with(lamps(24), {heap(2), haze}));
   }

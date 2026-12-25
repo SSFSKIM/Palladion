@@ -513,20 +513,34 @@ struct Card {
 };
 
 /// What a cloud is made of, in a space of its own: balls. Without billows each is (1 - r^2)^2 thick, and they add up to no
-/// more than one where they lie in each other. With them the balls give the cloud's common surface alone, and noise is
-/// eaten into it from there (shaders/view3d/cloud.slang).
+/// more than one where they lie in each other. With them the balls give the cloud's common surface alone. Lumps, whose
+/// sizes go on from the balls' to the billows', move that in and out, once for its form (shaders/view3d/cloud_shape.slang),
+/// and billows are eaten into it where it is seen (cloud.slang): a cloud needs every size between its own and a droplet's.
 struct Cloud {
   struct Ball {
     std::array<float, 3> at{};
     float radius = 0;
+    float flat = 1;   // how high it is, of how wide
+    float lumps = 1;  // how much of the lumps moves its surface
+    float torn = 0;   // 0: round heads, 1: torn threads
+    float thin = 1;   // how thick its mist is, of `Density::amount`
+    float sheet = 0;  // 1: its lumps are drawn out along the wind
     bool operator==(const Ball&) const = default;
   };
   std::vector<Ball> balls;
   float billow = 0;  // how large the largest billows are, in that space; 0: none
-  float wisp = 0;    // 0: round heads, 1: torn threads
+  float lump = 0;    // and the largest lumps of its form, about five times as large; 0: none, its form is the balls' own
+  float torn = 0;    // how much of what has stopped growing, low on its sides, is torn; with lumps
   float floor = -std::numeric_limits<float>::infinity();  // where all of it ends below, with billows
-  std::array<float, 3> seed{};  // which place of the noise, in its tiles
+  std::array<float, 2> wind{1, 0};  // where it blows to, level, a unit long
+  std::array<float, 3> seed{};      // which place of the noise, in its tiles
   Hash hash;  // cloud_hash's
+  /// How far from a ball's middle, level and up, there may be anything of the cloud for its sake: where balls meet they run
+  /// into each other, and lumps move the surface out.
+  std::array<double, 2> reach(const Ball& b) const {
+    const double more = lump > 0 ? (.45 + .25 * (1 - b.sheet)) * lump : billow > 0 ? .1 * b.radius : 0;
+    return {b.radius + more, b.radius * double(b.flat) + more};
+  }
 };
 
 /// Light or mist in the air, whose sum along any line of sight a formula gives (shaders/view3d/air.slang): a glow, a

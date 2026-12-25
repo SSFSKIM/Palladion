@@ -250,7 +250,8 @@ BodyArea area_of(const scene::FrameDescription& d, const AirPicture& p, U step, 
     if (c.kind != Density::Kind::Cloud || c.domain != domain) continue;
     const Map m = placed(c, d.scene3->origin, step);
     for (const auto& ball : c.cloud->balls) {
-      const Map b{ball.radius * m.x, ball.radius * m.y, ball.radius * m.z, m.turn({ball.at[0], ball.at[1], ball.at[2]}) + m.at};
+      const auto [wide, high] = c.cloud->reach(ball);
+      const Map b{wide * m.x, wide * m.y, high * m.z, m.turn({ball.at[0], ball.at[1], ball.at[2]}) + m.at};
       const double s = dot(ahead, b.at - e.eye), reach = std::hypot(dot(ahead, b.x), dot(ahead, b.y), dot(ahead, b.z));
       Box box;
       ball_bounds(b, e, box);
