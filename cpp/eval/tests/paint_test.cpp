@@ -400,7 +400,7 @@ TEST(Forms, WhatDoesNotFitTogetherIsRefusedByName) {
     const auto leaf = square(s, s.group());
     by(s, m, leaf).picture = s.soft_picture(leaf, {0.1, 0.1}, true);
   });
-  says("paints with", [&](Pkg& s, const Made& m) { flat(s, m, m.user); });  // itself
+  says("holds a path painted with it", [&](Pkg& s, const Made& m) { flat(s, m, m.user); });  // itself
   says("which is no tinted SoftPicture of it", [&](Pkg& s, const Made& m) { flat(s, m, square(s, s.group())); });
   says("which is no tinted SoftPicture of it", [&](Pkg& s, const Made& m) { flat(s, m, m.user, false); });
   says("which is no tinted SoftPicture of it", [&](Pkg& s, const Made& m) { flat(s, m, m.user, true, true); });

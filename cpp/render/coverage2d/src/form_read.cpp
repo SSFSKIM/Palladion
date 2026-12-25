@@ -126,7 +126,8 @@ struct Reader {
       const float t = high * inverse(vz), px = x + t * vx, py = y + t * vy;
       const float free = far ? 1.f : std::clamp((vz - high) * inverse(high), 0.f, 1.f);  // less where the lamp comes down to it
       const float seen = coverage_at(pictures[c[FLAT_PICTURE] / (PICTURE_WORDS / 4)], (v(FLAT_TURN) * px + v(FLAT_TURN + 2) * py) + v(FLAT_FROM), (v(FLAT_TURN + 1) * px + v(FLAT_TURN + 3) * py) + v(FLAT_FROM + 1));
-      const float takes = v(FLAT_ALPHA) * ((seen * free) * std::clamp(left - (t * across) * less, 0.f, 1.f));
+      const float over = std::min(high * per, 1.f);  // from nothing where it touches the place
+      const float takes = v(FLAT_ALPHA) * (((seen * free) * over) * std::clamp(left - (t * across) * less, 0.f, 1.f));
       left_of = left_of * (1.f - takes), all = all + takes, whole = whole + takes * v(FLAT_ALPHA);
     }
     const float taken = 1.f - left_of;

@@ -382,7 +382,7 @@ TEST(Form, WhatIsFlatShadesByWhatItCovers) {
       q.rise = q.lies ? 3 + 16 * unit() : 62 + 14 * unit();
       const double a = 6 * unit(), g = .7 + unit();
       const scene::Affine2d own{.5, 0, .1, .5, 3, -2}, place{g * std::cos(a), g * std::sin(a), -g * std::sin(a), g * std::cos(a), 40 + 80 * unit(), 30 + 60 * unit()};
-      q.whole = after(place, own);
+      q.whole = maps::after(place, own);
       for (double& v : q.box) v *= 2;
       for (double& v : q.sigma) v *= 2;
       scene::Draw2 box = bare();
@@ -412,7 +412,7 @@ TEST(Form, WhatIsFlatShadesByWhatItCovers) {
         double seen = 1;
         for (size_t i = 0; i < 2; ++i) seen *= cdf((q.box[i + 2] - at[i]) / q.sigma[i]) - cdf((q.box[i] - at[i]) / q.sigma[i]);
         const double free = far ? 1 : held((v[2] - high) / high), ends = f.shadow_reach > 0 ? held((f.shadow_reach - t * std::hypot(v[0], v[1])) / (.6 * f.shadow_reach)) : 1;
-        left *= 1 - q.alpha * seen * free * ends;
+        left *= 1 - q.alpha * seen * free * ends * held(high);  // the softness is one
       }
       most = std::max(most, std::fabs(red(shot, x, y) - left)), dark += 1 - left, ++count;
     }

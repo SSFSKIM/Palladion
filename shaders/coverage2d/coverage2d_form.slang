@@ -149,7 +149,8 @@ struct FormReader {
             const Cells cells = Cells(place[0].xy, size & 0xFFFFu, false);
             const float seen = clamp(cells.alphaMean(uint2(clamp(first, float2(0.0f), float2(float((size & 0xFFFFu) - 3u), float((size >> 16) - 3u)))), Weights(at - first, float3(0.0f))) * kWhole, 0.0f, 1.0f);
             const float alpha = asfloat(more[FLAT_ALPHA % 4]);
-            const float takes = alpha * ((seen * free) * clamp(asfloat(w[FORM_CAST + 1]) - (t * across) * asfloat(w[FORM_CAST + 2]), 0.0f, 1.0f));
+            const float over = min(high * asfloat(w[FORM_CAST]), 1.0f);  // from nothing where it touches the place
+            const float takes = alpha * (((seen * free) * over) * clamp(asfloat(w[FORM_CAST + 1]) - (t * across) * asfloat(w[FORM_CAST + 2]), 0.0f, 1.0f));
             left_of = left_of * (1.0f - takes);
             all_ = all_ + takes;
             whole = whole + takes * alpha;
