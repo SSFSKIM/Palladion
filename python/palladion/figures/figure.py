@@ -63,6 +63,10 @@ class Figure:
         """Has it stand so in the scene: `A` its size and turn, `b` its place."""
         self._to_own = numpy.linalg.inv(numpy.asarray(A, float)), numpy.asarray(b, float)
 
+    def _to_scene(self, p):
+        A, b = self._to_own
+        return numpy.linalg.solve(A, p) + b
+
     def _place(self, v):
         bone, *p = v
         return lambda S, bone=bone, p=np.array(p, float): self._goes(S, bone, p)
@@ -177,6 +181,9 @@ class Figure:
             if not goals:
                 continue
             total = sum(np.asarray(v, float) for _, v in goals)
+            if kind == "foot":  # as far as nothing is said of it, it stays where it stands
+                goals = [*goals, (Goal(tuple(float(x) for x in self._to_scene(self.rig.bones[bone]["rest"][:3, 3]))), np.maximum(1.0 - total, 0.0))]
+                total = np.maximum(total, 1.0)
             shoulder = S.matrix(top)[:, :3, 3]
             to, far = 0.0, 0.0
             if kind == "hand":

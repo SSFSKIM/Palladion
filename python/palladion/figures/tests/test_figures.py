@@ -70,6 +70,13 @@ def test_the_draft_knows_the_face_by_what_the_file_calls_its_shapes(figure):
         figure.pose({"noseSneer": 1})
 
 
+def test_a_foot_stands_until_it_is_put_elsewhere(figure):
+    act = figure.act({1: {"left foot": {"at": (.3, -.2, .1)}, "hips": {"shift": (0, 0, -.1)}}, 2: {"left foot": {"at": (.3, .1, .1)}}}, alive=0)
+    foot = act.state([0, .4, 1.2, 2.2]).matrix(figure.card.side(figure.card.body["foot"], "left"))[:, :3, 3]
+    assert np.allclose(foot[:2], figure.rig.bones[figure.card.side(figure.card.body["foot"], "left")]["rest"][:3, 3], atol=1e-6)
+    assert np.allclose(foot[2:], [(.3, -.2, .1), (.3, .1, .1)], atol=1e-6)
+
+
 def test_a_pose_on_the_other_side(figure):
     a = figure.pose({"right hand": {"at": "right side", "by": (.1, 0, .2), "fingers": (.6, .8, 0)}, "head": {"turn": .3, "nod": .1, "tilt": .2}, "mouthSmileLeft": .5, "left elbow": "out"})
     b = figure.pose({"left hand": {"at": "left side", "by": (-.1, 0, .2), "fingers": (-.6, .8, 0)}, "head": {"turn": -.3, "nod": .1, "tilt": -.2}, "mouthSmileRight": .5, "right elbow": "out"})
