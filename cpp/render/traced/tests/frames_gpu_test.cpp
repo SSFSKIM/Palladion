@@ -128,7 +128,7 @@ TEST(TracedFrames, TheSameBytesHoweverASumIsMade) {
   FramesAsk ask;
   ask.samples = 256, ask.steps = 2;
   const auto parts = parts_of(ask.width, ask.height, ask.samples);
-  const U each = parts.back();
+  const U each = parts.back(), twice = parts[0];  // two positions that begin at once may both make the first of theirs
   ASSERT_GE(parts.size(), 4u);
   gpu::DeviceOptions options = tk::options();
   options.rays = true;
@@ -154,13 +154,13 @@ TEST(TracedFrames, TheSameBytesHoweverASumIsMade) {
       made = engine.draw(1, two, ask);
       ASSERT_EQ(made.failure, "");
       EXPECT_EQ(made.bytes, want) << "in parts";
-      EXPECT_EQ(engine.sums(1), 2 * each) << "a part did not go on from the one before";
+      EXPECT_LE(engine.sums(1), 2 * each + twice) << "a part did not go on from the one before";
       made = engine.draw(2, two, ask);
       EXPECT_EQ(made.bytes, want) << "again";
       EXPECT_EQ(engine.sums(2), 0u);
       made = engine.draw(3, two, more);
       EXPECT_EQ(made.failure, "");
-      EXPECT_EQ(engine.sums(3), 2 * 3 * each) << "a picture of more samples did not go on from the one of fewer";
+      EXPECT_LE(engine.sums(3), 2 * 3 * each + twice) << "a picture of more samples did not go on from the one of fewer";
       longer = made.bytes;
     }
     // Something else asked for while a sum is on its way.
@@ -224,13 +224,13 @@ TEST(TracedFrames, TheSameBytesHoweverASumIsMade) {
 }
 
 // A white thing gives back all that comes to it, what it doesn't mirror it scatters, and that is the same from every side however
-// often it goes from one to another: the light of the sky.
+// often it goes from one to another: the light of the sky, which the look's page (2026-12-25-c4-film-look.md) makes these codes of.
 TEST(TracedFrames, WhiteThingsInEvenLightAreNotSeen) {
   gpu::DeviceOptions options = tk::options();
   options.rays = true;
   PLD_GPU_OPEN(dev, options);
   if (!dev->facts().rays.enabled) GTEST_SKIP() << gpu::rayRefusal(dev->facts());
-  std::array<double, 3> flat{};
+  constexpr std::array<double, 3> kSky{120.81, 144.03, 161.44};  // tests/reference/film_look.py, of (.2, .3, .4) at EV100 0
   for (const bool many : {false, true}) {
     const auto scene = Film().even(many);
     ASSERT_TRUE(scene);
@@ -253,13 +253,10 @@ TEST(TracedFrames, WhiteThingsInEvenLightAreNotSeen) {
                 sum[2] / pixels, least[2], most[2]);
     for (int c = 0; c < 3; ++c) {
       const double mean = sum[c] / pixels;
-      if (many) EXPECT_NEAR(mean, flat[c], .5) << "channel " << c;
-      else flat[c] = mean;
+      EXPECT_NEAR(mean, kSky[c], .25) << "channel " << c;  // light off by one in two hundred
       EXPECT_LE(most[c] - least[c], many ? 12 : 6) << "channel " << c;
     }
   }
-  EXPECT_LT(flat[0], flat[1]);
-  EXPECT_LT(flat[1], flat[2]);
   EXPECT_TRUE(tk::noErrors(*dev));
 }
 

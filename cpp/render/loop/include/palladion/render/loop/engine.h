@@ -46,7 +46,8 @@
 // views are recycled and scratch is shared, and gone with the frame. What a position chose holds for its later
 // attempts, so a replay has the units it had, unless the store has the key by then. A key the store holds or an attempt
 // is making is read, whatever the job. A product of a form that is for later (graph::Form::for_later), such as a sum that
-// more is added to, is stored though nobody wants it yet, but for one that the position itself goes on from. A product the store has no room for takes the place of those nothing pins,
+// more is added to, is stored though nobody wants it yet, but for one that the position itself goes on from. After its job was stopped
+// no described position wants the last one either, and it leaves as others do. A product the store has no room for takes the place of those nothing pins,
 // before it is asked for and no more of them than it needs: first what is for later and has one after it, stored and trusted,
 // that was made from it, also where the frame that asks could want it; then what no described position wants, then the rest, each
 // least recently used first, and never what its own frame may still ask for. Where that makes no room, and nothing in
