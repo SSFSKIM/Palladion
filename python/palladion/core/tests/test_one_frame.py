@@ -190,7 +190,7 @@ def scene(seed: int, painted: bool = False) -> Scene:
                 turn = slant.uniform(0, .5), slant.choice(places), slant.choice(places)
                 n.follow("paint_order", lambda t: where(t < turn[0], *turn[1:]), during=slant.choice(beats))
         # What draws only a fill or only a stroke until, or after, a change of the other; and what holds a drawing of its own.
-        if isinstance(n, N._Path2D) and not isinstance(n, (N.StepTrail, N.Morph)) and whole.random() < .4:
+        if isinstance(n, N._Path2D) and not isinstance(n, N.StepTrail) and whole.random() < .4:
             bare = whole.choice([p for p in (N.Path.fill_opacity, N.Path.stroke_opacity, N.Path.stroke_width) if not n.clips(p.name)])
             setattr(n, bare.name, 0.)
             if whole.random() < .7:

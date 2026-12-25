@@ -687,9 +687,12 @@ class Shapes:
         return any(p.shape.stays and self.began(p.shape.item, item) for p in self._of.get(id(node), ()))
 
     def gave_its_own(self, node, items) -> bool:
-        """Whether what `node` draws while `items` play is an outline that a change of shape gave it, whatever its own is
-        computed from."""
+        """Whether `node`, whose outline is computed from values, draws while `items` play one that a change of shape gave it."""
+        from .mapped import _outline_of
+
         its = [play for play in (p.shape.item for p in self._of.get(id(node), ()) if p.shape.stays) if any(play is not x for x in items)]
+        if not its or not any(isinstance(e, Expr) for e in _outline_of(node)):
+            return False
         for play in its:
             for item in items:
                 if self.began(item, play) and not self.over(item, play):

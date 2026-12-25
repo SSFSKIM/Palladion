@@ -184,9 +184,9 @@ def wire(scene, *, for_build: bool = False, at=None, last: bool = False) -> byte
     except _Rollback as done:
         return done.wire
     finally:
-        for it in compiler.items:
-            vars(it).pop("_compiler", None)
         if replaced is not None:
+            for it in compiler.items:
+                vars(it).pop("_compiler", None)
             if "lens" in compiler.__dict__:
                 compiler.lens.close()
             if "shapes" in compiler.__dict__:
