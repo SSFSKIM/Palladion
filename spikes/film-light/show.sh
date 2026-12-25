@@ -1,5 +1,5 @@
 # show.sh ALIAS OUT FRAME W H [@X,Y,w,h[,times]] NAME...: those pictures of one frame (or a crop, enlarged) in a row, fetched, with their difference to ref (or AGAINST) eight times as large below
-h=$1; shift
+h=$1; shift; REACH=1 . "$(dirname "$0")/away.sh"; reached $h true || exit
 ssh $h "cd film-light && AGAINST=$AGAINST ~/.local/bin/uv run -q --with numpy --with pillow python - $*" > ~/.local/share/palladion-film-light/show.png <<'PY'
 import os, sys, io
 import numpy as np
