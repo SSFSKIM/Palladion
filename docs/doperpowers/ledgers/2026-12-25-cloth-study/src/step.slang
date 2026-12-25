@@ -49,6 +49,8 @@ void move(uint3 gid : SV_GroupID, uint l : SV_GroupIndex) {
         const float3 c = float3(G.F[4 * v], G.F[4 * v + 1], G.F[4 * v + 2]) * G.quantum;
         s.v += G.dt * (w * (f + c) + G.push[v]);
     }
-    G.many[v] = G.F[4 * v + 3]; for (uint k = 0; k < 4; k++) G.F[4 * v + k] = 0;
+    // no point goes further in a step than .45 of the way to the nearest thing: two sides that come together so never meet
+    const uint r = G.room[v]; if (r != ~0u && w > 0) { const float far = .45 * (r * (G.gap * 1e-6)), go = G.dt * length(s.v); if (go > far) s.v *= far / go; }
+    G.room[v] = ~0u; G.many[v] = G.F[4 * v + 3]; for (uint k = 0; k < 4; k++) G.F[4 * v + k] = 0;
     s.u += G.dt * s.v; next()[v] = s;
 }

@@ -55,7 +55,7 @@ class Run:
         rec = np.concatenate(rec).astype(np.uint32); s.tileN = len(rec); q_ = Q[T.triid]; Dm = np.stack([q_[:, 1] - q_[:, 0], q_[:, 2] - q_[:, 0]], 2); I = np.linalg.inv(Dm); face = np.concatenate([I[:, 0], I[:, 1]], 1); face = np.concatenate([face[:, [0, 1, 2, 3]], np.abs(np.linalg.det(Dm))[:, None] / 2], 1).astype(np.float32); s.face_ = face
         k = np.argsort(F.T.ravel(), kind='stable'); fgat = np.tile(np.arange(len(F)), 3)[k]; foff = np.searchsorted(F.T.ravel()[k], np.arange(s.n + 1)); x0 = np.zeros((N, 3), np.float32); x0[:s.n] = X; W = np.zeros(N, np.float32); W[:s.n] = w; B = c.buffer; z = lambda n, d='f4', w=(): B(None, n, d, w)
         s.b = b = dict(X=B(x0), S0=z(N, 'f4', (6,)), S1=z(N, 'f4', (6,)), F=z(N, 'i4', (4,)), w=B(W), m=B(np.concatenate([M, np.zeros(N - s.n)]).astype(np.float32)), push=z(N, 'f4', (3,)), tiles=B(rec), rim=B(cat('rim')), tri=B(cat('tri')), hin=B(T.hin), off=B(T.off), gat=B(T.gat), otri=B(cat('otri')), oedge=B(cat('oedge')), near=B(cat('near')), face=B(face), fold=B(C[T.hinid].astype(np.float32)), faces=B(F.astype(np.uint32)), fgat=B(fgat.astype(np.uint32)), foff=B(foff.astype(np.uint32)), boxes=z(s.tileN, 'f4', (16,)))
-        s.maxPairs, s.maxHits = max(4096, s.tileN * 24), max(65536, s.n * 8); b.update(pairs=z(s.maxPairs, 'u4', (2,)), hits=z(s.maxHits, 'u4', (4,)), count=z(16, 'u4'), bodyP=z(s.bodyN, 'f4', (3,)), bodyV=z(s.bodyN, 'f4', (3,)), bodyP1=z(s.bodyN, 'f4', (3,)), bodyV1=z(s.bodyN, 'f4', (3,)), many=z(N, 'u4'))
+        s.maxPairs, s.maxHits = max(4096, s.tileN * 24), max(65536, s.n * 8); b.update(pairs=z(s.maxPairs, 'u4', (2,)), hits=z(s.maxHits, 'u4', (4,)), count=z(16, 'u4'), bodyP=z(s.bodyN, 'f4', (3,)), bodyV=z(s.bodyN, 'f4', (3,)), bodyP1=z(s.bodyN, 'f4', (3,)), bodyV1=z(s.bodyN, 'f4', (3,)), many=z(N, 'u4'), room=B(np.full(N, 0xffffffff, np.uint32)))
         s.quantum = float(np.median(M)) * gap / s.dt**2 * 2e-8          # contact's smallest push: 2e-7 of the gap deep
         s.num = dict(points=N, cloth=s.n, tileN=s.tileN, clothTiles=len(T.rec), faceN=len(F), edgeN=len(T.E), bodies=s.bodyN if s.bodies else 0, maxPairs=s.maxPairs, maxHits=s.maxHits, base=s.base, kWarp=fab[1], kWeft=fab[2], kShear=fab[3], squeeze=squeeze, damp=.12 * s.dt, foldDamp=loss, dt=s.dt, subs=subs, gap=gap, slack=gap, mu=mu, hard=.12, soak=.15, gx=0., gy=0., gz=-G9, airN=.5 * 1.2 * 1.6, airT=.5 * 1.2 * .05, wx=wind[0], wy=wind[1], wz=wind[2], gust=gust, gustSize=gust_size, quantum=s.quantum); s.scene = B(None, 512, 'u1'); s.write()
         d = dict(MOST_POINTS=int(T.most[0]), MOST_FACES=int(T.most[1]), MOST_HINGES=int(T.most[2])); s.k = {n: c.kernel(f, n, **(d if f == 'step' else {})) for f, n in (('step', 'move'), ('slow', 'rebase'), ('slow', 'bodies'), ('slow', 'pins'), ('slow', 'feel'), ('touch', 'boxes'), ('touch', 'pairs'), ('touch', 'args'), ('touch', 'find'), ('touch', 'touch'))}
@@ -68,7 +68,7 @@ class Run:
     @staticmethod
     def n64(n): return (n + 63) // 64 * 64
     def write(s):
-        order = 'X S0 S1 F w m push tiles rim tri hin off gat otri oedge near face fold faces fgat foff boxes pairs hits count bodyP bodyV bodyP1 bodyV1 many'.split(); s.scene.put(np.frombuffer(np.array([s.b[k].at for k in order], np.uint64).tobytes() + push('10I', *list(s.num.values())[:10]) + push('7fI16f', *list(s.num.values())[10:]), np.uint8))
+        order = 'X S0 S1 F w m push tiles rim tri hin off gat otri oedge near face fold faces fgat foff boxes pairs hits count bodyP bodyV bodyP1 bodyV1 many room'.split(); s.scene.put(np.frombuffer(np.array([s.b[k].at for k in order], np.uint64).tobytes() + push('10I', *list(s.num.values())[:10]) + push('7fI16f', *list(s.num.values())[10:]), np.uint8))
     def pose(s, t):
         p = np.zeros((s.bodyN, 3), np.float32)
         for (q, f), (o, a) in zip(s.bp, s.bodyOrder): p[a:a + len(q)] = np.asarray(f(t))[q]
@@ -84,7 +84,7 @@ class Run:
             s.again += 1
             if p > s.maxPairs: s.maxPairs = int(p * 1.5); b['pairs'].free(); b['pairs'] = c.buffer(None, s.maxPairs, 'u4', (2,)); s.num['maxPairs'] = s.maxPairs
             if h > s.maxHits: s.maxHits = int(h * 1.5); b['hits'].free(); b['hits'] = c.buffer(None, s.maxHits, 'u4', (4,)); s.num['maxHits'] = s.maxHits
-            s.write(); s.t, s.now, s.flip = old[:3]; b['S1' if s.flip else 'S0'].put(old[3]); b['X'].put(old[4]); b['many'].put(old[5]); c.fill(b['F'])
+            s.write(); s.t, s.now, s.flip = old[:3]; b['S1' if s.flip else 'S0'].put(old[3]); b['X'].put(old[4]); b['many'].put(old[5]); c.fill(b['F']); c.fill(b['room'], 0xffffffff)
     def once(s):
         c, k, g = s.c, s.k, lambda n: ((n + 63) // 64,); h = 1 / s.fps
         if s.bodies:

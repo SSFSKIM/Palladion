@@ -126,21 +126,22 @@ void touch(uint i : SV_DispatchThreadID) {
     if (i >= min(G.count[7], G.maxHits)) return;
     const Contact k = G.hits[i]; const bool ee = (k.a >> 31) != 0; const uint4 id = uint4(k.a, k.b, k.c, k.d) & 0x7fffffffu; let S = now(); const float3 o = G.X[id.x]; float3 x[4], v[4]; float4 w; uint most = 1; const bool body = id.y >= G.cloth || id.w >= G.cloth || id.x >= G.cloth;
     for (int j = 0; j < 4; j++) { const State s = S[id[j]]; const bool b = id[j] >= G.cloth; x[j] = (G.X[id[j]] - o) + s.u + (b ? s.v * (G.dt * P.sub) : float3(0)); v[j] = s.v; w[j] = b ? 0 : G.w[id[j]]; if (!b) most = max(most, G.many[id[j]]); }
-    float4 c; float3 n; bool within;                         // the pair's place is the sum of c times x; n: across it
-    if (ee) { const float2 s = onEdges(x[0], x[1], x[2], x[3]); c = float4(1 - s.x, s.x, s.y - 1, -s.y); n = cross(x[1] - x[0], x[3] - x[2]); within = all(s > 0) && all(s < 1); }
+    float4 c; float3 n; bool within, aligned = false;                         // the pair's place is the sum of c times x; n: across it
+    if (ee) { const float2 s = onEdges(x[0], x[1], x[2], x[3]); c = float4(1 - s.x, s.x, s.y - 1, -s.y); n = cross(x[1] - x[0], x[3] - x[2]); within = all(s > 0) && all(s < 1); aligned = dot(n, n) < .01 * dot(x[1] - x[0], x[1] - x[0]) * dot(x[3] - x[2], x[3] - x[2]); }   // nearly parallel: across them says nothing and turns over
     else { const float3 q = onFace(x[0], x[1], x[2], x[3]); c = float4(1, -q); n = cross(x[2] - x[1], x[3] - x[1]); within = all(q > 0); }
     const bool known = (k.c >> 31) != 0;
-    if (!within) { if (known) { G.hits[i].b = id.y; G.hits[i].c = id.z; } if (ee) return; }    // a point beside an edge is its faces' business
+    if (!within || aligned) { if (known) { G.hits[i].b = id.y; G.hits[i].c = id.z; } if (ee && !within) return; }    // a point beside an edge is its faces' business
     const float3 d = x[0] * c.x + x[1] * c.y + x[2] * c.z + x[3] * c.w; float dist; const float nn = dot(n, n);
-    if (within && nn > 1e-24) {
+    if (within && !aligned && nn > 1e-24) {
         n /= sqrt(nn); float side = (k.b >> 31) != 0 ? -1 : 1;
         if (!known) { side = !ee && (id.y >= G.cloth) ? 1 : dot(n, d) < 0 ? -1 : 1; G.hits[i].b = id.y | (side < 0 ? 0x80000000u : 0); G.hits[i].c = id.z | 0x80000000u; }      // a body's faces look outward
         n *= side; dist = dot(n, d); if (dist < -6 * G.gap) return;
     } else { dist = length(d); if (dist < 1e-9) return; n = d / dist; }
+    { float roll = 0; for (int j = 0; j < 4; j++) if (id[j] >= G.cloth) roll = max(roll, length(v[j])); const float free = max(0, length(d) - roll * G.dt); if (free < 2 * G.gap) { const uint r = uint(free / (G.gap * 1e-6)); for (int j = 0; j < 4; j++) if (id[j] < G.cloth) InterlockedMin(G.room[id[j]], r); } }
     if (dist >= G.gap) return;
     const float iw = dot(c * c, w); if (iw <= 0) return;
     const float me = 1 / iw, share = min(1, 4. / most); const float3 rv = v[0] * c.x + v[1] * c.y + v[2] * c.z + v[3] * c.w; const float vn = dot(rv, n);
-    const float f = max(0, share * me / G.dt * (G.hard / G.dt * min(G.gap - dist, 3 * G.gap) - G.soak * vn)); const float3 vt = rv - vn * n; const float s = length(vt);
+    const float f = max(0, share * me / G.dt * (G.hard / G.dt * clamp(.25 * G.gap / max(dist, 1e-3 * G.gap), 1, 6) * min(G.gap - dist, 3 * G.gap) - G.soak * vn)); const float3 vt = rv - vn * n; const float s = length(vt);
     const float3 push = n * f - (s > 1e-12 ? vt / s * min(G.mu * f, .2 * share * me * s / G.dt) : float3(0));
     for (int j = 0; j < 4; j++) if (w[j] > 0) give(id[j], push * c[j]);
 }

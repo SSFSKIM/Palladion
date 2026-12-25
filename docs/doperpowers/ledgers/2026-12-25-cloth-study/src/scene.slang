@@ -14,6 +14,7 @@ struct Scene {
     Box* boxes; uint2* pairs; Contact* hits; uint* count;  // count: 0 pairs, 4.. the hits' dispatch, 8.. pairs' dispatch
     float3* bodyP; float3* bodyV; float3* bodyP1; float3* bodyV1;    // the bodies at both ends of a step
     uint* many;                                            // how many pairs pushed a point in the last small step
+    uint* room;                                            // how far the nearest thing is from what the point belongs to, in millionths of the gap
     uint points, cloth, tileN, clothTiles, faceN, edgeN, bodies, maxPairs, maxHits, base;
     float kWarp, kWeft, kShear, squeeze, damp, foldDamp;   // N/m; how much less it resists being pressed; seconds
     float dt; uint subs;                                   // steps a period
