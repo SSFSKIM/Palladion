@@ -139,7 +139,7 @@ def test_a_body_goes_after_a_hand_and_sits_where_it_is_put(figure):
     chest = lambda p: figure.state(p).matrix("chest")[0, :3, :3]  # noqa: E731
     near, far = ({"right hand": {"at": at, "with": "wrist"}} for at in ((-.2, -.2, 1.25), (-.2, -.52, 1.45)))
     turn = lambda R: np.degrees(np.arccos((np.trace(R.T @ chest({})) - 1) / 2))  # noqa: E731
-    assert turn(chest(near)) < 1.5 < 4 < turn(chest(far)) < 20
+    assert turn(chest(near)) < 3 < 4 < turn(chest(far)) < 20
     S = figure.state({"hips": {"at": (.1, .3, .5)}})
     hip, knee, foot = (S.matrix(f"left{n}")[0, :3, 3] for n in ("UpperLeg", "LowerLeg", "Foot"))
     assert .5 < hip[2] < .65 and abs(knee[2] - hip[2]) < .2 and abs(foot[1] - knee[1]) < .15 and foot[2] == pytest.approx(figure.state({}).matrix("leftFoot")[0, 2, 3])
@@ -380,3 +380,24 @@ def test_a_look_beside_a_gaze_is_of_that_gaze_alone(figure):
     said = {t: dict(c.pose(p)._says) for t, p in {0: {"gaze": (0, -1, 1)}, 1: {"gaze": (1, -1, 1), "look": (.3, 0)}, 2: {"brows": "up"}, 3: {"gaze": (0, -1, 1)}, 4: {"gaze": (0, -2, 1)}}.items()}
     look_anew(said, figure.stands)
     assert [s.get(x) for s in said.values()] == [None, .3, None, 0, None] and [s.get(y) for s in said.values()] == [None, 0, None, None, None]
+
+
+def test_a_hand_has_weight(figure):
+    """It sets out softly and comes in slowly, the shoulder before it; what is near is there sooner than what is far; it goes round evenly from over the
+    head to the side; and it is where a pose has it."""
+    up, side = (-.35, -.2, 1.75), "right side"
+    act = figure.act({0: {"right hand": {"at": side}}, 1.5: {"right hand": {"at": up, "with": "wrist"}}, 3: {"right hand": {"at": side}}, 4: {"right hand": {"at": side, "by": (0, -.05, .05)}}}, alive=0)
+    t = np.arange(0, 4.2, 1 / 60)
+    S = act.state(t)
+    hand, elbow = (S.matrix(b)[:, :3, 3] for b in ("rightHand", "rightUpperArm"))
+    pace = lambda p: np.linalg.norm(np.diff(p, axis=0), axis=1) * 60  # noqa: E731
+    v = pace(hand)
+    rises, falls, nods = (np.flatnonzero((v > .05) & (t[1:] > a) & (t[1:] < b)) for a, b in ((0, 1.7), (1.7, 3.15), (3.15, 4.2)))
+    assert .6 < len(rises) / 60 < 1 and .6 < len(falls) / 60 < 1 and len(nods) / 60 < .4
+    for rows in (rises, falls):
+        assert v[rows].max() < 2.5 * v[rows].mean()  # nowhere at once
+        assert np.argmax(v[rows]) < .55 * len(rows)  # sooner fast than slow again
+        assert np.abs(np.diff(v[rows])).max() < .35
+    first = lambda p: np.argmax(np.cumsum(pace(p)[:100]) > .5 * pace(p)[:100].sum())  # noqa: E731
+    assert first(elbow) < first(hand) - 3  # half of the shoulder's way is done well before half of the hand's
+    assert np.allclose(hand[t > 1.62][0], up, atol=2e-3)

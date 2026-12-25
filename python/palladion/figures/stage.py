@@ -31,7 +31,7 @@ from palladion.three_d.coloring import SpaceHandle, surface_look
 from palladion.three_d.images import ImagePaint
 from palladion.timeline.stepped import Stepped
 
-from . import holding, record
+from . import holding, lamps, record
 from . import turns as T
 from .figure import OVERLAP, WITHIN, Gazes, breathes, darting, darts, shifts, speaks, spoken, sways, turned, went
 from .figure import Figure as Plain
@@ -240,6 +240,19 @@ class Figure(Posable, SpaceHandle):
         """What poses may say of it: `print(girl.words())`."""
         return self.plain.words()
 
+    # -- light on it -----------------------------------------------------------------------
+    def lamp(self, view, illuminance: float = 5.0, *, side: float = lamps.SIDE, above: float = lamps.ABOVE, away: float | None = None, size=None, color="#ffe3c4",
+             looks_at=None, of: str = "head", casts_shadows: bool = True):
+        """A lamp placed from where its face looks, for the scene: `scene.add(girl.lamp(scene.camera))`. It stands `side`, 45 degrees, to that side of the
+        face's front on which `view` is, and `above` it, 35 degrees, in radians both, and gives the face `illuminance` lux. `view` is the camera, a
+        place or a thing, a window that the light is to come from, or "left" or "right", its own. `side=-45*P.DEGREES` is the side away from the
+        camera, `side=150*P.DEGREES` a light from behind.
+
+        The face's front is the one that it has at this line of the script, or would have as it `looks_at` a place or a thing. There the lamp stays: it
+        is a light like any other, and goes with nothing. `away` is how far it is, as far as the figure is tall unless stated, and `size` its
+        width and height, or one number for both: larger is softer. `of`: another part of it whose front counts."""
+        return lamps.lamp(self._itself, view, illuminance, side, above, away, size, color, looks_at, of, casts_shadows)
+
     # -- where it is -----------------------------------------------------------------------
     def _points(self):
         return np.concatenate([s.mesh[0].reshape(-1, 3) for s in self._drawn])
@@ -398,7 +411,7 @@ class Figure(Posable, SpaceHandle):
         for t, says in plain.items():
             if ("gaze", "at") in says:
                 seen.append((float(t), says.pop(("gaze", "at"))))
-        through = lambda keys: F.ways(keys, start, within=within, overlap=overlap, push=push, begins=begins)  # noqa: E731
+        through = lambda keys: F.ways(keys, start, within=within, overlap=overlap, push=push, begins=begins, place=self._place_here)  # noqa: E731
         steps = self._through_hands(plain, takes, start, through, overlap, when) if takes or self._in_hands(start, when) else {}
         ways = through({t: Pose(says, c) for t, says in plain.items()}) | steps
         if not seen and not blinks:
@@ -625,6 +638,13 @@ class Figure(Posable, SpaceHandle):
                 values |= {(n, (*w, i)): x for i, x in enumerate(_along(A.T, [values.get((n, (*w, i)), 0.0) for i in range(3)]))}
         return values, over
 
+    def _place_here(self, goal: Goal):
+        """Where a goal is at this line of the script, in the figure's own space."""
+        if isinstance(goal.at, str):
+            return self.plain._place_now(goal)
+        A, b = self._stands_at()
+        return np.linalg.solve(A, np.asarray(self._goal_now(goal, {}), float) - b)
+
     def _goal_now(self, goal: Goal, lies: dict):
         """Where a goal in the scene is at this line of the script, for the hand that is on it or for a look."""
         of = holding.held(goal.at.of) if isinstance(goal.at, Follows) and hasattr(goal.at.of, "get_center") else None
@@ -658,11 +678,15 @@ class Figure(Posable, SpaceHandle):
         return A @ self._bone_now(name, still)[0, :3, 3] + b
 
     def _bone_now(self, name: str, still=False) -> np.ndarray:
+        bone, M = self._goes_with(name)
+        return self._state_now(still).matrix(bone) @ M
+
+    def _state_now(self, still=False):
+        """How its rig stands at this line of the script, unrest and breath apart."""
         values = {c: v for c, v in self._starts([]).items() if c[0] != "holds" and not (still and c[0] == "gaze")}
         _looks_ahead(values)
         values, _ = self._numbered(values)
-        bone, M = self._goes_with(name)
-        return self.plain.rig(self.plain.said(values, 1, looks=not still, goes=still is not True), 1).matrix(bone) @ M
+        return self.plain.rig(self.plain.said(values, 1, looks=not still, goes=still is not True), 1)
 
     def _lies_now(self) -> np.ndarray:
         """And of what hangs from it (`_swung`), as if it had hung there for long."""
