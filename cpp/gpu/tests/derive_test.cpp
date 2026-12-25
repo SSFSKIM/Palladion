@@ -421,6 +421,18 @@ TEST(Shape, EqualExactlyWhenTheDerivationsInputsAre) {
     EXPECT_GT(unequal, 1000u);
 }
 
+// What a Build pass reads of pinned ranges: a build's vertices and indices, and on Vulkan the lists that a cluster command
+// reads as an indirect command's arguments.
+TEST(Lowering, ABuildsPinsAreReadAsListsToo) {
+    using namespace detail;
+    Builder b;
+    b.build({{b.structure(), W, kStageStructure}, {b.scratch(), W, kStageStructure}}, kPassBuildPinned);
+    const PassGraph g = b.build();
+    EXPECT_EQ(derived(g, Api::Vulkan).passes[0].upload,
+              (Dep{kStageCopy, kAccCopyWrite, kStageStructure | kStageIndirect, kAccShaderRead | kAccIndirectRead}));
+    EXPECT_EQ(derived(g, Api::Metal).passes[0].upload, (Dep{kStageCopy, kAccCopyWrite, kStageStructure, kAccShaderRead}));
+}
+
 // The upload dependency of a range allocated ResidentUsage::Index reaches the index fetch, and only its: without the
 // mark the dependency is, on both APIs and in both modes, what it was before the usage existed (written out here), and
 // the Oracle's full dependency is the same either way. Under Mutation::Upload there is none either way.

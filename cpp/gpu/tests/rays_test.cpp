@@ -491,6 +491,147 @@ TEST(Clusters, RaysReadTheSlotsOfTheClustersToo) {
     EXPECT_NE(r->refusal().find("which names clusters in slot 1: pass 6 wrote that slot since"), std::string::npos) << r->refusal();
 }
 
+// Which clusters structures of one slot are over: two of them, A and B, and the slots that their clusters lie in. A pass
+// builds in the first use with the second as scratch and the third to tell it, over what the rest hold.
+struct TwoOver {
+    Fixture& f;
+    std::shared_ptr<Frame> frame = f.admit();
+    ClusterSizes z = f.d().clusterSizes(kUnder);
+    uint64_t each = (z.each + 255) / 256 * 256, of = 256;
+    StructureSizes top = f.d().structureSizes(kTop);
+    using Step = std::function<void(PassEncoder*)>;
+    struct Graph {
+        TwoOver& w;
+        Builder g;
+        uint32_t both = g.structure(2 * w.each, 700), first = g.structure(w.of, 701), second, lists = g.scratch(1024);
+        std::vector<Step> steps{{}};
+        explicit Graph(TwoOver& w, bool two = true, bool carried = false) : w(w), second(two ? g.structure(w.of, 702) : first) {
+            for (uint32_t s : {both, first, second}) g.slot(s).kept = true, g.slot(s).carried = carried;
+            g.compute({{lists, W, kStageCompute}});
+        }
+        uint32_t scratch() { return g.scratch(std::max(w.z.scratch, w.top.build)); }
+        void fill(uint32_t s) { g.build({{s, W, kStageStructure}, {scratch(), W, kStageStructure}}), steps.push_back({}); }
+        // Each structure by its place, over the clusters in the use `over`: 3 the first given slot, 4 the other. A call each.
+        void build(std::vector<std::pair<uint32_t, uint32_t>> what, uint32_t a, uint32_t b = ~0u, Access how = W) {
+            const uint32_t told = kStageStructure | kStageIndirect, x = scratch();
+            if (b == ~0u) g.build({{both, how, kStageStructure}, {x, W, kStageStructure}, {lists, R, told}, {a, R, kStageStructure}});
+            else g.build({{both, how, kStageStructure}, {x, W, kStageStructure}, {lists, R, told}, {a, R, kStageStructure}, {b, R, kStageStructure}});
+            steps.push_back([this, what](PassEncoder* e) {
+                for (const auto& [at, over] : what) {
+                    const StructurePlace into[1] = {{0, at * w.each, w.each, true}}, from[1] = {{over, 0, w.of, true}};
+                    ClusterBuild one[1];
+                    one[0].desc = &kUnder, one[0].records = BuildSource::slot(2), one[0].places = BuildSource::slot(2, 256);
+                    one[0].into = into, one[0].from = from, one[0].scratch = 1;
+                    e->buildClusters(one);
+                }
+            });
+        }
+        // A structure over both, and rays that ask it with these clusters' slots beside.
+        void ask(std::vector<uint32_t> clusters) {
+            const uint32_t set = g.structure(w.top.structure);
+            g.build({{set, W, kStageStructure}, {both, R, kStageStructure}, {scratch(), W, kStageStructure}, {g.recorded(4 * w.f.d().facts().rays.instanceBytes), R, kStageStructure}});
+            steps.push_back([this](PassEncoder* e) {
+                Instance in[2];
+                for (uint32_t k : {0u, 1u}) in[k].structure = {1, k * w.each, w.each, true};
+                e->buildTop({&kTop, 0, 2, 0, 3, 0, in, 0, {}});
+            });
+            const uint32_t out = g.scratch();
+            if (clusters.size() == 2) g.compute({{set, R, kStageCompute}, {both, R, kStageCompute}, {clusters[0], R, kStageCompute}, {clusters[1], R, kStageCompute}, {out, W, kStageCompute}});
+            else g.compute({{set, R, kStageCompute}, {both, R, kStageCompute}, {clusters[0], R, kStageCompute}, {out, W, kStageCompute}});
+            steps.push_back({});
+        }
+        std::string run() {
+            const PassGraph graph = g.build();
+            for (const SlotDecl& s : graph.slots)
+                if (s.memory == Memory::Stream && !s.recorded) w.frame->stream(s.key, s.bytes);
+            auto r = w.f.d().record(w.frame, graph);
+            EXPECT_EQ(r->state(), RecordingState::Recording) << r->refusal();
+            each_(*r, graph);
+            w.f.submit(r);
+            return r->refusal();
+        }
+        void each_(Recording& r, const PassGraph& graph) {
+            gpu::each(r, graph, [&](PassEncoder* e, uint32_t p) { if (steps[p]) steps[p](e); });
+        }
+    };
+};
+constexpr char kLeftOut[] = "the pass does not Read them";
+
+TEST(Clusters, EveryCallOfAPassIsRemembered) {
+    for (const bool all : {true, false}) {
+        Fixture f;
+        TwoOver w{f};
+        TwoOver::Graph g(w);
+        g.fill(g.first), g.fill(g.second);
+        g.build({{0, 3}, {1, 4}}, g.first, g.second);
+        if (all) g.ask({g.first, g.second});
+        else g.ask({g.second});
+        const std::string said = g.run();
+        if (all) EXPECT_EQ(said, "");
+        else EXPECT_NE(said.find(kLeftOut), std::string::npos) << said;
+        w.frame.reset();
+    }
+}
+
+TEST(Clusters, WhatWasBuiltAgainIsJudgedByItsLastBuild) {
+    for (const bool again : {true, false}) {
+        Fixture f;
+        TwoOver w{f};
+        TwoOver::Graph g(w, false);
+        g.fill(g.first);
+        g.build({{0, 3}, {1, 3}}, g.first);
+        g.ask({g.first});
+        g.fill(g.first);
+        // One of the two alone leaves the other over clusters that are gone.
+        if (again) g.build({{0, 3}, {1, 3}}, g.first);
+        else g.build({{0, 3}}, g.first, ~0u, RW);
+        g.ask({g.first});
+        const std::string said = g.run();
+        if (again) EXPECT_EQ(said, "");
+        else EXPECT_NE(said.find("wrote that slot since"), std::string::npos) << said;
+        w.frame.reset();
+    }
+    // Over others now: those that it was over are nothing to it.
+    Fixture f;
+    TwoOver w{f};
+    TwoOver::Graph g(w);
+    g.fill(g.first), g.fill(g.second);
+    g.build({{0, 3}, {1, 3}}, g.first);
+    g.build({{0, 3}, {1, 3}}, g.second);
+    g.ask({g.second});
+    EXPECT_EQ(g.run(), "");
+    w.frame.reset();
+}
+
+// A graph that builds one structure of a kept slot anew leaves the other, whose clusters are asked for as before: by its own
+// passes and by the graphs after it.
+TEST(Clusters, AStructureLeftInAKeptSlotKeepsItsClusters) {
+    for (const bool all : {true, false})
+        for (const bool later : {true, false}) {
+            Fixture f;
+            TwoOver w{f};
+            {
+                TwoOver::Graph g(w);
+                g.fill(g.first), g.fill(g.second);
+                g.build({{0, 3}, {1, 4}}, g.first, g.second);
+                ASSERT_EQ(g.run(), "");
+            }
+            std::string said;
+            for (const bool last : {false, true}) {
+                if (last && !later) break;
+                TwoOver::Graph g(w, true, true);
+                g.build({{0, 3}}, g.first, ~0u, RW);
+                if (all || last != later) g.ask({g.first, g.second});
+                else g.ask({g.first});
+                said = g.run();
+                if (last != later) ASSERT_EQ(said, "");
+            }
+            if (all) EXPECT_EQ(said, "");
+            else EXPECT_NE(said.find(kLeftOut), std::string::npos) << said;
+            w.frame.reset();
+        }
+}
+
 // Kept structures over kept clusters, asked by a later graph, and a product's.
 TEST(Clusters, AProductsStructureIsOverProductsOnly) {
     Fixture f;

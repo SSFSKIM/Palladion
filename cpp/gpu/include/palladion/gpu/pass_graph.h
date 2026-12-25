@@ -264,7 +264,8 @@ Hash128 shapeOf(const PassGraph&);
 //     other use has a stage bit. A Timestamp pass has no use. No use names kStageIndex (its slot source is not built),
 //     and only a Render pass is flagged kPassIndexPinned.
 //     kStageStructure appears in Build passes only, and only a Build pass is flagged kPassBuildPinned. A Build pass's
-//     use is at kStageStructure, or a Write of a byte slot at kStageCopy (compacted sizes). A Structure slot is used in
+//     use is at kStageStructure, a Read of a byte slot at kStageStructure | kStageIndirect (what tells a cluster command what
+//     to make), or a Write of a byte slot at kStageCopy (compacted sizes). A Structure slot is used in
 //     a Build pass, or as a Read at kStageCompute alone.
 //  9. A pass flagged kPassNoAddress has no use of a Bytes slot.
 // 10. A texture slot whose usage has kTexTransient is frame-local, neither kept nor carried, and used by exactly one

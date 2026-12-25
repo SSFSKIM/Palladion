@@ -1237,7 +1237,8 @@ bool VkBackend::init(const DeviceOptions& opt, std::string* error) {
         F.rays.setTransforms = true;
         if (clusters)
             F.rays.clusters = {.enabled = true, .maxTriangles = pCluster.maxTrianglesPerCluster, .maxVertices = pCluster.maxVerticesPerCluster,
-                               .maxGeometry = pCluster.maxClusterGeometryIndex, .templateAlign = pCluster.clusterTemplateByteAlignment, .clusterAlign = pCluster.clusterByteAlignment,
+                               .maxGeometry = std::max(pCluster.maxClusterGeometryIndex, 1u) - 1,  // an index is below it
+                               .templateAlign = pCluster.clusterTemplateByteAlignment, .clusterAlign = pCluster.clusterByteAlignment,
                                .bottomAlign = std::max(F.rays.structureAlign, pCluster.clusterBottomLevelByteAlignment),
                                .scratchAlign = pCluster.clusterScratchByteAlignment};
     }

@@ -381,6 +381,9 @@ inline void Harness::passOps(std::vector<sc::Command>& out, const detail::Segmen
     if (ran && (pd.flags & kPassBuildPinned))  // a build's vertices, indices and transforms
         for (uint64_t range : pinned)
             if (chance(40)) op(reads, resource(range, 0), kStageStructure, false, 0, passId);
+    if (ran && (pd.flags & kPassBuildPinned) && cfg_.api == sc::Api::Vulkan)  // and the lists of a cluster command
+        for (uint64_t range : pinned)
+            if (chance(40)) op(reads, resource(range, 0), kStageIndirect, false, 0, passId);
     out.insert(out.end(), reads.begin(), reads.end());
     out.insert(out.end(), writes.begin(), writes.end());
     fill_ = false;

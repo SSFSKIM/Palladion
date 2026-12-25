@@ -1774,7 +1774,9 @@ struct IndexSource {
 //  - vertices, indices and transforms: a Read of a byte slot (none in Readback memory or an encoder's surface), or the pass is flagged kPassBuildPinned and names pins;
 //  - instance records: a Read of a Stream slot written as it is recorded (SlotDecl::recorded), which buildTop fills, or
 //    of any slot that passes of the graph filled (InstanceRecord);
-//  - compacted sizes: a Write of a byte slot at kStageCopy; every other use is at kStageStructure.
+//  - compacted sizes: a Write of a byte slot at kStageCopy;
+//  - what tells a cluster command what to make ("Clusters", below): a Read at kStageStructure | kStageIndirect. Every other
+//    use is at kStageStructure.
 // A Compute pass that asks rays Reads the top-level structure's slot at kStageCompute and, beside it, every slot that
 // holds a bottom-level structure the top-level one names: the query reads those too, and nothing but the declaration
 // orders it or keeps their memory. The layer refuses a segment one of whose passes leaves one out, by both names.
@@ -1940,6 +1942,8 @@ struct TopBuild {
 //  - scratch, and sizes: a Write of a byte slot at kStageStructure, sizes in Scratch or Readback memory or a product's.
 // Structures over clusters are named, kept and asked as others are (StructurePlace::clusters), and hold the addresses of
 // their clusters: a pass that asks rays Reads the slots of those too, where they lie in another than the structure's own.
+// Those are of what was built last in a place (ClusterBuild::into): a call of ClusterWork::Bottom counts as building all of
+// each place it names anew, so where it leaves a structure standing it names the others' places alone.
 //
 // Two traps, both silent. A point whose place is not a number empties every structure over its cluster: a cluster's
 // triangles may name only points that have a place (points that none names may be anything). And templates made without the

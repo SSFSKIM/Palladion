@@ -164,7 +164,11 @@ std::shared_ptr<const Derivation> derive(const PassGraph& g, Api api) {
                 }
             }
             ps.firstSeed = uint32_t(d.seeds.size());
-            if (pd.flags & kPassBuildPinned) ps.upload = {kStageCopy, kAccCopyWrite, kStageStructure, kAccShaderRead};
+            if (pd.flags & kPassBuildPinned) {
+                ps.upload = {kStageCopy, kAccCopyWrite, kStageStructure, kAccShaderRead};
+                // The lists that a cluster command reads, which only Vulkan has.
+                if (api == Api::Vulkan) ps.upload.dstStages |= kStageIndirect, ps.upload.dstAccess |= kAccIndirectRead;
+            }
             for (uint32_t i = pd.firstUse; i < pd.firstUse + pd.useCount; ++i) {
                 const UseDecl& u = g.uses[i];
                 SlotFacts& f = d.slots[u.slot];

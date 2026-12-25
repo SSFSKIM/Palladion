@@ -1205,8 +1205,26 @@ struct StructureContents {
     };
     mutable LeafMutex m;
     std::map<uint32_t, std::vector<Named>> tops;
-    // Of structures over clusters: by the pass that built them, the slots that their clusters lie in, but for this one.
-    std::map<uint32_t, std::vector<Named>> clusters;
+    // Of structures over clusters: the slots that the clusters of those in one place of this slot lie in, but for this one.
+    struct Over {
+        int32_t pass = -1;  // that built them. -1: a graph before, which this one took the slot over from
+        uint64_t offset = 0, bytes = 0;
+        std::vector<Named> of;
+    };
+    std::vector<Over> clusters;
+    bool begun = false;  // `clusters` has those that the slot held before the graph
+    // Those that hold at `pass`, by the pass that built them: of one place, what was built there last.
+    std::vector<Over> overAt(int32_t pass) const {
+        std::vector<Over> out;
+        for (const Over& a : clusters)
+            if (a.pass < pass && !a.of.empty() &&
+                std::ranges::none_of(clusters, [&](const Over& b) {
+                    return b.pass > a.pass && b.pass < pass && b.offset <= a.offset && a.offset + a.bytes <= b.offset + b.bytes;
+                }))
+                out.push_back(a);
+        std::ranges::stable_sort(out, {}, &Over::pass);
+        return out;
+    }
 };
 
 struct Kept {
@@ -6117,29 +6135,31 @@ void PassImpl::buildClusters(std::span<const ClusterBuild> builds) {
         if (written[i][0] == written[i - 1][0] && written[i][1] < written[i - 1][2])
             why = "two places, scratches or lists of sizes of the call overlap, and nothing orders its builds";
     // Whose clusters are in another slot than the structure over them: who asks rays of it reads that one too.
-    std::map<uint32_t, std::vector<StructureContents::Named>> beside;
+    std::vector<std::pair<uint32_t, StructureContents::Over>> beside;
     for (const ClusterBuild& b : builds) {
         if (!why.empty()) break;
         if (b.desc->work != ClusterWork::Bottom || b.sizes) continue;
-        for (const StructurePlace& to : b.into)
+        for (const StructurePlace& to : b.into) {
+            const uint32_t t = slotOf(to.use);
+            auto& list = beside.emplace_back(t, StructureContents::Over{int32_t(pass), to.offset, to.bytes, {}}).second.of;
             for (const StructurePlace& of : b.from) {
-                const uint32_t s = slotOf(of.use), t = slotOf(to.use);
+                const uint32_t s = slotOf(of.use);
                 if (s == t) continue;
                 const SlotBind& sb = r.slots[s];
                 const std::string label = sb.product ? "product '" + sb.product->label_ + "'" : "slot " + r.slotName(s);
                 if (g.slots[t].own == Ownership::SharedDerived && !sb.product)
                     why = "a product's structure is over clusters in " + label + ", which is the frame's own and goes with it";
-                auto& list = beside[t];
                 if (std::ranges::any_of(list, [&](const auto& n) { return n.slot == s; })) continue;
                 const int32_t last = r.derived->slots[s].lastWritePass;
                 list.push_back({s, sb.built ? sb.built : sb.held, label, last > int32_t(pass) ? r.passName(uint32_t(last)) : ""});
             }
+        }
     }
     if (!why.empty()) return refuseBuild("buildClusters", why);
-    for (auto& [t, list] : beside) {
+    for (auto& [t, over] : beside) {
         StructureContents& c = *r.slots[t].built;
         TimedLock<LeafMutex> l(c.m);
-        c.clusters[pass] = std::move(list);
+        c.clusters.push_back(std::move(over));
     }
     if (out.empty() || !list->nat) return;
     (void)takeRefusal();
@@ -6198,12 +6218,17 @@ std::string RecordingImpl::unnamedStructure(uint32_t p) const {
                         return who + ": pass " + passName(w) + " wrote that slot since, so it is to be built again";
             if (!contents) continue;
             const bool own = slots[s].built == contents;  // built by this graph
-            TimedLock<LeafMutex> l(contents->m);
-            for (const auto& [at, list] : contents->clusters)
-                if (!own || at < p)
-                    for (const StructureContents::Named& c : list)
-                        if (std::ranges::none_of(asked, [&](const Asked& x) { return x.n.slot == c.slot && x.n.contents.lock() == c.contents.lock(); }))
-                            asked.push_back({c, own, own ? at + 1 : 0, "clusters"});
+            std::vector<StructureContents::Over> over;
+            {
+                TimedLock<LeafMutex> l(contents->m);
+                over = contents->overAt(own ? int32_t(p) : INT32_MAX);
+            }
+            for (const StructureContents::Over& o : over) {
+                const bool its = own && o.pass >= 0;
+                for (const StructureContents::Named& c : o.of)
+                    if (std::ranges::none_of(asked, [&](const Asked& x) { return x.here == its && x.n.slot == c.slot && x.n.contents.lock() == c.contents.lock(); }))
+                        asked.push_back({c, its, its ? uint32_t(o.pass) + 1 : 0, "clusters"});
+            }
         }
     }
     return {};
@@ -8413,9 +8438,21 @@ Serial DeviceImpl::submit(std::span<const SegmentRef> refs) {
                         !r->headerWritten(h.pass, h.slot, h.offset))
                         why = r->headerUnwritten(h);
             }
-            if (r->hasStructures && why.empty())
+            if (r->hasStructures && why.empty()) {
+                // What this graph leaves standing in a slot that it took over. Every graph before it has been submitted.
+                for (SlotBind& sb : r->slots)
+                    if (sb.built && sb.held && !std::exchange(sb.built->begun, true)) {
+                        std::vector<StructureContents::Over> before;
+                        {
+                            TimedLock<LeafMutex> cl(sb.held->m);
+                            before = sb.held->overAt(INT32_MAX);
+                        }
+                        TimedLock<LeafMutex> cl(sb.built->m);
+                        for (StructureContents::Over& o : before) o.pass = -1, sb.built->clusters.push_back(std::move(o));
+                    }
                 for (uint32_t p = 0; p < g.passes.size() && why.empty(); ++p)
                     if (r->derived->segmentOfList[r->derived->listOfPass[p]] == ref.segment) why = r->unnamedStructure(p);
+            }
             for (uint32_t s = 0; s < g.slots.size() && why.empty(); ++s) {
                 const SlotFacts& f = r->derived->slots[s];
                 if (!std::binary_search(f.segments.begin(), f.segments.end(), ref.segment)) continue;
