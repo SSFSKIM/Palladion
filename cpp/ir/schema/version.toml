@@ -56,4 +56,4 @@
 # (number at the merge) a lamp at a place: LightKind.Ball with LampRadius, ConeAngle and ConeSoftness, and Light.stands_in; in a
 #     snapshot LampValue's at, radius, angle and softness, and Lamp.stands_in.
 version = 60
-fingerprint = "5c01e6f5ed8507844ad946f8977fdbe1ae0b0fc6f400638c99f79791aa0c311d"
+fingerprint = "7b378e1ad576fe98cde692e48eb48965548d5b12e21c5aed427e67ae6de2e911"
