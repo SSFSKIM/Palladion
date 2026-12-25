@@ -423,7 +423,8 @@ unsigned clock_now() {
 // the forms before one set its clock. The middle of the second half of each.
 void steady(Shape& s, std::vector<Form> forms, float rest, float amount, double seconds) {
   for (Form& f : forms) prepare(s, f, rest);
-  place(forms); reference(s, forms[0], amount, nullptr);
+  place(forms); reference(s, forms[0], amount, nullptr);  // the first must not be of clusters: its hits name triangles by themselves
+  while (now() < g_warm) for (const Form& f : forms) frame(s, f, amount);
   std::printf("  %-44s %8s at MHz | %8s %8s %8s %8s %8s at MHz\n", "steady, ms", "make", asks[0], asks[1], asks[2], asks[3], "together");
   for (const Form& f : forms) {
     std::vector<double> v[2][5]; double mhz[2] = {}; int seen[2] = {};
@@ -501,6 +502,7 @@ int main(int argc, char** argv) {
   Form r24c = r24; r24c.name = "... from a compacted rest", r24c.flags |= kCompact, r24c.compacted = true;
   Form r24p = r24; r24p.name = "... in place", r24p.in_place = true;
   Form cb{"clusters built", ClusterBuild, kBuild}; cb.cluster = kBuild;
+  Form cbs = cb; cbs.name = "clusters built, shared points", cbs.shared = true;
   Form ct{"clusters from templates, gathered corners", Instantiate, kBuild}; ct.cluster = kBuild, ct.templ = kTrace;
   Form cs = ct; cs.name = "clusters from templates, shared points", cs.shared = true;
   Form cs12 = cs; cs12.name = "... shared, points of 12 bytes", cs12.stride = 12;
@@ -537,9 +539,22 @@ int main(int argc, char** argv) {
       Shape s = shape(0, storm.nx, storm.ny, Tiles, 8, 4); study(s, {fresh, r24, cs}, 0, {1.5f}, 10); g_beside = 0;
     }
     if (a == "holes") { g_holes = true; Shape s = shape(0, storm.nx, storm.ny, Tiles, 8, 4); study(s, {fresh, quick, ct, cs, co}, 0, {1.5f}, 10, "look-holes.pgm"); g_holes = false; }
+    if (a == "holes-by-index") {  // the points stay as they are; a triangle that names one without a place names one point three times
+      g_holes = true; Shape s = shape(0, storm.nx, storm.ny, Tiles, 8, 4); begin(), pose(s, 1.5f, false, true), barrier(), end();
+      std::vector<float> at(6ull * s.NP); std::memcpy(at.data(), s.points24.p, 24ull * s.NP); const auto placed = [&](U v) { return at[6ull * v] == at[6ull * v]; };
+      U* t = (U*)s.shared.p; std::vector<U> tri(t, t + 3ull * s.most() * s.NC); U any = 0, dropped = 0, empty = 0; while (!placed(any)) ++any;
+      for (U k = 0; k < s.NC; ++k) {
+        U* of = &tri[3ull * s.most() * k]; U keep = ~0u; for (U i = 0; i < 3 * s.most() && keep == ~0u; ++i) if (placed(of[i])) keep = of[i];
+        empty += keep == ~0u; if (keep == ~0u) keep = any;
+        for (U i = 0; i < s.most(); ++i) if (U* v = of + 3 * i; !placed(v[0]) || !placed(v[1]) || !placed(v[2])) v[0] = v[1] = v[2] = keep, ++dropped;
+      }
+      std::memcpy(t, tri.data(), 4 * tri.size()); std::printf("  %u of %u triangles left out, %u clusters of %u whole\n", dropped, s.NT, empty, s.NC);
+      study(s, {fresh, cbs, cs}, 0, {1.5f}, 10); g_holes = false;
+    }
+    if (a == "steady-counts") for (Cells z : {Cells{4, 4}, Cells{8, 4}, Cells{8, 8}, Cells{16, 8}}) { Shape s = shape(0, storm.nx, storm.ny, Tiles, z.w, z.h); steady(s, {fresh, cs, cs12, cbs}, 0, 1.5f, .8); release(base); }
     if (a == "steady") {
       for (float v : seas) { Shape s = shape(0, storm.nx, storm.ny, Tiles, 8, 4); steady(s, {fresh, quick, today, r12, r24, cs, cs12}, 0, v, .8); release(base); }
-      for (Cells z : {Cells{4, 4}, Cells{8, 8}, Cells{16, 8}}) { Shape s = shape(0, storm.nx, storm.ny, Tiles, z.w, z.h); steady(s, {cs, cs12}, 0, 1.5f, .8); release(base); }
+      for (Cells z : {Cells{4, 4}, Cells{8, 8}, Cells{16, 8}}) { Shape s = shape(0, storm.nx, storm.ny, Tiles, z.w, z.h); steady(s, {fresh, cs, cs12}, 0, 1.5f, .8); release(base); }
       struct Bent { U kind; float rest, amount; }; for (Bent b : {Bent{1, 0, 1}, Bent{2, 0, 1}, Bent{2, 1, .75f}, Bent{2, 1, .5f}, Bent{3, 0, .1f}, Bent{3, 0, .25f}, Bent{3, 0, .5f}, Bent{3, 0, 1}}) { Shape s = shape(b.kind, storm.nx, storm.ny, Tiles, 8, 4); std::printf("  at rest at %.0f:\n", b.rest); steady(s, {fresh, r24, cs}, b.rest, b.amount, .8); release(base); }
     }
     if (a == "sizes") for (Size z : {quarter, one, eight}) { Shape s = shape(0, z.nx, z.ny, Tiles, 8, 4); study(s, {fresh, quick, today, r24, cs}, 0, {1.5f}, 15); raster(s, 1.5f, 15); release(base); }
