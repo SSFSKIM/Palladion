@@ -47,8 +47,9 @@ _NONE = 0xFFFFFFFF  # GeneratedClip.first and last without a picture
 
 
 class ClipMedia(NamedTuple):
-    """What a clip's file is (package.fbs `ClipFile`): its evenly spaced frames, their rate and
-    size, and its colour as H.273 code points, never 2 (unspecified)."""
+    """What a clip's file is (package.fbs `ClipFile`): its frames, their rate and size as they lie in the file, and its
+    colour as H.273 code points, never 2 (unspecified). `turned`: the quarter turns clockwise after which its picture is
+    upright; `uneven`: its frames have times of their own, and these are the nearest at `rate`."""
     frames: int
     rate: Fraction
     width: int
@@ -59,6 +60,8 @@ class ClipMedia(NamedTuple):
     chroma_location: int = 0
     full_range: bool = False
     sound: bool = False
+    turned: int = 0
+    uneven: bool = False
 
 
 class Blob(NamedTuple):
@@ -2019,6 +2022,8 @@ class _Emitter:
             fb.ClipFileAddChromaLocation(b, media.chroma_location)
             fb.ClipFileAddFullRange(b, media.full_range)
             fb.ClipFileAddSound(b, media.sound)
+            fb.ClipFileAddTurned(b, media.turned)
+            fb.ClipFileAddUneven(b, media.uneven)
         return fb.ClipFileEnd(b)
 
     def _blob_table(self) -> dict[bytes, tuple[int, str]]:

@@ -343,10 +343,10 @@ def _extend(spec: dict, extra: dict) -> None:
     spec.update(extra)
 
 
-# C6's `media.colour` names (its own for what it measured, ffprobe's otherwise) as H.273 code points. HDR transfers are
-# left out: nothing here shows them.
+# C6's `media.colour` names (its own for what it measured, ffprobe's otherwise) as H.273 code points.
 _PRIMARIES = {"bt709": 1, "bt470bg": 5, "smpte170m": 6, "smpte240m": 7, "bt2020": 9, "smpte432": 12}
-_TRANSFER = {"bt709": 1, "smpte170m": 6, "srgb": 13, "iec61966-2-1": 13, "bt2020-10": 14, "bt2020-12": 15}
+_TRANSFER = {"bt709": 1, "smpte170m": 6, "srgb": 13, "iec61966-2-1": 13, "bt2020-10": 14, "bt2020-12": 15,
+             "smpte2084": 16, "arib-std-b67": 18}
 _MATRIX = {"bt709": 1, "bt470bg": 5, "bt601": 6, "smpte170m": 6, "bt2020": 9, "bt2020nc": 9}
 _CHROMA = {"left": 0, "center": 1, "topleft": 2}
 
@@ -356,7 +356,7 @@ def clip_media(media: dict) -> ClipMedia:
     with the reason, for a file the engine cannot decode as it stands."""
     from palladion_materializer.ingest import UNTAGGED_COLOUR
 
-    if media.get("irregular"):
+    if media.get("irregular") and "shown" not in media:  # an author's own is read as it is (`video_files.py`)
         raise ValueError(f"the file has {', '.join(media['irregular'])}")
     stated = media.get("colour", {})
     colour = {**UNTAGGED_COLOUR, **({"chroma_location": "left"} if stated.get("tagged") else {}),

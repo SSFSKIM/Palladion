@@ -173,8 +173,10 @@ TEST_F(Clip, WhatCannotBeReadIsNamed) {
                                                      "testsrc2=s=64x48:r=30,select='not(between(n,5,8))'", "-frames:v", "20",
                                                      "-fps_mode", "passthrough", (dir / "gap.mkv").string()});
     ASSERT_EQ(gap.status, 0) << gap.err;
-    EXPECT_FALSE(openClip((dir / "gap.mkv").string(), &error));
-    EXPECT_NE(error.find("not evenly spaced"), std::string::npos) << error;
+    const auto uneven = openClip((dir / "gap.mkv").string(), &error);
+    ASSERT_TRUE(uneven) << error;
+    EXPECT_FALSE(uneven->even);
+    EXPECT_NEAR(uneven->times[5] - uneven->times[4], 5 / 30.0, 2e-3);  // Matroska's clock is a thousandth's
     const auto made = [&](const std::string& name, std::vector<std::string> before, std::vector<std::string> after) {
         std::vector<std::string> args = {"-hide_banner", "-loglevel", "error"};
         args.insert(args.end(), before.begin(), before.end());
@@ -185,12 +187,14 @@ TEST_F(Clip, WhatCannotBeReadIsNamed) {
         EXPECT_EQ(r.status, 0) << r.err;
         return (dir / name).string();
     };
-    EXPECT_FALSE(openClip(made("turned.mp4", {"-display_rotation", "90"}, {"-c", "copy"}), &error));
-    EXPECT_NE(error.find("shown turned by"), std::string::npos) << error;
-    EXPECT_FALSE(openClip(made("wide.mkv", {}, {"-vf", "setsar=4/3", "-c:v", "ffv1"}), &error));
-    EXPECT_NE(error.find("not square (4:3)"), std::string::npos) << error;
-    EXPECT_FALSE(openClip(made("hdr.mkv", {}, {"-vf", "setparams=color_trc=smpte2084", "-c:v", "ffv1"}), &error));
-    EXPECT_NE(error.find("it is HDR (smpte2084)"), std::string::npos) << error;
+    EXPECT_FALSE(openClip(made("leaning.mp4", {"-display_rotation", "45"}, {"-c", "copy"}), &error));
+    EXPECT_NE(error.find("whole quarters are read"), std::string::npos) << error;
+    for (const auto& [degrees, quarters] : {std::pair("90", 3), {"-90", 1}, {"180", 2}, {"0", 0}}) {
+        const auto turned = openClip(made("turned.mp4", {"-display_rotation", degrees}, {"-y", "-c", "copy"}), &error);
+        ASSERT_TRUE(turned) << error;
+        EXPECT_EQ(turned->turned, quarters) << degrees;
+        EXPECT_TRUE(turned->even);
+    }
     std::optional<ClipFile> c = openClip(make("short.mkv", 40, kFfv1), &error);
     ASSERT_TRUE(c) << error;
     c->frames = 60;

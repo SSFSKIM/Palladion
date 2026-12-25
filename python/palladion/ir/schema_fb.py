@@ -10038,8 +10038,8 @@ def NarrationClipEnd(builder):
 # One clip file as it is decoded (C7 D10): what the lock entry's `media` measured, so that a render
 # node, which has the package and its blobs alone, reads its pixels rightly. The colour is H.273 code
 # points, resolved before the package: a file without tags has what was measured in their place, so 2
-# (unspecified) is refused. Its frames are evenly spaced, unrotated, of square pixels; a file that is
-# not is refused where it is bound.
+# (unspecified) is refused. A generated clip's frames are evenly spaced, upright and of square pixels; a file that is
+# not is refused where it is bound. An author's own file (Footage.file) may be `turned` and `uneven`, as a phone's is.
 class ClipFile(object):
     __slots__ = ['_tab']
 
@@ -10142,8 +10142,22 @@ class ClipFile(object):
             return bool(self._tab.Get(flatbuffers.number_types.BoolFlags, o + self._tab.Pos))
         return False
 
+    # ClipFile
+    def Turned(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(26))
+        if o != 0:
+            return self._tab.Get(flatbuffers.number_types.Uint8Flags, o + self._tab.Pos)
+        return 0
+
+    # ClipFile
+    def Uneven(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(28))
+        if o != 0:
+            return bool(self._tab.Get(flatbuffers.number_types.BoolFlags, o + self._tab.Pos))
+        return False
+
 def ClipFileStart(builder):
-    builder.StartObject(11)
+    builder.StartObject(13)
 
 def ClipFileAddBlob(builder, blob):
     builder.PrependUint32Slot(0, blob, 0)
@@ -10177,6 +10191,12 @@ def ClipFileAddFullRange(builder, fullRange):
 
 def ClipFileAddSound(builder, sound):
     builder.PrependBoolSlot(10, sound, 0)
+
+def ClipFileAddTurned(builder, turned):
+    builder.PrependUint8Slot(11, turned, 0)
+
+def ClipFileAddUneven(builder, uneven):
+    builder.PrependBoolSlot(12, uneven, 0)
 
 def ClipFileEnd(builder):
     return builder.EndObject()
