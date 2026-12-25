@@ -128,15 +128,15 @@ std::vector<Step> make(Form form) {
   } else {
     const Uses from{{Table, Read}, {KeyViews, Read}, {Of::Now, Read}, {Of::Copies, Read}}, written{{Light, ReadWrite}, {OpenA, ReadWrite}, {OpenB, ReadWrite}};
     // Of the knots, before there is a product; and of what looks for itself.
-    const auto uneven = [&](const Uses& more) {
-      out.push_back({"uneven", "csUneven", Module::Take, kList, with(with(with(seen, from), {{Doubts, Read, true}, {Work, ReadWrite}}), more)});
+    const auto uneven = [&](const char* name, const Uses& more) {
+      out.push_back({name, "csUneven", Module::Take, kList, with(with(with(seen, from), {{Doubts, Read, true}, {Work, ReadWrite}}), more)});
     };
     out.push_back({"clear", "", {}, 0, {{Doubts, Write}}, gpu::PassKind::Fill});
     out.push_back({"knots", "csKnots", Module::Take, kKnots, with(with(seen, from), {{Work, Write}, {Doubts, ReadWrite}})});
-    uneven({});
+    uneven("uneven knots", {});
     out.push_back({"fill", "csFill", Module::Take, 8, with(with(seen, opens), {{Tiles, ReadWrite}, {Own, ReadWrite}, {Edge, Write}, {Light, Write}, {Work, ReadWrite}, {Table, Read}, {Doubts, Write}})});
     out.push_back({"missing", "csMissing", Module::Take, kMissing, with(with(with(seen, from), written), {{Own, Read, true}, {Tiles, ReadWrite}, {Edge, ReadWrite}, {Rest, Write}, {Work, ReadWrite}, {Doubts, ReadWrite}})});
-    uneven(with(written, {{Tiles, ReadWrite}, {Edge, ReadWrite}, {Rest, Write}}));
+    uneven("uneven", with(written, {{Tiles, ReadWrite}, {Edge, ReadWrite}, {Rest, Write}}));
     ask("ask", "csAskFresh", "csAlone", "csOwnFresh", "csAcross", "csDown", {{Scene, Read}});
   }
   settle();
