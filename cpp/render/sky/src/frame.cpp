@@ -108,12 +108,13 @@ std::uint32_t moments_of(std::uint32_t step, std::uint32_t steps, bool whole) {
 
 std::uint32_t put_boxes(const scene::FrameDescription& d, std::uint32_t step, std::span<MoverBox> box) {
   using At = scene::Around::Moving::At;
+  // Nobody knows how far copies reach: takenAt goes by what the two key views say.
   std::vector<std::array<Thing, 3>> things;
   Box all;
   for (const scene::Around::Moving& m : d.around->moving) {
     std::array<Thing, 3> t;
     const auto put = [&](std::size_t k, const At& at, const scene::Scene3& s, std::uint32_t of) {
-      if (at.draw != scene::KeyView::kNotThere && rays::Casters::blocks(s.draw(at.draw))) t[k] = thing_at(s.draw(at.draw), of, at, d.scene3->origin);
+      if (at.draw != scene::KeyView::kNotThere && !s.draw(at.draw).copied && rays::Casters::blocks(s.draw(at.draw))) t[k] = thing_at(s.draw(at.draw), of, at, d.scene3->origin);
     };
     put(0, m.now, *d.scene3, step);
     for (std::size_t k = 0; k < d.around->keys.size() && k < 2; ++k) put(k + 1, m.then[k], *d.around->keys[k].seen->scene3, 0);
@@ -144,14 +145,44 @@ std::uint32_t put_boxes(const scene::FrameDescription& d, std::uint32_t step, st
   return kBoxes;
 }
 
+namespace {
+/// Whether the draw's copies have other places in the key view: other rows, or others of their parts.
+bool elsewhere(const scene::Draw3& w, std::uint32_t step, const scene::Draw3& there) {
+  if (!w.copied) return false;
+  const auto& below = w.copied->below;
+  return w.copied->places->hash != there.copied->places->hash || w.copied->places->steps > 1 || !(below.at(below.size() == 1 ? 0 : step) == there.copied->below.at(0));
+}
+}  // namespace
+
+std::vector<CopiedIn> copied_there(const scene::FrameDescription& d, std::uint32_t step) {
+  std::vector<CopiedIn> out;
+  for (std::uint32_t k = 0; k < d.around->keys.size(); ++k) {
+    const scene::KeyView& key = d.around->keys[k];
+    d.scene3->each_draw([&](std::uint32_t i, const scene::Draw3& w) {
+      if (key.draw[i] == scene::KeyView::kNotThere) return;
+      const scene::Draw3& there = key.seen->scene3->draw(key.draw[i]);
+      if (!elsewhere(w, step, there)) return;
+      CopiedIn& c = out.emplace_back();
+      const scene::Mat4 space = seen_from(there.model.at(0), d.scene3->origin), &below = there.copied->below.at(0);
+      for (int row = 0; row < 3; ++row)
+        for (int at = 0; at < 4; ++at) c.there.space[row][at] = float(space[4 * at + row]), c.there.below[row][at] = float(below[4 * at + row]);
+      c.there.child = there.copied->child, c.there.rows = there.copied->places->rows;
+      c.key = k, c.rows = there.copied->places;
+    });
+  }
+  return out;
+}
+
 std::vector<Carried> carried(const scene::FrameDescription& d, std::uint32_t step) {
   std::vector<Carried> out;
+  std::uint32_t copies = 0;
   out.reserve(d.around->keys.size() * d.scene3->draw_count);
   for (const scene::KeyView& key : d.around->keys)
     d.scene3->each_draw([&](std::uint32_t i, const scene::Draw3& w) {
       Carried& c = out.emplace_back();
       if (key.draw[i] == scene::KeyView::kNotThere) return;
       const scene::Draw3& there = key.seen->scene3->draw(key.draw[i]);
+      if (elsewhere(w, step, there)) return void((c.there = 2, c.copied = copies++));
       const scene::Pose &a = w.model.at(w.model.size() == 1 ? 0 : step), &b = there.model.at(0);
       const float same[3][4] = {{1, 0, 0, 0}, {0, 1, 0, 0}, {0, 0, 1, 0}};
       std::memcpy(c.row, same, sizeof same);

@@ -875,10 +875,10 @@ bool lit_around(const Scene3& s) {
          std::ranges::any_of(s.runs, [](const Scene3::Placed& p) { return p.run->lit; });
 }
 
-/// Whether a place on the one is one on the other by the draws' matrices alone.
+/// Whether a place on the one is one on the other by the matrices alone: the draws', and of copies those of their rows.
 bool same_shape(const Draw3& a, const Draw3& b) {
   if (a.kind != b.kind || a.translucent != b.translucent || !a.copied != !b.copied) return false;
-  if (a.copied && (a.copied->places->hash != b.copied->places->hash || a.copied->child != b.copied->child || a.copied->below != b.copied->below)) return false;
+  if (a.copied && (a.copied->places->rows != b.copied->places->rows || a.copied->child != b.copied->child)) return false;
   if (a.kind == Draw3::Kind::Mesh) return a.mesh == b.mesh;
   const Kernel &x = a.kernel, &y = b.kernel;
   return x.kernel == y.kernel && x.outputs == y.outputs && x.params == y.params && x.u_samples == y.u_samples && x.v_samples == y.v_samples && x.domain == y.domain;
@@ -891,6 +891,7 @@ bool stands_as(const Draw3& a, const Draw3& b) {
       if (m.kind == schema::SurfaceMapKind::Cut || (d.translucent && m.alpha && m.kind == schema::SurfaceMapKind::Color)) out.emplace_back(m.image, m.to_image);
     return out;
   };
+  if (a.copied && b.copied && (a.copied->places->hash != b.copied->places->hash || a.copied->below != b.copied->below)) return false;
   return same_shape(a, b) && a.model.size() == 1 && b.model.size() == 1 && a.model.at(0) == b.model.at(0) && a.cut == b.cut && holes(a) == holes(b) &&
          (!a.translucent || a.material.base_color[3] == b.material.base_color[3]);
 }

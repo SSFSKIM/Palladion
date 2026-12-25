@@ -47,11 +47,20 @@ struct MoverBox {
 };
 struct Carried {      // a draw in a key view
     float4 row[3];    // take a point of it to where it is there, in the frame's space
-    uint there;       // 0: its light is not in that view
-    uint pad0, pad1, pad2;
+    uint there;       // 0: its light is not in that view; 2: its copies have other places there, by the CopiedThere of number
+    uint copied;      // this, which come after From
+    uint pad0, pad1;
+};
+struct CopiedThere {  // where a draw's copies stand in a key view
+    uint* which;      // which child each row shows, and where it stands: three rows of four (rows.h)
+    float* matrices;
+    float4 space[3];  // from what those lead to, to the frame's space; and from the mesh's own space to the copied child's
+    float4 below[3];
+    uint child, rows, pad0, pad1;
 };
 static const uint kPoints = 256u, kBoxes = 64u;
 static const uint kParts = 4u;  // the product is what an open surface's light is to be multiplied by, not that light
+static const uint kLoose = 16u;  // copies move, and nobody knows how far they reach
 static const uint kFront = 8u;  // the nearest see-through surfaces, which are in no key view; `now` holds what arrives at them
 static const float4 kWaits = float4(-1, 0, 0, 0), kNoLight = float4(0, 0, 0, -1);
 
@@ -365,6 +374,7 @@ float2 hidden(uint time, float3 at, float3 normal) {
     }
     return 1.0 - left;
 }
+static const float kFar = .05;
 static const float kUneven = .012;  // off the line between the two key views by so much of the half sphere, a place asks for itself
 
 groupshared uint groupSome, groupRest;
@@ -571,13 +581,46 @@ void carried(uint draw, uint triangle, inout float3 at, inout float3 flat) {
     float3 normal = flat;
     carry(row, at, flat, normal);
 }
+// The copy of one of the draws, from where it is in the frame to where its row stands in a key view.
+bool copyThere(From* of, uint copy, CopiedThere* t, out float4 row[3]) {
+    row = {};
+    const CopiedPlace a = *copyAt(of->copies, of->places.now, copy);
+    const uint number = a.word >> 2;
+    if (number >= t->rows || t->which[number] != t->child) return false;
+    const float4* m = (float4*)(t->matrices + 12u * number);
+    float3 b[4];  // its axes and origin there
+    [ForceUnroll] for (uint j = 0; j < 4; ++j) {
+        const float4 q = float4(t->below[0][j], t->below[1][j], t->below[2][j], j == 3u ? 1.0 : 0.0);
+        const float4 r = float4(dot(m[0], q), dot(m[1], q), dot(m[2], q), q.w);
+        b[j] = float3(dot(t->space[0], r), dot(t->space[1], r), dot(t->space[2], r));
+    }
+    const float3 x = float3(a.turn[0], a.turn[1], a.turn[2]), y = float3(a.turn[3], a.turn[4], a.turn[5]), z = float3(a.turn[6], a.turn[7], a.turn[8]);
+    const float3 u = cross(y, z), v = cross(z, x), w = cross(x, y);
+    const float volume = dot(x, u);
+    if (volume == 0.0) return false;
+    CopiedPlaces* c = &of->places;
+    const float3 from = (float3(a.high[0], a.high[1], a.high[2]) - float3(c->originHigh[0], c->originHigh[1], c->originHigh[2])) +
+                        (float3(a.low[0], a.low[1], a.low[2]) - float3(c->originLow[0], c->originLow[1], c->originLow[2]));
+    [ForceUnroll] for (uint r = 0; r < 3; ++r) {
+        const float3 by = (u * b[0][r] + v * b[1][r] + w * b[2][r]) / volume;
+        row[r] = float4(by, b[3][r] - dot(by, from));
+    }
+    return true;
+}
 // And any surface to where its thing is in a key view. False: it isn't there, or is of another shape.
-bool thereIn(uint key, uint draw, inout Spot s) {
-    const uint draws = ((From*)g.from)->draws;
-    if (draw >= draws) return false;
-    const Carried c = *((Carried*)(after(g.frame) + g.frame->then) + draws * key + draw);
+bool thereIn(uint key, uint draw, uint triangle, inout Spot s) {
+    From* of = (From*)g.from;
+    uint copy = 0u;
+    if (draw >= of->draws) {
+        if (of->copies == nullptr) return false;
+        copy = copyOf(of->copies, &of->places, triangle);
+        draw = of->copies[of->places.chunks + 7u * (((triangle - 1u) >> of->places.bits) - of->places.first)];
+    }
+    const Carried c = *((Carried*)(after(g.frame) + g.frame->then) + of->draws * key + draw);
     if (c.there == 0u) return false;
-    carry(c.row, s.at, s.flat, s.normal);
+    float4 row[3] = { c.row[0], c.row[1], c.row[2] };
+    if (c.there == 2u && !copyThere(of, copy, (CopiedThere*)(of + 1) + c.copied, row)) return false;
+    carry(row, s.at, s.flat, s.normal);
     return true;
 }
 
@@ -612,7 +655,7 @@ Taken takenAt(uint2 id, Surface s) {
         const float larger = max(float(f->camera.width) / float(f->key[0].camera.width), 1.0);
         const float tolerance = 1.0 / (length(spot.across) * 1.5 * larger + spot.off);
         for (uint k = 0; k < f->keys; ++k)
-            if (thereIn(k, draw, there[k])) {
+            if (thereIn(k, draw, s.triangle, there[k])) {
                 FromKey o = fromKey(k, there[k], tolerance);
                 if (o.found > 0.0) o.light.xyz = refaced(o.light.xyz / o.found, there[k].normal.z, spot.normal.z) * o.found;
                 from[k] = o;
@@ -628,6 +671,8 @@ Taken takenAt(uint2 id, Surface s) {
         const float2 then = (t < 1.0 ? (1.0 - t) * hidden(1u, there[0].at, there[0].flat) : float2(0.0)) + (t > 0.0 ? t * hidden(2u, there[1].at, there[1].flat) : float2(0.0));
         if (any(abs(hidden(0u, spot.at, spot.flat) - then) > kUneven)) return o;
     }
+    // Among copies that move a place says itself that something came near it or went: by what it got before and after.
+    if ((f->flags & kLoose) != 0u && t > 0.0 && t < 1.0 && any(abs(a.light / a.found - b.light / b.found) > kFar)) return o;
     const float u = (1.0 - t) / max(a.found, 1e-6), v = t / max(b.found, 1e-6);
     o.light = a.light * u + b.light * v, o.opens = plus(times(a.opens, u), b.opens, v);
     return o;

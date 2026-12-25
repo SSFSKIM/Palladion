@@ -13,7 +13,7 @@
 namespace palladion::render::sky {
 
 inline constexpr std::uint32_t kPoints = 256, kBoxes = 64, kMoments = rays::kMoments, kMostKeys = 2;
-inline constexpr std::uint32_t kParts = 4, kFront = 8;  // Frame::flags
+inline constexpr std::uint32_t kParts = 4, kFront = 8, kLoose = 16;  // Frame::flags
 inline constexpr std::uint32_t kNowBy = 2;  // of a key view's pixels, see-through surfaces ask at every second each way
 
 struct SkyPoint {
@@ -33,9 +33,15 @@ struct MoverBox {
 static_assert(sizeof(MoverBox) == 64);
 struct Carried {  // a draw in a key view
   float row[3][4];
-  std::uint32_t there = 0, pad[3]{};
+  std::uint32_t there = 0, copied = 0, pad[2]{};  // 2: its copies have other places there, by `copied`
 };
 static_assert(sizeof(Carried) == 64);
+struct CopiedThere {  // where its copies stand in a key view
+  std::uint64_t which = 0, matrices = 0;  // addresses, of engine.rows' values for that view
+  float space[3][4], below[3][4];         // from what those lead to, to the frame's space; from the mesh's own to what is copied
+  std::uint32_t child = 0, rows = 0, pad[2]{};
+};
+static_assert(sizeof(CopiedThere) == 128);
 struct Frame {
   view3d::SurfaceCamera camera;
   std::uint32_t rays, own, mask, room, list, keys, boxes, draws;
@@ -54,6 +60,13 @@ std::uint32_t moments_of(std::uint32_t step, std::uint32_t steps, bool whole);
 std::uint32_t put_boxes(const scene::FrameDescription&, std::uint32_t step, std::span<MoverBox> box);
 /// By draw, for each key view one after another, where the draws' places at a step of the frame are in it.
 std::vector<Carried> carried(const scene::FrameDescription&, std::uint32_t step);
+/// Those of its copies that have other places in a key view: what Carried::copied counts, and whose rows they are. The addresses are left out.
+struct CopiedIn {
+  CopiedThere there;
+  std::uint32_t key;
+  std::shared_ptr<const eval::RowWork> rows;
+};
+std::vector<CopiedIn> copied_there(const scene::FrameDescription&, std::uint32_t step);
 /// A key view as a frame reads it, `width` by `height`.
 KeyPlace key_place(const scene::KeyView&, std::uint32_t width, std::uint32_t height);
 KeyPlace place_of(const view3d::SurfaceCamera&);

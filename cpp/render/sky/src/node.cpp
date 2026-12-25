@@ -12,6 +12,7 @@
 #include "palladion/graph/today.h"
 #include "palladion/render/exprnodes/frame_data.h"
 #include "palladion/render/regions/context.h"
+#include "palladion/render/rows/rows.h"
 #include "palladion/render/view3d/copies.h"
 #include "palladion/render/view3d/lit.h"
 #include "palladion/render/view3d/surfaces.h"
@@ -27,7 +28,7 @@ using enum gpu::Access;
 
 // Parameters: of a key view's node the first two; of see-through surfaces' without the last two; of a frame's all.
 enum : U { kThrough, kReach, kValues, kStep, kWhole, kOpacity, kAlone, kDivide, kFrom, kPlaces };
-enum Port : U { Seen, Scenes, Keys, Now, NowSeen, Copied };  // a frame's has all, the others two
+enum Port : U { Seen, Scenes, Keys, Now, NowSeen, Copied, CopiedRows };  // a frame's has all, the others two
 
 // around.slang's, by what a module is built for.
 struct Push {
@@ -194,6 +195,7 @@ Fragment plan(std::span<const NodeShape> nodes, const PlanContext&) {
       }
       if (u.what == Of::Copies) {
         if (!n.inputs[Copied].empty()) p.uses.push_back({SlotRef::input(Copied), u.access, stages});
+        for (U e = 0; e < n.inputs[CopiedRows].size(); ++e) p.uses.push_back({SlotRef::input(CopiedRows, std::int32_t(e)), u.access, stages});
         continue;
       }
       if (u.what == Of::Now) {
@@ -252,6 +254,13 @@ U margin_of(const Node& n, U width, const view3d::FrameData& view) {
   return width < own ? 0 : (width - own) * by / 2;
 }
 constexpr std::size_t even(std::size_t words) { return (words + 3) / 4 * 4; }  // what is read in fours begins at one
+// Whose rows the copies of a frame have in its key views, each once: the elements of its port CopiedRows.
+std::vector<std::shared_ptr<const eval::RowWork>> works_there(std::span<const CopiedIn> all) {
+  std::vector<std::shared_ptr<const eval::RowWork>> out;
+  for (const CopiedIn& c : all)
+    if (std::ranges::none_of(out, [&](const auto& w) { return w->hash == c.rows->hash; })) out.push_back(c.rows);
+  return out;
+}
 bool thens(const Node& n) { return form_of(n) == Form::Frame && !n.inputs[Keys].empty(); }
 bool carries(const Node& n, const scene::Scene3& s) {
   return form_of(n) == Form::Frame && !n.inputs[Now].empty() && shadows::moved(s, n.params[kStep].u, n.params[kFrom].u);
@@ -279,7 +288,7 @@ Sizes sizes(const SizeContext& c) {
     if (form != Form::Key && (!view.source->around || (form == Form::Frame && view.source->around->keys.size() < n.inputs[Keys].size())))
       throw std::invalid_argument("sky: the frame's light from all round is not the node's");
     s.slots = {frame_bytes(n, view), kTilesHead + 3 * 4 * tiles, kOwnHead + 8 * own, 4 * 16 * (pixels + rest) + 4096,
-               4 * A((c.width + 3) / 4) * ((c.height + 3) / 4), kOwnHead, sizeof(From)};
+               4 * A((c.width + 3) / 4) * ((c.height + 3) / 4), kOwnHead, sizeof(From) + (thens(n) ? copied_there(*view.source, n.params[kStep].u).size() * sizeof(CopiedThere) : 0)};
     s.slots.resize(c.fragment.slots.size());
   } catch (const std::exception& e) {
     s.error = e.what();
@@ -308,7 +317,9 @@ void put_values(const scene::FrameDescription& d, U step, bool whole, bool front
   f.mask = moments_of(step, U(scene::scene3_steps(d)), whole);
   f.reach = a.reach;
   f.flags = front ? kFront : 0;
-  if (keys) f.boxes = put_boxes(d, step, f.box);
+  if (!keys) return;
+  f.boxes = put_boxes(d, step, f.box);
+  if (std::ranges::any_of(a.moving, [&](const auto& m) { return m.now.draw != scene::KeyView::kNotThere && d.scene3->draw(m.now.draw).copied; })) f.flags |= kLoose;
 }
 
 void record(RecordContext& c) {
@@ -378,7 +389,20 @@ void record(RecordContext& c) {
       const U then[]{n.params[kFrom].u};
       from.copies = address(SlotRef::input(Copied)), from.places = view3d::Copies::of_frame(c.frame, view_of(c.frame)).seen_at(n.params[kStep].u, then);
     }
-    if (!row.bytes.empty()) std::memcpy(row.bytes.data(), &from, sizeof from);
+    if (!row.bytes.empty()) {
+      std::memcpy(row.bytes.data(), &from, sizeof from);
+      if (thens(n)) {
+        const auto there = copied_there(*view_of(c.frame).source, n.params[kStep].u);
+        const auto works = works_there(there);
+        for (std::size_t i = 0; i < there.size(); ++i) {
+          CopiedThere to = there[i].there;
+          const rows::Layout l = rows::layout_of(*there[i].rows);
+          const A at = address(SlotRef::input(CopiedRows, std::int32_t(std::ranges::find(works, there[i].rows->hash, [](const auto& w) { return w->hash; }) - works.begin())));
+          to.which = at + 4 * l.which, to.matrices = at + 4 * l.matrices;
+          std::memcpy(row.bytes.data() + sizeof from + i * sizeof to, &to, sizeof to);
+        }
+      }
+    }
     p.take = {a(Of::Values), a(Of::Tiles), a(Of::Own), a(Of::Work), a(Of::Edge), a(Of::Others), a(Of::Rest), h(Of::K), h(Of::S), h(Of::More), h(Of::Light), h(Of::OpenA), h(Of::OpenB), row.address};
     bytes = sizeof(PushTake);
   } else if (s.module == Module::Keep) {
@@ -547,10 +571,14 @@ std::optional<NodeRef> Lit::add(GraphBuilder& b, NodeRef surfaces, U step, bool 
     const bool keys = of_frame && !alone && !keys_.empty();
     put_values(*d_, step, whole, alone, keys, f);
     std::vector<Carried> there;
+    std::vector<CopiedThere> of_copies;
     if (keys) put_keys(*d_->around, (settings_.output_width + divide_ - 1) / divide_, (settings_.output_height + divide_ - 1) / divide_, f), there = carried(*d_, step);
-    std::vector<std::uint8_t> bytes(sizeof f + there.size() * sizeof(Carried));
+    if (keys)
+      for (const CopiedIn& c : copied_there(*d_, step)) of_copies.push_back(c.there);
+    std::vector<std::uint8_t> bytes(sizeof f + there.size() * sizeof(Carried) + of_copies.size() * sizeof(CopiedThere));
     std::memcpy(bytes.data(), &f, sizeof f);
     if (!there.empty()) std::memcpy(bytes.data() + sizeof f, there.data(), there.size() * sizeof(Carried));
+    if (!of_copies.empty()) std::memcpy(bytes.data() + sizeof f + there.size() * sizeof(Carried), of_copies.data(), of_copies.size() * sizeof(CopiedThere));
     return Value::of(hash_of(bytes.data(), bytes.size()));
   };
   // See-through surfaces, the first view's or a node of its own.
@@ -584,7 +612,12 @@ std::optional<NodeRef> Lit::add(GraphBuilder& b, NodeRef surfaces, U step, bool 
     }
     keys.push_back(Input::of(*k.light));
   }
-  std::vector<Input> front, seen, copied;
+  std::vector<Input> front, seen, copied, its_rows;
+  if (!keys.empty() && std::ranges::any_of(d_->scene3->runs, [](const auto& p) { return p.run->copied; })) {
+    if (!copies) throw std::invalid_argument("sky: copies, and no node that says where they are");
+    copied.push_back(Input::of(*copies));
+    for (const auto& w : works_there(copied_there(*d_, step))) its_rows.push_back(Input::of(b.add(rows::kKind, {Value::of(w->hash)})));
+  }
   U from = step;
   ir::Hash places{};  // where each draw is, now and in the view taken from, which the two views' own keys leave out
   if (now) front.push_back(Input::of(now->light)), from = now->step;
@@ -596,14 +629,14 @@ std::optional<NodeRef> Lit::add(GraphBuilder& b, NodeRef surfaces, U step, bool 
       places = hash_of(rows.data(), rows.size() * 4);
       if (shadows::copies_moved(*d_->scene3, step, from)) {
         if (!copies) throw std::invalid_argument("sky: copies that move, and no node that says where");
-        copied.push_back(Input::of(*copies));
+        if (copied.empty()) copied.push_back(Input::of(*copies));
       }
     }
   }
   return b.add(kSkyLight,
                {Value::of(through), Value::f32(d_->around->reach), values(true), Value::u32(step), Value::boolean(whole), Value::f32(opacity), Value::boolean(alone), Value::u32(divide_),
                 Value::u32(from), Value::of(places)},
-               {{Input::of(surfaces)}, {Input::of(all)}, keys, front, seen, copied});
+               {{Input::of(surfaces)}, {Input::of(all)}, keys, front, seen, copied, its_rows});
 }
 
 Lit::Contexts Lit::contexts(const Graph& g, const std::shared_ptr<const view3d::FrameData>& view, const regions::ResourceFn& resources,
@@ -680,6 +713,7 @@ std::shared_ptr<const regions::FrameContext> KeptViews::get(const ir::Hash& what
 
 void register_sky(Registry& r) {
   std::string error;
+  rows::ensure_form(r);
   const auto require = [&](bool ok) { if (!ok) throw std::logic_error("register_sky: " + error); };
   const auto texture = [](const char* name, gpu::Format format, const char* defined_by) {
     return Component{name, gpu::SlotKind::Texture, format, gpu::kTexSampled | gpu::kTexStorage | gpu::kTexCopySrc, 0, gpu::Memory::Scratch, defined_by};
@@ -701,8 +735,8 @@ void register_sky(Registry& r) {
     PortDecl scenes = port("scenes", true);
     scenes.structure = Structure::Records;
     k.inputs = {port("surfaces", false), scenes};
-    if (form == Form::Frame) k.inputs.insert(k.inputs.end(), {port("keys", true), port("now", true), port("now surfaces", true), port("copies", true)});
-    if (form == Form::Frame) k.inputs.back().structure = Structure::Records;
+    if (form == Form::Frame) k.inputs.insert(k.inputs.end(), {port("keys", true), port("now", true), port("now surfaces", true), port("copies", true), port("rows", true)});
+    if (form == Form::Frame) k.inputs.end()[-1].structure = k.inputs.end()[-2].structure = Structure::Records, k.inputs.end()[-1].domain = Domain::Data;
     const auto param = [&](const char* name, ParamType type) {
       ParamDecl p;
       p.name = name, p.type = type;
@@ -735,7 +769,7 @@ void register_sky(Registry& r) {
       i.classes = {gpu::DeviceClass::VulkanCore};
       i.needs = {{"rays", [](const gpu::DeviceFacts& f) { return f.rays.enabled; }}};
       i.forms = {key ? kKeyForm : view3d::kAroundForm, "", {{view3d::kSurfacesForm}, {rays::kSceneForm}}};
-      if (form == Form::Frame) i.forms.inputs.insert(i.forms.inputs.end(), {{kKeyForm}, {view3d::kAroundForm}, {view3d::kSurfacesForm}, {view3d::kCopiesForm}});
+      if (form == Form::Frame) i.forms.inputs.insert(i.forms.inputs.end(), {{kKeyForm}, {view3d::kAroundForm}, {view3d::kSurfacesForm}, {view3d::kCopiesForm}, {rows::kForm}});
       auto& x = i.exec;
       x.modules = modules;
       for (const bool glass : {false, true})
