@@ -201,6 +201,8 @@ struct Maker {
   void layer(const Sight& at, double coarse);
   void read(const Sight& at, double coarse);
   void draw(const Sight& at, double coarse);
+  std::vector<std::uint32_t> planes;  // their records
+  void places(const scene::FrameDescription& frame, std::span<const std::uint32_t> of);
 };
 
 std::uint32_t Maker::copy(const CopyName& name, const Source& of, const LayerPlace& place) {
@@ -462,7 +464,45 @@ void Maker::draw(const Sight& at, double coarse) {
   if (r[WORLD_FLAGS] & (WORLD_IS_SHARP | 3 * WORLD_IS_COPY)) out.screens += double(size[0]) * size[1] / (of.cells * of.cells) / (double(width) * height);
 }
 
+/// Where the planes lie among the records, of which each is layer `of` of the frame's.
+void Maker::places(const scene::FrameDescription& frame, std::span<const std::uint32_t> of) {
+  double most = 0;
+  std::size_t next = 0;
+  for (std::size_t k = 0; k < records.size(); ++k) {
+    for (; next <= of[k]; ++next) most = std::max(most, 1 / double(frame.world[next].z));
+    records[k][WORLD_NEAR] = bits(most);
+  }
+  const std::uint32_t before = std::uint32_t(out.read.size() + out.copies.size() + (out.drawn ? 2 : 0));  // of the products
+  for (std::size_t n = 0; n < out.planes.pictures.size(); ++n) {
+    const PlanePicture& p = out.planes.pictures[n];
+    std::array<std::uint32_t, PLANE_WORDS> w{};
+    for (std::size_t i = 0; i < 2; ++i) w[PLANE_CORNER + i] = std::uint32_t(16 * p.shown_first[i]), w[PLANE_ACROSS + i] = p.shown_tiles[i];
+    for (std::size_t i = 0; i < 3; ++i) w[PLANE_FAR + i] = bits(p.far[i]), w[PLANE_DISC + i] = bits(p.disc[i]);
+    w[PLANE_WIDEST] = bits(p.widest);
+    w[PLANE_NAME] = p.number, w[PLANE_PRODUCT] = before + std::uint32_t(n);
+    if (p.coloured) w[PLANE_FLAGS] |= PLANE_IS_COLOURED;
+    if (std::fabs(p.far[0]) * width + std::fabs(p.far[1]) * height <= 1e-6 * std::fabs(p.far[2])) {
+      const std::uint32_t slot = slot_of(frame, p.far[2] + .5 * (p.far[0] * width + p.far[1] * height), p.number);
+      w[PLANE_FLAGS] |= PLANE_IS_LEVEL, w[PLANE_SLOT] = std::uint32_t(std::ranges::lower_bound(of, slot) - of.begin());
+    }
+    for (std::size_t k = 0; k < records.size(); ++k)
+      if (frame.world[of[k]].ground == p.number) records[k][WORLD_STANDS] = std::uint32_t(n + 1), w[PLANE_FLAGS] |= PLANE_IS_GROUND;
+    planes.insert(planes.end(), w.begin(), w.end());
+    out.screens += 256. * p.shown_tiles[0] * p.shown_tiles[1] / (double(width) * height);
+  }
+}
+bool has_planes(const scene::FrameDescription& frame) {
+  return frame.scene3 && std::ranges::any_of(frame.scene3->cards, [](const scene::Card& c) { return c.layer.has_value(); });
+}
+
 }  // namespace
+
+bool world_alone(const scene::FrameDescription& frame) {
+  if (!frame.scene3) return !frame.world.empty();
+  const scene::Scene3& s = *frame.scene3;
+  return (!frame.world.empty() || has_planes(frame)) && s.runs.empty() && s.densities.empty() && !scene::lit(s) &&
+         std::ranges::all_of(s.cards, [](const scene::Card& c) { return c.layer.has_value(); });
+}
 
 graph::Params copy_params(const CopyName& n) {
   return {Value::of(n.content), Value::f32s(n.cells), Value::f32s(n.cell), Value::f32s(n.disc), Value::i32(n.x), Value::i32(n.y)};
@@ -521,23 +561,27 @@ std::vector<double> coarser(std::span<const Blurred> layers, std::uint64_t most)
 }
 
 std::shared_ptr<const FrameWorld> frame_world(const scene::FrameDescription& frame, int width, int height, const CpuResources& resources,
-                                              const std::shared_ptr<LayerCells>& cells, std::span<const ir::Hash> afresh) {
-  if (frame.world.empty()) return nullptr;
+                                              const std::shared_ptr<LayerCells>& cells, std::span<const ir::Hash> afresh,
+                                              coverage2d::bin::PathStore* paths, coverage2d::SoftStore* soft) {
+  const bool leans = has_planes(frame);
+  if (frame.world.empty() && !leans) return nullptr;
   if (width <= 0 || height <= 0 || std::max(width, height) > 65535) throw std::invalid_argument("world2d: a frame of no size, or too large");
   auto out = std::make_shared<FrameWorld>();
   scene::Encoder e("palladion.world2d.layers.v1");
   e.count(frame.world);
   for (const auto& l : frame.world) e.hash(l.hash);
+  if (leans) e.hash(frame.scene3->hash).hash(frame.view->hash);
   out->hash = e.done();
   out->size = {std::uint32_t(width), std::uint32_t(height)};
   for (std::size_t i = 0; i < 3; ++i) {
     const double v = double(frame.view->background[i]);
     out->background[i] = float(v <= .04045 ? v / 12.92 : std::pow((v + .055) / 1.055, 2.4));
   }
-  Maker make{width, height, float(width) / frame.view->frame_size[0], resources, cells, afresh, *out, {}, {}, {}, {}, {}};
+  Maker make{width, height, float(width) / frame.view->frame_size[0], resources, cells, afresh, *out, {}, {}, {}, {}, {}, {}};
   std::vector<Sight> seen;
   for (const auto& l : frame.world)
     if (const auto at = make.sight(l)) seen.push_back(*at);
+  if (leans) out->planes = frame_planes(frame, width, height, resources, paths, soft);
   // A frame's copies take about a gigabyte at most, half of a 24 GB device's room for what frames share beside the pictures:
   // counted by what the frame sees of them, so that a pan across the parts' grid changes nothing.
   std::vector<Blurred> blurred;
@@ -547,7 +591,11 @@ std::shared_ptr<const FrameWorld> frame_world(const scene::FrameDescription& fra
     blurred.push_back({at.disc, side(0) * side(1), at.nears && at.disc < kStepped ? 2 : 1});
   }
   const std::vector<double> coarse = coarser(blurred, kMostCopyBytes);
-  for (std::size_t i = 0; i < seen.size(); ++i) make.layer(seen[i], coarse[i]);
+  std::vector<std::uint32_t> of;  // by record, its place in the frame's world
+  for (std::size_t i = 0; i < seen.size(); ++i) {
+    make.layer(seen[i], coarse[i]);
+    if (make.records.size() > of.size()) of.push_back(std::uint32_t(seen[i].layer - frame.world.data()));
+  }
   out->layers = std::uint32_t(make.records.size());
   if (!make.pictures.empty()) {
     out->drawn = coverage2d::DrawnLayers::make(make.pictures, resources, cells, afresh);
@@ -558,9 +606,14 @@ std::shared_ptr<const FrameWorld> frame_world(const scene::FrameDescription& fra
     for (const auto& c : out->drawn->contents())
       if (std::ranges::none_of(out->contents, [&](const auto& have) { return have->hash == c->hash; })) out->contents.push_back(c);
   }
+  if (leans) make.places(frame, of);
   // Neighbours that move alike, as all at one distance do.
+  const auto between = [&](std::size_t k) {  // a plane may come between it and the one before it
+    const Record &a = make.records[k], &b = make.records[k - 1];
+    return leans && (a[WORLD_NEAR] != b[WORLD_NEAR] || a[WORLD_STANDS] != b[WORLD_STANDS]);
+  };
   for (std::size_t front = std::max<std::size_t>(make.records.size(), 1) - 1, k = front; k > 0; --k) {
-    if (front - k + 1 < WORLD_TOGETHER && move_alike(make.records[front], make.records[k - 1], width, height)) make.records[k][WORLD_FLAGS] |= WORLD_IS_WITH;
+    if (front - k + 1 < WORLD_TOGETHER && !between(k) && move_alike(make.records[front], make.records[k - 1], width, height)) make.records[k][WORLD_FLAGS] |= WORLD_IS_WITH;
     else front = k - 1;
   }
   // The parts' places are counted from the first of them; the products are one list, the pictures first, then the copies.
@@ -569,6 +622,8 @@ std::shared_ptr<const FrameWorld> frame_world(const scene::FrameDescription& fra
   out->table.reserve(first + make.parts.size());
   for (const auto& r : make.records) out->table.insert(out->table.end(), r.begin(), r.end());
   out->table.insert(out->table.end(), make.parts.begin(), make.parts.end());
+  out->planes_at = std::uint32_t(out->table.size());
+  out->table.insert(out->table.end(), make.planes.begin(), make.planes.end());
   if (out->table.empty()) out->table.push_back(0);
   return out;
 }

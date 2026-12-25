@@ -418,7 +418,7 @@ std::uint32_t FrameLayers::plane_of(std::uint32_t g) {
           const double by = dot(a.normal, b.normal) < 0 ? -1 : 1;
           double apart = 0;
           for (std::size_t k = 0; k < 3; ++k) apart = std::max(apart, std::fabs(a.normal[k] - by * b.normal[k]));
-          return apart <= 1e-9 && std::fabs(a.off - by * b.off) <= 1e-9 * std::max(a.far, b.far);
+          return apart <= 1e-6 && std::fabs(a.off - by * b.off) <= 1e-6 * std::max(a.far, b.far);
         });
       };
       const auto had = std::ranges::find_if(found, same);

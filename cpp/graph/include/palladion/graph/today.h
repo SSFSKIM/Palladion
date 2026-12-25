@@ -150,6 +150,9 @@ Views views_of(const scene::FrameDescription& d, const TodayRoots& roots);
 /// behind all that is flat; engine.lens2d blurs a kept picture, and engine.lens2d.drawn one of those that the frame's
 /// engine.layers2d draws; engine.over2d lays the overlay on the world's picture.
 inline constexpr char kWorld2d[] = "engine.world2d", kLens2d[] = "engine.lens2d", kLens2dDrawn[] = "engine.lens2d.drawn", kOver2d[] = "engine.over2d";
+/// All that lies in one plane, a picture on the frame's pixels, from engine.cards2d's drawings of what lies there.
+/// And as the lens blurs it.
+inline constexpr char kPlanes2d[] = "engine.planes2d", kLens2dPlane[] = "engine.lens2d.plane";
 struct WorldInputs {
   ir::Hash hash;               // of all the layers: where they lie, and how they are laid down
   std::vector<Params> layers;  // the parts of kept pictures that are read as they are (engine.layer2d)
@@ -161,14 +164,20 @@ struct WorldInputs {
   std::vector<Copy> copies;
   std::optional<Params> drawn;  // of the engine.layers2d that draws those that change; and what they read
   std::vector<Params> drawn_layers;
+  struct Plane {
+    Params params;  // of its engine.planes2d, and of the lens's
+    bool blurred = false;
+  };
+  std::vector<Plane> planes;    // each made of `cards`, the engine.cards2d of all of them
+  std::optional<Params> cards;
 };
 
 /// Today's graph of a description, with the roots asked for. What the package's shaders do to the frame comes after the
 /// composite, in the description's order, and the picture is the last one's. `layered`: by overlay step; none: no kept
 /// layer is read. `pictures`: the engine.layer2d nodes of the pictures of cards that the 3D view reads, or the two of
 /// engine.shutter (not where each step is drawn), and `drawn` the parameters of the engine.cards2d that draws the rest of
-/// them, which comes after. `world`: of a description with layers in the world, which is refused without; its frame has no
-/// 3D, and one overlay for the whole shutter. Such a frame has no engine.composite: engine.world2d takes the background's
+/// them, which comes after. `world`: of a description with layers in the world, on planes or not, which is refused without; its frame has nothing
+/// else in 3D, and one overlay for the whole shutter. Such a frame has no engine.composite: engine.world2d takes the background's
 /// place, and engine.over2d the composite's, where the overlay draws anything. Without `passes` every shader runs once,
 /// which changes no hash.
 BuildResult build_today(const scene::FrameDescription& d, const RegistrySnapshot& registry, const TodayRoots& roots = {},

@@ -20,20 +20,22 @@ using namespace parts;
 using U = std::uint32_t;
 
 constexpr char kTiles[] = "world_tiles", kLooks[] = "world_looks", kLaid[] = "world_laid";
-enum Port_ : U { kLayers, kCopies, kDrawn };
+enum Port_ : U { kLayers, kCopies, kDrawn, kPlanes };
 
 struct Push {
   std::uint64_t table = 0, products = 0, seen = 0;
   U width = 0, height = 0, layers = 0, reads = 0, copies = 0, begin = 0, count = 0, columns = 0;
   U exact = 0, alone = 0;
   float background[4]{};
-  std::uint64_t picture = 0, last = 0;
+  U planes = 0, planes_at = 0;
+  std::uint64_t picture = 0;
 };
 using Layout = shaders::push::world2d::g;
 static_assert(sizeof(Push) == Layout::size && offsetof(Push, background) == Layout::offset::background && offsetof(Push, columns) == Layout::offset::columns &&
-              offsetof(Push, picture) == Layout::offset::picture && offsetof(Push, exact) == Layout::offset::exact);
+              offsetof(Push, picture) == Layout::offset::picture && offsetof(Push, exact) == Layout::offset::exact && offsetof(Push, planes) == Layout::offset::planes);
 
-U lay_pipeline(const FrameWorld& w) { return 1 + U(w.turned) + 2 * U(w.blurred) + 4 * U(w.smeared); }
+constexpr U kFind = 0, kFindPlanes = 1, kLay = 2;  // and the same with planes one further, two by two
+U lay_pipeline(const FrameWorld& w) { return kLay + 2 * (U(w.turned) + 2 * U(w.blurred) + 4 * U(w.smeared)) + U(!w.planes.pictures.empty()); }
 constexpr U words_each(U layers) { return (layers + 7) / 8; }
 
 Fragment plan(std::span<const NodeShape> shapes, const PlanContext&) {
@@ -59,6 +61,7 @@ Fragment plan(std::span<const NodeShape> shapes, const PlanContext&) {
       for (std::size_t e = 0; e < s.inputs[port].size(); ++e) p.uses.push_back({SlotRef::input(port, std::int32_t(e)), Read, gpu::kStageCompute});
     if (!s.inputs[kDrawn].empty())
       for (const U part : {regions::OverlayPixels, regions::OverlayTiles}) p.uses.push_back({SlotRef::input(kDrawn, 0, part), Read, gpu::kStageCompute});
+    for (std::size_t e = 0; e < s.inputs[kPlanes].size(); ++e) p.uses.push_back({SlotRef::input(kPlanes, std::int32_t(e)), Read, gpu::kStageCompute});
     f.passes.push_back(std::move(p));
   }
   return f;
@@ -71,14 +74,14 @@ Sizes sizes(const SizeContext& c) {
     const auto& in = c.nodes.front()->inputs;
     if (w.hash != c.nodes.front()->params[0].hash) s.error = "world2d: the frame's data is another world's";
     else if (w.size != std::array<U, 2>{c.width, c.height}) s.error = "world2d: the layers were not laid out at the node's size";
-    else if (in[kLayers].size() != w.read.size() || in[kCopies].size() != w.copies.size() || in[kDrawn].size() != (w.drawn ? 1 : 0))
+    else if (in[kLayers].size() != w.read.size() || in[kCopies].size() != w.copies.size() || in[kDrawn].size() != (w.drawn ? 1 : 0) || in[kPlanes].size() != w.planes.pictures.size())
       s.error = "world2d: the node reads other pictures than its layers'";
     if (!s.error.empty()) return s;
-    const std::uint64_t tiles = regions::overlay_tiles(c.width, c.height), looks = tiles * words_each(w.layers);
-    const std::uint64_t products = std::max<std::uint64_t>(8, 8 * (w.read.size() + w.copies.size() + 2));
+    const std::uint64_t tiles = regions::overlay_tiles(c.width, c.height), planes = w.planes.pictures.size(), looks = tiles * (words_each(w.layers) + planes);
+    const std::uint64_t products = std::max<std::uint64_t>(8, 8 * (w.read.size() + w.copies.size() + 2 + planes));
     s.slots = {4 * w.table.size(), std::max<std::uint64_t>(4, 4 * looks), products, products};
     const std::uint64_t each = std::uint64_t(std::ceil(std::max(1., w.screens)));
-    s.counts = {{kTiles, tiles, 1}, {kLooks, tiles * w.layers, w.layers}, {kLaid, tiles * each, 4 * each}};
+    s.counts = {{kTiles, tiles, 1}, {kLooks, tiles * (w.layers + planes), w.layers + planes}, {kLaid, tiles * each, 4 * each}};
   } catch (const std::exception& e) {
     s.error = *e.what() ? e.what() : "world2d: the layers could not be laid out";
   }
@@ -101,18 +104,24 @@ void record(RecordContext& c, const Options& o) {
   if (lay) p.picture = e->handle(c.uses[2][0]);
   p.width = c.width, p.height = c.height, p.layers = w.layers, p.reads = U(w.read.size()), p.copies = U(w.copies.size());
   p.begin = U(c.chunk.begin), p.count = U(c.chunk.end - c.chunk.begin);
-  p.exact = o.exact, p.alone = o.alone;
+  p.exact = o.exact, p.alone = o.alone, p.planes = U(w.planes.pictures.size()), p.planes_at = w.planes_at;
   std::ranges::copy(w.background, p.background);
   if (lay && o.exact) {
     e->dispatch(c.pipelines.back(), &p, sizeof p, (c.width + 7) / 8, (c.height + 7) / 8);
     e->end();
     return;
   }
-  const std::uint64_t groups = lay ? p.count : (std::uint64_t(p.count) * words_each(w.layers) + 63) / 64;
-  if (groups) {
+  const auto run = [&](U pipeline, std::uint64_t groups) {
+    if (!groups) return;
     const U rows = U((groups - 1) / 65535 + 1);
     p.columns = U((groups - 1) / rows + 1);
-    e->dispatch(c.pipelines[lay ? lay_pipeline(w) : 0], &p, sizeof p, p.columns, rows);
+    e->dispatch(c.pipelines[pipeline], &p, sizeof p, p.columns, rows);
+  };
+  if (lay) {
+    run(lay_pipeline(w), p.count);
+  } else {
+    run(kFind, (std::uint64_t(p.count) * words_each(w.layers) + 63) / 64);
+    run(kFindPlanes, (std::uint64_t(p.count) * p.planes + 63) / 64);  // it reads nothing that the other writes
   }
   e->end();
 }
@@ -198,6 +207,8 @@ graph::WorldInputs world_inputs(const FrameWorld& w) {
   };
   out.layers = params(w.read);
   for (const Copy& c : w.copies) out.copies.push_back({copy_params(c.name), params(c.from), c.drawn != nullptr});
+  for (const PlanePicture& p : w.planes.pictures) out.planes.push_back({plane_params(p), p.blurred});
+  if (w.planes.cards) out.cards = w.planes.cards->params();
   if (w.drawn) out.drawn = coverage2d::layers2d_params(*w.drawn), out.drawn_layers = params(w.drawn->names());
   return out;
 }
@@ -207,7 +218,7 @@ WorldReads read_world(const scene::FrameDescription& frame, int width, int heigh
                       std::shared_ptr<coverage2d::SoftStore> soft, std::uint64_t most) {
   std::vector<ir::Hash> afresh;
   for (;;) {
-    auto world = frame_world(frame, width, height, resources, store->cells(), afresh);
+    auto world = frame_world(frame, width, height, resources, store->cells(), afresh, paths.get(), soft.get());
     if (!world) return {};
     std::vector<LayerName> names;  // once each
     const auto add = [&](const std::vector<LayerName>& more) {
@@ -246,6 +257,7 @@ void register_world2d(Registry& r, const Options& options) {
   Component words;
   words.name = "words", words.kind = gpu::SlotKind::Bytes, words.record_bytes = 4;
   require(r.add_form({kCopyForm, {words}, ""}, &error));
+  add_planes(r);
 
   const PortDecl layers = port("layers", Domain::Data, Structure::Records, graph::Coverage::None, true);
   NodeKind lens;
@@ -266,7 +278,9 @@ void register_world2d(Registry& r, const Options& options) {
   world.id = kWorld2d, world.stage = Stage::Frame, world.conversion = Conversion::Composite;
   PortDecl copies = layers;
   copies.name = "copies";
-  world.inputs = {layers, copies, port("drawn", Domain::Data, Structure::Records, graph::Coverage::None, true)};
+  PortDecl planes = layers;
+  planes.name = "planes";
+  world.inputs = {layers, copies, port("drawn", Domain::Data, Structure::Records, graph::Coverage::None, true), planes};
   world.params = {param("layers", ParamType::Hash), param("background", ParamType::F32, 3), param("frame_size", ParamType::F32, 2)};
   world.output = fixed(picture);
   world.reuse = Reuse::Shared;  // under flat drawings that change, a world that stands still is read
@@ -282,11 +296,13 @@ void register_world2d(Registry& r, const Options& options) {
   Implementation i;
   i.kind = kWorld2d, i.id = i.group = kGroup;
   i.classes = {gpu::DeviceClass::VulkanCore};
-  i.forms = {regions::kPackagePicture, "", {{coverage2d::kLayerForm}, {kCopyForm}, {coverage2d::kLayersForm}}};
+  i.forms = {regions::kPackagePicture, "", {{coverage2d::kLayerForm}, {kCopyForm}, {coverage2d::kLayersForm}, {kPlaneForm}}};
   const auto module = shaders::world2d();
   i.exec.modules = {module};
-  for (const char* e : {"find", "lay", "layTurned", "layBlurred", "layBlurredTurned", "laySmeared", "laySmearedTurned", "laySmearedBlurred", "laySmearedBlurredTurned"})
-    i.exec.pipelines.push_back(gpu::ComputePipelineDesc{module, e, "world2d." + std::string(e)});
+  const auto entry = [&](const std::string& e) { i.exec.pipelines.push_back(gpu::ComputePipelineDesc{module, e, "world2d." + e}); };
+  entry("find"), entry("findPlanes");
+  for (const char* e : {"lay", "layTurned", "layBlurred", "layBlurredTurned", "laySmeared", "laySmearedTurned", "laySmearedBlurred", "laySmearedBlurredTurned"})
+    entry(e), entry(std::string(e) + "Planes");
   if (options.exact) i.exec.pipelines.push_back(gpu::ComputePipelineDesc{module, "layExact", "world2d.layExact"});
   i.exec.plan = plan;
   i.exec.sizes = sizes;

@@ -1,0 +1,137 @@
+// Layers on planes on a GPU, against the exact renderer (planes_scenes.h).
+#include <gtest/gtest.h>
+
+#include "planes_scenes.h"
+
+namespace palladion::render::world2d::test {
+namespace {
+
+constexpr int kWide = 480, kHigh = 270;
+const Rgb kStone{.75, .7, .6}, kDark{.25, .22, .3}, kRed{.8, .15, .1}, kGreen{.2, .6, .25}, kBlue{.15, .25, .8}, kInk{.05, .05, .08};
+
+struct PlanesGpu : ::testing::Test {
+  static inline std::unique_ptr<Stage> stage;
+  void SetUp() override {
+    if (!stage) {
+      try {
+        stage = std::make_unique<Stage>(32);
+      } catch (const std::exception& e) {
+        if (gpu::testkit::required()) FAIL() << e.what();
+        GTEST_SKIP() << e.what();
+      }
+    }
+    if (stage->device->deviceClass() != gpu::DeviceClass::VulkanCore) GTEST_SKIP() << "registered for VulkanCore alone";
+    PLD_GPU_COMPARES_KERNEL_BYTES(*stage->device);
+    stage->forget();
+  }
+  static void TearDownTestSuite() { stage.reset(); }
+  void TearDown() override {
+    if (stage) EXPECT_TRUE(gpu::testkit::noErrors(*stage->device));
+  }
+  /// Within so many codes of the exact picture: the mean, and the 99.9th percentile.
+  static void near(const Scenery& s, double mean, double high) {
+    SCOPED_TRACE(s.name);
+    const Filmed film(s);
+    const Frame d = film.described();
+    ASSERT_TRUE(d);
+    stage->resources = film.resources();
+    const Picture got = stage->draw(d, kWide, kHigh), want = film.exact(kWide, kHigh);
+    keep(std::string(s.name) + "-gpu", got), keep(std::string(s.name) + "-exact", want);
+    const Off o = apart(got, want);
+    std::printf("%-44s mean %6.3f  99.9%% %6.2f  most %6.1f  contrast %.3f\n", s.name, o.mean, o.high, o.most, o.contrast);
+    EXPECT_LE(o.mean, mean);
+    EXPECT_LE(o.high, high);
+  }
+};
+
+TEST_F(PlanesGpu, SharpPlanesAreWhereTheyAreAndCoverOneAnother) {
+  const auto street = [](Town& t) {
+    const auto floor = t.floor();
+    t.flags(floor, -10, -6, 10, 34, 2, kStone, kDark);
+    return floor;
+  };
+  near({"a floor to the horizon", [&](Town& t) { t.flags(t.floor(), -30, -6, 30, 94, 4, kStone, kDark); }}, .3, 12);
+  near({"a floor and a wall that sweeps by", [&](Town& t) {
+          street(t);
+          const auto wall = t.plane(12, {-3, 0}, turned(1, 1.2));
+          t.flags(wall, -8, -4, 6, 4, 1, kBlue, kStone);
+        }}, .3, 12);
+  near({"who stands on it isn't cut", [&](Town& t) {
+          const auto floor = street(t);
+          for (const auto& [far, x, c] : {std::tuple{9., -2., kRed}, {14., 0., kGreen}, {25., 2., kBlue}}) {
+            const auto boy = t.stands(far, floor);
+            t.box(boy, x, -2.2, 1, 3.5, c, .7), t.box(boy, x, -3.6, .6, .6, kInk);  // some of him is under the floor
+          }
+        }}, .3, 12);
+  near({"what stands by itself is cut by it", [&](Town& t) {
+          street(t);
+          for (const auto& [far, x, c] : {std::tuple{9., -2., kRed}, {14., 0., kGreen}, {25., 2., kBlue}}) t.box(t.layer(far), x, -2.2, 1, 3.5, c, .7);
+        }}, .3, 12);
+  near({"a shadow and a light on it", [&](Town& t) {
+          const auto floor = street(t), shadow = t.lies(floor), glow = t.lies(floor), stain = t.lies(shadow);
+          t.box(shadow, 0, 4, 6, 6, kInk, .5, .4), t.box(glow, 3, 2, 3, 5, {.4, .3, .1}), t.box(stain, -1, 3, 4, 4, {.9, .6, .5});
+          t.s.pkg->composition->nodes[glow]->blend = S::BlendMode::Plus;
+          t.s.pkg->composition->nodes[stain]->blend = S::BlendMode::Multiply;
+        }}, .3, 12);
+  near({"two planes through one another", [&](Town& t) {
+          const auto a = t.plane(14, {0, 0}, turned(1, .9)), b = t.plane(14, {0, 0}, turned(1, -.7));
+          t.flags(a, -6, -3, 6, 3, 1, kRed, kStone), t.flags(b, -6, -3, 6, 3, 1, kBlue, kDark);
+          t.box(t.layer(14), 0, 0, 1.5, 7, kGreen, .6);
+        }}, .3, 12);
+  near({"a road and a pavement with a boy", [&](Town& t) {
+          const auto road = t.floor(), pavement = t.floor();
+          t.flags(road, -10, -6, 2, 34, 2, kStone, kDark), t.box(pavement, 6, 14, 10, 40, {.5, .5, .55});
+          t.box(t.stands(12, road), 1, -2.2, 3, 3.5, kRed);
+        }}, .3, 12);
+  near({"a stain on what is clear", [&](Town& t) {
+          const auto glass = t.plane(12, {0, 0}, turned(1, .5));
+          const auto stain = t.lies(glass);
+          t.box(t.layer(30), 0, 0, 20, 3, kStone);
+          t.box(glass, 0, 0, 6, 4, kBlue, .4), t.box(stain, 1, 0, 6, 2, {.9, .6, .2});
+          t.s.pkg->composition->nodes[stain]->blend = S::BlendMode::Multiply;
+        }}, .3, 12);
+  near({"it fades before the eye", [&](Town& t) {
+          t.s.base(t.camera, P::Translation, kit::constant({0, -1.2, 12}));
+          t.flags(t.plane(11.5, {0, 0}, turned(1, 1.35)), -6, -2, 6, 2, .5, kRed, kStone);
+          street(t);
+        }}, .3, 12);
+}
+
+TEST_F(PlanesGpu, OutOfFocusEachPlaceOfAPlaneHasItsOwnDisc) {
+  const auto lens = [](Town& t, double aperture, double focus) {
+    t.s.base(t.camera, P::Aperture, kit::constant({aperture})), t.s.base(t.camera, P::FocusDistance, kit::constant({focus}));
+  };
+  const auto street = [](Town& t) {
+    const auto floor = t.floor();
+    t.flags(floor, -10, -6, 10, 34, 2, kStone, kDark);
+    return floor;
+  };
+  near({"a soft floor, sharp in the middle", [&](Town& t) { street(t), lens(t, .25, 14); }}, .3, 8);
+  near({"a wall that sweeps by, soft", [&](Town& t) {
+          street(t), lens(t, .4, 16);
+          t.flags(t.plane(12, {-3, 0}, turned(1, 1.2)), -8, -4, 6, 4, 1, kBlue, kStone);
+        }}, .3, 8);
+  near({"a small bright lamp on a floor", [&](Town& t) {
+          const auto floor = t.floor(), lamps = t.lies(floor);
+          t.box(floor, 0, 20, 60, 60, {.1, .1, .12}), lens(t, .5, 30);
+          for (const auto& [x, y] : {std::pair{-3., -1.}, {0., 4.}, {4., 12.}, {-6., 25.}}) t.s.base(t.box(lamps, x, y, .4, .4, {1, .9, .7}), P::Brightness, kit::constant({20}));
+        }}, .4, 12);
+  near({"a boy on a soft floor", [&](Town& t) {
+          const auto floor = street(t);
+          lens(t, .3, 25);
+          for (const auto& [far, x, c] : {std::tuple{9., -2., kRed}, {14., 0., kGreen}, {25., 2., kBlue}}) t.box(t.stands(far, floor), x, -2.2, 1, 3.5, c, .7);
+          t.box(t.layer(12), 4, -2, 1, 5, kInk);  // and one who stands on nothing
+        }}, .4, 10);
+  near({"a patch and a shadow on soft paving", [&](Town& t) {
+          const auto floor = street(t), shadow = t.lies(floor), patch = t.lies(floor);
+          t.box(shadow, 0, 4, 6, 6, kInk, .5, .4), t.box(patch, 3, 2, 3, 5, kRed), lens(t, .4, 25);
+          t.s.pkg->composition->nodes[shadow]->blend = S::BlendMode::Multiply;
+        }}, .3, 8);
+  near({"two soft planes through one another", [&](Town& t) {
+          t.flags(t.plane(14, {0, 0}, turned(1, .9)), -6, -3, 6, 3, 1, kRed, kStone), t.flags(t.plane(14, {0, 0}, turned(1, -.7)), -6, -3, 6, 3, 1, kBlue, kDark);
+          lens(t, .5, 20);
+        }}, .4, 10);
+}
+
+}  // namespace
+}  // namespace palladion::render::world2d::test

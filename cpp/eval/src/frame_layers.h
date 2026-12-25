@@ -77,7 +77,7 @@ class FrameLayers {
     float opacity = 1, brightness = 1;
     std::uint32_t rank = 0;
     /// Its plane, by the rank of the first ground in it, shown or not: its own ground, or another in the same plane at each of
-    /// moments(), to one part in 10^9 of how far off they are.
+    /// moments(), to one part in 10^6 of how far off they are.
     std::uint32_t ground = 0;
   };
   std::vector<Plane> planes();

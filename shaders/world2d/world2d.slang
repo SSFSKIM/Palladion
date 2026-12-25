@@ -20,6 +20,8 @@ struct World {
     uint exact;       // tests: layExact's instants
     uint alone;       // and each layer's mean by itself
     float4 background;  // light
+    uint planes;      // products: at last the planes' pictures
+    uint planesAt;    // their records, in the table
     DescriptorHandle<RWTexture2D<float4>> picture;
 };
 [[vk::push_constant]] ConstantBuffer<World> g;
@@ -127,6 +129,8 @@ void find(uint3 group : SV_GroupID, uint lane : SV_GroupIndex) {
     g.seen[tile * each + w] = word;
 }
 
+// The planes' words are behind the layers', one for each in every tile.
+uint* planeWords(uint tile) { return g.seen + (across() * ((g.height + kTile - 1u) / kTile)) * wordsEach() + tile * g.planes; }
 // ---- Laying down --------------------------------------------------------------------------------------------------
 
 // What moves hides at an instant what it hides then, so averaging each layer over the shutter by itself would let the
@@ -142,12 +146,13 @@ struct Laid {
     bool even;           // which are one as long as all let through the same,
     float mean;          // and their mean
     float part[kParts];
+    float3 veil;         // and what the planes that wait for their figures leave of the light that is laid now
     __init() {
-        light = float3(0.0f), left = float3(1.0f), even = true, mean = 1.0f;
+        light = float3(0.0f), left = float3(1.0f), even = true, mean = 1.0f, veil = float3(1.0f);
     }
     // A layer that is the same over the shutter, or its mean where that does as well.
     [mutating] void lay(float4 v, bool multiplies) {
-        if (!multiplies) light += (mean * left) * v.xyz;
+        if (!multiplies) light += (mean * left * veil) * v.xyz;
         left *= multiplies ? v.xyz + (1.0f - v.w) : float3(1.0f - v.w);
     }
     [mutating] void open() {
@@ -167,7 +172,7 @@ struct Laid {
             after += part[i];
         }
         if (multiplies) factors += (1.0f / float(kParts)) * float(many) * factor;
-        else light += (1.0f / float(kParts)) * before * left * v.xyz;
+        else light += (1.0f / float(kParts)) * before * left * veil * v.xyz;
         mean += (1.0f / float(kParts)) * after;
     }
     [mutating] void close(bool multiplies, float3 factors) {
@@ -175,7 +180,17 @@ struct Laid {
     }
 };
 
-void layTile<let TURNS : bool, let BLURS : bool, let SMEARS : bool>(uint3 group, uint lane) {
+#include "world_planes.slang"
+[shader("compute")]
+[numthreads(64, 1, 1)]
+void findPlanes(uint3 group : SV_GroupID, uint lane : SV_GroupIndex) {
+    const uint at = 64u * (group.y * g.columns + group.x) + lane;
+    if (at >= g.count * g.planes) return;
+    const uint tile = g.begin + at / g.planes, p = at % g.planes;
+    planeWords(tile)[p] = foundPlane(p, uint2(tile % across(), tile / across()));
+}
+
+void layTile<let TURNS : bool, let BLURS : bool, let SMEARS : bool, let PLANES : bool>(uint3 group, uint lane) {
     const uint slot = group.y * g.columns + group.x;
     if (slot >= g.count) return;
     const uint tile = g.begin + slot, each = wordsEach();
@@ -199,7 +214,11 @@ void layTile<let TURNS : bool, let BLURS : bool, let SMEARS : bool>(uint3 group,
     }
     Laid s = Laid();
     if (!inside) s.left = float3(0.0f);
+    Planes planes;
+    if (PLANES) planes = Planes(planeWords(tile), found, pixel);
+    const uint stop = PLANES ? planes.hides() : 0u;
     for (uint k = g.layers; k-- > 0u;) {
+        if (PLANES && k < stop) break;
         const uint word = found[k / 8u];
         if (word == 0u) {  // nothing of these eight
             k = k / 8u * 8u;
@@ -213,6 +232,10 @@ void layTile<let TURNS : bool, let BLURS : bool, let SMEARS : bool>(uint3 group,
             if ((next & SEEN_SHOWS) != 0u) mask |= 1u << (top - k), is |= next;
         }
         if (mask == 0u) continue;
+        if (PLANES) {
+            if (inside) planes.upTo<TURNS, BLURS, SMEARS>(s, int(top));
+            s.veil = planes.veil(standsOn(top));
+        }
         const bool open = any(s.left > 0.0f) && s.mean > 0.0f, multiplies = (flags & WORLD_IS_MULTIPLY) != 0u;
         if (!SMEARS || (flags & WORLD_IS_SMEARED) == 0u) {
             if (open) s.lay(together<TURNS, BLURS, false>(top, mask, q), multiplies);
@@ -259,11 +282,13 @@ void layTile<let TURNS : bool, let BLURS : bool, let SMEARS : bool>(uint3 group,
                 }
             }
         }
+        if (PLANES && inside) planes.passed<TURNS, BLURS, SMEARS>(s, k);
         if ((is & SEEN_HIDES) != 0u) {
             s.left = float3(0.0f);
             break;
         }
     }
+    if (PLANES && inside) planes.upTo<TURNS, BLURS, SMEARS>(s, -1);
     if (inside) g.picture[pixel] = roundHalf4(float4(s.light + s.mean * s.left * g.background.xyz, 1.0f));
 }
 
@@ -296,7 +321,9 @@ void layExact(uint3 t : SV_DispatchThreadID) {
 
 #define LAY(NAME, TURNS, BLURS, SMEARS)         \
     [shader("compute")] [numthreads(256, 1, 1)] \
-    void NAME(uint3 group : SV_GroupID, uint lane : SV_GroupIndex) { layTile<TURNS, BLURS, SMEARS>(group, lane); }
+    void NAME(uint3 group : SV_GroupID, uint lane : SV_GroupIndex) { layTile<TURNS, BLURS, SMEARS, false>(group, lane); } \
+    [shader("compute")] [numthreads(256, 1, 1)] \
+    void NAME##Planes(uint3 group : SV_GroupID, uint lane : SV_GroupIndex) { layTile<TURNS, BLURS, SMEARS, true>(group, lane); }
 
 LAY(lay, false, false, false)
 LAY(layTurned, true, false, false)

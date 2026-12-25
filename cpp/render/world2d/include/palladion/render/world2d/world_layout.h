@@ -17,6 +17,8 @@
 #define WORLD_GAIN 31     // the opacity times the brightness
 #define WORLD_SHARE 32    // how much of the sharp picture shows beside the lens's copies
 #define WORLD_GRAIN 33    // px: 1, or how coarse the finest that can be seen of it is
+#define WORLD_NEAR 34     // in a frame with planes: the largest 1 / z of this layer and all behind it
+#define WORLD_STANDS 35   // whole: there, one more than the place of the plane it stands on; 0: none that is drawn
 #define WORLD_MOST 39     // the brightest colour in it, encoded, over its alpha: 1 but where a draw is brighter than white
 #define WORLD_COPY 40     // the places of the lens's copies, two at most, COPY_WORDS each
 #define COPY_WORDS 12
@@ -35,6 +37,38 @@
 #define WORLD_IS_COPY 64     // and the lens's first copy; twice that: the second
 #define WORLD_IS_WITH 256    // the layer behind it moves over the shutter just as it does; at most WORLD_TOGETHER in a row
 #define WORLD_TOGETHER 32
+
+// All that lies in one plane, a picture by itself (engine.planes2d): a record each, behind the layers' parts.
+#define PLANE_WORDS 16
+#define PLANE_CORNER 0    // int, two: the frame's pixel that is its first cell, a multiple of sixteen
+#define PLANE_ACROSS 2    // whole: tiles, across and down
+#define PLANE_FAR 4       // 1 / z: what it gains by a pixel along x, along y, and at pixel (0, 0)
+#define PLANE_FLAGS 7
+#define PLANE_DISC 8      // px: the signed radius of the lens's disc, in the same way
+#define PLANE_WIDEST 11   // no disc's radius is more
+#define PLANE_SLOT 12     // whole: of one as far off everywhere, how many of the layers are behind it
+#define PLANE_NAME 13     // whole: of two at one distance the one with the larger number is nearer
+#define PLANE_PRODUCT 14  // whole: which of the products it is
+#define PLANE_IS_LEVEL 1    // as far off everywhere
+#define PLANE_IS_COLOURED 2 // it lets through more of one colour than of another
+#define PLANE_IS_GROUND 4   // a layer that is drawn stands on it
+// Its product: a word for each tile, as a layer's below, up to a multiple of four; then a cell for each pixel, row after row,
+// halves of its premultiplied light and its alpha, and as many times as the lens asks for the same of half as many each way,
+// by the mean of four. Of a coloured one all of those again, of one less what it lets through of each colour.
+#define PLANE_MOST_LEVELS 7
+#define PLANE_REACH 10    // the most cells that a disc reaches from its middle
+// Under a tile of the frame: of how many layers it may be behind the first, and how many are behind all of it, PLANE_COUNT
+// bits each, and the tile's own.
+#define PLANE_COUNT 14
+// What it is made of, from the back: a record each of what lies in it.
+#define SHEET_WORDS 12
+#define SHEET_FIRST 0     // whole: the word of engine.cards2d's product where its tiles' begin
+#define SHEET_CORNER 1    // int, two: its first tile, from the plane's
+#define SHEET_ACROSS 3    // whole: tiles, across and down
+#define SHEET_ALPHA 5     // the opacity
+#define SHEET_GAIN 6      // the opacity times the brightness
+#define SHEET_NEAREST 7   // nearer than this none of it shows, and all from twice that on
+#define SHEET_FLAGS 8     // WORLD_IS_PLUS, WORLD_IS_MULTIPLY
 
 // What a layer is under a tile of the frame, four bits each, eight to a word: whether it shows, whether anything finer
 // than a smooth change does, and whether it hides all behind it.

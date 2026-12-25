@@ -4,8 +4,11 @@
 //   engine.lens2d   (content, cells, cell, disc, part)  <- the parts of the kept picture; a part of its copy as the lens
 //                   blurs it. Shared: nothing of a frame is in its name.
 //   engine.lens2d.drawn  the same of a picture of engine.layers2d. Its frame's alone.
+//   engine.planes2d (its picture's name)  <- engine.cards2d; all that lies in one plane, laid on one another as light
+//                   (planes.h), and halved for the lens.
+//   engine.lens2d.plane (that name)  <- it; the same as the lens blurs it, another width at every place.
 //   engine.world2d  (the layers' hash, the background, the frame's size)  <- kept parts, copies, pictures drawn for the
-//                   frame; the picture in light, opaque, not cut at white: kPackagePicture, halves.
+//                   frame, planes; the picture in light, opaque, not cut at white: kPackagePicture, halves.
 //   engine.over2d   <- that picture, the overlay; the picture with the overlay on it, as engine.composite lays one.
 //
 // The frame's data is regions::Producers::world (frame_world). Vulkan alone, as the kept pictures' own node.
@@ -20,6 +23,7 @@ namespace palladion::render::world2d {
 
 inline constexpr char kGroup[] = "world2d";
 inline constexpr char kCopyForm[] = "world2d.copy.v1";
+inline constexpr char kPlaneForm[] = "world2d.plane.v1", kPlanePass[] = "planes2d.lay", kHalvePass[] = "planes2d.halve", kLensPlanePass[] = "lens2d.plane";
 inline constexpr char kFindPass[] = "world2d.find", kLayPass[] = "world2d.lay", kOverPass[] = "world2d.over";
 inline constexpr char kLensPasses[][16] = {"lens2d.light", "lens2d.gather", "lens2d.tiles"};
 
@@ -46,5 +50,8 @@ struct Options {
 void register_world2d(graph::Registry& r, const Options& options = {});
 
 graph::Implementation lens_member(const char* kind);
+/// engine.planes2d, its form and its member; on a registry with the layers' form.
+void add_planes(graph::Registry& r);
+graph::Params plane_params(const PlanePicture&);
 
 }  // namespace palladion::render::world2d

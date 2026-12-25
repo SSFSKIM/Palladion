@@ -171,7 +171,8 @@ BuildResult build_today(const scene::FrameDescription& d, const RegistrySnapshot
   const scene::Scene3& s3 = *d.scene3;
 
   // The 3D view: one node, or one per step when anything 3D varies inside the shutter.
-  const bool has3d = s3.shows() || scene::lit(s3);
+  const bool in_world = !d.world.empty() || std::ranges::any_of(s3.cards, [](const scene::Card& c) { return c.layer.has_value(); });
+  const bool has3d = !s3.runs.empty() || !s3.densities.empty() || std::ranges::any_of(s3.cards, [](const scene::Card& c) { return !c.layer; }) || scene::lit(s3);
   const std::size_t all = has3d ? scene::scene3_steps(d) : 1;
   const bool lamps_alone = has3d && lamps_only(d, roots);
   const std::size_t light = scene::only_dims(s3) ? all : all / 2;
@@ -298,7 +299,7 @@ BuildResult build_today(const scene::FrameDescription& d, const RegistrySnapshot
   if (overlay_in.empty()) overlay_in.push_back(Input::absent());
   const Value look = Value::u32(std::uint32_t(view.look));
   NodeRef comp;
-  if (!d.world.empty()) {
+  if (in_world) {
     if (!world || has3d || ov.size() > 1) {
       BuildResult r;
       r.errors.push_back({"wiring", std::nullopt, kWorld2d, {}, {},
@@ -314,8 +315,13 @@ BuildResult build_today(const scene::FrameDescription& d, const RegistrySnapshot
     if (world->drawn) fresh.push_back(Input::of(b.add("engine.layers2d", *world->drawn, {kept(world->drawn_layers)})));
     for (const auto& c : world->copies)
       copies.push_back(Input::of(c.drawn ? b.add(kLens2dDrawn, c.params, {fresh}) : b.add(kLens2d, c.params, {kept(c.layers)})));
+    std::vector<Input> planes;
+    for (const auto& p : world->planes) {
+      const NodeRef sharp = b.add(kPlanes2d, p.params, {{Input::of(b.add("engine.cards2d", *world->cards))}});
+      planes.push_back(Input::of(p.blurred ? b.add(kLens2dPlane, p.params, {{Input::of(sharp)}}) : sharp));
+    }
     comp = b.add(kWorld2d, {Value::of(world->hash), Value::f32s(view.background), Value::f32s(view.frame_size)},
-                 {kept(world->layers), std::move(copies), std::move(fresh)});
+                 {kept(world->layers), std::move(copies), std::move(fresh), std::move(planes)});
     if (!ov.empty() && ov[0]) comp = b.add(kOver2d, {}, {{Input::of(comp)}, {Input::of(*ov[0])}});
   } else if (pair && roots.wide[0]) {
     // The views show the shutter's two halves from about their middles (view3d's shutter_step.h, part()); both are lit as

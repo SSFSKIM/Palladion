@@ -18,6 +18,7 @@
 #include "palladion/graph/instance.h"
 #include "palladion/graph/preset.h"
 #include "palladion/graph/today.h"
+#include "palladion/render/coverage2d/drawn_cards.h"
 #include "palladion/render/coverage2d/layer.h"
 #include "palladion/render/coverage2d/node.h"
 #include "palladion/render/regions/composite.h"
@@ -153,6 +154,7 @@ class Stage {
     data.layers = coverage2d::LayerData::make(contents, store);
     data.coverage = coverage2d::FrameData::make(d, nullptr, nullptr, nullptr, coverage2d::LightSteps::Gpu, nullptr, nullptr, layers, world ? world->drawn : nullptr);
     data.world = world;
+    if (world) data.drawn = world->planes.cards;
     const regions::FrameContext context(d, *p->settings, resources, std::move(data));
     std::optional<graph::WorldInputs> inputs;
     if (world) inputs = world_inputs(*world);
@@ -206,12 +208,13 @@ class Stage {
     coverage2d::register_coverage2d(r, o);
     coverage2d::register_layer2d(r, o);
     coverage2d::register_layers2d(r, o);
+    coverage2d::register_cards2d(r, o);
     register_world2d(r, options);
     register_capture(r);
     std::string why;
     for (const auto c : {gpu::DeviceClass::AppleTile, gpu::DeviceClass::VulkanCore})
       if (!r.prefer(coverage2d::kKind, c, {coverage2d::kGroup}, &why)) throw std::logic_error(why);
-    for (const char* kind : {coverage2d::kLayerKind, coverage2d::kLayersKind})
+    for (const char* kind : {coverage2d::kLayerKind, coverage2d::kLayersKind, coverage2d::kCardsKind})
       if (!r.prefer(kind, gpu::DeviceClass::VulkanCore, {coverage2d::kGroup}, &why)) throw std::logic_error(why);
     auto out = r.freeze(&why);
     if (!out) throw std::logic_error(why);
