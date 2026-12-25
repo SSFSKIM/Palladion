@@ -71,7 +71,10 @@ cf::Built patches_under(const std::string& view) {
   const cf::ToneMap shown = cf::tone_map(view, cf::kit::Scene::unit_exposure_ev100());
   const ir::Hash pixel = s.quad_mesh({0, 0, 1, 1}, 10);  // the first one, which each draw moves to its own
   for (U i = 0; i < patches.size(); ++i) {
-    const cf::Rgb light{patches[i].rgb[0], patches[i].rgb[1], patches[i].rgb[2]};
+    // Nothing emits less than nothing: a surface's emission is held to 0 and up, so the three patches with a channel below
+    // 0 are seen as with that channel at 0. A colour outside sRGB reaches a look through a matte colour (lit_gpu_test).
+    const auto up = [](double v) { return std::max(v, 0.); };
+    const cf::Rgb light{up(patches[i].rgb[0]), up(patches[i].rgb[1]), up(patches[i].rgb[2])};
     const U d = s.draw(pixel, i + 1, schema::RadiometricDomain::SceneReferred, false, {0, 0, 0}, 1, light);
     const float to[16] = {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, float(i % width), -float(i / width), 0, 1};
     s.snapshot().tier1->draws[d]->model = {schema::Mat4f(flatbuffers::span<const float, 16>(to))};

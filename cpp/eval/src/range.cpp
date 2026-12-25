@@ -893,9 +893,11 @@ void RangeEvaluator::Impl::geometry(std::uint32_t i, const TypesetIndex& typeset
     case S::NodeKind::Edge:
     case S::NodeKind::EdgePlace:
     case S::NodeKind::Table:
+    case S::NodeKind::SampledField:
     case S::NodeKind::Copies:
     case S::NodeKind::Camera:
     case S::NodeKind::Light:
+    case S::NodeKind::Density:
       p.geo = Geo::None;
       return;
     case S::NodeKind::Path2D: {
@@ -1724,6 +1726,8 @@ bool RangeEvaluator::Impl::instant_property(std::uint32_t node, S::PropertyId id
     case S::PropertyId::BlurSigma:
     case S::PropertyId::ShaderElement:
     case S::PropertyId::ShaderReach:
+    case S::PropertyId::SampleTime:
+    case S::PropertyId::Strength:
     case S::PropertyId::FieldOffset:
     case S::PropertyId::FieldSoftness:
     case S::PropertyId::FieldWeight:
@@ -2050,6 +2054,8 @@ std::optional<Vec4i> RangeEvaluator::Impl::property(std::uint32_t node, S::Prope
     case S::PropertyId::BlurSigma:
     case S::PropertyId::ShaderElement:
     case S::PropertyId::ShaderReach:
+    case S::PropertyId::SampleTime:
+    case S::PropertyId::Strength:
     case S::PropertyId::FieldOffset:
     case S::PropertyId::FieldSoftness:
     case S::PropertyId::FieldWeight:

@@ -261,7 +261,7 @@ TEST(Tables, WhatDoesNotHoldTogetherIsRefusedByName) {
       {"which is Constant and has no data", [&](Rows& s, std::uint32_t t) { first(s, t).data.reset(); }},
       {"\"size\" holds 3 values in place of 2", [&](Rows& s, std::uint32_t t) { *first(s, t).data = s.ref(numbers({1, 2, 3})); }},
       {"value 1", [&](Rows& s, std::uint32_t t) { *first(s, t).data = s.ref(numbers({1, INFINITY})); }},
-      {"in both widths", [&](Rows& s, std::uint32_t t) { *first(s, t).data = s.ref(numbers({1}, {1})); }},
+      {"in several widths", [&](Rows& s, std::uint32_t t) { *first(s, t).data = s.ref(numbers({1}, {1})); }},
       {"a quaternion without a length, turn 1",
        [](Rows& s, std::uint32_t t) { s.constants(t, "turn", Kind::Turn, 4, {0, 0, 0, 1, 0, 0, 0, 0}); }},
       {"only a sampled Number, Place or Turn has one", [&](Rows& s, std::uint32_t t) { first(s, t).rate = 0; }},

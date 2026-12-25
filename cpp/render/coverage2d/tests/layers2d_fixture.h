@@ -187,8 +187,7 @@ inline PicturesRun run_pictures(PicturesWorld& w, const std::shared_ptr<const Dr
   ic.graph = &*built.graph, ic.canonical = &canonical, ic.plan = lowered.plan.get(), ic.registry = w.reg, ic.preset = &*w.preset;
   ic.resolver = &resolver, ic.pipelines = w.pipelines, ic.device = &w.device, ic.frame = context.context();
   ic.count_dispatches = true, ic.time_each_pass = each_pass;
-  if (room)
-    for (const char* member : {"coverage2d.layer", "coverage2d.layer.groups"}) ic.demands[{kLayerKind, member, "words", w.preset->key}] = room;
+  if (room) room_for_layers(ic, room);
   const auto in = graph::instantiate(ic);
   if (!in.instance) return out.error = in.error, out;
   for (const graph::Work& work : in.instance->works)

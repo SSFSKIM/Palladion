@@ -25,11 +25,13 @@ inline constexpr char kLensPasses[][16] = {"lens2d.light", "lens2d.gather", "len
 
 /// What the frame's graph reads (graph::build_today).
 graph::WorldInputs world_inputs(const FrameWorld&);
-/// frame_world, whose kept pictures take at most `most` bytes: where all of them would take more, the largest are drawn for
-/// the frame, as coverage2d::read_layers has it. With what it laid out of them on the way.
+/// frame_world, whose kept pictures and their lens copies take at most `most` bytes. Where they would take more, the copies'
+/// cells get coarser, down to two fifths of that for all; then the largest pictures are drawn for the frame, as
+/// coverage2d::read_layers has it. With what it laid out of them on the way.
 struct WorldReads {
   std::shared_ptr<const FrameWorld> world;  // null: no layer is in the world
   std::shared_ptr<const coverage2d::LayerData> data;
+  std::uint64_t bytes = 0;  // of what frames share: the parts by their first sizes, and the copies of them
 };
 WorldReads read_world(const scene::FrameDescription& frame, int width, int height, const CpuResources& resources,
                       const std::shared_ptr<coverage2d::LayerStore>& store, std::shared_ptr<coverage2d::bin::PathStore> paths = nullptr,
