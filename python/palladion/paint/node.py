@@ -716,8 +716,11 @@ def light_with(node, inner) -> tuple | None:
 
 
 def as_said(node, prop: str) -> tuple:
-    """`node` and its `prop` as an author says them: a value of a surface's light is that surface's `emission`."""
-    return (node.parent, light_with(node.parent, node)[0]) if isinstance(node, LightPart) and node.parent is not None else (node, prop)
+    """`node` and its `prop` as an author says them: a value of a surface's light is that surface's `emission`, and how much there
+    is of a curve in space is that curve's."""
+    if isinstance(node, Part) and node.parent is not None:
+        return node.parent, light_with(node.parent, node)[0] if isinstance(node, LightPart) else "pointwise_become_partial"
+    return node, prop
 
 
 def alike_below(node, other) -> None:
