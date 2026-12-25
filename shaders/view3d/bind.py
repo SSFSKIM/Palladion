@@ -227,6 +227,7 @@ CutOut fsCut(VSOut i, bool front : SV_IsFrontFace) {
     distinct = (here / "../regions/distinct.slang").read_text()
     emit("distinct", replace(distinct, '"../tier1/half16.slang"', '"half16.slang"'))
     emit("moves", (here / "moves.slang").read_text())
+    emit("way_of", (here / "way_of.slang").read_text())
     emit("view_motion", (here / "motion.slang").read_text())
     emit("view_moved", (here / "moved.slang").read_text())
     emit("view_shape", (here / "shape.slang").read_text())
