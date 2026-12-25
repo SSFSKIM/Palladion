@@ -13,6 +13,7 @@
 #include <functional>
 #include <numbers>
 #include <random>
+#include <set>
 #include <string>
 #include <thread>
 #include <vector>
@@ -283,6 +284,20 @@ Shot spread(const Shot& s) {
   out.strands.insert(out.strands.end(), s.strands.begin() + 1, s.strands.end());
   return out;
 }
+/// How near two straight pieces come to each other in space.
+double apart(D3 a0, D3 a1, D3 b0, D3 b1) {
+  const D3 u = a1 - a0, v = b1 - b0;
+  const auto from = [](D3 p, D3 a, D3 d) {
+    const D3 off = p - a - std::clamp(dot(p - a, d) / std::max(dot(d, d), 1e-300), 0., 1.) * d;
+    return std::sqrt(dot(off, off));
+  };
+  const double ends = std::min({from(a0, b0, v), from(a1, b0, v), from(b0, a0, u), from(b1, a0, u)});
+  const D3 n = cross(u, v), w = b0 - a0;
+  const double nn = dot(n, n);
+  if (nn < 1e-12 * dot(u, u) * dot(v, v) || nn == 0) return ends;
+  const double s = dot(cross(w, v), n) / nn, t = dot(cross(w, u), n) / nn;
+  return s < 0 || s > 1 || t < 0 || t > 1 ? ends : std::fabs(dot(w, n)) / std::sqrt(nn);
+}
 /// Display-linear, as each pixel's places see it: all of them a pixel's area, not its four samples.
 std::vector<D3> exact(const Shot& shot, double exposure, U instants) {
   const Shot s = spread(shot);
@@ -292,6 +307,7 @@ std::vector<D3> exact(const Shot& shot, double exposure, U instants) {
   struct Now {
     std::vector<std::vector<Point>> rows;
     std::vector<D3> shift;
+    std::set<std::pair<U, U>> touch;  // pieces of two lines that do, the earlier in the scene first
   };
   std::vector<Now> now(instants);
   for (U k = 0; k < instants; ++k) {
@@ -315,6 +331,16 @@ std::vector<D3> exact(const Shot& shot, double exposure, U instants) {
       }
     }
     for (const Panel& p : s.panels) now[k].shift.push_back(t * (p.goes - s.camera));
+    for (U i = 0; i < pieces.size(); ++i)
+      for (U j = i + 1; j < pieces.size(); ++j) {
+        const auto at = [&](U piece, bool on) -> const Point& { return now[k].rows[pieces[piece].strand][on ? pieces[piece].b : pieces[piece].a]; };
+        if (pieces[i].line == pieces[j].line) continue;
+        const Point &a = at(i, false), &b = at(i, true), &c = at(j, false), &d = at(j, true);
+        bool off = false;  // farther from each other along an axis than any that touch
+        for (int x = 0; x < 3; ++x)
+          off |= std::max(a.world[x], b.world[x]) + .01 < std::min(c.world[x], d.world[x]) || std::max(c.world[x], d.world[x]) + .01 < std::min(a.world[x], b.world[x]);
+        if (!off && apart(a.world, b.world, c.world, d.world) < 1e-4 * std::fabs(a.at[2])) now[k].touch.insert({i, j});
+      }
   }
   const auto cut = [&](const Point& a, const Point& b) {  // where the piece comes before the camera
     const double t = (kNear - a.at[2]) / (b.at[2] - a.at[2]);
@@ -339,6 +365,7 @@ std::vector<D3> exact(const Shot& shot, double exposure, U instants) {
       D3 c;
       double a;
       U from = 0, to = 0;  // of a line: the pieces of it that this place sees at one go
+      U piece = 0;         // the nearest of them
     };
     constexpr U kPanel = 1u << 30;
     std::vector<Hit> hits, all;
@@ -425,7 +452,7 @@ std::vector<D3> exact(const Shot& shot, double exposure, U instants) {
               if (std::fmod(place[2] + p.line * .6180339887498949, 1.) >= (l.light ? opacity : a_)) continue;
               a_ = l.light ? thin : 1;
             }
-            Hit h{z - .5 * w * z / f, p.line, &l, c, a_, j, j};
+            Hit h{z - .5 * w * z / f, p.line, &l, c, a_, j, j, j};
             if (it == hits.end()) {
               hits.push_back(h);
               continue;
@@ -444,6 +471,18 @@ std::vector<D3> exact(const Shot& shot, double exposure, U instants) {
             if (u >= 0 && u <= 1 && v >= 0 && v <= 1) hits.push_back({z, kPanel + i, nullptr, p.colour, p.alpha});
           }
           std::ranges::sort(hits, {}, &Hit::z);
+          // Of two lines that touch the later in the scene lies over the earlier.
+          for (bool again = !now[k].touch.empty(); again;) {
+            again = false;
+            for (std::size_t n = 0; n + 1 < hits.size(); ++n) {
+              Hit &over = hits[n], &under = hits[n + 1];
+              if (!over.of || !under.of || over.line >= under.line) continue;
+              bool meet = false;
+              for (const U a : {over.from, over.piece, over.to})
+                for (const U b : {under.from, under.piece, under.to}) meet |= now[k].touch.contains({a, b});
+              if (meet) std::swap(over, under), again = true;
+            }
+          }
           double left = 1, clear = 1. / instants, cover = 0;
           D3 shown{}, light{}, open{1, 1, 1};
           std::size_t n = 0;
@@ -846,6 +885,49 @@ TEST_F(LinesOnTheGpu, PastTheCameraAndTheEdges) {
 
 /// The same from the other end, whose first row the camera never sees; and one that comes from behind it far to the side, whose
 /// picture is longer than any length that is counted.
+/// Axes, their ticks and a grid on one slanted plane, and a curve on it: `pieces` for each straight line. In many of them there
+/// is one before it too, first in the scene, and one behind it, the last.
+std::vector<Strand> plane(U pieces) {
+  const D3 at{0, -.4, 0}, right{.93, .13, -.34}, on{.16, .42, -.89};
+  const auto line = [&](Strand& l, D2 a, D2 b, U many) {
+    const double id = l.ids.empty() ? 0 : l.ids.back() + 1;
+    for (U k = 0; k <= many; ++k) {
+      const double t = double(k) / many;
+      l.from.push_back(at + (a[0] + t * (b[0] - a[0])) * right + (a[1] + t * (b[1] - a[1])) * on), l.ids.push_back(id);
+    }
+  };
+  Strand grid{.px = 1}, axes{.px = 2.5}, ticks{.px = 2.5}, curve{.px = 3};
+  for (int k = -4; k <= 4; ++k)
+    if (k) line(grid, {double(k), -4}, {double(k), 4}, pieces), line(grid, {-4, double(k)}, {4, double(k)}, pieces);
+  line(axes, {-4.4, 0}, {4.4, 0}, pieces), line(axes, {0, -4.4}, {0, 4.4}, pieces);
+  for (int k = -4; k <= 4; ++k)
+    if (k) line(ticks, {double(k), -.2}, {double(k), .2}, 1), line(ticks, {-.2, double(k)}, {.2, double(k)}, 1);
+  for (U k = 0; k <= 40; ++k) curve.from.push_back(at + 2.6 * std::cos(2 * kPi * k / 40) * right + 1.7 * std::sin(2 * kPi * k / 40) * on);
+  grid.colour = {.15, .17, .2}, curve.colour = {.8, .08, .04}, ticks.cap = axes.cap = S::LineCap::Butt;
+  if (pieces == 1) return {grid, axes, ticks, curve};
+  Strand over{.px = 2}, under{.px = 2};
+  const D3 up = cross(right, on);
+  line(over, {-3.8, -2.2}, {3.8, 2.6}, pieces), line(under, {-3.8, 2.3}, {3.8, -1.4}, pieces);
+  for (D3& p : over.from) p = p + .5 * up;
+  for (D3& p : under.from) p = p - .5 * up;
+  over.colour = {.05, .5, .1}, under.colour = {.1, .2, .9};
+  return {over, grid, axes, ticks, curve, under};
+}
+
+TEST_F(LinesOnTheGpu, OfTwoThatTouchTheLaterLiesOver) {
+  for (const U pieces : {16u, 1u}) {
+    Shot s;
+    s.strands = plane(pieces);
+    const Off o = against(s, pieces > 1 ? "plane" : "plane-long");
+    EXPECT_LT(o.mean, 4);
+    EXPECT_LT(o.bad, o.pixels / 10);
+    s.steps = 8, s.camera = {.6, .2, 0};
+    const Off m = against(s, pieces > 1 ? "plane-motion" : "plane-long-motion");
+    EXPECT_LT(m.mean, 4);
+    EXPECT_LT(m.bad, m.pixels / 10);
+  }
+}
+
 TEST_F(LinesOnTheGpu, FromBehindTheCamera) {
   Shot s;
   const auto line = [&](D3 a, D3 b, U rows, double px, D3 colour) -> Strand& {

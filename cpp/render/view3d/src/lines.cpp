@@ -80,17 +80,18 @@ const ViewLines& lines_of(const void* frame) {
   return *l;
 }
 
-enum Slot : U { Input, Draws, Sums, Keys, Moved, Counts };
+enum Slot : U { Input, Draws, Sums, Keys, Moved, Counts, Lying };
 /// From Count on for each of two digits.
-enum Pass : U { Head, Points, Scan, Blocks, Superblocks, Finish, Slide, Count, Total, TotalBlocks, TotalSuperblocks, Place };
+enum Pass : U { Head, Points, Scan, Blocks, Superblocks, Finish, Slide, Lie, Over, Count = Over + 3, Total, TotalBlocks, TotalSuperblocks, Place };
 constexpr U kDigit = Place - Count + 1;
-constexpr std::array kEntries{"linesHead", "linesPoints", "linesScan", "linesFinish", "linesSlide", "linesCount", "linesTotal", "linesPlace"};
-constexpr std::array kEntryOf{0u, 1u, 2u, 2u, 2u, 3u, 4u, 5u, 6u, 6u, 6u, 7u};  // of each pass
+constexpr std::array kEntries{"linesHead", "linesPoints", "linesScan", "linesFinish", "linesSlide", "linesLying", "linesOver", "linesCount", "linesTotal", "linesPlace"};
+constexpr std::array kEntryOf{0u, 1u, 2u, 2u, 2u, 3u, 4u, 5u, 6u, 6u, 6u, 7u, 8u, 8u, 8u, 9u};  // of each pass
 
 Bytes input_bytes(const ViewLines& l) { return Bytes(l.words()) * 4; }
 U key_blocks(const ViewLines& l) { return l.head.ordered ? l.head.steps * over(l.head.points, kKeys) : 0; }  // each has 256 counts
 Bytes keys_bytes(const ViewLines& l) { return l.head.ordered ? 8 * Bytes(l.points()) : 0; }
 Bytes counts_bytes(const ViewLines& l) { return 4 * (Bytes(key_blocks(l)) * 257 + over(key_blocks(l), kBlock)); }
+Bytes lying_bytes(const ViewLines& l) { return Bytes(l.head.lies) * l.head.steps * (32 + 2 * 4); }  // lines.slang's Lying, and how near it counts as
 Bytes sums_bytes(const ViewLines& l) { return 16 * Bytes(over(l.points(), kBlock) + over(l.points(), kBlock * kBlock)); }
 
 Fragment plan(const NodeShape& node) {
@@ -98,7 +99,7 @@ Fragment plan(const NodeShape& node) {
   constexpr U cs = gpu::kStageCompute;
   Fragment f;
   f.cpu = true;
-  f.slots = {{"lines", gpu::SlotKind::Bytes, gpu::Memory::Stream}, {"draws", gpu::SlotKind::Bytes, gpu::Memory::Stream}, {"sums"}, {"keys"}, {"moved"}, {"counts"}};
+  f.slots = {{"lines", gpu::SlotKind::Bytes, gpu::Memory::Stream}, {"draws", gpu::SlotKind::Bytes, gpu::Memory::Stream}, {"sums"}, {"keys"}, {"moved"}, {"counts"}, {"lying"}};
   const auto pass = [&](Pass p, const char* name, std::vector<UseTemplate> uses, const char* axis, Bytes unit) {
     PassTemplate t;
     t.name = name, t.uses = std::move(uses);
@@ -120,6 +121,13 @@ Fragment plan(const NodeShape& node) {
   pass(Superblocks, "lines.superblocks", {sums}, nullptr, 0);
   pass(Finish, "lines.finish", {{SlotRef::own(Sums), Read, cs}}, "units", 12'000'000);
   pass(Slide, "lines.slide", {}, "units", 48'000'000);
+  for (const char* name : {"lines.lying", "lines.over.1", "lines.over.2", "lines.over.3"}) {  // nothing of it where none are looked at
+    PassTemplate t;
+    t.name = name, t.uses = {{SlotRef::own(Lying), f.passes.size() == Lie ? Write : ReadWrite, cs}, {SlotRef::output(Port::Main), Read, cs}};
+    t.cost = Cost{Cost::Fs::fs(25'000'000'000), Cost::Fs::fs(400'000'000), {}};
+    t.cut = CutAxis{"lying", 1, std::nullopt};
+    f.passes.push_back(std::move(t));
+  }
   for (const U round : {0u, 1u}) {  // nothing of it where no order is asked for: its slots are not there
     const SlotRef from = SlotRef::own(round ? Moved : Keys), counts = SlotRef::own(Counts);
     const auto sort = [&](std::string name, std::vector<UseTemplate> uses, const char* axis) {
@@ -130,7 +138,7 @@ Fragment plan(const NodeShape& node) {
       f.passes.push_back(std::move(t));
     };
     const SlotRef all = SlotRef::output(Port::Main);
-    sort("count", {{counts, Write, cs}, {from, round ? Read : Write, cs}, {all, Read, cs}}, "key blocks");
+    sort("count", {{counts, Write, cs}, {from, round ? Read : Write, cs}, {all, Read, cs}, {SlotRef::own(Lying), Read, cs}}, "key blocks");
     for (const auto& [name, axis] : {std::pair{"total", "key blocks"}, {"total blocks", "key superblocks"}, {"total superblocks", nullptr}})
       sort(name, {{counts, ReadWrite, cs}, {all, Read, cs}}, axis);
     if (round == 0) sort("place", {{SlotRef::own(Moved), Write, cs}, {counts, Read, cs}, {from, Read, cs}, {all, Read, cs}}, "key blocks");
@@ -149,9 +157,11 @@ Sizes sizes(const SizeContext& c) {
     if (!s.error.empty()) return s;
     s.counts = {{"words", over(all.words(), kGroup), std::nullopt}, {"units", over(all.points(), kGroup), std::nullopt},
                 {"blocks", over(all.points(), kBlock), std::nullopt}, {"superblocks", over(all.points(), kBlock * kBlock), std::nullopt},
-                {"key blocks", std::max(key_blocks(all), 1u), std::nullopt}, {"key superblocks", std::max(over(key_blocks(all), kBlock), 1u), std::nullopt}};
+                {"key blocks", std::max(key_blocks(all), 1u), std::nullopt}, {"key superblocks", std::max(over(key_blocks(all), kBlock), 1u), std::nullopt},
+                {"lying", std::max(over(all.head.lies * all.head.steps, kGroup), 1u), std::nullopt}};
     if (!all.head.ordered) s.absent = {Keys, Moved, Counts};
-    s.slots = {input_bytes(all), all.draws.size() * sizeof(abi::LineDraw), sums_bytes(all), keys_bytes(all), keys_bytes(all), counts_bytes(all)};
+    if (!all.head.lies) s.absent.push_back(Lying);
+    s.slots = {input_bytes(all), all.draws.size() * sizeof(abi::LineDraw), sums_bytes(all), keys_bytes(all), keys_bytes(all), counts_bytes(all), lying_bytes(all)};
   } catch (const std::exception& e) {
     s.error = e.what();
   }
@@ -166,13 +176,14 @@ void upload(const CpuContext& c) {
   put(all.cameras.data(), all.cameras.size() * sizeof(abi::LineCamera));
   for (const auto& d : all.draws) put(&d.draw, sizeof d.draw);
   put(all.places.data(), all.places.size() * sizeof(abi::LineStep));
+  put(all.lies.data(), all.lies.size() * 4);
 }
 
 void record(RecordContext& c) {
   const ViewLines& all = lines_of(c.frame);
   const U pass = c.template_index;
-  const bool sorts = pass >= Count;
-  if (sorts && !all.head.ordered) {  // the last, which writes the product: there is no order to put there
+  const bool sorts = pass >= Lie;
+  if (sorts && !(pass < Count ? all.head.lies : all.head.ordered)) {  // the last writes the product, and there is no order to put there
     if (auto* e = c.open()) e->end();
     return;
   }
@@ -180,12 +191,13 @@ void record(RecordContext& c) {
   if (!e) return;
   const auto address = [&](SlotRef slot) {
     const auto it = std::ranges::find(c.tmpl.uses, slot, &UseTemplate::slot);
-    return it == c.tmpl.uses.end() ? Bytes(0) : e->address(c.uses[std::size_t(it - c.tmpl.uses.begin())][0]);
+    return it == c.tmpl.uses.end() || (slot == SlotRef::own(Lying) && !all.head.lies) ? Bytes(0) : e->address(c.uses[std::size_t(it - c.tmpl.uses.begin())][0]);
   };
   if (sorts) {
-    const U round = (pass - Count) / kDigit, which = Count + (pass - Count) % kDigit;
+    const U round = pass < Count ? 0 : (pass - Count) / kDigit, which = pass < Count ? pass : Count + (pass - Count) % kDigit;
+    const U level = which >= Total && which <= TotalSuperblocks ? which - Total : which >= Over && which < Count ? which - Over : 0;
     abi::LinesSort push{address(SlotRef::output(Port::Main)), address(SlotRef::own(round ? Moved : Keys)), address(SlotRef::own(Moved)), address(SlotRef::own(Counts)),
-                        U(c.chunk.begin), U(c.chunk.end), which >= Total && which <= TotalSuperblocks ? which - Total : 0, round};
+                        address(SlotRef::own(Lying)), U(c.chunk.begin), U(c.chunk.end), level, round};
     if (which == TotalSuperblocks) push.base = 0, push.end = 1;
     const U count = push.end - push.base;
     e->dispatch(c.pipelines[kEntryOf[which]], &push, sizeof push, std::min(count, kFold), over(count, kFold));
@@ -320,7 +332,26 @@ std::shared_ptr<const ViewLines> ViewLines::of(const scene::FrameDescription& d,
   h.cameras_at = sizeof h / 4;
   h.draws_at = h.cameras_at + steps * U(sizeof(abi::LineCamera) / 4);
   h.steps_at = h.draws_at + h.draws * U(sizeof(abi::LineDraw) / 4);
-  h.points_at = h.steps_at + h.draws * steps * U(sizeof(abi::LineStep) / 4);
+  h.lies_at = h.steps_at + h.draws * steps * U(sizeof(abi::LineStep) / 4);
+  // Only what covers can hide what it lies on, and it takes two lines.
+  std::vector<U> fewest;
+  for (U i = 0; i < h.draws; ++i) {
+    out->draws[i].draw.lies = Lines::kNone;
+    if (s.lines[i].covers) fewest.push_back(i);
+  }
+  std::ranges::stable_sort(fewest, {}, [&](U i) { return out->draws[i].draw.count; });
+  if (fewest.size() > 1 || (fewest.size() == 1 && (s.lines[fewest[0]].dots || s.lines[fewest[0]].copied || s.lines[fewest[0]].values[Lines::Line] != Lines::kNone)))
+    for (U all = 0; const U i : fewest) {
+      if ((all += out->draws[i].draw.count) > kMostLyingPoints) break;
+      out->draws[i].draw.lies = 0;
+    }
+  for (Draw& d : out->draws)
+    if (d.draw.lies != Lines::kNone) {
+      d.draw.lies = U(out->lies.size());
+      for (U k = 0; k < d.draw.count; ++k) out->lies.push_back(d.draw.first + k);
+    }
+  h.lies = U(out->lies.size());
+  h.points_at = h.lies_at + h.lies;
   h.slid_at = h.points_at + out->points() * abi::kLinePointWords;
   h.order_at = h.slid_at + out->points() * abi::kLineSlidWords;
   return out;

@@ -95,6 +95,36 @@ def test_stretches_make_the_same_tube():
         assert s.shape[0][:, 2].min() > -0.03
 
 
+def test_a_stretch_that_is_half_drawn_lies_on_its_curve():
+    # A wide arc and a line that turns sideways between far points: drawn on, a piece is as short along z as it has come.
+    arc = 3 * np.stack([np.sin(np.linspace(0, 2, 60)), np.cos(np.linspace(0, 2, 60)), 0 * np.linspace(0, 2, 60)], 1)
+    _, _, pieces = tubes.stretches(arc, 0.007, 12)
+    assert 10 < len(pieces) < 60
+    for s in pieces:
+        for part in (0.1, 0.5, 0.9):
+            line = s.shape[0].reshape(-1, 3)[:-1] * (1, 1, part) @ s.turn.T + s.place
+            away = np.abs(np.linalg.norm(line, axis=1) - 3)
+            assert away.max() < 0.007 + 0.6 / 270, (s.first, part)
+    straight = np.linspace((0, 0, 0), (4, 1, 0), 50)
+    assert len(tubes.stretches(straight, 0.007, 12)[2]) == 1
+
+
+def test_how_many_stretches_does_not_follow_a_curve_s_size():
+    helix_of = lambda turns, size: tubes.bent(size * np.stack([np.cos(t := np.linspace(0, turns * math.tau, 60 * turns)), np.sin(t), t / 20], 1),  # noqa: E731
+                                              False, 1e-4 * size)[0]
+    counts = [len(tubes.stretches(helix_of(3, size), 0.01 * size, 6)[2]) for size in (8, 100, 1000)]
+    assert counts[1] == counts[2] <= counts[0] < 400, counts
+    far = np.linspace((0, 0, 0), (9000, 100, 0), 50_000)
+    assert len(tubes.stretches(far, 1, 6)[2]) == 1
+    # Of very many corners a piece takes several together, and the pieces still end in one another.
+    rng = np.random.default_rng(1)
+    walk = np.cumsum(rng.normal(size=(3000, 3)), 0)
+    pieces = tubes.stretches(walk, 0.02, 6)[2]
+    assert 200 < len(pieces) <= 600
+    assert [s.first for s in pieces[1:]] == [s.last for s in pieces[:-1]] and pieces[-1].last == 2999
+    assert all(np.isfinite(s.turn).all() and s.first < s.last for s in pieces)
+
+
 def surface(curve, values=()) -> np.ndarray:
     """The points of a formula's tube, by the values its trackers are given."""
     node = curve.node

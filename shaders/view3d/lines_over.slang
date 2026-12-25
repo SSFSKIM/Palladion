@@ -51,7 +51,7 @@ void lineOn(uint which, LineSpot l, int2 p, inout uint4 w) {
     float3 O = float3(unpackHalf2(w.x), unpackHalf2(w.y).x), S = float3(unpackHalf2(w.z), last.x);
     float W = unpackHalf2(w.y).y;
     const float4 before = float4(O, W);
-    const float behind = luminanceOfLight(S), sentBehind = last.y > 0.0 ? last.y : W * behind;
+    const float behind = lightLuminance(S), sentBehind = last.y > 0.0 ? last.y : W * behind;
     float3 shown = float3(0), light = l.light;
     float weight = l.cover, sent = 0.0;
     if (which == 1u) {
@@ -66,7 +66,7 @@ void lineOn(uint which, LineSpot l, int2 p, inout uint4 w) {
     } else {
         sent = 1.0;
     }
-    const float own = luminanceOfLight(light);
+    const float own = lightLuminance(light);
     // As the whole shutter has it, at the places that it touches and at the others.
     const float all = l.much * l.area, hides = min(l.cover / all, 1.0), adds = own / all;
     const float ramps = saturate(2.0 - 2.0 / l.high);  // of what it touches, the share where it comes and goes; the rest sees the most of it

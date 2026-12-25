@@ -8,6 +8,8 @@
 #include <filesystem>
 #include <fstream>
 #include <map>
+#include <optional>
+#include <sstream>
 
 #include "palladion/reference/closedform.h"
 #include "palladion/reference/closedform_kit.h"
@@ -168,12 +170,46 @@ TEST(Resolve, OcioViewTransform) {
   EXPECT_NEAR(film({0.18, 0.18, 0.18})[0], a1[0], 2e-5);
   EXPECT_LT(film({0.02, 0.02, 0.02})[0], agx({0.02, 0.02, 0.02})[0]);
   EXPECT_GT(film({1, 1, 1})[0], agx({1, 1, 1})[0]);
+  // Its second version is the first in greys and in the darks, and keeps a scarlet scarlet in the light.
+  const ToneMap film2 = tone_map("film 2", kit::Scene::unit_exposure_ev100());
+  for (const Rgb& c : {Rgb{.18, .18, .18}, Rgb{1, 1, 1}, Rgb{9, 9, 9}, Rgb{.05, .004, .002}})
+    for (int i = 0; i < 3; ++i) EXPECT_NEAR(film2(c)[i], film(c)[i], 2e-5);
+  EXPECT_NEAR(film2({.98, .04, .02})[1], .055355, 1e-6);
+  EXPECT_GT(film({.98, .04, .02})[1], .1);
+  EXPECT_TRUE(known_view_transform("film 2"));
   // Vivid takes a dielectric's 4% off and shows the rest as it is, below its shoulder.
   const Rgb red = tone_map("Khronos PBR Neutral", kit::Scene::unit_exposure_ev100())({0.64, 0.14, 0.14});
   EXPECT_NEAR(red[0], 0.60, 1e-6);
   EXPECT_NEAR(red[1], 0.10, 1e-6);
   EXPECT_FALSE(known_view_transform("no-such-view"));
   EXPECT_THROW(tone_map("no-such-view", 0), std::runtime_error);
+}
+
+// The page's own numbers, both displays'.
+TEST(Resolve, FilmIsWhatItsPageSays) {
+  std::ifstream page(PLD_FILM_LOOK_PAGE);
+  ASSERT_TRUE(page);
+  int rows = 0;
+  for (std::string line; std::getline(page, line);) {
+    std::vector<std::string> cells;
+    std::istringstream in(line);
+    for (std::string c; std::getline(in, c, '|');) cells.push_back(c);
+    const auto rgb = [&](std::size_t i) -> std::optional<Rgb> {
+      if (cells.size() < 6) return {};
+      std::istringstream v(cells[i]);
+      Rgb r{};
+      return v >> r[0] >> r[1] >> r[2] ? std::optional(r) : std::nullopt;
+    };
+    const auto light = rgb(3), ordinary = rgb(4), pq = rgb(5);
+    if (!light || !ordinary || !pq) continue;
+    ++rows;
+    const Rgb a = film2(*light, 1, false), b = film2(*light, 1000. / 203, true);
+    for (int i = 0; i < 3; ++i) {
+      EXPECT_NEAR(a[i], (*ordinary)[i], 6e-7) << cells[1];
+      EXPECT_NEAR(b[i], (*pq)[i], 6e-7) << cells[1];
+    }
+  }
+  EXPECT_EQ(rows, 28);
 }
 
 // ---- the fixtures -----------------------------------------------------------------------
