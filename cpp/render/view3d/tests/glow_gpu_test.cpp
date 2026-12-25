@@ -127,36 +127,10 @@ Apart apart(const std::vector<double>& a, const std::vector<double>& b) {
 
 constexpr scene::Vec4 kWhite{1, 1, 1, 1}, kBlack{0, 0, 0, 1};
 
-// Light goes with what it is of: the glow of a frame that moves is the mean of its moments'. A lamp that crosses the frame
-// before a wall and behind a post; one that comes in late in the shutter, from farther than a view's own half needs; a wide
-// one that goes away; what the overlay gives, which stands still over a wall that moves; a pane that stands still and glows
-// before one; and one that moves behind a still pane.
-TEST(GlowGpu, OfWhatMovesIsTheMeanOfItsMoments) {
-  PLD_GPU_OPEN(dev, tk::options());
-  if (dev->deviceClass() != gpu::DeviceClass::VulkanCore) GTEST_SKIP() << "registered for VulkanCore alone";
-  Drawer draw(*dev);
-  loop::Finish bloom;
-  bloom.bloom = 1, bloom.bloom_from = .1f;
-  const Box wall{{-2, 0, -1}, {9, 5, .1f}, {4, 0, 0}, kBlack};
-  loop::Finish blinding;
-  blinding.glare = .02f;
-  const struct {
-    const char* name;
-    Shot shot;
-    bool veil = false;
-  } shots[] = {
-      {"a lamp crosses behind a post", {{{{-3.4f, .5f, 0}, {.4f, .4f, .15f}, {4, 0, 0}, kWhite}, {{-1, 0, 1}, {.3f, 3, .1f}, {}, kBlack}}}},
-      {"it comes in late", {{{{-9.4f, .5f, 0}, {.25f, .4f, .15f}, {3.4f, 0, 0}, kWhite}}}},
-      {"it goes away", {{{{0, 0, 0}, {1.6f, 1.6f, .1f}, {0, 0, -5}, kWhite}}}},
-      {"an overlay over a wall that moves", {{wall}, true}},
-      {"a pane that glows before a wall that moves", {{wall, {{1, .5f, 1}, {.8f, .5f, .05f}, {}, {1, .9f, .7f, .98f}}}}},
-      {"a lamp behind a pane", {{{{-1.5f, .5f, 0}, {.4f, .4f, .15f}, {3, 0, 0}, kWhite}, {{0, .5f, 1}, {3, .8f, .05f}, {}, {.02f, .02f, .02f, .3f}}}}},
-      {"an arc crosses behind a post", {{{{-3.4f, .5f, 0}, {.2f, .2f, .1f}, {4, 0, 0}, kBlack, 900}, {{-1, 0, 1}, {.3f, 3, .1f}, {}, kBlack}}}, true},
-      {"an arc behind a pane", {{{{-1.5f, .5f, 0}, {.2f, .2f, .1f}, {3, 0, 0}, kBlack, 900}, {{0, .5f, 1}, {3, .8f, .05f}, {}, {.02f, .02f, .02f, .3f}}}}, true},
-  };
-  for (const auto& [name, shot, veil] : shots) {
+// Light goes with what it is of: what a finish spreads in a frame that moves is the mean of its moments'.
+void as_its_moments(Drawer& draw, const loop::Finish& f, std::initializer_list<std::pair<const char*, Shot>> shots) {
+  for (const auto& [name, shot] : shots) {
     SCOPED_TRACE(name);
-    const loop::Finish& f = veil ? blinding : bloom;
     // Where nothing but glow is, so that how well the frame itself is blurred is no matter here, nor what the finish takes
     // from a streak, which is less than from a lamp.
     const auto with = draw.blurred(shot, f), bare = draw.blurred(shot, {}), all = draw.moments(shot, f), bares = draw.moments(shot, {});
@@ -170,6 +144,41 @@ TEST(GlowGpu, OfWhatMovesIsTheMeanOfItsMoments) {
     EXPECT_GT(glow, 20);
     EXPECT_LT(off / glow, .1);
   }
+}
+
+// A lamp that crosses the frame
+// before a wall and behind a post; one that comes in late in the shutter, from farther than a view's own half needs; a wide
+// one that goes away; what the overlay gives, which stands still over a wall that moves; a pane that stands still and glows
+// before one; and one that moves behind a still pane.
+TEST(GlowGpu, OfWhatMovesIsTheMeanOfItsMoments) {
+  PLD_GPU_OPEN(dev, tk::options());
+  if (dev->deviceClass() != gpu::DeviceClass::VulkanCore) GTEST_SKIP() << "registered for VulkanCore alone";
+  Drawer draw(*dev);
+  loop::Finish bloom;
+  bloom.bloom = 1, bloom.bloom_from = .1f;
+  const Box wall{{-2, 0, -1}, {9, 5, .1f}, {4, 0, 0}, kBlack};
+  as_its_moments(draw, bloom, {
+      {"a lamp crosses behind a post", {{{{-3.4f, .5f, 0}, {.4f, .4f, .15f}, {4, 0, 0}, kWhite}, {{-1, 0, 1}, {.3f, 3, .1f}, {}, kBlack}}}},
+      {"it comes in late", {{{{-9.4f, .5f, 0}, {.25f, .4f, .15f}, {3.4f, 0, 0}, kWhite}}}},
+      {"it goes away", {{{{0, 0, 0}, {1.6f, 1.6f, .1f}, {0, 0, -5}, kWhite}}}},
+      {"an overlay over a wall that moves", {{wall}, true}},
+      {"a pane that glows before a wall that moves", {{wall, {{1, .5f, 1}, {.8f, .5f, .05f}, {}, {1, .9f, .7f, .98f}}}}},
+      {"a lamp behind a pane", {{{{-1.5f, .5f, 0}, {.4f, .4f, .15f}, {3, 0, 0}, kWhite}, {{0, .5f, 1}, {3, .8f, .05f}, {}, {.02f, .02f, .02f, .3f}}}}},
+  });
+  EXPECT_TRUE(tk::noErrors(*dev));
+}
+
+// A veil starts from light that is hundreds of times brighter, which is summed apart.
+TEST(GlowGpu, AVeilOfWhatMovesIsTheMeanOfItsMoments) {
+  PLD_GPU_OPEN(dev, tk::options());
+  if (dev->deviceClass() != gpu::DeviceClass::VulkanCore) GTEST_SKIP() << "registered for VulkanCore alone";
+  Drawer draw(*dev);
+  loop::Finish f;
+  f.glare = .02f;
+  as_its_moments(draw, f, {
+      {"an arc crosses behind a post", {{{{-3.4f, .5f, 0}, {.2f, .2f, .1f}, {4, 0, 0}, kBlack, 900}, {{-1, 0, 1}, {.3f, 3, .1f}, {}, kBlack}}}},
+      {"an arc behind a pane", {{{{-1.5f, .5f, 0}, {.2f, .2f, .1f}, {3, 0, 0}, kBlack, 900}, {{0, .5f, 1}, {3, .8f, .05f}, {}, {.02f, .02f, .02f, .3f}}}}},
+  });
   EXPECT_TRUE(tk::noErrors(*dev));
 }
 
