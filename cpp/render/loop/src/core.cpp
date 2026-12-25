@@ -5361,10 +5361,10 @@ bool Core::windowOpen(const Stream& st, std::uint32_t end) const {
   return false;
 }
 
-// More would wait their turn on the GPU with their memory held, and be thrown away when an author edits. The job's streams
-// share the GPU and the memory, so its count is of them all, the nearest to each one's head first. Only those before it
-// count, so a head never waits, and one that begins again waits for nothing that waits for it. A start does not wait: its
-// verdict has to be there by its turn.
+// More would wait their turn on the GPU with their memory held, and be thrown away when an author edits. The streams of a
+// class share the GPU and the memory (a film's chunks are drawn two at a time), so the count is of them all, the nearest to
+// each one's head first. Only those before it count, so a head never waits, and one that begins again waits for nothing
+// that waits for it. A start does not wait: its verdict has to be there by its turn.
 bool Core::enoughBefore(std::uint32_t stream, std::uint32_t pos) const {
   const Stream& st = streams_.at(stream);
   const auto told = st.enough.find(st.positions[pos].shape);
@@ -5375,9 +5375,9 @@ bool Core::enoughBefore(std::uint32_t stream, std::uint32_t pos) const {
     return a && a->death == Death::None ? a->phase < Phase::Final : &of == &st;  // one of its own that has yet to begin is before it
   };
   std::uint32_t before = 0;
-  for (const std::uint32_t si : jobs_.at(st.job).streams) {
+  for (const std::uint32_t si : openStreams_) {
     const Stream& of = streams_[si];
-    if (&of != &st && config_.mutation == Mutation::EnoughForEachStream) continue;
+    if (&of != &st && (jobs_.at(of.job).spec.cls != jobs_.at(st.job).spec.cls || config_.mutation == Mutation::EnoughForEachStream)) continue;
     const std::uint32_t end = &of == &st ? pos : std::min(std::uint32_t(of.positions.size()), of.head + (pos - st.head) + (si < stream));
     for (std::uint32_t p = of.head; p < end && before < enough; ++p) before += unfinished(of, p);
   }
@@ -5476,21 +5476,20 @@ void Core::startAttempts() {
     if (w) startAt(streams_[w->first].job, w->first, w->second);
     return;
   }
-  for (const JobId jid : openJobs_) {
-    const Job& j = jobs_.at(jid);
-    if (j.stopped) continue;
-    std::vector<std::pair<std::uint32_t, std::uint32_t>> open;  // its streams that have positions to give, and how far each goes
-    for (std::uint32_t si : j.streams) {
-      const Stream& st = streams_[si];
-      if (st.finishing || st.finished) continue;
-      std::uint32_t end = std::min<std::uint32_t>(std::uint32_t(st.positions.size()), st.head + j.spec.window);
-      if (st.head + 1 < end && !windowOpen(st, end)) end = st.head + 1;
-      if (st.head < end) open.emplace_back(si, end - st.head);
-    }
-    for (std::uint32_t d = 0; d < j.spec.window; ++d)  // the nearest to their heads first (enoughBefore)
-      for (const auto& [si, n] : open)
-        if (d < n) startAt(jid, si, streams_[si].head + d);
+  // The nearest to their heads first, whichever stream they are of (enoughBefore).
+  std::vector<std::pair<std::uint32_t, std::uint32_t>> open;  // the streams that have positions to give, and how far each goes
+  std::uint32_t furthest = 0;
+  for (const std::uint32_t si : openStreams_) {
+    const Stream& st = streams_[si];
+    const Job& j = jobs_.at(st.job);
+    if (j.stopped || st.finishing || st.finished) continue;
+    std::uint32_t end = std::min<std::uint32_t>(std::uint32_t(st.positions.size()), st.head + j.spec.window);
+    if (st.head + 1 < end && !windowOpen(st, end)) end = st.head + 1;
+    if (st.head < end) open.emplace_back(si, end - st.head), furthest = std::max(furthest, end - st.head);
   }
+  for (std::uint32_t d = 0; d < furthest; ++d)
+    for (const auto& [si, n] : open)
+      if (d < n) startAt(streams_[si].job, si, streams_[si].head + d);
 }
 
 void Core::commitHeads() {

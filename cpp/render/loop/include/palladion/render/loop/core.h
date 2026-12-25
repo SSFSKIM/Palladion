@@ -503,7 +503,7 @@ struct JobSpec {
   Class cls = Class::Master;
   std::vector<StreamSpec> streams;  // each delivered in its own order, side by side
   // Of each stream: how many positions from its head on are described, and may have an attempt at once, where those before
-  // them, of all the job's streams, do not keep the GPU busy already (Event::enough).
+  // them, of all its class's streams, do not keep the GPU busy already (Event::enough).
   std::uint32_t window = 4;
 };
 

@@ -3136,11 +3136,11 @@ void World::apply(Core& core, const Action& a) {
         if (!cfg.begunAtMost || x.pos == head) continue;
         std::uint32_t nearer = 0;
         for (const auto& [id, r] : core.attemptRecords()) {
-          if (id == x.att || r.job != x.job || core.attemptDead(id) || core.phase(id) >= Phase::Final) continue;
+          if (id == x.att || jobPlan(r.job).spec.cls != jobPlan(x.job).spec.cls || core.attemptDead(id) || core.phase(id) >= Phase::Final) continue;
           nearer += r.pos - core.head(streamOfJob(r.job) + r.stream).pos < x.pos - head;
         }
         if (nearer >= cfg.begunAtMost)
-          violation = "window: position " + std::to_string(x.pos) + " begins with " + std::to_string(nearer) + " of its job unfinished before it";
+          violation = "window: position " + std::to_string(x.pos) + " begins with " + std::to_string(nearer) + " of its class unfinished before it";
       }
       if (e.kind == Event::Kind::Described) witness_.heldByEnough += core.enoughBefore(e.stream, e.pos);
       if (violation.empty()) startStep(core, out);

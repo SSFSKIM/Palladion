@@ -114,7 +114,7 @@ struct JobPlan {
 };
 
 struct WorldConfig {
-  // A frame that isn't its stream's head begins only where fewer than this many of its job's are unfinished nearer to
+  // A frame that isn't its stream's head begins only where fewer than this many of its class are unfinished nearer to
   // their heads (0: not checked), whatever the core's own reckoning says.
   std::uint32_t begunAtMost = 0;
   std::string name;
