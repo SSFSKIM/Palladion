@@ -178,6 +178,9 @@ TEST(ExactLines, LightAndCoverOfThinLines) {
   w = world({line({{{1, 1, 0}, 0.05, kOne * 16}})}), w.lines[0].dot = true;
   s = at(Stage(w), 1.03, 1.03);
   expect(s.light, kOne * 2, "a point"), expect(s.scene, kOne * 0.25, "its cover"), expect(at(Stage(w), 1.04, 1.04).light, {}, "beside it");
+  // Between two points its colour and how much of it there is go evenly each by itself.
+  w = world({along_x(0, 1, 0.2, kOne)}), w.lines[0].points[0].color = {1, 0, 0}, w.lines[0].points[1].color = {0, 0, 1}, w.lines[0].points[1].much = 5;
+  expect(at(Stage(w), 2, 0).radiance, Vec{0.25, 0, 0.75} * 4, "light and how much");
   // What is shown is mixed by its cover and takes no look.
   w = world({along_x(0, 1, 0.025, {0.4, 0.2, 0.1})}), w.lines[0].display_referred = true, w.background = kOne;
   s = at(Stage(w), 1, 0.04);

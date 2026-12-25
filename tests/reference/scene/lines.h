@@ -19,6 +19,7 @@ struct Line {
     double width = 0;  // metres across, or with `in_picture` a share of the picture's height
     Vec color{1, 1, 1};
     double opacity = 1;
+    double much = 1;  // times the colour once it is light; it goes evenly by itself
   };
   std::string name;
   std::uint32_t node = 0, row = 0;  // of the package, and which of the node's lines: by these it lies among others at one depth
@@ -59,7 +60,7 @@ class Lines {
     Vec at;  // in the camera's space, `z` its depth
     double width;
     Vec color;
-    double opacity;
+    double opacity, much;
   };
   struct Piece {
     std::uint32_t line, number, a, b;  // of corners_

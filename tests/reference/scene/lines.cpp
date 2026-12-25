@@ -40,7 +40,7 @@ Lines::Lines(const std::vector<Line>& lines, const Camera& camera)
       if (!finite(p.at) || !finite(p.color) || !std::isfinite(p.width) || !std::isfinite(p.opacity)) throw std::runtime_error(line.name + ": a line's point is not finite");
       const Vec in = p.at - camera.place.at;
       // Light goes with its opacity, so what is mixed is the two together.
-      corners_.push_back({{dot(in, camera.place.x), dot(in, camera.place.y), -dot(in, camera.place.z)}, std::max(p.width, 0.0), line.encoded ? encoded(p.color) : p.color * p.opacity, p.opacity});
+      corners_.push_back({{dot(in, camera.place.x), dot(in, camera.place.y), -dot(in, camera.place.z)}, std::max(p.width, 0.0), line.encoded ? encoded(p.color) : p.color * p.opacity, p.opacity, p.much});
     }
     std::uint32_t n = 0;
     if (many == 1) pieces_.push_back({l, n++, first, first, true, true});
@@ -253,7 +253,7 @@ void Lines::at(double x, double y, double lens_x, double lens_y, std::vector<Str
       strip.color = mixed(a.color, b.color, t);
       if (line.encoded) strip.color = decode(strip.color);
       else if (const double o = mixed(a.opacity, b.opacity, t); o > 0) strip.color = strip.color / o;
-      strip.color = strip.color * line.times;
+      strip.color = strip.color * line.times * mixed(a.much, b.much, t);
       strip.thin = line.dot ? own * own : own;
       const double mx = mixed(p.ax, p.bx, s), my = mixed(p.ay, p.by, s);
       strip.x = own < 1 ? mx + (x - mx) * own : x, strip.y = own < 1 ? my + (y - my) * own : y;
