@@ -223,8 +223,8 @@ class Cloud(InTheAir):
         sky = P.Group(*(P.Cloud("fair", at=(x, y, 900), width=900, seed=k) for k, (x, y) in enumerate(places)))
         storm = P.Cloud("storm", at=(4000, 30000, 800), width=9000, wind=P.RIGHT)
 
-    The scene's sun, lamps, sky and fill light it, and it shades itself: give the scene a P.Sky and a sun from one side, for it is
-    the light that draws it. Its size counts for nothing in how it looks, so one of 3 metres over a stage looks as one of 3
+    The scene's sun, lamps, sky and fill light it, and it shades itself: let the sun come from one side, for the light draws it.
+    Its size counts for nothing in how it looks, so one of 3 metres over a stage looks as one of 3
     kilometres. `color` is what a thick piece of it sends back of white light, white unless stated; `thickness=.3` makes thinner
     mist of it, that more light comes through, and 3 thicker. `unlit=True` shows it flat, in its colour. It is moved, turned,
     scaled and faded as solids are. It throws no shadow on other things yet."""

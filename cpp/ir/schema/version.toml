@@ -57,4 +57,4 @@
 # 62: what a shader draws in space: ShaderPoint.AlongRay, DensityKind.Shader, Density.shader, low, high and detail.
 # 63: clouds: DensityKind.Cloud, CloudWords and CloudKind.
 version = 63
-fingerprint = "d130be66fcee6042d95a0304d68e57de012bd7435d35098627b84e0a908e3549"
+fingerprint = "305593279e21eb8223163206235d4396674d9272f0d6a4271987c03f26086817"

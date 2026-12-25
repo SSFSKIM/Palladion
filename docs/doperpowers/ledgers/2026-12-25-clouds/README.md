@@ -35,7 +35,7 @@ What it takes: the grid of light half as fine (3 cells a side in place of 2) cos
 
 ## The form, and the light in it, a second time (evening)
 
-`forms.cpp` with `kinds.h` takes `clouds.cpp` further; it isn't built into the engine yet. Commands: `forms walk|ref <scene> out.bin <width> <paths>`, scenes `fair`, `tower`, `cb`, each by `SEED`; `pic`, `cmp` as before.
+`forms.cpp` with `kinds.h` takes `clouds.cpp` further; it is built into the engine (`shaders/view3d/cloud*.slang`). Commands: `forms walk|ref <scene> out.bin <width> <paths>`, scenes `fair`, `tower`, `cb`, each by `SEED`; `pic`, `cmp` as before.
 
 **Form.** What gave a cloud away was that between its balls and its billows nothing had a size. Now there are nine sizes, each about half of the one before:
 
@@ -65,3 +65,33 @@ Three clouds against paths traced to the end, 480 px wide, blocks of 4 x 4, code
 | fair weather, now | 67 | 42 | .5 | 1.6 |
 | tower, as the engine walks now | 160 | 58 | .2 | .9 |
 | tower, now | 30 | 13 | .7 | 2.4 |
+
+## 2026-12-26: denser mist, and light that gets everywhere
+
+The heap of the day before was too soft and too grey beside photographs. Traced to the end it was just as soft, so neither the walk nor the cells of its light were at fault: its billows had an optical depth of 8, and light goes in for about 6 before it is thrown any way. With 32 and more they are heads with edges, white where the sun falls.
+
+At that density the light was wrong by much. In an even sky a white cloud has to have the sky's own light everywhere; it had 0.45 of it inside, since what crosses a furrow came back a little more with each round (each took 0.6 of what was still missing). The first round now takes the other side of a furrow to be as light as this one: only what leaves the cloud for good is lost, and the later rounds correct where the two sides differ. Inside: 1.00 to 1.01. In the engine, whose few rounds don't reach the middle of a large cloud, three grids do it from coarse to fine.
+
+Codes of 255 against paths traced to the end (480 px, 1,500 paths a pixel, blocks of 4 pixels), sun from the side:
+
+| | a heap | a tower |
+|---|---|---|
+| before | 9.4 | 9.3 |
+| the first round even (study) | 6.6 | 4.9 |
+| and places' light no farther than a cell where it is thin | 5.8 | 4.7 |
+| the engine, two looks round | 6.2 | 5.3 |
+| the engine, one look round (kept) | 6.7 | 5.8 |
+
+What didn't help: an exact look towards the sun over 1.5 cells (0.1), adding to the light that is thrown about what the fine look says beyond the coarse one (0.0), a look round on the coarse grid first (worse by 0.2).
+
+Times on an L4 at 1080p, medians of 12 rounds, in ms, the day before and now (`light`: once for each change of the sun, the sky or a place; its cells are now half as long where a frame's clouds are few):
+
+| | form | light | walk |
+|---|---|---|---|
+| a heap over the whole picture | 1.35 to 0.47 | 2.60 to 3.90 | 10.7 to 6.0 |
+| the same at half size | 1.33 to 0.47 | 2.58 to 3.87 | 3.10 to 1.80 |
+| a tower, half | 4.27 to 1.57 | 5.03 to 8.83 | 1.97 to 1.58 |
+| a storm, half | 11.1 to 3.07 | 6.04 to 6.81 | 1.64 to 1.29 |
+| 20 heaps, half | 28.9 to 9.46 | 49.1 to 11.6 | 4.43 to 2.71 |
+
+The forms ask the balls at every other corner of the cells; the light leaves out empty cells with nothing beside them and those that no way leads out of, crosses gaps in one step and stops where no sun is seen. The card didn't hold its clocks (1,245 MHz at the lowest, by its 72 W).

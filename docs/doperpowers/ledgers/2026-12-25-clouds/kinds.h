@@ -26,8 +26,8 @@ static void fair(Scene& s, float W, float H, U seed) {
   }
   for (int i = 0; i < 5; ++i) { // torn bits beside it
     const float a = 2 * PI * r.u(), rad = W * near(.03f, .07f, r); const V at = (x * std::cos(a) + y * (std::sin(a) * wide)) * (.5f * W * near(.95f, 1.15f, r)) + V{0, 0, near(.1f, .4f, r) * H};
-    s.balls.push_back({at, rad, .6f, 1, 1, .35f}); }
-  s.lumps = .16f * W, s.billow = s.lumps / 5; s.sigma = .2f;
+    s.balls.push_back({at, rad, .6f, 1, 1, .1f}); }
+  s.lumps = .16f * W, s.billow = s.lumps / 5; s.sigma = 48 / s.billow;
 }
 // A foot wider than what stands on it: low, flat, ragged at its rim.
 static void foot(Scene& s, Rng& r, V x, V y, float wide, float W, float high) {
@@ -47,7 +47,7 @@ static void towering(Scene& s, float W, float H, U seed, V lean = {}, float slim
     turret(s, r, (x * std::cos(a) + y * (std::sin(a) * wide)) * (q * slim * (.5f * W - .8f * rad)), std::min(rad, .7f * top), top, lean, 8, .2f);
   }
   foot(s, r, x, y, wide, W, .05f * H);
-  s.lumps = .10f * W, s.billow = s.lumps / 5; s.sigma = .15f;
+  s.lumps = .10f * W, s.billow = s.lumps / 5; s.sigma = 36 / s.billow;
 }
 static void storm(Scene& s, float W, float H, U seed) {
   const float a = opt("WIND", 90) * PI / 180; s.wind = {std::sin(a), std::cos(a), 0}; const V side{s.wind.y, -s.wind.x, 0};
@@ -83,5 +83,5 @@ static void kinds() {
   const auto seed = [] { return U(opt("SEED", 1)); };
   scenes["fair"] = [=](Scene& s) { fair(s, 1200, 520, seed()); day(s, opt("AZ", 115), opt("EL", 45)); s.eye = {0, -2600, -700}, s.look = {0, 0, 230}, s.fov = 21; };
   scenes["tower"] = [=](Scene& s) { towering(s, 4200, 4200, seed()); day(s, opt("AZ", 115), opt("EL", 40)); s.eye = {0, -14000, -1200}, s.look = {0, 0, 1900}, s.fov = 21; };
-  scenes["cb"] = [=](Scene& s) { storm(s, 11000, 11000, seed()); s.sigma = .04f; day(s, opt("AZ", 115), opt("EL", 40)); s.eye = {0, -60000, -800}, s.look = {4500, 0, 5300}, s.fov = 16; };
+  scenes["cb"] = [=](Scene& s) { storm(s, 11000, 11000, seed()); s.sigma = 28 / s.billow; day(s, opt("AZ", 115), opt("EL", 40)); s.eye = {0, -60000, -800}, s.look = {4500, 0, 5300}, s.fov = 16; };
 }

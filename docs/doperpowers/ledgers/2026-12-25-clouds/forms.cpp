@@ -84,7 +84,7 @@ static void make_noise() {
   parallel(NN, [&](int z) {
     for (int y = 0; y < NN; ++y) for (int x = 0; x < NN; ++x) {
       const V p{(x + .5f) / NN, (y + .5f) / NN, (z + .5f) / NN};
-      const float b = (lumps(p, 4, 1) + .5f * lumps(p, 8, 2) + .25f * lumps(p, 16, 3)) / 1.75f;
+      static const float k = opt("KEEP", .65f); const float b = (lumps(p, 4, 1) + k * lumps(p, 8, 2) + k * k * lumps(p, 16, 3)) / (1 + k + k * k);
       const V q = wrap(p + curl(p, 3, 40) * .035f);
       const float w = 1 - (lumps(q, 6, 7) + .5f * lumps(q, 12, 8) + .25f * lumps(q, 24, 9)) / 1.75f;
       raw[(z * NN + y) * NN + x] = {b, w};
@@ -135,7 +135,7 @@ struct Scene {
   float top = 1000, torn = .8f; float lumps = 200, blend = .1f; U seed = 1; V wind{1, 0, 0};  // the way the upper wind goes
    // the lumps the form itself has: the largest, metres
   float billow = 60;          // size of the largest billows, metres
-  float eat = 1.2f, fray = .3f, soft = .08f, wisp = 0;
+  float eat = 1.4f, fray = .3f, soft = .08f, wisp = 0;
   V albedo{1, 1, 1};          // of a throw, what is left
   V sun_dir{0, 0, 1}, sun{1, .95f, .88f};  // toward it; irradiance
   V zenith{.10f, .18f, .42f}, horizon{.38f, .48f, .62f}, ground{.10f, .11f, .08f};  // radiance
@@ -144,7 +144,7 @@ struct Scene {
   bool stars = false;
   Grid shape;
 };
-static float opt_coarse = 1.4f, opt_out = .12f;
+static float opt_coarse = 1.4f, opt_out = .12f, opt_small = 1;
 static Grid grid_of(const Scene& s0, float longest_cells) {
   Scene s = s0; for (auto& b : s.balls) b.r += opt("GROW", .25f) * s.lumps * (1 - b.sheet);
   s.top = s.floor; for (auto& b : s.balls) s.top = std::max(s.top, b.at.z + b.r * b.flat);
@@ -164,7 +164,7 @@ static Grid grid_of(const Scene& s0, float longest_cells) {
       float away = 1e30f, m = 0, lump = 0, wisp = 0, thin = 0, up = 0, sheet = 0, all = 0;
       for (auto& b : s.balls) away = std::min(away, to(b, nullptr));
       for (auto& b : s.balls) { float u; const float far = (to(b, &u) - away) / s.lumps; m += std::exp(-std::min(far / s.blend, 40.f));
-        const float mine = std::exp(-std::min(far / .3f, 40.f)); all += mine, lump += mine * b.lump, wisp += mine * b.wisp, thin += mine * b.thin, sheet += mine * b.sheet, up += mine * u; }
+        const float mine = std::exp(-std::min(far / .3f, 40.f)); all += mine, lump += mine * b.lump * std::min(1.f, opt_small * b.r / s.lumps), wisp += mine * b.wisp, thin += mine * b.thin, sheet += mine * b.sheet, up += mine * u; }
       float under = -away + s.blend * s.lumps * std::log(std::max(m, 1.f));
       lump /= all, wisp /= all, thin /= all, up /= all, sheet /= all;
       const V q = p * (1 / tile) + s.place();
@@ -371,7 +371,7 @@ static Lit light(const Scene& s, float per_cell, int dirs, int rounds, bool verb
   const float g1 = moment[1], h = o.cell;
   V K, W; for (int c = 0; c < 3; ++c) K[c] = 1 - s.albedo[c] * g1, W[c] = s.albedo[c] * (1 - g1) / K[c];  // what is taken from a line for each optical depth, and what of it is thrown
   vector<std::array<float, 3>> in(N), phi(N), beam(N), open(N), D(N);
-  const auto ds = sky_dirs(dirs); const float air = opt("AIR", 4);
+  const auto ds = sky_dirs(dirs); const float air = opt("AIR", 1);
   parallel(int(Z), [&](int z) { for (size_t y = 0; y < Y; ++y) for (size_t x = 0; x < X; ++x) {
     const size_t i = z * XY + y * X + x; const V p = o.low + V{x + .5f, y + .5f, z + .5f} * o.cell;
     const float tau = o.depth(p, s.sun_dir); o.v[i][3] = tau;
@@ -385,9 +385,10 @@ static Lit light(const Scene& s, float per_cell, int dirs, int rounds, bool verb
   // Within the cloud light spreads from cell to cell; from one side of a furrow to the other it goes straight, and is told
   // apart from the first by the air it has crossed (`across`). Both together, a few times.
   const float relax = opt("RELAX", 1.7f), thin = opt("GAP", .1f);
-  vector<std::array<float, 3>> r(N), e(N), away(N), x(N);
+  vector<std::array<float, 3>> skies(N), beam_ = beam, r(N), e(N), away(N), first_away(N), sky_away(N), x(N);
   const V hi{o.low.x + o.n[0] * o.cell, o.low.y + o.n[1] * o.cell, o.low.z + o.n[2] * o.cell};
   const auto gd = sky_dirs(int(opt("GDIRS", dirs))); const float step = o.cell * opt("GSTEP", 1);
+  if (first == nullptr && opt("SUB", 1) > 1) parallel(int(Z), [&](int z) { for (size_t y = 0; y < Y; ++y) for (size_t x_ = 0; x_ < X; ++x_) { V b{}; for (int k = 0; k < 8; ++k) { const float tau = o.depth(o.low + V{x_ + .25f + .5f * (k & 1), y + .25f + .5f * (k >> 1 & 1), z + .25f + .5f * (k >> 2)} * o.cell, s.sun_dir); for (int c = 0; c < 3; ++c) b[c] += s.sun[c] * std::exp(-tau * K[c]) / 8; } for (int c = 0; c < 3; ++c) beam_[z * XY + y * X + x_][c] = b[c]; } });
   const auto spread = [&](int sweeps) {
     for (int round = 0; round < sweeps; ++round) for (int colour = 0; colour < 2; ++colour)
       parallel(int(Z), [&](int z) { for (size_t y = 0; y < Y; ++y) for (size_t x = (y + z + colour) & 1; x < X; x += 2) {
@@ -408,25 +409,26 @@ static Lit light(const Scene& s, float per_cell, int dirs, int rounds, bool verb
   // what comes to each place on straight ways; only from across the air, or from everywhere
   const auto looked = [&](bool only, bool leaves) {
     parallel(int(Z), [&](int z) { for (size_t y = 0; y < Y; ++y) for (size_t xx = 0; xx < X; ++xx) {
-      const size_t i = z * XY + y * X + xx; const V p = o.low + V{xx + .5f, y + .5f, z + .5f} * o.cell; V sum{}, gone{};
-      for (auto& [d, w] : gd) { V left{1, 1, 1}, got{}, gap{0, 0, 0}; bool past = !only;
+      const size_t i = z * XY + y * X + xx; const V p0 = o.low + V{xx + .5f, y + .5f, z + .5f} * o.cell; V sum{}, gone{}, out{}, sky_sum{}; const int many = leaves || only ? int(opt("SUB", 1)) : 1; int turn_ = 0;
+      for (int sub = 0; sub < many; ++sub) for (auto& [d_, w_] : gd) { if (many > 1 && opt("THIN", 0) > 0 && (turn_++ + sub) % int(opt("THIN", 0))) continue; const V d = d_; const float w = w_ / many * std::max(opt("THIN", 0) * (many > 1), 1.f); const V p = many > 1 ? p0 + V{(sub & 1) - .5f, (sub >> 1 & 1) - .5f, (sub >> 2) - .5f} * (.5f * o.cell) : p0; V left{1, 1, 1}, got{}, gap{0, 0, 0}; bool past = !only;
         for (float t = .5f * step;; t += step) {
           const V q = p + d * t; if (q.x < o.low.x || q.y < o.low.y || q.z < o.low.z || q.x > hi.x || q.y > hi.y || q.z > hi.z) break;
           const float m = o.mean(q); if (m <= thin && !past) past = true, gap = left; const float th = m * s.sigma * step; if (th <= 0) continue;
           const auto a = o.at<3>(q); for (int c = 0; c < 3; ++c) { const float took = 1 - std::exp(-th * K[c]); if (past) got[c] += left[c] * took * W[c] * a[c] / (4 * PI); left[c] *= 1 - took; }
           if (left.x + left.y + left.z < .01f) { left = {0, 0, 0}; break; }
         }
-        if (!past) gap = left; sum += got * w, gone += gap * (w / (4 * PI)); if (!only) sum += left * sky(d) * w;
+        if (!past) gap = left; sum += got * w, gone += gap * (w / (4 * PI)), out += left * (w / (4 * PI)); if (leaves) { V& k_ = sky_sum; k_ += left * sky(d) * w; } if (!only) sum += left * sky(d) * w;
       }
-      for (int c = 0; c < 3; ++c) { x[i][c] = sum[c]; if (leaves) away[i][c] = gone[c]; }
+      for (int c = 0; c < 3; ++c) { x[i][c] = sum[c]; if (leaves) skies[i][c] = sky_sum[c], first_away[i][c] = gone[c], sky_away[i][c] = out[c]; }
     } });
   };
   const auto show = [&] { for (size_t i = 0; i < N; ++i) for (int c = 0; c < 3; ++c) o.v[i][c] = std::max(e[i][c], 0.f); };
   if (first) { for (size_t z = 0; z < Z; ++z) for (size_t y = 0; y < Y; ++y) for (size_t x = 0; x < X; ++x) {
     const auto a = first->at<8>(o.low + V{x + .5f, y + .5f, z + .5f} * o.cell); for (int c = 0; c < 3; ++c) e[z * XY + y * X + x][c] = a[4 + c]; } show(); }
-  else looked(true, true), e = in;
+  else { looked(true, true); if (opt("SUB", 1) > 1) for (size_t i = 0; i < N; ++i) for (int c = 0; c < 3; ++c) in[i][c] = beam_[i][c] + skies[i][c]; e = in; }
   for (int g = 0; !first; ++g) {
     for (size_t i = 0; i < N; ++i) for (int c = 0; c < 3; ++c) r[i][c] = in[i][c] + x[i][c];
+    const bool even = g < int(opt("EVEN", 1)); away = even ? sky_away : first_away; if (even) for (size_t i = 0; i < N; ++i) r[i] = in[i];
     const auto old = e; spread(rounds); show();
     double much = 0, all = 0; for (size_t i = 0; i < N; ++i) if (o.thick[i] > 0) for (int c = 0; c < 3; ++c) much += std::abs(e[i][c] - old[i][c]), all += e[i][c];
     if (verbose) fprintf(stderr, "  look %d: change %.3f\n", g, much / all);
@@ -467,7 +469,7 @@ struct Beam {
   }
 };
 struct Quality { float step = .5f; int sun = 5; float reach = 1; bool flow = true, fine = true; float octaves = 0; };
-static float opt_most = 4.6f, opt_lamp = 1, opt_thrown = 1;
+static float opt_detail = 0, opt_most = 4.6f, opt_lamp = 1, opt_thrown = 1;
 struct Stats { std::atomic<uint64_t> steps{0}, looks{0}; } stats;
 static Px walk(V o, V d, const Lit& lit, const Beam& beam, const Quality& Q, float pixel) {
   float t, end; if (!inside(o, d, t, end)) return {{}, 0};
@@ -478,6 +480,7 @@ static Px walk(V o, V d, const Lit& lit, const Beam& beam, const Quality& Q, flo
   V l{}; float gone = 0, before = 0; uint64_t steps = 0, looks = 0;
   const V sun = S->sun_dir; const float most = opt_most / std::min({K.x, K.y, K.z});
   const auto fall = [](V k, float t) { return V{std::exp(-k.x * t), std::exp(-k.y * t), std::exp(-k.z * t)}; };
+  float near_sun = 0;  // the depth toward the sun as the last place had it
   const auto lamp = [&](V p, float fine, float gone) {
     float tau = 0;
     if (Q.sun > 0 && fine >= 0) {  // close by with every furrow, and from there on by the grid
@@ -489,6 +492,7 @@ static Px walk(V o, V d, const Lit& lit, const Beam& beam, const Quality& Q, flo
       }
       tau = sum * S->sigma + lit.at<4>(p + sun * reach)[3];
     } else tau = lit.at<4>(p)[3];
+    near_sun = tau;
     const float all = tau + gone;
     return opt_lamp * S->sun * A * fall(V{1 - A.x, 1 - A.y, 1 - A.z} * g1, all) * beam.at(all, c);
   };
@@ -505,8 +509,9 @@ static Px walk(V o, V d, const Lit& lit, const Beam& beam, const Quality& Q, flo
     if (mean > 0) {
       const V m = p - d * (.5f * wide); const auto r = lit.at<3>(m);
       l += lamp(m, inner ? -1.f : fine, gone + .5f * mean) * mean;
-      const V left = fall(K, gone), took = fall(K, mean);
-      for (int c = 0; c < 3; ++c) l[c] += opt_thrown * left[c] * (1 - took[c]) / K[c] * A[c] * (1 - g1) * r[c] / (4 * PI);
+      const V left = fall(K, gone), took = fall(K, mean); V r_{r[0], r[1], r[2]};
+      if (opt_detail > 0) { const V a_ = fall(K, near_sun), b_ = fall(K, lit.at<4>(m)[3]); for (int c = 0; c < 3; ++c) r_[c] = std::max(r_[c] + opt_detail * S->sun[c] * (a_[c] - b_[c]), 0.f); }
+      for (int c = 0; c < 3; ++c) l[c] += opt_thrown * left[c] * (1 - took[c]) / K[c] * A[c] * (1 - g1) * r_[c] / (4 * PI);
       gone += mean;
     }
     gap = false, before = now, last = t; if (now <= 0) t += want; else t += std::max(want, std::min(free, std::max(opt_deep / S->sigma, want)));
@@ -608,7 +613,7 @@ static void more_scenes() {
     s.eye = {30, -230, 30}, s.look = {30, 0, 55}, s.fov = 32; s.sun_dir = toward(130, 35), s.sun = V{1, .95f, .85f} * 6.f; s.exposure = .9f; };
 }
 int main(int argc, char** argv) {
-  more_scenes(), kinds(); opt_coarse = opt("COARSEN", opt_coarse), opt_lamp = opt("LAMP", 1), opt_far = opt("FAR", opt_far), opt_near = opt("NEAR", opt_near), opt_deep = opt("DEEP", opt_deep), opt_thrown = opt("THROWN", 1), opt_out = opt("OUT", opt_out); opt_wide = opt("WIDE", opt_wide);
+  more_scenes(), kinds(); opt_coarse = opt("COARSEN", opt_coarse), opt_small = opt("SMALL", opt_small), opt_detail = opt("DETAIL", 0), opt_lamp = opt("LAMP", 1), opt_far = opt("FAR", opt_far), opt_near = opt("NEAR", opt_near), opt_deep = opt("DEEP", opt_deep), opt_thrown = opt("THROWN", 1), opt_out = opt("OUT", opt_out); opt_wide = opt("WIDE", opt_wide);
   if (std::string(argv[1]) == "pic") { vector<Pic> p; for (int k = 3; k < argc; ++k) p.push_back(pic(argv[k])); const int c = int(opt("COLS", 2)); vector<Pic> rows; for (size_t k = 0; k < p.size(); k += c) { Pic row{p[k].w * c, p[k].h}; row.v.resize(size_t(row.w) * row.h); for (int i = 0; i < c && k + i < p.size(); ++i) for (int y = 0; y < row.h; ++y) for (int x = 0; x < p[k].w; ++x) row.v[size_t(y) * row.w + i * p[k].w + x] = p[k + i].v[size_t(y) * p[k].w + x]; rows.push_back(row); } put(argv[2], rows, false); return 0; }  // pic out.ppm a.bin ...
   if (std::string(argv[1]) == "cmp") {  // cmp out.ppm ref.bin a.bin ...: a row for each pair
     vector<Pic> rows; for (int k = 3; k + 1 < argc; k += 2) { const Pic r = pic(argv[k]), q = pic(argv[k + 1]); const Pic e = error(r, q, argv[k + 1]); put("row.ppm", {r, q, e}, true); Pic row{3 * r.w, r.h}; row.v.resize(size_t(row.w) * row.h); for (int y = 0; y < r.h; ++y) for (int x = 0; x < row.w; ++x) row.v[size_t(y) * row.w + x] = (x < r.w ? r : x < 2 * r.w ? q : e).v[size_t(y) * r.w + x % r.w]; rows.push_back(row); }
@@ -639,6 +644,20 @@ int main(int argc, char** argv) {
   }
   const Camera cam(s, w, h); vector<std::array<float, 4>> px(w * h); vector<std::array<float, 3>> behind(w * h);
   const auto t0 = std::chrono::steady_clock::now(); const auto since = [&] { return std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count(); };
+  if (mode == "probe") {  // along the line of sight of the pixel PX PY: all light at each place, by the grid and traced
+    const int how = int(opt("COARSE", 0)), rounds = int(opt("ROUNDS", 60));
+    Lit first; if (how) first = light(s, opt("LIT", 2) * how, 14, rounds, false, 0);
+    const Lit lit = light(s, opt("LIT", 2), 14, how ? 0 : rounds, false, int(opt("GATHER", 1)), how ? &first : nullptr);
+    const V d = cam.dir(opt("PX", 0) + .5f, opt("PY", 0) + .5f); const float K = 1 - moment[1];
+    float t, end; if (!inside(cam.eye, d, t, end)) return 0; float gone = 0, step = .25f * s.shape.cell; int n = 0;
+    float last = -1;
+    for (; t < end && gone < 20; t += step) { const float m = density(cam.eye + d * t); gone += m * s.sigma * step; if (m <= 0 || gone < last + 1.5f) continue; last = gone; ++n;
+      const V p = cam.eye + d * t; const auto g = lit.at<8>(p); std::array<V, 64> got{}; const int per = int(opt("PATHS", 400));
+      parallel(64, [&](int j) { Rng r(j * 911 + 17 + n * 7919); for (int k = 0; k < per; ++k) { const float z = 2 * r.u() - 1, a = 2 * PI * r.u(), q = std::sqrt(1 - z * z); const V w{q * std::cos(a), q * std::sin(a), z}; const Px x = trace(p, w, r, 20000); got[j] += (x.c + sky(w) * (1 - x.a)) * (4 * PI / per / 64) + s.sun * (through(p, s.sun_dir, r) / per / 64); } });
+      V all{}; for (auto& v : got) all += v; const float direct = s.sun.x * std::exp(-K * g[3]);
+      printf("t %.0f gone %.1f thick %.2f, cell %.2f, sun depth %.0f | grid %.2f + sun %.2f = %.2f %.2f | coarse %.2f | traced %.2f %.2f\n", t, gone, m, lit.mean(p), g[3], g[0], direct, g[0] + direct, g[2] + s.sun.z * std::exp(-K * g[3]), how ? first.at<8>(p)[4] : 0.f, all.x, all.z); }
+    return 0;
+  }
   if (mode == "ref") {
     const int most = int(opt("ORDERS", 20000));
     parallel(h, [&](int y) { for (int x = 0; x < w; ++x) { Rng r(uint64_t(y) * w + x + 7777777ull * uint64_t(opt("SEED", 0))); V c{}; float a = 0;
