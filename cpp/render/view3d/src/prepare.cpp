@@ -1,6 +1,7 @@
 #include "palladion/render/view3d/prepare.h"
 
 #include "palladion/eval/tables.h"
+#include "palladion/ir/light_colour.h"
 #include "palladion/render/view3d/abi.h"
 #include "palladion/scene/moments.h"
 #include "palladion/scene/stop_colours.h"
@@ -23,6 +24,13 @@
 #include "slug.h"
 
 namespace palladion::render::view3d {
+static uint32_t flags_of(const scene::Draw3&);
+// Whether a surface's colour, or those that its values have, become light before they are written.
+static bool colours_turn(const scene::Draw3& d) {
+  const uint32_t flags = flags_of(d);
+  return !(flags & kFlagDisplay) && !look_turns_at_pixel(flags);
+}
+
 // A film: a radiant surface of so little opacity that its order among others cannot be seen (shaders/view3d/see_through.slang).
 // Two of them in the wrong order are wrong by the product of their opacities times the difference of their colours. It holds
 // still while the shutter is open: engine.shutter blends it into what is behind it, with whose surface it then goes.
@@ -284,6 +292,7 @@ std::vector<uint32_t> pack_cards(PreparedView& p, const scene::Scene3& s, const 
       std::copy_n(shape->box, 4, g.box);  // padded after seeing every step's projection
       std::copy_n(shape->band, 4, g.band);
       for (size_t a = 0; a < 3; ++a) g.color[a] = float(srgb_decode(d.color[a]));
+      if (card.domain != schema::RadiometricDomain::DisplayReferred) ir::turn_to_light(g.color);
       g.color[3] = d.color[3] * d.opacity;
       g.loc[0] = it->second.first;
       g.loc[1] = it->second.second;
@@ -387,7 +396,7 @@ void write_records(PreparedView& p, const scene::Scene3& s, const scene::View& v
   constexpr uint32_t kColours = 256, kColourRecords = kColours / 4;  // tier1_geometry.slang
   std::vector<const scene::Draw3*> lists;
   const auto alike = [](const scene::Draw3& a, const scene::Draw3& b) {
-    return a.color_by->stops->hash == b.color_by->stops->hash && a.color_by->share == b.color_by->share &&
+    return colours_turn(a) == colours_turn(b) && a.color_by->stops->hash == b.color_by->stops->hash && a.color_by->share == b.color_by->share &&
            (a.color_by->share == 1 || a.material.base_color == b.material.base_color);
   };
   for (size_t r = 0; r < s.runs.size(); ++r) {
@@ -437,7 +446,9 @@ void write_records(PreparedView& p, const scene::Scene3& s, const scene::View& v
       }
     }
   for (std::size_t l = 0; l < lists.size(); ++l) {
-    const auto table = scene::linear_table(*lists[l]->color_by->stops, lists[l]->color_by->share, lists[l]->material.base_color, kColours);
+    auto table = scene::linear_table(*lists[l]->color_by->stops, lists[l]->color_by->share, lists[l]->material.base_color, kColours);
+    if (colours_turn(*lists[l]))
+      for (auto& c : table) ir::turn_to_light(c);
     for (uint32_t k = 0; k < p.steps3d; ++k)
       for (uint32_t e = 0; e < kColours; ++e)
         std::copy_n(table[e].data(), 4,
@@ -710,6 +721,7 @@ abi::Place place_of(const scene::Pose& pose) {
 static uint32_t flags_of(const scene::Draw3& d) {
   uint32_t flags = (d.translucent ? kFlagTranslucent | (d.glass ? kFlagGlass : 0u) : 0u) |
                    (d.domain == schema::RadiometricDomain::DisplayReferred ? kFlagDisplay : 0u) | (d.double_sided ? kFlagDoubleSided : 0u);
+  if (scene::shows_sky(d)) flags |= kFlagGlass;  // with kFlagDisplay: light of its own, tier1_scene.slang's kOwnLight
   for (const scene::SurfaceMap& m : d.maps) flags |= 1u << kImageKindsFrom << uint32_t(m.kind);
   return says_more(d) ? flags | kFlagMore : flags;
 }
@@ -719,12 +731,14 @@ abi::Look look_of(const scene::Draw3& d) {
   abi::Look l{};
   const auto& mat = d.material;
   std::copy_n(mat.base_color.data(), 4, l.base);
+  if (colours_turn(d)) ir::turn_to_light(l.base);
   if (d.color_by) {
     const auto place = scene::value_place(*d.color_by);
     std::copy_n(place.data(), 3, l.base);
     l.params[1] = place[3];
   }
   std::copy_n(mat.emission.data(), 3, l.emission);
+  if (!emission_turns_at_pixel(flags_of(d))) ir::turn_to_light(l.emission);  // none of what is shown as it is
   l.emission[3] = mat.roughness;
   l.params[0] = mat.metalness;
   l.meta[0] = flags_of(d) | (d.shader ? kWearsShader : 0u);
@@ -912,7 +926,7 @@ DrawList DrawList::of(const scene::Scene3& s, uint32_t steps3d) {
     l.meshes.push_back(formula ? ir::Hash{} : d.mesh);
     l.entities.push_back(d.entity);
     l.parts_.push_back(l.part(d)), l.flags.push_back(chunk_flags(d));
-    if (l.flags.back() & kFlagDisplay) l.display[i / 32] |= 1u << (i % 32);
+    if ((l.flags.back() & (kFlagDisplay | kFlagGlass)) == kFlagDisplay) l.display[i / 32] |= 1u << (i % 32);
     if (const uint32_t rows = rows_of(d)) {
       using Kind = Copied::Kind;
       l.rows_.resize(s.draw_count), l.rows_[i] = rows;

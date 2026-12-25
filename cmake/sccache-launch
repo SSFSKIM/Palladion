@@ -20,6 +20,31 @@ case "${PALLADION_SCCACHE_NICE:-}" in
     unset SCCACHE_SERVER_UDS  # it would take precedence over the port
     ;;
 esac
+# With PALLADION_SCCACHE_SHARED (cmake/Palladion.cmake) checkouts share compiled files: a C, C++ or Objective-C++ compile hears of this checkout and its build directory
+# only by paths relative to the build directory it runs in (../../cpp/x.h, ./cpp/ir/generated/y.h). Then neither the
+# cache's key nor the object nor the dependency file names the checkout, and what one stored is right in every other:
+# the recorded dependencies lead each to its own headers. A path the program itself is to see (-D) stays as it is, and
+# that compile is shared with nobody. rustc is left alone (pld_rust_staticlib shares whole crates by itself).
+S=${PALLADION_SOURCE_DIR:-} B=${PALLADION_BINARY_DIR:-} U=${PALLADION_SOURCE_FROM_BINARY:-}
+case "${1##*/}" in *clang* | cc | c++ | gcc* | g++*) ;; *) S= ;; esac
+if [ -n "$S" ] && [ -n "$B" ] && [ -n "$U" ] && [ "$PWD" -ef "$B" ]; then
+  args=()
+  for a; do
+    o=
+    case $a in
+      -D* | -U*) args+=("$a"); continue ;;
+      -I/* | -F/*) o=${a:0:2} ;;
+      -f*-prefix-map=/*) o=${a%%=*}= ;;
+    esac
+    p=${a#"$o"}
+    case $p in
+      "$B" | "$B"/*) p=.${p#"$B"} ;;
+      "$S" | "$S"/*) p=$U${p#"$S"} ;;
+    esac
+    args+=("$o$p")
+  done
+  set -- "${args[@]}"
+fi
 # The server keeps the TMPDIR of whichever compile starts it, for every later
 # compile from every checkout, so a caller's own temporary directory, removed when
 # its run ends, would leave the server failing every Rust compile. Each server gets

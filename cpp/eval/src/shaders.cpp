@@ -1,6 +1,7 @@
 #include "palladion/eval/shaders.h"
 
 #include "palladion/eval/reads.h"
+#include "palladion/ir/light.h"
 #include "palladion/eval/tables.h"
 
 #include <algorithm>
@@ -157,8 +158,9 @@ class Check {
           field(i, what + "a column of " + name_of(comp_, t->node()) + ", which is no SampledField");
           continue;
         }
+        if (t->node() < nodes_.size() && nodes_.Get(t->node())->kind_as_Footage()) continue;
         const S::Shader* from = t->node() < nodes_.size() ? nodes_.Get(t->node())->kind_as_Shader() : nullptr;
-        if (!from || from->point() != P::DataTexel) field(i, what + name_of(comp_, t->node()) + ", which makes no texture; only a DataTexel Shader does");
+        if (!from || from->point() != P::DataTexel) field(i, what + name_of(comp_, t->node()) + ", which makes no texture; only a DataTexel Shader and a Footage do");
       }
     if (s.samplers())
       for (const S::ShaderSampler* t : *s.samplers()) once(text(t->field()));
@@ -166,8 +168,8 @@ class Check {
     if (s.lamps())
       for (const std::uint32_t l : *s.lamps()) {
         const S::Light* of = l < nodes_.size() ? nodes_.Get(l)->kind_as_Light() : nullptr;
-        if (!of || (of->kind() != S::LightKind::Directional && of->kind() != S::LightKind::Rectangle))
-          wrong(i, "names " + name_of(comp_, l) + " as a lamp, and it is no sun and no panel");
+        if (!of || !ir::is_lamp(of->kind()))
+          wrong(i, "names " + name_of(comp_, l) + " as a lamp, and it is none");
         else if (!lamps.insert(l).second) wrong(i, "names " + name_of(comp_, l) + " twice among its lamps");
       }
     if (!lamps.empty() && !on_surface(s.point())) wrong(i, "names lamps, and is on no surface");
@@ -244,13 +246,14 @@ class Check {
           const S::Node* made = at->second->node() < nodes_.size() ? nodes_.Get(at->second->node()) : nullptr;
           const S::SampledField* grid = made ? made->kind_as_SampledField() : nullptr;
           if (const std::uint32_t axes = grid_axes(f->type()); axes || grid) {
+            const std::uint32_t column = at->second->column();
             textures.erase(at);
             if (!grid) {
               field(i, "gives " + is + ", a texture; it reads a column of a SampledField");
             } else if (!axes) {
               field(i, "gives " + is + ", numbers on a grid; a Field" + std::to_string(axes_of(*grid)) + " reads them");
             } else {
-              const std::uint32_t has = axes_of(*grid), width = grid->columns() && at->second->column() < grid->columns()->size() ? grid->columns()->Get(at->second->column())->width() : 0;
+              const std::uint32_t has = axes_of(*grid), width = grid->columns() && column < grid->columns()->size() ? grid->columns()->Get(column)->width() : 0;
               if (has != axes || width != f->size())
                 field(i, "gives " + is + ", numbers on a grid of " + std::to_string(has) + (has == 1 ? " axis, " : " axes, ") + std::to_string(width) + " to a place: a Field" + std::to_string(has) +
                              "<float" + (width > 1 ? std::to_string(width) : "") + ">");
@@ -390,7 +393,8 @@ std::vector<std::uint32_t> fields_of(const S::Composition& comp, std::uint32_t n
   for (const std::uint32_t i : shaders_of(comp, node))
     if (const auto* textures = comp.nodes()->Get(i)->kind_as_Shader()->textures())
       for (const S::ShaderTexture* t : *textures)
-        if (t->node() < comp.nodes()->size() && comp.nodes()->Get(t->node())->kind_as_SampledField()) out.insert(t->node());
+        if (t->node() < comp.nodes()->size())
+          if (const S::Node& n = *comp.nodes()->Get(t->node()); n.kind_as_SampledField() || n.kind_as_Footage()) out.insert(t->node());
   return {out.begin(), out.end()};
 }
 

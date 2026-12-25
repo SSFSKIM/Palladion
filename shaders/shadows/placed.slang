@@ -58,12 +58,12 @@ Spot spotAt(ShadowFrame* f, LightPlace p) {
 #endif
     return o;
 }
-// Point k of n: of a sun a spiral over its disc, of a panel a lattice over it. Both are evener than a sequence that must be even at
+// Point k of n: of a sun or a ball a spiral over its disc, of a panel a lattice over it. Both are evener than a sequence that must be even at
 // every length; the moments go by a third step that lies even against either.
 CastPoint pointOf(uint kind, uint k, uint n) {
     CastPoint a = {};
     const float part = (float(k) + .5) / float(n);
-    if (kind == kCastSun) {
+    if (kind == kCastSun || kind == kCastBall) {
         float2 turn;
         sincos(float(k) * 2.39996323, turn.y, turn.x);
         a.lamp = turn * sqrt(part);

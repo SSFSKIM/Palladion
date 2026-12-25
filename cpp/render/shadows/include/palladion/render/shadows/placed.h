@@ -9,6 +9,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <memory>
+#include <span>
 #include <vector>
 
 #include "palladion/gpu/gpu.h"
@@ -18,29 +19,29 @@ namespace palladion::render::shadows::placed {
 
 struct How {
   std::uint32_t step = 0;
-  bool whole = false;               // the mean over the shutter, or as the step has everything
-  bool glass = false, moves = false;  // Reads: whether anything that casts lets light through, and whether anything moves
+  bool whole = false;                 // the mean over the shutter, or as the step has everything
+  bool glass = false, moves = false;  // whether anything that casts, for some of the lamps, lets light through, and whether anything moves
 };
 /// How a frame's places are to be asked, with these scenes.
-How how_of(const scene::FrameDescription&, const CastScenes&, std::uint32_t step, bool whole);
+How how_of(const scene::FrameDescription&, std::span<const CastScenes>, std::uint32_t step, bool whole);
 
 inline constexpr std::uint64_t kListHead = 32, kMostPlaces = 1u << 22;
 constexpr std::uint64_t list_bytes(std::uint64_t places) { return kListHead + 4 * kNodeLamps * places; }
 constexpr std::uint64_t shares_bytes(std::uint64_t places) { return 8 * places; }
-/// The groups of lamps, each a dispatch of either pass, in add_shares' order.
+/// The groups of lamps, each a dispatch of either pass: view3d::share_nodes.
 std::uint32_t groups(const scene::Scene3&);
 std::uint64_t frame_bytes(const scene::FrameDescription&, const How&);
-/// Of a group, for a frame's context (regions::FrameContext); `opaque`: whether any scene is of what is opaque.
-void put(const void* frame, const How&, std::uint32_t group, bool opaque, std::byte* to);
+/// Of a group, for a frame's context (regions::FrameContext); `opaque` and `sheer`: which scenes it has (CastScenes).
+void put(const void* frame, const How&, std::uint32_t group, bool opaque, bool sheer, std::byte* to);
 
 struct Push {
   std::uint64_t frame, places, shares, list, copies = 0;  // addresses; `copies`: engine.copies' product, where copies move
   std::uint32_t room, pad = 0;                            // places
-  std::uint64_t scene, glass;                             // handles, the one there is for both where there is one
+  std::uint64_t scene, glass;                             // handles, the one there is for both where there is one, and zero where there is none
 };
-/// The modules, and of each its two entries: pipeline(how) and the next are `few` and `many`.
+/// The modules, and of each its two entries: pipeline and the next are `few` and `many`.
 std::vector<std::shared_ptr<const gpu::ShaderModule>> modules();
 std::vector<gpu::ComputePipelineDesc> pipelines();
-constexpr std::uint32_t pipeline(const How& h) { return 2 * (std::uint32_t(h.glass) + 2 * std::uint32_t(h.moves)); }
+constexpr std::uint32_t pipeline(const How& h, bool sheer) { return 2 * (std::uint32_t(sheer) + 2 * std::uint32_t(h.moves)); }
 
 }  // namespace palladion::render::shadows::placed

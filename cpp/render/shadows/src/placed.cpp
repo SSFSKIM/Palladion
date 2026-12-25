@@ -76,7 +76,9 @@ Sizes sizes(const SizeContext& c) {
 
 void upload(const CpuContext& c) {
   const Node& n = *c.nodes[0];
-  placed::put(c.frame, how(n), n.params[PFirst].u / kNodeLamps, n.inputs[Scenes].size() == 2 || !how(n).glass, c.stream[0].data());
+  const std::size_t scenes = n.inputs[Scenes].size();
+  const How h = how(n);
+  placed::put(c.frame, h, n.params[PFirst].u / kNodeLamps, scenes == 2 || (scenes && !h.glass), h.glass, c.stream[0].data());
 }
 
 void record(RecordContext& c) {
@@ -90,11 +92,10 @@ void record(RecordContext& c) {
   p.frame = address(UValues), p.places = address(UPlaces), p.shares = address(UShares), p.list = address(UList);
   p.room = U(c.sizes.output_bytes[0][0] / 8);
   const U scenes = U(n.inputs[Scenes].size());
-  p.scene = p.glass = e->handle(c.uses[UMore][0]);
-  if (scenes == 2) p.glass = e->handle(c.uses[UMore + 1][0]);
+  if (scenes) p.scene = e->handle(c.uses[UMore][0]), p.glass = e->handle(c.uses[UMore + scenes - 1][0]);
   if (!n.inputs[Copied].empty()) p.copies = address(UMore + scenes);
   const bool first = c.template_index == Few;
-  e->dispatchIndirect(c.pipelines[placed::pipeline(how(n)) + !first], &p, sizeof p, c.uses[first ? UPlaces : UList][0], 0);
+  e->dispatchIndirect(c.pipelines[placed::pipeline(how(n), how(n).glass) + !first], &p, sizeof p, c.uses[first ? UPlaces : UList][0], 0);
   e->end();
 }
 
@@ -111,31 +112,35 @@ Judgement judge(U, std::span<const std::span<const std::byte>> words) {
 
 namespace placed {
 
-How how_of(const scene::FrameDescription& d, const CastScenes& scenes, U step, bool whole) {
+How how_of(const scene::FrameDescription& d, std::span<const CastScenes> scenes, U step, bool whole) {
   const Reads reads = reads_of(d, scenes, step, whole);
   return {step, whole, reads.through != ir::Hash{}, reads.moving != ir::Hash{}};
 }
-U groups(const scene::Scene3& s) { return (U(casting_lamps(s).size()) + kNodeLamps - 1) / kNodeLamps; }
+U groups(const scene::Scene3& s) { return U(view3d::share_nodes(s).size()); }
 A frame_bytes(const scene::FrameDescription& d, const How& h) {
-  return sizeof(Frame) + after_bytes(h.glass ? taken_by(*d.scene3) : view3d::Takes{}, h.moves ? movers(d, h.step) : Movers{}, d.scene3->draw_count + 1);
+  return sizeof(Frame) + after_bytes(h.glass ? taken_by(*d.scene3) : view3d::Takes{}, h.moves ? movers(d, h.step) : Movers{}, d.scene3->draw_count + 1) + insides_bytes(d.scene3->draw_count);
 }
-void put(const void* frame, const How& h, U group, bool opaque, std::byte* to) {
+void put(const void* frame, const How& h, U group, bool opaque, bool sheer, std::byte* to) {
   const auto& context = regions::FrameContext::from(frame);
   const auto& d = *context.description;
   const view3d::FrameData* view = context.producers.view.get();
   if (!view) throw std::invalid_argument("placed_light: the frame context holds no view");
-  const std::vector<U> lamps = casting_lamps(*d.scene3);
-  const std::size_t first = std::size_t(group) * kNodeLamps;
-  if (first >= lamps.size()) throw std::invalid_argument("placed_light: the frame's lamps are not the node's");
-  const Asked a{{lamps.begin() + std::ptrdiff_t(first), lamps.begin() + std::ptrdiff_t(std::min<std::size_t>(first + kNodeLamps, lamps.size()))}, h.step, h.whole};
+  const auto nodes = view3d::share_nodes(*d.scene3);
+  if (group >= nodes.size()) throw std::invalid_argument("placed_light: the frame's lamps are not the node's");
+  const Asked a{nodes[group], h.step, h.whole};
   Frame f{};
   const auto& views = d.view->steps;
   f.camera = view3d::surface_camera(views[std::min<std::size_t>(a.step, views.size() - 1)], view->width, view->height);
   put_lamps(d, a, f);
-  f.solid = opaque, f.sheer = h.glass;
+  f.solid = opaque, f.sheer = sheer;
   put_glass(context.producers.rays.get(), f);
   const Movers m = h.moves ? movers(d, a.step) : Movers{};
-  put_after(d, view, a.step, h.glass ? taken_by(*d.scene3) : view3d::Takes{}, m, draws_of(*d.scene3), m.copies ? &view3d::Copies::of_frame(frame, *view) : nullptr, f, to);
+  const std::size_t after = put_after(d, view, a.step, sheer ? taken_by(*d.scene3) : view3d::Takes{}, m, draws_of(*d.scene3), m.copies ? &view3d::Copies::of_frame(frame, *view) : nullptr, f, to);
+  if (const auto in = insides(*d.scene3, a.lamps); !in.empty()) {
+    f.insides = U(sizeof f + after);
+    std::memset(to + f.insides, 0, insides_bytes(d.scene3->draw_count));
+    put_insides(in, to + f.insides);
+  }
   std::memcpy(to, &f, sizeof f);
 }
 std::vector<std::shared_ptr<const gpu::ShaderModule>> modules() { return {shaders::placed(), shaders::placed_glass(), shaders::placed_moves(), shaders::placed_glass_moves()}; }
@@ -148,17 +153,18 @@ std::vector<gpu::ComputePipelineDesc> pipelines() {
 
 }  // namespace placed
 
-std::vector<NodeRef> add_placed_light(GraphBuilder& b, const scene::FrameDescription& d, NodeRef places, const CastScenes& scenes, U step, bool whole, U expected) {
-  const std::vector<U> lamps = casting_lamps(*d.scene3);
+std::vector<NodeRef> add_placed_light(GraphBuilder& b, const scene::FrameDescription& d, NodeRef places, std::span<const CastScenes> scenes, U step, bool whole, U expected) {
+  const auto nodes = view3d::share_nodes(*d.scene3);
+  if (scenes.size() != nodes.size()) throw std::invalid_argument("placed_light: scenes of " + std::to_string(scenes.size()) + " nodes for " + std::to_string(nodes.size()));
   const Reads reads = reads_of(d, scenes, step, whole);
-  const std::vector<Input> casters = scenes_of(scenes), copies = copies_of(reads, scenes);
+  const std::vector<Input> copies = copies_of(reads, scenes);
   std::vector<NodeRef> out;
-  for (U first = 0; first < lamps.size(); first += kNodeLamps) {
-    const Asked a{{lamps.begin() + first, lamps.begin() + std::min<std::size_t>(first + kNodeLamps, lamps.size())}, step, whole};
+  for (U node = 0; node < nodes.size(); ++node) {
+    const ir::Hash through = scenes[node].translucent ? reads.through : ir::Hash{};
     out.push_back(b.add(kPlacedLight,
-                        {Value::of(lamps_hash(d, a)), Value::of(reads.through), Value::u32(first), Value::u32(step), Value::boolean(whole), Value::of(reads.moving),
-                         Value::boolean(reads.through != ir::Hash{}), Value::u32(expected)},
-                        {{Input::of(places)}, casters, copies}));
+                        {Value::of(lamps_hash(d, {nodes[node], step, whole})), Value::of(through), Value::u32(node * kNodeLamps), Value::u32(step), Value::boolean(whole), Value::of(reads.moving),
+                         Value::boolean(through != ir::Hash{}), Value::u32(expected)},
+                        {{Input::of(places)}, inputs_of(scenes[node]), copies}));
   }
   return out;
 }
