@@ -39,7 +39,7 @@ def test_a_script_without_a_play_lasts_its_first_frame():
     still, waits = made(), made(lambda s: s.wait(Fraction(1, 10)))
     assert lasts(still) == 1 and parts(still) == parts(waits)
     # The script is as it was: it is handed over again, and goes on.
-    assert still.to_wire() == still.to_wire() and still.timeline is None
+    assert still.to_wire() == still.to_wire() and still.timeline is None and still.is_still and not waits.is_still
     still.add(P.Circle())
     assert parts(still)[0] == parts(waits)[0] + 1
 
@@ -55,7 +55,7 @@ def test_plays_of_no_length_are_a_picture_of_what_they_leave():
         t = P.Scene(fps=10)
         line(t)
         t.to_wire()
-        assert not t._still
+        assert not t.is_still
 
 
 def test_a_sound_without_a_play_has_no_time_still(tmp_path):

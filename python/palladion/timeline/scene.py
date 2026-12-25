@@ -105,8 +105,6 @@ class Scene:
     # can still carry its author's own Python state between callbacks.
     _SETTINGS = ("plane_lines", "core", "lock_dir", "blob_store", "rehearse", "narrations", "generated")
 
-    _still = False  # whether it played and waited for nothing when it was last handed over (`_held_still`)
-
     def __setattr__(self, name, value):
         if name in self._SETTINGS:
             _guard_score(f"Scene.{name}")
@@ -309,6 +307,13 @@ class Scene:
             item = played_again(item, played=False)
             _take_tree(item)
         self._timeline = item
+
+    @property
+    def is_still(self) -> bool:
+        """Whether it plays and waits for nothing so far: a picture, of which there is no video. A `scene.wait(1)` makes it a film."""
+        from .later import lasts
+
+        return self._timeline is None and not lasts(self)
 
     @property
     def root(self) -> Node:
@@ -927,14 +932,8 @@ class Scene:
     @contextlib.contextmanager
     def _held_still(self):
         """A script that plays and waits for nothing is a picture, as in Manim: the scene it hands over lasts one frame,
-        which is the first frame of the same script with a wait at its end. `_still` says so to the runner, which makes
-        pictures of it and no video."""
-        from .later import lasts
-
-        still = self._timeline is None and not lasts(self)
-        if still != self._still:
-            self._still = still
-        if not still or self._sounds:  # a sound has no time to be heard in: the compile says so
+        which is the first frame of the same script with a wait at its end."""
+        if not self.is_still or self._sounds:  # a sound has no time to be heard in: the compile says so
             yield
             return
         from .animation import Wait

@@ -1783,7 +1783,7 @@ def run(scene, argv: list[str] | None = None, *, script: str | os.PathLike | Non
                 runner.first_frame(scene, script_path, picture, flags.preset, size, flags.at, cache=cache)
             t0 = time.perf_counter()
             wire = to_wire()
-        if getattr(scene, "_still", False):  # a core scene has none
+        if getattr(scene, "is_still", False):  # a core scene has none
             runner.still = runner.report["still"] = True
         _tell_the_time(runner.report)
         runner.report["builder_seconds"] = round(time.perf_counter() - t0, 4)
