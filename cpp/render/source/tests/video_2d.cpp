@@ -138,7 +138,7 @@ void run(gpu::Device& device, const std::shared_ptr<const scene::OpenedScene>& s
   std::optional<rate::PassTimes> nodes;
   // PLD_EACH_PASS: every dispatch and draw by itself, summed by the name of its pass over a frame.
   const bool each = passes && std::getenv("PLD_EACH_PASS");
-  if (passes) nodes.emplace(device, each ? 16 : 256), nodes->hook(options);
+  if (passes) nodes.emplace(device, each ? 2 : 256), nodes->hook(options);
   if (each) options.onContext = [](graph::InstanceContext& ctx) { ctx.time_each_dispatch = true; };
   rate::LoopThreads threads;
   loop::Engine engine(device, options);
