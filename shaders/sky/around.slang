@@ -1511,7 +1511,18 @@ void csCells(uint3 id : SV_DispatchThreadID) {
             good = !any(abs(off) > least) && !any(abs(said.a - is.a) > open) && !any(abs(said.b - is.b) > open);
         }
         if (!good || any(squares * each > pow(kAtAll * most + kLeast, 2.0))) continue;
-        to[told++] = v;
+        // Of a thing that ends in the cell a row may be all that says how the light goes on: it must hold for the next one too.
+        for (int q = 0; q < 36 && good && its != 0xffffu; ++q) {
+            const int2 at = int2(q % 6, q / 6) - 1, p = low + at;
+            if (all(at >= 0 && at < int(kCell)) || any(p < 0) || any(p >= int2(size()))) continue;
+            const uint2 k = ks.Load(int3(p, 0));
+            if (k.y >> 28 == 0u || abs(along(m, float2(p) + .5, asfloat(k.x)) - m.at) * m.tolerance > .5 || dot(fromOctahedral(k.y, 14), m.flat) < .98) continue;
+            float4 light;
+            Opens said;
+            patchAt(v, float2(at) - 1.5, light, said);
+            good = !any(abs(light - lightAt(p)) > 2.0 * least);
+        }
+        if (good) to[told++] = v;
     }
 }
 #else
