@@ -1,0 +1,123 @@
+"""Places kept on a thing, and how light goes from one to another inside it: found once, at build, from its shape at rest."""
+import math, os, time
+import numpy as np, numba as nb
+LEVELS = 3
+
+
+@nb.njit(cache=True)
+def darts(P, N, d, order):
+    """Points of P no nearer to each other than d, where they face the same way."""
+    c = {}; keep = np.empty(len(P), np.int64); n = 0; q = np.floor(P / d).astype(np.int64)
+    head = nb.typed.Dict.empty(nb.types.UniTuple(nb.types.int64, 3), nb.types.int64); nxt = np.full(len(P), -1, np.int64)
+    for i in order:
+        ok = True; a, b, e = q[i]
+        for x in (-1, 0, 1):
+            for y in (-1, 0, 1):
+                for z in (-1, 0, 1):
+                    k = (a + x, b + y, e + z)
+                    if k in head:
+                        j = head[k]
+                        while j >= 0:
+                            if (P[i, 0] - P[j, 0])**2 + (P[i, 1] - P[j, 1])**2 + (P[i, 2] - P[j, 2])**2 < d * d and N[i, 0] * N[j, 0] + N[i, 1] * N[j, 1] + N[i, 2] * N[j, 2] > .3: ok = False; break
+                            j = nxt[j]
+                    if not ok: break
+                if not ok: break
+            if not ok: break
+        if ok: k = (a, b, e); nxt[i] = head[k] if k in head else -1; head[k] = i; keep[n] = i; n += 1
+    return keep[:n]
+def spread(V, F, n, seed):
+    """n points on the triangles, even by area: triangle, barycentrics."""
+    r = np.random.default_rng(seed); a = np.linalg.norm(np.cross(V[F[:, 1]] - V[F[:, 0]], V[F[:, 2]] - V[F[:, 0]]), axis=1) / 2; c = np.cumsum(a); t = np.minimum(np.searchsorted(c, (np.arange(n) + r.random(n)) / n * c[-1]), len(F) - 1); u, v = np.sqrt(r.random(n)), r.random(n); return t, np.stack([u * (1 - v), u * v], 1), c[-1]
+def on(V, F, t, b): w = np.stack([1 - b.sum(1), b[:, 0], b[:, 1]], 1); return np.einsum('ij,ijk->ik', w, V[F[t]])
+def nearest(P, N, Q, M, lead=.6):
+    """For each point P the place Q nearest to it that faces its way."""
+    from scipy.spatial import cKDTree
+    s = np.median(cKDTree(Q[:4000]).query(Q[:4000], 2)[0][:, 1]) * lead; return cKDTree(np.concatenate([Q, M * s * 2], 1)).query(np.concatenate([P, N * s * 2], 1), workers=2)[1]
+
+
+class Kept:
+    """places: triangle, barycentrics, rest place and normal, spots (S a place), parents; rows: entries of light exchanged."""
+    def __init__(k, study, i, spacing=None, most=32768, S=8, walks=4096, M=96):
+        T = study.S.things[i]; k.i, k.S = i, S; V, F = T.V, T.F; t0 = time.time(); area = np.linalg.norm(np.cross(V[F[:, 1]] - V[F[:, 0]], V[F[:, 2]] - V[F[:, 0]]), axis=1).sum() / 2; mfp = max(T.mfp)
+        k.d = d = max(spacing or .5 * mfp, math.sqrt(area / (.70 * most) / .866) * .93); n = int(min(area / (d * d) * 30, 4e6)); t, b, _ = spread(V, F, n, 1); P = on(V, F, t, b); g = np.cross(V[F[t, 1]] - V[F[t, 0]], V[F[t, 2]] - V[F[t, 0]]); g /= np.maximum(np.linalg.norm(g, axis=1, keepdims=True), 1e-30)
+        q = darts(P, g, d, np.random.default_rng(2).permutation(n)); k.n = len(q); o = morton(P[q]); q = q[o]; k.P, k.N, k.tri, k.bary = P[q], g[q], t[q], b[q]; own = nearest(P, g, k.P, k.N); k.area = np.bincount(own, minlength=k.n) * area / n; k.area = np.maximum(k.area, area / n)
+        # spots: S of a place's points, the first the place itself, each as far from the others as it can be
+        o = np.argsort(own, kind='stable'); st = np.searchsorted(own[o], np.arange(k.n)); cnt = np.bincount(own, minlength=k.n); k.spots = pick(P, o, st, cnt, q, S); k.st, k.sb = t[k.spots], b[k.spots]; mean_colour(study, k, T)
+        # coarser levels: every 6th place or so stands for those about it
+        k.level = [np.arange(k.n)]; k.nlev = [k.n]; k.up = []; Q, M_ = k.P, k.N
+        for l in range(1, LEVELS): s = darts(Q, M_, d * 2.4**l, np.random.default_rng(l).permutation(len(Q))); s = s[np.argsort(s)]; k.up.append(nearest(Q, M_, Q[s], M_[s])); Q, M_ = Q[s], M_[s]; k.nlev.append(len(s))
+        k.t_places = time.time() - t0
+        key = f'{study.S.name}-{T.name}-{k.n}-{d:.5g}-{walks}-{M}-{np.round(T.mfp, 7)}-{np.round(T.color, 4)}-{V.shape}'.replace(' ', ''); import hashlib; k.path = f'{os.path.expanduser(os.environ.get("SCATTER_ROOT", "~/3d-scatter"))}/kept/{study.S.name}-{T.name}-{hashlib.md5(key.encode()).hexdigest()[:10]}.npz'
+        k.walks, k.M = walks, M
+
+
+def morton(P):
+    q = (P - P.min(0)) / max(np.ptp(P, 0).max(), 1e-12) * 1023; q = q.astype(np.uint64)
+    def s(x): x = (x | x << np.uint64(16)) & np.uint64(0x30000FF); x = (x | x << np.uint64(8)) & np.uint64(0x300F00F); x = (x | x << np.uint64(4)) & np.uint64(0x30C30C3); return (x | x << np.uint64(2)) & np.uint64(0x9249249)
+    return np.argsort(s(q[:, 0]) | s(q[:, 1]) << np.uint64(1) | s(q[:, 2]) << np.uint64(2), kind='stable')
+@nb.njit(cache=True)
+def pick(P, order, st, cnt, first, S):
+    out = np.empty((len(first), S), np.int64)
+    for i in range(len(first)):
+        out[i, 0] = first[i]; m = cnt[i]
+        for k in range(1, S):
+            best, at = -1., first[i]
+            for a in range(m):
+                p = order[st[i] + a]; d = 1e30
+                for j in range(k): o = out[i, j]; d = min(d, (P[p, 0] - P[o, 0])**2 + (P[p, 1] - P[o, 1])**2 + (P[p, 2] - P[o, 2])**2 + (0. if j else 0.))
+                if d > best: best, at = d, p
+            out[i, k] = at
+    # the farthest points lie on the rim: draw them in, so that they stand for equal areas
+    return out
+def mean_colour(study, k, T):
+    if T.tex is None: k.colour = np.tile(np.asarray(T.color, np.float32), (k.n, 1)); return
+    a = study.S.tex[T.tex].astype(np.float32) / 255; a = np.where(a <= .04045, a / 12.92, ((a + .055) / 1.055)**2.4); uv = on3(T.uv, T.F, k.st.ravel(), k.sb.reshape(-1, 2)); h, w = a.shape[:2]; c = a[np.clip(((1 - uv[:, 1]) * h).astype(int), 0, h - 1), np.clip((uv[:, 0] * w).astype(int), 0, w - 1)]; k.colour = c.reshape(k.n, k.S, 3).mean(1)
+def on3(A, F, t, b): w = np.stack([1 - b.sum(1), b[:, 0], b[:, 1]], 1); return np.einsum('ij,ijk->ik', w, A[F[t]])
+
+
+@nb.njit(parallel=True, cache=True)
+def thin(rows, up0, up1, n1, n2, M):
+    """Dense rows (places, places, 3) to M entries each: by single place, by group, by group of groups. What weighs least is told by the coarsest."""
+    R, n0 = rows.shape[0], rows.shape[1]; idx = np.full((R, M), -1, np.int64); w = np.zeros((R, M, 3), np.float32)
+    for r in nb.prange(R):
+        g1 = np.zeros((n1, 3), np.float32); g2 = np.zeros((n2, 3), np.float32); m1 = np.zeros(n1, np.float32)
+        for j in range(n0):
+            if rows[r, j, 0] + rows[r, j, 1] + rows[r, j, 2] > 0:
+                for c in range(3): g1[up0[j], c] += rows[r, j, c]
+        for j in range(n1):
+            for c in range(3): g2[up1[j], c] += g1[j, c]
+        # how much is lost if a group is told as one: its weight. Split the heaviest until the row is full.
+        s2 = g2[:, 0] + g2[:, 1] + g2[:, 2]; s1 = g1[:, 0] + g1[:, 1] + g1[:, 2]; k2 = 0
+        for j in range(n2): k2 += s2[j] > 0
+        k1 = np.bincount(up1, minlength=n2); c1 = np.zeros(n2, np.int64); c0 = np.zeros(n1, np.int64)
+        for j in range(n1): c1[up1[j]] += s1[j] > 0
+        for j in range(n0): c0[up0[j]] += rows[r, j, 0] + rows[r, j, 1] + rows[r, j, 2] > 0
+        o2 = np.zeros(n2, np.bool_); o1 = np.zeros(n1, np.bool_); total = k2; a2 = np.argsort(-s2); a1 = np.argsort(-s1); i2 = i1 = 0
+        while True:  # open whichever group holds more light for each entry it costs
+            while i1 < n1 and s1[a1[i1]] > 0 and not o2[up1[a1[i1]]] and i2 >= n2: i1 += 1
+            v2 = s2[a2[i2]] * .35 if i2 < n2 else 0.; v1 = s1[a1[i1]] if i1 < n1 else 0.
+            if v2 <= 0 and v1 <= 0: break
+            if v1 > 0 and v1 >= v2 or v2 <= 0:
+                j = a1[i1]; i1 += 1
+                if not o2[up1[j]]:
+                    p = up1[j]
+                    if total + c1[p] - 1 > M: continue
+                    o2[p] = True; total += c1[p] - 1
+                if total + c0[j] - 1 > M: continue
+                o1[j] = True; total += c0[j] - 1
+            else:
+                j = a2[i2]; i2 += 1
+                if o2[j]: continue
+                if total + c1[j] - 1 > M: continue
+                o2[j] = True; total += c1[j] - 1
+        k = 0
+        for j in range(n2):
+            if s2[j] > 0 and not o2[j] and k < M: idx[r, k] = n0 + n1 + j; w[r, k] = g2[j]; k += 1
+        for j in range(n1):
+            if s1[j] > 0 and o2[up1[j]] and not o1[j] and k < M: idx[r, k] = n0 + j; w[r, k] = g1[j]; k += 1
+        for j in range(n0):
+            if rows[r, j, 0] + rows[r, j, 1] + rows[r, j, 2] > 0 and o1[up0[j]] and k < M: idx[r, k] = j; w[r, k] = rows[r, j]; k += 1
+    return idx, w
+def grid(P, r):
+    """Places by cells of side r, hashed: heads (first, count) and the order."""
+    m = 1 << max(10, int(math.ceil(math.log2(len(P) * 2)))); q = np.floor(P / r).astype(np.int64).astype(np.uint32); h = ((q[:, 0] * np.uint32(73856093)) ^ (q[:, 1] * np.uint32(19349663)) ^ (q[:, 2] * np.uint32(83492791))) & np.uint32(m - 1); o = np.argsort(h, kind='stable'); c = np.bincount(h, minlength=m); return np.stack([np.r_[0, np.cumsum(c)[:-1]], c], 1).astype(np.uint32), o, m
