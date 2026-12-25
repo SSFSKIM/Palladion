@@ -42,6 +42,9 @@ class OnScreen {
   /// A point of the world by the scene's camera.
   std::optional<Seen> seen(const Frame& f, const std::array<double, 3>& world) const;
 
+  /// Whether the scene's camera stands in a box of the world.
+  bool eye_in(const Frame& f, const Bounds& box) const;
+
   /// How flat content is seen: [a b c d e f] from where the evaluated scene has it to the frame, and how far ahead it
   /// stands, where it stands in the world. Nothing for what isn't to be seen.
   struct Flat {

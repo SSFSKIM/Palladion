@@ -83,4 +83,10 @@ std::optional<OnScreen::Seen> OnScreen::seen(const Frame& f, const std::array<do
   return s;
 }
 
+bool OnScreen::eye_in(const Frame& f, const Bounds& box) const {
+  for (std::size_t k = 0; k < 3; ++k)
+    if (f.now.eye.at[k] < box.min[k] || f.now.eye.at[k] > box.max[k]) return false;
+  return impl_->e.camera >= 0;
+}
+
 }  // namespace palladion::eval

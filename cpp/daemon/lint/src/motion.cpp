@@ -23,12 +23,15 @@ namespace {
 using P = S::PropertyId;
 using Seen = eval::OnScreen::Seen;
 
-constexpr std::array kAcross{-.4, -.2, 0., .2, .4}, kDown{-.35, 0., .35};  // of the picture's width and height
+constexpr std::array<double, 5> kAcross{-.4, -.2, 0, .2, .4};
+constexpr std::array<double, 3> kDown{-.35, 0, .35};  // of the picture's width and height
 constexpr std::int64_t kSteps = 600;       // looked at, at most
 constexpr double kLooks = 4e6;             // at a node at an instant, at most, where that leaves kFewest
 constexpr std::int64_t kFewest = 60;
 constexpr double kSmall = .01;             // of the width: a part under it is no part one follows
 constexpr double kThere = .5;              // opacity
+constexpr double kMoves = 1e-6;            // widths a second
+constexpr std::size_t kRays = 24;          // for the fastest solid
 
 Point through(const std::array<double, 6>& m, const Point& p) {
   return {m[0] * p[0] + m[2] * p[1] + m[4], m[1] * p[0] + m[3] * p[1] + m[5]};
@@ -110,7 +113,7 @@ class Looking {
     const std::vector<Sheet> drawn = sheets(now);
     std::map<std::uint32_t, Outline> outlines;
     std::vector<double> ways;
-    double fastest = 0;
+    double fastest = kMoves;
     std::int32_t which = -1;
     const auto way = [&](const Seen& from, const Seen& to) { return std::hypot(to[0] - from[0], to[1] - from[1]) * scale; };
     const auto take = [&](std::uint32_t node, double w) {
@@ -173,7 +176,7 @@ class Looking {
           return Seen{p[0], p[1], 0};
         }
         const auto p = screen_.seen(f, middle);
-        const auto q = p ? screen_.seen(f, {x.max[0], x.max[1], x.max[2]}) : std::nullopt;
+        const auto q = p ? screen_.seen(f, std::array<double, 3>{x.max[0], x.max[1], x.max[2]}) : std::nullopt;
         size = q ? 2 * std::hypot((*q)[0] - (*p)[0], (*q)[1] - (*p)[1]) : 0;
         return p;
       };
@@ -186,20 +189,25 @@ class Looking {
         if (const double by = way(*from, *to); by > fastest) goes.push_back({by, i, *from});
     }
     std::sort(goes.begin(), goes.end(), [](const Goes& x, const Goes& y) { return x.by > y.by; });
-    for (std::size_t k = 0; k < std::min<std::size_t>(goes.size(), 8); ++k) {
+    // A solid by the point of it that is seen there; or by its middle, where nothing hides that (a ring's) and the eye
+    // isn't in its box, for then its middle may be anywhere.
+    for (std::size_t k = 0; k < std::min(goes.size(), kRays) && goes[k].by > fastest; ++k) {
       const Goes& g = goes[k];
-      if (!flat(a.nodes[g.node])) {  // a ring's middle shows what is behind it: that it isn't hidden is enough
+      double by = g.by;
+      if (!flat(a.nodes[g.node])) {
         const auto front = screen_.solid_at(now, g.from[0], g.from[1]);
-        if (front && front->node != g.node && front->ahead < (*screen_.seen(now, middle(a.nodes[g.node].bounds)))[2]) continue;
+        if (front && front->node == g.node) {
+          const auto to = screen_.seen(next, *front);
+          if (!to) continue;
+          by = way(g.from, *to);
+        } else if ((front && front->ahead < g.from[2]) || screen_.eye_in(now, a.nodes[g.node].bounds)) {
+          continue;
+        }
       }
-      take(g.node, g.by);
-      break;
+      take(g.node, by);
     }
-    out.part = float(fastest);
+    out.part = which < 0 ? 0 : float(fastest);
     out.which = which;
-  }
-  static std::array<double, 3> middle(const eval::Bounds& x) {
-    return {(x.min[0] + x.max[0]) / 2, (x.min[1] + x.max[1]) / 2, (x.min[2] + x.max[2]) / 2};
   }
 
   // Nodes to parts: a letter is its text.

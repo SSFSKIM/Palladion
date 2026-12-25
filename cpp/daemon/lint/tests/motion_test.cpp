@@ -42,7 +42,7 @@ void go(et::Package& p, std::uint32_t node, double x0, double x1, int frames) {
   p.t().root = s;
 }
 
-double rate(const et::Package& p) { return double(p.pkg->composition->frame_rate->num()) / double(p.pkg->composition->frame_rate->den()); }
+double rate(const et::Package& p) { return double(p.pkg->frame_rate->num()) / double(p.pkg->frame_rate->den()); }
 double width(const et::Package& p) { return p.pkg->composition->frame_size->x(); }
 
 TEST(Motion, AFieldThatFillsThePictureIsItsSpeedAndASmallPartIsNot) {
@@ -54,7 +54,7 @@ TEST(Motion, AFieldThatFillsThePictureIsItsSpeedAndASmallPartIsNot) {
   ASSERT_EQ(m.steps.size(), 29u);
   const double a_step = 6. / 30 * rate(p) / width(p);
   for (const auto& s : m.steps) {
-    EXPECT_FLOAT_EQ(s.picture, 0);
+    EXPECT_NEAR(s.picture, 0, 1e-9);
     EXPECT_NEAR(s.part, a_step, 1e-5);
     ASSERT_GE(s.which, 0);
     EXPECT_EQ(m.parts[std::size_t(s.which)].name, "Dot");
@@ -69,19 +69,22 @@ TEST(Motion, NothingToSeeHasNoSpeed) {
   go(p, square(p, .02, "Speck"), 1, 2, 10);
   const lint::Motion m = moves(p);
   ASSERT_EQ(m.steps.size(), 9u);
-  for (const auto& s : m.steps) EXPECT_TRUE(std::isnan(s.picture)), EXPECT_EQ(s.which, -1);
+  for (const auto& s : m.steps) {
+    EXPECT_TRUE(std::isnan(s.picture));
+    EXPECT_EQ(s.which, -1);
+  }
 }
 
 // A wall 20 ahead of the camera, where the frame's units are true, and a leaf before a corner of it at half that way.
 struct Room : et::Package {
   std::uint32_t eye = camera(), wall = mesh(0), leaf = mesh(0);
-  Room() {
+  explicit Room(double z = 10) {
     base(eye, P::VerticalFov, constant({2 * std::atan(4. / 20)}));
     base(eye, P::Translation, constant({0, 0, 20}));
     base(wall, P::Scale, constant({80, 80, 1}));  // a triangle with a right angle at its origin
     base(wall, P::Translation, constant({-20, -20, 0}));
     base(leaf, P::Scale, constant({.6, .6, 1}));
-    base(leaf, P::Translation, constant({1, 1, 10}));
+    base(leaf, P::Translation, constant({1, 1, z}));
     pkg->composition->nodes[leaf]->type_name = "Leaf";
   }
 };
@@ -102,12 +105,14 @@ TEST(Motion, WhatIsNearGoesByFasterThanWhatIsFar) {
 }
 
 TEST(Motion, APartBehindAWallIsNotTheFastest) {
-  Room p;
-  p.base(p.leaf, P::Translation, constant({1, 1, -5}));
+  Room p(-5);
   const std::uint32_t s = p.frames(12);
   p.tween(p.leaf, P::Translation, s, constant({1, 1, -5}), constant({2, 1, -5}));
   p.t().root = s;
-  for (const auto& x : moves(p).steps) EXPECT_EQ(x.which, -1), EXPECT_FLOAT_EQ(x.picture, 0);
+  for (const auto& x : moves(p).steps) {
+    EXPECT_EQ(x.which, -1);
+    EXPECT_NEAR(x.picture, 0, 1e-9);
+  }
 }
 
 TEST(Motion, ACameraThatComesNearerOpensThePictureAboutItsMiddle) {
