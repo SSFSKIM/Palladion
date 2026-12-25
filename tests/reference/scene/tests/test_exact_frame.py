@@ -308,7 +308,8 @@ def test_a_lamp_for_some_things(tmp_path):
     def picture(**words):
         low, high = sheet("low"), sheet("high", positions=[(-.5, -.5, .5), (.5, -.5, .5), (.5, .5, .5), (-.5, .5, .5)])
         group = Group(high)
-        only = Light(kind="directional", key="only", angular_size=0.0, **{k: v if v == "all" else [low if n == "low" else group for n in v] for k, v in words.items()})
+        words = {"casts_shadows": True} | words
+        only = Light(kind="directional", key="only", angular_size=0.0, **{k: v if v is True or v == "all" else [low if n == "low" else group for n in v] for k, v in words.items()})
         only.color, only.illuminance = (1.0, 1.0, 1.0), 2.0
         c = camera()
         c.translation = (0, 0, .25)  # between the two, over the shadow

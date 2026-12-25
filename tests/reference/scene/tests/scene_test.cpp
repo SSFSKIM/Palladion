@@ -1103,7 +1103,7 @@ TEST(ExactScene, WhatALampIsFor) {
   l.casts = {.all = false, .bodies = {0, 1}}, l.stands_in = {1};
   expect_code(on({}), lit, "what it stands in is never in its way", 0.01);
   // A card is one of those things too.
-  l = {.lights = {.all = false, .bodies = {0, 1}}, .to = to, .lux = 1};
+  l = {.lights = {.all = false, .bodies = {0, 1}}, .casts = {.all = false}, .to = to, .lux = 1};
   w.cards = {{.name = "card", .sheet = std::make_shared<Halves>(Paint{{1, 1, 1}, 1}, Paint{{1, 1, 1}, 1}), .box = {-1, -1, 1, 1}}};
   w.cards[0].place.at = {0, 0, 0.02};
   expect_code(on({0.01, 0, 0}), {}, "a card that it does not light");
