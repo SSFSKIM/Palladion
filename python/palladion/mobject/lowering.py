@@ -16,7 +16,7 @@ from palladion.core.nodes import FromCurrent
 from palladion.ir.diagnostics import DiagnosticError
 from palladion.timeline.animation import Change
 
-from .frame import add, affine_vector
+from .frame import add, affine_vector, hand, own_linear
 from .values import fold, is_expr
 from palladion.core import FROM_CURRENT
 from .membership import owner_of
@@ -222,6 +222,12 @@ def _placement_changes(v, node, r_of) -> list[Change]:
         if _arc_of(v) is not None:
             _refuse_arc(v, "a line's ends set (`put_start_and_end_on`, `set_angle`)")
         return _ends_changes(v, node, r_of)
+    if v._ops and v._ops[0][0] == "pose":  # `set(placement=...)`: in the node's own coordinates, alone in its chain
+        from .pose import changes
+
+        if _arc_of(v) is not None:
+            _refuse_arc(v, "`set(placement=...)`")
+        return changes(v, node, r_of)
     if (spun := _spun(v, node, r_of)) is not None:
         return spun
     if node.parent is not None and not _is_root(node.parent):  # an owner's, attached or still to be introduced
@@ -231,7 +237,7 @@ def _placement_changes(v, node, r_of) -> list[Change]:
 
 def _spun(v, node, r_of) -> list[Change] | None:
     """The chain's changes where its turn is written on the node's `rotation` (`spin.py`): a turn out of the plane, and
-    a turn about OUT of what is 3D or stands turned out of the plane already. None for any other."""
+    a turn about OUT of what is 3D, or stands turned out of the plane already or inside a mirror. None for any other."""
     from . import spin
 
     A, b, theta, centre, k = _composed(v)
@@ -239,7 +245,7 @@ def _spun(v, node, r_of) -> list[Change] | None:
         return None
     if not isinstance(theta, spin.Turn):
         if abs(float(A[2, 2]) - k) > _TOL * max(1.0, abs(k)) or spin.on_card(node) or not (
-                spin.solid(node) or spin.tilted(node) or any(map(spin.tilted, _chain(node)))):
+                spin.solid(node) or spin.tilted(node) or any(spin.tilted(n) or hand(n) < 0 for n in _chain(node))):
             return None
         centre, M = [*centre[:2], 0.0], np.identity(2) - A[:2, :2]
         if abs(np.linalg.det(M)) > 1e-9:  # the map's fixed point, as for what is flat beside it (`_node_changes`)
@@ -493,8 +499,8 @@ def _base_frame(node):
 
 def _plane_turn_only(n) -> bool:
     """Whether a node's base is turned only about OUT and scaled evenly in its plane."""
-    s = [fold(c) for c in n.current("scale")]
-    q = [fold(c) for c in n.current("rotation")]
+    s = own_linear(n, "scale")
+    q = own_linear(n, "rotation")
     if not all(isinstance(c, float) and abs(c) <= _TOL for c in (q[0], q[1])):
         return False
     if s[0] is s[1]:  # one value, whatever it is
@@ -504,8 +510,8 @@ def _plane_turn_only(n) -> bool:
 
 
 def _not_turned(n) -> bool:
-    a = fold(n.current("angle"))
-    q = [fold(c) for c in n.current("rotation")]
+    a, = own_linear(n, "angle")
+    q = own_linear(n, "rotation")
     return all(isinstance(c, float) and abs(c) <= _TOL for c in (a, *q[:3]))
 
 
@@ -564,8 +570,9 @@ def _ends_changes(v, node, r_of) -> list[Change]:
         k = X.sqrt(add(qr * qr, qi * qi))
         return (cur[0] * k, cur[1] * k, cur[2])
 
-    return [Change(node, "translation", translation, chain=chain),
-            Change(node, "angle", angle, from_scene=True, chain=chain), Change(node, "scale", scale, chain=chain)]
+    return [Change(node, "translation", translation, chain=chain, places=True),
+            Change(node, "angle", angle, from_scene=True, chain=chain, places=True),
+            Change(node, "scale", scale, chain=chain, places=True)]
 
 
 def _chain(node) -> list:
@@ -658,8 +665,8 @@ def _shear_in_call(v) -> None:
 def _unturned(node, v) -> None:
     """A stretch along the axes is a node's scale only where the node is not turned: its
     base must not be (a turn by a clip is the compile's to refuse)."""
-    a = fold(node.current("angle"))
-    q = [fold(c) for c in node.current("rotation")]
+    a, = own_linear(node, "angle")
+    q = own_linear(node, "rotation")
     turned = not isinstance(a, float) or abs(a) > _TOL
     if turned or any(not isinstance(c, float) or abs(c) > _TOL for c in q[:3]):
         _shear_in_call(v)
@@ -671,7 +678,7 @@ def _unturned(node, v) -> None:
 def _unturned_by_itself(node, what, subject) -> None:
     """A turn about the scene's OUT is a turn of the node's `angle` only where its own
     `rotation` (its base; a clip's is the compile's to refuse) is not turned."""
-    q = [fold(c) for c in node.current("rotation")]
+    q = own_linear(node, "rotation")
     if any(not isinstance(c, float) or abs(c) > _TOL for c in q[:3]):
         raise NotImplementedError(f"{what} turns {subject!r} about the scene's OUT, whose node is turned by its own "
                                   "`rotation`: its `angle` turns it about its own axis, not the scene's, and a turn "
@@ -681,7 +688,7 @@ def _unturned_by_itself(node, what, subject) -> None:
 def _untilted(node, v) -> None:
     """A stretch in depth alone is a node's scale where the node's base moves no axis out
     of the plane: its turn, by `angle` or its quaternion, is about OUT."""
-    q = [fold(c) for c in node.current("rotation")]
+    q = own_linear(node, "rotation")
     if any(not isinstance(c, float) or abs(c) > _TOL for c in q[:2]):
         raise NotImplementedError(f"`.animate` stretches {v._real!r} in depth, whose node is turned out of the "
                                   "plane: in the scene's coordinates that is a shear, which a node's transform "

@@ -11,6 +11,8 @@ Sixteen thousand rocks, a flock, ten thousand dots of a scatter plot, the letter
 - A frame drawn alone equals the film's, at every moment of its shutter.
 - 2D copies, 3D copies, letters and labels name the same table and need no second form.
 
+Numbers on a regular grid have a record of their own that takes this one's columns, samples and time: [a sampled field](2026-12-24-sampled-field.md).
+
 A table holds values and says nothing of what they are for. Whoever uses it says that: which column is a copy's place, what is copied, in which order it is painted.
 
 ## The format
@@ -85,7 +87,7 @@ In `expr.fbs`: `ExprOp.Column = 41`: `index` names the ColumnRead. Without `a` i
 | Light | of width 4 by its alpha: the mix of the colours times their alphas, over the mix of the alphas; where that is 0, x's colour |
 | Whole | x |
 
-**`sample_time` (new)** plays a simulation slower, backwards, or holds it, without touching its bytes. A simulation at 24 a second in a film of 60 needs only its `sample_step`.
+**`sample_time` (new;** from the 51st the property `SampleTime` of the table's node in its place, as a [sampled field](2026-12-24-sampled-field.md) has it, so that it is animated like any quantity: one commit by `C3` once `c5/copies` and `c12/n6-field` are on one line**)** plays a simulation slower, backwards, or holds it, without touching its bytes. A simulation at 24 a second in a film of 60 needs only its `sample_step`.
 
 **With a `rate`** the mix is the cubic Hermite through x and y with the slopes x' h and y' h, h the seconds from one sample to the next, as a baked spring has it: mixed linearly, a ball simulated at 24 a second goes in straight pieces in a film of 60, and slow motion shows every corner. A Turn's slope is (w, 0) q / 2 with w about the axes that the turn is given in; y and its slope take the sign that the linear mix would give them, and the result is divided by its length. A row that is not in k + 1 keeps its value. A rate is a column like any other, so a formula can read it: colour by speed.
 
@@ -105,7 +107,7 @@ Not part of the table; here to test that it fits.
 
 | User | What a row is | What it says beside the table |
 |---|---|---|
-| `Copies`, 3D and 2D (one node) | a copy of one of its children | the columns for place, turn (a `Turn`, or in 2D one angle, a `Number` of width 1, which may go round more than once), size (one or per axis), shown, which child. In 2D also the paint order, a column of any source, sorted for each frame, ties by the row; without one it is the row's order. A copy is painted whole before the next |
+| `Copies`, 3D and 2D (one node) | a copy of one of its children | the columns for place, turn (a `Turn`, or in 2D one angle, a `Number` of width 1, which may go round more than once), size (one or per axis), shown, which child. In 2D also the paint order, a column of any source, sorted for each frame, ties by the row; without one it is the row's order. A copy is painted whole before the next, so a figure that walks through a field stands between two fields. A copy's own time (a field of barley out of step, a crowd that acts) is no column of `Copies`: the root of what is copied has a time of its own, as any layer may, and reads the column there (the ledger's row "Time of its own"). Copies with the same time share one outline |
 | Letters, words and lines moved one by one | a glyph, a word, a line or a named part, as the user says: a typeset item brings the numbers of all of them, and the leaf with `a` reads the row | shift, turn, size, opacity and colour as expressions with the leaf; an item whose row does not exist stays as it is |
 | Labels beside the copies | a line of one Text, which takes its place from its row; 200 names are one node | for copies in 3D the place on the screen by `scene.camera.project(...)`, which takes the row's three numbers as expressions; in 2D through `Seen` of the node that uses the table. Icons are copies, by which child |
 | Edges of a network | an edge, in a table of its own | its two ends by the leaf with `a` over the nodes' table |

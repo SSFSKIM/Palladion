@@ -29,7 +29,7 @@
 
 namespace palladion::render::source::rate {
 
-inline constexpr std::uint32_t kRing = 16;  // frames a run keeps, as in the legacy program
+inline constexpr std::uint32_t kRing = 16;  // frames a run keeps
 inline constexpr std::uint32_t kLongEnds = 500;  // frames compared at each end of the long job
 
 // An encoder's surfaces without the encoder: each is let go as its frame is committed.
@@ -105,6 +105,17 @@ class GpuTimes {
     gap_ = gaps[gaps.size() / 2], longGap_ = gaps[gaps.size() * 9 / 10];
   }
   std::uint64_t busy() const { return busy_; }
+  // After finish(): of the time from one frame's first submission to a later one's end, what no submission ran in, and the
+  // longest stretch of it.
+  std::pair<std::uint64_t, std::uint64_t> idle(std::uint32_t from, std::uint32_t to) const {
+    std::uint64_t end = frames_.at(from).first, all = 0, longest = 0;
+    for (const auto& [a, b] : spans_) {
+      if (a >= frames_.at(to).second) break;
+      if (a > end) all += a - end, longest = std::max(longest, a - end);
+      end = std::max(end, b);
+    }
+    return {all, longest};
+  }
   std::string json() const {
     return ",\"gpu_gap_ns\":{\"median\":" + std::to_string(gap_) + ",\"p90\":" + std::to_string(longGap_) +
            "},\"frame_gpu_ns\":" + std::to_string(frame_);
@@ -444,7 +455,8 @@ inline void run(gpu::Device& device, loop::EngineJob base, const std::shared_ptr
     std::vector<std::int64_t> frames(n);
     std::iota(frames.begin(), frames.end(), std::int64_t(start));
     return std::make_shared<PackageSource>(workers, std::move(frames), base.registry, base.preset, engine.residents(),
-        graph::TodayRoots{{surface ? graph::OutputKind::Surface : graph::OutputKind::Rgba8}, false, false, arm.ends_with("views2") || arm.ends_with("views2-"), arm.ends_with("lit")}, arm == "regions" ? ViewBounds::Swept : ViewBounds::Whole,
+        graph::TodayRoots{{surface ? graph::OutputKind::Surface : graph::OutputKind::Rgba8}, false, false, arm.ends_with("2") || arm.ends_with("views2-"), arm.ends_with("lit"),
+                          {arm.ends_with("given2") ? 1u : 0u, 1}}, arm == "regions" ? ViewBounds::Swept : ViewBounds::Whole,
         Positions::Frames);
   };
   {

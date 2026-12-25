@@ -202,10 +202,8 @@ def test_animation_arguments_come_once_before_the_methods() -> None:
 @pytest.mark.parametrize("write, match", [
     (lambda sq: sq.animate.get_start(), "reads the points"),
     (lambda sq: sq.animate.apply_function(lambda p: p), "a map of the points.*ApplyPointwiseFunction"),
-    (lambda sq: sq.animate.set_z_index(2), "z_index"),
     (lambda sq: sq.animate.rotate(0.5).stretch(2, 0, about_point=C.ORIGIN), "shear"),
-], ids=["a point read", "a function of the points",
-        "z_index", "a stretch after a turn"])
+], ids=["a point read", "a function of the points", "a stretch after a turn"])
 def test_what_is_not_a_value_of_progress_is_refused_at_the_authors_line(write, match) -> None:
     sq = square()
     with pytest.raises((NotImplementedError, TypeError), match=match):
@@ -250,30 +248,27 @@ def test_a_scale_after_a_turn_is_about_the_centre_of_the_turned_anchors(make) ->
     np.testing.assert_allclose(pl.points(sq, 60), ref, atol=1e-12)
 
 
-def test_animated_membership_of_a_plain_collection_names_add_and_fadein() -> None:
+def test_animated_membership_of_a_plain_collection_names_the_line_and_the_fades() -> None:
     g = M.VGroup(square())
-    with pytest.raises(TypeError, match=r"Add\(x\).*FadeIn\(x\)"):
+    with pytest.raises(TypeError, match=r"`x\.add\(\.\.\.\)` on a line between two plays.*`FadeIn\(y\)`"):
         g.animate.add(square())
-    with pytest.raises(TypeError, match=r"FadeOut\(x\)"):
+    with pytest.raises(TypeError, match=r"`x\.remove\(y\)` on a line between two plays.*`FadeOut\(y\)`"):
         g.animate.remove(g[0])
 
 
 def test_animated_removal_from_a_collection_names_a_remedy_that_builds() -> None:
-    """The first remedy `.animate.remove(x)`'s refusal words, applied as worded, builds."""
-    import re
-
+    """The remedies `.animate.remove(y)`'s refusal words, applied as worded, build."""
     from palladion.animation import FadeOut
 
-    x, y = square(), square(at=(2.0, 0.0))
-    g = M.VGroup(x, y)
-    with pytest.raises(TypeError) as e:
-        g.animate.remove(x)
-    remedy = re.search(r"`(FadeOut\(x[^`]*)`", str(e.value)).group(1)
-    assert remedy == "FadeOut(x, run_time=0)"
-    s = TL.Scene(fps=30)
-    s.add(g)
-    s.timeline = TL.Sequential(TL.Wait(1), eval(remedy))
-    s.to_wire()
+    for remedy in (lambda s, x, y: x.remove(y), lambda s, x, y: s.play(FadeOut(y))):
+        y = square()
+        x = M.VGroup(y, square(at=(2.0, 0.0)))
+        s = TL.Scene(fps=30)
+        s.add(x)
+        s.wait(1)
+        remedy(s, x, y)
+        s.wait(1)
+        s.to_wire()
 
 
 def test_a_base_edit_after_the_timeline_names_the_animate_form() -> None:
@@ -705,16 +700,15 @@ def test_a_member_an_animated_add_adopts_is_on_screen_from_the_pose_not_from_fra
         assert (model.node("old"), P.Visible) not in model.base or model.base[(model.node("old"), P.Visible)] == (1.0,)
 
 
-def test_a_member_on_screen_before_a_container_adopts_it_keeps_its_presence() -> None:
+def test_a_member_on_screen_before_a_container_adopts_it_is_refused() -> None:
     old, new = square(), square(at=(2.0, 0.0))
-    old.node.key, new.node.key = "old", "new"
     box = PosedContainer(old)
     s = TL.Scene(fps=30)
     s.add(box, new)
     s.timeline = TL.Sequential(TL.Wait(1), box.animate.add(new))
-    model = Model(s.to_wire())
-    i = model.node("new")
-    assert model.base.get((i, P.Visible), (1.0,)) == (1.0,) and not model.clips(i, P.Visible)
+    with pytest.raises(DiagnosticError, match="at a place of its own"):
+        s.to_wire()
+    assert box.submobjects == [old]
 
 
 class WrappingContainer(PosedContainer):
@@ -746,23 +740,7 @@ class WrappingContainer(PosedContainer):
             g.add(c)
 
 
-def test_a_collection_on_screen_joined_on_animate_under_a_new_group_stays_drawn() -> None:
-    old, a, b = square(), square(at=(2.0, 0.0)), square(at=(3.0, 0.0))
-    old.node.key, a.node.key, b.node.key = "old", "a", "b"
-    t = M.VGroup(a, b)
-    box = WrappingContainer(old)
-    s = TL.Scene(fps=30)
-    s.add(box, t)
-    s.timeline = TL.Sequential(TL.Wait(1), box.animate.add(t))
-    model = Model(s.to_wire())
-    (_, g), = box._wrapped
-    assert a.node.parent is g.node and g.node.parent is box.node
-    for k in ("item", "a", "b"):
-        i = model.node(k)
-        assert model.base.get((i, P.Visible), (1.0,)) == (1.0,) and not model.clips(i, P.Visible), k
-
-
-def _joined(on: str, timeline_before=()):
+def _joined(on: str):
     """`box.animate.add(VGroup(a, b))` after a Wait, with the scene holding the box and
     the members named in `on`: the model, and the group the container made."""
     old, a, b = square(), square(at=(2.0, 0.0)), square(at=(3.0, 0.0))
@@ -771,13 +749,8 @@ def _joined(on: str, timeline_before=()):
     s = TL.Scene(fps=30)
     s.add(box, *[m for k, m in (("a", a), ("b", b)) if k in on])
     t = M.VGroup(a, b)
-    s.timeline = TL.Sequential(*timeline_before, TL.Wait(1), box.animate.add(t))
+    s.timeline = TL.Sequential(TL.Wait(1), box.animate.add(t))
     return Model(s.to_wire()), (a, b)
-
-
-def _drawn_throughout(model, k) -> bool:
-    i = model.node(k)
-    return model.base.get((i, P.Visible), (1.0,)) == (1.0,) and not model.clips(i, P.Visible)
 
 
 def _on_from_the_pose(model, k) -> bool:
@@ -785,59 +758,10 @@ def _on_from_the_pose(model, k) -> bool:
     return model.base[(i, P.Visible)] == (0.0,) and [c.end for c in model.clips(i, P.Visible)] == [(1.0,)]
 
 
-def test_members_on_screen_joined_in_a_new_collection_stay_drawn() -> None:
-    # The collection is new and has no node: it draws nothing, so it hides none of them.
-    model, _ = _joined("ab")
-    assert all(_drawn_throughout(model, k) for k in ("item", "a", "b"))
-
-
-def test_a_member_on_screen_beside_a_new_one_stays_drawn_and_the_new_one_waits_for_the_pose() -> None:
-    model, _ = _joined("a")
-    assert _drawn_throughout(model, "item") and _drawn_throughout(model, "a")
-    assert _on_from_the_pose(model, "b")
-
-
-def test_nested_groups_are_judged_once_each() -> None:
-    # Fifty grouping owners nested over one member on screen: each is judged once, from
-    # what it holds, not by walking everything below it again for each.
-    from palladion.core import Group
-
-    calls = []
-
-    class Counted(M.Owner):
-        RIGID = False
-
-        def _placed_members(self) -> list:
-            calls.append(self)
-            return super()._placed_members()
-
-    leaf = square()
-    top = leaf
-    for k in range(50):
-        top = Counted(Group(type_name="Nest", key=f"n{k}"), top)
-    box = PosedContainer(square())
-    anim = box.animate.add(top)
-    calls.clear()  # what building them asked
-    anim._adopt(frozenset({id(leaf)}))
-    assert anim._adopted == [] and len(calls) <= 6 * 50
-
-
-def test_a_member_taken_off_earlier_keeps_its_own_presence_in_the_collection_on_screen() -> None:
-    class FadeOut(TL.Animation):
-        def removes(self):
-            return list(self.mobjects)
-
-    old, a, b = square(), square(at=(2.0, 0.0)), square(at=(3.0, 0.0))
-    old.node.key, a.node.key, b.node.key = "old", "a", "b"
-    box = WrappingContainer(old)
-    t = M.VGroup(a, b)
-    s = TL.Scene(fps=30)
-    s.add(box, t)
-    s.timeline = TL.Sequential(FadeOut(a), TL.Wait(1), box.animate.add(t))
-    model = Model(s.to_wire())
-    assert _drawn_throughout(model, "item") and _drawn_throughout(model, "b")
-    i = model.node("a")  # off at its FadeOut, on again at the pose that adds it
-    assert (i, P.Visible) not in model.base and [c.end for c in model.clips(i, P.Visible)] == [(0.0,), (1.0,)]
+@pytest.mark.parametrize("on", ["a", "b", "ab"])
+def test_a_collection_that_holds_what_is_on_screen_is_refused_by_a_container(on) -> None:
+    with pytest.raises(DiagnosticError, match="at a place of its own"):
+        _joined(on)
 
 
 def test_a_group_over_members_none_on_screen_brings_them_on_at_the_pose() -> None:
@@ -1437,12 +1361,12 @@ def test_a_read_of_a_tracker_on_another_scene_is_refused() -> None:
     assert t.node.parent is s1.root
 
 
-def test_animate_set_visible_is_refused_before_it_writes_the_node() -> None:
+def test_animate_set_visible_holds_from_the_frame_the_chain_starts_in() -> None:
     sq = square()
-    base = sq.node.visible
-    with pytest.raises(NotImplementedError, match="FadeOut"):
-        sq.animate.set(visible=False)
-    assert sq.node.visible == base and sq.visible is True
+    pl = played([sq], sq.animate.shift(C.RIGHT), sq.animate.set(visible=False).shift(C.RIGHT))
+    assert sq.visible is True  # the base is what it was
+    (hides,) = pl.model.clips(pl.index(sq), P.Visible)
+    assert hides.start == hides.end == (0.0,)
 
 
 def test_a_members_box_read_after_its_owners_move_in_the_chain_is_where_the_move_left_it() -> None:

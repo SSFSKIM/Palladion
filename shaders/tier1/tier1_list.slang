@@ -46,7 +46,7 @@ void under(inout Acc acc, Frag f) {
     float3 c = float3(rg, ba.x);
     float alpha = ba.y;
     uint draw = f.id >> 16;
-    if ((gScene.draws[draw].meta.x & kFlagDisplay) != 0) {
+    if (displayReferred(draw)) {
         acc.O += acc.T * c;
     } else {
         acc.S += acc.T * c;

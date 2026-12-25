@@ -168,7 +168,7 @@ PassTemplate pass(FusedOutput o, gpu::DeviceClass cls, std::vector<UseTemplate> 
   if (planar(o)) write(0), write(1);
   else write(SlotRef::kAll);
   p.cost = fused_output_cost(o, cls);
-  p.cut = CutAxis{output_axis(kind_of(o)), linear(o) ? cells(backdrop).pairs() : 1, std::nullopt};
+  p.cut = CutAxis{output_axis(kind_of(o)), finest_pairs(bits_of(o), linear(o) ? &cells(backdrop) : nullptr), std::nullopt};
   return p;
 }
 
@@ -245,7 +245,7 @@ void record(FusedOutput o, RecordContext& c, std::size_t first,
     const bool words = o == FusedOutput::Nv12 && !whole_words(x.width);
     const bool square = shaded && linear(o);
     const bool wide = !square && (linear(o) || (!words && c.device.deviceClass() == gpu::DeviceClass::VulkanCore));
-    const auto& group = wide                      ? abi::kFusedWideGroup
+    const auto& group = wide                      ? (bits_of(o) == 10 ? abi::kFusedWideGroup10 : abi::kFusedWideGroup)
                         : o == FusedOutput::Rgba8 ? abi::kFusedRgba8Group
                         : words                   ? abi::kFusedWordsGroup
                         : square                  ? abi::kShadedBlocksGroup
@@ -293,8 +293,7 @@ OutputKind kind_of(FusedOutput o) {
 
 // Provisional: the sum of the two passes it replaces, each a texel, so it is never below what either would be charged.
 Cost fused_output_cost(FusedOutput o, gpu::DeviceClass c) {
-  // The linear plane is charged as engine.out.nv12, whose words it writes.
-  Cost cost = wide(o) ? wide_surface_cost(linear(o), c) : output_cost(linear(o) ? OutputKind::Nv12 : kind_of(o), c);
+  Cost cost = wide(o) ? wide_surface_cost(linear(o), c) : linear(o) ? linear_surface_cost(bits_of(o)) : output_cost(kind_of(o), c);
   cost.counts = {{kComposedCount, Cost::Fs::fs(cost.counts.front().price.value() + step::price(c).value())}};
   return cost;
 }

@@ -163,6 +163,32 @@ TEST(SceneLayers, WhatSlidesTogetherIsOnePictureAndRestsDrawn) {
   EXPECT_EQ(pictures.size(), 1u) << "one picture for the whole move";
 }
 
+// A frame's records go with the frame, and a kept picture stays: it holds what its draws are painted with.
+TEST(SceneLayers, ItHoldsThePaintsOfItsDraws) {
+  Package s;
+  Spans span{s, {}};
+  const auto hills = s.group();
+  const auto zero = s.b.constant(0), one = s.b.constant(1);
+  const auto field = s.field_paint(s.stop_list({{0, {1, 0, 0}}, {1, {0, 0, 1}, 0}}), {1, 1});
+  s.field_set(field, eval::test::line_data(8, 4, 1), {-1, 1});
+  s.paint_with(sheet(s, hills), true, field);
+  s.paint_with(sheet(s, hills), true, s.form_paint(s.form({zero.id, zero.id, zero.id, one.id}, {S::FormPieceT{}}), {0, 0, 1}));
+  s.edge_with(sheet(s, hills), s.edge(0.4, {{-1, 0, 0}, {1, 0, 1}}));
+  s.tween(hills, P::Translation, span(5, 30), constant({0, 0, 0}), constant({3, 1, 0}));
+  const Told t = told(s, span, 40);
+  std::size_t fields = 0, forms = 0, edges = 0;
+  Worker w(t.scene);
+  for (const Draw2* d : described(w, 10, true)->overlay[0]->draws)
+    if (kept(*d))
+      for (const Draw2& c : d->picture->soft->content->draws) {
+        fields += bool(c.field), forms += bool(c.form), edges += bool(c.edge);
+        EXPECT_FALSE(holds_nothing(c.field) || holds_nothing(c.form) || holds_nothing(c.edge));
+      }
+  EXPECT_EQ(fields, 1u);
+  EXPECT_EQ(forms, 1u);
+  EXPECT_EQ(edges, 1u);
+}
+
 TEST(SceneLayers, WhatChangesInsideStaysDrawnAndPartsTheRest) {
   Package s;
   Spans span{s, {}};
@@ -344,6 +370,37 @@ TEST(SceneLayers, AnyTreeIsLaidAsWithoutThem) {
     for (const Sizes& f : got) some += !f.empty(), ++frames;
   }
   EXPECT_GT(some, frames / 3) << "of " << frames;
+}
+
+// Trees whose nodes stand beside one another for a while: a frame where one does is drawn as it is, and the rest keep
+// their layers.
+TEST(SceneLayers, WhatStandsBesideAnotherIsDrawnAsWithoutThem) {
+  std::size_t some = 0, beside = 0;
+  for (std::uint32_t seed = 0; seed < (kSanitized ? 6u : 40u); ++seed) {
+    OrderScene o = order_scene(5000 + seed, 10 + seed % 20, 50, false, false, seed % 2 == 0);
+    Package& s = *o.package;  // it slides as a whole, and covers the frame
+    const auto all = s.frames(o.frames);
+    s.t().intervals[s.t().root]->children.push_back(all);
+    s.tween(0, P::Translation, all, constant({0, 0, 0}), constant({1, 0.5, 0}));
+    s.base(0, P::Scale, constant({9, 5, 1}));
+    Told t;
+    t.built = build(s);
+    ASSERT_TRUE(t.built) << seed;
+    ir::Diagnostics d;
+    t.scene = OpenedScene::open(t.built->file, d);
+    ASSERT_TRUE(t.scene) << messages(d);
+    const auto got = frames_of(t, "seed " + std::to_string(seed), seed % 4 == 3 ? 2 : 1);
+    ASSERT_FALSE(HasFatalFailure());
+    ASSERT_EQ(got.size(), std::size_t(o.frames)) << seed;
+    for (std::size_t f = 0; f < got.size(); ++f) {
+      bool any = false;
+      for (std::uint32_t i = 0; i < o.nodes.size(); ++i) any = any || (o.beside(i, f) && o.shown(i, f));
+      if (any) EXPECT_TRUE(got[f].empty()) << "seed " << seed << " frame " << f;
+      some += !got[f].empty(), beside += any;
+    }
+  }
+  EXPECT_GT(some, 50u);
+  EXPECT_GT(beside, 200u);
 }
 
 }  // namespace

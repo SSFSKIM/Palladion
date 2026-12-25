@@ -9,6 +9,8 @@ float drawCode(uint draw, bool display) {
     const float code = h2f(0x400u + draw);
     return display ? -code : code;
 }
+// A thing that the two views of a shutter tell from every other: a draw, or one of the copies of it, by its place (Chunk).
+uint thingOf(uint draw, uint place) { return place == draw ? draw : (1u << 29) + place; }
 uint drawOf(float code) { return f2h(abs(code)) - 0x400u; }
 // A depth as the textures of halves keep it. A perspective view's is about one over the distance, which a half tells apart
 // as well far away as near by. An orthographic one's is near 1 for most of its range, where halves are coarse, and is kept
