@@ -113,18 +113,20 @@ std::string surface_point(const std::string& words) {
          "    const MaterialLook look = pldPush.looks[pldFrom[1] & 0x7fffffffu];\n"
          "    PldValues* pldValues = (PldValues*)((uint*)pldPush.looks + look.values);\n";
 }
-/// What the author's code answers to the light at a point; and once more where a shadow goes past in the shutter and the light has a
-/// second record (material_points.slang). In a loop, so that a kernel has that code once.
+/// What the author's code answers to the light at a point; and once more for each further record that the light has where a shadow goes past
+/// in the shutter (material_points.slang). In a loop, so that a kernel has that code once.
 std::string painted_answers(const Kernel& k) {
   return "    uint* pldLight = pldFrom + materialPointWords(" + k.type_name + "::reads);\n"
-         "    const uint pldSecond = pldLight[kSecondWord];\n"
          "    Answer answer;\n"
-         "    [loop] for (uint turn = 0u; turn < 2u; ++turn) {\n"
+         "    float pldLasts = 1.0;\n"
+         "    [loop] for (uint turn = 0u; turn < 3u; ++turn) {\n"
          "        const Answer one = " + k.type_name + "::eval(p, at, readArriving(pldLight, " + k.type_name + "::lamps, fromMaterialNormals(pldFrom), pldExposure, " + (k.placed ? "true" : "false") + "));\n"
          "        if (turn == 0u) answer = one;\n"
-         "        else answer = mixedAnswers(answer, one, asfloat(pldPush.points[pldSecond]));\n"
-         "        if (pldSecond == 0u) break;\n"
-         "        pldLight = pldPush.points + (pldSecond + 1u);\n"
+         "        else answer = mixedAnswers(answer, one, pldLasts);\n"
+         "        const uint pldNext = pldLight[kNextWord];\n"
+         "        if (pldNext == 0u) break;\n"
+         "        pldLasts = asfloat(pldPush.points[pldNext]);\n"
+         "        pldLight = pldPush.points + (pldNext + 1u);\n"
          "    }\n"
          "    const uint4 record = answer.packed(pldExposure);\n";
 }

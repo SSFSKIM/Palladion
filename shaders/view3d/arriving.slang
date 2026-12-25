@@ -9,6 +9,7 @@
 import palladion.shader;
 #include "palladion/light_colour.slang"
 #include "lamps_of.slang"
+#include "shadows/goes_by.slang"
 
 // Where a surface's light is asked: at its own point; or at a place that its shader states for it, a brush mark's middle say, which
 // is told the same light at all its pixels (gather_painted.slang; its rays are cpp/render/shadows/include/palladion/render/shadows/placed.h).
@@ -47,28 +48,32 @@ LitSpot spotOf(PlacedLight light, uint place) {
     return o;
 }
 
-// What each lamp's share goes through within the shutter (engine.lamp_changes), of a frame that has such; and room for the second
+// What each lamp's share goes through within the shutter (engine.lamp_changes), of a frame that has such; and room for the further
 // records of what arrives, for those points at which it matters (palladion/graph/material_points.slang).
 struct ShareChange { uint2* rest; DescriptorHandle<Texture2D<uint2>> first; };
 struct ShareChanges {
     uint room, nodes;          // words of every `rest`, by two; how many of `part`
-    uint seconds, secondRoom;  // where the records begin, in words from the first point; how many there may be
+    uint further, furtherRoom; // where the records begin, in words from the first point; how many there may be
     uint* taken;               // and how many there would be
     ShareChange part[8];       // LampShares' order
     uint2 of(uint node, int2 p, Surface s) { return s.index == kFirstSurface ? part[node].first.Load(int3(p, 0)) : s.index < room ? part[node].rest[s.index] : uint2(0u); }
 };
-static const uint kSecondStride = 28u;  // words: the weight, and arrivingWords(kMostLamps)
+static const uint kFurtherStride = 28u;  // words: the weight, and arrivingWords(kMostLamps)
 bool changes(ShareChanges* c, int2 p, Surface s) {
     if (uint64_t(c) == 0u) return false;
     uint any = 0u;
-    for (uint k = 0u; k < c->nodes; ++k) any |= c->of(k, p, s).y;
+    for (uint k = 0u; k < c->nodes; ++k) {
+        const uint2 w = c->of(k, p, s);
+        any |= w.x | w.y;
+    }
     return any != 0u;
 }
 // The lamp whose share is varied, and all that arrives by it more while it gives the most than while it gives the least.
 struct Varied {
     uint lamp;        // its place in the frame's list, or kNoLamp
     float low, high;  // its share
-    float weight;     // of the second
+    float turning;    // GoesBy's
+    float weight;     // of the greatest in its mean
     Amount together, shine, share;
     float3 rest, highlight;
     float more() { return high - low; }
@@ -76,7 +81,7 @@ struct Varied {
 static const uint kNoLamp = 255u;
 Varied variesNot() {
     Varied o;
-    o.lamp = kNoLamp, o.low = o.high = o.weight = 0.0, o.together = o.shine = o.share = Amount(0.0), o.rest = o.highlight = 0.0;
+    o.lamp = kNoLamp, o.low = o.high = o.turning = o.weight = 0.0, o.together = o.shine = o.share = Amount(0.0), o.rest = o.highlight = 0.0;
     return o;
 }
 

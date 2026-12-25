@@ -1,5 +1,6 @@
 //! targets spirv
-// The least and the greatest share of each lamp that a surface has within the shutter, beside its mean, which is what the shares hold
+// The least and the greatest share of each lamp that a surface has within the shutter, and for how much of it the share goes from the one
+// to the other (goes_by.slang has the words), beside its mean, which is what the shares hold
 // (shadows.h, engine.lamp_changes). Who shows colours of his own for so much light needs it: the picture is the mean of those
 // colours and not the colour of the mean, and under a shadow that goes by fast the mean is a light that was never there.
 //
@@ -10,12 +11,13 @@
 #define MOVES
 #include "trace.slang"
 #include "arrives.slang"
+#include "goes_by.slang"
 
 struct Moving { float3 low; float pad0; float3 high; float pad1; };  // after the frame's values
 struct Push {
     ShadowFrame* frame;
     uint* list;          // kOwnHead words, and two a surface
-    uint2* rest;         // what is written of pixels' other surfaces: the least, ten bits a lamp, and the greatest
+    uint2* rest;         // what is written of pixels' other surfaces
     uint* shares;        // what arrives: engine.lamp_shares' two
     uint4* others;       // Surfaces::rest
     uint* copies;
@@ -109,7 +111,7 @@ void csChanges(uint3 id : SV_DispatchThreadID) {
     uint2 word = 0u;
     for (uint j = 0u; j < f->lamps; ++j) {
         if ((what >> (2u + j) & 1u) == 0u) continue;
-        float low = 1.0, high = 0.0;
+        float low = 1.0, high = 0.0, moments = 0.0, sum = 0.0, squares = 0.0;
         for (uint m = 0u; m < kMoments; ++m) {
             Asked o = {};
             for (uint n = 0u; n < kAsked; ++n) {
@@ -119,9 +121,13 @@ void csChanges(uint3 id : SV_DispatchThreadID) {
             }
             if (o.sent <= 0.0) continue;
             const float share = o.arrived / o.sent;
-            low = min(low, share), high = max(high, share);
+            low = min(low, share), high = max(high, share), moments += 1.0, sum += share, squares += share * share;
         }
-        if (high - low > .02) word |= uint2(float2(low, high) * 1023.0 + .5) << (10u * j);
+        if (high - low <= .02) continue;
+        // Of a share that goes evenly from the least to the greatest the mean of (share - least) (greatest - share) is a sixth of the
+        // square of the whole way; while it stands at either it is nothing.
+        const GoesBy by = { low, high, saturate(6.0 * ((low + high) * sum - squares - moments * low * high) / (moments * (high - low) * (high - low))) };
+        word |= packed(by, j);
     }
     if (k == 0u) gChanges.first.Store(p, word);
     else if (s.index < f->room) gChanges.rest[s.index] = word;
