@@ -175,7 +175,7 @@ TEST(GlowGpu, AVeilOfWhatMovesIsTheMeanOfItsMoments) {
   loop::Finish f;
   f.glare = .02f;
   as_its_moments(draw, f, {
-      {"an arc crosses behind a post and a pane", {{{{-3.4f, .5f, 0}, {.2f, .2f, .1f}, {5, 0, 0}, kBlack, 900}, {{-1.5f, 0, 1}, {.3f, 3, .1f}, {}, kBlack}, {{1.2f, .5f, 1}, {.8f, .8f, .05f}, {}, {.02f, .02f, .02f, .3f}}}}},
+      {"an arc crosses behind a post and a pane", {{{{-3.4f, .5f, 0}, {.2f, .2f, .1f}, {4, 0, 0}, kBlack, 900}, {{-1, 0, 1}, {.3f, 3, .1f}, {}, kBlack}, {{.6f, .5f, 1}, {.7f, .8f, .05f}, {}, {.02f, .02f, .02f, .3f}}}}},
   }, 16);
   EXPECT_TRUE(tk::noErrors(*dev));
 }
