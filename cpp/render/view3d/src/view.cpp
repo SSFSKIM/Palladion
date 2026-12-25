@@ -893,17 +893,16 @@ struct Records {
   }
 };
 Bytes numbered_records(const FrameData& f) { return Records(f).end; }
-Bytes whole_from(const FrameData& f) { return (numbered_records(f) + 15) & ~Bytes(15); }  // lit_step::whole_at's
-// What a Mac's view holds of its records, and after them, where it lights its lamps whole (lit_step.h), of these.
-Bytes with_lamps(const FrameData& f) { return lit_step::whole(f) ? whole_from(f) + lit_step::bytes(f) : numbered_records(f); }
-Bytes put_lamps(const CpuContext& c, std::span<std::byte> uniforms, std::span<std::byte> records) {
-  const FrameData& f = frame(c.frame);
-  if (!lit_step::whole(f)) return 0;
+// What engine.view3d has after its records where its shaders draw the lamps' whole light, a Mac's, and where in them; every
+// implementation of it, its fused forms too, sizes its records by whole_records and writes them by put_whole.
+Bytes whole_from(const FrameData& f) { return (numbered_records(f) + 15) & ~Bytes(15); }
+Bytes whole_records(const FrameData& f) { return lit_step::whole(f) ? whole_from(f) + lit_step::bytes(f) : numbered_records(f); }
+void put_whole(const FrameData& f, U step, U light, U width, std::span<std::byte> uniforms, std::span<std::byte> records) {
+  if (!lit_step::whole(f)) return;
   const Bytes from = whole_from(f);
   const auto at = lit_step::whole_at(f, from);
-  lit_step::put(f, c.nodes.front()->params[2].u, light_of(*c.nodes.front()), c.width, records.data() + from);
+  lit_step::put(f, step, light, width, records.data() + from);
   std::memcpy(uniforms.data() + offsetof(StepUniforms, whole), &at, sizeof at);
-  return lit_step::bytes(f);
 }
 // The table that leads to them: the meshes, the surfaces given as a formula, the runs, and one more of the copies' places; in words of 8 bytes, before the pictures'.
 Bytes table_words(const FrameData& f) {
@@ -1042,11 +1041,10 @@ Sizes sizes(const SizeContext& c, bool apple, bool lists, bool lit, TileResolve 
     s.error = "light and mist in the air are not drawn yet by what draws this view";
     return s;
   }
-  s.slots = {sizeof(StepUniforms) + air + tile_bytes(c.frame, c.width, c.height, choice), numbered_records(f), v.glyphs.size() * sizeof(CardGlyph),
+  s.slots = {sizeof(StepUniforms) + air + tile_bytes(c.frame, c.width, c.height, choice), lit ? numbered_records(f) : whole_records(f), v.glyphs.size() * sizeof(CardGlyph),
              v.curves.size() * sizeof(float), v.words.size() * sizeof(U), (v.list->entities.size() + v.entities.size()) * sizeof(U),
              report, report, report, address_bytes(f), 0, 0, 0};
   if (lit) s.slots[Draws] += lit_step::bytes(f), s.slots[Meshes] += lit_step::head_words(*c.nodes.front()) * sizeof(Bytes);
-  if (!lit && apple) s.slots[Draws] = with_lamps(f);
   if (!apple) s.slots[Shaded] = s.slots[Meshes];
   auto finish = [&](U limit) {
     s.counts.insert(s.counts.end(), {{"rows", c.height, 1}, {"pixels", pixels, c.width},
@@ -1074,7 +1072,7 @@ Sizes sizes(const SizeContext& c, bool apple, bool lists, bool lit, TileResolve 
   return s;
 }
 
-void prepare_step(const CpuContext& c, bool apple, bool lists, bool lit, TileResolve choice) {
+void prepare_step(const CpuContext& c, bool lists, bool lit, TileResolve choice) {
   const auto& f = frame(c.frame);
   const auto& v = f.view3d;
   const U k = c.nodes.front()->params[2].u;
@@ -1119,7 +1117,7 @@ void prepare_step(const CpuContext& c, bool apple, bool lists, bool lit, TileRes
     list(tiles);
   }
   if (lit) lit_step::put(f, k, light, c.width, c.stream[Draws].data() + numbered_records(f)), written += lit_step::bytes(f);
-  if (apple && !lit) written += put_lamps(c, c.stream[Step], c.stream[Draws]);
+  else put_whole(f, k, light, c.width, c.stream[Step], c.stream[Draws]), written += whole_records(f) - numbered_records(f);
   put(Glyphs, std::span(v.glyphs));
   put(Curves, std::span(v.curves));
   put(Words, std::span(v.words));
@@ -1557,8 +1555,8 @@ std::string mismatch(const SizeContext& c, const FrameData& f) { return view3d::
 Cost raster_cost(bool apple, const char* triangles) { return view3d::raster_cost(apple, triangles); }
 Bytes edge_records(const SizeContext& c, U capacity) { return view3d::edge_records(c, capacity, false); }
 Bytes triangles(const FrameData& f, ChunkRange r) { return view3d::triangles(f, r); }
-Bytes records_bytes(const FrameData& f) { return with_lamps(f); }
-Bytes put_lamps(const CpuContext& c, std::span<std::byte> uniforms, std::span<std::byte> records) { return view3d::put_lamps(c, uniforms, records); }
+Bytes whole_records(const FrameData& f) { return view3d::whole_records(f); }
+void put_whole(const FrameData& f, U step, U light, U width, std::span<std::byte> uniforms, std::span<std::byte> records) { view3d::put_whole(f, step, light, width, uniforms, records); }
 void use_surfaces(PassTemplate& pass, const NodeShape& view, U stage) { view3d::use_surfaces(pass, view, stage); }
 bool push_table(RecordContext& c, gpu::PassEncoder& e, abi::Raster& push, const FrameData& f, U first, U step) {
   return view3d::push_table(c, e, push, f, first, step);
@@ -1636,21 +1634,23 @@ std::vector<Count> counts(const void* context, U width, U height) {
   return {{"pixels", Bytes(width) * height, width}, {"opaque", triangles(f, f.opaque()) + copied_triangles(f, Copied::Solid), std::nullopt}};
 }
 
-Sizes sizes(const SizeContext& c) {
+Sizes sizes(const SizeContext& c, bool shades) {
   Sizes s;
   try {
     const auto& f = frame(c.frame);
     s.error = mismatch(c, f);
-    s.slots = {sizeof(StepUniforms), records_bytes(f), 0, 0, addresses_bytes(f)};
+    s.slots = {sizeof(StepUniforms), shades ? whole_records(f) : numbered_records(f), 0, 0, addresses_bytes(f)};
   } catch (const std::invalid_argument& error) {
     s.error = error.what();
   }
   return s;
 }
 
-void upload(const CpuContext& c) {
+void upload(const CpuContext& c, bool shades) {
   const auto& f = frame(c.frame);
-  upload(c.frame, c.nodes.front()->params[2].u, target_of(f, c.width, c.height), c.stream[0], c.stream[1]);
+  const U k = c.nodes.front()->params[2].u;
+  upload(c.frame, k, target_of(f, c.width, c.height), c.stream[0], c.stream[1]);
+  if (shades) put_whole(f, k, light_of(*c.nodes.front()), c.width, c.stream[0], c.stream[1]);
 }
 
 Bytes records_bytes(const FrameData& f) { return numbered_records(f); }
@@ -1820,14 +1820,14 @@ gpu::RenderPipelineDesc open_pipeline(std::string label) {
 gpu::ComputePipelineDesc addresses_pipeline() { return {shaders::addresses(), "csAddresses", "view3d.addresses"}; }
 
 Sizes sizes(const SizeContext& c) {
-  Sizes s = raster_step::sizes(c);
+  Sizes s = raster_step::sizes(c, false);
   if (!s.error.empty()) return s;
   const auto& f = frame(c.frame);
   s.slots.push_back(address_bytes(f));
   return s;
 }
 
-void upload(const CpuContext& c) { raster_step::upload(c); }
+void upload(const CpuContext& c) { raster_step::upload(c, false); }
 
 void record_addresses(RecordContext& c, gpu::Pipeline* pipeline, bool lit, bool pictures) {
   const auto& f = frame(c.frame);
@@ -2239,7 +2239,7 @@ static void register_variant(graph::Registry& r, gpu::DeviceClass cls, ViewStora
       return std::vector<std::vector<Bytes>>{{0, 0, 0, edge_records(c, lists ? 1 : 0, lit) * 64}, {0}};
     };
     exec.sizes = [metal, lists, lit, tiles, airy](const SizeContext& c) { return sizes(c, metal, lists, lit, tiles, airy); };
-    exec.cpu = [metal, lists, lit, tiles](const CpuContext& c) { prepare_step(c, metal, lists, lit, tiles); };
+    exec.cpu = [lists, lit, tiles](const CpuContext& c) { prepare_step(c, lists, lit, tiles); };
     const auto threads = threads_of(metal, lists);
     exec.record = [requested, lists, shaded, lit, tiles, threads](RecordContext& c) { record(c, requested, lists, shaded, lit, tiles, threads); };
     if (lists) {

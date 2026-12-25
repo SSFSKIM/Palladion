@@ -142,7 +142,7 @@ Sizes sizes(const SizeContext& c) {
     if (s.error.empty() && (!pixels || c.width > 65535 || c.height > 65535 || !parts::addressable(nodes, 1) || !parts::addressable(edges, 16)))
       s.error = "view exceeds guarded pool addressing";
     if (!s.error.empty()) return s;
-    s.slots = {sizeof(StepUniforms), parts::records_bytes(f), v.glyphs.size() * sizeof(CardGlyph), v.curves.size() * sizeof(float),
+    s.slots = {sizeof(StepUniforms), parts::whole_records(f), v.glyphs.size() * sizeof(CardGlyph), v.curves.size() * sizeof(float),
                v.words.size() * sizeof(U), (v.list->entities.size() + v.entities.size()) * sizeof(U), kReport, kReport, kReport,
                raster_step::addresses_bytes(f), 0, 0, 0, nodes * kNodeWords * sizeof(U)};
     s.bands = bands;
@@ -163,8 +163,10 @@ void upload(const CpuContext& c) {
   const auto& v = f.view3d;
   const U k = c.nodes.front()->params[2].u;
   raster_step::upload(c.frame, k, raster_step::target_of(f, c.width, c.height), c.stream[Step], c.stream[Draws]);
-  if (const U light = parts::light_of(*c.nodes.front()); light != k) raster_step::light_at(c.frame, light, c.stream[Step]);
-  std::uint64_t written = parts::put_lamps(c, c.stream[Step], c.stream[Draws]);
+  const U light = parts::light_of(*c.nodes.front());
+  if (light != k) raster_step::light_at(c.frame, light, c.stream[Step]);
+  parts::put_whole(f, k, light, c.width, c.stream[Step], c.stream[Draws]);
+  std::uint64_t written = 0;
   const auto put = [&](Slot slot, auto data) {
     if (data.empty() || c.stream[slot].empty()) return;
     std::memcpy(c.stream[slot].data(), data.data(), data.size_bytes());
