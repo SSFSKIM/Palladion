@@ -170,9 +170,9 @@ def speaker(told: Sequence[Phrase], t, seed: int, beats: float) -> dict[str, np.
                 out["brow"] += .30 * beats * _pulse(t, when, .16, .55)
         if beats:
             out["blink"] = np.maximum(out["blink"], _closes(t, p.end + float(rng.uniform(.02, .14))))
-            out["lids"] = np.maximum(out["lids"], _step(t, p.start - .3, .2) * (1 - _step(t, p.end + .5, .3)))
+            out["lids"] = np.maximum(out["lids"], _step(t, p.start - .3, .2) * (1 - (_step(t, p.end + .5, .3) if p is not told[-1] else _step(t, p.end + .25, .3))))
     for k, a in zip(("turn", "tilt", "nod"), at):  # and back where the poses have it
-        out[k] -= a * _step(t, told[-1].end + .15 if told else 0.0, .9)
+        out[k] -= a * _step(t, told[-1].end + .02 if told else 0.0, Spoken.AFTER - .05)
     return out
 
 
@@ -182,28 +182,30 @@ def hearer(told: Sequence[Phrase], t, seed: int, beats: float) -> dict[str, np.n
     out = {k: np.zeros(len(t)) for k in ("nod", "turn", "tilt", "brow", "blink", "calm", "lids")}
     lean = float(rng.choice((-1.0, 1.0)))
     for i, p in enumerate(told):
-        out["calm"] = np.maximum(out["calm"], _step(t, p.start + .1, .5) * (1 - _step(t, p.end + .35, .7)))
+        last = p is told[-1]
+        out["calm"] = np.maximum(out["calm"], _step(t, p.start + .1, .5) * (1 - (_step(t, p.end, Spoken.AFTER - .05) if last else _step(t, p.end + .35, .7))))
         if beats:
-            out["blink"] = np.maximum(out["blink"], _closes(t, p.end + float(rng.uniform(.18, .38))))
-            out["lids"] = np.maximum(out["lids"], _step(t, p.start, .2) * (1 - _step(t, p.end + .6, .3)))
+            out["blink"] = np.maximum(out["blink"], _closes(t, p.end + float(rng.uniform(.12, .30))))
+            out["lids"] = np.maximum(out["lids"], _step(t, p.start, .2) * (1 - _step(t, p.end + (.25 if last else .6), .3)))
         goes = _step(t, p.start + .35, max(p.end - p.start, .8))
         out["tilt"] += np.radians(1.5) * lean * beats * goes / len(told)
         for when, a in p.accents:
             if a > .95:
-                out["brow"] += .12 * beats * _pulse(t, when + .32, .18, .6)
+                out["brow"] += .12 * beats * _pulse(t, when + .32, .18, max(min(.6, told[-1].end + Spoken.AFTER - .05 - when - .32), .15))
     if told:
-        out["tilt"] *= 1 - _step(t, told[-1].end + .5, 1.1)
+        out["tilt"] *= 1 - _step(t, told[-1].end, Spoken.AFTER - .05)
     return out
 
 
 class Spoken:
-    """A line's track for one figure: `table`, its channels at `RATE` moments a second from `before` seconds before the voice begins, and `names`."""
+    """A line's track for one figure: `rows`, its channels at `RATE` moments a second from `BEFORE` seconds before the voice begins to `AFTER` seconds after
+    its last sound, by when all of it has come to nothing; and their `names`."""
 
     RATE = 120
-    BEFORE, AFTER = .6, 1.6
+    BEFORE, AFTER = .6, .6
 
     def __init__(self, sounds, level, words, shapes, seed: int, *, push: float = 1.0, beats: float = 1.0, hears: bool = False):
-        self.sounds, self.long = sounds, max((s.end for s in sounds), default=0.0)
+        self.sounds, self.long = sounds, max((s.end for s in sounds if s.name != "-"), default=0.0)
         n = math.ceil((self.long + self.BEFORE + self.AFTER) * self.RATE) + 1
         t = np.arange(n) / self.RATE - self.BEFORE
         self.phrases = phrases(sounds, words)
@@ -232,16 +234,16 @@ class Says(Animation):
         from palladion.narration.narration import Narration
 
         word = type(self).__name__
-        if not hasattr(figure, "_speech"):
+        if not hasattr(figure, "_track"):
             raise TypeError(f"P.{word} is of a P.Figure, which has a head and a mouth to pose, not of a {type(figure).__name__}")
         if not isinstance(line, Narration):
             raise TypeError(f"P.{word}(figure, line): the line is a voice of the scene, `line = self.narrate(\"hello\", \"Hello!\", **VOICE)`, not {line!r}")
         self._line, self._figure = line, figure
-        self._track = figure._spoken(line, push=float(push), beats=float(beats), english=english, hears=self._HEARS)
-        self._values = figure._speech(self._HEARS, self._track.names)
         if not 0 <= ahead <= Spoken.BEFORE:
             raise ValueError(f"P.{word}(ahead=): from 0 to {Spoken.BEFORE} seconds before the voice, not {ahead!r}")
         self._ahead = float(ahead)
+        self._track = figure._spoken(line, push=float(push), beats=float(beats), english=english, hears=self._HEARS)
+        self._values = figure._track(self._HEARS, self._track.names)
         seconds = (len(self._track.rows) - 1) / Spoken.RATE - Spoken.BEFORE + self._ahead
         super().__init__(figure, run_time=seconds, rate_func=linear, key=key)
         self.suspend_mobject_updating = False
@@ -253,9 +255,17 @@ class Says(Animation):
     def _written(self) -> list:
         return list(self._values)
 
+    def _rows(self) -> np.ndarray:
+        """Its channels from where it begins."""
+        names, first = self._track.names, round((Spoken.BEFORE - self._ahead) * Spoken.RATE)
+        rows = self._track.rows[first:].copy()
+        if first and names:  # what would be on its way by then sets out here, and a breath takes its time
+            t = np.arange(len(rows)) / Spoken.RATE
+            rows *= np.stack([_step(t, 0.0, .35 if n == "breath" else .14) for n in names], 1)
+        return rows
+
     def changes(self) -> list[Change]:
-        rows, first = self._track.rows, round((Spoken.BEFORE - self._ahead) * Spoken.RATE)
-        rows = np.concatenate([np.zeros((1, rows.shape[1])), rows[first + 1:]])  # it begins with the voice
+        rows = self._rows()
         table, long = X.SampledTable(0.0, (len(rows) - 1) / Spoken.RATE, rows), self.length[1]
         return [Change(v.node, "value", lambda p, cur, i=i: (X.sampled(table, self.alpha(p) * long, i), 0.0), destination=(0.0, 0.0)) for i, v in enumerate(self._values)]
 

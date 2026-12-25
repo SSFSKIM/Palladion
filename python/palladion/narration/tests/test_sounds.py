@@ -11,7 +11,7 @@ def _said(word, **how):
 
 @pytest.mark.parametrize("word, sounds", [
     ("knight", "N AY T"), ("though,", "DH OW"), ("box", "B AA K S"), ("isn't", "IH Z AH N T"), ("Seed-san", "S IY D S AE N"), ("\"Really?\"", "R IH L IY"),
-    ("25", "T UW F AY V"), ("TV", "T IY V IY"), ("Zorble", "Z AO R B AH L"), ("안녕", "AA N N Y AO NG"), ("がっこう", "G AA K AO UW"), ("—", "")])
+    ("25", "T W EH N T IY F AY V"), ("TV", "T IY V IY"), ("Zorble", "Z AO R B AH L"), ("안녕", "AA N N Y AO NG"), ("がっこう", "G AA K AO UW"), ("—", "")])
 def test_words_have_their_sounds(word, sounds):
     assert _said(word) == sounds
 
@@ -54,3 +54,30 @@ def test_lips_close_where_the_voice_is_shut_off():
     got = S.heard([S.Sound("AA", 0, .2, 1, 0), S.Sound("-", .2, .3), S.Sound("AA", .3, .42, 1, 1), S.Sound("-", .42, .5), S.Sound("AA", .5, 1, 1, 2)], level)
     assert [s.name for s in got] == ["AA", "AA", "-", "AA"]
     assert S.loudness(bytes(3200), rate) is None
+
+
+def test_numbers_and_signs_are_said_as_they_are_read():
+    say = lambda w: " ".join(n.rstrip("012") for n, _, _ in S.said(w))  # noqa: E731
+    word = lambda *ws: " ".join(n.rstrip("012") for w in ws for n in S._known(w))  # noqa: E731
+    for w, read in {"10%": "ten percent", "1995": "nineteen ninety five", "1905.": "nineteen oh five", "3rd": "third", "21st": "twenty first", "1,250": "one thousand two hundred fifty", "3.14": "three point one four",
+                    "1990s": "nineteen nineties", "$5.20": "five dollars twenty", "90°": "ninety degrees", "Dr.": "doctor", "5km": "five kilometers", "2": "two"}.items():
+        assert say(w) == word(*read.split()), w
+
+
+def test_other_writings_with_digits_and_letters_among_them():
+    opens = lambda w, **how: [n for n, _, _ in S.said(w, **how) if n.rstrip("012") in S.VOWELS or n.rstrip("012") in S.GLIDES]  # noqa: E731
+    assert len(opens("人々は、とても元気です。")) > 9 and len(opens("3時に来てください。")) > 8 and len(opens("私はJRで行きます。")) > 8
+    assert [n for n, _, _ in S.said("3시에")] == [n for n, _, _ in S.said("세시에")] and S.said("3시에")[0][1:] == (0, 1)
+    assert [n for n, _, _ in S.said("25분")] == [n for n, _, _ in S.said("이십오분")]
+    for w, n in {"está": 2, "così": 2, "très": 1, "été": 2, "à": 1, "È": 1, "mañana": 3}.items():
+        assert len(opens(w, english=False)) == n, w
+
+
+@pytest.mark.parametrize("text", ["Es ist mein Bruder. Er kommt nach Hause!", "C'est mon frère. Il rentre à la maison !", "Es mi hermano. ¡Vuelve a casa!", "La vita è bella.", "Ich liebe dich.", "Je ne sais pas."])
+def test_a_line_of_another_language_is_no_english(text):
+    assert not S.is_english(text)
+
+
+@pytest.mark.parametrize("text", ["My box is empty.", "The café in La Jolla is closed.", "Hello!", "Take a circle of radius r.", "He's coming home!", "Die hard fans of Van Gogh are here."])
+def test_a_line_of_english_is(text):
+    assert S.is_english(text)

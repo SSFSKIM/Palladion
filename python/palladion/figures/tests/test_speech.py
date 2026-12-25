@@ -6,7 +6,7 @@ import pytest
 
 import palladion as P
 from palladion.core.tests.test_order_and_skew import pld_ir  # noqa: F401  (a fixture)
-from palladion.figures.words import MOUTHS
+from palladion.figures.words import MOUTHS, face_of
 from palladion.narration.sounds import Sound
 from palladion.rig import speech
 from palladion.rig.tests.test_figure import values
@@ -66,7 +66,7 @@ def test_a_line_in_a_scene_is_the_plain_one(file, pld_ir, tmp_path):  # noqa: F8
     from .test_stage import spots
 
     got, want = spots(rows, girl, "head"), (S.matrix(bone) @ M)[:, :3, 3]
-    assert np.abs(got[3:] - want[3:]).max() < 2e-3 and np.ptp(want, axis=0).max() > 1e-3  # the breath before the first of it is cut short
+    assert np.abs(got[10:] - want[10:]).max() < 1e-4 and np.ptp(want, axis=0).max() > 1e-3  # the breath before the first of it is cut short
     assert head is not None and len(rows) > FPS * (line.duration + .5)
 
 
@@ -107,3 +107,55 @@ def test_letters_that_are_not_in_the_store_are_told_of(file, tmp_path):  # noqa:
     line.entry["speech"]["alignment_blob"] = "sha256:" + "0" * 64
     with pytest.warns(UserWarning, match="'line'.*0000.*blob store"):
         assert sounds.of(line)[0]
+
+
+def test_one_figure_says_and_hears_line_after_line(file, pld_ir, tmp_path):  # noqa: F811
+    """At once after each other, and with an answer of one word between them; a play ends as its voice does."""
+    s, girl, boy = P.Scene(fps=FPS), P.Figure(file), P.Figure(file)
+    s.add(girl, boy)
+    a, b = _voiced(s, tmp_path), s.narrate("no", "No.", **VOICE)
+    c = s.narrate("again", "My box is empty.", **VOICE)
+    s.play(P.Sequential(a, b, c), P.Says(girl, a), P.Says(boy, b), P.Says(girl, c), P.Hears(boy, a), P.Hears(girl, b), P.Hears(boy, c))
+    s.play(d := s.narrate("last", "Maybe.", **VOICE), P.Says(girl, d))
+    rows = values(s, tmp_path, pld_ir)
+    long = sum(x.duration for x in (a, b, c, d))
+    assert FPS * long - 1 < len(rows) < FPS * (long + .8)
+
+
+def test_a_line_that_begins_at_once_moves_nothing_by_a_jump(file, tmp_path):  # noqa: F811
+    line = _voiced(P.Scene(fps=FPS), tmp_path, "Are you there?")
+    says = P.Says(P.Figure(file), line)
+    names, rows = says._track.names, says._rows()
+    assert np.abs(rows[0]).max() == 0 and np.abs(rows[6] - rows[0]).max() < .25 and rows[:, names.index("jawOpen")].max() > .2
+    assert np.abs(rows[-1]).max() < 1e-6 and np.abs(np.diff(rows, axis=0))[-12:].max() < .03
+
+
+def test_a_smile_stays_in_what_is_said(file, tmp_path):  # noqa: F811
+    girl, line = P.Figure(file), _voiced(P.Scene(fps=FPS), tmp_path)
+    t = np.arange(.3, line.duration - .5, .05)
+    for much in ("smile", "grin", "laugh"):
+        act = girl.act({0: {"mouth": much}}, says=line, alive=0)
+        said = [face_of({c: float(np.broadcast_to(v, t.shape)[k]) for c, v in act.inputs(t).items()}, girl.plain._controls) for k in range(len(t))]
+        smiles, jaw = (np.array([f.get(n, 0.0) for f in said]) for n in ("mouthSmileLeft", "jawOpen"))
+        assert smiles.min() > .45 and jaw.min() < .15
+
+
+def test_an_act_is_looked_at_by_the_words_of_its_line(file, tmp_path):  # noqa: F811
+    girl, s = P.Figure(file), P.Scene(fps=FPS)
+    line = _voiced(s, tmp_path)
+    act = girl.act({0: {}, line.cue("empty") + .5: {"head": {"tilt": .2}}}, says={.25: line})
+    at = .25 + line.entry["speech"]["words"][3]["t0"] / 705_600_000 + .5
+    tilt = next(w for c, w in act.ways.items() if c == ("head", "tilt"))
+    assert abs(tilt(np.array([at + .5]))[0] - .2) < 1e-6 and .1 < tilt(np.array([at]))[0] and abs(tilt(np.array([at - .9]))[0]) < 1e-9
+    with pytest.raises(ValueError, match="says=line"):
+        girl.act({s.narrate("other", "Yes.", **VOICE).cue("Yes"): {}}, says=line)
+
+
+def test_a_scene_whose_voice_is_not_there_yet_runs_to_its_end(file, tmp_path):  # noqa: F811
+    s, girl, boy = P.Scene(fps=FPS), P.Figure(file), P.Figure(file)
+    s.lock_dir = tmp_path / "none.lock"
+    a, b = s.narrate("one", "My box is empty.", **VOICE), s.narrate("two", "Maybe.", **VOICE)
+    s.add(girl, boy)
+    s.play(P.Sequential(a, b), P.Says(girl, a), P.Hears(boy, a), P.Says(boy, b), P.Act(girl, {a.cue("empty"): {"head": {"tilt": .1}}}))
+    with pytest.raises(Exception, match="(?s)one.*two"):
+        s.to_wire()

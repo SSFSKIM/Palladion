@@ -14,6 +14,7 @@ from __future__ import annotations
 import functools
 import gzip
 import json
+import re
 import struct
 import unicodedata
 import warnings
@@ -80,8 +81,7 @@ _AS_WRITTEN = {
     "p": "P", "q": "K", "r": "R", "s": "S", "t": "T", "v": "V", "w": "V", "x": "K S", "z": "Z",
 }
 _NAMES = {"a": "EY", "b": "B IY", "c": "S IY", "d": "D IY", "e": "IY", "f": "EH F", "g": "JH IY", "h": "EY CH", "i": "AY", "j": "JH EY", "k": "K EY", "l": "EH L", "m": "EH M", "n": "EH N",
-          "o": "OW", "p": "P IY", "q": "K Y UW", "r": "AA R", "s": "EH S", "t": "T IY", "u": "Y UW", "v": "V IY", "w": "D AH B AH L Y UW", "x": "EH K S", "y": "W AY", "z": "Z IY",
-          "0": "Z IH R OW", "1": "W AH N", "2": "T UW", "3": "TH R IY", "4": "F AO R", "5": "F AY V", "6": "S IH K S", "7": "S EH V AH N", "8": "EY T", "9": "N AY N"}
+          "o": "OW", "p": "P IY", "q": "K Y UW", "r": "AA R", "s": "EH S", "t": "T IY", "u": "Y UW", "v": "V IY", "w": "D AH B AH L Y UW", "x": "EH K S", "y": "W AY", "z": "Z IY"}
 _LEADS = "K,K,N,T,T,L,M,P,P,S,S,,CH,CH,CH,K,T,P,HH".split(",")
 _MIDDLES = "AA,EH,Y AA,Y EH,AO,EH,Y AO,Y EH,OW,W AA,W EH,W EH,Y OW,UW,W AO,W EH,UE,Y UW,IH,IH IY,IY".split(",")
 _TAILS = ",K,K,K,N,N,N,T,L,K,M,L,L,T,P,L,M,P,P,T,T,NG,T,T,K,T,P,T".split(",")
@@ -96,6 +96,7 @@ _SMALL = {"ゃ": "AA", "ャ": "AA", "ゅ": "UW", "ュ": "UW", "ょ": "AO", "ョ"
 def _spelled(word: str, table: dict) -> list[tuple[str, int, int]]:
     """A word's sounds by its letters, each with the letters that say it: `(sound, first, after the last)`."""
     out, i = [], 0
+    word = "".join(c if c in table else unicodedata.normalize("NFKD", c)[0] for c in word)  # "é" where nothing is said of it is an "e"
     long = max(len(k.rstrip("$V")) for k in table)
     while i < len(word):
         for n in range(min(long, len(word) - i), 0, -1):
@@ -116,8 +117,13 @@ def _spelled(word: str, table: dict) -> list[tuple[str, int, int]]:
     return out
 
 
-def _syllables(word: str) -> list[tuple[str, int, int]] | None:
-    """The sounds of what is written by syllables, or None of another word."""
+def _syllabic(c: str) -> bool:
+    """Whether a letter is one of those that are written by syllables."""
+    return 0 <= ord(c) - 0xAC00 < 11172 or c in _SMALL or c in "ーっッ々〆" or unicodedata.normalize("NFD", c)[0] in _KANA or "CJK" in unicodedata.name(c, "")
+
+
+def _syllables(word: str) -> list[tuple[str, int, int]]:
+    """The sounds of what is written by syllables."""
     out = []
     for i, c in enumerate(word):
         n = ord(c) - 0xAC00
@@ -136,13 +142,66 @@ def _syllables(word: str) -> list[tuple[str, int, int]] | None:
         elif c in "ーっッ":
             if out and c == "ー":
                 out.append((out[-1][0], i, i + 1))
-        elif "CJK" in unicodedata.name(c, ""):  # its reading isn't in it: a mouth that opens and shuts once
+        else:  # its reading isn't in it: a mouth that opens and shuts once
             out += [("HH", i, i + 1), ("AH", i, i + 1)]
-        elif not c.isalnum():
-            continue
-        else:
-            return None
     return out
+
+
+# -- numbers and signs as they are read --------------------------------------------------------------------------------------------------------------
+_ONES = "zero one two three four five six seven eight nine ten eleven twelve thirteen fourteen fifteen sixteen seventeen eighteen nineteen".split()
+_TENS = "twenty thirty forty fifty sixty seventy eighty ninety".split()
+_NTH = {"one": "first", "two": "second", "three": "third", "five": "fifth", "eight": "eighth", "nine": "ninth", "twelve": "twelfth"}
+_SIGNS = {"%": "percent", "°": "degrees", "&": "and", "+": "plus", "=": "equals", "×": "times", "÷": "divided by", "²": "squared", "³": "cubed", "@": "at", "€": "euros", "£": "pounds", "$": "dollars"}
+_SHORT = {"dr.": "doctor", "mr.": "mister", "mrs.": "misses", "ms.": "miz", "st.": "saint", "vs.": "versus", "vs": "versus", "etc.": "et cetera", "prof.": "professor"}
+_UNITS = {"km": "kilometers", "cm": "centimeters", "mm": "millimeters", "kg": "kilograms"}
+_NUMBER = re.compile(r"(\d{1,3}(?:,\d{3})+|\d+)((?:\.\d+)?)(st\b|nd\b|rd\b|th\b|s\b|)")
+
+
+def _counted(n: int) -> list[str]:
+    """A whole number in English words."""
+    if n < 20:
+        return [_ONES[n]]
+    if n < 100:
+        return [_TENS[n // 10 - 2], *([_ONES[n % 10]] if n % 10 else [])]
+    for size, name in ((10**9, "billion"), (10**6, "million"), (1000, "thousand"), (100, "hundred")):
+        if n >= size:
+            return [*_counted(n // size), name, *(_counted(n % size) if n % size else [])]
+
+
+def _read(whole: str, part: str, tail: str) -> list[str]:
+    """A number as English reads it: `1995` as a year, `3rd`, `1,000`, `3.14`, `1990s`."""
+    digits = whole.replace(",", "")
+    n = int(digits)
+    if len(digits) > 1 and digits[0] == "0" or len(digits) > 12:
+        out = [_ONES[int(c)] for c in digits]
+    elif len(digits) == 4 and "," not in whole and not part and (1100 <= n < 2000 or 2010 <= n < 2100):
+        out = [*_counted(n // 100), *(["hundred"] if n % 100 == 0 else ["oh", _ONES[n % 10]] if n % 100 < 10 else _counted(n % 100))]
+    else:
+        out = _counted(n)
+    if part:
+        out += ["point", *(_ONES[int(c)] for c in part[1:])]
+    if tail == "s":
+        out[-1] = out[-1][:-1] + "ies" if out[-1].endswith("y") else out[-1] + "s"
+    elif tail:
+        out[-1] = _NTH.get(out[-1]) or (out[-1][:-1] + "ieth" if out[-1].endswith("y") else out[-1] + "th")
+    return out
+
+
+def _by_tens(n: int, ones: Sequence[str], tens: Sequence[str]) -> str:
+    """A whole number as Korean and Japanese read it, from the names of 0 to 9 and of 10, 100, 1000 and 10,000."""
+    if n >= 10000:
+        return (_by_tens(n // 10000, ones, tens) if n >= 20000 else "") + tens[3] + (_by_tens(n % 10000, ones, tens) if n % 10000 else "")
+    out = "".join((ones[d] if d > 1 else "") + tens[k - 1] for k in (3, 2, 1) if (d := n // 10**k % 10))
+    return out + (ones[n % 10] if n % 10 or not n else "")
+
+
+def _digits(digits: str, after: str) -> str:
+    """Digits among syllables, read in the language of what comes `after` them or stands before."""
+    korean = any(0 <= ord(c) - 0xAC00 < 11172 for c in after)
+    if korean and digits[0] != "0" and int(digits) <= 12 and after[0] in "시개명살마잔권":
+        return ("", "한", "두", "세", "네", "다섯", "여섯", "일곱", "여덟", "아홉", "열", "열한", "열두")[int(digits)]
+    ones, tens = ("영일이삼사오육칠팔구", "십백천만") if korean else (("ぜろ", "いち", "に", "さん", "よん", "ご", "ろく", "なな", "はち", "きゅう"), ("じゅう", "ひゃく", "せん", "まん"))
+    return "".join(ones[int(c)] for c in digits) if len(digits) > 8 or digits[0] == "0" else _by_tens(int(digits), ones, tens)
 
 
 _BY = {"B": "b", "CH": "ct", "D": "d", "DH": "t", "F": "fpg", "G": "gx", "HH": "hwj", "JH": "jgd", "K": "ckqxg", "L": "l", "M": "m", "N": "nkg", "NG": "n", "P": "p", "R": "r", "S": "scxz", "SH": "sctx", "T": "td",
@@ -193,26 +252,56 @@ def said(word: str, *, english: bool = True) -> list[tuple[str, int, int]]:
     """What a word, of letters and what stands among them, sounds like: `(sound, the first of its letters, after the last)`, a vowel that the word leans on
     with a 1 or a 2 after its name."""
     low = "".join(c if len(c.lower()) != 1 else c.lower() for c in word)
-    if (got := _syllables(low)) is not None:
-        return got
-    out, i = [], 0
+    bare = low.strip("\"'“”‘’()[]¿¡,;:!?")
+    if english and bare in _SHORT:
+        return _words(_SHORT[bare], low.index(bare), low.index(bare) + len(bare))
+    syllabic, out, i, money = any(map(_syllabic, low)), [], 0, ""
     while i < len(low):
-        if not low[i].isalnum():
-            i += 1
-            continue
-        j = i
-        while j < len(low) and (low[j].isalnum() or low[j] in "'’" and j + 1 < len(low) and low[j + 1].isalpha()):
-            j += 1
-        part = low[i:j].replace("’", "'")
-        out += [(s, i + a, i + b) for s, a, b in _one(part, english)]
+        c, j = low[i], i + 1
+        if _syllabic(c):
+            while j < len(low) and _syllabic(low[j]):
+                j += 1
+            out += [(s, i + a, i + b) for s, a, b in _syllables(low[i:j])]
+        elif c in "0123456789":
+            if syllabic:
+                while j < len(low) and low[j] in "0123456789":
+                    j += 1
+                out += [(s, i, j) for s, _, _ in _syllables(_digits(low[i:j], low[j:] if any(map(_syllabic, low[j:])) else low))]
+            else:
+                m = _NUMBER.match(low, i)
+                j = m.end()
+                whole, part, tail = m.groups()
+                if money and len(part) == 3:  # $5.20
+                    read = [*_read(whole, "", ""), _SIGNS[money], *(_counted(int(part[1:])) if int(part[1:]) else [])]
+                else:
+                    read = _read(whole, part, tail) + ([_SIGNS[money]] if money else [])
+                out += _words(" ".join(read), i, j)
+                money = ""
+                if (unit := re.match(r"(km|cm|mm|kg)\b", low[j:])) is not None:
+                    out += _words(_UNITS[unit[0]], j, j + 2)
+                    j += 2
+        elif c in "$€£" and re.match(r"\d", low[j:]):
+            money = c
+        elif c in _SIGNS and not (c == "+" and not out and j == len(low)):
+            out += _words(_SIGNS[c], i, j)
+        elif c.isalnum():
+            while j < len(low) and (low[j].isalnum() and not _syllabic(low[j]) and low[j] not in "0123456789²³" or low[j] in "'’" and j + 1 < len(low) and low[j + 1].isalpha()):
+                j += 1
+            if syllabic and word[i:j].isupper():  # letters among another writing's are said by their names
+                out += [(s, k, k + 1) for k in range(i, j) for s in _NAMES.get(low[k], "").split()]
+            else:
+                out += [(s, i + a, i + b) for s, a, b in _one(low[i:j].replace("’", "'"), english)]
         i = j
     return out
 
 
+def _words(words: str, first: int, last: int) -> list[tuple[str, int, int]]:
+    """Words of the dictionary in place of letters that say them all together."""
+    return [(s, first, last) for w in words.split() for s in _known(w) or [n for n, _, _ in _spelled(w, _SPELLED)]]
+
+
 @functools.lru_cache(4096)
 def _one(part: str, english: bool) -> tuple:
-    if any(c.isdigit() for c in part):
-        return tuple((s, k, k + 1) for k, c in enumerate(part) for s in _NAMES.get(c, "").split())
     if not english:
         return tuple(_spelled(part, _AS_WRITTEN))
     plain = "".join(c for c in unicodedata.normalize("NFKD", part) if not unicodedata.combining(c))
@@ -228,10 +317,19 @@ def _one(part: str, english: bool) -> tuple:
     return tuple((s + ("1" if k == lean else ""), min(a, len(part) - 1), min(b, len(part))) for k, (s, a, b) in enumerate(out))
 
 
+#: Small words that English lacks, and those that show it.
+_ELSEWHERE = frozenset("der das und ist ich du nicht ein eine mein dein er sie wir zu mit auf für von nach dem ist's le la les un une des du et est je tu il elle nous vous mon ma ne pas que qui dans sur avec "
+                       "el los las y en por con para mi su es está una del al lo yo che di per non sono è ho ha il si mio são não com meu um uma os het een niet van wat och är jag inte ett på det jest nie się".split())
+_HERE = frozenset("the and of to is are was were be it he she you we they this that what with for from not have has had will would can my your his her our their there here how why when where who i i'm it's he's she's "
+                  "don't let's at by as if or but so do does did now then all some one two".split())
+
+
 def is_english(text: str) -> bool:
-    """Whether most of a text's words are in the dictionary."""
-    words = [w for w in ("".join(c for c in t.lower() if c.isalpha() or c in "'’") for t in text.split()) if w and w[0].isascii()]
-    return not words or 2 * sum(_known(w.replace("’", "'")) is not None and (len(w) > 1 or w in "ai") for w in words) > len(words)
+    """Whether a text seems to be English: most of its words are in the dictionary, which has many foreign ones, and no more small words of others are in it."""
+    words = [w.replace("’", "'") for w in ("".join(c for c in t.lower() if c.isalpha() or c in "'’") for t in text.split()) if w and w[0].isascii()]
+    known = sum(_known(w) is not None and (len(w) > 1 or w in "ai") for w in words)
+    others = sum(w in _ELSEWHERE or w[:2] in ("l'", "d'", "c'", "j'", "n'", "s'", "m'") for w in words) + text.count("¿") + text.count("¡") + sum(c in "ßñçãõ" for c in text.lower())
+    return not words or 2 * known > len(words) and others <= sum(w in _HERE for w in words)
 
 
 # -- when --------------------------------------------------------------------------------------------------------------------------------------
@@ -354,6 +452,8 @@ def of(narration, *, english: bool | None = None) -> tuple[list[Sound], np.ndarr
     from palladion.narration.narration import SPEECH_DURATION
 
     entry = narration.entry
+    if english is None and (language := narration.request["spec"].get("language")):
+        english = str(language).lower().split("-")[0] in ("en", "eng", "english")
     if entry is None:
         narration.duration_flicks  # raises, and says what to do
         raise AssertionError(SPEECH_DURATION)
@@ -361,24 +461,29 @@ def of(narration, *, english: bool | None = None) -> tuple[list[Sound], np.ndarr
     until = entry["media"]["duration_flicks"] / FLICKS
     letters = None
     if blob := speech.get("alignment_blob"):
-        reply = _read(store, blob)
+        reply = _blob(store, blob)
         letters = _letters(reply, narration.text)
         if reply is None:
             warnings.warn(f"narration {narration.asset_id!r}: the times of its letters ({blob}, `alignment_blob` in the lock) aren't in this "
                           f"machine's blob store, so the lips go by the times of its words alone. Copy that blob here for closer lips.", stacklevel=2)
-    wav = _read(store, entry["blob"])
+    wav = _blob(store, entry["blob"])
     level = None
     if wav is not None and len(wav) > 44:
         channels, rate = struct.unpack("<HI", wav[22:28])
         level = loudness(wav[44:], rate, channels)
-    out = heard(spoken(speech["words"], letters, english=english, until=until), level)
+    out = spoken(speech["words"], letters, english=english, until=until)
+    has = {s.word for s in out}
+    if mute := [w["w"] for k, w in enumerate(speech["words"]) if k not in has and any(c.isalnum() for c in w["w"])]:
+        warnings.warn(f"narration {narration.asset_id!r}: no sound is known for {', '.join(map(repr, mute[:4]))}{' and others' * (len(mute) > 4)}, so a mouth stays shut "
+                      "on it. English, languages in Latin letters, Korean, Japanese and Chinese characters are known.", stacklevel=2)
+    out = heard(out, level)
     if level is None:  # a rehearsal is silent: as loud as its sounds are said to be
         t = np.arange(int(until * RATE) + 1) / RATE
         level = np.array([s.loud for s in out] or [0.0])[np.clip(np.searchsorted([s.start for s in out], t, "right") - 1, 0, None)]
     return out, level
 
 
-def _read(store, blob: str) -> bytes | None:
+def _blob(store, blob: str) -> bytes | None:
     try:
         return Path(store.path(blob)).read_bytes()
     except (OSError, KeyError, AttributeError):

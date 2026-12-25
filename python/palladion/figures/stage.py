@@ -165,7 +165,7 @@ class Figure(Posable, SpaceHandle):
     maker has it. `girl.sheet(path=...)` draws every word it knows, `girl.act(poses).strip(path=...)` an act before it is played."""
 
     _ACTS = {"overlap": OVERLAP, "push": 0.0, "within": WITHIN, "blinks": ()}
-    _KEPT = (*Posable._KEPT, "alive", "blinking", "eye_light", "_parts", "_swings", "_lines")
+    _KEPT = (*Posable._KEPT, "alive", "blinking", "eye_light", "_parts", "_swings", "_lines", "_tracks")
 
     def __init__(self, name: str, *, alive: float = 1.0, blinking: float = 1.0, eye_light: float = 1.0, levels: int | None = None, loose=None, key: str | None = None):
         F = self.plain = name if isinstance(name, Plain) else Plain(name)
@@ -189,7 +189,8 @@ class Figure(Posable, SpaceHandle):
         self.alive = self._own(ValueTracker(float(alive)))
         self.blinking = self._own(ValueTracker(float(blinking)))
         self.eye_light = self._own(ValueTracker(float(eye_light)))
-        self._lines = {}  # what spoken lines have of it, by whether it hears them and the channel's name (`rig.speech`)
+        self._lines = {}  # what spoken lines have of it, by whether it hears them, the track and the channel's name (`rig.speech`)
+        self._tracks = {False: 0, True: 0}  # how many lines it says and hears
         self.loose = {n: F.card.swings[n] for n in F.card.hangs} | self._springs(loose)
         self._swings = {(n, i, k): self._own(ValueTracker(0.0)) for n, how in self.loose.items() if how is not None for i in range(len(F.card.hangs[n]["bones"])) for k in range(4)}
         if "glint" in F.card.eyes:  # at hand when the scene is compiled
@@ -367,15 +368,18 @@ class Figure(Posable, SpaceHandle):
         """What a voice's line has of it."""
         return spoken(self.plain, line, **how)
 
-    def _speech(self, hears: bool, names) -> list:
-        """The values of a line's channels, one for each name."""
+    def _track(self, hears: bool, names) -> list:
+        """The values of a line's channels, one for each name. A line comes to rest a little after its last sound, when the next may have begun: three
+        tracks by turns keep them apart."""
         it = self._itself
+        track = it._tracks[hears] % 3
+        it._tracks[hears] += bool(names)
         for n in names:
-            if (hears, n) not in it._lines:
-                got = it._lines[hears, n] = it._own(ValueTracker(0.0))
+            if (hears, track, n) not in it._lines:
+                got = it._lines[hears, track, n] = it._own(ValueTracker(0.0))
                 got.node._called = repr(it), f"what it {'hears' if hears else 'says'}: {n}"
                 it._unsettled = True
-        return [it._lines[hears, n] for n in names]
+        return [it._lines[hears, track, n] for n in names]
 
     # -- an act of it ------------------------------------------------------------------------
     def _starts(self, poses) -> Pose:
@@ -745,7 +749,7 @@ class Figure(Posable, SpaceHandle):
             told.setdefault(_LIDS, 0.0)
         goals = {g: self._place(g, t) for g in dict.fromkeys(_goals(told)) if not isinstance(g.at, str)}
         alive = self.alive.node.read("value", 0)
-        lines = [{n: v.node.read("value", 0) for (h, n), v in self._lines.items() if h == hears} for hears in (False, True)]
+        lines = [{n: v.node.read("value", 0) for (h, k, n), v in self._lines.items() if (h, k) == track} for track in dict.fromkeys((h, k) for h, k, _ in self._lines)]
         if _moves(self.alive) or fold(self.alive.node.base("value")[0]) != 0:
             b, w = ("face", ("number", "blink")), ("face", ("number", "breath"))
             own = _unrest(F.seed)

@@ -1015,13 +1015,24 @@ def shifts(t, figure):
         ("face", ("number", n)): a * looks.sway(t, seed + 17 + k, .7) for k, (n, a) in enumerate((("browInnerLiftLeft", .07), ("browInnerLiftRight", .06), ("browOuterUpLeft", .04), ("mouthPressLeft", .05))) if not figure._controls.lacks(n)}
 
 
+#: What of a mouth's shape is how open it is, which is the sounds' while it speaks.
+_OPENS = frozenset(("jawOpen", "mouthClose", "mouthFunnel", "mouthPucker", "mouthNarrow", "mouthStretch", "mouthRollOut", "mouthUpperUp", "mouthLowerDown", "tongueOut"))
+
+
 def speaks(told: dict, line: Mapping, seen, said) -> None:
     """Puts what a spoken line has of a figure over what its poses say, in `told`: `line`, the channels of a `speech.Spoken`; `seen`, the figure's own unrest,
     which gives way to it; `said`, the shapes of its mouth by their names. A mouth that a pose has open is the line's while it speaks, one that smiles goes on smiling."""
     talk, calm = line.get("talk", 0.0), line.get("calm", 0.0)
     if "talk" in line:
         for c in [c for c in told if c[0] == "mouth" and isinstance(c[1], tuple) and c[1][0] == "drawing"]:
-            told[c] = told[c] * (1 - (.9 if said[c[1][1]].get("jawOpen", 0) > .1 else .25) * talk)
+            shape, much = said[c[1][1]], told[c]
+            opens = shape.get("jawOpen", 0) > .1
+            told[c] = much * (1 - (.9 if opens else .25) * talk)
+            for n, v in shape.items() if opens else ():  # a grin's corners stay up as its mouth gives way
+                if n not in _OPENS:
+                    for k in (n + "Left", n + "Right") if n in SIDED else (n,):
+                        w = ("face", ("number", k))
+                        told[w] = told.get(w, 0.0) + .65 * v * much * talk
         if (c := ("face", ("number", "jawOpen"))) in told:
             told[c] = told[c] * (1 - .8 * talk)
     if "calm" in line:
@@ -1049,6 +1060,8 @@ def spoken(figure: "Figure", line, *, push: float = 1.0, beats: float = 1.0, eng
     from palladion.narration import sounds
     from palladion.rig.speech import Spoken
 
+    if line.entry is None:  # the scene names all its lines that have no voice yet when it is built
+        return Spoken([], numpy.zeros(100), [], {}, 0, hears=hears)
     return Spoken(*sounds.of(line, english=english), line.text.split(), figure._controls.shapes["mouth"], figure.seed, push=push, beats=beats, hears=hears)
 
 
@@ -1090,8 +1103,11 @@ class Acting:
 
     def __init__(self, figure: Figure, poses: Mapping, *, within=None, overlap=None, push: float = 0.0, blinks=(), alive: float = 1.0, blinking: float = 1.0, seconds: float | None = None, says=None, hears=None):
         self.figure, self.alive = figure, float(alive)
-        self.lines = [(at, spoken(figure, line, hears=which)) for lines, which in ((says, False), (hears, True)) if lines is not None for at, line in (lines.items() if isinstance(lines, Mapping) else ((0.0, lines),))]
+        voices = [(float(at), line, which) for lines, which in ((says, False), (hears, True)) if lines is not None for at, line in (lines.items() if isinstance(lines, Mapping) else ((0.0, lines),))]
+        self._voices = [(at, line) for at, line, _ in voices]
+        self.lines = [(at, spoken(figure, line, hears=which)) for at, line, which in voices]
         c, keys, begins, gazes = figure._controls, {}, {}, []
+        poses = {tuple(map(self._second, at)) if isinstance(at, tuple) else self._second(at): p for at, p in poses.items()}
         said = {at: dict((p if isinstance(p, Pose) else c.pose(p))._says) for at, p in poses.items()}
         look_anew({at[1] if isinstance(at, tuple) else at: says for at, says in said.items()}, figure.stands)
         for at, says in said.items():
@@ -1114,6 +1130,17 @@ class Acting:
         self._told = set(blinks)
         self.blinks = sorted([*blinks, *(looks.blinks(figure.seed, self.seconds + 1, self.alive, (*blinks, *turns)) if blinking > .5 else ())])
         self._darts = darts(figure.seed, self.seconds + 1) if self.alive else ()
+
+    def _second(self, at) -> float:
+        """A pose's moment as a second of the act: a number, or a word of a line that it says or hears."""
+        if isinstance(at, (int, float, np.integer, np.floating)):
+            return at
+        from palladion.narration.narration import FLICKS_PER_SECOND, NarrationCue
+
+        begins = next((s for s, line in self._voices if isinstance(at, NarrationCue) and line is at.narration), None)
+        if begins is None:
+            raise ValueError(f"{at!r} as a pose's moment: an act that is looked at alone knows seconds, and the words of the lines given to it: `says=line`, `hears=line`, or `says={{.5: line}}`")
+        return begins + (at.offset or 0) / FLICKS_PER_SECOND + float(at.later)
 
     def told(self, t):
         return t if isinstance(t, X.Expr) else np.atleast_1d(np.asarray(t, float))
