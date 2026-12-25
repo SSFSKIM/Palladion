@@ -22,6 +22,7 @@ from palladion import expr as X
 from palladion.core import Camera, FormLamp, Light, Tracker, lighting
 from palladion.core import nodes as N
 from palladion.core.scene import SceneInvalid
+from palladion.core.tables import Copies
 from palladion.expr import Expr
 from palladion.geometry.arc import Dot
 from palladion.mobject import stepping as _stepping
@@ -422,6 +423,10 @@ def stand(compiler) -> None:
                                    "those it is given to, `fox.set_light(lamp)`. A small ball of light, radius=, comes with the local lamps",
                                    lamp.node.site)
             continue
+        if any(isinstance(n, Copies) for n in _outer(lamp.node, core.root)):
+            raise SceneInvalid("a lamp in what P.Copies draws many times would be a lamp for each row, which is not drawn yet: light "
+                               "the copies by one that is not among them, or make each, `P.Group(*(P.Lamp(at, size=.3, aim=ball) for "
+                               "at in spots))`", lamp.node.site)
         _refuse_flat(lamp)
         at = _Place(compiler, lamp)
         core.root.add(at.light())

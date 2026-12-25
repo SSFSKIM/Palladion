@@ -595,6 +595,14 @@ def test_a_lamp_of_drawings_that_solids_would_need_is_refused() -> None:
     assert scene_of(P.Box(), fox, lamp).to_wire()  # it lights the drawing
 
 
+def test_one_among_many_copies_is_refused() -> None:
+    ball = P.Sphere(radius=.5)
+    s = scene_of(P.Copies(P.Group(ball, P.Lamp((0, 0, 3), size=1, aim=ball)), P.Rows(place=[(-2, 0, 0), (2, 0, 0)])))
+    s.wait(.5)
+    with pytest.raises(SceneInvalid, match="a lamp for each row"):
+        s.to_wire()
+
+
 def test_one_aimed_at_a_flat_drawing_among_solids_is_refused() -> None:
     dot = P.Square()
     line = here() + 1
