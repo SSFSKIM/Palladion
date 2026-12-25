@@ -87,7 +87,7 @@ struct Look {
   bool open() const { return opacity < 1 || alpha || holes; }
   /// Whether it is in no light's way: rays go on through it, and take along what it shines with.
   bool passed() const { return !shades || unlit; }
-  bool shines() const { return glow.x > 0 || glow.y > 0 || glow.z > 0; }
+  bool shines() const { return !unlit && (glow.x > 0 || glow.y > 0 || glow.z > 0); }
 };
 struct Body {
   const Shape* shape = nullptr;
@@ -1209,6 +1209,8 @@ std::shared_ptr<const SentLight> held_sent_light(const ir::Container& package, s
   for (const S::Vec3* p : *s->places()) out->places.push_back({p->x(), p->y(), p->z()});
   if (!(s->reach() > 0) || !std::isfinite(s->reach())) return wrong("has a reach that is not finite and above 0");
   out->reach = s->reach();
+  if (!(s->near() > 0) || !std::isfinite(s->near())) return wrong("has a nearness that is not finite and above 0");
+  out->near = s->near();
   for (const S::SentLightKey* l : *s->lights()) {
     if (l->of() > S::SentLightOf::MAX || l->node() >= nodes) return wrong("is of a light that there is not");
     if (l->of() == S::SentLightOf::Lamp)

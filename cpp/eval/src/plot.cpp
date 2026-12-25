@@ -137,6 +137,34 @@ struct Vertex {
   bool curved = false;  // it is the cubic of both vertices' points and slopes, not their chord
 };
 
+/// Writes a curve's vertices as a path, and each one's parameter where `params` is given and the path keeps the
+/// point (one that is not finite is left out, and starts a new run).
+class VertexWriter {
+ public:
+  VertexWriter(EvaluatedPath& out, std::vector<double>* params) : writer_{out}, params_(params) {}
+  /// Joined to the vertex before it by their chord, or where `curved` by the cubic of both points and slopes.
+  void operator()(const Sample& s, bool curved = false) {
+    const std::size_t before = writer_.out.verbs.size();
+    if (curved) {
+      const double third = (s.t - last_.t) / 3;
+      const Sample& p = last_;
+      writer_.cubic({p.xy[0] + third * p.slope[0], p.xy[1] + third * p.slope[1]},
+                    {s.xy[0] - third * s.slope[0], s.xy[1] - third * s.slope[1]}, s.xy);
+    } else {
+      writer_.point(s.xy[0], s.xy[1]);
+    }
+    last_ = s;
+    if (params_ && writer_.out.verbs.size() != before) params_->push_back(s.t);
+  }
+  /// The next vertex starts a run.
+  void lift() { writer_.lift(); }
+
+ private:
+  PolylineWriter writer_;
+  std::vector<double>* params_;
+  Sample last_{};
+};
+
 /// A program's two outputs along Param 0 at one instant: written out as a line (expr_line.h),
 /// or the program itself where that would be too long.
 class Curve {
@@ -280,6 +308,17 @@ struct Steps {
   double count = std::numeric_limits<double>::infinity();
   bool curved = false;
 };
+/// The known corners between a and b, a < b, that are not at either end.
+std::span<const double> corners_between(const std::vector<double>& corners, double a, double b) {
+  const double beside = (b - a) * kBeside;
+  const auto from = std::upper_bound(corners.begin(), corners.end(), a + beside);
+  return {from, std::lower_bound(from, corners.end(), b - beside)};
+}
+/// Whether one lies within `beside` of t.
+bool corner_by(const std::vector<double>& corners, double t, double beside) {
+  const auto k = std::lower_bound(corners.begin(), corners.end(), t - beside);
+  return k != corners.end() && *k <= t + beside;
+}
 /// The fewest steps of a segment of length `h` that the enclosures of x and y over all of it certify, of
 /// chords or of the cubics through the curve's points with its slopes (expr_line.h, Jet); of chords alone where
 /// an end is a corner, whose slope is not the segment's.
@@ -443,23 +482,7 @@ EvaluatedPath sample_curve(const Program& program, double t0, double t1, double 
     breaks.wide.insert(breaks.wide.end(), part.wide.begin(), part.wide.end());
   });
 
-  PolylineWriter writer{out};
-  // A vertex and its parameter, where the writer keeps the point (a point that is not finite
-  // is left out, and starts a new run).
-  Sample last_put{};
-  auto put = [&](const Sample& s, bool curved = false) {
-    const std::size_t before = out.verbs.size();
-    if (curved) {
-      const double third = (s.t - last_put.t) / 3;
-      const Sample& p = last_put;
-      writer.cubic({p.xy[0] + third * p.slope[0], p.xy[1] + third * p.slope[1]},
-                   {s.xy[0] - third * s.slope[0], s.xy[1] - third * s.slope[1]}, s.xy);
-    } else {
-      writer.point(s.xy[0], s.xy[1]);
-    }
-    last_put = s;
-    if (params && out.verbs.size() != before) params->push_back(s.t);
-  };
+  VertexWriter put(out, params);
   std::vector<double> ts, xy;
   auto probe = [&](std::span<const double> t, std::vector<Sample>& to) {
     xy.resize(2 * t.size());
@@ -621,12 +644,7 @@ EvaluatedPath sample_curve(const Program& program, double t0, double t1, double 
   // It is cut at the corners that are known in it, all of them where they are few, else at some of them; what is
   // enclosed of a segment from a corner on begins just past it, so that it is as smooth there as between.
   const std::vector<double> corners = form == CurveForm::Cubics ? curve.corners(std::min(t0, t1), std::max(t0, t1)) : std::vector<double>{};
-  const auto corners_in = [&](double a, double b) -> std::span<const double> {
-    if (corners.empty()) return {};
-    const double lo = std::min(a, b), hi = std::max(a, b), beside = (hi - lo) * kBeside;
-    const auto from = std::upper_bound(corners.begin(), corners.end(), lo + beside), to = std::lower_bound(from, corners.end(), hi - beside);
-    return {from, to};
-  };
+  const auto corners_in = [&](double a, double b) { return corners_between(corners, std::min(a, b), std::max(a, b)); };
   // Appends to `ts` where a segment from a to b is cut into `most` parts, or fewer where the doubles between them are
   // too few, and gives their number (0: none lies between).
   const auto cut_at = [&](double a, double b, std::uint32_t most, std::span<const double> in) -> std::uint32_t {
@@ -652,12 +670,9 @@ EvaluatedPath sample_curve(const Program& program, double t0, double t1, double 
   std::vector<Steps> plan;  // what is made of each segment: its certified steps, or the parts it is cut into (`parts`)
   std::vector<std::uint32_t> parts;
   std::vector<std::uint8_t> at_corners;  // whether those parts meet at corners
+  // As cut_curve does over a box of reads (below).
   const auto refine = [&](double first, double last, std::size_t budget) {
     const double beside = std::abs(last - first) * kBeside / kCubicSplit;
-    const auto corner_at = [&](double t) {
-      const auto k = std::lower_bound(corners.begin(), corners.end(), t - beside);
-      return k != corners.end() && *k <= t + beside;
-    };
     const std::span<const double> in = corners_in(first, last);
     ts.assign(1, first);
     cut_at(first, last, kCubicSplit, in);
@@ -666,7 +681,7 @@ EvaluatedPath sample_curve(const Program& program, double t0, double t1, double 
     put(middles[0]);
     level.clear();
     for (std::size_t i = 0; i + 1 < middles.size(); ++i) level.push_back({middles[i], middles[i + 1], !in.empty(), !in.empty()});
-    level.front().corner_a = corner_at(first), level.back().corner_b = corner_at(last);
+    level.front().corner_a = corner_by(corners, first, beside), level.back().corner_b = corner_by(corners, last, beside);
     // A segment whose higher orders are known is answered for by up to `kCubicParts` cubics at once, and has the
     // smaller part of the budget; one with a corner in it, or an operation without a rule, is no better off than in
     // chords (`rough`), and has as much as there.
@@ -798,7 +813,7 @@ EvaluatedPath sample_curve(const Program& program, double t0, double t1, double 
       // A declared endpoint isolated by a trim or automatic break: a dot, as in undashed_cut.
       // The uncut degenerate domain keeps its original empty sampling.
       if (!cuts.empty()) {
-        writer.lift();
+        put.lift();
         std::vector<Sample> dot;
         probe({&piece.t0, 1}, dot);
         put(dot[0]);
@@ -808,7 +823,7 @@ EvaluatedPath sample_curve(const Program& program, double t0, double t1, double 
     }
     const double first = descending ? piece.t1 : piece.t0, last = descending ? piece.t0 : piece.t1;
     kept.clear(), loose.clear();
-    writer.lift();
+    put.lift();
     if (form == CurveForm::Cubics) refine(first, last, budget);
     else bisect(first, last, budget);
     const auto before = [&](const Sample& a, const Sample& b) { return descending ? b.t < a.t : a.t < b.t; };
@@ -831,11 +846,180 @@ EvaluatedPath sample_curve(const Program& program, double t0, double t1, double 
       thinned = true;
     }
     for (const Vertex& v : line) {
-      if (v.apart) writer.lift();
+      if (v.apart) put.lift();
       put(v.at, v.curved);
     }
   }
   if (thinned) out.loose.bound += 2 * kStrip * tolerance;
+  return out;
+}
+
+namespace {
+constexpr std::size_t kCellBreaks = 1u << 10;    // interval evaluations of the break search over a box of reads
+constexpr std::size_t kCellSegments = 1u << 12;  // segments enclosed of a curve over one
+constexpr double kCellVertices = 1.5;            // times the vertices of one instant that cuts over a box may have
+}  // namespace
+
+// The second to certify cubics, beside sample_curve's `refine`: over a box of reads, and without a point of the curve. Both
+// go by fewest_steps, corners_between and corner_by; a rule that changes in one of them changes in the other.
+std::optional<CurveCuts> cut_curve(const Program& program, double t0, double t1, std::span<const Interval> around,
+                                   double tolerance, std::span<const double> cuts) {
+  std::vector<double> middle;
+  for (const Interval& r : around) {
+    if (!std::isfinite(r.lo) || !std::isfinite(r.hi) || r.may_jump || r.may_be_nan) return std::nullopt;
+    middle.push_back(r.lo + (r.hi - r.lo) * 0.5);
+  }
+  std::optional<LineProgram> all = LineProgram::make(program, 0, middle, t0, t1, around), one;
+  if (!all) return std::nullopt;
+  const bool descending = t1 < t0;
+  std::vector<double> from, to;
+  std::vector<IntervalDual> enclosures;
+  std::vector<PlotPiece> pieces;
+  std::vector<std::array<double, 2>> gaps;
+  bool told = true;
+  retained_spans(t0, t1, cuts, [&](double lo, double hi) {
+    if (!told) return;
+    if (lo == hi) {
+      pieces.push_back({lo, hi});
+      return;
+    }
+    const PlotBreaks part = break_search(lo, hi, {0, kCellBreaks}, [&](std::span<const PlotPiece> ranges, std::span<Mark> marks) {
+      const std::size_t n = ranges.size();
+      from.resize(n), to.resize(n), enclosures.resize(2 * n);
+      for (std::size_t i = 0; i < n; ++i) from[i] = ranges[i].t0, to[i] = ranges[i].t1;
+      all->enclose(from, to, enclosures.data());
+      for (std::size_t i = 0; i < 2 * n; ++i) mark(enclosures[i].v, marks[i % n]);
+    });
+    // A declared end that a break leaves out is a point of its own (sample_curve), which one instant answers for.
+    told = !part.truncated && part.wide.empty() &&
+           (cuts.empty() || (!part.pieces.empty() && part.pieces.front().t0 == lo && part.pieces.back().t1 == hi));
+    for (std::size_t i = 0; i + 1 < part.pieces.size(); ++i) gaps.push_back({part.pieces[i].t1, part.pieces[i + 1].t0});
+    pieces.insert(pieces.end(), part.pieces.begin(), part.pieces.end());
+  });
+  if (!told || pieces.empty()) return std::nullopt;
+
+  const std::vector<double> corners = all->knots_between(std::min(t0, t1), std::max(t0, t1));
+  // Segments in ascending order; what is enclosed of one begins just past a corner at its end (sample_curve).
+  struct Part {
+    double a, b;
+    bool corner_a, corner_b;
+    Steps steps;
+  };
+  CurveCuts out;
+  out.gaps = std::move(gaps);
+  std::vector<Part> level, next, done;
+  std::vector<Jet> jets;
+  const auto enclose = [&](LineProgram& line, std::span<const Part> parts) {
+    const std::size_t n = parts.size();
+    from.resize(n), to.resize(n), jets.resize(2 * n);
+    for (std::size_t i = 0; i < n; ++i) {
+      const double beside = (parts[i].b - parts[i].a) * kBeside;
+      from[i] = parts[i].a + (parts[i].corner_a ? beside : 0), to[i] = parts[i].b - (parts[i].corner_b ? beside : 0);
+    }
+    line.jets(from, to, jets.data());
+  };
+  const auto steps_of = [&](const Part& p, std::size_t i, std::size_t n) {
+    const Jet &x = jets[i], &y = jets[n + i];
+    const double h = to[i] - from[i];
+    Steps s = fewest_steps(x, y, h, tolerance, p.corner_a || p.corner_b);
+    // Where no slope is known, at a corner or a root's end, the box that holds the curve holds the chord as well; and where
+    // neither slope changes its sign, the curve stays in the box of its ends, whose diagonal is the chord.
+    const auto monotone = [](const Interval& d) { return !d.empty() && !d.may_be_nan && (d.lo >= 0 || d.hi <= 0); };
+    const auto across = [](const Interval& v) { return v.empty() || v.may_jump || v.may_be_nan ? std::numeric_limits<double>::infinity() : v.hi - v.lo; };
+    const double wide = across(x.e.v), high = across(y.e.v);
+    if (s.count > 1 && (std::hypot(wide, high) <= tolerance ||
+                        (monotone(x.e.d) && monotone(y.e.d) && std::min(wide, high) <= tolerance && std::isfinite(wide + high))))
+      s = {1, false};
+    return s;
+  };
+  const auto cut = [&](const Part& p) {
+    const std::span<const double> in = corners_between(corners, p.a, p.b);
+    const std::size_t m = in.size(), k = m == 0 ? kCubicSplit : std::min<std::size_t>(m + 1, kCubicParts);
+    double a = p.a;
+    bool corner = p.corner_a;
+    for (std::size_t j = 1; j < k; ++j) {
+      const double b = m == 0 ? lerp(p.a, p.b, std::uint32_t(j), kCubicSplit) : in[m < kCubicParts ? j - 1 : j * m / k];
+      if (!(a < b && b < p.b)) return false;  // two doubles too close to hold it
+      next.push_back({a, b, corner, m > 0, {}});
+      a = b, corner = m > 0;
+    }
+    next.push_back({a, p.b, corner, p.corner_b, {}});
+    return true;
+  };
+  std::size_t asked = 0;
+  for (std::size_t k = 0; k < pieces.size(); ++k) {
+    const PlotPiece& piece = pieces[descending ? pieces.size() - 1 - k : k];
+    if (!(piece.t0 < piece.t1)) {
+      if (cuts.empty()) continue;
+      out.t.insert(out.t.end(), 2, piece.t0);
+      out.reached.insert(out.reached.end(), {CurveCuts::Reached::Starts, CurveCuts::Reached::Chord});
+      continue;
+    }
+    const double beside = (piece.t1 - piece.t0) * kBeside;
+    done.clear(), next.clear();
+    if (!cut({piece.t0, piece.t1, corner_by(corners, piece.t0, beside), corner_by(corners, piece.t1, beside), {}})) return std::nullopt;
+    while (!next.empty()) {
+      std::swap(level, next);
+      next.clear();
+      const std::size_t n = level.size();
+      if ((asked += n) > kCellSegments) return std::nullopt;
+      enclose(*all, level);
+      for (std::size_t i = 0; i < n; ++i) {
+        level[i].steps = steps_of(level[i], i, n);
+        // Steps between two doubles too close to hold them are not steps.
+        const Part& p = level[i];
+        if (p.steps.count > 1 && p.b - p.a <= 0x1p-40 * std::max(std::abs(p.a), std::abs(p.b))) return std::nullopt;
+        if (p.steps.count <= kCubicParts) done.push_back(p);
+        else if (!cut(p)) return std::nullopt;
+      }
+    }
+    std::sort(done.begin(), done.end(), [](const Part& a, const Part& b) { return a.a < b.a; });
+    // What the box costs: the steps that one value in it needs of the same segments.
+    double here = 0, alone = 0;
+    for (const Part& p : done) here += p.steps.count;
+    if (!one) one = LineProgram::make(program, 0, middle, t0, t1);
+    enclose(*one, done);
+    for (std::size_t i = 0; i < done.size(); ++i) alone += std::min(done[i].steps.count, steps_of(done[i], i, done.size()).count);
+    if (here > kCellVertices * alone + kCubicParts) return std::nullopt;
+    if (descending) std::reverse(done.begin(), done.end());
+    out.t.push_back(descending ? piece.t1 : piece.t0);
+    out.reached.push_back(CurveCuts::Reached::Starts);
+    for (const Part& p : done) {
+      const double a = descending ? p.b : p.a, b = descending ? p.a : p.b;
+      const std::uint32_t count = std::uint32_t(p.steps.count);
+      for (std::uint32_t j = 1; j <= count; ++j) out.t.push_back(j == count ? b : lerp(a, b, j, count));
+      out.reached.insert(out.reached.end(), count, p.steps.curved ? CurveCuts::Reached::Cubic : CurveCuts::Reached::Chord);
+    }
+  }
+  return out;
+}
+
+std::optional<EvaluatedPath> draw_cuts(const Program& program, double t0, double t1, const CurveCuts& at,
+                                       std::span<const double> reads, std::vector<double>* params) {
+  EvaluatedPath out;
+  const std::size_t n = at.t.size();
+  std::vector<double> xy(4 * n);
+  Curve curve(program, t0, t1, 0, reads);
+  if (const std::size_t m = at.gaps.size()) {
+    std::vector<double> lo, hi;
+    for (const auto& gap : at.gaps) lo.push_back(gap[0]), hi.push_back(gap[1]);
+    std::vector<IntervalDual> over(2 * m);
+    curve.enclose(lo, hi, over.data());
+    for (std::size_t i = 0; i < m; ++i) {
+      Mark here;
+      mark(over[i].v, here), mark(over[m + i].v, here);
+      if (!here.marked && !here.undefined) return std::nullopt;
+    }
+  }
+  curve.knots(at.t, xy.data());
+  VertexWriter put(out, params);
+  const auto wild = [&](std::size_t i, std::size_t k) { return !std::isfinite(xy[k * n + i] + xy[(k + 1) * n + i]); };
+  for (std::size_t i = 0; i < n; ++i) {
+    const bool curved = at.reached[i] == CurveCuts::Reached::Cubic;
+    if (wild(i, 0) || (curved && (wild(i, 2) || wild(i - 1, 2)))) return std::nullopt;
+    if (at.reached[i] == CurveCuts::Reached::Starts) put.lift();
+    put({at.t[i], {xy[i], xy[n + i]}, {xy[2 * n + i], xy[3 * n + i]}}, curved);
+  }
   return out;
 }
 

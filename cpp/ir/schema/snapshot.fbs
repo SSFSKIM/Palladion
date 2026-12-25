@@ -148,6 +148,7 @@ table SentAround {
   reach:float (id: 1);
   values:[float] (id: 2);   // for each distinct value, by place: four numbers for red, four for green, four for blue
   steps:[ushort] (id: 3);
+  near:float = 1.2 (id: 4);  // what stands nearer to a surface than this keeps some of it off, above 0; the same in all of a scene's frames
 }
 
 /// A Tier-1 mesh resource (MeshData).

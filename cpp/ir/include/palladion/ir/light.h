@@ -135,7 +135,7 @@ struct Within {
 /// What a scene's surfaces send on at a frame.
 struct SentAround {
   std::vector<std::array<float, 3>> places;  // view-relative; none: nothing is known of it
-  float reach = 1;
+  float reach = 1, near = 1.2f;
   Within<SentValue> light;
 };
 

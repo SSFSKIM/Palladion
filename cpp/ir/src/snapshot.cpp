@@ -457,6 +457,7 @@ struct Checker {
       else if (all % each) fail(sent(".values"), "not twelve numbers for each place of a value");
       else {
         if (!(s->reach() > 0) || !std::isfinite(s->reach())) fail(sent(".reach"), "not finite and above 0");
+        if (!(s->near() > 0) || !std::isfinite(s->near())) fail(sent(".near"), "not finite and above 0");
         for (const S::Vec3f* p : *s->places())
           if (!std::isfinite(p->x()) || !std::isfinite(p->y()) || !std::isfinite(p->z())) return fail(sent(".places"), "a place that is not finite");
         Within<SentValue> w;
@@ -584,7 +585,7 @@ std::unique_ptr<S::SkyLightT> even_sky(const std::array<float, 3>& radiance) {
 std::unique_ptr<S::SentAroundT> sent_table(const SentAround& s) {
   auto out = std::make_unique<S::SentAroundT>();
   for (const auto& p : s.places) out->places.push_back(S::Vec3f(p[0], p[1], p[2]));
-  out->reach = s.reach, out->steps = s.light.steps;
+  out->reach = s.reach, out->near = s.near, out->steps = s.light.steps;
   for (const SentValue& v : s.light.values)
     for (std::size_t k = 0; k < s.places.size(); ++k)
       for (const auto& four : v.at[k]) out->values.insert(out->values.end(), four.begin(), four.end());

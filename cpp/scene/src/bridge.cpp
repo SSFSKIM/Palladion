@@ -283,7 +283,7 @@ class Reader {
     ir::SentAround r;
     if (s.places())
       for (const S::Vec3f* p : *s.places()) r.places.push_back(vec(*p));
-    r.reach = s.reach(), r.light.values.clear();
+    r.reach = s.reach(), r.near = s.near(), r.light.values.clear();
     const std::size_t each = 12 * r.places.size(), n = s.values() ? s.values()->size() : 0;
     if (!each || r.places.size() > ir::kMostSentPlaces || n % each) return fail("tier1.sent.values: not twelve for each place of a value"), std::nullopt;
     for (std::size_t from = 0; from < n; from += each) {
