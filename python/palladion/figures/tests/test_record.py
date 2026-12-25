@@ -23,7 +23,7 @@ def test_the_program_gives_what_the_plain_form_gives(act):
     R = record.Recording(F, first, lambda told: F.rig(F.said(told, 1), 1), list(K.meshes), ("head",))
     fields, ((name, count, waits),) = R.fields()
     told = [fields["inputs"][i] for i in waits]
-    assert (name, count) == ("head", 10)
+    assert (name, count) == ("head", 13)
     assert any("head" in n for n in told) and not any("jawOpen" in n for n in told)  # a jaw moves no bone of the head's
     P = R.program
     out, S = P.run({repr(k): v for k, v in values.items() if repr(k) in P.inputs}, len(t)), act.state(t)
@@ -31,7 +31,15 @@ def test_the_program_gives_what_the_plain_form_gives(act):
         plain = K.palette(m, S)[:, :, :3].swapaxes(2, 3).reshape(len(t), -1)
         assert np.allclose(np.concatenate([out[n, "joint", j] for j in range(len(m.joints))], 1), plain, atol=1e-9)
         assert np.allclose(out[n, "numbers"], np.stack(K.key_values(m, S), 1), atol=1e-9)
-    assert np.allclose(out["bone", "head"][:, :3], S.matrix("head")[:, :3, 3], atol=1e-9)
+    assert np.allclose(out["bone", "head"][:, :3], S.matrix("head")[:, :3, 3], atol=1e-9) and not R.leans
+
+
+def test_what_leans_is_said_as_a_node_has_it():
+    M = np.random.default_rng(5).normal(size=(40, 3, 3))
+    R, s, k = record._upright(M)
+    K = np.repeat(np.eye(3)[None], 40, 0)
+    K[:, 0, 1], K[:, 0, 2], K[:, 1, 2] = k.T
+    assert np.allclose(R @ K @ (np.eye(3) * s[:, None]), M) and np.allclose(np.linalg.det(R), 1)
 
 
 def test_an_act_is_the_same_as_expressions(act):

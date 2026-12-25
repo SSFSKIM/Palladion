@@ -29,7 +29,7 @@ from palladion.three_d.images import ImagePaint
 from . import record
 from .figure import OVERLAP, WITHIN, Gazes, breathes, darting, darts, sways, went
 from .figure import Figure as Plain
-from .words import Goal
+from .words import Follows, Goal
 
 
 def _kept(what: str, by: tuple, make):
@@ -187,20 +187,26 @@ class Figure(Posable, SpaceHandle):
         it lies there in the figure's own directions as it stands: x to its left, -y forward, z up."""
         if not isinstance(name, str):
             return super().__getitem__(name)
-        it = self._itself
-        got = it._parts.get(name)
+        return self._itself._part(name)
+
+    def _part(self, name: str, still: bool = False) -> Part:
+        """`still`: where the part is but for the turn of the head after what is looked at, for two who look at each other."""
+        it, called = self, name + ", still" * still
+        got = it._parts.get(called)
         if got is None:
             it._goes_with(name)
-            at, k = [], 10 * len(it._parts)
-            for i in range(10):
-                at.append(read(ReadTarget(it.rig, "rig_number", P.Translation, k + i, False)))
-            node = Group(key="at " + name)
-            node.translation, node.rotation, node.scale = tuple(at[:3]), (at[4], at[5], at[6], at[3]), tuple(at[7:])
+            at = it._reads(len(it._parts))
+            node = Group(key="at " + called)
+            node.translation, node.rotation, node.scale = tuple(at[:3]), (at[4], at[5], at[6], at[3]), tuple(at[7:10])
             it.node.add(node)
-            got = it._parts[name] = Part(node)
+            got = it._parts[called] = Part(node, name)
             got._parents[id(it)] = weakref.ref(it)
             it._unsettled = True
         return got
+
+    def _reads(self, part: int) -> list:
+        """What the rig says of a part, by its number: its place, turn (w first), size and how far it leans (`record.Recording`)."""
+        return [read(ReadTarget(self.rig, "rig_number", P.Translation, 13 * part + i, False)) for i in range(13)]
 
     def _goes_with(self, name: str) -> tuple:
         """The bone that a part's name means, and from it to a frame that stands there as the figure does at rest."""
@@ -285,10 +291,7 @@ class Figure(Posable, SpaceHandle):
         gazes = Gazes(seen if seen and seen[0][0] <= 0 else [(0.0, (first, share, True)), *seen])
         t = np.array([max(s, 0.0) for s, _ in gazes.looks])
         values = {w: np.broadcast_to(v, t.shape) for w, v in start.items() if w[0] != "gaze"} | {w: way(t) for w, way in ways.items()}
-        goals = dict.fromkeys([*(g for _, (g, _, _) in gazes.looks), *_goals(values)])
-        points = {g: self._place_now(g) for g in goals if g is not None and not isinstance(g.at, str)}
-        over = {g: Goal(_Numbered()) for g in points}
-        values = {_with(w, over): v for w, v in values.items()} | {("place", (over[g], i)): np.full(t.shape, p[i]) for g, p in points.items() for i in range(3)}
+        values, over = self._numbered(values, [g for _, (g, _, _) in gazes.looks])
         Gazes.measured(swap := Gazes([(s, (over.get(g, g), h, b)) for s, (g, h, b) in gazes.looks]), F, values)
         gazes.timed = swap.timed
         shown = [w for w in gazes.values(t) if w != _LIDS and w[1][1] is not None] if seen else []
@@ -298,23 +301,51 @@ class Figure(Posable, SpaceHandle):
     def _value_of(self, way, t):
         return way(t) if isinstance(way, _Looking) else went(way, t)
 
-    def _place_now(self, goal: Goal) -> np.ndarray:
-        """A goal in the figure's own coordinates, at this line of the script."""
+    def _numbered(self, values: dict, more=()) -> tuple:
+        """Values with the goals that lie in the scene, those of `more` too, at the places where they are at this line of the script, for the plain
+        form; and what stands for each."""
+        goals = [g for g in dict.fromkeys([*more, *_goals(values)]) if g is not None and not isinstance(g.at, str)]
+        over = {g: Goal(_Numbered()) for g in goals}
+        values = {_with(w, over): v for w, v in values.items()}
+        if goals:
+            A, b = self._stands_at()
+            values |= {("place", (over[g], i)): x for g in goals for i, x in enumerate(np.linalg.solve(A, np.asarray(goal_now(g), float) - b))}
+        return values, over
+
+    def _stands_at(self) -> tuple:
+        """Its size and turn, and its place in the scene, at this line of the script."""
         from palladion.mobject.frame import Frame
         from palladion.mobject.membership import _PROBE, _affine, scene_affine
 
-        p = now(goal.at(X.time()) if callable(goal.at) else goal.at, "a place")
         state = _script()
         (a, off), = Frame((self if state is None else state.state(self)).node).map_groups([(_PROBE.copy(), NONE3)])
         A, b = (np.asarray(v, float) for v in _affine(a, off))
         if (above := scene_affine(self)) is not None:
             M, t = (np.asarray(v, float) for v in above)
             A, b = M @ A, M @ b + t
-        return np.linalg.solve(A, p - b)
+        return A, b
+
+    def _part_now(self, name: str) -> np.ndarray:
+        """Where a part of it is at this line of the script, unrest and breath apart."""
+        values, _ = self._numbered(dict(self._starts([])))
+        bone, M = self._goes_with(name)
+        A, b = self._stands_at()
+        return A @ (self.plain.rig(self.plain.said(values, 1), 1).matrix(bone) @ M)[0, :3, 3] + b
+
+    def _looks_back(self, at) -> bool:
+        """Whether what a goal is on goes, through what others look at or reach for, by where this figure's head is turned."""
+        seen, stack = set(), [at]
+        while stack:
+            of = stack.pop()
+            if isinstance(of, Follows) and isinstance(of.of, Part) and id(f := of.of.figure) not in seen:
+                seen.add(id(f))
+                stack += [g.at for g in _goals(f._said)]
+        return id(self) in seen
 
     def _place(self, goal: Goal, t) -> tuple:
-        """The same at every moment."""
-        p = goal.at(t) if callable(goal.at) else goal.at
+        """A goal in the figure's own coordinates at every moment."""
+        at = goal.at
+        p = at.of.figure._part(at.of.name, True)._stays() if isinstance(at, Follows) and isinstance(at.of, Part) and self._looks_back(at) else at(t) if callable(at) else at
         m = [self._itself.node.read_world(i) for i in (0, 1, 2, 4, 5, 6, 8, 9, 10, 12, 13, 14)]
         x, y, z, at = m[:3], m[3:6], m[6:9], m[9:]
         cross = lambda a, b: (a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0])  # noqa: E731
@@ -352,15 +383,18 @@ class Figure(Posable, SpaceHandle):
         inputs = {_with(c, over): X.lift(v) for c, v in told.items()} | {("place", (over[g], i)): X.lift(v) for g, p in goals.items() for i, v in enumerate(p)}
         called = {c: _called(c, names) for c in inputs}
         order = sorted(inputs, key=called.get)
-        parts = {n: self._goes_with(n) for n in self._parts}
+        parts = {n: (*self._goes_with(p.name), n != p.name) for n, p in self._parts.items()}
 
         def make():
             at_rest = {c: self._at_rest(c) if c[0] != "place" else 0.0 for c in order}
-            R = record.Recording(F, {called[c]: at_rest[c] for c in order}, lambda k: F.rig(F.said({c: k[called[c]] for c in order}, 1), 1), self.meshes, parts)
+            R = record.Recording(F, {called[c]: at_rest[c] for c in order}, lambda k: F.rig(F.said({c: k[called[c]] for c in order}, 1), 1), self.meshes, parts, lambda k: F.rig(F.said({c: k[called[c]] for c in order}, 1, looks=False), 1))
             fields, readings = R.fields()
-            return record.program_bytes(fields), fields["inputs"], readings
+            return record.program_bytes(fields), fields["inputs"], readings, R.leans
 
-        program, asks, readings = _kept("program", (_file(F.file), [called[c] for c in order], self.meshes, [(n, b, M.tolist()) for n, (b, M) in parts.items()]), make)
+        program, asks, readings, leans = _kept("program", (_file(F.file), [called[c] for c in order], self.meshes, [(n, b, M.tolist(), still) for n, (b, M, still) in parts.items()]), make)
+        for i, (n, part) in enumerate(self._parts.items()):
+            if n in leans:
+                part.node.skew = tuple(self._reads(i)[10:])
         by = {repr(called[c]): v for c, v in inputs.items()}
         self.rig.program = program
         self.rig.values = {i: by[n] for i, n in enumerate(asks)}
@@ -369,6 +403,32 @@ class Figure(Posable, SpaceHandle):
 
 class Part(Owner):
     """What goes with a part of a figure; what is added to it lies there and goes with it."""
+
+    def __init__(self, node, name: str):
+        self.name = name
+        super().__init__(node)
+
+    @property
+    def figure(self) -> Figure:
+        return next(f for p in self._parents.values() if isinstance(f := p(), Figure))
+
+    def __repr__(self) -> str:
+        return f"<{self.figure!r}[{self.name!r}]>"
+
+    def get_center(self):
+        """Where it is at this line of the script."""
+        return self.figure._itself._part_now(self.name)
+
+    def _stays(self) -> tuple:
+        """And at every moment, for who goes on being on it (`words.Follows`)."""
+        return tuple(self.node.read_world(i) for i in (12, 13, 14))
+
+
+def goal_now(goal: Goal):
+    """Where a goal in the scene is at this line of the script."""
+    if isinstance(goal.at, Follows):
+        return goal.at.now()
+    return now(goal.at(X.time()), "a place") if callable(goal.at) else goal.at
 
 
 def _moves(value: ValueTracker) -> bool:

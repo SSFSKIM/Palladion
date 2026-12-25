@@ -80,13 +80,23 @@ class Follows:
 
     def __init__(self, of):
         self.of = getattr(of, "_real", of) if hasattr(of, "get_center") else tuple(of)
+        if hasattr(self.of, "_stays"):
+            self.of.figure._part(self.of.name, True)  # at hand should the two look at each other
 
     def __call__(self, t):
         from palladion import expr as X
+
+        if not isinstance(t, X.Expr):
+            return self.now()
+        if hasattr(self.of, "_stays"):
+            return self.of._stays()
+        return tuple(self.of.live.get_center())[:3] if hasattr(self.of, "get_center") else self.of
+
+    def now(self):
+        """Where it is at this line of the script."""
         from palladion.rig.reads import now
 
-        live = tuple(self.of.live.get_center())[:3] if hasattr(self.of, "get_center") else self.of
-        return live if isinstance(t, X.Expr) else now(live, "a place")
+        return now(tuple(self.of.get_center())[:3] if hasattr(self.of, "get_center") else self.of, "a place")
 
     def __eq__(self, other):
         return isinstance(other, Follows) and (self.of is other.of or isinstance(self.of, tuple) and isinstance(other.of, tuple) and len(self.of) == len(other.of) and all(a is b for a, b in zip(self.of, other.of)))

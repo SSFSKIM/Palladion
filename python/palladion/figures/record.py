@@ -176,11 +176,23 @@ def _flat(M):
     return _numbers(M[:, :3].swapaxes(1, 2) if not isinstance(M, V) else V(M.a[:, :3].swapaxes(1, 2)))
 
 
+def _upright(M):
+    """A map as a node has it (package.fbs Skew): a turn, the size along each axis, the third below 0 where it is mirrored, and how far that leans."""
+    x, y, z = M[:, :, 0], M[:, :, 1], M[:, :, 2]
+    a = T.unit(x)
+    lean = (a * y).sum(1, keepdims=True)
+    b = T.unit(y - a * lean)
+    c = np.cross(a, b)
+    size = np.concatenate([(a * x).sum(1, keepdims=True), (b * y).sum(1, keepdims=True), (c * z).sum(1, keepdims=True)], 1)
+    skew = np.concatenate([lean / size[:, 1:2], (a * z).sum(1, keepdims=True) / size[:, 2:3], (b * z).sum(1, keepdims=True) / size[:, 2:3]], 1)
+    return np.stack([a, b, c], -1), size, skew
+
+
 class Recording:
     """The program of a figure for some scene. `inputs`: names and values at rest of what a scene tells; `make(told)` gives the rig's state for
-    them; `meshes`: which are drawn; `bones`: those whose places something reads, by name, or `{name: (bone, a 4 x 4)}` for a frame that goes with one."""
+    them; `meshes`: which are drawn; `bones`: those whose places something reads, by name, or `{name: (bone, a 4 x 4, whether as it is in `still`)}` for a frame that goes with one."""
 
-    def __init__(self, figure, inputs, make, meshes, bones=()):
+    def __init__(self, figure, inputs, make, meshes, bones=(), still=None):
         K = figure.file.skins
         with Tape() as tape:
             told = {k: tape.input(repr(k), v) for k, v in inputs.items()}
@@ -205,13 +217,24 @@ class Recording:
                 o = numpy.empty((1, len(numbers)), object)
                 o[0] = [x if type(x) is int else float(x) for x in numbers]
                 tape.output((name, "numbers"), V(o))
+            other = still(told) if isinstance(bones, dict) and any(b[2] for b in bones.values()) else None
             for b in bones:
-                of, at = bones[b] if isinstance(bones, dict) else (b, None)
-                M = S.matrix(of) if at is None else S.matrix(of) @ at
-                _, R, size = T.split(M)
-                tape.output(("bone", b), np.concatenate([M[:, :3, 3], T.to_quat(R), size], 1))
+                of, at, apart = bones[b] if isinstance(bones, dict) else (b, None, False)
+                M = (other if apart else S).matrix(of)
+                M = M if at is None else M @ at
+                R, size, skew = _upright(M[:, :3, :3])
+                tape.output(("bone", b), np.concatenate([M[:, :3, 3], T.to_quat(R), size, skew], 1))
         self.program, self.meshes, self.bones = tape.program(), list(meshes), list(bones)
+        self.leans = self._leaning()
         self.joints = {n: len(K.meshes[n].joints) + bool(K.meshes[n].loose.any()) for n in meshes}
+
+    def _leaning(self) -> list:
+        """The bones that lean for any of some sets of what may be told; what never does is a plain place, turn and size."""
+        if not self.bones:
+            return []
+        rng, n = numpy.random.default_rng(3), 12
+        out = self.program.run({k: rng.uniform(-.2, 1, n) for k in self.program.inputs}, n)
+        return [b for b in self.bones if numpy.abs(out["bone", b][:, 10:]).max() > 1e-7]
 
     def _places(self, name):
         """Where an output's numbers lie; those that are known get a place of their own."""
