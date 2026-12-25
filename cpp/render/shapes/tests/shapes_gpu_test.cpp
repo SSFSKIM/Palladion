@@ -6,9 +6,11 @@
 #include <bit>
 #include <cmath>
 #include <functional>
+#include <optional>
 #include <random>
 
 #include "block_build.h"
+#include "palladion/eval/skin.h"
 #include "palladion/gpu/testkit.h"
 #include "palladion/graph/graph.h"
 #include "palladion/graph/instance.h"
@@ -65,6 +67,7 @@ void register_reader(graph::Registry& r) {
 struct Asked {
   scene::Shape shape;
   U value = kNoValue;
+  std::optional<scene::Shape> plain;  // of one that a rig bends: the same by samples of where the processor has its points
 };
 struct Stand {
   Blobs blobs;
@@ -209,7 +212,8 @@ class ShapesOnTheGpu : public ::testing::Test {
         for (std::size_t k = 0; k < a.shape.at.size(); ++k) {
           SCOPED_TRACE("shape " + std::to_string(m.draw) + ", step " + std::to_string(k));
           const auto given = normals ? normals(m.draw, k) : std::vector<P3>();
-          const auto want = posed(mesh(m.draw), a.shape, a.shape.at[k], stand.blobs, a.value, normals ? &given : nullptr);
+          const scene::Shape& by = a.plain ? *a.plain : a.shape;
+          const auto want = posed(mesh(m.draw), by, by.at[k], stand.blobs, a.value, normals ? &given : nullptr);
           double place = 0, normal = 0, value = 0;
           const auto word = [&](std::size_t at) { return double(std::bit_cast<float>(got[g][(m.offset + m.layout.vertices_at(U(k))) / 4 + at])); };
           const auto worse = [](double& worst, double by) { worst = by <= worst ? worst : by; };  // of a NaN too
@@ -320,6 +324,74 @@ TEST_F(ShapesOnTheGpu, VerticesShareANormalWhereTheMeshSays) {
   const auto got = run(s, shown);
   ASSERT_EQ(got.size(), 1u);
   EXPECT_NEAR(std::bit_cast<float>(got[0][5]), -1, 1e-6);  // the first side's own, straight down
+}
+
+// What a rig bends: its points where the last joints left them, or as shares of a cage's. Either way as the processor has them, at a step
+// of its own and between two, and what is drawn in two slots is worked out from one pose.
+TEST_F(ShapesOnTheGpu, WhatARigBends) {
+  const U n = 14, joints = 5;
+  const Mesh m = grid(n, n);
+  std::mt19937 rng(11);
+  std::uniform_real_distribution<float> u(-1, 1);
+  Stand s;
+  for (const bool shared : {false, true}) {
+    schema::SkinDataT skin;
+    const U cage = shared ? 60 : m.points;
+    for (U i = 0; i < 3 * cage; ++i) skin.rest.push_back(.2f * u(rng) + (i % 3 == 0 ? float(i / 3 % (n + 1)) / n : i % 3 == 1 ? float(i / 3 / (n + 1)) / n : 0));
+    skin.boxes.assign(6 * joints, 0);
+    auto bends = std::make_unique<schema::SkinStageT>();
+    bends->joints = std::make_unique<schema::SkinJointsT>();
+    bends->joints->begins = {0};
+    for (U i = 0; i < cage; ++i) {
+      const float w = .5f + .5f * u(rng);
+      bends->joints->pulls.push_back(schema::SkinPull(i % joints, w)), bends->joints->pulls.push_back(schema::SkinPull((i * 7 + 1) % joints, 1 - w));
+      bends->joints->begins.push_back(U(bends->joints->pulls.size()));
+    }
+    skin.stages.push_back(std::move(bends));
+    if (shared) {
+      auto last = std::make_unique<schema::SkinStageT>();
+      last->shares = std::make_unique<schema::SkinSharesT>();
+      last->shares->begins = {0};
+      for (U i = 0; i < m.points; ++i) {
+        float left = 1;
+        for (U k = 0, all = i % 9; k < all; ++k) {  // from one to nine
+          last->shares->of.push_back((i * 5 + 11 * k) % cage), last->shares->share.push_back(.3f * u(rng));
+          left -= last->shares->share.back();
+        }
+        last->shares->of.push_back(i % cage), last->shares->share.push_back(left);
+        last->shares->begins.push_back(U(last->shares->of.size()));
+      }
+      skin.stages.push_back(std::move(last));
+    }
+    flatbuffers::FlatBufferBuilder fbb;
+    fbb.Finish(schema::SkinData::Pack(fbb, &skin));
+    const std::vector<std::uint8_t> bytes(fbb.GetBufferPointer(), fbb.GetBufferPointer() + fbb.GetSize());
+
+    scene::Shape b;
+    const auto faces = m.bytes();
+    b.mesh = ir::blake3(faces), s.resources[b.mesh] = faces;
+    b.skin = ir::blake3(bytes), s.resources[b.skin] = bytes;
+    b.points = m.points, b.vertices = m.vertex_count(), b.triangles = U(m.indices.size() / 3), b.step = 1;
+    b.at = {{0, 0, 0}, {0, 1, .3f}, {1, 1, 0}}, b.middle = b.at[0];
+    for (int k = 0; k < 2; ++k) {
+      std::vector<float> bent;
+      for (U j = 0; j < joints; ++j)
+        for (int i = 0; i < 12; ++i) bent.push_back((i < 9 && i % 4 == 0 ? 1.f : 0.f) + .3f * u(rng));
+      b.bent.push_back(std::make_shared<const std::vector<float>>(std::move(bent)));
+    }
+    std::vector<Sample> plain;
+    for (const auto& at : b.at) {
+      std::vector<float> bent = *b.bent[at.from], points;
+      for (std::size_t i = 0; i < bent.size(); ++i) bent[i] += ((*b.bent[at.to])[i] - bent[i]) * at.share;
+      eval::pose_skin(*flatbuffers::GetRoot<schema::SkinData>(bytes.data()), bent, points);
+      Sample& k = plain.emplace_back();
+      k.place_form = ir::PlaceForm::Floats;
+      for (U i = 0; i < m.points; ++i) k.places.push_back({points[3 * i], points[3 * i + 1], points[3 * i + 2]});
+    }
+    s.all.push_back({b, kNoValue, s.shape(m, plain, {{0, 0, 0}, {1, 1, 0}, {2, 2, 0}}, false)});
+  }
+  check(s, [&](std::size_t) -> const Mesh& { return m; }, {2e-6, 2e-3, 1e-6});
+  check(s, [&](std::size_t) -> const Mesh& { return m; }, {2e-6, 2e-3, 1e-6}, 20'000);
 }
 
 // What has no side at all still has a normal of length one, and triangles whose sides cancel out take the largest one's.
