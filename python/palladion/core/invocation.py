@@ -94,7 +94,7 @@ def script_frames() -> tuple:
     """The calls of the script's own functions that this one is in, the innermost first, where the command line names one of
     the script's things (`--measure-exposure`, runner/exposure.py): each keeps its variables, also once it has returned.
     None on any other command line, whose script's objects are let go of as ever."""
-    if not any(a.startswith("--measure-exposure=") for a in sys.argv[1:]):
+    if not any(a.partition("=")[0] == "--measure-exposure" for a in sys.argv[1:]):
         return ()
     out, frame = [], sys._getframe(1)
     while frame is not None:

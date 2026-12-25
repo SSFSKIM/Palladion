@@ -435,3 +435,122 @@ def test_a_way_through_what_it_looks_at_is_refused():
     s.play(s.camera.animate.set(at=(0, 0, 0)))
     with pytest.raises(DiagnosticError, match="Stop before it"):
         s.to_wire()
+
+
+# -- a statement by what the camera has now ---------------------------------------------------------------------------
+@pytest.mark.parametrize("when", ["before", "after", "animated", "joined"])
+@pytest.mark.parametrize("said, eye, at", [
+    (lambda c: dict(at=c.at + np.array([0, 0, 3])), (0, -10, 5), (0, 0, 0)),
+    (lambda c: dict(look_at=c.look_at + (0, 0, 3)), (0, -10, 2), (0, 0, 3)),
+    (lambda c: dict(look_at=c.at + (3, 4, 0)), (0, -10, 2), (3, -6, 2)),
+    (lambda c: dict(distance=c.distance / 2), (0, -5, 1), (0, 0, 0)),
+    (lambda c: dict(azimuth=c.azimuth + math.pi / 2), (10, 0, 2), (0, 0, 0)),
+])
+@pytest.mark.parametrize("placed", [True, False])
+def test_a_thing_may_be_said_by_what_the_camera_has(poses, when, said, eye, at, placed):
+    far = math.sqrt(104)
+    c = dict(at=(0, -10, 2)) if placed else dict(distance=far, azimuth=-math.pi / 2, elevation=math.asin(2 / far))
+    s = scene(**c)
+    c = s.camera
+    if when == "before":
+        c.set(**said(c))
+    s.wait(.5)
+    if when == "after":
+        c.set(**said(c))
+    if when == "animated":
+        s.play(c.animate.set(**said(c)))
+    if when == "joined":  # and beside another
+        s.play(c.animate(run_time=.5).set(fov=.5), c.animate(run_time=1).set(**said(c)))
+    s.wait(1.1)
+    if when != "before":
+        assert poses(s, 4)[0][0] == pytest.approx((0, -10, 2), abs=1e-4)
+    if not placed and "at" not in said(c):  # without a place said, it goes with what it looks at
+        eye = np.add(eye, at)
+    e, r = poses(s, 16)
+    if placed or "at" in said(c):
+        assert e[0] == pytest.approx(eye, abs=1e-4) and r[0] == pytest.approx(looking(eye, at), abs=1e-5)
+    else:
+        assert e[0] == pytest.approx(eye, abs=1e-4)
+
+
+def test_what_the_lens_and_the_film_have_may_be_said_by_what_they_have(frames):  # noqa: F811
+    s = P.Scene(fps=10)
+    s.add(P.Dot().at_distance(40))
+    c = s.camera
+    c.exposure, c.focus, c.aperture = 1, 20, .1
+    c.exposure, c.focus = c.exposure + 1, c.focus + 4
+    s.wait(.5)
+    s.play(c.animate.set(exposure=c.exposure - 3, focus=c.focus * 2, aperture=c.aperture * 2).travel(6))
+    s.play(c.animate.set(exposure=c.exposure - 3), c.animate(run_time=.5).set(exposure=5))  # the second ends sooner
+    c.focus = c.focus / 2
+    s.wait(.1)
+    assert s.to_wire()
+
+
+# -- several at once ----------------------------------------------------------------------------------------------------
+@pytest.mark.parametrize("order", [1, -1])
+def test_a_word_of_the_picture_beside_a_way_over_the_top_changes_no_turn(poses, order):
+    def film(*more):
+        s = scene(at=(0, -10, 3))
+        c = s.camera
+        s.play(*[c.animate(run_time=3).set(at=(.3, 10, 3)), *(c.animate(run_time=3).set(**m) for m in more)][::order])
+        s.wait(.1)
+        return poses(s, *range(31))[1]
+    alone = film()
+    for more in (dict(exposure=-1), dict(bloom=.5, exposure=-1)):
+        assert film(more) == pytest.approx(alone, abs=1e-5)
+
+
+def test_a_cut_goes_no_way(poses):
+    s = scene(at=(0, -10, 0))
+    s.wait(1)
+    s.camera.at = (0, 10, 0)
+    s.wait(1)
+    eye, turn = poses(s, 9, 10, 15)
+    assert eye == pytest.approx(np.array([[0, -10, 0], [0, 10, 0], [0, 10, 0]]), abs=1e-4)
+    assert turn[1] == pytest.approx(looking((0, 10, 0), (0, 0, 0)), abs=1e-5)
+
+
+def test_a_turn_by_data_from_a_camera_that_goes_on(poses):
+    s = scene(fps=20)
+    t = np.linspace(0, 4, 81)
+    s.camera.at = follow(np.stack([9 * np.cos(1.6 * t - 1.6), 9 * np.sin(1.6 * t - 1.6), 3 + 0 * t], 1), 4)
+    s.wait(.5)
+    s.play(s.camera.animate(run_time=3).set(turn=(0, 0, 0, 1)))
+    s.wait(.1)
+    eye, turn = poses(s, *range(72))
+    assert turned_by(turn).max() < 12
+    assert eye[40] == pytest.approx((9 * math.cos(1.6), 9 * math.sin(1.6), 3), abs=1e-3)
+
+
+def test_a_table_that_passes_overhead_is_left_without_a_spin(poses):
+    """It passes there while the camera is half-way to another place, and nowhere near being above."""
+    t = np.linspace(0, 4, 97)
+    s = scene(fps=24, at=follow(np.stack([-10 + 4 * t, .1 + 0 * t, 8 + 0 * t], 1), 4))
+    s.wait(1.5)
+    s.play(s.camera.animate(run_time=2).set(at=(0, -9, 3)))
+    s.wait(.1)
+    _, turn = poses(s, *range(85))
+    assert turned_by(turn).max() < 15
+
+
+def test_far_and_near_are_no_way_through_what_it_looks_at(poses):
+    s = scene(at=(0, -4000, 20))
+    s.play(s.camera.animate.set(at=(0, -3, 0)))
+    s.wait(.1)
+    assert poses(s, 10)[0][0] == pytest.approx((0, -3, 0), abs=1e-3)
+
+
+@pytest.mark.parametrize("order", [1, -1])
+@pytest.mark.parametrize("glance", [lambda a: a.set(look_at=(3, 0, 1)), lambda a: a.orbit(.4)])
+def test_a_glance_beside_a_travel_holds_in_either_order(poses, order, glance):
+    def film(order):
+        s = scene(fps=20, look_at=(0, 0, 1), distance=12, azimuth=-1.2, elevation=.3)
+        c = s.camera
+        travel = c.animate(run_time=3).travel(5)
+        s.play(*[travel, glance(c.animate(run_time=1)).at(travel.start + 1)][::order])
+        s.wait(.2)
+        return poses(s, *range(64))
+    (eye, turn), (first, as_first) = film(order), film(1)
+    assert eye == pytest.approx(first, abs=1e-4) and turn == pytest.approx(as_first, abs=1e-5)
+    assert turned_by(turn).max() < 4 and np.linalg.norm(np.diff(eye, axis=0), axis=1).max() < .8

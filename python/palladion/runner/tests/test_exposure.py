@@ -60,8 +60,9 @@ def night() -> P.Scene:
     return scene
 
 
-def test_a_variable_of_the_function_that_made_the_scene_is_named_too(monkeypatch) -> None:
-    monkeypatch.setattr("sys.argv", ["scene.py", "--at", "1", "--measure-exposure=moon"])
+@pytest.mark.parametrize("given", [["--measure-exposure=moon"], ["--measure-exposure", "moon"]])
+def test_a_variable_of_the_function_that_made_the_scene_is_named_too(monkeypatch, given) -> None:
+    monkeypatch.setattr("sys.argv", ["scene.py", "--at", "1", *given])
     things, wire = named(night())
     assert kinds(wire, things.nodes("moon")) == ["Circle"]
     monkeypatch.setattr("sys.argv", ["scene.py", "--at", "1"])

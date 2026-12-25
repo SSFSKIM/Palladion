@@ -134,10 +134,23 @@ class Course:
     def _step(self, s: Pose, m, own, running=(), ways=None, guess=False) -> Pose:
         """What the move `m`, `own` of it done, makes of `s`. `ways`: where it goes from and to, where `own` is a share.
         `guess`: a value that follows the time is let go of as it is when the script has `m` start."""
-        camera = self.camera
-        ends = {n: m._ends[t] for n, t in camera._values.items() if t in m._ends}
-        looks = [m._ends[t] for t in camera._target] if camera._target[0] in m._ends else None
-        keep = self._keeper(m) if ways is not None else (lambda v: self._guessed(v, m)) if guess else (lambda v: v)
+        camera, was = self.camera, s
+        keep = self._keeper(m, running) if ways is not None else (lambda v: self._guessed(v, m)) if guess else (lambda v: v)
+
+        def own_part(t):
+            """What the move is given of the camera itself: as it is when it starts."""
+            if t in camera._target:
+                return keep(was.target[camera._target.index(t)])
+            name = "lean" if t is camera._leans else next((n for n, x in camera._values.items() if x is t), None)
+            return t.value if name is None else keep(getattr(was, name))
+
+        def given(value):
+            return m._filled(value, own_part)
+
+        ends = {n: (given(end), by) for n, t in camera._values.items() if t in m._ends for end, by in [m._ends[t]]}
+        looks = [(given(end), by) for end, by in (m._ends[t] for t in camera._target)] if camera._target[0] in m._ends else None
+        to_place, to_turn = (v and tuple(map(given, v)) for v in (m._to_place, m._to_turn))
+        to_home, goes = None if m._to_home is None else given(m._to_home), m._by and tuple(map(given, m._by))
 
         def go(value, given, times=None):
             """`times`: of what goes with a distance that goes by ratio, the logarithm of that."""
@@ -151,7 +164,7 @@ class Course:
             return add(way, left)
 
         round_it, aim = any(n in ends for n in _ANGLES), False
-        if s.turned and m._to_turn is None and (looks or round_it or "roll" in ends):  # it is let go of
+        if s.turned and to_turn is None and (looks or round_it or "roll" in ends):  # it is let go of
             if any(k._to_turn is not None for k in running):
                 _refuse("camera: this goes on while another animation turns the camera by data (`turn=...`), which says which way it "
                         "looks and which way is up. Play them one after the other", m.site)
@@ -164,35 +177,35 @@ class Course:
             there = {n: keep(getattr(s, n)) for n in _ANGLES}
             s, aim = replace(s, place=None, lean=keep(s.lean), home=keep(s.home), **there), False
         n, back, before = s, s.back, s.azimuth
-        if s.place is None and (m._to_place is not None or m._to_turn is not None):
+        if s.place is None and (to_place is not None or to_turn is not None):
             before = _counted_from(s, s if ways is None else ways[0])
-        if m._by:
+        if goes:
             axes = camera_axes(s)
-            way = [mul(own, sum_of(m._by, axes, k)) for k in range(3)]
+            way = [mul(own, sum_of(goes, axes, k)) for k in range(3)]
             n = replace(n, target=tuple(map(add, n.target, way)), place=n.place and tuple(map(add, n.place, way)),
-                        came=add(n.came, mul(own, m._by[0])))
+                        came=add(n.came, mul(own, goes[0])))
         times = None
         if "distance" in ends:
             first = m._when_it_ends(s.distance, running) if running else s.distance
             times = L.nearing(first, ends["distance"][0])
-        elif m._to_place is not None:
-            to = tuple(map(L.sub, m._to_place, [end for end, _ in looks] if looks else s.target))
+        elif to_place is not None:
+            to = tuple(map(L.sub, to_place, [end for end, _ in looks] if looks else s.target))
             near, away = (L.ratio(X.sqrt, L.dot(v, v)) for v in (to, way_from(s)))
-            if not is_expr(near) and near < 1e-12 * max(1.0, *(abs(v) for v in map(fold, m._to_place) if not is_expr(v)), 0.0):
+            if not is_expr(near) and near < 1e-12 * max(1.0, *(abs(v) for v in map(fold, to_place) if not is_expr(v)), 0.0):
                 _refuse("camera.animate.set(at=...): this is the point that the camera looks at, and from there it can't. Stop before "
                         "it, or give `look_at` in the same animation", m.site)
             times = L.nearing(away, near)
         if looks:
             n = replace(n, target=tuple(go(t, end, times) for t, end in zip(s.target, looks)))
-            if s.place is None and m._to_place is None:
+            if s.place is None and to_place is None:
                 n = replace(n, came=L.sub(n.came, L.dot(tuple(map(L.sub, n.target, s.target)), back)))
-        if m._to_place is not None or m._to_turn is not None:
+        if to_place is not None or to_turn is not None:
             if s.place is None:
-                n = replace(n, place=s.stands, home=keep(s.azimuth) if m._to_home is None else m._to_home)
-            elif m._to_home is not None:
-                n = replace(n, home=m._to_home)
-        if m._to_place is not None:
-            n = replace(n, place=tuple(go(p, (end, False), times) for p, end in zip(n.place, m._to_place)))
+                n = replace(n, place=s.stands, home=keep(s.azimuth) if to_home is None else to_home)
+            elif to_home is not None:
+                n = replace(n, home=to_home)
+        if to_place is not None:
+            n = replace(n, place=tuple(go(p, (end, False), times) for p, end in zip(n.place, to_place)))
             by = tuple(map(L.sub, n.place, s.stands))
             n = replace(n, came=L.sub(n.came, L.dot(by, back)))
             if s.turned:
@@ -210,25 +223,27 @@ class Course:
         for name in ("fov", "roll"):
             if name in ends:
                 n = replace(n, **{name: go(getattr(n, name), ends[name])})
-        if m._to_turn is not None:
-            q = L.between_turns(L.quaternion(s.azimuth, s.elevation, add(s.roll, s.lean)), m._to_turn, own)
+        if to_turn is not None:
+            # From its turn as that is when this starts: between two that both go on, the shorter way may be another at any moment.
+            q = L.between_turns(L.quaternion(keep(s.azimuth), keep(s.elevation), keep(add(s.roll, s.lean))), to_turn, own)
             n = turned(replace(n, distance=keep(s.distance), azimuth=before), q)
-        elif n.place is not None and not n.turned and (looks or m._to_place is not None or aim):
+        elif n.place is not None and not n.turned and (looks or to_place is not None or aim):
             still = aimed(replace(n, place=s.stands, target=s.target), before)
+            others = [k for k in running if any(k._moves(t) for t in (*camera._target, *(camera._values[x] for x in _ANGLES)))]
             way = None
-            if m._to_place is not None and not running:  # as itself: of a near end what is left of two far places is nothing
+            if to_place is not None and not others:  # as itself: of a near end what is left of two far places is nothing
                 a, left = way_from(s), L.left_by_ratio(own, times)
                 way = tuple(add(q, mul(left, L.sub(p, q))) for p, q in zip(a, to))
             n, first = aimed(n, before, way), still.lean
             if ways is not None:
-                lean, up = self._leaning(m, own, running, ways, n)
-                n, first = replace(n, lean=lean), first if up is None else L.lean(up, still.azimuth, still.elevation)
+                n, first = self._leaning(m, own, others, ways, n, still)
             # What it leans by for another reason than where it stands.
             more = _rolled_from(s, replace(still, lean=first)) if s.mixed or s.place is None else L.wrapped(L.sub(s.lean, first))
+            more = more if others else keep(more)  # that of the way's first moment: where it began may go on, over the top too
             if is_expr(more) or more:
                 n = replace(n, lean=add(n.lean, mul(more, L.sub(1.0, own))))
         if ways is not None and n.place is not None:  # until it starts, what is the way before it
-            mixed = s.mixed or s.place is None or m._to_turn is not None
+            mixed = s.mixed or s.place is None or to_turn is not None
             n = replace(n, mixed=mixed)
             for name in ("lean", "azimuth", "elevation", "roll") if mixed else ("lean",):
                 was, now = getattr(s, name), getattr(n, name)
@@ -241,10 +256,12 @@ class Course:
         found = L.over_time([value], np.array([self.camera._when(m)[0]]), self.camera._animated()) if is_expr(value) else None
         return value if found is None else float(found[0, 0])
 
-    def _keeper(self, m):
-        """`keep(value)`: the value as it is when `m` starts, from then on."""
+    def _keeper(self, m, running=()):
+        """`keep(value)`: the value as it is when `m` starts, while `running` may go on, from then on."""
+        going = {id(k._shares["pose"].node) for k in running}
+
         def keep(value):
-            if not is_expr(value) or not is_expr(self._at_rest(value)):
+            if not is_expr(value) or not is_expr(self._at_rest(value, going)):
                 return value  # it moves no more by then
             kept = m._kept.get(id(value))
             if kept is None:
@@ -252,23 +269,28 @@ class Course:
             return kept[1].value
         return keep
 
-    def _at_rest(self, value):
-        """`value` with all moves so far done."""
+    def _at_rest(self, value, going=frozenset()):
+        """`value` with all moves so far done, but those whose shares are the nodes `going`."""
         def leaf(e):
-            return self._final.get(id(getattr(e.owner, "node", None))) if e.op == X.Op.Read else None
+            node = id(getattr(e.owner, "node", None)) if e.op == X.Op.Read else None
+            return None if node in going else self._final.get(node)
         return fold(X.replace_leaves([value], leaf)[0]) if is_expr(value) else value
 
     # -- near straight above ----------------------------------------------------------------------
-    def _leaning(self, m, own, running, ways, n: Pose):
-        """What is added to the roll on the way of `m` to `n`, as `place.over_the_top` has it where the way is known; and the
-        azimuth by which it begins, if that is not that of its place."""
+    def _leaning(self, m, own, running, ways, n: Pose, still: Pose) -> tuple:
+        """`n`, on the way of `m`, with what is added to its roll there, as `place.over_the_top` has it where the way is known;
+        and what that is as the way begins, in `still`, where it stands when it goes no way."""
         start, end = ways
         home = end.home
-        if running or is_expr(home):
-            return n.lean, None
+        if m.run_time == 0:  # a cut has no way
+            if _numbers(*end.way) and not np.linalg.norm(end.way) > 0:
+                _refuse("camera: this has the camera stand at the point that it looks at. Set `look_at` to another, or stand elsewhere", m.site)
+            return replace(n, lean=self._over_time(end, n, n.lean)), still.lean
+        if is_expr(home) or running:
+            return n, still.lean
         start = replace(start, place=start.stands, home=home)
         if not _numbers(*start.way, *end.way):
-            return self._onto(m, own, start, end, home, n)
+            return self._onto(m, own, start, end, home, n, still)
         start = aimed(start)
         v = self._way(m, np.array(start.way), np.array(end.way), np.linspace(0, 1, _STEPS + 1))
         far = np.linalg.norm(v, axis=1)
@@ -277,8 +299,9 @@ class Course:
                     "the camera looks at. Move it in two steps, past that, or give `at` and `look_at` in the same animation", m.site)
         up = L.over_the_top(v, home, start.up, end.up)
         if up is None:
-            return 0.0, None
-        return L.lean(X.sampled(X.SampledTable(0, 1, up), own), n.azimuth, n.elevation), float(up[0])
+            return replace(n, lean=0.0), 0.0
+        lean = L.lean(X.sampled(X.SampledTable(0, 1, up), own), n.azimuth, n.elevation)
+        return replace(n, lean=lean), L.lean(float(up[0]), still.azimuth, still.elevation)
 
     def _way(self, m, a: np.ndarray, b: np.ndarray, share: np.ndarray) -> np.ndarray:
         """The way of `m` from `a` to `b`, numbers or n of them, at each `share` of it."""
@@ -290,23 +313,23 @@ class Course:
         left = np.where(same, 1 - share, (np.exp(times) - np.exp(share * times)) / np.where(same, 1.0, np.expm1(times)))
         return b + left[:, None] * (a - b)
 
-    def _onto(self, m, own, start: Pose, end: Pose, home: float, n: Pose):
+    def _onto(self, m, own, start: Pose, end: Pose, home: float, n: Pose, still: Pose) -> tuple:
         """The same on the way from or to a place that follows the time: as far as the script tells when `m` is, and its last
         tenth goes over into what the place it ends at has by itself."""
         begins, lasts = self.camera._when(m)
         done = np.linspace(0, 1, _STEPS + 1)
         times, moved = begins + lasts * done, self.camera._animated()
         a, b = (L.over_time(p.way, times, moved) for p in (start, end))
-        there, lean, first = self._over_time(end, n, n.lean), n.lean, None
+        there, lean, first = self._over_time(end, n, n.lean), n.lean, still.lean
         if a is not None and b is not None:
             v = self._way(m, a, b, np.array([float(m.rate_func(p)) for p in done.tolist()]))
             if np.linalg.norm(v, axis=1).all():
                 up = L.over_the_top(v, home, self._up_then(start, times[0], a[0], home), self._up_then(end, times[-1], b[-1], home))
-                lean = 0.0
+                lean = first = 0.0
                 if up is not None:
-                    first = float(up[0])
+                    first = L.lean(float(up[0]), still.azimuth, still.elevation)
                     lean = L.lean(X.sampled(X.SampledTable(0, 1, up), m._share("progress")), n.azimuth, n.elevation)
-        return add(lean, mul(X.smoothstep(own, over=(0.9, 1.0)), L.wrapped(L.sub(there, lean)))), first
+        return replace(n, lean=add(lean, mul(X.smoothstep(own, over=(0.9, 1.0)), L.wrapped(L.sub(there, lean))))), first
 
     def _up_then(self, there: Pose, when: float, way, home: float) -> float:
         """The azimuth that says which way is up at the moment `when` in what stands `there`, then `way` from what it looks at."""
