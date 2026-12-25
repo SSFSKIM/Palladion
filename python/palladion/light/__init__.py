@@ -1019,7 +1019,7 @@ def _goes_with(node) -> tuple:
         if any(node.clips(p) or any(isinstance(v, Expr) for v in _paint._base(node, p)) for p in _PLACES) or any(node.base("skew")):
             break
         L, t = linear_of(node), node.base("translation")
-        if L[2, 0] or L[2, 1] or isinstance(node.parent, (Flex, Grid)):  # out of the page, or where a layout puts it
+        if abs(L[2, 0]) + abs(L[2, 1]) > 1e-9 or isinstance(node.parent, (Flex, Grid)):  # out of the page, or where a layout puts it
             break
         m, node = _paint._through(tuple(map(float, (L[0, 0], L[1, 0], L[0, 1], L[1, 1], t[0], t[1]))), m), node.parent
     return node, m

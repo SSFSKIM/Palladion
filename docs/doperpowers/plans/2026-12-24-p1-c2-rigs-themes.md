@@ -44,6 +44,7 @@ On `c2/face` (above `c3/core-49`); and light on a figure, places in poses, paint
 | `walk`, `stance` | Fourteen ways to walk and run, over hills and up stairs, a gait a step, from one way of standing into another; breathing, and a body that answers its arms |
 | `form`, `face` | A head as a rounded form that turns some 15 to 25 degrees either way; eyes, brows and mouths fitted to a character's marks, twenty-five expressions as poses |
 | `sheet`, `net` | Which shapes of a figure are one body, how each lay as drawn, and the net under those that bend |
+| `joined` | One outline for all that throws a shadow, bent by the same joints, in place of a figure's many shapes |
 | `light` | Light painted on a part for several places of a lamp, made into numbers that mix (`2026-12-24-c2-light-between.md`) |
 | `spring`, `loose` | A value that comes after another; a sash, a braid, a tail |
 | `places` | Where a pose has a hand, a foot or a mark: a place of the scene, a point of the figure, something that moves. An act takes a hand from one to the next in arcs round the shoulder |
@@ -68,6 +69,16 @@ What drawing them lit costs an L4, by `light-transport`, clocks held (tree 0c62f
 | His face over half the frame, 202 draws | 0.59 ms | 1.55 ms |
 
 Describing such a frame takes the CPU 2.4 to 3.8 ms (the boy) and 1.5 to 2.5 ms (the face), of which the nets are .02 to .03 ms and the outlines .1 to .4 ms: the rest is the light's own records, which `light-transport` is looking at.
+
+A shadow that a whole figure throws on a wall is one outline for each limb (`joined`, 2026-12-25), so that the picture that is blurred for it has 5 shapes and not the scholar's 189. The frame is the same to 1/255. On a busy build machine, software Vulkan, 960x540, processor time a frame of the daemon, all its threads:
+
+| | His own shapes | Joined |
+|---|---|---|
+| The scholar in his library, seven such shadows | 55 ms, 32 of them on the shadows' pictures | 33 ms, 6 of them |
+| Describing his frame, one thread | 7.2 ms | 4.9 ms |
+| Describing a frame of `dusk.py` | 5.6 ms | 3.0 ms |
+
+It takes the script .2 to .5 s, once. What isn't opaque all over keeps its own picture.
 
 ## Milestones
 
@@ -116,6 +127,7 @@ It is also the 2D animation row of the spec's set of works not seen before. The 
 |---|---|---|
 | Weights stored without their zeros: a point on a chain uses about 9 values of 26 to 83 | Not measured; the outlines are part of the 0.34 ms | Inside `LinearPath`'s evaluation; no author sees it |
 | Shapes of one part described as one draw | At most the 0.25 ms the list of draws takes | `C12`'s, with its kept layers |
+| A figure's nets placed by a kernel, not by the processor (`Nets::add`) | 10 to 12 of the some 33 ms of processor time a scholar's frame takes: 34,568 triangles | The GPU has to weigh joints and values as the outlines do; coarser nets save only a quarter of it, and show |
 | Going from a walk into a run within a step | A figure that breaks into a run mid-stride | A gait a step is there; within one step the falls of the feet would have to change |
 | Arms that reach round what is in the way; a back that helps a reach | Reaches beyond the arm's length | Two bones cover what the authoring page asks |
 | `perf/tools/rigs/rigmath.py`'s light on a round limb, a drawing on a turning globe, exposures | Light on form, eyes on a turning head | They come with M2; the file goes when nothing of it is left |

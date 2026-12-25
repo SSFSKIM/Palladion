@@ -316,6 +316,10 @@ class Drawings(Posed):
     def _lies(self, how) -> tuple:
         return (ALONE, ALONE) if self._keys is None else (how, how)
 
+    @property
+    def bends_by_sheet(self) -> bool:
+        return self._keys is not None  # drawings that blend go each point its own way
+
     def _sheet(self, how) -> Sheet:
         """How a drawing of it is bent: by its marks for the others' weights and for what moves these besides, and along a limb it is on.
         Drawings that blend are so by places along the first's outlines."""
