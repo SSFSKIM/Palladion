@@ -378,7 +378,7 @@ class Camera(FrameCamera, Mobject):
         How much light the whole picture gets, in stops: 1 is twice the light, -1 half of it, and
         `scene.camera.animate.set(exposure=-12)` is a fade to black. What is fixed to the frame, as a caption, stays as it is.
         A run with `--at 4 --measure-exposure=clock` prints the exposure that brings `clock` to a middle grey. While none
-        is stated, `--at` says so of a lit frame more than a stop from one; stating 0 ends that.""")
+        is stated, `--at` says so of a lit frame more than two stops from one; stating 0 ends that.""")
 
     def _quantity(self, name: str):
         self._posed = True
