@@ -123,6 +123,10 @@ Fragment plan(std::span<const NodeShape> nodes, const Member& member) {
     }
     if (asked.below && !member.middle) p.uses.push_back(own(BelowMotion, Read, cs));
     if (asked.below) p.uses.push_back(own(BelowNear, Read, cs));
+    // The middle's form is planned for a frame of two views too, and then not picked; it names all that such a node is given.
+    for (U v = own_views; member.bits && v < nodes.front().inputs[Motion].size(); ++v) p.uses.push_back({moved(v, ViewNear), Read, cs});
+    for (U v = views; member.bits && v < nodes.front().inputs[Lit].size(); ++v) p.uses.push_back({lit(v, S), Read, cs});
+    for (U v = own_views; member.bits && asked.glass && v < nodes.front().inputs[Layer].size(); ++v) p.uses.push_back({layer(v, GlassNear), Read, cs});
     over(p);
   };
   const auto picture = [&](U shades, gpu::Access to) {

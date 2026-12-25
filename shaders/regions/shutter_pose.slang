@@ -369,23 +369,25 @@ bool lightAt<let kind : uint, let again : bool>(uint k, uint tile, float2 at, fl
     const ViewRef r = g.views[k];
     const float interval = lasts / (r.time.z - r.time.y);
     Moment moment = { share, through, interval * starts.here, starts.here, past(r, t), interval, 0u, {} };
-    if (kind == PLAIN || kind == ALONG_GLASS || (g.kinds[tile] & kOne) != 0u) {
+    const bool along = kind == PLAIN || kind == ALONG_GLASS || (g.kinds[tile] & kOne) != 0u;  // the whole tile as one
+    if (kind == PLAIN || kind == ALONG_GLASS) {
         moved = moved || any(abs(starts.here) > kStill);
-        const float2 place = at - past(r, t) * starts.here;
-        const Source from = { r, kind == GLASS || kind == ALONG_GLASS ? Over.Whole : Over.Nothing, noLayer(), 0.0, true };
-        expose<kind == GLASS>(from, at, place, moment, sum);
+        const Source from = { r, kind == ALONG_GLASS ? Over.Whole : Over.Nothing, noLayer(), 0.0, true };
+        expose<false>(from, at, at - past(r, t) * starts.here, moment, sum);
         return true;
     }
     const PosedRef q = posedOf(k);
-    float hider;
+    float hider = 0.0;
     uint seen = k;
-    Found hit = seenAt(seen, tile, at, t, false, starts.solid, hider);
+    Found hit = { at - past(r, t) * starts.here, 0.0, 0.0, kNothing, true };
+    if (!along) hit = seenAt(seen, tile, at, t, false, starts.solid, hider);
     if (hit.any) moved = moved || any(abs(hit.at - at) > kStill);
     else moved = moved || shownAt<0>(r, q, int2(floor(at))).set != kNothing;
     Over over = Over.Nothing;
     Layer layer = noLayer();
     float near = kNone;
-    if (kind == GLASS && (g.kinds[tile] & kSees) != 0u) {
+    if (kind == GLASS && along) over = Over.Whole;
+    else if (kind == GLASS && (g.kinds[tile] & kSees) != 0u) {
         const Found on = search<1>(k, slotOf(k, 1, 0, tile), at, t, false, starts.glassy, hider);  // the slab of the view that is nearest
         if (on.any) {
             moved = moved || any(abs(on.at - at) > kStill);
@@ -409,8 +411,8 @@ bool lightAt<let kind : uint, let again : bool>(uint k, uint tile, float2 at, fl
             near = keptOf(max(hider, hit.z));
         }
     }
-    bool one = seen == k && (!hit.any || isAlone(r, q, hit));
-    const uint n = looks(starts.apart, lasts);
+    bool one = along || (seen == k && (!hit.any || isAlone(r, q, hit)));
+    const uint n = along ? 1u : looks(starts.apart, lasts);
     // First, what is thin may go by between two moments: then the middle looks n times more, and if it sees another thing or an
     // edge, or where an edge is about anyway, the places do. One loop for both, for the search is large.
     Last from = none();
@@ -450,7 +452,7 @@ bool lightAt<let kind : uint, let again : bool>(uint k, uint tile, float2 at, fl
     }
     if (!one) return true;
     if (hit.any) {
-        moment.motion = r.motion0.Load(clamped(hit.at));
+        if (!along) moment.motion = r.motion0.Load(clamped(hit.at));
         moment.way = interval * moment.motion;
         expose<kind == GLASS>(sourceOf(r, hit.at, over, layer, near, true), at, hit.at, moment, sum);
         return true;
