@@ -25,13 +25,14 @@ def _script():
     return None if state is None or state._scene() is None else state
 
 
-def now(values, what: str) -> np.ndarray:
-    """Expressions as numbers: at the line of the script that asks, else as the film begins."""
+def now(values, what: str, later: float = 0.0) -> np.ndarray:
+    """Expressions as numbers: at the line of the script that asks, else as the film begins. `later`: what goes by the time is so many seconds on."""
     from palladion.ir.diagnostics import DiagnosticError
     from palladion.timeline.script_state import CODE, _ValueUnknown
 
     state = _script()
     ev = _reader()(what, state)
+    ev.later = later
     a = np.asarray(values, dtype=object)
     try:
         with np.errstate(all="ignore"):
@@ -80,11 +81,13 @@ def _reader():
             self.state = state
 
         instead: Mapping = {}
+        later = 0.0
 
         def value(self, e, frame):
             if self.state is None and e.op in (X.Op.Time, X.SINCE):  # nothing has begun yet
-                return np.float64(self.instead.get("time", 0.0))
-            return super().value(e, frame)
+                return np.float64(self.instead.get("time", self.later))
+            v = super().value(e, frame)
+            return v + self.later if e.op == X.Op.Time else v
 
         def _read(self, target, frame):
             if target in self.instead:

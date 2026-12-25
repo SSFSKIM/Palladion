@@ -5,9 +5,8 @@ its curves cut once for it (`bend`). **The features** are `face.Features`: eyes,
 its shapes. Every outline is a constant matrix times a few values, and the values are expressions of the face's controls: how far it has
 turned, where it looks, how much there is of each shape.
 
-**The eyes go to a thing at once and the head comes after.** What is looked at is a point the gaze reaches for (`Posed._reach`), and
-where the irises stand is what the head's own turn leaves of the way there. So eyes that stay on something turn back in a head that
-goes on turning, with nothing said of it.
+**The eyes go to a thing at once and the head comes after** (`gaze`). What is looked at is a point, and where the irises stand is what the
+head's own turn leaves of the way there. So eyes that stay on something turn back in a head that goes on turning, with nothing said of it.
 
 **What a face does is decided once and laid out by each drawing.** `Acting` is what is told: from all that is said and looked at it
 finds how the head is turned, where the eyes stand and the lids (`_decide`). A `Face` lays that out on its drawing (`_lay`), and
@@ -25,8 +24,9 @@ import numpy as np
 
 from palladion import expr as X
 from palladion.ir import schema_fb as fb
+from palladion.ir.diagnostics import DiagnosticError
 from palladion.mobject.copying import SHADOW
-from palladion.mobject.handle import Mobject, is_view
+from palladion.mobject.handle import Mobject
 from palladion.mobject.layer import Layer, line_scale
 from palladion.mobject.membership import owner_of
 from palladion.mobject.style import STROKE_WIDTH_UNIT
@@ -36,15 +36,19 @@ from palladion.mobject.vmobject import VMobject
 from palladion.timeline.stepped import Stepped
 
 from .bend import TOLERANCE, Bendable, bendables, cubics
-from .face import BACK, BROWS, EXPRESSIONS, EYES, Drawn, Features, Ink, Line, Piece
+from .expressions import EXPRESSIONS
+from .face import BACK, BROWS, EYES, Drawn, Features, Ink, Line, Piece
 from .form import Alike, Form, Turn, _none, leaning
+from .gaze import ABOUT, FOLLOWS, GAZE, LIDS, STEADY, is_share
 from .lining import lining
 from .neck import ALONG, BENDS, LATE, Stand, UnderJaw
 from .parts import Bent, bend, bent_by, map_of, outline_of, outlines
+from .places import Follow
 from .points import Place
 from .pose import Controls, follows
 from .posed import Posed
 from .reads import Pair, by_itself, now, place_of, write
+from .sees import Sees
 from .sheet import Sheet
 from .skeleton import SIDES, Placed
 from .skin import Added, Later, Pull, Together
@@ -54,8 +58,8 @@ _V = fb.PathVerb
 #: What a face is called in its own poses, and the numbers these have besides the shapes of its features: how far the head has turned, to
 #: positive x, up and counterclockwise; how far the lids are down; where the eyes look, from -1 to 1 of what they can.
 ALONE, NUMBERS = "face", {"turn": 0.0, "nod": 0.0, "tilt": 0.0, "blink": 0.0, "look x": 0.0, "look y": 0.0}
-#: How far an eye turns, aside and up, when `look` is 1; how far a head follows by itself what it looks at; and how long eyes take.
-ASIDE, UP, FOLLOWS, DART = .62, .48, .45, .09
+#: How far an eye turns, aside and up, when `look` is 1.
+ASIDE, UP = .62, .48
 #: A head drawn from farther aside than this, in radians, has its features told as they are drawn: the middle of the face is nearly its edge.
 ASLANT = .95
 #: How far a nose stands out, in halves of the head's width.
@@ -94,8 +98,11 @@ class Does(NamedTuple):
     near: tuple = ()
 
 
-class Acting(Posed):
+class Acting(Sees):
     """A face that is told what to do, of one drawing (`Face`) or of several (`turnaround.Head`)."""
+
+    #: A point of the figure it is on.
+    _among = None
 
     #: Whence its `turn` and `nod` are counted, how far each way a gaze by itself takes the head, how far before the picture what it looks at is, and
     #: how much farther round than the head goes what hangs from it.
@@ -108,15 +115,10 @@ class Acting(Posed):
         """Before the layer is made. `centre`, `radii`: its head's form; `eyes`: the place between its eyes, from which it looks; `rest`: numbers
         of its poses that are other than 0 as it was drawn."""
         self.expressions, self.alive = {**EXPRESSIONS, **expressions}, float(alive)
-        self._begin(Controls(None, features.drawings, pairs=features.pairs, whole={ALONE: self.expressions}, alone=ALONE, numbers={ALONE: NUMBERS | rest}))
+        self._begin(Controls(None, features.drawings, pairs=features.pairs, whole={ALONE: self.expressions}, alone=ALONE, numbers={ALONE: NUMBERS | rest}, sees=ALONE))
         self._centre, self._radii, self._looks_out = (tuple(map(float, v)) for v in (centre, radii, eyes))
         self._stands: tuple | None = None  # what the collar is on, in a figure: that joint, and the one that carries the head
         self._blinks = None if not alive else self._blinking(self.alive)
-
-    def _looks_from_here(self) -> None:
-        """The points by which its eyes and its head reach for what they look at. They stay between the eyes, for they count in its box."""
-        for n in ("gaze", "facing"):
-            self._places[n] = Place(self, n, self._looks_out)
 
     # -- what is said of it ----------------------------------------------------------------
     def set(self, expression: str | Mapping | None = None, **said):
@@ -132,60 +134,82 @@ class Acting(Posed):
         return super().set(**said) if said else self
 
     def look_at(self, target, head: float = FOLLOWS):
-        """Looks at a point or an object, and goes on looking at it wherever it goes: `face.animate.look_at(bird)`. The eyes are there at
-        once and the head comes after over the play's time, by `head` of the way (0: the eyes alone). None: it looks where its pose says."""
-        self._before_edit(self)
-        real, seen = self._itself, self._vs.view if is_view(self) else lambda t: t
-        gaze, facing = (seen(real._places[n]) for n in ("gaze", "facing"))
-        if target is None:
-            real._release(gaze), real._release(facing)
-            return self
-        if isinstance(target, Mobject):  # the object, not a chain's view of it, which is read as the chain begins
-            target = target.__dict__.get("_real", target).live.get_center()
-        real._reach(gaze, target)
-        if head or "facing" in real._hands:
-            real._reach(facing, target)
-            real._seen(facing, real._hands["facing"][0]).set_value(float(head))
-        return self
+        """Looks at a point or an object, and goes on looking at it wherever it goes: `face.animate.look_at(bird)`. The eyes are there in two or three
+        frames, the head sets out after them and goes by `head` of the way (0: the eyes alone) while they turn back in it, and on a large turn the lids
+        fall; a play of half a second or more has time for it. None: it looks where its pose says. In an act it is `{"gaze": {"at": bird, "head": .45}}`."""
+        return self.set_pose({GAZE: None if target is None else {"at": target, "head": head}})
 
     def _followed(self, via) -> str:
         return "`face.look_at(dot)`, which goes on looking at the dot wherever it goes, `face.set(turn=v)`, `face.set(mouth={\"oh\": v})`"
 
-    def _recorded(self, builder, changes: list) -> list:
-        """A chain that looks at something: the eyes go there at once, and the head over the play's time."""
-        for n in ("gaze", "facing"):
-            if n in self._hands:
-                changes = Place._recorded(self._places[n], builder, changes, _dart(builder) if n == "gaze" else None)
-        return changes
+    def _looks(self) -> "Acting":
+        return self._itself
+
+    def _may_have(self, control) -> None:
+        if control[0] != GAZE:
+            super()._may_have(control)
+        elif is_share(control) and isinstance(control[1][1], str):
+            self._named_place(control[1][1])
+
+    def _named_place(self, name: str) -> Place:
+        """A place of the figure it is on."""
+        if self._among is None or self._among.rig is None:
+            raise ValueError(f"{self!r} looks at a point or an object, and not at {name!r}: it is on no figure, whose places have names")
+        places = self._among.rig._places
+        return places[name] if name in places else self._among.rig._unknown(name)
 
     # -- what follows from that ------------------------------------------------------------
-    def _point(self, aside, up) -> tuple:
-        """The place in the plane of the picture that somebody looks at who looks so far aside and up."""
-        (x, y), far = self._looks_out, self._far
-        lim = lambda a: X.minimum(X.maximum(a, -1.45), 1.45)  # noqa: E731
-        return x + far * X.sin(lim(aside)) / X.cos(lim(aside)), y + far * X.sin(lim(up)) / X.cos(lim(up))
+    def _way_to(self, thing, turned) -> tuple:
+        """How far aside and up a thing lies that it looks at, from straight before the picture; `turned`: how far round the head is."""
+        if isinstance(thing, str):
+            thing = Follow(*self._named_place(thing).live.get_center()[:2])
+        (x, y), (tx, ty) = self._looks_out, self._inwards(thing.point, captured=False, live=True)
+        return X.arctan2(tx - x, self._far), X.arctan2(ty - y, self._far)
 
-    def _looks(self, name: str, aside, up, read) -> tuple:
-        """How far aside and up the point lies that a gaze goes to, whose pose has it at `aside` and `up`, and how much it goes there."""
-        much, to = self._hands[name][0], self._point(aside, up)
-        for there, share in self._goals(name):
-            to = tuple(a + (b - a) * share for a, b in zip(to, there))
-        (x, y), far = self._looks_out, self._far
-        return X.arctan2(to[0] - x, far), X.arctan2(to[1] - y, far), read(much)
+    def _toward(self, turn, nod, shares: Mapping) -> tuple[tuple, tuple]:
+        """The turn and the nod of a head that its poses have at `turn` and `nod` and that looks at things, and how far aside and up its eyes go in it.
+        `shares`: how much each is looked at, by the controls that say so."""
+        (yaw0, pitch0), goes, eyes = self._from, [0.0, 0.0], [0.0, 0.0]
+        ways = {thing: self._way_to(thing, yaw0 + turn) for thing in dict.fromkeys(c[1][1] for c in shares)}
+        for (_, (what, thing)), much in shares.items():
+            if what == "head":
+                goes = [v + much * (w - base) for v, w, base in zip(goes, ways[thing], (yaw0 + turn, pitch0 + nod))]
+        if any(what == "head" for _, (what, _) in shares):
+            turn, nod = (_faces(v, more, *most) for v, more, most in zip((turn, nod), goes, self._round_by))
+        for (_, (what, thing)), much in shares.items():
+            if what == "eyes":
+                eyes = [v + much * (w - base) for v, w, base in zip(eyes, ways[thing], (yaw0 + turn, pitch0 + nod))]
+        return (turn, nod), tuple(eyes)
+
+    def _numbers_said(self) -> dict:
+        """The numbers of its poses, as what each reads."""
+        read = lambda c: self._said[c].node.read("value", 0) if c in self._said else self._controls.numbers[ALONE][c[1][1]]  # noqa: E731
+        return {n: read((ALONE, ("number", n))) for n in NUMBERS}
+
+    def _goes(self, was: Mapping, comes: Mapping, said: Mapping = {}, later: float = 0.0) -> tuple[float, float]:
+        """By what angles the eyes and the head go from one look to another, each given by its shares, `later` seconds after this line; `said`: numbers
+        of its poses as they are then. `gaze.ABOUT` where a script can't know it."""
+        self._settle()
+        said, ends = self._numbers_said() | dict(said), []
+        for shares in (was, comes):
+            head, eyes = self._toward(said["turn"], said["nod"], {c: v for c, v in shares.items() if isinstance(v, X.Expr) or v})
+            ends.append([*head, *(a + b for a, b in zip(head, eyes))])
+        try:
+            a, b = now(ends, "where it looks", later)
+        except (DiagnosticError, NotImplementedError):
+            return ABOUT
+        head, eyes = (math.hypot(*(b - a)[k:k + 2]) for k in (0, 2))
+        return (eyes, head) if math.isfinite(eyes + head) else ABOUT
 
     def _decide(self) -> Does:
         """What it does, by all that is said of it and what it looks at."""
-        read = lambda t, i=0: t.node.read("value", i)  # noqa: E731
-        says = {n: read(self._said[ALONE, ("number", n)]) if (ALONE, ("number", n)) in self._said else self._controls.numbers[ALONE][n] for n in NUMBERS}
-        turn, nod, (yaw0, pitch0) = says["turn"], says["nod"], self._from
-        if "facing" in self._hands:
-            a, b, much = self._looks("facing", yaw0 + turn, pitch0 + nod, read)
-            turn, nod = (_faces(v, much * (w - base - v), *most) for v, w, base, most in zip((turn, nod), (a, b), (yaw0, pitch0), self._round_by))
-        look = says["look x"], says["look y"]
-        if "gaze" in self._hands:
-            a, b, much = self._looks("gaze", yaw0 + turn + ASIDE * look[0], pitch0 + nod + UP * look[1], read)
-            look = tuple(v + much * (X.tanh((w - base) / far) - v) for v, w, base, far in ((look[0], a, yaw0 + turn, ASIDE), (look[1], b, pitch0 + nod, UP)))
-        return Does(Turn(turn, nod, says["tilt"]), look, says["blink"] if self._blinks is None else X.maximum(says["blink"], read(self._blinks)))
+        says, read = self._numbers_said(), lambda t: t.node.read("value", 0)
+        turn, nod, look = says["turn"], says["nod"], (says["look x"], says["look y"])
+        if shares := {c: read(t) for c, t in self._said.items() if is_share(c)}:
+            (turn, nod), eyes = self._toward(turn, nod, shares)
+            look = tuple(v + X.tanh(X.lift(w) / far) for v, w, far in zip(look, eyes, (ASIDE, UP)))
+        lids = [says["blink"], *(read(t) for t in (self._said.get(LIDS), self._blinks) if t is not None)]
+        return Does(Turn(turn, nod, says["tilt"]), look, functools.reduce(X.maximum, lids))
 
     def _late(self, loose: Spring) -> dict:
         """The values by which something that hangs comes after."""
@@ -245,9 +269,9 @@ class Acting(Posed):
         return by_itself(X.sampled(X.SampledTable(0.0, long, down[:, None]), X.mod(X.time(), long), 0), 0.0)
 
     def _has(self, control) -> bool:
-        """The first shape of a feature has what the others leave."""
+        """The first shape of a feature has what the others leave, and whether its lids are steady is of one look."""
         name, what = control
-        return what[0] == "number" or what[1] != self._controls.drawings[name][0]
+        return control != STEADY if name == GAZE else what[0] == "number" or what[1] != self._controls.drawings[name][0]
 
     def _whole_pose(self, says: dict) -> dict:
         for n, shapes in self._controls.drawings.items():
@@ -364,15 +388,15 @@ class Acting(Posed):
         self._unsettled = True
 
     def _settle(self) -> None:
-        """The collar goes with the figure, so what was said of that comes first."""
-        stands = self._itself.__dict__.get("_stands")
-        if stands is not None and (figure := stands[0].rig) is not None:
+        """The collar goes with the figure, and so does a hand it looks at, so what was said of that comes first."""
+        among = self._itself.__dict__.get("_among")
+        if among is not None and (figure := among.rig) is not None:
             figure._settle()
         super()._settle()
 
     def _calls(self, name: str) -> str:
         """What a figure's poses call `name` of it, in its own."""
-        return name if name in self._controls.drawings else ALONE
+        return name if name in self._controls.drawings or name == GAZE else ALONE
 
 
 class Face(Acting):
@@ -442,7 +466,6 @@ class Face(Acting):
         self._middle = self._middles(places)  # in the head's space
         for n in self._middle:
             self._places[n] = Spot(self, n, self._rest(n))
-        self._looks_from_here()
         self._bind()
         self._draw_features()
         if body is not None:
@@ -685,7 +708,7 @@ class Face(Acting):
 
     # -- what follows from that ------------------------------------------------------------
     def _rest(self, name: str) -> tuple[float, float]:
-        return tuple(map(float, self._looks_out if name in ("gaze", "facing") else self.form.at([self._middle[name]])[0]))
+        return tuple(map(float, self.form.at([self._middle[name]])[0]))
 
     def _write_out(self) -> None:
         does, (yaw, pitch) = self._decide(), self.form.view
@@ -827,19 +850,6 @@ def _faces(said, more, least: float, most: float):
     """How far round a head is that the pose has at `said` and a gaze takes `more` from there: the gaze no farther than the drawing goes."""
     low, high = (min(said, least), max(said, most)) if isinstance(said, float) else (X.minimum(said, least), X.maximum(said, most))
     return X.clip(said + more, low, high)
-
-
-def _dart(builder):
-    """How far eyes have gone at a progress of the play: at once to the farthest that it still goes, and back as it goes back."""
-    ahead = np.maximum.accumulate([float(builder.alpha(p)) for p in np.linspace(1, 0, 241)])[::-1]
-    table = X.SampledTable(0.0, 1.0, ahead[:, None]) if np.ptp(ahead) > 0 else None
-    seconds = float(builder.run_time) if isinstance(builder.run_time, (int, float)) else 1.0
-
-    def goes(p):
-        far, there = float(ahead[0]) if table is None else X.sampled(table, p, 0), X.clip(p * max(seconds / DART, 1.0), 0.0, 1.0)
-        return builder.alpha(p) * (1.0 - there) + far * there
-
-    return goes
 
 
 def _smooth(u):

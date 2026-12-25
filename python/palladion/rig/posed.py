@@ -182,9 +182,9 @@ class Posable(Mobject):
         return self._pose_of({c for p in poses for c in p} | {c for c in self._all_said() if c[0] in hands and is_place(c[1])})
 
     def _elsewhere(self, start: Pose, poses: Sequence[Pose]) -> Pose | None:
-        """Where the script has come to the act and it stands elsewhere than at `start`, in a way that an act can't make good by going over
-        from there to its first pose: where it stands."""
-        return None
+        """Where the script has come to the act and it stands elsewhere than at `start`: where it stands."""
+        stands = self._starts(poses)
+        return stands if any(abs(v - start.get(c, self._at_rest(c))) > 1e-9 for c, v in stands.items()) else None
 
     def _ways_through(self, keys: Mapping[float, Pose], start: Pose, **how) -> dict:
         """Each control's way through the poses at their seconds (`pose.act`)."""

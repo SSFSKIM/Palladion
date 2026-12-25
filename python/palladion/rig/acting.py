@@ -272,16 +272,18 @@ class Act(Animation):
 
         lands = _ends_at(self) * self.seconds
         for i, (c, w) in enumerate(self._ways.items()):
-            began, first = self._start.get(c, rig._controls.value_at_rest(c)), float(min(max([1e-3, *w.times[1:2]]), self.seconds))
+            began, (leaves, first) = self._start.get(c, rig._controls.value_at_rest(c)), getattr(w, "first", None) or (0.0, max([1e-3, *w.times[1:2]]))
+            leaves = min(leaves, max(self.seconds - 1e-3, 0.0))
+            first = max(min(float(first), self.seconds), leaves + 1e-3) - leaves
             new = self._at_once(c)
-            left = 0.0 if new else self._off.get(c, 0.0) * float(1 - _smooth(lands / first))
+            left = 0.0 if new else self._off.get(c, 0.0) * float(1 - _smooth((lands - leaves) / first))
 
-            def value(p, cur, i=i, w=w, began=began, first=first, new=new):
+            def value(p, cur, i=i, w=w, began=began, leaves=leaves, first=first, new=new):
                 t = self.alpha(p) * self.seconds
                 v = said(w, t, i)
                 off = 0.0 if new else cur[0] - began  # what something else has made of it by then, gone by the first pose
                 if not (isinstance(off, float) and off == 0):
-                    u = X.clip(t / first, 0.0, 1.0)
+                    u = X.clip((t - leaves) / first, 0.0, 1.0)
                     v = v + off * (1 - u * u * (3 - 2 * u))
                 return v, 0.0
 

@@ -112,7 +112,6 @@ class Head(Acting):
             one.visible = X.eq(self._shown.node.read("value", 0), float(i))
         for n in self._where:
             self._places[n] = Spot(self, n, self._rest(n))
-        self._looks_from_here()
         self._bind()
         self._members_changed()
         self._settle()
@@ -147,23 +146,17 @@ class Head(Acting):
 
     # -- what follows from what is said ------------------------------------------------------
     def _rest(self, name: str) -> tuple[float, float]:
-        if name not in self._where:
-            return self._looks_out
         return tuple(map(float, self._sides[self._nearest(name, 0)].place(name, self._sides[0].at)))
 
     def _nearest(self, name: str, view: int) -> int:
         """The view that has a place, itself or the one nearest to it."""
         return min(self._where[name], key=lambda i: abs(_round(self._sides[i].at - self._sides[view].at)))
 
-    def _looks(self, name: str, aside, up, read) -> tuple:
-        """By angles: from far to one side the point itself would come in late and at once. A head that has gone all the way round finds
-        the point before it again, and one whose back is to us is between the two ways to it."""
-        (x, y), far = self._looks_out, self._far
-        turns = aside / (2 * math.pi)
-        round_ = 2 * math.pi * (X.floor(turns) + X.smoothstep(turns - X.floor(turns), over=(.3, .7)))
-        for there, share in self._goals(name):
-            aside, up = aside + (X.arctan2(there[0] - x, far) + round_ - aside) * share, up + (X.arctan2(there[1] - y, far) - up) * share
-        return aside, up, read(self._hands[name][0])
+    def _way_to(self, thing, turned) -> tuple:
+        """A head that has gone all the way round finds the point before it again, and one whose back is to us is between the two ways to it."""
+        aside, up = super()._way_to(thing, turned)
+        turns = turned / (2 * math.pi)
+        return aside + 2 * math.pi * (X.floor(turns) + X.smoothstep(turns - X.floor(turns), over=(.3, .7))), up
 
     def _kept(self, name, *values) -> tuple:
         """One or two values worked out here once, as all views read them; numbers as they are."""

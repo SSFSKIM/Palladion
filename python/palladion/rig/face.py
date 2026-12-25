@@ -29,6 +29,7 @@ from palladion.core import Group, LinearPath
 from palladion.ir import schema_fb as fb
 
 from .bend import Marks
+from .expressions import EXPRESSIONS as EXPRESSIONS
 from .form import Alike, Form, Turn, _none
 from .skeleton import SIDES, _list, _near
 
@@ -105,36 +106,6 @@ MOUTHS: dict[str, dict] = {
 #: What a shape of each feature has to say, and what it may.
 _SAYS = {"eyes": (("upper", "lower"), ("lash", "crease", "iris")), "brows": (("line", "thick"), ("furrow",)),
          "mouth": (("upper",), ("lower", "teeth", "tongue", "bite", "chin"))}
-
-#: Expressions, for `Controls.pose`: what each says of the features.
-EXPRESSIONS: dict[str, dict] = {
-    "calm": {"brows": "rest", "eyes": "rest", "mouth": "rest"},
-    "content": {"brows": {"glad": .4}, "eyes": {"smile": .5}, "mouth": "smile"},
-    "happy": {"brows": "glad", "eyes": {"smile": .7}, "mouth": "grin"},
-    "laughing": {"brows": {"glad": 1.1}, "eyes": "glad", "mouth": "laugh"},
-    "sad": {"brows": "sad", "eyes": "sad", "mouth": "frown"},
-    "angry": {"brows": "angry", "eyes": "angry", "mouth": "snarl"},
-    "surprised": {"brows": "up", "eyes": "wide", "mouth": "oh"},
-    "afraid": {"brows": "afraid", "eyes": "wide", "mouth": "wail"},
-    "suspicious": {"right brow": "low", "left brow": {"up": .75}, "eyes": "narrow", "mouth": "smirk"},
-    "sleepy": {"brows": "lazy", "eyes": "low", "mouth": "yawn"},
-    "determined": {"brows": {"low": .8}, "eyes": {"angry": .5}, "mouth": "press"},
-    "excited": {"brows": "up", "eyes": {"wide": .8}, "mouth": {"laugh": .85}},
-    "tender": {"brows": {"sad": .45}, "eyes": {"smile": .6, "low": .2}, "mouth": {"smile": .8}},
-    "proud": {"brows": {"lazy": .7}, "eyes": {"low": .55}, "mouth": "smile"},
-    "mischievous": {"right brow": {"angry": .7}, "left brow": {"up": .5}, "eyes": {"smile": .7, "narrow": .35}, "mouth": "sly"},
-    "winking": {"right brow": {"up": .5}, "left brow": {"low": .4}, "right eye": {"smile": .4}, "left eye": "glad", "mouth": {"grin": .75}},
-    "shy": {"brows": {"sad": .6}, "eyes": {"low": .45}, "mouth": {"smile": .5}},
-    "bored": {"brows": {"low": .25}, "eyes": {"low": .85}, "mouth": {"press": .5, "frown": .3}},
-    "confused": {"right brow": {"sad": .7}, "left brow": {"up": .7}, "eyes": {"wide": .15}, "mouth": {"smirk": .7}},
-    "worried": {"brows": {"afraid": .75}, "eyes": {"wide": .3}, "mouth": {"frown": .6}},
-    "sulking": {"brows": {"angry": .6}, "eyes": {"narrow": .5}, "mouth": "pout"},
-    "disgusted": {"brows": {"angry": .6, "low": .3}, "right eye": {"narrow": .9}, "left eye": {"narrow": .55, "smile": .8}, "mouth": "sneer"},
-    "in pain": {"brows": {"angry": .45, "sad": .45}, "eyes": "shut", "mouth": "snarl"},
-    "crying": {"brows": {"sad": 1.1}, "eyes": "shut", "mouth": {"wail": .85}},
-    "amazed": {"brows": {"up": .9}, "eyes": {"wide": .7}, "mouth": {"oh": .5, "grin": .35}},
-}
-
 
 #: How wide a mouth is that is seen from the side, against its height as from the front; how far past its far end at rest it can go, round the
 #: edge of the face; and how far back the lower jaw goes as it goes down.
