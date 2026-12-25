@@ -1,4 +1,4 @@
-"""An author's own video file, as a script names it: found and kept by the rule for every file (`files.py`), and read as it is.
+"""What a `VideoMobject` or a `VideoPaint` shows: a clip of `scene.video`, or an author's own video file, as a script names it: found and kept by the rule for every file (`files.py`), and read as it is.
 A phone's is too, turned by a tag, with frames at times of their own and in HLG: the engine's reader does all three, so no
 other file is made of it, and the package names the author's own."""
 
@@ -9,6 +9,8 @@ import os
 import subprocess
 from fractions import Fraction
 from pathlib import Path
+
+import numpy as np
 
 from palladion.core.scene import ClipMedia
 
@@ -23,12 +25,14 @@ class VideoFile:
     size: int
     media: ClipMedia
     ratio: float  # the width of its picture over its height, as it is shown
-    sound_from: Fraction  # the second of its sound that goes with its first picture
+    sound_from: Fraction = Fraction(0)  # the second of its sound that goes with its first picture
+    lasts: int | None = None  # a generated clip's seconds, as it was asked for
+    plate: np.ndarray | None = None  # what stands for a generated clip until it is bought
 
     @property
     def seconds(self) -> float:
         """How long it lasts, its last frame's time included."""
-        return float(self.media.frames / self.media.rate)
+        return float(self.media.frames / self.media.rate if self.lasts is None else self.lasts)
 
     @property
     def shape(self) -> tuple[int, int]:
@@ -68,8 +72,23 @@ def _measured(path: Path, name: str, digest: str) -> VideoFile:
     return VideoFile(name, digest, path.stat().st_size, clip, float(ratio), starts)
 
 
-def opened(name: str | os.PathLike, script: Path, what: str) -> VideoFile:
-    """The file `name` of `script`, in the blob store and measured; `what` asks for it, as an error says."""
+def is_video(given) -> bool:
+    from palladion.generation.generation import GeneratedVideo
+
+    return isinstance(given, (str, bytes, os.PathLike, GeneratedVideo))
+
+
+def opened(given, script: Path, who: str) -> tuple[VideoFile, str]:
+    """A clip of `scene.video`, or the file `given` of `script`, in the blob store and measured, and how an error calls it: what `who`
+    was asked for."""
+    if isinstance(given, (str, bytes, os.PathLike)):
+        what = f"{who}({os.fsdecode(given)!r})"
+        return _own(given, script, what), what
+    given.__dict__["shown_apart"] = True  # `generation.check_requests`: it is bought for a picture
+    return given.as_file(), f"{who}({given.asset_id!r})"
+
+
+def _own(name: str | os.PathLike, script: Path, what: str) -> VideoFile:
     from palladion import files
 
     said = os.fsdecode(name)

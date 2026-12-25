@@ -1,6 +1,7 @@
 """`VideoMobject` and `VideoPaint` (C7): which second of the file is shown when, and what is said of what cannot be."""
 
 import subprocess
+import warnings
 from pathlib import Path
 
 import numpy as np
@@ -170,6 +171,83 @@ def test_a_phones_file_is_read_as_it_is(files, seconds):
     assert np.isclose(phone.width, 4 * 36 / 64) and np.isclose(phone.duration, 4)
 
 
+def heard(s):
+    """(seconds at which it starts, how many it lasts, the second of the file there, levels as (seconds, level), dB) of each stretch."""
+    from palladion.ir import schema_fb as fb
+    from palladion.ir.container import read
+
+    comp = fb.ScenePackage.GetRootAs(read(s.to_wire()).ir).Composition()
+    own = [comp.Sounds(k) for k in range(comp.SoundsLength())]
+    assert all(c.WithPicture() and c.Interval() == comp.Timing().Root() for c in own)
+    at = lambda flicks: round(flicks / 705_600_000, 4)  # noqa: E731
+    return [(at(c.Offset() + c.Delay()), at(c.Duration()), at(c.From()),
+             [(at(c.Levels(i).At()), round(c.Levels(i).Level(), 3)) for i in range(c.LevelsLength())], c.GainDb()) for c in own]
+
+
+def test_its_sound_goes_with_it_and_follows_what_is_seen(files):
+    s = P.Scene(fps=60)
+    s.wait(1)
+    lake = P.VideoMobject("lake.mp4", trim=(1, None), gain=-6)
+    s.play(P.FadeIn(lake), rate_func=P.linear)
+    s.wait(.5)
+    s.play(P.FadeOut(lake), rate_func=P.linear)
+    s.wait(1)
+    [(start, lasts, second, levels, gain)] = heard(s)
+    assert (start, lasts, second, gain) == (1, 3, 1, -6)
+    assert levels[:3] == [(0, 0), (1, 1), (1.5, 1)] and levels[3][0] == 2.5 and levels[3][1] == 0 and levels[-1] == (3, 0)
+
+    s = P.Scene(fps=60)
+    lake = P.VideoMobject("lake.mp4")
+    s.add(lake)
+    s.wait(1)
+    s.remove(lake)
+    s.wait(1)
+    s.add(lake)
+    s.wait(1)
+    [(start, lasts, second, levels, _)] = heard(s)
+    assert (start, lasts, second) == (0, 3, 0) and levels == [(0, 1), (1, 1), (1.005, 0), (2, 0), (2.005, 1), (3, 1)]
+
+
+def test_a_loop_is_heard_in_each_round_and_a_group_fades_it(files):
+    s = P.Scene(fps=60)
+    lake = P.VideoMobject("lake.mp4", trim=(1, 3), loop=True, delay=.5)
+    s.add(P.Group(lake).set_opacity(.5))
+    s.wait(5)
+    got = heard(s)
+    assert [g[:3] for g in got] == [(.5, 2, 1), (2.5, 2, 1), (4.5, .5, 1)]
+    assert all(level == .5 for g in got for _, level in g[3])
+
+
+def test_no_sound_is_said_where_it_is_not_at_its_own_speed(files):
+    def of(sounds=0, **how):
+        s = P.Scene(fps=60)
+        s.add(P.VideoMobject("lake.mp4", **how))
+        s.wait(2)
+        assert len(heard(s)) == sounds
+
+    with pytest.warns(UserWarning, match="lake.mp4.*plays at 0.5 times its speed.*sound=False") as got:
+        of(speed=.5)
+    assert got[0].filename == __file__
+    with pytest.warns(UserWarning, match="shows the second that a value says"):
+        of(time=2 * X.time())
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        of(speed=.5, sound=False)
+        of(speed=0)
+        of(1, loop=4)
+        of(1)
+        s = P.Scene(fps=60)
+        lake = P.VideoMobject("lake.mp4")
+        s.add(lake)
+        s.wait(1)
+        s.play(lake.animate.set(speed=0))
+        s.wait(1)
+        s.play(lake.animate.set(speed=1))
+        s.wait(1)
+        [(start, lasts, second, _, _), (again, on, then, _, _)] = heard(s)
+        assert (start, lasts, second) == (0, 1, 0) and (again, on) == (4, 1) and np.isclose(then, 2, atol=1e-3)
+
+
 def test_a_paint_has_the_clock_of_what_wears_it(files, seconds):
     s = P.Scene(fps=60)
     s.wait(1)
@@ -195,3 +273,31 @@ def test_a_copy_plays_by_itself(files, seconds):
     s.play(twin.animate(run_time=0).set(speed=0))
     s.wait(1)
     assert np.allclose(seconds(s, [0, .9]), [0, 0])
+
+
+@pytest.mark.parametrize("bought", [False, True])
+def test_a_clip_of_scene_video_stands_where_it_is_put_bought_or_not(tmp_path, pld_ir, bought):
+    from palladion.generation.tests.test_generation import _bind, _request
+    from palladion.ir import schema_fb as fb
+    from palladion.ir.container import read
+    from palladion_materializer.blobstore.local import BlobStore
+
+    s = P.Scene(fps=30)
+    s.lock_dir, s.blob_store = tmp_path / "scene.lock", BlobStore(tmp_path / "blobs")
+    if bought:
+        _bind(s, s.blob_store, _request("video", "gen/lake", "draft", prompt="a lake", duration_s=5), tier="draft", rendition={"resolution": "480p"})
+    shot = s.video("gen/lake", "a lake", duration_s=5)
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        lake = P.VideoMobject(shot, width=4, trim=(1, None))
+        s._check_requests()  # it is bought for something
+    s.add(lake, P.Dot(key="dot").move_to([lake.time, 0, 0]))
+    s.wait(lake.duration)
+    s.play(P.FadeIn(P.Circle(fill_color=P.VideoPaint(shot), fill_opacity=1)))
+    assert np.isclose(lake.width, 4) and np.isclose(lake.height, 4 * shot.size[1] / shot.size[0]) and lake.duration == 4
+    film = Evaluated(pld_ir.exe, s, pld_ir.tmp)
+    assert np.allclose([film.prop("dot", "translation", round(30 * t))[0] for t in (0, 1.5, 4.9)], [1, 2.5, 5 - 1 / 30], atol=.02)
+    comp = fb.ScenePackage.GetRootAs(read(s.to_wire()).ir).Composition()
+    assert comp.GeneratedIsNone()  # it fills no frame
+    kinds = [comp.Nodes(k).KindType() for k in range(comp.NodesLength())]
+    assert kinds.count(fb.NodeKind.Footage) == (2 if bought else 0)

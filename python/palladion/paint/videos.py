@@ -5,7 +5,6 @@ from __future__ import annotations
 
 import dataclasses
 import math
-import os
 from fractions import Fraction
 
 import numpy as np
@@ -13,7 +12,7 @@ import numpy as np
 from palladion.core import Footage
 from palladion.core import ImagePaint as Node
 from palladion.expr import Expr, call_site
-from palladion.video_files import VideoFile, opened
+from palladion.video_files import VideoFile, is_video, opened
 
 from .images import ImagePaint
 
@@ -110,7 +109,7 @@ class VideoPaint(ImagePaint):
     It begins when what wears it comes on screen, and goes on whatever becomes of that. `trim=(2, 5.5)` plays those seconds of the
     file, `(2, None)` from there to its end, where it stays on its last frame. `speed=.5` is half as fast and -1 backwards,
     `loop=True` plays it over and over, `loop=8` with 8 seconds a round, and `delay=1` has it wait. `time=` a value shows the second
-    of the file that the value says: `time=4 + 2*x.value`."""
+    of the file that the value says: `time=4 + 2*x.value`. A clip of `scene.video` is painted as a file is, its plate until it is bought."""
 
     def __init__(self, video, *, trim=None, speed=1, loop=False, delay=0, time=None, color=None, **place):
         if color is not None:
@@ -119,15 +118,17 @@ class VideoPaint(ImagePaint):
         super().__init__(video, **place)
 
     def _take(self, video) -> None:
-        if not isinstance(video, (str, bytes, os.PathLike)):
-            raise TypeError(f"VideoPaint takes a video's file, not {type(video).__name__}")
-        what = f"VideoPaint({os.fsdecode(video)!r})"
-        file = opened(video, script_of(call_site()), what)
+        if not is_video(video):
+            raise TypeError(f"VideoPaint takes a video's file, or a clip of scene.video, not {type(video).__name__}")
+        file, what = opened(video, script_of(call_site()), "VideoPaint")
         self.playing, self.name = Playing.of(file, what, **self.__dict__.pop("_says")), file.name
         high, wide = file.shape
-        self.pixels = np.broadcast_to(np.full(4, 255, np.uint8), (high, wide, 4))  # as opaque as it is, and as large
+        # As opaque as it is, and as large.
+        self.pixels = file.plate if file.plate is not None else np.broadcast_to(np.full(4, 255, np.uint8), (high, wide, 4))
 
     def node(self, pixels=None, **how) -> Node:
+        if self.playing.file.plate is not None:
+            return super().node(pixels, **how)
         shown = self.playing.footage()
         return Node(None, footage=shown, **how).add(shown)
 

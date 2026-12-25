@@ -1827,11 +1827,19 @@ table GeneratedClip {
   last:uint = 4294967295 (id: 6);
 }
 
-/// A sound effect on the timeline (C7; the SDK's `scene.add_sound`). Its event is the solved start of `interval`, or its
+/// How loud a sound is from `at` on, on the way to the next one's level in a straight line.
+struct SoundLevel {
+  at:long;       // Flicks from where the sound starts
+  level:double;  // of 1, its loudness as the file has it, in [0, 1]
+}
+
+/// A sound effect on the timeline (C7; the SDK's `scene.add_sound`), or a stretch of a video's own sound (`with_picture`). Its event is the solved start of `interval`, or its
 /// solved end with `at_end`, plus `offset`; the file's first sample plays `delay` after that, to the audio sample.
 /// `interval` is any interval under Timing.root and only read: a sound is no leaf, so it never moves or lengthens the
 /// timeline, and what of it lies outside the video is not heard. Sounds may overlap each other and narrations. The muxer
-/// reads it; no picture does.
+/// reads it; no picture does. A film's cut keeps an effect whole or drops it, by its event. A sound `with_picture` is heard
+/// where its scene's picture is seen and nowhere else, fades with it in a passage, and counts for the loudness that the mix
+/// is brought to, as a generated clip's does.
 table SoundClip {
   blob:uint (id: 0);      // an index into ScenePackage.blobs
   interval:uint (id: 1);
@@ -1840,6 +1848,10 @@ table SoundClip {
   delay:long (id: 4);     // Flicks; negative where the sound begins ahead of its event, with which a film's cut keeps or drops it
   gain_db:double (id: 5); // beside the narration, finite, in [-100, 40]
   name:string (id: 6, non_semantic);
+  from:long (id: 7);        // Flicks of the file passed over, >= 0
+  duration:long (id: 8);    // Flicks of it to play, 0 for all that is left
+  levels:[SoundLevel] (id: 9);  // ascending in `at`; the first's before it, the last's after it. None: 1 throughout
+  with_picture:bool (id: 10);
 }
 
 // ---------------------------------------------------------------- layout poses

@@ -576,6 +576,25 @@ P.run(scene)
 - PNG, JPEG, WebP and GIF, or an array of numbers from 0 to 255, height by width, grey or with 3 or 4 colours. Transparent stays transparent. `height=` or `width=` sizes it; `pixelated=True` keeps its pixels square. A picture has its own colours: no `set_color` changes them. It turns into another with `P.FadeTransform`.
 - Give a picture you push in on more pixels than the frame has: at twice the size it needs twice as many.
 
+### Your own video
+
+```python
+import palladion as P
+
+scene = P.Scene()
+lake = P.VideoMobject("film/lake.mov", width=128/9, trim=(2, 9.5))
+name = P.Text("Baikal, March").to_edge(P.DOWN)
+scene.play(P.FadeIn(lake), P.FadeOut(lake).at(lake.end - 1), P.FadeIn(name).at(1.5))
+scene.wait(1)
+P.run(scene)
+```
+
+- A file beside the script, a phone's too as it is: turned, uneven in time, in HLG. It is an object as any other: scale it into a corner, put it in a group, draw over it, cut it to a shape with `P.Layer(lake, clip=shape)`.
+- It begins when it comes on screen and stays on its last frame. `lake.duration` is how many seconds it plays and `lake.end` the moment at which it has: `.at(lake.end - 1)`. `speed=.5`, `speed=-1` backwards, `loop=True`, `delay=1`.
+- While it plays: `lake.animate.set(speed=0)` stops it softly and `speed=1` goes on from there; `lake.animate.set(time=3.2)` runs to that second of the file. `lake.set(time=4 + 2*x.value)` shows the second that a value says, so a diagram and a film can move as one.
+- Its sound plays with it, fades with it and is silent while it is off screen. `gain=-12` lays it under a voice, `sound=False` leaves it out. It is heard at its own speed alone; the build says where that leaves it out.
+- **On a thing:** `P.Box(4, .1, 2.2, color=P.VideoPaint("film/lake.mov"))` is a screen in a 3D scene, `P.Circle(fill_color=P.VideoPaint(...), fill_opacity=1)` a round window. It takes `trim`, `speed`, `loop`, `delay` and `time` and is silent.
+
 ### A generated shot
 
 ```python
@@ -592,6 +611,7 @@ P.run(scene)
 - The clip fills the frame while it plays, wherever the camera is, over what is on screen then. What comes on after it lies over it, so it takes titles, arrows and formulas. Its sound plays with it.
 - **Until it is bought** a striped plate stands in for it, for as long, so nothing moves when the clip comes. `palladion-materializer run scene.py` buys a draft; `first=True` and `last=True` give the model the scene's frames before and after it, which join it to them without a jump.
 - Of a clip with another shape than the frame's the edges are cut away.
+- `P.VideoMobject(lake, width=5)` stands where you put it and needs no `scene.play(lake)`; `P.VideoPaint(lake)` is on a wall. Both are the clip as [your own video](#your-own-video) is.
 
 ### A drawn picture as shapes
 
@@ -878,6 +898,8 @@ scene.play(marble.animate.set(grain=.3))
 | bring in drawn artwork and move its parts | `fox = P.SVGMobject("fox.svg", height=3)`, `fox["arm"]`: [above](#artwork-from-an-svg-file) |
 | take a drawn or painted picture apart and move its parts | `fox = P.trace("fox.png", height=4)`, `fox.select(inside=shape)`: [above](#a-drawn-picture-as-shapes) |
 | show a photograph or a painted picture | `P.ImageMobject("lake.jpg", width=16)`: [above](#a-picture-from-a-file) |
+| show a video, draw over it, stop it, run it by a value | `lake = P.VideoMobject("lake.mov", width=14)`, `lake.animate.set(speed=0)`: [above](#your-own-video) |
+| play a video on a screen in 3D, or in a shape | `color=P.VideoPaint("lake.mov")`: [above](#your-own-video) |
 | fill the frame with a generated clip | `scene.play(scene.video("dawn", "a lake at dawn", duration_s=6))`: [above](#a-generated-shot) |
 | join, cut, grow or round shapes | `P.Union(a, b)`, `P.Difference(a, b)`, `P.Outset(a, .1)`, `a.round_corners(.2)`: [above](#shapes-from-shapes) |
 | give the whole picture a look of your own | `scene.camera.add_effects(P.ShaderEffect("look.slang", "Vignette", amount=.8))`: [above](#a-look-of-your-own) |

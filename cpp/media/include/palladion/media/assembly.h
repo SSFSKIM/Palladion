@@ -26,6 +26,12 @@ struct Stem {
     double gainDb = 0;                // on top of what the whole mix gets
     int64_t fadeIn = 0, fadeOut = 0;  // Flicks, linear
     std::string name;                 // for messages; `file` when empty
+    struct Level {
+        int64_t at = 0;    // Flicks from `start`
+        double level = 1;  // a factor
+        bool operator==(const Level&) const = default;
+    };
+    std::vector<Level> levels = {};   // straight from one to the next, held before the first and after the last; none: 1
     bool effect = false;              // a sound effect: heard in the mix, and no part of what its gain is worked out from
 };
 

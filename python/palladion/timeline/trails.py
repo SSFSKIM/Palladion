@@ -129,6 +129,12 @@ def _frame(compiler, solved, interval, which: str):
 def entrance(compiler, node, solved):
     """`((point, offset), frame)` of where `node` and every owner that draws it are first shown together; None where they never are.
     The frame is None without a solve."""
+    return next(((at, frame) for at, frame, shown in showings(compiler, node, solved) if shown), None)
+
+
+def showings(compiler, node, solved):
+    """Whether `node` and every owner that draws it are shown together, from the scene's start and from each later moment at which
+    presence changes one of them: `((point, offset), frame, shown)`."""
     edges, core = compiler.__dict__.get("_presence_edges", {}), compiler.core
     shown, events = {}, []
     n = node
@@ -137,8 +143,7 @@ def entrance(compiler, node, solved):
         shown[id(n)] = id(n) in compiler.present if mine or id(n) in compiler.present else n.base("visible") != 0.0
         events += [(id(n), ev) for ev in mine]
         n = n.parent
-    if all(shown.values()):
-        return (core.timeline.start, 0), 0 if solved is not None else None
+    yield (core.timeline.start, 0), 0 if solved is not None else None, all(shown.values())
     if solved is None and len({compiler.canonical(ev) for _, ev in events}) > 1:
         compiler.require_solve()  # says that there is no solver
     frame = lambda ev: _frame(compiler, solved, ev.interval, ev.which)  # noqa: E731
@@ -146,9 +151,8 @@ def entrance(compiler, node, solved):
     for k, (nid, ev) in enumerate(events):
         shown[nid] = bool(ev.value)
         at = frame(ev)
-        if all(shown.values()) and (k + 1 == len(events) or at is None or frame(events[k + 1][1]) != at):
-            return (ev.interval.start if ev.which == "start" else ev.interval.end, 0), at
-    return None
+        if k + 1 == len(events) or at is None or frame(events[k + 1][1]) != at:
+            yield (ev.interval.start if ev.which == "start" else ev.interval.end, 0), at, all(shown.values())
 
 
 class _Tracing:

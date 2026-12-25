@@ -10326,11 +10326,37 @@ def GeneratedClipEnd(builder):
 
 
 
-# A sound effect on the timeline (C7; the SDK's `scene.add_sound`). Its event is the solved start of `interval`, or its
+# How loud a sound is from `at` on, on the way to the next one's level in a straight line.
+class SoundLevel(object):
+    __slots__ = ['_tab']
+
+    @classmethod
+    def SizeOf(cls):
+        return 16
+
+    # SoundLevel
+    def Init(self, buf, pos):
+        self._tab = flatbuffers.table.Table(buf, pos)
+
+    # SoundLevel
+    def At(self): return self._tab.Get(flatbuffers.number_types.Int64Flags, self._tab.Pos + flatbuffers.number_types.UOffsetTFlags.py_type(0))
+    # SoundLevel
+    def Level(self): return self._tab.Get(flatbuffers.number_types.Float64Flags, self._tab.Pos + flatbuffers.number_types.UOffsetTFlags.py_type(8))
+
+def CreateSoundLevel(builder, at, level):
+    builder.Prep(8, 16)
+    builder.PrependFloat64(level)
+    builder.PrependInt64(at)
+    return builder.Offset()
+
+
+# A sound effect on the timeline (C7; the SDK's `scene.add_sound`), or a stretch of a video's own sound (`with_picture`). Its event is the solved start of `interval`, or its
 # solved end with `at_end`, plus `offset`; the file's first sample plays `delay` after that, to the audio sample.
 # `interval` is any interval under Timing.root and only read: a sound is no leaf, so it never moves or lengthens the
 # timeline, and what of it lies outside the video is not heard. Sounds may overlap each other and narrations. The muxer
-# reads it; no picture does.
+# reads it; no picture does. A film's cut keeps an effect whole or drops it, by its event. A sound `with_picture` is heard
+# where its scene's picture is seen and nowhere else, fades with it in a passage, and counts for the loudness that the mix
+# is brought to, as a generated clip's does.
 class SoundClip(object):
     __slots__ = ['_tab']
 
@@ -10402,8 +10428,52 @@ class SoundClip(object):
             return self._tab.String(o + self._tab.Pos)
         return None
 
+    # SoundClip
+    def From(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(18))
+        if o != 0:
+            return self._tab.Get(flatbuffers.number_types.Int64Flags, o + self._tab.Pos)
+        return 0
+
+    # SoundClip
+    def Duration(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(20))
+        if o != 0:
+            return self._tab.Get(flatbuffers.number_types.Int64Flags, o + self._tab.Pos)
+        return 0
+
+    # SoundClip
+    def Levels(self, j):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(22))
+        if o != 0:
+            x = self._tab.Vector(o)
+            x += flatbuffers.number_types.UOffsetTFlags.py_type(j) * 16
+            obj = SoundLevel()
+            obj.Init(self._tab.Bytes, x)
+            return obj
+        return None
+
+    # SoundClip
+    def LevelsLength(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(22))
+        if o != 0:
+            return self._tab.VectorLen(o)
+        return 0
+
+    # SoundClip
+    def LevelsIsNone(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(22))
+        return o == 0
+
+    # SoundClip
+    def WithPicture(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(24))
+        if o != 0:
+            return bool(self._tab.Get(flatbuffers.number_types.BoolFlags, o + self._tab.Pos))
+        return False
+
 def SoundClipStart(builder):
-    builder.StartObject(7)
+    builder.StartObject(11)
 
 def SoundClipAddBlob(builder, blob):
     builder.PrependUint32Slot(0, blob, 0)
@@ -10425,6 +10495,21 @@ def SoundClipAddGainDb(builder, gainDb):
 
 def SoundClipAddName(builder, name):
     builder.PrependUOffsetTRelativeSlot(6, flatbuffers.number_types.UOffsetTFlags.py_type(name), 0)
+
+def SoundClipAddFrom(builder, from_):
+    builder.PrependInt64Slot(7, from_, 0)
+
+def SoundClipAddDuration(builder, duration):
+    builder.PrependInt64Slot(8, duration, 0)
+
+def SoundClipAddLevels(builder, levels):
+    builder.PrependUOffsetTRelativeSlot(9, flatbuffers.number_types.UOffsetTFlags.py_type(levels), 0)
+
+def SoundClipStartLevelsVector(builder, numElems):
+    return builder.StartVector(16, numElems, 8)
+
+def SoundClipAddWithPicture(builder, withPicture):
+    builder.PrependBoolSlot(10, withPicture, 0)
 
 def SoundClipEnd(builder):
     return builder.EndObject()

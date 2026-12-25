@@ -4,13 +4,12 @@ them which second is shown when (`timeline/footage.py`)."""
 
 from __future__ import annotations
 
-import os
 from fractions import Fraction
 
 from palladion.expr import Expr, call_site
 from palladion.paint.videos import Playing, _finite, script_of
 from palladion.timeline.animation import TimePoint
-from palladion.video_files import VideoFile, opened
+from palladion.video_files import VideoFile, is_video, opened
 
 from .picture import _Picture
 from .tracker import ValueTracker
@@ -22,6 +21,10 @@ class _Speed(ValueTracker):
 
 class _Second(ValueTracker):
     """The second of its file that a video was last told to go to."""
+
+
+class _Shown(ValueTracker):
+    """The second that a clip would show if it were bought."""
 
 
 class VideoEnd(TimePoint):
@@ -61,10 +64,10 @@ class VideoMobject(_Picture):
                  time=None, sound: bool = True, gain: float | None = None, opacity: float = 1, **kwargs):
         if height is not None and width is not None:
             raise ValueError("a video keeps its proportions: give a height or a width, not both; `.stretch(...)` changes them")
-        if not isinstance(video, (str, bytes, os.PathLike)):
-            raise TypeError(f"VideoMobject takes a video's file, not {type(video).__name__}")
-        what = f"VideoMobject({os.fsdecode(video)!r})"
-        self._begin(opened(video, script_of(call_site()), what), what, width, height, opacity, kwargs,
+        if not is_video(video):
+            raise TypeError(f"VideoMobject takes a video's file, or a clip of scene.video, not {type(video).__name__}")
+        file, what = opened(video, script_of(call_site()), "VideoMobject")
+        self._begin(file, what, width, height, opacity, kwargs,
                     trim=trim, speed=speed, loop=loop, delay=delay, time=time)
         gain = _finite(0 if gain is None else gain, f"{what}: gain, in decibels,")
         if not -100 <= gain <= 40:
@@ -81,10 +84,14 @@ class VideoMobject(_Picture):
         self.set_points_as_corners([(-x, -y, 0), (x, -y, 0), (x, y, 0), (-x, y, 0), (-x, -y, 0)])
         from palladion.core import ImagePaint
 
-        shown = self.playing.footage()
-        self._shows(ImagePaint(None, footage=shown, type_name="Video").add(shown), 2 * x, 2 * y)
         begins = self.playing.time
         self.trackers = (_Speed(self.playing.speed), _Second(0 if begins is None else begins))
+        if file.plate is not None:  # it has no footage to say its time yet
+            self._shows(ImagePaint(file.plate), 2 * x, 2 * y)
+            self.trackers += (_Shown(0),)
+            return
+        shown = self.playing.footage()
+        self._shows(ImagePaint(None, footage=shown, type_name="Video").add(shown), 2 * x, 2 * y)
 
     def __repr__(self) -> str:
         return f"<{self._what}>"
@@ -111,7 +118,7 @@ class VideoMobject(_Picture):
     @property
     def time(self):
         """The second of the file that it shows, as it is at each moment."""
-        return self.node.fill_paint.node.footage.read("value", 0)
+        return self.trackers[2].get_value() if len(self.trackers) > 2 else self.node.fill_paint.node.footage.read("value", 0)
 
     @property
     def duration(self) -> float:
