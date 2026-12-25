@@ -50,6 +50,17 @@ class FieldColumn:
         """A component of the column at a place, a number or an expression for each axis in its units, for a formula: mixed
         between the grid's places and between its samples. `moment`: seconds along the samples; left out, the field's own
         `value`, so that it slows down or stands still where that does."""
+        return self._leaf(place, component, moment)
+
+    def mean(self, *place, width, component: int = 0, moment=None) -> X.Expr:
+        """The mean over `width` about a place, in the axes' units, a number or an expression: what a surface's point far away
+        should have of a field that is finer than the surface is there. Of a column that a shader makes (`SampledField.made`),
+        on one or two axes. Its slope is the plain one of what it mixes."""
+        if self.field.columns[self.index].maker is None:
+            raise ValueError(f"the column {self.name!r} holds numbers that were given; only one that a shader makes has its means so far")
+        return self._leaf(place, component, moment, width)
+
+    def _leaf(self, place, component, moment, width=None) -> X.Expr:
         field, axes = self.field, len(self.field.axes)
         if len(place) != axes:
             raise ValueError(f"a place in {field.type_name} is {axes} number{'s' * (axes > 1)}, one for each axis, not {len(place)}")
@@ -58,7 +69,7 @@ class FieldColumn:
         if moment is None:
             moment = field.read("value") if field.step else 0.0
         target = tables.ColumnTarget(field, self.index, int(component))
-        return X.Expr(X.Op.Field, X.Type.F64, (*map(X.lift, place), X.lift(moment)), 0.0, 0, target)
+        return X.Expr(X.Op.Field, X.Type.F64, (*map(X.lift, place), X.lift(moment), *(() if width is None else (X.lift(width),))), 0.0, 0, target)
 
 
 class SampledField(tables.Table, Tracker):

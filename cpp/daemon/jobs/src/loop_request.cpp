@@ -434,6 +434,10 @@ std::shared_ptr<const graph::ResolvedPreset> LoopRequest::preset_on(const graph:
       if (how.only_3d) eval::choose_shutter(*p.settings, flat ? 1 : 0, kFilmAngle);
       set_look(*p.settings, settings);
       set_output(*p.settings, settings);
+      if (!kernels_) return;
+      p.settings->expr_evaluator = schema::ExprEvaluator::Kernel;
+      for (const auto& line : p.class_preferences)
+        if (line->node == graph::kExprSurface) line->implementations = {std::string(graph::expr_group(p.settings->expr_evaluator))};
     });
   } catch (const std::runtime_error& e) {
     throw LoopRefusal("preset " + named + ": " + e.what());
@@ -495,9 +499,13 @@ LoopRequest::Making LoopRequest::make(const source::Brought& brought) {
   const Drawing& by = world ? drawing_of(g, overlay_of(settings), how.two_views, true) : drawing;
   out.registry = by.plain, out.preset = world ? preset_on(*by.plain) : preset;
   out.kept = blur.kept;
-  if (preset->table.settings->expr_evaluator == schema::ExprEvaluator::Kernel && !brought.formulas->surfaces().empty()) {
+  // The interpreter has neither textures nor the registers for all that a field takes: a scene with a formula it can't run is
+  // drawn by the kernels, whatever its preset says.
+  const auto& formulas = brought.formulas->surfaces();
+  kernels_ = std::ranges::any_of(formulas, [](const auto& s) { return s.error.empty() && !s.tape_error.empty(); });
+  if ((kernels_ || preset->table.settings->expr_evaluator == schema::ExprEvaluator::Kernel) && !formulas.empty()) {
     out.registry = source::add_kernels(*by.registry, brought.formulas);
-    out.preset = preset_on(*out.registry);  // the same key: a preset names the kernels' group, whichever scene's
+    out.preset = preset_on(*out.registry);  // the same key, but of such a scene: a preset names the kernels' group, whichever scene's
     const std::uint64_t before = g.device->errorCount();
     out.pipelines = source::begin_pipelines(*out.registry, *out.preset, *g.device, out.pipelines.get());
     when_made(g, *out.pipelines, before, [made = out.pipelines->created()](double seconds) {

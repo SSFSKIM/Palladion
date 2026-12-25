@@ -131,6 +131,8 @@ class LoopRequest {
   void lap(const char* part) const {
     if (laps_) (*laps_)(part);
   }
+  bool kernels_ = false;  // its formulas are drawn by kernels whatever its preset says (make)
+
   // Starts the pipelines beside what the request does next, where none are there.
   void warm();
 

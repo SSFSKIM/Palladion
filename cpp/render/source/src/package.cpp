@@ -434,7 +434,16 @@ std::shared_ptr<loop::Described> FrameMaker::make(
     return refuse(std::string("frame preparation failed: ") + e.what());
   }
   // Its shaders' pictures are asked for with its meshes, and after them what the tables of its copies hold.
-  const auto& shaders = brought.shaders;
+  const auto reads_fields = [](const scene::FrameDescription& of) {
+    return of.scene3 && std::ranges::any_of(of.scene3->runs, [](const auto& p) { return p.run->formula && std::ranges::any_of(p.run->draws, [](const auto& d) { return d.kernel.texture_count > 0; }); });
+  };
+  bool fields = reads_fields(*description);
+  if (description->around)
+    for (const scene::KeyView& k : description->around->keys) fields = fields || reads_fields(*k.seen);
+  // Formulas may read stored fields where the package has no shader.
+  static const auto kNoShaders = std::make_shared<const package::Package>();
+  const auto shaders = brought.shaders || !fields ? brought.shaders : kNoShaders;
+  const bool called = worn || fields || !description->effects.empty();
   std::vector<loop::ResidentRequest> also;
   std::shared_ptr<rows::Residents> tables;
   std::size_t before_tables = 0;
@@ -444,7 +453,7 @@ std::shared_ptr<loop::Described> FrameMaker::make(
       for (const auto& w : rows::works_of(*k.seen->scene3))
         if (std::ranges::none_of(works, [&](const auto& x) { return x->hash == w->hash; })) works.push_back(w);
   try {
-    if ((worn || !description->effects.empty()) && shaders) also = package::pictures(*description, *shaders, resources);
+    if (called && shaders) also = package::pictures(*description, *shaders, resources);
     for (const auto& r : also) before_tables += r.contents.size();
     if (!works.empty()) {
       tables = std::make_shared<rows::Residents>(works, description);
@@ -533,13 +542,13 @@ std::shared_ptr<loop::Described> FrameMaker::make(
         const auto& m = data.view->mesh(draw);
         return rays::FrameData::Mesh{m, m.place};
       });
-    if (worn || !description->effects.empty())
+    if (called)
       data.shaders = std::make_shared<const package::FrameData>(*description, shaders, first, data.view ? data.view->first_also() : 0, *store_,
                                                                 std::array{std::uint32_t(settings.output_width), std::uint32_t(settings.output_height)});
     if (worn) data.materials = std::make_shared<const materials::FrameData>(data.view, data.shaders);
     const std::array both{first, data.coverage ? data.coverage->residents() : nullptr};
     result->residents = store_->join(both);
-    if (lit) result->others = lit->contexts(*result->graph, data.view, resources, brought.formulas, data.rows, *key_views_);
+    if (lit) result->others = lit->contexts(*result->graph, data.view, resources, brought.formulas, data.rows, data.shaders, *key_views_);
     // A held overlay folds with half the general fold's record per pixel. Without bounds a moving view folds whole.
     const auto bounds = data.view && bounds_ == ViewBounds::Swept ? view3d::footprint(data.view) : regions::Footprint{};
     result->contexts = {std::make_shared<const regions::FrameContext>(description, settings, std::move(resources),

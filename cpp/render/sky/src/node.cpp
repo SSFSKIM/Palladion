@@ -624,7 +624,8 @@ std::optional<NodeRef> Lit::add(GraphBuilder& b, NodeRef surfaces, U step, bool 
 }
 
 Lit::Contexts Lit::contexts(const Graph& g, const std::shared_ptr<const view3d::FrameData>& view, const regions::ResourceFn& resources,
-                            const std::shared_ptr<const exprnodes::Package>& formulas, const std::shared_ptr<const rows::FrameData>& rows, KeptViews& kept) const {
+                            const std::shared_ptr<const exprnodes::Package>& formulas, const std::shared_ptr<const rows::FrameData>& rows,
+                            const std::shared_ptr<const package::FrameData>& shaders, KeptViews& kept) const {
   Contexts out;
   const auto hash_of_node = [&](NodeRef n) { return g.nodes()[g.resolved(n)].hash; };
   // The meshes' and the formulas' own structures too: no lamp of the frame need cast anything, or the same things.
@@ -665,7 +666,7 @@ Lit::Contexts Lit::contexts(const Graph& g, const std::shared_ptr<const view3d::
       data.view = std::make_shared<const view3d::FrameData>(k.seen, small, resources, *view);
       data.rays = rays_of(k.casters, data.view), data.rows = rows;
       if (!data.view->view3d.list->copied.empty()) data.copies = view3d::Copies::of(data.view, 0);
-      if (!k.formulas.empty()) data.expressions = exprnodes::FrameData::make(*k.seen, formulas);
+      if (!k.formulas.empty()) data.expressions = exprnodes::FrameData::make(*k.seen, formulas), data.shaders = shaders;
       return std::make_shared<const regions::FrameContext>(k.seen, small, resources, std::move(data));
     });
     for (const NodeRef n : {*k.surfaces, *k.light}) out.emplace(hash_of_node(n), data);

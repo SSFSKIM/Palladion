@@ -11,7 +11,7 @@ target_include_directories(pld_exprnodes_layout INTERFACE "${CMAKE_CURRENT_SOURC
 
 pld_library(pld_exprnodes
   SOURCES src/kind.cpp src/cost.cpp src/package.cpp src/frame_data.cpp src/kernels.cpp src/emit_spirv.cpp src/node.cpp
-  DEPS pld_exprnodes_shaders
+  DEPS pld_exprnodes_shaders pld_render_package
   PUBLIC_DEPS pld_exprnodes_layout pld_render_expr_core pld_graph pld_gpu pld_scene pld_render_context)
 
 # The production link closure (the plan's Constraints): walked at the end of the configure with overlay2d's
@@ -37,3 +37,8 @@ target_include_directories(pld-exprnodes-check PRIVATE "${CMAKE_CURRENT_SOURCE_D
 target_link_libraries(pld-exprnodes-check PRIVATE pld_exprnodes pld_exprnodes_control_shaders
   pld_gpu_testkit pld_eval_testing pld_motion_composite GTest::gtest_main pld_gpu_test_guard)
 set_target_properties(pld-exprnodes-check PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin")
+
+# Surfaces that read fields, stored and made in the frame: on lavapipe, a Linux GPU or Metal.
+pld_test(pld_exprnodes_fields_test SOURCES tests/fields_gpu_test.cpp DEPS pld_exprnodes pld_render_package pld_daemon_build pld_eval_testing pld_motion_composite pld_gpu_testkit
+  LABELS gpu)
+target_include_directories(pld_exprnodes_fields_test PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/tests" "${CMAKE_SOURCE_DIR}/cpp/eval/tests" "${CMAKE_SOURCE_DIR}/cpp/render/view3d/tests")

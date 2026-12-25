@@ -116,19 +116,14 @@ const char* package_texel_kind(schema::TexelFormat f);
 /// beside it (scene::MadeField), by the maker's form: one of floats. Its parameters: the least and the greatest, the
 /// column's kind, and the places along the grid's two axes.
 const char* package_field_kind(schema::TexelFormat f);
-/// How a call is made at an output's size (package::Package::passes says it): how many passes a shader that has several
-/// runs, 0 for one that runs once, and whether each gives its picture a size of its own.
-struct ShaderPasses {
-  std::uint32_t count = 0;
-  bool sized = false;
-};
-using PassesOf = std::function<ShaderPasses(const scene::ShaderCall&)>;
 /// Whether a call's values are read from memory, as they and its handles are more than a pushed block has room for
 /// (cpp/shaderc/src/wrapper.h block_of).
 bool package_values_in_memory(const scene::ShaderCall& call, bool repeats);
 /// A call's parameters, in its kind's order: its hash, then what follows from it and the output (derived): whether its
 /// values are in memory, its passes, and whether those have sizes; and a texture's extent.
 Params package_params(const scene::ShaderCall& call, const ShaderPasses& passes);
+/// The textures of a call that others make for it, in the order of its fields, one of a made field.
+std::vector<Input> made_textures(GraphBuilder& b, const scene::ShaderCall& call);
 
 /// Whether a description's shutter is one that `two_views` looks up in two views, as far as the graph tells.
 bool looked_up(const scene::FrameDescription& d, const TodayRoots& roots);

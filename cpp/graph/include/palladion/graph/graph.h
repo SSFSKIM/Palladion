@@ -54,6 +54,10 @@
 #include "palladion/graph/registry.h"
 #include "palladion/ir/hash.h"
 
+namespace palladion::scene {
+struct ShaderCall;
+}
+
 namespace palladion::graph {
 
 struct NodeRef {
@@ -172,8 +176,19 @@ struct BuildResult {
   std::vector<std::string> rules() const;
 };
 
+/// How a call is made at an output's size (package::Package::passes says it): how many passes a shader that has several
+/// runs, 0 for one that runs once, and whether each gives its picture a size of its own.
+struct ShaderPasses {
+  std::uint32_t count = 0;
+  bool sized = false;
+};
+using PassesOf = std::function<ShaderPasses(const scene::ShaderCall&)>;
+
 class GraphBuilder {
  public:
+  /// Of the frame's shaders; without it every one runs once.
+  PassesOf passes;
+
   /// Graph building is on a frame's path (N4 builds each frame's graph), so it reads a snapshot, never the builder. The
   /// snapshot outlives the builder; the graph's kinds are the snapshot's items, shared with every later snapshot.
   explicit GraphBuilder(const RegistrySnapshot& registry) : registry_(&registry) {}

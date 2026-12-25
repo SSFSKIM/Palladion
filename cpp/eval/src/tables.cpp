@@ -382,7 +382,11 @@ bool check_column_reads(const S::ScenePackage& pkg, const Graph& graph, ir::Diag
     const S::SampledField* f = nodes->Get(of)->kind_as_SampledField();
     if ((f != nullptr) != (n.op == ExprOp::Field))
       wrong(of, what + (f ? "a row of " : "a place of ") + named(*comp, of) + ", which has " + (f ? "places" : "rows"));
-    else if (f && n.args.size() != size_of(f->axes()) + 1)
+    else if (f && n.args.size() == size_of(f->axes()) + 2 && size_of(f->axes()) <= 2) {
+      const std::uint32_t c = reads->Get(n.index)->column();
+      if (c < size_of(f->columns()) && f->columns()->Get(c)->source() != S::ColumnSource::Made)
+        wrong(of, what + "the mean of " + column_name(*f->columns(), c) + " of " + named(*comp, of) + ", whose numbers are given; only a column that a shader makes has its means so far");
+    } else if (f && n.args.size() != size_of(f->axes()) + 1)
       wrong(of, what + named(*comp, of) + " by " + std::to_string(n.args.size()) + " numbers; it takes one for each of its " +
                     std::to_string(size_of(f->axes())) + " axes, and the seconds along its samples");
   }

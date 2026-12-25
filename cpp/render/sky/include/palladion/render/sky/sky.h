@@ -39,6 +39,7 @@
 #include "palladion/scene/description.h"
 
 namespace palladion::render::exprnodes { class Package; }
+namespace palladion::render::package { class FrameData; }
 
 namespace palladion::render::sky {
 
@@ -99,7 +100,8 @@ class Lit {
   /// `formulas`: the scene's, for the key views' own surfaces; `rows`: the values of the frame's tables, the key views' among them, or none. `kept`: the key views' data by what they are of, for frames near one another to share.
   using Contexts = std::map<ir::Hash, std::shared_ptr<const regions::FrameContext>>;
   Contexts contexts(const graph::Graph&, const std::shared_ptr<const view3d::FrameData>& view, const regions::ResourceFn&,
-                    const std::shared_ptr<const exprnodes::Package>& formulas, const std::shared_ptr<const rows::FrameData>& rows, KeptViews&) const;
+                    const std::shared_ptr<const exprnodes::Package>& formulas, const std::shared_ptr<const rows::FrameData>& rows,
+                    const std::shared_ptr<const package::FrameData>& shaders, KeptViews&) const;
 
  private:
   struct Key {

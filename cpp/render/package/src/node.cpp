@@ -30,11 +30,6 @@ constexpr std::uint32_t kFinest = 8;  // the rows of the thinnest strip a pictur
 constexpr gpu::Format kFormats[kTexels] = {gpu::Format::R16Float,  gpu::Format::RG16Float,  gpu::Format::RGBA16Float, gpu::Format::R32Float, gpu::Format::RG32Float,
                                            gpu::Format::RGBA32Float, gpu::Format::R32Uint, gpu::Format::RG32Uint,   gpu::Format::RGBA32Uint};
 std::string texel_form(std::size_t f) { return std::string(package_texel_kind(S::TexelFormat(f))) + ".v1"; }
-std::vector<std::string> texel_forms() {
-  std::vector<std::string> all;
-  for (std::size_t f = 0; f < kTexels; ++f) all.push_back(texel_form(f));
-  return all;
-}
 
 void require(bool ok, const std::string& error) {
   if (!ok) throw std::logic_error("package shaders: " + error);
@@ -98,6 +93,12 @@ std::int64_t pipeline_of(const Impl& im, const Shader& shader) {
 /// 580; a texel read beside its neighbours 2 to 5 ps on both, one far from them 60 to 70. An Apple GPU ends a dispatch that
 /// lasts, so its prices lean to the dear side; reads far apart may take 2.3 times theirs, and the ceiling has 3.6 in hand. The operations are the most a pixel can take, each loop at its limit.
 }  // namespace
+
+std::vector<std::string> texel_forms() {
+  std::vector<std::string> all;
+  for (std::size_t f = 0; f < kTexels; ++f) all.push_back(texel_form(f));
+  return all;
+}
 
 graph::Cost::Fs operation_price(gpu::DeviceClass cls) { return Cost::Fs::fs(cls == gpu::DeviceClass::AppleTile ? 600 : 75); }
 graph::Cost::Fs read_price() { return Cost::Fs::fs(30'000); }
@@ -394,6 +395,15 @@ void add_shaders(Registry& r, std::shared_ptr<const Package> package) {
 
 namespace {
 
+/// What the formula surfaces of a frame read of fields, those of its views from other times too.
+std::vector<scene::FrameTexture> fields_of(const scene::FrameDescription& d) {
+  auto all = scene::surface_fields(*d.scene3);
+  if (d.around)
+    for (const scene::KeyView& k : d.around->keys)
+      for (auto& t : scene::surface_fields(*k.seen->scene3)) all.push_back(std::move(t));
+  return all;
+}
+
 /// Every call of a frame, those of the textures the others read before them.
 template <class F>
 void each_call(const scene::FrameDescription& d, F&& f) {
@@ -406,6 +416,8 @@ void each_call(const scene::FrameDescription& d, F&& f) {
   };
   for (const auto& c : scene::material_calls(*d.scene3)) visit(visit, c);
   for (const auto& c : d.effects) visit(visit, c);
+  for (const auto& t : fields_of(d))
+    if (t.maker()) visit(visit, t.field->maker);
 }
 /// The textures of a call that its fields hold, each with whether its field holds colours.
 template <class F>
@@ -441,6 +453,8 @@ Held held_of(const scene::FrameDescription& d, const Package& package) {
       else if (!t.maker()) all[color ? 0 : 1].insert(t.image);
     });
   });
+  for (const auto& t : fields_of(d))
+    if (t.sample) samples.emplace(t.sample->hash, t.sample);
   Held out{{all[0].begin(), all[0].end()}, {all[1].begin(), all[1].end()}, {}};
   for (auto& [_, s] : samples) out.samples.push_back(std::move(s));
   return out;
@@ -462,6 +476,11 @@ FrameData::FrameData(const scene::FrameDescription& d, std::shared_ptr<const Pac
     : package_(std::move(package)), residents_(std::move(residents)), frame_height_(d.view->frame_size[1]) {
   if (!package_) throw std::invalid_argument("a frame of a package's shaders needs the package's");
   const Held held = held_of(d, *package_);
+  for (const auto& t : fields_of(d)) {
+    if (!t.sample) continue;
+    if (!residents_) throw std::invalid_argument("a frame's fields were not asked for");
+    samples_.emplace(t.sample->hash, residents_->place(first + held.place(t, false)));
+  }
   each_call(d, [&](const std::shared_ptr<const scene::ShaderCall>& c) {
     const std::int64_t at = package_->find(*c);
     if (at < 0) throw std::invalid_argument("the package holds no code of a shader its frame calls (program " + c->program.hex() + ")");
