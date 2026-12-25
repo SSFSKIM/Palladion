@@ -283,13 +283,34 @@ struct Ready {
   std::vector<std::uint32_t> of_draw, of_region, first;
   std::vector<mix::Shader> shaders;
   std::vector<std::vector<std::uint32_t>> draws_of;  // by region: the draws it is the shape of
+  struct Tilt {
+    Nine to{}, back{};
+    double large = 1;                           // how much larger than it is what is shown of it
+    std::function<void(std::vector<P2>&)> lay;  // a polygon on the picture
+  };
+  std::vector<Tilt> tilts;  // of `picture`
   /// `like`: of the same draws elsewhere, whose blurred pictures it takes over.
   /// `near`: how far the chords of a soft edge may lie from its curves at level 0, in the picture's coordinates.
   explicit Ready(Picture p, double near, const Ready* like = nullptr) : picture(std::move(p)) {
+    for (const Nine& to : picture.tilts) {
+      const auto back = inverse(to);
+      if (!back) throw Refused("a drawing that is seen from its edge");
+      // Nor farther off the frame than this: past its horizon a drawing would go on for ever.
+      constexpr double kFar = 1e6;
+      std::array<Row, 4> sides;
+      for (std::size_t k = 0; k < 4; ++k)
+        for (std::size_t c = 0; c < 3; ++c) sides[k][c] = kFar * to[6 + c] + (k & 1 ? 1 : -1) * to[3 * (k >> 1) + c];
+      tilts.push_back({to, *back, 1.5 * largest(*back, picture.width, picture.height), [to, sides](std::vector<P2>& q) {
+        for (const Row& side : sides)
+          if (!std::all_of(q.begin(), q.end(), [&](P2 p) { return reference::at(side, p) >= 0; })) cut(q, side);
+        for (P2& p : q) p = on(to, p);
+      }});
+    }
     shaders.reserve(picture.draws.size());
     draws_of.resize(picture.regions.size());
     for (std::uint32_t d = 0; d < picture.draws.size(); ++d) {
-      shaders.emplace_back(picture.draws[d], near, picture.above_white, like ? &like->shaders[d] : nullptr);
+      const Tilt* tilt = picture.draws[d].tilt < 0 ? nullptr : &tilts.at(std::size_t(picture.draws[d].tilt));
+      shaders.emplace_back(picture.draws[d], tilt ? near / tilt->large : near, picture.above_white, like ? &like->shaders[d] : nullptr, tilt ? &tilt->back : nullptr);
       draws_of[picture.draws[d].region].push_back(d);
     }
   }
@@ -405,19 +426,33 @@ struct Window {
         width(picture.width), height(picture.height) {}
   std::uint32_t piece(std::uint32_t draw) const { return ready->of_draw.empty() ? 0 : ready->of_draw[draw]; }
   std::size_t pieces() const { return std::max(ready->pieces.size(), std::size_t(1)); }
-  const Stack::Sheet& sheet(std::uint32_t draw) const { return stack->sheets[piece(draw)]; }
-  P2 place(double x, double y, std::size_t piece = 0) const {
+  // Which box of a cell is said in a draw's coordinates: its piece's or, after those, its tilt's.
+  std::size_t boxes() const { return pieces() + ready->tilts.size(); }
+  std::size_t box_of(std::uint32_t draw) const {
+    const int tilt = picture.draws[draw].tilt;
+    return tilt < 0 ? piece(draw) : pieces() + std::size_t(tilt);
+  }
+  // From the window's coordinates to those, and back; null: they are the same.
+  const Nine* back_at(std::size_t box) const { return box >= pieces() ? &ready->tilts[box - pieces()].back : stack != nullptr ? &stack->sheets[box].back : nullptr; }
+  const Nine* back_of(std::uint32_t draw) const { return back_at(box_of(draw)); }
+  const Nine* forth_of(std::uint32_t draw) const {
+    const int tilt = picture.draws[draw].tilt;
+    return tilt >= 0 ? &ready->tilts[std::size_t(tilt)].to : stack != nullptr ? &stack->sheets[piece(draw)].forth : nullptr;
+  }
+  P2 place(double x, double y, std::size_t box = 0) const {
     const P2 q{corner.x + x * cell_size.x, corner.y + y * cell_size.y};
-    return stack == nullptr ? q : on(stack->sheets[piece].back, q);
+    const Nine* back = back_at(box);
+    return back == nullptr ? q : on(*back, q);
   }
   // The box of cell (i, j) in the picture's coordinates; nothing where the plane's horizon runs through the cell.
-  std::optional<std::pair<P2, P2>> box(int i, int j, std::size_t piece = 0) const {
-    if (stack == nullptr) return std::pair(place(i, j), place(i + 1, j + 1));
+  std::optional<std::pair<P2, P2>> box(int i, int j, std::size_t which = 0) const {
+    const Nine* back = back_at(which);
+    if (back == nullptr) return std::pair(place(i, j), place(i + 1, j + 1));
     P2 low{INFINITY, INFINITY}, high{-INFINITY, -INFINITY};
     double least = INFINITY, most = -INFINITY;
     for (int k = 0; k < 4; ++k) {
-      const P2 c{double(i + (k & 1)), double(j + (k >> 1))}, q = place(c.x, c.y, piece);
-      const double w = at(row_of(stack->sheets[piece].back, 2), {corner.x + c.x * cell_size.x, corner.y + c.y * cell_size.y});
+      const P2 c{double(i + (k & 1)), double(j + (k >> 1))}, q = place(c.x, c.y, which);
+      const double w = at(row_of(*back, 2), {corner.x + c.x * cell_size.x, corner.y + c.y * cell_size.y});
       least = std::min(least, w), most = std::max(most, w);
       low = {std::min(low.x, q.x), std::min(low.y, q.y)}, high = {std::max(high.x, q.x), std::max(high.y, q.y)};
     }
@@ -433,7 +468,20 @@ struct Window {
       made->outlines.resize(picture.regions.size());
       parallel_for(int(picture.regions.size()), options.threads, [&](int r) {
         Outline& o = made->outlines[std::size_t(r)];
-        o.edges = outline::edges(picture.regions[std::size_t(r)], chord_tolerance(k), {{-1.0, -1.0, width + 1.0, height + 1.0}});
+        const Region& region = picture.regions[std::size_t(r)];
+        if (region.tilt < 0) {
+          o.edges = outline::edges(region, chord_tolerance(k), {{-1.0, -1.0, width + 1.0, height + 1.0}});
+        } else {
+          const Ready::Tilt& tilt = ready->tilts[std::size_t(region.tilt)];
+          std::array<double, 4> about{INFINITY, INFINITY, -INFINITY, -INFINITY};
+          bool ahead = true;  // of the horizon lies all of the frame
+          for (int c = 0; c < 4; ++c) {
+            const P2 p{c & 1 ? width + 1.0 : -1.0, c >> 1 ? height + 1.0 : -1.0}, q = on(tilt.back, p);
+            ahead = ahead && at(row_of(tilt.back, 2), p) > 0;
+            about = {std::min(about[0], q.x), std::min(about[1], q.y), std::max(about[2], q.x), std::max(about[3], q.y)};
+          }
+          o.edges = outline::edges(region, chord_tolerance(k) / tilt.large, ahead ? std::optional(about) : std::nullopt, tilt.lay);
+        }
         o.index(height);
       });
       at = std::move(made);
@@ -442,7 +490,7 @@ struct Window {
   }
 
   struct Work {  // of one row
-    explicit Work(const Window& i) : left(i.pieces(), 1), boxes(i.pieces()) {
+    explicit Work(const Window& i) : left(i.pieces(), 1), boxes(i.boxes()) {
       if (i.ready->pieces.empty()) mixers.emplace_back(i.picture, i.shaders, i.pixels);
       for (const auto& p : i.ready->pieces) mixers.emplace_back(p->picture, p->shaders, i.pixels);
     }
@@ -537,7 +585,8 @@ struct Window {
     w.near = false;
     for (std::uint32_t d : w.candidates) {
       const mix::Shader& shader = shaders[d];
-      const auto& about = w.boxes[piece(d)];
+      const auto& about = w.boxes[box_of(d)];
+      const Nine *back = back_of(d), *forth = forth_of(d);
       if (!about) {
         if (!shader.constant()) w.detail.emplace_back(d, INFINITY);
         continue;
@@ -546,20 +595,20 @@ struct Window {
         w.near = w.near || !chords.empty();
         for (const auto& [p, q] : chords) {
           const auto cells = [&](P2 g) {
-            const P2 at = (stack != nullptr ? on(sheet(d).forth, g) : g) - corner;
+            const P2 at = (forth != nullptr ? on(*forth, g) : g) - corner;
             return P2{at.x / cell_size.x, at.y / cell_size.y};
           };
           seam(w, i, j, cells(p), cells(q));
         }
       };
       if (pixels && shader.by_pixel()) {
-        if (!shader.known(0.5 * (about->first + about->second))) w.detail.emplace_back(d, INFINITY);
+        if (!shader.known({i + 0.5, j + 0.5})) w.detail.emplace_back(d, INFINITY);
         w.chords.clear();
         if (const double periods = shader.edge_seams(about->first, about->second, painted(level), w.chords); periods > 0) w.detail.emplace_back(d, periods);
         put(w.chords);
         continue;
       }
-      if (pixels && shader.has_beside() && !shader.known(0.5 * (about->first + about->second))) {
+      if (pixels && shader.has_beside() && !shader.known({i + 0.5, j + 0.5})) {
         w.detail.emplace_back(d, INFINITY);
         continue;
       }
@@ -571,11 +620,11 @@ struct Window {
       if (const double periods = shader.seams(about->first, about->second, level, painted(level), w.lines, w.circles, w.chords, beside ? &*beside : nullptr); periods > 0)
         w.detail.emplace_back(d, stack != nullptr && picture.draws[d].paint.kind == Paint::Kind::Image ? periods / 3 : periods);
       put(w.chords);
-      seam_lines(w, i, j, stack != nullptr ? &sheet(d).back : nullptr);
+      seam_lines(w, i, j, back);
       for (const auto& c : w.circles) {
-        if (stack != nullptr) {
+        if (forth != nullptr) {
           const auto point = [&](double a) {
-            const P2 q = on(sheet(d).forth, c.of->to_pixels({c.centre.x + c.radius * std::cos(a), c.centre.y + c.radius * std::sin(a)})) - corner;
+            const P2 q = on(*forth, c.of->to_pixels({c.centre.x + c.radius * std::cos(a), c.centre.y + c.radius * std::sin(a)})) - corner;
             return P2{q.x / cell_size.x, q.y / cell_size.y};
           };
           constexpr int parts = 16;
@@ -708,7 +757,7 @@ struct Window {
     };
     bool flat = true;  // each of the draws has one colour in a part
     for (std::uint32_t d : w.covering) {
-      const Nine* back = stack != nullptr ? &sheet(d).back : nullptr;
+      const Nine* back = back_of(d);
       if (shaders[d].squares())
         for (const auto& l : shaders[d].between_squares()) lines.push_back({in_cells({l.a, l.b, l.c}, back), in_cells({0, 0, 1}, back), l.first, l.last});
       else
@@ -956,7 +1005,7 @@ struct Window {
           if (!plain) {
             for (std::size_t n = 0; n < w.boxes.size(); ++n) w.boxes[n] = box(i, j, n);
             std::erase_if(w.candidates, [&](std::uint32_t d) {
-              const auto& about = w.boxes[piece(d)];
+              const auto& about = w.boxes[box_of(d)];
               return about && shaders[d].nothing(about->first, about->second);
             });
             add_seams(w, i, j, k);

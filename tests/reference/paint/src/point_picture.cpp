@@ -282,15 +282,24 @@ Rgba smoothed(const Paint& g, P2 q) {
   const auto held = [&](double v) { return v < 0 ? 0 : v > a ? a : v; };
   return {held(out[0]), held(out[1]), held(out[2]), a};
 }
+// The picture's pixel for which an image is read, of a drawing that a tilt lays down: its centre there, and in the drawing's own
+// coordinates, and how those go about it.
+struct Pixel {
+  P2 centre, own;
+  Map near;
+};
+thread_local const Pixel* tilted = nullptr;
+P2 centre_of(P2 p) { return tilted != nullptr ? tilted->own : P2{std::floor(p.x) + 0.5, std::floor(p.y) + 0.5}; }
 // An image's colour at a point, or of the picture's pixel that holds it.
 Rgba imaged(const Paint& g, const Map& m, P2 p, const std::function<double()>* random, bool pixels) {
   const auto in = [&](P2 v) { return P2{m[0] * v.x + m[2] * v.y + m[4], m[1] * v.x + m[3] * v.y + m[5]}; };
   if (g.pixelated) return own(g, long(std::floor(in(p).x)), long(std::floor(in(p).y)));
   if (!pixels || g.pointwise) return smoothed(g, in(p));
-  const P2 middle = in({std::floor(p.x) + 0.5, std::floor(p.y) + 0.5});
+  const P2 middle = in(centre_of(p));
+  const Map& n = tilted != nullptr ? tilted->near : Map{1, 0, 0, 1, 0, 0};
   // The mean over a box that stands as the image does, where the picture's pixel is wider than one of the image's.
   const auto side = [](double c, double s) { return c * c + s * s > 1 ? std::sqrt(c * c + s * s - 1) : 0; };
-  const P2 a{side(m[0], m[2]), 0}, b{0, side(m[1], m[3])};
+  const P2 a{side(m[0] * n[0] + m[2] * n[1], m[0] * n[2] + m[2] * n[3]), 0}, b{0, side(m[1] * n[0] + m[3] * n[1], m[1] * n[2] + m[3] * n[3])};
   if (random != nullptr) return smoothed(g, middle + ((*random)() - 0.5) * a + ((*random)() - 0.5) * b);
   const int n = a == P2{} && b == P2{} ? 1 : 64;
   Rgba s;
@@ -530,7 +539,7 @@ Straight ends(const SoftEdge& e, P2 p, Straight fill) {
 // ---- light as a paint -------------------------------------------------------------------------------
 // The image beside a Field's or a Form's numbers, at a point or for the picture's pixel that holds it.
 Rgba beside(const Paint& g, P2 p, bool pixels) {
-  const P2 centre = pixels ? P2{std::floor(p.x) + 0.5, std::floor(p.y) + 0.5} : p;
+  const P2 centre = pixels ? centre_of(p) : p;
   struct Last {
     const Pixels* image = nullptr;
     P2 centre;
@@ -753,6 +762,40 @@ Rgba laid(Rgba on, Rgba s, Blend mode, double white) {
   return {one(on.r, s.r), one(on.g, s.g), one(on.b, s.b), std::fmin(s.a + on.a * (1 - s.a), 1)};
 }
 
+// Where a tilt has the point `q` that goes to `p`: q = T^-1 (p, 1) up to its size, by Cramer's rule. `ahead`: its third number.
+P2 untilted(const std::array<double, 9>& t, P2 p, double& ahead) {
+  // t0 x + t1 y + t2 = p.x (t6 x + t7 y + t8), and the same of p.y.
+  const double a = t[0] - p.x * t[6], b = t[1] - p.x * t[7], c = p.x * t[8] - t[2];
+  const double d = t[3] - p.y * t[6], e = t[4] - p.y * t[7], g = p.y * t[8] - t[5];
+  const double det = a * e - b * d;
+  const P2 q{(c * e - b * g) / det, (a * g - c * d) / det};
+  ahead = t[6] * q.x + t[7] * q.y + t[8];
+  return q;
+}
+// While it lives, what is drawn is seen through a tilt.
+struct Tilted {
+  P2 own;
+  Pixel pixel;
+  const Pixel* before = tilted;
+  Tilted(const Picture& f, int tilt, P2 p) : own(p) {
+    if (tilt < 0) return;
+    const auto& t = f.tilts[std::size_t(tilt)];
+    double ahead = 0;
+    own = untilted(t, p, ahead);
+    pixel.centre = {std::floor(p.x) + 0.5, std::floor(p.y) + 0.5};
+    pixel.own = untilted(t, pixel.centre, ahead);
+    // The slopes there, by differences of the map's own: d(own)/d(p) is the inverse of d(p)/d(own).
+    const P2 c = pixel.centre;
+    const double a = (t[0] - c.x * t[6]) / ahead, b = (t[3] - c.y * t[6]) / ahead, u = (t[1] - c.x * t[7]) / ahead, v = (t[4] - c.y * t[7]) / ahead;
+    const double det = a * v - u * b;
+    pixel.near = {v / det, -b / det, -u / det, a / det, 0, 0};
+    tilted = &pixel;
+  }
+  ~Tilted() { tilted = before; }
+  Tilted(const Tilted&) = delete;
+  Tilted& operator=(const Tilted&) = delete;
+};
+
 struct Painter {
   const Picture& f;
   P2 p;
@@ -763,7 +806,7 @@ struct Painter {
   const double white = f.above_white ? INFINITY : 1;
 
   bool in(std::uint32_t r) {
-    if (known[r] < 0) known[r] = covers(f.regions[r], p) ? 1 : 0;
+    if (known[r] < 0) known[r] = covers(f, r, p) ? 1 : 0;
     return known[r] > 0;
   }
   // The child of `group` that holds `g`, or `group` itself.
@@ -781,8 +824,10 @@ struct Painter {
         bool shows = in(d.region);
         for (std::uint32_t c : d.clips) shows = shows && in(c);
         if (!shows) continue;
+        const Tilted there(f, d.tilt, this->p);
+        const P2 p = there.own;
         Straight s = d.paint.kind == Paint::Kind::Soft    ? drawn_from(d.paint, p, random, draws)
-                           : d.paint.kind == Paint::Kind::Image ? straight(d.paint, imaged(d.paint, to_own(d.paint, pixels && !d.paint.pixelated && !d.paint.pointwise ? P2{std::floor(p.x) + 0.5, std::floor(p.y) + 0.5} : p), p, random, pixels))
+                           : d.paint.kind == Paint::Kind::Image ? straight(d.paint, imaged(d.paint, to_own(d.paint, pixels && !d.paint.pixelated && !d.paint.pointwise ? centre_of(p) : p), p, random, pixels))
                            : d.paint.kind == Paint::Kind::Field ? fielded(d.paint, p, pixels && !d.paint.pointwise)
                            : d.paint.kind == Paint::Kind::Form  ? formed(d.paint, p, pixels && !d.paint.pointwise, white)
                                                                 : colour(d.paint, p);
@@ -851,6 +896,14 @@ bool covers(const Region& r, P2 p) {
     if (in_cap(r, p - all.back().q.back(), arrives(all.back()))) return true;
   }
   return false;
+}
+
+bool covers(const Picture& f, std::uint32_t region, P2 p) {
+  const Region& r = f.regions[region];
+  if (r.tilt < 0) return covers(r, p);
+  double ahead = 0;
+  const P2 q = untilted(f.tilts[std::size_t(r.tilt)], p, ahead);
+  return ahead > 0 && covers(r, q);
 }
 
 Rgba at_point(const Picture& f, P2 p, bool on_background, const std::function<double()>* random, bool pixels, int draws) {

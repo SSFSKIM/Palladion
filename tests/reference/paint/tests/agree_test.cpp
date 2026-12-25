@@ -150,8 +150,8 @@ void tell(const Picture& f, P2 p) {
     std::printf("  group %zu in %u: opacity %.3f blend %d mask %d luminance %d masked %d\n", g, f.groups[g].parent,
                 f.groups[g].opacity, int(f.groups[g].blend), f.groups[g].is_mask, f.groups[g].luminance, f.groups[g].masked);
   for (std::size_t d = 0; d < f.draws.size(); ++d) {
-    bool shows = covers(f.regions[f.draws[d].region], p);
-    for (std::uint32_t c : f.draws[d].clips) shows = shows && covers(f.regions[c], p);
+    bool shows = covers(f, f.draws[d].region, p);
+    for (std::uint32_t c : f.draws[d].clips) shows = shows && covers(f, c, p);
     if (const SoftEdge* e = f.draws[d].edge.get())
       std::printf("  its edge: softness %.4f places %zu stops %zu grain %.3f net %d in other coordinates %d\n", e->softness, e->places.size(), e->stops.size(), e->image ? e->grain : 0, e->net != nullptr, f.draws[d].to_edge[1] != 0);
     std::printf("  draw %zu in group %u: shows %d alpha %.3f paint %d space %d spread %d premultiplied %d color %.3f %.3f %.3f %.3f\n", d,
@@ -212,6 +212,10 @@ TEST(Images, DrawnSmaller) {
 }
 
 TEST(Agree, Images) { agree({.strokes = true, .gradients = false, .groups = false, .images = true}, 700001, 50, 12); }
+// Laid down as they were seen on a plane.
+TEST(Agree, Tilted) { agree({.strokes = true, .gradients = true, .groups = true, .tilts = true}, 2200001, 40, 12); }
+TEST(Agree, TiltedPaints) { agree({.strokes = true, .gradients = false, .groups = false, .images = true, .nets = true, .lit = true, .edges = true, .tilts = true}, 2300001, 20, 12); }
+TEST(Agree, TiltedBlurs) { agree({.strokes = true, .gradients = false, .groups = false, .blurs = true, .tilts = true}, 2400001, 10, 12); }
 // On nets that lie bent and over themselves, and light as a paint.
 TEST(Agree, OnNets) { agree({.strokes = true, .gradients = true, .groups = false, .images = true, .nets = true}, 900001, 30, 12); }
 TEST(Agree, Lit) { agree({.strokes = true, .gradients = false, .groups = false, .lit = true}, 1000001, 30, 12); }

@@ -320,6 +320,18 @@ Picture random_picture(std::uint64_t seed, const Wants& wants) {
     f.regions.push_back(g);
     return std::uint32_t(f.regions.size() - 1);
   };
+  if (wants.tilts)
+    for (int k = 0; k < 2; ++k) {
+      // Turned, scaled and made a perspective about a point near the middle, now and then with its horizon in the frame.
+      const auto m = turned(r, 0.5);
+      const double steep = r.one_in(3) ? 0.12 : 0.03, g = r.in(-steep, steep), h = r.in(-steep, steep), size = std::exp(r.in(-1, 1));
+      const P2 c{r.in(6, 18), r.in(4, 12)}, o{m[0] * c.x + m[2] * c.y, m[1] * c.x + m[3] * c.y}, to{r.in(8, 16), r.in(5, 11)};
+      const double w = 1 - g * c.x - h * c.y;
+      std::array<double, 9> t{m[0] + to.x * g, m[2] + to.x * h, to.x * w - o.x, m[1] + to.y * g, m[3] + to.y * h, to.y * w - o.y, g, h, w};
+      for (double& v : t) v *= size;  // it says the same
+      f.tilts.push_back(t);
+    }
+  const auto tilt = [&] { return wants.tilts && !r.one_in(5) ? r.below(2) : -1; };
   const auto draw = [&](std::uint32_t group, std::vector<std::uint32_t> clips) {
     Draw d;
     d.region = region(wants.strokes && r.below(5) < 3);
@@ -366,6 +378,7 @@ Picture random_picture(std::uint64_t seed, const Wants& wants) {
         g = {{{{-1, -1}, {{1, {P2{w, -1}}}, {1, {P2{w, h}}}, {1, {P2{-1, h}}}}, true}}};
       }
     }
+    if (wants.tilts) d.tilt = f.regions[d.region].tilt = tilt();
     d.alpha = r.one_in(2) ? 1 : r.in(0.05, 1);
     d.clips = std::move(clips);
     f.draws.push_back(d);
@@ -379,7 +392,10 @@ Picture random_picture(std::uint64_t seed, const Wants& wants) {
         continue;
       }
       std::vector<std::uint32_t> inner = clips;
-      if (r.one_in(2)) inner.push_back(region(false));
+      if (r.one_in(2)) {
+        inner.push_back(region(false));
+        if (wants.tilts) f.regions[inner.back()].tilt = tilt();
+      }
       std::uint32_t g = group;
       if (!r.one_in(4)) {
         g = std::uint32_t(f.groups.size());

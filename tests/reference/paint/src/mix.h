@@ -5,6 +5,7 @@
 
 #include "palladion/reference/picture.h"
 #include "edge.h"
+#include "homography.h"
 #include "image.h"
 #include "lit.h"
 #include "net.h"
@@ -18,7 +19,10 @@ class Shader {
  public:
   /// `near`: how far a chord of its soft edge may lie from the curve at level 0. `like`: of the same paint elsewhere, whose
   /// blurred picture and edge it takes over.
-  explicit Shader(const Draw& draw, double near, bool above_white = false, const Shader* like = nullptr);
+  /// `back`: of one that a tilt lays down (picture.h), from the picture to the coordinates that its paint is said in. `at`,
+  /// `nothing`, `edged` and the seams are asked in those; what is read by the pixel, by the picture's own.
+  explicit Shader(const Draw& draw, double near, bool above_white = false, const Shader* like = nullptr, const Nine* back = nullptr);
+  P2 own(P2 p) const { return back_ ? on(*back_, p) : p; }
   bool constant() const { return constant_ && !edge_; }
   /// `level`: how finely a blurred picture is made, or the mean of an image.
   Rgba at(double x, double y, int level) const;
@@ -83,7 +87,13 @@ class Shader {
     return {m[0] * x + m[2] * y + m[4], m[1] * x + m[3] * y + m[5]};
   }
 
+  Rgba of_pixel(const std::array<double, 6>& next, P2 centre, int level) const;
+  bool known(const std::array<double, 6>& next, P2 centre) const;
+  // From the picture's coordinates to its own, about a pixel's centre.
+  std::array<double, 6> next(P2 centre) const { return back_ ? next_to(*back_, centre) : std::array<double, 6>{1, 0, 0, 1, 0, 0}; }
+
   const Draw* draw_;
+  std::optional<Nine> back_;
   bool constant_ = true;
   std::array<double, 6> to_own_;                      // to the paint's coordinates, or a net's, a Field's or a Form's drawing's
   bool grained_ = false;                              // a gradient's ways are broken up by its image,

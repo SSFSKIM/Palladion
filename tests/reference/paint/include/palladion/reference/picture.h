@@ -62,6 +62,7 @@ struct Region {
   Join join = Join::Miter;
   Cap cap = Cap::Butt;
   double miter_limit = 4;
+  int tilt = -1;  // which of the picture's `tilts` lays it down; -1: it lies on the picture as it is
   bool operator==(const Region&) const = default;
 };
 
@@ -253,8 +254,9 @@ struct Draw {
   std::vector<std::uint32_t> clips;  // regions; it shows where all of them cover
   std::shared_ptr<const SoftEdge> edge;               // null: it ends where its region does. Else that covers all that the edge reaches
   std::array<double, 6> to_edge{1, 0, 0, 1, 0, 0};    // from the picture's coordinates to the edge's
+  int tilt = -1;  // as a Region's: its paint and its edge are said in the coordinates that the tilt leads from
   bool operator==(const Draw& o) const {
-    return std::tie(node, region, group, paint, alpha, clips, to_edge) == std::tie(o.node, o.region, o.group, o.paint, o.alpha, o.clips, o.to_edge) &&
+    return std::tie(node, region, group, paint, alpha, clips, to_edge, tilt) == std::tie(o.node, o.region, o.group, o.paint, o.alpha, o.clips, o.to_edge, o.tilt) &&
            alike(edge, o.edge);
   }
 };
@@ -269,6 +271,10 @@ struct Picture {
   /// halves that, so no error here holds it.
   std::vector<std::uint32_t> traced;
   double traced_times = 0;  // the farthest, in that distance: 1, or more where a drawing's picture shows it larger
+  /// Of a flat drawing that was seen on a plane once: from the pixels that it was laid out in to the picture's, row by row, of
+  /// (x, y, 1), the third number being what the first two are divided by. What it isn't above 0 for isn't shown. Where a
+  /// smoothed image is read once for a pixel, the map counts there as the straight one that it is next to the pixel's centre.
+  std::vector<std::array<double, 9>> tilts;
   std::vector<Draw> draws;             // from the lowest up; those of one group stand together, a mask's last in it
   bool operator==(const Picture&) const = default;
 };

@@ -105,7 +105,8 @@ Shader::Line Shader::line_through(P2 p, P2 q) const {
 }
 
 // ---- a paint --------------------------------------------------------------------------------------
-Shader::Shader(const Draw& draw, double near, bool above_white, const Shader* like) : draw_(&draw), to_own_(draw.paint.to_gradient) {
+Shader::Shader(const Draw& draw, double near, bool above_white, const Shader* like, const Nine* back) : draw_(&draw), to_own_(draw.paint.to_gradient) {
+  if (back) back_ = *back;
   const Paint& p = draw.paint;
   if (draw.edge) {
     // In the edge's coordinates a length is as long as this at least.
@@ -219,17 +220,23 @@ Rgba Shader::painted(Rgba v) const {
   return {held(p.color[0]) * a * b, held(p.color[1]) * a * b, held(p.color[2]) * a * b, a};
 }
 
-bool Shader::known(P2 centre) const {
-  if (lit_) return lit_->known(centre, draw_->paint.to_gradient);
-  if (bent_) return bent_->parts[bent_->net.triangle(in_paint(centre.x, centre.y))].known(centre);
-  return image_->known();
+bool Shader::known(P2 centre) const { return known(next(centre), centre); }
+bool Shader::known(const std::array<double, 6>& next, P2 centre) const {
+  if (lit_) return lit_->known(centre, after(draw_->paint.to_gradient, next));
+  if (bent_) return bent_->parts[bent_->net.triangle(on(to_own_, on(next, centre)))].known(next, centre);
+  return image::Reader(*draw_->paint.image, draw_->paint.wrap, false, after(to_own_, next)).known();
 }
-Rgba Shader::of_pixel(double i, double j, int level) const {
-  if (bent_) return bent_->parts[bent_->net.triangle(in_paint(i + 0.5, j + 0.5))].of_pixel(i, j, level);
-  return painted(image_->of_pixel(in_paint(i + 0.5, j + 0.5), level));
+Rgba Shader::of_pixel(double i, double j, int level) const { return of_pixel(next({i + 0.5, j + 0.5}), {i + 0.5, j + 0.5}, level); }
+Rgba Shader::of_pixel(const std::array<double, 6>& next, P2 centre, int level) const {
+  if (bent_) return bent_->parts[bent_->net.triangle(on(to_own_, on(next, centre)))].of_pixel(next, centre, level);
+  const auto to_image = after(to_own_, next);
+  return painted(image::Reader(*draw_->paint.image, draw_->paint.wrap, false, to_image).of_pixel(on(to_image, centre), level));
 }
 
-lit::Beside Shader::beside(double i, double j, int level) const { return lit_->of_pixel(i + 0.5, j + 0.5, draw_->paint.to_gradient, level); }
+lit::Beside Shader::beside(double i, double j, int level) const {
+  const P2 centre{i + 0.5, j + 0.5};
+  return lit_->of_pixel(centre.x, centre.y, after(draw_->paint.to_gradient, next(centre)), level);
+}
 Rgba Shader::at(double x, double y, const lit::Beside& beside, int level) const { return edged(painted(lit_->at(in_paint(x, y), beside)), x, y, level); }
 
 Rgba Shader::edged(Rgba v, double x, double y, int level) const {
@@ -435,7 +442,8 @@ void Mixer::close() {
 
 Rgba Mixer::color(std::uint32_t draw, double x, double y, int level) {
   const Shader& shader = shaders_[draw];
-  if (!pixels_ || !(shader.by_pixel() || shader.has_beside())) return shader.at(x, y, level);
+  const P2 own = shader.own({x, y});
+  if (!pixels_ || !(shader.by_pixel() || shader.has_beside())) return shader.at(own.x, own.y, level);
   const double i = std::floor(x), j = std::floor(y);
   auto last = std::find_if(read_.begin(), read_.end(), [&](const Read& r) { return r.draw == draw; });
   if (last == read_.end()) last = read_.insert(read_.end(), {draw, NAN, NAN, 0, {}, {}});
@@ -444,7 +452,7 @@ Rgba Mixer::color(std::uint32_t draw, double x, double y, int level) {
     if (shader.by_pixel()) last->value = shader.of_pixel(i, j, level);
     else last->beside = shader.beside(i, j, level);
   }
-  return shader.by_pixel() ? shader.edged(last->value, x, y, level) : shader.at(x, y, last->beside, level);
+  return shader.by_pixel() ? shader.edged(last->value, own.x, own.y, level) : shader.at(own.x, own.y, last->beside, level);
 }
 
 Rgba Mixer::operator()(std::span<const std::uint32_t> covering, double x, double y, bool on_background, int level) {
