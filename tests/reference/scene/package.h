@@ -57,6 +57,8 @@ struct Choices {
   /// Each drawing of a card as a sheet by itself, lit alone and laid on those below it as light, as engines did until
   /// c12/card-pictures.
   bool card_paths = false;
+  /// Every card is a drawing, which mirrors: a package does not tell it from an annotation, which does not.
+  bool cards_mirror = false;
 };
 
 /// Whether nothing of a frame is 3D at any of its instants: then it is a picture (palladion/reference/flat_frame.h), and

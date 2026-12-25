@@ -24,7 +24,7 @@ namespace {
 using reference::Refused;
 
 /// Rises with every change of a definition or of what is drawn.
-constexpr const char* kRenderer = "exact-3d 18";
+constexpr const char* kRenderer = "exact-3d 19";
 
 const char* kUsage =
     "usage: pld-exact-frame PACKAGE --frame N --size WxH --out DIR [options]\n"
@@ -77,6 +77,9 @@ const char* kUsage =
     "                        in pixels, whether or not something hides them (solids alone; what else moves is named)\n"
     "  --unchecked           does not draw again with twice the instants, finer formulas or more mirrored steps: step_change stays empty\n"
     "  --card-paths          each drawing of a card lit by itself, as engines did until c12/card-pictures\n"
+    "  --cards-mirror        every 2D thing in the world is a drawing, which surfaces mirror, and none an annotation, which\n"
+    "                        they do not: the package does not tell them apart, so without this both are refused where\n"
+    "                        surfaces mirror what stands about them\n"
     "  --threads N           (half of the processors)\n"
     "  --leave-out A,B       kinds of content to draw the frame without, named in the record:\n";
 
@@ -161,6 +164,7 @@ int run(int argc, char** argv) {
     else if (a == "--places") ask.places = scene::sample_places(std::stoi(next()));
     else if (a == "--motion") motion = std::stoi(next());
     else if (a == "--card-paths") choices.card_paths = true;
+    else if (a == "--cards-mirror") choices.cards_mirror = true;
     else if (a == "--leave-out") {
       std::stringstream s(next());
       for (std::string k; std::getline(s, k, ',');) {
@@ -487,7 +491,7 @@ int run(int argc, char** argv) {
     j.kv("formula_surfaces", reading.formulas).kv("formula_departure_pixels", reading.departure).kv("formula_finer", choices.finer);
     j.kv("flat", flat).kv("traced_curves", reading.traced).kv("traced_departure_pixels", reading.traced_departure);
     j.kv("overlay", flat || std::any_of(all.overlays.begin(), all.overlays.end(), [](const auto& p) { return p != nullptr; }));
-    j.kv("cards", flat ? 0 : all.stages[0]->world().cards.size()).kv("card_paths", choices.card_paths).kv("card_chords_pixels", reading.chords);
+    j.kv("cards", flat ? 0 : all.stages[0]->world().cards.size()).kv("card_paths", choices.card_paths).kv("cards_mirror", choices.cards_mirror).kv("card_chords_pixels", reading.chords);
     if (!flat && !all.stages[0]->world().air.empty()) {
       // Seen by the eye and in mirrors, there as far as `far` where a way meets nothing; nothing that lights a surface is dimmed by it.
       std::size_t covers = 0;
