@@ -1458,9 +1458,9 @@ void settle(bool all, uint2 id) {
 void csKeep(uint3 id : SV_DispatchThreadID) { settle(true, id.xy); }
 
 // What a patch may leave out of the light, of its most in the cell: so much at a pixel, and so much by the mean square; and of
-// what there is where the surface is open. A pixel of a frame is then off by a step of its 256 or two, and a patch by less
-// than one, in a dark room too.
-static const float kAtOne = .05, kAtAll = .02, kOpenAtOne = .16, kLeast = .0005;
+// where the surface is open, of which a pixel's rays tell more roughly. What is left out so is grain for the most part, and a
+// patch then nearer to what is there than its pixels are.
+static const float kAtOne = .08, kAtAll = .02, kOpenAtOne = .3, kOpenAtAll = .1, kLeast = .0005;
 [shader("compute")]
 [numthreads(8, 8, 1)]
 void csCells(uint3 id : SV_DispatchThreadID) {
@@ -1519,6 +1519,7 @@ void csCells(uint3 id : SV_DispatchThreadID) {
         v.open = packOpens(opens);
         // What it says, as it is read, against what there is.
         float4 squares = 0.0;
+        float openSquares = 0.0;
         const float4 least = kAtOne * most + kLeast;
         bool good = true;
         for (uint q = 0; q < 16u && good; ++q) {
@@ -1530,9 +1531,11 @@ void csCells(uint3 id : SV_DispatchThreadID) {
             squares += off * off;
             const Opens is = opensOf(pixel[q].open);
             const float open = kOpenAtOne * is.a.x + 4.0 * kLeast;
-            good = !any(abs(off) > least) && !any(abs(said.a - is.a) > open) && !any(abs(said.b - is.b) > open);
+            const float4 offA = said.a - is.a, offB = said.b - is.b;
+            openSquares += dot(offA, offA) + dot(offB, offB);
+            good = !any(abs(off) > least) && !any(abs(offA) > open) && !any(abs(offB) > open);
         }
-        if (!good || any(squares * each > pow(kAtAll * most + kLeast, 2.0))) continue;
+        if (!good || any(squares * each > pow(kAtAll * most + kLeast, 2.0)) || sqrt(openSquares * each / 8.0) > kOpenAtAll * opens.a.x + 4.0 * kLeast) continue;
         // Of a thing that ends in the cell a row may be all that says how the light goes on: it must hold for the next one too.
         for (int q = 0; q < 36 && good && its != 0xffffu; ++q) {
             const int2 at = int2(q % 6, q / 6) - 1, p = low + at;
