@@ -55,12 +55,12 @@ A form is in the coordinates of what `set_light` was called on. Typed places sta
 
 ## The shadow of one part on another
 
-`shadow=` is how much of the near lamps the parts take from one another (the engine page's section 4). What an author would have to say for it is found:
+`shadow=` is how much of the near lamps the parts take from one another (the engine page's section 4). It is .9 by itself (palladion-architecture-design, 2026-12-25, for the owner to turn round): without it a figure is lit in pieces, in a flat style too. What an author would have to say for it is found:
 
 - **Who throws one:** the members of what is lit, each as one, on what was drawn before it. A head doesn't darken itself, for its shapes are one thing. A member of one shape that lies wholly on what is below it is a marking and throws none, nor does what is as thin as a line. `casts=` says it by hand.
 - **With what body:** up to eight capsules in each outline, chosen by how much of it they fill, which is 93 % on the figures tried. The shadow's edge comes from them, so what they leave out matters: at 87 % a wrist let light through.
-- **How high:** a part lies on the form of what is under it, its middle .4 of its own radius above that. On the common swell of the whole drawing an arm is sunk in the coat and throws nothing; at 1.2 of a radius its shadow comes off it.
-- **How far:** 1.5 of the thickest radius, its edge a twentieth of that wide.
+- **How high:** a part lies on the form of what is under it, on the highest within its own thickness, and is as high over that as its outline swells. On the common swell of the whole drawing an arm is sunk in the coat and throws nothing; where the coat ends a neck would sink with it, and throw a torn edge.
+- **How far:** 3 of the thickest radius, which in a drawing reaches into the dark side; shorter, a lit strip is left between the two. Its edge begins crisp and grows by a quarter of the way.
 
 A lamp that a hand holds is let by the hand and by what else it touches; the engine does that.
 

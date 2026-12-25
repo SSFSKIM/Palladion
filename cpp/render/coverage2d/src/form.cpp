@@ -153,6 +153,7 @@ Paint paint_form(const scene::Draw2& d, const Affine2d& px, int width, int heigh
     std::array<double, 2> from, to;
     double wide;
     std::array<double, CAST_WORDS> w{};
+    double stretch = 1;
   };
   std::vector<Cast> casts;
   const bool shaded = std::ranges::any_of(f.lights, [](const auto& l) { return l.shadowed > 0; }) && fits(word(f.shadow_lift)) && !(f.shadow_reach > 0 && !fits(word(1 / (.6 * f.shadow_reach))));
@@ -171,7 +172,7 @@ Paint paint_form(const scene::Draw2& d, const Affine2d& px, int width, int heigh
         for (size_t k = 0; k < 4; ++k) one.w[CAST_TURN + k] = s * (*q)[k], one.w[CAST_FROM + k] = a[k], one.w[CAST_BY + k] = b[k] - a[k];
         const double square = one.w[CAST_BY] * one.w[CAST_BY] + one.w[CAST_BY + 1] * one.w[CAST_BY + 1] + one.w[CAST_BY + 2] * one.w[CAST_BY + 2];
         if (square > 1e-12 * std::max({1e-12, a[3] * a[3], b[3] * b[3]}) && fits(word(1 / std::sqrt(square)))) one.w[CAST_PER] = 1 / std::sqrt(square);
-        one.w[CAST_HIGH] = 1 / p.flat, one.w[CAST_ALPHA] = c.alpha;
+        one.w[CAST_HIGH] = 1 / p.flat, one.w[CAST_ALPHA] = c.alpha, one.w[CAST_SPREAD] = f.shadow_spread / soft, one.stretch = stretch;
         if (std::ranges::all_of(one.w, [](double v) { return fits(word(v)); })) casts.push_back(one);  // else almost edge-on
       }
     }
@@ -294,7 +295,7 @@ Paint paint_form(const scene::Draw2& d, const Affine2d& px, int width, int heigh
   // For each lamp whose light is shaded, by cells, the capsules that may stand between it and a place there.
   std::vector<uint32_t> casts_at(f.lights.size());
   if (!casts.empty()) {
-    const double unit = widths(t[0], t[1], t[2], t[3])[0], near = unit * (.7072 * cell + 1 + .7072 * far), many = widths(placed[0], placed[1], placed[2], placed[3])[0];
+    const double unit = widths(t[0], t[1], t[2], t[3])[0], near = unit * (.7072 * cell + 1 + 1.4143 * far * std::clamp(f.stroke_share, 0., 1.)), many = widths(placed[0], placed[1], placed[2], placed[3])[0];
     const size_t of = (casts.size() + 63) / 64;
     std::vector<uint64_t> bits;
     std::vector<uint32_t> names;
@@ -310,7 +311,7 @@ Paint paint_form(const scene::Draw2& d, const Affine2d& px, int width, int heigh
       bits.assign(size_t(columns) * rows * of, 0);
       for (size_t i = 0; i < casts.size(); ++i) {
         const Cast& c = casts[i];
-        const double most = f.shadow_reach > 0 ? f.shadow_reach + c.wide + near : INFINITY;  // how far off it is seen
+        const double most = f.shadow_reach > 0 ? f.shadow_reach * (1 + .5 * f.shadow_spread * c.stretch) + c.wide + near : INFINITY;  // how far off it is seen
         int cx0 = 0, cy0 = 0, cx1 = columns - 1, cy1 = rows - 1;
         if (std::isfinite(most)) {
           const auto px = [&](const std::array<double, 2>& m, size_t a) { return placed[a] * m[0] + placed[2 + a] * m[1] + placed[4 + a]; };
@@ -332,7 +333,7 @@ Paint paint_form(const scene::Draw2& d, const Affine2d& px, int width, int heigh
             if (std::isfinite(most)) upto = std::min(upto, most);
             else if (l.far) upto = std::hypot(c.from[0] - at[0], c.from[1] - at[1]) + std::hypot(c.to[0] - at[0], c.to[1] - at[1]) + c.wide + near;
             for (double& v : way) v = length > 0 ? v * (upto / length) : 0;
-            if (between(at, {at[0] + way[0], at[1] + way[1]}, c.from, c.to) <= (c.wide + near) * 1.0001) bits[(size_t(cy) * columns + cx) * of + i / 64] |= uint64_t(1) << (i % 64);
+            if (between(at, {at[0] + way[0], at[1] + way[1]}, c.from, c.to) <= (c.wide + .5 * f.shadow_spread * upto * c.stretch + near) * 1.0001) bits[(size_t(cy) * columns + cx) * of + i / 64] |= uint64_t(1) << (i % 64);
           }
       }
       casts_at[k] = uint32_t(w.size());

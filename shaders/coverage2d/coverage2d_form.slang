@@ -90,15 +90,15 @@ struct FormReader {
 
     // What the ball that is the share `s` of the axis on takes (shadow's). `lamp`: how far the line goes, how long it is, and how
     // much of it lies across the plane.
-    float ball(float s, float4 from_, float4 by, float3 u, float3 of, float2 line, float3 lamp) {
+    float ball(float s, float4 from_, float4 by, float3 u, float3 of, float2 line, float3 lamp, float spread) {
         const float per = asfloat(w[FORM_CAST]);
         const float r = from_.w + s * by.w, t = clamp(line.x + s * line.y, 0.0f, lamp.x);
         const float3 d = t * u - (of + s * by.xyz);
         const float dd = (d.x * d.x + d.y * d.y) + d.z * d.z;
         const float3 l = u - (of + s * by.xyz);
         const float rr = r * r, free = lamp.x > 1.0f ? 1.0f : clamp((((l.x * l.x + l.y * l.y) + l.z * l.z) - rr) * inverse(8.0f * rr + asfloat(0x21800000u)), 0.0f, 1.0f);
-        const float in_ = rr - dd, back = in_ > 0.0f ? in_ * inverseRoot(in_ + asfloat(0x21800000u)) : 0.0f, way = t * lamp.y;
-        const float share = (clamp((r - dd * inverseRoot(dd + asfloat(0x21800000u))) * per + 0.5f, 0.0f, 1.0f) * clamp((2.0f * r) * per, 0.0f, 1.0f)) * clamp(way * per, 0.0f, 1.0f);
+        const float in_ = rr - dd, back = in_ > 0.0f ? in_ * inverseRoot(in_ + asfloat(0x21800000u)) : 0.0f, way = t * lamp.y, wide = per * inverse(1.0f + (way * lamp.z) * spread);
+        const float share = (clamp((r - dd * inverseRoot(dd + asfloat(0x21800000u))) * wide + 0.5f, 0.0f, 1.0f) * clamp((2.0f * r) * wide, 0.0f, 1.0f)) * clamp(way * per, 0.0f, 1.0f);
         return (share * free) * clamp(asfloat(w[FORM_CAST + 1]) - ((way - back) * lamp.z) * asfloat(w[FORM_CAST + 2]), 0.0f, 1.0f);
     }
 
@@ -109,7 +109,7 @@ struct FormReader {
         const float across = lengthOf(v.xy);
         uint* names = w + (w[FORM_CAST_LIST] + cell.x);
         uint4* all = (uint4*)(w + w[FORM_CASTERS]);
-        float most = 0.0f;
+        float left_of = 1.0f;
         [loop] for (uint k = 0u; k < cell.y; ++k) {
             uint4* c = all + (CAST_WORDS / 4u) * names[k];
             const float4 turn = asfloat(c[0]), from_ = asfloat(c[CAST_FROM / 4]), by = asfloat(c[CAST_BY / 4]), rest = asfloat(c[CAST_PER / 4]);
@@ -120,16 +120,16 @@ struct FormReader {
             const float along_ = ((of.x * u.x + of.y * u.y) + of.z * u.z) * one, bent = (by.x * u.x + by.y * u.y) + by.z * u.z;
             const float2 line = float2(along_, bent * one);
             const float3 to = float3(end, square * root, across * root);
-            float much = ball(0.0f, from_, by, u, of, line, to);
+            float much = ball(0.0f, from_, by, u, of, line, to, rest[CAST_SPREAD % 4]);
             const float per = rest[CAST_PER % 4];
             if (per != 0.0f) {
                 const float with = bent * per, level = max(1.0f - (with * with) * one, asfloat(0x39800000u));  // its lean to the lamp's line, never quite along it
                 const float s = clamp(((with * along_ - ((of.x * by.x + of.y * by.y) + of.z * by.z) * per) * per) * inverse(level), 0.0f, 1.0f);
-                much = max(max(much, ball(1.0f, from_, by, u, of, line, to)), ball(s, from_, by, u, of, line, to));
+                much = max(max(much, ball(1.0f, from_, by, u, of, line, to, rest[CAST_SPREAD % 4])), ball(s, from_, by, u, of, line, to, rest[CAST_SPREAD % 4]));
             }
-            most = max(most, rest[CAST_ALPHA % 4] * much);
+            left_of = left_of * (1.0f - rest[CAST_ALPHA % 4] * much);
         }
-        return most;
+        return 1.0f - left_of;
     }
 
     Bump at(uint2 cell, float2 p, float2 framed) {

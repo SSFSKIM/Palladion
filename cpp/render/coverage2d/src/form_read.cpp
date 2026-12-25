@@ -88,7 +88,7 @@ struct Reader {
   float shadow(const uint32_t* cell, float x, float y, float z, float lx, float ly, float lz, bool far) const {
     const float per = real(FORM_CAST), left = real(FORM_CAST + 1), less = real(FORM_CAST + 2), end = far ? 1.0e30f : 1.f;
     const float vx = far ? lx : lx - x, vy = far ? ly : ly - y, vz = far ? lz : lz - z, across = length(vx, vy);
-    float most = 0;
+    float left_of = 1;
     for (uint32_t k = 0; k < cell[1]; ++k) {
       const uint32_t* c = w + w[FORM_CASTERS] + size_t(CAST_WORDS) * w[w[FORM_CAST_LIST] + cell[0] + k];
       const auto v = [&](size_t at) { return std::bit_cast<float>(c[at]); };
@@ -104,8 +104,8 @@ struct Reader {
         const float dx = t * ux - (ox + s * bx), dy = t * uy - (oy + s * by), dz = t * uz - (oz + s * bz), dd = (dx * dx + dy * dy) + dz * dz;
         const float lx = ux - (ox + s * bx), ly = uy - (oy + s * by), lz = uz - (oz + s * bz), rr = r * r;
         const float free = far ? 1.f : std::clamp((((lx * lx + ly * ly) + lz * lz) - rr) * inverse(8.f * rr + 0x1p-60f), 0.f, 1.f);
-        const float in = rr - dd, back = in > 0.f ? in * inverse_root(in + 0x1p-60f) : 0.f, way = t * long_;
-        const float share = (std::clamp((r - dd * inverse_root(dd + 0x1p-60f)) * per + .5f, 0.f, 1.f) * std::clamp((2.f * r) * per, 0.f, 1.f)) * std::clamp(way * per, 0.f, 1.f);
+        const float in = rr - dd, back = in > 0.f ? in * inverse_root(in + 0x1p-60f) : 0.f, way = t * long_, wide = per * inverse(1.f + (way * flat) * v(CAST_SPREAD));
+        const float share = (std::clamp((r - dd * inverse_root(dd + 0x1p-60f)) * wide + .5f, 0.f, 1.f) * std::clamp((2.f * r) * wide, 0.f, 1.f)) * std::clamp(way * per, 0.f, 1.f);
         return (share * free) * std::clamp(left - ((way - back) * flat) * less, 0.f, 1.f);
       };
       float much = ball(0.f);
@@ -114,9 +114,9 @@ struct Reader {
         const float s = std::clamp(((with * along - ((ox * bx + oy * by) + oz * bz) * per_axis) * per_axis) * inverse(level), 0.f, 1.f);
         much = std::max(std::max(much, ball(1.f)), ball(s));
       }
-      most = std::max(most, v(CAST_ALPHA) * much);
+      left_of = left_of * (1.f - v(CAST_ALPHA) * much);
     }
-    return most;
+    return 1.f - left_of;
   }
 
   Bump at(uint32_t begin, uint32_t count, float x, float y, float fx, float fy) const {

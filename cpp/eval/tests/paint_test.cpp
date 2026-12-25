@@ -408,7 +408,7 @@ TEST(Forms, WhatShadesThemIsTakenAsItStands) {
   const auto paint = s.form_paint(lit, {1, 0, 0}), own = s.form_paint(casts, {0, 1, 0});
   s.base(s.form_light(paint, lamp, lights), P::LightShadowed, constant({0.6})), s.form_light(paint, lamp, lights), s.form_light(own, lamp, lights);
   auto& to = *s.pkg->composition->nodes[paint]->kind.AsFormPaint();
-  to.shadow_reach = 2, to.shadow_softness = 0.5, to.shadow_lift = 0.125;
+  to.shadow_reach = 2, to.shadow_softness = 0.5, to.shadow_lift = 0.125, to.shadow_spread = 0.25;
   s.paint_with(n, true, paint, S::PaintUnit::User, std::array<double, 6>{0.5, 0, 0, 0.5, 0.1, 0});
   for (const auto x : {arm, hidden, late, plain}) s.paint_with(x, true, x == plain ? s.gradient<Linear>(lights, {0, 0, 0}, {1, 0, 0}) : own);
   s.cast(paint, arm, 0xFFFFFFFFu, 0.25), s.cast(paint, hidden), s.cast(paint, late, never), s.cast(paint, late, gone), s.cast(paint, n, casts), s.cast(paint, plain, lit), s.cast(paint, plain, casts);
@@ -427,7 +427,7 @@ TEST(Forms, WhatShadesThemIsTakenAsItStands) {
   EXPECT_EQ(f.casters[0].marks->points, (std::vector<double>{0, 0, 0, 1}));
   EXPECT_EQ(f.lights[0].shadowed, 0.6);
   EXPECT_EQ(f.lights[1].shadowed, 0);
-  EXPECT_EQ((std::array{f.shadow_reach, f.shadow_softness, f.shadow_lift}), (std::array{2., 0.5, 0.125}));
+  EXPECT_EQ((std::array{f.shadow_reach, f.shadow_softness, f.shadow_lift, f.shadow_spread}), (std::array{2., 0.5, 0.125, 0.25}));
   EXPECT_TRUE(sc.nodes[arm].paints->fill->form->casters.empty());
 }
 

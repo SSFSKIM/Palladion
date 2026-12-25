@@ -3994,13 +3994,14 @@ def FormLampEnd(builder):
 # `stroke_share` of the way to the stroke's middle, its height as far from the form's here to the form's there. Each capsule is met in its caster's space at the scale of the form's, heights over its `flat`, where it is round. A
 # ball about C with the radius r there, A the point nearest to C on the way from P to the lamp, d = |A - C|, takes
 #   clamp((r - d) / w + 1/2, 0, 1) clamp(2 r / w, 0, 1) clamp(|A - P| / w, 0, 1) clamp((shadow_reach - way) / (0.6 shadow_reach), 0, 1)
-# as the mean over the pixel, w = shadow_softness, 0 for a hard edge. `way`, a length of the form's across the picture's
+# as the mean over the pixel, w = shadow_softness, 0 for a hard edge, and in the first two factors `shadow_spread` times
+# |A - P| across the picture's plane more, so that an edge is the softer the farther it lies from what throws it. `way`, a length of the form's across the picture's
 # plane, goes from P to where the way to the lamp meets the ball: to A, less sqrt(max(r^2 - d^2, 0)) back along it. A
 # `shadow_reach` of 0 has no end, and the last factor is 1. A lamp L that isn't far is let by what it touches, as by the hand
 # that holds it: times clamp((|L - C|^2 / r^2 - 1) / 8, 0, 1), whole from three radii on. A capsule takes the most that three balls take: those at its two
 # marks, and the one about the point of its axis that is nearest to the lamp's whole line, before P and past the lamp too,
-# its radius the marks' mix there. That times how much of the caster is there, and the most of all of them; a light keeps
-# 1 - LightShadowed times it.
+# its radius the marks' mix there. That times how much of the caster is there is what the capsule takes of what the others
+# leave, so that no notch lies where two meet; a light keeps 1 - LightShadowed times what they take together.
 # PaintUse.place takes the form and the lamp's place in the user on; its unit is User or Rest. A number that is not finite
 # paints the surface that no light reaches. It is a definition as a gradient is.
 class FormPaint(object):
@@ -4123,8 +4124,15 @@ class FormPaint(object):
             return self._tab.Get(flatbuffers.number_types.Float64Flags, o + self._tab.Pos)
         return 0.0
 
+    # FormPaint
+    def ShadowSpread(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(24))
+        if o != 0:
+            return self._tab.Get(flatbuffers.number_types.Float64Flags, o + self._tab.Pos)
+        return 0.0
+
 def FormPaintStart(builder):
-    builder.StartObject(10)
+    builder.StartObject(11)
 
 def FormPaintAddForm(builder, form):
     builder.PrependUint32Slot(0, form, 4294967295)
@@ -4158,6 +4166,9 @@ def FormPaintAddShadowSoftness(builder, shadowSoftness):
 
 def FormPaintAddShadowLift(builder, shadowLift):
     builder.PrependFloat64Slot(9, shadowLift, 0.0)
+
+def FormPaintAddShadowSpread(builder, shadowSpread):
+    builder.PrependFloat64Slot(10, shadowSpread, 0.0)
 
 def FormPaintEnd(builder):
     return builder.EndObject()

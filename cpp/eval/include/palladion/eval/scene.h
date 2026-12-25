@@ -308,7 +308,7 @@ struct EvaluatedPaint {
     std::array<double, 3> shade{1, 1, 1};  // with a base: linear
     double shade_sheen = 0;
     std::vector<FormCaster> casters;
-    double shadow_reach = 0, shadow_softness = 0, shadow_lift = 0;
+    double shadow_reach = 0, shadow_softness = 0, shadow_lift = 0, shadow_spread = 0;
   };
   /// An image whose light breaks up what it lies on, and how strongly, 0 to 1. `place` takes its unit square to the user's
   /// coordinates, or to its drawing at rest.

@@ -40,9 +40,11 @@ _PROFILE = ((0.0, 1.0), (.3, .784), (.7, .216), (1.0, 0.0))  # a smooth step, ov
 _ENDS = (-.3125, .3125)
 _GRAIN, _MARKS, _SHARE = 1.1, .6, .55
 #: How far the shadow of a part reaches, in thickest radii of what throws it; and as shares of that, how soft its edge is
-#: and how far over the form it is read, under which a part's own swell leaves specks.
-SHADOW_REACH, SHADOW_SOFT, SHADOW_LIFT = 1.5, .05, 1 / 12
-SHADOW_STANDS = .4  # how high over what it lies on a part's middle is, in its own radii
+#: where it begins and how far over the form it is read, under which a part's own swell leaves specks. Then what the edge's
+#: softness gains by the way.
+SHADOW_REACH, SHADOW_SOFT, SHADOW_LIFT, SHADOW_SPREAD = 3.0, .025, 1 / 24, .25
+#: How high over what it lies on a part reaches, in its own swell's; the middle of the least of it at this share of its radius.
+SHADOW_STANDS, SHADOW_LIES = 1.2, .2
 
 
 class Lamp(Dot):
@@ -268,6 +270,7 @@ class Body:
         self.nodes, self.lines = [p[0] for p in placed], [p[2] for p in placed]
         self.evenodd = [bool(getattr(n, "fill_rule", 0)) for n in self.nodes]
         self.owns: dict = {}
+        self.ups: dict = {}
         self.turned: dict = {}
 
     @functools.cached_property
@@ -300,12 +303,19 @@ class Body:
             inside |= self.grid.inside(lines, evenodd)
         return F.swelled(self.grid, inside, outlines)
 
+    def up(self, k: int) -> tuple:
+        """The k-th shape swelled by itself: its cells, which are inside, and their heights."""
+        if k not in self.ups:
+            p = np.vstack(self.lines[k])
+            grid = F.Grid((*p.min(0), *p.max(0)), 64, 3)
+            inside = grid.inside(self.lines[k], self.evenodd[k])
+            self.ups[k] = grid, inside, F.swelled(grid, inside, [(self.lines[k], self.evenodd[k])])
+        return self.ups[k]
+
     def own(self, k: int) -> tuple:
         """The whole's swell and some of the k-th shape's own on it, over that shape alone."""
         if k not in self.owns:
-            p = np.vstack(self.lines[k])
-            own = F.Grid((*p.min(0), *p.max(0)), 64, 3)
-            z = F.swelled(own, own.inside(self.lines[k], self.evenodd[k]), [(self.lines[k], self.evenodd[k])])
+            own, _, z = self.up(k)
             x, y = own.middles()
             z = self.grid.smooth(self.whole, x, y) + F.share(z.max(), self.whole.max()) * np.maximum(z, -3 * own.cell)
             low, high = float(z.min()), float(max(z.max(), z.min() + 1e-6))
@@ -315,24 +325,27 @@ class Body:
     @functools.cached_property
     def limbs(self) -> list[list]:
         """For each shape the capsules that throw its shadow, over the drawing as it was lit: (x, y, height, radius) at both
-        ends. They lie on the forms of what was drawn before, a little sunk. None has what is as thin as a line, nor, unless it was
+        ends. They lie on the forms of what was drawn before, at the highest within the shape's thickness (a neck goes over the
+        collar, and not down to where the coat ends), and are as high as the shape's own swell. None has what is as thin as a line, nor, unless it was
         named, what lies by itself on what was drawn before it: a cheek, a spot, a fold."""
         out, below = [], np.zeros((self.grid.rows, self.grid.cols), bool)
         ids, top = [of for of, _ in self.objects], self.whole.astype(np.float64)
         x, y = self.grid.middles()
-        at = lambda x, y: float(self.grid.seen(top, np.array(x), np.array(y)))  # noqa: E731
         for k, (lines, evenodd, filled, (of, named)) in enumerate(zip(self.lines, self.evenodd, self.filled, self.objects)):
             ways = []
             if filled and lines:
                 inside = self.grid.inside(lines, evenodd)
                 lies = ids.count(of) == 1 and (below & inside).sum() >= .97 * inside.sum()
                 if named or named is None and not lies:
-                    p = np.vstack(lines)
-                    own = F.Grid((*p.min(0), *p.max(0)), 64, 3)
-                    ways = F.limbs(own, own.inside(lines, evenodd))
-                    if max((r for way in ways for *_, r in way), default=0) < F.NONE * self.whole.max():
+                    own, held, z = self.up(k)
+                    ways = [[(a, b, r, float(own.seen(z, np.array(a), np.array(b)))) for a, b, r in way] for way in F.limbs(own, held)]
+                    thick = max((r for way in ways for *_, r, _ in way), default=0)
+                    if thick < F.NONE * self.whole.max():
                         ways = []
-            out.append([[(a, b, F.DEPTH * max(at(a, b), 0) + SHADOW_STANDS * r, r) for a, b, r in way] for way in ways])
+                    else:
+                        floor = F.held(self.grid, top, thick)
+            on = lambda a, b: F.DEPTH * max(float(self.grid.seen(floor, np.array(a), np.array(b))), 0)  # noqa: E731, B023
+            out.append([[(a, b, on(a, b) + max(SHADOW_STANDS * h - r, SHADOW_LIES * r), r) for a, b, r, h in way] for way in ways])
             if filled and lines:
                 below |= inside
                 own, z, low, high = self.own(k)
@@ -595,17 +608,18 @@ def _cast(nodes: list) -> None:
         z = [n.base("z_index") for n in parts]
         parts = [n for _, n in sorted(zip(z, parts), key=lambda p: (0 if isinstance(p[0], Expr) else float(p[0]), p[1].lit.k))]
         thrown = []  # by what has been met so far, from the front: the node, its object and its form
-        for node in reversed(parts):
+        objects = [body.objects[n.lit.k][0] for n in parts]
+        for i, node in reversed(list(enumerate(parts))):
             k, inner = node.lit.k, _paint._inverse(node.lit.now(node))
             size, own = abs(inner[0] * inner[3] - inner[1] * inner[2]) ** .5, body.objects[k][0]
             others = [(caster, thick) for of, caster, thick in thrown if of != own]
             if others:
                 paint, reach = node.fill_paint.node, SHADOW_REACH * max(thick for _, thick in others) * size
-                paint.casters, paint.shadow = tuple(c for c, _ in others), (reach, reach * SHADOW_SOFT, reach * SHADOW_LIFT)
-            if ways := body.limbs[k]:
+                paint.casters, paint.shadow = tuple(c for c, _ in others), (reach, reach * SHADOW_SOFT, reach * SHADOW_LIFT, SHADOW_SPREAD)
+            if any(of != own for of in objects[:i]) and (ways := body.limbs[k]):  # something lies under it
                 a, b, c, d, e, f = inner
                 marks = [(a * x + c * y + e, b * x + d * y + f, z * size, r * size) for way in ways for x, y, z, r in way]
-                node.add(form := FormNode([FormPiece("capsule", (2 * i, 2 * i + 1), flat=F.DEPTH) for i in range(len(ways))], marks))
+                node.add(form := FormNode([FormPiece("capsule", (2 * m, 2 * m + 1), flat=F.DEPTH) for m in range(len(ways))], marks))
                 thrown.append((own, FormCaster(node, form), max(r for way in ways for *_, r in way)))
 
 

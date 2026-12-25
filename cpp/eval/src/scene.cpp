@@ -1138,7 +1138,7 @@ bool Preparer::paints(std::uint32_t i) {
         one.light.on_base = l->on_base(), one.light.sheen = l->sheen(), one.strength = l->strength(), one.power = l->power();
       }
       out->lit.shade_sheen = g->shade_sheen();
-      out->lit.shadow_reach = g->shadow_reach(), out->lit.shadow_softness = g->shadow_softness(), out->lit.shadow_lift = g->shadow_lift();
+      out->lit.shadow_reach = g->shadow_reach(), out->lit.shadow_softness = g->shadow_softness(), out->lit.shadow_lift = g->shadow_lift(), out->lit.shadow_spread = g->shadow_spread();
       for (std::uint32_t k = 0; g->casters() && k < g->casters()->size(); ++k) {
         const S::FormCaster& c = *g->casters()->Get(k);
         if (c.node() == i || c.form() == g->form()) continue;  // nothing shades itself
@@ -2986,7 +2986,7 @@ EvaluatedPaint lit_form(const SceneEvaluator::Impl& e, const NodePrep::PaintPrep
       if (auto now = caster_of(e, use, c, user, scene)) f.casters.push_back(std::move(*now));
   if (f.casters.empty()) {
     for (EvaluatedPaint::FormLight& l : f.lights) l.shadowed = 0;
-    f.shadow_reach = f.shadow_softness = f.shadow_lift = 0;
+    f.shadow_reach = f.shadow_softness = f.shadow_lift = f.shadow_spread = 0;
   }
   const bool any = std::any_of(f.lights.begin(), f.lights.end(), [](const auto& l) { return l.on_base; });
   if (!f.base && any && g.color[3] != 1) {  // such a light keeps to what the colour covers
@@ -3008,7 +3008,7 @@ EvaluatedPaint lit_form(const SceneEvaluator::Impl& e, const NodePrep::PaintPrep
     if (!f.base) return g;
     f.marks = std::make_shared<const EvaluatedPath>(), f.pieces = std::make_shared<const std::vector<EvaluatedPaint::FormPiece>>();
     f.melt = 0, f.lights.clear(), f.casters.clear();
-    f.shadow_reach = f.shadow_softness = f.shadow_lift = 0;
+    f.shadow_reach = f.shadow_softness = f.shadow_lift = f.shadow_spread = 0;
   }
   g.kind = EvaluatedPaint::Kind::Form;
   g.form = std::make_shared<const EvaluatedPaint::Form>(std::move(f));

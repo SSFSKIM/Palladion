@@ -192,6 +192,15 @@ def limbs(grid: Grid, inside: np.ndarray) -> list[tuple]:
     return out
 
 
+def held(grid: Grid, height: np.ndarray, thick: float) -> np.ndarray:
+    """How high something as thick lies on these heights at each place: on the highest within its reach."""
+    from scipy import ndimage
+
+    n = max(int(round(thick / grid.cell)), 1)
+    y, x = np.ogrid[-n:n + 1, -n:n + 1]
+    return ndimage.gaussian_filter(ndimage.grey_dilation(height, footprint=x * x + y * y <= n * n, mode="nearest"), n / 2, mode="nearest")
+
+
 def share(own: float, whole: float) -> float:
     """How much of its own swell a part adds to the whole's, from how high the two are."""
     t = min(max((own / whole - NONE) / (FULL - NONE), 0), 1) if whole > 0 else 1.0

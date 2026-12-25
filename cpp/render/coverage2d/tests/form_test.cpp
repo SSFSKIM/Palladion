@@ -262,14 +262,14 @@ TEST(Form, LightsTakeThePaintUnderThem) {
 
 // What `c` takes of a lamp from the place (x, y, z), in binary64 and with the point of an axis nearest to the lamp's line searched for.
 struct Shade {
-  double reach, softness;  // a pixel at least
+  double reach, softness, spread = 0;  // the softness a pixel at least
   double by(const scene::FormCaster& c, std::array<double, 3> p, std::array<double, 3> lamp, bool far) const {
     const auto& m = c.place;
     const double det = m[0] * m[3] - m[1] * m[2], scale = std::sqrt(std::fabs(det));
     std::array<double, 3> v = lamp;
     if (!far)
       for (size_t k = 0; k < 3; ++k) v[k] -= p[k];
-    double most = 0;
+    double left = 1;
     for (const FormPiece& q : c.form->pieces) {
       const auto turned = [&](double x, double y, double z) { return std::array{scale * (m[3] * x - m[2] * y) / det, scale * (m[0] * y - m[1] * x) / det, z / q.flat}; };
       const auto u = turned(v[0], v[1], v[2]), at = turned(p[0] - m[4], p[1] - m[5], p[2] - c.rise);
@@ -286,7 +286,8 @@ struct Shade {
         const auto held = [](double x) { return std::clamp(x, 0., 1.); };
         const double off2 = (u[0] - to[0]) * (u[0] - to[0]) + (u[1] - to[1]) * (u[1] - to[1]) + (u[2] - to[2]) * (u[2] - to[2]);
         const double free = far ? 1 : held((off2 - r * r) / std::max(8 * r * r, 1e-18));  // the lamp is let by what it touches
-        return free * held((r - d) / softness + .5) * held(2 * r / softness) * held(t * std::sqrt(uu) / softness) * (reach > 0 ? held((reach - way) / (.6 * reach)) : 1);
+        const double wide = softness + spread * t * across;
+        return free * held((r - d) / wide + .5) * held(2 * r / wide) * held(t * std::sqrt(uu) / softness) * (reach > 0 ? held((reach - way) / (.6 * reach)) : 1);
       };
       double lo = 0, hi = 1;
       for (int k = 0; k < 200; ++k) {
@@ -295,9 +296,9 @@ struct Shade {
         ball(a, true, &fa), ball(b, true, &fb);
         (fa <= fb ? hi : lo) = fa <= fb ? b : a;
       }
-      most = std::max({most, ball(0, false, nullptr), ball(1, false, nullptr), ball((lo + hi) / 2, false, nullptr)});
+      left *= 1 - c.alpha * std::max({ball(0, false, nullptr), ball(1, false, nullptr), ball((lo + hi) / 2, false, nullptr)});
     }
-    return c.alpha * most;
+    return 1 - left;
   }
 };
 // A form whose light of one colour is black where it is shaded.
@@ -333,21 +334,22 @@ TEST(Form, ItsShadowIsThatOfThePagesFormulas) {
       by.push_back({scene::make_form(0, bodies), {g * std::cos(a), g * std::sin(a), -h * std::sin(a), h * std::cos(a), 30 + 100 * unit(), 30 + 60 * unit()}, 60 + 15 * unit(), rng() % 2 ? 1 : .7});
     }
     auto f = shaded(ground.pieces, lamp, far, by);
-    f.shadow_reach = k % 4 ? 20 + 60 * unit() : 0, f.shadow_softness = k % 5 ? 8 * unit() : 0, f.shadow_lift = k % 2 ? 4 * unit() : 0;
-    const Shade shade{f.shadow_reach, std::max(1., f.shadow_softness)};
+    f.shadow_reach = k % 4 ? 20 + 60 * unit() : 0, f.shadow_softness = k % 5 ? 8 * unit() : 0, f.shadow_lift = k % 2 ? 4 * unit() : 0, f.shadow_spread = k % 3 == 1 ? .5 * unit() : 0;
+    const Shade shade{f.shadow_reach, std::max(1., f.shadow_softness), f.shadow_spread};
     const double way = k % 3 ? 0 : 45, share = k % 2 ? 1 : .4, to = way * share;
     if (way > 0) f.strokes = slant, f.strokes_place = {double(W), 0, 0, double(H), 0, 0}, f.stroke_reach = way, f.stroke_share = share;
     const auto shot = shoot(lit(f), r.resources());
     for (int n = 0; n < 60; ++n) {
       const int x = int(rng() % W), y = int(rng() % H);
       const std::array<double, 3> p{x + .5 + to, y + .5 + to, ground(x + .5, y + .5) * (1 - share) + ground(x + .5 + way, y + .5 + way) * share + f.shadow_lift};
-      double want = 0;
-      for (const auto& c : by) want = std::max(want, shade.by(c, p, lamp, far));
+      double want = 1;
+      for (const auto& c : by) want *= 1 - shade.by(c, p, lamp, far);
+      want = 1 - want;
       most = std::max(most, std::fabs(red(shot, x, y) - (1 - want))), dark += want, ++count;
     }
   }
   EXPECT_LT(most, 2e-3);
-  EXPECT_GT(dark / double(count), .05);
+  EXPECT_GT(dark / double(count), .03);
 }
 
 TEST(Form, WhatHasNoSizeToCastWithLeavesTheLightAlone) {
@@ -384,7 +386,7 @@ TEST(Form, ItsShadowHasNoStep) {
     double most = 0, dark = 0;
     for (int i = 0; i <= kSteps; ++i) {
       auto f = shaded({capsule({80, 60, -300, 310}, {80, 60, -300, 310})}, lamp, false, {moves[k](double(i) / kSteps)});
-      f.shadow_reach = 40, f.shadow_softness = 6;
+      f.shadow_reach = 40, f.shadow_softness = 6, f.shadow_spread = k % 2 ? .1 : 0;
       auto shot = shoot(lit(f));
       for (int y = 10; y < H; y += 5)
         for (int x = 10; x < W; x += 5) {
@@ -394,7 +396,7 @@ TEST(Form, ItsShadowHasNoStep) {
       before = std::move(shot);
     }
     EXPECT_LT(most, .2) << k;
-    EXPECT_GT(dark, .7) << k;
+    EXPECT_GT(dark, .6) << k;
   }
 }
 

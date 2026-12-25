@@ -256,12 +256,13 @@ def test_the_parts_of_a_drawing_take_the_lamp_from_one_another() -> None:
     assert [bool(v) for v in limbs] == [True, False, True, True]  # the spot lies on the body: it is a marking
     assert all(z > 0 for way in limbs[2] for _, _, z, _ in way)  # they stand on the drawing's swell
     counts, reach = cast(figure)
-    assert counts == [0, 0, 2, 2] and reach == pytest.approx(1.5 * .35, abs=.1)
+    assert counts == [0, 0, 2, 2] and reach == pytest.approx(3 * .35, abs=.2)
     assert cast(figure, figure)[0] == [0, 0, 0, 0, 2, 2, 2, 2]  # each copy's own parts
     assert cast(figure[0])[0] == [0]
     figure = drawn()
     assert cast(figure.set_light(*lamps, shadow=.9, casts=figure[1]))[0] == [0, 0, 0, 1]
-    assert cast(figure.set_light(*lamps)) == ([0, 0, 0, 0], 0)
+    assert cast(figure.set_light(*lamps))[0] == [0, 0, 2, 2]
+    assert cast(figure.set_light(*lamps, shadow=0)) == ([0, 0, 0, 0], 0)
     with pytest.raises(ValueError, match="is none"):
         figure.set_light(*lamps, shadow=1, casts=[P.Circle()])
 

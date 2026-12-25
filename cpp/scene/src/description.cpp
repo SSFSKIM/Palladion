@@ -465,7 +465,7 @@ class Integrity {
       if (!(l.rim_from < l.rim_to) && !(l.rim_from == 0 && l.rim_to == 0)) fail(in + ".rim_to", "is not past `rim_from`");
       stop_list(in + ".stops", l.stops.get());
     }
-    if (!finite(std::array{f.shadow_reach, f.shadow_softness, f.shadow_lift}) || f.shadow_reach < 0 || f.shadow_softness < 0) fail(at + ".shadow_reach", "is below 0, or a number that is not finite");
+    if (!finite(std::array{f.shadow_reach, f.shadow_softness, f.shadow_lift, f.shadow_spread}) || f.shadow_reach < 0 || f.shadow_softness < 0 || f.shadow_spread < 0) fail(at + ".shadow_reach", "is below 0, or a number that is not finite");
     for (const FormLight& l : f.lights)
       if (!(l.shadowed >= 0 && l.shadowed <= 1) || (l.shadowed != 0 && f.casters.empty())) fail(at + ".lights", "shadowed by a share outside [0, 1], or by nothing");
     for (std::size_t k = 0; k < f.casters.size(); ++k) {

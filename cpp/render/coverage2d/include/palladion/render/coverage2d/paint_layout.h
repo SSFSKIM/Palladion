@@ -223,6 +223,7 @@
 #define CAST_PER 12       // 1 / that way's length; 0 of a ball
 #define CAST_HIGH 13      // what z gains by a height of the form's
 #define CAST_ALPHA 14     // how much of it is there
+#define CAST_SPREAD 15    // what the width of its shadow's edge gains by a unit of the way, in FORM_CAST's softnesses
 // A light.
 #define LIGHT_WORDS 24
 #define LIGHT_LAMP 0      // x, y, z
