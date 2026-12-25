@@ -36,6 +36,7 @@ TEST(Shutter, TakesTheFramesItDrawsAndLeavesTheOthersTheirSteps) {
     EXPECT_TRUE(ran(s, 8).contains(glass));
     EXPECT_FALSE(ran(s, 8).contains(lookup)) << "a transparent surface or a card has another member";
   }
+  EXPECT_EQ(ran({.haze = true}, 8).count("abuf_px_cs.opaque.air"), 8u) << "what lies in the air is asked at every step";
   EXPECT_FALSE(ran({.way = 0}, 8).contains(lookup)) << "nothing moves";
   EXPECT_FALSE(ran({}, 8, true, true).contains(lookup)) << "ids are of a step";
   EXPECT_EQ(ran({.way = 0, .dims = true}, 8), ran({.way = 0}, 8)) << "the light's mean is one view";
