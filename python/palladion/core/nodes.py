@@ -2385,10 +2385,16 @@ class Density(Node):
         if color is not None:
             self.base_color = color
 
-    def over(self, background) -> dict:
-        """What is stated of it in a scene with this background."""
+    def over(self, background, sky: Light | None = None) -> dict:
+        """What is stated of it in a scene with this background, or with this sky's picture behind it: then it is the light that
+        comes from just over the horizon, the middle one of all directions, so that no sun counts."""
         from palladion.theme.colors import srgb_to_linear
 
+        if self.of_background and sky is not None:
+            half = len(sky.picture) // 2
+            low = np.median(np.asarray(sky.picture[half - max(half // 22, 1):half], np.float64), axis=(0, 1))  # 4 degrees
+            strength = sky.read("illuminance")
+            return {P.LightColor: tuple(strength * sky.read("color", k) * float(low[k]) for k in range(3))} | self._props
         return {P.LightColor: tuple(srgb_to_linear(background))} | self._props if self.of_background else self._props
 
     @property

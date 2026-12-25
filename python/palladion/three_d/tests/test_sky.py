@@ -127,3 +127,22 @@ def test_an_authors_own_sky_is_a_name_like_any_other():
 def test_a_picture_of_few_pixels_has_no_sun():
     assert P.SkyPicture(harbour(256), resolution=16).suns is not None
     assert sky_suns.find(harbour(8)) == []
+
+
+def test_a_haze_under_a_sky_has_the_light_of_its_horizon():
+    from palladion.ir import container
+    from palladion.ir import schema_fb as fb
+
+    picture = np.full((90, 180, 3), .2, np.float32)
+    picture[41:45] = (.5, .6, .8)
+    picture[41:45, 20:30] = 40  # a low sun, and its glow
+    for unlit, seen in ((False, True), (True, True), (False, False)):
+        s = P.Scene(background="#203040", sky=P.SkyPicture(picture, measured=True, seen=seen))
+        s.add(P.Haze(20, unlit=unlit))
+        s.play(s.sky.animate.set(strength=.5))
+        composition = fb.ScenePackage.GetRootAs(container.read(s.to_wire()).ir).Composition()
+        (n,) = (n for n in map(composition.Nodes, range(composition.NodesLength())) if n.KindType() == fb.NodeKind.Density)
+        (colour,) = (p for p in map(n.Properties, range(n.PropertiesLength())) if p.Id() == fb.PropertyId.LightColor)
+        follows = seen and not unlit
+        assert (colour.ValueType() == fb.Value.Constant) != follows
+        assert n.Domain() == (fb.RadiometricDomain.Inherit if follows else fb.RadiometricDomain.DisplayReferred)

@@ -908,6 +908,11 @@ class _Emitter:
         self.interval_index = {id(iv): i for i, iv in enumerate(scene._intervals)}
         self.cue_index = {id(c): i for i, c in enumerate(scene._cues)}
 
+    @property
+    def sky(self) -> N.Light | None:
+        """The light whose picture stands behind the scene."""
+        return next((n for n in self.nodes if isinstance(n, N.Light) and n.picture is not None and not n.unseen), None)
+
     # -- helpers -------------------------------------------------------------------
     def string(self, s: str) -> int:
         off = self._strings.get(s)
@@ -1543,8 +1548,9 @@ class _Emitter:
             stated = stated | {N.Light.power.pid: lighting.power_under(n, aimed)}
         domain = n.domain
         if isinstance(n, N.Density) and n.of_background:
-            stated = n.over(self.s.background)
-            domain = fb.RadiometricDomain.DisplayReferred if domain == fb.RadiometricDomain.Inherit else domain
+            sky = None if domain == fb.RadiometricDomain.DisplayReferred else self.sky
+            stated = n.over(self.s.background, sky)
+            domain = fb.RadiometricDomain.DisplayReferred if domain == fb.RadiometricDomain.Inherit and sky is None else domain
         props = tuple(self.property(pid, stated[pid]) for pid in sorted(stated))
         props_vec = self._shared.get(("props", props))
         if props_vec is None:
