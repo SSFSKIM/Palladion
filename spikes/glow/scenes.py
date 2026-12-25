@@ -339,7 +339,7 @@ def bust():
 
 
 class Screen:
-    name, times, dt, exposure, wide = "screen", [.3, .8, 1.3, 1.9, 2.5, 3.1, 3.7], 1 / 24, 1.0, 30
+    name, times, dt, exposure, wide = "screen", [.3, .8, 1.3, 1.9, 2.5, 3.1, 3.7], 1 / 24, 1.6, 34
     N, M, w, h = 64, 36, .6, .3375
 
     def place(self, t):
@@ -388,7 +388,7 @@ class Screen:
         m = q.mean(1) - at
         return q.reshape(-1, 9).astype(np.float32), self.film(.5 - (m @ u) / self.w, .5 + (m @ z) / self.h, t).astype(np.float32)
 
-    def look(self, t, W, H): return camera((1.55, -1.05, 1.52), (-.1, .1, 1.3), self.wide, W, H)
+    def look(self, t, W, H): return camera((.42, -1.75, 1.5), (.12, 0, 1.31), self.wide, W, H)
 
 
 # ---- (d) a neon sign on a car that drives past walls and posts
