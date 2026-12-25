@@ -151,6 +151,7 @@ Shape shape(U kind, U nx, U ny, Order order, U cw = 8, U ch = 8) {
   s.points12 = buffer(12ull * s.NP), s.points24 = buffer(24ull * s.NP), s.corners = buffer(36ull * s.NT), s.gathered = buffer(12ull * s.NQ), s.boxes = buffer(24ull * s.NC);
   return s;
 }
+bool g_holes = false;  // points here and there have no place: their first number is NaN
 // The shape's points at `amount`, how far it is from rest.
 void pose(const Shape& s, float amount, bool twelve, bool twenty_four) {
   p.nx = s.nx, p.ny = s.ny, p.shape = s.kind, p.amount = amount, p.extent_x = s.ex, p.extent_y = s.ey, p.fold = s.fold.at, p.tiles = s.tiles.at, p.bytes = s.bytes_.at, p.boxes = s.boxes.at;
@@ -160,7 +161,7 @@ void pose(const Shape& s, float amount, bool twelve, bool twenty_four) {
     for (U i = 0; i < s.nx; ++i) { const double turn = 2.3 * amount * std::cos(2 * M_PI * 4 * i / (s.nx - 1)), step = s.ex / (s.nx - 1); xs[i] = x, zs[i] = z, x += std::cos(turn) * step, z += std::sin(turn) * step; }
     const double mid = (xs.front() + xs.back()) / 2; for (U i = 0; i < s.nx; ++i) f[2 * i] = float(xs[i] - mid), f[2 * i + 1] = float(zs[i]);
   }
-  p.grid = s.grid.at;
+  p.grid = s.grid.at, p.order = g_holes && amount != 0 ? 7 : 0;
   if (twelve) p.stride = 3, p.to = s.points12.at, run_all(kPose, s.NP);
   if (twenty_four) p.stride = 6, p.to = s.points24.at, run_all(kPose, s.NP);
 }
@@ -408,6 +409,40 @@ void study(Shape& s, std::vector<Form> forms, float rest, const std::vector<floa
   objects.clear();
 }
 
+// The core clock now, in MHz; 0 where nobody says.
+unsigned clock_now() {
+  static int (*get)(void*, int, unsigned*) = nullptr; static void* card = nullptr;
+  static const bool there = [] {
+    void* l = dlopen("libnvidia-ml.so.1", RTLD_NOW); if (!l) return false;
+    const auto init = (int (*)())dlsym(l, "nvmlInit_v2"); const auto by = (int (*)(unsigned, void**))dlsym(l, "nvmlDeviceGetHandleByIndex_v2"); get = (int (*)(void*, int, unsigned*))dlsym(l, "nvmlDeviceGetClockInfo");
+    return init && by && get && init() == 0 && by(0, &card) == 0;
+  }();
+  unsigned mhz = 0; return there && get(card, 0, &mhz) == 0 ? mhz : 0;
+}
+// One form at a time, `seconds` of making and as many of asking, so that the clock settles to that load alone: in turns
+// the forms before one set its clock. The middle of the second half of each.
+void steady(Shape& s, std::vector<Form> forms, float rest, float amount, double seconds) {
+  for (Form& f : forms) prepare(s, f, rest);
+  place(forms); reference(s, forms[0], amount, nullptr);
+  std::printf("  %-44s %8s at MHz | %8s %8s %8s %8s %8s at MHz\n", "steady, ms", "make", asks[0], asks[1], asks[2], asks[3], "together");
+  for (const Form& f : forms) {
+    std::vector<double> v[2][5]; double mhz[2] = {}; int seen[2] = {};
+    for (int part = 0; part < 2; ++part) {
+      frame(s, f, amount);
+      for (const double t0 = now(); now() - t0 < seconds;) {
+        const bool late = now() - t0 > seconds / 2; begin();
+        if (part == 0) look(s, amount), pose(s, amount, !(f.kind == Refit24 || (f.shared && f.stride == 24)), f.kind == Refit24 || (f.shared && f.stride == 24)), make(s, f);
+        else { stamp(); for (U k = 0; k < 4; ++k) ask(k, g_answer[k].at), stamp(); }
+        const auto ms = end(); if (!late) continue;
+        double all = 0; for (std::size_t i = 0; i < ms.size(); ++i) v[part][i].push_back(ms[i]), all += ms[i];
+        v[part][4].push_back(all); if (v[part][4].size() % 8 == 1) mhz[part] += clock_now(), ++seen[part];
+      }
+    }
+    std::printf("  %-44s %8.3f %7.0f | %8.3f %8.3f %8.3f %8.3f %8.3f %7.0f\n", f.name, middle(v[0][4]), mhz[0] / seen[0], middle(v[1][0]), middle(v[1][1]), middle(v[1][2]), middle(v[1][3]), middle(v[1][4]), mhz[1] / seen[1]);
+  }
+  std::fflush(stdout); for (auto o : objects) vkDestroyAccelerationStructureKHR(dev, o, nullptr);
+  objects.clear();
+}
 // Whether a hit names its triangle: the first rays again, and how far the place that the triangle gives is from the ray's.
 void which(Shape& s, std::vector<Form> forms, float amount, int rounds) {
   for (Form& f : forms) prepare(s, f, 0);
@@ -500,6 +535,12 @@ int main(int argc, char** argv) {
       Shape flat = shape(0, quarter.nx, quarter.ny, Tiles); const auto g = geometry(flat, Fresh); const auto z = sizes(g, kTrace, flat.NT); const auto o = object(buffer(z.accelerationStructureSize), z.accelerationStructureSize); const Buffer sc = scratch_buffer(z.buildScratchSize);
       begin(), pose(flat, 0, true, false), barrier(), build(g, kTrace, flat.NT, nullptr, o, sc.at), barrier(), end(); g_beside = address(o);
       Shape s = shape(0, storm.nx, storm.ny, Tiles, 8, 4); study(s, {fresh, r24, cs}, 0, {1.5f}, 10); g_beside = 0;
+    }
+    if (a == "holes") { g_holes = true; Shape s = shape(0, storm.nx, storm.ny, Tiles, 8, 4); study(s, {fresh, quick, ct, cs, co}, 0, {1.5f}, 10, "look-holes.pgm"); g_holes = false; }
+    if (a == "steady") {
+      for (float v : seas) { Shape s = shape(0, storm.nx, storm.ny, Tiles, 8, 4); steady(s, {fresh, quick, today, r12, r24, cs, cs12}, 0, v, .8); release(base); }
+      for (Cells z : {Cells{4, 4}, Cells{8, 8}, Cells{16, 8}}) { Shape s = shape(0, storm.nx, storm.ny, Tiles, z.w, z.h); steady(s, {cs, cs12}, 0, 1.5f, .8); release(base); }
+      struct Bent { U kind; float rest, amount; }; for (Bent b : {Bent{1, 0, 1}, Bent{2, 0, 1}, Bent{2, 1, .75f}, Bent{2, 1, .5f}, Bent{3, 0, .1f}, Bent{3, 0, .25f}, Bent{3, 0, .5f}, Bent{3, 0, 1}}) { Shape s = shape(b.kind, storm.nx, storm.ny, Tiles, 8, 4); std::printf("  at rest at %.0f:\n", b.rest); steady(s, {fresh, r24, cs}, b.rest, b.amount, .8); release(base); }
     }
     if (a == "sizes") for (Size z : {quarter, one, eight}) { Shape s = shape(0, z.nx, z.ny, Tiles, 8, 4); study(s, {fresh, quick, today, r24, cs}, 0, {1.5f}, 15); raster(s, 1.5f, 15); release(base); }
     if (a == "deform") for (U k = 1; k < 4; ++k) { Shape s = shape(k, one.nx, one.ny, Tiles, 8, 4); study(s, {fresh, quick, r24, cs}, 0, {0.f, .1f, .25f, .5f, .75f, 1.f}, 10); release(base); }
