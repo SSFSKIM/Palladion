@@ -213,7 +213,7 @@ CutOut fsCut(VSOut i, bool front : SV_IsFrontFace) {
     coded = replace(opaque, "    OpaqueOut o;", "    if (culled(i.faces, front)) discard;\n    OpaqueOut o;")
     coded = replace(coded, "    uint draw : SV_Target1;     // r32uint\n", "")
     coded = replace(replace(coded, "    uint draw : SV_Target1;\n", ""), "    o.draw = c.draw;\n", "")
-    coded = replace(coded, "    o.draw = i.draw + 1u;\n", "    o.color.a = drawCode(i.draw, (d.meta.x & kFlagDisplay) != 0);\n")
+    coded = replace(coded, "    o.draw = i.draw + 1u;\n", "    o.color.a = drawCode(i.draw, (d.meta.x & (kFlagDisplay | kFlagGlass)) == kFlagDisplay);\n")
     emit("view_coded", coded + '\n#include "draw_code.slang"\n')
     # The surfaces under each pixel's nearest one.
     under = replace(coded, "    OpaqueOut o;", "    if (drawOf(gScene.nearest.Load(int3(int2(i.pos.xy), 0)).y) == i.draw) discard;\n    OpaqueOut o;")

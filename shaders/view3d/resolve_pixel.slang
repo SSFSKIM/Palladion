@@ -146,10 +146,10 @@ uint4 endSample(inout Acc acc, int2 p, uint s) {
 }
 #endif
 
-// Beside the light the C of its samples, less, where they keep one (regions/compose_step.slang): `sent`, their mean. No frame of
-// engine.shutter has such a pixel, and a view of light alone has the coverage for that there (regions/shutter.slang).
 void storeEnd(int2 p, float4 ow, float3 sm, float sent, uint edge, uint front, bool again) {
     gRes.outOW.Store(p, ow);
+    // Beside the light its C, less, where there is one. No frame of engine.shutter has such a pixel, and a view of light
+    // alone has the coverage for that there (regions/shutter.slang).
 #ifdef VIEW_LIT
     gRes.outS.Store(p, float4(sm, sent > 0.0 ? -sent : ow.w));
 #else
@@ -182,6 +182,8 @@ void storePixel(uint4 words[4], int2 p, uint front, bool again = false) {
             edge = base / 16 + 1;
         }
     }
-    storeEnd(p, ow, sm, 0.25 * (unpackHalf2(words[0].w).y + unpackHalf2(words[1].w).y + unpackHalf2(words[2].w).y + unpackHalf2(words[3].w).y), edge, front, again);
+    // The C of its samples (regions/compose_step.slang), where they keep one.
+    const float sent = 0.25 * (unpackHalf2(words[0].w).y + unpackHalf2(words[1].w).y + unpackHalf2(words[2].w).y + unpackHalf2(words[3].w).y);
+    storeEnd(p, ow, sm, sent, edge, front, again);
 }
 #endif

@@ -1042,7 +1042,7 @@ namespace {
 constexpr uint64_t kInside = 0xffffffffu;
 constexpr uint32_t kByCount = UINT32_MAX;
 template <class Sink>
-void walk_record(Coverage coverage, const Paints& paints, bool split, Sink&& sink) {
+void walk_record(Coverage coverage, const Paints& paints, bool split, bool colours, Sink&& sink) {
   const GroupTable none;
   const GroupTable& groups = paints.groups ? *paints.groups : none;
   const int w = coverage.width, h = coverage.height;
@@ -1121,6 +1121,10 @@ void walk_record(Coverage coverage, const Paints& paints, bool split, Sink&& sin
         const uint32_t row = cmd.rows ? cmd.rows[q/16] : 0xffff, draw = cmd.entry & kIndexMask;
         const bool touched = row & (1u << (16 + q%16));
         if (!touched && !(row & (1u << (q%16)))) continue;
+        if (!colours && walk.full()) {  // two is of colours alone
+          cmd.data += touched;
+          continue;
+        }
         const WalkPaint paint = walk_paint(paints[draw], paints, x, y);
         if (touched && complex) {
           walk.samples(paint, cmd.data[0] | (uint64_t(cmd.data[1]) << 32));
@@ -1143,7 +1147,7 @@ Overlay replay(Coverage coverage, const Paints& paints) {
   Overlay out;
   if (coverage.width > 0 && coverage.height > 0) out.pixels.resize(size_t(coverage.width) * size_t(coverage.height));
   out.entity.resize(out.pixels.size());
-  walk_record(coverage, paints, false, [&](int x, int y, uint32_t same, const PixelWalk& walk, uint32_t) {
+  walk_record(coverage, paints, false, true, [&](int x, int y, uint32_t same, const PixelWalk& walk, uint32_t) {
     const Y5 value = pack(walk.color(), walk.keep(), paints.above);
     for (; same; same &= same - 1) {
       const size_t pixel = size_t(y) * size_t(coverage.width) + size_t(x + std::countr_zero(same));
@@ -1160,7 +1164,7 @@ Cells cells_of(Coverage coverage, const Paints& paints, const CellMean& how) {
   out.words.resize(size_t(out.pitch()) * out.height);
   const auto sixteen = [](uint32_t v) { return uint32_t((uint64_t(v) * 65535 + (1u << 23)) >> 24); };
   const bool linear = how.colour && how.linear;
-  walk_record(coverage, paints, linear, [&](int left, int y, uint32_t same, const PixelWalk& walk, uint32_t inside) {
+  walk_record(coverage, paints, linear, how.colour, [&](int left, int y, uint32_t same, const PixelWalk& walk, uint32_t inside) {
     C4 c;
     if (how.points) {
       for (size_t k = 0; k < 4; ++k) c[k] = uint32_t((1 - double(walk.keep()[k])) * 65535 + .5);

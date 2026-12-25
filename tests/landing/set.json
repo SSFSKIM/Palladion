@@ -77,6 +77,7 @@
   },
   "kirchhoff": {
    "shows": "unlit 3D with labels",
+   "note": "sharp frame 1500, near 945, 399: a dark line of about 14 pixels comes and goes by itself. The thin pole has a face in the plane of the coral wall, and rounding decides which shows.",
    "script": "perf/c11/unseen/1/kirchhoff/scene.py",
    "frames": [240, 1500, 2515],
    "draws": [{"size": "1920x1080"}, {"size": "1920x1080", "angle": 180}]

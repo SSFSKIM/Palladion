@@ -79,7 +79,7 @@ bool resolveWhole(int2 p) {
 #ifndef VIEW_OPAQUE_ONLY
     w = filmOver(w, film);
 #endif
-    storeEnd(p, float4(unpackHalf2(w.x), unpackHalf2(w.y)), float3(unpackHalf2(w.z), unpackHalf2(w.w).x), 0.0, 0u, draw != 0u ? (draw - 1u) << 16 : kNoDraw, false);
+    storeEnd(p, float4(unpackHalf2(w.x), unpackHalf2(w.y)), float3(unpackHalf2(w.z), unpackHalf2(w.w).x), unpackHalf2(w.w).y, 0u, draw != 0u ? (draw - 1u) << 16 : kNoDraw, false);
     return true;
 }
 #endif

@@ -42,7 +42,7 @@ class ShaderValue(Tracker):
 
 class Shader(Tracker):
     """The type `type_of` of `source` (pairs of a path and its text, the type's own file first), called with its
-    ShaderValue children, `textures` (by field: another Shader that makes one, a column of a SampledField, or pixels, height
+    ShaderValue children, `textures` (by field: another Shader that makes one, a Footage, a column of a SampledField, or pixels, height
     by width by 4 bytes of encoded sRGB and straight alpha) and `samplers` (by field). With a `size` it makes a texture, and with `material` it is
     what surfaces are made of, a painted one told apart of `lamps`, Light nodes; else it is done to a picture, and `value` is then its reach, where it states one, in
     `reach_unit`."""
@@ -60,7 +60,7 @@ class Shader(Tracker):
         self.lamps = tuple(lamps)
 
     def makers(self) -> list[Tracker]:
-        """The nodes whose textures it reads: shaders, and numbers on a grid."""
+        """The nodes whose textures it reads: shaders, footage and numbers on a grid."""
         return [t.field if isinstance(t, FieldColumn) else t for t in self.textures.values() if not isinstance(t, np.ndarray)]
 
 
