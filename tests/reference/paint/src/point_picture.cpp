@@ -776,6 +776,15 @@ double product_above_white(Blend mode, double cs, double as, double cb, double a
 Rgba laid(Rgba on, Rgba s, Blend mode, double white) {
   if (mode == Blend::Plus)
     return {std::fmin(on.r + s.r, white), std::fmin(on.g + s.g, white), std::fmin(on.b + s.b, white), on.a};
+  if (mode == Blend::PlusLighter) {
+    // Two veils that together cover: what of each its alpha covers, up to white, and the light beyond as it is.
+    const auto both = [&](double b, double c) {
+      if (white == 1) return std::fmin(b + c, 1);
+      const double of_b = std::fmin(b, on.a), of_c = std::fmin(c, s.a);
+      return std::fmin(of_b + of_c, 1) + (b - of_b) + (c - of_c);
+    };
+    return {both(on.r, s.r), both(on.g, s.g), both(on.b, s.b), std::fmin(on.a + s.a, 1)};
+  }
   if (mode == Blend::Atop) {  // where there is something it lies on it, and nowhere else
     const auto there = [&](double b, double c) { return std::fmin(b - b * s.a + c * on.a, white); };
     return {there(on.r, s.r), there(on.g, s.g), there(on.b, s.b), on.a};

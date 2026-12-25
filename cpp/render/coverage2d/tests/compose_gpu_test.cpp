@@ -208,13 +208,24 @@ std::vector<Input> made() {
     testing::Scene s(60, 50);
     s.draw(testing::box(-9, -9, 80, 80), {.2f, .5f, .9f, 1});
     for (const uint32_t blend : {BLEND_MULTIPLY, BLEND_SCREEN, BLEND_OVERLAY, BLEND_SOFT_LIGHT, BLEND_DARKEN, BLEND_LIGHTEN, BLEND_COLOR_DODGE, BLEND_COLOR_BURN,
-                                 BLEND_HARD_LIGHT, BLEND_DIFFERENCE, BLEND_EXCLUSION, BLEND_HUE, BLEND_SATURATION, BLEND_COLOR, BLEND_LUMINOSITY}) {
+                                 BLEND_HARD_LIGHT, BLEND_DIFFERENCE, BLEND_EXCLUSION, BLEND_HUE, BLEND_SATURATION, BLEND_COLOR, BLEND_LUMINOSITY, BLEND_PLUS_LIGHTER}) {
       s.open({.blend = blend, .opacity = .9f});
       s.draw(testing::box(-9, -9, 80, 80), {.7f, .05f * blend, .4f, .8f});
       s.draw(testing::poly({{3, 4.f + blend}, {20, 9}, {11, 27}}), {.3f, .8f, .05f * blend, .6f});
       s.close();
     }
     out.push_back({"groups, blends of whole tiles", testing::frame_of(s), 1, {60, 50}, std::cref(paths)});
+  }
+  {  // alphas that add up over nothing, of draws and groups, in whole tiles and at edges
+    testing::Scene s(60, 50);
+    s.draw(testing::box(-9, -9, 25, 80), {.7f, .3f, .2f, .3f}, BLEND_PLUS_LIGHTER);
+    s.draw(testing::box(-9, -9, 80, 80), {.2f, .5f, .9f, .4f}, BLEND_PLUS_LIGHTER);
+    s.draw(testing::poly({{3, 4}, {50, 9}, {20, 44}}), {.9f, .5f, .3f, .5f}, BLEND_PLUS_LIGHTER);
+    s.open({.blend = BLEND_PLUS_LIGHTER, .opacity = .6f});
+    s.draw(testing::poly({{9, 2}, {57, 21}, {12, 47}}), {.1f, .8f, .3f, .7f});
+    s.draw(testing::poly({{30, 3}, {56, 33}, {5, 26}}), {.6f, .2f, .3f, .5f}, BLEND_PLUS_LIGHTER);
+    s.close();
+    out.push_back({"groups, alphas that add up", testing::frame_of(s), 1, {60, 50}, std::cref(paths)});
   }
   {  // a group that adds light over 3D, and a mask, half of it white, where more draws meet in a pixel than it has fragments
     testing::Scene s(40, 40);

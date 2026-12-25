@@ -79,10 +79,12 @@
 #define BLEND_SATURATION 15u
 #define BLEND_COLOR 16u
 #define BLEND_LUMINOSITY 17u
-#define BLEND_MODES 18u
+#define BLEND_PLUS_LIGHTER 18u
+#define BLEND_MODES 19u
 // From dodge on: the kernels that draw nearly every tile don't know them, since every pixel would pay for the code.
 #define BLEND_FURTHER(mode) (((mode) & 31u) > BLEND_ATOP)
 #define BLEND_KEEPS(mode) ((mode) == BLEND_PLUS || (mode) == BLEND_ATOP)  // the alpha below: it covers nothing
+#define BLEND_SUMS(mode) (((mode) & 31u) == BLEND_PLUS_LIGHTER)  // the two alphas added, up to one: no factor of what is below
 
 // Above white (Paints::above). The colours of such a step are held in units of 2^ABOVE_BITS times a flat one's, each up to
 // one of them as ever, and alphas are as they are in a flat one. Most of the arithmetic is the same in any unit. Not so

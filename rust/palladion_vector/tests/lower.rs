@@ -430,6 +430,10 @@ fn every_blend_mode_is_kept() {
         }
         assert!(within(&[item(&doc, &l.items, "b").unwrap().clone()], name), "{name}");
     }
+    // A style's alone.
+    let (doc, l) = read(r##"<g id="a" style="mix-blend-mode:plus-lighter"><rect width="5" height="9"/><rect y="3" width="9" height="3"/></g>"##);
+    assert_eq!(group(&doc, &l, "a").blend.to_string(), "plus-lighter");
+    assert!(l.refused.is_empty() && l.altered.is_empty(), "{:?}", l.altered);
 }
 
 #[test]
