@@ -63,7 +63,7 @@ class Kept:
         k.level = [np.arange(k.n)]; k.nlev = [k.n]; k.up = []; Q, M_, q = k.P, k.N, k.r
         for l in range(1, LEVELS): s = darts(Q, M_, q * 2.4**l, np.random.default_rng(l).permutation(len(Q))); s = np.sort(s); k.up.append(nearest(Q, M_, Q[s], M_[s])); Q, M_, q = Q[s], M_[s], q[s]; k.nlev.append(len(s))
         k.t_places = time.time() - t0
-        key = f'{study.S.name}-{T.name}-{k.n}-{d:.5g}-{walks}-{M}-v6-{np.round(T.mfp, 7)}-{np.round(T.color, 4)}-{V.shape}-{relief}-{seen}-{S if False else round(float(k.r.sum()), 6)}'.replace(' ', ''); import hashlib; k.path = f'{os.path.expanduser(os.environ.get("SCATTER_ROOT", "~/3d-scatter"))}/kept/{study.S.name}-{T.name}-{hashlib.md5(key.encode()).hexdigest()[:10]}.npz'
+        key = f'{study.S.name}-{T.name}-{k.n}-{d:.5g}-{walks}-{M}-v8-{np.round(T.mfp, 7)}-{np.round(T.color, 4)}-{V.shape}-{relief}-{seen}-{S if False else round(float(k.r.sum()), 6)}'.replace(' ', ''); import hashlib; k.path = f'{os.path.expanduser(os.environ.get("SCATTER_ROOT", "~/3d-scatter"))}/kept/{study.S.name}-{T.name}-{hashlib.md5(key.encode()).hexdigest()[:10]}.npz'
         k.walks, k.M = walks, M
 
 
@@ -164,8 +164,27 @@ def smooth_far(k, x, w, G, walks, length, tau=4.):
             i, j = np.nonzero((x >= 0) & (lev == m)); e = x[i, j] - base[m]; far = np.linalg.norm(c[m][e] - k.P[i], axis=1) > tau * k.r[i] * 2.4**l; i, j, e = i[far], j[far], e[far]
             if not len(i): continue
             p = root(k, m, l)[e]; part = (a[m][e] / a[l][p])[:, None] if m < l else 1.; v = sum(g[near[i, h], p] * s[i, h][:, None] for h in range(6)) * part; ok = use[None] & ~done[i, j]; out[i, j] = np.where(ok, v, out[i, j]); done[i, j] |= ok
-    # the groups say how far light is shared out, the place's own walks how much of it there is
-    A, B = (w * done).sum(1), (out * done).sum(1); e = 40. / walks; return out * np.where(done, ((A + e) / (B + e))[:, None], 1)
+    # the groups say how far light is shared out, the place's own walks how much of it there is: as far as those are sure of it. Where they are few, those of the places about it say it with them
+    A, B = (w * done).sum(1), (out * done).sum(1); e = 40. / walks; R = (A + e) / (B + e); return out * np.where(done, sure(k, R, 1.5 / (np.maximum(A, 0) + 3. / walks) / walks)[:, None], 1)
+def sure(k, R, v, m=16, relative=False):
+    """Values R at the places, each with the relative variance v of its walks: drawn to the mean of the places about it by as much as chance alone explains their difference."""
+    from scipy.spatial import cKDTree
+    if relative: v = v * R * R  # the variance as a part of the value's own square
+    d, i = cKDTree(np.concatenate([k.P, k.N * k.r[:, None] * 2], 1)).query(np.concatenate([k.P, k.N * k.r[:, None] * 2], 1), min(m, k.n)); s = np.maximum(1 - (d / (d[:, -1:] * 1.001 + 1e-12))**2, 0)**2 + 1e-9; s = s[..., None]; g = s / v[i]; mean = (g * R[i]).sum(1) / g.sum(1); more = np.maximum((s * ((R[i] - mean[:, None])**2 - v[i])).sum(1) / s.sum(1), 0); more = (s * more[i]).sum(1) / s.sum(1); return mean + more / (more + v) * (R - mean)
+def fine_points(k, V, F, finer=2.5):
+    """Where the light that comes out is told finer than by the places: corners of the mesh, no nearer to each other than the places' distance / finer; eight spots about each."""
+    from scipy.spatial import cKDTree
+    w = np.unique(np.round(V, 9), axis=0, return_index=True, return_inverse=True); at, weld = w[1], w[2].reshape(-1); f = weld[F]; g = np.cross(V[F[:, 1]] - V[F[:, 0]], V[F[:, 2]] - V[F[:, 0]]); N = np.stack([np.bincount(f.ravel(), np.repeat(g[:, a], 3), len(at)) for a in range(3)], 1); N /= np.maximum(np.linalg.norm(N, axis=1, keepdims=True), 1e-30); P = V[at]
+    r = k.r[nearest(P, N, k.P, k.N)] / finer; ok = k.seen[nearest(P, N, k.P, k.N)]; o = np.random.default_rng(5).permutation(np.flatnonzero(ok)); q = np.sort(o[darts(P[o], N[o], r[o], np.arange(len(o)))]) if len(o) else o; c = np.argsort(f.ravel(), kind='stable'); n = np.bincount(f.ravel(), minlength=len(at)); q = q[n[q] > 0]; st = np.r_[0, np.cumsum(n)[:-1]]
+    e = c[st[q][:, None] + np.arange(8)[None] % n[q][:, None]]; t, corner = e // 3, e % 3; b = np.full((len(q), 8, 3), .15); np.put_along_axis(b, corner[..., None], .7, 2); return dict(P=P[q], N=N[q], r=r[q], tri=t, b=b[..., 1:], weld=weld, all=P, allN=N, ok=ok)
+def to_vertices(p, val):
+    """Values at the fine points to all corners, by a smooth hat over the four nearest."""
+    from scipy.spatial import cKDTree
+    s = np.median(p['r']); d, i = cKDTree(np.concatenate([p['P'], p['N'] * s], 1)).query(np.concatenate([p['all'], p['allN'] * s], 1), min(4, len(p['P']))); d, i = d.reshape(len(d), -1), i.reshape(len(d), -1); w = np.maximum(1 - (d / (d[:, -1:] * 1.001 + 1e-12))**2, 0)**2 + 1e-6; w[d[:, 0] < 1e-9] = 0; w[d[:, 0] < 1e-9, 0] = 1; w /= w.sum(1, keepdims=True); out = (val[i] * w[..., None]).sum(1); out[~p['ok']] = 1; return out[p['weld']]
+def read_at(k, Q, M, reach, val):
+    """What the picture's reading would give at Q for values of the places: the same hat."""
+    from scipy.spatial import cKDTree
+    d, i = cKDTree(k.P).query(Q, min(48, k.n), workers=4); q = 1 - (d / reach[i])**2; c = np.einsum('ijk,ik->ij', k.N[i], M); t = np.clip((c - .1) / .5, 0, 1); w = np.where(q > 0, (q * q * t * t * (3 - 2 * t) + 1e-5 * q) / reach[i]**2, 0); a = w.sum(1); w[a <= 0, 0] = 1; return (val[i] * w[..., None]).sum(1) / w.sum(1)[:, None]
 def root(k, m, l):
     g = np.arange(k.nlev[m])
     for i in range(m, l): g = k.up[i][g]
