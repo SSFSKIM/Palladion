@@ -1,0 +1,390 @@
+"""The lamps of a scene that states none: sets of far lamps, in one table, and where they stand.
+
+- They are far away, with a width in the sky, so nothing has to be fitted to a scene's size, and nothing is left in the dark
+  where a camera draws back or travels.
+- They stand still in the world, round from the camera's middle place over the shot (`_turn`), so that a camera that goes
+  round a thing sees its lit and its shaded side.
+- They are there so that the scene is lit: what shuts one of them out of most of what the camera sees, a sky painted on a
+  ball, the walls and the ceiling of a room, throws none of its shadow (`_shuts_out`).
+
+All of it follows from the scene alone, as its author wrote it."""
+
+from __future__ import annotations
+
+import contextlib
+import math
+from dataclasses import dataclass
+
+import numpy as np
+
+from palladion.core import nodes as N
+from palladion.core.lighting import KEY, _facing, _grid, _in_picture, _Start, _Unknown, lit_node
+from palladion.core.tables import Copies
+from palladion.expr import Expr, Op
+from palladion.ir import schema_fb as fb
+
+
+@dataclass(frozen=True)
+class Far:
+    """One far lamp: `round` degrees to the right of the camera's middle place (negative: to its left, 180: opposite), `up`
+    degrees above the ground, or with `of_camera` above where the camera stands; the `lux` it gives what faces it; its
+    colour in linear light; how `wide` it looks, in radians; whether it casts shadows."""
+
+    name: str
+    round: float
+    up: float
+    lux: float
+    color: tuple[float, float, float]
+    wide: float
+    casts: bool = True
+    of_camera: bool = False
+
+
+@dataclass(frozen=True)
+class Set:
+    """`least`: lux and colour of what comes from all round and only what is near darkens, so that an underside is no hole.
+    `sent`: whether the scene's surfaces send on what the lamps give them. `sky`: a sky's lux, its colours overhead, at the
+    horizon and of the ground."""
+
+    lamps: tuple[Far, ...]
+    least: tuple[float, tuple[float, float, float]] | None = None
+    sent: bool = True
+    sky: tuple[float, tuple, tuple, tuple] | None = None
+
+
+SETS = {
+    # Even and quiet: the main lamp high behind the subject, to the camera's left, a blue edge from its right and a soft one
+    # beside it.
+    "clean": Set((Far("key", -141, 57, 4.0, (1.0, .94, .86), .61),
+                  Far("rim", 110, 20, 1.7, (.50, .70, 1.0), .42, casts=False),
+                  Far("fill", 15, -8, 1.0, (.70, .78, 1.0), .46, casts=False, of_camera=True)),
+                 least=(.2, (.92, .95, 1.0)), sent=False),
+    # One strong warm lamp from the side, which shows form, and an edge from behind.
+    "day": Set((Far("key", -65, 30, 9.0, (1.0, .88, .72), .3),
+                Far("rim", 140, 22, 2.2, (.55, .72, 1.0), .05)),
+               least=(.4, (.80, .87, 1.0)), sent=False),
+    "evening": Set((Far("key", -50, 18, 9.0, (1.0, .62, .33), .02),
+                    Far("rim", 150, 22, 1.4, (.50, .60, 1.0), .05)),
+                   sky=(.7, (.36, .52, .95), (.85, .62, .60), (.28, .22, .20))),
+    "backlit": Set((Far("key", 160, 24, 11.0, (1.0, .80, .58), .05),
+                    Far("front", -60, 24, 1.8, (.82, .90, 1.0), .3, casts=False)),
+                   least=(.45, (.90, .94, 1.0)), sent=False),
+    "night": Set((Far("key", -150, 30, 2.6, (.50, .68, 1.0), .03),
+                  Far("lamp", 70, 14, .9, (1.0, .62, .30), .2)),
+                 least=(.1, (.50, .65, 1.0)), sent=False),
+}
+# The set of a scene that states no lamp.
+DEFAULT = "clean"
+
+STEP = math.radians(15)  # a shot whose camera moves turns the lamps by whole steps, so that a small change of a move turns none
+FIRST = .1  # how much more the first view counts than its share of the shot: it decides where the rest is as good as even
+LOOKS = 32  # instants that a shot is looked at
+
+
+def lamps(order: list[tuple[N.Node, int]], what: Set, frames=None, sky: bool = False) -> list[N.Light]:
+    """The lights of `what` for the scene whose nodes `order` holds. `frames()` gives where the intervals of its timeline
+    lie, and its length, in seconds. `sky`: the scene states what comes from all round it, and the set adds none."""
+    lit = lit_node(order)
+    if lit is None:
+        return []
+    views = _views(order, frames)
+    turn, height = _turn(views)
+    out = []
+    for far in what.lamps:
+        around = turn + math.radians(far.round)
+        above = min(math.radians(far.up) + (height if far.of_camera else 0.0), math.pi / 2)
+        way = np.array([math.cos(above) * math.cos(around), math.cos(above) * math.sin(around), math.sin(above)])
+        lamp = N.Light(kind="directional", angular_size=far.wide, casts_shadows=far.casts, key=KEY + far.name)
+        lamp.rotation, lamp.color, lamp.illuminance = _facing(way), far.color, far.lux
+        lamp.casts_not = _shuts_out(order, views, way) if far.casts else ()
+        out.append(lamp)
+    if what.sky is not None and not sky:
+        lux, over, horizon, ground = what.sky
+        lamp = N.Light(kind="sky", color=over, horizon=horizon, ground=ground, casts_shadows=True, key=KEY + "sky")
+        lamp.illuminance = lux
+        out.append(lamp)
+    if what.least is not None and not sky:
+        lamp = N.Light(kind="fill", key=KEY + "round")
+        lamp.illuminance, lamp.color = what.least
+        out.append(lamp)
+    if what.sent and what.sky is None and not sky:
+        out.append(N.Light(kind="fill", key=KEY + "sent"))
+    for lamp in out:
+        lamp.site = lit.site  # a report on one names the surface it is there for
+    return out
+
+
+# -- where the camera is ------------------------------------------------------------------------------------------------
+
+
+class _Then(_Start):
+    """The value of an expression at the time `t` of the film: a property is what its clips make of it there."""
+
+    def __init__(self, t: float, frames, params: tuple = (), depth: int = 0) -> None:
+        super().__init__()
+        self.t, self.frames, self.params, self.depth = t, frames, params, depth
+        self.moves = False  # whether something met follows the time
+
+    def at(self, t: float, params: tuple = ()) -> _Then:
+        if self.depth > 40:
+            raise _Unknown
+        then = self if t == self.t and not params and not self.params else _Then(t, self.frames, params, self.depth + 1)
+        if then is not self:
+            then.reading = set(self.reading) if t == self.t else set()
+        return then
+
+    def value(self, e, frame) -> np.float64:
+        if e.op == Op.Time:
+            self.moves = True
+            return np.float64(self.t)
+        if e.op == Op.Param and e.index < len(self.params):
+            return np.float64(self.params[e.index])
+        if e.op == Op.Read and e.owner.captured:
+            raise _Unknown  # what a clip took down as it began: `_clip` has it read there
+        return super().value(e, frame)
+
+    def component(self, node, prop: int, k: int) -> np.float64:
+        clips = [c for c in node._clips if c.prop.pid == prop]
+        if not clips:
+            return super().component(node, prop, k)
+        self.moves = True
+        got, more = self._held(node, prop, k, [c for c in clips if not c.additive], None), 0.0
+        for c in clips:
+            if c.additive:
+                start, end = self._span(c)
+                if prop == N.P.Rotation:
+                    raise _Unknown
+                if self.t >= start and not (c.release and self.t >= end):
+                    more += self._clip(node, prop, k, c, clips, min(self.t, end))
+        return np.float64(got + more)
+
+    def _span(self, c) -> tuple[float, float]:
+        try:
+            return self.frames()[0][id(c.interval)]
+        except KeyError:
+            raise _Unknown from None
+
+    def _held(self, node, prop: int, k: int, clips: list, before) -> float:
+        """What the clips of a property give at this time: the one that runs, else the last that ended and holds; of those that
+        start earlier than `before`, a clip."""
+        last = None
+        for c in clips:
+            start, end = self._span(c)
+            if c is before or start > self.t or (c.release and self.t >= end) or (before is not None and start >= self._span(before)[0]):
+                continue
+            if last is None or (start, end) >= last[0]:
+                last = (start, end), c
+        if last is None:
+            return float(super().component(node, prop, k))
+        return self._clip(node, prop, k, last[1], clips, min(self.t, last[0][1]))
+
+    def _clip(self, node, prop: int, k: int, c, clips: list, t: float) -> float:
+        start, end = self._span(c)
+        progress = 1.0 if end <= start else (t - start) / (end - start)
+
+        def read(values, then) -> float:
+            if isinstance(values, N.FromCurrent):
+                return then._held(node, prop, k, [x for x in clips if not x.additive], c)
+            return float(then.at_start(values[k])) if isinstance(values[k], Expr) else float(values[k])
+
+        if c.kind == "tween":
+            shaped = progress if c.rate is None else float(self.at(t, (progress,)).at_start(c.rate))
+            if prop == N.P.Rotation:
+                raise _Unknown
+            a, b = read(c.start, self.at(start)), read(c.end, self.at(t))
+            return a + (b - a) * shaped
+        if c.kind == "expr":
+            return read(c.expr, self.at(t, (t - start,)))
+        if c.kind == "progress":
+            n = c.prop.components
+            now = self.at(start)
+            current = tuple(now._held(node, prop, j, [x for x in clips if not x.additive], c) for j in range(n))
+            return read(c.expr, self.at(t, (progress, *current, t - start)))
+        if c.kind == "spring":  # where it goes
+            return read(c.end, self.at(t))
+        raise _Unknown
+
+
+def _camera_path(order) -> list[N.Node]:
+    """The first camera and the groups over it, from the outermost."""
+    at, path = next((i for i, (n, _) in enumerate(order) if isinstance(n, N.Camera)), -1), []
+    while at >= 0:
+        node, at = order[at]
+        path.append(node)
+    return path[::-1]
+
+
+def _views(order, frames) -> list[tuple[np.ndarray, np.ndarray | None, float, bool]]:
+    """How the first camera stands at instants spread evenly over the shot, its start first: its turn, its place where that is
+    known, half of its picture's height and whether that is wide by itself (a parallel view); without those that the authored
+    values do not give."""
+    path = _camera_path(order)
+    if not path:
+        return []
+    out, times = [], [0.0]
+    for t in times:
+        then = _Then(t, frames)
+        turn, whole = np.eye(3), np.eye(4)
+        try:
+            for node in path:
+                turn = turn @ then.linear(node)
+        except (_Unknown, RecursionError, TypeError, KeyError):
+            turn = np.full((3, 3), np.nan)
+        try:
+            for node in path:
+                whole = whole @ then.placed(node)
+            wide = path[-1].projection == fb.Projection.Orthographic
+            half = float(then.component(path[-1], N.P.OrthoHeight, 0)) / 2 if wide else math.tan(float(then.component(path[-1], N.P.VerticalFov, 0)) / 2)
+        except (_Unknown, RecursionError, TypeError, KeyError):
+            whole, half, wide = None, 0.0, False
+        if t == 0 and then.moves:
+            with contextlib.suppress(_Unknown):
+                times += [frames()[1] * k / LOOKS for k in range(1, LOOKS)]  # met by this very loop
+        if np.isfinite(turn).all():
+            out.append((turn, whole if whole is not None and np.isfinite(whole).all() else None, half, wide))
+    return out
+
+
+def _side(turn: np.ndarray) -> tuple[float, float]:
+    """Where a camera stands, seen from what it looks at: the angle round the vertical, from +X towards +Y, and the one above
+    the ground. One that looks straight up or down stands where the bottom of its picture is."""
+    with np.errstate(all="ignore"):
+        up, back = (turn[:, k] / np.sqrt(turn[:, k] @ turn[:, k]) for k in (1, 2))
+    if not np.isfinite([up, back]).all():
+        up, back = np.eye(3)[1:]
+    x, y, z = back
+    height = math.atan2(z, math.hypot(x, y))
+    if math.hypot(x, y) < .2:
+        x, y = -up[:2] if z > 0 else up[:2]
+    return math.atan2(y, x), height
+
+
+def _turn(views: list) -> tuple[float, float]:
+    """The middle of the camera's places over the shot, round the vertical and above the ground: the mean of the ways to it,
+    each for as long as it stands there, the first counting a little more. So a cut to the other side for a moment turns
+    little, and a full turn, which has no middle, leaves the first view's. By whole steps from that."""
+    if not views:
+        return _side(np.eye(3))
+    sides = [_side(turn) for turn, *_ in views]
+    first = sides[0][0]
+    x = FIRST + sum(math.cos(a - first) for a, _ in sides) / len(sides)
+    y = sum(math.sin(a - first) for a, _ in sides) / len(sides)
+    off = math.atan2(y, x) if math.hypot(x, y) > 1e-9 else 0.0
+    return first + STEP * round(off / STEP), sum(h for _, h in sides) / len(sides)
+
+
+# -- what may not shut a lamp out ---------------------------------------------------------------------------------------
+
+OPEN = .5  # how much of what the camera sees each lamp that casts shadows reaches at the least
+SHUTS = .2  # and how much of it a thing keeps a lamp from, alone, before its shadow may go for that
+ACROSS, DOWN, MOST = 32, 18, 600  # parts of the picture that are asked, and places in all
+
+
+def _shuts_out(order, views: list, way: np.ndarray) -> tuple[N.Node, ...]:
+    """The surfaces that throw no shadow of the lamp from `way`: while it reaches less than half of what the camera sees, the
+    one that keeps it from the most, as long as that is a good part. So a sky on a ball, a room's wall or its ceiling lets it
+    in, and a tree, a crowd or a parasol keeps its shadow. As the scene starts, from where the camera first, midway and last
+    stands."""
+    things = _things(order)
+    if not things:
+        return ()
+    eyes = [v for v in (views[0], views[len(views) // 2], views[-1]) if v[1] is not None] if views else []
+    points, whose = _seen_places(things, eyes)
+    if not len(points):
+        return ()
+    x = np.cross(way, (0.0, 0.0, 1.0) if abs(way[2]) < .9 else (1.0, 0.0, 0.0))
+    x /= np.sqrt(x @ x)
+    frame = np.stack([x, np.cross(way, x), way])  # across the light, and towards the lamp
+    at = points @ frame.T
+    shut = {}
+    for k, (node, corners, sides) in enumerate(things):
+        if node.casts_shadows and (held := _behind(at, corners @ frame.T, sides) & (whose != k)).mean() >= SHUTS:
+            shut[k] = held
+    gone = []
+    while shut and np.any(list(shut.values()), axis=0).mean() > 1 - OPEN:
+        k = max(shut, key=lambda k: shut[k].mean())
+        del shut[k]
+        gone.append(things[k][0])
+    return tuple(gone)
+
+
+def _things(order) -> list[tuple[N.Surface, np.ndarray, np.ndarray]]:
+    """The surfaces that light falls on as the scene starts, each with its corners in the world and its triangles; without
+    those that the authored values do not place, and what is copied."""
+    start, places, domains, copied, out = _Start(), [], [], [], []
+    for n, parent in order:
+        domains.append(n.domain or (domains[parent] if parent >= 0 else 0))
+        copied.append(isinstance(n, Copies) or (parent >= 0 and copied[parent]))
+        try:
+            place = start.placed(n) if parent < 0 else places[parent] @ start.placed(n)
+        except (_Unknown, RecursionError, TypeError):
+            place = None
+        places.append(place)
+        if place is None or copied[-1] or not isinstance(n, N.Surface) or domains[-1] == fb.RadiometricDomain.DisplayReferred:
+            continue
+        try:
+            corners, sides = (n.mesh[0].reshape(-1, 3), n.mesh[1].reshape(-1, 3)) if n.mesh is not None else _grid(n, 16)
+        except (_Unknown, RecursionError):
+            continue
+        with np.errstate(all="ignore"):
+            out.append((n, corners @ place[:3, :3].T + place[:3, 3], np.asarray(sides, np.int64)))
+    return out
+
+
+def _seen_places(things: list, eyes: list) -> tuple[np.ndarray, np.ndarray]:
+    """The nearest place in each part of the picture from each of `eyes`, and which of `things` it is on; where nothing is
+    seen, or no eye is known, places on all of them."""
+    middles = [corners[sides[::len(sides) // 20000 + 1]].mean(axis=1) for _, corners, sides in things]
+    at = np.concatenate(middles)
+    whose = np.repeat(np.arange(len(things)), [len(m) for m in middles])
+    good = np.isfinite(at).all(axis=1)
+    at, whose = at[good], whose[good]
+    picked = []
+    for _, place, half, wide in eyes:
+        back = np.linalg.pinv(place)
+        own = at @ back[:3, :3].T + back[:3, 3]
+        inside = np.flatnonzero(_in_picture(own, half, wide))
+        if not len(inside):
+            continue
+        own = own[inside]
+        tall = np.full(len(own), half) if wide else -own[:, 2] * half
+        cell = (np.clip((own[:, 0] / (tall * 16 / 9) + 1) / 2 * ACROSS, 0, ACROSS - 1).astype(int)
+                + ACROSS * np.clip((own[:, 1] / tall + 1) / 2 * DOWN, 0, DOWN - 1).astype(int))
+        by = np.lexsort((-own[:, 2], cell))
+        first = np.r_[True, np.diff(cell[by]) > 0]
+        picked.append(inside[by[first]])
+    chosen = np.concatenate(picked) if picked else np.arange(len(at))
+    chosen = chosen[np.linspace(0, len(chosen) - 1, min(len(chosen), MOST)).astype(int)] if len(chosen) else chosen
+    return at[chosen], whose[chosen]
+
+
+def _behind(at: np.ndarray, corners: np.ndarray, sides: np.ndarray) -> np.ndarray:
+    """Of points, whether a triangle lies between each and the lamp; all as seen along the light: across, across, towards it."""
+    out = np.zeros(len(at), bool)
+    low, high = corners[:, :2].min(axis=0, initial=math.inf), corners[:, :2].max(axis=0, initial=-math.inf)
+    near = np.flatnonzero(((at[:, :2] >= low) & (at[:, :2] <= high)).all(axis=1) & (at[:, 2] < corners[:, 2].max(initial=-math.inf)))
+    if len(near) < SHUTS * len(at):
+        return out
+    # The triangles in whose box, on a grid, some point lies: from sums over the grid.
+    cells, size = 64, np.maximum(high - low, 1e-300)
+
+    def cell(p):
+        return np.clip((p - low) / size * cells, 0, cells - 1).astype(int)
+
+    count = np.zeros((cells + 1, cells + 1), int)
+    np.add.at(count, tuple((cell(at[near, :2]) + 1).T), 1)
+    count = count.cumsum(axis=0).cumsum(axis=1)
+    a, b, c = (corners[sides[:, k]] for k in range(3))
+    first, last = cell(np.minimum(np.minimum(a, b), c)[:, :2]), cell(np.maximum(np.maximum(a, b), c)[:, :2]) + 1
+    some = np.flatnonzero(count[last[:, 0], last[:, 1]] - count[first[:, 0], last[:, 1]] - count[last[:, 0], first[:, 1]] + count[first[:, 0], first[:, 1]])
+    a, b, c = a[some], b[some], c[some]
+    slack = 1e-4 * float(np.sqrt((size * size).sum()))
+    with np.errstate(all="ignore"):
+        area = (b[:, 0] - a[:, 0]) * (c[:, 1] - a[:, 1]) - (b[:, 1] - a[:, 1]) * (c[:, 0] - a[:, 0])
+        for k in near:
+            x, y, z = at[k]
+            u = ((b[:, 0] - x) * (c[:, 1] - y) - (b[:, 1] - y) * (c[:, 0] - x)) / area
+            v = ((c[:, 0] - x) * (a[:, 1] - y) - (c[:, 1] - y) * (a[:, 0] - x)) / area
+            w = 1 - u - v
+            out[k] = np.any((u >= 0) & (v >= 0) & (w >= 0) & (u * a[:, 2] + v * b[:, 2] + w * c[:, 2] > z + slack))
+    return out

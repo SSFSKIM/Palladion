@@ -437,8 +437,24 @@ class Scene:
         camera = None if self.default_camera is None else self.default_camera(order)
         if camera is not None:
             order.append((camera, 0))
-        lamps = lighting.default_lamps(order, self.fill_light) if self.default_lights else []
+        lamps = lighting.default_lamps(order, self.fill_light, self._when()) if self.default_lights else []
         return lamps if camera is None else [camera, *lamps]
+
+    def _when(self) -> Callable:
+        """A function that gives where each interval of the timeline lies, by its id, and how long the scene is, in seconds:
+        worked out at the first call."""
+        @functools.cache
+        def when() -> tuple[dict, float]:
+            from palladion.timeline.solve import SolverMissing, solved_frames
+
+            from .reach import interval_frames
+            try:
+                spans, end = interval_frames(self, lambda: solved_frames(self.timing_wire()))
+            except (DiagnosticError, SolverMissing) as e:  # which the build says
+                raise lighting._Unknown from e
+            rate = float(self.frame_rate)
+            return {k: (a / rate, b / rate) for k, (a, b) in spans.items()}, end / rate
+        return when
 
     def _fill_reads(self, lamp: N.Light) -> tuple | None:
         """What `lamp` reads of the scene's surfaces (`lighting.surfaces`) where it is an automatic fill: as settled."""
@@ -1267,6 +1283,8 @@ class _Emitter:
                 raise SceneInvalid(self._absent("what a lamp stands in", n.stands_in), n.site)
             lights = self.things(n, "what a lamp lights", n.only, n.exclude) if n.only or n.exclude else None
             casts = self.things(n, "what throws a lamp's shadows", n.casters, None) if n.casters is not None else None
+            if here := [m for m in n.casts_not if id(m) in self.node_index]:  # a frame's wire holds what the frame needs
+                casts = self.things(n, "what throws no shadow of a lamp's", None, here)
             fb.LightStart(b)
             fb.LightAddKind(b, n.light_kind)
             # Each only where it is stated: the builder stores defaults, and a wire holds what its scene says.
