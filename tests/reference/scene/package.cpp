@@ -426,7 +426,7 @@ void sent_on(World& world, const ir::Container& package, const eval::SceneEvalua
   Vec even;
   if (daylight)
     for (const Lamp& l : world.lamps)
-      if (l.kind == Lamp::Kind::Sun) even += Vec{0.82, 1.003, 1.28} * (luminance(l.color) * l.lux * scale / (8 * kPi));
+      if (l.kind == Lamp::Kind::Sun) even += Vec{0.70, 1.036, 1.53} * (luminance(l.color) * l.lux * scale / (8 * kPi));
   std::string error;
   const auto sent = eval::held_sent_light(package, error);
   if (!error.empty()) throw std::runtime_error(error);

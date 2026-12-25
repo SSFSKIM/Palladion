@@ -38,7 +38,7 @@ sun.rotation = facing((-0.80, 0.22, 0.52))
 sun.color, sun.illuminance = (1.0, 0.76, 0.50), 7.8
 fill = Light(kind="fill", key="fill")  # what the island and the table send back: its colour and strength follow from theirs and the sun's
 eye = view.camera()
-eye.exposure = -0.643
+eye.exposure = 0.0
 
 # ---------------------------------------------------------------- materials, and the creases of what is made of them
 PAINT = {name: dict(colour=c, roughness=r) for name, c, r in (

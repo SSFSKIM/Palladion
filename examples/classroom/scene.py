@@ -60,7 +60,7 @@ p = time() / LENGTH
 u = 0.36 * p * p * (3 - 2 * p)
 v = 1 - u
 eye = Camera(key="camera")
-eye.exposure = -0.643
+eye.exposure = -0.29
 eye.vertical_fov = 2 * math.atan(math.tan(math.radians(30)) * 9 / 16)
 eye.translation = (-0.18 - 1.02 * v**5, -4.8 + 9.65 * u, 0.77 + 0.40 * u + 3 * u * v**3)
 turn, tilt = math.radians(-5) / 2, (math.pi / 2 - math.radians(11) * u) / 2  # looks up the aisle, a little down

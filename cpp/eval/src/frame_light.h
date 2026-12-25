@@ -33,7 +33,7 @@ inline constexpr std::array<double, 3> kDaylightColor{.70, 1.036, 1.53};
 
 // SPIKE: from hardly any colour (0) to the study's (1).
 inline double daylight_spike(std::size_t k) {
-  static const double share = [] { const char* v = std::getenv("PLD_TINT"); return v ? std::atof(v) : .5; }();
+  static const double share = [] { const char* v = std::getenv("PLD_TINT"); return v ? std::atof(v) : 1; }();
   constexpr std::array<double, 3> grey{.94, .97, 1.03};
   return grey[k] + (kDaylightColor[k] - grey[k]) * share;
 }
