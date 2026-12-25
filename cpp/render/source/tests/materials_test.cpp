@@ -18,6 +18,7 @@
 #include "palladion/render/source/setup.h"
 #include "palladion/scene/frame_program.h"
 #include "scene_build.h"
+#include "table_build.h"
 
 namespace palladion::render::source::test {
 namespace {
@@ -117,6 +118,17 @@ struct Upright : IPaintedSurface {
         return shown(!inside ? float3(0.0, 0.0, 1.0) : abs(at.sample(p.ramp, p.s).x - uv.y) < 0.05 ? float3(0.0, 1.0, 0.0) : float3(1.0, 0.0, 0.0));
     }
 };
+// Tells whether the colour and the value of its mesh's vertices are the ones that `card_mesh` gives them.
+struct Vertices : ISurfaceMaterial {
+    struct Params { float3 base; };
+    static const uint reads = kReadsColor | kReadsValue;
+    static Material eval(Params p, MaterialPoint at) {
+        const float2 uv = at.own.xy / 4.0 + 0.5;
+        // A colour is of 8 bits, linear between the corners.
+        const bool good = all(abs(at.color - float4(uv, 0.5, 1.0)) < 6e-3) && abs(at.value - (3.0 * at.own.x - at.own.y)) < 0.02;
+        return good ? metalRough(p.base, 0.0, 0.6) : metalRough(float3(1.0, 0.0, 1.0), 0.0, 1.0).emitting(20.0);
+    }
+};
 struct Paper : IDataTexel {
     struct Params { float cells; };
     typealias Texel = float;
@@ -146,6 +158,11 @@ std::vector<std::uint8_t> card_mesh() {
   // Two triangles that meet at an edge and lean from each other, of one side each.
   m.positions = {-2, -2, 0, 2, -2, 0.4, 2, 2, 0, -2, 2, 0.4};
   m.indices = {0, 1, 2, 0, 2, 3};
+  for (int k = 0; k < 4; ++k) {
+    const double x = m.positions[3 * k], y = m.positions[3 * k + 1];
+    for (const double c : {x / 4 + .5, y / 4 + .5, .5, 1.}) m.colors.push_back(float(c));
+    m.values.push_back(float(3 * x - y));
+  }
   for (int k = 0; k < 4; ++k) m.uvs.push_back((m.positions[3 * k] + 2) / 4), m.uvs.push_back((m.positions[3 * k + 1] + 2) / 4);
   flatbuffers::FlatBufferBuilder b;
   b.ForceDefaults(true);
@@ -217,7 +234,9 @@ class Materials : public ::testing::Test {
 
   /// The frames that `ask` says, 8 bits a channel, or why there are none.
   static void draw(const Ask& ask, Pictures& out, std::string* refused = nullptr) {
-    const auto scene = built(ask);
+    draw(built(ask), ask, out, refused);
+  }
+  static void draw(const std::shared_ptr<const scene::OpenedScene>& scene, const Ask& ask, Pictures& out, std::string* refused = nullptr) {
     ASSERT_TRUE(scene);
     const auto workers = std::make_shared<SceneWorkers>(scene);
     Parts parts;
@@ -421,6 +440,154 @@ TEST_F(Materials, AnAnswerOfLightIsLight) {
   ASSERT_NO_FATAL_FAILURE(draw({.more = kPaint("Glows", light, +none, -1.0)}, brighter));
   expect_alike(glows, shines);
   EXPECT_GT(apart(glows.at(0), brighter.at(0)).second, 1000u);
+}
+
+// ---- Copies for the rows of a table, each with its own numbers of its row ---------------------------------------------------
+
+/// Twelve bent cards, turned, small and coloured as their rows say, over a floor; copies, or a node each with a shader of
+/// its own. `told`: of the material that holds every part of its point against those numbers, or of one of constants.
+struct Swarm : eval::test::Rows {
+  static constexpr U kRows = 12;
+  bool copies = true, told = false, moves = false;
+  static double angle(U k) { return 0.5 * k; }
+  static double size(U k) { return 0.2 + 0.01 * k; }
+  static std::vector<double> at(U k) { return {-3.3 + 1.32 * (k % 6), k < 6 ? 0.8 : -0.8, 0.05 * k}; }
+  static std::vector<double> base_of(U k) { return {root10(200 + 60 * k), root10(500), root10(900 - 50 * k)}; }
+  static double rough(U k) { return (100. + 10 * k) / 255; }
+
+  std::uint32_t card(U parent) {
+    const U n = mesh(parent);
+    resources.back() = card_mesh();
+    pkg->composition->nodes[n]->kind.AsSurface()->double_sided = true;
+    return n;
+  }
+  /// The value of each field, by the row's columns or by the numbers of row `k`.
+  U material(const std::function<schema::ValueUnion(int column, U width)>& of) {
+    const U shader = this->shader(At::SurfaceMaterial, told ? "Told" : "Same", kLook);
+    const auto give = [&](const char* field, int column, U width) {
+      const U v = shader_value(shader, field, std::vector<double>(width, 0));
+      pkg->composition->nodes[v]->properties.clear();
+      base(v, P::ShaderElement, of(column, width));
+    };
+    give("base", 0, 3), give("rough", 1, 1);
+    shader_value(shader, "metal", {0});
+    if (!told) return shader;
+    give("turn", 2, 2), give("size", 3, 1), give("at", 4, 3);
+    shader_value(shader, "eye", {kCamera});
+    shader_value(shader, "formula", {0});
+    return shader;
+  }
+  static std::vector<double> number(int column, U k) {
+    switch (column) {
+      case 0: return base_of(k);
+      case 1: return {rough(k)};
+      case 2: return {std::cos(angle(k)), std::sin(angle(k))};
+      case 3: return {size(k)};
+      default: return at(k);
+    }
+  }
+  std::shared_ptr<const scene::OpenedScene> open(U of_frames) {
+    const U span = frames(std::max(of_frames, 2u));
+    t().root = span;
+    base(camera(), P::Translation, constant({0, 0, kCamera}));
+    base(light(), P::Rotation, constant({std::sin(0.3), 0.1, 0, std::cos(0.3)}));
+    const auto u = b.param(0), v = b.param(1);
+    base(surface(0, u * 14.0 - 7.0, v * 9.0 - 5.0, b.constant(-1.5), 2), P::BaseColor, constant({0.4, 0.4, 0.45}));
+    const auto drift = [&](U n) { if (moves) tween(n, P::Translation, span, constant({0, 0, 0}), constant({0.7, 0.2, 0})); };
+    if (copies) {
+      const U rows = table(kRows);
+      constexpr std::array<std::uint8_t, 5> widths{3, 1, 2, 1, 3};
+      for (int c = 0; c < 5; ++c) {
+        std::vector<float> all;
+        for (U k = 0; k < kRows; ++k)
+          for (const double x : number(c, k)) all.push_back(float(x));
+        constants(rows, "c" + std::to_string(c), c == 0 ? Kind::Light : Kind::Number, widths[std::size_t(c)], all);
+      }
+      std::vector<float> turns;
+      for (U k = 0; k < kRows; ++k)
+        for (const double x : {0., 0., std::sin(angle(k) / 2), std::cos(angle(k) / 2)}) turns.push_back(float(x));
+      constants(rows, "turning", Kind::Turn, 4, turns);
+      std::vector<double> places;
+      for (U k = 0; k < kRows; ++k) std::ranges::copy(at(k), std::back_inserter(places));
+      column(rows, "place", Kind::Place, 3, schema::ColumnSource::Constant).data = std::make_unique<schema::ResourceRef>(ref(eval::test::numbers({}, places)));
+      schema::CopiesT c;
+      c.table = rows, c.place = 6, c.turn = 5, c.size = 3;
+      schema::NodeKindUnion kind;
+      kind.Set(std::move(c));
+      const U n = add(std::move(kind), 0, "Copies");
+      drift(n);
+      const U shader = material([&](int column, U width) {
+        std::vector<U> out;
+        for (U x = 0; x < width; ++x) out.push_back(b.column(reads(rows, U(column), x)).id);
+        while (out.size() < 4) out.push_back(b.constant(0).id);
+        return eval::test::expr(out);
+      });
+      pkg->composition->nodes[card(n)]->kind.AsSurface()->shader = shader;
+    } else {
+      const U all = group();
+      drift(all);
+      for (U k = 0; k < kRows; ++k) {
+        const U shader = material([&](int column, U) {
+          auto v = number(column, k);
+          v.resize(4, 0);
+          return constant(v);
+        });
+        const U n = card(all);
+        pkg->composition->nodes[n]->kind.AsSurface()->shader = shader;
+        base(n, P::Translation, constant(at(k))), base(n, P::Scale, constant({size(k), size(k), size(k)}));
+        base(n, P::Rotation, constant({0, 0, std::sin(angle(k) / 2), std::cos(angle(k) / 2)}));
+      }
+    }
+    ir::Diagnostics d;
+    std::shared_ptr<const scene::OpenedScene> out;
+    if (auto package = daemon::jobs::build_package(wire(), d)) out = scene::OpenedScene::open(std::move(package->file), d);
+    EXPECT_TRUE(out) << eval::test::messages(d);
+    return out;
+  }
+};
+/// Places are rounded apart: a few pixels of an edge, never a side.
+void expect_near(const Pictures& a, const Pictures& b) {
+  ASSERT_EQ(a.size(), b.size());
+  for (std::size_t k = 0; k < a.size(); ++k) {
+    const auto [most, many] = apart(a[k], b[k]);
+    EXPECT_LT(many, a[k].size() / 500) << "frame " << k << ": by up to " << most;
+  }
+}
+
+TEST_F(Materials, ACopyWearsTheMaterialWithItsRowsNumbers) {
+  for (const bool told : {false, true})
+    for (const bool moves : {false, true}) {
+      const Ask ask{.steps = moves ? 4u : 1u, .frames = moves ? 2u : 1u};
+      Pictures copies, nodes;
+      Swarm of_rows, of_nodes;
+      of_rows.told = of_nodes.told = told, of_rows.moves = of_nodes.moves = moves, of_nodes.copies = false;
+      if (told && moves) continue;  // its numbers say where each stands at rest
+      ASSERT_NO_FATAL_FAILURE(draw(of_rows.open(ask.frames), ask, copies));
+      ASSERT_NO_FATAL_FAILURE(draw(of_nodes.open(ask.frames), ask, nodes));
+      expect_near(copies, nodes);
+      EXPECT_GT(*std::ranges::max_element(copies.at(0)) - *std::ranges::min_element(copies.at(0)), 100);
+      if (told) {  // no bright one
+        Swarm plain;
+        Pictures same;
+        ASSERT_NO_FATAL_FAILURE(draw(plain.open(1), ask, same));
+        expect_near(copies, same);
+      }
+    }
+}
+
+TEST_F(Materials, AMaterialIsToldTheColourAndTheValueOfItsVertices) {
+  const auto dress = [](const std::string& type) {
+    return [=](eval::test::Package& s, U, U card) {
+      const U shader = s.shader(At::SurfaceMaterial, type, kLook);
+      s.shader_value(shader, "base", {0.2, 0.5, 0.3});
+      if (type == "Same") s.shader_value(shader, "metal", {0}), s.shader_value(shader, "rough", {0.6});
+      s.pkg->composition->nodes[card]->kind.AsSurface()->shader = shader;
+    };
+  };
+  Pictures told, same;
+  ASSERT_NO_FATAL_FAILURE(draw({.more = dress("Vertices")}, told));
+  ASSERT_NO_FATAL_FAILURE(draw({.more = dress("Same")}, same));
+  expect_alike(told, same);
 }
 
 TEST_F(Materials, ASurfaceThatLetsLightThroughIsRefusedByName) {
