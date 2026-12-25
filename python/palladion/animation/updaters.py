@@ -1034,7 +1034,7 @@ def _logged_class(cls):
 
 
         def __getattribute__(self, name):
-            val = object.__getattribute__(self, name)
+            val = cls.__getattribute__(self, name)
             if name == "node" and not _internal(sys._getframe(1).f_code.co_filename):
                 # the node behind a view is the engine's, read as it stands at the compile wherever the author's
                 # code takes it (clause 4): palladion's own code reads it unwatched

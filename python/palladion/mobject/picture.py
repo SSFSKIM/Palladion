@@ -38,6 +38,9 @@ def _decoded(given) -> np.ndarray:
 
 def _pixels(given) -> np.ndarray:
     """An array of pixels as RGBA bytes: grey, RGB or RGBA; numbers of a float array run from 0 to 1."""
+    from palladion.shader.effects import refuse_as_colour
+
+    refuse_as_colour(given, "picture")
     a = np.asarray(given)
     if a.ndim == 2:
         a = a[:, :, None]
