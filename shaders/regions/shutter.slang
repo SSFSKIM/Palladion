@@ -587,12 +587,13 @@ Source sourceOf(ViewRef r, float2 at, Over over, Layer layer, float near, bool s
     return from;
 }
 // One read for the whole pixel, and the least and the most light of the texel that the place lies in and those beside it:
-// where a texel has light of two surfaces, one of those shows either.
-void readAt<let layered : bool>(Source from, float2 at, out float4 c, out float3 d, out float3 low, out float3 high) {
+// where a texel has light of two surfaces, one of those shows either. `shows`: whether what is display-referred differs among them.
+void readAt<let layered : bool>(Source from, float2 at, out float4 c, out float3 d, out float3 low, out float3 high, out bool shows) {
     static const bool both = layered || kTwoLights;
     const Cubic q = cubicAt(at);
     Read all = reading();
     low = float3(1e30), high = float3(-1e30);
+    float3 dark = low, bright = high;
     for (uint j = 0; j < 16u; ++j) {
         float4 a;
         float3 b;
@@ -601,8 +602,10 @@ void readAt<let layered : bool>(Source from, float2 at, out float4 c, out float3
         if (any(abs(float2(q.at + int2(j & 3u, j >> 2u)) + 0.5 - at) >= 1.5)) continue;
         const float3 light = both ? b : a.xyz;
         low = min(low, light), high = max(high, light);
+        if (both) dark = min(dark, a.xyz), bright = max(bright, a.xyz);
     }
     close<both>(all, c, d);
+    shows = both && any(bright - dark > 0.02);
 }
 // The nearest of what goes past the point `own` of the picture `gone` intervals from the view's instant: its place in the
 // view, else `fallback`. A pixel's middle finds one thing, and beside something thin its places see others.
@@ -642,14 +645,18 @@ bool passed<let both : bool>(ViewRef r, float2 middle, float2 at, Moment moment,
     }
     return false;
 }
+static const float kFarWay = 1.5;  // px
 // An instant's light at a pixel, whose `middle` sees the view at `at`. Where the texels about that are nearly alike and
 // nothing else goes past, one read is all four places'. At an edge that shows, each place has the samples along its own way
 // during the instant: a sample is of one surface, where a texel's mean or a read between texels has light that no surface has.
 void expose<let layered : bool>(Source from, float2 middle, float2 at, Moment moment, inout Exposure sum) {
     float4 c;
     float3 d, low, high;
-    readAt<layered>(from, at, c, d, low, high);
-    bool places = from.samples && bends(low, high);
+    bool shows;
+    readAt<layered>(from, at, c, d, low, high, shows);
+    // What is display-referred is averaged alike either way. But where it goes farther than a read reaches, one read a moment
+    // leaves a comb of whatever is thin.
+    bool places = from.samples && (bends(low, high) || (shows && dot(moment.way, moment.way) > kFarWay * kFarWay));
     if (from.samples && !places && moment.n != 0u) {
         float4 seen;
         float3 seenS;

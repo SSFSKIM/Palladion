@@ -104,7 +104,8 @@ void partsOf(Found found, uint v, CardPlaces places, out CardParts to) {
         float4 c;
         float3 d;
         float3 least, greatest;
-        readAt<true>(sourceOf(r, found.at, found.over, found.layer, found.near, false), found.at, c, d, least, greatest);
+        bool shows;
+        readAt<true>(sourceOf(r, found.at, found.over, found.layer, found.near, false), found.at, c, d, least, greatest, shows);
         to.of[2] = Part(c, d, 0.0).packed();
         return;
     }
