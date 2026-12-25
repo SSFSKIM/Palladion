@@ -823,7 +823,9 @@ ir::Diagnostics validate_description(const FrameDescription& d, std::uint32_t sh
     count.fail("overlay.steps", std::to_string(n) + " bit-identical entries; store them once (one frame has one encoding)");
   if (d.view && d.scene3 && steps_whole)
     in.check("digest", d.digest, sections_digest(d.view->hash, d.scene3->hash, steps, nullptr, d.view->look, d.effects, d.world), "sections digest");
-  if (out.items().empty()) {  // else the snapshot would read what is absent or misnamed
+  // No snapshot holds what is newer than it in 3D (bridge.cpp).
+  const bool held = !d.scene3 || std::ranges::none_of(d.scene3->runs, [](const Scene3::Placed& p) { return p.run->sampled || p.run->copied || p.run->images; });
+  if (out.items().empty() && held) {  // else the snapshot would read what is absent or misnamed
     FrameDescription bare = d;  // a snapshot has no pictures yet: a colour of each one's own stands for it
     const auto plain = [](std::shared_ptr<const OverlayStep>& step) {
       if (std::none_of(step->draws.begin(), step->draws.end(), [](const Draw2* x) { return needs_pictures(*x) || x->rest; })) return;

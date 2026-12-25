@@ -33,7 +33,7 @@ TEST(Shapes, StandWhereTheirSampleTimeSays) {
     ASSERT_TRUE(built && built->container);
     const auto e = evaluator(*built);
     ASSERT_TRUE(e);
-    const auto scene = e->evaluate(c.frame);
+    const auto scene = e->evaluate(c.frame * s.frame);
     const EvaluatedNode& n = scene.nodes[s.mesh];
     ASSERT_EQ(n.geometry.kind, NodeGeometry::Kind::Shape);
     EXPECT_NEAR(n.geometry.along, c.along, 1e-9);
@@ -72,12 +72,12 @@ TEST(Shapes, WhatIsWrongIsRefusedByName) {
       {"leaves its range to the build", [](Sheet& s) { s.by_value(), s.surface().color_by->automatic = true; }, "SURFACE_COLOR_INVALID"},
       {"has a Normal image", [&](Sheet& s) { map(s, S::SurfaceMapKind::Normal); }, "NOT_DRAWN_YET"},
       {"has no coordinates for the images on it", [&](Sheet& s) { map(s, S::SurfaceMapKind::Color); }, "SURFACE_MAP_INVALID"},
-      {"has a triangle with a vertex that there is not", [](Sheet&) {}, "SURFACE_MESH_INVALID", {.indices = {0, 1, 4}}},
-      {"has no points or no whole triangles", [](Sheet&) {}, "SURFACE_MESH_INVALID", {.indices = {0, 1}}},
-      {"has a vertex of a point that there is not", [](Sheet&) {}, "SURFACE_MESH_INVALID", {.vertices = {0, 1, 2, 4}}},
-      {"says of its vertices what no vertices have", [](Sheet&) {}, "SURFACE_MESH_INVALID", {.shares = {0, 1}}},
-      {"has numbers for other points", [](Sheet&) {}, "SURFACE_MESH_INVALID", {.numbers = {0, 1, 2}}},
-      {"has coordinates or colours for other vertices", [](Sheet&) {}, "SURFACE_MESH_INVALID", {.uvs = {0, 1}}},
+      {"has a triangle with a vertex that there is not", [](Sheet&) {}, "PACKAGE_INVALID", {.indices = {0, 1, 4}}},
+      {"has no points or no whole triangles", [](Sheet&) {}, "PACKAGE_INVALID", {.indices = {0, 1}}},
+      {"has a vertex of a point that there is not", [](Sheet&) {}, "PACKAGE_INVALID", {.vertices = {0, 1, 2, 4}}},
+      {"says of its vertices what no vertices have", [](Sheet&) {}, "PACKAGE_INVALID", {.shares = {0, 1}}},
+      {"has numbers for other points", [](Sheet&) {}, "PACKAGE_INVALID", {.numbers = {0, 1, 2}}},
+      {"has coordinates or colours for other vertices", [](Sheet&) {}, "PACKAGE_INVALID", {.uvs = {0, 1}}},
   };
   for (const Case& c : cases) {
     Sheet s(4, c.of);
