@@ -132,9 +132,12 @@ requirements and never relaxes a plan.
   `pld_rust_staticlib` (`cmake/Palladion.cmake`). Children never edit the top-level
   `CMakeLists.txt` or `cmake/`.
 - All C, C++ and Objective-C++ code compiles with `-ffp-contract=off -fno-fast-math` (root `I3`).
-- The compiler cache (sccache) is shared by every checkout on a machine. Its keys include the
-  checkout's path, so it serves hits only to the checkout that stored them. A new worktree's
-  first build on a host is therefore cold.
+- The compiler cache (sccache) and what it holds are shared by every checkout on a machine: a C++
+  file compiled in one is not compiled again in another whose preprocessed source and options are
+  the same. `cmake/sccache-launch` makes a compile's paths relative to the build directory for that.
+  A definition that holds the checkout's absolute path (`-DX="${CMAKE_SOURCE_DIR}/..."`) keeps its
+  file out of the sharing: give it to the one source that reads it, with `pld_source_paths`
+  (`cmake/Palladion.cmake`), not to a target of many.
   - An incremental build trusts the dependencies each compile recorded.
   - The `build` and `build-sanitize` jobs end with `tools/lib/py tools/lib/check_build_deps.py
     build/<preset>`, which fails if any recorded dependency lies outside this checkout, the
