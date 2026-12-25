@@ -359,6 +359,9 @@ TEST(Forms, WhatDoesNotFitTogetherIsRefusedByName) {
   says("`from` not below `to`", [&](Pkg& s, const Made& m) { light(s, m).to = -1; });
   says("`rim_from` not below `rim_to`", [&](Pkg& s, const Made& m) { light(s, m).rim_from = 1; });
   says("strokes without a reach", [&](Pkg& s, const Made& m) { strokes(s, m, 255), paint(s, m).stroke_reach = 0; });
+  says("", [&](Pkg& s, const Made& m) { strokes(s, m, 255), paint(s, m).torn = 1; });
+  says("torn by a number outside 0 to 1", [&](Pkg& s, const Made& m) { strokes(s, m, 255), paint(s, m).torn = 1.5; });
+  says("torn by a number outside 0 to 1, or without strokes", [&](Pkg& s, const Made& m) { paint(s, m).torn = 1; });
   says("has alpha", [&](Pkg& s, const Made& m) { strokes(s, m, 254); });
   says("its unit is User", [&](Pkg& s, const Made& m) { strokes(s, m, 255).unit = S::PaintUnit::Box; });
   says("in no box; its unit is User", [&](Pkg& s, const Made& m) { s.paint_with(m.user, true, m.paint, S::PaintUnit::Box); });
@@ -431,6 +434,32 @@ TEST(Forms, WhatShadesThemIsTakenAsItStands) {
   EXPECT_EQ(f.lights[1].shadowed, 0);
   EXPECT_EQ((std::array{f.shadow_reach, f.shadow_softness, f.shadow_lift, f.shadow_spread}), (std::array{2., 0.5, 0.125, 0.25}));
   EXPECT_TRUE(sc.nodes[arm].paints->fill->form->casters.empty());
+}
+
+// A limb whose shadow ends before what is painted counts as far as a stroke looks for it, the whole way to its middle where it is torn.
+TEST(Forms, TornStrokesLookFartherForShadows) {
+  for (const double torn : {0., 1.}) {
+    Package s;
+    const E zero = s.b.constant(0), small = s.b.constant(0.1);
+    const auto n = square(s), arm = s.group();  // from 0 to 1
+    s.base(arm, P::Translation, constant({2, 0, 0}));
+    S::FormPieceT bone;
+    const auto body = s.form({zero.id, zero.id, zero.id, s.b.constant(1).id}, {bone}), bones = s.form({zero.id, zero.id, zero.id, small.id}, {bone});
+    const auto paint = s.form_paint(body, {1, 0, 0});
+    s.base(s.form_light(paint, s.form_lamp({1, 1, 1}), s.stop_list(red_to_blue())), P::LightShadowed, constant({1}));
+    auto& to = *s.pkg->composition->nodes[paint]->kind.AsFormPaint();
+    to.strokes = std::make_unique<S::PaintUseT>();
+    to.strokes->node = s.image_paint(image_data(1, 1, {1, 2, 3, 255}));
+    to.stroke_reach = 1, to.stroke_share = 0.25, to.torn = torn, to.shadow_reach = 0.25;  // it ends at 1.65: .25 is too short a way, 1 is enough
+    s.cast(paint, arm, bones);
+    s.paint_with(n, true, paint);
+    s.t().root = s.frames(1);
+    const auto b = build(s);
+    ASSERT_TRUE(b);
+    const auto e = evaluator(*b);
+    ASSERT_TRUE(e);
+    EXPECT_EQ(e->evaluate(0).nodes[n].paints->fill->form->casters.size(), torn > 0 ? 1u : 0u) << torn;
+  }
 }
 
 // What lies on a form goes over it wherever it is moved, as stiff as a rod.

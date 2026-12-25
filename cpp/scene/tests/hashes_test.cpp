@@ -385,6 +385,7 @@ Pre form_use_pre(const FormUse& f) {
     p.u8(std::uint8_t(f.strokes_u)).u8(std::uint8_t(f.strokes_v));
     for (double v : f.strokes_place) p.f64(v);
     p.f64(f.stroke_reach).f64(f.stroke_share);
+    if (f.torn != 0) p.f64(f.torn);
   }
   const auto shadow = [&] {
     if (f.casters.empty()) return;
@@ -432,7 +433,7 @@ Pre draw2_pre(const Draw2& d) {
   else
     p.f32s(d.transform);
   if (d.place == Place::Own) p.f32s(*d.scene_map);
-  p.u8(std::uint8_t(std::uint8_t(d.fill_rule) + (d.rest ? 128 : 0)));  // bit 7 of a paint at rest
+  p.u8(std::uint8_t(std::uint8_t(d.fill_rule) + 32 * (std::uint8_t(d.blend) / 16) + (d.rest ? 128 : 0)));  // bit 7 of a paint at rest
   if (d.stroke) {
     p.u8(1);
     if (d.place == Place::InView)
@@ -444,8 +445,8 @@ Pre draw2_pre(const Draw2& d) {
     p.u8(0);
   }
   // The paint kind (0 solid, 1 linear, 2 radial, 3 picture, 4 field, 5 form), 8 where a brightness follows, the blend
-  // mode in the high four bits (0 Normal).
-  p.u8(std::uint8_t(std::uint8_t(d.paint) + 8 * (d.brightness != 1) + 16 * std::uint8_t(d.blend))).f32s(d.color).f32(d.opacity);
+  // mode in the high four bits (0 Normal), what it has beyond 15 above the fill rule.
+  p.u8(std::uint8_t(std::uint8_t(d.paint) + 8 * (d.brightness != 1) + 16 * (std::uint8_t(d.blend) % 16))).f32s(d.color).f32(d.opacity);
   if (d.brightness != 1) p.f32(d.brightness);
   if (d.gradient) {
     const Gradient& g = *d.gradient;
@@ -672,6 +673,9 @@ std::map<std::string, Computed> computed(const World& w, std::map<std::string, B
   put("draw2-v2-form", draw2_pre(w.o), [&](Bytes* b) { return draw2_hash(w.o, b); });
   put("form", form_pre(*w.o.form->form), [&](Bytes* b) { return form_hash(*w.o.form->form, b); });
   put("form-use", form_use_pre(*w.o.form), [&](Bytes* b) { return form_use_hash(*w.o.form, b); });
+  FormUse torn = *w.o.form;
+  torn.torn = 0.75;
+  put("form-use-torn", form_use_pre(torn), [&](Bytes* b) { return form_use_hash(torn, b); });
   put("rest-net", rest_net_pre(*w.f.rest->net), [&](Bytes* b) { return rest_net_hash(*w.f.rest->net, b); });
   put("rest", rest_pre(*w.f.rest), [&](Bytes* b) { return rest_hash(*w.f.rest, b); });
   put("soft-picture", soft_picture_pre(*w.p.picture->soft), [&](Bytes* b) { return soft_picture_hash(*w.p.picture->soft, b); });

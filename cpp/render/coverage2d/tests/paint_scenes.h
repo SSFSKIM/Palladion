@@ -141,7 +141,7 @@ class PaintScenes {
       d.gradient = gradient(d.paint == scene::PaintKind::Radial, r);
       d.color = {0, 0, 0, pick(3) ? 1 : float(unit())};
     } else d.color = colour(pick(2));
-    if (blends && pick(2)) d.blend = schema::BlendMode(1 + pick(8));
+    if (blends && pick(2)) d.blend = schema::BlendMode(1 + pick(17));
     return d;
   }
   // Paints `d` with a blurred picture of a few draws, now and then with one inside: from far below a pixel to a third of
@@ -297,6 +297,7 @@ class PaintScenes {
       for (scene::FormLight& l : f.lights) l.shadowed = pick(3) ? unit() : 0;
       if (pick(2)) f.lights.back().shadowed = 1, f.lights.back().lamp = f.lights.front().lamp, f.lights.back().far = f.lights.front().far;
     }
+    if (!f.strokes.is_zero() && pick(2)) f.torn = pick(3) ? unit() : 1;
     rng_ = kept;
     d.gradient = nullptr, d.picture = nullptr, d.field = nullptr, d.paint = scene::PaintKind::Form, d.form = scene::make_form_use(std::move(f));
   }

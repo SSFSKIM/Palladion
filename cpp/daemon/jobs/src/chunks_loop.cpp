@@ -18,6 +18,7 @@
 #include "palladion/media/loop_sinks.h"
 #include "palladion/media/sink.h"
 #include "palladion/render/frame/view_transform.h"
+#include "palladion/render/coverage2d/on_processor.h"
 #include "palladion/render/loop/outputs.h"
 #include "palladion/render/source/film.h"
 
@@ -198,6 +199,7 @@ class LoopChunks final : public ChunkPath {
     for (bool again = false;; again = true) try {
         drawn(out);
         g_.last_video = std::chrono::steady_clock::now().time_since_epoch();
+        tell_refused(out);
         return out;
       } catch (const LoopRefusal& e) {
         ended();
@@ -207,17 +209,26 @@ class LoopChunks final : public ChunkPath {
         if (!freed) {
           LoopRefusal said(by_.in_job(e), e.package, e.of_bits);
           said.file = e.file;
+          tell_refused(said);
           throw said;
         }
         std::fprintf(stderr, "palladiond: the frame loop tries again without what earlier jobs left: %s\n", e.what());
         if (out.frames) {  // as if it made room: the next request asks for the rest
           g_.last_video = std::chrono::steady_clock::now().time_since_epoch();
+          tell_refused(out);
           return out;
         }
+        refused_->take();  // they are drawn again
       } catch (const std::runtime_error& e) {
         ended();
         by_.refuse(e);
       }
+  }
+
+  template <class To>  // ChunkCounts, LoopRefusal
+  void tell_refused(To& out) const {
+    auto [frames, draws, why] = refused_->take();
+    out.processor_frames = frames, out.processor_draws = draws, out.processor_why = std::move(why);
   }
 
   // After a draw that did not end well.
@@ -333,7 +344,7 @@ class LoopChunks final : public ChunkPath {
     source::FilmSource::With with;
     with.registry = by.registry, with.preset = by.preset, with.flat = by.flat, with.store = engine.residents();
     with.roots = {{kind}, false, false, by_.drawing.two_views};
-    with.kept = g_.overlay, with.whose = by.kept, with.in_steps = by_.in_steps;
+    with.kept = g_.overlay, with.kept.refused = refused_, with.whose = by.kept, with.in_steps = by_.in_steps;
     return {std::make_shared<source::FilmSource>(std::move(with)), {}, {}};
   }
   // One more, a shot of its own, or a passage with the shots whose pictures it shows; the film's positions now.
@@ -599,6 +610,8 @@ class LoopChunks final : public ChunkPath {
   LoopGpu& g_;
   const std::shared_ptr<LastScene> scenes_ = std::make_shared<LastScene>(a_.q.roots.blobs);
   ChunkMaker m_;
+  // What its frames had the processor draw, since it was last told.
+  const std::shared_ptr<render::coverage2d::ProcessorTally> refused_ = std::make_shared<render::coverage2d::ProcessorTally>();
 };
 
 }  // namespace

@@ -20,7 +20,7 @@ struct End {
 };
 End endOf(uint entry) {
     const uint4 e = ((uint4*)(g.paints + g.ends))[entry & 0x0FFFFFFFu];
-    return End(e.x, asfloat(e.y), e.z & 15u, (e.z >> 4) == 2u, e.w != 0u);
+    return End(e.x, asfloat(e.y), e.z & 255u, (e.z >> 8) == 2u, e.w != 0u);
 }
 uint luminanceOf(uint4 c) { return mulFixed(c.x, 13933u << 8) + mulFixed(c.y, 46871u << 8) + mulFixed(c.z, 4732u << 8); }
 uint readMask(uint4 c, End e) {

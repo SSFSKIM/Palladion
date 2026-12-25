@@ -5,6 +5,7 @@
 #include <stdexcept>
 
 #include "form.h"
+#include "palladion/eval/scene.h"
 #include "palladion/render/coverage2d/maps.h"
 #include "palladion/render/coverage2d/image.h"
 #include "palladion/render/coverage2d/soft.h"
@@ -91,7 +92,7 @@ Paint paint_form(const scene::Draw2& d, const Affine2d& px, int width, int heigh
   if (d.blend > schema::BlendMode::MAX) throw std::invalid_argument("coverage2d: an unknown blend mode");
   const scene::FormUse& f = *d.form;
   const float a = d.color[3] * d.opacity;
-  Paint p{{a, a, a, a}, d.entity, uint32_t(d.blend) << 4};
+  Paint p{{a, a, a, a}, d.entity, PAINT_BLENDS(uint32_t(d.blend))};
   const auto nothing = [&] {  // it stays in the records, and paints nothing
     p.color = {}, p.what = BLEND_PLUS << 4;
     return p;
@@ -123,7 +124,7 @@ Paint paint_form(const scene::Draw2& d, const Affine2d& px, int width, int heigh
   if (f.surface) {
     if (f.surface->at_rest && !net) throw std::invalid_argument("coverage2d: a form's surface at rest without a net");
     out.under = paint_draw(scene::surface_draw(*f.surface, d), px, width, height, resources, store, to);
-    out.under->what &= ~(15u << 4);
+    out.under->what &= ~PAINT_BLEND_BITS;
     w[FORM_UNDER] = 1;
     for (size_t k = 0; k < 3; ++k) real(FORM_SHADE + k, f.shade[k]);
     real(FORM_SHADE + 3, f.shade_sheen);
@@ -134,15 +135,17 @@ Paint paint_form(const scene::Draw2& d, const Affine2d& px, int width, int heigh
     return nothing();
   };
   double far = 0;  // the longest way to a stroke's middle, in pixels
+  const double stroke_share = eval::EvaluatedPaint::share_of_way(f.stroke_share, f.torn);
   if (!f.strokes.is_zero() && f.stroke_reach > 0) {
     if (!store.images().extent({f.strokes, f.strokes_u, f.strokes_v}, resources).opaque) throw std::invalid_argument("coverage2d: strokes' numbers in an image with alpha");
-    if (auto of = place_image({f.strokes, f.strokes_u, f.strokes_v}, false, after(net ? net->frame : px, f.strokes_place), resources, store.images())) {
+    if (auto of = place_image({f.strokes, f.strokes_u, f.strokes_v, f.torn > 0}, false, after(net ? net->frame : px, f.strokes_place), resources, store.images())) {
       w[FORM_STROKES] = 1 + uint32_t(to.pictures.size() * (PICTURE_WORDS / 4));
       to.pictures.push_back(std::move(*of));
       const Affine2d& m = net ? net->frame : px;
       for (size_t k = 0; k < 4; ++k) real(FORM_WAY + k, m[k] * f.stroke_reach * 255 / 127);
       far = widths(m[0], m[1], m[2], m[3])[0] * f.stroke_reach * (net ? 1.5 : 1.01);
-      real(FORM_SHARE, f.stroke_share);
+      real(FORM_SHARE, stroke_share);
+      if (f.torn > 0) real(FORM_TORN, f.torn), real(FORM_TORN_PER, 1 / (1 - .9 * f.torn)), real(FORM_WAY_WIDE, std::sqrt(std::fabs(m[0] * m[3] - m[1] * m[2])) * f.stroke_reach * 255 / 127);
     }
   }
   far = std::min(far, 4096.);
@@ -158,6 +161,7 @@ Paint paint_form(const scene::Draw2& d, const Affine2d& px, int width, int heigh
   std::vector<Cast> casts;
   const bool shaded = std::ranges::any_of(f.lights, [](const auto& l) { return l.shadowed > 0; }) && fits(word(f.shadow_lift)) && !(f.shadow_reach > 0 && !fits(word(1 / (.6 * f.shadow_reach))));
   const double soft = std::max(f.shadow_softness, widths(t[0], t[1], t[2], t[3])[0]);
+  real(FORM_CAST_PIXEL, std::sqrt(std::fabs(t[0] * t[3] - t[1] * t[2])) / soft);
   if (shaded)
     for (const scene::FormCaster& c : f.casters) {
       const auto q = inverse(c.place);
@@ -295,7 +299,7 @@ Paint paint_form(const scene::Draw2& d, const Affine2d& px, int width, int heigh
   // For each lamp whose light is shaded, by cells, the capsules that may stand between it and a place there.
   std::vector<uint32_t> casts_at(f.lights.size());
   if (!casts.empty()) {
-    const double unit = widths(t[0], t[1], t[2], t[3])[0], near = unit * (.7072 * cell + 1 + 1.4143 * far * std::clamp(f.stroke_share, 0., 1.)), many = widths(placed[0], placed[1], placed[2], placed[3])[0];
+    const double unit = widths(t[0], t[1], t[2], t[3])[0], near = unit * (.7072 * cell + 1 + 1.4143 * far * std::clamp(stroke_share, 0., 1.)), many = widths(placed[0], placed[1], placed[2], placed[3])[0];
     const size_t of = (casts.size() + 63) / 64;
     std::vector<uint64_t> bits;
     std::vector<uint32_t> names;

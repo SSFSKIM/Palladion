@@ -118,4 +118,15 @@ inline std::shared_ptr<const scene::FrameDescription> shaded(const scene::FrameD
   });
 }
 
+/// The frame with the borders of its light torn along the strokes of every form that has some.
+inline std::shared_ptr<const scene::FrameDescription> torn(const scene::FrameDescription& frame) {
+  return with_draws(frame, 9, [](scene::Draw2& d) {
+    if (!d.form || d.form->strokes.is_zero()) return false;
+    scene::FormUse f = *d.form;
+    f.torn = .8;
+    d.form = scene::make_form_use(std::move(f));
+    return true;
+  });
+}
+
 }  // namespace palladion::render::coverage2d::testing

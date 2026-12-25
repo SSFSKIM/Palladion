@@ -1271,7 +1271,7 @@ bool Preparer::paints(std::uint32_t i) {
         if (const auto* m = strokes->place()) std::copy_n(m->m()->data(), 6, out->lit.strokes_place.begin());
         out->lit.strokes_size = {data->width(), data->height()};
         out->lit.strokes_u = image->wrap_u(), out->lit.strokes_v = image->wrap_v();
-        out->lit.stroke_reach = g->stroke_reach(), out->lit.stroke_share = g->stroke_share();
+        out->lit.stroke_reach = g->stroke_reach(), out->lit.stroke_share = g->stroke_share(), out->lit.torn = g->torn();
       }
     }
     if (const auto* g = def.kind_as_ImagePaint()) {
@@ -3040,7 +3040,7 @@ double stretch(const std::array<double, 6>& m) {
 bool comes_near(const NodePrep::PaintPrep& use, const EvaluatedPaint::FormCaster& c, const std::array<double, 4>& box) {
   const EvaluatedPaint::Form& f = use.lit;
   if (!(f.shadow_reach > 0)) return true;
-  const double across = stretch(use.place), own = across * stretch(c.place), far = (f.shadow_reach * (1 + f.shadow_spread) + f.shadow_softness) * across + f.stroke_reach * f.stroke_share;
+  const double across = stretch(use.place), own = across * stretch(c.place), far = (f.shadow_reach * (1 + f.shadow_spread) + f.shadow_softness) * across + f.stroke_reach * EvaluatedPaint::share_of_way(f.stroke_share, f.torn);
   const std::vector<double>& marks = c.marks->points;
   return std::ranges::any_of(*c.pieces, [&](const EvaluatedPaint::FormPiece& q) {
     if (q.shape != S::FormShape::Capsule || !q.there(marks)) return false;

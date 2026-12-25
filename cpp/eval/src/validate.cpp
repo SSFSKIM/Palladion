@@ -881,6 +881,7 @@ bool check_paints(const schema::ScenePackage& pkg, ir::Diagnostics& d) {
       if (!finite({p->stroke_reach(), p->stroke_share()}) || (p->stroke_reach() > 0) != (p->strokes() != nullptr) || p->stroke_reach() < 0 ||
           !(p->stroke_share() >= 0 && p->stroke_share() <= 1))
         bad("has strokes without a reach, a reach without strokes, or a share of them outside 0 to 1");
+      if (!(p->torn() >= 0 && p->torn() <= 1) || (p->torn() != 0 && !p->strokes())) bad("has borders torn by a number outside 0 to 1, or without strokes");
       if (p->strokes()) check_image(i, p->strokes(), "'s strokes' image");
       if (!(p->shade_sheen() >= 0 && std::isfinite(p->shade_sheen()))) bad("has a sheen that is below 0 or not finite");
       if (const schema::PaintUse* base = p->base()) {

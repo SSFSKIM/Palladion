@@ -1134,7 +1134,7 @@ bool Writer::painted_by(Draw2& d, const eval::EvaluatedPaint& g, const std::arra
       f.shadow_reach = from.shadow_reach, f.shadow_softness = from.shadow_softness, f.shadow_lift = from.shadow_lift, f.shadow_spread = from.shadow_spread;
     if (!from.strokes.is_zero()) {
       f.strokes = from.strokes, f.strokes_place = of_pixels(from.strokes_place, from.strokes_size);
-      f.strokes_u = from.strokes_u, f.strokes_v = from.strokes_v, f.stroke_reach = from.stroke_reach, f.stroke_share = from.stroke_share;
+      f.strokes_u = from.strokes_u, f.strokes_v = from.strokes_v, f.stroke_reach = from.stroke_reach, f.stroke_share = from.stroke_share, f.torn = from.torn;
     }
     for (std::size_t k = 0; k < 2; ++k) {
       if (posed) f.place[4 + k] -= (*posed)[k];

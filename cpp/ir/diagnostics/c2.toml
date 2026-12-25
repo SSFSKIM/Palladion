@@ -76,8 +76,8 @@ fix = "Correct it in the file if it should be seen."
 
 [SVG_FONT_SUBSTITUTED]
 severity = "warning"
-summary = "A text's fonts are not among those given; it is set in the one named, whose letters may have another width."
-fix = "Add the font, or convert the text to outlines before exporting."
+summary = "A text's typeface is neither in the file nor here; it is set in the one named, whose letters are as wide or nearly."
+fix = "Convert the text to outlines where the typeface is installed, before exporting, if it has to be that one."
 
 [SVG_CHARACTER_MISSING]
 severity = "warning"
