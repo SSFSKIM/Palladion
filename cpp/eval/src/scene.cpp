@@ -956,7 +956,7 @@ bool Preparer::node(std::uint32_t i) {
     case S::NodeKind::Lines: {
       const S::Lines& l = *n.kind_as_Lines();
       auto made = std::make_shared<NodePrep::SpaceLinesPrep>();
-      made->table = l.table();
+      made->table = l.table(), made->lines = &l;
       made->dots = l.dots(), made->closed = l.closed(), made->covers = l.covers(), made->in_space = l.width_in() == S::LineWidth::Space;
       made->cap = l.cap(), made->most_smear = float(l.most_smear());
       p.space_lines = std::move(made);  // rows() has the rest
@@ -2525,11 +2525,16 @@ std::array<double, 6> SceneEvaluator::Impl::read_box(const ReadEntry& e, const S
   // frame: R(m) of each node of the subtree, one product of locals per node
   // (relative continues from its parent's, which this state holds).
   if (!box_masked.empty() && box_masked[e.node]) return {nan, nan, nan, nan, nan, nan};
-  std::vector<double> grid;  // a formula surface's points, until the next node's
+  std::vector<double> grid;  // a formula surface's points or a Lines', until the next node's
   return subtree_box(
       e.node, e.channel == S::ReadChannel::AnchorBox, scene, content,
       [&](std::uint32_t m) -> std::optional<LocalPath> {
         const NodeGeometry& g = scene.node(m).geometry;
+        if (nodes[m].space_lines) {
+          const auto trim = [&](S::PropertyId id) { return scene.node(m).properties[std::size_t(id)][0]; };
+          line_points(*nodes[m].space_lines->lines, *rows, {scene.time, scene.reads}, trim(S::PropertyId::TrimStart), trim(S::PropertyId::TrimEnd), grid);
+          return LocalPath{{}, {}, grid};
+        }
         if (g.kind == NodeGeometry::Kind::Path && g.path)
           return LocalPath{g.path->verbs, g.path->points, {},
                            nodes[m].drawn(scene.node(m)).curve && curve_form(*this, nodes[m]) == CurveForm::Cubics};

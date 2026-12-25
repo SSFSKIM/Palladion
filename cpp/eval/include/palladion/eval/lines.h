@@ -4,8 +4,10 @@
 #include <algorithm>
 #include <array>
 #include <cstdint>
+#include <vector>
 
 #include "palladion/eval/expr_graph.h"
+#include "palladion/eval/tables.h"
 #include "palladion/ir/diagnostics.h"
 #include "palladion/ir/schema.h"
 
@@ -31,5 +33,10 @@ inline constexpr bool is_line_look(schema::PropertyId id) { return std::ranges::
 /// (NOT_DRAWN_YET): shadows, the scene's light on them, and a column that is worked out by a sampled function. `graph` is a valid one's whose column reads passed
 /// check_column_reads.
 bool check_lines(const schema::ScenePackage& package, const Graph& graph, ir::Diagnostics& diagnostics);
+
+/// What there is of `lines` at an instant, for its box: x, y and z of each point in the node's own space, of every line the
+/// two ends of its part and the rows between them, as it is drawn (shaders/view3d/lines.slang). `start` and `end`: its TrimStart
+/// and TrimEnd there.
+void line_points(const schema::Lines& lines, const RowTables& rows, const RowTables::Instant& at, double start, double end, std::vector<double>& out);
 
 }  // namespace palladion::eval

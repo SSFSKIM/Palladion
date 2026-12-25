@@ -457,6 +457,7 @@ struct NodePrep : SourcePrep {
   /// Of a Lines: what a row says (lines.h LineValue), by its place among the values of `places` or `looks`, kNone for
   /// nothing; and what the node says itself.
   struct SpaceLinesPrep : RowsPrep {
+    const S::Lines* lines = nullptr;
     std::array<std::uint32_t, kLineValues> values = [] { std::array<std::uint32_t, kLineValues> v; v.fill(kNone); return v; }();
     std::array<double, 3> origin{};  // what its places are counted from in 32 bits
     std::uint32_t rows = 0;

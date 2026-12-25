@@ -1,0 +1,282 @@
+"""A curve or a line in space that is drawn as a line, `core.Lines`, and not as a tube of triangles: what it looks like, the
+rows it is made of, and how much of it there is (C5; `curve.py` and `solids.py` say when it is one).
+
+It is one of two things: a drawing, whose colour is shown as it is written, or light of its own (`emission.py`). Its paint is a
+stroke's, so that every word for a stroke is its own too (`mobject/style.py`, `LINE_PAINT`).
+
+**A part of it.** What a `Create` shows of it runs between two values from the start of what is there to its end; what is there
+runs between two shares of the whole curve, a `SharePart` below the node from when an author says so. So each may be animated,
+or follow a value, by itself, and a curve that is there in part is drawn on to the end of that part."""
+
+from __future__ import annotations
+
+import math
+
+import numpy as np
+
+from palladion import expr as X
+from palladion.core import PLACING, Lines, Table
+from palladion.expr import call_site
+from palladion.ir.diagnostics import DiagnosticError
+from palladion.mobject import stepping
+from palladion.mobject.frame import add, is_live, mul
+from palladion.mobject.handle import Mobject
+from palladion.mobject.style import STROKE_WIDTH_UNIT
+from palladion.mobject.values import fold, is_expr
+from palladion.paint.node import SharePart, share_part
+from palladion.theme.colors import BLACK
+
+from .coloring import SurfaceHandle, grid_points
+from .images import uncover
+
+_IN_CALL = False  # this module's hint that a stepped bake's call is active (`stepping.register`)
+stepping.register(globals())
+
+STROKE_WIDTH = 4  # Manim's, and every stroke's here
+PIECES = 32  # the fewest that a line is made of: where two lines cross, the piece whose middle is nearer lies over the other
+
+
+def _refuse(message: str, fix: str, code: str = "SOLID_INVALID"):
+    raise DiagnosticError(code, message, *call_site(), fix=fix)
+
+
+def refuse_of_a_tube(what: str, name: str) -> None:
+    _refuse(f"{what}({name}=...): it is drawn as a line, as wide on the screen wherever it stands, and no lamp shines on it, so "
+            f"{name} is nothing of its", "Give it thickness=, the radius of a round tube, in place of stroke_width=: that is lit, "
+            "throws a shadow and has the look of every solid.")
+
+
+def refuse_of_a_line(what: str, **given) -> None:
+    """Refuses the words of `given` that are stated, on a tube."""
+    if stated := [name for name, value in given.items() if value is not None]:
+        _refuse(f"{what}({stated[0]}=...): it is a round tube, and {stated[0]} is of what is drawn as a line",
+                "Give it stroke_width= in place of thickness=.")
+
+
+def refuse_two_widths(what: str) -> None:
+    _refuse(f"{what}(thickness=..., stroke_width=...): two widths", "thickness= is the radius of a round tube, in units of the "
+            "scene; stroke_width= makes a line as wide on the screen wherever it stands. Give one.")
+
+
+# -- the rows ------------------------------------------------------------------------------------------------------------------
+def table_of(place, *, along=None, pieces: int | None = None) -> Table:
+    """The rows of one line: `place` its points, n x 3, or three expressions of the row, of which there are `pieces` + 1."""
+    formula = pieces is not None
+    table = Table(pieces + 1 if formula else len(place))
+    (table.formula if formula else table.constant)("place", place, "place")
+    if along is not None:
+        table.constant("along", along)
+    return table
+
+
+def fine(points: np.ndarray, along: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+    """`points`, and the share each stands at, with more between them where a piece is long."""
+    size = np.linalg.norm(np.diff(points, axis=0), axis=1)
+    cuts = np.ceil(np.maximum(size * PIECES / size.sum(), 1.0)).astype(int)
+    at = np.concatenate([*(i + np.arange(n) / n for i, n in enumerate(cuts)), [len(cuts)]])
+    given = np.arange(len(points))
+    return np.stack([np.interp(at, given, points[:, k]) for k in range(3)], 1), np.interp(at, given, along)
+
+
+# -- how much of it there is -----------------------------------------------------------------------------------------------------
+def divide(node) -> SharePart:
+    """The two shares of the whole curve between which `node` is there, made where there are none."""
+    held = share_part(node)
+    if held is None:
+        held = SharePart(type_name="Part")
+        held.value = 0.0, 1.0
+        node.add(held)
+        bind(node)
+    return held
+
+
+def bind(node, shown=(0.0, 1.0)) -> tuple:
+    """Has `node` drawn between two shares of what is there of it; gives them as shares of the whole."""
+    held = share_part(node)
+    first, last = (0.0, 1.0) if held is None else (held.read("value", i) for i in range(2))
+
+    def at(s):
+        if not is_expr(s) and s in (0.0, 1.0):
+            return last if s else first
+        return add(first, mul(s, add(last, mul(-1.0, first))))
+
+    start, end = map(at, shown)
+    if isinstance(node, Lines):
+        node.trim_start, node.trim_end = start, end
+    else:
+        node.components = X.trace(node.tube(start, end), 2)
+    return start, end
+
+
+def _share(value, name: str):
+    v = fold(value)
+    if is_expr(v):
+        return X.minimum(X.maximum(v, 0.0), 1.0)
+    if isinstance(v, bool) or not isinstance(v, (int, float)) or math.isnan(v):
+        _refuse(f"pointwise_become_partial(..., {name}={value!r}): a share of the curve, from 0, its start, to 1, its end",
+                "Give a number, or one that follows a value: share.value.")
+    return min(max(float(v), 0.0), 1.0)
+
+
+class LineHandle(SurfaceHandle):
+    """A curve or a line in space, whichever it is drawn as."""
+
+    def _draw(self, table: Table, *, color, default, closed: bool = False, stroke_width=None, opacity=None, emission=None,
+              emission_strength=1, unlit=None, blend=None, motion_blur=None, cap_style=None, casts_shadows=None,
+              key: str | None = None, **of_a_tube) -> None:
+        """Makes this a line through the rows of `table`."""
+        from .emission import SMEAR, give
+
+        what = type(self).__name__
+        if casts_shadows:
+            of_a_tube = {"casts_shadows": True, **of_a_tube}
+        if stated := [name for name, value in of_a_tube.items() if value is not None]:
+            refuse_of_a_tube(what, stated[0])
+        along = "along" if any(c.name == "along" for c in table.columns) else None
+        Mobject.__init__(self, Lines(table, place="place", along=along, closed=closed, domain="display", most_smear=SMEAR, key=key,
+                                     type_name=what))
+        width = fold(STROKE_WIDTH if stroke_width is None else stroke_width)
+        if not is_expr(width) and (isinstance(width, bool) or not isinstance(width, (int, float)) or not 0 <= width < math.inf):
+            _refuse(f"{what}(stroke_width={stroke_width!r}): how wide it is on the screen, from 0", "4 is what every stroke has, .04 of "
+                    "a frame 8 units high.")
+        self.node.stroke_width = width * STROKE_WIDTH_UNIT
+        said = {name: value for name, value, usual in (("emission", emission, None), ("unlit", unlit, None)) if value is not usual}
+        if is_expr(fold(emission_strength)) or emission_strength != 1:
+            said["emission_strength"] = emission_strength
+        if said:
+            give(self.node, what, **said)
+        self._set_paint("stroke_color", color if color is not None else default if emission is None else BLACK)
+        if opacity is not None:
+            self.node.opacity = opacity
+        if blend is not None:
+            self.set_blend(blend)
+        if motion_blur is not None:
+            self.motion_blur = motion_blur
+        if cap_style is not None:
+            self.set_cap_style(cap_style)
+
+    def _of_a_surface(self, name: str) -> None:
+        if self._is_line():
+            refuse_of_a_tube(type(getattr(self, "_real", self)).__name__, name)
+
+    def _free(self, name: str) -> None:
+        self._of_a_surface(name)
+        super()._free(name)
+
+    def _shine(self, name: str):
+        self._of_a_surface(name)
+        return super()._shine(name)
+
+    @property
+    def motion_blur(self):
+        """The share of the shutter that it is seen for, about its middle: 1, as filmed, to 0, sharp however fast it goes. It sends
+        as much light either way."""
+        self._of_a_line("motion_blur")
+        return self._get_number("motion_blur")
+
+    @motion_blur.setter
+    def motion_blur(self, value) -> None:
+        self._of_a_line("motion_blur")
+        v = fold(value)
+        if not is_expr(v) and (isinstance(v, bool) or not isinstance(v, (int, float)) or not 0 <= v <= 1):
+            _refuse(f"{type(getattr(self, '_real', self)).__name__}(motion_blur={value!r}): the share of the shutter it is seen for, "
+                    "from 0, sharp, to 1, as filmed", "Give a number between the two, or one that follows a value.")
+        self._set_number("motion_blur", v)
+
+    def _of_a_line(self, name: str) -> None:
+        if not self._is_line():
+            refuse_of_a_line(type(getattr(self, "_real", self)).__name__, **{name: True})
+
+    # -- where it is ------------------------------------------------------------------------------------------------------------
+    def _points(self) -> np.ndarray:
+        held = share_part(self.node)
+        first, last = (0.0, 1.0) if held is None else map(fold, held.base("value"))
+        if is_live(first, last):
+            raise TypeError(f"{self!r} is there from one share of it to another that changes, so it has no one place or size: read "
+                            "the curve itself where it is whole, or place things by numbers")
+        if not self._is_line():
+            return super()._points() if held is None else grid_points(self.node, X.trace(self.node.tube(first, last), 2))
+        column = {c.name: c.values for c in self.node.table.columns}
+        points, along = column["place"], column.get("along")
+        if points is None:
+            raise TypeError(f"{self!r} changes shape as the scene plays, so it has no one place or size: read it at each "
+                            "moment, `curve.live.get_center()`, or place things by numbers")
+        if (first, last) == (0.0, 1.0):
+            return points
+        at = np.linspace(0, 1, len(points)) if along is None else along[:, 0]
+        ends = np.stack([np.interp((first, max(first, last)), at, points[:, k]) for k in range(3)], 1)
+        return np.vstack([ends[:1], points[(at > first) & (at < last)], ends[1:]])
+
+    def _copied(self) -> None:
+        super()._copied()
+        if share_part(self.node) is not None:
+            bind(self.node)
+
+    # -- drawing it on, and a part of it ----------------------------------------------------------------------------------------
+    def _uncovers(self, start, end) -> None:
+        if share_part(self.node) is None and not self._is_line():
+            super()._uncovers(start, end)
+            return
+        start, end = bind(self.node, (start, end))
+        if not self._is_line():
+            uncover(self.node, repr(self), start, end)
+
+    def _reveal(self, start, end) -> list:
+        return SurfaceHandle._reveal(self, start, end) if self._is_line() else super()._reveal(start, end)
+
+    def pointwise_become_partial(self, other, a, b):
+        """Leaves of it what lies between the shares `a` and `b` of the curve `other`, itself or a copy of it:
+        `track.pointwise_become_partial(track, 0, share.value)` is there as far as the ship that stands at that share. Shares are
+        of the whole curve, however much of it is there now, even in its parameter as `Create` draws it on: half of a curve by
+        `f` over (0, 1) ends at `f(.5)`. Of another curve it takes the shape and the place too, and keeps its own look."""
+        real, of = (getattr(h, "_real", h) for h in (self, other))
+        what = f"{type(real).__name__}.pointwise_become_partial(...)"
+        if not isinstance(of, LineHandle):
+            _refuse(f"{what} of {other!r}", "It is of another curve in space, or of itself.")
+        for h in (real, of):
+            if not h._is_line() and "tube" not in h.node.__dict__:
+                _refuse(f"{what} of {h!r}, a round tube that is one mesh", "Give it stroke_width= in place of thickness=, or the curve "
+                        "as a function: a part of either may be there.")
+            if not h._is_line() and h.node.maps:
+                _refuse(f"{what} of {h!r}, which wears an image", "Give the tube one colour, or draw it as a line, stroke_width=.")
+        first, last = _share(a, "a"), _share(b, "b")
+        if of is not real:
+            self._take_shape(of, what)
+        self._say_part(first, last)
+        return self
+
+    def _take_shape(self, of, what: str) -> None:
+        from palladion.mobject.handle import _guard_edit, is_view
+
+        ours, theirs = getattr(self, "_real", self).node, of.node
+        lines = isinstance(ours, Lines) and isinstance(theirs, Lines)
+        same = ours.table is theirs.table and ours.closed == theirs.closed if lines else ours.__dict__.get("tube") is theirs.__dict__.get("tube")
+        if is_view(self) or stepping.CALL.get() is not None:
+            if not same:
+                _refuse(f"{what} of {of!r}, which is another curve, while the scene plays", "Make it a copy of that one: part = "
+                        "track.copy(), and then part.animate.pointwise_become_partial(track, 0, 1).")
+            return
+        _guard_edit(self)
+        if not same and not lines:
+            _refuse(f"{what} of {of!r}: a round tube (thickness=) takes no part of another curve", "Make it a copy of that one, "
+                    "which has the same shape, and give the copy its look.")
+        if ours.parent is not theirs.parent:
+            _refuse(f"{what} of {of!r}, which is in a group that holds this one not", "Make it a copy of that one, track.copy(), "
+                    "which lies where it lies.")
+        if not same:
+            ours.table, ours.by, ours.closed = theirs.table, dict(theirs.by), theirs.closed
+            self.__dict__.pop("_HULL", None)
+        for prop in PLACING:
+            setattr(ours, prop, theirs.base(prop))
+
+    def _say_part(self, first, last) -> None:
+        from palladion.mobject.handle import _guard_edit
+
+        if _IN_CALL and (call := stepping.CALL.get()) is not None:
+            call.refuse_edit(self, "how much of it there is", "Say it once, by a value: track.pointwise_become_partial(track, 0, "
+                             "share.value) with `share = P.ValueTracker(0)`, and change that.")
+        _guard_edit(self)
+        divide(self.node).value = first, last
+
+
+__all__ = ["LineHandle", "table_of"]

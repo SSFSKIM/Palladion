@@ -28,6 +28,7 @@ from palladion.theme.colors import BLUE, WHITE
 
 from . import shapes
 from .coloring import SurfaceHandle, surface_look
+from .lines import PIECES, LineHandle, refuse_of_a_line, refuse_two_widths, table_of
 from .shapes import Shape
 
 _LIVE_SIDES = 128  # of a round thing whose size is not known when it is made
@@ -88,7 +89,7 @@ class _Closed(SurfaceHandle):
 
     def set_fill(self, color=None, opacity=None, family: bool = True):
         super().set_fill(color, opacity, family)
-        if opacity is not None:
+        if opacity is not None and self._material():
             _see_through(self.__dict__.get("_real", self).node, opacity)
         return self
 
@@ -280,16 +281,34 @@ class Solids(Owner):
         return False
 
 
-class Line3D(_Rod):
-    """A round rod from `start` to `end`, `thickness` its radius, as in Manim. Its ends may follow what moves:
-    `Line3D(a.live.get_center(), b.live.get_center())`. `Create` draws it on."""
+class Line3D(LineHandle, _Rod):
+    """A round rod from `start` to `end`, `thickness` its radius, as in Manim: `.02` of a unit unless said, lit, with a shadow and
+    the words of every `Solid`.
 
-    def __init__(self, start=C.LEFT, end=C.RIGHT, thickness=0.02, color=WHITE, *, resolution=None, **kwargs):
+    With `stroke_width=4` in its place it is drawn as a line, as `Curve3D` draws one: in its `color` as that is written, or as light
+    of its own by `emission=`, as wide on the screen wherever it stands, with no lamp on it and no shadow of it; and `blend=`,
+    `motion_blur=` and `cap_style=` are as there.
+
+    Its ends may follow what moves: `Line3D(a.live.get_center(), b.live.get_center())`. `Create` draws it on."""
+
+    def __init__(self, start=C.LEFT, end=C.RIGHT, thickness=None, color=None, *, stroke_width=None, resolution=None, blend=None,
+                 motion_blur=None, cap_style=None, **kwargs):
         what = type(self).__name__
-        r = _size(thickness, what, "thickness")
+        if stroke_width is not None:
+            if thickness is not None:
+                refuse_two_widths(what)
+            a, _, turn, length, _ = _between(start, end, what)
+            points = np.linspace((0., 0., 0.), (0., 0., 1.), PIECES)
+            self._draw(table_of(points), color=color, default=WHITE, stroke_width=stroke_width, blend=blend, motion_blur=motion_blur,
+                       cap_style=cap_style, resolution=resolution, **kwargs)
+            self.node.translation, self.node.rotation, self.node.scale = tuple(a), tuple(turn), (1., 1., length)
+            self._HULL = Hull(((0., 0., 0.), (1., 0., 0.)))
+            return
+        refuse_of_a_line(what, blend=blend, motion_blur=motion_blur, cap_style=cap_style)
+        r = _size(0.02 if thickness is None else thickness, what, "thickness")
         a, _, turn, length, _ = _between(start, end, what)
         super().__init__(shapes.standing(shapes.cylinder, _sides(resolution, r, what)), place=a, turn=turn, size=(r, r, length),
-                         color=color, **kwargs)
+                         color=WHITE if color is None else color, **kwargs)
 
     def get_start(self):
         return _end(self, 0.)

@@ -604,7 +604,7 @@ def _refuse(h, kind: str) -> None:
         raise ValueError(f"{h!r} has no picture of its own to {'blur' if kind == 'blur' else 'give a ' + kind}: put its members "
                          f"in a `P.Layer(...)`, which has one, or say it of each member")
     if h.node.KIND in _SOLID:
-        if kind != "glow" or h.node.KIND != fb.NodeKind.Surface:
+        if kind != "glow" or h.node.KIND not in (fb.NodeKind.Surface, fb.NodeKind.Lines):
             raise NotImplementedError(f"{h!r}: a {kind} is of what is drawn in 2D")
         from palladion.three_d.air import refuse_glow
 
