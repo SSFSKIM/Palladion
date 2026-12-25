@@ -253,6 +253,45 @@ TEST(SceneShaders, ASurfaceIsDrawnWithTheCallOfItsMaterial) {
   EXPECT_EQ(calls(0)[0]->seed, calls(39)[0]->seed);
 }
 
+TEST(SceneShaders, ASurfaceInALayerHasItsMaterialAtTheLayersTime) {
+  // One material on a surface of the scene and on one in a layer that is late by fifteen frames, and outside both its value
+  // and the numbers on a grid that it reads.
+  Package s;
+  Spans span{s, {}};
+  const auto layer = s.group();
+  const E late = s.b.time() - 0.25;
+  s.pkg->composition->nodes[layer]->own_time = std::make_unique<S::ExprRefT>();
+  s.pkg->composition->nodes[layer]->own_time->outputs = {late.id};
+  const auto here = s.mesh(0), there = s.mesh(layer);
+  const auto stone = s.shader(At::SurfaceMaterial, "Stone", "stone");
+  s.tween(s.shader_value(stone, "radius", {1}), P::ShaderElement, span(10, 10), constant({1, 0, 0, 0}), constant({3, 0, 0, 0}));
+  const auto grid = s.grid({eval::test::axis(2)}, eval::kFlicksPerSecond / 6);
+  s.grid_column(grid, "v", 1);
+  s.grid_samples(grid, 3, {eval::test::column_data(std::vector<float>{1, 2, 3, 4, 5, 8})});
+  s.base(grid, P::SampleTime, expr({s.b.time().id}));
+  s.shader_grid(stone, "v", grid, 0);
+  for (const auto n : {here, there}) s.pkg->composition->nodes[n]->kind.AsSurface()->shader = stone;
+  s.camera();
+  span.finish(40);
+  const auto made = eval::test::build(s, [&](ir::PackageBuild& pb) {
+    eval::test::add_shaders(pb, {{"Stone", {shader_field("radius", T::Float), shader_field("v", T::Field1)}}}, "module shader;", "1");
+  });
+  ASSERT_TRUE(made);
+  expect_same("a material in a layer", *made);
+  const auto at = frames(*made, 40, 2);
+  ASSERT_EQ(at.size(), 40u);
+  const auto call = [&](std::size_t f, std::uint32_t of) {
+    std::shared_ptr<const ShaderCall> out;
+    at[f]->scene3->each_draw([&](std::uint32_t k, const Draw3& d) { out = k == of ? d.shader : out; });
+    return out;
+  };
+  const auto radius = [&](std::size_t f, std::uint32_t of) { return number(call(f, of)->values.at(0)); };
+  const std::uint32_t first = radius(17, 0) > radius(17, 1) ? 0 : 1;  // the scene's own, which is ahead
+  for (std::size_t f = 15; f < 40; ++f) EXPECT_EQ(call(f, 1 - first)->hash, call(f - 15, first)->hash) << f;
+  EXPECT_NE(radius(12, first), radius(16, first));
+  EXPECT_NE(call(2, first)->hash, call(7, first)->hash) << "the grid's samples, before the value changes";
+}
+
 TEST(SceneShaders, AFrameOfSeveralStepsCallsThemAsItOpens) {
   Film f = film();
   const auto b = built(f);

@@ -150,7 +150,8 @@ class SoftStore;    // soft.h
 
 // Workers can outlive a render, so the render's stores come with its frames. Without a store of blurred pictures a frame
 // that has them makes its own. `layers`: by step, where kept ones are read (FrameLayers::read). `above`: no sum of colours
-// stops at white, up to kAboveWhite, and a brightness may be above 1 (paint_layout.h, ABOVE_BITS); such a frame reuses none.
+// stops at white, up to kAboveWhite, and a brightness may be above 1 (paint_layout.h, ABOVE_BITS);
+// so it is of every step that says so itself (scene::OverlayStep::above). Such a one reuses none.
 class CpuFrame {
  public:
   CpuFrame(std::shared_ptr<const scene::FrameDescription>, int width, int height, CpuResources resources = {},

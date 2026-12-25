@@ -62,8 +62,9 @@ class OutputHold {
   virtual std::span<const std::byte> bytes() const = 0;
 };
 
-// The layouts of an output in bytes: engine.out.rgba8's and engine.out.nv12's (outputs.h).
-enum class BytesLayout : std::uint8_t { Rgba8, Nv12 };
+// The layouts of an output in bytes: engine.out.rgba8's and engine.out.nv12's (outputs.h); and which entity each pixel is
+// of, 4 bytes a pixel, rows from the top: the ids port of the node that the frame's ids root names, and no output kind.
+enum class BytesLayout : std::uint8_t { Rgba8, Nv12, Ids };
 
 // What the loop hands a sink for one committed position.
 struct Output {

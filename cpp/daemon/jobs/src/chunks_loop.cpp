@@ -170,19 +170,23 @@ class LoopChunks final : public ChunkPath {
       d.add(ir::code("FRAME_CACHE_UNUSED"), "the frame loop keeps no frames yet, so none was stored or looked up");
     if (a_.sink == "hardware") {
       Listed files(order);
-      return draw_planned(files);
+      return draw_planned(files, d);
     }
     Listed files(order);  // the scenes that are kept from one try to the next ask it for descriptions
-    return tried([&](ChunkCounts& out) {
+    const ChunkCounts made = tried([&](ChunkCounts& out) {
       for (ChunkFile& f : order.files) f.sources.clear();
       readback(order, files, out);
     });
+    by_.in_steps->tell(d);
+    return made;
   }
 
-  ChunkCounts draw_planned(ChunkSupply& from) override {
+  ChunkCounts draw_planned(ChunkSupply& from, ir::Diagnostics& d) override {
     if (a_.sink != "hardware") throw JobError(std::string(a_.job) + ": only the hardware sink takes chunks as they are planned");
     std::vector<ChunkFile*> left;  // that came, and are not whole
-    return tried([&](ChunkCounts& out) { hardware(from, left, out); });
+    const ChunkCounts made = tried([&](ChunkCounts& out) { hardware(from, left, out); });
+    by_.in_steps->tell(d);
+    return made;
   }
 
  private:
@@ -243,7 +247,7 @@ class LoopChunks final : public ChunkPath {
     constexpr std::uint32_t kStripsRing = 32;    // the least with which every host's strips are chosen alike
     media::LoopEncoderOptions o;
     o.format = m_.format;
-    o.ring = std::max(LoopRequest::window() + kEncoderDepth, kStripsRing);
+    o.ring = std::max(LoopRequest::widest_window() + kEncoderDepth, kStripsRing);
     o.strips = true;  // from 1080p up; a smaller picture stays whole
     o.host = g_.host;
     return o;
@@ -329,7 +333,7 @@ class LoopChunks final : public ChunkPath {
     source::FilmSource::With with;
     with.registry = by.registry, with.preset = by.preset, with.flat = by.flat, with.store = engine.residents();
     with.roots = {{kind}, false, false, by_.drawing.two_views};
-    with.kept = g_.overlay, with.whose = by.kept;
+    with.kept = g_.overlay, with.whose = by.kept, with.in_steps = by_.in_steps;
     return {std::make_shared<source::FilmSource>(std::move(with)), {}, {}};
   }
   // One more, a shot of its own, or a passage with the shots whose pictures it shows; the film's positions now.
@@ -497,7 +501,7 @@ class LoopChunks final : public ChunkPath {
         return run.extend(s.id, had, {.positions = s.positions, .starts = std::move(starts)});
       }
       loop::EngineJob job = job_of(by, s.film, s.positions, s.sink);
-      job.spec.window = LoopRequest::window();
+      job.spec.window = by_.window();
       job.spec.streams[0].open = true;
       s.id = run.add(std::move(job));
     };

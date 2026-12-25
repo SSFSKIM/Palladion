@@ -8,6 +8,7 @@
 #include "palladion/render/coverage2d/maps.h"
 #include "palladion/render/coverage2d/image.h"
 #include "palladion/render/coverage2d/soft.h"
+#include "palladion/scene/rest.h"
 
 namespace palladion::render::coverage2d {
 namespace {
@@ -84,13 +85,13 @@ Paint paint_form(const scene::Draw2& d, const Affine2d& px, int width, int heigh
     return p;
   };
   if (!(f.base[3] >= 0 && f.base[3] <= 1)) throw std::invalid_argument("coverage2d: a form's base with an alpha outside [0, 1]");
-  if (a == 0 || (f.base[3] == 0 && f.lights.empty())) return nothing();
+  if (a == 0 || (!f.surface && f.base[3] == 0 && f.lights.empty())) return nothing();
   const auto box = shown_box(d, px, width, height, resources);
   if (!box) return nothing();
   const Affine2d placed = after(px, f.place);
   const auto back = inverse(placed);
   if (!back) return nothing();
-  if (f.lights.empty()) {
+  if (f.lights.empty() && !f.surface) {
     for (size_t k = 0; k < 4; ++k) p.color[k] = (k < 3 ? f.base[k] * f.base[3] : f.base[3]) * a;
     return p;
   }
@@ -107,6 +108,14 @@ Paint paint_form(const scene::Draw2& d, const Affine2d& px, int width, int heigh
   if (melt > 0 && fits(word(.5 / melt))) real(FORM_MELT, melt), real(FORM_MELT_PER, .5 / melt);  // else too narrow to see
   for (size_t k = 0; k < 4; ++k) real(FORM_BASE + k, k < 3 ? double(f.base[k]) * f.base[3] : f.base[3]);
 
+  if (f.surface) {
+    if (f.surface->at_rest && !net) throw std::invalid_argument("coverage2d: a form's surface at rest without a net");
+    out.under = paint_draw(scene::surface_draw(*f.surface, d), px, width, height, resources, store, to);
+    out.under->what &= ~(15u << 4);
+    w[FORM_UNDER] = 1;
+    for (size_t k = 0; k < 3; ++k) real(FORM_SHADE + k, f.shade[k]);
+    real(FORM_SHADE + 3, f.shade_sheen);
+  }
   const size_t first = to.pictures.size();
   const auto fail = [&] {
     to.pictures.resize(first);
@@ -254,12 +263,17 @@ Paint paint_form(const scene::Draw2& d, const Affine2d& px, int width, int heigh
     const double per = 1 / (l.to - l.from);
     real(at + LIGHT_PER, per), real(at + LIGHT_START, -l.from * per);
     real(at + LIGHT_PLAIN, std::min(2. * double(stops->fine), std::ldexp(1, -int(stops->bits))));
-    w[at + LIGHT_WHAT] = (l.far ? LIGHT_FAR : 0) | (l.add ? LIGHT_ADD : 0) | stops->bits << 8;
+    w[at + LIGHT_WHAT] = (l.far ? LIGHT_FAR : 0) | (l.add ? LIGHT_ADD : 0) | (l.on_base ? LIGHT_ON_BASE : 0) | stops->bits << 8;
+    if (l.on_base) {
+      if (!f.surface) throw std::invalid_argument("coverage2d: a light on a surface that a form hasn't");
+      for (size_t k = 0; k < 3; ++k) real(at + LIGHT_FACTOR + k, l.factor[k]);
+      real(at + LIGHT_FACTOR + 3, l.sheen);
+    }
     out.lists.push_back(stops);
   }
   if (!fine) return fail();
   p.gradient = uint32_t(to.forms.size());
-  p.what |= PAINT_FORM | PAINT_RARE | (f.base[3] == 1 && a == 1 && p.blend() == BLEND_NORMAL ? PAINT_OPAQUE : 0);
+  p.what |= PAINT_FORM | PAINT_RARE | ((out.under ? out.under->opaque() : f.base[3] == 1) && a == 1 && p.blend() == BLEND_NORMAL ? PAINT_OPAQUE : 0);
   to.forms.push_back(std::move(out));
   return p;
 }
