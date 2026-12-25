@@ -129,6 +129,17 @@ enum PropertyId : ushort {
   SampleTime = 61,    // 1: of a SampledField, the seconds along its samples, the first at 0. Unread where it has none
   Strength = 62,      // 1: of a Density, how much of it there is (Density says of what). Base 1; below 0 counts as 0
   Shade = 63,         // 3: of a FormPaint, sRGB-encoded: what the place that no light reaches keeps of its colour. Base 1, 1, 1
+  // Of a FrameFinish (which says what they are); every one but BloomFrom, ContrastAround and Exposure is held to 0 and more.
+  Bloom = 64,         // 1: the share of the light that a lens scatters, at most 1. Base 0
+  BloomFrom = 65,     // 1: the light above which it does, white being 1; 0, and below, is all light. Base 1
+  Halation = 66,      // 1: how much of the light above white comes back red through the film. Base 0
+  Contrast = 67,      // 1: a power of the light about ContrastAround. Base 1
+  ContrastAround = 68, // 1: the light that keeps its place under it, over 0. Base 0.18
+  Saturation = 69,    // 1: base 1
+  TintDarks = 70,     // 3: added to the dark part, sRGB-encoded; of either sign. Base 0
+  TintLights = 71,    // 3: added to the light part. Base 0
+  FilmGrain = 72,     // 1: the film's grain, its deviation in encoded values. Base 0
+  Exposure = 73,      // 1: stops, by which all light is multiplied. Base 0
 }
 
 /// A property's base value. A node's properties are sorted by id, unique.
@@ -1195,6 +1206,22 @@ table Camera {
 /// A small bright spot of a sky's picture that a lamp stands for: a direction in the node's own space, and half its angle
 /// in radians, above 0 and at most 10 degrees, and the luminance to which what is brighter in it is scaled down.
 struct SkyCap { direction:Vec3; half_angle:double; level:double; }
+/// What the camera's lens, its film and the developing do to the whole picture (docs/doperpowers/specs/
+/// 2026-12-23-c4-one-camera-design.md, "The finish in a package"): its numbers are its properties Bloom to Exposure, and it
+/// states no other. It draws nothing. A composition has one at most, which Composition.finish names, a root or directly
+/// under the root of all; it holds nothing (FINISH_INVALID).
+///
+/// Its values are those at the frame's own instant, whatever the shutter, and those at the middle of the shutter in a frame
+/// with a layer in the world, as all else there. In this order: Exposure, on the light of 3D before its look and on what is
+/// drawn, the background with it, as light; bloom and halation; contrast, saturation and the tints; Composition.effects; the
+/// grain. All but what is fixed to the frame, which is laid over the finished picture (`over`).
+table FrameFinish {
+  /// The nodes whose flat drawings, with those under them, are fixed to the frame, in order, each once: outside the view
+  /// group and no other's child. Those that are painted after all that isn't lie over the finished picture, and the rest
+  /// under it. Each blends by Normal or Plus (FINISH_UNSUPPORTED). So does a layer while the entry of its that holds is
+  /// Stands.Fixed, and it is not named here.
+  over:[uint] (id: 0);
+}
 
 /// A field of another kind than the light's holds its default.
 table Light {
@@ -1376,7 +1403,7 @@ union NodeKind {
   Tracker, Glyph, GradientStop, StopList, LinearGradient, RadialGradient, SoftPicture, ImagePaint,
   Shader, ShaderValue, Table, FieldPaint, FieldSet, Form, FormLamp, FormPaint, FormLight, RestMesh,
   Edge, EdgePlace, Copies, SampledField,
-  Density,
+  Density, FrameFinish,
 }
 
 /// How 2D content sits in the frame. Inherit takes the parent's; a root that
@@ -1993,6 +2020,8 @@ table Composition {
   column_reads:[ColumnRead] (id: 15);
   /// What the film presents as true and how that is known, in the order the script says it.
   claims:[Claim] (id: 16, non_semantic);
+  /// The scene's FrameFinish node; 0xFFFFFFFF for none.
+  finish:uint = 4294967295 (id: 17);
 }
 
 /// A resource of the package. Its bytes live in the container; `hash` is their

@@ -1148,6 +1148,7 @@ std::shared_ptr<const FrameDescription> Worker::State::describe_in(State& s, std
           own.add(*x.code, "frame " + std::to_string(frame) + ": " + x.message);
       }
     }
+    if (d && !w.finish_fault().empty()) eval::finish_fault(frame, w.finish_fault(), own);
     if (d && !own.has_errors()) {
       s.drew = w.drawn(), s.origin = w.origin();
       if (!s.bare && lit_around(*d->scene3)) {

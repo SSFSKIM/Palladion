@@ -74,7 +74,7 @@ Start with a `ValueTracker` even where `Rotating` or `MoveAlongPath` would do. T
 
 On Linux the finished video (a `master` preset) has motion blur in every frame with 3D in it, or with a drawing [in the world](#a-drawn-scene-with-depth), by a film camera's shutter, 180 degrees; frames of flat 2D alone are sharp, and so is all that the other commands and presets write. `--shutter-angle 180` gives any of these commands motion blur of that shutter length, in degrees: 360 is the whole frame. `--shutter-steps 1` is no blur anywhere, and `--shutter-steps N` a certain number of plain steps.
 
-`P.Scene(look="vivid")` says how the light on 3D surfaces becomes colour: `film`, the default, has contrast; `vivid` keeps a surface close to the colour you gave it; `soft` is low in contrast, as 3D was drawn before there were looks. Flat 2D colours are the same in all three. `P.Film(..., look=)` is for every scene of a film that states none, and `--look` on any of these commands shows them all in one look, whatever they state.
+`P.Scene(look="vivid")` says how the light on 3D surfaces becomes colour: `film`, the default, has contrast; `vivid` keeps a surface close to the colour you gave it; `soft` is low in contrast, as 3D was drawn before there were looks. A colour that carries a meaning, blood or a coded part, keeps it best in `vivid`: in `film` and `soft` a saturated colour goes pale in strong light, so that a scarlet reads as orange. Flat 2D colours are the same in all three. `P.Film(..., look=)` is for every scene of a film that states none, and `--look` on any of these commands shows them all in one look, whatever they state.
 
 ## Small scenes too
 
@@ -488,7 +488,7 @@ P.run(scene)
 - **A tracker may stand for any of its numbers**: a colour, its place, its opacity, an end.
 - A linear gradient does not turn into a radial one: lay a second shape over the first and fade it in. Letters take one colour each: `text.set_color_by_gradient(a, b)`.
 - **`blend=`**, or `.set_blend(...)`, says how a thing meets what lies below: `"plus"` and `"screen"` add light, `"multiply"` darkens as a shadow does, `"overlay"` and `"soft-light"` tint. It holds for the whole scene.
-- **`brightness=`**, or `.set_brightness(...)`, multiplies the light of a shape, a line, words or a layer: `.4` dims it and leaves what is behind it covered, where an opacity would let that through. In [a scene with depth](#a-drawn-scene-with-depth) it goes above 1: a flame, a spark, a wave of light, `P.Line(a, b, brightness=6, blend="plus")`, are brighter than white paper, and where such lines cross their light adds up. What lies flat on the frame ends at white. `it.animate.set_brightness(9)` flares up.
+- **`brightness=`**, or `.set_brightness(...)`, multiplies the light of a shape, a line, words or a layer: `.4` dims it and leaves what is behind it covered, where an opacity would let that through. In [a scene with depth](#a-drawn-scene-with-depth) it goes above 1: a flame, a spark, a wave of light, `P.Line(a, b, brightness=6, blend="plus")`, are brighter than white paper, and where such lines cross their light adds up. What lies flat on the frame shines like that too once the camera has [a finish](#glow-colour-and-grain-of-the-whole-picture), `scene.camera.set(bloom=1)`: without one it ends at white, and a number above 1 is refused. `it.animate.set_brightness(9)` flares up.
 
 ### Paper, cloth, a photograph on a shape
 
@@ -747,6 +747,34 @@ P.run(scene)
 - A drawing or an artwork takes one edge for all its shapes. A copy shares it until it gets its own, and `set_edge(None)` ends it.
 - A text or an image has none: `.set_blur(.05)`, or a layer's `mask=`, which may be soft. A shape that turns into another has none either: fade from one to the other.
 
+### Glow, colour and grain of the whole picture
+
+What a camera's lens, its film and the developing do is said once, to the camera, and is done to everything in the picture, 2D and 3D:
+
+```python
+import palladion as P
+
+scene = P.Scene(background="#0b1026")
+moon = P.Circle(.8, fill_color="#fff6da", fill_opacity=1, stroke_width=0, brightness=4).move_to((3.5, 1.8, 0))
+sea = P.Rectangle(width=16, height=3, fill_color=P.LinearGradient("#1d3a63", "#0a1430"), fill_opacity=1, stroke_width=0).to_edge(P.DOWN, buff=0)
+boat = P.Polygon((-1, 0, 0), (1, 0, 0), (.6, -.45, 0), (-.6, -.45, 0), fill_color="#c9773d", fill_opacity=1, stroke_width=0).move_to((-3, -1, 0))
+caption = P.Text("Nobody was awake").to_edge(P.DOWN).fix_in_frame()
+
+scene.camera.set(bloom=1, grain=1, contrast=1.1, tint_darks=P.TEAL, tint_lights=P.ORANGE)
+scene.add(sea, moon, boat, caption)
+scene.play(boat.animate(run_time=3).shift(4*P.RIGHT))
+scene.play(scene.camera.animate(run_time=2).set(exposure=-12))
+P.run(scene)
+```
+
+- **1 is the natural amount, 0 none, 2 twice that**, of `bloom` (what is bright glows round itself), `halation` (a red rim round what is brighter than white) and `grain`.
+- **`bloom` begins above `bloom_from`**, 1 as it starts, which is white: a lamp glows and a page doesn't. A light needs something darker round it to be seen: on white paper it is lost. In a flat drawing a lamp is a thing with a `brightness`: at 2 it begins to glow, 4 is a lamp, 8 a strong one, and its middle is the brightest place. `glow=` alone lays light round a thing that keeps its own colour, brighter at the rim than inside. Light that is added passes white too, `blend="plus"` over something bright; a plain colour ends there. For bright colours to bloom too give it `bloom_from=.7`, and less for a haze over everything. Thin lines of light need a `brightness` of 5 to 10, or `bloom_from=.4`, which also keeps their glow steady while things move fast.
+- **`contrast`** and **`saturation`** leave the picture at 1. `contrast` turns about a middle grey, `contrast_around=.18`; on white paper write `contrast_around=.9`, so that the paper stays white and the ink deepens.
+- **`tint_darks`** and **`tint_lights`** lean the dark and the light parts towards a colour, and `tint=.3` leans them farther; white paper turns slightly cream under an orange, half as much at `tint=.08`. They change no brightness.
+- **`exposure`** is in stops: 1 is twice the light, -1 half. Animated to -12 it is a fade to black.
+- **What `fix_in_frame()` holds lies over all of this**, so a caption keeps its colours, and stays when the picture fades.
+- Each is a value as any other: `scene.camera.animate.set(bloom=2)`, `scene.camera.exposure = -glow.value`. A film takes them for all its scenes, `P.Film(..., grain=1, contrast=1.1)`, and a scene's own win, word by word.
+
 ## A look of your own
 
 Where gradients and blends stop, write the pixel yourself: about twenty lines of [Slang](https://shader-slang.org) in a file beside the script. [`examples/print`](../examples/print/scene.py) turns a landscape into a two-ink print this way.
@@ -863,6 +891,7 @@ scene.play(marble.animate.set(grain=.3))
 | take a drawn or painted picture apart and move its parts | `fox = P.trace("fox.png", height=4)`, `fox.select(inside=shape)`: [above](#a-drawn-picture-as-shapes) |
 | show a photograph or a painted picture | `P.ImageMobject("lake.jpg", width=16)`: [above](#a-picture-from-a-file) |
 | join, cut, grow or round shapes | `P.Union(a, b)`, `P.Difference(a, b)`, `P.Outset(a, .1)`, `a.round_corners(.2)`: [above](#shapes-from-shapes) |
+| let bright light bloom, add grain, grade the colours, fade all to black | `scene.camera.set(bloom=1, grain=1, contrast=1.1)`, `scene.camera.animate.set(exposure=-12)`: [above](#glow-colour-and-grain-of-the-whole-picture) |
 | give the whole picture a look of your own | `scene.camera.add_effects(P.ShaderEffect("look.slang", "Vignette", amount=.8))`: [above](#a-look-of-your-own) |
 | make a 3D surface of a material of your own | `P.Sphere(material=P.ShaderMaterial("look.slang", "Marble", grain=.7))`: [above](#a-surface-of-your-own) |
 | **On screen** | |

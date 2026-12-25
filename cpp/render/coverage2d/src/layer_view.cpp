@@ -415,7 +415,7 @@ std::shared_ptr<const FrameLayers> frame_layers(const scene::FrameDescription& f
       for (size_t i = 0; i < seen.size(); ++i)
         if (const scene::Draw2& d = *step->draws[i]; !seen[i].names.empty())
           if (std::ranges::none_of(out->contents, [&](const auto& have) { return have->hash == d.picture->soft->content->hash; })) out->contents.push_back(d.picture->soft->content);
-      cut_step(step, seen, cut, of, *drawn, out->read);
+      cut_step(step, seen, cut && !step->above, of, *drawn, out->read);
     } else {
       drawn->overlay.push_back(step), out->read.emplace_back();
     }

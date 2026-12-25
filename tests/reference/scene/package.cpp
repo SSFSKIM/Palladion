@@ -5,6 +5,7 @@
 #include <thread>
 
 #include "palladion/eval/expr_program.h"
+#include "palladion/eval/finish.h"
 #include "palladion/reference/overlay.h"
 #include "palladion/reference/scene_picture.h"
 
@@ -404,6 +405,7 @@ const std::map<std::string, std::string>& may_leave_out() {
       {"curve-in-space", "lines in the world that face the viewer"},
       {"surface-lines", "surfaces with lines of constant u and v"},
       {"frame-effect", "shaders over the whole frame"},
+      {"finish", "the bloom, halation, grade, grain and exposure of the whole picture"},
       {"air", "light and mist in the air"},
   };
   return kinds;
@@ -534,6 +536,9 @@ Reading Reader::at(std::int64_t flicks, std::optional<std::int64_t> opening) {
       case schema::NodeKind::SampledField:
       case schema::NodeKind::Shader:
       case schema::NodeKind::ShaderValue: break;  // definitions, which draw nothing by themselves
+      case schema::NodeKind::FrameFinish:
+        if (eval::finish_at([&](PropertyId id, std::size_t k) { return shown[id][k]; }, flicks)) refuse("finish");
+        break;
       case schema::NodeKind::Path2D:
       case schema::NodeKind::Text:
       case schema::NodeKind::Equation:

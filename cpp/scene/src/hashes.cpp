@@ -268,9 +268,9 @@ Hash overlay_list_hash(std::span<const Draw2* const> draws, Bytes* preimage) {
 }
 
 Hash overlay_step_hash(const std::optional<OverlayHeader>& header, const Hash& list, Bytes* preimage,
-                       const std::optional<Vec3>& base, std::span<const DrawGroup> groups, bool over_scene) {
+                       const std::optional<Vec3>& base, std::span<const DrawGroup> groups, bool over_scene, bool above) {
   Encoder e(kOverlayStepDomain, preimage);
-  e.u8(std::uint8_t((header ? 1 : 0) | (base ? 2 : 0) | (groups.empty() ? 0 : 4) | (over_scene ? 8 : 0)));
+  e.u8(std::uint8_t((header ? 1 : 0) | (base ? 2 : 0) | (groups.empty() ? 0 : 4) | (over_scene ? 8 : 0) | (above ? 16 : 0)));
   if (header) e.raw(header->transform.data(), sizeof header->transform).raw(&header->stroke_scale, sizeof(double));
   if (base) e.f32s(*base);
   if (!groups.empty()) groups_parts(e, groups);
@@ -341,10 +341,10 @@ Hash seen_layer_hash(const SeenLayer& l, Bytes* preimage) {
 
 Hash sections_digest(const Hash& view, const Hash& scene3, std::span<const Hash> overlay_steps, Bytes* preimage,
                      schema::Look look, std::span<const std::shared_ptr<const ShaderCall>> effects,
-                     std::span<const SeenLayer> world) {
+                     std::span<const SeenLayer> world, const Finish* finish, bool above_white) {
   Encoder e(kSectionsDomain, preimage);
   e.hash(view).hash(scene3).count(overlay_steps).hashes(overlay_steps);
-  const bool more = !effects.empty() || !world.empty();
+  const bool finished = finish || above_white, more = !effects.empty() || !world.empty() || finished;
   if (look != schema::Look::Film || more) e.u8(std::uint8_t(look));
   if (more) {
     e.count(effects);
@@ -354,6 +354,20 @@ Hash sections_digest(const Hash& view, const Hash& scene3, std::span<const Hash>
     e.count(world);
     for (const SeenLayer& l : world) e.hash(l.hash);
   }
+  if (finished) {
+    e.u8(above_white).present(finish != nullptr);
+    if (finish) e.hash(finish->hash);
+  }
+  return e.done();
+}
+
+Hash finish_hash(const Finish& f, Bytes* preimage) {
+  Encoder e(kFinishDomain, preimage);
+  for (const float v : {f.bloom, f.bloom_from, f.halation, f.contrast, f.contrast_around, f.saturation}) e.f32(v);
+  for (const auto& tint : {f.tint_darks, f.tint_lights})
+    for (const float v : tint) e.f32(v);
+  e.f32(f.grain).f32(f.exposure).u64(std::uint64_t(f.time)).present(f.fixed != nullptr);
+  if (f.fixed) e.hash(f.fixed->hash);
   return e.done();
 }
 
