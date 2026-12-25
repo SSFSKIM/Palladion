@@ -255,5 +255,6 @@ def test_the_end_that_is_read_of_it_is_the_real_one(poses) -> None:
     turn = s.camera.animate.orbit(60 * D)
     s.play(turn, s.camera.animate(run_time=1).set(look_at=(0, 0, 2)).at(turn.end))
     s.wait(.2)
-    _, frames = poses(s, 0, 30, 40)
-    assert frames[1][:, 2] == pytest.approx((np.sin(60 * D), -np.cos(60 * D), 0), abs=1e-4) and frames[2][2, 2] < -.1
+    eyes, frames = poses(s, 0, 30, 40)
+    assert frames[1][:, 2] == pytest.approx((np.sin(60 * D), -np.cos(60 * D), 0), abs=1e-4)
+    assert eyes[1][2] == pytest.approx(0, abs=1e-4) and eyes[2][2] == pytest.approx(2, abs=1e-4)  # with what it looks at
