@@ -3253,7 +3253,7 @@ void Writer::tier1_opening(const Scene& s0) {
     const std::uint32_t i = o_.card_roots[k];
     if (!node(s0, i).visible) continue;
     if (auto c = card(s0, k)) {
-      cards3_.push_back({i, {}, ctx_.layers && ctx_.layers->still_card(k, ctx_.frame)});
+      cards3_.push_back({i, {}, ctx_.cards && ctx_.cards->still(k, ctx_.frame)});
       t.cards.push_back(std::move(*c));
     }
   }
