@@ -1926,11 +1926,10 @@ class _View:
         self.__dict__.setdefault("_casts_become", []).append(said)
 
     # How much of a curve in space there is (three_d/lines.py).
-    def _say_part(self, first, last) -> None:
-        from palladion.three_d.lines import divide
+    def _say_part(self, other, a, b) -> None:
+        from palladion.three_d import lines
 
-        part = divide(self._real.node)
-        self.__dict__.setdefault("_cast_ends", {})[id(part), "value"] = part, "value", (first, last)
+        lines.record_part(self, other, a, b)
 
     # The light of a surface (three_d/emission.py): the values it is made of, as what an object casts.
     def _shines(self, **said) -> None:

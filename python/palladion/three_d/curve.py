@@ -59,6 +59,28 @@ class _Traced(NamedTuple):
     live: bool  # whether it changes as the scene plays
     found: np.ndarray | None  # its points at even shares
 
+    def closes(self, n: int) -> bool:
+        """Whether its last point is its first, whatever the values are that it follows; not of fewer than three pieces."""
+        if n < 3:
+            return False
+        if self.traced is None or not self.live:
+            if self.found is None:
+                return False
+            ends, size = self.found[[0, -1]], np.ptp(self.found, 0).max()
+            return bool(np.abs(ends[1] - ends[0]).max() <= 1e-6 * size)
+        from palladion.timeline.mapped import _numbers as numbers
+        from palladion.timeline.mapped import _Some
+
+        for seed in (1, 2):
+            try:
+                points = [X.substitute(self.traced, {0: self.at(s)}) for s in (0.0, 0.37, 1.0)]
+                first, middle, last = numbers([X.lift(c) for p in points for c in p], _Some(seed).leaf).reshape(3, 3)
+            except Exception:  # noqa: BLE001 -- it reads what no number stands for here
+                return False
+            if not np.abs(last - first).max() <= 1e-6 * np.abs(middle - first).max():
+                return False
+        return True
+
     def pieces(self, samples: int | None) -> int:
         n = samples or (_pieces_for(self.found) if self.found is not None and len(self.found) > 2 else _LIVE)
         return min(_MOST, max(_LIVE, 2 * n)) if self.live and samples is None else n
@@ -148,7 +170,7 @@ class Curve3D(LineHandle):
             _refuse(f"{what}(closed=True) is for a list of points: a function is closed where it comes back to its start")
         self._formula = self._line = None
         if thickness is None:
-            rows = self._rows_of(curve, t_range, samples, what) if callable(curve) else self._rows_through(curve, closed, smooth, what)
+            rows, closed = self._rows_of(curve, t_range, samples, what) if callable(curve) else self._rows_through(curve, closed, smooth, what)
             self._draw(rows, closed=closed, color=color, default=PURE_YELLOW, stroke_width=stroke_width, emission=emission,
                        emission_strength=emission_strength, unlit=unlit, blend=blend, motion_blur=motion_blur, cap_style=cap_style,
                        casts_shadows=casts_shadows, key=key, roughness=roughness, metalness=metalness)
@@ -167,25 +189,34 @@ class Curve3D(LineHandle):
     @staticmethod
     def _rows_of(fn, t_range, samples, what: str):
         """The rows of a line by a function: numbers where it stands still, else a formula of the row. They are even in its
-        parameter, and so is what is there of it at each share, as Manim's is."""
+        parameter, and so is what is there of it at each share, as Manim's is. And whether it comes back to its start: its last
+        piece then leads there, so that it has no two ends that lie on each other."""
         t = _trace(fn, t_range, what)
         n = samples or max(t.pieces(None) * _CLOSER, PIECES)
+        closed = t.closes(n)
         if t.traced is None:
-            return table_of(_numbers(fn, np.linspace(*t.ends, n + 1)))
+            return table_of(_numbers(fn, np.linspace(*t.ends, n + 1))[:n + 1 - closed]), closed
         if any(e.op == X.Op.Column and not e.args for e in X.leaves(*t.traced)):
             _refuse(f"{what}(...): its function reads the row of a copy, and what is drawn as a line has rows of its own: draw it as a "
                     "round tube, thickness=, which each copy may have in a shape of its own")
         still = None if t.live else _at_start(t.traced, t.ends[0] + (t.ends[1] - t.ends[0]) * np.linspace(0, 1, n + 1))
         if still is not None:
-            return table_of(still)
-        return table_of(X.substitute(t.traced, {0: t.at(mul(1 / n, Table.row()))}), pieces=n)
+            return table_of(still[:n + 1 - closed]), closed
+        return table_of(X.substitute(t.traced, {0: t.at(mul(1 / n, Table.row()))}), rows=n + 1 - closed), closed
 
     @staticmethod
     def _rows_through(points, closed: bool, smooth: bool, what: str):
         """The rows of a line through points, each of those at an even share of it."""
         line, shares = _line_between(points, closed, smooth, what, 1 / _CLOSER**2)
-        line, shares = fine(np.vstack([line, line[:1]]) if closed else line, shares)  # a closed one's last row is its first
-        return table_of(line, along=shares)
+        if not closed:
+            line, shares = fine(line, shares)
+            return table_of(line, along=shares), False
+        # Its rows are even in the share, since a table's own shares have none for the piece that leads back.
+        given = len(points)
+        most = int(np.bincount(np.minimum(shares[:-1] * given + 1e-9, given - 1).astype(int)).max())
+        count = given * max(min(2 * most, max(8, _MOST * 4 // given)), -(-PIECES // given))
+        line = np.vstack([line, line[:1]])
+        return table_of(np.stack([np.interp(np.arange(count) / count, shares, line[:, k]) for k in range(3)], 1)), True
 
     def _of_points(self, points, r, closed: bool, smooth: bool, look: dict, what: str):
         r = _number(r, what, "thickness", "the curve is a fixed shape; animate its colour or opacity, or give the curve as "

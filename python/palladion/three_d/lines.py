@@ -59,10 +59,10 @@ def refuse_two_widths(what: str) -> None:
 
 
 # -- the rows ------------------------------------------------------------------------------------------------------------------
-def table_of(place, *, along=None, pieces: int | None = None) -> Table:
-    """The rows of one line: `place` its points, n x 3, or three expressions of the row, of which there are `pieces` + 1."""
-    formula = pieces is not None
-    table = Table(pieces + 1 if formula else len(place))
+def table_of(place, *, along=None, rows: int | None = None) -> Table:
+    """The rows of one line: `place` its points, n x 3, or three expressions of the row, of which there are `rows`."""
+    formula = rows is not None
+    table = Table(rows if formula else len(place))
     (table.formula if formula else table.constant)("place", place, "place")
     if along is not None:
         table.constant("along", along)
@@ -229,35 +229,24 @@ class LineHandle(SurfaceHandle):
         `track.pointwise_become_partial(track, 0, share.value)` is there as far as the ship that stands at that share. Shares are
         of the whole curve, however much of it is there now, even in its parameter as `Create` draws it on: half of a curve by
         `f` over (0, 1) ends at `f(.5)`. Of another curve it takes the shape and the place too, and keeps its own look."""
-        real, of = (getattr(h, "_real", h) for h in (self, other))
-        what = f"{type(real).__name__}.pointwise_become_partial(...)"
-        if not isinstance(of, LineHandle):
-            _refuse(f"{what} of {other!r}", "It is of another curve in space, or of itself.")
-        for h in (real, of):
-            if not h._is_line() and "tube" not in h.node.__dict__:
-                _refuse(f"{what} of {h!r}, a round tube that is one mesh", "Give it stroke_width= in place of thickness=, or the curve "
-                        "as a function: a part of either may be there.")
-            if not h._is_line() and h.node.maps:
-                _refuse(f"{what} of {h!r}, which wears an image", "Give the tube one colour, or draw it as a line, stroke_width=.")
-        first, last = _share(a, "a"), _share(b, "b")
-        if of is not real:
-            self._take_shape(of, what)
-        self._say_part(first, last)
+        self._say_part(other, a, b)  # nothing is asked here of what an updater's own view stands for
         return self
 
-    def _take_shape(self, of, what: str) -> None:
-        from palladion.mobject.handle import _guard_edit, is_view
+    def _say_part(self, other, a, b) -> None:
+        from palladion.mobject.handle import _guard_edit
 
-        ours, theirs = getattr(self, "_real", self).node, of.node
-        lines = isinstance(ours, Lines) and isinstance(theirs, Lines)
-        same = ours.table is theirs.table and ours.closed == theirs.closed if lines else ours.__dict__.get("tube") is theirs.__dict__.get("tube")
-        if is_view(self) or stepping.CALL.get() is not None:
-            if not same:
-                _refuse(f"{what} of {of!r}, which is another curve, while the scene plays", "Make it a copy of that one: part = "
-                        "track.copy(), and then part.animate.pointwise_become_partial(track, 0, 1).")
-            return
+        of, same, part = part_said(self, other, a, b)
+        if _IN_CALL and (call := stepping.CALL.get()) is not None:
+            call.refuse_edit(self, "how much of it there is", "Say it once, by a value: track.pointwise_become_partial(track, 0, "
+                             "share.value) with `share = P.ValueTracker(0)`, and change that.")
         _guard_edit(self)
-        if not same and not lines:
+        if of is not self:
+            self._take_shape(of, same)
+        divide(self.node).value = part
+
+    def _take_shape(self, of, same: bool) -> None:
+        ours, theirs, what = self.node, of.node, _of_a_part(self)
+        if not same and not (self._is_line() and of._is_line()):
             _refuse(f"{what} of {of!r}: a round tube (thickness=) takes no part of another curve", "Make it a copy of that one, "
                     "which has the same shape, and give the copy its look.")
         if ours.parent is not theirs.parent:
@@ -269,14 +258,37 @@ class LineHandle(SurfaceHandle):
         for prop in PLACING:
             setattr(ours, prop, theirs.base(prop))
 
-    def _say_part(self, first, last) -> None:
-        from palladion.mobject.handle import _guard_edit
 
-        if _IN_CALL and (call := stepping.CALL.get()) is not None:
-            call.refuse_edit(self, "how much of it there is", "Say it once, by a value: track.pointwise_become_partial(track, 0, "
-                             "share.value) with `share = P.ValueTracker(0)`, and change that.")
-        _guard_edit(self)
-        divide(self.node).value = first, last
+def _of_a_part(h) -> str:
+    return f"{type(h).__name__}.pointwise_become_partial(...)"
+
+
+def part_said(h, other, a, b) -> tuple:
+    """What `h`, a curve or a view of one, becomes a part of: that curve, whether it is of the shape that `h` has, and the shares."""
+    real, of = (vars(x).get("_real", x) if isinstance(x, Mobject) else x for x in (h, other))
+    what = _of_a_part(real)
+    if not isinstance(of, LineHandle):
+        _refuse(f"{what} of {other!r}", "It is of another curve in space, or of itself.")
+    for x in (real, of):
+        if not x._is_line() and "tube" not in vars(x.node):
+            _refuse(f"{what} of {x!r}, a round tube that is one mesh", "Give it stroke_width= in place of thickness=, or the curve as a "
+                    "function: a part of either may be there.")
+        if not x._is_line() and x.node.maps:
+            _refuse(f"{what} of {x!r}, which wears an image", "Give the tube one colour, or draw it as a line, stroke_width=.")
+    ours, theirs = real.node, of.node
+    same = ours.table is theirs.table and ours.closed == theirs.closed if real._is_line() and of._is_line() else \
+        vars(ours).get("tube") is vars(theirs).get("tube")
+    return of, same, (_share(a, "a"), _share(b, "b"))
+
+
+def record_part(view, other, a, b) -> None:
+    """What `.animate` has the part end at."""
+    of, same, part = part_said(view, other, a, b)
+    if not same:
+        _refuse(f"{_of_a_part(view._real)} of {of!r}, which is another curve, while the scene plays", "Make it a copy of that one: part = "
+                "track.copy(), and then part.animate.pointwise_become_partial(track, 0, 1).")
+    held = divide(view._real.node)
+    vars(view).setdefault("_cast_ends", {})[id(held), "value"] = held, "value", part
 
 
 __all__ = ["LineHandle", "table_of"]

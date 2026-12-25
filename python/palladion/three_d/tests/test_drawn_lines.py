@@ -129,7 +129,7 @@ def test_how_it_is_drawn():
     assert c.node.covers and c.node.base("motion_blur") == 1
     with refused("multiply", NotImplementedError):
         c.set_blend("multiply")
-    with refused("round", NotImplementedError):
+    with refused("corners", NotImplementedError):
         c.set_joint_type("miter")
 
 
@@ -203,14 +203,27 @@ def test_a_curve_that_follows_a_value_is_a_formula_of_the_row(film):
         P.Curve3D(lambda t: (math.cos(t), 0, 0), (0, k.value))
 
 
+def test_a_function_that_comes_back_to_its_start_is_closed():
+    k = P.ValueTracker(1)
+    ring = lambda t: (X.cos(t), k.value * X.sin(t), 0)  # noqa: E731
+    for f, ends, closed in ((lambda t: (X.cos(t), X.sin(t), 0), (0, math.tau), True), (lambda t: (math.cos(t), math.sin(t), 0), (0, math.tau), True),
+                            (ring, (0, math.tau), True), (ring, (0, 3), False), (ring, (0, k.value * math.tau), False), (helix, (0, 6), False),
+                            (lambda t: (t * (1 - t), 0, 0), (0, 1), True), (lambda t: (t, k.value * t * (1 - t), 0), (0, 1), False)):
+        c = P.Curve3D(f, ends)
+        p = column(c)
+        assert c.node.closed is closed and np.allclose(p[0], p[-1]) is False
+
+
 def test_points_and_a_closed_curve():
     ring = [(math.cos(a), math.sin(a), 0) for a in np.linspace(0, math.tau, 24, endpoint=False)]
     c = P.Curve3D(ring, closed=True)
-    p, along = column(c), column(c, "along")[:, 0]
+    p = column(c)
     assert c.node.closed and np.abs(np.linalg.norm(p, axis=1) - 1).max() < 1e-3 and c.width == pytest.approx(2, abs=1e-2)
-    assert along[0] == 0 and along[-1] == 1 and (np.diff(along) >= 0).all() and np.allclose(p[0], p[-1])
-    quarter = p[np.searchsorted(along, .25)]
-    assert np.abs(quarter - (0, 1, 0)).max() < .05
+    assert c.node.by["along"] is None and not np.allclose(p[0], p[-1]), "the last piece leads back, and has its share as every other"
+    assert p[len(p) // 4] == pytest.approx((0, 1, 0), abs=1e-6)
+    twice = P.Curve3D([*ring[:5], ring[4], *ring[5:]], closed=True)
+    q = column(twice)
+    assert twice.node.closed and np.linalg.norm(np.diff(q, axis=0), axis=1).min() > 0 and q[6 * len(q) // 25] == pytest.approx(ring[5], abs=1e-6)
     corners = P.Curve3D([(0, 0, 0), (1, 0, 0), (1, 4, 0)], smooth=False)
     q, share = column(corners), column(corners, "along")[:, 0]
     assert np.allclose(q[np.searchsorted(share, .5)], (1, 0, 0), atol=.2), "each of the points given at an even share, as it is drawn on"
@@ -317,6 +330,33 @@ def test_it_is_drawn_on_and_taken_away_and_drawn_again(film, make):
     assert ends[[0, 5, 10, 15, 25, 32], 1] == pytest.approx((0, .5, 1, .5, .5, 1), abs=1e-6)
 
 
+def test_it_is_written_and_a_solid_is_not(film):
+    s = film.scene
+    s.play(P.Write(P.Group(P.Curve3D(helix, key="c"), P.Circle())))
+    seen = film.look("c", "trim_end", "stroke_width")
+    assert seen[0, 0] == 0 and seen[-1] == pytest.approx((1, .04))
+    other = P.Scene()
+    other.play(P.Write(P.Sphere()))
+    with refused("FadeIn", NotImplementedError):
+        other.to_wire()
+
+
+def test_where_it_is_as_the_scene_plays(film):
+    s = film.scene
+    k, balls = P.ValueTracker(1), [P.Dot3D(key=f"at{i}") for i in range(4)]
+    lines = [P.Curve3D(lambda t: (t, 0, k.value * t), (0, 2)), P.Curve3D(lambda t: (t, 0, t), (0, 2)),
+             P.Line3D((0, 0, 0), (0, 0, k.value), stroke_width=2), P.Curve3D(lambda t: (t, 0, 0), (0, 4))]
+    lines[3].pointwise_become_partial(lines[3], 0, .25 * k.value)
+    s.add(*lines, *balls)
+    for ball, line in zip(balls, lines):
+        ball.move_to(line.live.get_center())
+    s.play(k.animate.set_value(3), lines[1].animate.rotate(P.PI, axis=P.RIGHT))
+    at = [film.look(f"at{i}", "translation") for i in range(4)]
+    assert at[0][0] == pytest.approx((1, 0, 1)) and at[0][-1] == pytest.approx((1, 0, 3))
+    assert at[1] == pytest.approx(np.tile((1, 0, 1), (len(at[1]), 1)), abs=1e-6), "it turns about its middle"
+    assert at[2][-1] == pytest.approx((0, 0, 1.5)) and at[3][0] == pytest.approx((.5, 0, 0)) and at[3][-1] == pytest.approx((1.5, 0, 0))
+
+
 def test_a_flash_passes_along_it(film):
     s = film.scene
     c = P.Curve3D(helix, (0, 6), emission=P.YELLOW, key="c")
@@ -387,6 +427,17 @@ def test_a_part_is_animated_drawn_on_and_copied(film):
     assert ends[5] == pytest.approx((.2, .4)) and ends[FPS] == pytest.approx((.2, .6)) and ends[15] == pytest.approx((.35, .8))
     assert ends[25] == pytest.approx((0, .25))
     assert film.look("d", "trim_start", "trim_end")[25] == pytest.approx((.5, 1))
+
+
+@pytest.mark.parametrize("name", ["itself", "the curve"])
+def test_an_updater_says_it_too(film, name):
+    s = film.scene
+    share, track = P.ValueTracker(0), P.Curve3D(helix, (0, 6), key="track")
+    s.add(track)
+    track.add_updater((lambda m: m.pointwise_become_partial(m, 0, share.get_value())) if name == "itself" else
+                      lambda m: m.pointwise_become_partial(track, 0, share.get_value()))
+    s.play(share.animate(rate_func=P.linear).set_value(1))
+    assert film.look("track", "trim_end")[1:FPS, 0] == pytest.approx(np.arange(1, FPS) / FPS, abs=1e-6)  # from the frame after it is said, as all
 
 
 def test_a_part_that_follows_from_a_line_on(film):

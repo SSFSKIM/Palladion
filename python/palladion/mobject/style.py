@@ -584,7 +584,7 @@ class StyleMixin:
         letters, ends = self._paints(), name == "cap_style"
         if member and (ends or not letters or _is_zero(authored(self.node, "stroke_width")[0])):
             return
-        why = ("a line in space turns every corner round" if self._is_line() else
+        why = ("a line in space turns its corners in one way" if self._is_line() else
                "it is drawn without a stroke" if not letters else
                "the outline of a letter is closed, so it has no ends" if ends else
                "the outline of a letter has mitred corners in the package")
