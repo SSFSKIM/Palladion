@@ -14,7 +14,7 @@ Four pieces that are being built answer a part each, and each differently: a cut
 
 - **A function of the place in the body's own space, at rest.** So rock keeps its layers when it bends, and a heart its muscle when it beats. What moves *through* a body, heat or coolant, is time in the function, or a [field](2026-12-24-sampled-field.md).
 - **What it gives** at a place, in the numbers that the [light page](2026-12-24-3d-light-definition.md) has for light inside things: *colour* (what a thick piece of it sends back of even light, by channel; it alone says how much goes on at each meeting: 0 is glass, which only swallows, near 1 is milk), *way* (how far light goes before it meets something, by channel; 0, the default: it is opaque), and *light* that it sends itself.
-- **A way is a length in the body at rest and grows with the body** (by the cube root of its matrix's determinant, as on the light page), so a candle that grows in from nothing stays the same candle. So is the metre by which `light` is counted.
+- **A way is a length in the body at rest and grows with the body** (by the cube root of a determinant, as on the light page: that of the matrix from the body at rest to the scene, `M · at_rest⁻¹`), so a candle that grows in from nothing stays the same candle. So is the metre by which `light` is counted.
 - **What happens at the border belongs to the skin,** the `Surface`: whether light is bent there and thrown back. The same inside is a boiled sweet in a skin that bends light and wax in one that doesn't.
 - **Opaque is the end of the same scale** and no other kind. With a way of 0 nothing is seen of the inside but where the body is cut, and there it is the colour at that place, lit as a surface.
 
@@ -37,6 +37,9 @@ One author said every hollow twice, as a shape and as a distance. A leaf answers
 
 ```
 // Surface: inside:uint = 4294967295        // an Inside; of a surface that states `body`
+// Surface: at_rest:ExprRef                 // 12, three columns and a place, of time and reads: from the surface's own space to that of the
+                                          // body at rest, in metres. Absent: the two are one. Of any surface that states `body`, with an
+                                          // Inside or without: a way is counted in it. A constant whose determinant is 0 is refused
 
 /// What a body is made of, by place. A definition. The three values hold for the whole body and may change in time;
 /// by place they come from a Shader of point Matter, and what that does not give stays as it is stated here.
@@ -54,8 +57,15 @@ table Inside {
 // ShaderPoint Matter       // static Matter at(Params p, InsidePoint at, uint seed): at.place in the body's own space at rest, at.width
                             // (what is asked for there, a pixel's or a step's; 0 for the exact line), at.seconds, at.depth below the
                             // skin. It gives color, way and light, each with its default: a type with a colour alone is opaque
-// ExprOp Depth             // `index`: which body; `args`: the place
+// ExprOp Depth             // `index`: which body, by its Surface's node, the first of one in several; `args`: the place at rest
 ```
+
+**The body at rest has metres** (`C5-cut-open`, 2026-12-26). A surface's own space has none: the SDK's box of 4 by 2 by 1 is a cube of side 1 that its node stretches, and a model comes in parts, each in a space of its own, below a root that `height=2` scales. Said there, layers would run from −.5 to .5, 4 mm would be 4 thousandths of a radius, and how deep a place lies would have no answer. So each surface says how its space lies in the body's, and every place, way, `finest`, depth and metre of `light` is counted in the body's. Two like boxes still share one mesh, and the parts of a model one inside.
+
+- *Of the SDK's solids* it holds the sizes alone and neither their place nor their turn: x, y and z are metres from the middle, along the solid's own axes, so a log's rings are `hypot(x, y)` however it lies. *Of a model* it is the model's own space as it was brought in, its `height=` counted, for each part as it stood then.
+- **What makes the thing is its shape, what is done to it later stretches it.** A size that follows a value (`P.Cylinder(1, height=level)`) stands in `at_rest` as that same value. So a candle that burns down by its height loses what it burns, and 3 cm of rust stay 3 cm; one that is scaled, or grows in from nothing, is the same candle at every size. A number taken from the value when the script runs would not do: it is 0 for what starts from nothing, and unknown for what follows the voice.
+- `at.own` of a surface's shader stays what it is, −1 to 1 over a ball; `at.place` of a `Matter` is the place at rest.
+- *Depth.* For the SDK's box, ball, cylinder, cone and ring `depth_at` is written as plain arithmetic, live sizes included. `Depth` is for meshes, by a tree over the triangles at rest; one whose `at_rest` changes is refused by name until somebody needs it.
 
 **One form for whoever asks** (`C5-cut-open`, 2026-12-26). A cut face, a march, wandering light and a clear solid all call one function, a type of point `Matter`; none of them has a second road for formulas. A formula of the place is a type too: the engine brings one `Matter` whose colour, way and light are [formulas handed to a shader](2026-12-25-data-from-data.md#a-rule-said-once), and `inside=lambda x, y, z: ...` names it. The formula stays in the package as the expression that it is, and the build writes its Slang, by the same rules as for a surface's kernel. So no second translator of formulas stands in the SDK, whose numbers could differ from the first one's; and the processor still reads the formula, which is asked for by the exact renderer, by the bounds of the way that a march steps by, and by whoever has to know whether an inside changes in time. A leaf `Depth` of the body itself is `at.depth` there.
 
