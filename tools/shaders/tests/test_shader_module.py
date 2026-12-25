@@ -538,7 +538,7 @@ export __extern_cpp void told(float* in, float* out) {
     const float3 light = float3(in[0], in[1], in[2]);
     Arriving at = nothingArrives();
     at.around = at.rest = at.highlight = at.unshaded = light;
-    uint words[13];
+    uint words[14];
     writeArriving(&words[0], at, 0u);
     writeArrivingLamp(&words[0], 0u, Amount(1.0), light, float3(0.0, 0.0, 1.0), 0.5);
     MaterialNormals n = { float3(0.0, 0.0, 1.0), 0.0, 0.0 };

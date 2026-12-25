@@ -670,7 +670,7 @@ void register_shadows(Registry& r) {
   Implementation of;
   of.kind = kLampChanges, of.id = "rays", of.classes = {gpu::DeviceClass::VulkanCore};
   of.needs = {{"rays", [](const gpu::DeviceFacts& f) { return f.rays.enabled; }}};
-  of.forms = {kLampChangesForm, "", {{view3d::kSurfacesForm}, {kLampSharesForm}, {rays::kSceneForm}, {view3d::kCopiesForm}}};
+  of.forms = {kLampChangesForm, "", {{view3d::kSurfacesForm, view3d::kDrawnForm}, {kLampSharesForm}, {rays::kSceneForm}, {view3d::kCopiesForm}}};
   of.exec.modules = {shaders::changes(), shaders::changes_glass()};
   for (const auto& m : of.exec.modules)
     for (const char* entry : {"csChanging", "csChanges"}) of.exec.pipelines.push_back(gpu::ComputePipelineDesc{m, entry, std::string("shadows.") + entry});
