@@ -409,7 +409,7 @@ inline void preset_of(const gpu::Device& d, const RegistrySnapshot& reg, const A
 /// Every pixel may be an edge: the stored view needs no second attempt under that preset.
 inline void learn_edges(const gpu::Device& d, const Ask& ask, const ResolvedPreset& preset, LocalCapacityTable& capacities) {
   const std::string view = ask.view.empty() ? view_implementation(d.deviceClass(), CountLinks::Granted) : ask.view;
-  for (const std::string& member : {view, view + ".opaque"})
+  for (const std::string& member : {view, view + ".opaque", view + ".tile"})
     capacities.learn({"engine.view3d", member, "edges", preset.key}, A(ask.width) * ask.height);
   if (ask.lit) {
     const A pixels = A(ask.width) * ask.height;
