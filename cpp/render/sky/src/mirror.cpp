@@ -39,7 +39,7 @@ struct MirrorFrame {
   float reach;
   U lit, lamps, kinds, casts, takes, things;
   float seen;
-  U times, set, overs, pad;
+  U times, set, overs, pad[2];
   float turns, apart_, bent, dulls, try_[4];
 };
 static_assert(sizeof(MirrorFrame) == 112);

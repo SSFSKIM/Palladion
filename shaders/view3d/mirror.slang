@@ -45,7 +45,7 @@ struct MirrorFrame {
     uint times;        // how often such a one stands in the list at most, by how many times that it is off
     uint set;          // which place in the row of rays' numbers the frame's begin at
     uint overs;        // passes of csOver
-    uint pad0;
+    uint pad0, pad1;
     float turns, apart, bent, dulls;
     float4 trying;
 };
