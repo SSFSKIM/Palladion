@@ -157,7 +157,7 @@ void add_roots(GraphBuilder& b, NodeRef picture, const TodayRoots& roots, std::o
 
 bool looked_up(const scene::FrameDescription& d, const TodayRoots& roots) {
   const scene::Scene3& s3 = *d.scene3;
-  if (!roots.two_views || roots.ids || (s3.runs.empty() && s3.cards.empty() && !scene::lit(s3))) return false;
+  if (!roots.two_views || roots.ids || s3.bodies() || (s3.runs.empty() && s3.cards.empty() && !scene::lit(s3))) return false;
   const std::size_t steps = scene::scene3_steps(d);
   const std::size_t over = d.overlay.size();
   return (steps == 2 || (steps >= 4 && steps % 4 == 0)) && scene::moving_steps(d) > 1 && (over < 3 || over == 4 || over == 8);
@@ -253,9 +253,16 @@ BuildResult build_today(const scene::FrameDescription& d, const RegistrySnapshot
   // What is walked through, as a step sees it: for the last port of its view.
   const auto bodies = [&](std::uint32_t step) {
     std::vector<Input> out;
-    if (!s3.clouds()) return out;
-    if (!roots.bodies) throw std::invalid_argument("clouds: who made this frame's graph draws none");
-    for (const NodeRef n : roots.bodies(b, step)) out.push_back(Input::of(n));
+    if (!s3.bodies()) return out;
+    if (s3.clouds()) {
+      if (!roots.bodies) throw std::invalid_argument("clouds: who made this frame's graph draws none");
+      for (const NodeRef n : roots.bodies(b, step)) out.push_back(Input::of(n));
+    }
+    // What shaders draw comes after them, in the scene's order, as their areas do (view3d/air.h).
+    for (const scene::Density& a : s3.densities)
+      if (a.shader)
+        out.push_back(Input::of(b.add("engine.space", {Value::of(view.hash), Value::of(scene::density_hash(s3, a)), Value::of(a.shader->hash), Value::u32(step), Value::u32(std::uint32_t(out.size())), Value::u32(std::uint32_t(a.shape[0]))},
+                                      {made(*a.shader)})));
     return out;
   };
   if (has3d && !pair)

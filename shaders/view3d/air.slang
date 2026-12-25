@@ -309,7 +309,7 @@ AirSum airSum(AirHead* air, float2 place, float s) {
             } else if (shown) o.hides *= 1.0 - saturate(seen * sent);
             else o.adds += seen * sent, addsOpen += seen * open * airLuminance(sent);
         }
-    const float through = exp(-all), right = all > 0.0 ? (1.0 - through) / max(sum, 1e-20) : 0.0;
+    const float through = exp(-all), right = all > 1e-4 ? (1.0 - through) / max(sum, 1e-20) : 1.0;  // a body may shine and cover nothing
     o.light *= right, o.plain *= right, o.weight = right * lit, o.left = through;
     o.open = saturate((right * mistOpen + addsOpen) / max(airLuminance(o.light + o.adds), 1e-20));
     return o;

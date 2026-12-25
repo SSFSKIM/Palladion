@@ -3460,6 +3460,15 @@ std::optional<Density> Writer::density(const Scene& s0, std::uint32_t i) {
   a.amount = f32(std::max(n[P::Strength][0], 0.) * of);
   a.shape[0] = a.kind == Density::Kind::Haze ? p.density.height : p.density.core;
   a.entity = p.entity;
+  if (a.kind == Density::Kind::Shader) {
+    a.color = {}, a.amount = f32(clamp01(n[P::Strength][0]) * opacity), a.shape[0] = float(p.density.divide);
+    a.boxed = p.density.boxed, a.low = p.density.low, a.high = p.density.high;
+    if (!(a.amount > 0)) return std::nullopt;
+    a.shader = material_at(*o_.shaders, std::uint32_t(p.shader), [&](std::uint32_t v, S::PropertyId, std::uint32_t x) {
+      return n.paints->shader[std::size_t(std::lower_bound(p.shader_values.begin(), p.shader_values.end(), v) - p.shader_values.begin())][x];
+    });
+    return a;
+  }
   if (!(a.amount > 0) || (!a.covers && a.color == Vec3{})) return std::nullopt;  // a NaN shows nothing
   return a;
 }

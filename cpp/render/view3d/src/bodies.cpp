@@ -245,10 +245,10 @@ std::vector<NodeRef> add_bodies(GraphBuilder& b, const scene::FrameDescription& 
   const scene::Scene3& s = *d.scene3;
   std::vector<NodeRef> out;
   const auto areas = body_areas(d, {16, 16, 0}, step);  // whose size no kind asks
-  if (areas.empty()) return out;
+  if (areas.empty() || areas[0].shader) return out;  // clouds come first
   const CloudAtlas atlas = cloud_atlas(s);
   const Input shapes = Input::of(b.add(kCloudShapes, {Value::of(scene::cloud_shapes_hash(s)), Value::u32(atlas.width), Value::u32(atlas.height)}));
-  for (U k = 0; k < areas.size(); ++k)
+  for (U k = 0; k < areas.size() && !areas[k].shader; ++k)
     out.push_back(b.add(kBodies, {Value::of(d.view->hash), Value::of(scene::clouds_hash(s)), Value::u32(step), Value::u32(k), Value::u32(areas[k].divide)}, {{shapes}}));
   return out;
 }
@@ -326,6 +326,16 @@ void register_bodies(Registry& r) {
     return std::vector<std::vector<Bytes>>{{0, a.places() + a.walked * kBodyTileBytes}};
   };
   add(r, std::move(walk), std::move(w));
+
+  // What a shader draws: a package brings its code, and with it the implementation.
+  NodeKind space = k;
+  space.id = kSpace;
+  PortDecl textures;
+  textures.name = "textures", textures.list = true;
+  space.inputs = {textures};
+  space.params = {param("view", ParamType::Hash), param("of", ParamType::Hash), param("call", ParamType::Hash), param("step", ParamType::U32), param("set", ParamType::U32), param("divide", ParamType::U32, true)};
+  space.output = [data](const TypeArgs& a) { return data(Grid::frame(1, a.params[5].u)); };
+  if (!r.add_kind(std::move(space), &error)) throw std::logic_error("register_bodies: " + error);
 }
 
 }  // namespace palladion::render::view3d

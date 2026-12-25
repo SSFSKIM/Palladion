@@ -533,7 +533,7 @@ struct Cloud {
 /// the other two axes, with sides that rise smoothly within shape[0] of them.
 /// A Cloud has no such formula: `cloud` says what it is, and a kernel walks through it (shaders/view3d/bodies.slang).
 struct Density {
-  enum class Kind : std::uint8_t { Ball = 0, Halo = 1, Haze = 2, Cone = 3, Shaft = 4, Cloud = 5 };
+  enum class Kind : std::uint8_t { Ball = 0, Halo = 1, Haze = 2, Cone = 3, Shaft = 4, Cloud = 5, Shader = 6 };
   Kind kind = Kind::Ball;
   /// Mist covers what lies behind it, in its colour. Light only adds its own.
   bool covers = false;
@@ -545,6 +545,11 @@ struct Density {
   std::array<float, 2> shape{};
   std::vector<Pose> pose;  // per shutter step
   std::shared_ptr<const Cloud> cloud;
+  /// Of a Shader: what draws it (ShaderPoint::AlongRay), and the box in its own space outside which it is nothing. shape[0] is
+  /// how many pixels a line of sight stands for along a side, and `amount` how much of it there is, to 1.
+  std::shared_ptr<const ShaderCall> shader;
+  bool boxed = false;
+  std::array<float, 3> low{}, high{};
   std::uint32_t entity = 0;
 };
 
@@ -620,6 +625,10 @@ struct Scene3 {
   bool shows() const { return !runs.empty() || !cards.empty() || !densities.empty(); }
   bool clouds() const {
     return std::any_of(densities.begin(), densities.end(), [](const Density& a) { return a.kind == Density::Kind::Cloud; });
+  }
+  /// Whether a kernel walks through something in it.
+  bool bodies() const {
+    return std::any_of(densities.begin(), densities.end(), [](const Density& a) { return a.kind == Density::Kind::Cloud || a.kind == Density::Kind::Shader; });
   }
   bool lights_air() const {
     return std::any_of(densities.begin(), densities.end(), [](const Density& a) { return a.domain == schema::RadiometricDomain::SceneReferred; });
@@ -797,6 +806,8 @@ struct ShaderCall {
 
 /// The calls that give a frame's surfaces their material (Draw3::shader), each once, in the order of the first draw that wears it.
 std::vector<std::shared_ptr<const ShaderCall>> material_calls(const Scene3&);
+/// And of what shaders draw in space.
+std::vector<std::shared_ptr<const ShaderCall>> space_calls(const Scene3&);
 /// Whether a draw's shader is told how much light arrives (IPaintedSurface).
 inline bool answers_light(const Draw3& d) { return d.shader && d.shader->point == schema::ShaderPoint::PaintedSurface; }
 /// A picture that stands in the world, seen by the scene's camera (package.fbs WorldLayer; eval/world_layers.h).

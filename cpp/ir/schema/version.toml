@@ -54,5 +54,6 @@
 #     A formula reads one (ExprOp.Field).
 # 60: light and mist in the air of a 3D scene: Density with its DensityKind, and Strength.
 # 61: a painted surface: ShaderPoint.PaintedSurface, Shader.lamps, BakedShader.lamps.
-version = 61
+# 62: what a shader draws in space: ShaderPoint.AlongRay, DensityKind.Shader, Density.shader, low, high and detail.
+version = 62
 fingerprint = "97a54cd2372fe6a17389f20687730385bca595f890ba3d0fe140d09618e15bc9"

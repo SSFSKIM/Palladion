@@ -224,6 +224,7 @@ void put_density(Encoder& e, const Density& d) {
   e.u8(std::uint8_t(d.kind)).u8(d.covers).u8(std::uint8_t(d.domain)).f32s(d.color).f32(d.amount).f32s(d.shape).count(d.pose);
   for (const Pose& p : d.pose) e.f32s(p.turn).raw(p.at.data(), sizeof p.at);
   if (d.cloud) e.hash(d.cloud->hash);
+  if (d.shader) e.hash(d.shader->hash).u8(d.boxed).f32s(d.low).f32s(d.high);
 }
 }  // namespace
 Hash clouds_hash(const Scene3& s) {
@@ -231,6 +232,12 @@ Hash clouds_hash(const Scene3& s) {
   e.raw(s.origin.data(), sizeof s.origin);
   for (const Density& d : s.densities)
     if (d.kind == Density::Kind::Cloud) put_density(e, d);
+  return e.done();
+}
+Hash density_hash(const Scene3& s, const Density& d) {
+  Encoder e(kDensityDomain, nullptr);
+  e.raw(s.origin.data(), sizeof s.origin);
+  put_density(e, d);
   return e.done();
 }
 Hash cloud_shapes_hash(const Scene3& s) {

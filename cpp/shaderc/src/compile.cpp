@@ -184,7 +184,7 @@ class Job {
     take(d);
     if (!author) return out_->messages.empty() ? say("does not compile") : false;
     // A module of ours that sees both the author's names and the interfaces.
-    const std::string look = "import palladion.shader;\nimport \"" + main_ + "\";\n";
+    const std::string look = std::string(q_.space ? "import palladion.space;\n" : "import palladion.shader;\n") + "import \"" + main_ + "\";\n";
     seen_ = session_.loadModuleFromSourceString((ours_ + "pld_look").c_str(), (ours_ + "pld_look.slang").c_str(), look.c_str(), d.writeRef());
     take(d);
     if (!seen_) return out_->messages.empty() ? say("does not compile") : false;
@@ -209,6 +209,10 @@ class Job {
       point_ = painted ? kPainted : kMaterial;
       if (painted != is("ISurfaceMaterial")) return true;
       return say(q_.type_name + (painted ? " is an ISurfaceMaterial and an IPaintedSurface; it is one of them" : " is no ISurfaceMaterial and no IPaintedSurface, one of which a surface wears"));
+    }
+    if (q_.space) {
+      point_ = kAlongRay;
+      return is("IAlongRay") || say(q_.type_name + " is no IAlongRay, which something in space is: import palladion.space;");
     }
     const int of = is("IFrameEffect") + is("IFrameFilter") + (repeats_ = is("IFramePasses"));
     sized_ = is("IPassSize");
@@ -547,11 +551,14 @@ class Job {
     Given g{b.handles_from(), b.leaves(), {}, {}};  // with the output and the frame
     for (const EngineModule& m : modules()) g.engine_files.emplace_back(m.path);
     // The wrapper's words but the seed are pixels, or passes; and two extents in one word, which are unpacked to 16 bits.
-    for (std::uint32_t k = 0; !b.surface && k < b.wrapper_words(); ++k) {
+    for (std::uint32_t k = 0; !b.surface && !b.space && k < b.wrapper_words(); ++k) {
       if (k == 6 || (b.repeats && k >= kOwnExtent && k <= kBeforeExtent)) continue;
       const bool pass = b.repeats && k >= kPassIndex;
       g.held.push_back({k, Type::Int, pass, k == kPassCount && pass ? 1.0 : 0.0, pass ? double(kMostPasses) : Given::kMostExtent});
     }
+    if (b.space)
+      for (const auto& [k, low] : {std::pair{kRayNear, 0.0}, {kRayFar, 0.0}, {kRayWidth, 0.0}, {kRaySpread, 0.0}, {kRayOpening, 0.0}, {kRaySharp, 1e-6}, {kRayFirst, 0.0}})
+        g.held.push_back({k, Type::Float, false, low, k == kRayFirst ? 1.0 : 1e38});
     ranges(g, b.wrapper_words());
     return g;
   }

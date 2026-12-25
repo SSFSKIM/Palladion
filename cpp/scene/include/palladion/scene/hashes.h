@@ -51,6 +51,7 @@ inline constexpr std::string_view kLightStepDomain = "palladion.scene.light-step
 inline constexpr std::string_view kDensitiesDomain = "palladion.scene.densities.v1";
 inline constexpr std::string_view kCloudDomain = "palladion.scene.cloud.v1";
 inline constexpr std::string_view kCloudsDomain = "palladion.scene.clouds.v1";
+inline constexpr std::string_view kDensityDomain = "palladion.scene.density.v1";
 inline constexpr std::string_view kCloudShapesDomain = "palladion.scene.cloud-shapes.v1";
 inline constexpr std::string_view kDraw3ListDomain = "palladion.scene.draw3-list.v2";
 inline constexpr std::string_view kCardListDomain = "palladion.scene.card-list.v1";
@@ -195,6 +196,8 @@ Hash scene3_hash(const Scene3& s, Bytes* preimage = nullptr);
 Hash cloud_hash(const Cloud&, Bytes* preimage = nullptr);
 /// Of the frame's clouds: all that a walk through them reads but the camera.
 Hash clouds_hash(const Scene3&);
+/// Of one of the frame's densities, as a view sees it.
+Hash density_hash(const Scene3&, const Density&);
 /// Of their shapes alone (Cloud::hash), in order.
 Hash cloud_shapes_hash(const Scene3&);
 Hash densities_hash(std::span<const Density> all, schema::Look look, Bytes* preimage = nullptr);
