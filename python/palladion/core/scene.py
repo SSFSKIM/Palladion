@@ -26,7 +26,7 @@ import numpy as np
 
 from palladion import ir
 from palladion.claims import write as write_claims
-from palladion.expr import Expr, Graph, call_site, lift, sampled_function_bytes, trace
+from palladion.expr import Expr, Graph, call_site, lift, param, sampled_function_bytes, trace
 from palladion.ir import container
 from palladion.ir import schema_fb as fb
 from palladion.ir.builder import builder
@@ -875,6 +875,7 @@ def layout_wire(slots: list[N.Node]) -> tuple[bytes, tuple[int, ...]]:
     scene.timeline = scene.beat(T.Flicks(scene.frame), site=scene.root.site)
     scene.root.children.append(slots[0])
     emitter = _Emitter(scene)
+    emitter.gathers = False  # one tree is measured, and nothing beside it
     wire = emitter._emit()
     return wire, tuple(emitter.node_index[id(n)] for n in slots)
 
@@ -889,6 +890,14 @@ def layout_wire(slots: list[N.Node]) -> tuple[bytes, tuple[int, ...]]:
 #   refusing by raising: what it checks is the bytes themselves.
 WIRE_CHECKS: list = []
 WRITTEN_CHECKS: list = []
+
+
+_THE_FRAME = param(0)  # as a `shown_frame`: the frame itself
+
+
+def _goes_by_the_frame(n: N.Node) -> bool:
+    """Whether `n` is a tracker that is worked out at the start of each frame, and has no other time of its own."""
+    return isinstance(n, N.Tracker) and n.own_time is None and n.shown_frame is _THE_FRAME and not n.children
 
 
 class _Emitter:
@@ -914,6 +923,8 @@ class _Emitter:
         self._site_names: dict[str, str] = {}  # a site's file -> its name, for this build
         self.nodes: list[N.Node] = []
         self.node_index: dict[int, int] = {}
+        self.gathers = True  # writes the trackers that go by the frame in one time (`_emit`)
+        self.together: set[int] = set()  # those trackers: their group in the wire keeps their time for them
         self.interval_index = {id(iv): i for i, iv in enumerate(scene._intervals)}
         self.cue_index = {id(c): i for i, c in enumerate(scene._cues)}
 
@@ -1606,7 +1617,8 @@ class _Emitter:
         avoid = self.avoid(n) if n.avoid is not None else None
         world = self.world(n) if n.world else None
         order_by = self.order_by(n) if n.order_by else None
-        shown, own = (None if e is None else self.expr_ref([e]) for e in (n.shown_frame, n.own_time))
+        own_times = (None, None) if id(n) in self.together else (n.shown_frame, n.own_time)
+        shown, own = (None if e is None else self.expr_ref([e]) for e in own_times)
         fb.NodeStart(b)
         fb.NodeAddId(b, 0)
         fb.NodeAddParent(b, parent)
@@ -1832,14 +1844,32 @@ class _Emitter:
 
     def _emit(self) -> bytes:
         s, b, only = self.s, self.b, self.only
-        stack = [(s.root, -1)]
+        stack = [(s.root, -1, 0)]
         order: list[tuple[N.Node, int]] = []
+        by_frame: dict[int, list[N.Tracker]] = {}  # by the node whose time is around them, its place in the order
         while stack:  # preorder: parents before children, children in order
-            n, parent = stack.pop()
+            n, parent, around = stack.pop()
+            if n.keeps_time():
+                if self.gathers and _goes_by_the_frame(n) and isinstance(order[around][0], N.Group):
+                    by_frame.setdefault(around, []).append(n)
+                    continue
+                around = len(order)
             self.node_index[id(n)] = len(order)
             idx = len(order)
             order.append((n, parent))
-            stack.extend((c, idx) for c in reversed(n.children if only is None else only.children(n)))
+            stack.extend((c, idx, around) for c in reversed(n.children if only is None else only.children(n)))
+        # A tracker has no place, so where it stands says only whose time is around it. Those that go by the frame, a
+        # counting number's registers, are written in one time of their own for all of them: each node that opens one costs
+        # the evaluator an array over the scene's reads. The group is the wire's alone; nothing of the scene knows it.
+        for around, trackers in by_frame.items():
+            together = N.Group(type_name="Numbers")
+            together.site, together.shown_frame = trackers[0].site, _THE_FRAME
+            order.append((together, around))
+            self.node_index[id(together)] = idx = len(order) - 1
+            for n in trackers:
+                self.node_index[id(n)] = len(order)
+                order.append((n, idx))
+        self.together = {id(n) for trackers in by_frame.values() for n in trackers}
         for lamp in s._lamps_to_write(order if only is None else None):
             self.node_index[id(lamp)] = len(order)
             order.append((lamp, 0))
