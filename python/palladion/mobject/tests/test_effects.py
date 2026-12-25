@@ -296,3 +296,23 @@ def test_what_has_no_picture_of_its_own_is_refused() -> None:
         with pytest.raises((NotImplementedError, ValueError), match="ayer"):
             make()
     assert not P.Layer(P.Square(), clip=P.Circle(shadow=True)).clip._laid_under  # a clip is not drawn, nor what it casts
+
+
+def test_solids_say_what_to_write_in_place_of_a_blur_and_it_works() -> None:
+    """A group of them named a layer, which refuses solids too."""
+    ball, box = P.Sphere(), P.Cube()
+    group = P.Group(ball, P.Group(box))
+    for solid in (ball, group):
+        with pytest.raises(NotImplementedError, match=r"solids have no lens yet.*Paint what lies behind the others soft") as told:
+            solid.set_blur(.2)
+        with pytest.raises(NotImplementedError, match="thrown by the scene's lamps"):
+            solid.set_shadow()
+    with pytest.raises(ValueError, match="for solid in group: solid.set_glow()"):
+        P.Group(ball, box).set_glow()
+    for solid in P.Group(ball, box):
+        solid.set_glow()
+    card = eval(str(told.value).split("`")[1], {"P": P})
+    scene = P.Scene()
+    scene.add(group, card.shift(-6 * P.OUT))
+    scene.wait(1)
+    assert scene.to_wire()

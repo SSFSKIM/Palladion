@@ -28,23 +28,26 @@ from palladion.mobject.membership import held, owner_of
 from palladion.mobject.owner import Owner
 from palladion.mobject.typeset import Typeset
 from palladion.mobject.values import fold, is_expr
+from palladion.tex.following import FEATURES
 from palladion.tex.numbers import DecimalNumber
 from palladion.text import Text
-from palladion.text.text import EM_PER_FONT_SIZE
+from palladion.text.text import EM_PER_FONT_SIZE, _typeface
 from palladion.theme.colors import WHITE
 from palladion.theme.constants import DL, UR
+from palladion.theme.text import NORMAL
 
 from .fitting import _scene_scale
 from .rooms import Room, corners
 
 SPACE, TOUCH = .28, .07  # of an em: between two parts, and where the words written end without a space
+EQUATION = .9  # of an equation's size: words that look as large
 
 
 class Readout(Owner):
     """Words and numbers on one line, on one baseline, that stands still while the numbers change.
 
-        angle = P.DecimalNumber(theta.value, num_decimal_places=0, value_range=(0, 180), font_size=36)
-        line = P.Readout("angle ", angle, "°, of ", P.Integer(180, font_size=36), "°")
+        angle = P.DecimalNumber(theta.value, num_decimal_places=0, value_range=(0, 180))
+        line = P.Readout("angle ", angle, "°, of ", P.Integer(180), "°", font_size=36)
         line.next_to(plot, P.DOWN)         # or page.area("note").place(line)
         line.always.next_to(dot, P.UP)     # moves with the dot, and does not shake
 
@@ -57,9 +60,10 @@ class Readout(Owner):
     and what comes after it move only where the count of its digits changes. `readout[0]`, `readout[1]`, ...
     are the parts, each animated by itself; to change a value animate the tracker it reads.
 
-    The strings are as large as the first number, equation or text given with them, or of
-    `font_size`; they take `font`, `weight` and `slant` as `P.Text` does, and a number with
-    `mob_class=P.Text` has their face. `color` is the line's: the
+    Words, numbers and units are of one piece: a number has the face and the size of the words, but for what it was
+    given of its own, `font=` or `font_size=`. The words take `font`, `weight` and `slant` as `P.Text` does. They are of
+    `font_size`, or as large as the first part that has a size of its own. A number whose unit only an equation can write
+    keeps the look of an equation, and so do all where the line has no words. `color` is the line's: the
     words', and that of each number and equation that is given none (is white)."""
 
     _VECTOR = True
@@ -70,7 +74,13 @@ class Readout(Owner):
             raise ValueError('P.Readout needs its parts: P.Readout("speed ", P.DecimalNumber(v.value, value_range=(0, 9)))')
         for p in parts:
             _check(p)
-        size = font_size or next((_size_beside(p) for p in parts if isinstance(p, Typeset)), 48)
+        numbers = [p for p in parts if isinstance(p, DecimalNumber)]
+        words = _words_of(parts, text)
+        faces = {id(n): n._face_among_words(words) for n in numbers}
+        size = font_size or next((_size_beside(p, faces.get(id(p))) for p in (*filter(_says_size, parts), *numbers)), 48)
+        for n in numbers:
+            as_text = faces[id(n)] is not None or n._KIND == "text" or font_size is not None and words is None
+            n._set_among_words(None if _says_size(n) else size if as_text else size / EQUATION, faces[id(n)])
         written = [p if isinstance(p, Mobject) or not p.strip() else
                    Text(p.strip(), font_size=size, color=color, **text) for p in parts]
         if color is not None:
@@ -230,11 +240,24 @@ def _at_start(v) -> float:
         return 0.
 
 
-def _size_beside(p) -> float:
-    """The font size of words as large as `p`: digits of the text's font stand higher than an
-    equation's of the same em."""
+def _words_of(parts, text: dict) -> dict | None:
+    """The face of the line's words, as a number takes it: of its strings, or of the first text in it; None without either."""
+    said = text if any(isinstance(p, str) and p.strip() for p in parts) or text.keys() & {"font", "weight", "slant"} else \
+        next((p._faced for p in parts if isinstance(p, Text)), None)
+    return None if said is None else dict(font=_typeface(said.get("font") or ""), weight=said.get("weight") or NORMAL,
+                                          slant=said.get("slant") or NORMAL, features=FEATURES)
+
+
+def _says_size(p) -> bool:
+    """Whether a part has a size of its own: a number has one that was given or changed."""
+    return isinstance(p, Typeset) and (not isinstance(p, DecimalNumber) or p._sized or (_scene_scale(p) or 1.) != 1.)
+
+
+def _size_beside(p, face=None) -> float:
+    """The font size of words as large as `p`, which gets the words' `face` where that is given: digits of a text's font
+    stand higher than an equation's of the same em."""
     em = p.node.style.font_size * (_scene_scale(p) or 1.)
-    return (em if p._KIND == "text" else .9 * em) / EM_PER_FONT_SIZE
+    return (em if face is not None or p._KIND == "text" else EQUATION * em) / EM_PER_FONT_SIZE
 
 
 def _space(parts) -> float:

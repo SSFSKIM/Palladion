@@ -102,7 +102,7 @@ from palladion.mobject.collection import VGroup
 from palladion.mobject.frame import frame_of
 from palladion.mobject.handle import _guard_edit, is_taken, is_view, settling, take_with
 from palladion.mobject.tracker import ValueTracker
-from palladion.text.text import Text, text_style
+from palladion.text.text import EM_PER_FONT_SIZE, Text, text_style
 from palladion.theme.constants import DEFAULT_FONT_SIZE, LEFT, RIGHT
 from palladion.theme.default import current_theme
 from palladion.theme.fonts import font_of
@@ -160,6 +160,42 @@ def is_tex(unit: str | None) -> bool:
     return unit is not None and re.search(r"\\|\^|\$.*\$", unit) is not None
 
 
+_AS_WORDS = {"%": "%", "$": "$", "&": "&", "#": "#", ",": " ", ":": " ", ">": " ", ";": " ", " ": " ", "circ": "°", "degree": "°",
+             "mu": "µ", "Omega": "Ω", "cdot": "·"}
+_RAISED = str.maketrans("0123456789-+", "⁰¹²³⁴⁵⁶⁷⁸⁹⁻⁺")
+_UNIT = re.compile(r"\\(?P<text>text|textrm|textup)\s*\{|\\(?P<upright>mathrm|operatorname)\s*\{"
+                   r"|\^\s*(?P<one>\\circ|\\degree|\d)|\^\s*\{\s*(?P<raised>\\circ|\\degree|[-+]?\d+)\s*\}"
+                   r"|\\(?P<name>[a-zA-Z]+|.)|(?P<open>\{)|(?P<shut>\})|(?P<blank>~|\s+)|(?P<plain>[^\\{}^_$])")
+
+
+def unit_in_words(unit: str) -> str | None:
+    """A unit written as TeX, `r"\\%"`, `r"^\\circ"`, `r"\\,\\mathrm{m/s^2}"`, as it is among words; None for one that only an
+    equation can write."""
+    out, at, within = " " if unit[:1].isspace() else "", 0, [False]
+    while at < len(unit):
+        m = _UNIT.match(unit, at)
+        if m is None:
+            return None
+        at = m.end()
+        if m["text"] or m["upright"] or m["open"]:
+            within.append(True if m["text"] else False if m["upright"] else within[-1])
+        elif m["shut"]:
+            within.pop()
+            if not within:
+                return None
+        elif raised := m["one"] or m["raised"]:
+            out += "°" if raised[0] == "\\" else raised.translate(_RAISED)
+        elif m["name"]:
+            if m["name"] not in _AS_WORDS:
+                return None
+            out += _AS_WORDS[m["name"]]
+        elif m["blank"]:
+            out += " " if within[-1] or m["blank"] == "~" else ""
+        else:
+            out += m["plain"]
+    return re.sub(" +", " ", out) if len(within) == 1 and out.strip() else None
+
+
 def _constant(value):
     """The number a value is, or None for an expression that varies (time, a read, a
     parameter). A value is a real number (Python's or NumPy's) or a
@@ -193,6 +229,10 @@ def _arranged(glyphs) -> dict:
     value refuses a glyph edited on its own since (`_animated`)."""
     return {g.index: repr({k: v for k, v in g.node.stated_properties().items() if k not in _PAINT_KEYS})
             for g in glyphs}
+
+
+class _Unsaid(int):
+    """A size nobody gave."""
 
 
 _PAINTS = ("get_fill_color", "get_fill_opacity", "get_stroke_color", "get_stroke_width", "get_stroke_opacity")
@@ -315,12 +355,15 @@ class DecimalNumber(SingleStringMathTex):
     def __init__(self, number: float = 0, num_decimal_places: int = 2, mob_class=None, include_sign: bool = False,
                  group_with_commas: bool = True, digit_buff_per_font_unit: float = DIGIT_BUFF, show_ellipsis: bool = False,
                  unit: str | None = None, unit_buff_per_font_unit: float = 0,
-                 include_background_rectangle: bool = False, edge_to_fix=LEFT, font_size: float = DEFAULT_FONT_SIZE,
+                 include_background_rectangle: bool = False, edge_to_fix=LEFT, font_size: float = _Unsaid(DEFAULT_FONT_SIZE),
                  stroke_width: float = 0, fill_opacity: float = 1.0, *, value_range=None, font=None,
                  weight=None, slant: str | None = None, **kwargs):
-        self._words = None
-        if (mob_class, font, weight, slant) == (None,) * 4 and not is_tex(unit) and kwargs.get("engine", "typst") == "typst":
+        self._words, self._sized = None, not isinstance(font_size, _Unsaid)
+        font_size = font_size if self._sized else DEFAULT_FONT_SIZE
+        self._faced = (font, weight, slant) != (None,) * 3 or mob_class not in (None, Text) or kwargs.get("engine", "typst") != "typst"
+        if not self._faced and mob_class is None and not is_tex(unit):
             font = current_theme().number_font
+            self._faced = font is not None
         if mob_class is Text or (font, weight, slant) != (None, None, None):
             face = font_of(font or current_theme().font)
             self._KIND, self._words = "text", words(face.family)
@@ -814,6 +857,50 @@ class DecimalNumber(SingleStringMathTex):
         a, b, c = (i.origin[0] for i in ask_structure(replace(self._request(), source="0 00")).items)
         return blanks * ((b - a) - (c - b))
 
+    # -- in a line of words (`P.Readout`) ------------------------------------------------------
+    def _face_among_words(self, face: dict | None) -> dict | None:
+        """The face it takes in a line whose words have `face`: theirs, where it was given none and its unit can be written in
+        words; None where it keeps its own."""
+        own = self._faced or face is None or is_tex(self.unit) and unit_in_words(self.unit) is None
+        return None if own else face
+
+    def _set_among_words(self, size: float | None, face: dict | None) -> None:
+        """Sets it anew in `size` and `face`, each None for its own, where nothing is left behind: not once the timeline has it or
+        a glyph of it is held, moved or painted by itself."""
+        follow, size = self._follow, self._font_size if size is None else size
+        style = replace(self.node.style, font_size=size * EM_PER_FONT_SIZE) if face is None and not self._words else \
+            text_style(size, **(face or self._face))
+        if style == replace(self.node.style, font_size=style.font_size) and abs(size - self._font_size) <= 1e-9 * size \
+                or follow is not None and (follow.read or is_taken(follow.value)) \
+                or any(map(is_taken, (self, *self._companions(), *(self._glyphs or ())))):
+            return
+        try:
+            self._refuse_visible_change("its line")
+            self._refuse_other_holders()
+        except (NotImplementedError, ValueError):
+            return
+        node, saved, old = self.node, _snapshot(self), self._revision
+        try:
+            if face is not None:
+                self._KIND, self._words, self._face, self.mob_class = "text", words(face["font"].family), face, Text
+                self.unit = unit_in_words(self.unit) if is_tex(self.unit) else self.unit
+                node.__class__ = CoreText
+                for name in ("engine", "mode", "environment", "markers"):
+                    node.__dict__.pop(name, None)
+            self._font_size, node.style = size, style
+            if follow is None:
+                self._write(self.number, float(self.number), None)
+            else:
+                even = follow.even or bool(self._words)
+                anchor, edge = ((0.0, 0.0), (-1.0, None, 0.0)) if even else (follow.anchor, follow.edge)
+                self._follow = _Follow(follow.fmt, follow.value, anchor, edge, even, self._words, follow.own)
+                self._become_following(None, ())
+        except BaseException:
+            _restore(saved)
+            self._fresh_revision(old, self._revision + 3)
+            self._select_again()
+            raise
+
     def _shown(self, value: float) -> list[tuple[str, str]]:
         """Each glyph Manim makes for `value`, in order, as its role and its TeX: each
         shown character, the ellipsis, the unit."""
@@ -1048,7 +1135,12 @@ class DecimalNumber(SingleStringMathTex):
             self.number = number
             return self
         self._refuse_other_holders()
-        anchor = self._kept_point()
+        self._write(number, value, self._kept_point())
+        return self
+
+    def _write(self, number, value: float, anchor) -> None:
+        """Its one change of the tree: the characters of `value` in place of those it has, the critical point of
+        `edge_to_fix` at `anchor`. A refusal puts it back as it was."""
         self._check_source()
         shown = self._shown(value)
         parts = self._written(shown)
@@ -1080,7 +1172,6 @@ class DecimalNumber(SingleStringMathTex):
             # view copies) finds no member to read, and a read of it says it was replaced.
             part.__dict__["_lazy"] = True
         self._select_again()
-        return self
 
     def _become_following(self, tracker: ValueTracker | None, cover, *, what: str | None = None, own: bool = True) -> None:
         """Rebuilds the number in the following form, its value `tracker`'s (None: the

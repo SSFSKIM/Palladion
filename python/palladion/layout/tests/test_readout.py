@@ -253,6 +253,89 @@ def test_its_colour_is_that_of_the_numbers_and_equations_that_are_given_none():
     assert P.Readout("a ", number(v.value, 0, 9))[1].get_color() == P.WHITE
 
 
+def em(part) -> float:
+    return part.node.style.font_size
+
+
+@pytest.mark.parametrize("changes", [True, False])
+@pytest.mark.parametrize("text", [{}, {"font": "sans-serif", "weight": P.BOLD}, {"slant": P.ITALIC}])
+def test_words_numbers_and_units_are_of_one_piece(changes, text):
+    """One face and one size, whatever an equation's digits look like."""
+    v = P.ValueTracker(41.)
+    value = v.value if changes else 41.
+    n = P.DecimalNumber(value, num_decimal_places=0, value_range=(0, 99))
+    line = P.Readout("41 ", n, "°, 41 ", P.Integer(41), font_size=30, **text)
+    first = line[0].node.style
+    for part in line:
+        got = part.node.style
+        assert got.font_size == first.font_size and got.weight == first.weight and got.italic == first.italic
+    for number in (line[1], line[3]):
+        digits = number if number.value_tracker is None else P.DecimalNumber(41, num_decimal_places=0, font_size=30, **(text or {"mob_class": P.Text}))
+        want = P.Text("41", font_size=30, **text)
+        assert digits.height == pytest.approx(want.height, abs=1e-3) and digits.width == pytest.approx(want.width, rel=.06)
+    boxes = [read(m) for m in line]
+    assert all(b[1] == pytest.approx(boxes[1][1], abs=.012) for b in boxes[::2] if b is not boxes[2])
+    s = P.Scene(fps=10)
+    s.add(v, line)
+    s.play(v.animate.set_value(7.))
+    s.to_wire()
+
+
+def test_a_number_keeps_the_face_and_the_size_it_was_given():
+    own = P.DecimalNumber(3., font="monospace", font_size=60)
+    large, scaled = P.Integer(3, font_size=60), P.Integer(3).scale(2)
+    line = P.Readout("a ", own, large, scaled, " b", font_size=30)
+    a = em(line[0])
+    assert em(own) == em(large) == 2 * a and own.node.style.font_family.startswith("Noto Sans Mono")
+    assert large.node.style.font_family == line[0].node.style.font_family == scaled.node.style.font_family
+    assert em(scaled) == em(P.Text("x"))  # and its scale
+    assert em(P.Readout("a ", P.Integer(3, font_size=30))[0]) == a  # the words are as large as it
+
+
+def test_a_line_without_words_keeps_the_look_of_its_equation():
+    n = P.DecimalNumber(P.ValueTracker(3.).value, value_range=(0, 9))
+    line = P.Readout(P.MathTex(r"\theta =", font_size=36), " ", n)
+    assert em(n) == pytest.approx(em(line[0])) and n._KIND == "math"
+    assert P.Readout(P.Integer(3), " ", P.Integer(4))[1].height == pytest.approx(P.Integer(4).height)
+    assert em(P.Readout(P.Integer(3), font_size=30)[0]) == em(P.Integer(3, font_size=30))
+    words = P.Readout(P.Text("speed", font="sans-serif", font_size=30), " ", P.Integer(3))
+    assert words[1].node.style == words[0].node.style
+
+
+@pytest.mark.parametrize("unit, same", [(r"\%", "%"), ("^\\circ", "°"), (r"^{\circ}", "°"), (r"\,\mathrm{m/s^2}", " m/s²"),
+                                        (r"\text{ cm}", " cm"), (r"\ \mathrm{s}^{-1}", " s⁻¹"), (r"\mu\mathrm{m}", "µm")])
+def test_a_unit_written_as_tex_is_of_the_words_too(unit, same):
+    v = P.ValueTracker(3.)
+    line, other = (P.Readout("at ", P.DecimalNumber(v.value, value_range=(0, 9), unit=u), " or ", P.Integer(5, unit=u)) for u in (unit, same))
+    np.testing.assert_allclose([read(m) for m in line], [read(m) for m in other], atol=1e-6)
+    assert line[1]._KIND == line[3]._KIND == "text"
+
+
+def test_a_unit_that_only_an_equation_can_write_keeps_one_as_large_as_the_words():
+    n = P.DecimalNumber(3., num_decimal_places=0, unit=r"\frac{m}{s}")
+    line = P.Readout("H ", n, font_size=40)
+    assert n._KIND == "math" and P.MathTex("3", font_size=n._font_size).height == pytest.approx(line[0].height, rel=.06)
+
+
+def test_a_number_with_a_digit_of_its_own_colour_is_left_as_it_is():
+    n = P.DecimalNumber(3.5, num_decimal_places=1)
+    n[0].set_color(P.RED)
+    line = P.Readout("a ", n)
+    assert n[0].get_color() == P.RED and n._KIND == "math" and read(line[1])[1] == pytest.approx(read(line[0])[1], abs=.012)
+
+
+def test_what_a_number_was_told_before_goes_with_it():
+    v = P.ValueTracker(3.)
+    for n in (number(v.value, 0, 9, font_size=48, key="n"), P.DecimalNumber(3., key="n")):
+        n._sized = False
+        n.set_color(P.YELLOW).set_opacity(.5)
+        n.z_index = 4
+        node = n.node
+        line = P.Readout("a ", n, color=P.RED)
+        assert n.node is node and n.node.key == "n" and n.z_index == 4 and n.get_color() == P.YELLOW and n.get_fill_opacity() == .5
+        assert all(g.get_color() == P.YELLOW for g in n.declare_glyphs()) and line[0].get_color() == P.RED
+
+
 def test_a_signed_number_leaves_no_gap_before_it_while_it_is_positive():
     """The room of the sign is at the line's end."""
     v = P.ValueTracker(.9)
