@@ -322,6 +322,10 @@ void register_lit_kind(Registry& r) {
   rest.name = "rest", rest.kind = gpu::SlotKind::Bytes, rest.record_bytes = 4, rest.defined_by = "light";
   // Both are read by the places of the surfaces' records.
   require(r.add_form({.id = kLampSharesForm, .components = {light, rest}, .rounding = "", .lies_as_inputs = true}, &error));
+  Component changes = light, others_change = rest;
+  changes.name = "first", changes.format = gpu::Format::RG32Uint;
+  others_change.record_bytes = 8, others_change.defined_by = "first";
+  require(r.add_form({.id = kLampChangesForm, .components = {changes, others_change}, .rounding = "", .lies_as_inputs = true}, &error));
   Component first;
   first.name = "light", first.format = gpu::Format::RGBA16Float, first.usage = gpu::kTexSampled | gpu::kTexStorage | gpu::kTexCopySrc;
   Component a, b, others;
@@ -374,7 +378,8 @@ void register_lit_kind(Registry& r) {
   require(r.add_kind(std::move(wide), &error));
   shaded_wide.id = kWideMaterialLit;
   shaded_wide.inputs = shaded.inputs, shaded_wide.inputs.pop_back();  // nor what is walked through
-  const std::vector<PortDecl> lit_ports(shaded_wide.inputs.begin(), shaded_wide.inputs.end() - 1);  // what makes materials reads none
+  std::vector<PortDecl> lit_ports(shaded_wide.inputs.begin(), shaded_wide.inputs.end() - 1);  // what makes materials reads none, but what the
+  lit_ports.back().name = "changes";                                                         // shares go through there
   require(r.add_kind(std::move(shaded), &error));
   require(r.add_kind(std::move(shaded_wide), &error));
   for (const bool wide_view : {false, true}) {

@@ -871,7 +871,7 @@ TEST(PlacedLight, IsTheSameWhateverItsNumber) {
 
 // A plate that goes past throws an edge that is there and gone: under it a share is all or nothing at every moment, whatever its
 // mean. Under one that stands nothing changes, however soft its edge; and where no surface answers light nothing is asked.
-TEST(LampChanges, AreHowFarAShareGoesFromItsMean) {
+TEST(LampChanges, AreTheLeastAndTheGreatestShare) {
   PLD_SHADOWS_OPEN(dev);
   const auto answers = std::make_shared<scene::ShaderCall>();
   answers->point = schema::ShaderPoint::PaintedSurface;
@@ -887,7 +887,7 @@ TEST(LampChanges, AreHowFarAShareGoesFromItsMean) {
     const std::vector<scene::Lamp> lamps{sun({0, 0, 1}, wide)};
     const auto d = above(draws, lamps);
     ASSERT_NO_FATAL_FAILURE(w.frame(d, resources(), formulas(d)));
-    ASSERT_EQ(w.changed.size(), 640u * 360u);
+    ASSERT_EQ(w.changed.size(), 2 * 640u * 360u);
     const CastLamp l = cast_lamp(lamps[0], 0);
     double most = 0, mean = 0;
     U changing = 0, wrong = 0, still = 0, unseen = 0;
@@ -895,7 +895,7 @@ TEST(LampChanges, AreHowFarAShareGoesFromItsMean) {
       for (U x = 2; x < 640; x += 5) {
         const std::size_t k = std::size_t(y) * 640 + x;
         const auto at = place(*w.ask, x, y);
-        const double down = (w.changed[k] & 31) / 31., up = (w.changed[k] >> 5 & 31) / 31.;
+        const double least = (w.changed[2 * k] & 1023) / 1023., most_of_it = (w.changed[2 * k + 1] & 1023) / 1023.;
         if (std::abs(w.seen[k].arrives[3] - 20) > .001f) continue;  // a plate
         double low = 1, high = 0, sum = 0;
         for (U m = 0; m < 8; ++m) {
@@ -904,7 +904,7 @@ TEST(LampChanges, AreHowFarAShareGoesFromItsMean) {
           const double e = summed(l, at, [&](const double (&v)[3]) { return left({now, stands}, at, v); }, 24);
           low = std::min(low, e), high = std::max(high, e), sum += e / 8;
         }
-        if (high - low < .02) still += w.changed[k] != 0;  // by a corner of what goes past, at the most
+        if (high - low < .02) still += w.changed[2 * k + 1] != 0;  // by a corner of what goes past, at the most
         if (high - low < .3 || sum < .03 || sum > .97) continue;
         // A shadow that is here for one moment of the eight, which none of the shares' few rays met: they say all of it arrives, and
         // changes of nothing are not asked for.
@@ -912,7 +912,7 @@ TEST(LampChanges, AreHowFarAShareGoesFromItsMean) {
         unseen += missed;
         if (missed) continue;
         ++changing;
-        const double off = std::max(std::abs(sum - low - down), std::abs(high - sum - up));
+        const double off = std::max(std::abs(low - least), std::abs(high - most_of_it));
         mean += off, most = std::max(most, off), wrong += off > .15;
       }
     std::printf("[shadows] a sun of %.3f: %u places under what goes past, %.3f off in the middle, %.3f at most, %u by .15; %u where nothing changes; %u that the shares say nothing of\n", double(wide), changing,

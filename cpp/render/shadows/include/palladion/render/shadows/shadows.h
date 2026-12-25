@@ -40,7 +40,7 @@ inline constexpr char kLampSharesKind[] = "engine.lamp_shares";
 /// first view's where it stood there, and only one that finds none asks rays.
 inline constexpr char kLampSharesFromFirst[] = "engine.lamp_shares.from_first";
 /// The product's form, and what its reader takes of it, are view3d/lit.h's.
-using view3d::casting_lamps, view3d::kLampSharesForm, view3d::kMostNodes, view3d::kNodeLamps;
+using view3d::casting_lamps, view3d::kLampChangesForm, view3d::kLampSharesForm, view3d::kMostNodes, view3d::kNodeLamps;
 
 /// Whether a frame is drawn with shadows, which is a matter of its lamps alone: one has casts_shadows, and a surface is
 /// there to be lit. Whether anything is in its light does not count, or the picture would change as the first thing comes.
@@ -85,11 +85,10 @@ std::vector<graph::NodeRef> add_shares_from_first(graph::GraphBuilder&, const sc
                                                   graph::NodeRef first, std::span<const graph::NodeRef> shares, std::uint32_t from,
                                                   std::span<const CastScenes> scenes, float opacity = 1);
 
-/// How far each lamp's share goes below and above its mean within the shutter, for the surfaces that answer light by colours of their
-/// own (scene::answers_light): a word like the shares', of each ten bits the lower five how far down and the upper how far up, in 31sts.
-/// 0 where nothing changes. A colour that steps over the light is then the mean of what it is at the least and at the greatest, by
-/// how the mean lies between them, where the colour of the mean would be one that was never there.
-inline constexpr char kLampChanges[] = "engine.lamp_changes", kLampChangesForm[] = "lamp_changes.v1";
+/// The least and the greatest share of each lamp within the shutter, for the surfaces that answer light by colours of their own
+/// (scene::answers_light), in view3d::kLampChangesForm. A colour that steps over the light is then the mean of what it is at the one
+/// and at the other, by how the mean lies between them, where the colour of the mean would be one that was never there.
+inline constexpr char kLampChanges[] = "engine.lamp_changes";
 /// The nodes of a view of a blurred frame, one for each of its add_shares', asked `whole`; none where no such surface is or nothing moves.
 std::vector<graph::NodeRef> add_changes(graph::GraphBuilder&, const scene::FrameDescription&, graph::NodeRef surfaces, std::span<const graph::NodeRef> shares,
                                         std::span<const CastScenes> scenes, std::uint32_t step);

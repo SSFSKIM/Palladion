@@ -667,10 +667,6 @@ void register_shadows(Registry& r) {
   changed.output = as_port(0);
   changed.reuse = Reuse::Frame;
   require(r.add_kind(std::move(changed), &error));
-  Component of_first, of_rest;
-  of_first.name = "first", of_first.format = gpu::Format::R32Uint, of_first.usage = gpu::kTexSampled | gpu::kTexStorage | gpu::kTexCopySrc;
-  of_rest.name = "rest", of_rest.kind = gpu::SlotKind::Bytes, of_rest.record_bytes = 4, of_rest.defined_by = "first";
-  require(r.add_form({.id = kLampChangesForm, .components = {of_first, of_rest}, .rounding = "", .lies_as_inputs = true}, &error));
   Implementation of;
   of.kind = kLampChanges, of.id = "rays", of.classes = {gpu::DeviceClass::VulkanCore};
   of.needs = {{"rays", [](const gpu::DeviceFacts& f) { return f.rays.enabled; }}};
@@ -679,7 +675,7 @@ void register_shadows(Registry& r) {
   for (const auto& m : of.exec.modules)
     for (const char* entry : {"csChanging", "csChanges"}) of.exec.pipelines.push_back(gpu::ComputePipelineDesc{m, entry, std::string("shadows.") + entry});
   of.exec.plan = changes::plan, of.exec.sizes = changes::sizes, of.exec.cpu = changes::cpu, of.exec.record = changes::record, of.exec.judge = judge;
-  of.exec.outputs = [](const SizeContext& c) { return std::vector<std::vector<A>>{{0, rest_room(c) * 4}}; };
+  of.exec.outputs = [](const SizeContext& c) { return std::vector<std::vector<A>>{{0, rest_room(c) * 8}}; };
   require(r.add_implementation(std::move(of), &error));
   require(r.prefer(kLampChanges, gpu::DeviceClass::VulkanCore, {"rays"}, &error));
   const std::string first = group_of(kRays[0]);

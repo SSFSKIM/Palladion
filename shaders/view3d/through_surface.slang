@@ -27,14 +27,14 @@ Surface throughSurface(ThroughEntry e, uint index) {
 }
 #ifdef PAINTED_POINTS
 // What arrives at it: as much as at its pixel's nearest of its class, where it is on that; and else all.
-Arriving throughArriving<let Longer : bool>(int2 p, Surface s, MaterialPoint at, LitSpot spot, uint uses, uint named, uint* to, uint lamps, inout bool fits) {
+Arriving throughArriving<let Longer : bool>(int2 p, Surface s, MaterialPoint at, LitSpot spot, uint uses, uint named, uint* to, uint lamps, inout Varied varied, inout bool fits) {
     Lit* lit = litOf(SHADED);
     const Chunk chunk = chunkOf(SHADED, s.triangle);
     const uint glass = (chunk.looks & kFlagGlass) != 0u ? 1u : 0u;
     Surface found;
     const TrianglesOf whose = {};
     if ((lit->kinds & kFrontLit << glass) != 0u && frontSurface(frontOf(lit)->surfaces[glass], lit->camera, whose, p, chunk.draw, s.samples, at.position, found))
-        return arrivingAt<Longer>(litOfFront(lit, glass), p, found, at, spot, uses, named, to, lamps, fits);
-    return arrivingAt<Longer>(lit, p, s, at, spot, uses, named, to, lamps, fits);
+        return arrivingAt<Longer>(litOfFront(lit, glass), p, found, at, spot, uses, named, to, lamps, varied, fits);
+    return arrivingAt<Longer>(lit, p, s, at, spot, uses, named, to, lamps, varied, fits);
 }
 #endif

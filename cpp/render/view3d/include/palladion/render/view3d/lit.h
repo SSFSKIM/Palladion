@@ -55,6 +55,13 @@ struct LampShares {
 };
 static_assert(sizeof(LampShares) == 144);
 
+/// Beside a node's shares, what each goes through within the shutter: ten bits a lamp in two words, the least share and the greatest;
+/// 0 and 0 where it does not change, or by what the shares themselves do not tell of.
+///   first  RG32Uint  a pixel's first surface
+///   rest   8 bytes   the others', by Surface::index
+inline constexpr char kLampChangesForm[] = "lamp_changes.v1";
+enum LampChangesComponent : std::uint32_t { LampChangesFirst, LampChangesRest };
+
 /// The lamps of a frame that cast and give light, by their places in Scene3::lamps, ascending.
 std::vector<std::uint32_t> casting_lamps(const scene::Scene3&);
 /// Whether a frame has a lamp of a size, a rectangle or a ball; and whether it has any lamp that engine.lit3d alone draws, shadows aside: one, or a sun
@@ -88,12 +95,13 @@ inline constexpr char kMaterialLit[] = "engine.lit3d.materials", kWideMaterialLi
 /// surfaces, and the textures that shaders of the package make for those materials, in the order of scene::material_calls.
 inline constexpr char kMaterials[] = "engine.materials", kWideMaterials[] = "engine.materials.wide";
 /// And of a frame where some of those shaders are painted surfaces' (ShaderPoint::PaintedSurface), which are told how much light
-/// arrives: the same product. Its ports are kMaterialLit's, those of transparent surfaces and `materials` always empty, and then
+/// arrives: the same product. Its ports are kMaterialLit's, those of transparent surfaces always empty and in the place of `materials`
+/// of a blurred view what each lamp's share goes through within the shutter (kLampChangesForm, a product for each of `shares`); and then
 /// the textures; the wide one has one parameter more, the step whose lamps and sky light it, as kWideLit has.
 inline constexpr char kLitMaterials[] = "engine.materials.lit", kWideLitMaterials[] = "engine.materials.lit.wide";
 /// And of a view's see-through surfaces that wear one, fragment by fragment, whichever of the shaders' points: before the view is lit,
 /// or before its layer of what is see-through (kShutterMaterialGlass), for the lists of either. Their ports are kLitMaterials', of
-/// which `shares`, `around` and `materials` are always empty and those of the nearest transparent surfaces the view's own; of the
+/// which `shares`, `around` and what they go through are always empty and those of the nearest transparent surfaces the view's own; of the
 /// parameters a wide one's last is the step whose light it has. What reads it has a port `through` for it, a product or nothing.
 inline constexpr char kThroughMaterials[] = "engine.materials.through", kWideThroughMaterials[] = "engine.materials.through.wide";
 ///   heads    words     a pixel's first entry, one more than its place; 0: none

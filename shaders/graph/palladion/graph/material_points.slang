@@ -143,20 +143,31 @@ public MaterialPoint readMaterialPoint(uint* from, uint reads, MaterialView* vie
     return completed(at, *view, look);
 }
 
-// ---- What arrives at a point of a painted surface: 9 words, and 4 for each lamp that its shader names ----------------------
+// ---- What arrives at a point of a painted surface: 10 words, and 4 for each lamp that its shader names ---------------------
+//
+// The tenth says where a second of these is, 0 for none: how many words past the first point of all. There, before it, is a float
+// `w`. A shadow goes past in the shutter: the first is what arrives while the lamp gives the least, the second while it gives the
+// most, and what is seen is the mean of what the author's code makes of the one and of the other, (1 - w) of the first and w of the
+// second. What it makes of the mean light would be a tone that was there at no moment.
 
-public uint arrivingWords(uint lamps) { return 9u + 4u * lamps; }
+public static const uint kArrivingWords = 10u, kSecondWord = 9u;
+public uint arrivingWords(uint lamps) { return kArrivingWords + 4u * lamps; }
 // `at`'s lights as the frame has them, exposed; the lamps' `facing` is not written.
 // All but the lamps that a shader names, each of which is written as it is found: a kernel would keep a list in its slowest memory.
-public void writeArriving(uint* to, Arriving at) {
+public void writeArriving(uint* to, Arriving at, uint second) {
     to[0] = halves(at.together.value, at.together.slope.x), to[1] = halves(at.together.slope.y, at.open.value), to[2] = halves(at.open.slope.x, at.open.slope.y);
     to[3] = sharedExponent(at.around), to[4] = sharedExponent(at.rest), to[5] = sharedExponent(at.highlight);
-    to[6] = sharedExponent(at.unshaded), to[7] = halves(at.shine.value, at.shine.slope.x), to[8] = halves(at.shine.slope.y, 0.0);
+    to[6] = sharedExponent(at.unshaded), to[7] = halves(at.shine.value, at.shine.slope.x), to[8] = halves(at.shine.slope.y, 0.0), to[kSecondWord] = second;
 }
 public void writeArrivingLamp(uint* to, uint k, Amount arrives, float3 light, float3 toLamp) {
-    uint* l = to + (9u + 4u * k);
+    uint* l = to + (kArrivingWords + 4u * k);
     l[0] = halves(arrives.value, arrives.slope.x), l[1] = halves(arrives.slope.y, 0.0);
     l[2] = sharedExponent(light), l[3] = octahedral(toLamp);
+}
+// A lamp's again, where the rest of it is there: `arrives` alone.
+public void writeArrivingShare(uint* to, uint k, Amount arrives) {
+    uint* l = to + (kArrivingWords + 4u * k);
+    l[0] = halves(arrives.value, arrives.slope.x), l[1] = halves(arrives.slope.y, fromHalves(l[1]).y);
 }
 public struct MaterialNormals { public float3 normal, x, y; };
 public MaterialNormals fromMaterialNormals(uint* point) {
@@ -183,7 +194,7 @@ public Arriving readArriving(uint* from, uint lamps, MaterialNormals n, float ex
     const float2 shine = fromHalves(from[7]);
     at.shine = Amount(shine.x, float2(shine.y, fromHalves(from[8]).x));
     for (uint k = 0u; k < lamps; ++k) {
-        uint* l = from + (9u + 4u * k);
+        uint* l = from + (kArrivingWords + 4u * k);
         const float2 share = fromHalves(l[0]);
         const float3 to = fromOctahedral(l[3]);
         at.lamps[k].arrives = Amount(share.x, float2(share.y, fromHalves(l[1]).x));

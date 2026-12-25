@@ -451,6 +451,12 @@ std::shared_ptr<loop::Described> FrameMaker::make(
         if (first) return shadows::add_shares_from_first(b, *description, surfaces, step, first->surfaces, first->shares, first->step, scenes, opacity);
         return shadows::add_shares(b, *description, surfaces, scenes, step, whole, opacity);
       };
+    if (!casters.empty() && registry_->kind(shadows::kLampChanges))
+      roots.changes = [&](graph::GraphBuilder& b, graph::NodeRef surfaces, std::uint32_t step, std::span<const graph::Input> shares) {
+        std::vector<graph::NodeRef> of;
+        for (const graph::Input& i : shares) of.push_back(i.node);
+        return shadows::add_changes(b, *description, surfaces, of, scenes, step);
+      };
   }
   const bool worn = description->scene3 && std::ranges::any_of(description->scene3->runs, [](const auto& p) { return p.run->shaded; });
   const bool asks_shaders = worn || effects || (description->scene3 && !scene::space_calls(*description->scene3).empty());

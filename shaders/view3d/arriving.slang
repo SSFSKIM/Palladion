@@ -46,6 +46,39 @@ LitSpot spotOf(PlacedLight light, uint place) {
     return o;
 }
 
+// What each lamp's share goes through within the shutter (engine.lamp_changes), of a frame that has such; and room for the second
+// records of what arrives, for those points at which it matters (palladion/graph/material_points.slang).
+struct ShareChange { uint2* rest; DescriptorHandle<Texture2D<uint2>> first; };
+struct ShareChanges {
+    uint room, nodes;          // words of every `rest`, by two; how many of `part`
+    uint seconds, secondRoom;  // where the records begin, in words from the first point; how many there may be
+    Atomic<uint>* taken;       // and how many there would be
+    ShareChange part[8];       // LampShares' order
+    uint2 of(uint node, int2 p, Surface s) { return s.index == kFirstSurface ? part[node].first.Load(int3(p, 0)) : s.index < room ? part[node].rest[s.index] : uint2(0u); }
+};
+static const uint kSecondStride = 28u;  // words: the weight, and arrivingWords(kMostLamps)
+bool changes(ShareChanges* c, int2 p, Surface s) {
+    if (uint64_t(c) == 0u) return false;
+    uint any = 0u;
+    for (uint k = 0u; k < c->nodes; ++k) any |= c->of(k, p, s).y;
+    return any != 0u;
+}
+// The lamp whose share is varied, and all that arrives by it more while it gives the most than while it gives the least.
+struct Varied {
+    uint lamp;        // its place in the frame's list, or kNoLamp
+    float low, high;  // its share
+    float weight;     // of the second
+    Amount together, shine, share;
+    float3 rest, highlight;
+    float more() { return high - low; }
+};
+static const uint kNoLamp = 255u;
+Varied variesNot() {
+    Varied o;
+    o.lamp = kNoLamp, o.low = o.high = o.weight = 0.0, o.together = o.shine = o.share = Amount(0.0), o.rest = o.highlight = 0.0;
+    return o;
+}
+
 // Something that is kept for each surface of a pixel.
 interface IKept {
     float at(int2 p, Surface s);
@@ -286,7 +319,7 @@ float3 aroundLight(Lit* lit, int2 p, Surface s, float3 normal) {
 }
 // And of all lamps but the `named`, a bit each by its place in the frame's list, as much of them as arrives. `s`: metalRough
 // of the surface's point, whose own numbers are not asked.
-float3 restLight(Lit* lit, int2 p, Surface f, LitSpot spot, uint named, Scattering s) {
+float3 restLight(Lit* lit, int2 p, Surface f, LitSpot spot, uint named, Scattering s, inout Varied varied) {
     s.diffuse = 1.0;
     Lamp* lamps = (Lamp*)(lit->camera + 1);
     Lobe white = lobeOf(s);
@@ -298,7 +331,9 @@ float3 restLight(Lit* lit, int2 p, Surface f, LitSpot spot, uint named, Scatteri
         if ((named >> k & 1u) != 0u || !hasLamp(mine, k)) continue;
         s.position = spot.from(lamps[k]);
         const LampLight one = lampLight<kLitLamps>(s, white, lamps[k], pixel);
-        if (one.cosine > 0.0) light += one.diffusePart() * spot.arrives(lit, p, f, k);
+        if (one.cosine <= 0.0) continue;
+        if (k == varied.lamp) varied.rest = one.diffusePart() * varied.more();
+        light += one.diffusePart() * (k == varied.lamp ? varied.low : spot.arrives(lit, p, f, k));
     }
     return light;
 }
@@ -311,7 +346,7 @@ Lobe mirrorOf(Lit* lit, Scattering s) {
     return lobe;
 }
 // What the surface mirrors of all lamps.
-float3 highlight(Lit* lit, int2 p, Surface f, LitSpot spot, Scattering s) {
+float3 highlight(Lit* lit, int2 p, Surface f, LitSpot spot, Scattering s, inout Varied varied) {
     Lamp* lamps = (Lamp*)(lit->camera + 1);
     const Lobe lobe = mirrorOf(lit, s);
     const uint2 mine = lampsFor(lit, drawOf(SHADED, f.triangle));
@@ -321,7 +356,9 @@ float3 highlight(Lit* lit, int2 p, Surface f, LitSpot spot, Scattering s) {
         if (!hasLamp(mine, k)) continue;
         s.position = spot.from(lamps[k]);
         const LampLight one = lampLight<kLitLamps>(s, lobe, lamps[k], pixel);
-        if (one.cosine > 0.0) light += one.mirroredPart() * spot.arrives(lit, p, f, k);
+        if (one.cosine <= 0.0) continue;
+        if (k == varied.lamp) varied.highlight = one.mirroredPart() * varied.more();
+        light += one.mirroredPart() * (k == varied.lamp ? varied.low : spot.arrives(lit, p, f, k));
     }
     return light;
 }
@@ -331,7 +368,7 @@ float mirrored(Scattering s, Lobe lobe, Lamp lamp, PixelOn pixel) {
     const LampLight one = lampLight<kLitLamps>(s, lobe, lamp, pixel);
     return one.cosine > 0.0 ? lightLuminance(one.mirroredPart()) : 0.0;
 }
-Amount shine<let Longer : bool>(Lit* lit, int2 p, Surface f, LitSpot spot, inout Near near, Scattering s, Scattering x, Scattering y, inout bool fits) {
+Amount shine<let Longer : bool>(Lit* lit, int2 p, Surface f, LitSpot spot, inout Near near, Scattering s, Scattering x, Scattering y, inout Varied varied, inout bool fits) {
     Lamp* lamps = (Lamp*)(lit->camera + 1);
     const Lobe lobe = mirrorOf(lit, s), toX = mirrorOf(lit, x), toY = mirrorOf(lit, y);
     const uint2 mine = lampsFor(lit, drawOf(SHADED, f.triangle));
@@ -342,7 +379,9 @@ Amount shine<let Longer : bool>(Lit* lit, int2 p, Surface f, LitSpot spot, inout
         if (spot.stated) s.position = x.position = y.position = spot.from(lamps[k]);
         const float here = mirrored(s, lobe, lamps[k], pixel);
         const Amount one = Amount(here, float2(mirrored(x, toX, lamps[k], pixel), mirrored(y, toY, lamps[k], pixel)) - here);
-        if (here > 0.0) light = light + one * lampShare<Longer>(lit, p, f, spot, near, k, fits);
+        if (here <= 0.0) continue;
+        if (k == varied.lamp) varied.shine = one * varied.more();
+        light = light + one * (k == varied.lamp ? varied.share : lampShare<Longer>(lit, p, f, spot, near, k, fits));
     }
     return light;
 }
