@@ -54,6 +54,7 @@ CUdeviceptr surfaces[SURFACES];
 //   HALVES=1  two strips are the picture's halves
 //   COLS=n    strips are n columns wide, from column 128 on; WIDE=1: their arrays as wide as the picture
 //   HIGH=n    arrays are n rows high at least
+//   FILL=n    arrays are full of bytes n before their first picture: beside the picture they stay so (needs COPY=1)
 //   HASH=1    a hash of each session's stream
 //   COPY=1    each session has inputs of its own, and the card copies its part of the surface there for each picture
 //   PLAIN=1   everything that the guide says runs in CUDA is switched off by name, whatever the preset says
@@ -417,6 +418,15 @@ struct Session {
                 a.Flags = CUDA_ARRAY3D_SURFACE_LDST | (ONE ? 0 : CUDA_ARRAY3D_VIDEO_ENCODE_DECODE);
                 if (VULKAN) copier.image(columns, rows, under(), i, left, top, &arrays[i], &fill[i]);
                 else NV(cu->cuArray3DCreate(&arrays[i], &a));
+                if (std::getenv("FILL") && !ONE) {
+                    const std::vector<uint8_t> all(size_t(BYTES) * across() * under(), uint8_t(Copier::number("FILL", 0)));
+                    for (uint32_t p = 0; p < 2; ++p) {
+                        CUDA_MEMCPY2D c{};
+                        c.srcMemoryType = CU_MEMORYTYPE_HOST, c.srcHost = all.data(), c.srcPitch = c.WidthInBytes = BYTES * across();
+                        c.dstMemoryType = CU_MEMORYTYPE_ARRAY, c.dstArray = plane(i, p).first, c.Height = under() >> p;
+                        NV(cu->cuMemcpy2D(&c));
+                    }
+                }
                 copy(i, i);
             } else if (COPY && !ARRAY && !own[i])
                 NV(cu->cuMemAlloc(&own[i], size_t(PITCH) * rows * 3 / 2));

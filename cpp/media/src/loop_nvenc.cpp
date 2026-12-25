@@ -635,6 +635,8 @@ private:
     }
     // Has the card copy a session's part of the surface to its input, before the encoder reads that: nvEncMapInputResource
     // orders the two, by the stream the session was told or the default one.
+    // What an input holds beside that part, of an earlier cell or of nothing, doesn't matter: where a coding block reaches
+    // past the picture, the encoder fills it itself.
     std::string copyIn(const Session& e, const Slot& s, const Slot::Place& at) {
         const uint32_t pitch = pitchOf(o_.format), sample = o_.format.bits == 10 ? 2 : 1;
         const Input& to = e.inputs[size_t(at.input)];

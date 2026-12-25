@@ -1045,17 +1045,23 @@ void onlyTheCellsThatChange(uint32_t bits, uint32_t width = CellsVideo::kMostWid
 
     // The choice comes from the pictures alone.
     EXPECT_TRUE(cellsRun(v, options, file, counts).pictures == r.pictures) << "two runs differ";
-    // An encoder that has served another stream makes the same of this one.
+    // An encoder that has served another stream makes the same of this one: one with cells in other places and other samples
+    // in them, which its sessions and their inputs may still hold.
+    CellsVideo other{bits, width, height, {}, {}};
+    for (uint32_t i = 0; i < 12; ++i) other.add({corner});
+    for (uint32_t i = 0; i < 12; ++i) other.add({tall});
+    for (uint32_t i = 0; i < 12; ++i) other.add({other.all()});
+    for (uint8_t& b : other.nv12) b = uint8_t(255 - b);
     {
         loopfeed::Feeder feeder(options, g.validation);
         ASSERT_EQ(feeder.why(), "");
         std::vector<std::vector<uint8_t>> pictures;
         std::string failure;
-        for (int round = 0; round < 2; ++round) {
+        for (const CellsVideo* now : {&other, &v}) {
             pictures.clear();
-            feeder.rows = v.rows;
+            feeder.rows = now->rows;
             feeder.sink.bytes = [&](uint32_t, std::span<const uint8_t> b) { pictures.emplace_back(b.begin(), b.end()); };
-            feeder.run(v.samples(), file, loopfeed::Fault::None, &failure, counts);
+            feeder.run(now->samples(), file, loopfeed::Fault::None, &failure, now == &v ? counts : std::vector<uint32_t>{});
             EXPECT_EQ(failure, "");
         }
         EXPECT_EQ(feeder.errors(), 0u);
