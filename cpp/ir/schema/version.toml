@@ -69,4 +69,4 @@
 # 69 (likewise): a mesh whose points are given at moments of time: SampledMesh with its ShapeSamples, ShapeBetween, ShapeMesh,
 #     ColorBy.of, and a Surface's SampleTime.
 version = 69
-fingerprint = "efe3e75e7c466d8cea5668f7649680789e899414df11bb387c9868aaa15c3ce0"
+fingerprint = "934379c2a49796e1b0402f5f30e27175e26dff21543c1c5e5587898c8d48d519"
