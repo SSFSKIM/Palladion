@@ -129,32 +129,60 @@ float3 flatOf(uint id) {
     const float3 flat = placeOf(n.chunk).normal(cross(b - a, c - a));
     return flat / max(length(flat), 1e-30);
 }
-// Of a surface that no sample of the pixel sees, the light of the nearest sample round it that does: one of the same draw, on
-// the surface's plane, that faces the same way. A narrow bevel lies as near to the face beside it as to itself, but it is another surface to
-// the light. One that passes between the samples for many pixels is looked for along itself, both ways, and has its light from between the
-// two places where it is seen; only if it's seen nowhere near from the face beside it.
-// The pixels next to it are looked through first, from the one that the surface's places lie next to on.
-static const int kFar = 16;  // px
 static const float kFacing = 0.95;
-// Which way a triangle is long.
-float2 alongOf(EdgePixel t, uint id) {
-    for (uint k = 0; k < countOf(t); ++k) {
-        const EdgePlane plane = planes()[g.triangles[t.first + k]];
-        if (plane.id != id) continue;
-        const float2 a = normalize(plane.a.xy), b = normalize(plane.b.xy), c = normalize(plane.c.xy);
-        const float ab = dot(a, b), bc = dot(b, c), ca = dot(c, a);
-        const float2 n = ab <= bc && ab <= ca ? a - b : bc <= ca ? b - c : c - a;  // the two sides that look the most away from each other
-        const float size = length(n);
-        return size > 1e-3 ? float2(-n.y, n.x) / size : 0.0;
+// Of a surface that is narrower than a pixel, as a bevel is that lies far off, the light. It bends within its width and so shows another light on one
+// side than on the other, and a sample meets it at one height, or passes it by: along an edge the samples would show a dotted line. But from pixel to
+// pixel they meet it at other heights, each .25 px on: so its light is the mean over the samples that see it along itself, both ways, as far as
+// that goes on by one such step.
+static const float kNarrow = 1.0;  // px
+bool narrowLight(int2 p, EdgePixel t, uint2 places, uint id, uint draw, float3 way, out uint4 words) {
+    words = 0u;
+    EdgePlane plane = {};
+    for (uint k = 0; k < countOf(t); ++k) { const EdgePlane its = planes()[g.triangles[t.first + k]]; if (its.id == id) { plane = its; break; } }
+    if (plane.id != id || id == 0u) return false;
+    const float2 middle = middleOf(places);
+    const float3 at = float3(float2(uint2(p) & 7u) + middle, 1.0);
+    const float3 a = plane.a / length(plane.a.xy), b = plane.b / length(plane.b.xy), c = plane.c / length(plane.c.xy);
+    const float ab = dot(a.xy, b.xy), bc = dot(b.xy, c.xy), ca = dot(c.xy, a.xy);
+    const bool first = ab <= bc && ab <= ca, second = !first && bc <= ca;  // the two sides that look the most away from each other
+    const float3 u = first ? a : second ? b : c, v = first ? b : second ? c : a;
+    if (dot(u.xy, v.xy) > -0.7 || dot(u, at) + dot(v, at) > kNarrow) return false;
+    const float2 n = u.xy - v.xy, goes = float2(-n.y, n.x);
+    const bool across = abs(goes.x) > abs(goes.y);
+    const float2 step = goes / (across ? goes.x : goes.y);
+    const float reach = clamp(0.25 / max(across ? abs(step.y) : abs(step.x), 1e-3), 3.0, 16.0);
+    float2 sum[4] = { float2(0), float2(0), float2(0), float2(0) };
+    float all = 0.0;
+    uint last = 0u;
+    bool faces = false;
+    [loop] for (int k = -int(reach); k <= int(reach); ++k) {
+        const float2 on = middle + step * float(k);
+        const float in = across ? on.y - floor(on.y) : on.x - floor(on.x);
+        const int2 aside = (across ? int2(0, 1) : int2(1, 0)) * (in > 0.5 ? 1 : -1);
+        for (uint e = 0; e < 2u; ++e) {
+            const int2 q = p + int2(floor(on)) + (e == 0u ? int2(0) : aside);
+            if (!has(q)) continue;
+            uint its[4];
+            seenAt(q, its);
+            [loop] for (uint s = 0; s < 4; ++s) {
+                if (its[s] == 0u) continue;
+                if (its[s] != last) { last = its[s]; faces = last == id || (drawOf(g.shaded, last) == draw && dot(flatOf(last), way) > kFacing); }
+                if (!faces) continue;
+                const uint4 light = storedWords(q, s);
+                const float w = 1.0 - abs(float(k)) / (reach + 1.0);
+                [ForceUnroll] for (uint m = 0; m < 4; ++m) sum[m] += unpackHalf2(light[m]) * w;
+                all += w;
+            }
+        }
     }
-    return 0.0;
+    if (all <= 0.0) return false;
+    [ForceUnroll] for (uint m = 0; m < 4; ++m) { const float2 x = sum[m] / all; words[m] = packHalf2(x.x, x.y); }
+    return true;
 }
-uint4 between(uint4 a, uint4 b, float by) {
-    uint4 o;
-    [ForceUnroll] for (uint k = 0; k < 4; ++k) { const float2 m = lerp(unpackHalf2(a[k]), unpackHalf2(b[k]), by); o[k] = packHalf2(m.x, m.y); }
-    return o;
-}
-bool lent(int2 p, EdgePixel t, uint2 places, uint id, uint draw, float3 z, float3 way, out uint4 words) {
+// Of a surface that no sample of the pixel sees, the light of the nearest sample round it that does: one of the same draw, on
+// the surface's plane, that faces the same way, or else of the face beside it. The pixels next to it are looked through, from the one that the
+// surface's places lie next to on.
+bool lent(int2 p, uint2 places, uint id, uint draw, float3 z, float3 way, out uint4 words) {
     words = 0u;
     const float2 middle = middleOf(places) - 0.5;
     const int2 corner = p & ~7;
@@ -181,29 +209,6 @@ bool lent(int2 p, EdgePixel t, uint2 places, uint id, uint draw, float3 z, float
             }
             if (same && far < best) best = far, whom = s, from = q;
             if (!same && far < other) other = far, whose = s, others = q;
-        }
-    }
-    if (whom == 4u && draw != kNone && id != 0u) {
-        const float2 goes = alongOf(t, id), aside = abs(goes.x) > abs(goes.y) ? float2(0, 1) : float2(1, 0), step = goes / max(max(abs(goes.x), abs(goes.y)), 1e-3);
-        uint4 found[2] = { uint4(0), uint4(0) };
-        float away[2] = { 0.0, 0.0 };
-        if (any(goes != 0.0)) for (uint e = 0; e < 2u; ++e) {
-            [loop] for (int k = 1; k <= kFar && away[e] == 0.0; ++k) [loop] for (int n = 0; n < 3 && away[e] == 0.0; ++n) {
-                const int2 q = p + int2(floor(0.5 + middle + step * (e == 0u ? float(k) : -float(k)) + aside * float(n == 2 ? -1 : n)));
-                if (!has(q)) continue;
-                uint its[4];
-                seenAt(q, its);
-                [loop] for (uint s = 0; s < 4; ++s) {
-                    if (its[s] == 0u || (s > 0u && its[s] == its[s - 1u])) continue;
-                    if (its[s] != id && (drawOf(g.shaded, its[s]) != draw || dot(flatOf(its[s]), way) <= kFacing)) continue;
-                    found[e] = storedWords(q, s); away[e] = float(k);
-                    break;
-                }
-            }
-        }
-        if (away[0] + away[1] > 0.0) {
-            words = away[1] == 0.0 ? found[0] : away[0] == 0.0 ? found[1] : between(found[0], found[1], away[0] / (away[0] + away[1]));
-            return true;
         }
     }
     if (whom == 4u) whom = whose, from = others;
@@ -255,10 +260,10 @@ void csAreas(uint3 gid : SV_GroupID, uint lane : SV_GroupIndex) {
                 const uint draw = behind ? kNone : e[j].draw;
                 uint others = 0u;
                 if (!behind) [ForceUnroll] for (uint i = 0; i < kSlots; ++i) others += i != j && e[i].draw == draw && any(e[i].places != 0u) ? 1u : 0u;
-                const uint by = seenBy(own, draw, places, others);
-                uint from = 0u;
-                if (by == 0u) {
-                    if (count2(places) <= g.frame->tune[0] || !lent(p, t, places, behind ? 0u : e[j].id, draw, behind ? float3(0) : e[j].z, behind ? float3(0) : e[j].way, light[more])) continue;
+                uint by = seenBy(own, draw, places, others), from = 0u;
+                if (!behind && narrowLight(p, t, places, e[j].id, draw, e[j].way, light[more])) by = 0u, from = more++;
+                else if (by == 0u) {
+                    if (count2(places) <= g.frame->tune[0] || !lent(p, places, behind ? 0u : e[j].id, draw, behind ? float3(0) : e[j].z, behind ? float3(0) : e[j].way, light[more])) continue;
                     from = more++;
                 }
                 share[count++] = shareOf(places, by, from, behind ? 0u : draw + 1u, behind ? 0.0 : dot(e[j].z, float3(float2(uint2(p) & 7u) + middleOf(places), 1.0)));

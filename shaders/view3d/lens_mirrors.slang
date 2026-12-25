@@ -31,6 +31,7 @@ struct Mirrors {
     MirrorFrame* frame;
     Posed* posed;
     Ways* ways;             // of what bends
+    uint* left;             // the pixels that are looked at one by one: groups of a dispatch, how many, and x | y << 16 of each
     uint2 size;
     DescriptorHandle<WTexture2D<float4>> light;  // and how far M or the shutter takes it from its surface, px
     DescriptorHandle<WTexture2D<uint4>> place;   // halves: M by columns; its way from here to where it is when the shutter opens, and when it closes
@@ -38,7 +39,6 @@ struct Mirrors {
     DescriptorHandle<RWTexture2D<float2>> when;   // and from the middle, when the shutter opens and when it closes
     DescriptorHandle<WTexture2D<uint>> whose;    // the draw, one more, 16 bits up, and the normal; 0: nothing is apart
     DescriptorHandle<Texture2D<float4>> seen;    // the view's light; nothing for a layer
-    uint* left;             // the pixels that are looked at one by one: groups of a dispatch, how many, and x | y << 16 of each
 };
 [[vk::push_constant]] ConstantBuffer<Mirrors> g;
 

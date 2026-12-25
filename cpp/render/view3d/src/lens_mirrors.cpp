@@ -38,9 +38,9 @@ struct MirrorFrame {  // lens_mirrors.slang's
   float points[8][2];
 };
 struct Push {
-  Address shaded = 0, frame = 0, posed = 0, ways = 0;
+  Address shaded = 0, frame = 0, posed = 0, ways = 0, left = 0;
   U size[2];
-  Address light = 0, place = 0, tint = 0, turn0 = 0, turn1 = 0, when = 0, whose = 0, seen = 0, left = 0;
+  Address light = 0, place = 0, tint = 0, turn0 = 0, turn1 = 0, when = 0, whose = 0, seen = 0;
 };
 static_assert(sizeof(Push) == shaders::push::lens_mirrors::g::size);
 
