@@ -47,18 +47,21 @@ class Run:
         dt = safety * 2 / w1; step = 1 / fps; per = max(1, int(np.ceil(step / period))); subs = int(np.ceil(step / per / dt)); s.per, s.subs, s.dt = per, subs, step / per / subs; s.contact = contact
         s.bodies = list(bodies); bn = [len(b[0]) for b in s.bodies]; s.bn = sum(bn); BF = [b[1] + s.n64(s.n) for b in s.bodies]
         # bodies' points stand behind the cloth's, from the next whole tile on
-        base = s.n64(s.n); s.base = base; tiles = [T]; at = base; s.bodyOrder = []; bp = []
-        for b in s.bodies: q = mesh.order(b[0]); i = np.empty(len(q), int); i[q] = np.arange(len(q)); s.bodyOrder.append((q, at - base)); tiles.append(Tiles(len(q), i[b[1]], base=at, elastic=False) if len(b[1]) else None); bp.append((q, b[2])); at = s.n64(at + len(q))
-        s.bp = bp; s.fold = [(b[2], b[1], *s.bodyOrder[i]) for i, b in enumerate(s.bodies) if i in fold]; N = max(at, base + 1); tiles = [t for t in tiles if t is not None]; s.N = N; s.bodyN = N - base
+        base = s.n64(s.n); s.base = base; tiles = [T]; at = base; s.bodyOrder = []; bp = []; faces = [F]
+        for b in s.bodies: q = mesh.order(b[0]); i = np.empty(len(q), int); i[q] = np.arange(len(q)); s.bodyOrder.append((q, at - base)); tiles.append(Tiles(len(q), i[b[1]], base=at, elastic=False) if len(b[1]) else mesh.NoTiles(len(q), at)); faces.append(i[b[1]] + at); bp.append((q, b[2])); at = s.n64(at + len(q))
+        s.bp = bp; s.fold = [(f,) if isinstance(f, int) else tuple(f) for f in fold]; N = max(at, base + 1); s.N = N      # fold: bodies, or several that close one another, whose skin may fold into itself
+        for g, f in enumerate(s.fold):
+            for i in f: tiles[1 + i].rec[:, 14] = g + 1
+        s.bodyN = N - base
         cat = lambda k: np.concatenate([getattr(t, k) for t in tiles]); rec = []; no = np.zeros(6, int)
         for t in tiles: r = t.rec.astype(np.int64); r[:, 2] += no[0]; r[:, 4] += no[1]; r[:, 6] += no[2]; r[:, 10] += no[3]; r[:, 12] += no[4]; rec.append(r); no[:5] += [len(t.rim), len(t.tri), len(t.hin), len(t.otri), len(t.oedge)]
         rec = np.concatenate(rec).astype(np.uint32); s.tileN = len(rec); q_ = Q[T.triid]; Dm = np.stack([q_[:, 1] - q_[:, 0], q_[:, 2] - q_[:, 0]], 2); I = np.linalg.inv(Dm); face = np.concatenate([I[:, 0], I[:, 1]], 1); face = np.concatenate([face[:, [0, 1, 2, 3]], np.abs(np.linalg.det(Dm))[:, None] / 2], 1).astype(np.float32); s.face_ = face
-        k = np.argsort(F.T.ravel(), kind='stable'); fgat = np.tile(np.arange(len(F)), 3)[k]; foff = np.searchsorted(F.T.ravel()[k], np.arange(s.n + 1)); x0 = np.zeros((N, 3), np.float32); x0[:s.n] = X; W = np.zeros(N, np.float32); W[:s.n] = w; B = c.buffer; z = lambda n, d='f4', w=(): B(None, n, d, w)
-        s.b = b = dict(X=B(x0), S0=z(N, 'f4', (6,)), S1=z(N, 'f4', (6,)), F=z(N, 'i4', (4,)), w=B(W), m=B(np.concatenate([M, np.zeros(N - s.n)]).astype(np.float32)), push=z(N, 'f4', (3,)), tiles=B(rec), rim=B(cat('rim')), tri=B(cat('tri')), hin=B(T.hin), off=B(T.off), gat=B(T.gat), otri=B(cat('otri')), oedge=B(cat('oedge')), near=B(cat('near')), face=B(face), fold=B(C[T.hinid].astype(np.float32)), faces=B(F.astype(np.uint32)), fgat=B(fgat.astype(np.uint32)), foff=B(foff.astype(np.uint32)), boxes=z(s.tileN, 'f4', (16,)))
+        FF = np.concatenate(faces); k = np.argsort(FF.T.ravel(), kind='stable'); fgat = np.tile(np.arange(len(FF)), 3)[k]; foff = np.searchsorted(FF.T.ravel()[k], np.arange(N + 1)); x0 = np.zeros((N, 3), np.float32); x0[:s.n] = X; W = np.zeros(N, np.float32); W[:s.n] = w; B = c.buffer; z = lambda n, d='f4', w=(): B(None, n, d, w)
+        s.b = b = dict(X=B(x0), S0=z(N, 'f4', (6,)), S1=z(N, 'f4', (6,)), F=z(N, 'i4', (4,)), w=B(W), m=B(np.concatenate([M, np.zeros(N - s.n)]).astype(np.float32)), push=z(N, 'f4', (3,)), tiles=B(rec), rim=B(cat('rim')), tri=B(cat('tri')), hin=B(T.hin), off=B(T.off), gat=B(T.gat), otri=B(cat('otri')), oedge=B(cat('oedge')), near=B(cat('near')), face=B(face), fold=B(C[T.hinid].astype(np.float32)), faces=B(FF.astype(np.uint32)), lumps=z(s.tileN, 'f4', (7,)), fgat=B(fgat.astype(np.uint32)), foff=B(foff.astype(np.uint32)), boxes=z(s.tileN, 'f4', (16,)))
         s.maxPairs, s.maxHits = max(4096, s.tileN * 24), max(65536, s.n * 8); b.update(pairs=z(s.maxPairs, 'u4', (2,)), hits=z(s.maxHits, 'u4', (4,)), count=z(16, 'u4'), bodyP=z(s.bodyN, 'f4', (3,)), bodyV=z(s.bodyN, 'f4', (3,)), bodyP1=z(s.bodyN, 'f4', (3,)), bodyV1=z(s.bodyN, 'f4', (3,)), many=z(N, 'u4'), away=z(s.bodyN, 'u4'), room=B(np.full(N, 0xffffffff, np.uint32)))
         s.quantum = float(np.median(M)) * gap / s.dt**2 * 2e-8          # contact's smallest push: 2e-7 of the gap deep
         s.num = dict(points=N, cloth=s.n, tileN=s.tileN, clothTiles=len(T.rec), faceN=len(F), edgeN=len(T.E), bodies=s.bodyN if s.bodies else 0, maxPairs=s.maxPairs, maxHits=s.maxHits, base=s.base, kWarp=fab[1], kWeft=fab[2], kShear=fab[3], squeeze=squeeze, damp=.12 * s.dt, foldDamp=loss, dt=s.dt, subs=subs, gap=gap, slack=gap, mu=mu, hard=.12, soak=.15, gx=0., gy=0., gz=-G9, airN=.5 * 1.2 * 1.6, airT=.5 * 1.2 * .05, wx=wind[0], wy=wind[1], wz=wind[2], gust=gust, gustSize=gust_size, quantum=s.quantum); s.scene = B(None, 512, 'u1'); s.write()
-        d = dict(MOST_POINTS=int(T.most[0]), MOST_FACES=int(T.most[1]), MOST_HINGES=int(T.most[2])); s.k = {n: c.kernel(f, n, **(d if f == 'step' else {})) for f, n in (('step', 'move'), ('slow', 'rebase'), ('slow', 'bodies'), ('slow', 'pins'), ('slow', 'feel'), ('touch', 'boxes'), ('touch', 'pairs'), ('touch', 'args'), ('touch', 'find'), ('touch', 'touch'))}
+        d = dict(MOST_POINTS=int(T.most[0]), MOST_FACES=int(T.most[1]), MOST_HINGES=int(T.most[2])); s.k = {n: c.kernel(f, n, **(d if f == 'step' else {})) for f, n in (('step', 'move'), ('slow', 'rebase'), ('slow', 'bodies'), ('slow', 'pins'), ('slow', 'feel'), ('touch', 'boxes'), ('touch', 'pairs'), ('touch', 'args'), ('touch', 'find'), ('touch', 'touch'), ('touch', 'lumps'), ('touch', 'folded'))}
         s.pinbuf = None
         if held_b is not None:
             q, a = s.bodyOrder[0]; i = np.empty(len(q), int); i[q] = np.arange(len(q)); held_b = i[np.asarray(held_b)] + a      # of the first body
@@ -68,7 +71,7 @@ class Run:
     @staticmethod
     def n64(n): return (n + 63) // 64 * 64
     def write(s):
-        order = 'away X S0 S1 F w m push tiles rim tri hin off gat otri oedge near face fold faces fgat foff boxes pairs hits count bodyP bodyV bodyP1 bodyV1 many room'.split(); s.scene.put(np.frombuffer(np.array([s.b[k].at for k in order], np.uint64).tobytes() + push('10I', *list(s.num.values())[:10]) + push('7fI16f', *list(s.num.values())[10:]), np.uint8))
+        order = 'away X S0 S1 F w m push tiles rim tri hin off gat otri oedge near face fold faces fgat foff boxes pairs hits count bodyP bodyV bodyP1 bodyV1 many room lumps'.split(); s.scene.put(np.frombuffer(np.array([s.b[k].at for k in order], np.uint64).tobytes() + push('10I', *list(s.num.values())[:10]) + push('7fI16f', *list(s.num.values())[10:]), np.uint8))
     def pose(s, t):
         p = np.zeros((s.bodyN, 3), np.float32)
         for (q, f), (o, a) in zip(s.bp, s.bodyOrder): p[a:a + len(q)] = np.asarray(f(t))[q]
@@ -91,9 +94,7 @@ class Run:
             a = s.now; s.setbodies(s.t + h); b = s.now
             for q, d in (('bodyP', a[0]), ('bodyV', a[1]), ('bodyP1', b[0]), ('bodyV1', b[1])): s.b[q].put(d)
         if s.fold:          # told before the step, from the body at both of its ends
-            m = np.zeros(s.bodyN, np.uint32)
-            for f, F, q, a in s.fold: m[a:a + len(q)] = (mesh.folded(np.asarray(f(s.t)), F, 2 * s.gap) | mesh.folded(np.asarray(f(s.t + h)), F, 2 * s.gap))[q]
-            s.b['away'].put(m); s.left_out = int(m.sum())
+            for e in (0, 1): c.run(k['lumps'], (s.tileN - len(s.T.rec),), s.p(i=(e, 0, 0, 0))); c.run(k['folded'], g(s.bodyN), s.p(a=(2 * s.gap, 0, 0, 0), i=(e, 0, 0, 0)))
         T = s.dt * s.subs
         for j in range(s.per):
             t = s.t + j * T; ad = dict(a=(h, j / s.per, (j + 1) / s.per, T))
@@ -109,6 +110,9 @@ class Run:
         r = c.go(); s.t += h; v = s.b['S1' if s.flip else 'S0'].get(s.n)[:, 3:]
         if not np.isfinite(v).all() or np.abs(v).max() > 300: raise SystemExit(f'BLOWN UP at {s.t:.3f} s: {int((~np.isfinite(v)).any(1).sum())} points not finite, fastest {np.nanmax(np.abs(v)):.0f} m/s')
         return r
+    def left_out(s):
+        """Of each body the points that are no obstacle in this frame, by the author's numbers."""
+        a = s.b['away'].get(); return [np.sort(q[a[o:o + len(q)] != 0]) for q, o in s.bodyOrder]
     def read(s):
         """Places and speeds in the author's own order; what was found; whether a list ran over."""
         S = s.b['S1' if s.flip else 'S0'].get(s.n); X = s.b['X'].get(s.n); x = np.empty_like(X); v = np.empty_like(X); x[s.numbers] = X + S[:, :3]; v[s.numbers] = S[:, 3:]

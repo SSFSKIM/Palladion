@@ -20,3 +20,8 @@ if which == 'fold':
     from through import crossings
     r = scene('crushed', .01)[3]; V, B, f = r['bodies'][1]; ball, G = mesh.ball(.1, 8); print('a ball, 0 asked:', mesh.folded(ball, G, .004).sum()); two = np.concatenate([ball, ball + (.15, 0, 0)]); w = mesh.folded(two, np.concatenate([G, G + len(ball)]), .004); far = np.linalg.norm(two[:len(ball)] - (.15, 0, 0), axis=1) < .1; print('two balls in one another: inside', far.sum(), 'told', w[:len(ball)].sum(), 'missed', (far & ~w[:len(ball)]).sum())
     for t in (0., 1.4, 1.7, 2.): print(f'crushed arm t {t}: points folded away', mesh.folded(f(t), B, .004).sum(), 'of', len(V), 'it crosses itself', len(crossings(f(t), mesh.edges(B)[0], f(t), B, True)))
+if which == 'card-fold':         # the card's word on folded skin beside the processor's, which sums every face exactly
+    import time
+    P, F, X, r, v = scene('crushed', .02); R = Run(P, F, X, **r); B, G, f = r['bodies'][1]
+    for t in (0., 1.4, 1.7, 2.):
+        R.t = t; R.setbodies(t); R.step(); a = R.left_out()[1]; b = np.where(mesh.folded(f(t), G, 2 * R.gap) | mesh.folded(f(t + 1 / R.fps), G, 2 * R.gap))[0]; print(f't {t}: the card leaves out {len(a)}, the processor {len(b)}, not the same {len(np.setxor1d(a, b))}')

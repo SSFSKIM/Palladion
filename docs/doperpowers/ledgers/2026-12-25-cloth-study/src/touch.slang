@@ -61,6 +61,7 @@ float2 onEdges(float3 a, float3 b, float3 c, float3 d) {
     if (t < 0) { t = 0; s = saturate(-c1 / A); } else if (t > 1) { t = 1; s = saturate((B - c1) / A); }
     return float2(s, t);
 }
+uint tileOf(uint v) { return v / 64; }                   // points stand in runs of 64, the bodies' after the cloth's
 groupshared uint gid0[256];
 groupshared float3 hx[256];
 groupshared float3 hv[256];
@@ -147,4 +148,32 @@ void touch(uint i : SV_DispatchThreadID) {
     const float f = max(0, share * me / G.dt * (G.hard / G.dt * clamp(.25 * G.gap / max(dist, 1e-3 * G.gap), 1, 6) * min(G.gap - dist, 3 * G.gap) - G.soak * vn)); const float3 vt = rv - vn * n; const float s = length(vt);
     const float3 push = n * f - (s > 1e-12 ? vt / s * min(G.mu * f, .2 * share * me * s / G.dt) : float3(0));
     for (int j = 0; j < 4; j++) if (w[j] > 0) give(id[j], push * c[j]);
+}
+// Where a body's skin has folded into itself. A point is left out if the place `P.a.x` metres outside of it lies inside the
+// same body: its winding number there, near pieces face by face, far ones as one small magnet each.
+float3 posed(uint v) { return P.i.x == 0 ? G.bodyP[v - G.base] : G.bodyP1[v - G.base]; }
+uint3 facesOf(const Tile t, uint k) { const uint q = G.otri[t.otri0 + k]; const uint3 e = uint3(q, q >> 8, q >> 16) & 255; uint3 v; for (int c = 0; c < 3; c++) v[c] = e[c] < t.own ? t.own0 + e[c] : G.rim[t.rim0 + e[c] - t.own]; return v; }
+[shader("compute")] [numthreads(1, 1, 1)]
+void lumps(uint i : SV_DispatchThreadID) {
+    const uint k = G.clothTiles + i; if (k >= G.tileN) return;
+    const Tile t = tileAt(k); if (t.solid == 0) return;
+    Lump l; l.n = 0; l.c = 0; l.r = 0; float w = 0;
+    for (uint j = 0; j < t.otris; j++) { const uint3 v = facesOf(t, j); const float3 a = posed(v.x), b = posed(v.y), c = posed(v.z), n = cross(b - a, c - a) * .5; const float s = length(n); l.n += n; l.c += (a + b + c) / 3 * s; w += s; }
+    l.c = w > 0 ? l.c / w : posed(t.own0);
+    for (uint j = 0; j < t.otris; j++) { const uint3 v = facesOf(t, j); for (int c = 0; c < 3; c++) l.r = max(l.r, distance(posed(v[c]), l.c)); }
+    G.lumps[k] = l;
+}
+[shader("compute")] [numthreads(64, 1, 1)]
+void folded(uint i : SV_DispatchThreadID) {
+    if (i >= G.bodies) return;
+    const uint v = G.base + i, k = tileOf(v), solid = k < G.tileN ? tileAt(k).solid : 0; if (solid == 0) { G.away[i] = 0; return; }
+    float3 m = 0; for (uint j = G.foff[v], e = min(G.foff[v + 1], j + 64); j < e; j++) { const uint f = 3 * G.fgat[j]; const float3 a = posed(G.faces[f]); m += cross(posed(G.faces[f + 1]) - a, posed(G.faces[f + 2]) - a); }
+    const float3 q = posed(v) + m / max(length(m), 1e-20) * P.a.x; float w = 0;
+    for (uint o = G.clothTiles; o < min(G.tileN, 65536); o++) {
+        const Tile t = tileAt(o); if (t.solid != solid || t.otris == 0) continue;
+        const Lump l = G.lumps[o]; const float3 d = l.c - q; const float s = length(d);
+        if (s > 3 * l.r) { w += dot(l.n, d) / (s * s * s); continue; }
+        for (uint j = 0; j < t.otris; j++) { const uint3 f = facesOf(t, j); const float3 a = posed(f.x) - q, b = posed(f.y) - q, c = posed(f.z) - q; const float A = length(a), B = length(b), C = length(c); w += 2 * atan2(dot(a, cross(b, c)), A * B * C + dot(a, b) * C + dot(b, c) * A + dot(c, a) * B); }
+    }
+    const uint r = w > 2 * 3.14159265f ? 1 : 0; G.away[i] = P.i.x == 0 ? r : max(G.away[i], r);
 }

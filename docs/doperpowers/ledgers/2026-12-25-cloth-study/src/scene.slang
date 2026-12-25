@@ -1,21 +1,23 @@
 // What all kernels of the study share: one record of addresses and numbers, written by sim.py (Scene there; keep the two in step).
 struct State { float3 u; float3 v; };                      // from the place X of the period's start; speed
-struct Tile { uint own0, own, rim0, rim, tri0, tris, hin0, hins, off0, gat0, otri0, otris, oedge0, oedges, body, pad; };
+struct Tile { uint own0, own, rim0, rim, tri0, tris, hin0, hins, off0, gat0, otri0, otris, oedge0, oedges, solid, pad; };   // solid: which closed body its faces help to close, 0 none
 struct Fold { float4 c; };                                 // a hinge's four weights times the root of its stiffness
 struct Face { float4 inv; float area; };                   // of the pattern: rows of its inverse; m2
 struct Box { float3 lo0, hi0, lo1, hi1; float3 axis; float cone; };
+struct Lump { float3 n; float3 c; float r; };                // a body's piece from afar: its area times its normals, its middle, how far it reaches
 struct Contact { uint a, b, c, d; };                       // bit 31 of a: edges; of b: the side, of c: that a side is known
 struct Scene {
     uint* away;                                            // of a body's point, 1: its skin has folded into itself there, no obstacle (from G.base on)
     float3* X; State* S0; State* S1; int* F;               // F: contact's push and how many gave it, four whole numbers a point, so that no order shows
     float* w; float* m; float3* push;                      // 1 / mass; what a period keeps: gravity, air, a pull
     Tile* tiles; uint* rim; uint* tri; uint* hin; uint16_t* off; uint16_t* gat; uint* otri; uint16_t* oedge; uint* near;
-    Face* face; Fold* fold; uint* faces;                   // faces: cloth's, three points each, for the air
-    uint* fgat; uint* foff;                                // of each cloth point its faces
+    Face* face; Fold* fold; uint* faces;                   // faces: the cloth's and then the bodies', three points each
+    uint* fgat; uint* foff;                                // of each point its faces
     Box* boxes; uint2* pairs; Contact* hits; uint* count;  // count: 0 pairs, 4.. the hits' dispatch, 8.. pairs' dispatch
     float3* bodyP; float3* bodyV; float3* bodyP1; float3* bodyV1;    // the bodies at both ends of a step
     uint* many;                                            // how many pairs pushed a point in the last small step
     uint* room;                                            // how far the nearest thing is from what the point belongs to, in millionths of the gap
+    Lump* lumps;
     uint points, cloth, tileN, clothTiles, faceN, edgeN, bodies, maxPairs, maxHits, base;
     float kWarp, kWeft, kShear, squeeze, damp, foldDamp;   // N/m; how much less it resists being pressed; seconds
     float dt; uint subs;                                   // steps a period

@@ -1,6 +1,10 @@
 #!/bin/bash
 # together.sh DIR ROUNDS [warm]: three runs at once with every cache of compiled kernels empty, again and again; alone on the card. Says of each run whether its cloth is sound
-cd ~/p3/$1 && . ~/p3/env.sh; K=$(mktemp -d); [ "$3" = warm ] || export __GL_SHADER_DISK_CACHE=0
+cd ~/p3/$1 && . ~/p3/env.sh
+# first: does anything read memory that nobody wrote? the source that failed, then today's; and today's bits on the card
+for d in $1 src2; do echo "== $d"; (cd ~/p3/$d; timeout 40 python poison.py sleeve .0055 3 2>&1 | cut -c1-220); done
+(cd ~/p3/src2; for a in 'sleeve .02 5' 'flag .04 5' 'drape .04 5'; do echo "bits $a"; timeout 25 python test.py bits $a 2>&1 | tail -2; done)
+dmesg 2>/dev/null | grep -c Xid; K=$(mktemp -d); [ "$3" = warm ] || export __GL_SHADER_DISK_CACHE=0
 for r in $(seq $2); do
   [ "$3" = warm ] || export P3_CACHE=$K/$r; for j in 1 2 3; do (sleep 0.$((j * 3)); timeout 45 python look.py sleeve .0055 .2 2 "tag=\"together$j\"" > $K/$r-$j.log 2>&1) & done; wait
   for j in 1 2 3; do python - $K/$r-$j.log "round $r run $j" <<'E'
