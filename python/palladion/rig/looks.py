@@ -60,11 +60,11 @@ class Look:
     @property
     def body_begins(self) -> float:
         """What of the trunk comes along sets out after the head, and takes longer."""
-        return self.head_begins + .30 * self._comes * self.head_takes
+        return self.head_begins + .16 * self._comes * self.head_takes
 
     @property
     def body_takes(self) -> float:
-        return (1 + .25 * self._comes) * self.head_takes
+        return (1 + .5 * self._comes) * self.head_takes
 
     @property
     def ends(self) -> float:
