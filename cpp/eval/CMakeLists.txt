@@ -49,9 +49,10 @@ pld_test(pld_eval_paths_test SOURCES tests/path_ops_test.cpp tests/glyph_nodes_t
           tests/glyph_choice_eval_test.cpp tests/view_group_digest_test.cpp tests/view_group_test.cpp
           tests/scene_map_test.cpp tests/redraw_slot_test.cpp tests/linear_path_test.cpp
   DEPS pld_ir_build pld_typeset pld_render_tier0_overlay)
-# C3 V2's goldens of the pinned Manim (tests/parity/goldens), read by warp_test.cpp; morph_test.cpp holds its own.
-target_compile_definitions(pld_eval_paths_test PRIVATE
-  PALLADION_PARITY_GOLDENS="${CMAKE_SOURCE_DIR}/tests/parity/goldens")
+# C3 V2's goldens of the pinned Manim.
+pld_source_paths(tests/path_ops_test.cpp PALLADION_PARITY_GOLDENS=${CMAKE_SOURCE_DIR}/tests/parity/goldens)
+pld_source_paths(tests/warp_test.cpp PALLADION_PARITY_GOLDENS=${CMAKE_SOURCE_DIR}/tests/parity/goldens)
+pld_source_paths(tests/morph_test.cpp PALLADION_PARITY_GOLDENS=${CMAKE_SOURCE_DIR}/tests/parity/goldens)
 
 # C3 V1's view group through the build job's layout stage (the avoidance pass, K9's and V8's).
 pld_test(pld_eval_view_group_build_test SOURCES tests/view_group_build_test.cpp DEPS pld_daemon_build pld_ir_build)

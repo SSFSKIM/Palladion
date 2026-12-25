@@ -92,12 +92,12 @@ pld_test(pld_media_test SOURCES tests/media_test.cpp DEPS pld_media)
 # ffmpeg and read back.
 pld_test(pld_media_assembly_test SOURCES tests/captions_test.cpp tests/loudness_test.cpp tests/assembly_test.cpp
   DEPS pld_media_assembly pld_hevc_repeats)
-target_compile_definitions(pld_media_assembly_test PRIVATE
-  PLD_HEVC_REPEATS_DATA="${CMAKE_CURRENT_SOURCE_DIR}/tests/hevc_repeats")
+pld_source_paths(tests/assembly_test.cpp PLD_HEVC_REPEATS_DATA=${CMAKE_CURRENT_SOURCE_DIR}/tests/hevc_repeats)
 
 pld_test(pld_media_clip_test SOURCES tests/clip_test.cpp tests/conform_test.cpp tests/placed_clip_test.cpp
   DEPS pld_media_clip)
-target_compile_definitions(pld_media_clip_test PRIVATE PLD_MEDIA_TEST_DATA="${CMAKE_CURRENT_SOURCE_DIR}/tests/data")
+pld_source_paths(tests/clip_test.cpp PLD_MEDIA_TEST_DATA=${CMAKE_CURRENT_SOURCE_DIR}/tests/data)
+pld_source_paths(tests/placed_clip_test.cpp PLD_MEDIA_TEST_DATA=${CMAKE_CURRENT_SOURCE_DIR}/tests/data)
 
 pld_test(pld_media_chunks_test SOURCES tests/chunks_test.cpp tests/store_test.cpp DEPS pld_media_chunks)
 add_executable(pld-chunk-seal tests/chunk_seal.cpp)  # for worker_check.py
