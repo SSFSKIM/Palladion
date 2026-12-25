@@ -6,7 +6,6 @@ from __future__ import annotations
 
 import os
 from collections import deque
-from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 
 import numpy as np
@@ -305,6 +304,7 @@ def write_blocks(moments, c: Constant, seconds: float, *, exact: bool) -> list[W
     """`moments` gives a dict for each: place, and velocity, normal and values where there are some. Each is a file of the store
     before many more are asked for. Where there are no velocities they are made from the moments beside it."""
     import hashlib
+    from concurrent.futures import ThreadPoolExecutor  # which brings `queue`: not before a script asks for this (test_preview.py)
 
     where = store()
 
