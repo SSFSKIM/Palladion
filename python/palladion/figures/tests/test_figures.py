@@ -194,11 +194,11 @@ def test_a_limb_of_any_number_of_joints_gets_there(joints):
     rng = np.random.default_rng(joints)
     points = np.cumsum(np.concatenate([[(0, 0, 1)], rng.uniform((-.02, -.1, -.3), (.02, .1, -.15), (joints, 3))]), 0)
     bones = {f"b{i}": {"rest": np.block([[np.eye(3), p[:, None]], [np.zeros((1, 3)), np.ones((1, 1))]]), "parent": f"b{i - 1}" if i else None} for i, p in enumerate(points)}
-    limb = limbs.read({"leg": {"bones": list(bones), "bends": "forward"}}, bones, None)["leg"]
-    chain = limbs.Chain(limb, bones)
+    chain = lambda way: limbs.Chain(limbs.read({"leg": {"bones": list(bones), "bends": way}}, bones, None)["leg"], bones)  # noqa: E731
+    chain = max(map(chain, ("forward", "back")), key=lambda c: c.angles @ c.first)  # as it is built
 
-    def end(to, way=(0, -1, 0)):
-        R = chain.bent(np.repeat(points[:1], len(to), 0), np.asarray(to, float), np.tile(np.array(way, float), (len(to), 1)))
+    def end(to, way=(0, 0, 0)):
+        R = chain.bent(np.repeat(points[:1], len(to), 0), np.asarray(to, float), np.repeat(np.eye(3)[None], len(to), 0), np.tile(np.array(way, float), (len(to), 1)))
         at = points[0]
         for M, a, b in zip(R, points, points[1:]):
             assert np.allclose(M @ np.swapaxes(M, 1, 2), np.eye(3), atol=1e-12)
@@ -213,6 +213,30 @@ def test_a_limb_of_any_number_of_joints_gets_there(joints):
         assert np.allclose(np.stack(R), np.eye(3), atol=1e-7)
     far, _ = end(points[:1] + (0, -9, 0), (0, 0, 1))
     assert all(np.isfinite(M).all() for M in far)
+
+
+def _leg(knee: float, bends) -> limbs.Chain:
+    at = [(0, 0, 1), (0, -knee, .5), (0, 0, 0)]
+    bones = {f"b{i}": {"rest": np.block([[np.eye(3), np.array(p, float)[:, None]], [np.zeros((1, 3)), np.ones((1, 1))]]), "parent": f"b{i - 1}" if i else None} for i, p in enumerate(at)}
+    return limbs.Chain(limbs.read({"leg": {"bones": list(bones), "bends": bends}}, bones, None)["leg"], bones)
+
+
+@pytest.mark.parametrize("knee", [.2, .05, 0, -.05, -.2])
+@pytest.mark.parametrize("bends, way", [("forward", -1), ("back", 1)])
+def test_a_joint_goes_out_as_the_card_says_however_the_leg_is_built(knee, bends, way):
+    c, one = _leg(knee, bends), np.eye(3)[None]
+    R = c.bent(np.array([[0, 0, 1.]]), np.array([[0, 0, .3]]), one, np.zeros((1, 3)))
+    assert (R[0][0] @ (0, -knee, -.5))[1] * way > .3
+
+
+def test_a_limb_swings_all_the_way_round_and_its_joints_come_along():
+    """A leg that is lifted forward, and on till it is up, has its knee up, and then back; nothing jumps on the way."""
+    c, n = _leg(.1, "forward"), 400
+    a = np.linspace(0, 3.0, n)
+    to = np.stack([0 * a + .02, -.6 * np.sin(a), 1 - .6 * np.cos(a)], 1)
+    knee = c.bent(np.tile([[0, 0, 1.]], (n, 1)), to, np.repeat(np.eye(3)[None], n, 0), np.zeros((n, 3)))[0] @ (0, -.1, -.5)
+    assert np.linalg.norm(np.diff(knee, axis=0), axis=1).max() < .02
+    assert knee[n // 2][2] > .2 and knee[0][1] < -.2
 
 
 def test_a_creature_says_its_limbs_itself(figure, tmp_path):
@@ -270,3 +294,33 @@ def test_a_palm_that_is_told_lies_flat_whatever_way_the_arm_comes(figure):
     S = figure.state({"left hand": {"at": (.25, -.3, .8), "palm": "down", "flat": 1}})
     R = S.matrix("leftHand")[0, :3, :3] @ figure.hand("left").frame if figure.hand("left") else None
     assert R is not None and R[2, 2] < -.99
+
+
+def test_a_word_of_its_own_turns_a_bone_that_the_model_turns_by_quaternions(figure, tmp_path):
+    """As every bone of a glTF is, whatever else has turned it; and a bone by its own name."""
+    d = tmp_path / "small"
+    shutil.copytree(figure.file.folder, d)
+    card = d / "small.card.toml"
+    card.write_text(card.read_text().split("[own]")[0] + "\n[own]\nshrug = [\"leftShoulder turn.y .4\"]\nnods = [\"head turn.x .3\"]\n")
+    it = Figure(str(d))
+    turned = lambda pose, bone: np.linalg.norm(it.state(pose).matrix(bone)[0, :3, :3] - it.state({}).matrix(bone)[0, :3, :3])  # noqa: E731
+    assert turned({"shrug": 1}, "leftShoulder") == pytest.approx(turned({"leftShoulder": {"turn": (0, .4, 0)}}, "leftShoulder"), abs=1e-9)
+    assert turned({"shrug": 1}, "leftShoulder") > .3 and turned({"nods": 1}, "head") > .3  # the head, which looks and turns already
+
+
+def test_a_limb_may_hang_from_another(figure, tmp_path):
+    d = tmp_path / "small"
+    shutil.copytree(figure.file.folder, d)
+    card = d / "small.card.toml"
+    card.write_text(card.read_text().split("[body]")[0] + """[body]
+hips = "hips"
+[limbs]
+tip = { bones = ["leftLowerArm"], to = [9, 9, 9] }
+upper = { bones = ["leftUpperArm", "leftLowerArm"], bends = "back" }
+""".replace("[9, 9, 9]", str([float(v) for v in figure.rig.bones["leftHand"]["rest"][:3, 3]])))
+    it = Figure(str(d))
+    root = it.rig.bones["leftUpperArm"]["rest"][:3, 3]
+    to = root + (.02, -.2, 2)
+    S = it.state({"upper": {"at": tuple(root + (.02, -.2, .1))}, "tip": {"at": tuple(to)}})
+    elbow, hand = (S.matrix(b)[0, :3, 3] for b in ("leftLowerArm", "leftHand"))
+    assert elbow[1] < root[1] - .1 and np.allclose(np.cross(hand - elbow, to - elbow), 0, atol=1e-6)

@@ -57,7 +57,7 @@ class Figure:
         self._controls = SolidControls(expressions=c.data.get("expressions"), shapes=c.data.get("shapes"), hands=("right", "left") if "hand" in c.body else (), feet=("right foot", "left foot") if "foot" in c.body else (),
             limbs={n: limb.to is None for n, limb in c.limbs.items()}, places=self.own_places, own=self.rig.bones,
             words=c.own, has=c.face, sees=self.sees, key_sides=tuple(c.key_sides.values()))
-        self.chains = {n: limbs.Chain(limb, self.rig.bones) for n, limb in c.limbs.items()}
+        self.chains = {n: limbs.Chain(limb, self.rig.bones) for n, limb in limbs.in_turn(c.limbs, self.rig.bones)}
         self.stands = self._controls.pose(c.data.get("stands", {}))
         self._standing(turned(facing, 0, 0)[0], place)
 
@@ -161,7 +161,18 @@ class Figure:
         if self.chains:
             self._others(out, values, n)
         self._fingers(out, values, n)
+        self._as_turns(out)
         return {k: v for k, v in out.items() if not k.startswith("_")}
+
+    def _as_turns(self, out):
+        """A bone that the rig turns by a quaternion, or that something here has turned by one, reads no angles: what a word or its own name tells it in
+        angles goes on top."""
+        for at in [k for k in out if k.endswith("|rotation_euler")]:
+            bone = at.rpartition("|")[0]
+            q, b = out.get(f"{bone}|rotation_quaternion"), self.rig.bones[bone]
+            if q is not None or b["mode"] == "QUATERNION" and "rot_mode" not in b["props"]:
+                R = T.from_euler(out.pop(at), "XYZ")
+                out[f"{bone}|rotation_quaternion"] = T.to_quat(R if q is None else T.from_quat(q) @ R)
 
     def _hangs(self, out, values, n, settled):
         """How what hangs from it lies, a ponytail, a scarf's end. Bone after bone gives way toward the ground by a share of what it is short of that,
@@ -401,7 +412,7 @@ class Figure:
 
     def _others(self, out, values, n):
         """Puts the limbs that only this figure has (`limbs.py`) where poses have them."""
-        S, B = self.rig(out, n), self.rig.bones
+        S, B, placed = self.rig(out, n), self.rig.bones, set()
         full = lambda v: np.broadcast_to(np.asarray(v, float), (n,))  # noqa: E731
         for name, chain in self.chains.items():
             limb = chain.limb
@@ -409,33 +420,49 @@ class Figure:
             if not goals and not limb.stands:
                 continue
             first, last = limb.bones[0], limb.bones[-1]
+            if limbs.above(first, B) & placed:  # it hangs from another that has been put somewhere
+                S = self.rig(out, n)
+            placed |= set(limb.bones)
             hangs, above = S.matrix(first)[:, :3, 3], B[first]["parent"]
             body = S.matrix(above)[:, :3, :3] @ B[above]["rest"][:3, :3].T if above else np.repeat(np.eye(3)[None], n, 0)
             about = turned(*(full(values.get((name, k), 0.0)) for k in ("turn", "nod", "tilt"))) if any((name, k) in values for k in ("turn", "nod", "tilt")) else None
             total = sum((v for _, v in goals), 0.0 * np.ones(n))
+            told = np.stack([full(values.get((name, ("bends", i)), 0.0)) for i in range(3)], 1) * (1, -1, 1)
+            told = np.einsum("nij,nj->ni", body, told)
             # As far as nothing is said of it, it stands where it stands, or its end stays where the body has it.
             own = np.broadcast_to(np.asarray(chain.end, float), (n, 3)) if limb.stands else self._goes(S, last, chain.end)
-            to, far = 0.0, 0.0
-            for g, v in [*goals, (None, np.maximum(1.0 - total, 0.0))]:
-                share = v / np.maximum(total, 1.0)
-                p = own
-                if g is not None:
-                    p = self.where(g, S, values) + np.stack([full(values.get((name, ("by", g, i)), 0.0)) for i in range(3)], 1)
-                    half = np.stack([full(values.get((name, ("half", g, i)), 0.0)) for i in range(3)], 1)
-                    if limb.stands and not isinstance(g.at, str):
-                        p = p + half * np.array([0.0, 0.0, 1.0]) + np.array([0.0, 0.0, float(chain.end[2])])
-                    elif not limb.stands:  # to the side of a thing that it comes from
-                        d = T.unit(p - hangs)
-                        p = p - d * np.sqrt(((d * half) ** 2).sum(-1) + 1e-12)[:, None]
-                to, far = to + share[:, None] * p, far + share * np.linalg.norm(p - hangs, axis=1)
-            if not limb.stands:  # round where it hangs and not through it
-                d = to - hangs
-                to = hangs + d * (far / np.maximum(np.linalg.norm(d, axis=1), 1e-9))[:, None]
-            told = np.stack([full(values.get((name, ("bends", i)), 0.0)) for i in range(3)], 1) * (1, -1, 1)
-            turns = chain.bent(hangs, to, np.einsum("nij,nj->ni", body, _else(told, np.broadcast_to(np.asarray(chain.up if limb.bends is None else limb.bends, float), (n, 3)))))
+            holds = {g for g, _ in goals if (name, ("held", g, 0)) in values}
+
+            def end_at(E):
+                """Where its end goes, being turned by `E`: with what it holds that goes along."""
+                to, far = 0.0, 0.0
+                for g, v in [*goals, (None, np.maximum(1.0 - total, 0.0))]:
+                    share = v / np.maximum(total, 1.0)
+                    p = own
+                    if g is not None:
+                        by = np.stack([full(values.get((name, ("by", g, i)), 0.0)) for i in range(3)], 1)
+                        p = self.where(g, S, values) + (by if about is None else np.einsum("nij,nj->ni", about, by))
+                        half = np.stack([full(values.get((name, ("half", g, i)), 0.0)) for i in range(3)], 1)
+                        if limb.stands and not isinstance(g.at, str):
+                            high = float(chain.end[2]) * (1.0 - full(values[name, ("held", g, 3)]) if g in holds else 1.0)
+                            p = p + half * np.array([0.0, 0.0, 1.0]) + np.stack([0.0 * total, 0.0 * total, high + 0.0 * total], 1)
+                        elif not limb.stands:  # to the side of a thing that it comes from
+                            d = T.unit(p - hangs)
+                            p = p - d * np.sqrt(((d * half) ** 2).sum(-1) + 1e-12)[:, None]
+                        if g in holds:
+                            p = p - np.einsum("nij,nj->ni", E, np.stack([full(values[name, ("held", g, i)]) for i in range(3)], 1))
+                    to, far = to + share[:, None] * p, far + share * np.linalg.norm(p - hangs, axis=1)
+                if not limb.stands:  # round where it hangs and not through it
+                    d = to - hangs
+                    to = hangs + d * (far / np.maximum(np.linalg.norm(d, axis=1), 1e-9))[:, None]
+                return to
+
+            E = np.repeat(np.eye(3)[None], n, 0)
+            for _ in range(4 if holds and not limb.stands else 1):  # how its end is turned goes by where it is
+                turns = chain.bent(hangs, end_at(E if about is None else about @ E), body, told)
+                E = E if limb.stands else turns[-1]
             if limb.to is None:
-                end = np.repeat(np.eye(3)[None], n, 0) if limb.stands else turns[-1]
-                turns = [*turns, end if about is None else about @ end]
+                turns = [*turns, E if about is None else about @ E]
             row = [last]
             while row[-1] != first:
                 row.append(B[row[-1]]["parent"])
@@ -626,6 +653,8 @@ class Figure:
                 mine = [c for c in p if c in goals]
                 if mine:
                     p = keys[t] = Pose({**{(h, ("by", c[1][1], i)): 0.0 for c in mine for i in range(3)}, **p._says}, p.of)
+                    if h in self.chains and any((h, ("held", c[1][1], 0)) in q for c in mine for q in (first, *keys.values())):  # as it goes to a place by itself
+                        p = keys[t] = Pose({**{(h, ("held", c[1][1], i)): 0.0 for c in mine for i in range(4)}, **p._says}, p.of)
                     usual = [*(c for c in hold if c[0] == h), *((h, k) for k in ("turn", "nod", "tilt") if h in self._controls.hands and any((h, k) in q for q in (first, *keys.values())))] if any(isinstance(c[1][1].at, str) and p[c] for c in mine) else []
                     keys[t] = Pose({**{c: 0.0 for c in [*(g for g in goals if g not in mine), *usual]}, **p._says}, p.of)
 
@@ -1045,7 +1074,7 @@ class Acting:
         for c in self.ways:
             x, y = float(a[c][0]), float(b[c][0])
             what = c[1]
-            if abs(x - y) > .02 and not (isinstance(what, tuple) and what[0] in ("on", "by", "half", "with", "fingers", "palm") or isinstance(what, tuple) and what[0] == "drawing" and what[1] in ("rest", "relaxed")):
+            if abs(x - y) > .02 and not (isinstance(what, tuple) and what[0] in ("on", "by", "half", "held", "with", "fingers", "palm") or isinstance(what, tuple) and what[0] == "drawing" and what[1] in ("rest", "relaxed")):
                 part = "" if c[0] == "face" else c[0] + " "
                 out[f"{part}{what if isinstance(what, str) else what[1]}"] = y
             elif abs(x - y) > .02 and what[0] != "drawing":

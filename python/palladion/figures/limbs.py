@@ -60,6 +60,25 @@ def read(table: dict, bones, side) -> dict:
     return out
 
 
+def above(bone, bones) -> set:
+    """What a bone hangs from."""
+    out = set()
+    while (bone := bones[bone]["parent"]) is not None:
+        out.add(bone)
+    return out
+
+
+def in_turn(limbs, bones) -> list:
+    """The limbs, one that hangs from another after that."""
+    return sorted(limbs.items(), key=lambda e: len(above(e[1].bones[0], bones)))
+
+
+def _else(way, usual):
+    """The usual way as far as none is told: `way` has the length of how much it is."""
+    much = np.sqrt((way * way).sum(-1) + 1e-18)[:, None]
+    return way + np.maximum(1.0 - much, 0.0) * usual
+
+
 class Chain:
     """A limb as the rig has it at rest, and how it bends. All joints lie in one plane with where it hangs and where its end goes, but for what of them
     lies beside that at rest. Each has at rest an angle from the line between the two ends; by one number for all, these grow as the ends come
@@ -90,10 +109,14 @@ class Chain:
         self.up, self.frame = up, numpy.stack([d, up, numpy.cross(d, up)], -1)
         v = numpy.diff(points, axis=0)
         a, b = v @ d, v @ up
+        self.along = d  # from the one end to the other, at rest
         self.longs, self.first = numpy.hypot(a, b), numpy.arctan2(b, a)
         # A limb that is nearly straight bends all along itself, out to that way and back.
         m, angles = self.segments, self.first
         if m > 1:
+            beside = off @ up
+            if limb.bends is not None and beside[int(numpy.abs(beside).argmax())] < -.02 * long:  # built bent the other way than the card says
+                angles = -angles
             wide = float(numpy.ptp(angles))
             angles = angles + max(.5 - wide, 0) / 2 * (1 - 2 * numpy.arange(m) / (m - 1))
             wide = float(numpy.ptp(angles))
@@ -118,12 +141,17 @@ class Chain:
             q = q - (x * x + y * y - far * far) / np.minimum((x * dx + y * dy) / s, -1e-9 * self.long ** 2)
         return np.sqrt(np.clip(q, 1e-12, self.most))
 
-    def bent(self, first, to, way):
-        """The rotation of each segment from how it is at rest, as its end goes to a place and its joints out to `way`."""
+    def bent(self, first, to, body, way):
+        """The rotation of each segment from how it is at rest, as its end goes to a place. Its joints go out to where the shortest turn of the limb from
+        how it is at rest in the `body` takes them, so that they come round with it, wherever it goes; where a pose says a `way`, to that."""
         d = to - first
         far = np.sqrt((d * d).sum(-1) + 1e-18)
         d = d / far[:, None]
-        h = T.unit(np.cross(d, way))
+        rest, up0 = self.along, self.up
+        inside = np.einsum("nji,nj->ni", body, d)
+        # The shortest turn from `rest` to there: up' = up - (up . (rest + d)) / (1 + rest . d) (rest + d), and up is square to `rest`.
+        out = up0 - (inside @ up0 / np.maximum(1.0 + inside @ rest, 1e-6))[:, None] * (rest + inside)
+        h = T.unit(np.cross(d, _else(way, np.einsum("nij,nj->ni", body, out))))
         up = np.cross(h, d)
         back = self.frame.T
         if self.segments == 1:

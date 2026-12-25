@@ -363,7 +363,7 @@ class SolidControls(Controls):
             if isinstance(what, tuple):
                 if what[0] == "number":
                     back, what = what[1] in ("mouthTurn", "look x"), ("number", other(what[1]))
-                elif what[0] in ("on", "by", "half"):
+                elif what[0] in ("on", "by", "half", "held"):
                     goal = Goal(other(what[1].at) if isinstance(what[1].at, str) else what[1].at)
                     goal.on = what[1].on and other(what[1].on)
                     what = what[0], goal, *what[2:]

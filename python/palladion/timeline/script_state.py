@@ -919,6 +919,9 @@ class ScriptState:
         for leaf in acting:
             if leaf.tangle is not None and isinstance(leaf.item, ReplacementTransform):
                 self._slots(leaf, False)  # the others may meet either shape, whichever is taken first
+        for leaf in acting if order is not None else ():
+            if hasattr(leaf.item, "_later"):
+                leaf.item.__dict__["_later"] = self._since(leaf, order)
         waiting = self._fits(acting, order)
         filled = self._filled()
         for unit in units:
@@ -938,6 +941,22 @@ class ScriptState:
                     if cut is not None:
                         cut.publish()
         self._answers.clear()
+
+    @staticmethod
+    def _since(leaf, order) -> float:
+        """How many seconds after its play a leaf begins at the least."""
+        from palladion.core.timing import FLICKS_PER_SECOND
+
+        from .composition import AnimationGroup
+
+        within = leaf.span[0] * float(leaf.place.run_time or 0) if leaf.span and leaf.span[0] else 0.0
+        item = leaf.place
+        while id(item) in order.places:  # the members of a group share its clock
+            group = order.places[id(item)][0]
+            if isinstance(group, AnimationGroup) and (part := group._part_of(item)) is not None:
+                within += part[0] * float(group.run_time or 0)
+            item = group
+        return order.since(leaf.place) / FLICKS_PER_SECOND + within
 
     def _fits(self, acting, order) -> dict:
         """Checks each motion into an area (`layout/moving_in.py`) that starts from what stands before the play.

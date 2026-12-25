@@ -69,6 +69,9 @@ class _Number:
     def _ways_through(self, keys, start, **how) -> dict:
         return act(keys, start, **how)
 
+    def _by_order(self) -> dict:
+        return {}
+
     def _value_of(self, way, t) -> None:
         return None
 
@@ -111,6 +114,7 @@ class Act(Animation):
     _SETS_VALUES = True  # its changes say where they end: a line after it reads that (`ScriptState._decide`)
     _known = False  # whether the script has come to where it starts
     _off = {}  # what is elsewhere then than when it was made, by how much
+    _later = 0.0  # how many seconds after its play it begins at the least (`ScriptState`)
 
     def __init__(self, rig: Posable | ValueTracker, poses: Mapping[float, Pose | Mapping | str | float], *, overlap: float | Mapping[str, float] | None = None, push: float | None = None,
                  arc: float = 1.0, within: float | Mapping | None = None, times: int = 1, run_time=None, rate_func=linear, key: str | None = None, **more):
@@ -137,7 +141,7 @@ class Act(Animation):
         self._poses = self._timed(lambda point, last: last + 1.0)  # in some order of theirs, until the words' times are known
         hands = dict.fromkeys(c[0] for _, p, _ in self._moments for c, v in p.items() if c[1] == "reach" and v)
         about = {h: at for h in hands if arc and (at := rig._round(h)) is not None}
-        self._how, self._rig = {**how, "about": about, "arc": arc}, rig
+        self._how, self._rig = {**how, "about": about, "arc": arc, **rig._by_order()}, rig
         self._work_out(rig._starts([p for _, p, _ in self._moments]))
         self._moves()
         super().__init__(subject, run_time=(0, None) if self._cued else self.seconds if run_time is None else run_time, rate_func=rate_func, key=key)
@@ -174,7 +178,11 @@ class Act(Animation):
     def _starts_here(self, state) -> None:
         """The script has come to where the act starts (`ScriptState`): what stands where every pose of it has it is no part of it,
         and another play may move that."""
-        if (stand := self._rig._elsewhere(self._start, [p for _, p, _ in self._moments])) is not None:
+        poses = [p for _, p, _ in self._moments]
+        stand = self._rig._elsewhere(self._start, poses)
+        if (when := self._how.get("when")) is not None and when.comes(state.plays, self._later, self._start, poses) and stand is None:
+            stand = self._rig._starts(poses)
+        if stand is not None:
             seconds = self.seconds
             self._work_out(stand)
             self._moves()
