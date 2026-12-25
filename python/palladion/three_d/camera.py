@@ -1308,7 +1308,7 @@ class CameraMove(Animation):
             return self._found[2]
         placed, before = (False, []) if whole is None else _before(whole, self)
         before = [m for m in before if m._view is view]
-        by = [*map(id, before)], len(self._ends), self.rate_func, self._to_place, self._to_turn, self._to_up, self._by
+        by = [*map(id, before)], len(self._ends), self.rate_func, *map(id, (self._to_place, self._to_turn, self._to_up, self._by))
         if self._found is not None and self._found[0] == by:
             self._found = by, placed, self._found[2]
             return self._found[2]
