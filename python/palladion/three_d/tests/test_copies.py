@@ -141,10 +141,6 @@ def test_where_rows_stand_along_their_samples_is_set_animated_and_followed(pld_i
         birds.time = np.nan
     with pytest.raises(TypeError, match="rows draw nothing by themselves"):
         s.play(P.FadeIn(birds))
-    for given in (lambda: P.Rows(place=AT, source="a survey"), lambda: P.Rows.from_samples(1, dict(place=at, unit=at)),
-                  lambda: P.Rows(3, unit=lambda r: r.number)):
-        with refused("TABLE_INVALID", "is no name of a column. It is kept to say"):
-            given()
 
 
 def test_a_copy_of_copies_stands_by_the_same_rows_and_a_figures_own_go_with_it() -> None:

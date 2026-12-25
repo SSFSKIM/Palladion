@@ -24,17 +24,36 @@ std::vector<uint32_t> LayerView::table() const {
 }
 
 namespace {
-// The cells' weights from cell `first` on, for the mean over [a, a + r), 2 <= r < 3: 5 or 6 of them.
-struct Taps {
-  std::array<float, 6> w;
-  int first, count;
+// Which cells of a line [a, a + r) lies in, 1 < r < 3: up to four from `first` on, by their shares of it in 256ths.
+struct Span {
+  int first, more;  // cells after the first
+  float s, e;       // where it begins in the first, and ends in the last
+  std::array<uint32_t, 4> w;
 };
-Taps taps(float a, float r, float per) {
-  const float b = a + r, c0 = std::floor(a), c1 = std::floor(b), s = a - c0, e = b - c1;
-  const float ja = (.25f * s) * (1.f - s), jb = (.25f * e) * (1.f - e);  // what a slope adds to a cell that is covered in part
-  const bool wide = c1 - c0 > 2.5f;
-  return {{-ja * per, (1.f - s) * per, wide ? (1.f + ja) * per : ((1.f + ja) + jb) * per, wide ? (1.f + jb) * per : e * per, wide ? e * per : -jb * per, wide ? -jb * per : 0.f},
-          int(c0) - 1, wide ? 6 : 5};
+Span span_of(float a, float r, float per) {
+  const float b = a + r, c0 = std::floor(a), c1 = std::min(std::floor(b), c0 + 3.f), s = a - c0;
+  const auto until = [&](float cells) { return std::min(uint32_t(((cells - s) * per) * 256.f + .5f), 256u); };
+  const uint32_t one = until(1), two = until(2), three = until(3);
+  return {int(c0), int(c1 - c0), s, b - c1, {one, two - one, three - two, 256 - three}};
+}
+float over(float v);
+float dot4(const Four& a, const Four& b) { return ((a[0] * b[0] + a[1] * b[1]) + a[2] * b[2]) + a[3] * b[3]; }
+Four less(const Four& a, const Four& b) { return {a[0] - b[0], a[1] - b[1], a[2] - b[2], a[3] - b[3]}; }
+// How much more the cell c[2] holds up to t than its mean times t, by the two before it and the two behind. Between cells
+// that hold still on both sides it holds an edge, which lies where the mean says; along a ramp it has a slope; and what is
+// between the two is some of each. A cell that is as one beside it is flat. All channels have one edge.
+Four held_to(const Four* c, float t) {
+  const Four d = less(c[3], c[1]), up = less(c[2], c[1]), before = less(c[1], c[0]), behind = less(c[4], c[3]);
+  const float by = over(dot4(d, d) + LAYER_STILL), along = dot4(up, d), far = dot4(up, up), way = along * by;
+  const float both = (along - far) * by, beside = far - along * way;  // how far its colour is off those between the two
+  const float moves = ((dot4(before, before) + dot4(behind, behind)) + beside) * by;
+  const float slope = std::min(8.f * std::fabs(both), 1.f) * (.25f * (t * t - t));
+  const float edge = both >= 0.f ? std::clamp(1.f - 4.f * moves, 0.f, 1.f) : 0.f;
+  // Of the line between the two beside it alone: so it is none at both ends, where the next cell's begins.
+  const float rest = std::clamp(way, 0.f, 1.f), rise = std::max(t - (1.f - rest), 0.f) - rest * t;
+  Four out;
+  for (size_t i = 0; i < 4; ++i) out[i] = d[i] * (slope + edge * (rise - slope));
+  return out;
 }
 // The weight of a cell whose middle lies d from the pixel's, by half of the pixel's side.
 float under(float x) {  // the integral up to x of what the cell at 0 counts
@@ -84,15 +103,34 @@ std::array<float, 4> LayerView::at(int x, int y) const {
         for (size_t i = 0; i < 4; ++i) v[i] += (wx[a] * wy[b]) * c[i];
       }
   } else {
-    const auto cell = [&](int cx, int cy, size_t i) { return float(w[4 + (cy + LAYER_BORDER) * LAYER_PITCH + cx + LAYER_BORDER] >> (8 * i) & 255); };
+    const auto cell = [&](int cx, int cy, size_t i) { return w[4 + (cy + LAYER_BORDER) * LAYER_PITCH + cx + LAYER_BORDER] >> (8 * i) & 255; };
     const float r = real(LAYER_WIDE);
     if (!place[LAYER_TURNED]) {
-      const Taps u = taps(qx - .5f * r, r, real(LAYER_PER)), n = taps(qy - .5f * real(LAYER_REACH), real(LAYER_REACH), real(LAYER_REACH + 1));
-      for (int b = 0; b < n.count; ++b) {
-        Four line{};
-        for (int a = 0; a < u.count; ++a)
-          for (size_t i = 0; i < 4; ++i) line[i] += u.w[size_t(a)] * cell(u.first + a, n.first + b, i);
-        for (size_t i = 0; i < 4; ++i) v[i] += n.w[size_t(b)] * line[i];
+      // The cells by their shares; and what the pixel's four sides cut off other than that, each by the line of cells across
+      // it that the pixel sees: so an edge along one side is as exact as one that is read by itself.
+      const float r2 = real(LAYER_REACH), per[2] = {real(LAYER_PER), real(LAYER_REACH + 1)};
+      const Span side[2] = {span_of(qx - .5f * r, r, per[0]), span_of(qy - .5f * r2, r2, per[1])};
+      const Four spans = wide(w + 2);
+      std::array<Four, 8> lines[2];
+      for (size_t axis = 0; axis < 2; ++axis)
+        for (int k = 0; k < 8; ++k) {
+          const int along = std::clamp(side[axis].first - 2 + k, -LAYER_BORDER, LAYER_TILE + LAYER_BORDER - 1);
+          for (size_t i = 0; i < 4; ++i) {
+            uint32_t sum = 0;
+            for (int o = 0; o < 4; ++o) {
+              const int across_ = side[1 - axis].first + o;
+              sum += side[1 - axis].w[size_t(o)] * (axis ? cell(across_, along, i) : cell(along, across_, i));
+            }
+            lines[axis][size_t(k)][i] = float(sum) * (spans[i] * (1.f / 65280.f));
+          }
+        }
+      const Four x0 = held_to(&lines[0][0], side[0].s), x1 = held_to(&lines[0][size_t(side[0].more)], side[0].e);
+      const Four y0 = held_to(&lines[1][0], side[1].s), y1 = held_to(&lines[1][size_t(side[1].more)], side[1].e);
+      const Four least = wide(w);
+      for (size_t i = 0; i < 4; ++i) {
+        const auto part = [&](size_t k) { return float(side[0].w[k]) * lines[0][k + 2][i]; };
+        const float mean = (((part(0) + part(1)) + part(2)) + part(3)) * (1.f / 256.f);
+        v[i] = least[i] + (mean + ((x1[i] - x0[i]) * per[0] + (y1[i] - y0[i]) * per[1]));
       }
     } else {
       const float c = real(LAYER_AXES), s = real(LAYER_AXES + 1), half = .5f * r, du = real(LAYER_REACH), dv = real(LAYER_REACH + 1);
@@ -104,13 +142,12 @@ std::array<float, 4> LayerView::at(int x, int y) const {
           const float ou = (float(a) + .5f) - qx, ov = (float(b) + .5f) - qy;
           const float one = weight(c * ou + s * ov, half) * weight(c * ov - s * ou, half);
           sum += one;
-          for (size_t i = 0; i < 4; ++i) v[i] += one * cell(a, b, i);
+          for (size_t i = 0; i < 4; ++i) v[i] += one * float(cell(a, b, i));
         }
       const float per = over(sum);
-      for (float& f : v) f *= per;
+      const Four least = wide(w), span = wide(w + 2);
+      for (size_t i = 0; i < 4; ++i) v[i] = least[i] + ((v[i] * per) * span[i]) * (1.f / 255.f);
     }
-    const Four least = wide(w), span = wide(w + 2);
-    for (size_t i = 0; i < 4; ++i) v[i] = least[i] + (v[i] * span[i]) * (1.f / 255.f);
   }
   for (float& f : v) f = std::clamp(f * kPer, 0.f, 1.f);  // a colour may be more than its alpha: light that was added
   if (word & LAYER_OPAQUE) v[3] = 1;

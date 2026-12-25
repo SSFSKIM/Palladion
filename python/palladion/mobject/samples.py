@@ -43,11 +43,6 @@ def short(v) -> str:
     return text if len(text) <= 40 else text[:36] + "...)"
 
 
-# Not a column's name: `source=` and `unit=` will say where the numbers come from and what they are counted in, for a list of
-# what a film claims (docs/doperpowers/specs/2026-12-25-what-a-film-claims.md).
-KEPT = {"source": "where its numbers come from", "unit": "what its numbers are counted in"}
-
-
 class AlongSamples(Mobject):
     """The author's handle of a table's or a field's node: `time`, the seconds along its samples, is set (`x.time = 2`,
     `x.set(time=2)`), animated (`x.animate.set(time=3)`) and followed (`x.time` in a formula)."""
@@ -58,13 +53,6 @@ class AlongSamples(Mobject):
     @classmethod
     def _refuse(cls, message: str, fix: str | None = None):
         raise DiagnosticError(cls._CODE, message, *call_site(), fix=fix)
-
-    @classmethod
-    def _refuse_kept(cls, names) -> None:
-        for name in names:
-            if name in KEPT:
-                cls._refuse(f"{cls.__name__}({name}=...): {name!r} is no name of a column. It is kept to say {KEPT[name]}, which "
-                            f"`P.{cls.__name__}` does not take yet.", "Give a column another name; say the rest in a comment for now.")
 
     @classmethod
     def _seconds(cls, value):

@@ -300,6 +300,8 @@ def test_a_mean_is_that_of_all_that_lies_between(name):
     np.testing.assert_allclose(f.mean(x - 1e-9, x + 1e-9), f(x), atol=1e-7)  # and nothing jumps on the way there
     one = P.Field(rng.normal(size=(8, 3)), **GRIDS[name])
     np.testing.assert_allclose(one.mean(3, 8.2), fine(one, 3, 8.2), atol=2e-5)
+    np.testing.assert_array_equal(f(x, width=.3), f.mean(x - .15, x + .15))  # the mean about a place
+    np.testing.assert_allclose(f(3.5, width=[0, 1, 4]), [f(3.5), f.mean(3, 4), f.mean(1.5, 5.5)], atol=1e-12)
     assert f.columns() == ["value"] and "sum" not in repr(f)
 
 
@@ -317,7 +319,7 @@ def test_a_mean_follows_its_ends_and_the_moment(pld_ir, tmp_path):  # noqa: F811
     s = P.Scene(fps=8)
     for k, (still, gas) in enumerate(fields):
         s.add(P.Dot([still.mean(*ends(P.time())), gas.live.mean(*ends(P.time())), 0], key=f"dot {2 * k}"),
-              P.Dot([gas.live.mean(3, 8.2), gas.mean(4, P.time(), at=.3), 0], key=f"dot {2 * k + 1}"))
+              P.Dot([gas.live(5.6, width=5.2), gas.mean(4, P.time(), at=.3), 0], key=f"dot {2 * k + 1}"))
     s.wait(1)
     where = dots_of(pld_ir, tmp_path, s, 2 * len(fields))
     t = np.arange(len(where[0])) / 8
@@ -833,8 +835,9 @@ Z = np.zeros((4, 6))
     (lambda: P.Field.from_samples(24, dict(a=np.zeros((2, 4, 6)), velocity=np.zeros((2, 4, 6, 3))), y=(0, 1), x=(0, 1)),
      ["'velocity' has 3 numbers", "along x and y", r"velocity\[\.\.\., :2\]"]),
     (lambda: P.Field.from_samples(24, dict(a=np.zeros((2, 3)), velocity=np.zeros((2, 3))), x=(0, 1, 5)), ["velocity", "x are not even"]),
-    (lambda: P.Field(dict(source=np.zeros(3)), x=(0, 1)), ["'source' is no name of a column", "where its numbers come from"]),
-    (lambda: P.Field(np.zeros(3), x=(0, 1), unit="K"), ["kept to say what its numbers are counted in", "not take yet"]),
+    (lambda: P.Field(Z, y=(0, 1), x=(0, 1))(0, 0, width=.3), ["mean about a place is of a field of one axis", "has x and y", "dx, dy = np.meshgrid"]),
+    (lambda: P.Field(np.zeros(3), x=(0, 1))(0, width=-1), ["a width is a finite number, 0 or more", "half of it to each side"]),
+    (lambda: P.Field(np.zeros(3), x=(0, 1), smooth=False)(0, width=.3), ["read at the nearest place", "no mean here"]),
 ])
 def test_what_cannot_be_is_refused_at_its_line(line, says):
     with refuses(*says):

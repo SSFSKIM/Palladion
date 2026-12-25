@@ -16,7 +16,7 @@ namespace palladion::render::view3d::glass_step {
 using U = std::uint32_t;
 
 /// The slots, in this order, of which the node's first is `first`; and the capacities, which are all of the node's.
-enum Slot : U { Glyphs, Curves, Words, Initial, Pools, Report, Extent, Heads, Nodes, Indirect, kSlots };
+enum Slot : U { Glyphs, Curves, Words, Initial, Pools, Report, Heads, Nodes, Indirect, kSlots };
 std::vector<graph::SlotTemplate> slots();
 std::vector<std::string> capacities();
 /// The bytes of a view's header in Pools and Report, and where in it are the resolve's report and the queues.

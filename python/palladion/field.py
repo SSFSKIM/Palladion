@@ -10,6 +10,7 @@ from itertools import permutations
 
 import numpy as np
 
+from palladion import claims
 from palladion import expr as X
 from palladion.core.fields import SUMS, Axis, FieldColumn, SampledField
 from palladion.core.timing import FLICKS_PER_SECOND
@@ -307,9 +308,10 @@ class Column(FieldColumn):
     def __repr__(self) -> str:
         return repr(self.of) if self.of.columns() == [_ONLY] else f"{self.of!r}[{self.name!r}]"
 
-    def __call__(self, *place, at=None):
+    def __call__(self, *place, at=None, width=None):
         """What it holds at a place: one number along each axis of the field, x first, in the axes' own units. Numbers give a
-        number (a vector's column an array, a colours' a colour), arrays an array, and a value that changes a value.
+        number (a vector's column an array, a colours' a colour), arrays an array, and a value that changes a value. `width`: the
+        mean over so much about the place, of a field of one axis (`mean`).
 
         Of samples it is the moment that the field's `time` is at on this line of the script; `at`: another one, in seconds
         along the samples. `gas.live["heat"](0, 0)` follows the field as its time goes on."""
@@ -321,6 +323,8 @@ class Column(FieldColumn):
                     f"point, `field(*point[:{len(names)}])`." if len(names) > 1 else "Write `field(x)`.")
         c = node.columns[self.index]
         place = [_number(p, f"{self!r}(...): the place along {n}") for n, p in zip(names, place, strict=True)]
+        if width is not None:
+            return self._about(place, width, at)
         at = None if at is None else _number(at, f"{self!r}(..., at=...): the moment, seconds along the samples,")
         if at is not None and not _changes(at) and not np.isfinite(at).all():
             _refuse(f"{self!r}(..., at=...): a moment is a finite number of seconds.", "Give the seconds along the samples.")
@@ -345,6 +349,19 @@ class Column(FieldColumn):
             v = v.astype(np.int64)
         v = v[..., 0] if c.width == 1 else v
         return v if np.ndim(v) else v.item()
+
+    def _about(self, place: list, width, at):
+        """The mean over `width` about a place."""
+        width, names = _number(width, f"{self!r}(..., width=...)"), self.of._axes
+        if len(names) > 1:
+            _refuse(f"{self!r}(..., width=...): the mean about a place is of a field of one axis, and this one has {_and(names)}.",
+                    f"Take the mean of reads about it: `{', '.join('d' + n for n in names)} = np.meshgrid("
+                    f"{', '.join(['np.linspace(-w/2, w/2, 9)'] * len(names))})`, `field({', '.join(f'{n} + d{n}' for n in names)}).mean()`; or of the "
+                    "array first, `scipy.ndimage.uniform_filter`, and make a field of that.")
+        if not _changes(width) and not (np.isfinite(width).all() and (width >= 0).all()):
+            _refuse(f"{self!r}(..., width=...): a width is a finite number, 0 or more.", f"Give how far along {names} the mean goes, half of it to "
+                    "each side.")
+        return self.mean(place[0] - width / 2, place[0] + width / 2, at=at)
 
     def _followed(self, c, place: list, at, shape: tuple):
         """The same as expressions; `at` None is the field's own time, or no time at all of a column that has none."""
@@ -497,23 +514,27 @@ class Field(AlongSamples):
         land = P.Mesh(np.stack([x, y, .01 * relief(x, y)], -1).reshape(-1, 3), np.stack([a, b, c, a, c, d], -1).reshape(-1, 3),
                       normals="smooth", color_by=relief(x, y).ravel())
 
+    **Where the numbers are from** says `source="ETOPO 2022, NOAA"`, or a `P.Source`, and `unit="m"` what they are counted in, of
+    several columns `unit=dict(heat="K")`: the storyboard lists them, and nothing drawn depends on them.
+
     What changes with time is `P.Field.from_samples`."""
 
     _CODE = "FIELD_INVALID"
     _draws_nothing = ("a field draws nothing by itself: give it to a shader, `P.ShaderEffect(\"map.slang\", \"Relief\", land=field)`, "
                       "or read it, `field(x, y)`")
 
-    def __init__(self, values, *, wrap=None, smooth=True, key: str | None = None, **axes):
-        self._make(values, None, wrap, smooth, key, axes)
+    def __init__(self, values, *, wrap=None, smooth=True, source=None, unit=None, key: str | None = None, **axes):
+        self._make(values, None, wrap, smooth, key, source, unit, axes)
 
     @classmethod
-    def from_samples(cls, fps, samples, *, time=None, wrap=None, smooth=True, key: str | None = None, **axes) -> Field:
+    def from_samples(cls, fps, samples, *, time=None, wrap=None, smooth=True, source=None, unit=None,
+                     key: str | None = None, **axes) -> Field:
         """A field that changes, from a simulation or an instrument: `fps` samples a second, moments first in each array.
 
             gas = P.Field.from_samples(24, dict(density=d, heat=t, velocity=v), z=(-1, 1), y=(-1, 1), x=(-1, 1))
             P.ShaderEffect("gas.slang", "Glow", heat=gas["heat"])
 
-        `samples` is one array or a dict of them, and the axes, `wrap` and `smooth` are as in `Field`. Between two moments each
+        `samples` is one array or a dict of them, and the axes, `wrap`, `smooth`, `source` and `unit` are as in `Field`. Between two moments each
         place goes evenly from one to the other, and a class stays until the next. A `velocity` among the samples says how fast
         what they show moves, along x, y and z whatever the order of the axes, in their units a second: all columns are then
         carried along it from one moment to the next, where a cloud would else fade out here and come up there. After the last
@@ -523,11 +544,10 @@ class Field(AlongSamples):
         a number, a value (`time=.25*P.time()` for slow motion), `gas.set(time=2)`, `gas.animate.set(time=3)`, and `gas.time` for
         others to follow. `gas["heat"](0, 0, 0)` is the number at the script's own moment, `gas["heat"](0, 0, 0, at=1.5)` at another."""
         self = cls.__new__(cls)
-        self._make(samples, (fps, time), wrap, smooth, key, axes)
+        self._make(samples, (fps, time), wrap, smooth, key, source, unit, axes)
         return self
 
-    def _make(self, values, sampled, wrap, smooth, key, axes: dict) -> None:
-        self._refuse_kept([*axes, *(values if isinstance(values, dict) else ())])
+    def _make(self, values, sampled, wrap, smooth, key, source, unit, axes: dict) -> None:
         if odd := [n for n in axes if n not in _NAMES or len(n) != 1]:
             _refuse(f"Field({odd[0]}=...): an axis is x, y or z.", "What changes with time is `P.Field.from_samples(fps, samples, "
                     "y=..., x=...)`, moments first in each array." if odd[0] in ("t", "time", "fps") and sampled is None else
@@ -605,6 +625,9 @@ class Field(AlongSamples):
             self._stand(time)
         self._axes, self._places = "".join(names), tuple(made[n][1] for n in names)
         self._whole = frozenset(n for n, a in columns.items() if a.dtype.kind in "biu")
+        said = "Field.from_samples(...)" if moments else "Field(...)"
+        node.claims = claims.whole(said, source, unit) if len(columns) == 1 and not isinstance(unit, dict) else claims.of_columns(
+            said, source, unit, {n: k for k, n in enumerate(columns)}, [n for n in columns if n not in colors and n not in nearest])
 
     # -- reading ----------------------------------------------------------------------------------
     def columns(self) -> list[str]:
@@ -621,11 +644,12 @@ class Field(AlongSamples):
         _refuse(f"{self!r} {what}{': near it ' + _and(map(repr, near)) if near else ''}.",
                 f"It has {_and(map(repr, names))}." + ("" if isinstance(name, str) else " At a place it is read as `field(x, y)`."))
 
-    def __call__(self, *place, at=None):
+    def __call__(self, *place, at=None, width=None):
         """The number at a place of a field that one array made, `relief(x, y)`: one number along each axis, x first, in the axes'
         own units. Numbers give a number, arrays an array, and a value that changes a value. Of samples it is the moment that
-        the field's `time` is at on this line of the script; `at`: another one, in seconds along the samples."""
-        return self._one("read it at a place", f"field[{self.columns()[0]!r}]({', '.join(self._axes)})")(*place, at=at)
+        the field's `time` is at on this line of the script; `at`: another one, in seconds along the samples. `width`: the mean
+        over so much about the place, of a field of one axis."""
+        return self._one("read it at a place", f"field[{self.columns()[0]!r}]({', '.join(self._axes)})")(*place, at=at, width=width)
 
     def mean(self, a, b, *, at=None):
         """The mean of what lies from `a` to `b`, of a field of one axis that one array made (`Column.mean`): `spectrum.mean(500, 510)`.
