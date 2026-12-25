@@ -28,6 +28,6 @@ for i in range(nf):
 for y in W: print(f'{n} {y:8s} over 9 px: error mean {np.mean(E[y]):.3f} worst frame {np.max(E[y]):.3f} (frame {int(np.argmax(E[y]))}) | from frame to frame the error moves by mean {np.mean([m[0] for m in M[y]]):.3f}, 99th {np.mean([m[1] for m in M[y]]):.3f}, worst frame 99.9th {np.max([m[2] for m in M[y]]):.2f}')
 print(f'{n} the exact light itself moves by mean {np.mean([m[0] for m in M["exact"]]):.3f}, 99th {np.mean([m[1] for m in M["exact"]]):.3f}')
 import subprocess, glob; ff = (glob.glob(os.path.expanduser('~/.local/share/palladion-deps/linux-x86_64/*/bin/ffmpeg')) + glob.glob(os.path.expanduser('~/.local/share/palladion-deps/linux-x86_64/*/*/bin/ffmpeg')) + ['ffmpeg'])[0]
-p = subprocess.Popen([ff, '-y', '-loglevel', 'error', '-f', 'rawvideo', '-pix_fmt', 'rgb24', '-s', f'{w * (len(W) + 1)}x{h}', '-r', '24', '-i', '-', '-c:v', 'libx264', '-crf', '14', '-pix_fmt', 'yuv420p', f'{OUT}/{n.replace("@", "-")}{env("TAG", "")}.mp4'], stdin=subprocess.PIPE)
+p = subprocess.Popen([ff, '-y', '-loglevel', 'error', '-f', 'rawvideo', '-pix_fmt', 'rgb24', '-s', f'{w * (len(W) + 1)}x{h}', '-r', '24', '-i', '-', '-c:v', 'mjpeg', '-q:v', '2', '-pix_fmt', 'yuvj444p', f'{OUT}/{n.replace("@", "-")}{env("TAG", "")}.mov'], stdin=subprocess.PIPE)
 for i in range(nf): p.stdin.write((np.clip(np.concatenate([get(y, i) for y in W + ['exact']], 1), 0, 1) * 255 + .5).astype(np.uint8).tobytes())
 p.stdin.close(); p.wait(); print('film', W + ['exact'])

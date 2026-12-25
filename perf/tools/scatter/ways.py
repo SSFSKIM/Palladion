@@ -45,7 +45,7 @@ class Ways(Study):
                     e = s.d.create_command_encoder(); e.clear_buffer(acc); s.submit(e)
                     for z in range(0, W, per): e = s.d.create_command_encoder(); s.go(e, s.kernel('kept', 'csRows', BUILD=1), (min(B, k.n - b),), {'a': [min(65536., 1.5e9 / W), float(a + b), float(k.n), float(min(B, k.n - b))], 'b': [k.side, float(k.m), float(s.S_), float(k.i)], 'n': per, 'pass': z, 'seed': z + 5}, acc=acc, lost=lost); s.submit(e)
                     s.d.wait_for_idle(); r = acc.to_numpy().view(np.uint32)[:min(B, k.n - b) * k.n * 3].reshape(-1, k.n, 3).astype(np.float32) / min(65536., 1.5e9 / W) / W; tot.append(r.sum(1)); kept.gather_groups(r, b, k, G1, G2, None); x, w = kept.thin(r, k.up[0], k.up[1], k.nlev[1], k.nlev[2], s.M); ii.append(x); ww.append(w)
-                x, w = np.concatenate(ii), np.concatenate(ww); w0 = w; w = kept.smooth_far(k, x, w0, G1, G2); print(f'  {s.S.name}/{s.S.things[k.i].name}: {k.n} places {k.d * 1e3:.2f} mm apart, groups {k.nlev[1:]}, {W} walks each {time.time() - T0:.1f}s, lost {(lost0 + int(lost.to_numpy().view(np.uint32)[0])) / k.n / W:.2%}, light out / colour {(np.concatenate(tot) / k.colour).mean(0).round(3)}, entries kept {(x >= 0).sum(1).mean():.0f}, told {w0.sum((0, 1)) / np.concatenate(tot).sum(0)}, smoothed {w.sum((0, 1)) / np.concatenate(tot).sum(0)}', flush=True); np.savez(k.path, x=x, w=w); os.path.exists(part) and os.remove(part)
+                x, w = np.concatenate(ii), np.concatenate(ww); w0 = w; w = kept.smooth_far(k, x, w0, G1, G2, W); print(f'  {s.S.name}/{s.S.things[k.i].name}: {k.n} places {k.d * 1e3:.2f} mm apart, groups {k.nlev[1:]}, {W} walks each {time.time() - T0:.1f}s, lost {(lost0 + int(lost.to_numpy().view(np.uint32)[0])) / k.n / W:.2%}, light out / colour {(np.concatenate(tot) / k.colour).mean(0).round(3)}, entries kept {(x >= 0).sum(1).mean():.0f}, told {w0.sum((0, 1)) / np.concatenate(tot).sum(0)}, smoothed {w.sum((0, 1)) / np.concatenate(tot).sum(0)}', flush=True); np.savez(k.path, x=x, w=w); os.path.exists(part) and os.remove(part)
             z = np.load(k.path); x, w = z['x'], z['w']; g = np.where(x < k.n, x + a, np.where(x < k.n + k.nlev[1], x - k.n + k.base[1], x - k.n - k.nlev[1] + k.base[2])); I.append(np.where(x < 0, 0xffffffff, g).astype(np.uint32)); Z.append(np.concatenate([w, np.zeros((*w.shape[:2], 1), np.float32)], 2))
         s.g['rowI'] = s.buf(np.concatenate(I), 4); s.g['rowW'] = s.buf(np.concatenate(Z), 16); s.I, s.W = I, Z
     def rows_by_formula(s):
@@ -61,23 +61,29 @@ class Ways(Study):
         n = int(s.np_[-1]); s.go(e, s.kernel('kept', 'csSpots'), (n,), {'a': [0., float(n), 0., 0.], 'b': [0., 0., float(s.S_), 0.]}, plE=s.f['plE']); s.mark(e, 'light at places')
         for f, c in s.lev: s.go(e, s.kernel('kept', 'csGroups'), (c,), {'a': [0., float(f), float(c), 0.]})
         s.go(e, s.kernel('kept', 'csExchange'), (n,), {'a': [0., float(n), 0., 0.], 'b': [float(s.M), 0., 0., 0.]}); s.mark(e, 'exchange'); s.go(e, s.kernel('kept', 'csRead', READ=s.READ), (s.ns,), {}, sOut=s.f['sB'], sDet=s.f['sD0']); s.mark(e, 'reading')
-    def detail(s, e, levels=None):
+    def detail(s, e, levels=None, found=0.):
         levels = levels or s.LEVELS; a, b = s.f['sD0'], s.f['sD1']
         for l in range(levels + 1):
             s.go(e, s.kernel('detail', 'csAdd'), (s.w, s.h), {'b': [float(l), float(levels), 0., 0.]}, sD=a, sSum=s.f['sB'])
-            if l < levels: s.go(e, s.kernel('detail', 'csSpread'), (s.w, s.h), {'b': [float(l), float(levels), 0., 0.]}, sD=a, sDo=b); a, b = b, a
+            if l < levels: s.go(e, s.kernel('detail', 'csSpread'), (s.w, s.h), {'b': [float(l), float(levels), 0., found]}, sD=a, sDo=b); a, b = b, a
         s.mark(e, 'fine part')
-    def through(s, e, n=4, levels=None):
+    def through(s, e, n=4, levels=None, bare=0.):
         t = s.f.setdefault('sThru', s.new(s.px * 2))
-        if levels is False: s.go(e, s.kernel('kept', 'csThrough', READ=s.READ, THROUGH=1), (s.ns,), {'n': n}, sThru=t, sDet=s.f['sD0']); s.mark(e, 'other side'); return
-        levels = levels or s.LEVELS; t = s.f.setdefault('sThru', s.new(s.px * 2)); s.go(e, s.kernel('kept', 'csThrough', READ=s.READ, THROUGH=1), (s.ns,), {'n': n}, sThru=t, sDet=s.f['sD0']); s.mark(e, 'other side')
+        if levels is False: s.go(e, s.kernel('kept', 'csThrough', READ=s.READ, THROUGH=1), (s.ns,), {'n': n, 'b': [0., 0., 0., bare]}, sThru=t, sDet=s.f['sD0']); s.mark(e, 'other side'); return
+        levels = levels or s.LEVELS; t = s.f.setdefault('sThru', s.new(s.px * 2)); s.go(e, s.kernel('kept', 'csThrough', READ=s.READ, THROUGH=1), (s.ns,), {'n': n, 'b': [0., 0., 0., bare]}, sThru=t, sDet=s.f['sD0']); s.mark(e, 'other side')
         a, b = t, s.f.setdefault('sD2', s.new(s.px * 2)); c = s.f['sD1']
         for l in range(levels + 1):
             s.go(e, s.kernel('detail', 'csAddThrough'), (s.w, s.h), {'b': [float(l), float(levels), 0., 0.]}, sD=a, sThruR=t, sSum=s.f['sB'])
             if l < levels: s.go(e, s.kernel('detail', 'csSpread'), (s.w, s.h), {'b': [float(l), float(levels), 1., 0.]}, sD=a, sDo=b); a, b = b, (c if a is t else a)
         s.mark(e, 'its fine part')
+    def enough(s):
+        """How many levels the fine part needs in this view: up to where the medium spreads no further, or the places are fine enough."""
+        eye = np.array(s.P['eye'][:3]); most = 1
+        for k in s.K:
+            T = s.S.things[k.i]; V = s.now[s.nv[k.i]:s.nv[k.i + 1]]; z = max(np.linalg.norm(V[::7] - eye, axis=1).min() * .95, 1e-4); px = z * 2 * s.P['ry'][3] / s.h; c = np.clip(k.colour.mean(0), 0, .999); kap = ((1.9 - c + 3.5 * (c - .8)**2) / np.array(T.mfp)).min(); most = max(most, min(8.5 / kap, 2.5 * float(np.percentile(k.r, 95))) / px)
+        return int(min(max(math.ceil(math.log2(most * 1.732)), 2), 10))
     def quick(s, e, levels=None):
-        n = levels or s.LEVELS; T = s.__dict__.setdefault('tq', [s.d.create_texture(format=f, width=s.w, height=s.h, usage=TU.unordered_access | TU.shader_resource) for f in [FM.rg32_uint] + [FM.rgba16_float] * 7]); K, D0, T0, S0, D1, T1, S1, H = T; g = lambda en, b=0., **v: s.go(e, s.kernel('fast', en), (s.w, s.h), {'b': [float(b), float(n), 0., 0.]}, **v)
+        n = levels or s.enough(); s.used = n; T = s.__dict__.setdefault('tq', [s.d.create_texture(format=f, width=s.w, height=s.h, usage=TU.unordered_access | TU.shader_resource) for f in [FM.rg32_uint] + [FM.rgba16_float] * 7]); K, D0, T0, S0, D1, T1, S1, H = T; g = lambda en, b=0., **v: s.go(e, s.kernel('fast', en), (s.w, s.h), {'b': [float(b), float(n), 0., 0.]}, **v)
         g('csKey', outK=K, outD=D0, outT=H, outS=S0, sDetR=s.f['sD0'], sThruR=s.f['sThru']); a, b = (D0, H, S0), (D1, T1, S1)
         for l in range(n + 1): g('csLevel', l, tK=K, tH=H, tD=a[0], tT=a[1], tS=a[2], outD=b[0], outT=b[1], outS=b[2]); a, b = b, ((D0, T0, S0) if l == 0 else a)
         g('csPut', tK=K, tS=a[2], sOut=s.f['sB']); s.mark(e, 'fine part, both')
@@ -89,6 +95,8 @@ class Ways(Study):
         elif n == 'kept': s.keptlight(e)
         elif n == 'both': s.keptlight(e); s.detail(e)
         elif n == 'formula': keep = {q: s.g[q] for q in ('rowI', 'rowW')}; s.g.update(s.formula if hasattr(s, 'formula') else s.__dict__.setdefault('formula', s.rows_by_formula())); s.keptlight(e); s.through(e); s.detail(e); s.g.update(keep)
+        elif n == 'found': s.keptlight(e); s.through(e); s.detail(e, None, 1.)
+        elif n == 'bare': s.go(e, s.kernel('kept', 'csBare'), (s.ns,), {}, sOut=s.f['sB'], sDet=s.f['sD0']); s.through(e, int(how or 4), None, 1.); s.detail(e, None, 1.)
         elif n == 'fast': s.keptlight(e); s.through(e, int(how or 4), False); s.quick(e)
         elif n == 'all': s.keptlight(e); s.through(e, int(how or 4)); s.detail(e)
         if own: s.submit(e, True)
@@ -113,7 +121,7 @@ def report(n, ways, spp, w, h, t, save_=True):
         else: d = differ(h1, h2)
         D[y] = d; g = blurred(ims[y], 4) if y != 'half' else blurred(h1, 4); g = differ(g, blurred(a if y != 'half' else h2, 4)); print(f'{n:7s} {y:10s} mean {d[m].mean():6.3f}  99th {np.percentile(d[m], 99):6.2f}  over 2: {(d[m] > 2).mean():6.2%}  over 5: {(d[m] > 5).mean():6.2%} | over 9 px: mean {g[m].mean():6.3f} 99th {np.percentile(g[m], 99):6.2f}', flush=True)
     print(f'{n} exact picture: 2 x {s.spp} walks a pixel')
-    if save_: np.savez_compressed(f'{OUT}/{n}.npz', **{k: (v * 255 + .5).astype(np.uint8) for k, v in ims.items()}, d=D[ways[-1]].astype(np.float16)); save(np.concatenate([np.concatenate([ims[k] for k in list(ims)[i:i + 2]], 1) for i in range(0, len(ims) // 2 * 2, 2)]), f'{n}-ways.png')
+    if save_: np.savez_compressed(f'{OUT}/{n}.npz', **{k: (v * 255 + .5).astype(np.uint8) for k, v in ims.items()}, d=D[ways[-1]].astype(np.float16)); save(np.concatenate([np.concatenate([ims[k] for k in (list(ims) + ['exact'] * (len(ims) % 2))[i:i + 2]], 1) for i in range(0, len(ims), 2)]), f'{n}-ways.png')
     return s, ims, D
 def blurred(e, r):
     from scipy.ndimage import uniform_filter

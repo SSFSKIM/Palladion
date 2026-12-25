@@ -67,14 +67,17 @@ void csRead(uint3 id : SV_DispatchThreadID) {
     uint i = id.x; if (i >= uint(P.a.x)) return; sDet[i] = 0; if (!any1(i)) { sOut[i] = 0; return; } Surf s = surf(i); Obj o = objs[s.obj]; if (o.look.y != 1 || o.pts.y == 0) { sOut[i] = 0; return; }
     float3 E, B; if (readAt(o, s.rest, restNormal(s.tri), E, B)) { sOut[i] = float4(B * s.c, 1); sDet[i] = float4(sE[i].rgb - E, 1); } else sOut[i] = float4(sE[i].rgb * s.c, 1);
 }
+// Nothing kept (a mesh given anew in each frame): the fine part is all the light.
+[shader("compute")][numthreads(64, 1, 1)]
+void csBare(uint3 id : SV_DispatchThreadID) { uint i = id.x; if (i >= uint(P.a.x)) return; sOut[i] = 0; sDet[i] = 0; if (!any1(i)) return; Surf s = surf(i); if (objs[s.obj].look.y != 1) return; sOut[i].w = 1; if (i < P.size.x * P.size.y) sDet[i] = float4(sE[i].rgb, 1); else sOut[i].rgb = s.c * sE[i].rgb; }
 #ifdef THROUGH
 #include "detail.slang"
 RWStructuredBuffer<float4> sThru;   // the fine part of what comes through from the other side, and how far that is
 [shader("compute")][numthreads(64, 1, 1)]
 void csThrough(uint3 id : SV_DispatchThreadID) {
-    uint i = id.x; if (i >= uint(P.a.x)) return; sThru[i] = 0; if (!any1(i)) return; Surf s = surf(i); Obj o = objs[s.obj]; if (o.look.y != 1 || o.pts.y == 0) return;
+    uint i = id.x; if (i >= uint(P.a.x)) return; sThru[i] = 0; if (!any1(i)) return; Surf s = surf(i); Obj o = objs[s.obj]; if (o.look.y != 1 || o.pts.y == 0 && P.b.w == 0) return;
     float far = 5 * max(o.mfp.x, max(o.mfp.y, o.mfp.z)); Hit h = nearest(s.p - s.g * lift(s.p), -s.g, far, 1u << min(s.obj, 6)); if (!h.ok || h.obj != s.obj) return; uint tri = h.tri + uint(o.look.w); Spot y = spot(tri, h.bary); if (dot(y.g, s.g) > -.1) return;
-    float3 back, thru; layer(s.c, o.mfp.rgb, o.mfp.w, h.t, back, thru); float fade = saturate(2 - 2 * h.t / far); float3 Ek, Bk; if (!readAt(o, y.rest, restNormal(tri), Ek, Bk)) return; float3 E = 0, x = y.p + y.g * lift(y.p); uint n = P.n; uint q = hash(i); float2 r = float2(q & 0xffff, q >> 16) / 65536.;
+    float3 back, thru; layer(s.c, o.mfp.rgb, o.mfp.w, h.t, back, thru); float fade = saturate(2 - 2 * h.t / far); float3 Ek = 0, Bk; if (P.b.w == 0 && !readAt(o, y.rest, restNormal(tri), Ek, Bk)) return; float3 E = 0, x = y.p + y.g * lift(y.p); uint n = P.n; uint q = hash(i); float2 r = float2(q & 0xffff, q >> 16) / 65536.;
     for (uint k = 0; k < n; ++k) for (uint j = 0; j < P.lamps; ++j) { float2 u = frac(r + float2((k + .5) / n, k * .6180339887 + .25 * j)); float3 d; float dist; float3 e = towards(lamps[j], y.p, y.n, u, d, dist); if (any(e > 0) && dot(d, y.g) > 0 && reaches(x, d, dist * .9999)) E += e; }
     if (any(P.skyUp.rgb > 0)) for (uint k = 0; k < n; ++k) { float3 d = cosine(y.n, frac(r + float2((k + .5) / n, k * .6180339887 + .77))); if (dot(d, y.g) > 0 && reaches(x, d, 1e3)) E += sky(d) * kPi; }
     sThru[i] = float4(thru * (E / n - Ek) * fade / max(s.c, 1e-3), h.t); sDet[i].rgb *= back / max(clamp(s.c, .02, .995), 1e-3);

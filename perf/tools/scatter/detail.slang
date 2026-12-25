@@ -24,13 +24,13 @@ void csAddThrough(uint3 id : SV_DispatchThreadID) {  // the same for what came t
 }
 [shader("compute")][numthreads(8, 8, 1)]
 void csSpread(uint3 id : SV_DispatchThreadID) {  // one step of a filter with holes: 5 x 5, the holes doubling
-    if (any(id.xy >= P.size)) return; uint i = id.y * P.size.x + id.x; if (!any1(i)) { sDo[i] = 0; return; } Surf s = surf(i); if (objs[s.obj].look.y != 1) { sDo[i] = 0; return; } int step = 1 << int(P.b.x); static const float h[3] = { 3. / 8, 1. / 4, 1. / 16 }; float3 sum = 0; float all = 0;
+    if (any(id.xy >= P.size)) return; uint i = id.y * P.size.x + id.x; if (!any1(i)) { sDo[i] = 0; return; } Surf s = surf(i); if (objs[s.obj].look.y != 1) { sDo[i] = 0; return; } int step = 1 << int(P.b.x); static const float h[3] = { 3. / 8, 1. / 4, 1. / 16 }; float3 sum = 0; float all = 0, got = 0;
     float3 v = s.p - P.eye.xyz; float vg = min(dot(v, s.g), -.05 * length(v)); float iz = 1 / (2 * s.px * s.px * step * step);
     for (int y = -2; y <= 2; ++y) for (int x = -2; x <= 2; ++x) {
         int2 q = int2(id.xy) + int2(x, y) * step; float k = h[abs(x)] * h[abs(y)]; float3 a = (P.rx.xyz * x - P.ry.xyz * y) * (s.px * step), r = v + a; float t = vg / min(dot(r, s.g), -.05 * length(v)); float3 e = r * t - v; float flat2 = dot(a, a); all += k * exp(-max(dot(e, e) - flat2, 0) * iz);
-        if (any(q < 0) || any(q >= int2(P.size))) continue; uint j = q.y * P.size.x + q.x; float4 d = sD[j]; if (d.w == 0) continue; Surf u = surf(j); if (u.obj != s.obj) continue; float3 f = u.p - s.p; sum += d.rgb * (k * exp(-max(dot(f, f) - flat2, 0) * iz) * sameSide(u.n, s.n));
+        if (any(q < 0) || any(q >= int2(P.size))) continue; uint j = q.y * P.size.x + q.x; float4 d = sD[j]; if (d.w == 0) continue; Surf u = surf(j); if (u.obj != s.obj) continue; float3 f = u.p - s.p; float ww = k * exp(-max(dot(f, f) - flat2, 0) * iz) * sameSide(u.n, s.n); sum += d.rgb * ww; got += ww;
     }
-    sDo[i] = float4(sum / max(all, 1e-6), 1);
+    sDo[i] = float4(sum / max(P.b.w > 0 ? got : all, 1e-6), 1);
 }
 // The way of most engines: the light about, over what the view sees, weighed by the medium's spread and by what was found.
 #ifndef THROUGH

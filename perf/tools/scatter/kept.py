@@ -32,7 +32,7 @@ def spread(V, F, n, seed):
 def by_relief(P, N, d, small):
     """How far apart places may stand: nearer where the surface turns within that distance, further where it is flat, at about the same number in all."""
     from scipy.spatial import cKDTree
-    n = len(P); m = min(n, 400000); s = np.linspace(0, n - 1, m).astype(int); T = cKDTree(P[s]); e, i = T.query(P[s], 28, workers=4); near = e < d; near[:, 0] = False; c = np.einsum('ik,ijk->ij', N[s], N[s][i]); same = near & (c > -.2); a = np.sqrt((np.where(same, 2 - 2 * c, 0)).sum(1) / np.maximum(same.sum(1), 1)); a = a[i[:, :12]].mean(1)  # the angle by which normals differ within d
+    n = len(P); m = min(n, 400000); s = np.linspace(0, n - 1, m).astype(int); T = cKDTree(P[s]); e, i = T.query(P[s], 28, workers=4); near = e < d; near[:, 0] = False; c = np.einsum('ik,ijk->ij', N[s], N[s][i]); same = near & (c > -.2); a = np.sqrt((np.where(same, np.maximum(2 - 2 * c, 0), 0)).sum(1) / np.maximum(same.sum(1), 1)); a = a[i[:, :12]].mean(1)  # the angle by which normals differ within d
     f = np.clip(.16 / np.maximum(a, 1e-3), .33, 1.35); f *= math.sqrt((1 / f**2).mean()); f = np.clip(f, max(.3, .25 * small / d), 1.6); f = f[i[:, :12]].mean(1); return d * f[T.query(P, 1, workers=4)[1]]
 def on(V, F, t, b): w = np.stack([1 - b.sum(1), b[:, 0], b[:, 1]], 1); return np.einsum('ij,ijk->ik', w, V[F[t]])
 def nearest(P, N, Q, M, lead=.6):
@@ -53,7 +53,7 @@ class Kept:
         k.level = [np.arange(k.n)]; k.nlev = [k.n]; k.up = []; Q, M_, q = k.P, k.N, k.r
         for l in range(1, LEVELS): s = darts(Q, M_, q * 2.4**l, np.random.default_rng(l).permutation(len(Q))); s = s[np.argsort(s)]; k.up.append(nearest(Q, M_, Q[s], M_[s])); Q, M_, q = Q[s], M_[s], q[s]; k.nlev.append(len(s))
         k.t_places = time.time() - t0
-        key = f'{study.S.name}-{T.name}-{k.n}-{d:.5g}-{walks}-{M}-v3-{np.round(T.mfp, 7)}-{np.round(T.color, 4)}-{V.shape}-{relief}'.replace(' ', ''); import hashlib; k.path = f'{os.path.expanduser(os.environ.get("SCATTER_ROOT", "~/3d-scatter"))}/kept/{study.S.name}-{T.name}-{hashlib.md5(key.encode()).hexdigest()[:10]}.npz'
+        key = f'{study.S.name}-{T.name}-{k.n}-{d:.5g}-{walks}-{M}-v5-{np.round(T.mfp, 7)}-{np.round(T.color, 4)}-{V.shape}-{relief}'.replace(' ', ''); import hashlib; k.path = f'{os.path.expanduser(os.environ.get("SCATTER_ROOT", "~/3d-scatter"))}/kept/{study.S.name}-{T.name}-{hashlib.md5(key.encode()).hexdigest()[:10]}.npz'
         k.walks, k.M = walks, M
 
 
@@ -97,12 +97,17 @@ def thin(rows, up0, up1, n1, n2, M):
         for j in range(n1):
             for c in range(3): g2[up1[j], c] += g1[j, c]
         # how much is lost if a group is told as one: its weight. Split the heaviest until the row is full.
-        s2 = g2[:, 0] + g2[:, 1] + g2[:, 2]; s1 = g1[:, 0] + g1[:, 1] + g1[:, 2]; k2 = 0
-        for j in range(n2): k2 += s2[j] > 0
+        s2 = g2[:, 0] + g2[:, 1] + g2[:, 2]; s1 = g1[:, 0] + g1[:, 1] + g1[:, 2]; k2 = 0; a2 = np.argsort(-s2); full = s2.sum(); held = 0.; most2 = M * 45 // 100
+        for j in a2:  # what is least of the far light is left out, and the row made up for it below
+            if s2[j] <= 0: break
+            if k2 >= most2 and s2[j] < .02 * full or k2 >= M - 8: s2[a2[k2:]] = 0; break
+            k2 += 1; held += s2[j]
+        for j in range(n1):
+            if s2[up1[j]] <= 0: s1[j] = 0; g1[j] = 0
         k1 = np.bincount(up1, minlength=n2); c1 = np.zeros(n2, np.int64); c0 = np.zeros(n1, np.int64)
         for j in range(n1): c1[up1[j]] += s1[j] > 0
         for j in range(n0): c0[up0[j]] += rows[r, j, 0] + rows[r, j, 1] + rows[r, j, 2] > 0
-        o2 = np.zeros(n2, np.bool_); o1 = np.zeros(n1, np.bool_); total = k2; a2 = np.argsort(-s2); a1 = np.argsort(-s1); i2 = i1 = 0
+        o2 = np.zeros(n2, np.bool_); o1 = np.zeros(n1, np.bool_); total = k2; a1 = np.argsort(-s1); i2 = i1 = 0
         while True:  # open whichever group holds more light for each entry it costs
             while i1 < n1 and s1[a1[i1]] > 0 and not o2[up1[a1[i1]]] and i2 >= n2: i1 += 1
             v2 = s2[a2[i2]] * .35 if i2 < n2 else 0.; v1 = s1[a1[i1]] if i1 < n1 else 0.
@@ -127,6 +132,9 @@ def thin(rows, up0, up1, n1, n2, M):
             if s1[j] > 0 and o2[up1[j]] and not o1[j] and k < M: idx[r, k] = n0 + j; w[r, k] = g1[j]; k += 1
         for j in range(n0):
             if rows[r, j, 0] + rows[r, j, 1] + rows[r, j, 2] > 0 and o1[up0[j]] and k < M: idx[r, k] = j; w[r, k] = rows[r, j]; k += 1
+        for c in range(3):
+            a = rows[r, :, c].sum(); b = w[r, :k, c].sum()
+            if b > 0: w[r, :k, c] *= a / b
     return idx, w
 @nb.njit(parallel=True, cache=True)
 def by_formula(P, N, A, colour, mfp, b, n):
@@ -149,10 +157,10 @@ def centres(k):
     c = [k.P]; q = [k.N]; a = [k.area]
     for l in range(1, LEVELS): up = k.up[l - 1]; n = k.nlev[l]; w = np.bincount(up, weights=a[-1], minlength=n); c.append(np.stack([np.bincount(up, weights=a[-1] * c[-1][:, i], minlength=n) for i in range(3)], 1) / w[:, None]); m = np.stack([np.bincount(up, weights=a[-1] * q[-1][:, i], minlength=n) for i in range(3)], 1); q.append(m / np.maximum(np.linalg.norm(m, axis=1, keepdims=True), 1e-9)); a.append(w)
     return c, q, a
-def smooth_far(k, x, w, G1, G2, tau=4.):
+def smooth_far(k, x, w, G1, G2, walks, tau=4.):
     """What a place takes from far away changes slowly from place to place: it comes from the rows of the groups about it, between them by distance."""
     from scipy.spatial import cKDTree
-    c, q, a = centres(k); n1 = k.nlev[1]; G1 = G1 / np.bincount(k.up[0], minlength=n1)[:, None, None]; G2 = G2 / np.bincount(k.up[1][k.up[0]], minlength=k.nlev[2])[:, None, None]; D1, D2 = k.r * 2.4, k.r * 2.4**2; m1, m2 = k.d * 2.4, k.d * 2.4**2; out = w.copy(); moved = 0.
+    c, q, a = centres(k); n1 = k.nlev[1]; G1 = G1 / np.bincount(k.up[0], minlength=n1)[:, None, None]; G2 = G2 / np.bincount(k.up[1][k.up[0]], minlength=k.nlev[2])[:, None, None]; D1, D2 = k.r * 2.4, k.r * 2.4**2; m1, m2 = k.d * 2.4, k.d * 2.4**2; out = w.copy(); far = np.zeros(x.shape, bool)
     def about(l, D): d, i = cKDTree(np.concatenate([c[l], q[l] * D], 1)).query(np.concatenate([k.P, k.N * D], 1), min(6, k.nlev[l])); s = np.maximum(1 - (d / (d[:, -1:] * 1.001 + 1e-12))**2, 0)**2 + 1e-9; return i, s / s.sum(1, keepdims=True)
     i1, s1 = about(1, m1); i2, s2 = about(2, m2); ok = x >= 0; lev = np.where(x >= k.n + n1, 2, np.where(x >= k.n, 1, 0)); g = np.where(lev == 2, x - k.n - n1, np.where(lev == 1, x - k.n, x)); r = np.arange(k.n)[:, None]
     for l in (0, 1, 2):
@@ -162,8 +170,9 @@ def smooth_far(k, x, w, G1, G2, tau=4.):
             ii, jj, ee = i[f], j[f], e[f]
             if G is G1: p, part = (ee, 1.) if l == 1 else (k.up[0][ee], a[0][ee] / a[1][k.up[0][ee]])
             else: p1 = ee if l == 1 else k.up[0][ee] if l == 0 else None; p, part = (ee, 1.) if l == 2 else (k.up[1][p1], a[l][ee] / a[2][k.up[1][p1]])
-            v = sum(G[near[ii, h], p] * sh[ii, h][:, None] for h in range(near.shape[1])); out[ii, jj] = v * (np.asarray(part).reshape(-1, 1) if np.ndim(part) else part)
-    return out
+            v = sum(G[near[ii, h], p] * sh[ii, h][:, None] for h in range(near.shape[1])); out[ii, jj] = v * (np.asarray(part).reshape(-1, 1) if np.ndim(part) else part); far[ii, jj] = True
+    # the groups say how far light is shared out, the place's own walks how much of it there is
+    a, b = (w * far[..., None]).sum(1), (out * far[..., None]).sum(1); e = 40. / walks; out *= np.where(far[..., None], ((a + e) / (b + e))[:, None], 1); return out
 def grid(P, rho, side):
     """For each cell of side `side`, by hash, the places whose reach `rho` touches it: a reader asks one cell."""
     m = 1 << max(10, int(math.ceil(math.log2(len(P) * 8)))); lo = np.floor((P - rho[:, None]) / side).astype(np.int64); hi = np.floor((P + rho[:, None]) / side).astype(np.int64); H, J = [], []; w = (hi - lo).max(0) + 1

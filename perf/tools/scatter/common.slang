@@ -78,13 +78,13 @@ struct Exit { bool ok; float3 w; uint tri; float2 bary; uint steps; };
 Exit walk(uint id, Obj o, float3 p, float3 g, float3 n, float3 alpha, inout Rng q) {
     Exit e; e.ok = false; e.w = 1; e.steps = 0; float3 st = 1 / o.mfp.rgb, d = cosine(-n, next2(q)); if (dot(d, g) > 0) d -= 2 * dot(d, g) * g; float3 x = p - g * lift(p); uint mask = asuint(o.pass.w);
     for (uint k = 0; k < 4096; ++k) {
-        e.steps = k + 1; float3 c = e.w / (e.w.x + e.w.y + e.w.z); float u = next(q); float s = u < c.x ? st.x : u < c.x + c.y ? st.y : st.z; float t = -log(1 - next(q)) / s; Hit h = nearest(x, d, t, mask);
+        e.steps = k + 1; float3 c = e.w / (e.w.x + e.w.y + e.w.z); float u = next(q); float s = u < c.x ? st.x : u < c.x + c.y ? st.y : st.z; float t = -log(1 - next(q)) / s, gone = 0; Hit h = nearest(x, d, t, mask); for (uint z = 0; z < 8 && h.ok && h.obj != id && h.obj + 1 != uint(o.inner.w); ++z) { x += d * (h.t + 2 * lift(x)); float past = h.t + 2 * lift(x); t = max(t - past, 0); h = nearest(x, d, t, mask); gone += past; }
         if (h.ok) {
-            float3 T = exp(-st * h.t); e.w *= T / dot(c, T); Spot y = spot(h.tri + uint(objs[h.obj].look.w), h.bary);
+            float3 T = exp(-st * (h.t + gone)); e.w *= T / dot(c, T); Spot y = spot(h.tri + uint(objs[h.obj].look.w), h.bary);
             if (h.obj == id) { e.ok = dot(y.g, d) > 0; e.tri = h.tri + uint(o.look.w); e.bary = h.bary; return e; }
             e.w *= o.inner.rgb; float3 f = dot(y.g, d) > 0 ? -y.g : y.g; x = y.p + f * lift(y.p); d = cosine(f, next2(q));  // a thing inside: it sends part of the light back
         } else {
-            float3 T = exp(-st * t); e.w *= alpha * st * T / dot(c, st * T); x += d * t; float z = 1 - 2 * next(q), g1 = o.mfp.w;
+            float3 T = exp(-st * (t + gone)); e.w *= alpha * st * T / dot(c, st * T); x += d * t; float z = 1 - 2 * next(q), g1 = o.mfp.w;
             if (abs(g1) > 1e-3) { float f = (1 - g1 * g1) / (1 + g1 * z); z = clamp((1 + g1 * g1 - f * f) / (2 * g1), -1, 1); float3 a, b; basis(d, a, b); float ph = 2 * kPi * next(q), r = sqrt(max(1 - z * z, 0)); d = a * (r * cos(ph)) + b * (r * sin(ph)) + d * z; }
             else { float ph = 2 * kPi * next(q), r = sqrt(max(1 - z * z, 0)); d = float3(r * cos(ph), r * sin(ph), z); }
         }

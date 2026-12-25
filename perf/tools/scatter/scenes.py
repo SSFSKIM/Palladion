@@ -156,6 +156,7 @@ class Scene:
         V, F = obj('max-planck'); lo, hi = V.min(0), V.max(0); k = int(np.argmax(hi - lo)); V = (V - (lo + hi) / 2) / (hi - lo).max() * .30; s.maxraw = (lo, hi)
         V = V[:, [0, 2, 1]] * (1, -1, 1); V[:, 2] -= V[:, 2].min(); V = V @ rot((0, 0, 1), math.pi + .35)[0].T + (-.085, .06, 0); m = dict(color=(.95, .92, .86), rough=.3, mfp=(.0016, .0012, .0009)); s.things = [Thing('bust', V, F, **m)]
         V2, F2 = roundbox((.09, -.09, 0), (.21, .03, .05), .003); s.things.append(Thing('block', V2, F2, **m)); V3, F3 = box((-2, -2, -.02), (2, 2, 0)); s.things.append(Thing('ground', *flat(V3, F3)[:2], (.35, .32, .29), rough=.7, N=flat(V3, F3)[2]))
+        if 'bust' in s.how: del s.things[1]
         def wires(t): a = .10 * math.sin(3 * t); return rods(np.array([[(.05, -.085 + .018 * j + .02 * a * 5, .075 + .003 * j), (.25, -.075 + .018 * j - .02 * a * 5, .085 + .003 * j)] for j in range(6)]), np.repeat(np.array([[.0004], [.0008], [.0015], [.0025], [.004], [.0012]]), 2, 1), 10)
         w = wires(0.); s.things.append(Thing('wires', w[0], w[1], (.05, .05, .055), rough=.3, N=w[2], at=lambda t: wires(t)[0]))
         s.lamps = lambda t: [Lamp('sun', np.array((1., .92, .78)) * 7, to=(-.62, -.35, .62), angle=.53)]; s.sky = ((.35, .45, .65), (.10, .09, .08)); s.bg = (.20, .27, .38); s.ev = -1.5; s.orbit((.16, -.80, .30), (.045, 0, .125), 10, 26)
