@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import warnings
 from fractions import Fraction
 
 import numpy as np
@@ -96,12 +97,19 @@ class Mesh(SurfaceHandle):
         colors = None if vertex_colors is None else _linear(vertex_colors)
         held = shapes.constant(first["place"], faces, normals=normals, crease=None if crease is None else crease_angle(crease), uvs=uvs, colors=colors)
 
+        strayed = None if sliding or "velocity" not in first else []  # from the first moments that tell; one that agrees will do
+
         def all_of():
             yield first
+            nonlocal strayed
+            before = first
             for k, m in enumerate(moments, 1):
                 if len(m["place"]) != len(first["place"]) or tuple(m["names"]) != names or m.keys() != first.keys():
                     shapes.refuse(f"{what}: moment {k} has {len(m['place'])} points and {', '.join(m['names']) or 'no values'}, and the first "
                                   f"{len(first['place'])} and {', '.join(names) or 'none'}")
+                if strayed is not None and len(strayed) < 3:
+                    ratio, before = _strayed(before, m, step / FLICKS_PER_SECOND), m
+                    strayed = None if ratio == 0 else strayed if ratio is None else [*strayed, ratio]
                 yield m
 
         shape = shapes.Shape(held, shapes.write_blocks(all_of(), held, step / FLICKS_PER_SECOND, exact=exact), step, not sliding, names)
@@ -123,6 +131,13 @@ class Mesh(SurfaceHandle):
                      color_range=color_range, metalness=metalness, roughness=roughness, occlusion=occlusion)
         if opacity is not None:
             node.opacity = opacity
+        if strayed:
+            ratio = float(np.median(strayed))
+            how = f"they are {ratio:.3g} times as long as the points' real ways" if not .67 < ratio < 1.5 else "they point another way"
+            warnings.warn_explicit(SpeedWarning(
+                f"{what}: velocity= doesn't say how the points move from one moment to the next: {how}. It is metres a second of "
+                f"the samples, x, y, z ({fps} moments a second). Where the points are a grid's, through which the thing moves, say "
+                "sliding=True; without velocity= the speeds are made from the points."), SpeedWarning, *node.site)
         self = cls.__new__(cls)
         SurfaceHandle.__init__(self, node)
         return self
@@ -134,6 +149,25 @@ class Mesh(SurfaceHandle):
 
 
 _OWN = {"place": 3, "velocity": 3, "normal": 3}
+
+
+class SpeedWarning(UserWarning):
+    """The velocities of a mesh given over time don't say how its points move from one moment to the next."""
+
+
+def _strayed(before: dict, now: dict, seconds: float) -> float | None:
+    """How fast the points go by their velocities for each metre a second that they really go from `before` to `now`, where most
+    of those that move go otherwise than their velocities say; 0 where the two agree, None where nothing moves to tell."""
+    way = (now["place"] - before["place"]) / seconds
+    said = (before["velocity"] + now["velocity"]) / 2
+    long = lambda v: np.sqrt((v * v).sum(1))  # noqa: E731
+    went, off, told = long(way), long(way - said), long(said)
+    if went.max() <= 1e-3 * told.max() or went.max() == 0:
+        return None
+    moved = np.maximum(went, told) > .1 * max(went.max(), told.max())
+    if (off > np.maximum(went, told) / 3)[moved].mean() <= .5:
+        return 0.0
+    return float(np.median(told[moved]) / max(np.median(went[moved]), 1e-30))
 
 
 def _moments(what: str, samples):
