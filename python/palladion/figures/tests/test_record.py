@@ -5,7 +5,6 @@ import pytest
 from palladion import expr as X
 from palladion.figures import record, vrm
 from palladion.figures.figure import Figure
-from palladion.figures.stage import OnStage, moves
 
 from .test_figures import small
 
@@ -17,20 +16,16 @@ def act(tmp_path_factory):
     return F.act({0: {"jawOpen": .1}, 1: {"jawOpen": .6, "head": {"turn": .4}}, 2: {"right hand": {"at": (-.2, -.3, 1.3)}}}, seconds=3)
 
 
-def test_a_figure_in_a_scene_is_told_only_what_moves(act):
-    on = OnStage(act, bones=("head",))
-    assert 0 < len(on.rig.values) < 30
-    assert all(moves(v) for v in on.rig.values.values())
-    fields, readings = on.recording.fields()
-    (name, count, waits), = readings
-    assert name == "head" and count == 10
-    told = [fields["inputs"][i] for i in waits]
-    assert any("head" in n for n in told) and not any("jawOpen" in n for n in told)  # a jaw moves no bone of the head's
-
-
 def test_the_program_gives_what_the_plain_form_gives(act):
-    on, t = OnStage(act, bones=("head",)), np.array([.0, .7, 1.4, 2.6])
-    values, P, K = act.inputs(t), on.recording.program, act.figure.file.skins
+    F, t, K = act.figure, np.array([.0, .7, 1.4, 2.6]), act.figure.file.skins
+    values = act.inputs(t)
+    first = {k: float(np.asarray(v, float).ravel()[0]) for k, v in values.items()}
+    R = record.Recording(F, first, lambda told: F.rig(F.said(told, 1), 1), list(K.meshes), ("head",))
+    fields, ((name, count, waits),) = R.fields()
+    told = [fields["inputs"][i] for i in waits]
+    assert (name, count) == ("head", 10)
+    assert any("head" in n for n in told) and not any("jawOpen" in n for n in told)  # a jaw moves no bone of the head's
+    P = R.program
     out, S = P.run({repr(k): v for k, v in values.items() if repr(k) in P.inputs}, len(t)), act.state(t)
     for n, m in K.meshes.items():
         plain = K.palette(m, S)[:, :, :3].swapaxes(2, 3).reshape(len(t), -1)

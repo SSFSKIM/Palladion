@@ -293,7 +293,7 @@ class Figure(Posable, SpaceHandle):
         gazes.timed = swap.timed
         shown = [w for w in gazes.values(t) if w != _LIDS and w[1][1] is not None] if seen else []
         old = [w for w in start if seen and w[0] == "gaze" and isinstance(w[1], tuple) and start[w] > 1e-9 and w not in shown]
-        return ways | {w: _Looking(gazes, w, blinks, start.get(w, 0.0)) for w in (*shown, *old, *((_LIDS,) if blinks or any(L.deep for L in gazes.timed[1:]) else ()))}
+        return ways | {w: _Looking(gazes, w, blinks, start.get(w, 0.0)) for w in (*shown, *old, _LIDS)}
 
     def _value_of(self, way, t):
         return way(t) if isinstance(way, _Looking) else went(way, t)
@@ -337,6 +337,7 @@ class Figure(Posable, SpaceHandle):
             shares = [v for (n, w), v in told.items() if n == "gaze" and isinstance(w, tuple) and w[0] == which]
             if shares:
                 told["gaze", ahead] = 1.0 - sum(shares)
+                told.setdefault(_LIDS, 0.0)
         goals = {g: self._place(g, t) for g in dict.fromkeys(_goals(told)) if not isinstance(g.at, str)}
         alive = self.alive.node.read("value", 0)
         if _moves(self.alive) or fold(self.alive.node.base("value")[0]) != 0:
