@@ -721,6 +721,33 @@ def test_a_copy_stands_under_the_same_lamp() -> None:
     assert len(got[fb.NodeKind.FormLamp]) == 1 and len(got[fb.NodeKind.FormPaint]) == 2
 
 
+def test_less_light_reaches_what_lies_in_a_hollow(monkeypatch) -> None:
+    lamp, moon, opens = P.Lamp((0, 3)), P.Lamp(direction=(1, 0, .3)), P.ValueTracker(.5)
+    face, mouth, teeth, cave = (P.Square(s, fill_opacity=1) for s in (3, 1, .5, 1))
+    man = P.VGroup(face, mouth, teeth, cave.shift(4 * P.RIGHT))
+    assert P.VGroup(mouth, teeth).set_light(share=.4) is not None and "lit" not in vars(mouth.node)
+    man.set_light(lamp, moon)
+    teeth.set_light(share=2)  # after it, and in place of what was said of both
+    cave.set_light(share=opens.value)
+    twin = mouth.copy()
+    scene = P.Scene()
+    scene.add(man, twin, opens)
+    scene.play(opens.animate.set_value(1))
+    seen, settle = [], module.settle
+    monkeypatch.setattr(module, "settle", lambda *a: (settle(*a), seen.extend((lights(h), h.node.fill_paint.node.shade) for h in (face, mouth, teeth, cave, twin))))
+    scene.to_wire()
+    (whole, shade), (dim, dark), (more, same), (follows, _), (copied, _) = seen
+    for name, light in whole.items():
+        assert dim[name].gain == copied[name].gain == .4 * light.gain and more[name].gain == 2 * light.gain and isinstance(follows[name].gain, Expr)
+    assert same == shade and np.allclose(dark, np.array(shade) * (module.HOLLOW + .4 * (1 - module.HOLLOW)))
+    with pytest.raises(ValueError, match="torn= is of a light, so name its lamps too"):
+        mouth.set_light(share=.4, torn=.5)
+    with pytest.raises(ValueError, match="share of the light that reaches it is a number from 0"):
+        mouth.set_light(share=-1)
+    with pytest.raises(NotImplementedError, match="has no shapes"):
+        P.VGroup().set_light(share=.4)
+
+
 def test_a_copied_room_has_a_lamp_of_its_own() -> None:
     lamp, man = P.Lamp((3, 1)), bar()
     man.set_light(lamp)
