@@ -53,6 +53,12 @@ std::string refusal(Package& s) {
 using Floats = std::array<float, 3>;
 Floats of(const S::Vec3f& v) { return {v.x(), v.y(), v.z()}; }
 
+/// Light as a frame holds it, of a colour as it is stated.
+void is_light(const Floats& got, std::array<double, 3> stated, double times = 1) {
+  const auto want = ir::to_light(stated);
+  for (std::size_t k = 0; k < 3; ++k) EXPECT_NEAR(got[k], times * want[k], 1e-6 * std::max(1., times)) << k;
+}
+
 TEST(Lights, APackageThatStatesNoneOfItHoldsWhatItDid) {
   Package s;
   stage(s);
@@ -76,8 +82,8 @@ TEST(Lights, APackageThatStatesNoneOfItHoldsWhatItDid) {
   const S::SkyValue& sky = *t.sky()->values()->Get(0);
   // What things send on of it is a fill; the two are what it was.
   const double open = 1 - kSkySentOn;
-  for (const S::Vec3f& side : {sky.overhead(), sky.horizon(), sky.ground()}) EXPECT_EQ(of(side), (Floats{float(0.75 * open), float(0.75 * open), float(open)}));
-  EXPECT_EQ(of(*t.fill()->values()->Get(0)), (Floats{float(0.75 * kSkySentOn), float(0.75 * kSkySentOn), float(kSkySentOn)}));
+  for (const S::Vec3f& side : {sky.overhead(), sky.horizon(), sky.ground()}) is_light(of(side), {.75, .75, 1}, open);
+  is_light(of(*t.fill()->values()->Get(0)), {.75, .75, 1}, kSkySentOn);
   EXPECT_EQ(root(bytes).view()->look(), S::Look::Film);
   EXPECT_TRUE(t.draws()->Get(0)->casts_shadows());
 }
@@ -104,7 +110,7 @@ TEST(Lights, APanelIsHeldInMetresAndLumensFromTheCamera) {
   EXPECT_FALSE(l.casts_shadows());
   const S::LampValue& v = *l.values()->Get(0);
   EXPECT_EQ(v.strength(), 1200);
-  EXPECT_EQ(of(*v.color()), (Floats{1, 0.5, 0.25}));
+  is_light(of(*v.color()), {1, 0.5, 0.25});
   EXPECT_EQ(of(*v.direction()), (Floats{0, 0, 0}));
   const auto& m = *v.place()->m();
   EXPECT_EQ((Floats{m.Get(12), m.Get(13), m.Get(14)}), (Floats{1, 2, 3}));
@@ -271,14 +277,15 @@ TEST(Lights, APanelFillsByWhatOfItReachesTheSurfaces) {
 // In the open an environment is what is stated and so is a sky, whose underside gets no less than what things send on of its
 // mean; where all of the sky is shut out, that is left.
 TEST(Lights, WhatThingsSendOnOfTheSkyIsAFill) {
-  const Floats overhead{0.4, 0.62, 1}, horizon{0.72, 0.84, 1};
+  const std::array<double, 3> above{0.4, 0.62, 1}, level{0.72, 0.84, 1};  // as they are stated
+  const auto overhead = ir::to_light(above), horizon = ir::to_light(level);
   for (const bool sky : {false, true})
     for (const float below : {0.9f, 0.02f}) {
       Package s;
       stage(s);
       const auto n = s.light(0, sky ? K::Sky : K::Environment);
-      s.base(n, P::LightColor, constant({overhead[0], overhead[1], overhead[2]}));
-      if (sky) s.base(n, P::HorizonColor, constant({horizon[0], horizon[1], horizon[2]})), s.base(n, P::GroundColor, constant({below, below, below}));
+      s.base(n, P::LightColor, constant({above[0], above[1], above[2]}));
+      if (sky) s.base(n, P::HorizonColor, constant({level[0], level[1], level[2]})), s.base(n, P::GroundColor, constant({below, below, below}));
       s.base(n, P::Illuminance, constant({2}));
       const auto b = build(s);
       ASSERT_TRUE(b);
@@ -288,13 +295,13 @@ TEST(Lights, WhatThingsSendOnOfTheSkyIsAFill) {
       const Floats shut = of(*t.fill()->values()->Get(0));
       EXPECT_EQ(t.fill()->lean(), nullptr);  // the same on all sides
       for (std::size_t k = 0; k < 3; ++k) {
-        const float mean = sky ? (overhead[k] + horizon[k]) / 2 + below : 2 * overhead[k];  // twice it, of 2 lux
-        EXPECT_FLOAT_EQ(shut[k], float(kSkySentOn) * mean);
+        const double mean = sky ? (overhead[k] + horizon[k]) / 2 + below : 2 * overhead[k];  // twice it, of 2 lux
+        EXPECT_NEAR(shut[k], kSkySentOn * mean, 1e-6);
         EXPECT_GT(shut[k], 0);
         const auto all = [&](const S::Vec3f& side) { return of(side)[k] + shut[k]; };
-        EXPECT_FLOAT_EQ(all(open.overhead()), std::max(2 * overhead[k], shut[k]));
-        EXPECT_FLOAT_EQ(all(open.horizon()), std::max(2 * (sky ? horizon : overhead)[k], shut[k]));
-        EXPECT_FLOAT_EQ(all(open.ground()), std::max(2 * (sky ? below : overhead[k]), shut[k]));
+        EXPECT_NEAR(all(open.overhead()), std::max<double>(2 * overhead[k], shut[k]), 1e-6);
+        EXPECT_NEAR(all(open.horizon()), std::max<double>(2 * (sky ? horizon : overhead)[k], shut[k]), 1e-6);
+        EXPECT_NEAR(all(open.ground()), std::max<double>(2 * (sky ? below : overhead[k]), shut[k]), 1e-6);
       }
     }
   // Beside an automatic fill, which leans as the lamps shine, by its share of the two.
@@ -333,9 +340,9 @@ TEST(Lights, ASkyThatCastsNoShadowsIsWholeUnlessTheSceneHasAFill) {
       ASSERT_EQ(t.fill() != nullptr, filled);
       if (filled) continue;
       const S::SkyValue& sky = *t.sky()->values()->Get(0);
-      EXPECT_EQ(of(sky.overhead()), (Floats{0.8f, 1.24f, 2}));
-      EXPECT_EQ(of(sky.horizon()), (kind == K::Sky ? Floats{1.44f, 1.68f, 2} : Floats{0.8f, 1.24f, 2}));
-      EXPECT_EQ(of(sky.ground()), (kind == K::Sky ? Floats{0.2f, 0.4f, 0.6f} : Floats{0.8f, 1.24f, 2}));
+      is_light(of(sky.overhead()), {.4, .62, 1}, 2);
+      is_light(of(sky.horizon()), kind == K::Sky ? std::array{.72, .84, 1.} : std::array{.4, .62, 1.}, 2);
+      is_light(of(sky.ground()), kind == K::Sky ? std::array{.1, .2, .3} : std::array{.4, .62, 1.}, 2);
     }
 }
 
