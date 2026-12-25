@@ -28,6 +28,7 @@
 #include "palladion/render/shadows/shadows.h"
 #include "palladion/render/sky/sky.h"
 #include "palladion/render/source/setup.h"
+#include "palladion/render/view3d/bodies.h"
 #include "palladion/render/view3d/copies.h"
 #include "palladion/render/view3d/lit.h"
 #include "palladion/render/view3d/shutter.h"
