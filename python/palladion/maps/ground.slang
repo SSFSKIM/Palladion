@@ -61,7 +61,7 @@ float2 chart(EarthView v, float2 q) {
         at += v.shares.w * float2(x * (2.0 * 1.4142135623731 / kPi) * cos(t), 1.4142135623731 * sin(t));
     }
     if (v.more.x > 0.0) {
-        const float m = held(y, -1.4311699866353502, 1.4311699866353502);
+        const float m = held(y, -1.460840583919254, 1.460840583919254);
         at += v.more.x * float2(x, log(max(tan(kPi * 0.25 + m * 0.5), 1e-6)));
     }
     return at + v.more.y * float2(x, y);
@@ -93,7 +93,7 @@ float2 place(EarthView v, float2 at, float2 from, int rounds) {
     const float c = cos(beta + rise);
     const float2 want = float2(sheet0.x * c / max(cb, 1e-6) + aside_by * c / k, sheet0.y + rise / k);
     // The place that lies there on the sheet.
-    const float top = v.more.x < 0.999 ? kPi * 0.5 : 1.4311699866353502, e = 2e-3;
+    const float top = v.more.x < 0.999 ? kPi * 0.5 : 1.460840583919254, e = 2e-3;
     float2 g = rounds < 8 ? from : float2(held(want.x, -3.0, 3.0), held(want.y, -1.3, 1.3));
     float most = 0.5;
     for (int i = 0; i < clamp(rounds, 1, 8); ++i) {

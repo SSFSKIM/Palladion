@@ -129,7 +129,10 @@ class MapPath(Mobject):
     def _frozen(self) -> VMobject:
         """A copy of it: as it stands, a drawing of its own that is on no map, to lift out, to scale, to become something else."""
         closed = self._lines().closed if self._lines is not None else self._CLOSED
-        shape = self._shape(3.0)
+        return VMobject().set_points(self._curves(self._shape(3.0), closed)).match_style(self)
+
+    @staticmethod
+    def _curves(shape: list, closed: bool) -> np.ndarray:
         curves = []
         if closed:
             shape = _in_order(shape)
@@ -137,8 +140,7 @@ class MapPath(Mobject):
             p = np.c_[p, np.zeros(len(p))]
             a, b = (p, np.roll(p, -1, axis=0)) if closed else (p[:-1], p[1:])
             curves.append(np.stack([a + (b - a) * t for t in (0, 1 / 3, 2 / 3, 1)], axis=1).reshape(-1, 3))
-        out = VMobject().set_points(np.concatenate(curves) if curves else np.zeros((0, 3)))
-        return out.match_style(self)
+        return np.concatenate(curves) if curves else np.zeros((0, 3))
 
     def _reveal(self, start, end) -> list:
         from palladion.timeline.animation import Change
@@ -176,6 +178,31 @@ class Country(MapPath):
             if isinstance(had, (int, float)) and had == 0:
                 opacity = 1
         return super().set_stroke(color, width, opacity, *a, **kw)
+
+    def true_size(self) -> VMobject:
+        """A copy of it, `scene.add(piece := world["Greenland"].true_size())`, with the shape it has from above and the size it would have at the map's
+        equator: what a flat map does to a land far from there is gone, so two lands can be laid side by side."""
+        out, on = self.copy(), self._on
+        middle = looking.places_of(on.atlas, [self.code])
+        up = at.ball(middle).sum(0)
+        lon, lat = math.atan2(up[1], up[0]), math.atan2(up[2], math.hypot(up[0], up[1]))
+        view = {n: x if isinstance(x, (int, float)) else 0.0 for n, x in on._shared.last.items()}
+        size = view["size"] * looking.at_equator(view)
+        lines = on.atlas.rings(self.code)
+
+        def above(places):  # Lambert's: true to areas everywhere, and to shapes about its middle
+            n = at.ball(places)
+            east, north = n @ (-math.sin(lon), math.cos(lon), 0), n @ (-math.sin(lat) * math.cos(lon), -math.sin(lat) * math.sin(lon), math.cos(lat))
+            far = np.sqrt(2 / np.maximum(1 + n @ (math.cos(lat) * math.cos(lon), math.cos(lat) * math.sin(lon), math.sin(lat)), 1e-6))
+            return np.c_[east * far, north * far] * size
+
+        (left, low, _), (right, top, _) = self._base_box("points")
+        own = above(middle)
+        rings = [r[d * size > looking.ERROR / 3] for r, d in zip(np.split(above(lines.at), lines.starts[1:-1]), np.split(lines.detail, lines.starts[1:-1]))]
+        moved = np.array([left + right, low + top]) / 2 - (own.min(0) + own.max(0)) / 2
+        return out.set_points(self._curves([r + moved for r in rings if len(r) > 2], True))
+
+    true_size.plain_read = True
 
     def _base_box(self, which: str):
         """Of its main land and what lies about it, not of islands far away."""
@@ -567,13 +594,12 @@ class WorldMap(Layer):
                 raise ValueError("a view goes along a route in a play of its own: another `look_at=` or `projection=` comes before it or after")
             lon, lat = map(float, way.way.at(1.0)[:2])
             said["look_at"] = Place(lat=math.degrees(lat), lon=math.degrees(pr.turned(lon)))
-            if "zoom" not in said:
-                said["_size"] = self._shared.last["size"]
-        elif {"look_at", "zoom", "projection"} & said.keys():
+            said["_size"] = None if "zoom" in said else self._shared.last["size"]
+        elif {"look_at", "zoom", "projection", "room"} & said.keys():
             said["_size"] = None
         if "projection" in said:
             said["projection"] = pr.known(said["projection"])
-            if (said["projection"] != "globe" == self.said["projection"] and self.said["zoom"] is None and said.get("look_at") is not None
+            if (said["projection"] != "globe" == self.said["projection"] and self.said["zoom"] is None and self._places(said.get("look_at")) is not None
                     and not {"zoom", "middle"} & said.keys()):
                 said |= dict(middle=said["look_at"], look_at=None, zoom=None)  # a globe seen whole opens into the whole map, with that in its middle
             if "look_at" not in said and "zoom" not in said and said["projection"] != self.said["projection"]:
@@ -583,11 +609,20 @@ class WorldMap(Layer):
         if "look_at" in said and "turn" not in said:
             said["turn"] = 0
         real = self._real if is_view(self) else self
-        before = real.said["projection"]
+        # What one `.animate` says in several words is one way, from where its first word found the map.
+        began = (real.said["projection"], self._shared.last, way)
+        if is_view(self):
+            began = self.__dict__.setdefault("_began", began)
+            if way is None and not {"look_at", "projection"} & said.keys():
+                way = began[2]
+            self._began = began = (*began[:2], way)
+        before, first, _ = began
         real.said = self.said = {**real.said, **said}
         flats = set(self._shared.flats)
         to, known = self._numbers(self.said), self._shared
-        known.views += looking.sampled(known.last, to, before, self.said["projection"], self._frame, way and way.way) if is_view(self) else [to]
+        if way is not None and is_view(self):
+            self._holds(way, first, to)
+        known.views += looking.sampled(first, to, before, self.said["projection"], self._frame, way and way.way) if is_view(self) else [to]
         known.last = to
         real._keep_in_room()
         if known.flats != flats:  # what stands on it is now also seen on this flat map
@@ -602,6 +637,17 @@ class WorldMap(Layer):
             for n, t in self.state.items():
                 t.set_value(to[n])
         return self
+
+    @staticmethod
+    def _holds(way, start: dict, to: dict) -> None:
+        """Refuses to follow a way over the edge of a flat map, where the view would go on at the other side of the sheet."""
+        if not any(v[share(n)] for v in (start, to) for n in pr.FLAT_MAPS):
+            return
+        lon = way.way.at(np.linspace(0, 1, 129))[0] - start["cut"]
+        lon = lon - lon[0] + pr.turned(float(lon[0]))
+        if (np.abs(lon) > math.pi).any():
+            raise ValueError("this route goes over the edge of the flat map, where a view can't follow it: put another meridian in the map's middle, "
+                             "`P.WorldMap(..., middle=180)`, or follow it on a globe")
 
     def _keep_in_room(self) -> None:
         """A map that is larger than the room it was given shows only in it, from the first time it is."""

@@ -270,14 +270,66 @@ def test_a_view_goes_along_a_route_as_near_as_it_was() -> None:
         earth.animate.set(along="Tokyo")
 
 
+def test_a_route_is_not_followed_over_the_edge_of_a_flat_map() -> None:
+    world = P.WorldMap("mercator", look_at="Tokyo", zoom=.5)
+    with pytest.raises(ValueError, match="middle=180"):
+        world.animate.set(along=world.route("Tokyo", "Los Angeles"))
+    world = P.WorldMap("mercator", look_at="Tokyo", zoom=.5, middle=180)
+    world.animate.set(along=world.route("Tokyo", "Los Angeles"))
+
+
+def test_a_zoom_that_is_said_later_counts() -> None:
+    earth = P.Globe(look_at="Seoul", zoom=1)
+    a, b = earth.route("Seoul", "Paris"), earth.route("Paris", "Cairo")
+    earth.set(along=a)
+    kept = earth._shared.last["size"]
+    earth.set(along=b, zoom=.5)
+    assert earth._shared.last["size"] == pytest.approx(kept / 2, rel=.05)
+
+
+def test_what_one_animate_says_in_several_words_is_one_way() -> None:
+    said = {}
+    for words in ("one", "two"):
+        earth = P.Globe(look_at="Korea")
+        if words == "one":
+            earth.animate.set(projection="equal earth", tilt=.2)
+        else:
+            earth.animate.set(projection="equal earth").set(tilt=.2)
+        said[words] = [v["cut"] for v in earth._shared.views[-20:]]
+    assert said["one"] == pytest.approx(said["two"])
+
+
 def test_a_whole_globe_opens_with_what_it_looks_at_in_the_middle() -> None:
     earth = P.Globe(look_at="Korea")
     earth.set(projection="natural earth", look_at=P.Place(lat=0, lon=160))
     assert earth._shared.last["size"] == earth._shared.last["whole"]
     assert drawn(earth, "Honolulu")[0][0] > 0 > drawn(earth, "Seoul")[0][0]
+    earth = P.Globe(look_at="Korea")
+    earth.set(projection="equal earth", look_at="world")
+    assert earth.look_at in (None, "world") and earth._shared.last["size"] == earth._shared.last["whole"]
     earth = P.Globe(look_at="Korea", zoom=1)  # one that is near stays near
     earth.set(projection="equal earth", look_at="Japan")
     assert earth._shared.last["size"] > 3 * earth._shared.last["whole"]
+
+
+def test_a_land_in_its_true_size_is_as_large_as_it_is() -> None:
+    world = P.WorldMap("mercator")
+    big, small = world["Greenland"].copy(), world["Greenland"].true_size()
+    assert small.width < big.width / 3 and small.height < big.height / 3
+    size = world._shared.last["size"]
+    greenland = 23.6 * math.pi / 180  # from its southern to its northern end
+    assert small.height == pytest.approx(greenland * size, rel=.06)
+    assert np.allclose(small.get_center(), world["Greenland"].get_center(), atol=.05)
+
+
+def test_a_map_is_resized_at_a_line_after_a_play() -> None:
+    s = P.Scene()
+    earth = P.Globe(look_at="Korea")
+    s.add(earth)
+    s.play(earth.animate.scale(.8), run_time=.5)
+    earth.scale(.5)
+    s.wait(.5)
+    s.to_wire()
 
 
 def test_a_land_without_a_number_any_more_shows_the_ground_again() -> None:

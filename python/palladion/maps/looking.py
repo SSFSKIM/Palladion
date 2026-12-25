@@ -309,6 +309,12 @@ def finest(views: list[dict], frame: tuple) -> np.ndarray:
     return np.minimum(np.minimum(np.roll(wide, 1, axis=1), np.roll(wide, -1, axis=1)), wide)
 
 
+def at_equator(view: dict) -> float:
+    """How long a radian is at the equator of what a view shows, in the middle of its width, as a share of `size`."""
+    h, flat = 1e-3, 1 - sum(view[share(n)] for n in pr.FLAT_MAPS)
+    return flat + sum(view[share(n)] * math.sqrt(float(f(h, 0.0)[0]) * float(f(0.0, h)[1])) / h for n, f in pr.FLAT_MAPS.items() if view[share(n)])
+
+
 def finest_seen(views: list[dict]) -> float:
     """How much of the Earth, in radians, is as wide as a pixel of a frame 2160 high, in the nearest of these views."""
     return 8 / 2160 / max(float(v["size"]) for v in views)

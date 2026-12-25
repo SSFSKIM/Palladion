@@ -54,7 +54,7 @@ def _mercator(x, y):
     return x, np.log(np.tan(PI / 4 + y / 2))
 
 
-MERCATOR_ENDS = math.radians(82)  # it has no end of its own, and near the poles shows nothing but its own stretching
+MERCATOR_ENDS = math.radians(83.7)  # past the northernmost land; it has no end of its own, and near the poles shows nothing but its own stretching
 
 
 def _equal_earth(x, y):  # Savric, Patterson and Jenny, 2018
