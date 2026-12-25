@@ -146,7 +146,7 @@ class Gatherer {
     for (const std::uint32_t i : surfaces_) {
       const bool changes = e_.nodes[i].base[std::size_t(P::Emission)].program ||
                            std::ranges::any_of(e_.tracks, [&](const TrackEval& t) { return t.node == i && t.property == P::Emission; });
-      if (changes && e_.nodes[i].lights_others && !stood_for(i) && nodes.Get(i)->domain() == S::RadiometricDomain::SceneReferred && shines_.size() < kShines) shines_.push_back(i);
+      if (changes && e_.nodes[i].lights_others && !stood_for(i) && e_.nodes[i].domain == S::RadiometricDomain::SceneReferred && shines_.size() < kShines) shines_.push_back(i);
     }
     strong_.resize(nodes.size(), 0);
   }
@@ -1220,7 +1220,7 @@ bool wants_sent_light(const S::ScenePackage& package) {
   for (std::uint32_t i = 0; nodes && i < nodes->size(); ++i) {
     const S::Node& n = *nodes->Get(i);
     camera = camera || n.kind_type() == S::NodeKind::Camera;
-    if (const S::Surface* f = n.kind_as_Surface(); f && f->lights_others() && n.domain() == S::RadiometricDomain::SceneReferred && n.properties())
+    if (const S::Surface* f = n.kind_as_Surface(); f && f->lights_others() && n.domain() != S::RadiometricDomain::DisplayReferred && n.properties())
       asked = asked || std::ranges::any_of(*n.properties(), [](const S::Property* p) { return p->id() == P::Emission; });
     if (const S::Light* l = n.kind_as_Light())
       asked = asked || (l->kind() == S::LightKind::Fill ? l->automatic() : (l->kind() == S::LightKind::Sky || l->kind() == S::LightKind::Environment) && l->casts_shadows());
