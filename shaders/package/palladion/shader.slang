@@ -486,7 +486,7 @@ public struct MaterialPoint {
         return nonuniform(texture).SampleGrad(nonuniform(sampler), float2(uv2.x, 1.0 - uv2.y), float2(uv2X.x, -uv2X.y), float2(uv2Y.x, -uv2Y.y));
     }
 
-    // The normal a normal map gives: `n` is its texel times 2 minus 1, x along u and y along falling v (glTF's), `scale`
+    // The normal a normal map gives: `n` is its texel times 2 minus 1, x along rising u and y along rising v, upwards in the picture, `scale`
     // its strength. The map belongs to the front: from behind, what rises there sinks.
     public SpreadNormal tangentNormal(float3 n, float scale = 1.0) {
         const float side = front ? 1.0 : -1.0;
