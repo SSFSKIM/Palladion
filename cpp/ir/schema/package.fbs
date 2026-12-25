@@ -2154,7 +2154,7 @@ table Composition {
   /// The scene's camera; absent: the first Camera node in node order.
   camera:uint = 4294967295 (id: 19);
   /// Of a view's scene, as the engine makes it from the scene's (View), and in no package: the eye that layers were laid out
-  /// for and that a Seen read asks for, where that isn't the one the frame is seen by.
+  /// for and that a Seen read asks for. Such a scene names no finish.
   laid_for:Eye (id: 20);
 }
 

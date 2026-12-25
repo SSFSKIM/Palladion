@@ -450,23 +450,16 @@ std::optional<std::vector<std::uint8_t>> view_scene(const S::ScenePackage& pkg, 
           (r->channel == S::ReadChannel::World || r->channel == S::ReadChannel::AnchorBox || r->channel == S::ReadChannel::PointsBox))
         r->frame = room;
   }
-  if (own || frame != kNone) {
-    to.laid_for = std::make_unique<S::EyeT>();
-    to.laid_for->camera = camera;
-    if (own) to.camera = v.camera();
-    if (frame != kNone) trade(to, group, frame), to.laid_for->group = frame;
-  }
+  to.laid_for = std::make_unique<S::EyeT>();  // always: by it such a scene is known (check_finish)
+  to.laid_for->camera = camera, to.laid_for->group = group, to.laid_for->height = comp.frame_size() ? comp.frame_size()->y() : 0;
+  if (own) to.camera = v.camera();
+  if (frame != kNone) trade(to, group, frame), to.laid_for->group = frame;
   const auto [w, h] = view_size(comp, v);
-  if (v.size() && (!comp.frame_size() || v.size()->y() != comp.frame_size()->y())) {
-    if (!to.laid_for) to.laid_for = std::make_unique<S::EyeT>(), to.laid_for->camera = camera, to.laid_for->group = group;
-  }
-  if (to.laid_for) to.laid_for->height = comp.frame_size() ? comp.frame_size()->y() : 0;
   to.frame_size = std::make_unique<S::Vec2>(w, h);
   to.effects.clear();
   for (std::uint32_t i = 0; i < t.count; ++i)  // a scene has one sky's picture: that which is seen
     if (S::LightT* l = to.nodes[i]->kind.AsLight(); l && !seen[i]) l->picture = nullptr, l->caps.clear(), l->unseen = false;
-  if (to.finish < to.nodes.size()) to.nodes[to.finish]->kind.Set(S::GroupT{});  // with its values, which something may read
-  to.finish = kNone;
+  to.finish = kNone;  // the node stays, with its values, which something may read
 
   flatbuffers::FlatBufferBuilder fbb;
   fbb.ForceDefaults(true);
