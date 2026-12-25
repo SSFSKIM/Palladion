@@ -754,7 +754,7 @@ P.run(scene)
         v = [(v[k] + v[(k + 1) % 3] * v[(k + 2) % 3]) & 0xFFFFFFFF for k in range(3)]
         v = [k ^ k >> 16 for k in v] if turn == 0 else v
     assert np.allclose(picture[..., 1], encoded((v[0] >> 8) / 2**24), atol=2e-3), (picture[0, 0, 1], v)
-    assert json.loads((out / "record.json").read_text())["shaders"]["types"] == "Reads, Seed, Steps"
+    assert json.loads((out / "record.json").read_text())["shaders"]["types"] == "Reads Seed Steps"
 
 
 # ---------------------------------------------------------------- coat, brushed metal, cloth and hair, summed here by the page
