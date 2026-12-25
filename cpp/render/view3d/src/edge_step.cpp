@@ -190,7 +190,7 @@ void put_frame(const CpuContext& c, const FrameData& f, float contrast, std::byt
   const auto disc = lens ? std::array{float(lens->kr / depth[1]), float(-lens->kr * (depth[0] / depth[1] + lens->focus))} : std::array{0.f, 0.f};
   const abi::EdgeFrame frame{half, contrast > 0 ? contrast : std::numeric_limits<float>::max(), look, U(room(c.sizes, Triangle)), U(room(c.sizes, Pixel)), U(room(c.sizes, Part)),
                              U(rings(f) * sizeof(abi::EdgeRing) / 4), {depth[0], depth[1]}, camera.pixel,
-                             camera.perspective, {tune[0], surfaces}, {disc[0], disc[1]}};
+                             camera.perspective, {tune[0], surfaces ? 1 + 2 * tune[1] : 0}, {disc[0], disc[1]}};
   std::memcpy(to, &frame, sizeof frame), to += sizeof frame;
   const auto put = [&](const abi::EdgeRing& r) { std::memcpy(to, &r, sizeof r), to += sizeof r; };
   for (const DrawSet::Mesh& m : f.set->meshes) put({sides.at(m.name), 0, 0});

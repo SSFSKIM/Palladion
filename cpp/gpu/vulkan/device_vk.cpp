@@ -1357,6 +1357,8 @@ bool VkBackend::init(const DeviceOptions& opt, std::string* error) {
     dci.pNext = &want.f2;
     dci.queueCreateInfoCount = 1;
     dci.pQueueCreateInfos = &qci;
+    VkPhysicalDevicePipelineExecutablePropertiesFeaturesKHR told{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PIPELINE_EXECUTABLE_PROPERTIES_FEATURES_KHR};  // trial
+    if (std::getenv("PLD_PIPE_STATS")) told.pipelineExecutableInfo = VK_TRUE, told.pNext = const_cast<void*>(dci.pNext), dci.pNext = &told, dext.push_back(VK_KHR_PIPELINE_EXECUTABLE_PROPERTIES_EXTENSION_NAME);
     dci.enabledExtensionCount = uint32_t(dext.size());
     dci.ppEnabledExtensionNames = dext.data();
     if (guard && props.deviceType != VK_PHYSICAL_DEVICE_TYPE_CPU)  // a CPU driver's fences are memory
@@ -2166,9 +2168,21 @@ std::shared_ptr<Pipeline> VkBackend::computePipeline(const ComputePipelineDesc& 
     ci.stage.pName = d.entry.c_str();
     ci.layout = layout;
     VkPipeline p = VK_NULL_HANDLE;
+    if (std::getenv("PLD_PIPE_STATS")) ci.flags |= VK_PIPELINE_CREATE_CAPTURE_STATISTICS_BIT_KHR;  // trial
     const uint64_t t0 = nowNs();
     const VkResult r = vkCreateComputePipelines(dev, cache, 1, &ci, nullptr, &p);
     countBuild(t0, fb);
+    if (std::getenv("PLD_PIPE_STATS") && r == VK_SUCCESS) {
+        const auto ask = reinterpret_cast<PFN_vkGetPipelineExecutableStatisticsKHR>(vkGetDeviceProcAddr(dev, "vkGetPipelineExecutableStatisticsKHR"));
+        VkPipelineExecutableInfoKHR which{VK_STRUCTURE_TYPE_PIPELINE_EXECUTABLE_INFO_KHR, nullptr, p, 0};
+        uint32_t n = 0;
+        ask(dev, &which, &n, nullptr);
+        std::vector<VkPipelineExecutableStatisticKHR> of(n, {VK_STRUCTURE_TYPE_PIPELINE_EXECUTABLE_STATISTIC_KHR});
+        ask(dev, &which, &n, of.data());
+        std::string line = "pipe " + d.label + ":";
+        for (const auto& x : of) line += " " + std::string(x.name) + "=" + (x.format == VK_PIPELINE_EXECUTABLE_STATISTIC_FORMAT_FLOAT64_KHR ? std::to_string(x.value.f64) : std::to_string(x.value.u64)) + ";";
+        std::fprintf(stderr, "%s\n", line.c_str());
+    }
     vkDestroyShaderModule(dev, sm, nullptr);
     if (r != VK_SUCCESS) {
         error = "compute pipeline '" + d.label + "': vkCreateComputePipelines failed (" + std::to_string(int(r)) + ")";

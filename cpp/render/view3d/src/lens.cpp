@@ -36,7 +36,7 @@ inline constexpr U kClasses = 4;  // of tiles: by how often what is soft there i
 inline constexpr U kSmall = 64;
 struct Numbers {  // Lens
   U size[2], picture[2];
-  U margin, pad = 0, records, trial = 0;
+  U margin, asks = 0, records, trial = 0;
   float kr, focus, depth[2];
   float open[2], middle[2], close[2], knobs[2]{};
   float background[4];
@@ -45,7 +45,7 @@ struct Numbers {  // Lens
   std::array<std::array<float, 4>, 8 * kPlaces> fewer;
 };
 inline constexpr Address kGo = 48, kOwnBytes = 32 + kOwnPoses * kGo, kCome = 4 + 20 * kFew, kTileBytes = 32, kState = 16;
-inline constexpr Address kLists = kClasses + 1 /* those where something in focus goes far */, kQueueHead = 16 * kLists, kRecord = 64;  // kRecord: of a stored view
+inline constexpr Address kLists = 2 * kClasses /* the classes, in the place of the first what is in focus; and once more: what is in focus and goes far, and those under something transparent */, kQueueHead = 16 * kLists, kRecord = 64;  // kRecord: of a stored view
 
 enum Slot : U { Values, Posed_, Chunks, Table, Near, Far, Disc, Sets, Bounds, Own, Come, First, Tiles, Queue, State,
                 Near0, Far0, None0, Near1, Far1, None1, Near2, Far2, None2, Focus, FocusMore,
@@ -87,7 +87,9 @@ const std::vector<Step>& order(bool panes) {
   return panes ? all : without;
 }
 constexpr const char* kNames[] = {"clear.state", "clear.tiles", "store", "open", "take", "take", "less", "less", "own", "goes", "reach", "classes", "focus", "each", "half", "quarter", "along", "together"};
-constexpr const char* kEntries[] = {"csOpen", "csTake", "csTakePane", "csLess", "csLessPane", "csOwn", "csGoes", "csReach", "csClass", "csFocus", "csEach", "csHalf", "csQuarter", "csAlong", "csTogether"};
+constexpr const char* kEntries[] = {"csOpen", "csTake", "csTakePane", "csLess", "csLessPane", "csOwn", "csGoes", "csReach", "csClass", "csFocus", "csEach", "csHalf", "csQuarter", "csAlong", "csTogether",
+                                     "csAsk0", "csAsk1", "csAsk2", "csAsk0Pane", "csAsk1Pane", "csAsk2Pane", "csAsk0Things", "csAsk1Things", "csAsk2Things", "csAsk0PaneThings", "csAsk1PaneThings", "csAsk2PaneThings"};
+bool asks_old() { static const bool old = std::getenv("PLD_ASK") != nullptr; return old; }  // trial
 constexpr U pipeline(Pass p) { return U(p) - U(Pass::Open); }
 
 SlotRef in(U port, U component) { return SlotRef::input(port, 0, component); }
@@ -192,6 +194,7 @@ Fragment plan(std::span<const NodeShape> nodes, const PlanContext&) {
         if (things) reads(p, {own(Apart), in(Mirrored, MirrorsWhose)});
         reads(p, {own(Near), own(Far), own(Disc), own(First), own(Come)});  // trial
         if (behind) reads(p, {in(Behind, SurfacesK), in(BehindLight, S)});  // trial
+        if (panes) reads(p, {own(PaneFirst)});  // trial
         writes(p, {SlotRef::output(graph::Port::Main, Ow), SlotRef::output(graph::Port::Main, S), SlotRef::output(graph::Port::Main, Edge)});
         pixel = 200'000;
         break;
@@ -348,6 +351,7 @@ void upload(const CpuContext& c) {
   n.size[0] = width, n.size[1] = height, n.picture[0] = f.width(), n.picture[1] = f.height(), n.margin = data.margin;
   if (const char* trial = std::getenv("PLD_DBG")) n.trial = U(std::atoi(trial));
   if (const char* knobs = std::getenv("PLD_KNOBS")) std::sscanf(knobs, "%f,%f", n.knobs, n.knobs + 1);
+  n.asks = asks_old();
   n.records = UINT32_MAX;  // of a store that its view has written: an edge names one of its records
   const Discs lens = *discs_of(camera_of(c.frame, 1), f.height());
   n.kr = float(lens.kr), n.focus = float(lens.focus);
@@ -420,6 +424,15 @@ void record(RecordContext& c) {
     case Pass::Reach:
     case Pass::Class: over(tiles(c.width), tiles(c.height), 8); break;
     case Pass::Together: over(c.width, c.height, 8); break;
+    case Pass::Each:
+    case Pass::Half:
+    case Pass::Quarter:
+      if (!asks_old()) {
+        const U step = U(pass) - U(Pass::Each), first = U(std::size(kEntries)) - 12 + (lens_things() && (mirrors || pane_mirrors) ? 6 : 0);
+        for (U under = 0; under < (panes ? 2 : 1); ++under) e->dispatchIndirect(c.pipelines[first + 3 * under + step], &p, sizeof p, by.use(own(Queue)), 16 * (kClasses * under + 1 + step));
+        break;
+      }
+      [[fallthrough]];
     default: e->dispatchIndirect(run, &p, sizeof p, by.use(own(Queue)), 16 * (U(pass) - U(Pass::Focus)));
   }
   e->end();

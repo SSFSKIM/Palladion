@@ -130,59 +130,178 @@ float3 flatOf(uint id) {
     return flat / max(length(flat), 1e-30);
 }
 static const float kFacing = 0.95;
-// Of a surface that is narrower than a pixel, as a bevel is that lies far off, the light. It bends within its width and so shows another light on one
-// side than on the other, and a sample meets it at one height, or passes it by: along an edge the samples would show a dotted line. But from pixel to
-// pixel they meet it at other heights, each .25 px on: so its light is the mean over the samples that see it along itself, both ways, as far as
-// that goes on by one such step.
-static const float kNarrow = 1.0;  // px
-bool narrowLight(int2 p, EdgePixel t, uint2 places, uint id, uint draw, float3 way, out uint4 words) {
-    words = 0u;
-    EdgePlane plane = {};
-    for (uint k = 0; k < countOf(t); ++k) { const EdgePlane its = planes()[g.triangles[t.first + k]]; if (its.id == id) { plane = its; break; } }
-    if (plane.id != id || id == 0u) return false;
-    const float2 middle = middleOf(places);
-    const float3 at = float3(float2(uint2(p) & 7u) + middle, 1.0);
-    const float3 a = plane.a / length(plane.a.xy), b = plane.b / length(plane.b.xy), c = plane.c / length(plane.c.xy);
-    const float ab = dot(a.xy, b.xy), bc = dot(b.xy, c.xy), ca = dot(c.xy, a.xy);
-    const bool first = ab <= bc && ab <= ca, second = !first && bc <= ca;  // the two sides that look the most away from each other
-    const float3 u = first ? a : second ? b : c, v = first ? b : second ? c : a;
-    if (dot(u.xy, v.xy) > -0.7 || dot(u, at) + dot(v, at) > kNarrow) return false;
-    const float2 n = u.xy - v.xy, goes = float2(-n.y, n.x);
-    const bool across = abs(goes.x) > abs(goes.y);
-    const float2 step = goes / (across ? goes.x : goes.y);
-    const float reach = clamp(0.25 / max(across ? abs(step.y) : abs(step.x), 1e-3), 3.0, 16.0);
-    float2 sum[4] = { float2(0), float2(0), float2(0), float2(0) };
-    float all = 0.0;
-    uint last = 0u;
-    bool faces = false;
-    [loop] for (int k = -int(reach); k <= int(reach); ++k) {
-        const float2 on = middle + step * float(k);
-        const float in = across ? on.y - floor(on.y) : on.x - floor(on.x);
-        const int2 aside = (across ? int2(0, 1) : int2(1, 0)) * (in > 0.5 ? 1 : -1);
-        for (uint e = 0; e < 2u; ++e) {
-            const int2 q = p + int2(floor(on)) + (e == 0u ? int2(0) : aside);
-            if (!has(q)) continue;
-            uint its[4];
-            seenAt(q, its);
-            [loop] for (uint s = 0; s < 4; ++s) {
-                if (its[s] == 0u) continue;
-                if (its[s] != last) { last = its[s]; faces = last == id || (drawOf(g.shaded, last) == draw && dot(flatOf(last), way) > kFacing); }
-                if (!faces) continue;
-                const uint4 light = storedWords(q, s);
-                const float w = 1.0 - abs(float(k)) / (reach + 1.0);
-                [ForceUnroll] for (uint m = 0; m < 4; ++m) sum[m] += unpackHalf2(light[m]) * w;
-                all += w;
-            }
-        }
+// A triangle's own normals, and how they change over the pixels.
+struct Skin {
+    Corners t;
+    float3 n[3];
+    float3 normalAt(float2 at) { const float3 w = t.shares(at, pictureSize()); const float3 v = n[0] * w.x + n[1] * w.y + n[2] * w.z; return v / max(length(v), 1e-30); }
+    // Of what the corners have, a pixel on to the right and down.
+    float2 grows(float2 at, float3 of) {
+        const float3 w = t.shares(at, pictureSize());
+        return float2(dot(of, t.shares(at + float2(1, 0), pictureSize()) - w), dot(of, t.shares(at + float2(0, 1), pictureSize()) - w));
     }
-    if (all <= 0.0) return false;
-    [ForceUnroll] for (uint m = 0; m < 4; ++m) { const float2 x = sum[m] / all; words[m] = packHalf2(x.x, x.y); }
+};
+Skin skinOf(uint id, Numbered n) {
+    Skin s;
+    const Placed place = placeOf(n.chunk);
+    s.t = cornersOf(id, n.chunk, place);
+    [ForceUnroll] for (uint k = 0; k < 3; ++k) { const float3 v = place.normal(words3(s.t.vertices + 6u * s.t.at[k] + 3u)); s.n[k] = v / max(length(v), 1e-30); }
+    return s;
+}
+// The light of a surface that is narrower than a pixel, as a thing's bevel is that lies far off. A sample meets it at one height, or passes it by,
+// and where it bends it shows another light on one side than on the other: along an edge the samples would show a dotted line. But from pixel to
+// pixel they meet it at other heights. So its bend in the pixel is taken in parts, by the normal, and each part has its light from the nearest
+// samples along the surface, both ways, that see it turned like that. One that is flat has one part, and needs this where no sample round it sees it.
+static const float kNarrow = 1.0;    // px
+static const uint kParts = 4u;
+static const int kAlongs = 32;       // px
+// Over the pixels the way across the strip of triangles that this one is of, each pixel on so much of its width: by the one of its two longest sides
+// behind which the surface turns more, for the other parts it from the strip's next triangle.
+float2 acrossStrip(Skin skin, uint id, Numbered its, float2 at) {
+    float2 to[3];
+    [ForceUnroll] for (uint k = 0; k < 3; ++k) to[k] = skin.grows(at, float3(k == 0u, k == 1u, k == 2u));
+    const uint3 next = beside(id, its).yzx;  // across the side that lies over against each corner
+    const uint first = dot(to[0], to[0]) >= dot(to[1], to[1]) && dot(to[0], to[0]) >= dot(to[2], to[2]) ? 0u : dot(to[1], to[1]) >= dot(to[2], to[2]) ? 1u : 2u;
+    const uint a = (first + 1u) % 3u, b = (first + 2u) % 3u, second = dot(to[a], to[a]) >= dot(to[b], to[b]) ? a : b;
+    const float3 way = flatOf(id);
+    const float one = next[first] == id ? -1.0 : dot(flatOf(next[first]), way), two = next[second] == id ? -1.0 : dot(flatOf(next[second]), way);
+    return one <= two ? to[first] : to[second];
+}
+static const uint kMembers = 8u;  // triangles of one surface in a pixel
+bool narrowLight_(int2 p, EdgePixel its_, uint2 places, uint id, uint draw, float3 way, bool seen_, out uint4 words, out uint why) {
+    words = 0u; why = 0u;
+    if (id == 0u) { why = 1u; return false; }
+    const Numbered its = numbered(id);
+    if (!hasSides(its.chunk)) { why = 2u; return false; }
+    const float2 from = float2(p) + middleOf(places);
+    Skin skin = skinOf(id, its);
+    const float2 grows = acrossStrip(skin, id, its, from);
+    if (length(grows) * kNarrow < 1.0) { why = 3u; return false; }
+    // What of the pixel's triangles is this surface, and between which two of their normals it turns.
+    uint member[kMembers], members = 0u;
+    uint2 covers[kMembers];
+    const float3 here = float3(float2(uint2(p) & 7u), 1.0);
+    float3 base = skin.normalAt(from), axis = 0.0, first = base;
+    for (uint k = 0; k < countOf(its_) && members < kMembers; ++k) {
+        const EdgePlane plane = planes()[g.triangles[its_.first + k]];
+        if (plane.draw != draw || dot(fromOctahedral(plane.flat, 14), way) <= kKey) continue;
+        const uint2 m = covered(plane, here) & places;
+        if (all(m == 0u)) continue;
+        member[members] = plane.id; covers[members] = m; ++members;
+        const Skin one = skinOf(plane.id, numbered(plane.id));
+        for (uint c = 0; c < 3u; ++c) if (distance(one.n[c], first) > distance(base, first)) base = one.n[c];
+    }
+    for (uint k = 0; k < members; ++k) {
+        const Skin one = skinOf(member[k], numbered(member[k]));
+        for (uint c = 0; c < 3u; ++c) if (distance(one.n[c], base) > length(axis)) axis = one.n[c] - base;
+    }
+    const float bend = length(axis);
+    float low = -0.5, high = 0.5;
+    bool flat = bend < 0.05;
+    if (!flat) {
+        axis /= bend * bend;
+        low = 1e9; high = -1e9;
+        for (uint i = 0; i < members; ++i) {
+            const Skin one = skinOf(member[i], numbered(member[i]));
+            for (uint k = 0; k < 64u; ++k) if (has2(covers[i], k)) { const float t = dot(one.normalAt(float2(p) + placeAt(k)) - base, axis); low = min(low, t); high = max(high, t); }
+        }
+        flat = (high - low) * bend < 0.05;
+    }
+    if (flat) {
+        if (seen_) { why = 4u; return false; }
+        axis = 0.0; low = -0.5; high = 0.5; base = first;
+    }
+    const float by = float(kParts) / (high - low);
+    float wants[kParts] = {}, got[kParts] = {};
+    if (flat) wants[kParts / 2u] = 1.0;
+    else for (uint i = 0; i < members; ++i) {
+        const Skin one = skinOf(member[i], numbered(member[i]));
+        for (uint k = 0; k < 64u; ++k) if (has2(covers[i], k)) wants[min(uint((dot(one.normalAt(float2(p) + placeAt(k)) - base, axis) - low) * by), kParts - 1u)] += 1.0;
+    }
+    float2 sum[kParts][4];
+    [ForceUnroll] for (uint b = 0; b < kParts; ++b) [ForceUnroll] for (uint m = 0; m < 4; ++m) sum[b][m] = 0.0;
+    const bool across = abs(grows.y) > abs(grows.x);  // it goes to the right
+    float2 at[2] = { from, from }, step[2];
+    step[0] = across ? float2(1.0, -grows.x / grows.y) : float2(-grows.y / grows.x, 1.0);
+    step[1] = step[0];
+    uint last = id;
+    bool fits = true;
+    int found = -1;  // how far on the last of the parts was first met
+    [loop] for (int k = 0; k <= kAlongs; k += 4) {
+        [loop] for (uint side = 0; side < 2u; ++side) [loop] for (int j = 0; j < 4; ++j) {
+            const int far = k + j;
+            if (far == 0 && side == 1u) { at[1] = from - step[1]; continue; }
+            const float2 on = at[side];
+            const float in = across ? on.y - floor(on.y) : on.x - floor(on.x), w = 1.0 / (1.0 + 0.25 * float(far * far));
+            const int2 aside = (across ? int2(0, 1) : int2(1, 0)) * (in > 0.5 ? 1 : -1);
+            for (uint e = 0; e < 2u; ++e) {
+                const int2 q = int2(floor(on)) + (e == 0u ? int2(0) : aside);
+                if (!has(q)) continue;
+                uint seen[4];
+                seenAt(q, seen);
+                [loop] for (uint s = 0; s < 4; ++s) {
+                    if (seen[s] == 0u) continue;
+                    bool other = false;
+                    if (seen[s] != last) {
+                        last = seen[s];
+                        const Numbered n = numbered(last);
+                        fits = n.chunk.draw == draw && hasSides(n.chunk);
+                        if (fits) skin = skinOf(last, n);
+                        other = fits;
+                    }
+                    if (!fits) continue;
+                    const float2 there = float2(q) + kEdgeSamples[s];
+                    const float3 off = skin.normalAt(there) - base;
+                    const float t = dot(off, axis), x = (t - low) * by;
+                    const float3 rest = off - axis * (t * bend * bend);
+                    if (dot(rest, rest) > 0.05 || x < -0.5 || x > float(kParts) + 0.5) continue;
+                    if (other) {
+                        const float2 to = acrossStrip(skin, last, numbered(last), there);
+                        const float much = across ? to.y : to.x;
+                        if (abs(much) * kNarrow > 0.7) step[side] = across ? float2(1.0, -to.x / much) : float2(-to.y / much, 1.0);
+                    }
+                    const uint4 light = storedWords(q, s);
+                    const float c = clamp(x - 0.5, 0.0, float(kParts - 1u));
+                    const uint b = min(uint(c), kParts - 2u);
+                    const float2 of = float2(1.0 - (c - float(b)), c - float(b)) * w;
+                    [ForceUnroll] for (uint o = 0; o < 2u; ++o) [ForceUnroll] for (uint i = 0; i < kParts; ++i) if (i == b + o) {
+                        [ForceUnroll] for (uint m = 0; m < 4; ++m) sum[i][m] += unpackHalf2(light[m]) * of[o];
+                        got[i] += of[o];
+                    }
+                }
+            }
+            at[side] += side == 0u ? step[0] : -step[1];
+        }
+        bool all_ = true;
+        [ForceUnroll] for (uint b = 0; b < kParts; ++b) if (wants[b] > 0.0 && got[b] <= 0.0) all_ = false;
+        if (all_ && found < 0) found = k + 4;
+        if (all_ && k + 4 >= 2 * found) break;
+    }
+    float2 light[4] = { float2(0), float2(0), float2(0), float2(0) };
+    float all = 0.0;
+    [ForceUnroll] for (uint b = 0; b < kParts; ++b) if (wants[b] > 0.0 && got[b] > 0.0) {
+        const float w = wants[b] * got[b] / (got[b] + 0.005);
+        [ForceUnroll] for (uint m = 0; m < 4; ++m) light[m] += sum[b][m] * (w / got[b]);
+        all += w;
+    }
+    if (all <= 0.0) { why = 6u; return false; }
+    [ForceUnroll] for (uint m = 0; m < 4; ++m) { const float2 x = light[m] / all; words[m] = packHalf2(x.x, x.y); }
     return true;
+}
+bool narrowLight(int2 p, EdgePixel its, uint2 places, uint id, uint draw, float3 way, bool seen_, out uint4 words) {  // trial
+    uint why;
+    const bool some = narrowLight_(p, its, places, id, draw, way, seen_, words, why);
+    if (g.frame->tune[1] > 1u) {
+        const float3 c = some ? float3(0, 0, 1) : why == 3u ? float3(1, 0, 0) : why == 4u ? float3(0, 1, 0) : why == 5u ? float3(1, 1, 0) : why == 6u ? float3(1, 0, 1) : float3(1, 1, 1);
+        words = uint4(0u, packHalf2(0.0, 1.0), packHalf2(c.r, c.g), packHalf2(c.b, 0.0));
+        return true;
+    }
+    return some;
 }
 // Of a surface that no sample of the pixel sees, the light of the nearest sample round it that does: one of the same draw, on
 // the surface's plane, that faces the same way, or else of the face beside it. The pixels next to it are looked through, from the one that the
 // surface's places lie next to on.
-bool lent(int2 p, uint2 places, uint id, uint draw, float3 z, float3 way, out uint4 words) {
+bool lent(int2 p, EdgePixel its_, uint2 places, uint id, uint draw, float3 z, float3 way, out uint4 words) {
     words = 0u;
     const float2 middle = middleOf(places) - 0.5;
     const int2 corner = p & ~7;
@@ -211,6 +330,7 @@ bool lent(int2 p, uint2 places, uint id, uint draw, float3 z, float3 way, out ui
             if (!same && far < other) other = far, whose = s, others = q;
         }
     }
+    if (whom == 4u && draw != kNone && narrowLight(p, its_, places, id, draw, way, false, words)) return true;
     if (whom == 4u) whom = whose, from = others;
     if (whom == 4u) return false;
     words = storedWords(from, whom);
@@ -261,9 +381,9 @@ void csAreas(uint3 gid : SV_GroupID, uint lane : SV_GroupIndex) {
                 uint others = 0u;
                 if (!behind) [ForceUnroll] for (uint i = 0; i < kSlots; ++i) others += i != j && e[i].draw == draw && any(e[i].places != 0u) ? 1u : 0u;
                 uint by = seenBy(own, draw, places, others), from = 0u;
-                if (!behind && narrowLight(p, t, places, e[j].id, draw, e[j].way, light[more])) by = 0u, from = more++;
+                if (!behind && narrowLight(p, t, places, e[j].id, draw, e[j].way, true, light[more])) by = 0u, from = more++;
                 else if (by == 0u) {
-                    if (count2(places) <= g.frame->tune[0] || !lent(p, places, behind ? 0u : e[j].id, draw, behind ? float3(0) : e[j].z, behind ? float3(0) : e[j].way, light[more])) continue;
+                    if (count2(places) <= g.frame->tune[0] || !lent(p, t, places, behind ? 0u : e[j].id, draw, behind ? float3(0) : e[j].z, behind ? float3(0) : e[j].way, light[more])) continue;
                     from = more++;
                 }
                 share[count++] = shareOf(places, by, from, behind ? 0u : draw + 1u, behind ? 0.0 : dot(e[j].z, float3(float2(uint2(p) & 7u) + middleOf(places), 1.0)));

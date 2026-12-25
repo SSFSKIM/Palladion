@@ -11,9 +11,12 @@
 #include <array>
 #include <bit>
 #include <cmath>
+#include <cstdio>
+#include <cstdlib>
 #include <cstring>
 #include <map>
 #include <optional>
+#include <ranges>
 #include <span>
 #include <stdexcept>
 #include <string>
@@ -826,6 +829,7 @@ std::vector<std::vector<DrawMotion>> prepare_motions(const scene::FrameDescripti
   return out;
 }
 
+constexpr float kPoseAlike = .01f;  // px between ways that are the same
 Poses prepare_poses(const scene::FrameDescription& d, uint32_t width, uint32_t height) {
   if (scene::moving_steps(d) > 1 && !at_two(d)) throw std::invalid_argument("view3d: the poses are those of a frame described at two instants");
   Poses out;
@@ -833,10 +837,11 @@ Poses prepare_poses(const scene::FrameDescription& d, uint32_t width, uint32_t h
   const Eye eye(d, width, height);
   const M4 unview = eye.world(8);
   std::map<uint32_t, std::vector<M4>> pixels;  // the world to pixels at so many instants
+  std::map<uint32_t, std::vector<uint32_t>> known;  // the first rows of those with so many
   const auto put = [&](double turn, bool bends, const auto& way) {  // way(at), from the middle to there
     const uint32_t steps = turn < 1e-4 ? 0 : 2 * uint32_t(std::ceil(turn / kPoseTurn / 2));  // of its turn
     const uint32_t count = steps || bends ? std::max(steps, 2u) + 1 : 2;
-    const Poses::Draw at{uint32_t(out.rows.size()), count};
+    Poses::Draw at{uint32_t(out.rows.size()), count};
     auto& there = pixels[count];
     const auto time = [&](uint32_t k) { return 16. * k / (count - 1); };
     for (uint32_t k = uint32_t(there.size()); k < count; ++k) there.push_back(eye.pixels(time(k)));
@@ -844,6 +849,20 @@ Poses prepare_poses(const scene::FrameDescription& d, uint32_t width, uint32_t h
       PoseRows& to = out.rows.emplace_back();
       put_rows<4>({to.x, to.y, to.w, to.depth}, there[k], way(time(k)), unview);
     }
+    // What moves as something before it is one with that: a clock's hand and all that is on it.
+    const float wide = float(width), high = float(height);
+    const auto alike = [&](const PoseRows& a, const PoseRows& b) {
+      const auto off = [&](const float (&u)[4], const float (&v)[4]) { return std::abs(u[0] - v[0]) * wide + std::abs(u[1] - v[1]) * high + std::abs(u[2] - v[2]) + std::abs(u[3] - v[3]); };
+      return off(a.x, b.x) < kPoseAlike && off(a.y, b.y) < kPoseAlike && off(a.w, b.w) * std::max(wide, high) < kPoseAlike && off(a.depth, b.depth) < 1e-6f;
+    };
+    auto& before = known[count];
+    for (const uint32_t first : before | std::views::reverse | std::views::take(16))  // parts of one thing come one after another
+      if (std::ranges::equal(std::span(out.rows).subspan(first, count), std::span(out.rows).subspan(at.first, count), alike)) {
+        out.rows.resize(at.first);
+        at.first = first;
+        return at;
+      }
+    before.push_back(at.first);
     return at;
   };
   Poses::Draw still;  // what every draw that holds still has
@@ -856,6 +875,11 @@ Poses prepare_poses(const scene::FrameDescription& d, uint32_t width, uint32_t h
     const scene::Between between(model(0).m, model(places - 1).m);
     out.draws[i] = put(eye.between.turn() + between.turn(), eye.between.zooms(), [&](double at) { return M4{between.way(8, at)}; });
   });
+  if (std::getenv("PLD_POSES")) {  // trial
+    std::map<std::pair<uint32_t, uint32_t>, int> n;
+    for (const auto& w : out.draws) ++n[{w.first, w.count}];
+    for (const auto& [k, v] : n) std::fprintf(stderr, "poses first %u count %u: %d draws\n", k.first, k.second, v);
+  }
   return out;
 }
 
