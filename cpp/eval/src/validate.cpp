@@ -20,6 +20,7 @@
 #include "palladion/eval/expr_program.h"
 #include "palladion/eval/glyph_nodes.h"
 #include "palladion/eval/lights.h"
+#include "palladion/eval/finish.h"
 #include "palladion/eval/lines.h"
 #include "palladion/eval/shaders.h"
 #include "palladion/eval/tables.h"
@@ -493,6 +494,16 @@ bool property_on_wrong_kind(const schema::Node& n, schema::PropertyId id) {
     case schema::PropertyId::EdgeSoftness: return kind != schema::NodeKind::Edge && kind != schema::NodeKind::EdgePlace;
     case schema::PropertyId::Grain:
       return kind != schema::NodeKind::Edge && kind != schema::NodeKind::LinearGradient && kind != schema::NodeKind::RadialGradient;
+    case schema::PropertyId::Bloom:
+    case schema::PropertyId::BloomFrom:
+    case schema::PropertyId::Halation:
+    case schema::PropertyId::Contrast:
+    case schema::PropertyId::ContrastAround:
+    case schema::PropertyId::Saturation:
+    case schema::PropertyId::TintDarks:
+    case schema::PropertyId::TintLights:
+    case schema::PropertyId::FilmGrain:
+    case schema::PropertyId::Exposure: return kind != schema::NodeKind::FrameFinish;
     default: return false;
   }
 }
@@ -565,6 +576,10 @@ bool check_property_kinds(const schema::ScenePackage& pkg, ir::Diagnostics& d) {
              : id == P::LightGain ? " is a FormLamp's or a FormLight's"
                                   : " is a FormLight's",
              "");
+      continue;
+    }
+    if (id >= P::Bloom && id <= P::Exposure) {
+      refuse(i, "node " + std::to_string(i) + " (" + kind_name(i) + "): " + std::string(property_info(id)->name), " is a FrameFinish's", "");
       continue;
     }
     if (id == P::EdgeSoftness || id == P::Grain) {
@@ -1140,12 +1155,12 @@ bool check_layers(const schema::ScenePackage& pkg, ir::Diagnostics& d) {
       refuse(ir::code("LAYER_UNSUPPORTED"), i,
              name(i) + " has a brightness and " + (card[i] ? "lies on an in-world card" : "holds 3D content, " + name(std::uint32_t(solid_in[i]))) +
                  "; a brightness acts on what is drawn in 2D on the screen. Light 3D content, or change its emission");
-    if (brightness[i] && !world[i])
+    if (brightness[i] && !world[i] && comp->finish() == schema::CompositionT{}.finish)
       if (const auto* props = n.properties())
         for (const schema::Property* p : *props)
           if (const schema::Constant* c = p->id() == P::Brightness ? p->value_as_Constant() : nullptr;
               c && c->values() && c->values()->size() == 1 && c->values()->Get(0) > 1)
-            refuse(ir::code("LAYER_INVALID"), i, name(i) + " has a brightness above 1 and stands in no world; what is flat has no light above white");
+            refuse(ir::code("LAYER_INVALID"), i, name(i) + " has a brightness above 1 in a scene without a finish, and stands in no world; there what is flat has no light above white");
     // Where a layer lies among the others is said by its depth, and what one shows is drawn apart from the frame.
     if (const auto* by = n.order_by())
       for (const schema::OrderBy* e : *by) {
@@ -3074,6 +3089,7 @@ bool validate_expressions(const schema::ScenePackage& pkg, ir::Diagnostics& diag
   members = check_maps(pkg, diagnostics) && members;
   members = check_lights(pkg, diagnostics) && members;
   members = check_shaders(pkg, diagnostics) && members;
+  members = check_finish(pkg, diagnostics) && members;
   members = check_tables(pkg, diagnostics) && members;
   members = check_fields(pkg, diagnostics) && members;
   members = check_path_ops(pkg, diagnostics) && members;

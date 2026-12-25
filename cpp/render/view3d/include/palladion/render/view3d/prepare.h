@@ -54,7 +54,8 @@ struct StepUniforms {
   std::uint32_t records;   // the DrawRecords, after which there is a bit for each draw: whether it is display-referred
   // Written with the records (view.cpp): how many chunks the surfaces have, and after how many words of the records those
   // of the cards read as pictures are; and the first chunk of a copy's, after them all.
-  std::uint32_t chunks, more, copied, pad[3];
+  std::uint32_t chunks, more, copied;
+  std::uint32_t whole, lobes, pad;  // where a view that draws its lamps' whole light has them (lit_step.h, whole_at), or 0
 };
 static_assert(sizeof(StepUniforms) == 480);
 // A matrix to the clip space of a frame of this size, to that of a picture of `to` in which the frame begins `margin` px in

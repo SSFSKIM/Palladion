@@ -2,11 +2,13 @@
 #include <array>
 
 #include "palladion/gpu/testkit.h"
+#include "palladion/reference/closedform_kit.h"
 #include "shutter_frames.h"
 
 namespace palladion::render::view3d::raster_test {
 namespace {
 namespace tk = gpu::testkit;
+namespace cf = reference::closedform;
 constexpr U kWidth = 640, kHeight = 360;
 
 struct Drawer {
@@ -15,8 +17,8 @@ struct Drawer {
   std::shared_ptr<const Pipelines> pl;
   const Meshes& meshes;
   TestStore store;
-  Drawer(gpu::Device& device, const Meshes& m, U fits = 64, bool tiled = false, bool under = true)
-      : d(device), reg(registry(false, true, tiled, fits, under)), meshes(m), store(device) {
+  Drawer(gpu::Device& device, const Meshes& m, const ShutterOptions& with = {}, bool tiled = false)
+      : d(device), reg(registry(false, true, tiled, with)), meshes(m), store(device) {
     std::string why;
     pl = Pipelines::warm(*reg, d, nullptr, &why);
     EXPECT_TRUE(pl) << why;
@@ -41,6 +43,17 @@ struct Drawer {
     out.resize(std::size_t(kWidth) * kHeight * 4);
     return out;
   }
+  std::vector<std::uint8_t> of(const std::shared_ptr<const scene::FrameDescription>& frame, U steps, bool two_views, const char* transform) {
+    std::vector<std::uint8_t> out;
+    Frame f;
+    const Ask ask{.width = kWidth, .height = kHeight, .steps = steps, .two_views = two_views, .wide = wide, .lit = wide, .transform = transform};
+    [&] {
+      ASSERT_NO_FATAL_FAILURE(instantiate_frame(d, reg, pl, frame, meshes, store, ask, f));
+      ASSERT_NO_FATAL_FAILURE(run(d, nullptr, f, out));
+    }();
+    out.resize(std::size_t(kWidth) * kHeight * 4);
+    return out;
+  }
 };
 double rms(const std::vector<std::uint8_t>& a, const std::vector<std::uint8_t>& b) {
   double sum = 0;
@@ -62,7 +75,7 @@ TEST_P(ShutterGpu, WhatStandsStillIsAsInAFrameOfOneStep) {
   PLD_GPU_OPEN(dev, tk::options());
   if (dev->deviceClass() != gpu::DeviceClass::VulkanCore) GTEST_SKIP() << "registered for VulkanCore alone";
   const Meshes meshes;
-  Drawer plain(*dev, meshes), tiled(*dev, meshes, 64, true);
+  Drawer plain(*dev, meshes), tiled(*dev, meshes, {}, true);
   set(plain), set(tiled);
   for (const auto& [overlay, display, valued] : {std::array{false, false, false}, {false, true, false}, {true, false, false}, {true, true, false},
                                                  {false, false, true}, {false, true, true}, {true, false, true}, {true, true, true}}) {
@@ -157,13 +170,42 @@ TEST_P(ShutterGpu, WhatMovesIsAboutAsNearALongExposureAsEightSteps) {
   EXPECT_TRUE(tk::noErrors(*dev));
 }
 
+// What goes far as one is read over all of its way: 66 px up, and 189 sideways.
+TEST_P(ShutterGpu, AllThatGoesFarAsOneIsReadOverItsWholeWay) {
+  PLD_GPU_OPEN(dev, tk::options());
+  if (dev->deviceClass() != gpu::DeviceClass::VulkanCore) GTEST_SKIP() << "registered for VulkanCore alone";
+  const Meshes meshes;
+  Drawer draw(*dev, meshes);
+  set(draw);
+  for (const Shutter& s : {Shutter{.way = 2.45f, .pan = true, .ortho = true, .upward = true, .ground = true}, {.way = 7, .pan = true, .ortho = true, .ground = true}}) {
+    SCOPED_TRACE(::testing::Message() << "way " << s.way);
+    const auto two = draw(s, true), eight = draw(s);
+    Shutter many = s;
+    many.steps = 64;
+    const auto exposure = draw(many);
+    // Of a picture's rows the one that is farthest off, and all of them.
+    const auto off = [&](const auto& picture) {
+      const auto row = [](const auto& p, U y) { return std::vector<std::uint8_t>(p.begin() + std::size_t(y) * kWidth * 4, p.begin() + std::size_t(y + 1) * kWidth * 4); };
+      double worst = 0;
+      for (U y = 0; y < kHeight; ++y) worst = std::max(worst, rms(row(picture, y), row(exposure, y)));
+      return std::pair{worst, rms(picture, exposure)};
+    };
+    const auto [row, all] = off(two);
+    const auto [row8, all8] = off(eight);
+    std::printf("[shutter] far: rms from 64 steps: two views %.3f, eight steps %.3f; of the worst row %.3f and %.3f\n", all, all8, row, row8);
+    EXPECT_LT(all, .2 * all8);
+    EXPECT_LT(row, .2 * row8);
+  }
+  EXPECT_TRUE(tk::noErrors(*dev));
+}
+
 // Each step's overlay lies over that step's own part of the light: where nothing else moves the picture is that of eight
 // plain steps, samples and all, and where something does it is about as near a long exposure under the same eight overlays, or nearer.
 TEST_P(ShutterGpu, AnOverlayThatChangesLiesOverItsOwnPartOfTheShutter) {
   PLD_GPU_OPEN(dev, tk::options());
   if (dev->deviceClass() != gpu::DeviceClass::VulkanCore) GTEST_SKIP() << "registered for VulkanCore alone";
   const Meshes meshes;
-  Drawer plain(*dev, meshes), tiled(*dev, meshes, 64, true);
+  Drawer plain(*dev, meshes), tiled(*dev, meshes, {}, true);
   set(plain), set(tiled);
   for (Shutter s : {Shutter{}, {.display = true}, {.glass = true}, {.display = true, .glass = true}, {.glass = true, .display_glass = true}, {.cards = true}, {.way = 2, .shapes = true},
                     {.way = 2, .covered = true}, {.way = 2, .pan = true}, {.steps = 4}}) {
@@ -276,7 +318,7 @@ TEST_P(ShutterGpu, WhatBothViewsHideIsFoundUnderWhatHidesIt) {
   PLD_GPU_OPEN(dev, tk::options());
   if (dev->deviceClass() != gpu::DeviceClass::VulkanCore) GTEST_SKIP() << "registered for VulkanCore alone";
   const Meshes meshes;
-  Drawer draw(*dev, meshes), bare(*dev, meshes, 64, false, false);
+  Drawer draw(*dev, meshes), bare(*dev, meshes, {.under = false});
   set(draw);
   const Shutter empty{.way = 2, .turn = 0};
   for (const Shutter& s : {Shutter{.way = 2, .turn = 0, .covered = true}, {.way = 2, .turn = 0, .covered_shape = true}}) {
@@ -336,12 +378,91 @@ TEST(ShutterGpuOwn, ViewsThatOtherNodesDrawGiveTheSamePicture) {
   EXPECT_TRUE(tk::noErrors(*dev));
 }
 
+// Where the empty background goes along with what moves in front of it, tiles with a thing that doesn't turn are read from one
+// view: a picture that is hardly farther from the exposure, since the background is one colour wherever it is read.
+TEST_P(ShutterGpu, TheEmptyBackgroundMayGoAlongWithWhatMovesInFrontOfIt) {
+  PLD_GPU_OPEN(dev, tk::options());
+  if (dev->deviceClass() != gpu::DeviceClass::VulkanCore) GTEST_SKIP() << "registered for VulkanCore alone";
+  const Meshes meshes;
+  Drawer apart(*dev, meshes), along(*dev, meshes, {.follows = true});
+  set(apart), set(along);
+  for (const Shutter& s : {Shutter{.way = .1f, .turn = 0}, {.way = .1f, .overlay = true, .turn = 0}, {.way = .1f, .moving_overlay = true, .turn = 0}, {.way = .1f, .glass = true, .turn = 0}}) {
+    SCOPED_TRACE(::testing::Message() << "glass " << s.glass << " overlay " << s.overlay << s.moving_overlay);
+    const auto a = apart(s, true), b = along(s, true);
+    Shutter many = s;
+    many.steps = 64;
+    const auto exposure = apart(many);
+    std::printf("[shutter] background: rms from 64 steps %.3f apart, %.3f along\n", rms(a, exposure), rms(b, exposure));
+    EXPECT_NE(a, b);
+    EXPECT_LT(rms(b, exposure), rms(a, exposure) + .1);
+  }
+  EXPECT_TRUE(tk::noErrors(*dev));
+}
+
+// The forms that end in an encoder's samples write those of the passes they replace, to one code in a few of them: tiles of
+// every kind, at the picture's edges too, where it is no multiple of a tile. By whether other nodes draw the views, and by the samples' bits.
+class ShutterCodesGpu : public ::testing::TestWithParam<std::tuple<bool, FusedOutput>> {};
+INSTANTIATE_TEST_SUITE_P(Views, ShutterCodesGpu, ::testing::Combine(::testing::Bool(), ::testing::Values(FusedOutput::Linear, FusedOutput::Linear10)),
+                         [](const auto& p) { return std::string(std::get<0>(p.param) ? "Given" : "Own") + (std::get<1>(p.param) == FusedOutput::Linear ? "8" : "10"); });
+TEST_P(ShutterCodesGpu, AreTheSamplesOfThePassesTheyReplace) {
+  PLD_GPU_OPEN(dev, tk::options());
+  if (dev->deviceClass() != gpu::DeviceClass::VulkanCore) GTEST_SKIP() << "registered for VulkanCore alone";
+  const auto [wide, form] = GetParam();
+  const U bits = bits_of(form);
+  const Meshes meshes;
+  TestStore store(*dev);
+  for (const bool tiled : {false, true}) {
+    const auto reg = registry(true, false, tiled, {}, false, {}, true);
+    std::string why;
+    const auto pl = Pipelines::warm(*reg, *dev, nullptr, &why);
+    ASSERT_TRUE(pl) << why;
+    for (const auto& [s, width, height] : {std::tuple{Shutter{}, 640u, 360u}, {Shutter{.display = true, .overlay = true}, 638u, 359u}, {Shutter{.pan = true}, 326u, 182u},
+                                           {Shutter{.pan = true, .overlay = true, .ortho = true}, 640u, 360u}, {Shutter{.pan = true, .moving_overlay = true}, 640u, 360u},
+                                           {Shutter{.glass = true, .cards = true}, 640u, 360u}, {Shutter{.overlay = true, .glass = true, .display_glass = true, .ortho = true}, 637u, 360u},
+                                           {Shutter{.way = 2, .turn = 0, .covered = true}, 640u, 360u}, {Shutter{.way = 2, .glass = true, .shapes = true}, 640u, 360u}}) {
+      if (tiled && !s.overlay && !s.moving_overlay) continue;
+      SCOPED_TRACE(::testing::Message() << "tiled " << tiled << " " << width << "x" << height << " display " << s.display << s.display_glass << " pan " << s.pan << " ortho " << s.ortho << " overlay " << s.overlay
+                                        << s.moving_overlay << " glass " << s.glass << " cards " << s.cards << " shapes " << s.shapes << " covered " << s.covered);
+      Ask ask{.form = form, .width = width, .height = height, .steps = s.steps, .two_views = true, .wide = wide, .lit = wide};
+      if (s.glass || s.shapes) ask.pools = {{"nodes", A(width) * height * 16}, {"tail32", 60'000}, {"tail128", 60'000}, {"tail512", 20'000}, {"lists", A(width) * height}};
+      const std::string member = wide ? (s.shapes ? "shutter.given" : "shutter.given.rigid") : s.glass || s.cards || s.shapes ? "shutter.lookup" : "shutter.lookup.opaque";
+      std::vector<std::uint8_t> bytes[2];
+      for (const bool on : {false, true}) {
+        ask.fused = on;
+        Frame f;
+        ASSERT_NO_FATAL_FAILURE(instantiate_frame(*dev, reg, pl, shutter_frame(meshes, s, width, height), meshes, store, ask, f));
+        ASSERT_EQ(f.ran().contains(member + ".codes" + std::to_string(bits)), on);
+        loop::RowHashes rows;
+        ASSERT_NO_FATAL_FAILURE(run(*dev, nullptr, f, bytes[on], nullptr, nullptr, &rows));
+        const auto cells = loop::test::cells_of(bytes[on], width, height, bits);
+        EXPECT_EQ(rows, loop::fold_row_cells(loop::kWideCells, std::as_bytes(std::span(cells)), width, height)) << "fused " << on;
+        bytes[on] = tight(bytes[on], bits, width, height);
+      }
+      ASSERT_EQ(bytes[0].size(), bytes[1].size());
+      // A kernel of its own rounds a last place its own way here and there: on an L4 up to 169 of 345600 samples of 8 bits,
+      // and nine times as many of 10 bits, whose codes are finer and whose chroma is sharpened.
+      std::size_t samples = 0, differ = 0;
+      int most = 0;
+      for (std::size_t i = 0, size = bits > 8 ? 2 : 1; i + size <= bytes[0].size(); i += size, ++samples) {
+        const auto code = [&](const auto& b) { return size == 1 ? int(b[i]) : (b[i] | b[i + 1] << 8) >> 6; };
+        const int d = std::abs(code(bytes[0]) - code(bytes[1]));
+        differ += d != 0, most = std::max(most, d);
+      }
+      if (differ) std::printf("[codes] %zu of %zu samples differ, at most by %d\n", differ, samples, most);
+      EXPECT_LE(most, 1);
+      EXPECT_LE(differ, samples / (bits > 8 ? 100 : 1000));
+      EXPECT_GT(std::set(bytes[1].begin(), bytes[1].end()).size(), 16u);
+    }
+  }
+  EXPECT_TRUE(tk::noErrors(*dev));
+}
+
 // Tiles that are given more motions than there is room for take them again: another picture, perhaps, but always the same.
 TEST_P(ShutterGpu, WhatATileKeepsDoesNotDependOnTiming) {
   PLD_GPU_OPEN(dev, tk::options());
   if (dev->deviceClass() != gpu::DeviceClass::VulkanCore) GTEST_SKIP() << "registered for VulkanCore alone";
   const Meshes meshes;
-  Drawer full(*dev, meshes, 1);
+  Drawer full(*dev, meshes, {.fits = 1});
   set(full);
   const Shutter s{.way = 2, .pan = true};
   const auto first = full(s, true);
@@ -349,6 +470,113 @@ TEST_P(ShutterGpu, WhatATileKeepsDoesNotDependOnTiming) {
   Drawer draw(*dev, meshes);
   set(draw);
   EXPECT_LT(rms(draw(s, true), first), 1.);
+  EXPECT_TRUE(tk::noErrors(*dev));
+}
+
+// A lamp that goes to the right, `wide` px and `way` px in the shutter, against what root I4 makes of it, worked out here for
+// each place of the pixel from how long the lamp is there: light is averaged over the shutter, the picture over the area.
+struct Crossing {
+  float wide, way;
+  enum Ground { Black, White, Grey, Wall } ground;  // the bare background, or a dim wall
+};
+constexpr const char* kLook = "AgX film";
+constexpr double kLamp[3] = {24, 18, 11}, kWall[3] = {.05, .045, .04};
+constexpr double kTop = 100.3, kBottom = 130.6, kMiddle = 320.2;  // px
+std::shared_ptr<const scene::FrameDescription> crossing(const Meshes& meshes, const Crossing& c, U steps) {
+  constexpr double px = 45;  // of a unit
+  scene::DescriptionBuilder b;
+  scene::View v;
+  const float g = c.ground == Crossing::White ? 1 : c.ground == Crossing::Grey ? .5f : 0;
+  v.background = {g, g, g};
+  v.frame_size = {8.f * float(kWidth) / float(kHeight), 8.f};
+  v.exposure_ev100 = cf::kit::Scene::unit_exposure_ev100();
+  v.steps.push_back({{1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, -9, 1}, schema::Projection::Orthographic, 0, 8, .1f, 100.f});
+  b.view(v);
+  const auto box = [&](double x0, double x1, double y0, double y1, float z, const double (&light)[3], float way) {
+    scene::Draw3 d;
+    d.mesh = meshes.cube;
+    for (U k = 0; k < (way == 0 ? 1 : steps); ++k) {
+      const double at = (x0 + x1) / 2 + way * ((k + .5) / steps - .5);
+      d.model.push_back(scene::Mat4{float((x1 - x0) / 2 / px), 0, 0, 0, 0, float((y1 - y0) / 2 / px), 0, 0, 0, 0, .1f, 0, float((at - kWidth / 2.) / px), float((kHeight / 2. - (y0 + y1) / 2) / px), z, 1});
+    }
+    d.domain = schema::RadiometricDomain::SceneReferred;
+    d.material = {{0, 0, 0, 1}, 0, 1, {float(light[0]), float(light[1]), float(light[2])}};
+    b.draw3(d);
+  };
+  if (c.ground == Crossing::Wall) box(-90, kWidth + 90, -90, kHeight + 90, -2, kWall, 0);
+  box(kMiddle - c.wide / 2, kMiddle + c.wide / 2, kTop, kBottom, 0, kLamp, c.way);
+  return b.finish();
+}
+// The part of the shutter for which the lamp is at a place.
+double there(const Crossing& c, double x, double y) {
+  if (y <= kTop || y >= kBottom) return 0;
+  const double from = x - kMiddle - c.wide / 2, to = x - kMiddle + c.wide / 2;  // the lamp's middle less than so far from kMiddle
+  if (c.way == 0) return from < 0 && to > 0;
+  return std::max(0., std::min(to, c.way / 2.) - std::max(from, -c.way / 2.)) / c.way;
+}
+std::array<double, 3> picture_of(const Crossing& c, U x, U y, bool four, const cf::ToneMap& look) {
+  std::vector<std::array<double, 2>> places = {{.375, .125}, {.875, .375}, {.125, .625}, {.625, .875}};
+  if (!four) {
+    places.clear();
+    for (int j = 0; j < 16; ++j) for (int i = 0; i < 16; ++i) places.push_back({(i + .5) / 16, (j + .5) / 16});
+  }
+  const double shown = cf::srgb_decode(c.ground == Crossing::White ? 1 : c.ground == Crossing::Grey ? .5 : 0);
+  cf::Rgb sum{};
+  for (const auto& [i, j] : places) {
+    const double part = there(c, x + i, y + j);
+    static std::map<std::pair<int, double>, cf::Rgb> made;  // the look is dear, and places in a column mostly see the same
+    auto [at, first] = made.try_emplace({int(c.ground), part});
+    if (first) {
+      cf::Exposure e;
+      e.add({{}, 0, {kLamp[0], kLamp[1], kLamp[2]}}, part);
+      if (c.ground == Crossing::Wall) e.add({{}, 0, {kWall[0], kWall[1], kWall[2]}}, 1 - part);
+      else e.add({{shown, shown, shown}, 1, {}}, 1 - part);
+      at->second = cf::place_picture(e, look);
+    }
+    for (int k = 0; k < 3; ++k) sum[k] += at->second[k] / double(places.size());
+  }
+  std::array<double, 3> code{};
+  for (int k = 0; k < 3; ++k) code[std::size_t(k)] = 255 * cf::srgb_encode(std::clamp(sum[k], 0., 1.));
+  return code;
+}
+struct Off { double mean = 0, most = 0, light = 0; };  // of the pixels that the lamp touches and those beside; `light`: of the sum of codes
+Off off(const std::vector<std::uint8_t>& got, const Crossing& c, bool four, const cf::ToneMap& look) {
+  Off o;
+  double n = 0, ours = 0, theirs = 0;
+  const U reach = U((c.wide + c.way) / 2) + 3;
+  for (U y = U(kTop) - 2; y < U(kBottom) + 3; ++y)
+    for (U x = U(kMiddle) - reach; x <= U(kMiddle) + reach; ++x) {
+      const auto want = picture_of(c, x, y, four, look);
+      for (U k = 0; k < 3; ++k, ++n) {
+        const double have = got[(std::size_t(y) * kWidth + x) * 4 + k], by = std::abs(have - want[k]);
+        o.mean += by, o.most = std::max(o.most, by), ours += have, theirs += want[k];
+      }
+    }
+  o.mean /= n, o.light = (ours - theirs) / n;
+  return o;
+}
+TEST_P(ShutterGpu, ALampThatCrossesIsTheMeanOfItsPlacesPictures) {
+  PLD_GPU_OPEN(dev, tk::options());
+  if (dev->deviceClass() != gpu::DeviceClass::VulkanCore) GTEST_SKIP() << "registered for VulkanCore alone";
+  const Meshes meshes;
+  Drawer draw(*dev, meshes);
+  set(draw);
+  const cf::ToneMap look = cf::tone_map(kLook, cf::kit::Scene::unit_exposure_ev100());
+  const U described = draw.two_moments ? 2 : 8;
+  for (const auto ground : {Crossing::Black, Crossing::White, Crossing::Grey, Crossing::Wall})
+    for (const float wide : {.5f, 1.5f, 40.f})
+      for (const float way : {0.f, .1f, .5f, 2.f, 20.f}) {
+        const Crossing c{wide, way, ground};
+        SCOPED_TRACE(::testing::Message() << "ground " << ground << ", " << wide << " px wide, " << way << " px");
+        const auto two = draw.of(crossing(meshes, c, described), described, way != 0, kLook);
+        const Off ours = off(two, c, true, look), area = off(two, c, false, look);
+        Off steps;
+        if (GetParam() == Views::Own && way != 0) steps = off(draw.of(crossing(meshes, c, 64), 64, false, kLook), c, true, look);
+        std::printf("[shutter] a lamp before ground %d, %4.1f px wide, %4.1f px on: from the four places' picture %5.2f codes, %5.1f at most, %+5.2f in all; from the area's %5.2f; 64 steps %5.2f, %5.1f\n",
+                    int(ground), double(wide), double(way), ours.mean, ours.most, ours.light, area.mean, steps.mean, steps.most);
+        std::fflush(stdout);
+        if (way == 0) EXPECT_LT(ours.most, 1.5);
+      }
   EXPECT_TRUE(tk::noErrors(*dev));
 }
 

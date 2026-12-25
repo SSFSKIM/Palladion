@@ -52,13 +52,15 @@ def generate(old, out):
     uint chunks;                 // how many the surfaces' triangles have; the numbers after them are cards', of the pictures
     uint more;                   // whose chunks are so many words after `draws`
     uint copied;                 // the first chunk of a copy's
-    uint3 pad;
+    uint whole, lobes;           // bytes from `draws` to the view's lamps and to the table of lobes (whole_lamps.slang); 0: none
+    uint pad;
 """)
 
     # The GPU tool's include path is shaders/gpu only. Keep the relative includes
     # local to this directory; use the same sources for the depth and half helpers.
     (out / "palladion").mkdir(exist_ok=True)
     emit("palladion/msaa", (old / "../common/palladion/msaa.slang").read_text())
+    emit("palladion/tile_list", (old / "../common/palladion/tile_list.slang").read_text())
     emit("palladion/mirrored", (old / "../common/palladion/mirrored.slang").read_text())
     emit("half16", (old / "half16.slang").read_text())
     for name in ("depth", "card_map"):
@@ -167,6 +169,8 @@ PER_PIXEL uint coverAt(uint triangle, float4 pos) {
     # A view of engine.lit3d lights what is transparent as it lights the rest.
     emit("tier1_geometry", replace(geom, "// A surface's own colour at a point:", '''#ifdef VIEW_LIT_THROUGH
 #include "lit_through.slang"
+#elif defined(VIEW_WHOLE_LAMPS)
+#include "whole_lamps.slang"
 #endif
 
 // A surface's own colour at a point:'''))
@@ -175,7 +179,7 @@ PER_PIXEL uint coverAt(uint triangle, float4 pos) {
     emit("shading", "#pragma once\n#include \"palladion/mirrored.slang\"\n" + model.replace("gScene.step.", "SHADED->step[0].").replace("gScene.draws[", "SHADED->draws["))
     emit("view_ids", (here / "ids.slang").read_text())
     emit("view_ids_under", "#define VIEW_IDS\n#define VIEW_UNDER\n" + (here / "ids.slang").read_text())
-    for name in ("surfaces", "find_surfaces", "lit", "lamps_of", "lit_through", "corners", "images", "surface_image", "find_materials"):
+    for name in ("surfaces", "find_surfaces", "lit", "lamps_of", "lit_through", "whole_lamps", "corners", "images", "surface_image", "find_materials"):
         emit(name, (here / f"{name}.slang").read_text())
     opaque = replace(read("opaque"), "    Look d = lookOf(i.draw);", "    Look d = lookAt(i);")
     opaque = replace(opaque, *worn)
@@ -196,7 +200,8 @@ CutOut fsCut(VSOut i, bool front : SV_IsFrontFace) {
     return o;
 }
 """
-    emit("view_opaque", replace(opaque, "    OpaqueOut o;", "    if (culled(i.faces, front)) discard;\n    OpaqueOut o;"))
+    whole = "#define VIEW_WHOLE_LAMPS\n"  # what Metal draws
+    emit("view_opaque", whole + replace(opaque, "    OpaqueOut o;", "    if (culled(i.faces, front)) discard;\n    OpaqueOut o;"))
     # The views of engine.shutter: one target, the draw's number in its alpha.
     coded = replace(opaque, "    OpaqueOut o;", "    if (culled(i.faces, front)) discard;\n    OpaqueOut o;")
     coded = replace(coded, "    uint draw : SV_Target1;     // r32uint\n", "")
@@ -238,8 +243,8 @@ CutOut fsCut(VSOut i, bool front : SV_IsFrontFace) {
 
     # VulkanCore's opaque raster holds triangle numbers (ids.slang), Metal's colours and draw numbers.
     ids = "#define VIEW_IDS\n#define VIEW_PLACES\n"
-    variants("build_metal", build)
-    variants("card_build_metal", cards)
+    variants("build_metal", whole + build)
+    variants("card_build_metal", whole + cards)
     cards = cards[:cards.index("// Metal: the node")]
     if "SV_SampleIndex" in cards:
         raise ValueError("sample-rate entry in a VulkanCore module")
@@ -393,6 +398,9 @@ void buildWrite(int2 p, uint key, float4 c, DepthPlane dp, uint m) {
     emit("view_shaded_tail_parallel128", ids + middle)
     emit("view_tail_parallel32", fours)
     emit("view_shaded_tail_parallel32", ids + fours)
+    # Where a frame has something in its air, lines may be among a list's layers.
+    for name in ("lists", "tail_512", "tail_4096", "tail_32", "tail_128", "tail_parallel32", "tail_parallel128"):
+        emit(f"view_shaded_{name}_air", "#define VIEW_AIR\n" + (out / f"view_shaded_{name}.slang").read_text())
     # The same lists of a view of engine.shutter, and of one that engine.shutter.glass is given: only what a pixel keeps
     # differs.
     for name, glass in (("glass", "#define VIEW_GLASS\n#define VIEW_PLACES\n"), ("given", "#define VIEW_GLASS\n#define VIEW_GIVEN\n#define VIEW_PLACES\n")):

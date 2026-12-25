@@ -328,6 +328,7 @@ std::string loop_only(const schema::ScenePackage& package) {
   };
   for (std::uint32_t i = 0; nodes && i < nodes->size(); ++i) {
     const schema::Node& n = *nodes->Get(i);
+    if (n.kind_as_FrameFinish()) return it(i, " finishes the picture");
     if (n.blend() != schema::BlendMode::Normal) return it(i, std::string(" blends by ") + schema::EnumNameBlendMode(n.blend()));
     if (n.part() != schema::Part::Content || n.isolate()) return it(i, " is of a group that shows as one picture");
     if (const auto* l = n.kind_as_Light(); l && l->kind() == schema::LightKind::Rectangle) return it(i, " is a rectangle that shines");

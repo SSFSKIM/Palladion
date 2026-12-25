@@ -34,6 +34,9 @@ using eval::EvalStep;
 using eval::EvaluatedNode;
 using eval::EvaluatedScene;
 using eval::PropertySet;
+using eval::holds_over;
+using eval::TimeChange;
+using eval::TimeChanges;
 /// The scene the steps and the writer read: a whole EvaluatedScene (the resident one), or a
 /// worker's, which owns only the nodes with a step that can vary over the resident scene's nodes
 /// (D6; entry 15's view, cpp/eval/src/scene_impl.h).

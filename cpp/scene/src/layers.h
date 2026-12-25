@@ -139,6 +139,8 @@ class LayerRule {
   std::shared_ptr<const LayerPictures> made_for(const SharedLayers::Key& key, std::span<const Listed> nodes, std::uint32_t space, Widths widths, const OverlayStep& step, const Scene& sc, std::int64_t frame, bool alone, bool check);
   /// Whether nodes [first, end) of `all` blend with what is below them otherwise than normally.
   bool blends(std::span<const Listed> nodes, const OverlayStep& step, std::int32_t stop) const;
+  /// Whether any of them, or a group that holds one, adds its light to what lies below.
+  bool adds(std::span<const Listed> nodes, const OverlayStep& step) const;
   /// `alone`: the node whose content holds them, -1 for the frame's.
   std::vector<DrawGroup> groups(const eval::GroupRuns& runs, const Scene& sc, std::int64_t frame, std::int32_t alone = -1) const;
   /// Of the groups it lies in, in Impl::grouped, below `stop`; -1: none.

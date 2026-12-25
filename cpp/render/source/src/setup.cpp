@@ -16,6 +16,7 @@
 #include "palladion/render/coverage2d/layer.h"
 #include "palladion/render/coverage2d/node.h"
 #include "palladion/render/exprnodes/node.h"
+#include "palladion/render/loop/finish.h"
 #include "palladion/render/loop/fused_outputs.h"
 #include "palladion/render/loop/mix.h"
 #include "palladion/render/loop/outputs.h"
@@ -27,6 +28,7 @@
 #include "palladion/render/materials/materials.h"
 #include "palladion/render/sky/sky.h"
 #include "palladion/render/view3d/copies.h"
+#include "palladion/render/view3d/glow.h"
 #include "palladion/render/view3d/lines.h"
 #include "palladion/render/view3d/lit.h"
 #include "palladion/render/view3d/raster_outputs.h"
@@ -59,8 +61,8 @@ void register_overlay(graph::Registry& r, const std::string& name, bool layers, 
       if (!r.prefer(kind, gpu::DeviceClass::VulkanCore, {coverage2d::kGroup}, &why)) throw std::logic_error(why);
 }
 
-void register_two_views(graph::Registry& r, bool under, bool cards) {
-  view3d::register_shutter(r, 64, under, cards);
+void register_two_views(graph::Registry& r, const view3d::ShutterOptions& with) {
+  view3d::register_shutter(r, with);
   if (r.kind(view3d::kWideLit)) view3d::register_shutter_lookup(r);
 }
 
@@ -94,7 +96,8 @@ std::shared_ptr<const graph::RegistrySnapshot> make_registry(gpu::DeviceClass cl
     regions::register_composite(r, parts.reads);
     if (cls != gpu::DeviceClass::AppleTile) regions::register_composite_views(r, parts.reads);
   }
-  if (parts.two_views) register_two_views(r, parts.under, parts.cards);
+  const view3d::ShutterOptions shutter{.under = parts.under, .cards = parts.cards};
+  if (parts.two_views) register_two_views(r, shutter);
   register_overlay(r, parts.overlay, parts.layers, parts.cards);
   if (parts.outputs) {
     parts.outputs(r);
@@ -103,6 +106,7 @@ std::shared_ptr<const graph::RegistrySnapshot> make_registry(gpu::DeviceClass cl
     loop::register_fused_outputs(r);
     view3d::register_raster_outputs(r);
   }
+  if (parts.two_views) view3d::register_shutter_codes(r, shutter);
   if (parts.rows) rows::add_rows(r, parts.rows);
   loop::register_mix(r);  // for whom it mixes nothing too: a film's shot and its passages then share what is stored
   return r.freeze();
@@ -129,6 +133,13 @@ std::shared_ptr<const graph::RegistrySnapshot> add_rows(const graph::RegistrySna
   return r.freeze();
 }
 
+std::shared_ptr<const graph::RegistrySnapshot> add_finish(const graph::RegistrySnapshot& base) {
+  graph::Registry r(base);
+  loop::register_finish(r);
+  view3d::register_glow_light(r);
+  return r.freeze();
+}
+
 std::shared_ptr<const graph::RegistrySnapshot> add_world(const graph::RegistrySnapshot& base) {
   graph::Registry r(base);
   std::string why;
@@ -144,7 +155,8 @@ std::shared_ptr<const graph::RegistrySnapshot> add_world(const graph::RegistrySn
 std::shared_ptr<const graph::RegistrySnapshot> add_two_views(const graph::RegistrySnapshot& base) {
   graph::Registry r(base);
   const auto kinds = r.implemented_kinds();
-  register_two_views(r, true, std::ranges::find(kinds, coverage2d::kCardsKind) != kinds.end());
+  const view3d::ShutterOptions with{.cards = std::ranges::find(kinds, coverage2d::kCardsKind) != kinds.end()};
+  register_two_views(r, with), view3d::register_shutter_codes(r, with);
   return r.freeze();
 }
 

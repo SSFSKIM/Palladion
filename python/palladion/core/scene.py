@@ -31,7 +31,7 @@ from palladion.ir import schema_fb as fb
 from palladion.ir.builder import builder
 from palladion.ir.diagnostics import DiagnosticError
 
-from . import forms, lighting
+from . import finish, forms, lighting
 from . import meshes
 from . import nodes as N
 from . import fields as grids
@@ -142,6 +142,9 @@ class Scene:
         self._layout_poses: list[N.LayoutPose] = []
         self._view_group: N.Node | None = None
         self.effects: list[shaders.Shader] = []  # done to the whole picture, in this order
+        self.finish: finish.FrameFinish | None = None  # and before them (`finish.say`), by what the scene says and its film
+        self.own_finish, self.film_finish = {}, {}
+        self.in_frame: list[N.Node] = []  # the root's children that are fixed to the frame, and lie over the finish
         if _register:  # a private measurement wire is never a script to report or materialize
             _made.append(weakref.ref(self, _made.remove))
 
@@ -460,6 +463,7 @@ class Scene:
     # of its attributes are fixed at construction (tests enumerate both).
     _RESTORED = ("timeline", "background", "frame_size", "_intervals", "_grouped", "_constraints", "_cues",
                  "_blobs", "_narrations", "_generated", "_sounds", "_layout_poses", "_view_group", "effects",
+                 "finish", "own_finish", "film_finish", "in_frame",
                  "_default_lamps", "_fills")
     _FIXED = ("_frame", "_frame_rate", "root", "default_lights", "look", "fill_light", "default_camera", "_compiling", "_saved", "_broken")
 
@@ -1247,6 +1251,8 @@ class _Emitter:
             return grids.write(self, n)
         if isinstance(n, (tables.Table, tables.Copies, tables.Lines)):
             return tables.write(self, n)
+        if isinstance(n, finish.FrameFinish):
+            return finish.write(b, sorted(self.node_index[id(x)] for x in self.s.in_frame if id(x) in self.node_index))
         if isinstance(n, N.Tracker):
             fb.TrackerStart(b)
             return fb.NodeKind.Tracker, fb.TrackerEnd(b)
@@ -1966,6 +1972,8 @@ class _Emitter:
             fb.CompositionAddSounds(b, sounds_vec)
         if effects_vec is not None:
             fb.CompositionAddEffects(b, effects_vec)
+        if s.finish is not None:
+            fb.CompositionAddFinish(b, self.node_index[id(s.finish)])
         if s._view_group is not None:  # none: no field, as before the member
             fb.CompositionAddViewGroup(b, view_group)
         if s.look not in (None, "film"):  # which a wire that states none reads as

@@ -47,7 +47,10 @@ Module in_air(const Module& plain) {
       {view_lit_see(), view_lit_see_air()}, {view_lit_cards(), view_lit_cards_air()}, {view_lit_around(), view_lit_around_air()},
       {view_opaque_lit_around(), view_opaque_lit_around_air()}, {view_lit_materials(), view_lit_materials_air()},
       {view_opaque_lit_materials(), view_opaque_lit_materials_air()}, {view_lit_materials_around(), view_lit_materials_around_air()},
-      {view_opaque_lit_materials_around(), view_opaque_lit_materials_around_air()},
+      {view_opaque_lit_materials_around(), view_opaque_lit_materials_around_air()}, {view_shaded_lists(), view_shaded_lists_air()},
+      {view_shaded_tail_32(), view_shaded_tail_32_air()}, {view_shaded_tail_128(), view_shaded_tail_128_air()},
+      {view_shaded_tail_512(), view_shaded_tail_512_air()}, {view_shaded_tail_4096(), view_shaded_tail_4096_air()},
+      {view_shaded_tail_parallel32(), view_shaded_tail_parallel32_air()}, {view_shaded_tail_parallel128(), view_shaded_tail_parallel128_air()},
   });
   const auto it = std::ranges::find(pairs, plain, [](const auto& p) { return p[0]; });
   return it == pairs.end() ? nullptr : (*it)[1];

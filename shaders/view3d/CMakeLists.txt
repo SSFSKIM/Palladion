@@ -12,7 +12,8 @@ foreach(name opaque build_metal card_build_metal resolve
              given_lists given_tail_32 given_tail_128 given_tail_512 given_tail_4096
              see cards ids ids_under shaded_lists shaded_tail_32 shaded_tail_128 shaded_tail_512 shaded_tail_4096 shaded_tail_parallel32 shaded_tail_parallel128
              lit opaque_lit lit_around opaque_lit_around lit_materials opaque_lit_materials lit_materials_around opaque_lit_materials_around lit_see lit_cards shade_cards card_ids tile_draw tile_fold
-             see_air cards_air shade_air shade_cards_air lit_air opaque_lit_air lit_around_air opaque_lit_around_air lit_materials_air opaque_lit_materials_air lit_materials_around_air opaque_lit_materials_around_air lit_see_air lit_cards_air)
+             see_air cards_air shade_air shade_cards_air lit_air opaque_lit_air lit_around_air opaque_lit_around_air lit_materials_air opaque_lit_materials_air lit_materials_around_air opaque_lit_materials_around_air lit_see_air lit_cards_air
+             shaded_lists_air shaded_tail_32_air shaded_tail_128_air shaded_tail_512_air shaded_tail_4096_air shaded_tail_parallel32_air shaded_tail_parallel128_air)
   list(APPEND _modules "${_gen}/view_${name}.slang")
 endforeach()
 # bind.py's SHADES, but for the two that are exact.
@@ -27,7 +28,7 @@ list(APPEND _modules "${_gen}/find_surfaces.slang" "${_gen}/sort_cards.slang" "$
 foreach(name opaque build card_build resolve card card_map depth list scene geometry abuf)
   list(APPEND _sources "${_old}/tier1_${name}.slang")
 endforeach()
-list(APPEND _sources "${_old}/half16.slang" "${_old}/../common/palladion/msaa.slang" "${_old}/../common/palladion/mirrored.slang")
+list(APPEND _sources "${_old}/half16.slang" "${_old}/../common/palladion/msaa.slang" "${_old}/../common/palladion/tile_list.slang" "${_old}/../common/palladion/mirrored.slang")
 # Contraction off: a form that reads the raster in this module's place (view3d/raster_outputs.h) gives the same bits.
 set(_exact "${_gen}/view_opaque_resolve.slang" "${_gen}/view_opaque_shade.slang" "${_gen}/view_shade.slang"
            "${_gen}/view_opaque_shade_images.slang" "${_gen}/view_shade_images.slang"
