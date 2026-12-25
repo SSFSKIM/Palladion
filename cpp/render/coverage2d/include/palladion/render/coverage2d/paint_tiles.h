@@ -21,7 +21,8 @@ enum class InTile : uint32_t {  // two bits, which the fold reads (bin_layout.h,
 // How the alphas of a picture lie: by blocks of its pixels, each 8 wide and high, then of twice as many, up to one block.
 class AlphaMap {
  public:
-  enum : uint8_t { kSeen = 1, kClear = 2 };  // an alpha in the block isn't 0; isn't one
+  // An alpha in the block isn't 0; isn't one; and the same of each block 8 wide and high in it.
+  enum : uint8_t { kSeen = 1, kClear = 2, kAllSeen = 4, kAllClear = 8 };
   // `row`: gives a row's alphas, `one` being an alpha of one.
   template <class Alpha>
   AlphaMap(uint32_t width, uint32_t height, Alpha&& alpha, uint32_t one) : width_(width), height_(height) {
@@ -33,7 +34,7 @@ class AlphaMap {
       }
     finish();
   }
-  // What lies among its pixels from (x0, y0) to (x1, y1); past its edges are the outermost.
+  // What lies in the blocks of its pixels from (x0, y0) to (x1, y1); past its edges are the outermost.
   uint8_t in(double x0, double y0, double x1, double y1) const;
   uint32_t width() const { return width_; }
   uint32_t height() const { return height_; }
