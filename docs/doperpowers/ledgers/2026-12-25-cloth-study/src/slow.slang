@@ -51,5 +51,6 @@ void feel(uint v : SV_DispatchThreadID) {
         f += (A / 3) * s * (G.airN * rn * n + G.airT * (r - rn * n));
     }
     G.push[v] = G.gravity + f * G.w[v]; if (G.w[v] == 0) G.way[v] = S[v].v;
+    G.loose[v] = float2(max(.5 * G.slack, 2 * G.loose[v].y), 0);      // what whips is looked for further out
     if (P.a.w > 0) { const float d = distance(x, P.b.xyz); if (d < P.b.w) G.push[v] += P.c.xyz * (1 - d / P.b.w); }
 }

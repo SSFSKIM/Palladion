@@ -54,9 +54,9 @@ void move(uint3 gid : SV_GroupID, uint l : SV_GroupIndex) {
     const uint r = G.room[v]; if (r != ~0u && w > 0) { const float far = .45 * (r * (G.gap * 1e-6)), go = G.dt * length(s.v); if (go > far) s.v *= far / go; }
     G.room[v] = ~0u; G.many[v] = G.F[4 * v + 3]; for (uint k = 0; k < 4; k++) G.F[4 * v + k] = 0;
     s.u += G.dt * s.v; next()[v] = s;
-    // Pairs were looked for as if everything went straight on. Two things that were not found lie further apart than gap and
-    // slack on that way, so while each stays within half of that of its own way they can't have met. One that doesn't: the
-    // frame is done again with shorter periods.
-    if (w > 0 && distance(s.u, G.way[v] * (G.dt * (P.sub + 1))) > .5 * (G.gap + G.slack)) G.count[3] = 1;
+    // Pairs were looked for as if everything went straight on, and `loose` to its side. Two things that were not found lie
+    // further apart than the gap and both their loosenesses, so while each stays within its own and half the gap they can't
+    // have met. A point that doesn't has the frame done again with shorter periods.
+    { const float off = distance(s.u, G.way[v] * (G.dt * (P.sub + 1))); if (off > G.loose[v].y) G.loose[v].y = off; if (w > 0 && off > .5 * G.gap + G.loose[v].x) G.count[3] = 1; }
     if (P.sub + 1 == G.subs) G.way[v] = s.u / (G.dt * G.subs);
 }

@@ -16,8 +16,8 @@ groupshared float3 glo0, ghi0, glo1, ghi1;
 [shader("compute")] [numthreads(1, 1, 1)]
 void boxes(uint i : SV_DispatchThreadID) {
     if (i >= G.tileN) return;
-    const Tile t = tileAt(i); const float T = G.dt * G.subs; let S = now(); Box b; b.lo0 = b.lo1 = 1e30; b.hi0 = b.hi1 = -1e30; float3 sum = 0;
-    for (uint k = 0; k < t.own + t.rim; k++) { const uint v = k < t.own ? t.own0 + k : G.rim[t.rim0 + k - t.own]; const float3 x = G.X[v]; gx[k] = x; gv[k] = going(v); }
+    const Tile t = tileAt(i); const float T = G.dt * G.subs; let S = now(); Box b; b.lo0 = b.lo1 = 1e30; b.hi0 = b.hi1 = -1e30; b.loose = 0; float3 sum = 0;
+    for (uint k = 0; k < t.own + t.rim; k++) { const uint v = k < t.own ? t.own0 + k : G.rim[t.rim0 + k - t.own]; const float3 x = G.X[v]; gx[k] = x; gv[k] = going(v); b.loose = max(b.loose, looseness(v)); }
     for (uint k = 0; k < t.otris; k++) {
         const uint q = G.otri[t.otri0 + k]; const uint3 e = uint3(q, q >> 8, q >> 16) & 255; sum += cross(gx[e.y] - gx[e.x], gx[e.z] - gx[e.x]);
         for (int c = 0; c < 3; c++) { const float3 x = gx[e[c]], y = x + T * gv[e[c]]; b.lo0 = min(b.lo0, x); b.hi0 = max(b.hi0, x); b.lo1 = min(b.lo1, y); b.hi1 = max(b.hi1, y); }
@@ -33,7 +33,7 @@ void pairs(uint3 gid : SV_GroupID, uint l : SV_GroupIndex) {
     const uint a = gid.x; if (a >= G.clothTiles) return;
     const Box A = G.boxes[a];
     for (uint b = a + l; b < min(G.tileN, 65536); b += 64) {
-        const Box B = G.boxes[b]; if (!meet(A, B, G.gap + G.slack)) continue;
+        const Box B = G.boxes[b]; if (!meet(A, B, G.gap + A.loose + B.loose)) continue;
         // a piece that is nearly flat can't touch itself, nor its neighbour if both together are
         if (a == b && A.cone > .5) continue;
         if (b < G.clothTiles && a != b && dot(A.axis, B.axis) > .8 && A.cone > .75 && B.cone > .75 && beside(a, b)) continue;
@@ -77,7 +77,7 @@ void pointFace(uint p, float3 x, float3 vx, uint a, uint b, uint c, float3 A, fl
     if (p == a || p == b || p == c) return;
     if (p >= G.cloth && a >= G.cloth) return;
     if (gone(p) || gone(a) || gone(b) || gone(c)) return;
-    const float T = G.dt * G.subs, r = G.gap + G.slack; const float3 q = onFace(x, A, B, C), d = x - (A * q.x + B * q.y + C * q.z); const float go = T * sqrt(max(dot(vx - va, vx - va), max(dot(vx - vb, vx - vb), dot(vx - vc, vx - vc))));
+    const float T = G.dt * G.subs, r = G.gap + looseness(p) + max(looseness(a), max(looseness(b), looseness(c))); const float3 q = onFace(x, A, B, C), d = x - (A * q.x + B * q.y + C * q.z); const float go = T * sqrt(max(dot(vx - va, vx - va), max(dot(vx - vb, vx - vb), dot(vx - vc, vx - vc))));
     if (dot(d, d) > (r + go) * (r + go)) return;
     add(uint4(p, a, b, c));
 }
@@ -85,14 +85,14 @@ void edgeEdge(uint a, uint b, uint c, uint d, float3 A, float3 B, float3 C, floa
     if (a == c || a == d || b == c || b == d) return;
     if (a >= G.cloth && c >= G.cloth) return;
     if (gone(a) || gone(b) || gone(c) || gone(d)) return;
-    const float2 s = onEdges(A, B, C, D); const float T = G.dt * G.subs, r = G.gap + G.slack; const float3 n = lerp(A, B, s.x) - lerp(C, D, s.y);
+    const float2 s = onEdges(A, B, C, D); const float T = G.dt * G.subs, r = G.gap + max(looseness(a), looseness(b)) + max(looseness(c), looseness(d)); const float3 n = lerp(A, B, s.x) - lerp(C, D, s.y);
     const float go = T * sqrt(max(max(dot(va - vc, va - vc), dot(va - vd, va - vd)), max(dot(vb - vc, vb - vc), dot(vb - vd, vb - vd))));
     if (dot(n, n) > (r + go) * (r + go)) return;
     add(uint4(a | 0x80000000u, b, c, d));
 }
 [shader("compute")] [numthreads(64, 1, 1)]
 void find(uint3 gid : SV_GroupID, uint l : SV_GroupIndex) {
-    const uint2 pr = G.pairs[gid.x]; const Tile a = tileAt(pr.x), b = tileAt(pr.y); const Box ba = G.boxes[pr.x], bb = G.boxes[pr.y]; let S = now(); const float T = G.dt * G.subs, m = G.gap + G.slack; const bool same = pr.x == pr.y;
+    const uint2 pr = G.pairs[gid.x]; const Tile a = tileAt(pr.x), b = tileAt(pr.y); const Box ba = G.boxes[pr.x], bb = G.boxes[pr.y]; let S = now(); const float T = G.dt * G.subs, m = G.gap + ba.loose + bb.loose; const bool same = pr.x == pr.y;
     if (l < 3) { na[l] = 0; nb[l] = 0; }
     for (uint i = l; i < a.own + a.rim; i += 64) { const uint v = i < a.own ? a.own0 + i : G.rim[a.rim0 + i - a.own]; gx[i] = G.X[v]; gv[i] = going(v); gid0[i] = v; }
     for (uint i = l; i < b.own + b.rim; i += 64) { const uint v = i < b.own ? b.own0 + i : G.rim[b.rim0 + i - b.own]; hx[i] = G.X[v]; hv[i] = going(v); hid[i] = v; }
