@@ -253,6 +253,60 @@ TEST(PlaceInRead, OfWhatIsFixedAndWhatIsNotGoesByTheirOwnCoordinates) {
   }
 }
 
+/// A path under `parent` that a form paints, its one light from `lamp`.
+std::uint32_t lit(World& w, std::uint32_t parent, std::uint32_t lamp) {
+  using V = S::PathVerb;
+  Package& s = w.s;
+  const auto n = s.path(parent, path_data({V::MoveTo, V::LineTo, V::LineTo, V::Close}, {0, 0, 1, 0, 0, 1}));
+  const E zero = s.b.constant(0), one = s.b.constant(1);
+  const auto paint = s.form_paint(s.form({zero.id, zero.id, zero.id, one.id}, {S::FormPieceT{}}), {1, 0, 0});
+  s.form_light(paint, lamp, s.stop_list({{0, {1, 1, 1}}, {1, {0, 0, 0}}}));
+  s.base(n, P::FillOpacity, constant({1}));
+  s.paint_with(n, true, paint);
+  return n;
+}
+
+TEST(PlaceInRead, IsWhereALampStandsForAFormInAnotherLayer) {
+  World w;
+  Package& s = w.s;
+  // One layer laid down before a camera at rest, one after it has turned about the vertical and moved.
+  const auto a = w.layer(10), b = s.group(w.view);
+  w.entry(b, S::Stands::World, start(w.after(10, 1)));
+  s.base(b, P::WorldChoice, constant({1}));
+  s.base(b, P::Distance, constant({25}));
+  s.tween(w.camera, P::Translation, w.whole, constant({0, 0, 20}), constant({6, 1, 18}));
+  s.base(w.camera, P::Rotation, constant({0, std::sin(0.3), 0, std::cos(0.3)}));
+  const auto held = w.at(a, {4, 0, 1});
+  s.base(held, P::Scale, constant({3, 3, 1}));
+  const auto lamp = s.form_lamp({1, 0.5, 2}, held), sun = s.form_lamp({3, 0, 4}, held, S::FormLampKind::Far), on_view = s.form_lamp({2, 1, 3}, w.view);
+  s.base(lamp, P::LampReach, constant({2}));
+  const auto part = w.at(b, {1, 0, 0});
+  const auto by_lamp = lit(w, part, lamp), by_sun = lit(w, part, sun), by_flat = lit(w, part, on_view), beside = lit(w, held, sun);
+  // A definition is no node that a read may ask of, so groups stand where the lamps do.
+  const auto place = w.holder(w.at(held, {1, 0.5, 2}), C::PlaceIn, part), flat_place = w.holder(w.at(w.view, {2, 1, 3}), C::PlaceIn, part);
+  // Two points of the space that the sun lies in: its direction, there.
+  const auto from = w.at(held, {0, 0, 0}), to = w.at(held, {3, 0, 4});
+  const auto at_from = w.holder(from, C::PlaceIn, part), at_to = w.holder(to, C::PlaceIn, part);
+  const Shown shown(w);
+  ASSERT_TRUE(shown.e);
+  for (const int f : {0, 13}) {
+    const auto sc = shown.e->evaluate(shown.e->grid().frame_start(f));
+    const auto light = [&](std::uint32_t n) { return sc.nodes[n].paints->fill->form->lights.at(0); };
+    near(light(by_lamp).lamp, shown.place(place, f), "near");
+    EXPECT_NEAR(light(by_lamp).reach, 2 * 3 * 0.5 / 1.25, 1e-9);
+    near(light(by_flat).lamp, shown.place(flat_place, f), "a flat one");
+    const auto p = shown.place(at_from, f), q = shown.place(at_to, f);
+    // A direction of 3 across and 4 up. Its z is in units of the node that it is under, of which `held` has 3.
+    std::array<double, 3> d{q[0] - p[0], q[1] - p[1], q[2] - p[2]};
+    const double x = std::hypot(d[0], d[1], d[2]);
+    const auto far = light(by_sun).lamp;
+    EXPECT_NEAR(std::hypot(far[0], far[1], far[2]), 5, 1e-9);
+    for (double& v : d) v *= 5 / x;
+    near(far, d, "far");
+    near(light(beside).lamp, {3, 0, 4}, "in the same layer");
+  }
+}
+
 TEST(PlaceInRead, KeepsItsValueAsOneOfTheTwoPassesIntoTheWorld) {
   World w;
   const auto l = w.s.group(w.view), lamp = w.at(l, {4, 1, 2}), part = w.at(w.view, {1, 0, 0});

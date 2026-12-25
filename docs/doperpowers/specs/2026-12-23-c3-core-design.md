@@ -81,7 +81,7 @@ Tried with 100 small scenes without mathematics (figures of nested parts, crowds
 
 ## Existing scripts
 
-- They go on building. A picture changes in two cases. A thing leaves and comes back while something that lay over it is still there: it stays under it, where it came back on top; `scene.bring_to_front(x)` puts it there. And a shape given `fill_color=` without an opacity, which none of the 132 scenes has, is filled.
+- They go on building. A picture changes in three cases. Within one play it counts when each thing comes on, and no longer the order in which they are written: in `play(FadeIn(grey).at(1), Add(yellow))` the grey line, a second later, lies on top (C10's unit circle). A thing leaves and comes back while something that lay over it is still there: it stays under it, where it came back on top; `scene.bring_to_front(x)` puts it there. And a shape given `fill_color=` without an opacity, which none of the 132 scenes has, is filled.
 - A `Transform` keeps its picture where nothing else moves the object. That is checked frame by frame on the 132 scenes before it lands.
 - `Scene(frame_clock=...)` and `Wait(frozen_frame=...)` go. No script outside `perf/c11` uses either.
 
@@ -100,15 +100,15 @@ It begins "Authoring a mathematical shot" and "You know Manim", and every exampl
 
 Steps 1 to 3 are independent of each other, and 4 waits only for its number.
 
-**Where they stand (2026-12-24).** Nothing of it is on `main` yet.
+**Where they stand (2026-12-25).**
 
 | Step | State |
 |---|---|
-| 1 to 3, the package's half of 4, and rule 8 | Built, on `c3/core-49`, in the row for the 50th (schema 50, inside that landing's 52) |
-| 4, the words for authors | In progress: a lean on `c3/core-lean`, `set_order(in_front_of=, behind=)` on `c3/core-beside` |
-| 5 | Built on `c3/core-shape`, being joined with the 50th: a row of its own after it, schema 53. [Its page](2026-12-24-c3-change-of-shape.md) comes with it |
-| 6 | The compile's half is built on `c3/core-members`, the half that answers a script's reads is in progress. `attach_to` isn't begun |
-| `frames_held` and a time of its own | `C2-rigs`, on `c3/core-49` |
+| 1 to 3, the package's half of 4, overlapping moves, and rule 8 | On `main` with the 50th (#980) |
+| 4, the words for authors | Layouts whose lines go along with what moves are in the 51st (#988). The lean, by any turn, stretch and mirror, is built (`c3/core-lean`), order by a named object nearly so (`c3/core-beside`); both for the 52nd |
+| 5 | Built and proved on the 51st's first row (`c3/core-shape-50`); for the 52nd, with [its page](2026-12-24-c3-change-of-shape.md) |
+| 6 | Built on `c3/core-members` for the compile and for a script's reads; it waits for step 5. `attach_to` isn't begun |
+| `frames_held` and a time of its own | In the 51st (`C2-rigs`, #994) |
 
 **Next in this part: an edit says what it is when it is made.** Today `x.animate.scale(2).shift(UP)` records what it does to the object's points or numbers, and the code that joins overlapping moves finds out what kind of move that was by trying it on numbers. Recorded as a map about a point, a displacement or a place to reach, the trying goes, and with it the refusals that exist only because the trial can't tell. It follows step 5, which changes the same records.
 

@@ -56,6 +56,16 @@ TEST(SceneMoments, EachStandsInTheMiddleOfItsPart) {
   EXPECT_EQ(moments(*same), same->overlay);
 }
 
+TEST(SceneMoments, OneBetweenThemIsAsTheFifthOfEight) {
+  const auto d = two({square(0)}, {square(1)});
+  const auto extent = [](const Hash&) { return std::optional<std::array<float, 4>>({0, 0, 1, 1}); };
+  const auto middle = overlay_middle(d->overlay[0], d->overlay[1], extent);
+  ASSERT_TRUE(middle);
+  EXPECT_EQ(middle->hash, moments(*d)[4]->hash);
+  const auto more = two({square(0)}, {square(0), square(1)});
+  EXPECT_EQ(overlay_middle(more->overlay[0], more->overlay[1], extent), nullptr);
+}
+
 TEST(SceneMoments, AnOutlinesPointsAndTheCameraGoOnStraightLines) {
   Draw2 wider = square(0);
   wider.geometry = GeometryRef::generated(make_path32({0, 1, 1, 1, 4}, {{0, 0}, {2, 0}, {2, 1}, {0, 1}}));
@@ -159,7 +169,8 @@ TEST(SceneMoments, ABrightnessGoesOnAsAFadeDoes) {
   const auto in = moments(*two({lit(0.25f)}, {lit(0.75f)}));
   ASSERT_EQ(in.size(), 8u);
   for (std::size_t m = 0; m < 8; ++m) EXPECT_FLOAT_EQ(in[m]->draws[0]->brightness, float((double(m) + .5) / 8));
-  EXPECT_EQ(moments(*two({lit(0.1f)}, {lit(1)}))[7]->draws[0]->brightness, 1) << "no flat draw passes white";
+  EXPECT_EQ(moments(*two({lit(0.1f)}, {lit(1)}))[7]->draws[0]->brightness, 1) << "what stays below white does not pass it";
+  EXPECT_FLOAT_EQ(moments(*two({lit(4)}, {lit(8)}))[7]->draws[0]->brightness, 9.5f);
 }
 
 TEST(Between, TurnsAndGrowsAboutAnOriginThatGoesStraight) {
@@ -222,6 +233,34 @@ TEST(Between, WhatHasNoTurnIsStillSomewhere) {
         for (const double v : place) EXPECT_TRUE(std::isfinite(v));
   }
   EXPECT_NEAR(Between(facing(0), facing(1)).at(8)[0], .5, 1e-12);
+}
+
+TEST(Between, TwoMomentsDoNotTellWhenSomethingComesOrGoes) {
+  // Of the three sizes at the one moment and at the other.
+  const auto tells = [](const Vec3& a, const Vec3& b, bool card = false) {
+    const auto place = [](const Vec3& by) { return Mat4{0, by[0], 0, 0, -by[1], 0, 0, 0, 0, 0, by[2], 0, 3, 0, 0, 1}; };
+    DescriptionBuilder d;
+    d.view(View{});
+    Draw3 still;
+    still.mesh.bytes[0] = 1, still.model = {place({})};  // hidden all the while
+    d.draw3(still);
+    if (card) {
+      d.card({place(a), place(b)}, schema::RadiometricDomain::DisplayReferred, {square(0)});
+    } else {
+      still.model = {place(a), place(b)};
+      d.draw3(still);
+    }
+    return !comes_or_goes(*d.finish()->scene3);
+  };
+  for (const bool card : {false, true}) {
+    EXPECT_FALSE(tells({}, {1, 1, .2f}, card));
+    EXPECT_FALSE(tells({.3f, .3f, .3f}, {}, card));
+    EXPECT_FALSE(tells({1e-4f, 1e-4f, 1e-4f}, {1, 1, 1}, card));
+    EXPECT_FALSE(tells({0, 0, 1}, {1, 1, 1}, card)) << "a line shows as little as a point";
+    EXPECT_TRUE(tells({.05f, .05f, .05f}, {1, 1, 1}, card));
+    EXPECT_TRUE(tells({1, 1, 0}, {1, 1, 1}, card)) << "a flat thing shows";
+    EXPECT_TRUE(tells({}, {}, card));
+  }
 }
 
 TEST(Between, AMiddleStepHasWhatLiesBetween) {

@@ -5,29 +5,51 @@
 // Cards are numbered from the nearest to the farthest, one order for the whole shutter. What a view shows at a pixel is
 // placed among them by a *rank*: how many of them lie before it. Two are kept of a pixel, 11 bits each, the nearer thing's
 // first, and then how many of its samples have that one; where that isn't all four, their part of its light is kept too.
+//
+// A card at an angle to the picture has another depth at each pixel. It has its place in the order of the others too, which
+// holds wherever two of them lie over one another in both views (those that go through one another are no pictures), but
+// a rank says nothing of it: beside the ranks a pixel keeps a bit for each such card that lies behind what it shows. With
+// UPRIGHT defined none leans.
 #pragma once
 #include "card_cells.slang"
 #include "draw_code.slang"
 
 static const uint kMoments = 8u;  // at (k + 0.5) / 8 of the shutter
+#ifdef UPRIGHT
+static const bool kMayLean = false;
+#else
+static const bool kMayLean = true;
+#endif
 struct MomentCard {
     float4 turn[kMoments];  // cells gained by a pixel of the picture along x, then along y
     float2 from[kMoments];  // cells at the middle of pixel 0
     uint place;             // words of `places`
-    uint pad0, pad1, pad2;
+    uint leans;             // 0, or its number among those that lean, and one
+    uint pad0, pad1;
+    float2 bend[kMoments];  // of one that leans: the cells above are over 1 and this times the pixel
 };
+// One at an angle: its depth in the first view and in the second, times a pixel of the view and 1.
+struct LeaningCard { float4 depth[2]; uint card, pad0, pad1, pad2; };
 // Its place at a moment of the shutter, 0 to 1: straight on between two of the eight, and outside them.
 struct MomentPlace {
     float4 turn;
-    float2 from;
-    float2 at(float2 pixel) { return turn.xy * pixel.x + turn.zw * pixel.y + from; }
+    float2 from, bend;
+    bool leans;
+    float2 at(float2 pixel) {
+        const float2 q = turn.xy * pixel.x + turn.zw * pixel.y + from;
+        return kMayLean && leans ? q / (1.0 + dot(bend, pixel)) : q;
+    }
     __init(MomentCard* card, float t) {
         const float s = t * float(kMoments) - 0.5;
         const uint j = uint(clamp(s, 0.0, float(kMoments) - 1.5));
         const float f = s - float(j);
         turn = lerp(card->turn[j], card->turn[j + 1u], f), from = lerp(card->from[j], card->from[j + 1u], f);
+        leans = false, bend = float2(0);
+        if (kMayLean) leans = card->leans != 0u;
+        if (kMayLean && leans) bend = lerp(card->bend[j], card->bend[j + 1u], f);
     }
 };
+MomentPlace cardMoment(MomentCard* card, uint j) { return MomentPlace(card, (float(j) + 0.5) / float(kMoments)); }
 // The moments between which it goes straight, from the shutter's first to its last.
 static const uint kBends = kMoments + 2u;
 float cardBend(uint n) { return n == 0u ? 0.0 : n > kMoments ? 1.0 : (float(n) - 0.5) / float(kMoments); }
@@ -41,11 +63,13 @@ struct Cards {
     uint* bins;
     uint* tiles;    // of the views: a CardTile's word each; then a dispatch's three and one more, and the tiles that csCardLight does
     uint4* light;   // for each pixel of the picture, in those: the cards' mean light, the mean of what they let through, that at each moment
-    uint* spans;    // for each view and tile: the least rank there, and above it the most, a half each
+    uint2* spans;   // for each view and tile: the least rank there, and above it the most, a half each; of the cards that lean
+                    // those behind something there, and above them those behind all
+    LeaningCard* leaning;
     uint2 size;     // of the picture
     uint count, words;
     float2 range;   // draw_code.slang's, of the two views
-    uint pad0, pad1;
+    uint leaningCount, pad;
     uint stride() { return words > 1u ? words + 1u : words; }
 };
 static const uint kRankBits = 11u, kRankMask = (1u << kRankBits) - 1u;
@@ -62,8 +86,17 @@ uint cardRank(Cards* cards, uint view, float z) {
     return lo;
 }
 
-// The same for a depth as the textures of halves keep it (draw_code.slang): of a card about as near, the card is before it.
-uint cardRankOf(Cards* cards, uint view, float kept) { return cardRank(cards, view, depthOf(kept * (1.0 - 1.0 / 1024.0), cards->range[view])); }
+// Which of those that lean lie behind it, at a pixel of the view.
+uint cardsBehind(Cards* cards, uint view, float2 pixel, float z) {
+    uint behind = 0u;
+    if (!kMayLean) return behind;
+    for (uint j = 0; j < cards->leaningCount; ++j) behind |= dot(cards->leaning[j].depth[view].xyz, float3(pixel, 1.0)) < z ? 1u << j : 0u;
+    return behind;
+}
+
+// A depth as the textures of halves keep it (draw_code.slang): of a card about as near, the card is before it.
+float cardDepthOf(Cards* cards, uint view, float kept) { return depthOf(kept * (1.0 - 1.0 / 1024.0), cards->range[view]); }
+uint cardRankOf(Cards* cards, uint view, float kept) { return cardRank(cards, view, cardDepthOf(cards, view, kept)); }
 
 // What a tile of 16 x 16 pixels of a view has of cards. OVER: over all that the views show there; COVER: and nothing of
 // that is seen; AMONG: something of the views may lie before one of them.
@@ -121,9 +154,17 @@ CardWords cardTile(Cards* cards, uint4* place, uint2 tile) {
 bool cardHides(Cards* cards, uint k, uint2 lo, uint2 hi) {
     MomentCard* card = cards->of + k;
     const float2 mid = 0.5 * (float2(lo) + float2(hi) - 1.0), half_ = 0.5 * (float2(hi - lo) - 1.0);
+    const bool leans = card->leans != 0u;
     float2 from = float2(1e30), to = float2(-1e30);
     for (uint n = 0; n < kBends; ++n) {
         const MomentPlace place = MomentPlace(card, cardBend(n));
+        if (leans) {
+            [ForceUnroll] for (uint c = 0; c < 4u; ++c) {
+                const float2 at = place.at(mid + select(uint2(c, c >> 1u) & 1u == 0u, -half_, half_));
+                from = min(from, at), to = max(to, at);
+            }
+            continue;
+        }
         const float2 at = place.at(mid), reach = abs(place.turn.xy) * half_.x + abs(place.turn.zw) * half_.y;
         from = min(from, at - reach), to = max(to, at + reach);
     }

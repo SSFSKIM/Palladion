@@ -42,6 +42,7 @@
 #include <array>
 #include <cstdint>
 #include <memory>
+#include <string>
 #include <vector>
 
 #include "palladion/graph/registry.h"
@@ -61,7 +62,8 @@ struct FrameData;
 struct ShutterData {
   /// `wide`: for views that other nodes draw. The margin is then one of two sizes, the usual one or the widest, so that a
   /// shot whose motion changes keeps the memory that it has.
-  explicit ShutterData(std::shared_ptr<const FrameData>, bool wide = false);
+  /// `glows`: a glow starts from the first view (glow.h), so that one shows what the whole shutter brings into the frame.
+  explicit ShutterData(std::shared_ptr<const FrameData>, bool wide = false, bool glows = false);
   const std::shared_ptr<const FrameData> view;
   std::uint32_t margin = 0;
   std::vector<DrawMotion> motions[2];
@@ -117,6 +119,8 @@ enum ShutterViewComponent : std::uint32_t { ViewTiles, ViewNear, ViewMotion, Vie
 /// Whether the node draws the frame at this size: no more draws and cards than kCodedDraws, a picture of no more tiles than
 /// one dispatch takes, and under overlays that differ one of at most about 8,000 px a side.
 bool shutter_draws(const scene::FrameDescription&, std::uint32_t width, std::uint32_t height);
+/// What of it the node does not draw, to a person; empty where it does.
+std::string shutter_refuses(const scene::FrameDescription&, std::uint32_t width, std::uint32_t height);
 /// The steps of the two views, of a description with so many.
 std::array<std::uint32_t, 2> shutter_steps(std::uint32_t steps);
 /// How a view of a step keeps depths in halves: draw_code.slang's `range`. Of one that begins at the eye, as fine as one
