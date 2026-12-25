@@ -3945,9 +3945,9 @@ TEST(HostingChoice, TwoFramesThatReadEachOthersProductsHostNeither) {
   }
 }
 
-// One verdict holds sixteen capacities, and a unit that hosts has one. A frame whose own works could report more hosts
+// A unit that hosts has one verdict, which holds so many capacities. A frame whose own works could report more hosts
 // nothing, whichever of them are published: a kept one's capacity counts, and so does one of a view drawn again for its
-// ids alone. At sixteen everything is hosted.
+// ids alone. At the limit everything is hosted.
 TEST(HostingChoice, AFrameOfMoreCapacitiesThanAVerdictHoldsHostsNothing) {
   constexpr std::uint32_t kMost = kMaxCapacitiesPerSegment;
   const std::string why = "the frame's unit, one segment where it hosts, could report " + std::to_string(kMost + 1) +
@@ -3988,7 +3988,7 @@ TEST(HostingChoice, AFrameOfMoreCapacitiesThanAVerdictHoldsHostsNothing) {
         EXPECT_EQ(left.stored, want.stored);
         EXPECT_EQ(left.stored.size(), wishes.size());
       }
-    // Sixteen links and the views read: the frame draws a view only for its ids, which adds the views' capacity.
+    // As many links and the views read: the frame draws a view only for its ids, which adds the views' capacity.
     Options v = o;
     v.judged = true;
     RWorld x(cls, v);

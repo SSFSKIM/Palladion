@@ -7770,7 +7770,7 @@ TEST(HostedProducts, OneInARetryWhoseFrameCompletedHasAUnitOfItsOwn) {
   EXPECT_EQ(quiet.print(), same.instance->print());
 }
 
-// A hosting unit is one segment however many judged points it holds, and its verdict holds sixteen capacities: a frame
+// A hosting unit is one segment however many judged points it holds, and its verdict holds so many capacities: a frame
 // whose works can report more has a unit for each product, with a verdict each.
 TEST(HostedProducts, MoreCapacitiesThanAVerdictHoldsAreInUnitsOfTheirOwn) {
   World w;
@@ -7809,7 +7809,68 @@ TEST(HostedProducts, MoreCapacitiesThanAVerdictHoldsAreInUnitsOfTheirOwn) {
     ASSERT_TRUE(in.instance) << in.error;
     EXPECT_EQ(in.instance->units.size(), pools + 1);
     EXPECT_EQ(in.instance->reports.size(), pools);
-    for (const std::string& r : in.instance->reports) EXPECT_NE(r.find("could report 17 capacities"), std::string::npos) << r;
+    for (const std::string& r : in.instance->reports) EXPECT_NE(r.find("could report " + std::to_string(pools) + " capacities"), std::string::npos) << r;
+  }
+}
+
+// Products whose capacities are each node's own (a mesh's structure) are as many as a frame has content. Past what a verdict
+// holds, as many of them as it takes have units of their own, and the frame hosts the rest; where they are not enough, it
+// hosts nothing.
+TEST(HostedProducts, ManyCapacitiesOfNodesTakeNoHostingFromTheRest) {
+  constexpr std::size_t kMost = kMaxCapacitiesPerSegment;
+  World w;
+  const auto kind_of = [&](const std::string& id, bool of_node) {
+    NodeKind kind = *w.snapshot()->kind("t.pool_shared");
+    Implementation i = *w.snapshot()->implementation("t.pool_shared", "t.pool_shared");
+    kind.id = i.kind = i.id = id;
+    if (of_node)
+      i.exec.plan = [plan = i.exec.plan](std::span<const NodeShape> s, const PlanContext& c) {
+        Fragment f = plan(s, c);
+        f.node_capacities = true;
+        return f;
+      };
+    ASSERT_TRUE(w.r.add_kind(kind));
+    add(w.r, i);
+    line(w.r, id, {id});
+  };
+  ASSERT_NO_FATAL_FAILURE(kind_of("t.structure", true));
+  for (std::size_t k = 0; k <= kMost; ++k) ASSERT_NO_FATAL_FAILURE(kind_of("t.view." + std::to_string(k), false));
+  const ResolvedPreset pr = w.preset();
+  struct Case {
+    std::size_t views, structures, apart;  // products of each sort, and how many have units of their own
+  };
+  for (const Case c : {Case{4, kMost - 4, 0}, Case{8, 60, 4}, Case{8, 100, 44}, Case{kMost, 3, 3}, Case{kMost + 1, 3, kMost + 4}}) {
+    SCOPED_TRACE(::testing::Message() << c.views << " views, " << c.structures << " structures");
+    GraphBuilder b(*w.snapshot());
+    const NodeRef f = b.add("t.fill", den1());
+    std::vector<Input> made;
+    for (std::size_t k = 0; k < c.structures; ++k) made.push_back(Input::of(b.add("t.structure", seed(std::uint32_t(k)), {{Input::of(f)}})));
+    for (std::size_t k = 0; k < c.views; ++k) made.push_back(Input::of(b.add("t.view." + std::to_string(k), seed(1), {{Input::of(f)}})));
+    const NodeRef picture = b.add("t.stack", {}, {made});
+    b.picture(picture);
+    b.root(RootKind::Output, b.add("t.encode", {}, {{Input::of(picture)}}));
+    const Graph g = built(b.build());
+    const Planned p = plan_of(g, pr, w.r);
+    ASSERT_TRUE(p.plan) << p.error;
+    FixedResolver res(w.td->device(), Answer::Publish);
+    res.own_unit = [](const ProductRequest&) { return false; };
+    const InstanceContext ctx = w.context(g, p.canonical, *p.plan, pr, res);
+    const Instantiated in = instantiate(ctx);
+    ASSERT_TRUE(in.instance) << in.error;
+    ASSERT_EQ(in.instance->units.size(), c.apart + 1);
+    const Unit& u = in.instance->units.back();
+    EXPECT_EQ(u.kind, Unit::Kind::Frame);
+    EXPECT_EQ(u.products.size(), c.views + c.structures - c.apart);
+    EXPECT_EQ(u.judged.size(), u.products.size());
+    EXPECT_LE(u.judged.size(), kMost);
+    EXPECT_EQ(check_unit(u, w.cls), "");
+    ASSERT_EQ(in.instance->reports.size(), c.apart);
+    const bool none = u.products.empty();
+    for (const std::string& r : in.instance->reports) {
+      EXPECT_NE(r.find("could report " + std::to_string(c.views + c.structures) + " capacities"), std::string::npos) << r;
+      EXPECT_EQ(r.find("its capacities are its node's own") != std::string::npos, !none) << r;
+      if (!none) EXPECT_NE(r.find("(t.structure)"), std::string::npos) << r;
+    }
   }
 }
 

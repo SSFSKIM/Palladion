@@ -47,7 +47,9 @@
 //         frame B giving q a unit of its own that reads A's p, and A then told to read q, each would wait for the other;
 //       - a unit of its own reads it: that unit comes before the frame's;
 //       - the works of the frame's unit, kept products', ids' and shadow productions' included, can report more than
-//         kMaxCapacitiesPerSegment capacities: nothing is hosted, since a unit that hosts is one judged segment.
+//         kMaxCapacitiesPerSegment capacities, and a unit that hosts is one judged segment. As many products of works
+//         whose capacities are the node's own (Fragment::node_capacities) as it takes have units of their own; where all
+//         of them are not enough, nothing is hosted.
 //     A retry chooses again by the same rules, over its own answers. Either choice is safe: the one segment of a unit
 //     that hosted is rejected whole, its products with it, so a retry carries nothing of what it wrote and makes them
 //     anew in products the resolver gives it. What that unit carried from an attempt before stays the frame unit's.
@@ -899,8 +901,9 @@ bool record(const Instance& instance, std::uint32_t unit, gpu::Recording& record
 
 /// The distinct capacities one judged segment's judges can report (a Verdict's entries; the judge's limits, exec.h).
 /// Above a fragment's limit, since a producer unit's last segment may judge several works, and the one segment of a
-/// frame's unit that hosts products judges all of them.
-inline constexpr std::size_t kMaxCapacitiesPerSegment = 16;
+/// frame's unit that hosts products judges all of them: 27 in a frame with everything that is lit, and one more for each
+/// mesh whose structure it makes. A verdict is 2 KB, and a loop holds one for each judged segment in flight.
+inline constexpr std::size_t kMaxCapacitiesPerSegment = 64;
 
 struct Verdict {
   static constexpr std::size_t kMax = kMaxCapacitiesPerSegment;

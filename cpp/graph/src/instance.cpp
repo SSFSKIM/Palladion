@@ -1642,9 +1642,22 @@ class Build {
         frame_works_ = std::move(frame);
         break;
       }
-      none_hosted("the frame's unit, one segment where it hosts, could report " + std::to_string(caps.size()) +
-                  " capacities, past the " + std::to_string(kMaxCapacitiesPerSegment) +
-                  " a verdict holds (kMaxCapacitiesPerSegment)");
+      const std::string why = "the frame's unit, one segment where it hosts, could report " + std::to_string(caps.size()) +
+                              " capacities, past the " + std::to_string(kMaxCapacitiesPerSegment) +
+                              " a verdict holds (kMaxCapacitiesPerSegment)";
+      // Products whose capacities are their nodes' own go first, as many as it takes: they grow with the frame's content,
+      // and what a unit of its own costs is one such node's, where to host nothing costs the scratch that all share.
+      std::vector<std::uint32_t> own;
+      for (auto w = frame.rbegin(); w != frame.rend() && caps.size() > kMaxCapacitiesPerSegment; ++w) {
+        const Work& W = I_.works[*w];
+        const std::optional<std::uint32_t> q = ctx_.plan->nodes[W.node].main;
+        if (!W.fragment->node_capacities || W.fragment->judged.empty() || !q || !hosted_[*q]) continue;
+        for (const std::uint32_t c : W.capacities) caps.erase(c);
+        own.push_back(*q);
+      }
+      if (caps.size() <= kMaxCapacitiesPerSegment)
+        for (const std::uint32_t q : own) apart(q, why + ", and its capacities are its node's own (Fragment::node_capacities)");
+      else none_hosted(why);
       // Its works are drafted anew: none was sized.
       I_.works.clear();
       I_.capacities.clear();
