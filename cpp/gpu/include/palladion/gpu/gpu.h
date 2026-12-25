@@ -129,6 +129,7 @@ enum class Mutation : uint8_t {
     Upload,                  // the upload dependency
     TransferWait,            // the transfer queue's wait
     CompletionAsVisibility,  // a writer whose completion was seen is taken as visible
+    QueueMemory,             // the full dependency a recording begins with before it uses the queue's memory
 };
 const char* mutationName(Mutation);
 
@@ -180,6 +181,9 @@ struct DeviceOptions {
     //  - textures, whose access is by index, and samplers;
     //  - an exportable surface's plane past its end, where its memory has no gap.
     bool guard = false;
+    // Whether Device::need gives frames a share of the queue's memory (Budget, "The queue's memory"). None given: where it
+    // has been measured to pay, which is Vulkan. Never under poison or guard, whose memory is each slot's own.
+    std::optional<bool> queueMemory;
     // Acceleration structures and ray queries (Rays, below): asked for at open, since a device opened for them enables
     // more of its driver. DeviceFacts::rays says whether it has them; one that has not opens all the same, and refuses
     // by name what needs them. Not asked for, nothing of the device differs from one that has none.
@@ -941,6 +945,34 @@ struct SurfaceAnswer {
 // (a Device ticket's, on any root) is never served. A drop's credit calls the tickets of its own root as before;
 // the memory's return, which is what a wait on the device needs, comes only with the free. With a reclaim thread a
 // drop under such a wait is freed at once, with no idle wait.
+// The queue's memory. Scratch whose contents live inside one submission need not be each frame's own: the queue runs one
+// frame's work after another's, so they may use the same bytes in turn. Such slots are placed in a chunk the pool lends
+// to the queue: one of bytes and one of textures under each root, from its start in every recording, no two slots of one
+// graph in the same bytes.
+//  - Which slots: frame-local, neither carried nor kept, Scratch bytes or a texture (never a Structure, whose driver
+//    object stays with its place), used by the graph. A recording that has any there is submitted whole: every segment in
+//    one Device::submit, one after another, or that submit is refused by name. A graph whose segments go apart says so
+//    (PassGraph::pieces), and then only the slots that one segment uses are such.
+//  - What orders it: a recording that uses the queue's memory begins the first segment that does (in pieces, every
+//    segment that does) behind a full dependency on everything submitted before it, and there its textures' contents
+//    are dead. So two recordings may share the bytes in whatever order they were recorded, of one frame or of two.
+//  - Who holds it: a frame that reserved a share (Reservation::queueScratch, queueTextures), from its admission to its
+//    finish. A graph's slots of a kind go there when the share holds them all, else into the frame's own memory, where
+//    they count as any slot does (Frame::shortfall). So a recording never waits for the queue's memory.
+//  - How it is made: a share no larger than the chunk that stands joins it. A larger one takes a new chunk, of the pool's
+//    size class, in the commit of its own admission (Room, below), and that chunk stands from then on. The one it
+//    replaces stays with the frames that hold it. One is made at a time: an admission that asks for more than
+//    the chunk that stands while another makes one waits as at the pool's bound.
+//  - What it is charged: a chunk of the queue's is charged once to every budget with a frame under it that holds it (so
+//    once at the root, however many of its budgets do), beside what the frames reserved (Frame::queued,
+//    Device::queueCharge), and credited to each as the last holder under that one finishes. So a frame that holds nothing
+//    of its own can still be what a refused request waits for: ending the last frame that holds a chunk returns it.
+//  - When it goes: with its last holder it is an idle chunk of the pool, and what frees one frees it. The next share takes
+//    the same chunk again, unless it is more than twice what is asked.
+//  - A share may join a larger chunk than it asked for. Where that is what keeps the frame's own request from ever
+//    fitting, the answer is OwnEvent(LoansEnd). A frame admitted without loans (Reservation::noLoan) joins, or takes from
+//    the idle, a chunk of its own share's size class alone. Where a larger one stands it has no share, and what it asked
+//    for is reserved as its own memory, charged with the rest.
 // Room. One rule decides a frame pool's room, for a whole request (an admission's parts, or a placement's one chunk),
 // under the device's lock. With `held` the pool's physical bytes (every chunk lent to a frame, idle, taken by a call,
 // reserved for a make, or on its way to its free), `retiring` those whose free has started and L its root's limit: each
@@ -1108,8 +1140,8 @@ struct SurfaceAnswer {
 // to gate. Growths keep an order (below): the oldest first, none overtaking an older one on a chain they share.
 // This is what bounds depth in flight on a slow GPU: a frame that does not fit waits.
 //
-// Inside a frame, a recording's slots take the frame's memory, each its own: the layer never puts two slots of a graph
-// in the same memory (a transient texture counts nothing on apple_tile). When the recording is done its kept slots
+// Inside a frame, a recording's slots take the frame's memory or its share of the queue's, each its own: the layer never
+// puts two slots of a graph in the same memory (a transient texture counts nothing on apple_tile). When the recording is done its kept slots
 // stay with the frame, and the rest return to it. A graph that needs more than the frame holds, where its slots
 // place, is a growth (Frame::grow(graph)).
 //
@@ -1135,6 +1167,9 @@ constexpr size_t kFrameKinds = 4;
 
 struct Reservation {
     uint64_t scratch = 0, stream = 0, readback = 0, textures = 0;
+    // The frame's share of the queue's memory ("The queue's memory", above): what one graph of it places there, by kind.
+    // Beside the parts above, never among them.
+    uint64_t queueScratch = 0, queueTextures = 0;
     std::vector<std::shared_ptr<Surface>> surfaces;  // the surfaces the frame ends in
     // An admission that takes an exact idle chunk or fresh memory for each part, never a larger idle chunk lent (its
     // batch's shortfall keeps the same rule: Release, "Room"). For a replay after an unwind a sibling's refusal caused:
@@ -1170,6 +1205,9 @@ public:
     // the frame loop needs for what a job holds of the pool: the chunks themselves, where reserved() is what its budget
     // charged.
     virtual uint64_t held() const = 0;
+    // The bytes of the queue's chunks the frame holds a share of (whole chunks, as held() counts its own), beside held()
+    // and reserved(); 0 once it has finished.
+    virtual uint64_t queued() const = 0;
     // The CPU pointer of the frame's stream region under `key`, of at least `bytes`, before or after a graph names it.
     // A Stream slot binds to the region of its key in every graph of the frame, with no kept and no carried, and a
     // recording that names it holds it until its last submitted segment completes. A region no recording holds may move
@@ -2244,13 +2282,17 @@ public:
     // refusal then carries the new shortfall, and one more grow converges unless another return lands in the new
     // window.
     virtual uint64_t frameCharge(const Reservation& r) const = 0;
+    // The chunks of the queue's memory that admit(budget, r) makes for r's share where none stands that holds it: what it
+    // then charges beside frameCharge(r). A share that joins a chunk its budget is charged for already adds nothing.
+    virtual uint64_t queueCharge(const Reservation& r) const = 0;
     // What Frame::grow(key, bytes) charges the frame's budget when granted (at once, or when its wait is served).
     virtual uint64_t growCharge(uint64_t bytes) const = 0;
     // What stage(range) charges the resident budget for a copy of `bytes`, until the copy completes. The staging
     // memory's own size class is the pool's and no budget's.
     virtual uint64_t stagingCharge(uint64_t bytes) const = 0;
     // needOf for this device: a texture as the backend places it (its size and alignment there, which needOf, knowing
-    // no device, counts as the texture's bytes), never less than its bytes: need(g) >= needOf(g, class) part by part.
+    // no device, counts as the texture's bytes), never less than its bytes: need(g) >= needOf(g, class) part by part,
+    // a share of the queue's memory counted with its kind's part (needOf names none).
     // A multisampled texture the facts deny (msaaRefusal) is counted at its bytes without asking the driver, and that
     // figure is no promise it can be made: a recording that binds it is refused by name.
     virtual Reservation need(const PassGraph&) = 0;
@@ -2274,7 +2316,8 @@ public:
     // its refusal() names the rule; one still Recording is Refused, and a Submitted or Done one keeps its state. A Done
     // one's refusal is synchronous only: counted in errorCount() and the record (an incident naming the recording and no
     // serial) and named by refusal(), it reaches no onDone, which has been delivered (a Submitted one's reaches its onDone). A segment cannot be submitted out of order, already
-    // submitted, with a list not ended, reading a product or carried slot whose last writing segment has not been
+    // submitted, with a list not ended, apart from the rest of a recording that uses the queue's memory whole (Budget,
+    // "The queue's memory"), reading a product or carried slot whose last writing segment has not been
     // submitted (and will be: Synchronisation, above), writing a carried slot before an earlier graph's reader of what
     // it holds is submitted (Synchronisation, above), or writing a carried Readback slot before the onSegment hook of
     // the segment holding its last earlier write has returned: the CPU reads that slot there, between graphs. That
