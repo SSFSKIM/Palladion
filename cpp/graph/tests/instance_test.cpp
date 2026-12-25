@@ -7321,6 +7321,7 @@ TEST(Successive, APackOverAChainLearnsOneDemandPerAttemptAndEndsWithTheFramesByt
         EXPECT_TRUE(cur.instance) << cur.error;
         if (!cur.instance) break;
         const Instance& in = *cur.instance;
+        EXPECT_EQ(in.only, ctx.only.empty() ? std::nullopt : std::optional(ctx.only));
         EXPECT_EQ(in.units.size(), 1u) << in.print();
         EXPECT_EQ(in.units[0].graph.segments.size(), 1u) << "one verdict";
         EXPECT_EQ(in.units[0].judged.size(), 3u);
@@ -7349,7 +7350,10 @@ TEST(Successive, APackOverAChainLearnsOneDemandPerAttemptAndEndsWithTheFramesByt
           EXPECT_TRUE(model.misses.empty());
           return {attempts, std::move(model)};
         }
-        EXPECT_TRUE(model.stored.empty()) << "a unit that failed stores nothing";
+        for (const std::uint32_t q : {first, third, named}) {
+          const auto x = res.find(in.answers[q].key);
+          EXPECT_FALSE(x && x->state() == gpu::ProductState::Complete) << "a unit that failed stores nothing";
+        }
         made.push_back(retry(in, out, ctx));
       }
       run.release();

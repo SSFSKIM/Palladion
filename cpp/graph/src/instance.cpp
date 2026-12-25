@@ -1309,9 +1309,9 @@ class Build {
   }
 
   /// Whether the main walk can come to node `v`, whatever is answered: from the picture and every root but an ids root,
-  /// through the inputs. The rest of the plan is made for ids alone, by shadow productions. An instance for chosen products
-  /// starts from those too, and asks this of more nodes than it comes to: no harm, since a match is come to by its last
-  /// node alone, or by what is named or published in it, which rules it out.
+  /// through the inputs. The rest of the plan is made for ids alone, by shadow productions. The same of an
+  /// instance for chosen products, whose resolver is told what the frame's is told; a match that such an instance doesn't
+  /// come to is one that it comes to by what is named or published in it, if at all, and that rules the match out.
   bool comes_to(std::uint32_t v) {
     const Plan& P = *ctx_.plan;
     if (main_side_.empty()) {
@@ -1319,8 +1319,6 @@ class Build {
       std::vector<std::uint32_t> stack{P.picture};
       for (const Root& r : P.roots)
         if (r.kind != RootKind::Ids) stack.push_back(r.node);
-      if (I_.only)
-        for (std::uint32_t q : *I_.only) stack.push_back(P.products[q].node);
       while (!stack.empty()) {
         const std::uint32_t n = stack.back();
         stack.pop_back();
