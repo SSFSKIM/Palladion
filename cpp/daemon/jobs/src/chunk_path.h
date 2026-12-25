@@ -86,7 +86,7 @@ class ChunkPath {
   // may come after some files are whole.
   virtual ChunkCounts draw(const ChunkOrder&, ir::Diagnostics&) = 0;
   // The same of files that come meanwhile, by the hardware sink: the loop's alone. It makes none where none comes.
-  virtual ChunkCounts draw_planned(ChunkSupply&) { throw JobError("this renderer draws no video while it is planned"); }
+  virtual ChunkCounts draw_planned(ChunkSupply&, ir::Diagnostics&) { throw JobError("this renderer draws no video while it is planned"); }
 };
 
 struct ChunkPackage {

@@ -8,6 +8,7 @@ from palladion import expr as E
 from palladion.core import Group, Path, Scene, Tracker
 from palladion.core import nodes as N
 from palladion.core.tests.test_compiling import SQUARE, every_node_class, one_of
+from palladion.mobject.own_time import Word
 
 
 def same(a, b) -> bool:
@@ -47,6 +48,9 @@ def test_every_node_class_copies_its_state_without_sharing_a_container() -> None
             assert type(c) is cls and c is not n
             assert c.key is None and c.parent is None and c._clips == [] and len(c.children) == len(n.children)
             skip = {"key", "site", "parent", "children", "_clips"}
+            if cls is Word:  # goes on from what it was copied from
+                assert c.like is n and c.me is c
+                skip |= {"like", "me", "at"}
             for k, v in vars(n).items():
                 if k in skip:
                     continue
