@@ -252,6 +252,9 @@ function(pld_test name)
   add_executable(${name} ${A_SOURCES})
   target_compile_options(${name} PRIVATE -Wall -Wextra)
   target_link_libraries(${name} PRIVATE ${A_DEPS} GTest::gtest_main)
+  # Rust crates from their shared library in the build directory, found from where the test lies: a build directory can
+  # be copied whole, a test out of it cannot.
+  set_target_properties(${name} PROPERTIES PLD_SHARED_RUST ON BUILD_RPATH_USE_ORIGIN ON)
   if("gpu" IN_LIST A_LABELS)
     target_link_libraries(${name} PRIVATE pld_gpu_test_guard)
   endif()
@@ -326,12 +329,27 @@ function(pld_rust_staticlib name)
       VERBATIM)
     add_dependencies(${name}_rust_tests ${name}_cargo)
   endif()
-  add_library(${name} STATIC IMPORTED GLOBAL)
-  set_target_properties(${name} PROPERTIES
-    IMPORTED_LOCATION "${lib}"
-    INTERFACE_INCLUDE_DIRECTORIES "${A_INCLUDE}")
-  target_link_libraries(${name} INTERFACE ${A_NATIVE_LIBS})
-  add_dependencies(${name} ${name}_cargo)
+  add_library(${name}_static STATIC IMPORTED GLOBAL)
+  set_target_properties(${name}_static PROPERTIES IMPORTED_LOCATION "${lib}")
+  target_link_libraries(${name}_static INTERFACE ${A_NATIVE_LIBS})
+  add_dependencies(${name}_static ${name}_cargo)
+  # The same code as one shared library, exporting the C interface (pld_*) alone. A build has some sixty tests that
+  # link the crate, whose code is 75 MB in each when it is linked in: over a third of a build directory.
+  add_library(${name}_shared SHARED EXCLUDE_FROM_ALL "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/rust_shared.cpp")
+  set_target_properties(${name}_shared PROPERTIES LIBRARY_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/lib")
+  target_link_libraries(${name}_shared PRIVATE "$<LINK_LIBRARY:WHOLE_ARCHIVE,${name}_static>")
+  if(APPLE)
+    target_link_options(${name}_shared PRIVATE "LINKER:-exported_symbol,_pld_*" LINKER:-dead_strip)
+  else()
+    target_link_options(${name}_shared PRIVATE
+      "LINKER:--version-script=${CMAKE_CURRENT_FUNCTION_LIST_DIR}/rust_shared.map" LINKER:--gc-sections)
+    set_target_properties(${name}_shared PROPERTIES LINK_DEPENDS "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/rust_shared.map")
+  endif()
+  # What links ${name} gets the static library, so that a program is one file; a test (pld_test) gets the shared one.
+  add_library(${name} INTERFACE)
+  target_include_directories(${name} INTERFACE "${A_INCLUDE}")
+  target_link_libraries(${name} INTERFACE
+    "$<IF:$<BOOL:$<TARGET_PROPERTY:PLD_SHARED_RUST>>,${name}_shared,${name}_static>")
 endfunction()
 
 # The tests pld_rust_staticlib(... TESTS) built, as a ctest test: the stored test
