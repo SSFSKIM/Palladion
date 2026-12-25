@@ -290,7 +290,9 @@ struct UseTemplate {
 /// A chunk of e units of an axis of extent E is estimated in total at dispatches * fixed + unit * e + sum over counts of
 /// coefficient * min(total, e * per unit), times dispatches for a Count::per_dispatch count, the per-unit figure being
 /// the count's worst unit where its sizes count one (Count::worst) and otherwise its average times kCostMargin
-/// (saturating). So the whole pass (e = E) totals dispatches * fixed + unit * E + every count's total (a per-dispatch
+/// (saturating). Where a count has the totals of the aligned runs of its axis (Count::runs), chunks of `finest` times a
+/// power of two are tried too, and such a chunk is charged the greatest run of its length where that is less; the
+/// longer chunk of the two rules is taken. So the whole pass (e = E) totals dispatches * fixed + unit * E + every count's total (a per-dispatch
 /// one times dispatches), and a pass on no axis dispatches * fixed + the same counts; its single dispatch, which the
 /// bound holds, is the same with dispatches taken as 1. A dispatch whose extent the GPU writes is estimated at the maximum its argument writer clamps to: that maximum
 /// is the count its sizes give.
@@ -547,6 +549,13 @@ struct Count {
   /// where one dispatch is held to dispatch_ns, and Cost::dispatches times in totals, as the fixed term is. Default
   /// false: charged once everywhere. Like the rest of Sizes, in no key, hash or print.
   bool per_dispatch = false;
+  /// Where the units differ much, the greatest total of any aligned run of units: [k] of the runs of 2^(k + 1) times the
+  /// axis's `finest`, each of which begins at a multiple of its length, in the order that the chunks take. None: a chunk
+  /// is priced by `worst` alone, as if each of its units were that one. Past the last the total holds. They never fall as
+  /// the runs grow, and none is above the total (refused by name otherwise). RunTotals (run_totals.h) counts them. Read
+  /// on an axis of the pass's own (CutAxis) alone, and not of a count that each dispatch does again. Only a class that
+  /// holds a bound (SizeContext::dispatch_bound_ps) reads them, so elsewhere they aren't counted.
+  std::vector<std::uint64_t> runs = {};
   bool operator==(const Count&) const = default;
 };
 

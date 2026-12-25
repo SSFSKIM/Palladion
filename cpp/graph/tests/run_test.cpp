@@ -7,9 +7,11 @@
 #include <gtest/gtest.h>
 
 #include <algorithm>
+#include <bit>
 #include <cstring>
 #include <map>
 #include <memory>
+#include <numeric>
 #include <set>
 #include <string>
 #include <tuple>
@@ -17,6 +19,7 @@
 
 #include "neutral.h"
 #include "palladion/graph/key.h"
+#include "palladion/graph/run_totals.h"
 #include "support.h"
 
 namespace palladion::graph {
@@ -1830,6 +1833,191 @@ TEST(CutWrite, UnderTimeEachDispatchALifetimesFillGoesBeforeItsDispatchsOpeningS
         for (const SegmentOutcome& so : o) EXPECT_TRUE(so.submitted && so.outcome == gpu::Outcome::Completed);
       run.release();
     }
+  }
+}
+
+// ---- The aligned runs of a count (Count::runs) ---------------------------------------------------------------------
+
+/// What t.uneven's items hold: 1 us of work each a unit of `work`, and `depth`, the longest of which every dispatch waits
+/// for, 1 us a unit.
+struct Uneven {
+  std::vector<std::uint64_t> work, depth;
+  std::uint32_t finest = 1;
+  bool runs = true;
+  std::vector<std::uint64_t> instead = {};  // of the runs that `work` has
+};
+const Uneven*& uneven() {
+  static const Uneven* u = nullptr;
+  return u;
+}
+
+/// t.uneven: `in`; one pass along uneven()'s items, in up to 3 dispatches a chunk, and a combine. 1 us a dispatch.
+void register_uneven(Registry& r) {
+  NodeKind k = reaching("t.uneven");
+  k.params = {};
+  k.reach = nullptr;
+  r.add_kind(k);
+  Implementation i = impl("t.uneven", "t.uneven", "", {"t.rgba16", "", {}}, [](std::span<const NodeShape>, const PlanContext&) {
+    Fragment f;
+    f.slots = {bytes("partials")};
+    f.passes = {pass("items", gpu::PassKind::Compute, {use(SlotRef::input(0), R, kC), use(SlotRef::own(0), W, kC)}),
+                pass("combine", gpu::PassKind::Compute, {use(SlotRef::own(0), R, kC), use(SlotRef::output(), W, kC)})};
+    const Cost::Fs a_us = Cost::Fs::fs(1'000'000'000);
+    f.passes[0].cost = Cost{a_us, {}, {{"work", a_us}, {"depth", a_us}}};
+    f.passes[0].cost->dispatches = 3;
+    f.passes[0].cut = CutAxis{"items", uneven()->finest, 1};
+    f.passes[1].cost = Cost{a_us, {}, {}};
+    return f;
+  });
+  i.exec.record = capture();
+  i.exec.sizes = [](const SizeContext& c) {
+    const Uneven& u = *uneven();
+    const std::uint64_t longest = std::ranges::max(u.depth);
+    Sizes z;
+    z.counts = {{"items", u.work.size(), 1},
+                {"work", std::accumulate(u.work.begin(), u.work.end(), std::uint64_t(0)), std::ranges::max(u.work)},
+                {"depth", longest, longest, true}};
+    if (u.runs && c.dispatch_bound_ps) {
+      RunTotals<1> runs(u.finest);
+      for (std::uint64_t k = 0; k < u.work.size(); ++k)
+        if (u.work[k]) runs.add(k, {u.work[k]});
+      z.counts[1].runs = u.instead.empty() ? std::move(runs.take()[0]) : u.instead;
+    }
+    return z;
+  };
+  add(r, std::move(i));
+  line(r, "t.uneven", {"t.uneven"});
+}
+
+/// Items with little work, and with much a patch of them, or of an odd seed some apart.
+Uneven patchy(std::uint32_t items, std::uint32_t seed, std::uint32_t finest = 1) {
+  Uneven u;
+  u.finest = finest;
+  std::uint32_t x = seed * 2654435761u + 1;
+  for (std::uint32_t k = 0; k < items; ++k) {
+    x = x * 1664525u + 1013904223u;
+    const bool dense = seed % 2 ? k % 37 == seed : k * 32 / items == seed;
+    u.work.push_back((x >> 24) % (dense ? 40 : 3));
+    u.depth.push_back((x >> 16) % (dense ? 12 : 2));
+  }
+  return u;
+}
+
+TEST(AlignedRuns, TheTotalsAreTheGreatestOfTheirLength) {
+  for (const std::uint32_t finest : {1u, 3u, 8u})
+    for (const std::uint32_t items : {1u, 2u, 7u, 64u, 100u, 1000u, 1025u}) {
+      const Uneven u = patchy(items, items + finest);
+      RunTotals<2> runs(finest);
+      for (std::uint32_t k = 0; k < items; ++k)
+        if (u.work[k] || u.depth[k]) runs.add(k, {u.work[k], u.depth[k]});
+      const auto got = runs.take();
+      for (const auto& [list, values] : {std::pair{got[0], u.work}, {got[1], u.depth}}) {
+        const std::uint64_t total = std::accumulate(values.begin(), values.end(), std::uint64_t(0));
+        std::uint64_t length = 2 * finest;
+        for (std::size_t k = 0; k < 12; ++k, length *= 2) {
+          std::uint64_t most = 0;
+          for (std::uint64_t at = 0; at < items; at += length)
+            most = std::max(most, std::accumulate(values.begin() + at, values.begin() + std::min<std::uint64_t>(at + length, items), std::uint64_t(0)));
+          EXPECT_EQ(k < list.size() ? list[k] : total, most) << items << " items, finest " << finest << ", runs of " << length;
+        }
+      }
+    }
+  RunTotals<1> back;
+  back.add(4, {1}), back.add(5, {1});
+  EXPECT_THROW(back.add(3, {1}), std::logic_error);
+}
+
+// What every chunk holds is within its estimate, and no chunk is over the bound. A chunk begins at a multiple of its
+// length, which is the finest times a power of two where the runs chose it.
+TEST(AlignedRuns, UnevenWorkIsCutByWhatTheRunsHold) {
+  std::size_t with = 0, without = 0;
+  for (const DeviceClass cls : {DeviceClass::AppleTile, DeviceClass::VulkanCore}) {
+    Runs w(cls);
+    register_uneven(w.r);
+    for (const std::uint32_t finest : {1u, 3u, 8u})
+      for (const std::uint32_t items : {100u, 1000u, 1025u})
+        for (std::uint32_t seed = 0; seed < 8; ++seed) {
+          Uneven u = patchy(items, seed, finest);
+          uneven() = &u;
+          SCOPED_TRACE(std::to_string(items) + " items, finest " + std::to_string(finest) + ", seed " + std::to_string(seed));
+          std::size_t chunks[2];
+          for (const bool runs : {false, true}) {
+            u.runs = runs;
+            const auto m = make(w, chain(*w.snapshot(), {{"t.uneven", {}}}), {{"dispatch_ns", 400'000}});
+            ASSERT_TRUE(m->in.instance) << m->in.error;
+            const auto sites = sites_of(frame_unit(*m), "t.uneven", 0);
+            const PassCut& cut = m->instance().works[sites.at(0)->work].cuts[0];
+            chunks[runs] = sites.size();
+            EXPECT_EQ(m->instance().over_bound_chunks, 0u);
+            EXPECT_EQ(check_unit(frame_unit(*m), cls), "");
+            if (!runs) EXPECT_EQ(cut.aligned, 0u);
+            if (cut.aligned) {
+              EXPECT_EQ(cut.aligned, finest);
+              EXPECT_TRUE(std::has_single_bit(cut.most / finest)) << cut.most;
+              EXPECT_EQ(cut.most % finest, 0u);
+              // Twice the length would pass the bound, by one of its runs or for the whole.
+              EXPECT_GT(cut.single(2 * cut.most), us(400));
+            }
+            std::uint64_t next = 0;
+            for (const PassSite* s : sites) {
+              const Chunk& c = s->chunk;
+              EXPECT_EQ(c.begin, next);
+              EXPECT_EQ(c.begin % cut.most, 0u);
+              next = c.end;
+              std::uint64_t work = 0, deepest = 0;
+              for (std::uint64_t k = c.begin; k < c.end; ++k) work += u.work[k], deepest = std::max(deepest, u.depth[k]);
+              EXPECT_GE(cut.single(c.end - c.begin), us(1 + work + deepest));
+              EXPECT_LE(cut.single(c.end - c.begin), us(400));
+              EXPECT_EQ(s->estimate_ps, cut.at(c.end - c.begin));
+              EXPECT_GE(s->estimate_ps, us(3 * (1 + deepest) + work));
+              EXPECT_EQ(cut.charged(c.end - c.begin)[3], 3 * std::ranges::max(u.depth)) << "the depth is the longest of all";
+            }
+            EXPECT_EQ(next, items);
+          }
+          EXPECT_LE(chunks[1], chunks[0]);
+          without += chunks[0], with += chunks[1];
+        }
+  }
+  EXPECT_LT(2 * with, without);
+}
+
+// Even work is cut as it was: a chunk of the finest times a power of two is shorter than the bound allows.
+TEST(AlignedRuns, TheLongerChunkOfTheTwoRulesIsTaken) {
+  Runs w(DeviceClass::AppleTile);
+  register_uneven(w.r);
+  Uneven u{std::vector<std::uint64_t>(100, 10), std::vector<std::uint64_t>(100, 1)};
+  uneven() = &u;
+  const auto cut = [&](std::uint64_t bound_ns) {
+    const auto m = make(w, chain(*w.snapshot(), {{"t.uneven", {}}}), {{"dispatch_ns", bound_ns}});
+    return m->instance().works[sites_of(frame_unit(*m), "t.uneven", 0).at(0)->work].cuts[0];
+  };
+  EXPECT_EQ(cut(302'000).most, 30u);
+  EXPECT_EQ(cut(302'000).aligned, 0u);
+  EXPECT_EQ(cut(322'000).most, 32u);
+  EXPECT_EQ(cut(322'000).aligned, 1u);
+  // The last chunk of 4 is charged as a run of 4, one of 3 as the same.
+  EXPECT_EQ(cut(322'000).single(4), us(42));
+  EXPECT_EQ(cut(322'000).single(3), us(32)) << "three of the worst are less";
+  // One chunk is the whole pass, and no run is read.
+  EXPECT_EQ(cut(1'002'000).most, 100u);
+  EXPECT_EQ(cut(1'002'000).aligned, 0u);
+}
+
+TEST(AlignedRuns, RunsThatCannotBeTrueAreRefusedByName) {
+  Runs w(DeviceClass::AppleTile);
+  register_uneven(w.r);
+  Uneven u = patchy(100, 1);
+  uneven() = &u;
+  const std::uint64_t total = std::accumulate(u.work.begin(), u.work.end(), std::uint64_t(0));
+  const auto m = make(w, chain(*w.snapshot(), {{"t.uneven", {}}}), {{"dispatch_ns", 400'000}});
+  ASSERT_TRUE(m->in.instance);
+  for (const std::vector<std::uint64_t>& bad : {std::vector<std::uint64_t>{20, 19}, {20, total + 1}}) {
+    u.instead = bad;
+    const Instantiated in = instantiate(m->ctx);
+    EXPECT_FALSE(in.instance);
+    ASSERT_TRUE(in.refusal);
+    EXPECT_EQ(in.refusal->kind, Refusal::Kind::Defect);
+    EXPECT_NE(in.error.find("'work' has aligned runs"), std::string::npos) << in.error;
   }
 }
 
