@@ -113,7 +113,20 @@ A step that the loop leaves to the CPU by choice (few points) is not counted.
 
 ## The CPU executor
 
-On the Mac the CPU takes the coverage of every step, and it spends the same seconds on the hidden draws. The walk is written for both: `seen.h` knows nothing of the GPU. Once the passes use it, the CPU executor skips the same tiles.
+On the Mac the CPU takes the coverage of every step. This section said that it spends its seconds on the hidden draws, and that it should skip the walk's tiles. **Measured, it doesn't, so the walk isn't used there.** Its tiles have cut their lists by folding's rules since groups came, so a hidden draw costs it only its segments by tile and an entry in the lists. One frame of the limpet at 1080p, one thread of `palladion-eng6`, 1,084 ms:
+
+| Phase | ms | what a hidden draw costs there |
+|---|---|---|
+| segments by tile, of all draws | 72 | its share |
+| lists by tile | 17 | its share |
+| tiles: folding, keys, coverage | 922 | folding's pass over the entries, about 1 % |
+| packing | 36 | nothing |
+
+So all of it is under a tenth, and the walk itself would take a third to a half of that. At 4K it is 5 %.
+
+The time goes to edges that are in the record: 493,000 of them, a shape in a tile each, with 15 million pairs of edge and pixel row and 9.6 million sample masks. Of the touched pixels in tiles with groups only 6 % lie under an opaque draw at 1080p, because the outlines of a blend are less than a pixel apart; at 4K it is 43 %. A record that dropped a draw's pixels where an opaque one above holds them would save that much and no more, for the CPU and for P6 alike, and it would be another record.
+
+What was done is to make an edge cheaper (`c2/cpu-seen`): one tile's edge is divided once and stepped from row to row, an edge's side tests for the pixels of a row share their products, and windings are counted in binary, a word for a digit of all 64 samples. The bytes, ids and keys are the same. The limpet takes 20 % less at 1080p and 16 % less at 4K, `Anime_Girl` 7 %, and the 1080p frames of the reference videos 1–3 % (at 4K the busy host hid the difference). `pld-n5-cpu-times` measures it, with a digest of all that is written.
 
 ## Measured
 
@@ -140,7 +153,7 @@ One L4 with nobody beside it, the head `4a9dde6e49`, medians. "Boxes" is the for
 1. The line that says so. **Done**, #1026.
 2. `seen.h` and its test: 600 random group scenes against the records that the oracle folds. **Done.**
 3. The runs in P0–P5, `foldAny`, and the covers' estimated room. **Done.** Together they put the limpet on the card at 1080p and 4K; none does it alone.
-4. The CPU executor reads the walk.
+4. The CPU executor. **Done** another way: its time isn't in hidden draws (above).
 5. Estimated room for ordinary folding steps too: they also use a fraction of what is proven.
 6. Windows, when a drawing asks.
 
