@@ -23,3 +23,6 @@ add_dependencies(pld_loop_fused_shaders pld_motion_shaders)
 
 # The output kinds' GPU tests' fixture kernels: a picture written from stream data, and the frame-local planes read back.
 pld_gpu_shader_library(pld_loop_check_shaders NAMESPACE palladion::render::loop::check NO_CONTRACT SOURCES check.slang)
+
+# A record that the frames beside a frame read, and its reader, for the test of that (cpp/render/source/tests/neighbours_test.cpp).
+pld_gpu_shader_library(pld_loop_neighbours_check_shaders NAMESPACE palladion::render::loop::check NO_CONTRACT SOURCES neighbours_check.slang)

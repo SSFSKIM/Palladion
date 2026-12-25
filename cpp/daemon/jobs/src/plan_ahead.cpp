@@ -59,19 +59,24 @@ PlanAhead::PlanAhead(With with)
     Progress at;
     at.of = p;
     const auto part = std::uint32_t(parts_.size());
-    const auto shows = [&](std::uint32_t package, std::int64_t frame) {
+    // These frames, and those they may be made from.
+    const auto shows = [&](std::uint32_t package, std::int64_t from, std::int64_t count) {
+      const std::int64_t reach = with_.blur.beside ? graph::kRecordOffsets.back() : 0;
+      const std::int64_t first = std::max<std::int64_t>(0, from - reach);
+      const std::int64_t end = std::min(with_.packages[package].facts.frames, from + count + reach);
       if (!stretches_.empty())
-        if (Stretch& s = stretches_.back(); s.part == part && s.package == package && frame == s.first + s.count) return void(++s.count);
-      stretches_.push_back({part, package, frame, 1});
+        if (Stretch& s = stretches_.back(); s.part == part && s.package == package && first >= s.first && first <= s.first + s.count)
+          return void(s.count = std::max(s.count, end - s.first));
+      stretches_.push_back({part, package, first, end - first});
     };
     if (p.mixed.empty()) {
       for (const std::int64_t b : with_.packages[p.package].facts.beats) at.beats.push_back(b - p.first);
-      stretches_.push_back({part, p.package, p.first, p.count});
+      shows(p.package, p.first, p.count);
     } else {
       at.mixed.resize(p.mixed.size());
-      for (const W::MixedFrame& m : p.mixed) shows(m.package(), m.frame());
+      for (const W::MixedFrame& m : p.mixed) shows(m.package(), m.frame(), 1);
       for (const W::MixedFrame& m : p.mixed)
-        if (m.over() == W::Over::Picture) shows(m.over_package(), m.over_frame());
+        if (m.over() == W::Over::Picture) shows(m.over_package(), m.over_frame(), 1);
     }
     parts_.push_back(std::move(at));
   }
@@ -226,10 +231,13 @@ bool PlanAhead::describe(const Block& b, std::unique_ptr<Describing>& at, Failur
     plan = plans_[b.package].get();
   }
   f.part = b.part, f.package = b.package;
-  std::optional<ir::Hash> last;  // of the frame before, if this block has it
+  // Of a frame that is only read, no description is kept. (A passage may keep some, three to each side: they go with the plan.)
+  const auto& shown = with_.parts[b.part];
+  const auto drawn = [&](std::int64_t frame) { return !shown.mixed.empty() || (frame >= shown.first && frame < shown.first + shown.count); };
+  std::optional<Shown> last;  // of the frame before, if this block has it
   for (std::int64_t frame = b.first; frame < b.first + b.count && !stop_; ++frame) {
-    if (plan->known(std::size_t(frame))) {
-      last = plan->keys()[std::size_t(frame)];
+    if (plan->told(std::size_t(frame))) {
+      last = plan->shown(std::size_t(frame));
       continue;
     }
     while (with_.give_way && with_.give_way() && !stop_) std::this_thread::sleep_for(1ms);
@@ -248,15 +256,15 @@ bool PlanAhead::describe(const Block& b, std::unique_ptr<Describing>& at, Failur
       f.order = b.order + std::uint64_t(frame - b.first);
       return false;
     }
-    const ir::Hash key = shown_by(*at->scene, *description).key;
-    if (b.keep && key != last) {
+    const Shown now = shown_by(*at->scene, *description, with_.blur);
+    if (b.keep && !(last && last->key == now.key) && drawn(frame)) {
       const std::size_t bytes = bytes_of(*description);
       std::lock_guard l(kept_m_);
       if (kept_.try_emplace({b.package, frame}, Kept{description, bytes}).second) kept_bytes_ += bytes;
     }
     // Last: from here on the frame may be settled, and its description asked for.
-    plan->tell(std::size_t(frame), key, description->loose);
-    last = key;
+    plan->tell(std::size_t(frame), now, description->loose);
+    last = now;
   }
   return true;
 }

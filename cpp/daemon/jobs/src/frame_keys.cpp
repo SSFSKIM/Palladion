@@ -96,22 +96,42 @@ eval::LooseCurves PlannedFrames::loose() const {
   return loose_;
 }
 
-void PlannedFrames::tell_as_before(std::size_t frame, const ir::Hash& key) {
+void PlannedFrames::tell_as_before(std::size_t frame, const Shown& before) {
   {
     std::lock_guard l(m_);
     if (!loose_.empty()) loose_.add_as(std::int64_t(frame), std::int64_t(frame) - 1);
   }
-  tell(frame, key);
+  tell(frame, before);
 }
 
-void PlannedFrames::tell(std::size_t frame, const ir::Hash& key, std::span<const eval::IncompleteDraw> loose) {
+void PlannedFrames::tell(std::size_t frame, const Shown& shown, std::span<const eval::IncompleteDraw> loose) {
   if (!loose.empty()) {
     std::lock_guard l(m_);
     for (const eval::IncompleteDraw& x : loose) loose_.add(std::int64_t(frame), x.node, x.loose);
   }
   std::uint8_t was = kUnknown;
+  if (!told_[frame].compare_exchange_strong(was, kTelling)) return;
+  shown_[frame] = shown;
+  told_[frame].store(kKnown);
+  // Of two threads that tell the last two of what a third frame reads, at least one sees both.
+  name(frame);
+  for (const std::int32_t o : graph::kRecordOffsets)
+    if (const std::int64_t reader = std::int64_t(frame) - o; reader >= 0 && reader < std::int64_t(keys_.size())) name(std::size_t(reader));
+}
+
+void PlannedFrames::name(std::size_t frame) {
+  if (!told(frame)) return;
+  Near near{};
+  if (shown_[frame].beside)
+    for (std::size_t k = 0; k < near.size(); ++k) {
+      const std::int64_t at = std::int64_t(frame) + graph::kRecordOffsets[k];
+      if (at < 0 || at >= std::int64_t(keys_.size())) continue;
+      if (!told(std::size_t(at))) return;
+      near[k] = &shown_[std::size_t(at)];
+    }
+  std::uint8_t was = kUnknown;
   if (!state_[frame].compare_exchange_strong(was, kTelling)) return;
-  keys_[frame] = key;
+  keys_[frame] = named(shown_[frame], near);
   state_[frame].store(kKnown, std::memory_order_release);
   known_.fetch_add(1, std::memory_order_acq_rel);
 }
@@ -128,7 +148,17 @@ std::string scene_name(const std::filesystem::path& package) {
   return package.string();
 }
 
-Shown shown_by(const scene::OpenedScene& scene, const scene::FrameDescription& d) {
+ir::Hash named(const Shown& own, const Near& near) {
+  if (!own.beside) return own.key;
+  constexpr std::string_view kDomain = "palladion.beside.v1";
+  std::vector<std::uint8_t> all(kDomain.begin(), kDomain.end());
+  const auto add = [&](const ir::Hash& h) { all.insert(all.end(), h.bytes.begin(), h.bytes.end()); };
+  add(own.key);
+  for (const Shown* n : near) add(n && n->beside ? n->key : own.key);
+  return ir::blake3(all);
+}
+
+Shown shown_by(const scene::OpenedScene& scene, const scene::FrameDescription& d, const render::source::Blur& blur) {
   ir::Hash key = scene::sections_digest(d);
   // What the engine that built the package wrote round its shaders (package.fbs, ShaderBuild): the picture does not say it.
   if (!d.effects.empty() || (d.scene3 && std::ranges::any_of(d.scene3->runs, [](const auto& p) { return p.run->shaded; }))) {
@@ -137,13 +167,13 @@ Shown shown_by(const scene::OpenedScene& scene, const scene::FrameDescription& d
     both.insert(both.end(), generator->begin(), generator->end());
     key = ir::blake3(both);
   }
-  return {key, render::source::has_3d(d)};
+  return {key, render::source::has_3d(d), render::source::reads_beside(d, blur)};
 }
 
 // Shared out among threads in blocks, since a shot's frames cost many times another's; a worker describes a frame by what
 // changed since its last one, so a block's first frame costs the most: about four blocks for each thread, and none under 8
 // frames. A sheet's lie far apart: each is a block of its own.
-std::optional<std::vector<Shown>> describe_frames(const std::shared_ptr<const scene::OpenedScene>& scene,
+static std::optional<std::vector<Shown>> describe_each(const std::shared_ptr<const scene::OpenedScene>& scene,
                                                   std::span<const std::int64_t> frames, const render::source::Blur& blur,
                                                   ir::Diagnostics& d, eval::LooseCurves& loose) {
   const std::size_t threads = std::max(1u, std::thread::hardware_concurrency());
@@ -167,7 +197,7 @@ std::optional<std::vector<Shown>> describe_frames(const std::shared_ptr<const sc
             out[i] = out[i - 1];
             drawn[t].add_as(frames[i], frames[i - 1]);
           } else if (const auto description = worker.describe(frames[i], blur, said[t])) {
-            out[i] = shown_by(*scene, *description);
+            out[i] = shown_by(*scene, *description, blur);
             add_loose(*description, frames[i], drawn[t]);
           } else {
             failed = true;
@@ -192,6 +222,34 @@ std::optional<std::vector<Shown>> describe_frames(const std::shared_ptr<const sc
     for (const ir::Diagnostic& i : x.items())
       if (i.severity() == ir::Severity::Error) d.add(*i.code, {}) = i;
   return std::nullopt;
+}
+
+std::optional<std::vector<Shown>> describe_frames(const std::shared_ptr<const scene::OpenedScene>& scene,
+                                                  std::span<const std::int64_t> frames, const render::source::Blur& blur,
+                                                  ir::Diagnostics& d, eval::LooseCurves& loose) {
+  auto out = describe_each(scene, frames, blur, d, loose);
+  if (!out || std::ranges::none_of(*out, &Shown::beside)) return out;
+  std::map<std::int64_t, Shown> shown;
+  for (std::size_t i = 0; i < frames.size(); ++i) shown.emplace(frames[i], (*out)[i]);
+  const auto inside = [&](std::int64_t frame) { return frame >= 0 && frame < scene->duration(); };
+  std::set<std::int64_t> read;
+  for (std::size_t i = 0; i < frames.size(); ++i)
+    for (const std::int32_t o : graph::kRecordOffsets)
+      if ((*out)[i].beside && inside(frames[i] + o) && !shown.contains(frames[i] + o)) read.insert(frames[i] + o);
+  if (!read.empty()) {
+    const std::vector<std::int64_t> more(read.begin(), read.end());
+    eval::LooseCurves theirs;  // of frames that nobody asked for
+    const auto there = describe_each(scene, more, blur, d, theirs);
+    if (!there) return std::nullopt;
+    for (std::size_t i = 0; i < more.size(); ++i) shown.emplace(more[i], (*there)[i]);
+  }
+  for (std::size_t i = 0; i < frames.size(); ++i) {
+    Near near{};
+    for (std::size_t k = 0; k < near.size(); ++k)
+      if ((*out)[i].beside && inside(frames[i] + graph::kRecordOffsets[k])) near[k] = &shown.at(frames[i] + graph::kRecordOffsets[k]);
+    (*out)[i].key = named(shown.at(frames[i]), near);
+  }
+  return out;
 }
 
 void add_loose(const scene::FrameDescription& description, std::int64_t frame, eval::LooseCurves& to) {
@@ -271,12 +329,12 @@ PackagePlan plan_of(const ir::Hash& package, const Opener& open, const render::s
   if (plan->whole()) return plan;
   std::vector<std::int64_t> frames;
   for (std::size_t i = 0; i < plan->keys().size(); ++i)
-    if (!plan->known(i)) frames.push_back(std::int64_t(i));
+    if (!plan->told(i)) frames.push_back(std::int64_t(i));
   eval::LooseCurves loose;
-  const std::optional<std::vector<Shown>> shown = describe_frames(open(), frames, blur, d, loose);
+  const std::optional<std::vector<Shown>> shown = describe_each(open(), frames, blur, d, loose);
   if (!shown) return nullptr;
   plan->add(loose);
-  for (std::size_t i = 0; i < frames.size(); ++i) plan->tell(std::size_t(frames[i]), (*shown)[i].key);
+  for (std::size_t i = 0; i < frames.size(); ++i) plan->tell(std::size_t(frames[i]), (*shown)[i]);
   while (!plan->whole()) std::this_thread::yield();  // another request's thread is writing the same key
   return plan;
 }

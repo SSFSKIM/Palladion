@@ -306,6 +306,7 @@ BuildResult build_today(const scene::FrameDescription& d, const RegistrySnapshot
     overlay_in.push_back(d.overlay.empty() ? Input::absent() : at(ov, k));
   }
   if (overlay_in.empty()) overlay_in.push_back(Input::absent());
+  const std::vector<Input> seen = roots.over ? view_in : std::vector<Input>{};
   const Value look = Value::u32(std::uint32_t(view.look));
   NodeRef comp;
   if (!d.world.empty()) {
@@ -380,6 +381,7 @@ BuildResult build_today(const scene::FrameDescription& d, const RegistrySnapshot
   NodeRef shown = comp;
   for (const auto& e : d.effects)
     shown = b.add(e->point == schema::ShaderPoint::FrameFilter ? kPackageFilter : kPackageEffect, params(*e), {{Input::of(shown)}, made(*e)});
+  if (roots.over) shown = roots.over(b, d, seen, shown);
   b.picture(shown);
   add_roots(b, shown, roots, comp);
   return b.build();
