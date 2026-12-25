@@ -528,7 +528,7 @@ JobReply film_encode_job(const JobRequest& q, const W::ChunkEncodeRequest& r) {
   const auto dv = fbb.CreateVector(done);
   const auto pv = fbb.CreateVector(plans);
   const auto se = fbb.CreateString(shelf.store_error);
-  const auto pw = fbb.CreateString(counts.on_processor.why);
+  const auto pw = fbb.CreateString(counts.processor_why);
   return short_reply(true, [&](auto& b) {
     b.add_done(dv);
     b.add_parts(pv);
@@ -542,8 +542,8 @@ JobReply film_encode_job(const JobRequest& q, const W::ChunkEncodeRequest& r) {
     b.add_typeset_calls(typeset_calls_on_this_thread() - calls);
     b.add_backend_errors(path.errors());
     b.add_store_error(se);
-    b.add_processor_frames(counts.on_processor.frames);
-    b.add_processor_draws(counts.on_processor.draws);
+    b.add_processor_frames(counts.processor_frames);
+    b.add_processor_draws(counts.processor_draws);
     b.add_processor_why(pw);
   });
 }
@@ -704,7 +704,7 @@ JobReply chunk_encode_job(const JobRequest& q) {
   const auto dv = fbb.CreateVector(done);
   const auto oc = outcome(fbb, true, d);
   const auto se = fbb.CreateString(shelf.store_error);
-  const auto pw = fbb.CreateString(counts.on_processor.why);
+  const auto pw = fbb.CreateString(counts.processor_why);
   W::ChunkEncodeReplyBuilder b(fbb);
   b.add_outcome(oc);
   b.add_done(dv);
@@ -720,8 +720,8 @@ JobReply chunk_encode_job(const JobRequest& q) {
   b.add_typeset_calls(typeset_calls_on_this_thread() - calls);
   b.add_backend_errors(path->errors());
   b.add_store_error(se);
-  b.add_processor_frames(counts.on_processor.frames);
-  b.add_processor_draws(counts.on_processor.draws);
+  b.add_processor_frames(counts.processor_frames);
+  b.add_processor_draws(counts.processor_draws);
   b.add_processor_why(pw);
   b.add_job_seconds(seconds_since(start));
   return reply_of(fbb, b.Finish());

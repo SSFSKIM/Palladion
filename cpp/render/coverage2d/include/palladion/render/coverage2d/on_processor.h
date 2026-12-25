@@ -2,7 +2,6 @@
 // picture, many times slower, and nothing else tells it. Not those that a member leaves to the CPU by choice (LightSteps),
 // nor where the device has no front passes: there they are never asked, so nothing was refused.
 #pragma once
-#include <algorithm>
 #include <atomic>
 #include <cstdint>
 #include <memory>

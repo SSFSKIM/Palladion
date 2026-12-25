@@ -17,6 +17,7 @@
 #include "palladion/media/loop_sinks.h"
 #include "palladion/media/sink.h"
 #include "palladion/render/frame/view_transform.h"
+#include "palladion/render/coverage2d/on_processor.h"
 #include "palladion/render/loop/outputs.h"
 #include "palladion/render/source/film.h"
 
@@ -189,7 +190,7 @@ class LoopChunks final : public ChunkPath {
     for (bool again = false;; again = true) try {
         drawn(out);
         g_.last_video = std::chrono::steady_clock::now().time_since_epoch();
-        out.on_processor = refused_->take();
+        tell_refused(out);
         return out;
       } catch (const LoopRefusal& e) {
         ended();
@@ -204,13 +205,18 @@ class LoopChunks final : public ChunkPath {
         std::fprintf(stderr, "palladiond: the frame loop tries again without what earlier jobs left: %s\n", e.what());
         if (out.frames) {  // as if it made room: the next request asks for the rest
           g_.last_video = std::chrono::steady_clock::now().time_since_epoch();
-          out.on_processor = refused_->take();
+          tell_refused(out);
           return out;
         }
       } catch (const std::runtime_error& e) {
         ended();
         by_.refuse(e);
       }
+  }
+
+  void tell_refused(ChunkCounts& out) const {
+    auto [frames, draws, why] = refused_->take();
+    out.processor_frames = frames, out.processor_draws = draws, out.processor_why = std::move(why);
   }
 
   // After a draw that did not end well.
@@ -592,6 +598,8 @@ class LoopChunks final : public ChunkPath {
   LoopGpu& g_;
   const std::shared_ptr<LastScene> scenes_ = std::make_shared<LastScene>();
   ChunkMaker m_;
+  // What its frames had the processor draw, since it was last told.
+  const std::shared_ptr<render::coverage2d::ProcessorTally> refused_ = std::make_shared<render::coverage2d::ProcessorTally>();
 };
 
 }  // namespace
