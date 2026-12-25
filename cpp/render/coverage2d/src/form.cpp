@@ -5,6 +5,7 @@
 #include <stdexcept>
 
 #include "form.h"
+#include "palladion/eval/scene.h"
 #include "palladion/render/coverage2d/maps.h"
 #include "palladion/render/coverage2d/image.h"
 #include "palladion/render/coverage2d/soft.h"
@@ -134,7 +135,7 @@ Paint paint_form(const scene::Draw2& d, const Affine2d& px, int width, int heigh
     return nothing();
   };
   double far = 0;  // the longest way to a stroke's middle, in pixels
-  const double stroke_share = f.stroke_share + f.torn * (1 - f.stroke_share);
+  const double stroke_share = eval::EvaluatedPaint::share_of_way(f.stroke_share, f.torn);
   if (!f.strokes.is_zero() && f.stroke_reach > 0) {
     if (!store.images().extent({f.strokes, f.strokes_u, f.strokes_v}, resources).opaque) throw std::invalid_argument("coverage2d: strokes' numbers in an image with alpha");
     if (auto of = place_image({f.strokes, f.strokes_u, f.strokes_v, f.torn > 0}, false, after(net ? net->frame : px, f.strokes_place), resources, store.images())) {

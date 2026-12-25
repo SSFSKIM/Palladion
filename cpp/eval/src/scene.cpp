@@ -2959,7 +2959,7 @@ double stretch(const std::array<double, 6>& m) {
 bool comes_near(const NodePrep::PaintPrep& use, const EvaluatedPaint::FormCaster& c, const std::array<double, 4>& box) {
   const EvaluatedPaint::Form& f = use.lit;
   if (!(f.shadow_reach > 0)) return true;
-  const double across = stretch(use.place), own = across * stretch(c.place), far = (f.shadow_reach * (1 + f.shadow_spread) + f.shadow_softness) * across + f.stroke_reach * f.stroke_share;
+  const double across = stretch(use.place), own = across * stretch(c.place), far = (f.shadow_reach * (1 + f.shadow_spread) + f.shadow_softness) * across + f.stroke_reach * EvaluatedPaint::share_of_way(f.stroke_share, f.torn);
   const std::vector<double>& marks = c.marks->points;
   return std::ranges::any_of(*c.pieces, [&](const EvaluatedPaint::FormPiece& q) {
     if (q.shape != S::FormShape::Capsule || !q.there(marks)) return false;

@@ -135,12 +135,12 @@ uint imageFarthest(float3 each[16], float counts[16], float2 from) {
     return best;
 }
 TwoStrokes imageTwo(uint4* place, int2 pixel) {
-    const uint4 finer = place[0], from = place[IMAGE_FROM / 4], end = place[IMAGE_END / 4];
+    const uint4 finer = place[0], from = place[IMAGE_FROM / 4], end = place[IMAGE_END / 4], step = place[IMAGE_STEP / 4];
     const int4 turn = int4(place[IMAGE_TURN / 4]);
     const uint flags = finer[IMAGE_FLAGS], bits = IMAGE_BITS(flags);
-    const int64_t half_ = int64_t(1) << (bits - 1u);
-    const int64_t2 at = int64_t2(((int64_t(turn.x) * int64_t(pixel.x) + int64_t(turn.z) * int64_t(pixel.y)) >> 8) + word64(from.xy),
-                                 ((int64_t(turn.y) * int64_t(pixel.x) + int64_t(turn.w) * int64_t(pixel.y)) >> 8) + word64(from.zw));
+    const int64_t half_ = int64_t(1) << (bits - 1u), on = int64_t(place[IMAGE_READS / 4][IMAGE_READS % 4] >> 1);  // to the middle one of its reads
+    const int64_t2 at = int64_t2((((int64_t(turn.x) * int64_t(pixel.x) + int64_t(turn.z) * int64_t(pixel.y)) >> 8) + word64(from.xy)) + on * int64_t(int(step.x)),
+                                 (((int64_t(turn.y) * int64_t(pixel.x) + int64_t(turn.w) * int64_t(pixel.y)) >> 8) + word64(from.zw)) + on * int64_t(int(step.y)));
     const int64_t2 far_ = int64_t2(word64(end.xy), word64(end.zw));
     const int64_t x = clamp(imageWrapped(at.x, far_.x, IMAGE_WRAP_U(flags)), -half_, far_.x + half_) - half_;
     const int64_t y = clamp(imageWrapped(at.y, far_.y, IMAGE_WRAP_V(flags)), -half_, far_.y + half_) - half_;
