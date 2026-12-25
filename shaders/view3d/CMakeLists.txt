@@ -29,7 +29,7 @@ list(APPEND _modules "${_gen}/find_surfaces.slang" "${_gen}/sort_cards.slang" "$
 foreach(name opaque build card_build resolve card card_map depth list scene geometry abuf)
   list(APPEND _sources "${_old}/tier1_${name}.slang")
 endforeach()
-list(APPEND _sources "${_old}/half16.slang" "${_old}/../common/palladion/msaa.slang" "${_old}/../common/palladion/tile_list.slang" "${_old}/../common/palladion/mirrored.slang" "${_old}/../common/palladion/light_colour.slang")
+list(APPEND _sources "${_old}/half16.slang" "${_old}/../common/palladion/msaa.slang" "${_old}/../common/palladion/tile_list.slang" "${_old}/../common/palladion/mirrored.slang" "${_old}/../common/palladion/light_colour.slang" "${_old}/../common/palladion/looks.slang")
 # Contraction off: a form that reads the raster in this module's place (view3d/raster_outputs.h) gives the same bits.
 set(_exact "${_gen}/view_opaque_resolve.slang" "${_gen}/view_opaque_shade.slang" "${_gen}/view_shade.slang"
            "${_gen}/view_opaque_shade_images.slang" "${_gen}/view_shade_images.slang"
@@ -38,7 +38,7 @@ set(_poison "${_gen}/view_poison.slang")
 set(_poison_shade "${_gen}/view_poison_shade.slang")
 # What the kernels of pld_view3d_fused_shaders include: named, or a build that changes it compiles them only the next time.
 set(_shared "")
-foreach(name palladion/mirrored palladion/light_colour scene_types shade shading half16 surfaces surface_place formula_table formula_place moved_place lit lamps_of arriving lit_through corners shares images surface_image turning places painted_points)
+foreach(name palladion/mirrored palladion/light_colour palladion/looks scene_types shade shading half16 surfaces surface_place formula_table formula_place moved_place lit lamps_of arriving lit_through corners shares images surface_image turning places painted_points)
   list(APPEND _shared "${_gen}/${name}.slang")
 endforeach()
 # What moves hits onto formulas (cpp/render/view3d/src/formula_hits.h).
