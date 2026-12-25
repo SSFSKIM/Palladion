@@ -113,7 +113,7 @@ table RenderRequest {
   out: string;         // a directory
   frames: [long];      // empty: every frame
   reuse: bool = true;  // a run of equal frame keys is rendered once (false renders every frame)
-  entity: bool;        // also read back the entity-id buffer (FD5) to <frame>.entity
+  entity: bool;        // also read back the entity-id buffer (FD5) to <frame>.entity: a blurred frame's first step's
   package_hash: string;
   cache: bool = true;  // the frame cache (above); with `reuse`, a frame key seen earlier in the
                        // request is rendered once and its later frames are links to that file
@@ -274,7 +274,7 @@ table BlobsReply {
   blobs: [BlobInfo];
 }
 
-// pick: the entity-id query (C1 FD5). Renders `frame` under `settings` with the entity buffer
+// pick: the entity-id query (C1 FD5). Renders the opening of `frame` under `settings`, whatever their blur, with the entity buffer
 // and maps each point (an output pixel: x right, y down from the top-left) to what drew it
 // there: its entity, node, NodeId, type, key, sub-element and source line. Entity 0 is the
 // background: nothing drawn (node -1). Replay::Yes: it writes nothing.
@@ -285,6 +285,7 @@ table PickRequest {
   frame: long;
   points: [uint];   // x, y pairs
   package_hash: string;
+  renderer: string;  // as FrameRequest's: whose frame it is
 }
 table Picked {
   x: uint;
@@ -305,6 +306,7 @@ table PickReply {
   picked: [Picked];
   typeset_calls: ulong;
   backend_errors: uint;
+  renderer: string;  // "loop" or "present"
 }
 
 // encode: frames of a built package (every frame when `frames` is empty) to a video file at

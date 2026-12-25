@@ -624,6 +624,7 @@ Painter frames_painter(const JobRequest& q, const char* job, const flatbuffers::
 }
 
 bool mixes(const W::FrameRequest& r) { return r.mixed() != nullptr; }
+bool mixes(const W::PickRequest&) { return false; }
 bool mixes(const W::SheetPart& p) { return p.mixed() && p.mixed()->size(); }
 bool mixes(const W::SheetRequest& r) {
   return r.parts() && std::ranges::any_of(*r.parts(), [](const W::SheetPart* p) { return mixes(*p); });
@@ -679,6 +680,7 @@ std::string only_the_loops(const JobRequest& q, const flatbuffers::String* path,
   return facts ? facts->loop_only : "";
 }
 std::string only_the_loops(const JobRequest& q, const W::FrameRequest& r) { return only_the_loops(q, r.package(), r.package_hash()); }
+std::string only_the_loops(const JobRequest& q, const W::PickRequest& r) { return only_the_loops(q, r.package(), r.package_hash()); }
 std::string only_the_loops(const JobRequest& q, const W::SheetRequest& r) {
   if (!r.parts()) return only_the_loops(q, r.package(), r.package_hash());
   for (const W::SheetPart* p : *r.parts())
@@ -831,7 +833,7 @@ JobReply render_job(const JobRequest& q) {
     return reply_of(fbb, b.Finish());
   }
   require_frames(*pkg, "render");
-  const Painter by = r.entity() ? daemons_own() : frames_painter(q, "render", r.renderer(), *pkg);
+  const Painter by = frames_painter(q, "render", r.renderer(), *pkg);
   const fs::path out = resolve(q, r.out(), "output directory");
   require_drawable(r.settings(), *pkg, by == Painter::Loop);
   const std::unique_ptr<PicturePath> path = pictures(by, {.q = q, .job = "render", .package = *pkg, .settings = r.settings(), .entity = r.entity(),
@@ -898,12 +900,14 @@ JobReply render_job(const JobRequest& q) {
   // Where it fails, no manifest names the files written.
   const dl::RenderStats stats =
       path->draw(frames, {.reuse = r.reuse(), .repeat = true, .cache = r.cache(), .many = true}, deliver, d);
+  tell_shadows(q, known_facts(*pkg), by == Painter::Loop, d);
+  // What the scene has and these frames don't show: a host that draws it makes other ones.
+  const bool undrawn = std::ranges::any_of(d.items(), [](const ir::Diagnostic& i) { return i.code->code == std::string_view("LAMP_SHADOWS_NOT_DRAWN"); });
   write(out / "frames.json", "{\n  \"format\": \"palladion.raw-frames/0\",\n  \"layout\": \"rgba8\",\n  \"width\": " +
                                  std::to_string(maker.width) + ",\n  \"height\": " + std::to_string(maker.height) +
                                  ",\n  \"preset_key\": \"" + maker.preset_key.hex() + "\",\n  \"render_epoch\": \"" +
-                                 maker.render_epoch.hex() + "\",\n  \"device\": " + json_escape(maker.device) +
-                                 ",\n  \"frames\": [\n" + manifest + "\n  ]\n}\n");
-  tell_shadows(q, known_facts(*pkg), by == Painter::Loop, d);
+                                 maker.render_epoch.hex() + "\",\n  \"renderer\": \"" + name(by) + "\",\n  \"device\": " + json_escape(maker.device) +
+                                 (undrawn ? ",\n  \"undrawn\": [\"LAMP_SHADOWS_NOT_DRAWN\"]" : "") + ",\n  \"frames\": [\n" + manifest + "\n  ]\n}\n");
   const auto oc = outcome(fbb, true, d);
   const auto ep = fbb.CreateString(maker.render_epoch.hex());
   const auto pk = fbb.CreateString(maker.preset_key.hex());
@@ -1560,7 +1564,7 @@ JobReply dump_job(const JobRequest& q) {
 
 // ------------------------------------------------------------------ pick
 
-JobReply pick_job(const JobRequest& q) {
+JobReply pick_job(const JobRequest& q, std::optional<Painter> asked_for, bool) {
   const W::PickRequest& r = request<W::PickRequest>(q);
   const std::uint64_t calls = typeset_calls_on_this_thread();
   ir::Diagnostics d;
@@ -1577,14 +1581,12 @@ JobReply pick_job(const JobRequest& q) {
     throw JobError("frame " + std::to_string(r.frame()) + " is not a frame of the package (0 to " +
                    std::to_string(pkg->frame_count() - 1) + ")");
   if (!r.points() || r.points()->size() % 2) throw JobError("pick takes points as x, y pairs");
-  require_drawable(r.settings(), *pkg);
-  Gpu& g = gpu();
-  const std::lock_guard alone(g.use);
-  const std::uint32_t errors = backend_errors(g);
+  const Painter by = asked_for.value_or(usual_painter(q, *pkg, r.settings()));
+  require_drawable(r.settings(), *pkg, by == Painter::Loop);
   // Whatever blur is asked for: what drew a pixel is of one instant, the frame's opening, where no step of a blur stands.
-  dl::RenderDelegate& delegate = delegate_for(g, resolve_preset(g, r.settings(), true), d);
-  const auto& settings = *delegate.preset().table.settings;
-  const std::uint32_t width = settings.output_width, height = settings.output_height;
+  const std::unique_ptr<PicturePath> path = pictures(by, {.q = q, .job = "pick", .package = *pkg, .settings = r.settings(), .opening = true,
+                                                          .files = {resolve(q, r.package(), "package")}});
+  const std::uint32_t width = path->maker().width, height = path->maker().height;
   std::vector<std::uint64_t> pixels;
   pixels.reserve(r.points()->size() / 2);
   for (std::uint32_t k = 0; k < r.points()->size(); k += 2) {
@@ -1594,21 +1596,7 @@ JobReply pick_job(const JobRequest& q) {
                      std::to_string(width) + "x" + std::to_string(height) + " output");
     pixels.push_back(std::uint64_t(y) * width + x);
   }
-  std::vector<std::uint32_t> entity;
-  try {
-    const std::int64_t frames[] = {r.frame()};
-    dl::render_frames(delegate, *pkg, frames, [&](const dl::FrameResult& f) {
-      // IDs are frame-local: neither a cache hit nor a repeated frame can supply this output.
-      entity = delegate.read_entities(*f.output, pixels);
-    }, true, false);
-  } catch (const render::frame::Refused& e) {
-    drop_renderers_on_backend_errors(g, errors);
-    throw JobError(std::string("the renderer refused a frame: ") + e.what());
-  } catch (const std::runtime_error& e) {
-    drop_renderers_on_backend_errors(g, errors);
-    throw JobError(e.what());
-  }
-  refuse_on_backend_errors(g, errors, "pick");
+  const std::vector<std::uint32_t> entity = path->pick(r.frame(), pixels, d);
   const S::ScenePackage& sp = *pkg->container().package();
   const auto* entities = sp.entities();
   const auto* nodes = sp.composition() ? sp.composition()->nodes() : nullptr;
@@ -1653,13 +1641,15 @@ JobReply pick_job(const JobRequest& q) {
   }
   const auto oc = outcome(fbb, true, d);
   const auto v = fbb.CreateVector(picked);
+  const auto who = fbb.CreateString(name(by));
   W::PickReplyBuilder b(fbb);
   b.add_outcome(oc);
   b.add_width(width);
   b.add_height(height);
   b.add_picked(v);
+  b.add_renderer(who);
   b.add_typeset_calls(typeset_calls_on_this_thread() - calls);
-  b.add_backend_errors(backend_errors(g) - errors);
+  b.add_backend_errors(path->errors());
   return reply_of(fbb, b.Finish());
 }
 
@@ -1731,8 +1721,7 @@ void register_jobs(JobRegistry& registry) {
   registry.add_flatbuffer<W::DumpRequest>("dump", Replay::No, dump_job, Lane::Processor);
   registry.add_flatbuffer<W::StoryboardRequest>("storyboard", Replay::No, storyboard_job, Lane::Processor);  // as a dump
   registry.add_flatbuffer<W::BlobsRequest>("blobs", Replay::Yes, blobs_job, Lane::Processor);
-  registry.add_flatbuffer<W::PickRequest>("pick", Replay::Yes,
-                                             [](const JobRequest& q) { return beside_the_video(q, pick_job); }, Lane::Picture);
+  registry.add_flatbuffer<W::PickRequest>("pick", Replay::Yes, painted<W::PickRequest, pick_job>, Lane::Picture);
   // No: a hardware encoder's bytes are not fixed by the request.
   registry.add_flatbuffer<W::EncodeRequest>("encode", Replay::No, encode_job, Calls::No, Patient::Yes);
   detail::register_chunk_jobs(registry);
