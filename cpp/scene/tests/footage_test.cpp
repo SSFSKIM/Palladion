@@ -54,6 +54,37 @@ TEST(SceneFootage, AFrameShowsThePictureOfItsOpening) {
   }
 }
 
+TEST(SceneFootage, ATimeThatStopsInsideAShutterLeavesNoOldPicture) {
+  // 60 frames a second and a file of 30, whose time stops at 1.22 s, inside frame 73's shutter: that frame opens on picture
+  // 36 and those after it on 37. Beside it, the blurred picture of a square it lies on.
+  Package s(60, 1);
+  Spans span{s, {}};
+  const auto n = s.path(0, unit_square());
+  styled(s, n);
+  const auto video = s.footage();
+  s.paint_with(n, true, s.video_paint(video), S::PaintUnit::Box);
+  s.base(video, P::SampleTime, expr({min(s.b.time(), s.b.constant(1.22)).id}));
+  const auto shadow = s.path(0, unit_square());
+  styled(s, shadow);
+  s.paint_with(shadow, true, s.soft_picture(n, {.1, .1}), S::PaintUnit::User);
+  s.tween(n, P::Translation, span(0, 10), constant({0, 0, 0}), constant({1, 0, 0}));
+  span.finish(90);
+  const auto b = build(s);
+  ASSERT_TRUE(b);
+  ir::Diagnostics d;
+  const auto o = OpenedScene::open(b->file, d);
+  ASSERT_TRUE(o) << messages(d);
+  const ir::FootageClip clip = clip_of(*b, video);
+  Worker w(o);
+  for (std::int64_t f = 70; f < 80; ++f) {
+    const auto after = w.describe(f, kEight, d), alone = Worker(o).describe(f, kEight, d);
+    ASSERT_TRUE(after && alone) << messages(d);
+    EXPECT_EQ(after->digest, alone->digest) << "frame " << f;
+    for (const Hash& h : pictures(o, f, kEight))
+      if (const auto k = clip.frame_of(h)) EXPECT_EQ(*k, std::min<std::int64_t>(f / 2, 37)) << f;  // not the blurred one's
+  }
+}
+
 TEST(SceneFootage, AGeneratedClipKeepsItsSlotsClock) {
   Package s(60, 1);
   Spans span{s, {}};

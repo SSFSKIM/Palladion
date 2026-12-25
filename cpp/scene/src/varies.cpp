@@ -484,6 +484,27 @@ std::vector<Varies::Changes> Varies::changes_of(std::span<const std::uint32_t> n
   return out;
 }
 
+std::vector<std::uint32_t> Varies::led_by(std::uint32_t node) const {
+  const auto after = waits();
+  std::vector<char> led(e_.order.size(), 0), geometry(e_.nodes.size(), 0);
+  std::vector<PropertySet> properties(e_.nodes.size());
+  std::vector<std::uint32_t> out;
+  for (std::uint32_t slot = 0; slot < ever_.size(); ++slot) {  // in their order, in which a step stands after those that it waits for
+    const std::uint32_t s = ever_[slot];
+    const EvalStep& step = e_.order[s];
+    bool is = step.node == node || std::any_of(after[s].begin(), after[s].end(), [&](std::uint32_t d) { return led[d] != 0; });
+    if (const Follows* f = follows(slot)) is = is || std::any_of(f->slots.begin(), f->slots.end(), [&](std::uint32_t x) { return led[ever_[x]] != 0; });
+    if (step.kind == Kind::Gradient)
+      is = is || eval::gradient_follows(e_.nodes[step.node], geometry[step.node] != 0, [&](std::uint32_t n, std::span<const P> ids) { return properties[n].any(ids); });
+    if (!is) continue;
+    led[s] = 1;
+    if (step.kind == Kind::Property) properties[step.node].add(step.property);
+    if (step.kind == Kind::Geometry) geometry[step.node] = 1;
+    out.push_back(s);
+  }
+  return out;
+}
+
 std::vector<std::uint32_t> Varies::placing(std::uint32_t node) const {
   const auto after = waits();
   std::vector<char> seen(e_.order.size(), 0);

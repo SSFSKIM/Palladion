@@ -324,7 +324,6 @@ std::shared_ptr<const OpenedScene> OpenedScene::open(std::shared_ptr<const eval:
     if (p.kind == schema::NodeKind::Surface) o.parts3.nodes.push_back(i);
     if (p.card == std::int32_t(i)) o.card_roots.push_back(i);
     if (p.kind == schema::NodeKind::Light) o.lights.push_back(i);
-    if (p.kind == schema::NodeKind::Footage) o.footage.push_back(i);
   }
   const std::span<const char> varying = o.varies->nodes_varying();
   std::vector<char> drawn_varying(varying.begin(), varying.end());  // what is copied, with the rows that it is copied for
@@ -405,6 +404,16 @@ std::shared_ptr<const OpenedScene> OpenedScene::open(std::shared_ptr<const eval:
     o.constant_geometry[i] = !p.lattice && !geometry_varies &&
                              o.resident.nodes[i].geometry.kind == eval::NodeGeometry::Kind::Path &&
                              o.resident.nodes[i].geometry.path != nullptr;
+  }
+  for (std::uint32_t i = 0; i < count; ++i) {
+    if (e.nodes[i].kind != schema::NodeKind::Footage) continue;
+    OpenedScene::Impl::FootageUse use{i, {}, {}};
+    for (const std::uint32_t s : o.varies->led_by(i)) {
+      const std::uint32_t n = e.order[s].node;
+      if (e.order[s].kind == detail::EvalStep::Kind::Content) use.pictures.push_back(std::uint32_t(o.picture_slot[n]));
+      else if (o.draw_slot[n] >= 0) use.draws.push_back(std::uint32_t(o.draw_slot[n]));
+    }
+    o.footage.push_back(std::move(use));
   }
   // D19: a node under a moving view group that is no read node is not evaluated on a camera frame,
   // so its world, world bounds and stroke scale in a worker's or the resident scene are not exact

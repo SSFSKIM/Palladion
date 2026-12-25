@@ -240,7 +240,8 @@ std::shared_ptr<FrameDescription> Writer::run(std::shared_ptr<const void> pin) {
     const auto t0 = std::chrono::steady_clock::now();
     inline_.clear();  // a card is drawn at this one instant
     footage_.clear();
-    for (const std::uint32_t f : o_.footage) footage_.push_back({f, eval::footage_picture(o_.e->nodes, f, sc.node(f))});
+    for (const OpenedScene::Impl::FootageUse& f : o_.footage) footage_.push_back({f.node, eval::footage_picture(o_.e->nodes, f.node, sc.node(f.node))});
+    footage_moved();
     tier1_opening(sc);
     if (o_.shaders) effects_ = effects_at(*o_.shaders, [&](std::uint32_t i, S::PropertyId id, std::uint32_t x) { return sc.node(i)[id][x]; }, effects_finite_);
     gather(0, sc);
@@ -1140,6 +1141,19 @@ void Writer::blurred(Draw2& d, std::uint32_t i, const eval::EvaluatedPaint& g, c
     it = kept->blurred.end() - 1;
   }
   paint_with(d, it->paint, place, tint, fade, g.inverse);
+}
+
+void Writer::footage_moved() {
+  if (!ctx_.clock) return;
+  Clock& clock = *ctx_.clock;
+  clock.footage.resize(footage_.size());
+  bool counted = false;
+  for (std::size_t f = 0; f < footage_.size(); ++f) {
+    if (std::exchange(clock.footage[f], footage_[f].second) == footage_[f].second) continue;
+    if (!std::exchange(counted, true)) ++clock.advance;  // after all that was written up to now
+    for (const std::uint32_t slot : o_.footage[f].draws) clock.changed_at[slot] = clock.advance;
+    for (const std::uint32_t slot : o_.footage[f].pictures) clock.content_at[slot] = clock.advance;
+  }
 }
 
 KeptPicture* Writer::kept_picture(std::uint32_t source) const {

@@ -200,6 +200,7 @@ struct Clock {
   std::uint64_t above_at = 0;  // the advance of the last Opacity or Visible step on the view group or above
   std::vector<std::uint64_t> local_at;  // by owned place (D6): the advance in which a property step of the node last ran
   std::vector<std::uint64_t> content_at;  // by picture_slot: the advance in which the node's Content step last ran
+  std::vector<ir::Hash> footage;  // by place in Impl::footage: the picture that the last frame showed
   std::vector<ir::Hash> identity;  // by geometry_slot: the geometry memo's key of the scene's current path, or zero
   /// By geometry_slot: the geometry step (its place in Impl::order, plus one) that the memo's gate last ran past, and
   /// the advance it ran in; 0 for none. Its path has no key while that step keeps running past the memo. Once the path
@@ -617,6 +618,8 @@ class Writer {
   std::vector<std::shared_ptr<const ShaderCall>> effects_;  // at the opening
   bool effects_finite_ = true;
   std::vector<std::pair<std::uint32_t, Hash>> footage_;  // at the opening too: each Footage node, and its picture there
+  /// Has what shows a Footage written again where the picture of this opening is not the last frame's.
+  void footage_moved();
   /// The image that `g` paints with: of one that is footage the picture of the frame's opening, whatever the step.
   const Hash& shown(const eval::EvaluatedPaint& g) const {
     for (const auto& [node, picture] : footage_)
