@@ -7,6 +7,7 @@
 #include <algorithm>
 #include <charconv>
 #include <cstdio>
+#include "palladion/render/loop/tally_view.h"
 #include <cstdlib>
 #include <cstring>
 #include <optional>
@@ -836,6 +837,10 @@ Engine::~Engine() {
   }
   pCv_.notify_all();
   for (std::thread& t : pool_) t.join();
+  if (std::getenv("PQ_COUNTS")) {
+    const CoreCounters& c = counters(core_);
+    std::fprintf(stderr, "PQCOUNTS attempts %llu retries %llu cold %llu takeovers %llu commits %llu\n", (unsigned long long)c.attempts, (unsigned long long)c.retries, (unsigned long long)c.cold, (unsigned long long)c.takeovers, (unsigned long long)c.commits);
+  }
   // The job the reaper is letting go of is let go of whole; every other one goes with the engine.
   {
     std::lock_guard l(rM_);

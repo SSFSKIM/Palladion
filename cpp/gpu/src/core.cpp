@@ -1092,7 +1092,36 @@ struct ChunkHold {
     static inline std::atomic<uint64_t> nextId{1};
 };
 
+// TRIAL: one chunk of scratch and one of textures for all frames, whose work the queue runs one after another.
+// SHARE=1: slots whose uses all lie in one segment; SHARE=2: whose contents live inside one submission.
+inline int shareMode() { static const int m = std::getenv("SHARE") ? std::atoi(std::getenv("SHARE")) : 0; return m; }
+inline std::mutex sharedM;
+inline std::map<uint64_t, bool> sharedIds;
+inline Allocation sharedChunk[4];
+inline bool isShared(uint64_t id) { if (!shareMode()) return false; std::lock_guard l(sharedM); return sharedIds.contains(id); }
+inline std::vector<char> inChunk(const PassGraph& g) {
+    std::vector<char> out(g.slots.size(), 0);
+    if (!shareMode()) return out;
+    for (size_t i = 0; i < out.size(); ++i) {
+        const SlotDecl& s = g.slots[i];
+        out[i] = s.own == Ownership::FrameLocal && !s.carried && !s.kept && !s.recorded && (s.kind == SlotKind::Texture || (s.kind == SlotKind::Bytes && s.memory == Memory::Scratch));
+    }
+    if (shareMode() == 1) {
+        std::vector<int> at(g.slots.size(), -1);
+        for (uint32_t x = 0; x < g.segments.size(); ++x)
+            for (uint32_t l = g.segments[x].firstList; l < g.segments[x].firstList + g.segments[x].listCount; ++l)
+                for (uint32_t p = g.lists[l].firstPass; p < g.lists[l].firstPass + g.lists[l].passCount; ++p)
+                    for (uint32_t u = g.passes[p].firstUse; u < g.passes[p].firstUse + g.passes[p].useCount; ++u) {
+                        int& a = at[g.uses[u].slot];
+                        if (a == -1) a = int(x);
+                        else if (a != int(x)) out[g.uses[u].slot] = 0;
+                    }
+    }
+    return out;
+}
+
 struct Arena {
+    bool shared = false;
     Allocation alloc;
     std::map<uint64_t, uint64_t> free;  // offset -> size
     std::shared_ptr<ChunkHold> hold;     // held (holds > 0): nothing is placed in it
@@ -1125,7 +1154,7 @@ enum class AllocFail : uint8_t { None, Reservation, Credit, Bound, Gate, Physica
 // offset aligned as the backend places it (what lies before that offset stays free); the range is taken from `arenas`.
 bool takeFit(std::vector<Arena>& arenas, MemKind kind, uint64_t size, uint64_t align, int& arena, uint64_t& offset) {
     for (size_t a = 0; a < arenas.size(); ++a) {
-        if (arenas[a].alloc.kind != kind || arenas[a].held()) continue;  // a held chunk takes nothing new
+        if (arenas[a].shared || arenas[a].alloc.kind != kind || arenas[a].held()) continue;  // a held chunk takes nothing new
         std::map<uint64_t, uint64_t>& free = arenas[a].free;
         for (auto it = free.begin(); it != free.end(); ++it) {
             const uint64_t start = it->first, len = it->second;
@@ -1501,7 +1530,6 @@ public:
     uint64_t gen_ = 0;  // its room's generation, which a Frame ticket samples (roomChanged)
     bool ticketed_ = false;  // in the device's table of frames a ticket names (DeviceImpl::frames_) until it goes
     uint64_t reserved_ = 0, used_ = 0;
-    uint64_t sharedBytes_ = 0;  // TRIAL: the bytes of the shared chunks, which nobody is charged for
     uint64_t physical_ = 0;  // the bytes of its arenas: never more than reserved_ (the pool's bound rests on it)
     // Admitted without loans (Reservation::noLoan): for its whole life no chunk is lent to it, at its admission or
     // for a placement's chunk (DeviceImpl::takeChunk), so it holds no loan and never meets LoansEnd.
@@ -4008,7 +4036,7 @@ Block* FrameImpl::allocBlock(MemKind kind, uint64_t bytes, std::string& why, uin
         return nullptr;
     };
     reqChunk_ = {};  // none, until the request reaches a new chunk
-    if (used_ + size > reserved_ + sharedBytes_) {
+    if (used_ + size > reserved_) {
         // A real local deficit: a grow answers it (a Frame ticket on the frame's room), unless the frame could never
         // hold it (its grow is refused as larger than the budget could ever hold).
         if (!budget_->everFits(satAdd(used_, size))) {
@@ -4191,7 +4219,7 @@ void FrameImpl::unhold(Block* b, bool own) {
     // Kept placed where it sits, for a later frame's slot of its place and description (a chunk's images go when the
     // reclaim step frees the chunk).
     if (b->texture) dev_->keepImage(b->arena >= 0 ? arenas[size_t(b->arena)].alloc.id : 0, b->offset, b->desc, b->texture);
-    if (b->arena >= 0) giveRange(arenas[size_t(b->arena)], b->offset, b->charged);
+    if (b->arena >= 0 && !arenas[size_t(b->arena)].shared) giveRange(arenas[size_t(b->arena)], b->offset, b->charged);
     used_ -= b->charged;
     if (waitForGraph) dev_->m_.changed();  // its growth for a graph is served at its figure now (serveGrowths)
     if (b->kind == MemKind::Stream) {
@@ -4420,7 +4448,6 @@ Grow FrameImpl::growLocked(uint32_t key, uint64_t size, std::vector<Place> place
 FrameImpl::PlaceTrial FrameImpl::placeAt(const std::vector<Place>& places, uint64_t reservedAt) const {
     std::vector<Arena> sim = arenas;  // a copy: the dry run takes its ranges from the copy's free lists
     uint64_t physical = physical_, used = used_, most = used_;
-    const auto charged = [&](uint64_t x) { return x > sharedBytes_ ? x - sharedBytes_ : 0; };
     PlaceTrial t;
     for (const Place& p : places) {
         const uint64_t size = alignUpSat(p.bytes);
@@ -4455,7 +4482,7 @@ FrameImpl::PlaceTrial FrameImpl::placeAt(const std::vector<Place>& places, uint6
         sim.push_back(std::move(ar));
         returned();
     }
-    t.top = std::max(physical, charged(most));
+    t.top = std::max(physical, most);
     return t;
 }
 
@@ -6677,12 +6704,6 @@ bool DeviceImpl::makeChunk(Growth& g) {
     return true;
 }
 
-// TRIAL: one chunk of scratch and one of textures for all frames, whose work the queue runs one after another.
-static std::mutex sharedM;
-static std::map<uint64_t, bool> sharedIds;
-static Allocation sharedChunk[4];
-static bool isShared(uint64_t id) { std::lock_guard l(sharedM); return sharedIds.contains(id); }
-
 void DeviceImpl::giveChunk(BudgetImpl* root, const Allocation& a, const FramePool::Asked& asked, bool fresh) {
     if (!a.id || isShared(a.id)) return;
     root->marked();  // a chunk lent or claimed goes idle: room a waiter's decision may take or retire
@@ -7208,8 +7229,12 @@ Completion DeviceImpl::answer(Serial serial) const {
 Reservation DeviceImpl::need(const PassGraph& g) {
     Reservation r = needOf(g, class_);
     r.textures = 0;
+    const std::vector<char> in = inChunk(g);
+    for (size_t i = 0; i < in.size(); ++i)
+        if (in[i] && g.slots[i].kind == SlotKind::Bytes) r.scratch -= g.slots[i].bytes ? alignUp(g.slots[i].bytes) : 0;
     for (const SlotDecl& sd : g.slots) {
         if (sd.own != Ownership::FrameLocal || sd.carried || sd.kind != SlotKind::Texture) continue;
+        if (in[size_t(&sd - g.slots.data())]) continue;
         if ((sd.texture.usage & kTexTransient) && class_ == DeviceClass::AppleTile) continue;
         const TextureFootprint fp = backend_->footprint(sd.texture);
         // At least its bytes, so need >= needOf part by part (no API promises a driver's size is at least the texels').
@@ -7357,30 +7382,6 @@ std::shared_ptr<FrameImpl> DeviceImpl::finishCommit(Commit& c) {
     }
     for (int k = 0; k < 4; ++k)
         if (c.parts[k]) c.frame->arenas.push_back(std::move(built[k]));
-    static const bool shared = std::getenv("SHARE");
-    if (shared)
-        for (int k : {0, 3}) {
-            const uint64_t asked = k ? c.frame->asked_[3] : c.frame->asked_[0];
-            if (!asked) continue;
-            const uint64_t size = framepool::chunkSize(asked);
-            std::lock_guard l(sharedM);
-            Allocation& have = sharedChunk[k];
-            if (have.bytes < size) {
-                Allocation made;
-                if (!backend_->allocate(MemKind(k), size, made)) std::abort();
-                made.kind = MemKind(k);
-                countBackendAlloc(MemKind(k));
-                have = made;
-                sharedIds[made.id] = true;
-                if (std::getenv("PQ_MEM")) std::fprintf(stderr, "PQSHARED kind %d %.1f MB\n", k, size / 1e6);
-            }
-            Arena a;
-            a.alloc = have;
-            a.alloc.speculative = false;
-            a.free[0] = have.bytes;
-            c.frame->sharedBytes_ += have.bytes;
-            c.frame->arenas.push_back(std::move(a));
-        }
     return std::move(c.frame);
 }
 
@@ -7579,11 +7580,12 @@ Place DeviceImpl::placeOf(const SlotDecl& sd) {
 }
 
 std::vector<Place> DeviceImpl::placesOf(const PassGraph& g) {
+    const std::vector<char> in = inChunk(g);
     std::vector<Place> out;
     for (const SlotDecl& sd : g.slots)
         if (regional(sd)) out.push_back({MemKind::Stream, sd.bytes, kAlign, true, sd.key});
     for (const SlotDecl& sd : g.slots)
-        if (placed(sd)) out.push_back(placeOf(sd));
+        if (placed(sd) && !in[size_t(&sd - g.slots.data())]) out.push_back(placeOf(sd));
     return out;
 }
 
@@ -7907,6 +7909,42 @@ std::shared_ptr<Recording> DeviceImpl::recordOnce(const std::shared_ptr<Frame>& 
             } else {
                 // Frame-local memory: the binding that can still fail for memory.
                 std::vector<Block*> taken;
+                const std::vector<char> in = inChunk(g);
+                int sharedAt[4] = {-1, -1, -1, -1};
+                uint64_t sharedTop[4] = {};
+                if (shareMode()) {
+                    uint64_t sum[4] = {};
+                    for (uint32_t s = 0; s < g.slots.size(); ++s)
+                        if (in[s]) {
+                            const Place pl = placeOf(g.slots[s]);
+                            const uint64_t al = std::max<uint64_t>(pl.align, kAlign);
+                            uint64_t& x = sum[int(pl.kind)];
+                            if (pl.bytes) x = (x + al - 1) / al * al + alignUp(pl.bytes);
+                        }
+                    for (int k : {0, 3}) {
+                        if (!sum[k]) continue;
+                        std::lock_guard sl(sharedM);
+                        Allocation& have = sharedChunk[k];
+                        if (have.bytes < sum[k]) {
+                            Allocation made;
+                            const uint64_t size = framepool::chunkSize(sum[k]);
+                            const auto t0 = std::chrono::steady_clock::now();
+                            if (!backend_->allocate(MemKind(k), size, made)) std::abort();
+                            made.kind = MemKind(k);
+                            countBackendAlloc(MemKind(k));
+                            have = made;
+                            sharedIds[made.id] = true;
+                            if (std::getenv("PQ_MEM")) std::fprintf(stderr, "PQSHARED kind %d %.1f MB in %.1f ms\n", k, size / 1e6, std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count());
+                        }
+                        Arena a;
+                        a.shared = true;
+                        a.alloc = have;
+                        a.alloc.speculative = false;
+                        for (size_t i = 0; i < fr.arenas.size(); ++i)
+                            if (fr.arenas[i].shared && fr.arenas[i].alloc.id == have.id) sharedAt[k] = int(i);
+                        if (sharedAt[k] < 0) fr.arenas.push_back(std::move(a)), sharedAt[k] = int(fr.arenas.size()) - 1;
+                    }
+                }
                 RefusalKind memoryRefused = RefusalKind::None;  // Placement or Physical, when a slot's memory is
                 Refusal answer;  // its answer, when built in this hold (else its call's exit builds it)
                 for (uint32_t s = 0; s < g.slots.size() && why.empty(); ++s) {
@@ -7924,6 +7962,22 @@ std::shared_ptr<Recording> DeviceImpl::recordOnce(const std::shared_ptr<Frame>& 
                         std::string w;
                         AllocFail fail = AllocFail::None;
                         if (tlCall) tlCall->facts.placing(s);  // the slot a make's refusal or a cut is reported for
+                        if (in[s]) {
+                            const int k = int(pl.kind);
+                            const uint64_t al = std::max<uint64_t>(pl.align, kAlign);
+                            auto b = std::make_unique<Block>();
+                            b->kind = pl.kind, b->bytes = pl.bytes, b->charged = 0, b->memId = nextMemId();
+                            if (pl.bytes) {
+                                uint64_t& x = sharedTop[k];
+                                x = (x + al - 1) / al * al;
+                                const Allocation& a = fr.arenas[size_t(sharedAt[k])].alloc;
+                                b->arena = sharedAt[k], b->offset = b->start = x;
+                                b->buffer = a.buffer, b->address = a.address + x;
+                                x += alignUp(pl.bytes);
+                            }
+                            fr.blocks.push_back(std::move(b));
+                            sb.block = fr.blocks.back().get();
+                        } else
                         sb.block = fr.allocBlock(pl.kind, pl.bytes, w, pl.align, need, &fail, &answer);
                         if (!sb.block && need && *need) break;  // made outside the lock: the recording is retried
                         if (!sb.block) {

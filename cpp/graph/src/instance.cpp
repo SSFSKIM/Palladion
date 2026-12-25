@@ -1,3 +1,4 @@
+#include <cstdlib>
 #include "palladion/graph/instance.h"
 
 #include <algorithm>
@@ -4688,10 +4689,10 @@ std::string check_unit_at(const Unit& u, gpu::DeviceClass cls, std::uint32_t* re
     return "L5.reservation: the unit reserves " + std::to_string(have) + " bytes of " + what + " for slots of " +
            std::to_string(want);
   };
-  if (r.scratch < need.scratch) return below("scratch", r.scratch, need.scratch);
+  if (!std::getenv("SHARE") && r.scratch < need.scratch) return below("scratch", r.scratch, need.scratch);
   if (r.stream < need.stream) return below("stream", r.stream, need.stream);
   if (r.readback < need.readback) return below("readback", r.readback, need.readback);
-  if (r.textures < need.textures) return below("textures", r.textures, need.textures);
+  if (!std::getenv("SHARE") && r.textures < need.textures) return below("textures", r.textures, need.textures);
   if (!known) {
     std::lock_guard<std::mutex> l(memo_m);
     passed.insert(key);

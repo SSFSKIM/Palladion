@@ -136,8 +136,7 @@ inline uint64_t total(const uint64_t parts[4]) {
 // stream, readback, textures; surfaces nothing. The total.
 inline uint64_t frame(const Reservation& r, uint64_t parts[4]) {
     const uint64_t bytes[4] = {r.scratch, r.stream, r.readback, r.textures};
-    static const bool shared = std::getenv("SHARE");
-    for (int k = 0; k < 4; ++k) parts[k] = bytes[k] && !(shared && (k == 0 || k == 3)) ? framepool::chunkSize(bytes[k]) : 0;
+    for (int k = 0; k < 4; ++k) parts[k] = bytes[k] ? framepool::chunkSize(bytes[k]) : 0;
     return total(parts);
 }
 // A granted growth: its bytes, 256-byte aligned (the new chunk a grown slot or region may take charges nothing more).
