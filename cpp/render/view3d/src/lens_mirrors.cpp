@@ -182,6 +182,7 @@ void register_lens_mirrors(Registry& r) {
   k.id = kLensMirrors;
   k.inputs.push_back(k.inputs.at(kNeed));  // the light
   k.inputs.at(kNeed).name = "need";
+  k.inputs.at(kSeen).list = true;  // none for what lies in the layer
   k.output = as_port(lit_step::Seen);
   require(r.add_kind(std::move(k), &error));
   Implementation i;
