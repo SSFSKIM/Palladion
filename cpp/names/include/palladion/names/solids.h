@@ -48,6 +48,7 @@ class Solid {
   };
   std::vector<Box> boxes_;
   std::vector<Triangle> triangles_;
+  std::vector<double> sums_;  // of each triangle and those before it, twice its area
   Vec3 low_{}, high_{};
   double area_ = 0;
 };

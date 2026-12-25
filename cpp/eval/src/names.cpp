@@ -139,7 +139,7 @@ class NamesBake {
     gather();
     for (std::uint32_t n = 0; n < comp_.names()->size(); ++n) shots_of(n);
     for (Shoot& s : shoots_) prepare(s);
-    each(shoots_.size(), [&](std::size_t i) { choose(shoots_[i]); });
+    for (Shoot& s : shoots_) choose(s);
     look();
     // A later entry keeps clear of the earlier ones that show while it does.
     for (std::size_t i = 0; i < shoots_.size(); ++i) place(i);
@@ -215,10 +215,10 @@ class NamesBake {
   /// When each name of entry `n` is needed, and so its shots: names whose times touch belong to one.
   void shots_of(std::uint32_t n) {
     const S::Names& g = *comp_.names()->Get(n);
-    std::vector<Frames> of;
+    std::vector<Frames> of(g.names()->size());
+    each(of.size(), [&](std::size_t k) { of[k] = stretches(e_, e_.grid, std::int32_t(g.names()->Get(std::uint32_t(k))->words()), frames_); });
     std::map<std::int64_t, std::vector<std::pair<std::size_t, std::size_t>>> probes;
-    for (std::uint32_t k = 0; k < g.names()->size(); ++k) {
-      of.push_back(stretches(e_, e_.grid, std::int32_t(g.names()->Get(k)->words()), frames_));
+    for (std::size_t k = 0; k < of.size(); ++k) {
       for (std::size_t s = 0; s < of[k].size(); ++s) probes[of[k][s].first + (of[k][s].second - of[k][s].first) / 2].push_back({k, s});
     }
     std::vector<Frames> shown(of.size());
@@ -429,8 +429,9 @@ class NamesBake {
     if (!any) return;
     const std::size_t looks = std::clamp<std::size_t>(std::size_t(std::ceil(double(instants) / rate_ * 3)), 2, kLooks);
     std::vector<std::vector<std::vector<double>>> costs(s.places.size());  // of each name and place, look by look
-    for (std::size_t w = 0; w < s.places.size(); ++w) costs[w].resize(s.places[w].size());
-    for (std::size_t l = 0; l < looks; ++l) {
+    for (std::size_t w = 0; w < s.places.size(); ++w)
+      for (const PlaceAsk& p : s.places[w]) costs[w].emplace_back(p.points.size() < 2 ? 0 : looks * p.points.size());
+    each(looks, [&](std::size_t l) {
       const std::int64_t f = s.first + std::int64_t(l * (instants - 1) / (looks - 1));
       const EvaluatedScene scene = evaluator_.evaluate(e_.grid.frame_start(f));
       const Eye from = eye(scene);
@@ -467,10 +468,10 @@ class NamesBake {
               cost = p.middle && k == 0 ? 0 : .1 + .2 * std::hypot(at[k][0] - middle[0] / count, at[k][1] - middle[1] / count) / wide;
               if (near > 0) cost += .8 * std::hypot(aside[0], aside[1]) / (near * kAbout);
             }
-            costs[w][q].push_back(cost);
+            costs[w][q][l * at.size() + k] = cost;
           }
         }
-    }
+    });
     const double seconds = double(instants) / rate_ / double(looks);
     for (std::size_t w = 0; w < s.places.size(); ++w)
       for (std::size_t q = 0; q < s.places[w].size(); ++q) {

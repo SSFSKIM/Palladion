@@ -3,7 +3,6 @@
 #include <algorithm>
 #include <cmath>
 #include <limits>
-#include <numeric>
 
 namespace palladion::names {
 namespace {
@@ -36,9 +35,13 @@ Vec3 wide(const F3& a) { return {a[0], a[1], a[2]}; }
 
 Solid::Solid(std::span<const float> positions, std::span<const std::uint32_t> triangles) {
   std::vector<Triangle> all;
-  std::vector<Bounds> bounds;
-  std::vector<F3> middles;
-  all.reserve(triangles.size() / 3);
+  struct Item {
+    Bounds box;
+    F3 middle;
+    std::uint32_t triangle;
+  };
+  std::vector<Item> order, aside;
+  all.reserve(triangles.size() / 3), order.reserve(triangles.size() / 3);
   for (std::size_t t = 0; t + 2 < triangles.size(); t += 3) {
     std::array<F3, 3> p;
     bool good = true;
@@ -59,12 +62,11 @@ Solid::Solid(std::span<const float> positions, std::span<const std::uint32_t> tr
     for (const F3& q : p) b.take(q);
     F3 m;
     for (int c = 0; c < 3; ++c) m[c] = (b.low[c] + b.high[c]) / 2;
-    all.push_back(a), bounds.push_back(b), middles.push_back(m);
+    order.push_back({b, m, std::uint32_t(all.size())}), all.push_back(a);
     area_ += std::sqrt(dot(n, n)) / 2;
   }
   if (all.empty()) return;
-  std::vector<std::uint32_t> order(all.size());
-  std::iota(order.begin(), order.end(), 0u);
+  aside.resize(all.size());
   boxes_.reserve(all.size());
   triangles_.reserve(all.size());
 
@@ -78,13 +80,13 @@ Solid::Solid(std::span<const float> positions, std::span<const std::uint32_t> tr
     const Work w = work.back();
     work.pop_back();
     Bounds box, mid;
-    for (std::uint32_t i = w.first; i < w.last; ++i) box.take(bounds[order[i]]), mid.take(middles[order[i]]);
+    for (std::uint32_t i = w.first; i < w.last; ++i) box.take(order[i].box), mid.take(order[i].middle);
     const std::uint32_t self = std::uint32_t(boxes_.size());
     if (w.second_of >= 0) boxes_[std::size_t(w.second_of)].first = self;
     boxes_.push_back({box.low, box.high, 0, 0});
     const auto leaf = [&] {
       boxes_[self].first = std::uint32_t(triangles_.size()), boxes_[self].count = w.last - w.first;
-      for (std::uint32_t i = w.first; i < w.last; ++i) triangles_.push_back(all[order[i]]);
+      for (std::uint32_t i = w.first; i < w.last; ++i) triangles_.push_back(all[order[i].triangle]);
     };
     int axis = 0;
     for (int c = 1; c < 3; ++c)
@@ -94,12 +96,15 @@ Solid::Solid(std::span<const float> positions, std::span<const std::uint32_t> tr
       leaf();
       continue;
     }
-    const auto bin = [&](std::uint32_t t) {
-      return std::clamp(int((middles[t][axis] - mid.low[axis]) / width * kBins), 0, kBins - 1);
+    const auto bin = [&](const Item& t) {
+      return std::clamp(int((t.middle[axis] - mid.low[axis]) / width * kBins), 0, kBins - 1);
     };
     std::array<Bounds, kBins> bins;
     std::array<std::uint32_t, kBins> held{};
-    for (std::uint32_t i = w.first; i < w.last; ++i) bins[bin(order[i])].take(bounds[order[i]]), ++held[bin(order[i])];
+    for (std::uint32_t i = w.first; i < w.last; ++i) {
+      const int b = bin(order[i]);
+      bins[b].take(order[i].box), ++held[b];
+    }
     std::array<double, kBins> after{};
     Bounds sum;
     std::uint32_t n = 0;
@@ -113,14 +118,24 @@ Solid::Solid(std::span<const float> positions, std::span<const std::uint32_t> tr
       if (n == 0 || n == w.last - w.first) continue;
       if (const double cost = sum.area() * n + after[b]; cost < best) best = cost, at = b;
     }
-    const auto split = std::stable_partition(order.begin() + w.first, order.begin() + w.last, [&](std::uint32_t t) { return bin(t) < at; });
-    const std::uint32_t half = std::uint32_t(split - order.begin());
+    // Each half keeps its order, so that every machine makes one tree.
+    std::uint32_t half = w.first, rest = 0;
+    for (std::uint32_t i = w.first; i < w.last; ++i)
+      if (bin(order[i]) < at) order[half++] = order[i];
+      else aside[rest++] = order[i];
+    std::copy_n(aside.begin(), rest, order.begin() + half);
     if (half == w.first || half == w.last) {
       leaf();
       continue;
     }
     work.push_back({half, w.last, self});
     work.push_back({w.first, half, -1});
+  }
+  sums_.reserve(triangles_.size());
+  double sum = 0;
+  for (const Triangle& t : triangles_) {
+    const Vec3 n = cross(wide(t.u), wide(t.v));
+    sums_.push_back(sum += std::sqrt(dot(n, n)));
   }
   low_ = wide(boxes_[0].low), high_ = wide(boxes_[0].high);
 }
@@ -184,20 +199,13 @@ double Solid::met(const Vec3& from, const Vec3& to, const std::function<bool(con
 std::vector<Vec3> Solid::strewn(std::size_t count) const {
   std::vector<Vec3> out;
   if (triangles_.empty()) return out;
-  std::vector<double> sum;
-  sum.reserve(triangles_.size());
-  double total = 0;
-  for (const Triangle& t : triangles_) {
-    const Vec3 n = cross(wide(t.u), wide(t.v));
-    sum.push_back(total += std::sqrt(dot(n, n)));
-  }
   out.reserve(count);
   // Three numbers a point whose sequence fills the cube evenly however far it is taken (Roberts' R3).
   constexpr double kStep[3] = {.8191725133961645, .6710436067037893, .5497004779019703};
   for (std::size_t n = 0; n < count; ++n) {
     double r[3];
     for (int c = 0; c < 3; ++c) r[c] = .5 + kStep[c] * double(n + 1), r[c] -= std::floor(r[c]);
-    const std::size_t i = std::min<std::size_t>(std::size_t(std::upper_bound(sum.begin(), sum.end(), r[0] * total) - sum.begin()), sum.size() - 1);
+    const std::size_t i = std::min<std::size_t>(std::size_t(std::upper_bound(sums_.begin(), sums_.end(), r[0] * sums_.back()) - sums_.begin()), sums_.size() - 1);
     if (r[1] + r[2] > 1) r[1] = 1 - r[1], r[2] = 1 - r[2];
     const Triangle& t = triangles_[i];
     Vec3 p;
@@ -216,12 +224,26 @@ std::vector<Vec3> Solid::farthest() const {
         if (!x && !y && !z) continue;
         double best = -std::numeric_limits<double>::infinity();
         Vec3 at{};
-        for (const Triangle& t : triangles_)
-          for (int k = 0; k < 3; ++k) {
-            Vec3 p = wide(t.corner);
-            for (int c = 0; c < 3 && k; ++c) p[c] += (k == 1 ? t.u : t.v)[c];
-            if (const double d = x * p[0] + y * p[1] + z * p[2]; d > best) best = d, at = p;
+        const std::array<int, 3> way{x, y, z};
+        std::vector<std::uint32_t> open{0};
+        while (!open.empty()) {
+          const std::uint32_t b = open.back();
+          open.pop_back();
+          double most = 0;
+          for (int c = 0; c < 3; ++c) most += way[c] > 0 ? boxes_[b].high[c] : way[c] < 0 ? -double(boxes_[b].low[c]) : 0;
+          if (most <= best) continue;
+          if (!boxes_[b].count) {
+            open.push_back(boxes_[b].first), open.push_back(b + 1);
+            continue;
           }
+          for (std::uint32_t i = boxes_[b].first; i < boxes_[b].first + boxes_[b].count; ++i)
+            for (int k = 0; k < 3; ++k) {
+              const Triangle& t = triangles_[i];
+              Vec3 p = wide(t.corner);
+              for (int c = 0; c < 3 && k; ++c) p[c] += (k == 1 ? t.u : t.v)[c];
+              if (const double d = x * p[0] + y * p[1] + z * p[2]; d > best) best = d, at = p;
+            }
+        }
         out.push_back(at);
       }
   return out;
