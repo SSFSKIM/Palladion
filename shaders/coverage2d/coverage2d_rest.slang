@@ -50,10 +50,10 @@ RestPlace restAt(uint* net, uint2 pixel) {
     }
     // A border's pixels may lie beside all: theirs is the place in the last triangle that is within NET_BESIDE of them, or in the
     // nearest. By its shares it would be a large one, though of another limb. And where the net has folded over, they may be held by
-    // what lies under the border, of quite another place.
+    // what lies under the border, of quite another place, or by what has folded over, which is the other side of a cloth.
     const bool held = most >= -NET_SLACK;
     if (held ? next[NET_FOLDED % 4] != 0u : list.y > 1u) {
-        const uint over = held ? k + 1u : 0u;
+        const uint folds = next[NET_FOLDED % 4], over = held ? k + 1u : 0u;
         const float2 first = placeIn(b, asfloat(triangles[best + 2u]), l1, l2);
         float near_ = held ? asfloat(0x21800000u) : 1.0e38f;
         k = list.y;
@@ -66,7 +66,8 @@ RestPlace restAt(uint* net, uint2 pixel) {
             const float2 e = float2(v.x * per, -(u.w * per)), f = float2(-(u.y * per), u.x * per);  // its sides from the first corner
             const float2 q = one * e + two * f;
             const float beside = min(min(offStretch(q, e), offStretch(q, f)), offStretch(q - e, f - e));
-            const float off = max(beside - NET_BESIDE * NET_BESIDE, 0.0f);
+            const bool folded = folds != 0u && (det < 0.0f) == (folds == NET_FOLDS_BACK);
+            const float off = max(beside - NET_BESIDE * NET_BESIDE, 0.0f) + (folded ? 1.0f : 0.0f);
             const float2 d = placeIn(v, w, one, two) - first;
             if (off < near_ && (!held || d.x * d.x + d.y * d.y > NET_ANOTHER * NET_ANOTHER)) {
                 near_ = off;

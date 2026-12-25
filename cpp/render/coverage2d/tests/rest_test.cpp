@@ -124,11 +124,16 @@ TEST(Rest, APlaceIsThatOfTheLastTriangleThatHoldsIt) {
           const auto cross = [](const Point& a, const Point& b, const Point& c) { return (b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0]); };
           const Point here{x + .5, y + .5};
           const double all = cross(p[0], p[1], p[2]), b = cross(p[0], here, p[2]) / all, c = cross(p[0], p[1], here) / all, least = std::min({1 - b - c, b, c});
-          double beside = INFINITY;  // a border within so many pixels is of what is over it
+          double beside = INFINITY, longest = 0;  // a border within so many pixels is of what is over it
           for (size_t c = 0; c < 3; ++c) {
             const Point& from = p[c], by{p[(c + 1) % 3][0] - from[0], p[(c + 1) % 3][1] - from[1]};
             const double t = std::clamp(((here[0] - from[0]) * by[0] + (here[1] - from[1]) * by[1]) / (by[0] * by[0] + by[1] * by[1]), 0., 1.);
             beside = std::min(beside, std::hypot(here[0] - from[0] - t * by[0], here[1] - from[1] - t * by[1]));
+            longest = std::max(longest, std::hypot(by[0], by[1]));
+          }
+          if (std::fabs(all) < 1.01 * longest) {  // too thin to show
+            if (least > -.001) close = true;
+            continue;
           }
           if (least >= .001) close = false;
           else if (std::fabs(least) < .001 || beside < NET_BESIDE + .01) close = true;
