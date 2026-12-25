@@ -85,6 +85,7 @@ Fragment plan(std::span<const NodeShape> nodes, const PlanContext& pc, Of of, co
   f.judged = {{"surfaces", {Report}}};
   f.capacities = {"rest"};
   if (moves(nodes.front(), of)) formulas->plan(f, nodes.front(), FormulaSlots);
+  else f.passes[ClearLeft].uses.push_back({SlotRef::output(Port::Main, SurfacesMoved), Write, copy});  // whoever makes a product makes all of it
   return f;
 }
 
@@ -150,7 +151,10 @@ void record(RecordContext& c, Of of, const FormulaHits* formulas, U own) {
     }
     case Initialize:
     case Keep: c.list.copy(c.pass, 0, 0, sizeof(gpu::BumpCounterWords)); return;
-    case ClearLeft: c.list.fill(c.pass, 0, kLeftHead, 0); return;
+    case ClearLeft:
+      c.list.fill(c.pass, 0, kLeftHead, 0);
+      if (c.uses.size() > 1) c.list.fill(c.pass, 1, sizeof(U), 0);
+      return;
     default: break;
   }
   auto* e = c.open();
