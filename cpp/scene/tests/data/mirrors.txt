@@ -79,8 +79,10 @@ subtree_box(StepScene)	fb6c19dfc26c26fb87a05bdbcd939e1b
 # no step evaluates that yet.
 # C2 read (schema 50): a Form's marks and a RestMesh's corners are their step's, which no memo holds: they draw nothing.
 # N1 D2 read (c12/n1-shots): a surface's bounds convert the reads the surface has, not all of the scene's; same bounds.
+# N1 D2 read (c12/n1-curve-cuts): a curve that moves takes the cuts of the run of frames about it; the box of values
+# that they are for is in the memo's key.
 # C12-densities read (schema 53): a snapshot refuses a Density by name, whose colour and strength are read at the opening
 # (varies.cpp takes read_at_opening from there); the description's oracle alone holds the writer to one.
-run_geometry	11563abc9280188f0969bc987366421c
+run_geometry	ce5f7b40aacf754b13d8f1c56cb3ae68
 run_step's geometry case	5bc637ad3a3ace8c49d2ee3a082cc9d2
 warp	4f932bc16783ca59422dd96c69fcdee8

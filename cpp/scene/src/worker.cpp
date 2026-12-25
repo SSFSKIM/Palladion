@@ -95,7 +95,8 @@ namespace detail {
 /// constants: the curve's, ExprPath's or LinearPath's program (a switch's drawn alternate's: its Choice says which), the curve's parameter range and declared cuts,
 /// the morph's bake, the path operations and their source, a glyph's items); every value its
 /// live reads took, in the step's order, and the instant if its expressions read time themselves,
-/// or, of a curve, the values its expressions make of the two (SourcePrep::curve_split);
+/// or, of a curve, the values its expressions make of the two (SourcePrep::curve_split) and the box of values it is
+/// cut for, where it is cut for more than the instant's own (SourcePrep::TimedCuts);
 /// a glyph's or a switch's Choice; a morph's progress; a trim's and dash's TrimStart, TrimEnd and DashOffset;
 /// a curve's tolerance exponent. A warp, a box read in a frame and every other source are run as
 /// they are (D3; open.cpp sets which nodes come here).
@@ -105,7 +106,8 @@ ir::Hash geometry_key(const OpenedScene::Impl& o, const Scene& sc, const eval::E
   const eval::NodePrep& p = o.e->nodes[i];
   const eval::EvaluatedNode& n = node(sc, i);
   const eval::SourcePrep& source = p.drawn(n);
-  Encoder h("palladion.scene.memo.geometry.v1");
+  const int exponent = source.curve ? curve_exponent(*o.e, p, at(o, sc, i)) : 0;
+  Encoder h("palladion.scene.memo.geometry.v2");
   h.u32(i).u8(source.curve_split ? 1 : 0);
   if (source.curve_split) {
     const eval::Program& instant = source.curve_split->instant;
@@ -113,6 +115,10 @@ ir::Hash geometry_key(const OpenedScene::Impl& o, const Scene& sc, const eval::E
     instant.evaluate(eval::Point{eval::FrameGrid::seconds(t), {}, sc.reads}, std::span<double>(values));
     h.u64(values.size());
     for (double v : values) h.u64(bits(v));
+    const auto cuts = o.e->timed_cuts(source, t, values, exponent);
+    h.u8(cuts ? 1 : 0);
+    if (cuts)
+      for (const eval::Interval& v : cuts->around) h.u64(bits(v.lo)).u64(bits(v.hi));
   } else {
     const std::span<const std::uint32_t> reads = o.e->reads_taken(step, sc);
     const bool time = p.switches ? source.own_time : o.varies->geometry_time(i);
@@ -124,7 +130,7 @@ ir::Hash geometry_key(const OpenedScene::Impl& o, const Scene& sc, const eval::E
   if (p.chooses) h.u64(bits(n[P::Choice][0]));
   if (p.morph) h.u64(bits(n[P::MorphProgress][0]));
   if (p.ops.any) h.u64(bits(n[P::TrimStart][0])).u64(bits(n[P::TrimEnd][0])).u64(bits(n[P::DashOffset][0]));
-  if (source.curve) h.u32(std::uint32_t(curve_exponent(*o.e, p, at(o, sc, i))));
+  if (source.curve) h.u32(std::uint32_t(exponent));
   return h.done();
 }
 }  // namespace detail
@@ -469,8 +475,10 @@ struct Worker::State {
     memos.narrow.bound(options.memo_entries, options.memo_bytes);
     memos.cut.bound(options.memo_entries, options.memo_bytes);
     memos.lattice.bound(options.memo_entries, options.memo_bytes);
+    o.e->walkers.fetch_add(1, std::memory_order_relaxed);
   }
   ~State() {
+    o.e->walkers.fetch_sub(1, std::memory_order_relaxed);
     last_block.reset();
     blocks->close();
     o.release(hold);

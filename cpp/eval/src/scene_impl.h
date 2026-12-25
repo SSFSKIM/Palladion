@@ -7,6 +7,7 @@
 #include <cmath>
 #include <cstdint>
 #include <functional>
+#include <iterator>
 #include <limits>
 #include <map>
 #include <memory>
@@ -34,6 +35,7 @@
 #include "palladion/eval/paint_order.h"
 #include "palladion/eval/path_ops.h"
 #include "palladion/eval/path_place.h"
+#include "palladion/eval/plot.h"
 #include "palladion/eval/properties.h"
 #include "palladion/eval/reads.h"
 #include "palladion/eval/scene.h"
@@ -135,6 +137,9 @@ struct Activation {
   std::int64_t before = std::numeric_limits<std::int64_t>::min();
   const ClipEval* self = nullptr;
   bool steps = false;
+  /// The clips that give the values, and a layout's pose or travel, are those in force at this instant, whichever one is
+  /// evaluated (ReadsAhead).
+  std::optional<std::int64_t> as_of = std::nullopt;
   bool leaves_out(const ClipEval& c) const;
 };
 
@@ -278,6 +283,43 @@ struct EdgePrep {
   }
 };
 
+/// Puts `one` among `kept`, of which the `most` with the latest `used` stay.
+template <class Kept>
+typename std::vector<Kept>::iterator keep_latest(std::vector<Kept>& kept, std::size_t most, Kept one) {
+  while (!kept.empty() && kept.size() >= most) kept.erase(std::ranges::min_element(kept, {}, &Kept::used));
+  kept.push_back(std::move(one));
+  return std::prev(kept.end());
+}
+
+/// What some curves read, over the few frames about one that asks: the same clips give it there and at that frame. So
+/// it says of a frame nothing but what follows from the clips in force at it. A frame compiled alone, whose package has no
+/// others, gets the same, and so does one that an edit of what comes before moves by a number of frames.
+struct ReadsAhead {
+  static constexpr std::int64_t kFrames = 8;
+  /// At most kFrames frames, counted from when the clips in force there became the ones they are.
+  struct Run {
+    std::array<std::int64_t, 2> ends{};  // Flicks: as the run comes, and as it is over or one of its clips is about to end
+    std::array<std::vector<double>, 2> values;  // of `reads`, at both
+  };
+  /// The clips in force, over the frames [from, to) in which they stay the ones they are.
+  struct InForce {
+    std::int64_t from = 0, to = std::numeric_limits<std::int64_t>::max();
+    std::int64_t since = 0, until = std::numeric_limits<std::int64_t>::max();  // the latest to start or to hold; the first to end
+    bool given = true;                 // the values come of properties and places alone
+    std::vector<std::uint32_t> steps;  // of `order`, that these wait for
+    std::uint64_t used = 0;
+  };
+  struct Kept {
+    std::uint64_t used = 0;
+    std::shared_ptr<const Run> run;
+  };
+  std::vector<std::uint32_t> reads;  // Composition.reads, sorted
+  std::mutex mutex;  // held while a run is made: the others with these reads wait for it
+  std::uint64_t uses = 0;
+  std::vector<InForce> in_force;
+  std::vector<Kept> runs;
+};
+
 /// A path's source, prepared: a node's own, or one of its PathSwitch's alternates.
 struct SourcePrep {
   // Geometry fixed for the evaluator, with its local bounds.
@@ -320,13 +362,42 @@ struct SourcePrep {
   // the store, never the sampling, so instants on several threads sample in parallel;
   // with different values they may replace each other's entry (time only: each gets
   // its own values' sampling).
+  struct TimedCuts;
   struct LastSampling {
     std::mutex mutex;
     int exponent = 0;
     std::vector<double> values;  // the instant's
+    std::shared_ptr<const TimedCuts> cuts;  // it is cut as, or none
     Sampling sampling;           // no path until the first
   };
   std::shared_ptr<LastSampling> last;
+  /// Where a curve that moves is cut (plot.h cut_curve), once for a run of frames (ReadsAhead): for all that its
+  /// expressions may read in it, as its two ends say. Impl::timed_cuts gives those of an instant; none while what the
+  /// curve reads stands, so that a curve at rest has one path however long it rests. A path is then a function of what
+  /// the curve reads at the instant and of `around`.
+  struct TimedCuts {
+    std::once_flag made;
+    std::array<std::vector<double>, 2> ends;  // the values of curve_split->instant at both ends; 0 for one not taken there
+    std::vector<Interval> around;
+    std::optional<CurveCuts> cuts;  // none: each instant in it is cut for itself
+  };
+  struct TimedCurve {
+    struct Kept {
+      std::array<std::int64_t, 2> ends;  // the run's
+      int exponent;
+      std::uint64_t used;
+      std::shared_ptr<TimedCuts> cuts;
+    };
+    std::shared_ptr<ReadsAhead> ahead;  // none: it reads nothing, the time apart
+    /// The frames at which the scene's own time sets it going or lets it rest (time_changes.h), ascending: as with the clips,
+    /// its runs are counted from the last one.
+    std::vector<std::int64_t> turns;
+    bool chooses = false;               // curve_split->line's, by a value of the instant (Program::chooses)
+    std::mutex mutex;
+    std::uint64_t uses = 0;
+    std::vector<Kept> kept;  // the Impl::runs_kept last used
+  };
+  std::shared_ptr<TimedCurve> timed_curve;  // none: it is no curve drawn in cubics (Preparer::timed_curves)
   // An ExprPath (expr_path.h): realized into `geometry` once when `per_instant` is
   // not set, else at each instant in run_geometry.
   ExprPathPrep expr_path;
@@ -1131,6 +1202,29 @@ struct SceneEvaluator::Impl {
   std::shared_ptr<const EvaluatedScene> nodes_at(std::int64_t t, InstantState state,
                                                  std::span<const std::uint32_t> whole,
                                                  std::span<const std::uint32_t> placed) const;
+  /// The cuts that a curve has in a frame's state at `t`, where it reads `values` (curve_split) and is sampled at
+  /// 2^exponent (SourcePrep::TimedCuts), or none.
+  std::shared_ptr<const SourcePrep::TimedCuts> timed_cuts(const SourcePrep& curve, std::int64_t t, std::span<const double> values,
+                                                          int exponent) const;
+  /// The ends of the run that `frame` lies in, of clips in force since frame `since` and until `until`.
+  std::array<std::int64_t, 2> run_ends(std::int64_t frame, std::int64_t since, std::int64_t until) const {
+    const std::int64_t first = since + (frame - since) / ReadsAhead::kFrames * ReadsAhead::kFrames, over = first + ReadsAhead::kFrames;
+    return {grid.frame_start(first) - (first == since ? 0 : 1), until <= over ? grid.frame_start(until) - 1 : grid.frame_start(over)};
+  }
+  /// The ends of the run that `frame` lies in, or none where more than properties and places gives what the curve reads.
+  std::optional<std::array<std::int64_t, 2>> run_about(const SourcePrep::TimedCurve& curve, std::int64_t frame) const;
+  /// What is read at them.
+  std::shared_ptr<const ReadsAhead::Run> run_of(ReadsAhead& ahead, std::int64_t frame, const std::array<std::int64_t, 2>& ends) const;
+  /// Under its lock.
+  const ReadsAhead::InForce& in_force(ReadsAhead& ahead, std::int64_t frame) const;
+  ReadsAhead::InForce in_force_at(const ReadsAhead& ahead, std::int64_t frame) const;
+  /// The curves that have them, and what they read, those with the same reads together; forget_instants empties both.
+  std::vector<std::shared_ptr<SourcePrep::TimedCurve>> timed_curves;
+  std::vector<std::shared_ptr<ReadsAhead>> reads_ahead;
+  /// How many walk through the scene's frames now, often each in a run of its own: a Worker of cpp/scene is counted for as
+  /// long as it lives. A run is kept for each, and eight more.
+  mutable std::atomic<std::uint32_t> walkers{0};
+  std::size_t runs_kept() const { return 8 + walkers.load(std::memory_order_relaxed); }
   /// Every step at `t`, the clips `activation` leaves out left out (none for a frame).
   EvaluatedScene evaluate(std::int64_t t, const Activation& activation = {}) const;
   /// The same into `scene`, whose storage it reuses (whatever it held is overwritten).
@@ -1460,6 +1554,8 @@ void set_curve_reuse(bool on);
 /// The number of times the scene evaluator has sampled a ParametricCurve (sample_curve, in any
 /// evaluator of the process), for tests that count samplings.
 std::uint64_t curve_samplings();
+/// How often a curve was cut for a run of frames (Impl::timed_cuts), since the process began. For tests.
+std::uint64_t curves_cut();
 
 /// subtree_box (reads.h) over a step's scene, as take_reads takes a box read.
 std::array<double, 6> subtree_box(std::uint32_t node, bool anchors, const StepScene& scene,
