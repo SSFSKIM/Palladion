@@ -129,6 +129,7 @@ class Program {
   friend class LineProgram;  // cpp/eval/src/expr_line.h
   friend class FormulaProgram;  // cpp/eval/src/formula_program.h
   friend class Formulas;  // cpp/eval/src/formulas.h
+  friend class MissReader;  // cpp/eval/src/misses.cpp
 
   /// Drops the nodes not in `kept`, which holds what every node in it reads.
   void keep(std::span<const char> kept);

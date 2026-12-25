@@ -4,7 +4,8 @@
 # resolution and stateful bakes (FD3, FD4, FD6, FD11); scene evaluation and FrameSnapshot (K1.d).
 pld_library(pld_eval
   SOURCES src/expr_ops.cpp src/expr_graph.cpp src/expr_program.cpp src/expr_line.cpp src/expr_jets.cpp
-          src/formula_lanes.cpp src/formula_program.cpp src/formulas.cpp src/plot.cpp src/validate.cpp
+          src/formula_lanes.cpp src/formula_program.cpp src/formulas.cpp src/misses.cpp src/misses_lanes.cpp src/grid_check.cpp
+          src/plot.cpp src/validate.cpp
           src/time.cpp src/timing.cpp src/timing_optimize.cpp src/properties.cpp src/tracks.cpp src/bake.cpp
           src/scene.cpp src/opened_package.cpp src/frame_layers.cpp src/frame_snapshot.cpp src/resources.cpp src/range.cpp
           src/loose_curves.cpp src/path_ops.cpp src/morph_bake.cpp src/glyph_nodes.cpp src/reads.cpp src/captures.cpp src/equal_steps.cpp
@@ -26,14 +27,14 @@ pld_library(pld_eval
           src/time_changes.cpp
   PUBLIC_DEPS pld_ir pld_curve)
 
-# S5's 20 reference expressions and sample points, for K1's tests and K8's CPU-match test.
-pld_library(pld_eval_testing SOURCES testing/reference_exprs.cpp PUBLIC_DEPS pld_eval)
+# S5's 20 reference expressions and sample points, for K1's tests and K8's CPU-match test; surfaces for triangles by the picture.
+pld_library(pld_eval_testing SOURCES testing/reference_exprs.cpp testing/surfaces.cpp PUBLIC_DEPS pld_eval)
 
 pld_test(pld_eval_test
   SOURCES tests/op_table_test.cpp tests/evaluator_test.cpp tests/interval_test.cpp tests/loop_test.cpp
           tests/plot_test.cpp tests/validate_test.cpp tests/time_test.cpp tests/timing_test.cpp
           tests/tracks_test.cpp tests/bake_test.cpp tests/sampled_expr_test.cpp tests/expr_line_test.cpp
-          tests/formula_program_test.cpp tests/curve_cubics_test.cpp
+          tests/formula_program_test.cpp tests/curve_cubics_test.cpp tests/misses_test.cpp tests/grid_check_test.cpp
   DEPS pld_eval_testing)
 
 # Scene evaluation, FrameSnapshot and keys (K1.d), and frame descriptors (frame_of, K9.c), on packages
