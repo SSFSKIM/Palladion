@@ -452,7 +452,7 @@ def _seen(order: list[tuple[N.Node, int]]) -> tuple[np.ndarray, float]:
         above = inherited[parent] if parent >= 0 else (0, 0)
         inherited.append((n.embedding or above[0], n.domain or above[1]))
         try:
-            place = start.placed(n) if parent < 0 else places[parent] @ start.placed(n)
+            place = start.placed(n) if parent < 0 else None if places[parent] is None else places[parent] @ start.placed(n)
         except (_Unknown, RecursionError, TypeError):
             place = None
         places.append(place)
@@ -528,7 +528,7 @@ def surfaces(order: list[tuple[N.Node, int]]) -> tuple[tuple[float, float, float
                 place = start.placed(n)
             except (_Unknown, RecursionError, TypeError):
                 pass
-            place = place if parent < 0 else places[parent] @ place
+            place = place if parent < 0 else None if places[parent] is None else places[parent] @ place
         except (_Unknown, RecursionError, TypeError):
             place = None
         places.append(place)
