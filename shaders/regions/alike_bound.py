@@ -88,9 +88,12 @@ def vivid(light, peak=1.0):
 def srgb(v): return 1023 * np.where(v <= 0.0031308, 12.92 * v, 1.055 * np.maximum(v, 1e-12) ** (1 / 2.4) - 0.055)
 
 
+def wide(v): return srgb(v @ WIDE.T)  # over the primaries that a PQ file has
+
+
 LOOKS = {
-    "film-1": (film_1, srgb), "film-2": (film_2, srgb), "film-2 on PQ": (lambda c: film_2(c, PEAK_PQ, True), srgb),
-    "soft": (soft, srgb), "soft on PQ": (lambda c: soft(c, PEAK_PQ), srgb), "vivid": (vivid, srgb), "vivid on PQ": (lambda c: vivid(c, PEAK_PQ), srgb),
+    "film-1": (film_1, srgb), "film-2": (film_2, srgb), "film-2 on PQ": (lambda c: film_2(c, PEAK_PQ, True), wide),
+    "soft": (soft, srgb), "soft on PQ": (lambda c: soft(c, PEAK_PQ), wide), "vivid": (vivid, srgb), "vivid on PQ": (lambda c: vivid(c, PEAK_PQ), wide),
     "reinhard": (lambda c: np.clip(np.maximum(c, 0) * (1 + np.maximum(c, 0) / 16) / (1 + np.maximum(c, 0)), 0, 1), srgb),
 }
 
