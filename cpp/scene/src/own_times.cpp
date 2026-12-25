@@ -1,6 +1,7 @@
 #include "own_times.h"
 
 #include <algorithm>
+#include <cstdlib>
 #include <limits>
 
 namespace palladion::scene::detail {
