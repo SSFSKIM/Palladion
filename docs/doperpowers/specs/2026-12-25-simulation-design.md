@@ -1,6 +1,6 @@
 # Simulation, first slice: the bake job, and cloth
 
-The design of `P3`'s first slice. Written 2026-12-25 by `P3-simulation`. For reading by `Palladion-advisor`, `palladion-architecture-design` (the record, and where a cloth doesn't fit [the contract of a bake](2026-12-25-bakes.md)), `C5-3d-content` (what a cloth writes), `C3-Manim-Advisor` (words), `PC-characters-3d` (a body in the way). Status: **draft for reading; the solver study runs meanwhile.**
+The design of `P3`'s first slice. Written 2026-12-25 by `P3-simulation`. For reading by `Palladion-advisor`, `palladion-architecture-design` (the record, and where a cloth doesn't fit [the contract of a bake](2026-12-25-bakes.md)), `C5-3d-content` (what a cloth writes), `C3-Manim-Advisor` (words), `PC-characters-3d` (a body in the way). Status: **read by all of them, their changes in; the solver study runs.**
 
 ## What it is for
 
@@ -31,54 +31,32 @@ One loop for every solver. The job owns names, list, blobs, going on after a sto
 - **State is as little as it can be.** A cloth's is the places and speeds of its points, in the solver's own floats, and whatever multipliers the chosen method carries from step to step; lists of neighbours and contacts are made anew from that at every step, in an order that depends on nothing else. 100,000 points then are 2.4 MB, so a cloth can keep a checkpoint every half second and an edit at second 9 goes on from second 9.
 - **The same bits:** kernels built `NO_CONTRACT`; no sum by float atomics; a list that several threads fill is counted first and written second; sums over all points by one fixed tree; how many rounds a step takes hangs on such sums or is fixed. The standing test stops a run at a random step, goes on in a fresh process and compares hashes.
 
-## What is asked of the contract
+## What the contract says to a cloth
 
-Six places where a cloth doesn't fit [the page](2026-12-25-bakes.md) as it stands. The steward rules.
+Settled with `palladion-architecture-design` on 2026-12-25 and written in [the page on bakes](2026-12-25-bakes.md), the record with it: what a step was given is read at fixed `moments` of a step and named as a frame names it; `settle` steps come before the first sample, at the moments before `begin`; `space` and `carry`; several cloths in one run where the script says that they touch. This page adds what the solver makes of them.
 
-1. **What a step was given is taken at moments that the run fixes, not at the substeps.** The page has both "the name of every step is known before it has been worked out" and "each value that it read, at the times of its substeps", while substeps are chosen from the state. Together they can't hold. *Proposed:* a step is divided into `moments` equal parts, a number of the run (1 for a skin at 48 a second, 4 for a shaken pin); reads are taken at their ends, with their rates where they have one, and the solver goes between them along the same cubic by which posed points are read. Substeps are free, and names are known at once.
-2. **By value, but named as a frame names it.** Hashing 50,000 posed points a step would mean bringing them back from the card. A frame's key already names posed points by content: program, constant parts by hash, and the controls' values at that moment. *Proposed:* `Kₙ` takes that name of what was read. Two recipes that give the same points have two names, which costs a run and never a wrong picture.
-3. **Steps before the first picture.** A flag flies already when the film begins, and a shirt has to fall onto its wearer first: 70 frames of it in the study's shot. *Proposed:* `settle` steps before sample 0. They have names, entries and checkpoints and no samples. The scene stands meanwhile as at its first moment; a figure comes from its rest pose to it, and how is told by whoever gives the posed points.
-4. **In whose space it is worked out.** A flag on a ship, a scarf in a moving car, a curtain in a room that turns. *Proposed:* `space` names a node, the world if none; the samples lie in that node's space. `carry`, from 1 to 0, is how much of that space's own motion the cloth feels. At 0 the ship can be moved about without a new run, and this is what an animator wants half of the time; at 1 its motion is one of the things given.
-5. **Several things in one run.** Shirt and apron push each other: one run, two entries of `gives`. Cloths that never touch are runs of their own, so an edit of one doesn't cost the other. The SDK decides by what the author says touches what, and never by looking at the result.
-6. **The step may be finer than the film's frame.** The curve through two samples with their speeds misses what happens between them, and a flag's end snaps. The solver knows its own middle, so it measures that miss, in metres, and the build says so if a sample more would show. No change to the page; the default is the film's frame, halved below 48 a second.
+- **Between two moments** the solver follows the cubic through both places with both speeds, so its substeps are its own.
+- **`carry`:** in the space of a ship that moves, a point of the cloth feels what is left of the ship's own motion: its acceleration, its turning (Coriolis, centrifugal, the change of the turning) and the way that "down" turns, all times `carry`. The wind is the world's, seen from the ship, times `carry` too: the ship's own way makes wind at 1 and none at 0.
+- **The sample's step** is the film's frame. The solver knows its own middle between two samples, measures how far the drawn curve misses it, and the build says so where a sample more would show.
+- **The spacing comes from the fabric and the thing's own size,** never from the picture: a camera that moves must not start a new run. For a close shot the author says `spacing=`.
+- **At rest it is at rest.** A piece that has not moved by more than a few hundredths of a millimetre for a while, and that nothing given to it disturbs, sleeps: its bytes stay, so the sample is the same blob and the frame is not drawn again. It wakes when a wind, a push, a body or a neighbour moves. The study says at what speed and after how long.
+- **Contact counts at the surface that is drawn.** The card makes a cloth finer between its points ("triangles by the picture", `gpu-driven-rendering`), and a figure's body too. So the distance that contact keeps is the fabric's thickness and what both refined surfaces can lie off the solver's triangles. First rule for a figure, with `PC`: its cage divided once and moved to the places of the limit surface, and a gap of at least half a millimetre.
 
-### The record
+The solver's own tables, for schema with step 3:
 
 ```
-table Bake {
-  solver:BakeSolver (id: 0,1);  // a union: ClothSolver now; GasSolver, LiquidSolver, BodiesSolver as they come
-  reads:[BakeRead] (id: 2);
-  space:uint = 4294967295 (id: 3);   // the node in whose space it is solved and stored; the world if none
-  carry:double = 1 (id: 4);
-  begin:long (id: 5);           // flicks of the scene at sample 0
-  step:long (id: 6);
-  steps:uint (id: 7);
-  settle:uint (id: 8);          // steps before sample 0
-  moments:ubyte = 1 (id: 9);    // parts of a step at whose ends its reads are taken
-  gives:[uint] (id: 10);        // nodes whose samples it writes
-  // filled in by the build
-  run:Hash (id: 11);            // K₀: which list; the solver's own text is in it, so not in the wire
-  done:uint (id: 12);           // samples that this package has; the film is whole when it equals steps + 1
-}
-table BakeRead {
-  what:BakeWhat (id: 0);        // Body, Wind, Force, Pin, Push, Guide, Drag...: what it is to the solver
-  node:uint (id: 1);            // posed points, a field, a column's table, another bake's samples
-  value:uint (id: 2);           // or an expression, of time and for Wind and Force of place too
-  to:uint = 4294967295 (id: 3); // which of `gives` it concerns; all if none
-  numbers:[double] (id: 4);     // of its kind: a body's friction and thickness, a push's strength
-}
-table ClothSolver { parts:[ClothPart] (id: 0); spacing:double (id: 1); gravity:Vec3 (id: 2); air:double (id: 3); }
+table ClothSolver { parts:[ClothPart] (id: 0); spacing:double (id: 1); air:double (id: 2); }
 table ClothPart {
-  pattern:ResourceRef (id: 0);  // points in the plane of the cloth, warp along x, and the faces
-  start:ResourceRef (id: 1);    // the same points in space at the first step
-  fabric:Fabric (id: 2);
-  pinned:ResourceRef (id: 3);   // a weight a point, by Pin read; absent: nothing is held
+  pattern:ResourceRef (id: 0);  // places in the plane of the cloth, warp along x, given by face corner, so that a seam may join two edges
+  faces:ResourceRef (id: 1);
+  start:ResourceRef (id: 2);    // the points in space at the first step
+  fabric:Fabric (id: 3);
   rest_bend:ResourceRef (id: 4);// pressed creases, a curled edge; absent: flat
 }
 table Fabric { weight:double; stretch_warp:double; stretch_weft:double; shear:double; bend_warp:double; bend_weft:double; thickness:double; friction:double; damping:double; }
 ```
 
-Fabric in SI units: kg/m², N/m, N·m, m. Numbers without `BakeRead` hold for the whole run and enter `K₀`.
+Fabric in SI units: kg/m², N/m, N·m, m.
 
 ## What an author writes
 
@@ -109,7 +87,7 @@ scene.play(flag.animate(run_time=3).guide_to(folded, strength=.7))      # in thi
 - **In a group it is worked out in that group** (`ship.add(flag)`), which is `space`; `inertia=` is `carry`: 1 as in nature, 0 if the ship may be moved without a new run.
 - **Its own time** has the kit's words (`speed`, `delay`, `time`): it plays its samples and needs no new run.
 - **Fabrics have names:** silk, chiffon, nylon, cotton, linen, wool, denim, canvas, leather, rubber, paper. Beneath a name are measured numbers, printed by `P.Fabric("silk")`; `P.Fabric("silk", weight=.12)` changes one. Drape is checked against what textile laboratories publish for such cloth, below.
-- **Resolution isn't asked for.** The run has a spacing from the size of the fabric's own folds and of the thing in the picture, coarse for a preview. `spacing=.008` says it.
+- **Resolution isn't asked for.** The run has a spacing from the size of the fabric's own folds and of the thing itself, coarse for a preview. `spacing=.008` says it.
 - **The coarse run is shown while the final is worked out,** and the picture says which it is. A build can be told to stop at the coarse one.
 
 ## The solver study
@@ -122,6 +100,7 @@ What a viewer sees first is the size of the folds, life in the small ones, and n
 |---|---|
 | **XPBD with small steps** (20 to 100 a frame, one round each) | simplest, lively, no sums over the whole; stiffness holds only as steps shrink, which finer cloth makes worse by the square |
 | **Vertex block descent** with contact by offset geometry (2024, 2025) | no point ever goes through, by bounds on its way; nothing global; same trouble with fine, stiff cloth |
+| **Explicit steps at the speed of sound** in the cloth (some hundred a frame, nothing solved) | each step is one kernel over tiles of 64 points; exact, lively, nothing damped, the same bits for free; whether a card is fast enough for so many steps was never asked by those who write solvers. It is the converged run of the others in any case, so it is built first |
 | **Newton with conjugate gradients** and a preconditioner of several levels | the one whose rounds don't grow with resolution; needs sums over all points, by a fixed tree |
 | **A mixture:** several levels for the smooth part, blocks for the fine and for contact | what the numbers may ask for; tried third |
 
@@ -140,18 +119,20 @@ What a viewer sees first is the size of the folds, life in the small ones, and n
 | looks | film beside a converged run (steps and rounds until the picture stands), judged blind on consecutive frames |
 | right folds | their number and the shadow's area in the *drape test* of textile laboratories: 30 cm of cloth over a disc of 18 cm, against published values by fabric |
 | stretch | the largest and the 95th percentile, against what the fabric's number gives |
-| through | edges that cross a face at the end of each step: 0 is asked |
-| shiver | speed left and its share above 12 Hz, two seconds after a drape came to rest |
+| through | edges that cross a face at the end of each step, of the refined cloth and the refined body: 0 is asked |
+| shiver | speed left and its share above 12 Hz, two seconds after a drape came to rest; from which moment on the bytes stay the same |
 | cost | seconds on an L4 for the ten seconds |
 | change of resolution | number and size of folds and the outline, 10 against 160 thousand |
 
-The method that is taken is the quickest of those that pass by eye and let nothing through at 160 thousand points; the converged run stays as the reference.
+The method that is taken is the quickest of those that pass by eye and let nothing through at 160 thousand points; the converged run stays as the reference. What a method gives beyond cloth counts too: stiff bodies that stack, roll and knock come after it, and a contact and a way of solving that serve both are worth something against one that is only quicker on sheets.
+
+*Order:* the sleeve at 40,000 points first, since it knocks methods out; a method that loses where it has to win is dropped; 160,000 points only for what is left.
 
 **Two known traps** (from the literature and the shots, to be looked at first): straight triangles that can't stretch can't fold either, and the cloth turns to cardboard unless the pattern's triangles are chosen for it or bending is spread over more than two; and a flag in an even wind streams out flat, so what makes a flag live is the wind's own turning, on the scale of the flag, carried along with it.
 
 ## The first slice, and how it is judged
 
-1. A new author, an agent that has our guide and nothing else, makes the flag, the drape and the sail in one scene each, a few lines for the cloth; ours look right beside footage of the real thing on consecutive frames, to somebody who didn't build this, then to the owner.
+1. A new author, an agent that has our guide and nothing else, makes the flag, the drape and the sail in one scene each, a few lines for the cloth, and two scenes of its own choosing in fabrics that weren't tuned on; ours look right beside footage of the real thing on consecutive frames, to somebody who didn't build this, then to the owner.
 2. The edits: the gust from second 8 to 9; another colour (no step is worked out again); linen to silk; the table moved.
 3. A run that was killed goes on and gives the same bytes.
 4. *Goals from today's knowledge, on an L4, to be corrected by the study:* the coarse run in under 5 s for ten seconds of film; the final of 40,000 points faster than it plays; 160,000 in some minutes.
@@ -166,11 +147,11 @@ The method that is taken is the quickest of those that pass by eye and let nothi
 | 4 | Posed points of any mesh as bodies; self contact; the drape; the figure's shirt | `gpu-driven-rendering`: posed points on the card; `PC` |
 | 5 | Words, guide, fabrics' table, new author, edits | `C3` |
 | 6 | **Smoke:** bricks carried by their flow, given to the marched bodies of `C12-densities`; `moments`, `settle`, `space` and wind are the same | 3 |
-| 7 | **Splashing water** | 6 |
+| 7 | **Stiff bodies** that stack, roll and knock; before or after smoke, as the study leaves it | 3 |
+| 8 | **Splashing water** | 6 |
 
 ## Open
 
-- Who smooths a cloth between its points for a close shot: at 1 cm its folds are right and its outline shows corners. A finer mesh in the sample costs 4 to 16 times the bytes; a rule in the constant part, as a figure's subdivision, costs none. For `C5` and `gpu-driven-rendering`.
-- Thickness and hems: a sheet is drawn from both sides now. A few edges seen against light may want a rim.
+- Thickness and hems: the producer of the finer points makes them later (`C5`), not the solver.
 - Whether the final must look like the coarse run. The study says how far the two agree by themselves; if not enough, the coarse run becomes a guide, which the contract allows.
 - Whether a flag needs air that answers it (its own eddies), beyond a wind that turns by itself. With smoke the air is there anyway.
