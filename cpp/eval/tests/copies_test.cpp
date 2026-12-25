@@ -136,6 +136,13 @@ TEST(Copies, WhatIsWrongIsRefusedByName) {
          s.pkg->composition->nodes[s.first]->kind.AsSurface()->shader = stone;
          s.pkg->composition->nodes[s.mesh(0)]->kind.AsSurface()->shader = stone;
        }},
+      // Below the Copies, and no surface wears it: nothing reads the value for a copy.
+      {"that each copy has its own of", [](Field& s) {
+         const auto stone = s.shader(S::ShaderPoint::SurfaceMaterial, "Stone", "stone", s.copies), v = s.shader_value(stone, "rough", {0});
+         s.pkg->composition->nodes[v]->properties.clear();
+         const E x = s.b.column(s.reads(s.table, 1)), none = s.b.constant(0);
+         s.base(v, P::ShaderElement, expr({x.id, none.id, none.id, none.id}));
+       }, "NOT_DRAWN_YET"},
       {"has a value of the row of", [&](Field& s) {
          const auto other = s.Rows::table(1);
          s.constants(other, "grey", Kind::Number, 1, {1}), s.constants(other, "greyer", Kind::Number, 1, {1});

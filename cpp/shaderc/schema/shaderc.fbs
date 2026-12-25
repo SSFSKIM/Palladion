@@ -13,6 +13,7 @@ table Compile {
   frame_height:double; // in the frame's units
   metal:bool;          // beside the SPIR-V
   material:bool;       // a surface's
+  space:bool;          // something in space
 }
 
 table Field {
@@ -89,6 +90,7 @@ table Check {
   reads:uint;               // Compiled's
   lamps:ubyte;              // Compiled's
   examined_place:[ubyte];   // Compiled's
+  box:[float];              // of something in space, in its own space: its least three coordinates and its greatest; none: everywhere
 }
 table Checked { messages:[Message]; steps:ulong; runs:uint; }
 

@@ -33,8 +33,8 @@ float decoded(float c) {
 uint bitsOf(Field f, float v) {
     if ((f.how & kHeld) != 0u) v = clamp(v, f.low, f.high);
     switch (f.how & kType) {
-    case 1u: return asuint(int(clamp(round(v), -2147483648.0, 2147483520.0)));
-    case 2u: return uint(clamp(round(v), 0.0, 4294967040.0));
+    case 1u: return asuint(int(clamp(rint(v), -2147483648.0, 2147483520.0)));
+    case 2u: return uint(clamp(rint(v), 0.0, 4294967040.0));
     case 3u: return v != 0.0 ? 1u : 0u;
     default: return v == 0.0 ? 0u : asuint((f.how & kColour) != 0u ? decoded(v) : v);
     }

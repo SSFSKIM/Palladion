@@ -162,6 +162,7 @@ bool check_copies(const S::ScenePackage& pkg, const Graph& graph, ir::Diagnostic
   };
   // A shader's value may be of the row where every surface that wears it is copied for that table's rows.
   std::map<std::uint32_t, std::vector<std::uint32_t>> by_row;  // of a Shader node, those of its values
+  std::set<std::uint32_t> worn;                                // those that a copied surface's material has
   for (std::uint32_t i = 0; i < count; ++i) {
     const S::Surface* f = nodes->Get(i)->kind_as_Surface();
     if (!f || f->shader() >= count) continue;
@@ -179,11 +180,12 @@ bool check_copies(const S::ScenePackage& pkg, const Graph& graph, ir::Diagnostic
         if (outputs.size() != property_info(p->id())->components)
           refuse(ir::code("COPIES_INVALID"), v, "has a value of " + std::to_string(outputs.size()) + " numbers, and it is " + std::to_string(property_info(p->id())->components));
       }
-      if (over[v] < 0) over[v] = over[i], own.push_back({v, S::PropertyId::ShaderElement});
+      if (over[v] < 0) over[v] = over[i];  // its shader may lie below the Copies itself
+      if (worn.insert(v).second) own.push_back({v, S::PropertyId::ShaderElement});
     }
   }
   for (std::uint32_t i = 0; i < count; ++i) {
-    if (over[i] < 0 || nodes->Get(i)->kind_as_ShaderValue()) continue;
+    if (over[i] < 0 || worn.contains(i)) continue;
     for (std::uint32_t k = 0; k < size_of(nodes->Get(i)->properties()); ++k) {
       const S::Property& p = *nodes->Get(i)->properties()->Get(k);
       const S::ExprRef* e = p.value_as_ExprRef();
