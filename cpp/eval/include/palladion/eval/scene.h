@@ -93,6 +93,7 @@ using Mat4 = std::array<double, 16>;
 struct Shutter {
   std::uint32_t steps = 1;
   std::uint32_t angle = 360;  // whole degrees, 1 to 360; 360 is the whole frame
+  bool middle = false;        // of three steps: they are the two of a shutter of two, and between them the middle
   static Shutter of(const schema::PresetSettingsT& settings);
   /// Why no frame can be drawn with it; empty when one can.
   std::string fault() const;

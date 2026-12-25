@@ -133,8 +133,9 @@ std::shared_ptr<const scene::FrameDescription> Describer::at_two(std::int64_t fr
   const bool still = scene::scene3_steps(*two) == 1;
   if (!still && (scene::moving_steps(*two) != 2 || !view3d::shutter_draws(*two, blur.size[0], blur.size[1]))) return nullptr;
   if (!still && scene::light_steps(*two->scene3).value_or(2) > 1) return nullptr;  // both views are lit as at one step
-  // Where a row is between the two, no renderer works out yet.
-  if (!still && std::ranges::any_of(two->scene3->runs, [](const auto& placed) { return placed.run->copied; })) return nullptr;
+  // Where a row is between the two, no renderer works out yet; one view asks for its middle too.
+  const bool copied = !still && std::ranges::any_of(two->scene3->runs, [](const auto& placed) { return placed.run->copied; });
+  if (copied && !blur.middle) return nullptr;
   if (!still && (two->around || shadows::shadowed(*two) || view3d::needs_lit(*two->scene3)) && !(blur.lit && light_of_two(*two))) return nullptr;
   auto steps = scene::overlay_moments(*two, double(blur.size[1]) / two->view->frame_size[1], [&](const ir::Hash& path) {
     const auto [at, is_new] = extents_.try_emplace(path);
@@ -155,6 +156,11 @@ std::shared_ptr<const scene::FrameDescription> Describer::at_two(std::int64_t fr
     two = std::move(placed);
   }
   const bool pictures = keeps(blur) && !two->scene3->cards.empty();  // among which the views are still two
+  if (copied) {
+    if (pictures) return nullptr;
+    const auto three = worker_.describe(frame, {3, blur.shutter.angle, true}, later, false);
+    return three && !later.has_errors() ? scene::with_middle(*two, three.get()) : nullptr;
+  }
   if (!blur.middle || pictures || (still && !(blur.still_too && has_3d(*two)))) return two;
   return still ? scene::middle_of_still(*two) : scene::with_middle(*two);
 }

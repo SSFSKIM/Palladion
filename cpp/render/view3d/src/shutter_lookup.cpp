@@ -156,7 +156,8 @@ Fragment plan(std::span<const NodeShape> nodes, const Member& member) {
       }
       case MoveBelow: {
         auto p = compute({own(Motions, Read, cs), own(Chunks, Read, cs), {motion(ViewTiles), Read, indirect}, own(BelowNear, member.middle ? ReadWrite : Write, cs)}, 1, 50'000);
-        if (!member.middle) p.uses.push_back(own(BelowMotion, Write, cs)), shape_uses(p, nodes.front(), cs);
+        if (!member.middle) p.uses.push_back(own(BelowMotion, Write, cs));
+        shape_uses(p, nodes.front(), cs);
         if (member.draws_shapes()) p.uses.push_back(own(Shapes, Read, cs));
         for (U k : {SurfacesK, SurfacesS, SurfacesMore, SurfacesRest}) p.uses.push_back({SlotRef::input(Below, 0, k), Read, cs});
         return p;
@@ -307,8 +308,9 @@ void record(RecordContext& c, const Member& member) {
     const auto seen = [&](U component) { return SlotRef::input(Below, 0, component); };
     const auto& eye = camera_of(c.frame, part(0, steps).step);
     const auto depth = raster_depth(eye);
+    const CopiedChunks copied = copied_chunks(c, *e);
     const PosedMoved p{by.address(SlotRef::own(Motions)), by.address(SlotRef::own(Chunks)), by.address(seen(SurfacesRest)), 0, 0,
-                       {depth[0], depth[1]}, eye.projection == schema::Projection::Perspective ? 1u : 0u, ~0u, by.address(motion(ViewTiles)),
+                       {depth[0], depth[1]}, eye.projection == schema::Projection::Perspective ? 1u : 0u, copied.count ? copied.count : ~0u, by.address(motion(ViewTiles)), copied.chunks,
                        by.handle(seen(SurfacesK)), by.handle(seen(SurfacesS)), by.handle(seen(SurfacesMore)), by.handle(SlotRef::own(BelowNear)), 0};
     e->dispatchIndirect(c.pipelines[CsMovedUnder], &p, sizeof p, by.use(motion(ViewTiles)), 16);
     e->end();

@@ -139,6 +139,7 @@ struct PosedMoved {
   float depth[2];
   U flags, count;
   Address tiles;  // csMovedUnder's
+  Address copies;
   Address k, s, more, near, motion, shapes = 0, deep = 0;
 };
 // shutter_pose.slang's PosedRef, of a given view.
@@ -212,7 +213,7 @@ void put_motions(const ShutterData&, U view, std::array<U, 2> extent, std::span<
 // and the surfaces' pipeline is that one's.
 void record_shapes(graph::RecordContext&, gpu::Pipeline* surfaces, gpu::Pipeline* copies, U view, U steps, U width, U height, bool translucent, U under = 0);
 void shape_uses(graph::PassTemplate&, const graph::NodeShape&, U stage = gpu::kStageVertex | gpu::kStageIndirect);  // the surfaces', after the first four
-gpu::RenderPipelineDesc shape_pipeline(bool ways = false), shape_copies_pipeline();
+gpu::RenderPipelineDesc shape_pipeline(bool ways = false), shape_copies_pipeline(bool ways = false);
 /// Of a frame's copies, where the chunks are that follow `count` others in the triangles' numbers. All there are where nothing is copied.
 struct CopiedChunks {
   U count = ~0u;

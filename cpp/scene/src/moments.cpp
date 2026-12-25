@@ -1,3 +1,4 @@
+#include "palladion/eval/tables.h"
 #include "palladion/scene/moments.h"
 
 #include <algorithm>
@@ -458,8 +459,14 @@ std::shared_ptr<const FrameDescription> middle_of_still(const FrameDescription& 
   return out;
 }
 
-std::shared_ptr<const FrameDescription> with_middle(const FrameDescription& two) {
+std::shared_ptr<const FrameDescription> with_middle(const FrameDescription& two, const FrameDescription* three) {
   if (moving_steps(two) != 2) throw std::invalid_argument("scene: a middle lies between two steps");
+  std::vector<const Draw3*> rows;  // what is copied, at all three
+  if (three && three->scene3)
+    for (const Scene3::Placed& placed : three->scene3->runs)
+      for (const Draw3& d : placed.run->draws)
+        if (placed.run->copied && d.copied) rows.push_back(&d);
+  std::size_t copied = 0;
   auto out = std::make_shared<FrameDescription>(two);
   if (two.view->steps.size() == 2) {
     auto view = std::make_shared<View>(*two.view);
@@ -474,12 +481,20 @@ std::shared_ptr<const FrameDescription> with_middle(const FrameDescription& two)
     auto scene = std::make_shared<Scene3>(*two.scene3);
     for (Scene3::Placed& placed : scene->runs) {
       const Run3& from = *placed.run;
-      if (from.steps < 2) continue;
+      if (from.steps < 2) {
+        if (from.copied) copied += std::size_t(std::ranges::count_if(from.draws, [](const Draw3& d) { return d.copied != nullptr; }));
+        continue;
+      }
+      const std::size_t before = copied;
       Run3 run;
       run.draws.reserve(from.draws.size());
       for (const Draw3& d : from.draws) {
         Draw3& to = run.draws.emplace_back(d);
         if (d.model.size() == 2) to.model.insert(to.model.begin() + 1, Between(d.model[0], d.model[1]).pose(8));
+        if (d.copied) {
+          if (copied >= rows.size() || rows[copied]->entity != d.entity || rows[copied]->copied->child != d.copied->child) return nullptr;
+          to.copied = rows[copied++]->copied;
+        }
         const std::size_t n = d.kernel.leaf_count;
         if (d.kind == Draw3::Kind::Kernel && d.kernel.params.size() == 2 * n) {
           std::vector<float> mean(n);
@@ -490,7 +505,10 @@ std::shared_ptr<const FrameDescription> with_middle(const FrameDescription& two)
       run.leaves = from.leaves, run.meshes = from.meshes;
       run.opaque = from.opaque, run.steps = 3, run.reach = from.reach;
       run.casts = from.casts, run.lit = from.lit, run.display = from.display, run.formula = from.formula, run.coloured = from.coloured, run.images = from.images;
-      run.hash = named(from.hash);
+      run.shaded = from.shaded, run.copied = from.copied;
+      std::vector<Hash> of{from.hash};
+      for (std::size_t k = before; k < copied; ++k) of.push_back(rows[k]->copied->places->hash);
+      run.hash = list_root("palladion.scene.middle.v1", std::uint32_t(of.size()), of);
       placed.run = std::make_shared<const Run3>(std::move(run));
     }
     for (Card& c : scene->cards)

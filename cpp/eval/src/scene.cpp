@@ -3587,6 +3587,7 @@ std::int64_t step_time(const FrameGrid& grid, std::int64_t frame, const Shutter&
   const std::int64_t start = grid.frame_start(frame), length = grid.frame_start(frame + 1) - start;
   if (shutter.steps == 1) return start;
   static const char* const part = std::getenv("PLD_PART");  // trial: "K/N", the K-th of N frames of so many steps whose mean is one of N times as many
+  if (shutter.middle && shutter.steps == 3) return start + std::int64_t(__int128(step + 1) * shutter.angle * length / (__int128(360) * 4));
   if (part) {
     const std::int64_t k = part[0] - '0', n = part[2] - '0';
     return start + std::int64_t((2 * __int128(step * n + k) + 1) * shutter.angle * length / (__int128(720) * shutter.steps * n));

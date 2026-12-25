@@ -62,6 +62,8 @@ struct ShapeCopiesPush {
   U first, bits;
   float scale;
   U under;
+  float ahead = 0;
+  U none = 0;
   Address nearest = 0, given = 0;
 };
 static_assert(sizeof(ShapeCopiesPush) == shaders::push::view_shape_copies::g::size);
@@ -1211,7 +1213,7 @@ Executable executable(const Member& member) {
       kernel(module, !middle ? entry.data() : entry == "csHidden" ? "csOver" : entry == "csHiddenGlass" ? "csOverGlass" : entry.data(), of);
   if (member.glass) {
     for (const char* entry : {"csMotionGlass", "csMotionGlassOne", "csMotionGlassShown", "csGlassMotion", "csFinish", "csFinishOne"}) kernel(motion, entry);
-    x.pipelines.push_back(shape_pipeline(middle)), x.pipelines.push_back(shape_copies_pipeline());
+    x.pipelines.push_back(shape_pipeline(middle)), x.pipelines.push_back(shape_copies_pipeline(middle));
     x.modules.push_back(shaders::view_shape()), x.modules.push_back(shaders::view_shape_copies());
     if (x.pipelines.size() != GlassStep) throw std::logic_error("register_shutter: the pipelines' numbers");
     std::ranges::copy(glass_step::pipelines(), std::back_inserter(x.pipelines));
@@ -1244,6 +1246,7 @@ Executable executable(const Member& member) {
   };
   x.fits = [glass = member.glass, middle, cards = member.with.cards](const FitContext& c) {
     if (!fits_views(c, middle)) return false;
+    if (middle && !c.within("copies in the shutter's own view", regions::FrameContext::from(c.frame).producers.view->view3d.list->copied.size(), 0)) return false;
     if (!cards && pictures_of(c.frame)) return c.within("cards read as pictures", 1, 0);
     return fits(c) && (glass || (raster_step::fits(c) && c.within("surfaces that change shape", changing_shapes(*regions::FrameContext::from(c.frame).description->scene3), 0)));
   };
@@ -1299,8 +1302,7 @@ const scene::CameraStep& camera_of(const void* frame, U step) {
 bool fits_views(const FitContext& c, bool middle) {
   const auto& f = regions::FrameContext::from(c.frame);
   if (middle != (scene::moving_steps(*f.description) == 3)) return c.within("a frame described otherwise than for this many views", 1, 0);
-  // Copies have no poses here.
-  return !middle || c.within("copies under one view", f.producers.view->view3d.list->copied.size(), 0);
+  return true;
 }
 float range_of(const scene::CameraStep& c) {
   if (c.projection == schema::Projection::Perspective) return 0;
@@ -1381,8 +1383,8 @@ gpu::RenderPipelineDesc shape_pipeline(bool ways) {
   if (ways) p.colors = {{gpu::Format::RGBA16Float}, {gpu::Format::RGBA16Float}};
   return p;
 }
-gpu::RenderPipelineDesc shape_copies_pipeline() {
-  auto p = shape_pipeline();
+gpu::RenderPipelineDesc shape_copies_pipeline(bool ways) {
+  auto p = shape_pipeline(ways);
   p.module = shaders::view_shape_copies(), p.label = "shutter.shape.copies";
   return p;
 }
@@ -1436,9 +1438,9 @@ void record_shapes(RecordContext& c, gpu::Pipeline* pipeline, gpu::Pipeline* cop
     const Copies& all = Copies::of_frame(c.frame, data);
     const U product = Named{c}.use(SlotRef::input(Surfaces, std::int32_t(list.size()) - 1));
     const Address at = e->address(product);
-    ShapeCopiesPush push{e->address(c.uses[2][0]) + s.motions[view].size() * sizeof(DrawMotion) + Address(moving - s.changing.begin()) * sizeof(DrawEnds),
+    ShapeCopiesPush push{e->address(c.uses[targets.size()][0]) + ends_in(s, view) + Address(moving - s.changing.begin()) * sizeof(DrawEnds),
                          at + 4 * Address(all.head.chunks_at), row.address, at + all.places_of(p.step), at + all.places_of(p.from), at + all.places_of(p.to),
-                         0, all.head.bits, p.scale, under, under == 1 ? nearest : 0, under == 2 ? nearest : 0};
+                         0, all.head.bits, p.scale, under, ways ? -1.f : 0.f, 0, under == 1 ? nearest : 0, under == 2 ? nearest : 0};
     using Kind = DrawList::Copied::Kind;
     for (const Kind kind : {Kind::Opaque, Kind::Holes, Kind::Fading, Kind::Glass}) {
       if ((kind >= Kind::Fading) != translucent || all.head.first_unit[U(kind)] == all.head.first_unit[U(kind) + 1]) continue;
