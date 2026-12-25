@@ -544,6 +544,19 @@ def test_a_lamp_does_not_turn_into_another() -> None:
         assert e.value.line == line
 
 
+def test_a_lamp_fades_into_another(film) -> None:
+    first, panel = (P.Lamp((x, 0, 4), size=(1, 1), aim=(0, 0, 0), strength=much) for x, much in ((-3, 1), (3, 2)))
+    sun, s = P.Lamp(direction=(1, 0, 1)), scene_of(P.Box(.1, .1, .1), first)
+    s.play(P.FadeTransform(first, panel, rate_func=linear))
+    s.play(P.FadeTransform(panel, sun, rate_func=linear))
+    s.wait(.5)
+    f = film(s)
+    lux = [sum(lamp.lux((0, 0, 0)) for lamp in f.lights(k)) for k in range(10)]
+    one = lighting.LAMPS[0][6]
+    close((lux[0], lux[4], lux[8]), (one, 2 * one, one), 2e-2)
+    assert min(lux) > .9 * one, lux
+
+
 def test_a_panel_has_a_place_in_the_world_and_no_distance() -> None:
     with pytest.raises(NotImplementedError, match="3D world"):
         P.Lamp((0, 0, 4), size=(1, 1)).at_distance(40)
