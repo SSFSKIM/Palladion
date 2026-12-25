@@ -1314,7 +1314,7 @@ void lightAlong<let whole : bool>(ViewRef r, float2 at, float2 motion, inout Exp
         float4 ow = c;
         float3 s = d;
         apart(ow, s);
-        cover += w * ow.w * luminanceOf(s);
+        cover += w * ow.w * lightLuminance(s);
         if (((k - first) & 1) == 0 && k != last) {
             held = w;
             continue;
