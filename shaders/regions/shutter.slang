@@ -59,7 +59,10 @@ struct ViewRef {
     uint wholeRecords;
     uint layered;
     uint4* wholeSamples;
-    uint4 pad;
+    // The finished picture, the layer with it, in the tiles that some ALONG_GLASS tile reads (view3d/motion.slang's
+    // csFinishGiven): the first view's alone.
+    DescriptorHandle<Texture2D<float4>> sharpOw;
+    DescriptorHandle<Texture2D<float4>> sharpS;
     DescriptorHandle<Texture2D<float4>> ow;
     // `s` has the coverage beside the radiance, so that with one light only it is read
     DescriptorHandle<Texture2D<float4>> s;
@@ -1179,11 +1182,6 @@ float integral(float x) {  // the cubic filter's, from 0 to x
     const float r = a < 1.0 ? a * (1.0 + a * a * (0.375 * a - 0.8333333)) : -0.16666667 + a * (2.0 + a * (-2.0 + a * (0.8333333 - 0.125 * a)));
     return x < 0.0 ? -r : r;
 }
-#ifdef GIVEN
-static const bool kFinishes = false;  // nobody stores the finished picture of a given view as yet
-#else
-static const bool kFinishes = true;
-#endif
 struct Filter { DescriptorHandle<SamplerState> between; };  // after the overlays' records
 static const int kColumns = 512;  // kFarthest's, and what the filter has past both ends
 // What a kernel leaves of a pixel.
@@ -1230,14 +1228,14 @@ void leave(uint2 out, float3 linear) { g.picture[out] = roundHalf4(float4(linear
 void readAlong<let whole : bool>(ViewRef r, DescriptorHandle<SamplerState> between, float2 on, out float4 c, out float3 d) {
     d = float3(0);
 #ifdef GIVEN
-    c = oneLight() ? r.s.SampleLevel(between, on, 0.0) : r.ow.SampleLevel(between, on, 0.0);
-    if (!oneLight()) d = r.s.SampleLevel(between, on, 0.0).xyz;
+    if (oneLight()) c = whole ? r.sharpS.SampleLevel(between, on, 0.0) : r.s.SampleLevel(between, on, 0.0);
+    else c = whole ? r.sharpOw.SampleLevel(between, on, 0.0) : r.ow.SampleLevel(between, on, 0.0);
 #else
     c = whole ? r.sharpOw.SampleLevel(between, on, 0.0) : r.ow.SampleLevel(between, on, 0.0);
-    if (!oneLight()) d = whole ? r.sharpS.SampleLevel(between, on, 0.0).xyz : r.s.SampleLevel(between, on, 0.0).xyz;
 #endif
+    if (!oneLight()) d = whole ? r.sharpS.SampleLevel(between, on, 0.0).xyz : r.s.SampleLevel(between, on, 0.0).xyz;
 }
-// `whole`: the finished picture, what is transparent with it, which is stored where such a tile reads (motion.slang's csFinish).
+// `whole`: the finished picture, what is transparent with it, which is stored where such a tile reads (motion.slang's csFinish, csFinishGiven).
 // Each place has its own where what lies beside the way looks another one: there it takes the samples on it.
 void lightAlong<let whole : bool>(ViewRef r, float2 at, float2 motion, inout Exposure sum) {
     // Where what is seen here at the shutter's two ends is in the view: `time` as along() has it.
@@ -1342,7 +1340,7 @@ void shade<let kind : uint, let again : bool>(uint tile, uint2 xy) {
     }
     bool moved = kind == AMONG_CARDS && cardsMove(tile);
     Exposure sum = unexposed();
-    if (kind == ALONG || (kind == ALONG_GLASS && kFinishes)) {
+    if (kind == ALONG || kind == ALONG_GLASS) {
         const float2 motion = oneMotion<kind == ALONG_GLASS ? 1u : 0u>(tile, at);
         moved = any(motion != 0.0);
         if (moved) lightAlong<kind == ALONG_GLASS>(g.views[0], at, motion, sum);
