@@ -350,10 +350,18 @@ float3 above(float3 way, float3 flat) {
     return over < 0.0 ? normalize(way - flat * over) : way;
 }
 
+// Edges' widths are put together by the mean of this: a lamp on a post is partly hidden by it for all the ground, an edge metres
+// wide, and where a narrow one crosses that the filter must not reach over it.
+static const float kNarrow = 4.0;
+float narrowness(float width) { return pow(width, -kNarrow); }
+float3 narrowness(float3 width) { return pow(width, -kNarrow); }
+float widthBy(float narrow, float met) { return pow(narrow / met, -1.0 / kNarrow); }
+float3 widthBy(float3 narrow, float3 met) { return pow(narrow / met, -1.0 / kNarrow); }
+
 // What a surface's rays to a lamp have found.
 struct Asked {
     float arrived, sent;  // light, of what could arrive
-    float width, met;     // the widths of the edges of what stood in the way, added up, and of how many rays
+    float width, met;     // of the edges of what stood in the way, narrowness(width) added up, and of how many rays
     bool glass;           // of a kernel that cannot ask what is translucent (no GLASS): some ray met it, and should have
 };
 uint momentOf(CastPoint a) { return min(uint(a.moment * float(kMoments)), kMoments - 1u); }
@@ -391,7 +399,7 @@ void ask<let what : Asks = Asks::Both, let near : bool = true, let Look : bool =
     if (hit > 0.0) {
         // A ball's light is as wide as it is at its middle; and a point's edge has a width too, or nobody would look for it.
         const float size = l.kind == kCastBall ? max(l.halfU, 1e-5 * far) : max(l.halfU, l.halfV), end = l.kind == kCastBall ? far + l.halfU : far;
-        o.width += 2.0 * hit * size * (l.kind == kCastSun ? 1.0 : 1.0 / max(end - hit, .01 * end));
+        o.width += narrowness(2.0 * hit * size * (l.kind == kCastSun ? 1.0 : 1.0 / max(end - hit, .01 * end)));
         o.met += 1.0;
     }
 }
