@@ -31,7 +31,8 @@ struct Find {
     Shaded* shaded;  // its step's record is followed by the draws' alone
     SurfaceCamera* camera;
     uint* tables;     // {codes, where the looks' materials begin, where their heads do, the runs each code has room for}, in
-                      // words from here; then a Code for each material, a word for each draw, 0 or 1 + its look, and those two
+                      // words from here, and the first of the looks that places of copies have (copied_materials.slang); then from
+                      // kTables on a Code for each material, a word for each draw, 0 or 1 + its look, and those two
     BumpCounter* pool;  // of the points, in blocks of kBlockWords
     uint* points;
     Atomic<uint>* counts;  // of each material's runs; and after them the records of `rest` that the view's would need, past `room`
@@ -45,10 +46,11 @@ struct Find {
     DescriptorHandle<Texture2D<uint2>> s;
     DescriptorHandle<Texture2D<uint>> more;
 };
+static const uint kTables = 8u;
 [[vk::push_constant]] ConstantBuffer<Find> g;
 
 Surfaces surfacesOf() { const Surfaces v = { g.rest, g.k, g.s, g.more }; return v; }
-Code codeOf(uint k) { return ((Code*)(g.tables + 4))[k]; }
+Code codeOf(uint k) { return ((Code*)(g.tables + kTables))[k]; }
 
 static const uint kNone = 0xffffffffu;
 #ifdef VIEW_PAINTED
@@ -77,7 +79,7 @@ MaterialPoint pointOf(Surface s, int2 p, uint reads, uint look) {
     at.normal = n / size;
     const float3 nx = place.normal(t.normal(wx)) * side / size, ny = place.normal(t.normal(wy)) * side / size;
     at.normalX = nx - at.normal * dot(at.normal, nx), at.normalY = ny - at.normal * dot(at.normal, ny);
-    if ((reads & (kReadsUv | kReadsUv2)) == 0u) return at;
+    if ((reads & (kReadsUv | kReadsUv2 | kReadsColor | kReadsValue)) == 0u) return at;
     const ImageHead head = ((ImageHead*)(g.tables + g.tables[2]))[look];
     [ForceUnroll] for (uint set = 0u; set < 2u; ++set) {
         if ((reads & (set == 0u ? kReadsUv : kReadsUv2)) == 0u) continue;
@@ -85,6 +87,14 @@ MaterialPoint pointOf(Surface s, int2 p, uint reads, uint look) {
         const float2 uv = a + b * w.y + c * w.z, ux = b * wx.y + c * wx.z, uy = b * wy.y + c * wy.z;
         if (set == 0u) at.uv = uv, at.uvX = ux, at.uvY = uy;
         else at.uv2 = uv, at.uv2X = ux, at.uv2Y = uy;
+    }
+    if ((reads & kReadsColor) != 0u) {
+        uint* colours = t.vertices + head.color;
+        at.color = cornerColour(colours, t.at.x) * w.x + cornerColour(colours, t.at.y) * w.y + cornerColour(colours, t.at.z) * w.z;
+    }
+    if ((reads & kReadsValue) != 0u) {
+        uint* values = t.vertices + head.value;
+        at.value = dot(w, float3(asfloat(values[t.at.x]), asfloat(values[t.at.y]), asfloat(values[t.at.z])));
     }
     if ((reads & kReadsUv) != 0u && (head.across != 0u || head.tangent != 0u)) {
         const float4 a = cornerTangent(head, t.vertices, t.at.x), b = cornerTangent(head, t.vertices, t.at.y), c = cornerTangent(head, t.vertices, t.at.z);
@@ -106,7 +116,7 @@ void csFindMaterials(uint3 t : SV_DispatchThreadID, uint i : SV_GroupIndex) {
         look[k] = 0u, code[k] = kNone;
         if (k >= count) continue;
         const Surface s = surfaceAt(surfaces, p, k);
-        look[k] = g.tables[4u + 4u * g.tables[0] + drawOf(SHADED, s.triangle)];
+        look[k] = g.tables[kTables + 4u * g.tables[0] + drawOf(SHADED, s.triangle)];
         if (look[k] == 0u) continue;
         if (s.index == kFirstSurface || s.index < g.room) code[k] = g.tables[g.tables[1] + look[k] - 1u];
         else g.counts[g.tables[0]].max(s.index + 1u);  // the frame is drawn again
@@ -163,7 +173,8 @@ void csFindMaterials(uint3 t : SV_DispatchThreadID, uint i : SV_GroupIndex) {
             const Surface s = surfaceAt(surfaces, p, k);
             uint* to = g.points + gFirst + before[k] * words;
             const MaterialPoint at = pointOf(s, p, reads, look[k] - 1u);
-            writeMaterialPoint(to, reads, k == 0u ? materialTarget(p) : kOfRest | s.index, look[k] - 1u, at);
+            const uint worn = isCopy(SHADED, s.triangle) ? g.tables[4] + chunkOf(SHADED, s.triangle).place : look[k] - 1u;
+            writeMaterialPoint(to, reads, k == 0u ? materialTarget(p) : kOfRest | s.index, worn, at);
 #ifdef VIEW_PAINTED
             if (painted) writeArriving(to + own, lamps, arrivingAt(litOf(g.shaded), p, s, at, c.reads, g.tables[g.tables[1] + g.looks + look[k] - 1u]));
 #endif
