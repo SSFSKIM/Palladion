@@ -184,6 +184,7 @@ struct RowsOf {
 struct Twice {
   eval::test::Rows s;
   std::uint32_t host = 0, table = 0, copies = 0;
+  std::uint32_t shade = s.gradient<S::LinearGradientT>(s.stop_list({{0, {1, 0, 0}}, {1, {0, 0, 1}}}), {0, 0, 0}, {1, 0, 0});
 
   /// The thing's children below `at`; `row`: nothing for what is copied, and each node's own number else.
   void thing(std::uint32_t at, const RowsOf& r, std::optional<std::uint32_t> row) {
@@ -204,6 +205,10 @@ struct Twice {
     s.base(pane, P::ZIndex, constant({-1}));
     s.base(pane, P::Scale, constant({.5, .25, 1}));
     s.tween(pane, P::Translation, span(4, 6), constant({0, 0, 0}), constant({.5, 0, 0}));
+    const std::uint32_t shaded = s.path(inner, unit_square());
+    styled(s, shaded, 0);
+    s.base(shaded, P::Scale, constant({.25, .5, 1}));
+    s.paint_with(shaded, true, shade);
     const std::uint32_t nodes[] = {square, inner, pane, wave};
     std::set<std::pair<std::uint32_t, P>> said;
     for (const auto& [part, says] : r.own)
@@ -321,6 +326,12 @@ void expect_alike(const Draw2& a, const Draw2& b, const std::string& what) {
   near(a.opacity, b.opacity, "opacity");
   near(a.brightness, b.brightness, "brightness");
   EXPECT_EQ(a.blend, b.blend) << what;
+  ASSERT_EQ(bool(a.geometry.path), bool(b.geometry.path)) << what;
+  if (a.geometry.path) EXPECT_TRUE(a.geometry.path->verbs == b.geometry.path->verbs && a.geometry.path->points == b.geometry.path->points) << what;
+  ASSERT_EQ(bool(a.gradient), bool(b.gradient)) << what;
+  if (!a.gradient) return;
+  EXPECT_EQ(a.gradient->stops->hash, b.gradient->stops->hash) << what;
+  for (std::size_t k = 0; k < 6; ++k) near(float(a.gradient->place[k]), float(b.gradient->place[k]), "gradient's place");
 }
 void expect_the_same_picture(const RowsOf& r, const std::string& name, const std::function<std::uint32_t(Twice&)>& around = [](Twice&) { return 0u; },
                              const std::function<void(Twice&)>& after_all = {}) {
@@ -545,7 +556,13 @@ TEST(FlatCopies, StandStillWithTheirTable) {
   S::NodeKindUnion u;
   u.Set(std::move(c));
   const std::uint32_t copies = s.add(std::move(u), 0, "Copies");
-  styled(s, s.path(copies, unit_square()));
+  const std::uint32_t thing = s.group(copies), wave = s.expr_path(thing, path_verbs({S::PathVerb::MoveTo, S::PathVerb::LineTo}),
+                                                                 {s.b.constant(0), s.b.constant(0), s.b.constant(1), read(s, t, C::Property, 0, P::Value)});
+  styled(s, s.path(thing, unit_square()));
+  styled(s, wave, .05, 0);
+  const std::uint32_t shaded = s.path(thing, unit_square());
+  styled(s, shaded, 0);
+  s.paint_with(shaded, true, s.gradient<S::LinearGradientT>(s.stop_list({{0, {1, 0, 0}}, {1, {0, 0, 1}}}), {0, 0, 0}, {1, 0, 0}));
   const std::uint32_t other = s.path(0, unit_square());
   styled(s, other);
   s.tween(other, P::Translation, span(0, 20), constant({0, 0, 0}), constant({1, 0, 0}));
@@ -557,7 +574,7 @@ TEST(FlatCopies, StandStillWithTheirTable) {
   Worker w(o);
   const auto first = described(w, 0);
   ASSERT_TRUE(first);
-  EXPECT_EQ(first->overlay[0]->draws.size(), 1002u);
+  EXPECT_EQ(first->overlay[0]->draws.size(), 2002u);
   const auto made = [&](std::int64_t f) {
     const auto before = w.counts().records_made;
     EXPECT_TRUE(described(w, f));
@@ -565,9 +582,18 @@ TEST(FlatCopies, StandStillWithTheirTable) {
   };
   if (!ir::self_check()) {
     for (std::int64_t f = 1; f < 12; ++f) EXPECT_EQ(made(f), 2u) << f << ": only what moves beside them is written again";
-    EXPECT_EQ(made(14), 1002u);
-    EXPECT_EQ(made(17), 1002u);
+    EXPECT_EQ(made(14), 2002u);
+    EXPECT_EQ(made(17), 2002u);
     EXPECT_EQ(made(18), 2u);
+  }
+  // What was kept is what a frame drawn alone has, when the frame that made it is gone.
+  for (const std::int64_t f : {2, 11, 13, 19}) {
+    Worker alone(o);
+    const auto kept = described(w, f), fresh = described(alone, f);
+    ASSERT_TRUE(kept && fresh);
+    const auto x = shown(*kept->overlay[0]), y = shown(*fresh->overlay[0]);
+    ASSERT_EQ(x.size(), y.size());
+    for (std::size_t d = 0; d < x.size() && !::testing::Test::HasFailure(); ++d) expect_alike(x[d], y[d], std::to_string(f) + ": draw " + std::to_string(d));
   }
 }
 
