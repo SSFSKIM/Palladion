@@ -4,7 +4,7 @@ Child of `C2`, on `2026-12-24-c2-rest-and-field-paint-design.md` (the place at r
 
 ## Purpose
 
-The owner took the first scholar shot as the painterly target (2026-12-24: "does reach the bar"). Nobody drew its light. Each part has a **form**, a few balls and tapered capsules between its joints, melted together, and the light is what that form gives under a lamp: a few flat shapes cut where the form turns away, edges broken by the brush's hairs, strokes that stick to the part. Lamp and figure move freely, and nothing is painted twice. `s2_light.py` of that shot is the reference for what follows; the names in brackets are its own.
+The owner judged the first scholar shot as reaching the bar as one reference sample of painterly 2D (2026-12-24: "does reach the bar"). That probe exposed what the engine lacked: general 2.5D form-lighting primitives (`Form`, `FormLamp`, `FormPaint`, `FormLight`) so an author can give any drawing a **form** (balls, tapered capsules, swells, or a height picture, melted together) and drive multi-stop light response, textured edges, and rest-space strokes from moving lamps — while keeping full control over arbitrary palettes, profiles and hand-drawn light shapes. `s2_light.py` of that sample served as the initial calibration probe (the names in brackets are its own), never as a single fixed style or ceiling.
 
 ## 1. The form
 
@@ -15,12 +15,12 @@ A form is a list of pieces between **marks**. A mark is a place, a height and a 
       v = z + f sqrt(r^2 - d^2)              up to where that falls with 2.25 f, at d = .91 r
       v = z + f (2.462 r - 2.25 d)           from there on: the same line straight on
 
-  The rounding is a parabola as long as the larger radius (at most half the line) to both sides of an end. Without it the slope of a tapered or tilted capsule would jump at its ends, and light would step across the elbow. That slope is about the clip's own outside a body (2.2); it decides the light on hems and sleeves' corners, so it is part of the meaning.
+  The rounding is a parabola as long as the larger radius (at most half the line) to both sides of an end. Without it the slope of a tapered or tilted capsule would jump at its ends, and light would step across the elbow. The outer slope (`2.25 f`, initially calibrated beside the scholar sample's `2.2`) governs how light falls off past the core of a capsule onto hems and corners; authors remain free to shape arbitrary surfaces via `Picture` forms, swells and custom stops.
 - **Melting** with what came before, `m` the form's width of it (0: the higher one counts):
 
       h = max(h, v) + max(m - |h - v|, 0)^2 / (4 m)
 
-- **A swell** (a dent where it is negative) adds its mark's `z` times `(1 - d^2 / r^2)^3` within `r`. An eye's hollow in the clip, `exp(-d^2 / r^2)`, is one of 1.9 times the radius.
+- **A swell** (a dent where it is negative) adds its mark's `z` times `(1 - d^2 / r^2)^3` within `r` (calibrated, for example, so a radius of `1.9 r` matches a Gaussian hollow like `exp(-d^2 / r^2)` in the initial sample).
 - **A picture**: a height at rest, one channel of a picture of numbers read as a field's set is (quadratic spline, one cell of margin). It fills (0, 0) to (`width`, `height`) at its `place`, 0 and 1 stand for `low` and `high`, lengths, to which its mark's `z` is added; its slope is turned by the bend where the part has a net. It melts as a capsule does. This is what a hand is (its form is swelled from its outline) and a face with fitted normals. A picture has no edge: outside of itself it goes on as at its margin, so its pieces come first and capsules melt onto it.
 
 A piece with a mark whose radius is below 0 isn't there (a picture's is not read). **[binding]** The form is worked out at the pixel, in closed form: height, slope and curvature together. So a light's edge is as fine as the picture at every size, and its width in pixels is known.
@@ -39,7 +39,7 @@ For a light, `n` the form's normal (-slope, 1) / |..|, `P` the place with the fo
            x clamp((1 - n.z - from) / (to - from), 0, 1)                         only for a rim
     laid over what is there, or added to it
 
-- `at` and `softness` are in `q`: the scholar's seam, light and hot light are three lights at -.02, .20 and .80. Their three shares fall off one after another with the distance, so weak light goes through the seam's colour and not through grey.
+- `at` and `softness` are in `q`, set freely per light: for example, in the scholar sample a seam, main light and hot light sit at -.02, .20 and .80, falling off one after another with distance so weak light passes through the seam's colour rather than grey. Authors choose any number of lights, stops, profiles and palettes (or mix with hand-drawn light shapes).
 - The stops carry the profile and the opacity, as for every edge. Stops the other way round light what is turned from the lamp: the flame through an ear, added.
 - What a rig or a flame moves is a property: marks, melting, the lamp's place, reach and gain, a light's `at`, `softness` and gain.
 
@@ -135,8 +135,8 @@ First build, sections 1 to 3:
 
 - The CPU and both GPUs agree on every pixel, bit for bit, in the 2D function's battery: capsules, balls, swells and pictures, melted and not, with and without strokes, bent by a net, near and far lamps, rims, added light, seen large and small.
 - The height, slope and curvature at a pixel are those of the page's formulas, against a direct evaluation and its differences; the lists by cells change nothing.
-- The scholar, without the shadow of part on part and the dark at contacts, beside `s2_light.py` with the same left out: the same shapes of light, with their three borders within a few pixels, looked at.
+- Regression check on the initial probe: the scholar sample, without the shadow of part on part and the dark at contacts, beside `s2_light.py` with the same left out — verifying the general primitives reproduce its light borders within a few pixels.
 - A figure of 40 pixels shows no flicker while the lamp moves.
 - Measured on the L4: one figure of a quarter of the frame, and the full shot of three near and three far, at 1080p and 4K; frames without forms cost what they do now.
 
-Then the scholar's shot itself, beside the owner's film, and each of its clips that leave one thing out; and another figure under another lamp, a shot that nobody who builds this has seen.
+Then the scholar sample itself as a regression check (beside the initial study clip and its ablations), followed by acceptance on unseen drawings and figures across distinct styles and lighting setups that nobody who built this has seen.
