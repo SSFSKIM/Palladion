@@ -1,141 +1,92 @@
 // The samples of the 10-bit surface kinds (output_codes.slang includes this): P010 in words, or in two planes of 16 bits.
 //
-// A picture of 4:2:0 has one colour for four pixels, and a player spreads it back over them, so where colours meet, a pixel
-// is shown with colour that isn't its own. Its light is then not its own either, unless its luma allows for that: here luma
-// is the value with which the pixel is as bright as the frame has it, once the player has put the spread colour to it.
-// Beside the frame's own luma, the error in brightness falls to a third or a fifth where every pixel has a colour of its own
-// (docs/doperpowers/plans/2026-12-24-c12-n4-luma-for-420.md).
+// A picture of 4:2:0 has one colour for four pixels, and a player spreads it back over them bilinearly, which softens colour
+// once more than the mean over four pixels has. So chroma is sharpened by what the spreading takes away, to the first order: a
+// sample less an eighth of what its four neighbours have more than it. The picture that is shown then comes nearer to
+// the frame's, most of all at the size at which a video is seen (docs/doperpowers/plans/2026-12-24-c12-n4-chroma-for-420.md).
 //
-// The spread colour of a pixel is taken from the 2x2 blocks about it, within its own square of LUMA_SQUARE px alone: the colour
-// of a block past the square's edge is guessed from the pixels before it. So no pixel is made twice, no sample depends on
-// anything outside its square, and every kernel here, whatever its groups, writes the same samples. A work group is one square,
-// or several, and a chunk starts at a multiple of LUMA_SQUARE rows (outputs.h, kLumaSquare).
-static const uint LUMA_SQUARE = 16u;
-static const uint LIGHT_STEPS = 256u;
+// A sample's neighbours are those within its own square of CHROMA_SQUARE px. What lies past the square's edge is guessed from
+// the pixels before it. So no pixel is made twice, no sample depends on another group, and every kernel here, whatever its
+// groups, writes the same samples. (Chroma sited at the top left reads the picture one column and one row before the square.)
+// A work group is one square, or several, and a chunk starts at a multiple of CHROMA_SQUARE rows (outputs.h, kChromaSquare).
+static const uint CHROMA_SQUARE = 16u;
 
-// An output, and how a pixel of it is seen: the R'G'B' of a display-linear value; whether its chroma sits at the block's top
-// left sample, or at its centre; how much of red's and of blue's distance from luma green's makes up for (the matrix's Kr / Kg
-// and Kb / Kg, since the three, weighted, add up to 0); and the brightness of R'G'B', the output's own encoding of its light,
-// whose weights are the display's.
-interface IShown {
+// An output: the R'G'B' of a display-linear value, and whether its chroma sits at the block's top left sample or its centre.
+interface IVideo {
     float3 encoded(float3 linear);
     bool topLeft();
-    float2 shares();
-    float brightness(float3 v);
 }
-struct ShownSrgb : IShown {
+struct VideoSrgb : IVideo {
     float3 encoded(float3 linear) { return encodedValue(linear); }
     bool topLeft() { return false; }
-    float2 shares() { return float2(0.2972595078, 0.1009507830); }
-    float light(float v) {
-        const float t = clamp(v, 0.0, 1.0) * float(LIGHT_STEPS);
-        const uint i = min(uint(t), LIGHT_STEPS - 1u);
-        const float a = asfloat(kSrgbLight[i]), b = asfloat(kSrgbLight[i + 1u]);
-        return a + (b - a) * (t - float(i));
-    }
-    float brightness(float3 v) {
-        float3 l;
-        for (uint i = 0; i < 3; ++i) l[i] = light(v[i]);
-        return srgbValue((l.x * 0.2126 + l.y * 0.7152) + l.z * 0.0722);
-    }
 };
-struct ShownOutput : IShown {
+struct VideoOutput : IVideo {
     OutputBlock o;
     float3 encoded(float3 linear) { return outputValue(o, linear); }
     bool topLeft() { return asuint(o.at(12u)) != 0u; }
-    float2 shares() { return float2(o.at(16u), o.at(17u)); }
-    float light(uint knots, float v) {
-        const float t = clamp(v, 0.0, 1.0) * float(LIGHT_STEPS);
-        const uint i = min(uint(t), LIGHT_STEPS - 1u);
-        const float a = o.at(knots + i), b = o.at(knots + i + 1u);
-        return a + (b - a) * (t - float(i));
-    }
-    float brightness(float3 v) {
-        const uint knots = OUTPUT_SEGMENTS + 2u * asuint(o.at(11u));
-        float3 l;
-        for (uint i = 0; i < 3; ++i) l[i] = light(knots, v[i]);
-        return curveValue(o, (l.x * o.at(13u) + l.y * o.at(14u)) + l.z * o.at(15u));
-    }
 };
 
 // A sample as P010 stores it: ten bits at the top of sixteen.
-uint sample10(float v, float least, float most) { return uint(clamp(floor(v + 0.5), least, most)) << 6; }
-uint chroma10(VideoRows m, float3 sum4) {
-    const float3 m4 = sum4 * 0.25;
-    return sample10(rowOf(m4, m.cbRow), 0.0, 1023.0) | (sample10(rowOf(m4, m.crRow), 0.0, 1023.0) << 16);
+uint sample10(float v) { return uint(clamp(floor(v + 0.5), 0.0, 1023.0)) << 6; }
+uint luma10(VideoRows m, float3 v) { return sample10(rowOf(v, m.yRow)); }
+// Cb and Cr of a sum over 4, unrounded.
+float2 chromaOf(VideoRows m, float3 sum4) {
+    const float3 mean = sum4 * 0.25;
+    return float2(rowOf(mean, m.cbRow), rowOf(mean, m.crRow));
 }
-// Red's and blue's distances from luma.
-float2 colourOf(VideoRows m, float3 v) {
-    const float y = ((v.x * m.yRow.x + v.y * m.yRow.y) + v.z * m.yRow.z) * (1.0 / 876.0);
-    return float2(v.x - y, v.z - y);
+// What a difference of two values makes of a difference in Cb and Cr.
+float2 chromaChange(VideoRows m, float3 d) {
+    return float2((d.x * m.cbRow.x + d.y * m.cbRow.y) + d.z * m.cbRow.z, (d.x * m.crRow.x + d.y * m.crRow.y) + d.z * m.crRow.z);
 }
 
-// The colours of the blocks of a group: of 64x8 where it is 128 px wide, and of 8x8 where it is one square.
-groupshared float2 wideColours[512];
-groupshared float2 squareColours[64];
-void keepColour<let ACROSS : uint>(uint2 at, float2 colour) {
-    if (ACROSS == 64u) wideColours[64u * at.y + at.x] = colour;
-    else squareColours[8u * at.y + at.x] = colour;
+// The chroma of the blocks of a group: of 64x8 where it is 128 px wide, and of 8x8 where it is one square.
+groupshared float2 wideChroma[512];
+groupshared float2 squareChroma[64];
+void keepChroma<let ACROSS : uint>(uint2 at, float2 chroma) {
+    if (ACROSS == 64u) wideChroma[64u * at.y + at.x] = chroma;
+    else squareChroma[8u * at.y + at.x] = chroma;
 }
-float2 keptColour<let ACROSS : uint>(uint2 at) {
-    if (ACROSS == 64u) return wideColours[64u * at.y + at.x];
-    return squareColours[8u * at.y + at.x];
+float2 keptChroma<let ACROSS : uint>(int2 at) {
+    if (ACROSS == 64u) return wideChroma[64 * at.y + at.x];
+    return squareChroma[8 * at.y + at.x];
 }
 // Where a block lies: in its group, and in the picture, whose first blocks and number of blocks each way these are.
-struct SamplePlace {
+struct ChromaPlace {
     uint2 at;     // among the group's
     int2 first;   // the group's first block, in the picture
     int2 whole;   // the picture's
-    bool holds(int2 b) { return all(b + first >= 0) && all(b + first < whole); }
 };
 // Of two changes the smaller where they go one way, and none where they don't.
-float2 lesser(float2 a, float2 b) { return select(a > 0.0, max(min(a, b), 0.0), min(max(a, b), 0.0)); }
+float2 lesserChange(float2 a, float2 b) { return select(a > 0.0, max(min(a, b), 0.0), min(max(a, b), 0.0)); }
 
-// How far the colour of the next block along an axis is from this one's, `own`: `way` is one block on the pixel's side.
-// Past the picture's edge a player has nothing but the edge's own. Past the square's, the change across this block's own two
-// pixels (`rise`, from the other to this one) goes on, but no faster than from the block before: exact on an even
-// gradient, so that no square shows in one, and nothing past an edge that lies whole within the block.
-float2 changeTo<let ACROSS : uint>(SamplePlace p, float2 own, int2 way, float2 rise) {
-    const int2 at = int2(p.at), next = at + way;
-    if (!p.holds(next)) return float2(0.0);
-    if (all((next ^ at) < int(LUMA_SQUARE / 2u) && next >= 0)) return keptColour<ACROSS>(uint2(next)) - own;
-    if (!p.holds(at - way)) return float2(0.0);
-    return lesser(2.0 * rise, own - keptColour<ACROSS>(uint2(at - way)));
+// How much more the two neighbours along an axis have than a block's `own` together: `one` is the next block's place, `at`
+// the block's number along the axis, in the square and in the picture. Past the picture's edge a player has nothing but the
+// edge's own. Past the square's, the change across the block's own two pixels goes on (`rise`, the change over a block's
+// width), but no faster than from the block before: nothing is sharpened on an even gradient, so that no square shows in one.
+float2 chromaNeighbours<let ACROSS : uint>(ChromaPlace p, int2 one, uint at, float2 own, float2 rise) {
+    const int2 block = int2(p.at);
+    const bool low = all(p.first + block - one >= 0), high = all(p.first + block + one < p.whole);
+    float2 before = float2(0.0), after = float2(0.0);
+    if (low && at != 0u) before = keptChroma<ACROSS>(block - one) - own;
+    if (high && at != CHROMA_SQUARE / 2u - 1u) after = keptChroma<ACROSS>(block + one) - own;
+    if (low && at == 0u) before = lesserChange(-rise, -after);
+    if (high && at == CHROMA_SQUARE / 2u - 1u) after = lesserChange(rise, -before);
+    return before + after;
 }
-
-// The luma samples of a 2x2 block, `v` its R'G'B' row by row. Two steps, each by what the brightness lacks. Brightness never
-// rises faster than luma (it is a mean of the three channels of the kind whose slope is at most 1, and 1 on grey), so no
-// step goes too far, and a pixel whose colour is spread to itself unchanged keeps its luma to the bit.
-uint4 luma10<let ACROSS : uint, S : IShown>(S shown, VideoRows m, float3 v[4], SamplePlace p) {
-    const bool topLeft = shown.topLeft();
-    const float2 own = keptColour<ACROSS>(p.at);
-    float2 colour[4];
-    for (uint k = 0; k < 4; ++k) colour[k] = colourOf(m, v[k]);
-    uint4 samples;
-    for (uint k = 0; k < 4; ++k) {
-        const uint2 corner = uint2(k & 1u, k >> 1u);
-        const int2 way = int2(topLeft || corner.x != 0u ? 1 : -1, topLeft || corner.y != 0u ? 1 : -1), both = int2(p.at) + way;
-        const float2 w = topLeft ? float2(corner) * 0.5 : float2(0.25);
-        const float2 side = changeTo<ACROSS>(p, own, int2(way.x, 0), colour[k] - colour[k ^ 1u]);
-        const float2 above = changeTo<ACROSS>(p, own, int2(0, way.y), colour[k] - colour[k ^ 2u]);
-        const bool seen = p.holds(both) && all((both ^ int2(p.at)) < int(LUMA_SQUARE / 2u) && both >= 0);
-        const float2 past = seen ? keptColour<ACROSS>(uint2(both)) - own : side + above;
-        const float2 spread = own + ((side * (w.x * (1.0 - w.y)) + above * ((1.0 - w.x) * w.y)) + past * (w.x * w.y));
-        const float2 off = spread - colour[k];
-        float more = 0.0;
-        if (any(off != 0.0)) {
-            const float2 share = shown.shares();
-            const float3 with = float3(v[k].x + off.x, v[k].y - (off.x * share.x + off.y * share.y), v[k].z + off.y);
-            float want = 0.0;
-            for (uint i = 0; i < 3; ++i) {  // its own brightness first: one place that reads the tables, for the compiler's sake
-                const float is = shown.brightness(i == 0u ? v[k] : with + more);
-                if (i == 0u) want = is;
-                else more += want - is;
-            }
-        }
-        samples[k] = sample10(rowOf(v[k], m.yRow) + more * 876.0, 64.0, 940.0);
-    }
-    return samples;
+// What a block keeps for its chroma while its neighbours are made: the change over a block's width across it, and down it.
+struct ChromaRises {
+    float2 across, down;
+};
+ChromaRises risesOf(VideoRows m, float3 v[4]) {  // R'G'B' row by row
+    return { chromaChange(m, (v[1] + v[3]) - (v[0] + v[2])), chromaChange(m, (v[2] + v[3]) - (v[0] + v[1])) };
+}
+// The CbCr word of a 2x2 block. One whose neighbours have the same chroma keeps it to the bit.
+uint chroma10<let ACROSS : uint>(ChromaRises rises, ChromaPlace p) {
+    const float2 own = keptChroma<ACROSS>(int2(p.at));
+    const float2 more = chromaNeighbours<ACROSS>(p, int2(1, 0), p.at.x % (CHROMA_SQUARE / 2u), own, rises.across)
+                      + chromaNeighbours<ACROSS>(p, int2(0, 1), p.at.y % (CHROMA_SQUARE / 2u), own, rises.down);
+    const float2 sharp = own - more * 0.125;
+    return sample10(sharp.x) | (sample10(sharp.y) << 16);
 }
 
 // ---- In words
@@ -176,25 +127,36 @@ Block42 flat42(float3 v) {
     b.sum[0] = b.sum[1] = (v + v) + (v + v);
     return b;
 }
-// Before the group's barrier: the block's two colours, for its neighbours. `place`: the block's, in 4x2 blocks of the group.
-void keep42<let ACROSS : uint>(VideoRows m, Block42 b, uint2 place) {
-    for (uint i = 0; i < 2; ++i) keepColour<ACROSS>(uint2(2u * place.x + i, place.y), colourOf(m, b.sum[i] * 0.25));
-}
-// After it, `first` and `whole` as SamplePlace has them: block t of row pair p, four luma words and two CbCr words, in rows `stride` words apart, the CbCr rows from word
-// `chroma`. Returns them: its top, bottom and CbCr ones.
-void write42<let ACROSS : uint, S : IShown>(S shown, VideoRows m, Block42 b, uint2 place, int2 first, int2 whole, uint* bytes,
-                                            uint stride, uint chroma, uint p, uint t, out uint2 words[3]) {
+// Block t of row pair p has four luma words and two CbCr words, in rows `stride` words apart, the CbCr rows from word `chroma`.
+// Before the group's barrier: its luma, and its two chroma samples for their neighbours. So that little is held over the
+// barrier, only what this returns. `place`: the block's, in 4x2 blocks of the group.
+struct Kept42 {
+    uint2 top, bottom;  // its luma words
+    ChromaRises rises[2];
+};
+Kept42 keep42<let ACROSS : uint>(VideoRows m, Block42 b, uint2 place, uint* bytes, uint stride, uint p, uint t) {
+    Kept42 k;
     for (uint i = 0; i < 2; ++i) {
-        const SamplePlace at = { uint2(2u * place.x + i, place.y), first, whole };
         const float3 v[4] = { b.v[2u * i], b.v[2u * i + 1u], b.v[2u * i + 4u], b.v[2u * i + 5u] };
-        const uint4 s = luma10<ACROSS>(shown, m, v, at);
-        words[0][i] = s[0] | (s[1] << 16);
-        words[1][i] = s[2] | (s[3] << 16);
-        words[2][i] = chroma10(m, b.sum[i]);
+        k.top[i] = luma10(m, v[0]) | (luma10(m, v[1]) << 16);
+        k.bottom[i] = luma10(m, v[2]) | (luma10(m, v[3]) << 16);
+        k.rises[i] = risesOf(m, v);
         const uint to = t * 2u + i;
-        bytes[2u * p * stride + to] = words[0][i];
-        bytes[(2u * p + 1u) * stride + to] = words[1][i];
-        bytes[chroma + p * stride + to] = words[2][i];
+        bytes[2u * p * stride + to] = k.top[i];
+        bytes[(2u * p + 1u) * stride + to] = k.bottom[i];
+        keepChroma<ACROSS>(uint2(2u * place.x + i, place.y), chromaOf(m, b.sum[i]));
+    }
+    return k;
+}
+// After it: its CbCr words. Returns all of them, the top, the bottom and the CbCr ones. `first` and `whole` as ChromaPlace has them.
+void write42<let ACROSS : uint>(Kept42 k, uint2 place, int2 first, int2 whole, uint* bytes, uint stride, uint chroma, uint p,
+                                uint t, out uint2 words[3]) {
+    words[0] = k.top;
+    words[1] = k.bottom;
+    for (uint i = 0; i < 2; ++i) {
+        const ChromaPlace at = { uint2(2u * place.x + i, place.y), first, whole };
+        words[2][i] = chroma10<ACROSS>(k.rises[i], at);
+        bytes[chroma + p * stride + t * 2u + i] = words[2][i];
     }
 }
 
@@ -233,10 +195,12 @@ Block22 flat22(float3 v) {
 // 65535 at most, so the store's own rounding gives the sample back.
 float unorm16Value(uint stored) { return float(stored) * (1.0 / 65535.0); }
 float2 unorm16Pair(uint cc) { return float2(unorm16Value(cc & 0xffffu), unorm16Value(cc >> 16)); }
-// After the group's barrier, its colour being kept at `place.at` before it.
-void write22<S : IShown>(S shown, VideoRows m, Block22 b, SamplePlace place, RWTexture2D<float> luma,
-                         RWTexture2D<float2> chroma, uint2 block) {
-    const uint4 s = luma10<8>(shown, m, b.v, place);
-    for (uint k = 0; k < 4; ++k) luma[block * 2u + uint2(k & 1u, k >> 1u)] = unorm16Value(s[k]);
-    chroma[block] = unorm16Pair(chroma10(m, b.sum));
+// Before the group's barrier, and after it, as keep42 and write42.
+ChromaRises keep22(VideoRows m, Block22 b, uint2 place, RWTexture2D<float> luma, uint2 block) {
+    for (uint k = 0; k < 4; ++k) luma[block * 2u + uint2(k & 1u, k >> 1u)] = unorm16Value(luma10(m, b.v[k]));
+    keepChroma<8>(place, chromaOf(m, b.sum));
+    return risesOf(m, b.v);
+}
+void write22(ChromaRises rises, ChromaPlace place, RWTexture2D<float2> chroma, uint2 block) {
+    chroma[block] = unorm16Pair(chroma10<8>(rises, place));
 }

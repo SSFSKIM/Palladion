@@ -387,7 +387,8 @@ std::unique_ptr<S::GradientStopsT> gradient_stops(const StopList& list) {
 }
 
 std::unique_ptr<S::Draw2DT> draw2d(const Draw2& r) {
-  if (r.picture || r.field || r.form || r.rest) throw std::invalid_argument("a snapshot holds no pictures, no fields, no forms and no paints at rest");
+  if (needs_pictures(r) || r.rest)
+    throw std::invalid_argument("a snapshot holds no pictures, no fields, no forms, no edges, no grain and no paints at rest");
   auto d = std::make_unique<S::Draw2DT>();
   d->entity = r.entity;
   if (r.geometry.kind == GeometryRef::Kind::Resource) {
@@ -603,6 +604,7 @@ std::vector<std::uint8_t> to_snapshot(const FrameDescription& d) {
         g.domain = vec4f(k.domain);
         draw->geometry.Set(std::move(g));
       }
+      if (r.copied) throw std::invalid_argument("a snapshot holds no copies");
       if (!r.maps.empty()) throw std::invalid_argument("a snapshot holds no images on surfaces");
       if (r.vertex_colors || (r.color_by && r.color_by->value > S::SurfaceValue::Z)) throw std::invalid_argument("a snapshot holds no colour by a formula or by vertices");
       if (r.lines) throw std::invalid_argument("a snapshot holds no lines on surfaces");

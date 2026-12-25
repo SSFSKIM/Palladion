@@ -313,8 +313,8 @@ RowHashes fold_row_cells(const RowCells& of, std::span<const std::byte> cells, s
 
 VideoRows video_rows(std::uint32_t bits, ir::OutputTransform output) {
   // videoTags (cpp/media/include/palladion/media/video.h): BT.709's luma weights Kr = 0.2126 and Kb = 0.0722, limited
-  // range (luma 219 codes from 16, chroma 224 about 128), applied to the sRGB-encoded R'G'B'. The rows as the present
-  // Converter's rows() makes them (cpp/media/src/convert.cpp): each coefficient in binary64, then rounded to binary32.
+  // range (luma 219 codes from 16, chroma 224 about 128), applied to the sRGB-encoded R'G'B'. Each coefficient is made
+  // in binary64, then rounded to binary32.
   // PQ's weights are BT.2020's, Kr = 0.2627 and Kb = 0.0593.
   const bool pq = output == ir::OutputTransform::Pq;
   const double kr = pq ? 0.2627 : 0.2126, kb = pq ? 0.0593 : 0.0722, kg = 1.0 - kr - kb;
@@ -364,13 +364,16 @@ abi::Rows abi::video_rows_block(std::uint32_t bits, ir::OutputTransform output) 
 //     fallback codes each texel twice). These are provisional active-clock estimates, not idle wake-up bounds.
 // One dispatch a chunk (Cost::dispatches 1): record makes exactly one.
 //       linear   pack32's work into device memory instead of Readback: charged as pack32.
-// The 10-bit samples of either surface form are charged as its 8-bit ones: on an L4 they took 84 ps a texel at most.
+//       10 bits  in either surface form 84 ps a texel at most on an L4 while chroma was a mean. Sharpened (samples10.slang) it takes
+//                up to 8 ps more (four shots at 1080p and 4K, 240 frames, medians of three), and is charged 36, which it took while
+//                luma was held over the group's barrier. apple_tile, untimed: those 36 scaled as the wide samples' figures are,
+//                2.1 times, doubled.
 //       wide     an output beside sRGB, each texel of which takes a matrix and a table from memory. vulkan_core: nine rounds on
 //                an L4 with its clocks asked for at 2040/6251 MHz, the worst round's median 0.153 / 0.651 ms, so 78 ps
 //                a texel; PQ, whose texels are counted as often as they are coded, 41 ps. apple_tile: 164 ps at most on
-//                the mini beside other work, doubled as the others are.
+//                the mini beside other work, doubled as the others are. Before chroma was sharpened, which is added.
 Cost output_cost(OutputKind k, gpu::DeviceClass c) { return cost_of(out_of(k), c); }
-Cost linear_surface_cost() { return cost_of(Out::Linear, gpu::DeviceClass::VulkanCore); }
+Cost linear_surface_cost(std::uint32_t bits) { return cost_of(bits == 10 ? Out::Linear10 : Out::Linear, gpu::DeviceClass::VulkanCore); }
 Cost wide_surface_cost(bool one_plane, gpu::DeviceClass c) { return cost_of(one_plane ? Out::LinearWide : Out::PlanesWide, c); }
 
 namespace {
@@ -380,12 +383,12 @@ Cost cost_of(Out k, gpu::DeviceClass c) {
   switch (k) {
     case Out::Rgba8: pixel_fs = apple ? 300'000 : 310'000; break;
     case Out::Nv12:
-    case Out::Linear:
-    case Out::Linear10: pixel_fs = apple ? 500'000 : 140'000; break;
-    case Out::LinearWide: pixel_fs = 80'000; break;
-    case Out::Planes:
-    case Out::Planes10: pixel_fs = apple ? 300'000 : 140'000; break;
-    case Out::PlanesWide: pixel_fs = apple ? 330'000 : 80'000; break;
+    case Out::Linear: pixel_fs = apple ? 500'000 : 140'000; break;
+    case Out::Linear10: pixel_fs = 140'000; break;
+    case Out::LinearWide: pixel_fs = 120'000; break;
+    case Out::Planes: pixel_fs = apple ? 300'000 : 140'000; break;
+    case Out::Planes10: pixel_fs = apple ? 450'000 : 140'000; break;
+    case Out::PlanesWide: pixel_fs = apple ? 480'000 : 120'000; break;
   }
   Cost cost;
   cost.fixed = fs(apple ? 6'500 * kNs : 8'000 * kNs);

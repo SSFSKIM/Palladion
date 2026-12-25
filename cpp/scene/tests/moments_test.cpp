@@ -56,6 +56,16 @@ TEST(SceneMoments, EachStandsInTheMiddleOfItsPart) {
   EXPECT_EQ(moments(*same), same->overlay);
 }
 
+TEST(SceneMoments, OneBetweenThemIsAsTheFifthOfEight) {
+  const auto d = two({square(0)}, {square(1)});
+  const auto extent = [](const Hash&) { return std::optional<std::array<float, 4>>({0, 0, 1, 1}); };
+  const auto middle = overlay_middle(d->overlay[0], d->overlay[1], extent);
+  ASSERT_TRUE(middle);
+  EXPECT_EQ(middle->hash, moments(*d)[4]->hash);
+  const auto more = two({square(0)}, {square(0), square(1)});
+  EXPECT_EQ(overlay_middle(more->overlay[0], more->overlay[1], extent), nullptr);
+}
+
 TEST(SceneMoments, AnOutlinesPointsAndTheCameraGoOnStraightLines) {
   Draw2 wider = square(0);
   wider.geometry = GeometryRef::generated(make_path32({0, 1, 1, 1, 4}, {{0, 0}, {2, 0}, {2, 1}, {0, 1}}));

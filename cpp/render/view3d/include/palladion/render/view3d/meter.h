@@ -3,8 +3,9 @@
 // one that any picture has: a pixel's three samples of engine.out.rgba8 hold two numbers of twelve bits, which unpack()
 // takes back. No frame that is shown has the node.
 //
-// Inputs: the view and the overlay as the frame's composite reads them (graph::Seen); or, of a frame without 3D, the
-// composed picture, which has no distances. The light is display-linear with white at 1, of the drawing that lies over it
+// Inputs: the view and the overlay as the frame's composite reads them (graph::Seen), and the distances in that view, which
+// engine.meter.distance finds, a node of the meter's own that draws the solid surfaces once more; or, of a frame without 3D,
+// the composed picture, which has no distances. The light is display-linear with white at 1, of the drawing that lies over it
 // too, without the scene's exposure.
 #pragma once
 #include <cmath>
@@ -26,7 +27,11 @@ graph::NodeRef add_meter(graph::GraphBuilder& b, graph::NodeRef light, const std
 /// What it says of a pixel.
 struct Metered {
   float light = 0;     // its luminance, from 2^-16 on, to 1/256 of a stop
-  float distance = 0;  // in metres along the camera's axis, to 0.3%; 0 where nothing solid is seen: a drawing over it, or nothing
+  /// In metres along the camera's axis, to 0.3%, of the nearest solid surface; 0 where there is none, or a drawing fixed to the
+  /// frame covers it. What is not in it: whatever lets light through, a thing that fades in or out too, and flat drawings,
+  /// texts and lines that stand in the scene. Over those `light` is theirs too, and the distance is that of the solid thing
+  /// behind them, or 0.
+  float distance = 0;
 };
 /// Of the first three bytes of a pixel of engine.out.rgba8.
 inline Metered unpack(const std::uint8_t* rgb) {

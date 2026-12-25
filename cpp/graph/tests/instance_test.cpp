@@ -746,6 +746,10 @@ struct Tap {
           " " + std::to_string(count) + " " + std::to_string(i));
       in->drawIndexed(p, push, n, src, count, i);
     }
+    void tile(gpu::Pipeline* p, const void* push, std::uint32_t n) override {
+      put("tile " + std::to_string(std::uintptr_t(p)) + " " + bytes(push, n));
+      in->tile(p, push, n);
+    }
     void bump(const gpu::BumpPool& b) override {
       put("bump " + std::to_string(b.use) + " " + std::to_string(b.offset) + " " + std::to_string(b.capacity));
       in->bump(b);
@@ -3982,6 +3986,16 @@ std::set<std::string> used_labels(const Instance& inst) {
   return out;
 }
 
+/// Waits until every pipeline of the set is made: false where one was refused. What `settled` tells to one who asks when none
+/// is outstanding may come before the maker's thread has completed the set.
+bool completes(const Pipelines& set) {
+  while (!set.complete()) {
+    if (set.refused()) return false;
+    std::this_thread::yield();
+  }
+  return true;
+}
+
 /// The registry with one more implementation, which has a pipeline that no graph here uses, under its own label.
 std::shared_ptr<const RegistrySnapshot> with_unused(const RegistrySnapshot& base) {
   Registry r(base);
@@ -4140,7 +4154,7 @@ TEST(Beside, SetsThatShareABaseMakeEachPipelineOnce) {
   first->settled([&](const std::string&) { over[0].set_value(); });
   second->settled([&](const std::string&) { over[1].set_value(); });
   for (auto& o : over) o.get_future().get();
-  EXPECT_TRUE(first->complete() && second->complete());
+  EXPECT_TRUE(completes(*first) && completes(*second));
   EXPECT_EQ(device.created, second->size());
   for (const auto& i : A->implementations())
     if (const auto* of = first->of(*i)) EXPECT_EQ(*second->of(*i), *of) << i->id;
@@ -4165,6 +4179,7 @@ TEST(Threading, MembersOfOneKernelHaveOnePipelineOfIt) {
     std::promise<void> over;
     set->settled([&](const std::string&) { over.set_value(); });
     over.get_future().get();
+    ASSERT_TRUE(completes(*set));
     const auto *one = set->of("t.tint", "t.tint"), *other = set->of("t.tint", "t.tint.twin");
     ASSERT_TRUE(one && other);
     EXPECT_EQ(*one, *other);
@@ -4229,7 +4244,7 @@ TEST(Beside, ARefusedPipelineIsToldToWhoUsesItAndMadeAgainByTheNextSet) {
       const auto good = Pipelines::begin(*registry, device, bad.get(), &e, 2);
       ASSERT_TRUE(good) << e;
       EXPECT_EQ(settled(*good), "");
-      EXPECT_TRUE(good->complete() && !good->refused());
+      EXPECT_TRUE(completes(*good) && !good->refused());
       EXPECT_EQ(good->created(), 1u) << "only what was refused is made again";
       EXPECT_EQ(device.created, before + 1);
       EXPECT_EQ(drawn(good, device), "");

@@ -8,12 +8,11 @@ struct MeterParams {
     uint4* overlayTiles;
     uint width, height;
     uint stored;    // records in the view's store; a larger edge names none
-    uint flags;     // HAS_VIEW, HAS_OVERLAY; ABOVE: overlayOver's; PERSPECTIVE
-    float2 raster;  // the depth's at a distance d: x + y / d, or x + y d where not PERSPECTIVE
+    uint flags;     // HAS_VIEW, HAS_OVERLAY; ABOVE: overlayOver's
     DescriptorHandle<Texture2D<float4>> ow;       // or a frame's without 3D: its picture
     DescriptorHandle<Texture2D<float4>> s;
     DescriptorHandle<Texture2D<uint>> edge;
-    DescriptorHandle<Texture2D<float>> depth;
+    DescriptorHandle<Texture2D<float>> distance;
     DescriptorHandle<RWTexture2D<float4>> output;
 };
 struct MeterPush {
@@ -22,7 +21,7 @@ struct MeterPush {
 };
 [[vk::push_constant]] ConstantBuffer<MeterPush> gPush;
 #define gMeter (*(MeterParams*)gPush.p)
-static const uint ABOVE = 4u, PERSPECTIVE = 8u;
+static const uint ABOVE = 4u;
 
 // What compose_step.slang asks of its kernel. No look and no background is used here.
 struct Unused { float* tables; uint flags; };
@@ -50,9 +49,7 @@ void csMeter(uint3 t : SV_DispatchThreadID) {
         contribution(view, xy, ov, ow, s);
         light = ow.xyz + s;
         if (ov.a != 0.0 || any(ov.o != 0.0)) light = overlayOver(ov.o, ov.a, light, (gMeter.flags & ABOVE) != 0u);
-        const float raster = gMeter.depth.Load(int3(int2(xy), 0));
-        if (raster > 0.0 && ov.a <= 0.5)
-            distance = (gMeter.flags & PERSPECTIVE) != 0u ? gMeter.raster.y / (raster - gMeter.raster.x) : (raster - gMeter.raster.x) / gMeter.raster.y;
+        if (ov.a <= 0.5) distance = gMeter.distance.Load(int3(int2(xy), 0));
     } else {
         light = gMeter.ow.Load(int3(int2(xy), 0)).rgb;
     }

@@ -16,6 +16,7 @@
 #include <string_view>
 #include <vector>
 
+#include "palladion/eval/copies.h"
 #include "palladion/eval/expr_program.h"
 #include "palladion/eval/glyph_nodes.h"
 #include "palladion/eval/lights.h"
@@ -83,6 +84,7 @@ struct Context {
   std::uint32_t params = 0;  // the domain parameters an ExprRef here may read
   std::uint32_t components = 0;  // inside a Track: its property's component count
   bool of_row = false;    // a Column's formula: a Column leaf may stand here
+  bool of_property = false;  // the value a node states of a property
   bool captures = false;  // a ProgressClip's value, a WarpClip's map or a StepClip's step: a captured read may stand here
 
   /// "field.field[item].field<Member>"
@@ -119,7 +121,7 @@ class WalkPlan {
     std::vector<const Table*> members;           // Union: by type; null for one that leads to no expression
     std::optional<std::uint32_t> params;         // the parameters this field defines
     bool with_components = false;                // and the property's components
-    bool of_row = false, captures = false;
+    bool of_row = false, of_property = false, captures = false;
     std::string sink;
   };
   struct Table {
@@ -225,6 +227,7 @@ class WalkPlan {
       if (t.name == "ProgressClip" && field == "value") out.params = 2, out.with_components = out.captures = true;
       if (t.name == "WarpClip" && field == "map") out.params = 3, out.captures = true;  // progress, x, y
       if (t.name == "Column" && field == "formula") out.params = 2, out.of_row = true;  // the row, its author's number
+      if (t.name == "Property" && field == "value") out.of_property = true;
       // Progress, the previous sample's components, elapsed seconds, the frame period (C3 AD13).
       if (t.name == "StepClip" && field == "step") out.params = 3, out.with_components = out.captures = true;
       t.fields.push_back(std::move(out));
@@ -272,7 +275,7 @@ void walk(const WalkPlan::Table& o, const flatbuffers::Table& t, Context ctx, co
     if (!c.sink && !f.sink.empty()) c.sink = &f.sink;
     if (f.params) c.params = *f.params + (f.with_components ? ctx.components : 0);
     c.captures = c.captures || f.captures;
-    c.of_row = f.of_row;
+    c.of_row = f.of_row, c.of_property = f.of_property;
     switch (f.kind) {
       case WalkPlan::Field::Kind::Table: walk(*f.table, *held, c, visit); break;
       case WalkPlan::Field::Kind::Tables: {
@@ -468,6 +471,7 @@ bool property_on_wrong_kind(const schema::Node& n, schema::PropertyId id) {
     case schema::PropertyId::BlurSigma: return kind != schema::NodeKind::SoftPicture;
     case schema::PropertyId::ShaderElement: return kind != schema::NodeKind::ShaderValue;
     case schema::PropertyId::ShaderReach: return kind != schema::NodeKind::Shader;
+    case schema::PropertyId::SampleTime: return kind != schema::NodeKind::SampledField;
     case schema::PropertyId::FieldOffset:
     case schema::PropertyId::FieldSoftness: return kind != schema::NodeKind::FieldPaint;
     case schema::PropertyId::FieldWeight: return kind != schema::NodeKind::FieldSet;
@@ -481,6 +485,9 @@ bool property_on_wrong_kind(const schema::Node& n, schema::PropertyId id) {
     case schema::PropertyId::FocusDistance:
     case schema::PropertyId::Aperture:
     case schema::PropertyId::LensShift: return kind != schema::NodeKind::Camera;
+    case schema::PropertyId::EdgeSoftness: return kind != schema::NodeKind::Edge && kind != schema::NodeKind::EdgePlace;
+    case schema::PropertyId::Grain:
+      return kind != schema::NodeKind::Edge && kind != schema::NodeKind::LinearGradient && kind != schema::NodeKind::RadialGradient;
     case schema::PropertyId::Bloom:
     case schema::PropertyId::BloomFrom:
     case schema::PropertyId::Halation:
@@ -489,7 +496,7 @@ bool property_on_wrong_kind(const schema::Node& n, schema::PropertyId id) {
     case schema::PropertyId::Saturation:
     case schema::PropertyId::TintDarks:
     case schema::PropertyId::TintLights:
-    case schema::PropertyId::Grain:
+    case schema::PropertyId::FilmGrain:
     case schema::PropertyId::Exposure: return kind != schema::NodeKind::FrameFinish;
     default: return false;
   }
@@ -561,9 +568,14 @@ bool check_property_kinds(const schema::ScenePackage& pkg, ir::Diagnostics& d) {
       refuse(i, "node " + std::to_string(i) + " (" + kind_name(i) + "): " + std::string(property_info(id)->name), " is a FrameFinish's", "");
       continue;
     }
-    if (id == P::ShaderElement || id == P::ShaderReach) {
+    if (id == P::EdgeSoftness || id == P::Grain) {
       refuse(i, "node " + std::to_string(i) + " (" + kind_name(i) + "): " + std::string(property_info(id)->name),
-             id == P::ShaderElement ? " is what a ShaderValue gives a shader's field" : " is a Shader's", "");
+             id == P::EdgeSoftness ? " is an Edge's or an EdgePlace's" : " is an Edge's, a LinearGradient's or a RadialGradient's", "");
+      continue;
+    }
+    if (id == P::ShaderElement || id == P::ShaderReach || id == P::SampleTime) {
+      refuse(i, "node " + std::to_string(i) + " (" + kind_name(i) + "): " + std::string(property_info(id)->name),
+             id == P::ShaderElement ? " is what a ShaderValue gives a shader's field" : id == P::ShaderReach ? " is a Shader's" : " is a SampledField's", "");
       continue;
     }
     if (id == P::StopOffset || id == P::GradientFrom || id == P::GradientTo) {
@@ -935,6 +947,20 @@ bool check_paints(const schema::ScenePackage& pkg, ir::Diagnostics& d) {
       if (f->grain()) check_image(i, f->grain(), "'s grain");
     }
     check_form(i, up);
+    const bool place = kind(i) == K::EdgePlace, in_edge = up >= 0 && kind(std::uint32_t(up)) == K::Edge;
+    if (place && !in_edge) refuse(ir::code("PAINT_INVALID"), i, name(i) + " lies under no Edge");
+    if (in_edge && !place && kind(i) != K::StopList)
+      refuse(ir::code("PAINT_INVALID"), i, name(i) + " lies under an Edge, which holds its EdgePlaces and a StopList alone");
+    if (up >= 0 && kind(std::uint32_t(up)) == K::EdgePlace)
+      refuse(ir::code("PAINT_INVALID"), i, name(i) + " lies under an EdgePlace, which holds nothing");
+    if (const schema::Edge* e = n.kind_as_Edge()) {
+      if (!(e->from() < e->to()) || !std::isfinite(e->to() - e->from()))
+        refuse(ir::code("PAINT_INVALID"), i, name(i) + " has `from` not below `to`, or an end that is not finite");
+      if (e->grain()) check_image(i, e->grain(), "'s grain");
+    }
+    const schema::LinearGradient* linear = n.kind_as_LinearGradient();
+    const schema::RadialGradient* radial = n.kind_as_RadialGradient();
+    if (const schema::PaintUse* grain = linear ? linear->grain() : radial ? radial->grain() : nullptr) check_image(i, grain, "'s grain");
     const schema::Path2D* path = n.kind_as_Path2D();
     if (path && path->source_type() == schema::PathSource::NONE) {
       const schema::PaintUse* use = path->fill_paint();
@@ -944,6 +970,18 @@ bool check_paints(const schema::ScenePackage& pkg, ir::Diagnostics& d) {
                name(i) + " is a Path2D with no source; only one whose fill is a SoftPicture that is not inverse has none");
       else if (path->stroke_paint())
         refuse(ir::code("PAINT_INVALID"), i, name(i) + "'s stroke paint has no path to paint: the node has no source");
+    }
+    if (path && path->edge() != kNone) {
+      const std::string what = name(i) + "'s edge";
+      if (path->edge() >= count || kind(path->edge()) != K::Edge)
+        refuse(ir::code("PAINT_INVALID"), i, what + " is " + named(path->edge()) + ", which is no Edge");
+      if (path->source_type() == schema::PathSource::NONE)
+        refuse(ir::code("PAINT_INVALID"), i, what + " has no outline to lie on: the node has no source");
+      if (n.part() == schema::Part::Clip)
+        refuse(ir::code("PAINT_UNSUPPORTED"), i, what + " is a clip's, which shows what is inside it or not; a mask can be soft");
+      if (card[i]) refuse(ir::code("PAINT_UNSUPPORTED"), i, what + " on an in-world card is not drawn yet");
+      if (path->source_type() == schema::PathSource::LatticeLines)
+        refuse(ir::code("PAINT_UNSUPPORTED"), i, what + " on LatticeLines, whose lines have no fill");
     }
     if (up >= 0 && kind(std::uint32_t(up)) == K::RestMesh)
       refuse(ir::code("PAINT_INVALID"), i, name(i) + " lies under a RestMesh, which holds nothing");
@@ -2532,7 +2570,10 @@ bool check_view_group(const schema::ScenePackage& pkg, ir::Diagnostics& d) {
       case schema::NodeKind::FormPaint:
       case schema::NodeKind::FormLight:
       case schema::NodeKind::RestMesh:
+      case schema::NodeKind::Edge:
+      case schema::NodeKind::EdgePlace:
       case schema::NodeKind::Table:
+      case schema::NodeKind::SampledField:
       case schema::NodeKind::FlexContainer:
       case schema::NodeKind::GridContainer:
         break;
@@ -2719,6 +2760,8 @@ class Constants {
       for (std::uint32_t& o : n.args) o = remap_[o];
       if (n.op == ExprOp::Sampled)
         if (auto it = graph_.tables.find(n.resource); it != graph_.tables.end()) sub.tables.insert(*it);
+      if (n.op == ExprOp::Field)
+        if (auto it = graph_.fields.find(n.index); it != graph_.fields.end()) sub.fields.insert(*it);
       sub.nodes.push_back(std::move(n));
     }
     std::vector<std::uint32_t> outs;
@@ -3034,6 +3077,7 @@ bool validate_expressions(const schema::ScenePackage& pkg, ir::Diagnostics& diag
   members = check_shaders(pkg, diagnostics) && members;
   members = check_finish(pkg, diagnostics) && members;
   members = check_tables(pkg, diagnostics) && members;
+  members = check_fields(pkg, diagnostics) && members;
   members = check_path_ops(pkg, diagnostics) && members;
   members = check_morphs(pkg, diagnostics) && members;
   members = check_trails(pkg, diagnostics) && members;  // C3 V7 (trail.h)
@@ -3056,6 +3100,8 @@ bool validate_expressions(const schema::ScenePackage& pkg, ir::Diagnostics& diag
     return false;
   }
   if (!check_column_reads(pkg, graph, diagnostics)) return false;
+  std::vector<std::int32_t> copied;  // by node: the Copies above it
+  if (!check_copies(pkg, graph, diagnostics, copied)) return false;
   // Binding times through reads (reads.h), and the order they need: a cycle of
   // reads is EXPR_READ_CYCLE.
   auto through = facts_through_reads(pkg, graph, to.facts, diagnostics);
@@ -3109,7 +3155,10 @@ bool validate_expressions(const schema::ScenePackage& pkg, ir::Diagnostics& diag
                            "], a captured read, which is taken at a clip's start: valid only in a ProgressClip's "
                            "value, a WarpClip's map or a StepClip's step");
       }
-    if (!holds_column.empty() && !ctx.of_row)
+    // A value of what is copied may be of the copy's row, and of others beside it (check_copies).
+    const bool of_a_copy = !holds_column.empty() && ctx.of_property && ctx.node >= 0 && copied[std::size_t(ctx.node)] >= 0 &&
+                           std::ranges::any_of(outputs, [&](std::uint32_t o) { return holds_column[o] & 2; });
+    if (!holds_column.empty() && !ctx.of_row && !of_a_copy)
       for (std::uint32_t o : outputs) {
         if (!holds_column[o]) continue;
         const bool none = holds_column[o] & 2;

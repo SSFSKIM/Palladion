@@ -59,7 +59,7 @@ TEST(PackageFinish, OnlyOneThatMakesSenseBuilds) {
       {[](Finished& f) { f.over() = {99}; }, "does not have"},
       {[](Finished& f) { f.s.base(f.finish, P::Opacity, constant({0.5})); }, "states opacity"},
       {[](Finished& f) { f.s.base(f.caption, P::Bloom, constant({0.5})); }, "is a FrameFinish's"},
-      {[](Finished& f) { f.s.base(f.finish, P::Grain, constant({std::numeric_limits<double>::quiet_NaN()})); }, "finite"},
+      {[](Finished& f) { f.s.base(f.finish, P::FilmGrain, constant({std::numeric_limits<double>::quiet_NaN()})); }, "finite"},
   };
   for (const Case& c : cases) {
     Finished f = finished();
@@ -76,12 +76,12 @@ TEST(PackageFinish, ItsNumbersAreHeldToWhereTheyCount) {
   const auto at = [](P p, double v) {
     return finish_at([&](P id, std::size_t k) { return id == p ? v : property_info(id)->unset[k]; }, 7);
   };
-  for (const auto& [p, v] : {std::pair{P::Bloom, 0.0}, {P::Bloom, -1.0}, {P::BloomFrom, 0.5}, {P::ContrastAround, 0.5}, {P::Exposure, 0.0}, {P::Grain, -0.0}})
+  for (const auto& [p, v] : {std::pair{P::Bloom, 0.0}, {P::Bloom, -1.0}, {P::BloomFrom, 0.5}, {P::ContrastAround, 0.5}, {P::Exposure, 0.0}, {P::FilmGrain, -0.0}})
     EXPECT_FALSE(at(p, v)) << int(p) << " " << v << " changes nothing";
   EXPECT_EQ(at(P::Bloom, 3)->bloom, 1);
   EXPECT_EQ(at(P::Exposure, -2)->exposure, 0.25f);
   EXPECT_EQ(at(P::Contrast, 2)->time, 0);
-  EXPECT_EQ(at(P::Grain, 0.5)->time, 7);  // each frame's own
+  EXPECT_EQ(at(P::FilmGrain, 0.5)->time, 7);  // each frame's own
 }
 
 }  // namespace

@@ -39,7 +39,7 @@ Shot shot(bool finish = true, bool grain = true, bool camera = true) {
     const auto f = s.picture_finish({x.plate, titles});
     s.tween(f, P::Bloom, span(6, 4), constant({0}), constant({0.5}));
     s.tween(f, P::TintDarks, span(14, 2), constant({0, 0, 0}), constant({-0.125, 0, 0.25}));
-    if (grain) s.tween(f, P::Grain, span(26, 2), constant({0}), constant({0.01}));
+    if (grain) s.tween(f, P::FilmGrain, span(26, 2), constant({0}), constant({0.01}));
   }
   span.finish(32);
   return x;

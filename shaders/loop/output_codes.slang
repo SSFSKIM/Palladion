@@ -195,15 +195,14 @@ void planesFlat(float3 linear, VideoRows m, RWTexture2D<float> luma, RWTexture2D
 
 // What the last step does for the output that a video asked for, as the host wrote it (outputs.h, output_block): words from
 // `first` on, the matrix from the picture's primaries to the output's row by row, the largest value the curve takes, the
-// number (bits >> 18) of its first segment and how many there are, whether chroma sits at the top left, and IShown's weights
-// and shares; then a slope and a value at 0 for each segment, and the curve's inverse at LIGHT_STEPS + 1 equal steps of the
-// encoded value from 0 to 1. So one kernel makes all of them.
+// number (bits >> 18) of its first segment and how many there are, and whether chroma sits at the top left; then a slope and
+// a value at 0 for each segment. So one kernel makes all of them.
 struct OutputBlock {
     float* words;
     uint first;
     float at(uint i) { return words[first + i]; }
 };
-static const uint OUTPUT_SEGMENTS = 20u;  // where they begin
+static const uint OUTPUT_SEGMENTS = 16u;  // where they begin
 
 // A channel the matrix can take: 65504 in the place of what is past it, an infinity among them, and 0 of a NaN.
 float finite(float x) { return abs(x) <= 65504.0 ? x : x > 0.0 ? 65504.0 : x < 0.0 ? -65504.0 : 0.0; }

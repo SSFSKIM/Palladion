@@ -5,10 +5,12 @@
 //
 // Inputs: the view as the composite has it, in the middle of the shutter. Or, of a frame drawn from two views (shutter.h), the
 // first one, engine.lit3d.wide's; engine.shutter.glass's over it where there is one; and engine.shutter.need's product, by
-// whose motion each cell's light is spread over the way that it goes in the shutter. And the overlay, or none. Parameters: the
+// whose motion each cell's light is spread over the way that it goes in the shutter. The overlay's light stands still, and that of the
+// transparent layer goes the layer's own way. And the overlay, or none. Parameters: the
 // level above which light glows, the exposure, and the look as graph::look_param has it.
 //
 // Known: a frame of plain shutter steps glows as at its middle one, so there the glow of a fast lamp is not drawn out with it.
+// A light that the first view shows in part, behind the edge of something or past the widest margin, glows by that part.
 #pragma once
 #include <optional>
 

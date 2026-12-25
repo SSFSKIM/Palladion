@@ -63,6 +63,10 @@ struct PlacedGradient {
   std::array<uint32_t, PLACE_WORDS> place{};  // a radial one's
   float light = 1;                            // PLACE_LIGHT
   std::shared_ptr<const ColourList> list;
+  // With PAINT_PLACED: the grain's image, by its place among the pictures, as strong as it is, and the places of the stops; none without one.
+  uint32_t grain = 0;
+  float strength = 0;
+  std::vector<float> stops;
 };
 
 // What a picture is read from, by the name of all that it depends on. It is made when it is first asked for, by whoever
@@ -170,8 +174,17 @@ struct PlacedForm {
   uint32_t net = 0;                                      // 1 + its place among the nets
 };
 
+// A soft edge (paint_layout.h), without the words of its list and of the row that it lies under.
+struct PlacedEdge {
+  std::vector<uint32_t> words;
+  std::shared_ptr<const ColourList> list;  // null: the share inside
+  std::array<int, 4> reach{};              // the pixels it can show in: from, up to
+  uint32_t kind = PAINT_SOFT, gradient = 0, net = 0;  // of the paint that it is on (Paint)
+};
+
 // What a step's draws are painted with.
 struct Placed {
+  std::vector<PlacedEdge> edges;
   std::vector<PlacedForm> forms;
   std::vector<PlacedGradient> gradients;
   std::vector<PlacedPicture> pictures;
@@ -184,11 +197,13 @@ struct Paint {
   uint32_t what = PAINT_SOLID;   // PAINT_WHAT's word
   uint32_t gradient = 0;         // of Paints::gradients, or of its pictures, images and fields' first sets among them, or of its forms
   uint32_t net = 0;              // 1 + its place among Paints::nets, with PAINT_BENT
+  uint32_t edge = 0;             // 1 + its place among Paints::edges, with PAINT_EDGE
 
   uint32_t kind() const { return what & 15u; }
   uint32_t blend() const { return PAINT_BLEND(what); }
   bool pictured() const { return kind() >= PAINT_PICTURE && kind() <= PAINT_LAYER; }
-  bool whole() const { return kind() == PAINT_PICTURE || kind() == PAINT_LAYER; }  // drawn where it reaches, by a draw without a shape of its own
+  bool whole() const { return edge || kind() == PAINT_PICTURE || kind() == PAINT_LAYER; }  // drawn where it reaches, and not by a shape of its own
+  std::array<int, 4> reach(const Placed& of) const { return edge ? of.edges[edge - 1].reach : of.pictures[gradient].reach; }
   bool plain() const { return !(what & 255u); }  // solid and normal
   bool opaque() const { return plain() ? color[3] == 1 : (what & PAINT_OPAQUE) != 0; }
 };
@@ -205,13 +220,15 @@ struct Paints {
   std::span<const PlacedPicture> pictures{};
   std::span<const PlacedNet> nets{};
   std::span<const PlacedForm> forms{};
+  std::span<const PlacedEdge> edges{};
   std::optional<C4> base;  // what the draws lie on, opaque; nothing where absent
   const GroupTable* groups = nullptr;
   bool above = false;  // colours may pass white: they are held in units of kAboveWhite (paint_layout.h, ABOVE_BITS)
 
   Paints(std::span<const Paint> d, std::span<const PlacedGradient> g = {}, std::optional<C4> b = {}, const GroupTable* t = nullptr,
-         std::span<const PlacedPicture> p = {}, std::span<const PlacedNet> n = {}, std::span<const PlacedForm> f = {}, bool white_passed = false)
-      : draws(d), gradients(g), pictures(p), nets(n), forms(f), base(b), groups(t), above(white_passed) {}
+         std::span<const PlacedPicture> p = {}, std::span<const PlacedNet> n = {}, std::span<const PlacedForm> f = {},
+         std::span<const PlacedEdge> e = {}, bool white_passed = false)
+      : draws(d), gradients(g), pictures(p), nets(n), forms(f), edges(e), base(b), groups(t), above(white_passed) {}
   Paints(const std::vector<Paint>& d) : draws(d) {}
   size_t size() const { return draws.size(); }
   const Paint* data() const { return draws.data(); }
@@ -264,7 +281,7 @@ using ResidentPlaces = std::unordered_map<ir::Hash, ResidentPlace, NameHash>;
 struct PaintTable {
   std::vector<uint32_t> words;
   std::vector<std::array<uint32_t, 2>> at;  // by gradient: its place, its list, from the table's start
-  std::vector<uint32_t> lists, nets, forms;  // by picture: a field's list; by net and by form: its words
+  std::vector<uint32_t> lists, nets, forms, edges;  // by picture: a field's list; by net, by form and by edge: its words
 
   struct Source {
     std::shared_ptr<const PictureWords> of;
@@ -281,6 +298,8 @@ struct PaintTable {
   // The addresses of a picture's place, that of the words behind the places and the set's being given.
   std::array<uint64_t, PLACE_ADDRESSES> addresses(size_t place, uint64_t own, std::span<const uint64_t> resident) const;
 };
+// A draw's soft edge at a pixel, by which its colour is multiplied: the share of it inside, or a list's colour at the depth.
+C4 edge_at(const PlacedEdge& edge, std::span<const PlacedPicture> pictures, int x, int y, const RestPlace& at_rest);
 PaintTable paint_table(const Paints& paints, size_t row_words, const ResidentPlaces* resident = nullptr);
 // A draw's row.
 std::array<uint32_t, PAINT_WORDS> paint_row(const Paint& paint, const Paints& of, const PaintTable& table);

@@ -34,6 +34,7 @@ from palladion.ir.diagnostics import DiagnosticError
 from . import finish, forms, lighting
 from . import meshes
 from . import nodes as N
+from . import fields as grids
 from . import shaders, tables
 from . import timing as T
 from .invocation import scene_script
@@ -1150,9 +1151,10 @@ class _Emitter:
                 fb.ParametricSurfaceAddVSamples(b, n.samples[1])
                 st, src = fb.SurfaceSource.ParametricSurface, fb.ParametricSurfaceEnd(b)
             else:
-                # What images lie by, where there are some: the same mesh without any keeps its bytes.
+                # What images and a shader lie by, where there are some: the same mesh without any keeps its bytes.
                 by_normal = [m for m in n.maps if m.kind == "normal"]
-                skin = (n.uvs, n.uvs2, n.tangents if by_normal else None) if n.maps else (None, None, None)
+                laid = n.maps or n.shader is not None
+                skin = (n.uvs, n.uvs2, n.tangents if by_normal or n.shader is not None else None) if laid else (None, None, None)
                 skin += (n.values if n.color_by is not None and n.color_by.value == "vertex" else None,
                          None if n.colors is None else n.colors.astype(np.float32))
                 made = bool(by_normal and n.tangents is None and (n.uvs, n.uvs2)[by_normal[0].uv_set] is not None)
@@ -1175,6 +1177,8 @@ class _Emitter:
                 fb.MeshResourceAddData(b, fb.CreateResourceRef(b, r))
                 st, src = fb.SurfaceSource.MeshResource, fb.MeshResourceEnd(b)
             by = self.color_by(n) if n.color_by is not None else None
+            if n.shader is not None and id(n.shader) not in self.node_index:
+                raise SceneInvalid(self._absent("the material of a surface", n.shader), n.site)
             maps = None
             if n.maps:
                 each = []
@@ -1214,6 +1218,8 @@ class _Emitter:
                 fb.SurfaceAddMaps(b, maps)
                 if n.cut:
                     fb.SurfaceAddCut(b, n.cut)
+            if n.shader is not None:
+                fb.SurfaceAddShader(b, self.node_index[id(n.shader)])
             return fb.NodeKind.Surface, fb.SurfaceEnd(b)
         if isinstance(n, N.Camera):
             fb.CameraStart(b)
@@ -1241,7 +1247,9 @@ class _Emitter:
             return fb.NodeKind.Glyph, fb.GlyphEnd(b)
         if isinstance(n, (shaders.Shader, shaders.ShaderValue)):
             return shaders.write(self, n)
-        if isinstance(n, tables.Table):
+        if isinstance(n, grids.SampledField):
+            return grids.write(self, n)
+        if isinstance(n, (tables.Table, tables.Copies)):
             return tables.write(self, n)
         if isinstance(n, finish.FrameFinish):
             return finish.write(b, sorted(self.node_index[id(x)] for x in self.s.in_frame if id(x) in self.node_index))
@@ -1269,7 +1277,7 @@ class _Emitter:
                 fb.LightAddMiddle(b, fb.CreateVec3(b, *surfaces[2]))
                 fb.LightAddReach(b, surfaces[3])
             return fb.NodeKind.Light, fb.LightEnd(b)
-        if isinstance(n, (N.Form, N.FormLamp, N.FormPaint, N.FormLight)):
+        if isinstance(n, (N.Form, N.FormLamp, N.FormPaint, N.FormLight, N.Edge, N.EdgePlace)):
             return forms.write(self, n)
         if isinstance(n, N._Paint):
             return self.paint(n)
@@ -1350,6 +1358,7 @@ class _Emitter:
                 fb.DashAddDashLength(b, float(n.dash.dash_length))
             dash = fb.DashEnd(b)
         paints = [self.paint_use(n, use) for use in (n.fill_paint, n.stroke_paint)]
+        edge = None if n.edge is None else self.named(n, n.edge, "has the edge")
         fb.Path2DStart(b)
         fb.Path2DAddSourceType(b, source_type)
         if source:
@@ -1364,6 +1373,8 @@ class _Emitter:
         for add, use in zip((fb.Path2DAddFillPaint, fb.Path2DAddStrokePaint), paints, strict=True):
             if use is not None:
                 add(b, use)
+        if edge is not None:
+            fb.Path2DAddEdge(b, edge)
         return fb.NodeKind.Path2D, fb.Path2DEnd(b)
 
     def paint_use(self, n: N.Node, use: N.PaintUse | None) -> int | None:
@@ -1390,7 +1401,10 @@ class _Emitter:
             name = type(n).__name__
             stops = n.stop_list()
             stops = None if stops is None else self.named(n, stops, "takes its colours from")
+            grain = self.paint_use(n, n.grain)
             getattr(fb, f"{name}Start")(b)
+            if grain is not None:
+                getattr(fb, f"{name}AddGrain")(b, grain)
             if stops is not None:
                 getattr(fb, f"{name}AddStops")(b, stops)
             getattr(fb, f"{name}AddSpread")(b, n.spread)

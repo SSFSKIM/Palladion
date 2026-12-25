@@ -6,9 +6,8 @@
 //   loop.rgba8.v1   RGBA8 sRGB-encoded in Readback memory: four bytes a texel, R, G, B and 255, rows 4 * width bytes
 //                   apart, width the picture's. The frame cache's stored layout (a cache write roots this node).
 //   loop.nv12.v1    NV12 in Readback memory, of the even extent (an odd width or height padded by repeating the last
-//                   column or row): luma rows `width` bytes apart, then the interleaved CbCr rows, as the present
-//                   readback sink lays a frame out (media's VideoFormat::nv12Bytes(width)), in whole 4-byte words, the
-//                   last word's tail zero.
+//                   column or row): luma rows `width` bytes apart, then the interleaved CbCr rows (media's
+//                   VideoFormat::nv12Bytes(width)), in whole 4-byte words, the last word's tail zero.
 //   loop.nv12-surface.v1  the same NV12 in an encoder surface's two planes: R8Unorm luma of the even extent, RG8Unorm
 //                   CbCr of half of it. The lowering's HandOff follows the pass (gpu.h, Surface).
 //   loop.nv12-linear.v1  loop.nv12.v1's rows `surface_pitch` bytes apart in an encoder surface's one linear plane (NVENC
@@ -17,7 +16,7 @@
 //                   chroma sums in another order; what a row holds past the picture's width is unspecified.
 //   loop.p010-surface.v1  engine.out.surface10's: loop.nv12-surface.v1's planes with a 10-bit sample in the high bits of
 //                   16 (R16Unorm, RG16Unorm). Its samples come from the picture's own values and not from an 8-bit
-//                   code of them, and its luma allows for the chroma about a pixel (shaders/loop/samples10.slang).
+//                   code of them, and its chroma is sharpened for the player that spreads it (shaders/loop/samples10.slang).
 //   loop.p010-linear.v1  the same samples in one linear plane, as loop.nv12-linear.v1 lays it out with rows twice as long;
 //                   on vulkan_core only and preferred there.
 //
@@ -106,13 +105,13 @@ struct RowCells {
 };
 inline constexpr RowCells kWideCells{"row cells", 128, 4}, kSquareCells{"row cells of squares", 16, 16};
 inline constexpr RowCells kRowCells[] = {kWideCells, kSquareCells};
-/// A luma sample of 10 bits allows for the chroma about it, within its own square of so many px (shaders/loop/samples10.slang):
+/// A chroma sample of 10 bits is sharpened by those about it, within its own square of so many px (shaders/loop/samples10.slang):
 /// a pass that writes them starts its chunks at a square's first row, so that no sample depends on where they are cut.
-inline constexpr std::uint32_t kLumaSquare = 16;
+inline constexpr std::uint32_t kChromaSquare = 16;
 /// The finest chunk, in row pairs, of a pass that writes samples of `bits`, and `cells` with them where it tells its rows.
 constexpr std::uint32_t finest_pairs(std::uint32_t bits, const RowCells* cells) {
   const std::uint32_t own = cells ? cells->pairs() : 1;
-  return bits == 10 && own < kLumaSquare / 2 ? kLumaSquare / 2 : own;
+  return bits == 10 && own < kChromaSquare / 2 ? kChromaSquare / 2 : own;
 }
 std::uint64_t row_cells_bytes(const RowCells& of, std::uint32_t width, std::uint32_t height);
 /// The slot, and the judge of the point over it, which asks for nothing.
@@ -122,9 +121,9 @@ graph::Judgement judge_row_cells(std::uint32_t point, std::span<const std::span<
 /// they are in. Cheap enough for a completion's hook.
 RowHashes fold_row_cells(const RowCells& of, std::span<const std::byte> cells, std::uint32_t width, std::uint32_t height);
 
-/// The matrix's rows in codes, as the present Converter's rows() makes them from videoTags (BT.709, limited range):
-/// code = ((r * row[0] + g * row[1]) + b * row[2]) + row[3], rounded and clamped to 0..255, or to 0..1023 for `bits` of 10. The loop cannot include
-/// media's header until R7's split lands; a baseline test holds these equal to videoTags' derivation.
+/// The matrix's rows in codes (BT.709, limited range):
+/// code = ((r * row[0] + g * row[1]) + b * row[2]) + row[3], rounded and clamped to 0..255, or to 0..1023 for `bits` of 10. The files say
+/// which matrix that is by videoTags (cpp/media, which the loop does not link): sinks_test.cpp holds the two together.
 struct VideoRows {
   float y[4], cb[4], cr[4];
 };
@@ -135,10 +134,9 @@ VideoRows video_rows(std::uint32_t bits = 8, ir::OutputTransform output = ir::Ou
 inline constexpr double kPqWhiteNits = 203, kPqPeakNits = 1000;
 /// What the kernels of the outputs beside sRGB read of one (shaders/loop/output_codes.slang, OutputBlock): kOutputBlockHead
 /// words, then a slope and a value at 0 for each segment of its transfer curve, 32 of equal length between each power of two
-/// and the next, then the light at kLightSteps + 1 equal steps of the encoded value from 0 to 1. The curve so made is within
-/// 0.023 of a 10-bit code of its definition, and the same bits on every device.
+/// and the next. The curve so made is within 0.023 of a 10-bit code of its definition, and the same bits on every device.
 /// std::logic_error for sRGB, which has kernels of its own.
-inline constexpr std::uint32_t kOutputBlockHead = 20, kLightSteps = 256;
+inline constexpr std::uint32_t kOutputBlockHead = 16;
 std::span<const float> output_block(ir::OutputTransform);
 /// Whether its chroma sits at the top left sample of each 2x2 block, by 1 2 1 each way, or at the centre, their mean.
 bool chroma_top_left(ir::OutputTransform);
@@ -148,7 +146,7 @@ void choose_output(schema::PresetT& preset);
 
 /// Each kind's pass's declared Cost on a class (what its fragment declares).
 graph::Cost output_cost(graph::OutputKind k, gpu::DeviceClass c);
-graph::Cost linear_surface_cost();  // of either depth, on vulkan_core, their one class; for sRGB
+graph::Cost linear_surface_cost(std::uint32_t bits);  // on vulkan_core, their one class; for sRGB
 /// engine.out.surface10's for the outputs beside sRGB, its one linear plane or its two.
 graph::Cost wide_surface_cost(bool one_plane, gpu::DeviceClass c);
 

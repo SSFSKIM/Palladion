@@ -91,7 +91,6 @@ struct ViewPush {
     DescriptorHandle<RWTexture2D<float4>> ow;
     DescriptorHandle<RWTexture2D<float4>> s;
     DescriptorHandle<RWTexture2D<uint>> edge;
-    DescriptorHandle<RWTexture2D<float>> depth;
 };
 [[vk::push_constant]] ConstantBuffer<ViewPush> gView;
 
@@ -107,7 +106,6 @@ void csView(uint3 t : SV_DispatchThreadID) {
     // A third of the pixels are edges; some others hold an index past the store, as one left unwritten may.
     const uint kind = pcg(i ^ 0x5bd1e995u) % 12u;
     gView.edge[t.xy] = kind < 4u ? i + 1u : kind == 4u ? gView.records + 1u + (i & 7u) : kind == 5u ? 0xffffffffu : 0u;
-    gView.depth[t.xy] = 0.0;
     for (uint j = 0; j < 4u; ++j) {
         const uint k = 8u + j * 8u;
         const float w = float(pcg(i + j * 977u) & 1u);
@@ -122,7 +120,7 @@ struct OverlayPush {
     uint height;
     uint4* tiles;  // csOverlayTiled
     uint shift;    // px that the lower half of it has gone to the left
-    uint grey;     // not 0: its colours have no hue
+    uint pad;
 };
 [[vk::push_constant]] ConstantBuffer<OverlayPush> gOverlay;
 
@@ -138,8 +136,7 @@ uint4 inkAt(uint2 xy) {
     const float4 b = kind == 2u ? float4(draw(i, 41u), draw(i, 42u), draw(i, 43u), i % 5u == 0u ? 1.0 : 0.0) : float4(a);
     // Some have added light: more colour than alpha, or a colour and no alpha at all.
     const float light = pcg(i ^ 0x2545f491u) % 4u == 0u ? 1.0 : 0.0;
-    float3 rgb = a * float3(draw(i, 44u), draw(i, 45u), draw(i, 46u)) + light * float3(draw(i, 47u), draw(i, 48u), draw(i, 49u));
-    if (gOverlay.grey != 0u) rgb = rgb.xxx;
+    const float3 rgb = a * float3(draw(i, 44u), draw(i, 45u), draw(i, 46u)) + light * float3(draw(i, 47u), draw(i, 48u), draw(i, 49u));
     return uint4(halves(float4(min(rgb, 1.0), a)), halves(b));
 }
 struct Ink : IInk {
