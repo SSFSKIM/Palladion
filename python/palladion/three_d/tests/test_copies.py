@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import copy
 import subprocess
 
 import numpy as np
@@ -169,6 +170,47 @@ def test_a_copy_of_copies_stands_by_the_same_rows_and_a_figures_own_go_with_it()
         assert other.sky is stars and other.birds is not flock.birds
         assert other[0].rows is other.birds and other[0].node.table is other.birds.node
         assert {r.node for r in _read_targets(_exprs_of(other[1].node))} == {other.birds.node, stars.node}
+
+
+def test_the_rows_of_a_figures_copy_are_worked_out_from_what_is_the_copys() -> None:
+    class Flock(P.Group):
+        def __init__(self):
+            super().__init__()
+            self.k, self.map = P.ValueTracker(0), P.Field.from_samples(1, np.arange(4.)[:, None] * [1., 10.], x=(0, 1), time=0)
+            self.nests = P.Rows(2, place=lambda r: (0, 0, self.k.value))
+            self.birds = P.Rows(3, place=lambda r: (self.k.value * r.number, self.map(r.number, at=self.map.time), self.nests[0].place[2]))
+            self.flight = P.Copies(P.Cube(1), self.birds)
+            self.add(self.flight)
+
+    one = Flock()
+    other = one.copy()
+    names = [_read_targets([e for r in (f.birds, f.nests) for e in r.table.expressions()]) for f in (one, other)]
+    assert [{r.node for r in x} for x in names] == [{f.k.node, f.map.node} for f in (one, other)]
+    s = P.Scene(fps=10)
+    dots = [P.Dot(f.flight[1].get_center()) for f in (one, other)]
+    s.add(one, other, *dots)
+    s.play(other.k.animate.set_value(3), other.map.animate.set(time=2))
+    assert [tuple(d.get_center()) for d in dots] == [(0, 0, 0), (3, 20, 3)]
+    s.to_wire()
+
+
+def test_rows_copied_with_what_stands_by_them_are_its_rows_in_any_order() -> None:
+    rows = P.Rows.from_samples(1, dict(place=np.arange(4.)[:, None, None] * [[1., 0, 0]]))
+    field = P.Copies(P.Cube(1), rows)
+    for c, r in (copy.deepcopy([field, rows]), reversed(copy.deepcopy([rows, field]))):
+        assert r is not rows and c.rows is r and c.node.table is r.node
+
+
+def test_rows_that_are_moved_say_what_to_move() -> None:
+    def rows():
+        return P.Rows(place=AT)
+
+    for moved in (lambda s, r: r.shift(P.UP), lambda s, r: s.play(r.animate.shift(P.UP))):
+        s, r = P.Scene(fps=10), rows()
+        s.add(P.Copies(P.Cube(1), r))
+        with pytest.raises(Exception, match="rows draw nothing by themselves.*P.Copies"):
+            moved(s, r)
+            s.to_wire()
 
 
 def test_copies_are_one_node_that_names_its_table() -> None:

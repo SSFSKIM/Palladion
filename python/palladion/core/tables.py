@@ -176,14 +176,18 @@ class Table(Tracker):
         """Every expression of its columns."""
         return [e for c in self.columns if c.formula for e in c.formula]
 
+    def with_formulas(self, formulas) -> tuple[Column, ...]:
+        """Its columns with these formulas, one a column, None where it has none."""
+        return tuple(c if f is c.formula else replace(c, formula=f) for c, f in zip(self.columns, formulas, strict=True))
+
     def copied(self, made: Mapping[int, Node]) -> None:
         """Of a copy: what its formulas read of a table that was copied with it (`made`, by the id of what it is a copy of) is
         of that table's copy."""
-        def moved(c: Column) -> Column:
-            formula = c.formula and of_copies(c.formula, made)
-            return replace(c, formula=formula) if formula and any(a is not b for a, b in zip(formula, c.formula, strict=True)) else c
+        def moved(f):
+            new = f and of_copies(f, made)
+            return f if not f or all(a is b for a, b in zip(new, f, strict=True)) else new
 
-        self.columns = tuple(moved(c) for c in self.columns)
+        self.columns = self.with_formulas([moved(c.formula) for c in self.columns])
 
 
 class Copies(Node):
@@ -224,9 +228,9 @@ def of_copies(exprs, made: Mapping[int, Node]) -> tuple[Expr, ...]:
 
 
 def may_read(e: Expr) -> bool:
-    """Whether a table's or a field's leaf may stand under `e`: one is a function of the time, or, of a field that stands
-    still, of a parameter alone."""
-    return e.has_time or made and (e.has_param or e.has_loop)
+    """Whether a table's or a field's leaf may stand at `e` or under it. A read of a field that stands still has no time in it,
+    and where a loop goes through its places, nothing that tells."""
+    return e.has_time or made and bool(e.args)
 
 
 def tables_in(exprs) -> list[Table]:
@@ -306,10 +310,23 @@ def columns_and_samples(emitter, n: Table) -> tuple[list, list]:
     return columns, samples
 
 
+def refuse_drawn(n: Table, what: str) -> None:
+    """Refuses a table or a field (`what` it is, and what to move in its place) that is moved, turned or faded as an object that
+    draws: nothing of it would be seen, without a word."""
+    from palladion.core.scene import SceneInvalid
+
+    clip = next((c for c in n._clips if c.prop is not Table.value), None)
+    stated = next((name for name in n.stated_properties() if name not in ("value", "visible")), None)
+    if clip is not None or stated is not None:
+        raise SceneInvalid(f"{n.type_name} has no {clip.prop.name if clip is not None else stated}: {what}",
+                           clip.site if clip is not None else n.site)
+
+
 def write(emitter, n: Table | Copies) -> tuple[int, int]:
     """The kind of a Table or of a Copies, by the scene's emitter."""
     if isinstance(n, Copies):
         return _write_copies(emitter, n)
+    refuse_drawn(n, "rows draw nothing by themselves. What stands by them, `P.Copies(thing, rows)`, is what moves and fades as one")
     b = emitter.b
     columns, samples = columns_and_samples(emitter, n)
     columns = emitter.vector(fb.TableStartColumnsVector, columns)

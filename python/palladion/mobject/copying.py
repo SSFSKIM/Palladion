@@ -555,12 +555,16 @@ def rebind_reads(memo: dict) -> None:
         if not (isinstance(obj, (Mobject, Node)) or hasattr(type(obj), "in_copy")) or id(obj) in seen or k == id(obj):
             continue
         seen.add(id(obj))
+        for name in obj._FOLLOWS if isinstance(obj, Mobject) else ():  # copied with it after all, by the same `copy.deepcopy`
+            vars(obj)[name] = memo.get(id(vars(obj)[name]), vars(obj)[name])
         for name, value in vars(obj).items():
             if name == "_goes_with":  # the nodes of what it was made about (`in_frame.goes_with`)
                 obj.__dict__[name] = tuple(tuple(tuple(memo.get(id(n), n) for n in nodes) for nodes in way) for way in value)
                 continue
             if type(value) in PLAIN or name[:1] == "_" and isinstance(obj, Node) and name != "_props":
                 continue
+            if name == "columns" and isinstance(obj, Table):
+                value = tuple(c.formula for c in value)
             before = len(roots)
             expressions(value, roots)
             if len(roots) != before:
@@ -574,7 +578,8 @@ def rebind_reads(memo: dict) -> None:
             # The typeset correction and the translation it marks share one tuple.
             containers = {}
             for obj, name, value in fields:
-                vars(obj)[name] = mapped(value, changes, containers)
+                new = mapped(value, changes, containers)
+                vars(obj)[name] = obj.with_formulas(new) if name == "columns" and isinstance(obj, Table) else new
 
 
 def _handles(handle) -> list:

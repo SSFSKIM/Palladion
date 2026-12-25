@@ -550,6 +550,20 @@ def test_what_follows_a_field_is_read_where_its_moves_leave_it():
     assert [tuple(d.get_center()[:2]) for d in dots] == [(1.5, 3), (3, 2), (2, 30)]
 
 
+def test_a_function_that_the_film_calls_says_its_moment():
+    """An easing is called at the line of its play, and again as the film is made, where the script's moment is no more."""
+    for time, at, fails in ((None, None, True), (None, 0, False), (2, None, False)):
+        gas = rising(**({} if time is None else dict(time=time)))
+        s = P.Scene(fps=10)
+        s.wait(1)
+        s.play(P.FadeIn(P.Dot(), rate_func=lambda a, gas=gas, at=at: a * (1 + 0 * gas(0, 0, at=at))))
+        if fails:
+            with pytest.raises(DiagnosticError, match="(?s)PLAY_READ_UNKNOWN.*at no line of the script.*at=2.5"):
+                s.to_wire()
+        else:
+            s.to_wire()
+
+
 def test_a_figures_own_field_goes_with_its_copy(pld_ir, tmp_path):  # noqa: F811
     """As a tracker of its own does: the copy's dot follows the copy's field."""
     class Plot(P.Group):
@@ -581,6 +595,7 @@ def test_a_scene_takes_the_field_that_anything_of_it_reads():
     rows = P.Rows(4, place=lambda r: (r.number, 0, relief(r.number, 1)))
     for thing in (lambda: P.ParametricFunction(lambda t: (t, relief(t, 1) / 9, 0), t_range=(0, 3)),
                   lambda: P.Copies(P.Sphere(radius=.1), rows), lambda: P.Copies(P.Sphere(radius=.1), rows).copy(),
+                  lambda: P.Dot([X.loop(3, 0., lambda k, acc: acc + relief(k, 1)) * P.time(), 0, 0]),
                   lambda: P.Dot([relief(P.time(), 1), 0, 0]), lambda: P.Dot([P.ValueTracker(relief(P.time(), 1)).value, 0, 0]),
                   P.Dot, P.Dot):
         s, d = P.Scene(fps=10), thing()
@@ -588,6 +603,7 @@ def test_a_scene_takes_the_field_that_anything_of_it_reads():
         s.play(d.animate.move_to([relief(P.time(), 1), 0, 0])) if thing is P.Dot else s.wait(1)
         assert grids(s.to_wire()) == grids(s.to_wire(at=.5)) == 1
         assert relief.node.parent is None  # and gives it back
+    assert P.Dot([X.loop(3, 0., lambda k, acc: acc + relief(k, 1)) / 90, 0, 0]).get_x() == 15 / 90  # which nothing changes: a number
     first, second = P.Scene(fps=10), P.Scene(fps=10)
     first.camera.add_effects(P.ShaderEffect(LOOK, "Smear", reach=.1, radius=0, heat=relief))
     second.add(P.Dot([relief(P.time(), 1), 0, 0]))

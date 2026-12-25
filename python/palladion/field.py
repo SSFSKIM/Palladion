@@ -15,7 +15,7 @@ from palladion.core.fields import Axis, FieldColumn, SampledField
 from palladion.core.timing import FLICKS_PER_SECOND
 from palladion.expr import Expr, call_site
 from palladion.ir.diagnostics import DiagnosticError
-from palladion.mobject import at_line
+from palladion.mobject import at_line, plain_reads
 from palladion.mobject import stepping as _stepping
 from palladion.mobject.handle import is_view
 from palladion.mobject.samples import AlongSamples, number, short
@@ -526,6 +526,8 @@ class Field(AlongSamples):
             return float(value)
         state = at_line.script()
         try:
+            if plain_reads._OFF and (self.node.clips("value") or isinstance(self.node.base("value"), Expr)):
+                raise _ValueUnknown("this function is called again when the film is made, at no line of the script")
             return float(at_base(value, repr(self)) if state is None else at_base(value, "", state._left_at, state._when))
         except (_ValueUnknown, NotImplementedError, ValueError) as e:
             why = str(e) if isinstance(e, _ValueUnknown) else "its time goes by what only the build knows"
