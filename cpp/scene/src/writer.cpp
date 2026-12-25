@@ -398,6 +398,7 @@ static std::shared_ptr<const Shape> shape_at(const eval::NodePrep& p, std::span<
   const eval::NodePrep::ShapePrep& of = *p.shape;
   Shape out;
   out.mesh = p.geometry.resource, out.step = f32(double(of.step) / double(eval::kFlicksPerSecond)), out.carried = of.carried;
+  out.rest = of.blocks.front();
   out.points = of.points, out.vertices = of.vertices, out.triangles = of.triangles;
   std::vector<std::size_t> which;  // of `samples`
   const auto place = [&](std::size_t k) {
