@@ -40,7 +40,7 @@ struct Look {
                         // w: a card's, the record of its depth plane (tier1_card.slang's cardDepth); a surface's
                         // coloured by value, the first record of its colours (tier1_geometry.slang's surfaceColour)
 };
-float specularOf(Look d) { return 1.0 + d.params.w; }
+[ForceInline] float specularOf(Look d) { return 1.0 + d.params.w; }
 // One draw at one step; 240 bytes (tier1.cpp's DrawRecord). Matrices as columns: M v = sum c_i v_i.
 struct DrawRec {
     float4 mvp[4];      // object -> clip
