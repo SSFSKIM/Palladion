@@ -191,7 +191,7 @@ def measure(runner, package, preset: str, size: tuple[int, int], at, thing: str,
     return True
 
 
-_FAR = 1.0  # stops: from here on it is said without being asked for
+_FAR = 2.0  # stops: beyond, it is said without being asked for. Nearer, a scene is mostly meant so: a white room, an evening
 _LINES = 360  # a picture so high is measured then: within a tenth of a stop of the whole one, at a small part of its price
 
 
