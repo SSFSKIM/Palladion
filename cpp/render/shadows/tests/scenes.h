@@ -53,8 +53,20 @@ inline scene::Lamp panel(float height, float width, float depth, float x = 0) {
   l.value.values = {{{}, {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, x, 0, height, 1}, {1, 1, 1}, 100}};
   return l;
 }
+/// A ball at a place, held to a cone of `cone` radians about `way` where that is under 2 pi.
+inline scene::Lamp ball(scene::Vec3 at, float radius, float cone = float(2 * M_PI), scene::Vec3 way = {0, 0, -1}) {
+  scene::Lamp l;
+  l.kind = schema::LightKind::Ball;
+  l.angular_size = 0;
+  scene::LampValue v;
+  v.color = {1, 1, 1}, v.strength = 100, v.at = at, v.radius = radius, v.angle = cone;
+  if (cone < float(2 * M_PI)) v.direction = {-way[0], -way[1], -way[2]};
+  l.value.values = {v};
+  return l;
+}
 /// Seen from straight above by an orthographic camera `tall` metres high, whose rows run along -y.
-inline std::shared_ptr<const scene::FrameDescription> above(const std::vector<scene::Draw3>& draws, const std::vector<scene::Lamp>& lamps, float tall = 2) {
+inline std::shared_ptr<const scene::FrameDescription> above(const std::vector<scene::Draw3>& draws, const std::vector<scene::Lamp>& lamps, float tall = 2,
+                                                             std::vector<ir::DrawLamps> rows = {}, std::vector<std::uint16_t> of = {}) {
   scene::DescriptionBuilder b;
   scene::View v;
   v.frame_size = {16, 9};
@@ -66,6 +78,7 @@ inline std::shared_ptr<const scene::FrameDescription> above(const std::vector<sc
   b.view(v);
   for (const auto& l : lamps) b.lamp(l);
   for (auto d : draws) b.draw3(std::move(d));
+  b.draw_lamps(std::move(rows), std::move(of));
   return b.finish();
 }
 /// Where a pixel's middle is on such a picture's floor.
@@ -82,12 +95,22 @@ double summed(const CastLamp& l, std::array<double, 2> at, F&& through, int side
   for (int j = 0; j < side; ++j)
     for (int i = 0; i < side; ++i) {
       const double a = (2 * i + 1.) / side - 1, b = (2 * j + 1.) / side - 1;
-      if (l.kind == 0 && a * a + b * b > 1) continue;
+      if ((l.kind == 0 || l.kind == 3) && a * a + b * b > 1) continue;
       double d[3], weight;
       for (int k = 0; k < 3; ++k) d[k] = l.u[k] * a * l.half_u + l.v[k] * b * l.half_v;
       if (l.kind == 0) {
         for (int k = 0; k < 3; ++k) d[k] -= l.away[k];
         weight = d[2] / std::sqrt(d[0] * d[0] + d[1] * d[1] + d[2] * d[2]);
+      } else if (l.kind == 3) {  // the ways to what is seen of it, evenly by their angle
+        const double to[3]{l.at[0] - at[0], l.at[1] - at[1], l.at[2]}, away = std::sqrt(to[0] * to[0] + to[1] * to[1] + to[2] * to[2]);
+        const double mid[3]{to[0] / away, to[1] / away, to[2] / away}, sine = l.half_u / away, chord2 = 2 - 2 * std::sqrt(1 - sine * sine);
+        const double flat = std::hypot(mid[0], mid[1]);
+        const double u[3]{flat > 0 ? -mid[1] / flat : 1, flat > 0 ? mid[0] / flat : 0, 0};
+        const double v[3]{mid[1] * u[2] - mid[2] * u[1], mid[2] * u[0] - mid[0] * u[2], mid[0] * u[1] - mid[1] * u[0]};
+        const double out2 = a * a + b * b, aside = std::sqrt(chord2 * (1 - out2 * chord2 / 4));
+        for (int k = 0; k < 3; ++k) d[k] = mid[k] * (1 - out2 * chord2 / 2) + (u[k] * a + v[k] * b) * aside;
+        weight = std::max(d[2], 0.);
+        if (!(weight > 0)) continue;
       } else {
         d[0] += l.at[0] - at[0], d[1] += l.at[1] - at[1], d[2] += l.at[2];
         const double square = d[0] * d[0] + d[1] * d[1] + d[2] * d[2];
