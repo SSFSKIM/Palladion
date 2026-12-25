@@ -162,3 +162,18 @@ def test_a_fill_reads_a_row_that_reads_another_table() -> None:
 def test_a_mesh_may_let_light_through() -> None:
     glass = P.Mesh([(0, 0, 0), (1, 0, 0), (0, 1, 0)], [(0, 1, 2)], opacity=.5)
     assert np.allclose(glass.node.base("opacity"), .5)
+
+
+def test_points_of_light_are_copied_each_as_one_on_a_drawing_too() -> None:
+    stars = P.Rows(place=AT, light=[1, 40, 300], tint=["#ffffff", P.RED, P.BLUE], size=[1, 2, 1], shown=[True, True, False],
+                   late=lambda r: X.time() * r.number)
+    s = P.Scene()
+    field = P.Copies(lambda r: P.PointSource((0, 0, 1), strength=r.light + r.late, color=r.tint), stars).shift((1, 0, 0))
+    s.add(field, P.Copies(P.PointSource(strength=2), P.Rows(place=AT)))
+    s.wait(1)
+    s.to_wire()
+    points = [n for n in field.node.children]
+    assert len(points) == 3 and all(p.density_kind == fb.DensityKind.Point for p in points)
+    assert tuple(float(v) for v in points[1].base("translation")) == (-1, 0, 1) and tuple(points[1].base("scale")) == (2, 2, 2)
+    assert value(X.lift(points[1].base("strength")), .5) == pytest.approx(40.5)
+    assert not points[2].base("visible") and np.allclose([float(v) for v in field[1].get_center()], (0, 0, 0))

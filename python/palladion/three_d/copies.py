@@ -7,11 +7,11 @@ import numpy as np
 from palladion.core import Copies as CopiesNode
 from palladion.core import Group
 from palladion.expr import call_site
-from palladion.mobject.frame import add
+from palladion.mobject.frame import add, is_live, mul
 from palladion.mobject.handle import Mobject, is_view
 from palladion.mobject.membership import to_scene
 from palladion.mobject.owner import Owner
-from palladion.mobject.values import point
+from palladion.mobject.values import fold, point
 from palladion.rows import Row, Rows, of_a_row
 
 
@@ -61,6 +61,8 @@ class Copies(Owner):
     Columns of these names say where each copy stands: `place`, `turn` (about the thing's own origin), `size`, `shown`, and,
     where a list of things is copied, `which` of them a row is, from 0. A function that makes the thing gives each copy a
     colour, a roughness, a metalness or a light of its own: `Copies(lambda r: P.Sphere(radius=.1, color=r.tint), rows)`.
+    A point of light can be copied by hundreds, a sky of stars, sparks, on a drawing too:
+    `Copies(lambda r: P.PointSource(strength=r.light, color=r.tint), stars)`.
 
     The whole moves, turns and fades as one object. `field[17]` is one copy, by its row's number, to read where it is."""
 
@@ -92,8 +94,38 @@ class Copies(Owner):
             _refuse("COPIES_INVALID", f"Copies: {len(things)} things, and no column says which of them a row is.",
                     "Give the rows which=, whole numbers from 0.")
         self.rows = rows
+        from .air import PointSource
+
+        if all(isinstance(m, PointSource) for m in things):
+            self._points = True
+            super().__init__(Group(key=key, type_name="Copies"), *self._each(thing, made, things))
+            return
         node = CopiesNode(rows.table, key=key, type_name="Copies", **{name: name for name in _WORDS if name in names})
         super().__init__(node, *(m if m.node is not None else _One(Group(type_name="Thing"), m) for m in things))
+
+    def _each(self, thing, made, things: list) -> list:
+        """A point of light for each row: the engine draws one at a time and not by a table, and has a list of them in no time."""
+        out, names = [], self.rows.columns()
+        for k in range(len(self.rows)):
+            row, which = Row(self.rows, k), 0
+            if len(things) > 1:
+                which = row.which
+                which = int(float(which)) if not is_live(which) else _refuse("COPIES_INVALID", "Copies of points of light: which of them a row is does not change.")
+            if made is thing or not callable(thing):
+                m = things[which].copy()
+            else:
+                m = thing(row)
+                m = m[which] if isinstance(m, (list, tuple)) else m
+            node = m.node
+            if "size" in names:
+                size = row.size
+                node.scale = tuple(mul(a, b) for a, b in zip(node.base("scale"), size if isinstance(size, (tuple, np.ndarray)) else (size,) * 3, strict=True))
+            if "place" in names:
+                node.translation = tuple(add(a, b) for a, b in zip(node.base("translation"), row.place, strict=True))
+            if "shown" in names:
+                node.visible = fold(row.shown)
+            out.append(m)
+        return out
 
     def __getitem__(self, number) -> Copy:
         self.rows._row(number)
@@ -105,10 +137,12 @@ class Copies(Owner):
     def __len__(self) -> int:
         return len(self.rows)
 
-    _spread = False
+    _spread = _points = False
 
     def _drawn_groups(self, anchors: bool, placed: bool = False) -> list:
         """What all copies reach: each thing's box, once for every row that has it."""
+        if self._points:
+            return super()._drawn_groups(anchors, placed)
         self._spread = True
         try:
             return super()._drawn_groups(anchors, placed)
