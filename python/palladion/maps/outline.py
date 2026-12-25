@@ -108,8 +108,9 @@ def sheet_formula(view: pr.View, frame: pr.View | None = None) -> tuple:
         fine = pr.how_fine(frame, 2 - 2 * pr._dot((nx, ny, nz), frame.look))
         # Of a ball, what lies wholly behind it isn't there: what would be drawn runs round the horizon.
         near = pr._dot((mx, my, mz), frame.behind) > frame.edge * r - frame.side * np.sqrt(pr.most(1 - r * r, 0.0))
-        # Of a sheet, the second copy only while the edge divides the line.
-        divided = (half > 0) | (abs(pr.turned(mid - frame.cut)) - half > math.pi)
+        # Of a sheet, not what lies round the place opposite, which would close round the disc; the second copy only while
+        # the edge divides the line.
+        divided = ((half > 0) | (abs(pr.turned(mid - frame.cut)) - half > math.pi)) & (pr._dot((mx, my, mz), frame.opposite) < r)
         return pr.where(pr.where(ball_, near & (half > 0), divided), detail - fine, -1.0)
 
     return place, keep
@@ -131,6 +132,7 @@ def sea_rows(flat: bool) -> np.ndarray:
 
 
 def sea_formula(view: pr.View, flat: bool):
+    view = view._replace(out=0)
     # Two directions across the way to the eye: the first towards what is looked at.
     e, n = view.e, view.look
 

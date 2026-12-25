@@ -94,7 +94,7 @@ def picture(aim: Aim, lon: float, lat: float, size: float, at: np.ndarray, flat:
     """Where places are in the picture, from the map's middle, and which of them are seen. `flat`: how much there is of the flat
     map in it."""
     v = pr.view(lon=lon, lat=lat, size=size, tilt=aim.tilt, roll=aim.roll, shares={aim.projection: flat} if flat else {}, cut=aim.middle,
-                eye=EYE, half=(aim.frame[0] / 2, aim.frame[1] / 2), error=ERROR, ball=not flat)
+                eye=EYE, half=(aim.frame[0] / 2, aim.frame[1] / 2), error=ERROR, ball=not flat)._replace(out=0)
     if not flat:
         return pr.seen(v, ball(at).T)
     return pr.seen(v, pr.on_sheet(v, pr.turned(at[:, 0] - aim.middle), at[:, 1]))

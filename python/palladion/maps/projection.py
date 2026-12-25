@@ -157,7 +157,8 @@ class View(NamedTuple):
     """What the formula reads of an instant. `m` (three rows) and `c` take a direction of the ball to scene units before the
     lens, the eye `eye` units ahead of the picture; `e` is the way from the ball's middle to the eye; a place is seen where
     its direction times `e` is above `edge`; `look` is the Earth's direction that is looked at and `behind` the Earth's direction
-    towards the eye when the map is a globe; `near` how far from the first the frame
+    towards the eye when the map is a globe; `opposite` the Earth's direction of the place opposite to the eye on a bent sheet, nothing
+    where the sheet doesn't reach round to it; `near` how far from the first the frame
     reaches, squared, and `far` how far the last place is that it can show, straight through the sheet, in radii of the Earth;
     `fine` is the error, in radii, that is too small to see."""
 
@@ -168,6 +169,7 @@ class View(NamedTuple):
     side: object
     look: tuple
     behind: tuple
+    opposite: tuple
     near: object
     far: object
     fine: object
@@ -178,6 +180,7 @@ class View(NamedTuple):
     b0: object = 0.0
     lat: object = 0.0
     shares: dict = {}
+    out: float = 5.0
 
 
 def _dot(a, b):
@@ -227,17 +230,34 @@ def view(*, lon, lat, size, tilt, roll, shares: dict, cut, eye: float, half: tup
     ground = 1.35 * eye * math.sin(corner) / most(np.cos(least(leans, 1.5)), .05)
     to_edge = np.arccos(held(edge, -1, 1)) + np.arccos(held(_dot(e, n0), -1, 1))
     reach = where((leans > 1.3) | (ground / r > to_edge), to_edge, ground / r)
-    look, behind = n0, e
+    look, behind, opposite = n0, e, tuple(-w for w in e)
     if not ball:
         look = (np.cos(lat) * np.cos(lon), np.cos(lat) * np.sin(lon), np.sin(lat))
         behind = (e[2] * np.cos(cut) - e[0] * np.sin(cut), e[2] * np.sin(cut) + e[0] * np.cos(cut), e[1])
+        opposite = _opposite(shares, k, e, cut)
     near, far = ((2 * np.sin(least(w, PI) / 2) / k) ** 2 for w in (reach, to_edge))
-    return View(m, c, e, edge, side, look, behind, near, far, error / size, eye, k, cut, a0, b0, lat, shares)
+    return View(m, c, e, edge, side, look, behind, opposite, near, far, error / size, eye, k, cut, a0, b0, lat, shares)
+
+
+def _opposite(shares: dict, k, e, cut) -> tuple:
+    """The Earth's direction of what lies opposite to the eye on a bent sheet, or nothing."""
+    b = np.arcsin(held(-e[1], -1, 1))
+    want = np.arctan2(-e[0], -e[2]) * np.cos(b) / k, b / k
+    lat = held(want[1], -1.5, 1.5)
+    for _ in range(4):  # up the sheet's middle, then out along the parallel: near enough to say what lies there
+        here, on = chart(shares, 1.0, lat)[1], chart(shares, 1.0, lat + .01)[1]
+        lat = held(lat + (want[1] - here) * .01 / most(on - here, 1e-4), -1.55, 1.55)
+    x = want[0] / most(chart(shares, 1.0, lat)[0], 1e-3)
+    there = (abs(x) < PI) & (abs(lat) < 1.54)
+    c = np.cos(lat)
+    lon = held(x, -PI, PI) + cut
+    return tuple(where(there, w, 0.0) for w in (c * np.cos(lon), c * np.sin(lon), np.sin(lat)))
 
 
 def seen(v: View, n):
     """Where a direction of the ball is in the picture: x, y and how much it faces the eye, from 1 in the middle to 0 at the
-    horizon. One beyond the horizon is put on it, and has less than 0."""
+    horizon. One beyond the horizon has less than 0 and goes on out of the disc, up to `v.out` times its radius for the
+    place opposite, so that what joins two such places stays out of it; with 0 it is put on the horizon."""
     cs = _dot(n, v.e)
     here = cs >= v.edge
     f = v.side / np.sqrt(most(1 - cs * cs, 1e-14))
@@ -245,7 +265,19 @@ def seen(v: View, n):
     n = [where(here, a, a * f + b * g) for a, b in zip(n, v.e)]
     x, y, z = (_dot(row, n) + o for row, o in zip(v.m, v.c))
     w = most(1 - z / v.eye, .02)
-    return x / w, y / w, (cs - v.edge) / (1 - v.edge)
+    x, y = x / w, y / w
+    if v.out:
+        mx, my = middle(v)
+        more = 1 + least(6 * most(v.edge - cs, 0.0), v.out)
+        x, y = mx + (x - mx) * more, my + (y - my) * more
+    return x, y, (cs - v.edge) / (1 - v.edge)
+
+
+def middle(v: View) -> tuple:
+    """The middle of the disc in the picture."""
+    x, y, z = (_dot(row, [v.edge * a for a in v.e]) + o for row, o in zip(v.m, v.c))
+    w = most(1 - z / v.eye, .02)
+    return x / w, y / w
 
 
 def how_fine(v: View, away):

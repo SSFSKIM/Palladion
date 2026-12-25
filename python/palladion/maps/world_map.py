@@ -19,6 +19,7 @@ from palladion.plot.functions import ParametricFunction
 from palladion.mobject.tracker import ValueTracker
 from palladion.paint import RadialGradient
 from palladion.theme.constants import UL
+from palladion.theme.colors import Color, color
 from palladion.theme.default import current_theme
 from palladion.theme.palettes import DEFAULT_PALETTE
 
@@ -271,7 +272,13 @@ class WorldMap(Layer):
         self._of: dict[str, Country] = {}
         self._filling = True  # its parts are in its own coordinates, wherever it is
         self._keep_in_room()
-        self.add(self._air, self.sea, self._rest, self.countries, *([self.lakes] if lakes else []), self.borders, self.disputed, self._shade, self._rim)
+        # What lies beyond the horizon goes out over the edge of the disc, and is cut there.
+        self._earth = Layer(self.sea, self._rest, self.countries, *([self.lakes] if lakes else []), self.borders, self.disputed,
+                            *([self._shade, self._rim] if region is None else []))
+        self._edge = MapPath("the edge of the Earth", fill_color="#ffffff", fill_opacity=1, **quiet)
+        self._earth.set_clip(self._edge)
+        self._earth._filling = True
+        self.add(self._air, self._earth)
         self._data = Data()
         if graticule:
             self.graticule  # noqa: B018
@@ -298,10 +305,12 @@ class WorldMap(Layer):
         b, n, r = round_.value, near.value, size.value
         over = 1 + AIR / r  # how much larger than the ball the air is, seen from here
         inside = .34 / (r + .34)
+        # Where the ball has opened one sees into it.
+        deep, within = Color(tuple(.45 * c for c in color(self._colors["water"]).to_rgb())), 0 if self.region is not None else b
         falls = [(0, "#ffffff"), (.38, "#f3f5f8"), (.62, "#cfd6e0"), (.80, "#97a4b8"), (.92, "#5f6f88"), (1, "#3a4861")]
         return dict(
             shade=RadialGradient({at_: (c, n) for at_, c in falls}, focus=.62 * UL, mix="linear"),
-            air=RadialGradient({0: ("#5fa8ff", 0), 1 / over - .002: ("#5fa8ff", 0), 1 / over: ("#7db6f5", .42 * b), .6 / over + .4: ("#5a97e0", .13 * b), 1: ("#4a86d8", 0)}),
+            air=RadialGradient({0: (deep, within), 1 / over - .002: (deep, within), 1 / over: ("#7db6f5", .42 * b), .6 / over + .4: ("#5a97e0", .13 * b), 1: ("#4a86d8", 0)}),
             rim=RadialGradient({0: ("#8cc4ff", 0), 1 - inside: ("#8cc4ff", 0), 1: ("#9ccfff", .3 * edge.value)}, center=(.03, -.03)))
 
     # -- its lands ------------------------------------------------------------------------------------------------------
@@ -354,7 +363,7 @@ class WorldMap(Layer):
         if here is None:
             here = self.__dict__[name] = make()
             with settling():
-                self.insert(self._submobjects.index(before), here)
+                self._earth.insert(self._earth._submobjects.index(before), here)
         return here
 
     @property
@@ -557,7 +566,7 @@ class WorldMap(Layer):
         w, h = self._frame
         shares = {n: v[share(n)] for n in sorted(self._shared.flats) if v[share(n)]}
         return pr.view(lon=v["lon"] - v["turn"], lat=v["lat"], size=v["size"], tilt=v["tilt"], roll=v["roll"], shares=shares, cut=v["cut"],
-                       eye=looking.EYE, half=(w / 2, h / 2), error=looking.ERROR, ball=not shares), v["x"], v["y"]
+                       eye=looking.EYE, half=(w / 2, h / 2), error=looking.ERROR, ball=not shares)._replace(out=0), v["x"], v["y"]
 
     def _places_at(self, places: np.ndarray) -> tuple:
         v, x0, y0 = self._still()
@@ -601,7 +610,7 @@ class WorldMap(Layer):
 
     def _frozen(self) -> Layer:
         """A copy of it: the map as it stands, as drawings that are on no map any more. A second map is another `P.WorldMap`."""
-        parts = [m for p in self._submobjects for m in ([p] if isinstance(p, MapPath) else p)]
+        parts = [m for p in self._earth._submobjects for m in ([p] if isinstance(p, MapPath) else p)]
         out = Layer()
         out._filling = True
         out.add(*(m._frozen() for m in parts if m._lines is not None))
@@ -635,10 +644,10 @@ class WorldMap(Layer):
         frame = held.view(self._view())
         make = _Maker(now, frame, looking.finest(self._shared.views, self._frame), (x, y), self._shared.flats,
                       sorted({round(float(v["cut"]), 2) for v in self._shared.views if any(v[share(n)] for n in pr.FLAT_MAPS)}))
-        for part in (*self._of.values(), *self._submobjects):
+        for part in (*self._of.values(), *self._earth._submobjects):
             if isinstance(part, MapPath) and part._lines is not None:
                 make.lines(part, part._lines())
-        make.sea(self.sea)
+        make.sea(self.sea), make.sea(self._edge)
         if self._clip is not None:
             v = {n: self.state[n].value for n in ("x", "y", "wide", "high")}
             whole = self.state["whole"].value  # the air round a whole globe goes on into what lies about the room
@@ -755,11 +764,11 @@ class _Maker:
         """The disc of the globe."""
         data = outline.sea_rows(False)
         ring = outline.sea_formula(self.now, False)
-        x0, y0, _ = pr.seen(self.now, [self.now.edge * 1.0000001 * w for w in self.now.e])
+        x0, y0 = pr.middle(self.now)
 
         def wider(t):
             x, y = ring(t)
-            return (x0 + (x - x0) * larger, y0 + (y - y0) * larger) 
+            return (x0 + (x - x0) * larger, y0 + (y - y0) * larger)
 
         part._take(outline.verbs_of(np.array([0, len(data)]), True), data, (self._moved(wider),))
 
