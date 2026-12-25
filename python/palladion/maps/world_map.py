@@ -11,11 +11,13 @@ import numpy as np
 from palladion import expr as X
 from palladion.core import MappedPath, Tracker
 from palladion.expr import Expr
+from palladion.ir.diagnostics import DiagnosticError
 from palladion.mobject import Mobject, VGroup, VMobject, at_line
 from palladion.mobject.handle import is_view, settling
 from palladion.mobject.layer import Layer
 from palladion.mobject.values import fold
 from palladion.plot.functions import ParametricFunction
+from palladion.plot.regions import at_base
 from palladion.mobject.tracker import ValueTracker
 from palladion.paint import RadialGradient
 from palladion.theme.constants import UL
@@ -30,7 +32,7 @@ from .atlas import Lines
 from .ground import GroundField, GroundPicture, _Relief, ground_of
 from .coloring import Data
 from .looking import Aim, share
-from .marks import MapLabel, MapPoint, Way
+from .marks import MapLabel, MapPin, MapPoint, Way
 
 #: What a map is painted with where nothing else is said, on a dark ground and on a light one: quiet, so that what the voice
 #: speaks of is what a viewer sees first.
@@ -263,6 +265,54 @@ class Route(MapPath):
     def tip(self) -> MapPoint:
         """The end of what is drawn of it, at each moment."""
         return self.point_from_proportion(X.maximum(self.drawn[0].value, self.drawn[1].value))
+
+
+class Dots(MapPath):
+    """Many places of a map, a dot each, in one drawing: `earth.dots(lat=, lon=, radius=)`. Where `times` says when each comes, `dots.time`
+    is the moment that is shown, a tracker in their own unit. `Create` goes through it from the first to the last."""
+
+    def __init__(self, on, spots: np.ndarray, radius: np.ndarray, times: np.ndarray, grow: float, **style):
+        super().__init__("dots", None, None, **(dict(fill_color="#ff6b3d", fill_opacity=.75, stroke_width=0) | style))
+        self.on, self.spots, self.radii, self.times, self.grow = on, spots, radius, times, grow
+        self.first, self.last = float(times.min()), float(times.max()) + grow
+        #: Which moment is shown: those dots are there whose time has come.
+        self.time = ValueTracker(self.last)
+        self._stands = self._still
+
+    def _still(self) -> list[np.ndarray]:
+        view, x0, y0 = self.on._still()
+        x, y, r = marks.dot_formula(view, float(self._shown()), self.grow)(*self.spots.T, self.radii, self.times)
+        t = np.arange(24) * (math.pi / 12)
+        return [np.c_[a + x0 + c * np.cos(t), b + y0 + c * np.sin(t)] for a, b, c in zip(x, y, r) if c > 0]
+
+    def _shown(self) -> float:
+        """Which moment this line of the script has come to; where only the build knows, the last."""
+        from palladion.timeline.script_state import _ValueUnknown
+
+        now, state = self.time.value, at_line.script()
+        try:
+            return float(at_base(now, "") if state is None else at_base(now, "", state._left_at, state._when))
+        except (_ValueUnknown, DiagnosticError, NotImplementedError, ValueError):
+            return self.last
+
+    def _reveal(self, start, end) -> list:
+        from palladion.timeline.animation import Change
+
+        if end is None:
+            return []
+        return [Change(self.time.node, "value", lambda p, cur: (self.first + (self.last - self.first) * X.minimum(X.maximum(X.lift(end(p)), 0.0), 1.0), 0.0))]
+
+    def _hand_over(self) -> None:
+        super()._hand_over()
+        view, x0, y0 = self.on._ready()
+        verbs, rows = marks.dot_rows(self.spots, self.radii, self.times)
+        dot = marks.dot_formula(view, self.time.value, self.grow)
+
+        def place(lon, lat, radius, time, dx, dy):
+            x, y, r = dot(lon, lat, radius, time)
+            return self.on._placed(x + x0 + r * dx, y + y0 + r * dy)[:2]
+
+        self._take(verbs, rows, (place,))
 
 
 class _Shared:
@@ -713,7 +763,8 @@ class WorldMap(Layer):
 
     def point_at(self, place) -> MapPoint:
         """Where a place is in the scene, while the map turns, travels and unrolls: a town ("Seoul"), a `P.Place`, or the
-        middle of a land ("Brazil"). `.seen` of it is above 0 where it can be seen, and a land's has its `.room`."""
+        middle of a land ("Brazil"): an end for a line or an arrow. A drawing put there stays in sight when the place goes behind the globe;
+        `pin` and `dots` take it along. `.seen` is above 0 where the place can be seen, and a land's point has its `.room`."""
         spot = (*map(float, self._spot(place)), 0.0)
         here = self._mark(lambda: spot)
         if isinstance(place, Country) or isinstance(place, str) and (at.country(place) or at.group(place)):
@@ -734,6 +785,45 @@ class WorldMap(Layer):
         if not self._dark:
             style = dict(color="#2a2e35", shadow=marks.PAPER) | style
         return MapLabel(self.point_at(place), text, dot=not land if dot is None else dot, **style)
+
+    def pin(self, place, thing: Mobject) -> MapPin:
+        """Puts a drawing of your own on a place: `pin = earth.pin("Seoul", P.Star(outer_radius=.1))`. It stays upright and as large as it is, with its own
+        origin (where a new shape has its middle) on the place, and goes behind the globe with it."""
+        return MapPin(self.point_at(place), thing)
+
+    def dots(self, places=None, *, lat=None, lon=None, radius=.04, times=None, grow: float | None = None, **style) -> Dots:
+        """A dot on each of many places, thousands of them in one drawing: earthquakes, stations, towns by how many live there.
+
+            quakes = earth.dots(lat=lats, lon=lons, radius=.02 * 1.6 ** (magnitudes - 4.5), times=years)
+            scene.play(P.Create(quakes), run_time=8)                       # each when its time has come
+            scene.play(quakes.time.animate.set_value(2011), run_time=3)    # or up to a moment
+
+        `places` is a list of towns and `P.Place`s, or `lat=` and `lon=` are arrays in degrees. `radius`, one or one for each, in the
+        scene's units whatever the view is. `times`: when each comes, in any unit; left out, one after another. `grow`: how
+        long one takes to grow, in that unit; left out, a twentieth of all. A colour, `glow=` and the like count for all of them."""
+        if (places is None) == (lat is None and lon is None) or (lat is None) != (lon is None):
+            raise ValueError("earth.dots takes a list of places, or lat= and lon= as arrays in degrees")
+        if places is not None:
+            spots = np.array([self._spot(p) for p in places], float).reshape(-1, 2)
+        else:
+            lat, lon = (np.asarray(v, float).ravel() for v in (lat, lon))
+            if len(lat) != len(lon) or not (np.isfinite(lat).all() and np.isfinite(lon).all()) or (np.abs(lat) > 90).any():
+                raise ValueError(f"earth.dots: lat= ({len(lat)}) and lon= ({len(lon)}) are as many finite numbers in degrees, a latitude between -90 and 90")
+            spots = np.radians(np.c_[lon, lat])
+        if not len(spots):
+            raise ValueError("earth.dots: there is no place in it")
+
+        def each(name, v):
+            v = np.asarray(v, float)
+            if v.ndim > 1 or v.ndim and len(v) != len(spots) or not np.isfinite(v).all():
+                raise ValueError(f"earth.dots({name}=...): a number, or a finite one for each of the {len(spots)} places")
+            return np.broadcast_to(v, len(spots)).astype(float)
+
+        times = each("times", np.arange(len(spots)) if times is None else times)
+        grow = float(np.ptp(times) / 20 or 1) if grow is None else float(grow)
+        if not grow > 0:
+            raise ValueError(f"earth.dots(grow={grow:g}): how long one takes to grow is above 0")
+        return Dots(self, spots, each("radius", radius), times, grow, **style)
 
     def _name(self, place, language: str) -> str:
         """What a place is called in a language."""

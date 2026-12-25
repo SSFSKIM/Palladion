@@ -350,3 +350,34 @@ def test_a_map_is_copied_as_the_plays_leave_it() -> None:
     scene.add(still)
     scene.play(still.animate.shift(P.RIGHT), earth.animate.set(look_at="Brazil"))
     scene.to_wire()
+
+
+def test_many_places_are_one_drawing_whose_dots_come_at_their_time() -> None:
+    earth = P.Globe(radius=3, look_at="Seoul")
+    dots = earth.dots(["Seoul", "Tokyo", "Lima"], radius=.1, times=[2000, 2010, 2005], grow=2)
+    assert len(dots._still()) == 2  # Lima is on the other side
+    x, y = drawn(earth, "Seoul")[0]
+    ring = dots._still()[0]
+    assert np.hypot(*(ring - (x, y)).T) == pytest.approx(.1)
+    dots.time.set_value(2003)
+    assert len(dots._still()) == 1
+    scene = P.Scene()
+    scene.add(earth)
+    scene.play(P.Create(dots), earth.animate.set(projection="equal earth"), run_time=2)
+    scene.play(dots.time.animate.set_value(2004), run_time=1)
+    scene.to_wire()
+    with pytest.raises(ValueError, match="arrays in degrees"):
+        earth.dots(lat=[1, 2])
+    with pytest.raises(ValueError, match="as many"):
+        earth.dots(lat=[1, 2], lon=[3])
+    with pytest.raises(ValueError, match="for each of the 1 places"):
+        earth.dots(["Seoul"], radius=[1, 2])
+
+
+def test_a_drawing_on_a_pin_goes_behind_the_globe() -> None:
+    earth = P.Globe(radius=3, look_at="Seoul")
+    here, away = earth.pin("Seoul", P.Star(outer_radius=.1)), earth.pin("Lima", P.Star(outer_radius=.1))
+    scene = P.Scene()
+    scene.add(earth, here, away)
+    scene.play(earth.animate.set(look_at="Lima"), P.GrowFromCenter(earth.pin("Quito", P.Dot())), run_time=1)
+    scene.to_wire()

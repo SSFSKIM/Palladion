@@ -137,6 +137,29 @@ def route_formula(v: pr.View, way: Way, start, end, placed):
     return place
 
 
+#: A quarter of a circle in one cubic: how far its middle points lie from its ends.
+_QUARTER = .5522847498
+
+
+def dot_rows(spots: np.ndarray, radii: np.ndarray, times: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+    """The outline of a dot on each place: what each of its points brings is the place, the radius, the time and where on the dot it is."""
+    k = _QUARTER
+    ring = np.array([(1, 0), (1, k), (k, 1), (0, 1), (-k, 1), (-1, k), (-1, 0), (-1, -k), (-k, -1), (0, -1), (k, -1), (1, -k), (1, 0)], float)
+    v = outline.fb.PathVerb
+    n = len(spots)
+    rows = np.c_[np.repeat(np.c_[spots, radii, times], len(ring), axis=0), np.tile(ring, (n, 1))]
+    return np.tile(np.array([v.MoveTo, *[v.CubicTo] * 4, v.Close], np.uint8), n), rows
+
+
+def dot_formula(v: pr.View, now, grow: float):
+    """Where a dot is and how large: it grows when its time has come, and goes at the horizon."""
+    def place(lon, lat, radius, time):
+        x, y, here = on_map(v, lon, lat)
+        t = pr.held((now - time) / grow, 0.0, 1.0)
+        return x, y, radius * t * (2 - t) * pr.held(12 * here, 0.0, 1.0)
+    return place
+
+
 def _wide(here):
     return pr.where(here >= 0, pr.least(.55 + 5 * here, 1.0), 0.0)
 
@@ -150,6 +173,16 @@ def route_verbs(rows: np.ndarray) -> np.ndarray:
 HALO = [Shadow(opacity=.55, blur=.05, offset=(0, 0)), Shadow(opacity=.4, blur=.14, offset=(0, 0))]
 
 PAPER = [Shadow(color="#ffffff", opacity=.8, blur=.04, offset=(0, 0)), Shadow(color="#ffffff", opacity=.5, blur=.1, offset=(0, 0))]
+
+
+class MapPin(Layer):
+    """A drawing that stands on a place of a map and goes out of sight with it: `earth.pin("Seoul", P.Star(outer_radius=.1))`. `thing` is what it holds."""
+
+    def __init__(self, point: MapPoint, thing):
+        self.thing = thing
+        super().__init__(thing)
+        self.node.translation = tuple(point)
+        self.node.opacity = pr.held(12 * point.seen, 0.0, 1.0)
 
 
 class MapLabel(Layer):
@@ -168,4 +201,4 @@ class MapLabel(Layer):
         self.node.opacity = pr.held(12 * point.seen, 0.0, 1.0)
 
 
-__all__ = ["MapLabel", "MapPoint"]
+__all__ = ["MapLabel", "MapPin", "MapPoint"]
