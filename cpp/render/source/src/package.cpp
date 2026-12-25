@@ -96,21 +96,21 @@ Blur blur_of(const graph::ResolvedPreset& preset, const graph::RegistrySnapshot&
   return out;
 }
 
-// Whether a lit frame's light can be drawn from two moments: rays ask at every eighth of the shutter, and where a thing
-// stands there the two tell; not what shape it has. A small surface that changes its shape is worked out at every step, then, and has
-// as many structures for rays. A dense one shows its two shapes, each for half of the shutter: at every step, 3.8 million triangles
-// are 48 of a frame's 66 ms, and some 6 GB.
+// Rays ask at every eighth of the shutter, and where a thing stands there two moments tell; not what shape it has. A small lit
+// surface that changes its shape is worked out at every step, then, and has as many structures for rays. A dense one shows its two
+// shapes, each for half of the shutter: at every step, 3.8 million triangles are 48 of a frame's 66 ms, and some 6 GB. Its light, which
+// both views take as it is at one step, is the mean of the two moments': a lantern on a ship goes a pixel or two meanwhile.
 constexpr std::uint64_t kDense = std::uint64_t(1) << 17;  // points of all that change, in a frame
 
-static bool light_of_two(const scene::FrameDescription& d) {
-  std::uint64_t changing = 0;
+static std::uint64_t changing_points(const scene::FrameDescription& d) {
+  std::uint64_t out = 0;
   for (const auto& placed : d.scene3->runs) {
     if (!placed.run->formula || placed.run->steps < 2) continue;
     for (const scene::Draw3& w : placed.run->draws)
       if (w.domain == schema::RadiometricDomain::SceneReferred && w.kind == scene::Draw3::Kind::Kernel && exprnodes::leaf_steps(w.kernel) > 1)
-        changing += std::uint64_t(w.kernel.u_samples) * w.kernel.v_samples;
+        out += std::uint64_t(w.kernel.u_samples) * w.kernel.v_samples;
   }
-  return !changing || changing >= kDense;
+  return out;
 }
 
 std::shared_ptr<const scene::FrameDescription> Describer::at_two(std::int64_t frame, const Blur& blur) {
@@ -120,10 +120,14 @@ std::shared_ptr<const scene::FrameDescription> Describer::at_two(std::int64_t fr
   if (!two || later.has_errors()) return nullptr;
   const bool still = scene::scene3_steps(*two) == 1;
   if (!still && (scene::moving_steps(*two) != 2 || !view3d::shutter_draws(*two, blur.size[0], blur.size[1]))) return nullptr;
-  if (!still && scene::light_steps(*two->scene3).value_or(2) > 1) return nullptr;  // both views are lit as at one step
   // Where a row is between the two, no renderer works out yet.
   if (!still && std::ranges::any_of(two->scene3->runs, [](const auto& placed) { return placed.run->copied; })) return nullptr;
-  if (!still && (two->around || shadows::shadowed(*two) || view3d::needs_lit(*two->scene3)) && !(blur.lit && light_of_two(*two))) return nullptr;
+  const bool changes = !still && scene::light_steps(*two->scene3).value_or(2) > 1;  // the light
+  if (changes || (!still && (two->around || shadows::shadowed(*two) || view3d::needs_lit(*two->scene3)))) {
+    const std::uint64_t points = changing_points(*two);
+    if (!blur.lit || (points ? points < kDense : changes)) return nullptr;
+  }
+  if (changes) two = scene::with_still_light(*two);
   auto steps = scene::overlay_moments(*two, double(blur.size[1]) / two->view->frame_size[1], [&](const ir::Hash& path) {
     const auto [at, is_new] = extents_.try_emplace(path);
     if (is_new) at->second = scene::path_extent(resources_of(scene_)(path));

@@ -485,6 +485,49 @@ std::shared_ptr<const FrameDescription> with_middle(const FrameDescription& two)
   return out;
 }
 
+/// The mean of two amounts of light, each a colour times how much of it there is.
+static Vec3 blend(const Vec3& a, double of_a, const Vec3& b, double of_b) {
+  const double all = of_a + of_b;
+  return a == b || !(all > 0) ? a : mix(a, b, of_b / all);
+}
+static LampValue mean(const LampValue& a, const LampValue& b) {
+  LampValue out = ir::same_light(a, LampValue{}) ? b : a;
+  out.strength = float((double(a.strength) + b.strength) / 2);
+  if (ir::same_light(a, LampValue{}) || ir::same_light(b, LampValue{})) return out;
+  out.color = blend(a.color, a.strength, b.color, b.strength);
+  if (a.place != b.place) out.place = narrow(Between(wide(a.place), wide(b.place)).at(8));
+  if (a.direction != b.direction) {
+    const Vec3 sum = mix(a.direction, b.direction, .5);
+    if (const double length = std::hypot(sum[0], sum[1], sum[2]); length > 1e-3)
+      for (std::size_t k = 0; k < 3; ++k) out.direction[k] = float(sum[k] / length);
+  }
+  return out;
+}
+static SkyValue mean(const SkyValue& a, const SkyValue& b) {
+  return {mix(a.overhead, b.overhead, .5), mix(a.horizon, b.horizon, .5), mix(a.ground, b.ground, .5)};
+}
+static FillValue mean(const FillValue& a, const FillValue& b) {
+  const auto light = [](const FillValue& v) { return double(v.color[0]) + v.color[1] + v.color[2]; };
+  return {mix(a.color, b.color, .5), blend(a.lean, light(a), b.lean, light(b))};
+}
+
+std::shared_ptr<const FrameDescription> with_still_light(const FrameDescription& two) {
+  const auto steps = two.scene3 ? light_steps(*two.scene3) : std::optional<std::size_t>(1);
+  if (!steps || *steps > 2) throw std::invalid_argument("scene: a light's mean is that of two steps");
+  auto out = std::make_shared<FrameDescription>(two);
+  if (*steps < 2) return out;
+  auto scene = std::make_shared<Scene3>(*two.scene3);
+  const auto hold = [](auto& light) {
+    if (light.values.size() > 1) light.values = {mean(light.at(0), light.at(1))}, light.steps.clear();
+  };
+  for (Lamp& l : scene->lamps) hold(l.value);
+  hold(scene->sky), hold(scene->fill);
+  scene->hash = scene3_hash(*scene);
+  out->scene3 = std::move(scene);
+  seal(*out);
+  return out;
+}
+
 std::vector<std::shared_ptr<const OverlayStep>> overlay_moments(const FrameDescription& two, double pixels_per_unit, const PathExtent& extent) {
   if (two.overlay.size() < 2) return two.overlay;
   if (two.overlay.size() != 2) return {};

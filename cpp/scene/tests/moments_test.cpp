@@ -4,6 +4,7 @@
 
 #include <cmath>
 
+#include "palladion/scene/hashes.h"
 #include "palladion/scene/moments.h"
 
 namespace palladion::scene {
@@ -247,6 +248,54 @@ TEST(Between, AMiddleStepHasWhatLiesBetween) {
   EXPECT_EQ(three->scene3->cards[0].plane[1][12], 1);
   EXPECT_NE(three->scene3->hash, two->scene3->hash);
   EXPECT_NE(three->digest, two->digest);
+}
+
+// A light that changes between a frame's two moments, as one that holds still: each colour weighs by how much of it there is, a
+// sun that turns stands halfway, and a panel that is out at one of them stands where it shines.
+TEST(StillLight, IsTheMeanOfTheTwoMoments) {
+  const auto turned = [](double a, float x) {
+    const float c = float(std::cos(a)), s = float(std::sin(a));
+    return Mat4{c, s, 0, 0, -s, c, 0, 0, 0, 0, 1, 0, x, 0, 3, 1};
+  };
+  DescriptionBuilder b;
+  b.view(View{});
+  Draw3 still;
+  still.mesh.bytes[0] = 1, still.model = {{1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1}};
+  b.draw3(still);
+  Lamp sun{.value = {{{{1, 0, 0}, {}, {1, 0, 0}, 1}, {{0, 1, 0}, {}, {0, 1, 0}, 3}}, {0, 1}}};
+  Lamp panel{.kind = schema::LightKind::Rectangle, .angular_size = 0, .width = 1, .height = 2};
+  Lamp flash = panel;
+  panel.value = {{{{}, turned(0, 2), {1, 1, 1}, 4}, {{}, turned(1, 4), {1, 1, 1}, 4}}, {0, 1}};
+  flash.value = {{{}, {{}, turned(.3, 5), {1, .5f, 0}, 10}}, {0, 1}};
+  Lamp steady{.value = {{{{0, 0, 1}, {}, {1, 1, 1}, 5}}, {}}};
+  for (const Lamp& l : {sun, panel, flash, steady}) b.lamp(l);
+  b.sky({{{{1, 0, 0}, {2, 0, 0}, {3, 0, 0}}, {{3, 0, 0}, {4, 0, 0}, {5, 0, 0}}}, {0, 1}});
+  b.fill({{{{1, 1, 1}, {1, 0, 0}}, {{3, 3, 3}, {0, 0, 1}}}, {0, 1}});
+  const auto two = b.finish();
+  ASSERT_EQ(light_steps(*two->scene3), 2u);
+  const auto one = with_still_light(*two);
+  const Scene3& s = *one->scene3;
+  EXPECT_EQ(light_steps(s), 1u);
+  const LampValue& sun_is = s.lamps[0].value.at(0);
+  const float half = float(std::sqrt(.5));
+  for (int k = 0; k < 3; ++k) EXPECT_NEAR(sun_is.direction[k], (Vec3{half, half, 0})[k], 1e-6);
+  EXPECT_EQ(sun_is.strength, 2);
+  EXPECT_EQ(sun_is.color, (Vec3{.25f, .75f, 0}));
+  const LampValue& panel_is = s.lamps[1].value.at(0);
+  for (int k = 0; k < 16; ++k) EXPECT_NEAR(panel_is.place[k], turned(.5, 3)[k], 1e-6) << k;
+  EXPECT_TRUE(ir::square_panel(panel_is.place));
+  const LampValue& flash_is = s.lamps[2].value.at(0);
+  EXPECT_EQ(flash_is.place, turned(.3, 5));
+  EXPECT_EQ(flash_is.color, (Vec3{1, .5f, 0}));
+  EXPECT_EQ(flash_is.strength, 5);
+  EXPECT_TRUE(ir::same_light(s.lamps[3].value.at(0), two->scene3->lamps[3].value.at(0)));
+  EXPECT_EQ(s.sky.at(0).overhead, (Vec3{2, 0, 0}));
+  EXPECT_EQ(s.sky.at(0).ground, (Vec3{4, 0, 0}));
+  EXPECT_EQ(s.fill.at(0).color, (Vec3{2, 2, 2}));
+  EXPECT_EQ(s.fill.at(0).lean, (Vec3{.25f, 0, .75f}));
+  EXPECT_EQ(s.hash, scene3_hash(s));
+  EXPECT_NE(one->digest, two->digest);
+  EXPECT_EQ(with_still_light(*one)->digest, one->digest) << "one that holds still is as it was";
 }
 
 }  // namespace
