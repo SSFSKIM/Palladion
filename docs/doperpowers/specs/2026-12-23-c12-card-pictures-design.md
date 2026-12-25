@@ -1,6 +1,6 @@
 # Cards as pictures: drawn content standing in 3D
 
-> **Parent:** `C12` (`2026-12-11-below-package-design.md`), beside the kept layers of `N5` (`2026-12-23-n5-kept-layers-design.md`), whose picture it reads. Status: steps 1, 2 and, of step 4, `engine.shutter` are built and timed on an L4, switched off (`graph::TodayRoots::cards`), 2026-12-24. Owner: `C12-cards`.
+> **Parent:** `C12` (`2026-12-11-below-package-design.md`), beside the kept layers of `N5` (`2026-12-23-n5-kept-layers-design.md`), whose picture it reads. Status: steps 1, 2 and, of step 4, `engine.shutter` are built and timed on an L4, and on by default (`graph::TodayRoots::cards`, off: from their paths), 2026-12-25. Owner: `C12-cards`.
 
 ## What it is for
 
@@ -177,7 +177,7 @@ The kernel for tiles where nothing moves gave 0.3 to 0.4 of that by itself: 14% 
 5. Groups and paints of the package on cards, and the refusals gone.
 6. Focus, with `C4`.
 
-Each step lands switched off, as `engine.lit3d` did; one line switches it on after step 5, so that no card changes its look before then. Before that line the owner sees one pair of pictures for rule 1, a stack of see-through discs as light and as encoded values.
+Steps 1, 2 and `engine.shutter`'s landed switched off and were switched on together (2026-12-25), after four shots of the owner's films had been compared at 1080p with frames of 64 moments, with 4K frames averaged down, and in motion. A frame that casts a card's shadow, or shows its card in nodes that light two views, still draws it from its paths: that is step 5.
 
 ## Accepted when
 
