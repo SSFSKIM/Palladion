@@ -46,6 +46,7 @@ class OwnTimes {
   eval::FrameGrid grid_;
   // By domain, by frame, and last what every frame past the scene's end shows together: one may be asked for.
   std::vector<std::vector<eval::TimeSpan>> shown_;
+  std::vector<std::vector<std::uint32_t>> rests_from_;  // by domain, by frame that stands at one instant: the first of those before it that stand there
   std::vector<eval::TimeSpan> ever_;
 };
 

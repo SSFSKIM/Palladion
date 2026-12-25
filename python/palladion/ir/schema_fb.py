@@ -8883,6 +8883,8 @@ class Node(object):
     # not said. A reader has it so whatever domain it is in. Where no frame of the film is asked about (what a clip takes
     # once, a bake along a domain's own time) every instant is an opening. A number that counts is worked out so: it is
     # one number in a frame, while what moves it goes on.
+    # It is for a Tracker, and for a Group that holds nothing but trackers and such groups: any other node has a place, which
+    # what is around it can move within a frame, and is PACKAGE_INVALID.
     # Node
     def AtOpening(self):
         o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(46))

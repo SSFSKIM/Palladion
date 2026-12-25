@@ -211,5 +211,83 @@ TEST(SceneOneNumber, InALayerOfAnyTime) {
   }
 }
 
+TEST(SceneOneNumber, ALayersTimeThatANumberSays) {
+  // A number that counts now and then within a frame says a layer's time, and by it all that is in the layer is one thing in
+  // a frame; so is what a layer sees that comes to rest within a frame, another such layer among it. Frame by frame, in
+  // whatever order, it is what a still shows, and that is what it was when the number went by the time around it.
+  struct Case {
+    const char* name;
+    std::function<std::uint32_t(Package&, std::uint32_t number)> layer;  // where the thing that is drawn stands
+    bool reads = false;                                                    // whether it follows the number, else its layer's time
+  };
+  const auto says = [](Package& s, std::uint32_t n, E seconds) {
+    s.pkg->composition->nodes[n]->own_time = std::make_unique<S::ExprRefT>();
+    s.pkg->composition->nodes[n]->own_time->outputs = {seconds.id};
+  };
+  const auto in = [&](Package& s, std::uint32_t up, E seconds) {
+    const auto n = s.group(up);
+    says(s, n, seconds);
+    return n;
+  };
+  const auto stop = [](Package& s) { return select(lt(s.b.time(), s.b.constant(0.43)), s.b.time(), s.b.constant(0.43)); };
+  const std::vector<Case> cases = {
+      {"by a number", [&](Package& s, std::uint32_t n) { return in(s, 0, value_of(s, n)); }},
+      {"through another value", [&](Package& s, std::uint32_t n) {
+         const auto by = tracker(s);
+         s.base(by, P::Value, expr({(value_of(s, n) * 0.5 + 0.1).id, s.b.constant(0).id}));
+         return in(s, 0, value_of(s, by));
+       }},
+      {"in a slow layer", [&](Package& s, std::uint32_t n) { return in(s, in(s, 0, s.b.time() * 0.8), value_of(s, n)); }},
+      {"in a late layer", [&](Package& s, std::uint32_t n) { return in(s, in(s, 0, s.b.time() - 0.31), value_of(s, n)); }},
+      {"in a layer by another number", [&](Package& s, std::uint32_t n) { return in(s, in(s, 0, value_of(s, n) * 1.3), value_of(s, n)); }},
+      {"around a layer", [&](Package& s, std::uint32_t n) { return in(s, in(s, 0, value_of(s, n)), s.b.time() * 0.8); }},
+      {"on frames that a number says, in a slow layer", [&](Package& s, std::uint32_t n) {
+         const auto g = s.group(in(s, 0, s.b.time() * 0.8));
+         s.pkg->composition->nodes[g]->shown_frame = std::make_unique<S::ExprRefT>();
+         s.pkg->composition->nodes[g]->shown_frame->outputs = {floor(value_of(s, n) * 24.0).id};
+         return g;
+       }},
+      {"stops within a frame", [&](Package& s, std::uint32_t) { return in(s, 0, stop(s)); }, true},
+      {"stops within a frame, seeing another", [&](Package& s, std::uint32_t n) {
+         const auto there = tracker(s, in(s, 0, value_of(s, n)));
+         s.base(there, P::Value, expr({s.b.time().id, s.b.constant(0).id}));
+         const auto g = in(s, 0, stop(s)), on = s.path(g, unit_square());
+         styled(s, on);
+         s.base(on, P::Translation, expr({value_of(s, there).id, s.b.constant(1).id, s.b.constant(0).id}));
+         return g;
+       }, true},
+  };
+  const auto check = [&](const Case& c, double rate) {
+    const auto package = [&](bool marked) {
+      Package s(24);
+      Spans span{s, {}};
+      const auto number = held(s, expr({(floor(s.b.time() * rate) / rate).id, s.b.constant(0).id}));
+      s.pkg->composition->nodes[number]->at_opening = marked;
+      const auto g = c.layer(s, number), on = s.path(g, unit_square());
+      styled(s, on);
+      s.base(on, P::Translation, expr({(c.reads ? value_of(s, number) : s.b.time()).id, s.b.constant(0).id, s.b.constant(0).id}));
+      span.finish(30);
+      return build(s);
+    };
+    const std::string name = std::string(c.name) + ", " + std::to_string(int(rate));
+    SCOPED_TRACE(name);
+    const auto built = package(true), without = package(false);
+    ASSERT_TRUE(built && without);
+    const auto o = same_in_any_order(name, *built);
+    ir::Diagnostics d;
+    const auto was = OpenedScene::open(without->file, d);
+    ASSERT_TRUE(o && was) << messages(d);
+    Worker film(o), still(o), before(was);
+    for (std::int64_t f = 0; f < 30; ++f) {
+      const auto a = described(film, f, kEight), b = described(still, f, {});
+      ASSERT_EQ(a->overlay.size(), 1u) << f;
+      EXPECT_EQ(a->overlay[0]->hash, b->overlay[0]->hash) << f;
+      EXPECT_EQ(b->overlay[0]->hash, described(before, f, {})->overlay[0]->hash) << f;
+    }
+  };
+  for (const Case& c : cases)
+    for (const double rate : {11.0, 50.0}) check(c, rate);
+}
+
 }  // namespace
 }  // namespace palladion::scene::test

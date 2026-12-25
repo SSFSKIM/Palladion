@@ -1477,8 +1477,6 @@ struct SceneEvaluator::Impl {
   std::uint32_t taken_from(const StepScene& scene, std::uint32_t seen_from, bool further_in) const;
   /// Where domain `d` stands in a scene that domain `from` sees at `at`.
   DomainState carried(const DomainState& at, std::uint32_t from, std::uint32_t d, DomainViews& views) const;
-  /// The same but for the opening: as if nothing went by it.
-  DomainState carried_through(const DomainState& at, std::uint32_t from, std::uint32_t d, DomainViews& views) const;
   /// Where domain `d` stands as the film shows instant `t`.
   DomainState shown_in(std::int64_t t, std::uint32_t d, DomainViews& views) const;
   bool by_openings = false;             // whether a domain is at_opening

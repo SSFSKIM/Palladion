@@ -184,6 +184,16 @@ def counting(scene: Scene, key: str) -> list[N.Node]:
     return [clock, shown, n]
 
 
+@built
+def test_only_trackers_go_by_the_opening_of_a_frame(film, scene) -> None:
+    clock, shown, n = counting(scene, "dot")
+    around = N.Group(clock, shown, n, key="number")
+    around.at_opening = True
+    scene.add(around)
+    refusal = film(scene)
+    assert "PACKAGE_INVALID" in refusal and "number" in refusal and "dot" in refusal and "at_opening" in refusal
+
+
 def written(scene: Scene) -> list:
     """Of the nodes of its wire: the type name, its parent's place, and whether it opens a time."""
     comp = fb.ScenePackage.GetRootAs(container.read(scene.to_wire()).ir, 0).Composition()

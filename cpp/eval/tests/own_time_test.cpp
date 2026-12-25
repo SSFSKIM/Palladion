@@ -1532,6 +1532,25 @@ TEST(OwnTime, ATimeThatIsNoneIsRefusedWithItsFrame) {
   EXPECT_TRUE(refused(far).contains("OWN_TIME_INVALID"));
 }
 
+TEST(OwnTime, OnlyTrackersAndGroupsOfThemGoByTheFilmsFrame) {
+  for (const int what : {0, 1, 2, 3, 4}) {
+    Package s(24);
+    s.t().root = s.frames(12);
+    const auto g = s.group(), in = s.group(g);
+    tracker(s, g), tracker(s, in);
+    std::uint32_t marked = what == 0 ? tracker(s) : g, named = marked;
+    if (what == 2) marked = named = square(s, 0, s.b.time());
+    if (what == 3) named = square(s, in, s.b.time());
+    if (what == 4) marked = in, square(s, g, s.b.time());  // beside it
+    s.pkg->composition->nodes[marked]->at_opening = true;
+    ir::Diagnostics d;
+    const bool refused = what == 2 || what == 3;
+    EXPECT_EQ(bool(ir::build_package(s.wire(), d)), !refused) << what << ": " << messages(d);
+    EXPECT_EQ(d.contains("PACKAGE_INVALID"), refused) << what << ": " << messages(d);
+    if (refused) EXPECT_NE(messages(d).find("(node " + std::to_string(named) + ")"), std::string::npos) << messages(d);
+  }
+}
+
 TEST(OwnTime, APictureOfAThingOutsideThatChangesIsRefusedAndOneThatStandsIsNot) {
   for (const bool moves : {false, true}) {
     Package s(24);
