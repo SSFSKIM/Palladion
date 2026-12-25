@@ -1,26 +1,28 @@
 # What is inside a body
 
-Format page for the ledger's row of the same name. Written 2026-12-25 by the schema's owner on [`science-animation`'s trial](../ledgers/2026-12-24-science-animation-study.md) of eight moments drawn by lot, for `C5-cut-open`, `3d-light`, `C12-densities`, `C12-package-shaders` and `C3-Manim-Advisor`. Status: **proposed in its shape, for their reading; `C5-cut-open` has agreed and takes steps 1 and 2, `C12-package-shaders` the point `Matter`.**
+Format page for the ledger's row of the same name. Written 2026-12-25 by the schema's owner on [`science-animation`'s trial](../ledgers/2026-12-24-science-animation-study.md) of eight moments drawn by lot, for `C5-cut-open`, `3d-light`, `C12-densities`, `C12-package-shaders` and `C3-Manim-Advisor`. Status: **settled in its shape: `C5-cut-open`, `C12-package-shaders`, `C12-densities` and `3d-light` have agreed. The words are `C3`'s, on the [names page](2026-12-23-c3-names-for-new-entries.md): `inside=`, `P.Matter`, `P.ShaderMatter`, `depth_at`. `C5-cut-open` takes steps 1 and 2, `C12-package-shaders` the point `Matter`.**
 
 ## What it is for
 
 Five of the eight moments lost most at one place, for all four authors: a solid here is a skin. Coolant warm here and cold there in the hollows of a casting became 12,919 balls. Wax that melts from its rim, rock in layers, a lit path in a brain, a cloud cut open: each was drawn as something else. Films about bodies, machines and the ground live by what is inside.
 
-Four pieces that are being built answer a part each, and each differently: a cut face has one `CutColor`; light that wanders in skin or wax takes all its numbers from the place where it came in; a clear solid has one colour by the length of the way; what is marched ends at a box and never at a mesh. Built so, a body could be cut *or* cloudy *or* lit inside, and never two of them with one statement.
+Four pieces that are being built answer a part each, and each differently: a cut face has one `CutColor`; light that wanders in skin or wax takes all its numbers from one place, the one that is seen; a clear solid has one colour by the length of the way; what is marched ends at a box and never at a mesh. Built so, a body could be cut *or* cloudy *or* lit inside, and never two of them with one statement.
 
 ## What it is
 
 **A surface that is a `body` names its inside: what it is made of, by place and time.** Everything that gets below the skin asks it.
 
 - **A function of the place in the body's own space, at rest.** So rock keeps its layers when it bends, and a heart its muscle when it beats. What moves *through* a body, heat or coolant, is time in the function, or a [field](2026-12-24-sampled-field.md).
-- **What it gives** at a place, in the numbers that the [light page](2026-12-24-3d-light-definition.md) has for light inside things: *colour* (what a thick piece of it sends back of even light), *way* (how far light goes before it meets something, by channel; 0, the default: it is opaque), *cloudy* (how much of what is met goes on in another direction, from 0, glass, to 1, milk), and *light* that it sends itself.
+- **What it gives** at a place, in the numbers that the [light page](2026-12-24-3d-light-definition.md) has for light inside things: *colour* (what a thick piece of it sends back of even light, by channel; it alone says how much goes on at each meeting: 0 is glass, which only swallows, near 1 is milk), *way* (how far light goes before it meets something, by channel; 0, the default: it is opaque), and *light* that it sends itself.
+- **A way is a length in the body at rest and grows with the body** (by the cube root of its matrix's determinant, as on the light page), so a candle that grows in from nothing stays the same candle. So is the metre by which `light` is counted.
+- **What happens at the border belongs to the skin,** the `Surface`: whether light is bent there and thrown back. The same inside is a boiled sweet in a skin that bends light and wax in one that doesn't.
 - **Opaque is the end of the same scale** and no other kind. With a way of 0 nothing is seen of the inside but where the body is cut, and there it is the colour at that place, lit as a surface.
 
 | Who asks | What it does with it |
 |---|---|
 | a cut face | an opaque body: the colour and light there. One with a way: the face is one more piece of skin, and what lies behind it is the inside |
-| light that wanders in skin, wax, marble | colour and way where it is (exact), or where it came in (the faster form, as today) |
-| a clear solid | what the way through it swallows, by place |
+| light that wanders in skin, wax, marble | the numbers where the light is (exact), or those of the place that is seen, for its whole way (the faster form, as today) |
+| a clear solid | what the way through it swallows, by place: with colour 0 a length t leaves e^(−t/way) |
 | smoke, coolant, a lit path, a cloud in a vessel | a march from where the ray enters the skin to where it leaves, other solids within it met on the way |
 
 **What fills a vessel** is a body whose skin is the vessel's hollow, and its level a cutter that stands in the scene while the vessel tilts.
@@ -40,18 +42,20 @@ One author said every hollow twice, as a shape and as a distance. A leaf answers
 /// Shader of point Matter in place of them all.
 table Inside {
   color:ExprRef (id: 0);     // 3, linear; absent: CutColor, or the skin's BaseColor
-  way:ExprRef (id: 1);       // 1 or 3, metres; absent: 0, opaque
-  cloudy:ExprRef (id: 2);    // 1; absent: 1
-  light:ExprRef (id: 3);     // 3: with a way, sent by each metre; opaque: as Emission
-  shader:uint = 4294967295 (id: 4);
-  forward:double = 0 (id: 5);  // how far what is thrown on keeps its direction, the light page's g: 0 to all sides alike; a cloud or
-                             // milk .84. One for the body: it decides how far light gets in (`C12-densities`)
+  way:ExprRef (id: 1);       // 1 or 3, metres of the body at rest; absent: 0, opaque
+  light:ExprRef (id: 2);     // 3: with a way, sent by each metre at rest; opaque: as Emission
+  shader:uint = 4294967295 (id: 3);
+  forward:double = 0 (id: 4);  // how far what is thrown on keeps its direction, the light page's g: 0 to all sides alike; a cloud or
+                             // milk .84, tissue .8 where its way is given as measured. One for the body: it decides how far light
+                             // gets in (`C12-densities`)
 }
 // ShaderPoint Matter       // static Matter at(Params p, InsidePoint at, uint seed): at.place in the body's own space at rest, at.width
                             // (what is asked for there, a pixel's or a step's; 0 for the exact line), at.seconds, at.depth below the
-                            // skin. It gives color, way, cloudy and light, each with its default: a type with a colour alone is opaque
+                            // skin. It gives color, way and light, each with its default: a type with a colour alone is opaque
 // ExprOp Depth             // `index`: which body; `args`: the place
 ```
+
+*An author gets words and no arithmetic.* "This tint after this length" is colour 0 and way −t / ln T; a cloudy glass is said by what a metre swallows and what it turns aside; skin, wax, milk and jade are named materials that carry their colour, way and `forward`. The SDK works the numbers out. (A field for how cloudy a thing is stood here first. Beside the colour it broke what the colour promises for every value but 1: `3d-light`.)
 
 *`Matter` is a function that others are compiled with* and no kernel of its own, since four kernels ask it; whoever asks passes the width. `at.depth` costs nothing to a type that doesn't read it, so rust or wax states no hollow a second time in Slang (`C12-package-shaders`).
 
@@ -62,7 +66,7 @@ table Inside {
 1. **A cut face wears its body's own material** at its own place, and the material is told that this is a cut (`at.cut`): layers of rock, wood, marble, a skin over flesh, from an author's shader as it is today. No record. `C5-cut-open`.
 2. `Inside` for opaque bodies, by formula and shader, and `Depth`. `C5-cut-open`, the shader's point `C12-package-shaders`.
 3. The march between a mesh's skins, with whatever stands inside: `C12-densities`, on the form that clouds and authors' bodies have.
-4. Light that wanders, and clear solids, by place: `3d-light`. Until then they take the numbers where the light comes in.
+4. Light that wanders, and clear solids, by place: `3d-light`. Until then they take the numbers of the place that is seen. The scatter study's fields become `Inside`.
 
 *Refused by name* until each is drawn. **From now on none of the four takes a colour, a density or a way of its own into the schema that this would have to replace;** what holds for the whole body is a constant here.
 

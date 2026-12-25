@@ -8,9 +8,9 @@ Study 11 of [the 3D picture's design](../specs/2026-12-24-c12-3d-picture-design.
 - **The way there is to keep light in the scene.** Matte light is found once for a stretch of frames in cells on the surfaces, seen from there by a view every 32nd frame, and read by every frame at the place of its thing. What is mirrored is found once a frame and shared with the frames within four.
 - **A cheaper form of the same, as the engine is to build it, comes within 0.35 for the whole picture** (9.27 / 8.71), if its mirrored rays also use the frames about them (3 ms). Without that it falls to 8.90 / 7.82.
 - **Things that move cost 60 to 75 ms a frame more**, by asking again only where the light changes unevenly.
-- **Polished and brushed things: a third of a second a frame.** One sharp view, four mirrored rays a pixel whose lamps are in closed form, and Intel's denoiser: 1.7 hours for five minutes of the clock (brass and steel facing each other, 14 lamps, an open lens) at 7.86 / 4.85, one hour for a kitchen of satin and chrome at 9.03 / 7.30. Whole paths took 9.7 hours for 8.1 to 8.3 / 6.3 to 6.5 on the clock.
+- **Polished and brushed things: a third of a second a frame.** One sharp view, four mirrored rays a pixel whose lamps are in closed form, and Intel's denoiser: 1.7 hours for five minutes of the clock (brass and steel facing each other, 14 lamps, an open lens) at 7.86 / 4.85, one hour for a kitchen of satin and chrome at 9.12 / 7.94. Whole paths took 9.7 hours for 8.1 to 8.3 / 6.3 to 6.5 on the clock.
 - **What made that possible was mending three faults in how few rays are used,** each worth more than any form tried: see [below](#three-faults-of-few-rays). Rays pooled among neighbours, light kept by direction and neighbouring frames were all tried and are out.
-- **In the kitchen the rest isn't light any more:** exact light in the same single view reaches 9.30 / 7.74.
+- **In the kitchen the rest isn't light any more:** exact light in the same single view reaches 9.30 / 7.74. What is missing there are the lamps' images on chrome, thinner than a pixel and averaged before the look. Kept [for each quarter of a pixel](#the-lamps-images-by-quarters-of-a-pixel) they give 0.6 at the worst place and cost no time.
 
 ## How it was judged
 
@@ -104,6 +104,7 @@ Whole / worst place, in motion, 960x540. Milliseconds: one L4 alone, 1080p, 1,59
 | 1 | 7.22 / 3.47 | 144 | 8.87 / 7.27 | 68 |
 | 2 | 7.44 / 3.71 * | 169 | 8.86 / 7.20 * | 73 |
 | 4 | 7.86 / 4.85 | 213 | 9.03 / 7.30 | 84 |
+| 4, lamps' images by quarters | 7.86 / 4.85 | the same | **9.12 / 7.94** | the same |
 | 16 | 8.27 / 5.55 | 480 | 9.10 / 7.43 | 150 |
 | 64 | 8.52 / 6.09 | about 1,500 | 9.12 / 7.52 | 427 |
 | exact light in the same view | 8.95 / 7.83 | | 9.30 / 7.74 | |
@@ -120,6 +121,23 @@ Whole / worst place, in motion, 960x540. Milliseconds: one L4 alone, 1080p, 1,59
 | 1 ray, fast denoiser | 55 min | 32 min |
 | 4 rays | 1.7 h | 60 min |
 | 16 rays | 3.0 h | 80 min |
+
+### The lamps' images by quarters of a pixel
+
+The look is given to each part of a pixel before their mean, so a white line a third of a pixel wide on dark chrome stays a white line. The one view keeps a pixel's mean, and there the line has become grey before the look. Four whole views would mend that, at four times the price of the denoiser. The lamps' part of what is mirrored is in closed form and has no noise, so it alone can be kept for each quarter: the eight places at which it is worked out lie two in each quarter as it is. The picture's rays take the pixel's denoised mean, less the lamps' mean, plus the lamps' part of the quarter they look at. All else stays one mean for the four, so nothing noisy gets the look by itself.
+
+| 960x540, whole / worst | Kitchen | Clock | `ripple` | `classroom` | `diorama` |
+|---|---|---|---|---|---|
+| four rays | 9.03 / 7.30 | 7.86 / 4.85 | 8.83 / 6.82 | 8.79 / 7.32 | 9.32 / 8.48 |
+| the same, lamps by quarters | **9.12 / 7.94** | 7.86 / 4.85 | 8.83 / 6.82 | 8.80 / 7.33 | 9.33 / 8.48 |
+| exact light, one view | 9.30 / 7.74 | 8.95 / 7.83 | 8.81 / 6.94 | | 9.46 / 8.54 |
+| exact light, lamps by quarters | 9.43 / 8.63 | not known (1,024 paths were too few) | | | |
+| exact light, a view of twice the size | 9.69 / 8.74 | 8.80 / 7.41 | 9.10 / 7.02 | | |
+
+- **It helps where chrome shows lamps, and nowhere does it harm.** It costs four more pictures of 16 bytes a pixel in the spike (they would pack into 16 in all) and no time that could be told apart on an L40S.
+- 32 places for the lamps' closed form instead of 8 give nothing more (9.13 / 7.80), and leading the lamps' part round the denoiser gives less (9.03 / 7.82).
+- **What a whole view of twice the size still has over it** (0.26 over the whole kitchen, 0.3 on `ripple`) was not looked into: other thin bright things than the lamps' first images.
+- One ray at each of four places with a view and a denoiser of twice the size: 9.04 / 6.79 in the kitchen and 7.77 / 4.71 on the clock, no better than four rays in one view, and the denoiser costs four times as much.
 
 ### Scenes made by others
 
