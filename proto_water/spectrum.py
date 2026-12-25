@@ -76,7 +76,7 @@ def rougher(S, U):
     return R
 
 
-def tile(S, length, n, band, turn=0.0, seed=0):
+def tile(S, length, n, band, turn=0.0, seed=0, share_of=1.0):
     """Complex amplitudes of a tile: c with height = Re sum c exp(i(k.x - w t)); lattice turned by `turn`."""
     f = np.fft.fftfreq(n, 1 / n)
     dk = 2 * np.pi / length
@@ -91,7 +91,7 @@ def tile(S, length, n, band, turn=0.0, seed=0):
     rng = np.random.default_rng([seed, int(length * 1000)])
     g = rng.normal(size=(n, n)) + 1j * rng.normal(size=(n, n))
     # waves shorter than the lattice can't tell: outermost row (Nyquist) is empty by the cut above
-    return (g / np.sqrt(2) * np.sqrt(2 * np.maximum(S(wx, wy), 0) * share) * dk).astype(np.complex64)
+    return (g / np.sqrt(2) * np.sqrt(2 * np.maximum(S(wx, wy), 0) * share * share_of) * dk).astype(np.complex64)
 
 
 def slope_left(c, length, turn, levels=9):
@@ -108,6 +108,13 @@ def slope_left(c, length, turn, levels=9):
         step = 2**l
         H = H * np.abs(np.cos(np.pi * f * step / n))[None, :] * np.abs(np.cos(np.pi * f * step / n))[:, None]
     return np.array(out)
+
+
+def squeeze_left(c, length, chop=1.0):
+    n = len(c)
+    f = np.fft.fftfreq(n, 1 / n) * 2 * np.pi / length
+    kx, ky = np.meshgrid(f, f)
+    return float((np.abs(c)**2 / 2 * (kx**2 + ky**2)).sum() * chop**2 / 2)
 
 
 def height(cs, lengths, turns, x, y, t, depth=np.inf, most=None):

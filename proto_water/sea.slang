@@ -110,7 +110,8 @@ struct Before : IDataPasses {
     struct Params {
         Field2<float2> one;
         Field2<float2> two;
-        float2 lengths;
+        Field2<float2> three;
+        float4 lengths;
         float moment;  // the number of the newest, whole
         float every;
         float depth;
@@ -124,10 +125,10 @@ struct Before : IDataPasses {
         const int2 box = int2(xy) / n, o = int2(xy) - box * n;
         if (pass.first) {
             Lattice l;
-            l.length = box.y == 0 ? p.lengths.x : p.lengths.y;
+            l.length = box.y == 0 ? p.lengths.x : box.y == 1 ? p.lengths.y : p.lengths.z;
             l.time = (p.moment - float(box.x)) * p.every; l.depth = p.depth; l.n = n;
             float2 k, even, odd;
-            if (box.y == 0) l.pair(p.one, o, k, even, odd); else l.pair(p.two, o, k, even, odd);
+            if (box.y == 0) l.pair(p.one, o, k, even, odd); else if (box.y == 1) l.pair(p.two, o, k, even, odd); else l.pair(p.three, o, k, even, odd);
             const float q = max(sqrt(dot(k, k)), 1e-6);
             const float2 a = -even * (p.chop * k.x * k.x / q), b = -even * (p.chop * k.y * k.y / q), c = -even * (p.chop * k.x * k.y / q);
             return float4(a + float2(-b.y, b.x), c + float2(-even.y, even.x));
@@ -149,6 +150,35 @@ struct Before : IDataPasses {
             turned = mulc(turned, w);
         }
         return sum;
+    }
+};
+
+// Four tiles, moved above and slopes below, each with its copies beside it, as one texture.
+struct Sheet : IDataTexel {
+    struct Params { Tex2D m0; Tex2D s0; Tex2D m1; Tex2D s1; Tex2D m2; Tex2D s2; Tex2D m3; Tex2D s3; };
+    typealias Texel = float4;
+    static float4 eval(Params p, uint2 xy, uint2 extent, uint seed) {
+        const int2 box = int2(xy) / int2(768, 512);
+        const int3 q = int3(int2(xy) - box * int2(768, 512), 0);
+        if (box.y == 0) return box.x == 0 ? p.m0.Load(q) : box.x == 1 ? p.m1.Load(q) : box.x == 2 ? p.m2.Load(q) : p.m3.Load(q);
+        return box.x == 0 ? p.s0.Load(q) : box.x == 1 ? p.s1.Load(q) : box.x == 2 ? p.s2.Load(q) : p.s3.Load(q);
+    }
+};
+
+// The boxes of `Before` and their smaller copies: level l of all boxes in a row of its own below, each half as large.
+struct BeforeCopies : IDataPasses {
+    struct Params { Tex2D boxes; };
+    typealias Texel = float4;
+    static int top(int l) { return 1536 - (1536 >> l); }  // where a level's rows begin, times 1
+    static int passes(Params p, int2 extent) { return 7; }
+    static float4 eval(Params p, uint2 xy, uint2 extent, Pass pass, Texels<float4> before, uint seed) {
+        const int2 q = int2(xy);
+        const int l = pass.index;
+        if (pass.first) return q.y < 768 ? p.boxes.Load(int3(q, 0)) : float4(0.0);
+        const int2 t = q - int2(0, top(l));
+        if (t.y < 0 || t.y >= (768 >> l) || t.x >= (int(extent.x) >> l)) return before.load(q);
+        const int2 up = int2(0, top(l - 1)) + 2 * t;
+        return 0.25 * (before.load(up) + before.load(up + int2(1, 0)) + before.load(up + int2(0, 1)) + before.load(up + 1));
     }
 };
 
@@ -193,11 +223,13 @@ struct Lace : IDataTexel {
 
 struct Look : IFrameEffect {
     struct Params {
-        Tex2D m0; Tex2D s0; Tex2D m1; Tex2D s1; Tex2D m2; Tex2D s2; Tex2D past; Tex2D lace;
+        Tex2D tiles; Tex2D past; Tex2D lace;
         Sampler smooth;   // repeats
         float4 lengths;   // of the tiles; 0 for one that isn't there
         float4 turns;
-        float4 left;      // mean square slope of what lies under each tile's finest (x), all of tile 0, 1, 2 (yzw)
+        float under;      // mean square slope of what lies under the finest tile
+        float4 left;      // and all of each tile
+        float4 lost;      // of each tile: the variance of its squeeze, x and y of the long two, z and w of the others
         float3 eye, look; // where from, where to
         float opening;    // half the height of view, as a tangent
         float3 sun;       // towards it
@@ -214,18 +246,18 @@ struct Look : IFrameEffect {
     static float2 back(float2 p, float a) { return turned(p, -a); }
 
     // Of a tile with its copies, at a level between two of them.
-    static float4 one(Tex2D t, Sampler s, float2 uv, int level) {
+    static float4 one(Tex2D t, int2 box, float2 uv, int level) {
         const float size = float(512 >> level);
         const float2 f = frac(uv) * size;
         // four texels by hand, since a tile repeats and its copies lie in one picture
         const float2 g = f - 0.5, w = frac(g);
-        const int2 a = int2(floor(g)), corner = level == 0 ? int2(0) : int2(512, 512 - (1024 >> level));
+        const int2 a = int2(floor(g)), corner = box * int2(768, 512) + (level == 0 ? int2(0) : int2(512, 512 - (1024 >> level)));
         const int m = (512 >> level) - 1;
         const float4 p = t.Load(int3(corner + (a & m), 0)), q = t.Load(int3(corner + ((a + int2(1, 0)) & m), 0));
         const float4 r = t.Load(int3(corner + ((a + int2(0, 1)) & m), 0)), u = t.Load(int3(corner + ((a + 1) & m), 0));
         return lerp(lerp(p, q, w.x), lerp(r, u, w.x), w.y);
     }
-    static float4 tile(Tex2D t, Sampler s, float2 uv, float level) {
+    static float4 tile(Tex2D t, int2 s, float2 uv, float level) {
         const float l = clamp(level, 0.0, 7.0);
         const int a = int(floor(l));
         const float4 v = one(t, s, uv, a);
@@ -234,13 +266,12 @@ struct Look : IFrameEffect {
     // How far the water at rest place x is moved. `width`: metres that the asker covers.
     static float3 moved(Params p, float2 x, float width) {
         float3 d = 0.0;
-        for (int i = 0; i < 3; ++i) {
+        for (int i = 0; i < 4; ++i) {
             const float L = p.lengths[i];
             if (L <= 0.0 || width > L * 0.25) continue;
             const float2 uv = turned(x, p.turns[i]) / L + 0.5 / 512.0;
             const float level = log2(max(width * 512.0 / L, 1.0));
-            float4 v;
-            if (i == 0) v = tile(p.m0, p.smooth, uv, level); else if (i == 1) v = tile(p.m1, p.smooth, uv, level); else v = tile(p.m2, p.smooth, uv, level);
+            const float4 v = tile(p.tiles, int2(i, 0), uv, level);
             d += float3(back(v.xy, p.turns[i]), v.z);
         }
         return d;
@@ -253,10 +284,10 @@ struct Look : IFrameEffect {
 
     // What the slopes are there, in the scene: (d up/dx, d up/dy), squeeze xx, yy, xy; and the mean square of what is finer.
     static void slopes(Params p, float2 x, float2 along, float width, float narrow, inout float2 up, inout float3 squeeze, inout float fine) {
-        for (int i = 0; i < 3; ++i) {
+        for (int i = 0; i < 4; ++i) {
             const float L = p.lengths[i];
             if (L <= 0.0) continue;
-            if (narrow > L * 0.25) { fine += p.left[i + 1]; continue; }
+            if (narrow > L * 0.25) { fine += p.left[i]; continue; }
             const float a = p.turns[i], texel = L / 512.0;
             // a long narrow footprint: several places along it, each as wide as it is narrow
             const int n = clamp(int(ceil(width / max(narrow, texel))), 1, 8);
@@ -266,22 +297,19 @@ struct Look : IFrameEffect {
             for (int k = 0; k < 8; ++k) {
                 if (k >= n) break;
                 const float2 uv = turned(x + along * ((float(k) + 0.5) / float(n) - 0.5) * width, a) / L + 0.5 / 512.0;
-                float4 v, m;
-                if (i == 0) { v = tile(p.s0, p.smooth, uv, level); m = tile(p.m0, p.smooth, uv, level); }
-                else if (i == 1) { v = tile(p.s1, p.smooth, uv, level); m = tile(p.m1, p.smooth, uv, level); }
-                else { v = tile(p.s2, p.smooth, uv, level); m = tile(p.m2, p.smooth, uv, level); }
+                const float4 v = tile(p.tiles, int2(i, 1), uv, level), m = tile(p.tiles, int2(i, 0), uv, level);
                 s += v; xy += m.w; sq += v.xy * v.xy;
             }
             s /= float(n); xy /= float(n); sq /= float(n);
             // lost to the copies: a share that grows with the level; and what the places differ among themselves
             const float share = smoothstep(0.0, 7.0, level);
-            fine += p.left[i + 1] * share + max(0.0, 0.5 * (sq.x + sq.y - dot(s.xy, s.xy)));
+            fine += p.left[i] * share + max(0.0, 0.5 * (sq.x + sq.y - dot(s.xy, s.xy)));
             up += back(s.xy, a);
             const float c = cos(a), z = sin(a);
             squeeze += float3(c * c * s.z + z * z * s.w - 2.0 * c * z * xy, z * z * s.z + c * c * s.w + 2.0 * c * z * xy,
                               c * z * (s.z - s.w) + (c * c - z * z) * xy);
         }
-        fine += p.left.x;
+        fine += p.under;
     }
 
     static float3 sky(Params p, float3 d, float blur) {
@@ -292,16 +320,18 @@ struct Look : IFrameEffect {
         return clear + p.sun_light * 0.018 * glow;
     }
 
-    // The least width of the water at a moment that lies `ago` moments back: below 0 it has folded over.
-    static float3 squeezed(Params p, float2 x, int ago) {
+    // The squeeze at a moment that lies `ago` moments back.
+    static float3 squeezed(Params p, float2 x, int ago, float width) {
         float3 q = 0.0;
-        for (int i = 0; i < 2; ++i) {
+        for (int i = 0; i < 3; ++i) {
             const float L = p.lengths[i], a = p.turns[i];
-            if (L <= 0.0) continue;
-            const float2 g = frac(turned(x, a) / L) * 256.0, w = frac(g);
-            const int2 b = int2(floor(g)), corner = int2(ago, i) * 256;
-            const float4 s = lerp(lerp(p.past.Load(int3(corner + (b & 255), 0)), p.past.Load(int3(corner + ((b + int2(1, 0)) & 255), 0)), w.x),
-                                  lerp(p.past.Load(int3(corner + ((b + int2(0, 1)) & 255), 0)), p.past.Load(int3(corner + ((b + 1) & 255), 0)), w.x), w.y);
+            if (L <= 0.0 || width > L * 0.25) continue;
+            const int level = clamp(int(log2(max(width * 256.0 / L, 1.0)) + 0.5), 0, 6), size = 256 >> level;
+            const float2 g = frac(turned(x, a) / L) * float(size) - 0.5 + 0.5 / float(1 << level), w = frac(g);
+            const int2 b = int2(floor(g)), corner = int2(ago * size, 1536 - (1536 >> level) + i * size);
+            const int m = size - 1;
+            const float4 s = lerp(lerp(p.past.Load(int3(corner + (b & m), 0)), p.past.Load(int3(corner + ((b + int2(1, 0)) & m), 0)), w.x),
+                                  lerp(p.past.Load(int3(corner + ((b + int2(0, 1)) & m), 0)), p.past.Load(int3(corner + ((b + 1) & m), 0)), w.x), w.y);
             const float c = cos(a), z = sin(a);
             q += float3(c * c * s.x + z * z * s.y - 2.0 * c * z * s.z, z * z * s.x + c * c * s.y + 2.0 * c * z * s.z, c * z * (s.x - s.y) + (c * c - z * z) * s.z);
         }
@@ -309,22 +339,25 @@ struct Look : IFrameEffect {
     }
     static float least(float3 q) { return 1.0 + 0.5 * (q.x + q.y) - sqrt(0.25 * (q.x - q.y) * (q.x - q.y) + q.z * q.z); }
 
-    static float foamed(Params p, float2 x, float now) {
+    // How much of a place `width` wide is under foam: what folded at a moment before, thinner with its age. What is
+    // finer than the place is known by its variance alone: the share of it that lies below the fold.
+    static float foamed(Params p, float2 x, float width) {
         const int moments = 16;
-        float all = smoothstep(p.foam.x + p.foam.y, p.foam.x - p.foam.y, now);
-        float l0 = now, before = 0.0;
-        float a = least(squeezed(p, x, 0)), b = least(squeezed(p, x, 1));
-        float older = a;
-        // between two moments the water's width runs on a curve through its neighbours
-        float prev = now;
+        float lost = 0.0;
+        for (int i = 0; i < 3; ++i) {
+            const float L = p.lengths[i];
+            if (L > 0.0) lost += p.lost[i] * smoothstep(-0.5, 5.5, log2(max(width * 256.0 / L, 1e-6)));
+        }
+        const float soft = sqrt(p.foam.y * p.foam.y + lost) * 1.6;
+        float a = least(squeezed(p, x, 0, width)), b = least(squeezed(p, x, 1, width)), prev = a, all = 0.0;
         for (int m = 0; m < moments - 2; ++m) {
-            const float c = least(squeezed(p, x, m + 2));
+            const float c = least(squeezed(p, x, m + 2, width));
             for (int k = 0; k < 3; ++k) {
                 const float w = float(k) / 3.0;
                 const float v = a + w * (0.5 * (b - prev) + w * (prev - 2.5 * a + 2.0 * b - 0.5 * c + w * (1.5 * (a - b) + 0.5 * (c - prev))));
-                const float age = p.clock.x + (float(m) + w) * p.clock.y;
-                const float left = saturate(1.0 - age / (float(moments - 2) * p.clock.y));
-                all = max(all, smoothstep(p.foam.x + p.foam.y, p.foam.x - p.foam.y, v) * exp(-age / p.foam.z) * left);
+                const float age = p.clock.x + (float(m) - 1.0 + w) * p.clock.y;
+                const float left = saturate(1.0 - age / (float(moments - 3) * p.clock.y)) * saturate(1.0 + age / (0.4 * p.clock.y));
+                all = max(all, smoothstep(p.foam.x + soft, p.foam.x - soft, v) * exp(-max(age, 0.0) / p.foam.z) * left);
             }
             prev = a; a = b; b = c;
         }
@@ -415,7 +448,7 @@ struct Look : IFrameEffect {
             seen = lerp(body, mirrored, fresnel) + p.sun_light * glint * max(dot(n, p.sun), 0.0);
 
             // Foam: what folded a while ago, seen through its own drawing.
-            const float covered = foamed(p, x, least(squeeze));
+            const float covered = foamed(p, x, max(narrow, 0.35 * width));
             const float2 f = x / p.foam.w;
             const float detail = saturate(1.0 - log2(max(narrow / p.foam.w * 60.0, 1.0)) / 5.0);
             const float4 lace = p.lace.SampleLevel(p.smooth, f * 0.125, 0.0);

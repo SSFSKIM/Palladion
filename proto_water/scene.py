@@ -24,9 +24,11 @@ def build(name="north", seconds=4, **over):
     S = W.wind_sea(o["U"], o["reach"], way=o["way"], swell=o["swell"])
     S = W.rougher(S, o["U"])
     L0 = S.peak * 8.7
-    Ls = [L0, L0 / 13.7, L0 / 13.7 / 14.3]
-    turns = [.0, .55, -.38]
-    cs = [W.tile(S, L, 512, b, a, 3) for L, b, a in zip(Ls, W.bands(Ls, 512), turns)]
+    Ls = [L0, L0 * .7071, L0 / 13.7, L0 / 13.7 / 14.3]
+    turns = [.0, 1.13, .55, -.38]
+    b = W.bands([Ls[0], *Ls[2:]], 512)
+    b = [b[0], *b]
+    cs = [W.tile(S, L, 512, b_, a, 3 + i, .5 if i < 2 else 1) for i, (L, b_, a) in enumerate(zip(Ls, b, turns))]
     hs = 4 * np.sqrt(sum((np.abs(c)**2).sum() / 2 for c in cs))
     ms = [W.slope_left(c, L, 0)[-1].sum() / 2 for c, L in zip(cs, Ls)]
     want = .5 * S.all
@@ -44,7 +46,7 @@ def build(name="north", seconds=4, **over):
         return f.column("waves")
     U = o["U"]
     cover = o.get("cover", 3.84e-6 * U**3.41 * .35)
-    fold = np.quantile(W.squeezed(cs[:2], Ls, turns, chop), min(cover, .3))
+    fold = np.quantile(W.squeezed(cs[:3], Ls, turns, chop), min(cover, .3))
     fields = [field(c) for c in cs]
     tiles = []
     for f, L in zip(fields, Ls):
@@ -52,16 +54,19 @@ def build(name="north", seconds=4, **over):
             w = P.ShaderTexture(LOOK, "Waves", size=(512, 512), waves=f, values=dict(length=L, time=t, depth=1e4, chop=chop, what=what))
             tiles.append(P.ShaderTexture(LOOK, "Copies", size=(768, 512), tile=w))
 
+    sheet = P.ShaderTexture(LOOK, 'Sheet', size=(3072, 1024), **{f'{w}{i}': tiles[2 * i + j] for i in range(4) for j, w in enumerate('ms')})
+
     def small(c):
         i = np.r_[0:128, 512 - 128:512]
         return field(c[np.ix_(i, i)])
     moment = X.floor(t / every)
-    past = P.ShaderTexture(LOOK, "Before", size=(4096, 512), one=small(cs[0]), two=small(cs[1]), values=dict(lengths=(Ls[0], Ls[1]), moment=moment, every=every, depth=1e4, chop=chop, n=256))
+    past = P.ShaderTexture(LOOK, "Before", size=(4096, 768), one=small(cs[0]), two=small(cs[1]), three=small(cs[2]), values=dict(lengths=tuple(Ls), moment=moment + 1, every=every, depth=1e4, chop=chop, n=256))
+    past = P.ShaderTexture(LOOK, "BeforeCopies", size=(4096, 1536), boxes=past)
     lace = P.ShaderTexture(LOOK, "Lace", size=(2048, 2048), cells=8)
     sun = np.array(o["sun"], float); sun /= np.linalg.norm(sun)
     print(f"{name}: peak {S.peak:.1f} m, Hs {hs:.2f} m, tiles {np.round(Ls, 2)}, slopes {np.round(ms, 4)}, left {left:.4f}, every {every:.2f}, cover {cover:.4f} fold {fold:.3f}")
-    look = P.ShaderEffect(LOOK, "Look", m0=tiles[0], s0=tiles[1], m1=tiles[2], s1=tiles[3], m2=tiles[4], s2=tiles[5], past=past, lace=lace,
-                          smooth=P.ShaderSampler(wrap="repeat"), lengths=(*Ls, 0), turns=(*turns, 0), left=(left, *ms),
+    look = P.ShaderEffect(LOOK, "Look", tiles=sheet, past=past, lace=lace,
+                          smooth=P.ShaderSampler(wrap="repeat"), lengths=tuple(Ls), turns=tuple(turns), under=left, left=tuple(ms), lost=tuple(W.squeeze_left(c, L, chop) for c, L in zip(cs, Ls)),
                           eye=o["eye"], opening=o.get("opening", .4), sun=tuple(sun), sun_light=o["sun_light"], zenith=o["zenith"], horizon=o["horizon"],
                           water=o["water"], foam=(float(fold), .08, o.get("stays", 5.0), 1.6), clock=(t - moment * every, every), top=1.15 * hs, haze=o.get("haze", 2.5e4),
                           show=o.get("show", 0), values={"look": o["look"]})
