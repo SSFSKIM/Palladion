@@ -496,7 +496,7 @@ int run(int argc, char** argv) {
       // Seen by the eye and in mirrors, there as far as `far` where a way meets nothing; nothing that lights a surface is dimmed by it.
       std::size_t covers = 0;
       for (const scene::Density& d : all.stages[0]->world().air) covers += d.covers;
-      j.key("air").obj().kv("light", all.stages[0]->world().air.size() - covers).kv("mist", covers).kv("dims", "what is seen").end();
+      j.key("air").obj().kv("light", all.stages[0]->world().air.size() - covers).kv("mist", covers).kv("dims", choices.all_light ? "all light" : "what is seen").end();
     }
     if (const auto& own = reading.shaders; !own.types.empty()) {
       const auto list = [](const std::set<std::string>& of) {

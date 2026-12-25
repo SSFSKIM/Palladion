@@ -167,12 +167,13 @@ struct Card {
   bool mirrored = true;           // a surface may mirror it; an annotation it does not
 };
 
-/// Some of World::bodies and World::cards, both sorted; or all.
+/// Some of World::bodies, World::cards and World::air, each sorted; or all.
 struct Things {
   bool all = true;
-  std::vector<std::uint32_t> bodies, cards;
+  std::vector<std::uint32_t> bodies, cards, air;
   bool body(std::uint32_t b) const { return all || std::binary_search(bodies.begin(), bodies.end(), b); }
   bool card(std::uint32_t c) const { return all || std::binary_search(cards.begin(), cards.end(), c); }
+  bool mist(std::uint32_t a) const { return all || std::binary_search(air.begin(), air.end(), a); }
 };
 
 struct Lamp {
@@ -194,6 +195,7 @@ struct Lamp {
   // light's way, and it stands for what they send of themselves.
   double radius = 0, angle = 2 * kPi, softness = 0;
   std::vector<std::uint32_t> stands_in;
+  std::vector<std::uint32_t> stands_in_air;  // and of World::air, sorted: no mist of these is in its way
   /// What its cone leaves of its light at a place.
   double cone(const Vec& at) const;
   bool holds(std::uint32_t body) const { return std::binary_search(stands_in.begin(), stands_in.end(), body); }
@@ -242,7 +244,9 @@ struct World {
   std::vector<Cutter> cutters;
   std::vector<Card> cards;
   std::vector<Lamp> lamps;
-  std::vector<Density> air;  // seen by the eye and in mirrors; it takes nothing from what lights a surface, nor lights any
+  /// Seen by the eye and in mirrors. With `all_light` it lies on every way, as the definition's "The air, with all the light" has it: it
+  /// lights surfaces too, and takes from what lights them; else it does neither.
+  std::vector<Density> air;
   Sky sky;
   Fill fill;
   /// What surfaces mirror of the two, where that is other light than what their matte parts are given.
@@ -371,8 +375,8 @@ class Stage {
   /// What glows may be too small for the directions of a surface to meet it, so one more goes to a point of it: `along`, in
   /// the spot's frame, chosen with `density`, brings `light` over that density. Both ways of meeting it share what it sends
   /// by how likely each is to (Veach's power heuristic). False where it does not see it. `dull`: how much of it lights the
-  /// spot's matte part. `mirrored`: what of it the spot mirrors, f (n·l), through the air.
-  bool aim(const Spot& spot, Pair pick, Pair place, Vec& along, Vec& light, double& density, double& dull, Vec& mirrored) const;
+  /// spot's matte part, through the air. `mirrored`: what of it the spot mirrors, f (n·l), through the air.
+  bool aim(const Spot& spot, Pair pick, Pair place, Vec& along, Vec& light, double& density, Vec& dull, Vec& mirrored) const;
   /// The share of what a direction met that is its own, and the density with which `aim` would have chosen it.
   double own_share(const Spot& spot, const Vec& along, const Met& met, const Vec& way, double density) const;
   Vec lamp_light(const Spot& spot, const Lamp& lamp, Pair pair, const Vec& mirrored_way, double mirrored_density) const;
@@ -411,6 +415,8 @@ class Stage {
   double opacity(const Body& body, const Meeting& meeting) const;
   /// What `lamp`, `reach` away, still sends through all that stands before it.
   double open(const Spot& spot, const Vec& way, double reach, const Lamp& lamp) const;
+  /// And through the mists before it, with World::all_light.
+  double clear(const Spot& spot, const Vec& way, double reach, const Lamp& lamp) const;
   /// How much of what a body sends of itself counts for what the spot mirrors along `way`: less where it is a lamp's, which
   /// is mirrored there by itself.
   double own_glow(const Spot& spot, const Vec& way, std::uint32_t body) const;
@@ -456,6 +462,10 @@ class Stage {
   std::vector<char> lamps_;     // by body: a lamp stands in it
   std::vector<double> glow_;    // by body: its emission's luminance, or 0 where `aim` passes it over
   std::vector<double> grain_;                       // by body: how far off a formula's triangles may meet its own points
+  // With World::all_light, of the air: what lies on a matte way that ends on something, on one that ends in the sky, which no haze
+  // dims, and by lamp the mists in its light's way.
+  std::vector<Density> lighting_, lighting_far_;
+  std::vector<std::vector<Density>> mists_;
   bool skylit_ = false, filled_ = false, layered_ = false;
 };
 

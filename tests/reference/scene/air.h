@@ -20,6 +20,9 @@ struct Density {
   Vec color;
   double amount = 1;  // a light's Strength times Opacity; a mist's optical depth on the line it is stated for, a haze's for a metre
   double core = 0.1, height = 0;
+  std::uint32_t node = 0;  // of the package
+  /// A light that is a lamp's picture in the air, as what the lamp stands in is on surfaces: it is seen, and lights nothing.
+  bool pictures = false;
 
   /// How much there is at a place of its own space (of a Haze with a height: at `z` metres above it).
   double much(const Vec& p) const;
@@ -27,7 +30,7 @@ struct Density {
   double stated() const;
 };
 
-/// The air along a ray, from where it starts to places ever farther along it.
+/// The air along a ray, from where it starts to places ever farther along it. `all` outlives it.
 class Air {
  public:
   /// `fine`: in stretches so short that it hardly matters where in one of them its light and its colour lie.

@@ -1057,6 +1057,7 @@ Reading Reader::at(std::int64_t flicks, std::optional<std::int64_t> opening) {
           default: refuse("light or mist of a kind this renderer does not know"); continue;
         }
         air.amount = strength * (air.covers && air.kind != Kind::Haze ? -std::log1p(-std::min(opacity, 0.9999)) : opacity);
+        air.node = i;
         if (air.amount > 0) world.air.push_back(air);
         break;
       }
@@ -1183,6 +1184,8 @@ Reading Reader::at(std::int64_t flicks, std::optional<std::int64_t> opening) {
       if (among(of_node[b])) out.bodies.push_back(b);
     for (std::uint32_t c = 0; c < world.cards.size(); ++c)
       if (among(world.cards[c].node)) out.cards.push_back(c);
+    for (std::uint32_t a = 0; a < world.air.size(); ++a)
+      if (among(world.air[a].node)) out.air.push_back(a);
     return out;
   };
   for (std::size_t b = 0; b < world.bodies.size(); ++b)
@@ -1199,6 +1202,8 @@ Reading Reader::at(std::int64_t flicks, std::optional<std::int64_t> opening) {
     lamp.casts = light.casts() ? things(*light.casts()) : lamp.lights;
     for (std::uint32_t b = 0; b < of_node.size() && light.stands_in() != UINT32_MAX; ++b)
       if (below_of(of_node[b], light.stands_in())) lamp.stands_in.push_back(b);
+    for (std::uint32_t a = 0; a < world.air.size() && light.stands_in() != UINT32_MAX; ++a)
+      if (below_of(world.air[a].node, light.stands_in())) lamp.stands_in_air.push_back(a), world.air[a].pictures = true;
   }
   if (automatic && !choices.all_light) {
     const Vec stated = world.fill.radiance;

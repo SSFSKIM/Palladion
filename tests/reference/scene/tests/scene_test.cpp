@@ -2197,7 +2197,7 @@ TEST(ExactScene, ATextureThatAShaderMakes) {
   EXPECT_EQ(number(*half, 1, 0), 0.0999755859375);  // 1638 / 2^14
   EXPECT_EQ((std::array{number(*half, 0, 1, 1), number(*half, 1, 1, 1), number(*half, 2, 1, 1)}), (std::array{2048.0, 2052.0, 2052.0}));  // of 2049, 2051 and 2053
   EXPECT_EQ(number(*told({2, false, true}, 3e-8), 1, 0), std::ldexp(1.0, -24));  // of about half the least, the least
-  EXPECT_THROW(told({2, false, true}, 65520), Refused);
+  EXPECT_THROW(told({2, false, true}, 65520), std::runtime_error);
   // The page's `random`, by numbers of our own: PCG's hash of three.
   const auto random_of = [](std::uint32_t seed, std::uint32_t n, std::array<std::uint32_t, 3> v) {
     v[0] ^= seed, v[1] ^= n * 0x9e3779b9u, v[2] ^= seed * 0x85ebca6bu + n;
@@ -2217,8 +2217,8 @@ TEST(ExactScene, ATextureThatAShaderMakes) {
   const Code grows(module, {{"t.slang", passes}}, "Grows", {{Type::Int, "n", 1, 1}}, Code::Kind::Passes, {1, true, false});
   const auto grown = grows.make({{2}, {}, {}, {}}, 1, 4, 1, 3);  // three passes: 300 + x; twice its neighbour, and 1; twice that one's, and 2
   for (unsigned x = 0; x < 4; ++x) EXPECT_EQ(grown->words[x], 4 * (300 + std::min(x + 2, 3u)) + 2 + 2) << x;
-  EXPECT_THROW(grows.make({{-1}, {}, {}, {}}, 1, 4, 1, 1), Refused);
-  EXPECT_THROW(grows.make({{4096}, {}, {}, {}}, 1, 4, 1, 1), Refused);
+  EXPECT_THROW(grows.make({{-1}, {}, {}, {}}, 1, 4, 1, 1), std::runtime_error);
+  EXPECT_THROW(grows.make({{4096}, {}, {}, {}}, 1, 4, 1, 1), std::runtime_error);
   // Where the passes have sizes of their own, all but the last: a picture halved until it is one texel, and grown again.
   const std::string sized = import + "struct Mean : IDataPasses, IPassSize { struct Params { [Color] Tex2D picture; }; typealias Texel = float4; static int passes(Params p, int2 extent) { return 4; }\n"
                             "static int2 size(Params p, Pass pass, int2 extent) { return extent >> int2(pass.index); }\n"
@@ -2306,6 +2306,76 @@ struct Reads : ISurfaceMaterial {
   EXPECT_LT(largest(told(0, {5, 0, 0}) - Vec{6, 2, 10 - 200 + 40000}), 1e-2);  // two samples and a half from 10, two apart downwards
   EXPECT_LT(largest(told(1, {1, 0.5, 1}) - Vec{f(1, 0.5, 1), -1, f(3, 2, 1)}), 1e-2);
   EXPECT_LT(largest(told(2, {9, 0, 0}) - Vec{2, 3, 4}), 1e-6);
+}
+
+TEST(ExactScene, TheAirWithAllTheLight) {
+  // In a closed room whose walls glow by e and send c of what they get on, all is e / (1 - c); a mist of just that colour, thick or
+  // thin, in a ball or everywhere, takes as much on every way as it gives.
+  const Vec glow{0.1, 0.1, 0.1}, sends{0.8, 0.5, 0}, even{0.5, 0.2, 0.1};
+  const Place here{{1, 0, 0}, {0, 1, 0}, {0, 0, 1}, {}};
+  World room;
+  room.surfaces = Surfaces::Matte, room.all_light = true;
+  room.bodies = {{.name = "room", .shape = cube_shape(), .color = sends, .emission = glow, .double_sided = true}};
+  room.air = {{.kind = Density::Kind::Haze, .place = here, .covers = true, .color = even, .amount = 0.4}, {.kind = Density::Kind::Ball, .place = {{0.7, 0, 0}, {0, 0.7, 0}, {0, 0, 0.7}, {0.2, 0, -0.2}}, .covers = true, .color = even, .amount = 3}};
+  room.camera = {.place = {{1, 0, 0}, {0, 1, 0}, {0, 0, 1}, {0, 0, 0.5}}, .height = 1.5, .ev100 = std::log2(1 / 1.2)};
+  const Picture all = draw(Stage(room), Look("none", ""), {.width = 6, .height = 4, .tolerance = 0.3, .most = 65536, .threads = kThreads});
+  for (std::size_t i = 0; i < all.value.size(); ++i) EXPECT_NEAR(double(all.value[i]) * 255, code(even)[int(i % 3)], 4.5 * double(all.error[i]) + 0.05) << i;
+
+  // A white floor seen from just above it, through a haze that begins to count beyond that.
+  World w;
+  w.surfaces = Surfaces::Matte, w.all_light = true;
+  w.bodies = {floor_of({{1, 1, 1}, 0, 1})};
+  w.camera = looking({0, 0, 1}, 1e-6), w.camera.place.at = {0, 0, 1e-6};
+  const auto same = [&](const World& at, const Vec& want, const std::string& what, double within = 0.05) { expect_everywhere(at, want, what, within); };
+  // A black ceiling h above it: the haze between shines on it by c (1 - 2 E3(σh)).
+  const double h = 0.01, depth = 0.7;
+  const Vec grey{0.3, 0.2, 0.6};
+  World under = w;
+  under.bodies.push_back(quad("ceiling", {0, 0, h}, {0, 40, 0}, {40, 0, 0})), under.bodies[1].color = {}, under.bodies[1].double_sided = true;
+  under.air = {{.kind = Density::Kind::Haze, .place = here, .covers = true, .color = grey, .amount = depth / h}};
+  double e3 = 0;
+  for (int k = 0; k < 100000; ++k) e3 += (k + 0.5) / 1e5 * std::exp(-depth / ((k + 0.5) / 1e5)) / 1e5;
+  same(under, grey * (1 - 2 * e3), "a haze lights a floor");
+  under.air[0].display_referred = true;
+  same(under, grey * (1 - 2 * e3), "a haze that is shown as it is written");
+  under.air[0].display_referred = false, under.bodies.pop_back(), under.sky = {{0.2, 0.2, 0.2}, {0.2, 0.2, 0.2}, {}};
+  same(under, {0.2, 0.2, 0.2}, "a sky is stated as it arrives");
+  // A ball of mist that hides all before the sky overhead leaves the ring beside it.
+  under.air = {{.kind = Density::Kind::Ball, .place = {{1, 0, 0}, {0, 1, 0}, {0, 0, 1}, {0, 0, 2}}, .covers = true, .color = {}, .amount = 1e7}};
+  same(under, Vec{0.2, 0.2, 0.2} * 0.75, "a cloud before the sky", 0.3);
+
+  // Lamps through mist: a point above the floor, and a sun.
+  const auto lit = [&](double lux) { return Vec{1, 1, 1} * (lux / kPi); };
+  World lamp = w;
+  lamp.lamps = {{.kind = Lamp::Kind::Ball}};
+  lamp.lamps[0].lumens = 4 * kPi * 4 * 2, lamp.lamps[0].middle = {0, 0, 2};
+  lamp.air = {{.kind = Density::Kind::Haze, .place = here, .covers = true, .color = {}, .amount = 0.2}, {.kind = Density::Kind::Ball, .place = {{0.5, 0, 0}, {0, 0.5, 0}, {0, 0, 0.5}, {0, 0, 1}}, .covers = true, .color = {}, .amount = 0.7}};
+  same(lamp, lit(2 * std::exp(-0.4 - 0.7)), "a lamp through haze and mist");
+  lamp.lamps[0].casts = {.all = false, .bodies = {}, .cards = {}, .air = {0}};
+  same(lamp, lit(2 * std::exp(-0.4)), "a lamp that the mist is not for");
+  lamp.lamps[0].casts = {}, lamp.lamps[0].stands_in_air = {1};
+  same(lamp, lit(2 * std::exp(-0.4)), "a lamp that stands in the mist");
+  lamp.lamps[0].casts_shadows = false;
+  same(lamp, lit(2), "a lamp that casts no shadows");
+  lamp.lamps = {{.kind = Lamp::Kind::Sun, .to = {0, 0, 1}, .lux = 2}};
+  same(lamp, lit(2 * std::exp(-0.7)), "a sun, which a haze does not dim");
+  lamp.all_light = false;
+  same(lamp, lit(2), "and by the page's rules nothing does");
+
+  // A light in the air shines on the floor as if it all came from its middle: color R^2 2π / 7 to each way. A lamp's picture doesn't.
+  World flame = w;
+  flame.air = {{.kind = Density::Kind::Ball, .place = {{0.5, 0, 0}, {0, 0.5, 0}, {0, 0, 0.5}, {0, 0, 1.25}}, .color = {2, 1, 4}, .amount = 1.5}};
+  same(flame, Vec{2, 1, 4} * (1.5 * 0.25 * 2 / 7 / (1.25 * 1.25)), "a flame", 0.2);
+  flame.air[0].pictures = true;
+  same(flame, {}, "a lamp's picture");
+
+  // What glows, found by the point that is aimed at it and by chance, through a haze; to what is matte and to what mirrors.
+  World small = w;
+  const double half = 0.05, side = half / std::sqrt(1 + half * half);
+  small.bodies.push_back(quad("small", {0, 0, 1}, {0, half, 0}, {half, 0, 0}));
+  small.bodies[1].color = {}, small.bodies[1].emission = {100, 100, 100}, small.bodies[1].double_sided = true;
+  small.air = {{.kind = Density::Kind::Haze, .place = here, .covers = true, .color = {}, .amount = 0.9}};
+  same(small, Vec{1, 1, 1} * (100 * 4 / kPi * side * std::atan(side) * std::exp(-0.9 * (1 + half * half / 3))), "a small thing that glows", 0.1);
 }
 
 TEST(ExactScene, WhatStandsBesideTheAir) {
