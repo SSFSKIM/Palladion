@@ -12,6 +12,7 @@ void raster(uint t : SV_DispatchThreadID) {
     const float3 a = seen(P.v[P.f[3 * t]].x), b = seen(P.v[P.f[3 * t + 1]].x), c = seen(P.v[P.f[3 * t + 2]].x); const bool s = P.pass >= 2; const uint2 size = s ? uint2(L.shadow) : L.size; if (!s && min(a.z, min(b.z, c.z)) < .05) return;
     const float A = (b.x - a.x) * (c.y - a.y) - (b.y - a.y) * (c.x - a.x); if (abs(A) < 1e-9) return;
     const int2 lo = max(int2(ceil(min(a.xy, min(b.xy, c.xy)) - .5)), 0), hi = min(int2(floor(max(a.xy, max(b.xy, c.xy)) - .5)), int2(size) - 1);
+    if (float(hi.x - lo.x) * float(hi.y - lo.y) > 65536) { if (t < L.cloth) return; }      // no piece of cloth is that large: it has blown up, and thousands of such would hold the card for seconds
     for (int y = lo.y; y <= hi.y; y++) for (int x = lo.x; x <= hi.x; x++) {
         const float2 p = float2(x, y) + .5; const float u = ((b.x - p.x) * (c.y - p.y) - (b.y - p.y) * (c.x - p.x)) / A, v = ((c.x - p.x) * (a.y - p.y) - (c.y - p.y) * (a.x - p.x)) / A, w = 1 - u - v; if (u < 0 || v < 0 || w < 0) continue;
         const uint i = y * size.x + x; const float z = s ? u * a.z + v * b.z + w * c.z : 1 / (u / a.z + v / b.z + w / c.z); const uint d = s ? uint(saturate(z) * 4e9) : asuint(z);

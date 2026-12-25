@@ -26,5 +26,7 @@ struct Scene {
 struct Push { Scene* g; uint flip; uint sub; float t; float4 a, b, c; uint4 i; };
 [[vk::push_constant]] ConstantBuffer<Push> P;
 #define G (*P.g)
+// No kernel loops over a number from memory without a ceiling: a wrong one must give a wrong cloth and not a card that hangs.
+Tile tileAt(uint i) { Tile t = G.tiles[i]; t.own = min(t.own, 64); t.rim = min(t.rim, 192); t.tris = min(t.tris, 1023); t.hins = min(t.hins, 1023); t.otris = min(t.otris, 256); t.oedges = min(t.oedges, 256); return t; }
 State* now() { return P.flip != 0 ? G.S1 : G.S0; }
 State* next() { return P.flip != 0 ? G.S0 : G.S1; }

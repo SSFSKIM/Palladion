@@ -106,7 +106,9 @@ class Run:
             for q in range(s.subs):
                 if s.contact: c.run(k['touch'], (1,), s.p(sub=q), indirect=(s.b['count'], 32))
                 c.run(k['move'], (len(s.T.rec),), s.p(sub=q)); s.flip ^= 1
-        r = c.go(); s.t += h; return r
+        r = c.go(); s.t += h; v = s.b['S1' if s.flip else 'S0'].get(s.n)[:, 3:]
+        if not np.isfinite(v).all() or np.abs(v).max() > 300: raise SystemExit(f'BLOWN UP at {s.t:.3f} s: {int((~np.isfinite(v)).any(1).sum())} points not finite, fastest {np.nanmax(np.abs(v)):.0f} m/s')
+        return r
     def read(s):
         """Places and speeds in the author's own order; what was found; whether a list ran over."""
         S = s.b['S1' if s.flip else 'S0'].get(s.n); X = s.b['X'].get(s.n); x = np.empty_like(X); v = np.empty_like(X); x[s.numbers] = X + S[:, :3]; v[s.numbers] = S[:, 3:]

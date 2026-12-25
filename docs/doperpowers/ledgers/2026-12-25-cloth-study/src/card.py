@@ -41,7 +41,9 @@ class Card:
         c = np.zeros(1, CMD); c['pipe'] = kernel; c['x'], c['y'], c['z'] = (*groups, 1, 1)[:3]; c['indirect'] = 0xffffffff if indirect is None else indirect[0].id; c['off'] = 0 if indirect is None else indirect[1]; c['barrier'] = barrier; assert len(push) <= 128, len(push); c['push'][0, :len(push)] = np.frombuffer(push, np.uint8); s.list.append(c); return c
     def go(s):
         if not s.list: return 0.
-        c = np.concatenate(s.list); s.list = []; t = s.vk.vk_run(c.ctypes.data, len(c)); s.seconds += t; return t
+        c = np.concatenate(s.list); s.list = []; t = 0.       # short submissions, so that the card can turn to others between them
+        for i in range(0, len(c), 192): q = c[i:i + 192]; t += s.vk.vk_run(q.ctypes.data, len(q))
+        s.seconds += t; return t
 
 
 def pin(path):

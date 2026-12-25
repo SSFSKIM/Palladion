@@ -16,7 +16,7 @@ groupshared float3 glo0, ghi0, glo1, ghi1;
 [shader("compute")] [numthreads(1, 1, 1)]
 void boxes(uint i : SV_DispatchThreadID) {
     if (i >= G.tileN) return;
-    const Tile t = G.tiles[i]; const float T = G.dt * G.subs; let S = now(); Box b; b.lo0 = b.lo1 = 1e30; b.hi0 = b.hi1 = -1e30; float3 sum = 0;
+    const Tile t = tileAt(i); const float T = G.dt * G.subs; let S = now(); Box b; b.lo0 = b.lo1 = 1e30; b.hi0 = b.hi1 = -1e30; float3 sum = 0;
     for (uint k = 0; k < t.own + t.rim; k++) { const uint v = k < t.own ? t.own0 + k : G.rim[t.rim0 + k - t.own]; const float3 x = G.X[v]; gx[k] = x; gv[k] = S[v].v; }
     for (uint k = 0; k < t.otris; k++) {
         const uint q = G.otri[t.otri0 + k]; const uint3 e = uint3(q, q >> 8, q >> 16) & 255; sum += cross(gx[e.y] - gx[e.x], gx[e.z] - gx[e.x]);
@@ -32,7 +32,7 @@ bool beside(uint a, uint b) { for (uint k = 0; k < 16; k++) if (G.near[16 * a + 
 void pairs(uint3 gid : SV_GroupID, uint l : SV_GroupIndex) {
     const uint a = gid.x; if (a >= G.clothTiles) return;
     const Box A = G.boxes[a];
-    for (uint b = a + l; b < G.tileN; b += 64) {
+    for (uint b = a + l; b < min(G.tileN, 65536); b += 64) {
         const Box B = G.boxes[b]; if (!meet(A, B, G.gap + G.slack)) continue;
         // a piece that is nearly flat can't touch itself, nor its neighbour if both together are
         if (a == b && A.cone > .5) continue;
@@ -91,7 +91,7 @@ void edgeEdge(uint a, uint b, uint c, uint d, float3 A, float3 B, float3 C, floa
 }
 [shader("compute")] [numthreads(64, 1, 1)]
 void find(uint3 gid : SV_GroupID, uint l : SV_GroupIndex) {
-    const uint2 pr = G.pairs[gid.x]; const Tile a = G.tiles[pr.x], b = G.tiles[pr.y]; const Box ba = G.boxes[pr.x], bb = G.boxes[pr.y]; let S = now(); const float T = G.dt * G.subs, m = G.gap + G.slack; const bool same = pr.x == pr.y;
+    const uint2 pr = G.pairs[gid.x]; const Tile a = tileAt(pr.x), b = tileAt(pr.y); const Box ba = G.boxes[pr.x], bb = G.boxes[pr.y]; let S = now(); const float T = G.dt * G.subs, m = G.gap + G.slack; const bool same = pr.x == pr.y;
     if (l < 3) { na[l] = 0; nb[l] = 0; }
     for (uint i = l; i < a.own + a.rim; i += 64) { const uint v = i < a.own ? a.own0 + i : G.rim[a.rim0 + i - a.own]; gx[i] = G.X[v]; gv[i] = S[v].v; gid0[i] = v; }
     for (uint i = l; i < b.own + b.rim; i += 64) { const uint v = i < b.own ? b.own0 + i : G.rim[b.rim0 + i - b.own]; hx[i] = G.X[v]; hv[i] = S[v].v; hid[i] = v; }

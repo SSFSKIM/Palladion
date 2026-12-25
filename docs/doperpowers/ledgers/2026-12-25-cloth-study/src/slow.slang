@@ -44,7 +44,7 @@ float3 blows(float3 x, float t) {
 void feel(uint v : SV_DispatchThreadID) {
     if (v >= G.cloth) return;
     let S = now(); float3 f = 0; const float3 x = G.X[v]; const float3 air = blows(x, P.t);
-    for (uint j = G.foff[v]; j < G.foff[v + 1]; j++) {
+    for (uint j = G.foff[v], e = min(G.foff[v + 1], j + 64); j < e; j++) {
         const uint t = G.fgat[j]; const uint a = G.faces[3 * t], b = G.faces[3 * t + 1], c = G.faces[3 * t + 2];
         const float3 n2 = cross(G.X[b] - G.X[a], G.X[c] - G.X[a]); const float A = length(n2) * .5; const float3 n = n2 / max(2 * A, 1e-20);
         const float3 r = air - (S[a].v + S[b].v + S[c].v) / 3; const float s = length(r), rn = dot(r, n);
