@@ -346,6 +346,7 @@ class LinesOnTheGpu : public ::testing::Test {
     Parts parts;
     parts.rays = device->facts().rays.enabled;
     auto registry = make_registry(device->deviceClass(), parts);
+    registry = add_rows(*registry, workers->brought.rows);
     const auto preset = make_preset("preview", *registry, *device, [&](S::PresetT& p) {
       p.settings->output_width = s.shape.width, p.settings->output_height = s.shape.height;
       p.settings->shutter_steps = s.steps, p.settings->shutter_angle = 360;
