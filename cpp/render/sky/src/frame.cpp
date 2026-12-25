@@ -164,6 +164,27 @@ struct Alike {
     return t;
   }
 };
+/// Whether what it hides goes evenly from the one key view to the other for all that is near it: it moves by less than so much
+/// of its size, of which the light between the two is wrong by an eighth of the square.
+constexpr double kHardly = .3;
+bool hardly_moves(const std::array<Thing, 3>& t) {
+  if (!std::ranges::all_of(t, [](const Thing& x) { return x.there && !x.endless; })) return false;
+  double size = 0;
+  for (const D3& h : t[0].half) size += dot(h, h);
+  const auto near = [&](const Thing& a, const Thing& b) {
+    for (int corner = 0; corner < 8; ++corner) {
+      double d = 0;
+      for (int c = 0; c < 3; ++c) {
+        double v = b.middle[c] - a.middle[c];
+        for (int k = 0; k < 3; ++k) v += (corner >> k & 1 ? 1 : -1) * (b.half[k][c] - a.half[k][c]);
+        d += v * v;
+      }
+      if (d > size * kHardly * kHardly) return false;
+    }
+    return true;
+  };
+  return near(t[1], t[2]) && near(t[1], t[0]) && near(t[0], t[2]);
+}
 }  // namespace
 
 std::uint32_t moments_of(std::uint32_t step, std::uint32_t steps, bool whole) {
@@ -186,6 +207,7 @@ std::uint32_t put_boxes(const scene::FrameDescription& d, std::uint32_t step, st
     put(0, m.now, *d.scene3, step);
     for (std::size_t k = 0; k < d.around->keys.size() && k < 2; ++k) put(k + 1, m.then[k], *d.around->keys[k].seen->scene3, 0);
     if (std::ranges::none_of(t, &Thing::there)) continue;
+    if (hardly_moves(t)) continue;
     for (const Thing& x : t)
       if (x.there && !x.endless) all.take(x.world.lo), all.take(x.world.hi);
     things.push_back(t);
