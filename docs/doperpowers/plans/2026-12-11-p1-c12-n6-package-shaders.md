@@ -363,6 +363,12 @@ The page is `docs/doperpowers/specs/2026-12-25-shader-in-space.md` (palladion-ar
 - **The compiler:** a second kernel a type, `light_place.v1` in `BakedShader.codes`, so no field of the schema. The checker tries it where it tries `eval`: what it says is finite, its normal has a length, `clear` is 0 or more; it may read nothing that `PlacePoint` has not.
 - **Settled when:** in a test a mark of many pixels in a soft shadow is one colour to the byte while a mark beside it is another; two runs are the same bytes; a copy's and a moving thing's marks go with them; a shader without a place draws the same bytes as before the change; the checker's three refusals name the author's line. Tried on scenes of others: the painted test film's bay, and two of the examples' surfaces in brush marks.
 
+**As built** (2026-12-26, on `c5/placed-light`, M11 and the 52nd's joined head):
+
+- **Nodes of lamps.** Lamps may have different things in their way (`view3d::share_nodes`, up to eight nodes of three lamps). The port `casts` holds each scene once, and two words of the node's shape say which of them is in the way of which node's lamps (`view3d::scene_of`). The shares of all nodes lie in one buffer, one behind the other.
+- **`facing` of a named lamp is the place's**, a word that was free in `ArrivingLamp`'s record. Its direction is the place's too.
+- **A second record** (`3d-light`): where a shadow goes past within the shutter, what arrives is told twice, at the lamp's least share and at its greatest, with how long it gives which. The wrapper asks the author's code once more there and mixes the two answers (`mixedAnswers`): a drawn edge of light and shade that sweeps over a surface is then the mean of two colours of the author's, and no third one that was never there. Everywhere else a word of zero is read and nothing more. A mark with a place of its own is told its mean.
+
 ## A table along a surface
 
 `expr.sampled(table, x)` in a `ParametricSurface`'s position, with `x` depending on `u` or `v`, is worked out on the GPU by both evaluators (`cpp/render/expr`, `columns.h`). What was decided:

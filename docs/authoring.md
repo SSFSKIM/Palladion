@@ -1035,6 +1035,27 @@ P.ShaderMaterial("look.slang", "Hatched", lamps=sun, ink="#2b2a33", paper="#f4ec
 - **An `Amount` knows how fast it changes from pixel to pixel**, and `step(amount, edge, width)` draws an edge that is smooth at any size and in motion. Keep sums and products in `Amount`s until then, and give a pattern of your own its change, as `from` above.
 - `asLight(amount)` in place of `shown(colour)` hands back light of the scene, which exposure and look then make a colour of, as of all light.
 
+**A brush mark, a tile, a leaf that has one light from edge to edge** is an `ILitAtPlace`, a painted surface that also says where its light is asked. Every pixel of a mark that says the same place is told the same light, so no shadow's edge runs through a mark, nothing in it flickers, and it turns as a whole when the sun moves.
+
+```slang
+struct Strokes : ILitAtPlace {
+    struct Params { [Range(0.01, 1)] float size; [Color] float3 shade, light; };
+    static const uint reads = 0;
+    static const uint lamps = 1;
+    static LightPlace place(Params p, PlacePoint at) {
+        const float3 middle = (floor(at.own / p.size) + 0.5) * p.size;  // the mark's middle, in the thing's own space
+        return { middle, at.normal, 0.05 };  // 0.05: what is nearer than 5 cm throws no shadow on it, the thing itself most of all
+    }
+    static Answer eval(Params p, MaterialPoint at, Arriving light) {
+        return shown(lerp(p.shade, p.light, light.lamps[0].lit.value));
+    }
+};
+```
+
+- `PlacePoint` has `own`, `normal`, `uv`, `uv2`, `color` and `value`: what belongs to the thing. What hangs on who looks isn't there, or the marks would swim as the camera moves.
+- Say the same place from every pixel of a mark: a middle from a grid, a cell or a table, never one worked out from the pixel. A place of its own for each pixel is right too, and dear.
+- `light.open` and `light.around` stay the pixel's own; give the marks' borders a wobble of their own in `eval`.
+
 ### Something in space of your own
 
 A nebula, a flame, northern light, the air round a planet, the cloud of an electron: what has no surface is drawn by a shader that says what a line of sight meets. Camera, solids before it, in it and behind it, glass, focus, exposure, bloom and blur are the engine's.
