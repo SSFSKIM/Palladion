@@ -44,7 +44,10 @@ struct MirrorFrame {
     float seen;        // codes of 255: a surface that is less certain than this sends more rays
     uint times;        // how often such a one stands in the list at most, by how many times that it is off
     uint set;          // which place in the row of rays' numbers the frame's begin at
-    uint pad0, pad1, pad2;
+    uint overs;        // passes of csOver
+    uint pad0;
+    float turns, apart, bent, dulls;
+    float4 trying;
 };
 // What a pass reads by address and handle, one row a pass; mirror.cpp's MirrorTable.
 struct MirrorTable {
@@ -506,8 +509,8 @@ float3 sentBy(Hit h, float3 from, float3 way, float width, float3 share, uint mo
         // What a lamp gives is met on one way of all that the lobe before takes: it is as wide as the two lobes are together, and as
         // the thing's normal turns over what that lobe covers of it, so that a small bright one is not left to a few rays.
         Scattering dull = m.s;
-        const float turns = 2.0 * h.far * width * m.bent;
-        dull.width = min(sqrt(dull.width * dull.width + width * width + turns * turns), 1.0);
+        const float turns = 2.0 * h.far * width * m.bent * g.frame->bent;
+        dull.width = min(sqrt(dull.width * dull.width + g.frame->dulls * width * width + turns * turns), 1.0);
         Lobe wider = lobeOf(dull);
         shapeLobe(wider, dull, lobes());
         // Its lamps: as they arrive in the view; else one of them, drawn by how much it gives, is asked by a ray.
@@ -878,7 +881,6 @@ void csJoin(uint3 id : SV_DispatchThreadID) {
 
 // Over the picture: a pixel's mean with those of its surface about it, as far as a lobe looks the same way from there. After
 // the study of light by paths for film (its csShineOver).
-static const float kTurns = .35, kApart = 3.0;  // of a lobe's width: how far it may have moved; of the error: how far apart in light
 float3 placeOf(int2 p, float depth) {
     const SurfaceCamera v = *camera();
     const float2 at = float2(p) + .5;
@@ -897,14 +899,14 @@ void csOver(uint3 group : SV_GroupID, uint3 thread : SV_GroupThreadID) {
     Kept o = from[here];
     const float2 own = unpackHalf2(side.weight);
     const int apart = 1 << g.pass;
-    {
+    if (g.pass < g.frame->overs) {
         const SurfaceCamera v = *camera();
-        const float pixel = v.perspective != 0.0 ? v.pixel * side.depth : v.pixel, lobe = kTurns * own.y;
+        const float pixel = v.perspective != 0.0 ? v.pixel * side.depth : v.pixel, lobe = g.frame->turns * own.y;
         const float3 at = placeOf(int2(p), side.depth), normal = fromOctahedral(side.normal, 16);
         const float grey = unpackHalf2(o.other.y).y;
         float about, nearest;
         const float2 off2 = offAbout(from, int2(p), side.draw, apart, about, nearest);
-        const float differs = kApart * (sqrt(off2.x + off2.y) + .002 * grey + 1e-6);
+        const float differs = g.frame->apart * (sqrt(off2.x + off2.y) + .002 * grey + 1e-6);
         float4 other = 0.0;
         float sum = 0.0, squares = 0.0;
         float errors = 0.0, near = 0.0;
@@ -930,6 +932,6 @@ void csOver(uint3 group : SV_GroupID, uint3 thread : SV_GroupThreadID) {
             }
         if (sum > 0.0) o.other = halves(other / sum), o.near = asuint(near / sum), o.off = packHalf2(sqrt(errors) / sum, sum * sum / squares);
     }
-    if (g.pass != 2u) (g.kept + (g.pass + 1u & 1u) * all.x * all.y)[here] = o;
+    if (g.pass != 4u) (g.kept + (g.pass + 1u & 1u) * all.x * all.y)[here] = o;
     else keep(p, kFirstSurface, float4(fromHalves(o.other).xyz, own.x));
 }

@@ -29,7 +29,7 @@ namespace id_step = view3d::id_step;
 enum Param : U { kView, kScene, kStep, kLight, kWhole, kThrough, kReach };  // the first three are engine.view3d's, which id_step reads
 enum Port : U { Formulas, Seen, Shares, Round, Scene, Casters, Veils };
 enum Slot : U { StepRecord, Records, Addresses, Values, Own, Rays, Listed, More, Report, Table, Means, Sides, Meshes, Tiles };
-enum Pass : U { WriteAddresses, Clear, ClearTiles, First, Share, List, OwnRays, Join, Over, Over2, Over4, Copy };
+enum Pass : U { WriteAddresses, Clear, ClearTiles, First, Share, List, OwnRays, Join, Over, Copy = Over + 5 };
 
 // mirror.slang's.
 struct MirrorFrame {
@@ -39,9 +39,10 @@ struct MirrorFrame {
   float reach;
   U lit, lamps, kinds, casts, takes, things;
   float seen;
-  U times, set, pad[3];
+  U times, set, overs, pad;
+  float turns, apart_, bent, dulls, try_[4];
 };
-static_assert(sizeof(MirrorFrame) == 80);
+static_assert(sizeof(MirrorFrame) == 112);
 struct MirrorTable {
   A others, rest, round_rest, k, s, more, part, a, b, light, scene, casters, veils;
   U round_room, has;
@@ -101,7 +102,7 @@ Fragment plan(std::span<const NodeShape> nodes, bool own) {
     f.passes.push_back(std::move(list));
   }
   if (own) f.passes.push_back(std::move(many)), f.passes.push_back(std::move(join));
-  for (const char* name : {"mirror.over", "mirror.over2", "mirror.over4"}) {
+  for (const char* name : {"mirror.over", "mirror.over2", "mirror.over4", "mirror.over8", "mirror.over16"}) {
     PassTemplate over{name, gpu::PassKind::Compute};
     shades(over);
     for (const U part : {view3d::MirrorLight, view3d::MirrorRest}) over.uses.push_back({SlotRef::output(graph::Port::Main, part), ReadWrite, cs});
@@ -178,7 +179,7 @@ void put(const CpuContext& c, const MirrorQuality& q) {
   const Places at = places(n, view);
   std::byte* to = c.stream[Values].data();
   MirrorFrame f{};
-  f.first = q.first, f.own = q.own, f.steps = q.steps, f.least = std::max(q.least, 1u) / 1000.f, f.seen = q.seen / 10.f, f.times = q.times, f.set = set_of(d.view->steps[std::min<std::size_t>(step, d.view->steps.size() - 1)]);
+  f.first = q.first, f.own = q.own, f.steps = q.steps, f.least = std::max(q.least, 1u) / 1000.f, f.seen = q.seen / 10.f, f.times = q.times, f.overs = 5, f.turns = .35f, f.apart_ = 1e9f, f.bent = 1, f.dulls = 1, f.set = set_of(d.view->steps[std::min<std::size_t>(step, d.view->steps.size() - 1)]);
   f.mask = moments_of(step, U(scene::scene3_steps(d)), n.params[kWhole].u != 0);
   f.reach = n.params[kReach].f[0];
   f.room = U(c.sizes.output_bytes[0][view3d::MirrorRest] / view3d::kMirrorBytes), f.list = U((c.sizes.slots[Own] - kOwnHead) / 8);
