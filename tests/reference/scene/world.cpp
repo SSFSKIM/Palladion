@@ -1571,7 +1571,7 @@ void Stage::made_of(Spot& s, const Vec& n, const Vec& v, double metalness, const
 
 void Stage::made_of(Spot& s, const Answered& a, const Vec& n, const Vec& v) const {
   const auto unit_range = [](double x) { return std::clamp(x, 0.0, 1.0); };
-  s.color = lit_in(world_.primaries, a.base), s.emission = lit_in(world_.primaries, a.light), s.shaded = unit_range(a.shaded);
+  s.color = held(lit_in(world_.primaries, a.base)), s.emission = lit_in(world_.primaries, a.light), s.shaded = unit_range(a.shaded);
   s.emission = {std::max(s.emission.x, 0.0), std::max(s.emission.y, 0.0), std::max(s.emission.z, 0.0)};
   Vec to = n;
   if (a.normal && dot(*a.normal, *a.normal) > 0) {
