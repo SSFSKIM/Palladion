@@ -39,6 +39,8 @@ struct Aligned {
   std::vector<double> source, target;  // x, y per point as the verbs take them; equal sizes
   /// How many of the curves each pair of curves is, in order; empty where every pair is one.
   std::vector<std::uint32_t> pieces;
+  /// The stroke's width at each point of either side, where one was given any; else empty.
+  std::vector<double> source_widths, target_widths;
   friend bool operator==(const Aligned&, const Aligned&) = default;
 };
 
@@ -60,8 +62,13 @@ struct Aligned {
 // tolerance for equal points (atol 1e-6 and rtol 1e-5 on each axis); a null side does. A curve
 // after a contour's first is drawn from the end of the one before, as every renderer draws it,
 // so the start Manim's layout repeats there is not in the result.
+//
+// `source_widths`, `target_widths`: the stroke's width at each of a side's points, as a share of the stroke's (package.fbs
+// PathVerbs.widths), or nothing where it is even, which is 1 at each. They pair nothing: what cuts a curve cuts its widths
+// by the same weights, and what comes out of a point, or goes into one, keeps the widths it has where it is a shape.
 Aligned align(std::span<const double> source, std::span<const double> target, MorphRule rule,
-              std::span<const std::uint32_t> source_pieces = {}, std::span<const std::uint32_t> target_pieces = {});
+              std::span<const std::uint32_t> source_pieces = {}, std::span<const std::uint32_t> target_pieces = {},
+              std::span<const double> source_widths = {}, std::span<const double> target_widths = {});
 
 // Manim's layout of a path drawn under aligned verbs (a mixture of the two sides, C3 AD15): a
 // curve per Cubic, from the pen, a Move setting the pen and a Close dropped. It is the inverse of
@@ -70,8 +77,8 @@ Aligned align(std::span<const double> source, std::span<const double> target, Mo
 // manim_points (shape_key.h), reading an SVG path, adds one to a contour whose ends differ. A
 // Line or a Quad (a trim of the drawn path can expose a closing edge as a line) is raised to a
 // cubic as manim_points raises it. A segment before any Move, an unknown verb, or points that do
-// not match the verbs throws std::invalid_argument.
-std::vector<double> aligned_manim_points(const PathD& path);
+// not match the verbs throws std::invalid_argument. `widths`: as manim_points's.
+std::vector<double> aligned_manim_points(const PathD& path, std::vector<double>* widths = nullptr);
 
 // The turn a -> b -> c of three points (x, y each): +1 counter-clockwise, -1 clockwise, 0 when
 // they lie on one line. The sign is that of the determinant in real arithmetic: a floating-point

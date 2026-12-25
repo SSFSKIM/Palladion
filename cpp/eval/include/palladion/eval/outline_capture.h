@@ -9,6 +9,8 @@
 // has W for its V, without a word of where that node stands: its points as they are, less inverse(W) of the move alone.
 // An end on another card comes through both cards' places in the world, where the two lie in one plane.
 //
+// A stroke's widths go with their points (PathVerbs.widths, widths_to), an even one's as 1 at each.
+//
 // A pair is made from two computations of the evaluator (captures.h Memo::Kind::Places, Outline): any evaluator without
 // a bake makes the outlines it draws when it first draws them, so an outline may be an end of a later one, before its
 // own time is over, and what reads the box of its node is there as soon as the ends are. The build writes each once
@@ -40,8 +42,7 @@ struct OutlineBaked {
 /// its springs baked. Those that take nothing of a step clip or a trail (ClipGraph::outlines_after_steps); with `all`,
 /// every one, after the step clips' bakes. By node and alternate. Nothing, with the diagnostics, when the package does
 /// not evaluate or an outline can't be made: an end without control points, or a drawing node or a way between two cards
-/// that no point comes back through (PACKAGE_INVALID); an end drawn in a plane the drawing node is not, or whose
-/// stroke's width changes along it (MORPH_ENDPOINT);
+/// that no point comes back through (PACKAGE_INVALID); an end drawn in a plane the drawing node is not (MORPH_ENDPOINT);
 /// a curve that is not resolved (PLOT_UNRESOLVED) or has a partial trim under a warp (PLOT_TRIM_UNDER_WARP).
 std::optional<std::vector<OutlineBaked>> bake_outlines(const ir::Container& package, bool all, ir::Diagnostics& diagnostics);
 

@@ -1890,8 +1890,12 @@ class PresenceMixin:
         # its values (a followed centre); its clips are the camera's changes, already among extra_exprs
         mine = [] if view is None else _stated_exprs(view)
         _bring_tables(self.core.root, self.extra_exprs + mine)
+        from palladion.theme.tokens import Writing
+
+        tokens = Writing(self.s._tokens)
         if self.only is not None:  # those of what the frame reaches (`oneframe.py`)
-            stack = [r.node for r in self.only.reads()] + _materials(self.only.reached.nodes.values())
+            changed = [n for ns in tokens.trackers().values() for n in ns]
+            stack = [r.node for r in self.only.reads(changed)] + changed + _materials(self.only.reached.nodes.values())
         else:
             reads = _reads_in_scene(self.core.root, self.extra_exprs + mine)
             stack = [r.node for r in reads] + [n for n, _ in self.touched.values()] + _materials(_subtree(self.core.root))
@@ -1899,6 +1903,8 @@ class PresenceMixin:
         pane = self.s.__dict__.get("_glass")  # the frame in a value (`mobject/world.py`): a node of no tree
         while stack:
             n = stack.pop()
+            if hasattr(n, "swatch") and (n := tokens.own(n)) is None:  # a number all along, written as that
+                continue
             if id(n) in seen:
                 continue
             seen.add(id(n))
@@ -2334,8 +2340,8 @@ def _at_line(item) -> bool:
 def _stated_exprs(n: Node) -> list:
     """The expressions `n` holds as authored values: its properties' bases, and its
     geometry's (an expression path's points, a vector's components)."""
-    return [x for _, es in n.authored_exprs() for x in es] + list(outline_exprs(n)) + (
-        list(n.expressions()) if isinstance(n, row_tables.Table) else [])
+    return [x for _, es in n.authored_exprs() for x in es] + list(outline_exprs(n)) + [
+        x for x in (n.shown_frame, n.own_time) if x is not None] + (list(n.expressions()) if isinstance(n, row_tables.Table) else [])
 
 
 def _bring_tables(root: Node, extra) -> None:

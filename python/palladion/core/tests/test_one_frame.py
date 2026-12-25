@@ -10,14 +10,16 @@ import subprocess
 from fractions import Fraction
 from pathlib import Path
 
+import numpy as np
 import pytest
 
 from palladion.core import nodes as N
-from palladion.core import Scene
-from palladion.expr import maximum, minimum, sin, time, where
+from palladion.core import Copies, Scene, Table
+from palladion.expr import floor, maximum, minimum, sin, time, where
 
 ROOT = Path(__file__).resolve().parents[4]
 PLD_IR = Path(os.environ.get("PALLADION_PLD_IR") or ROOT / "build/release/cpp/ir/pld-ir")
+PLD_SCENE = Path(os.environ.get("PALLADION_PLD_SCENE") or ROOT / "build/release/bin/pld-scene")
 SIZES = {"translation": 3, "scale": 3, "opacity": 1, "fill_color": 3, "stroke_width": 1, "trim_end": 1, "visible": 1}
 PAINTS = {N.GradientStop: ("offset", "fill_color", "opacity"), N.LinearGradient: ("start", "end"),
           N.RadialGradient: ("start", "end")}
@@ -267,6 +269,36 @@ def test_a_frame_of_paints_and_groups_by_itself_is_the_whole_scenes(seed, tmp_pa
     assert got == []
 
 
+def timed(s: Scene, seed: int) -> Scene:
+    """Gives some of what `s` holds time of its own."""
+    r = random.Random(seed)
+    nodes = [n for n in every(s.root) if n is not s.root]
+    clock = N.Tracker()
+    s.add(clock)
+    beats = [iv for iv in s.intervals() if not iv.children]
+    clock.tween("value", start=(0., 1.), to=(1., 0.), during=r.choice(beats))
+    for n in r.sample(nodes, min(len(nodes), r.randrange(1, 4))):
+        late, pace, hold = r.randrange(-9, 10) / 10, r.choice([.3, .5, 1, 2, -1]), r.randrange(2, 5)
+        if (how := r.random()) < .7:
+            n.shown_frame = r.choice([lambda k: hold * floor(k / hold), lambda k: k - k % hold + 1, 3, lambda k: 9 - k])
+        if how > .4:
+            n.own_time = r.choice([lambda t: t - late, lambda t: t * pace + late, lambda t: t % (hold / 4), .35, lambda t: t * t,
+                                   lambda t: 2 * clock.read("value"), lambda t: t + clock.read("value", 1) / 3])
+    return s
+
+
+def every(n: N.Node) -> list:
+    return [n, *(m for c in n.children for m in every(c))]
+
+
+@pytest.mark.parametrize("seed", range(150))
+def test_a_frame_of_things_with_time_of_their_own_by_itself_is_the_whole_scenes(seed, tmp_path) -> None:
+    got = wrong(timed(scene(seed, painted=seed % 2 == 1), seed), tmp_path, seed)
+    if isinstance(got, str):
+        pytest.skip(got[:300])
+    assert got == []
+
+
 def _captured(s, first, second, third, a, b) -> None:
     """What a clip took at its start, from a change that another has since replaced."""
     a.tween("opacity", start=1., to=.3, during=first)
@@ -443,6 +475,31 @@ def _in_a_row(s, first, second, third, a, b) -> None:
     b.opacity = before.read("opacity")
 
 
+def _late(s, first, second, third, a, b) -> None:
+    """What isn't there yet, or no more, by the scene's time, and is by its own; and what reads it from outside."""
+    s.add(late := N.Group(dot := N.Path([0, 1, 1, 4], [(0., 0.), (1., 0.), (0., 1.)])))
+    late.own_time = lambda t: t - .5
+    dot.fill_opacity = 1.
+    dot.tween("visible", start=0., to=1., during=first)
+    dot.tween("translation", start=(0., 0., 0.), to=(2., 0., 0.), during=first)
+    dot.tween("visible", start=1., to=0., during=second)
+    dot.tween("translation", start=(2., 0., 0.), to=(5., 1., 0.), during=third)
+    a.translation = (dot.read("translation", 0), 0., 0.)
+    b.translation = (dot.read_world(3), 1., 0.)
+
+
+def _held(s, first, second, third, a, b) -> None:
+    """A face on ones in a body on threes that comes round, and what each reads outside."""
+    s.add(clock := N.Tracker(), body := N.Group(face := N.Group(dot := N.Path([0, 1, 1, 4], [(0., 0.), (1., 0.), (0., 1.)]))))
+    dot.fill_opacity = 1.
+    clock.tween("value", start=(0., 0.), to=(1., 0.), during=second)
+    body.shown_frame, body.own_time = (lambda k: 3 * floor(k / 3)), (lambda t: t % .5)
+    face.shown_frame = lambda k: k
+    body.translation = (clock.read("value"), time(), 0.)
+    face.translation = (clock.read("value"), a.read("translation", 1), 0.)
+    a.tween("translation", start=(0., 0., 0.), to=(0., 3., 0.), during=first)
+
+
 def small(made) -> Scene:
     s = Scene(fps=10)
     beats = [s.beat(.4) for _ in range(3)]
@@ -456,6 +513,82 @@ def small(made) -> Scene:
 
 
 @pytest.mark.parametrize("made", [_captured, _hidden, _off, _reshaped, _lit, _ranged, _shared, _at_its_end, _masked, _blended_later, _one_draw,
-                                  _curves, _glass, _cut, _in_a_row])
+                                  _curves, _glass, _cut, _in_a_row, _late, _held])
 def test_what_a_frame_takes_from_elsewhere(made, tmp_path) -> None:
     assert wrong(small(made), tmp_path) == []
+
+
+def _lamps(s, first, second, third) -> None:
+    """Light in a layer that is late and slow, in a group that moves: from a lamp outside that moves and dims, and from one in
+    the layer, by lights that change."""
+    square = [0, 1, 1, 1, 4], [(-1., -1.), (1., -1.), (1., 1.), (-1., 1.)]
+    s.add(torch := N.Group(far := N.FormLamp()), carrier := N.Group(late := N.Group(near := N.FormLamp(), dot := N.Path(*square))))
+    late.own_time = lambda t: t * .6 - .3
+    for g, during in ((torch, first), (carrier, second)):
+        g.tween("translation", start=(0., 0., 0.), to=(3., 1., 0.), during=during)
+        g.tween("translation", start=(3., 1., 0.), to=(-2., 1., 0.), during=third)
+    far.translation, near.translation = (0., 1., 2.), (1., 0., 1.)
+    far.tween("gain", start=1., to=.4, during=second)
+    near.tween("translation", start=(1., 0., 1.), to=(-1., 0., 1.), during=first)
+    lights = []
+    for lamp in (far, near):
+        near_end, far_end = N.GradientStop(), N.GradientStop()
+        near_end.offset, near_end.fill_color, far_end.offset, far_end.opacity = 0., (1., 1., 0.), 1., 0.
+        far_end.tween("offset", start=1., to=.6, during=first)
+        lights.append(light := N.FormLight(lamp, N.StopList(near_end, far_end)))
+        light.softness = .2
+        light.tween("at", start=0., to=.5, during=second)
+    form = N.Form([N.FormPiece("capsule", (0, 0))], [(0., 0., 0., 1. + time() / 9)])
+    s.add(form, paint := N.FormPaint(form, *lights))
+    paint.fill_color = (.2, .3, .9)
+    dot.fill_opacity, dot.fill_paint = 1., N.PaintUse(paint)
+
+
+def _soft(s, first, second, third) -> None:
+    """A layer that is late, whose shapes end in one soft edge that stands outside: its width, its places, a colour of it and its
+    grain change there, each by a clip or a value."""
+    s.add(clock := N.Tracker(), late := N.Group(dot := N.Path([0, 1, 1, 4], [(0., 0.), (1., 0.), (0., 1.)])))
+    late.own_time = lambda t: t - .3
+    clock.tween("value", start=(0., 0.), to=(1., 0.), during=second)
+    rim, end = N.GradientStop(), N.GradientStop()
+    rim.offset, rim.fill_color, end.offset, end.opacity = 0., (1., 1., 0.), 1., 0.
+    rim.tween("fill_color", start=(1., 1., 0.), to=(1., 0., 0.), during=third)
+    here, there = N.EdgePlace(), N.EdgePlace()
+    here.soft, there.soft, there.translation = .1, 1., (clock.read("value"), 0., 0.)
+    here.tween("translation", start=(0., 0., 0.), to=(1., 1., 0.), during=first)
+    s.add(edge := N.Edge(here, there, N.StopList(rim, end)), picture := N.ImagePaint(np.full((2, 2, 4), 200, np.uint8)))
+    edge.grain, edge.strength = N.PaintUse(picture, None, "user"), time() / 9
+    edge.tween("soft", start=.1, to=.6, during=second)
+    dot.fill_opacity, dot.edge = 1., edge
+
+
+def _copied(s, first, second, third) -> None:
+    """Copies in a layer that is late, for the rows of a table outside whose sizes follow a value and whose places the time."""
+    s.add(size := N.Tracker(), rows := Table(3), late := N.Group(copies := Copies(rows, rock := N.Surface(
+        positions=[[0, 0, 0], [1, 0, 0], [0, 1, 0]], indices=[[0, 1, 2]]), place="at", size="big")), N.Camera())
+    size.tween("value", start=(1., 0.), to=(3., 0.), during=second)
+    rows.formula("at", (rows.row() * time(), 0., 0.), "place")
+    rows.formula("big", size.read("value") + rows.row())
+    late.own_time = lambda t: t - .3
+    copies.tween("translation", start=(0., 0., 0.), to=(2., 0., 0.), during=third)
+    rock.tween("base_color", start=(1., 0., 0.), to=(0., 0., 1.), during=first)
+
+
+@pytest.mark.parametrize("made", [_lamps, _soft, _copied])
+@pytest.mark.skipif(not PLD_SCENE.exists(), reason="no pld-scene built")
+def test_a_layer_has_what_no_snapshot_holds_as_that_was_at_its_own_time(made, tmp_path) -> None:
+    """Light on a form, a soft edge, copies: by the digest of what the frame program describes."""
+    s = Scene(fps=10)
+    beats = [s.beat(.4) for _ in range(3)]
+    s.timeline = s.seq(beats[0], s.seq(*beats[1:]))
+    made(s, *beats)
+
+    def shown(wire: bytes, *frames: str) -> list:
+        (tmp_path / "s.wire").write_bytes(wire)
+        subprocess.run([str(PLD_IR), "build", str(tmp_path / "s.wire"), "-o", str(tmp_path / "s.pldn")], check=True, capture_output=True)
+        told = subprocess.run([str(PLD_SCENE), "keys", str(tmp_path / "s.pldn"), "--steps", "4", *frames], check=True, capture_output=True, text=True)
+        return [line.split()[1] for line in told.stdout.splitlines()]
+
+    whole = shown(s.to_wire())
+    assert "refused" not in whole and len(set(whole)) > 8
+    assert [f for f, want in enumerate(whole) if shown(s.to_wire(at=Fraction(f, 10)), "--frames", f"{f}:{f + 1}") != [want]] == []

@@ -710,6 +710,7 @@ abi::Place place_of(const scene::Pose& pose) {
 static uint32_t flags_of(const scene::Draw3& d) {
   uint32_t flags = (d.translucent ? kFlagTranslucent | (d.glass ? kFlagGlass : 0u) : 0u) |
                    (d.domain == schema::RadiometricDomain::DisplayReferred ? kFlagDisplay : 0u) | (d.double_sided ? kFlagDoubleSided : 0u);
+  if (scene::shows_sky(d)) flags |= kFlagGlass;  // with kFlagDisplay: light of its own, tier1_scene.slang's kOwnLight
   for (const scene::SurfaceMap& m : d.maps) flags |= 1u << kImageKindsFrom << uint32_t(m.kind);
   return says_more(d) ? flags | kFlagMore : flags;
 }
@@ -912,7 +913,7 @@ DrawList DrawList::of(const scene::Scene3& s, uint32_t steps3d) {
     l.meshes.push_back(formula ? ir::Hash{} : d.mesh);
     l.entities.push_back(d.entity);
     l.parts_.push_back(l.part(d)), l.flags.push_back(chunk_flags(d));
-    if (l.flags.back() & kFlagDisplay) l.display[i / 32] |= 1u << (i % 32);
+    if ((l.flags.back() & (kFlagDisplay | kFlagGlass)) == kFlagDisplay) l.display[i / 32] |= 1u << (i % 32);
     if (const uint32_t rows = rows_of(d)) {
       using Kind = Copied::Kind;
       l.rows_.resize(s.draw_count), l.rows_[i] = rows;

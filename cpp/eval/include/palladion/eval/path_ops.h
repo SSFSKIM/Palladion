@@ -135,6 +135,8 @@ curve::PathD path_d(const EvaluatedPath& path);
 void take(EvaluatedPath& to, curve::PathD&& path);
 /// How much wider than StrokeWidth the stroke of this path gets anywhere, at least 1.
 double widest(const schema::PathData& data);
+/// The same of a stroke's width at each point.
+double widest(std::span<const double> widths);
 
 /// A PathData resource as an EvaluatedPath.
 EvaluatedPath evaluated_path(const schema::PathData& data);

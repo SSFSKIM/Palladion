@@ -1303,7 +1303,7 @@ class _Before:
 
         for prop, _ in node.authored_exprs():
             setattr(node, prop, before(node.base(prop)))
-        N.replace_outline_exprs(node, before)
+        _redraw(node, before)
         for clip in node.clips():
             for name in ("start", "end", "expr"):
                 v = getattr(clip, name)
@@ -1334,6 +1334,13 @@ class _Before:
                 value = tuple(owner.read(prop, i) for i in range(n))
                 setattr(held, prop, value if n > 1 else value[0])
         return self.copies[key]
+
+
+def _redraw(node, by) -> None:
+    """Makes the outline of `node`, a copy, follow `by(expressions)` of what it follows."""
+    if isinstance(node, N.PathSwitch):  # its alternates are the original's, which a copy shares
+        node.alternates = tuple(a.copy() for a in node.alternates)
+    N.replace_outline_exprs(node, by)
 
 
 class _Inputs:

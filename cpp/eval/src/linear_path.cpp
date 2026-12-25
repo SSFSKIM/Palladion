@@ -2,6 +2,9 @@
 
 #include <algorithm>
 #include <cmath>
+#include <limits>
+
+#include "palladion/eval/path_ops.h"
 
 namespace palladion::eval {
 
@@ -161,6 +164,13 @@ std::string path_verbs_problem(std::span<const std::uint8_t> bytes, std::size_t&
       --left;
     }
   if (pieces && (left || cut != pieces->size())) return sums;
+  if (v.widths_to() && !v.widths()) return "has widths to go to and none to come from";
+  for (const auto* widths : {v.widths(), v.widths_to()}) {
+    if (!widths) continue;
+    if (widths->size() != points) return "has widths that are not one for each of its points";
+    for (const float w : *widths)
+      if (!(w >= 0 && w <= std::numeric_limits<float>::max())) return "has a width that is no number of 0 or more";
+  }
   return {};
 }
 
@@ -173,6 +183,18 @@ std::shared_ptr<const std::vector<std::uint32_t>> path_pieces(std::span<const st
   const auto* pieces = flatbuffers::GetRoot<S::PathVerbs>(bytes.data())->pieces();
   return pieces ? std::make_shared<const std::vector<std::uint32_t>>(pieces->begin(), pieces->end()) : nullptr;
 }
+
+std::vector<double> path_widths(std::span<const std::uint8_t> bytes) {
+  const auto* widths = flatbuffers::GetRoot<S::PathVerbs>(bytes.data())->widths();
+  return widths ? std::vector<double>(widths->begin(), widths->end()) : std::vector<double>{};
+}
+
+std::vector<double> path_widths_to(std::span<const std::uint8_t> bytes) {
+  const auto* widths = flatbuffers::GetRoot<S::PathVerbs>(bytes.data())->widths_to();
+  return widths ? std::vector<double>(widths->begin(), widths->end()) : std::vector<double>{};
+}
+
+double LinearMatrix::widest() const { return std::max(eval::widest(widths), eval::widest(widths_to)); }
 
 std::string linear_path_refusal(const S::LinearPath& path, const S::OutlineBake* bake, std::uint32_t count,
                                 const std::function<std::span<const std::uint8_t>(std::uint32_t)>& resource) {
@@ -189,6 +211,7 @@ std::string linear_path_refusal(const S::LinearPath& path, const S::OutlineBake*
   if (ref == nullptr || ref->index() >= count) return "its verbs resource is missing or out of range";
   std::size_t points = 0;
   if (auto why = path_verbs_problem(resource(ref->index()), points); !why.empty()) return "its LinearPath " + why;
+  if (!bake && !path_widths_to(resource(ref->index())).empty()) return "its LinearPath has widths to go to, and is no captured outline";
   if (points && !(path.terms() && path.terms()->size())) return "its LinearPath has " + std::to_string(points) + " points and no term to give them";
   const std::string why = terms_problem(path.terms(), bake, points, "the path has " + std::to_string(points) + " points", count, resource);
   return why.empty() ? why : "its LinearPath" + why;
@@ -202,6 +225,8 @@ LinearPathPrep prepare_linear_path(const S::LinearPath& path, const S::OutlineBa
     const auto verbs = resource((bake ? bake->verbs() : path.verbs())->index());
     out.verbs = path_verbs(verbs);
     out.pieces = path_pieces(verbs);
+    out.widths = path_widths(verbs);
+    out.widths_to = path_widths_to(verbs);
   }
   prepare_terms(path.terms(), bake, made, resource, out);
   return out;
@@ -239,10 +264,16 @@ std::shared_ptr<const EvaluatedPath> realize_linear_path(const LinearPathPrep& p
   auto out = std::make_shared<EvaluatedPath>();
   out->verbs = matrix.verbs;
   out->pieces = matrix.pieces;
+  out->widths = matrix.widths;
   out->points.resize(2 * std::size_t(matrix.rows));
   std::vector<double> values(prep.values.size());
   prep.program->evaluate(Point{seconds, {}, reads}, std::span<double>(values));
   linear_sum(matrix.terms, values, matrix.rows, out->points);
+  if (!matrix.widths_to.empty()) {
+    const double at = std::clamp(values[4], 0.0, 1.0);  // of the third column, x of the target
+    for (std::size_t k = 0; k < out->widths.size(); ++k)
+      out->widths[k] = out->widths[k] + at * (matrix.widths_to[k] - out->widths[k]);
+  }
   return out;
 }
 

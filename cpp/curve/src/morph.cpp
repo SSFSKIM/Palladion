@@ -10,6 +10,7 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <cstring>
 #include <limits>
 #include <numeric>
 #include <optional>
@@ -32,9 +33,20 @@ struct Range {
   std::size_t size() const { return end - begin; }
 };
 
+// A curve of the result as a part of one of a side's: its parameter from `lo` to `hi`, which runs back where hi < lo.
+struct Origin {
+  static constexpr std::size_t kNone = ~std::size_t{0};  // none: it is a point there
+  std::size_t curve = kNone;
+  double lo = 0, hi = 1;
+
+  Origin part(double a, double b) const { return {curve, lo + a * (hi - lo), b == 1 ? hi : lo + b * (hi - lo)}; }
+};
+using Origins = std::array<std::vector<Origin>, 2>;  // of the result's curves, on either side
+
 // A shape as the curves its author drew, each one or more of the shape's own (its pieces).
 struct Drawn {
   std::span<const double> points;
+  bool null = false;  // a point in place of a shape, or of a subpath
   std::vector<std::size_t> first;  // each curve's first piece, and past the last one's end
   bool cut = false;                // some curve is more than one piece
 
@@ -145,7 +157,7 @@ std::vector<Part> remap(Range r, std::size_t total) {
 //
 // A pair goes in the fewest equal pieces that hold both curves' cuts: those of a curve of p pieces lie, in one of its m
 // parts, on the multiples of 1 / g of that part where p divides m g. `cut`: whether the result states its pieces.
-void emit(const Drawn* const shape[2], const std::array<std::vector<Part>, 2>& parts, bool cut, Aligned& out) {
+void emit(const Drawn* const shape[2], const std::array<std::vector<Part>, 2>& parts, bool cut, Aligned& out, Origins& from) {
   std::vector<double>* const points[2] = {&out.source, &out.target};
   bool closed = true;
   for (int s = 0; s < 2; ++s) {
@@ -166,6 +178,9 @@ void emit(const Drawn* const shape[2], const std::array<std::vector<Part>, 2>& p
         const auto c = part_of(shape[s]->start(part.curve) + 8 * (j / each), j % each, each);
         if (k == 0 && j == part.at * pieces) points[s]->insert(points[s]->end(), {c[0], c[1]});
         points[s]->insert(points[s]->end(), c.begin() + 2, c.end());
+        from[s].push_back(shape[s]->null ? Origin{}
+                                         : Origin{shape[s]->first[part.curve] + j / each}.part(double(j % each) / double(each),
+                                                                                              double(j % each + 1) / double(each)));
       }
     }
     out.verbs.insert(out.verbs.end(), pieces, std::uint8_t(Verb::Cubic));
@@ -174,7 +189,7 @@ void emit(const Drawn* const shape[2], const std::array<std::vector<Part>, 2>& p
   if (closed) out.verbs.push_back(std::uint8_t(Verb::Close));
 }
 
-Aligned align_manim(const Drawn& source, const Drawn& target) {
+Aligned align_manim(const Drawn& source, const Drawn& target, Origins& from) {
   Aligned out;
   const Drawn* shape[2] = {&source, &target};
   const bool cut = source.cut || target.cut;
@@ -189,13 +204,14 @@ Aligned align_manim(const Drawn& source, const Drawn& target) {
     starts.erase(std::unique(starts.begin(), starts.end()), starts.end());
     for (std::size_t i = 0; i < starts.size(); ++i) {
       const Range r{starts[i], i + 1 < starts.size() ? starts[i + 1] : source.size()};
-      emit(shape, {remap(r, r.size()), remap(r, r.size())}, cut, out);
+      emit(shape, {remap(r, r.size()), remap(r, r.size())}, cut, out, from);
     }
     return out;
   }
   // A shape with no points becomes one null curve at its centre, which for no points is the origin.
   const std::array<double, 8> origin{};
-  const Drawn nothing(origin, {}, "null curve");
+  Drawn nothing(origin, {}, "null curve");
+  nothing.null = true;
   for (const Drawn*& side : shape)
     if (side->size() == 0) side = &nothing;
   const std::vector<Range> subpaths[2] = {subpaths_of(*shape[0]), subpaths_of(*shape[1])};
@@ -213,11 +229,12 @@ Aligned align_manim(const Drawn& source, const Drawn& target) {
       const double* at = shape[s]->end(shape[s]->size() - 1);
       for (std::size_t j = 0; j < 8; ++j) last[j] = at[j % 2];
       pair[s] = &null.emplace(last, std::span<const std::uint32_t>{}, "null curve");
+      null->null = true;
       r[s] = {0, 1};
     }
     const std::size_t curves = std::max(r[0].size(), r[1].size());
     // The pair is one contour. Subdividing keeps a subpath's first and last points as they are.
-    emit(pair, {remap(r[0], curves), remap(r[1], curves)}, cut, out);
+    emit(pair, {remap(r[0], curves), remap(r[1], curves)}, cut, out, from);
   }
   return out;
 }
@@ -345,6 +362,7 @@ bool segments_meet(const double* a, const double* b, const double* c, const doub
 struct Contour {
   Points pts;           // Manim's layout, without null curves at its end
   std::vector<char> starts;  // per curve, whether a curve its author drew starts there, not a further piece of one
+  std::vector<Origin> from;  // per curve, which of the shape's it is
   bool closed = false;  // ends where it began, as it came in (shape_of)
   double area = 0;      // signed, of its polygon, an open one closed by a line back to its start
   Box box;
@@ -440,6 +458,7 @@ Shape shape_of(const Drawn& p) {
       c.starts.push_back(1);
       c.starts.insert(c.starts.end(), p.pieces(k) - 1, 0);
     }
+    for (std::size_t j = p.first[r.begin]; j < p.first[r.end]; ++j) c.from.push_back({j});
     // As drawn: the renderer starts each curve at the end of the one before and never reads the
     // start it was given, which may differ within the tolerance. Turned round, that start would
     // become an end and be drawn.
@@ -467,6 +486,8 @@ void reverse(Shape& s) {
   for (Contour& c : s.contours) {
     c.pts = reversed(c.pts);
     std::reverse(c.starts.begin() + 1, c.starts.end());  // a curve starts where the next one did
+    std::reverse(c.from.begin(), c.from.end());
+    for (Origin& o : c.from) std::swap(o.lo, o.hi);
     measure(c);
   }
 }
@@ -496,6 +517,7 @@ void nest(Shape& s) {
 struct Motion {
   Points a, b;
   std::vector<char> starts;  // Contour::starts, of either side
+  Origins from;
   std::vector<double> va, vb;
   bool closed = false;
 };
@@ -574,8 +596,8 @@ void part(const Curve& c, double lo, double hi, Points& out) {
 
 // A closed contour started anew at length s0 from its start: the same curves in turn, the one
 // that holds s0 in two parts unless s0 is within kMerge of an anchor (starting at that anchor
-// skips nothing). `starts` goes with its curves.
-Points turned(const ByLength& c, double s0, std::vector<char>& starts) {
+// skips nothing). `starts` and `from` go with its curves.
+Points turned(const ByLength& c, double s0, std::vector<char>& starts, std::vector<Origin>& from) {
   const std::size_t n = c.size();
   std::size_t k = c.curve_at(s0);
   double t = c.parameter(k, s0);
@@ -588,6 +610,12 @@ Points turned(const ByLength& c, double s0, std::vector<char>& starts) {
   std::rotate(starts.begin(), starts.begin() + std::ptrdiff_t(k), starts.end());
   if (t > 0) starts.push_back(starts[0]);
   starts[0] = 1;
+  std::rotate(from.begin(), from.begin() + std::ptrdiff_t(k), from.end());
+  if (t > 0) {
+    const Origin whole = from[0];
+    from[0] = whole.part(t, 1);
+    from.push_back(whole.part(0, t));
+  }
   if (t > 0) part(c.curves[k], t, 1, out);
   for (std::size_t i = t > 0 ? 1 : 0; i < n; ++i)
     out.insert(out.end(), c.curves[(k + i) % n].p.begin(), c.curves[(k + i) % n].p.end());
@@ -626,8 +654,9 @@ struct Cut {
 };
 
 // A contour in the pieces the cuts make of it. Every anchor of the contour is a cut, so a piece
-// lies on one curve, and the pieces of a curve are the whole of it.
-void cut_into(const ByLength& c, const std::vector<Cut>& cuts, int side, Points& out) {
+// lies on one curve, and the pieces of a curve are the whole of it. `from`: the contour's curves; `pieces`, the pieces'.
+void cut_into(const ByLength& c, const std::vector<Cut>& cuts, int side, Points& out, const std::vector<Origin>& from,
+              std::vector<Origin>& pieces) {
   std::size_t k = 0;  // this cut is on curve k at parameter t
   double t = 0;
   for (std::size_t i = 0; i < cuts.size(); ++i) {
@@ -640,7 +669,9 @@ void cut_into(const ByLength& c, const std::vector<Cut>& cuts, int side, Points&
       else
         next_k = k, next_t = std::max(t, c.parameter(k, next.fraction * c.total));
     }
-    part(c.curves[k], t, next_k == k ? next_t : 1, out);
+    const double end = next_k == k ? next_t : 1;
+    part(c.curves[k], t, end, out);
+    pieces.push_back(from[k].part(t, end));
     k = next_k, t = next_t;
   }
 }
@@ -651,6 +682,7 @@ Motion align_pair(const Contour& source, const Contour& target) {
   const Points& sp = source.pts;
   Points tp = target.pts;
   std::vector<char> starts = target.starts;
+  std::vector<Origin> from = target.from;
   if (closed && closes_exactly(target)) {
     const ByLength s(sp), t(tp);
     std::vector<double> ps, pt;
@@ -665,7 +697,7 @@ Motion align_pair(const Contour& source, const Contour& target) {
       const double sum = travel(ps, pt, [k](std::size_t i) { return (i + k) % std::size_t(kStarts); });
       if (sum < least) least = sum, turn = k;
     }
-    if (turn) tp = turned(t, t.total * (double(turn) / kStarts), starts);
+    if (turn) tp = turned(t, t.total * (double(turn) / kStarts), starts, from);
   }
   const ByLength s(sp), t(tp);
   // The cuts: both starts, then the anchors of both in the order of their fractions.
@@ -681,8 +713,8 @@ Motion align_pair(const Contour& source, const Contour& target) {
   }
   Motion m;
   m.closed = closed;
-  cut_into(s, cuts, 0, m.a);
-  cut_into(t, cuts, 1, m.b);
+  cut_into(s, cuts, 0, m.a, source.from, m.from[0]);
+  cut_into(t, cuts, 1, m.b, from, m.from[1]);
   for (const Cut& c : cuts)
     m.starts.push_back((c.anchor[0] >= 0 && source.starts[std::size_t(c.anchor[0])]) ||
                        (c.anchor[1] >= 0 && starts[std::size_t(c.anchor[1])]));
@@ -747,6 +779,8 @@ struct Topology {
     Motion m;
     m.closed = c.closed;
     m.starts = c.starts;
+    m.from[std::size_t(side)] = c.from;
+    m.from[std::size_t(1 - side)].resize(c.from.size());
     Points null(c.pts.size());
     for (std::size_t i = 0; i < null.size(); i += 2) null[i] = at[0], null[i + 1] = at[1];
     m.a = side == 0 ? c.pts : null;
@@ -881,7 +915,7 @@ struct Topology {
   }
 };
 
-Aligned align_topology(const Drawn& source, const Drawn& target) {
+Aligned align_topology(const Drawn& source, const Drawn& target, Origins& from) {
   for (const Drawn* p : {&source, &target})
     for (double v : p->points)
       if (!std::isfinite(v)) throw std::invalid_argument("morph: a coordinate is not finite");
@@ -913,6 +947,7 @@ Aligned align_topology(const Drawn& source, const Drawn& target) {
       out.target.insert(out.target.end(), m.b.begin() + std::ptrdiff_t(k + 2), m.b.begin() + std::ptrdiff_t(k + 8));
     }
     if (m.closed) out.verbs.push_back(std::uint8_t(Verb::Close));
+    for (std::size_t side = 0; side < 2; ++side) from[side].insert(from[side].end(), m.from[side].begin(), m.from[side].end());
     if (!source.cut && !target.cut) return;
     for (char starts : m.starts) {
       if (starts) out.pieces.push_back(0);
@@ -923,6 +958,41 @@ Aligned align_topology(const Drawn& source, const Drawn& target) {
   for (const Contour& c : t.shape[1].contours)
     if (c.partner < 0) emit_motion(c.motion);
   return out;
+}
+
+// The widths of the result's points on either side (Aligned), from those of the shapes' own points: a curve of the
+// result has those of the part of the curve it is, and where it is a point of a side given none, the other side's.
+void widths_of(Aligned& out, const Origins& from, const std::span<const double> points[2], const std::span<const double> widths[2]) {
+  std::vector<double>* const to[2] = {&out.source_widths, &out.target_widths};
+  const auto at = [&](std::size_t side, const Origin& o) -> std::array<double, 4> {
+    if (widths[side].empty()) return {1, 1, 1, 1};
+    const double* w = &widths[side][4 * o.curve];
+    if (o.lo == 0 && o.hi == 1) return {w[0], w[1], w[2], w[3]};
+    const auto between = [&](double r, double s, double t) {  // the widths' polar form
+      const auto mix = [](double a, double b, double u) { return a + u * (b - a); };
+      const double a = mix(w[0], w[1], r), b = mix(w[1], w[2], r), c = mix(w[2], w[3], r);
+      return mix(mix(a, b, s), mix(b, c, s), t);
+    };
+    return {between(o.lo, o.lo, o.lo), between(o.lo, o.lo, o.hi), between(o.lo, o.hi, o.hi), between(o.hi, o.hi, o.hi)};
+  };
+  const auto shaped = [&](std::size_t side, const Origin& o) {
+    if (o.curve == Origin::kNone || !widths[side].empty()) return o.curve != Origin::kNone;
+    const double* p = &points[side][8 * o.curve];
+    return std::memcmp(p, p + 2, 6 * sizeof *p) != 0;
+  };
+  std::size_t curve = 0;
+  bool start = false;
+  for (std::uint8_t v : out.verbs) {
+    start = start || Verb(v) == Verb::Move;
+    if (Verb(v) != Verb::Cubic) continue;
+    for (std::size_t side = 0; side < 2; ++side) {
+      const std::size_t of = shaped(side, from[side][curve]) || !shaped(1 - side, from[1 - side][curve]) ? side : 1 - side;
+      const auto w = from[of][curve].curve == Origin::kNone ? std::array<double, 4>{1, 1, 1, 1} : at(of, from[of][curve]);
+      for (std::size_t k = start ? 0 : 1; k < 4; ++k) to[side]->push_back(std::max(w[k], 0.0));  // rounding: no width is less
+    }
+    start = false;
+    ++curve;
+  }
 }
 
 void require_layout(std::span<const double> p, const char* what) {
@@ -1005,19 +1075,34 @@ int orientation(const double* a, const double* b, const double* c) {
 }
 
 Aligned align(std::span<const double> source, std::span<const double> target, MorphRule rule,
-              std::span<const std::uint32_t> source_pieces, std::span<const std::uint32_t> target_pieces) {
+              std::span<const std::uint32_t> source_pieces, std::span<const std::uint32_t> target_pieces,
+              std::span<const double> source_widths, std::span<const double> target_widths) {
   require_layout(source, "source");
   require_layout(target, "target");
+  const std::span<const double> points[2] = {source, target}, widths[2] = {source_widths, target_widths};
+  for (std::size_t side = 0; side < 2; ++side)
+    if (const std::size_t n = (side ? target : source).size() / 2; !widths[side].empty() && widths[side].size() != n)
+      throw std::invalid_argument("morph: " + std::to_string(widths[side].size()) + " widths for " + std::to_string(n) + " points");
   const Drawn a(source, source_pieces, "source"), b(target, target_pieces, "target");
+  Aligned out;
+  Origins from;
   switch (rule) {
-    case MorphRule::Manim: return align_manim(a, b);
-    case MorphRule::Topology: return align_topology(a, b);
+    case MorphRule::Manim: out = align_manim(a, b, from); break;
+    case MorphRule::Topology: out = align_topology(a, b, from); break;
     default: throw std::invalid_argument("morph: an unknown rule");
   }
+  if (!source_widths.empty() || !target_widths.empty()) widths_of(out, from, points, widths);
+  return out;
 }
 
-std::vector<double> aligned_manim_points(const PathD& path) {
+std::vector<double> aligned_manim_points(const PathD& path, std::vector<double>* widths) {
   std::vector<double> out;
+  if (widths && path.carries != bit(Number::Width)) throw std::invalid_argument("morph: the path carries no width at each point");
+  double w = 0;                                         // the pen's
+  const auto wide = [&](double a, double b, double e) {  // of the curve just written
+    if (widths) widths->insert(widths->end(), {w, a, b, e});
+    w = e;
+  };
   std::size_t k = 0;  // in coordinates
   bool pen = false;
   double x = 0, y = 0;
@@ -1025,12 +1110,14 @@ std::vector<double> aligned_manim_points(const PathD& path) {
     if (k + 2 * n > path.points.size()) throw std::invalid_argument("morph: points do not match the verbs");
     k += 2 * n;
   };
+  const auto width_at = [&](std::size_t back) { return widths ? path.numbers.at(k / 2 - back) : 0; };  // of those taken
   for (std::uint8_t v : path.verbs) {
     switch (Verb(v)) {
       case Verb::Move:
         take(1);
         x = path.points[k - 2];
         y = path.points[k - 1];
+        w = width_at(1);
         pen = true;
         break;
       case Verb::Line: {  // raised to a cubic as manim_points raises it (shape_key.cpp)
@@ -1038,6 +1125,7 @@ std::vector<double> aligned_manim_points(const PathD& path) {
         take(1);
         const double ex = path.points[k - 2], ey = path.points[k - 1];
         out.insert(out.end(), {x, y, (x + x + ex) / 3, (y + y + ey) / 3, (x + ex + ex) / 3, (y + ey + ey) / 3, ex, ey});
+        wide((w + w + width_at(1)) / 3, (w + 2 * width_at(1)) / 3, width_at(1));
         x = ex;
         y = ey;
         break;
@@ -1047,6 +1135,7 @@ std::vector<double> aligned_manim_points(const PathD& path) {
         take(2);
         const double cx = path.points[k - 4], cy = path.points[k - 3], ex = path.points[k - 2], ey = path.points[k - 1];
         out.insert(out.end(), {x, y, (x + cx + cx) / 3, (y + cy + cy) / 3, (cx + cx + ex) / 3, (cy + cy + ey) / 3, ex, ey});
+        wide((w + 2 * width_at(2)) / 3, (2 * width_at(2) + width_at(1)) / 3, width_at(1));
         x = ex;
         y = ey;
         break;
@@ -1056,6 +1145,7 @@ std::vector<double> aligned_manim_points(const PathD& path) {
         take(3);
         out.insert(out.end(), {x, y});
         out.insert(out.end(), path.points.begin() + std::ptrdiff_t(k - 6), path.points.begin() + std::ptrdiff_t(k));
+        wide(width_at(3), width_at(2), width_at(1));
         x = path.points[k - 2];
         y = path.points[k - 1];
         break;

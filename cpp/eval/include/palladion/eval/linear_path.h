@@ -36,8 +36,12 @@ void linear_sum(std::span<const LinearColumns> terms, std::span<const double> va
 struct LinearMatrix {
   std::vector<std::uint8_t> verbs;
   std::shared_ptr<const std::vector<std::uint32_t>> pieces;  // null: no curve was cut
+  std::vector<double> widths;  // the stroke's at each point, or none
+  std::vector<double> widths_to;  // of a captured outline whose ends differ in them: the target's (PathVerbs.widths_to)
   std::vector<LinearColumns> terms;
   std::uint32_t rows = 0;
+  /// How much wider than its width a stroke gets (path_ops.h widest), at any of the instants.
+  double widest() const;
 };
 /// What evaluation keeps of one. Its terms point into the package's resources, which the evaluator holds. Of a
 /// captured one without its bake, the values alone: whoever realizes it brings the matrix (outline_capture.h).
@@ -54,6 +58,10 @@ std::string path_verbs_problem(std::span<const std::uint8_t> bytes, std::size_t&
 /// Its verbs, and its pieces (null where it has none), of a resource without a problem.
 std::vector<std::uint8_t> path_verbs(std::span<const std::uint8_t> bytes);
 std::shared_ptr<const std::vector<std::uint32_t>> path_pieces(std::span<const std::uint8_t> bytes);
+
+/// The stroke's width at each point, or none where it is even; and at the target's (PathVerbs.widths_to).
+std::vector<double> path_widths(std::span<const std::uint8_t> bytes);
+std::vector<double> path_widths_to(std::span<const std::uint8_t> bytes);
 
 /// The refusal (PACKAGE_INVALID) of a node's LinearPath, after the node's name and a colon, or empty when it is well
 /// formed. `resource(i)` is resource i's bytes, for i below `count`; `bake`, of a captured one, what the build made of it,

@@ -42,6 +42,7 @@ from fractions import Fraction
 from functools import cached_property, cmp_to_key
 
 from palladion import expr as X
+from palladion.claims import nodes_of
 from palladion.core import FROM_CURRENT, Node, Shader
 from palladion.core.nodes import ExprPath, FromCurrent, Path, Prop, deferring, outline_exprs
 from palladion.core.properties import LINEAR, PLACING, linear_part, unit_quaternion
@@ -59,12 +60,12 @@ from . import late_cues
 from . import mapped
 from . import owners
 from . import solve, stale
-from . import moments, moves, trails
+from . import moments, moves, stepped, trails
 from .presence import PresenceMixin, _at_line, _Event, _name
 from .presence import _site as _item_site
 from .stands import Stands, _about_out
 from palladion.expr import Expr
-from palladion.mobject import spin
+from palladion.mobject import own_time, spin
 
 INT64_MAX = T.INT64_MAX
 
@@ -159,15 +160,20 @@ def wire(scene, *, for_build: bool = False, at=None, last: bool = False) -> byte
             from palladion import light
             from palladion.paint import edge, grain
             from palladion.mobject.effects import gather, settle_shadows
+            from palladion.rig import sheet
+            from palladion.theme import tokens
 
             light.place(core, compiler)
+            tokens.place(scene)
             edge.place(core, compiler)
             compiler.compile()
 
             settle_shadows(core, compiler.shapes.in_place() if "shapes" in compiler.__dict__ else ())
-            light.settle(core)
             edge.settle(core)
             grain.settle(core)
+            nets: dict = {}  # under what figures bend, for what is painted on it
+            sheet.settle(core, nets)
+            light.settle(core, nets)  # it takes the place of what the others settle
             from .view import emit
 
             emit(scene, compiler)
@@ -177,6 +183,8 @@ def wire(scene, *, for_build: bool = False, at=None, last: bool = False) -> byte
                 trails.bind_boxes(core.root)
             gather(core)
             moments.settle(compiler)  # last: every clip, and the frames each plays over
+            tokens.settle(scene, compiler)
+            core._claims = [(c, tuple((n, *of) for x, *of in about for n in nodes_of(x))) for c, about in scene._claims]
             out = core.to_wire()
             compiler.check_solve(out)  # after presence and every other writer (the solve page's B3)
             compiler.__dict__["_compiled"] = True  # the table is rolled back from here: no solve to read
@@ -656,6 +664,7 @@ class Compiler(PresenceMixin):
             self._settle_forms()
             self._check_conditioning()
             self._stand()
+            own_time.lower(self)  # what stands on the layer itself is outside its time
             self.trackers()
             if self.s._sounds:
                 raise ValueError("%s:%d: add_sound: the scene plays nothing, so it has no time for a sound: wait or play"
@@ -755,12 +764,14 @@ class Compiler(PresenceMixin):
         self._walk_presence(root, None)
         self.presence()
         self.freeze_unwritten()  # after presence: a frozen visibility predicate is the author's, not presence
+        stepped.emit(self)
         if self.traces():
             trails.emit(self)  # after presence, which says when a trail starts, and every clip its point reads
         self.never_on_screen()
         self._say_what_comes_back()
         self._hooks("_check_placed")  # on the tree the wire writes (a morph's end another scene holds)
         self._stand()
+        own_time.lower(self)  # every clip is written, and what the frame reaches goes by it
         self.trackers()
         if self.s._sounds and self.only is None:
             from palladion.sound import write_sounds
@@ -2740,11 +2751,12 @@ class Compiler(PresenceMixin):
 
     def _wrote(self, node: Node, prop: str, by: tuple = (), additive: bool = False) -> None:
         """Who writes a node's property."""
+        if "_follows" in node.__dict__ and prop in ("translation", "angle", "rotation", "scale"):
+            stepped.refuse_joint(node, (by or (self.current,))[0])
         self.leaf_writers.setdefault((id(node), prop), []).append(self.current)
         if not additive:
             self.absolute_writers.setdefault((id(node), prop), []).append(self.current)
         self.authors.setdefault((id(node), prop), []).extend(by or (self.current,))
-
 
     def _check_member_targets(self) -> None:
         """Refuses a `.animate` chain that edits the members of a layout container which a

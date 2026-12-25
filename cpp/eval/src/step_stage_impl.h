@@ -5,12 +5,15 @@
 #include <cstdio>
 #include <limits>
 #include <memory>
+#include <set>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include "palladion/eval/properties.h"
 #include "palladion/eval/step_bake.h"
 #include "palladion/ir/diagnostics.h"
+#include "own_time.h"
 #include "scene_impl.h"
 
 namespace palladion::eval::step_stage {
@@ -77,7 +80,9 @@ struct StateScene {
   std::vector<std::uint32_t> ran;
   std::int64_t frame = std::numeric_limits<std::int64_t>::min();
 
-  void reset(const SceneEvaluator::Impl& e, std::int64_t f) {
+  /// At frame `f` of domain `domain`'s own time (own_time.h; the scene's where the package has none), in the state that
+  /// `activation` gives.
+  void reset(const SceneEvaluator::Impl& e, std::int64_t f, std::uint32_t domain = 0, const Activation& activation = {}) {
     if (!scene) {
       scene = std::make_unique<EvaluatedScene>(e.blank_scene(e.grid.frame_start(f)));
       done.assign(e.order.size(), 0);
@@ -91,7 +96,7 @@ struct StateScene {
       scene->in_frame.clear();
     }
     ran.clear();
-    scene->time = e.grid.frame_start(f);
+    e.stand_at(*scene, e.grid.frame_start(f), activation, domain);
     frame = f;
   }
 };
