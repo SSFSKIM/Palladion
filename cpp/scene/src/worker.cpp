@@ -1153,7 +1153,7 @@ std::shared_ptr<const FrameDescription> Worker::State::describe_in(State& s, std
       }
       if (!own.has_errors()) out = std::move(d);
     }
-    if (out && layers) layered = w.layered(out);
+    if (out && (layers || cards)) layered = w.layered(out);
   }
   if (ir::self_check()) {
     // The oracle (D4): the opened scene's own evaluator, its bytes and its refusal.
