@@ -13,7 +13,7 @@ from palladion.ir import schema_fb as fb
 
 from . import turns as T
 from .skins import _around, _frames
-from .tape import Tape, laid_out, np
+from .tape import Tape, V, laid_out, np
 
 _ONE = 1 << 31
 
@@ -42,8 +42,9 @@ def _moved(X, P):
     return P if X is None else P @ X[:3, :3].T + X[:3, 3]
 
 
-def skin(skins, name, levels=None) -> Skin:
-    """`levels`: how often its faces are divided, else as its artist has it; 0: the faces as they are."""
+def skin(skins, name, levels=None, corner=(0, 0), tiles=(1, 1)) -> Skin:
+    """`levels`: how often its faces are divided, else as its artist has it; 0: the faces as they are. `corner` and `tiles`: where its picture lies
+    among its coordinates, and how many of their units it is wide and high."""
     m = skins.meshes[name]
     to = m.own[0] if m.own else None
     scale = 1.0 if to is None else float(abs(numpy.linalg.det(to[:3, :3])) ** (1 / 3))
@@ -95,7 +96,7 @@ def skin(skins, name, levels=None) -> Skin:
     slots = m.slot[numpy.searchsorted(numpy.cumsum(m.face_sizes), own[numpy.cumsum(sizes) - sizes], "right")]
     order = _by(slots)
     at = numpy.concatenate([numpy.arange(a, a + k) for a, k in zip((numpy.cumsum(sizes) - sizes)[order], sizes[order])])
-    sizes, corners, uv = sizes[order], corners[at], m.uv[own[at]].astype(numpy.float32)
+    sizes, corners, uv = sizes[order], corners[at], ((m.uv[own[at]] - corner) / tiles).astype(numpy.float32)
     begins = _begins(numpy.unique(slots, return_inverse=True)[1], len(numpy.unique(slots)))
     mesh = None
     n = (faces["levels"] if levels is None else levels) if faces else 0
@@ -165,8 +166,14 @@ def _mesh(points, sizes, corners, uv):
 
 
 # -- the program -----------------------------------------------------------------------------
+def _numbers(x):
+    """The numbers of an array, each known or the place of one that is worked out."""
+    return list((x.a if isinstance(x, V) else numpy.asarray(x, float)).ravel())
+
+
 def _flat(M):
-    return list(M[0, :3].T.ravel())
+    """A matrix' twelve numbers, column after column."""
+    return _numbers(M[:, :3].swapaxes(1, 2) if not isinstance(M, V) else V(M.a[:, :3].swapaxes(1, 2)))
 
 
 class Recording:
@@ -185,7 +192,7 @@ class Recording:
                     tape.lay((name, "joint", j), _flat(P[:, j]))
                 if m.loose.any():
                     tape.lay((name, "joint", len(m.joints)), [1., 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0])
-                numbers = [x for v in K.key_values(m, S) for x in np.asarray(v).ravel()]
+                numbers = [x for v in K.key_values(m, S) for x in _numbers(v)]
                 for s in m.meta["stages"]:
                     if s["kind"] == "lattice":
                         l = K.lattices[s["lattice"]]
@@ -194,8 +201,10 @@ class Recording:
                             numbers += [1., 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0] * 2 + [0.] * (3 * len(l["rest"]))
                         else:
                             L, back, D = moved
-                            numbers += _flat(back) + _flat(L) + list(D[0].ravel())
-                tape.output((name, "numbers"), np.array([numbers]) if numbers else numpy.zeros((1, 0)))
+                            numbers += _flat(back) + _flat(L) + _numbers(D)
+                o = numpy.empty((1, len(numbers)), object)
+                o[0] = [x if type(x) is int else float(x) for x in numbers]
+                tape.output((name, "numbers"), V(o))
             for b in bones:
                 M = S.matrix(b)
                 _, R, size = T.split(M)

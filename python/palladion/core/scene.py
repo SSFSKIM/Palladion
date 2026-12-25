@@ -35,7 +35,7 @@ from . import forms, lighting
 from . import meshes
 from . import nodes as N
 from . import fields as grids
-from . import shaders, shapes, tables
+from . import rigs, shaders, shapes, tables
 from . import timing as T
 from .invocation import scene_script
 
@@ -1159,7 +1159,11 @@ class _Emitter:
             members = {name: getattr(n, name) for name in N.LAYOUT_TABLES[n.TABLE]}
             return n.KIND, self.layout_table(n.TABLE, members)
         if isinstance(n, N.Surface):
-            if n.shape is not None:
+            if n.bent is not None:
+                if id(n.bent.rig) not in self.node_index:
+                    raise SceneInvalid(self._absent("the rig of a surface", n.bent.rig), n.site)
+                st, src = rigs.source(self, n)
+            elif n.shape is not None:
                 st, src = shapes.write(self, n)
             elif n.mesh is None:
                 idx = [self.expr_index(e) for e in n.components[:3]]
@@ -1274,6 +1278,8 @@ class _Emitter:
             return grids.write(self, n)
         if isinstance(n, (tables.Table, tables.Copies)):
             return tables.write(self, n)
+        if isinstance(n, rigs.Rig):
+            return rigs.write(self, n)
         if isinstance(n, N.Tracker):
             fb.TrackerStart(b)
             return fb.NodeKind.Tracker, fb.TrackerEnd(b)

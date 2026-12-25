@@ -12,6 +12,7 @@ from typing import Mapping
 
 import numpy
 
+from palladion import expr as X
 from palladion.rig import looks
 from palladion.rig.pose import Pose, act
 
@@ -574,6 +575,16 @@ class Gazes:
         return out | {("gaze", "down"): down}
 
 
+def went(way, t):
+    """A `pose.Way` as an expression of the time: where it begins, and each stretch in which it moves as far as it has gone."""
+    v = float(way.values[0])
+    for a, b, to, (p, q, r) in way.parts():
+        u = numpy.minimum(numpy.maximum((t - a) / (b - a), 0.0), 1.0)
+        came = float(way.values[numpy.searchsorted(way.times, a, "right") - 1])
+        v = v + (to - came) * (((r * u + q) * u + p) * u)
+    return v
+
+
 class Acting:
     """Poses at their seconds, as a figure goes through them: `girl.act({0: BENT, 4.4: {"gaze": clock}})`.
 
@@ -614,11 +625,13 @@ class Acting:
             self._darts.append((at, *(rng.normal(0, 1, 2) * (.55 * _D, .30 * _D))))
 
     def told(self, t):
-        return np.atleast_1d(np.asarray(t, float))
+        return t if isinstance(t, X.Expr) else np.atleast_1d(np.asarray(t, float))
 
     def values(self, t):
         """What its poses come to, and where what moves is."""
         t = self.told(t)
+        if isinstance(t, X.Expr):
+            return {c: went(w, t) for c, w in self.ways.items()} | {("place", (g, i)): X.lift(v) for g in self.moving for i, v in enumerate(g.at(t))}
         out = {c: w(t) for c, w in self.ways.items()}
         for g in self.moving:
             p = np.broadcast_to(np.asarray(g.at(t), float), (len(t), 3))
