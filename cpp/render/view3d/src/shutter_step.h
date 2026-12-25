@@ -61,7 +61,7 @@ struct GivenRef {
   U records = 0, index = 0;
   U whole_records = 0, layered = 0;
   Address whole_samples = 0;
-  U pad[4]{};
+  Address sharp_ow = 0, sharp_s = 0;  // the finished picture, of the first view alone
   Address ow = 0, s = 0, edge = 0, motion = 0, near = 0, glass_motion = 0, glass_near = 0, glass = 0, display = 0, whole_ow = 0, whole_s = 0, whole_edge = 0;
 };
 inline constexpr Address kGivenRef = sizeof(GivenRef);
@@ -116,6 +116,11 @@ struct PosedGlassPush {
   Address posed, own, seen, ways;
   Address near, solid, motion, shapes, deep;
 };
+struct FinishGivenPush {
+  Address tiles;
+  U width, height;
+  Address near, ow, s, whole_ow, whole_s, out_ow, out_s;
+};
 
 // moved.slang's.
 struct Moved {
@@ -150,8 +155,11 @@ inline U tiles(U pixels) { return (pixels + kTile - 1) / kTile; }
 // The widest margin of a view, 256 px at 4K, in whole tiles, and what one has that a surface of unknown extent is in.
 inline U usual_margin(U height) { return tiles((48 * height + 1079) / 1080) * kTile; }
 inline float tolerance(U height) { return 4 * float(height) / 2160; }  // px between motions that count as one
-// Whether a pixel's light fits one texture, the rest of it being background (shutter.slang's ONE_LIGHT).
-bool one_light(const void* frame);
+// Which lights a frame's surfaces send: radiance and what is shown as it is; or radiance alone (shutter.slang's ONE_LIGHT)
+// or the other alone (NO_LIGHT), and then a pixel's fits one texture.
+enum class Lights : U { Two, Lit, Shown };
+Lights lights_of(const void* frame);
+inline bool one_light(const void* frame) { return lights_of(frame) == Lights::Lit; }
 // Whether the views have a layer of transparent surfaces and cards.
 inline bool has_layer(const scene::Scene3& s) {
   return !s.cards.empty() || std::ranges::any_of(s.runs, [](const auto& placed) { return placed.run->seen_through(); });

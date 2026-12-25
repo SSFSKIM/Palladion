@@ -71,8 +71,11 @@ PassTemplate uses(Pass pass, const Where& at, U layers, bool kept) {
       if (at.second) add(*at.second, ReadWrite, cs);
       if (at.finished) add(*at.finished, ReadWrite, cs);
       break;
-    case Pass::Kinds: add(at.lists, Read, cs), add(at.kinds, ReadWrite, cs), add(at.queue, ReadWrite, cs); break;
-    case Pass::File: add(at.kinds, Read, cs), add(at.queue, ReadWrite, cs); break;
+    case Pass::Kinds:
+      add(at.lists, Read, cs), add(at.kinds, ReadWrite, cs);
+      if (at.queue) add(*at.queue, ReadWrite, cs);
+      break;
+    case Pass::File: add(at.kinds, Read, cs), add(at.queue.value(), ReadWrite, cs); break;
   }
   if (at.posed && (pass == Pass::Sweep || pass == Pass::Again || pass == Pass::Lists)) add(*at.posed, Read, cs);
   if (at.overlays && (pass == Pass::Kinds || pass == Pass::File)) add(*at.overlays, Read, cs);
@@ -92,8 +95,8 @@ void record(const Named& by, std::span<gpu::Pipeline* const> pipelines, Pass pas
   switch (pass) {
     case Pass::Need: return once(NeedPush{params, of(at.own, run.own), of(at.lists), of(at.kinds), may(at.second), may(at.finished)});
     case Pass::Kinds:
-      return once(KindsPush{params, of(at.own, run.own), of(at.lists), of(at.kinds), of(at.queue), may(at.overlays, run.overlays), may(at.cards), run.moments});
-    case Pass::File: return once(FilePush{params, of(at.kinds), of(at.queue), may(at.overlays, run.overlays), run.moments});
+      return once(KindsPush{params, of(at.own, run.own), of(at.lists), of(at.kinds), may(at.queue), may(at.overlays, run.overlays), may(at.cards), run.moments});
+    case Pass::File: return once(FilePush{params, of(at.kinds), of(at.queue.value()), may(at.overlays, run.overlays), run.moments});
     default: break;
   }
   for (U layer = 0; layer < run.layers; ++layer) {

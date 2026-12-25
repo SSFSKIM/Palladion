@@ -1,6 +1,7 @@
 #include <stdlib.h>
 
 #include <cmath>
+#include <functional>
 #include <future>
 #include <mutex>
 #include <numeric>
@@ -25,6 +26,7 @@
 #include "palladion/render/shadows/shadows.h"
 #include "palladion/render/source/package.h"
 #include "palladion/render/source/setup.h"
+#include "palladion/render/view3d/lit.h"
 #include "palladion/render/view3d/view.h"
 #include "palladion/scene/bridge.h"
 #include "scene_build.h"
@@ -97,7 +99,7 @@ TEST_F(PackageTest, ArbitraryPositionsAndRepeatedFramesKeepTheirOwnValuesAndPins
   EXPECT_EQ(ctx.producers.view->source, ctx.description);
   EXPECT_EQ(ctx.steps(), 2u);
   EXPECT_TRUE(ctx.single_run());  // no moving overlay, so not the general fold's larger record
-  EXPECT_EQ(ctx.run_bytes(), 32u * ctx.width() * ctx.height());
+  EXPECT_EQ(ctx.run_bytes(), (32u + 96) * ctx.width() * ctx.height());
 }
 
 TEST(PackageRegistry, EveryPartIsRegisteredBesideTheOthers) {
@@ -439,7 +441,8 @@ TEST_F(PackageTest, SurfacesGivenAsAFormulaAreEvaluatedOnceAndDrawn) {
 }
 
 // Frame 0's refusal, and the kinds of its graph's nodes, by a source on a device with rays or without.
-std::pair<std::string, std::set<std::string>> graph_of(eval::test::Package& p, gpu::DeviceClass c, bool rays) {
+std::pair<std::string, std::set<std::string>> graph_of(eval::test::Package& p, gpu::DeviceClass c, bool rays,
+                                                       const std::function<void(schema::PresetT&)>& change = {}) {
   p.t().root = p.frames(1);
   auto package = eval::test::build(p);
   if (!package) return {"no package", {}};
@@ -453,7 +456,9 @@ std::pair<std::string, std::set<std::string>> graph_of(eval::test::Package& p, g
   auto facts = gpu::trace::factsFor(c);
   facts.rays.enabled = rays;
   std::string why;
-  auto resolved = graph::resolve_preset(graph::builtin_preset("preview", *registry).value(), *registry, c, facts, &why);
+  auto input = graph::builtin_preset("preview", *registry).value();
+  if (change) change(input);
+  auto resolved = graph::resolve_preset(input, *registry, c, facts, &why);
   EXPECT_TRUE(resolved) << why;
   PackageSource source(shared, {0}, registry, std::make_shared<const graph::ResolvedPreset>(std::move(*resolved)), engine.residents());
   const auto frame = source.describe(0, 0);
@@ -472,7 +477,7 @@ TEST_F(PackageTest, ALampsShadowsAreInTheGraphOfADeviceWithRays) {
   p.light(0, schema::LightKind::Directional);
   const auto [with, nodes] = graph_of(p, gpu::DeviceClass::VulkanCore, true);
   EXPECT_EQ(with, "");
-  for (const char* kind : {"engine.surfaces", "engine.scene_rays", "engine.lamp_shares", "engine.lit3d"}) EXPECT_TRUE(nodes.contains(kind)) << kind;
+  for (const char* kind : {"engine.surfaces.drawn", "engine.scene_rays", "engine.lamp_shares", view3d::kLitClean}) EXPECT_TRUE(nodes.contains(kind)) << kind;
   EXPECT_FALSE(nodes.contains("engine.sky_light") || nodes.contains("engine.key_light") || nodes.contains("engine.surfaces.front"));
   const auto [without, unasked] = graph_of(p, gpu::DeviceClass::VulkanCore, false);
   EXPECT_EQ(without, "");
@@ -480,6 +485,38 @@ TEST_F(PackageTest, ALampsShadowsAreInTheGraphOfADeviceWithRays) {
   const auto [mac, there] = graph_of(p, gpu::DeviceClass::AppleTile, false);
   EXPECT_EQ(mac, "");
   EXPECT_TRUE(there.contains("engine.view3d") && !there.contains("engine.lit3d"));
+}
+
+// A sharp frame's view has its edges cleaned on Vulkan, unless the preset asks for the samples as they are; a Mac's not.
+TEST_F(PackageTest, ASharpFramesEdgesAreCleanedOnVulkan) {
+  const auto kind_of = [&](gpu::DeviceClass c, bool light, const std::function<void(schema::PresetT&)>& change = {}) {
+    eval::test::Package p;
+    p.camera();
+    p.mesh(0);
+    if (light) p.light(0, schema::LightKind::Directional);
+    const auto [refusal, kinds] = graph_of(p, c, light, change);
+    EXPECT_EQ(refusal, "");
+    std::string views;
+    for (const char* kind : {"engine.view3d", view3d::kClean, view3d::kLit, view3d::kLitClean})
+      if (kinds.contains(kind)) views += std::string(views.empty() ? "" : " ") + kind;
+    return views;
+  };
+  const auto samples = [](schema::PresetT& p) {
+    for (auto& line : p.class_preferences)
+      if (view3d::cleans(line->node)) line->implementations = {view3d::edge_group(0)};
+  };
+  EXPECT_EQ(kind_of(cls, false), view3d::kClean);
+  EXPECT_EQ(kind_of(cls, true), view3d::kLitClean);
+  EXPECT_EQ(kind_of(cls, false, samples), "engine.view3d");
+  EXPECT_EQ(kind_of(cls, true, samples), view3d::kLit);
+  EXPECT_EQ(kind_of(gpu::DeviceClass::AppleTile, false), "engine.view3d");
+
+  const auto registry = make_registry(cls);
+  auto device = gpu::trace::TraceDevice::running(cls);
+  EXPECT_EQ(view3d::edge_contrast(*make_preset("preview", *registry, *device), false), 16);
+  const auto kernels = add_kernels(*registry, workers->brought.formulas);  // which the masters name
+  EXPECT_EQ(view3d::edge_contrast(*make_preset("master-4k", *kernels, *device), false), 2) << "every edge that can be seen";
+  EXPECT_EQ(view3d::edge_contrast(*make_preset("preview", *registry, *device, samples), false), 0);
 }
 
 // So does the light from all round, which no device refuses, and what is seen through is asked for apart.
@@ -494,12 +531,12 @@ TEST_F(PackageTest, TheLightFromAllRoundIsInTheGraphOfADeviceWithRays) {
     p.base(p.light(0, kind), schema::PropertyId::Illuminance, eval::test::constant({1}));
     const auto [with, nodes] = graph_of(p, gpu::DeviceClass::VulkanCore, true);
     EXPECT_EQ(with, "");
-    for (const char* one : {"engine.sky_light", "engine.key_light", "engine.surfaces.drawn", "engine.surfaces.front", "engine.lit3d"}) EXPECT_TRUE(nodes.contains(one)) << one;
+    for (const char* one : {"engine.sky_light", "engine.key_light", "engine.surfaces.drawn", "engine.surfaces.front", view3d::kLitClean}) EXPECT_TRUE(nodes.contains(one)) << one;
     EXPECT_FALSE(nodes.contains("engine.lamp_shares") || nodes.contains("engine.surfaces"));
     for (const auto c : {gpu::DeviceClass::VulkanCore, gpu::DeviceClass::AppleTile}) {
       const auto [without, there] = graph_of(p, c, false);
       EXPECT_EQ(without, "");
-      EXPECT_TRUE(there.contains("engine.view3d") && !there.contains("engine.lit3d"));
+      EXPECT_TRUE(there.contains(c == cls ? view3d::kClean : "engine.view3d") && !there.contains("engine.lit3d") && !there.contains(view3d::kLitClean));
     }
     if (kind == schema::LightKind::Fill) continue;
     p.pkg->composition->nodes.back()->kind.AsLight()->casts_shadows = false;
@@ -515,7 +552,7 @@ TEST_F(PackageTest, TheLightFromAllRoundIsInTheGraphOfADeviceWithRays) {
     }
     const auto [beside, lit] = graph_of(p, gpu::DeviceClass::VulkanCore, true);
     EXPECT_EQ(beside, "");
-    for (const char* one : {"engine.lamp_shares", "engine.lit3d"}) EXPECT_TRUE(lit.contains(one)) << one;
+    for (const char* one : {"engine.lamp_shares", view3d::kLitClean}) EXPECT_TRUE(lit.contains(one)) << one;
     for (const char* one : {"engine.sky_light", "engine.key_light", "engine.sky_now"}) EXPECT_FALSE(lit.contains(one)) << one;
   }
 }

@@ -45,12 +45,12 @@ struct MotionPush {
     DescriptorHandle<Texture2DMS<float4>> color;
     DescriptorHandle<Texture2DMS<float>> depth;
     DescriptorHandle<WTexture2D<float4>> ow;
-    DescriptorHandle<WTexture2D<float4>> s;  // not bound with one light (regions/shutter.slang's ONE_LIGHT)
+    DescriptorHandle<WTexture2D<float4>> s;  // bound where a pixel can have both lights alone (regions/shutter.slang's ONE_LIGHT and NO_LIGHT)
     DescriptorHandle<WTexture2D<float2>> motion;
     DescriptorHandle<WTexture2D<float2>> near;  // the depth and the draw's code, 0 where there is none
     DescriptorHandle<Texture2DMS<float4>> shapes;  // shape.slang's, where some draw changes its shape
 #ifdef POSED
-    DescriptorHandle<WTexture2D<uint2>> shown;  // the raster's depth as a float's bits, and the set (poses.slang)
+    DescriptorHandle<WTexture2D<uint2>> shown;  // poses.slang's keepShown
     DescriptorHandle<Texture2DMS<float4>> deep;  // fsShapeWays' second
 #endif
 };
@@ -65,14 +65,15 @@ float rangeOf() { return g.range; }
 uint targetOf() { return g.target; }
 #endif
 
-// What a pixel of the raster holds, and its motion.
-float2 resolve<let one : bool>(int2 xy, uint i = 0u) {
+// What a pixel of the raster holds, and its motion. `lights`: which it can have, light and what is shown as it is.
+static const uint kTwo = 0u, kLit = 1u, kShown = 2u;
+float2 resolve<let lights : uint>(int2 xy, uint i = 0u) {
     float4 c[4];
     for (int k = 0; k < 4; ++k) c[k] = loadMS(g.color, xy, k);
     float4 ow = float4(0);
     float3 s = float3(0);
     for (int k = 0; k < 4; ++k) {
-        if (c[k].w > 0.0) {
+        if (lights != kShown && c[k].w > 0.0) {
             s += c[k].rgb;
             ow.w += 1.0;
         } else ow.rgb += c[k].rgb;
@@ -97,7 +98,11 @@ float2 resolve<let one : bool>(int2 xy, uint i = 0u) {
         if (curved) InterlockedOr(sharedBent[i / 32u], 1u << (i % 32u));
         sharedSet[i] = set;
         sharedDepth[i] = bends(set) ? asfloat(packed(from)) : near;
-        g.shown.Store(xy, uint2(asuint(near), set));
+        uint samples = 15u;
+        if (any(float3(c[1].w, c[2].w, c[3].w) != c[0].w))
+            for (int k = 0; k < 4; ++k)
+                if (c[k].w == 0.0 || (c[k].w != code && setsOf(g.posed)[drawOf(c[k].w)] != set)) samples &= ~(1u << k);
+        g.shown.Store(xy, keepShown(near, samples, set));
 #else
         const DrawMotion d = g.draws[drawOf(code)];
         if (changes(d)) motion = shapeMotion(g.shapes, xy, code);
@@ -112,9 +117,9 @@ float2 resolve<let one : bool>(int2 xy, uint i = 0u) {
         g.shown.Store(xy, uint2(0u, kNothing));
     }
 #endif
-    if (one) ow.rgb = s;
+    if (lights == kLit) ow.rgb = s;
     g.ow.Store(xy, roundHalf4(ow * 0.25));
-    if (!one) g.s.Store(xy, float4(roundHalf3(s * 0.25), 0.0));
+    if (lights == kTwo) g.s.Store(xy, float4(roundHalf3(s * 0.25), 0.0));
     g.motion.Store(xy, motion);
     g.near.Store(xy, float2(code != 0.0 ? roundHalf(keptDepth(near, rangeOf())) : -1.0, abs(code)));  // -1: farther than any surface
     return motion;
@@ -160,7 +165,7 @@ void route(uint2 xy, bool ours, uint i, uint tile) {
     if (!bumpRefused(ticket)) putTicket(g.heads + max(2u * cells, 8u * 4096u), ticket, listed ? pixel | links << 28 : pixel, g.heads[cell]);
 }
 
-void tile<let one : bool, let glass : bool>(uint2 group, uint2 place, uint i) {
+void tile<let lights : uint, let glass : bool>(uint2 group, uint2 place, uint i) {
     const uint2 tiles = (sizeOf() + 15u) / 16u;
 #ifndef POSED
     if (g.tiles != nullptr) {
@@ -176,7 +181,7 @@ void tile<let one : bool, let glass : bool>(uint2 group, uint2 place, uint i) {
     if (i < 8u) sharedBent[i] = 0u;
     GroupMemoryBarrierWithGroupSync();
 #endif
-    if (ours) sharedMotion[i] = packed(resolve<one>(int2(xy), i));
+    if (ours) sharedMotion[i] = packed(resolve<lights>(int2(xy), i));
     GroupMemoryBarrierWithGroupSync();
     const uint at = group.y * tiles.x + group.x;
 #ifdef POSED
@@ -193,17 +198,23 @@ void tile<let one : bool, let glass : bool>(uint2 group, uint2 place, uint i) {
 }
 [shader("compute")]
 [numthreads(16, 16, 1)]
-void csMotion(uint3 gid : SV_GroupID, uint3 lid : SV_GroupThreadID, uint i : SV_GroupIndex) { tile<false, false>(gid.xy, lid.xy, i); }
+void csMotion(uint3 gid : SV_GroupID, uint3 lid : SV_GroupThreadID, uint i : SV_GroupIndex) { tile<kTwo, false>(gid.xy, lid.xy, i); }
 [shader("compute")]
 [numthreads(16, 16, 1)]
-void csMotionOne(uint3 gid : SV_GroupID, uint3 lid : SV_GroupThreadID, uint i : SV_GroupIndex) { tile<true, false>(gid.xy, lid.xy, i); }
+void csMotionOne(uint3 gid : SV_GroupID, uint3 lid : SV_GroupThreadID, uint i : SV_GroupIndex) { tile<kLit, false>(gid.xy, lid.xy, i); }
+[shader("compute")]
+[numthreads(16, 16, 1)]
+void csMotionShown(uint3 gid : SV_GroupID, uint3 lid : SV_GroupThreadID, uint i : SV_GroupIndex) { tile<kShown, false>(gid.xy, lid.xy, i); }
 
 [shader("compute")]
 [numthreads(16, 16, 1)]
-void csMotionGlass(uint3 gid : SV_GroupID, uint3 lid : SV_GroupThreadID, uint i : SV_GroupIndex) { tile<false, true>(gid.xy, lid.xy, i); }
+void csMotionGlass(uint3 gid : SV_GroupID, uint3 lid : SV_GroupThreadID, uint i : SV_GroupIndex) { tile<kTwo, true>(gid.xy, lid.xy, i); }
 [shader("compute")]
 [numthreads(16, 16, 1)]
-void csMotionGlassOne(uint3 gid : SV_GroupID, uint3 lid : SV_GroupThreadID, uint i : SV_GroupIndex) { tile<true, true>(gid.xy, lid.xy, i); }
+void csMotionGlassOne(uint3 gid : SV_GroupID, uint3 lid : SV_GroupThreadID, uint i : SV_GroupIndex) { tile<kLit, true>(gid.xy, lid.xy, i); }
+[shader("compute")]
+[numthreads(16, 16, 1)]
+void csMotionGlassShown(uint3 gid : SV_GroupID, uint3 lid : SV_GroupThreadID, uint i : SV_GroupIndex) { tile<kShown, true>(gid.xy, lid.xy, i); }
 
 // The tickets by themselves, for a view that is given (engine.shutter.glass): of a raster of g.size.
 [shader("compute")]
@@ -323,17 +334,49 @@ void csFinish(uint3 gid : SV_GroupID, uint3 lid : SV_GroupThreadID) { finished<f
 [numthreads(16, 16, 1)]
 void csFinishOne(uint3 gid : SV_GroupID, uint3 lid : SV_GroupThreadID) { finished<true>(gid.x, lid.xy); }
 
-#ifndef POSED
-// The layer under the nearest surfaces, in the tiles that it was drawn in; its motions are listed nowhere.
-void under<let one : bool>(uint group, uint2 place) {
-    const uint at = ((uint*)g.own)[group];
-    const uint2 xy = uint2(at & 0xffffu, at >> 16u) * 16u + place;
-    if (all(xy < sizeOf())) resolve<one>(int2(xy));
+// The same of a view that other nodes drew (shutter_lookup.cpp), into a picture of its own: the lit view's pixels, and
+// whole ones where its transparent layer has something. Of one light it is the radiance and the coverage alone, in `outS`.
+struct FinishGivenPush {
+    uint* tiles;
+    uint2 size;
+    DescriptorHandle<Texture2D<float2>> near;
+    DescriptorHandle<Texture2D<float4>> ow;
+    DescriptorHandle<Texture2D<float4>> s;
+    DescriptorHandle<Texture2D<float4>> wholeOw;
+    DescriptorHandle<Texture2D<float4>> wholeS;
+    DescriptorHandle<WTexture2D<float4>> outOw;
+    DescriptorHandle<WTexture2D<float4>> outS;
+};
+[[vk::push_constant]] ConstantBuffer<FinishGivenPush> given;
+void finishedGiven<let one : bool>(uint group, uint2 place) {
+    const uint2 xy = tileOf(given.tiles, 0u, group) * 16u + place;
+    if (any(xy >= given.size)) return;
+    const int3 on = int3(xy, 0);
+    const bool whole = given.near.Load(on).y != 0.0;
+    given.outS.Store(xy, whole ? given.wholeS.Load(on) : given.s.Load(on));
+    if (!one) given.outOw.Store(xy, whole ? given.wholeOw.Load(on) : given.ow.Load(on));
 }
 [shader("compute")]
 [numthreads(16, 16, 1)]
-void csUnder(uint3 gid : SV_GroupID, uint3 lid : SV_GroupThreadID) { under<false>(gid.x, lid.xy); }
+void csFinishGiven(uint3 gid : SV_GroupID, uint3 lid : SV_GroupThreadID) { finishedGiven<false>(gid.x, lid.xy); }
 [shader("compute")]
 [numthreads(16, 16, 1)]
-void csUnderOne(uint3 gid : SV_GroupID, uint3 lid : SV_GroupThreadID) { under<true>(gid.x, lid.xy); }
+void csFinishGivenOne(uint3 gid : SV_GroupID, uint3 lid : SV_GroupThreadID) { finishedGiven<true>(gid.x, lid.xy); }
+
+#ifndef POSED
+// The layer under the nearest surfaces, in the tiles that it was drawn in; its motions are listed nowhere.
+void under<let lights : uint>(uint group, uint2 place) {
+    const uint at = ((uint*)g.own)[group];
+    const uint2 xy = uint2(at & 0xffffu, at >> 16u) * 16u + place;
+    if (all(xy < sizeOf())) resolve<lights>(int2(xy));
+}
+[shader("compute")]
+[numthreads(16, 16, 1)]
+void csUnder(uint3 gid : SV_GroupID, uint3 lid : SV_GroupThreadID) { under<kTwo>(gid.x, lid.xy); }
+[shader("compute")]
+[numthreads(16, 16, 1)]
+void csUnderOne(uint3 gid : SV_GroupID, uint3 lid : SV_GroupThreadID) { under<kLit>(gid.x, lid.xy); }
+[shader("compute")]
+[numthreads(16, 16, 1)]
+void csUnderShown(uint3 gid : SV_GroupID, uint3 lid : SV_GroupThreadID) { under<kShown>(gid.x, lid.xy); }
 #endif

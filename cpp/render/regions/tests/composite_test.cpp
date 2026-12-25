@@ -205,7 +205,7 @@ TEST(Composite, IncludeOldFootprintsOnceAndKeepHoles) {
   };
   const CompositeFrame full(d, p, bounds);
   EXPECT_FALSE(full.local());
-  EXPECT_EQ(full.run_bytes(), 65 * 33 * 64);
+  EXPECT_EQ(full.run_bytes(), 65 * 33 * (64 + 96));
   const CompositeFrame sparse(d, p, bounds, true);
   ASSERT_TRUE(sparse.local());
   // Even two active tiles can require the whole rectangle. The other
@@ -220,7 +220,7 @@ TEST(Composite, IncludeOldFootprintsOnceAndKeepHoles) {
   const CompositeFrame outside(d, p, always(Rect{}), true);
   EXPECT_TRUE(outside.middle_bounds().empty());
   ASSERT_EQ(sparse.active(), 2u);
-  EXPECT_EQ(sparse.run_bytes(), 2 * 8 * 8 * 32);
+  EXPECT_EQ(sparse.run_bytes(), 2 * 8 * 8 * (32 + 96));
   auto words = sparse.tiles();
   ASSERT_EQ(words.size(), 47u);
   EXPECT_EQ(words[45], 0u);
@@ -230,7 +230,7 @@ TEST(Composite, IncludeOldFootprintsOnceAndKeepHoles) {
   // but no closed runs or previous overlay records.
   const CompositeFrame moving(d, p, {}, true);
   EXPECT_FALSE(moving.local());
-  EXPECT_EQ(moving.run_bytes(), 65 * 33 * 32);
+  EXPECT_EQ(moving.run_bytes(), 65 * 33 * (32 + 96));
   d.overlay.resize(8);
   const CompositeFrame varying(d, p, bounds, true);
   EXPECT_FALSE(varying.local());
