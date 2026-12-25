@@ -1,5 +1,11 @@
 """palladion.water: the sea, a lake, a harbour, a canal (C5, `docs/doperpowers/specs/2026-12-25-water.md`)."""
 
-from .sea import Sea, place
+import sys as _sys
+
+from palladion.timeline import whole as _whole
+
+from .sea import Sea, begin, place
 
 __all__ = ["Sea"]
+if (_here := _sys.modules[__name__]) not in _whole.MAKERS:
+    _whole.MAKERS.append(_here)

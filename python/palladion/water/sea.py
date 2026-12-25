@@ -20,9 +20,11 @@ import numpy as np
 
 from palladion import expr as X
 from palladion.core import Light, Surface
+from palladion.core import lighting
 from palladion.core import nodes as N
 from palladion.core.fields import Axis, SampledField
 from palladion.expr import trace
+from palladion.mobject.membership import reachable
 from palladion.mobject.tracker import ValueTracker
 from palladion.mobject.values import fold, is_expr, point
 from palladion.shader import ShaderField, ShaderMaterial, ShaderSampler, ShaderTexture
@@ -151,6 +153,7 @@ class Sea(SurfaceHandle):
         node = Surface(lambda u, v: (at[0] + (2 * u - 1) * half[0], at[1] + (2 * v - 1) * half[1], 0.0), samples=(resolution[0] + 1, resolution[1] + 1),
                        double_sided=True, casts_shadows=False, key=key, type_name="Sea")
         surface_look(node, "Sea", material=None, color=color, default="height")
+        node.outdoors = True
         super().__init__(node)
         if ground is not None and size is None:
             raise ValueError("Sea(ground=...): the ground is known over a rectangle: give the sea a size=(width, length)")
@@ -414,7 +417,10 @@ class Sea(SurfaceHandle):
                 found.append((float(strong) if isinstance(strong, (int, float)) else 1.0, len(found), n))
             stack.extend(n.children)
         if not found:
-            return (0.0, 0.0, 1.0), (0.0, 0.0, 0.0)
+            order = lighting.preorder(scene.core.root)
+            if any(isinstance(n, Light) for n, _ in order):
+                return (0.0, 0.0, 1.0), (0.0, 0.0, 0.0)
+            return lighting.open_sun(order), tuple(c * lighting.SUN[3] for c in lighting.SUN[2])
         sun = max(found, key=lambda f: f[:2])[2]
         x, y, z, w = (sun.read("rotation", k) for k in range(4))
         lux = sun.read("illuminance")
@@ -481,6 +487,13 @@ def _place(lay: dict, u, v, nu: int, nv: int):
     if sx:
         x, y = _held(x, ox - sx, ox + sx), _held(y, oy - sy, oy + sy)
     return x, y, cell, X.sqrt(far * far + aside * aside)
+
+
+def begin(scene) -> None:
+    """A sea lies before the camera, so a scene that shows one has a camera of its own from the start."""
+    for sea in list(_ALL):
+        if any(m is sea for m in reachable(list(scene._handles))):
+            scene.camera._posed = True
 
 
 def place(scene) -> None:

@@ -42,6 +42,8 @@ from palladion.rows import *  # noqa: F401,F403
 from palladion.rows import __all__ as _rows
 from palladion.shader import *  # noqa: F401,F403
 from palladion.shader import __all__ as _shader
+from palladion.water import *  # noqa: F401,F403
+from palladion.water import __all__ as _water
 from palladion.branch import *  # noqa: F401,F403
 from palladion.branch import __all__ as _branch
 from palladion.table import *  # noqa: F401,F403

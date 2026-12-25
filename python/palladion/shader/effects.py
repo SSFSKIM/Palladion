@@ -216,8 +216,8 @@ class ShaderField(ShaderTexture):
     IDataPasses) of the Slang file `file`, whose texel (i, j) is the value at place (i, j) of a grid. A surface may be moved by
     it, a material and any other shader read it, and none of the three needs to know of the others.
 
-        ripples = P.ShaderField("pond.slang", "Ripples", x=(-4, 4), y=(-4, 4), cells=(512, 512), range=(-.2, .2), t=P.time)
-        water = P.Surface(lambda u, v: (u, v, ripples.at(u, v)), u_range=(-4, 4), v_range=(-4, 4),
+        ripples = P.ShaderField("pond.slang", "Ripples", x=(-4, 4), y=(-4, 4), cells=(512, 512), range=(-.2, .2), t=P.expr.time())
+        water = P.ParametricSurface(lambda u, v: (u, v, ripples.at(u, v)), u_range=(-4, 4), v_range=(-4, 4),
                           material=P.ShaderMaterial("pond.slang", "Water", ripples=ripples))
 
     `x` and `y`: the first place and the last, in units of your own, and with a third word what lies past them: "edge" (the

@@ -36,7 +36,6 @@ even a pin to the child's own start.
 from __future__ import annotations
 
 import contextlib
-import sys
 from dataclasses import dataclass, replace
 from enum import Enum, auto
 from fractions import Fraction
@@ -53,6 +52,7 @@ from palladion.ir.schema_fb import ExprOp, NodeKind
 from .animation import _STAND_INS, TRANSFORM, Animation, Change, Hold, Item, Parallel, Sequential, TimePoint, played
 from .composition import AnimationGroup, Succession, _called, _finish_of, _has_sequence, _reads_live, _written
 from .fixed_points import FixedPoints
+from . import whole
 from .replacements import _ACTIVE as _REPLACEMENTS
 from .replacements import Replacements
 from . import group_ends
@@ -147,8 +147,7 @@ def wire(scene, *, for_build: bool = False, at=None, last: bool = False) -> byte
     view = scene.__dict__.get("_view")  # the camera's view group, before any hook may make it (`view.py`)
     replaced = None
     try:
-        if (water := sys.modules.get("palladion.water")) is not None:
-            water.place(scene)
+        whole.place(scene)
         compiler = Compiler(scene, for_build=for_build)
         if at is not None:
             from .oneframe import OneFrame

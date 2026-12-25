@@ -1051,6 +1051,9 @@ class Scene:
 
         from palladion.mobject.world import wanted
 
+        from . import whole
+
+        whole.begin(self)
         layers = wanted(self)
         camera = self.camera if layers else self.__dict__.get("_camera_handle")
         if camera is not None:
