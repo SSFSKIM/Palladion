@@ -203,7 +203,7 @@ def test_a_figure_poses_it_as_a_face(pld_ir, tmp_path) -> None:  # noqa: F811
 @pytest.mark.parametrize("yaw", [1.57, -1.57, 3.14, 1.1])
 def test_a_view_from_the_side_or_behind_takes_every_expression(yaw) -> None:
     f = view(yaw)
-    for name in EXPRESSIONS:
+    for name in (*EXPRESSIONS, "amazed"):
         f.set(name, turn=.3)
     assert f.get_pose()["left eye", ("drawing", "wide")] == pytest.approx(.7)  # it says nothing of what isn't there, and keeps it
     if yaw > 3:
