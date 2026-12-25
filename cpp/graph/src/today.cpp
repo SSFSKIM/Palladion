@@ -262,6 +262,8 @@ BuildResult build_today(const scene::FrameDescription& d, const RegistrySnapshot
   const auto bodies = [&](std::uint32_t step) {
     std::vector<Input> out;
     if (!s3.bodies()) return out;
+    const bool drawn = std::ranges::any_of(s3.densities, [](const scene::Density& a) { return a.shader != nullptr; });
+    if (drawn && !roots.walk_of) throw std::invalid_argument("what shaders draw in space: who made this frame's graph doesn't say which step's walk a step reads");
     if (s3.clouds()) {
       if (!roots.bodies) throw std::invalid_argument("clouds: who made this frame's graph draws none");
       for (const NodeRef n : roots.bodies(b, step)) out.push_back(Input::of(n));
@@ -269,7 +271,7 @@ BuildResult build_today(const scene::FrameDescription& d, const RegistrySnapshot
     // What shaders draw comes after them, in the scene's order, as their areas do (view3d/air.h).
     for (const scene::Density& a : s3.densities)
       if (a.shader)
-        out.push_back(Input::of(b.add("engine.space", {Value::of(view.hash), Value::of(scene::density_hash(s3, a)), Value::of(a.shader->hash), Value::u32(roots.walk_of ? roots.walk_of(std::uint32_t(out.size()), step) : step), Value::u32(std::uint32_t(out.size())), Value::u32(std::uint32_t(a.shape[0]))},
+        out.push_back(Input::of(b.add("engine.space", {Value::of(view.hash), Value::of(scene::density_hash(s3, a)), Value::of(a.shader->hash), Value::u32(roots.walk_of(std::uint32_t(out.size()), step)), Value::u32(std::uint32_t(out.size())), Value::u32(std::uint32_t(a.shape[0]))},
                                       {made(*a.shader)})));
     return out;
   };
