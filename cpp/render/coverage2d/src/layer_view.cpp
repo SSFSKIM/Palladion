@@ -5,6 +5,7 @@
 #include <cmath>
 #include <cstring>
 #include <map>
+#include <numbers>
 #include <stdexcept>
 
 #include "layer_stack.h"
@@ -16,10 +17,10 @@
 
 namespace palladion::render::coverage2d {
 
-float layer_cells(double rest, double zoom) {
+float layer_cells(double rest, double zoom, bool fine) {
   if (!(rest > 0 && zoom > 0 && std::isfinite(rest) && std::isfinite(zoom))) throw std::invalid_argument("coverage2d: a layer without a size");
-  const int step = int(std::ceil(2 * std::log2(zoom) - 1e-6));  // the slack: a zoom of a step is that step
-  return float(2 * rest * std::ldexp(step & 1 ? 1.4142135623730951 : 1., step >> 1));
+  const int step = int(std::ceil(2 * std::log2(zoom) - 1e-6)) + (fine ? 2 : 1);  // the slack: a zoom of a step is that step
+  return float(rest * std::ldexp(step & 1 ? 1.4142135623730951 : 1., step >> 1));
 }
 
 namespace {
@@ -73,8 +74,9 @@ CellsJob layer_job(std::shared_ptr<const scene::PictureContent> content, std::ar
 }
 
 namespace {
-// What the values at 0, 1 and 2 count at x.
-std::array<float, 3> parabola(float x) { return {(.5f * (x - 1.f)) * (x - 2.f), x * (2.f - x), (.5f * x) * (x - 1.f)}; }
+constexpr int32_t kFit[3][LAYER_PITCH] = {{LAYER_FIT_0}, {LAYER_FIT_8}, {LAYER_FIT_16}};
+// What the values at 0, 8 and 16 count at cell x, of 128.
+constexpr std::array<int32_t, 3> parabola(int32_t x) { return {(x - 8) * (x - 16), 2 * x * (16 - x), x * (x - 8)}; }
 }  // namespace
 
 // As the front passes leave them, whose overlay holds halves: a cell is 65535 times a half.
@@ -115,24 +117,47 @@ LayerWords pack_layer(const Cells& cells, const LayerPlace& at) {
     if (most == std::array<uint16_t, 4>{}) continue;
     std::array<uint16_t, 4> span;
     for (size_t i = 0; i < 4; ++i) span[i] = uint16_t(most[i] - least[i]);
+    // In whole numbers, as the pack pass: from the least, a row's three, then the nine; and back, to an eighth, then all.
+    std::array<std::array<int32_t, 4>, 9> nine;
     const auto smooth = [&] {
-      for (int y = -B; y < T + B; ++y)
+      constexpr int32_t kHalf = 1 << (LAYER_FIT_BITS - 1);
+      for (size_t i = 0; i < 4; ++i) {
+        int32_t rows[P][3], of[3][3];
+        for (int y = 0; y < P; ++y)
+          for (int a = 0; a < 3; ++a) {
+            int32_t sum = 0;
+            for (int x = 0; x < P; ++x) sum += kFit[a][x] * int32_t(own[size_t(y) * P + size_t(x)][i] - least[i]);
+            rows[y][a] = (sum + kHalf) >> LAYER_FIT_BITS;
+          }
+        for (int b = 0; b < 3; ++b)
+          for (int a = 0; a < 3; ++a) {
+            int32_t sum = 0;
+            for (int y = 0; y < P; ++y) sum += kFit[b][y] * rows[y][a];
+            nine[size_t(3 * b + a)][i] = std::clamp((sum + kHalf) >> LAYER_FIT_BITS, -int32_t(least[i]), 0xffff - int32_t(least[i]));
+            of[b][a] = nine[size_t(3 * b + a)][i];
+          }
         for (int x = -B; x < T + B; ++x) {
-          const auto wx = parabola(float(x) / 8.f), wy = parabola(float(y) / 8.f);
-          for (size_t i = 0; i < 4; ++i) {
-            float v = 0;
-            for (size_t b = 0; b < 3; ++b)
-              for (size_t a = 0; a < 3; ++a) v += (wx[a] * wy[b]) * float(inside(8 * int(a), 8 * int(b))[i]);
-            if (std::fabs(v - float(inside(x, y)[i])) > float(LAYER_CURVE)) return false;
+          const auto wx = parabola(x);
+          int32_t at_x[3];
+          for (int b = 0; b < 3; ++b) at_x[b] = (wx[0] * of[b][0] + wx[1] * of[b][1] + wx[2] * of[b][2] + 4) >> 3;
+          for (int y = -B; y < T + B; ++y) {
+            const auto wy = parabola(y);
+            const int32_t v = wy[0] * at_x[0] + wy[1] * at_x[1] + wy[2] * at_x[2] - (int32_t(inside(x, y)[i] - least[i]) << 11);
+            if (std::abs(v) > LAYER_CURVE << 11) return false;
           }
         }
+      }
       return true;
     };
     const uint32_t kind = std::ranges::all_of(span, [](uint16_t s) { return s <= LAYER_NEAR; }) ? LAYER_ONE : smooth() ? LAYER_EIGHTH : LAYER_FULL;
     out[t] = kind | (least[3] == 0xffff ? LAYER_OPAQUE : 0) | uint32_t(out.size()) << 4;
     if (kind == LAYER_ONE) put(inside(8, 8));
     else if (kind == LAYER_EIGHTH) {
-      for (int k = 0; k < 9; ++k) put(inside(8 * (k % 3), 8 * (k / 3)));
+      for (const auto& n : nine) {
+        std::array<uint16_t, 4> c;
+        for (size_t i = 0; i < 4; ++i) c[i] = uint16_t(n[i] + least[i]);
+        put(c);
+      }
     } else {
       put(least), put(span);
       for (const auto& c : own) {
@@ -235,8 +260,8 @@ std::shared_ptr<const LayerView> StepLayers::of(const scene::Draw2& d) const {
 
 namespace {
 // What the frame shows of a content that `m` takes to pixels. No view: `m` is none that a layer is read through. Which part
-// of a node's layers each part is (Part::product) is not set.
-Seen seen_content(const std::shared_ptr<const scene::PictureContent>& content, const std::array<double, 6>& m, double rest, int width, int height,
+// of a node's layers each part is (Part::product) is not set. `fine`: layer_cells.
+Seen seen_content(const std::shared_ptr<const scene::PictureContent>& content, const std::array<double, 6>& m, double rest, bool fine, int width, int height,
                   const CpuResources& resources, const std::shared_ptr<LayerCells>& cells) {
   using namespace maps;
   const auto box = cells->box(*content, resources);
@@ -247,10 +272,10 @@ Seen seen_content(const std::shared_ptr<const scene::PictureContent>& content, c
   const bool even = std::fabs(scale - other) <= 1e-3 * scale;
   const double both = std::sqrt(scale * other);
   const std::array<double, 2> size{even ? both : scale, even ? both : other};
-  const std::array<float, 2> k{layer_cells(rest, size[0] / rest), layer_cells(rest, size[1] / rest)};
-  const Affine2d to_cells = after({k[0], 0, 0, -double(k[1]), 0, 0}, *back);  // a pixel's place in cells
   // Turned: more than .003 of a cell at a pixel's corner.
   const bool turned = std::min(std::fabs(m[0]), std::fabs(m[1])) > 1e-3 * scale;
+  const std::array<float, 2> k{layer_cells(rest, size[0] / rest, fine), layer_cells(rest, size[1] / rest, fine)};
+  const Affine2d to_cells = after({k[0], 0, 0, -double(k[1]), 0, 0}, *back);  // a pixel's place in cells
   const Box seen = mapped(to_cells, {0, 0, double(width), double(height)});
   constexpr double kPart = LAYER_TILE * LAYER_PART;
   // The parts that a pixel's middle can lie in and that show anything.
@@ -285,7 +310,9 @@ Seen seen_content(const std::shared_ptr<const scene::PictureContent>& content, c
     auto& w = view->place;
     const auto put = [&](size_t at, double v) { w[at] = std::bit_cast<uint32_t>(float(std::fabs(v) < 0x1p-60 ? 0 : v)); };
     const Affine2d& t = to_cells;
-    const std::array<double, 2> r{std::max(2., double(k[0]) / size[0]), std::max(2., double(k[1]) / size[1])};
+    const double least = fine ? 2 : std::numbers::sqrt2;  // the ladder's slack is less
+    const std::array<double, 2> across_{double(k[0]) / size[0], double(k[1]) / size[1]};
+    const std::array<double, 2> r{std::max(least, across_[0]), std::max(least, across_[1])};
     for (size_t i = 0; i < 2; ++i) {
       put(LAYER_TURN + i, t[i]), put(LAYER_TURN + 2 + i, t[i + 2]);
       put(LAYER_FROM + i, .5 * (t[i] + t[i + 2]) + t[i + 4] - double(range[i]) * kPart);
@@ -354,6 +381,7 @@ void open_windows(std::vector<std::vector<Seen>>& all, std::vector<std::pair<Lay
 // Of a step's draws those that are read, by draw.
 std::vector<Seen> seen_layers(const scene::FrameDescription& frame, size_t step, int width, int height, const CpuResources& resources,
                               const std::shared_ptr<LayerCells>& cells, std::span<const ir::Hash> drawn, float unit) {
+  const bool fine = unit > 0 || fine_frame(width, height);  // a layer's own picture may be of any size, in any frame
   using namespace maps;
   std::vector<Seen> out;
   const scene::OverlayStep& s = *frame.overlay.at(step);
@@ -367,7 +395,7 @@ std::vector<Seen> seen_layers(const scene::FrameDescription& frame, size_t step,
     const auto& content = use.soft->content;
     if (std::ranges::find(drawn, content->hash) != drawn.end()) continue;
     const Affine2d m = after(to_pixels(*d, s.header, unit, width, height), use.place);  // the content's space, y up, to pixels
-    if (cells->box(*content, resources)) out[i] = seen_content(content, m, double(use.kept) * double(unit), width, height, resources, cells);
+    if (cells->box(*content, resources)) out[i] = seen_content(content, m, double(use.kept) * double(unit), fine, width, height, resources, cells);
   }
   return out;
 }
@@ -384,9 +412,9 @@ void read_by(StepLayers& node, const scene::Draw2& d, Seen& seen) {
   number_parts(node.names, seen);
   node.views.push_back({&d, seen.view});
 }
-std::shared_ptr<const LayerView> StepLayers::lay(const std::shared_ptr<const scene::PictureContent>& content, const std::array<double, 6>& m, double rest,
+std::shared_ptr<const LayerView> StepLayers::lay(const std::shared_ptr<const scene::PictureContent>& content, const std::array<double, 6>& m, double rest, bool fine,
                                                  int width, int height, const CpuResources& resources, const std::shared_ptr<LayerCells>& cells) {
-  Seen seen = seen_content(content, m, rest, width, height, resources, cells);
+  Seen seen = seen_content(content, m, rest, fine, width, height, resources, cells);
   if (seen.view) number_parts(names, seen);
   return seen.view;
 }
@@ -411,7 +439,7 @@ std::shared_ptr<const FrameLayers> frame_layers(const scene::FrameDescription& f
       for (size_t i = 0; i < seen.size(); ++i)
         if (const scene::Draw2& d = *step->draws[i]; !seen[i].names.empty())
           if (std::ranges::none_of(out->contents, [&](const auto& have) { return have->hash == d.picture->soft->content->hash; })) out->contents.push_back(d.picture->soft->content);
-      cut_step(step, seen, cut, of, *drawn, out->read);
+      cut_step(step, seen, cut && !step->above, of, *drawn, out->read);
     } else {
       drawn->overlay.push_back(step), out->read.emplace_back();
     }

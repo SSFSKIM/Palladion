@@ -434,6 +434,9 @@ TEST(CoverageNode, AStepWithKeptLayersIsLaidOfItsRuns) {
     const auto in = graph::instantiate(f.ic);
     EXPECT_TRUE(in.instance) << in.error;
     if (!in.instance) return Found{};
+    // What one part's pack pass asks for sizes that part and no other.
+    for (const graph::CapacityId& c : in.instance->capacities)
+      if (c.kind == kLayerKind) EXPECT_FALSE(c.node.is_zero()) << c.role;
     const auto r = record_unit(f, *in.instance, 0);
     EXPECT_TRUE(r.error.empty()) << r.error;
     if (r.frame) r.frame->release();
@@ -659,7 +662,7 @@ TEST(CoverageNode, EveryLoopHasAPrice) {
     EXPECT_GT(r.compose.fixed.value(), 0u);
     EXPECT_GT(r.compose.unit.value(), 0u);
     EXPECT_EQ(r.compose.provenance, graph::Cost::Provenance::Provisional);
-    EXPECT_EQ(r.compose.dispatches, 9u);
+    EXPECT_EQ(r.compose.dispatches, kComposeDispatches);
     EXPECT_GT(r.ids.value(), 0u);
   }
   EXPECT_EQ(cost_rows().size(), std::size(kClasses));

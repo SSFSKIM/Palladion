@@ -2,14 +2,41 @@
 #pragma once
 #include <cstdint>
 #include <functional>
+#include <map>
 #include <memory>
+#include <mutex>
 #include <optional>
 #include <vector>
 
+#include "palladion/eval/tables.h"
 #include "palladion/scene/description.h"
 #include "program.h"
 
 namespace palladion::scene::detail {
+
+/// A SampledField node that shaders read.
+struct FieldPrep {
+  std::uint32_t node = 0;
+  std::shared_ptr<const eval::RowTable> rows;
+  std::vector<std::uint32_t> axes;  // the words of its axes: the counts, the first places, the steps
+  std::uint32_t past = 0;           // the form's bits of them
+  std::uint32_t flow = 0xFFFFFFFFu;
+  struct Column {
+    schema::ColumnKind kind;
+    std::uint8_t width;
+    std::uint32_t rate;
+  };
+  std::vector<Column> columns;
+  FieldSample shape;                // of each sample, but for where it lies
+  std::vector<Hash> resources;      // the package's, by their index
+  /// Those that frames asked for already, by column and sample.
+  struct Kept {
+    std::mutex lock;
+    std::map<std::pair<std::uint32_t, std::uint32_t>, std::shared_ptr<const FieldSample>> samples;
+  };
+  std::unique_ptr<Kept> kept = std::make_unique<Kept>();
+  std::shared_ptr<const FieldSample> sample(std::uint32_t column, std::uint32_t k) const;
+};
 
 struct ShaderPrep {
   std::uint32_t node = 0;
@@ -25,15 +52,26 @@ struct ShaderPrep {
   };
   std::vector<Value> values;
   std::vector<std::int32_t> made;  // per texture, the place in ShaderPlan::shaders of what makes it, or -1
+  /// Its fields that are numbers on a grid.
+  struct Grid {
+    std::shared_ptr<const FieldPrep> field;
+    std::uint32_t column = 0;
+    std::uint32_t first = 0;  // of its textures
+  };
+  std::vector<Grid> grids;
+  /// Its textures that are footage: each one's place among them, and the Footage node.
+  std::vector<std::pair<std::uint32_t, std::uint32_t>> footage;
 };
 
 struct ShaderPlan {
+  std::span<const eval::NodePrep> nodes;
   std::vector<ShaderPrep> shaders;     // each after those whose textures it reads
   std::vector<std::uint32_t> effects;  // the scene's, by their places there
+  std::map<std::uint32_t, std::uint32_t> lamps;  // Lamp::named of the Light nodes that they name
   std::int64_t place(std::uint32_t node) const;  // of a Shader node, there; or -1
 };
 
-/// Nothing, with the diagnostics, where the build has not compiled one of them.
+/// Nothing, with the diagnostics, where the build has not compiled one of them. It keeps `e`'s nodes in view: `e` outlives it.
 std::optional<ShaderPlan> shader_plan(const EvalImpl& e, ir::Diagnostics& diagnostics);
 
 /// A component of a node's property at the instant asked about.

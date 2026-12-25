@@ -66,14 +66,19 @@ void pack(const Section& s, std::span<std::uint32_t> words, std::span<tier0::Pai
   if (!b.paints.empty()) std::memcpy(paints.data(), b.paints.data(), b.paints.size() * sizeof(tier0::Paint));
 }
 
+// A step of the overlay, and past the last, what is fixed over the frame's finish; null for none.
+static const scene::OverlayStep* step_at(const scene::FrameDescription& d, std::uint32_t k) {
+  return k < d.overlay.size() ? d.overlay[k].get() : d.finish ? d.finish->fixed.get() : nullptr;
+}
+
 std::shared_ptr<const FrameData> FrameData::make(const scene::FrameDescription& d, int wide_w) {
   if (wide_w != 8 && wide_w != 16 && wide_w != 32 && wide_w != 64)
     throw std::invalid_argument("overlay2d: a wide-tile width of 8, 16, 32 or 64");
   auto f = std::make_shared<FrameData>();
   f->wide_w_ = wide_w;
-  for (std::uint32_t k = 0; k < d.overlay.size(); ++k) {
-    if (!d.overlay[k]) continue;
-    const ir::Hash& h = d.overlay[k]->hash;
+  for (std::uint32_t k = 0; k <= d.overlay.size(); ++k) {
+    if (!step_at(d, k)) continue;
+    const ir::Hash& h = step_at(d, k)->hash;
     if (std::any_of(f->slots_.begin(), f->slots_.end(), [&](const auto& s) { return s->hash == h; })) continue;
     auto slot = std::make_unique<Slot>();
     slot->hash = h;
@@ -135,7 +140,7 @@ const Section* FrameData::build(const ir::Hash& h, const scene::Vec2& frame_size
   fill(*s, [&](Section& sec, PathCache& cache) {
     const scene::FrameDescription& d = *ctx.description;
     StepList list;
-    display_list(*d.overlay[s->step], s->step, frame_size, int(ctx.settings.output_width),
+    display_list(*step_at(d, s->step), s->step, frame_size, int(ctx.settings.output_width),
                  int(ctx.settings.output_height), ctx.resources, cache, tier0::kFlattenTolerance, list);
     tier0::Config cfg;
     cfg.mode = mode_of(ctx.settings.tier0_mode);

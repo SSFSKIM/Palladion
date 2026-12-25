@@ -21,14 +21,34 @@ float4 seeColour(VSOut i, bool front, uint m) {
     const float3 c = sceneRadiance<kLightsDynamic>(d, i.world, i.nrm, front);
     return float4(select(c >= 0.0, min(c, 65024.0), float3(0.0)), d.base.a);
 }
+#ifdef VIEW_AIR
+#include "air.slang"
+AirHead* viewAir() { return (AirHead*)(gScene.step + 1); }
+AirSum airBefore(int2 p, DepthPlane dp) { return airSum(viewAir(), float2(p) + 0.5, airDistance(viewAir(), depthAt(dp, float2(p) + 0.5))); }
+#endif
 // Keeps it for them.
 void keepSeen(VSOut i, float4 seen, DepthPlane dp, uint m) {
     const int2 p = int2(i.pos.xy);
     const float z = depthAt(dp, float2(p) + 0.5);
+#ifdef VIEW_AIR
+    // Seen through the air before it; one that is lit, where that shows light as it is too, as two fragments (air.slang).
+    const AirSum before = airBefore(p, dp);
+    if (displayReferred(i.draw)) seen.rgb = airOnShown(viewAir(), before).over(seen.rgb);
+    else {
+        const AirFragment f = throughFragment(airOver(before), seen.rgb, seen.a);
+        seen = float4(f.colour, seen.a * f.share);
+        const uint other = packOpacity(f.opacity);
+        const float behind = z - abs(z) * 0x1p-20;
+        if (other != 0u) keepFragment(p, uint4(viewAir()->own << 16 | other | m, asuint(behind), packSlopes(behind, dp.slope), packLight(f.other)));
+    }
+#endif
     const uint opacity = packOpacity(seen.a);
     if (opacity != 0u) keepFragment(p, uint4(i.draw << 16 | opacity | m, asuint(z), packSlopes(z, dp.slope), packLight(seen.rgb)));
 }
+// The depth test, which leaves out what lies well behind (view.cpp's over_opaque), comes first: a shader that writes to memory
+// would otherwise run for every fragment.
 [shader("fragment")]
+[earlydepthstencil]
 void fsSee(VSOut i, bool front : SV_IsFrontFace, uint coverage : SV_Coverage) {
     const DepthPlane dp = depthPlane(i.clip, float2(gScene.step.size.xy));
     if (culled(i.faces, front)) return;
@@ -66,13 +86,18 @@ FilmOut fsFilm(VSOut i, bool front : SV_IsFrontFace, uint coverage : SV_Coverage
     const bool listed = false;
 #endif
     if (m == 0u) discard;
-    const float4 seen = seeColour(i, front, m);
+    float4 seen = seeColour(i, front, m);
     FilmOut o;
     o.light = float4(0.0), o.samples = 0u;
     if (listed || gScene.heads[cellCount(gScene.step.size.xy) + cellOf(uint2(p), gScene.step.size.x)].load() != 0u) {
         keepSeen(i, seen, dp, m);
         return o;
     }
+#ifdef VIEW_AIR
+    // A frame whose air shows light as it is has no films, which are all lit (prepare.cpp).
+    const Air a = airOver(airBefore(p, dp));
+    seen.rgb = a.left * seen.rgb + a.light;
+#endif
     o.light = float4(seen.rgb * seen.a, seen.a), o.samples = m;
     return o;
 }

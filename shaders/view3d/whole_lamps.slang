@@ -1,0 +1,32 @@
+// A Mac's surfaces under lamps that addLight (tier1_geometry.slang) does not know: a rectangle, a sun of a stated width. Each
+// lamp of such a view by its own function, as engine.lit3d has it, with all of its light arriving; what comes from all round
+// as sceneRadiance has it.
+#pragma once
+#include "light/lamps.slang"
+
+PER_PIXEL float3 wholeRadiance<let NL : int>(Look d, float3 world, float3 nIn, bool front) {
+    __target_switch {
+    case metal:
+        if (gScene.step.whole != 0u) {
+            float3 n = normalize(nIn);
+            if (front == (d.meta.y != 0u)) n = -n;
+            const float3 toEye = gScene.step.camPos.w > 0.5 ? normalize(gScene.step.camPos.xyz - world) : gScene.step.camBack.xyz;
+            const Scattering s = metalRough(d.base.rgb, d.params.x, d.emission.w, d.emission.rgb, world, n, toEye);
+            Lobe lobe = lobeOf(s);
+            if (gScene.step.lobes != 0u) {
+                const LobeTableAt table = { (uint4*)(uint64_t(gScene.draws) + uint64_t(gScene.step.lobes)) };
+                shapeLobe(lobe, s, table);
+            }
+            float3 light = s.emitted + evenLight(s, lobe, openLight(n) * (1.0 - d.params.z)).total();
+            Lamp* lamps = (Lamp*)(uint64_t(gScene.draws) + uint64_t(gScene.step.whole));
+            for (uint k = 0; k < gScene.step.band.y; ++k) {
+                const LampLight one = lampLight<1u << kLampDirectional | 1u << kLampSun | 1u << kLampRectangle>(s, lobe, lamps[k]);
+                if (one.cosine > 0.0) light += one.total();
+            }
+            return light;
+        }
+        return sceneRadiance<NL>(d, world, nIn, front);
+    default: return sceneRadiance<NL>(d, world, nIn, front);
+    }
+}
+#define sceneRadiance wholeRadiance

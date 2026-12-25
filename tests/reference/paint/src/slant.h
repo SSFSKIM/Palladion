@@ -36,6 +36,8 @@ class Slant {
  public:
   /// `width`, `height`: the frame's.
   Slant(std::shared_ptr<const area::Ready> picture, const Plane& plane, int width, int height, bool plus);
+  /// How large a drawing on the plane is on the frame at most, where it is in sight, over the shutter; 1 at least.
+  static double largest(const Plane& plane, int width, int height);
   bool moves() const { return moves_; }
   /// How many moments the shutter takes at first, for what moves fastest in the frame.
   int moments() const { return moves_ ? std::max(2, int(std::ceil(std::min(steps_, 4096.0)))) : 1; }

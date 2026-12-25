@@ -21,7 +21,7 @@ struct ImageHead {
     uint color;          // as uv: linear r, g, b and opacity at each corner, or 0
     uint value, stride;  // as uv: a number at each corner, this many words apart, that the surface's colour follows; or 0
     float scale, shift;  // which make its place in the colours of it
-    uint pad;
+    uint sky;            // whether the image is a sky's, which is read by the direction from the middle of what shows it
 };
 
 struct SurfaceLines {
@@ -38,23 +38,23 @@ bool wearsShader(Look d) { return (d.meta.x & (kImageKinds << 2 | kFlagMore)) ==
 // Every module that shades is made twice (bind.py, with_images; cpp's images_step.h), and the one without VIEW_IMAGES is for
 // what has none: asking each surface made frames without an image 7 to 10 % slower on an L4.
 #ifdef VIEW_IMAGES  // `flags`: a look's meta.x, or a chunk's
-bool hasImages(uint flags) { return (flags & (kImageKinds << 2 | kFlagMore)) != 0u; }  // or what else the entries say
-bool leansBy(uint flags) { return (flags >> 2 & 1u << uint(ImageKind.Normal)) != 0u; }
-bool isCut(uint flags) { return (flags >> 2 & kCutKind) != 0u; }
+PER_PIXEL bool hasImages(uint flags) { return (flags & (kImageKinds << 2 | kFlagMore)) != 0u; }  // or what else the entries say
+PER_PIXEL bool leansBy(uint flags) { return (flags >> 2 & 1u << uint(ImageKind.Normal)) != 0u; }
+PER_PIXEL bool isCut(uint flags) { return (flags >> 2 & kCutKind) != 0u; }
 #else
-bool hasImages(uint flags) { return false; }
-bool leansBy(uint flags) { return false; }
-bool isCut(uint flags) { return false; }
+PER_PIXEL bool hasImages(uint flags) { return false; }
+PER_PIXEL bool leansBy(uint flags) { return false; }
+PER_PIXEL bool isCut(uint flags) { return false; }
 #endif
 
-float2 cornerUv(ImageHead h, uint* vertices, uint i, uint set) {
+PER_PIXEL float2 cornerUv(ImageHead h, uint* vertices, uint i, uint set) {
     if (h.across != 0u) return float2(i % h.across, i / h.across) / float2(h.across - 1u, h.down - 1u);
     uint* at = vertices + h.uv[set] + 2u * i;
     return float2(asfloat(at[0]), asfloat(at[1]));
 }
-float4 cornerColour(uint* colours, uint i) { return float4(words3(colours + 4u * i), asfloat(colours[4u * i + 3u])); }
+PER_PIXEL float4 cornerColour(uint* colours, uint i) { return float4(words3(colours + 4u * i), asfloat(colours[4u * i + 3u])); }
 // The way in which u grows, and the side on which v does.
-float4 cornerTangent(ImageHead h, uint* vertices, uint i) {
+PER_PIXEL float4 cornerTangent(ImageHead h, uint* vertices, uint i) {
     if (h.across != 0u) {  // from the samples on both sides
         const uint x = i % h.across;
         const uint a = x > 0u ? i - 1u : i, b = x + 1u < h.across ? i + 1u : i;
@@ -71,7 +71,7 @@ float4 cornerTangent(ImageHead h, uint* vertices, uint i) {
 
 // The corners' shares w = n / s of a place in a picture of `size`, and what they change by from this pixel to the next: n and
 // s are linear in the place.
-float3 sharesAt(Corners t, float2 place, float2 size, out float3 wx, out float3 wy) {
+PER_PIXEL float3 sharesAt(Corners t, float2 place, float2 size, out float3 wx, out float3 wy) {
     const float3 to = float3(place / size * float2(2.0, -2.0) + float2(-1.0, 1.0), 1.0);
     const float3 n = float3(dot(t.bc, to), dot(t.ca, to), dot(t.ab, to));
     const float s = 1.0 / (n.x + n.y + n.z);
@@ -81,14 +81,14 @@ float3 sharesAt(Corners t, float2 place, float2 size, out float3 wx, out float3 
     return w;
 }
 // Past a few images a pixel the smallest copy is read whatever the number.
-float2 imageBy(SurfaceImage m, float2 by) { return clamp(float2(dot(m.u.xy, by), dot(m.v.xy, by)), -8.0, 8.0); }
+PER_PIXEL float2 imageBy(SurfaceImage m, float2 by) { return clamp(float2(dot(m.u.xy, by), dot(m.v.xy, by)), -8.0, 8.0); }
 
 // Which of a pixel's four samples see the triangle, where an image cuts holes into its surface. Seen from near, a sample
 // sees it where the image's alpha is over the threshold; where a sample covers many texels, the image also says how much of
 // them is no hole (pictures.h, Kind::Cut), and so large a share of the samples sees it. Of the sixteen
 // samples of a block of four pixels exactly that share, and which ones another draw, triangle and block has at random, so
 // that what lies behind shows through several layers by as much as it should.
-uint cutCover(Look d, DrawRec* draws, Corners t, uint2 pixel, float2 size, uint draw, uint triangle) {
+PER_PIXEL uint cutCover(Look d, DrawRec* draws, Corners t, uint2 pixel, float2 size, uint draw, uint triangle) {
     static const float2 kSamples[4] = {float2(0.375, 0.125), float2(0.875, 0.375), float2(0.125, 0.625), float2(0.625, 0.875)};
     SurfaceImage* entry = (SurfaceImage*)draws + (d.meta.x >> kFirstImageFrom);
     const ImageHead head = *(ImageHead*)entry;
@@ -120,15 +120,28 @@ uint cutCover(Look d, DrawRec* draws, Corners t, uint2 pixel, float2 size, uint 
 // How much of a square pixel lies on the lines at the whole numbers of `at`, which changes by `by` from this pixel to the
 // next ones: as a stroke's edge has it, by the way across the line. Where the lines come so close that their widths would
 // run together they fade, and are gone before they could beat with the pixels.
-float linesCover(float at, float2 by, float width) {
+PER_PIXEL float linesCover(float at, float2 by, float width) {
     const float apart = 1.0 / max(length(by), 1e-30), off = abs(at - round(at)) * apart, reach = 0.5 * width;
     const float covered = saturate(min(off + 0.5, reach) - max(off - 0.5, -reach));
     return covered * smoothstep(2.0, 6.0, apart / max(width, 1.0));
 }
 
+// A sky's picture (package.fbs, Light.picture) seen from the middle of it along `way`, which changes by wx and wy from this
+// pixel to the next: the middle column lies along +Y, a quarter of the picture further right +X, and the top row +Z. The way
+// has no seam and no poles, so what the place on the picture changes by is worked out from it.
+PER_PIXEL float3 skyAlong(SurfaceImage m, float3 way, float3 wx, float3 wy) {
+    static const float kTurn = 0.15915494309;  // 1 / 2 pi
+    const float flat2 = max(dot(way.xy, way.xy), 1e-20 * way.z * way.z + 1e-30), flat = sqrt(flat2), all2 = flat2 + way.z * way.z;
+    const float2 uv = float2(0.5 + atan2(way.x, way.y) * kTurn, atan2(flat, way.z) * (2.0 * kTurn));
+    const float2 about = float2(way.y, -way.x) * (kTurn / flat2), away = way.xy / flat;
+    const float2 dx = float2(dot(about, wx.xy), (dot(away, wx.xy) * way.z - flat * wx.z) * (2.0 * kTurn) / all2),
+                 dy = float2(dot(about, wy.xy), (dot(away, wy.xy) * way.z - flat * wy.z) * (2.0 * kTurn) / all2);
+    return nonuniform(m.image).SampleGrad(nonuniform(m.sampler), uv, clamp(dx, -0.5, 0.5), clamp(dy, -0.5, 0.5)).rgb;
+}
+
 // `d` gets what its images say at `p`, in pixels of a picture of `size`; params.z the share of the light from all
 // sides that does not arrive. True where an image leans the surface: `normal` is then its normal in the scene.
-bool wearImages(inout Look d, Placed place, DrawRec* draws, Corners t, float2 p, float2 size, out float3 normal) {
+PER_PIXEL bool wearImages(inout Look d, Placed place, DrawRec* draws, Corners t, float2 p, float2 size, out float3 normal) {
     float3 wx, wy, w = sharesAt(t, p, size, wx, wy);
     const float3 past = w;
     w = max(w, 0.0);  // a pixel's centre may lie outside of what it sees
@@ -137,6 +150,11 @@ bool wearImages(inout Look d, Placed place, DrawRec* draws, Corners t, float2 p,
 
     SurfaceImage* entry = (SurfaceImage*)draws + (d.meta.x >> kFirstImageFrom);
     const ImageHead head = *(ImageHead*)entry;
+    if (head.sky != 0u) {  // past its edge a face of the box goes on to where the next one's points lie the same way
+        const SurfaceImage m = entry[1];
+        d.base.rgb = d.emission.rgb * skyAlong(m, t.point(past), t.point(wx), t.point(wy));
+        return false;
+    }
     if (head.value != 0u) {
         const float3 n = float3(asfloat(t.vertices[head.value + head.stride * t.at.x]), asfloat(t.vertices[head.value + head.stride * t.at.y]),
                                 asfloat(t.vertices[head.value + head.stride * t.at.z]));
