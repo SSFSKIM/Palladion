@@ -18,6 +18,7 @@ from palladion.theme import constants as C
 
 from . import gltf
 from .coloring import say_all_closed
+from .depth import Deep
 from .motion import ModelMotion
 from .solids import _Closed
 
@@ -139,7 +140,7 @@ class ModelSurface(_Named, _Closed):
     _hidden = False  # in the file, by itself or by what it hangs from
 
 
-class ModelPart(_Named, Owner):
+class ModelPart(Deep, _Named, Owner):
     """Several parts and surfaces of a model that move as one."""
 
     def _has_own_points(self) -> bool:
@@ -253,6 +254,7 @@ class Model(ModelPart):
             _refuse("MODEL_INVALID", f"Model({name!r}): it holds nothing that is drawn.")
         self._name, self._motions = Path(name).stem, _Motions(found.motions, found.motion)
         self._sized(name, width=width, depth=depth, height=height)
+        self._at_rest()
         if found.left:
             from palladion.ir.diagnostics import warn_at
 
@@ -307,6 +309,21 @@ class Model(ModelPart):
             return self._motions.read(i, without)
         except gltf.GltfError as e:
             _refuse("MODEL_INVALID", f"{self._name!r}, animation {name!r}: {e}.")
+
+    def _at_rest(self) -> None:
+        """Tells each surface where it stands in the model as it was brought in."""
+        from palladion.mobject.frame import linear_of
+
+        def below(m, to: np.ndarray) -> None:
+            own = np.eye(4)
+            own[:3, :3], own[:3, 3] = linear_of(m.node).astype(float), [float(c) for c in m.node.base("translation")]
+            to = to @ own
+            if isinstance(m, ModelSurface):
+                m._rest = to
+            for part in m._submobjects:
+                below(part, to)
+
+        below(self, np.eye(4))
 
     def _sized(self, name: str, **sizes) -> None:
         given = {k: v for k, v in sizes.items() if v is not None}

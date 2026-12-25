@@ -19,7 +19,7 @@ if(NOT PALLADION_SANITIZE AND NOT CMAKE_CXX_FLAGS MATCHES "-fsanitize")
   Python3_add_library(palladion_wire MODULE WITH_SOABI src/module.cpp "${_gen}/fields.inc")
   target_include_directories(palladion_wire PRIVATE "${_gen}")
   target_compile_options(palladion_wire PRIVATE -Wall -Wextra)
-  target_link_libraries(palladion_wire PRIVATE pld_pywire)
+  target_link_libraries(palladion_wire PRIVATE pld_pywire pld_eval_depth)
   set_target_properties(palladion_wire PROPERTIES
     OUTPUT_NAME _palladion_wire LIBRARY_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/python")
 endif()

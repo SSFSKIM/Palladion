@@ -2,6 +2,11 @@
 # derivative, interval, f32 bound), the plot-break helper, and what the build stages
 # run: binding-time validation, Flicks and the frame grid, the timing solve, track
 # resolution and stateful bakes (FD3, FD4, FD6, FD11); scene evaluation and FrameSnapshot (K1.d).
+# How deep a place lies in a body of triangles: geometry alone, which the SDK's compiled part has too (cpp/pywire).
+pld_library(pld_eval_depth SOURCES src/depth.cpp)
+find_package(Threads REQUIRED)
+target_link_libraries(pld_eval_depth PUBLIC Threads::Threads)
+pld_test(pld_eval_depth_test SOURCES tests/depth_test.cpp DEPS pld_eval_depth)
 pld_library(pld_eval
   SOURCES src/expr_ops.cpp src/expr_graph.cpp src/expr_program.cpp src/expr_line.cpp src/expr_jets.cpp
           src/formula_lanes.cpp src/formula_program.cpp src/formulas.cpp src/plot.cpp src/validate.cpp

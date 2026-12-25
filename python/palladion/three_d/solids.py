@@ -26,7 +26,7 @@ from palladion.mobject.values import as_point, fold, is_expr, point
 from palladion.theme import constants as C
 from palladion.theme.colors import BLUE, WHITE
 
-from . import shapes
+from . import depth, shapes
 from .coloring import SurfaceHandle, surface_look
 from .shapes import Shape
 
@@ -100,6 +100,7 @@ class Solid(_Closed):
     (`cut_by`), the same as outside unless given."""
 
     _closes = (False, False)
+    _deep = None  # how deep a place lies in it, for one that a formula says it of (`depth.py`)
 
     def __init__(self, shape, *, place=(0., 0., 0.), turn=(0., 0., 0., 1.), size=(1., 1., 1.), color=None, default=BLUE,
                  opacity=None, metalness=0.0, roughness=0.5, normal=None, occlusion=None, material=None,
@@ -115,6 +116,7 @@ class Solid(_Closed):
         node.translation, node.rotation, node.scale = tuple(place), tuple(turn), tuple(size)
         super().__init__(node)
         self._closes = shape.closes
+        self._made = tuple(place), tuple(turn), tuple(size)
         self._first_effects(None, glow)
         if inside is not None:
             self.inside = inside
@@ -129,6 +131,9 @@ class Sphere(Solid):
         r = _size(radius, type(self).__name__, "radius")
         super().__init__(shapes.sphere(_even(_sides(resolution, r, type(self).__name__))),
                          place=as_point(center, "center"), size=(r, r, r), **kwargs)
+
+    def _deep(self, x, y, z):
+        return depth.ball(x, y, z, self._made[2][0])
 
 
 def _even(n: int) -> int:
@@ -161,6 +166,11 @@ class Box(Solid):
             _refuse(f"{what}(bevel={bevel!r}): at most half its shortest side, {min(size) / 2:g}")
         super().__init__(shapes.rounded_box(*size, r, max(2, math.ceil(shapes.sides_for(r) / 4))), **kwargs)
         self._HULL = Hull(half=tuple(float(v) / 2 - r for v in size), ball=r)
+        self._sides = tuple(map(float, size)), float(r)
+
+    def _deep(self, x, y, z):
+        size, bevel = getattr(self, "_sides", (self._made[2], 0.0))
+        return depth.box(x, y, z, [v / 2 for v in size], bevel)
 
 
 class Cube(Box):
@@ -189,6 +199,10 @@ class Cylinder(Solid):
         super().__init__(shapes.cylinder(_sides(resolution, r, what)), turn=_direction(direction, what), size=(r, r, h),
                          **kwargs)
 
+    def _deep(self, x, y, z):
+        r, _, h = self._made[2]
+        return depth.cylinder(x, y, z, r, -h / 2, h / 2)
+
 
 class Cone(Solid):
     """`Cone(base_radius=1, height=1, direction=P.OUT)`, its tip towards `direction` and the middle of its height at the
@@ -204,6 +218,10 @@ class Cone(Solid):
         if not show_base:
             self.node.double_sided = True
 
+    def _deep(self, x, y, z):
+        r, _, h = self._made[2]
+        return depth.cone(x, y, z, r, -h / 2, h / 2)
+
 
 class Torus(Solid):
     """`Torus(major_radius=3, minor_radius=1)`: a ring round z, its tube `minor_radius` thick from the tube's middle."""
@@ -217,6 +235,10 @@ class Torus(Solid):
         m = _sides(resolution[1] if isinstance(resolution, (tuple, list)) else None, r, what)
         super().__init__(shapes.torus(n, m, r / R), size=(R, R, R), **kwargs)
         self._HULL = Hull(((0., 1., r / R),))
+        self._round = float(R), float(r)
+
+    def _deep(self, x, y, z):
+        return depth.ring(x, y, z, *self._round)
 
 
 def _between(start, end, what: str):
@@ -255,6 +277,10 @@ class _Rod(Solid):
         return [Change(self.node, "scale", lambda p, cur: tuple(mul(c, end(p)) if grows else c
                                                                   for c, grows in zip(cur, self._GROWS, strict=True)))]
 
+    def _deep(self, x, y, z):
+        r, _, h = self._made[2]
+        return depth.cylinder(x, y, z, r, 0.0, h)
+
 
 class _Tip(_Rod):
     """A cone that stands on its foot."""
@@ -262,9 +288,19 @@ class _Tip(_Rod):
     _HULL = Hull(((0., 1., 0.), (1., 0., 0.)))
     _GROWS = (True, True, True)
 
+    def _deep(self, x, y, z):
+        r, _, h = self._made[2]
+        return depth.cone(x, y, z, r, 0.0, h)
 
-class Solids(Owner):
+
+class Solids(depth.Deep, Owner):
     """An object made of several solids: a reveal draws them on one after another, itself nothing."""
+
+    def __init__(self, node, *parts, **kwargs):
+        super().__init__(node, *parts, **kwargs)
+        for m in parts:
+            if isinstance(m, Solid):
+                m._inner = True
 
     def _has_own_points(self) -> bool:
         return False

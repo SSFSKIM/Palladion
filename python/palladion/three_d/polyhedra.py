@@ -200,7 +200,7 @@ class Polyhedron(Solids):
                 if (b, a) not in edges:
                     edges[a, b] = None
         self.vertex_coords, self.faces_list = corners, faces
-        self.faces = Solids(Group(key="faces", type_name="Faces"), *(Face(corners[f], what, k, **look) for k, f in enumerate(faces)))
+        self.faces = self._solid = Solids(Group(key="faces", type_name="Faces"), *(Face(corners[f], what, k, **look) for k, f in enumerate(faces)))
         skin = Skin(turns=True)
         for f in self.faces.submobjects:
             f.node.skin = skin

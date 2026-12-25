@@ -19,6 +19,7 @@ from palladion.theme.colors import srgb_to_linear
 from palladion.theme.colors import color as _color
 from palladion.theme.palettes import DEFAULT_PALETTE, palette_stops
 
+from .depth import Deep
 from .images import ImagePaint, finish, lay, lean, shine, shone, uncover, worn
 from .materials import refuse_beside, wear_material, worn_material
 
@@ -78,9 +79,11 @@ class SpaceHandle(Mobject):
         _guard_edit(self)
 
 
-class SurfaceHandle(SpaceHandle):
+class SurfaceHandle(Deep, SpaceHandle):
     """A lit surface. `get_center`, `width`, `depth` and the rest answer from the points it is drawn by; one that
     changes shape answers through `.live`."""
+
+    _deep, _inner = None, False  # by a formula (`depth.py`), and whether its place is one in the object that it is a part of
 
     def _points(self) -> np.ndarray:
         """Its own points, n x 3, before its node's transform."""
