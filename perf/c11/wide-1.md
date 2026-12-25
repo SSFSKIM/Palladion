@@ -62,7 +62,25 @@ From their twelve [reports](wide/1), each with the message that they met or that
 Every row has somebody at work on it. **The order is what this round adds: focus, copies with one's own surface, haze and bending come first, each asked for by more than half of the authors.** All twelve got past what they lacked by writing their own renderer inside a shader, 56 to 563 lines of it: light, shadow, haze and reflections of their own. That is why
 the pictures are as rich as they are. It isn't cheap: the gravitational waves are one ray tracer in a shader and take 75 s.
 
-**Movement** is read by itself from strips of neighbouring frames; that judge isn't through.
+## Whether they move well
+
+A third agent saw two runs of eight neighbouring frames from each film, where its picture changes most, and said whether it would let the shot out like that. **It would in six of twelve.** What it praises is mostly the movement itself: the camera, the timing and the smear are even. What it objects to is mostly fine detail that is another one in the next frame ([all its words](wide/1/movement.json)):
+
+| What | Films | Whose |
+|---|---|---|
+| **Fine things that break into dots and teeth, others in every frame:** wires of a fence, stalks, gold rims, window bars; the lit windows of a far city are an author's shader | **5**: animals, life, mathematics, history, buildings | the engine: incremental-animation (`c12/narrow-things-52`), edges by area (`c12/edge-areas`) |
+| **One thing passes through another:** a rope through the bear's paw, fur through the scarf, the paper through itself for one frame | 3: animals, drawn and strange, mathematics | the guide; it's the authors' geometry, as the scripts say |
+| **What an author's own renderer draws unevenly:** the light round a black hole tears, a groove in sand boils, the strings' own blur has blotches | 3: earth and weather, letters, music | depth of field in 3D ends the third; the guide |
+
+**The first row is a fault of the picture that a finished video has by default.** The same frames drawn in three ways, a part of 240 by 180 pixels:
+
+![Rows: the fence, the stalks, the rims. Columns: as a finished 1080p video draws them; with eight plain steps of the shutter; at 4K, brought down](wide/1/thin.jpg)
+
+- *The fence* loses bars and gets dark streaks and bright flecks in a finished video, and has none of them with eight plain steps. So the shutter's own form, which draws two views and looks the moments between them up, picks a wrong bar there. 4K has fewer flecks, but has them.
+- *The stalks and the rims* are ladders either way: four samples a pixel are too few for what is thinner than a pixel. At 4K they nearly go away, and so do the window bars, of which 1080p lacks the ones across.
+
+These frames are drawn again with each landing: `animals_and_people` 279, `life_and_the_body` 163, `mathematics_in_space` 244, `history` 184.
+
 
 ## What to know about the round
 

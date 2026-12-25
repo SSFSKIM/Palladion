@@ -1,0 +1,117 @@
+[
+ {
+  "shot": "animals_and_people",
+  "ship": false,
+  "first": "Strip 1, frames 1 to 8: the bear passes through the net. At the paw on the left (about x 545, y 150 of the 960x540 frame) the paw covers the horizontal rope in frames 1 to 4, and in frames 5 to 8 the same rope lies over the paw, without the paw having let go or moved round it.",
+  "others": [
+   "Strip 1, frames 1 to 8: the vertical rope at the bear's other arm (about x 632, y 227) disappears behind the paw and comes out in front of the forearm, so it cuts into the arm.",
+   "Strip 2, frames 5 to 7: the thin upright wires in the fence panels halfway along (about x 640 to 665, y 330 to 390) turn into slanted false bars in frame 6 and are upright again in frame 7, so the fence shimmers.",
+   "Strip 2, frames 2 and 3: a row of small light dots stands on the water just below the whale (about x 410, y 450) and is gone in frame 4."
+  ],
+  "good": "The camera's shake eases out in one curve, and the spray is streaks while it is fast and points once it slows; the net and the bear drift past at an even pace."
+ },
+ {
+  "shot": "astronomy",
+  "ship": true,
+  "first": "",
+  "others": [
+   "Strip 2, frames 1 to 8: head, hands and camera do not measurably move and only the Earth and a little hair do; eight frames cannot show whether she is alive in the hold or frozen."
+  ],
+  "good": "The camera and both hands sink together by an even two pixels or so a frame, the Earth slips behind the Moon's edge smoothly, and the craters do not crawl."
+ },
+ {
+  "shot": "buildings_and_cities",
+  "ship": true,
+  "first": "Small: the lit windows of the far city twinkle from frame to frame, in strip 1 low on the left (about x 200 to 370, y 430 to 485) and in strip 2 on the skyline at the right, in all eight frames; single dots get brighter and dimmer while the city hardly moves.",
+  "others": [
+   "Strip 2, frames 1 to 8: the loose panels only drift outward by about two pixels a frame and I see none of them turn; eight frames are too few to say whether they hang too stiffly."
+  ],
+  "good": "The panels of the statue travel at steady speeds with a soft smear, and the near ones move more than the far ones, as they should."
+ },
+ {
+  "shot": "drawn_and_strange",
+  "ship": false,
+  "first": "Strip 1, frames 1 to 8: the green scarf's tail on the creature's back (about x 215 to 250, y 340 to 390) is broken through by the fur. A slot stands open in it in frames 1 to 5, in frames 6 and 7 it is in two pieces, and the edge of the hole is different in every frame.",
+  "others": [
+   "Strip 1, frames 5 to 8, upper right (about x 790, y 100): the stalks and hairs of the flying seeds are rows of separate copies, like a ladder, where there should be one smear.",
+   "Strip 1, frames 1 to 5: over the grass in front, seeds close to the camera are pale straight-edged bars, in another place in each frame, and read as flashes and not as something flying by.",
+   "Strip 2, frames 3 to 8: a brown patch of fur comes through the lower edge of the scarf behind the head (about x 370, y 280) and grows from frame to frame."
+  ],
+  "good": "The head comes round and the ears whip after it with a proper smear, and in strip 2 the push past the face is even and the features stay in place."
+ },
+ {
+  "shot": "earth_and_weather",
+  "ship": false,
+  "first": "Strip 2, frame 3 to frame 4: the inner bright ring of the black hole, whole in frame 3, is torn open in one frame. A gap of some 45 pixels stands at its upper left (from about x 437, y 230 to x 481, y 198), its ends are ragged like a torn brush stroke in frames 4 and 5, and the ring's lower half is almost gone in frame 4 and gone in frame 5.",
+  "others": [
+   "Strip 1, frames 1 to 3, upper left between the two discs (about x 230 to 430, y 100 to 230): the bent image of the grid is a sheaf of lines in frame 1, a faint combed pattern in frame 2 and gone in frame 3."
+  ],
+  "good": "In strip 1 the bent image of the second disc swings round the hole and unrolls along its edge in one continuous, smeared movement, and the glow in strip 2 rises evenly."
+ },
+ {
+  "shot": "food",
+  "ship": true,
+  "first": "Both strips, frames 5 to 8: the light on the whole frame falls to about half within three frames, from day to dusk. If it comes back as fast and repeats, the shot flashes; eight frames do not show the rate, so I would look at that before it goes out.",
+  "others": [
+   "Both strips, frames 1 to 3: the window bar's shadow on the table goes 80 to 110 pixels a frame (about x 310, 390, 500 in strip 1), so though each one is soft it is seen as separate bars and not as a sweep.",
+   "Both strips, frames 1 to 3: the highlight on the tomato at the left is small, then nearly or wholly gone, then full, so it blinks as the shadow passes."
+  ],
+  "good": "The fruit stands quite still while the shadows wrap round it with soft edges, and the colour ripens without a step."
+ },
+ {
+  "shot": "history",
+  "ship": true,
+  "first": "Small: strip 1, frames 1 to 8, the thin bars in the tower's lit windows (about x 745, y 200 to 270) break up and stand differently in every frame.",
+  "others": [
+   "Both strips: the rowers and their oars hardly move in eight frames; I cannot tell from these whether they row or stand still."
+  ],
+  "good": "The engraved lines travel with the clouds, walls and hull they belong to instead of crawling over them, and the lamp's light comes up evenly on the cloak and the water together."
+ },
+ {
+  "shot": "language_and_letters",
+  "ship": false,
+  "first": "Strip 1, frames 2 to 8: the edge of the groove in the sand boils. Dark holes, loose from the groove, open in its bright rim from one frame to the next: right of the top stroke (about x 469, y 104 and x 452, y 140) from frame 3 on, and under the right stroke (about x 613, y 342) in frame 3, which the groove has swallowed by frame 6.",
+  "others": [
+   "Strip 1, frames 4 to 8: round bites and loose blobs come and go along the upper edge of the right stroke (about x 628, y 305 in frame 4), where sand should slide or crumble.",
+   "Strip 1, frames 1 to 4: where the strokes cross at the upper left (about x 417, y 162) the slopes carry a herringbone of dark stripes that is squeezed and redrawn as the stroke turns, and it does not look like sand moving."
+  ],
+  "good": "The strokes swing towards the new letter at an even pace; in strip 2 the pull back over the stones is smooth, the signs stay fixed to their blocks and the far ones light up one after another."
+ },
+ {
+  "shot": "life_and_the_body",
+  "ship": true,
+  "first": "Small: strip 1, frames 1 to 4, the thin stalks to the right of the crest (about x 590 to 650, y 330 to 390) are broken into beads, and the beads sit elsewhere in every frame.",
+  "others": [
+   "Strip 1, frames 1 to 4: the white tips in the fur glitter singly from frame to frame."
+  ],
+  "good": "The travel is even in both strips and slows gently in the second, near things pass faster than far ones, and the floating specks are streaks along their own path."
+ },
+ {
+  "shot": "mathematics_in_space",
+  "ship": false,
+  "first": "Strip 2, frame 6, far left (about x 32 to 42, y 290 to 315): a blue piece of the cube behind shows through the face of the orange cube in front. It is not there in frame 5 or in frame 7, so it flashes for one frame.",
+  "others": [
+   "Strip 2, frame 1, left of the middle (about x 313 to 327, y 237 to 253): a faint bluish patch of the same kind lies on an orange face and is gone in frame 2.",
+   "Strip 2, frames 1 to 8, far left (x 0 to 160): the gold rims, seen almost edge on, are saw teeth and dots where they should be plain bands, and the teeth sit differently in every frame.",
+   "Strip 1, frame 8, right of the middle (about x 604, y 307 to 325): one short pale edge is sharp among cubes that are all smeared, and it is not there in frame 7."
+  ],
+  "good": "The sheet of cubes folds over in one continuous sweep with a full smear and no steps, and its soft shadow on the floor goes with it."
+ },
+ {
+  "shot": "medicine",
+  "ship": true,
+  "first": "Small: strip 2, frames 1 to 4, the receptors blink as the pale front reaches them. The Y-shaped one in the middle (about x 510, y 230) is cream all over in frame 1, red but for one arm in frame 2 and red in frame 3, and in the group to its right (about x 640, y 330) other parts are cream in every frame; it reads as flicker more than as a band passing.",
+  "others": [],
+  "good": "The pale front runs over the surface without a step and the blue follows behind it; in strip 1 the ring widens evenly and climbs the receptor on the right."
+ },
+ {
+  "shot": "music",
+  "ship": false,
+  "first": "Strip 1, frames 5 to 8, upper left (about x 10 to 150, y 180 to 245): dark and light blotches stand in the out-of-focus strings, and they are arranged differently in every frame, so the strings shimmer where they should be a smooth soft band.",
+  "others": [
+   "Strip 2, frames 5 to 8: the same mottling lies on the soft strings at the left (about x 90 to 330, y 230 to 300) and changes from frame to frame.",
+   "Strip 1, frames 1 to 4, just before the dampers (about x 420 to 490, y 215 to 255): each lit band of soft strings turns into separate sharp strings at one hard line, and that line slides along with the dampers."
+  ],
+  "good": "The camera's glide is even, the dampers and the frame keep their shape, and the bars of light run along the strings without a jump."
+ }
+]
