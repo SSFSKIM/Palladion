@@ -326,7 +326,7 @@ TEST(LitGpu, WhatItsSurfacesHaveDrawnIsNotDrawnAgain) {
     const auto desc = describe(meshes, scene, ask.width, ask.height);
     std::vector<Pixel> want, got;
     ASSERT_NO_FATAL_FAILURE(read(desc, meshes, ask, want));
-    const bool lists = read.ran.contains("lit.surfaces");
+    const bool lists = read.ran.contains(lit_implementation(dev->deviceClass()));
     EXPECT_EQ(lists, scene.translucent || scene.glass || scene.pile);
     EXPECT_EQ(read.passes.count("opaque"), 1u + lists);
     ask.drawn = true;
@@ -371,11 +371,10 @@ TEST(LitGpu, APanelFarOffIsASun) {
 // lights whole and one that it doesn't light, at every sample, through whatever is seen there.
 TEST(LitGpu, ALampLightsOnlyWhatItIsFor) {
   PLD_GPU_OPEN(dev, tk::options());
-  if (dev->deviceClass() != gpu::DeviceClass::VulkanCore) GTEST_SKIP() << "registered for VulkanCore alone";
   const Meshes meshes;
   Reader read(*dev);
   for (const auto& [name, scene, ask] : kCases) {
-    if (scene.air) continue;
+    if (scene.air || (ask.margin && dev->deviceClass() != gpu::DeviceClass::VulkanCore)) continue;
     SCOPED_TRACE(name);
     const auto desc = describe(meshes, scene, ask.width, ask.height);
     const U things = desc->scene3->draw_count + U(desc->scene3->cards.size());
