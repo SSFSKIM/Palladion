@@ -147,7 +147,8 @@ void print_fragment(std::string& o, const Fragment& f, const std::string& indent
   for (std::size_t i = 0; i < f.passes.size(); ++i) {
     const PassTemplate& p = f.passes[i];
     o += indent + "pass " + std::to_string(i) + " " + p.name + " " + pass_kind_name(p.kind) + " flags " +
-         std::to_string(p.flags) + " per " + axis_name(p.repeat) + ":";
+         std::to_string(p.flags) + " per " + axis_name(p.repeat) +
+         (p.tile_width ? " tiles " + std::to_string(p.tile_width) + "x" + std::to_string(p.tile_height) : std::string()) + ":";
     for (const UseTemplate& u : p.uses) {
       o += " " + fmt_ref(u.slot) + ":" + access_name(u.access) + "@" + std::to_string(u.stages);
       if (u.parts == UseTemplate::kPerRepetition) o += "/part-per-rep";

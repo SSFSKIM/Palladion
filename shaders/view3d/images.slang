@@ -40,11 +40,11 @@ struct SurfaceLines {
     uint pad[3];
 };
 
-SurfaceImage* entriesOf(Look d, DrawRec* draws) { return (SurfaceImage*)draws + kImagesARecord * (d.meta.x >> kFirstImageFrom); }
+PER_PIXEL SurfaceImage* entriesOf(Look d, DrawRec* draws) { return (SurfaceImage*)draws + kImagesARecord * (d.meta.x >> kFirstImageFrom); }
 
 // What cuts holes into a draw: an image, cutters. The raster of triangles' numbers (ids.slang), which is made once, asks too.
-bool isHoled(uint flags) { return (flags >> 2 & kCutKind) != 0u; }
-bool isOpened(uint flags) { return (flags & kFlagOpened) != 0u; }
+PER_PIXEL bool isHoled(uint flags) { return (flags >> 2 & kCutKind) != 0u; }
+PER_PIXEL bool isOpened(uint flags) { return (flags & kFlagOpened) != 0u; }
 
 // Whether a package's shader gives its material, whose record engine.materials holds (prepare.h, kWearsShader): of a look
 // without images.
@@ -52,23 +52,23 @@ bool wearsShader(Look d) { return (d.meta.x & (kImageKinds << 2 | kFlagMore)) ==
 // Every module that shades is made twice (bind.py, with_images; cpp's images_step.h), and the one without VIEW_IMAGES is for
 // what has none: asking each surface made frames without an image 7 to 10 % slower on an L4.
 #ifdef VIEW_IMAGES  // `flags`: a look's meta.x, or a chunk's
-bool hasImages(uint flags) { return (flags & (kImageKinds << 2 | kFlagMore)) != 0u; }  // or what else the entries say
-bool leansBy(uint flags) { return (flags >> 2 & 1u << uint(ImageKind.Normal)) != 0u; }
-bool isCut(uint flags) { return isHoled(flags) || isOpened(flags); }  // not all its samples show
+PER_PIXEL bool hasImages(uint flags) { return (flags & (kImageKinds << 2 | kFlagMore)) != 0u; }  // or what else the entries say
+PER_PIXEL bool leansBy(uint flags) { return (flags >> 2 & 1u << uint(ImageKind.Normal)) != 0u; }
+PER_PIXEL bool isCut(uint flags) { return isHoled(flags) || isOpened(flags); }  // not all its samples show
 #else
-bool hasImages(uint flags) { return false; }
-bool leansBy(uint flags) { return false; }
-bool isCut(uint flags) { return false; }
+PER_PIXEL bool hasImages(uint flags) { return false; }
+PER_PIXEL bool leansBy(uint flags) { return false; }
+PER_PIXEL bool isCut(uint flags) { return false; }
 #endif
 
-float2 cornerUv(ImageHead h, uint* vertices, uint i, uint set) {
+PER_PIXEL float2 cornerUv(ImageHead h, uint* vertices, uint i, uint set) {
     if (h.across != 0u) return float2(i % h.across, i / h.across) / float2(h.across - 1u, h.down - 1u);
     uint* at = vertices + h.uv[set] + 2u * i;
     return float2(asfloat(at[0]), asfloat(at[1]));
 }
-float4 cornerColour(uint* colours, uint i) { return float4(words3(colours + 4u * i), asfloat(colours[4u * i + 3u])); }
+PER_PIXEL float4 cornerColour(uint* colours, uint i) { return float4(words3(colours + 4u * i), asfloat(colours[4u * i + 3u])); }
 // The way in which u grows, and the side on which v does.
-float4 cornerTangent(ImageHead h, uint* vertices, uint i) {
+PER_PIXEL float4 cornerTangent(ImageHead h, uint* vertices, uint i) {
     if (h.across != 0u) {  // from the samples on both sides
         const uint x = i % h.across;
         const uint a = x > 0u ? i - 1u : i, b = x + 1u < h.across ? i + 1u : i;
@@ -85,7 +85,7 @@ float4 cornerTangent(ImageHead h, uint* vertices, uint i) {
 
 // The corners' shares w = n / s of a place in a picture of `size`, and what they change by from this pixel to the next: n and
 // s are linear in the place.
-float3 sharesAt(Corners t, float2 place, float2 size, out float3 wx, out float3 wy) {
+PER_PIXEL float3 sharesAt(Corners t, float2 place, float2 size, out float3 wx, out float3 wy) {
     const float3 to = float3(place / size * float2(2.0, -2.0) + float2(-1.0, 1.0), 1.0);
     const float3 n = float3(dot(t.bc, to), dot(t.ca, to), dot(t.ab, to));
     const float s = 1.0 / (n.x + n.y + n.z);
@@ -95,7 +95,7 @@ float3 sharesAt(Corners t, float2 place, float2 size, out float3 wx, out float3 
     return w;
 }
 // Past a few images a pixel the smallest copy is read whatever the number.
-float2 imageBy(SurfaceImage m, float2 by) { return clamp(float2(dot(m.u.xy, by), dot(m.v.xy, by)), -8.0, 8.0); }
+PER_PIXEL float2 imageBy(SurfaceImage m, float2 by) { return clamp(float2(dot(m.u.xy, by), dot(m.v.xy, by)), -8.0, 8.0); }
 
 static const float2 kSamplePlaces[4] = {float2(0.375, 0.125), float2(0.875, 0.375), float2(0.125, 0.625), float2(0.625, 0.875)};
 
@@ -104,7 +104,7 @@ static const float2 kSamplePlaces[4] = {float2(0.375, 0.125), float2(0.875, 0.37
 // them is no hole (pictures.h, Kind::Cut), and so large a share of the samples sees it. Of the sixteen
 // samples of a block of four pixels exactly that share, and which ones another draw, triangle and block has at random, so
 // that what lies behind shows through several layers by as much as it should.
-uint cutCover(Look d, DrawRec* draws, Corners t, uint2 pixel, float2 size, uint draw, uint triangle) {
+PER_PIXEL uint cutCover(Look d, DrawRec* draws, Corners t, uint2 pixel, float2 size, uint draw, uint triangle) {
     SurfaceImage* entry = entriesOf(d, draws);
     const ImageHead head = *(ImageHead*)entry;
     const SurfaceImage m = entry[countbits(d.meta.x >> 2 & kImageKinds)];  // the last kind
@@ -133,7 +133,7 @@ uint cutCover(Look d, DrawRec* draws, Corners t, uint2 pixel, float2 size, uint 
 }
 
 // Which of a pixel's four samples see the triangle, of a draw that cutters take part of away.
-uint openCover(Look d, DrawRec* draws, Corners t, uint2 pixel, float2 size) {
+PER_PIXEL uint openCover(Look d, DrawRec* draws, Corners t, uint2 pixel, float2 size) {
     SurfaceImage* entry = entriesOf(d, draws);
     const ImageHead head = *(ImageHead*)entry;
     entry = entry + 1u + countbits(d.meta.x >> 2 & kImageKinds) + (head.lines != 0u ? 1u : 0u);
@@ -155,7 +155,7 @@ uint openCover(Look d, DrawRec* draws, Corners t, uint2 pixel, float2 size) {
 // How much of a square pixel lies on the lines at the whole numbers of `at`, which changes by `by` from this pixel to the
 // next ones: as a stroke's edge has it, by the way across the line. Where the lines come so close that their widths would
 // run together they fade, and are gone before they could beat with the pixels.
-float linesCover(float at, float2 by, float width) {
+PER_PIXEL float linesCover(float at, float2 by, float width) {
     const float apart = 1.0 / max(length(by), 1e-30), off = abs(at - round(at)) * apart, reach = 0.5 * width;
     const float covered = saturate(min(off + 0.5, reach) - max(off - 0.5, -reach));
     return covered * smoothstep(2.0, 6.0, apart / max(width, 1.0));
@@ -163,7 +163,7 @@ float linesCover(float at, float2 by, float width) {
 
 // `d` gets what its images say at `p`, in pixels of a picture of `size`; params.z the share of the light from all
 // sides that does not arrive. True where an image leans the surface: `normal` is then its normal in the scene.
-bool wearImages(inout Look d, Placed place, DrawRec* draws, Corners t, float2 p, float2 size, out float3 normal) {
+PER_PIXEL bool wearImages(inout Look d, Placed place, DrawRec* draws, Corners t, float2 p, float2 size, out float3 normal) {
     float3 wx, wy, w = sharesAt(t, p, size, wx, wy);
     const float3 past = w;
     w = max(w, 0.0);  // a pixel's centre may lie outside of what it sees

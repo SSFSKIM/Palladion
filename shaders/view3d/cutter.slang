@@ -1,16 +1,19 @@
 // A cutter (package.fbs) as every kernel asks it whether it took a place of a body away. view3d/abi.h's CutterPlace.
 #pragma once
+#ifndef PER_PIXEL  // [ForceInline] where a call is a cost (tile_draw.slang)
+#define PER_PIXEL
+#endif
 struct CutterPlace {
     float4 rows[3];  // from the draw's own space to the cutter's
-    float3 into(float3 p) { return float3(dot(rows[0].xyz, p) + rows[0].w, dot(rows[1].xyz, p) + rows[1].w, dot(rows[2].xyz, p) + rows[2].w); }
-    float3 way(float3 v) { return float3(dot(rows[0].xyz, v), dot(rows[1].xyz, v), dot(rows[2].xyz, v)); }
+    PER_PIXEL float3 into(float3 p) { return float3(dot(rows[0].xyz, p) + rows[0].w, dot(rows[1].xyz, p) + rows[1].w, dot(rows[2].xyz, p) + rows[2].w); }
+    PER_PIXEL float3 way(float3 v) { return float3(dot(rows[0].xyz, v), dot(rows[1].xyz, v), dot(rows[2].xyz, v)); }
     // What into() can be off by at places up to `far`, and as much again as the faces' own places (render/cuts, Grid).
-    float3 least(float3 far) { return 8e-6 * float3(dot(abs(rows[0]), float4(far, 1.0)), dot(abs(rows[1]), float4(far, 1.0)), dot(abs(rows[2]), float4(far, 1.0))); }
+    PER_PIXEL float3 least(float3 far) { return 8e-6 * float3(dot(abs(rows[0]), float4(far, 1.0)), dot(abs(rows[1]), float4(far, 1.0)), dot(abs(rows[2]), float4(far, 1.0))); }
 };
 
 // Whether a cutter takes a place: for rays, which have no corners to tell whether a skin in the cutter's own surface bounds
 // what is taken or what stays. They lose both: whatever goes in through a body's side without a skin meets the others.
-bool inCutter(uint shape, float3 q, float3 least) {
+PER_PIXEL bool inCutter(uint shape, float3 q, float3 least) {
     if (shape == 0u) return q.z > -least.z;
     if (any(abs(q) > 0.5 + least)) return false;
     const float r = 0.5 + max(max(least.x, least.y), least.z);
@@ -25,7 +28,7 @@ struct CutterTakes {
     float3 lo, hi;
     uint around;  // of its round side: 0 where the triangle doesn't go through it, else how many of the axes count
     float3 x, y;  // what a place in the cutter changes by from a pixel to the next
-    bool at(float3 q) {
+    PER_PIXEL bool at(float3 q) {
         if (any(q <= lo) || any(q >= hi)) return false;
         if (around == 0u) return true;
         const float3 way = around == 3u ? q : float3(q.xy, 0.0);
@@ -34,7 +37,7 @@ struct CutterTakes {
     }
 };
 // `x`, `y`: likewise, of a place in the draw's own space.
-CutterTakes cutterTakes(uint shape, CutterPlace to, float3 pa, float3 pb, float3 pc, float3 x, float3 y) {
+PER_PIXEL CutterTakes cutterTakes(uint shape, CutterPlace to, float3 pa, float3 pb, float3 pc, float3 x, float3 y) {
     static const float kFar = 1e30;
     CutterTakes t;
     t.x = to.way(x), t.y = to.way(y);

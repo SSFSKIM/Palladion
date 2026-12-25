@@ -800,7 +800,7 @@ TEST(Lint, ACutThatGoesThroughABodyIsMotion) {
       S::NodeKindUnion k;
       k.Set(S::CutterT{});
       const std::uint32_t cutter = p.add(std::move(k), 0, "HalfSpace");
-      p.pkg->composition->nodes[mesh]->cut_by = {cutter};
+      p.pkg->composition->nodes[mesh]->cut_by = {cutter}, p.pkg->composition->nodes[mesh]->kind.AsSurface()->body = true;
       p.base(mesh, P::CutColor, constant({1, 0, 0}));
       const std::uint32_t all = p.frames(10 * kSecond), rest = p.elastic(0);
       p.t().intervals[p.t().root]->children.push_back(p.seq({all, rest}));

@@ -5,6 +5,9 @@
 // Draws come in runs, each with its places and its looks wherever they lie, and draws are counted through all runs. A
 // chunk of triangles (shade.slang) says in which runs its two are.
 #pragma once
+#ifndef PER_PIXEL  // [ForceInline] where a call is a cost (tile_draw.slang)
+#define PER_PIXEL
+#endif
 struct Place {
     float turn[9];  // the matrix without the translation, column after column
     float high[3];  // the translation in the scene's world: the sum of these and of
@@ -26,17 +29,17 @@ struct Placed {
     float3 x, y, z, at;
     float side;     // -1 where the matrix mirrors
     bool mirrored;  // its front faces wind clockwise on the screen
-    float3 way(float3 v) { return x * v.x + y * v.y + z * v.z; }
-    float3 point(float3 p) { return x * p.x + y * p.y + z * p.z + at; }
+    PER_PIXEL float3 way(float3 v) { return x * v.x + y * v.y + z * v.z; }
+    PER_PIXEL float3 point(float3 p) { return x * p.x + y * p.y + z * p.z + at; }
     // By the inverse transpose of the matrix, but for its size; of one that lies in a plane, that plane's.
-    float3 normal(float3 n) {
+    PER_PIXEL float3 normal(float3 n) {
         const float3 most = max(max(abs(x), abs(y)), abs(z));
         const float by = 1.0 / max(max(max(most.x, most.y), most.z), 1e-30);
         const float3 a = x * by, b = y * by, c = z * by;
         return (cross(b, c) * n.x + cross(c, a) * n.y + cross(a, b) * n.z) * side;
     }
 };
-Placed placedAt(Place* place, StepUniforms* step) {
+PER_PIXEL Placed placedAt(Place* place, StepUniforms* step) {
     const Place p = *place;
     Placed o;
     o.x = float3(p.turn[0], p.turn[1], p.turn[2]);
@@ -51,16 +54,16 @@ Placed placedAt(Place* place, StepUniforms* step) {
     o.mirrored = (p.word & 1u) != step->mirrored;
     return o;
 }
-Placed placeOf(Run* runs, uint run, uint place, StepUniforms* step) {
+PER_PIXEL Placed placeOf(Run* runs, uint run, uint place, StepUniforms* step) {
     const Run r = runs[run >> kRunFrom];
     return placedAt(r.places + (place - r.first), step);
 }
 // `draw`: or the place, of a copy with a look of its own (shade.slang, lookIn).
-Look lookOf(Run* runs, uint run, uint draw, StepUniforms* step) {
+PER_PIXEL Look lookOf(Run* runs, uint run, uint draw, StepUniforms* step) {
     const Run r = runs[run >> kRunFrom];
     Look l = r.looks[draw - r.first];
     l.emission.rgb *= step->exposure;
     return l;
 }
 // Of a place seen from the step's origin.
-float4 clipAt(StepUniforms* step, float3 at) { return step->toClip[0] * at.x + step->toClip[1] * at.y + step->toClip[2] * at.z + step->toClip[3]; }
+PER_PIXEL float4 clipAt(StepUniforms* step, float3 at) { return step->toClip[0] * at.x + step->toClip[1] * at.y + step->toClip[2] * at.z + step->toClip[3]; }

@@ -34,6 +34,9 @@ using eval::EvalStep;
 using eval::EvaluatedNode;
 using eval::EvaluatedScene;
 using eval::PropertySet;
+using eval::holds_over;
+using eval::TimeChange;
+using eval::TimeChanges;
 /// The scene the steps and the writer read: a whole EvaluatedScene (the resident one), or a
 /// worker's, which owns only the nodes with a step that can vary over the resident scene's nodes
 /// (D6; entry 15's view, cpp/eval/src/scene_impl.h).
@@ -568,13 +571,14 @@ struct OpenedScene::Impl {
   detail::EvaluatedScene resident;
   std::int64_t resident_time = 0;
 
-  // Tier 1's nodes, each in node order: the Surfaces in their parts, the cards' roots (a node may be both), and lights.
+  // Tier 1's nodes, each in node order: the Surfaces in their parts, the cards' roots (a node may be both), lights, and Densities.
   detail::Parts3 parts3;
   std::vector<std::uint32_t> card_roots;
   std::shared_ptr<const std::vector<detail::StillTimes>> card_times;  // when what each shows changes, in its own space
   std::vector<std::uint32_t> lights;
   std::vector<std::uint32_t> cutters;
   std::vector<std::uint32_t> joints;  // the first of each body that several Surfaces bound, ascending
+  std::vector<std::uint32_t> densities;
   /// The scene's shaders (shaders.h); null in one without effects or shaders' materials.
   std::shared_ptr<const detail::ShaderPlan> shaders;
 

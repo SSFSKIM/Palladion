@@ -784,6 +784,18 @@ def test_copies_are_not_cut_and_may_lie_in_what_is(built) -> None:
     assert f.body("it") and f.cutters("it") and not f.cutters("many")
 
 
+def test_a_glow_stays_whole_and_light_in_the_air_is_refused(built) -> None:
+    sun = P.Sphere(glow=True).cut_by(P.HalfSpace(P.RIGHT))
+    late = P.Sphere().shift(3*P.UP).cut_by(P.HalfSpace(P.RIGHT))
+    late.set_glow()
+    f = built(sun, late)
+    assert sum(n["kind"]["type"] == "Density" for n in f.nodes) == 2
+    lamp, halo = P.Sphere(), P.Halo(radius=2)
+    with pytest.raises(DiagnosticError, match="light or mist in the air"):
+        P.Group(lamp, halo).cut_by(P.HalfSpace(P.RIGHT))
+    P.Group(lamp, halo).cut_by(P.HalfSpace(P.RIGHT), leave=halo)
+
+
 def test_what_a_shader_is_made_of_is_cut_too(scene) -> None:
     from palladion.shader.tests.test_materials import NOBODY, Worn, marble
 

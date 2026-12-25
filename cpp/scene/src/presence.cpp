@@ -467,7 +467,7 @@ void Varies::index_presence(const EvaluatedScene& resident, Parts3* parts) {
     const std::uint32_t n = step.node;
     const eval::NodePrep& p = e_.nodes[n];
     const bool screen = p.embedding == S::Embedding::Screen && p.card < 0 && p.kind != S::NodeKind::Surface &&
-                        p.kind != S::NodeKind::Light && p.kind != S::NodeKind::Camera && p.kind != S::NodeKind::Cutter &&
+                        p.kind != S::NodeKind::Light && p.kind != S::NodeKind::Camera && p.kind != S::NodeKind::Cutter && p.kind != S::NodeKind::Density &&
                         !eval::is_shader(p.kind) && !p.copies && !above[n] &&
                         std::int32_t(n) != e_.camera;
     if (!screen) {
@@ -571,7 +571,7 @@ void Varies::index_presence(const EvaluatedScene& resident, Parts3* parts) {
           for (std::uint32_t stop : use.stops)
             for (P q : eval::kStopProps) of(stop, q);
         });
-        for (std::uint32_t v : p.shader_values) at(prop_step[std::size_t(v) * K + std::size_t(P::ShaderElement)]);
+        for (std::uint32_t v : p.shader_values) at(prop_step[std::size_t(v) * K + std::size_t(eval::given_by(e_.nodes[v].kind))]);
         if (p.edge)
           p.edge->each_value([&](std::uint32_t node, std::span<const P> ids) {
             for (P q : ids) at(prop_step[std::size_t(node) * K + std::size_t(q)]);
