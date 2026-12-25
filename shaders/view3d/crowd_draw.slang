@@ -15,6 +15,7 @@ struct Push {
     DescriptorHandle<Texture2DMS<float, 4>> solids;
     DescriptorHandle<Texture2D<float2>> about;  // crowd_solids.slang's
     DescriptorHandle<Texture2D<float4>> low;    // what the coarse layer adds up to; in fsShut the target
+    DescriptorHandle<Texture2D<float>> parts;   // the depths of what stands in the crowd and lets it through; 0: nothing
 };
 [[vk::push_constant]] ConstantBuffer<Push> gPush;
 static const uint kWhole = 0xFFFFFFFFu;
@@ -22,10 +23,10 @@ static const uint kNearest = 1u;  // draw what has weight alone
 static const uint kCoarse = 2u;   // the coarse layer's copies
 static const uint kUnderLow = 4u;  // there are coarse copies
 static const uint kBoth = 8u;      // of the copies some are light and some are shown as they are
+static const uint kParted = 16u;   // Push::parts is there
 static const float kWeight = 0.5;     // the opacity from which on a copy parts what lies before it from what lies behind
 static const float kLeast = 4.0;      // and the least it has to be on the picture, px
 static const float kAcross = 0.577;
-static const float kClosed = 1.0 / 512;  // of what is behind, so little is as good as nothing
 
 CrowdFound* found() { return crowdFound(gPush.head); }
 CrowdWear* wears() { return crowdWears(gPush.head); }
@@ -200,22 +201,27 @@ float seen(float2 at, float distance, float when) {
 
 float2 pictureAt(float4 u, float4 v, float2 p) { return float2(dot(u.xy, p) + u.z, dot(v.xy, p) + v.z); }
 float2 pictureBy(float4 u, float4 v, float2 p) { return float2(dot(u.xy, p), dot(v.xy, p)); }
-// Its light times how much of the pixel it covers, and that; `touched`: how much of the pixel it stands on.
-float4 shown(Varying i, float2 at, bool hides, out float touched, out bool isShown) {
-    touched = 0, isShown = false;
+struct Shown {
+    float4 light;    // times how much of the pixel it covers, and that
+    float touched;   // how much of the pixel it stands on
+    bool asIs;       // it is shown as it is, and else light
+    bool under;      // it stands behind what parts the crowd
+};
+Shown shown(Varying i, float2 at, bool hides) {
+    Shown r = {};
     CrowdHead* head = gPush.head;
     CrowdWear* d = wears() + i.what.x;
-    if (!(i.q0.z > 0 && i.q1.z > 0)) return 0.0;
+    if (!(i.q0.z > 0 && i.q1.z > 0)) return r;
     const float z0 = 1 / i.q0.z, z1 = 1 / i.q1.z;
     const float when = float(i.what.y) + 0.5;
     const int known = hides ? seenAtOnce(at, min(z0, z1), max(z0, z1), head->poses < 2 ? 0 : when) : 1;
-    if (known == 0) return 0.0;
+    if (known == 0) return r;
     const float3 m = 0.5 * (i.q0 + i.q1), mx = ddx(m), my = ddy(m);
     const float2 uv = m.xy / m.z, x = (mx.xy - uv * mx.z) / m.z, y = (my.xy - uv * my.z) / m.z;
     const uint flags = d->flags;
     const float2 texel = 1.0 / max(float2(d->u.w, d->v.w), 1.0);
     const Part s = stretch(i.q0.xy * z0, i.q1.xy * z1, x, y, texel);
-    if (s.cover <= 0.0) return 0.0;
+    if (s.cover <= 0.0) return r;
     float4 c = 1.0;
     if ((flags & kCrowdPicture) != 0)
         c = nonuniform(d->picture).SampleGrad(nonuniform(d->read), pictureAt(d->u, d->v, s.at), pictureBy(d->u, d->v, s.along), pictureBy(d->u, d->v, s.across));
@@ -224,19 +230,27 @@ float4 shown(Varying i, float2 at, bool hides, out float touched, out bool isSho
         light += c.a * i.glow * nonuniform(d->glow).SampleGrad(nonuniform(d->readGlow), pictureAt(d->u2, d->v2, s.at), pictureBy(d->u2, d->v2, s.along), pictureBy(d->u2, d->v2, s.across)).rgb;
     // Of one that stands still, of how much of the pixel its light is all there is: where its opacity changes over the pixel, less.
     const float vary = ddx(c.a) * ddx(c.a) + ddy(c.a) * ddy(c.a);
-    touched = s.cover * c.a * c.a / max(c.a * c.a + vary / 12.0, 1e-12);
+    r.touched = s.cover * c.a * c.a / max(c.a * c.a + vary / 12.0, 1e-12);
     float4 o = float4(light, c.a) * (s.cover * i.by.w);
-    const float distance = lerp(z0, z1, s.when);
+    const float distance = lerp(z0, z1, s.when), exactly = head->poses < 2 ? 0 : float(i.what.y) + s.when;
     if (known < 0) {
-        const float n = seen(at, distance, head->poses < 2 ? 0 : float(i.what.y) + s.when);
-        o *= n, touched *= n;
+        const float n = seen(at, distance, exactly);
+        o *= n, r.touched *= n;
+    }
+    float parts = 0;
+    if ((gPush.flags & kParted) != 0) {
+        const float3 a = inTheMiddle(at, distance, exactly);
+        const float d = gPush.parts.Load(int3(hidingPixel(a.xy), 0));
+        r.under = rasterDepth(a.z) < d;
+        if (r.under) parts = crowdDistance(head, d);
     }
     if ((gPush.flags & kUnderLow) != 0 && o.a > 0) {
-        const float4 before = crowdLow(head, gPush.low, at, distance);
-        o.rgb = o.rgb * (1 - before.a) + before.rgb * o.a;
+        const float4 before = crowdLowBetween(head, gPush.low, at, parts, distance);
+        o.rgb = o.rgb * before.a + before.rgb * o.a;
     }
-    isShown = (flags & kFlagDisplay) != 0;
-    return min(o, 65504.0);
+    r.asIs = (flags & kFlagDisplay) != 0;
+    r.light = min(o, 65504.0);
+    return r;
 }
 // The pixel of its slice that a fragment is, px of the picture.
 float2 ownPlace(Varying i, bool coarse) {
@@ -245,37 +259,61 @@ float2 ownPlace(Varying i, bool coarse) {
     return (i.at.xy - float2(one * uint2(i.what.y % beside.x, i.what.y / beside.x))) * (coarse ? float(head->coarse) : 1.0);
 }
 
+bool nothing(Shown c) { return c.light.a <= 0 && all(c.light.rgb <= 0); }
+// The targets hold in a what comes through, which is 1 at first and goes down by the share that each copy covers: a half has
+// room for little there and none for nearly all. So the blend asks for minus that share.
+float4 laid(float3 light, float cover) { return float4(light, -cover); }
+// Of a frame whose copies are of both kinds, each apart, and each hides the other; else with how much of the pixel they stand on.
+void apart(Shown c, out float4 light, out float4 second) {
+    const bool both = (gPush.flags & kBoth) != 0;
+    light = laid(both && c.asIs ? 0.0 : c.light.rgb, c.light.a);
+    second = both ? laid(c.asIs ? c.light.rgb : 0.0, c.light.a) : laid(0.0, c.touched);
+}
 struct One { float4 light : SV_Target0; };
 struct Two { float4 light : SV_Target0; float4 more : SV_Target1; };
-// Of a frame whose copies are all of one kind of light.
+struct Four { float4 light : SV_Target0; float4 second : SV_Target1; float4 under : SV_Target2; float4 underSecond : SV_Target3; };
 [shader("fragment")]
 One fsCrowd(Varying i) {
-    float touched;
-    bool isShown;
+    const Shown c = shown(i, ownPlace(i, false), true);
+    if (nothing(c)) discard;
     One o;
-    o.light = shown(i, ownPlace(i, false), true, touched, isShown);
-    if (o.light.a <= 0 && all(o.light.rgb <= 0)) discard;
+    o.light = laid(c.light.rgb, c.light.a);
     return o;
 }
-// Of a frame with both kinds, each apart, and each hides the other; else with how much of the pixel they stand on.
 [shader("fragment")]
 Two fsCrowdMore(Varying i) {
-    float touched;
-    bool isShown;
-    const float4 c = shown(i, ownPlace(i, false), true, touched, isShown);
-    if (c.a <= 0 && all(c.rgb <= 0)) discard;
+    const Shown c = shown(i, ownPlace(i, false), true);
+    if (nothing(c)) discard;
     Two o;
-    const bool both = (gPush.flags & kBoth) != 0;
-    o.light = float4(both && isShown ? 0.0 : c.rgb, c.a), o.more = both ? float4(isShown ? c.rgb : 0.0, c.a) : touched;
+    apart(c, o.light, o.more);
+    return o;
+}
+// What stands behind a pane goes to a slab of its own, whose every part is under what is before the pane.
+[shader("fragment")]
+Two fsCrowdParted(Varying i) {
+    const Shown c = shown(i, ownPlace(i, false), true);
+    if (nothing(c)) discard;
+    Two o;
+    const float4 light = laid(c.light.rgb, c.light.a);
+    o.light = c.under ? 0.0 : light, o.more = c.under ? light : 0.0;
+    return o;
+}
+[shader("fragment")]
+Four fsCrowdMoreParted(Varying i) {
+    const Shown c = shown(i, ownPlace(i, false), true);
+    if (nothing(c)) discard;
+    float4 light, second;
+    apart(c, light, second);
+    Four o;
+    o.light = c.under ? 0.0 : light, o.second = c.under ? 0.0 : second, o.under = c.under ? light : 0.0, o.underSecond = c.under ? second : 0.0;
     return o;
 }
 [shader("fragment")]
 One fsLow(Varying i) {
-    float touched;
-    bool isShown;
+    const Shown c = shown(i, ownPlace(i, true), false);
+    if (nothing(c)) discard;
     One o;
-    o.light = shown(i, ownPlace(i, true), false, touched, isShown);
-    if (o.light.a <= 0 && all(o.light.rgb <= 0)) discard;
+    o.light = laid(c.light.rgb, c.light.a);
     return o;
 }
 // What has weight, first: where a copy is in the middle of its slice, by one read. It leaves its depth.
@@ -299,8 +337,9 @@ Full vsShut(uint vertex : SV_VertexID) {
     o.at = float4(vertex == 1 ? 3 : -1, vertex == 2 ? 3 : -1, 0, 1);
     return o;
 }
-// Leaves the depth that nothing lies behind where the target is full.
+// Leaves the depth that nothing lies behind where so little comes through the target that the brightest of the copies would not
+// show: a fourth of a code in the darkest place, where a code of sRGB is 1 / 3295 of white.
 [shader("fragment")]
 void fsShut(Full i) {
-    if (1 - gPush.low.Load(int3(int2(i.at.xy), 0)).a > kClosed) discard;
+    if (gPush.low.Load(int3(int2(i.at.xy), 0)).a * max(asfloat(found()->brightest), 1.0) > 0.25 / 3295) discard;
 }

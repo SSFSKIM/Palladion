@@ -48,6 +48,24 @@ TEST(Pictures, AColourIsAMeanOfLightByItsAlpha) {
   EXPECT_EQ(c, (Bytes{200, 10, 0, 0}));
 }
 
+TEST(Pictures, ALaidImageHoldsWhatEachTexelShows) {
+  // White at a fifth of the alpha beside red at four fifths, over two that are clear and green.
+  const Bytes px{255, 255, 255, 51, 255, 0, 0, 204, 0, 255, 0, 0, 0, 255, 0, 0};
+  Bytes all(gpu::textureBytes(render::pictures::texture(Kind::Laid, 2, 2)));
+  render::pictures::write(Kind::Laid, 2, 2, px, std::as_writable_bytes(std::span(all)));
+  EXPECT_NEAR(all[0], encoded(0.2), 0.51);
+  EXPECT_NEAR(all[2], encoded(0.2), 0.51);
+  EXPECT_EQ(all[3], 51);
+  EXPECT_NEAR(all[4], encoded(0.8), 0.51);
+  EXPECT_EQ(all[5], 0);
+  EXPECT_EQ(all[9], 0);  // what is clear shows nothing, whatever its colour
+  // Of the four together: the means of what they show.
+  EXPECT_NEAR(all[16], encoded((0.2 + 0.8) / 4), 0.51);
+  EXPECT_NEAR(all[17], encoded(0.2 / 4), 0.51);
+  EXPECT_EQ(all[19], 64);
+  EXPECT_NE(render::pictures::layout_name(Kind::Laid, 0), render::pictures::layout_name(Kind::Color, 0));
+}
+
 TEST(Pictures, NumbersAreMeansOfNumbers) {
   EXPECT_EQ(copies(Kind::Numbers, 2, 1, {0, 100, 255, 0, 255, 101, 255, 0}), (Bytes{128, 101, 255, 0}));
 }

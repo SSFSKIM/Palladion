@@ -11,7 +11,7 @@ static const uint kCrowdBatches = 4;   // behind what is nearest and has weight
 static const uint kCrowdLevels = 16;   // depths of the coarse layer
 static const uint kCrowdBins = 256;    // of the copies' areas, in their order
 static const uint kCrowdLook = 12;     // words of a copy after its poses: what the picture's colours are times, how much of the picture shows; what comes
-                                       // to them wherever it shows, its draw and kCrowdShown; what its other picture is times, and one more
+                                       // to them wherever it shows, its draw and kCrowdShown; what its other picture is times, and its row
 static const uint kCrowdShown = 0x80000000u;  // it is shown light
 
 struct CrowdHead {
@@ -24,6 +24,8 @@ struct CrowdHead {
     uint2 margin;                      // where the frame begins in it
     uint coarse, units;                // px a side of a texel of the coarse layer; 0: no copy goes there
     uint2 low, lowBeside;              // that layer's size, and its levels beside one another
+    float dense;                       // so many screens they cover before they are drawn in parts
+    uint3 empty;
     float4 scene[3];                   // the camera's space in the middle of the shutter to the scene's (StepUniforms)
     float4 toMiddle[kCrowdPoses * 3];  // the camera's space at a pose to that in the middle
     DescriptorHandle<SamplerState> between, unused;
@@ -58,7 +60,8 @@ struct CrowdFound {                    // after the head
     uint4 behind[kCrowdBatches];       // of a batch of them,
     uint4 shut[kCrowdBatches];         // of what closes full pixels before it,
     uint4 low;                         // and of every one of the coarse layer
-    uint fine, coarse, heavy, pad;     // how many there are, and of the first those with weight
+    uint fine, coarse, heavy;          // how many there are, and of the first those with weight
+    uint brightest;                    // a float: the largest of what any of them shows
     uint first[kCrowdBatches];         // where a batch begins
     float2 levels[kCrowdLevels];       // the nearest and the farthest distance of a level's copies; of an empty one the last's
     uint area[kCrowdBins];

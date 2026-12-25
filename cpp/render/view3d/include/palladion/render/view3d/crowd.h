@@ -12,16 +12,22 @@
 //   engine.crowd.low   the coarse layer: copies with nothing finer than its texels, which stay about where they are, in one
 //                      slice, a quarter of the size, by depths (crowdLow in crowd_over.slang reads it).
 //   engine.crowd       the others: a slab for each slice of the shutter, laid beside one another, with their light in linear
-//                      light times what they cover, and that. Four slices, or one where nothing moves.
+//                      light times what they cover, and in a what comes through them. Four slices, or one where nothing moves.
 //                      Inputs: the list; the coarse layer or none; the solids that hide copies (kDrawnForm), or none. A
 //                      copy is hidden where the middle of the shutter, or whenever `step` is, has something nearer at its
 //                      own place in the world.
 //   engine.crowd.more  the same with a second slab each: where copies of both kinds of light are, what is shown as it is; else
-//                      how much of the pixel is stood on, which small bright things need: a spark that is white on a third
+//                      in a how much of the pixel is not stood on, which small bright things need: a spark that is white on a third
 //                      of a pixel is no grey pixel.
 //
+//   ....parted         either with a slab, or two, more: `under`, of the copies that stand behind a pane of glass, a card or
+//                      whatever else lets them through at a pixel. Input `parts`: that one's depth in the picture that hides,
+//                      a texel each, 0 for none; of several the nearest.
+//
 // Whoever lays them over a pixel lays each slice's slab over what stood behind it in that slice, the coarse layer first:
-//   b' = b (1 - low.a) + low.rgb, low = crowdLow(.., the solid's distance);  out = b' (1 - slab.a) + slab.rgb
+//   b' = b low.a + low.rgb, low = crowdLow(.., the solid's distance);  out = b' slab.a + slab.rgb
+// With a pane, first crowdLowBetween(.., the pane's, the solid's) and `under`, then the pane, then the coarse copies before it
+// and the slab.
 //
 // Copies are drawn from the front, each as one quad over its whole way through a slice, blended by the raster. Drawn first is
 // the depth of the nearest copy that covers more than half, and what lies behind it is laid under what lies before it: of
@@ -34,6 +40,7 @@
 #include <memory>
 #include <mutex>
 #include <optional>
+#include <string>
 #include <vector>
 
 #include "palladion/eval/tables.h"
@@ -43,10 +50,14 @@
 
 namespace palladion::render::view3d {
 
-inline constexpr char kCrowdList[] = "engine.crowd.list", kCrowdLow[] = "engine.crowd.low", kCrowd[] = "engine.crowd", kCrowdMore[] = "engine.crowd.more";
-inline constexpr char kCrowdListForm[] = "crowd_list.v1", kCrowdLowForm[] = "crowd_low.v1", kCrowdForm[] = "crowd.v1", kCrowdMoreForm[] = "crowd_more.v1";
+inline constexpr char kCrowdList[] = "engine.crowd.list", kCrowdLow[] = "engine.crowd.low", kCrowd[] = "engine.crowd";
+inline constexpr char kCrowdListForm[] = "crowd_list.v1", kCrowdLowForm[] = "crowd_low.v1", kPartsForm[] = "crowd_parts.v1";
+/// Of the slabs, one kind for each way of them: "engine.crowd", and what it has besides; the form of its product is likewise.
+std::string crowd_kind(bool more, bool parted);
+std::string crowd_form(bool more, bool parted);
 enum CrowdListComponent : std::uint32_t { CrowdListHead, CrowdListCopies };
-enum CrowdComponent : std::uint32_t { CrowdLight, CrowdSecond };
+/// A slab's component of the product.
+constexpr std::uint32_t crowd_slab(bool more, bool under, bool second) { return (under ? (more ? 2 : 1) : 0) + (second ? 1 : 0); }
 
 namespace abi {
 // crowd.h.slang's.
@@ -60,14 +71,16 @@ struct CrowdHead {
   std::uint32_t solids[2], margin[2];
   std::uint32_t coarse, units;
   std::uint32_t low[2], low_beside[2];
+  float dense;
+  std::uint32_t empty[3];
   float scene[3][4];
   float to_middle[kCrowdPoses * 3][4];
   std::uint64_t between, unused;
 };
-static_assert(sizeof(CrowdHead) == 400);
+static_assert(sizeof(CrowdHead) == 416);
 struct CrowdFound {
   std::uint32_t all[4], behind[kCrowdBatches][4], shut[kCrowdBatches][4], low[4];
-  std::uint32_t fine, coarse, heavy, pad;
+  std::uint32_t fine, coarse, heavy, brightest;
   std::uint32_t first[kCrowdBatches];
   float levels[kCrowdLevels][2];
   std::uint32_t area[kCrowdBins];
@@ -145,17 +158,18 @@ struct Crowd {
 
 /// How the nodes are asked for: what of them a frame has.
 struct CrowdPlan {
-  bool low = false, more = false;
+  bool low = false, more = false, parted = false;
   std::array<std::uint32_t, 2> size{}, low_size{};  // of their targets
-  /// Of a description that with_crowds gave. `area`: whether a frame of one kind of light wants how much of a pixel is stood on.
-  static CrowdPlan of(const scene::FrameDescription&, std::uint32_t width, std::uint32_t height);
+  /// Of a description that with_crowds gave.
+  static CrowdPlan of(const scene::FrameDescription&, std::uint32_t width, std::uint32_t height, bool parted = false);
 };
 /// The nodes of a frame.
 struct CrowdNodes {
   graph::NodeRef list, crowd;
   std::optional<graph::NodeRef> low;
 };
-CrowdNodes add_crowd(graph::GraphBuilder&, const scene::FrameDescription&, std::uint32_t width, std::uint32_t height, const CrowdView& hides, std::optional<graph::NodeRef> solids);
+CrowdNodes add_crowd(graph::GraphBuilder&, const scene::FrameDescription&, std::uint32_t width, std::uint32_t height, const CrowdView& hides,
+                     std::optional<graph::NodeRef> solids, std::optional<graph::NodeRef> parts = {});
 bool has_crowd(const scene::FrameDescription&);
 
 /// The kinds and the forms; after register_surfaces_kind.

@@ -429,7 +429,6 @@ struct ShaderCall;
 struct FlatPicture {
   std::array<Vec3, 3> place{};
   std::array<std::array<Vec2, 3>, 2> uv{};
-  bool turned = false;   // it faces against the first side crossed with the other
   /// Of the image that says how much is seen through it: the largest of its alphas, and the side in texels of a square under
   /// which it has nothing finer, 0 for one with an edge.
   float most = 1, soft = 0;

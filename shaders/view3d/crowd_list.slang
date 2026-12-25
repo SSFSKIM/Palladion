@@ -57,7 +57,7 @@ Stands between(Stands a, Stands b, float f) {
     if (abs(dot(r[0], r[1])) + abs(dot(r[1], r[2])) + abs(dot(r[2], r[0])) > 1e-2 || abs(dot(r[0], r[0]) - 1) + abs(dot(r[1], r[1]) - 1) > 1e-2) return o;  // it is no turn
     const float3 axis = 0.5 * float3(r[2].y - r[1].z, r[0].z - r[2].x, r[1].x - r[0].y);
     const float sine = length(axis), cosine = 0.5 * (r[0].x + r[1].y + r[2].z - 1);
-    if (sine < 0.03) return o;  // straight is within a five-hundredth of its size
+    if (sine < 1e-3) return o;  // straight is then within a millionth of its size
     const float angle = atan2(sine, cosine) * f, si = sin(angle), co = cos(angle), by = pow(s, f);
     const float3 n = axis / sine;
     o.x = by * (a.x * co + cross(n, a.x) * si + n * (dot(n, a.x) * (1 - co)));
@@ -155,7 +155,7 @@ void crowdKeys(uint3 group : SV_GroupID, uint3 thread : SV_GroupThreadID) {
     const float distance = max(middle.corner.z + 0.5 * (middle.across.z + middle.up.z), head.near);
     // To the coarse layer goes what has nothing finer than its texels, whose edges are none, and what stays about where it is.
     const float finest = wear.soft * size;
-    const bool coarse = head.coarse != 0 && !crosses && finest >= 1.5 * float(head.coarse) && max(shift.x, shift.y) <= 2 * finest;
+    const bool coarse = head.coarse != 0 && !crosses && finest >= float(head.coarse) && max(shift.x, shift.y) <= 2 * finest;
     to->key = (coarse ? 1u << 30 : 0) | asuint(distance) >> 1 & 0x3FFFFFFFu;
     if (coarse) InterlockedAdd(found()->coarse, 1u);
     else InterlockedAdd(found()->fine, 1u);
@@ -212,7 +212,9 @@ void crowdWrite(uint3 group : SV_GroupID, uint3 thread : SV_GroupThreadID) {
     to = to + 9 * head.poses;
     [ForceUnroll] for (uint j = 0; j < 3; ++j) to[j] = by[j], to[4 + j] = beside[j], to[8 + j] = glow[j];
     to[3] = saturate(look.base.w);
-    ((uint*)to)[7] = index | ((flags & kFlagDisplay) != 0 ? kCrowdShown : 0);
+    const float3 most = max(by, 0.0) + max(beside, 0.0) + max(glow, 0.0);
+    InterlockedMax(found()->brightest, asuint(min(max(most.x, max(most.y, most.z)), 65504.0)));
+    ((uint*)to)[7] = index | ((flags & kFlagDisplay) != 0 ? kCrowdShown : 0), ((uint*)to)[11] = row;
     if (i >= fine) return;
     // How much of the picture its box takes, for the batches.
     for (uint c = 0; c < 4; ++c) {
@@ -224,7 +226,6 @@ void crowdWrite(uint3 group : SV_GroupID, uint3 thread : SV_GroupThreadID) {
     InterlockedAdd(found()->area[i * kCrowdBins / fine], min(uint(side.x * side.y / 16), 0xFFFFFFFFu / fine));
 }
 
-static const float kDense = 5;  // screens
 [numthreads(1, 1, 1)]
 void crowdArguments() {
     const CrowdHead head = *gPush.head;
@@ -236,7 +237,7 @@ void crowdArguments() {
     // several times, those behind are drawn a part at a time, so that what is full by then costs nothing more.
     uint sum = 0;
     for (uint b = 0; b < kCrowdBins; ++b) sum += f->area[b];
-    const bool parted = f->heavy != 0, several = float(sum) * 16 > kDense * float(head.size.x) * float(head.size.y);
+    const bool parted = f->heavy != 0, several = float(sum) * 16 > head.dense * float(head.size.x) * float(head.size.y);
     uint begin = 0, bin = 0, so = 0;
     for (uint b = 0; b < kCrowdBatches; ++b) {
         uint end = fine;

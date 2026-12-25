@@ -37,7 +37,12 @@ pld_test(pld_view3d_images_gpu_test SOURCES tests/images_gpu_test.cpp DEPS ${_ra
 # Which copies a view lists (copies.h), against the rows' own values.
 pld_test(pld_view3d_copies_gpu_test SOURCES tests/copies_gpu_test.cpp DEPS ${_raster_deps} pld_rows pld_ir_build pld_eval_testing LABELS gpu)
 target_include_directories(pld_view3d_copies_gpu_test PRIVATE "${CMAKE_SOURCE_DIR}/cpp/eval/tests")
-foreach(test pld_view3d_copies_gpu_test pld_view3d_cards_gpu_test pld_view3d_air_gpu_test pld_view3d_images_gpu_test pld_view3d_lit_gpu_test pld_view3d_surfaces_gpu_test pld_view3d_raster_test pld_view3d_raster_gpu_test pld_view3d_shutter_test pld_view3d_shutter_gpu_test pld_view3d_glass_gpu_test)
+# Which copies are such.
+pld_test(pld_view3d_crowd_test SOURCES tests/crowd_test.cpp DEPS pld_view3d)
+# Copies of flat pictures by themselves (crowd.h), against a picture of many moments in double.
+pld_test(pld_view3d_crowd_gpu_test SOURCES tests/crowd_gpu_test.cpp DEPS ${_raster_deps} pld_rows pld_ir_build pld_eval_testing LABELS gpu)
+target_include_directories(pld_view3d_crowd_gpu_test PRIVATE "${CMAKE_SOURCE_DIR}/cpp/eval/tests")
+foreach(test pld_view3d_copies_gpu_test pld_view3d_crowd_gpu_test pld_view3d_cards_gpu_test pld_view3d_air_gpu_test pld_view3d_images_gpu_test pld_view3d_lit_gpu_test pld_view3d_surfaces_gpu_test pld_view3d_raster_test pld_view3d_raster_gpu_test pld_view3d_shutter_test pld_view3d_shutter_gpu_test pld_view3d_glass_gpu_test)
   target_include_directories(${test} PRIVATE "${CMAKE_SOURCE_DIR}/cpp/render/loop/tests")
 endforeach()
 set_tests_properties(pld_view3d_raster_gpu_test pld_view3d_shutter_gpu_test PROPERTIES TIMEOUT 600)

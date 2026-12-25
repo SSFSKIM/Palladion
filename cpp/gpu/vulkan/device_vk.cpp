@@ -2220,7 +2220,7 @@ std::shared_ptr<Pipeline> VkBackend::renderPipeline(const RenderPipelineDesc& d,
     ds.depthWriteEnable = d.depthWrite;
     ds.depthCompareOp = cmp[size_t(d.depthCompare)];
     static const VkBlendFactor bfac[] = {VK_BLEND_FACTOR_ZERO, VK_BLEND_FACTOR_ONE, VK_BLEND_FACTOR_SRC_ALPHA,
-                                         VK_BLEND_FACTOR_ONE_MINUS_SRC_ALPHA, VK_BLEND_FACTOR_ONE_MINUS_DST_ALPHA};
+                                         VK_BLEND_FACTOR_ONE_MINUS_SRC_ALPHA, VK_BLEND_FACTOR_DST_ALPHA};
     std::vector<VkPipelineColorBlendAttachmentState> blends;
     std::vector<VkFormat> formats;
     for (const ColorTargetDesc& c : d.colors) {
