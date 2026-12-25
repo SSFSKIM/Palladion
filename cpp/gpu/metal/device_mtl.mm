@@ -1976,7 +1976,7 @@ void MtlList::beginEncoder(Encoder k, const PassOpen& po) {
             x.loadAction = a.att.load ? MTLLoadActionLoad
                            : (a.att.discard && !a.poisonClear) ? MTLLoadActionDontCare
                                                                : MTLLoadActionClear;
-            x.storeAction = a.att.store && t.storageMode != MTLStorageModeMemoryless ? MTLStoreActionStore
+            x.storeAction = (a.att.store || a.read) && t.storageMode != MTLStorageModeMemoryless ? MTLStoreActionStore
                                                                                       : MTLStoreActionDontCare;
             const TextureDesc& d = a.slot.desc;
             if (id<MTLTexture> to = a.resolves ? b.tex(a.resolve.texture) : nil) {

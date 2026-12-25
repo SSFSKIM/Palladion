@@ -876,6 +876,7 @@ struct AttachmentView {
     SlotView slot;
     Attachment att;
     bool depth = false;
+    bool read = false;  // its use is a Read, so what it holds outlives the pass though the pass stores nothing
     // Its sample 0 written to `resolve` as the pass ends (Attachment::resolve).
     bool resolves = false;
     SlotView resolve;

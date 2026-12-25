@@ -156,6 +156,7 @@ struct FrameData final {
     std::uint32_t width = 1, height = 1;
   };
   ShownImage image_of(std::uint32_t draw, std::size_t map) const;
+  std::uint64_t between() const { return store_->sampler({}); }  // the sampler that reads between texels, and no farther than an edge
   // The chunks of DrawList's parts. They are numbered whether or not the frame's graph has a node that looks for them, so
   // one that has it later finds the numbers as they are.
   ChunkRange opaque() const { return range(0, 1); }

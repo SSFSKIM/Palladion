@@ -60,10 +60,9 @@ struct CrowdHead {
   std::uint32_t solids[2], margin[2];
   std::uint32_t coarse, units;
   std::uint32_t low[2], low_beside[2];
-  std::uint64_t between;
-  std::uint32_t pad[2];
   float scene[3][4];
   float to_middle[kCrowdPoses * 3][4];
+  std::uint64_t between, unused;
 };
 static_assert(sizeof(CrowdHead) == 400);
 struct CrowdFound {

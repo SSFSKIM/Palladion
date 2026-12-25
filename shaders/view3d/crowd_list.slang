@@ -67,7 +67,7 @@ Stands between(Stands a, Stands b, float f) {
 }
 // The rows are known at steps that each stand in the middle of their share of the shutter.
 Leaf leafOf(CrowdDraw d, uint row, uint pose) {
-    const CrowdHead* head = gPush.head;
+    CrowdHead* head = gPush.head;
     Stands s = stands(d, row, 0);
     if (d.rowSteps > 1) {
         const float at = float(pose) / float(max(head->poses - 1, 1u)) * float(d.rowSteps) - 0.5;
@@ -157,7 +157,8 @@ void crowdKeys(uint3 group : SV_GroupID, uint3 thread : SV_GroupThreadID) {
     const float finest = wear.soft * size;
     const bool coarse = head.coarse != 0 && !crosses && finest >= 1.5 * float(head.coarse) && max(shift.x, shift.y) <= 2 * finest;
     to->key = (coarse ? 1u << 30 : 0) | asuint(distance) >> 1 & 0x3FFFFFFFu;
-    InterlockedAdd(coarse ? found()->coarse : found()->fine, 1u);
+    if (coarse) InterlockedAdd(found()->coarse, 1u);
+    else InterlockedAdd(found()->fine, 1u);
     if (!coarse && most >= 0.5) InterlockedAdd(found()->heavy, 1u);
 }
 
@@ -208,7 +209,7 @@ void crowdWrite(uint3 group : SV_GroupID, uint3 thread : SV_GroupThreadID) {
     lookOf(d, row, look);
     float3 by, beside, glow;
     lightOf(flags, look, middle, by, beside, glow);
-    to += 9 * head.poses;
+    to = to + 9 * head.poses;
     [ForceUnroll] for (uint j = 0; j < 3; ++j) to[j] = by[j], to[4 + j] = beside[j], to[8 + j] = glow[j];
     to[3] = saturate(look.base.w);
     ((uint*)to)[7] = index | ((flags & kFlagDisplay) != 0 ? kCrowdShown : 0);

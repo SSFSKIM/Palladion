@@ -21,6 +21,7 @@ static const uint kWhole = 0xFFFFFFFFu;
 static const uint kNearest = 1u;  // draw what has weight alone
 static const uint kCoarse = 2u;   // the coarse layer's copies
 static const uint kUnderLow = 4u;  // there are coarse copies
+static const uint kBoth = 8u;      // of the copies some are light and some are shown as they are
 static const float kWeight = 0.5;     // the opacity from which on a copy parts what lies before it from what lies behind
 static const float kLeast = 4.0;      // and the least it has to be on the picture, px
 static const float kAcross = 0.577;
@@ -54,7 +55,7 @@ float3x3 back(Leaf l) {
 
 [shader("vertex")]
 Varying vsCrowd(uint vertex : SV_VertexID, uint instance : SV_InstanceID) {
-    const CrowdHead* head = gPush.head;
+    CrowdHead* head = gPush.head;
     const bool coarse = (gPush.flags & kCoarse) != 0;
     const uint i = vertex / 6 + (coarse ? found()->fine : gPush.batch == kWhole ? 0 : found()->first[gPush.batch]);
     float* words = gPush.copies + i * crowdStride(head->poses) + 9 * head->poses;
@@ -172,7 +173,7 @@ float rasterDepth(float distance) { return gPush.head->depth.x + gPush.head->dep
 // Where the middle of the shutter shows the place in the world that is under `at` so far away, `when` slices after its opening;
 // and in z how far away it is then.
 float3 inTheMiddle(float2 at, float distance, float when) {
-    const CrowdHead* head = gPush.head;
+    CrowdHead* head = gPush.head;
     const float4 v = float4((at - head->middle) / head->focal * distance, distance, 1);
     const uint k = head->poses < 2 ? 0 : min(uint(when), head->poses - 2), n = head->poses < 2 ? 0 : k + 1;
     const float f = when - float(k);
@@ -202,7 +203,7 @@ float2 pictureBy(float4 u, float4 v, float2 p) { return float2(dot(u.xy, p), dot
 // Its light times how much of the pixel it covers, and that; `touched`: how much of the pixel it stands on.
 float4 shown(Varying i, float2 at, bool hides, out float touched, out bool isShown) {
     touched = 0, isShown = false;
-    const CrowdHead* head = gPush.head;
+    CrowdHead* head = gPush.head;
     CrowdWear* d = wears() + i.what.x;
     if (!(i.q0.z > 0 && i.q1.z > 0)) return 0.0;
     const float z0 = 1 / i.q0.z, z1 = 1 / i.q1.z;
@@ -239,7 +240,7 @@ float4 shown(Varying i, float2 at, bool hides, out float touched, out bool isSho
 }
 // The pixel of its slice that a fragment is, px of the picture.
 float2 ownPlace(Varying i, bool coarse) {
-    const CrowdHead* head = gPush.head;
+    CrowdHead* head = gPush.head;
     const uint2 beside = coarse ? head->lowBeside : head->beside, one = coarse ? head->low : head->size;
     return (i.at.xy - float2(one * uint2(i.what.y % beside.x, i.what.y / beside.x))) * (coarse ? float(head->coarse) : 1.0);
 }
@@ -256,26 +257,16 @@ One fsCrowd(Varying i) {
     if (o.light.a <= 0 && all(o.light.rgb <= 0)) discard;
     return o;
 }
-// With how much of the pixel they stand on.
+// Of a frame with both kinds, each apart, and each hides the other; else with how much of the pixel they stand on.
 [shader("fragment")]
-Two fsCrowdArea(Varying i) {
-    float touched;
-    bool isShown;
-    Two o;
-    o.light = shown(i, ownPlace(i, false), true, touched, isShown);
-    if (o.light.a <= 0 && all(o.light.rgb <= 0)) discard;
-    o.more = touched;
-    return o;
-}
-// With what is shown as it is apart from the light. Each hides the other.
-[shader("fragment")]
-Two fsCrowdBoth(Varying i) {
+Two fsCrowdMore(Varying i) {
     float touched;
     bool isShown;
     const float4 c = shown(i, ownPlace(i, false), true, touched, isShown);
     if (c.a <= 0 && all(c.rgb <= 0)) discard;
     Two o;
-    o.light = float4(isShown ? 0.0 : c.rgb, c.a), o.more = float4(isShown ? c.rgb : 0.0, c.a);
+    const bool both = (gPush.flags & kBoth) != 0;
+    o.light = float4(both && isShown ? 0.0 : c.rgb, c.a), o.more = both ? float4(isShown ? c.rgb : 0.0, c.a) : touched;
     return o;
 }
 [shader("fragment")]

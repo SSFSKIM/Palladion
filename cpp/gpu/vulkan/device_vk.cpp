@@ -2427,7 +2427,7 @@ void VkList::open(const PassOpen& po) {
                 if (a.att.load) ai.loadOp = VK_ATTACHMENT_LOAD_OP_LOAD;
                 else if (a.att.discard && !a.poisonClear) ai.loadOp = VK_ATTACHMENT_LOAD_OP_DONT_CARE;
                 else ai.loadOp = VK_ATTACHMENT_LOAD_OP_CLEAR;
-                ai.storeOp = a.att.store ? VK_ATTACHMENT_STORE_OP_STORE : VK_ATTACHMENT_STORE_OP_DONT_CARE;
+                ai.storeOp = a.att.store ? VK_ATTACHMENT_STORE_OP_STORE : a.read ? VK_ATTACHMENT_STORE_OP_NONE : VK_ATTACHMENT_STORE_OP_DONT_CARE;
                 if (a.poisonClear) {
                     ai.clearValue = poisonClear(t->desc.format, a.poisonPattern);
                 } else if (a.depth) {

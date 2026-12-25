@@ -4,7 +4,7 @@
 #include "crowd.h.slang"
 // What the coarse copies nearer than `distance` show at `at`, px of the frame, and what they cover. 
 float4 crowdLow(CrowdHead* head, DescriptorHandle<Texture2D<float4>> sums, float2 at, float distance) {
-    const CrowdFound* found = crowdFound(head);
+    CrowdFound* found = crowdFound(head);
     // How many levels are wholly nearer.
     uint before = 0;
     [ForceUnroll] for (uint half = kCrowdLevels / 2; half > 0; half /= 2)

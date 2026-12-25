@@ -24,10 +24,9 @@ struct CrowdHead {
     uint2 margin;                      // where the frame begins in it
     uint coarse, units;                // px a side of a texel of the coarse layer; 0: no copy goes there
     uint2 low, lowBeside;              // that layer's size, and its levels beside one another
-    DescriptorHandle<SamplerState> between;
-    uint2 pad;
     float4 scene[3];                   // the camera's space in the middle of the shutter to the scene's (StepUniforms)
     float4 toMiddle[kCrowdPoses * 3];  // the camera's space at a pose to that in the middle
+    DescriptorHandle<SamplerState> between, unused;
 };
 struct CrowdDraw {
     uint* which;                       // which child each row shows (rows.h), at the first step
@@ -37,6 +36,7 @@ struct CrowdDraw {
     uint rows, child, rowSteps;
     uint firstUnit, units, firstPose;
     uint own[4];                       // copies.slang's
+    uint2 pad;
     float4 base, emission, params;     // the look's
 };
 struct CrowdWear {                     // what the copies of a draw show
