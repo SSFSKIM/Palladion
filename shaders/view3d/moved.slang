@@ -61,6 +61,7 @@ uint2 sizeOf() { return g.size; }
 // The nearest of a pixel's surfaces: its chunk and how far away it is. False where there is none. POSED: `samples` are those of
 // all surfaces that are of its thing.
 #ifdef POSED
+float depthAt(float away) { return g.depth.x + ((g.flags & 1u) != 0u ? g.depth.y / max(away, 1e-6) : g.depth.y * away); }
 uint setAt(uint triangle) { return setsOf(g.posed)[g.chunks[1u + ((triangle - 1u) >> (g.chunks[0] & 31u))]]; }
 #endif
 bool nearestAt(int2 xy, out uint chunk, out float away, out uint samples) {
@@ -83,19 +84,16 @@ bool nearestAt(int2 xy, out uint chunk, out float away, out uint samples) {
         }
 #ifdef POSED
         const uint set = setAt(triangle);
-        if (setAt(s.y) != set) samples = 0u;
+        if (setAt(s.y) != set || !goesOn(away, asfloat(k.x))) samples = 0u;
         for (uint i = 0; i + 1u < count; ++i) {
             const uint4 r = g.rest[first + i];
-            if (setAt(r.w) == set) samples |= r.z >> 22 & 15u;
+            if (setAt(r.w) == set && goesOn(away, asfloat(r.x))) samples |= r.z >> 22 & 15u;
         }
 #endif
     }
     chunk = (triangle - 1u) >> (g.chunks[0] & 31u);
     return true;
 }
-#ifdef POSED
-float depthAt(float away) { return g.depth.x + ((g.flags & 1u) != 0u ? g.depth.y / max(away, 1e-6) : g.depth.y * away); }
-#endif
 float2 moved<let shapes : bool>(int2 xy, uint i = 0u) {
     uint2 near = uint2(0);
     float2 motion = float2(0);

@@ -101,7 +101,7 @@ float2 resolve<let lights : uint>(int2 xy, uint i = 0u) {
         uint samples = 15u;
         if (any(float3(c[1].w, c[2].w, c[3].w) != c[0].w))
             for (int k = 0; k < 4; ++k)
-                if (c[k].w == 0.0 || (c[k].w != code && setsOf(g.posed)[drawOf(c[k].w)] != set)) samples &= ~(1u << k);
+                if (c[k].w == 0.0 || (c[k].w != code && (setsOf(g.posed)[drawOf(c[k].w)] != set || !goesOn(keptDepth(near, rangeOf()), keptDepth(loadMS(g.depth, xy, k), rangeOf()))))) samples &= ~(1u << k);
         g.shown.Store(xy, keepShown(near, samples, set));
 #else
         const DrawMotion d = g.draws[drawOf(code)];

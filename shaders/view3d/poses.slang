@@ -40,6 +40,10 @@ bool bends(uint set) { return set >= kBending; }
 // nine degrees leaves 0.8 px at 1000 px from its axis.)
 bool goesStraight(uint set) { return posesIn(set) <= 3u; }
 
+// A thing's surface goes on from one of its samples to the next where their depths differ by less than one object's own would
+// (things that hold still together before a moving camera are one, a cube and the ground that it stands on).
+bool goesOn(float away, float other) { return abs(away - other) <= 0.02 * max(away, other); }  // distances, or one over them
+
 // A pixel as a view keeps it for this: the raster's depth of its nearest surface as a float's bits, but for the last four, which
 // say which of the pixel's four samples that surface's thing has; and the set.
 uint2 keepShown(float depth, uint samples, uint set) { return uint2((asuint(depth) & ~15u) | samples, set); }

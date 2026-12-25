@@ -25,7 +25,7 @@
 // STEPS is the shutter's: 1, 8, 8v for eight steps from two views (view3d/shutter.h), 8m from one in the middle, or `film`, what a finished video has
 // of itself (cpp/daemon/jobs/src/loop_request.cpp, blur_of): 8v for a frame with 3D in it, and 1 for one without. One JSON
 // object on standard output. With CARDS in the environment the cards are read as pictures (view3d/card_pictures.h), and
-// their layers kept; DUMP names a file that gets the frames' RGBA.
+// their layers kept; DUMP names a file that gets the frames' RGBA. PLD_SIZES=<MB> says what of a frame's memory is that large.
 #include <algorithm>
 #include <atomic>
 #include <chrono>
@@ -140,6 +140,7 @@ class Jobs {
     loop::EngineJob& job = made.job;
     job.registry = source::add_kernels(*base, brought.formulas);
     if (brought.shaders) job.registry = source::add_shaders(*job.registry, brought.shaders);
+    if (brought.rows) job.registry = source::add_rows(*job.registry, brought.rows);
     const auto preset = [&](U steps) {
       return source::make_preset("master-1080p", *job.registry, device_, [&](schema::PresetT& p) {
         p.settings->output_width = g.width, p.settings->output_height = g.height;
@@ -381,6 +382,27 @@ void drawn(const Given& g, const std::string& mode, gpu::Device& device, Jobs& j
   loop::EngineOptions options;
   options.poolThreads = g.pool;
   if (passes) options.onContext = [](graph::InstanceContext& c) { c.time_each_dispatch = true; };
+  // PLD_SIZES=<MB>: on standard error what of a frame's memory is that large, by the names of its slots, the largest first. It is
+  // told before the engine says whether the frame has room.
+  if (const char* const least = std::getenv("PLD_SIZES")) {
+    options.onInstance = [least = std::stoull(least) << 20, told = std::make_shared<std::atomic<U>>(0)](loop::JobId, U pos, bool, const graph::Instance& i) {
+      if (told->fetch_add(1) > 1) return;  // the first, and what it became
+      std::vector<std::pair<std::uint64_t, std::string>> large;
+      std::uint64_t all = 0;
+      for (const graph::Unit& u : i.units)
+        for (std::size_t k = 0; k < u.graph.slots.size(); ++k) {
+          const gpu::SlotDecl& slot = u.graph.slots[k];
+          const std::uint64_t bytes = slot.kind == gpu::SlotKind::Texture ? gpu::textureBytes(slot.texture) : slot.bytes;
+          all += bytes;
+          if (bytes >= least) large.emplace_back(bytes, k < u.labels.slots.size() ? u.labels.slots[k] : "");
+        }
+      std::ranges::sort(large, std::greater());
+      std::ostringstream out;
+      out << "position " << pos << ", " << i.units.size() << " units, slots of " << all / 1e6 << " MB\n";
+      for (const auto& [bytes, name] : large) out << "  " << double(bytes) / 1e6 << " MB  " << name << "\n";
+      std::fputs(out.str().c_str(), stderr);
+    };
+  }
   source::rate::GpuTimes times(device);
   times.hook(options);
   std::optional<source::rate::PassTimes> spent;
