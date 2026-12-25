@@ -11,6 +11,6 @@ void csComposite2D(uint3 t : SV_DispatchThreadID) {
     uint pix = t.y * gC.u.size.x + t.x;
     OverlayRec ov = overlayAt(gC.u.overlay.y, pix);
     writeEntity(pix, 0u);
-    accumulate(p, pix, float4(gC.u.background.rgb, 0.0), float3(0), ov);
+    accumulate(p, pix, everywhere({ float4(gC.u.background.rgb, 0.0), float4(0) }), ov);
 }
 
