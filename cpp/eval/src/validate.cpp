@@ -459,11 +459,17 @@ bool property_on_wrong_kind(const schema::Node& n, schema::PropertyId id) {
     }
     case schema::PropertyId::Power: {
       const schema::Light* l = n.kind_as_Light();
-      return !l || l->kind() != schema::LightKind::Rectangle;
+      return !l || (l->kind() != schema::LightKind::Rectangle && l->kind() != schema::LightKind::Ball);
     }
     case schema::PropertyId::Illuminance: {
       const schema::Light* l = n.kind_as_Light();
-      return l && l->kind() == schema::LightKind::Rectangle;
+      return l && (l->kind() == schema::LightKind::Rectangle || l->kind() == schema::LightKind::Ball);
+    }
+    case schema::PropertyId::LampRadius:
+    case schema::PropertyId::ConeAngle:
+    case schema::PropertyId::ConeSoftness: {
+      const schema::Light* l = n.kind_as_Light();
+      return !l || l->kind() != schema::LightKind::Ball;
     }
     case schema::PropertyId::HorizonColor:
     case schema::PropertyId::GroundColor: {
@@ -544,11 +550,12 @@ bool check_property_kinds(const schema::ScenePackage& pkg, ir::Diagnostics& d) {
       refuse(i, "node " + std::to_string(i) + " (" + kind_name(i) + "): color_by_share", " is a surface's that is coloured by value", "");
       continue;
     }
-    if (id == P::Power || id == P::Illuminance || id == P::HorizonColor || id == P::GroundColor) {
+    if (id == P::Power || id == P::Illuminance || id == P::HorizonColor || id == P::GroundColor || id == P::LampRadius || id == P::ConeAngle || id == P::ConeSoftness) {
       refuse(i, "node " + std::to_string(i) + " (" + kind_name(i) + "): " + std::string(property_info(id)->name),
-             id == P::Power         ? " is a Rectangle light's strength, in lumens"
-             : id == P::Illuminance ? " is not a Rectangle light's strength; its Power is, in lumens"
-                                    : " is a Sky's",
+             id == P::Power         ? " is a Rectangle or a Ball light's strength, in lumens"
+             : id == P::Illuminance ? " is not a Rectangle or a Ball light's strength; its Power is, in lumens"
+             : id == P::HorizonColor || id == P::GroundColor ? " is a Sky's"
+                                                             : " is a Ball light's",
              "");
       continue;
     }

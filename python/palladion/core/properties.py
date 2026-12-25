@@ -95,6 +95,9 @@ UNSET: dict[int, tuple[float, ...]] = {
     P.TintLights: (0.0, 0.0, 0.0),
     P.FilmGrain: (0.0,),
     P.Exposure: (0.0,),
+    P.LampRadius: (0.0,),
+    P.ConeAngle: (6.283185307179586,),
+    P.ConeSoftness: (0.0,),
     P.MotionBlur: (1.0,),
 }
 

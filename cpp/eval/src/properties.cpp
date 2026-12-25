@@ -93,6 +93,9 @@ constexpr PropertyInfo kRows[] = {
     {P::TintLights, "tint_lights", 3, {0, 0, 0}},
     {P::FilmGrain, "film_grain", 1, {0}},
     {P::Exposure, "exposure", 1, {0}},
+    {P::LampRadius, "lamp_radius", 1, {0}},
+    {P::ConeAngle, "cone_angle", 1, {6.283185307179586}},
+    {P::ConeSoftness, "cone_softness", 1, {0}},
     {P::MotionBlur, "motion_blur", 1, {1}},
 };
 

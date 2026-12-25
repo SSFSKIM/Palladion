@@ -1212,5 +1212,28 @@ TEST_F(PackageTest, AnAppleJobKeepsTheFoldOfOneView) {
   }
 }
 
+// A driver may compile a pipeline again while it runs and round a product's sum once where it rounded it twice before
+// (tools/shaders/CMakeLists.txt, NO_CONTRACT). A frame's bytes then hang on how long its process has run. A module may
+// stay out of the rule where the rule costs more than some 3 % of a frame, with that figure here, and then what it
+// draws is compared within a bound.
+TEST(Registry, EveryKernelOfAFrameRoundsEachOperationByItself) {
+  const std::set<std::string> known{
+      // incremental-animation: each is held to the bytes of the evaluator that it was made from, which fuses.
+      "exprnodes_fused", "overlay2d_resolve", "overlay2d_resolve_ids"};
+  Parts parts;
+  parts.two_views = parts.rays = true;
+  std::set<std::string> fused;
+  for (const char* overlay : {"tier0", coverage2d::kGroup}) {
+    parts.overlay = overlay;
+    parts.cards = parts.layers = parts.overlay != "tier0";
+    const auto registry = add_world(*make_registry(gpu::DeviceClass::VulkanCore, parts));
+    ASSERT_TRUE(registry);
+    for (const auto& i : registry->implementations())
+      for (const auto& m : i->exec.modules)
+        if (m && !m->noContract) fused.insert(m->id.substr(m->id.rfind(':') + 1));
+  }
+  EXPECT_EQ(fused, known);
+}
+
 }  // namespace
 }  // namespace palladion::render::source::test
