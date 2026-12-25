@@ -668,10 +668,11 @@ Taken takenAt<let Quick : bool>(uint2 id, Surface s) {
             const float larger = max(float(f->camera.width) / float(f->key[0].camera.width), 1.0);
             const float tolerance = 1.0 / (length(spot.across) * 1.5 * larger + spot.off);
             a = fromKey<Quick>(0u, spot, tolerance);
-            if (f->keys > 1u && !a.unknown) b = fromKey<Quick>(1u, spot, tolerance);
+            if (f->keys > 1u) b = fromKey<Quick>(1u, spot, tolerance);
         }
+        // The two tell of one light, which stands still: where one alone tells of it at once, that is enough.
         const bool first = a.found > .2, second = b.found > .2;
-        o.light = kWaits, o.unknown = a.unknown || b.unknown;
+        o.light = kWaits, o.unknown = (a.unknown || b.unknown) && !first && !second;
         if (!first && !second) return o;
         const float ca = first ? saturate((a.found - .2) * 4.0 + .001) * (1.0 - f->weight) : 0.0, cb = second ? saturate((b.found - .2) * 4.0 + .001) * f->weight : 0.0;
         const float t = !second ? 0.0 : !first ? 1.0 : cb / (ca + cb);
