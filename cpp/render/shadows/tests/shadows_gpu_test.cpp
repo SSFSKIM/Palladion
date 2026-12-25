@@ -725,5 +725,58 @@ TEST(PlacedLight, IsTheSameWhateverItsNumber) {
   EXPECT_TRUE(tk::noErrors(*dev));
 }
 
+// ---- What a share goes through within the shutter -------------------------------------------------------------------
+
+// A plate that goes past throws an edge that is there and gone: under it a share is all or nothing at every moment, whatever its
+// mean. Under one that stands nothing changes, however soft its edge; and where no surface answers light nothing is asked.
+TEST(LampChanges, AreHowFarAShareGoesFromItsMean) {
+  PLD_SHADOWS_OPEN(dev);
+  const auto answers = std::make_shared<scene::ShaderCall>();
+  answers->point = schema::ShaderPoint::PaintedSurface;
+  for (const float wide : {.001f, .4f}) {
+    World w(*dev);
+    w.ask->width = 640, w.ask->height = 360, w.ask->whole = true, w.ask->step = 4, w.ask->changes = true;
+    ASSERT_NO_FATAL_FAILURE(w.open(8));
+    Box goes{{-.6f, -.4f, .6f}, {.3f, .3f, 1e-4f}};
+    const Box stands{{.6f, .5f, .6f}, {.2f, .2f, 1e-4f}};
+    goes.speed = .6f;
+    std::vector<scene::Draw3> draws{box(kFloor), box(goes, 8), box(stands)};
+    draws[0].shader = answers;
+    const std::vector<scene::Lamp> lamps{sun({0, 0, 1}, wide)};
+    const auto d = above(draws, lamps);
+    ASSERT_NO_FATAL_FAILURE(w.frame(d, resources(), formulas(d)));
+    ASSERT_EQ(w.changed.size(), 640u * 360u);
+    const CastLamp l = cast_lamp(lamps[0], 0);
+    double most = 0, mean = 0;
+    U changing = 0, wrong = 0, still = 0;
+    for (U y = 2; y < 360; y += 5)
+      for (U x = 2; x < 640; x += 5) {
+        const std::size_t k = std::size_t(y) * 640 + x;
+        const auto at = place(*w.ask, x, y);
+        const double down = (w.changed[k] & 31) / 31., up = (w.changed[k] >> 5 & 31) / 31.;
+        if (std::abs(w.seen[k].arrives[3] - 20) > .001f) continue;  // a plate
+        double low = 1, high = 0, sum = 0;
+        for (U m = 0; m < 8; ++m) {
+          Box now = goes;
+          now.at[0] += .6f * (float(m) + .5f) / 8;
+          const double e = summed(l, at, [&](const double (&v)[3]) { return left({now, stands}, at, v); }, 24);
+          low = std::min(low, e), high = std::max(high, e), sum += e / 8;
+        }
+        if (high - low < .02) still += w.changed[k] != 0;  // by a corner of what goes past, at the most
+        if (high - low < .3 || sum < .03 || sum > .97) continue;
+        ++changing;
+        const double off = std::max(std::abs(sum - low - down), std::abs(high - sum - up));
+        mean += off, most = std::max(most, off), wrong += off > .15;
+      }
+    std::printf("[shadows] a sun of %.3f: %u places under what goes past, %.3f off in the middle, %.3f at most, %u by .15; %u where nothing changes\n", double(wide), changing, mean / changing,
+                most, wrong, still);
+    EXPECT_GT(changing, 300u);
+    EXPECT_LT(mean / changing, .05);
+    EXPECT_LT(wrong, changing / 20);
+    EXPECT_LT(still, 40u);
+  }
+  EXPECT_TRUE(tk::noErrors(*dev));
+}
+
 }  // namespace
 }  // namespace palladion::render::shadows::test

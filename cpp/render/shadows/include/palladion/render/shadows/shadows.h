@@ -81,6 +81,15 @@ std::vector<graph::NodeRef> add_shares_from_first(graph::GraphBuilder&, const sc
                                                   graph::NodeRef first, std::span<const graph::NodeRef> shares, std::uint32_t from,
                                                   const CastScenes& scenes, float opacity = 1);
 
+/// How far each lamp's share goes below and above its mean within the shutter, for the surfaces that answer light by colours of their
+/// own (scene::answers_light): a word like the shares', of each ten bits the lower five how far down and the upper how far up, in 31sts.
+/// 0 where nothing changes. A colour that steps over the light is then the mean of what it is at the least and at the greatest, by
+/// how the mean lies between them, where the colour of the mean would be one that was never there.
+inline constexpr char kLampChanges[] = "engine.lamp_changes", kLampChangesForm[] = "lamp_changes.v1";
+/// The nodes of a view of a blurred frame, one for each of its add_shares', asked `whole`; none where no such surface is or nothing moves.
+std::vector<graph::NodeRef> add_changes(graph::GraphBuilder&, const scene::FrameDescription&, graph::NodeRef surfaces, std::span<const graph::NodeRef> shares,
+                                        const CastScenes& scenes, std::uint32_t step);
+
 /// A place that is told its light, in kLightPlacesForm: LightPlacesHead and then `count` of these, by whoever has the places
 /// (shaders/shadows/placed.slang).
 struct LightPlace {

@@ -75,6 +75,7 @@ struct Ask {
   std::optional<U> from;  // the step of a first view, asked whole, that this one takes its light from
   std::vector<LightPlace> places;  // and which places are told theirs (engine.placed_light), with room at first for so many
   U expected = 0;
+  bool changes = false;  // whether what each lamp's share goes through within the shutter is read, too (engine.lamp_changes)
 };
 inline constexpr char kCheckPlaces[] = "check.places";
 
@@ -94,7 +95,9 @@ inline void register_check(Registry& r, std::shared_ptr<const Ask> ask) {
   scene.list = true, shares.name = "shares", shares.list = true;
   PortDecl placed;
   placed.name = "placed", placed.structure = Structure::Records, placed.list = true;
-  k.inputs = {surfaces, scene, shares, placed};
+  PortDecl changes;
+  changes.name = "changes", changes.list = true;
+  k.inputs = {surfaces, scene, shares, placed, changes};
   ParamDecl nonce;
   nonce.name = "nonce";
   nonce.type = ParamType::U32;
@@ -110,7 +113,7 @@ inline void register_check(Registry& r, std::shared_ptr<const Ask> ask) {
   Implementation i;
   i.kind = kCheck, i.id = "check";
   i.classes = {gpu::DeviceClass::VulkanCore};
-  i.forms = {"check.seen", "", {{view3d::kSurfacesForm}, {rays::kSceneForm}, {kLampSharesForm}, {kPlacedLightForm}}};
+  i.forms = {"check.seen", "", {{view3d::kSurfacesForm}, {rays::kSceneForm}, {kLampSharesForm}, {kPlacedLightForm}, {kLampChangesForm}}};
   i.exec.modules = {check::check(), check::check_glass(), check::check_moves(), check::check_glass_moves()};
   for (const auto& m : i.exec.modules) i.exec.pipelines.push_back(gpu::ComputePipelineDesc{m, "csCheck", "check"});
   i.exec.plan = [](std::span<const NodeShape> n, const PlanContext&) {
@@ -128,6 +131,13 @@ inline void register_check(Registry& r, std::shared_ptr<const Ask> ask) {
     q.name = "back", q.kind = gpu::PassKind::Copy;
     q.uses = {{SlotRef::own(2), Read, copy}, {SlotRef::output(), Write, copy}};
     f.passes = {p, q};
+    if (!n[0].inputs[4].empty()) {  // or places, or these
+      f.slots.push_back({"changes", gpu::SlotKind::Bytes, gpu::Memory::Readback});
+      for (U e = 0; e < n[0].inputs[4].size(); ++e) {
+        q.name = "changes", q.uses = {{SlotRef::input(4, std::int32_t(e), 0), Read, copy}, {SlotRef::own(3), Write, copy}};
+        f.passes.push_back(q);
+      }
+    }
     if (n[0].inputs[3].empty()) return f;
     f.slots.push_back({"placed", gpu::SlotKind::Bytes, gpu::Memory::Readback});
     for (U e = 0; e < n[0].inputs[3].size(); ++e) {
@@ -145,6 +155,7 @@ inline void register_check(Registry& r, std::shared_ptr<const Ask> ask) {
     Sizes s;
     s.slots = {sizeof(Frame) + after_bytes(v.taken, v.m, chunks), sizeof(Looks) + 16 * draws + 4 * chunks, bytes(c.width, c.height)};
     if (const auto& placed = c.nodes[0]->inputs.at(3); !placed.empty()) s.slots.push_back(8 * ask->places.size() * placed.size());
+    if (const auto& changes = c.nodes[0]->inputs.at(4); !changes.empty()) s.slots.push_back(A(4) * c.width * c.height * changes.size());
     return s;
   };
   i.exec.cpu = [ask](const CpuContext& c) {
@@ -179,6 +190,8 @@ inline void register_check(Registry& r, std::shared_ptr<const Ask> ask) {
   };
   i.exec.record = [ask](RecordContext& c) {
     if (c.template_index == 1) return void(c.list.copy(c.pass, 0, 0, c.sizes.slots[2]));
+    if (c.template_index && !c.nodes[0]->inputs.at(4).empty())
+      return void(c.list.copy(c.pass, 0, A(4) * c.width * c.height * (c.template_index - 2), A(4) * c.width * c.height, 0, c.width * 4));
     if (c.template_index) {
       const A all = 8 * ask->places.size(), there = c.graph.slots[c.graph.uses[c.graph.passes[c.pass].firstUse].slot].bytes;  // fewer at first
       return void(c.list.copy(c.pass, 0, all * (c.template_index - 2), std::min(all, there)));
@@ -256,6 +269,7 @@ struct World {
   /// Of the last frame.
   std::vector<Seen> seen;
   std::vector<std::vector<float>> placed;  // of each of Ask::places, by lamp
+  std::vector<U> changed;                  // of each pixel's first surface, one node's after another's
   U attempts = 0;
   std::vector<std::pair<std::string, A>> times;     // each pass's name and nanoseconds, where they were timed
   std::map<std::string, std::vector<U>> reports;    // the head of each node's list of those that ask for themselves
@@ -294,7 +308,7 @@ struct World {
 
   void frame(const std::shared_ptr<const scene::FrameDescription>& desc, const regions::ResourceFn& resources,
              std::shared_ptr<const exprnodes::Package> formulas) {
-    times.clear(), reports.clear(), seen.clear(), placed.clear();
+    times.clear(), reports.clear(), seen.clear(), placed.clear(), changed.clear();
     ASSERT_TRUE(casts(*desc));
     rays::Casters::Choice choice;
     choice.bytes = [&](const ir::Hash& mesh) { return resources(mesh).size(); };
@@ -320,7 +334,10 @@ struct World {
     std::vector<Input> placed_light;
     if (!ask->places.empty())
       for (const NodeRef n : add_placed_light(b, *desc, b.add(kCheckPlaces, {Value::u32(0)}, {}), scenes, ask->step, ask->whole, ask->expected)) placed_light.push_back(Input::of(n));
-    b.picture(b.add(kCheck, {Value::u32(0)}, {{Input::of(surfaces)}, asked, shares, placed_light}));
+    std::vector<Input> changes;
+    if (ask->changes)
+      for (const NodeRef n : add_changes(b, *desc, surfaces, made, scenes, ask->step)) changes.push_back(Input::of(n));
+    b.picture(b.add(kCheck, {Value::u32(0)}, {{Input::of(surfaces)}, asked, shares, placed_light, changes}));
     auto built = b.build();
     ASSERT_TRUE(built.graph) << built.errors.at(0).to_string();
     const Canonical canon = canonical(*built.graph);
@@ -363,6 +380,7 @@ struct World {
       times.clear();
       inst = instantiate(ctx);  // a retry would keep what the first attempt made, which lies in a frame that is gone here
     }
+    if (ask->changes) changed = told;
     const std::size_t n = ask->places.size(), lamps = casting_lamps(*desc->scene3).size();
     for (std::size_t i = 0; i < n; ++i) {
       auto& to = placed.emplace_back();
