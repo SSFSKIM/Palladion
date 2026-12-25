@@ -130,7 +130,14 @@ Shader::Shader(const Draw& draw, double near, bool above_white, const Shader* li
     return;
   }
   if (p.kind == Paint::Kind::Soft) {
-    field_ = like ? like->field_ : std::make_shared<const soft::Field>(p.source, p.sigma, p.space == Paint::Space::Linear);
+    const bool light = p.space == Paint::Space::Linear;
+    if (p.sigma[0] > 0 && p.sigma[1] > 0) {
+      field_ = like ? like->field_ : std::make_shared<const soft::Field>(p.source, p.sigma, light);
+    } else {
+      const auto& m = p.to_gradient;  // in the source's coordinates a length is as long as this at least
+      const double least = std::fabs(m[0] * m[3] - m[1] * m[2]) / std::max(stretch(m), 1e-300);
+      streak_ = like ? like->streak_ : std::make_shared<const soft::Streak>(*p.source, p.sigma, light, near * least);
+    }
     return;
   }
   if (p.kind == Paint::Kind::Image) {
@@ -251,6 +258,7 @@ Rgba Shader::fill(double x, double y, int level) const {
   if (lit_) return painted(lit_->at(in_paint(x, y), lit_->beside(in_paint(x, y))));
   if (bent_) return bent_->parts[bent_->net.triangle(in_paint(x, y))].at(x, y, level);
   if (field_) return painted(field_->at(in_paint(x, y), level));
+  if (streak_) return painted(streak_->at(in_paint(x, y), level));
   if (image_) return painted(image_->at(in_paint(x, y)));
   double t;
   return coordinate(x, y, t) ? color(x, y, t) : Rgba{};
@@ -296,9 +304,9 @@ std::pair<P2, P2> Shader::box_in_paint(P2 low, P2 high) const {
 
 bool Shader::nothing(P2 low, P2 high) const {
   if (edge_ && edge_->nothing(low, high, draw_->to_edge)) return true;
-  if (!field_ || draw_->paint.inverse) return false;
+  if (!(field_ || streak_) || draw_->paint.inverse) return false;
   const auto [c, h] = box_in_paint(low, high);
-  return !field_->reaches(c - h, c + h);
+  return field_ ? !field_->reaches(c - h, c + h) : !streak_->reaches(c - h, c + h);
 }
 
 double Shader::seams(P2 low, P2 high, int level, int painted, std::vector<Line>& lines, std::vector<Circle>& circles, std::vector<std::pair<P2, P2>>& chords, const lit::Beside* beside) const {
@@ -350,6 +358,14 @@ double Shader::paint_seams(P2 low, P2 high, int level, std::vector<Line>& lines,
                      lit_->detail(low, high, draw_->paint.to_gradient, level, beside, chords)});
   }
   if (bent_) return seams_on_net(low, high, level, lines, circles, chords);
+  if (streak_) {
+    const auto [c, h] = box_in_paint(low, high);
+    const double across = streak_->sigmas(c - h, c + h);
+    std::vector<std::pair<P2, P2>> found;
+    const bool named = streak_->seams(c - h, c + h, level, found);
+    for (const auto& [p, q] : found) chords.emplace_back(to_pixels(p), to_pixels(q));
+    return std::max(across > 2 ? across / 10 : 0, named ? 0.0 : 2.0);
+  }
   if (field_ || image_) {
     const auto [c, h] = box_in_paint(low, high);
     if (image_) {

@@ -346,6 +346,7 @@ Picture random_picture(std::uint64_t seed, const Wants& wants) {
       const double turn = r.in(0, 6.3), k = std::exp(r.in(-0.5, 0.5)), blur = std::exp(r.in(std::log(0.5), std::log(12.0)));
       p.to_gradient = {k * std::cos(turn), k * std::sin(turn), -k * std::sin(turn), k * std::cos(turn), r.in(-3, 12), r.in(-3, 8)};
       p.sigma = {k * blur, k * blur * (r.one_in(2) ? 1 : r.in(0.5, 2))};
+      if (wants.streaks) p.sigma[std::size_t(r.below(2))] = 0;
       p.fade = r.one_in(2) ? 1 : r.unit();
       p.tinted = r.one_in(3);
       p.inverse = p.tinted && r.one_in(2);

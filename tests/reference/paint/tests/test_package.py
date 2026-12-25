@@ -448,6 +448,24 @@ def test_a_blurred_picture_is_its_source_spread_where_it_lies(tmp_path):
     close(at(image, 6.2, 1.5), GROUND)
 
 
+def test_a_picture_blurred_along_one_axis(tmp_path):
+    # As a lamp's streak: along x of the source, which is turned by a quarter here, so up and down in the frame.
+    lamp = box(-1, -1, 1, 1, (1, 0, 0))
+    lamp.group_part = fb.Part.Source
+    lamp.translation, lamp.rotation = (-5., .03, 0.), (0., 0., math.sqrt(.5), math.sqrt(.5))
+    soft = N.SoftPicture(lamp, mix="srgb")
+    soft.blur_sigma = (.3, 0.)
+    glow = N.WholePicture(soft, soft)
+    glow.fill_opacity = 1.
+    image = drawn(tmp_path, glow, lamp)
+    at_x = (np.arange(200) + .5) / 200 / U
+    up = lambda y: np.mean(erfs(y - .03 + at_x - 1, .3) - erfs(y - .03 + at_x + 1, .3))
+    for y in (0., .9, 1.2, 1.9):
+        close(at(image, -5, y), over((1, 0, 0), up(y)))
+        close(at(image, -4.1, y), over((1, 0, 0), up(y)))
+        close(at(image, -4, y), GROUND)
+
+
 def test_a_paint_is_opaque_to_an_inverse_picture(tmp_path):
     # Beside one another, each the source of an inverse picture that isn't blurred, which paints all of a blue box but where it is.
     def faint():

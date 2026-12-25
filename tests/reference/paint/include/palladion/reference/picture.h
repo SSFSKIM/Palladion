@@ -181,7 +181,7 @@ struct Paint {
   // A Soft: the picture `source`, whose coordinates `to_gradient` gives, spread by a Gaussian. `space` says which values
   // are averaged, Encoded or Linear.
   std::shared_ptr<const Picture> source;
-  std::array<double, 2> sigma{};  // along x and y of the source's coordinates; both above 0
+  std::array<double, 2> sigma{};  // along x and y of the source's coordinates; one may be 0: along that axis it isn't spread
   double fade = 1;                // multiplies what is painted, after `inverse`
   double bright = 1;              // multiplies its premultiplied colour, whose alpha stays
   bool tinted = false;            // `color` in place of its colours; an Image's too

@@ -847,7 +847,7 @@ struct Maker {
   std::optional<Paint> blurred(std::uint32_t i, const eval::EvaluatedPaint& used, S::PropertyId own, const Affine& m) {
     if (of == Of::Card) refuse(i, "a blurred picture on a card");
     finite_or_refuse(i, {used.sigma[0], used.sigma[1], used.alpha}, "a blur");
-    if (!(used.sigma[0] > 0 && used.sigma[1] > 0)) refuse(i, "painted with a picture that is blurred along one axis or none");
+    if (!(used.sigma[0] >= 0 && used.sigma[1] >= 0 && used.sigma[0] + used.sigma[1] > 0)) refuse(i, "painted with a picture that is blurred by less than nothing, or by nothing");
     if (used.interpolation == S::Interpolation::OkLab) refuse(i, "a blur in OKLab");
     const auto back = inverse(times(m, used.place));
     if (!back) return std::nullopt;

@@ -216,6 +216,62 @@ TEST(Agree, Images) { agree({.strokes = true, .gradients = false, .groups = fals
 TEST(Agree, Tilted) { agree({.strokes = true, .gradients = true, .groups = true, .tilts = true}, 2200001, 40, 12); }
 TEST(Agree, TiltedPaints) { agree({.strokes = true, .gradients = false, .groups = false, .images = true, .nets = true, .lit = true, .edges = true, .tilts = true}, 2300001, 20, 12); }
 TEST(Agree, TiltedBlurs) { agree({.strokes = true, .gradients = false, .groups = false, .blurs = true, .tilts = true}, 2400001, 10, 12); }
+// A box blurred along one axis alone: spread there, and across it as sharp as it is, wherever its sides lie in a pixel.
+TEST(Blur, ABoxAlongOneAxis) {
+  const auto encoded = [](double v) { return v <= 0.0031308 ? 12.92 * v : 1.055 * std::pow(v, 1 / 2.4) - 0.055; };
+  const auto cdf = [](double z) { return 0.5 * std::erfc(-z / std::sqrt(2.0)); };
+  const auto mean = [&](double edge, double sigma, double at) {  // of what lies right of an edge, over [at, at + 1]
+    const auto to = [&](double x) {
+      const double z = (x - edge) / sigma;
+      return sigma * (z * cdf(z) + std::exp(-0.5 * z * z) / std::sqrt(2 * M_PI));
+    };
+    return to(at + 1) - to(at);
+  };
+  for (const bool light : {false, true})
+    for (const int axis : {0, 1})
+      for (const double side : {4.0, 4.003, 4.97, 4.5})
+        for (const double sigma : {0.3, 2.5}) {
+          // Its lower half is half as dark: of two draws that meet at 6.25 along the blur.
+          auto source = std::make_shared<Picture>();
+          const auto at = [&](double u, double v) { return axis ? P2{v, u} : P2{u, v}; };
+          for (const auto& [a, b, c] : {std::tuple(5.5, 6.25, 1.0), std::tuple(6.25, 9.0, 0.5)}) {
+            source->regions.push_back({{{at(a, side), {{1, {at(b, side)}}, {1, {at(b, 7)}}, {1, {at(a, 7)}}}, true}}});
+            Draw d;
+            d.region = std::uint32_t(source->regions.size() - 1);
+            d.paint.color = {c, c, c, 1};
+            source->draws.push_back(d);
+          }
+          Picture f;
+          f.width = f.height = 14;
+          f.regions.push_back({{{{0, 0}, {{1, {P2{14, 0}}}, {1, {P2{14, 14}}}, {1, {P2{0, 14}}}}, true}}});
+          Draw d;
+          d.paint.kind = Paint::Kind::Soft;
+          d.paint.space = light ? Paint::Space::Linear : Paint::Space::Encoded;
+          d.paint.source = source;
+          d.paint.sigma[std::size_t(axis)] = sigma;
+          f.draws.push_back(d);
+          const OverlayImage image = Overlay(f).draw(Ground::Nothing);
+          for (int v = 2; v < 9; ++v)
+            for (int u = 0; u < 14; ++u) {
+              const double* c = &image.rgba[std::size_t((axis ? u : v) * 14 + (axis ? v : u)) * 4];
+              const double tall = std::clamp(v + 1 - side, 0.0, 1.0) * (v < 7);
+              const double first = mean(5.5, sigma, u) - mean(6.25, sigma, u), second = mean(6.25, sigma, u) - mean(9, sigma, u);
+              EXPECT_NEAR(c[3], tall * (first + second), 2e-5) << light << axis << " " << side << " " << sigma << " at " << u << " " << v;
+              if (!light) EXPECT_NEAR(c[0], tall * (first + 0.5 * second), 2e-5) << axis << " " << side << " " << sigma << " at " << u << " " << v;
+              if (light && first + second > 0.9999) {  // where all of it is covered, the light by itself
+                double want = 0;
+                for (int k = 0; k < 2000; ++k) {
+                  const double x = u + (k + 0.5) / 2000, a = cdf((x - 5.5) / sigma) - cdf((x - 6.25) / sigma), b = cdf((x - 6.25) / sigma) - cdf((x - 9) / sigma);
+                  want += encoded(a + b * std::pow((0.5 + 0.055) / 1.055, 2.4)) / 2000;
+                }
+                EXPECT_NEAR(c[0], tall * want, 1e-4) << axis << " " << side << " at " << u << " " << v;
+              }
+            }
+        }
+}
+// Blurred along one axis alone.
+TEST(Agree, Streaks) { agree({.strokes = true, .gradients = false, .groups = false, .blurs = true, .streaks = true}, 2500001, 20, 12); }
+TEST(Agree, StreaksOfPaints) { agree({.strokes = true, .gradients = false, .groups = false, .blurs = true, .images = true, .lit = true, .edges = true, .streaks = true}, 2600001, 10, 12); }
 // On nets that lie bent and over themselves, and light as a paint.
 TEST(Agree, OnNets) { agree({.strokes = true, .gradients = true, .groups = false, .images = true, .nets = true}, 900001, 30, 12); }
 TEST(Agree, Lit) { agree({.strokes = true, .gradients = false, .groups = false, .lit = true}, 1000001, 30, 12); }

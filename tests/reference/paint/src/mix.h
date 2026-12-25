@@ -11,6 +11,7 @@
 #include "net.h"
 #include "ramp.h"
 #include "soft.h"
+#include "streak.h"
 
 namespace palladion::reference::mix {
 
@@ -100,7 +101,8 @@ class Shader {
   std::array<double, 6> to_grain_{};                  // to which this leads
   std::shared_ptr<const image::Light> light_;
   Rgba solid_;
-  std::shared_ptr<const soft::Field> field_;          // a Soft's
+  std::shared_ptr<const soft::Field> field_;          // a Soft's,
+  std::shared_ptr<const soft::Streak> streak_;        // or that of one which is spread along one axis alone
   std::shared_ptr<const image::Reader> image_;        // an Image's
   std::shared_ptr<const Bent> bent_;                  // of one on a net, and then nothing else of it: a shader for each triangle
   double ax_ = 0, ay_ = 0, a0_ = 0;                   // a Linear's coordinate: ax x + ay y + a0
