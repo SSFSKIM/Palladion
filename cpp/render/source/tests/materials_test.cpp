@@ -12,6 +12,7 @@
 #include <string>
 #include <vector>
 
+#include "block_build.h"
 #include "palladion/daemon/jobs/build.h"
 #include "palladion/gpu/testkit.h"
 #include "palladion/media/loop_sinks.h"
@@ -190,6 +191,7 @@ struct Ask {
   std::function<void(eval::test::Package&, U hills, U card)> more = {};
   bool corners = false;  // card_mesh's
   bool two_views = false;  // a frame of several steps is blurred from two views of it
+  std::shared_ptr<const ir::Blobs> blobs = nullptr;  // of the points that are data over time
 };
 
 /// `corners`: with a colour and a value of each of its vertices, by which an engine's own surface is coloured too.
@@ -280,7 +282,9 @@ class Materials : public ::testing::Test {
   }
   static void draw(const std::shared_ptr<const scene::OpenedScene>& scene, const Ask& ask, Pictures& out, std::string* refused = nullptr) {
     ASSERT_TRUE(scene);
-    const auto workers = std::make_shared<SceneWorkers>(scene);
+    Brought brought = brought_by(scene);
+    if (ask.blobs) brought.blobs = ask.blobs;
+    const auto workers = std::make_shared<SceneWorkers>(scene, brought);
     Parts parts;
     parts.rays = device->facts().rays.enabled, parts.two_views = ask.two_views;
     auto registry = make_registry(device->deviceClass(), parts);
@@ -681,6 +685,59 @@ TEST_F(Materials, AMaterialIsToldTheColourAndTheValueOfItsVertices) {
   Pictures told, same;
   ASSERT_NO_FATAL_FAILURE(draw({.more = dress("Vertices"), .corners = true}, told));
   ASSERT_NO_FATAL_FAILURE(draw({.more = dress("Same"), .corners = true}, same));
+  expect_alike(told, same);
+}
+
+// Between two samples that are bent the other way each and have values on both sides of what the shader looks for.
+TEST_F(Materials, AMaterialIsToldTheColourAndTheValueOfAMeshThatBends) {
+  namespace st = shapes::testing;
+  const auto blobs = std::make_shared<st::Blobs>();
+  const auto dress = [&](const std::string& type) {
+    return [=](eval::test::Package& s, U, U card) {
+      constexpr U kCells = 8;
+      st::Mesh mesh = st::grid(kCells, kCells);
+      schema::SampledMeshT of;
+      for (const double way : {-1., 1.}) {
+        st::Sample k;
+        k.each = 2, k.value_form = ir::ValueForm::Words;
+        for (U i = 0; i < mesh.points; ++i) {
+          const double x = 4. * (i % (kCells + 1)) / kCells - 2, y = 4. * (i / (kCells + 1)) / kCells - 2;
+          k.places.push_back({x, y, .3 + way * .3 * std::sin(2 * x)});
+          k.values.insert(k.values.end(), {3 * x - y + way, 100});  // and one that nothing reads
+          if (way < 0)
+            for (const double c : {x / 4 + .5, y / 4 + .5, .5, 1.}) mesh.colors.push_back(float(c));
+        }
+        auto raw = st::block(k);
+        const std::uint64_t bytes = raw.size();
+        std::string why;
+        const auto head = ir::shape_head(raw, bytes, why);
+        ASSERT_TRUE(head) << why;
+        const ir::Hash hash = blobs->add(std::move(raw));
+        auto blob = std::make_unique<schema::BlobT>();
+        blob->digest = std::make_unique<schema::BlobDigest>(schema::BlobHashAlgorithm::Sha256, flatbuffers::make_span(hash.bytes)), blob->size = bytes, blob->role = "shape";
+        auto sample = std::make_unique<schema::ShapeSampleT>();
+        sample->low = std::make_unique<schema::Vec3>(head->low[0], head->low[1], head->low[2]), sample->high = std::make_unique<schema::Vec3>(head->high[0], head->high[1], head->high[2]);
+        s.pkg->blobs.push_back(std::move(blob)), of.samples.push_back(std::move(sample));
+      }
+      // The table is in the digests' order.
+      const auto id = [](const schema::BlobT& b) { return std::vector<std::uint8_t>(b.digest->bytes()->begin(), b.digest->bytes()->end()); };
+      const bool turned = id(*s.pkg->blobs[1]) < id(*s.pkg->blobs[0]);
+      if (turned) std::swap(s.pkg->blobs[0], s.pkg->blobs[1]);
+      of.samples[0]->points = turned, of.samples[1]->points = !turned;
+      of.mesh = std::make_unique<schema::ResourceRef>(s.ref(mesh.bytes())), of.values = {"heat", "other"};
+      of.sample_step = eval::kFlicksPerSecond, of.between = schema::ShapeBetween::Mixed;
+      auto& surface = *s.pkg->composition->nodes[card]->kind.AsSurface();
+      surface.source.Set(std::move(of));
+      s.base(card, P::SampleTime, constant({.5}));
+      const U shader = s.shader(At::SurfaceMaterial, type, kLook);
+      s.shader_value(shader, "base", {0.2, 0.5, 0.3});
+      if (type == "Same") s.shader_value(shader, "metal", {0}), s.shader_value(shader, "rough", {0.6});
+      surface.shader = shader;
+    };
+  };
+  Pictures told, same;
+  ASSERT_NO_FATAL_FAILURE(draw({.more = dress("Vertices"), .blobs = blobs}, told));
+  ASSERT_NO_FATAL_FAILURE(draw({.more = dress("Same"), .blobs = blobs}, same));
   expect_alike(told, same);
 }
 
