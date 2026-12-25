@@ -30,12 +30,12 @@ Names values(const std::string& name) {
 TEST(ExactSceneSchema, EveryFieldIsKnown) {
   // Drawn or refused in package.cpp, but for those said to be no picture's.
   const std::map<const char*, Names> known = {
-      {"Composition", {"nodes", "background", "look", "generated", "effects", "finish",
+      {"Composition", {"nodes", "background", "background_of", "look", "generated", "effects", "finish",
                        // read by the evaluator, or of 2D, sound and time
                        "expr", "tracks", "timing", "cues", "frame_size", "narrations", "reads", "layout_poses", "view_group", "sounds", "claims",
                        "column_reads"}},
       {"Node", {"parent", "key", "type_name", "kind", "properties", "blend", "part", "isolate", "label",
-                "id", "embedding", "domain",  // as evaluated
+                "id", "embedding", "domain", "shown_frame", "own_time",  // as evaluated
                 "provenance", "layout_item", "avoid", "mask_kind",
                 "order_by", "world"}},
       {"Surface", {"source", "double_sided", "color_by", "lines", "casts_shadows", "maps", "cut", "shader"}},

@@ -118,6 +118,7 @@ class Scene:
         if not all(isinstance(c, float) for c in bg):
             raise TypeError("Scene.background: the background is one constant colour for the scene (FD9)")
         self.background = bg
+        self.background_of = None  # the node whose fill colour is the background at each instant, where that changes
         self.frame_size = (float(frame_height) * float(aspect), float(frame_height))
         self.look = lighting.look(look)  # None: the film's, else "film"
         if fill_light not in (None, 0):
@@ -464,7 +465,7 @@ class Scene:
     # -- transactions ------------------------------------------------------------
     # The scene's own state a compile may change, restored by `compiling()`; the rest
     # of its attributes are fixed at construction (tests enumerate both).
-    _RESTORED = ("timeline", "background", "frame_size", "_intervals", "_grouped", "_constraints", "_cues",
+    _RESTORED = ("timeline", "background", "background_of", "frame_size", "_intervals", "_grouped", "_constraints", "_cues",
                  "_blobs", "_narrations", "_generated", "_sounds", "_claims", "_layout_poses", "_view_group", "effects",
                  "finish", "own_finish", "film_finish", "in_frame",
                  "_default_lamps", "_fills")
@@ -989,9 +990,10 @@ class _Emitter:
         b = self.b
         # A timeline can settle a Path to ExprPath's tuple of coordinates
         # once clips are known. Keep the node (its key, reads and tracks).
-        if isinstance(n, N.Path) and not isinstance(n.points, tuple):
-            fields = [(fb.PathDataAddVerbs, n.verbs), (fb.PathDataAddPoints, n.points)]
-            if n.widths is not None:
+        settled = getattr(n, "settled", None)  # the points of an ExprPath that all came to numbers
+        if settled is not None or isinstance(n, N.Path) and not isinstance(n.points, tuple):
+            fields = [(fb.PathDataAddVerbs, n.verbs), (fb.PathDataAddPoints, n.points if settled is None else settled)]
+            if getattr(n, "widths", None) is not None:
                 if 2 * len(n.widths) != len(n.points):
                     raise SceneInvalid(f"{_named(n)} has {len(n.widths)} widths for {len(n.points) // 2} points", n.site)
                 fields.append((fb.PathDataAddWidths, n.widths))
@@ -1000,10 +1002,7 @@ class _Emitter:
             fb.PathResourceAddData(b, fb.CreateResourceRef(b, r))
             return fb.PathSource.PathResource, fb.PathResourceEnd(b)
         if isinstance(n, (N.Path, N.ExprPath)):
-            if getattr(n, "widths", None) is not None:
-                raise SceneInvalid(f"{_named(n)} has a stroke whose width changes along it and points that follow values, "
-                                   "which is not drawn yet: give it an even stroke, or points that are numbers", n.site)
-            data = self._flat_resource(fb.PathVerbsStart, [(fb.PathVerbsAddVerbs, n.verbs)], fb.PathVerbsEnd)
+            data = self._flat_resource(fb.PathVerbsStart, [(fb.PathVerbsAddVerbs, n.verbs), *self.widths_of(n)], fb.PathVerbsEnd)
             r = self.resource(data)
             points = self.expr_ref(n.points)
             fb.ExprPathStart(b)
@@ -1035,19 +1034,9 @@ class _Emitter:
             verbs = [(fb.PathVerbsAddVerbs, n.verbs)]
             if n.pieces is not None:
                 verbs.append((fb.PathVerbsAddPieces, n.pieces))
+            verbs += self.widths_of(n)
             r = self.resource(self._flat_resource(fb.PathVerbsStart, verbs, fb.PathVerbsEnd))
-            terms = []
-            for matrix, values in n.terms:
-                entries = fb.LinearDataAddNarrow if matrix.dtype == np.float32 else fb.LinearDataAddWide
-                data = self.resource(self._flat_resource(
-                    fb.LinearDataStart, [(fb.LinearDataAddRows, matrix.shape[0]), (fb.LinearDataAddColumns, matrix.shape[1]),
-                                         (entries, matrix.T.reshape(-1))], fb.LinearDataEnd))
-                ref = self.expr_ref(values)
-                fb.LinearTermStart(b)
-                fb.LinearTermAddData(b, fb.CreateResourceRef(b, data))
-                fb.LinearTermAddValues(b, ref)
-                terms.append(fb.LinearTermEnd(b))
-            terms = self.vector(fb.LinearPathStartTermsVector, terms)
+            terms = self.linear_terms(n.terms, fb.LinearPathStartTermsVector)
             fb.LinearPathStart(b)
             fb.LinearPathAddVerbs(b, fb.CreateResourceRef(b, r))
             fb.LinearPathAddTerms(b, terms)
@@ -1065,6 +1054,32 @@ class _Emitter:
             fb.PathSwitchAddAlternates(b, alternates)
             return fb.PathSource.PathSwitch, fb.PathSwitchEnd(b)
         return None
+
+    @staticmethod
+    def widths_of(n: N.Node) -> list:
+        """The widths of a stroke along an outline whose points move, as a field of its verbs' resource."""
+        widths = getattr(n, "widths", None)
+        if widths is None:
+            return []
+        points = N._points_used(n.verbs)
+        if len(widths) != points:
+            raise SceneInvalid(f"{_named(n)} has {len(widths)} widths for {points} points", n.site)
+        return [(fb.PathVerbsAddWidths, widths)]
+
+    def linear_terms(self, terms, start) -> int:
+        """The terms of a sum, as the vector that `start` begins."""
+        b, out = self.b, []
+        for matrix, values in terms:
+            entries = fb.LinearDataAddNarrow if matrix.dtype == np.float32 else fb.LinearDataAddWide
+            data = self.resource(self._flat_resource(
+                fb.LinearDataStart, [(fb.LinearDataAddRows, matrix.shape[0]), (fb.LinearDataAddColumns, matrix.shape[1]),
+                                     (entries, matrix.T.reshape(-1))], fb.LinearDataEnd))
+            ref = self.expr_ref(values)
+            fb.LinearTermStart(b)
+            fb.LinearTermAddData(b, fb.CreateResourceRef(b, data))
+            fb.LinearTermAddValues(b, ref)
+            out.append(fb.LinearTermEnd(b))
+        return self.vector(start, out)
 
     def kind(self, n: N.Node) -> tuple[int, int]:
         b = self.b
@@ -1317,6 +1332,14 @@ class _Emitter:
             return fb.NodeKind.Light, fb.LightEnd(b)
         if isinstance(n, (N.Form, N.FormLamp, N.FormPaint, N.FormLight, N.Edge, N.EdgePlace)):
             return forms.write(self, n)
+        if isinstance(n, N.RestMesh):
+            r = self.resource(self._flat_resource(fb.RestPlacesStart, [
+                (fb.RestPlacesAddPlaces, n.places.reshape(-1)), (fb.RestPlacesAddTriangles, n.triangles.reshape(-1))], fb.RestPlacesEnd))
+            terms = self.linear_terms(n.terms, fb.RestMeshStartTermsVector)
+            fb.RestMeshStart(b)
+            fb.RestMeshAddMesh(b, fb.CreateResourceRef(b, r))
+            fb.RestMeshAddTerms(b, terms)
+            return n.KIND, fb.RestMeshEnd(b)
         if isinstance(n, N._Paint):
             return self.paint(n)
         if isinstance(n, N.WholePicture):
@@ -1396,6 +1419,7 @@ class _Emitter:
                 fb.DashAddDashLength(b, float(n.dash.dash_length))
             dash = fb.DashEnd(b)
         paints = [self.paint_use(n, use) for use in (n.fill_paint, n.stroke_paint)]
+        rest = None if n.rest is None else self.named(n, n.rest, "lies at rest on")
         edge = None if n.edge is None else self.named(n, n.edge, "has the edge")
         fb.Path2DStart(b)
         fb.Path2DAddSourceType(b, source_type)
@@ -1411,6 +1435,8 @@ class _Emitter:
         for add, use in zip((fb.Path2DAddFillPaint, fb.Path2DAddStrokePaint), paints, strict=True):
             if use is not None:
                 add(b, use)
+        if rest is not None:
+            fb.Path2DAddRest(b, rest)
         if edge is not None:
             fb.Path2DAddEdge(b, edge)
         return fb.NodeKind.Path2D, fb.Path2DEnd(b)
@@ -1580,6 +1606,7 @@ class _Emitter:
         avoid = self.avoid(n) if n.avoid is not None else None
         world = self.world(n) if n.world else None
         order_by = self.order_by(n) if n.order_by else None
+        shown, own = (None if e is None else self.expr_ref([e]) for e in (n.shown_frame, n.own_time))
         fb.NodeStart(b)
         fb.NodeAddId(b, 0)
         fb.NodeAddParent(b, parent)
@@ -1611,6 +1638,10 @@ class _Emitter:
             fb.NodeAddOrderBy(b, order_by)
         if world is not None:
             fb.NodeAddWorld(b, world)
+        if shown is not None:
+            fb.NodeAddShownFrame(b, shown)
+        if own is not None:
+            fb.NodeAddOwnTime(b, own)
         return fb.NodeEnd(b)
 
     def order_by(self, n: N.Node) -> int:
@@ -1738,6 +1769,7 @@ class _Emitter:
             values = [x for v in n._props.values() if not isinstance(v, N.FromCurrent) for x in flat(v)]
             values += [x for attr in ("points", "components") if isinstance(getattr(n, attr, None), tuple)
                        for x in getattr(n, attr)]
+            values += [e for e in (n.shown_frame, n.own_time) if e is not None]
             if reaches(values):
                 return n.site
         for n in nodes:
@@ -1982,6 +2014,8 @@ class _Emitter:
         fb.CompositionAddTiming(b, timing)
         fb.CompositionAddCues(b, cues_vec)
         fb.CompositionAddBackground(b, fb.CreateVec3(b, *s.background))
+        if s.background_of is not None:
+            fb.CompositionAddBackgroundOf(b, self.node_index[id(s.background_of)])
         fb.CompositionAddFrameSize(b, fb.CreateVec2(b, *s.frame_size))
         if clips_vec is not None:
             fb.CompositionAddNarrations(b, clips_vec)

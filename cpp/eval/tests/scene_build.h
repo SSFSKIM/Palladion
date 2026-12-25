@@ -80,6 +80,14 @@ inline std::vector<std::uint8_t> path_verbs(const std::vector<S::PathVerb>& verb
   for (S::PathVerb x : verbs) v.push_back(std::uint8_t(x));
   return finish(fbb, S::CreatePathVerbsDirect(fbb, &v, &pieces));
 }
+/// The same, with a stroke's width at each point.
+inline std::vector<std::uint8_t> verbs_with_widths(const std::vector<S::PathVerb>& verbs, const std::vector<float>& widths) {
+  flatbuffers::FlatBufferBuilder fbb;
+  fbb.ForceDefaults(true);
+  std::vector<std::uint8_t> v;
+  for (S::PathVerb x : verbs) v.push_back(std::uint8_t(x));
+  return finish(fbb, S::CreatePathVerbsDirect(fbb, &v, nullptr, &widths));
+}
 /// A LinearData resource: `entries` a column after another, as doubles or (`narrow`) as floats.
 inline std::vector<std::uint8_t> linear_data(std::uint32_t rows, const std::vector<double>& entries, bool narrow = false) {
   flatbuffers::FlatBufferBuilder fbb;

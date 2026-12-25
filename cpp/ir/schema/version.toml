@@ -59,5 +59,7 @@
 # 63: a picture as the sky: Light.picture, unseen and caps, and pictures of linear light in 16-bit floats (ImageData.halves).
 # 64: the finish: FrameFinish with its ten properties (Bloom to Exposure), Composition.finish and a snapshot's finish.
 # 65: footage: Footage, ImagePaint.footage, a shader's texture that is one, SampleTime of it.
-version = 65
-fingerprint = "ad6b0d2771b01d49ea0491e6a88a0eb21ed40827408d7117d814da5f7f7253aa"
+# 66: a background that changes (Composition.background_of), a stroke's width at each point of an outline whose points
+#     move (PathVerbs.widths), and time of its own for a node and all below it (Node.shown_frame, Node.own_time).
+version = 66
+fingerprint = "7e398f1cc522aea03e738bcd8291fbb34574dc72c540febb07f93232785e6016"

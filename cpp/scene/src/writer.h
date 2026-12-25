@@ -220,7 +220,7 @@ struct Clock {
 };
 
 /// The geometry memo's key of the step's path at instant t (worker.cpp), its live reads taken first by the caller.
-ir::Hash geometry_key(const OpenedScene::Impl& o, const Scene& sc, const eval::EvalStep& step, std::int64_t t);
+ir::Hash geometry_key(const OpenedScene::Impl& o, const Scene& sc, const eval::EvalStep& step);
 
 /// What the worker lends one frame's writer.
 struct FrameContext {
@@ -625,6 +625,7 @@ class Writer {
   std::vector<CameraStep> camera_steps_;
   bool shows3_ = false;  // a 3D draw, a card or a density
   float exposure_ = 0;
+  Vec3 background_{};  // the first step's, as the exposure is
   std::vector<std::shared_ptr<const ShaderCall>> effects_;  // at the opening
   bool effects_finite_ = true;
   struct Sky3 {

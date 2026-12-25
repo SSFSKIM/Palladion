@@ -159,6 +159,36 @@ def test_effects_come_and_go_at_the_lines_that_say_so():
     assert shown == [["Grade"], ["Grade", "Smear"], ["Smear"], ["Grade", "Smear"]]
 
 
+def on_the_frame_that_moves(s, held: bool, first: bool):
+    """A scene with an effect that reads a texture, and a camera whose frame has a size of its own and moves."""
+    dot = pl.Dot()
+    look = grade(amount=dot.live.get_center()[0] / 4)
+    if first:
+        s.camera.add_effects(look)
+    s.camera.frame.set(width=12)
+    if not first:
+        s.camera.add_effects(look)
+    s.add(dot, *([pl.Square().fix_in_frame()] if held else []))
+    s.play(dot.animate.shift(pl.RIGHT), s.camera.frame.animate.set(width=8).move_to(pl.UP))
+    s.camera.add_effects(smear())
+    s.wait(.3)
+    return s
+
+
+@pytest.mark.parametrize("held, first", [(False, False), (False, True), (True, False)])
+def test_effects_lie_on_a_camera_whose_frame_has_a_size_of_its_own_and_moves(held, first):
+    s = on_the_frame_that_moves(pl.Scene(fps=10), held, first)
+    w = Wire(s)
+    view, of = w.comp.ViewGroup(), [n.Parent() for n in w.nodes]
+    root = of[view]
+    assert w.names() == ["Grade", "Smear"] and {of[i] for i in w.effects} == {root}
+    assert [w.nodes[i].KindType() for i in range(len(of)) if of[i] == root].count(fb.NodeKind.Shader) == 3  # its texture too
+    for t in (0, 1, Fraction(5, 4)):  # one frame's own wire has the same
+        one = Wire(s, at=t)
+        assert one.names() == (["Grade"] if t < 1 else ["Grade", "Smear"])
+        assert {one.nodes[i].Parent() for i in one.effects} == {one.nodes[one.comp.ViewGroup()].Parent()}
+
+
 def test_a_copy_is_an_effect_of_its_own():
     s, a = pl.Scene(), smear()
     s.camera.add_effects(a)

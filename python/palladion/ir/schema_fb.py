@@ -8448,7 +8448,8 @@ class WorldLayer(object):
         return 0
 
     # The moment whose camera it is laid out for: the camera that the frame at that instant shows, every step that takes
-    # effect there applied.
+    # effect there applied. Of a node with time of its own (Node.own_time) a moment of that time, whose camera is taken as
+    # a read's is: so it is laid out as it would be without. Where a frame then shows it goes by that frame's camera.
     # WorldLayer
     def LaidOutAt(self):
         o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(6))
@@ -8788,8 +8789,56 @@ class Node(object):
         o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(40))
         return o == 0
 
+    # Time of its own, for the node and all below it: a *domain*, of which the scene itself is the outermost. Each of the
+    # two has one output, and a node with either opens a domain.
+    #
+    # `shown_frame`: the number of the frame at whose start all inside is worked out, of Param 0, the number of the frame
+    # (a whole number, the nearest to the value). It goes by the frame and not by the instant: every shutter step of a
+    # frame shows the same, wherever the shutter opens. A drawing on twos is 2 floor(k / 2).
+    # `own_time`: the seconds at which all inside is worked out, to the nearest Flick: an expression of Time, which is the
+    # time around the node. A delay is Time - 0.4. It may lie before the scene's start or past its end.
+    # Where a node has both, the frame is taken first: Time in `own_time` is then the start of the frame shown. Of
+    # domains in one another the innermost `shown_frame` counts and no other, so a face on ones in a body on twos moves
+    # on every frame; the `own_time`s go one through the other, the outermost first.
+    #
+    # A value of a node in a domain, at the time t of that domain, is what the package gives at the scene's time t with
+    # the two expressions of the domain and of every one around it away. That is the node's own place, turn, size, paint,
+    # order and presence, what is below it, its tracks, layout poses and travels, its springs, step clips and trails, which
+    # are baked frame by frame along the domain's own time as if nothing were held; and what a clip takes once, at that
+    # clip's own instant. Its parent's transform, opacity and visibility, and its place in the paint order, are as drawn.
+    #
+    # What a node reads (Composition.reads, and the definitions that it paints with, an Edge, a light's lamp and where that and the
+    # node stand to each other among them) is taken at the reader's time, t in its own domain a. For a node of domain b, let
+    # c be the innermost domain that holds both: t counts as c's time, and the expressions of the domains below c down to b
+    # carry it on. So a read inside one domain sees that domain at its own time; a read from outside sees what is drawn; and
+    # what is held sees what it reads outside as it was then.
+    #
+    # The two expressions are themselves worked out in the domain around the node, as a reader there; `shown_frame` at the
+    # start of the frame and as if no `shown_frame` stood around it. They take no captured read. A read that depends on the
+    # time it is to give is EXPR_READ_CYCLE; a value that is not finite, or more than 73 days from the scene's start, is
+    # OWN_TIME_INVALID.
+    # Node
+    def ShownFrame(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(42))
+        if o != 0:
+            x = self._tab.Indirect(o + self._tab.Pos)
+            obj = ExprRef()
+            obj.Init(self._tab.Bytes, x)
+            return obj
+        return None
+
+    # Node
+    def OwnTime(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(44))
+        if o != 0:
+            x = self._tab.Indirect(o + self._tab.Pos)
+            obj = ExprRef()
+            obj.Init(self._tab.Bytes, x)
+            return obj
+        return None
+
 def NodeStart(builder):
-    builder.StartObject(19)
+    builder.StartObject(21)
 
 def NodeAddId(builder, id):
     builder.PrependUint64Slot(0, id, 0)
@@ -8856,6 +8905,12 @@ def NodeAddWorld(builder, world):
 
 def NodeStartWorldVector(builder, numElems):
     return builder.StartVector(4, numElems, 4)
+
+def NodeAddShownFrame(builder, shownFrame):
+    builder.PrependUOffsetTRelativeSlot(19, flatbuffers.number_types.UOffsetTFlags.py_type(shownFrame), 0)
+
+def NodeAddOwnTime(builder, ownTime):
+    builder.PrependUOffsetTRelativeSlot(20, flatbuffers.number_types.UOffsetTFlags.py_type(ownTime), 0)
 
 def NodeEnd(builder):
     return builder.EndObject()
@@ -11631,8 +11686,19 @@ class Composition(object):
             return self._tab.Get(flatbuffers.number_types.Uint32Flags, o + self._tab.Pos)
         return 4294967295
 
+    # The Path2D whose FillColor is the background at each instant, in place of `background`, where that changes (a scene that goes
+    # over from one theme into another). A frame has one background, that of its first shutter step, as the shutter opens, and it is
+    # opaque: the path's fill opacity doesn't count, nor whether the path shows. 0xFFFFFFFF (the default) is none. Refused at
+    # validation (PACKAGE_INVALID) where it is no Path2D.
+    # Composition
+    def BackgroundOf(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(40))
+        if o != 0:
+            return self._tab.Get(flatbuffers.number_types.Uint32Flags, o + self._tab.Pos)
+        return 4294967295
+
 def CompositionStart(builder):
-    builder.StartObject(18)
+    builder.StartObject(19)
 
 def CompositionAddNodes(builder, nodes):
     builder.PrependUOffsetTRelativeSlot(0, flatbuffers.number_types.UOffsetTFlags.py_type(nodes), 0)
@@ -11720,6 +11786,9 @@ def CompositionStartClaimsVector(builder, numElems):
 
 def CompositionAddFinish(builder, finish):
     builder.PrependUint32Slot(17, finish, 4294967295)
+
+def CompositionAddBackgroundOf(builder, backgroundOf):
+    builder.PrependUint32Slot(18, backgroundOf, 4294967295)
 
 def CompositionEnd(builder):
     return builder.EndObject()
@@ -14974,8 +15043,36 @@ class PathVerbs(object):
         o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(6))
         return o == 0
 
+    # The stroke's width at each point, as PathData.widths has it: it stays while the points move.
+    # PathVerbs
+    def Widths(self, j):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(8))
+        if o != 0:
+            a = self._tab.Vector(o)
+            return self._tab.Get(flatbuffers.number_types.Float32Flags, a + flatbuffers.number_types.UOffsetTFlags.py_type(j * 4))
+        return 0
+
+    # PathVerbs
+    def WidthsAsNumpy(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(8))
+        if o != 0:
+            return self._tab.GetVectorAsNumpy(flatbuffers.number_types.Float32Flags, o)
+        return 0
+
+    # PathVerbs
+    def WidthsLength(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(8))
+        if o != 0:
+            return self._tab.VectorLen(o)
+        return 0
+
+    # PathVerbs
+    def WidthsIsNone(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(8))
+        return o == 0
+
 def PathVerbsStart(builder):
-    builder.StartObject(2)
+    builder.StartObject(3)
 
 def PathVerbsAddVerbs(builder, verbs):
     builder.PrependUOffsetTRelativeSlot(0, flatbuffers.number_types.UOffsetTFlags.py_type(verbs), 0)
@@ -14987,6 +15084,12 @@ def PathVerbsAddPieces(builder, pieces):
     builder.PrependUOffsetTRelativeSlot(1, flatbuffers.number_types.UOffsetTFlags.py_type(pieces), 0)
 
 def PathVerbsStartPiecesVector(builder, numElems):
+    return builder.StartVector(4, numElems, 4)
+
+def PathVerbsAddWidths(builder, widths):
+    builder.PrependUOffsetTRelativeSlot(2, flatbuffers.number_types.UOffsetTFlags.py_type(widths), 0)
+
+def PathVerbsStartWidthsVector(builder, numElems):
     return builder.StartVector(4, numElems, 4)
 
 def PathVerbsEnd(builder):

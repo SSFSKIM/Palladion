@@ -11,6 +11,7 @@
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
+#include <set>
 #include <thread>
 #include <vector>
 
@@ -309,6 +310,58 @@ TEST(CurveReuse, ACurveThatMovesIsCutOnceForEightFrames) {
   EXPECT_EQ(in_runs(*built, by_tracker, 32, 48), 0);
   EXPECT_EQ(in_runs(*built, pole, 0, 48), 0);
   for (const auto n : {by_time, by_tracker, by_place, pole}) reuse_by_frame(*built, n, 48);
+}
+
+TEST(CurveReuse, ACurveInALayerIsCutForRunsOfTheLayersTime) {
+  // At 64 frames a second, in the scene and in a layer that is late by sixteen: of the time, of a tracker outside, of one
+  // in the layer. And one that reads a tracker in a layer further in, whose clips run in a time of its own.
+  Package s(64);
+  Spans span{s, {}};
+  const auto late = [&](std::uint32_t parent, const E& seconds) {
+    const auto g = s.group(parent);
+    s.pkg->composition->nodes[g]->own_time = std::make_unique<S::ExprRefT>();
+    s.pkg->composition->nodes[g]->own_time->outputs = {seconds.id};
+    return g;
+  };
+  const auto layer = late(0, s.b.time() - 0.25), inner = late(layer, s.b.time() * 2.0);
+  const auto outside = tracker(s), inside = tracker(s, layer), further = tracker(s, inner);
+  for (const auto r : {outside, inside, further}) {
+    s.base(r, P::Value, constant({0.25, 0}));
+    s.tween(r, P::Value, span(5, 27), from_current(), constant({1, 0}));
+  }
+  span.finish(64);
+  const E t = s.b.param(0);
+  const auto curve = [&](std::uint32_t parent, const E& by) { return s.curve(parent, t, sin(3 * t + 2 * by), -3, 3); };
+  const auto value = [&](std::uint32_t r) { return read(s, r, C::Property, 0, P::Value); };
+  const std::array here{curve(0, s.b.time()), curve(0, value(outside))}, there{curve(layer, s.b.time()), curve(layer, value(outside))};
+  const auto of_its_own = curve(layer, value(inside)), of_the_inner = curve(layer, value(further));
+  const auto built = build(s);
+  ASSERT_TRUE(built);
+  const auto e = evaluator(*built);
+  for (std::int64_t f = 16; f < 64; ++f) {
+    const auto now = e->evaluate(e->grid().frame_start(f)), then = e->evaluate(e->grid().frame_start(f - 16));
+    const auto same = [&](std::uint32_t a, std::uint32_t b) {
+      EXPECT_EQ(now.nodes[a].geometry.path->verbs, then.nodes[b].geometry.path->verbs) << f;
+      EXPECT_EQ(now.nodes[a].geometry.path->points, then.nodes[b].geometry.path->points) << f;
+    };
+    for (std::size_t k = 0; k < here.size(); ++k) same(there[k], here[k]);
+    same(of_its_own, here[1]);
+  }
+  // In how many runs the first 32 frames of a curve's own time are cut.
+  const auto runs = [&](std::uint32_t n) {
+    const SceneEvaluator::Impl& impl = impl_of(*e);
+    const NodePrep& p = impl.nodes[n];
+    std::set<std::array<std::int64_t, 2>> out;
+    for (std::int64_t f = 0; f < 32; ++f) {
+      const EvaluatedScene scene = impl.evaluate(e->grid().frame_start(f), {}, impl.domain_of[n]);
+      std::vector<double> values(p.curve_split->instant.output_count());
+      p.curve_split->instant.evaluate(Point{FrameGrid::seconds(scene.time), {}, scene.reads}, std::span<double>(values));
+      if (impl.timed_cuts(p, scene.time, values, p.last->exponent)) out.insert(*impl.run_about(*p.timed_curve, f));
+    }
+    return out.size();
+  };
+  for (const std::uint32_t n : {there[0], there[1], of_its_own}) EXPECT_EQ(runs(n), 4u);
+  EXPECT_EQ(runs(of_the_inner), 0u);
 }
 
 TEST(CurveReuse, ARestHasOnePathWhereverItBeginsAndEnds) {
