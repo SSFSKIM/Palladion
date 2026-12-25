@@ -113,6 +113,7 @@ void csWalkBodies(uint3 gid : SV_GroupID, uint3 tid : SV_GroupThreadID) {
     float4 grown = float4(0);
     BodyWalk<10> walk;
     walk.begin(min(s, 1e30));
+    const float first = s;
     bool begun = false, gap = true;
     // The optical depth so far, all of it; and what light takes for it that has been thrown about, which goes deeper.
     float gone = 0.0, last = 0.0;
@@ -135,6 +136,10 @@ void csWalkBodies(uint3 gid : SV_GroupID, uint3 tid : SV_GroupThreadID) {
         }
         if (!(now > 0.0) && !(before > 0.0)) {
             s += max(on, stride), gap = true;
+            continue;
+        }
+        if (s <= first) {  // it is there from the start: the eye is in it
+            gap = false, begun = true, before = now, last = s, s += stride;
             continue;
         }
         // From the last place to this one it grows or falls evenly; its light is that of the middle between them.
