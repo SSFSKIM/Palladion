@@ -244,7 +244,8 @@ def test_a_blend_mode() -> None:
     with pytest.raises(ValueError, match='"soft-light"|soft-light'):
         a.set_blend("burn")
     for name, mode in (("hard-light", "HardLight"), ("color-dodge", "ColorDodge"), ("color-burn", "ColorBurn"), ("difference", "Difference"),
-                       ("exclusion", "Exclusion"), ("hue", "Hue"), ("saturation", "Saturation"), ("color", "Color"), ("luminosity", "Luminosity")):
+                       ("exclusion", "Exclusion"), ("hue", "Hue"), ("saturation", "Saturation"), ("color", "Color"), ("luminosity", "Luminosity"),
+                       ("plus-lighter", "PlusLighter")):
         assert P.Circle(blend=name).node.blend == getattr(fb.BlendMode, mode)
     with pytest.raises(NotImplementedError, match="does not change during the scene"):
         a.animate.set_blend("plus")

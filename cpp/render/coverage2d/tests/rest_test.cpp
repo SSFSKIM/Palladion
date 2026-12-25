@@ -124,7 +124,19 @@ TEST(Rest, APlaceIsThatOfTheLastTriangleThatHoldsIt) {
           const auto cross = [](const Point& a, const Point& b, const Point& c) { return (b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0]); };
           const Point here{x + .5, y + .5};
           const double all = cross(p[0], p[1], p[2]), b = cross(p[0], here, p[2]) / all, c = cross(p[0], p[1], here) / all, least = std::min({1 - b - c, b, c});
-          if (std::fabs(least) < .001) close = true;
+          double beside = INFINITY, longest = 0;  // a border within so many pixels is of what is over it
+          for (size_t c = 0; c < 3; ++c) {
+            const Point& from = p[c], by{p[(c + 1) % 3][0] - from[0], p[(c + 1) % 3][1] - from[1]};
+            const double t = std::clamp(((here[0] - from[0]) * by[0] + (here[1] - from[1]) * by[1]) / (by[0] * by[0] + by[1] * by[1]), 0., 1.);
+            beside = std::min(beside, std::hypot(here[0] - from[0] - t * by[0], here[1] - from[1] - t * by[1]));
+            longest = std::max(longest, std::hypot(by[0], by[1]));
+          }
+          if (std::fabs(all) < 1.01 * longest) {  // too thin to show
+            if (least > -.001 || beside < NET_BESIDE + .01) close = true;
+            continue;
+          }
+          if (least >= .001) close = false;
+          else if (std::fabs(least) < .001 || beside < NET_BESIDE + .01) close = true;
           if (least >= 0) want = Point{(1 - b - c) * q[0][0] + b * q[1][0] + c * q[2][0], (1 - b - c) * q[0][1] + b * q[1][1] + c * q[2][1]};
         }
         if (!want || close) continue;
@@ -136,6 +148,36 @@ TEST(Rest, APlaceIsThatOfTheLastTriangleThatHoldsIt) {
     EXPECT_GT(inside, 4000);
     EXPECT_LT(far, .01);
   }
+}
+
+// A border's pixels lie beside the net: they go on from what is there, and not from a large triangle of another limb.
+TEST(Rest, APlaceBesideTheNetIsThatOfTheNearestTriangle) {
+  // The round end of a limb, of small triangles about (80, 60), and one that goes a long way off beneath it.
+  std::vector<scene::Vec2> rest{{0, 0}, {900, 900}, {900, 901}, {990, 940}}, now{{80, 60}, {70, 45}, {90, 45}, {80, 2000}};
+  std::vector<uint32_t> ts{1, 2, 3};
+  constexpr int n = 24;
+  for (int i = 0; i < n; ++i) {
+    const double a = 2 * std::numbers::pi * i / n;
+    rest.push_back({float(20 * std::cos(a)), float(20 * std::sin(a))}), now.push_back({float(80 + 20 * std::cos(a)), float(60 + 20 * std::sin(a))});
+    ts.insert(ts.end(), {0, uint32_t(4 + i), uint32_t(4 + (i + 1) % n)});
+  }
+  const auto of = scene::make_rest(scene::make_rest_net(std::vector(rest), std::vector(ts)), std::vector(now));
+  Nets nets;
+  ASSERT_EQ(nets.add(*of, {1, 0, 0, 1, 0, 0}, W, H), 1u);
+  const PlacedNet& net = nets.placed[0];
+  int beside = 0, over = 0;
+  for (int y = 0; y < H; ++y)
+    for (int x = 0; x < W; ++x) {
+      const double dx = x + .5 - 80, dy = y + .5 - 60, off = std::hypot(dx, dy);
+      const bool held = dy > 0 && std::fabs(dx) < 9.5;  // by the one beneath
+      if (off < 20.05 || off > (held ? 20.5 : 21.5) || dy > 0 && !held) continue;
+      ++(held ? over : beside);
+      const auto got = rest_at(net.words, x, y);
+      const Point there = at(net.frame, {dx, dy});  // the limb lies as it was drawn
+      EXPECT_LT(std::hypot(got.x + .5 - there[0], got.y + .5 - there[1]), .01) << x << ' ' << y;
+    }
+  EXPECT_GT(over, 3);
+  EXPECT_GT(beside, 60);
 }
 
 TEST(Rest, ANetWithoutAnAreaPaintsNothing) {

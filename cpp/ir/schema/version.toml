@@ -65,9 +65,9 @@
 # 68: the shadow of one part on another: FormPaint.casters (FormCaster), shadow_reach, shadow_softness, shadow_lift,
 #     shadow_spread and ground, FormCaster.lies; LightShadowed. FormPaint.torn: borders of light that run along strokes.
 # 69: the W3C document's other blend modes: BlendMode.ColorDodge, ColorBurn, HardLight, Difference, Exclusion, Hue, Saturation,
-#     Color and Luminosity.
+#     Color, Luminosity and PlusLighter.
 # 70: a mesh whose points are given at moments of time: SampledMesh with its ShapeSamples, ShapeBetween, ShapeMesh, ColorBy.of,
 #     and a Surface's SampleTime.
 # 71: a figure that a rig bends: Rig, SkinnedMesh, ReadChannel.RigNumber, RigProgram and SkinData with their stages.
 version = 71
-fingerprint = "35ba70945c5d5f5df633150f19ba8b5bd3141ea134417ad21f6cd2d35b9276d6"
+fingerprint = "fcce759fbf10a5c6a1173d68f0f8cc92818de1c6ebc98e06d0076288f7703bdf"

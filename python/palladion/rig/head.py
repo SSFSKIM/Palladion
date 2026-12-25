@@ -844,7 +844,9 @@ class Face(Acting):
             for k in range(len(them)):
                 poses.append(poses[k % 2].copy())
                 poses[-1][-2 * (len(them) - k):][:2] = np.eye(2)
-        return Sheet(way, [(v.node.read("value", 0), v.node.read("value", 1)) for v in pairs], poses, getattr(self._ways[how][0], "over", None))
+        # What turns away goes behind what is nearer.
+        over = getattr(self._ways[how][0], "over", None) or (lambda p: -np.linalg.norm((p - self.form.centre) / self.form.radii[:2], axis=1))
+        return Sheet(way, [(v.node.read("value", 0), v.node.read("value", 1)) for v in pairs], poses, over)
 
     def _posed(self, how, points: np.ndarray, path) -> np.ndarray:
         """Points of a drawing of it, at this line of the script."""

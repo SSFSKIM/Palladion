@@ -231,39 +231,35 @@ uint4 formAt(uint* table, uint4* places, Row row, uint2 pixel, RestPlace p, uint
     const float torn = asfloat(w[FORM_TORN]), torn_per = asfloat(w[FORM_TORN_PER]);
     // Back through the net to the output's pixels.
     const float det = p.turn.x * p.turn.w - p.turn.y * p.turn.z, size = abs(det);
-    // The strokes in the pixel, as numbers of their picture. For what is torn, how far their hairs are apart, and their middles, in
+    // The strokes in the pixel, as numbers of their picture, and for what is torn how far their hairs are apart, and their middles, in
     // pixels and one, where they are read as one. Two of them are told apart, for between their middles may lie another light than
     // at either: then `first` is how much of the pixel the first takes.
     float3 part = float3(0.0f), second = float3(0.0f);
     float mixed = 0.0f, apart = 1.0f, first = 1.0f;
     uint many = 1u;
     if (strokes != 0u) {
-        if (torn_per != 0.0f) {
-            const Seen seen_ = imageMean(places + (strokes - 1u), fineOf(p.at), true);
-            const float code = 0.0039215688593685627f, wide = asfloat(w[FORM_WAY_WIDE]);  // 1 / 255
-            const float4 s = seen_.c * code;
-            const float square = max((s.w * code) * 0.25f - s.z * s.z, 0.0f);
-            const float spread = max(seen_.more * asfloat(0x37810183u) - (s.x * s.x + s.y * s.y), 0.0f);  // by code * code, which a compiler makes of the two
-            mixed = 3.0f * (square * inverseRoot(square + asfloat(0x21800000u)));
-            part = s.xyz;
-            if (size > asfloat(0x35800000u)) {
-                const float middles = ((9.0f * (wide * wide)) * spread) * inverse(size);
-                const float over = 1.0f + max(middles - 1.5f, 0.0f);  // a stroke's own way is not even over a pixel: 1.5 is its share
-                apart = over * inverseRoot(over);
-                if (middles > FORM_TWO_APART && asfloat(w[FORM_FAR]) > FORM_TWO_FAR) {
-                    const TwoStrokes two = imageTwo(places + (strokes - 1u), fineOf(p.at));
-                    if (two.share > 1.0f - FORM_TWO_MOST && two.share < FORM_TWO_MOST) {
-                        many = 2u;
-                        first = two.share;
-                        part = two.first;
-                        second = two.second;
-                        mixed = 0.0f;
-                        apart = 1.0f;
-                    }
+        const Seen seen_ = imageMean(places + (strokes - 1u), fineOf(p.at), true);
+        const float code = 0.0039215688593685627f, wide = asfloat(w[FORM_WAY_WIDE]);  // 1 / 255
+        const float4 s = seen_.c * code;
+        const float square = max((s.w * code) * 0.25f - s.z * s.z, 0.0f);
+        const float spread = max(seen_.more * asfloat(0x37810183u) - (s.x * s.x + s.y * s.y), 0.0f);  // by code * code, which a compiler makes of the two
+        mixed = 3.0f * (square * inverseRoot(square + asfloat(0x21800000u)));
+        part = s.xyz;
+        if (size > asfloat(0x35800000u)) {
+            const float middles = ((9.0f * (wide * wide)) * spread) * inverse(size);
+            const float over = 1.0f + max(middles - 1.5f, 0.0f);  // a stroke's own way is not even over a pixel: 1.5 is its share
+            apart = over * inverseRoot(over);
+            if (middles > FORM_TWO_APART && asfloat(w[FORM_FAR]) > FORM_TWO_FAR) {
+                const TwoStrokes two = imageTwo(places + (strokes - 1u), fineOf(p.at));
+                apart = 1.0f;  // it is of the one alone, or of two that are
+                if (two.share > 1.0f - FORM_TWO_MOST && two.share < FORM_TWO_MOST) {
+                    many = 2u;
+                    first = two.share;
+                    part = two.first;
+                    second = two.second;
+                    mixed = 0.0f;
                 }
             }
-        } else {
-            part = float3(imageAt(places + (strokes - 1u), float4(1.0f), fineOf(p.at)).xyz >> 4) * asfloat(0x35800000u);  // 2^-20
         }
     }
     // What the own normal gains along the form's axes, less its part along itself.

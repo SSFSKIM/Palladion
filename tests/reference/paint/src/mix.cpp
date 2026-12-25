@@ -19,6 +19,7 @@ double blended(Blend mode, double s, double as, double b, double ab) {
   switch (mode) {
     case Blend::Normal: return s + (1 - as) * b;
     case Blend::Plus: return s + b;
+    case Blend::PlusLighter: return std::min(1.0, s + b);
     case Blend::Multiply: return apart + s * b;
     case Blend::Screen: return apart + s * ab + b * as - std::min(s * b, b * as);
     case Blend::Darken: return apart + std::min(s * ab, b * as);
@@ -39,7 +40,7 @@ double blended(Blend mode, double s, double as, double b, double ab) {
   return apart + as * ab * (cb + (2 * cs - 1) * (d - cb));
 }
 // The four modes that take a colour's channels together, of straight colours held to 0 to 1.
-bool together(Blend mode) { return mode >= Blend::Hue; }
+bool together(Blend mode) { return mode >= Blend::Hue && mode != Blend::PlusLighter; }
 using C3 = std::array<double, 3>;
 double luminosity(const C3& c) { return .3 * c[0] + .59 * c[1] + .11 * c[2]; }
 double saturation(const C3& c) { return std::ranges::max(c) - std::ranges::min(c); }
@@ -73,7 +74,7 @@ double blended_above_white(Blend mode, double s, double as, double b, double ab,
   if (!parts) return blended(mode, s, as, b, ab);
   const double s0 = std::min(s, as), b0 = std::min(b, ab), rs = s - s0, rb = b - b0;
   const double t = together(mode) ? of_all * as * ab : blended(mode, s0, as, b0, ab) - ((1 - ab) * s0 + (1 - as) * b0);
-  return (1 - ab) * s + (1 - as) * b + t + rs * ab + rb * (mode == Blend::Screen ? as : s0);
+  return (1 - ab) * s + (1 - as) * b + t + rs * ab + rb * (mode == Blend::Screen || mode == Blend::PlusLighter ? as : s0);
 }
 void lay(Rgba& below, const Rgba& s, Blend mode, bool above_white) {
   const double ab = below.a;
@@ -87,7 +88,8 @@ void lay(Rgba& below, const Rgba& s, Blend mode, bool above_white) {
   below.r = one(s.r, below.r, all[0]);
   below.g = one(s.g, below.g, all[1]);
   below.b = one(s.b, below.b, all[2]);
-  if (mode != Blend::Plus && mode != Blend::Atop) below.a = std::min(1.0, s.a + (1 - s.a) * ab);
+  if (mode == Blend::PlusLighter) below.a = std::min(1.0, s.a + ab);
+  else if (mode != Blend::Plus && mode != Blend::Atop) below.a = std::min(1.0, s.a + (1 - s.a) * ab);
 }
 
 }  // namespace

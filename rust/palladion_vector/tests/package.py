@@ -32,6 +32,8 @@ SVG = """<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 160 90">
   <rect id="land" x="84" y="40" width="14" height="14" fill="#808080"/>
   <g style="mix-blend-mode:color"><rect x="84" y="40" width="7" height="20" fill="#0080ff"/>
     <rect x="91" y="40" width="7" height="14" fill="#fa7"/></g>
+  <rect x="104" y="42" width="8" height="12" fill="#204060"/>
+  <rect x="108" y="42" width="8" height="12" fill="#804020" fill-opacity="0.5" style="mix-blend-mode:plus-lighter"/>
 </svg>"""
 
 # Where, and what colour.
@@ -56,6 +58,8 @@ SEEN = {
     (87, 50): (41, 148, 255),  # the hue above in the light of the grey below: held to a blue of 1
     (87, 57): (0, 128, 255),  # and over nothing its own: the file's picture lies on no ground of its own
     (94, 50): (193, 108, 57),
+    (110, 48): (96, 96, 112),  # half of a brown added to the blue below
+    (114, 48): (191, 159, 143),  # and over nothing a veil, which dims the white page
 }
 
 
@@ -70,7 +74,7 @@ def main(vector, ir, draw):
         keys = {n["key"]: n for n in nodes if "key" in n}
         assert {"fox", "body", "eye", "ring", "cut", "lean", "ghost", "masked", "times", "cub", "fade"} <= keys.keys(), keys.keys()
         # A fill below a stroke is one path; the shadow is of what the group shows, not of a copy.
-        assert sum(n["type_name"] == "rect" for n in nodes) == 14, [n["type_name"] for n in nodes]
+        assert sum(n["type_name"] == "rect" for n in nodes) == 16, [n["type_name"] for n in nodes]
         # The source of each shadow holds what casts it.
         sources = [n["kind"]["value"]["source"] for n in nodes if n["kind"]["type"] == "SoftPicture"]
         assert len(sources) == 2, sources
