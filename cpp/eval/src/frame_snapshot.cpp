@@ -13,8 +13,8 @@
 //   What a frame has once is read there, so that it is the same under any shutter: which
 //   Tier-1 draws and cards exist, their materials, a card's draws (read_at_opening). Where
 //   such a value differs from the first step's, the opening is evaluated for itself
-//   (evaluate_opening). The exposure is the first step's, which needs no evaluation, and the
-//   background is a constant. A lamp, the sky and the fill hold the distinct values they take
+//   (evaluate_opening). The exposure is the first step's, which needs no evaluation, and so is the
+//   background where it changes. A lamp, the sky and the fill hold the distinct values they take
 //   over the steps (frame_light.h).
 // - Tier 1 is view-relative: the world's axes with the origin at the camera's position at
 //   the first step, as the camera and every place in the frame count from the same origin,
@@ -1021,14 +1021,15 @@ class Realizer {
 
   std::unique_ptr<S::Tier1SectionT> tier1() const {
     auto t = std::make_unique<S::Tier1SectionT>();
+    std::vector<std::uint32_t> nodes, cards;  // of the draws, and of the cards
     for (std::uint32_t i = 0; i < e_.nodes.size(); ++i) {
       const NodePrep& p = prep(i);
       if (!steps_.opened(i).visible) continue;
       // Independent: a Surface that sets PlanarInWorld is a draw and a card root.
       if (p.kind == S::NodeKind::Surface)
-        if (auto d = draw3d(i)) t->draws.push_back(std::move(d));
+        if (auto d = draw3d(i)) t->draws.push_back(std::move(d)), nodes.push_back(i);
       if (p.card == std::int32_t(i))
-        if (auto c = card(i)) t->cards.push_back(std::move(c));
+        if (auto c = card(i)) t->cards.push_back(std::move(c)), cards.push_back(i);
     }
     if (!shows_light(*t)) return t;
     std::vector<std::uint32_t> lights;
@@ -1055,10 +1056,22 @@ class Realizer {
         if (p.light == S::LightKind::Rectangle) value->place = std::make_unique<S::Mat4f>(flatbuffers::span<const float, 16>(v.place));
         value->color = std::make_unique<S::Vec3f>(vec(v.color));
         value->strength = v.strength;
+        if (p.light == S::LightKind::Ball) value->at = std::make_unique<S::Vec3f>(vec(v.at)), value->radius = v.radius, value->angle = v.angle, value->softness = v.softness;
         lamp->values.push_back(std::move(value));
       }
       lamp->steps = l.value.steps;
+      if (p.stands_in >= 0 && p.casts_shadows)
+        for (std::size_t k = 0; k < nodes.size(); ++k)
+          if (is_under(e_.nodes, nodes[k], p.stands_in)) lamp->stands_in.push_back(std::uint32_t(k));
       t->lamps.push_back(std::move(lamp));
+    }
+    if (FrameReach reach(e_, light.lamps); reach.asks()) {
+      for (std::size_t k = 0; k < nodes.size(); ++k)
+        reach.add(nodes[k], t->draws[k]->domain == S::RadiometricDomain::SceneReferred, t->draws[k]->casts_shadows);
+      for (std::size_t k = 0; k < cards.size(); ++k) reach.add(cards[k], t->cards[k]->domain == S::RadiometricDomain::SceneReferred, false);
+      reach.done();
+      for (const ir::DrawLamps& r : reach.rows) t->draw_lamps.push_back(S::DrawLamps(r.lights, r.casts));
+      for (std::size_t k = 0; k < reach.of.size(); ++k) (k < nodes.size() ? t->draws[k]->lamps : t->cards[k - nodes.size()]->lamps) = reach.of[k];
     }
     if (!light.sky.dark()) {
       t->sky = std::make_unique<S::SkyLightT>();
@@ -1095,7 +1108,7 @@ class Realizer {
       std::vector<std::vector<float>> slices;
       for (const EvaluatedScene& sc : steps_.scenes) {  // each step's own time and reads
         std::vector<float> slice;
-        for (double v : leaf_values(k, sc.time, sc.reads)) slice.push_back(f32(v));
+        for (double v : e_.surface_values(i, sc)) slice.push_back(f32(v));
         slices.push_back(std::move(slice));
       }
       const bool held = std::all_of(slices.begin(), slices.end(), [&](const std::vector<float>& s) {
@@ -1177,6 +1190,10 @@ class Realizer {
   std::unique_ptr<S::ViewSectionT> view(bool tier1_empty) const {
     auto v = std::make_unique<S::ViewSectionT>();
     v->background = std::make_unique<S::Vec3f>(f32(e_.background[0]), f32(e_.background[1]), f32(e_.background[2]));
+    if (e_.background_of != kWorldFrame) {
+      const auto& c = steps_.scenes[0].nodes[e_.background_of][S::PropertyId::FillColor];
+      v->background = std::make_unique<S::Vec3f>(f32(c[0]), f32(c[1]), f32(c[2]));
+    }
     v->frame_size = std::make_unique<S::Vec2f>(f32(e_.frame_size[0]), f32(e_.frame_size[1]));
     if (tier1_empty) {
       // Nothing shows the camera or the exposure: the sentinel (snapshot.fbs header).
@@ -1373,7 +1390,7 @@ std::vector<std::uint8_t> finished(const SceneEvaluator::Impl& e, const FrameLay
   S::FinishSectionT& f = *s->finish;
   const FinishNumbers v = n.value_or(FinishNumbers{});
   f.above_white = e.above_white, f.overlay_above = e.shines;
-  f.bloom = v.bloom, f.bloom_from = v.bloom_from, f.halation = v.halation, f.glare = v.glare;
+  f.bloom = v.bloom, f.bloom_from = v.bloom_from, f.halation = v.halation, f.glare = v.glare, f.vignette = v.vignette;
   f.contrast = v.contrast, f.contrast_around = v.contrast_around, f.saturation = v.saturation;
   f.tint_darks = std::make_unique<S::Vec3f>(v.tint_darks[0], v.tint_darks[1], v.tint_darks[2]);
   f.tint_lights = std::make_unique<S::Vec3f>(v.tint_lights[0], v.tint_lights[1], v.tint_lights[2]);
@@ -1772,6 +1789,7 @@ std::optional<std::vector<std::uint8_t>> SceneEvaluator::snapshot(std::int64_t f
   }
   // A spring or morph without its bake that the frame reaches (EvaluatorOptions::defer_missing_bakes).
   if (!impl_->unbaked.empty() && !impl_->missing_bakes(impl_->snapshot_nodes, diagnostics)) return std::nullopt;
+  if (!impl_->times_known(frame_instants(*impl_, frame, shutter), frame, diagnostics)) return std::nullopt;
   FrameLayers layers(*impl_, frame, shutter);
   const bool fast = g_static_path.load(std::memory_order_relaxed);
   Realized r = realize(*impl_, layers, !fast);
@@ -1790,6 +1808,7 @@ std::optional<std::vector<std::uint8_t>> SceneEvaluator::snapshot(std::int64_t f
       std::abort();
     }
   }
+  if (!impl_->memos_hold(diagnostics)) return std::nullopt;
   layer_faults(frame, r.faults, r.blends, diagnostics);
   if (!r.faults.empty() || r.blends) return std::nullopt;
   // A draw of a curve that was not resolved, or has no point, says so, and one that cannot be drawn

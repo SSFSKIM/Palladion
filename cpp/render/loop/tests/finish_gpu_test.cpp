@@ -62,7 +62,7 @@ std::vector<U> overlay(U width, U height) {
 Finish everything() {
   Finish f;
   f.bloom = 0.28f, f.bloom_from = 1.35f, f.halation = 0.16f;
-  f.contrast = 1.22f, f.pivot = 0.92f, f.saturation = 1.05f;
+  f.vignette = 0.724f, f.contrast = 1.22f, f.pivot = 0.92f, f.saturation = 1.05f;
   f.shadows = {0.01f, -0.004f, 0.02f}, f.lights = {0.02f, 0.01f, -0.02f};
   f.grain = 0.007f;
   return f;
@@ -353,6 +353,8 @@ TEST(FinishGpu, StartsFromNothingWithoutAJump) {
   near("halation", f);
   f = {}, f.glare = 1e-5f;
   near("glare", f);
+  f = {}, f.vignette = 1e-5f;
+  near("vignette", f);
   f = {}, f.contrast = 1.0001f;
   near("contrast", f);
   f = {}, f.saturation = 1.0001f;
@@ -626,6 +628,18 @@ TEST(FinishGpu, ALampJustAboveWhiteKeepsItsHue) {
   EXPECT_GT(cream[1], .694);
   EXPECT_GT(white[2], .9);
   EXPECT_NEAR(wide[1] / wide[0], .694, .06);
+  // On PQ the bend is late: white is white, light just above it as bright as it is, and four times white most of that.
+  const auto grey = [&](float bright) {
+    const Light l(16, 16, {bright, bright, bright});
+    FinishShot s;
+    s.light = &l;
+    s.frame = {.output = ir::OutputTransform::Pq, .above_white = true, .bits = 10};
+    s.prepare();
+    return w.light(s).at(8, 8)[1];
+  };
+  EXPECT_EQ(grey(1), 1);
+  EXPECT_NEAR(grey(1.01f), 1.01, .001);
+  EXPECT_NEAR(grey(4), 3.84, .01);
   EXPECT_TRUE(tk::noErrors(*dev));
 }
 

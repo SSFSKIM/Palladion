@@ -1,0 +1,193 @@
+"""What a script reads of a figure at one of its lines, and how the figure's expressions are written: shared by the rig's
+objects (`figure`, `drawn`, `acting`)."""
+
+from __future__ import annotations
+
+import functools
+from typing import Mapping
+
+import numpy as np
+
+from palladion import expr as X
+from palladion.core import Tracker
+from palladion.mobject.membership import _PROBE, _affine, _is_root
+from palladion.mobject.tracker import ValueTracker
+from palladion.mobject.values import fold, point
+
+NONE3 = (None, None, None)
+
+
+def _script():
+    """The script's account of the film so far, or None: before a play, and where its scene is gone."""
+    from palladion.timeline.script_state import current
+
+    state = current()
+    return None if state is None or state._scene() is None else state
+
+
+def now(values, what: str) -> np.ndarray:
+    """Expressions as numbers: at the line of the script that asks, else as the film begins."""
+    from palladion.ir.diagnostics import DiagnosticError
+    from palladion.timeline.script_state import CODE, _ValueUnknown
+
+    state = _script()
+    ev = _reader()(what, state)
+    a = np.asarray(values, dtype=object)
+    try:
+        with np.errstate(all="ignore"):
+            out = [float(ev.value(v, None)) if isinstance(v, X.Expr) else float(v) for v in a.reshape(-1)]
+    except _ValueUnknown as e:
+        raise DiagnosticError(CODE, f"{what} is not known at this line of the script: {e}. `.live` reads it as the film has it",
+                              *X.call_site()) from None
+    except RecursionError:
+        raise ValueError(f"{what} depends on itself: what it follows follows it in turn, as two hands do that are each put on the other. Put one where "
+                         "both are to be, `{\"at\": (x, y)}`, and the other on that one") from None
+    return np.array(out, dtype=float).reshape(a.shape)
+
+
+def is_scene(node) -> bool:
+    """Whether what lies in a node has the scene's coordinates: its root's, and the 2D camera's view of it."""
+    from palladion.timeline.view import VIEW_TYPE
+
+    return _is_root(node) or node.type_name == VIEW_TYPE and node.parent is not None and _is_root(node.parent)
+
+
+def as_it_begins(value, instead: Mapping | None = None) -> float:
+    """What an expression is as the film begins, or would be with other numbers `instead` of what some of its reads give, or of the
+    "time"."""
+    ev = _reader()("a place", None)
+    ev.instead = instead or {}
+    with np.errstate(all="ignore"):
+        return float(ev.value(value, None))
+
+
+def as_left(value, state) -> float:
+    """What an expression is where the plays of a script, by the `state` of it, left what it reads."""
+    with np.errstate(all="ignore"):
+        return float(_reader()("a place", state).value(value, None))
+
+
+@functools.cache
+def _reader():
+    from palladion.plot.regions import _AtBase  # which imports half the library
+
+    class Now(_AtBase):
+        """What an expression reads, as the plays before this line left it: values, joints, the place of a figure, and the box
+        of an object it follows."""
+
+        def __init__(self, what: str, state):
+            super().__init__(what, state._left_at if state is not None else None, None if state is None else state._when)
+            self.state = state
+
+        instead: Mapping = {}
+
+        def value(self, e, frame):
+            if self.state is None and e.op in (X.Op.Time, X.SINCE):  # nothing has begun yet
+                return np.float64(self.instead.get("time", 0.0))
+            return super().value(e, frame)
+
+        def _read(self, target, frame):
+            if target in self.instead:
+                return np.float64(self.instead[target])
+            if target.channel == "property" and "_at_rest" in target.node.__dict__:
+                return np.float64(target.node._at_rest[target.component])
+            if target.channel == "property":
+                return super()._read(target, frame)
+            from palladion.mobject.plain_reads import _box_component
+            from palladion.timeline.settled import _world
+
+            h = getattr(target, "group", None) or getattr(target.node, "_palladion_owner", None)
+            if h is None or not (target.frame is None or is_scene(target.frame)) or target.channel not in ("world", "anchor_box", "points_box"):
+                return super()._read(target, frame)
+            if self.state is not None:
+                h = self.state.answer(h, "get_center") or h
+            v = _world(h, target.component) if target.channel == "world" else _box_component(h, target.channel, target.component)
+            if isinstance(v, X.Expr):
+                self.held.append(v)
+                return self.value(v, frame)
+            return np.float64(v)
+
+    return Now
+
+
+def both(node) -> tuple:
+    """A node, and what stands for it in the script's own account of the film where that has it."""
+    state = _script()
+    shadow = None if state is None else state.memo.get(id(node))
+    return (node,) if shadow is None else (node, shadow)
+
+
+def write(node, prop: str, value) -> None:
+    """A property's new expression, on the node and on what stands for it in the script's own account of the film. A value or a
+    joint that is written so is nothing but its expressions, whatever is played: `_follows` says that to those who ask what the
+    plays left it at."""
+    if isinstance(node, Tracker):
+        node._follows = True
+    for n in both(node):
+        setattr(n, prop, value)
+
+
+def by_itself(value, at_rest: float) -> ValueTracker:
+    """A value that goes on by itself, as breath does with the time: a script that reads what goes by it reads it at rest."""
+    t = ValueTracker(0.0)
+    write(t.node, "value", (value, 0.0))
+    t.node._at_rest = (at_rest, 0.0)
+    return t
+
+
+class Pair(ValueTracker):
+    """Two numbers that go together: a point's x and y, or one column of a bend."""
+
+    def __init__(self, x=0.0, y=0.0):
+        super().__init__(0.0)
+        self._set_tracked((fold(x), fold(y)))
+
+    def _of(self, components: tuple):
+        return point((*components, 0.0))
+
+    def set_value(self, value):
+        self._set_tracked((fold(value[0]), fold(value[1])))
+        return self
+
+
+def place_of(handle) -> tuple[np.ndarray, np.ndarray]:
+    """A handle's own transform at this line, in the plane."""
+    from palladion.mobject.frame import Frame
+
+    state = _script()
+    (a, off), = Frame((handle if state is None else state.state(handle)).node).map_groups([(_PROBE.copy(), NONE3)])
+    A, b = _affine(a, off)
+    return np.asarray(A, float)[:2, :2], np.array([float(v) for v in b[:2]])
+
+
+def all_captured(v) -> bool:
+    from palladion.timeline.presence import _read_targets
+
+    return all(t.captured for t in _read_targets([v]))
+
+
+def taken() -> bool:
+    return _script() is not None
+
+
+def current_value(t: ValueTracker):
+    """What a value is at this line, a number or what it follows."""
+    state = _script()
+    return (t if state is None else state.state(t)).node.base("value")[0]
+
+
+def leaves_of(values) -> dict:
+    """What expressions read that changes, the time and the reads, each once and in their order: the keys of a dict."""
+    return dict.fromkeys(e for e in X.leaves(*(v for v in values if isinstance(v, X.Expr))) if e.has_time)
+
+
+def otherwise(values, leaves, what: str) -> list[np.ndarray]:
+    """Values as numbers at this line, and as they would be were `leaves`, which they read, anything else: rows that are alike are of values
+    that don't go by them."""
+    out, at = [now(values, what)], dict(zip(leaves, now(list(leaves), what).tolist()))
+    for by in (.013, -.029, .61, -1.37):
+        moved = {e: v + by * (1 + .3 * k) for k, (e, v) in enumerate(at.items())}
+        row = now(X.replace_leaves(values, moved.get), what)
+        if np.isfinite(row).all():
+            out.append(row)
+    return out

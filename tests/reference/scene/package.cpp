@@ -261,6 +261,11 @@ SurfaceImage image_of(const schema::SurfaceMap& map, const eval::EvaluatedPaint&
     case schema::SurfaceMapKind::Occlusion: out.kind = Kind::Occlusion; break;
     case schema::SurfaceMapKind::Emission: out.kind = Kind::Emission; break;
     case schema::SurfaceMapKind::Cut: out.kind = Kind::Cut; break;
+    case schema::SurfaceMapKind::Specular:
+    case schema::SurfaceMapKind::Coat:
+    case schema::SurfaceMapKind::CoatNormal:
+    case schema::SurfaceMapKind::Anisotropy:
+    case schema::SurfaceMapKind::Sheen: throw Refused("an image of a surface's white gloss, coat, drawn-out gloss or sheen");
     default: throw Refused("an image of a kind this renderer does not know");
   }
   const auto wrap = [](schema::Spread s) {
@@ -403,7 +408,7 @@ const std::map<std::string, std::string>& may_leave_out() {
       {"card", "2D in the world"},
       {"mirrored-card", "with --mirror neighbours: 2D in the world as surfaces mirror it"},
       {"curve-in-space", "lines in the world that face the viewer"},
-      {"surface-lines", "surfaces with lines of constant u and v"},
+      {"fading-lines", "surfaces with lines whose own opacity is another than stated: the package does not say what of it fades the lines"},
       {"frame-effect", "shaders over the whole frame"},
       {"finish", "the bloom, halation, veil, grade, grain and exposure of the whole picture"},
       {"air", "light and mist in the air"},
@@ -412,6 +417,17 @@ const std::map<std::string, std::string>& may_leave_out() {
 }
 
 namespace {
+/// The node's own Opacity as it is stated, or none where that is a formula.
+std::optional<double> stated_opacity(const schema::Node& n) {
+  if (n.properties())
+    for (const schema::Property* p : *n.properties())
+      if (p->id() == PropertyId::Opacity) {
+        const schema::Constant* c = p->value_as_Constant();
+        return c && c->values() && c->values()->size() ? std::optional(c->values()->Get(0)) : std::nullopt;
+      }
+  return 1;
+}
+
 bool draws_flat(schema::NodeKind k) {
   return k == schema::NodeKind::Path2D || k == schema::NodeKind::Text || k == schema::NodeKind::Equation || k == schema::NodeKind::Glyph;
 }
@@ -471,6 +487,10 @@ Reading Reader::at(std::int64_t flicks, std::optional<std::int64_t> opening) {
   if (opening && opening != kept_->held_at) kept_->held = evaluator.evaluate(*opening), kept_->held_at = opening;
   const std::vector<eval::EvaluatedNode>& then = opening ? kept_->held.nodes : now.nodes;
   world.background = decode(vec(scene.background()));
+  if (const std::uint32_t ground = scene.background_of(); ground < nodes.size()) {
+    const auto& c = then[ground][PropertyId::FillColor];
+    world.background = decode({c[0], c[1], c[2]});
+  }
   switch (scene.look()) {
     case schema::Look::Film: world.look = "film"; break;
     case schema::Look::Vivid: world.look = "vivid"; break;
@@ -534,6 +554,7 @@ Reading Reader::at(std::int64_t flicks, std::optional<std::int64_t> opening) {
       case schema::NodeKind::EdgePlace:
       case schema::NodeKind::Table:
       case schema::NodeKind::SampledField:
+      case schema::NodeKind::Footage:
       case schema::NodeKind::Shader:
       case schema::NodeKind::ShaderValue: break;  // definitions, which draw nothing by themselves
       case schema::NodeKind::FrameFinish:
@@ -550,6 +571,9 @@ Reading Reader::at(std::int64_t flicks, std::optional<std::int64_t> opening) {
       }
       case schema::NodeKind::Light: {
         const schema::Light& light = *node.kind_as_Light();
+        if (light.picture()) refuse("picture as the sky");
+        if (light.lights() || light.casts()) refuse("lamp for some things alone, or whose shadows only some throw");
+        if (e[PropertyId::LightDiffuse][0] != 1 || e[PropertyId::LightSpecular][0] != 1) refuse("light of which what surfaces scatter and what they mirror is weighed");
         const Vec color = vec(e[PropertyId::LightColor]);
         const double strength = e[PropertyId::Illuminance][0];
         Lamp lamp{.name = name, .color = color, .casts_shadows = light.casts_shadows()};
@@ -574,8 +598,11 @@ Reading Reader::at(std::int64_t flicks, std::optional<std::int64_t> opening) {
             break;
           case schema::LightKind::Fill:
             if (light.automatic()) automatic = &light, automatic_node = i;
-            else world.fill.radiance += color * strength;
+            else if (choices.all_light) {
+              if (largest(color * strength) > 0) out.stated_fills.push_back(name);
+            } else world.fill.radiance += color * strength;
             break;
+          case schema::LightKind::Ball: refuse("lamp that is a ball"); break;
           default: refuse("light of a kind this renderer does not know");
         }
         break;
@@ -583,12 +610,23 @@ Reading Reader::at(std::int64_t flicks, std::optional<std::int64_t> opening) {
       case schema::NodeKind::Surface: {
         const schema::Surface& surface = *node.kind_as_Surface();
         const eval::EvaluatedNode& m = then[i];  // its material
-        if (!eval::opacity_shows(m.opacity)) break;
+        // Lines cover by themselves on a surface that is stated to be see-through, and fade with one that fades.
+        const double fade = surface.lines() && node.parent() >= 0 ? then[std::size_t(node.parent())].opacity : 1;
+        if (!eval::opacity_shows(surface.lines() ? fade : m.opacity)) break;
+        if (const double own = m[PropertyId::Opacity][0]; surface.lines() && own < 1 && own != stated_opacity(node)) {
+          out.undrawn["fading-lines"].push_back(name);
+          break;
+        }
         bool drawn = true;
         const auto not_drawn = [&](const char* kind) { refuse(kind), drawn = false; };
         if (grouped[i]) not_drawn("surface in a group that shows as one picture");
+        if (m[PropertyId::Specular][0] != 1) not_drawn("surface whose white gloss is weighed");
+        if (m[PropertyId::Coat][0] > 0) not_drawn("clear coat");
+        if (m[PropertyId::Anisotropy][0] > 0) not_drawn("gloss drawn out one way");
+        if (largest(vec(m[PropertyId::Sheen])) > 0) not_drawn("sheen of a cloth");
+        if (surface.strand()) not_drawn("hair");
+        if (surface.lights_others() != 1) not_drawn("surface that throws other light than it shows");
         if (surface.shader() != UINT32_MAX) not_drawn("surface whose material is a package's shader");
-        if (surface.lines() && (surface.lines()->u() || surface.lines()->v())) not_drawn("surface-lines");
         const bool formula = e.geometry.kind == eval::NodeGeometry::Kind::Kernel;
         if (!formula && e.geometry.kind != eval::NodeGeometry::Kind::Mesh) not_drawn("surface of a kind this renderer does not know");
         if (!drawn) break;
@@ -599,13 +637,19 @@ Reading Reader::at(std::int64_t flicks, std::optional<std::int64_t> opening) {
                   .emission = vec(m[PropertyId::Emission]),
                   .double_sided = surface.double_sided(),
                   .casts_shadows = surface.casts_shadows()};
-        body.opacity = m.opacity, body.cut = surface.cut();
+        body.opacity = m.opacity, body.fade = fade, body.cut = surface.cut();
         for (std::uint32_t k = 0; surface.maps() && k < surface.maps()->size(); ++k)
           body.images.push_back(image_of(*surface.maps()->Get(k), m.paints->maps.at(k), [&](const ir::Hash& h) -> std::shared_ptr<const Image>& { return kept_->images[h]; }, evaluator));
         body.display_referred = e.domain == schema::RadiometricDomain::DisplayReferred;
         const schema::ColorBy* by = surface.color_by();
         if (by) body.palette = palette_of(*by, m[PropertyId::ColorByShare][0], *package.package(), i);
         body.node = i, body.place = place;
+        if (const schema::SurfaceLines* l = surface.lines(); l && formula) {
+          if (choices.grid) throw Refused("--grid, of a surface with lines");
+          const double height = scene.frame_size()->y();
+          body.lines = SurfaceLines{.count = {l->u(), l->v()}, .from = e[PropertyId::TrimStart][0], .to = e[PropertyId::TrimEnd][0], .color = decode(vec(l->color())),
+                                    .opacity = l->opacity(), .width = l->width() / height, .pixel = 1.0 / choices.height};
+        }
         if (formula) formulas.push_back({i, world.bodies.size()});  // once the camera is known
         else {
           const bool numbers = by && by->value() != schema::SurfaceValue::Vertex;
@@ -628,7 +672,7 @@ Reading Reader::at(std::int64_t flicks, std::optional<std::int64_t> opening) {
         break;
       }
       case schema::NodeKind::Copies: refuse("copies of what stands below it, for the rows of a table"); break;
-      case schema::NodeKind::Density: refuse("air"); break;
+      case schema::NodeKind::Density: refuse("light and mist in the air"); break;
       default: refuse("node of a kind this renderer does not know");
     }
   }
@@ -658,7 +702,7 @@ Reading Reader::at(std::int64_t flicks, std::optional<std::int64_t> opening) {
     // Their boxes tell how large each is seen; then each is drawn four times as large, so that its chords cannot show.
     std::map<double, std::vector<std::uint32_t>> scales;
     for (const reference::Card& c : cards(package, evaluator, drawings, 1)) {
-      if (choices.mirror_steps) out.undrawn["mirrored-card"].push_back(name_of(*nodes.Get(c.node), c.node));  // also behind the camera
+      if (choices.mirror_steps || choices.all_light) out.undrawn["mirrored-card"].push_back(name_of(*nodes.Get(c.node), c.node));  // also behind the camera
       const double seen = seen_scale(c, Place::of(now.nodes[c.node].world), world.camera, choices);
       if (!(seen > 0) || !std::isfinite(seen)) continue;
       if (const double unit = std::max(length(Place::of(now.nodes[c.node].world).x), length(Place::of(now.nodes[c.node].world).y)); !c.picture.traced.empty()) {
@@ -697,7 +741,7 @@ Reading Reader::at(std::int64_t flicks, std::optional<std::int64_t> opening) {
     kept_->sheets = std::move(sheets);
     for (auto& [node, some] : found) world.cards.insert(world.cards.end(), some.begin(), some.end());
     // Drawings mirror and annotations do not, and nothing in a package tells which of them a card is.
-    if (choices.mirror_steps)
+    if (choices.mirror_steps || choices.all_light)
       for (scene::Card& c : world.cards) c.mirrored = false;
   });
   if (!has_camera && !world.bodies.empty()) throw std::runtime_error("a scene with surfaces and no camera");
@@ -739,7 +783,7 @@ Reading Reader::at(std::int64_t flicks, std::optional<std::int64_t> opening) {
     world.bodies[at].shape = shape;
   }
   out.formulas = formulas.size();
-  if (automatic) {
+  if (automatic && !choices.all_light) {
     const Vec stated = world.fill.radiance;
     world.fill = automatic_fill(world.lamps, {vec(automatic->mean_color()), automatic->area(), vec(automatic->middle()), automatic->reach()}, now.nodes[automatic_node][PropertyId::Illuminance][0],
                                 choices.fill_lean);
@@ -747,7 +791,8 @@ Reading Reader::at(std::int64_t flicks, std::optional<std::int64_t> opening) {
     world.fill.radiance += stated;
     if (all > 0) world.fill.lean = world.fill.lean * (own / all);
   }
-  send_on(world.sky, world.fill, choices.sky_sent_on);
+  world.all_light = choices.all_light;
+  if (!choices.all_light) send_on(world.sky, world.fill, choices.sky_sent_on);
   world.fill.reach = choices.fill_reach, world.fill.whole = choices.fill_whole, world.steps = choices.mirror_steps;
   return out;
 }

@@ -27,7 +27,7 @@ constexpr auto kShown = schema::RadiometricDomain::DisplayReferred, kScene = sch
 D3 operator+(D3 a, D3 b) { return {a[0] + b[0], a[1] + b[1], a[2] + b[2]}; }
 D3 operator*(double s, D3 a) { return {s * a[0], s * a[1], s * a[2]}; }
 double dot(D3 a, D3 b) { return a[0] * b[0] + a[1] * b[1] + a[2] * b[2]; }
-double luminance(D3 c) { return dot(c, {.2126, .7152, .0722}); }
+double luminance(D3 c) { return dot(c, {.2627, .6780, .0593}); }  // of light
 
 struct Cube {
   D3 at;
@@ -410,7 +410,7 @@ TEST(AirGpu, LightIsOneBeforeNothingAndBeforeABlackWall) {
   const std::vector<scene::Density> air{density(Kind::Halo, false, kScene, {1, .55f, .2f}, 6, placed({-1.6, .3, 1}, {4, 4, 4}), .1f),
                                         density(Kind::Ball, false, kScene, {.1f, .3f, 1}, 1.5f, placed({2.6, -.4, 1}, {2.4, 2.4, 2.4})),
                                         density(Kind::Ball, true, kScene, {.3f, .05f, .04f}, 2, placed({1, 1.4, 1}, {2, 1, 1}))};
-  for (const char* look : {"Khronos PBR Neutral", "AgX", "AgX film"}) {
+  for (const char* look : {"Khronos PBR Neutral", "AgX", "film 2"}) {
     std::vector<std::uint8_t> bare, wall;
     AirShot s{{}, air, false, 160, 90, {0, 0, 0}};
     ASSERT_NO_FATAL_FAILURE(draw(describe(meshes, s), {.width = s.width, .height = s.height, .transform = look}, bare));
@@ -443,7 +443,7 @@ TEST(AirGpu, AStopMoreIsAllLightsDoubled) {
   AirShot s{{{{2.2, 1.4, -1}, .8, .9, {0, 0, 0, 1}, true, {.9f, .5f, .2f}}},
             {density(Kind::Haze, true, kScene, {.1f, .12f, .16f}, .05f, {}), density(Kind::Halo, false, kScene, {1, .7f, .3f}, 2, placed({-1.2, .2, 1}, {3, 3, 3}), .1f)},
             false, 160, 90, {0, 0, 0}};
-  for (const char* look : {"Khronos PBR Neutral", "AgX", "AgX film"}) {
+  for (const char* look : {"Khronos PBR Neutral", "AgX", "film 2"}) {
     const Ask ask{.width = s.width, .height = s.height, .transform = look};
     Ask exposing = ask;
     exposing.finish = [](GraphBuilder& b, NodeRef light, const auto&, const std::optional<Seen>&) {

@@ -167,7 +167,7 @@ bool closed(const schema::MeshData& mesh) {
   std::map<std::array<float, 3>, std::uint32_t> places;
   std::vector<std::uint32_t> of(mesh.positions()->size() / 3);
   for (std::uint32_t k = 0; k < of.size(); ++k) {
-    const auto x = [&](std::uint32_t c) { return mesh.positions()->Get(3 * k + c) + 0.f; };  // -0 is 0
+    const auto x = [&](std::uint32_t c) { return float(mesh.positions()->Get(3 * k + c) + 0.f); };  // -0 is 0
     of[k] = places.try_emplace({x(0), x(1), x(2)}, k).first->second;
   }
   std::vector<std::pair<std::uint32_t, std::uint32_t>> edges;
@@ -461,6 +461,16 @@ std::shared_ptr<const OpenedScene> OpenedScene::open(std::shared_ptr<const eval:
     o.constant_geometry[i] = !p.lattice && !geometry_varies &&
                              o.resident.nodes[i].geometry.kind == eval::NodeGeometry::Kind::Path &&
                              o.resident.nodes[i].geometry.path != nullptr;
+  }
+  for (std::uint32_t i = 0; i < count; ++i) {
+    if (e.nodes[i].kind != schema::NodeKind::Footage) continue;
+    OpenedScene::Impl::FootageUse use{i, {}, {}};
+    for (const std::uint32_t s : o.varies->led_by(i)) {
+      const std::uint32_t n = e.order[s].node;
+      if (e.order[s].kind == detail::EvalStep::Kind::Content) use.pictures.push_back(std::uint32_t(o.picture_slot[n]));
+      else if (o.draw_slot[n] >= 0) use.draws.push_back(std::uint32_t(o.draw_slot[n]));
+    }
+    o.footage.push_back(std::move(use));
   }
   // D19: a node under a moving view group that is no read node is not evaluated on a camera frame,
   // so its world, world bounds and stroke scale in a worker's or the resident scene are not exact
@@ -766,9 +776,7 @@ std::shared_ptr<const OpenedScene> OpenedScene::open(std::shared_ptr<const eval:
 namespace detail {
 
 ResidentView::ResidentView(const OpenedScene::Impl& o) {
-  shell.time = o.resident.time;
-  shell.reads = o.resident.reads;
-  shell.has_read = o.resident.has_read;
+  o.e->shell_of(o.resident, shell);
   view = std::make_unique<Scene>(shell, std::span<const eval::EvaluatedNode>(o.resident.nodes),
                                  std::span<const std::int32_t>(o.no_place));
 }

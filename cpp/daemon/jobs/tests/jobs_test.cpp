@@ -85,11 +85,10 @@ TEST(Jobs, TheFrameLoopsDaemonRefusesWhatOnlyThePresentRendererDoes) {
   Daemon daemon;
   const fs::path pkg = daemon.dir / "scene.pldn";
   const std::string hash = write_package(pkg, sliding_square(6));
-  const std::vector<std::uint32_t> at = {1, 1};
   flatbuffers::FlatBufferBuilder b;
-  b.Finish(W::CreatePickRequestDirect(b, schema_id(), pkg.c_str(), 0, 0, &at, hash.c_str()));
+  b.Finish(W::CreateEncodeRequestDirect(b, schema_id(), pkg.c_str(), hash.c_str(), 0, (daemon.dir / "video.mkv").c_str()));
   ::setenv("PALLADION_FRAME_PATH", "loop", 1);
-  expect_refused([&] { daemon.call<W::PickReply>("pick", b); }, "PALLADION_FRAME_PATH=loop");
+  expect_refused([&] { daemon.call<W::EncodeReply>("encode", b); }, "PALLADION_FRAME_PATH=loop");
   ::unsetenv("PALLADION_FRAME_PATH");
 }
 
@@ -112,15 +111,14 @@ TEST(Jobs, TenBitVideoIsRefusedWhereNothingWritesIt) {
 // name before a device is opened, and nothing falls back to sRGB.
 TEST(Jobs, AnotherOutputThanSrgbIsRefusedWhereNothingMakesIt) {
   Daemon daemon;
-  const fs::path pkg = daemon.dir / "scene.pldn", out = daemon.dir / "render", lit = daemon.dir / "lit.pldn";
+  const fs::path pkg = daemon.dir / "scene.pldn", out = daemon.dir / "render";
   const std::string hash = write_package(pkg, sliding_square(6));
   const auto settings = [](flatbuffers::FlatBufferBuilder& b, const char* output) {
     return W::CreateRenderSettingsDirect(b, "preview", 0, 0, nullptr, 0, 0, nullptr, output);
   };
-  const auto plan = [&](const char* output, const char* sink, std::uint8_t bits, const char* renderer, bool cache_write = false,
-                        const fs::path* file = nullptr, const std::string* id = nullptr) {
+  const auto plan = [&](const char* output, const char* sink, std::uint8_t bits, const char* renderer, bool cache_write = false) {
     flatbuffers::FlatBufferBuilder b;
-    b.Finish(W::CreateChunkPlanRequestDirect(b, schema_id(), (file ? *file : pkg).c_str(), (id ? *id : hash).c_str(), settings(b, output), sink,
+    b.Finish(W::CreateChunkPlanRequestDirect(b, schema_id(), pkg.c_str(), hash.c_str(), settings(b, output), sink,
                                              renderer, cache_write, 0, 0, bits));
     daemon.call<W::ChunkPlanReply>("chunk_plan", b);
   };
@@ -144,16 +142,6 @@ TEST(Jobs, AnotherOutputThanSrgbIsRefusedWhereNothingMakesIt) {
     expect_refused([&] { daemon.call<W::FrameReply>("frame", f); }, other);
   }
   expect_refused([&] { plan("HLG", "hardware", 0, ""); }, "no output \"HLG\"");
-  // The looks that take 3D light to a screen end at sRGB's white.
-  et::Package p;
-  p.t().root = p.frames(6);
-  p.camera();
-  p.mesh(0);
-  ir::Diagnostics d;
-  auto built = ir::build_package(p.wire(), d);
-  ASSERT_TRUE(built) << et::messages(d);
-  const std::string id = write_package(lit, built->file);
-  expect_refused([&] { plan("PQ", "hardware", 0, "", false, &lit, &id); }, "a video in PQ cannot show the 3D light of ");
   EXPECT_FALSE(fs::exists(out));
 }
 
@@ -644,7 +632,7 @@ TEST(Jobs, TheLaneOfEachJob) {
     EXPECT_EQ(registry.find(name)->patient != Patient::No, registry.find(name)->lane == Lane::Device) << name;
   }
   EXPECT_EQ(of[Lane::Processor], (Names{"blobs", "build", "dump", "lint", "storyboard"}));
-  EXPECT_EQ(of[Lane::Picture], (Names{"frame", "keys", "pick", "sheet"}));
+  EXPECT_EQ(of[Lane::Picture], (Names{"frame", "keys", "meter", "pick", "sheet"}));
   EXPECT_EQ(of[Lane::Device], (Names{"chunk_encode", "chunk_plan", "encode", "render"}));
 }
 

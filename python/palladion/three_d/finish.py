@@ -5,6 +5,7 @@ are one node (`core/finish.py`), which a scene that says none of them doesn't ha
 
 from __future__ import annotations
 
+from palladion.core import finish, lighting
 from palladion.core.finish import TINTS, WORDS, checked, hue, say
 from palladion.mobject.tracker import ValueTracker
 from palladion.mobject.values import fold, is_expr
@@ -17,6 +18,9 @@ class Said:
     def __init__(self):
         self._of: dict[str, list[ValueTracker]] = {}  # by word, once it is asked for: three for a tint
         self._said: set[str] = set()
+        self._own: set[str] = set()  # of these, what a line outside a play said
+        self.name: str | None = None
+        self._named = False
 
     def of(self, word: str) -> list[ValueTracker]:
         got = self._of.get(word)
@@ -24,6 +28,18 @@ class Said:
             first = WORDS[word]
             got = self._of[word] = [ValueTracker(v) for v in (first if word in TINTS else (first,))]
         return got
+
+    def opened(self, values: dict, played: bool = False) -> dict:
+        """What `camera.set(**values)` says, or a play of it, a `finish` in it as the words that it is."""
+        if "finish" in values:
+            values = dict(values)
+            words = finish.of_name(name := values.pop("finish"), "camera.")
+            self.name, self._named = name, True
+            before = {w: v for w, v in finish.of_name(None, "").items() if w in self._said}
+            values = {**before, **words, **values}
+        if not played:
+            self._own.update(w for w in values if w in WORDS)
+        return values
 
     def trackers(self) -> list[ValueTracker]:
         return [t for of in self._of.values() for t in of]
@@ -42,15 +58,24 @@ class Said:
         self._said.add(word)
         return list(given)
 
+    def _none(self, moving: set[int]) -> bool:
+        """Whether `camera.finish = None` is all that is said."""
+        return self._named and self.name is None and not any(id(t) in moving for t in self.trackers()) and all(
+            t.node.base("value")[0] == v for word, of in self._of.items() for t, v in zip(of, WORDS[word] if word in TINTS else (WORDS[word],), strict=True))
+
     def write(self, core, moves) -> None:
         """Puts what is said into the scene, before it is handed over. `moves`: the camera's, by which a word goes on."""
         moving = {id(t) for m in moves for t in m._ends}
+        if finish.OF_A_LIT_SCENE and not self._named and lighting.falls_on_a_solid(lighting.preorder(core.root)):
+            core.lit_finish = {w: v for w, v in finish.of_name(finish.OF_A_LIT_SCENE, "").items() if w not in TINTS}
+            for w in (self._said - self._own) & core.lit_finish.keys():  # a play moves it, from there
+                self.of(w)[0].node.value = core.lit_finish[w], 0.0
 
         def of(t):
             base = t.node.base("value")[0]
             return t.value if id(t) in moving or is_expr(base) else base  # a number is one: the engine then knows it never moves
 
-        if self._said:
+        if self._said and (core.film_finish or not self._none(moving)) or core.lit_finish:
             say(core, {word: tuple(map(of, self.of(word))) if word in TINTS else of(self.of(word)[0]) for word in self._said})
 
 

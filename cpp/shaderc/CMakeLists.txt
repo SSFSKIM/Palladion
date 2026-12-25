@@ -27,7 +27,7 @@ list(TRANSFORM _generator PREPEND "${CMAKE_CURRENT_SOURCE_DIR}/")
 add_custom_command(
   OUTPUT "${_gen}/modules.cpp"
   COMMAND "${PALLADION_PYTHON3}" "${CMAKE_CURRENT_SOURCE_DIR}/embed.py" "${_gen}/modules.cpp" ${_modules} -- ${_generator}
-  DEPENDS embed.py ${_modules} ${_generator}
+  DEPENDS embed.py ${_modules} ${_generator} "${CMAKE_SOURCE_DIR}/shaders/common/palladion/light_colour.slang"
   COMMENT "the modules a package's shader is compiled with"
   VERBATIM)
 

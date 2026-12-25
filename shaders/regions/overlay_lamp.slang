@@ -9,9 +9,10 @@
 //
 // The includer has overlay_record.slang and overlay_over.slang.
 #pragma once
-float overlayThere(uint4 record) {
+// How much of a pixel a lamp of the colour `code` covers at most, or what is added there would be of it.
+float lampThere(uint4 record, float code) {
     const float2 rg = unpackHalf2(record.x), ba = unpackHalf2(record.y);
-    return max(max(rg.x, rg.y), max(ba.x, ba.y));
+    return max(max(max(rg.x, rg.y), ba.x) / code, ba.y);
 }
 // `o`, `a`: the pixel's own record, as unpackOverlay has it. `shown`: the picture there.
 float3 lampLight(uint4* pixels, uint4* tiles, int2 xy, int2 extent, float3 o, float a, float3 shown) {
@@ -22,7 +23,7 @@ float3 lampLight(uint4* pixels, uint4* tiles, int2 xy, int2 extent, float3 o, fl
     static const int2 kBeside[4] = {int2(1, 0), int2(-1, 0), int2(0, 1), int2(0, -1)};
     [ForceUnroll] for (uint k = 0; k < 4u; ++k) {
         const int2 at = xy + kBeside[k];
-        if (all(at >= 0) && all(at < extent)) least = min(least, overlayThere(overlayRecord(pixels, tiles, uint2(at), uint(extent.x))));
+        if (all(at >= 0) && all(at < extent)) least = min(least, lampThere(overlayRecord(pixels, tiles, uint2(at), uint(extent.x)), most / a));
     }
     return max(shown, a * srgbDecode(o / a) * saturate(2.0 - 4.0 * least / a));
 }

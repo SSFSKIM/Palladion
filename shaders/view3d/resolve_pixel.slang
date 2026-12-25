@@ -8,7 +8,11 @@
 #ifdef VIEW_LIT
 #include "lit.slang"
 #endif
-float luminanceOfLight(float3 c) { return dot(c, float3(0.2126, 0.7152, 0.0722)); }
+uint4 sampleWords(float4 colour) {
+    const bool lit = colour.a > 0.5;
+    const float3 o = lit ? float3(0) : colour.rgb, l = lit ? colour.rgb : float3(0);
+    return uint4(packHalf2(o.r, o.g), packHalf2(o.b, colour.a), packHalf2(l.r, l.g), packHalf2(l.b, 0.0));
+}
 // The words of a pixel's opaque samples, shaded: what every pixel stores before any list of it is folded.
 void opaqueSamples(int2 p, out uint4 words[4], out uint front) {
     float4 c[4];
@@ -22,11 +26,7 @@ void opaqueSamples(int2 p, out uint4 words[4], out uint front) {
     sampleColours(id, p, gScene.step[0].background.rgb, c);
     front = id[0] != 0u ? drawOf(gRes.shaded, id[0]) << 16 : kNoDraw;
 #endif
-    [ForceUnroll] for (uint s = 0; s < 4; ++s) {
-        const bool lit = c[s].a > 0.5;
-        const float3 o = lit ? float3(0) : c[s].rgb, l = lit ? c[s].rgb : float3(0);
-        words[s] = uint4(packHalf2(o.r, o.g), packHalf2(o.b, c[s].a), packHalf2(l.r, l.g), packHalf2(l.b, 0.0));
-    }
+    [ForceUnroll] for (uint s = 0; s < 4; ++s) words[s] = sampleWords(c[s]);
 }
 #ifdef VIEW_AIR
 #include "air.slang"
@@ -43,7 +43,7 @@ struct WordsInAir : AirSamples {
         // light that is itself shown lies over it, as a screen does over a picture, is it developed here.
         if (all(sum.hides == 1.0)) {
             const float3 sent = sum.light + sum.adds;
-            const float sentC = sum.open * airLuminance(sent);
+            const float sentC = sum.open * lightLuminance(sent);
             [ForceUnroll] for (uint i = 0; i < 4; ++i) {
                 if ((those >> i & 1u) == 0u) continue;
                 const uint4 w = words[i];
@@ -52,7 +52,7 @@ struct WordsInAir : AirSamples {
                 if ((lit >> i & 1u) == 0u) o += sum.left * float3(unpackHalf2(w.x), unpackHalf2(w.y).x);
                 else {
                     const float3 own = sum.left * float3(unpackHalf2(w.z), unpackHalf2(w.w).x);
-                    l += own, cover += sum.left, c += cover * airLuminance(own);
+                    l += own, cover += sum.left, c += cover * lightLuminance(own);
                 }
                 words[i] = uint4(packHalf2(o.r, o.g), packHalf2(o.b, cover), packHalf2(l.r, l.g), packHalf2(l.b, c));
             }
@@ -100,14 +100,14 @@ void wordsInAir(int2 p, inout uint4 words[4]) {
 // for what is behind it: the light is made what gives the picture that it has over its own. Without this a glow on paper
 // is three times as strong where a pane of glass is before it.
 void overItsOwn(inout float3 s, inout float sent, float4 ow, float4 now) {
-    const float y = luminanceOfLight(s);
+    const float y = lightLuminance(s);
     if (!(sent > 0.0) || !(y > 0.0)) return;
     const float o = saturate(sent / y), W = ow.w;
     // x / (1 + x) for the look, which is not known here.
     const float3 alone = s / (1.0 + s / max(o, 1e-4)), covering = W > 1e-4 ? s / (1.0 + s / W) : float3(0);
     const float3 was = lerp(alone, covering, saturate(ow.rgb / max(1.0 - W, 1e-4))), is = lerp(alone, covering, saturate(now.rgb / max(1.0 - now.w, 1e-4)));
     s *= clamp((was + 1e-6) / (is + 1e-6), 0.0, 8.0);
-    const float then = luminanceOfLight(s);
+    const float then = lightLuminance(s);
     sent = saturate(o * then / y) * then;
 }
 #ifdef VIEW_CARDS
@@ -129,7 +129,7 @@ uint4 endSample(inout Acc acc, int2 p, uint s) {
     // Root I4's C, where the pixel keeps one: what is shown before the light takes from its cover, and what is lit does not.
     float sent = edge != 0u ? l.a : max(-l.a, 0.0);
     float3 light = l.rgb;
-    const float own = luminanceOfLight(acc.S), open = acc.T + acc.W;
+    const float own = lightLuminance(acc.S), open = acc.T + acc.W;
     acc.O += acc.T * ow.rgb;
     acc.W += acc.T * ow.w;
     if (open < 1.0) overItsOwn(light, sent, ow, float4(acc.O, acc.W));
@@ -145,6 +145,20 @@ uint4 endSample(inout Acc acc, int2 p, uint s) {
     return endStack(acc, od, oc.rgb, oc.a > 0.5, gScene.step[0].background.rgb);
 }
 #endif
+
+void storeEnd(int2 p, float4 ow, float3 sm, float sent, uint edge, uint front, bool again) {
+    gRes.outOW.Store(p, ow);
+    // Beside the light its C, less, where there is one. No frame of engine.shutter has such a pixel, and a view of light
+    // alone has the coverage for that there (regions/shutter.slang).
+#ifdef VIEW_LIT
+    gRes.outS.Store(p, float4(sm, sent > 0.0 ? -sent : ow.w));
+#else
+    gRes.outS.Store(p, float4(sm, -sent));
+#endif
+    gRes.outEdge.Store(p, edge);
+    if (gRes.entities != nullptr && !(again && front == kNoDraw))
+        ENTITY.Store(p, front != kNoDraw ? gRes.entities[entitySlot(front)] : 0u);
+}
 
 // The products of a pixel whose four samples end as `words`; `again` where it has stored its opaque samples before.
 void storePixel(uint4 words[4], int2 p, uint front, bool again = false) {
@@ -168,17 +182,8 @@ void storePixel(uint4 words[4], int2 p, uint front, bool again = false) {
             edge = base / 16 + 1;
         }
     }
-    gRes.outOW.Store(p, ow);
-    // Beside the light the C of its samples, less, where they keep one (regions/compose_step.slang). No frame of
-    // engine.shutter has such a pixel, and a view of light alone has the coverage for that there (regions/shutter.slang).
+    // The C of its samples (regions/compose_step.slang), where they keep one.
     const float sent = 0.25 * (unpackHalf2(words[0].w).y + unpackHalf2(words[1].w).y + unpackHalf2(words[2].w).y + unpackHalf2(words[3].w).y);
-#ifdef VIEW_LIT
-    gRes.outS.Store(p, float4(sm, sent > 0.0 ? -sent : ow.w));
-#else
-    gRes.outS.Store(p, float4(sm, -sent));
-#endif
-    gRes.outEdge.Store(p, edge);
-    if (gRes.entities != nullptr && !(again && front == kNoDraw))
-        ENTITY.Store(p, front != kNoDraw ? gRes.entities[entitySlot(front)] : 0u);
+    storeEnd(p, ow, sm, sent, edge, front, again);
 }
 #endif

@@ -23,6 +23,7 @@
 // the build writes, which defines both and includes the build's view_transforms.slang (OpenColorIO's
 // GPU code for each view, shaders/frame/CMakeLists.txt) ahead of the module.
 #pragma once
+#include "../common/palladion/light_colour.slang"
 #include "../tier1/half16.slang"
 
 #define COMPOSITE_ONE 0   // the step of a one-step frame: the target written
@@ -88,17 +89,20 @@ float srgbDecode1(float x) {
 float3 srgbEncode(float3 v) { return float3(srgbEncode1(v.x), srgbEncode1(v.y), srgbEncode1(v.z)); }
 float3 srgbDecode(float3 v) { return float3(srgbDecode1(v.x), srgbDecode1(v.y), srgbDecode1(v.z)); }
 
-float reinhardW4(float x) { return clamp(x * (1.0 + x / 16.0) / (1.0 + x), 0.0, 1.0); }
+float3 reinhard(float3 light) {  // of a channel over sRGB's primaries
+    const float3 x = fromLight(light);
+    return clamp(x * (1.0 + x / 16.0) / (1.0 + x), 0.0, 1.0);
+}
 // TM: display-linear colour of pre-exposed scene radiance x. An OpenColorIO view yields its
-// display's sRGB-encoded values (clamped to [0, 1] by the display), decoded here.
+// display's sRGB-encoded values (clamped to [0, 1] by the display), decoded by viewLight.
 // Without Tier-1 content W' is 0 at every pixel, so TM's value is multiplied by 0 and not taken.
 float3 toneMap(float3 x) {
 #if !COMPOSITE_BACKDROP
     return float3(0);
 #else
     uint v = gC.u.view.x;
-    if (v == kViewReinhardW4) return float3(reinhardW4(x.x), reinhardW4(x.y), reinhardW4(x.z));
-    if (v >= kViewOcioFirst) return srgbDecode(ocioViewTransform(v, x));
+    if (v == kViewReinhardW4) return reinhard(x);
+    if (v >= kViewOcioFirst) return viewLight(v, x);
     return float3(0);  // kViewNone: only a frame whose W' is 0 at every pixel runs without one
 #endif
 }

@@ -91,6 +91,8 @@ class FrameLayers {
   std::vector<std::pair<std::uint32_t, std::string>> faults_;
 };
 
+/// Every instant that a frame may read of the scene, whatever stands in it.
+std::vector<std::int64_t> frame_instants(const SceneEvaluator::Impl& e, std::int64_t frame, const Shutter& shutter);
 /// The last instant that frame `frame` may read of the scene.
 std::int64_t last_instant(const SceneEvaluator::Impl& e, std::int64_t frame, const Shutter& shutter);
 

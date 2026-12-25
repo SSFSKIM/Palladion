@@ -6,8 +6,9 @@ pld_library(pld_curve SOURCES src/path.cpp src/flatten.cpp src/stroke.cpp
 pld_test(pld_curve_test SOURCES tests/path_test.cpp tests/flatten_test.cpp tests/stroke_test.cpp
   tests/paths_test.cpp tests/parity_test.cpp tests/morph_test.cpp tests/warp_test.cpp
   tests/shape_ops_test.cpp tests/numbers_test.cpp DEPS pld_curve)
-# C3 V2's goldens of the pinned Manim (tests/parity/goldens), read by parity_test.cpp.
-target_compile_definitions(pld_curve_test PRIVATE
-  PALLADION_PARITY_GOLDENS="${CMAKE_SOURCE_DIR}/tests/parity/goldens"
-  # C2's boolean results, read by shape_ops_test.cpp.
-  PALLADION_SHAPE_RESULTS="${CMAKE_SOURCE_DIR}/rust/palladion_vector/tests/fixtures/results.tsv")
+# C3 V2's goldens of the pinned Manim, and C2's boolean results.
+pld_source_paths(tests/parity_test.cpp PALLADION_PARITY_GOLDENS=${CMAKE_SOURCE_DIR}/tests/parity/goldens)
+pld_source_paths(tests/morph_test.cpp PALLADION_PARITY_GOLDENS=${CMAKE_SOURCE_DIR}/tests/parity/goldens)
+pld_source_paths(tests/warp_test.cpp PALLADION_PARITY_GOLDENS=${CMAKE_SOURCE_DIR}/tests/parity/goldens)
+pld_source_paths(tests/shape_ops_test.cpp
+  PALLADION_SHAPE_RESULTS=${CMAKE_SOURCE_DIR}/rust/palladion_vector/tests/fixtures/results.tsv)

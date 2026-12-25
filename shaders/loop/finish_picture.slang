@@ -1,14 +1,14 @@
 // What the finish makes of a pixel (cpp/render/loop/include/palladion/render/loop/finish.h says what of it is asked for): one
 // copy, for the pass that stores the finished picture and for the output kinds that code it as they make it.
 //
-// In this order. The light half: bloom and halation, then the grade. The film half: the bend towards the screen's peak, grain,
+// In this order. The light half: bloom and halation, darker corners, then the grade. The film half: the bend towards the screen's peak, grain,
 // what is fixed to the frame. Between the two an author's effects may stand, and then each half is a pass of its own.
 //
 // Everything a pass reads is behind one address, `Finish`, which its record callback writes.
 #include "palladion/glow_source.slang"
 #include "../regions/overlay_record.slang"
 
-static const uint FINISH_LIGHT = 1u, FINISH_FILM = 2u, FINISH_SPREAD = 4u, FINISH_GRADE = 8u, FINISH_WIDE = 16u;
+static const uint FINISH_LIGHT = 1u, FINISH_FILM = 2u, FINISH_SPREAD = 4u, FINISH_GRADE = 8u, FINISH_WIDE = 16u, FINISH_CORNERS = 32u;
 static const uint GRAIN_TILE = 256u;  // px
 static const uint GRAIN_BLOCK = 64u;
 
@@ -31,6 +31,8 @@ struct Finish {
     float4* glowRead;
     float4 toOutput[3];   // FINISH_WIDE: the matrix into the output's primaries, by row, and back
     float4 fromOutput[3];
+    float2 middle, corners;  // half of the picture's sides, px, and by what a squared way from there comes to a half at its edge
+    float vignette, pad0, pad1, pad2;
 };
 
 float encodeOne(float x) {
@@ -56,6 +58,14 @@ float3 glowAt(Finish* f, uint2 xy) {
     const float3 top = f.glow.SampleLevel(f.smooth, low, 0).rgb * (1.0 - x.z) + f.glow.SampleLevel(f.smooth, float2(high.x, low.y), 0).rgb * x.z;
     const float3 bottom = f.glow.SampleLevel(f.smooth, float2(low.x, high.y), 0).rgb * (1.0 - x.z) + f.glow.SampleLevel(f.smooth, high, 0).rgb * x.z;
     return top * (1.0 - y.z) + bottom * y.z;
+}
+
+// What a lens lets through towards the picture's corners: r is 0 in the middle and 1 in a corner, and the picture's shape is in it.
+// It has no edge anywhere, and it leaves the middle half as it is within a hundredth.
+float cornersAt(Finish* f, uint2 xy) {
+    const float2 d = float2(xy) + 0.5 - f.middle;
+    const float r2 = d.x * d.x * f.corners.x + d.y * d.y * f.corners.y;
+    return 1.0 / (1.0 + f.vignette * (r2 * r2));
 }
 
 float3 graded(Finish* f, float3 x) {
@@ -111,6 +121,14 @@ float3 turned(float4 rows[3], float3 v) {
 // starts from nothing. Just above white, where a painter's cream would so turn to lemon, half of the way is that of the colour
 // itself, which only pales as it brightens; that share is gone where a light is several times white. In the output's own
 // primaries, so that a colour which only they can show is not taken for light above white.
+//
+// The bend is late: light at half of the room above white loses 1.5% of its way there, at the whole of it 16%. A look has taken
+// 3D light to the peak already, and one that began to bend at white would take it down a second time: a lamp at 700 nits to 510
+// as soon as a scene has a little bloom.
+float bent(float over, float room) {
+    const float x = over / room, x2 = x * x;
+    return over / sqrt(sqrt(1.0 + x2 * x2));
+}
 float3 shownLight(float3 light, float peak) {
     const float most = min(max(max(light.x, light.y), light.z), 65504.0), over = most - 1.0;
     if (!(over > 0.0)) return light;
@@ -120,9 +138,8 @@ float3 shownLight(float3 light, float peak) {
     float3 each = 1.0 + min(past, 0.0);
     float top = 1.0;
     if (room > 0.0) {
-        each = 1.0 + float3(past.x > 0.0 ? room * past.x / (room + past.x) : past.x, past.y > 0.0 ? room * past.y / (room + past.y) : past.y,
-                            past.z > 0.0 ? room * past.z / (room + past.z) : past.z);
-        top += room * over / (room + over);
+        each = 1.0 + float3(past.x > 0.0 ? bent(past.x, room) : past.x, past.y > 0.0 ? bent(past.y, room) : past.y, past.z > 0.0 ? bent(past.z, room) : past.z);
+        top += bent(over, room);
     }
     const float3 held = top * lerp(float3(1.0), min(there / most, 1.0), exp2((most / top - 1.0) * (-0.35 * 1.4426950409)));
     return each + (0.5 * exp2(over * (-1.4426950409 / 3.0))) * (held - each);
@@ -145,6 +162,7 @@ float3 finishedLight(Finish* f, uint2 xy) {
             // it has. Where 3D glows brighter than it is shown, that is less than the glow, and nothing turns dark.
             x = x - f.bloom * glowOf(x, f.level).rgb + glowAt(f, xy);
         }
+        if ((f.flags & FINISH_CORNERS) != 0u) x *= cornersAt(f, xy);
         if ((f.flags & FINISH_GRADE) != 0u) x = graded(f, x);
     }
     if ((f.flags & FINISH_FILM) == 0u) return x;

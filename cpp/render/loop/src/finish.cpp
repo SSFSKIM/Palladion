@@ -53,11 +53,11 @@ struct StorePush {
 static_assert(sizeof(StorePush) == shaders::push::finish_store::g::size);
 
 // finish_picture.slang's flags.
-enum Flag : U { kLight = 1, kFilm = 2, kSpread = 4, kGrade = 8, kWide = 16 };
+enum Flag : U { kLight = 1, kFilm = 2, kSpread = 4, kGrade = 8, kWide = 16, kCorners = 32 };
 constexpr U kBoth = kLight | kFilm;
 
 enum Port : U { kPicturePort, kSourcePort, kFixedPort };
-enum Param : U { kStages, kSpreads, kGrains, kValues, kSeed, kOutput, kVeils, kLook, kVeilNumbers };  // the last: its amount, and the camera's half height
+enum Param : U { kStages, kSpreads, kGrains, kValues, kSeed, kOutput, kVeils, kLook, kLens };  // the last: the veil's amount, the camera's half height, and the corners'
 enum Value_ : U { kBloom, kLevel, kHalation, kContrast, kPivot, kSaturation, kShadows, kLights = kShadows + 3, kGrain = kLights + 3, kDither, kExposure, kValueCount };
 
 constexpr U groups(std::uint64_t n, U size) { return U((n + size - 1) / size); }
@@ -375,6 +375,9 @@ std::uint64_t finish_row(RecordContext& c, gpu::PassEncoder& e, const Shape& s, 
   std::copy_n(r.shadows, 3, grade.shadows.begin());
   std::copy_n(r.lights, 3, grade.lights.begin());
   if (grade.grades()) r.flags |= kGrade;
+  if (r.vignette = n.params[kLens].f[2]; r.vignette > 0) r.flags |= kCorners;
+  r.middle[0] = .5f * float(c.width), r.middle[1] = .5f * float(c.height);
+  r.corners[0] = .5f / (r.middle[0] * r.middle[0]), r.corners[1] = .5f / (r.middle[1] * r.middle[1]);
   r.grain_amount = 0.8f * v[kGrain];
   r.dither = v[kDither];
   r.peak = 1;
@@ -405,7 +408,7 @@ void upload(const CpuContext& c, const Shape& s) {
     std::memcpy(c.stream[s.spread].data(), &d, sizeof d);
   }
   if (s.veils) {
-    const auto& veil = c.nodes.front()->params[kVeilNumbers].f;
+    const auto& veil = c.nodes.front()->params[kLens].f;
     abi::VeilBlock d = design_veil(c.width, c.height, veil[1]);
     d.amount = veil[0], d.look = c.nodes.front()->params[kLook].u;
     std::memcpy(c.stream[s.veil_block].data(), &d, sizeof d);
@@ -606,7 +609,7 @@ void register_finish(Registry& r, const std::function<bool(FusedForm&)>& fit) {
               port("fixed", Domain::SrgbEncoded, Structure::PerPixel, Coverage::Overlay, true)};
   k.params = {param("stages", ParamType::U32), param("spreads", ParamType::Bool, true), param("grains", ParamType::Bool, true),
               param("values", ParamType::F32, false, kValueCount), param("seed", ParamType::U32), param("output", ParamType::U32),
-              param("veils", ParamType::Bool, true), param("look", ParamType::U32), param("veil", ParamType::F32, false, 2)};
+              param("veils", ParamType::Bool, true), param("look", ParamType::U32), param("lens", ParamType::F32, false, 3)};
   k.output = fixed(picture);
   k.reach = [](std::span<const Value> v) { return v[kSpreads].u || v[kVeils].u ? 16384u : 0u; };  // it follows from the frame's height, which no parameter holds
   k.entity = EntityRule::Keep;
@@ -647,7 +650,7 @@ NodeRef add_finish(GraphBuilder& b, NodeRef light, std::optional<NodeRef> source
     return b.add(kFinish,
                  {Value::u32(stages), Value::boolean(spreads), Value::boolean(grains), Value::f32s(v), Value::u32(grains ? U(frame.grain_seed ^ frame.grain_seed >> 32) : 0),
                   Value::u32(last ? U(frame.output) : 0), Value::boolean(veils), Value::u32(veils ? frame.look : 0),
-                  Value::f32s(veils ? std::array{f.glare, frame.half_height} : std::array{0.f, 0.f})},
+                  Value::f32s(std::array{veils ? f.glare : 0.f, veils ? frame.half_height : 0.f, first ? f.vignette : 0.f})},
                  {{Input::of(over)}, {(spreads || veils) && source ? Input::of(*source) : Input::absent()}, {last && fixed ? Input::of(*fixed) : Input::absent()}});
   };
   if (!effects) return node(light, kBoth);
