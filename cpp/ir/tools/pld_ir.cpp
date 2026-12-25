@@ -114,7 +114,7 @@ int ops() {
   for (const ev::OpRow& r : ev::op_table()) {
     std::string flags;
     for (auto [bit, name] : {std::pair{ev::kLeaf, "leaf"}, {ev::kDecision, "decision"}, {ev::kMayJump, "may_jump"},
-                             {ev::kLoop, "loop"}, {ev::kVariadic, "variadic"}, {ev::kResource, "resource"}})
+                             {ev::kLoop, "loop"}, {ev::kVariadic, "variadic"}, {ev::kResource, "resource"}, {ev::kOfGrid, "of_grid"}})
       if (r.flags & bit) flags += std::string(flags.empty() ? "" : ",") + "\"" + name + "\"";
     std::string operands;
     for (int k = 0; k < r.arity; ++k) operands += std::string(k ? "," : "") + "\"" + operand_name(r.operands[k]) + "\"";
@@ -393,8 +393,10 @@ int evaluate(int argc, char** argv) {
       const ev::EvaluatedNode& n = scene.nodes[i];  // parallel to the package's nodes
       line += std::string(i ? "," : "") + "\"" + std::to_string(nodes->Get(flatbuffers::uoffset_t(i))->id()) +
               "\":{\"world\":" + hex_floats(n.world, 16) +
-              ",\"visible\":" + (n.visible ? "true" : "false") + ",\"opacity\":" + hex_float(n.opacity) +
-              ",\"properties\":{";
+              ",\"visible\":" + (n.visible ? "true" : "false") + ",\"opacity\":" + hex_float(n.opacity);
+      if (const std::int64_t at = evaluator->time_of(std::uint32_t(i), scene); at != scene.time)
+        line += ",\"time\":" + std::to_string(at);  // its own, in Flicks
+      line += ",\"properties\":{";
       bool any = false;
       for (const ev::PropertyInfo& p : ev::properties()) {
         if (p.components == 0) continue;

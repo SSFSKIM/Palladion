@@ -186,6 +186,8 @@ std::vector<ir::Hash> OpenedScene::meshes() const {
   return out;
 }
 
+bool OpenedScene::may_finish() const { return impl_->e->finish >= 0 || impl_->e->above_white; }
+bool OpenedScene::has_finish() const { return impl_->e->finish >= 0; }
 bool OpenedScene::draws_3d() const { return impl_->evaluator->draws_3d(); }
 bool OpenedScene::has_world() const { return impl_->e->in_world; }
 bool OpenedScene::shows_world(std::int64_t frame) const {
@@ -324,6 +326,7 @@ std::shared_ptr<const OpenedScene> OpenedScene::open(std::shared_ptr<const eval:
     if (p.kind == schema::NodeKind::Surface) o.parts3.nodes.push_back(i);
     if (p.card == std::int32_t(i)) o.card_roots.push_back(i);
     if (p.kind == schema::NodeKind::Light) o.lights.push_back(i);
+    if (p.kind == schema::NodeKind::Density) o.densities.push_back(i);
   }
   const std::span<const char> varying = o.varies->nodes_varying();
   std::vector<char> drawn_varying(varying.begin(), varying.end());  // what is copied, with the rows that it is copied for
@@ -404,6 +407,16 @@ std::shared_ptr<const OpenedScene> OpenedScene::open(std::shared_ptr<const eval:
     o.constant_geometry[i] = !p.lattice && !geometry_varies &&
                              o.resident.nodes[i].geometry.kind == eval::NodeGeometry::Kind::Path &&
                              o.resident.nodes[i].geometry.path != nullptr;
+  }
+  for (std::uint32_t i = 0; i < count; ++i) {
+    if (e.nodes[i].kind != schema::NodeKind::Footage) continue;
+    OpenedScene::Impl::FootageUse use{i, {}, {}};
+    for (const std::uint32_t s : o.varies->led_by(i)) {
+      const std::uint32_t n = e.order[s].node;
+      if (e.order[s].kind == detail::EvalStep::Kind::Content) use.pictures.push_back(std::uint32_t(o.picture_slot[n]));
+      else if (o.draw_slot[n] >= 0) use.draws.push_back(std::uint32_t(o.draw_slot[n]));
+    }
+    o.footage.push_back(std::move(use));
   }
   // D19: a node under a moving view group that is no read node is not evaluated on a camera frame,
   // so its world, world bounds and stroke scale in a worker's or the resident scene are not exact
@@ -709,9 +722,7 @@ std::shared_ptr<const OpenedScene> OpenedScene::open(std::shared_ptr<const eval:
 namespace detail {
 
 ResidentView::ResidentView(const OpenedScene::Impl& o) {
-  shell.time = o.resident.time;
-  shell.reads = o.resident.reads;
-  shell.has_read = o.resident.has_read;
+  o.e->shell_of(o.resident, shell);
   view = std::make_unique<Scene>(shell, std::span<const eval::EvaluatedNode>(o.resident.nodes),
                                  std::span<const std::int32_t>(o.no_place));
 }
@@ -797,6 +808,7 @@ bool OpenedScene::holds_between(std::int64_t a, std::int64_t b, const eval::Shut
   // From the opening, where a frame of several steps has none but reads something: Varies::runs asks the same.
   const std::int64_t from = ev.grid().frame_start(a), to = eval::last_instant(*impl_->e, b, shutter);
   if (from == to) return true;  // one instant: nothing can change inside it
+  if (a != b && impl_->e->grain) return false;  // each frame's is its own
   detail::Varies::Scratch scratch = impl_->varies->scratch();
   return impl_->varies->holds(a, b, detail::Span{from, to}, scratch);
 }
@@ -805,6 +817,10 @@ bool OpenedScene::holds_between(std::int64_t a, std::int64_t b, const eval::Shut
 // the last step of the other. Neighbours' spans overlap, so what holds over each of them holds over all of them together.
 std::vector<OpenedScene::Run> OpenedScene::runs(std::int64_t first, std::int64_t end, const eval::Shutter& shutter) const {
   std::vector<Run> out;
+  if (impl_->e->grain) {  // each frame's is its own
+    for (std::int64_t f = first; f < end; ++f) out.push_back({f, 1});
+    return out;
+  }
   impl_->varies->runs(first, end, shutter, out);
   return out;
 }

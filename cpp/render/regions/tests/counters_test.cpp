@@ -70,7 +70,7 @@ TEST(ProducerCounts, AgxUploadsTablesOnlyForAViewInput) {
   std::vector<std::byte> colour;
   for (bool view : {true, false}) {
     Node n;
-    n.params = {Value::f32s(scene::Vec3{1,0,0})};
+    n.params = {Value::f32s(scene::Vec3{1,0,0}), Value::f32s({1, 1}), Value::u32(0)};
     n.inputs = {{view ? Input::of({0}) : Input::absent()}, {Input::of({1})}};
     const Node* nodes[]{&n};
     NodeShape shape;
@@ -111,7 +111,7 @@ TEST(ProducerCounts, CompositeCountsWritesNotReservationsAndCanDisableInstrument
   p.samples_3d = 4;
   CompositeFrame frame({}, p);
   Node n;
-  n.params = {Value::f32s(scene::Vec3{1,0,0})};
+  n.params = {Value::f32s(scene::Vec3{1,0,0}), Value::f32s({1, 1}), Value::u32(0)};
   const Node* nodes[]{&n};
   Sizes sizes;
   sizes.slots = {16,4};

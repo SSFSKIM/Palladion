@@ -69,6 +69,8 @@ class StillFinder {
   /// When the size changes that the places of a layer's node and of those above it, up to below the view group, give to its
   /// space, or what those above it give to a stroke.
   StillTimes size_of_layer(std::uint32_t layer);
+  /// When a group's own fading changes, or whether its mask is shown.
+  StillTimes find_group(std::uint32_t node);
   /// When the size changes that the node's own place gives to what is under it: its Scale, or where a layout places it, its place.
   StillTimes size(std::uint32_t node);
 
@@ -98,7 +100,8 @@ class StillFinder {
   std::vector<std::uint32_t> seen_;               // per slot, the last search that took it
   std::uint32_t search_ = 0;
   std::vector<std::uint32_t> stack_;
-  std::vector<TimeChange> found_, out_;
+  ChangesByTime found_;  // the scene's alone, once walked
+  std::vector<TimeChange> out_;
   std::vector<std::uint32_t> placed_;
   bool always_ = false;
   // Following is seldom more than a few steps a draw. Once this many are followed or their changes too many to keep, as

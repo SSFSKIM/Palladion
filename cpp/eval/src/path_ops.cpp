@@ -601,6 +601,12 @@ double widest(const S::PathData& data) {
   return most;
 }
 
+double widest(std::span<const double> widths) {
+  double most = 1;
+  for (const double w : widths) most = std::max(most, w);
+  return most;
+}
+
 EvaluatedPath evaluated_path(const S::PathData& data) {
   EvaluatedPath p;
   if (data.verbs()) p.verbs.assign(data.verbs()->begin(), data.verbs()->end());

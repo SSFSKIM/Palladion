@@ -17,7 +17,7 @@ struct Chunk {
     uint triangles;
 };
 // Which of its run's looks it has.
-uint lookIn(Chunk c) { return ((c.looks ^ c.places) >> kRunFrom) == 0u ? c.place : c.draw; }
+PER_PIXEL uint lookIn(Chunk c) { return ((c.looks ^ c.places) >> kRunFrom) == 0u ? c.place : c.draw; }
 struct Mesh {
     uint* vertices;  // six words each: a position and a normal
     uint* indices;
@@ -86,7 +86,7 @@ float4 triangleColour(uint id, int2 p) {
     float3 normal = place.normal(t.normal(w)), leant;
     if (images && wearImages(d, place, SHADED->draws, t, float2(p) + 0.5, pictureSize(), leant)) normal = leant;
     holdMaterial(d);
-    if (display) return float4(roundHalf3(d.base.rgb), 0.0);
+    if (display) return float4(roundHalf3(d.base.rgb), ownLight(chunk.looks) ? 1.0 : 0.0);
     return float4(roundHalf3(sceneRadiance<kLightsDynamic>(d, place.point(at), normal, t.front)), 1.0);
 }
 

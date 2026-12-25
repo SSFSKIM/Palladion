@@ -183,7 +183,7 @@ class FilmScene:
     name: str  # in the film, and of its directory in the film's output
     script: Path
     scene: str | None  # the `--scene` that picks it in its script
-    environment: Mapping[str, str]  # what the film gives its scenes: its look, for one that states none
+    environment: Mapping[str, str]  # what the film gives its scenes: its look and what it does to the whole picture, for one that states none
 
     @property
     def named(self) -> Path:
@@ -198,7 +198,7 @@ def film_scenes(script: Path, out: Path) -> list[FilmScene]:
         report = json.loads((out / "report.json").read_text())
     except FileNotFoundError:
         return []
-    look = {"PALLADION_FILM_LOOK": report.get("film_look", "")}
+    look = {"PALLADION_FILM_LOOK": report.get("film_look", ""), "PALLADION_FILM_FINISH": report.get("film_finish", "")}
     scenes = {}
     for shot in report.get("shots") or []:
         name = Path(shot["report"]).parent.name
