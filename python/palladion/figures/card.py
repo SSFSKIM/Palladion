@@ -12,6 +12,8 @@ import re
 import tomllib
 from pathlib import Path
 
+from palladion.rig.spring import Spring
+
 from .tape import np
 from .words import FACE, HANDS, SIDED
 
@@ -48,6 +50,7 @@ class Card:
         self.fingers = data.get("fingers", {})
         self.hidden, self.clear = tuple(data.get("hidden", ())), tuple(data.get("clear", ()))
         self.places, self.hangs = data.get("places", {}), data.get("hangs", {})
+        self.swings = {n: Spring(*of.get("swings", (1.8, .28))) for n, of in self.hangs.items()}
 
     @classmethod
     def read(cls, path, bones):

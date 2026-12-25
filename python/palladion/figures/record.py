@@ -196,9 +196,10 @@ def of_part(M):
 
 class Recording:
     """The program of a figure for some scene. `inputs`: names and values at rest of what a scene tells; `make(told)` gives the rig's state for
-    them; `meshes`: which are drawn; `bones`: those whose places something reads, by name, or `{name: (bone, a 4 x 4, whether as it is in `still`)}` for a frame that goes with one."""
+    them; `meshes`: which are drawn; `bones`: those whose places something reads, by name, or `{name: (bone, a 4 x 4, whether as it is in `still`)}` for a frame that goes with one.
+    `more`: what else is read, numbers by a name of their own, there once the state is made."""
 
-    def __init__(self, figure, inputs, make, meshes, bones=(), still=None):
+    def __init__(self, figure, inputs, make, meshes, bones=(), still=None, more=None):
         K = figure.file.skins
         with Tape() as tape:
             told = {k: tape.input(repr(k), v) for k, v in inputs.items()}
@@ -228,17 +229,19 @@ class Recording:
                 of, at, apart = bones[b] if isinstance(bones, dict) else (b, None, False)
                 M = (other if apart else S).matrix(of)
                 tape.output(("bone", b), of_part(M if at is None else M @ at))
-        self.program, self.meshes, self.bones = tape.program(), list(meshes), list(bones)
-        self.leans = self._leaning()
+            for k, v in (more or {}).items():
+                tape.output(("bone", k), v)
+        self.program, self.meshes, self.bones = tape.program(), list(meshes), [*bones, *(more or ())]
+        self.leans = self._leaning(list(bones))
         self.joints = {n: len(K.meshes[n].joints) + bool(K.meshes[n].loose.any()) for n in meshes}
 
-    def _leaning(self) -> list:
+    def _leaning(self, bones) -> list:
         """The bones that lean for any of some sets of what may be told; what never does is a plain place, turn and size."""
-        if not self.bones:
+        if not bones:
             return []
         rng, n = numpy.random.default_rng(3), 12
         out = self.program.run({k: rng.uniform(-.2, 1, n) for k in self.program.inputs}, n)
-        return [b for b in self.bones if numpy.abs(out["bone", b][:, 10:]).max() > 1e-7]
+        return [b for b in bones if numpy.abs(out["bone", b][:, 10:]).max() > 1e-7]
 
     def _places(self, name):
         """Where an output's numbers lie; those that are known get a place of their own."""
@@ -307,9 +310,9 @@ def _tables(b, start, offsets):
 
 
 def _buffer(size):
-    from palladion.ir.builder import builder
+    from flatbuffers import Builder
 
-    b = builder(1024 + size)
+    b = Builder(1024 + size)  # the compiled one has no vector of structs from an array
     b.ForceDefaults(True)
     return b
 

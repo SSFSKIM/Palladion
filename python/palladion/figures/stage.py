@@ -15,7 +15,7 @@ from pathlib import Path
 import numpy as np
 
 from palladion import expr as X
-from palladion.core import Group, rigs
+from palladion.core import Group, Tracker, rigs
 from palladion.core.nodes import P, ReadTarget
 from palladion.expr import read
 from palladion.mobject.copying import SHADOW
@@ -25,9 +25,11 @@ from palladion.mobject.values import fold
 from palladion.rig import looks
 from palladion.rig.pose import Pose
 from palladion.rig.posed import Posable
-from palladion.rig.reads import NONE3, _script, current_value, now
+from palladion.rig.reads import NONE3, _script, current_value, now, write
+from palladion.rig.spring import SETTLED, Spring, behind, over
 from palladion.three_d.coloring import SpaceHandle, surface_look
 from palladion.three_d.images import ImagePaint
+from palladion.timeline.stepped import Stepped
 
 from . import holding, record
 from . import turns as T
@@ -161,9 +163,9 @@ class Figure(Posable, SpaceHandle):
     maker has it. `girl.sheet(path=...)` draws every word it knows, `girl.act(poses).strip(path=...)` an act before it is played."""
 
     _ACTS = {"overlap": OVERLAP, "push": 0.0, "within": WITHIN, "blinks": ()}
-    _KEPT = (*Posable._KEPT, "alive", "blinking", "eye_light", "_parts")
+    _KEPT = (*Posable._KEPT, "alive", "blinking", "eye_light", "_parts", "_swings")
 
-    def __init__(self, name: str, *, alive: float = 1.0, blinking: float = 1.0, eye_light: float = 1.0, levels: int | None = None, key: str | None = None):
+    def __init__(self, name: str, *, alive: float = 1.0, blinking: float = 1.0, eye_light: float = 1.0, levels: int | None = None, loose=None, key: str | None = None):
         F = self.plain = name if isinstance(name, Plain) else Plain(name)
         self._speaks(F._controls)
         self._parts: dict[str, Part] = {}
@@ -184,9 +186,25 @@ class Figure(Posable, SpaceHandle):
         self.alive = self._own(ValueTracker(float(alive)))
         self.blinking = self._own(ValueTracker(float(blinking)))
         self.eye_light = self._own(ValueTracker(float(eye_light)))
+        self.loose = {n: F.card.swings[n] for n in F.card.hangs} | self._springs(loose)
+        self._swings = {(n, i, k): self._own(ValueTracker(0.0)) for n, how in self.loose.items() if how is not None for i in range(len(F.card.hangs[n]["bones"])) for k in range(4)}
         if "glint" in F.card.eyes:  # at hand when the scene is compiled
             for part in ("head", *(F.card.side(F.card.eyes["glint"][0], s) for s in ("left", "right"))):
                 self._part(part)
+
+    def _springs(self, loose) -> dict:
+        """What a script says of what hangs from it."""
+        hangs = self.plain.card.hangs
+        if loose is None or loose is False:
+            return {} if loose is None else dict.fromkeys(hangs)
+        for n, how in loose.items():
+            if n not in hangs:
+                raise KeyError(f"loose: {n!r} is nothing that hangs from {self.plain.name!r}: {', '.join(hangs) or 'nothing does'}")
+            if not isinstance(how, Spring | None):
+                raise TypeError(f"loose: {n!r} hangs on a P.Spring(frequency, damping_ratio), or on None to go with what it is on, not {how!r}")
+            if how is not None and how != Spring(**{k: getattr(how, k) for k in ("frequency", "damping_ratio", "limit", "slower", "inertia")}):
+                raise NotImplementedError(f"loose: of a P.Spring what hangs from a solid figure has frequency, damping_ratio, limit, slower and inertia; not yet the rest of {how!r}")
+        return dict(loose)
 
     def _glinting(self) -> bool:
         """Whether its eyes have a light of their own (`glints.py`)."""
@@ -541,8 +559,17 @@ class Figure(Posable, SpaceHandle):
         bone, M = self._goes_with(name)
         return self.plain.rig(self.plain.said(values, 1, looks=not still, goes=not still), 1).matrix(bone) @ M
 
+    def _lies_now(self) -> np.ndarray:
+        """And of what hangs from it (`_swung`), as if it had hung there for long."""
+        values = {c: v for c, v in self._starts([]).items() if c[0] != "holds"}
+        _looks_ahead(values)
+        self.plain.said(self._numbered(values)[0], 1, settled=(lies := {}))
+        return np.concatenate([v[0] for v in lies.values()] + [np.zeros(12)])
+
     def _numbers_now(self, part: int) -> np.ndarray:
         """What its rig says of a part at this line of the script, as `_reads` has it (`rig.reads` asks)."""
+        if part >= len(self._itself._parts):
+            return self._lies_now()[13 * (part - len(self._itself._parts)):]
         called, p = list(self._itself._parts.items())[part]
         return record.of_part(self._bone_now(p.name, called != p.name))[0]
 
@@ -569,6 +596,35 @@ class Figure(Posable, SpaceHandle):
         size = dot(x, rows[0])
         return tuple(dot(r, d) / size for r in rows)
 
+    def _swung(self) -> dict:
+        """How far each bone of what hangs from it is thrown aside: half the chain's length along its way, a
+        point on a spring comes after where it would be as it lies by itself, in the scene. So it stays behind as the figure sets out or turns, and swings past as it stops."""
+        m = [self._itself.node.read_world(i) for i in (0, 1, 2, 4, 5, 6, 8, 9, 10, 12, 13, 14)]
+        ways, size = [m[3 * k:3 * k + 3] for k in range(3)], _length(m[:3])
+        first, out, at = 13 * len(self._parts), {}, 0
+        reads = lambda i: read(ReadTarget(self.rig, "rig_number", P.Translation, first + i, False))  # noqa: E731
+        for name, of in self.plain.card.hangs.items():
+            how, joints = self.loose[name], [self.plain.rig.bones[b]["rest"] for b in of["bones"]]
+            last = np.asarray(of["to"], float) - joints[-1][:3, 3] if "to" in of else self.plain.rig.bones[of["bones"][-1]]["length"]
+            long = .5 * float(sum(np.linalg.norm(b[:3, 3] - a[:3, 3]) for a, b in zip(joints, joints[1:])) + np.linalg.norm(last))
+            for i in range(len(of["bones"])):
+                if how is not None:
+                    beat = how.frequency * how.slower ** i
+                    limit = 1.2 if how.limit is None else how.limit
+                    own = [reads(at + k) + long * reads(at + 3 + k) for k in range(3)]
+                    places = [m[9 + k] + sum(w[k] * p for w, p in zip(ways, own)) for k in range(3)]
+                    late, begun = [self._swings[name, i, k].node for k in range(3)], self._swings[name, i, 3].node
+                    for n, to in zip(late, places):
+                        write(n, "value", (to, 0.0))
+                    late[0]._stepped = begun._stepped = late[1]._stepped = late[2]._stepped = Stepped(functools.partial(_thrown, late, begun, places, beat, how.damping_ratio, 16 * long * size))
+                    off = [begun.read("value", 0) * (n.read("value", 0) - to) for n, to in zip(late, places)]
+                    aside = [how.inertia * sum(w[k] * off[k] for k in range(3)) / (size * size * long) for w in ways]
+                    far = _length(aside) / limit
+                    for k in range(3):
+                        out["hangs", (name, i, k)] = aside[k] * X.tanh(far) / far
+                at += 6
+        return out
+
     # -- what the engine is told -------------------------------------------------------------
     def _write_out(self) -> None:
         """Its program is made for the controls that something is said of, and each is told its value."""
@@ -592,6 +648,7 @@ class Figure(Posable, SpaceHandle):
                 told[c] = told.get(c, 0.0) + alive * v
             told |= {("gaze", ("sway", k)): alive * v for k, v in enumerate(sways(t, F.seed))} | {("gaze", ("dart", k)): alive * v for k, v in enumerate(own[1:])}
         # The program knows a goal by its number, so that one made for a scene serves wherever its goals are.
+        told |= self._swung()
         over = {g: Goal(_Numbered()) for g in goals}
         names = {id(o.at): f"goal {i}" for i, o in enumerate(over.values())}
         inputs = {_with(c, over): X.lift(v) for c, v in told.items()} | {("place", (over[g], i)): X.lift(v) for g, p in goals.items() for i, v in enumerate(p)}
@@ -607,8 +664,9 @@ class Figure(Posable, SpaceHandle):
         def make():
             for hand in F._controls.hands:  # looked at in the skin, which is no part of the program
                 F.hand(hand.split(" ")[0])
-            at_rest = {c: self._at_rest(c) if c[0] != "place" else 0.0 for c in order}
-            R = record.Recording(F, {called[c]: at_rest[c] for c in order}, lambda k: F.rig(F.said({c: k[called[c]] for c in order}, 1), 1), self.meshes, parts, lambda k: F.rig(F.said({c: k[called[c]] for c in order}, 1, looks=False, goes=False), 1))
+            at_rest = {c: self._at_rest(c) if c[0] not in ("place", "hangs") else 0.0 for c in order}
+            lies = {}
+            R = record.Recording(F, {called[c]: at_rest[c] for c in order}, lambda k: F.rig(F.said({c: k[called[c]] for c in order}, 1, settled=lies), 1), self.meshes, parts, more=lies, still=lambda k: F.rig(F.said({c: k[called[c]] for c in order}, 1, looks=False, goes=False), 1))
             fields, readings = R.fields()
             return record.program_bytes(fields), fields["inputs"], readings, R.leans
 
@@ -660,6 +718,35 @@ def goal_now(goal: Goal):
     if isinstance(goal.at, Follows):
         return goal.at.now()
     return now(goal.at(X.time()), "a place") if callable(goal.at) else goal.at
+
+
+def _thrown(late: list, begun, places: list, beat: float, damping_ratio: float, cut: float, dt: float) -> list:
+    """The steps of one updater that have a point, a tracker for each axis, come after `places` on a spring (`rig.spring.following`). What is put elsewhere
+    in an instant, its speed changed by more than `cut`, takes along what hangs from it as that hangs then: a pose from which an act begins throws
+    nothing. `begun` is 0 in the film's first frame, which is before any of them."""
+    (a, b), (c, d) = (tuple(map(float, row)) for row in over(dt, beat, damping_ratio))
+    last = [Tracker() for _ in places]
+    for n, to in zip(last, places):
+        n.value = (to, 0.0)
+    moves = [(to - n.read("value", 0)) / dt for n, to in zip(last, places)]
+    jumps = (_length([v - n.read("value", 1) for n, v in zip(last, moves)]) > cut) | (begun.read("value", 0) < .5)
+    out = [(begun, lambda s: (1.0, 0.0))]
+    for n, was, to, move in zip(late, last, places, moves):
+        going = X.where(jumps, was.read("value", 1), move)
+        lag = going * behind(beat, damping_ratio)
+
+        def step(s, was=was, to=to, going=going, lag=lag):
+            off, speed = s.value[0] - was.read("value", 0) + lag, s.value[1] - going
+            off, speed = a * off + b * speed - lag, c * off + d * speed + going
+            rest = (abs(off) < SETTLED) & (abs(speed) < SETTLED)
+            return X.where(rest, to, to + off), X.where(rest, 0.0, speed)
+
+        out += [(n, step), (was, lambda s, to=to, going=going: (to, going))]
+    return out
+
+
+def _length(v):
+    return X.sqrt(sum(x * x for x in v) + 1e-18)
 
 
 def _moves(value: ValueTracker) -> bool:
@@ -722,6 +809,8 @@ def _look(file, node, name, slot, clear=False):
     encoded = lambda c: tuple(float(v) for v in np.where(np.asarray(c, float) <= .0031308, 12.92 * np.asarray(c, float), 1.055 * np.maximum(np.asarray(c, float), 0) ** (1 / 2.4) - .055))  # noqa: E731
     color = _picture(file, own, look.get("alpha") is not None) if own in file.pictures else encoded(k.get("color", tint[:3]))
     surface_look(node, "Figure", material=None, color=color, default=(.6, .6, .6), metalness=float(k.get("metal", 0.0)), roughness=rough)
+    if "glows" in look:
+        node.emission, node.casts_shadows = tuple(look["glows"]), False  # a lamp set in it is not shut in
     if look.get("alpha") == "mix" and own in file.pictures:  # `engine.shapes` doesn't draw such a picture under lamps yet: what shines on an eye, a veil
         node.visible = False
     if own not in file.pictures and tint[3] < 1:

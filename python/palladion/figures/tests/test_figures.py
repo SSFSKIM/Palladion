@@ -1,6 +1,7 @@
 """A small VRM made here (bones, a face of nine points, two keys), read, drafted a card, and told to do things."""
 import json
 import struct
+import tomllib
 
 import numpy as np
 import pytest
@@ -146,3 +147,19 @@ def test_a_division_keeps_a_plane_and_its_border():
     D = Division([4] * 4, [0, 1, 4, 3, 1, 2, 5, 4, 3, 4, 7, 6, 4, 5, 8, 7], 2, corners_stay=True)
     Q = D(P)
     assert np.allclose(Q[:, 2], 0) and np.isclose(Q[:, 0].max(), 2) and len(D.sizes) == 64
+
+
+def test_a_files_own_springs_are_drafted(tmp_path):
+    s = vrm.Source(small(tmp_path / "small.vrm"))
+    at = {n: i for i, n in s.names.items()}
+    chain = [at[n] for n in ("leftIndexProximal", "leftIndexIntermediate", "leftIndexDistal")]
+    s.springs = dict(springs=[dict(name="TailHair", colliderGroups=[0], joints=[dict(node=i, stiffness=1, dragForce=.4, gravityPower=1, hitRadius=.01) for i in chain])],
+                     colliders=[dict(node=at["head"], shape=dict(sphere=dict(offset=[0, .1, 0], radius=.1)))], colliderGroups=[dict(colliders=[0])])
+    got = tomllib.loads("\n".join(vrm._hanging(s)))["tail hair"]
+    assert got["bones"] == ["leftIndexProximal", "leftIndexIntermediate"] and got["gives"] == [.5, .5]
+    assert np.allclose(got["to"], s.turn @ s.at[chain[2]][:3, 3], atol=1e-4)
+    assert got["before"] == [["head", *got["before"][0][1:4], .11]] and got["before"][0][3] == pytest.approx((s.turn @ s.at[at["head"]][:3, 3])[2] + .1, abs=1e-4)
+    assert 1 < got["swings"][0] < 12 and 0 < got["swings"][1] < 1.5
+    s.springs, s.loose = {}, dict(boneGroups=[dict(comment="", bones=chain[:1], stiffiness=1, gravityPower=0, dragForce=.4)])  # as VRM 0 has it
+    got = tomllib.loads("\n".join(vrm._hanging(s)))
+    assert [g["bones"] for g in got.values()] == [["leftIndexProximal", "leftIndexIntermediate"]]

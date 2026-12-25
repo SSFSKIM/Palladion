@@ -4,7 +4,7 @@
 
 VRM 1 and 0 are read, and any glTF with a skin; of a glTF without VRM's names for the bones the card is left to be written by hand. Bones get the
 names that VRM gives them (`leftUpperArm`), the others keep the file's. At rest every bone stands straight in the figure's space, which faces -y
-with its left at x and up at z. Shape keys are numbers of a control `keys`. What hangs loose (hair, skirts) stands still here: its swing is baked."""
+with its left at x and up at z. Shape keys are numbers of a control `keys`."""
 from __future__ import annotations
 
 import json
@@ -86,6 +86,7 @@ class Source:
         g = f.json
         x = g.get("extensions", {})
         self.vrm = x.get("VRMC_vrm") or x.get("VRM") or {}
+        self.springs, self.loose = x.get("VRMC_springBone") or {}, self.vrm.get("secondaryAnimation", {})
         self.version = 1 if "VRMC_vrm" in x else 0 if "VRM" in x else None
         # glTF has y up; VRM 1 looks to its z, and VRM 0 the other way.
         self.turn = np.array([[1, 0, 0], [0, 0, -1], [0, 1, 0]], float)
@@ -288,7 +289,9 @@ class Source:
     def _look(self, m, pictures):
         p = m.get("pbrMetallicRoughness", {})
         t, tint = p.get("baseColorTexture"), p.get("baseColorFactor", (1, 1, 1, 1))
-        out = dict(materials={m.get("name", ""): dict(color=list(tint[:3]), rough=p.get("roughnessFactor", 1.0))}, low=[0, 0], tiles=[1, 1], tint=list(tint), alpha={"MASK": "cut", "BLEND": "mix"}.get(m.get("alphaMode")), both=m.get("doubleSided", False))
+        out = dict(materials={m.get("name", ""): dict(color=list(tint[:3]), rough=p.get("roughnessFactor", 1.0), metal=0.0 if "metallicRoughnessTexture" in p or self.version is not None else p.get("metallicFactor", 1.0))}, low=[0, 0], tiles=[1, 1], tint=list(tint), alpha={"MASK": "cut", "BLEND": "mix"}.get(m.get("alphaMode")), both=m.get("doubleSided", False))
+        if any(glow := m.get("emissiveFactor", (0, 0, 0))) and "emissiveTexture" not in m:
+            out["glows"] = [float(c) * m.get("extensions", {}).get("KHR_materials_emissive_strength", {}).get("emissiveStrength", 1.0) for c in glow]
         if t is not None:
             out["picture"] = key = f"picture {t['index']}"
             if key not in pictures:
@@ -394,6 +397,8 @@ def draft(s: Source, name: str) -> str:
     if has("Foot"):
         for q in ("left", "right"):
             put(f"{q} foothold", "", B[f"{q}Foot"])
+    if hanging := _hanging(s):
+        out += ["", "[hangs]                                           # what hangs from it: how far each bone gives to the ground, how often it swings and how soon it stands still", *hanging]
     out += ["", "[stands]                                          # how it stands when nothing is said", *(f'"{q} hand" = {{ at = "{q} side", relaxed = 1.0 }}' for q in ("left", "right"))]
     if has("Foot"):
         out += [f'"{q} foot" = {{ at = "{q} foothold" }}' for q in ("left", "right")]
@@ -417,6 +422,48 @@ def draft(s: Source, name: str) -> str:
         if rows:
             out += ["", f"[shapes.{part}]", *rows]
     return "\n".join(out) + "\n"
+
+
+def _hanging(s: Source) -> list:
+    """What the file has on springs, as lines of a card. Its springs are told for steps of 1/60 s: how fast the end of a bone is drawn to its place,
+    and which share of its speed a step takes away."""
+    nodes, place = s.file.json["nodes"], lambda i, by=(0, 0, 0): s.turn @ (s.at[i] @ [*by, 1.0])[:3]
+    chains = []
+    for q in s.springs.get("springs", ()):
+        balls = [s.springs["colliders"][c] for g in q.get("colliderGroups", ()) for c in s.springs["colliderGroups"][g]["colliders"]]
+        chains.append((q.get("name", ""), q["joints"], [(c["node"], shape) for c in balls for shape in c.get("shape", {}).values()]))
+    groups = s.loose.get("colliderGroups", ())
+    for g in s.loose.get("boneGroups", ()):  # VRM 0: every bone that hangs from these
+        balls = [(groups[c]["node"], dict(offset=[*(b["offset"][k] * f for k, f in zip("xyz", (1, 1, -1)))], radius=b["radius"])) for c in g.get("colliderGroups", ()) for b in groups[c]["colliders"]]
+        for root in g.get("bones", ()):
+            row = [root]
+            while kids := nodes[row[-1]].get("children"):
+                row.append(kids[0])
+            chains.append((g.get("comment", ""), [dict(g, node=i, stiffness=g.get("stiffiness", 1)) for i in row], balls))
+    names, out = set(), []
+    for called, joints, balls in chains:
+        joints = [j for j in joints if j["node"] in s.names]
+        if len(joints) < 2:
+            continue
+        name = base = re.sub(r"(?<=[a-z])(?=[A-Z])|[_.]+", " ", called).lower().strip() or s.names[joints[0]["node"]]
+        k = 1
+        while name in names:
+            k += 1
+            name = f"{base} {k}"
+        names.add(name)
+        at = [place(j["node"]) for j in joints]
+        long = max(float(np.mean([np.linalg.norm(b - a) for a, b in zip(at, at[1:])])), 1e-3)
+        mean = lambda k, usual: float(np.mean([j.get(k, usual) for j in joints[:-1]]))  # noqa: E731
+        stiff, drag, weight, thick = max(mean("stiffness", 1.0), .05), mean("dragForce", .5), mean("gravityPower", 0.0), mean("hitRadius", 0.0)
+        beat = (60 * stiff / long) ** .5
+        before = []
+        for i, c in balls:
+            a, b = place(i, c.get("offset", (0, 0, 0))), place(i, c.get("tail", c.get("offset", (0, 0, 0))))
+            for t in (0, .5, 1) if "tail" in c else (0,):
+                before.append([s.names[i], *(round(float(v), 4) for v in a + t * (b - a)), round(c.get("radius", 0) + thick, 4)])
+        out.append(f"{json.dumps(name)} = {{ bones = {json.dumps([s.names[j['node']] for j in joints[:-1]], ensure_ascii=False)}, to = {json.dumps([round(float(v), 4) for v in at[-1]])}, "
+                   f"gives = {json.dumps([round(weight / (weight + stiff), 3)] * (len(joints) - 1))}, swings = [{beat / (2 * np.pi):.3g}, {min(max(30 * drag / beat, .05), 1.5):.3g}]" + (f", before = {json.dumps(before, ensure_ascii=False)}" if before else "") + " }")
+    return out
 
 
 def _moved(s, key):

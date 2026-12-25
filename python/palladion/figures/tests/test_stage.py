@@ -1,4 +1,6 @@
 """A figure in a scene: what the engine works out for it against its plain form, and what a script may do with it."""
+import shutil
+
 import numpy as np
 import pytest
 
@@ -157,7 +159,7 @@ def test_a_program_is_made_once_for_what_is_said(file, monkeypatch, tmp_path):
     monkeypatch.setattr(results, "_stores", {})
     made = []
     real = stage.record.Recording
-    monkeypatch.setattr(stage.record, "Recording", lambda *a: made.append(1) or real(*a))
+    monkeypatch.setattr(stage.record, "Recording", lambda *a, **k: made.append(1) or real(*a, **k))
 
     def film(much, at):
         s, girl = P.Scene(fps=FPS), P.Figure(file)
@@ -171,3 +173,40 @@ def test_a_program_is_made_once_for_what_is_said(file, monkeypatch, tmp_path):
     s.add(girl.set_pose({"head": {"turn": .1}}))
     s.to_wire()
     assert len(made) == 2
+
+
+def test_what_hangs_comes_after_and_stands_still_again(file, pld_ir, tmp_path):  # noqa: F811
+    """A head that hangs from its neck: as the figure goes aside it stays behind, swings past as that stops, and comes to rest where it hung."""
+    d = tmp_path / "small"
+    shutil.copytree(file, d)
+    card = next(d.glob("*.card.toml"))
+    head = P.Figure(file).plain.card.body["head"][-1][0]
+    card.write_text(card.read_text() + f'\n[hangs]\nbell = {{ bones = ["{head}"], gives = [0.2], falls = 0.0, swings = [2.0, 0.3] }}\n')
+
+    def film(**how):
+        s, girl = P.Scene(fps=FPS), P.Figure(str(d), alive=0, **how)
+        s.add(girl)
+        s.wait(.2)
+        s.play(girl.animate.shift((.03, 0, 0)), run_time=.5)
+        s.wait(3)
+        rows = values(s, tmp_path, pld_ir)
+        turn = [[float.fromhex(v) for v in r["at swung"]["properties"]["rotation"]] for r in rows]
+        return 2 * np.array(turn)[:, 2]  # its bone lies along y: above 0 it is thrown to its right, away from where it goes
+
+    def leans(**how):
+        real = P.Figure.__init__
+
+        def begins(self, *a, **k):
+            real(self, *a, **k)
+            self._part(head).node.key = "at swung"
+
+        with pytest.MonkeyPatch.context() as m:
+            m.setattr(P.Figure, "__init__", begins)
+            return film(**how)
+
+    a = leans()
+    assert np.abs(a[:5]).max() < 1e-6 and a.max() > .3 and a.min() < -.1 and a.argmax() < a.argmin() and np.abs(a[-1]) < 2e-3
+    assert np.abs(leans(loose={"bell": None})).max() < 1e-6
+    assert np.abs(leans(loose={"bell": P.Spring(8, .6)})).max() < .5 * np.abs(a).max()
+    with pytest.raises(KeyError, match="bell"):
+        P.Figure(str(d), loose={"tail": P.Spring()})

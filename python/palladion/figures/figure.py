@@ -105,11 +105,12 @@ class Figure:
         return self.stands
 
     # -- from words to the rig -----------------------------------------------------------
-    def said(self, values: Mapping, n: int, looks: bool = True, goes: bool = True) -> dict:
+    def said(self, values: Mapping, n: int, looks: bool = True, goes: bool = True, settled: dict | None = None) -> dict:
         """What the rig's own controls are told: `values` a number or an array for each control of a pose, over how the figure stands. Those that
         an act adds: how much of the eyes' way and of the head's each thing looked at has, `("gaze", ("eyes", goal))` and `("gaze", ("head",
         goal, share))`; the lids that fall by it, `("gaze", "down")`; unrest, `("gaze", ("sway", i))` and `("gaze", ("dart", i))`; and where what
-        moves is, `("place", (goal, i))`. Without `looks` the eyes stay in the head as they are; without what `goes` with its hands, the body does."""
+        moves is, `("place", (goal, i))`. Without `looks` the eyes stay in the head as they are; without what `goes` with its hands, the body does.
+        `settled`: is given how what hangs from it lies by itself (`_hangs`)."""
         c, out = self.card, {}
         values = {**self.stands._says, **values}
         full = lambda v: np.broadcast_to(np.asarray(v, float), (n,))  # noqa: E731
@@ -151,25 +152,66 @@ class Figure:
                 values["face", ("number", k)] = values.get(("face", ("number", k)), 0.0) + v
         for name, v in face_of(values, self._controls).items():
             add(out, c.face.get(name, ()), v if np.ndim(v) else full(v), n)
-        self._hangs(out, n)
+        self._hangs(out, values, n, settled)
         if "hand" in c.body or "foot" in c.body:
             self._limbs(out, values, n, sits)
         self._fingers(out, values, n)
         return {k: v for k, v in out.items() if not k.startswith("_")}
 
-    def _hangs(self, out, n):
-        """Turns what hangs from it, a ponytail, a scarf's end, toward the ground: the more, the further its way at rest lies from down as what it
-        hangs from is turned."""
+    def _hangs(self, out, values, n, settled):
+        """How what hangs from it lies, a ponytail, a scarf's end. Bone after bone gives way toward the ground by a share of what it is short of that,
+        and keeps out of what it hangs before, the head, the back. As far as `("hangs", (its name, i, axis))` says, bone i is thrown aside from there
+        (`stage.Figure._swung`). `settled` is given where each bone begins and its way before it is thrown."""
         B, S = self.rig.bones, None
-        for of in self.card.hangs.values():
+        down = np.array([[0.0, 0.0, -1.0]])
+        for name, of in self.card.hangs.items():
             S = self.rig(out, n) if S is None else S
             above = B[of["bones"][0]]["parent"]
-            first, last = (B[b]["rest"][:3, 3] for b in (of["bones"][0], of["bones"][-1]))
-            along = T.unit(last - first) if len(of["bones"]) > 1 else B[of["bones"][0]]["rest"][:3, 1]
-            R = S.matrix(above)[:, :3, :3] @ B[above]["rest"][:3, :3].T
-            pull = np.cross(np.repeat(along[None], n, 0), np.einsum("nji,j->ni", R, np.array([0.0, 0.0, -1.0]))) - (1 - of.get("falls", 1.0)) * np.cross(along, np.array([0.0, 0.0, -1.0]))
-            for bone, gives in zip(of["bones"], of["gives"]):
-                self._turn(out, bone, _rolled(gives * pull))
+            starts, last = [B[b]["rest"][:3, 3] for b in of["bones"]], B[of["bones"][-1]]
+            spans = np.diff(np.array([*starts, of.get("to", starts[-1] + last["rest"][:3, 1] * last["length"])], float), axis=0)  # each goes to where the next begins
+            longs = [float(np.linalg.norm(v)) for v in spans]
+            ways = [v / long for v, long in zip(spans, longs)]
+            C = S.matrix(above) @ B[above]["back"]
+            R, first = C[:, :3, :3], C[:, :3, :3] @ starts[0] + C[:, :3, 3]
+            keeps = [(self._goes(S, bone, np.array(at, float)), r) for bone, *at, r in of.get("before", ())]
+            used = 1 - of.get("falls", 1.0)
+
+            def lies(thrown):
+                """Where each bone begins, how it is turned and which way it goes."""
+                at, O, rows = first, R, []
+                for i, gives in enumerate(of["gives"]):
+                    if i:
+                        at = at + O @ (starts[i] - starts[i - 1])
+                    way = O @ ways[i]
+                    pull = _turn_to(way, down)
+                    if used:  # so much of it was in it already as the figure was made
+                        pull = pull - used * (R @ _turn_to(ways[i][None], down)[0])
+                    by = _rolled(gives * pull)
+                    if thrown is not None:
+                        aside = np.stack([np.broadcast_to(np.asarray(thrown(i, k), float), (n,)) for k in range(3)], 1)
+                        by = _rolled(np.cross((by @ way[:, :, None])[:, :, 0], aside)) @ by
+                    now = (by @ way[:, :, None])[:, :, 0]
+                    for c, r in keeps if i else ():
+                        off = at + longs[i] * now - c
+                        far = np.sqrt((off * off).sum(-1) + 1e-9)
+                        deep = r - far
+                        deep = .5 * (deep + np.sqrt(deep * deep + 1e-4))
+                        now = T.unit(longs[i] * now + (deep / far)[:, None] * off)
+                    if i and keeps:
+                        by = _rolled(_turn_to(way, now))
+                    O = by @ O
+                    rows.append((at, O, now))
+                return rows
+
+            hung = lies(None)
+            if settled is not None:
+                settled |= {f"{name}, {i}": np.concatenate([at, way], 1) for i, (at, _, way) in enumerate(hung)}
+            if ("hangs", (name, 0, 0)) in values:
+                hung = lies(lambda i, k: values["hangs", (name, i, k)])
+            before = R
+            for bone, (_, O, _) in zip(of["bones"], hung):
+                self._turn(out, bone, np.einsum("nji,njk->nik", before, O))
+                before = O
 
     def _turn(self, out, bone, R):
         """Turns a bone by a rotation told in the figure's space as it is at rest, over what it is told in its own channels."""
@@ -530,6 +572,8 @@ class Figure:
         for part in ("eyes", "brows", "mouth"):
             says[part] = [n for n in c.shapes[part] if n == "rest" or not c.lacks(part, n)]
         says["one side"] = [f"{s} {n}" for n in ("eye", "brow") for s in ("left", "right")]
+        if not c.words and all(says[p] == ["rest"] for p in ("eyes", "brows", "mouth")):
+            says = {}  # one without a face
         says["its own of the face"] = sorted(c.words)
         says["single controls of the face"] = [n for n in (*SIDED, *WHOLE) if not c.lacks(n)]
         says["body"] = [n for n in BODY if n in self.card.body] + ["left shoulder", "right shoulder"] * ("shoulder" in self.card.body)
@@ -537,6 +581,7 @@ class Figure:
         says["how a hand is held"] = HANDS if c.hands else ()
         says["a finger alone"] = CURLS if c.hands else ()
         says["places"] = self.own_places
+        says["what hangs (`loose=`)"] = self.card.hangs
         low, high = self.size
         return "\n".join([f"{self.name}, {high[2] - low[2]:.2f} m tall as it stands", *(f"{n}: {', '.join(v)}" for n, v in says.items() if v)])
 
@@ -701,6 +746,13 @@ def _rolled(turn):
     """The rotation about a vector by as many radians as it is long."""
     by = np.sqrt((turn * turn).sum(-1) + 1e-12)
     return T.from_axis(turn / by[:, None], by)
+
+
+def _turn_to(a, b):
+    """The shortest turn of one way into another, as a vector as long as its radians."""
+    axis = np.cross(a, np.broadcast_to(b, a.shape))
+    s = np.sqrt((axis * axis).sum(-1) + 1e-12)
+    return axis * (np.arctan2(s, (a * b).sum(-1)) / s)[:, None]
 
 
 def _spun(axis, by):
