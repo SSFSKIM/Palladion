@@ -2,7 +2,8 @@
 // each kernel that answers, over the tiles of formula_tiles.slang. What it leaves in engine.surfaces: the shading normal is the
 // formula's at the place that the pixel's line of sight meets; the triangle, its plane and the depth on it stay what the raster
 // and the rays have. So a ray starts where it always did, on the triangles that it may meet, and Surface::lift says how much
-// further off them, as they are further off the surface that is shaded.
+// further off them, as they are further off the surface that is shaded. And whatever asks from a point how far off a lamp or
+// another surface is (lit.slang, arriving.slang) asks from the point that the rays start at: it is off by no more than a triangle.
 #include "scene_types.slang"
 #include "half16.slang"
 #define SHADED g.shaded

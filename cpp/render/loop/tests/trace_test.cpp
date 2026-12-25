@@ -2991,11 +2991,13 @@ class ShotSource final : public JobSource {
     }
   }
   std::shared_ptr<const Described> describe(std::uint32_t s, std::uint32_t pos) override {
+    if (onDescribe) onDescribe(pos);
     auto d = std::make_shared<Described>(*each_.at(pos)->describe(s, pos));
     if (sizedAs) d->sizedAs = sizedAs(pos);
     return d;
   }
   NameOf sizedAs;  // by position (Described::sizedAs); none: no names
+  std::function<void(std::uint32_t pos)> onDescribe;
 
  private:
   std::vector<std::shared_ptr<TodaySource>> each_;
@@ -3072,6 +3074,7 @@ struct ShotRig {
   std::function<void(std::uint32_t pos)> onWalk;  // as an instantiation sizes the frame's first view, once it has asked for every product
   std::function<void(const std::string& id)> onRecord;  // as an implementation's work is recorded
   NameOf sizedAs;  // the names of the jobs added from here on
+  std::function<void(std::uint32_t pos)> onDescribe;  // as a position of a job added from here on is described
   // As the frame's first view is sized, whether by its attempt or by the engine ahead of it, which no other record here counts.
   std::function<void(std::uint32_t pos, bool ahead)> onSize;
   static inline thread_local bool ahead = false;
@@ -3155,6 +3158,7 @@ struct ShotRig {
     EngineJob j = jobAt(r, id, cls, side, positions, window, sink);
     const auto source = std::make_shared<ShotSource>(r, *j.preset, steps, positions, view, overlay, under, surface);
     source->sizedAs = sizedAs;
+    source->onDescribe = onDescribe;
     j.source = source;
     r.engine->add(std::move(j));
     return sink;
@@ -4438,8 +4442,9 @@ TEST(TraceLoop, APublishMakesItsOwnRoom) {
   EXPECT_GE(store.used() + store.limit() / 4 + oneFrame, store.limit());
 }
 
-// Room is made ahead for nobody yet, so a view that a described position will ask for stays, however full the store is. The
-// engine's one thread is held at the first position's instance, when the others are described and hold nothing.
+// Room is made ahead for nobody yet, so a view that a described position will ask for stays, however full the store is.
+// When the store is emptied that position is described and nothing of it is made: of the engine's two threads one is held
+// at the position before it, and the other, once it has described this one, at an edit, which goes before a master's work.
 TEST(TraceLoop, RoomMadeAheadTakesNothingThatAPositionWants) {
   const auto lone = [](ShotRig& w) {
     const auto sink = w.add(1, Class::Edit, 1, 1, 1, named("a"), kStill);
@@ -4451,25 +4456,33 @@ TEST(TraceLoop, RoomMadeAheadTakesNothingThatAPositionWants) {
     ShotRig w;
     device.budgets.derived = lone(w) * 5 / 4;
   }
-  std::atomic<bool> held{false}, go{false};
-  ShotRig w(false, device, [&](EngineOptions& o) {
-    o.poolThreads = 1, o.narrowStart = false;
-    o.onInstance = [&](JobId job, std::uint32_t pos, bool, const graph::Instance&) {
-      if (job != 2 || pos) return;
-      held = true;
-      while (!go) std::this_thread::sleep_for(1ms);
-    };
-  });
+  std::atomic<bool> first{false}, second{false}, edit{false}, go{false};
+  const auto wait = [](const auto& f) { EXPECT_TRUE(within(std::chrono::seconds(30), f)); };
+  ShotRig w(false, device, [](EngineOptions& o) { o.poolThreads = 2, o.narrowStart = false; });
   const std::uint64_t used = lone(w);
-  const auto sink = w.add(2, Class::Master, 1, 3, 3, [](std::uint32_t p, std::uint32_t) { return p ? "a" : "b"; }, kStill);
-  const auto until = std::chrono::steady_clock::now() + 10s;
-  while (!held && std::chrono::steady_clock::now() < until) std::this_thread::sleep_for(1ms);
-  ASSERT_TRUE(held);
+  w.onDescribe = [&](std::uint32_t pos) {
+    if (pos == 0) {
+      first = true;
+      wait([&] { return go.load(); });
+    } else {
+      second = true;
+      wait([&] { return EngineTestPeer::queued(*w.r.engine).first != 0; });  // the edit
+    }
+  };
+  const auto master = w.add(2, Class::Master, 1, 2, 2, [](std::uint32_t p, std::uint32_t) { return p ? "a" : "b"; }, kStill);
+  wait([&] { return first && second; });
+  w.onDescribe = [&](std::uint32_t) {
+    edit = true;
+    wait([&] { return go.load(); });
+  };
+  const auto picture = w.add(3, Class::Edit, 1, 1, 1, named("a"), kStill);
+  wait([&] { return edit.load(); });
   w.r.engine->requestEnded();
   std::this_thread::sleep_for(50ms);  // the reaper's turn
   EXPECT_EQ(w.r.w.td->device().derivedBudget().used(), used);
   go = true;
-  w.delivered(2, *sink, 3);
+  w.delivered(2, *master, 2);
+  w.delivered(3, *picture, 1);
   EXPECT_EQ(w.draws("standin.abuf"), 2u) << "a stored view was drawn again";
 }
 

@@ -29,14 +29,15 @@ from pathlib import Path
 from palladion.compat import idioms
 from palladion.core import Node
 from palladion.core import Scene as CoreScene
-from palladion.core.invocation import named, scene_scope, scene_script
+from palladion.core.invocation import named, scene_scope, scene_script, script_frames
 from palladion.expr import _internal, call_site
 from palladion.ir.diagnostics import DiagnosticError
 from palladion.mobject import plain_reads
 from palladion.mobject import stepping as _stepping
 from palladion.mobject.style import drawn, refuse_solids
 from palladion.theme.colors import color
-from palladion.theme.default import current_theme
+from palladion.theme.default import Theme, current_theme, make_current
+from palladion.theme.tokens import asked_for, for_scene
 
 from .animation import Item, _ScoreList, _guard_score
 
@@ -85,10 +86,11 @@ class Scene:
             _guard_score(f"Scene.{name}")
         super().__delattr__(name)
 
-    def __init__(self, fps=60, *, background=None, frame_height: float | None = None, aspect=None,
+    def __init__(self, fps=60, *, theme=None, background=None, frame_height: float | None = None, aspect=None,
                  key: str | None = None, plane_lines: str = "lattice", default_lights: bool = True,
                  look: str | None = None, fill_light: float | None = None, camera=None, sky=None, **gone):
-        """`background`, `frame_height` and `aspect` not given are the current theme's
+        """`theme=` is a `P.Theme`, which is the current one from here on (`P.set_theme`).
+        `background`, `frame_height` and `aspect` not given are the current theme's
         (in the default theme BLACK, 8.0 and 16:9). The frame is the theme's, which
         placement reads (`to_edge`, ...): a frame given here must be the theme's, and
         another one is refused, naming how to set it on the theme. `plane_lines` is how
@@ -115,8 +117,15 @@ class Scene:
         self._script = None
         self._early = None  # what starts `--at`'s frame once the plays reach it (`runner/early.py`)
         self._made_site = call_site()
+        self.made_in = script_frames()
         _drop_script(self)  # a new scene is a new script: another scene's script state answers none of it
+        theme = asked_for(theme)
+        given = theme is not None
+        if given:
+            make_current(theme)
         theme = current_theme()
+        self._tokens = for_scene(self, theme, given)
+        self._own_background = background is not None  # said for this scene, whatever its theme has
         theme_aspect = Fraction(theme.pixel_width, theme.pixel_height)
         if frame_height is not None and float(frame_height) != theme.frame_height:
             raise ValueError(f"Scene(frame_height={frame_height}): the frame is the theme's, which placement reads, "
@@ -127,7 +136,7 @@ class Scene:
                              f"current theme's aspect is {theme.pixel_width}:{theme.pixel_height}: set it there "
                              "first, set_theme(dataclasses.replace(current_theme(), pixel_width=..., "
                              "pixel_height=...))")
-        background = theme.background if background is None else background
+        background = theme["background"] if background is None else background
         frame_height = theme.frame_height
         aspect = theme_aspect
         self.core = CoreScene(fps, background=color(background), frame_height=frame_height, aspect=aspect,
@@ -149,6 +158,7 @@ class Scene:
         self.narrations: list = _ScoreList()
         self.generated: list = _ScoreList()  # images and videos (`image`, `video`), in declaration order
         self._sounds: list = _ScoreList()  # `add_sound`, in script order
+        self._claims: list = _ScoreList()  # `claim`, in script order
         self._declared: list = []  # narrations and generated assets, in declaration order
         self._handles: list = []  # what `add` was given, in Manim's order of `scene.mobjects`
         # Manim's own lists and the members its replace edits (`_ManimLists`), kept apart from
@@ -184,6 +194,38 @@ class Scene:
         """What the scene is seen by (`three_d/camera.py`): its `frame` is the 2D view, Manim's (`plot/camera.py`)."""
         from palladion.three_d.camera import camera_of
         return camera_of(self)
+
+    # -- its theme (`theme.tokens`) ----------------------------------------------------------------
+    @property
+    def theme(self) -> Theme:
+        """The theme it has at this line."""
+        return self._tokens.now
+
+    def set_theme(self, theme: Theme | None = None, **changes) -> Scene:
+        """Another theme for all that names its tokens, or the one it has with some of it otherwise, `scene.set_theme(coat="#6a3357")`: from
+        its first frame on, and after a play from this line on. `scene.animate.set_theme(NIGHT)` goes there over a time."""
+        _guard_score("Scene.set_theme")
+        if self._plays:
+            self._at_line(self.animate.set_theme(theme, **changes), "scene.set_theme")
+            return self
+        theme = self._tokens.turned_into(theme, changes)
+        self._tokens.given = True
+        self._begins_with(theme)
+        return self
+
+    def _begins_with(self, theme: Theme) -> None:
+        self._tokens.begins_with(theme)
+        if not self._own_background:
+            self.core.background = tuple(theme["background"])
+
+    @property
+    def animate(self):
+        """`scene.play(scene.animate.set_theme(NIGHT), run_time=4)`: the scene goes over into another theme."""
+        if "_look" not in self.__dict__:
+            from .look import Look
+
+            self._look = Look(self)
+        return self._look.animate
 
     @property
     def lock_dir(self):
@@ -831,6 +873,34 @@ class Scene:
             at = TimePoint(self._plays[-1], "end")
         self.blob_store  # selected here, as by a narration, so the run looks for the file where this puts it
         self._sounds.append(Sound(path, at, time_offset, float(gain), call_site()))
+
+    def claim(self, says: str, kind: str, *, about=None, source=None, model=None, valid_for=None, outside=None, value=None,
+              unit=None, checked=None, changed=None) -> None:
+        """Something that a viewer will take as true, and how it is known:
+        `scene.claim("The aurora stands on this oval tonight.", "computed", model="T96, IGRF-14", about=oval, changed="height x 2.5")`.
+
+        `kind` is "measured", "computed", "interpolated" (staged between two measured ends), "staged", "not established" or
+        "left out" (really there, and not shown), as the thing is before what the film changes. `source`: a name or a
+        `P.Source`, or a list of them. `model`: what computed it, `valid_for` the range in which that is good and `outside`
+        where this film leaves that range. `value` and its `unit`; `checked`, the check that was made and its figure.
+        `changed`: what the film alters on purpose, and by how much, one or a list. `about` is what shows it: something of
+        the scene, a list, or `rows["depth"]`. One thing may stand on two grounds, its place computed and its look staged:
+        two claims about it.
+
+        The storyboard lists the claims, a measured or a computed one without a source or a model first. Nothing drawn
+        depends on them, and nobody but a reviewer judges them."""
+        from palladion import claims
+
+        _guard_score("Scene.claim")
+        claims.claim(self, says, kind, about=about, source=source, model=model, valid_for=valid_for, outside=outside,
+                     value=value, unit=unit, checked=checked, changed=changed)
+
+    def sources(self) -> list:
+        """The `P.Source`s of what has been claimed and of the data and pictures made so far, each once, for the film's credits:
+        `P.Text("\n".join(s.name for s in scene.sources()))`."""
+        from palladion import claims
+
+        return claims.sources(self)
 
     def _unique(self, asset_id: str) -> None:
         """Asset ids are unique across every kind of request in a scene: a second one is C6's

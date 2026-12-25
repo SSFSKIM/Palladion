@@ -122,7 +122,7 @@ void find(int2 p) {
                 t.at += at[s], t.normal += normalOf(v, w), t.flat += v.flat;
                 t.samples |= 1u << s;
             }
-        todo &= ~t.samples;
+        todo &= ~(t.samples | 1u << t.first);  // with its own, whatever the target reads the second time: a loop without an end hangs the card
         if (v.lit) lit |= t.samples;
         const float3 mean = t.at / float(countbits(t.samples)), normal = normalize(t.normal);
         const float near = kNear * camera->pixel * (camera->perspective != 0.0 ? depthAt(mean) : 1.0);

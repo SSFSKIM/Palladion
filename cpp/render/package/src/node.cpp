@@ -407,6 +407,7 @@ void each_call(const scene::FrameDescription& d, F&& f) {
     f(c);
   };
   for (const auto& c : scene::material_calls(*d.scene3)) visit(visit, c);
+  for (const auto& c : scene::space_calls(*d.scene3)) visit(visit, c);
   for (const auto& c : d.effects) visit(visit, c);
 }
 /// The textures of a call that its fields hold, each with whether its field holds colours.

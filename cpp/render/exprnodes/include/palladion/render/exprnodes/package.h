@@ -18,6 +18,7 @@
 #include <functional>
 #include <map>
 #include <memory>
+#include <mutex>
 #include <optional>
 #include <span>
 #include <string>
@@ -88,6 +89,10 @@ class Package {
   };
   std::map<SurfaceKey, std::size_t, Before> index_;
   std::vector<ir::Hash> structures_;
+  // What `about` has said, by all that it goes by: a surface at rest is asked for in every frame.
+  friend std::optional<std::array<float, 6>> about(const Package&, const scene::Kernel&, std::uint32_t);
+  mutable std::mutex asked_;
+  mutable std::map<ir::Hash, std::optional<std::array<float, 6>>> about_;
 };
 
 /// What an evaluator reads of some surfaces beside their leaves, in words of one buffer: every distinct one's tape or constants

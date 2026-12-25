@@ -928,12 +928,17 @@ std::optional<ReadGraph> read_graph(const S::ScenePackage& pkg, const Graph& gra
             if (comp->nodes()->Get(c)->kind_as_ShaderValue()) waits_for(gradient(i), prop(c, S::PropertyId::ShaderElement));
         for (const std::uint32_t f : fields_of(*comp, shader)) waits_for(gradient(i), prop(f, S::PropertyId::SampleTime));
       }
-      for (const S::PaintUse* use : paint_uses(*comp->nodes()->Get(i))) {
+      auto uses = paint_uses(*comp->nodes()->Get(i));
+      for (std::size_t k = 0, own = uses.size(); k < own; ++k)  // and what lies under a form's lights
+        if (const S::FormPaint* lit = uses[k]->node() < count ? comp->nodes()->Get(uses[k]->node())->kind_as_FormPaint() : nullptr; lit && lit->base()) uses.push_back(lit->base());
+      for (const S::PaintUse* use : uses) {
         if (use->node() >= count) continue;  // validation refuses it
         if (comp->nodes()->Get(use->node())->kind_as_ImagePaint() || comp->nodes()->Get(use->node())->kind_as_SoftPicture())
           for (S::PropertyId p : kImageProps) waits_for(gradient(i), prop(use->node(), p));
         else
           for (S::PropertyId p : kGradientProps) waits_for(gradient(i), prop(use->node(), p));
+        if (const S::ImagePaint* image = comp->nodes()->Get(use->node())->kind_as_ImagePaint(); image && image->footage() < count)
+          waits_for(gradient(i), prop(image->footage(), S::PropertyId::SampleTime));
         if (const S::SoftPicture* soft = comp->nodes()->Get(use->node())->kind_as_SoftPicture(); soft && soft->source() < count) {
           const std::size_t s = gradient(i);
           const std::uint32_t source = soft->source();
@@ -967,9 +972,12 @@ std::optional<ReadGraph> read_graph(const S::ScenePackage& pkg, const Graph& gra
             const std::uint32_t lamp = light->lamp();
             if (lamp >= count) continue;
             wait(s, lamp, kLampProps);
-            const std::int32_t common = lit_above(i, lamp, up);
-            for (const std::uint32_t from : {i, lamp})
-              for (std::int32_t m = std::int32_t(from); m != common; m = up(std::uint32_t(m))) wait_place(s, std::uint32_t(m));
+            const bool apart = lie_apart(*comp, i, lamp);  // by their planes then, each up to its layout (Impl::lamp_in)
+            for (const std::uint32_t from : {i, lamp}) {
+              const std::int32_t to = apart ? std::int32_t(layout_space(*comp, from)) : lit_above(i, lamp, up);  // kWorldFrame is -1
+              for (std::int32_t m = std::int32_t(from); m != to; m = up(std::uint32_t(m))) wait_place(s, std::uint32_t(m));
+              if (const std::int32_t l = apart ? layer_holding(*comp, from) : -1; l >= 0) wait(s, std::uint32_t(l), kStandProps);
+            }
           }
         }
         const std::uint32_t list = stops_of(*comp->nodes()->Get(use->node()));

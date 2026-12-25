@@ -8,6 +8,7 @@
 #include "palladion/gpu/testkit.h"
 #include "palladion/render/view3d/lit.h"
 #include "palladion/render/view3d/surfaces.h"
+#include "palladion/scene/hashes.h"
 #include "palladion/shaders/pld_view3d_control_shaders.h"
 #include "raster_frames.h"
 
@@ -421,6 +422,50 @@ TEST(LitGpu, AFlatFormulasImagesStayWhereTheyAre) {
   std::printf("[lit] a sheet of three cells: %u pixels, %.6f of the light off at most\n", compared, apart / most);
   EXPECT_GT(compared, 300'000u);
   EXPECT_LT(apart, .05 * most);  // a surface's normal is told in 11 bits a side, and an image leans from it there; places in steps of an 8,192nd of a cell would leave .45
+  EXPECT_TRUE(tk::noErrors(*dev));
+}
+
+// Where the second lamp lights only some of the draws, and in another picture only the others, the two add up to one that it
+// lights whole and one that it doesn't light, at every sample, through whatever is seen there.
+TEST(LitGpu, ALampLightsOnlyWhatItIsFor) {
+  PLD_GPU_OPEN(dev, tk::options());
+  if (dev->deviceClass() != gpu::DeviceClass::VulkanCore) GTEST_SKIP() << "registered for VulkanCore alone";
+  const Meshes meshes;
+  Reader read(*dev);
+  for (const auto& [name, scene, ask] : kCases) {
+    if (scene.air) continue;
+    SCOPED_TRACE(name);
+    const auto desc = describe(meshes, scene, ask.width, ask.height);
+    const U things = desc->scene3->draw_count + U(desc->scene3->cards.size());
+    // `which`: 1 the odd draws, 2 the even ones, 3 all.
+    const auto unlit = [&](U which) {
+      auto d = std::make_shared<scene::FrameDescription>(*desc);
+      auto s = std::make_shared<scene::Scene3>(*desc->scene3);
+      s->draw_lamps = {{1, 3}};
+      for (U k = 0; k < things; ++k) s->lamps_of.push_back(which >> (k & 1 ? 0 : 1) & 1);
+      s->hash = scene::scene3_hash(*s);
+      d->scene3 = s;
+      return std::shared_ptr<const scene::FrameDescription>(d);
+    };
+    std::vector<Pixel> all, none, some, others;
+    ASSERT_NO_FATAL_FAILURE(read(desc, meshes, ask, all));
+    ASSERT_NO_FATAL_FAILURE(read(unlit(3), meshes, ask, none));
+    ASSERT_NO_FATAL_FAILURE(read(unlit(1), meshes, ask, some));
+    ASSERT_NO_FATAL_FAILURE(read(unlit(2), meshes, ask, others));
+    U wrong = 0, apart[2]{};
+    for (std::size_t i = 0; i < all.size(); ++i)
+      for (U j = 0; j < 4; ++j)
+        for (U c = 0; c < 7; ++c) {
+          const double whole = all[i].samples[j][c], dark = none[i].samples[j][c], a = some[i].samples[j][c], b = others[i].samples[j][c];
+          apart[0] += std::abs(a - whole) > .02, apart[1] += std::abs(b - whole) > .02;
+          if (std::abs(a + b - whole - dark) > 4e-3 * (std::abs(whole) + std::abs(dark)) + 1e-5 && ++wrong <= 6)
+            ADD_FAILURE() << "pixel " << i % (ask.width + 2 * ask.margin) << "," << i / (ask.width + 2 * ask.margin) << " sample " << j << " part " << c << ": " << a << " + " << b << " for " << whole << " + " << dark;
+        }
+    std::printf("[lit] %s: %u and %u parts of samples without the second lamp's light, %u wrong\n", name, apart[0], apart[1], wrong);
+    EXPECT_EQ(wrong, 0u);
+    EXPECT_GT(apart[0], 40u);
+    EXPECT_GT(apart[1], 40u);
+  }
   EXPECT_TRUE(tk::noErrors(*dev));
 }
 

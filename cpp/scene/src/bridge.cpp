@@ -251,11 +251,13 @@ class Reader {
         const std::string at = path + ".values[" + std::to_string(k) + "]";
         const S::Vec3f* direction = need(v.direction(), at + ".direction");
         const S::Vec3f* color = need(v.color(), at + ".color");
-        const bool panel = r.kind == S::LightKind::Rectangle;
-        if (!direction || !color || (panel && !need(v.place(), at + ".place"))) return std::nullopt;
+        const bool panel = r.kind == S::LightKind::Rectangle, ball = r.kind == S::LightKind::Ball;
+        if (!direction || !color || (ball && !need(v.at(), at + ".at")) || (panel && !need(v.place(), at + ".place"))) return std::nullopt;
         if (!panel && v.place()) return fail(at + ".place: present on a lamp that is no Rectangle"), std::nullopt;
-        r.value.values.push_back({vec(*direction), panel ? mat(*v.place()) : Mat4{}, vec(*color), v.strength()});
+        if (!ball && (v.at() || v.radius() != 0 || v.angle() != 0 || v.softness() != 0)) return fail(at + ": what a Ball has, on a lamp that is none"), std::nullopt;
+        r.value.values.push_back({vec(*direction), panel ? mat(*v.place()) : Mat4{}, vec(*color), v.strength(), ball ? vec(*v.at()) : Vec3{}, v.radius(), v.angle(), v.softness()});
       }
+    if (l.stands_in()) r.stands_in.assign(l.stands_in()->begin(), l.stands_in()->end());
     if (!within(r.value, l.steps(), path)) return std::nullopt;
     return r;
   }
@@ -490,6 +492,19 @@ std::shared_ptr<const FrameDescription> describe_snapshot(const S::FrameSnapshot
       out.card(in.mats(c.plane()), c.domain(), std::move(*content), c.entity());
     }
 
+  {
+    std::vector<ir::DrawLamps> lamps;
+    if (tier1->draw_lamps())
+      for (const S::DrawLamps* r : *tier1->draw_lamps()) lamps.push_back({r->lights(), r->casts()});
+    std::vector<std::uint16_t> of;
+    if (tier1->draws())
+      for (const S::Tier1Draw* d : *tier1->draws()) of.push_back(d->lamps());
+    if (tier1->cards())
+      for (const S::InWorldCard* c : *tier1->cards()) of.push_back(c->lamps());
+    if (std::ranges::any_of(of, [&](std::uint16_t k) { return k > lamps.size(); })) return in.fail("tier1.draws: a place past tier1.draw_lamps"), nullptr;
+    if (!lamps.empty()) out.draw_lamps(std::move(lamps), std::move(of));
+  }
+
   if (const auto* layers = snapshot.world() ? snapshot.world()->layers() : nullptr)
     for (flatbuffers::uoffset_t k = 0; k < layers->size(); ++k) {
       const S::SeenLayer& l = *layers->Get(k);
@@ -506,6 +521,21 @@ std::shared_ptr<const FrameDescription> describe_snapshot(const S::FrameSnapshot
       out.overlay_step(std::move(*draws), std::nullopt, base ? std::optional(vec(*base)) : std::nullopt,
                        in.groups(steps->Get(k)->groups()));
     }
+  if (const S::FinishSection* x = snapshot.finish()) {
+    Finish f;
+    f.bloom = x->bloom(), f.bloom_from = x->bloom_from(), f.halation = x->halation();
+    f.contrast = x->contrast(), f.contrast_around = x->contrast_around(), f.saturation = x->saturation();
+    if (x->tint_darks()) f.tint_darks = vec(*x->tint_darks());
+    if (x->tint_lights()) f.tint_lights = vec(*x->tint_lights());
+    f.grain = x->grain(), f.exposure = x->exposure(), f.time = x->time();
+    if (const S::OverlayStep* s = x->fixed()) {
+      auto draws = in.draws2(s->draws(), "finish.fixed.draws");
+      if (!draws) return nullptr;
+      f.fixed = own_overlay_step(std::move(*draws), in.groups(s->groups()));
+    }
+    if (static_cast<const eval::FinishNumbers&>(f) != eval::FinishNumbers{} || f.fixed) out.finished(std::move(f));
+    out.above_white(x->above_white(), x->overlay_above());
+  }
   return out.finish();
 }
 
@@ -552,11 +582,13 @@ std::vector<std::uint8_t> to_snapshot(const FrameDescription& d) {
         if (l.kind == S::LightKind::Rectangle) value->place = std::make_unique<S::Mat4f>(mat4f(v.place));
         value->color = vec3f(v.color);
         value->strength = v.strength;
+        if (l.kind == S::LightKind::Ball) value->at = vec3f(v.at), value->radius = v.radius, value->angle = v.angle, value->softness = v.softness;
         lamp->values.push_back(std::move(value));
       }
-      lamp->steps = l.value.steps;
+      lamp->steps = l.value.steps, lamp->stands_in = l.stands_in;
       s.tier1->lamps.push_back(std::move(lamp));
     }
+    for (const ir::DrawLamps& r : t->draw_lamps) s.tier1->draw_lamps.push_back(S::DrawLamps(r.lights, r.casts));
     if (!t->sky.dark()) {
       s.tier1->sky = std::make_unique<S::SkyLightT>();
       for (const SkyValue& v : t->sky.values)
@@ -570,9 +602,10 @@ std::vector<std::uint8_t> to_snapshot(const FrameDescription& d) {
         for (const FillValue& v : t->fill.values) s.tier1->fill->lean.push_back(*vec3f(v.lean));
       s.tier1->fill->steps = t->fill.steps;
     }
-    t->each_draw([&](std::uint32_t, const Draw3& r) {
+    t->each_draw([&](std::uint32_t number, const Draw3& r) {
       auto draw = std::make_unique<S::Tier1DrawT>();
       draw->entity = r.entity;
+      if (!t->lamps_of.empty()) draw->lamps = t->lamps_of[number];
       if (r.kind == Draw3::Kind::Mesh) {
         S::MeshGeometryT g;
         g.mesh = std::make_unique<S::Hash256>(hash256(r.mesh));
@@ -622,6 +655,7 @@ std::vector<std::uint8_t> to_snapshot(const FrameDescription& d) {
       card->entity = c.entity;
       card->plane = mat4fs(c.plane);
       card->domain = c.domain;
+      if (!t->lamps_of.empty()) card->lamps = t->lamps_of[t->draw_count + s.tier1->cards.size()];
       if (c.content)
         for (const Draw2& r : c.content->draws) card->draws.push_back(draw2d(r));
       s.tier1->cards.push_back(std::move(card));
@@ -643,7 +677,7 @@ std::vector<std::uint8_t> to_snapshot(const FrameDescription& d) {
   }
   s.overlay = std::make_unique<S::OverlaySectionT>();
   bool dropped = false;  // a draw, by composing
-  for (const auto& step : d.overlay) {
+  const auto written = [&](const std::shared_ptr<const OverlayStep>& step) {
     auto o = std::make_unique<S::OverlayStepT>();
     if (step) {
       std::vector<std::uint32_t> at;  // for the groups: where each draw is among those left
@@ -664,7 +698,19 @@ std::vector<std::uint8_t> to_snapshot(const FrameDescription& d) {
                                  g.mask, g.clipped, g.isolate, g.blend, g.opacity);
       if (step->base) o->base = vec3f(*step->base);
     }
-    s.overlay->steps.push_back(std::move(o));
+    return o;
+  };
+  for (const auto& step : d.overlay) s.overlay->steps.push_back(written(step));
+  if (d.finish || d.above_white) {
+    const Finish f = d.finish ? *d.finish : Finish{};
+    s.finish = std::make_unique<S::FinishSectionT>();
+    S::FinishSectionT& x = *s.finish;
+    x.bloom = f.bloom, x.bloom_from = f.bloom_from, x.halation = f.halation;
+    x.contrast = f.contrast, x.contrast_around = f.contrast_around, x.saturation = f.saturation;
+    x.tint_darks = vec3f(f.tint_darks), x.tint_lights = vec3f(f.tint_lights);
+    x.grain = f.grain, x.exposure = f.exposure, x.time = f.time;
+    if (f.fixed) x.fixed = written(f.fixed);
+    x.above_white = d.above_white, x.overlay_above = d.overlay_above;
   }
   const auto blends = [](const auto& o) {
     return ir::blends_with_ground(

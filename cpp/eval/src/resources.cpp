@@ -190,11 +190,11 @@ std::string field_set_problem(const S::FieldSet& set, std::span<const std::uint8
 
 std::string form_picture_problem(const S::FormPiece& piece, std::span<const std::uint8_t> bytes) { return spline_problem(bytes, piece.channel(), 255); }
 
-std::string strokes_problem(std::span<const std::uint8_t> bytes) {
+std::string image_numbers_problem(std::span<const std::uint8_t> bytes) {
   if (std::string p = image_data_problem(bytes); !p.empty()) return p;
   const auto* pixels = flatbuffers::GetRoot<S::ImageData>(bytes.data())->pixels();
   for (std::uint32_t k = 3; k < pixels->size(); k += 4)
-    if (pixels->Get(k) != 255) return "has alpha; a strokes' image is read as numbers, and a hole would be one too";
+    if (pixels->Get(k) != 255) return "has alpha; an image that is read as numbers has none, since a hole would be one too";
   return {};
 }
 
@@ -299,7 +299,7 @@ bool check_geometry_resources(const S::ScenePackage& package, std::uint32_t coun
       if (const auto* m = s->source_as_MeshResource()) check(m->data(), "mesh", mesh_data_problem);
       if (const auto* m = s->source_as_SampledMesh()) check(m->mesh(), "mesh", shape_mesh_problem);
     } else if (const S::ImagePaint* image = n.kind_as_ImagePaint()) {
-      check(image->data(), "image", image_data_problem);
+      if (image->footage() == 0xFFFFFFFFu) check(image->data(), "image", image_data_problem);
     } else if (const S::Light* light = n.kind_as_Light(); light && light->picture()) {
       const std::uint32_t at = light->picture()->index();
       if (const std::string p = at < count ? sky_picture_problem(resource(at)) : "is out of range";
@@ -318,12 +318,12 @@ bool check_geometry_resources(const S::ScenePackage& package, std::uint32_t coun
           if (const std::string p = form_picture_problem(*q, resource(q->picture()->index())); !p.empty())
             refuse("Form (node " + std::to_string(i) + "): its picture resource " + p);
       }
-    } else if (const S::FormPaint* lit = n.kind_as_FormPaint(); lit && lit->strokes()) {
-      const std::uint32_t of = lit->strokes()->node();
+    } else if (const S::PaintUse* read = n.kind_as_FormPaint() ? n.kind_as_FormPaint()->strokes() : n.kind_as_FieldPaint() ? n.kind_as_FieldPaint()->grain() : nullptr) {
+      const std::uint32_t of = read->node();
       const S::ImagePaint* image = of < nodes->size() ? nodes->Get(of)->kind_as_ImagePaint() : nullptr;
       if (image && image->data() && image->data()->index() < count)  // else the image itself, or the paint, is refused
-        if (const std::string p = strokes_problem(resource(image->data()->index())); !p.empty())
-          refuse("FormPaint (node " + std::to_string(i) + "): its strokes' image " + p);
+        if (const std::string p = image_numbers_problem(resource(image->data()->index())); !p.empty())
+          refuse((n.kind_as_FormPaint() ? "FormPaint (node " + std::to_string(i) + "): its strokes' image " : "FieldPaint (node " + std::to_string(i) + "): its grain's image ") + p);
     } else if (const S::RestMesh* net = n.kind_as_RestMesh()) {
       if (auto why = rest_mesh_refusal(*net, count, resource); !why.empty())
         refuse((n.type_name() ? n.type_name()->str() : "RestMesh") + (n.key() ? "[" + n.key()->str() + "]" : "") + " (node " + std::to_string(i) + "): " + why);

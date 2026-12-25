@@ -4,7 +4,8 @@
 // push-constant block, followed by the chunk (kernels.h ExprPush), and moved on to the record of the surface that the
 // workgroup's unit belongs to, which it finds as bind.py's chunkUnit does (unit = base + y kFold + x, returning past the
 // end); the invocation id the walker reads is that unit's (step = unit / n; id.x = (unit % n) 64 + the thread's index in
-// its workgroup). Every arithmetic instruction, constant and control structure of the body is written exactly as there.
+// its workgroup). Every arithmetic instruction, constant and control structure of the body is written exactly as there,
+// and each result of floating-point arithmetic is decorated NoContraction (kernels.h).
 #include <cstddef>
 
 #include "palladion/render/exprnodes/frame_data.h"

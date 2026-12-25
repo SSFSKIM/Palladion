@@ -1,5 +1,5 @@
-// The frame loop's NVENC sink (loop_encoder.h). The session's settings are nvenc_sink.cpp's (the present path's), so one
-// input gives one bitstream on both. CUDA and NVENC are loaded at run time through FFmpeg's nv-codec-headers. On Linux
+// The frame loop's NVENC sink (loop_encoder.h). The session's settings are nvenc_sink.cpp's (the present path's), except
+// that whole pictures of 1,080 lines and more are split over two engines. CUDA and NVENC are loaded at run time through FFmpeg's nv-codec-headers. On Linux
 // NVENC runs in synchronous mode: a picture is submitted on one thread, and its bitstream collected with a blocking lock
 // on another, in the order they were submitted.
 #include "loop_parts.h"
@@ -116,6 +116,12 @@ struct Current {
 // From this height on, the driver splits one session's pictures over two engines by itself, at P1 and the high-quality
 // tuning (NVENC's programming guide, split frame encoding): measured on cards with two and four.
 constexpr uint32_t kSplitFrom = 2112;
+// From this height on it is told to (one engine: it doesn't). Two sessions of whole pictures would keep two engines busy
+// without it, and code each picture with 11% less work. But the driver lets the sessions take turns, a picture each, so a
+// video half in strips beside one in whole pictures of one engine got no more pictures coded than that one, and left the
+// other engine idle (docs/doperpowers/plans/2026-12-22-c12-n4-strips.md, "At 1080p").
+constexpr uint32_t kTellSplitFrom = 1080;
+bool toldToSplit(uint32_t height) { return height >= kTellSplitFrom && height < kSplitFrom; }
 
 // CUDA, opening on a thread of its own from the start.
 class NvencHost final : public LoopEncoderHost {
@@ -143,6 +149,8 @@ public:
         std::lock_guard l(counting_);
         if (!engines_) engines_ = countEngines();
         const uint32_t engines = std::max(engines_, 1u);
+        // Below kSplitFrom a second one pays also where each uses both engines: a session is now and then without its next
+        // picture, and the other one then has them. At 4K, where pictures always wait for the engines, it gives nothing.
         return f.height >= kSplitFrom ? (engines + 1) / 2 : engines;
     }
     const Cuda& cuda() const { return cuda_; }  // after opened()
@@ -213,13 +221,12 @@ struct Session {
 
 // How many strips a picture this high has, and under how many tenths of whole pictures' cost they are chosen
 // (docs/doperpowers/plans/2026-12-22-c12-n4-strips.md, "At 1080p"). None below 1080p, where what a strip costs whatever its
-// size is most of a picture's. Where a session has one engine, strips are worth more than their cost says: they keep both
-// engines busy to a video's end, and a part of whole pictures beside one of strips waits for its engine.
+// size is most of a picture's.
 struct StripCut {
     uint32_t count, under;
 };
 constexpr StripCut stripCut(uint32_t height) {
-    return height >= kSplitFrom ? StripCut{8, 7} : height >= 1080 ? StripCut{8, 9} : StripCut{0, 0};
+    return height >= kSplitFrom ? StripCut{8, 7} : height >= 1080 ? StripCut{8, 8} : StripCut{0, 0};
 }
 
 // Their heights from the top down: whole rows of 32, the taller ones first and the last one to the picture's end.
@@ -622,6 +629,7 @@ private:
         init.frameRateDen = f.rate.den;
         init.enablePTD = 1;
         init.encodeConfig = &c;
+        if (!e.strip && toldToSplit(f.height)) init.splitEncodeMode = NV_ENC_SPLIT_TWO_FORCED_MODE;
         if (std::string why = nv(e, "nvEncInitializeEncoder", fl_.nvEncInitializeEncoder(e.enc, &init)); !why.empty())
             return why;
         std::array<uint8_t, NV_MAX_SEQ_HDR_LEN> sets;
@@ -1121,6 +1129,7 @@ std::string streamSettings(const LoopEncoderOptions& o) {
     return "loop/2 nvenc hevc p1 hq qp " + std::to_string(q.qp) + (q.chroma ? " chroma " + std::to_string(q.chroma) : "") +
            " key " + std::to_string(keyInterval(o)) +
            (o.format.bits == 10 ? " main10" : "") + outputSettings(o.format) + (o.repeats ? " repeats" : " every") +
+           (toldToSplit(o.format.height) ? " split" : "") +
            (stripRows(o).empty() ? "" : " strips/2 " + std::to_string(cut.count) + " under " + std::to_string(cut.under) + " ahead " +
                                             std::to_string(ahead(std::max(o.ring, 1u))));
 }

@@ -104,9 +104,10 @@ struct CardPicture {
   std::uint32_t products;  // of the addresses after Shaded, the first picture's
   float across[4], from[2];  // cells to pixels
   std::uint32_t rest;      // of the addresses after Shaded, those that follow the pictures': an indirect draw's four words, the bins, their words
-  float depth;             // everywhere on it
+  float depth;             // everywhere on it; or kLeaning: then `plane` has the depth, what it gains by a pixel along x, along y, and its number at the corner of the picture
 };
 static_assert(sizeof(CardPicture) == 64);
+inline constexpr float kLeaning = -1;
 // sort_cards.slang: some tiles of one part of one card's picture.
 struct SortCards {
   std::uint64_t shaded, bins, runs;
@@ -155,7 +156,7 @@ struct RayImage {
   SurfaceImage image;
   std::uint64_t mesh;         // its range's address; 0 for a formula
   std::uint32_t uv, indices;  // in words from there; of a formula, whether its triangles wind the other way about
-  std::uint32_t across, down, more;  // down: of a mesh, whether its vertices are elsewhere
+  std::uint32_t across, down, more;  // down: of a mesh 0, or where its vertices are elsewhere scene::Shape::uv_area's bits, which are not 0
   float opacity;
 };
 static_assert(sizeof(RayImage) == 80);

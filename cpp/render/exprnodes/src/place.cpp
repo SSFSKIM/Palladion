@@ -38,7 +38,6 @@ std::uint32_t result_of(const At& i) {
 class Function final : public Body {
  public:
   explicit Function(std::span<const std::uint32_t> host) : host_(host), all_(instructions(host)) {
-    exact_ = true;
     next_ = host[3];
     std::uint32_t function = 0;
     for (const At& i : all_)

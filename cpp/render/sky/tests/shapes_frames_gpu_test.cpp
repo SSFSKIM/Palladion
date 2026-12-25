@@ -80,7 +80,7 @@ struct Film : eval::test::Package {
       pkg->blobs.push_back(std::move(blob)), s.samples.push_back(std::move(of));
     }
     if (shape) {
-      s.mesh = std::make_unique<S::ResourceRef>(ref(m.bytes()));
+      s.mesh = std::make_unique<S::ResourceRef>(ref(m.bytes())), s.uv_area = .25f;  // one by one, on two by two
       s.sample_step = std::int64_t(std::llround(kStep * double(eval::kFlicksPerSecond))), s.between = S::ShapeBetween::Mixed;
       S::SurfaceSourceUnion u;
       u.Set(std::move(s));
@@ -126,12 +126,12 @@ struct Film : eval::test::Package {
     return m;
   }
 
-  std::shared_ptr<const scene::OpenedScene> open(bool shapes, bool cut = false) {
-    if (cut) {  // six by six texels, every other one a hole
+  std::shared_ptr<const scene::OpenedScene> open(bool shapes, int cut = 0) {
+    if (cut) {  // six by six texels, every other one a hole; or as many as rays of a wide lamp don't tell apart
       std::vector<std::uint8_t> texels;
-      for (int i = 0; i < 36; ++i) texels.insert(texels.end(), {255, 255, 255, std::uint8_t((i % 6 + i / 6) % 2 ? 255 : 0)});
+      for (int i = 0; i < cut * cut; ++i) texels.insert(texels.end(), {255, 255, 255, std::uint8_t((i % cut + i / cut) % 2 ? 255 : 0)});
       S::ImagePaintT i;
-      i.data = std::make_unique<S::ResourceRef>(ref(eval::test::image_data(6, 6, texels)));
+      i.data = std::make_unique<S::ResourceRef>(ref(eval::test::image_data(std::uint32_t(cut), std::uint32_t(cut), texels)));
       S::NodeKindUnion q;
       q.Set(std::move(i));
       holes = add(std::move(q), 0, "ImagePaint");
@@ -178,7 +178,7 @@ struct Film : eval::test::Package {
 };
 
 // `dense`: with so many points that a lit frame shows two moments of them, each for half of the shutter, against every eighth.
-void same_film(bool cut, bool dense = false) {
+void same_film(int cut, bool dense = false) {
   Film shaped, meshes;
   if (dense) shaped.fine = meshes.fine = 6;
   const auto shapes = shaped.open(true, cut), plains = meshes.open(false, cut);
@@ -195,7 +195,7 @@ void same_film(bool cut, bool dense = false) {
     options.rays = true;
     PLD_GPU_OPEN(dev, options);
     if (!dev->facts().rays.enabled) GTEST_SKIP() << gpu::rayRefusal(dev->facts());
-    FramesAsk ask{640, 360, steps, "", threads, threads, film, {}};
+    FramesAsk ask{640, 360, steps, "", threads, threads, film, {}, 360};  // over as much of a frame, film or none
     std::mutex m;
     if (pictures) {
       pictures->resize(frames.size());
@@ -244,7 +244,23 @@ void same_film(bool cut, bool dense = false) {
     if (::testing::Test::IsSkipped()) return;
     EXPECT_EQ(std::set<ir::Hash>(want.begin(), want.end()).size(), all.size());
     // Rays ask for a shape that bends at every step while it is small, so nothing may be looked up in two views.
-    if (kLit && steps == 8) ASSERT_NO_FATAL_FAILURE(draw("in order", of_shapes, plain, all, 0, steps, true, want, nullptr));
+    // A film's frames have their codes written by other kernels, which may round one the other way.
+    if (kLit && steps == 8) {
+      std::vector<ir::Hash> own;
+      Pictures filmed;
+      ASSERT_NO_FATAL_FAILURE(draw("in order", of_shapes, plain, all, 0, steps, true, own, &filmed));
+      for (std::size_t f = 0; f < all.size(); ++f) {
+        ASSERT_EQ(filmed[f].size(), posed[f].size());
+        int most = 0;
+        std::size_t apart = 0;
+        for (std::size_t i = 0; i < posed[f].size(); ++i) {
+          const int by = std::abs(int(filmed[f][i]) - int(posed[f][i]));
+          most = std::max(most, by), apart += by > 0;
+        }
+        std::fprintf(stderr, "[shapes] frame %zu of a film: %zu of %zu codes are apart, by %d at most\n", f, apart, posed[f].size(), most);
+        EXPECT_LE(most, 1) << "frame " << f;
+      }
+    }
     ASSERT_NO_FATAL_FAILURE(draw("one at a time", of_shapes, plain, all, 1, steps, film, want, nullptr));
     ASSERT_NO_FATAL_FAILURE(draw("backwards", of_shapes, plain, {all.rbegin(), all.rend()}, 0, steps, film, want, nullptr));
     ASSERT_NO_FATAL_FAILURE(draw("alone", of_shapes, plain, {5}, 0, steps, film, want, nullptr));
@@ -272,12 +288,14 @@ void same_film(bool cut, bool dense = false) {
   }
 }
 
-TEST(ShapesFrames, TheSameBytesWhoeverDrawsAndThePictureOfPlainMeshes) { same_film(false); }
+TEST(ShapesFrames, TheSameBytesWhoeverDrawsAndThePictureOfPlainMeshes) { same_film(0); }
 // The sun, the panel and the sky shine through the holes of an image.
-TEST(ShapesFrames, HolesByAnImageLetTheLightThrough) { same_film(true); }
+TEST(ShapesFrames, HolesByAnImageLetTheLightThrough) { same_film(6); }
+// Finer holes than its rays are apart: the image's smaller copies tell how much of it is open, as on a plain mesh.
+TEST(ShapesFrames, FineHolesLetTheLightThrough) { same_film(512); }
 TEST(ShapesFrames, ADenseOneIsShownAtTwoMoments) {
   if (!kLit) GTEST_SKIP() << "a blurred frame from two views is Vulkan's alone";
-  same_film(false, true);
+  same_film(0, true);
 }
 
 // Without the blobs a frame is refused by name.

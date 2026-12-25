@@ -126,8 +126,8 @@ class FrameData {
   // The same of a step that is cut, its runs built first, for the tests; nullopt: one has an error, or the step isn't cut.
   std::optional<Overlay> laid(const ir::Hash& step, const regions::FrameContext& context) const;
 
-  // The description that the steps are of.
-  const std::shared_ptr<const scene::FrameDescription>& drawn() const { return layers_ ? layers_->drawn : frame_; }
+  // The description that the steps are of. What is fixed over a finish (scene::Finish::fixed) is the last of them.
+  const std::shared_ptr<const scene::FrameDescription>& drawn() const { return layers_ ? layers_->drawn : all_ ? all_ : frame_; }
   LightSteps light_steps() const { return light_; }
   // The pictures that the frame reads from resident memory; null: none.
   const std::shared_ptr<const loop::ResidentSet>& residents() const { return residents_; }
@@ -141,7 +141,7 @@ class FrameData {
   const StepData& draw(Slot&, const regions::FrameContext&) const;
   const FrontData& lay_out(Slot&, const regions::FrameContext&) const;
 
-  std::shared_ptr<const scene::FrameDescription> frame_;
+  std::shared_ptr<const scene::FrameDescription> frame_, all_;  // all_: with that last step; null where there is none
   std::shared_ptr<OutlineStore> outlines_;
   std::shared_ptr<CpuReuse> reuse_;
   std::shared_ptr<bin::PathStore> paths_;

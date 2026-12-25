@@ -23,9 +23,13 @@
 // A morph whose progress holds over the frame (before its interval, after it, a morph that
 // never plays) runs nothing again; neither do its endpoints for its sake (they are baked), and
 // a node that reads it varies through what it reads (facts_through_reads).
+//
+// A node with time of its own, or below one, is asked about the stretch of that time which the interval shows
+// (Impl::domain_spans): a drawing that is held has one instant of it, over which nothing of its own changes.
 #include <algorithm>
 #include <limits>
 
+#include "own_time.h"
 #include "palladion/eval/property_set.h"
 #include "scene_impl.h"
 
@@ -73,19 +77,36 @@ bool clips_vary(const StaticPlan::Track& tr, Span span) {
   return moving != tr.moving.begin() && span.t0 < std::prev(moving)->second;
 }
 
+/// The same over a stretch of a domain's own time, which may lie in several of its frames: a clip that holds within one may
+/// change from one to the next.
+bool clips_vary(const SceneEvaluator::Impl& e, std::int32_t track, Span span, bool own_time) {
+  const StaticPlan::Track& tr = e.static_plan.tracks[std::size_t(track)];
+  if (clips_vary(tr, span)) return true;
+  if (!own_time || span.all() || e.grid.frame_at(span.t0) == e.grid.frame_at(span.t1)) return false;
+  return std::any_of(tr.stepping.begin(), tr.stepping.end(),
+                     [&](const auto& run) { return run.first <= span.t1 && span.t0 < run.second; });
+}
+
 /// Whether a step's own inputs change over the span (not those of the steps it waits
 /// on). A source of change is one line here: a clip kind in ClipEval::holds, a pose
 /// or a travel of a node's place in the Transform case, a change of points in the
 /// Geometry case.
-bool own_varies(const SceneEvaluator::Impl& e, const EvalStep& step, Span span) {
+bool own_varies(const SceneEvaluator::Impl& e, const EvalStep& step, Span scene, std::span<const TimeSpan> domains) {
   const NodePrep& p = e.nodes[step.node];
+  Span span = scene;
+  const bool own_time = !e.domains.empty() && e.domain_of[step.node] != 0;
+  if (own_time) {
+    if (!scene.all()) span = {domains[e.domain_of[step.node]].first, domains[e.domain_of[step.node]].last};
+    if (span.t0 == span.t1) return false;  // nothing of its own changes, nor what it sees of the rest
+    if (e.sees_outside(step)) return true;
+  }
   switch (step.kind) {
     case Kind::Property: {
       if (step.property == S::PropertyId::Geometry) return false;  // no value (run_geometry applies warps)
       const std::int32_t t = p.track[std::size_t(step.property)];
       // A base value under clips is read only where none is in force; taken as read.
       return p.base[std::size_t(step.property)].time ||
-             (t >= 0 && clips_vary(e.static_plan.tracks[std::size_t(t)], span));
+             (t >= 0 && clips_vary(e, t, span, own_time));
     }
     case Kind::Transform: {
       if (p.layout.size() > 1) {  // the key pose in force, by frame
@@ -116,9 +137,15 @@ bool own_varies(const SceneEvaluator::Impl& e, const EvalStep& step, Span span) 
       // A StepTrail's range (trail.h) grows every frame a clip of its track runs, whatever the values:
       // the track holds only StepClips of 2 or more components (check_trails), none of which holds
       // (ClipEval::holds), so clips_vary counts every clip of the track running over the span.
-      if (p.trail) return clips_vary(e.static_plan.tracks[p.trail->track], span);
+      if (p.trail) {
+        const std::uint32_t of = e.domains.empty() ? 0 : e.domain_of[e.tracks[p.trail->track].node];
+        if (of == 0 || own_time || scene.all()) return clips_vary(e, std::int32_t(p.trail->track), span, own_time);
+        // Of a node with time of its own: as far as that has come.
+        const Span its{domains[of].first, domains[of].last};
+        return its.t0 != its.t1 && clips_vary(e, std::int32_t(p.trail->track), its, true);
+      }
       const std::int32_t w = p.track[std::size_t(S::PropertyId::Geometry)];
-      return w >= 0 && clips_vary(e.static_plan.tracks[std::size_t(w)], span);
+      return w >= 0 && clips_vary(e, w, span, own_time);
     }
   }
   return true;
@@ -128,16 +155,17 @@ bool own_varies(const SceneEvaluator::Impl& e, const EvalStep& step, Span span) 
 /// (reads.h), whose node's flags `varies` holds from the steps before it. A read of
 /// another node is in the reading value's binding time (facts_through_reads).
 /// `marks`: per step of `order` found varying, where the package has a SoftPicture in use (PictureWaits).
-bool varies(const SceneEvaluator::Impl& e, std::uint32_t s, Span span, std::vector<NodeVaries>& varies, std::vector<char>& marks) {
+bool varies(const SceneEvaluator::Impl& e, std::uint32_t s, Span span, std::span<const TimeSpan> domains,
+            std::vector<NodeVaries>& varies, std::vector<char>& marks) {
   const EvalStep& step = e.order[s];
   const NodePrep& p = e.nodes[step.node];
   NodeVaries& v = varies[step.node];
   const NodeVaries* parent = p.parent >= 0 ? &varies[std::size_t(p.parent)] : nullptr;
-  bool out = own_varies(e, step, span);
+  bool out = own_varies(e, step, span, domains);
   if (const PictureWaits* w = e.waits_for_picture(s)) {
-    out = std::any_of(w->steps.begin(), w->steps.end(), [&](std::uint32_t x) { return marks[x] != 0; }) ||
+    out = out || std::any_of(w->steps.begin(), w->steps.end(), [&](std::uint32_t x) { return marks[x] != 0; }) ||
           std::any_of(w->placed.begin(), w->placed.end(),
-                      [&](std::uint32_t m) { return own_varies(e, {Kind::Transform, m, {}, {}}, span); });
+                      [&](std::uint32_t m) { return own_varies(e, {Kind::Transform, m, {}, {}}, span, domains); });
   }
   switch (step.kind) {
     case Kind::Property:
@@ -200,7 +228,7 @@ void SceneEvaluator::Impl::plan_static_path() {
     for (const ClipEval& c : tracks[k].clips) {
       out.bounds.push_back(c.start);
       out.bounds.push_back(c.end);
-      if (!c.holds && c.start < c.end) out.moving.emplace_back(c.start, c.end);
+      if (c.start < c.end) (c.holds ? out.stepping : out.moving).emplace_back(c.start, c.end);
     }
     std::sort(out.bounds.begin(), out.bounds.end());
     out.bounds.erase(std::unique(out.bounds.begin(), out.bounds.end()), out.bounds.end());
@@ -216,7 +244,7 @@ void SceneEvaluator::Impl::plan_static_path() {
   std::vector<NodeVaries> flags(nodes.size());
   std::vector<char> marks(picture_waits_at.size(), 0);
   for (std::uint32_t s = 0; s < order.size(); ++s)
-    if (varies(*this, s, Span{}, flags, marks)) {
+    if (varies(*this, s, Span{}, {}, flags, marks)) {
       static_plan.maybe.push_back(s);
       static_plan.opening = static_plan.opening || read_at_opening(nodes, order[s]);
       if (!marks.empty()) marks[s] = 1;
@@ -226,11 +254,12 @@ void SceneEvaluator::Impl::plan_static_path() {
 std::vector<std::uint32_t> SceneEvaluator::Impl::varying_steps(std::int64_t t0, std::int64_t t1) const {
   std::vector<std::uint32_t> out;
   if (static_plan.maybe.empty()) return out;
+  const std::vector<TimeSpan> own = domain_spans(t0, t1);
   // Steps outside `maybe` hold at all times, so their flags stay clear.
   std::vector<NodeVaries> flags(nodes.size());
   std::vector<char> marks(picture_waits_at.size(), 0);
   for (std::uint32_t s : static_plan.maybe)
-    if (varies(*this, s, Span{t0, t1}, flags, marks)) {
+    if (varies(*this, s, Span{t0, t1}, own, flags, marks)) {
       out.push_back(s);
       if (!marks.empty()) marks[s] = 1;
     }
@@ -241,13 +270,13 @@ bool read_at_opening(std::span<const NodePrep> nodes, const EvalStep& step) {
   using P = S::PropertyId;
   const NodePrep& p = nodes[step.node];
   const bool property = step.kind == Kind::Property;
-  if (is_shader(p.kind)) return property;
+  if (is_shader(p.kind) || p.kind == S::NodeKind::FrameFinish || p.kind == S::NodeKind::Footage) return property;
   if (p.kind == S::NodeKind::Surface &&
       (step.kind == Kind::Paint || step.kind == Kind::Gradient ||
        (property && (step.property == P::BaseColor || step.property == P::Emission || step.property == P::Metalness ||
                      step.property == P::Roughness || step.property == P::ColorByShare))))
     return true;
-  if (p.kind == S::NodeKind::Density && (step.kind == Kind::Paint || (property && (step.property == P::LightColor || step.property == P::Strength)))) return true;
+  if (p.kind == S::NodeKind::Density && (step.kind == Kind::Paint || step.kind == Kind::Gradient || (property && (step.property == P::LightColor || step.property == P::Strength)))) return true;
   if (p.copies && p.copies->looks) return step.kind == Kind::Geometry;  // what its rows make of the surfaces below it
   if (p.card < 0) return false;
   if (std::uint32_t(p.card) == step.node)  // the card itself: its plane is a value of each step
@@ -262,16 +291,14 @@ namespace {
 /// `scene` at `t`: a copy of `first`'s nodes at `place` (`owned`, in its order), in which `run` runs again.
 void run_again(const SceneEvaluator::Impl& e, const EvaluatedScene& first, std::span<const std::uint32_t> run,
                std::span<const std::uint32_t> owned, std::span<const std::int32_t> place, std::int64_t t, EvaluatedScene& scene) {
-  scene.time = t;
   // Each step that runs again takes its reads anew, as at the first step.
-  scene.reads = first.reads;
-  scene.has_read.assign(first.has_read.size(), 0);
-  scene.in_frame.clear();
+  e.follow(scene, first, t);
   scene.nodes.clear();
   scene.nodes.reserve(owned.size());
   for (std::uint32_t i : owned) scene.nodes.push_back(first.nodes[i]);
   const StepScene step(scene, first.nodes, place);
   for (std::uint32_t s : run) e.run_step(step, s, t, {});
+  e.settle(scene);
 }
 
 /// The nodes that the steps `run` write (a step writes its own node alone: run_step), and each node's place there, else -1.
@@ -334,6 +361,8 @@ void SceneEvaluator::Impl::evaluate_steps(std::span<const std::int64_t> times, s
     whole.reads = std::move(later.reads);
     whole.has_read = std::move(later.has_read);
     whole.in_frame = std::move(later.in_frame);
+    whole.domain = later.domain;
+    whole.domains = std::move(later.domains);
     out.push_back(std::move(whole));
   }
 }

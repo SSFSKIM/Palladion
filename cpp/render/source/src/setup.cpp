@@ -16,6 +16,7 @@
 #include "palladion/render/coverage2d/layer.h"
 #include "palladion/render/coverage2d/node.h"
 #include "palladion/render/exprnodes/node.h"
+#include "palladion/render/loop/finish.h"
 #include "palladion/render/loop/fused_outputs.h"
 #include "palladion/render/loop/mix.h"
 #include "palladion/render/loop/outputs.h"
@@ -26,9 +27,13 @@
 #include "palladion/render/shadows/shadows.h"
 #include "palladion/render/shapes/shapes.h"
 #include "palladion/render/materials/materials.h"
+#include "palladion/render/materials/space.h"
 #include "palladion/render/sky/sky.h"
+#include "palladion/render/view3d/bodies.h"
 #include "palladion/render/view3d/copies.h"
+#include "palladion/render/view3d/glow.h"
 #include "palladion/render/view3d/lit.h"
+#include "palladion/render/view3d/meter.h"
 #include "palladion/render/view3d/raster_outputs.h"
 #include "palladion/render/view3d/shutter.h"
 #include "palladion/render/view3d/surfaces.h"
@@ -49,13 +54,14 @@ void register_overlay(graph::Registry& r, const std::string& name, bool layers, 
   else if (name == coverage2d::kFront) n5.front_from = 0;
   else if (name != coverage2d::kGroup) throw std::runtime_error("no 2D function \"" + name + "\"");
   coverage2d::register_coverage2d(r, n5);
-  if (layers) coverage2d::register_layer2d(r, n5), coverage2d::register_parts2d(r, n5);
-  if (layers && cards) coverage2d::register_cards2d(r, n5);
+  if (layers || cards) coverage2d::register_layer2d(r, n5);
+  if (layers) coverage2d::register_parts2d(r, n5);
+  if (cards) coverage2d::register_cards2d(r, n5);
   std::string why;
   for (const gpu::DeviceClass c : {gpu::DeviceClass::AppleTile, gpu::DeviceClass::VulkanCore})
     if (!r.prefer(coverage2d::kKind, c, {coverage2d::kGroup}, &why)) throw std::logic_error(why);
-  for (const char* kind : {coverage2d::kLayerKind, coverage2d::kPartsKind, coverage2d::kCardsKind})
-    if (layers && (cards || kind != coverage2d::kCardsKind))
+  for (const auto& [kind, there] : {std::pair{coverage2d::kLayerKind, layers || cards}, {coverage2d::kPartsKind, layers}, {coverage2d::kCardsKind, cards}})
+    if (there)
       if (!r.prefer(kind, gpu::DeviceClass::VulkanCore, {coverage2d::kGroup}, &why)) throw std::logic_error(why);
 }
 
@@ -67,6 +73,7 @@ void register_two_views(graph::Registry& r, const view3d::ShutterOptions& with) 
 }  // namespace
 
 std::shared_ptr<const graph::RegistrySnapshot> make_registry(gpu::DeviceClass cls, const Parts& parts) {
+  const bool cards = parts.cards && cls == gpu::DeviceClass::VulkanCore && parts.overlay != overlay2d::kGroup;
   graph::Registry r;
   graph::register_today_kinds(r);
   exprnodes::register_kind(r);
@@ -77,9 +84,10 @@ std::shared_ptr<const graph::RegistrySnapshot> make_registry(gpu::DeviceClass cl
   view3d::register_copies_kind(r), view3d::register_copies(r);
   graph::register_engine_forms(r);
   graph::register_graph_tuning(r);
+  view3d::register_bodies(r);
   view3d::register_view3d(r, parts.reads == regions::ViewReads::ActiveTiles ? view3d::ViewStorage::Recyclable
                                                                             : view3d::ViewStorage::Stored,
-                          view3d::CountLinks::Granted, view3d::TileResolve::PerFrame, parts.cards,
+                          view3d::CountLinks::Granted, view3d::TileResolve::PerFrame, cards,
                           parts.tile_layers ? view3d::Layers::TileMemory : view3d::Layers::Lists);
   if (parts.lit && cls == gpu::DeviceClass::VulkanCore) {
     view3d::register_surfaces_kind(r), view3d::register_surfaces(r);
@@ -94,9 +102,9 @@ std::shared_ptr<const graph::RegistrySnapshot> make_registry(gpu::DeviceClass cl
     regions::register_composite(r, parts.reads);
     if (cls != gpu::DeviceClass::AppleTile) regions::register_composite_views(r, parts.reads);
   }
-  const view3d::ShutterOptions shutter{.under = parts.under, .cards = parts.cards};
+  const view3d::ShutterOptions shutter{.under = parts.under, .cards = cards};
   if (parts.two_views) register_two_views(r, shutter);
-  register_overlay(r, parts.overlay, parts.layers, parts.cards);
+  register_overlay(r, parts.overlay, parts.layers, cards);
   if (parts.outputs) {
     parts.outputs(r);
   } else {
@@ -122,6 +130,7 @@ std::shared_ptr<const graph::RegistrySnapshot> add_shaders(const graph::Registry
                                                            std::shared_ptr<const package::Package> shaders) {
   graph::Registry r(base);
   package::add_shaders(r, shaders);
+  materials::add_space(r, shaders);
   materials::add_materials(r, std::move(shaders));
   return r.freeze();
 }
@@ -129,6 +138,19 @@ std::shared_ptr<const graph::RegistrySnapshot> add_shaders(const graph::Registry
 std::shared_ptr<const graph::RegistrySnapshot> add_rows(const graph::RegistrySnapshot& base, std::shared_ptr<const rows::Package> tables) {
   graph::Registry r(base);
   rows::add_rows(r, std::move(tables));
+  return r.freeze();
+}
+
+std::shared_ptr<const graph::RegistrySnapshot> add_finish(const graph::RegistrySnapshot& base) {
+  graph::Registry r(base);
+  loop::register_finish(r);
+  view3d::register_glow_light(r);
+  return r.freeze();
+}
+
+std::shared_ptr<const graph::RegistrySnapshot> add_meter(const graph::RegistrySnapshot& base) {
+  graph::Registry r(base);
+  view3d::register_meter(r);
   return r.freeze();
 }
 
