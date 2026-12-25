@@ -25,12 +25,12 @@ lit = P.ValueTracker(.16)                                     # a little of it c
 T = X.time()
 beats = 1 + .10*X.sin(2.1*T) + .04*X.sin(8.3*T + 1) + .03*X.sin(13.1*T)      # it is alive: a slow breath, and a flicker over it
 HOLD = (0, -.24, .918)                                       # where she opens her hands
-ball = P.Sphere(radius=.0030, color="#fff8e0", glow=P.Glow(strength=(9*lit.value + .05)*beats, size=.016, color="#ffd98a", white=1))   # a small white-hot core
+ball = P.Sphere(radius=.0042, color="#fff8e0", glow=P.Glow(strength=(9*lit.value + .05)*beats, size=.016, color="#ffd98a", white=1))   # a small white-hot core
 star = P.Group(ball).move_to(HOLD)
 def haze(k, far, size, strength, turn):                      # and light about it, more on one side than on the other, which goes slowly round
     a, c = turn*T + 2.1*k, ball.live.get_center()
     return P.Halo((c[0] + far*X.cos(a), c[1] + far*X.sin(a), c[2] + .6*far*X.sin(1.3*a + k)), radius=size*(1 + .10*X.sin(2.1*T + k)), color="#ffb84e", strength=strength*lit.value*beats)
-hazes = [haze(0, 0, .055, .55, 0), haze(1, .010, .026, .8, .7), haze(2, .013, .020, .6, -.5), haze(3, .008, .034, .5, .4)]
+hazes = [haze(0, 0, .065, 1.5, 0), haze(1, .011, .030, 2.0, .7), haze(2, .014, .022, 1.6, -.5), haze(3, .009, .040, 1.3, .4)]
 ball.casts_shadows = False
 def thrown(to, lux, size=.055):                               # the star is the light: on each face, and on the palm it lies in
     light = Light(kind="rectangle", size=(size, size), casts_shadows=True, color="#ffbe66")
