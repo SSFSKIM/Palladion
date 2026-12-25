@@ -129,7 +129,7 @@ It is also the 2D animation row of the spec's set of works not seen before. The 
 | What | Expected | Why later |
 |---|---|---|
 | Weights stored without their zeros: a point on a chain uses about 9 values of 26 to 83 | Not measured; the outlines are part of the 0.34 ms. In a package some 3 of the painted boy's 9.6 MB | Inside `LinearPath`'s evaluation; no author sees it |
-| A light's turn blended between the corners of a net's triangle, in place of one turn a triangle (`coverage2d_rest.slang`, `rest.cpp`: the turn of three corners in a triangle's record, 24 words for 12) | The lit boy's nets at 3,300 triangles again for 9,100, and no step in the light at all, deep in a crease too | The strips show none at 4K; it is a change of the engine's records |
+| A light's turn blended between the corners of a net's triangle, in place of one turn a triangle (`coverage2d_rest.slang`, `rest.cpp`: the turn of three corners in a triangle's record, 24 words for 12) | The lit boy's nets at 3,300 triangles again for 9,100, and no step in the light at all, deep in a crease too | The strips show none at 4K; it is a change of the engine's records. Taken by light-transport for the 53rd assembly; when it is in, the strips go |
 | Shapes of one part described as one draw | At most the 0.25 ms the list of draws takes | `C12`'s, with its kept layers |
 | Going from a walk into a run within a step | A figure that breaks into a run mid-stride | A gait a step is there; within one step the falls of the feet would have to change |
 | Arms that reach round what is in the way; a back that helps a reach | Reaches beyond the arm's length | Two bones cover what the authoring page asks |
@@ -161,7 +161,7 @@ What is in this first table says so as it is written, or stays as it was before;
 | A value outside a layer that follows a token and is read inside the layer | Refused | The layer's time and the theme's would differ |
 | A gradient of tokens that has grain in one theme and none in the other | Can't go over | Rare; give both a grain, one of them near 0 |
 
-Found while time of its own was tested (2026-12-25), and these do draw or say something wrong, each in a corner:
+Found while time of its own was tested (2026-12-25) and while heads were put on bodies that turn (2026-12-26), and these do draw or say something wrong, each in a corner:
 
 | What | Now | Why left |
 |---|---|---|
@@ -170,6 +170,7 @@ Found while time of its own was tested (2026-12-25), and these do draw or say so
 | A soft edge's place told by a direction, on a part that bends | It doesn't follow the bend; a place told by an object does | Say it by a mark |
 | A layer's loop that starts again inside an open shutter | Smeared between its last and its first pose | One frame a round; needs the shutter cut in two |
 | `at_distance` in a second scene made after a first one was played | Counts from the first one's plays | One scene a script is usual |
+| A head drawn in one with its short neck, turned some 50 degrees against it (`old`, `sneaky`) | A hole of about 10 by 6 pixels at 4K under the chin | At the deepest turn only; with a neck and shoulders painted by themselves (`body=`) there is none |
 | The lint `JUMPS` on what moves fast in a layer on twos | Warns though all is right | A false warning |
 | `pld-scene describe --digests` on a package with a form | Aborts | A tool for us alone |
 
