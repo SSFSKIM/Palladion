@@ -72,7 +72,7 @@ class LoopPictures final : public PicturePath {
   [[noreturn]] void refuse_elsewhere(const std::string& why) const {
     const bool alone = mixed_.empty() && ipc::frame_path_from_env() == ipc::FramePath::Loop;
     if (!alone && mixed_.empty() && by_.g.device->facts().rays.enabled && !lamp_that_casts(*packages_[0].package->container().package()).empty())
-      throw JobError(why + "; the present renderer would leave out the shadows of its lights, so it draws it only by name");
+      throw JobError(why + "; the present renderer is not taken in its place, as it draws no shadows of lamps (PALLADION_FRAME_PATH=present takes it)");
     LoopRefusal said(why + (alone ? "; without PALLADION_FRAME_PATH=loop the present renderer draws it" : ""));
     said.of_mixed = !mixed_.empty();
     throw said;
