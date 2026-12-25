@@ -844,6 +844,9 @@ std::vector<std::vector<DrawMotion>> prepare_motions(const scene::FrameDescripti
     if (moves && ways.front().two) between.emplace(model(0).m, model(places - 1).m);
     for (size_t k = 0; k < ways.size(); ++k) {
       const Way& way = ways[k];
+      // One that has no size where the view sees it shows nowhere in it, and has no motion: its matrix has no inverse.
+      const auto side = [&](uint32_t step) { return scene::largest_side(model(step).m); };
+      if (moves && !between && side(way.part.at) <= scene::kNoSide * std::max(side(way.part.from), side(way.part.to))) continue;
       M4 now;  // the world to the draw's own
       if (moves && !between) now = inverse(M4{scene::thickened(model(way.part.at).m)});
       for (int e = 0; e < 2; ++e) {

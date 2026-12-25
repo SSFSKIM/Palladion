@@ -243,6 +243,35 @@ TEST(Shutter, TheMarginHoldsWhatComesIn) {
   EXPECT_EQ(margin(12), 128u) << "never more than the widest";
 }
 
+TEST(Shutter, WhatAViewDoesNotShowNeedsNoMargin) {
+  const Meshes meshes;
+  const auto d = gpu::trace::TraceDevice::running(gpu::DeviceClass::VulkanCore);
+  TestStore store(*d);
+  // A camera that hardly moves, in perspective, and a cube that is there at some of the eight steps; the views see 2 and 5.
+  const auto margin = [&](const std::array<float, 8>& sizes) {
+    scene::DescriptionBuilder b;
+    scene::View v;
+    v.frame_size = {16, 9};
+    for (int k = 0; k < 8; ++k) v.steps.push_back({{1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, -.0005f * float(k), 0, 0, 1}, schema::Projection::Perspective, .9f, 0, .1f, 100.f});
+    b.view(v);
+    b.origin({0, 0, 9});  // the camera's place, as a described scene has it
+    scene::Draw3 cube;
+    cube.mesh = meshes.cube;
+    for (const float s : sizes) cube.model.push_back(scene::Mat4{s, 0, 0, 0, 0, s, 0, 0, 0, 0, s, 0, 2, 1, 0, 1});
+    cube.material = {{1, 1, 1, 1}, 0, .5f, {}};
+    b.draw3(cube);
+    schema::PresetSettingsT s;
+    s.output_width = 1920, s.output_height = 1080, s.shutter_steps = 8, s.samples_3d = 4;
+    const ResourceFn resources = [&meshes](const ir::Hash& h) { return meshes(h); };
+    return ShutterData(std::make_shared<const FrameData>(b.finish(), s, resources, store)).margin;
+  };
+  EXPECT_EQ(margin({1, 1, 1, 1, 1, 1, 1, .999f}), 16u);
+  EXPECT_EQ(margin({1, 1, 0, 0, 0, 0, 1, 1}), 16u) << "in neither view";
+  EXPECT_EQ(margin({0, 0, 0, 1, 1, 0, 0, 0}), 16u) << "between the two";
+  EXPECT_EQ(margin({1, 1, 1e-4f, 1, 1, 1e-4f, 1, 1}), 16u) << "hidden by a very small scale";
+  EXPECT_EQ(margin({0, 0, 0, 0, 0, 1, 1, 1}), 16u) << "in the second view";
+}
+
 // Every pass of the shutter's members, and of the composite's, is recorded over the shapes that a frame gives them, and none
 // of them asks for a slot that its pass doesn't name or that the frame has none of (RecordContext::use): such a pass fails
 // a frame by the refusal, and would else have pushed a null pointer. Of the block that the shutter's sweep, sort and shading
