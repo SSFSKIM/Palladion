@@ -3,6 +3,10 @@
 // as sceneRadiance has it.
 #pragma once
 #include "light/lamps.slang"
+#include "light/reach.slang"
+
+static uint sThing = 0u;  // whose fragment it is: a draw's or a card's number
+void shadingThing(uint thing) { sThing = thing; }
 
 float3 wholeRadiance<let NL : int>(Look d, float3 world, float3 nIn, bool front) {
     __target_switch {
@@ -19,7 +23,10 @@ float3 wholeRadiance<let NL : int>(Look d, float3 world, float3 nIn, bool front)
             }
             float3 light = s.emitted + evenLight(s, lobe, openLight(n) * (1.0 - d.params.z)).total();
             Lamp* lamps = (Lamp*)(uint64_t(gScene.draws) + uint64_t(gScene.step.whole));
+            uint2 mine = ~0u;
+            if (gScene.step.reach != 0u) mine = lampsThatLight((uint*)(uint64_t(gScene.draws) + uint64_t(gScene.step.reach)), sThing);
             for (uint k = 0; k < gScene.step.band.y; ++k) {
+                if (!hasLamp(mine, k)) continue;
                 const LampLight one = lampLight<1u << kLampDirectional | 1u << kLampSun | 1u << kLampRectangle>(s, lobe, lamps[k]);
                 if (one.cosine > 0.0) light += one.total();
             }

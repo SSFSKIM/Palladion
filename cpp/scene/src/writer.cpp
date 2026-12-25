@@ -3218,7 +3218,7 @@ void Writer::tier1_opening(const Scene& s0) {
   scene3_ = std::make_shared<Scene3>();
   boxes_ = std::ranges::any_of(o_.lights, [&](std::uint32_t i) {
     return !ir::is_lamp(prep(i).light) || prep(i).stands_in >= 0;
-  });
+  }) || !e_.lamp_reach.sort.empty();
   Scene3& t = *scene3_;
   for (std::uint32_t x = 0; x < o_.parts3.parts.size(); ++x) {
     if (shares_run3(x)) {
@@ -3365,6 +3365,12 @@ std::shared_ptr<const Scene3> Writer::tier1() {
   if (t.develops()) t.air_look = e_.look;
   if (shows_light(t)) {
     eval::FrameLight light = light_->done();
+    if (eval::FrameReach reach(e_, light.lamps); reach.asks()) {
+      t.each_draw([&](std::uint32_t k, const Draw3& d) { reach.add(drawn_[k].node, d.domain == S::RadiometricDomain::SceneReferred, d.casts_shadows); });
+      for (std::size_t c = 0; c < t.cards.size(); ++c) reach.add(cards3_[c].node, t.cards[c].domain == S::RadiometricDomain::SceneReferred, false);
+      reach.done();
+      t.draw_lamps = std::move(reach.rows), t.lamps_of = std::move(reach.of);
+    }
     for (eval::FrameLight::Lamp& l : light.lamps) {
       const eval::NodePrep& p = prep(l.node);
       t.lamps.push_back({p.light, p.angular_size, p.width, p.height, p.two_sided, p.casts_shadows, std::move(l.value)});

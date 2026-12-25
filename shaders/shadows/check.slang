@@ -104,10 +104,10 @@ void csCheck(uint3 id : SV_DispatchThreadID) {
     uint* chunks = (uint*)(colours + looks->draws);
     const Surfaces surfaces = { gCheck.others, gCheck.k, gCheck.s, gCheck.more };
     LampShares shares;
-    shares.where = gCheck.where, shares.room = gCheck.room;
+    shares.where[0] = gCheck.where, shares.where[1] = 0u, shares.room = gCheck.room;
     shares.part[0] = { gCheck.rest0, gCheck.first0 };
     shares.part[1] = { gCheck.rest1, gCheck.first1 };
-    shares.part[2] = shares.part[0];
+    for (uint k = 2; k < 8; ++k) shares.part[k] = shares.part[0];
     Seen o = {};
     const uint count = surfaceCount(surfaces, int2(p));
     uint covered = 0u, others = 0u;
@@ -117,10 +117,13 @@ void csCheck(uint3 id : SV_DispatchThreadID) {
         const float3 base = colours[surfaceDraw(chunks, s)].rgb;
         float3 near = looks->fill, exact = looks->fill;
         if (k == 0u) o.arrives.w = o.arrived.w = s.depth;
+        const uint mine = lightsOf(f, s.triangle);
         for (uint j = 0; j < f->lamps; ++j) {
+            if ((mine >> j & 1u) == 0u) continue;
             float a = 1.0, e = 1.0;
             if (s.lit) {
-                a = lampArrives(shares, int2(p), s, j);
+                const uint place = lampPlace(shares.where[j >> 2], j);
+                a = lampArrives(shares.part[(place - 1u) / 3u], shares.room, place, int2(p), s);
                 e = looks->exact != 0u && everFaces(f, j, spot) ? exactly(f, j, spot, p, looks->exact) : a;
             }
             const float3 light = given(f, j, spot, looks->light[j]);

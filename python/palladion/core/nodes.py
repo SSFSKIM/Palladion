@@ -556,8 +556,9 @@ class Node:
                 if isinstance(named, PaintUse):
                     if (new := made.get(id(named.node))) is not None:
                         setattr(c, name, replace(named, node=new))
-                elif isinstance(named, tuple):  # a surface's images
-                    setattr(c, name, tuple(replace(m, paint=replace(m.paint, node=made.get(id(m.paint.node), m.paint.node)))
+                elif isinstance(named, tuple):  # a surface's images, or the things a lamp lights
+                    setattr(c, name, tuple(made.get(id(m), m) if isinstance(m, Node) else
+                                           replace(m, paint=replace(m.paint, node=made.get(id(m.paint.node), m.paint.node)))
                                            for m in named))
                 elif named is not None and (new := made.get(id(named))) is not None:
                     setattr(c, name, new)
@@ -570,7 +571,7 @@ class Node:
     def named(self) -> list[Node]:
         """The nodes this one names in `NAMES`."""
         held = [getattr(self, name) for name in self.NAMES]
-        uses = [u for h in held for u in ([m.paint for m in h] if isinstance(h, tuple) else [h])]
+        uses = [u for h in held for u in ([m if isinstance(m, Node) else m.paint for m in h] if isinstance(h, tuple) else [h])]
         return [h.node if isinstance(h, PaintUse) else h for h in uses if h is not None]
 
     def add(self, *children: Node) -> Node:
@@ -2237,6 +2238,22 @@ LIGHT_KINDS = {"directional": fb.LightKind.Directional, "environment": fb.LightK
 SUN_SIZE = 0.0093  # the real sun's, radians across (package.fbs Light.angular_size)
 
 
+def _things(what: str, things) -> tuple[Node, ...] | None:
+    """The nodes that a lamp's `what` lists: one, or several."""
+    if things is None:
+        return None
+    try:
+        nodes = (things,) if isinstance(things, Node) else tuple(things)
+    except TypeError:
+        nodes = (things,)
+    if not nodes:
+        raise ValueError(f"Light({what}=[]) lists nothing: leave it out where it is every thing")
+    for n in nodes:
+        if not isinstance(n, Node):
+            raise TypeError(f"Light({what}=…) lists nodes, not {type(n).__name__}")
+    return tuple(dict.fromkeys(nodes))
+
+
 def _horizon(over) -> list:
     most = functools.reduce(maximum, over) if any(isinstance(c, Expr) for c in over) else max(over)
     return [c + (most - c) * 2 / 3 for c in over]
@@ -2263,6 +2280,11 @@ class Light(Node):
     - "fill": an artist's light, the same from every side, which only what is near darkens. Without a `color` it is what
       the scene's surfaces send on of its lamps' light.
 
+    A sun, a rectangle and a ball can be lamps for some things alone, as a stage's or a film's are: with `only`, a node or
+    several, it lights those and all that is below them; with `exclude`, everything but those. Its light and its glints
+    alike. A thing that the lamp doesn't light stands in nobody's way either: it throws no shadow of this lamp.
+    `casts_shadows="all"` has everything throw one, whether or not the lamp lights it, and a list of nodes has those.
+
     A scene has one sky or environments, and one fill. `casts_shadows=True`: what a sun or a rectangle lights has
     shadows, on the machines that draw them; False: it has none. Of a sky or an environment: things darken what they
     shut it out from, corners, the ground under a table, a room; without it, it arrives everywhere, but for a scene with
@@ -2270,6 +2292,7 @@ class Light(Node):
     `DEFAULT_SKY_SHADOWS`)."""
 
     KIND = fb.NodeKind.Light
+    NAMES = ("stands_in", "only", "exclude", "casters")
     color = LightColor(P.LightColor, 3)
     illuminance = Prop(P.Illuminance, 1)
     power = Prop(P.Power, 1)
@@ -2280,15 +2303,18 @@ class Light(Node):
     ground = SkySide(P.GroundColor, lambda over: [0.15 * (c + h) for c, h in zip(over, _horizon(over), strict=True)])
 
     def __init__(self, *children: Node, kind: str = "directional", color=None, size=None, two_sided: bool = False,
-                 angular_size: float | None = None, horizon=None, ground=None, casts_shadows: bool | None = None,
-                 radius=None, cone=None, softness=None, stands_in: Node | None = None, **kw):
+                 angular_size: float | None = None, horizon=None, ground=None, casts_shadows=None,
+                 radius=None, cone=None, softness=None, stands_in: Node | None = None, only=None, exclude=None, **kw):
         if kind not in LIGHT_KINDS:
             raise ValueError(f"Light(kind={kind!r}): a light is one of {', '.join(map(repr, LIGHT_KINDS))}")
-        only = (("size", size is not None, ("rectangle",)), ("two_sided", two_sided, ("rectangle",)),
+        lamps = ("directional", "rectangle", "ball")
+        listed = casts_shadows is not None and not isinstance(casts_shadows, (bool, np.bool_))
+        stated_of = (("size", size is not None, ("rectangle",)), ("two_sided", two_sided, ("rectangle",)),
                 ("angular_size", angular_size is not None, ("directional",)), ("horizon", horizon is not None, ("sky",)),
                 ("ground", ground is not None, ("sky",)), ("casts_shadows", casts_shadows is not None, ("directional", "rectangle", "sky", "environment", "ball")),
+                ("only", only is not None, lamps), ("exclude", exclude is not None, lamps), ("a list for casts_shadows", listed, lamps),
                 *((what, stated is not None, ("ball",)) for what, stated in (("radius", radius), ("cone", cone), ("softness", softness), ("stands_in", stands_in))))
-        for what, stated, kinds in only:
+        for what, stated, kinds in stated_of:
             if stated and kind not in kinds:
                 raise TypeError(f"Light(kind={kind!r}): {what} is of a {' or '.join(kinds)} light")
         if kind == "rectangle":
@@ -2309,7 +2335,12 @@ class Light(Node):
             from . import lighting
 
             casts_shadows = kind == "fill" or (lighting.DEFAULT_SKY_SHADOWS if kind in ("sky", "environment") else lighting.DEFAULT_SHADOWS)
-        self.casts_shadows = bool(casts_shadows)
+        if isinstance(casts_shadows, str) and casts_shadows != "all":
+            raise ValueError(f'Light(casts_shadows={casts_shadows!r}): True, False, "all", or the nodes that throw its shadows')
+        self.only, self.exclude = _things("only", only), _things("exclude", exclude)
+        # The nodes that its shadows are of; none: everything; None: what it lights.
+        self.casters: tuple[Node, ...] | None = () if isinstance(casts_shadows, str) else _things("casts_shadows", casts_shadows) if listed else None
+        self.casts_shadows = True if listed else bool(casts_shadows)
         self.stands_in = stands_in
         if radius is not None:
             self.radius = radius

@@ -148,4 +148,35 @@ struct Within {
   }
 };
 
+/// Which of a frame's lamps light a thing and which have it in their way, a bit a lamp (snapshot.fbs DrawLamps).
+struct DrawLamps {
+  std::uint64_t lights = 0, casts = 0;
+  friend bool operator==(const DrawLamps&, const DrawLamps&) = default;
+};
+inline constexpr std::size_t kMostLampBits = 64;
+constexpr std::uint64_t all_lamps(std::size_t n) { return n < kMostLampBits ? (std::uint64_t(1) << n) - 1 : ~std::uint64_t(0); }
+
+/// Why the rows and each thing's place among them (0: every lamp) are not in the one form of a frame with `lamps` lamps, of
+/// which those of `shadowless` cast none; or null. `lit(k)` and `throws(k)`: whether light shows on thing k, whether it casts.
+template <class Lit, class Throws>
+const char* reach_problem(std::span<const DrawLamps> rows, std::span<const std::uint16_t> of, std::size_t lamps, std::uint64_t shadowless, Lit&& lit, Throws&& throws) {
+  const std::uint64_t all = all_lamps(lamps);
+  for (std::size_t r = 0; r < rows.size(); ++r) {
+    if (rows[r] == DrawLamps{all, all}) return "a row of all lamps, which is none";
+    if (((rows[r].lights | rows[r].casts) & ~all) != 0) return "a bit past the lamps";
+    if ((rows[r].casts & shadowless) != shadowless) return "a lamp without shadows that something is told not to be in the way of";
+    for (std::size_t k = 0; k < r; ++k)
+      if (rows[k] == rows[r]) return "one row twice";
+  }
+  std::size_t taken = 0;
+  for (std::size_t k = 0; k < of.size(); ++k) {
+    if (of[k] > taken + 1 || of[k] > rows.size()) return "rows that are not in the order in which things first have them";
+    taken += of[k] == taken + 1;
+    if (!of[k]) continue;
+    if (!lit(k) && rows[of[k] - 1u].lights != all) return "a lamp told not to light what no lamp shows on";
+    if (!throws(k) && rows[of[k] - 1u].casts != all) return "a lamp told not to be blocked by what throws no shadow";
+  }
+  return taken == rows.size() ? nullptr : "a row that nothing has";
+}
+
 }  // namespace palladion::ir

@@ -41,7 +41,7 @@
 # C12 densities read (schema 60): a snapshot of a scene with light or mist in its air is refused; of those only their light's
 # colour and strength vary beside their place.
 # N6 read (schema 58): a snapshot of a scene whose surface wears a shader is refused, as one with an effect is.
-frame_snapshot.cpp	8753d7866054c4771374ad4f76d79017
+frame_snapshot.cpp	5e51a9df97d522df32443027e0aa93a8
 static_path.cpp	32b710b321900c1ffd2a803621eaf6c6
 read_dependencies	91141994ac665c0e703df85f0e8bd462
 # The 47th: the read graph and what varies are flat lists, with #811's gradient steps in them; what a step waits

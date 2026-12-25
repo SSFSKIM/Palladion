@@ -321,6 +321,79 @@ TEST(Lights, ALookIsInTheFrameWhereLightIsAndNowhereElse) {
   }
 }
 
+/// What a frame says of its lamps and its draws: the rows, and each draw's place among them.
+struct Reach {
+  std::vector<std::array<std::uint64_t, 2>> rows;
+  std::vector<int> of;
+  friend bool operator==(const Reach&, const Reach&) = default;
+  friend void PrintTo(const Reach& r, std::ostream* o) {
+    for (const auto& row : r.rows) *o << '{' << row[0] << ',' << row[1] << '}';
+    for (const int k : r.of) *o << ' ' << k;
+  }
+};
+Reach reach_of(const Built& b) {
+  const auto bytes = frame(b);
+  const S::Tier1Section& t = *root(bytes).tier1();
+  Reach out;
+  if (t.draw_lamps())
+    for (const S::DrawLamps* r : *t.draw_lamps()) out.rows.push_back({r->lights(), r->casts()});
+  for (const S::Tier1Draw* d : *t.draws()) out.of.push_back(d->lamps());
+  return out;
+}
+
+/// A lamp's things are nodes with all that is below them. By which draws it lights and which stand in its way, a bit a lamp.
+TEST(Lights, ALampIsForSomeThingsAlone) {
+  using Ids = std::vector<std::uint32_t>;
+  const auto things = [](Ids only, Ids but = {}) {
+    auto out = std::make_unique<S::ThingsT>();
+    out->only = std::move(only), out->but = std::move(but);
+    return out;
+  };
+  // Draws: 0 the floor, 1 her head, 2 her hair in a group of its own, 3 the wall. Two lamps, of which the second is for all.
+  struct Scene {
+    Package s;
+    std::uint32_t her, floor, wall, hair, lamp, other;
+  };
+  const auto made = [&](const std::function<void(Scene&, S::LightT&)>& edit) {
+    Scene c;
+    stage(c.s);
+    c.floor = 2;  // the stage's
+    c.her = c.s.group();
+    c.s.mesh(c.her);
+    const auto strands = c.s.group(c.her);
+    c.hair = c.s.mesh(strands);
+    c.wall = c.s.mesh(0);
+    c.lamp = c.s.light(), c.other = c.s.light();
+    edit(c, light_of(c.s, c.lamp));
+    const auto b = build(c.s);
+    EXPECT_TRUE(b);
+    return b ? reach_of(*b) : Reach{};
+  };
+  const Reach none{{}, {0, 0, 0, 0}};
+  EXPECT_EQ(made([](Scene&, S::LightT&) {}), none);
+  // What it doesn't light throws no shadow of it either.
+  EXPECT_EQ(made([&](Scene& c, S::LightT& l) { l.lights = things({c.her}); }), (Reach{{{2, 2}}, {1, 0, 0, 1}}));
+  EXPECT_EQ(made([&](Scene& c, S::LightT& l) { l.lights = things({}, {c.her}); }), (Reach{{{2, 2}}, {0, 1, 1, 0}}));
+  EXPECT_EQ(made([&](Scene& c, S::LightT& l) { l.lights = things({c.her}, {c.hair}); }), (Reach{{{2, 2}}, {1, 0, 1, 1}}));
+  // Unless that is said apart: everything, or some.
+  EXPECT_EQ(made([&](Scene& c, S::LightT& l) { l.lights = things({c.her}), l.casts = things({}); }), (Reach{{{2, 3}}, {1, 0, 0, 1}}));
+  EXPECT_EQ(made([&](Scene& c, S::LightT& l) { l.lights = things({c.her}), l.casts = things({c.wall}); }), (Reach{{{2, 2}, {3, 2}, {2, 3}}, {1, 2, 2, 3}}));
+  EXPECT_EQ(made([&](Scene& c, S::LightT& l) { l.casts = things({}, {c.wall}); }), (Reach{{{3, 2}}, {0, 0, 0, 1}}));
+  // A lamp without shadows is blocked by nothing, and nothing is told of that.
+  EXPECT_EQ(made([&](Scene& c, S::LightT& l) { l.lights = things({c.her}), l.casts_shadows = false; }), (Reach{{{2, 3}}, {1, 0, 0, 1}}));
+  // Sets that come to everything are none: a frame of them holds the bytes of one without.
+  EXPECT_EQ(made([&](Scene&, S::LightT& l) { l.lights = things({0}), l.casts = things({}); }), none);
+  EXPECT_EQ(made([&](Scene& c, S::LightT& l) { l.lights = things({c.floor, c.her, c.wall}); }), none);
+  // Ink takes no light and what casts no shadow is in no way, so neither tells of it.
+  EXPECT_EQ(made([&](Scene& c, S::LightT& l) {
+              l.lights = things({c.her});
+              c.s.pkg->composition->nodes[c.wall]->domain = S::RadiometricDomain::DisplayReferred;
+              c.s.pkg->composition->nodes[c.floor]->kind.AsSurface()->casts_shadows = false;
+            }), (Reach{{{2, 3}}, {1, 0, 0, 0}}));
+  // Of the lamps that shine in the frame alone.
+  EXPECT_EQ(made([&](Scene& c, S::LightT& l) { l.lights = things({c.her}), c.s.base(c.lamp, P::Illuminance, constant({0})); }), none);
+}
+
 TEST(Lights, WhatIsWrongWithALightIsRefusedByName) {
   struct Case {
     K kind;
@@ -351,6 +424,9 @@ TEST(Lights, WhatIsWrongWithALightIsRefusedByName) {
       {K::Rectangle, property(P::Illuminance, {3}), "its Power is, in lumens"},
       {K::Environment, property(P::HorizonColor, {1, 1, 1}), "horizon_color is a Sky's"},
       {K::Fill, property(P::GroundColor, {1, 1, 1}), "ground_color is a Sky's"},
+      {K::Sky, [](Package& s, std::uint32_t n) { light_of(s, n).lights = std::make_unique<S::ThingsT>(); }, "it comes from all round"},
+      {K::Directional, [](Package& s, std::uint32_t n) { light_of(s, n).lights = std::make_unique<S::ThingsT>(), light_of(s, n).lights->only = {99}; }, "which there is not"},
+      {K::Directional, [](Package& s, std::uint32_t n) { light_of(s, n).casts = std::make_unique<S::ThingsT>(), light_of(s, n).casts_shadows = false; }, "what casts its shadows, and has none"},
       {K::Sky, [](Package& s, std::uint32_t) { s.light(0, K::Sky); }, "a second Sky"},
       {K::Fill, [](Package& s, std::uint32_t) { s.light(0, K::Fill); }, "a second Fill"},
       {K::Sky, [](Package& s, std::uint32_t) { s.light(0, K::Environment); }, "state one of them"},

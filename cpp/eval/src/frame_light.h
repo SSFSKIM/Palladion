@@ -81,6 +81,57 @@ struct FrameLight {
   ir::Within<ir::FillValue> fill;
 };
 
+/// Which of a frame's lamps have to do with each of its draws and cards, as the frame holds it (snapshot.fbs DrawLamps).
+struct FrameReach {
+  std::vector<ir::DrawLamps> rows;
+  std::vector<std::uint16_t> of;  // one for each thing told of: 0, all the lamps, or 1 + its row; empty where all are 0
+
+  /// `lamps`: the frame's, by their nodes. Then every draw and after them every card, in order: whose it is, whether lamps
+  /// show on it, and whether it throws a shadow.
+  FrameReach() = default;
+  FrameReach(const SceneEvaluator::Impl& e, std::span<const FrameLight::Lamp> lamps) : reach_(e.lamp_reach), all_(ir::all_lamps(lamps.size())) {
+    if (reach_.sort.empty()) return;
+    for (std::size_t k = 0; k < lamps.size(); ++k)
+      shadowless_ |= std::uint64_t(!e.nodes[lamps[k].node].casts_shadows) << k;
+    sorts_.reserve(reach_.first.size());
+    for (std::uint32_t s = 0; s < reach_.first.size(); ++s) {
+      ir::DrawLamps r;
+      for (std::size_t k = 0; k < lamps.size(); ++k)
+        r.lights |= std::uint64_t(reach_.lights(lamps[k].node, s)) << k, r.casts |= std::uint64_t(reach_.casts(lamps[k].node, s)) << k;
+      r.casts |= shadowless_;
+      apart_ = apart_ || r != ir::DrawLamps{all_, all_};
+      sorts_.push_back(r);
+    }
+  }
+  /// Whether it has to be told anything.
+  bool asks() const { return apart_; }
+  void add(std::uint32_t node, bool lit, bool casts) {
+    ir::DrawLamps r = sorts_[reach_.sort[node]];
+    if (!lit) r.lights = all_;
+    if (!casts) r.casts = all_;
+    std::size_t row = 0;
+    if (r != ir::DrawLamps{all_, all_}) {
+      while (row < rows.size() && rows[row] != r) ++row;
+      if (row == rows.size()) rows.push_back(r);
+      ++row;
+    }
+    of.push_back(std::uint16_t(row));
+  }
+  void done() {
+    if (rows.empty()) of.clear();
+  }
+
+ private:
+  static const LampReach& none() {
+    static const LampReach r;
+    return r;
+  }
+  const LampReach& reach_ = none();
+  std::uint64_t all_ = 0, shadowless_ = 0;
+  std::vector<ir::DrawLamps> sorts_;
+  bool apart_ = false;
+};
+
 class LightSteps {
  public:
   /// `lights`: the scene's Light nodes in node order.

@@ -65,7 +65,8 @@ inline scene::Lamp ball(scene::Vec3 at, float radius, float cone = float(2 * M_P
   return l;
 }
 /// Seen from straight above by an orthographic camera `tall` metres high, whose rows run along -y.
-inline std::shared_ptr<const scene::FrameDescription> above(const std::vector<scene::Draw3>& draws, const std::vector<scene::Lamp>& lamps, float tall = 2) {
+inline std::shared_ptr<const scene::FrameDescription> above(const std::vector<scene::Draw3>& draws, const std::vector<scene::Lamp>& lamps, float tall = 2,
+                                                             std::vector<ir::DrawLamps> rows = {}, std::vector<std::uint16_t> of = {}) {
   scene::DescriptionBuilder b;
   scene::View v;
   v.frame_size = {16, 9};
@@ -77,6 +78,7 @@ inline std::shared_ptr<const scene::FrameDescription> above(const std::vector<sc
   b.view(v);
   for (const auto& l : lamps) b.lamp(l);
   for (auto d : draws) b.draw3(std::move(d));
+  b.draw_lamps(std::move(rows), std::move(of));
   return b.finish();
 }
 /// Where a pixel's middle is on such a picture's floor.

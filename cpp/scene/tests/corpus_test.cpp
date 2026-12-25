@@ -1894,6 +1894,8 @@ TEST(SceneCorpus, LampsASkyAndAFillThatMoveWithinTheShutter) {
   s.mesh(0);
   const auto shy = s.mesh(0);
   s.pkg->composition->nodes[shy]->kind.AsSurface()->casts_shadows = false;
+  const auto pair = s.group();
+  s.mesh(pair), s.mesh(pair);
   const auto carrier = s.group();
   s.tween(carrier, P::Translation, span(2, 8), constant({0, 0, 1}), constant({1, 2, 3}));
   const auto panel = s.light(carrier, S::LightKind::Rectangle);
@@ -1903,6 +1905,10 @@ TEST(SceneCorpus, LampsASkyAndAFillThatMoveWithinTheShutter) {
   s.tween(panel, P::LightColor, span(6, 6), constant({1, 1, 1}), constant({0, 0, 0}));  // out
   const auto sun = s.light();
   s.pkg->composition->nodes[sun]->kind.AsLight()->angular_size = 0.2;
+  auto lit = std::make_unique<S::ThingsT>(), casts = std::make_unique<S::ThingsT>();  // each lamp for some of them
+  lit->only = {pair, shy}, casts->but = {pair};
+  s.pkg->composition->nodes[panel]->kind.AsLight()->lights = std::move(lit);
+  s.pkg->composition->nodes[sun]->kind.AsLight()->casts = std::move(casts);
   s.tween(sun, P::Rotation, span(8, 8), constant({1, 0, 0, 0}), constant({0.92388, 0.38268, 0, 0}));
   const auto sky = s.light(0, S::LightKind::Sky);
   s.base(sky, P::LightColor, constant({0.1, 0.2, 0.6}));

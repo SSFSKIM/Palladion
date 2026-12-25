@@ -346,8 +346,8 @@ std::shared_ptr<loop::Described> FrameMaker::make(
   };
   // Of all the scenes for rays, so that they cut what stands together in the same way and share its structures.
   const auto mesh_bytes = [&](const ir::Hash& mesh) { return resources(mesh).size(); };
-  rays::Scenes casters;
-  std::optional<shadows::CastScenes> scenes;
+  std::vector<rays::Scenes> casters;  // of each node of the lamps' shares
+  std::vector<shadows::CastScenes> scenes;
   std::optional<graph::NodeRef> copied;  // of the frame's copies, once the graph has their node
   // A registry without a kind draws the lamps without their shadows and the light from all round with nothing in its way,
   // and the job says so (the daemon's tell_shadows).
@@ -370,14 +370,16 @@ std::shared_ptr<loop::Described> FrameMaker::make(
       rays::Casters::Choice choice;
       choice.bytes = mesh_bytes;
       choice.between = two;  // each view asks at every moment; one of a step's own asks at that
-      casters = rays::Scenes::of(description, std::uint32_t(scene::scene3_steps(*description)), choice);
+      casters = shadows::scenes_of(description, std::uint32_t(scene::scene3_steps(*description)), choice);
+      if (std::ranges::none_of(casters, [](const rays::Scenes& s) { return s.opaque || s.translucent; })) casters.clear();
     }
-    if (casters.opaque || casters.translucent)
+    if (!casters.empty())
       roots.shares = [&](graph::GraphBuilder& b, graph::NodeRef surfaces, std::uint32_t step, bool whole, float opacity,
                           const graph::TodayRoots::FirstView* first) {
-        if (!scenes) scenes = shadows::add_scenes(b, casters), scenes->copies = copied;
-        if (first) return shadows::add_shares_from_first(b, *description, surfaces, step, first->surfaces, first->shares, first->step, *scenes, opacity);
-        return shadows::add_shares(b, *description, surfaces, *scenes, step, whole, opacity);
+        if (scenes.empty())
+          for (const rays::Scenes& s : casters) scenes.push_back(shadows::add_scenes(b, s)), scenes.back().copies = copied;
+        if (first) return shadows::add_shares_from_first(b, *description, surfaces, step, first->surfaces, first->shares, first->step, scenes, opacity);
+        return shadows::add_shares(b, *description, surfaces, scenes, step, whole, opacity);
       };
   }
   const bool worn = description->scene3 && std::ranges::any_of(description->scene3->runs, [](const auto& p) { return p.run->shaded; });
@@ -523,11 +525,16 @@ std::shared_ptr<loop::Described> FrameMaker::make(
         data.expressions = exprnodes::FrameData::make(*description, brought.formulas);
       if (node.kind->id == view3d::kShutter) data.shutter = std::make_shared<const view3d::ShutterData>(data.view);
     }
-    if (casters.opaque || casters.translucent)
-      data.rays = std::make_shared<const rays::FrameData>(casters.all(), data.view->residents(), [&](std::uint32_t draw) {
+    if (!casters.empty()) {
+      std::vector<std::shared_ptr<const rays::Casters>> all;
+      for (const rays::Scenes& s : casters)
+        for (const auto& c : s.all())
+          if (std::ranges::find(all, c) == all.end()) all.push_back(c);
+      data.rays = std::make_shared<const rays::FrameData>(std::move(all), data.view->residents(), [&](std::uint32_t draw) {
         const auto& m = data.view->mesh(draw);
         return rays::FrameData::Mesh{m, m.place};
       });
+    }
     if (worn || !description->effects.empty())
       data.shaders = std::make_shared<const package::FrameData>(*description, shaders, first, data.view ? data.view->first_also() : 0, *store_,
                                                                 std::array{std::uint32_t(settings.output_width), std::uint32_t(settings.output_height)});

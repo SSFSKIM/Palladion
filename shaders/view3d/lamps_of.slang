@@ -3,6 +3,7 @@
 #pragma once
 #include "surfaces.slang"
 #include "light/lamps.slang"
+#include "light/reach.slang"
 #include "shadows/arrives.slang"
 // VIEW_AROUND: a kernel of a frame with light from all round, which is apart so that another frame's pays nothing for it.
 #if defined(VIEW_AROUND) || defined(VIEW_LIT_THROUGH)
@@ -27,7 +28,8 @@ struct Lit {
     Surfaces surfaces;
     LampShares shares;
     LitRound around;        // how much of the light from all round arrives
-    uint materialRoom, pad0;  // records of the next
+    uint materialRoom;      // records of the next
+    uint reach;             // bytes from `camera` to the table of which lamps light what (light/reach.slang); 0: every one all
     uint4* materialRest;    // the records of the surfaces that wear a package's material, by Surface::index and by the pixel
     DescriptorHandle<Texture2D<uint4>> materialFirst;
 };
@@ -110,8 +112,8 @@ float3 allRound(AroundLight* c, Scattering s, Lobe lobe, Round round) {
 #endif
 
 // What a surface sends: its own light, that of all sides, of which its images let `open` in, and each lamp's as it arrives.
-// `flat`: the plane that the pixel lies on.
-float3 litLight<A : IArriving>(Lit* lit, Scattering s, float3 flat, float3 env, float open, A arriving) {
+// `flat`: the plane that the pixel lies on. `thing`: whose surface it is, a draw's number.
+float3 litLight<A : IArriving>(Lit* lit, Scattering s, float3 flat, float3 env, float open, uint thing, A arriving) {
     Lamp* lamps = (Lamp*)(lit->camera + 1);
 #ifdef VIEW_AROUND
     const bool round = true;
@@ -132,7 +134,10 @@ float3 litLight<A : IArriving>(Lit* lit, Scattering s, float3 flat, float3 env, 
 #endif
     if (!round) light += evenLight(s, lobe, env * open).total();
     const PixelOn pixel = pixelOn(lit, s.position, flat);
+    uint2 mine = ~0u;
+    if (lit->reach != 0u) mine = lampsThatLight((uint*)(uint64_t(lit->camera) + uint64_t(lit->reach)), thing);
     for (uint k = 0; k < lit->lamps; ++k) {
+        if (!hasLamp(mine, k)) continue;
         const LampLight one = lampLight<kLitLamps>(s, lobe, lamps[k], pixel);
         if (one.cosine > 0.0) light += one.total() * arriving.share(k);
     }

@@ -594,6 +594,11 @@ struct Scene3 {
   std::vector<Placed> runs;
   std::uint32_t draw_count = 0;
   std::vector<Card> cards;
+  /// Which lamps have to do with a thing, where not every one of them lights every thing and is in the way of none but by its
+  /// shape (snapshot.fbs Tier1Section.draw_lamps): the rows, and for each draw and then each card 0, all the lamps, or 1 + its
+  /// row. Both empty in any other frame.
+  std::vector<ir::DrawLamps> draw_lamps;
+  std::vector<std::uint16_t> lamps_of;
   std::vector<Density> densities;
   /// The frame's look, where the view develops light because of them (develops), else Film.
   schema::Look air_look = schema::Look::Film;
@@ -616,6 +621,11 @@ struct Scene3 {
     const std::uint32_t first = draw_count;
     draw_count += std::uint32_t(run->draws.size());
     runs.push_back({std::move(run), first});
+  }
+  /// The lamps of a draw, or of card k as draw_count + k.
+  ir::DrawLamps lamps_at(std::uint32_t number) const {
+    const std::uint16_t row = lamps_of.empty() ? 0 : lamps_of[number];
+    return row ? draw_lamps[row - 1u] : ir::DrawLamps{ir::all_lamps(lamps.size()), ir::all_lamps(lamps.size())};
   }
   /// The draw of a number below draw_count. A reader of all of them goes through the runs.
   const Draw3& draw(std::uint32_t number) const;
@@ -875,6 +885,8 @@ class DescriptionBuilder {
   /// A sky that holds still and is `e` on all sides.
   void environment(const Vec3& e);
   void fill(Within<FillValue> f);
+  /// Scene3's draw_lamps and lamps_of.
+  void draw_lamps(std::vector<ir::DrawLamps> rows, std::vector<std::uint16_t> of);
   /// The next draw, in one run with those before it since the last run3().
   void draw3(Draw3 d);
   void run3(std::shared_ptr<const Run3> run);

@@ -34,15 +34,82 @@ bool has_panel(const scene::Scene3& s) {
   return std::ranges::any_of(s.lamps, [](const scene::Lamp& l) { return l.kind != schema::LightKind::Directional; });
 }
 bool needs_lit(const scene::Scene3& s) {
-  return has_panel(s) || std::ranges::any_of(s.lamps, [](const scene::Lamp& l) {
+  return has_panel(s) || reach_bytes(s) || std::ranges::any_of(s.lamps, [](const scene::Lamp& l) {
            return l.kind == schema::LightKind::Directional && l.angular_size != 0 && l.angular_size != float(ir::kSunAngularSize);
          });
 }
 
-U shares_where(const scene::Scene3& s) {
-  U out = 0, at = 0;
-  for (const U lamp : casting_lamps(s)) out |= ++at << 4 * lamp;
+namespace {
+// Whether a draw is in a lamp's way, by its row; what the lamp stands in is in it, and its rays go on through that.
+bool in_way(const scene::Scene3& s, U lamp, U draw) {
+  return s.lamps_of.empty() || (s.lamps_at(draw).casts >> lamp & 1) || std::ranges::binary_search(s.lamps[lamp].stands_in, draw);
+}
+// Whether two lamps have the same in their way. Draws are looked at only where their row doesn't tell.
+bool same_way(const scene::Scene3& s, U a, U b) {
+  const bool stands = !s.lamps[a].stands_in.empty() || !s.lamps[b].stands_in.empty();
+  for (std::size_t r = 0; r < s.draw_lamps.size(); ++r) {
+    const std::uint64_t casts = s.draw_lamps[r].casts;
+    const bool alike = (casts >> a & 1) == (casts >> b & 1);
+    if (alike && ((casts >> a & 1) || !stands)) continue;
+    if (!stands) return false;
+    for (U d = 0; d < s.draw_count; ++d)
+      if (s.lamps_of[d] == r + 1 && in_way(s, a, d) != in_way(s, b, d)) return false;
+  }
+  return true;
+}
+}  // namespace
+
+std::vector<std::vector<U>> share_nodes(const scene::Scene3& s) {
+  std::vector<std::vector<U>> out;
+  for (const U lamp : casting_lamps(s)) {
+    const auto at = std::ranges::find_if(out, [&](const std::vector<U>& node) { return node.size() < kNodeLamps && same_way(s, node[0], lamp); });
+    if (at == out.end()) out.push_back({lamp});
+    else at->push_back(lamp);
+  }
   return out;
+}
+std::vector<std::uint8_t> share_casters(const scene::Scene3& s, std::span<const U> lamps) {
+  if (s.lamps_of.empty()) return {};
+  std::vector<std::uint8_t> out(s.draw_count);
+  for (U d = 0; d < s.draw_count; ++d) out[d] = in_way(s, lamps[0], d);
+  if (std::ranges::all_of(out, [](std::uint8_t in) { return in != 0; })) out.clear();
+  return out;
+}
+
+std::array<U, 2> shares_where(const scene::Scene3& s) {
+  std::array<U, 2> out{};
+  U node = 0;
+  for (const auto& lamps : share_nodes(s)) {
+    for (U k = 0; k < lamps.size(); ++k)
+      if (lamps[k] < 8) out[lamps[k] >> 2] |= (1 + kNodeLamps * node + k) << 8 * (lamps[k] & 3);
+    ++node;
+  }
+  return out;
+}
+
+namespace {
+constexpr std::size_t kReachRows = 2;  // reach.slang's
+bool lights_apart(const scene::Scene3& s) {
+  return std::ranges::any_of(s.draw_lamps, [&](const ir::DrawLamps& r) { return r.lights != ir::all_lamps(s.lamps.size()); });
+}
+}  // namespace
+std::size_t reach_bytes(const scene::Scene3& s) {
+  return lights_apart(s) ? (4 * (kReachRows + 4 * (1 + s.draw_lamps.size())) + 2 * s.lamps_of.size() + 15) / 16 * 16 : 0;
+}
+void put_reach(const scene::Scene3& s, std::byte* to) {
+  if (!lights_apart(s)) return;
+  const std::size_t rows = s.draw_lamps.size() + 1;
+  std::vector<U> words(kReachRows + 4 * rows);
+  words[0] = U(words.size());
+  for (std::size_t r = 0; r < rows; ++r) {
+    const std::uint64_t all = ir::all_lamps(s.lamps.size());
+    const ir::DrawLamps at = r ? s.draw_lamps[r - 1] : ir::DrawLamps{all, all};
+    const U row[4]{U(at.lights), U(at.lights >> 32), U(at.casts), U(at.casts >> 32)};
+    std::ranges::copy(row, words.begin() + std::ptrdiff_t(kReachRows + 4 * r));
+  }
+  std::memset(to, 0, reach_bytes(s));
+  std::memcpy(to, words.data(), words.size() * 4);
+  std::memcpy(to + words.size() * 4, s.lamps_of.data(), s.lamps_of.size() * 2);
 }
 
 namespace lit_step {
@@ -58,7 +125,8 @@ struct Lit {
   Surfaces surfaces;
   LampShares shares;
   Round around;
-  U material_room = 0, pad = 0;                 // records of the next
+  U material_room = 0;                          // records of the next
+  U reach = 0;                                  // bytes from `camera`
   Bytes material_rest = 0, material_first = 0;  // an address, a handle
 };
 static_assert(sizeof(Lit) == kLitWords * sizeof(Bytes));
@@ -100,7 +168,7 @@ void front_uses(PassTemplate& pass, const NodeShape& node, U stage) {
 }
 
 std::string refusal(const SizeContext& c, const FrameData& f) {
-  const std::size_t have = c.nodes.front()->inputs.at(Shares).size(), want = (casting_lamps(*f.source->scene3).size() + kNodeLamps - 1) / kNodeLamps;
+  const std::size_t have = c.nodes.front()->inputs.at(Shares).size(), want = share_nodes(*f.source->scene3).size();
   if (const std::size_t n = c.nodes.front()->inputs.at(AllRound).size(); n > (f.view3d.around.empty() ? 0u : 1u))
     return "a lit view has " + std::to_string(n) + " products of the light from all round, which its frame does not say it has";
   if (const auto& in = c.nodes.front()->inputs; in.size() > Front) {
@@ -122,16 +190,21 @@ namespace {
 bool lobes(const FrameData& f) { return has_panel(*f.source->scene3) || !f.view3d.around.empty(); }
 }  // namespace
 
-Bytes bytes(const FrameData& f) {
+namespace {
+// Before the reach of the lamps, which comes last.
+Bytes plain_bytes(const FrameData& f) {
   return sizeof(SurfaceCamera) + f.view3d.lights * sizeof(light::LampRecord) + (f.view3d.around.empty() ? 0 : sizeof(AroundLight)) +
          (lobes(f) ? light::lobe_table().size_bytes() : 0);
 }
+}  // namespace
+Bytes bytes(const FrameData& f) { return plain_bytes(f) + reach_bytes(*f.source->scene3); }
 
 bool whole(const FrameData& f) { return needs_lit(*f.source->scene3); }
 WholeAt whole_at(const FrameData& f, Bytes records) {
   WholeAt out;
   out.lamps = U(records + sizeof(SurfaceCamera));
-  if (lobes(f)) out.lobes = U(records + bytes(f) - light::lobe_table().size_bytes());
+  if (lobes(f)) out.lobes = U(records + plain_bytes(f) - light::lobe_table().size_bytes());
+  if (reach_bytes(*f.source->scene3)) out.reach = U(records + plain_bytes(f));
   return out;
 }
 
@@ -159,7 +232,8 @@ void put(const FrameData& f, U k, U light, U width, std::byte* to) {
     to += sizeof lamp;
   }
   if (!f.view3d.around.empty()) std::memcpy(to, &f.view3d.around.at(light), sizeof(AroundLight)), to += sizeof(AroundLight);
-  if (const auto table = light::lobe_table(); lobes(f)) std::memcpy(to, table.data(), table.size_bytes());
+  if (const auto table = light::lobe_table(); lobes(f)) std::memcpy(to, table.data(), table.size_bytes()), to += table.size_bytes();
+  put_reach(*f.source->scene3, to);
 }
 
 std::vector<Bytes> head(const RecordContext& c, const gpu::PassEncoder& e, const FrameData& f, Bytes camera) {
@@ -175,6 +249,7 @@ std::vector<Bytes> head(const RecordContext& c, const gpu::PassEncoder& e, const
   if (std::ranges::any_of(f.source->scene3->lamps, [&](const scene::Lamp& l) { return l.kind == schema::LightKind::Ball && std::ranges::any_of(l.value.values, cone); }))
     lit.kinds |= kCone;
   if (!f.view3d.around.empty()) lit.kinds |= 1u << light::kSky;
+  if (reach_bytes(*f.source->scene3)) lit.reach = U(plain_bytes(f));
   const auto& in = c.nodes.front()->inputs;
   const auto surfaces = [&](U port, U k) {
     return Surfaces{e.address(use(port, k, SurfacesRest)), e.handle(use(port, k, SurfacesK)), e.handle(use(port, k, SurfacesS)), e.handle(use(port, k, SurfacesMore))};

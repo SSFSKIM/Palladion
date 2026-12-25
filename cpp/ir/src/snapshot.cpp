@@ -474,6 +474,22 @@ struct Checker {
         for (flatbuffers::uoffset_t i = 0; i < lean->size(); ++i) w.values[i].lean = floats(*lean->Get(i));
       within(at(".fill"), w, f->steps());
     }
+    {
+      std::vector<DrawLamps> rows;
+      std::vector<std::uint16_t> of;
+      std::vector<std::array<bool, 2>> told;  // whether light shows on it, and whether it casts
+      if (t.draw_lamps())
+        for (const S::DrawLamps* r : *t.draw_lamps()) rows.push_back({r->lights(), r->casts()});
+      if (has_draws)
+        for (const S::Tier1Draw* d : *t.draws()) of.push_back(d->lamps()), told.push_back({d->domain() == S::RadiometricDomain::SceneReferred, d->casts_shadows()});
+      if (has_cards)
+        for (const S::InWorldCard* c : *t.cards()) of.push_back(c->lamps()), told.push_back({c->domain() == S::RadiometricDomain::SceneReferred, false});
+      std::uint64_t shadowless = 0;
+      if (has_lamps && t.lamps()->size() <= kMostLampBits)
+        for (flatbuffers::uoffset_t i = 0; i < t.lamps()->size(); ++i) shadowless |= std::uint64_t(!t.lamps()->Get(i)->casts_shadows()) << i;
+      if (const char* why = reach_problem(rows, of, has_lamps ? t.lamps()->size() : 0, shadowless, [&](std::size_t k) { return told[k][0]; }, [&](std::size_t k) { return told[k][1]; }))
+        fail(at(".draw_lamps"), why);
+    }
     const At draws = at(".draws"), cards = at(".cards");
     if (has_draws)
       for (flatbuffers::uoffset_t i = 0; i < t.draws()->size(); ++i) {

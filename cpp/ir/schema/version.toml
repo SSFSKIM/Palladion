@@ -53,5 +53,8 @@
 #     ShaderFieldType.Field1 to Field3), and columns of 16-bit floats (ColumnData.halves).
 #     A formula reads one (ExprOp.Field).
 # 60: light and mist in the air of a 3D scene: Density with its DensityKind, and Strength.
-version = 60
-fingerprint = "5c01e6f5ed8507844ad946f8977fdbe1ae0b0fc6f400638c99f79791aa0c311d"
+# 61 (a number of its own while c5/lamp-reach stands apart): what a lamp's light reaches and what stands in its way (Things,
+#     Light.lights, Light.casts; snapshot.fbs DrawLamps, Tier1Section.draw_lamps, Tier1Draw.lamps, InWorldCard.lamps). A ball
+#     (LightKind.Ball, LampRadius, ConeAngle, ConeSoftness, Light.stands_in).
+version = 61
+fingerprint = "0a682b4c1eb70fbdfe73eaa04d7494afe52beef912512b3cf11e7e3f1ba271ff"

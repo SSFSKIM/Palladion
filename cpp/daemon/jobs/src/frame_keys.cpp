@@ -332,6 +332,7 @@ std::string loop_only(const schema::ScenePackage& package) {
     if (n.part() != schema::Part::Content || n.isolate()) return it(i, " is of a group that shows as one picture");
     if (const auto* l = n.kind_as_Light(); l && l->kind() == schema::LightKind::Rectangle) return it(i, " is a rectangle that shines");
     if (const auto* l = n.kind_as_Light(); l && l->kind() == schema::LightKind::Ball) return it(i, " is a lamp at a place");
+    if (const auto* l = n.kind_as_Light(); l && (l->lights() || l->casts())) return it(i, " is a lamp for some things and not for others");
     if (n.kind_as_Path2D() && eval::uses_paint(n))
       return it(i, " is painted by a gradient or a picture");
     if (const auto* s = n.kind_as_Surface(); s && s->maps() && s->maps()->size()) return it(i, " has an image on it");

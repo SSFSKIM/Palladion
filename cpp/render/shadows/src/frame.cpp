@@ -245,6 +245,25 @@ std::size_t put_after(const scene::FrameDescription& d, const view3d::FrameData*
   return after_bytes(taken, m, chunks.size());
 }
 
+bool lights_some(const scene::Scene3& s, std::span<const std::uint32_t> lamps) {
+  std::uint64_t mine = 0;
+  for (const std::uint32_t l : lamps) mine |= std::uint64_t(1) << l;
+  return std::ranges::any_of(s.draw_lamps, [&](const ir::DrawLamps& r) { return (r.lights & mine) != mine; });
+}
+std::vector<std::uint32_t> lights_of(const scene::Scene3& s, std::span<const std::uint32_t> lamps, std::span<const std::uint32_t> chunks) {
+  if (!lights_some(s, lamps)) return {};
+  std::vector<std::uint32_t> out(chunks.begin(), chunks.end());
+  for (std::size_t k = 1; k < out.size(); ++k) {  // the first is not a chunk's
+    const std::uint32_t draw = out[k];
+    out[k] = 7;
+    if (draw >= s.draw_count) continue;
+    const std::uint64_t lights = s.lamps_at(draw).lights;
+    for (std::size_t j = 0; j < lamps.size(); ++j)
+      if (!(lights >> lamps[j] & 1)) out[k] &= ~(1u << j);
+  }
+  return out;
+}
+
 bool moved(const scene::Scene3& s, std::uint32_t step, std::uint32_t from) {
   return std::ranges::any_of(s.runs, [&](const scene::Scene3::Placed& p) {
     return p.run->steps > 1 && std::ranges::any_of(p.run->draws, [&](const scene::Draw3& d) { return moves(d, step, from) || scene::rows_move(d); });

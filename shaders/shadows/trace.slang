@@ -61,7 +61,8 @@ struct ShadowFrame {
     float3 glassHi;
     uint moves;     // bytes from here to what moves
     uint sheer;     // whether anything translucent casts
-    uint pad0;
+    uint reach;     // bytes from here to view3d::chunk_draws' words with, in the place of a draw's number, which of the node's
+                    // lamps light it, a bit each; 0: all of them everything
     uint insides;   // bytes from here to a word for each draw, whose bits are of the lamps that it isn't in the way of; 0: none
     uint pad2;
     CastLamp lamp[kNodeLamps * kMoments];
@@ -416,6 +417,9 @@ CastPoint pointFor(ShadowFrame* f, uint lamp, Spot s, uint k) {
     }
     return a;
 }
+// Which of the lamps are for the thing that a triangle is of. A surface that a lamp is not for is still asked about by one ray:
+// another may lie in its plane beside it, which filters over both and has to find there what is true.
+uint lightsOf(ShadowFrame* f, uint triangle) { return f->reach == 0u ? 7u : drawIn((uint*)(uint64_t(f) + uint64_t(f->reach)), triangle); }
 // Whether any of the lamp can light the surface at any time that the view shows.
 bool everFaces(ShadowFrame* f, uint lamp, Spot s) {
 #ifdef MOVES

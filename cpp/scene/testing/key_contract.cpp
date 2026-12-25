@@ -148,6 +148,18 @@ std::vector<std::uint8_t> rich_snapshot(bool usual_light) {
     held->strength = 800.0f;
     panel->values.push_back(std::move(held));
     s.tier1->lamps.push_back(std::move(panel));
+    auto ball = std::make_unique<S::LampT>();
+    ball->kind = S::LightKind::Ball;
+    for (S::LampT* l : {s.tier1->lamps[0].get(), s.tier1->lamps[1].get(), ball.get()}) l->casts_shadows = true;
+    ball->stands_in = {1};
+    auto at = std::make_unique<S::LampValueT>();
+    at->direction = std::make_unique<S::Vec3f>(0.0f, 0.6f, 0.8f);
+    at->at = std::make_unique<S::Vec3f>(0.5f, 1.0f, -2.0f);
+    at->color = std::make_unique<S::Vec3f>(1.0f, 0.5f, 0.25f);
+    at->strength = 60.0f, at->radius = 0.25f, at->angle = 1.5f, at->softness = 0.5f;
+    ball->values.push_back(std::move(at));
+    s.tier1->lamps.push_back(std::move(ball));
+    s.tier1->draw_lamps = {S::DrawLamps(5, 6), S::DrawLamps(3, 7)};  // of the first draw, and of the card
     s.tier1->sky->values = {S::SkyValue({0.125f, 0.25f, 0.5f}, {0.5f, 0.5f, 0.625f}, {0.0625f, 0.03125f, 0.015625f}),
                             S::SkyValue({0.25f, 0.25f, 0.5f}, {0.5f, 0.5f, 0.625f}, {0.0625f, 0.03125f, 0.015625f})};
     s.tier1->sky->steps = {0, 1};
@@ -167,6 +179,7 @@ std::vector<std::uint8_t> rich_snapshot(bool usual_light) {
   mesh->translucent = true;
   mesh->domain = S::RadiometricDomain::SceneReferred;
   mesh->double_sided = true;
+  if (!usual_light) mesh->casts_shadows = true, mesh->lamps = 1;
   s.tier1->draws.push_back(std::move(mesh));
 
   auto kernel = std::make_unique<S::Tier1DrawT>();
@@ -199,7 +212,8 @@ std::vector<std::uint8_t> rich_snapshot(bool usual_light) {
   auto card = std::make_unique<S::InWorldCardT>();
   card->entity = 13;
   card->plane = {translation(0, 4), translation(0.75f, 4)};
-  card->domain = S::RadiometricDomain::DisplayReferred;
+  card->domain = usual_light ? S::RadiometricDomain::DisplayReferred : S::RadiometricDomain::SceneReferred;
+  if (!usual_light) card->lamps = 2;
   card->draws.push_back(fill(65, 0.5f, false, 14));  // a card's draw carries no scene map
   card->draws.push_back(stroke(0.25f, false, 15));
   s.tier1->cards.push_back(std::move(card));
@@ -364,7 +378,9 @@ std::set<std::string> reachable_fields() {
 
 bool names_a_light(const std::string& field) {
   static const std::set<std::string> fields = {"palladion.schema.Lamp.kind", "palladion.schema.Lamp.steps",
-                                               "palladion.schema.SkyLight.steps", "palladion.schema.FillLight.steps"};
+                                               "palladion.schema.LampValue.radius", "palladion.schema.LampValue.angle", "palladion.schema.LampValue.softness",
+                                               "palladion.schema.SkyLight.steps", "palladion.schema.FillLight.steps",
+                                               "palladion.schema.Tier1Draw.lamps", "palladion.schema.InWorldCard.lamps"};
   return fields.count(field) != 0;
 }
 

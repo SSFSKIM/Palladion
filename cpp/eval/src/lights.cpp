@@ -94,6 +94,16 @@ bool check_lights(const S::ScenePackage& pkg, ir::Diagnostics& d) {
       else if (l->stands_in() >= nodes.size()) wrong(kLight, "stands in node " + std::to_string(l->stands_in()) + ", which there is not");
     }
     if (!l->casts_shadows() && kind == K::Fill) wrong(kLight, "is a Fill that states casts_shadows: what is near darkens every one");
+    for (const auto& [things, what] : {std::pair{l->lights(), "lights"}, std::pair{l->casts(), "casts"}}) {
+      if (!things) continue;
+      if (!ir::is_lamp(kind)) wrong(kLight, std::string("states what it ") + what + ", which a lamp can and " + name + " can't: it comes from all round");
+      for (const auto* ids : {things->only(), things->but()}) {
+        if (ids && !ids->size()) wrong(kLight, std::string("states what it ") + what + " by a list of nothing");
+        for (flatbuffers::uoffset_t k = 0; ids && k < ids->size(); ++k)
+          if (ids->Get(k) >= pkg.composition()->nodes()->size()) wrong(kLight, std::string("states what it ") + what + " by node " + std::to_string(ids->Get(k)) + ", which there is not");
+      }
+    }
+    if (l->casts() && !l->casts_shadows()) wrong(kLight, "states what casts its shadows, and has none");
     const S::Vec3* c = l->mean_color();
     const S::Vec3* middle = l->middle();
     if (l->automatic()) {

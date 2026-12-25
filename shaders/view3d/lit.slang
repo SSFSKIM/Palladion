@@ -8,11 +8,15 @@ import palladion.shader;
 #include "lamps_of.slang"
 
 struct Arriving : IArriving {
-    LampShares shares;
+    Lit* lit;
     Surface at;
     int2 p;
     bool leans;  // an image or a shader leans the surface from its normal
-    float share(uint lamp) { return lampArrives(shares, p, at, lamp); }
+    float share(uint lamp) {
+        const uint place = lampPlace(lit->shares.where[lamp >> 2], lamp);
+        if (place == 0u || !at.lit) return 1.0;
+        return lampArrives(lit->shares.part[(place - 1u) / 3u], lit->shares.room, place, p, at);
+    }
 #ifdef VIEW_AROUND
     Round around(Lit* lit, float up) { return roundIn(lit->around, p, at, leans, up); }
 #endif
@@ -56,8 +60,8 @@ float4 surfaceLight(Lit* lit, Surface f, int2 p) {
 #ifdef VIEW_MATERIALS
     s.width = widthInPixel(s.width, 0.0, spread);
 #endif
-    const Arriving arriving = { lit->shares, f, p, leans };
-    return float4(roundHalf3(litLight(lit, s, f.flat, SHADED->step[0].env.rgb, open, arriving)), 1.0);
+    const Arriving arriving = { lit, f, p, leans };
+    return float4(roundHalf3(litLight(lit, s, f.flat, SHADED->step[0].env.rgb, open, chunk.draw, arriving)), 1.0);
 }
 
 // The colours of a pixel's four samples; `background`, which is display-linear, where nothing opaque is. And the

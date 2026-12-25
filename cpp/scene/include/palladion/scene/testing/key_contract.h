@@ -81,7 +81,7 @@ void stored_bytes(const reflection::Object& type, const flatbuffers::Table& tabl
 /// Every field of every table and struct type a FrameSnapshot can hold, by the binary schema.
 std::set<std::string> reachable_fields();
 
-/// Whether `field` is a lamp's kind or the steps of a light: a number changed there may name what is not there, which
+/// Whether `field` is a lamp's kind, the steps of a light or a thing's place among the lamps' rows, or what a ball alone has: a number changed there may name what is not there, which
 /// the bridge refuses.
 bool names_a_light(const std::string& field);
 
