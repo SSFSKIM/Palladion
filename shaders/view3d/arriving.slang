@@ -173,10 +173,10 @@ struct Fit {
 // Without `Longer`: what is kept alone, and whether it has to be fitted, in `fits`.
 Amount fitted<K : IKept, let Longer : bool>(Lit* lit, int2 p, Surface s, inout Near near, K kept, uint rings, float grain, inout bool fits) {
     const float here = kept.at(p, s);
-    float round[16];
-    [ForceUnroll] for (uint k = 0u; k < 16u; ++k) round[k] = kept.first(clamp(p + ringAt(ringOf(k >> 3), k & 7u), 0, near.last));
+    float near16[16];
+    [ForceUnroll] for (uint k = 0u; k < 16u; ++k) near16[k] = kept.first(clamp(p + ringAt(ringOf(k >> 3), k & 7u), 0, near.last));
     bool same = true;  // all or nothing, as nearly everywhere, whatever surface it is
-    [ForceUnroll] for (uint k = 0u; k < 16u; ++k) same = same && abs(round[k] - here) < kept.least();
+    [ForceUnroll] for (uint k = 0u; k < 16u; ++k) same = same && abs(near16[k] - here) < kept.least();
     if (same) return Amount(here);
     fits = true;
     if (!Longer) return Amount(here);
