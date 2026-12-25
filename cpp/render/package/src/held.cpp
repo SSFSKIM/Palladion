@@ -16,7 +16,7 @@ using U = std::uint32_t;
 
 struct Push {
   float least[4], greatest[4];
-  U count[2], kind, coarse;
+  U count[2], kind, coarse, none[2];  // the block is whole vectors
   std::uint64_t texels, means, held;
 };
 namespace push = shaders::push::held;

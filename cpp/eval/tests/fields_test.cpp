@@ -131,6 +131,34 @@ TEST(Fields, EveryPlaceHasATexelOfItsOwn) {
   }
 }
 
+/// A column of `f` made by a texture of that size.
+S::ColumnT* made(Package& s, U f, U width, U height) {
+  const U maker = s.shader(S::ShaderPoint::DataTexel, "Maker", "m");
+  s.shader_of(maker).width = width, s.shader_of(maker).height = height;
+  S::ColumnT& c = s.grid_column(f, "made", 1);
+  c.source = S::ColumnSource::Made, c.maker = maker, c.least = {0}, c.greatest = {1};
+  return &c;
+}
+
+TEST(Fields, SmallerCopiesLieBesideTheNumbersAndNoneOnAnother) {
+  for (const auto& [x, y] : std::vector<std::array<U, 2>>{{1, 1}, {2, 1}, {1, 5}, {37, 21}, {512, 512}, {513, 512}, {100, 260}, {8000, 3}, {10900, 10900}}) {
+    const GridCopies c = GridCopies::of(GridTexture::of({x, y, 1}));
+    ASSERT_EQ(c.levels, U(std::bit_width(std::max(x, y) - 1)));
+    U at = 0, last = 0;
+    for (U l = 1; l <= c.levels; ++l) {
+      const U w = ((x - 1) >> l) + 1, h = ((y - 1) >> l) + 1;
+      EXPECT_GE(GridCopies::along(std::max(x, y), l), at) << x << " x " << y << " level " << l;
+      at = GridCopies::along(std::max(x, y), l);
+      EXPECT_LE(x >= y ? at + w : x + w, c.width);
+      EXPECT_LE(x >= y ? y + h : at + h, c.height);
+      at += x >= y ? w : h, last = w * h;
+    }
+    if (c.levels) EXPECT_EQ(last, 1u);
+  }
+  EXPECT_EQ(GridCopies::of(GridTexture::of({16384, 16384, 1})).levels, 0u);
+  EXPECT_EQ(GridCopies::of(GridTexture::of({4, 4, 4})).levels, 0u);
+}
+
 TEST(Fields, WhatDoesNotHoldTogetherIsRefusedByName) {
   struct Case {
     const char* what;
@@ -183,6 +211,24 @@ TEST(Fields, WhatDoesNotHoldTogetherIsRefusedByName) {
          s.grid_of(f).axes.push_back(std::make_unique<S::FieldAxisT>(axis(UINT32_MAX)));
          s.shader_grid(s.shader(S::ShaderPoint::FrameEffect, "A", "a"), "f", f, 0);
        }},
+      {"names no shader that makes it", [](Package& s, U f) { made(s, f, 2, 2)->maker = UINT32_MAX; }},
+      {"and is not Made", [](Package& s, U f) { s.grid_of(f).columns[0]->maker = made(s, f, 2, 2)->maker; }},
+      {"only what a shader makes does", [](Package& s, U f) { s.grid_of(f).columns[0]->least = {0}; }},
+      {"in 1 and 0 numbers; each has 1", [](Package& s, U f) { made(s, f, 2, 2)->greatest.clear(); }},
+      {"the first is not above the second", [](Package& s, U f) { made(s, f, 2, 2)->least = {2}; }},
+      {"both are finite", [](Package& s, U f) { made(s, f, 2, 2)->greatest = {INFINITY}; }},
+      {"a texture of 4 x 1; the grid has 2 x 2 places", [](Package& s, U f) { made(s, f, 4, 1); }},
+      {"which makes no texture", [](Package& s, U f) { made(s, f, 2, 2)->maker = 0; }},
+      {"a grid of three axes has none yet", [](Package& s, U f) { s.grid_of(f).axes.push_back(std::make_unique<S::FieldAxisT>(axis(1))), made(s, f, 2, 2); }},
+      {"a Color made by a shader", [](Package& s, U f) {
+         S::ColumnT& c = *made(s, f, 2, 2);
+         c.kind = Kind::Color, c.width = 3, c.least = {0, 0, 0}, c.greatest = {1, 1, 1};
+       }},
+      {"whose alpha may be below 0", [](Package& s, U f) {
+         S::ColumnT& c = *made(s, f, 2, 2);
+         c.kind = Kind::Light, c.width = 4, c.least = {0, 0, 0, -1}, c.greatest = {1, 1, 1, 1};
+       }},
+      {"made from its own", [](Package& s, U f) { s.shader_grid(made(s, f, 2, 2)->maker, "f", f, 1); }},
       {"lies under a SampledField", [](Package& s, U f) { s.group(f); }},
       {"is a SampledField's", [](Package& s, U) { s.base(s.group(), P::SampleTime, constant({1})); }},
   };

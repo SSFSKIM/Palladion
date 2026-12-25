@@ -74,8 +74,8 @@ struct GridCopies {
   static GridCopies of(const GridTexture& grid);
   /// Where level `l`, 1 or more, begins: along the side on which they follow one another, `n` places long.
   static std::uint32_t along(std::uint32_t n, std::uint32_t l) {
-    const std::uint32_t whole = n - 1, rest = whole >> (l - 1);  // each level has (n - 1 >> l) + 1
-    return l - 1 + (whole - std::uint32_t(std::popcount(whole))) - (rest - std::uint32_t(std::popcount(rest)));
+    const std::uint32_t whole = std::bit_ceil(n);  // of which level l, (n - 1 >> l) + 1 long, has whole >> l
+    return whole - (2 * whole >> l);
   }
 };
 

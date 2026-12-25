@@ -183,8 +183,8 @@ public struct FieldGrid {
     }
     // The same in level `l` of a texture's smaller copies (cpp/eval's tables.h GridCopies), 0 the numbers themselves.
     static int before(int n, int l) {
-        const uint whole = uint(n - 1), rest = whole >> uint(l - 1);
-        return l - 1 + int(whole - countbits(whole) - rest + countbits(rest));
+        const int whole = 2 << int(firstbithigh(uint(max(n - 1, 1))));
+        return whole - (2 * whole >> l);
     }
     float4 copied<let D : int>(Tex2D t, float2 place, uint kind, int l) {
         const int2 n = ((count.xy - 1) >> l) + 1;

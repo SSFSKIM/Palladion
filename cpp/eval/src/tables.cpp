@@ -286,6 +286,8 @@ void each_field_problem(const S::SampledField& f, const Wrong& wrong) {
     const auto bad = [&](const std::string& what) { wrong("has " + column_name(*f.columns(), c) + ", " + what); };
     if (x.source() == S::ColumnSource::Made && axes > 2) bad("made by a shader; a grid of three axes has none yet");
     if (x.source() == S::ColumnSource::Made && x.kind() == S::ColumnKind::Color) bad("a Color made by a shader; what a shader makes is a Number, a Light or a Whole");
+    if (x.source() == S::ColumnSource::Made && x.kind() == S::ColumnKind::Light && x.width() == 4 && size_of(x.least()) == 4 && x.least()->Get(3) < 0)
+      bad("a Light whose alpha may be below 0; it is mixed by it");
     if (x.source() == S::ColumnSource::Formula) bad("a formula, which a grid's columns are not: a surface or a shader works it out from the field");
     if (x.kind() == S::ColumnKind::Place || x.kind() == S::ColumnKind::Turn)
       bad("a " + std::string(S::EnumNameColumnKind(x.kind())) + "; a grid holds Numbers, Colors, Lights and Wholes");
@@ -551,7 +553,7 @@ std::string field_data_problem(const S::SampledField& f, const PackageResources&
   const RowTable rows(f, resources);
   for (std::uint32_t c = 0; c < size_of(f.columns()); ++c) {
     const S::Column& x = *f.columns()->Get(c);
-    if (x.kind() != S::ColumnKind::Light || x.width() != 4) continue;
+    if (x.kind() != S::ColumnKind::Light || x.width() != 4 || x.source() == S::ColumnSource::Made) continue;
     for (std::uint32_t k = 0; k < (rows.sampled(c) ? rows.samples() : 1); ++k) {
       const RowTable::Numbers v = rows.sample(c, k);
       for (std::size_t p = 0; p < places(f); ++p)

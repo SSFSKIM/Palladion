@@ -8,6 +8,7 @@ struct HeldPush {
     uint2 count;   // the grid's places
     uint kind;     // ColumnKind
     uint coarse;   // 1: what the first pass does, level kCoarse in floats, for the levels beyond it
+    uint2 none;
     DescriptorHandle<Texture2D<float4>> texels;
     DescriptorHandle<Texture2D<float4>> means;     // the first pass' in the second
     DescriptorHandle<RWTexture2D<float4>> held;
@@ -58,18 +59,18 @@ void csHeld(uint3 t : SV_DispatchThreadID) {
         return;
     }
     const bool wide = gHeld.count.x >= gHeld.count.y;  // the copies lie below, one after another to the right
-    uint along = wide ? t.x : t.y, aside = wide ? t.y - gHeld.count.y : t.x - gHeld.count.x;
+    const uint along = wide ? t.x : t.y, aside = wide ? t.y - gHeld.count.y : t.x - gHeld.count.x;
+    const uint whole = 2u << firstbithigh(max(gHeld.count.x, gHeld.count.y) - 1u);
     float4 v = 0.0;
     for (uint l = 1; l <= 14u; ++l) {
         const uint2 n = places(l);
-        const uint size = wide ? n.x : n.y;
-        if (along >= size) {
-            if (size == 1u) break;
-            along -= size;
+        const uint at = along - (whole - (2u * whole >> l));
+        if (along >= whole - (whole >> l)) {
+            if (whole >> l == 1u) break;
             continue;
         }
-        if (aside < (wide ? n.y : n.x)) {
-            v = mean(wide ? uint2(along, aside) : uint2(aside, along), l);
+        if (at < (wide ? n.x : n.y) && aside < (wide ? n.y : n.x)) {
+            v = mean(wide ? uint2(at, aside) : uint2(aside, at), l);
             if (gHeld.kind == kLight) v.rgb /= v.a > 0.0 ? v.a : 1.0;
         }
         break;

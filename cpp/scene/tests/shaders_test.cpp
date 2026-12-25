@@ -188,6 +188,52 @@ TEST(SceneShaders, AFieldIsReadAtTheFramesMomentAndNamedByItsSamples) {
   }
 }
 
+TEST(SceneShaders, AMadeFieldIsNamedByWhatItsShaderIsGivenAndByWhatItIsHeldTo) {
+  const auto film = [](double greatest) {
+    Package s;
+    s.pkg->frame_rate = std::make_unique<S::Rational>(60, 1);
+    Spans span{s, {}};
+    styled(s, s.path(0, unit_square()));
+    const auto maker = s.shader(At::DataTexel, "Waves", "waves");
+    s.shader_of(maker).width = 8, s.shader_of(maker).height = 1;
+    const auto force = s.shader_value(maker, "force", {1});
+    s.tween(force, P::ShaderElement, span(10, 10), constant({1, 0, 0, 0}), constant({3, 0, 0, 0}));
+    const auto grid = s.grid({eval::test::axis(8, 0, 0.5, S::Spread::Repeat)});
+    S::ColumnT& c = s.grid_column(grid, "height", 1);
+    c.source = S::ColumnSource::Made, c.maker = maker, c.least = {-1}, c.greatest = {greatest};
+    const auto heat = s.shader(At::FrameEffect, "Heat", "heat");
+    s.shader_grid(heat, "v", grid, 0);
+    s.pkg->composition->effects = {heat};
+    span.finish(40);
+    const auto b = eval::test::build(s, [&](ir::PackageBuild& pb) {
+      std::map<std::string, std::vector<S::ShaderFieldT>> fields;
+      fields["Heat"] = {shader_field("v", T::Field1)};
+      fields["Waves"] = {shader_field("force", T::Float)};
+      eval::test::add_shaders(pb, fields, "module shader;", "1");
+    });
+    EXPECT_TRUE(b);
+    std::vector<std::shared_ptr<const ShaderCall>> out;
+    if (b)
+      for (const auto& f : frames(*b)) out.push_back(f->effects.at(0));
+    return out;
+  };
+  const auto at = film(1), other = film(2);
+  ASSERT_EQ(at.size(), 40u);
+  ASSERT_EQ(other.size(), 40u);
+  for (std::size_t k = 0; k < 40; ++k) {
+    const ShaderCall& c = *at[k];
+    ASSERT_EQ(c.textures.size(), kFieldTextures);
+    ASSERT_EQ(c.values.size(), field_words(1));
+    EXPECT_EQ(c.values[3], std::uint32_t(S::Spread::Repeat) << kFieldPast | kFieldCopied);
+    for (std::size_t t = 0; t < kFieldTextures; ++t) EXPECT_EQ(c.again(t), t > 0);
+    ASSERT_TRUE(c.textures[0].field);
+    EXPECT_EQ(c.textures[0].field->maker->width, 8u);
+    EXPECT_EQ(c.hash == at[k ? k - 1 : 0]->hash, k <= 10 || k > 20) << k;
+    EXPECT_NE(c.hash, other[k]->hash);
+    EXPECT_EQ(c.textures[0].maker()->hash, other[k]->textures[0].maker()->hash);
+  }
+}
+
 TEST(SceneShaders, ASurfaceIsDrawnWithTheCallOfItsMaterial) {
   Package s;
   Spans span{s, {}};
