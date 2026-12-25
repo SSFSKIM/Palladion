@@ -33,10 +33,10 @@ constexpr double kOnIt = .001;       // of its size, and what of another thing t
 constexpr double kInSpace = .004;    // of the way to a point that is no thing's: what it lies on, if it lies on something
 constexpr double kBridge = 1;        // seconds in which no name shows that don't part a shot in two
 constexpr std::size_t kPoints = 1600;  // strewn over the thing that names keep clear of
-constexpr std::size_t kTried = 40;     // points of a part, of which its leader ends on one
-constexpr double kAbout = .4;          // about each of them: of how far what is seen of the part reaches from its middle
+constexpr std::size_t kTried = 80;     // points of a part, of which its leader ends on one
+constexpr double kAbout = .6;          // about each of them: of how far what is seen of the part reaches from its middle
 constexpr std::size_t kLooks = 24;     // instants at which they are looked at
-constexpr double kOtherPoint = 1.5;    // seconds that a point has to be seen longer than another to be changed for
+constexpr double kOtherPoint = .8;     // seconds that a point has to be seen longer than another to be changed for
 constexpr double kJump = .6, kJumpOver = 5;  // a cut: units that places go in a frame, and how much more than in those about it
 constexpr std::size_t kWide = 96, kTall = 54;  // cells of the frame in which it is told what the thing covers
 
@@ -455,7 +455,7 @@ class NamesBake {
             if (seen[k]) wide = std::max(wide, std::hypot(at[k][0] - middle[0] / count, at[k][1] - middle[1] / count));
           for (std::size_t k = 0; k < at.size(); ++k) {
             double cost = !count ? 0 : seen[k] ? 0 : 1;
-            if (seen[k] && !(p.middle && k == 0)) {
+            if (seen[k]) {
               // Away from the middle of what is seen; and away from its border, where what is seen near a point lies to one side.
               Vec2 aside{0, 0};
               double near = 0;
@@ -464,8 +464,8 @@ class NamesBake {
                 if (!seen[o] || (p.middle && o == 0) || r > kAbout * kAbout) continue;
                 aside[0] += x, aside[1] += y, ++near;
               }
-              cost = .1 + .2 * std::hypot(at[k][0] - middle[0] / count, at[k][1] - middle[1] / count) / wide +
-                     .4 * std::hypot(aside[0], aside[1]) / (near * kAbout);
+              cost = p.middle && k == 0 ? 0 : .1 + .2 * std::hypot(at[k][0] - middle[0] / count, at[k][1] - middle[1] / count) / wide;
+              if (near > 0) cost += .8 * std::hypot(aside[0], aside[1]) / (near * kAbout);
             }
             costs[w][q].push_back(cost);
           }
