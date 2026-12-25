@@ -26,7 +26,7 @@ struct Parts {
   // ActiveTiles: the view's storage goes back tile by tile, and the folds read only what is there.
   regions::ViewReads reads = regions::ViewReads::Whole;
   // On Apple's GPUs a view's transparent layers in tile memory (view3d::Layers::TileMemory), where the frame fits it: whole
-  // videos on an M2 Pro took 0.4 to 0.6 of the time that they take with lists in device memory, which draw the others.
+  // videos on an M2 Pro mostly took 0.2 to 0.8 of the time that they take with lists in device memory, which draw the others.
   bool tile_layers = true;
   // The nodes that a source with TodayRoots::two_views asks for (Vulkan alone).
   bool two_views = false;
