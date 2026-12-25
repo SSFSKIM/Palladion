@@ -1184,7 +1184,7 @@ void prepare_step(const CpuContext& c, bool apple, bool lists, bool lit, TileRes
   if (lit) lit_step::put(f, k, light, c.width, c.stream[Draws].data() + numbered_records(f)), written += lit_step::bytes(f);
   if (edges) {
     if (!c.stream[Initial].empty()) edge_step::put_counts(c.sizes, c.stream[Initial].data() + edge_counts(lists));
-    edge_step::put_frame(c, f, *edges, c.stream[Draws].data() + edges_at(f, lit));
+    edge_step::put_frame(c, f, *edges, !lit, c.stream[Draws].data() + edges_at(f, lit));
   }
   if (apple && !lit && lit_step::whole(f)) {
     const Bytes from = whole_from(f);

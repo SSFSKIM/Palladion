@@ -36,6 +36,11 @@ int2 cornerOf(uint tile) { const uint across = tilesOf().x; return int2(tile % a
 #include "surfaces.slang"  // octahedral
 bool has(int2 p) { return all(p >= int2(g.from)) && all(p < int2(g.to)); }
 
+static const float kKey = 0.97;   // triangles of one draw whose planes' normals agree so far, and whose depths agree, are one surface
+static const float kReach = 1.5;  // to so many pixels' sides
+// Of a pixel's side at this depth of the raster, how much depth the raster has.
+float sideOf(float z) { return g.frame->perspective != 0.0 ? g.frame->pixel * max(z - g.frame->depth.x, 0.0) : g.frame->pixel * abs(g.frame->depth.y); }
+
 // Where the raster's four samples lie: the standard places.
 static const float2 kEdgeSamples[4] = { float2(.375, .125), float2(.875, .375), float2(.125, .625), float2(.625, .875) };
 // The triangles that a pixel's samples see; 0 for one that sees nothing opaque.

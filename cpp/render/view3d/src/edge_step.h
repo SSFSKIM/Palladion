@@ -13,8 +13,8 @@
 //   4. "store" stores the pixel as the resolve does: four parts, each first of the surface that its sample sees, which add
 //      up to the areas.
 //
-// Nothing is lit or shaded again, so the passes are the same for every kind of view: they read its triangles, and which of
-// them its samples see at which depth, and work on what it has stored. What is folded over the samples later lies over the
+// Nothing is lit again, and shaded only what no sample near sees, so the passes are the same for every kind of view: they
+// read its triangles, and which of them its samples see at which depth, and work on what it has stored. What is folded over the samples later lies over the
 // parts as over any pixel's.
 //
 // A frame that differs nowhere pays the first two alone. The pools are sized as a view's others are: a frame that needs more is
@@ -57,7 +57,8 @@ void sizes(const graph::SizeContext&, U first, graph::Sizes&);
 /// abi::EdgeFrame and what follows it, after the step's records: for a frame shown by this view transform
 /// (regions::CompositeFrame::view).
 std::uint64_t frame_bytes(const FrameData&, U look);
-void put_frame(const graph::CpuContext&, const FrameData&, float contrast, std::byte* to);
+/// `shades`: the view is shaded by its triangles alone, so that one that no sample sees can be too.
+void put_frame(const graph::CpuContext&, const FrameData&, float contrast, bool shades, std::byte* to);
 void put_counts(const graph::Sizes&, std::byte* to);
 void judge(graph::Judgement&, std::span<const std::byte> counts, U first);
 

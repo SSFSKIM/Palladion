@@ -32,6 +32,7 @@ uint3 beside(uint id, Numbered n) {
 struct SetUp {
     EdgePlane plane;   // `id` 0: it isn't drawn here
     uint2 touch;       // the tile's pixels that it may touch
+    bool front;
 };
 // A corner about a pixel's upper left corner, in pixels times w, so that a small or thin triangle keeps its sides.
 float3 aboutPixel(float4 q, int2 p) {
@@ -63,6 +64,7 @@ SetUp setUp(uint id, int2 corner) {
     // y runs down here, so what winds as a front face does has its sign turned.
     const bool front = all3 < 0.0;
     if (all3 == 0.0) return o;
+    o.front = front;
     if ((n.chunk.places & kFlagDoubleSided) == 0u && front == place.mirrored) return o;
     const float3 flat = place.normal(cross(p[1] - p[0], p[2] - p[0]));
     const float3 own = flat / max(length(flat), 1e-30);

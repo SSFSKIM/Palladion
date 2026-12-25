@@ -163,7 +163,7 @@ Bytes rings(const FrameData& f) { return f.set->meshes.size() + f.view3d.list->s
 }  // namespace
 Bytes frame_bytes(const FrameData& f, U look) { return sizeof(abi::EdgeFrame) + rings(f) * sizeof(abi::EdgeRing) + regions::composite_step::look_tables(look).size_bytes(); }
 
-void put_frame(const CpuContext& c, const FrameData& f, float contrast, std::byte* to) {
+void put_frame(const CpuContext& c, const FrameData& f, float contrast, bool shades, std::byte* to) {
   const U look = regions::FrameContext::from(c.frame).view();
   const auto& cameras = f.source->view->steps;
   const auto& eye = cameras[std::min<std::size_t>(c.nodes.front()->params[2].u, cameras.size() - 1)];
@@ -178,14 +178,9 @@ void put_frame(const CpuContext& c, const FrameData& f, float contrast, std::byt
     else if (residents.key(p).layout == kRingLayout) sides.emplace(residents.key(p).content, residents.address(p));
   }
   if (!half) throw std::invalid_argument("view3d: a view with edges, whose frame has not asked for what they read (edge_requests)");
-  static const auto tune = [] {
-    std::array<unsigned, 4> t{0, 0, 0, 0};
-    if (const char* s = std::getenv("PLD_EDGE_TUNE")) std::sscanf(s, "%u,%u,%u,%u", &t[0], &t[1], &t[2], &t[3]);
-    return t;
-  }();
   const abi::EdgeFrame frame{half, contrast > 0 ? contrast : std::numeric_limits<float>::max(), look, U(room(c.sizes, Triangle)), U(room(c.sizes, Pixel)), U(room(c.sizes, Part)),
                              U(rings(f) * sizeof(abi::EdgeRing) / 4), {depth[0], depth[1]}, camera.pixel,
-                             camera.perspective, {tune[0], tune[1], tune[2], tune[3]}};
+                             camera.perspective, shades && f.source->scene3->densities.empty(), {}};
   std::memcpy(to, &frame, sizeof frame), to += sizeof frame;
   const auto put = [&](const abi::EdgeRing& r) { std::memcpy(to, &r, sizeof r), to += sizeof r; };
   for (const DrawSet::Mesh& m : f.set->meshes) put({sides.at(m.name), 0, 0});
