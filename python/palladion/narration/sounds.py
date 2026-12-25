@@ -28,7 +28,7 @@ FLICKS = 705_600_000
 
 VOWELS = ("AA", "AE", "AH", "AO", "EH", "ER", "IH", "IY", "UH", "UW", "UE", "EY", "OW")
 #: Vowels that end on another than they begin with, and how much of the time the first one has.
-GLIDES = {"AW": ("AA", "UW", .55), "AY": ("AA", "IY", .55), "OY": ("AO", "IY", .5), "EY": ("EH", "IY", .5), "OW": ("AO", "UW", .5)}
+GLIDES = {"AW": ("AA", "UW", .55), "AY": ("AA", "IH", .6), "OY": ("AO", "IH", .55), "EY": ("EH", "IH", .6), "OW": ("AO", "UW", .5)}
 #: How long a sound is beside others where only its word's time is known.
 LONG = {**dict.fromkeys(VOWELS, 1.3), **dict.fromkeys(GLIDES, 1.7), "AH": 1.0, "IH": 1.0, "S": 1.1, "SH": 1.1, "F": 1.0, "HH": .6, "T": .7, "D": .6, "DH": .5, "L": .7, "R": .7, "Y": .5, "W": .7}
 
