@@ -337,6 +337,11 @@ void InSteps::tell(ir::Diagnostics& d) {
   why_.clear();
 }
 
+Study*& study() {
+  static Study* one = nullptr;
+  return one;
+}
+
 FrameMaker::FrameMaker(std::shared_ptr<const graph::RegistrySnapshot> registry,
                        std::shared_ptr<const graph::ResolvedPreset> preset, std::shared_ptr<loop::ResidentStore> store,
                        graph::TodayRoots roots, ViewBounds bounds, OverlayStores kept, std::shared_ptr<graph::PlanMemo> plans,
@@ -502,7 +507,11 @@ std::shared_ptr<loop::Described> FrameMaker::make(
   }
   const std::uint32_t bits = roots.outputs.contains(graph::OutputKind::Surface10) ? 10 : 8;
   graph::FinishBy finish;
-  if (roots.measured)
+  std::vector<std::shared_ptr<const rays::Casters>> studied;
+  if (study()) studied = study()->casters(description, mesh_bytes);
+  if (study())
+    finish = [&](graph::GraphBuilder& b, graph::NodeRef light, const auto&, const std::optional<graph::Seen>& seen) { return seen ? study()->add(b, *seen, description) : light; };
+  else if (roots.measured)
     finish = [](graph::GraphBuilder& b, graph::NodeRef light, const auto&, const std::optional<graph::Seen>& seen) { return view3d::add_meter(b, light, seen); };
   else if (description->finish || description->above_white)
     finish = [&](graph::GraphBuilder& b, graph::NodeRef light, const std::function<graph::NodeRef(graph::NodeRef)>& effects,
@@ -612,8 +621,9 @@ std::shared_ptr<loop::Described> FrameMaker::make(
         data.expressions = exprnodes::FrameData::make(*description, brought.formulas);
       if (node.kind->id == view3d::kShutter) data.shutter = std::make_shared<const view3d::ShutterData>(data.view);
     }
-    if (casters.opaque || casters.translucent)
-      data.rays = std::make_shared<const rays::FrameData>(casters.all(), data.view->residents(), [&](std::uint32_t draw) {
+    if (study()) view_of();
+    if (casters.opaque || casters.translucent || !studied.empty())
+      data.rays = std::make_shared<const rays::FrameData>([&] { auto all = casters.all(); all.insert(all.end(), studied.begin(), studied.end()); return all; }(), data.view->residents(), [&](std::uint32_t draw) {
         const auto& m = data.view->mesh(draw);
         return rays::FrameData::Mesh{m, m.place};
       });

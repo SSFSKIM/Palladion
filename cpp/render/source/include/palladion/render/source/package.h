@@ -35,6 +35,7 @@ namespace palladion::render::sky { struct KeptViews; }
 namespace palladion::render::view3d { class DrawSets; }
 namespace palladion::render::package { class Package; }
 namespace palladion::render::rows { class Package; }
+namespace palladion::render::rays { struct Casters; }
 
 namespace palladion::render::source {
 
@@ -172,6 +173,14 @@ class InSteps final {
   std::mutex mutex_;
   std::map<std::string, Frames> why_;
 };
+
+// Trial only (study 16): what a tool puts in the place of a frame's picture, given the view that the frame shows in the
+// middle of its shutter and the frame's description; and the scenes for rays that it asks beside the frame's own.
+struct Study {
+  std::function<graph::NodeRef(graph::GraphBuilder&, const graph::Seen&, const std::shared_ptr<const scene::FrameDescription>&)> add;
+  std::function<std::vector<std::shared_ptr<const rays::Casters>>(const std::shared_ptr<const scene::FrameDescription>&, const std::function<std::size_t(const ir::Hash&)>& bytes)> casters;
+};
+Study*& study();
 
 // From a frame's description to what the loop draws of it: its graph, the plan of that, and what its nodes read on the
 // CPU. The one way there, for a package's frames (PackageSource) and for a description that no package gave, such as a
