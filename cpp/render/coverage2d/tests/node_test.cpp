@@ -5,6 +5,7 @@
 #include <set>
 #include <thread>
 
+#include "../../view3d/tests/store.h"
 #include "kept_scenes.h"
 #include "layers2d_fixture.h"
 #include "node_fixture.h"
@@ -490,6 +491,38 @@ TEST(CoverageNode, FramesBegunTogetherLayAPartOutOnce) {
   ASSERT_TRUE(reads[0].layers);
   EXPECT_GT(reads[0].layers->parts(), 0u);
   EXPECT_EQ(store->laid_out(), reads[0].layers->parts());
+}
+
+// What paints a new part's draws lies in resident memory once, for all its parts and for the frames that may make them.
+TEST(CoverageNode, ThePartsOfALayerReadTheirPicturesFromResidentMemory) {
+  using coverage2d::testing::KeptScenes;
+  auto dev = gpu::trace::TraceDevice::running(DeviceClass::VulkanCore);
+  view3d::TestStore residents(*dev);
+  const auto spot = scene::make_picture_content({square(200, {1, 0, 0, 1, 0, 0}, {1, .5f, .2f, 1}, 0)});
+  scene::Draw2 blurred = square(1500, {1, 0, 0, 1, 0, 0}, {1, 1, 1, 1}, 0);
+  scene::paint_with(blurred, scene::make_soft_picture(spot, {9., 9.}, schema::Interpolation::Encoded, true), {1, 0, 0, 1, 0, 0}, scene::Vec4{.2f, .3f, .4f, 1}, 1, false);
+  const Frame f = KeptScenes::frame({KeptScenes::layer(scene::make_picture_content({blurred}), KeptScenes::even(1, 0, false, .4, 0), 1, 1)}, 3000, 400);
+  const auto store = std::make_shared<LayerStore>();
+  for (uint32_t frame = 0; frame <= LayerStore::kBegun; ++frame) {
+    const FrameReads reads = read_layers(*f, 3000, 400, coverage2d::testing::scene_images, store);
+    ASSERT_TRUE(reads.layers);
+    const auto& names = reads.layers->read.at(0).names.empty() ? reads.layers->steps.at(0).laid.names : reads.layers->read.at(0).names;
+    ASSERT_GT(names.size(), 1u);
+    const LayerResidents lie{residents, uint64_t(1) << 30, names};
+    const auto data = LayerData::make(reads.layers->contents, store, nullptr, nullptr, {&reads.data, 1}, &lie);
+    const bool young = frame < LayerStore::kBegun;
+    ASSERT_EQ(data->residents() != nullptr, young) << frame;
+    size_t read = 0;
+    for (const LayerName& n : names) {
+      const LayerInput* in = data->build(n, coverage2d::testing::scene_images);
+      ASSERT_TRUE(in && in->upload) << in->upload.refusal;
+      const PaintTable& t = in->upload.paints;
+      read += t.sources.size();
+      for (const auto& s : t.sources) EXPECT_EQ(s.resident.has_value(), young);
+      EXPECT_EQ(t.own_words == 0, young || t.sources.empty());
+    }
+    EXPECT_GT(read, young ? data->residents()->size() : 0);
+  }
 }
 
 TEST(CoverageNode, AFrameReadsNoMoreThanItsShareOfMemory) {
