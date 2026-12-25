@@ -50,26 +50,18 @@ table Gather {
 - **`run`** is what lets a call walk: a field line, a streamline, a ray of light through a lens writes its hundred points one after another, and `Lines` draws them. So field lines follow a charge that is dragged.
 - **How many there are is fixed** by the table, as everywhere, and a column says which are there. A surface out of a gas has no such number: it is drawn as a surface of the field and not made into a mesh.
 - **`Gather` is the engine's because many rows land in one place** there, and a sum of floats in the order in which a card happens to finish isn't the same bits twice. Its sums run in a fixed order or in whole numbers.
-- **It has a form on the processor too,** so that a label, a layout or an axis may read a total, a rank or a histogram, by the leaves that exist. What an author's shader makes stays on the card, and a label that asks for it is refused by name, with the way out: work it out in the script.
+- **Field lines need no Slang** (`P.FieldLines`; `C3`). They are a word of the SDK over a shader that we write and ship, a `DataRow` with `run`, and no third kind of maker: one of the engine's own is for what a shader can't do, many rows into one place or a result that the processor reads, and to walk along a field is neither. Our text then lies in the package as an author's would, and an old film keeps its lines. Two things have to be true of it. The lines of a field that a *formula* gives are walked through the formula and not through a grid of it, which near a charge is wrong at any size that fits. And a line's points lie closer where it bends.
+- **`Gather` has a form on the processor too,** so that a label, a layout or an axis may read a total, a rank or a histogram, by the leaves that exist. What an author's shader makes stays on the card, and a label that asks for it is refused by name, with the way out: work it out in the script.
 - **Its name in a frame's key** is the maker's text and what it reads, never its result.
 - 32 bits, as all data on the card.
 - **A reader far away wants the mean over many places:** a field that is made has smaller copies of itself, made on the card with it, and `mean(from, to)` reads them as it does a sampled one's.
 
 ## What a script says
 
-A sketch; the words are `C3-Manim-Advisor`'s.
-
-```python
-balls = P.Rows.from_samples(24, place=places)
-bins  = P.Rows(40, count=balls.count(into=slots, by="place"))           # a histogram that fills
-P.BarChart(bins.count)
-crowd = P.Field.density(balls, reach=.3, size=(256, 256), over=square)  # a field from a crowd
-E     = P.Field.shader("charges.slang", charges=charges, size=(64, 64, 64))
-lines = P.Lines.shader("follow.slang", field=E, count=400, points=200)  # field lines that follow it
-```
+The words are `C3-Manim-Advisor`'s, on the [names page](2026-12-23-c3-names-for-new-entries.md): numpy's and pandas' for sums, ranks and histograms, `P.Field.density`, `P.FieldLines`, and `P.ShaderField` and `P.ShaderRows` for who writes Slang.
 
 ## In steps, by who needs one first
 
 1. A field that an author's or the engine's shader works out at a frame's moment: `C5-water`'s sea; then smoke that dims its own light (`C12-package-shaders`, `C12-densities`).
-2. Rows by a shader, `run` with it: live field lines. Points of a mesh by a shader.
+2. Rows by a shader, `run` with it: live field lines, `P.FieldLines` among them. Points of a mesh by a shader.
 3. `Gather`: running sums, totals and ranks for charts first (`C3`), with their processor's form; counts and densities.
