@@ -3,9 +3,9 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
-#include <functional>
 #include <map>
 #include <tuple>
+#include <unordered_map>
 #include <utility>
 
 #include "palladion/eval/fields.h"
@@ -300,6 +300,7 @@ struct LineProgram::Writer {
       Weight by;
       std::uint32_t order;
       bool table;
+      std::uint32_t group = 0, turn = 0;  // of a table's read: where it is read, and its table, as they first come in the sum
     };
     std::vector<Written> old = std::move(written);
     written.clear();
@@ -375,18 +376,22 @@ struct LineProgram::Writer {
   /// place or their sum is not usable().
   template <class Terms, class Renamed>
   bool sum_of(Terms& terms, const Constant& offset, const std::vector<Written>& old, const Renamed& renamed, Name& result) {
-    const auto at = [&](const auto& t) { return std::pair{old[std::size_t(t.of.at)].in[0].at, TableGrid::of(*old[std::size_t(t.of.at)].context.table)}; };
     const auto tables_end = std::stable_partition(terms.begin(), terms.end(), [](const auto& t) { return t.table; });
     if (tables_end - terms.begin() < 2) return false;
-    const auto before = [&](const auto& a, const auto& b) {
-      const auto [x, g] = at(a);
-      const auto [y, h] = at(b);
-      return std::tuple{x, g.count, g.min, g.max} < std::tuple{y, h.count, h.min, h.max};
-    };
-    std::stable_sort(terms.begin(), tables_end, before);
-    bool several = false;
-    for (auto t = terms.begin(); t + 1 < tables_end && !several; ++t) several = at(*t) == at(*(t + 1));
-    if (!several) return false;
+    // Added in the order in which the sum has them, by which its last bits go: not by a number in the scene's graph, which
+    // the rest of the scene moves, nor by where a table lies.
+    std::map<std::tuple<std::int32_t, std::uint32_t, double, double>, std::uint32_t> groups;
+    std::unordered_map<const SampledTable*, std::uint32_t> turns;
+    const SampledTable* last = nullptr;
+    for (auto t = terms.begin(); t != tables_end; ++t) {
+      const Written& read = old[std::size_t(t->of.at)];
+      const TableGrid grid = TableGrid::of(*read.context.table);
+      t->group = groups.try_emplace({read.in[0].at, grid.count, grid.min, grid.max}, std::uint32_t(groups.size())).first->second;
+      t->turn = read.context.table == last ? (t - 1)->turn : turns.try_emplace(read.context.table, std::uint32_t(turns.size())).first->second;
+      last = read.context.table;
+    }
+    if (groups.size() == std::size_t(tables_end - terms.begin())) return false;
+    std::stable_sort(terms.begin(), tables_end, [](const auto& a, const auto& b) { return std::pair{a.group, a.turn} < std::pair{b.group, b.turn}; });
     const std::size_t made = tables.size(), begun = written.size();
     Name sum;
     bool any = false;
@@ -404,7 +409,7 @@ struct LineProgram::Writer {
     std::vector<TableTerm> of;
     for (auto from = terms.begin(); from != tables_end;) {
       auto to = from + 1;
-      while (to != tables_end && at(*to) == at(*from)) ++to;
+      while (to != tables_end && to->group == from->group) ++to;
       const Written& read = old[std::size_t(from->of.at)];
       const TableGrid grid = TableGrid::of(*read.context.table);
       of.clear();
@@ -412,7 +417,6 @@ struct LineProgram::Writer {
         const OpContext& c = old[std::size_t(t->of.at)].context;
         of.push_back({c.table, c.index, t->by.at, t->by.lo, t->by.hi});
       }
-      std::stable_sort(of.begin(), of.end(), [](const TableTerm& a, const TableTerm& b) { return std::less<>{}(a.table, b.table); });
       const Name place = renamed(read.in[0]);
       const auto [first, size] = reach(grid, place);
       const bool with = from == terms.begin();  // the number of the sum goes into its first table

@@ -866,13 +866,13 @@ void Preparer::timed_curves() {
   std::vector<TimeChange> moves;
   std::set<const SourcePrep::TimedCurve*> settled;  // several curves may have one (shared_curves)
   const auto settle = [&](SourcePrep& p, const NodePrep& node) {
-    if (!p.timed_curve) return;
+    if (!p.timed_curve || settled.contains(p.timed_curve.get())) return;
     const std::vector<std::uint32_t>& reads = p.timed_curve->ahead->reads;
     if (!known || curve_form(e_, node) != CurveForm::Cubics || !(reads.empty() || e_.clip_graph)) {
       p.timed_curve = nullptr;
       return;
     }
-    if (!settled.insert(p.timed_curve.get()).second) return;
+    settled.insert(p.timed_curve.get());
     if (reads.empty()) {
       p.timed_curve->ahead = nullptr;
     } else {

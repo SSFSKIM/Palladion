@@ -344,6 +344,26 @@ int in_runs(const Built& built, std::uint32_t node, std::int64_t from, std::int6
   return out;
 }
 
+TEST(CurveReuse, TheStrokesOfAFormulaOfTheTimeAloneSampleItOnce) {
+  Package s;
+  Spans span{s, {}};
+  span.finish(30);
+  const E t = s.b.param(0), y = sin(3 * t + 2 * s.b.time());
+  const auto line = s.curve(0, again(s, t), again(s, y), -1, 1), glow = s.curve(0, again(s, t), again(s, y), -1, 1);
+  auto built = build(s);
+  ASSERT_TRUE(built);
+  const auto e = evaluator(*built);
+  ASSERT_TRUE(e);
+  EXPECT_EQ(impl_of(*e).timed_curves.size(), 1u);
+  for (std::int64_t f = 0; f < 30; ++f) {
+    const std::uint64_t before = curve_samplings();
+    const EvaluatedScene scene = e->evaluate(e->grid().frame_start(f));
+    EXPECT_EQ(curve_samplings() - before, 1u) << f;
+    EXPECT_EQ(scene.nodes[line].geometry.path, scene.nodes[glow].geometry.path) << f;
+  }
+  EXPECT_GT(in_runs(*built, glow, 0, 30), 24);
+}
+
 TEST(CurveReuse, ACurveThatMovesIsCutOnceForEightFrames) {
   Package s;
   Spans span{s, {}};

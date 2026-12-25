@@ -418,6 +418,35 @@ TEST(LineProgram, ASumOfTablesReadAtOnePlaceIsOneTable) {
   EXPECT_LT(3 * left, reads);  // some thirty reads a sum, of three grids at three places
 }
 
+TEST(LineProgram, ASumOfTablesIsAddedInItsOwnOrder) {
+  // Wherever its tables lie in memory, and however the rest of a scene has its nodes numbered.
+  constexpr int kTables = 12;
+  const auto bits_of = [&](bool turned) {
+    const auto block = std::make_shared<std::vector<SampledTable>>(std::size_t(kTables));
+    std::mt19937 random(5);
+    Builder b;
+    const E t = b.param(0);
+    E places[2];
+    for (const int k : turned ? std::array{1, 0} : std::array{0, 1}) places[k] = k ? 0.5 * t + 0.3 : 0.9 * t;
+    E sum = b.constant(0.1);
+    for (int k = 0; k < kTables; ++k) {
+      SampledTable& table = (*block)[std::size_t(turned ? kTables - 1 - k : k)];
+      table = {-2, 3, 1, {}};
+      for (int i = 0; i < 40; ++i) table.values.push_back(std::uniform_real_distribution<double>(-1, 1)(random));
+      sum = sum + b.sampled({block, &table}, std::uint32_t(k), places[k % 3 == 0]) * b.constant(0.1 * (k + 1));
+    }
+    const std::uint32_t out[1] = {sum.id};
+    const Program p = compiled(b.graph, out);
+    auto line = LineProgram::make(p, 0, {}, -2, 3);
+    EXPECT_EQ(line->table_reads(), 2u);
+    std::vector<double> at, bits(400);
+    for (int i = 0; i < 200; ++i) at.push_back(-2 + 0.025 * i);
+    line->knots(at, bits.data());
+    return bits;
+  };
+  EXPECT_EQ(bits_of(false), bits_of(true));
+}
+
 TEST(LineProgram, ASumOfTablesThatOverflowsIsLeftAsItIs) {
   std::mt19937 random(22);
   int beyond = 0;
