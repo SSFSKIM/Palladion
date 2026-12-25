@@ -43,7 +43,8 @@ namespace palladion::render::exprnodes { class Package; }
 namespace palladion::render::sky {
 
 /// A key view's product. Inputs: the key view's surfaces (view3d::key_surfaces) and the structure of what stands still.
-///   pixels  words  a pixel's first surface, as engine.surfaces' k, and what arrives there, as view3d::kAroundForm's `rest` (around.slang, KeyPixel)
+///   pixels  words  a pixel's first surface, as engine.surfaces' k, and what arrives there, as view3d::kAroundForm's `rest`
+///                  (around.slang, KeyPixel)
 ///   rest    words  by pixel, where its other surfaces begin; then those, k and all of that, six words each
 ///   cells   words  by 4 x 4 pixels, what a frame needs of them where the light changes evenly (around.slang, KeyPatch)
 inline constexpr char kKeyLight[] = "engine.key_light";

@@ -11,8 +11,11 @@
 //   what moves (Ask::Moved) a node of its own, over every second of a key view's pixels each way, of a view's surfaces. csNear: tiles where a
 //                           moving thing shows or can cover much of a surface's half sphere. There a still surface asks
 //                           what is taken from it, a moving one for all of its light
-//   a frame (Ask::Fresh)    csKnots, csKnotsLeft, csApart, csMissing, csLeft: what the key views before and after it hold, less what is taken; what moves, from the
-//                           node before; and the tiles where a surface finds nothing, which then asks for itself
+//   a frame (Ask::Fresh)    what the key views before and after it hold, less what is taken; what moves, from the node before;
+//                           and the tiles where a surface finds nothing, which then asks for itself. csKnots: a surface in
+//                           every fourth pixel each way. csApart: which pixels are not between four of their own, and which
+//                           of those csMissing is to look for. Both take light from the key views' cells, and what the
+//                           cells don't tell is left to csKnotsLeft and csLeft, which look at their pixels
 //
 // after each of which come csAsk, csEdges, csAlone, csOwn, csAcross, csDown and csSettle.
 //
@@ -118,8 +121,9 @@ struct KeyPixel {
     uint2 light;  // kAroundForm's halves
     uint2 open;   // packOpens
 };
-// And once more by those cells, which is less still to touch. A cell tells of up to two things in it, each near enough flat there and with a light
-// that changes evenly: where it lies, its light in the cell's middle, and what a pixel to the right and one down add.
+// And once more by those cells, which is less still to touch. A cell tells of up to two things in it, each near enough flat
+// there and with a light that changes evenly: where it lies, its light in the cell's middle, and what a pixel to the right
+// and one down add.
 struct KeyPatch {
     uint flat;   // its normal in 16 bits, and which of the cell's pixels it is, their rows in order; 0: there is none
     float at;    // its plane, as `along` has it
