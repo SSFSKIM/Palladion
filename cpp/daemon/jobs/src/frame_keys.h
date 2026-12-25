@@ -138,7 +138,8 @@ class PlannedFrames {
   bool whole() const { return known_.load(std::memory_order_acquire) == keys_.size(); }
   // From any thread, two of the same frame too: both say the same.
   void tell(std::size_t frame, const Shown&, std::span<const eval::IncompleteDraw> loose = {});
-  void tell_as_before(std::size_t frame);  // it shows what the frame before does, which was told
+  // It shows what the frame before does, which was told, by this caller or before he looked: another may still be at it.
+  void tell_as_before(std::size_t frame, const Shown& before);
   bool told(std::size_t frame) const { return told_[frame].load() == kKnown; }
   const Shown& shown(std::size_t frame) const { return shown_[frame]; }  // one that was told
   // The curves drawn unresolved, of the frames that are known; to be said before their keys are told.

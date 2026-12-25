@@ -96,12 +96,12 @@ eval::LooseCurves PlannedFrames::loose() const {
   return loose_;
 }
 
-void PlannedFrames::tell_as_before(std::size_t frame) {
+void PlannedFrames::tell_as_before(std::size_t frame, const Shown& before) {
   {
     std::lock_guard l(m_);
     if (!loose_.empty()) loose_.add_as(std::int64_t(frame), std::int64_t(frame) - 1);
   }
-  tell(frame, shown_[frame - 1]);
+  tell(frame, before);
 }
 
 void PlannedFrames::tell(std::size_t frame, const Shown& shown, std::span<const eval::IncompleteDraw> loose) {

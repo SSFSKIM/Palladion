@@ -77,9 +77,12 @@ std::optional<schema::PresetT> builtin_preset(std::string_view name, const Regis
       // device that cannot run it fails to resolve rather than switching to another group.
       for (const std::string& kind : registry.implemented_kinds()) {
         const auto left_out = [&](const schema::ClassPreferenceT& line) { return line.node == kind && line.implementations.empty(); };
-        if (std::ranges::any_of(registry.preferences(), left_out)) {
-          for (const schema::ClassPreferenceT& line : registry.preferences())
-            if (left_out(line)) p.class_preferences.push_back(std::make_unique<schema::ClassPreferenceT>(line));
+        if (std::ranges::any_of(registry.preferences(), left_out)) {  // on one class: on every one, as the rest of this preset
+          for (gpu::DeviceClass c : kClasses) {
+            auto line = std::make_unique<schema::ClassPreferenceT>();
+            line->node = kind, line->device_class = schema_class(c);
+            p.class_preferences.push_back(std::move(line));
+          }
           continue;
         }
         std::vector<std::string> groups;  // in registration order

@@ -224,7 +224,8 @@ TEST_F(Film, AFrameIsNamedByTheFramesItIsMadeFrom) {
   PlanAhead::Part passage;
   for (int k = 0; k < 6; ++k) passage.mixed.push_back(M(30 + k, k, k + 1, 7, fresh, other, 0, W::Over::Picture));
   passage.count = 6;
-  const std::vector<PlanAhead::Part> parts{shot(fresh, 10, 30), passage, shot(other, 6, 33)};
+  // (The first part is described from frame 7 on, 24 at a time, so a thread begins inside the still stretch.)
+  const std::vector<PlanAhead::Part> parts{shot(fresh, 10, 60), passage, shot(other, 6, 33)};
   PlanAhead plan(with(parts));
   all_of(plan);
   EXPECT_FALSE(plan.failed(d));

@@ -231,12 +231,13 @@ bool PlanAhead::describe(const Block& b, std::unique_ptr<Describing>& at, Failur
     plan = plans_[b.package].get();
   }
   f.part = b.part, f.package = b.package;
+  // Of a frame that is only read, no description is kept. (A passage may keep some, three to each side: they go with the plan.)
   const auto& shown = with_.parts[b.part];
   const auto drawn = [&](std::int64_t frame) { return !shown.mixed.empty() || (frame >= shown.first && frame < shown.first + shown.count); };
-  std::optional<ir::Hash> last;  // of the frame before, if this block has it
+  std::optional<Shown> last;  // of the frame before, if this block has it
   for (std::int64_t frame = b.first; frame < b.first + b.count && !stop_; ++frame) {
     if (plan->told(std::size_t(frame))) {
-      last = plan->shown(std::size_t(frame)).key;
+      last = plan->shown(std::size_t(frame));
       continue;
     }
     while (with_.give_way && with_.give_way() && !stop_) std::this_thread::sleep_for(1ms);
@@ -247,7 +248,7 @@ bool PlanAhead::describe(const Block& b, std::unique_ptr<Describing>& at, Failur
       blocks_.push_back(at->worker.blocks());
     }
     if (last && at->scene->holds_between(frame - 1, frame, at->proves)) {
-      plan->tell_as_before(std::size_t(frame));
+      plan->tell_as_before(std::size_t(frame), *last);
       continue;
     }
     const auto description = at->worker.describe(frame, with_.blur, f.said);
@@ -256,14 +257,14 @@ bool PlanAhead::describe(const Block& b, std::unique_ptr<Describing>& at, Failur
       return false;
     }
     const Shown now = shown_by(*at->scene, *description, with_.blur);
-    if (b.keep && now.key != last && drawn(frame)) {
+    if (b.keep && !(last && last->key == now.key) && drawn(frame)) {
       const std::size_t bytes = bytes_of(*description);
       std::lock_guard l(kept_m_);
       if (kept_.try_emplace({b.package, frame}, Kept{description, bytes}).second) kept_bytes_ += bytes;
     }
     // Last: from here on the frame may be settled, and its description asked for.
     plan->tell(std::size_t(frame), now, description->loose);
-    last = now.key;
+    last = now;
   }
   return true;
 }

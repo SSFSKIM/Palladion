@@ -117,6 +117,19 @@ TEST(Resolution, AKindThatIsLeftOutIsDrawnWhereAPresetNamesAGroupForIt) {
   ASSERT_TRUE(on) << e;
   EXPECT_EQ(on->group("t.extra"), "cs");
   EXPECT_NE(on->key, resolve(preset(r), r, kVulkan)->key);
+
+  // On one class alone, "shared", which draws one group on every class, has none on either.
+  Registry one = registry();
+  extra.id = "t.half";
+  ASSERT_TRUE(one.add_kind(extra, &e)) << e;
+  ASSERT_TRUE(one.add_implementation({"t.half", "cs", {kApple, kVulkan}, {}, ""}, &e)) << e;
+  ASSERT_TRUE(one.leave_out("t.half", kApple, &e) && one.prefer("t.half", kVulkan, {"cs"}, &e)) << e;
+  for (const DeviceClass c : {kApple, kVulkan}) {
+    const auto shared = resolve(*builtin_preset("shared", *one.freeze()), one, c, &e);
+    ASSERT_TRUE(shared) << e;
+    EXPECT_TRUE(shared->group("t.half").empty());
+  }
+  EXPECT_EQ(resolve(preset(one), one, kVulkan)->group("t.half"), "cs");
 }
 
 TEST(Resolution, AGroupNoneOfWhoseMembersNeedsHoldFailsByNameAndALaterEntryIsNotTaken) {

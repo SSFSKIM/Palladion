@@ -241,15 +241,18 @@ NodeRef GraphBuilder::graft(const Graph& g, std::uint32_t node, const std::strin
   // walk from the last finds all of it, and one from the first adds it in the order that `g` has it in.
   using At = std::tuple<std::uint32_t, std::int32_t, std::string>;
   std::map<At, NodeRef> read{{{node, frame, place}, {}}};
-  const auto of = [&](const Input& in, std::int32_t reader) {
-    return in.from == Input::From::Node ? At{in.node.index, reader, g.nodes()[in.node.index].place} : At{in.node.index, reader + in.offset, in.place};
+  const auto of = [&](const Input& in, std::uint32_t reader, std::int32_t at) {
+    if (in.from != Input::From::Node) return At{in.node.index, at + in.offset, in.place};
+    // A node that stands for equal ones of several frames has the place that it had in its own.
+    const Node& n = g.nodes()[in.node.index];
+    return At{in.node.index, at, n.frame == g.nodes()[reader].frame ? n.place : std::string()};
   };
   for (auto it = read.end(); it != read.begin();) {
     --it;
     const auto& [i, at, _] = it->first;
     for (const auto& port : g.nodes()[i].inputs)
       for (const Input& in : port)
-        if (producer(in)) read.emplace(of(in, at), NodeRef{});
+        if (producer(in)) read.emplace(of(in, i, at), NodeRef{});
   }
   for (auto& [what, added] : read) {
     const auto& [i, at, where] = what;
@@ -258,7 +261,7 @@ NodeRef GraphBuilder::graft(const Graph& g, std::uint32_t node, const std::strin
     std::vector<std::vector<Input>> inputs = n.inputs;
     for (auto& port : inputs)
       for (Input& in : port)
-        if (producer(in)) in.node = read.at(of(in, at));
+        if (producer(in)) in.node = read.at(of(in, i, at));
     added = add(n.kind->id, i == node && params ? *params : n.params, std::move(inputs), where, at, context);
   }
   return read.rbegin()->second;
