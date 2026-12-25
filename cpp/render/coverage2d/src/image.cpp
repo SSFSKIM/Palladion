@@ -465,8 +465,8 @@ constexpr float kCode = 1.f / 255;
 
 std::array<float, 5> image_spread(const PlacedPicture& p, float px, float py) {
   Seen sum = mean_at(p, px, py, Weigh::Spread);
-  for (float& c : sum) c = c * kCode;
-  sum[3] = (sum[3] * kCode) * .25f, sum[4] = sum[4] * kCode;
+  for (size_t i = 0; i < 4; ++i) sum[i] = sum[i] * kCode;
+  sum[3] = (sum[3] * kCode) * .25f, sum[4] = sum[4] * (kCode * kCode);  // by one number: a compiler makes one of two
   return sum;
 }
 
