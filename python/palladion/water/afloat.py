@@ -31,8 +31,8 @@ class Waves:
     """Waves of one or more sets, each with its own amount and its own seconds: rows of (kx, ky, turns a second, then for each set
     the real and the imaginary part)."""
 
-    def __init__(self, rows: np.ndarray, chop: float, depth: float):
-        self.rows, self.chop, self.depth = rows, chop, depth
+    def __init__(self, rows: np.ndarray, chop: float, depth: float, in_step: bool = False):
+        self.rows, self.chop, self.depth, self.in_step = rows, chop, depth, in_step  # in step somewhere: none may be left out
 
     @classmethod
     def of(cls, tiles: W.Tiles, states: list, chop: float, depth: float, most: int = MOST) -> Waves:
@@ -42,13 +42,14 @@ class Waves:
         return cls(rows[np.argsort(-np.hypot(rows[:, 3::2], rows[:, 4::2]).max(1))[:most]], chop, depth)
 
     @classmethod
-    def of_tile(cls, length: float, turn: float, states: list, chop: float, depth: float, most: int = MOST) -> Waves:
+    def of_tile(cls, length: float, turn: float, states: list, chop: float, depth: float, most: int = MOST, in_step: bool = False) -> Waves:
         """The same of one tile, `length` long and turned by `turn`."""
         cs = np.stack([c.ravel() for c in states])
-        pick = np.argsort(-np.abs(cs).max(0))[:most]
+        strong = np.abs(cs).max(0)
+        pick = np.argsort(-strong)[:min(most, max(int(np.count_nonzero(strong)), 2))]
         _, (kx, ky) = W.lattice(W.N, length, turn)
         kx, ky = kx.ravel()[pick].astype(float), ky.ravel()[pick].astype(float)
-        return cls(np.column_stack([kx, ky, W.frequency(np.hypot(kx, ky), depth), *(v for c in cs[:, pick].astype(complex) for v in (c.real, c.imag))]), chop, depth)
+        return cls(np.column_stack([kx, ky, W.frequency(np.hypot(kx, ky), depth), *(v for c in cs[:, pick].astype(complex) for v in (c.real, c.imag))]), chop, depth, in_step)
 
     def carried(self, body: Body) -> Waves:
         """The waves as a body follows them: it lies across the short ones, which then lift one end and sink the other, and a
@@ -64,6 +65,8 @@ class Waves:
             rows[:, j], rows[:, j + 1] = v.real, v.imag
         strong = np.hypot(rows[:, 3::2], rows[:, 4::2]).max(1) ** 2
         rows = rows[order := np.argsort(-strong)]
+        if self.in_step:
+            return Waves(rows[strong[order] > 0], self.chop, self.depth, True)
         held = np.cumsum(strong[order])
         return Waves(rows[: max(int(np.searchsorted(held, held[-1] * (1 - LEFT))) + 1, 2)], self.chop, self.depth)
 
@@ -94,7 +97,7 @@ def carried(groups: list, x, y) -> tuple:
     """How the water that has come to (x, y) is moved there, along x, y and up, and its slopes along both. `groups`: Waves, each
     with its sets."""
     def moved(rx, ry, lean: bool = False) -> list:
-        each = [w.summed(rx, ry, sets, lean=lean, most=None if lean else FOLLOWED) for w, sets in groups]
+        each = [w.summed(rx, ry, sets, lean=lean, most=None if lean or w.in_step else FOLLOWED) for w, sets in groups]
         return [sum(v[1:], v[0]) for v in zip(*each)]
 
     rx, ry = x, y

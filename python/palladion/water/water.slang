@@ -133,7 +133,9 @@ struct Before : IDataPasses {
         else if (box.y == 2) l.pair(p.three, o, p.sets, later, k, even, odd);
         else l.pair(p.four, o, p.asked, later, k, even, odd);
         const float q = max(sqrt(dot(k, k)), 1e-6);
-        const float2 a = -even * (p.chop * k.x * k.x / q), b = -even * (p.chop * k.y * k.y / q), c = -even * (p.chop * k.x * k.y / q);
+        // A wave asked for by hand breaks along its crest and not over all its back: it counts for less here.
+        const float chop = box.y == 3 ? 0.6 * p.chop : p.chop;
+        const float2 a = -even * (chop * k.x * k.x / q), b = -even * (chop * k.y * k.y / q), c = -even * (chop * k.x * k.y / q);
         return float4(a + float2(-b.y, b.x), c);
     }
 };

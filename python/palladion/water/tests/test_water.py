@@ -9,6 +9,7 @@ import pytest
 
 import palladion as pl
 from palladion.core import Light
+from palladion.core.lighting import _Start
 from palladion.expr import _evaluate
 from palladion.water import Sea, afloat
 from palladion.water import spectrum as W
@@ -103,3 +104,20 @@ def test_a_scene_is_handed_over_twice_alike():
 def test_what_is_refused(make, says):
     with pytest.raises((ValueError, TypeError), match=says):
         make()
+
+
+def test_what_floats_rides_a_wave_asked_for_to_its_top() -> None:
+    """The waves of one that was asked for are in step at its crest, where the ones left out would all be missing."""
+    tile, way = 24 * 170.0, 1.8
+    c = W.designed(15, 170, way, (0, 0), tile, way)
+    _, (kx, ky) = W.lattice(W.N, tile, way)
+    k = np.maximum(np.hypot(kx, ky), 1e-9)
+    waves = afloat.Waves.of_tile(tile, way, [c], 1.0, 1e5, in_step=True).carried(afloat.Body())
+    for y in (-40.0, -15.0, 0.0, 20.0):
+        got = [float(_Start().at_start(v)) for v in afloat.carried([(waves, [(1.0, 0.0)])], 0.0, y)][:3]
+        rest = np.array([0.0, y])
+        for _ in range(80):  # the water that has come there
+            v = c * np.exp(1j * (kx * rest[0] + ky * rest[1]))
+            at = np.array([-(v.imag * kx / k).sum(), -(v.imag * ky / k).sum(), v.real.sum()])
+            rest = .5 * rest + .5 * (np.array([0.0, y]) - at[:2])
+        assert got == pytest.approx(at, abs=.12)

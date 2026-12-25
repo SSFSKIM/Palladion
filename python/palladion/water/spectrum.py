@@ -159,7 +159,11 @@ def designed(height: float, length: float, way: float, at, tile: float, turn: fl
     q = np.sqrt(k / k0)
     s = np.where(k < 1e-6, 0.0, q**-5 * np.exp(-1.25 * q**-4) * 3.3 ** np.exp(-((q - 1) ** 2) / (2 * np.where(q < 1, .07, .09) ** 2)) * q**-1 / k)
     s = s * _spread(np.arctan2(wy, wx) - way, 18.0) * np.exp(-((k / (7 * k0)) ** 2))
+    s[s < np.partition(s, -DESIGNED, axis=None)[-DESIGNED]] = 0  # few enough that what floats follows them all, since they add up in step
     return (height / 1.41 * s / s.sum() * np.exp(-1j * (wx * at[0] + wy * at[1]))).astype(np.complex64)
+
+
+DESIGNED = 900  # waves
 
 
 # ---- Tiles ---------------------------------------------------------------------------------------------------------------
@@ -240,15 +244,16 @@ def slope_all(c: np.ndarray, length: float) -> float:
     return float((np.abs(c) ** 2 / 2 * (kx**2 + ky**2)).sum())
 
 
-def largest(c: np.ndarray, length: float, chop: float) -> tuple[np.ndarray, np.ndarray]:
+def largest(c: np.ndarray, length: float, chop: float, in_step: bool = False) -> tuple[np.ndarray, np.ndarray]:
     """What the numbers of a tile's two fields stay within, (moved along x, y, up, squeezed xy) and (slope along x, y, squeezed
-    xx, yy): six times their usual size, which one in ten million places passes."""
+    xx, yy): six times their usual size, which one in ten million places passes; or of waves that
+    are `in_step` somewhere, all of them together."""
     (kx, ky), _ = lattice(len(c), length)
     k = np.maximum(np.hypot(kx, ky), 1e-9)
     e = np.abs(c) ** 2 / 2
 
     def most(m) -> float:
-        return 6 * math.sqrt(float((e * m**2).sum())) + 1e-6
+        return (float((np.abs(c) * np.abs(m)).sum()) if in_step else 6 * math.sqrt(float((e * m**2).sum()))) + 1e-6
 
     return (np.array([most(chop * kx / k), most(chop * ky / k), most(1.0), most(chop * kx * ky / k)]),
             np.array([most(kx), most(ky), most(chop * kx * kx / k), most(chop * ky * ky / k)]))

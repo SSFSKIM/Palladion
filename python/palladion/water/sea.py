@@ -267,7 +267,7 @@ class Sea(SurfaceHandle):
         for x, y, body, got in story.floats:
             groups = [(story.once(("strongest", len(states), body), lambda: afloat.Waves.of(tiles, seas, chop, depth).carried(body)), now[0])]
             if asked:
-                groups.append((story.once(("asked for", len(story.asked), body), lambda: afloat.Waves.of_tile(*asked, chop, depth).carried(body)), now[1]))
+                groups.append((story.once(("asked for", len(story.asked), body), lambda: afloat.Waves.of_tile(*asked, chop, depth, in_step=True).carried(body)), now[1]))
             more = (0.0, 0.0, 0.0) if self._shape_by is None else self._shaped(x, y)
             vx, vy = self._current
             for v, of in zip(got, afloat.carried(groups, x - vx * X.time() if vx else x, y - vy * X.time() if vy else y)):
@@ -305,7 +305,7 @@ class Sea(SurfaceHandle):
         fields, lost = [], np.zeros((5, 12))
         for i, (length, _, cs, sets) in enumerate(kinds):
             waves, most, gone = story.once(("field", i, len(cs)), lambda: (
-                _field(np.stack(cs)), np.max([W.largest(c, length, chop) for c in cs], axis=0), np.max([W.slope_lost(c, length) for c in cs], axis=0)))
+                _field(np.stack(cs)), np.max([W.largest(c, length, chop, i == 4) for c in cs], axis=0), np.max([W.slope_lost(c, length) for c in cs], axis=0)))
             lost[i, :10] = gone
             fields.append([ShaderField(SHADERS, "Waves", x=(0, length, "repeat"), y=(0, length, "repeat"), cells=(W.N, W.N), range=(tuple(-m), tuple(m)),
                                        waves=waves.column("waves"), values=dict(sets=filled(sets), length=length, depth=depth, chop=chop, what=what))
@@ -399,7 +399,7 @@ class Sea(SurfaceHandle):
         w, h = scene.core.frame_size
         half = X.tan(0.5 * node.read("vertical_fov"))
         looks = (camera.azimuth, camera.elevation, half, half * (w / h))
-        if not any(c.prop.pid == N.P.FarClip for c in node._clips) and (not isinstance(node.far, (int, float)) or node.far < 2e5):
+        if not isinstance(node.far, (int, float)) or node.far < 2e5:
             node.far = 2e5
         return [node.read("translation", k) for k in range(3)], looks
 
