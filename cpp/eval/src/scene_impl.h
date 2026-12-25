@@ -688,6 +688,16 @@ struct NodePrep : SourcePrep {
   float angular_size = 0, width = 0, height = 0;
   bool two_sided = false;
   FillSurfaces surfaces;  // a Fill's
+  struct SkyImage {
+    ir::Hash image;
+    bool seen = true;
+    std::vector<std::array<double, 5>> caps;  // a unit direction, half an angle and a level
+    struct Part {
+      std::array<double, 3> to, light;  // the mean of a part's directions, and its radiance times its share of all of them
+    };
+    std::vector<Part> parts;  // the whole picture, its caps down to their levels (sky_parts)
+  };
+  std::shared_ptr<const SkyImage> sky_image;  // an Environment's
   struct {
     S::DensityKind kind = S::DensityKind::Ball;
     bool covers = false;
@@ -1093,11 +1103,15 @@ struct SceneEvaluator::Impl {
   bool pictures = false;
   /// The scene has effects (Composition.effects), which none holds either.
   bool effects = false;
+  /// A light with a picture, or -1: no snapshot holds one.
+  std::int32_t sky_picture = -1;
+  /// Whether the camera sees it, wherever it is visible.
+  bool sees_sky() const { return sky_picture >= 0 && nodes[std::size_t(sky_picture)].sky_image->seen; }
   /// It has a Density, which none holds either.
   bool densities = false;
   /// A surface's material is a shader's, which none holds either.
   bool materials = false;
-  bool has_snapshots() const { return !pictures && !effects && !materials && !rows && !densities; }
+  bool has_snapshots() const { return !pictures && !effects && !materials && !rows && !densities && sky_picture < 0; }
   /// The nodes with entries (package.fbs Node.world), and per entry how it is laid out (LayoutMemo), at entry_at[layer] on.
   /// `in_world`: an entry stands in the world, so the camera is asked for its pose and its lens.
   std::vector<LayerPrep> layers;

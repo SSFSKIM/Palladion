@@ -50,6 +50,11 @@ std::shared_ptr<const StopList> make_stop_list(std::vector<GradientStop> stops, 
   return l;
 }
 
+const Hash& sky_box() {
+  static const Hash name = list_root("palladion.scene.sky_box.v1", 0, {});
+  return name;
+}
+
 std::shared_ptr<const Run3> make_run3(BlockArray<Draw3> draws, BlockArray<Hash> leaves, FrameBlock* block, std::uint64_t serial) {
   Run3 r;
   r.serial = serial;
@@ -66,7 +71,7 @@ std::shared_ptr<const Run3> make_run3(BlockArray<Draw3> draws, BlockArray<Hash> 
   for (const Draw3& d : r.draws) {
     r.opaque += !d.translucent;
     r.steps = std::max(r.steps, std::uint32_t(d.model.size()));
-    const bool scene = d.domain == schema::RadiometricDomain::SceneReferred;
+    const bool scene = d.domain == schema::RadiometricDomain::SceneReferred || shows_sky(d);
     r.casts |= d.casts_shadows, r.lit |= scene, r.display |= !scene, r.coloured |= d.color_by.has_value(), r.shaded |= d.shader != nullptr;
     r.images |= !d.maps.empty() || d.lines || d.vertex_colors || (d.color_by && d.color_by->value > schema::SurfaceValue::Z);
     if (d.copied) r.copied = true, r.steps = std::max({r.steps, std::uint32_t(d.copied->below.size()), d.copied->places->steps});
@@ -192,7 +197,7 @@ std::vector<Section> sections(const FrameDescription& d) {
   return out;
 }
 
-bool lit(const Scene3& s) { return !s.lamps.empty() || !s.sky.dark() || !s.fill.dark(); }
+bool lit(const Scene3& s) { return !s.lamps.empty() || !s.sky.dark() || !s.fill.dark() || s.picture; }
 
 bool rows_move(const Draw3& d) { return d.copied && (d.copied->places->steps > 1 || d.copied->below.size() > 1); }
 
@@ -220,7 +225,7 @@ std::optional<std::size_t> light_steps(const Scene3& s) {
     n = at.size();
     return std::all_of(at.begin(), at.end(), [&](std::uint16_t k) { return k < light.values.size(); });
   };
-  bool whole = add(s.sky) && add(s.fill);
+  bool whole = add(s.sky) && add(s.fill) && (!s.picture || add(s.picture->value));
   for (const Lamp& l : s.lamps) whole = whole && add(l.value);
   return whole ? std::optional(std::max<std::size_t>(n, 1)) : std::nullopt;
 }
@@ -253,6 +258,8 @@ void DescriptionBuilder::light(const Light& l) {
 }
 
 void DescriptionBuilder::sky(Within<SkyValue> s) { scene3_->sky = std::move(s); }
+
+void DescriptionBuilder::sky(SkyPicture p) { scene3_->picture = std::move(p); }
 
 void DescriptionBuilder::environment(const Vec3& e) { scene3_->sky = {{{e, e, e}}, {}}; }
 

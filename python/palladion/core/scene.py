@@ -910,6 +910,11 @@ class _Emitter:
         self.interval_index = {id(iv): i for i, iv in enumerate(scene._intervals)}
         self.cue_index = {id(c): i for i, c in enumerate(scene._cues)}
 
+    @property
+    def sky(self) -> N.Light | None:
+        """The light whose picture stands behind the scene."""
+        return next((n for n in self.nodes if isinstance(n, N.Light) and n.picture is not None and not n.unseen), None)
+
     # -- helpers -------------------------------------------------------------------
     def string(self, s: str) -> int:
         off = self._strings.get(s)
@@ -1262,7 +1267,19 @@ class _Emitter:
                 fb.DensityAddHeight(b, n.height)
             return fb.NodeKind.Density, fb.DensityEnd(b)
         if isinstance(n, N.Light):
-            surfaces = self.s._fill_reads(n)
+            surfaces, picture, caps = self.s._fill_reads(n), None, None
+            if n.picture is not None:
+                picture = self._images.get(id(n.picture))
+                if picture is None:
+                    height, width, channels = n.picture.shape
+                    picture = self._images[id(n.picture)] = self.resource(self._flat_resource(fb.ImageDataStart, [
+                        (fb.ImageDataAddWidth, width), (fb.ImageDataAddHeight, height), (fb.ImageDataAddChannels, channels),
+                        (fb.ImageDataAddHalves, np.ascontiguousarray(n.picture).view(np.uint16).reshape(-1))], fb.ImageDataEnd))
+                if n.caps:
+                    fb.LightStartCapsVector(b, len(n.caps))
+                    for cap in reversed(n.caps):
+                        fb.CreateSkyCap(b, *cap)
+                    caps = b.EndVector()
             fb.LightStart(b)
             fb.LightAddKind(b, n.light_kind)
             # Each only where it is stated: the builder stores defaults, and a wire holds what its scene says.
@@ -1281,6 +1298,12 @@ class _Emitter:
                 fb.LightAddArea(b, surfaces[1])
                 fb.LightAddMiddle(b, fb.CreateVec3(b, *surfaces[2]))
                 fb.LightAddReach(b, surfaces[3])
+            if picture is not None:
+                fb.LightAddPicture(b, fb.CreateResourceRef(b, picture))
+                if n.unseen:
+                    fb.LightAddUnseen(b, True)
+                if caps is not None:
+                    fb.LightAddCaps(b, caps)
             return fb.NodeKind.Light, fb.LightEnd(b)
         if isinstance(n, (N.Form, N.FormLamp, N.FormPaint, N.FormLight, N.Edge, N.EdgePlace)):
             return forms.write(self, n)
@@ -1527,8 +1550,9 @@ class _Emitter:
             stated = stated | {N.Light.power.pid: lighting.power_under(n, aimed)}
         domain = n.domain
         if isinstance(n, N.Density) and n.of_background:
-            stated = n.over(self.s.background)
-            domain = fb.RadiometricDomain.DisplayReferred if domain == fb.RadiometricDomain.Inherit else domain
+            sky = None if domain == fb.RadiometricDomain.DisplayReferred else self.sky
+            stated = n.over(self.s.background, sky)
+            domain = fb.RadiometricDomain.DisplayReferred if domain == fb.RadiometricDomain.Inherit and sky is None else domain
         props = tuple(self.property(pid, stated[pid]) for pid in sorted(stated))
         props_vec = self._shared.get(("props", props))
         if props_vec is None:

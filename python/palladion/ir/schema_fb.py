@@ -6997,6 +6997,40 @@ def CameraEnd(builder):
 
 
 
+# A small bright spot of a sky's picture that a lamp stands for: a direction in the node's own space, and half its angle
+# in radians, above 0 and at most 10 degrees, and the luminance to which what is brighter in it is scaled down.
+class SkyCap(object):
+    __slots__ = ['_tab']
+
+    @classmethod
+    def SizeOf(cls):
+        return 40
+
+    # SkyCap
+    def Init(self, buf, pos):
+        self._tab = flatbuffers.table.Table(buf, pos)
+
+    # SkyCap
+    def Direction(self, obj):
+        obj.Init(self._tab.Bytes, self._tab.Pos + 0)
+        return obj
+
+    # SkyCap
+    def HalfAngle(self): return self._tab.Get(flatbuffers.number_types.Float64Flags, self._tab.Pos + flatbuffers.number_types.UOffsetTFlags.py_type(24))
+    # SkyCap
+    def Level(self): return self._tab.Get(flatbuffers.number_types.Float64Flags, self._tab.Pos + flatbuffers.number_types.UOffsetTFlags.py_type(32))
+
+def CreateSkyCap(builder, direction_x, direction_y, direction_z, halfAngle, level):
+    builder.Prep(8, 40)
+    builder.PrependFloat64(level)
+    builder.PrependFloat64(halfAngle)
+    builder.Prep(8, 24)
+    builder.PrependFloat64(direction_z)
+    builder.PrependFloat64(direction_y)
+    builder.PrependFloat64(direction_x)
+    return builder.Offset()
+
+
 # A field of another kind than the light's holds its default.
 class Light(object):
     __slots__ = ['_tab']
@@ -7113,8 +7147,56 @@ class Light(object):
             return self._tab.Get(flatbuffers.number_types.Float64Flags, o + self._tab.Pos)
         return 0.0
 
+    # Environment: an ImageData of halves, 3 channels, twice as wide as high, which is all directions of the node's own
+    # space, seen from inside and not mirrored: the middle column along +Y, a quarter of the picture further right +X, the
+    # top row +Z. The radiance from a direction is the picture's there times LightColor and Illuminance. Of the node's
+    # transform the turn alone counts. The camera sees it behind everything, in place of the background. Absent: the same
+    # light from every side.
+    # Light
+    def Picture(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(26))
+        if o != 0:
+            x = o + self._tab.Pos
+            obj = ResourceRef()
+            obj.Init(self._tab.Bytes, x)
+            return obj
+        return None
+
+    # Light
+    def Unseen(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(28))
+        if o != 0:
+            return bool(self._tab.Get(flatbuffers.number_types.BoolFlags, o + self._tab.Pos))
+        return False
+
+    # Environment with a picture: at most 8 spots which its light and its mirror image leave to lamps. There each pixel is
+    # scaled, as a colour, to the lesser of its luminance and the cap's `level`. What the camera sees, straight through glass
+    # too, is the picture whole.
+    # Light
+    def Caps(self, j):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(30))
+        if o != 0:
+            x = self._tab.Vector(o)
+            x += flatbuffers.number_types.UOffsetTFlags.py_type(j) * 40
+            obj = SkyCap()
+            obj.Init(self._tab.Bytes, x)
+            return obj
+        return None
+
+    # Light
+    def CapsLength(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(30))
+        if o != 0:
+            return self._tab.VectorLen(o)
+        return 0
+
+    # Light
+    def CapsIsNone(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(30))
+        return o == 0
+
 def LightStart(builder):
-    builder.StartObject(11)
+    builder.StartObject(14)
 
 def LightAddKind(builder, kind):
     builder.PrependUint8Slot(0, kind, 0)
@@ -7148,6 +7230,18 @@ def LightAddMiddle(builder, middle):
 
 def LightAddReach(builder, reach):
     builder.PrependFloat64Slot(10, reach, 0.0)
+
+def LightAddPicture(builder, picture):
+    builder.PrependStructSlot(11, flatbuffers.number_types.UOffsetTFlags.py_type(picture), 0)
+
+def LightAddUnseen(builder, unseen):
+    builder.PrependBoolSlot(12, unseen, 0)
+
+def LightAddCaps(builder, caps):
+    builder.PrependUOffsetTRelativeSlot(13, flatbuffers.number_types.UOffsetTFlags.py_type(caps), 0)
+
+def LightStartCapsVector(builder, numElems):
+    return builder.StartVector(40, numElems, 8)
 
 def LightEnd(builder):
     return builder.EndObject()
@@ -13958,7 +14052,8 @@ def MeshDataEnd(builder):
 # An image, decoded where it was imported: 8 bits of sRGB-encoded red, green and blue and of straight alpha per pixel,
 # rows from the top, without padding. Where a SurfaceMap that is no colour uses it, its bytes are numbers from 0 to 1.
 # Or a picture of numbers, which nothing shows as colours: `channels` (1 to 4) a pixel in the same order, a number n
-# being n / 65535. One of `pixels` and `numbers` is there.
+# being n / 65535. Or linear light, as 16-bit floats, `channels` a pixel in the same order, each finite and not below 0:
+# what a picture of the world around a scene is (package.fbs, Light.picture). One of the three is there.
 class ImageData(object):
     __slots__ = ['_tab']
 
@@ -14056,8 +14151,35 @@ class ImageData(object):
             return self._tab.Get(flatbuffers.number_types.Uint8Flags, o + self._tab.Pos)
         return 0
 
+    # ImageData
+    def Halves(self, j):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(14))
+        if o != 0:
+            a = self._tab.Vector(o)
+            return self._tab.Get(flatbuffers.number_types.Uint16Flags, a + flatbuffers.number_types.UOffsetTFlags.py_type(j * 2))
+        return 0
+
+    # ImageData
+    def HalvesAsNumpy(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(14))
+        if o != 0:
+            return self._tab.GetVectorAsNumpy(flatbuffers.number_types.Uint16Flags, o)
+        return 0
+
+    # ImageData
+    def HalvesLength(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(14))
+        if o != 0:
+            return self._tab.VectorLen(o)
+        return 0
+
+    # ImageData
+    def HalvesIsNone(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(14))
+        return o == 0
+
 def ImageDataStart(builder):
-    builder.StartObject(5)
+    builder.StartObject(6)
 
 def ImageDataAddWidth(builder, width):
     builder.PrependUint32Slot(0, width, 0)
@@ -14079,6 +14201,12 @@ def ImageDataStartNumbersVector(builder, numElems):
 
 def ImageDataAddChannels(builder, channels):
     builder.PrependUint8Slot(4, channels, 0)
+
+def ImageDataAddHalves(builder, halves):
+    builder.PrependUOffsetTRelativeSlot(5, flatbuffers.number_types.UOffsetTFlags.py_type(halves), 0)
+
+def ImageDataStartHalvesVector(builder, numElems):
+    return builder.StartVector(2, numElems, 2)
 
 def ImageDataEnd(builder):
     return builder.EndObject()

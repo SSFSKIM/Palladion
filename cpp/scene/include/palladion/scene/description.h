@@ -466,6 +466,13 @@ struct Draw3 {
   bool glass = false;          // of a translucent one: it is never opaque in the whole scene, not only fading now
   std::uint32_t entity = 0;
 };
+/// The mesh on which the camera sees a sky's picture (Scene3::picture): a box of side 2 that is seen from inside, which no
+/// package holds and every renderer has by this name. Its one draw is as large as the camera sees far and stands wherever
+/// that does, turned as the sky is, so that it moves over the picture as any other thing. Its image is the sky's, read by
+/// the direction from the box's middle, and its emission what the picture's values are multiplied by. DisplayReferred, as
+/// no lamp shines on it and no ray meets it, and still radiance, as the look and the lens take it.
+const Hash& sky_box();
+inline bool shows_sky(const Draw3& d) { return d.kind == Draw3::Kind::Mesh && d.mesh == sky_box(); }
 /// Whether an image cuts holes into it: whether a ray passes is then asked where it meets the surface.
 inline bool has_holes(const Draw3& d) { return !d.maps.empty() && d.maps.back().kind == schema::SurfaceMapKind::Cut; }
 
@@ -495,8 +502,8 @@ struct Run3 {
   std::uint32_t steps = 1;   // the most shutter steps a draw of it has values for: 1 where it all holds still
   std::vector<Hash> meshes;  // of its mesh draws, each once, ascending
   bool casts = false;        // whether a draw throws a shadow,
-  bool lit = false;          // is scene-referred,
-  bool display = false;      // is display-referred,
+  bool lit = false;          // is radiance: scene-referred, or a sky's picture (shows_sky),
+  bool display = false;      // is not,
   bool formula = false;      // is a kernel surface,
   bool coloured = false;     // has a colour by value,
   bool images = false;       // or images on it, lines, or a colour by numbers or colours of its own,
@@ -575,6 +582,7 @@ struct View {
 
 using ir::LampValue;
 using ir::FillValue;
+using ir::PictureValue;
 using ir::SkyValue;
 using ir::Within;
 
@@ -593,6 +601,20 @@ struct Light {
   float illuminance = 0;
 };
 
+/// A sky that is a picture (package.fbs Light.picture): it lights, is mirrored and stands behind everything. No FrameSnapshot
+/// holds one.
+struct SkyPicture {
+  Hash image;
+  bool seen = true;  // by the camera; the view's background shows otherwise
+  struct Cap {
+    Vec3 direction{};  // unit, in the picture's own space
+    float half_angle = 0, level = 0;
+    bool operator==(const Cap&) const = default;
+  };
+  std::vector<Cap> caps;
+  Within<PictureValue> value;
+};
+
 /// The 3D section (Tier1Section).
 ///
 /// A draw's number is its place over all the runs in order, and the cards' follow the draws'. A draw that
@@ -603,6 +625,7 @@ struct Scene3 {
   std::vector<Lamp> lamps;
   Within<SkyValue> sky;  // dark where there is none, as the fill
   Within<FillValue> fill;
+  std::optional<SkyPicture> picture;  // where one is there at a step
   /// The view-relative world's origin in the world: the camera's place at the first shutter step. The view, the
   /// lamps and the cards are in that world as they are; a draw is seen from here (seen_from). Zero in a
   /// frame without a draw.
@@ -892,6 +915,7 @@ class DescriptionBuilder {
   void lamp(Lamp l);
   void light(const Light& l);
   void sky(Within<SkyValue> s);
+  void sky(SkyPicture p);
   /// A sky that holds still and is `e` on all sides.
   void environment(const Vec3& e);
   void fill(Within<FillValue> f);

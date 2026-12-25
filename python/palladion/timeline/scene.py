@@ -87,7 +87,7 @@ class Scene:
 
     def __init__(self, fps=60, *, background=None, frame_height: float | None = None, aspect=None,
                  key: str | None = None, plane_lines: str = "lattice", default_lights: bool = True,
-                 look: str | None = None, fill_light: float | None = None, camera=None, **gone):
+                 look: str | None = None, fill_light: float | None = None, camera=None, sky=None, **gone):
         """`background`, `frame_height` and `aspect` not given are the current theme's
         (in the default theme BLACK, 8.0 and 16:9). The frame is the theme's, which
         placement reads (`to_edge`, ...): a frame given here must be the theme's, and
@@ -99,7 +99,9 @@ class Scene:
         `default_lights=False`, leaves the light to you. `look` is how the light of its
         3D content becomes colour: "film" (contrast), "vivid" (surface colours nearly as written) or
         "soft"; not given, its film's, else "film". `fill_light=0` leaves out the faint light from all
-        round that is part of that set (a scene with a lamp of its own gets none yet). `camera` is a `Camera` to see it by; without one it has its own."""
+        round that is part of that set (a scene with a lamp of its own gets none yet). `camera` is a `Camera` to see it by; without one it has its own.
+        `sky` is what lights the scene from all round and stands behind it, a `SkyPicture`, the name of its file, or a colour:
+        `scene.sky`, there throughout and no part of `scene.mobjects`."""
         idioms.refuse_arguments("Scene", gone)
         if plane_lines not in _PLANE_LINES:
             raise ValueError(f"Scene(plane_lines={plane_lines!r}): plane_lines is one of "
@@ -137,6 +139,11 @@ class Scene:
             if not isinstance(camera, Camera):
                 raise TypeError(f"Scene(camera={camera!r}): a Camera, as Camera(look_at=..., azimuth=...)")
             self._camera_handle = camera._give(self)
+        self.sky = None
+        if sky is not None:
+            from palladion.three_d.sky import sky_of
+
+            self.sky = sky_of(sky)
         self._pixel_aspect = theme_aspect  # the frame's pixel aspect, reduced: a generated asset's default
         self._timeline: Item | None = None
         self.narrations: list = _ScoreList()
@@ -1086,6 +1093,11 @@ class Scene:
             camera._begin(layers)
         if camera is not None and camera._posed and not any(m is camera for m in self._handles):
             self._handles.append(camera)  # there from the first frame, as the scene's own camera is
+        if (sky := self.__dict__.get("sky")) is not None:
+            from palladion.three_d.sky import Sky
+
+            if isinstance(sky, Sky) and not any(m is sky for m in self._handles):  # else it is an author's own `self.sky`
+                self._handles.insert(0, sky)
         with settling():
             if "palladion.tex.external" in sys.modules:
                 from palladion.tex.external import prepare

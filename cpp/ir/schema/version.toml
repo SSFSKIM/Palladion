@@ -56,5 +56,6 @@
 # 61: light on a painted surface: FormPaint.base, shade_sheen and Shade, FormLight.on_base, strength, power and sheen.
 #     A field's grain goes past its image's edges as that says of its sides, and has no alpha.
 # 62: what a film claims, and on what grounds: Composition.claims (Claim, ClaimSource, ClaimSubject, Grounds).
-version = 62
-fingerprint = "c66d60ed9002bfb9b91a4be25902ef75a170e3a0ae5865b5b4ad324cc5eca452"
+# 63: a picture as the sky: Light.picture, unseen and caps, and pictures of linear light in 16-bit floats (ImageData.halves).
+version = 63
+fingerprint = "7e5d9832b17a03d7cfc9550a7451748baf1f21dbc487292a0cbe61e1a9652c65"

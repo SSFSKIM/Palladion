@@ -28,6 +28,7 @@
 #include "node_marks.h"
 #include "polyline.h"
 #include "formulas.h"
+#include "frame_light.h"
 #include "scene_impl.h"
 #include "time_changes.h"
 
@@ -752,13 +753,13 @@ bool Preparer::run() {
             [&](std::uint32_t m) { e_.nodes[m].in_framed_box = true; });
     }
 
-  bool three_d = false;
+  bool three_d = e_.sees_sky();
   for (std::uint32_t i = 0; i < count; ++i) {
     const NodePrep& n = e_.nodes[i];
     if (n.kind == S::NodeKind::Surface || n.kind == S::NodeKind::Density || (n.draws_2d() && n.card >= 0)) three_d = true;
   }
   if (three_d && e_.camera < 0)
-    return unsupported("the scene has 3D content (a Surface, a Density or an in-world card) and no Camera; add a Camera node", -1);
+    return unsupported("the scene has 3D content (a Surface, a Density, an in-world card or a sky's picture) and no Camera; add a Camera node", -1);
   if (!e_.unbaked.empty()) {
     // What the realizer reads (frame_snapshot.cpp): the 2D draws, the surfaces and the
     // in-world cards; and only where Tier 1 can hold a draw or a card, the camera it
@@ -982,6 +983,23 @@ bool Preparer::node(std::uint32_t i) {
       p.width = float(l.width()), p.height = float(l.height());
       p.two_sided = l.two_sided();
       if (const S::Vec3* c = l.mean_color(); c && l.automatic()) p.surfaces = {true, {c->x(), c->y(), c->z()}, l.area(), {l.middle()->x(), l.middle()->y(), l.middle()->z()}, l.reach()};
+      if (l.picture()) {
+        auto made = std::make_shared<NodePrep::SkyImage>();
+        const auto* data = resource<S::ImageData>(l.picture(), "picture", i, &made->image);
+        const std::string why = data ? sky_picture_problem(e_.container->resource(l.picture()->index())) : std::string();
+        if (!why.empty()) invalid(node_name(i) + ": its picture " + why, std::int32_t(i));
+        if (!data || !why.empty()) return false;
+        made->seen = !l.unseen();
+        if (l.caps())
+          for (const S::SkyCap* c : *l.caps()) {
+            const S::Vec3& to = c->direction();
+            const double length = std::hypot(to.x(), to.y(), to.z());
+            made->caps.push_back({to.x() / length, to.y() / length, to.z() / length, c->half_angle(), c->level()});
+          }
+        made->parts = sky_parts(*data, made->caps);
+        p.sky_image = std::move(made);
+        e_.sky_picture = std::int32_t(i);
+      }
       return true;
     }
     case S::NodeKind::Density: {
@@ -3534,6 +3552,7 @@ bool SceneEvaluator::bakes_available(std::span<const std::uint32_t> nodes, ir::D
 const FrameGrid& SceneEvaluator::grid() const { return impl_->grid; }
 std::int64_t SceneEvaluator::duration() const { return impl_->duration; }
 bool SceneEvaluator::draws_3d() const {
+  if (impl_->sees_sky()) return true;
   for (std::size_t i = 0; i < impl_->nodes.size(); ++i)
     if (const NodePrep& p = impl_->nodes[i]; p.kind == schema::NodeKind::Surface || p.kind == schema::NodeKind::Density || p.card == std::int32_t(i)) return true;
   return false;
