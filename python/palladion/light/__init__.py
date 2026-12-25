@@ -912,7 +912,7 @@ def _same(n) -> tuple | None:
         more = said(n.components), tuple((q.shape, q.ends, q.flat, id(q.heights), q.size, q.place, q.low, q.high) for q in n.pieces)
     elif isinstance(n, ImagePaint):
         more = id(n.pixels), n.pixelated, n.tinted, n.wrap
-    return n.KIND, tuple(sorted((pid, said(v)) for pid, v in n._props.items())), more, tuple(_same(c) for c in n.children)
+    return n.KIND, tuple(sorted((name, said(v)) for name, v in n.stated_properties().items())), more, tuple(_same(c) for c in n.children)
 
 
 def _painted(root) -> dict:
