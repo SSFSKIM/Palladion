@@ -65,3 +65,9 @@ inline constexpr U kDisplay = 1u << 16, kSharp = 1u << 17, kOne = 1u << 18;
 void record_resolve(graph::RecordContext&, gpu::PassEncoder&, std::span<gpu::Pipeline* const>, U view, U width, U height, std::uint64_t layer, U sample_words = 0);
 
 }  // namespace palladion::render::view3d::glass_step
+
+namespace palladion::render::view3d {
+/// engine.shutter.glass.materials' implementation (shutter_glass.cpp), for a registry of a package with a surface's shader; its kind
+/// comes with engine.shutter.glass.
+void register_shutter_material_glass(graph::Registry&);
+}  // namespace palladion::render::view3d
