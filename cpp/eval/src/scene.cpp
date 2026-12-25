@@ -776,7 +776,7 @@ bool Preparer::run() {
   bool three_d = e_.sees_sky();
   for (std::uint32_t i = 0; i < count; ++i) {
     const NodePrep& n = e_.nodes[i];
-    if (!n.apart && (n.kind == S::NodeKind::Surface || n.kind == S::NodeKind::Density || (n.draws_2d() && n.card >= 0))) three_d = true;
+    if (!n.beside && (n.kind == S::NodeKind::Surface || n.kind == S::NodeKind::Density || (n.draws_2d() && n.card >= 0))) three_d = true;
   }
   if (three_d && e_.camera < 0)
     return unsupported("the scene has 3D content (a Surface, a Density, an in-world card or a sky's picture) and no Camera; add a Camera node", -1);
@@ -1005,7 +1005,7 @@ bool Preparer::node(std::uint32_t i) {
   if (p.embedding == S::Embedding::PlanarInWorld)
     p.card = n.embedding() == S::Embedding::Inherit && parent ? parent->card : std::int32_t(i);
   p.in_view = parent && (std::uint32_t(p.parent) == e_.view_group || parent->in_view);
-  p.apart = (parent && parent->apart) || (p.kind == S::NodeKind::Group && n.kind_as_Group()->space());
+  p.beside = (parent && parent->beside) || (p.kind == S::NodeKind::Group && n.kind_as_Group()->space());
 
   switch (p.kind) {
     case S::NodeKind::Group:
@@ -1083,7 +1083,7 @@ bool Preparer::node(std::uint32_t i) {
           }
         made->parts = sky_parts(*data, made->caps);
         p.sky_image = std::move(made);
-        if (!p.apart) e_.sky_picture = std::int32_t(i);
+        if (!p.beside) e_.sky_picture = std::int32_t(i);
       }
       return true;
     }
@@ -3743,7 +3743,7 @@ std::int64_t SceneEvaluator::duration() const { return impl_->duration; }
 bool SceneEvaluator::draws_3d() const {
   if (impl_->sees_sky()) return true;
   for (std::size_t i = 0; i < impl_->nodes.size(); ++i)
-    if (const NodePrep& p = impl_->nodes[i]; !p.apart && (p.kind == schema::NodeKind::Surface || p.kind == schema::NodeKind::Density || p.card == std::int32_t(i))) return true;
+    if (const NodePrep& p = impl_->nodes[i]; !p.beside && (p.kind == schema::NodeKind::Surface || p.kind == schema::NodeKind::Density || p.card == std::int32_t(i))) return true;
   return false;
 }
 std::int32_t SceneEvaluator::colored_by_vertices() const {
