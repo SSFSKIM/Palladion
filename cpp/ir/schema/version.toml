@@ -74,4 +74,4 @@
 #     light through (no new fields).
 # 72 (likewise): a surface that shuts a space in, which a camera inside sees from within: Surface.closed, closed_box.
 version = 72
-fingerprint = "fabd99af976a82efabf0e7d36055427580fac922be0a3253df35eeccd6f4673f"
+fingerprint = "9c126338a4b2d9a3a0f3092ebd9484209ec72deb52c1073fc180b701b6587917"
