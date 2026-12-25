@@ -23,11 +23,13 @@ struct ClipFile {
     int64_t frames = 0;
     Rate rate;
     std::vector<double> times;  // each frame's, in the file's own clock, seconds
+    bool even = true;           // frame n is at n / rate after the first, near enough to name it so
+    uint8_t turned = 0;         // quarter turns clockwise after which the picture is upright; read() gives it as it lies in the file
     // Bytes of one frame, its rows without padding.
     uint64_t frameBytes() const;
 };
-// Reads the file's index, decoding nothing. Nothing, with the reason, for a file without video, with alpha or in RGB, to be
-// shown turned, with pixels that are not square or as HDR, or whose frames are not evenly spaced (frame n is then not at n / rate, and neither a seek nor a slot could name it).
+// Reads the file's index, decoding nothing. Nothing, with the reason, for a file without video, with alpha or in RGB, or to
+// be shown turned by less than a quarter.
 std::optional<ClipFile> openClip(const std::string& file, std::string* error,
                                  const std::string& ffprobe = pinnedTool("ffprobe"));
 

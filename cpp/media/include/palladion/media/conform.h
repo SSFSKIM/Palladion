@@ -34,7 +34,7 @@ struct ClipColour {
     bool fullRange = false;
     uint8_t chromaLocation = 0;  // chroma_sample_loc_type: 0 left (H.264's when unstated), 1 centre, 2 top left
 };
-// An empty string if toRgb can read it; otherwise which tag it cannot. HDR transfers are not read.
+// An empty string if toRgb can read it; otherwise which tag it cannot.
 std::string validate(const ClipColour&);
 
 // A decoded frame: a luma plane and an interleaved CbCr plane of half its width and height (rounded up). `bits` 8 is
@@ -55,11 +55,14 @@ inline constexpr ColourMatch kNoMatch = {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0};
 // The definition a GPU conversion is tested against: straight, sRGB-encoded R'G'B' in BT.709 primaries, three floats a
 // pixel in rows from the top, clamped to 0 to 1. Chroma is interpolated bilinearly from where its samples sit, clamped at
 // the edges; the matrix and range are the tags'; the encoded values of the SDR video transfers are taken as they are, as
-// players show them; other primaries are converted in linear light; `match` comes last.
+// players show them; other primaries are converted in linear light; `match` comes last. HDR (PQ and HLG) becomes what an
+// SDR screen shows of it: light under half of paper white as it is, paper at 0.79 and a screen's peak of 1,000 cd/m2 at 1
+// (BT.2408's paper, BT.2390's curve by the brightest of the three).
 std::vector<float> toRgb(const ClipPlanes&, const ClipColour&, const ColourMatch& match = kNoMatch);
 
 // The same as a renderer's pictures hold it: four bytes a pixel, the last 255, each the nearest to toRgb's value or, where
-// that lies between two, either.
+// that lies between two, either. Of a deeper file one of the two that toRgb's value lies between, by a pattern that keeps
+// their mean over 8 by 8 pixels, or a sky would show its steps.
 void toRgba(const ClipPlanes&, const ClipColour&, const ColourMatch& match, uint8_t* out);
 
 // The one correction, over a whole clip, that brings `got` (its boundary frames, as toRgb gives them) nearest to `wanted`

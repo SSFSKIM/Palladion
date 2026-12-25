@@ -29,7 +29,7 @@ std::optional<ClipFile> openClip(const std::string& file, std::string* error, co
         return std::nullopt;
     };
     const RunResult r = run(ffprobe, {"-v", "error", "-select_streams", "v:0", "-show_entries",
-                                      "stream=width,height,pix_fmt,avg_frame_rate,sample_aspect_ratio,color_transfer:"
+                                      "stream=width,height,pix_fmt,avg_frame_rate:"
                                       "stream_side_data=rotation:packet=pts_time,flags", "-of",
                                       "compact=nk=0", "file:" + file});
     if (r.status != 0) return refuse("cannot be read: " + r.err);
@@ -54,14 +54,12 @@ std::optional<ClipFile> openClip(const std::string& file, std::string* error, co
             c.width = uint32_t(std::strtoul(f["width"].c_str(), nullptr, 10));
             c.height = uint32_t(std::strtoul(f["height"].c_str(), nullptr, 10));
             format = f["pix_fmt"];
-            const std::string& aspect = f["sample_aspect_ratio"];
-            if (!aspect.empty() && aspect != "1:1" && aspect != "0:1" && aspect != "N/A")
-                return refuse("its pixels are not square (" + aspect + ")");
-            if (const std::string& t = f["color_transfer"]; t == "smpte2084" || t == "arib-std-b67")
-                return refuse("it is HDR (" + t + "), which is not read");
             for (const auto& [name, value] : f)
-                if (name.ends_with("rotation") && std::strtod(value.c_str(), nullptr) != 0)
-                    return refuse("it is to be shown turned by " + value + " degrees");
+                if (name.ends_with("rotation")) {  // counterclockwise
+                    const double quarters = -std::strtod(value.c_str(), nullptr) / 90;
+                    if (quarters != std::round(quarters)) return refuse("it is to be shown turned by " + value + " degrees; whole quarters are read");
+                    c.turned = uint8_t(int(std::fmod(quarters, 4) + 4) % 4);
+                }
             if (std::sscanf(f["avg_frame_rate"].c_str(), "%u/%u", &c.rate.num, &c.rate.den) != 2) c.rate = {0, 0};
         }
     }
@@ -72,12 +70,8 @@ std::optional<ClipFile> openClip(const std::string& file, std::string* error, co
     if (!c.rate.num || !c.rate.den) return refuse("it states no frame rate");
     c.frames = int64_t(times.size());
     std::sort(times.begin(), times.end());
-    for (size_t i = 0; i < times.size(); ++i) {
-        const double want = double(i) * c.rate.den / c.rate.num;
-        if (std::fabs(times[i] - times[0] - want) * c.rate.num > 0.45 * c.rate.den)
-            return refuse("its frames are not evenly spaced: frame " + std::to_string(i) + " is at " +
-                          std::to_string(times[i] - times[0]) + " s, not " + std::to_string(want));
-    }
+    for (size_t i = 0; i < times.size(); ++i)
+        c.even = c.even && std::fabs(times[i] - times[0] - double(i) * c.rate.den / c.rate.num) * c.rate.num <= 0.45 * c.rate.den;
     c.times = std::move(times);
     return c;
 }

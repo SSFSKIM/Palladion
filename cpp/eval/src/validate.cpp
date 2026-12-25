@@ -3490,6 +3490,7 @@ bool check_footage(const schema::ScenePackage& pkg, ir::Diagnostics& diagnostics
           break;
         }
     }
+    if (file->turned() > 3) fail("its picture is turned by " + std::to_string(file->turned()) + " quarters; one is by 0 to 3");
     if (file->width() == 0 || file->height() == 0 || file->width() > 16384 || file->height() > 16384)
       fail("its picture is " + std::to_string(file->width()) + " x " + std::to_string(file->height()) + "; one has 1 to 16384 pixels a side");
   }

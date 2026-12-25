@@ -1782,8 +1782,8 @@ table NarrationClip {
 /// One clip file as it is decoded (C7 D10): what the lock entry's `media` measured, so that a render
 /// node, which has the package and its blobs alone, reads its pixels rightly. The colour is H.273 code
 /// points, resolved before the package: a file without tags has what was measured in their place, so 2
-/// (unspecified) is refused. Its frames are evenly spaced, unrotated, of square pixels; a file that is
-/// not is refused where it is bound.
+/// (unspecified) is refused. A generated clip's frames are evenly spaced, upright and of square pixels; a file that is
+/// not is refused where it is bound. An author's own file (Footage.file) may be `turned` and `uneven`, as a phone's is.
 table ClipFile {
   blob:uint (id: 0);          // an index into ScenePackage.blobs
   frames:long (id: 1);        // > 0
@@ -1796,6 +1796,8 @@ table ClipFile {
   chroma_location:ubyte (id: 8);  // chroma_sample_loc_type
   full_range:bool (id: 9);
   sound:bool (id: 10);        // it has a sound track, which the mix plays from the slot's start
+  turned:ubyte (id: 11);      // quarter turns clockwise, 0 to 3, after which its picture is upright; width and height are the file's
+  uneven:bool (id: 12);       // its frames have times of their own: frame n here is the file's nearest to n / rate after its first, ties to the earlier
 }
 
 /// A generated video's slot on the timeline (C3 AD12 `scene.video`; C6 request kind
