@@ -5,6 +5,7 @@
 #include <bit>
 #include <chrono>
 #include <cmath>
+#include <cstdlib>
 #include <cstring>
 #include <map>
 #include <memory>
@@ -33,6 +34,7 @@ constexpr float kNear = 1.2f;             // metres: the sky pass's reach, withi
 constexpr Mat4 kIdentity{1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1};
 // Codes of 255, root mean square: what more places must bring, and what may lack at a moment by the numbers of others. The rays'
 // own chance is in all that is compared, so it is squares that are taken from each other, and at points that no number was found by.
+const double kHeld = [] { const char* v = std::getenv("HELD"); return v ? std::atof(v) : .003; }();  // how firmly numbers are held
 constexpr double kEnough = 4, kNoStep = 4;
 double beside(double more, double less) { return more > less ? std::sqrt(more * more - less * less) : 0; }
 
@@ -768,11 +770,34 @@ void solve(std::vector<double>& a, std::vector<double>& b, std::size_t n, std::s
 
 using Numbers = std::vector<SentLight::Place>;  // by light, then place
 
-/// The numbers whose blend comes nearest to what seen points got. Where few points tell they are held towards `known`, else
-/// towards four numbers for the whole scene.
+/// About the code of 255 that light of so much shows as, and by how much that rises with the light: so much more in the dark.
+float shown(float light) { return light > 0 ? 255 * std::pow(1 - std::exp(-1.2f * light), 1 / 2.2f) : 0; }
+float rises(float light) {
+  const float x = std::max(light, .002f), gone = std::exp(-1.2f * x);
+  return 255 / 2.2f * 1.2f * gone * std::pow(1 - gone, 1 / 2.2f - 1);
+}
+
+/// The numbers of `places` at another place: what a fit of more places is held towards.
+Numbers carried(const Places& places, const Numbers& numbers, const Places& to, std::size_t lights) {
+  const std::size_t K = places.at.size();
+  Numbers out(lights * to.at.size());
+  std::vector<float> w(K);
+  for (std::size_t j = 0; j < to.at.size(); ++j) {
+    places.weigh(to.at[j], w);
+    for (std::size_t l = 0; l < lights; ++l)
+      for (std::size_t k = 0; k < K; ++k)
+        for (std::size_t c = 0; c < 3; ++c)
+          for (std::size_t x = 0; x < 4; ++x) out[l * to.at.size() + j][c][x] += w[k] * numbers[l * K + k][c][x];
+  }
+  return out;
+}
+
+/// The numbers whose blend comes nearest to what seen points got, each point counting by what a difference there would show of
+/// the light of `much` that `known` says; without that all alike. Where few points tell they are held towards `known`, else towards
+/// four numbers for the whole scene.
 class Fit {
  public:
-  Fit(const Places& places, const Seen& seen, std::size_t lights, unsigned threads, const Numbers* known = nullptr)
+  Fit(const Places& places, const Seen& seen, std::size_t lights, unsigned threads, const std::vector<V3>& much, const Numbers* known = nullptr)
       : K_(places.at.size()), q_(4 * K_), lights_(lights), threads_(threads), towards_(known ? *known : whole(seen, K_, lights)) {
     // The squares, a colour and a part of the points at a time: what is added up does not depend on how many threads do it. Of two
     // parts that are neighbours one has the even points and one the odd.
@@ -781,6 +806,7 @@ class Fit {
       std::vector<float>&a = squares_[job], &b = sums_[job];
       a.assign(q_ * q_, 0), b.assign(q_ * lights_, 0);
       std::vector<float> rest(lights_), row(q_), w(K_);
+      const float eye = c == 0 ? .2126f : c == 1 ? .7152f : .0722f;
       for (std::size_t i = part; i < seen.size(); i += kParts) {
         const float g = lifted(seen.open[i], seen.matte[i][int(c)]);
         const V3 n = seen.n[i];
@@ -789,6 +815,7 @@ class Fit {
           const float v = g * w[k];
           row[4 * k] = v, row[4 * k + 1] = v * n.x, row[4 * k + 2] = v * n.y, row[4 * k + 3] = v * n.z;
         }
+        float is = 0;
         for (std::size_t l = 0; l < lights_; ++l) {
           float said = 0;
           for (std::size_t k = 0; k < K_; ++k) {
@@ -796,6 +823,12 @@ class Fit {
             said += row[4 * k] * four[0] + row[4 * k + 1] * four[1] + row[4 * k + 2] * four[2] + row[4 * k + 3] * four[3];
           }
           rest[l] = seen.sent[i * lights_ + l][int(c)] - said;
+          is += said * much[l][int(c)];
+        }
+        if (known) {
+          const float shade = seen.matte[i][int(c)] * seen.exposure[i], count = eye * shade * rises(shade * std::max(is, 0.f));
+          for (float& v : row) v *= count;
+          for (float& v : rest) v *= count;
         }
         for (std::size_t x = 0; x < q_; ++x) {
           const float v = row[x];
@@ -820,7 +853,7 @@ class Fit {
       }
       double trace = 0;
       for (std::size_t x = 0; x < q_; ++x) trace += a[x * q_ + x];
-      for (std::size_t x = 0; x < q_; ++x) a[x * q_ + x] += .003 * trace / double(q_) + 1e-9;
+      for (std::size_t x = 0; x < q_; ++x) a[x * q_ + x] += kHeld * trace / double(q_) + 1e-9;
       solve(a, b, q_, lights_);
       for (std::size_t l = 0; l < lights_; ++l)
         for (std::size_t k = 0; k < K_; ++k)
@@ -865,7 +898,6 @@ class Fit {
 /// and what `numbers` say.
 double lacks(const Places& places, const Numbers& numbers, const Seen& seen, const std::vector<V3>& much, std::size_t first, std::size_t step) {
   const std::size_t K = places.at.size(), lights = much.size();
-  const auto shown = [](float light) { return light > 0 ? 255 * std::pow(1 - std::exp(-1.2f * light), 1 / 2.2f) : 0; };
   double sum = 0;
   std::size_t many = 0;
   std::vector<float> w(K);
@@ -975,23 +1007,23 @@ std::optional<SentLight> bake_sent_light(const ir::Container& package, ir::Diagn
   if (!all.size()) return out;
   all.thin(options.still);
   Places places;
-  std::optional<Fit> fit;
+  Numbers one;
   double lacked = 0;
   for (std::uint32_t n = 1; n <= options.most_places; n *= 4) {
     Places more = Places::among(all.x, n, threads);
-    Fit of(more, all, lights, threads);
+    const Numbers held = n > 1 ? carried(places, one, more, lights) : Numbers{};
+    const Fit of(more, all, lights, threads, much, n > 1 ? &held : nullptr);
     const double now = lacks(more, of.numbers(false), all, much, 1, 2);
     times.lacked.push_back(now);
-    if (n == 1 || beside(lacked, now) > kEnough) places = std::move(more), fit.emplace(std::move(of)), lacked = now;
+    if (n == 1 || beside(lacked, now) > kEnough) places = std::move(more), one = of.numbers(), lacked = now;
   }
-  const Numbers one = fit->numbers();
   took(times.fitted);
 
   std::vector<Moment> kept;
   const auto of_its_own = [&](Moment& m) {
     m.numbers = m.half = one;
     if (!m.seen.size()) return;
-    const Fit own(places, m.seen, lights, threads, &one);
+    const Fit own(places, m.seen, lights, threads, much, &one);
     m.numbers = own.numbers(), m.half = own.numbers(false);
   };
   const auto way = [&](const Moment& a, const Moment& b, std::int64_t frame) {
