@@ -136,7 +136,10 @@ void upload(const CpuContext& c) {
 
 void record(RecordContext& c) {
   if (c.template_index == Addresses) return id_step::record_addresses(c, c.pipelines[0], true);
-  if (!lens_things() && c.template_index == ClearLeft) return c.list.fill(c.pass, 0, kLeftHead, 0);
+  if (!lens_things() && c.template_index == ClearLeft) {
+    c.list.fill(c.pass, 0, kLeftHead, 0);
+    return;
+  }
   auto* e = c.open();
   if (!e) return;
   const Named by{c, e};
@@ -149,7 +152,8 @@ void record(RecordContext& c) {
   p.size[0] = c.width, p.size[1] = c.height;
   if (lens_things()) {
     e->dispatch(images_step::of_frame(c, !data_of(c.frame).view->view3d.images.empty())[1], &p, sizeof p, (c.width + 7) / 8, (c.height + 7) / 8);
-    return e->end();
+    e->end();
+    return;
   }
   const U pass = c.template_index;
   auto* const run = images_step::of_frame(c, !data_of(c.frame).view->view3d.images.empty())[pass];

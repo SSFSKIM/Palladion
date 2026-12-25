@@ -31,6 +31,9 @@ IdOut vsId(uint vid : SV_VertexID) {
     o.clip = o.pos;
 #endif
     o.faces = thingOf(corner.chunk.draw, corner.chunk.place) << 2 | culledFaces(corner.chunk, place);
+#ifdef VIEW_BEHIND
+    if (gScene.apart.y != 0.0) o.faces |= place.mirrored ? 1u : 2u;  // trial: every thing is closed
+#endif
     return o;
 }
 #if defined(VIEW_BEHIND)

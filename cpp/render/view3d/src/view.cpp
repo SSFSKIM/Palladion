@@ -1962,7 +1962,8 @@ static void draw(RecordContext& c, const raster_step::Pipelines& pipelines, std:
   push.draws = e->address(c.uses[1][0]);
   if (reads) push.opaque_depth = e->handle(c.uses.back()[0]);  // or what is nearest: one place
   if (apart) {
-    const float of[2] = {*apart, 0};
+    static const bool shut = std::getenv("PLD_SHUT") != nullptr;  // trial
+    const float of[2] = {*apart, shut ? 1.f : 0.f};
     std::memcpy(&push.nodes, of, sizeof of);  // raster.slang's `apart`
   }
   if (draw_chunks(c, *e, pipelines, push, f, std::span(chunks.begin(), chunks.size()), which, kStepUses, c.nodes.front()->params[2].u)) e->end();

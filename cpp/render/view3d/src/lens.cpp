@@ -36,12 +36,13 @@ inline constexpr U kClasses = 4;  // of tiles: by how often what is soft there i
 inline constexpr U kSmall = 64;
 struct Numbers {  // Lens
   U size[2], picture[2];
-  U margin, places, records, trial = 0;
+  U margin, pad = 0, records, trial = 0;
   float kr, focus, depth[2];
   float open[2], middle[2], close[2], knobs[2]{};
   float background[4];
   std::array<std::array<float, 4>, kSmall> small;
   std::array<std::array<float, 4>, 16 * kPlaces> where;
+  std::array<std::array<float, 4>, 8 * kPlaces> fewer;
 };
 inline constexpr Address kGo = 48, kOwnBytes = 32 + kOwnPoses * kGo, kCome = 4 + 20 * kFew, kTileBytes = 32, kState = 16;
 inline constexpr Address kLists = kClasses + 1 /* those where something in focus goes far */, kQueueHead = 16 * kLists, kRecord = 64;  // kRecord: of a stored view
@@ -293,17 +294,15 @@ std::array<std::array<float, 4>, 16 * kPlaces> places(U n) {
   return out;
 }
 
-const std::array<std::array<float, 4>, 16 * kPlaces>& where() {
-  static const auto all = [] {
-    float knobs[2] = {};
-    if (const char* s = std::getenv("PLD_KNOBS")) std::sscanf(s, "%f,%f", knobs, knobs + 1);
-    auto out = places(knobs[1] > 0 ? U(knobs[1]) : kPlaces);
-    // And the one of lens_points' that each lies nearest to.
+const std::array<std::array<float, 4>, 16 * kPlaces>& where(U n) {  // for n of them: kPlaces or half as many
+  const auto of = [](U n) {
+    auto out = places(n);
     const auto points = lens_points();
     for (auto& at : out) at[3] = float(std::ranges::min_element(points, {}, [&](const auto& p) { return std::hypot(p[0] - at[0], p[1] - at[1]); }) - points.begin());
     return out;
-  }();
-  return all;
+  };
+  static const auto all = of(kPlaces), half = of(kPlaces / 2);
+  return n == kPlaces ? all : half;
 }
 
 // Small discs over the pixels, and short ways, up to those of lens.slang's kSmallMost and kWayMost: what is as wide there, by the mean of its
@@ -346,10 +345,9 @@ void upload(const CpuContext& c) {
   const auto& steps = f.description->view->steps;
   Numbers n{};
   const U width = f.width() + 2 * data.margin, height = f.height() + 2 * data.margin;
-  n.size[0] = width, n.size[1] = height, n.picture[0] = f.width(), n.picture[1] = f.height(), n.margin = data.margin, n.places = U(kPlaces);
+  n.size[0] = width, n.size[1] = height, n.picture[0] = f.width(), n.picture[1] = f.height(), n.margin = data.margin;
   if (const char* trial = std::getenv("PLD_DBG")) n.trial = U(std::atoi(trial));
   if (const char* knobs = std::getenv("PLD_KNOBS")) std::sscanf(knobs, "%f,%f", n.knobs, n.knobs + 1);
-  if (n.knobs[1] > 0) n.places = U(n.knobs[1]);
   n.records = UINT32_MAX;  // of a store that its view has written: an edge names one of its records
   const Discs lens = *discs_of(camera_of(c.frame, 1), f.height());
   n.kr = float(lens.kr), n.focus = float(lens.focus);
@@ -367,7 +365,8 @@ void upload(const CpuContext& c) {
     const double v = c.nodes.front()->params[Background].f[k], a = std::abs(v);
     n.background[k] = float(std::copysign(std::min(a <= .04045 ? a / 12.92 : std::pow((a + .055) / 1.055, 2.4), 65504.), v));
   }
-  n.where = where(), n.small = small();
+  n.where = where(kPlaces), n.small = small();
+  std::ranges::copy_n(where(kPlaces / 2).begin(), n.fewer.size(), n.fewer.begin());
   std::memcpy(c.stream[Values].data(), &n, sizeof n);
   put_motions(data, 0, {width, height}, c.stream[Posed_]);
   const auto chunks = chunk_draws(*data.view);
