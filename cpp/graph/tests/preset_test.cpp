@@ -755,5 +755,23 @@ TEST(Registry, RefusesWhatItCannotHold) {
   EXPECT_FALSE(r.prefer("t.temporal", kVulkan, {}, &e)) << "an empty line";
 }
 
+// The records of such a form are read by the places of the input's, which an input made again lays out anew: a kept product would
+// be read by places that are another's.
+TEST(Registry, RefusesAKeptProductThatLiesAsItsInputsDo) {
+  Registry r = registry();
+  std::string e;
+  Component records;
+  records.name = "records", records.kind = gpu::SlotKind::Bytes, records.record_bytes = 4;
+  ASSERT_TRUE(r.add_form({.id = "t.by_places", .components = {records}, .rounding = "", .lies_as_inputs = true}, &e)) << e;
+  for (const Reuse reuse : {Reuse::Frame, Reuse::Shared}) {
+    NodeKind k = *r.kind("t.blur");
+    k.id = reuse == Reuse::Shared ? "t.kept" : "t.anew", k.reuse = reuse;
+    const std::string id = k.id;
+    ASSERT_TRUE(r.add_kind(std::move(k), &e)) << e;
+    EXPECT_EQ(r.add_implementation({id, id, {kVulkan}, {}, "", {"t.by_places", "", {}}}, &e), reuse == Reuse::Frame) << e;
+  }
+  EXPECT_NE(e.find("t.by_places"), std::string::npos) << e;
+}
+
 }  // namespace
 }  // namespace palladion::graph::test
