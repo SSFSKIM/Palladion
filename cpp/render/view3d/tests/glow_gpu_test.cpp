@@ -128,7 +128,7 @@ Apart apart(const std::vector<double>& a, const std::vector<double>& b) {
 constexpr scene::Vec4 kWhite{1, 1, 1, 1}, kBlack{0, 0, 0, 1};
 
 // Light goes with what it is of: what a finish spreads in a frame that moves is the mean of its moments'.
-void as_its_moments(Drawer& draw, const loop::Finish& f, std::initializer_list<std::pair<const char*, Shot>> shots, U moments = kMoments) {
+void as_its_moments(Drawer& draw, const loop::Finish& f, std::initializer_list<std::pair<const char*, Shot>> shots, U moments = kMoments, double most = .1) {
   for (const auto& [name, shot] : shots) {
     SCOPED_TRACE(name);
     // Where nothing but glow is, so that how well the frame itself is blurred is no matter here, nor what the finish takes
@@ -142,7 +142,7 @@ void as_its_moments(Drawer& draw, const loop::Finish& f, std::initializer_list<s
     std::printf("[glow] %s: %.3f of the glow is elsewhere, its sum %.1f for %.1f; the frame rms %.3f codes and at most %.1f, without it %.3f and %.1f\n", name, off / glow, sum[0], sum[1],
                 by.rms, by.most, blur.rms, blur.most);
     EXPECT_GT(glow, 20);
-    EXPECT_LT(off / glow, .1);
+    EXPECT_LT(off / glow, most);
   }
 }
 
@@ -176,7 +176,7 @@ TEST(GlowGpu, AVeilOfWhatMovesIsTheMeanOfItsMoments) {
   f.glare = .02f;
   as_its_moments(draw, f, {
       {"an arc crosses behind a post and a pane", {{{{-3.4f, .5f, 0}, {.2f, .2f, .1f}, {4, 0, 0}, kBlack, 900}, {{-1, 0, 1}, {.3f, 3, .1f}, {}, kBlack}, {{.6f, .5f, 1}, {.7f, .8f, .05f}, {}, {.02f, .02f, .02f, .1f}}}}},
-  }, 16);
+  }, 16, .15);  // they lie 10 px apart, and a veil is steepest beside its light
   EXPECT_TRUE(tk::noErrors(*dev));
 }
 
