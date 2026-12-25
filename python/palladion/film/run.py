@@ -390,6 +390,8 @@ def _refused(flags: argparse.Namespace) -> str | None:
         return "a film can't be a shot of a film: list its scenes in the film that holds it"
     if flags.strip:
         return "--strip shows frames of one scene: say which, --scene NAME --strip A-B"
+    if flags.measure_exposure is not None:
+        return "--measure-exposure measures a frame of one scene: say which, --scene NAME --at SECONDS --measure-exposure"
     return None
 
 

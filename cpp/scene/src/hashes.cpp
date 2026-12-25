@@ -207,7 +207,7 @@ bool usual_light(const Scene3& s) {
            l.width == 0 && l.height == 0 && !l.two_sided && l.value.steps.empty();
   };
   const SkyValue& sky = s.sky.at(0);
-  return std::all_of(s.lamps.begin(), s.lamps.end(), usual) && s.sky.steps.empty() && s.fill.dark() &&
+  return std::all_of(s.lamps.begin(), s.lamps.end(), usual) && s.sky.steps.empty() && s.fill.dark() && !s.picture &&
          ir::same_light(sky, SkyValue{sky.overhead, sky.overhead, sky.overhead});
 }
 
@@ -234,6 +234,9 @@ Hash scene3_hash(const Scene3& s, Bytes* preimage) {
   for (const Lamp& l : s.lamps) e.f32s(l.value.at(0).direction).f32s(l.value.at(0).color).f32(l.value.at(0).strength);
   e.f32s(s.sky.at(0).overhead);
   e.raw(s.origin.data(), sizeof s.origin).hash(draws).hash(cards);
+  // Which lamps painted surfaces name, where they do.
+  for (std::size_t k = 0; k < s.lamps.size(); ++k)
+    if (s.lamps[k].named) e.u32(std::uint32_t(k)).u32(s.lamps[k].named);
   if (!usual_light(s)) {  // else the bytes from before the rest of it
     const std::size_t steps = light_steps(s).value_or(1);  // whoever takes light from outside asks this first
     e.u64(steps);
@@ -254,6 +257,11 @@ Hash light_step_hash(const Scene3& s, std::size_t step, Bytes* preimage) {
   const SkyValue& sky = s.sky.at(step);
   e.f32s(sky.overhead).f32s(sky.horizon).f32s(sky.ground).f32s(s.fill.at(step).color);
   if (s.fill.at(step).lean != Vec3{}) e.f32s(s.fill.at(step).lean);
+  if (s.picture) {
+    e.raw("picture", 7).hash(s.picture->image).u8(s.picture->seen ? 1 : 0).count(s.picture->caps);
+    for (const SkyPicture::Cap& c : s.picture->caps) e.f32s(c.direction).f32(c.half_angle).f32(c.level);
+    e.f32s(s.picture->value.at(step).color).f32s(s.picture->value.at(step).turn);
+  }
   return e.done();
 }
 
@@ -397,6 +405,10 @@ Hash shader_call_hash(const ShaderCall& c, Bytes* preimage) {
   for (const ShaderCall::Sampler& s : c.samplers) e.present(s.smooth).u8(std::uint8_t(s.u)).u8(std::uint8_t(s.v));
   if (c.point == schema::ShaderPoint::DataTexel) e.u8(std::uint8_t(c.format)).u32(c.width).u32(c.height);
   if (c.point == schema::ShaderPoint::FrameFilter) e.u8(std::uint8_t(c.reach_unit)).f32(c.reach);
+  if (c.point == schema::ShaderPoint::PaintedSurface) {
+    e.count(c.lamps);
+    for (const std::uint32_t l : c.lamps) e.u32(l);
+  }
   return e.done();
 }
 

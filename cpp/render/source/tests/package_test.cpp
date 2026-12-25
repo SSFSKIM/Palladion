@@ -24,10 +24,12 @@
 #include "palladion/render/loop/tally_view.h"
 #include "palladion/render/overlay2d/frame_data.h"
 #include "palladion/render/overlay2d/node.h"
+#include "palladion/render/rows/rows.h"
 #include "palladion/render/shadows/shadows.h"
 #include "palladion/render/source/package.h"
 #include "palladion/render/source/setup.h"
 #include "palladion/render/view3d/glow.h"
+#include "palladion/render/view3d/meter.h"
 #include "palladion/render/view3d/view.h"
 #include "palladion/scene/bridge.h"
 #include "scene_build.h"
@@ -497,8 +499,8 @@ TEST_F(PackageTest, TheLightFromAllRoundIsInTheGraphOfADeviceWithRays) {
     p.base(p.light(0, kind), schema::PropertyId::Illuminance, eval::test::constant({1}));
     const auto [with, nodes] = graph_of(p, gpu::DeviceClass::VulkanCore, true);
     EXPECT_EQ(with, "");
-    for (const char* one : {"engine.sky_light", "engine.key_light", "engine.surfaces.front", "engine.lit3d"}) EXPECT_TRUE(nodes.contains(one)) << one;
-    EXPECT_FALSE(nodes.contains("engine.lamp_shares"));
+    for (const char* one : {"engine.sky_light", "engine.key_light", "engine.surfaces.drawn", "engine.surfaces.front", "engine.lit3d"}) EXPECT_TRUE(nodes.contains(one)) << one;
+    EXPECT_FALSE(nodes.contains("engine.lamp_shares") || nodes.contains("engine.surfaces"));
     for (const auto c : {gpu::DeviceClass::VulkanCore, gpu::DeviceClass::AppleTile}) {
       const auto [without, there] = graph_of(p, c, false);
       EXPECT_EQ(without, "");
@@ -676,6 +678,51 @@ TEST_F(PackageTest, OnlyAWorldsOwnSceneReadsKeptPicturesForIt) {
   EXPECT_EQ(drawn(world, 4, usual).refusal, "");
 }
 
+// The 3D view reads a card from a picture where nothing is asked for: on Vulkan by "coverage2d", with no kept layer of the
+// overlay's. Not where the frame's ids are asked for, nor by a caller that says no.
+TEST_F(PackageTest, ACardIsReadAsAPictureUnlessSomethingElseIsAskedFor) {
+  using eval::test::constant;
+  using P = schema::PropertyId;
+  eval::test::Package p;
+  p.base(p.camera(), P::Translation, constant({0, 0, 10}));
+  p.t().root = p.frames(60);
+  const auto card = p.group(0, schema::Embedding::PlanarInWorld), space = p.group();
+  for (const auto above : {card, space})
+    for (int k = 0; k < 12; ++k) {
+      const auto square = p.path(above, eval::test::unit_square());
+      p.base(square, P::FillOpacity, constant({0.5})), p.base(square, P::StrokeOpacity, constant({0}));
+    }
+  for (const auto moves : {card, space}) p.tween(moves, P::Translation, p.t().root, constant({0, 0, 0}), constant({3, 0, 0}));
+  const auto package = eval::test::build(p);
+  ASSERT_TRUE(package);
+  ir::Diagnostics diag;
+  const std::shared_ptr<const scene::OpenedScene> scene = scene::OpenedScene::open(package->file, diag);
+  ASSERT_TRUE(scene) << eval::test::messages(diag);
+  const auto shared = std::make_shared<SceneWorkers>(scene);
+  for (const auto c : {gpu::DeviceClass::VulkanCore, gpu::DeviceClass::AppleTile}) {
+    auto device = gpu::trace::TraceDevice::running(c);
+    loop::Engine engine(*device, {});
+    Parts parts;
+    parts.overlay = "coverage2d";
+    const auto r = make_registry(c, parts);
+    const auto preset = make_preset("preview", *r, *device);
+    EXPECT_FALSE(keeps_layers(*preset));
+    const auto reads = [&](graph::TodayRoots roots) {
+      PackageSource source(shared, {30}, r, preset, engine.residents(), std::move(roots));
+      const auto made = source.describe(0, 0);
+      EXPECT_EQ(made->refusal, "");
+      return made->graph && std::ranges::any_of(made->graph->nodes(), [](const auto& n) {
+        return n.kind->id == "engine.cards2d" || n.kind->id == "engine.layer2d" || n.kind->id == "engine.parts2d";
+      });
+    };
+    EXPECT_EQ(reads({{graph::OutputKind::Rgba8}, false, false}), c == gpu::DeviceClass::VulkanCore);
+    graph::TodayRoots paths{{graph::OutputKind::Rgba8}, false, false};
+    paths.cards = false;
+    EXPECT_FALSE(reads(paths)) << "nor any of what lies on the screen";
+    EXPECT_FALSE(reads({{graph::OutputKind::Rgba8}, false, true}));
+  }
+}
+
 TEST_F(PackageTest, OnAMacAFrameWithALayerInTheWorldIsRefusedByNameAndTheOthersAreDrawn) {
   auto device = gpu::trace::TraceDevice::running(gpu::DeviceClass::AppleTile);
   loop::Engine engine(*device, {});
@@ -725,6 +772,27 @@ TEST_F(PackageTest, ABrightnessInsideAPictureIsItsDraws) {
     }
 }
 
+// A lit surface that changes its shape is described at every step while it is small. A dense one is at two, and each half of the
+// shutter then shows one shape, to the views and to the rays.
+TEST_F(PackageTest, ADenseLitSurfaceThatChangesIsDescribedAtTwoMoments) {
+  for (const std::uint32_t side : {64u, 400u}) {
+    eval::test::Package p;
+    p.t().root = p.frames(10);
+    p.camera(), p.light(0, schema::LightKind::Directional);
+    const auto u = p.b.param(0), v = p.b.param(1);
+    p.surface(0, u, v, u * v * p.b.time(), side);
+    const auto package = eval::test::build(p);
+    ASSERT_TRUE(package);
+    ir::Diagnostics diag;
+    const std::shared_ptr<const scene::OpenedScene> scene = scene::OpenedScene::open(package->file, diag);
+    ASSERT_TRUE(scene) << eval::test::messages(diag);
+    const auto d = Describer(scene).describe(3, {.shutter = {8, 180}, .size = {320, 180}, .lit = true}, diag);
+    ASSERT_TRUE(d) << eval::test::messages(diag);
+    EXPECT_EQ(scene::scene3_steps(*d), side == 64 ? 8u : 2u) << side;
+    EXPECT_EQ(exprnodes::leaf_steps(d->scene3->draw(0).kernel), side == 64 ? 8u : 2u) << side;
+  }
+}
+
 // A scene that reads its clock could change at any frame, so the scene proves none equal; the caller's keys may.
 TEST_F(PackageTest, TheCallersKeysJoinWhatTheSceneCannotProve) {
   auto device = gpu::trace::TraceDevice::running(cls);
@@ -753,13 +821,19 @@ TEST_F(PackageTest, TheCallersKeysJoinWhatTheSceneCannotProve) {
 }
 
 // A square that moves for five frames in front of one that stays, both filled and stroked.
-std::shared_ptr<const scene::OpenedScene> flat_scene(bool over_a_mesh = false) {
+std::shared_ptr<const scene::OpenedScene> flat_scene(bool over_a_mesh = false, bool by_a_panel = false) {
   using eval::test::constant;
   using schema::PropertyId;
   eval::test::Package p;
   const auto span = p.frames(10);
   p.t().root = span;
   if (over_a_mesh) p.camera(), p.mesh(0);
+  if (by_a_panel) {
+    const auto panel = p.light(0, schema::LightKind::Rectangle);
+    auto& of = *p.pkg->composition->nodes[panel]->kind.AsLight();
+    of.width = of.height = 1;
+    p.base(panel, PropertyId::Power, constant({900}));
+  }
   const auto still = p.path(0, eval::test::unit_square()), moving = p.path(0, eval::test::unit_square());
   p.base(still, PropertyId::StrokeWidth, constant({.1}));
   p.base(moving, PropertyId::StrokeWidth, constant({.2}));
@@ -831,8 +905,9 @@ struct Asked {
   gpu::DeviceClass cls = gpu::DeviceClass::VulkanCore;
   std::string overlay = coverage2d::kGroup;
   std::uint32_t steps = 1;
-  bool ids = false;
+  bool ids = false, picture = true;
   OverlayStores kept = {};
+  bool measured = false;
 };
 std::vector<std::shared_ptr<const loop::Described>> described(std::shared_ptr<const scene::OpenedScene> scene,
                                                               std::vector<std::int64_t> frames, const Asked& o = {}) {
@@ -840,6 +915,7 @@ std::vector<std::shared_ptr<const loop::Described>> described(std::shared_ptr<co
   parts.overlay = o.overlay;
   auto registry = make_registry(o.cls, parts);
   if (scene->may_finish()) registry = add_finish(*registry);
+  if (o.measured) registry = add_meter(*registry);
   auto input = graph::builtin_preset("preview", *registry).value();
   input.settings->shutter_steps = o.steps;
   std::string why;
@@ -849,19 +925,52 @@ std::vector<std::shared_ptr<const loop::Described>> described(std::shared_ptr<co
   const auto engine = std::shared_ptr<loop::Engine>(new loop::Engine(*device, {}), [device](loop::Engine* e) { delete e; });
   auto store = engine->residents();
   const auto count = std::uint32_t(frames.size());
+  graph::TodayRoots roots{.ids = o.ids, .ids_alone = o.ids && !o.picture};
+  roots.measured = o.measured;
+  if (o.picture) roots.outputs = {graph::OutputKind::Rgba8};
   PackageSource source(std::make_shared<SceneWorkers>(scene), std::move(frames), registry,
-                       std::make_shared<const graph::ResolvedPreset>(std::move(*preset)), store,
-                       {{graph::OutputKind::Rgba8}, false, o.ids}, ViewBounds::Whole, Positions::Frames, {}, o.kept);
+                       std::make_shared<const graph::ResolvedPreset>(std::move(*preset)), store, std::move(roots), ViewBounds::Whole,
+                       Positions::Frames, {}, o.kept);
   std::vector<std::shared_ptr<const loop::Described>> out;
   for (std::uint32_t pos = 0; pos < count; ++pos) {
-    // A frame that holds a mesh needs the engine and the device to let go of it, and its graph the registry: each keeps them
-    // for as long.
+    // A frame that holds a mesh needs the engine and the device to let go of it, and its nodes' kinds are the registry's: each
+    // keeps them for as long.
     auto frame = source.describe(0, pos);
     const loop::Described* at = frame.get();
     out.emplace_back(at, [engine, registry, frame = std::move(frame)](const loop::Described*) mutable { frame.reset(); });
     EXPECT_TRUE(out.back()->refusal.empty()) << out.back()->refusal;
   }
   return out;
+}
+
+// A frame that is measured has the meter in its picture's place, over what the composite reads, and nothing of its finish.
+TEST_F(PackageTest, AMeasuredFrameIsTheMetersOfTheViewOrOfThePicture) {
+  using P = schema::PropertyId;
+  for (const bool mesh : {false, true}) {
+    SCOPED_TRACE(mesh);
+    eval::test::Package p;
+    p.t().root = p.frames(4);
+    if (mesh) p.camera(), p.mesh(0);
+    p.base(p.path(0, eval::test::unit_square()), P::StrokeWidth, eval::test::constant({.1}));
+    const auto f = p.picture_finish();
+    p.base(f, P::Exposure, eval::test::constant({2}));
+    p.base(f, P::Halation, eval::test::constant({.1}));
+    const auto package = eval::test::build(p);
+    ASSERT_TRUE(package);
+    ir::Diagnostics diag;
+    const std::shared_ptr<const scene::OpenedScene> scene = scene::OpenedScene::open(package->file, diag);
+    ASSERT_TRUE(scene) << eval::test::messages(diag);
+    const auto frame = described(scene, {1}, {.measured = true})[0];
+    ASSERT_TRUE(frame->graph);
+    std::map<std::string, std::vector<const graph::Node*>> nodes;
+    for (const graph::Node& n : frame->graph->nodes()) nodes[n.kind->id].push_back(&n);
+    ASSERT_EQ(nodes[view3d::kMeter].size(), 1u);
+    EXPECT_EQ(&frame->graph->picture(), nodes[view3d::kMeter][0]);
+    const auto given = [&](std::size_t port) { return nodes[view3d::kMeter][0]->inputs[port].at(0).from != graph::Input::From::Absent; };
+    EXPECT_EQ((std::array{given(0), given(1), given(2), given(3)}), (std::array{mesh, mesh, !mesh, mesh}));
+    EXPECT_EQ(nodes[loop::kFinish].size(), 0u);
+    EXPECT_EQ(nodes[view3d::kGlowLight].size() + nodes[loop::kFinishSource].size(), 0u);
+  }
 }
 
 // A finish in a frame's graph: over the composite, with what is fixed to the frame over it, which the 2D nodes draw as they draw
@@ -1067,6 +1176,46 @@ TEST_F(PackageTest, TheGpuDrawsLightStepsUnlessItHasAViewToDraw) {
   EXPECT_EQ(light(true), coverage2d::LightSteps::Cpu);
 }
 
+// Which entity each pixel is of, with no picture beside it: what the blurred frame's first step has, composited once.
+TEST_F(PackageTest, IdsAloneAreTheFirstStepsOnly) {
+  const auto scene = flat_scene(true);
+  ASSERT_TRUE(scene);
+  const auto nodes = [](const loop::Described& f, const std::string& kind) {
+    std::vector<const graph::Node*> out;
+    for (const graph::Node& n : f.graph->nodes())
+      if (n.kind->id == kind) out.push_back(&n);
+    return out;
+  };
+  const auto both = described(scene, {1}, {.steps = 4, .ids = true})[0], alone = described(scene, {1}, {.steps = 4, .ids = true, .picture = false})[0];
+  ASSERT_EQ(both->contexts[0]->description->overlay.size(), 4u);
+  EXPECT_EQ(nodes(*both, "engine.overlay2d").size(), 4u);
+  const auto overlay = nodes(*alone, "engine.overlay2d");
+  ASSERT_EQ(overlay.size(), 1u);
+  EXPECT_EQ(overlay[0]->params[0], graph::Value::of(alone->contexts[0]->description->overlay[0]->hash));
+  EXPECT_EQ(alone->graph->nodes().size(), 3u) << "the view, the overlay and their composite";
+  ASSERT_EQ(alone->graph->roots().size(), 1u);
+  EXPECT_EQ(alone->graph->roots()[0].kind, graph::RootKind::Ids);
+  // Nor does it need a pass for light, not even for that which no other than the lit view draws.
+  const auto by_a_panel = flat_scene(true, true);
+  ASSERT_TRUE(by_a_panel);
+  const auto lit = described(by_a_panel, {1}, {})[0], dark = described(by_a_panel, {1}, {.ids = true, .picture = false})[0];
+  EXPECT_EQ(lit->contexts[0]->description->scene3->lamps.size(), 1u);
+  EXPECT_EQ(nodes(*lit, "engine.lit3d").size(), 1u);
+  EXPECT_FALSE(scene::lit(*dark->contexts[0]->description->scene3));
+  EXPECT_EQ(dark->contexts[0]->description->scene3->draw_count, lit->contexts[0]->description->scene3->draw_count);
+  EXPECT_EQ(nodes(*dark, "engine.view3d").size(), 1u);
+  EXPECT_EQ(dark->graph->nodes().size(), 3u);
+  // What stands in the world is drawn there with the overlay, and needs no pass of its own.
+  const auto stands = moving_layer(true);
+  ASSERT_TRUE(stands);
+  const auto layer = described(stands, {7}, {.steps = 4, .ids = true, .picture = false})[0];
+  EXPECT_TRUE(layer->contexts[0]->description->world.empty());
+  ir::Diagnostics diag;
+  EXPECT_EQ(layer->contexts[0]->description->overlay[0]->draws.size(), Describer(stands).describe(7, {}, diag)->world.at(0).content->draws.size());
+  EXPECT_EQ(nodes(*layer, "engine.overlay2d").size(), 1u);
+  EXPECT_EQ(layer->graph->nodes().size(), 2u) << "the overlay and its composite";
+}
+
 // What an edit's first picture finds of the render before it: another package's, whose content is the same but for an
 // animation, beside a job that still runs.
 TEST_F(PackageTest, SourcesOfSeveralPackagesShareWhatTheCallerKeeps) {
@@ -1210,6 +1359,53 @@ TEST_F(PackageTest, AnAppleJobKeepsTheFoldOfOneView) {
     ASSERT_TRUE(engine.settle(std::chrono::seconds(30)));
     EXPECT_EQ(folds, std::set<std::string>{fold}) << engine.failureText(1);
   }
+}
+
+// A film's shots have frames of the same numbers, and a frame may be made more than once.
+TEST(InSteps, CountsEachShotsFramesOnceAndNamesTheEarliest) {
+  const auto all = std::make_shared<InSteps>();
+  InSteps area(all, "shot area"), proof(all, "shot proof");
+  proof.add("too many", 8, "scene frame 12");
+  area.add("too many", 8, "scene frame 12");
+  area.add("too many", 8, "scene frame 9");
+  area.add("too many", 8, "scene frame 12");
+  ir::Diagnostics diag;
+  all->tell(diag);
+  all->tell(diag);
+  ASSERT_EQ(diag.items().size(), 1u);
+  EXPECT_EQ(diag.items()[0].message, "shot area, scene frame 9 and 2 more were drawn now as 8 separate pictures over the open shutter: too many");
+}
+
+// A driver may compile a pipeline again while it runs and round a product's sum once where it rounded it twice before
+// (tools/shaders/CMakeLists.txt, NO_CONTRACT). A frame's bytes then hang on how long its process has run. A module may
+// stay out of the rule where the rule costs more than some 3 % of a frame, with that figure here, and then what it
+// draws is compared within a bound.
+TEST(Registry, EveryKernelOfAFrameRoundsEachOperationByItself) {
+  const std::set<std::string> known{};
+  // What a scene brings: a surface's formula, whose kernel is made for it, and tables, which have kernels of their own.
+  eval::test::Package p;
+  p.t().root = p.frames(2);
+  p.camera();
+  p.surface(0, p.b.param(0), p.b.param(1), p.b.param(0) * p.b.param(1));
+  auto package = eval::test::build(p);
+  ASSERT_TRUE(package);
+  ir::Diagnostics diag;
+  const SceneWorkers curved(scene::OpenedScene::open(std::move(package->file), diag));
+  ASSERT_EQ(curved.brought.formulas->structures().size(), 1u);
+  Parts parts;
+  parts.two_views = parts.rays = true;
+  parts.rows = rows::Package::open({});
+  std::set<std::string> fused;
+  for (const char* overlay : {"tier0", coverage2d::kGroup}) {
+    parts.overlay = overlay;
+    parts.cards = parts.layers = parts.overlay != "tier0";
+    const auto registry = add_kernels(*add_world(*make_registry(gpu::DeviceClass::VulkanCore, parts)), curved.brought.formulas);
+    ASSERT_TRUE(registry);
+    for (const auto& i : registry->implementations())
+      for (const auto& m : i->exec.modules)
+        if (m && !m->noContract) fused.insert(m->id.substr(m->id.rfind(':') + 1));
+  }
+  EXPECT_EQ(fused, known);
 }
 
 }  // namespace

@@ -107,6 +107,11 @@ LaidPlane laid_plane(const LaidOut& l, double distance);
 /// Point `at` of the layout on `lamp`, `height` before it, in the space that `own` lays into the layout on `part`: across,
 /// and towards the viewer by the square root of its area's scale. NaN in all where that space has no area.
 Vec3d place_between(const LaidPlane& lamp, const Vec2d& at, double height, const LaidPlane& part, const std::array<double, 6>& own);
+/// A direction of the space that `of` lays into the layout on `lamp`, x and y across and z before it, there: turned, as
+/// long as it was.
+Vec3d direction_between(const LaidPlane& lamp, const std::array<double, 6>& of, const Vec3d& step, const LaidPlane& part, const std::array<double, 6>& own);
+/// What a length of that space is there: the square roots of the two areas' scales.
+double size_between(const LaidPlane& lamp, const std::array<double, 6>& of, const LaidPlane& part, const std::array<double, 6>& own);
 
 /// The diameter on the screen of the disc that the lens makes of a point `z` ahead of the eye, in the frame's units. It
 /// focuses no nearer than `nearest`, the camera's NearClip.
