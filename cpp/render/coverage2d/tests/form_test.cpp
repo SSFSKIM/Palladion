@@ -564,6 +564,17 @@ TEST(Form, TornBordersStayWhereTheyAreInPicturesOfAnySize) {
   for (size_t k = 0; k < fine.size(); ++k) EXPECT_LT(far[k], .55) << fine[k][0] << " by " << fine[k][1];
 }
 
+// Soft borders are read so too: between two strokes on both sides of a crease the mean of their ways leads into it, and drew a line of its light.
+TEST(Form, SoftBordersHaveNoLinesBetweenStrokes) {
+  Resources r;
+  FormUse f;
+  scene::FormLight l;
+  l.stops = list_of({1, 1, 1, 1}, {0, 0, 0, 1}), l.at = .5, l.softness = .3, l.lamp = {80, 60, 120};
+  f.form = scene::make_form(0, {capsule({62, 20, 0, 22}, {62, 100, 0, 22}), capsule({98, 20, 0, 22}, {98, 100, 0, 22})});
+  f.base = {0, 0, 0, 1}, f.lights = {l}, f.stroke_share = .9, Marks::put(f, r, 1), f.strokes_u = f.strokes_v = schema::Spread::Repeat;
+  EXPECT_LT(off_by(f, r, 1, {shoot(lit(f), r.resources())})[0], .3);
+}
+
 // As a shadow goes over the strokes, each darkens once and brightens once.
 TEST(Form, AStrokeFlipsOnce) {
   Resources r;

@@ -177,7 +177,7 @@ C4 form_at(const PlacedForm& form, std::span<const PlacedPicture> pictures, uint
   const float torn = real(FORM_TORN), torn_per = real(FORM_TORN_PER);
   // Back through the net to the output's pixels.
   const float det = turn[0] * turn[3] - turn[1] * turn[2], size = std::fabs(det);
-  // The strokes in the pixel, as numbers of their picture. For what is torn, how far their hairs are apart, and their middles, in
+  // The strokes in the pixel, as numbers of their picture, and for what is torn how far their hairs are apart, and their middles, in
   // pixels and one, where they are read as one. Two of them are told apart, for between their middles may lie another light than at
   // either: then `first` is how much of the pixel the first takes.
   struct Read {
@@ -188,26 +188,21 @@ C4 form_at(const PlacedForm& form, std::span<const PlacedPicture> pictures, uint
   float first = 1;
   if (w[FORM_STROKES]) {
     const PlacedPicture& strokes = pictures[(w[FORM_STROKES] - 1) / (PICTURE_WORDS / 4)];
-    if (torn_per != 0.f) {
-      const auto s = image_spread(strokes, at_rest.x, at_rest.y);
-      const float square = std::max(s[3] - s[2] * s[2], 0.f), spread = std::max(s[4] - (s[0] * s[0] + s[1] * s[1]), 0.f);
-      read[0] = {s[0], s[1], s[2], 3.f * (square * inverse_root(square + 0x1p-60f)), 1};
-      if (size > 0x1p-20f) {
-        const float middles = ((9.f * (real(FORM_WAY_WIDE) * real(FORM_WAY_WIDE))) * spread) * inverse(size);
-        const float over = 1.f + std::max(middles - 1.5f, 0.f);  // a stroke's own way is not even over a pixel: 1.5 is its share
-        read[0].apart = over * inverse_root(over);
-        if (middles > FORM_TWO_APART && real(FORM_FAR) > FORM_TWO_FAR) {
-          const TwoStrokes two = image_two(strokes, at_rest.x, at_rest.y);
-          if (two.share > 1.f - FORM_TWO_MOST && two.share < FORM_TWO_MOST) {
-            many = 2, first = two.share;
-            read[0] = {two.first[0], two.first[1], two.first[2], 0, 1};
-            read[1] = {two.second[0], two.second[1], two.second[2], 0, 1};
-          }
+    const auto s = image_spread(strokes, at_rest.x, at_rest.y);
+    const float square = std::max(s[3] - s[2] * s[2], 0.f), spread = std::max(s[4] - (s[0] * s[0] + s[1] * s[1]), 0.f);
+    read[0] = {s[0], s[1], s[2], 3.f * (square * inverse_root(square + 0x1p-60f)), 1};
+    if (size > 0x1p-20f) {
+      const float middles = ((9.f * (real(FORM_WAY_WIDE) * real(FORM_WAY_WIDE))) * spread) * inverse(size);
+      const float over = 1.f + std::max(middles - 1.5f, 0.f);  // a stroke's own way is not even over a pixel: 1.5 is its share
+      read[0].apart = over * inverse_root(over);
+      if (middles > FORM_TWO_APART && real(FORM_FAR) > FORM_TWO_FAR) {
+        const TwoStrokes two = image_two(strokes, at_rest.x, at_rest.y);
+        if (two.share > 1.f - FORM_TWO_MOST && two.share < FORM_TWO_MOST) {
+          many = 2, first = two.share;
+          read[0] = {two.first[0], two.first[1], two.first[2], 0, 1};
+          read[1] = {two.second[0], two.second[1], two.second[2], 0, 1};
         }
       }
-    } else {
-      const C4 c4 = image_at(strokes, {1, 1, 1, 1}, at_rest.x, at_rest.y);
-      read[0] = {float(c4[0] >> 4) * 0x1p-20f, float(c4[1] >> 4) * 0x1p-20f, float(c4[2] >> 4) * 0x1p-20f, 0, 1};
     }
   }
   // What the own normal gains along the form's axes, less its part along itself.
