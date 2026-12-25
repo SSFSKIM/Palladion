@@ -17,25 +17,21 @@ the exact renderer's pictures of the same frames.
 Means of the frames, and the worst place of any, on the fiftieth as it closed for new work (4b3ac101a7), `hub_gear` on 383ae9ed84 from just before. On trial heads before it, with other lamps, all but the edges stood at 9.02 and then 9.73 in `gearbox`, and at 8.74 and 9.13 in `classroom`.
 In `classroom` seven pixels of ten lie at an edge, so what is wrong on the chairs' tubes counts as edges.
 
-**In motion the same faults are seen sooner, and one scene flickered.** Two stretches of 24 frames at 60 a second, with blur as a finished video has it, on a trial head from before the fiftieth (dfcfb2201), whose metal was further off:
+**In motion the same faults are seen sooner.** The same tree, eight frames at 60 a second with blur as a finished video has it:
 
-| Frames 300 to 323 | Whole picture | Worst place | the same frames paused | What flickers or crawls, by itself | a perfect picture of 8 bits |
+| Frames 300 to 307 | Whole picture | Worst place | the same frames paused | What flickers or crawls, by itself | a perfect picture of 8 bits |
 |---|---:|---:|---:|---:|---:|
-| `gearbox` | 8.75 | **7.33** | 9.20, 8.31 | 9.56, 8.87 | 9.96 |
-| `classroom` | 7.54 | **5.18** | 8.39, 6.82 | 8.05, 5.23 | 9.99 |
+| `gearbox` | 9.27 | **8.71** | 9.54, 9.19 | 9.60, 8.81 | 9.97 |
+| `classroom` | 7.62 | **5.50** | 8.52, 7.19 | 8.46, 7.14 | 9.99 |
 
-- **Matte surfaces are clean in both:** floor, walls, board and painted housing neither flicker nor crawl, and no place's brightness steps.
-- **`classroom` flickers at thin bright edges in the dark.** A slit of light by the window stands at 54 to 57 codes in the first eight exact frames, and jumps between 0 and 105 in the engine's: a line thinner than a pixel, seen by
-  four places in it. Exact areas at edges of visible contrast are [decided on](../../docs/doperpowers/specs/2026-12-24-c12-3d-picture-design.md).
-- **The dotted edge of a patch of sun** on the front chair's back changes in every frame. It is the soft shadow's.
-- **On `gearbox` the wheels' metal turns its error along with them:** bright and dark sectors on the discs.
-- **At 1080p `classroom` is no nearer.** 480 by 270 pixels of its frame 300 drawn at 1920 by 1080, paused, stand at 7.96 against the exact ones, their worst place, the legs of the chairs, at 5.46. The dark
-  wall behind them is at 9.2 to 9.6: soft upright stripes, about a code strong, where the sky's light is found for blocks.
-- **A steady error scores lower in motion than paused,** 7.33 against 8.31 on `gearbox`: one looks at it longer. So the table of paused frames is too friendly where it is bad.
+- **Moving adds no error of its own:** in codes both are as far off as the paused frames (C9 has measured it). But a steady error scores lower in motion than paused, 8.70 against 9.19 on `gearbox`: one looks at it longer.
+  So the table of paused frames is too friendly where it is bad.
+- **What is left is where the paused frames have it:** the chairs' tubes and trays, the wheels behind the glass and the spare gear.
+- **Matte surfaces are clean in both,** all but the edges at 9.79 and 9.82, and no place's brightness steps.
+- **On a trial head before it** (dfcfb2201, other lamps, the light's earlier definition, 24 frames) `gearbox` stood at 7.33 and `classroom` at 5.18, with a flicker of 5.23 at thin bright edges in the dark, where a line narrower than a pixel is seen by four places in it.
+- **At 1080p `classroom` was no nearer there.** 480 by 270 pixels of its frame 300 drawn at 1920 by 1080, paused, stood at 7.96, their worst place, the legs of the chairs, at 5.46.
 
-The first eight frames gave the same figures within 0.3, but for `classroom`'s flicker at its worst place (5.84, and 5.23 over 24). Each stretch has a film to look at: exact and engine above, their difference and its change below. [Record](stretch/moving.json).
-
-**The two stretches are by the light as it was defined until 2026-12-24.** Since then [what shuts the sky out sends half of it on](../../docs/doperpowers/specs/2026-12-24-3d-light-definition.md). The paused frames have the new rule, and the stretches are drawn again by it.
+[Record](stretch/moving.json).
 
 ## The worst places, and who cures them
 
@@ -69,28 +65,30 @@ One neighbour isn't enough for the floor: brass that faces brass, between the te
 ## What the finished file takes away
 
 **In every one of thirteen new authors' shots the finished 1080p video is over the floor somewhere, by itself, and in most of them only because a video keeps colour at half the picture's size.** The pictures that the forty-ninth draws, and the
-same frames out of its finished files, as a player shows them:
+same frames out of its finished files. How much is lost hangs on how the player spreads the half-size colour over the picture again, linearly as most do, or by a curve:
 
-| Twelve frames of | Finished file: whole | **worst place** | Colour at half its size, nothing else: whole | worst place |
-|---|---:|---:|---:|---:|
-| `accumulation` | 9.91 | **9.45** | 9.91 | 9.42 |
-| `fourier` | 9.94 | **9.42** | 9.95 | 9.69 |
-| `vector_spaces` | 9.93 | **9.69** | 9.96 | 9.70 |
-| `ivt` | 9.94 | **9.71** | 9.96 | 9.75 |
-| `orbits` | 9.84 | **8.92** | 9.90 | 9.02 |
-| `kirchhoff` | 9.90 | **9.46** | 9.94 | 9.56 |
-| `forces` | 9.88 | **9.69** | 9.96 | 9.69 |
-| `rotation` | 9.92 | **9.68** | 9.99 | 9.90 |
-| `saddle` | 9.65 | **9.30** | 9.98 | 9.85 |
-| `hub_gear` | 9.90 | **9.69** | 9.95 | 9.77 |
-| `reading_room` | 9.82 | **8.87** | 9.89 | 9.02 |
-| `container_port` | 9.85 | **9.32** | 9.88 | 9.35 |
-| `cats` | 9.81 | **9.30** | 9.96 | 9.36 |
+| Twelve frames of | Colour spread linearly: whole | **worst place** | of that, half-size colour alone | By a curve: whole | worst place | half-size colour alone |
+|---|---:|---:|---:|---:|---:|---:|
+| `accumulation` | 9.91 | **9.17** | 9.40 | 9.91 | 9.45 | 9.43 |
+| `fourier` | 9.87 | **9.33** | 9.58 | 9.94 | 9.40 | 9.71 |
+| `vector_spaces` | 9.92 | **9.61** | 9.64 | 9.93 | 9.68 | 9.70 |
+| `ivt` | 9.88 | **9.41** | 9.51 | 9.94 | 9.70 | 9.81 |
+| `orbits` | 9.79 | **8.82** | 8.92 | 9.84 | 8.92 | 9.05 |
+| `kirchhoff` | 9.83 | **9.01** | 9.21 | 9.90 | 9.46 | 9.56 |
+| `forces` | 9.86 | **9.53** | 9.57 | 9.87 | 9.64 | 9.69 |
+| `rotation` | 9.92 | **9.67** | 9.87 | 9.91 | 9.68 | 9.90 |
+| `saddle` | 9.64 | **9.36** | 9.80 | 9.64 | 9.37 | 9.85 |
+| `hub_gear` | 9.89 | **9.48** | 9.59 | 9.90 | 9.70 | 9.77 |
+| `reading_room` | 9.79 | **8.62** | 9.01 | 9.82 | 8.86 | 9.31 |
+| `container_port` | 9.79 | **9.11** | 9.17 | 9.85 | 9.33 | 9.33 |
+| `cats` | 9.81 | **9.21** | 9.30 | 9.81 | 9.30 | 9.41 |
 
 - **Thin coloured things go pale:** orange letters on dark blue, a line of lights two pixels high. A dark hairline between two blues turns blue. It is what every ordinary video does (4:2:0), and a file that kept the colour whole would play in few places.
-- **The encoder itself adds little,** but for `rotation`, `fourier` and `saddle` (0.2 to 0.6 at the worst place). `saddle` has the largest step, and it is no loss: its ground is made of thousands of facets of one colour each, and the encoder smooths them.
+- **The encoder itself adds little,** 0.04 to 0.25 at the worst place, but for `reading_room` (0.4) and `saddle` (0.4). `saddle`'s is no loss: its ground is made of thousands of facets of one colour each, and the encoder smooths them.
 - **From the fiftieth on the colour is [sharpened before it is halved](https://github.com/SSFSKIM/Palladion/pull/963),** for the player that spreads it again. The same shots are scored once more on it.
 - **At 4K the colour has the size of a 1080p picture.** Whoever watches on a 1080p screen then sees none of this.
+- **Our files say that the colour lies in the middle of its four pixels, and a player that doesn't read that takes it to lie on the left,** as in files that say nothing. Then the worst place of `accumulation` falls from 9.17 to 8.49,
+  of `orbits` from 8.82 to 8.57 and of `kirchhoff` from 9.01 to 8.85.
 
 So the renderer's own error and the file's have to be told apart, and a scene is judged by its drawn pictures. [Record](stretch/files.json).
 
