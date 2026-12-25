@@ -66,7 +66,7 @@ class Widths {
 class DrawnOut {
  public:
   /// Of one lobe, or of every one, where an image gives a roughness or a share of the drawing out from point to point.
-  DrawnOut(double roughness, double anisotropy, int threads) : DrawnOut({roughness}, {anisotropy}, 97, 21, 160, 320, threads) {}
+  DrawnOut(double roughness, double anisotropy, int threads) : DrawnOut({roughness}, {anisotropy}, 97, 49, 96, 192, threads) {}
   explicit DrawnOut(int threads);
   Lobe::Sent sent(double roughness, double anisotropy, const Vec& v, double nv) const;
 

@@ -39,9 +39,9 @@ struct Page {
     return d * 0.5 / (nl * of_v + nv * of_l) * nl;
   }
   template <class F>
-  void around(F&& f) const {  // over the whole sphere above -z's cap that no part here takes light from
+  void around(F&& f) const {  // as far down as a coat that leans takes light
     for (int i = 0; i < rings; ++i) {
-      const double from = std::cos(kPi * 0.6 * i / rings), to = std::cos(kPi * 0.6 * (i + 1) / rings), z = (from + to) / 2, s = std::sqrt(1 - z * z);
+      const double from = std::cos(kPi * 0.75 * i / rings), to = std::cos(kPi * 0.75 * (i + 1) / rings), z = (from + to) / 2, s = std::sqrt(1 - z * z);
       for (int j = 0; j < sectors; ++j) {
         const double p = (j + 0.5) / sectors * 2 * kPi;
         f(Vec{s * std::cos(p), s * std::sin(p), z}, (from - to) * 2 * kPi / sectors);
@@ -196,8 +196,8 @@ TEST(ExactLobes, DrawnOutLobesOfEveryWidth) {
         const double s = std::sqrt(1 - nv * nv);
         const Vec v{s * std::cos(turn), s * std::sin(turn), nv};
         const auto got = Lobe::drawn(r, a, &all).sent(v, nv), want = Lobe::drawn(r, a).integrate(v, nv, 300, 600);
-        EXPECT_NEAR(got.all, want.all, 1e-3) << r << ", " << a << " at " << nv << " turned " << turn;
-        EXPECT_NEAR(got.edge, want.edge, 1e-3) << r << ", " << a << " at " << nv << " turned " << turn;
+        EXPECT_NEAR(got.all, want.all, 8e-4) << r << ", " << a << " at " << nv << " turned " << turn;
+        EXPECT_NEAR(got.edge, want.edge, 8e-4) << r << ", " << a << " at " << nv << " turned " << turn;
       }
 }
 
@@ -210,7 +210,7 @@ TEST(ExactLobes, DirectionsAreAsLikelyAsStated) {
   const auto of = [](const Vec& l) { return 1 + l.x + 0.5 * l.y * l.y + 0.3 * l.x * l.z; };
   const auto test = [&](const auto& direction, const auto& density, bool whole, const std::string& what) {
     double want = 0, all = 0, got = 0;
-    constexpr int n = 1200, many = 1 << 18;
+    constexpr int n = 1200, many = 1 << 21;
     for (int i = 0; i < n; ++i)
       for (int j = 0; j < n; ++j) {
         const double z = whole ? 1 - 2 * (i + 0.5) / n : 1 - (i + 0.5) / n, s = std::sqrt(1 - z * z), p = 2 * kPi * (j + 0.5) / n;
@@ -373,6 +373,194 @@ TEST(ExactLobes, ImagesOfTheLayers) {
   Page cloth{.color = {0.2, 0.3, 0.4}, .roughness = 1, .sheen = {1, 0.5, 0.8}, .sheen_roughness = 0.9}, dyed = cloth;
   dyed.sheen = Vec{decode(120 / 255.0), decode(200 / 255.0), 1} * cloth.sheen, dyed.sheen_roughness = 0.9 * 100 / 255;
   same(seen(cloth, {{.kind = SurfaceImage::Kind::Sheen, .image = texel({120, 200, 255, 100})}}), seen(dyed, {}), "a sheen's image", 1e-6);
+}
+
+/// A thread by the page, whose x runs along it and whose normal is z where it is seen from `v`. Written with the plain series
+/// of I0 and by the angles themselves.
+struct Strand {
+  Vec color;
+  double roughness, tilt, specular;
+  static double bessel(double x) {
+    double sum = 0, term = 1;
+    for (int k = 1; k < 400; ++k) sum += term, term *= x * x / 4 / k / k;
+    return sum;
+  }
+  double wide(int p) const {
+    const double b = roughness, v = std::pow(0.726 * b + 0.812 * b * b + 3.7 * std::pow(b, 20), 2);
+    return p == 0 ? v : p == 1 ? v / 4 : 4 * v;
+  }
+  double along(int p, double from, double to) const {  // of the two angles from the plane across it
+    const double leant = from + (p == 0 ? -2 : p == 1 ? 1 : p == 2 ? 4 : 0) * tilt, v = wide(p);
+    return std::exp(-std::sin(to) * std::sin(leant) / v) * bessel(std::cos(to) * std::fabs(std::cos(leant)) / v) / (2 * v * std::sinh(1 / v));
+  }
+  double about(int p, double turned, double gamma_o, double gamma_t) const {
+    if (p == 3) return 1 / (2 * kPi);
+    const double b = roughness, s = std::sqrt(kPi / 8) * (0.265 * b + 1.194 * b * b + 5.372 * std::pow(b, 22));
+    const double off = std::remainder(turned - (2 * p * gamma_t - 2 * gamma_o + p * kPi), 2 * kPi);
+    const auto below = [&](double x) { return 1 / (1 + std::exp(-x / s)); };
+    return std::exp(-off / s) / (s * std::pow(1 + std::exp(-off / s), 2)) / (below(kPi) - below(-kPi));
+  }
+  /// f |cos|: what its outside throws back, and all of it
+  std::array<Vec, 2> sent(const Vec& v, const Vec& l) const {
+    const double from = std::asin(v.x), to = std::asin(l.x), h = dot(Vec{0, 0, 1}, cross(unit(Vec{0, v.y, v.z}), Vec{1, 0, 0}));
+    const double gamma_o = std::asin(h), bent = std::sqrt(1.55 * 1.55 - v.x * v.x) / std::cos(from), gamma_t = std::asin(h / bent), turned = std::atan2(l.z, l.y) - std::atan2(v.z, v.y);
+    const double c = std::cos(from) * std::cos(gamma_o), t = std::sqrt(1 - (1 - c * c) / 1.55 / 1.55);
+    const double back = std::min(1.0, specular * (std::pow((1.55 * c - t) / (1.55 * c + t), 2) + std::pow((c - 1.55 * t) / (c + 1.55 * t), 2)) / 2);
+    std::array<Vec, 2> out;
+    const auto channel = [&](double colour) {
+      const double q = roughness, k = std::log(std::clamp(colour, 0.001, 1.0)) / (5.969 - 0.215 * q + 2.532 * q * q - 10.73 * q * q * q + 5.574 * std::pow(q, 4) + 0.245 * std::pow(q, 5));
+      const double through = std::exp(-k * k * 2 * std::cos(gamma_t) / std::cos(std::asin(v.x / 1.55)));
+      const double shares[4] = {back, (1 - back) * (1 - back) * through, (1 - back) * (1 - back) * through * through * back,
+                                back < 1 ? (1 - back) * (1 - back) * std::pow(through, 3) * back * back / (1 - through * back) : 0};
+      std::array<double, 2> sum{};
+      for (int p = 0; p < 4; ++p) {
+        const double one = shares[p] * along(p, from, to) * about(p, turned, gamma_o, gamma_t);
+        sum[0] += p ? 0 : one, sum[1] += one;
+      }
+      return sum;
+    };
+    const auto r = channel(color.x), g = channel(color.y), b = channel(color.z);
+    return {Vec{r[0], g[0], b[0]}, Vec{r[1], g[1], b[1]}};
+  }
+};
+
+TEST(ExactLobes, AThreadByThePage) {
+  for (const Strand& s : {Strand{{0.6, 0.3, 0.1}, 0.3, 0.035, 1}, Strand{{0.9, 0.5, 0.05}, 0.8, -0.1, 0.5}, Strand{{1, 0.5, 0}, 0.2, 0, 3}})
+    for (const Vec& v : {slanted(30, 1.2), slanted(80, 2.9), slanted(65, -1.4), unit(Vec{0.999, 0.02, 0.02})}) {
+      const Hair hair({s.color, s.roughness, s.tilt, s.specular}, v);
+      for (int i = 0; i < 200; ++i) {
+        const Pair p = Point(11, std::uint32_t(i)).pair(1);
+        const double z = 1 - 2 * p.a, r = std::sqrt(1 - z * z);
+        const Vec l{r * std::cos(2 * kPi * p.b), r * std::sin(2 * kPi * p.b), z}, outside = hair.outside(l), all = outside + hair.inside(l);
+        const auto want = s.sent(v, l);
+        for (int k = 0; k < 3; ++k) {
+          ASSERT_NEAR(outside[k], want[0][k], 1e-9 + 1e-8 * want[0][k]);
+          ASSERT_NEAR(all[k], want[1][k], 1e-9 + 1e-8 * want[1][k]);
+        }
+      }
+    }
+}
+
+TEST(ExactLobes, AWhiteThreadKeepsAll) {
+  for (const double rough : {0.0, 0.1, 0.3, 0.6, 1.0})
+    for (const double specular : {0.0, 0.7, 1.0, 5.0})
+      for (const Vec& v : {slanted(10, 1.6), slanted(70, 1.2), slanted(89.9, 1.5), slanted(60, 0.01), Vec{1, 0, 0}}) {
+        const Hair hair({{1, 1, 1}, rough, 0.035, specular}, v);
+        double shares = 0;
+        for (int p = 0; p < 4; ++p) shares += hair.share(p).x;
+        EXPECT_NEAR(shares, 1, 1e-12) << rough << ", " << specular;
+        if (rough < 0.2) continue;
+        double all = 0;
+        constexpr int n = 700;
+        for (int i = 0; i < n; ++i)
+          for (int j = 0; j < n; ++j) {
+            const double angle = kPi * (i + 0.5) / n, x = std::cos(angle), s = std::sin(angle), t = 2 * kPi * (j + 0.5) / n;
+            const Vec l{x, s * std::cos(t), s * std::sin(t)};
+            all += (hair.outside(l).x + hair.inside(l).x) * s * 2 * kPi * kPi / n / n;
+          }
+        EXPECT_NEAR(all, 1, 1e-4) << rough << ", " << specular << ": M and N have the integral 1";
+      }
+}
+
+TEST(ExactLobes, AThreadsGlintIsAMirrors) {
+  // Seen from beside its normal, a thread throws what its outside mirrors to the normal's other side.
+  const Vec v = unit(Vec{0, 0.5, 0.8});
+  const Hair hair({{0, 0, 0}, 0.1, 0, 1}, v);
+  EXPECT_GT(hair.outside({0, -v.y, v.z}).x, 100 * hair.outside(v).x);
+}
+
+/// A round thread of radius `r` along x from -length to length about `middle`, closed, with normals that are smooth.
+std::shared_ptr<const Shape> thread_shape(double r, double length, int sides, bool closed = true) {
+  auto s = std::make_shared<Shape>();
+  for (int j = 0; j <= sides; ++j) {
+    const double t = 2 * kPi * j / sides;
+    const Vec n{0, std::cos(t), std::sin(t)};
+    for (const double x : {-length, length}) s->points.push_back(n * r + Vec{x, 0, 0}), s->normals.push_back(n), s->uvs[0].push_back({(x + length) / 2 / length, t}), s->tangents.push_back({1, 0, 0}), s->turns.push_back(1);
+  }
+  for (std::uint32_t j = 0; j < std::uint32_t(sides); ++j) s->triangles.push_back({2 * j, 2 * j + 2, 2 * j + 1}), s->triangles.push_back({2 * j + 1, 2 * j + 2, 2 * j + 3});
+  if (closed)
+    for (std::uint32_t j = 1; j + 1 < std::uint32_t(sides); ++j) s->triangles.push_back({0, 2 * j + 2, 2 * j}), s->triangles.push_back({1, 2 * j + 1, 2 * j + 3});
+  return s;
+}
+
+TEST(ExactLobes, AThreadInTheScene) {
+  // Seen at one place of its width, against the sum over directions; from a coarse tube too, whose light from behind goes in
+  // under a face and out through its far side.
+  const Strand s{{0.6, 0.35, 0.15}, 0.4, 0.035, 0.8};
+  const Sky sky{{0.2, 0.3, 0.5}, {0.6, 0.5, 0.4}, {0.3, 0.2, 0.4}};
+  World w;
+  w.bodies = {{.name = "thread", .shape = thread_shape(0.01, 3, 9), .color = s.color, .roughness = s.roughness}};
+  w.bodies[0].specular = s.specular, w.bodies[0].scale_tilt = s.tilt, w.bodies[0].strand = true;
+  const double across = 40.0 / 9 * kPi / 180;  // the middle of a face, where the normal is the face's own
+  for (const double slant : {0.0, 40.0}) {
+    // In the thread's own frame the normal is z; the scene's is turned about x by where the face looks.
+    const double face = 2 * kPi * 2.5 / 9;
+    const Vec n{0, std::cos(face), std::sin(face)}, along{1, 0, 0}, b = cross(n, along);
+    const Vec v = unit(along * std::sin(slant * kPi / 180) + (n * std::cos(across * 5) + b * std::sin(across * 5)) * std::cos(slant * kPi / 180));
+    w.camera = looking(v, 1e-9);
+    w.camera.place.at = n * (0.01 * std::cos(kPi / 9)) + v * 0.05;
+    const Vec own{dot(v, along), dot(v, b), dot(v, n)};
+    const auto out = [&](const Vec& l) { return along * l.x + b * l.y + n * l.z; };
+    Vec want;
+    constexpr int rows = 1500;
+    for (int i = 0; i < rows; ++i)
+      for (int j = 0; j < rows; ++j) {
+        const double z = 1 - 2 * (i + 0.5) / rows, r = std::sqrt(1 - z * z), t = 2 * kPi * (j + 0.5) / rows;
+        const Vec l{r * std::cos(t), r * std::sin(t), z};
+        want += s.sent(own, l)[1] * sky.from(out(l)) * (4 * kPi / rows / rows);
+      }
+    for (const int how : {0, 1, 2}) {
+      World lit = w;
+      lit.sky = sky, lit.steps = how == 1 ? 1 : 0, lit.all_light = how == 2;
+      expect_everywhere(lit, want, "a thread under a sky, way " + std::to_string(how), 0.03);
+    }
+    for (const Vec& to : {unit(n + b * 0.4), unit(n * -1 + b * 0.3 + along * 0.2)}) {
+      World lit = w;
+      lit.lamps = {{.to = to, .lux = 1}};
+      const Vec got = s.sent(own, {dot(to, along), dot(to, b), dot(to, n)})[1];
+      expect_everywhere(lit, got, "a thread before a sun that is a point", 0.02, 2);
+      lit.bodies.push_back(lit.bodies[0]);  // and another behind it
+      lit.bodies[1].place.at = to * 0.1;
+      expect_everywhere(lit, {}, "and one that another shades", 0.02, 2);
+      lit.bodies.pop_back(), lit.lamps[0].across = 0.6, lit.all_light = slant > 0;
+      const Frame disc(to);
+      Vec wide;
+      double total = 0;
+      for (int i = 0; i < 400; ++i)
+        for (int j = 0; j < 400; ++j) {
+          const double q = (i + 0.5) / 400 * 0.3, t = (j + 0.5) / 400 * 2 * kPi, weight = std::sin(q);
+          const Vec l = disc.out({std::sin(q) * std::cos(t), std::sin(q) * std::sin(t), std::cos(q)});
+          wide += s.sent(own, {dot(l, along), dot(l, b), dot(l, n)})[1] * weight, total += weight * std::cos(q);
+        }
+      expect_everywhere(lit, wide * (1 / total), "a thread before a wide sun", 0.03);
+    }
+  }
+}
+
+TEST(ExactLobes, AHeadOfWhiteHair) {
+  // White threads lose nothing: in an even light a crowd of them can't be told from it, however often light goes from one to
+  // the next. By all the light, and with a floor of white metal beneath.
+  World w;
+  w.look = "none", w.all_light = true, w.sky = {{0.5, 0.5, 0.5}, {0.5, 0.5, 0.5}, {0.5, 0.5, 0.5}};
+  const auto shape = thread_shape(0.05, 3, 24);
+  for (int k = 0; k < 40; ++k) {
+    Body b{.name = "thread", .shape = shape, .color = {1, 1, 1}, .roughness = 0.35};
+    b.place.at = {0, (k % 8 - 3.5) * 0.13 + 0.05 * (k / 8 % 2), (k / 8) * 0.12};
+    const double c = std::cos(0.2 * (k % 5 - 2)), s = std::sin(0.2 * (k % 5 - 2));
+    b.place.x = {c, s, 0}, b.place.y = {-s, c, 0}, b.strand = true;
+    w.bodies.push_back(b);
+  }
+  w.camera = looking(slanted(20), 0.5), w.background = {0.5, 0.5, 0.5};
+  w.camera.place.at = slanted(20) * 5;
+  const Picture p = draw(Stage(w, kThreads), Look("none", ""), {.width = 8, .height = 8, .tolerance = 0.5, .threads = kThreads});
+  const double want = code(Vec{0.5, 0.5, 0.5}).x;
+  double mean = 0, stated = 0;
+  for (std::size_t i = 0; i < p.value.size(); i += 3) {
+    const double off = double(p.value[i]) * 255 - want;
+    EXPECT_NEAR(off, 0, 5 * double(p.error[i]) + 0.05);
+    mean += off / 64, stated += std::pow(double(p.error[i]) / 64, 2);
+  }
+  EXPECT_NEAR(mean, 0, 5 * std::sqrt(stated) + 0.02);
 }
 
 }  // namespace
