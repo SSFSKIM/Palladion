@@ -169,12 +169,12 @@ void gather(const Shape& s) {
   if (s.NC > 65535) { std::fprintf(stderr, "too many clusters for one dispatch\n"); std::exit(1); }
   p.stride = 3, p.points = s.points12.at, p.grid = s.corner_of.at, p.to = s.gathered.at, p.count = s.NC; run(kGather, s.NC);
 }
-void look(const Shape& s) {
+void look(const Shape& s, float a) {
   const auto cross = [](const float a[3], const float b[3], float o[3]) { o[0] = a[1] * b[2] - a[2] * b[1], o[1] = a[2] * b[0] - a[0] * b[2], o[2] = a[0] * b[1] - a[1] * b[0]; };
   const auto unit = [](float* v) { const float l = std::sqrt(v[0] * v[0] + v[1] * v[1] + v[2] * v[2]); for (int i = 0; i < 3; ++i) v[i] /= l; };
   struct View { float eye[3], at[3], sun[3], wide; };
-  const View v = s.kind == 0 ? View{{2, -29, 4.5f}, {0, 0, -1.2f}, {.35f, .75f, .3f}, .75f} : s.kind == 1 ? View{{3, -13, 4}, {1.8f, 0, 0}, {.4f, -.5f, .7f}, .75f}
-               : s.kind == 2 ? View{{3.5f, -9, 4.5f}, {0, 0, .3f}, {.4f, -.4f, .7f}, .62f} : View{{0, -7, 5.5f}, {0, -.3f, 0}, {.5f, -.4f, .35f}, .6f};
+  const View v = s.kind == 0 ? View{{2, -29, 4.5f}, {0, 0, -1.2f}, {.35f, .75f, .3f}, .75f} : s.kind == 1 ? View{{2 + a, -2.6f - 6 * a, 1 + a}, {1.8f * a, 0, 0}, {.4f, -.5f, .7f}, .6f}
+               : s.kind == 2 ? View{{3.5f + 2 * a, -9 + 5 * a, 4.5f - 2 * a}, {0, -.5f * a, .3f}, {.4f, -.4f, .7f}, .62f} : View{{0, -7, 5.5f}, {0, -.3f, 0}, {.5f, -.4f, .35f}, .6f};
   float up_[3] = {0, 0, 1}, f[3], r[3], u[3]; for (int i = 0; i < 3; ++i) f[i] = v.at[i] - v.eye[i], p.sun[i] = v.sun[i], p.eye[i] = v.eye[i];
   unit(f), unit(p.sun), cross(f, up_, r), unit(r), cross(r, f, u);
   const float tx = v.wide, ty = tx * H / W, near = .05f;
@@ -189,8 +189,8 @@ void look(const Shape& s) {
 constexpr Flags kTrace = VK_BUILD_ACCELERATION_STRUCTURE_PREFER_FAST_TRACE_BIT_KHR, kBuild = VK_BUILD_ACCELERATION_STRUCTURE_PREFER_FAST_BUILD_BIT_KHR,
                 kUpdate = VK_BUILD_ACCELERATION_STRUCTURE_ALLOW_UPDATE_BIT_KHR, kCompact = VK_BUILD_ACCELERATION_STRUCTURE_ALLOW_COMPACTION_BIT_KHR;
 std::vector<VkAccelerationStructureKHR> objects;
-VkAccelerationStructureKHR object(const Buffer& b, Bytes n, bool is_top = false) {
-  VkAccelerationStructureCreateInfoKHR ci{VK_STRUCTURE_TYPE_ACCELERATION_STRUCTURE_CREATE_INFO_KHR}; ci.buffer = b.b, ci.size = n, ci.type = is_top ? VK_ACCELERATION_STRUCTURE_TYPE_TOP_LEVEL_KHR : VK_ACCELERATION_STRUCTURE_TYPE_BOTTOM_LEVEL_KHR;
+VkAccelerationStructureKHR object(const Buffer& b, Bytes n, bool is_top = false, Bytes from = 0) {
+  VkAccelerationStructureCreateInfoKHR ci{VK_STRUCTURE_TYPE_ACCELERATION_STRUCTURE_CREATE_INFO_KHR}; ci.buffer = b.b, ci.offset = from, ci.size = n, ci.type = is_top ? VK_ACCELERATION_STRUCTURE_TYPE_TOP_LEVEL_KHR : VK_ACCELERATION_STRUCTURE_TYPE_BOTTOM_LEVEL_KHR;
   VkAccelerationStructureKHR o; OK(vkCreateAccelerationStructureKHR(dev, &ci, nullptr, &o)); objects.push_back(o); return o;
 }
 Addr address(VkAccelerationStructureKHR o) { VkAccelerationStructureDeviceAddressInfoKHR a{VK_STRUCTURE_TYPE_ACCELERATION_STRUCTURE_DEVICE_ADDRESS_INFO_KHR}; a.accelerationStructure = o; return vkGetAccelerationStructureDeviceAddressKHR(dev, &a); }
@@ -205,8 +205,9 @@ struct Form {
   bool one = false;                          // one template for all clusters with the same triangles
   bool implicit = false;                     // the driver places the clusters
   U truncate = 0;
+  U parts = 1; bool in_turn = false;         // not clusters: so many structures of a run of triangles each; one after another
   // made by prepare() and place()
-  VkAccelerationStructureKHR rest = nullptr, out = nullptr; Addr blas = 0;
+  std::vector<VkAccelerationStructureKHR> rest, out; std::vector<Addr> blas; Bytes each = 0, each_scratch = 0, bottom = 0;
   Bytes structure = 0, scratch = 0, kept = 0, used = 0;  // a frame's structure, its scratch, what lies ready beside, what of the first is written
   Buffer infos, dst, sizes, blas_info; U n = 0;
 };
@@ -225,9 +226,14 @@ VkAccelerationStructureBuildGeometryInfoKHR info(const VkAccelerationStructureGe
 VkAccelerationStructureBuildSizesInfoKHR sizes(const VkAccelerationStructureGeometryKHR& g, Flags f, U n, bool is_top = false) {
   const auto i = info(g, f, is_top); VkAccelerationStructureBuildSizesInfoKHR z{VK_STRUCTURE_TYPE_ACCELERATION_STRUCTURE_BUILD_SIZES_INFO_KHR}; vkGetAccelerationStructureBuildSizesKHR(dev, VK_ACCELERATION_STRUCTURE_BUILD_TYPE_DEVICE_KHR, &i, &n, &z); return z;
 }
-void build(const VkAccelerationStructureGeometryKHR& g, Flags f, U n, VkAccelerationStructureKHR from, VkAccelerationStructureKHR to, Addr scratch, bool is_top = false) {
+void build(const VkAccelerationStructureGeometryKHR& g, Flags f, U n, VkAccelerationStructureKHR from, VkAccelerationStructureKHR to, Addr scratch, bool is_top = false, U first = 0) {
   auto i = info(g, f, is_top); i.mode = from ? VK_BUILD_ACCELERATION_STRUCTURE_MODE_UPDATE_KHR : VK_BUILD_ACCELERATION_STRUCTURE_MODE_BUILD_KHR, i.srcAccelerationStructure = from, i.dstAccelerationStructure = to, i.scratchData.deviceAddress = scratch;
-  const VkAccelerationStructureBuildRangeInfoKHR r{n, 0, 0, 0}; const auto* rp = &r; vkCmdBuildAccelerationStructuresKHR(c, 1, &i, &rp);
+  const VkAccelerationStructureBuildRangeInfoKHR r{n, g.geometry.triangles.indexType == VK_INDEX_TYPE_NONE_KHR ? first * 36 : first * 12, 0, 0}; const auto* rp = &r; vkCmdBuildAccelerationStructuresKHR(c, 1, &i, &rp);
+}
+// Two commands with nothing between them may run side by side, as one with several builds.
+void build_parts(const Shape& s, const Form& f, const std::vector<VkAccelerationStructureKHR>& from, const std::vector<VkAccelerationStructureKHR>& to, Addr scratch, Bytes each_scratch) {
+  const auto g = geometry(s, f.kind); const U each = (s.NT / f.parts + 127) / 128 * 128;
+  for (U k = 0; k < f.parts; ++k) { build(g, f.flags, std::min(each, s.NT - k * each), from.empty() ? nullptr : from[k], to[k], f.in_turn ? scratch : scratch + k * each_scratch, false, k * each); if (f.in_turn) barrier(); }
 }
 // The cluster extension's one command. `count`: how many things it makes.
 constexpr auto kImplicit = VK_CLUSTER_ACCELERATION_STRUCTURE_OP_MODE_IMPLICIT_DESTINATIONS_NV, kExplicit = VK_CLUSTER_ACCELERATION_STRUCTURE_OP_MODE_EXPLICIT_DESTINATIONS_NV, kSizes = VK_CLUSTER_ACCELERATION_STRUCTURE_OP_MODE_COMPUTE_SIZES_NV;
@@ -264,16 +270,17 @@ template <class Info> Info cluster_info(const Shape& s, const Form& f, U k, U id
 // What a form keeps beside the frames, made from the shape at `rest`.
 void prepare(const Shape& s, Form& f, float rest) {
   if (f.kind <= Fresh) {
-    const auto g = geometry(s, f.kind); const auto z = sizes(g, f.flags, s.NT);
-    f.structure = f.used = z.accelerationStructureSize, f.scratch = f.kind == Fresh ? z.buildScratchSize : z.updateScratchSize;
+    const auto z = sizes(geometry(s, f.kind), f.flags, f.parts == 1 ? s.NT : (s.NT / f.parts + 127) / 128 * 128); const auto each = [&](Bytes n) { return up(n, 256); };
+    f.each = each(z.accelerationStructureSize), f.each_scratch = each(f.kind == Fresh ? z.buildScratchSize : z.updateScratchSize), f.structure = f.used = f.each * f.parts, f.scratch = f.each_scratch * (f.in_turn ? 1 : f.parts);
     if (f.kind == Fresh) return;
-    f.rest = object(buffer(z.accelerationStructureSize), z.accelerationStructureSize); const Buffer sc = scratch_buffer(z.buildScratchSize);
-    begin(), pose(s, rest, true, true), barrier(), corners(s), barrier(), build(g, f.flags, s.NT, nullptr, f.rest, sc.at), barrier(), end();
+    const Buffer rests = buffer(f.structure); for (U k = 0; k < f.parts; ++k) f.rest.push_back(object(rests, f.each, false, k * f.each));
+    const Buffer sc = scratch_buffer(each(z.buildScratchSize) * f.parts);
+    begin(), pose(s, rest, true, true), barrier(), corners(s), barrier(), build_parts(s, f, {}, f.rest, sc.at, each(z.buildScratchSize)), barrier(), end();
     if (f.compacted) {
       VkQueryPoolCreateInfo qi{VK_STRUCTURE_TYPE_QUERY_POOL_CREATE_INFO}; qi.queryType = VK_QUERY_TYPE_ACCELERATION_STRUCTURE_COMPACTED_SIZE_KHR, qi.queryCount = 1; VkQueryPool cq; OK(vkCreateQueryPool(dev, &qi, nullptr, &cq));
-      begin(), vkCmdResetQueryPool(c, cq, 0, 1), vkCmdWriteAccelerationStructuresPropertiesKHR(c, 1, &f.rest, qi.queryType, cq, 0), end(); uint64_t n = 0; OK(vkGetQueryPoolResults(dev, cq, 0, 1, 8, &n, 8, VK_QUERY_RESULT_64_BIT | VK_QUERY_RESULT_WAIT_BIT));
-      const auto small = object(buffer(n), n); VkCopyAccelerationStructureInfoKHR ci{VK_STRUCTURE_TYPE_COPY_ACCELERATION_STRUCTURE_INFO_KHR}; ci.src = f.rest, ci.dst = small, ci.mode = VK_COPY_ACCELERATION_STRUCTURE_MODE_COMPACT_KHR;
-      begin(), vkCmdCopyAccelerationStructureKHR(c, &ci), end(); f.rest = small, f.structure = f.used = n;
+      begin(), vkCmdResetQueryPool(c, cq, 0, 1), vkCmdWriteAccelerationStructuresPropertiesKHR(c, 1, &f.rest[0], qi.queryType, cq, 0), end(); uint64_t n = 0; OK(vkGetQueryPoolResults(dev, cq, 0, 1, 8, &n, 8, VK_QUERY_RESULT_64_BIT | VK_QUERY_RESULT_WAIT_BIT));
+      const auto small = object(buffer(n), n); VkCopyAccelerationStructureInfoKHR ci{VK_STRUCTURE_TYPE_COPY_ACCELERATION_STRUCTURE_INFO_KHR}; ci.src = f.rest[0], ci.dst = small, ci.mode = VK_COPY_ACCELERATION_STRUCTURE_MODE_COMPACT_KHR;
+      begin(), vkCmdCopyAccelerationStructureKHR(c, &ci), end(); f.rest[0] = small, f.each = f.structure = f.used = n;
     }
     f.kept = f.structure; return;
   }
@@ -306,7 +313,7 @@ void prepare(const Shape& s, Form& f, float rest) {
   }
   if (f.implicit) clusters = make.sizes().accelerationStructureSize;
   const auto bz = Op{kOpBottom, kExplicit, f.flags, 1, s, f}.sizes();
-  clusters = up(clusters, 65536), f.blas = clusters, f.structure = clusters + bz.accelerationStructureSize, f.scratch = std::max(bz.buildScratchSize, make.sizes().buildScratchSize);
+  clusters = up(clusters, 65536), f.bottom = clusters, f.structure = clusters + bz.accelerationStructureSize, f.scratch = std::max(bz.buildScratchSize, make.sizes().buildScratchSize);
   const BottomInfo bi{n, 8, f.dst.at}; f.blas_info = buffer(64); std::memset(f.blas_info.p, 0, 64), std::memcpy(f.blas_info.p, &bi, sizeof bi); std::memcpy(f.dst.p, off.data(), 8ull * n);
 }
 // One destination and one scratch serve all forms: each frame makes its structure whole.
@@ -314,17 +321,17 @@ void place(std::vector<Form>& forms) {
   Bytes dst = 0, scratch = 0; for (const Form& f : forms) dst = std::max(dst, f.structure), scratch = std::max(scratch, f.scratch);
   g_dst = buffer(dst + 65536), g_scratch = scratch_buffer(scratch); const Addr base = up(g_dst.at, 65536);
   for (Form& f : forms)
-    if (f.kind <= Fresh) f.out = object(g_dst, f.structure), f.blas = address(f.out);
-    else { Addr* a = (Addr*)f.dst.p; for (U k = 0; k < f.n; ++k) a[k] += base; f.blas += base; std::memcpy((char*)f.blas_info.p + 32, &f.blas, 8); }
+    if (f.kind <= Fresh) for (U k = 0; k < f.parts; ++k) f.out.push_back(object(g_dst, f.each, false, k * f.each)), f.blas.push_back(address(f.out[k]));
+    else { Addr* a = (Addr*)f.dst.p; for (U k = 0; k < f.n; ++k) a[k] += base; f.blas.push_back(base + f.bottom); std::memcpy((char*)f.blas_info.p + 32, &f.blas[0], 8); }
 }
 // The frame's own work for a form, with a stamp before and after each part: what it reads made ready (corners,
 // gathering); the structure, or the clusters; the bottom level over clusters.
 void make(const Shape& s, const Form& f) {
-  if (f.in_place) { VkCopyAccelerationStructureInfoKHR ci{VK_STRUCTURE_TYPE_COPY_ACCELERATION_STRUCTURE_INFO_KHR}; ci.src = f.rest, ci.dst = f.out, ci.mode = VK_COPY_ACCELERATION_STRUCTURE_MODE_CLONE_KHR; vkCmdCopyAccelerationStructureKHR(c, &ci); }
+  if (f.in_place) { VkCopyAccelerationStructureInfoKHR ci{VK_STRUCTURE_TYPE_COPY_ACCELERATION_STRUCTURE_INFO_KHR}; ci.src = f.rest[0], ci.dst = f.out[0], ci.mode = VK_COPY_ACCELERATION_STRUCTURE_MODE_CLONE_KHR; vkCmdCopyAccelerationStructureKHR(c, &ci); }
   stamp();
   if (f.kind == LooseRefit) corners(s); else if (f.kind >= ClusterBuild && !f.shared) gather(s);
   stamp();
-  if (f.kind <= Fresh) build(geometry(s, f.kind), f.flags, s.NT, f.kind == Fresh ? nullptr : f.in_place ? f.out : f.rest, f.out, g_scratch.at);
+  if (f.kind <= Fresh) build_parts(s, f, f.kind == Fresh ? std::vector<VkAccelerationStructureKHR>{} : f.in_place ? f.out : f.rest, f.out, g_scratch.at, f.each_scratch);
   else Op{f.kind == Instantiate ? kOpInstance : kOpBuild, f.implicit ? kImplicit : kExplicit, f.cluster, f.n, s, f}.record(f.infos.at, f.kind == Instantiate ? sizeof(InstanceInfo) : sizeof(ClusterInfo), f.dst.at, f.sizes.at, f.implicit ? up(g_dst.at, 65536) : 0, g_scratch.at);
   stamp();
   if (f.kind >= ClusterBuild) Op{kOpBottom, kExplicit, f.flags, 1, s, f}.record(f.blas_info.at, sizeof(BottomInfo), f.blas_info.at + 32, f.blas_info.at + 48, 0, g_scratch.at);
@@ -332,8 +339,8 @@ void make(const Shape& s, const Form& f) {
 }
 VkAccelerationStructureGeometryKHR instances() { VkAccelerationStructureGeometryKHR g{VK_STRUCTURE_TYPE_ACCELERATION_STRUCTURE_GEOMETRY_KHR}; g.geometryType = VK_GEOMETRY_TYPE_INSTANCES_KHR; g.geometry.instances = {VK_STRUCTURE_TYPE_ACCELERATION_STRUCTURE_GEOMETRY_INSTANCES_DATA_KHR}; g.geometry.instances.data.deviceAddress = g_instance.at; return g; }
 void make_top(const Form& f) {
-  VkAccelerationStructureInstanceKHR i{}; i.transform.matrix[0][0] = i.transform.matrix[1][1] = i.transform.matrix[2][2] = 1, i.mask = 255, i.flags = VK_GEOMETRY_INSTANCE_TRIANGLE_FACING_CULL_DISABLE_BIT_KHR, i.accelerationStructureReference = f.blas;
-  vkCmdUpdateBuffer(c, g_instance.b, 0, sizeof i, &i); barrier(); build(instances(), kTrace, 1, nullptr, top, g_top_scratch.at, true);
+  VkAccelerationStructureInstanceKHR all[64]; const U n = U(f.blas.size()); for (U k = 0; k < n; ++k) { auto& i = all[k] = {}; i.transform.matrix[0][0] = i.transform.matrix[1][1] = i.transform.matrix[2][2] = 1, i.mask = 255, i.flags = VK_GEOMETRY_INSTANCE_TRIANGLE_FACING_CULL_DISABLE_BIT_KHR, i.accelerationStructureReference = f.blas[k]; }
+  vkCmdUpdateBuffer(c, g_instance.b, 0, n * sizeof all[0], all); barrier(); build(instances(), kTrace, n, nullptr, top, g_top_scratch.at, true);
 }
 
 // ---- asking
@@ -344,13 +351,13 @@ struct Count { U off, far, other, most; };
 Count compare(U k, Addr a, Addr b) { std::memset(g_counts.p, 0, 16); begin(); p.to = a, p.seen = b, p.grid = g_counts.at, p.order = k == 1 || k == 2; run_all(kCompare, W * H); barrier(); end(); Count o; std::memcpy(&o, g_counts.p, 16); return o; }
 void read_back(std::initializer_list<const Buffer*> from) { begin(); Bytes to = 0; for (const Buffer* b : from) { const VkBufferCopy all{0, to, b->n}; vkCmdCopyBuffer(c, b->b, g_read.b, 1, &all); to += b->n; } barrier(); end(); }
 void frame(const Shape& s, const Form& f, float amount, std::array<std::vector<double>, 8>* t = nullptr) {
-  begin(), look(s), pose(s, amount, !(f.kind == Refit24 || f.shared), f.kind == Refit24 || f.shared), make(s, f), make_top(f), stamp();
+  begin(), look(s, amount), pose(s, amount, !(f.kind == Refit24 || f.shared), f.kind == Refit24 || f.shared), make(s, f), make_top(f), stamp();
   for (U k = 0; k < 4; ++k) ask(k, g_answer[k].at), stamp();
   const auto ms = end(); if (t) for (std::size_t i = 0; i < ms.size(); ++i) (*t)[i].push_back(ms[i]);
 }
 // The picture's own rays by the reference's structure, their places, and the right answers to every question.
 void reference(const Shape& s, const Form& f, float amount, const char* picture) {
-  begin(), look(s), pose(s, amount, true, true), make(s, f), make_top(f), barrier();
+  begin(), look(s, amount), pose(s, amount, true, true), make(s, f), make_top(f), barrier();
   p.points = s.points12.at, p.stride = 3, p.indices = s.indices.at, p.to = g_seen.at; bind_top(); run(kSeen, (W + 7) / 8, (H + 7) / 8), barrier();
   for (U k = 0; k < 4; ++k) ask(k, g_right[k].at);
   barrier(); end(); read_back({&g_seen, &g_right[1], &g_right[2]});
@@ -385,10 +392,10 @@ void study(Shape& s, std::vector<Form> forms, float rest, const std::vector<floa
     }
     while (now() < g_warm) for (const Form& f : forms) frame(s, f, amount);
     std::vector<std::array<std::vector<double>, 8>> t(forms.size()); for (int r = 0; r < rounds; ++r) for (std::size_t i = 0; i < forms.size(); ++i) frame(s, forms[i], amount, &t[i]);
-    std::printf("  %-44s %6s %6s %6s | %6s (%6s) | %6s %6s %6s %6s | %6s %6s %6s %6s | %s\n", "ms, the least of the rounds", "ready", "make", "bottom", "all", "middle", asks[0], asks[1], asks[2], asks[3], "MB", "used", "scrat.", "kept", "off: first (hit for miss; far; most, ppm), shadow, sky, fill");
+    std::printf("  %-44s %6s %6s %6s | %6s (%6s) %5s | %6s %6s %6s %6s | %6s %6s %6s %6s | %s\n", "ms, the least of the rounds", "ready", "make", "bottom", "all", "middle", "top", asks[0], asks[1], asks[2], asks[3], "MB", "used", "scrat.", "kept", "off: first (hit for miss; far; most, ppm), shadow, sky, fill");
     for (std::size_t i = 0; i < forms.size(); ++i) {
       const Form& f = forms[i]; const auto& v = t[i]; std::vector<double> sum(v[0].size()); for (std::size_t r = 0; r < sum.size(); ++r) sum[r] = v[0][r] + v[1][r] + v[2][r];
-      std::printf("  %-44s %6.3f %6.3f %6.3f | %6.3f (%6.3f) | %6.3f %6.3f %6.3f %6.3f | %6.1f %6.1f %6.1f %6.1f |", f.name, least(v[0]), least(v[1]), least(v[2]), least(sum), middle(sum), least(v[4]), least(v[5]), least(v[6]), least(v[7]), f.structure / 1e6, f.used / 1e6, f.scratch / 1e6, f.kept / 1e6);
+      std::printf("  %-44s %6.3f %6.3f %6.3f | %6.3f (%6.3f) %5.3f | %6.3f %6.3f %6.3f %6.3f | %6.1f %6.1f %6.1f %6.1f |", f.name, least(v[0]), least(v[1]), least(v[2]), least(sum), middle(sum), least(v[3]), least(v[4]), least(v[5]), least(v[6]), least(v[7]), f.structure / 1e6, f.used / 1e6, f.scratch / 1e6, f.kept / 1e6);
       for (U k = 0; k < 4; ++k) if (k == 1 || k == 2) std::printf(" %u", wrong[i][k].other); else std::printf(" %u;%u;%u", wrong[i][k].other, wrong[i][k].far, wrong[i][k].most);
       std::printf("%s\n", changes[i] ? "  NOT THE SAME TWICE" : "");
     }
@@ -400,8 +407,8 @@ void study(Shape& s, std::vector<Form> forms, float rest, const std::vector<floa
 
 // ---- the raster
 enum Way { Pull, Indexed, TileMesh };
-double draw(const Shape& s, Way w, U k) {
-  begin(), look(s);
+double draw(const Shape& s, float amount, Way w, U k) {
+  begin(), look(s, amount);
   VkImageMemoryBarrier2 im[2]; for (int i = 0; i < 2; ++i) im[i] = {VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER_2, nullptr, VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT, 0, VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT, VK_ACCESS_2_MEMORY_WRITE_BIT | VK_ACCESS_2_MEMORY_READ_BIT, VK_IMAGE_LAYOUT_UNDEFINED, i ? VK_IMAGE_LAYOUT_DEPTH_ATTACHMENT_OPTIMAL : VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL, 0, 0, i ? depth[k] : ids[k], {VkImageAspectFlags(i ? VK_IMAGE_ASPECT_DEPTH_BIT : VK_IMAGE_ASPECT_COLOR_BIT), 0, 1, 0, 1}};
   VkDependencyInfo d{VK_STRUCTURE_TYPE_DEPENDENCY_INFO}; d.imageMemoryBarrierCount = 2, d.pImageMemoryBarriers = im; vkCmdPipelineBarrier2(c, &d);
   stamp();
@@ -418,7 +425,7 @@ double draw(const Shape& s, Way w, U k) {
 void raster(const Shape& s, float amount, int rounds) {
   begin(), pose(s, amount, true, true), barrier(), gather(s), barrier(), end();
   const char* names[] = {"corners pulled, three a triangle", "an index buffer", "clusters, a mesh shader that culls to the view"};
-  std::vector<double> t[3][2]; for (int r = 0; r < rounds; ++r) for (U k = 0; k < 2; ++k) for (U w = 0; w < 3; ++w) t[w][k].push_back(draw(s, Way(w), k));
+  std::vector<double> t[3][2]; for (int r = 0; r < rounds; ++r) for (U k = 0; k < 2; ++k) for (U w = 0; w < 3; ++w) t[w][k].push_back(draw(s, amount, Way(w), k));
   for (U w = 0; w < 3; ++w) std::printf("  raster, %s at %.2f, %u triangles %s: %-46s 4 samples %.3f (%.3f), 8 samples %.3f (%.3f)\n", shape_names[s.kind], amount, s.NT, order_names[s.order], names[w], least(t[w][0]), middle(t[w][0]), least(t[w][1]), middle(t[w][1]));
   std::fflush(stdout);
 }
@@ -426,8 +433,8 @@ void raster(const Shape& s, float amount, int rounds) {
 int main(int argc, char** argv) {
   device(), now();
   g_seen = buffer(24ull * W * H); for (auto* b : {&g_answer, &g_right}) for (Buffer& x : *b) x = buffer(4ull * W * H);
-  g_counts = buffer(64, true), g_read = buffer(32ull * W * H, true), g_instance = buffer(64);
-  { const auto z = sizes(instances(), kTrace, 1, true); g_top = buffer(z.accelerationStructureSize), g_top_scratch = scratch_buffer(z.buildScratchSize); top = object(g_top, z.accelerationStructureSize, true); objects.clear(); }
+  g_counts = buffer(64, true), g_read = buffer(32ull * W * H, true), g_instance = buffer(64 * 64);
+  { const auto z = sizes(instances(), kTrace, 64, true); g_top = buffer(z.accelerationStructureSize), g_top_scratch = scratch_buffer(z.buildScratchSize); top = object(g_top, z.accelerationStructureSize, true); objects.clear(); }
   VkWriteDescriptorSetAccelerationStructureKHR wa{VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET_ACCELERATION_STRUCTURE_KHR}; wa.accelerationStructureCount = 1, wa.pAccelerationStructures = &top;
   VkWriteDescriptorSet wr{VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, &wa}; wr.dstSet = set, wr.descriptorCount = 1, wr.descriptorType = VK_DESCRIPTOR_TYPE_ACCELERATION_STRUCTURE_KHR; vkUpdateDescriptorSets(dev, 1, &wr, 0, nullptr);
   const std::size_t base = held.size();
@@ -446,6 +453,9 @@ int main(int argc, char** argv) {
   Form cqq = cs; cqq.name = "... shared, templates to build fast", cqq.templ = kBuild;
   Form ci = cs; ci.name = "... shared, the driver places them", ci.implicit = true;
   Form cu = cs; cu.name = "... shared, 4 bits of the places dropped", cu.truncate = 4;
+  const auto parted = [](Form f, U n, bool in_turn, const char* name) { f.parts = n, f.in_turn = in_turn, f.name = name; return f; };
+  const std::vector<Form> split{fresh, parted(fresh, 4, false, "... 4 parts"), parted(fresh, 16, false, "... 16 parts"), parted(fresh, 16, true, "... 16 parts in turn"), quick, parted(quick, 16, false, "... 16 parts"), r24, parted(r24, 4, false, "... 4 parts"), parted(r24, 16, false, "... 16 parts"), parted(r24, 16, true, "... 16 parts in turn"),
+                                r24q, parted(r24q, 4, false, "... 4 parts"), parted(r24q, 16, false, "... 16 parts"), parted(r24q, 16, true, "... 16 parts in turn"), parted(r24q, 64, false, "... 64 parts")};
   const std::vector<Form> every{fresh, quick, today, r12, r24, r24q, r24c, r24p, cb, ct, cs, co, cbt, ctt, cqq, ci, cu};
   const std::vector<float> seas{0.3f, 1.5f};
   struct Size { U nx, ny; }; const Size quarter{385, 329}, one{769, 657}, storm{1500, 1270}, eight{2177, 1841};
@@ -458,6 +468,7 @@ int main(int argc, char** argv) {
     if (a == "small-clusters") { Shape s = shape(0, 65, 50, Tiles); study(s, {fresh, cb, ct, cs, co, cbt, ctt, cqq, ci, cu}, 0, {1.5f}, 5); }
     if (a == "looks") for (U k = 0; k < 4; ++k) { Shape s = shape(k, one.nx, one.ny, Tiles); for (float v : k ? std::vector<float>{0.f, .25f, .5f, 1.f} : seas) { char n[64]; std::snprintf(n, sizeof n, "look-%s-%.2f.pgm", shape_names[k], v); study(s, {fresh, r24, cs}, 0, {v}, 3, n); } release(base); }
     if (a == "forms") { Shape s = shape(0, storm.nx, storm.ny, Tiles); study(s, every, 0, {1.5f}, 15); }
+    if (a == "parts") for (Order o : {Tiles, Morton}) { Shape s = shape(0, storm.nx, storm.ny, o); study(s, split, 0, {1.5f}, 10); release(base); }
     if (a == "forms64") { Shape s = shape(0, storm.nx, storm.ny, Tiles, 8, 4); study(s, {fresh, ct, cs, co, cbt}, 0, {1.5f}, 15); }
     if (a == "orders") for (Order o : {Row, Tiles, Morton, Random}) { Shape s = shape(0, storm.nx, storm.ny, o); study(s, {fresh, quick, today, r12, r24, ct, cs}, 0, seas, 10); raster(s, 1.5f, 10); release(base); }
     if (a == "sizes") for (Size z : {quarter, one, eight}) { Shape s = shape(0, z.nx, z.ny, Tiles); study(s, {fresh, quick, today, r24, cs}, 0, {1.5f}, 10); raster(s, 1.5f, 10); release(base); }
