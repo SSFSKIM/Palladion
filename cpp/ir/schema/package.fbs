@@ -2065,6 +2065,29 @@ table LayoutTravel {
 /// the surface's area, over the frames that show it, has a lower number and 3% a higher one.
 struct ColorRange { node:uint; low:double; high:double; }
 
+/// Of which light a column of SentLight.numbers says what comes back from things.
+enum SentLightOf : ubyte {
+  Lamp = 0,      // a Directional's for each lux, a Rectangle's for each lumen
+  Overhead = 1,  // of what the Sky or the Environments have there together
+  Horizon = 2,
+  Ground = 3,
+  Glow = 4,      // of what shines by itself, as it does at the moment
+  Even = 5,      // of light that comes evenly from far off: here with what of it arrives straight
+}
+struct SentLightKey { of:SentLightOf; node:uint; }  // the Lamp's; else 0
+
+/// What the scene's surfaces send on of its light, over every bounce, measured by the build from what the camera sees
+/// (cpp/eval sent_light.h). A surface at x that faces n gets from each light, times that light, in each colour
+///   sum over the places k of w_k (a + b . n),   w_k = v_k^2 / sum v^2,   v_k = 1 / (|x - place_k|^2 / reach^2 + 0.02)
+/// with (a, b) the four numbers of the moment, the light, the place and the colour; at a time between two moments, those evenly between.
+table SentLight {
+  places:[Vec3] (id: 0);         // in the world, at most 64
+  reach:double (id: 1);          // above 0
+  lights:[SentLightKey] (id: 2);
+  frames:[long] (id: 3);         // the moments, ascending. Of two that are neighbours the first holds until the second
+  numbers:ResourceRef (id: 4);   // a ColumnData of singles: by moment, then light, then place, then colour, then a and b
+}
+
 /// What a field of a shader's Params holds.
 /// Field1 to Field3: numbers on a grid of as many axes, `size` to a place.
 enum ShaderFieldType : ubyte { Float = 0, Int = 1, Uint = 2, Bool = 3, Texture = 4, TextureUint = 5, Sampler = 6, Field1 = 7, Field2 = 8, Field3 = 9 }
@@ -2133,6 +2156,7 @@ table Baked {
   color_ranges:[ColorRange] (id: 8);     // by node, unique
   shaders:[BakedShader] (id: 9);
   shader_build:ShaderBuild (id: 10);     // present where `shaders` is
+  sent_light:SentLight (id: 11);         // present where a light of the scene asks for it (an automatic Fill; a Sky or an Environment that casts)
 }
 
 table BuildInfo {

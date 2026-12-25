@@ -140,8 +140,14 @@ table SkyLight {
 table FillLight {
   values:[Vec3f] (id: 0);
   steps:[ushort] (id: 1);
-  /// A vector for each value: a surface of normal n gets value * max(1 + dot(lean, n), 0). Absent where all are 0.
-  lean:[Vec3f] (id: 2);
+}
+
+/// What the scene's surfaces send on at the frame (package.fbs SentLight), of all its lights together: scene-linear radiance.
+table SentAround {
+  places:[Vec3f] (id: 0);   // view-relative, at most 64
+  reach:float (id: 1);
+  values:[float] (id: 2);   // for each distinct value, by place: four numbers for red, four for green, four for blue
+  steps:[ushort] (id: 3);
 }
 
 /// A Tier-1 mesh resource (MeshData).
@@ -311,6 +317,7 @@ table Tier1Section {
   draws:[Tier1Draw] (id: 2);
   cards:[InWorldCard] (id: 3);
   fill:FillLight (id: 4);
+  sent:SentAround (id: 5);      // absent where there is none
 }
 
 /// A run of a step's draws, [first, last), that shows as one (scene/description.h DrawGroup): its picture is faded,

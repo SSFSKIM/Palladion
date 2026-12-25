@@ -1,4 +1,5 @@
 #include "palladion/eval/scene.h"
+#include "palladion/eval/sent_light.h"
 
 #include <algorithm>
 #include <atomic>
@@ -583,6 +584,11 @@ bool Preparer::run() {
     if (!rows) return invalid(error);
     e_.rows = std::make_shared<const RowTables>(std::move(*rows));
   }
+  {
+    std::string error;
+    e_.sent = held_sent_light(*e_.container, error);
+    if (!error.empty()) return invalid(error);
+  }
   e_.nodes.resize(count);
   if (const auto* entities = pkg.entities())
     for (std::uint32_t k = entities->size(); k-- > 1;) {  // entry 0 is the null entity
@@ -933,7 +939,7 @@ bool Preparer::node(std::uint32_t i) {
       if (p.light == S::LightKind::Directional) p.angular_size = float(l.angular_size());
       p.width = float(l.width()), p.height = float(l.height());
       p.two_sided = l.two_sided();
-      if (const S::Vec3* c = l.mean_color(); c && l.automatic()) p.surfaces = {true, {c->x(), c->y(), c->z()}, l.area(), {l.middle()->x(), l.middle()->y(), l.middle()->z()}, l.reach()};
+      p.automatic = l.automatic();
       return true;
     }
     case S::NodeKind::Path2D:

@@ -37,6 +37,7 @@
 #include "palladion/eval/properties.h"
 #include "palladion/eval/reads.h"
 #include "palladion/eval/scene.h"
+#include "palladion/eval/sent_light.h"
 #include "palladion/eval/tables.h"
 #include "palladion/eval/trail.h"
 
@@ -222,15 +223,6 @@ inline constexpr std::uint32_t kReadLeaf = 0x80000000u;
 std::vector<double> leaf_values(const KernelInfo& k, std::int64_t time, std::span<const double> reads);
 
 class FormulaTable;  // formulas.h
-
-/// What an automatic fill reads of the scene's surfaces as it starts (package.fbs Light).
-struct FillSurfaces {
-  bool automatic = false;
-  std::array<double, 3> color{};
-  double area = 0;
-  std::array<double, 3> middle{};
-  double reach = 0;
-};
 
 /// The definition that a fill, a stroke or a surface's map uses (package.fbs PaintUse), and whether it lies in the node's box.
 struct PaintPrep {
@@ -609,7 +601,7 @@ struct NodePrep : SourcePrep {
   bool casts_shadows = false;  // a Surface or a Light: package.fbs
   float angular_size = 0, width = 0, height = 0;
   bool two_sided = false;
-  FillSurfaces surfaces;  // a Fill's
+  bool automatic = false;  // a Fill's
 
   bool draws_2d() const {
     return kind == S::NodeKind::Path2D || kind == S::NodeKind::Text || kind == S::NodeKind::Equation ||
@@ -884,6 +876,7 @@ struct SceneEvaluator::Impl {
   std::int64_t duration = 0;
   Graph graph;
   std::shared_ptr<const RowTables> rows;  // of a package with copies
+  std::shared_ptr<const SentLight> sent;  // what the surfaces send on, where the build measured it
   std::vector<NodeFacts> facts;  // of the graph's nodes (validate)
   std::vector<NodePrep> nodes;
   std::vector<Ordered> ordered;  // the nodes with an order_by (NodePrep::ordered)

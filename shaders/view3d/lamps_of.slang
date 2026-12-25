@@ -14,8 +14,7 @@ static const uint kFillPlaces = 64u;  // at most
 // arrives there on a surface that faces `way`: for a colour x + dot(yzw, way).
 struct FillPlace { float4 at, red, green, blue; };  // at.w: 1 over the square of how far such a place reaches
 struct AroundLight {
-    float4 overhead, horizon, ground, fill, lean;
-    uint places, pad0, pad1, pad2;  // 0: the fill is one colour that leans
+    float4 overhead, horizon, ground, fill;  // fill.w: how many places there are
     FillPlace place[kFillPlaces];
 };
 
@@ -97,7 +96,7 @@ float3 openByBounces(float open, float3 color) { return open / (1.0 - .9 * satur
 void sentBack(AroundLight* c, float3 at, float3 n, float3 r, out float3 facing, out float3 from) {
     float all = 0.0;
     float4 red = 0.0, green = 0.0, blue = 0.0;
-    [loop] for (uint k = 0; k < c->places; ++k) {
+    [loop] for (uint k = 0; k < uint(c->fill.w); ++k) {
         const FillPlace f = c->place[k];
         const float3 d = f.at.xyz - at;
         const float near = 1.0 / (dot(d, d) * f.at.w + 0.02), w = near * near;
@@ -119,8 +118,12 @@ float3 allRound(AroundLight* c, Scattering s, Lobe lobe, Round round) {
         const float3 goes = s.normal * (2.0 * dot(s.normal, s.toEye)) - s.toEye, eye = round.about * (2.0 * dot(round.about, goes)) - goes;
         open = mirroredOpen(s.f0, s.width, mul(openFrame(round.about), eye), round.opens.a, round.opens.b);
     }
-    float3 fill = c->fill.rgb * max(1.0 + dot(c->lean.xyz, s.normal), 0.0), glossy = fill;
-    if (c->places != 0u) sentBack(c, s.position, s.normal, s.normal * (2.0 * dot(s.normal, s.toEye)) - s.toEye, fill, glossy);
+    float3 fill = c->fill.rgb, glossy = fill;
+    if (c->fill.w > 0.0) {
+        float3 facing, from;
+        sentBack(c, s.position, s.normal, s.normal * (2.0 * dot(s.normal, s.toEye)) - s.toEye, facing, from);
+        fill += facing, glossy += from;
+    }
     const LampLight near = evenLight(s, lobe, fill);
     return lobe.matte * even + mirrored * open + near.diffuse * openByBounces(part.w, s.diffuse) * fill + near.mirrored * part.w * glossy;
 }

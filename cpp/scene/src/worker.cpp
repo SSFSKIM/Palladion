@@ -860,10 +860,10 @@ Worker::StateParts Worker::state_parts() const {
 
 namespace {
 
-/// Whether light from all round falls on anything of the frame that things darken. All such light has a fill in it: of a sky or
-/// an environment what those things send on (eval's frame_light.h). One without arrives whole.
+/// Whether light from all round falls on anything of the frame that things darken. Such light has a fill in it, or what
+/// those things send on (eval's frame_light.h). A sky or an environment without either arrives whole.
 bool lit_around(const Scene3& s) {
-  return !s.fill.dark() &&
+  return (!s.fill.dark() || !s.sent.places.empty()) &&
          std::ranges::any_of(s.runs, [](const Scene3::Placed& p) { return p.run->lit; });
 }
 
@@ -1107,6 +1107,7 @@ std::shared_ptr<const FrameDescription> Worker::State::describe_in(State& s, std
           ok = ok && ir::finite_light(v) && (l.kind != schema::LightKind::Rectangle || ir::square_panel(v.place));
       for (const SkyValue& v : d->scene3->sky.values) ok = ok && ir::finite_light(v);
       for (const FillValue& v : d->scene3->fill.values) ok = ok && ir::finite_light(v);
+      for (const ir::SentValue& v : d->scene3->sent.light.values) ok = ok && ir::finite_light(v);
       for (const Scene3::Placed& p : d->scene3->runs)
         for (std::size_t k = 0; p.run->shaded && k < p.run->draws.size(); ++k) {
           const Draw3& x = p.run->draws[k];

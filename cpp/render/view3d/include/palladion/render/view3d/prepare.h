@@ -77,14 +77,12 @@ SurfaceCamera surface_camera(const scene::CameraStep&, std::uint32_t width, std:
 // The raster's depth at such a depth d: x + y / d in perspective, x + y * d else.
 std::array<float, 2> raster_depth(const scene::CameraStep&);
 
-// The light from all round at a step, pre-exposed, and the fill's lean (ir::FillValue): lit.slang's. The fourth of each is 0.
-inline constexpr std::uint32_t kFillPlaces = 64;
+// The light from all round at a step, pre-exposed, and what the surfaces send on (ir::SentValue): lamps_of.slang's. All floats: add_mean_light.
 struct AroundLight {
-  float overhead[4], horizon[4], ground[4], fill[4], lean[4];
-  std::uint32_t places, pad[3];
-  float place[kFillPlaces][16];
+  float overhead[4], horizon[4], ground[4], fill[4];  // the fourth of `fill`: how many places there are
+  float place[ir::kMostSentPlaces][16];               // where, view-relative; 1 / reach^2; four numbers a colour
 };
-static_assert(sizeof(AroundLight) == 96 + 64 * kFillPlaces);
+static_assert(sizeof(AroundLight) == 64 + 64 * ir::kMostSentPlaces);
 
 // A card's, its depth plane or a glyph's map (card.h); and what holds the colours and the images of surfaces.
 struct DrawRecord {

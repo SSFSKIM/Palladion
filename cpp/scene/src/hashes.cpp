@@ -207,7 +207,7 @@ bool usual_light(const Scene3& s) {
            l.width == 0 && l.height == 0 && !l.two_sided && l.value.steps.empty();
   };
   const SkyValue& sky = s.sky.at(0);
-  return std::all_of(s.lamps.begin(), s.lamps.end(), usual) && s.sky.steps.empty() && s.fill.dark() &&
+  return std::all_of(s.lamps.begin(), s.lamps.end(), usual) && s.sky.steps.empty() && s.fill.dark() && s.sent.places.empty() &&
          ir::same_light(sky, SkyValue{sky.overhead, sky.overhead, sky.overhead});
 }
 
@@ -241,7 +241,14 @@ Hash light_step_hash(const Scene3& s, std::size_t step, Bytes* preimage) {
   }
   const SkyValue& sky = s.sky.at(step);
   e.f32s(sky.overhead).f32s(sky.horizon).f32s(sky.ground).f32s(s.fill.at(step).color);
-  if (s.fill.at(step).lean != Vec3{}) e.f32s(s.fill.at(step).lean);
+  if (!s.sent.places.empty()) {
+    e.count(s.sent.places).f32(s.sent.reach);
+    const ir::SentValue& v = s.sent.light.at(step);
+    for (std::size_t k = 0; k < s.sent.places.size(); ++k) {
+      e.f32s(s.sent.places[k]);
+      for (const auto& four : v.at[k]) e.f32s(four);
+    }
+  }
   return e.done();
 }
 

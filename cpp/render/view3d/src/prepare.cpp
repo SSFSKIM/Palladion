@@ -11,9 +11,7 @@
 #include <array>
 #include <bit>
 #include <cmath>
-#include <cstdlib>
 #include <cstring>
-#include <fstream>
 #include <map>
 #include <optional>
 #include <span>
@@ -198,7 +196,7 @@ StepUniforms lighting(const scene::Scene3& s, const scene::View& view, uint32_t 
   u.size[0] = width;
   u.size[1] = height;
   u.band[1] = uint32_t(s.lamps.size());
-  const auto open = ir::OpenLight::of(s.sky.at(step), s.fill.at(step));  // lit.h has what differs by side and what arrives
+  const auto open = ir::OpenLight::of(s.sky.at(step), s.fill.at(step), s.sent.light.at(step), s.sent.places.size());  // lit.h has what differs by side and what arrives
   for (size_t c = 0; c < 3; ++c) {
     u.env[c] = float(open.level[c] * exposure);
     for (size_t axis = 0; axis < 3; ++axis) slope_at(u, 3 * axis + c) = float(open.slope[axis][c] * exposure);
@@ -365,20 +363,6 @@ abi::Look& look_at(PreparedView& p, const scene::Scene3::Placed& run, size_t r, 
   return p.looks[p.runs[r].looks + i];
 }
 
-// SPIKE: the places of a file, 16 numbers each.
-const std::vector<double>& measured_crudely() {
-  static const std::vector<double> places = [] {
-    std::vector<double> out;
-    if (const char* path = std::getenv("PLD_SENT"); path && *path) {
-      std::ifstream in(path);
-      for (double v; in >> v;) out.push_back(v);
-      if (out.size() % 16 || out.size() > 16 * kFillPlaces) throw std::runtime_error("PLD_SENT");
-    }
-    return out;
-  }();
-  return places;
-}
-
 void write_records(PreparedView& p, const scene::Scene3& s, const scene::View& view, std::span<const uint32_t> slots, const Pictured& pictured,
                    uint32_t width, uint32_t height, bool darkened) {
   // By a sky that differs by side a surface is shaded as by one that is darkened, of which all arrives.
@@ -393,11 +377,14 @@ void write_records(PreparedView& p, const scene::Scene3& s, const scene::View& v
     AroundLight a{};
     for (size_t c = 0; c < 3; ++c) {
       a.overhead[c] = float(double(sky.overhead[c]) * exposure), a.horizon[c] = float(double(sky.horizon[c]) * exposure);
-      a.ground[c] = float(double(sky.ground[c]) * exposure), a.fill[c] = float(double(fill.color[c]) * exposure), a.lean[c] = fill.lean[c];
+      a.ground[c] = float(double(sky.ground[c]) * exposure), a.fill[c] = float(double(fill.color[c]) * exposure);
     }
-    if (const auto& m = measured_crudely(); !m.empty()) {
-      a.places = uint32_t(m.size() / 16);
-      for (size_t i = 0; i < m.size(); ++i) a.place[i / 16][i % 16] = float(i % 16 < 3 ? m[i] - s.origin[i % 16] : i % 16 == 3 ? m[i] : m[i] * exposure);
+    a.fill[3] = float(s.sent.places.size());
+    for (size_t i = 0; i < s.sent.places.size(); ++i) {
+      std::copy_n(s.sent.places[i].data(), 3, a.place[i]), a.place[i][3] = 1 / (s.sent.reach * s.sent.reach);
+      const auto& at = s.sent.light.at(k).at[i];
+      for (size_t c = 0; c < 3; ++c)
+        for (size_t x = 0; x < 4; ++x) a.place[i][4 + 4 * c + x] = float(double(at[c][x]) * exposure);
     }
     p.around.push_back(a);
   }

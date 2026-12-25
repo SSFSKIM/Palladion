@@ -421,7 +421,7 @@ void Writer::sections_at(const Scene& sc) {
     step.near = f32(n[P::NearClip][0]);
     step.far = f32(n[P::FarClip][0]);
     camera_steps_.push_back(step);
-    light_->add(origin_, [&](std::uint32_t i) -> const EvaluatedNode& { return node(sc, i); },
+    light_->add(sc.time, origin_, [&](std::uint32_t i) -> const EvaluatedNode& { return node(sc, i); },
                 [&](std::uint32_t i) -> const eval::Mat4& { return world(at(sc, i), Reader::W9); });
   }
 }
@@ -3364,6 +3364,7 @@ std::shared_ptr<const Scene3> Writer::tier1() {
     }
     t.sky = std::move(light.sky);
     t.fill = std::move(light.fill);
+    t.sent = std::move(light.sent);
   }
   t.hash = scene3_hash(t);
   return std::move(scene3_);
