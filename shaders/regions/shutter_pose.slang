@@ -28,7 +28,12 @@ PosedRef posedOf(uint k) { return ((PosedRef*)(g.views + 2u))[k]; }
 
 // A pixel of a view: the solid surface it shows, or what it shows of the transparent layer. `set` ~0: nothing of the layer.
 // `samples`: a bit for each of the pixel's four that is of it.
-struct Shown { float z; uint set, samples; };
+struct Shown {
+    float z;
+    uint set, samples;
+    // Whether the sample at a place of it is of it.
+    bool has(float2 at) { return (samples >> placeNear(at) & 1u) != 0u; }
+};
 static const uint kNoLayer = ~0u;
 Shown shownAt<let layer : uint>(ViewRef r, PosedRef q, int2 on) {
     const int3 p = int3(clamp(on, int2(0), int2(g.p->size) - 1), 0);
@@ -82,6 +87,9 @@ struct Found {
 struct Last { uint m; float z; float2 way; uint set; };
 Last none() { return { ~0u, 0.0, float2(0.0), 0u }; }
 
+// px: how far what stands there may be from where it was sought and be what is seen. For a place no more than its own quarter, for a
+// thin bar's neighbour may be another. The middle only says whether the places have to look.
+static const float kNear = 0.25;
 // How far a moment is from the view's instant towards the shutter's opening or its close: -1 to 1.
 float beforeOrAfter(ViewRef r, float t) { return t < r.time.x ? (t - r.time.x) / r.time.x : (t - r.time.x) / (1.0 - r.time.x); }
 // A thing that bends: each point has a way of its own. The place whose way leads here, by the last two that were read (Broyden's
@@ -104,7 +112,7 @@ Found bent<let layer : uint>(ViewRef r, PosedRef q, Things* list, uint set, floa
         f.at = x - to;
         f.z = s.z;
         f.depth = s.z * (1.0 + onWay(float2(deep.x - 1.0), float2(deep.y - 1.0), by).x);
-        f.any = all(abs(off) < 0.75);
+        f.any = all(abs(off) < (own ? kNear : 0.75));
         if (all(abs(off) < 0.1)) return f;
         float2 step = off;
         if (i != 0u) {
@@ -189,7 +197,7 @@ Found search<let layer : uint>(uint k, uint slot, float2 x, float t, bool own, i
                 f.at = to;
                 f.z = s.z;
                 f.set = its;
-                f.any = all(miss < 0.75);
+                f.any = all(miss < (own ? kNear : 0.75));
                 if (all(miss < 0.1)) break;
                 // On what is seen aslant the depth changes with the place, evenly as the raster has it: the last two tell how fast.
                 const float r = s.z - z;
@@ -237,9 +245,10 @@ Seen seenOf(ViewRef r, PosedRef q, float2 at, float t) {
 }
 bool part(Seen a, Seen b) { return distance(a.gone, b.gone) >= kTogether; }
 // What a moment uncovers that the view hides, without a ray: against the way of what stands before it in the view, to where that
-// ends. What is farther there is what comes to be seen, taken from just past the edge. What is nearer there hides more of the
-// surface itself, which looks as it does just before that edge. All ways are seen from the farthest thing of the tile's list,
-// so that a camera that moves makes no difference.
+// ends. What is farther there is what comes to be seen, taken from just past the edge, be it a sample alone that the thing leaves
+// free between two of its bars. What is nearer there hides more of the surface itself, which looks as it does just before that
+// edge. All ways are seen from the farthest thing of the tile's list, so that a camera that moves makes no difference.
+static const uint kThrough = ~1u;  // Found::set: a free sample, of something farther, and nobody has kept what
 Found beside(uint k, uint slot, float2 x, float t) {
     const ViewRef r = g.views[k];
     const PosedRef q = posedOf(k);
@@ -250,27 +259,30 @@ Found beside(uint k, uint slot, float2 x, float t) {
     float2 at = x;
     if (m > 0u && posesIn(list->set[m - 1u]) > 1u && !bends(list->set[m - 1u])) at = comes(poseAt(rows, list->set[m - 1u], t), x, list->z[m - 1u]);
     at = clamp(at, float2(0.5), float2(g.p->size) - 0.5);
-    // At 1 lies what is at x if it goes as that thing does. The edge lies between the two, where the places part most from one
-    // to the next: six steps find about where, four halves of it just where.
-    Seen own = seenOf(r, q, at, t), there = own, last = own;
+    // At 1 lies what is at x if it goes as that thing does. The edge lies between the two, where a sample is free or something
+    // begins that goes another way (`back` is how far the two have parted): six steps find about where, four halves just where.
+    Seen own = seenOf(r, q, at, t), there = own;
     const float2 back = x - (at + own.gone);
-    float least = 0.0, past = 1.0, most = -1.0;
-    for (uint i = 0; i < 10u; ++i) {
-        const float on = i < 6u ? float(i + 1u) / 6.0 : 0.5 * (least + past);
-        const Seen s = seenOf(r, q, at + on * back, t);
-        const float apart = distance(s.gone, last.gone);
-        if (i >= 6u) {
-            if (distance(s.gone, own.gone) > distance(s.gone, there.gone)) { past = on; there = s; }
-            else { least = on; own = s; }
-        } else if (apart > most) { most = apart; least = float(i) / 6.0; past = on; own = last; there = s; }
-        last = s;
+    float least = 0.0, past = 1.0;
+    bool gone = !own.s.has(at);
+    if (gone) past = 0.0;
+    uint walked = 0u;
+    [loop] for (uint i = 0; i < 10u && past != 0.0; ++i) {
+        if (!gone && walked == 6u) break;
+        const float on = gone ? 0.5 * (least + past) : float(++walked) / 6.0;
+        const float2 place = at + on * back;
+        const Seen s = seenOf(r, q, place, t);
+        if (!s.s.has(place) || distance(own.gone, s.gone) > 0.25 * length(back)) { past = on; there = s; gone = true; }
+        else { least = on; own = s; }
+        if (gone && i < 5u) i = 5u;
     }
-    if (distance(own.gone, there.gone) < 0.05) least = past = 1.0;  // it is all one
-    Found f = { at + (there.s.z > own.s.z ? least : past) * back, 0.0, 0.0, kNothing, true };
+    const float2 on = at + past * back;
+    const bool through = gone && !there.s.has(on);
+    Found f = { gone && !through && there.s.z > own.s.z ? at + least * back : on, 0.0, 0.0, kNothing, true };
     f.at = clamp(f.at, float2(0.5), float2(g.p->size) - 0.5);
     const Shown s = shownAt<0>(r, q, int2(floor(f.at)));
     f.z = s.z;
-    f.set = s.set;
+    f.set = through ? kThrough : s.set;
     f.depth = s.z;
     return f;
 }

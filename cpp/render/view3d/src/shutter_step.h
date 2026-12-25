@@ -155,7 +155,9 @@ static_assert(sizeof(PosedRef) == 112);
 inline U tiles(U pixels) { return (pixels + kTile - 1) / kTile; }
 // The widest margin of a view, 256 px at 4K, in whole tiles, and what one has that a surface of unknown extent is in.
 inline U usual_margin(U height) { return tiles((48 * height + 1079) / 1080) * kTile; }
-inline float tolerance(U height) { return 4 * float(height) / 2160; }  // px between motions that count as one
+// px between motions that count as one, over a view's part of the shutter: twice as much took a fence and the sky behind it for
+// one thing, and its bars went the sky's way.
+inline float tolerance(U height) { return 2 * float(height) / 2160; }
 // Which lights a frame's surfaces send: radiance and what is shown as it is; or radiance alone (shutter.slang's ONE_LIGHT)
 // or the other alone (NO_LIGHT), and then a pixel's fits one texture.
 enum class Lights : U { Two, Lit, Shown };

@@ -188,20 +188,20 @@ void csAreas(uint3 gid : SV_GroupID, uint lane : SV_GroupIndex) {
             if (any(none != 0u) && !sky) [ForceUnroll] for (uint j = 0; j < kSlots; ++j) if (j == big) e[j].places |= none;
             for (uint j = 0; j <= kSlots; ++j) {
                 const bool behind = j == kSlots;
-                EdgeShare one;
-                one.places = behind ? (sky ? none : 0u) : e[j].places, one.lent = 0u;
-                if (all(one.places == 0u)) continue;
+                const uint2 places = behind ? (sky ? none : 0u) : e[j].places;
+                if (all(places == 0u)) continue;
                 const uint draw = behind ? kNone : e[j].draw;
                 uint others = 0u;
                 if (!behind) [ForceUnroll] for (uint i = 0; i < kSlots; ++i) others += i != j && e[i].draw == draw && any(e[i].places != 0u) ? 1u : 0u;
-                one.by = seenBy(own, draw, one.places, others);
-                if (one.by == 0u) {
-                    if (count2(one.places) <= g.frame->tune[0] || !lent(p, one.places, behind ? 0u : e[j].id, draw, behind ? float3(0) : e[j].z, light[more])) continue;
-                    one.lent = more++;
+                const uint by = seenBy(own, draw, places, others);
+                uint from = 0u;
+                if (by == 0u) {
+                    if (count2(places) <= g.frame->tune[0] || !lent(p, places, behind ? 0u : e[j].id, draw, behind ? float3(0) : e[j].z, light[more])) continue;
+                    from = more++;
                 }
-                share[count++] = one;
+                share[count++] = shareOf(places, by, from, behind ? 0u : draw + 1u, behind ? 0.0 : dot(e[j].z, float3(float2(uint2(p) & 7u) + middleOf(places), 1.0)));
             }
-            if (count == 1u && share[0].by == 15u) count = 0u;  // as it is already
+            if (count == 1u && share[0].by() == 15u) count = 0u;  // as it is already
             if (count == 0u) more = 0u;
         }
     }

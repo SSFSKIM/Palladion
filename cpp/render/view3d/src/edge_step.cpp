@@ -183,9 +183,10 @@ void put_frame(const CpuContext& c, const FrameData& f, float contrast, std::byt
     if (const char* s = std::getenv("PLD_EDGE_TUNE")) std::sscanf(s, "%u,%u,%u,%u", &t[0], &t[1], &t[2], &t[3]);
     return t;
   }();
+  const U surfaces = 0;  // 1 for a reader that wants the surfaces' own areas
   const abi::EdgeFrame frame{half, contrast > 0 ? contrast : std::numeric_limits<float>::max(), look, U(room(c.sizes, Triangle)), U(room(c.sizes, Pixel)), U(room(c.sizes, Part)),
                              U(rings(f) * sizeof(abi::EdgeRing) / 4), {depth[0], depth[1]}, camera.pixel,
-                             camera.perspective, {tune[0], tune[1], tune[2], tune[3]}};
+                             camera.perspective, {tune[0], surfaces, tune[2], tune[3]}};
   std::memcpy(to, &frame, sizeof frame), to += sizeof frame;
   const auto put = [&](const abi::EdgeRing& r) { std::memcpy(to, &r, sizeof r), to += sizeof r; };
   for (const DrawSet::Mesh& m : f.set->meshes) put({sides.at(m.name), 0, 0});

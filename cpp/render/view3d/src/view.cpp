@@ -399,7 +399,7 @@ bool reads_view(std::string_view kind) {
          kind == kMaterialLit || kind == kWideMaterialLit || kind == kMaterials || kind == kWideMaterials ||
          kind == kShutterNeed || kind == kShutterMotion || kind == kShutterLookup || kind == kShutterGlass ||
          kind == kFrontSurfaces || kind == kWideFrontSurfaces || kind == kWideUnderSurfaces || kind == kWideBehindSurfaces ||
-         kind == kClean || kind == kLitClean || kind == kMaterialLitClean ||
+         cleans(kind) ||
          kind.starts_with(kKeySurfaces);
 }
 
@@ -916,7 +916,7 @@ bool opaque_fits(const FitContext& c) {
 }
 
 // The step that lights a view: its own, but for lit.h's kWideLit and what lies over that, which say.
-U light_of(const Node& view) { return view.params[view.kind && (view.kind->id == kWideLit || view.kind->id == kWideMaterialLit || view.kind->id == kShutterGlass) ? 3 : 2].u; }
+U light_of(const Node& view) { return view.params[view.kind && (lights_wide(view.kind->id) || view.kind->id == kShutterGlass) ? 3 : 2].u; }
 
 // Why the view's node is not the one that this frame's data was prepared for, or "".
 std::string mismatch(const SizeContext& c, const FrameData& f) {
@@ -2428,15 +2428,23 @@ static void register_lit(graph::Registry& r, ViewStorage storage, TileResolve ti
   const char* kind = materials ? kWideMaterialLit : kWideLit;
   std::string error;
   bool added = true;
-  for (const bool airy : {true, false}) {
-    auto wide = *r.implementation(materials ? kMaterialLit : kLit, airy ? "lit.surfaces.opaque.air" : "lit.surfaces.opaque");
-    wide.kind = kind, wide.id = airy ? "lit.surfaces.wide.air" : "lit.surfaces.wide", wide.group = "lit.surfaces.wide";
+  const auto widen = [&](graph::Implementation wide, const char* of, std::string group, bool airy) {
+    wide.kind = of, wide.id = airy ? group + ".air" : group, wide.group = std::move(group);
     wide.forms.ids.clear();
     if (!materials) wide.forms.inputs.resize(lit_step::Front);
     wide.exec.fits = nullptr;
     if (airy) wide.exec.fits = [](const FitContext& c) { return c.within("a frame with nothing in its air", !has_air(c), 0); };
     added = added && r.add_implementation(std::move(wide), &error);
+  };
+  if (r.kind(kLitClean)) {
+    const char* cleaned = materials ? kWideMaterialLitClean : kWideLitClean;
+    for (const float contrast : kEdgeContrasts)
+      for (const bool airy : {true, false})
+        widen(*r.implementation(materials ? kMaterialLitClean : kLitClean, edge_group(contrast) + (airy ? ".opaque.air" : ".opaque")), cleaned, edge_group(contrast), airy);
+    added = added && r.prefer(cleaned, gpu::DeviceClass::VulkanCore, {edge_group(kEdgeContrasts[0])}, &error);
   }
+  for (const bool airy : {true, false})
+    widen(*r.implementation(materials ? kMaterialLit : kLit, airy ? "lit.surfaces.opaque.air" : "lit.surfaces.opaque"), kind, "lit.surfaces.wide", airy);
   if (!added || !r.prefer(kind, gpu::DeviceClass::VulkanCore, {"lit.surfaces.wide"}, &error))
     throw std::logic_error("register_lit: " + error);
 }

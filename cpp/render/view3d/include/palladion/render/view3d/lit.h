@@ -69,11 +69,15 @@ std::uint32_t shares_where(const scene::Scene3&);
 /// one more parameter, last: the step whose lamps and sky light it, which may be another than the camera's.
 inline constexpr char kWideLit[] = "engine.lit3d.wide";
 
+/// And cleaned, as kLitClean is of kLit, over kWideDrawnSurfaces alone: one more parameter, the look. For a reader that sees each
+/// pixel of the view about as large as it is: a lens where it is focused (lens.h).
+inline constexpr char kWideLitClean[] = "engine.lit3d.wide.clean";
+
 /// The two again for a frame where a package's shader gives surfaces their material (cpp/render/materials): kinds of their own,
 /// so that no other frame's kernels have it in them. Each has one port more, `materials`, after engine.lit3d's: a product in
 /// kMaterialsForm made from the same surfaces, or nothing. Of the wide one the three ports before it are always empty.
 inline constexpr char kMaterialLit[] = "engine.lit3d.materials", kWideMaterialLit[] = "engine.lit3d.materials.wide";
-inline constexpr char kMaterialLitClean[] = "engine.lit3d.materials.clean";  // as kLitClean is of kLit
+inline constexpr char kMaterialLitClean[] = "engine.lit3d.materials.clean", kWideMaterialLitClean[] = "engine.lit3d.materials.wide.clean";  // as kLitClean is of kLit
 /// What makes it, of kSurfaces' product and of kWideSurfaces': engine.view3d's port and parameters (a wide one's), the
 /// surfaces, and the textures that shaders of the package make for those materials, in the order of scene::material_calls.
 inline constexpr char kMaterials[] = "engine.materials", kWideMaterials[] = "engine.materials.wide";
@@ -84,7 +88,9 @@ inline constexpr char kMaterialsForm[] = "materials.v1";
 enum MaterialsComponent : std::uint32_t { MaterialsFirst, MaterialsRest };
 
 /// Whether nodes of a kind clean edges.
-inline bool cleans(std::string_view kind) { return kind == kClean || kind == kLitClean || kind == kMaterialLitClean; }
+inline bool cleans(std::string_view kind) { return kind == kClean || kind == kLitClean || kind == kMaterialLitClean || kind == kWideLitClean || kind == kWideMaterialLitClean; }
+/// Whether they are of the opaque part of a wide view.
+inline bool lights_wide(std::string_view kind) { return kind == kWideLit || kind == kWideMaterialLit || kind == kWideLitClean || kind == kWideMaterialLitClean; }
 
 /// The kinds and their forms; after register_surfaces_kind.
 void register_lit_kind(graph::Registry&);
