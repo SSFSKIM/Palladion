@@ -163,6 +163,9 @@ std::size_t bytes_of(const detail::GeometryEffect& g) {
 
 /// What differs between a node with a memo's effect and the same node with the step run (empty
 /// when nothing does).
+bool same_bent(const eval::NodeGeometry& a, const eval::NodeGeometry& b) {
+  return a.bent == b.bent || (a.bent && b.bent && a.bent->size() == b.bent->size() && std::memcmp(a.bent->data(), b.bent->data(), a.bent->size() * sizeof(float)) == 0);
+}
 std::string effect_difference(const eval::EvaluatedNode& a, const eval::EvaluatedNode& b) {
   auto same = [](const auto& x, const auto& y) { return std::memcmp(&x, &y, sizeof x) == 0; };
   if (a.embedding != b.embedding || a.domain != b.domain) return "embedding";
@@ -182,6 +185,7 @@ std::string effect_difference(const eval::EvaluatedNode& a, const eval::Evaluate
        !same(a.geometry.head_point, b.geometry.head_point) || !same(a.geometry.window_bounds, b.geometry.window_bounds)))
     return "trail";
   if (!same(a.geometry.along, b.geometry.along)) return "samples";
+  if (!same_bent(a.geometry, b.geometry)) return "how its rig bends it";
   if (!same(a.local_bounds, b.local_bounds) || !same(a.bounds, b.bounds)) return "bounds";
   return {};
 }
@@ -350,6 +354,7 @@ std::string scene_difference(const Scene& a, std::size_t count, const EvaluatedS
         !x.geometry.path != !y.geometry.path)
       return at + "geometry";
     if (!same(x.geometry.along, y.geometry.along)) return at + "samples";
+    if (!same_bent(x.geometry, y.geometry)) return at + "how its rig bends it";
     if (x.geometry.kind == eval::NodeGeometry::Kind::Trail &&  // C3 V7: the range, its head and window by bits
         (x.geometry.first != y.geometry.first || x.geometry.last != y.geometry.last ||
          x.geometry.head != y.geometry.head || !bits(x.geometry.head_point, y.geometry.head_point) ||

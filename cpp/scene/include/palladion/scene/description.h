@@ -373,9 +373,10 @@ struct Kernel {
   Vec4 domain{};  // u_min, u_max, v_min, v_max
 };
 
-/// A mesh whose points are data over time (package.fbs SampledMesh), at each shutter step.
+/// A mesh whose points are data over time (package.fbs SampledMesh) or come from a rig (SkinnedMesh), at each shutter step.
 struct Shape {
-  /// Between samples `from` and `to` of `samples`, `share` of the way; at a sample both are it and the share is 0.
+  /// Between samples `from` and `to` of `samples`, `share` of the way; at a sample both are it and the share is 0. Of a skin likewise
+  /// between two of `bent`, whose numbers are mixed.
   struct At {
     std::uint32_t from = 0, to = 0;
     float share = 0;
@@ -390,6 +391,13 @@ struct Shape {
   Hash rest;
   float step = 0;             // seconds from one sample to the next
   bool carried = false;       // schema::ShapeBetween::Carried
+  /// Of a mesh that a rig bends: its skin, a SkinData of the package or derived (eval/skin.h), and what the skin's stages take, as
+  /// eval::NodeGeometry::bent has it. Then there are no samples, and `bent_rest` says how it stands with all that the rig is told at
+  /// rest, in place of `rest`.
+  Hash skin;
+  std::vector<std::shared_ptr<const std::vector<float>>> bent;
+  std::shared_ptr<const std::vector<float>> bent_rest;
+  bool skinned() const { return !bent.empty(); }
   /// Of the mesh: how many there are of each.
   std::uint32_t points = 0, vertices = 0, triangles = 0;
 };

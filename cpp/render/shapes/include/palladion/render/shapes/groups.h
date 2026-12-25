@@ -49,6 +49,13 @@ inline constexpr std::uint32_t kRestFrom = 8192;
 /// Whether the posing reads the same of both.
 inline bool same_shape(const scene::Shape& a, const scene::Shape& b) {
   if (&a == &b) return true;
+  if (a.skinned() || b.skinned()) {
+    if (a.mesh != b.mesh || a.skin != b.skin || a.at.size() != b.at.size()) return false;
+    const auto same = [](const auto& x, const auto& y) { return x == y || (x->size() == y->size() && std::memcmp(x->data(), y->data(), x->size() * sizeof(float)) == 0); };
+    for (std::size_t k = 0; k < a.at.size(); ++k)
+      if (!same(a.bent[a.at[k].from], b.bent[b.at[k].from]) || !same(a.bent[a.at[k].to], b.bent[b.at[k].to]) || a.at[k].share != b.at[k].share) return false;
+    return true;
+  }
   if (a.mesh != b.mesh || a.at.size() != b.at.size() || a.step != b.step || a.carried != b.carried) return false;
   for (std::size_t k = 0; k < a.at.size(); ++k)
     if (a.samples[a.at[k].from] != b.samples[b.at[k].from] || a.samples[a.at[k].to] != b.samples[b.at[k].to] || a.at[k].share != b.at[k].share) return false;
@@ -92,6 +99,14 @@ struct Words {
     put(s.mesh.bytes.data(), 32);
     const std::uint32_t counts[] = {s.points, s.vertices, s.triangles, steps_of(s), s.carried, value};
     put(counts, sizeof counts), put(&s.step, sizeof s.step);
+    if (s.skinned()) {
+      put(s.skin.bytes.data(), 32);
+      for (const auto& a : s.at) {
+        for (const auto& b : {s.bent[a.from], s.bent[a.to]}) put(b->data(), b->size() * sizeof(float));
+        put(&a.share, sizeof a.share);
+      }
+      return;
+    }
     for (const auto& a : s.at) put(s.samples[a.from].bytes.data(), 32), put(s.samples[a.to].bytes.data(), 32), put(&a.share, sizeof a.share);
   }
 };
@@ -110,11 +125,14 @@ inline ir::Hash group_hash(const scene::Scene3& s, const Group& g) {
   return ir::blake3(w.bytes);
 }
 
-/// The shape at rest that rays' structure of a large one is refitted from: its record's first sample. False where it says none.
-inline bool rests(const scene::Shape& s) { return s.rest != ir::Hash{}; }
+/// The shape at rest that rays' structure of a large one is refitted from: its record's first sample, or as its rig has it when it
+/// is told nothing. False where it says none.
+inline bool rests(const scene::Shape& s) { return s.rest != ir::Hash{} || s.bent_rest; }
 inline scene::Shape at_rest(const scene::Shape& s) {
   scene::Shape out;
-  out.mesh = s.mesh, out.samples = {s.rest}, out.at = {{}}, out.step = 1;
+  out.mesh = s.mesh, out.at = {{}}, out.step = 1;
+  if (s.skinned()) out.skin = s.skin, out.bent = {s.bent_rest};
+  else out.samples = {s.rest};
   out.points = s.points, out.vertices = s.vertices, out.triangles = s.triangles;
   return out;
 }

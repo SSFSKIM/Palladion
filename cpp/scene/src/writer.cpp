@@ -428,6 +428,21 @@ static std::shared_ptr<const Shape> shape_at(const eval::NodePrep& p, std::span<
   return std::make_shared<const Shape>(std::move(out));
 }
 
+/// One that a rig bends, by what its skin takes at each step.
+static std::shared_ptr<const Shape> bent_at(const eval::NodePrep& p, std::span<const std::shared_ptr<const std::vector<float>>> bent) {
+  const eval::SkinPrep& of = *p.skin;
+  Shape out;
+  out.mesh = p.geometry.resource, out.skin = of.skin, out.bent_rest = p.geometry.bent;
+  out.points = of.points, out.vertices = of.vertices, out.triangles = of.triangles;
+  const bool held = std::ranges::all_of(bent, [&](const auto& b) { return b == bent[0] || std::memcmp(b->data(), bent[0]->data(), b->size() * sizeof(float)) == 0; });
+  for (const auto& b : held ? bent.first(1) : bent) {
+    const std::uint32_t k = std::uint32_t(out.bent.size());
+    out.bent.push_back(b), out.at.push_back({k, k, 0});
+  }
+  out.middle = out.at.size() == 2 ? Shape::At{0, 1, .5f} : out.at[0];
+  return std::make_shared<const Shape>(std::move(out));
+}
+
 static void hold(eval::Bounds& box, const eval::Bounds& at) {
   for (int k = 0; k < 3; ++k) box.min[k] = std::min(box.min[k], at.min[k]), box.max[k] = std::max(box.max[k], at.max[k]);
 }
@@ -443,7 +458,10 @@ void Writer::sections_at(const Scene& sc) {
     for (std::size_t j = 0; j < own3_.size(); ++j) hold(boxes3_[j], node(sc, own3_[j]).local_bounds);
   }
   for (Kernel3& kd : kernels3_) kernel_slice(sc, kd.node, kd.params);
-  for (Shape3& s : shapes3_) s.along.push_back(node(sc, s.node).geometry.along);
+  for (Shape3& s : shapes3_) {
+    const auto& g = node(sc, s.node).geometry;
+    g.bent ? s.bent.push_back(g.bent) : s.along.push_back(g.along);
+  }
   for (Rows3& r : rows3_) {
     const Scene its = e_.seen_by(sc, r.node);
     r.places.step({its.time, its.reads});
@@ -3241,7 +3259,7 @@ const Standing<Shown3>* Writer::shared_run3(std::uint32_t x) {
       if (!d) continue;
       d->model.push_back(pose(sc, i));
       if (d->kind == Draw3::Kind::Kernel) kernel_slice(sc, i, d->kernel.params);
-      if (d->kind == Draw3::Kind::Shape) d->shape = shape_at(prep(i), {&node(sc, i).geometry.along, 1});
+      if (const auto& g = node(sc, i).geometry; d->kind == Draw3::Kind::Shape) d->shape = g.bent ? bent_at(prep(i), {&g.bent, 1}) : shape_at(prep(i), {&g.along, 1});
       if (const std::int32_t over = prep(i).copied; over >= 0) {
         auto at = std::find_if(rows.begin(), rows.end(), [&](const auto& r) { return r.first.node == std::uint32_t(over); });
         if (at == rows.end()) {
@@ -3339,7 +3357,7 @@ void Writer::tier1_first() {
   boxes3_.clear();
   drawn_.clear();
   for (Kernel3& kd : kernels3_) kd.params.clear();
-  for (Shape3& s : shapes3_) s.along.clear();
+  for (Shape3& s : shapes3_) s.along.clear(), s.bent.clear();
   for (Rows3& r : rows3_) r.places = {e_.rows, prep(r.node).copies->places};
   for (Copied3& c : copied3_) c.below.clear();
   for (Placed& p : cards3_) p.per_step.clear();
@@ -3385,7 +3403,7 @@ std::shared_ptr<const Scene3> Writer::tier1() {
     if (held) params.resize(leaves);
     runs3_[kd.run].draws[kd.draw].kernel.params = std::move(params);
   }
-  for (const Shape3& s : shapes3_) runs3_[s.run].draws[s.draw].shape = shape_at(prep(s.node), s.along);
+  for (const Shape3& s : shapes3_) runs3_[s.run].draws[s.draw].shape = s.bent.empty() ? shape_at(prep(s.node), s.along) : bent_at(prep(s.node), s.bent);
   std::vector<std::shared_ptr<const eval::RowWork>> places;
   for (Rows3& r : rows3_) places.push_back(std::make_shared<const eval::RowWork>(r.places.done()));
   for (Copied3& c : copied3_) {
@@ -3493,8 +3511,8 @@ std::optional<Draw3> Writer::draw3d(const Scene& sc, std::uint32_t i) {
   if (p.geometry.kind == NodeGeometry::Kind::Mesh) {
     d.kind = Draw3::Kind::Mesh;
     d.mesh = p.geometry.resource;
-  } else if (p.shape) {
-    d.kind = Draw3::Kind::Shape;  // where along its samples it stands is each step's
+  } else if (p.shape || p.skin) {
+    d.kind = Draw3::Kind::Shape;  // where along its samples it stands, or how it is bent, is each step's
   } else {
     const eval::KernelInfo& k = p.kernel;
     d.kind = Draw3::Kind::Kernel;
