@@ -379,7 +379,7 @@ void report_store_errors(const dl::RenderStats& s, ir::Diagnostics& d) {
 }
 
 #ifdef __APPLE__
-constexpr const char* kNoShadows = "shadows are not drawn on a Mac yet";
+constexpr const char* kNoShadows = "shadows, and what polished things mirror of those about them, are not drawn on a Mac yet";
 #else
 constexpr const char* kNoShadows = "this device traces no rays";
 #endif
