@@ -22,12 +22,19 @@ case "${PALLADION_SCCACHE_NICE:-}" in
 esac
 # With PALLADION_SHARED_OBJECTS (cmake/Palladion.cmake) checkouts share compiled files. A C, C++ or Objective-C++
 # compile then has two steps. The first writes the source with everything it includes into one file beside the object
-# (macros and conditions as they stand: -frewrite-includes) and the dependency file. The second compiles that file,
-# and it alone is what the cache sees: the key and the object come from one reading of the headers, so an edit, a sync
-# or a checkout meanwhile cannot file one text's object under another's key. Both hear of this checkout and its build
-# directory only by paths relative to the build directory (../../cpp/x.h, ./cpp/ir/generated/y.h), so neither the key
-# nor the object nor the dependency file names the checkout. A path the program itself is to see (-D) stays as it is,
-# and that compile is shared with nobody. rustc is left alone (pld_rust_staticlib shares whole crates by itself).
+# (macros and conditions as they stand: -frewrite-includes) and the dependency file. The second compiles that file:
+# the key and the object come from one reading of the headers, so an edit, a sync or a checkout meanwhile cannot file
+# one text's object under another's key. Both hear of this checkout and its build directory only by paths relative to
+# the build directory (../../cpp/x.h, ./cpp/ir/generated/y.h), so neither the key nor the object nor the dependency
+# file names the checkout. A path the program itself is to see (-D) stays as it is, and that compile is shared with
+# nobody. rustc is left alone (pld_rust_staticlib shares whole crates by itself).
+#
+# The machine's object store holds such objects by that text, the options and the compiler, and is asked here, before
+# sccache: sccache's server preprocesses even for a hit, and on a busy machine that waits behind everybody's compiles.
+# It is $PALLADION_OBJECT_STORE (default ~/.local/share/palladion-object-store), bounded by $PALLADION_OBJECT_STORE_GB
+# (cmake/object_store.py), and off in CI (`CI` set) and with PALLADION_NO_OBJECT_STORE. An entry is <key>.o and
+# <key>.said: the object's checksum, which a hit verifies (a machine that lost power can hold a file of zeros), and
+# under it what the compiler said.
 S=${PALLADION_SOURCE_DIR:-} B=${PALLADION_BINARY_DIR:-} U=${PALLADION_SOURCE_FROM_BINARY:-}
 case "${1##*/}" in *clang* | cc | c++ | gcc* | g++*) ;; *) S= ;; esac
 text=
@@ -76,7 +83,39 @@ TMPDIR="${SCCACHE_DIR}-tmp"
 [ -d "$TMPDIR" ] || mkdir -p "$TMPDIR"
 export TMPDIR
 [ -n "$text" ] || exec "$PALLADION_SCCACHE_BIN" "$@"
-"$PALLADION_SCCACHE_BIN" "$@"
+
+sum() { if [ -x /sbin/sha256sum ]; then /sbin/sha256sum "$@"; else sha256sum "$@"; fi; }
+store=
+if [ -z "${CI:-}${PALLADION_NO_OBJECT_STORE:-}" ]; then
+  cxx=$(command -v "$1")
+  # The compiler by its file (stat of GNU, then of BSD), what of the environment changes a compile, and the options.
+  read -r key _ < <({
+    printf '%s\0' 1 "$cxx" "$(stat -Lc '%s %Y' "$cxx" 2>/dev/null || stat -Lf '%z %m' "$cxx")" \
+      "${SDKROOT:-}" "${MACOSX_DEPLOYMENT_TARGET:-}" "${@:2}"
+    cat "$text"
+  } | sum)
+  store=${PALLADION_OBJECT_STORE:-$HOME/.local/share/palladion-object-store}
+  entry=$store/${key:0:2}/$key
+  if [ -n "$key" ] && [ -f "$entry.said" ] && cp "$entry.o" "$out" 2>/dev/null; then
+    read -r want < "$entry.said"
+    read -r have _ < <(sum "$out")
+    if [ "$want" = "$have" ]; then
+      tail -n +2 "$entry.said" >&2
+      touch -c "$entry.o" "$entry.said"
+      rm -f "$text"
+      exit 0
+    fi
+  fi
+fi
+"$PALLADION_SCCACHE_BIN" "$@" 2> "$text.said"
 r=$?
-rm -f "$text"
+cat "$text.said" >&2
+if [ $r = 0 ] && [ -n "$store" ] && [ -n "$key" ] && mkdir -p "$store/${key:0:2}" 2>/dev/null; then
+  { sum "$out" | cut -d' ' -f1; cat "$text.said"; } > "$entry.$$.said" 2>/dev/null &&
+    cp "$out" "$entry.$$.o" 2>/dev/null && mv -f "$entry.$$.o" "$entry.o" && mv -f "$entry.$$.said" "$entry.said" ||
+    rm -f "$entry.$$.o" "$entry.$$.said"
+  [ -n "$(find "$store/bounded" -mmin -20 2>/dev/null)" ] ||
+    (python3 "${BASH_SOURCE[0]%/*}/object_store.py" "$store" > /dev/null 2>&1 &)
+fi
+rm -f "$text" "$text.said"
 exit $r
