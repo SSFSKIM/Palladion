@@ -138,9 +138,8 @@ def _why(none: int, what: str, when: str) -> str:
             no.Drawn: f"nothing is lit at {when}: what is drawn flat has the colours it was given, and its exposure is 0"}[none]
 
 
-def measure(runner, package, preset: str, size: tuple[int, int], at, thing: str, nodes: list[int]) -> bool:
-    """Measures the frame at `at` seconds, on `nodes`, which `thing` names, or, with none, on what the frame is about; and
-    prints the line to paste."""
+def _asked(runner, package, preset: str, size: tuple[int, int], at, thing: str | None, nodes: list[int]):
+    """The daemon's answer for the frame at `at` seconds, a `J.MeterReply`; None where it has none."""
     from palladion.runner import Fraction, _frame_at, _schema_id
 
     built = next(j for j in reversed(runner.report["jobs"]) if j["job"] == "build")
@@ -164,12 +163,19 @@ def measure(runner, package, preset: str, size: tuple[int, int], at, thing: str,
     r = J.MeterReply.GetRootAs(payload, 0)
     oc = r.Outcome()
     ok, no = bool(oc and oc.Ok()) and r.BackendErrors() == 0, r.None_()
-    runner._record("meter", dt, oc, {"frame": index, "thing": thing or None, "none": no, "of": r.Of(), "exposure": r.Exposure(),
+    runner._record("meter", dt, oc, {"frame": index, "thing": thing or None, "asked": thing is not None, "none": no, "of": r.Of(), "exposure": r.Exposure(),
                                      "stated": r.Stated(), "light": r.Light(), "share": r.Share(), "nearest": r.Nearest(),
                                      "farthest": r.Farthest(), "above_white": r.AboveWhite(), "below_black": r.BelowBlack(),
                                      "job_seconds": round(r.JobSeconds(), 6)})
-    if not ok:
+    return r if ok else None
+
+
+def measure(runner, package, preset: str, size: tuple[int, int], at, thing: str, nodes: list[int]) -> bool:
+    """Measures the frame at `at` seconds, on `nodes`, which `thing` names, or, with none, on what the frame is about; and
+    prints the line to paste."""
+    if (r := _asked(runner, package, preset, size, at, thing, nodes)) is None:
         return False
+    no = r.None_()
     what = thing or ("what is in focus" if r.Of() == J.Metered.Focus else "the middle of the frame")
     if no != J.Unmetered.No:
         print(f"palladion: --measure-exposure: {_why(no, what if thing else 'the frame', f'{float(at):g} s')}", file=sys.stderr)
@@ -185,4 +191,43 @@ def measure(runner, package, preset: str, size: tuple[int, int], at, thing: str,
     return True
 
 
-__all__ = ["Things", "measure"]
+_FAR = 1.0  # stops: from here on it is said without being asked for
+_LINES = 360  # a picture so high is measured then: within a tenth of a stop of the whole one, at a small part of its price
+
+
+def unstated(scene) -> bool:
+    """Whether the 3D scene is lit, and nothing in the script says with what exposure it is shown."""
+    from palladion.core import Surface
+
+    core = getattr(scene, "core", scene)
+    if core.finish is not None and "exposure" in core.finish.stated_properties():
+        return False
+    camera = scene.__dict__.get("_camera_handle")
+    if camera is not None and "exposure" in camera._finish._said:
+        return False
+    stack = [core.root]
+    while stack:
+        n = stack.pop()
+        if isinstance(n, Surface):
+            return True
+        stack.extend(n.children)
+    return False
+
+
+def suggest(runner, package, preset: str, at) -> None:
+    """Says so where the frame at `at` seconds, which was drawn just now, is much lighter or darker than a middle grey, and no
+    exposure is stated."""
+    drawn = next(j for j in reversed(runner.report["jobs"]) if j["job"] == "frame")
+    if drawn["source"] == "cached":  # it was said when it was drawn
+        return
+    size = drawn["size"]
+    high = min(_LINES, size[1])
+    r = _asked(runner, package, preset, (max(1, round(size[0] * high / size[1])), high), at, None, [])
+    if r is None or r.None_() != J.Unmetered.No or r.BackendErrors() or abs(r.Exposure()) <= _FAR:
+        return
+    print(f"palladion: this frame is {abs(r.Exposure()):.1f} stops {'darker' if r.Exposure() > 0 else 'lighter'} than a middle grey, "
+          f"by what is lit in it, and the script states no exposure. To see it so: scene.camera.exposure = {r.Exposure():.1f}. If it is "
+          "meant as it is, scene.camera.exposure = 0 says so, and ends this line", file=sys.stderr, flush=True)
+
+
+__all__ = ["Things", "measure", "suggest", "unstated"]
