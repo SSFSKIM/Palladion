@@ -541,6 +541,7 @@ Reading Reader::at(std::int64_t flicks, std::optional<std::int64_t> opening) {
   const schema::Light* automatic = nullptr;
   std::size_t automatic_node = 0;
   bool skies = false, skies_send = false;  // a sky or an environment; one whose light things keep off
+  bool stated_fill = false;
   bool has_camera = false;
   std::vector<char> grouped(nodes.size(), 0);  // under a picture of its own: a blend mode, a mask, a clip, a LayerOpacity
   for (std::uint32_t i = 0; i < nodes.size(); ++i) {
@@ -628,7 +629,7 @@ Reading Reader::at(std::int64_t flicks, std::optional<std::int64_t> opening) {
             break;
           case schema::LightKind::Fill:
             if (light.automatic()) automatic = &light, automatic_node = i;
-            else world.fill.radiance += color * strength;
+            else stated_fill = true, world.fill.radiance += color * strength;
             break;
           default: refuse("light of a kind this renderer does not know");
         }
@@ -792,7 +793,7 @@ Reading Reader::at(std::int64_t flicks, std::optional<std::int64_t> opening) {
     world.bodies[at].shape = shape;
   }
   out.formulas = formulas.size();
-  sent_on(world, package, evaluator, now, then, automatic ? now.nodes[automatic_node][PropertyId::Illuminance][0] : skies_send ? 1 : 0, automatic && !skies);
+  sent_on(world, package, evaluator, now, then, automatic ? now.nodes[automatic_node][PropertyId::Illuminance][0] : skies_send ? 1 : 0, automatic && !skies && !stated_fill);
   world.fill.reach = choices.fill_reach ? *choices.fill_reach : world.fill.reach, world.fill.whole = choices.fill_whole, world.steps = choices.mirror_steps;
   return out;
 }

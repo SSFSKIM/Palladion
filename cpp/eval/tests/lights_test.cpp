@@ -311,6 +311,31 @@ TEST(Lights, WhatThingsSendOnOfTheSkyIsAFill) {
   EXPECT_FLOAT_EQ(of(*fill.lean()->Get(0))[2], float(-kFillLean * sent / (sent + kSkySentOn)));
 }
 
+// An author's fill may stand beside the automatic one. With suns alone the automatic one has daylight from far off; where the
+// author says what comes from all round, that is all there is of it.
+TEST(Lights, AStatedFillStandsBesideAnAutomaticOneInThePlaceOfDaylight) {
+  std::array<float, 3> got[2];
+  for (const bool stated : {false, true}) {
+    Package s;
+    stage(s);
+    s.base(s.light(), P::Illuminance, constant({8}));
+    S::LightT& l = light_of(s, s.light(0, K::Fill));
+    l.automatic = true, l.mean_color = std::make_unique<S::Vec3>(0, 0, 0), l.area = 20, l.middle = std::make_unique<S::Vec3>(0, 0, 0), l.reach = 1;
+    if (stated) {
+      const auto mine = s.light(0, K::Fill);
+      s.base(mine, P::LightColor, constant({0.5, 0.25, 0.125}));
+      s.base(mine, P::Illuminance, constant({2}));
+    }
+    const auto b = build(s);
+    ASSERT_TRUE(b) << (b ? "" : refusal(s));
+    const auto bytes = frame(*b);
+    const Floats now = of(*root(bytes).tier1()->fill()->values()->Get(0));
+    got[stated] = {now[0], now[1], now[2]};
+  }
+  EXPECT_GT(got[0][0], 0.1f);
+  EXPECT_EQ(got[1], (std::array{1.f, 0.5f, 0.25f}));
+}
+
 // One that casts no shadows is what is stated, and there is no fill, by which alone a frame is darkened; but beside a fill,
 // where both are.
 TEST(Lights, ASkyThatCastsNoShadowsIsWholeUnlessTheSceneHasAFill) {
@@ -487,6 +512,10 @@ TEST(Lights, WhatIsWrongWithALightIsRefusedByName) {
       {K::Directional, [](Package& s, std::uint32_t n) { light_of(s, n).casts = std::make_unique<S::ThingsT>(), light_of(s, n).casts_shadows = false; }, "what casts its shadows, and has none"},
       {K::Sky, [](Package& s, std::uint32_t) { s.light(0, K::Sky); }, "a second Sky"},
       {K::Fill, [](Package& s, std::uint32_t) { s.light(0, K::Fill); }, "a second Fill"},
+      {K::Fill, [](Package& s, std::uint32_t n) {
+         const auto automatic = [](S::LightT& l) { l.automatic = true, l.mean_color = std::make_unique<S::Vec3>(0, 0, 0), l.middle = std::make_unique<S::Vec3>(0, 0, 0); };
+         automatic(light_of(s, n)), automatic(light_of(s, s.light(0, K::Fill)));
+       }, "a second automatic Fill"},
       {K::Sky, [](Package& s, std::uint32_t) { s.light(0, K::Environment); }, "state one of them"},
       {K::Environment, [](Package& s, std::uint32_t) { s.light(0, K::Sky); }, "state one of them"},
   };

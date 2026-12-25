@@ -291,6 +291,15 @@ def test_what_stands_in_the_light_keeps_its_shadow(each):
     assert lets_in(scene_of(ball(1.0), still)) == {}
 
 
+def test_a_mesh_of_very_many_triangles_counts_as_one_of_few(monkeypatch):
+    def things():
+        return ball(1.0, key="thing"), *room(4.0), ball(900.0, key="sky")
+
+    want = lets_in(scene_of(*things()))
+    monkeypatch.setattr("palladion.core.default_light.DENSE", 400)  # the balls', not the walls'
+    assert lets_in(scene_of(*things())) == want and any("sky" in v for v in want.values())
+
+
 def test_a_frame_whose_wire_leaves_out_what_shuts_the_light_out_is_written():
     s = scene_of(ball(1.0))
     late = Group(ball(1500.0, key="sky"), *(Group() for _ in range(40)))

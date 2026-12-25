@@ -5,7 +5,7 @@
 - They stand still in the world, round from the camera's middle place over the shot (`_turn`), so that a camera that goes
   round a thing sees its lit and its shaded side.
 - They are there so that the scene is lit: what shuts one of them out of most of what the camera sees, a sky painted on a
-  ball, the walls and the ceiling of a room, throws none of its shadow (`_shuts_out`).
+  ball, the walls and the ceiling of a room, throws none of its shadow (`_Seen.shuts_out`).
 
 All of it follows from the scene alone, as its author wrote it."""
 
@@ -52,29 +52,28 @@ class Set:
     sky: tuple[float, tuple, tuple, tuple] | None = None
 
 
+# The lux are such that the picture is about as light as under the three panels that were the default before: a white thing
+# that faces the main lamp the same, one in no lamp's light about four stops below it.
 SETS = {
-    # Even and quiet: the main lamp high behind the subject, to the camera's left, a blue edge from its right and a soft one
-    # beside it.
+    # One strong warm lamp from the side, which shows form, and a cool edge from behind, wide, so that the second shadow that it
+    # throws towards the camera is too soft to be seen.
+    "day": Set((Far("key", -65, 30, 6.0, (1.0, .88, .72), .3), Far("rim", 140, 22, 1.5, (.55, .72, 1.0), .4)),
+               least=(.2, (.80, .87, 1.0))),
+    # Even and nearly white, for colours that are read: the main lamp high behind the subject, an edge from the other side and a
+    # soft light beside the camera.
     "clean": Set((Far("key", -141, 57, 4.0, (1.0, .94, .86), .61),
                   Far("rim", 110, 20, 1.7, (.50, .70, 1.0), .42, casts=False),
                   Far("fill", 15, -8, 1.0, (.70, .78, 1.0), .46, casts=False, of_camera=True)),
                  least=(.2, (.92, .95, 1.0)), sent=False),
-    # One strong warm lamp from the side, which shows form, and an edge from behind.
-    "day": Set((Far("key", -65, 30, 9.0, (1.0, .88, .72), .3),
-                Far("rim", 140, 22, 2.2, (.55, .72, 1.0), .05)),
-               least=(.4, (.80, .87, 1.0)), sent=False),
-    "evening": Set((Far("key", -50, 18, 9.0, (1.0, .62, .33), .02),
-                    Far("rim", 150, 22, 1.4, (.50, .60, 1.0), .05)),
-                   sky=(.7, (.36, .52, .95), (.85, .62, .60), (.28, .22, .20))),
-    "backlit": Set((Far("key", 160, 24, 11.0, (1.0, .80, .58), .05),
-                    Far("front", -60, 24, 1.8, (.82, .90, 1.0), .3, casts=False)),
-                   least=(.45, (.90, .94, 1.0)), sent=False),
-    "night": Set((Far("key", -150, 30, 2.6, (.50, .68, 1.0), .03),
-                  Far("lamp", 70, 14, .9, (1.0, .62, .30), .2)),
-                 least=(.1, (.50, .65, 1.0)), sent=False),
+    "evening": Set((Far("key", -50, 18, 6.0, (1.0, .62, .33), .02), Far("rim", 150, 22, .95, (.50, .60, 1.0), .4)),
+                   sky=(.5, (.36, .52, .95), (.85, .62, .60), (.28, .22, .20))),
+    "backlit": Set((Far("key", 160, 24, 7.5, (1.0, .80, .58), .05), Far("front", -60, 24, 1.2, (.82, .90, 1.0), .3, casts=False)),
+                   least=(.2, (.90, .94, 1.0))),
+    "night": Set((Far("key", -150, 30, 2.2, (.50, .68, 1.0), .03), Far("lamp", 70, 14, .8, (1.0, .62, .30), .2)),
+                 least=(.06, (.50, .65, 1.0))),
 }
 # The set of a scene that states no lamp.
-DEFAULT = "clean"
+DEFAULT = "day"
 
 STEP = math.radians(15)  # a shot whose camera moves turns the lamps by whole steps, so that a small change of a move turns none
 FIRST = .1  # how much more the first view counts than its share of the shot: it decides where the rest is as good as even
@@ -89,14 +88,16 @@ def lamps(order: list[tuple[N.Node, int]], what: Set, frames=None, sky: bool = F
         return []
     views = _views(order, frames)
     turn, height = _turn(views)
-    out = []
+    out, seen = [], None
     for far in what.lamps:
         around = turn + math.radians(far.round)
         above = min(math.radians(far.up) + (height if far.of_camera else 0.0), math.pi / 2)
         way = np.array([math.cos(above) * math.cos(around), math.cos(above) * math.sin(around), math.sin(above)])
         lamp = N.Light(kind="directional", angular_size=far.wide, casts_shadows=far.casts, key=KEY + far.name)
         lamp.rotation, lamp.color, lamp.illuminance = _facing(way), far.color, far.lux
-        lamp.casts_not = _shuts_out(order, views, way) if far.casts else ()
+        if far.casts:
+            seen = _Seen(order, views) if seen is None else seen
+            lamp.casts_not = seen.shuts_out(way)
         out.append(lamp)
     if what.sky is not None and not sky:
         lux, over, horizon, ground = what.sky
@@ -277,35 +278,48 @@ def _turn(views: list) -> tuple[float, float]:
 
 OPEN = .5  # how much of what the camera sees each lamp that casts shadows reaches at the least
 SHUTS = .2  # and how much of it a thing keeps a lamp from, alone, before its shadow may go for that
-ACROSS, DOWN, MOST = 32, 18, 600  # parts of the picture that are asked, and places in all
+ACROSS, DOWN, MOST = 32, 18, 300  # parts of the picture that are asked, and places in all
 
 
-def _shuts_out(order, views: list, way: np.ndarray) -> tuple[N.Node, ...]:
-    """The surfaces that throw no shadow of the lamp from `way`: while it reaches less than half of what the camera sees, the
-    one that keeps it from the most, as long as that is a good part. So a sky on a ball, a room's wall or its ceiling lets it
-    in, and a tree, a crowd or a parasol keeps its shadow. As the scene starts, from where the camera first, midway and last
-    stands."""
-    things = _things(order)
-    if not things:
-        return ()
-    eyes = [v for v in (views[0], views[len(views) // 2], views[-1]) if v[1] is not None] if views else []
-    points, whose = _seen_places(things, eyes)
-    if not len(points):
-        return ()
-    x = np.cross(way, (0.0, 0.0, 1.0) if abs(way[2]) < .9 else (1.0, 0.0, 0.0))
-    x /= np.sqrt(x @ x)
-    frame = np.stack([x, np.cross(way, x), way])  # across the light, and towards the lamp
-    at = points @ frame.T
-    shut = {}
-    for k, (node, corners, sides) in enumerate(things):
-        if node.casts_shadows and (held := _behind(at, corners @ frame.T, sides) & (whose != k)).mean() >= SHUTS:
-            shut[k] = held
-    gone = []
-    while shut and np.any(list(shut.values()), axis=0).mean() > 1 - OPEN:
-        k = max(shut, key=lambda k: shut[k].mean())
-        del shut[k]
-        gone.append(things[k][0])
-    return tuple(gone)
+class _Seen:
+    """What the camera sees as the scene starts, from where it first, midway and last stands."""
+
+    def __init__(self, order, views: list) -> None:
+        self.things = _things(order)
+        eyes = [v for v in (views[0], views[len(views) // 2], views[-1]) if v[1] is not None] if views else []
+        self.points, self.whose = _seen_places(self.things, eyes) if self.things else (np.zeros((0, 3)), np.zeros(0, int))
+        self.boxes = [(corners.min(axis=0, initial=math.inf), corners.max(axis=0, initial=-math.inf)) for _, corners, _ in self.things]
+
+    def shuts_out(self, way: np.ndarray) -> tuple[N.Node, ...]:
+        """The surfaces that throw no shadow of the lamp from `way`: while it reaches less than half of what the camera sees, the
+        one that keeps it from the most, as long as that is a good part. So a sky on a ball, a room's wall or its ceiling lets
+        it in, and a tree, a crowd or a parasol keeps its shadow."""
+        if not len(self.points):
+            return ()
+        x = np.cross(way, (0.0, 0.0, 1.0) if abs(way[2]) < .9 else (1.0, 0.0, 0.0))
+        x /= np.sqrt(x @ x)
+        frame = np.stack([x, np.cross(way, x), way])  # across the light, and towards the lamp
+        at, shut = self.points @ frame.T, {}
+        for k, ((node, corners, sides), (low, high)) in enumerate(zip(self.things, self.boxes)):
+            if not node.casts_shadows or not (np.isfinite(low).all() and np.isfinite(high).all()):
+                continue
+            middle, half = frame @ (low + high) / 2, np.abs(frame) @ (high - low) / 2  # the box as the lamp sees it, or more
+            asked = (np.abs(at[:, :2] - middle[:2]) <= half[:2]).all(axis=1) & (at[:, 2] < middle[2] + half[2]) & (self.whose != k)
+            if asked.mean() < SHUTS:
+                continue
+            held = np.zeros(len(at), bool)
+            if len(sides) > DENSE:
+                held[asked] = _behind_dense(at[asked], corners[::len(corners) // DENSE + 1] @ frame.T)
+            else:
+                held[asked] = _behind(at[asked], corners @ frame.T, sides)
+            if held.mean() >= SHUTS:
+                shut[k] = held
+        gone = []
+        while shut and np.any(list(shut.values()), axis=0).mean() > 1 - OPEN:
+            k = max(shut, key=lambda k: shut[k].mean())
+            del shut[k]
+            gone.append(self.things[k][0])
+        return tuple(gone)
 
 
 def _things(order) -> list[tuple[N.Surface, np.ndarray, np.ndarray]]:
@@ -358,33 +372,49 @@ def _seen_places(things: list, eyes: list) -> tuple[np.ndarray, np.ndarray]:
     return at[chosen], whose[chosen]
 
 
+DENSE = 100_000  # triangles from which a mesh is as good as its corners
+
+
+def _behind_dense(at: np.ndarray, corners: np.ndarray, cells: int = 96) -> np.ndarray:
+    """`_behind` of a mesh of so many small triangles that each cell of a grid over it has corners, where it has anything."""
+    low, high = corners[:, :2].min(axis=0), corners[:, :2].max(axis=0)
+    size = np.maximum(high - low, 1e-300)
+    cell = np.clip((corners[:, :2] - low) / size * cells, 0, cells - 1).astype(int)
+    nearest = np.full(cells * cells, -math.inf)
+    by = np.argsort(corners[:, 2])
+    nearest[(cell[:, 0] * cells + cell[:, 1])[by]] = corners[by, 2]  # the last written to a cell is the nearest
+    own = np.floor((at[:, :2] - low) / size * cells).astype(int)
+    inside = ((own >= 0) & (own < cells)).all(axis=1)
+    own = np.clip(own, 0, cells - 1)
+    return inside & (nearest[own[:, 0] * cells + own[:, 1]] > at[:, 2])
+
+
 def _behind(at: np.ndarray, corners: np.ndarray, sides: np.ndarray) -> np.ndarray:
     """Of points, whether a triangle lies between each and the lamp; all as seen along the light: across, across, towards it."""
     out = np.zeros(len(at), bool)
-    low, high = corners[:, :2].min(axis=0, initial=math.inf), corners[:, :2].max(axis=0, initial=-math.inf)
-    near = np.flatnonzero(((at[:, :2] >= low) & (at[:, :2] <= high)).all(axis=1) & (at[:, 2] < corners[:, 2].max(initial=-math.inf)))
-    if len(near) < SHUTS * len(at):
+    if not len(sides):
         return out
-    # The triangles in whose box, on a grid, some point lies: from sums over the grid.
-    cells, size = 64, np.maximum(high - low, 1e-300)
-
-    def cell(p):
-        return np.clip((p - low) / size * cells, 0, cells - 1).astype(int)
-
-    count = np.zeros((cells + 1, cells + 1), int)
-    np.add.at(count, tuple((cell(at[near, :2]) + 1).T), 1)
-    count = count.cumsum(axis=0).cumsum(axis=1)
-    a, b, c = (corners[sides[:, k]] for k in range(3))
-    first, last = cell(np.minimum(np.minimum(a, b), c)[:, :2]), cell(np.maximum(np.maximum(a, b), c)[:, :2]) + 1
-    some = np.flatnonzero(count[last[:, 0], last[:, 1]] - count[first[:, 0], last[:, 1]] - count[last[:, 0], first[:, 1]] + count[first[:, 0], first[:, 1]])
-    a, b, c = a[some], b[some], c[some]
-    slack = 1e-4 * float(np.sqrt((size * size).sum()))
-    with np.errstate(all="ignore"):
-        area = (b[:, 0] - a[:, 0]) * (c[:, 1] - a[:, 1]) - (b[:, 1] - a[:, 1]) * (c[:, 0] - a[:, 0])
-        for k in near:
-            x, y, z = at[k]
-            u = ((b[:, 0] - x) * (c[:, 1] - y) - (b[:, 1] - y) * (c[:, 0] - x)) / area
-            v = ((c[:, 0] - x) * (a[:, 1] - y) - (c[:, 1] - y) * (a[:, 0] - x)) / area
-            w = 1 - u - v
-            out[k] = np.any((u >= 0) & (v >= 0) & (w >= 0) & (u * a[:, 2] + v * b[:, 2] + w * c[:, 2] > z + slack))
+    x, y = (corners[:, k][sides] for k in range(2))
+    first, last, low, high = x.min(axis=1), x.max(axis=1), y.min(axis=1), y.max(axis=1)
+    slack = 1e-4 * float(np.ptp(corners[:, 2]) + np.ptp(corners[:, 0]))
+    # By where they begin, the small ones and the large ones apart, so that a point is held against few.
+    wide = last - first
+    large = wide > 8 * float(np.median(wide))
+    for some in (np.flatnonzero(~large), np.flatnonzero(large)):
+        if not len(some):
+            continue
+        some = some[np.argsort(first[some])]
+        begins, most = first[some], float(wide[some].max())
+        for k in np.flatnonzero(~out):
+            px, py, pz = at[k]
+            near = some[np.searchsorted(begins, px - most):np.searchsorted(begins, px, "right")]
+            near = near[(last[near] >= px) & (low[near] <= py) & (high[near] >= py)]
+            if len(near):
+                a, b, c = corners[sides[near].T]
+                with np.errstate(all="ignore"):
+                    area = (b[:, 0] - a[:, 0]) * (c[:, 1] - a[:, 1]) - (b[:, 1] - a[:, 1]) * (c[:, 0] - a[:, 0])
+                    u = ((b[:, 0] - px) * (c[:, 1] - py) - (b[:, 1] - py) * (c[:, 0] - px)) / area
+                    v = ((c[:, 0] - px) * (a[:, 1] - py) - (c[:, 1] - py) * (a[:, 0] - px)) / area
+                    w = 1 - u - v
+                    out[k] = np.any((u >= 0) & (v >= 0) & (w >= 0) & (u * a[:, 2] + v * b[:, 2] + w * c[:, 2] > pz + slack))
     return out
