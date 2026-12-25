@@ -56,6 +56,9 @@ static const float kSmallDisc[17 * 10] = {
 static const uint kSide = 16u, kMost = kSide + 2u * PLANE_REACH, kBlock = 8u, kPitch = kMost + 1u;
 groupshared float4 sBefore[kMost * kPitch];  // by row: of all cells before each
 groupshared float4 sBlock[kMost * ((kMost + kBlock - 1u) / kBlock)];
+static const uint kDiscRows = 2u * PLANE_REACH + 2u;
+groupshared float2 sWide[kSide * kDiscRows];  // where the disc changes along the columns alone: half of each row's width, and its weight
+groupshared uint sRows[kSide];                // the first of them, and 65536 times how many
 groupshared uint sDiffers, sFine, sShows, sOpen;
 groupshared uint2 sFirst;
 
@@ -99,15 +102,42 @@ float4 blurred(float2 at, float r, float2 slope, uint2 window) {
     return max(sum * (1.0f / weight), float4(0.0f));
 }
 
+// The same where it doesn't grow along a row. Then all that is seen of the ellipse is the same for the pixels beside one another:
+// `rowsOf` works it out for one of the tile's rows, at `at`, and each pixel only reads.
+void rowsOf(uint j, uint n, float at, float r, float slope, float high) {
+    const float open = 1.0f - slope * slope, mid = r * slope / open, half_ = r / open, wide = sqrt(open) * half_ * half_;
+    const float low_ = max(at + mid - half_, 0.0f), high_ = min(at + mid + half_, high);
+    const uint first = uint(low_), many = min(uint(ceil(high_)) - first, kDiscRows);
+    if (n == 0u) sRows[j] = first | many << 16;
+    const float a = max(float(first + n), low_) - at, b = min(float(first + n) + 1.0f, high_) - at, tall = b - a;
+    if (n >= many || tall <= 1e-4f) {
+        sWide[j * kDiscRows + n] = float2(0.0f);
+        return;
+    }
+    const float own = r + slope * (0.5f * (a + b));
+    sWide[j * kDiscRows + n] = float2((halfCircle((b - mid) / half_) - halfCircle((a - mid) / half_)) * wide / tall, tall * r / (own * own * own));
+}
+float4 blurredByRows(uint j, float x, float most) {
+    const uint rows = sRows[j], first = rows & 65535u;
+    float4 sum = float4(0.0f);
+    float weight = 0.0f;
+    for (uint n = 0u; n < rows >> 16; ++n) {
+        const float2 one = sWide[j * kDiscRows + n];
+        sum += one.y * rowSum(first + n, x - one.x, x + one.x, most), weight += one.y * one.x;
+    }
+    return max(sum * (0.5f / weight), float4(0.0f));
+}
+
 float4 slightlyBlurred(uint2 at, float r) {
     const float k = min(8.0f * r, 15.999f), f = frac(k);
     const uint low = 10u * uint(k);
+    const int far = k < 8.0f ? 2 : 3;  // up to one cell the third ones have no weight
     float4 sum = float4(0.0f), least = float4(1e30f), most = float4(0.0f);
-    for (int y = -3; y <= 3; ++y) {
-        const uint first = uint(int(at.y) + y) * kPitch + at.x - 3u;
+    for (int y = -far; y <= far; ++y) {
+        const uint first = uint(int(at.y) + y) * kPitch + at.x - uint(far);
         float4 before = sBefore[first];
-        for (int x = -3; x <= 3; ++x) {
-            const float4 next = sBefore[first + uint(x + 4)];
+        for (int x = -far; x <= far; ++x) {
+            const float4 next = sBefore[first + uint(x + far + 1)];
             const uint i = uint(max(abs(x), abs(y))), j = uint(min(abs(x), abs(y))), w = low + i * (i + 1u) / 2u + j;
             const float4 cell = max(next - before, float4(0.0f));
             sum += lerp(kSmallDisc[w], kSmallDisc[w + 10u], f) * cell;
@@ -116,6 +146,17 @@ float4 slightlyBlurred(uint2 at, float r) {
         }
     }
     return clamp(sum, least, most);  // beside an edge the curve goes past what is there
+}
+
+// A disc of so many cells, for one of `r` px. The cells spread by themselves, and stand for the pixel's square.
+float inCells(float r, float cell) {
+    return sqrt(max((max(r, kSmall) * max(r, kSmall) + 1.0f / 3.0f) / (cell * cell) - 2.0f / 3.0f, 0.5f));
+}
+// The disc at a place, px, and what it grows by.
+float discAt(float2 at, out float2 slope) {
+    const float r = dot(g.disc.xyz, float3(at, 1.0f));
+    slope = abs(r) > g.disc.w ? float2(0.0f) : r < 0.0f ? -g.disc.xy : g.disc.xy;
+    return min(abs(r), g.disc.w);
 }
 
 [shader("compute")]
@@ -134,6 +175,7 @@ void lensPlane(uint3 group : SV_GroupID, uint lane : SV_GroupIndex) {
     const int2 start = 16 * (int2(own) + g.corner);  // the tile's first pixel, in the picture
     const float2 corner = float2(start) / float(1u << level) - float(PLANE_REACH) * side;  // the window's, in the halving's cells
     const bool turned = abs(g.disc.x) > abs(g.disc.y);
+    const bool straight = min(abs(g.disc.x), abs(g.disc.y)) < 1e-6f;  // as of a floor or a wall seen without a roll
     const uint total = levelFirst(g.tiles, g.levels + 1u);
     const uint blocks = (window.x + kBlock - 1u) / kBlock, row = lane / blocks, block = lane % blocks;
     const uint2 pixel = 16u * own + in;
@@ -180,17 +222,22 @@ void lensPlane(uint3 group : SV_GroupID, uint lane : SV_GroupIndex) {
                 if (block == 0u) sBefore[at] = before;
                 for (uint i = 0u; i < many; ++i) sBefore[at + i + 1u] = before + upTo[i];
             }
+            if (straight)
+                for (uint i = lane; i < kSide * kDiscRows; i += 256u) {
+                    const uint j = i / kDiscRows;
+                    float2 slope;
+                    const float r = discAt(float2(16u * own) + (turned ? float2(float(j), 0.0f) : float2(0.0f, float(j))), slope);
+                    rowsOf(j, i % kDiscRows, (float(j) + 0.5f) / cell + float(PLANE_REACH), inCells(r, cell), turned ? slope.x : slope.y, float(window.y));
+                }
             GroupMemoryBarrierWithGroupSync();
-            float r = dot(g.disc.xyz, float3(float2(pixel), 1.0f));
-            float2 slope = r < 0.0f ? -g.disc.xy : g.disc.xy;
-            r = abs(r);
-            if (r > g.disc.w) r = g.disc.w, slope = float2(0.0f);
+            float2 slope;
+            const float r = discAt(float2(pixel), slope);
             const float2 at = (float2(in) + 0.5f) / cell + float(PLANE_REACH), place = turned ? at.yx : at;
             const float small = cell == 1.0f ? saturate((kSmallMost - r) / (kSmallMost - kSmall)) : 0.0f;
             v = float4(0.0f);
             if (small > 0.0f) v = small * slightlyBlurred(uint2(place), r);
-            // The cells spread by themselves, and stand for the pixel's square.
-            if (small < 1.0f) v += (1.0f - small) * blurred(place, sqrt(max((max(r, kSmall) * max(r, kSmall) + 1.0f / 3.0f) / (cell * cell) - 2.0f / 3.0f, 0.5f)), turned ? slope.yx : slope, window);
+            if (small < 1.0f && straight) v += (1.0f - small) * blurredByRows(turned ? in.x : in.y, place.x, float(window.x));
+            else if (small < 1.0f) v += (1.0f - small) * blurred(place, inCells(r, cell), turned ? slope.yx : slope, window);
             // The weights add up to one but for their rounding.
             if (set == 0u) v.w = v.w > 1.0f - 1.0f / 2048.0f ? 1.0f : v.w;
             else v = select(v > 1.0f - 1.0f / 2048.0f, float4(1.0f), v);
