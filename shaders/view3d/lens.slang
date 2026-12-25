@@ -1271,8 +1271,10 @@ void focus<let ways : bool>(uint2 tile, uint thread, uint2 i) {
     // One surface may lie in two layers, and gives each what it has of the pixel: so they fill it side by side, the nearest first.
     float4 light = 0.0;
     float left = 1.0, empty = 0.0, more = 0.0;
+    // What may be hidden comes after what shows in the next layer too, where the surface before it may go on.
+    static const uint kOrder[2u * kDeep] = { 0u, 2u, 1u, 4u, 3u, 5u };
     for (uint k = 0; k < 2u * kDeep && left > 1e-4; ++k) {
-        const Layer l = layers[k];
+        const Layer l = layers[kOrder[k]];
         if (l.all < 1e-4) continue;
         const float takes = min(l.all, left), by = takes / l.all;
         light += l.light * by; more += l.more * by; empty += l.empty * by;
