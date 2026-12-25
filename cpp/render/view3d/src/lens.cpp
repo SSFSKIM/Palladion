@@ -256,10 +256,9 @@ Sizes sizes(const SizeContext& c) {
 // The places of 4 x 4 pixels, kPlaces of each: of the lens one run of an even sequence, and moments. The k-th points of all 16 lie near
 // each other, so that threads side by side read side by side. A pixel's own moments are spread evenly over the shutter and have nothing
 // to do with where its points lie.
-std::array<std::array<float, 4>, 16 * kPlaces> places() {
-  constexpr U n = kPlaces;
+std::array<std::array<float, 4>, 16 * kPlaces> places(U n) {
   constexpr double kPi = std::numbers::pi;
-  std::array<std::array<float, 4>, 16 * n> out{};
+  std::array<std::array<float, 4>, 16 * kPlaces> out{};
   std::uint64_t seed = 12345;
   const auto below = [&](std::size_t m) { return seed = seed * 6364136223846793005ull + 1442695040888963407ull, std::size_t((seed >> 33) % m); };
   for (U turn = 0; turn < 16; ++turn) {
@@ -277,7 +276,7 @@ std::array<std::array<float, 4>, 16 * kPlaces> places() {
       at[k] = {float((*best)[0]), float((*best)[1]), 0, 0};
       mine.erase(best);
     }
-    std::array<U, n> now{}, kept{};
+    std::array<U, kPlaces> now{}, kept{};
     for (U k = 0; k < n; ++k) now[k] = k;
     double least = 1e9;
     for (U t = 0; t < 4000; ++t) {
@@ -295,7 +294,15 @@ std::array<std::array<float, 4>, 16 * kPlaces> places() {
 }
 
 const std::array<std::array<float, 4>, 16 * kPlaces>& where() {
-  static const auto all = places();
+  static const auto all = [] {
+    float knobs[2] = {};
+    if (const char* s = std::getenv("PLD_KNOBS")) std::sscanf(s, "%f,%f", knobs, knobs + 1);
+    auto out = places(knobs[1] > 0 ? U(knobs[1]) : kPlaces);
+    // And the one of lens_points' that each lies nearest to.
+    const auto points = lens_points();
+    for (auto& at : out) at[3] = float(std::ranges::min_element(points, {}, [&](const auto& p) { return std::hypot(p[0] - at[0], p[1] - at[1]); }) - points.begin());
+    return out;
+  }();
   return all;
 }
 
@@ -339,9 +346,10 @@ void upload(const CpuContext& c) {
   const auto& steps = f.description->view->steps;
   Numbers n{};
   const U width = f.width() + 2 * data.margin, height = f.height() + 2 * data.margin;
-  n.size[0] = width, n.size[1] = height, n.picture[0] = f.width(), n.picture[1] = f.height(), n.margin = data.margin, n.places = kPlaces;
+  n.size[0] = width, n.size[1] = height, n.picture[0] = f.width(), n.picture[1] = f.height(), n.margin = data.margin, n.places = U(kPlaces);
   if (const char* trial = std::getenv("PLD_DBG")) n.trial = U(std::atoi(trial));
   if (const char* knobs = std::getenv("PLD_KNOBS")) std::sscanf(knobs, "%f,%f", n.knobs, n.knobs + 1);
+  if (n.knobs[1] > 0) n.places = U(n.knobs[1]);
   n.records = UINT32_MAX;  // of a store that its view has written: an edge names one of its records
   const Discs lens = *discs_of(camera_of(c.frame, 1), f.height());
   n.kr = float(lens.kr), n.focus = float(lens.focus);
@@ -426,10 +434,11 @@ bool lens_things() {
 }
 std::array<std::array<float, 2>, 8> lens_points() {
   static_assert(kPlaces == 8);
+  static const auto all = places(kPlaces);
   std::array<std::array<float, 2>, 8> out{};
   for (U turn = 0; turn < 16; ++turn)
     for (U k = 0; k < kPlaces; ++k)
-      for (U a = 0; a < 2; ++a) out[k][a] += where()[turn * kPlaces + k][a] / 16;
+      for (U a = 0; a < 2; ++a) out[k][a] += all[turn * kPlaces + k][a] / 16;
   return out;
 }
 

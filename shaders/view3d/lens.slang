@@ -890,7 +890,7 @@ float4 paneOf<let step : uint>(uint tile, uint which, float4 place, float2 px, f
             const float2 on = float2(levelAt(level)) + clamp(at / float(1u << level), float2(0.5), float2(all >> level) - 0.5);
             const SamplerState between = r->between;
             seen = r->pane.SampleLevel(between, on / float2(all.x + all.x / 2u, all.y), 0.0);
-            if ((r->panes & kPaneMirrors) != 0u) seen.rgb = max(seen.rgb + turned<true>(at, which, place.z), 0.0);
+            if ((r->panes & kPaneMirrors) != 0u) seen.rgb = max(seen.rgb + turned<true>(at, uint(place.w), place.z), 0.0);
             mirrors = (r->panes & kPaneThings) != 0u && mirroredAt<step, true>(at, px, o, place.z, spread, float(1u << level), shown, lost);
             if (lost) { mirrors = true; shown.light = seen.rgb; }
             break;
@@ -1026,7 +1026,7 @@ void ask<let step : uint>(uint kind, uint group, uint thread) {
             if (!plain) light = lightOf<step>(x, spread, apart);
             const float by = left * x.a;
             left -= by;
-            if ((r->panes & kMirrors) != 0u && x.near) light.rgb = max(light.rgb + turned<false>(clamp(x.at, 0.01, float2(p->size) - 0.01), k, place.z), 0.0);
+            if ((r->panes & kMirrors) != 0u && x.near) light.rgb = max(light.rgb + turned<false>(clamp(x.at, 0.01, float2(p->size) - 0.01), uint(place.w), place.z), 0.0);
             if (apart.w > kApart) {
                 Mirrored m = {};
                 bool lost = false, there = false;
@@ -1409,7 +1409,7 @@ void csTogether(uint3 i : SV_DispatchThreadID) {
         if (m == 14u && (r->panes & kThings) != 0u) o.rgb = r->over.Load(q).rgb;
         if (m >= 16u && m < 20u) {
             const uint e = r->edge.Load(v);
-            if ((e & kEdgeSurfaces) == 0u) o.rgb = m == 16u ? float3(0.0, 0.0, 0.0) : r->light.Load(v).rgb;
+            if ((e & kEdgeSurfaces) == 0u) o.rgb = m == 16u ? float3(e != 0u ? 0.2 : 0.0, 0.0, 1.0) : r->light.Load(v).rgb;
             else {
                 EdgeSurface* its = (EdgeSurface*)(r->store + 4u * (e & ~kEdgeSurfaces));
                 if (m == 16u) o.rgb = float3(unpackHalf2(its[0].more).y, unpackHalf2(its[1].more).y, unpackHalf2(its[2].more).y);
