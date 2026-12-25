@@ -111,6 +111,59 @@ TEST(Lights, APanelIsHeldInMetresAndLumensFromTheCamera) {
   EXPECT_EQ(m.Get(0), 3);  // its scale is of its size
 }
 
+TEST(Lights, ABallIsHeldInMetresFromTheCameraWithItsConeAndWhatItStandsIn) {
+  Package s;
+  stage(s);  // node 1 the camera, 2 the floor
+  s.base(1, P::Translation, constant({0, 0, 5}));
+  const auto lantern = s.group();
+  const auto glass = s.mesh(lantern);
+  s.mesh(0);  // not in it
+  s.base(lantern, P::Translation, constant({1, 2, 8}));
+  s.base(lantern, P::Scale, constant({2, 2, 2}));
+  const auto n = s.light(lantern, K::Ball), bare = s.light(0, K::Ball);
+  light_of(s, n).stands_in = glass;
+  s.base(n, P::Power, constant({400})), s.base(n, P::LampRadius, constant({0.25}));
+  s.base(n, P::ConeAngle, constant({1.5})), s.base(n, P::ConeSoftness, constant({0.5}));
+  s.base(bare, P::Power, constant({100}));
+  const auto b = build(s);
+  ASSERT_TRUE(b);
+  const auto bytes = frame(*b);
+  const auto& lamps = *root(bytes).tier1()->lamps();
+  ASSERT_EQ(lamps.size(), 2u);
+  const S::Lamp& l = *lamps.Get(0);
+  EXPECT_EQ(l.kind(), K::Ball);
+  EXPECT_EQ(std::vector<std::uint32_t>(l.stands_in()->begin(), l.stands_in()->end()), (std::vector<std::uint32_t>{1}));
+  const S::LampValue& v = *l.values()->Get(0);
+  EXPECT_EQ(of(*v.at()), (Floats{1, 2, 3}));
+  EXPECT_FLOAT_EQ(v.radius(), .5f);  // as its parents make a ball
+  EXPECT_EQ(v.angle(), 1.5f);
+  EXPECT_EQ(v.softness(), .5f);
+  EXPECT_EQ(of(*v.direction()), (Floats{0, 0, 1}));
+  EXPECT_EQ(v.strength(), 400);
+  // Without a cone it has no way, and nothing shuts it in.
+  const S::LampValue& w = *lamps.Get(1)->values()->Get(0);
+  EXPECT_FALSE(lamps.Get(1)->stands_in() && lamps.Get(1)->stands_in()->size());
+  EXPECT_EQ(of(*w.direction()), (Floats{0, 0, 0}));
+  EXPECT_EQ(w.angle(), float(2 * std::numbers::pi));
+}
+
+// The cone lets out what its share says: the mean of its factor over all directions.
+TEST(Lights, AConesShareIsItsMeanOverAllDirections) {
+  for (const double angle : {.3, 1.5, 4., 6.2831})
+    for (const double soft : {0., .3, 1.}) {
+      const auto c = ir::Cone::of(angle, soft);
+      double sum = 0;
+      for (int k = 0; k < 100000; ++k) sum += c.at(-1 + (k + .5) / 50000);
+      EXPECT_NEAR(sum / 100000, c.share(), 2e-5) << angle << " " << soft;
+    }
+  const FillSurfaces on{true, {.5, .5, .5}, 12, {1, 2, 3}, 2};
+  const auto half = ir::Cone::of(std::numbers::pi, 0);
+  const auto from = [&](double away, double down) { return lands(on, {1, 2, 3 + away}, {0, 0, down}, false, &half); };
+  EXPECT_NEAR(from(1, -1), .5 / 12, 1e-15);
+  EXPECT_NEAR(from(10, -1), 1 / (16 * std::numbers::pi * 100), 1e-15);
+  EXPECT_EQ(from(10, 1), 0);
+}
+
 TEST(Lights, ALampThatMovesHoldsEachValueOnceInTheOrderOfTheSteps) {
   // Out and back within one frame: four steps over the whole of it, where the light is bright at the middle two.
   Package s;
@@ -420,8 +473,13 @@ TEST(Lights, WhatIsWrongWithALightIsRefusedByName) {
       {K::Sky, set(&S::LightT::automatic, true), "only a Fill can be"},
       {K::Fill, set(&S::LightT::automatic, true), "without the surfaces' mean colour"},
       {K::Fill, set(&S::LightT::area, 3.0), "and is none"},
-      {K::Directional, property(P::Power, {100}), "power is a Rectangle light's"},
+      {K::Directional, property(P::Power, {100}), "power is a Rectangle or a Ball light's"},
       {K::Rectangle, property(P::Illuminance, {3}), "its Power is, in lumens"},
+      {K::Ball, set(&S::LightT::width, 1.0), "states a size"},
+      {K::Ball, set(&S::LightT::stands_in, 99u), "stands in node 99, which there is not"},
+      {K::Rectangle, set(&S::LightT::stands_in, 0u), "which a Ball can"},
+      {K::Directional, property(P::LampRadius, {1}), "lamp_radius"},
+      {K::Rectangle, property(P::ConeAngle, {1}), "cone_angle"},
       {K::Environment, property(P::HorizonColor, {1, 1, 1}), "horizon_color is a Sky's"},
       {K::Fill, property(P::GroundColor, {1, 1, 1}), "ground_color is a Sky's"},
       {K::Sky, [](Package& s, std::uint32_t n) { light_of(s, n).lights = std::make_unique<S::ThingsT>(); }, "it comes from all round"},
@@ -484,7 +542,7 @@ TEST(Lights, MoreLampsThanAFrameHasRoomForAreRefusedByNameWhereTheyShineAtOnce) 
       continue;
     }
     const std::string said = refusal(s);
-    for (const char* what : {"is one of 9 suns and rectangles that shine at frame 0", "\"lamp0\", \"lamp1\"", "room for 8"})
+    for (const char* what : {"is one of 9 lamps that shine at frame 0", "\"lamp0\", \"lamp1\"", "room for 8"})
       EXPECT_NE(said.find(what), std::string::npos) << said;
   }
 }

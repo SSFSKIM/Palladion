@@ -334,7 +334,7 @@ TEST(LitGpu, APanelFarOffIsASun) {
   EXPECT_TRUE(tk::noErrors(*dev));
 }
 
-// Where the first lamp lights only some of the draws, and in another picture only the others, the two add up to one that it
+// Where the second lamp lights only some of the draws, and in another picture only the others, the two add up to one that it
 // lights whole and one that it doesn't light, at every sample, through whatever is seen there.
 TEST(LitGpu, ALampLightsOnlyWhatItIsFor) {
   PLD_GPU_OPEN(dev, tk::options());
@@ -350,7 +350,7 @@ TEST(LitGpu, ALampLightsOnlyWhatItIsFor) {
     const auto unlit = [&](U which) {
       auto d = std::make_shared<scene::FrameDescription>(*desc);
       auto s = std::make_shared<scene::Scene3>(*desc->scene3);
-      s->draw_lamps = {{2, 3}};
+      s->draw_lamps = {{1, 3}};
       for (U k = 0; k < things; ++k) s->lamps_of.push_back(which >> (k & 1 ? 0 : 1) & 1);
       s->hash = scene::scene3_hash(*s);
       d->scene3 = s;
@@ -370,7 +370,7 @@ TEST(LitGpu, ALampLightsOnlyWhatItIsFor) {
           if (std::abs(a + b - whole - dark) > 4e-3 * (std::abs(whole) + std::abs(dark)) + 1e-5 && ++wrong <= 6)
             ADD_FAILURE() << "pixel " << i % (ask.width + 2 * ask.margin) << "," << i / (ask.width + 2 * ask.margin) << " sample " << j << " part " << c << ": " << a << " + " << b << " for " << whole << " + " << dark;
         }
-    std::printf("[lit] %s: %u and %u parts of samples without the first lamp's light, %u wrong\n", name, apart[0], apart[1], wrong);
+    std::printf("[lit] %s: %u and %u parts of samples without the second lamp's light, %u wrong\n", name, apart[0], apart[1], wrong);
     EXPECT_EQ(wrong, 0u);
     EXPECT_GT(apart[0], 200u);
     EXPECT_GT(apart[1], 200u);

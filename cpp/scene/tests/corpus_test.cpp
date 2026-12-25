@@ -1903,6 +1903,12 @@ TEST(SceneCorpus, LampsASkyAndAFillThatMoveWithinTheShutter) {
   l.width = 2, l.height = 1, l.two_sided = true;
   s.base(panel, P::Power, constant({900}));
   s.tween(panel, P::LightColor, span(6, 6), constant({1, 1, 1}), constant({0, 0, 0}));  // out
+  const auto shade = s.group(carrier);  // a ball in a thing of its own, which goes along and opens its cone
+  s.mesh(shade);
+  const auto bulb = s.light(carrier, S::LightKind::Ball);
+  s.pkg->composition->nodes[bulb]->kind.AsLight()->stands_in = shade;
+  s.base(bulb, P::Power, constant({400})), s.base(bulb, P::LampRadius, constant({0.05}));
+  s.tween(bulb, P::ConeAngle, span(4, 6), constant({0.5}), constant({6.283185307179586}));
   const auto sun = s.light();
   s.pkg->composition->nodes[sun]->kind.AsLight()->angular_size = 0.2;
   auto lit = std::make_unique<S::ThingsT>(), casts = std::make_unique<S::ThingsT>();  // each lamp for some of them

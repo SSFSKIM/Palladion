@@ -65,6 +65,37 @@ def test_each_kind_is_written_with_what_it_states():
     assert not d.Automatic()
 
 
+def test_a_ball_holds_its_size_its_cone_and_what_it_stands_in():
+    glass, floor = surface(key="glass"), surface()
+    lamp = Light(kind="ball", radius=0.05, cone=1.2, softness=0.3, stands_in=glass)
+    lamp.power = 400
+    s = Scene()
+    s.add(floor, glass, lamp)
+    c = package(s).Composition()
+    n, = (n for n in map(c.Nodes, range(c.NodesLength())) if n.KindType() == fb.NodeKind.Light)
+    t = fb.Light()
+    t.Init(n.Kind().Bytes, n.Kind().Pos)
+    assert t.Kind() == fb.LightKind.Ball and c.Nodes(t.StandsIn()).Key() == b"glass"
+    got = constants(n)
+    assert [got[k] for k in (fb.PropertyId.LampRadius, fb.PropertyId.ConeAngle, fb.PropertyId.ConeSoftness, fb.PropertyId.Power)] == [
+        (0.05,), (1.2,), (0.3,), (400,)]
+    (plain, n), = written(surface(), Light(kind="ball"))
+    assert plain.StandsIn() == 0xFFFFFFFF and not constants(n).keys() & {fb.PropertyId.LampRadius, fb.PropertyId.ConeAngle}
+
+
+def test_a_ball_aimed_at_a_point_gives_it_the_light_asked_for():
+    lamp = Light(kind="ball", radius=0.1, cone=0.5)
+    lamp.translation = (0, 0, 3)
+    lamp.aim((0, 4, 0), illuminance=20)
+    (_, n), = written(surface(), lamp)
+    assert constants(n)[fb.PropertyId.Power] == pytest.approx((20 * 4 * math.pi * 25,))
+
+
+def test_a_lamp_that_stands_in_what_the_scene_has_not_is_refused():
+    with pytest.raises(DiagnosticError, match="what a lamp stands in"):
+        written(surface(), Light(kind="ball", stands_in=surface()))
+
+
 def test_a_lamp_casts_where_it_says_so_and_else_as_the_default_has_it(monkeypatch):
     casts = lambda **kw: written(surface(), Light(**kw))[0][0].CastsShadows()
     for kind in dict(kind="directional"), dict(kind="rectangle", size=(1, 1)), dict(kind="sky"), dict(kind="environment"):
@@ -86,7 +117,7 @@ def test_what_is_not_stated_is_not_in_the_wire_and_reads_as_the_schemas_own(monk
 
 
 @pytest.mark.parametrize("kw, what", [
-    (dict(kind="lamp"), "'directional', 'environment', 'rectangle', 'sky', 'fill'"),
+    (dict(kind="lamp"), "'directional', 'environment', 'rectangle', 'sky', 'fill', 'ball'"), (dict(radius=1), "of a ball light"),
     (dict(kind="rectangle"), "size="), (dict(kind="rectangle", size=(1, 0)), "above 0"),
     (dict(kind="rectangle", size=3), "size="), (dict(size=(1, 1)), "of a rectangle light"),
     (dict(kind="sky", two_sided=True), "of a rectangle light"), (dict(angular_size=4), "pi radians"),
