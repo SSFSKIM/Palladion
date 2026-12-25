@@ -1,6 +1,6 @@
 # What is inside a body
 
-Format page for the ledger's row of the same name. Written 2026-12-25 by the schema's owner on [`science-animation`'s trial](../ledgers/2026-12-24-science-animation-study.md) of eight moments drawn by lot, for `C5-cut-open`, `3d-light`, `C12-densities`, `C12-package-shaders` and `C3-Manim-Advisor`. Status: **proposed in its shape, for their reading; step 1 may start at once.**
+Format page for the ledger's row of the same name. Written 2026-12-25 by the schema's owner on [`science-animation`'s trial](../ledgers/2026-12-24-science-animation-study.md) of eight moments drawn by lot, for `C5-cut-open`, `3d-light`, `C12-densities`, `C12-package-shaders` and `C3-Manim-Advisor`. Status: **proposed in its shape, for their reading; `C5-cut-open` has agreed and takes steps 1 and 2.**
 
 ## What it is for
 
@@ -47,7 +47,7 @@ table Inside {
 // ExprOp Depth             // `index`: which body; `args`: the place
 ```
 
-*Which place is at rest.* Of a body that moves as one, or is moved by a [bending](2026-12-25-bending.md), it is known everywhere. Of one whose skin alone is posed (a figure, samples), it is known for a cutter that goes along with it: the cut is made at rest, and the face is posed with the skin. A cutter that stands in the scene and sweeps through such a body has no place at rest to ask; it takes the place now, and the build says so where the inside isn't one colour.
+*Which place is at rest.* Of a body that moves as one, or is moved by a [bending](2026-12-25-bending.md), it is known everywhere. Of one whose skin alone is posed (a figure, samples), it is known for a cutter that goes along with it: the cut is made at rest, and the face is posed with the skin. For a cutter that stands in the scene and sweeps through such a body, `C5-cut-open` proposes (2026-12-25, tried in step 2, judged in motion): every point of the cut's outline lies on an edge of the skin, whose two ends say its place at rest, and the places inside the face are filled in smoothly from the outline. In a stiff pose that is exact, and where the body bends the natural guess. If it doesn't hold up, the face takes the place now, and the build says so.
 
 ## In steps
 
