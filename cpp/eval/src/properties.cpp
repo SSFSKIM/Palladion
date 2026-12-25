@@ -81,6 +81,7 @@ constexpr PropertyInfo kRows[] = {
     {P::EdgeSoftness, "edge_softness", 1, {0}},
     {P::Grain, "grain", 1, {0}},
     {P::SampleTime, "sample_time", 1, {0}},
+    {P::Strength, "strength", 1, {1}},
 };
 
 constexpr std::size_t kGone = 28;  // an id the change of shape left empty (package.fbs PropertyId)

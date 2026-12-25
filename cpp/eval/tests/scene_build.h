@@ -623,6 +623,13 @@ struct Package : Scene {
     k.Set(std::move(l));
     return add(std::move(k), parent, "Light");
   }
+  std::uint32_t density(S::DensityKind kind, bool covers = false, std::uint32_t parent = 0) {
+    S::DensityT a;
+    a.kind = kind, a.covers = covers;
+    S::NodeKindUnion k;
+    k.Set(std::move(a));
+    return add(std::move(k), parent, "Density");
+  }
   std::uint32_t expr_clip(std::uint32_t node, S::PropertyId property, std::uint32_t interval,
                           std::vector<std::uint32_t> outputs, S::ClipMode mode = S::ClipMode::Absolute) {
     S::ExprClipT c;

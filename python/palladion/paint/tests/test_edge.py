@@ -72,6 +72,7 @@ def test_colours_go_out_as_the_edge_does() -> None:
     assert np.isclose(E._share(0), 1) and np.isclose(E._share(.5), .5) and E._share(1) == 0
     assert np.allclose(faded[2][1], (np.array(faded[0][1]) + faded[4][1]) / 2)
     assert [a for _, _, a in E._colors({0: P.WHITE, .5: (P.RED, 0)})] == [1, 0]
+    assert [round(a, 2) for _, _, a in E._colors({0: P.WHITE, .5: "#ff000033"})] == [1, .2]
 
 
 def test_a_grain_is_even_and_has_no_seam() -> None:

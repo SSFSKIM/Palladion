@@ -1074,6 +1074,7 @@ void RangeEvaluator::Impl::geometry(std::uint32_t i, const TypesetIndex& typeset
     case S::NodeKind::Copies:
     case S::NodeKind::Camera:
     case S::NodeKind::Light:
+    case S::NodeKind::Density:
       p.geo = Geo::None;
       return;
     case S::NodeKind::Path2D: {

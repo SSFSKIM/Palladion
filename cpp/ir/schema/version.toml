@@ -52,9 +52,10 @@
 # 59: numbers on a grid: SampledField with its FieldAxis, SampleTime, a shader's field that reads one (ShaderTexture.column,
 #     ShaderFieldType.Field1 to Field3), and columns of 16-bit floats (ColumnData.halves).
 #     A formula reads one (ExprOp.Field).
-# 60: a shape that turns into another inside the object, an outline the build captures and pairs
+# 60: light and mist in the air of a 3D scene: Density with its DensityKind, and Strength.
+# 61: a shape that turns into another inside the object, an outline the build captures and pairs
 #     (LinearPath.captured, OutlineCapture, OutlineEnd, Baked.outlines), among a Glyph's drawings too (Glyph.outlines), an
 #     alternate's own look (PathLook), a box of one drawing alone (Read.drawing), and a warp that belongs to the drawing it
 #     began on. Morph, MorphData, MorphBake and the property MorphProgress are gone.
-version = 60
-fingerprint = "cbeb42440f7d21d796f90a5d747235bddc583ae4517a2c2da3d9c01d7f57f626"
+version = 61
+fingerprint = "769617c0cf88f0d3c96210fd3b8ea8a2ff7690ec98edd0dcd156656e4d5991c5"

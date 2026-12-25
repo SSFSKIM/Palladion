@@ -39,11 +39,15 @@
 # C4 read (schema 54): a draw's brightness beside its opacity (static_path.cpp, writer.cpp painted); the layers of
 # Node.world, whose instants, maps and order both writers take from cpp/eval/src/frame_layers.h, and what they show
 # (writer.cpp content_walk, world_layers, apart_draws). What a Seen or a PlaceIn read waits for: varies.cpp has both.
+# C12 (schema 57): a snapshot refuses a Density by name; a Density's colour and strength vary, as a paint does; no rule for a
+# draw changes.
 # C2 read (schema 56): the box a re-based fill is cut and culled by reaches as far as its soft edge does (RebaseInput::soft,
 # which writer.cpp and view_forms.cpp give); a snapshot refuses an Edge and a gradient's grain by name.
+# C12 densities read (schema 60): a snapshot of a scene with light or mist in its air is refused; of those only their light's
+# colour and strength vary beside their place.
 # N6 read (schema 58): a snapshot of a scene whose surface wears a shader is refused, as one with an effect is.
-frame_snapshot.cpp	0e20b23b1f039046a364c941b1439c46
-static_path.cpp	95a8c96e3e006e2a9c1f46bfe4f2adb6
+frame_snapshot.cpp	6c258a37ec1390f1b59c7be6510e9182
+static_path.cpp	40836e5c98813cd38e4c53f553856025
 read_dependencies	9ab71ee33a5af37b70e9ce6b6be8d92f
 # The 47th: the read graph and what varies are flat lists, with #811's gradient steps in them; what a step waits
 # for and which channels vary are the same.
@@ -80,6 +84,10 @@ subtree_box(StepScene)	fb6c19dfc26c26fb87a05bdbcd939e1b
 # no step evaluates that yet.
 # C2 read (schema 50): a Form's marks and a RestMesh's corners are their step's, which no memo holds: they draw nothing.
 # N1 D2 read (c12/n1-shots): a surface's bounds convert the reads the surface has, not all of the scene's; same bounds.
-run_geometry	b0208d9a5ff30287fc496a1f3f2e340a
+# N1 D2 read (c12/n1-curve-cuts): a curve that moves takes the cuts of the run of frames about it; the box of values
+# that they are for is in the memo's key.
+# C12-densities read (schema 53): a snapshot refuses a Density by name, whose colour and strength are read at the opening
+# (varies.cpp takes read_at_opening from there); the description's oracle alone holds the writer to one.
+run_geometry	5e1827739e43ebc0de7c5a35b6fde9e2
 run_step's geometry case	1f5a85134a96589d5b61ce1b2c1fa3b3
 warp	4f932bc16783ca59422dd96c69fcdee8
