@@ -911,7 +911,7 @@ void lightUnder(ViewRef r, float2 at, float2 goes, Over over, Layer layer, float
             const int2 to = int2(column, int(low) + int(j & 1u));
             on = int3(clamp(way.steep ? to.yx : to, int2(0), int2(g.p->size) - 1), 0);
         } else on = texel(q, j), w = weight(q, j);
-        if (abs(w) < 1.0 / 512.0) continue;
+        if (w == 0.0) continue;
         float4 a;
         float3 b;
         texelUnder(r, on, over, layer, near, a, b);
@@ -1089,6 +1089,15 @@ bool findAt<let kind : uint, let again : bool>(uint k, uint tile, float2 at, flo
     }
     return true;
 }
+// Whether what is seen at the ends of such a way goes with what was found in its middle: at a thing's edge the read would mix
+// in what is beside it, which gives nothing back at the moments when that is found, and the thing would lose light. What lies
+// under the nearest surfaces is stored about the places that were asked for alone (openAround).
+bool goesAlong(uint v, Found found, float2 goes) {
+    if (!longWay(goes)) return true;
+    if (v == 2u) return false;
+    const float2 a = motionAt<0>(g.views[v], found.at - 0.5 * goes), b = motionAt<0>(g.views[v], found.at + 0.5 * goes);
+    return max(between(a, found.motion), between(b, found.motion)) <= g.p->tolerance;
+}
 // A pixel's light then, in a moment that is `lasts` of the shutter.
 bool lightAt<let kind : uint, let again : bool>(uint k, uint tile, float2 at, float t, float lasts, inout Starts starts, inout bool moved, out float4 c, out float3 d) {
     const ViewRef r = g.views[k];
@@ -1106,7 +1115,8 @@ bool lightAt<let kind : uint, let again : bool>(uint k, uint tile, float2 at, fl
     if (!findAt<kind, again>(k, tile, at, t, starts, moved, found)) return false;
     [loop] for (uint v = 0; v < (again ? 3u : 2u); ++v) {
         if (v != found.v) continue;
-        const float2 goes = past(g.views[v], g.views[v].time.x + lasts) * found.motion;
+        float2 goes = past(g.views[v], g.views[v].time.x + lasts) * found.motion;
+        if (!goesAlong(v, found, goes)) goes = float2(0);
         if (kind == GLASS) lightUnder(g.views[v], found.at, goes, found.over, found.layer, found.near, c, d);
         else lightWithin(g.views[v], found.at, goes, c, d);
     }

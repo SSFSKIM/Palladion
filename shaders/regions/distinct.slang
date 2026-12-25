@@ -35,19 +35,23 @@ void pick(uint i, bool ours, float value) {
 }
 // Whether the pixel is in a row or a column of a few that move together, with others at both ends that go elsewhere: part of
 // a wire, a blade or a small thing, or of a gap between two. A lookup at moments that lie `most` px apart passes over some of
-// those altogether, one that is wider is seen at one of them at least. As far as the tile itself shows it.
+// those altogether, one that is wider is seen at one of them at least. What goes on past the tile's border is taken for one
+// where the tile has no more than two pixels of it.
 bool narrow(uint i, float most, float tolerance) {
     const float2 v = unpacked(sharedMotion[i]);
     const int far = int(most) + 1;
     for (uint axis = 0; axis < 2u; ++axis) {
         const int at = int(axis == 0u ? i & 15u : i >> 4u), stride = axis == 0u ? 1 : 16;
         int ends = 0, wide = -1;
+        bool past = false;
         for (int side = -1; side <= 1; side += 2) {
             int k = 1;
             while (k <= far && at + side * k >= 0 && at + side * k < 16 && distance(v, unpacked(sharedMotion[int(i) + side * k * stride])) <= tolerance) ++k;
-            if (k <= far && at + side * k >= 0 && at + side * k < 16) ++ends, wide += k;
+            if (k > far) continue;
+            ++ends, wide += k;
+            past = past || at + side * k < 0 || at + side * k >= 16;
         }
-        if (ends == 2 && float(wide) <= most) return true;
+        if (ends == 2 && float(wide) <= (past ? min(most, 2.0) : most)) return true;
     }
     return false;
 }

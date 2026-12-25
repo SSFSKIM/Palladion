@@ -219,7 +219,8 @@ TEST_P(ShutterGpu, WiresThatCrossThePictureLeaveNoComb) {
     };
     const double ours = from_exposure(two), steps = from_exposure(eight);
     std::printf("[shutter] wires%s: rms from 64 steps: two views %.3f, eight steps %.3f\n", together ? " with their wall" : "", ours, steps);
-    EXPECT_LT(ours, .3 * steps);  // read at places alone, .39 before a still wall
+    // Read at places 2.5 px apart it is .39 before the still wall, and read at places alone .25 with one that goes along.
+    EXPECT_LT(ours, (together ? .21 : .3) * steps);
   }
   EXPECT_TRUE(tk::noErrors(*dev));
 }

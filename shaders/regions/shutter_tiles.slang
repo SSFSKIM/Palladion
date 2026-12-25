@@ -355,7 +355,7 @@ void csKinds(uint3 id : SV_DispatchThreadID) {
     open(forKinds.p, forKinds.queue, tile);
     if (tile >= countOf(forKinds.p) || !ofPicture(forKinds.p, tile)) return;
     uint word = forKinds.kinds[tile] & (kSees | kOne | kHeld | kSecond | kNarrow);
-    const float apart = (word & kNarrow) != 0u ? forKinds.p->close : forKinds.p->apart;
+    const float apart = (word & kNarrow) != 0u ? min(forKinds.p->close, 1.0) : forKinds.p->apart;
     const bool sees = (word & kSees) != 0u;
     bool still = false, alone = false;
     if ((word & kOne) != 0u) {
