@@ -93,6 +93,16 @@ def test_two_moves_at_once_each_keep_their_word(finishes):
     assert end["bloom"] == pytest.approx(.28) and end["exposure"] == pytest.approx(2)
 
 
+def test_what_is_put_over_the_others_later_leaves_the_finish_alone(finishes):
+    s = scene(x := dot(), y := dot(1))
+    s.camera.bloom = 1
+    s.play(P.FadeOut(x))
+    s.play(P.FadeIn(x))
+    s.bring_to_front(y)
+    s.wait(1)
+    assert finishes(s, 25)[0][0]["bloom"] == pytest.approx(.28)
+
+
 @pytest.mark.parametrize("moves", [False, True])
 def test_what_is_fixed_to_the_frame_lies_over_it(finishes, moves):
     s = scene(dot(), dot(1), title := dot(0, 3).fix_in_frame())
