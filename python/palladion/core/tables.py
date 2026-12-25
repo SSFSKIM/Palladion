@@ -179,27 +179,8 @@ class Table(Tracker):
     def copied(self, made: Mapping[int, Node]) -> None:
         """Of a copy: what its formulas read of a table that was copied with it (`made`, by the id of what it is a copy of) is
         of that table's copy."""
-        done: dict[int, Expr] = {}
-
-        def told(root: Expr) -> Expr:
-            stack = [(root, False)]
-            while stack:
-                e, ready = stack.pop()
-                if id(e) in done:
-                    continue
-                if not ready:
-                    stack.append((e, True))
-                    stack.extend((a, False) for a in e.args)
-                    continue
-                args, owner = tuple(done[id(a)] for a in e.args), e.owner
-                if e.op in (Op.Column, Op.Field) and (new := made.get(id(owner.table))) is not None:
-                    owner = replace(owner, table=new)
-                same = owner is e.owner and all(a is b for a, b in zip(args, e.args, strict=True))
-                done[id(e)] = e if same else Expr(e.op, e.type, args, e.value, e.index, owner)
-            return done[id(root)]
-
         def moved(c: Column) -> Column:
-            formula = c.formula and tuple(told(e) for e in c.formula)
+            formula = c.formula and of_copies(c.formula, made)
             return replace(c, formula=formula) if formula and any(a is not b for a, b in zip(formula, c.formula, strict=True)) else c
 
         self.columns = tuple(moved(c) for c in self.columns)
@@ -220,6 +201,26 @@ class Copies(Node):
         super().__init__(*children, **kw)
         self.table = table
         self.by = dict(zip(self.COLUMNS, (place, turn, size, shown, which), strict=True))
+
+
+def of_copies(exprs, made: Mapping[int, Node]) -> tuple[Expr, ...]:
+    """`exprs` with every read of a table or a field that was copied (`made`, by the id of what each is a copy of) of its copy."""
+    done: dict[int, Expr] = {}
+    stack = [(e, False) for e in exprs]
+    while stack:
+        e, ready = stack.pop()
+        if id(e) in done:
+            continue
+        if not ready:
+            stack.append((e, True))
+            stack.extend((a, False) for a in e.args)
+            continue
+        args, owner = tuple(done[id(a)] for a in e.args), e.owner
+        if e.op in (Op.Column, Op.Field) and (new := made.get(id(owner.table))) is not None:
+            owner = replace(owner, table=new)
+        same = owner is e.owner and all(a is b for a, b in zip(args, e.args, strict=True))
+        done[id(e)] = e if same else Expr(e.op, e.type, args, e.value, e.index, owner)
+    return tuple(done[id(e)] for e in exprs)
 
 
 def may_read(e: Expr) -> bool:

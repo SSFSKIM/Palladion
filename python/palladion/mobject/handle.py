@@ -83,6 +83,7 @@ class Mobject(Placement, StyleMixin, EffectsMixin):
     _VECTOR_MEMBERS = False  # a VGroup: its submobjects are VMobjects
     _VALUE = False  # a number the scene reads (`ValueTracker`): it belongs to what it is added to, and is no part of it
     _draws_nothing: str | None = None  # of one that is never seen: what to write where an animation is to bring it on
+    _FOLLOWS: tuple = ()  # its attributes that name what it only follows, and its copy goes on following
     trackers: tuple = ()  # the values added to this object, in order: a copy of it has its own, which its parts follow
     # The attributes a read of its place may settle on it (a typeset's centring and ink),
     # which an undone edit that read elsewhere in its layout puts back (`membership._Undo`).

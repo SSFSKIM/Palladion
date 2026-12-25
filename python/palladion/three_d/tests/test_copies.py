@@ -2,15 +2,20 @@
 
 from __future__ import annotations
 
+import subprocess
+
 import numpy as np
 import pytest
 
 import palladion as P
+from palladion.animation.tests.conftest import pld_ir  # noqa: F401
 from palladion.core.tests.test_lights import package
 from palladion.core.tests.test_paints import kind_of, nodes_of
 from palladion.ir import schema_fb as fb
 from palladion.ir.diagnostics import DiagnosticError
+from palladion.tests.test_field import sample_times
 from palladion.theme.colors import srgb_to_linear
+from palladion.timeline.presence import _exprs_of, _read_targets
 
 X = P.expr
 AT = np.array([(1., 2., 3.), (-1., 0., 0.), (4., 0., 2.)])
@@ -106,7 +111,7 @@ def test_samples_are_read_between_moments_and_kept_where_a_row_is_gone() -> None
         P.Rows.from_samples(2, dict(place=at, size=np.zeros((3, 2))))
 
 
-def test_where_rows_stand_along_their_samples_is_set_animated_and_followed() -> None:
+def test_where_rows_stand_along_their_samples_is_set_animated_and_followed(pld_ir, tmp_path) -> None:  # noqa: F811
     at = np.arange(4.)[:, None, None] * np.array([[1., 0, 0], [0, 2, 0]])
     birds, x = P.Rows.from_samples(1, dict(place=at)), P.ValueTracker(.5)
     field = P.Copies(P.Cube(1), birds)
@@ -117,12 +122,12 @@ def test_where_rows_stand_along_their_samples_is_set_animated_and_followed() -> 
     s.play(birds.animate.set(time=0))
     s.wait(1)
     assert value(X.lift(birds[1].place[1]), 2) == 4 and value(P.Rows.from_samples(1, dict(place=at), time=1.5)[0].place[0]) == 1.5
-    got = nodes_of(s)
-    kinds = [n.KindType() for n in got]
-    assert kinds.count(fb.NodeKind.Table) == 1
-    comp = package(s).Composition()
-    tracks = [comp.Tracks(i) for i in range(comp.TracksLength())]
-    assert [t.ClipsLength() for t in tracks if t.Node() == kinds.index(fb.NodeKind.Table) and t.Property() == fb.PropertyId.SampleTime] == [3]
+    assert [n.KindType() for n in nodes_of(s)].count(fb.NodeKind.Table) == 1
+    (tmp_path / "f.wire").write_bytes(s.to_wire())
+    subprocess.run([pld_ir, "build", tmp_path / "f.wire", "-o", tmp_path / "f.pldn"], check=True, capture_output=True)
+    at_frame = np.array(sample_times(pld_ir, tmp_path / "f.pldn", "Table"))
+    assert at_frame[0] == 0 and (np.diff(at_frame[:10]) > 0).all() and 2.5 < at_frame[9] < 3  # to the last, by the first line
+    assert at_frame[10] == 1 and (np.diff(at_frame[10:20]) < 0).all() and (at_frame[20:] == 0).all()  # from x's, by the second
     again = field.copy()
     assert again.rows is birds and again.node.table is birds.node  # it shows the same rows
     own = birds.copy()
@@ -139,6 +144,31 @@ def test_where_rows_stand_along_their_samples_is_set_animated_and_followed() -> 
                   lambda: P.Rows(3, unit=lambda r: r.number)):
         with refused("TABLE_INVALID", "is no name of a column. It is kept to say"):
             given()
+
+
+def test_a_copy_of_copies_stands_by_the_same_rows_and_a_figures_own_go_with_it() -> None:
+    at = np.arange(4.)[:, None, None] * np.array([[1., 0, 0], [0, 2, 0]])
+
+    class Flock(P.Group):
+        def __init__(self, sky):
+            super().__init__()
+            self.sky, self.birds = sky, P.Rows.from_samples(1, dict(place=at))
+            self.add(P.Copies(P.Cube(1), self.birds), P.Dot([self.birds[1].place[1], self.sky[0].place[0], 0]))
+
+    stars = P.Rows.from_samples(1, dict(place=at))
+    field, flock = P.Copies(P.Cube(1), stars), Flock(stars)
+    s = P.Scene(fps=10)
+    s.add(field, flock)
+    for line in range(3):
+        if line:
+            s.play(stars.animate.set(time=line), flock.birds.animate.set(time=line))
+        if line == 2:
+            s.play(field.animate.shift(P.UP), flock.animate.shift(P.UP))
+        again, other = field.copy(), flock.copy()
+        assert again.rows is stars and again.node.table is stars.node
+        assert other.sky is stars and other.birds is not flock.birds
+        assert other[0].rows is other.birds and other[0].node.table is other.birds.node
+        assert {r.node for r in _read_targets(_exprs_of(other[1].node))} == {other.birds.node, stars.node}
 
 
 def test_copies_are_one_node_that_names_its_table() -> None:

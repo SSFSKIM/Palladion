@@ -127,8 +127,9 @@ def _codes(code) -> list:
 
 
 def _kept(handle) -> tuple[list, list]:
-    """What a figure of the author's class keeps in its attributes: what was made in its class's code, and the rest."""
-    own, others = [], []
+    """What a figure of the author's class keeps in its attributes: what was made in its class's code, and the rest, with
+    what any handle only follows (`Mobject._FOLLOWS`)."""
+    own, others = [], [getattr(handle, name) for name in type(handle)._FOLLOWS]
     written = _written(type(handle))
     if written is None:
         return own, others
@@ -157,7 +158,8 @@ def _kept(handle) -> tuple[list, list]:
 
 def _note_shared(handle, memo: dict) -> None:
     """What a figure of the author's class keeps as an attribute, and neither holds nor made in its class's code, is not its
-    own: a clock of the whole scene, the thing it looks at. Its copies keep that same one."""
+    own: a clock of the whole scene, the thing it looks at; nor are the rows that copies stand by. Its copies keep that same
+    one."""
     own, others = _kept(handle)
     family, shared = memo.get(_FAMILY, ()), memo.setdefault(_SHARED, {})
     for v in others:
@@ -401,6 +403,15 @@ def copy_at_poses(handle, family, poses: dict, memo: dict, line: int):
     from .animate import fills
     from .slots import copied_at_pose
 
+    # A clock, a field or rows that one of them only follows (`_note_shared`), and which a play has moved: the copy follows
+    # the thing itself, not what stands for it at this line.
+    ours, followed = {id(x) for h in family for x in (h, *h.trackers)}, {}
+    for v in (v for real in family for v in _kept(real)[1] if (v._VALUE or v._draws_nothing) and id(v) not in ours):
+        shadow = poses.get(id(v))
+        if shadow is not None and id(v) not in memo and id(shadow) not in memo:
+            followed.update({id(shadow): v, id(shadow.node): v.node})
+    memo.update(followed)
+
     for real in family:
         shadow = poses.get(id(real))
         if shadow is None or memo.get(id(real)) is real:  # shared with the copy (`own_values`)
@@ -425,6 +436,8 @@ def copy_at_poses(handle, family, poses: dict, memo: dict, line: int):
         for name, v in vars(real).items():
             if name[0] != "_" and name != "node" and (name not in vars(new) or _holds_objects(v)):
                 vars(new)[name] = _copy_value(_as_posed(v, poses), memo)
+    for k in followed:  # a copy of them in the same `copy.deepcopy` is one
+        del memo[k]
     return made
 
 
@@ -533,6 +546,7 @@ def rebind_reads(memo: dict) -> None:
     Internal shadows and compiler copies are not new authoring graphs.
     """
     from palladion import expr as X
+    from palladion.core.tables import Table, of_copies
     from palladion.expr.containers import PLAIN, expressions, mapped
 
     leaf = read_in_copy(memo)
@@ -552,7 +566,10 @@ def rebind_reads(memo: dict) -> None:
             if len(roots) != before:
                 fields.append((obj, name, value))
     if roots:
-        changes = {id(e): r for e, r in zip(roots, X.replace_leaves(roots, leaf), strict=True) if r is not e}
+        told = X.replace_leaves(roots, leaf)
+        if any(isinstance(n, Table) for n in memo.values()):
+            told = of_copies(told, memo)
+        changes = {id(e): r for e, r in zip(roots, told, strict=True) if r is not e}
         if changes:
             # The typeset correction and the translation it marks share one tuple.
             containers = {}

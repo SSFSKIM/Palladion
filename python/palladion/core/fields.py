@@ -131,7 +131,7 @@ class SampledField(tables.Table):
         *q, seconds = np.broadcast_arrays(*(np.asarray(p, float) for p in place), np.asarray(seconds, float))
         q = [(p - a.first) / a.step for p, a in zip(q, self.axes, strict=True)]
         lost = np.logical_or.reduce([np.isnan(seconds), *(np.isnan(p) for p in q)])
-        q = [np.clip(np.where(lost, 0.0, p), -1e15, 1e15) for p in q]
+        q = [_held(np.where(lost, 0.0, p)) for p in q]
         samples = sum(s.count for s in self.samples)
         flicks = np.minimum(np.rint(seconds * FLICKS_PER_SECOND), 2.0 ** 62)
         k, share = np.zeros(seconds.shape, np.int64), np.zeros(seconds.shape)
@@ -175,8 +175,8 @@ class SampledField(tables.Table):
             w, h, after = share[..., None], self.step / FLICKS_PER_SECOND, np.minimum(k + 1, samples - 1)
             if self.flow is not None:
                 was, to = (mixed(columns[self.flow], at, q) for at in (k, after))
-                x = [p - was[..., i] * share * h / a.step for i, (p, a) in enumerate(zip(q, self.axes, strict=True))]
-                y = [p + to[..., i] * (1 - share) * h / a.step for i, (p, a) in enumerate(zip(q, self.axes, strict=True))]
+                x = [_held(p - was[..., i] * share * h / a.step) for i, (p, a) in enumerate(zip(q, self.axes, strict=True))]
+                y = [_held(p + to[..., i] * (1 - share) * h / a.step) for i, (p, a) in enumerate(zip(q, self.axes, strict=True))]
                 v = _between(mixed(c, k, x), mixed(c, after, y), w)
             else:
                 v, to = mixed(c, k, q), mixed(c, after, q)
@@ -190,6 +190,11 @@ class SampledField(tables.Table):
             v[..., :3] = np.divide(v[..., :3], alpha, out=np.zeros_like(v[..., :3]), where=alpha != 0)
         v[lost] = np.nan
         return v
+
+
+def _held(q):
+    """A place in steps, no farther out than where a step still has a whole number (field_rule.h kFar)."""
+    return np.clip(q, -1e15, 1e15)
 
 
 def _between(x, y, w):

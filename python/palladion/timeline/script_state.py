@@ -606,6 +606,7 @@ class ScriptState:
     def _include(self, subjects):
         """A later introduction can bring a control or a foreign updater. Returns what
         `subjects` reach where that holds a part of an equation with no page yet, else None."""
+        from palladion.mobject.samples import AlongSamples
         from palladion.mobject.tracker import ValueTracker
 
         from .presence import _stated_exprs, _subtree
@@ -615,7 +616,7 @@ class ScriptState:
             if h.node is not None and id(h.node) not in self._sources:
                 self._sources[id(h.node)] = h.node
                 self._reads([e for n in _subtree(h.node) for e in _stated_exprs(n)])
-            if isinstance(h, ValueTracker):
+            if isinstance(h, (ValueTracker, AlongSamples)):
                 self.controls[id(h.node)] = h
             if (follow := vars(h).get("_follow")) is not None:
                 self.shows[id(follow.value.node)] = h
@@ -689,7 +690,8 @@ class ScriptState:
                 take([h], self._play)
             if self._marked(h, whole=True, operand=True):
                 return None
-            v = self.state(h).node.base("value")[target.component]
+            v = self.state(h).node.base("value")
+            v = v[target.component] if isinstance(v, tuple) else v  # one number of a field's or a table's moment
             if isinstance(v, X.Expr):
                 v = fold(X.replace_leaves((v,), resolve)[0])
                 if isinstance(v, X.Expr):
