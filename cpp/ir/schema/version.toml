@@ -68,6 +68,6 @@
 #     What surfaces send on of the light: SentLight, Baked.sent_light and Surface.lights_others. In a snapshot the same.
 # 69 (the number is given at the merge): what a shader draws in space: ShaderPoint.AlongRay, DensityKind.Shader, Density.shader, low,
 #     high and detail.
-# 70 (the number is given at the merge): clouds: DensityKind.Cloud, CloudWords and CloudKind, Density.detail of one.
+# 70 (the number is given at the merge): clouds: DensityKind.Cloud, CloudWords and CloudKind, Density.detail of one, and Age.
 version = 70
 fingerprint = "e628331f972460c64dd60ccb8afa1aac212a707c914d6604f9d203e4e95b3774"

@@ -5,6 +5,7 @@
 //   engine.clouds.shape   of a frame's clouds alone: a grid for each, how far below its surface a place lies, or how far from
 //                         it, and how torn and thin it is there. It follows from
 //                         their shapes, so what only moves or is only seen from elsewhere makes none again
+//   engine.clouds.grown   the same of a frame in which one of them grows, with how far what is there has come
 //   engine.clouds.light   the light in those that lamps light, a grid for each: it follows from where they stand to the
 //                         lamps and to each other, and not from the camera
 //   engine.bodies         a step of the shutter: all of the frame's clouds of one kind of light, walked through. For each line
@@ -28,9 +29,9 @@
 
 namespace palladion::render::view3d {
 
-inline constexpr char kBodies[] = "engine.bodies", kCloudShapes[] = "engine.clouds.shape", kCloudNoise[] = "engine.clouds.noise", kCloudSent[] = "engine.clouds.sent",
+inline constexpr char kBodies[] = "engine.bodies", kCloudShapes[] = "engine.clouds.shape", kCloudsGrown[] = "engine.clouds.grown", kCloudNoise[] = "engine.clouds.noise", kCloudSent[] = "engine.clouds.sent",
                       kCloudLight[] = "engine.clouds.light", kSpace[] = "engine.space";
-inline constexpr char kBodiesForm[] = "bodies.v1", kCloudShapesForm[] = "clouds.shape.v4", kCloudNoiseForm[] = "clouds.noise.v2", kCloudSentForm[] = "clouds.sent.v1",
+inline constexpr char kBodiesForm[] = "bodies.v1", kCloudShapesForm[] = "clouds.shape.v5", kCloudsGrownForm[] = "clouds.grown.v1", kCloudNoiseForm[] = "clouds.noise.v2", kCloudSentForm[] = "clouds.sent.v1",
                       kCloudLightForm[] = "clouds.light.v2", kBodiesPort[] = "bodies";
 enum BodiesComponent : std::uint32_t { BodiesWhole, BodiesPlaces };
 

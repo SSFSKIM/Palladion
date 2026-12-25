@@ -557,6 +557,7 @@ struct Cloud {
     float torn = 0;   // 0: round heads, 1: torn threads
     float thin = 1;   // how thick its mist is, of `Density::amount`
     float sheet = 0;  // 1: its lumps are drawn out along the wind
+    std::array<float, 3> moved{};  // with `ages`: how far it is from where the full-grown cloud has it. Its lumps and billows come with it
     bool operator==(const Ball&) const = default;
   };
   std::vector<Ball> balls;
@@ -566,6 +567,10 @@ struct Cloud {
   float floor = -std::numeric_limits<float>::infinity();  // where all of it ends below, with billows
   std::array<float, 2> wind{1, 0};  // where it blows to, level, a unit long
   std::array<float, 3> seed{};      // which place of the noise, in its tiles
+  /// Whether it is one age of a cloud that grows: then `low` to `high` is the box of all its ages, balls and what they reach,
+  /// so that the cells it is worked out in stay where they are.
+  bool ages = false;
+  std::array<float, 3> low{}, high{};
   Hash hash;  // cloud_hash's
   /// How far from a ball's middle, level and up, there may be anything of the cloud for its sake: where balls meet they run
   /// into each other, and lumps move the surface out.

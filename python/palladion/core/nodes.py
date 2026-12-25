@@ -2518,7 +2518,7 @@ class Light(Node):
 
 DENSITY_KINDS = {"ball": fb.DensityKind.Ball, "halo": fb.DensityKind.Halo, "haze": fb.DensityKind.Haze, "cone": fb.DensityKind.Cone,
                  "shaft": fb.DensityKind.Shaft, "cloud": fb.DensityKind.Cloud, "shader": fb.DensityKind.Shader}
-CLOUD_KINDS = {"fair": fb.CloudKind.Fair, "towering": fb.CloudKind.Towering, "storm": fb.CloudKind.Storm}
+CLOUD_KINDS = {"cumulus": fb.CloudKind.Cumulus, "congestus": fb.CloudKind.Congestus, "cumulonimbus": fb.CloudKind.Cumulonimbus}
 
 
 class Density(Node):
@@ -2537,7 +2537,8 @@ class Density(Node):
       and its highest corner, or everywhere; at the share `detail` of the picture's size, 1, 0.5 or 0.25.
 
     - "cloud": what `cloud` says, a dict of `kind`, one of CLOUD_KINDS, `height`, a share of its width, `seed` and `wind`, radians
-      about its local +Z. It is a unit wide on z = 0, and the scene's light falls on it. `detail` as of "shader".
+      about its local +Z. It is a unit wide on z = 0, and the scene's light falls on it. `detail` as of "shader". Its `age` is how
+      far its life has come: 0 nothing of it yet, 1 full grown, 2 gone.
 
     `strength` is of a light how much of its colour is added where one looks through its middle, times `opacity`; of a mist
     how many times as thick it is as one that hides `opacity` of what lies behind its middle; of a haze how thick a metre of
@@ -2547,7 +2548,7 @@ class Density(Node):
 
     KIND = fb.NodeKind.Density
     base_color = LightColor(P.LightColor, 3)  # as a surface's is named, whose words for a colour and a fade it takes
-    strength = Prop(P.Strength, 1)
+    strength, age = Prop(P.Strength, 1), Prop(P.Age, 1)
     maps, color_by, shader = (), None, None  # what else a surface's colour may come from
 
     def __init__(self, *children: Node, kind: str = "ball", covers: bool = False, core: float | None = None,

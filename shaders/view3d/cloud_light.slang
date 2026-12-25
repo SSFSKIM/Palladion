@@ -25,11 +25,12 @@ struct Push {
     DescriptorHandle<SamplerState> linear;
     DescriptorHandle<WTexture2D<float4>> to;
     DescriptorHandle<WTexture2D<float2>> pairs;
+    DescriptorHandle<Texture2D<float4>> moved;  // of a frame in which a cloud grows
 };
 [[vk::push_constant]] ConstantBuffer<Push> g;
 
 Cloud* clouds() { return (Cloud*)(g.head + 1); }
-CloudShapes shapes() { return {g.one, g.form, g.mood, g.noise, g.linear}; }
+CloudShapes shapes() { return {g.one, g.form, g.mood, g.noise, g.linear, g.moved}; }
 // ---- what stands in `work` ----
 uint count(uint3 n) { return n.x * n.y * n.z; }
 uint cell(uint3 n, uint3 at) { return (at.z * n.y + at.y) * n.x + at.x; }
@@ -165,8 +166,7 @@ void csReach(uint3 t : SV_DispatchThreadID) {
         if (sun) {
             reachOf(c, k)[i] = depth;
         } else {
-            const float faces = -dot(d, h->lamps.panelWay[k].xyz), shines = h->lamps.panelWay[k].w != 0.0 ? abs(faces) : max(faces, 0.0);
-            panels += exp(-depth * taken(c)) * h->lamps.panelLight[k].rgb * (shines / (far * far + h->lamps.panelAt[k].w));
+            panels += exp(-depth * taken(c)) * h->lamps.panelLight[k].rgb * (h->lamps.shines(k, -d) / (far * far + h->lamps.panelAt[k].w));
         }
     }
     if (h->lamps.panels != 0u) { float* o = panelsOf(c) + 3u * i; o[0] = panels.r, o[1] = panels.g, o[2] = panels.b; }

@@ -3,7 +3,8 @@
 //   form    how far a place lies below the cloud's surface (cloud_shape.slang), in billows, and how far outside, below 0, so
 //           that a third of that is a way on which nothing begins; of a cloud of soft balls above 0 how thick it is, 0 to 1, and
 //           below in cells
-//   mood    how torn it is there, 0 round heads to 1 threads, and how thin
+//   mood    how torn it is there, 0 round heads to 1 threads, and how thin, that as its square root
+//   moved   of a cloud that grows: how far what is there has come from its place in the full-grown one, in cells; its own slice's
 //   noise   what eats billows into that and frays their edges (cloud_noise.slang), the same for all clouds
 //   light   what the cloud's own mist sends on of the light that has been thrown about in it (cloud_light.slang)
 //   reach   how much cloud lies between a place and each sun, as an optical depth
@@ -16,7 +17,7 @@ struct Cloud {
     uint perRow;      // slices beside each other in the picture that holds the grid
     uint2 at;         // where they begin there
     float tile;       // tiles of the noise that a cell is long; 0: a cloud of soft balls
-    uint moods;       // 1: `mood` has something to say; and doubled, how many cells of its shape a side are one of its light
+    uint moods;       // 1: `mood` has something to say; 2: `moved` has; and four times how many cells of its shape a side are one of its light
     float3 seed;
     float level;      // what light's 1 stands for; 0: no lamp lights it
     uint3 lit;        // the cells of its light's grid
@@ -47,7 +48,7 @@ struct SliceGrid {
 };
 SliceGrid shapeGrid(Cloud c) { return {c.cells, c.perRow, c.at}; }
 SliceGrid lightGrid(Cloud c) { return {c.lit, c.litPerRow, c.litAt}; }
-float litCell(Cloud c) { return float(c.moods >> 1u); }
+float litCell(Cloud c) { return float(c.moods >> 2u); }
 float3 lightPlace(Cloud c, float3 g) { return (g - 0.5 * float3(c.cells)) / litCell(c) + 0.5 * float3(c.lit); }  // both grids have one middle
 float3 shapePlace(Cloud c, float3 l) { return (l - 0.5 * float3(c.lit)) * litCell(c) + 0.5 * float3(c.cells); }
 float3 cloudPlace(Cloud c, float3 world) { const float4 p = float4(world, 1.0); return float3(dot(c.own[0], p), dot(c.own[1], p), dot(c.own[2], p)); }
@@ -75,6 +76,7 @@ struct CloudShapes {
     DescriptorHandle<Texture2D<float2>> form;
     DescriptorHandle<Texture2D<float4>> mood, noise;
     DescriptorHandle<SamplerState> linear;
+    DescriptorHandle<Texture2D<float4>> moved;
     float free(Cloud c, float3 g) {  // on how many cells from there nothing begins; 0: something may
         float t;
         const float2 v = form.SampleLevel(linear, shapeGrid(c).place(g, t) * one, 0.0);
@@ -92,11 +94,20 @@ struct CloudShapes {
         float torn = 0.0, thin = 1.0;
         if ((c.moods & 1u) != 0u) {
             const float4 m = mood.SampleLevel(linear, at, 0.0);
-            torn = lerp(m.x, m.z, t), thin = lerp(m.y, m.w, t);
+            torn = lerp(m.x, m.z, t), thin = lerp(m.y, m.w, t), thin *= thin;
         }
         const float soft = kSoft * (1.0 + kTornSoft * torn * torn);
         if (q > kEat + kFray + soft + kFrayWide) return float2(thin, (q - kEat - kFray - soft) * kFree * billow);
-        const float3 p = g * c.tile + c.seed;
+        // Billows stand on its surface: a place asks for the one that is over it there, so that none comes off. Threads don't.
+        const float2 x = form.SampleLevel(linear, at + float2(one.x, 0.0), 0.0), y = form.SampleLevel(linear, at + float2(0.0, one.y), 0.0);
+        const float3 in = float3(lerp(x.x, x.y, t) - q, lerp(y.x, y.y, t) - q, v.y - v.x);
+        float3 from = g - in * (min(q, kEat + kFray) * billow * (1.0 - torn) / max(length(in), 1e-6));
+        if ((c.moods & 2u) != 0u) {
+            float2 next;
+            const float2 of = shapeGrid(c).place(g, t, next);
+            from -= lerp(moved.SampleLevel(linear, of * one, 0.0).xyz, moved.SampleLevel(linear, next * one, 0.0).xyz, t);
+        }
+        const float3 p = from * c.tile + c.seed;
         const float2 a = billows(p);
         float e = kEat * lerp(1.0 - a.x, a.y, torn);
         if (q <= e - kFrayWide) return float2(0.0, (e - kFrayWide - q) * kFree * billow);
@@ -129,8 +140,15 @@ struct CloudLamps {
     float4 sunAt[2];              // toward it
     float4 sunLight[2];           // what falls on a surface that faces it
     float4 panelAt[4];            // its middle; and its area over pi
-    float4 panelWay[4];           // where it faces; and 1 where it shines on both sides
-    float4 panelLight[4];         // what a surface at the distance 1 before it gets
+    float4 panelWay[4];           // where it faces; and 1 where it shines on both sides, and of a ball 3 more than the cosine of its cone's rim
+    float4 panelLight[4];         // what a surface at the distance 1 before it gets; and of a ball the cosine to which its cone is even
+    // How much of a panel's light goes the way d from it.
+    float shines(uint k, float3 d) {
+        const float cosine = dot(d, panelWay[k].xyz), sides = panelWay[k].w;
+        if (sides <= 1.0) return sides != 0.0 ? abs(cosine) : max(cosine, 0.0);
+        const float outer = sides - 3.0, t = outer <= -1.0 ? 1.0 : saturate((cosine - outer) / max(panelLight[k].w - outer, 1e-6));
+        return t * t * (3.0 - 2.0 * t);
+    }
     float3 sky(float3 d) { return max((d.z > 0.0 ? lerp(horizon, overhead, d.z) : ground) + fill * (1.0 + 1.5 * dot(lean, d)), 0.0); }
 };
 // Where cloud_noise.slang's table has what a sun's light sends toward the eye: at an angle, by its cosine, and an optical depth.

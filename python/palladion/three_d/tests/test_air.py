@@ -135,27 +135,30 @@ def halo_of(solid) -> Density:
 
 
 def test_a_cloud_is_a_kind_a_place_and_a_width():
-    cloud = P.Cloud("storm", at=(1, 2, 3), width=8, seed=7, wind=P.UP, thickness=.5)
-    assert cloud.thickness == .5
+    cloud = P.Cloud("storm", at=(1, 2, 3), width=8, seed=7, wind=P.UP, density=.5, age=.75)
+    assert (cloud.density, cloud.age) == (.5, .75)
     cloud.shift(P.OUT).scale(2, about_point=(1, 2, 4))
     (got, fair) = packed(cloud, P.Cloud(height=3, detail=1))
     assert (got["kind"], got["covers"]) == (fb.DensityKind.Cloud, True)
-    assert got["cloud"] == (fb.CloudKind.Storm, 1, 7, pytest.approx(math.pi / 2), .5)
-    assert got[fb.PropertyId.Scale] == [16, 16, 16] and got[fb.PropertyId.Translation] == [1, 2, 4] and got[fb.PropertyId.Strength] == [.5]
-    assert fair["cloud"] == (fb.CloudKind.Fair, .5, 1, 0, 1) and fair[fb.PropertyId.Scale] == [6, 6, 6]
+    assert got["cloud"] == (fb.CloudKind.Cumulonimbus, 1, 7, pytest.approx(math.pi / 2), .5)
+    assert got[fb.PropertyId.Scale] == [16, 16, 16] and got[fb.PropertyId.Translation] == [1, 2, 4] and (got[fb.PropertyId.Strength], got[fb.PropertyId.Age]) == ([.5], [.75])
+    assert fair["cloud"] == (fb.CloudKind.Cumulus, .5, 1, 0, 1) and fair[fb.PropertyId.Scale] == [6, 6, 6]
     box = P.Cloud(at=(0, 0, 2), width=4, height=2)
     assert tuple(box.get_center()) == pytest.approx((0, 0, 3)) and box.width == pytest.approx(4)
+    (grows,) = packed(tower := P.Cloud("congestus", age=0), play=(tower.animate.set(age=1.5),))
+    assert grows["cloud"][0] == fb.CloudKind.Congestus and P.Cloud("towering").node.cloud == tower.node.cloud
 
 
 @pytest.mark.parametrize("wrong, says", [
-    (lambda: P.Cloud("cirrus"), "'fair', 'towering', 'storm'"),
+    (lambda: P.Cloud("cirrus"), "'cumulus', the heap of a fine day, 'congestus'.*'cumulonimbus'"),
     (lambda: P.Cloud(width=0), "width"),
     (lambda: P.Cloud(width=10, height=.1), "twentieth"),
     (lambda: P.Cloud(height=P.ValueTracker(1)), "height"),
     (lambda: P.Cloud(seed=1.5), "whole number"),
     (lambda: P.Cloud(wind=P.OUT), "wind"),
     (lambda: P.Cloud(detail=.3), "detail"),
-    (lambda: P.Cloud(thickness=-1), "thickness"),
+    (lambda: P.Cloud(density=-1), "density"),
+    (lambda: P.Cloud(age=-1), "age"),
 ])
 def test_a_cloud_that_cannot_be_is_refused_by_name(wrong, says):
     with pytest.raises((DiagnosticError, ValueError, TypeError), match=says):

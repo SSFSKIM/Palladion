@@ -220,6 +220,10 @@ Hash cloud_hash(const Cloud& c, Bytes* preimage) {
   if (c.billow > 0) {
     for (const Cloud::Ball& b : c.balls) e.f32(b.flat).f32(b.lumps).f32(b.torn).f32(b.thin).f32(b.sheet);
     e.f32(c.billow).f32(c.lump).f32(c.torn).f32(c.floor).f32s(c.wind).f32s(c.seed);
+    if (c.ages) {
+      for (const Cloud::Ball& b : c.balls) e.f32s(b.moved);
+      e.f32s(c.low).f32s(c.high);
+    }
   }
   return e.done();
 }
@@ -246,7 +250,7 @@ Hash clouds_light_hash(const Scene3& s, std::size_t step) {
     e.hash(d.cloud->hash).f32s(d.color).f32(d.amount).f32s(p.turn).raw(p.at.data(), sizeof p.at);
   }
   e.hash(light_step_hash(s, step));
-  if (std::ranges::any_of(s.lamps, [](const Lamp& l) { return l.kind == schema::LightKind::Rectangle; })) e.raw(s.origin.data(), sizeof s.origin);  // its place is seen from there
+  if (std::ranges::any_of(s.lamps, [](const Lamp& l) { return l.kind != schema::LightKind::Directional; })) e.raw(s.origin.data(), sizeof s.origin);  // its place is seen from there
   return e.done();
 }
 Hash density_hash(const Scene3& s, const Density& d) {

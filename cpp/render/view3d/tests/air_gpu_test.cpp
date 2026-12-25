@@ -734,7 +734,7 @@ TEST(AirTiming, AFrameWithThisAndThatInTheAir) {
   using Words = scene::CloudWords::Kind;
   const auto heap20 = [&](float divide) {
     std::vector<scene::Density> out;
-    for (std::uint32_t k = 0; k < 20; ++k) out.push_back(named(Words::Fair, 1200, 500, k + 1, 3.4, {-7. + 3.5 * (k % 5), -4. + 2.1 * (k / 5), -1. * (k % 3)}, divide));
+    for (std::uint32_t k = 0; k < 20; ++k) out.push_back(named(Words::Cumulus, 1200, 500, k + 1, 3.4, {-7. + 3.5 * (k % 5), -4. + 2.1 * (k / 5), -1. * (k % 3)}, divide));
     return out;
   };
   std::vector<scene::Density> glows, cones;
@@ -786,10 +786,10 @@ TEST(AirTiming, AFrameWithThisAndThatInTheAir) {
     add("billows in daylight", {billows(1)});
     add("the same at half", {billows(2)});
     add("a deck of clouds, half", {deck(2)});
-    add("a fair-weather cloud", {named(Words::Fair, 1200, 520, 3, 17, {0, -4, 0}, 1)});
-    add("the same at half ", {named(Words::Fair, 1200, 520, 3, 17, {0, -4, 0}, 2)});
-    add("a towering cloud, half", {named(Words::Towering, 4200, 4200, 3, 12, {0, -5, 0}, 2)});
-    add("a storm, half", {named(Words::Storm, 11000, 11000, 3, 7, {-3, -4.5, 0}, 2)});
+    add("a fair-weather cloud", {named(Words::Cumulus, 1200, 520, 3, 17, {0, -4, 0}, 1)});
+    add("the same at half ", {named(Words::Cumulus, 1200, 520, 3, 17, {0, -4, 0}, 2)});
+    add("a towering cloud, half", {named(Words::Congestus, 4200, 4200, 3, 12, {0, -5, 0}, 2)});
+    add("a storm, half", {named(Words::Cumulonimbus, 11000, 11000, 3, 7, {-3, -4.5, 0}, 2)});
     add("20 fair-weather clouds, half", heap20(2));
     add("that in a haze", {heap(2), haze});
     add("that, 24 lamps, a haze", with(lamps(24), {heap(2), haze}));

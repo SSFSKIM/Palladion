@@ -12,7 +12,7 @@ struct Ball {
     float lumps;              // how much lumps move its surface
     float torn, thin;         // as cloud.slang's mood
     float sheet;              // 1: lumps are drawn out along the wind
-    uint pad0, pad1, pad2;
+    float3 moved;             // of a cloud that grows: how far it is from its place in the full-grown one
 };
 struct Form {
     uint3 cells; uint perRow;
@@ -31,7 +31,7 @@ struct Push {
     DescriptorHandle<Texture2D<float4>> noise;
     DescriptorHandle<SamplerState> linear;
     DescriptorHandle<WTexture2D<float2>> form;
-    DescriptorHandle<WTexture2D<float4>> mood;
+    DescriptorHandle<WTexture2D<float4>> mood, moved;
 };
 [[vk::push_constant]] ConstantBuffer<Push> g;
 
@@ -46,39 +46,55 @@ static const float kShift = 4096.0;
 
 // What the balls say of a place: how far it is to the nearest, and to their common surface, which is round where they meet;
 // and what those near there are like. All that changes slowly, so it is asked for at every other corner of the cells.
-struct Said { float away, common, faces, sheet; float2 lumpsTorn; float thin; };
+struct Said { float3 out; float away, common, sheet; float2 lumpsTorn; float thin; };  // out: from the surface, a unit long where all agree
 static const uint kAcross = 5u, kSaid = kAcross * kAcross * (kAcross + 1u);
 groupshared Said gsSaid[kSaid];
+// Of a cloud that grows, how far its balls have come there: a way that is made of all of theirs, evenly, for the lumps, which then
+// go on without a break; and nearly that of the nearest alone for the billows, which would be drawn out between two that part.
+struct Came { float3 lumps, billows; };
+groupshared Came gsCame[kSaid];
+Came mix(Came a, Came b, float t) { return {lerp(a.lumps, b.lumps, t), lerp(a.billows, b.billows, t)}; }
 Said mix(Said a, Said b, float t) {
     Said o;
-    o.away = lerp(a.away, b.away, t), o.common = lerp(a.common, b.common, t), o.faces = lerp(a.faces, b.faces, t), o.sheet = lerp(a.sheet, b.sheet, t);
+    o.away = lerp(a.away, b.away, t), o.common = lerp(a.common, b.common, t), o.out = lerp(a.out, b.out, t), o.sheet = lerp(a.sheet, b.sheet, t);
     o.lumpsTorn = lerp(a.lumpsTorn, b.lumpsTorn, t), o.thin = lerp(a.thin, b.thin, t);
     return o;
 }
 
-float far(Ball b, float3 p, out float up) {  // about how far to its surface, and how much that faces up
+float far(Ball b, float3 p, out float3 n) {  // about how far to its surface, and the way out of it
     float3 d = p - b.at;
     d.z /= b.flat;
     const float l = max(length(d), 1e-6);
-    float3 n = d / l;
-    n.z /= b.flat;
+    n = d / l, n.z /= b.flat;
     const float k = length(n);
-    up = n.z / k;
+    n /= k;
     return (l - b.radius) / k;
 }
 Said said(Form h, float3 p, uint many, float width, float nearest) {
     Said o;
-    o.away = 1e30, o.common = o.faces = o.sheet = o.thin = 0.0, o.lumpsTorn = float2(0);
+    o.away = 1e30, o.common = o.sheet = o.thin = 0.0, o.lumpsTorn = float2(0), o.out = float3(0);
     float all = 0.0;
     [loop] for (uint n = 0u; n < many; ++n) {
         const Ball b = g.balls[gsList[n]];
-        float up;
-        const float d = far(b, p, up), mine = exp((nearest - d) / width);
+        float3 out;
+        const float d = far(b, p, out), mine = exp((nearest - d) / width);
         o.away = min(o.away, d), o.common += exp((nearest - d) / h.blend);
-        all += mine, o.lumpsTorn += mine * float2(b.lumps, b.torn), o.thin += mine * b.thin, o.sheet += mine * b.sheet, o.faces += mine * up;
+        all += mine, o.lumpsTorn += mine * float2(b.lumps, b.torn), o.thin += mine * b.thin, o.sheet += mine * b.sheet, o.out += mine * out;
     }
     const float k = 1.0 / max(all, 1e-30);
-    o.lumpsTorn *= k, o.thin *= k, o.sheet *= k, o.faces *= k, o.common = min(nearest - h.blend * log(max(o.common, 1e-30)), o.away);
+    o.lumpsTorn *= k, o.thin *= k, o.sheet *= k, o.out *= k, o.common = min(nearest - h.blend * log(max(o.common, 1e-30)), o.away);
+    return o;
+}
+Came came(float3 p, uint many, float width, float nearest) {
+    Came o = {float3(0), float3(0)};
+    float2 all = float2(0);
+    [loop] for (uint n = 0u; n < many; ++n) {
+        const Ball b = g.balls[gsList[n]];
+        float3 out;
+        const float mine = exp((nearest - far(b, p, out)) / width), own = mine * mine * mine * mine;
+        o.lumps += mine * b.moved, o.billows += own * b.moved, all += float2(mine, own);
+    }
+    o.lumps /= max(all.x, 1e-30), o.billows /= max(all.y, 1e-30);
     return o;
 }
 Cell soft(float3 p, uint many) {  // a cloud of soft balls, which fill each other up
@@ -91,21 +107,23 @@ Cell soft(float3 p, uint many) {  // a cloud of soft balls, which fill each othe
     }
     return {sum > 0.0 ? min(sum, 1.0) : -max(away - 1.0, 0.0) / kFree, 0xffff0000u};
 }
-Cell made(Form h, float3 p, Said o) {
+Cell made(Form h, float3 p, Said o, float3 moved) {
     float under = -o.common, torn = o.lumpsTorn.y, base = p.z - h.floor;
     if (h.lump > 0.0) {
         if (under > -0.2 * h.lump) {  // else no lump comes as far
             const float tile = 0.25 / h.lump, high = saturate(base / h.high);
-            const float3 at = p + h.low, q = at * tile + h.seed;
+            // Lumps stand on the balls' surface: a place asks for the one that is over it, or below, there. So each goes straight
+            // in as deep as its furrows are, and none comes off.
+            const float3 at = p + h.low - moved + o.out * (clamp(under, -h.lump, 1.5 * h.lump) * (1.0 - torn)), q = at * tile + h.seed;
             const float2 wide = cloudBillows(g.noise, g.linear, q * 0.21 + float3(0.3, 0.6, 0.1));
-            const float grows = saturate(1.5 * wide.x - 0.3 + 0.5 * (high - 0.5) + 0.3 * o.faces);
+            const float grows = saturate(1.5 * wide.x - 0.3 + 0.5 * (high - 0.5) + 0.3 * o.out.z);
             torn = saturate(torn + h.torn * smoothstep(0.65, 0.2, grows) * smoothstep(0.75, 0.25, high) * (1.0 - o.sheet));
             float2 a = cloudBillows(g.noise, g.linear, q);
             if (o.sheet > 0.01) {
                 const float3 drawn = at - float3(h.wind, 0.0) * (0.85 * dot(at.xy, h.wind));
                 a = lerp(a, cloudBillows(g.noise, g.linear, drawn * (1.6 * tile) + float3(0.4, 0.2, 0.9) + h.seed), o.sheet);
             }
-            const float much = o.lumpsTorn.x * lerp(0.35, 1.0, smoothstep(-0.6, 0.2, o.faces)) * lerp(0.6, 1.1, grows);
+            const float much = o.lumpsTorn.x * lerp(0.35, 1.0, smoothstep(-0.6, 0.2, o.out.z)) * lerp(0.6, 1.1, grows);
             under += (kOut - lerp(1.0 - a.x, a.y, torn)) * kMove * h.lump * much;
             const float rim = 0.35 * h.lump;
             base = 1.4 * base + ((a.y - 0.5) + (wide.y - 0.5)) * 0.5 * h.lump;
@@ -115,27 +133,32 @@ Cell made(Form h, float3 p, Said o) {
     } else {
         under = min(under, base);
     }
-    if (under <= 0.0) under = min(under, -(o.away - 0.45 * h.lump - 1.0) / kFree);
-    return {under / h.billow, uint(saturate(torn) * 65535.0 + 0.5) | uint(saturate(o.thin) * 65535.0 + 0.5) << 16u};
+    // Outside, a way that is safe to go: between two lumps they are nearer than their tops are high.
+    if (under <= 0.0) under = min(0.4 * under, -(o.away - 0.45 * h.lump - 1.0) / kFree);
+    return {under / h.billow, uint(saturate(torn) * 65535.0 + 0.5) | uint(sqrt(saturate(o.thin)) * 65535.0 + 0.5) << 16u};
 }
-[shader("compute")]
-[numthreads(8, 8, 8)]
-void csCloudForm(uint3 group : SV_GroupID, uint3 t : SV_GroupThreadID, uint i : SV_GroupIndex) {
+Came cameAt(uint n, float3 f) {
+    const uint up = kAcross * kAcross;
+    return mix(mix(mix(gsCame[n], gsCame[n + 1u], f.x), mix(gsCame[n + kAcross], gsCame[n + kAcross + 1u], f.x), f.y),
+               mix(mix(gsCame[n + up], gsCame[n + up + 1u], f.x), mix(gsCame[n + up + kAcross], gsCame[n + up + kAcross + 1u], f.x), f.y), f.z);
+}
+// kGrows: 1: of a cloud whose balls have come from somewhere.
+void form<let kGrows : int>(uint3 group, uint3 t, uint i) {
     const Form h = *g.head;
     // The balls that any cell of the block may ask: those not much farther than the nearest.
     const float3 middle = (float3(group) + 0.5) * float(kBlock);
     const float round = 8.3;  // from there to the farthest place that is asked for
     const float width = max(kNear * h.lump, h.blend);
-    float up;
+    float3 out;
     if (i == 0u) gsCount = 0u, gsLeast = asuint(1e30);
     GroupMemoryBarrierWithGroupSync();
     float least = 1e30;
-    for (uint k = i; k < h.count; k += kThreads) least = min(least, far(g.balls[k], middle, up));
+    for (uint k = i; k < h.count; k += kThreads) least = min(least, far(g.balls[k], middle, out));
     if (least < 1e29) InterlockedMin(gsLeast, asuint(max(least + kShift, 0.0)));
     GroupMemoryBarrierWithGroupSync();
     const float nearest = asfloat(gsLeast) - kShift, most = nearest + 2.8 * round + 4.0 * width;
     for (uint k = i; k < h.count; k += kThreads)
-        if (far(g.balls[k], middle, up) <= most) {
+        if (far(g.balls[k], middle, out) <= most) {
             uint at;
             InterlockedAdd(gsCount, 1u, at);
             if (at < kMost) gsList[at] = k;
@@ -144,7 +167,11 @@ void csCloudForm(uint3 group : SV_GroupID, uint3 t : SV_GroupThreadID, uint i : 
     const uint many = min(gsCount, kMost);
     const uint3 base = group * kBlock;
     const bool hard = h.blend != 0.0;
-    if (hard && i < kSaid) gsSaid[i] = said(h, float3(base) + 2.0 * float3(uint3(i % kAcross, i / kAcross % kAcross, i / (kAcross * kAcross))), many, width, nearest);
+    if (hard && i < kSaid) {
+        const float3 p = float3(base) + 2.0 * float3(uint3(i % kAcross, i / kAcross % kAcross, i / (kAcross * kAcross)));
+        gsSaid[i] = said(h, p, many, width, nearest);
+        if (kGrows != 0) gsCame[i] = came(p, many, width, nearest);
+    }
     GroupMemoryBarrierWithGroupSync();
     for (uint k = i; k < kMade; k += kThreads) {
         const uint3 in = uint3(k % kBlock, k / kBlock % kBlock, k / (kBlock * kBlock)), at = base + in;
@@ -158,7 +185,8 @@ void csCloudForm(uint3 group : SV_GroupID, uint3 t : SV_GroupThreadID, uint i : 
         const float3 f = 0.5 * (float3(in) + 0.5) - float3(o);
         const uint n = (o.z * kAcross + o.y) * kAcross + o.x, up = kAcross * kAcross;
         gsMade[k] = made(h, p, mix(mix(mix(gsSaid[n], gsSaid[n + 1u], f.x), mix(gsSaid[n + kAcross], gsSaid[n + kAcross + 1u], f.x), f.y),
-                                   mix(mix(gsSaid[n + up], gsSaid[n + up + 1u], f.x), mix(gsSaid[n + up + kAcross], gsSaid[n + up + kAcross + 1u], f.x), f.y), f.z));
+                                   mix(mix(gsSaid[n + up], gsSaid[n + up + 1u], f.x), mix(gsSaid[n + up + kAcross], gsSaid[n + up + kAcross + 1u], f.x), f.y), f.z),
+                         kGrows != 0 ? cameAt(n, f).lumps : float3(0));
     }
     GroupMemoryBarrierWithGroupSync();
     // Each beside the one of the next slice, for the looks between them.
@@ -168,4 +196,14 @@ void csCloudForm(uint3 group : SV_GroupID, uint3 t : SV_GroupThreadID, uint i : 
     const uint2 to = h.at + uint2(at.z % h.perRow, at.z / h.perRow) * h.cells.xy + at.xy;
     g.form.Store(to, float2(a.form, b.form));
     g.mood.Store(to, float4(float2(a.mood & 0xffffu, a.mood >> 16u), float2(b.mood & 0xffffu, b.mood >> 16u)) / 65535.0);
+    if (kGrows != 0) {
+        const uint3 o = t / 2u;
+        g.moved.Store(to, float4(cameAt((o.z * kAcross + o.y) * kAcross + o.x, 0.5 * (float3(t) + 0.5) - float3(o)).billows, 0.0));
+    }
 }
+[shader("compute")]
+[numthreads(8, 8, 8)]
+void csCloudForm(uint3 group : SV_GroupID, uint3 t : SV_GroupThreadID, uint i : SV_GroupIndex) { form<0>(group, t, i); }
+[shader("compute")]
+[numthreads(8, 8, 8)]
+void csCloudGrown(uint3 group : SV_GroupID, uint3 t : SV_GroupThreadID, uint i : SV_GroupIndex) { form<1>(group, t, i); }

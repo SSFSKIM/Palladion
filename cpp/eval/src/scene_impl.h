@@ -764,7 +764,7 @@ struct NodePrep : SourcePrep {
     bool boxed = false;
     std::array<float, 3> low{}, high{};
     struct Cloud {
-      S::CloudKind kind = S::CloudKind::Fair;
+      S::CloudKind kind = S::CloudKind::Cumulus;
       float height = 0, wind = 0;
       std::uint32_t seed = 0;
       bool operator==(const Cloud&) const = default;

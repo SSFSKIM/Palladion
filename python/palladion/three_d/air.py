@@ -26,10 +26,13 @@ from .solids import _between, _refuse, _size
 _LAMP = 0.08  # the radius of a halo's bright middle, of its own
 
 
+_SAYS = {"strength": "2 for twice as bright", "density": "3 for three times as dense", "age": "2 for gone; 0 is nothing of it yet"}
+
+
 def _strength(value, what: str, name: str = "strength"):
     v = fold(value)
     if not is_expr(v) and not (isinstance(v, float) and math.isfinite(v) and v >= 0):
-        _refuse(f"{what}({name}={value!r}): 0 for none, 1 as it is made, 2 for twice as bright, or what follows a value")
+        _refuse(f"{what}({name}={value!r}): from 0 up, 1 as it is made, {_SAYS[name]}, or what follows a value")
     return v
 
 
@@ -215,30 +218,35 @@ class Haze(InTheAir):
 
 
 class Cloud(InTheAir):
-    """A cloud. Its `kind` is "fair", the white heap of a fine day on its flat base; "towering", a mountain of turrets; or
-    "storm", a tower that goes through a sheet of ice, which `wind`, a direction, draws out beyond it. `at` is the middle of its
-    base and `width` how wide it is there; `height` is the kind's own unless it is stated. Another `seed` is another cloud of
-    the same kind.
+    """A cloud. Its `kind` is "cumulus", the white heap of a fine day on its flat base; "congestus", a mountain of turrets; or
+    "cumulonimbus", the storm's tower, which goes through a sheet of ice that `wind`, a direction, draws out beyond it. "fair",
+    "towering" and "storm" mean the same three. `at` is the middle of its base, though `move_to` goes by its centre as on
+    everything, and `width` how wide it is there; `height` is the kind's own unless it is stated, and the wind blows to the right. Another `seed` is another cloud of the same kind.
 
-        sky = P.Group(*(P.Cloud("fair", at=(x, y, 900), width=900, seed=k) for k, (x, y) in enumerate(places)))
-        storm = P.Cloud("storm", at=(4000, 30000, 800), width=9000, wind=P.RIGHT)
+        sky = P.Group(*(P.Cloud("cumulus", at=(x, y, 900), width=900, seed=k) for k, (x, y) in enumerate(places)))
+        storm = P.Cloud("cumulonimbus", at=(4000, 30000, 800), width=9000, wind=P.RIGHT)
+        grows = P.Cloud("congestus", at=(0, 60, 6), width=20, age=0)
+        s.play(grows.animate(run_time=8).set(age=1.4))
 
     The scene's sun, lamps, sky and fill light it, and it shades itself: let the sun come from one side, for the light draws it.
     Its size counts for nothing in how it looks, so one of 3 metres over a stage looks as one of 3
-    kilometres. `color` is what a thick piece of it sends back of white light, white unless stated; `thickness=.3` makes thinner
-    mist of it, that more light comes through, and 3 thicker. `unlit=True` shows it flat, in its colour. It is moved, turned,
-    scaled and faded as solids are. It throws no shadow on other things yet."""
+    kilometres. `color` is what a thick piece of it sends back of white light, white unless stated; `density=.3` makes thinner
+    mist of it, that more light comes through, and 3 denser. `unlit=True` shows it flat, in its colour. It is moved, turned,
+    scaled and faded as solids are, and `age` is how far its life has come: its turrets rise out of its base one after another,
+    boil, and fray away. 0 is nothing yet, 1 full grown, as it is made, and 2 gone, so a sky seen in time lapse is clouds
+    whose ages differ, all going on. It throws no shadow on other things yet."""
 
-    _HEIGHT = {"fair": .45, "towering": 1.0, "storm": 1.0}  # of its width
+    _KINDS = {"cumulus": (.45, "fair", "the heap of a fine day"), "congestus": (1.0, "towering", "a mountain of turrets"),
+              "cumulonimbus": (1.0, "storm", "the storm's tower through its sheet of ice")}  # its height of its width; its other name
 
-    def __init__(self, kind: str = "fair", at=C.ORIGIN, width=6, height=None, color=WHITE, *, seed: int = 1, wind=C.RIGHT, thickness=1, detail: float = .5,
-                 opacity=None, unlit: bool = False, key: str | None = None):
+    def __init__(self, kind: str = "cumulus", at=C.ORIGIN, width=6, height=None, color=WHITE, *, seed: int = 1, wind=None, density=1, age=1,
+                 detail: float = .5, opacity=None, unlit: bool = False, key: str | None = None):
         what = type(self).__name__
-        if kind not in self._HEIGHT:
-            _refuse(f"{what}({kind!r}): it is one of {', '.join(map(repr, self._HEIGHT))}")
+        kind = next((k for k, (_, other, _) in self._KINDS.items() if kind in (k, other)), None) or _refuse(
+            f"{what}({kind!r}): it is one of " + ", ".join(f"{k!r}, {says}" for k, (_, _, says) in self._KINDS.items()))
         wide = _size(width, what, "width")
         if height is None:
-            ratio = self._HEIGHT[kind]
+            ratio = self._KINDS[kind][0]
         else:
             high = _size(height, what, "height")
             ratio = fold(high / wide)
@@ -248,7 +256,7 @@ class Cloud(InTheAir):
                 _refuse(f"{what}(width={width!r}, height={height!r}): its height is from a twentieth of its width to 20 times that")
         if isinstance(seed, bool) or not isinstance(seed, (int, np.integer)) or not 0 <= seed < 2**32:
             _refuse(f"{what}(seed={seed!r}): a whole number of at least 0; each is another cloud")
-        way = as_point(wind, "wind")
+        way = as_point(C.RIGHT if wind is None else wind, "wind")
         if is_live(*way) or not np.any(way.astype(float)[:2]):
             _refuse(f"{what}(wind={wind!r}): the level direction that the wind blows to, a number each, as P.RIGHT")
         if detail not in (1, .5, .25):
@@ -256,24 +264,33 @@ class Cloud(InTheAir):
         node = Density(kind="cloud", cloud={"kind": kind, "height": float(ratio), "seed": int(seed), "wind": math.atan2(float(way[1]), float(way[0]))},
                        detail=detail, key=key, type_name=what)
         node.translation, node.scale = tuple(as_point(at, "at")), (wide, wide, wide)
-        node.strength = _strength(thickness, what, "thickness")
+        node.strength, node.age = _strength(density, what, "density"), _strength(age, what, "age")
         if opacity is not None:
             node.opacity = _share(opacity, what, "opacity")
         super().__init__(node, color, unlit=unlit)
 
     @property
-    def thickness(self):
-        """How many times as thick its mist is as its kind has it: `cloud.animate.set(thickness=.2)` thins it out."""
+    def density(self):
+        """How many times as dense its mist is as its kind has it: `cloud.animate.set(density=.2)` thins it out."""
         return self._get_number("strength")
 
-    @thickness.setter
-    def thickness(self, value) -> None:
-        self._set_number("strength", _strength(value, type(getattr(self, "_real", self)).__name__, "thickness"))
+    @density.setter
+    def density(self, value) -> None:
+        self._set_number("strength", _strength(value, type(getattr(self, "_real", self)).__name__, "density"))
+
+    @property
+    def age(self):
+        """How far its life has come: 0 nothing of it yet, 1 full grown, 2 gone. `cloud.animate.set(age=2)` lets it fray away."""
+        return self._get_number("age")
+
+    @age.setter
+    def age(self, value) -> None:
+        self._set_number("age", _strength(value, type(getattr(self, "_real", self)).__name__, "age"))
 
     def _points(self) -> np.ndarray:
         words = self.node.cloud
         points = np.array([(x, y, z) for x in (-.5, .5) for y in (-.5, .5) for z in (0., words["height"])])
-        if words["kind"] == "storm":  # its sheet
+        if words["kind"] == "cumulonimbus":  # its sheet
             way = np.array([math.cos(words["wind"]), math.sin(words["wind"]), 0.])
             points = np.concatenate([points, way * 1.6 + points[points[:, 2] > 0]])
         return points

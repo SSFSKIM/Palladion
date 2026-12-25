@@ -266,6 +266,7 @@ class PropertyId(object):
     AnisotropyTurn = 83
     Sheen = 84
     SheenRoughness = 85
+    Age = 86
 
 
 # What a Read reads of a node (C3 AD6), at the instant being evaluated.
@@ -548,12 +549,12 @@ class DensityKind(object):
     Shader = 6
 
 
-# Fair: a fair-weather heap, wider than high, on a flat base. Towering: a mountain of turrets. Storm: a tower that goes through a
-# sheet of ice, which the wind draws out beyond the unit.
+# Cumulus: a fair-weather heap, wider than high, on a flat base. Congestus: a mountain of turrets. Cumulonimbus: a tower that
+# goes through a sheet of ice, which the wind draws out beyond the unit.
 class CloudKind(object):
-    Fair = 0
-    Towering = 1
-    Storm = 2
+    Cumulus = 0
+    Congestus = 1
+    Cumulonimbus = 2
 
 
 # How the values of two samples of a Column mix, x the earlier's, y the later's and w the way between them, and what
@@ -7684,8 +7685,8 @@ def CloudWordsEnd(builder):
 # It is scene light, unless its domain is DisplayReferred: then its colour is what is shown. A light's colour, times
 # Strength times Opacity, is what a line of sight through its whole middle gets, across it where it goes one way; what is DisplayReferred adds as the blend
 # mode Screen does. A cloud's is what a thick piece of it sends back of even light, up to 1, and one that is DisplayReferred is
-# lit by nothing and has that colour. Strength is how many times as thick its mist is as its kind has it, and Opacity fades it as
-# one picture. Another mist hides Opacity of what lies behind its whole middle where Strength is 1, and as much as if it
+# lit by nothing and has that colour. Strength is how many times as thick its mist is as its kind has it, Opacity fades it as
+# one picture, and by its Age its turrets rise, each in its time, and fray away. Another mist hides Opacity of what lies behind its whole middle where Strength is 1, and as much as if it
 # were Strength times as thick; a Haze is Strength thick for each metre, times Opacity.
 # It casts no shadow, nothing casts one on it, and no 2D content is under it.
 class Density(object):

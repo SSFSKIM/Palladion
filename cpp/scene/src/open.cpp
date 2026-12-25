@@ -334,10 +334,18 @@ std::shared_ptr<const OpenedScene> OpenedScene::open(std::shared_ptr<const eval:
       if (same != o.clouds.end()) {
         o.clouds.emplace(i, same->second);
       } else {
-        NamedCloud made = named_cloud({CloudWords::Kind(w.kind), 1, w.height, w.seed, {std::cos(w.wind), std::sin(w.wind)}});
-        o.clouds.emplace(i, std::pair{std::make_shared<const Cloud>(std::move(made.cloud)), made.amount});
+        const CloudWords words{CloudWords::Kind(w.kind), 1, w.height, w.seed, {std::cos(w.wind), std::sin(w.wind)}};
+        NamedCloud made = named_cloud(words);
+        o.clouds.emplace(i, OpenedScene::Impl::CloudUse{std::make_shared<const Cloud>(std::move(made.cloud)), made.amount, words, {}});
       }
     }
+  }
+  for (auto& [i, cloud] : o.clouds)
+    if (o.resident.nodes[i][schema::PropertyId::Age][0] != 1) cloud.ages = cloud_box(cloud.words);
+  for (std::uint32_t s = 0; !o.clouds.empty() && s < e.order.size(); ++s) {
+    const detail::EvalStep& step = e.order[s];
+    if (step.kind != detail::EvalStep::Kind::Property || step.property != schema::PropertyId::Age || !o.varies->step_ever(s)) continue;
+    if (const auto it = o.clouds.find(step.node); it != o.clouds.end() && !it->second.ages) it->second.ages = cloud_box(it->second.words);
   }
   const std::span<const char> varying = o.varies->nodes_varying();
   std::vector<char> drawn_varying(varying.begin(), varying.end());  // what is copied, with the rows that it is copied for

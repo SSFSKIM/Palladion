@@ -26,6 +26,7 @@ struct Push {
     DescriptorHandle<Texture2D<float>> sent;
     DescriptorHandle<SamplerState> linear;
     DescriptorHandle<WTexture2D<float4>> whole;
+    DescriptorHandle<Texture2D<float4>> moved;  // of a frame in which a cloud grows
 };
 [[vk::push_constant]] ConstantBuffer<Push> g;
 static const uint kPerRow = 64u;  // groups in a row; bodies.cpp
@@ -86,7 +87,7 @@ void csWalkBodies(uint3 gid : SV_GroupID, uint3 tid : SV_GroupThreadID) {
     if (all(tid.xy == 0u)) g.places[tile] = slot;
     if (any(texel >= h->size)) return;
     const Sight sight = sightOf(h, texel);
-    const CloudShapes shapes = {g.one, g.form, g.mood, g.noise, g.linear};
+    const CloudShapes shapes = {g.one, g.form, g.mood, g.noise, g.linear, g.moved};
     Cloud* clouds = (Cloud*)((uint*)h + h->cloudsAt);
     CloudLamps* lamps = (CloudLamps*)(clouds + h->clouds);
     const float3 toward = sight.way / sight.metres;
