@@ -2059,6 +2059,22 @@ TEST(Verdict, ARetryCarriesNothingThatLiesAsItsInputsDo) {
   EXPECT_EQ(all_completed(again), "");
 }
 
+// Nor of use to another frame: a kind that keeps such a product from frame to frame isn't registered (Registry), and a plan
+// in which another frame reads one is refused.
+TEST(Verdict, NothingThatLiesAsItsInputsDoIsStored) {
+  for (const bool lies : {false, true}) {
+    ExecOptions o;
+    o.lies_as_inputs = lies;
+    World w(false, DeviceClass::VulkanCore, o);
+    const ResolvedPreset pr = w.preset();
+    const Planned kept = plan_of(chain(*w.snapshot(), {{"t.tint", tint(0.2f)}}), pr, w.r);
+    EXPECT_TRUE(kept.plan) << kept.error;
+    const Planned by_offset = plan_of(built(temporal_frame(*w.snapshot(), 4, 1, SceneFrames{0, 10})), pr, w.r);
+    EXPECT_EQ(by_offset.plan != nullptr, !lies) << by_offset.error;
+    if (lies) EXPECT_NE(by_offset.error.find("another frame reads its product, which would be stored for it, and form 't.rgba16'"), std::string::npos) << by_offset.error;
+  }
+}
+
 // ---- A continued unit's CPU work ---------------------------------------------------------------------------------
 
 /// three_segments with t.stack writing a Stream slot from the CPU: its calls counted, its slot's bytes set by `bytes`

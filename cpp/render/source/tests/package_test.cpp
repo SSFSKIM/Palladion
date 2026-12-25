@@ -474,10 +474,10 @@ std::pair<std::string, std::set<std::string>> graph_of(eval::test::Package& p, g
 TEST_F(PackageTest, AFullyLitFrameHostsWhatItStores) {
   using eval::test::constant;
   using P = schema::PropertyId;
-  enum : unsigned { Fades = 1, Glass = 2, Wears = 4, Sun = 8, Panels = 16, Sky = 32, All = 63 };
+  enum : unsigned { Fades = 1, Glass = 2, Wears = 4, Sun = 8, Panels = 16, Sky = 32, Painted = 64, All = 127 };
   std::size_t most = 0;
   std::string what;
-  for (const unsigned has : {unsigned(Panels), unsigned(Fades | Glass | Panels), unsigned(Sun | Panels | Sky), unsigned(All & ~Wears), unsigned(All)})
+  for (const unsigned has : {unsigned(Panels), unsigned(Fades | Glass | Panels), unsigned(Sun | Panels | Sky), unsigned(All & ~Wears & ~Painted), unsigned(All & ~Painted), unsigned(All)})
     for (const std::uint32_t steps : {1u, 8u})
       for (const bool two : {false, true}) {
         if (two && steps == 1) continue;
@@ -506,6 +506,19 @@ struct Plain : ISurfaceMaterial {
 )");
           p.pkg->composition->nodes[n]->kind.AsSurface()->shader = shader;
           p.shader_value(shader, "base", {.5, .4, .3});
+        }
+        if (has & Painted) {
+          const auto n = solid();
+          const auto shader = p.shader(schema::ShaderPoint::SurfaceMaterial, "Drawn", R"(import palladion.shader;
+struct Drawn : IPaintedSurface {
+    struct Params { float3 ink; };
+    static const uint reads = 0u;
+    static const uint lamps = 0u;
+    static Answer eval(Params p, MaterialPoint at, Arriving light) { return shown(p.ink * light.together.value); }
+};
+)");
+          p.pkg->composition->nodes[n]->kind.AsSurface()->shader = shader;
+          p.shader_value(shader, "ink", {.2, .4, .6});
         }
         const auto light = [&](schema::LightKind kind, P strength, double value) {
           const auto n = p.light(0, kind);

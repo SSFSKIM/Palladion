@@ -130,7 +130,8 @@ struct Form {
   /// may lay its own out in another order (a list that many threads add to at once), and after an overflow the inputs may
   /// be made again though they were clean: they were sent with what failed. So a retry carries no product of the form from
   /// the attempt before it, and makes it again over the inputs that it has. Between frames the kind says the same by its
-  /// reuse, which must be Reuse::Frame (Registry::add_implementation).
+  /// reuse, which must be Reuse::Frame (Registry::add_implementation), and a plan in which another frame or another
+  /// context reads the product, which would store it all the same, is refused by name.
   bool lies_as_inputs = false;
   // A frame that makes such products makes many, each with much scratch: the scheduler lets its own unit write them
   // (Resolution::own_unit), so that they share it, also where other frames wait for them. No key or plan has this.
