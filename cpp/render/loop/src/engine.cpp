@@ -1,4 +1,5 @@
 // The frame loop's production driver: engine.h.
+#include "told.h"
 #include "palladion/render/loop/engine.h"
 
 #include "capacities.h"
@@ -2236,6 +2237,7 @@ void Engine::execSched(const Effect& e) {
       res.noLoan = e.noLoan;
       gpu::Budget& budget = e.flag && masterBudget_ ? *masterBudget_ : dev_.frameBudget();
       gpu::Admission adm = dev_.admit(budget, res);
+      told("admit att " + std::to_string(e.att) + " round " + std::to_string(e.round) + " unit " + std::to_string(e.unit) + " scratch " + std::to_string(res.scratch >> 20) + " stream " + std::to_string(res.stream >> 20) + " textures " + std::to_string(res.textures >> 20) + " MiB, beside " + std::to_string(res.beside.size()) + (res.noLoan ? ", no loan" : "") + ": " + (adm.frame ? "granted " + std::to_string(adm.frame->reserved() >> 20) : (adm.refused.waits() ? "WAITS on " + std::to_string(int(adm.refused.obstacle())) + " " : "REFUSED ") + adm.what) + "; frames used " + std::to_string(dev_.frameBudget().used() >> 20) + " bound " + std::to_string(dev_.frameBudget().bound() >> 20) + " derived " + std::to_string(dev_.derivedBudget().used() >> 20) + " resident " + std::to_string(dev_.residentBudget().used() >> 20));
       {
         std::lock_guard l(eM_);
         if (!adm.frame && adm.refused.waits())
@@ -2322,6 +2324,7 @@ void Engine::execSched(const Effect& e) {
             if (!ran->exchange(true)) --in->callbacks;
           });
       if (g != gpu::Grow::Waiting && !ran->exchange(true)) --inbox_->callbacks;
+      told("grow att " + std::to_string(e.att) + " unit " + std::to_string(e.unit) + " by " + std::to_string(e.value >> 20) + " MiB: " + (g == gpu::Grow::Granted ? "granted" : g == gpu::Grow::Waiting ? "waits" : "never"));
       a.answer = g == gpu::Grow::Granted ? Answer::Granted : g == gpu::Grow::Waiting ? Answer::Wait : Answer::Never;
       post(a);
       return;
@@ -3075,6 +3078,7 @@ gpu::RoomTicket Engine::buildInstance(const Effect& e, bool retry, Event& d, Unm
   }
   const auto result = core_.productResult(resolver->walk, dev_.derivedBudget().limit(), d);
   d.flag = result != Answer::Granted && fixed.may_shrink();
+  if (result != Answer::Granted) told("products att " + std::to_string(e.att) + (result == Answer::Wait ? " WAIT: " : " NEVER: ") + resolver->refused);
   if (result == Answer::Wait) return resolver->waitOn;
   if (result == Answer::Never) {
     d.text = resolver->refused;
@@ -3202,6 +3206,7 @@ bool Engine::remakeForRecord(const Effect& e, Event& r) {
     r.refusal = resolver.waitOn ? Refusal::Bind : Refusal::BindNever;
     r.text = resolver.refused;
     r.flag = bool(resolver.waitOn);
+    told("product at record att " + std::to_string(e.att) + " refused: " + r.text);
     r.obstacle = obstacle(resolver.waitOn.obstacle());
     r.placementBytes = resolver.waitOn.bytes();
     if (resolver.waitOn) registerPlacement(e.req, resolver.waitOn);
@@ -3437,6 +3442,7 @@ void Engine::doRecord(const Effect& e) {
     const gpu::Refusal why = rec->refused();
     r.text = err.empty() ? rec->refusal() : err;
     r.passOpen = bound && rec->refusalKind() == gpu::RefusalKind::Physical;
+    told("record att " + std::to_string(e.att) + " unit " + std::to_string(e.unit) + " refused: " + r.text);
     if (threw) {
       r.refusal = Refusal::BindNever;
     } else if (dev_.errorCount() != before) {

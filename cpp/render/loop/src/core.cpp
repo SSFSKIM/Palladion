@@ -1,4 +1,5 @@
 // The scheduler core (core.h). Every decision is a function of the events processed so far.
+#include "told.h"
 #include "palladion/render/loop/core.h"
 
 #include <algorithm>
@@ -1296,6 +1297,7 @@ bool Core::refusedPast(Attempt& a) {
 void Core::unwindCold(Attempt& a) {
   if (config_.mutation == Mutation::NoColdRoute) return;
   tally_.add(&CoreCounters::cold);
+  told("unwindCold att " + std::to_string(a.id) + " cause " + name(attRecords_[a.id].cause));
   Position& p = streams_[a.stream].positions[a.pos];
   for (const auto& [u, d] : a.demands) p.learned = std::max(p.learned, d);
   cause(a, Cause::OverflowGrowth);
@@ -2870,6 +2872,7 @@ void Core::selfUnwind(Attempt& w) {
   Position& p = streams_[w.stream].positions[w.pos];
   if (p.bindWait) return;
   tally_.add(&CoreCounters::selfUnwinds);
+  told("selfUnwind att " + std::to_string(w.id));
   tally_.job(w.job, &JobCounts::selfUnwinds);
   p.unwindWait = true;
   p.bindWait = w.id;
