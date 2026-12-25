@@ -570,7 +570,8 @@ class Face(Acting):
 
     def _sheet(self, how) -> Sheet:
         way, pairs, _ = self._ways[how]
-        return Sheet(way, [(v.node.read("value", 0), v.node.read("value", 1)) for v in pairs], [way.moved(*p) for p in self._poses(how)])
+        return Sheet(way, [(v.node.read("value", 0), v.node.read("value", 1)) for v in pairs], [way.moved(*p) for p in self._poses(how)],
+                     lambda p: -np.linalg.norm((p - self.form.centre) / self.form.radii[:2], axis=1))  # what turns away goes behind what is nearer
 
     def _posed(self, how, points: np.ndarray, path) -> np.ndarray:
         """Points of a drawing of it, at this line of the script."""
