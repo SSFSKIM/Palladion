@@ -68,7 +68,7 @@ def test_one_colour_set_later_replaces_the_values():
 
 @pytest.mark.parametrize("kw, says", [
     (dict(color=RED, palette="viridis"), "write one of the two"),
-    (dict(palette="plasma"), "'viridis'"),
+    (dict(palette="plasm"), "'viridis'"),
     (dict(palette=[]), "a colour at least"),
     (dict(palette=[RED, (BLUE, 1)]), "not some of each"),
     (dict(palette=[(RED, 2), (BLUE, 1)]), "1 comes after 2"),

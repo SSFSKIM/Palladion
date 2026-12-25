@@ -46,7 +46,7 @@ def test_a_glowing_body_is_on_plancks_line_and_as_bright_as_white() -> None:
     nm = np.arange(360, 831.0)
     for kelvin in (513, 777, 1234, 3217.5, 5555, 23456, 9e5):
         power = nm**-5 / np.expm1(1.438776877e7 / nm / kelvin)
-        direct = P.color_of(spectrum=power / power.max(), wavelengths=(360, 830)).light
+        direct = P.color_of(spectrum=power / (power @ _curves()[:, 1]) * _curves()[:, 1].sum(), wavelengths=(360, 830)).light
         got = np.array(P.color_of(temperature=kelvin).light)
         assert np.allclose(got / got.max(), np.array(direct) / max(direct), atol=6e-4), kelvin
 

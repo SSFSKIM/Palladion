@@ -60,7 +60,7 @@
 # the same.
 # C3 (schema 68; N1's read of it is owed): a snapshot of a scene with a ColorScale is refused by name, and nothing else of the file
 # changes; the description's oracle alone holds the writer to a surface's scale and to what is not drawn for want of a colour.
-frame_snapshot.cpp	89b98af74ac0956fba2824f4b5432055
+frame_snapshot.cpp	5e319107b4af70cde950f4223675a986
 # C7 (schema 65, varies.cpp written with it): a Footage's SampleTime is read as the shutter opens, as a shader's values are, and
 # by what shows it alone: an ImagePaint that shows one varies with its picture, in its slot where nothing sets its time.
 static_path.cpp	37e057fe09b147004a6b972eba05d861

@@ -18,7 +18,6 @@ from palladion.mobject import stepping
 from palladion.mobject.values import fold, is_expr
 from palladion.paint.images import ImagePaint
 from palladion.paint.node import LightPart, lights
-from palladion.theme.colors import color as _color
 from palladion.theme.colors import exact_srgb
 from palladion.theme.light_colors import light_of
 
