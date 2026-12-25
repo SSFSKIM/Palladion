@@ -212,6 +212,9 @@ std::string refusal(FusedOutput o, const SizeContext& c) {
     return std::string(name(o)) + " needs one contiguous slot of " + std::to_string(bytes) + " bytes, past the slot limit";
   // The word kernel counts bytes in 32 bits. The chain never gets there: its picture is a texture.
   if (bytes > UINT32_MAX) return std::string(name(o)) + " of " + std::to_string(bytes) + " bytes";
+  // A finish stands between the two then, so none asks for it; the kernels here don't know such a picture (compose_step.slang's
+  // UNFINISHED), and the word that says where a wide output's block lies is the exposure's.
+  if (c.frame && static_cast<const regions::CompositeFrame*>(c.frame)->finished()) return std::string(name(o)) + " of a picture before its finish";
   return {};
 }
 

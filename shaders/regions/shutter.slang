@@ -45,6 +45,11 @@ struct Coding {  // after Params
 #endif
 #include "../view3d/moment_cards.slang"
 
+// glass_samples.slang's, of light as an exposure shows it.
+bool bendsSeen(float3 low, float3 high) {
+    const float by = ofFinish(EXPOSED) ? g.tables[3] : 1.0;
+    return bends(by * low, by * high);
+}
 static const float kStill = 0.02;  // px
 static const uint kOverlays = 8u;  // the moments of a shutter that an overlay is laid over: one of each, or fewer that stand for as many each
 
@@ -634,7 +639,7 @@ bool passed<let both : bool>(ViewRef r, float2 middle, float2 at, Moment moment,
             float4 c;
             float3 d;
             pixelOf(r, on, false, c, d);
-            if (both ? bends(min(d, lightS), max(d, lightS)) || any(abs(c - light) > 0.004) : bends(min(c.xyz, light.xyz), max(c.xyz, light.xyz))) return true;
+            if (both ? bendsSeen(min(d, lightS), max(d, lightS)) || any(abs(c - light) > 0.004) : bendsSeen(min(c.xyz, light.xyz), max(c.xyz, light.xyz))) return true;
         }
     }
     return false;
@@ -646,7 +651,7 @@ void expose<let layered : bool>(Source from, float2 middle, float2 at, Moment mo
     float4 c;
     float3 d, low, high;
     readAt<layered>(from, at, c, d, low, high);
-    bool places = from.samples && bends(low, high);
+    bool places = from.samples && bendsSeen(low, high);
     if (from.samples && !places && moment.n != 0u) {
         float4 seen;
         float3 seenS;
@@ -1292,7 +1297,7 @@ void lightAlong<let whole : bool>(ViewRef r, float2 at, float2 motion, inout Exp
     float3 d;
     close<kTwoLights>(all, c, d);
     const float3 light = oneLight() ? c.xyz : d;
-    if (!bends(max(min(light, min(aside[0], aside[1])), 0.0), max(light, max(aside[0], aside[1])))) {
+    if (!bendsSeen(max(min(light, min(aside[0], aside[1])), 0.0), max(light, max(aside[0], aside[1])))) {
         apart(c, d);
         gather(sum.every, placeWith(c, d, max(cover, 0.0)));
         return;

@@ -332,6 +332,14 @@ struct Package : Scene {
     S::Path2DT& p = *pkg->composition->nodes[node]->kind.AsPath2D();
     (fill ? p.fill_paint : p.stroke_paint) = std::move(use);
   }
+  /// The scene's FrameFinish node, named by the composition. `over`: the nodes fixed to the frame.
+  std::uint32_t picture_finish(std::vector<std::uint32_t> over = {}, std::uint32_t parent = 0) {
+    S::FrameFinishT f;
+    f.over = std::move(over);
+    S::NodeKindUnion k;
+    k.Set(std::move(f));
+    return pkg->composition->finish = add(std::move(k), parent, "FrameFinish");
+  }
   // -- shaders (package.fbs Shader)
   /// The type `type` of a source of one file.
   std::uint32_t shader(S::ShaderPoint point, const std::string& type, const std::string& text = "", std::uint32_t parent = 0) {

@@ -61,7 +61,8 @@ struct FrameData;
 struct ShutterData {
   /// `wide`: for views that other nodes draw. The margin is then one of two sizes, the usual one or the widest, so that a
   /// shot whose motion changes keeps the memory that it has.
-  explicit ShutterData(std::shared_ptr<const FrameData>, bool wide = false);
+  /// `glows`: a glow starts from the first view (glow.h), so that one shows what the whole shutter brings into the frame.
+  explicit ShutterData(std::shared_ptr<const FrameData>, bool wide = false, bool glows = false);
   const std::shared_ptr<const FrameData> view;
   std::uint32_t margin = 0;
   std::vector<DrawMotion> motions[2];
