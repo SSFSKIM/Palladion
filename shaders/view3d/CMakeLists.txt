@@ -53,6 +53,10 @@ add_custom_command(OUTPUT ${_modules} ${_exact} "${_poison}" "${_poison_shade}"
 pld_gpu_shader_library(pld_view3d_shaders NAMESPACE palladion::render::view3d::shaders NO_CONTRACT SOURCES ${_modules} tail_args.slang copies.slang
   addresses.slang INCLUDES "${CMAKE_SOURCE_DIR}/shaders" "${CMAKE_SOURCE_DIR}/shaders/package" "${CMAKE_SOURCE_DIR}/shaders/graph")
 pld_gpu_shader_library(pld_view3d_exact_shaders NAMESPACE palladion::render::view3d::shaders NO_CONTRACT SOURCES ${_exact})
+# Copies of flat pictures (cpp's crowd.h).
+pld_gpu_shader_library(pld_crowd_shaders NAMESPACE palladion::render::view3d::shaders NO_CONTRACT
+  SOURCES crowd_list.slang crowd_sort.slang crowd_solids.slang crowd_draw.slang INCLUDES "${_gen}")
+add_dependencies(pld_crowd_shaders pld_view3d_shaders)
 # The composite and an output kind in one pass over a view's triangle numbers (shaders/loop, raster_*): the same shading.
 get_directory_property(_views_gen DIRECTORY "${CMAKE_SOURCE_DIR}/shaders/regions" DEFINITION _gen)
 pld_gpu_shader_library(pld_view3d_fused_shaders NAMESPACE palladion::render::view3d::shaders NO_CONTRACT

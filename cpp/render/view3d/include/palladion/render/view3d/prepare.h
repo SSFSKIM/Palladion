@@ -156,7 +156,7 @@ struct DrawList {
     bool operator==(const Copied&) const = default;
   };
   std::vector<Copied> copied;
-  static std::uint32_t rows_of(const scene::Draw3&);  // 0: it is no copied thing's
+  static std::uint32_t rows_of(const scene::Draw3&);  // 0: it is no copied thing's, or engine.crowd draws them
   // The products that a view's list of surfaces has: the groups', and after them engine.copies' where something is copied.
   std::uint32_t products() const { return surface_groups + !copied.empty(); }
   const Surface* surface(std::uint32_t draw) const;  // null for a mesh or an empty grid

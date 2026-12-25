@@ -16,6 +16,7 @@ namespace palladion::render::pictures {
 /// What a picture's numbers are, which decides what the mean of some of them is, and how a kernel reads one.
 enum class Kind : std::uint8_t {
   Color,    // sRGB-encoded, with straight alpha: read as linear light. A mean is of the light, each texel counted by its alpha
+  Laid,     // the same image, each texel's light times its alpha, then encoded: what is read between two texels is what they show together. A mean is number by number, of the light
   Numbers,  // as stored, 0 to 1: a mean number by number
   Cut,      // of a surface with holes where the alpha is under a threshold, two channels: the alpha, and the share of a texel's area that is no hole
   Normals,  // 2 rgb - 1 are unit vectors, which the texture's own texels are made to be; its copies are the means, as short as the vectors differ

@@ -154,7 +154,7 @@ inline float tolerance(U height) { return 4 * float(height) / 2160; }  // px bet
 bool one_light(const void* frame);
 // Whether the views have a layer of transparent surfaces and cards.
 inline bool has_layer(const scene::Scene3& s) {
-  return !s.cards.empty() || std::ranges::any_of(s.runs, [](const auto& placed) { return placed.run->opaque < placed.run->draws.size(); });
+  return !s.cards.empty() || std::ranges::any_of(s.runs, [](const auto& placed) { return placed.run->seen_through(); });
 }
 // Whether some transparent surface or card is display-referred.
 bool display_glass(const void* frame);

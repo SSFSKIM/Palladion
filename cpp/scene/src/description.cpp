@@ -103,6 +103,32 @@ void seal(FrameDescription& d) {
   if (d.around) d.digest = digest_with(d.digest, *d.around);
 }
 
+std::shared_ptr<const FrameDescription> with_crowds(const FrameDescription& d, const std::function<std::shared_ptr<const FlatPicture>(const Draw3&)>& flat) {
+  if (!d.scene3) return nullptr;
+  std::shared_ptr<Scene3> scene;
+  for (std::size_t r = 0; r < d.scene3->runs.size(); ++r) {
+    const Run3& from = *d.scene3->runs[r].run;
+    if (!from.copied || from.opaque == from.draws.size()) continue;
+    std::shared_ptr<Run3> run;
+    for (std::size_t k = 0; k < from.draws.size(); ++k) {
+      if (!from.draws[k].copied || !from.draws[k].translucent) continue;
+      auto picture = flat(from.draws[k]);
+      if (!picture) continue;
+      if (!run) run = std::make_shared<Run3>(from), run->serial = 0;  // what is kept by the serial is the other's
+      run->draws[k].flat = std::move(picture), ++run->apart;
+    }
+    if (!run) continue;
+    if (!scene) scene = std::make_shared<Scene3>(*d.scene3);
+    scene->runs[r].run = std::move(run);
+  }
+  if (!scene) return nullptr;
+  scene->hash = list_root("palladion.scene.crowds.v1", 1, {&d.scene3->hash, 1});
+  auto out = std::make_shared<FrameDescription>(d);
+  out->scene3 = std::move(scene);
+  seal(*out);
+  return out;
+}
+
 std::shared_ptr<const OverlayStep> make_overlay_step(std::vector<const Draw2*> draws,
                                                      std::vector<std::shared_ptr<const void>> blocks,
                                                      std::optional<OverlayHeader> header) {

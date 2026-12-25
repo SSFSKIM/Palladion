@@ -31,6 +31,7 @@
 #pragma once
 #include <array>
 #include <cstdint>
+#include <functional>
 #include <memory>
 #include <optional>
 #include <span>
@@ -422,6 +423,18 @@ struct Copied {
 /// A Tier-1 draw (Tier1Draw): a mesh by its hash, or a kernel surface.
 struct ShaderCall;
 
+/// The mesh of a copied draw that is one flat picture: a parallelogram, a corner and two sides, and where its two sets of
+/// u and v are on it. A place on it is the first of three numbers, plus the second times its share of the first side, plus
+/// the third times that of the other.
+struct FlatPicture {
+  std::array<Vec3, 3> place{};
+  std::array<std::array<Vec2, 3>, 2> uv{};
+  bool turned = false;   // it faces against the first side crossed with the other
+  /// Of the image that says how much is seen through it: the largest of its alphas, and the side in texels of a square under
+  /// which it has nothing finer, 0 for one with an edge.
+  float most = 1, soft = 0;
+};
+
 struct Draw3 {
   enum class Kind : std::uint8_t { Mesh = 0, Kernel = 1 };
   Kind kind = Kind::Mesh;
@@ -436,6 +449,8 @@ struct Draw3 {
   /// alone. No FrameSnapshot holds one.
   std::shared_ptr<const ShaderCall> shader;
   std::shared_ptr<const Copied> copied;  // null: drawn once. No FrameSnapshot holds one
+  /// Of a copied one whose copies engine.crowd draws, and no list of a view (with_crowds); in no hash of a draw's.
+  std::shared_ptr<const FlatPicture> flat;
   std::optional<SurfaceLines> lines;  // Kind::Kernel alone; no FrameSnapshot holds them
   bool vertex_colors = false;    // its mesh has a colour at each vertex, which multiplies base_color; no FrameSnapshot holds one
   bool translucent = false;
@@ -470,7 +485,8 @@ struct LeafStretch {
 struct Run3 {
   BlockArray<Draw3> draws;
   LeafStretch leaves;  // the draws' hashes
-  std::uint32_t opaque = 0;  // the others are translucent
+  std::uint32_t opaque = 0;  // the others are translucent,
+  std::uint32_t apart = 0;   // and of those so many engine.crowd's (Draw3::flat)
   std::uint32_t steps = 1;   // the most shutter steps a draw of it has values for: 1 where it all holds still
   std::vector<Hash> meshes;  // of its mesh draws, each once, ascending
   bool casts = false;        // whether a draw throws a shadow,
@@ -487,6 +503,7 @@ struct Run3 {
   /// another run once this one is gone.
   std::uint64_t serial = 0;
   Hash hash;
+  bool seen_through() const { return opaque + apart < draws.size(); }  // whether a view has something translucent of it
 };
 /// A run of `draws` (one at least), what it says of them made. `leaves` are their hashes, or empty: made here. In
 /// `block`, which owns it, where one is given. One with a serial, which many frames hold, has its pieces made.
@@ -914,6 +931,10 @@ class DescriptionBuilder {
 void seal(ShaderCall& c);
 /// The digest from the sections' hashes.
 void seal(FrameDescription& d);
+
+/// The frame with those of its copied, translucent draws that `flat` answers for drawn apart from its views (Draw3::flat):
+/// its scene has another hash. Null where it answers for none.
+std::shared_ptr<const FrameDescription> with_crowds(const FrameDescription& d, const std::function<std::shared_ptr<const FlatPicture>(const Draw3&)>& flat);
 
 /// An overlay step that owns `draws`, in resolved paint order, with `groups` over them: a layer's content, or a step
 /// written by hand.

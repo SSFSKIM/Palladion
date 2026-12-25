@@ -78,8 +78,11 @@ void copies(std::uint32_t width, std::uint32_t height, std::span<const std::uint
       for (std::uint32_t x = 0; x < w; ++x, p += 4) line[x] = unit(p);
       return line.data();
     }
-    for (std::uint32_t x = 0; x < w; ++x, p += 4)
-      for (std::size_t k = 0; k < 4; ++k) line[x][k] = kind == Kind::Color && k < 3 ? c.light[p[k]] : float(p[k]) * (1.0f / 255.0f);
+    for (std::uint32_t x = 0; x < w; ++x, p += 4) {
+      for (std::size_t k = 0; k < 4; ++k) line[x][k] = (kind == Kind::Color || kind == Kind::Laid) && k < 3 ? c.light[p[k]] : float(p[k]) * (1.0f / 255.0f);
+      if constexpr (kind == Kind::Laid)
+        for (std::size_t k = 0; k < 3; ++k) line[x][k] *= line[x][3];
+    }
     return line.data();
   };
   while (width > 1 || height > 1) {
@@ -110,7 +113,7 @@ void copies(std::uint32_t width, std::uint32_t height, std::span<const std::uint
         Texel& t = out[x];
         if constexpr (kind == Kind::Color)
           for (std::size_t k = 0; k < 3; ++k) t[k] = t[3] > 0 ? t[k] / t[3] : plain[x][k];
-        for (std::size_t k = 0; k < 4; ++k) *to++ = kind == Kind::Color && k < 3 ? c.encoded(t[k]) : std::uint8_t(std::clamp(t[k], 0.0f, 1.0f) * 255.0f + 0.5f);
+        for (std::size_t k = 0; k < 4; ++k) *to++ = (kind == Kind::Color || kind == Kind::Laid) && k < 3 ? c.encoded(t[k]) : std::uint8_t(std::clamp(t[k], 0.0f, 1.0f) * 255.0f + 0.5f);
       }
     }
     std::swap(had, made);
@@ -192,7 +195,7 @@ class Loader final : public loop::ResidentLoader {
 
 gpu::TextureDesc texture(Kind kind, std::uint32_t width, std::uint32_t height) {
   gpu::TextureDesc d;
-  d.format = kind == Kind::Color ? gpu::Format::RGBA8UnormSrgb : kind == Kind::Cut ? gpu::Format::RG8Unorm : gpu::Format::RGBA8Unorm;
+  d.format = kind == Kind::Color || kind == Kind::Laid ? gpu::Format::RGBA8UnormSrgb : kind == Kind::Cut ? gpu::Format::RG8Unorm : gpu::Format::RGBA8Unorm;
   d.width = width, d.height = height;
   d.levels = std::uint32_t(std::bit_width(std::max(width, height)));
   d.usage = gpu::kTexSampled | gpu::kTexCopyDst;
@@ -210,13 +213,20 @@ void write(Kind kind, std::uint32_t width, std::uint32_t height, std::span<const
       for (std::size_t k = 0; k < 3; ++k) texel[i + k] = std::uint8_t(t[k] * 255.0f + 0.5f);
     }
   }
+  if (kind == Kind::Laid) {
+    auto* texel = reinterpret_cast<std::uint8_t*>(to.data());
+    const Curve& c = curve();
+    for (std::size_t i = 0; i < pixels.size(); i += 4)
+      for (std::size_t k = 0; k < 3; ++k) texel[i + k] = c.encoded(c.light[pixels[i + k]] * (float(pixels[i + 3]) * (1.0f / 255.0f)));
+  }
   if (kind == Kind::Color) copies<Kind::Color>(width, height, pixels, rest);
+  else if (kind == Kind::Laid) copies<Kind::Laid>(width, height, pixels, rest);
   else if (kind == Kind::Normals) copies<Kind::Normals>(width, height, pixels, rest);
   else copies<Kind::Numbers>(width, height, pixels, rest);
 }
 
 std::string layout_name(Kind k, std::uint8_t cut) {
-  return k == Kind::Cut ? "picture.cut." + std::to_string(cut) : k == Kind::Color ? "picture.color" : k == Kind::Normals ? "picture.normals" : "picture.numbers";
+  return k == Kind::Cut ? "picture.cut." + std::to_string(cut) : k == Kind::Color ? "picture.color" : k == Kind::Laid ? "picture.laid" : k == Kind::Normals ? "picture.normals" : "picture.numbers";
 }
 
 loop::ResidentRequest request(Kind kind, std::vector<ir::Hash> pictures, ResourceFn resources, std::uint8_t cut) {

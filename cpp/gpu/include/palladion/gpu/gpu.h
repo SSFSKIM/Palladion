@@ -1334,7 +1334,8 @@ struct ComputePipelineDesc {
     bool ahead = false;  // made before anyone asks: a refusal is no incident, for whoever needs it meets it again
     bool operator==(const ComputePipelineDesc&) const = default;
 };
-enum class BlendFactor : uint8_t { Zero, One, SrcAlpha, OneMinusSrcAlpha };
+// The last of the target's own alpha: what is drawn from the front backwards is laid under what is there.
+enum class BlendFactor : uint8_t { Zero, One, SrcAlpha, OneMinusSrcAlpha, OneMinusDstAlpha };
 struct ColorTargetDesc {
     Format format = Format::Undefined;
     bool blend = false;

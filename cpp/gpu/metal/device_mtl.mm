@@ -1644,7 +1644,7 @@ std::shared_ptr<Pipeline> MtlBackend::renderPipeline(const RenderPipelineDesc& d
     pd.rasterSampleCount = std::max(1u, d.samples);
     pd.inputPrimitiveTopology = MTLPrimitiveTopologyClassTriangle;
     static const MTLBlendFactor bf[] = {MTLBlendFactorZero, MTLBlendFactorOne, MTLBlendFactorSourceAlpha,
-                                        MTLBlendFactorOneMinusSourceAlpha};
+                                        MTLBlendFactorOneMinusSourceAlpha, MTLBlendFactorOneMinusDestinationAlpha};
     for (size_t i = 0; i < d.colors.size(); ++i) {
         const ColorTargetDesc& c = d.colors[i];
         MTL4RenderPipelineColorAttachmentDescriptor* a = pd.colorAttachments[i];

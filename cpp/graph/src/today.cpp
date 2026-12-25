@@ -178,7 +178,7 @@ BuildResult build_today(const scene::FrameDescription& d, const RegistrySnapshot
   const std::size_t steps3 = lamps_alone ? 1 : all;
   std::vector<std::optional<NodeRef>> v3(steps3);
   std::vector<Input> surfaces = formula_surfaces(b, s3);
-  if (std::ranges::any_of(s3.runs, [](const scene::Scene3::Placed& p) { return p.run->copied; })) {
+  if (std::ranges::any_of(s3.runs, [](const scene::Scene3::Placed& p) { return p.run->copied && std::ranges::any_of(p.run->draws, [](const scene::Draw3& d) { return d.copied && !d.flat; }); })) {
     if (!roots.copies) throw std::invalid_argument("copies of things in 3D: who made this frame's graph draws none");
     surfaces.push_back(Input::of(roots.copies(b)));
   }
@@ -227,9 +227,9 @@ BuildResult build_today(const scene::FrameDescription& d, const RegistrySnapshot
     for (const bool glass : {false, true}) {
       float opacity = 0;
       for (const auto& placed : s3.runs)
-        if (placed.run->opaque < placed.run->draws.size())
+        if (placed.run->seen_through())
           for (const scene::Draw3& d : placed.run->draws)
-            if (d.translucent && d.glass == glass && d.domain == schema::RadiometricDomain::SceneReferred) opacity = std::max(opacity, std::min(d.material.base_color[3], 1.f));
+            if (d.translucent && !d.flat && d.glass == glass && d.domain == schema::RadiometricDomain::SceneReferred) opacity = std::max(opacity, std::min(d.material.base_color[3], 1.f));
       if (!(opacity > 0)) continue;
       Params of = what;
       of.push_back(Value::u32(glass));
@@ -251,7 +251,7 @@ BuildResult build_today(const scene::FrameDescription& d, const RegistrySnapshot
         continue;
       }
       // What lies over the opaque things is held against their raster.
-      const bool over = !s3.cards.empty() || std::ranges::any_of(s3.runs, [](const auto& placed) { return placed.run->opaque < placed.run->draws.size(); });
+      const bool over = !s3.cards.empty() || std::ranges::any_of(s3.runs, [](const auto& placed) { return placed.run->seen_through(); });
       const NodeRef seen = b.add(over ? "engine.surfaces.drawn" : "engine.surfaces", what, {surfaces});
       const std::uint32_t step = steps3 == 1 ? 0 : std::uint32_t(k);
       auto [shares, around] = arriving(seen, step, lamps_alone);
@@ -337,7 +337,7 @@ BuildResult build_today(const scene::FrameDescription& d, const RegistrySnapshot
       return Input::of(b.add(worn.empty() ? "engine.lit3d.wide" : "engine.lit3d.materials.wide", {Value::of(view.hash), Value::of(s3.hash), Value::u32(step), Value::u32(steps / 2)}, std::move(of)));
     };
     // What is transparent in a view, by itself; `opened`: the tiles it is drawn in, or none for all.
-    const bool layered = !s3.cards.empty() || std::ranges::any_of(s3.runs, [](const auto& placed) { return placed.run->opaque < placed.run->draws.size(); });
+    const bool layered = !s3.cards.empty() || std::ranges::any_of(s3.runs, [](const auto& placed) { return placed.run->seen_through(); });
     std::vector<Input> glass;
     const auto layer = [&](NodeRef seen, const Input& light, std::uint32_t step, const std::vector<Input>& opened) {
       if (!layered) return;

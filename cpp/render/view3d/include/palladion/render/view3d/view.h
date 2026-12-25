@@ -150,6 +150,12 @@ struct FrameData final {
   void put_images(std::span<std::byte> records) const;
   // Likewise the records of a draw's images that let light through, for a kernel that asks rays (takes.h, Takes::put).
   void put_ray_images(std::uint32_t draw, std::byte* to) const;
+  // The `map`-th image of a draw, by its handles, as those: and its size.
+  struct ShownImage {
+    std::uint64_t image = 0, sampler = 0;
+    std::uint32_t width = 1, height = 1;
+  };
+  ShownImage image_of(std::uint32_t draw, std::size_t map) const;
   // The chunks of DrawList's parts. They are numbered whether or not the frame's graph has a node that looks for them, so
   // one that has it later finds the numbers as they are.
   ChunkRange opaque() const { return range(0, 1); }

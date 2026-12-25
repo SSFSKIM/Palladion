@@ -25,6 +25,7 @@
 #include "tile_step.h"
 #include "palladion/render/view3d/abi.h"
 #include "palladion/render/view3d/air.h"
+#include "palladion/render/view3d/crowd.h"
 #include "palladion/render/view3d/lit.h"
 #include "palladion/render/view3d/raster_step.h"
 #include "palladion/render/view3d/shutter.h"
@@ -287,6 +288,7 @@ using ImageRead = std::pair<pictures::Kind, std::uint8_t>;  // how an image is r
 ImageRead read_as(const scene::Draw3& d, const scene::SurfaceMap& m) {
   using M = schema::SurfaceMapKind;
   if (m.kind == M::Cut) return {pictures::Kind::Cut, least_alpha(d.cut)};
+  if (d.flat) return {pictures::Kind::Laid, std::uint8_t(0)};  // crowd.h takes those with a colour and what they give off alone
   return {m.kind == M::Color || m.kind == M::Emission ? pictures::Kind::Color : m.kind == M::Normal ? pictures::Kind::Normals : pictures::Kind::Numbers, std::uint8_t(0)};
 }
 // `also`, and after it what the images on the scene's surfaces are read from: by how they are, each once and in order.
@@ -392,12 +394,19 @@ void FrameData::put_images(std::span<std::byte> records) const {
   }
 }
 
+FrameData::ShownImage FrameData::image_of(std::uint32_t draw, std::size_t map) const {
+  const auto on = std::ranges::lower_bound(view3d.images, draw, {}, &PreparedView::Images::draw);
+  const Image& m = *std::ranges::lower_bound(images_, on->first + 1 + std::uint32_t(map), {}, &Image::entry);
+  const gpu::TextureDesc& t = residents()->layout(m.place).texture;
+  return {residents()->handle(m.place), m.sampler, t.width, t.height};
+}
+
 bool reads_view(std::string_view kind) {
   return kind == "engine.view3d" || kind == kShutter || kind == kSurfaces || kind == kDrawnSurfaces || kind == kWideDrawnSurfaces || kind == kLit || kind == kWideSurfaces || kind == kWideLit ||
          kind == kMaterialLit || kind == kWideMaterialLit || kind == kMaterials || kind == kWideMaterials ||
          kind == kShutterNeed || kind == kShutterMotion || kind == kShutterLookup || kind == kShutterGlass ||
          kind == kFrontSurfaces || kind == kWideFrontSurfaces || kind == kWideUnderSurfaces || kind == kWideBehindSurfaces ||
-         kind.starts_with(kKeySurfaces);
+         kind == kCrowdList || kind.starts_with(kKeySurfaces);
 }
 
 TriangleIds number_triangles(std::span<const std::pair<std::uint32_t, std::uint32_t>> triangles, std::size_t draws,

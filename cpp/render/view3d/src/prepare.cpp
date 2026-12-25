@@ -893,7 +893,7 @@ DrawList::Images DrawList::images(uint32_t draw) const {
 }
 
 uint32_t DrawList::rows_of(const scene::Draw3& d) {
-  if (!d.copied) return 0;
+  if (!d.copied || d.flat) return 0;
   const eval::RowWork& w = *d.copied->places;
   return w.tables->table(w.ask->table)->rows();
 }

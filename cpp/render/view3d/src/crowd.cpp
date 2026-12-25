@@ -1,0 +1,829 @@
+#include "palladion/render/view3d/crowd.h"
+
+#include <flatbuffers/flatbuffers.h>
+
+#include <algorithm>
+#include <bit>
+#include <cmath>
+#include <cstring>
+#include <stdexcept>
+#include <string>
+
+#include "palladion/ir/schema.h"
+#include "palladion/render/pictures/pictures.h"
+#include "palladion/render/regions/context.h"
+#include "palladion/render/rows/rows.h"
+#include "palladion/render/view3d/surfaces.h"
+#include "palladion/scene/moments.h"
+#include "palladion/shaders/pld_crowd_shaders.h"
+
+namespace palladion::render::view3d {
+namespace {
+using namespace graph;
+using U = std::uint32_t;
+using Bytes = std::uint64_t;
+using enum gpu::Access;
+constexpr U kFold = 32768, kRows = 64;                       // crowd_list.slang's
+constexpr U kGroup = 256, kEntries = 1024, kDigits = 256;    // crowd_sort.slang's
+constexpr U kCoarse = 4;                                     // px a side of the coarse layer's texels
+constexpr U kMostRows = 1u << 22;
+
+// ---- which draws
+
+using P3 = std::array<double, 3>;
+P3 minus(const P3& a, const P3& b) { return {a[0] - b[0], a[1] - b[1], a[2] - b[2]}; }
+P3 cross(const P3& a, const P3& b) { return {a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]}; }
+double dot(const P3& a, const P3& b) { return a[0] * b[0] + a[1] * b[1] + a[2] * b[2]; }
+
+std::optional<scene::FlatPicture> flat_mesh(const schema::MeshData& m) {
+  if (!m.positions() || !m.indices() || m.indices()->size() != 6 || (m.colors() && m.colors()->size())) return std::nullopt;
+  const auto& at = *m.positions();
+  const auto& index = *m.indices();
+  const auto place = [&](U corner) { const U v = index[corner]; return P3{at[3 * v], at[3 * v + 1], at[3 * v + 2]}; };
+  P3 first[3], other{};
+  double size = 0;
+  for (U k = 0; k < 3; ++k) first[k] = place(k);
+  for (U k = 0; k < 3; ++k) size = std::max(size, std::sqrt(dot(minus(first[k], first[0]), minus(first[k], first[0]))));
+  const double near = 1e-6 * size;
+  const auto same = [&](const P3& a, const P3& b) { const P3 d = minus(a, b); return dot(d, d) <= near * near; };
+  // The second triangle has two corners of the first, and one that lies across from the first's third.
+  int shared[3] = {-1, -1, -1}, alone = -1;
+  U met = 0, fourth = 0;
+  for (U k = 3; k < 6; ++k) {
+    const P3 p = place(k);
+    int is = -1;
+    for (int j = 0; j < 3; ++j)
+      if (same(p, first[j])) is = j;
+    if (is < 0) other = p, fourth = k;
+    else if (shared[is] < 0) shared[is] = int(k), ++met;
+  }
+  if (met != 2 || !fourth) return std::nullopt;
+  for (int j = 0; j < 3; ++j)
+    if (shared[j] < 0) alone = j;
+  const int a = (alone + 1) % 3, b = (alone + 2) % 3;  // so that alone, a, b run as the triangle does
+  const P3 across = minus(first[a], first[alone]), up = minus(first[b], first[alone]);
+  if (!same({first[alone][0] + across[0] + up[0], first[alone][1] + across[1] + up[1], first[alone][2] + across[2] + up[2]}, other)) return std::nullopt;
+  const P3 n = cross(across, up);
+  const double area = std::sqrt(dot(n, n));
+  if (!(area > 1e-9 * size * size)) return std::nullopt;
+  if (m.normals() && m.normals()->size())
+    for (U k = 0; k < 6; ++k) {
+      const U v = index[k];
+      const P3 own{(*m.normals())[3 * v], (*m.normals())[3 * v + 1], (*m.normals())[3 * v + 2]};
+      if (std::abs(dot(own, n)) < .999 * area * std::sqrt(dot(own, own))) return std::nullopt;  // it is lit as if it were round
+    }
+  scene::FlatPicture out;
+  for (int k = 0; k < 3; ++k) out.place[0][k] = float(first[alone][k]), out.place[1][k] = float(across[k]), out.place[2][k] = float(up[k]);
+  // The second triangle has to be wound as the first is.
+  {
+    P3 q[3] = {place(3), place(4), place(5)};
+    if (dot(cross(minus(q[1], q[0]), minus(q[2], q[0])), n) <= 0) return std::nullopt;
+  }
+  const flatbuffers::Vector<double>* sets[] = {m.uvs(), m.uvs2()};
+  for (int s = 0; s < 2; ++s) {
+    if (!sets[s] || !sets[s]->size()) continue;
+    const auto uv = [&](U corner, int c) { return (*sets[s])[2 * index[corner] + U(c)]; };
+    for (int c = 0; c < 2; ++c) {
+      const double o = uv(U(alone), c), x = uv(U(a), c) - o, y = uv(U(b), c) - o;
+      const double wide = std::abs(x) + std::abs(y) + 1e-9;
+      if (std::abs(uv(fourth, c) - o - x - y) > 1e-5 * wide || std::abs(uv(U(shared[a]), c) - o - x) > 1e-5 * wide || std::abs(uv(U(shared[b]), c) - o - y) > 1e-5 * wide) return std::nullopt;
+      out.uv[std::size_t(s)][0][std::size_t(c)] = float(o), out.uv[std::size_t(s)][1][std::size_t(c)] = float(x), out.uv[std::size_t(s)][2][std::size_t(c)] = float(y);
+    }
+  }
+  return out;
+}
+
+// What an image shows with its opacity: the largest of those, and how large a square of texels may be over which it runs
+// straight, 0 where it is cut off at an edge.
+struct Shown {
+  float most = 0, soft = 0;
+};
+Shown measured(U width, U height, std::span<const std::uint8_t> pixels) {
+  Shown out;
+  bool edge = false;
+  for (std::size_t i = 3; i < pixels.size(); i += 4) out.most = std::max(out.most, float(pixels[i]) / 255);
+  const auto alpha = [&](U x, U y) { return pixels[(std::size_t(y) * width + x) * 4 + 3]; };
+  constexpr std::uint8_t kNone = 2;
+  for (U x = 0; x < width; ++x) edge = edge || alpha(x, 0) > kNone || alpha(x, height - 1) > kNone;
+  for (U y = 0; y < height; ++y) edge = edge || alpha(0, y) > kNone || alpha(width - 1, y) > kNone;
+  if (edge || out.most == 0) return out;
+  // Its smaller copies, as the texture has them, each held against the picture itself at places all over it.
+  std::vector<std::byte> bytes(gpu::textureBytes(pictures::texture(pictures::Kind::Laid, width, height)));
+  pictures::write(pictures::Kind::Laid, width, height, pixels, bytes);
+  const auto* texels = reinterpret_cast<const std::uint8_t*>(bytes.data());
+  constexpr float kAway = 5;  // of 255 as it is encoded, by which no eye tells a soft thing from the same
+  const U step = std::max(1u, U(std::sqrt(double(width) * height / 65536)));
+  const std::uint8_t* level = texels;
+  U w = width, h = height;
+  for (U k = 1; w > 4 && h > 4; ++k) {
+    level += std::size_t(w) * h * 4;
+    w = std::max(1u, w / 2), h = std::max(1u, h / 2);
+    float worst = 0;
+    for (U y = step / 2; y < height; y += step)
+      for (U x = step / 2; x < width; x += step) {
+        const float u = std::clamp((float(x) + .5f) / float(width) * float(w) - .5f, 0.f, float(w - 1)), v = std::clamp((float(y) + .5f) / float(height) * float(h) - .5f, 0.f, float(h - 1));
+        const U x0 = std::min(U(u), w - 1), y0 = std::min(U(v), h - 1), x1 = std::min(x0 + 1, w - 1), y1 = std::min(y0 + 1, h - 1);
+        const float fx = u - float(x0), fy = v - float(y0);
+        for (U c = 0; c < 4; ++c) {
+          const auto t = [&](U i, U j) { return float(level[(std::size_t(j) * w + i) * 4 + c]); };
+          const float mixed = (t(x0, y0) * (1 - fx) + t(x1, y0) * fx) * (1 - fy) + (t(x0, y1) * (1 - fx) + t(x1, y1) * fx) * fy;
+          worst = std::max(worst, std::abs(mixed - float(texels[(std::size_t(y) * width + x) * 4 + c])));
+        }
+      }
+    if (worst > kAway) break;
+    out.soft = float(1u << k);
+  }
+  return out;
+}
+
+const Crowd& crowd_of(const void* frame) {
+  const auto& c = regions::FrameContext::from(frame).producers.crowd;
+  if (!c) throw std::invalid_argument("the frame context holds no crowd (view3d::Crowd)");
+  return *c;
+}
+
+using M4 = std::array<double, 16>;  // by columns
+M4 mul(const M4& a, const M4& b) {
+  M4 out{};
+  for (int c = 0; c < 4; ++c)
+    for (int r = 0; r < 4; ++r)
+      for (int k = 0; k < 4; ++k) out[std::size_t(c * 4 + r)] += a[std::size_t(k * 4 + r)] * b[std::size_t(c * 4 + k)];
+  return out;
+}
+// Of an affine matrix.
+M4 back(const M4& m) {
+  const P3 x{m[0], m[1], m[2]}, y{m[4], m[5], m[6]}, z{m[8], m[9], m[10]}, at{m[12], m[13], m[14]};
+  const P3 a = cross(y, z), b = cross(z, x), c = cross(x, y);
+  const double v = dot(x, a);
+  M4 out{};
+  const P3 rows[3] = {a, b, c};
+  for (int r = 0; r < 3; ++r) {
+    for (int k = 0; k < 3; ++k) out[std::size_t(k * 4 + r)] = rows[r][std::size_t(k)] / v;
+    out[std::size_t(12 + r)] = -dot(rows[r], at) / v;
+  }
+  out[15] = 1;
+  return out;
+}
+
+// The bracket of a list of values over the shutter in which a moment lies, sixteenths of it, and that moment as
+// scene::Between counts it: the first at 4, the second at 12.
+struct Bracket {
+  std::size_t a = 0, b = 0;
+  double at = 4;
+};
+Bracket bracket(std::size_t n, bool middle, double sixteenths) {
+  if (n < 2) return {};
+  const auto time = [&](std::size_t k) { return n == 3 && middle ? 4. + 4. * double(k) : (2. * double(k) + 1) * 8 / double(n); };
+  std::size_t k = 0;
+  while (k + 2 < n && time(k + 1) <= sixteenths) ++k;
+  return {k, k + 1, 4 + 8 * (sixteenths - time(k)) / (time(k + 1) - time(k))};
+}
+
+// The space of the camera at a moment: right, down and ahead of it in the scene's units, as wide at a distance as the picture
+// is with the focal length `focal`, px.
+struct Eye {
+  M4 from_scene{};
+  Eye(const scene::FrameDescription& d, double sixteenths, double height, double focal) {
+    const auto& steps = d.view->steps;
+    const Bracket k = bracket(steps.size(), d.scene3->middle, sixteenths);
+    const scene::EyeBetween eye(steps.size() < 2 ? steps : std::vector<scene::CameraStep>{steps[k.a], steps[k.b]});
+    const auto lens = eye.lens(k.at);
+    const M4 world = eye.world_from_view(k.at), view = back(world);
+    const double unit = std::hypot(world[8], world[9], world[10]), own = height / 2 / std::tan(double(lens.vertical_fov) / 2);
+    const double by[3] = {unit * own / focal, -unit * own / focal, -unit};
+    for (int c = 0; c < 4; ++c)
+      for (int r = 0; r < 3; ++r) from_scene[std::size_t(c * 4 + r)] = view[std::size_t(c * 4 + r)] * by[r];
+    from_scene[15] = 1;
+  }
+};
+void put_rows(float (*to)[4], const M4& m) {
+  for (int r = 0; r < 3; ++r)
+    for (int c = 0; c < 4; ++c) to[r][c] = float(m[std::size_t(c * 4 + r)]);
+}
+// Beside one another, in about the picture's shape.
+std::array<U, 2> beside(U n) { return n == 1 ? std::array{1u, 1u} : n == 4 ? std::array{2u, 2u} : std::array{4u, 4u}; }
+
+bool moves(const scene::FrameDescription& d) { return scene::moving_steps(d) > 1; }
+constexpr bool takes_low(const scene::Draw3& d) { return d.flat->soft > 0; }
+
+}  // namespace
+
+std::shared_ptr<const scene::FlatPicture> FlatPictures::of(const scene::Draw3& d, const ResourceFn& resources) {
+  using Kind = schema::SurfaceMapKind;
+  if (d.kind != scene::Draw3::Kind::Mesh || !d.copied || !d.translucent || d.shader || d.color_by || d.lines || d.vertex_colors) return nullptr;
+  const scene::SurfaceMap *colour = nullptr, *glow = nullptr;
+  for (const scene::SurfaceMap& m : d.maps) {
+    if (m.kind == Kind::Color && m.alpha && !colour) colour = &m;
+    else if (m.kind == Kind::Emission && !glow) glow = &m;
+    else return nullptr;
+  }
+  std::lock_guard lock(m_);
+  auto [mesh, is_new] = meshes_.try_emplace(d.mesh);
+  if (is_new) {
+    const auto bytes = resources(d.mesh);
+    if (bytes.size() >= 8 && bytes.size() < FLATBUFFERS_MAX_BUFFER_SIZE) {
+      flatbuffers::Verifier v(bytes.data(), bytes.size());
+      if (v.VerifyBuffer<schema::MeshData>(nullptr)) mesh->second = flat_mesh(*flatbuffers::GetRoot<schema::MeshData>(bytes.data()));
+    }
+  }
+  if (!mesh->second) return nullptr;
+  auto out = std::make_shared<scene::FlatPicture>(*mesh->second);
+  if (!colour) return out;
+  auto [image, first] = images_.try_emplace(colour->image);
+  if (first) {
+    const auto bytes = resources(colour->image);
+    flatbuffers::Verifier v(bytes.data(), bytes.size());
+    if (bytes.size() >= 8 && v.VerifyBuffer<schema::ImageData>(nullptr))
+      if (const auto& i = *flatbuffers::GetRoot<schema::ImageData>(bytes.data()); i.pixels() && i.width() && i.height() && i.pixels()->size() == Bytes(i.width()) * i.height() * 4) {
+        const Shown s = measured(i.width(), i.height(), {i.pixels()->data(), i.pixels()->size()});
+        image->second = Facts{s.most, s.soft};
+      }
+  }
+  if (!image->second) return nullptr;
+  out->most = image->second->most;
+  // A part of an image has edges that the whole has not, and another image may be finer.
+  const auto& uv = out->uv[colour->uv_set ? 1 : 0];
+  const auto& t = colour->to_image;
+  const auto whole = [&](int row) {
+    double lo = 1e30, hi = -1e30;
+    for (int c = 0; c < 4; ++c) {
+      double at[2];
+      for (int k = 0; k < 2; ++k) at[k] = double(uv[0][std::size_t(k)]) + (c & 1 ? uv[1][std::size_t(k)] : 0.f) + (c & 2 ? uv[2][std::size_t(k)] : 0.f);
+      const double x = t[std::size_t(row)] * at[0] + t[std::size_t(2 + row)] * at[1] + t[std::size_t(4 + row)];
+      lo = std::min(lo, x), hi = std::max(hi, x);
+    }
+    return std::abs(lo) < 1e-3 && std::abs(hi - 1) < 1e-3;
+  };
+  if (whole(0) && whole(1) && (!glow || glow->image == colour->image)) out->soft = image->second->soft;
+  return out;
+}
+
+bool has_crowd(const scene::FrameDescription& d) {
+  return d.scene3 && std::ranges::any_of(d.scene3->runs, [](const auto& placed) { return placed.run->apart > 0; });
+}
+
+CrowdPlan CrowdPlan::of(const scene::FrameDescription& d, U width, U height) {
+  CrowdPlan p;
+  bool light = false, shown = false;
+  for (const auto& placed : d.scene3->runs)
+    for (std::size_t k = 0; placed.run->apart && k < placed.run->draws.size(); ++k)
+      if (const scene::Draw3& draw = placed.run->draws[k]; draw.flat) {
+        (draw.domain == schema::RadiometricDomain::DisplayReferred ? shown : light) = true;
+        p.low = p.low || takes_low(draw);
+      }
+  const bool moving = moves(d);
+  p.more = light && (shown || !moving);
+  p.low = p.low && light != shown;  // the layer has room for one kind
+  const auto one = beside(moving ? 4 : 1), levels = beside(abi::kCrowdLevels);
+  p.size = {width * one[0], height * one[1]};
+  p.low_size = {(width + kCoarse - 1) / kCoarse * levels[0], (height + kCoarse - 1) / kCoarse * levels[1]};
+  return p;
+}
+
+const Crowd& Crowd::of_frame(const void* frame) { return crowd_of(frame); }
+
+std::shared_ptr<const Crowd> Crowd::of(std::shared_ptr<const FrameData> view, const CrowdView& hides) {
+  const FrameData& f = *view;
+  const scene::FrameDescription& d = *f.source;
+  if (!has_crowd(d)) return nullptr;
+  const scene::Scene3& s = *d.scene3;
+  auto out = std::make_shared<Crowd>();
+  out->view = view, out->hides = hides, out->works = rows::works_of(s);
+  const CrowdPlan plan = CrowdPlan::of(d, f.width, f.height);
+  abi::CrowdHead& h = out->head;
+  const bool moving = moves(d);
+  h.slices = moving ? abi::kCrowdPoses - 1 : 1, h.poses = moving ? abi::kCrowdPoses : 1;
+  const auto one = beside(h.slices), levels = beside(abi::kCrowdLevels);
+  h.size[0] = f.width, h.size[1] = f.height, h.beside[0] = one[0], h.beside[1] = one[1];
+  h.solids[0] = hides.size[0], h.solids[1] = hides.size[1], h.margin[0] = h.margin[1] = hides.margin;
+  h.coarse = plan.low ? kCoarse : 0;
+  h.low[0] = (f.width + kCoarse - 1) / kCoarse, h.low[1] = (f.height + kCoarse - 1) / kCoarse, h.low_beside[0] = levels[0], h.low_beside[1] = levels[1];
+  // The picture that hides, and where each pose is in it.
+  const auto& hiding = d.view->steps[std::min<std::size_t>(hides.step, d.view->steps.size() - 1)];
+  if (hiding.projection != schema::Projection::Perspective) throw std::invalid_argument("copies of flat pictures: of a camera without perspective they are not drawn apart");
+  const double focal = f.height / 2. / std::tan(double(hiding.vertical_fov) / 2);
+  h.focal = float(focal), h.middle[0] = f.width / 2.f, h.middle[1] = f.height / 2.f, h.near = hiding.near;
+  const auto depth = raster_depth(hiding);
+  h.depth[0] = depth[0], h.depth[1] = depth[1];
+  const std::size_t n = d.view->steps.size();
+  const double when = n < 2 ? 8 : n == 3 && s.middle ? 4. + 4. * hides.step : (2. * std::min<double>(hides.step, double(n - 1)) + 1) * 8 / double(n);
+  const Eye middle(d, 8, f.height, focal), seen(d, when, f.height, focal);
+  put_rows(h.scene, back(middle.from_scene));
+  std::vector<M4> eyes;
+  const auto time = [&](U pose) { return h.poses == 1 ? 8. : 16. * pose / (h.poses - 1); };
+  for (U p = 0; p < h.poses; ++p) {
+    eyes.push_back(Eye(d, time(p), f.height, focal).from_scene);
+    put_rows(h.to_middle + 3 * p, mul(seen.from_scene, back(eyes.back())));
+  }
+  Bytes units = 0;
+  s.each_draw([&](U i, const scene::Draw3& draw) {
+    if (!draw.flat) return;
+    const scene::FlatPicture& flat = *draw.flat;
+    const eval::RowWork& w = *draw.copied->places;
+    const rows::Layout l = rows::layout_of(w);
+    Draw& to = out->draws.emplace_back();
+    to.scene = i;
+    to.work = U(std::ranges::find(out->works, w.hash, [](const auto& x) { return x->hash; }) - out->works.begin());
+    abi::CrowdDraw& c = to.draw;
+    c = {};
+    c.rows = l.rows, c.child = draw.copied->child, c.row_steps = l.steps;
+    c.first_unit = U(units), c.units = (l.rows + kRows - 1) / kRows, c.first_pose = U(out->poses.size());
+    units += c.units;
+    if (units * kRows > kMostRows) throw std::invalid_argument("copies of flat pictures: more than " + std::to_string(kMostRows) + " in one frame");
+    std::ranges::copy(draw.copied->own, c.own);
+    if (std::ranges::any_of(c.own, [](U k) { return k != UINT32_MAX; }))
+      to.values = U(std::ranges::find(out->works, draw.copied->looks->hash, [](const auto& x) { return x->hash; }) - out->works.begin());
+    const abi::Look look = look_of(draw);
+    std::ranges::copy(look.base, c.base), std::ranges::copy(look.emission, c.emission), std::ranges::copy(look.params, c.params);
+    const bool display = draw.domain == schema::RadiometricDomain::DisplayReferred;
+    (display ? out->shown : out->light) = true;
+    for (U p = 0; p < h.poses; ++p) {
+      abi::CrowdPose& pose = out->poses.emplace_back();
+      const Bracket at = bracket(draw.model.size(), s.middle, time(p));
+      const M4 model = draw.model.size() < 2 ? scene::Between(draw.model[0], draw.model[0]).at(4) : scene::Between(draw.model[at.a], draw.model[at.b]).at(at.at);
+      M4 here = model;
+      for (int k = 0; k < 3; ++k) here[std::size_t(12 + k)] -= s.origin[std::size_t(k)];
+      put_rows(pose.over, mul(eyes[p], here));
+      const auto wide = [](const scene::Mat4& m) { M4 o; std::copy(m.begin(), m.end(), o.begin()); return o; };
+      const auto& below = draw.copied->below;
+      const Bracket b = bracket(below.size(), s.middle, time(p));
+      const M4 under = below.empty() ? M4{1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1} : below.size() < 2 ? wide(below[0]) : scene::Between(wide(below[b.a]), wide(below[b.b])).at(b.at);
+      float* const parts[3] = {pose.corner, pose.across, pose.up};
+      for (std::size_t q = 0; q < 3; ++q)
+        for (std::size_t r = 0; r < 3; ++r) {
+          double v = q == 0 ? under[12 + r] : 0;
+          for (std::size_t k = 0; k < 3; ++k) v += under[k * 4 + r] * flat.place[q][k];
+          parts[q][r] = float(v);
+        }
+    }
+  });
+  h.draws = U(out->draws.size()), h.units = U(units), h.rows = U(units) * kRows;
+  return out;
+}
+
+namespace {
+
+// ---- engine.crowd.list
+namespace list {
+enum Slot : U { Initial, Step, Poses, Draws, Pairs, Pairs2, Table, Sums, Slots };
+enum Pass : U { Initialize, Keys, FirstSort };
+enum Sorting : U { Count, Blocks, Before, Move, Sorts };
+constexpr U kRounds = 4, Write = FirstSort + kRounds * Sorts, Arguments = Write + 1;
+struct Push {
+  Bytes head, poses, lit, pairs, copies;
+  U base, end;
+};
+struct SortPush {
+  Bytes from, to, table, sums;
+  U n, shift;
+};
+static_assert(sizeof(Push) == shaders::push::crowd_list::gPush::size && sizeof(SortPush) == shaders::push::crowd_sort::gPush::size);
+
+Bytes groups(const Crowd& c) { return (Bytes(c.head.rows) + kGroup - 1) / kGroup; }
+Bytes blocks(const Crowd& c) { return (kDigits * groups(c) + kEntries - 1) / kEntries; }
+
+Fragment plan(const NodeShape& node) {
+  constexpr U cs = gpu::kStageCompute, copy = gpu::kStageCopy;
+  constexpr auto stream = gpu::Memory::Stream;
+  constexpr auto bytes = gpu::SlotKind::Bytes;
+  Fragment f;
+  f.cpu = true;
+  f.slots = {{"initial", bytes, stream}, {"step", bytes, stream}, {"poses", bytes, stream}, {"draws", bytes, stream}, {"pairs"}, {"other pairs"}, {"table"}, {"sums"}};
+  const auto own = [](U slot, gpu::Access a) { return UseTemplate{SlotRef::own(slot), a, cs}; };
+  const auto out = [](U component, gpu::Access a) { return UseTemplate{SlotRef::output(Port::Main, component), a, cs}; };
+  const auto pass = [&](std::string name, std::vector<UseTemplate> uses, const char* axis, Bytes unit) {
+    PassTemplate p;
+    p.name = std::move(name), p.uses = std::move(uses);
+    p.cost = Cost{Cost::Fs::fs(25'000'000'000), Cost::Fs::fs(unit), {}};  // provisional: engine.copies'
+    if (axis) p.cut = CutAxis{axis, 1, std::nullopt};
+    f.passes.push_back(std::move(p));
+  };
+  const auto with_rows = [&](std::vector<UseTemplate> uses) {
+    for (U k = 0; k < node.inputs[0].size(); ++k) uses.push_back({SlotRef::input(0, std::int32_t(k)), Read, cs});
+    return uses;
+  };
+  f.passes.push_back({"crowd.initialize", gpu::PassKind::Copy, 0, Axis::None, {{SlotRef::own(Initial), Read, copy}, {SlotRef::output(Port::Main, CrowdListHead), Write, copy}}, {}, {}});
+  pass("crowd.keys", with_rows({out(CrowdListHead, ReadWrite), own(Poses, Read), own(Draws, Read), own(Step, Read), own(Pairs, Write)}), "units", 60'000'000);
+  for (U round = 0; round < kRounds; ++round) {
+    const U from = round % 2 ? Pairs2 : Pairs, to = round % 2 ? Pairs : Pairs2;
+    pass("crowd.count", {own(from, Read), own(Table, Write)}, nullptr, 0);
+    pass("crowd.blocks", {own(Table, Read), own(Sums, Write)}, nullptr, 0);
+    pass("crowd.before", {own(Table, ReadWrite), own(Sums, Read)}, nullptr, 0);
+    pass("crowd.move", {own(from, Read), own(Table, Read), own(to, Write)}, nullptr, 0);
+  }
+  pass("crowd.write", with_rows({out(CrowdListHead, ReadWrite), own(Poses, Read), own(Draws, Read), own(Step, Read), own(Pairs, Read), out(CrowdListCopies, Write)}), "units", 60'000'000);
+  pass("crowd.arguments", {out(CrowdListHead, ReadWrite), own(Pairs, Read)}, nullptr, 0);
+  f.passes[Keys].table = f.passes[Write].table = Draws;
+  return f;
+}
+
+Sizes sizes(const SizeContext& c) {
+  Sizes s;
+  try {
+    const Crowd& all = crowd_of(c.frame);
+    if (c.slot_bytes_limit && all.copy_bytes() > c.slot_bytes_limit)
+      s.error = "engine.crowd.list: the copies need " + std::to_string(all.copy_bytes()) + " bytes as one buffer; the device binds at most " + std::to_string(c.slot_bytes_limit);
+    if (c.nodes.front()->inputs[0].size() != all.works.size()) s.error = "engine.crowd.list: the frame's rows are not the node's inputs";
+    if (!s.error.empty()) return s;
+    const Bytes rows = std::max<Bytes>(all.head.rows, 1);
+    s.counts = {{"units", std::max(all.head.units, 1u), std::nullopt}};
+    s.slots = {all.head_bytes(), sizeof(StepUniforms), std::max<std::size_t>(all.poses.size(), 1) * sizeof(abi::CrowdPose), 16 + all.draws.size() * sizeof(abi::CrowdDraw),
+               8 * rows, 8 * rows, 4 * 2 * kDigits * std::max<Bytes>(groups(all), 1), 4 * std::max<Bytes>(blocks(all), 1)};
+  } catch (const std::exception& e) {
+    s.error = e.what();
+  }
+  return s;
+}
+
+void upload(const CpuContext& c) {
+  const Crowd& all = crowd_of(c.frame);
+  const FrameData& f = *all.view;
+  std::byte* to = c.stream[Initial].data();
+  abi::CrowdHead head = all.head;
+  head.between = regions::FrameContext::from(c.frame).producers.view->between();
+  std::memcpy(to, &head, sizeof head);
+  std::memset(to + sizeof head, 0, sizeof(abi::CrowdFound));
+  to += sizeof head + sizeof(abi::CrowdFound);
+  for (const Crowd::Draw& d : all.draws) {
+    const scene::Draw3& draw = f.source->scene3->draw(d.scene);
+    abi::CrowdWear w{};
+    w.flags = look_of(draw).meta[0] & 0xFFFu;
+    if (!draw.double_sided) w.flags |= abi::kCrowdOneSided;
+    w.most = draw.flat->most, w.soft = all.head.coarse ? draw.flat->soft : 0;
+    ir::Hash shown{};
+    for (std::size_t k = 0; k < draw.maps.size(); ++k) {
+      const scene::SurfaceMap& m = draw.maps[k];
+      const auto image = f.image_of(d.scene, k);
+      const bool colour = m.kind == schema::SurfaceMapKind::Color;
+      if (colour) w.flags |= abi::kCrowdPicture, w.picture = image.image, w.read = image.sampler, shown = m.image;
+      else w.flags |= abi::kCrowdGlow, w.glow = image.image, w.read_glow = image.sampler;
+      const auto& uv = draw.flat->uv[m.uv_set ? 1 : 0];
+      for (std::size_t row = 0; row < 2; ++row) {
+        float* const at = colour ? (row ? w.v : w.u) : (row ? w.v2 : w.u2);
+        const auto& t = m.to_image;
+        at[0] = t[row] * uv[1][0] + t[2 + row] * uv[1][1], at[1] = t[row] * uv[2][0] + t[2 + row] * uv[2][1], at[2] = t[row] * uv[0][0] + t[2 + row] * uv[0][1] + t[4 + row];
+      }
+      // How many texels its two sides are long.
+      float* const u = colour ? w.u : w.u2;
+      float* const v = colour ? w.v : w.v2;
+      const float sides[2] = {std::hypot(u[0] * float(image.width), v[0] * float(image.height)), std::hypot(u[1] * float(image.width), v[1] * float(image.height))};
+      u[3] = sides[0], v[3] = sides[1];
+    }
+    // The light that it gives off by the image that it wears is read with it.
+    if ((w.flags & abi::kCrowdGlow) && (w.flags & abi::kCrowdPicture) && w.glow == w.picture && w.read == w.read_glow && std::equal(w.u, w.u + 4, w.u2) && std::equal(w.v, w.v + 4, w.v2))
+      w.flags = (w.flags & ~abi::kCrowdGlow) | abi::kCrowdSame;
+    std::memcpy(to, &w, sizeof w), to += sizeof w;
+  }
+  const auto& steps = f.view3d.steps;
+  std::memcpy(c.stream[Step].data(), &steps[std::min<std::size_t>(all.hides.step, steps.size() - 1)], sizeof(StepUniforms));
+  if (!all.poses.empty()) std::memcpy(c.stream[Poses].data(), all.poses.data(), all.poses.size() * sizeof(abi::CrowdPose));
+}
+
+void record(RecordContext& c) {
+  const Crowd& all = crowd_of(c.frame);
+  const U pass = c.template_index;
+  if (pass == Initialize) return c.list.copy(c.pass, 0, 0, all.head_bytes());
+  auto* e = c.open();
+  if (!e) return;
+  const auto address = [&](SlotRef slot) {
+    const auto it = std::ranges::find(c.tmpl.uses, slot, &UseTemplate::slot);
+    return it == c.tmpl.uses.end() ? Bytes(0) : e->address(c.uses[std::size_t(it - c.tmpl.uses.begin())][0]);
+  };
+  if (pass >= FirstSort && pass < Write) {
+    const U round = (pass - FirstSort) / Sorts, what = (pass - FirstSort) % Sorts;
+    const SortPush push{address(SlotRef::own(round % 2 ? Pairs2 : Pairs)), address(SlotRef::own(round % 2 ? Pairs : Pairs2)), address(SlotRef::own(Table)), address(SlotRef::own(Sums)), all.head.rows, 8 * round};
+    const Bytes n = what == Count || what == Move ? groups(all) : blocks(all);
+    if (n) e->dispatch(c.pipelines[3 + what], &push, sizeof push, U(n));
+    return e->end();
+  }
+  Push push{address(SlotRef::output(Port::Main, CrowdListHead)), address(SlotRef::own(Poses)), 0, address(SlotRef::own(Pairs)), address(SlotRef::output(Port::Main, CrowdListCopies)), U(c.chunk.begin), U(c.chunk.end)};
+  if (pass == Arguments) {
+    e->dispatch(c.pipelines[2], &push, sizeof push, 1);
+    return e->end();
+  }
+  const TableRow row = c.table(*e);
+  if (row.bytes.empty()) return;  // the recording is refused
+  const Bytes lit[2] = {address(SlotRef::own(Step)), 0};
+  std::memcpy(row.bytes.data(), lit, sizeof lit);
+  const auto rows_at = [&](U work) { return e->address(c.uses[c.uses.size() - (pass == Write ? 1 : 0) - all.works.size() + work + (pass == Write ? 1 : 0)][0]); };
+  for (std::size_t i = 0; i < all.draws.size(); ++i) {
+    const auto& d = all.draws[i];
+    abi::CrowdDraw to = d.draw;
+    const rows::Layout l = rows::layout_of(*all.works[d.work]);
+    const Bytes at = rows_at(d.work);
+    to.which = at + 4 * l.which, to.matrices = at + 4 * l.matrices;
+    if (d.values != UINT32_MAX) {
+      const rows::Layout of = rows::layout_of(*all.works[d.values]);
+      to.values = rows_at(d.values);
+      for (U& own : to.own)
+        if (own != UINT32_MAX) own = U(of.kept.at(own));
+    }
+    to.which_stride = U(l.which_of(1) - l.which), to.matrix_stride = U(l.matrices_of(1) - l.matrices);
+    std::memcpy(row.bytes.data() + sizeof lit + i * sizeof to, &to, sizeof to);
+  }
+  push.lit = row.address;
+  const U count = all.head.units ? push.end - push.base : 0;
+  if (count) e->dispatch(c.pipelines[pass == Keys ? 0 : 1], &push, sizeof push, std::min(count, kFold), (count + kFold - 1) / kFold);
+  e->end();
+}
+}  // namespace list
+
+// ---- what draws
+struct DrawPush {
+  Bytes head, copies;
+  U batch, flags;
+  Bytes solids, about, low;
+};
+static_assert(sizeof(DrawPush) == shaders::push::crowd_draw::gPush::size);
+struct SolidsPush {
+  Bytes head, depth, from, to, low, sums;
+};
+static_assert(sizeof(SolidsPush) == shaders::push::crowd_solids::gPush::size);
+constexpr U kWhole = UINT32_MAX, kNearestFlag = 1, kCoarseFlag = 2, kUnderLow = 4;
+
+// The handles of the draws' images were written before the recording: it holds them.
+bool holds_images(RecordContext& c) {
+  const auto& residents = crowd_of(c.frame).view->residents();
+  return !residents || residents->pin(c).size() == residents->size();
+}
+
+gpu::RenderPipelineDesc pipeline(const char* fragment, U targets, bool shut = false) {
+  gpu::RenderPipelineDesc p;
+  p.module = shaders::crowd_draw(), p.vertex = shut ? "vsShut" : "vsCrowd", p.fragment = fragment, p.label = std::string("crowd.") + fragment;
+  for (U k = 0; k < targets; ++k) p.colors.push_back({gpu::Format::RGBA16Float, true, gpu::BlendFactor::OneMinusDstAlpha, gpu::BlendFactor::One});
+  return p;
+}
+
+namespace low {
+enum Slot : U { Levels };
+enum Pass : U { Draw, Sum };
+Fragment plan() {
+  constexpr U cs = gpu::kStageCompute, vf = gpu::kStageVertex | gpu::kStageFragment;
+  Fragment f;
+  f.slots = {{"levels", gpu::SlotKind::Texture, gpu::Memory::Scratch, gpu::Format::RGBA16Float, gpu::kTexColorTarget | gpu::kTexSampled}};
+  const auto listed = [](U component, U stages) { return UseTemplate{SlotRef::input(0, 0, component), Read, stages}; };
+  f.passes = {{"crowd.low", gpu::PassKind::Render, 0, Axis::None, {listed(CrowdListHead, vf | gpu::kStageIndirect), listed(CrowdListCopies, gpu::kStageVertex), {SlotRef::own(Levels), Write, gpu::kStageColorTarget}}, {}, {}},
+              {"crowd.sums", gpu::PassKind::Compute, 0, Axis::None, {listed(CrowdListHead, cs), {SlotRef::own(Levels), Read, cs}, {SlotRef::output(), Write, cs}}, {}, {}}};
+  f.passes[Draw].cost = f.passes[Sum].cost = Cost{Cost::Fs::fs(20'000'000), {}, {{"texels", Cost::Fs::fs(400'000)}}};
+  return f;
+}
+Sizes sizes(const SizeContext&) {
+  Sizes s;
+  s.slots = {0};
+  return s;
+}
+void record(RecordContext& c) {
+  const Crowd& all = crowd_of(c.frame);
+  if (c.template_index == Draw) {
+    const gpu::Attachment target{.use = c.uses[2][0]};
+    auto* e = c.list.render(c.pass, {&target, 1}, {});
+    if (!e) return;
+    if (holds_images(c)) {
+      const DrawPush push{e->address(c.uses[0][0]), e->address(c.uses[1][0]), kWhole, kCoarseFlag, 0, 0, 0};
+      e->drawIndirect(c.pipelines[0], &push, sizeof push, c.uses[0][0], sizeof(abi::CrowdHead) + offsetof(abi::CrowdFound, low));
+    }
+    return e->end();
+  }
+  auto* e = c.open();
+  if (!e) return;
+  const SolidsPush push{e->address(c.uses[0][0]), 0, 0, 0, e->handle(c.uses[1][0]), e->handle(c.uses[2][0])};
+  e->dispatch(c.pipelines[1], &push, sizeof push, (all.head.low[0] + 7) / 8, (all.head.low[1] + 7) / 8);
+  e->end();
+}
+}  // namespace low
+
+namespace sharp {
+enum Slot : U { Depth, About, Wider };
+enum Pass : U { NearFar, Widen, Nearest, Front, FirstBatch };  // then what closes full pixels and what draws, for each batch
+enum Pipe : U { NearFarOf, WidenOf, NearestOf, FrontOf, ShutOf, BehindOf };
+constexpr U kPort = 1, kSolids = 2;
+bool there(const NodeShape& n, U port) { return !n.inputs[port].empty() && n.inputs[port][0].from != InputShape::From::Absent; }
+bool there(const Node& n, U port) { return !n.inputs[port].empty() && n.inputs[port][0].from != Input::From::Absent; }
+
+Fragment plan(const NodeShape& node, bool more) {
+  constexpr U cs = gpu::kStageCompute, fs = gpu::kStageFragment, vf = gpu::kStageVertex | fs;
+  Fragment f;
+  const auto texture = [](const char* name, gpu::Format format, U usage) { return SlotTemplate{name, gpu::SlotKind::Texture, gpu::Memory::Scratch, format, usage}; };
+  f.slots = {texture("nearest", gpu::Format::Depth32Float, gpu::kTexDepthTarget), texture("about", gpu::Format::RG32Float, gpu::kTexSampled | gpu::kTexStorage),
+             texture("wider about", gpu::Format::RG32Float, gpu::kTexSampled | gpu::kTexStorage)};
+  const auto head = [](U stages) { return UseTemplate{SlotRef::input(0, 0, CrowdListHead), Read, stages}; };
+  const bool solids = there(node, kSolids), under = there(node, kPort);
+  const auto pass = [&](std::string name, gpu::PassKind kind, std::vector<UseTemplate> uses, Bytes texel) {
+    PassTemplate p;
+    p.name = std::move(name), p.kind = kind, p.uses = std::move(uses);
+    p.cost = Cost{Cost::Fs::fs(20'000'000), {}, {{"texels", Cost::Fs::fs(texel)}}};
+    f.passes.push_back(std::move(p));
+  };
+  std::vector<UseTemplate> nearfar{head(cs), {SlotRef::own(About), Write, cs}};
+  if (solids) nearfar.push_back({SlotRef::input(kSolids, 0, DrawnDepth), Read, cs});
+  pass("crowd.about", gpu::PassKind::Compute, std::move(nearfar), 50'000);
+  pass("crowd.wider", gpu::PassKind::Compute, {head(cs), {SlotRef::own(About), Read, cs}, {SlotRef::own(Wider), Write, cs}}, 5'000);
+  const auto drawn = [&](std::vector<UseTemplate> uses) {
+    std::vector<UseTemplate> all{head(vf | gpu::kStageIndirect), {SlotRef::input(0, 0, CrowdListCopies), Read, gpu::kStageVertex}};
+    all.insert(all.end(), uses.begin(), uses.end());
+    return all;
+  };
+  const auto lit = [&](gpu::Access target, gpu::Access depth) {
+    std::vector<UseTemplate> uses{{SlotRef::own(Depth), depth, gpu::kStageDepthTarget}, {SlotRef::output(Port::Main, CrowdLight), target, gpu::kStageColorTarget}};
+    if (more) uses.push_back({SlotRef::output(Port::Main, CrowdSecond), target, gpu::kStageColorTarget});
+    uses.push_back({SlotRef::own(Wider), Read, fs});
+    if (solids) uses.push_back({SlotRef::input(kSolids, 0, DrawnDepth), Read, fs});
+    if (under) uses.push_back({SlotRef::input(kPort), Read, fs});
+    return drawn(std::move(uses));
+  };
+  pass("crowd.nearest", gpu::PassKind::Render, drawn({{SlotRef::own(Depth), Write, gpu::kStageDepthTarget}}), 300'000);
+  pass("crowd.front", gpu::PassKind::Render, lit(Write, Read), 800'000);
+  for (U b = 0; b < abi::kCrowdBatches; ++b) {
+    pass("crowd.shut", gpu::PassKind::Render, {head(vf | gpu::kStageIndirect), {SlotRef::own(Depth), ReadWrite, gpu::kStageDepthTarget}, {SlotRef::output(Port::Main, CrowdLight), Read, fs}}, 50'000);
+    pass("crowd.behind", gpu::PassKind::Render, lit(ReadWrite, Read), 800'000);
+  }
+  return f;
+}
+Sizes sizes(const SizeContext& c) {
+  Sizes s;
+  const Crowd& all = crowd_of(c.frame);
+  s.slots = {0, 0, 0};
+  const std::array<U, 2> about{std::max((all.head.solids[0] + 7) / 8, 1u), std::max((all.head.solids[1] + 7) / 8, 1u)};
+  s.extents = {{0, 0}, about, about};
+  return s;
+}
+void record(RecordContext& c, bool more) {
+  const Crowd& all = crowd_of(c.frame);
+  const U pass = c.template_index;
+  const bool solids = there(*c.nodes.front(), kSolids), under = there(*c.nodes.front(), kPort);
+  if (pass <= Widen) {
+    auto* e = c.open();
+    if (!e) return;
+    const SolidsPush push{e->address(c.uses[0][0]), pass == NearFar && solids ? e->handle(c.uses[2][0]) : 0, pass == Widen ? e->handle(c.uses[1][0]) : 0, e->handle(c.uses[pass == NearFar ? 1 : 2][0]), 0, 0};
+    if (solids) e->dispatch(c.pipelines[pass == NearFar ? NearFarOf : WidenOf], &push, sizeof push, (all.head.solids[0] + 63) / 64, (all.head.solids[1] + 63) / 64);
+    return e->end();
+  }
+  constexpr Bytes found = sizeof(abi::CrowdHead);
+  if (pass >= FirstBatch && (pass - FirstBatch) % 2 == 0) {
+    const gpu::Attachment depth{.use = c.uses[1][0], .load = true};
+    auto* e = c.list.render(c.pass, {}, {}, &depth);
+    if (!e) return;
+    const DrawPush push{e->address(c.uses[0][0]), 0, 0, 0, 0, 0, e->handle(c.uses[2][0])};
+    e->drawIndirect(c.pipelines[ShutOf], &push, sizeof push, c.uses[0][0], found + offsetof(abi::CrowdFound, shut) + 16 * Bytes((pass - FirstBatch) / 2));
+    return e->end();
+  }
+  const bool nearest = pass == Nearest, first = pass == Front;
+  const gpu::Attachment depth{.use = c.uses[2][0], .load = !nearest};
+  gpu::Attachment targets[2];
+  for (U k = 0; k < 2; ++k) targets[k] = {.use = nearest ? 0 : c.uses[3 + (more ? k : 0)][0], .load = !first};
+  auto* e = c.list.render(c.pass, std::span(targets).first(nearest ? 0 : 1 + more), {}, &depth);
+  if (!e) return;
+  if (holds_images(c)) {
+    DrawPush push{e->address(c.uses[0][0]), e->address(c.uses[1][0]), kWhole, nearest ? kNearestFlag : under ? kUnderLow : 0, 0, 0, 0};
+    if (!nearest) {
+      U use = 4 + more;
+      push.about = e->handle(c.uses[use++][0]);
+      if (solids) push.solids = e->handle(c.uses[use++][0]);
+      if (under) push.low = e->handle(c.uses[use][0]);
+    }
+    if (nearest || first) {
+      e->drawIndirect(c.pipelines[nearest ? NearestOf : FrontOf], &push, sizeof push, c.uses[0][0], found + offsetof(abi::CrowdFound, all));
+    } else {
+      const U b = push.batch = (pass - FirstBatch) / 2;
+      e->drawIndirect(c.pipelines[BehindOf], &push, sizeof push, c.uses[0][0], found + offsetof(abi::CrowdFound, behind) + 16 * Bytes(b));
+    }
+  }
+  e->end();
+}
+}  // namespace sharp
+
+void require(bool ok, const std::string& error) {
+  if (!ok) throw std::logic_error("crowd: " + error);
+}
+}  // namespace
+
+CrowdNodes add_crowd(GraphBuilder& b, const scene::FrameDescription& d, U width, U height, const CrowdView& hides, std::optional<NodeRef> solids) {
+  const CrowdPlan plan = CrowdPlan::of(d, width, height);
+  std::vector<graph::Input> rows;
+  for (const auto& w : rows::works_of(*d.scene3)) rows.push_back(graph::Input::of(b.add(rows::kKind, {Value::of(w->hash)})));
+  const Params what{Value::of(d.view->hash), Value::of(d.scene3->hash), Value::u32(hides.size[0]), Value::u32(hides.size[1]), Value::u32(hides.margin), Value::u32(hides.step)};
+  const auto sized = [&](const std::array<U, 2>& size) {
+    Params p = what;
+    p.push_back(Value::u32(size[0])), p.push_back(Value::u32(size[1]));
+    return p;
+  };
+  CrowdNodes out{b.add(kCrowdList, what, {std::move(rows)}), {}, {}};
+  const graph::Input list = graph::Input::of(out.list);
+  if (plan.low) out.low = b.add(kCrowdLow, sized(plan.low_size), {{list}});
+  out.crowd = b.add(plan.more ? kCrowdMore : kCrowd, sized(plan.size),
+                    {{list}, out.low ? std::vector{graph::Input::of(*out.low)} : std::vector<graph::Input>{}, solids ? std::vector{graph::Input::of(*solids)} : std::vector<graph::Input>{}});
+  return out;
+}
+
+void register_crowd_kinds(Registry& r) {
+  std::string error;
+  rows::ensure_form(r);
+  const auto bytes = [](const char* name, U record) { return Component{name, gpu::SlotKind::Bytes, gpu::Format::Undefined, 0, record}; };
+  const auto texture = [](const char* name, U more) { return Component{name, gpu::SlotKind::Texture, gpu::Format::RGBA16Float, gpu::kTexSampled | gpu::kTexCopySrc | more}; };
+  require(r.add_form({kCrowdListForm, {bytes("head", 16), bytes("copies", 4)}, ""}, &error), error);
+  require(r.add_form({kCrowdLowForm, {texture("sums", gpu::kTexStorage)}, ""}, &error), error);
+  require(r.add_form({kCrowdForm, {texture("light", gpu::kTexColorTarget)}, ""}, &error), error);
+  require(r.add_form({kCrowdMoreForm, {texture("light", gpu::kTexColorTarget), texture("second", gpu::kTexColorTarget)}, ""}, &error), error);
+  const auto param = [](std::string name, ParamType type, bool shape = false) {
+    ParamDecl p;
+    p.name = std::move(name), p.type = type, p.shape = shape;
+    return p;
+  };
+  const auto port = [](std::string name, bool list) {
+    PortDecl p;
+    p.name = std::move(name), p.domain = Domain::Data, p.list = list;
+    return p;
+  };
+  const auto add = [&](std::string id, std::vector<PortDecl> ports, bool sized) {
+    NodeKind k;
+    k.id = std::move(id);
+    k.stage = Stage::Data;
+    k.conversion = Conversion::None;
+    k.scene_form = SceneForm::None;
+    k.inputs = std::move(ports);
+    k.params = {param("view", ParamType::Hash), param("scene3", ParamType::Hash), param("width", ParamType::U32), param("height", ParamType::U32), param("margin", ParamType::U32), param("step", ParamType::U32)};
+    if (sized) {
+      k.params.push_back(param("across", ParamType::U32, true)), k.params.push_back(param("down", ParamType::U32, true));
+      k.output = [](const TypeArgs& a) {
+        ProductType t{Domain::Data, Structure::PerPixel, graph::Coverage::None, {}};
+        t.raster.grid = Grid::extent(a.params[6].u, a.params[7].u);
+        return t;
+      };
+    } else {
+      k.output = fixed(ProductType{Domain::Data, Structure::Records, graph::Coverage::None, {}});
+    }
+    k.ids = false;
+    k.reuse = Reuse::Frame;
+    k.stochastic = false;
+    k.frame_cache = false;
+    require(r.add_kind(std::move(k), &error), error);
+  };
+  PortDecl rows = port("rows", true), list = port("list", false);
+  rows.structure = list.structure = Structure::Records;
+  add(kCrowdList, {rows}, false);
+  add(kCrowdLow, {list}, true);
+  for (const char* id : {kCrowd, kCrowdMore}) add(id, {list, port("low", true), port("solids", true)}, true);
+}
+
+void register_crowd(Registry& r) {
+  std::string error;
+  const auto start = [](const char* kind, const char* form) {
+    Implementation i;
+    i.kind = kind, i.id = i.group = kind;
+    i.classes = {gpu::DeviceClass::VulkanCore};
+    i.forms = {form, "", {}};
+    return i;
+  };
+  const auto finish = [&](Implementation i) {
+    const std::string kind = i.kind;
+    require(r.add_implementation(std::move(i), &error) && r.prefer(kind, gpu::DeviceClass::VulkanCore, {kind}, &error), error);
+  };
+  {
+    Implementation i = start(kCrowdList, kCrowdListForm);
+    i.forms.inputs = {{rows::kForm}};
+    i.exec.modules = {shaders::crowd_list(), shaders::crowd_sort()};
+    for (const char* entry : {"crowdKeys", "crowdWrite", "crowdArguments"}) i.exec.pipelines.push_back(gpu::ComputePipelineDesc{i.exec.modules[0], entry, entry});
+    for (const char* entry : {"sortCount", "sortBlocks", "sortBefore", "sortMove"}) i.exec.pipelines.push_back(gpu::ComputePipelineDesc{i.exec.modules[1], entry, std::string("crowd.") + entry});
+    i.exec.plan = [](std::span<const NodeShape> nodes, const PlanContext&) { return list::plan(nodes.front()); };
+    i.exec.sizes = list::sizes;
+    i.exec.outputs = [](const SizeContext& c) {
+      const Crowd& all = crowd_of(c.frame);
+      return std::vector<std::vector<Bytes>>{{all.head_bytes(), std::max<Bytes>(all.copy_bytes(), 4)}};
+    };
+    i.exec.cpu = list::upload;
+    i.exec.record = list::record;
+    finish(std::move(i));
+  }
+  {
+    Implementation i = start(kCrowdLow, kCrowdLowForm);
+    i.forms.inputs = {{kCrowdListForm}};
+    i.exec.modules = {shaders::crowd_draw(), shaders::crowd_solids()};
+    i.exec.pipelines = {pipeline("fsLow", 1), gpu::ComputePipelineDesc{i.exec.modules[1], "crowdSums", "crowd.sums"}};
+    i.exec.plan = [](std::span<const NodeShape>, const PlanContext&) { return low::plan(); };
+    i.exec.sizes = low::sizes;
+    i.exec.record = low::record;
+    finish(std::move(i));
+  }
+  for (const bool more : {false, true}) {
+    Implementation i = start(more ? kCrowdMore : kCrowd, more ? kCrowdMoreForm : kCrowdForm);
+    i.forms.inputs = {{kCrowdListForm}, {kCrowdLowForm}, {kDrawnForm}};
+    i.exec.modules = {shaders::crowd_solids(), shaders::crowd_draw()};
+    const auto drawn = [&](gpu::CompareOp compare) {
+      // Which of the two second slabs is the frame's to say: both have the same blending but for what hides, so one shader has both.
+      auto p = pipeline(more ? "fsCrowdMore" : "fsCrowd", 1 + more);
+      p.depth = gpu::Format::Depth32Float, p.depthCompare = compare;
+      return p;
+    };
+    auto nearest = pipeline("fsNearest", 0), shut = pipeline("fsShut", 0, true);
+    nearest.depth = shut.depth = gpu::Format::Depth32Float, nearest.depthWrite = shut.depthWrite = true;
+    nearest.depthCompare = gpu::CompareOp::Greater;
+    i.exec.pipelines = {gpu::ComputePipelineDesc{i.exec.modules[0], "crowdNearFar", "crowd.about"}, gpu::ComputePipelineDesc{i.exec.modules[0], "crowdWider", "crowd.wider"},
+                        nearest, drawn(gpu::CompareOp::GreaterEqual), shut, drawn(gpu::CompareOp::Less)};
+    i.exec.plan = [more](std::span<const NodeShape> nodes, const PlanContext&) { return sharp::plan(nodes.front(), more); };
+    i.exec.sizes = sharp::sizes;
+    i.exec.record = [more](RecordContext& c) { sharp::record(c, more); };
+    finish(std::move(i));
+  }
+}
+
+}  // namespace palladion::render::view3d
