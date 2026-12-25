@@ -1300,7 +1300,8 @@ fn track_and_space(ctx: &mut ShapingContext) {
 /// Palladion: whether the letters of `c`'s script are joined, so that a space between them would break the word.
 pub fn is_joined(c: char) -> bool {
     use Script::*;
-    matches!(
+    // The tatweel, which draws the join out, is of no one script.
+    c == '\u{640}' || matches!(
         c.script(),
         Arabic | Syriac | Mongolian | Nko | Mandaic | Manichaean | Phags_Pa | Adlam | Hanifi_Rohingya
     )

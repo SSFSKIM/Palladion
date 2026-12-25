@@ -211,6 +211,60 @@ def test_a_script_reads_and_sets_its_field_whatever_an_object_has_by_that_name(m
         smear().light
 
 
+METHODS = ("scale", "fade", "shift", "rotate", "set", "animate")
+
+
+@pytest.mark.parametrize("word", METHODS)
+def test_a_field_named_as_what_a_shader_does_is_set_on_its_line_and_read_by_value(word):
+    for made in (smear, lambda **f: pl.ShaderTexture(LOOK, "Paper", size=(8, 8), **f), lambda **f: pl.ShaderMaterial(LOOK, "Stone", **f)):
+        e = made(**{word: 2})
+        setattr(e, word, 3)
+        assert e.value(word) is not None and word not in vars(e) and callable(e.copy)
+        assert word == "animate" or callable(getattr(e, word))
+    e, s = smear(**{word: 2}), pl.Scene(fps=10)
+    s.camera.add_effects(e)
+    setattr(e, word, 3)
+    s.wait(1)
+    setattr(e, word, 4)  # after a play: from here on
+    s.play(e.animate.set(**{word: 5}))
+    w = Wire(s)
+    assert w.fields(w.effects[0]) == {("radius", 0): (.1,), (word, 0): (3,)}
+    assert {w.table(n, fb.ShaderValue).Field().decode() for n, _ in w.tracks} == {word}
+
+
+def test_what_a_shader_does_read_as_a_number_says_how_the_field_is_read():
+    e, v = smear(scale=2, fade=1), pl.ValueTracker(1)
+    for line in (lambda: e.scale * 2, lambda: 2 - e.scale, lambda: -e.scale, lambda: float(e.scale), lambda: e.scale > 1, lambda: v.value * e.scale,
+                 lambda: v.value + e.scale, lambda: pl.Dot().set_x(e.scale), lambda: smear(amount=e.scale), lambda: exec("e.scale += 1", {"e": e})):
+        with pytest.raises(TypeError, match=r'`scale` is what every object does.*value\("scale"\)'):
+            line()
+    assert e.value("scale") * 2 is not None
+    assert e.scale.__name__ == "scale" and e.scale.__self__ is e and "scale" in repr(e.scale)
+
+
+def test_a_method_with_a_fields_name_is_called_from_the_line_that_calls_it():
+    """After a play, what it does is done from there on."""
+    def script(**fields) -> list:
+        s, e = pl.Scene(fps=10), smear(**fields)
+        s.camera.add_effects(e)
+        s.wait(1)
+        e.set(radius=.4)
+        w = Wire(s)
+        return [w.table(n, fb.ShaderValue).Field().decode() for n, _ in w.tracks]
+
+    assert script(set=1, copy=2, scale=3) == script() == ["radius"]
+
+
+def test_a_picture_of_a_shader_is_not_set_on_a_line_whatever_its_name():
+    picture = np.zeros((4, 4, 4), np.uint8)
+    e = smear(scale=picture, color=picture)
+    for word in ("scale", "color"):
+        with pytest.raises(ValueError, match="hold for the whole film"):
+            setattr(e, word, picture)
+    with pytest.raises(AttributeError, match="a texture or a sampler, which the shader alone reads"):
+        e.color  # noqa: B018 - not the object's white
+
+
 def test_a_field_with_a_word_of_the_constructors_goes_through_values():
     e = smear(values={"reach": 2, "key": 3, "values": 4})
     assert e.fields.keys() == {"radius", "reach", "key", "values"} and e.reach is e.value("reach") and e.node.key is None

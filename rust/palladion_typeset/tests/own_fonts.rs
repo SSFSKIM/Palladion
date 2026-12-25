@@ -218,6 +218,9 @@ fn letters_of_another_script_are_set_apart_as_latin_ones_are_and_joined_ones_are
     // Arabic is joined as it is written: what stands as it stood is the words.
     let (font, spaced) = (format!("font-family: {}", file(AMIRI)), format!("font-family: {}; letter-spacing: 0.1", file(AMIRI)));
     assert_eq!(x_of(&set(&font, "سلام", 400)), x_of(&set(&spaced, "سلام", 400)));
+    let drawn_out = "سـلـام"; // the join itself, longer
+    assert_eq!(set(&font, drawn_out, 400).items.len(), set(&font, "سلام", 400).items.len() + 2, "it is a letter of this face");
+    assert_eq!(x_of(&set(&font, drawn_out, 400)), x_of(&set(&spaced, drawn_out, 400)));
     let (font, wide) = (set(&font, "سلام عليكم", 400).width, set(&spaced, "سلام عليكم", 400).width);
     assert!((wide - font - 0.1).abs() < 1e-3, "{wide} {font}");  // the space alone
 }

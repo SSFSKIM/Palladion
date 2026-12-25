@@ -4,6 +4,7 @@ row of a matrix, so whatever moves a tracker moves it. Pictures, textures and sa
 
 from __future__ import annotations
 
+import inspect
 import os
 import sys
 from pathlib import Path
@@ -67,6 +68,8 @@ def _rows(value, what: str) -> tuple[str, list[tuple]]:
         return "colour", [(*c, 1.0 if isinstance(c, LiveColor) else float(c.to_rgba()[3]))]
     if _number(value):
         return "number", [(value,)]
+    if isinstance(value, _Act):
+        value._no_number()
     try:
         items = list(value)
     except TypeError:
@@ -83,12 +86,42 @@ def _rows(value, what: str) -> tuple[str, list[tuple]]:
 _ACTS = ("animate", "always")  # what a shader does by a property: with its methods, what no field's name takes from it
 
 
+class _Act:
+    """A method of a shader that has a field of its name: called, the method; read as a number, it says how the field is read."""
+
+    __slots__ = ("_method",)
+
+    def __init__(self, method):
+        self._method = method
+
+    # Bound as it is called, so the line that calls is the author's to the method too (`mobject.at_line` asks its caller).
+    __call__ = property(lambda self: self._method)
+
+    def __getattr__(self, name: str):
+        return getattr(self._method, name)
+
+    def __repr__(self) -> str:
+        return repr(self._method)
+
+    def _no_number(self, *_):
+        name = self._method.__name__
+        raise TypeError(f"`{name}` is what every object does, so {self._method.__self__!r} gives its field of that name as "
+                        f'`.value("{name}")`; set on a line, `.{name} = 2`, it is the field')
+
+    for _op in ("add", "sub", "mul", "truediv", "floordiv", "mod", "pow", "matmul"):
+        locals()[f"__{_op}__"] = locals()[f"__r{_op}__"] = _no_number
+    for _op in ("neg", "pos", "abs", "float", "int", "round", "lt", "le", "gt", "ge", "iter", "getitem", "array"):
+        locals()[f"__{_op}__"] = _no_number
+    del _op
+
+
 class _Shader(Mobject):
     """What an effect, a material and a texture share.
 
     **A field's name is the author's**, whatever words an object has or will have. The constructor takes every keyword but its
     own as a field, `value` and `set` answer for fields alone, and in a line of the script `grade.color` is the field of that
-    name. The engine's own lines, which ask any object for its `visible` or its `color`, get the object's."""
+    name, and `grade.scale = 2` sets one: what is left to the object is to be called (`grade.copy()`, `_Act`). The engine's own
+    lines, which ask any object for its `visible` or its `color`, get the object's."""
 
     def __init__(self, file, type_name: str, values, fields: dict, *, key, **core):
         cls = type(self).__name__
@@ -121,7 +154,7 @@ class _Shader(Mobject):
                 rows[name] = tuple(_Row(name, k, r) for k, r in enumerate(given))
         super().__init__(Shader(made, type_name, *(r.node for of in rows.values() for r in of), textures=textures,
                                 samplers=samplers, key=key, type_name=cls, label=type_name, **core))
-        self.__dict__.update(_kinds=kinds, _reads=reads, fields=rows)
+        self.__dict__.update(_kinds=kinds, _reads=reads, _field_names=frozenset(fields), fields=rows)
         self.node._from = self  # of a surface's node, the material an author gave it
 
     # The reach of an effect: the node's own value (`tracker.py`).
@@ -149,17 +182,21 @@ class _Shader(Mobject):
         return LiveColor(got[0][:3]) if kind == "colour" else got if kind == "rows" else got[0]
 
     def __getattribute__(self, name: str):
-        if name in object.__getattribute__(self, "__dict__").get("fields", ()) and _is_field(type(self), name, sys._getframe(1)):
+        if name not in object.__getattribute__(self, "__dict__").get("_field_names", ()):
+            return super().__getattribute__(name)
+        frame = sys._getframe(1)
+        if _is_field(type(self), name, frame):
             raise AttributeError(name)  # so `__getattr__` answers
-        return super().__getattribute__(name)
+        got = super().__getattribute__(name)
+        return _Act(got) if inspect.ismethod(got) and not _internal(frame.f_code.co_filename) else got
 
     def __getattr__(self, name: str):
-        if name in self.__dict__.get("fields", ()) and (not hasattr(type(self), name) or _is_field(type(self), name, sys._getframe(1))):
+        if name in self.__dict__.get("_field_names", ()) and (not hasattr(type(self), name) or _is_field(type(self), name, sys._getframe(1))):
             return self.value(name)
         return super().__getattr__(name)
 
     def __setattr__(self, name: str, value) -> None:
-        if not (name in self.__dict__.get("fields", ()) and _is_field(type(self), name, sys._getframe(1))) and (
+        if not (name in self.__dict__.get("_field_names", ()) and _authors(sys._getframe(1))) and (
                 "fields" not in self.__dict__ or name.startswith("_") or name in self.__dict__ or hasattr(type(self), name)):
             super().__setattr__(name, value)
         elif not at_line.plays(self, lambda: self.animate(run_time=0).set({name: value})):  # a field, or a name `set` refuses
@@ -202,10 +239,14 @@ class _Shader(Mobject):
 
 
 def _is_field(cls: type, name: str, frame) -> bool:
-    """Whether `name`, a field's, means the field at the line `frame` stands at: in the author's own lines, unless it is
-    what a shader does. An updater's calls are watched by a hook of the same name (`animation.updaters`), which asks for its caller."""
-    if callable(getattr(cls, name, None)) or name in _ACTS:
-        return False
+    """Whether `name`, a field's, reads the field at the line `frame` stands at: in the author's own lines, unless it is
+    what a shader does."""
+    return not callable(getattr(cls, name, None)) and name not in _ACTS and _authors(frame)
+
+
+def _authors(frame) -> bool:
+    """Whether the line `frame` stands at is the script's. An updater's reads are watched by a hook of the same name
+    (`animation.updaters`), which asks for its caller."""
     while frame.f_code.co_name in ("__getattribute__", "__setattr__"):
         frame = frame.f_back
     return not _internal(frame.f_code.co_filename)

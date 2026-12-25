@@ -78,6 +78,13 @@ def test_every_picture_of_it_is_made_and_no_video(run):  # noqa: F811
     assert "scene.py plays and waits for nothing, so its scene lasts 0 s and there is no video to make: end it with `scene.wait(1)`" in said
 
 
+def test_a_time_asked_of_a_picture_is_told_it_has_none(run):  # noqa: F811
+    status, report, drawn, said, *_ = run("", "--at", "3", script=STILL + "palladion.run(s)\n")
+    assert (status, len(drawn), report["still"]) == (0, 1, True), said
+    assert said.count("scene.py plays and waits for nothing, so its scene lasts 0 s: this is its one picture") == 1
+    assert "`scene.wait(1)`" in said and "past the scene's end" not in said
+
+
 def test_the_refusal_is_right_about_what_to_write(run):  # noqa: F811
     status, report, *_ = run("", script=STILL + "s.wait(1)\npalladion.run(s)\n")
     assert status == 0 and report["jobs"][0]["frames"] == 10 and "still" not in report

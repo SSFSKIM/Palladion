@@ -373,6 +373,8 @@ def _lift(v) -> Expr:
         return const(bool(v))
     if isinstance(v, (int, float, np.integer, np.floating)):
         return const(float(v))
+    if (refuses := getattr(type(v), "_no_number", None)) is not None:  # it says what is meant
+        refuses(v)
     raise TypeError(f"{type(v).__name__} is not a number or an Expr; a function is traced with trace() or "
                     "sampled at build time, never stored")
 

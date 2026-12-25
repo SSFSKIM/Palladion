@@ -21,7 +21,8 @@ def _theme():
     ("background_color", "write background="), ("bg", "write background="), ("backgroud", "write background="),
     ("frame_rate", "write fps="), ("fps_", "write fps="), ("camera_class", "write camera="), ("lights", "write default_lights="),
     ("fill_lights", "write fill_light="), ("width", "--size 1920x1080"), ("pixel_height", "--size 1920x1080"), ("theme", "P.set_theme("),
-    ("duration", "scene.wait(3)"), ("wibble", "it takes fps=, background=, frame_height="),
+    ("duration", "scene.wait(3)"), ("name", "write key="), ("title", "write key="), ("aspect_ratio", "write aspect="),
+    ("wibble", "it takes fps=, background=, frame_height="),
 ])
 def test_another_word_names_the_scenes_own(word, says):
     with pytest.raises(TypeError, match=f"^Scene takes no {word}=: ") as info:

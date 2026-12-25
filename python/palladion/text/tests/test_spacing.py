@@ -128,8 +128,84 @@ def test_a_number_in_a_texts_face_is_set_apart_as_the_text_is(by):
         v.set_value(value)
         l, r, *_ = (float(at_base(c, "a number")) for c in n._follow.layout.box)
         assert r - l == pytest.approx(P.Text(f"{value:,.1f} °C".replace("-", "–"), **face).width, abs=3e-3), value
-    line = P.Readout("speed ", P.Integer(3, mob_class=P.Text, letter_spacing=by), " km", letter_spacing=by)
-    assert line[0].width == pytest.approx(P.Text("speed", letter_spacing=by).width, abs=1e-6)
+
+
+# -- a line of words and numbers ---------------------------------------------------------------
+def em(part) -> float:
+    return part.node.style.font_size
+
+
+def gaps(line) -> list[float]:
+    """The room between each part and the next, in ems of its words."""
+    parts = list(line)
+    return [float(b.get_left()[0] - a.get_right()[0]) / em(parts[0]) for a, b in zip(parts, parts[1:])]
+
+
+@pytest.mark.parametrize("face", [dict(mob_class=P.Text), {}])
+def test_a_readout_is_set_apart_at_its_joins_and_in_its_numbers(face):
+    def line(by, **own):
+        return P.Readout("speed ", P.DecimalNumber(1234.5, font_size=48, **face, **own), " km, ", P.MathTex("x^2"), "of",
+                         P.Integer(7, font_size=48, **face), letter_spacing=by)
+
+    plain, wide = line(0), line(.1)
+    assert np.subtract(gaps(wide), gaps(plain)) == pytest.approx([.2, .2, .2, .1, .1], abs=2e-3), "twice at a space, once where parts touch"
+    assert (wide[0].width - plain[0].width) / em(wide[0]) == pytest.approx(.1 * 4, abs=2e-3)
+    assert (wide[1].width - plain[1].width) / em(wide[1]) == pytest.approx(.1 * (len(plain[1]) - 1), abs=2e-3)
+    assert wide[3].width == pytest.approx(plain[3].width, abs=1e-6), "an equation is no word"
+    if face:
+        assert wide[1].width == pytest.approx(P.Text("1,234.50", letter_spacing=.1).width, abs=2e-3)
+        assert line(.1, letter_spacing=.3)[1].width == pytest.approx(P.Text("1,234.50", letter_spacing=.3).width, abs=2e-3), "its own"
+        assert line(.1, letter_spacing=0)[1].width == pytest.approx(plain[1].width, abs=1e-6)
+    else:
+        assert line(.1, digit_buff_per_font_unit=.002)[1].width == pytest.approx(line(0, digit_buff_per_font_unit=.002)[1].width, abs=1e-6)
+
+
+@pytest.mark.parametrize("face", [dict(mob_class=P.Text), {}])
+def test_a_number_that_changes_is_set_apart_in_its_line(face):
+    v = P.ValueTracker(3.5)
+
+    def line(by, value):
+        return P.Readout("t =", P.DecimalNumber(value, num_decimal_places=1, value_range=(0, 200), unit=" s" if face else r"\\,s", **face), "now",
+                         letter_spacing=by, font_size=48)
+
+    plain, wide = line(0, v.value), line(.1, v.value)
+    for value, letters in ((3.5, 4), (12.0, 5), (140.5, 6)):
+        v.set_value(value)
+        ends = [[float(at_base(c, "a number")) for c in at[1]._follow.layout.box[:2]] for at in (plain, wide)]
+        more = (np.ptp(ends[1]) - np.ptp(ends[0])) / em(wide[1])
+        assert more == pytest.approx(.1 * (letters if face else letters - 1), abs=4e-3), value
+    s = P.Scene(fps=10)
+    s.add(wide)
+    s.play(v.animate.set_value(100))
+    s.to_wire()
+
+
+def test_a_number_keeps_what_its_author_did_to_it_when_a_line_sets_it_apart():
+    n = P.DecimalNumber(12.5, mob_class=P.Text)
+    n[0].set_color(P.RED)
+    n[1].shift(.1 * P.UP)
+    digits, high = list(n), float(n[1].get_bottom()[1] - n[0].get_bottom()[1])
+    line = P.Readout("a", n, letter_spacing=.2)
+    assert list(line[1]) == digits and n[0].get_color() == P.Color(P.RED)
+    assert float(n[1].get_bottom()[1] - n[0].get_bottom()[1]) == pytest.approx(high, abs=1e-6)
+    n.set_value(98.5)
+    assert n.width == pytest.approx(P.Text("98.50", letter_spacing=.2).width, abs=2e-3), "and what it shows next is set as it was"
+    with pytest.raises(ValueError, match="include_background_rectangle.*letter_spacing="):
+        P.Readout("a", P.DecimalNumber(1, include_background_rectangle=True), letter_spacing=.2)
+    with pytest.raises(ValueError, match="letter_spacing is what is added"):
+        P.Readout(P.Integer(1), letter_spacing="wide")
+
+
+@pytest.mark.parametrize("given", [dict(letter_spacing=.1), dict(letter_spacing=0), dict(weight=P.BOLD), dict(slant=P.ITALIC), {}])
+def test_a_word_about_a_number_leaves_it_in_the_themes_face(given):
+    was = P.set_theme(number_font="sans-serif")
+    try:
+        assert "Noto Sans" in P.DecimalNumber(1.5, **given).node.style.font_family
+        assert "Noto Serif" in P.DecimalNumber(1.5, mob_class=P.Text, **given).node.style.font_family
+        assert "Noto Serif" in P.DecimalNumber(1.5, font="serif", **given).node.style.font_family
+    finally:
+        P.set_theme(was)
+    assert not given or "Noto Serif" in P.DecimalNumber(1.5, **given).node.style.font_family
 
 
 # -- what it does not take ---------------------------------------------------------------------

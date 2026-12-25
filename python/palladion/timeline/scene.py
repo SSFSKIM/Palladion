@@ -68,6 +68,7 @@ _VIEW = "write camera=P.Camera(look_at=..., azimuth=...)"
 # Words an author may try for a scene, and what says the same here.
 _WORDS = {
     **dict.fromkeys(("background_color", "background_colour", "bg", "bg_color", "color"), "write background="),
+    **dict.fromkeys(("name", "title", "id"), "write key="),
     **dict.fromkeys(("frame_rate", "framerate", "frames_per_second", "rate"), "write fps="),
     **dict.fromkeys(("width", "height", "size", "resolution", "pixel_width", "pixel_height"), _SIZE),
     "frame_width": "the frame's height says how much is in view, before the scene: `P.set_theme(frame_height=10)`",
@@ -82,7 +83,7 @@ def _refuse_words(given: dict) -> None:
     """Refuses the keywords a `Scene` does not take, by what says the same."""
     for name in given.keys() - idioms.GONE:
         takes = [p for p in inspect.signature(Scene.__init__).parameters if p not in ("self", "gone")]
-        near = difflib.get_close_matches(name, takes, 1)
+        near = difflib.get_close_matches(name, takes, 1, .65)
         raise TypeError(f"Scene takes no {name}=: " + (
             _WORDS.get(name) or (f"write {near[0]}=" if near else f"it takes {', '.join(f'{p}=' for p in takes)}")))
     idioms.refuse_arguments("Scene", given)

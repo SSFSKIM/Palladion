@@ -17,6 +17,6 @@ and cut by fontTools 4.63.0, `python3 -I -m fontTools.subset FILE --no-hinting
 --name-IDs=0,1,2,3,4,5,6,13,14,16,17` with
 
   Outfit    --text="0123456789 abfijnoABV.,-−+%" --layout-features=kern,liga,tnum,ss01,rvrn
-  Amiri     --text="سلام عليكم 12" --layout-features='*'
+  Amiri     --text="سلام عليكم ـ 12" --layout-features='*'
   Tiro      --text="हिन्दी क्षत्रिय" --layout-features='*'
   Gowun     --text="별이 지는 밤, AVo" --layout-features=kern,liga,ccmp,ljmo,vjmo,tjmo

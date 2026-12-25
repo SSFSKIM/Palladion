@@ -900,15 +900,24 @@ class Runner:
                                    frames=frames[at:at + cells], first_cell=at + 1)
         return ok
 
-    def frame(self, package: Path, out: Path, preset: str, size: tuple[int, int], at: Fraction, *,
-              cache: bool = True) -> bool:
-        """The frame on screen `at` seconds into the built scene; the last one, saying so, past its end."""
+    def _lasts_nothing(self) -> str:
+        return f"{self.report['script']} plays and waits for nothing, so its scene lasts 0 s"
+
+    def _on_screen(self, at: Fraction) -> tuple[int, Fraction]:
+        """The frame on screen `at` seconds into the built scene and its time. It says so where the scene is over by then."""
         built = next(j for j in reversed(self.report["jobs"]) if j["job"] == "build")
         rate = Fraction(*built["rate"])
         index, end = _frame_at(at, built["frames"], rate), built["frames"] / rate
-        if at > end and not self.still and not os.environ.get(FILM_FRAME):  # then it is no time that the author gave
-            print(f"palladion: --at {float(at):g} is past the scene's end ({float(end):g} s): this is its last frame",
-                  file=sys.stderr)
+        if at > end and not os.environ.get(FILM_FRAME):  # then it is no time that the author gave
+            print("palladion: " + (f"{self._lasts_nothing()}: this is its one picture, whatever --at says; end it with `scene.wait(1)` "
+                                   "for a film" if self.still else
+                                   f"--at {float(at):g} is past the scene's end ({float(end):g} s): this is its last frame"), file=sys.stderr)
+        return index, index / rate
+
+    def frame(self, package: Path, out: Path, preset: str, size: tuple[int, int], at: Fraction, *,
+              cache: bool = True) -> bool:
+        """The frame on screen `at` seconds into the built scene; the last one, saying so, past its end."""
+        index, seconds = self._on_screen(at)
         b = flatbuffers.Builder(256)
         sid, pkg, o = b.CreateString(_schema_id()), b.CreateString(str(package)), b.CreateString(str(out))
         ph, by = b.CreateString(self.package_hash), b.CreateString(renderer_asked())
@@ -925,7 +934,7 @@ class Runner:
         b.Finish(J.FrameRequestEnd(b))
         ok = self._frame_of(bytes(b.Output()), at, index)
         if ok:  # said now: the run may go on to longer work
-            print(f"palladion: frame {index} ({float(index / rate):.6g} s): {out}", file=sys.stderr, flush=True)
+            print(f"palladion: frame {index} ({float(seconds):.6g} s): {out}", file=sys.stderr, flush=True)
         return ok
 
     def mixed_frame(self, mixed: Mixed, out: Path, preset: str, size: tuple[int, int], at: Fraction, *,
@@ -1779,12 +1788,12 @@ def run(scene, argv: list[str] | None = None, *, script: str | os.PathLike | Non
             to_wire = functools.partial(scene.to_wire, for_build=True) if scene is not core else scene.to_wire
             if measuring is not None and runner.client is not None:  # connected by the plays, maybe before it
                 runner._same_build(runner.client)
+            if getattr(scene, "is_still", False):  # a core scene has none
+                runner.still = runner.report["still"] = True
             if flags.at is not None and (runner.first is None or runner.first.failed()):  # else begun by the plays
                 runner.first_frame(scene, script_path, picture, flags.preset, size, flags.at, cache=cache)
             t0 = time.perf_counter()
             wire = to_wire()
-        if getattr(scene, "is_still", False):  # a core scene has none
-            runner.still = runner.report["still"] = True
         _tell_the_time(runner.report)
         runner.report["builder_seconds"] = round(time.perf_counter() - t0, 4)
         if _measured is not None:
@@ -1805,8 +1814,8 @@ def run(scene, argv: list[str] | None = None, *, script: str | os.PathLike | Non
                 if not drawn and not of_film:  # a film asks for its picture again, once it knows what it shows
                     status = EXIT_ERROR
             if runner.still and want_encode:
-                print(f"palladion: {runner.report['script']} plays and waits for nothing, so its scene lasts 0 s and there is no video "
-                      "to make: end it with `scene.wait(1)`, or ask for its picture with --at 0", file=sys.stderr)
+                print(f"palladion: {runner._lasts_nothing()} and there is no video to make: end it with `scene.wait(1)`, or ask for "
+                      "its picture with --at 0", file=sys.stderr)
                 want_encode, status = False, EXIT_ERROR
             runner.report["generated"] = _generated_keys(wire)
             if want_lint and not runner.lint(package, out / f"{stem}.lint.json", script_path.with_name(runner.report["script"]),
