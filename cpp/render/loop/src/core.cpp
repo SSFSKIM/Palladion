@@ -196,6 +196,7 @@ const char* name(Mutation m) {
     case Mutation::WindowOpensAtOnce: return "window-opens-at-once";
     case Mutation::WindowOpensAtSubmit: return "window-opens-at-submit";
     case Mutation::WindowOpensAtRetry: return "window-opens-at-retry";
+    case Mutation::BeginsPastEnough: return "begins-past-enough";
     case Mutation::StartOpensAtOnce: return "start-opens-at-once";
     case Mutation::StartOpensAtSubmit: return "start-opens-at-submit";
     case Mutation::StartWaitsItsTurn: return "start-waits-its-turn";
@@ -1579,6 +1580,7 @@ void Core::onDescribed(const Event& e) {
   Position& p = streams_[e.stream].positions[e.pos];
   p.describing = false;
   p.described = true;
+  p.shape = e.shape;
   roomChanged();
   posRecords_[positionKey(streams_[e.stream].job, streams_[e.stream].index, e.pos)].stages.push_back(
       StageNote{StageNote::Stage::Describe, 0, 0, true, {}});
@@ -1747,6 +1749,7 @@ void Core::onInstantiated(const Event& e) {
     std::uint64_t forecast = 0;
     for (const Unit& u : r.units) forecast += u.spec.bytes;
     streams_[a->stream].lastRound = forecast;
+    if (e.enough) streams_[a->stream].enough[pos.shape] = e.enough;
   }
   a->rounds.push_back(std::move(r));
   if (isRetry) {
@@ -5357,6 +5360,22 @@ bool Core::windowOpen(const Stream& st, std::uint32_t end) const {
   return false;
 }
 
+// More would wait their turn on the GPU with their memory held, and be thrown away when an author edits. Only those before
+// it count, so the head never waits, and one that begins again waits for nothing that waits for it. A start does not wait:
+// its verdict has to be there by its turn.
+bool Core::enoughBefore(std::uint32_t stream, std::uint32_t pos) const {
+  const Stream& st = streams_.at(stream);
+  const auto told = st.enough.find(st.positions[pos].shape);
+  const std::uint32_t enough = told == st.enough.end() ? config_.untold : told->second;
+  if (!enough || std::ranges::binary_search(st.starts, pos)) return false;
+  std::uint32_t unfinished = 0;
+  for (std::uint32_t p = st.head; p < pos && unfinished < enough; ++p) {
+    const Attempt* a = attempt(st.positions[p].current);
+    unfinished += !a || a->death != Death::None || a->phase < Phase::Final;
+  }
+  return unfinished >= enough;
+}
+
 // The nearest start alone counts: one behind another goes ahead beside it. One before the head is committed, so the head
 // never waits, and what waits has no attempt: it holds nothing that the start could need.
 bool Core::behindStart(const Stream& st, std::uint32_t pos) const {
@@ -5410,7 +5429,7 @@ void Core::startAttempts() {
       }
       return;
     }
-    if (behindStart(st, p)) return;
+    if (behindStart(st, p) || (config_.mutation != Mutation::BeginsPastEnough && enoughBefore(si, p))) return;
     Attempt a;
     a.id = ++nextAttempt_;
     a.job = jid;
@@ -5977,6 +5996,7 @@ void Core::digest(std::vector<std::uint64_t>& words, std::vector<std::size_t>& r
     h(std::uint64_t(st.positions.size()) << 1 | st.open);
     h(st.committing | st.draining << 1 | st.finishing << 2 | st.finished << 3);
     h(st.lastRound ^ 0x1a570000ull);
+    for (const auto& [shape, n] : st.enough) h(shape ^ std::uint64_t(n) << 32);
     h(st.drainReq);
     for (const Position& p : st.positions)
       h(std::uint64_t(p.current) << 8 | p.described | p.describing << 1 | p.committed << 2 | p.stopped << 3 |

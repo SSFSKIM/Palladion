@@ -92,6 +92,8 @@ struct PositionPlan {
   };
   std::optional<Hosting> hosting{};
   std::vector<RangeNeed> ranges;   // the resident ranges it needs, its set
+  std::uint64_t shape = 0;         // Event::shape
+  std::uint32_t enough = 0;        // Event::enough of its instance (0: not known)
   bool describedLate = false;      // its description ends at any point, not where it is asked for
   bool refuseBeforeRecordOnce = false;  // its first prepare is refused (short of its reservation)
   bool bindRefusedAfterGrowth = false;  // a growth granted in aggregate whose bind is refused (no arena of the kind)
@@ -254,6 +256,7 @@ struct Witness {
                 packRejections = 0, idleSettled = 0, failClosed = 0, countBeforeDelivery = 0, parkedPrepares = 0,
                 parkedSubmits = 0, retries = 0, commits = 0, failedJobs = 0, completedJobs = 0, readerWaits = 0,
                 waitsPastBound = 0, copiesPastBound = 0, editsBehindTwo = 0,  // Config::mastersAhead
+                heldByEnough = 0,  // positions described that waited, those before them enough (Event::enough)
                 transferCopies = 0, uncommittedCopies = 0, refusedCarriers = 0, revokedWhilePreparing = 0,
                 revokedAfterGrant = 0, cancelledButCommitted = 0, lateVerdicts = 0, doneOutstanding = 0,
                 donePendingNext = 0, trustedPastDone = 0, heldRefusals = 0, heldRecorded = 0,
@@ -631,6 +634,7 @@ class World {
   std::set<AttemptId> holdsDiscarded;
   std::set<JobId> editsLive;  // the edit jobs the core has been told of, until they are done
   bool quiet = false;         // the last of them is over and editQuietNs have not passed
+  std::set<AttemptId> attemptsBegun;  // that have asked for an instance
   std::map<std::uint32_t, std::uint32_t> begunTo;  // per stream: the last position described (what the core's own flags say)
   // Per start whose verdict has not come (stream, position): its attempt. And those with a clean round, which the core's own
   // flags say too, once it has heard.

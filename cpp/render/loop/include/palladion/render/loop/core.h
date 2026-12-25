@@ -298,6 +298,7 @@ enum class Mutation : std::uint8_t {
   WindowOpensAtOnce,         // a stream's later positions start beside its first                        -> window
   WindowOpensAtSubmit,       // ... once the first one's round is submitted                              -> window
   WindowOpensAtRetry,        // ... once its first retry is made, whatever that one has yet to learn      -> window
+  BeginsPastEnough,          // a frame begins though those before it keep the GPU busy                   -> window
   StartOpensAtOnce,          // what follows a start (StreamSpec::starts) is made beside it              -> start
   StartOpensAtSubmit,        // ... once the start's round is submitted                                  -> start
   StartWaitsItsTurn,         // a start is submitted after the frames before it                          -> start
@@ -500,7 +501,9 @@ struct JobSpec {
   JobId id = 0;
   Class cls = Class::Master;
   std::vector<StreamSpec> streams;  // each delivered in its own order, side by side
-  std::uint32_t window = 4;         // of each stream: how many positions from its head on may have an attempt at once
+  // Of each stream: how many positions from its head on are described, and may have an attempt at once, where those before
+  // them do not keep the GPU busy already (Event::enough).
+  std::uint32_t window = 4;
 };
 
 // Why a job failed, by name (S4's impossible requests, S7's stop).
@@ -623,6 +626,10 @@ struct Event {
   // SegmentDone: the readback hold of the unit's output was refused, not for good (gpu.h: ReadsInHook, AHolderEnds;
   // text: the position, the slot and the action). Released's value is the charge its attempt's kept holds leave.
   bool holdRefused = false;
+  // Described: what tells frames of one kind from others, so what the GPU takes for one says what it takes for the next.
+  std::uint64_t shape = 0;
+  // Instantiated: so many frames of its shape, unfinished, keep the GPU busy while the next is made (0: not known yet).
+  std::uint32_t enough = 0;
   bool fault = false;  // Instantiated: `text` is an error, and not something the job asks for (Engine::faulted)
   std::uint64_t value = 0, tag = 0, demand = 0, errors = 0;
   FrameId frame = 0;
@@ -899,6 +906,8 @@ struct Config {
   // hid, so a scene whose sizes nobody has learned loses one frame to them and not a window of them. On in the engine;
   // off in the model's worlds that need several positions to start together.
   bool firstAlone = false;
+  // How many frames are enough before one of a shape that has not been told of (Event::enough). 0: as many as there are.
+  std::uint32_t untold = 0;
   // A later frame asks for no memory that a frame still being made ahead of it is known to need (Core::neededAhead). Off
   // in the model's worlds that reach their case only without the rule: a later frame that holds such memory first. In the
   // engine it still does where an edit comes after it, or nothing has shown the size of the one ahead, or that one waits
@@ -1065,6 +1074,8 @@ class Core {
     Phase phase = Phase::Candidate;
   };
   Head head(std::uint32_t stream) const;
+  // Whether a position waits for those before it, enough of them unfinished to keep the GPU busy (Event::enough).
+  bool enoughBefore(std::uint32_t stream, std::uint32_t pos) const;
   using Counters = CoreCounters;
   // What the step recorded (the counters, each job's counts, the cover rule's bookkeeping): write-only here; the
   // record side reads it through TallyView (tally_view.h).
@@ -1195,6 +1206,7 @@ class Core {
   struct Position {
     AttemptId current = 0;
     bool described = false, describing = false, committed = false, stopped = false;
+    std::uint64_t shape = 0;  // Event::shape
     bool tried = false;  // an attempt of it was started: the next is cold
     bool shown = false;  // a round of it was clean, so what its frame needs is learned, whatever becomes of the attempt
     SetId set = 0;  // the ranges its frame needs; live (sets_) until the position is committed or stopped
@@ -1248,6 +1260,7 @@ class Core {
     // The forecast bytes of the last round instantiated on it (the loop's forecast of the frame its stream makes: the
     // cover rule's estimate of a winner position not yet instantiated).
     std::uint64_t lastRound = 0;
+    std::map<std::uint64_t, std::uint32_t> enough;  // by shape: Event::enough, as it was last told
   };
   struct Job {
     JobSpec spec;

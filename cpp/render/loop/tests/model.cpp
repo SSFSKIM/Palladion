@@ -180,7 +180,7 @@ void World::absorb(std::vector<Effect>& out) {
           d.stream = e.stream;
           d.pos = e.pos;
           d.job = e.job;
-          d.set = setOf(positionPlan(e.job, e.pos));
+          d.set = setOf(positionPlan(e.job, e.pos)), d.shape = positionPlan(e.job, e.pos).shape;
           post(d);
           break;
         }
@@ -1567,7 +1567,7 @@ void World::execPool(Core& core, const Effect& e) {
       d.stream = e.stream;
       d.pos = e.pos;
       d.job = e.job;
-      d.set = setOf(positionPlan(e.job, e.pos));
+      d.set = setOf(positionPlan(e.job, e.pos)), d.shape = positionPlan(e.job, e.pos).shape;
       post(d);
       break;
     }
@@ -1645,6 +1645,7 @@ void World::execPool(Core& core, const Effect& e) {
       if (e.lastAsk) ++witness_.lastAsks;
       else notLastAsks.insert(e.att);
       const PositionPlan& pp = positionPlan(e.job, e.pos);
+      if (e.kind == Effect::Kind::Instantiate) d.enough = pp.enough;
       Inst inst;
       ProductWalk state;
       state.epoch = e.req;
@@ -3127,6 +3128,12 @@ void World::apply(Core& core, const Action& a) {
           }
           begun = std::max(begun, x.pos);
         }
+      for (const Effect& x : out) {
+        if (x.kind != Effect::Kind::Instantiate || !attemptsBegun.insert(x.att).second || !violation.empty()) continue;
+        if (core.enoughBefore(x.stream, x.pos))
+          violation = "window: position " + std::to_string(x.pos) + " begins though those before it keep the GPU busy";
+      }
+      if (e.kind == Event::Kind::Described) witness_.heldByEnough += core.enoughBefore(e.stream, e.pos);
       if (violation.empty()) startStep(core, out);
       absorb(out);
       // A cancel counts as first only if it came before its job's stop; after it, the stop decides.

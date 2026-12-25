@@ -377,7 +377,6 @@ class Engine {
   Estimates::Key estimateKey(const std::shared_ptr<const graph::Plan>& plan, const graph::Instance& inst,
                              std::uint32_t unit);
   std::uint64_t planHash(const std::shared_ptr<const graph::Plan>& plan);  // under estM_
-  std::uint64_t estimateOf(const Estimates::Key& k);
   void poolLoop();
   void streamLoop(StreamRt* s);
   void dispatch(Effect e);
@@ -419,6 +418,9 @@ class Engine {
   // Whether as many such frames as the job needs at once fit the room its class can always count on. `gpuNs` is the time
   // of one, 0 while nothing has measured it.
   bool fitsItsFrames(std::uint64_t need, std::uint64_t gpuNs, JobId job) const;
+  // Event::enough, for a job whose frames take the GPU so long (0: not known). Under eM_.
+  static std::uint32_t enoughFrames(std::uint64_t gpuNs, const JobRt& job);
+  void worked(const Effect& e, std::uint64_t ns);  // a pool thread's time for one position
   void registerPlacement(Req req, gpu::RoomTicket ticket = {}, bool product = false);  // empty to recheck
   static bool reclaimFreed(const gpu::Reclaimed&);  // whether this step returned non-speculative memory
   // What is over and waits to be destroyed, outside every lock. Its memory is on its way back, so whoever finds no room
