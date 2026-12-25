@@ -11,6 +11,7 @@
 
 #include <chrono>
 #include <fstream>
+#include <future>
 #include <iostream>
 #include <map>
 
@@ -115,6 +116,9 @@ TEST(Package, Film) {
     void learn(const CapacityId& id, std::uint64_t demand) override { of.learn(id, demand); }
   } capacities;
   const Card card;
+  // The next frames are described ahead, by a few threads, as the frame loop has it.
+  constexpr std::size_t kAhead = 6;
+  std::map<U, std::future<std::shared_ptr<const loop::Described>>> ahead;
   std::map<ir::Hash, U> last_asked;
   std::size_t known = 0;
   const auto begun = Clock::now();
@@ -122,7 +126,11 @@ TEST(Package, Film) {
   for (U k = 0; k < all.size(); ++k) {
     const bool warm_up = k < warming;
     if (warm_up && k % range == 0 && std::chrono::duration<double>(Clock::now() - begun).count() >= warm) { k = U(warming) - 1; continue; }
-    const auto f = source.describe(0, k);
+    std::erase_if(ahead, [&](auto& of) { return of.first < k || of.first > k + kAhead; });
+    for (U next = k; next <= k + kAhead && next < all.size(); ++next)
+      if (!ahead.contains(next)) ahead[next] = std::async(std::launch::async, [&source, next] { return source.describe(0, next); });
+    const auto f = ahead.at(k).get();
+    ahead.erase(k);
     ASSERT_TRUE(f->refusal.empty()) << all[k] << ": " << f->refusal;
     InstanceContext ctx;
     ctx.graph = f->graph.get(), ctx.canonical = f->canonical.get(), ctx.plan = f->plan.get();
