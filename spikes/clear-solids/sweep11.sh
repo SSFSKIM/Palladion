@@ -1,0 +1,2 @@
+for n in "$@"; do echo "== $n"
+$CARD $CS stage/$n 1920x1080 out/$n time:6,warm=12,times=40 time:6,warm=0,times=40,form=-DINNER=1 time:6,warm=0,times=40,form=-DINNER=2 time:6,warm=0,times=40,faces=16,there=8,least_there=.05 time:6,warm=0,times=40,faces=12,there=8,least_there=.05 time:6,warm=0,times=40,faces=16,there=6,least_there=.08 2>&1 | grep ^.\"time | cut -c 10-; done

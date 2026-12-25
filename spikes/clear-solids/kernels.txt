@@ -11,5 +11,14 @@ lean csMissed
 lean csChain
 lean csChain -DDUTY=1
 lean csChain -DINNER=1
+lean csChain -DINNER=2
+lean csChain -DTWICE=1
+lean csChain -DPACKED=0
+lean csChain -DVIEW=0
+lean csChain -DGLOSS=0 -DTWICE=1
+lean csChain -DVIEW=0 -DTWICE=1
+lean csRecs
+lean csShare
+lean csBetween
 lean csJoin
 lean csChain -DGLOSS=0

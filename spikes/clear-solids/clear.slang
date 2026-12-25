@@ -6,11 +6,12 @@
 
 static const uint kMid = 63u;                 // the slot of the structure for the shutter's middle: moment 0 meets all, by mask:
 static const uint kSolid = 0x40u, kClear = 0x80u, kAll = 1u;
-Hit castMid(uint mask, float3 from, float3 way, float least, float most, bool eye = false) {
+static const uint kInner = 62u;               // the clear bodies and what stands in them, alone
+Hit castMid(uint mask, float3 from, float3 way, float least, float most, bool eye = false, uint slot = kMid) {
     RayDesc r;
     r.Origin = from, r.Direction = way, r.TMin = least, r.TMax = most;
     RayQuery<RAY_FLAG_FORCE_OPAQUE> q;
-    q.TraceRayInline(tlas[kMid], eye ? RAY_FLAG_CULL_BACK_FACING_TRIANGLES : RAY_FLAG_NONE, mask, r);
+    q.TraceRayInline(tlas[NonUniformResourceIndex(slot)], eye ? RAY_FLAG_CULL_BACK_FACING_TRIANGLES : RAY_FLAG_NONE, mask, r);
     q.Proceed();
     Hit h;
     h.body = ~0u, h.prim = 0u, h.bary = 0.0, h.t = most;
