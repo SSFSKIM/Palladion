@@ -1743,6 +1743,7 @@ bool RangeEvaluator::Impl::instant_property(std::uint32_t node, S::PropertyId id
     case S::PropertyId::LensShift:
     case S::PropertyId::EdgeSoftness:
     case S::PropertyId::Grain:
+    case S::PropertyId::Strength:
     case S::PropertyId::FillColor:
     case S::PropertyId::FillOpacity:
     case S::PropertyId::StrokeColor:
@@ -2070,6 +2071,7 @@ std::optional<Vec4i> RangeEvaluator::Impl::property(std::uint32_t node, S::Prope
     case S::PropertyId::LensShift:
     case S::PropertyId::EdgeSoftness:
     case S::PropertyId::Grain:
+    case S::PropertyId::Strength:
     case S::PropertyId::FillColor:
     case S::PropertyId::FillOpacity:
     case S::PropertyId::StrokeColor:
