@@ -25,11 +25,11 @@ import numpy as np
 from palladion import expr as X
 from palladion.core import tables as T
 from palladion.expr import Expr, Op
-from palladion.mobject.tracker import ValueTracker
 from palladion.mobject.values import fold, is_expr
 from palladion.rows import Rows
 
-from .ways import Way, _refuse, starts
+from .start import starts
+from .ways import Way, _refuse
 
 FINE = .01  # scene units from one sample of a way to the next
 _SAMPLES = 64, 4096  # of a way, at least and at most
@@ -41,11 +41,11 @@ def even(x: np.ndarray, y: np.ndarray, at: np.ndarray) -> np.ndarray:
     return np.column_stack([np.interp(at, x, c) for c in np.asarray(y, float).reshape(len(x), -1).T])
 
 
-def _unit(v: np.ndarray) -> np.ndarray:
+def _units(v: np.ndarray) -> np.ndarray:
     return v / np.maximum(np.linalg.norm(v, axis=-1, keepdims=True), 1e-300)
 
 
-class Spot:
+class Place:
     """A place of the line, as the functions that say something of a place are given it: `share`, 0 at the start and 1 at the
     end, `distance` in scene units from the start, and `place`, the point."""
 
@@ -69,6 +69,7 @@ class Track:
         there = p if not np.isfinite(base).all() else p @ base[:, :3].T + base[:, 3]
         s = np.r_[0.0, np.cumsum(np.linalg.norm(np.diff(there, axis=0), axis=1))]
         self.long = float(s[-1])
+        self.unit = self.long / max(float(np.linalg.norm(np.diff(p, axis=0), axis=1).sum()), 1e-300)  # scene units in one of its own
         if not self.long > 0:
             _refuse(f"{way.said} has no length to go along.")
         n = self.samples = samples or (int(np.clip(math.ceil(self.long / FINE), *_SAMPLES)) if way.formula is None else way.knots)
@@ -110,14 +111,14 @@ class Track:
             if self.way.closed:
                 return even(s, there, np.mod(x, long))
             q = even(s, there, np.clip(x, 0, long))
-            q += np.maximum(-x, 0)[:, None] * -_unit(there[1] - there[0]) + np.maximum(x - long, 0)[:, None] * _unit(there[-1] - there[-2])
+            q += np.maximum(-x, 0)[:, None] * -_units(there[1] - there[0]) + np.maximum(x - long, 0)[:, None] * _units(there[-1] - there[-2])
             return q
 
         d = on(far + reach) - on(far - reach)
         flat = np.linalg.norm(d, axis=1) < 1e-6 * reach
         if flat.any():  # it goes back on itself there: as it goes on
             d[flat] = (on(far + 1e-3 * long) - on(far))[flat]
-        return _unit(d)
+        return _units(d)
 
 
 def _made(way: Way) -> np.ndarray:
@@ -134,17 +135,17 @@ def _up(ahead: np.ndarray, closed: bool) -> np.ndarray:
     down; on one that does it turns about the line as little as it can, and comes back as it began where the line is closed."""
     z = np.array([0.0, 0.0, 1.0])
     if np.abs(ahead[:, 2]).max() < .985:
-        return _unit(z - ahead[:, 2:] * ahead)
+        return _units(z - ahead[:, 2:] * ahead)
     k = int(np.argmin(np.abs(ahead[0])))
     first = z if abs(ahead[0, 2]) < .9 else np.eye(3)[k]
     up = np.empty_like(ahead)
-    up[0] = _unit(first - ahead[0] @ first * ahead[0])
+    up[0] = _units(first - ahead[0] @ first * ahead[0])
     for i in range(1, len(ahead)):  # carried from each to the next by the turn between them
         a, b, u = ahead[i - 1], ahead[i], up[i - 1]
         c = 1 + a @ b
         v = np.cross(a, b)
         u = u + np.cross(v, u) + np.cross(v, np.cross(v, u)) / c if c > 1e-6 else u
-        up[i] = _unit(u - b @ u * b)
+        up[i] = _units(u - b @ u * b)
     if closed:
         a, u, w = ahead[-1], up[0], up[-1]
         twist = math.atan2(np.cross(w, u) @ a, w @ u) * np.linspace(0, 1, len(up))
@@ -200,6 +201,73 @@ def _dot(a, b):
     return total
 
 
+def stood(M, p, ahead, up) -> tuple:
+    """In the scene, by the transform `M`: a point of the line, the way it goes there, its left and its up (None on the plane)."""
+    dims = range(len(p))
+    at = [_dot([M[r][k] for k in dims], p) + M[r][3] for r in dims]
+    go = unit([_dot([M[r][k] for k in dims], ahead) for r in dims])
+    if up is None:
+        return at, go, [-1.0 * X.lift(go[1]), go[0]], None
+    left = unit(cross([_dot([M[r][k] for k in dims], up) for r in dims], go))
+    return at, go, left, cross(go, left)
+
+
+def unit(v):
+    long = X.maximum(X.sqrt(_dot(v, v)), 1e-12)
+    return [x / long for x in v]
+
+
+def cross(a, b) -> list:
+    return [_dot((a[1], a[2]), (b[2], -1.0 * X.lift(b[1]))), _dot((a[2], a[0]), (b[0], -1.0 * X.lift(b[2]))), _dot((a[0], a[1]), (b[1], -1.0 * X.lift(b[0])))]
+
+
+def quaternion(x, y, z) -> tuple:
+    """The turn that takes the axes to three directions at right angles, by the largest of its four numbers."""
+    a, b, c = x[0], y[1], z[2]
+    tries = ((1 + a + b + c, (y[2] - z[1], z[0] - x[2], x[1] - y[0], None)), (1 + a - b - c, (None, y[0] + x[1], z[0] + x[2], y[2] - z[1])),
+             (1 - a + b - c, (y[0] + x[1], None, z[1] + y[2], z[0] - x[2])), (1 - a - b + c, (z[0] + x[2], z[1] + y[2], None, x[1] - y[0])))
+    out = None
+    best = tries[0][0]
+    for t, _ in tries[1:]:
+        best = X.maximum(best, t)
+    for t, v in tries[::-1]:
+        half = X.sqrt(X.maximum(t, 1e-12))
+        q = [half / 2 if e is None else e / (2 * half) for e in v]
+        out = q if out is None else [X.where(t >= best, n, o) for n, o in zip(q, out, strict=True)]
+    return tuple(out)
+
+
+def square(v) -> Expr:
+    return X.lift(_dot(v, v))
+
+
+# -- along a line that a value shapes -------------------------------------------------------------------------------------------
+def along(most: int, pieces, goal, ends) -> tuple:
+    """Along `pieces` pieces, `ends(j)` the end of the j-th and how slow it goes there, to `goal` in that measure: the piece, the
+    share of it, and how far that is."""
+    def step(k, gone, long, i, share, far, *p):
+        q, slow = ends(k + 1)
+        piece = X.sqrt(square([b - a for a, b in zip(p, q, strict=True)]))
+        d = piece * slow
+        there = k < pieces - .5
+        here = X.logical_and(X.logical_and(goal >= gone, there), i < k + .5)
+        part = X.minimum(X.where(d > 0, (goal - gone) / X.where(d > 0, d, 1.0), 0.0), 1.0)
+        return (gone + X.where(there, d, 0.0), long + X.where(there, piece, 0.0), X.where(here, k, i), X.where(here, part, share),
+                X.where(here, long + part * piece, far), *q)
+
+    return X.loop(most, (0.0, 0.0, 0.0, 0.0, 0.0, *ends(X.const(0.0))[0]), step)[2:5]
+
+
+def length(pieces: int, ends) -> tuple:
+    """How long such a line is, in its measure and in its own units."""
+    def on(j, gone, long, *p):
+        q, slow = ends(j + 1)
+        piece = X.sqrt(square([b - a for a, b in zip(p, q, strict=True)]))
+        return gone + piece * slow, long + piece, *q
+
+    return X.loop(pieces, (0.0, 0.0, *ends(X.const(0.0))[0]), on)[:2]
+
+
 # -- a table's columns, said again ----------------------------------------------------------------------------------------------
 def put(rows: Rows, name: str, *, values=None, formula=None) -> None:
     """Gives a column of `rows` other values or another formula, which it may not have yet; what reads it reads that from then on."""
@@ -240,4 +308,4 @@ def under(exprs, memo: dict) -> tuple:
     return tuple(done[id(r)] for r in roots)
 
 
-__all__ = ["Spot", "Track", "ValueTracker", "grown", "put", "under", "world"]
+__all__ = ["Place", "Track", "along", "cross", "grown", "length", "put", "quaternion", "square", "stood", "under", "unit", "world"]

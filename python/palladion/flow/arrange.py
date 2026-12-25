@@ -84,6 +84,7 @@ def arrange(tracks: list, *, count, gap, at, evenly: bool, seed: int, size: floa
     whole = np.where(closed, length, length + margin * per)
     if back:  # what comes in at the end: a way's end lies that much later than its group's last
         phase = -(phase + length)
+        phase = phase - np.array([phase[group == g].min() for g in group])
         joined = joined[:, ::-1]
     if at is not None:
         return _as_said(at, tracks, group, phase, joined, whole, back)

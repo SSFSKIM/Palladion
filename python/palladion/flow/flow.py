@@ -20,6 +20,7 @@ from palladion.three_d.copies import Copies, Copy
 
 from . import course as C
 from .arrange import arrange
+from .start import starts
 from .ways import _refuse, ways
 
 _TAKEN = ("place", "which")
@@ -41,25 +42,25 @@ def flows_in(thing) -> bool:
 
 
 class One(Copy):
-    """One of what flows, to read: `cells[17].get_center()`, where it is at each moment, which a label or the camera follows."""
+    """One of what flows, to read: `cells[17]` is taken wherever a point is, the one where it is at each moment, which a label or
+    the camera follows (`label.always.next_to(cells[17])`: from its middle on). `cells[flow.value]` is the one that a value names."""
+
+    def _of(self, what: str) -> tuple:
+        flow = getattr(self._copies, "_real", self._copies)
+        return flow._course.seat(flow, flow.rows._row(self._number), what)
 
     def get_center(self) -> np.ndarray:
-        flow = getattr(self._copies, "_real", self._copies)
-        return point(flow._course.seat(flow, flow.rows._row(self._number)))
+        return point(self._of("in the scene"))
 
     @property
     def share(self) -> Expr:
         """How far along its way it is, 0 at the start and 1 at the end."""
-        return self._told().share
+        return self._of("share")[0]
 
     @property
     def distance(self) -> Expr:
         """The same in scene units."""
-        return self._told().distance
-
-    def _told(self) -> _Told:
-        course = self._copies._course
-        return _Told(course, course.rows._row(self._number))
+        return self._of("distance")[0]
 
 
 class Flow(Copies):
@@ -207,7 +208,7 @@ class Course:
         if is_expr(grow) or not grow >= 0:
             _refuse(f"grow={grow}: over how much of an open line they grow in and shrink out, scene units, 0 or more.")
         self.placed = arrange(self.tracks, **how, size=self.length, size_across=self.across, width=width is not None, solid=not self.flat,
-                              back=self.back, margin=max(1e-3, .05 * abs(self._first(base))))
+                              back=self.back, margin=max(1e-3, .05 * abs(self._first(base)) / float(self.tracks[0].slow[0])))
         self.by_row = by_row
         self._tables(grow)
 
@@ -239,7 +240,7 @@ class Course:
         """`fn` of a place, or of a row at a place, as an expression of the parameters that stand for them."""
         place = [X.param(_PLACE + k) for k in range(3)]
 
-        class At(C.Spot):
+        class At(C.Place):
             def __getattr__(at, name):  # noqa: N805
                 if name.startswith("_"):
                     raise AttributeError(name)
@@ -378,7 +379,7 @@ class Course:
         """The speed as the scene begins; one that only the engine knows counts as forwards."""
         if not is_expr(base):
             return float(base)
-        got = C.starts((base,))
+        got = starts((base,))
         return 1.0 if got is None or not np.isfinite(got[0]).all() else float(got[0])
 
     # -- the tables --------------------------------------------------------------------------------------------------------------
@@ -402,8 +403,8 @@ class Course:
         self.grows = bool(ends.any())
         phase = self.placed.phase
         roads = {"first": first, "pieces": np.array([k.samples for k in t]), "length": np.array([k.length for k in t]),
-                 "period": self.placed.period, "ins": ends[:, 0], "outs": ends[:, 1], "opens": phase - phase.min(), "gone": np.zeros(n), "closed": closed.astype(float),
-                 "total": np.zeros(n), "across": np.zeros((n, 4)), "along": np.zeros((n, 4)), "high": np.zeros((n, 4))}
+                 "period": self.placed.period, "ins": ends[:, 0], "outs": ends[:, 1], "opens": phase, "gone": np.zeros(n), "closed": closed.astype(float),
+                 "total": np.zeros(n), "long": np.array([k.long for k in t]), "own": np.ones(n), "across": np.zeros((n, 4)), "along": np.zeros((n, 4)), "high": np.zeros((n, 4))}
         self.track, self.roads = Rows(sum(many), **track), Rows(n, **roads)
         self.steps, self.eased = self.placed.group.tolist(), [1.0] * n
         self.gones, self.goings, self.totals = [], [], []
@@ -415,7 +416,7 @@ class Course:
         while len(self.totals) < len(self.tracks):
             self.totals.append(self._tracker("FlowLength"))
         for k, n in enumerate(self.totals):
-            n.value = (self._long(k), 0.0)
+            n.value = C.length(self.tracks[k].samples, self._ends(k, 2 if self.flat else 3))
 
     def _rows(self) -> None:
         p, own = self.placed, self.own
@@ -475,10 +476,13 @@ class Course:
         return far, came, w.first + k, x - k
 
     def _share(self, c):
+        """Of the line as it is now, of which a value may make one part longer and not another."""
+        if any(t.way.formula is not None for t in self.tracks):
+            return getattr(c, "found")[2] / X.maximum(self._way(c).own, 1e-300)
         return self._on("share", c)
 
     def _distance(self, c):
-        return self._on("distance", c)
+        return getattr(c, "share") * self._way(c).long
 
     def _on(self, name: str, c):
         """A column of the samples where the thing is."""
@@ -492,10 +496,10 @@ class Course:
 
     def _ahead(self, c) -> list:
         """Where a line that changes its shape goes: from a thing's own end to its other, both on the line."""
-        w, (i, f) = self._way(c), getattr(c, "found")
+        w, (i, f, _) = self._way(c), getattr(c, "found")
         a, b = self.track[i].place, self.track[i + 1].place
         dims = range(2 if self.flat else 3)
-        piece = X.maximum(X.sqrt(_square([b[k] - a[k] for k in dims])), 1e-9)
+        piece = X.maximum(X.sqrt(C.square([b[k] - a[k] for k in dims])), 1e-9)
         by = X.clip(max(self.length / 2, 1e-3) / piece, .01, w.pieces / 4)
         x = i - w.first + f
 
@@ -513,15 +517,7 @@ class Course:
         M = [w.across, w.along] if self.flat else [w.across, w.along, w.high]
         p, d = self._on("place", c), self._on("ahead", c)
         dims = range(2 if self.flat else 3)
-        at = [C._dot([M[r][k] for k in dims], [p[k] for k in dims]) + M[r][3] for r in dims]
-        go = [C._dot([M[r][k] for k in dims], [d[k] for k in dims]) for r in dims]
-        go = _unit(go)
-        if self.flat:
-            return at, go, [-go[1], go[0]], None
-        u = self._on("up", c)
-        up = [C._dot([M[r][k] for k in dims], [u[k] for k in dims]) for r in dims]
-        left = _unit(_cross(up, go))
-        return at, go, left, _cross(go, left)
+        return C.stood(M, [p[k] for k in dims], [d[k] for k in dims], None if self.flat else [self._on("up", c)[k] for k in dims])
 
     def _in_scene(self, c) -> tuple:
         at, _, left, up = self._basis(c)
@@ -539,35 +535,27 @@ class Course:
         return (*out, 0.0)[:3]
 
     def _found(self, c) -> tuple:
-        """Where the thing is among the samples, found by going along them: of a line whose shape or width changes."""
+        """Where the thing is among the samples, found by going along them: of a line whose shape or width changes. The sample
+        before it, its share of the way to the next, and how far from the start that is, by the line as it is now."""
         w, at = self._way(c), getattr(c, "gone so far")[2]
-        most = max(t.samples for t in self.tracks)
-        first = [self.track[w.first].place[k] for k in range(2 if self.flat else 3)]
-        goal = at / w.length * w.total
-
-        def on(k, far, i, share, *p):
-            q = self.track[w.first + k + 1]
-            q_ = [q.place[d] for d in range(len(p))]
-            d = X.sqrt(_square([b - a for a, b in zip(p, q_, strict=True)])) * q.slow
-            here = X.logical_and(X.logical_and(goal >= far, k < w.pieces - .5), i < k + .5)
-            part = X.where(d > 0, (goal - far) / X.where(d > 0, d, 1.0), 0.0)
-            return far + X.where(k < w.pieces - .5, d, 0.0), X.where(here, k, i), X.where(here, X.minimum(part, 1.0), share), *q_
-
-        _, i, share, *_ = X.loop(most, (0.0, 0.0, 0.0, *first), on)
-        return w.first + i, share
-
-    def _long(self, k: int) -> Expr:
-        """How long the way `k` is in its measure at each moment, by the pieces along which things find their place."""
-        t = self.tracks[k]
-        at = self._sample(k)
         dims = 2 if self.flat else 3
+        if isinstance(c, _Told):  # one thing outside the table, where a loop reads no table: by the way's own points
+            each = [C.along(t.samples, t.samples, at / t.length * self.totals[k].read("value"), self._ends(k, dims)) for k, t in enumerate(self.tracks)]
+            i, share, far = (_among(getattr(c, "its way"), [e[j] for e in each]) for j in range(3))
+            return w.first + i, share, far
+        samples = self.track
 
-        def on(j, far, *p):
-            u = (j + 1) / t.samples
-            q = at(u)
-            return far + X.sqrt(_square([b - a for a, b in zip(p, q[:dims], strict=True)])) * self._slow(k, u), *q[:dims]
+        def ends(j):
+            q = samples[w.first + j]
+            return [q.place[d] for d in range(dims)], q.slow
 
-        return X.loop(t.samples, (0.0, *at(X.const(0.0))[:dims]), on)[0]
+        i, share, far = C.along(max(t.samples for t in self.tracks), w.pieces, at / w.length * w.total, ends)
+        return w.first + i, share, far
+
+    def _ends(self, k: int, dims: int):
+        """Of a way's samples by number, where each is and how slow it goes there, without a table."""
+        points, n = self._sample(k), self.tracks[k].samples
+        return lambda j: (points(j / n)[:dims], self._slow(k, j / n))
 
     def _sample(self, k: int):
         """The way's own points, of a share of its samples."""
@@ -614,15 +602,15 @@ class Course:
         if self.flat:
             if self.turn == "upright":
                 go, sign = (X.const(1.0), X.const(0.0)), 1.0
-            x, y = _unit([sign * C._dot(row, go) for row in f.back])
+            x, y = C.unit([sign * C._dot(row, go) for row in f.back])
             return 0.0, 0.0, X.where(y < 0, -1.0, 1.0) * X.sqrt(X.maximum(0.0, (1 - x) / 2)), X.sqrt(X.maximum(0.0, (1 + x) / 2))
         if self.turn == "upright":
-            go = _unit([go[0], go[1], X.const(0.0)])
+            go = C.unit([go[0], go[1], X.const(0.0)])
             up = [X.const(0.0), X.const(0.0), X.const(1.0)]
         go = [sign * v for v in go]
-        go, up = (_unit([C._dot(row, v) for row in f.back]) for v in (go, up))
-        left = _unit(_cross(up, go))
-        return _quaternion(go, left, _cross(go, left))
+        go, up = (C.unit([C._dot(row, v) for row in f.back]) for v in (go, up))
+        left = C.unit(C.cross(up, go))
+        return C.quaternion(go, left, C.cross(go, left))
 
     def _size(self, c):
         own = getattr(c, "own size") if "own size" in self.rows_said(c) else 1.0
@@ -681,8 +669,10 @@ class Course:
             C.put(self.roads, name, formula=[_among(row, [M[r][c] for M in worlds]) for c in range(4)])
         groups = self.groups(worlds)
         C.put(self.roads, "gone", formula=[_among(row, [groups[g][0].read("value") for g in self.group])])
+        C.put(self.roads, "long", formula=[_among(row, [fold(k.long * n) for k, n in zip(t, self.longer, strict=True)])])
         if not self.searched:
             return
+        C.put(self.roads, "own", formula=[_among(row, [n.read("value", 1) for n in self.totals])])
         C.put(self.roads, "total", formula=[_among(row, [n.read("value") for n in self.totals])])
         first, table = self.first, self.track.table
         road = _where(row, first)
@@ -705,13 +695,15 @@ class Course:
         from one another share one, so that they stay in step, and so do those that change alike."""
         if worlds is None:
             return self.gones
-        longer, self.group, self.gones = {}, [], []
+        longer, self.group, self.gones, self.longer = {}, [], [], []  # `longer`: how many times as long each way is now
         joined = {}
         for k, (t, M) in enumerate(zip(self.tracks, worlds, strict=True)):
-            by = fold(C.grown(t, M))
-            if self.searched and (t.way.formula is not None or self.wide):
-                was = _numbers_of(self.totals[k].base("value")[0], [], None)
-                by = fold(by * self.totals[k].read("value") / (t.length if was is None or not float(was) > 0 else float(was)))
+            by = grown = fold(C.grown(t, M))
+            if self.searched:
+                measure, own = (self.totals[k].read("value", j) for j in range(2))
+                by = fold(grown * measure * (t.unit / t.length))
+                grown = grown if t.way.formula is None else fold(grown * own * (t.unit / t.long))
+            self.longer.append(grown)
             at = self.steps[k]
             g = joined.get(at)
             if g is None:
@@ -786,7 +778,13 @@ class Course:
         if any(w.node is not None and id(w.node) in memo for w in self.ways):
             new.ways = ways(new.along)
         new.values = tuple(memo.get(id(n), n) for n in self.values)
-        new.seats = {row: [memo.get(id(n), n) for n in nodes] for row, nodes in self.seats.items()}
+        new.seats = {}
+        for (_, what), (row, width, nodes) in self.seats.items():
+            row = C.under((row,), both)[0] if is_expr(row) else row
+            nodes = [memo.get(id(n), n) for n in nodes]
+            new.seats[id(row) if is_expr(row) else row, what] = row, width, nodes
+            for n in nodes:
+                n.flows = new
         new.formulas = {n: getattr(new, fn.__name__) if getattr(fn, "__self__", None) is self else fn for n, fn in self.formulas.items()}
         node.course, node.table = new, new.rows.table
         for v in list(memo.values()):
@@ -800,24 +798,36 @@ class Course:
                     n._props[pid] = C.under(v, {id(self.rows.table): new.rows.table})
             stack.extend(n.children)
 
-    def seat(self, flow, row) -> tuple:
-        """Where the thing of a row is, as values of its own that anything of the scene may follow: said again when the package
-        is written, by the path as it is then."""
-        if is_expr(row):
-            return self._in_scene(_Told(self, row))
-        if row not in self.seats:
-            kept = [ValueTracker(0.0), ValueTracker(0.0)]
-            self.seats[row] = [t.node for t in kept]
+    def seat(self, flow, row, what: str) -> tuple:
+        """What a row's thing has of `what`, one of `formulas`, as values of its own that anything of the scene may follow: said
+        again when the package is written, by the path as it is then. `row`: its number, or an expression."""
+        at = (id(row) if is_expr(row) else row, what)
+        if at not in self.seats:
+            v = self._told(row, what)
+            kept = [ValueTracker(0.0) for _ in v[::2]]
+            self.seats[at] = row, len(v), [t.node for t in kept]
+            for t in kept:
+                t.node.flows = self
             flow.trackers = (*flow.trackers, *kept)
-            self.reseat(row)
-        a, b = self.seats[row]
-        return a.read("value", 0), a.read("value", 1), b.read("value", 0)
+            self.reseat(at)
+        _, width, nodes = self.seats[at]
+        return tuple(nodes[k // 2].read("value", k % 2) for k in range(width))
 
-    def reseat(self, *rows) -> None:
-        for row in rows or self.seats:
-            x, y, z = self._in_scene(_Told(self, row))
-            a, b = self.seats[row]
-            a.value, b.value = (x, y), (z, 0.0)
+    def goes_with(self, moved: set) -> bool:
+        """Whether an edit of the objects of these ids moves the line, all of it."""
+        return all(w.of is not None and id(w.of) in moved for w in self.ways)
+
+    def _told(self, row, what: str) -> tuple:
+        c, fn = _Told(self, row), self.formulas.get(what)
+        v = getattr(c, what) if fn is None else fn(c)
+        return tuple(X.where(x, 1.0, 0.0) if X.lift(x).type == X.Type.Bool else x for x in (v if isinstance(v, (tuple, list)) else (v,)))
+
+    def reseat(self, *which) -> None:
+        for at in which or self.seats:
+            row, _, nodes = self.seats[at]
+            v = (*self._told(row, at[1]), 0.0)
+            for k, n in enumerate(nodes):
+                n.value = v[2 * k:2 * k + 2]
 
     @staticmethod
     def _again(node):
@@ -873,7 +883,7 @@ def _numbers_of(e: Expr, params: list, seed: int | None):
             return X.const(kept.setdefault((int(x.op), x.index, None if x.owner is None else x.owner), float(rng.uniform(.5, 2))))
 
         e = X.replace_leaves((e,), leaf)[0]
-    got = C.starts((e,), params)
+    got = starts((e,), params)
     return None if got is None else got[0]
 
 
@@ -890,35 +900,6 @@ def _extent(m) -> tuple[float, float]:
         return max(1e-6, float(m.width)), max(1e-6, float(m.height))
     except (TypeError, ValueError, NotImplementedError):
         return .2, .2
-
-
-def _unit(v):
-    long = X.maximum(X.sqrt(C._dot(v, v)), 1e-12)
-    return [x / long for x in v]
-
-
-def _cross(a, b) -> list:
-    return [C._dot((a[1], a[2]), (b[2], -1.0 * X.lift(b[1]))), C._dot((a[2], a[0]), (b[0], -1.0 * X.lift(b[2]))), C._dot((a[0], a[1]), (b[1], -1.0 * X.lift(b[0])))]
-
-
-def _quaternion(x, y, z) -> tuple:
-    """The turn that takes the axes to three directions at right angles, by the largest of its four numbers."""
-    a, b, c = x[0], y[1], z[2]
-    tries = ((1 + a + b + c, (y[2] - z[1], z[0] - x[2], x[1] - y[0], None)), (1 + a - b - c, (None, y[0] + x[1], z[0] + x[2], y[2] - z[1])),
-             (1 - a + b - c, (y[0] + x[1], None, z[1] + y[2], z[0] - x[2])), (1 - a - b + c, (z[0] + x[2], z[1] + y[2], None, x[1] - y[0])))
-    out = None
-    best = tries[0][0]
-    for t, _ in tries[1:]:
-        best = X.maximum(best, t)
-    for t, v in tries[::-1]:
-        half = X.sqrt(X.maximum(t, 1e-12))
-        q = [half / 2 if e is None else e / (2 * half) for e in v]
-        out = q if out is None else [X.where(t >= best, n, o) for n, o in zip(q, out, strict=True)]
-    return tuple(out)
-
-
-def _square(v) -> Expr:
-    return X.lift(C._dot(v, v))
 
 
 def _among(k, values: list) -> Expr:

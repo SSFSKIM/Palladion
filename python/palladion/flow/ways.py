@@ -15,9 +15,10 @@ import numpy as np
 
 from palladion import expr as X
 from palladion.expr import Expr
-from palladion.mobject.frame import linear_of
 from palladion.mobject.handle import Mobject
 from palladion.mobject.values import fold, is_expr
+
+from .start import stands, starts
 
 CLOSE = 2e-5  # scene units: how near `points` lie to the curve they stand for
 _LOOKS = 4096  # places at which a formula that stands still is read
@@ -60,7 +61,7 @@ def ways(along) -> list[Way]:
     if not found:
         _refuse(f"{along!r} has no line to go along.")
     for w in found:
-        w.base = _stands(w.node)
+        w.base = stands(w.node)
     return found
 
 
@@ -110,43 +111,6 @@ def _of_object(h: Mobject) -> list[Way]:
     if not found and not h.submobjects:
         _refuse(f"{said} draws no line to go along.", "Give a line, a shape, a plotted function, a Curve3D, or points.")
     return found
-
-
-def _stands(node) -> np.ndarray:
-    """Where `node` stands as the scene is made: its world transform by the numbers it starts from, 3 by 4."""
-    A = np.eye(3, 4)
-    while node is not None:
-        L = np.column_stack((linear_of(node), np.array(node.base("translation"), dtype=object)))
-        L = np.array([[_number(v) for v in row] for row in L])
-        A = np.column_stack((L[:, :3] @ A[:, :3], L[:, :3] @ A[:, 3] + L[:, 3]))
-        node = node.parent
-    return A
-
-
-def _number(v) -> float:
-    v = fold(v)
-    if not is_expr(v):
-        return float(v)
-    got = starts((v,))
-    if got is None:  # only the engine knows where it stands: what is counted from it here is a first measure alone
-        return math.nan
-    return float(got[0])
-
-
-def starts(exprs, params=()) -> list | None:
-    """Expressions as the scene starts, their parameters arrays of numbers; None where that is not known."""
-    from palladion.layout.ink import _Over
-
-    class Start(_Over):
-        def value(self, e, frame):
-            return 0.0 if e.op == X.Op.Time else super().value(e, frame)
-
-    over = Start(params, {})
-    try:
-        with np.errstate(all="ignore"):
-            return [np.asarray(over.value(X.lift(e), None), float) for e in exprs]
-    except Exception:  # noqa: BLE001 -- it reads where another object is, which the engine alone knows
-        return None
 
 
 # -- the kinds of curve ------------------------------------------------------------------------------------------------------

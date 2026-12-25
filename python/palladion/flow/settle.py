@@ -18,6 +18,7 @@ from palladion.core.timing import FLICKS_PER_SECOND
 from palladion.expr import Expr, Op
 from palladion.mobject.values import fold, is_expr
 
+from .start import Begins, stands
 from .ways import _refuse
 
 _AWAY = 1e30  # the rate of a flow that is not on the scene
@@ -45,7 +46,6 @@ def _settle(compiler, node, course) -> None:
             _refuse_bent(compiler, w)
     course.frame.of(node if not _stands_still(node) or not _as_made(node) else None)
     course.lay(_stands_still)
-    course.reseat()
     pace, leaving = course.values
     core, u, line = compiler.core, Updater(), compiler.core.timeline
     shut = _shuts(compiler, leaving) if line is not None else []
@@ -79,6 +79,8 @@ def _settle(compiler, node, course) -> None:
         return got
 
     course.shut([(mark(a), None if b is None else mark(b)) for a, b in shut])
+    course.reseat()
+    course.rows.table.begins = Begins(course.rows.table)
 
 
 def _between(was, now, full: bool):
@@ -133,9 +135,7 @@ def _laid_out(node) -> bool:
 
 
 def _as_made(node) -> bool:
-    from .ways import _stands
-
-    return bool(np.array_equal(_stands(node), np.eye(3, 4)))
+    return bool(np.array_equal(stands(node), np.eye(3, 4)))
 
 
 def _moves(e) -> bool:
@@ -156,14 +156,12 @@ def _moves(e) -> bool:
 
 def _now(e):
     """The number that a value which never changes has."""
-    from .ways import _stands
-
     def leaf(x):
         if x.op != Op.Read:
             return None
         r = x.owner
         if r.channel == "world":
-            M = np.vstack((_stands(r.node), (0, 0, 0, 1)))
+            M = np.vstack((stands(r.node), (0, 0, 0, 1)))
             return X.const(float(M[r.component % 4, r.component // 4]))
         name = r.node.property_names()[r.property]
         v = r.node.base(name)

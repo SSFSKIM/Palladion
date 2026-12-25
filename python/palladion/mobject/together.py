@@ -73,7 +73,12 @@ class Followers:
             props += [] if turns else ["scale"]
             props += [] if along is not None else ["angle"]
         moves = {id(m.node): (m.node, dict.fromkeys(props, _AWAY)) for m in (*carriers, *moved)}
+        here, places = {id(m) for m in (*carriers, *moved)}, {}
+        for m in carriers:  # one of what flows along a line goes with the line, whose points this moves
+            places |= {id(r.node): r.node for r in _read(m) if (course := r.node.__dict__.get("flows")) is not None and course.goes_with(here)}
         tries = [_Moved(moves, lambda node, name: node.current(name), lambda r: [r.node], (), seed) for seed in range(2)]
+        for t in tries:
+            t.props |= {(at, "value"): tuple(np.array([t.some((at, when, k)) for k in range(2)]) for when in range(2)) for at in places}
         for m in carriers:
             if _reads_another(m):
                 goes = {p: _goes_along(m.node, p, tries) for p in props}
@@ -121,15 +126,18 @@ def _exprs(node) -> list:
     return out
 
 
-def _reads_another(m) -> bool:
-    from palladion.core.nodes import Tracker
+def _read(m):
+    """What the place of `m` reads."""
     from palladion.timeline.presence import _read_targets
 
-    if m.node.is_unplaced():
-        return False
-    exprs = _exprs(m.node)
-    return bool(exprs) and any(r.node is not m.node and not (isinstance(r.node, Tracker) and not is_expr(r.node.current("value")))
-                               for r in _read_targets(exprs))
+    exprs = [] if m.node.is_unplaced() else _exprs(m.node)
+    return _read_targets(exprs) if exprs else ()
+
+
+def _reads_another(m) -> bool:
+    from palladion.core.nodes import Tracker
+
+    return any(r.node is not m.node and not (isinstance(r.node, Tracker) and not any(map(is_expr, r.node.current("value")))) for r in _read(m))
 
 
 def _goes_along(node, prop, tries) -> np.ndarray:

@@ -32,8 +32,9 @@ class _One(Owner):
 
 
 class Copy:
-    """One of the copies, to read: where it stands, `field[17].get_center()`. Words stay beside it by
-    `scene.camera.label(words, at=field[17])`, and the camera follows it by `look_at=field[17]`."""
+    """One of the copies, to read: where it stands, `field[17].get_center()`. It is taken wherever a point is,
+    `mark.always.move_to(field[17])`. Words stay beside it by `scene.camera.label(words, at=field[17])`, and the camera follows it by
+    `look_at=field[17]`."""
 
     def __init__(self, copies: Copies, number):
         self._copies, self._number = copies, number
@@ -45,6 +46,12 @@ class Copy:
         at = np.array([list(row.place) if "place" in copies.rows.columns() else [0.0] * 3], dtype=object)
         (a, off), = to_scene(copies, copies._member_groups(None, [(at, (None, None, None))]))
         return point([a[0][k] if off[k] is None else add(a[0][k], off[k]) for k in range(3)])
+
+    def __iter__(self):  # taken where a point is: `label.next_to(field[17])`
+        return iter(self.get_center())
+
+    def _stands_for(self) -> np.ndarray:
+        return self.get_center()
 
     def __getattr__(self, name: str):
         if name.startswith("_") or not hasattr(Mobject, name) and not hasattr(Copies, name):
