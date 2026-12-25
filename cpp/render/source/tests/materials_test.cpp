@@ -6,6 +6,7 @@
 #include <chrono>
 #include <cmath>
 #include <cstdlib>
+#include <filesystem>
 #include <fstream>
 #include <functional>
 #include <numbers>
@@ -264,7 +265,16 @@ std::shared_ptr<const scene::OpenedScene> built(const Ask& ask) {
   if (ask.more) ask.more(s, hills, card);
   ir::Diagnostics d;
   std::shared_ptr<const scene::OpenedScene> out;
-  if (auto package = daemon::jobs::build_package(s.wire(), d)) out = scene::OpenedScene::open(std::move(package->file), d);
+  daemon::jobs::BuildOptions options;
+  if (ask.blobs) {  // the build looks for them in a store
+    options.blob_root = std::filesystem::path(::testing::TempDir()) / "palladion_materials_blobs";
+    for (const auto& [name, bytes] : ask.blobs->all) {
+      const auto folder = options.blob_root / "sha256" / name.hex().substr(0, 2);
+      std::filesystem::create_directories(folder);
+      std::ofstream(folder / name.hex(), std::ios::binary).write(reinterpret_cast<const char*>(bytes.data()), std::streamsize(bytes.size()));
+    }
+  }
+  if (auto package = daemon::jobs::build_package(s.wire(), d, options)) out = scene::OpenedScene::open(std::move(package->file), d);
   EXPECT_TRUE(out) << eval::test::messages(d);
   return out;
 }
