@@ -2,15 +2,15 @@
 // that whole pictures of 1,080 lines and more are split over two engines. CUDA and NVENC are loaded at run time through FFmpeg's nv-codec-headers. On Linux
 // NVENC runs in synchronous mode: a picture is submitted on one thread, and its bitstream collected with a blocking lock
 // on another, in the order they were submitted.
+#include "cell_rule.h"
 #include "loop_parts.h"
 #include "palladion/gpu/export.h"
+#include "palladion/media/hevc_cells.h"
 #include "palladion/media/hevc_messages.h"
 #include "palladion/media/hevc_repeats.h"
-#include "palladion/media/hevc_strips.h"
 #include "palladion/media/loop_encoder.h"
 #include "palladion/render/loop/outputs.h"
 #include "quantizer.h"
-#include "strip_rule.h"
 
 #include <ffnvcodec/dynlink_loader.h>
 
@@ -22,7 +22,9 @@
 #include <condition_variable>
 #include <cstring>
 #include <deque>
+#include <functional>
 #include <mutex>
+#include <numeric>
 #include <optional>
 #include <span>
 #include <thread>
@@ -118,7 +120,7 @@ struct Current {
 constexpr uint32_t kSplitFrom = 2112;
 // From this height on it is told to (one engine: it doesn't). Two sessions of whole pictures would keep two engines busy
 // without it, and code each picture with 11% less work. But the driver lets the sessions take turns, a picture each, so a
-// video half in strips beside one in whole pictures of one engine got no more pictures coded than that one, and left the
+// video half in cells beside one in whole pictures of one engine got no more pictures coded than that one, and left the
 // other engine idle (docs/doperpowers/plans/2026-12-22-c12-n4-strips.md, "At 1080p").
 constexpr uint32_t kTellSplitFrom = 1080;
 bool toldToSplit(uint32_t height) { return height >= kTellSplitFrom && height < kSplitFrom; }
@@ -193,9 +195,14 @@ struct Slot {
     // CUDA's view of the surface, made ahead of its first picture. Under importM_ until Done.
     enum class Import { None, Running, Done } import = Import::None;
     std::string importFailure;
-    // Its place in each of the encoder's sessions, from its first picture there on.
+    // With each of the encoder's sessions:
     struct Place {
-        NV_ENC_REGISTERED_PTR registered = nullptr;
+        // It from a corner on, for each cell the session has coded of it; the newest last. The size does not matter.
+        struct Registered {
+            uint32_t left, top;
+            NV_ENC_REGISTERED_PTR resource;
+        };
+        std::vector<Registered> corners;
         // While a picture of it is with the session:
         NV_ENC_OUTPUT_PTR bitstream = nullptr;
         NV_ENC_INPUT_PTR mapped = nullptr;
@@ -206,10 +213,13 @@ struct Slot {
     bool lost = false;
 };
 
-// An encoder session: the whole picture's, or that of a strip of its rows.
+// How many corners of a surface stay registered with a session. A new one costs 0.03 ms, and one taken back 0.07.
+constexpr size_t kCorners = 16;
+
+// An encoder session: the whole picture's, or one for a cell, which can be another at each key frame.
 struct Session {
-    uint32_t top = 0, rows = 0;
-    bool strip = false;
+    HevcCell at;  // what it codes; as opened, the largest it can
+    bool cell = false;
     void* enc = nullptr;
     NV_ENC_PRESET_CONFIG config{};
     NV_ENC_INITIALIZE_PARAMS init{};  // names config, so a Session stays where it is
@@ -219,36 +229,36 @@ struct Session {
     std::vector<NV_ENC_OUTPUT_PTR> free;     // of them, those no picture has; under the encoder's buffersM_
 };
 
-// How many strips a picture this high has, and under how many tenths of whole pictures' cost they are chosen
-// (docs/doperpowers/plans/2026-12-22-c12-n4-strips.md, "At 1080p"). None below 1080p, where what a strip costs whatever its
-// size is most of a picture's.
-struct StripCut {
-    uint32_t count, under;
+// How many cells a picture has at most, and under how many tenths of whole pictures' cost they are chosen
+// (docs/doperpowers/plans/2026-12-25-c12-n4-cells.md). None below 1080p, where what a cell costs whatever its size is most
+// of a picture's.
+struct CellLimits {
+    uint32_t most, under;
 };
-constexpr StripCut stripCut(uint32_t height) {
-    return height >= kSplitFrom ? StripCut{8, 7} : height >= 1080 ? StripCut{8, 8} : StripCut{0, 0};
+CellLimits cellLimits(const LoopEncoderOptions& o) {
+    const VideoFormat& f = o.format;
+    if (!o.cells || f.height < 1080 || f.width > CellFit::kWidest) return {0, 0};
+    return {12, f.height >= kSplitFrom ? 7u : 8u};
 }
-
-// Their heights from the top down: whole rows of 32, the taller ones first and the last one to the picture's end.
-constexpr uint32_t kStripBlock = 32;
-std::vector<uint32_t> stripRows(const LoopEncoderOptions& o) {
-    std::vector<uint32_t> rows;
-    const uint32_t n = stripCut(o.format.height).count;
-    if (!o.strips || !n) return rows;
-    const uint32_t blocks = (o.format.height + kStripBlock - 1) / kStripBlock;
-    for (uint32_t i = 0; i < n; ++i) rows.push_back((blocks / n + (i < blocks % n)) * kStripBlock);
-    rows.back() -= blocks * kStripBlock - o.format.height;
-    return rows;
+// The height of the largest cell that the i-th tallest of a picture can be, from 1: both sides of a cut are as high as the
+// picture together. So twelve sessions hold the pictures of five and not of twelve.
+uint32_t tallest(uint32_t i, uint32_t height) {
+    return std::min(height, (2 * height / i + CellFit::kBlock - 1) / CellFit::kBlock * CellFit::kBlock);
 }
+// The cells of a part, and the session that codes each.
+struct Seats {
+    std::shared_ptr<const std::vector<HevcCell>> cells;
+    std::vector<uint8_t> session;
+};
 
-// How many pictures behind a key frame the choice of strips looks at. The loop needs the rest of the ring: a fixed share
+// How many pictures behind a key frame the choice of cells looks at. The loop needs the rest of the ring: a fixed share
 // of it, so that the choice does not depend on which surfaces happen to be free.
 uint32_t ahead(uint32_t ring) { return std::min(8u, ring / 4); }
 
 class NvencLoopEncoder final : public LoopEncoder {
 public:
     NvencLoopEncoder(const LoopEncoderOptions& o, std::shared_ptr<NvencHost> host)
-        : strips(stripRows(o)), o_(o), host_(std::move(host)), cuda_(host_->cuda()) {}
+        : limits(cellLimits(o)), o_(o), host_(std::move(host)), cuda_(host_->cuda()) {}
     ~NvencLoopEncoder() override {
         if (!opener_.joinable()) return;  // no more than surfaces was made, and the host may still be opening
         {
@@ -266,7 +276,7 @@ public:
                 if (!enc) continue;
                 for (Slot& s : slots) {
                     if (s.places[i].mapped) fl_.nvEncUnmapInputResource(enc, s.places[i].mapped);
-                    if (s.places[i].registered) fl_.nvEncUnregisterResource(enc, s.places[i].registered);
+                    for (const auto& corner : s.places[i].corners) fl_.nvEncUnregisterResource(enc, corner.resource);
                 }
                 for (NV_ENC_OUTPUT_PTR b : sessions_[i].buffers) fl_.nvEncDestroyBitstreamBuffer(enc, b);
                 fl_.nvEncDestroyEncoder(enc);
@@ -285,10 +295,10 @@ public:
     // Makes the surfaces, which the loop needs at once, and starts the rest on the opening thread.
     std::string open(gpu::Device& d) {
         const auto t = Clock::now();
-        sessions_ = std::vector<Session>(1 + strips.size());
-        sessions_[0].rows = o_.format.height;
-        for (size_t i = 0, top = 0; i < strips.size(); top += strips[i++])
-            sessions_[i + 1].top = uint32_t(top), sessions_[i + 1].rows = strips[i], sessions_[i + 1].strip = true;
+        const VideoFormat& f = o_.format;
+        sessions_ = std::vector<Session>(1 + limits.most);
+        for (uint32_t i = 0; i < sessions_.size(); ++i)
+            sessions_[i].cell = i != 0, sessions_[i].at = {0, 0, f.width, i ? tallest(i, f.height) : f.height};
         slots.resize(std::max(o_.ring, 1u));
         for (Slot& s : slots) s.places.resize(sessions_.size());
         for (size_t i = 0; i < slots.size(); ++i)
@@ -302,7 +312,7 @@ public:
             open_ = true;
             opened_.notify_all();
             l.unlock();
-            openStrips();
+            openCells();
         });
         // Beside the session's opening and then beside the pictures, in the order the loop takes a fresh ring. A picture
         // that comes before its surface's turn imports it itself.
@@ -326,7 +336,7 @@ public:
     }
     std::string refused() const override {
         std::lock_guard l(openM_);
-        return openFailure_.empty() ? stripsFailure_ : openFailure_;
+        return openFailure_.empty() ? cellsFailure_ : openFailure_;
     }
     LoopEncoderOpening opening() const override {
         std::lock_guard l(openM_);
@@ -344,12 +354,7 @@ public:
             Current c(cuda_);
             for (Session& s : sessions_) {
                 if (!std::exchange(s.used, false)) continue;
-                NV_ENC_RECONFIGURE_PARAMS r{NV_ENC_RECONFIGURE_PARAMS_VER};
-                r.reInitEncodeParams = s.init;
-                r.resetEncoder = 1;
-                r.forceIDR = 1;
-                if (std::string why = nv(s, "nvEncReconfigureEncoder", fl_.nvEncReconfigureEncoder(s.enc, &r)); !why.empty())
-                    return why;
+                if (std::string why = restart(s); !why.empty()) return why;
             }
         }
         busy_ = used_ = true;
@@ -362,20 +367,42 @@ public:
         broken_ |= failed;
     }
 
-    // Has the strips' sessions open, on the opening thread. They delay a daemon's first video, and one whose pictures all
-    // move everywhere never needs them (StripRule::leans).
-    void openStripsSoon() {
+    // Has the sessions for so many cells open, on the opening thread. They delay a daemon's first video, and one whose
+    // pictures all move everywhere never needs them (CellRule::leans).
+    void openCellsSoon(size_t cells) {
         std::lock_guard l(openM_);
-        if (std::exchange(stripsAsked_, true)) return;
+        cellsAsked_ = std::max(cellsAsked_, cells);
         opened_.notify_all();
     }
-    // Waits for the strips' sessions. Empty, or why there are none.
-    std::string stripsOpened(uint64_t* ns) {
-        openStripsSoon();
+    // Waits for them. Empty, or why there are none: then no later stream has them either.
+    std::string cellsOpened(size_t cells, uint64_t* ns) {
+        openCellsSoon(cells);
         std::unique_lock l(openM_);
-        opened_.wait(l, [&] { return stripsOpen_; });
-        *ns = stripsNs_;
-        return stripsFailure_;
+        opened_.wait(l, [&] { return cellsOpen_ >= cells || !cellsFailure_.empty(); });
+        *ns = cellsNs_;
+        return cellsFailure_;
+    }
+    // Gives the cells of a part to sessions, the tallest to the largest, before its key frame. Pictures of the part before
+    // may still be with them.
+    std::string seat(Seats& seats) {
+        Current c(cuda_);
+        const std::vector<HevcCell>& cells = *seats.cells;
+        std::vector<uint8_t> order(cells.size());
+        std::iota(order.begin(), order.end(), uint8_t(0));
+        std::ranges::stable_sort(order, std::greater(), [&](uint8_t i) { return cells[i].height; });
+        seats.session.resize(cells.size());
+        for (size_t i = 0; i < order.size(); ++i) {
+            Session& e = sessions_[i + 1];
+            const HevcCell& to = cells[order[i]];
+            seats.session[order[i]] = uint8_t(i + 1);
+            const bool same = e.at.width == to.width && e.at.height == to.height;
+            e.at = to;
+            if (same) continue;
+            e.init.encodeWidth = e.init.darWidth = to.width;
+            e.init.encodeHeight = e.init.darHeight = to.height;
+            if (std::string why = restart(e); !why.empty()) return why;
+        }
+        return {};
     }
 
     // Queues picture `frame`, the surface's contents, with the sessions of `which`: a bit for each, the whole picture's
@@ -414,25 +441,30 @@ public:
     uint32_t interval = 0;  // frames between key frames
     std::string noRepeats;  // why the writer refuses the session's parameter sets; empty: it takes them
     std::span<const uint8_t> wholeSets() const { return sessions_[0].sets; }
-    // After stripsOpened():
-    std::vector<std::span<const uint8_t>> stripSets() const {
-        std::vector<std::span<const uint8_t>> sets;
-        for (size_t i = 1; i < sessions_.size(); ++i) sets.push_back(sessions_[i].sets);
-        return sets;
-    }
-    const std::vector<uint32_t> strips;  // the heights; none: whole pictures alone
+    const CellLimits limits;  // none: whole pictures alone
     bool repeats() const { return o_.repeats && noRepeats.empty(); }
 
 private:
+    // With the session's size as it is now: its next picture is a key frame, and nothing refers back.
+    std::string restart(Session& e) {
+        NV_ENC_RECONFIGURE_PARAMS r{NV_ENC_RECONFIGURE_PARAMS_VER};
+        r.reInitEncodeParams = e.init;
+        r.resetEncoder = 1;
+        r.forceIDR = 1;
+        return nv(e, "nvEncReconfigureEncoder", fl_.nvEncReconfigureEncoder(e.enc, &r));
+    }
     std::string submit(Session& e, Slot& s, Slot::Place& at, uint64_t frame, bool key) {
-        if (!at.registered) {  // its first picture there
+        const auto corner = [&] {
+            return std::ranges::find_if(at.corners, [&](const auto& c) { return c.left == e.at.left && c.top == e.at.top; });
+        };
+        if (corner() == at.corners.end()) {  // its first picture there
             const auto t = Clock::now();
-            if (std::string why = openPlace(e, s, at); !why.empty()) return why;
+            if (std::string why = openCorner(e, s, at); !why.empty()) return why;
             slotsNs += since(t);
         }
         if (std::string why = takeBuffer(e, at); !why.empty()) return why;
         NV_ENC_MAP_INPUT_RESOURCE m{NV_ENC_MAP_INPUT_RESOURCE_VER};
-        m.registeredResource = at.registered;
+        m.registeredResource = corner()->resource;
         if (std::string why = nv(e, "nvEncMapInputResource", fl_.nvEncMapInputResource(e.enc, &m)); !why.empty()) {
             giveBuffer(e, at);
             return why;
@@ -441,14 +473,14 @@ private:
         NV_ENC_PIC_PARAMS p{NV_ENC_PIC_PARAMS_VER};
         p.inputBuffer = m.mappedResource;
         p.bufferFmt = samplesOf(o_.format);
-        p.inputWidth = o_.format.width;
-        p.inputHeight = e.rows;
+        p.inputWidth = e.at.width;
+        p.inputHeight = e.at.height;
         p.inputPitch = pitchOf(o_.format);
         p.outputBitstream = at.bitstream;
         p.pictureStruct = NV_ENC_PIC_STRUCT_FRAME;
         p.inputTimeStamp = frame;
         if (key) p.encodePicFlags = NV_ENC_PIC_FLAG_FORCEIDR | NV_ENC_PIC_FLAG_OUTPUT_SPSPPS;
-        if (e.strip) p.codecPicParams.hevcPicParams.constrainedFrame = 1;
+        if (e.cell) p.codecPicParams.hevcPicParams.constrainedFrame = 1;
         e.used = true;
         std::string why = nv(e, "nvEncEncodePicture", fl_.nvEncEncodePicture(e.enc, &p));
         if (!why.empty()) {
@@ -541,35 +573,30 @@ private:
         return why;
     }
 
-    // Behind the first session, on its thread, once they are asked for: the first pictures are whole, and need none of these.
-    void openStrips() {
-        if (strips.empty()) return;
-        {
-            std::unique_lock l(openM_);
-            opened_.wait(l, [&] { return stripsAsked_ || leaving_; });
+    // Behind the first session, on its thread, each once it is asked for: the first pictures are whole, and need none.
+    void openCells() {
+        for (size_t i = 1; i < sessions_.size(); ++i) {
+            {
+                std::unique_lock l(openM_);
+                opened_.wait(l, [&] { return cellsAsked_ >= i || leaving_; });
+                if (leaving_) return;
+            }
+            const auto t = Clock::now();
+            std::string why = openFailure_.empty() ? openCell(sessions_[i]) : openFailure_;
+            std::lock_guard l(openM_);
+            cellsNs_ += since(t);
+            if (why.empty()) cellsOpen_ = i;
+            else cellsFailure_ = "cell " + std::to_string(i - 1) + ": " + why;
+            opened_.notify_all();
+            if (!cellsFailure_.empty()) return;
         }
-        if (leaving_) return;
-        const auto t = Clock::now();
-        std::string why = openFailure_.empty() ? openStripSessions() : openFailure_;
-        if (!why.empty()) {  // none is of use without the others, and a driver that limits them has room for another encoder's
-            Current c(cuda_);
-            for (size_t i = 1; i < sessions_.size(); ++i)
-                if (void* enc = std::exchange(sessions_[i].enc, nullptr)) fl_.nvEncDestroyEncoder(enc);
-        }
-        std::lock_guard l(openM_);
-        stripsFailure_ = std::move(why);
-        stripsOpen_ = true;
-        stripsNs_ = since(t);
-        opened_.notify_all();
     }
-    std::string openStripSessions() {
+    std::string openCell(Session& e) {
         Current c(cuda_);
-        for (size_t i = 1; i < sessions_.size(); ++i)
-            if (leaving_) return "closed while they opened";
-            else if (std::string why = openSession(sessions_[i]); !why.empty()) return "strip " + std::to_string(i - 1) + ": " + why;
+        if (std::string why = openSession(e); !why.empty()) return why;
         std::string why;
-        const auto writer = HevcStrips::create(wholeSets(), strips, &why);
-        return writer ? writer->open(stripSets()) : why;
+        const auto writer = HevcCells::create(wholeSets(), CellFit::cuts(o_.format.width), &why);
+        return writer ? writer->takes(e.sets) : why;
     }
 
     std::string openSession(Session& e) {
@@ -605,8 +632,8 @@ private:
         h.repeatSPSPPS = 1;  // parameter sets before every key frame: the stream stands alone
         h.chromaFormatIDC = 1;
         h.inputBitDepth = h.outputBitDepth = ten ? NV_ENC_BIT_DEPTH_10 : NV_ENC_BIT_DEPTH_8;
-        // No motion and no filter crosses a strip's edge; each picture asks for it too.
-        if (e.strip) h.enableConstrainedEncoding = h.disableDeblockAcrossSliceBoundary = 1;
+        // No motion and no filter crosses a cell's edge; each picture asks for it too.
+        if (e.cell) h.enableConstrainedEncoding = h.disableDeblockAcrossSliceBoundary = 1;
         const ColourTags& tags = videoTags(f.output);
         auto& v = h.hevcVUIParameters;
         v.videoSignalTypePresentFlag = 1;
@@ -623,13 +650,15 @@ private:
         init.encodeGUID = codec;
         init.presetGUID = preset;
         init.tuningInfo = tuning;
-        init.encodeWidth = init.maxEncodeWidth = init.darWidth = f.width;
-        init.encodeHeight = init.maxEncodeHeight = init.darHeight = e.rows;
+        init.encodeWidth = init.maxEncodeWidth = init.darWidth = e.at.width;
+        init.encodeHeight = init.maxEncodeHeight = init.darHeight = e.at.height;
         init.frameRateNum = f.rate.num;
         init.frameRateDen = f.rate.den;
         init.enablePTD = 1;
         init.encodeConfig = &c;
-        if (!e.strip && toldToSplit(f.height)) init.splitEncodeMode = NV_ENC_SPLIT_TWO_FORCED_MODE;
+        // A cell is one slice, however high it is.
+        if (e.cell) init.splitEncodeMode = NV_ENC_SPLIT_DISABLE_MODE;
+        else if (toldToSplit(f.height)) init.splitEncodeMode = NV_ENC_SPLIT_TWO_FORCED_MODE;
         if (std::string why = nv(e, "nvEncInitializeEncoder", fl_.nvEncInitializeEncoder(e.enc, &init)); !why.empty())
             return why;
         std::array<uint8_t, NV_MAX_SEQ_HDR_LEN> sets;
@@ -680,22 +709,27 @@ private:
         return {};
     }
 
-    // A surface's place in a session: at its first picture there, since one thread submits.
-    std::string openPlace(Session& e, Slot& s, Slot::Place& at) {
+    // A surface from a session's corner on: at its first picture there, since one thread submits.
+    std::string openCorner(Session& e, Slot& s, Slot::Place& at) {
         if (std::string why = import(s); !why.empty()) return why;
-        const uint32_t pitch = pitchOf(o_.format);
+        if (at.corners.size() == kCorners) {  // no picture of this surface is with the session now
+            if (std::string why = nv(e, "nvEncUnregisterResource", fl_.nvEncUnregisterResource(e.enc, at.corners.front().resource)); !why.empty())
+                return why;
+            at.corners.erase(at.corners.begin());
+        }
+        const uint32_t pitch = pitchOf(o_.format), sample = o_.format.bits == 10 ? 2 : 1;
         NV_ENC_REGISTER_RESOURCE r{NV_ENC_REGISTER_RESOURCE_VER};
         r.resourceType = NV_ENC_INPUT_RESOURCE_TYPE_CUDADEVICEPTR;
-        // NVENC looks for a picture's colour rows as far below its first row as the registered height says. A strip that
+        // NVENC looks for a picture's colour rows as far below its first row as the registered height says. A cell that
         // starts at row t has them H - t/2 rows below: H - t to the end of the luma, and t/2 rows of colour.
-        r.resourceToRegister = reinterpret_cast<void*>(s.at + uint64_t(e.top) * pitch);
-        r.width = o_.format.width;
-        r.height = o_.format.height - e.top / 2;
+        r.resourceToRegister = reinterpret_cast<void*>(s.at + uint64_t(e.at.top) * pitch + e.at.left * sample);
+        r.width = o_.format.width - e.at.left;
+        r.height = o_.format.height - e.at.top / 2;
         r.pitch = pitch;
         r.bufferFormat = samplesOf(o_.format);
         r.bufferUsage = NV_ENC_INPUT_IMAGE;
         if (std::string why = nv(e, "nvEncRegisterResource", fl_.nvEncRegisterResource(e.enc, &r)); !why.empty()) return why;
-        at.registered = r.registeredResource;
+        at.corners.push_back({e.at.left, e.at.top, r.registeredResource});
         return {};
     }
 
@@ -703,7 +737,7 @@ private:
     const std::shared_ptr<NvencHost> host_;
     const Cuda& cuda_;  // the host's, open once host_->opened() is
     NV_ENCODE_API_FUNCTION_LIST fl_{NV_ENCODE_API_FUNCTION_LIST_VER};
-    std::vector<Session> sessions_;  // the whole picture's, then the strips'; their number is fixed from open()
+    std::vector<Session> sessions_;  // the whole picture's, then the cells'; their number is fixed from open()
     std::mutex m_;
     bool busy_ = false, used_ = false, broken_ = false;
     mutable std::mutex openM_;
@@ -711,10 +745,9 @@ private:
     bool open_ = false;  // the opening thread is done, well or not
     std::string openFailure_;
     LoopEncoderOpening opening_;  // the opening thread's until then
-    bool stripsAsked_ = false;    // the opening thread is to open the strips' sessions
-    bool stripsOpen_ = false;     // the opening thread is done with the strips' sessions, well or not
-    std::string stripsFailure_;
-    uint64_t stripsNs_ = 0;
+    size_t cellsAsked_ = 0, cellsOpen_ = 0;  // sessions for cells: that the opening thread is to open, and has opened
+    std::string cellsFailure_;               // why there are no more
+    uint64_t cellsNs_ = 0;
     std::mutex buffersM_;
     std::mutex importM_;
     std::condition_variable imported_;
@@ -784,11 +817,11 @@ public:
             any_ = true;
             shownRows_ = o.rows;
             if (!rule_) {
-                encode(q, key, false, 0);
+                encode(q, key, nullptr, 0);
                 continue;
             }
             rule_->add(q, o.rows, key, q.ends, planned_);
-            if (rule_->leans()) encoder_->openStripsSoon();
+            if (const uint32_t cells = leant_ ? 0 : rule_->leans()) encoder_->openCellsSoon(cells), leant_ = true;
             encodePlanned();
         }
     }
@@ -796,7 +829,7 @@ public:
     bool drain() override {
         std::unique_lock l(m_);
         const uint64_t before = released_;
-        // What the choice of strips holds back stays: it is a quarter of the ring at most, so another surface is always the
+        // What the choice of cells holds back stays: it is a quarter of the ring at most, so another surface is always the
         // encoder's or on its way, and to choose early here would let the load choose.
         return freed_.wait_for(l, kDrainBound, [&] { return released_ != before || queue_.empty(); }) &&
                released_ != before;
@@ -843,6 +876,7 @@ private:
         bool last = true;               // the surface goes back once this picture's bitstream is here
         bool ends = false;              // its part
         bool equal = false;             // no picture for the encoder, and no surface: `count` more of the one before
+        std::shared_ptr<const Seats> seats;  // a picture of cells: its part's
     };
 
     // Whether a commit shows what the last picture does.
@@ -870,7 +904,7 @@ private:
 
     // The committer's own, with every picture in order: gives one to the encoder. Whatever becomes of it, its surface
     // comes back with the last picture of its commit.
-    void encode(Queued q, bool key, bool strips, uint32_t changed) {
+    void encode(Queued q, bool key, const CellRule<Queued>::Cells& cells, uint32_t changed) {
         // A slot has one picture with the encoder at a time; and a surface must not go back while the encoder reads it.
         bool ok = q.again ? collected() : true;
         if (!q.again) {
@@ -881,18 +915,29 @@ private:
             if (q.last) release(q.index);
             return;
         }
-        q.which = strips ? changed << 1 : 1;
         const auto t = Clock::now();
         const uint64_t cpu = threadCpu();
-        const std::string why = encoder_->submit(encoder_->slots[q.index], q.first, key, q.which);
+        std::string why;
+        uint64_t moving = 0;
+        if (cells && key) {
+            auto seats = std::make_shared<Seats>(Seats{cells, {}});
+            why = encoder_->seat(*seats);
+            seats_ = std::move(seats);
+            moving = since(t);
+        }
+        q.which = cells ? 0 : 1;
+        if (cells) q.seats = seats_;
+        for (size_t i = 0; cells && i < cells->size(); ++i) q.which |= (changed >> i & 1) << seats_->session[i];
+        if (why.empty()) why = encoder_->submit(encoder_->slots[q.index], q.first, key, q.which);
         {
             std::lock_guard l(m_);
             stats_.submitNs += since(t);
             stats_.submitCpuNs += threadCpu() - cpu;
             stats_.slotsNs = encoder_->slotsNs - slotsBefore_;
             if (why.empty()) {
-                stats_.inStrips += strips;
-                stats_.strips += uint32_t(std::popcount(changed));
+                stats_.inCells += cells != nullptr;
+                stats_.cells += uint32_t(std::popcount(changed));
+                stats_.cellsMoveNs += moving;
                 queue_.push_back(q);
                 stats_.mostQueued = std::max(stats_.mostQueued, ++encoding_);
                 work_.notify_one();
@@ -910,23 +955,25 @@ private:
     }
     void encodePlanned() {
         for (const auto& p : planned_) {
-            const bool strips = p.strips && stripsOpen();
-            encode(p.picture, p.key, strips, strips ? p.changed : 0);
+            const bool cells = p.cells && cellsOpen(p.cells->size());
+            encode(p.picture, p.key, cells ? p.cells : nullptr, cells ? p.changed : 0);
         }
         planned_.clear();
-        if (stripsReady_ && !*stripsReady_) rule_->refuse();
+        if (cellsRefused_) rule_->refuse();
     }
-    // Waits for the strips' sessions: a file must not depend on how soon they open. Without them the stream stays whole.
-    bool stripsOpen() {
-        if (stripsReady_) return *stripsReady_;
+    // Waits for the sessions of so many cells: a file must not depend on how soon they open. Without them the rest of the
+    // stream is whole: a part's first picture, a key frame, finds that out.
+    bool cellsOpen(size_t cells) {
+        if (cells <= cellsOpen_ || cellsRefused_) return !cellsRefused_;
         const auto t = Clock::now();
         uint64_t ns = 0;
-        const std::string why = encoder_->stripsOpened(&ns);
-        stripsReady_ = why.empty();
+        const std::string why = encoder_->cellsOpened(cells, &ns);
+        if (why.empty()) cellsOpen_ = cells;
+        else cellsRefused_ = true;
         std::lock_guard l(m_);
-        stats_.stripsRefused = why;
-        stats_.stripsWaitNs = since(t);
-        stats_.stripsOpenNs = ns;
+        stats_.cellsRefused = why;
+        stats_.cellsWaitNs += since(t);
+        stats_.cellsOpenNs = ns;
         return why.empty();
     }
 
@@ -934,17 +981,16 @@ private:
     std::string begin() {
         const auto t = Clock::now();
         std::string why = encoder_->opened();
-        std::string noStrips;
-        if (why.empty() && !encoder_->strips.empty()) {
-            strips_ = HevcStrips::create(encoder_->wholeSets(), encoder_->strips, &noStrips);
-            if (strips_)
-                rule_.emplace(encoder_->format().width, encoder_->format().height, encoder_->strips, ahead(encoder_->ring()),
-                              stripCut(encoder_->format().height).under);
+        std::string noCells;
+        if (why.empty() && encoder_->limits.most) {
+            const VideoFormat& f = encoder_->format();
+            cells_ = HevcCells::create(encoder_->wholeSets(), CellFit::cuts(f.width), &noCells);
+            if (cells_) rule_.emplace(f.width, f.height, encoder_->limits.most, ahead(encoder_->ring()), encoder_->limits.under);
         }
         begun_ = why.empty();
         std::lock_guard l(m_);
         stats_.openWaitNs = since(t);
-        stats_.stripsRefused = noStrips;
+        stats_.cellsRefused = noCells;
         if (why.empty()) {
             stats_.repeatsRefused = encoder_->noRepeats;
             slotsBefore_ = encoder_->slotsNs;
@@ -965,7 +1011,7 @@ private:
     // The collecting thread: one bitstream after another, in the order they were submitted. After a failure it still
     // collects what is queued, so that every surface comes back, and writes nothing more.
     void collect() {
-        std::vector<std::vector<uint8_t>> parts(1 + encoder_->strips.size());
+        std::vector<std::vector<uint8_t>> parts(1 + encoder_->limits.most);
         std::vector<uint8_t> told;
         bool open = false;  // the writer's part
         for (;;) {
@@ -1022,9 +1068,9 @@ private:
             freed_.notify_all();
             if (!write) continue;
             t = Clock::now();
-            std::span<const uint8_t> whole = strips_ ? joined(q, parts) : std::span<const uint8_t>(parts[0]);
+            std::span<const uint8_t> whole = cells_ ? joined(q, parts) : std::span<const uint8_t>(parts[0]);
             if (withDisplayMessages(encoder_->format().output, whole, told)) whole = told;
-            bool ok = !strips_ || !whole.empty();
+            bool ok = !cells_ || !whole.empty();
             if (!ok) {
             } else if (encoder_->repeats()) {
                 if (!std::exchange(open, true)) ok = repeats_.beginPart();
@@ -1049,11 +1095,10 @@ private:
 
     // One access unit of the encoder's bitstreams. On the collecting thread.
     std::span<const uint8_t> joined(const Queued& q, const std::vector<std::vector<uint8_t>>& parts) {
-        if (q.which & 1) return strips_->whole(parts[0]);
-        if (!std::exchange(stripsNamed_, true))
-            if (!strips_->open(encoder_->stripSets()).empty()) return {};  // it took them when they were opened
-        const std::vector<std::span<const uint8_t>> each(parts.begin() + 1, parts.end());
-        return strips_->picture(each);
+        if (!q.seats) return cells_->whole(parts[0]);
+        std::vector<std::span<const uint8_t>> each;
+        for (const uint8_t session : q.seats->session) each.push_back(parts[session]);
+        return cells_->picture(*q.seats->cells, each);
     }
 
     // The writer's output: the encoder's picture, or a repeat. On the collecting thread, m_ not held.
@@ -1071,8 +1116,8 @@ private:
     // Under m_: the writer refused something, unless the muxer did.
     void fail() {
         if (!failure_.empty()) return;
-        failure_ = strips_ && !strips_->error().empty() ? "the strips' writer: " + strips_->error()
-                                                        : "the repeat pictures' writer: " + repeats_.error();
+        failure_ = cells_ && !cells_->error().empty() ? "the cells' writer: " + cells_->error()
+                                                      : "the repeat pictures' writer: " + repeats_.error();
     }
 
     // The surface first, then the ring's wake: an attempt that takes it finds it free. A lost slot stays out of the ring.
@@ -1106,12 +1151,13 @@ private:
     std::shared_ptr<const render::loop::RowHashes> shownRows_;  // the last picture's; the committer's own
     uint32_t writing_ = 0;         // the collecting thread's own: the part it is in
     uint64_t slotsBefore_ = 0;     // the committer's own
-    // The committer's own too: the choice of strips, and what it has let go for the encoder.
-    std::optional<StripRule<Queued>> rule_;
-    std::vector<StripRule<Queued>::Planned> planned_;
-    std::optional<bool> stripsReady_;
-    std::unique_ptr<HevcStrips> strips_;  // made by the committer before the first picture, then the collecting thread's
-    bool stripsNamed_ = false;            // the collecting thread's
+    // The committer's own too: the choice of cells, what it has let go for the encoder, and the sessions of the part's.
+    std::optional<CellRule<Queued>> rule_;
+    std::vector<CellRule<Queued>::Planned> planned_;
+    std::shared_ptr<const Seats> seats_;
+    bool leant_ = false, cellsRefused_ = false;
+    size_t cellsOpen_ = 0;
+    std::unique_ptr<HevcCells> cells_;  // made by the committer before the first picture, then the collecting thread's
     bool begun_ = false, any_ = false;  // the committer's own: the encoder is open; there was a picture
     HevcRepeats repeats_;          // the collecting thread's
     uint64_t released_ = 0;
@@ -1124,14 +1170,15 @@ private:
 }  // namespace
 
 std::string streamSettings(const LoopEncoderOptions& o) {
-    const StripCut cut = stripCut(o.format.height);
+    const CellLimits cells = cellLimits(o);
     const Quantizer q = quantizer(o.qp, o.format);
     return "loop/2 nvenc hevc p1 hq qp " + std::to_string(q.qp) + (q.chroma ? " chroma " + std::to_string(q.chroma) : "") +
            " key " + std::to_string(keyInterval(o)) +
            (o.format.bits == 10 ? " main10" : "") + outputSettings(o.format) + (o.repeats ? " repeats" : " every") +
            (toldToSplit(o.format.height) ? " split" : "") +
-           (stripRows(o).empty() ? "" : " strips/2 " + std::to_string(cut.count) + " under " + std::to_string(cut.under) + " ahead " +
-                                            std::to_string(ahead(std::max(o.ring, 1u))));
+           (cells.most ? " cells/1 " + std::to_string(cells.most) + " under " + std::to_string(cells.under) + " ahead " +
+                             std::to_string(ahead(std::max(o.ring, 1u)))
+                       : "");
 }
 
 std::shared_ptr<LoopEncoderHost> createLoopEncoderHost(gpu::Device& d, std::string* error) {

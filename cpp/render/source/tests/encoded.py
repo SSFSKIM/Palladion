@@ -104,10 +104,10 @@ def main():
     parser.add_argument("--two", action="store_true",
                         help="also two encoder sessions, on one half of the video's pictures each")
     parser.add_argument("--cold-two", action="store_true", help="also --cold with two sessions")
-    parser.add_argument("--strips", action="store_true",
-                        help="also encoding only the strips of a picture whose rows changed (below 1,080 lines: "
+    parser.add_argument("--cells", action="store_true",
+                        help="also encoding only the cells of a picture that changed (below 1,080 lines: "
                              "whole pictures, those whose rows are all equal repeated)")
-    parser.add_argument("--cold-strips", action="store_true", help="also --cold with --strips")
+    parser.add_argument("--cold-cells", action="store_true", help="also --cold with --cells")
     parser.add_argument("--ten", action="store_true",
                         help="also each of the rows, but --frames-too, in 10 bits a sample (HEVC Main 10)")
     args = parser.parse_args()
@@ -120,7 +120,7 @@ def main():
                 core.update({f"{row}{name}": (*arm[1:], function, how) for name, how, asked in (
                     ("", "runs", True), ("-each", "frames", args.frames_too), ("-cold", "cold", args.cold),
                     ("-two", "two", args.two), ("-cold-two", "cold-two", args.cold_two),
-                    ("-strips", "strips", args.strips), ("-cold-strips", "cold-strips", args.cold_strips)) if asked})
+                    ("-cells", "cells", args.cells), ("-cold-cells", "cold-cells", args.cold_cells)) if asked})
     if args.ten:
         core.update({f"{row}-ten": (*arm[:-1], f"{arm[-1]}-10") for row, arm in list(core.items()) if arm[-1] != "frames"})
     rows = list(core)
@@ -151,8 +151,8 @@ def main():
             raise ValueError(f"{path.name}: drawn by {got['overlay']}")
         if got["encoder"]["repeats_refused"]:
             raise ValueError(f"{path.name}: the writer refused this encoder's stream")
-        if got["encoder"]["strips_refused"]:
-            raise ValueError(f"{path.name}: the strips' sessions were refused")
+        if got["encoder"]["cells_refused"]:
+            raise ValueError(f"{path.name}: the cells' sessions were refused")
         return got, path.with_suffix(".mp4")
 
     report = dict(whole=args.frames is None, cpus=os.cpu_count(), sizes={},
@@ -176,7 +176,7 @@ def main():
                     raise ValueError(f"{path.name}: {file}, not {want} at {package['fps']} a second")
                 if any(got[k] != first[k] for k in SAME) or file["step"] != data["files"][shot].get(rows[0], {}).get("stream", file)["step"]:
                     raise ValueError(f"{path.name}: another device, video or time base than {rows[0]}'s")
-                data["files"][shot][row] = checked = dict(stream=file, bytes=got["file_bytes"], drawn=got["drawn"], **{k: got["encoder"][k] for k in ("coded", "equal", "in_strips", "strips")}, sha256=refs[shot][row][2])
+                data["files"][shot][row] = checked = dict(stream=file, bytes=got["file_bytes"], drawn=got["drawn"], **{k: got["encoder"][k] for k in ("coded", "equal", "in_cells", "cells")}, sha256=refs[shot][row][2])
                 if row != rows[0]:
                     checked["psnr"] = db = likeness(path, plain, path.with_suffix(".psnr"))
                     if db["pictures"] != file["nb_read_packets"] or db["least"] < LEAST_DB:

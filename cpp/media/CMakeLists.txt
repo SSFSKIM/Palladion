@@ -131,7 +131,7 @@ set(_loop_encoder)
 if(APPLE)
   set(_loop_encoder src/loop_videotoolbox.mm)
 elseif(PLD_FFNVCODEC_INCLUDE)
-  set(_loop_encoder src/loop_nvenc.cpp)
+  set(_loop_encoder src/loop_nvenc.cpp src/cell_fit.cpp)
 endif()
 if(_loop_encoder)
   pld_library(pld_loop_encoder SOURCES ${_loop_encoder} src/loop_file.cpp PUBLIC_DEPS pld_media_io pld_loop pld_gpu

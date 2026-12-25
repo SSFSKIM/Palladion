@@ -15,7 +15,7 @@ samples, and taken back to CIE XYZ here, by the standards' formulas and by nothi
 
     python3 cpp/media/tests/output_check.py --out DIR [--size 1920x1080] [--random 4096]
 
-At 3840x2160 NVENC encodes in strips. Runs a daemon of its own. Writes DIR/output-check.json. Exit 0 when everything holds.
+At 3840x2160 NVENC encodes in cells. Runs a daemon of its own. Writes DIR/output-check.json. Exit 0 when everything holds.
 """
 
 from __future__ import annotations
@@ -58,7 +58,7 @@ if plan["world"]:  # ten units before the cards, and as wide there as the frame
     camera = core.Camera(key="camera")
     camera.translation, camera.vertical_fov = (0.0, 0.0, 10.0), 2 * math.atan(0.4)
     s.add(P.Mobject(camera))
-# Then something small moves in the ground below the patches, which NVENC encodes as one strip of the picture.
+# Then something small moves in the ground below the patches, which NVENC encodes as one cell of the picture.
 dot = P.Square(side_length=0.1, fill_color="#FFFFFF", fill_opacity=1, stroke_width=0).move_to((-3, -3.91, 0))
 s.timeline = P.Sequential(*steps, P.Add(dot), dot.animate(run_time=0.5).shift(P.RIGHT * 6))
 if __name__ == "__main__":
@@ -276,7 +276,7 @@ def main() -> int:
                      f"{what}: messages in {sum(n for _, n, _ in units)} units over {sum(key for key, _, _ in units)} key frames, up to "
                      f"{max(s for _, _, s in units)} slices a picture")
                 if sys.platform == "linux" and height == 2160:
-                    hold({1} < {s for _, _, s in units}, f"{what}: whole pictures and pictures of strips")
+                    hold({1} < {s for _, _, s in units}, f"{what}: whole pictures and pictures of cells")
                 far = ciede2000(want, lab(shown(patches(video), stated)))
                 worst = int(far.argmax())
                 best = ciede2000(want, lab(shown(nearest(light, stated), stated)))
