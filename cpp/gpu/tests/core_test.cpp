@@ -13766,11 +13766,11 @@ TEST(FramePool, FramesOfOnePictureRunTogetherPastTheLoweredBound) {
         r.scratch = bytes, r.beside = std::move(beside);
         return f.d().admit(f.d().frameBudget(), r);
     };
+    Admission first = ask(8 * MiB, {});
+    ASSERT_TRUE(first.frame) << first.what;
     f.t->memoryBudget(4 * MiB);
     EXPECT_TRUE(f.d().reclaim());
     ASSERT_EQ(f.t->framePool().bound, 4 * MiB);
-    Admission first = ask(8 * MiB, {});
-    ASSERT_TRUE(first.frame) << first.what;
     EXPECT_TRUE(ask(8 * MiB, {}).refused.waits());
     EXPECT_TRUE(ask(1 * MiB, {}).refused.waits());
     Admission second = ask(8 * MiB, {first.frame, first.frame, nullptr});
