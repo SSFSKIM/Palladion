@@ -13,11 +13,13 @@ static const uint kFirstImageFrom = 12u;  // of meta.x, above every flag (prepar
 static const uint kCutKind = 32u;   // among them, 1 << ImageKind.Cut
 enum ImageKind : uint { Color = 0, MetalRough = 1, Normal = 2, Occlusion = 3, Emission = 4, Cut = 5 };
 
+static const uint kLinesFollow = 1u, kShowsSky = 2u;  // of ImageHead.more
 struct ImageHead {
     uint uv[2];          // the corners' u and v, in words from the draw's vertices: two sets
     uint tangent;        // likewise four a corner
     uint across, down;   // of a surface given as a formula, the samples of its grid instead; 0 for a mesh
-    uint lines;          // whether SurfaceLines come after the images
+    uint more;           // kLinesFollow: SurfaceLines come after the images; kShowsSky: its image is a sky's, which is read
+                         // by the direction from the middle of what shows it
     uint color;          // as uv: linear r, g, b and opacity at each corner, or 0
     uint value, stride;  // as uv: a number at each corner, this many words apart, that the surface's colour follows; or 0
     float scale, shift;  // which make its place in the colours of it
@@ -127,6 +129,18 @@ PER_PIXEL float linesCover(float at, float2 by, float width) {
     return covered * smoothstep(2.0, 6.0, apart / max(width, 1.0));
 }
 
+// A sky's picture (package.fbs, Light.picture) seen from the middle of it along `way`, which changes by wx and wy from this
+// pixel to the next: the middle column lies along +Y, a quarter of the picture further right +X, and the top row +Z. The way
+// has no seam and no poles, so what the place on the picture changes by is worked out from it.
+PER_PIXEL float3 skyAlong(SurfaceImage m, float3 way, float3 wx, float3 wy) {
+    static const float kTurn = 0.15915494309;  // 1 / 2 pi
+    const float flat2 = max(dot(way.xy, way.xy), 1e-20 * way.z * way.z + 1e-30), flat = sqrt(flat2), all2 = flat2 + way.z * way.z;
+    const float2 uv = float2(0.5 + atan2(way.x, way.y) * kTurn, atan2(flat, way.z) * (2.0 * kTurn));
+    const float2 about = float2(way.y, -way.x) * (kTurn / flat2), away = way.xy / flat;
+    const float2 dx = float2(dot(about, wx.xy), (dot(away, wx.xy) * way.z - flat * wx.z) * (2.0 * kTurn) / all2),
+                 dy = float2(dot(about, wy.xy), (dot(away, wy.xy) * way.z - flat * wy.z) * (2.0 * kTurn) / all2);
+    return nonuniform(m.image).SampleGrad(nonuniform(m.sampler), uv, clamp(dx, -0.5, 0.5), clamp(dy, -0.5, 0.5)).rgb;
+}
 // The colours of a scale (package.fbs ColorScale), as scene::scale_list wrote them: worked out where they are asked for, so
 // that a surface has the very colour that a formula gives a dot (eval/scales.h ColourScale).
 struct ScaleColours {
@@ -205,6 +219,11 @@ PER_PIXEL bool wearImages(inout Look d, Placed place, DrawRec* draws, Corners t,
 
     SurfaceImage* entry = (SurfaceImage*)draws + (d.meta.x >> kFirstImageFrom);
     const ImageHead head = *(ImageHead*)entry;
+    if ((head.more & kShowsSky) != 0u) {  // past its edge a face of the box goes on to where the next one's points lie the same way
+        const SurfaceImage m = entry[1];
+        d.base.rgb = d.emission.rgb * skyAlong(m, t.point(past), t.point(wx), t.point(wy));
+        return false;
+    }
     if (head.list != 0u) {
         const float3 n = head.value == 0u ? float3(t.pa[head.stride], t.pb[head.stride], t.pc[head.stride])
                                           : float3(asfloat(t.vertices[head.value + head.stride * t.at.x]), asfloat(t.vertices[head.value + head.stride * t.at.y]),
@@ -281,7 +300,7 @@ PER_PIXEL bool wearImages(inout Look d, Placed place, DrawRec* draws, Corners t,
             default: break;
         }
     }
-    if (head.lines != 0u) {  // a formula's, whose u and v are one set
+    if ((head.more & kLinesFollow) != 0u) {  // a formula's, whose u and v are one set
         const SurfaceLines l = *(SurfaceLines*)((SurfaceImage*)draws + (d.meta.x >> kFirstImageFrom) + 1 + countbits(d.meta.x >> 2 & kImageKinds));
         const float2 a = cornerUv(head, t.vertices, t.at.x, 0u), b = cornerUv(head, t.vertices, t.at.y, 0u) - a,
                      c = cornerUv(head, t.vertices, t.at.z, 0u) - a;
