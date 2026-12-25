@@ -194,7 +194,7 @@ def one_of(cls: type) -> N.Node:
 
 # Values a compile replaces rather than changes in place; an interval is the scene's
 # (its list is restored) and a node another of the tree's.
-IMMUTABLE = (str, int, float, bool, type(None), tuple, frozenset, E.Expr, np.ndarray, N.TextStyle, N.Dash,
+IMMUTABLE = (str, bytes, Bent, int, float, bool, type(None), tuple, frozenset, E.Expr, np.ndarray, N.TextStyle, N.Dash,
              N.PaintUse, N.FromCurrent, T.Interval,
              types.FunctionType, functools.partial)  # a StepTrail's resolver: called as the scene is written
 
