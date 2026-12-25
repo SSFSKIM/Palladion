@@ -59,6 +59,16 @@ TEST(LightColour, NoColourOfSrgbHasAChannelBelowNone) {
     }
 }
 
+/// A teal wall under a warm lamp (#1f6f78, #ffd3a3) by the matrices of the primaries' ledger (products.py): some of the red
+/// comes back that a product in sRGB takes away.
+TEST(LightColour, ALampOnAPaintIsAProductOfLights) {
+  const D3 lamp{1.000000000, 0.651405637, 0.366252596}, paint{0.013702083, 0.158960835, 0.187820772};
+  const D3 a = to_light(lamp), b = to_light(paint), seen = from_light(D3{a[0] * b[0], a[1] * b[1], a[2] * b[2]});
+  const D3 want{0.034084213, 0.105677850, 0.070822120};
+  for (std::size_t k = 0; k < 3; ++k) EXPECT_NEAR(seen[k], want[k], 1e-6);
+  EXPECT_GT(seen[0], 1.2 * lamp[0] * paint[0]);
+}
+
 TEST(LightColour, WhatFollowsAColourStays) {
   float v[4] = {1, 0, 0, .25f};
   turn_to_light(v);

@@ -180,11 +180,15 @@ TEST(View3dPrepare, AColourByValueStaysOnTheSurfaceWhateverItsModel) {
     EXPECT_EQ(r[2].meta[3], 0u);
     EXPECT_EQ(r[2].base[1], 0.25f);
     const auto entry = [&](uint32_t e) { return std::span(table[e / 4].mvp + 4 * (e % 4), 3); };
-    EXPECT_EQ(entry(0)[0], 1);
-    EXPECT_NEAR(entry(51)[1], 0.4f, 1e-6);  // two fifths of the way to green, in linear light
-    EXPECT_GT(entry(127)[1], 0.99f);
-    EXPECT_GT(entry(128)[2], 0.99f);  // the hard stop, one entry wide
-    EXPECT_NEAR(entry(255)[0], 1, 1e-6);
+    const auto is = [&](uint32_t e, std::array<float, 3> srgb) {  // a table holds what the light meets
+      const auto light = ir::to_light(srgb);
+      for (int c = 0; c < 3; ++c) EXPECT_NEAR(entry(e)[c], light[c], 1e-6) << e << ' ' << c;
+    };
+    is(0, {1, 0, 0});
+    is(51, {.6f, .4f, 0});  // two fifths of the way to green, in linear light
+    is(127, {1.f / 255, 254.f / 255, 0});
+    is(128, {1.f / 255, 1.f / 255, 1});  // the hard stop, one entry wide
+    is(255, {1, 1, 1});
   }
 }
 
@@ -220,14 +224,14 @@ TEST(View3dPrepare, WindingIncludesTheViewAndTheMovingModel) {
   EXPECT_EQ(u.band[1], 1u);
   EXPECT_EQ(u.lightDir[0][1], 0.6f);
   EXPECT_EQ(u.lightDir[0][2], 0.8f);
-  EXPECT_EQ(u.lightE[0][1], 2.5f);
+  EXPECT_EQ(u.lightE[0][1], 2.5f);  // a frame's lamps are light already
   const auto r = record_of(p, 1, 0);
   EXPECT_EQ(r.normal[0], -0.5f);
   EXPECT_EQ(r.normal[1], 0.5f);
   EXPECT_EQ(r.normal[4], 0);
   EXPECT_FLOAT_EQ(r.mvp[0], 2.0f / 3);
   EXPECT_FLOAT_EQ(r.mvp[14], 0.5f);
-  EXPECT_FLOAT_EQ(r.emission[2], 1.25f);
+  for (int c = 0; c < 3; ++c) EXPECT_FLOAT_EQ(r.emission[c], ir::to_light(std::array<float, 3>{0, 0, 1.25f})[c]);
   EXPECT_EQ(r.emission[3], 0.75f);
   EXPECT_EQ(r.params[0], 0.25f);
 }
