@@ -822,6 +822,7 @@ void each_taken(const std::vector<NodePrep>& nodes, std::uint32_t user, const Pa
   constexpr S::PropertyId blur[] = {S::PropertyId::BlurSigma};
   values(use.node, use.image || use.soft ? Ids(kImageProps) : use.field ? Ids(kFieldProps) : Ids(kGradientProps));
   if (use.soft) values(use.node, Ids(blur));
+  if (use.footage != 0xFFFFFFFFu) values(use.footage, Ids(kFootageProps));
   for (const std::uint32_t s : use.sets) values(s, Ids(kSetProps));
 }
 /// The same of the edge of a path: `values` of the nodes it is made of, and `points` of the nets that its grain may lie on.

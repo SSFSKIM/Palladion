@@ -57,7 +57,7 @@ std::optional<std::int64_t> FootageClip::frame_of(const Hash& picture) const {
 
 Hash clip_name(const Hash& blob, const schema::ClipFile& f, const Hash& opening, const Hash& ending) {
   const auto n = [](auto v) { return std::to_string(v); };
-  const std::string s = "palladion.footage.v2 " + blob.hex() + " " + n(f.primaries()) + " " + n(f.transfer()) + " " + n(f.matrix()) +
+  const std::string s = "palladion.footage.v3 " + blob.hex() + " " + n(f.primaries()) + " " + n(f.transfer()) + " " + n(f.matrix()) +
                         (f.full_range() ? " full " : " limited ") + n(f.chroma_location()) + " bilinear " +
                         (f.turned() ? "turned " + n(f.turned()) + " " : "") + (f.uneven() ? "uneven " + n(f.rate()->num()) + "/" + n(f.rate()->den()) + " " : "") +
                         (opening.is_zero() ? "-" : opening.hex()) + " " + (ending.is_zero() ? "-" : ending.hex());

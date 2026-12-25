@@ -55,7 +55,7 @@ def find(compiler, point) -> None:
         return
     items = compiler.s._timeline_items()
     got = next((it for it in items if not held(it) and hasattr(it, "introduces") and id(point.video) in _family(it)), None)
-    if got is None and any(point.video is h for m in compiler.s.mobjects for h in m.get_family()):
+    if got is None and any(point.video is h for m in compiler.s._handles for h in m.get_family()):
         got = compiler.root_item  # there from the scene's start
     if got is None:
         raise ValueError(f"{point!r}: nothing brings the video on screen in this scene, so it has no end")
@@ -92,6 +92,17 @@ def emit(compiler) -> None:
             _Sound(clock).write()
 
 
+def followed(compiler) -> list:
+    """The values that say which second a video shows: they are in the tree once `emit` has written them."""
+    from palladion.mobject.video import VideoMobject
+
+    from .trails import _tree
+
+    said = [n.playing.time for n in _tree(compiler.core.root) if isinstance(n, Footage) and "playing" in vars(n)]
+    said += [h.trackers[1].node.base("value")[0] for h in compiler.__dict__.get("_reached", ()) if isinstance(h, VideoMobject)]
+    return [e for e in said if isinstance(e, X.Expr)]
+
+
 def _seconds(flicks: int) -> float:
     return flicks / FLICKS_PER_SECOND
 
@@ -119,8 +130,8 @@ class _Clock:
             self._show(p.first)
             return
         self.begins = got[1] * self.c.core.frame
-        # In a layer with time of its own (`mobject/own_time.py`) it goes by that, from the first moment of it that is seen.
-        first = own_time.first_seen(self.c, self.wearer, self.begins)
+        # In a layer with time of its own (`mobject/own_time.py`) it goes by that, from the moment of it at which it is first seen.
+        first = own_time.first_seen(self.c, self.wearer, self.solved)
         if first is not None:
             self.odd, self.begins = _IN_A_LAYER, first
         self.begins += round(p.delay * FLICKS_PER_SECOND)
@@ -270,6 +281,10 @@ class _Clock:
                "counts as it was made: give VideoMobject the speed= and the time=, or say the moment by the animation that should end it")
         for _, _, clip in (*self._changes(self.speed), *goes):
             self._refuse(clip, why)
+        if self.odd == _IN_A_LAYER:
+            raise DiagnosticError("MANIM_FORM_UNSUPPORTED", f"{self.playing.file.name!r}: its .end is asked for at {file}:{line}, which counts "
+                                  "the scene's seconds, and it is in a layer that keeps time of its own (delay=, speed=, loop=, time=): say "
+                                  "the moment by the animation that should end it, or in seconds", file, line)
         if self.speed.base("value")[0] != self.playing.speed or self.second.base("value")[0] != (self.playing.time or 0):
             raise DiagnosticError("MANIM_FORM_UNSUPPORTED", f"{self.playing.file.name!r}: {why}", file, line)
 

@@ -140,6 +140,10 @@ def test_its_end_is_a_point_of_the_timeline(files, pld_ir, declared):
         s.play(P.FadeIn(lake), P.FadeOut(lake, key="out").at(lake.end - 1))
     film = Evaluated(pld_ir.exe, s, pld_ir.tmp)
     assert film.spans["out"] == (120, 180)
+    s = P.Scene(fps=60)
+    s.add(P.Group(lake := P.VideoMobject("lake.mp4", trim=(1, 3))))  # there from the start
+    s.play(P.Wait(1), P.FadeOut(lake, key="out").at(lake.end - 1))
+    assert Evaluated(pld_ir.exe, s, pld_ir.tmp).spans["out"] == (60, 120)
 
 
 def test_what_cannot_be_is_refused(files, seconds):
@@ -348,8 +352,41 @@ def test_in_a_layer_with_time_of_its_own_it_goes_by_that(files, seconds):
     assert np.allclose(seconds(layer(speed=.5), [1, 2, 3]), [0, .5, 1])
     assert np.allclose(seconds(layer(loop=.5), [1, 1.2, 1.5, 1.7]), [0, .2, 0, .2], atol=1e-6)  # a round shows the file's start
     assert np.allclose(seconds(layer(frames_held=6), [1, 1.05, 1.1]), [0, 0, .1])
+    assert np.allclose(seconds(layer(delay=.4), [1, 1.4, 2]), [0, 0, .6])
+    assert np.allclose(seconds(layer(speed=2, delay=.5), [1, 1.5, 2]), [0, 0, 1])
+    assert np.allclose(seconds(layer(time=lambda t: 3 * X.sin(t / 3)), [1, 2]), [0, 3 * (np.sin(2 / 3) - np.sin(1 / 3))], atol=1e-6)
+    s = P.Scene(fps=60)
+    lake = P.VideoMobject("lake.mp4", width=4)
+    s.add(held := P.Layer(lake))
+    s.wait(2)
+    held.set(speed=-1)  # what a later line says changes nothing before it
+    s.wait(1)
+    assert np.allclose(seconds(s, [0, 1, 2.5]), [0, 1, 1.5])
     with pytest.warns(UserWarning, match="time of its own"):
         assert not heard(layer(speed=2))
+    with pytest.raises(DiagnosticError, match="keeps time of its own"):
+        s = P.Scene(fps=60)
+        s.add(P.Layer(lake := P.VideoMobject("lake.mp4"), speed=.5))
+        s.play(P.Wait(1), P.FadeOut(P.Square()).at(lake.end - 1))
+        s.to_wire()
+
+
+def test_a_spring_that_only_its_time_reads_is_stepped(files, seconds):
+    x = P.ValueTracker(0)
+    s = P.Scene(fps=60)
+    s.add(P.VideoMobject("lake.mp4", time=P.Spring(1, .3).follow(x.value)))
+    s.play(x.animate(run_time=.1).set_value(2))
+    s.wait(1)
+    got = seconds(s, [0, .1, .3, 1])
+    assert got[0] == 0 and got[1] < 1 and got[1] < got[2]  # it lags behind
+
+
+def test_a_layers_mask_is_at_the_scenes_time(files, seconds):
+    s = P.Scene(fps=60)
+    s.wait(1)
+    s.add(P.Layer(P.Square(), mask=P.VideoMobject("lake.mp4", width=4), mask_by="luminance", speed=.5))
+    s.wait(1)
+    assert np.allclose(seconds(s, [1, 1.5]), [0, .5])
 
 
 def test_a_copy_plays_by_itself(files, seconds):
