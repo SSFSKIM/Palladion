@@ -1537,7 +1537,7 @@ TEST(OutputReference, WhiteAndPeakOfEveryOutput) {
 
 // ---- Chroma sharpened for the player that spreads it ----------------------------------------------------------------
 
-// Cb and Cr of every texel, in codes, unrounded, and samples whose chroma is no more than the mean of a block's.
+// Cb and Cr of every texel, in codes, unrounded, and samples whose chroma is no more than a mean about its place.
 struct Plain {
   std::vector<double> pixels;  // two a texel
   std::vector<std::uint16_t> samples;
@@ -1560,8 +1560,8 @@ Plain plain_of(const reference::Picture& p, ir::OutputTransform t) {
         double sum = 0, weight = 0;
         const bool top_left = chroma_top_left(t);
         for (int j = top_left ? -1 : 0; j < 2; ++j)
-          for (int i = top_left ? -1 : 0; i < 2; ++i) {
-            const double by = top_left ? (2 - std::abs(i)) * (2 - std::abs(j)) : 1;
+          for (int i = -1; i < 2; ++i) {
+            const double by = (2 - std::abs(i)) * (top_left ? 2 - std::abs(j) : 1);
             sum += by * at(x + i, y + j, c), weight += by;
           }
         out.samples[std::size_t(h + y / 2) * std::size_t(w) + std::size_t(x + c)] = std::uint16_t(std::uint16_t(std::floor(sum / weight + .5)) << 6);
@@ -1578,8 +1578,8 @@ double off(const std::vector<std::uint16_t>& samples, const Plain& want, U w, U 
   double sum = 0;
   for (int y = 0; y < int(h); ++y)
     for (int x = 0; x < int(w); ++x) {
-      const int nx = x / 2 + (x % 2 || top_left ? 1 : -1), ny = y / 2 + (y % 2 || top_left ? 1 : -1);
-      const double wx = !top_left ? .25 : x % 2 ? .5 : 0, wy = !top_left ? .25 : y % 2 ? .5 : 0;
+      const int nx = x / 2 + 1, ny = y / 2 + (y % 2 || top_left ? 1 : -1);
+      const double wx = x % 2 ? .5 : 0, wy = !top_left ? .25 : y % 2 ? .5 : 0;
       for (int c = 0; c < 2; ++c) {
         const double is = (1 - wy) * ((1 - wx) * chroma(x / 2, y / 2, c) + wx * chroma(nx, y / 2, c)) +
                           wy * ((1 - wx) * chroma(x / 2, ny, c) + wx * chroma(nx, ny, c));

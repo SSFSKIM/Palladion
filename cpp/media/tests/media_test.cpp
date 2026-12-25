@@ -49,6 +49,14 @@ TEST(Video, TagsAreBt709LimitedWithTheSrgbTransfer) {
     EXPECT_EQ(hevcMetadataFilter(videoTags(ir::OutputTransform::Srgb)),
               "hevc_metadata=colour_primaries=1:transfer_characteristics=13:matrix_coefficients=1:video_full_range_flag=0"
               ":chroma_sample_loc_type=1");
+    // Of 10 bits every output but PQ has chroma where a player looks for it that reads no tag.
+    for (const auto t : {ir::OutputTransform::Srgb, ir::OutputTransform::Rec709, ir::OutputTransform::DisplayP3, ir::OutputTransform::Pq}) {
+        ColourTags want10 = videoTags(t);
+        if (t != ir::OutputTransform::Pq) want10.chromaLocation = 0, want10.chromaLocationName = "left";
+        EXPECT_EQ(ffmpegTagArgs(videoTags(t, 10)), ffmpegTagArgs(want10));
+        EXPECT_EQ(hevcMetadataFilter(videoTags(t, 10)), hevcMetadataFilter(want10));
+        EXPECT_EQ(videoTags(t, 8).chromaLocation, videoTags(t).chromaLocation);
+    }
 }
 
 TEST(Bitstream, LengthPrefixedUnitsBecomeAnnexB) {

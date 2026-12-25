@@ -268,7 +268,7 @@ public:
             session_ = nullptr;
             return failed("VTCompressionSessionCreate (HEVC, hardware)", s);
         }
-        const ColourTags& tags = videoTags(f.output);
+        const ColourTags tags = videoTags(f);
         primaries_ = CVColorPrimariesGetStringForIntegerCodePoint(tags.primaries);
         transfer_ = CVTransferFunctionGetStringForIntegerCodePoint(tags.transfer);
         matrix_ = CVYCbCrMatrixGetStringForIntegerCodePoint(tags.matrix);
@@ -354,8 +354,10 @@ public:
         if (CVReturn r = CVPixelBufferCreateWithIOSurface(kCFAllocatorDefault, memory, nullptr, buffer.out());
             r != kCVReturnSuccess)
             return failed("CVPixelBufferCreateWithIOSurface", r);
-        const CFStringRef sits = videoTags(format_.output).chromaLocation == 2 ? kCVImageBufferChromaLocation_TopLeft
-                                                                               : kCVImageBufferChromaLocation_Center;
+        const uint8_t place = videoTags(format_).chromaLocation;
+        const CFStringRef sits = place == 0   ? kCVImageBufferChromaLocation_Left
+                                 : place == 2 ? kCVImageBufferChromaLocation_TopLeft
+                                              : kCVImageBufferChromaLocation_Center;
         const std::pair<CFStringRef, CFTypeRef> tags[] = {
             {kCVImageBufferColorPrimariesKey, primaries_},
             {kCVImageBufferTransferFunctionKey, transfer_},
@@ -1015,7 +1017,7 @@ std::string streamSettings(const LoopEncoderOptions& o) {
     char quality[32];
     std::snprintf(quality, sizeof quality, "%.17g", qualityOf(o));
     return std::string("loop/2 videotoolbox ") + build + " hevc speed quality " + quality + " key " +
-           std::to_string(keyInterval(o)) + (o.format.bits == 10 ? " main10" : "") + outputSettings(o.format) + (o.repeats ? " repeats" : " every");
+           std::to_string(keyInterval(o)) + (o.format.bits == 10 ? " main10 left" : "") + outputSettings(o.format) + (o.repeats ? " repeats" : " every");
 }
 
 std::shared_ptr<LoopEncoderHost> createLoopEncoderHost(gpu::Device& d, std::string* error) {

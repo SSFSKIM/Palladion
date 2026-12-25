@@ -167,7 +167,7 @@ void expectStream(const std::string& file, const VideoFormat& f, const char* cod
     EXPECT_EQ(m["color_transfer"], videoTags(ir::OutputTransform::Srgb).transferName);
     EXPECT_EQ(m["color_space"], videoTags(ir::OutputTransform::Srgb).matrixName);
     EXPECT_EQ(m["color_range"], videoTags(ir::OutputTransform::Srgb).rangeName);
-    EXPECT_EQ(m["chroma_location"], videoTags(ir::OutputTransform::Srgb).chromaLocationName);
+    EXPECT_EQ(m["chroma_location"], f.bits == 10 ? "left" : "center");
     if (std::string(codec) == "hevc") EXPECT_EQ(m["profile"], f.bits == 10 ? "Main 10" : "Main");
 }
 
