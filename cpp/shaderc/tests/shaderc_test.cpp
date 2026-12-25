@@ -790,6 +790,39 @@ TEST(ShadercTables, WhateverIsDoneWithATableCompiles) {
   }
 }
 
+TEST(ShadercTables, WhatIsReadInPlaceIsWhatTheArrayWouldGive) {
+  const std::string fields = "float x; float4 rows[100]; int n;", at = "p.rows[at.pixel.x % 100]";
+  // Of two functions of one name the one that takes the array is still the one that does.
+  const std::string picks = "float4 pick<T>(T v) { return 0.0; }\nfloat4 pick<let N : int>(float4 v[N]) { return v[N - 1]; }\n";
+  // A method, whose body no `;` follows; and comments of any length wherever there may be one.
+  const std::string method = "float x; float4 row(int i) { return rows[i]; } float4 rows[100]; float3 low() { return x; }\n [Range(0, 9)] int kinds[50]; int n;";
+  const std::string long_one = "/* " + std::string(200000, 'a') + " */";
+  std::string blanks = fields;
+  for (const char* before : {"float4", "rows", "[100]", "; int n", "int n"}) blanks.insert(blanks.find(before), long_one);
+  const std::pair<std::string, bool> all[] = {
+      {effect("return c + pick(p.rows);", fields, picks), true},
+      {effect("float rows = p.x; return rows * " + at + ";", fields), false},                    // another thing of that name
+      {effect("return c + pick(p.rows) + p.more[at.pixel.x % 60];", fields + " float4 more[60];", picks), true},
+      {effect("return c + p.row(at.pixel.x % 100) * float(p.kinds[at.pixel.y % 50]) + float4(p.low(), 0.0);", method), false},
+      {effect("return c + " + at + " / float(p.rows . getCount());", fields), false},
+      {effect("return c + " + at + " * own.x;", fields, "struct Table { float x; };\nstatic const Table own = { 1.0 };\n"), false},
+      {effect("return c + " + at + ";", blanks, long_one), false},
+  };
+  for (const auto& [text, copied] : all) {
+    const auto r = client().ask(compile(text, "E", false, true));
+    ASSERT_TRUE(r->compiled) << text.substr(0, 2000);
+    EXPECT_EQ(said(r->compiled->messages), "") << text.substr(0, 2000);
+    ASSERT_EQ(r->compiled->codes.size(), 2u);
+    const Module m = module_of(r->compiled->codes[0]->code, true);
+    EXPECT_EQ(copies(m), copied) << text.substr(0, 2000);
+    EXPECT_TRUE(valid(r->compiled->codes[0]->code));
+  }
+  // The first is told of the array's last entry.
+  std::vector<std::uint32_t> words(402, bits(0.5f));
+  std::fill(words.begin() + 1 + 4 * 99, words.begin() + 401, bits(-1.0f));
+  EXPECT_NE(checked_says(effect("return c + sqrt(pick(p.rows));", fields, picks), words).find("NaN"), std::string::npos);
+}
+
 TEST(ShadercTables, TheRuleOfThePassesAndASurfaceHaveThemToo) {
   const std::string fields = "float x; int counts[300];";
   const auto r = client().ask(compile(in_passes("return clamp(p.counts[250], 1, 9);", "return before.load(at.pixel) * float(p.counts[at.pixel.x % 300]);", fields), "E", false, true));
