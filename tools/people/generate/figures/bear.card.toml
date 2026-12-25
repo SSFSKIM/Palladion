@@ -1,0 +1,28 @@
+# A brown bear from words: klein's picture from the side, Pixal3D, SkinTokens (class token, 54,000 samples, seed 1), bones named by names.py --creature.
+breath = ["spine 7 scale.x .015", "spine 5 scale.x .012"]
+
+[body]
+hips = "hips"
+chest = [["spine 3", 0.2], ["spine 5", 0.2], ["spine 6", 0.2], ["spine 7", 0.2], ["spine 8", 0.2]]
+neck = [["neck 1", 0.5], ["neck 2", 0.5]]
+head = [["neck 1", 0.15], ["neck 2", 0.2], ["neck 3", 0.2], ["neck 4", 0.2], ["head", 0.25]]
+
+[eyes]                                           # painted: it looks by its head
+left = ["head", 0.230, -0.689, 0.981]
+right = ["head", 0.132, -0.744, 0.974]
+reach = [10, 6, 6]
+
+[limbs]
+"left front paw" = { bones = ["left front leg 1", "left front leg 2", "left front leg 3", "left front leg 4", "left front leg 5"], stands = true, bends = "back" }
+"right front paw" = { bones = ["right front leg 1", "right front leg 2", "right front leg 3", "right front leg 4", "right front leg 5"], stands = true, bends = "back" }
+"left hind paw" = { bones = ["left hind leg 1", "left hind leg 2", "left hind leg 3"], stands = true, bends = "forward" }
+"right hind paw" = { bones = ["right hind leg 1", "right hind leg 2", "right hind leg 3"], stands = true, bends = "forward" }
+
+[places]
+nose = ["head", 0.23, -0.84, 0.86]
+hump = ["spine 9", -0.03, -0.2, 1.19]
+
+[own]
+"left ear back" = ["left ear 1 turn.x .5"]
+"right ear back" = ["right ear 1 turn.x .5"]
+sniff = ["snout 1 turn.x -.12"]

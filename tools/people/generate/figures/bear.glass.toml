@@ -1,0 +1,11 @@
+# Pointed at in its close picture with where.py, then set in by .45 of the radius.
+[[ball]]
+at = [0.2304, -0.6886, 0.981]
+radius = 0.0145
+color = [0.022, 0.012, 0.006]
+bone = "head"
+[[ball]]
+at = [0.1316, -0.7442, 0.9742]
+radius = 0.0145
+color = [0.022, 0.012, 0.006]
+bone = "head"

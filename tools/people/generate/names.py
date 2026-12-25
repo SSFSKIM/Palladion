@@ -10,6 +10,7 @@ the head is the highest thing that hangs from where the arms do. What lies on a 
 from __future__ import annotations
 
 import argparse
+import tomllib
 from pathlib import Path
 
 import numpy as np
@@ -196,85 +197,190 @@ def once(tree, said, tall, near=0.03):
     return out, {i: named[n] for i, n in enumerate(out.names) if n in named}, len(gone)
 
 
+def plain(tree, tall):
+    """The same without the helpers a rigger adds: bones that lie on what they hang from, ends that move nothing, and ends that only share out the
+    turn of the stretch they lie along. Each one's weights go to the bone that moves that stretch anyway."""
+    while True:
+        P, mass, into = tree.places, tree.weights.sum(0) / tree.weights.sum(), {}
+        for i in range(len(tree.names)):
+            p, kids = tree.parents[i], tree.kids(i)
+            if p < 0:
+                continue
+            if np.linalg.norm(P[i] - P[p]) < (0.02 if kids else 0.035) * tall or (not kids and mass[i] < 5e-5):
+                into = {i: p}
+            elif not kids:
+                for b in (b for b in tree.below(p) if b not in (i, p)):
+                    u = tree.parents[b]
+                    d = P[b] - P[u]
+                    if (tree.kids(b) or u != p) and np.linalg.norm(P[i] - P[u] - np.clip((P[i] - P[u]) @ d / (d @ d), 0, 1) * d) < 0.09 * tall:
+                        into = {i: u}
+                        break
+            if into:
+                break
+        if not into:
+            return tree
+        tree = tree.without(set(into), into)
+
+
 def creature(tree, points):
-    """Names by place for a body with a head before it: legs, neck, head, tail, wings. {number: name}, and the limbs as chains."""
+    """Names by place for a body on two or four legs with its head before it. `limbs`: {name: its bones from where it hangs to the ankle}."""
     P, low, tall = tree.places, points[:, 2].min(), np.ptp(points[:, 2])
-    long = np.ptp(points[:, 1])
     ends = tree.ends()
-    ground = [e for e in ends if P[e, 2] < low + 0.1 * tall]
-    middle = (points[:, 1].min() + points[:, 1].max()) / 2
-    limbs, said, taken = {}, {}, set()
-    pairs = {}
-    for e in ground:
-        way = tree.up(e)
-        # A leg begins where it leaves the others' way.
-        others = {b for o in ends if o != e and np.linalg.norm(P[o] - P[e]) > 0.12 * tall for b in tree.up(o)}
-        leg = [b for b in way if b not in others][::-1]
+    # Ends near the ground whose ways meet near the ground are the toes of one foot.
+    feet = []
+    for e in (e for e in ends if P[e, 2] < low + 0.1 * tall or (P[e, 2] < low + 0.2 * tall and tree.weights[:, e].max() > 0 and points[tree.weights[:, e] > 0.5, 2].min(initial=np.inf) < low + 0.02 * tall)):
+        for foot in feet:
+            if P[(m := tree.meet(foot[0], e)), 2] < low + 0.25 * tall:
+                foot[:] = [m, *foot[1:], e]
+                break
+        else:
+            feet.append([e, e])
+    ways = {f[0]: tree.up(f[0]) for f in feet}
+    free = [e for e in ends if not set(tree.up(e)) & set(ways)]
+    fore = [e for e in free if P[e, 2] > low + 0.35 * tall]
+    if not fore or not feet:
+        raise SystemExit("no bone goes to its head, or none to the ground: take the rig of another seed")
+    nose = min(fore, key=lambda e: P[e, 1])
+    shared = {}
+    for way in [*ways.values(), tree.up(nose)]:
+        for b in way:
+            shared[b] = shared.get(b, 0) + 1
+    legs = []
+    for foot, way in ways.items():
+        leg = [b for b in way if shared[b] == 1][::-1]
+        toes = [[b for b in tree.up(e) if b not in leg and b not in tree.up(foot)][::-1] for f in feet if f[0] == foot for e in f[1:]]
         if len(leg) < 2:
             continue
-        side = "left" if P[e, 0] > 0 else "right"
-        top = P[leg[0]]
-        pairs.setdefault(tuple(leg[:1]), (leg, side, top))
-    legs = sorted(pairs.values(), key=lambda v: v[2][1])
-    four = len(legs) >= 4
-    for leg, side, top in legs:
-        name = side + ((" front paw" if top[1] < middle else " hind paw") if four else " foot")
-        if name in limbs and len(limbs[name]) >= len(leg):
-            continue
-        limbs[name] = leg
-    for leg in limbs.values():
-        taken |= set(leg)
-    free = [e for e in ends if not taken & set(tree.up(e))]
-    fore = [e for e in free if P[e, 2] > low + 0.4 * tall] or free
-    nose = min(fore, key=lambda e: P[e, 1] - 0.3 * P[e, 2])
-    trunk_top = max({b for leg in limbs.values() for b in [tree.parents[leg[0]]] if b >= 0}, key=lambda b: -P[b, 1] if four else P[b, 2], default=0)
-    way = tree.up(nose)
-    root = tree.up(nose)[-1]
-    neck = [b for b in way if b not in tree.up(trunk_top)][::-1]
-    limbs_of = {"neck and head": neck}
-    back = [e for e in free if e != nose and not set(neck) & set(tree.up(e)) and P[e, 1] > middle + 0.25 * long]
-    if back:
-        tail = tree.up(max(back, key=lambda e: P[e, 1]))
-        limbs_of["tail"] = [b for b in tail if b not in way and b not in taken][::-1]
-    for name, leg in limbs.items():
-        for k, b in enumerate(leg, 1):
-            said[b] = f"{name.replace(' paw', '').replace(' foot', '')} leg {k}"
-    for k, b in enumerate(neck, 1):
+        ankle = next((k for k, b in enumerate(leg) if P[b, 2] < low + 0.17 * tall), len(leg) - 1)
+        legs.append((leg[: ankle + 1], [t for t in [leg[ankle + 1 :], *toes] if t]))
+    legs.sort(key=lambda v: P[v[0][0], 1])
+    said, limbs = {}, {}
+    for pair, (one, end) in enumerate((("front", "paw"), ("hind", "paw")) if len(legs) >= 4 else (("", "foot"),)):
+        two = sorted(legs[2 * pair : 2 * pair + 2], key=lambda v: -P[v[0][0], 0])
+        for side, (leg, toes) in zip(SIDES, two):
+            limbs[" ".join(w for w in (side, one, end) if w)] = leg
+            for k, b in enumerate(leg, 1):
+                said[b] = " ".join(w for w in (side, one, "leg", str(k)) if w)
+            for t, toe in enumerate(toes, 1):
+                for k, b in enumerate(toe, 1):
+                    said[b] = " ".join(w for w in (side, one, "toe" if len(toes) > 1 else "toes", str(t) if len(toes) > 1 else "", str(k)) if w)
+    trunk = [b for b in tree.up(nose) if shared[b] > 1][::-1]
+    neck = [b for b in tree.up(nose) if shared[b] == 1][::-1]
+    # The head is where ears hang; without ears, where the neck has come to its top and turns forward.
+    ears = [b for b in neck if len(tree.kids(b)) > 1]
+    head = ears[-1] if ears else next(b for b in neck if P[b, 2] > P[neck, 2].max() - 0.03 * tall)
+    for k, b in enumerate(neck[: neck.index(head)], 1):
         said[b] = f"neck {k}"
-    for k, b in enumerate(limbs_of.get("tail", ()), 1):
-        said[b] = f"tail {k}"
-    trunk = [b for b in tree.up(neck[0])[1:] if b not in said][::-1] if neck else [root]
-    for k, b in enumerate(trunk, 1):
-        said[b] = "hips" if k == 1 else f"spine {k - 1}"
-    return said, limbs, neck, limbs_of.get("tail", []), trunk
+    said[head] = "head"
+    for k, b in enumerate(neck[neck.index(head) + 1 :], 1):
+        said[b] = f"snout {k}"
+    middle = np.mean([P[k, 0] for k in tree.kids(head) if k not in said] or [0])
+    for e in ends:
+        way = [b for b in tree.up(e) if b not in said and b not in trunk][::-1]
+        if not way:
+            continue
+        if head in tree.up(e):
+            what = ("left" if P[way[0], 0] > middle else "right") + " ear"
+        elif P[way[-1], 1] > P[trunk[0], 1]:
+            what = "tail"
+        else:
+            continue
+        for k, b in enumerate(way, 1):
+            said.setdefault(b, f"{what} {k}")
+    for k, b in enumerate(trunk):
+        said[b] = "hips" if k == 0 else f"spine {k}"
+    return said, limbs, neck[: neck.index(head) + 1], sorted((b for b, n in said.items() if n.startswith("tail")), key=lambda b: said[b]), trunk
 
 
 def draft(tree, said, limbs, neck, tail, trunk, name):
-    """A card's first draft for a creature: which bones are whose, eyes and places to be read off a plan."""
-    n = lambda b: said[b]  # noqa: E731
-    mass = tree.weights.sum(0)
-    head = max(neck[len(neck) // 2 :], key=lambda b: mass[b]) if neck else trunk[-1]
-    turn = neck[: neck.index(head) + 1] if head in neck else [head]
-    share = np.linspace(1, 2, len(turn))
-    share = share / share.sum()
-    rows = [f"# {name}: drafted by names.py from where its bones are. Places are metres: x to its left, y behind it, z up; read them off bones.py's plan.", ""]
-    rows += [f'breath = ["{n(trunk[-1])} scale.x .015"]', "", "[body]", f'hips = "{n(trunk[0])}"', f'chest = "{n(trunk[-1])}"']
-    if len(turn) > 1:
-        rows.append(f'neck = "{n(turn[0])}"')
-    rows.append("head = [" + ", ".join(f'["{n(b)}", {s:.2f}]' for b, s in zip(turn, share)) + "]")
-    p = tree.places[head]
-    rows += ["", "[eyes]                          # these two are guesses beside the head's bone", f'left = ["{n(head)}", {abs(p[0]) + .03:.3f}, {p[1] - .05:.3f}, {p[2] + .05:.3f}]', f'right = ["{n(head)}", {-abs(p[0]) - .03:.3f}, {p[1] - .05:.3f}, {p[2] + .05:.3f}]', "reach = [10, 6, 6]"]
-    rows += ["", "[limbs]"]
-    low = np.array([tree.places[b, 2] for leg in limbs.values() for b in leg]).min() if limbs else 0
+    """A card's first draft for a creature: which bones are whose; eyes and places are to be read off a plan."""
+    n = lambda b: f'"{said[b]}"'  # noqa: E731
+    P = tree.places
+
+    def row(bones, shares):
+        shares = np.asarray(shares, float) / np.sum(shares)
+        return "[" + ", ".join(f"[{n(b)}, {s:.2f}]" for b, s in zip(bones, shares)) + "]"
+
+    head = neck[-1]
+    rows = [f"# {name}: drafted by names.py from where its bones are. Metres: x to its left, y behind it, z up; read places off bones.py's plan.", ""]
+    rows += [f"breath = [\"{said[trunk[-1]]} scale.x .015\"]", "", "[body]", f"hips = {n(trunk[0])}"]
+    if len(trunk) > 1:
+        rows.append(f"chest = {row(trunk[1:], np.ones(len(trunk) - 1))}")
+    if len(neck) > 2:
+        rows.append(f"neck = {row(neck[:2], (1, 1))}")
+    rows.append(f"head = {row(neck, np.linspace(1, 2.5, len(neck)))}")
+    p = P[head]
+    rows += ["", "[eyes]  # guesses beside the head's bone"]
+    rows += [f"{s} = [{n(head)}, {p[0] + d:.3f}, {p[1] - 0.05:.3f}, {p[2] + 0.03:.3f}]" for s, d in (("left", 0.03), ("right", -0.03))] + ["reach = [10, 6, 6]", "", "[limbs]"]
     for limb, leg in limbs.items():
-        # The end is the joint over the ground; toes after it lie as they lay.
-        end = next((k for k, b in enumerate(leg) if tree.places[b, 2] < low + 0.09 * np.ptp(tree.places[:, 2])), len(leg) - 1)
-        chain = leg[: max(end, 1) + 1]
-        rows.append(f'"{limb}" = {{ bones = [{", ".join(chr(34) + n(b) + chr(34) for b in chain)}], stands = true{", bends = " + chr(34) + "back" + chr(34) if "front" in limb else ""} }}')
-    rows += ["", "[places]", f'nose = ["{n(head)}", {tree.places[neck[-1]][0] if neck else 0:.3f}, {tree.places[neck[-1]][1] if neck else 0:.3f}, {tree.places[neck[-1]][2] if neck else 0:.3f}]']
+        p = P[leg]
+        d = (p[-1] - p[0]) / np.linalg.norm(p[-1] - p[0])
+        off = p - p[0] - ((p - p[0]) @ d)[:, None] * d
+        bend = off[int(np.linalg.norm(off, axis=1).argmax())]
+        way = "back" if "front" in limb else "forward" if "hind" in limb else "forward" if bend[1] < 0 else "back"
+        rows.append(f'"{limb}" = {{ bones = [{", ".join(map(n, leg))}], stands = true, bends = "{way}" }}')
     if tail:
-        rows += ["", "[own]", "wag = [" + ", ".join(f'"{n(b)} turn.z .4"' for b in tail) + "]"]
+        rows += ["", "[own]", "wag = [" + ", ".join(f'"{said[b]} turn.z .4"' for b in tail) + "]"]
     return "\n".join(rows) + "\n"
+
+
+def tidy(weights, parents, points, faces, least=0.25, soft=0.0):
+    """Takes away what a bone moves far from the rest of what it moves (a beak's tip that goes with a toe): of the pieces of the surface that a bone
+    has a hand in, those that do not adjoin what the bone above it moves and those with less than `least` of the largest one's weight. Points left with next to nothing take their neighbours' weights.
+    `soft`: metres over which one bone's hold passes into the next one's: a thick limb folds hard without."""
+    from scipy.sparse import coo_matrix, diags
+    from scipy.sparse.csgraph import connected_components
+    from scipy.spatial import cKDTree
+
+    first, one = np.unique(np.round(points * 1e5).astype(np.int64), axis=0, return_index=True, return_inverse=True)[1:]
+    one = one.ravel()
+    w, f, count = weights[first].copy(), one[faces], len(first)
+    a, b = np.concatenate([f[:, [0, 1]], f[:, [1, 2]], f[:, [2, 0]]]).T
+    near = coo_matrix((np.ones(2 * len(a)), (np.r_[a, b], np.r_[b, a])), (count, count)).tocsr()
+    lost, held = 0, {}
+    depth = lambda k: 0 if parents[k] < 0 else 1 + depth(parents[k])  # noqa: E731
+    for k in sorted(range(w.shape[1]), key=depth):
+        p = parents[k]
+        while p >= 0 and not held[p].any():
+            p = parents[p]
+        on = np.flatnonzero(w[:, k] > 0.01)
+        held[k] = np.zeros(count, bool)
+        if len(on) < 2:
+            continue
+        number, piece = connected_components(near[on][:, on], directed=False)
+        much = np.bincount(piece, w[on, k])
+        if p >= 0:
+            beside = held[p].copy()
+            for _ in range(2):
+                beside |= near @ beside > 0
+            touches = np.bincount(piece, beside[on]) > 0
+            much = much * touches
+        off = on[much[piece] <= least * much.max()]
+        w[off, k] = 0
+        held[k][on] = True
+        held[k][off] = False
+        lost += len(off)
+    known = w.sum(1) > 0.35
+    w[~known] = 0
+    w[known] /= w[known].sum(1, keepdims=True)
+    for _ in range(200):
+        if known.all():
+            break
+        more = near[~known] @ w
+        found = more.sum(1) > 0
+        if not found.any():
+            break
+        at = np.flatnonzero(~known)[found]
+        w[at] = more[found] / more[found].sum(1, keepdims=True)
+        known[at] = True
+    if not known.all():  # crumbs of surface that hang on nothing
+        w[~known] = w[known][cKDTree(points[first][known]).query(points[first][~known])[1]]
+    if soft:
+        long = np.linalg.norm(points[first][a] - points[first][b], axis=1).mean()
+        near = diags(1 / np.maximum(np.asarray((near > 0).sum(1)).ravel(), 1)) @ (near > 0)
+        for _ in range(round(2 * (soft / long) ** 2)):
+            w = 0.5 * w + 0.5 * (near @ w)
+    return w[one], lost
 
 
 def main():
@@ -282,6 +388,8 @@ def main():
     parser.add_argument("source", type=Path)
     parser.add_argument("target", type=Path)
     parser.add_argument("--creature", action="store_true")
+    parser.add_argument("--soft", type=float, default=0.0, help="metres over which one bone's hold passes into the next one's; .04 for a bear, nothing for thin legs")
+    parser.add_argument("--glass", help="eyes of glass over painted ones, from a TOML: [[ball]] at = [x, y, z], radius, color = [r, g, b], bone")
     a = parser.parse_args()
     g = glb.Glb(a.source)
     points, faces, normals, uv = g.mesh()
@@ -297,16 +405,22 @@ def main():
     tree, p = Tree(names, parents, places @ turn.T, weights), points @ turn.T
     human = None
     if a.creature:
+        many = len(tree.names)
+        tree = plain(tree, np.ptp(p[:, 2]))
         said, limbs, neck, tail, trunk = creature(tree, p)
         a.target.with_suffix(".card.toml").write_text(draft(tree, said, limbs, neck, tail, trunk, a.target.stem))
-        gone = 0
+        gone = many - len(tree.names)
     else:
         said = person(tree, p)
         tree, said, gone = once(tree, said, np.ptp(p[:, 2]))
         human = {n: i for i, n in said.items()}
+    tree.weights, lost = tidy(tree.weights, tree.parents, p, faces, soft=a.soft)
     out = [said.get(i, f"loose {i}") for i in range(len(tree.names))]
-    glb.write(a.target, points, faces, uv, source=g, normals=normals, name=a.target.stem, human=human, bones={"names": out, "parents": tree.parents, "joints": tree.places @ turn, "weights": tree.weights})
-    print(f"{a.target.name}: {len(said)} of {len(out)} bones named" + (f", {gone} that lay on others gone" if gone else "") + "; without a name: " + (", ".join(n for i, n in enumerate(out) if i not in said) or "none"))
+    round_, corners = glb.ball()
+    glass = tomllib.loads(Path(a.glass).read_text())["ball"] if a.glass else ()
+    more = [{"name": f"glass {k}", "bone": b["bone"], "points": np.array(b["at"]) @ turn + b["radius"] * round_, "faces": corners, "normals": round_, "color": b["color"]} for k, b in enumerate(glass)]
+    glb.write(a.target, points, faces, uv, more=more, source=g, normals=normals, name=a.target.stem, human=human, bones={"names": out, "parents": tree.parents, "joints": tree.places @ turn, "weights": tree.weights})
+    print(f"{a.target.name}: {lost} points taken from bones that are elsewhere; {len(said)} of {len(out)} bones named" + (f", {gone} that lay on others gone" if gone else "") + "; without a name: " + (", ".join(n for i, n in enumerate(out) if i not in said) or "none"))
 
 
 if __name__ == "__main__":

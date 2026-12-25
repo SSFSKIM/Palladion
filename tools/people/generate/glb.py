@@ -77,6 +77,16 @@ def normals_of(points, faces):
     return n / np.maximum(np.linalg.norm(n, axis=1, keepdims=True), 1e-20)
 
 
+def ball(around=32, high=20):
+    """A round of radius 1: points and triangles."""
+    a, b = np.meshgrid(np.linspace(0, 2 * np.pi, around, endpoint=False), np.linspace(0, np.pi, high + 1))
+    p = np.stack([np.sin(b) * np.cos(a), np.cos(b), np.sin(b) * np.sin(a)], -1).reshape(-1, 3)
+    i, j = np.meshgrid(np.arange(around), np.arange(high))
+    at = lambda i, j: (j * around + i % around).ravel()  # noqa: E731
+    f = np.concatenate([np.stack([at(i, j), at(i + 1, j), at(i + 1, j + 1)], 1), np.stack([at(i, j), at(i + 1, j + 1), at(i, j + 1)], 1)])
+    return p, f[np.linalg.norm(np.cross(p[f[:, 1]] - p[f[:, 0]], p[f[:, 2]] - p[f[:, 0]]), axis=1) > 1e-9]
+
+
 class Writer:
     def __init__(self):
         self.body, self.json = bytearray(), {"asset": {"version": "2.0", "generator": "palladion tools/people/generate"}, "bufferViews": [], "accessors": []}
@@ -107,9 +117,18 @@ class Writer:
         Path(path).write_bytes(struct.pack("<4sII", b"glTF", 2, size) + struct.pack("<I4s", len(head), b"JSON") + head + struct.pack("<I4s", len(self.body), b"BIN\0") + bytes(self.body))
 
 
-def write(path, points, faces, uv=None, *, source: Glb | None = None, normals=None, bones=None, human=None, name="figure"):
+def _moved(of, by, key="source"):
+    """The same with every number under `key` raised: pictures of a second file come after the first one's."""
+    if isinstance(of, dict):
+        return {k: v + by if k == key and isinstance(v, int) else _moved(v, by, key) for k, v in of.items()}
+    return [_moved(v, by, key) for v in of] if isinstance(of, list) else of
+
+
+def write(path, points, faces, uv=None, *, source: Glb | None = None, normals=None, bones=None, human=None, name="figure", more=()):
     """`source`: whose material and pictures it keeps. `bones`: dict(names, parents (-1: none), joints, weights n x bones).
-    `human`: {VRM's name of a bone: its number}; with it the file is a VRM 1, whose bones every reader knows by name."""
+    `human`: {VRM's name of a bone: its number}; with it the file is a VRM 1, whose bones every reader knows by name.
+    `more`: things of their own beside it, each moved whole by one bone: dict(name, bone, points, faces, normals) and either `source` with `uv`, the
+    file whose look it has, or a `color` and `roughness`."""
     w = Writer()
     points = np.asarray(points, np.float32)
     normals = np.asarray(normals_of(points, faces) if normals is None else normals, np.float32)
@@ -150,6 +169,28 @@ def write(path, points, faces, uv=None, *, source: Glb | None = None, normals=No
         back[:, 3, :3] = -joints
         w.json["skins"] = [{"joints": list(range(1, len(joints) + 1)), "inverseBindMatrices": w.array(back.reshape(-1, 16), "MAT4")}]
         nodes[0]["skin"] = 0
+        for thing in more:
+            p, many = np.asarray(thing["points"], np.float32), len(thing["points"])
+            joint = np.zeros((many, 4), np.uint16)
+            joint[:, 0] = bones["names"].index(thing["bone"])
+            looks = w.json.setdefault("materials", [])
+            attributes = {"POSITION": w.array(p, "VEC3", target=34962, bounds=True), "NORMAL": w.array(np.asarray(thing["normals"], np.float32), "VEC3", target=34962)}
+            if "source" in thing:
+                g = thing["source"].json
+                images, pictures = w.json.setdefault("images", []), w.json.setdefault("textures", [])
+                material = json.loads(json.dumps(g["materials"][0])) | {"name": thing["name"]}
+                shift = len(pictures)
+                for t in g["textures"]:  # its samplers are the first file's: all of them come from one maker
+                    pictures.append(_moved(t, len(images)))
+                images += [{"mimeType": im["mimeType"], "bufferView": w.view(thing["source"].view(im["bufferView"]))} for im in g["images"]]
+                looks.append(_moved(material, shift, "index"))
+                attributes["TEXCOORD_0"] = w.array(np.asarray(thing["uv"], np.float32), "VEC2", target=34962)
+            else:
+                looks.append({"name": thing["name"], "pbrMetallicRoughness": {"baseColorFactor": [*thing["color"], 1.0], "metallicFactor": 0.0, "roughnessFactor": thing.get("roughness", 0.06)}})
+            attributes |= {"JOINTS_0": w.array(joint, "VEC4", target=34962), "WEIGHTS_0": w.array(np.eye(4, dtype=np.float32)[np.zeros(many, int)], "VEC4", target=34962)}
+            w.json["meshes"].append({"name": thing["name"], "primitives": [{"attributes": attributes, "indices": w.array(np.asarray(thing["faces"], np.uint32).ravel(), "SCALAR", target=34963), "material": len(looks) - 1}]})
+            roots.append(len(nodes))
+            nodes.append({"name": thing["name"], "mesh": len(w.json["meshes"]) - 1, "skin": 0})
         if human:
             w.json.setdefault("extensionsUsed", []).append("VRMC_vrm")
             meta = {"name": name, "version": "1", "authors": ["generated"], "licenseUrl": "https://vrm.dev/licenses/1.0/"}

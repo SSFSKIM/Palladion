@@ -1,10 +1,11 @@
 """Stands a generated mesh up: level on its feet or its keel, facing us, its lowest point on the ground, in metres.
 
-    python3 stand.py raw.glb out.glb --height 1.45 [--level auto|none|<nod>,<tilt>] [--turn auto|<degrees>] [--long 3.2]
+    python3 stand.py raw.glb out.glb --height 1.45 [--level auto|none|flat[:<nod>,<tilt>]|<nod>,<tilt>] [--turn auto|back|<degrees>] [--long 3.2]
 
 Pixal3D keeps the picture's own camera: what was seen from above comes out tipped, what was seen three quarters comes out turned.
 `--level auto` lays the plane that it would come to rest on flat; two numbers nod it forward and tilt it to its left by degrees instead.
-`--turn auto` finds the plane that it is most alike on both sides of, and turns that to face us (the nearer way; add 180 if it is the tail).
+`flat` puts the way it is thinnest upright, for a boat or a tray, and then nods and tilts it, as it faces us, by the degrees after the colon.
+`--turn auto` finds the plane that it is most alike on both sides of, and turns that to face us (the nearer way; `back` is the other, if that was the tail).
 `--height`, or `--long` for the longest side on the ground, in metres. It says the angles it took, so that they can be told again."""
 
 from __future__ import annotations
@@ -77,6 +78,16 @@ def level(points, faces, most=40.0):
     return turn
 
 
+def flat(points, faces):
+    """The turn that brings the way it is thinnest upright, the nearer end up: for a boat, a tray, a fish, whatever does not stand on feet."""
+    p = spread(points, faces, 20_000)
+    up = np.linalg.svd(p - p.mean(0), full_matrices=False)[2][2]
+    up = up * (1 if up[1] > 0 else -1)
+    k, c = np.cross(up, (0, 1.0, 0)), up[1]
+    K = np.array([[0, -k[2], k[1]], [k[2], 0, -k[0]], [-k[1], k[0], 0]])
+    return np.eye(3) + K + K @ K / (1 + c)
+
+
 def facing(points, faces):
     """By how many degrees about y it is to be turned so that its two sides mirror each other."""
     p = spread(points, faces, 4000)
@@ -101,8 +112,13 @@ def facing(points, faces):
 
 def stood(points, faces, *, height=None, long=None, levelled="auto", turned="auto"):
     """The turn, the scale and the shift, and what was found."""
+    after = np.eye(3)
     if levelled == "auto":
         turn = level(points, faces)
+    elif levelled.startswith("flat"):
+        nod, tilt = map(float, (levelled[5:] or "0,0").split(","))
+        turn = flat(points, faces)
+        after = about("z", -tilt) @ about("x", nod)
     elif levelled == "none":
         turn = np.eye(3)
     else:
@@ -110,8 +126,8 @@ def stood(points, faces, *, height=None, long=None, levelled="auto", turned="aut
         turn = about("z", -tilt) @ about("x", nod)
     lean = np.degrees(np.arccos(np.clip(turn[1, 1], -1, 1)))
     p = points @ turn.T
-    yaw = facing(p, faces) if turned == "auto" else float(turned)
-    turn = about("y", yaw) @ turn
+    yaw = facing(p, faces) if turned == "auto" else facing(p, faces) + 180 if turned == "back" else float(turned)
+    turn = after @ about("y", yaw) @ turn
     p = points @ turn.T
     size = np.ptp(p, 0)
     k = height / size[1] if height else long / max(size[0], size[2]) if long else 1.0

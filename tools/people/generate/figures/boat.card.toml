@@ -1,0 +1,19 @@
+# An old rowing boat from words: klein's picture without oars and one of an oar, Pixal3D for both, joined by boat.parts.toml. Its bow is its front.
+[body]
+hips = "base"
+
+[places]
+"middle seat" = ["base", 0, -0.3, 0.62]
+"stern seat" = ["base", 0, 1.02, 0.66]
+"left rowlock" = ["base", 0.71, 0, 0.8]
+"right rowlock" = ["base", -0.71, 0, 0.8]
+"left handle" = ["left oar", 0.12, 0, 0.9]
+"right handle" = ["right oar", -0.12, 0, 0.9]
+bow = ["base", 0.1, -1.6, 1.4]
+
+[own]
+stroke = ["left oar turn.z .6", "right oar turn.z -.6"]    # 1: the blades are at the stern, -1: at the bow
+dip = ["left oar turn.y .2", "right oar turn.y -.2"]       # the blades go down
+feather = ["left oar turn.x 1.2", "right oar turn.x 1.2"]  # and lie flat
+"left dip" = ["left oar turn.y .2"]
+"right dip" = ["right oar turn.y -.2"]

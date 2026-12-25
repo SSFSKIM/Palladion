@@ -1,0 +1,25 @@
+# A grey heron from words: Z-Image's picture, Pixal3D, SkinTokens (class token, seed 1), bones named by names.py --creature. Its wings are shut for good.
+breath = ["hips scale.x .01"]
+
+[body]
+hips = "hips"
+neck = [["neck 1", 0.5], ["neck 2", 0.5]]
+head = [["neck 1", 0.1], ["neck 2", 0.15], ["neck 3", 0.2], ["neck 4", 0.25], ["head", 0.3]]
+
+[eyes]                                           # painted: it looks by its head
+left = ["snout 1", 0.023, -0.14, 0.905]
+right = ["snout 1", -0.023, -0.12, 0.905]
+reach = [10, 6, 6]
+
+[limbs]
+"left foot" = { bones = ["left leg 1", "left leg 2", "left leg 3"], stands = true, bends = "back" }
+"right foot" = { bones = ["right leg 1", "right leg 2", "right leg 3"], stands = true, bends = "back" }
+
+[places]
+"beak's tip" = ["snout 2", -0.085, -0.34, 0.8]
+
+[own]
+"neck out" = ["neck 1 turn.x -.5", "neck 2 turn.x -.3", "neck 3 turn.x .35", "neck 4 turn.x .45"]
+"tail up" = ["tail 1 turn.x .4"]
+"left toes shut" = ["left toe 2 1 turn.x .7", "left toe 1 1 turn.x -.5", "left toe 3 1 turn.x -.5"]
+"right toes shut" = ["right toe 2 1 turn.x .7", "right toe 3 1 turn.x .7", "right toe 1 1 turn.x -.5"]

@@ -1,0 +1,18 @@
+# Read off the plans of boat.glb at 3.4 m (bones.py). The oar is a picture and a mesh of its own, laid twice through the places of the rowlocks.
+["left oar"]
+joint = [0.71, 0.0, 0.8]
+file = "../meshes/oar-figure.glb"
+from = [0.08, 0.0, 0.9]
+to = [2.35, 0.0, 0.54]
+wide = 0.125
+broad = [0, 0.3, 1]
+drops = [{ above = [[0.345, 0.134, 0.31], [0.75, 0.27, 0.6]] }]   # a round knob that the picture had at its end
+
+["right oar"]
+joint = [-0.71, 0.0, 0.8]
+file = "../meshes/oar-figure.glb"
+from = [-0.08, 0.0, 0.9]
+to = [-2.35, 0.0, 0.54]
+wide = 0.125
+broad = [0, 0.3, 1]
+drops = [{ above = [[0.345, 0.134, 0.31], [0.75, 0.27, 0.6]] }]   # a round knob that the picture had at its end
