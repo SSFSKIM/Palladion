@@ -3,6 +3,7 @@
 
 #include "palladion/gpu/testkit.h"
 #include "palladion/reference/closedform_kit.h"
+#include "palladion/scene/moments.h"
 #include "shutter_frames.h"
 
 namespace palladion::render::view3d::raster_test {
@@ -32,7 +33,11 @@ struct Drawer {
     Ask ask{.width = width, .height = height, .steps = s.only < 0 ? s.steps : 1, .two_views = two_views, .wide = wide, .lit = wide};
     if (s.deep || s.glass || s.edges || s.beside || s.shapes || s.covered_shape)  // more than a cold view's pools take
       ask.pools = {{"nodes", A(width) * height * 16}, {"tail32", 60'000}, {"tail128", 60'000}, {"tail512", 20'000}, {"lists", A(width) * height}};
-    if (two_views && two_moments && s.steps == 8) s.steps = 2, s.overlays = 8;
+    if (two_views && two_moments && s.steps == 8) {
+      Shutter two = s;
+      two.steps = 2, two.overlays = 8;
+      if (!scene::comes_or_goes(*shutter_frame(meshes, two, width, height)->scene3)) s = two;  // as render/source describes it
+    }
     [&] {
       ASSERT_NO_FATAL_FAILURE(instantiate_frame(d, reg, pl, shutter_frame(meshes, s, width, height), meshes, store, ask, f));
       if (wide) {
@@ -238,6 +243,25 @@ TEST_P(ShutterGpu, WiresThatCrossThePictureLeaveNoComb) {
     std::printf("[shutter] wires%s: rms from 64 steps: two views %.3f, eight steps %.3f\n", together ? " with their wall" : "", ours, steps);
     // Read at places 2.5 px apart it is .39 before the still wall, and read at places alone .25 with one that goes along.
     EXPECT_LT(ours, (together ? .21 : .33) * steps);
+  }
+  EXPECT_TRUE(tk::noErrors(*dev));
+}
+
+// What is hidden by a scale of 0 and comes within the shutter has no motion out of a point: a line that is drawn on in
+// stretches, the frame in which one node takes the place of them all, and, as ever, a thing that does shrink to nothing.
+TEST_P(ShutterGpu, WhatAppearsDoesNotGrowOutOfAPoint) {
+  PLD_GPU_OPEN(dev, tk::options());
+  if (dev->deviceClass() != gpu::DeviceClass::VulkanCore) GTEST_SKIP() << "registered for VulkanCore alone";
+  const Meshes meshes;
+  Drawer draw(*dev, meshes);
+  set(draw);
+  // Out of a point they were .40 to .45, .65 and, by two moments, 1.74. The line's last 9 px, which come into sight after the
+  // first view, are seen a frame later (shutter.h): that is what is left of the second. What shrinks has a size at both of two
+  // moments, which don't tell when it is gone: it goes on as it went, through nothing and out again.
+  for (const auto& [appears, most] : {std::pair{1, .3}, {2, .56}, {3, GetParam() == Views::OfTwoMoments ? .6 : .42}}) {
+    const auto [ours, steps] = from_exposure(draw, {.appears = appears});
+    std::printf("[shutter] what appears, %d: rms from 64 steps: two views %.3f, eight steps %.3f\n", appears, ours, steps);
+    EXPECT_LT(ours, most);
   }
   EXPECT_TRUE(tk::noErrors(*dev));
 }
