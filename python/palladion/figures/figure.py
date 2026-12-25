@@ -175,7 +175,7 @@ class Figure:
             shoulder = S.matrix(top)[:, :3, 3]
             to, far = 0.0, 0.0
             if kind == "hand":
-                by_with = [(w[1], np.asarray(v, float)) for (name, w), v in values.items() if name == limb and isinstance(w, tuple) and w[0] == "with"]
+                by_with = [(w[1], np.asarray(v, float)) for (name, w), v in values.items() if name == limb and isinstance(w, tuple) and w[0] == "with" and np.any(v)]
                 heavy = {w[1]: float(np.max(v)) for (name, w), v in values.items() if name == limb and isinstance(w, tuple) and w[0] == "drawing"}
             for g, v in goals:
                 share = (np.asarray(v, float) / np.maximum(total, 1e-9) * np.ones(n))[:, None]
@@ -230,7 +230,7 @@ class Figure:
         a, b, c = (B[x]["rest"][:3, 3] for x in bones)
         L1, L2, first = np.linalg.norm(b - a), np.linalg.norm(c - b), S.matrix(bones[0])[:, :3, 3]
         d = to - first
-        far = np.clip(np.linalg.norm(d, axis=1), abs(L1 - L2) * 1.0001 + 1e-6, (L1 + L2) * .9998)
+        far = np.clip(np.linalg.norm(d, axis=1), abs(L1 - L2) * 1.0001 + 1e-6, (L1 + L2) * (1 - 1e-7))
         d = T.unit(d)
         hinge = T.unit(np.cross(way, d))
         up = np.cross(d, hinge)
@@ -433,7 +433,8 @@ class _Hand:
                 M = M @ R[b]
                 at = at + M @ (v - u)
             tips[f] = at
-        a = (tips["thumb"] + tips["index"]) / 2 - .010 * self.along + .004 * self.palm if which == "pinch" else (tips["index"] + tips["middle"]) / 2 + .008 * self.palm
+        first, other = ("thumb", "index") if which == "pinch" and "thumb" in tips else ("index", "middle" if "middle" in tips else "index")
+        a = (tips[first] + tips[other]) / 2 + (.004 * self.palm - .010 * self.along if first == "thumb" else .008 * self.palm)
         return self.frame.T @ (a - self.wrist)
 
     def turns(self, how):

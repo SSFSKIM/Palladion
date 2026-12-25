@@ -1,0 +1,111 @@
+"""A small VRM made here (bones, a face of nine points, two keys), read, drafted a card, and told to do things."""
+import json
+import struct
+
+import numpy as np
+import pytest
+
+from palladion.figures import Figure, vrm
+from palladion.figures.divide import Division
+
+#: Where each bone stands from its parent, y up and facing z, as VRM 1 has it.
+BONES = {"hips": (None, (0, 1, 0)), "spine": ("hips", (0, .1, 0)), "chest": ("spine", (0, .2, 0)), "neck": ("chest", (0, .2, 0)), "head": ("neck", (0, .08, 0))}
+for s, x in (("left", 1), ("right", -1)):
+    BONES |= {f"{s}Shoulder": ("chest", (.04 * x, .15, 0)), f"{s}UpperArm": (f"{s}Shoulder", (.12 * x, 0, 0)), f"{s}LowerArm": (f"{s}UpperArm", (.27 * x, 0, 0)), f"{s}Hand": (f"{s}LowerArm", (.24 * x, 0, 0)),
+              f"{s}UpperLeg": ("hips", (.09 * x, -.05, 0)), f"{s}LowerLeg": (f"{s}UpperLeg", (0, -.44, .005)), f"{s}Foot": (f"{s}LowerLeg", (0, -.42, -.005))}
+    for f, z in (("Index", .02), ("Middle", 0), ("Ring", -.02), ("Little", -.04)):
+        BONES |= {f"{s}{f}Proximal": (f"{s}Hand", (.08 * x, 0, z)), f"{s}{f}Intermediate": (f"{s}{f}Proximal", (.035 * x, 0, 0)), f"{s}{f}Distal": (f"{s}{f}Intermediate", (.025 * x, 0, 0))}
+FACE = np.array([(x, y, .1) for y in (1.6, 1.7, 1.75) for x in (-.05, 0, .05)], np.float32)
+
+
+def small(path):
+    names, body, views, accessors = list(BONES), b"", [], []
+
+    def put(a, kind, **more):
+        nonlocal body
+        a = np.ascontiguousarray(a)
+        views.append(dict(buffer=0, byteOffset=len(body), byteLength=a.nbytes))
+        accessors.append(dict(bufferView=len(views) - 1, componentType={"f": 5126, "H": 5123}[a.dtype.char], count=len(a), type=kind, **more))
+        body += a.tobytes() + b"\0" * (-a.nbytes % 4)
+        return len(accessors) - 1
+
+    where = {}
+    for n, (up, by) in BONES.items():
+        where[n] = np.array(by, float) + (where[up] if up else 0)
+    back = np.repeat(np.eye(4, dtype=np.float32)[None], len(names), 0)
+    back[:, :3, 3] = [-where[n] for n in names]
+    tris = np.array([(a, a + 1, a + 4, a, a + 4, a + 3) for a in (0, 1, 3, 4)], np.uint16).ravel()
+    keys = {"jaw": np.where(FACE[:, 1:2] < 1.65, (0, -.02, 0), 0), "lid_L": np.where(FACE[:, :1] > .01, (0, -.01, 0), 0), "lid_R": np.where(FACE[:, :1] < -.01, (0, -.01, 0), 0)}
+    prim = dict(attributes=dict(POSITION=put(FACE, "VEC3"), JOINTS_0=put(np.tile(np.array([names.index("head"), 0, 0, 0], np.uint16), (9, 1)), "VEC4"), WEIGHTS_0=put(np.tile(np.array([1, 0, 0, 0], np.float32), (9, 1)), "VEC4")),
+                indices=put(tris, "SCALAR"), targets=[dict(POSITION=put(k.astype(np.float32), "VEC3")) for k in keys.values()], material=0)
+    nodes = [dict(name="b" + n, translation=[float(v) for v in BONES[n][1]], children=[i for i, m in enumerate(names) if BONES[m][0] == n]) for n in names] + [dict(mesh=0, skin=0)]
+    bind = lambda i: dict(morphTargetBinds=[dict(node=len(names), index=i, weight=1)])  # noqa: E731
+    g = dict(asset=dict(version="2.0"), nodes=nodes, meshes=[dict(name="face", primitives=[prim])], skins=[dict(joints=list(range(len(names))), inverseBindMatrices=put(back.transpose(0, 2, 1).reshape(-1, 16), "MAT4"))],
+             materials=[dict(name="skin", pbrMetallicRoughness=dict(baseColorFactor=[.8, .6, .5, 1]))], accessors=accessors, bufferViews=views, buffers=[dict(byteLength=len(body))],
+             extensions=dict(VRMC_vrm=dict(meta=dict(name="Small", authors=["us"]), humanoid=dict(humanBones={n: dict(node=i) for i, n in enumerate(names)}), expressions=dict(preset=dict(aa=bind(0), blinkLeft=bind(1), blinkRight=bind(2))))))
+    text = json.dumps(g).encode()
+    text += b" " * (-len(text) % 4)
+    path.write_bytes(b"glTF" + struct.pack("<II", 2, 28 + len(text) + len(body)) + struct.pack("<I", len(text)) + b"JSON" + text + struct.pack("<I", len(body)) + b"BIN\0" + body)
+    return path
+
+
+@pytest.fixture(scope="module")
+def figure(tmp_path_factory):
+    d = tmp_path_factory.mktemp("figures")
+    return Figure(str(vrm.Source(small(d / "small.vrm")).write(d / "small")))
+
+
+def test_it_stands_as_the_file_has_it_and_faces_us(figure):
+    P = figure.file.skins.points("face", figure.rig({}, 1), "skin")[0]
+    assert np.allclose(sorted(map(tuple, P.round(6))), sorted((round(float(x), 6), round(float(-z), 6), round(float(y), 6)) for x, y, z in FACE), atol=1e-6)
+
+
+def test_the_draft_knows_the_face_by_what_the_file_calls_its_shapes(figure):
+    assert figure.card.face["jawOpen"] == [("keys|prop:aa", None, 1.0)]
+    assert figure.card.face["eyeBlinkLeft"] == [("keys|prop:blinkLeft", None, 1.0)]
+    rest, open_ = (figure.file.skins.points("face", figure.state(p), "skin")[0] for p in ({}, {"jawOpen": .5}))
+    assert np.isclose((rest - open_)[:, 2].max(), .01, atol=1e-4)
+    with pytest.warns(UserWarning, match="no 'noseSneer'"):
+        figure.pose({"noseSneer": 1})
+
+
+@pytest.mark.parametrize("at", [(.1, -.35, 1.3), (-.2, -.2, 1.7), (.3, .1, .9)])
+def test_a_hand_is_where_it_is_put_and_its_arm_keeps_its_lengths(figure, at):
+    S = figure.state({"right hand": {"at": at, "with": "wrist"}, "chest": {"turn": .2}})
+    a, b, c = (S.matrix(f"right{n}")[0, :3, 3] for n in ("UpperArm", "LowerArm", "Hand"))
+    assert np.isclose(np.linalg.norm(b - a), .27) and np.isclose(np.linalg.norm(c - b), .24)
+    far = np.linalg.norm(np.array(at) - a)
+    assert np.allclose(c, at, atol=1e-6) or far > .509 and np.allclose((c - a) / np.linalg.norm(c - a), (np.array(at) - a) / far, atol=1e-6)
+
+
+def test_feet_stay_where_they_stand(figure):
+    a, b = (figure.state(p).matrix("leftFoot")[0] for p in ({}, {"hips": {"shift": (.05, .02, -.15), "nod": -.2}}))
+    assert np.allclose(a, b, atol=1e-5)
+
+
+def test_a_change_waits_and_is_there_at_its_moment(figure):
+    act = figure.act({0: {}, 3: {"jawOpen": 1}, (4, 6): {"jawOpen": 0}}, within=.4, alive=0)
+    jaw = act.said([0, 2.55, 3, 4, 5, 6])["keys|prop:aa"]
+    assert np.allclose(jaw[[0, 1, 2, 3, 5]], [0, 0, 1, 1, 0], atol=1e-6) and .2 < jaw[4] < .8
+
+
+def test_eyes_go_before_the_head(figure):
+    act = figure.act({0: {"gaze": (0, -3, 1.6)}, 2: {"gaze": {"at": (2, -2, 1.6), "head": .8}}}, alive=0)
+    S = act.state([0, 1.95, 2.1, 3.5])
+    turn = np.arctan2(S.matrix("head")[:, 1, 0], S.matrix("head")[:, 0, 0])
+    assert abs(turn[1]) < .1 * turn[3] and .5 < turn[3] < .75
+    assert act.gaze.timed[1].eyes(np.array([2.1]))[0] > .8 > act.gaze.timed[1].heads(np.array([2.1]))[0]
+
+
+def test_any_moment_alone_is_the_moment_among_others(figure):
+    act = figure.act({0: {}, 1: {"face": "happy", "right hand": {"at": "chin"}, "gaze": (1, -1, 1)}, 2: {"face": "sad"}})
+    t = np.linspace(0, 2.5, 11)
+    all_, one = act.points("face", t), np.concatenate([act.points("face", x) for x in t])
+    assert np.allclose(all_, one, atol=1e-9)
+
+
+def test_a_division_keeps_a_plane_and_its_border():
+    P = np.array([(x, y, 0.) for y in range(3) for x in range(3)])
+    D = Division([4] * 4, [0, 1, 4, 3, 1, 2, 5, 4, 3, 4, 7, 6, 4, 5, 8, 7], 2, corners_stay=True)
+    Q = D(P)
+    assert np.allclose(Q[:, 2], 0) and np.isclose(Q[:, 0].max(), 2) and len(D.sizes) == 64
