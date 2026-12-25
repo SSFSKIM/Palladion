@@ -472,7 +472,7 @@ TEST(ScenePlanes, WhatIsTakenOffItsWallFacesTheCameraAsItWasSeen) {
     ASSERT_TRUE(front.leans);
     EXPECT_FALSE(front.content);
     EXPECT_EQ(front.rank, c.layer->rank);
-    EXPECT_EQ(front.ground, f < 14 ? d->scene3->cards[0].layer->ground : 0);
+    EXPECT_EQ(front.ground, f < 14 ? std::ranges::max(d->scene3->cards, {}, [](const Card& c) { return c.layer->ground; }).layer->ground : 0);
     EXPECT_FLOAT_EQ(front.opacity, 1);
     EXPECT_FLOAT_EQ(c.content->draws[1].stroke->width, 0.1f);
     const double ahead = f < 14 ? 10 - (f - 8) / 4 : 10 - (f - 14) / 4;  // of what stands 10 from its layout's camera
@@ -491,7 +491,7 @@ TEST(ScenePlanes, WhatIsTakenOffItsWallFacesTheCameraAsItWasSeen) {
   // It has its shutter as others do.
   const auto open = described(o, 10, 4);
   ASSERT_TRUE(open);
-  EXPECT_EQ(card(*open).plane.size(), 4u);
+  EXPECT_EQ(open->view->steps.size(), 4u);  // by which its card, which stands still while the camera doesn't turn, is seen
   EXPECT_NEAR(open->world[1].ends[0], 9.5, 2e-3);
 }
 
