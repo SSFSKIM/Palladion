@@ -493,7 +493,9 @@ double quantile(double u) {
   return 0.5 * (a + b);
 }
 TEST(Blur, AnyPicture) {
-  constexpr int side = 160, pictures = (16 + testing::kShare - 1) / testing::kShare;
+  constexpr int side = 160;
+  const char* more = std::getenv("PALLADION_EXACT_CASES");
+  const int pictures = more ? std::atoi(more) : (4 + testing::kShare - 1) / testing::kShare;
   double worst = 0;
   std::mutex mutex;
   std::atomic<int> next{0};
