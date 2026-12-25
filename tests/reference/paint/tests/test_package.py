@@ -13,6 +13,7 @@ import pytest
 
 from palladion.core import Scene
 from palladion.core import nodes as N
+from palladion.core.finish import say
 from palladion.core.timing import TimePoint
 from palladion.expr import cos, sin
 from palladion.ir import schema_fb as fb
@@ -58,14 +59,16 @@ def paint(p, g, unit="user", place=None, part="fill"):
     return p
 
 
-def refused(tmp_path, *nodes):
-    return drawn(tmp_path, *nodes, status=3)
+def refused(tmp_path, *nodes, **kw):
+    return drawn(tmp_path, *nodes, status=3, **kw)
 
 
-def made(tmp_path, *nodes, view=None, ground=None):
+def made(tmp_path, *nodes, view=None, ground=None, finish=None):
     s = Scene(fps=10, background=GROUND, frame_height=H / U)
     s.add(*nodes)
     s.background_of = ground
+    if finish:
+        say(s, finish)
     if view is not None:
         s.view_group = view
     s.timeline = s.seq(s.beat(1))
@@ -81,8 +84,8 @@ def ran(*command, status=0):
     return p.stderr if status else p.stdout
 
 
-def drawn(tmp_path, *nodes, status=0, view=None, ground=None):
-    frame = made(tmp_path, *nodes, view=view, ground=ground)
+def drawn(tmp_path, *nodes, status=0, **kw):
+    frame = made(tmp_path, *nodes, **kw)
     said = ran(EXACT, *frame, "--threads", "2", "--out", tmp_path / "out", status=status)
     if status:
         return said
@@ -265,6 +268,8 @@ def test_what_is_not_drawn_is_named(tmp_path):
     p.add(picture := N.SoftPicture(lamp))
     p.fill_paint = N.PaintUse(picture)
     assert "soft edge" in refused(tmp_path, lamp, p)
+    # What is done to the whole frame.
+    assert "a finish on the whole frame" in refused(tmp_path, box(-1, -1, 1, 1), finish={"contrast": 1.2})
 
 
 def edged(p, soft, *places, colors=(), light=None, strength=0., **kw):

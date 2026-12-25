@@ -1397,6 +1397,7 @@ struct Maker {
   void make(int width, int height) {
     begin();
     size(width, height);
+    if (c.finish() < c.nodes()->size()) refuse(c.finish(), "a finish on the whole frame");
     if (c.effects())
       for (std::uint32_t k : *c.effects())
         if (property(k, S::PropertyId::Visible) != 0) refuse(k, "an effect on the whole frame, by a shader of the package's own");
