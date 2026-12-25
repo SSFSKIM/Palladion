@@ -507,11 +507,14 @@ class SampledTable:
     steps): each part between two samples is then lit by its own slope. It changes nothing but
     that light: every value read is the same.
 
+    `source=` says where the samples are from, a name or a `P.Source`, and `unit=` what they are in ("ppm"): the storyboard
+    lists both (`palladion/claims.py`), and nothing drawn depends on them.
+
     Read with `sampled(table, x, component)`."""
 
     __slots__ = ("domain_min", "domain_max", "dims", "corners", "_values", "_bytes", "_digest")
 
-    def __init__(self, domain_min: float, domain_max: float, values, *, corners: bool = False) -> None:
+    def __init__(self, domain_min: float, domain_max: float, values, *, corners: bool = False, source=None, unit=None) -> None:
         lo, hi = float(domain_min), float(domain_max)
         vals = np.array(values, dtype=np.float64)
         if vals.ndim == 1:
@@ -532,6 +535,10 @@ class SampledTable:
         for name, v in (("domain_min", lo), ("domain_max", hi), ("dims", vals.shape[1]), ("corners", bool(corners)), ("_values", vals),
                         ("_bytes", data), ("_digest", hashlib.sha256(data).digest())):
             object.__setattr__(self, name, v)
+        if source is not None or unit is not None:
+            from palladion import claims
+
+            claims.keep(self, claims.stated("SampledTable(...)", source, unit))
 
     def __setattr__(self, name, value):
         raise AttributeError("a SampledTable is immutable")
@@ -857,7 +864,7 @@ _LOOP_LEAVES = (Op.LoopIndex, Op.LoopState)
 _KIND = {Type.F64: "number", Type.Bool: "boolean", Type.Tuple: "tuple"}
 
 
-def replace_leaves(roots, leaf: Callable, known: dict | None = None) -> tuple[Expr, ...]:
+def replace_leaves(roots, leaf: Callable, known: dict | None = None, *, done: dict | None = None) -> tuple[Expr, ...]:
     """`roots` (expressions or numbers; a number is lifted) with their leaves replaced, as
     a tuple in the roots' order.
 
@@ -883,10 +890,17 @@ def replace_leaves(roots, leaf: Callable, known: dict | None = None) -> tuple[Ex
     variables belong to loops whose bodies are being traced here, as `loop()` accepts
     them; else ValueError.
 
-    `known`: whole expressions with what takes the place of each, by id, as they stand."""
+    `known`: whole expressions with what takes the place of each, by id, as they stand.
+
+    `done`, a dictionary the caller keeps, carries what was worked out from one call to the next with the same `leaf`,
+    which then has to answer the same each time: what the expressions of many calls share is rebuilt once."""
     roots = [lift(r) for r in roots]
     got: dict[int, Expr] = {}  # a replaced leaf's replacement
-    done: dict[int, Expr] = dict(known or {})  # each node's result, the same wherever it is read
+    if done is None:
+        done = dict(known or {})  # each node's result, the same wherever it is read
+    else:
+        done.setdefault("roots", []).append(roots)  # by id, so each is to live as long as this
+        done.update(known or {})
     loops: list[Expr] = []
     # One post-order walk over the whole graph, loop bodies included: leaves are met in
     # leaves()'s order, and each node is rebuilt once from its arguments' results.

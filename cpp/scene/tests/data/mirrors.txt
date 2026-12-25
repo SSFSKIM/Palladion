@@ -41,10 +41,13 @@
 # C12 densities read (schema 60): a snapshot of a scene with light or mist in its air is refused; of those only their light's
 # colour and strength vary beside their place.
 # N6 read (schema 58): a snapshot of a scene whose surface wears a shader is refused, as one with an effect is.
+# C4 (schema 61): a scene's finish is written of the opening, and takes what is fixed to the frame out of the steps (finish.h,
+# which both use; writer.cpp run and layered, description.cpp take_over_finish). Its numbers are read as the frame opens.
+# And how bright a flat draw may be: scene_impl.h overlay_light, which both use.
 # A Ball, and lamps for some things: the realizer names the draws that a lamp stands in and which lamps are for which draw and
 # card, as the writer's tier1 does.
-frame_snapshot.cpp	5e51a9df97d522df32443027e0aa93a8
-static_path.cpp	32b710b321900c1ffd2a803621eaf6c6
+frame_snapshot.cpp	0
+static_path.cpp	585c2da35e4b66668a5139aac5827fa9
 read_dependencies	91141994ac665c0e703df85f0e8bd462
 # The 47th: the read graph and what varies are flat lists, with #811's gradient steps in them; what a step waits
 # for and which channels vary are the same.
@@ -65,7 +68,9 @@ facts_through_reads	96f52c4618a2869465d7f670be122c69
 # presence take the same through EdgePrep::each_value).
 # N6 (schema 58): and for the moment along the samples of the fields that shader reads (SampledField's SampleTime), by the
 # same list (NodePrep::shader_values, given_by).
-read_graph	22f980ce934b43d15584ecde121c01dc
+# C2 read (light on a painted surface): a form's light waits for the paint under it as its user would (NodePrep::each_paint
+# has both).
+read_graph	8c4912b9e0814eff2bc4cdafeceb6d72
 point_frames	9627fd6f8811129b3784611e7effeac3
 subtree_box(EvaluatedScene)	1a33b383abfb847ead869417addcf422
 subtree_box(StepScene)	fb6c19dfc26c26fb87a05bdbcd939e1b

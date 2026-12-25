@@ -270,7 +270,7 @@ std::vector<Bytes> head(const RecordContext& c, const gpu::PassEncoder& e, const
     }
     return out;
   };
-  if (!in.at(Seen).empty()) lit.surfaces = surfaces(Seen, 0);
+  if (std::ranges::contains(c.tmpl.uses, SlotRef::input(Seen, 0, SurfacesRest), &UseTemplate::slot)) lit.surfaces = surfaces(Seen, 0);  // engine.shutter.glass reads their raster alone
   lit.shares = shares(Shares, 0, U(in.at(Shares).size()));
   if (!in.at(AllRound).empty()) lit.around = round(AllRound, 0);
   // A kind that has these ports and others of its own (engine.shutter's glass) has something else there.
@@ -357,10 +357,12 @@ void register_lit_kind(Registry& r) {
   require(r.add_kind(std::move(shaded_wide), &error));
   for (const bool wide_view : {false, true}) {
     NodeKind m = *r.kind(wide_view ? kWideSurfaces : kSurfaces);
+    m.reuse = Reuse::Frame;  // it lies in the order of those very surfaces, which another making of them has otherwise
     m.id = wide_view ? kWideMaterials : kMaterials;
     PortDecl textures;
     textures.name = "textures", textures.list = true;
     m.inputs = {view->inputs.at(0), seen, textures};
+    m.reuse = Reuse::Frame;  // read by the places of the surfaces' records, which lie otherwise once they are found again
     require(r.add_kind(std::move(m), &error));
   }
 }

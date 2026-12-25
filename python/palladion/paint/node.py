@@ -327,7 +327,7 @@ def lay(node, part: str, gradient: Paint, count: int = 0, of: PaintUse | None = 
         remove(node, part)
         paint = ImageNode(gradient.pixels, pixelated=gradient.pixelated, tinted=gradient.color is not None, wrap=gradient.spread,
                           type_name=f"{part.title()}Image")
-        paint.said = gradient
+        paint.said, paint.claims = gradient, gradient.claims
         node.add(paint)
         paint.translation, (paint.angle,), paint.scale = gradient.moves()
         setattr(node, f"{part}_paint", _use(paint, gradient) if of is None else replace(of, node=paint))

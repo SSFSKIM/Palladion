@@ -10,6 +10,7 @@ import os
 
 import numpy as np
 
+from palladion import claims
 from palladion.core import ImagePaint, PaintUse
 
 from .svg import PaintedShape, _file
@@ -53,10 +54,11 @@ def _pixels(given) -> np.ndarray:
 class ImageMobject(PaintedShape):
     """A picture: `P.ImageMobject("lake.png", height=4)`, a PNG, JPEG, GIF or WebP file beside the script, or an array of
     pixels. Without a size it has Manim's: a picture 1080 pixels high fills the frame's height. `pixelated=True` draws its
-    pixels as squares. Cut it to a shape with `P.Layer(picture, clip=shape)`."""
+    pixels as squares. Cut it to a shape with `P.Layer(picture, clip=shape)`. `source=` says where it is from, as an
+    `ImagePaint`'s does."""
 
     def __init__(self, filename_or_array, scale_to_resolution: int = 1080, invert: bool = False, *, height: float | None = None,
-                 width: float | None = None, pixelated: bool = False, opacity: float = 1, **kwargs):
+                 width: float | None = None, pixelated: bool = False, opacity: float = 1, source=None, unit=None, **kwargs):
         if height is not None and width is not None:
             raise ValueError("a picture keeps its proportions: give a height or a width, not both; `.stretch(...)` changes them")
         read = _decoded if isinstance(filename_or_array, (str, bytes, os.PathLike)) else _pixels
@@ -72,6 +74,7 @@ class ImageMobject(PaintedShape):
         self.set_points_as_corners([(-x, -y, 0), (x, -y, 0), (x, y, 0), (-x, y, 0), (-x, -y, 0)])
         paint = ImagePaint(pixels, pixelated=pixelated)
         paint.pixels.flags.writeable = False
+        paint.claims = claims.whole("ImageMobject(...)", source, unit)
         self.node.add(paint)
         self.node.fill_paint = PaintUse(paint, (2 * x, 0.0, 0.0, 2 * y, -x, -y), "user")
         self._drawn_points = self._pts

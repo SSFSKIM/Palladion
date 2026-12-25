@@ -5,6 +5,7 @@
 #include <thread>
 
 #include "palladion/eval/expr_program.h"
+#include "palladion/eval/finish.h"
 #include "palladion/reference/overlay.h"
 #include "palladion/reference/scene_picture.h"
 
@@ -404,6 +405,8 @@ const std::map<std::string, std::string>& may_leave_out() {
       {"curve-in-space", "lines in the world that face the viewer"},
       {"surface-lines", "surfaces with lines of constant u and v"},
       {"frame-effect", "shaders over the whole frame"},
+      {"finish", "the bloom, halation, grade, grain and exposure of the whole picture"},
+      {"air", "light and mist in the air"},
   };
   return kinds;
 }
@@ -533,6 +536,9 @@ Reading Reader::at(std::int64_t flicks, std::optional<std::int64_t> opening) {
       case schema::NodeKind::SampledField:
       case schema::NodeKind::Shader:
       case schema::NodeKind::ShaderValue: break;  // definitions, which draw nothing by themselves
+      case schema::NodeKind::FrameFinish:
+        if (eval::finish_at([&](PropertyId id, std::size_t k) { return shown[id][k]; }, flicks)) refuse("finish");
+        break;
       case schema::NodeKind::Path2D:
       case schema::NodeKind::Text:
       case schema::NodeKind::Equation:
@@ -544,6 +550,7 @@ Reading Reader::at(std::int64_t flicks, std::optional<std::int64_t> opening) {
       }
       case schema::NodeKind::Light: {
         const schema::Light& light = *node.kind_as_Light();
+        if (light.picture()) refuse("picture as the sky");
         const Vec color = vec(e[PropertyId::LightColor]);
         const double strength = e[PropertyId::Illuminance][0];
         Lamp lamp{.name = name, .color = color, .casts_shadows = light.casts_shadows()};
@@ -622,6 +629,7 @@ Reading Reader::at(std::int64_t flicks, std::optional<std::int64_t> opening) {
         break;
       }
       case schema::NodeKind::Copies: refuse("copies of what stands below it, for the rows of a table"); break;
+      case schema::NodeKind::Density: refuse("light and mist in the air"); break;
       default: refuse("node of a kind this renderer does not know");
     }
   }

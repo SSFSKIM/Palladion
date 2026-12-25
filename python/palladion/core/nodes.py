@@ -480,6 +480,9 @@ class Node:
     waits = False
     # Of a picture of another object laid beside it (`mobject/effects.py`): "shadow", "glow" or "blur".
     casts: str | None = None
+    settled = False  # whether a layout itself says where it goes when all of the layout is moved (`LabelColumn`)
+    # What is stated of where its numbers or its picture are from, each with a column of a Table (`palladion/claims.py`).
+    claims: tuple = ()
 
     def __init__(self, *children: Node, key: str | None = None, type_name: str | None = None,
                  label: str = "", embedding: str = "inherit", domain: str = "inherit"):
@@ -1232,9 +1235,10 @@ class Form(_Paint):
 
 class FormLamp(_Paint):
     """Where light on forms comes from (package.fbs FormLamp): from the node's place, or where it is `far` from the direction
-    that its translation is."""
+    that its translation is. `fill_color` is its colour, for the lights that take theirs from what they lie on."""
 
     KIND = fb.NodeKind.FormLamp
+    fill_color = Prop(P.FillColor, 3)
     reach = Prop(P.LampReach, 1)
     gain = Prop(P.LightGain, 1)
 
@@ -1245,19 +1249,25 @@ class FormLamp(_Paint):
 
 class FormPaint(_Paint):
     """`fill_color` under the lights of `form`, its FormLight children in order (package.fbs FormPaint). `strokes`: the use of
-    an ImagePaint whose colours are numbers, `reach` how far they lead, `share` how much of the light is a stroke's."""
+    an ImagePaint whose colours are numbers, `reach` how far they lead, `share` how much of the light is a stroke's. `base`: the
+    use of a gradient, an ImagePaint or a FieldPaint that lies there in place of `fill_color`. Where no light is, `shade` and a
+    sheen of `shade_sheen` are what is left of its colour."""
 
     KIND = fb.NodeKind.FormPaint
-    NAMES = ("form", "strokes")
+    NAMES = ("form", "strokes", "base_paint")
     fill_color = Prop(P.FillColor, 3)
+    shade = Prop(P.Shade, 3)
 
-    def __init__(self, form: Form, *children: Node, strokes: PaintUse | None = None, reach: float = 0.0, share: float = 0.0, **kw):
+    def __init__(self, form: Form, *children: Node, strokes: PaintUse | None = None, reach: float = 0.0, share: float = 0.0,
+                 base: PaintUse | None = None, shade_sheen: float = 0.0, **kw):
         super().__init__(*children, **kw)
         self.form, self.strokes, self.reach, self.share = form, strokes, float(reach), float(share)
+        self.base_paint, self.shade_sheen = base, float(shade_sheen)
 
 
 class FormLight(Node):
-    """A light of the FormPaint it lies under (package.fbs FormLight), its colours those of its StopList child."""
+    """A light of the FormPaint it lies under (package.fbs FormLight), its colours those of its StopList child,
+    or with `on_base`, (strength, power, sheen), the lamp's on what it lies on, the stops saying how much it covers."""
 
     KIND = fb.NodeKind.FormLight
     NAMES = ("lamp",)
@@ -1266,8 +1276,10 @@ class FormLight(Node):
     softness = Prop(P.LightSoftness, 1)
 
     def __init__(self, lamp: FormLamp, stops: StopList, *, ends: tuple[float, float] = (-.5, .5), cut: float = 0.0,
-                 rim: tuple[float, float] = (0.0, 0.0), grain: float = 0.0, add: bool = False, mix: str = "srgb", **kw):
+                 rim: tuple[float, float] = (0.0, 0.0), grain: float = 0.0, add: bool = False, mix: str = "srgb",
+                 on_base: tuple[float, float, float] | None = None, **kw):
         super().__init__(stops, **kw)
+        self.on_base = on_base
         self.lamp, self.ends, self.cut, self.rim, self.grain, self.add_, self.mix = lamp, ends, cut, rim, grain, add, MIXES[mix]
 
 
@@ -2272,7 +2284,11 @@ class Light(Node):
       local -Z, so wide from rim to rim, and `softness` is the share of that, from 0 to 1, over which it falls off to the
       rim; the power stays that of the whole ball, of which the cone shuts out the rest. `stands_in` is a node that the
       lamp is in, its bulb or its shade, whose surfaces cast no shadow of this lamp's.
-    - "environment": the same light from every side, `color` times `illuminance`.
+    - "environment": the same light from every side, `color` times `illuminance`; or with a `picture`, the light of a
+      photograph of all directions: 16-bit floats of linear light, twice as wide as high, the middle column along +Y, a
+      quarter of the picture further right +X, the top row +Z (`P.SkyPicture` reads one from a file). It stands behind the
+      scene unless `unseen`. `caps`: what of it its light and its mirror image leave to lamps, each a direction, half an
+      angle in radians and the luminance to which what is brighter in it is scaled down.
     - "sky": `color` overhead, `horizon` at the horizon and `ground` from below it, times `illuminance`. Of a blue
       alone it makes a day's sky: not stated, the horizon is two thirds of the way from `color` to a grey as bright as
       its strongest part, so paler and brighter, and the ground is what a grey floor sends back, three tenths of the
@@ -2304,6 +2320,7 @@ class Light(Node):
 
     def __init__(self, *children: Node, kind: str = "directional", color=None, size=None, two_sided: bool = False,
                  angular_size: float | None = None, horizon=None, ground=None, casts_shadows=None,
+                 picture: np.ndarray | None = None, unseen: bool = False, caps=(),
                  radius=None, cone=None, softness=None, stands_in: Node | None = None, only=None, exclude=None, **kw):
         if kind not in LIGHT_KINDS:
             raise ValueError(f"Light(kind={kind!r}): a light is one of {', '.join(map(repr, LIGHT_KINDS))}")
@@ -2311,7 +2328,8 @@ class Light(Node):
         listed = casts_shadows is not None and not isinstance(casts_shadows, (bool, np.bool_))
         stated_of = (("size", size is not None, ("rectangle",)), ("two_sided", two_sided, ("rectangle",)),
                 ("angular_size", angular_size is not None, ("directional",)), ("horizon", horizon is not None, ("sky",)),
-                ("ground", ground is not None, ("sky",)), ("casts_shadows", casts_shadows is not None, ("directional", "rectangle", "sky", "environment", "ball")),
+                ("ground", ground is not None, ("sky",)), ("picture", picture is not None, ("environment",)),
+                ("casts_shadows", casts_shadows is not None, ("directional", "rectangle", "sky", "environment", "ball")),
                 ("only", only is not None, lamps), ("exclude", exclude is not None, lamps), ("a list for casts_shadows", listed, lamps),
                 *((what, stated is not None, ("ball",)) for what, stated in (("radius", radius), ("cone", cone), ("softness", softness), ("stands_in", stands_in))))
         for what, stated, kinds in stated_of:
@@ -2324,6 +2342,11 @@ class Light(Node):
                 size = ()
             if len(size) != 2 or not all(math.isfinite(v) and v > 0 for v in size):
                 raise ValueError('Light(kind="rectangle"): size=(width, height), two finite lengths above 0, in metres')
+        if picture is None and (unseen or caps):
+            raise TypeError("Light(unseen=, caps=): of a light with a picture")
+        if picture is not None and (picture.dtype != np.float16 or picture.ndim != 3 or picture.shape[2] != 3 or
+                                    picture.shape[1] != 2 * picture.shape[0] or not picture.size):
+            raise ValueError(f"Light(picture=...): 16-bit floats of three colours, twice as wide as high, not {picture.shape} of {picture.dtype}")
         if angular_size is not None and not 0 <= angular_size <= math.pi:
             raise ValueError(f"Light(angular_size={angular_size!r}): how wide the sun looks, from 0 to pi radians")
         super().__init__(*children, **kw)
@@ -2331,6 +2354,8 @@ class Light(Node):
         self.angular_size = SUN_SIZE if angular_size is None else float(angular_size)
         self.size = size
         self.two_sided = bool(two_sided)
+        self.picture, self.unseen = picture, bool(unseen)
+        self.caps = tuple((*map(float, to), float(half), float(level)) for to, half, level in caps)
         if casts_shadows is None:
             from . import lighting
 
@@ -2420,10 +2445,16 @@ class Density(Node):
         if color is not None:
             self.base_color = color
 
-    def over(self, background) -> dict:
-        """What is stated of it in a scene with this background."""
+    def over(self, background, sky: Light | None = None) -> dict:
+        """What is stated of it in a scene with this background, or with this sky's picture behind it: then it is the light that
+        comes from just over the horizon, the middle one of all directions, so that no sun counts."""
         from palladion.theme.colors import srgb_to_linear
 
+        if self.of_background and sky is not None:
+            half = len(sky.picture) // 2
+            low = np.median(np.asarray(sky.picture[half - max(half // 22, 1):half], np.float64), axis=(0, 1))  # 4 degrees
+            strength = sky.read("illuminance")
+            return {P.LightColor: tuple(strength * sky.read("color", k) * float(low[k]) for k in range(3))} | self._props
         return {P.LightColor: tuple(srgb_to_linear(background))} | self._props if self.of_background else self._props
 
     @property

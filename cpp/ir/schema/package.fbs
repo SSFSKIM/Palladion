@@ -129,10 +129,36 @@ enum PropertyId : ushort {
   Grain = 60,        // 1: how far a grain breaks up an Edge, or the ways between a gradient's colours, from 0 to 1
   SampleTime = 61,    // 1: of a SampledField, the seconds along its samples, the first at 0. Unread where it has none
   Strength = 62,      // 1: of a Density, how much of it there is (Density says of what). Base 1; below 0 counts as 0
-  LampRadius = 63,    // 1: of a Ball, in metres. 0 is a point. Below 0 counts as 0
-  ConeAngle = 64,     // 1: of a Ball, the whole opening, rim to rim, of the cone that its light is held to, in radians, from 0,
+  Shade = 63,         // 3: of a FormPaint, sRGB-encoded: what the place that no light reaches keeps of its colour. Base 1, 1, 1
+  // Of a FrameFinish (which says what they are); every one but BloomFrom, ContrastAround and Exposure is held to 0 and more.
+  Bloom = 64,         // 1: the share of the light that a lens scatters, at most 1. Base 0
+  BloomFrom = 65,     // 1: the light above which it does, white being 1; 0, and below, is all light. Base 1
+  Halation = 66,      // 1: how much of the light above white comes back red through the film. Base 0
+  Contrast = 67,      // 1: a power of the light about ContrastAround. Base 1
+  ContrastAround = 68, // 1: the light that keeps its place under it, over 0. Base 0.18
+  Saturation = 69,    // 1: base 1
+  TintDarks = 70,     // 3: added to the dark part, sRGB-encoded; of either sign. Base 0
+  TintLights = 71,    // 3: added to the light part. Base 0
+  FilmGrain = 72,     // 1: the film's grain, its deviation in encoded values. Base 0
+  Exposure = 73,      // 1: stops, by which all light is multiplied. Base 0
+  LampRadius = 74,    // 1: of a Ball, in metres. 0 is a point. Below 0 counts as 0
+  ConeAngle = 75,     // 1: of a Ball, the whole opening, rim to rim, of the cone that its light is held to, in radians, from 0,
                       // no light, to 2 pi, every way, and held to these. Base 2 pi
-  ConeSoftness = 65,  // 1: of a Ball, the share of that opening over which the light falls off to the rim, held to [0, 1]
+  ConeSoftness = 76,  // 1: of a Ball, the share of that opening over which the light falls off to the rim, held to [0, 1]
+  // Of every Light; below 0 counts as 0, and they may go past 1. Base 1
+  LightSpecular = 77, // 1: multiplies what surfaces mirror of it: a lamp's glint, a sky's image
+  LightDiffuse = 78,  // 1: multiplies what surfaces scatter of it evenly
+  // Of a Surface.
+  Specular = 79,      // 1: multiplies the white gloss that what is no metal has, from every side; what isn't mirrored is
+                      // scattered. Below 0 counts as 0; past 1 it is what the surface mirrors straight on that grows. Base 1
+  Coat = 80,          // 1: how much of it lies under a clear coat of index 1.5, held to [0, 1]. Base 0
+  CoatRoughness = 81, // 1: that coat's, held to [0, 1]. Base 0
+  Anisotropy = 82,    // 1: how far its gloss is drawn out one way, as brushed metal's, held to [0, 1]: its width along that way goes
+                      // from what Roughness says to the widest by the square of this. Base 0
+  AnisotropyTurn = 83, // 1: that way, in radians from the tangent (MeshData.tangents; of a ParametricSurface the way in which it
+                      // moves with u) towards the way across it. Base 0
+  Sheen = 84,         // 3: the soft bright rim that fibres standing off it give, as velvet's, a linear colour held to [0, 1]. Base 0
+  SheenRoughness = 85, // 1: how wide that is, held to [0, 1]. Base 0.3
 }
 
 /// A property's base value. A node's properties are sorted by id, unique.
@@ -622,9 +648,9 @@ table SoftPicture {
   tinted:bool (id: 1);   // the user's own FillColor or StrokeColor, times the picture's alpha, in place of its colours; its
                          // light is then the user's Brightness alone, where else the source's multiplies it
   /// Of a tinted one: one less that alpha (an inner shadow). In it a paint counts as opaque however faint it is, for the
-  /// shadow inside a pane of glass is a card's: a colour, a FormPaint with a base, and a gradient that is clear nowhere; one
+  /// shadow inside a pane of glass is a card's: a colour, a FormPaint by its surface, and a gradient that is clear nowhere; one
   /// that is clear somewhere, as a halo, counts by its strongest stop, and an image by its own alpha. What comes or goes
-  /// (Opacity, LayerOpacity), a SoftPicture, a FieldPaint and light without a base count as they show; an Edge is as soft, and
+  /// (Opacity, LayerOpacity), a SoftPicture, a FieldPaint and light on nothing count as they show; an Edge is as soft, and
   /// its colours don't count.
   inverse:bool (id: 2);
   /// The values whose weighted mean a blur takes: the sRGB-encoded ones, or the linear light they stand for.
@@ -663,8 +689,9 @@ table FieldPaint {
   premultiplied:bool (id: 4);
   width:double = 1 (id: 5);
   height:double = 1 (id: 6);
-  /// An ImagePaint, of which only the image counts: within the edge the mean g of its three colours moves t by
-  /// grain_strength (g - 1/2) (1 - 4 t^2). Its unit is User: it lies in the user's coordinates.
+  /// An ImagePaint, of which only the image and its sides count, read as numbers: within the edge the mean g of its three
+  /// colours moves t by grain_strength (g - 1/2) (1 - 4 t^2). Its unit is User: it lies in the user's coordinates. It has no
+  /// alpha.
   grain:PaintUse (id: 7);
   grain_strength:double (id: 8);
   /// False: r is 1, for numbers that are no distances, such as a form's slopes, whose mix is as steep as it is.
@@ -722,6 +749,10 @@ enum FormLampKind : ubyte {
 /// Where light comes from, for the forms of a drawing. A definition with a place: it is moved, animated, read and held by
 /// a group as any node, and one lamp lights every part that names it. A height counts the square root of the area that a
 /// map gives a unit square, and so do a reach and a direction on their way into a part.
+/// A lamp and a part in different layers (Node.world), or one of them outside the view group, stand to each other as a
+/// PlaceIn read has it, a far one's direction and a near one's reach too: by the planes that the layers were laid down on,
+/// whichever way each faces, and by no camera.
+/// FillColor is its colour, for the lights that are `on_base`.
 table FormLamp {
   kind:FormLampKind (id: 0);
 }
@@ -734,8 +765,15 @@ table FormLamp {
 /// pixel, times
 ///   clamp(gain / (1 + (|lamp - P| / reach)^2) - cut, 0, 1)     and, unless both are 0,
 ///   clamp((1 - n.z - rim_from) / (rim_to - rim_from), 0, 1).
+/// The surface under the lights is `base` where there is one, its alpha times Opacity, and else FillColor with Opacity. With b
+/// its colour at a place in linear light and s = min(1, 20 Y)^2, Y b's luminance, what no light reaches is
+///   Shade (b + shade_sheen s)
+/// and the colour of a light that is `on_base`, E its lamp's FillColor in linear light, each channel by itself,
+///   strength E^power (b + sheen s),
+/// both held to 1. Such a light takes its stops' alpha alone, lies on what is there as far as that covers, and leaves its
+/// alpha.
 /// PaintUse.place takes the form and the lamp's place in the user on; its unit is User or Rest. A number that is not finite
-/// paints the colour alone. It is a definition as a gradient is.
+/// paints the surface that no light reaches. It is a definition as a gradient is.
 table FormPaint {
   form:uint = 4294967295 (id: 0);  // a Form
   /// An ImagePaint, of which only the image and its sides count, read as numbers: red and green are the way from a place to
@@ -744,6 +782,10 @@ table FormPaint {
   strokes:PaintUse (id: 1);
   stroke_reach:double (id: 2);
   stroke_share:double (id: 3);
+  /// A gradient, an ImagePaint (a tinted one by FillColor) or a FieldPaint, as the user could have it in place of this one. At
+  /// rest only where this one is too.
+  base:PaintUse (id: 4);
+  shade_sheen:double (id: 5);
 }
 
 /// A light of the FormPaint it lies under.
@@ -759,6 +801,10 @@ table FormLight {
   rim_to:double (id: 8);
   grain:double (id: 9);             // how far the strokes' blue moves t within the edge
   add:bool (id: 10);                // added to what is there, not laid over it
+  on_base:bool (id: 11);            // its colour comes from the surface's (FormPaint)
+  strength:double = 1 (id: 12);     // these three of one that is, none below 0
+  power:double = 1 (id: 13);
+  sheen:double (id: 14);
 }
 
 /// Where the engine calls a shader of the package: each is an interface of the module authors import (palladion.shader,
@@ -1176,6 +1222,27 @@ table Camera {
   frame_distance:double = 20 (id: 1);
 }
 
+/// A small bright spot of a sky's picture that a lamp stands for: a direction in the node's own space, and half its angle
+/// in radians, above 0 and at most 10 degrees, and the luminance to which what is brighter in it is scaled down.
+struct SkyCap { direction:Vec3; half_angle:double; level:double; }
+
+/// What the camera's lens, its film and the developing do to the whole picture (docs/doperpowers/specs/
+/// 2026-12-23-c4-one-camera-design.md, "The finish in a package"): its numbers are its properties Bloom to Exposure, and it
+/// states no other. It draws nothing. A composition has one at most, which Composition.finish names, a root or directly
+/// under the root of all; it holds nothing (FINISH_INVALID).
+///
+/// Its values are those at the frame's own instant, whatever the shutter, and those at the middle of the shutter in a frame
+/// with a layer in the world, as all else there. In this order: Exposure, on the light of 3D before its look and on what is
+/// drawn, the background with it, as light; bloom and halation; contrast, saturation and the tints; Composition.effects; the
+/// grain. All but what is fixed to the frame, which is laid over the finished picture (`over`).
+table FrameFinish {
+  /// The nodes whose flat drawings, with those under them, are fixed to the frame, in order, each once: outside the view
+  /// group and no other's child. Those that are painted after all that isn't lie over the finished picture, and the rest
+  /// under it. Each blends by Normal or Plus (FINISH_UNSUPPORTED). So does a layer while the entry of its that holds is
+  /// Stands.Fixed, and it is not named here.
+  over:[uint] (id: 0);
+}
+
 /// Some of a composition's things: nodes by their index, each with all that is below it. Those of `only`, or where that is
 /// absent all there are, but for those of `but`. Neither is empty where it is present.
 table Things {
@@ -1206,14 +1273,25 @@ table Light {
   /// gives, all lands on them where it stands within that, and from twice as far only what their size there would have.
   middle:Vec3 (id: 9);
   reach:double (id: 10);
+  /// Environment: an ImageData of halves, 3 channels, twice as wide as high, which is all directions of the node's own
+  /// space, seen from inside and not mirrored: the middle column along +Y, a quarter of the picture further right +X, the
+  /// top row +Z. The radiance from a direction is the picture's there times LightColor and Illuminance. Of the node's
+  /// transform the turn alone counts. The camera sees it behind everything, in place of the background. Absent: the same
+  /// light from every side.
+  picture:ResourceRef (id: 11);
+  unseen:bool (id: 12);                 // Environment with a picture: the camera does not see it
+  /// Environment with a picture: at most 8 spots which its light and its mirror image leave to lamps. There each pixel is
+  /// scaled, as a colour, to the lesser of its luminance and the cap's `level`. What the camera sees, straight through glass
+  /// too, is the picture whole.
+  caps:[SkyCap] (id: 13);
   /// Ball: a node, by its index, that the lamp stands in, as in its bulb or its shade. The surfaces of it and of all that is
   /// below it are not in the way of this lamp's light. Nobody's: 0xFFFFFFFF.
-  stands_in:uint = 4294967295 (id: 11);
+  stands_in:uint = 4294967295 (id: 14);
   /// Directional, Rectangle, Ball: what its light reaches, the matte part and the mirrored. Absent: everything.
-  lights:Things (id: 12);
+  lights:Things (id: 15);
   /// The same: what stands in the way of its light, of what casts shadows at all. Absent: what `lights` says, so what the
   /// lamp doesn't light throws no shadow of it either. Without members: everything. What it `stands_in` never does.
-  casts:Things (id: 13);
+  casts:Things (id: 16);
 }
 
 /// What lies in the air of a 3D scene and has no surface: light, which adds its LightColor to whatever is seen through it, or
@@ -1360,7 +1438,7 @@ union NodeKind {
   Tracker, Glyph, GradientStop, StopList, LinearGradient, RadialGradient, SoftPicture, ImagePaint,
   Shader, ShaderValue, Table, FieldPaint, FieldSet, Form, FormLamp, FormPaint, FormLight, RestMesh,
   Edge, EdgePlace, Copies, SampledField,
-  Density,
+  Density, FrameFinish,
 }
 
 /// How 2D content sits in the frame. Inherit takes the parent's; a root that
@@ -1884,6 +1962,49 @@ table LayoutPose {
   provenance:Provenance (id: 4, non_semantic);
 }
 
+// ---------------------------------------------------------------- what the film claims
+
+/// How a thing itself is known, before anything in Claim.changed.
+enum Grounds : ubyte {
+  NotSaid = 0,
+  Measured = 1,
+  Computed = 2,
+  Between = 3,         // staged between two measured ends
+  Staged = 4,
+  NotEstablished = 5,
+  LeftOut = 6          // what is really there and this film doesn't show
+}
+table ClaimSource {
+  name:string (id: 0);
+  version:string (id: 1);
+  address:string (id: 2);
+  licence:string (id: 3);
+}
+/// What shows a claim: a node, or one column of a Table or a SampledField.
+table ClaimSubject {
+  node:uint (id: 0);
+  column:uint = 4294967295 (id: 1);
+  name:string (id: 2);            // what the script calls it, where it has a name there
+}
+
+/// Something a viewer will take as true, and on what grounds (root H5). For people and agents: nothing drawn depends on
+/// it, no key holds it, and nothing about it is refused; a reader passes over a subject that the package doesn't have.
+/// One thing may stand on two grounds, its place computed and its look staged: two claims with one subject.
+table Claim {
+  says:string (id: 0);            // the sentence a viewer would believe; empty where only a source or a unit is stated
+  grounds:Grounds (id: 1);
+  sources:[ClaimSource] (id: 2);
+  model:string (id: 3);           // what computed it
+  holds:string (id: 4);           // the range in which that model is good
+  leaves:string (id: 5);          // where this film goes outside that range; empty: nowhere
+  value:string (id: 6);
+  unit:string (id: 7);
+  checked:string (id: 8);         // the check that was made, and its figure
+  changed:[string] (id: 9);       // each thing the film alters on purpose, and by how much
+  about:[ClaimSubject] (id: 10);  // what shows it; none for something left out
+  provenance:Provenance (id: 11);
+}
+
 // ---------------------------------------------------------------- package
 
 table Composition {
@@ -1932,6 +2053,10 @@ table Composition {
   effects:[uint] (id: 14);
   /// What the scene's Column leaves read, by their `index`.
   column_reads:[ColumnRead] (id: 15);
+  /// What the film presents as true and how that is known, in the order the script says it.
+  claims:[Claim] (id: 16, non_semantic);
+  /// The scene's FrameFinish node; 0xFFFFFFFF for none.
+  finish:uint = 4294967295 (id: 17);
 }
 
 /// A resource of the package. Its bytes live in the container; `hash` is their

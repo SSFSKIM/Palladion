@@ -81,7 +81,7 @@ Tried with 100 small scenes without mathematics (figures of nested parts, crowds
 
 ## Existing scripts
 
-- They go on building. A picture changes in two cases. A thing leaves and comes back while something that lay over it is still there: it stays under it, where it came back on top; `scene.bring_to_front(x)` puts it there. And a shape given `fill_color=` without an opacity, which none of the 132 scenes has, is filled.
+- They go on building. A picture changes in three cases. Within one play it counts when each thing comes on, and no longer the order in which they are written: in `play(FadeIn(grey).at(1), Add(yellow))` the grey line, a second later, lies on top (C10's unit circle). A thing leaves and comes back while something that lay over it is still there: it stays under it, where it came back on top; `scene.bring_to_front(x)` puts it there. And a shape given `fill_color=` without an opacity, which none of the 132 scenes has, is filled.
 - A `Transform` keeps its picture where nothing else moves the object. That is checked frame by frame on the 132 scenes before it lands.
 - `Scene(frame_clock=...)` and `Wait(frozen_frame=...)` go. No script outside `perf/c11` uses either.
 
