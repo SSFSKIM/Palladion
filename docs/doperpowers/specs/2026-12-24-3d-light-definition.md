@@ -209,6 +209,11 @@ In place of `d/π · (light)` the matte part sends from `x`
 - *`x` within the pixel, lens and shutter* is averaged as for any surface.
 
 - **An inside stated by place** *(from [What is inside a body](2026-12-25-inside-a-body.md); 2026-12-25)*. Where a body names an `Inside`, `C`, `ℓ`, `g` and a light of its own are functions of the place in the body at rest, and a way takes them **where it is**: the stretch it flies has density `σ(p) e^(−∫σ)`, and each meeting multiplies `W` by the `a` of its own place. *For speed* the engine may take them all at `x`; what that leaves out is that light which has crossed a red layer comes out reddened. A body that names none has its skin's colour, and 1 holds as it stands.
+- **`ℓ` from what an author can see** *(for the SDK's `reach`; `C3`, 2026-12-25)*. `R`, the depth at which even light within a body is down to `1/e`, by channel, gives
+
+  `ℓ = R · (1 − g) / (1 − g s²) · s · √(3 − 2 s^1.5)`, with `s` of `C` as above.
+
+  At `C = 0` it is `ℓ = R`; for light colours it runs into diffusion's `R √(3 (1 − a)(1 − a g))`, which by itself would be 1.7 times too long for a dark body. Against the true rate of decay (the largest eigenvalue of the transport equation, 400 orders) `R` comes out within 2.5 % for `g = 0`, and within 12 % for every `g` from −0.3 to 0.84, the most for colours near 0.05 to 0.1. White needs a very short `ℓ` for any reach, which is right: at `C = 0.99` a reach of 4 mm is a mean free path of a thirtieth of a millimetre.
 - **Light of its own**, `e(p)` for each unit of length: along every stretch a way gathers `W ∫ e(p) e^(−∫σ)`, whatever `σ` is. In a body that light doesn't enter, it is the emission of the place where it is cut.
 - **Glass is the end `C = 0` of the same numbers.** Then `a = 0`: what is met is swallowed, and light that crosses a length `t` keeps `e^(−t/ℓ)` by channel. A tint `T` stated for a length `t` is `ℓ = −t / ln T`. Between glass and milk lies a small `C`: from what a metre swallows (`σ_a`) and what it turns aside (`σ_s`), `ℓ = 1/(σ_a + σ_s)` and `a = σ_s ℓ`, and `C` follows from the formula above read backwards. So no fourth number for cloudiness is needed. Whether light is bent and thrown back at the border is a matter of the skin and not of the inside: the same inside in a skin that bends is a boiled sweet, in one that doesn't it is wax.
 
