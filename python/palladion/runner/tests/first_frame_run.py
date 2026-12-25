@@ -18,7 +18,8 @@ def render_key(self, package, preset, size, index, renderer=""):
 
 
 def frame(self, package, out, preset, size, at, *, cache=True):
-    key, index = render_key(self, package, preset, size, int(at * 10)), int(at * 10)
+    index, _ = self._on_screen(at)
+    key = render_key(self, package, preset, size, index)
     self.report["jobs"][-1] = {"job": "frame", "ok": True, "frame": index, "render_key": key}
     out.write_text(key)
     with open(self.out / "drawn.txt", "a") as f:

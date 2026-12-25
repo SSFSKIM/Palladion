@@ -87,6 +87,7 @@ from __future__ import annotations
 import math
 import numbers
 import re
+import warnings
 from dataclasses import replace
 
 import numpy as np
@@ -346,10 +347,10 @@ class DecimalNumber(SingleStringMathTex):
     `unit_buff_per_font_unit=.005` sets it a little apart. In a line of words use `P.Readout`, where it has
     their face and size, and so has its unit.
 
-    Its digits are an equation's. `font=`, `weight=` and `slant=`, as `P.Text` takes them, or
+    Its digits are an equation's. `font=`, `weight=`, `slant=` and `letter_spacing=`, as `P.Text` takes them, or
     `mob_class=P.Text` set it in a text's face and size, each digit as wide as the next, and its
     unit is words: `P.DecimalNumber(v.value, font="fonts/Recoleta.otf", weight=P.BOLD, unit=" °C")`.
-    `P.set_theme(number_font=...)` does it for every number, but for one whose unit is TeX.
+    `P.set_theme(number_font=...)` gives every number a face, but for one whose unit is TeX.
 
     A constant one made with `include_background_rectangle=True` refuses `set_value`: make a new
     number instead."""
@@ -362,17 +363,20 @@ class DecimalNumber(SingleStringMathTex):
                  unit: str | None = None, unit_buff_per_font_unit: float = 0,
                  include_background_rectangle: bool = False, edge_to_fix=LEFT, font_size: float = _Unsaid(DEFAULT_FONT_SIZE),
                  stroke_width: float = 0, fill_opacity: float = 1.0, *, value_range=None, font=None,
-                 weight=None, slant: str | None = None, **kwargs):
+                 weight=None, slant: str | None = None, letter_spacing: float | None = None, **kwargs):
         self._words, self._sized = None, not isinstance(font_size, _Unsaid)
+        self._spaced = letter_spacing is not None  # it says itself how its letters stand (`_space_out`)
         font_size = font_size if self._sized else DEFAULT_FONT_SIZE
-        self._faced = (font, weight, slant) != (None,) * 3 or mob_class not in (None, Text) or kwargs.get("engine", "typst") != "typst"
-        if not self._faced and mob_class is None and not is_tex(unit):
+        typst = kwargs.get("engine", "typst") == "typst"
+        self._faced = (font, weight, slant) != (None,) * 3 or mob_class not in (None, Text) or not typst
+        if mob_class is None and font is None and not is_tex(unit) and typst:
             font = current_theme().number_font
-            self._faced = font is not None
-        if mob_class is Text or (font, weight, slant) != (None, None, None):
+            self._faced = self._faced or font is not None
+        if mob_class is Text or (font, weight, slant, letter_spacing) != (None,) * 4:
             face = font_of(font or current_theme().font)
             self._KIND, self._words = "text", words(face.family)
-            self._face = dict(font=face, weight=weight or NORMAL, slant=slant or NORMAL, features=FEATURES)
+            self._face = dict(font=face, weight=weight or NORMAL, slant=slant or NORMAL,
+                              letter_spacing=0 if letter_spacing is None else letter_spacing, features=FEATURES)
             mob_class = mob_class or Text
         mob_class = mob_class or MathTex
         if not self._words and mob_class not in (MathTex, SingleStringMathTex):
@@ -877,6 +881,8 @@ class DecimalNumber(SingleStringMathTex):
         """Sets it anew in `size` and `face`, each None for its own, where nothing is left behind: not once the timeline has it or
         a glyph of it is held, moved or painted by itself."""
         follow, size = self._follow, self._font_size if size is None else size
+        if face is not None:
+            face = {**face, "letter_spacing": self._face["letter_spacing"] if self._words else 0}
         style = replace(self.node.style, font_size=size * EM_PER_FONT_SIZE) if face is None and not self._words else \
             text_style(size, **(face or self._face))
         if style == replace(self.node.style, font_size=style.font_size) and abs(size - self._font_size) <= 1e-9 * size \
@@ -1074,6 +1080,43 @@ class DecimalNumber(SingleStringMathTex):
         room, least = self._slots_room(self._start_value(self.get_value()))
         self._follow.read = True  # of its registers, which a rebuild would replace
         return room, EXPRESSIONS.sub(self._follow.layout.span[1], self._follow.layout.span[0]), least
+
+    def _space_out(self, by: float) -> None:
+        """Its letters as far apart as those of a line of words it stands in (`layout/readout.py`), which adds `by` between
+        two, in em: as a text of its face sets them, or between the digits of an equation. One that says how its own stand
+        keeps them so. Every glyph stays the object it is, with what was done to it."""
+        if not by or self._spaced or self.digit_buff_per_font_unit != DIGIT_BUFF:
+            return
+        _guard_edit(self)
+        if self.include_background_rectangle:
+            raise ValueError(f"P.Readout(letter_spacing={by:g}): {self!r} was made with include_background_rectangle, for the "
+                             "digits as they stand: give the number itself its " + (
+                                 "letter_spacing=" if self._words else "digit_buff_per_font_unit=, or a face and letter_spacing="))
+        follow, glyphs = self.__dict__.get("_follow"), self._glyphs
+        if follow is None:
+            value, anchor = float(self.number), self._kept_point()
+            arranged = value, self._shown(value), anchor
+            before = self._arrange(*arranged)
+        now = _arranged(glyphs)
+        if self._words:
+            self._face = {**self._face, "letter_spacing": by}
+            with warnings.catch_warnings():  # what its face lacks was said where it was made
+                warnings.simplefilter("ignore")
+                self.node.style = replace(self.node.style, font_family=text_style(self._font_size, **self._face).font_family)
+            self.__dict__.pop("_ink", None)
+            self._structure = self._ask_structure()
+            for i, glyph in enumerate(glyphs):
+                glyph.item = self._structure.items[i if follow is None else glyph.slot.items[0][1]]
+        else:
+            self.digit_buff_per_font_unit = DIGIT_BUFF + by * EM_PER_FONT_SIZE
+        if follow is not None:
+            follow.even = False  # its digits are set evenly anew where the line keeps its room (`_keep_room`)
+        else:
+            with settling():
+                for (part, was), (_, to) in zip(before, self._arrange(*arranged), strict=True):
+                    for glyph in part.submobjects:
+                        frame_of(glyph).edit(np.identity(3), None, np.subtract(to, was))
+            self._arranged = {**self._arranged, **_arranged([g for g in glyphs if self._arranged.get(g.index) == now[g.index]])}
 
     def _describe(self) -> str:
         return repr(self.number)

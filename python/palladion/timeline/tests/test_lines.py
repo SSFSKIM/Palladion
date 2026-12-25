@@ -284,7 +284,6 @@ def test_a_value_from_a_line_on_says_what_its_number_says(kind, edit, before, pl
     s.wait(.1)
     BEFORE[before](x)
     shape = kind == "arrow" and edit in ("size", "size about", "width")  # its head keeps its size
-    lean = edit == "stretch" and (kind == "owner" or before == "turned")
     anew = kind == "arrow" and before == "sized" and edit not in ("place", "x")  # a line drew it anew
     try:
         BY_VALUE[edit](x, k.value)
@@ -293,10 +292,9 @@ def test_a_value_from_a_line_on_says_what_its_number_says(kind, edit, before, pl
         s.wait(.1)
         ev = film(pld_ir, tmp_path, s)
     except (NotImplementedError, TypeError) as e:
-        assert shape and "only a shape made so follows one" in str(e) or anew and "drew anew: only its place follows" in str(e) or \
-            lean and ("a play has turned it" in str(e) or "stretch it before turning it" in str(e)), e
+        assert shape and "only a shape made so follows one" in str(e) or anew and "drew anew: only its place follows" in str(e), e
         return
-    assert not (shape or lean or anew)
+    assert not (shape or anew)
     for frame, v in enumerate(by_value.AT, 1):
         want = BY_VALUE[edit](BEFORE[before](by_value.KINDS[kind]()), v)
         still = film(pld_ir, tmp_path, by_value.still(want), "still")

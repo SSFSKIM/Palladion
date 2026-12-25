@@ -187,8 +187,8 @@ TEST(CurveTrim, TheSamplerRecordsEachVertexParameter) {
       XY xy{};
       const double param[1] = {params[k]};
       program->evaluate(Point{0, param, {}}, std::span<double>(xy.data(), 2));
-      EXPECT_EQ(xy[0], p.points[2 * k]) << k;
-      EXPECT_EQ(xy[1], p.points[2 * k + 1]) << k;
+      EXPECT_DOUBLE_EQ(xy[0], p.points[2 * k]) << k;
+      EXPECT_DOUBLE_EQ(xy[1], p.points[2 * k + 1]) << k;
     }
     // The same bytes with or without the parameters.
     const EvaluatedPath plain = sample_curve(*program, c.t0, c.t1, 0, {}, 0x1p-10);

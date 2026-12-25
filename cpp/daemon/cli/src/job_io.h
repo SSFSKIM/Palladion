@@ -9,9 +9,9 @@
 
 #include <flatbuffers/flatbuffers.h>
 
-#include "json.h"
 #include "palladion/daemon/cli/client.h"
 #include "palladion/daemon/jobs/wire/jobs_generated.h"
+#include "said.h"
 
 namespace palladion::daemon::cli::io {
 
@@ -30,22 +30,12 @@ inline std::string escape(const std::string& s) {
   return o + "\"";
 }
 
-// The outcome's diagnostics, printed as file:line: severity CODE: message (fix); true when ok.
+// The outcome's diagnostics, printed (said.h); true when ok.
 inline bool print_outcome(const W::Outcome* o) {
+  std::vector<std::string> all;
   if (o && o->diagnostics())
-    for (const auto* d : *o->diagnostics()) {
-      std::string error;
-      auto v = json::parse(d->string_view(), error);
-      if (!v) {
-        std::fprintf(stderr, "%s\n", d->c_str());
-        continue;
-      }
-      auto str = [&](const char* k) { const auto* x = v->get(k); return x ? x->text : std::string(); };
-      const auto* line = v->get("line");
-      std::string where = str("file").empty() ? "" : str("file") + ":" + (line ? line->text : "0") + ": ";
-      std::fprintf(stderr, "%s%s %s: %s%s\n", where.c_str(), str("severity").c_str(), str("code").c_str(),
-                   str("message").c_str(), str("fix").empty() ? "" : (" (" + str("fix") + ")").c_str());
-    }
+    for (const auto* d : *o->diagnostics()) all.push_back(d->str());
+  for (const std::string& line : lines_of(all)) std::fprintf(stderr, "%s\n", line.c_str());
   return o && o->ok();
 }
 

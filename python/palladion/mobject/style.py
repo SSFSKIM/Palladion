@@ -51,7 +51,8 @@ import numpy as np
 from palladion import expr as X
 from palladion.core.nodes import CAPS, JOINS, _Path2D
 from palladion.ir import schema_fb as fb
-from palladion.theme.colors import BLACK, Color, LiveColor, ManimColor, _computed, _live, is_color, linear_to_srgb, srgb_to_linear
+from palladion.theme.colors import (BLACK, Color, LiveColor, ManimColor, _computed, _live, exact_srgb, is_color,
+                                    srgb_to_linear)
 from palladion.theme.colors import color as _color
 from palladion.paint import node as _gradients
 from palladion.paint.gradients import Gradient, Paint, _mixing, faded, from_list, with_stops
@@ -60,6 +61,7 @@ from . import manim_math as mm
 from . import at_line, plain_reads
 from . import stepping as _stepping
 from .making_order import SEQ
+from .named_order import HELD, Beside
 from .frame import authored
 from .stepping import CALL
 from .values import fold, is_expr, pack
@@ -303,10 +305,7 @@ class StyleMixin:
                 # as the 8-bit colour it was made from when that decodes to it exactly.
                 if authored is not None and srgb_to_linear(authored) == base:
                     return authored
-                c = linear_to_srgb(base)
-                if not all(0.0 <= x <= 1.0 for x in c):
-                    return c  # a linear value above 1 has no 8-bit colour
-                return _color(c.hex) if srgb_to_linear(Color(c.hex)) == base else c
+                return exact_srgb(base)
             if name == "fill_opacity":
                 return self.node.base("opacity")
             return self._style[name]
@@ -320,6 +319,76 @@ class StyleMixin:
                 return gradient
             return _computed(tuple(v))  # what the node holds, unchecked: the SDK's own value
         return v
+
+    # -- what stands in the light ----------------------------------------------------------
+    @property
+    def emission(self):
+        """The colour of the light a thing of the 3D scene gives of its own, or an `ImagePaint` that says it at each place, or
+        None: `globe.emission = P.YELLOW`. It is added to what the lamps make of it."""
+        from palladion.three_d import emission
+
+        return emission.emission(self)
+
+    @emission.setter
+    def emission(self, value) -> None:
+        self._shines(emission=value)
+
+    @property
+    def emission_strength(self):
+        """How much of that light there is, from 0: at 1 a white one is as bright as white paper in full light, and what is
+        above it blooms, where the frame has a bloom."""
+        from palladion.three_d import emission
+
+        return emission.emission_strength(self)
+
+    @emission_strength.setter
+    def emission_strength(self, value) -> None:
+        self._shines(emission_strength=value)
+
+    @property
+    def unlit(self) -> bool:
+        """Whether it is seen in its colour as that is written, as a flat drawing is: no lamp on it, no shadow of it or on it, and
+        neither haze nor the film's look over it."""
+        from palladion.three_d import emission
+
+        return emission.unlit(self)
+
+    @unlit.setter
+    def unlit(self, value) -> None:
+        self._shines(unlit=value)
+
+    def _shines(self, **said) -> None:
+        from palladion.three_d import emission
+
+        emission.say(self, said)
+
+    def _get_light(self) -> tuple:
+        from palladion.three_d import emission
+
+        return emission.light(self.node)
+
+    @property
+    def roughness(self):
+        """How rough what it holds is (a `P.Sphere`'s and the like), from 0, polished, to 1, where that is all alike."""
+        return self._finish("roughness")
+
+    @roughness.setter
+    def roughness(self, value) -> None:
+        self._finish("roughness", value)
+
+    @property
+    def metalness(self):
+        """How much of what it holds is metal, from 0 to 1, where that is all alike."""
+        return self._finish("metalness")
+
+    @metalness.setter
+    def metalness(self, value) -> None:
+        self._finish("metalness", value)
+
+    def _finish(self, name: str, *value):
+        from palladion.three_d import emission
+
+        return emission.finish(self, name, *value)
 
     def _set_paint(self, name: str, value) -> None:
         call = CALL.get() if _IN_CALL else None
@@ -689,8 +758,10 @@ class StyleMixin:
             if isinstance(now, Paint) and not isinstance(now, Gradient):
                 raise NotImplementedError(f"fade_to on {self!r}, which is painted with {now!r}: lay a shape of the colour over "
                                           "it, as transparent as the picture is to stay")
+            before = _gradients.lies(self.node) if isinstance(now, Gradient) else {}
             self.set_color(faded(now, _color(color), alpha) if isinstance(now, Gradient) else
                            _computed(mm.interpolate_color(now, _color(color), alpha)), family=False)
+            _gradients.lie(self.node, before)
         if family:
             for s in self._submobjects:
                 s.fade_to(color, alpha)
@@ -740,6 +811,9 @@ class StyleMixin:
         self._put_z_index(z_index_value)
         if self.node is not None and _handle._authored_method() in ("set_z_index", "z_index", "set"):
             self.node._z_site = X.call_site()
+            for m in self.get_family()[1:] if family else ():  # said of this one, and of them through it
+                if m.node is not None:
+                    m.node.__dict__.pop("_z_site", None)
         return self
 
     def _put_z_index(self, value) -> None:
@@ -762,26 +836,40 @@ class StyleMixin:
         self.set_z_index(value)
 
     def set_order(self, order=None, *, in_front_of=None, behind=None):
-        """`set_order("front")` puts the object in front of what it is drawn among and `set_order("back")`
-        behind it: the scene's objects of its `z_index`, or, for a part of an object drawn as one, the other
-        parts. Said of one that is not on screen yet, it says where it comes on."""
-        if in_front_of is not None or behind is not None:
-            raise NotImplementedError(
-                "set_order(in_front_of=...) and set_order(behind=...), an order by a named object, are not built yet. "
-                'For now: `x.set_order("front")`, `x.set_order("back")` or `x.set_z_index(n)` on the two')
-        if order not in ("front", "back"):
-            raise ValueError(f'set_order takes "front" or "back", not {order!r}')
+        """`cup.set_order(in_front_of=hand)` draws it directly over `hand`, and `arm.set_order(behind=friend)` directly under
+        `friend`, wherever that lies, in a group of its own or not and whatever the `z_index` of either. It is then in the
+        picture the other is in, and fades and is cut with that. It holds until `cup.set_order()` gives it its own place
+        again, or another word says where it lies.
+
+        `set_order("front")` puts it in front of what it is drawn among and `set_order("back")` behind that: the scene's
+        objects of its `z_index`, or, for a part of an object drawn as one, the other parts. Said of one that is not on
+        screen yet, it says where it comes on."""
+        if (order is not None) + (in_front_of is not None) + (behind is not None) > 1:
+            raise TypeError("set_order says one place: `set_order(in_front_of=y)`, `set_order(behind=y)`, "
+                            '`set_order("front")`, `set_order("back")`, or `set_order()` for its own place again')
+        if order not in (None, "front", "back"):
+            raise ValueError(f'set_order takes "front" or "back", or an object, `in_front_of=y` or `behind=y`, not {order!r}')
         if _IN_CALL and (call := CALL.get()) is not None:
             call.refuse_edit(self, "the order")
         refuse_solids(self, "set_order")
+        named = None if order is not None or in_front_of is behind is None else Beside.of(
+            behind if in_front_of is None else in_front_of, in_front_of is None)
         _guard_family(self, not self._owns_members())
-        self._put_order(order)
+        self._put_beside(named)
+        if order is not None:
+            self._put_order(order)
         return self
 
     def _put_order(self, order: str) -> None:
         when = next(SEQ)
         for k, m in enumerate(drawn(self)):
             m.node._order_said = when, order, k
+
+    def _put_beside(self, named: Beside | None) -> None:
+        for m in drawn(self):
+            vars(m.node).pop(HELD, None)
+            if named is not None:
+                setattr(m.node, HELD, named)
 
     def set_blend(self, mode: str):
         """How what it draws meets what lies below it: "normal", "plus" (light added), "screen", "multiply", "darken",

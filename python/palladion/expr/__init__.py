@@ -379,6 +379,8 @@ def _lift(v) -> Expr:
         return const(bool(v))
     if isinstance(v, (int, float, np.integer, np.floating)):
         return const(float(v))
+    if (refuses := getattr(type(v), "_no_number", None)) is not None:  # it says what is meant
+        refuses(v)
     raise TypeError(f"{type(v).__name__} is not a number or an Expr; a function is traced with trace() or "
                     "sampled at build time, never stored")
 
@@ -502,6 +504,16 @@ def sampled_function_bytes(domain_min: float, domain_max: float, values, corners
     return bytes(rb.Output())
 
 
+def _refuse_grid(first, last, axes: int):
+    """Refuses a table over more than one axis, whose numbers are a `Field`'s."""
+    names = "xyz"[:min(axes, 3)]
+    ends = [np.resize(np.asarray(v, dtype=float).reshape(-1), len(names)) for v in (first, last)]
+    raise TypeError(
+        f"a SampledTable runs along one axis, `SampledTable(first, last, values)`, and this one has {axes}: numbers on a grid are a "
+        f"P.Field, `P.Field(values, {', '.join(f'{n}=({a:g}, {b:g})' for n, a, b in zip(names, *ends, strict=True))})`, its axes in the "
+        f"order the array has them, read as `field({', '.join(names)})`")
+
+
 class SampledTable:
     """A sampled function (C3 B2): `count` >= 2 uniform samples of `dims` components
     over [domain_min, domain_max], both ends included. Immutable; its identity is its
@@ -521,6 +533,8 @@ class SampledTable:
     __slots__ = ("domain_min", "domain_max", "dims", "corners", "_values", "_bytes", "_digest")
 
     def __init__(self, domain_min: float, domain_max: float, values, *, corners: bool = False, source=None, unit=None) -> None:
+        if (axes := max(np.size(domain_min), np.size(domain_max))) > 1 or np.ndim(values) > 2:
+            _refuse_grid(domain_min, domain_max, axes if axes > 1 else np.ndim(values))
         lo, hi = float(domain_min), float(domain_max)
         vals = np.array(values, dtype=np.float64)
         if vals.ndim == 1:

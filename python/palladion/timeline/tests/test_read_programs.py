@@ -46,7 +46,7 @@ def test_a_group_held_open_does_not_end_at_its_members_ends(pld_ir):
     group = P.LaggedStart(P.Succession(P.Wait(1)), P.Wait(.8), lag_ratio=.5)
     s.play(group, P.Wait(3).until(group.end), a.animate(run_time=.2).shift(P.UP).at(group.end),
            a.animate(run_time=.2).move_to(P.RIGHT).at(2))
-    assert "nothing says which comes first" in _refused(a.get_center)
+    assert "nothing says that one is over before the other starts" in _refused(a.get_center)
     s.wait(.1)
     np.testing.assert_allclose(_middle(Evaluated(pld_ir.exe, s, pld_ir.tmp), "a"), (1, 1, 0), atol=1e-9)
 
@@ -262,6 +262,37 @@ def test_a_row_placed_beside_its_own_item_then_moved_in_no_time(pld_ir, runtime)
     np.testing.assert_allclose(got["b"], -got["new"], atol=1e-7)
     for key, center in got.items():
         np.testing.assert_allclose(_middle(ev, key), center, atol=1e-7)
+
+
+@needs_daemon
+@pytest.mark.parametrize("then", ["to a place", "beside the other", "by a shift"])
+@pytest.mark.parametrize("first", ["turn", "scale"])
+def test_moves_that_overlap_on_an_item_of_a_row_end_where_they_would_one_after_another(pld_ir, runtime, first, then):  # noqa: F811
+    """The row has moved its item as it laid it out, which is no move of the item's own."""
+    ends = []
+    for overlap in (True, False):
+        plain_reads.HOOK[0] = None
+        with (Client(roots=Roots.for_project(pld_ir.tmp)) as client,
+              using_measure_provider(DaemonMeasure(client.connect))):
+            s = P.Scene(fps=10)
+            a = P.Rectangle(width=.6, height=.3, key="a").shift(P.LEFT * .7)
+            b = P.Rectangle(width=.4, height=.5, key="b").shift(P.RIGHT * .7)
+            s.add(P.Flex(a, b, gap=.4))
+            one, two = b.animate(run_time=.6), b.animate(run_time=.6)
+            one = one.rotate(.3) if first == "turn" else one.scale(1.5)
+            two = {"to a place": lambda: two.move_to((-1, -.5, 0)), "beside the other": lambda: two.next_to(a, P.UP),
+                   "by a shift": lambda: two.shift((-1, .5, 0))}[then]()
+            if overlap:
+                s.play(one, two.delay(.2))
+            else:
+                s.play(one)
+                s.play(two)
+            read = b.get_center()
+            s.wait(.1)
+            middle = _middle(evaluated(pld_ir.exe, s, pld_ir.tmp, True), "b")
+        np.testing.assert_allclose(read, middle, atol=1e-6)
+        ends.append(middle)
+    np.testing.assert_allclose(*ends, atol=1e-6)
 
 
 @needs_daemon

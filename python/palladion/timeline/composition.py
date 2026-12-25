@@ -145,6 +145,7 @@ class AnimationGroup(Animation):
             group = Succession(*members, group=self.group, run_time=self.run_time,
                                rate_func=self.rate_func, lag_ratio=1, key=self.key)
             group._at, group._until, group.site = self._at, self._until, self.site
+            vars(group)["_waits"] = self._waits
             for flag in ("introducer", "remover", "_authored_args"):
                 if flag in vars(self):
                     setattr(group, flag, vars(self)[flag])
@@ -301,9 +302,9 @@ class AnimationGroup(Animation):
         return a.changes()
 
     def changes(self) -> list[Change]:
-        """The members' changes composed, per node and property, as a function of the
-        group's progress. A `Succession` among the members makes intervals of its own,
-        which the compile places; its changes are its own clips."""
+        """The members' changes, each as a function of the group's progress. A `Succession`
+        among the members makes intervals of its own, which the compile places; its changes
+        are its own clips."""
         members = self._played()
         for a in members:
             if isinstance(a, Succession):
@@ -313,7 +314,6 @@ class AnimationGroup(Animation):
                                 "a value of its progress (a spring is baked at build); put it beside the group in a "
                                 "Parallel")
         writers: dict[tuple, list] = {}
-        order: list[tuple] = []
         for k, a in enumerate(members):
             if isinstance(a, Succession):
                 continue
@@ -326,39 +326,14 @@ class AnimationGroup(Animation):
                     "group's clock. Use Parallel for a shared start or Sequential for separate steps.",
                     *(a.site or (None, None)))
             for c in changes:
-                key = (id(c.node), c.prop)
-                if key not in writers:
-                    writers[key] = []
-                    order.append(key)
-                writers[key].append((k, c))
-        self._turns_after_stretch(writers)
+                writers.setdefault((id(c.node), c.prop), []).append((k, c))
         out = []
-        for key in order:
-            ws = writers[key]
-            node, prop = ws[0][1].node, ws[0][1].prop
-            if prop in TRANSFORM:  # moves that overlap are made one with every other of the node (`moves.py`)
-                for k, c in ws:
+        for (_, prop), ws in writers.items():
+            for k, c in ws:  # what overlaps is made one with all that changes the node (`moves.py`, `takeover.py`)
+                if not c.silent and (prop in TRANSFORM or not one_frame()):  # a refusal: the whole compile's
                     self._holds(k, c)
-                    out.append(replace(c, value=self._composed([(k, c)]), finish=_finish_of(c), tween=None, destination=None,
-                                       by=c.by or (members[k],), window=self._window(k, c)))
-                continue
-            conflict = ws[0][1].conflict
-            if len(ws) > 1:
-                a, b = (self.animations[k] for k, _ in ws[:2])
-                conflict = DiagnosticError(
-                    "PROPERTY_CONFLICT",
-                    f"{_node_name(node)}.{prop} has two writers sharing one clip in {type(self).__name__}: "
-                    f"{_written(a)} and {_written(b)}; use a Succession to play them in turn",
-                    *(b.site or (None, None)))
-            if not one_frame():  # a refusal: the whole compile's
-                for k, c in ws:
-                    self._holds(k, c)
-            by = tuple(dict.fromkeys(m for k, c in ws for m in (c.by or (members[k],))))
-            out.append(Change(node, prop, self._composed(ws), finish=_finish_of(ws[-1][1]),
-                              stretches=any(c.stretches for _, c in ws), from_scene=any(c.from_scene for _, c in ws),
-                              deepens=any(c.deepens for _, c in ws), rigid=any(c.rigid for _, c in ws),
-                              level=all(c.level for _, c in ws), places=ws[-1][1].places, keeps=ws[-1][1].keeps,
-                              chain=_one_chain_of(ws), by=by, conflict=conflict))
+                out.append(replace(c, value=self._composed(k, c), finish=_finish_of(c), tween=None, destination=None,
+                                   by=c.by or (members[k],), window=self._window(k, c)))
         return out
 
     def _window(self, k: int, c: Change) -> tuple:
@@ -378,27 +353,6 @@ class AnimationGroup(Animation):
             mid = (lo + hi) / 2
             lo, hi = (lo, mid) if float(self.rate_func(mid)) >= share else (mid, hi)
         return hi
-
-    def _turns_after_stretch(self, writers: dict) -> None:
-        """Refuses one member stretching a node unevenly and another turning it: inside
-        one group the windows interleave (a lag, a rate function), so the stretch is not
-        proved to come before the turn, and a stretch along the scene's axes of a turned
-        node is a shear."""
-        stretch: dict[int, tuple] = {}
-        turn: dict[int, set] = {}
-        for (nid, prop), ws in writers.items():
-            for k, c in ws:
-                if c.stretches:
-                    stretch.setdefault(nid, (k, c.node))
-                if prop in ("angle", "rotation"):
-                    turn.setdefault(nid, set()).add(k)
-        for nid, (k, node) in stretch.items():
-            if turn.get(nid, set()) - {k}:
-                raise NotImplementedError(
-                    f"{type(self.animations[k]).__name__}, a member of {type(self).__name__}, stretches a node "
-                    "unevenly that another member turns: along the scene's axes the stretch of a turned node is a "
-                    "shear, which a node's transform cannot hold. Stretch it in an earlier step of a Sequential, or "
-                    "before the timeline")
 
     def _holds(self, k: int, c: Change) -> None:
         """Refuses a member whose value reads live state when the group would show it held:
@@ -460,10 +414,8 @@ class AnimationGroup(Animation):
             known = self.__dict__["_inside_of"] = self.rate_func, _inside(self.rate_func)
         return known[1]
 
-    def _composed(self, ws: list):
-        """A single writer on the group's clock: the compiler reports the conflict of
-        two after checking for more specific errors."""
-        k, c = ws[0]
+    def _composed(self, k: int, c: Change):
+        """A member's change on the group's clock."""
         return lambda p, cur: tuple(c.value(self.member_progress(k, self.group_time(p)), cur))
 
 
@@ -760,10 +712,3 @@ def _unsequenced(g: AnimationGroup) -> list:
             continue
         out.extend(_unsequenced(a) if isinstance(a, AnimationGroup) else a._grouped_mobjects())
     return out
-
-
-def _one_chain_of(ws) -> object:
-    """The chain every one of a node's merged changes came from, else None (several)."""
-    chain = ws[0][1].chain
-    return chain if all(c.chain is chain for _, c in ws) else None
-

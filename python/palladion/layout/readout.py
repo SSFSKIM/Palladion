@@ -11,6 +11,7 @@ answers (`.live`, `.always`, `.animate`); a read in Python gives the same corner
 
 from __future__ import annotations
 
+import re
 import weakref
 from dataclasses import replace
 
@@ -32,7 +33,7 @@ from palladion.tex.following import FEATURES
 from palladion.tex.mathtex import EM_PER_FONT_SIZE as EQUATION_EM
 from palladion.tex.numbers import DecimalNumber
 from palladion.text import Text
-from palladion.text.text import EM_PER_FONT_SIZE, _typeface
+from palladion.text.text import EM_PER_FONT_SIZE, _typeface, spacing_of
 from palladion.theme.colors import WHITE
 from palladion.theme.constants import DL, UR
 from palladion.theme.text import NORMAL
@@ -64,7 +65,8 @@ class Readout(Owner):
     Words, numbers and units are of one piece: a number has the face and the size of the words, but for what it was
     given of its own, `font=` or `font_size=`. The words take `font`, `weight` and `slant` as `P.Text` does, and are of
     `font_size` or, without it, as large as the first number, equation or text that has a size of its own. A number whose
-    unit only an equation can write keeps the look of an equation, and so do all where the line has no words. `color` is the line's: the
+    unit only an equation can write keeps the look of an equation, and so do all where the line has no words.
+    `letter_spacing=.05` sets the whole line apart, its numbers too, but for one that says its own. `color` is the line's: the
     words', and that of each number and equation that is given none (is white)."""
 
     _VECTOR = True
@@ -75,6 +77,7 @@ class Readout(Owner):
             raise ValueError('P.Readout needs its parts: P.Readout("speed ", P.DecimalNumber(v.value, value_range=(0, 9)))')
         for p in parts:
             _check(p)
+        apart = spacing_of(text.get("letter_spacing", 0))
         size = font_size or next((_size_beside(p) * (_scene_scale(p) or 1.) for p in sorted(
             (p for p in parts if isinstance(p, Typeset)), key=lambda p: not _says_size(p))), 48)
         words = _words_of(parts, text)
@@ -87,12 +90,16 @@ class Readout(Owner):
             for p in parts:
                 if isinstance(p, Typeset):
                     _colour(p, color)
+        for p in parts:
+            if isinstance(p, DecimalNumber):
+                p._space_out(apart)
         lines = [_Line(m) for m in written if isinstance(m, Mobject)]
         em = max(line.em for line in lines) or size * EM_PER_FONT_SIZE
-        right, boxes, space = None, [], _space(written)
+        right, boxes, space, apart = None, [], _space(written), apart * size * EM_PER_FONT_SIZE
         for k, line in _with_lines(parts, lines):
             if right is not None:
-                right += (space if _spaced(parts, last, k) else TOUCH) * em
+                spaced = _spaced(parts, last, k)
+                right += (space if spaced else TOUCH) * em + apart * (1 + spaced)  # a space is a letter too
             boxes.append(line.put(0. if right is None else right, em))
             right, last = boxes[-1][2], k
         a = np.array(boxes)
@@ -273,13 +280,16 @@ def _as_words(n, words: dict | None, given: float | None, size: float) -> tuple[
     return (_size_beside(n) if _says_size(n) else size), face
 
 
+_SERIF = re.compile('(font-family: ")?(Noto Serif|Palladion Text)("; letter-spacing: [^;]*)?')
+
+
 def _space(parts) -> float:
-    """The room between two parts, in ems: of a face for code, what a space of its own leaves."""
+    """The room between two parts, in ems, its letters not set apart: of a face for code, what a space of its own leaves."""
     words = next((p for p in parts if isinstance(p, Text)), None)
-    if words is None or words.node.style.font_family in ("Noto Serif", "Palladion Text"):
+    if words is None or _SERIF.fullmatch(words.node.style.font_family):
         return SPACE
     a, b = ask_structure(replace(words._request(), source="n n")).items
-    return b.ink[0] - a.ink[2]
+    return b.ink[0] - a.ink[2] - 2 * words.letter_spacing
 
 
 def _colour(p, color) -> None:
