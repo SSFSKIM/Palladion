@@ -670,8 +670,8 @@ def _look(file, node, name, slot):
     of = list(look.get("materials", {}).values()) or [{}]
     k = of[slot] if slot < len(of) and isinstance(of[slot], dict) else {}
     own, tint = look.get("picture", f"{name}/color"), look.get("tint", (1, 1, 1, 1))
-    node.double_sided = bool(look.get("both", False))
-    rough = _picture(file, f"{name}/rough", False) if f"{name}/rough" in file.pictures else min(max(float(k.get("rough", .5)), .05), 1.0)
+    node.double_sided = bool(look.get("both", True))  # as Blender draws what says nothing else: one sees into an eye by its pupil
+    rough = _rough(file, f"{name}/rough") if f"{name}/rough" in file.pictures else min(max(float(k.get("rough", .5)), .05), 1.0)
     encoded = lambda c: tuple(float(v) for v in np.where(np.asarray(c, float) <= .0031308, 12.92 * np.asarray(c, float), 1.055 * np.maximum(np.asarray(c, float), 0) ** (1 / 2.4) - .055))  # noqa: E731
     color = _picture(file, own, look.get("alpha") is not None) if own in file.pictures else encoded(k.get("color", tint[:3]))
     surface_look(node, "Figure", material=None, color=color, default=(.6, .6, .6), metalness=float(k.get("metal", 0.0)), roughness=rough)
@@ -681,6 +681,30 @@ def _look(file, node, name, slot):
         node.opacity = .12
     elif own not in file.pictures and tint[3] < 1:
         node.opacity = float(tint[3])
+
+
+@functools.lru_cache(None)
+def _rough(file, name):
+    """A picture of how rough a mesh is, or the number where that is one. Where no face lies it is 0, and what is mixed with that along the faces'
+    borders would shine as a line: there it has what lies next to it inside."""
+    a = file.pictures[name].astype(np.float32)
+    near = lambda x: [np.roll(x, by, axis) for by, axis in ((1, 0), (-1, 0), (1, 1), (-1, 1))]  # noqa: E731
+    known = a > 0
+    known = np.logical_and.reduce([known, *near(known)]) if not known.all() else known
+    if not known.any():
+        return .5
+    low, high = np.percentile(a[known], (1, 99))
+    if high - low < 3:
+        return min(max(float(np.median(a[known])) / 255, .05), 1.0)
+    a = np.where(known, a, 0)
+    for _ in range(12):
+        if known.all():
+            break
+        n = sum(x.astype(np.float32) for x in near(known))
+        a = np.where(known, a, sum(near(a)) / np.maximum(n, 1))
+        known = known | (n > 0)
+    a = np.where(known, a, np.median(a[known]))
+    return ImagePaint(np.dstack([np.repeat((a[::-1, :, None] + .5).astype(np.uint8), 3, 2), np.full(a.shape, 255, np.uint8)]))
 
 
 @functools.lru_cache(None)

@@ -27,7 +27,7 @@ def main(path, collection, out, size=2048, *only):
     looks, A = {}, {}
     for o in [o for o in c.all_objects if o.type == "MESH" and o.name.startswith("GEO-") and not o.hide_render and (not only or o.name in only)]:
         me, mats = o.data, [k.material for k in o.material_slots]
-        look = looks[o.name] = dict(materials={m.name: plain(m) for m in mats if m})
+        look = looks[o.name] = dict(materials={m.name: plain(m) for m in mats if m}, both=any(not m.use_backface_culling for m in mats if m))
         if not me.uv_layers.active:
             continue
         for m in o.modifiers:
