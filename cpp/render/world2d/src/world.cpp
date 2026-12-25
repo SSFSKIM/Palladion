@@ -19,8 +19,12 @@ using namespace coverage2d::maps;
 using graph::Value;
 constexpr double kNoDisc = .7, kAllDisc = 1.4;  // px across: up to here the picture alone, from here on its copies alone
 constexpr double kLeastDisc = .5;               // of the wanted width: what a copy's own disc has at least
-constexpr double kTravels = .1, kSlight = 5;    // px over the shutter, and of a disc: a picture drawn for the frame has two cells a
-constexpr std::uint64_t kMostDense = 1u << 18;  // pixel each way where it goes farther or is less blurred; as many tiles for them all
+// A picture drawn for the frame has two cells a pixel each way where it goes farther than kTravels px over the shutter, or
+// a disc of less than kSlight px blurs it; as many tiles for them all. Only in a frame of kDenseLines at most the short way:
+// with more, what it mends is finer than one sees, and the cells cost most.
+constexpr double kTravels = .1, kSlight = 5;
+constexpr std::uint64_t kMostDense = 1u << 18;
+constexpr int kDenseLines = 1200;
 constexpr double kStepped = 6;                  // px: a smaller disc that changes is mixed from two of fixed widths
 /// Px of a cell of a copy that a disc of so many is made for: a pixel at most for a small one, and an eighteenth of a wide one,
 /// at whose dark side a little light is many codes.
@@ -561,7 +565,7 @@ std::shared_ptr<const FrameWorld> frame_world(const scene::FrameDescription& fra
   // cells; a cell of a pixel is a pixel's mean already, and the mean of two such is wider than a pixel, by what every edge
   // would be softer by. The sharpest come first, as long as there is room.
   std::vector<std::pair<double, std::size_t>> between;
-  for (std::size_t i = 0; i < seen.size(); ++i)
+  for (std::size_t i = 0; i < seen.size() && std::min(width, height) <= kDenseLines; ++i)
     if (const Sight& at = seen[i]; !at.own && (at.disc > kNoDisc ? at.disc < kSlight : at.travels > kTravels)) between.push_back({at.disc, i});
   std::ranges::stable_sort(between, {}, &std::pair<double, std::size_t>::first);
   std::uint64_t dense = 0;
