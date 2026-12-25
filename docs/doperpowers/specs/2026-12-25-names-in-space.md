@@ -97,7 +97,21 @@ Each frame in which names are used is looked at once, all names together, with o
 - **A mesh's tree of boxes is kept by what the mesh holds**, 128 MB of them, for as long as the program runs. Scenes are built in `palladiond`, so a scanned model's trees are made at the first build and not after an edit.
 - **A stage that bakes evaluates the package as it stands** (`PackageBuild::standing`), its resources where they lie, and not a file of it: every bake copied the scene's textures before, 46 MB for the car.
 
-NUMBERS
+Building the whole package of a shot of 8 to 13 s at 60 frames a second, in a program that has built it before, on ten threads of a busy build machine, before that work and after it (the packages are equal to the byte):
+
+| Shot | before | now |
+|---|---|---|
+| a scanned car, the camera goes about it | 650 ms | 171 ms |
+| the same, the camera comes near | 550 | 134 |
+| planets about a sun | 184 | 69 |
+| a molecule that tumbles | 158 | 74 |
+| the earth's inside | 144 | 47 |
+| an eye cut open, 8 names | 370 | 170 |
+| a ball bearing | 215 | 74 |
+| one of 40,000 stones | 181 | 96 |
+| one of 2,000 that move by a formula | 381 | 307 |
+
+What is left in the last is mostly the rows, placed anew for every frame; in the car's, half is outside the plan, most of that the writing of its 46 MB file.
 
 *Not built: plans kept between builds.* A plan depends on the whole way of the camera and of everything that can hide a part, so an edit of motion makes a new one whatever is kept. An edit of colour, light or words elsewhere, or none at all, could take the old plan; what that needs is a proof of what a plan depends on, and it would save the plan's own time, which is now less than the time in which Python makes the scene. It becomes worth it where edits stop running Python.
 
