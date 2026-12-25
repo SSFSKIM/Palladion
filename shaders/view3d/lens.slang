@@ -691,6 +691,7 @@ uint apart(uint v) { v &= 0x55u; v = (v | v >> 1u) & 0x33u; return (v | v >> 2u)
 uint2 pixelOf<let step : uint>(uint kind, uint group, uint thread, out uint2 tile) {
     const uint groups = kGroups[kind], k = group % groups * 64u + thread;
     tile = tileOf(refs()->queue, kind, group, groups);
+    if (step == 0u && lens()->knobs.x == 0.0) return tile * kTile + 4u * uint2(apart(k & 15u), apart(k >> 1u & 7u)) + uint2(k >> 4u & 3u, k >> 6u);
     return tile * (kTile >> step) + uint2(apart(k), apart(k >> 1u));
 }
 
