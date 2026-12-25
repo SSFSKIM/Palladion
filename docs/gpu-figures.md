@@ -43,7 +43,7 @@ each a build with a change that must not be optimised away, timed against the ke
   painted hid or skipped other work. So compare it with a cheap stand-in that paints as much as it did.
 
 What one operation cost in that kernel, against one float add or multiply: a fixed-point product (`mulFixed`) 6, a shift 1.3, an
-integer to float 1, a 16-byte load by address about 14 with what mixes it in.
+integer to float 1, a 16-byte load by address about 20.
 
 For the cost of each part inside a kernel, read the shader clock around it (`SPV_KHR_shader_clock`, `OpReadClockKHR Subgroup`,
 Vulkan alone) and write the sums where the kernel writes its pixels: shares are right, the absolute numbers hold the other
