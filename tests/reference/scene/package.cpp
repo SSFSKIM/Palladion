@@ -436,7 +436,7 @@ bool is_flat(const ir::Container& package, const eval::SceneEvaluator& evaluator
     const eval::EvaluatedScene now = evaluator.evaluate(t);
     for (std::uint32_t i = 0; i < nodes.size(); ++i) {
       const eval::EvaluatedNode& e = now.nodes[i];
-      if (nodes.Get(i)->kind_type() == schema::NodeKind::Surface ? e.visible && eval::opacity_shows(e.opacity)
+      if (nodes.Get(i)->kind_type() == schema::NodeKind::Surface || nodes.Get(i)->kind_type() == schema::NodeKind::Density ? e.visible && eval::opacity_shows(e.opacity)
                                                                  : e.embedding != schema::Embedding::Screen && shows_ink(e))
         return false;
     }
@@ -645,7 +645,27 @@ Reading Reader::at(std::int64_t flicks, std::optional<std::int64_t> opening) {
         world.bodies.push_back(std::move(body));
         break;
       }
-      case schema::NodeKind::Density: refuse("light or mist in the air"); break;
+      case schema::NodeKind::Density: {
+        const schema::Density& d = *node.kind_as_Density();
+        if (grouped[i]) {
+          refuse("light or mist in a group that shows as one picture");
+          break;
+        }
+        const double strength = std::max(e[PropertyId::Strength][0], 0.0), opacity = std::clamp(double(e.opacity), 0.0, 1.0);
+        using Kind = Density::Kind;
+        Density air{.name = name, .place = place, .covers = d.covers(), .display_referred = e.domain == schema::RadiometricDomain::DisplayReferred,
+                    .color = vec(e[PropertyId::LightColor]), .core = d.core(), .height = d.height()};
+        switch (d.kind()) {
+          case schema::DensityKind::Ball: air.kind = Kind::Ball; break;
+          case schema::DensityKind::Halo: air.kind = Kind::Halo; break;
+          case schema::DensityKind::Haze: air.kind = Kind::Haze, air.covers = true; break;
+          case schema::DensityKind::Cone: air.kind = Kind::Cone; break;
+          case schema::DensityKind::Shaft: air.kind = Kind::Shaft; break;
+        }
+        air.amount = strength * (air.covers && air.kind != Kind::Haze ? -std::log1p(-std::min(opacity, 0.9999)) : opacity);
+        if (air.amount > 0) world.air.push_back(air);
+        break;
+      }
       case schema::NodeKind::Copies: refuse("copies of what stands below it, for the rows of a table"); break;
       default: refuse("node of a kind this renderer does not know");
     }
@@ -718,7 +738,7 @@ Reading Reader::at(std::int64_t flicks, std::optional<std::int64_t> opening) {
     if (choices.mirror_steps || choices.all_light)
       for (scene::Card& c : world.cards) c.mirrored = false;
   });
-  if (!has_camera && !world.bodies.empty()) throw std::runtime_error("a scene with surfaces and no camera");
+  if (!has_camera && !(world.bodies.empty() && world.air.empty())) throw std::runtime_error("a scene with surfaces and no camera");
   for (const auto& [node, at] : formulas) {
     const schema::Surface& surface = *nodes.Get(node)->kind_as_Surface();
     const schema::ParametricSurface& p = *surface.source_as_ParametricSurface();

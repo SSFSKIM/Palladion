@@ -11,7 +11,7 @@ import numpy as np
 import pytest
 
 from palladion import InWorld, Mobject, ParametricFunction, Scene, Square, Wait
-from palladion.core import Camera, ColorBy, ImagePaint, Light, PaintUse, Path, Surface, SurfaceLines
+from palladion.core import Camera, ColorBy, Density, ImagePaint, Light, PaintUse, Path, Surface, SurfaceLines
 from palladion.core.nodes import SurfaceMap
 from palladion.ir import schema_fb as fb
 
@@ -271,6 +271,35 @@ def test_all_the_light(tmp_path):
     assert draw(tmp_path, *content(), options=("--light", "all", "--mirror", "neighbours"))[0].returncode == 2
     run, _, _ = draw(tmp_path, *content(), InWorld(square(), key="card"), options=("--light", "all"))
     assert run.returncode == 3 and "mirrored-card" in run.stderr
+
+
+def test_light_and_mist_in_the_air(tmp_path):
+    # A metre of the haze lets exp(-.1) through whatever its node's size, and the camera is three above the sheet. The ball is
+    # pressed flat, half as wide as the picture's corner is off, and what is behind its middle gets the whole of its light.
+    def density(place=(0, 0, 0), size=1, domain=None, **kw):
+        color, strength, opacity = kw.pop("color"), kw.pop("strength", 1), kw.pop("opacity", 1)
+        d = Density(**kw, **({} if domain is None else {"domain": domain}))
+        d.base_color, d.strength, d.opacity, d.translation, d.scale = color, strength, opacity, place, size
+        return Mobject(d)
+
+    haze = density(kind="haze", color=(0.2, 0.4, 0.1), strength=0.2, opacity=0.5, size=7)
+    ball = density(kind="ball", color=(0.3, 0.1, 0.2), strength=2, opacity=0.5, place=(0, 0, 1.5), size=(.2, .2, .01))
+    def seen(metres):
+        through = math.exp(-0.1 * metres)
+        return np.array([0.2, 0.4, 0.1]) * (1 - through) + 0.5 * 2 / math.pi * through
+
+    c = camera()
+    c.vertical_fov = 0.75
+    corner = math.hypot(1, 2 ** .5 * 32 / 32.5 * math.tan(0.375))
+    _, picture, record = draw(tmp_path, sheet(), sun(), haze, ball, c, size=(65, 65), options=("--unchecked",))
+    assert np.allclose(picture[0, 0], encoded(seen(3 * corner)), atol=1e-3), picture[0, 0]
+    assert np.allclose(picture[32, 32], encoded(seen(3) + np.array([0.3, 0.1, 0.2]) * math.exp(-0.15)), atol=3e-3), picture[32, 32]
+    assert record["air"] == {"light": 1, "mist": 1, "dims": "what is seen"} and record["left_out"] == {"gloss": 0}
+    # A written puff that hides three quarters, and a glow over it, on nothing else.
+    puff = density(kind="ball", covers=True, color=(0.8, 0.8, 0.8), opacity=0.75, domain="display", place=(0, 0, 1))
+    glow = density(kind="halo", core=0.1, color=(0.5, 0.5, 0.5), domain="display", place=(0, 0, 2.2), size=.3)
+    _, picture, _ = draw(tmp_path, puff, glow, camera(), size=(33, 33), options=("--unchecked",))
+    assert np.allclose(picture[16, 16], encoded(1 - (1 - 0.6) * 0.5), atol=6e-3), picture[16, 16]
 
 
 def test_a_crop_is_part_of_the_picture(tmp_path):
