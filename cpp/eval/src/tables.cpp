@@ -237,6 +237,18 @@ GridTexture GridTexture::of(const std::array<std::uint32_t, 3>& count) {
   return t;
 }
 
+GridCopies GridCopies::of(const GridTexture& g) {
+  GridCopies c;
+  c.width = g.width, c.height = g.height;
+  const auto [x, y, z] = g.count;
+  const std::uint32_t most = std::max(x, y), levels = std::uint32_t(std::bit_width(most - 1));
+  if (z > 1 || !levels || most > GridTexture::kMost) return c;
+  const std::uint32_t end = along(most, levels) + 1;
+  const std::uint32_t width = x >= y ? std::max(x, end) : x + (x + 1) / 2, height = x >= y ? y + (y + 1) / 2 : std::max(y, end);
+  if (std::max(width, height) > GridTexture::kMost) return c;
+  return {levels, width, height};
+}
+
 float half_value(std::uint16_t h) {
   const std::uint32_t sign = std::uint32_t(h & 0x8000u) << 16, e = h >> 10 & 31u, f = h & 1023u;
   if (e == 0) return std::bit_cast<float>(sign | std::bit_cast<std::uint32_t>(float(f) * 0x1p-24f));

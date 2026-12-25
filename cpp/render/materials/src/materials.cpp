@@ -178,8 +178,8 @@ Sizes sizes(const SizeContext& c, gpu::DeviceClass cls) {
     s.error = "no surface of the frame wears a shader";
     return s;
   }
-  if (c.nodes.front()->inputs.at(Textures).size() != d.made().size()) {
-    s.error = "the graph has " + std::to_string(c.nodes.front()->inputs.at(Textures).size()) + " textures for the surfaces' shaders, and their frame " + std::to_string(d.made().size());
+  if (c.nodes.front()->inputs.at(Textures).size() != d.made_inputs()) {
+    s.error = "the graph has " + std::to_string(c.nodes.front()->inputs.at(Textures).size()) + " textures for the surfaces' shaders, and their frame " + std::to_string(d.made_inputs());
     return s;
   }
   const Sizes view = id_step::sizes(c);
@@ -339,7 +339,8 @@ void cpu(const CpuContext& c, gpu::DeviceClass cls) {
         if (field->type() <= S::ShaderFieldType::Bool) continue;
         if (eval::grid_axes(field->type())) {
           for (U k = 0; k < scene::kFieldTextures; ++k, at += sizeof(Bytes)) {
-            const Bytes handle = d.shaders().residents()->handle(std::uint32_t(call.of->images[texture++]));
+            const std::int64_t place = call.of->images[texture++];
+            const Bytes handle = place < 0 ? 0 : d.shaders().residents()->handle(std::uint32_t(place));
             std::memcpy(at, &handle, sizeof handle);
           }
           continue;
@@ -451,10 +452,14 @@ FrameData::FrameData(std::shared_ptr<const view3d::FrameData> view, std::shared_
       for (const S::ShaderField* f : *fields) {
         if (f->type() <= S::ShaderFieldType::Bool) continue;
         if (eval::grid_axes(f->type())) {
-          texture += scene::kFieldTextures, value_words_ += 2 * scene::kFieldTextures;
+          for (U k = 0; k < scene::kFieldTextures; ++k, ++texture, value_words_ += 2) {
+            if (call->images[texture] >= 0) continue;
+            if (!call->of->again(texture)) ++inputs_;
+            made_.push_back({value_words_, inputs_ - 1});
+          }
           continue;
         }
-        if (f->type() != S::ShaderFieldType::Sampler && call->images[texture++] < 0) made_.push_back({value_words_, U(made_.size())});
+        if (f->type() != S::ShaderFieldType::Sampler && call->images[texture++] < 0) made_.push_back({value_words_, inputs_++});
         value_words_ += 2;
       }
   }

@@ -48,6 +48,7 @@ class FrameData {
   const std::vector<Call>& calls() const { return calls_; }           // scene::material_calls, in order
   const std::vector<Look>& looks() const { return looks_; }           // a surface each
   const std::vector<Made>& made() const { return made_; }
+  std::uint32_t made_inputs() const { return inputs_; }  // the textures those are of
   std::uint32_t value_words() const { return value_words_; }
   const view3d::FrameData& view() const { return *view_; }
   const package::FrameData& shaders() const { return *shaders_; }
@@ -59,6 +60,7 @@ class FrameData {
   std::vector<Call> calls_;
   std::vector<Look> looks_;
   std::vector<Made> made_;
+  std::uint32_t inputs_ = 0;
   std::uint32_t value_words_ = 0;
 };
 

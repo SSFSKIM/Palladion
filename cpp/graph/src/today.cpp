@@ -122,6 +122,11 @@ const char* package_texel_kind(schema::TexelFormat f) {
   return ids[std::size_t(f)];
 }
 
+const char* package_field_kind(schema::TexelFormat f) {
+  static const char* const ids[] = {"package.field.half", "package.field.half2", "package.field.half4", "package.field.float", "package.field.float2", "package.field.float4"};
+  return ids[std::size_t(f)];
+}
+
 bool package_values_in_memory(const scene::ShaderCall& c, bool repeats) {
   return 4 * (c.values.size() + c.values.size() % 2) + 8 * (c.textures.size() + c.samplers.size()) > (repeats ? 64 : 80);
 }
@@ -190,8 +195,16 @@ BuildResult build_today(const scene::FrameDescription& d, const RegistrySnapshot
   // A texture that a shader makes reads those that others make for it, in the order of its fields.
   std::function<std::vector<Input>(const scene::ShaderCall&)> made = [&](const scene::ShaderCall& c) {
     std::vector<Input> all;
-    for (const scene::ShaderCall::Texture& t : c.textures)
-      if (t.made) all.push_back(Input::of(b.add(package_texel_kind(t.made->format), params(*t.made), {made(*t.made)})));
+    for (std::size_t k = 0; k < c.textures.size(); ++k) {
+      const scene::ShaderCall::Texture& t = c.textures[k];
+      const scene::ShaderCall* maker = t.maker();
+      if (!maker || c.again(k)) continue;
+      NodeRef n = b.add(package_texel_kind(maker->format), params(*maker), {made(*maker)});
+      if (t.field)
+        n = b.add(package_field_kind(maker->format), {Value::f32s(t.field->least), Value::f32s(t.field->greatest), Value::u32(std::uint32_t(t.field->kind)), Value::u32(maker->width), Value::u32(maker->height)},
+                  {{Input::of(n)}});
+      all.push_back(Input::of(n));
+    }
     return all;
   };
   // What the package's shaders make of the surfaces that wear one, of a view and its surfaces: for the last port of what lights it.

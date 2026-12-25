@@ -1,5 +1,6 @@
 // The shaders a scene uses (package.fbs Shader), as the writer of its frames reads them: made once, when it is opened.
 #pragma once
+#include <array>
 #include <cstdint>
 #include <functional>
 #include <map>
@@ -25,8 +26,11 @@ struct FieldPrep {
     schema::ColumnKind kind;
     std::uint8_t width;
     std::uint32_t rate;
+    std::int32_t maker = -1;  // of a Made one, its place in ShaderPlan::shaders
+    std::array<float, 4> least{}, greatest{};
   };
   std::vector<Column> columns;
+  bool copied = false;              // whether a made column has smaller copies
   FieldSample shape;                // of each sample, but for where it lies
   std::vector<Hash> resources;      // the package's, by their index
   /// Those that frames asked for already, by column and sample.

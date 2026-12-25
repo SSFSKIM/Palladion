@@ -373,12 +373,18 @@ Hash field_sample_hash(const FieldSample& s, const Hash& values, Bytes* preimage
   return e.done();
 }
 
+Hash made_field_hash(const MadeField& f, Bytes* preimage) {
+  Encoder e(kMadeFieldDomain, preimage);
+  e.hash(f.maker->hash).u8(std::uint8_t(f.kind)).f32s(f.least).f32s(f.greatest);
+  return e.done();
+}
+
 Hash shader_call_hash(const ShaderCall& c, Bytes* preimage) {
   Encoder e(kShaderCallDomain, preimage);
   e.u8(std::uint8_t(c.point)).hash(c.program).count(c.values);
   for (const std::uint32_t v : c.values) e.u32(v);
   e.count(c.textures);
-  for (const ShaderCall::Texture& t : c.textures) e.present(bool(t.made)).hash(t.made ? t.made->hash : t.sample ? t.sample->hash : t.image);
+  for (const ShaderCall::Texture& t : c.textures) e.present(t.maker() != nullptr).hash(t.made ? t.made->hash : t.field ? t.field->hash : t.sample ? t.sample->hash : t.image);
   e.count(c.samplers);
   for (const ShaderCall::Sampler& s : c.samplers) e.present(s.smooth).u8(std::uint8_t(s.u)).u8(std::uint8_t(s.v));
   if (c.point == schema::ShaderPoint::DataTexel) e.u8(std::uint8_t(c.format)).u32(c.width).u32(c.height);

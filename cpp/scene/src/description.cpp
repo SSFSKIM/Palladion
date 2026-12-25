@@ -534,9 +534,10 @@ class Integrity {
     for (std::size_t k = 0; k < c->textures.size(); ++k) {
       const ShaderCall::Texture& t = c->textures[k];
       const std::string at = path + ".textures[" + std::to_string(k) + "]";
-      if (!t.image.is_zero() + bool(t.made) + bool(t.sample) != 1) fail(at, "not one of an image, what a shader makes and a field's sample");
+      if (!t.image.is_zero() + bool(t.made) + bool(t.sample) + bool(t.field) != 1) fail(at, "not one of an image, what a shader makes, a field's sample and a made field");
       if (t.sample && (t.sample->hash.is_zero() || t.sample->resource.is_zero())) fail(at, "a field's sample that is nowhere");
-      if (t.made) shader(at, t.made.get(), For::Texture);
+      if (t.maker()) shader(at, t.maker(), For::Texture);
+      if (t.field) check(at, t.field->hash, made_field_hash(*t.field), "hash");
     }
     check(path, c->hash, shader_call_hash(*c), "hash");
   }

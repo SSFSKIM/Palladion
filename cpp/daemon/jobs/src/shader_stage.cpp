@@ -307,6 +307,13 @@ bool ShaderStage::check(const ir::BuiltPackage& built, ir::Diagnostics& d) const
     for (const auto& t : c.textures) {
       given.textures.push_back(std::make_unique<W::CheckTextureT>());
       if (t.made) given.textures.back()->maker = self(self, *t.made);
+      if (t.field) {  // its maker is asked by itself; what it gives is held to these
+        auto& to = *given.textures.back();
+        const eval::GridCopies shape = eval::GridCopies::of(eval::GridTexture::of({t.field->maker->width, t.field->maker->height, 1}));
+        to.width = shape.width, to.height = shape.height;
+        const std::size_t parts = std::array{1, 2, 4}[std::size_t(t.field->maker->format) % 3];
+        to.least.assign(t.field->least.begin(), t.field->least.begin() + std::ptrdiff_t(parts)), to.greatest.assign(t.field->greatest.begin(), t.field->greatest.begin() + std::ptrdiff_t(parts));
+      }
       if (t.sample) {
         auto& to = *given.textures.back();
         const eval::GridTexture shape = eval::GridTexture::of(t.sample->count);

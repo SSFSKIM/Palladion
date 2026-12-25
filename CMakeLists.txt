@@ -64,6 +64,7 @@ set(PALLADION_DIRECTORIES
   shaders/loop                                      # N4 frame loop (C12)
   shaders/expr                                      # K8
   shaders/exprnodes                                 # N4 expression nodes (C12)
+  shaders/fields                                    # what the engine does to a field that a shader makes (C5)
   shaders/rows                                      # the values of tables of rows (C5)
   tests/reference                                   # K4
   tests/deps tests/gpu tests/sanitize              # K0

@@ -3,6 +3,7 @@
 // and what the GPU's own mixing of every row is tested against.
 #pragma once
 #include <array>
+#include <bit>
 #include <cstdint>
 #include <map>
 #include <memory>
@@ -59,6 +60,22 @@ struct GridTexture {
   std::array<std::uint32_t, 2> texel(std::uint32_t x, std::uint32_t y, std::uint32_t z) const {
     if (count[2] > 1) return {x + count[0] * (z % across), y + count[1] * (z / across)};
     return {x % kMost + count[0] * (y / kMost), y % kMost + count[1] * (x / kMost)};
+  }
+};
+
+/// The smaller copies beside a grid's numbers in its texture, for who reads the mean over many places: in level l a number for
+/// each 2^l x 2^l places, the mean of those that are there, up to one for them all. The levels follow one another below the
+/// numbers, or to the right of them where the grid is higher than wide. shaders/package/palladion/shader.slang and
+/// shaders/fields/held.slang have the same.
+struct GridCopies {
+  std::uint32_t levels = 0;             // 0: none, where the grid has three axes, is a single place, or has no room for them
+  std::uint32_t width = 1, height = 1;  // the texture's then, the numbers and their copies
+
+  static GridCopies of(const GridTexture& grid);
+  /// Where level `l`, 1 or more, begins: along the side on which they follow one another, `n` places long.
+  static std::uint32_t along(std::uint32_t n, std::uint32_t l) {
+    const std::uint32_t whole = n - 1, rest = whole >> (l - 1);  // each level has (n - 1 >> l) + 1
+    return l - 1 + (whole - std::uint32_t(std::popcount(whole))) - (rest - std::uint32_t(std::popcount(rest)));
   }
 };
 

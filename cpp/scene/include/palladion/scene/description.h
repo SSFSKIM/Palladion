@@ -731,12 +731,22 @@ struct FieldSample {
   std::array<std::uint32_t, 3> count{1, 1, 1};  // places along each axis
   std::uint32_t across = 1;   // GridTexture's
 };
+struct ShaderCall;
+/// A column of a SampledField that a shader makes (ColumnSource.Made): the texture of `maker`, each number held from its
+/// `least` to its `greatest`, with its smaller copies beside (eval::GridCopies).
+struct MadeField {
+  std::shared_ptr<const ShaderCall> maker;  // a DataTexel's; its size is the grid's
+  schema::ColumnKind kind = schema::ColumnKind::Number;
+  std::array<float, 4> least{}, greatest{};  // 0 past the column's width
+  Hash hash;
+};
 /// The textures that a field of a shader which is a Field1, Field2 or Field3 has, in their order: the sample at or before
 /// the frame's moment, the one after it, then of the flow or the rate at each. One that nothing reads is the first again.
 inline constexpr std::uint32_t kFieldTextures = 4;
 /// How a field is read (its word after its axes, shader.slang Grid): what lies between the two samples, in the two lowest
-/// bits, then what its numbers are, then for each axis two bits of what lies past its ends (Spread).
-enum FieldForm : std::uint32_t { kFieldStill = 0, kFieldMixed = 1, kFieldCubic = 2, kFieldFollowed = 3, kFieldNearest = 4, kFieldLight = 8, kFieldEncoded = 16, kFieldPast = 5 /* the shift */ };
+/// bits, then what its numbers are, then for each axis two bits of what lies past its ends (Spread), then whether its
+/// textures have smaller copies beside the numbers.
+enum FieldForm : std::uint32_t { kFieldStill = 0, kFieldMixed = 1, kFieldCubic = 2, kFieldFollowed = 3, kFieldNearest = 4, kFieldLight = 8, kFieldEncoded = 16, kFieldPast = 5 /* the shift */, kFieldCopied = 1 << 11 };
 /// The words of one with `axes` axes: each axis' count, each one's first place, each one's step, then the form, the share of
 /// the way from the first sample to the second, the seconds between them, and FieldSample::across.
 constexpr std::uint32_t field_words(std::uint32_t axes) { return 3 * axes + 4; }
@@ -758,12 +768,17 @@ struct ShaderCall {
     Hash image;  // zero where one of the others is there
     std::shared_ptr<const ShaderCall> made;
     std::shared_ptr<const FieldSample> sample;  // kFieldTextures of them for a field that is numbers on a grid
+    std::shared_ptr<const MadeField> field;     // likewise: one, as often
+    /// What the frame makes for it, and no resource holds.
+    const ShaderCall* maker() const { return made ? made.get() : field ? field->maker.get() : nullptr; }
   };
   struct Sampler {
     bool smooth = true;
     schema::TextureWrap u = schema::TextureWrap::Clamp, v = schema::TextureWrap::Clamp;
   };
   std::vector<Texture> textures;
+  /// Whether texture `t` is the one before it again, as those of a made field are: whoever draws has one of them.
+  bool again(std::size_t t) const { return t && textures[t].field && textures[t].field == textures[t - 1].field; }
   std::vector<Sampler> samplers;
   /// A DataTexel's texture.
   schema::TexelFormat format = schema::TexelFormat::Half;

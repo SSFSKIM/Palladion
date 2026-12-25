@@ -11,6 +11,7 @@
 #include <utility>
 
 #include "fields.h"
+#include "held.h"
 #include "palladion/eval/shaders.h"
 #include "palladion/graph/graph.h"
 #include "palladion/graph/today.h"
@@ -39,7 +40,8 @@ void require(bool ok, const std::string& error) {
   if (!ok) throw std::logic_error("package shaders: " + error);
 }
 
-/// The handles that are in memory with the values, where those are (cpp/shaderc/src/wrapper.h).
+/// The handles that are in memory with the values, where those are (cpp/shaderc/src/wrapper.h): a table that each pass writes
+/// as it is recorded, since only then a frame knows those of what it makes.
 std::size_t held_handles(const Shader& s) {
   std::size_t n = 0;
   if (s.row->fields())
@@ -131,7 +133,6 @@ Fragment plan(std::span<const NodeShape> shapes, const PlanContext& pc, const Im
   const std::uint32_t passes = std::max(number(s, "passes"), 1u), scratch = in_memory ? 1 : 0;
   Fragment f;
   if (in_memory) {
-    f.cpu = true;
     f.slots = {{"values", gpu::SlotKind::Bytes, gpu::Memory::Stream}};
   }
   for (std::uint32_t k = 0; k < (sized ? passes - 1 : std::min(passes - 1, 2u)); ++k) {
@@ -154,6 +155,7 @@ Fragment plan(std::span<const NodeShape> shapes, const PlanContext& pc, const Im
     p.uses.push_back({k + 1 < passes ? SlotRef::own(scratch + scratch_of(k, sized)) : SlotRef::output(), Write, gpu::kStageCompute});
     if (in_memory) {
       p.uses.push_back({SlotRef::own(0), Read, gpu::kStageCompute});
+      p.table = 0;
     } else {
       p.flags = gpu::kPassNoAddress;
     }
@@ -232,23 +234,6 @@ Sizes sizes(const SizeContext& c, const Impl& im) {
   return s;
 }
 
-void cpu(const CpuContext& c) {
-  const FrameData& d = data_of(c.frame);
-  const FrameData::Call& call = call_of(d, *c.nodes.front());
-  std::byte* to = c.stream[0].data();
-  std::memcpy(to, call.words.data(), call.words.size() * 4);
-  to += call.words.size() * 4;
-  std::size_t texture = 0, sampler = 0;
-  if (const auto* fields = d.package().shaders()[call.shader].row->fields())
-    for (const S::ShaderField* f : *fields) {
-      const auto put = [&](std::uint64_t handle) { std::memcpy(to, &handle, 8), to += 8; };
-      if (f->type() == S::ShaderFieldType::Sampler) put(call.samplers[sampler++]);
-      else if (eval::grid_axes(f->type()))
-        for (std::uint32_t k = 0; k < scene::kFieldTextures; ++k) put(d.residents()->handle(std::uint32_t(call.images[texture++])));
-      else if (!eval::holds_numbers(f->type())) ++texture;  // pushed
-    }
-}
-
 void record(RecordContext& c, const Impl& im) {
   const FrameData& d = data_of(c.frame);
   const Node& node = *c.nodes.front();
@@ -262,7 +247,7 @@ void record(RecordContext& c, const Impl& im) {
   }
   gpu::PassEncoder* e = c.open();
   if (!e) return;
-  // The uses in plan()'s order: the picture, a texture for each that a shader makes, what the pass before wrote, the
+  // The uses in plan()'s order: the picture, a texture for each that the frame makes, what the pass before wrote, the
   // output, the values.
   const std::uint32_t first = im.picture ? 1 : 0, output = std::uint32_t(c.uses.size()) - (in_memory ? 2 : 1);
   const Passes* passes = call.passes.get();
@@ -283,26 +268,39 @@ void record(RecordContext& c, const Impl& im) {
     std::memcpy(&push[at], &v, 8);
     at += 2;
   };
+  std::byte* held_at = nullptr;  // in memory
   if (in_memory) {
-    put(e->address(c.uses[output + 1][0]));
+    const TableRow row = c.table(*e);
+    if (row.bytes.empty()) return;  // the recording has stopped
+    std::memcpy(row.bytes.data(), call.words.data(), call.words.size() * 4);
+    held_at = row.bytes.data() + call.words.size() * 4;
+    put(row.address);
   } else {
     if (call.words.size() > push.size() - at) throw std::logic_error("package shaders: values past the pushed block's room");
     std::copy(call.words.begin(), call.words.end(), push.begin() + std::ptrdiff_t(at));
     at += call.words.size();
   }
+  const auto beside = [&](std::uint64_t handle) {
+    if (!in_memory) return put(handle);
+    std::memcpy(held_at, &handle, 8);
+    held_at += 8;
+  };
   std::size_t texture = 0, sampler = 0;
   std::uint32_t made = first;
+  const auto next = [&] {  // the handle of the next texture: what the package holds, or an input of the node's
+    const std::int64_t place = call.images[texture];
+    if (place < 0 && call.of->again(texture)) --made;
+    ++texture;
+    return place < 0 ? e->handle(c.uses[made++][0]) : held[std::size_t(place)];
+  };
   if (const auto* fields = shader.row->fields())
     for (const S::ShaderField* f : *fields) {
       if (f->type() == S::ShaderFieldType::Sampler) {
-        if (!in_memory) put(call.samplers[sampler]);
-        ++sampler;
+        beside(call.samplers[sampler++]);
       } else if (f->type() == S::ShaderFieldType::Texture || f->type() == S::ShaderFieldType::TextureUint) {
-        const std::int64_t place = call.images[texture++];
-        put(place < 0 ? e->handle(c.uses[made++][0]) : held[std::size_t(place)]);
+        put(next());
       } else if (eval::grid_axes(f->type())) {
-        for (std::uint32_t k = 0; k < scene::kFieldTextures; ++k, ++texture)
-          if (!in_memory) put(held[std::size_t(call.images[texture])]);
+        for (std::uint32_t k = 0; k < scene::kFieldTextures; ++k) beside(next());
       }
     }
   put(e->handle(c.uses[output][0]));
@@ -355,6 +353,7 @@ void register_kinds(Registry& r) {
     k.reuse = Reuse::Shared;
     require(r.add_kind(std::move(k), &error), error);
   }
+  register_held(r, texel_forms());
 }
 
 void add_shaders(Registry& r, std::shared_ptr<const Package> package) {
@@ -383,7 +382,6 @@ void add_shaders(Registry& r, std::shared_ptr<const Package> package) {
     i.exec.plan = [shared](std::span<const NodeShape> s, const PlanContext& pc) { return plan(s, pc, *shared); };
     i.exec.sizes = [shared](const SizeContext& c) { return sizes(c, *shared); };
     i.exec.fits = fits;
-    i.exec.cpu = cpu;
     i.exec.record = [shared](RecordContext& c) { record(c, *shared); };
     std::string error;
     require(r.add_implementation(std::move(i), &error), error);
@@ -403,7 +401,7 @@ void each_call(const scene::FrameDescription& d, F&& f) {
   const auto visit = [&](auto&& self, const std::shared_ptr<const scene::ShaderCall>& c) -> void {
     if (!had.insert(c->hash).second) return;
     for (const auto& t : c->textures)
-      if (t.made) self(self, t.made);
+      if (t.maker()) self(self, t.made ? t.made : t.field->maker);
     f(c);
   };
   for (const auto& c : scene::material_calls(*d.scene3)) visit(visit, c);
@@ -440,7 +438,7 @@ Held held_of(const scene::FrameDescription& d, const Package& package) {
     if (at < 0) return;
     each_picture(*c, *package.shaders()[std::size_t(at)].row, [&](const scene::ShaderCall::Texture& t, bool color) {
       if (t.sample) samples.emplace(t.sample->hash, t.sample);
-      else if (!t.made) all[color ? 0 : 1].insert(t.image);
+      else if (!t.maker()) all[color ? 0 : 1].insert(t.image);
     });
   });
   Held out{{all[0].begin(), all[0].end()}, {all[1].begin(), all[1].end()}, {}};
@@ -475,7 +473,7 @@ FrameData::FrameData(const scene::FrameDescription& d, std::shared_ptr<const Pac
     call.words.resize(call.words.size() + call.words.size() % 2);
     call.passes = package_->passes(*c, output[0], output[1], frame_height_);
     each_picture(*c, row, [&](const scene::ShaderCall::Texture& t, bool color) {
-      if (t.made) return call.images.push_back(-1);
+      if (t.maker()) return call.images.push_back(-1);
       if (!residents_) throw std::invalid_argument("a frame's pictures were not asked for");
       call.images.push_back(residents_->place(first + held.place(t, color)));
     });

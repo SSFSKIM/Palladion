@@ -112,6 +112,10 @@ std::vector<Input> formula_surfaces(GraphBuilder& b, const scene::Scene3& s);
 /// each pixel alone and from those round it, and the texture one makes, a kind for each form it may be stored in.
 inline constexpr char kPackageEffect[] = "package.effect", kPackageFilter[] = "package.filter";
 const char* package_texel_kind(schema::TexelFormat f);
+/// The kind that holds the texture a shader makes for a column of a field to what the column states, and puts smaller copies
+/// beside it (scene::MadeField), by the maker's form: one of floats. Its parameters: the least and the greatest, the
+/// column's kind, and the places along the grid's two axes.
+const char* package_field_kind(schema::TexelFormat f);
 /// How a call is made at an output's size (package::Package::passes says it): how many passes a shader that has several
 /// runs, 0 for one that runs once, and whether each gives its picture a size of its own.
 struct ShaderPasses {
