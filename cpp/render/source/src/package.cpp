@@ -10,6 +10,7 @@
 
 #include "palladion/eval/scene.h"
 #include "palladion/graph/preset.h"
+#include "palladion/ir/look.h"
 #include "palladion/ir/output_transform.h"
 #include "palladion/render/coverage2d/frame_parts.h"
 #include "palladion/render/coverage2d/frame_data.h"

@@ -14,6 +14,7 @@
 #include "palladion/graph/forms.h"
 #include "palladion/graph/instance.h"
 #include "palladion/graph/key.h"
+#include "palladion/ir/look.h"
 #include "palladion/media/loop_sinks.h"
 #include "palladion/render/coverage2d/frame_data.h"
 #include "palladion/render/coverage2d/node.h"
