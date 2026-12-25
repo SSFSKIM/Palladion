@@ -704,6 +704,7 @@ P.run(scene)
 - `fox.light.more` brings the light further round him, `fox.light.edge` makes its borders wider; both are trackers. `grain=0, brush=0` gives clean borders.
 - By hand: `palette=P.Palette(shade="#46263f", seam="#b23f1e", light="#ea8a42", hot="#ffc684")`, and a form of what the drawing doesn't say, `form=P.Form(P.Ball(head, .5), P.Capsule(chin, nose, (.2, .08), height=(.3, .5)), P.Dent(eye, .12, .1), melt=.06)`. A piece's place is a point or an object, which it follows.
 - A group is lit as one body, as it stands when you say it. An arm that will swing in front of the rest is a body of its own: `body.set_light(lamp)` and `arm.set_light(lamp)`.
+- **`fox.set_light(lamp, shadow=.9)`** has its parts throw shadows on one another: the head on the neck, an arm on the coat. A member of the group throws one as a whole on what was drawn before it, so keep an arm with its hand in a group of its own; a single shape that lies on another, a cheek or a fold, throws none. `casts=[arm, beard]` says by hand which do. The hand that holds the lamp takes no light from the rest, and `direction=` lamps throw no such shadow. `fox.light.shadow` is a tracker.
 - A lit drawing is moved, scaled, turned and copied like any other, and its light goes with it. A copy stands under the same lamp; copied in one group with the lamp, it has a lamp of its own.
 - A part may be lit by itself after its group was, or not at all: `flame.set_light(None)`. A text and a shape that turns into another have no such light yet.
 

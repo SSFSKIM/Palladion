@@ -3991,8 +3991,7 @@ def FormLampEnd(builder):
 # alpha. After the last light, and not before, each channel is held to the alpha.
 #
 # The casters' capsules take the lamp from it. P is then `shadow_lift` higher than the form is there; with strokes it lies
-# half the way to the stroke's middle, at the mean of the form's heights at both ends of that way, whatever `stroke_share`
-# is. Each capsule is met in its caster's space at the scale of the form's, heights over its `flat`, where it is round. A
+# `stroke_share` of the way to the stroke's middle, its height as far from the form's here to the form's there. Each capsule is met in its caster's space at the scale of the form's, heights over its `flat`, where it is round. A
 # ball about C with the radius r there, A the point nearest to C on the way from P to the lamp, d = |A - C|, takes
 #   clamp((r - d) / w + 1/2, 0, 1) clamp(2 r / w, 0, 1) clamp(|A - P| / w, 0, 1) clamp((shadow_reach - way) / (0.6 shadow_reach), 0, 1)
 # as the mean over the pixel, w = shadow_softness, 0 for a hard edge. `way`, a length of the form's across the picture's

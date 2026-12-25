@@ -335,12 +335,12 @@ TEST(Form, ItsShadowIsThatOfThePagesFormulas) {
     auto f = shaded(ground.pieces, lamp, far, by);
     f.shadow_reach = k % 4 ? 20 + 60 * unit() : 0, f.shadow_softness = k % 5 ? 8 * unit() : 0, f.shadow_lift = k % 2 ? 4 * unit() : 0;
     const Shade shade{f.shadow_reach, std::max(1., f.shadow_softness)};
-    const double way = k % 3 ? 0 : 45;
-    if (way > 0) f.strokes = slant, f.strokes_place = {double(W), 0, 0, double(H), 0, 0}, f.stroke_reach = way, f.stroke_share = .5;
+    const double way = k % 3 ? 0 : 45, share = k % 2 ? 1 : .4, to = way * share;
+    if (way > 0) f.strokes = slant, f.strokes_place = {double(W), 0, 0, double(H), 0, 0}, f.stroke_reach = way, f.stroke_share = share;
     const auto shot = shoot(lit(f), r.resources());
     for (int n = 0; n < 60; ++n) {
       const int x = int(rng() % W), y = int(rng() % H);
-      const std::array<double, 3> p{x + .5 + way / 2, y + .5 + way / 2, (ground(x + .5, y + .5) + ground(x + .5 + way, y + .5 + way)) / 2 + f.shadow_lift};
+      const std::array<double, 3> p{x + .5 + to, y + .5 + to, ground(x + .5, y + .5) * (1 - share) + ground(x + .5 + way, y + .5 + way) * share + f.shadow_lift};
       double want = 0;
       for (const auto& c : by) want = std::max(want, shade.by(c, p, lamp, far));
       most = std::max(most, std::fabs(red(shot, x, y) - (1 - want))), dark += want, ++count;

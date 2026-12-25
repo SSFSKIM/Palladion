@@ -185,8 +185,9 @@ C4 form_at(const PlacedForm& form, std::span<const PlacedPicture> pictures, uint
       const float sx = std::clamp((gx * turn[3] - gy * turn[2]) * by, -far, far), sy = std::clamp((gy * turn[0] - gx * turn[1]) * by, -far, far);
       const float mx = real(FORM_TURN) * sx + real(FORM_TURN + 2) * sy, my = real(FORM_TURN + 1) * sx + real(FORM_TURN + 3) * sy;
       const Bump other = reader.at(c[0], c[1], x + mx, y + my, at_rest.x + gx, at_rest.y + gy);
-      sx_ = x + .5f * mx, sy_ = y + .5f * my, sz = .5f * (own.h + other.h);
-      const float share = real(FORM_SHARE), one = inverse_root((other.x * other.x + other.y * other.y) + 1.f) * share;
+      const float share = real(FORM_SHARE);
+      sx_ = x + share * mx, sy_ = y + share * my, sz = own.h + share * (other.h - own.h);
+      const float one = inverse_root((other.x * other.x + other.y * other.y) + 1.f) * share;
       kept = 1.f - share;
       nx = kept * nx - other.x * one, ny = kept * ny - other.y * one, nz = kept * nz + one;
     }

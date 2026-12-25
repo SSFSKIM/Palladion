@@ -90,7 +90,7 @@ and a capsule the most of three: the balls at its two marks, and the one at the 
 - **[binding] The line is taken into the caster's own coordinates**, its heights divided by the capsule's flattening, since its bodies are round there: exact for a caster or a part that is squashed or turned by its scale. `w` goes across by sqrt |A|; `way` is measured in the part's drawing.
 - **[binding]** Lengths are the form's, as its marks' radii are, not pixels, so 1080p and 4K show the same shadow, each edge smoothed at its own size.
 - A light keeps `1 - shadowed x shadow` of its share. `shadowed` is a property of the light, base 0: the lamp's three lights are taken, the moon's is not.
-- With strokes the shadow is read half the way to the stroke's middle, at the mean of the two heights that are known, so its edge is painted as the light's are.
+- With strokes the shadow is read `stroke_share` of the way to the stroke's middle, its height taken straight between the two that are known: one number says for every border how far a stroke decides as a whole. At 1 a stroke lies on one side of a border or on the other.
 - Pictures of height and swells cast nothing.
 
 ```

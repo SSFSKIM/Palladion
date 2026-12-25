@@ -53,12 +53,22 @@ A group is one body, as it stands when it is lit. A part that will move in front
 
 A form is in the coordinates of what `set_light` was called on. Typed places stay on it as it moves; a place that is an object is taken into those coordinates at every instant. A shape inside a group has the group's form through its own fixed place in it, so a part that an author moves inside a lit group takes its piece of the form along.
 
+## The shadow of one part on another
+
+`shadow=` is how much of the near lamps the parts take from one another (the engine page's section 4). What an author would have to say for it is found:
+
+- **Who throws one:** the members of what is lit, each as one, on what was drawn before it. A head doesn't darken itself, for its shapes are one thing. A member of one shape that lies wholly on what is below it is a marking and throws none, nor does what is as thin as a line. `casts=` says it by hand.
+- **With what body:** up to eight capsules in each outline, chosen by how much of it they fill, which is 93 % on the figures tried. The shadow's edge comes from them, so what they leave out matters: at 87 % a wrist let light through.
+- **How high:** a part lies on the form of what is under it, its middle .4 of its own radius above that. On the common swell of the whole drawing an arm is sunk in the coat and throws nothing; at 1.2 of a radius its shadow comes off it.
+- **How far:** 1.5 of the thickest radius, its edge a twentieth of that wide.
+
+A lamp that a hand holds is let by the hand and by what else it touches; the engine does that.
+
 ## Not yet
 
 Refused by name, or left flat with a warning in a lit group:
 
 - **Text**, and a shape that turns into another (after `c3/core-shape`).
-- **The shadow of one part on another** (the engine page's section 4).
 
 ## What must be true at the end
 

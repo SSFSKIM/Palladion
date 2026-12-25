@@ -238,8 +238,9 @@ uint4 formAt(uint* table, uint4* places, Row row, uint2 pixel, RestPlace p, uint
             const float2 moved = clamp(float2(g.x * p.turn.w - g.y * p.turn.z, g.y * p.turn.x - g.x * p.turn.y) * by, float2(-far_), float2(far_));
             const float2 off = turn.xy * moved.x + turn.zw * moved.y;
             const Bump other = reader.at(cell, at + off, p.at + g);
-            seen = float3(at + 0.5f * off, 0.5f * (own.h + other.h));
-            const float share = asfloat(w[FORM_SHARE]), one = inverseRoot((other.g.x * other.g.x + other.g.y * other.g.y) + 1.0f) * share;
+            const float share = asfloat(w[FORM_SHARE]);
+            seen = float3(at + share * off, own.h + share * (other.h - own.h));
+            const float one = inverseRoot((other.g.x * other.g.x + other.g.y * other.g.y) + 1.0f) * share;
             kept = 1.0f - share;
             n = float3(kept * n0.xy - other.g * one, kept * n0.z + one);
         }
