@@ -359,8 +359,13 @@ def test_many_places_are_one_drawing_whose_dots_come_at_their_time() -> None:
     x, y = drawn(earth, "Seoul")[0]
     ring = dots._still()[0]
     assert np.hypot(*(ring - (x, y)).T) == pytest.approx(.1)
-    dots.time.set_value(2003)
-    assert len(dots._still()) == 1
+    dots.time.set_value(2000)
+    assert len(dots._still()) == 1  # whole at its own time
+    dots.time.set_value(2009)
+    sizes = [np.ptp(p[:, 0]) / 2 for p in dots._still()]
+    assert sizes == pytest.approx([.1, .075])  # half-way to its time
+    dots.time.set_value(2000)
+    assert dots.last == 2010
     scene = P.Scene()
     scene.add(earth)
     scene.play(P.Create(dots), earth.animate.set(projection="equal earth"), run_time=2)
@@ -381,3 +386,14 @@ def test_a_drawing_on_a_pin_goes_behind_the_globe() -> None:
     scene.add(earth, here, away)
     scene.play(earth.animate.set(look_at="Lima"), P.GrowFromCenter(earth.pin("Quito", P.Dot())), run_time=1)
     scene.to_wire()
+
+
+def test_what_stands_on_a_map_ends_where_its_room_does() -> None:
+    page = P.Area(0, -2, 5, 2)
+    world = P.WorldMap("equal earth", within=page, look_at="Japan")
+    dots = world.dots(["Tokyo", "Beijing", "Shanghai", "Taipei", "Hong Kong", "Manila"], radius=.1)
+    at_ = np.concatenate(dots._still())
+    assert at_[:, 0].min() > -.01 and at_[:, 0].max() < 5.01 and len(dots._still()) < 6
+    way = np.concatenate(world.route("Tokyo", "Manila", "Delhi")._still())
+    assert way[:, 0].min() > -.1
+    assert len(world.dots("Tokyo")._still()) == 1

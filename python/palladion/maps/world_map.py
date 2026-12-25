@@ -54,6 +54,11 @@ def _step(v, lo: float, hi: float):
     return t * t * (3 - 2 * t)
 
 
+def _air_out(v: dict):
+    """The air round a whole globe goes on into what lies about the room."""
+    return AIR * (1 - _step(v["size"] / v["whole"], 1.0, 1.25))
+
+
 class Place:
     """A place on the Earth: a town by its name in any of 26 languages, `P.Place("Seoul")`, `P.Place("Birmingham, United States")`, or
     `P.Place(lat=34.05, lon=-118.24)` in degrees."""
@@ -235,7 +240,7 @@ class Route(MapPath):
         """What of it can be seen as it stands: its pieces between horizons and the map's edges."""
         view, x0, y0 = self.on._still()
         rows = self.way.rows(bool(view.shares)).T.astype(float)
-        x, y, wide = marks.route_formula(view, self.way, 0.0, 1.0, lambda x, y: (x + x0, y + y0))(*rows)
+        x, y, wide = marks.route_formula(view, self.way, 0.0, 1.0, lambda x, y: (x + x0, y + y0), _moved(self.on._inside(True), x0, y0))(*rows)
         cuts = np.flatnonzero(np.diff((wide > 0).astype(int)) | (np.diff(rows[1]) != 0)) + 1
         return [np.c_[a, b] for a, b, w in zip(np.split(x, cuts), np.split(y, cuts), np.split(wide, cuts)) if w[0] > 0 and len(a) > 1]
 
@@ -259,12 +264,17 @@ class Route(MapPath):
         super()._hand_over()
         now = self.on._ready()
         rows = self.way.rows(bool(now[0].shares))
-        self._take(marks.route_verbs(rows), rows, (marks.route_formula(now[0], self.way, *(t.value for t in self.drawn), lambda x, y: self.on._placed(x + now[1], y + now[2])[:2]),))
+        self._take(marks.route_verbs(rows), rows, (marks.route_formula(now[0], self.way, *(t.value for t in self.drawn), lambda x, y: self.on._placed(x + now[1], y + now[2])[:2],
+                                                                       _moved(self.on._inside(), *now[1:])),))
 
     @property
     def tip(self) -> MapPoint:
         """The end of what is drawn of it, at each moment."""
         return self.point_from_proportion(X.maximum(self.drawn[0].value, self.drawn[1].value))
+
+
+def _moved(inside, x0, y0):
+    return None if inside is None else lambda x, y: inside(x + x0, y + y0)
 
 
 class Dots(MapPath):
@@ -274,14 +284,15 @@ class Dots(MapPath):
     def __init__(self, on, spots: np.ndarray, radius: np.ndarray, times: np.ndarray, grow: float, **style):
         super().__init__("dots", None, None, **(dict(fill_color="#ff6b3d", fill_opacity=.75, stroke_width=0) | style))
         self.on, self.spots, self.radii, self.times, self.grow = on, spots, radius, times, grow
-        self.first, self.last = float(times.min()), float(times.max()) + grow
-        #: Which moment is shown: those dots are there whose time has come.
+        self.first, self.last = float(times.min()), float(times.max())
+        #: Which moment is shown: those dots are there whose time has come, each grown when it has.
         self.time = ValueTracker(self.last)
+        self._begun = ValueTracker(1)  # `Create`'s opening, in which the dots of the first moment grow
         self._stands = self._still
 
     def _still(self) -> list[np.ndarray]:
         view, x0, y0 = self.on._still()
-        x, y, r = marks.dot_formula(view, float(self._shown()), self.grow)(*self.spots.T, self.radii, self.times)
+        x, y, r = marks.dot_formula(view, self._shown(), 1.0, self.grow, self.first, _moved(self.on._inside(True), x0, y0))(*self.spots.T, self.radii, self.times)
         t = np.arange(24) * (math.pi / 12)
         return [np.c_[a + x0 + c * np.cos(t), b + y0 + c * np.sin(t)] for a, b, c in zip(x, y, r) if c > 0]
 
@@ -300,13 +311,17 @@ class Dots(MapPath):
 
         if end is None:
             return []
-        return [Change(self.time.node, "value", lambda p, cur: (self.first + (self.last - self.first) * X.minimum(X.maximum(X.lift(end(p)), 0.0), 1.0), 0.0))]
+        def shown(p):
+            return X.minimum(X.maximum(X.lift(end(p)), 0.0), 1.0)
+
+        return [Change(self.time.node, "value", lambda p, cur: (self.first + (self.last - self.first) * shown(p), 0.0)),
+                Change(self._begun.node, "value", lambda p, cur: (X.minimum(20 * shown(p), 1.0), 0.0))]
 
     def _hand_over(self) -> None:
         super()._hand_over()
         view, x0, y0 = self.on._ready()
         verbs, rows = marks.dot_rows(self.spots, self.radii, self.times)
-        dot = marks.dot_formula(view, self.time.value, self.grow)
+        dot = marks.dot_formula(view, self.time.value, self._begun.value, self.grow, self.first, _moved(self.on._inside(), x0, y0))
 
         def place(lon, lat, radius, time, dx, dy):
             x, y, r = dot(lon, lat, radius, time)
@@ -707,6 +722,15 @@ class WorldMap(Layer):
                 self._room_clip = MapPath("the room", fill_color="#ffffff", fill_opacity=1, stroke_width=0, stroke_opacity=0)
                 self.set_clip(self._room_clip)
 
+    def _inside(self, still: bool = False):
+        """How far a point of the map's own coordinates is within the room that cuts the map, below 0 outside; None where none does.
+        `still`: by the numbers at this line of the script."""
+        if self._clip is None or self._clip is not self._room_clip:
+            return None
+        v = {n: self.state[n].value for n in ("x", "y", "wide", "high", "size", "whole")} if not still else self._shared.last
+        out = _air_out(v)
+        return lambda x, y: pr.least(v["wide"] / 2 + out - abs(x - v["x"]), v["high"] / 2 + out - abs(y - v["y"]))
+
     def _colour(self) -> None:
         """Paints every land by its number; one that has none any more is land again."""
         real = self._real if is_view(self) else self
@@ -741,7 +765,7 @@ class WorldMap(Layer):
         a, b = ValueTracker(0), ValueTracker(0)
         self._shared.marks.append((a, b, spot))
         self._set_mark(a, b, spot, self._view(), self.state["x"].value, self.state["y"].value)
-        return MapPoint(self._placed(*(a.node.read("value", i) for i in (0, 1))), b.node.read("value", 0))
+        return MapPoint(self._placed(*(a.node.read("value", i) for i in (0, 1))), b.node.read("value", 0), stands=b.node.read("value", 1))
 
     def _placed(self, x, y) -> tuple:
         """A point of the map's own coordinates in the scene."""
@@ -752,8 +776,10 @@ class WorldMap(Layer):
         x, y, here = marks.on_map(view, *spot())
         left, low, right, top = self._room()
         within = pr.least(pr.least(x - left, right - x), pr.least(y - low, top - y))
+        if (inside := self._inside()) is not None:
+            here = pr.least(here, inside(x + x0, y + y0))
         a.node.value = fold(x + x0), fold(y + y0)
-        b.node.value = fold(pr.least(here, within)), 0.0
+        b.node.value = fold(pr.least(here, within)), fold(here)
 
     def _room(self) -> tuple:
         """How far the frame reaches from the map's middle to each side."""
@@ -800,10 +826,11 @@ class WorldMap(Layer):
 
         `places` is a list of towns and `P.Place`s, or `lat=` and `lon=` are arrays in degrees. `radius`, one or one for each, in the
         scene's units whatever the view is. `times`: when each comes, in any unit; left out, one after another. `grow`: how
-        long one takes to grow, in that unit; left out, a twentieth of all. A colour, `glow=` and the like count for all of them."""
+        long before that it begins to grow, in that unit; left out, a twentieth of all. A colour, `glow=` and the like count for all of them."""
         if (places is None) == (lat is None and lon is None) or (lat is None) != (lon is None):
             raise ValueError("earth.dots takes a list of places, or lat= and lon= as arrays in degrees")
         if places is not None:
+            places = [places] if isinstance(places, (str, Place, Country)) else places
             spots = np.array([self._spot(p) for p in places], float).reshape(-1, 2)
         else:
             lat, lon = (np.asarray(v, float).ravel() for v in (lat, lon))
@@ -965,9 +992,8 @@ class WorldMap(Layer):
             make.sea(relief)
             self._mountains.ready(looking.finest_seen(self._shared.views))
         if self._clip is not None and self._clip is self._room_clip:
-            v = {n: self.state[n].value for n in ("x", "y", "wide", "high")}
-            whole = self.state["whole"].value  # the air round a whole globe goes on into what lies about the room
-            out = AIR * (1 - _step(self.state["size"].value / whole, 1.0, 1.25))
+            v = {n: self.state[n].value for n in ("x", "y", "wide", "high", "size", "whole")}
+            out = _air_out(v)
             corners = np.array([[-1, -1], [1, -1], [1, 1], [-1, 1]], np.float32)
             self._clip._take(outline.verbs_of(np.array([0, 4]), True), corners,
                              (lambda a, b: (v["x"] + a * (v["wide"] / 2 + out), v["y"] + b * (v["high"] / 2 + out)),))

@@ -25,15 +25,17 @@ from .atlas import ball
 class MapPoint(Vector):
     """Where a place of a map is in the scene at each moment, a point like any other. `seen` is above 0 where the place can be seen,
     from 1 in the middle of a globe to 0 at its horizon, and below 0 behind it or out of the map's room. `room`, of a land: how far it reaches
-    about the point, in the scene's units at each moment, for what is written in it only while it fits (`camera.labels`)."""
+    about the point, in the scene's units at each moment, for what is written in it only while it fits (`camera.labels`). `stands`: `seen`
+    without the frame, for a large drawing, which the frame's edge cuts by itself."""
 
-    def __new__(cls, components, seen, angle=0.0, room=None):
+    def __new__(cls, components, seen, angle=0.0, room=None, stands=None):
         here = super().__new__(cls, components)
         here.seen, here.angle, here.room = fold(seen), angle, room
+        here.stands = here.seen if stands is None else fold(stands)
         return here
 
     def __array_finalize__(self, of):
-        self.seen = self.angle = self.room = None
+        self.seen = self.angle = self.room = self.stands = None
 
 
 def lifted(v: pr.View, n, height):
@@ -121,19 +123,22 @@ def _angle(y, x):
 POINTS, LEG = 192, 64
 
 
-def route_formula(v: pr.View, way: Way, start, end, placed):
+def route_formula(v: pr.View, way: Way, start, end, placed, inside=None):
+    def wide(x, y, here):
+        return _wide(here) if inside is None else _wide(here) * pr.held(20 * inside(x, y), 0.0, 1.0)
+
     def place(t, turn):
         lon, lat, high = way.at(start + (end - start) * t)
         if not v.shares:
             c = np.cos(lat)
             x, y, here = lifted(v, (c * np.cos(lon), c * np.sin(lon), np.sin(lat)), high)
-            return *placed(x, y), _wide(here)
+            return *placed(x, y), wide(x, y, here)
         first = way.legs[0][-1]
         x = lon - first + pr.turned(first - v.cut) + 2 * math.pi * turn
-        inside = abs(x) < math.pi
+        on_it = abs(x) < math.pi
         px, py, here = lifted(v, pr.on_sheet(v, pr.held(x, -math.pi, math.pi), lat), high)
         # Of a ball one copy: all three lie in one place.
-        return *placed(px, py), pr.where((v.k > 1 - 1e-9) & (abs(turn) > 0), 0.0, pr.where(inside, _wide(here), 0.0))
+        return *placed(px, py), pr.where((v.k > 1 - 1e-9) & (abs(turn) > 0), 0.0, pr.where(on_it, wide(px, py, here), 0.0))
     return place
 
 
@@ -151,12 +156,14 @@ def dot_rows(spots: np.ndarray, radii: np.ndarray, times: np.ndarray) -> tuple[n
     return np.tile(np.array([v.MoveTo, *[v.CubicTo] * 4, v.Close], np.uint8), n), rows
 
 
-def dot_formula(v: pr.View, now, grow: float):
-    """Where a dot is and how large: it grows when its time has come, and goes at the horizon."""
+def dot_formula(v: pr.View, now, begun, grow: float, first: float, inside=None):
+    """Where a dot is and how large: it has grown when its time has come, and goes at the horizon and where the map's room ends."""
     def place(lon, lat, radius, time):
         x, y, here = on_map(v, lon, lat)
-        t = pr.held((now - time) / grow, 0.0, 1.0)
-        return x, y, radius * t * (2 - t) * pr.held(12 * here, 0.0, 1.0)
+        since = pr.most(time - grow, first)  # what comes soon after the first has less time to grow
+        t = pr.where(now < time, pr.held((now - since) / pr.most(time - since, 1e-9 * grow), 0.0, 1.0), 1.0) * begun
+        size = radius * t * (2 - t) * pr.held(12 * here, 0.0, 1.0)
+        return x, y, size if inside is None else pr.held(inside(x, y), 0.0, size)
     return place
 
 
@@ -182,7 +189,7 @@ class MapPin(Layer):
         self.thing = thing
         super().__init__(thing)
         self.node.translation = tuple(point)
-        self.node.opacity = pr.held(12 * point.seen, 0.0, 1.0)
+        self.node.opacity = pr.held(12 * point.stands, 0.0, 1.0)
 
 
 class MapLabel(Layer):
