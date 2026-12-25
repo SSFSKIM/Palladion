@@ -137,26 +137,45 @@ def at_rest(core, node, made: dict) -> RestMesh | None:
     bent = node.__dict__.get("bent")
     if bent is None or (by := bent.by()) is None:
         return None
-    name, top = by._lies(bent.how)[1], node
-    while top.parent is not None and not top.keeps_time():
-        top = top.parent
+    name, top = by._lies(bent.how)[1], _keeper(node)
     key = id(by), name, bent.M.tobytes(), bent.t.tobytes(), id(top)
     if key not in made:
         if id(by) not in made:
             made[id(by)] = _nets(by)
         n, sheet = made[id(by)][name]
         top.add(rest := on_node(n, sheet.values, bent.M, bent.t))  # its place counts nowhere
-        _bring(core.root, top, rest)
+        bring(core.root, top, rest)
         made[key] = rest
     return made[key]
 
 
-def _bring(root, top, rest: RestMesh) -> None:
-    """Puts beside a net, in `top`, the values that it goes by and nothing drawn there does: how a head is turned of which only the
-    features are drawn, or show at the one frame that is written."""
+def _keeper(node):
+    """What holds a node and keeps its time, or all of the scene that it is on."""
+    while node.parent is not None and not node.keeps_time():
+        node = node.parent
+    return node
+
+
+def ride(node, points: np.ndarray) -> list[tuple]:
+    """Where places of a figure as it was drawn now are, in the coordinates of a path that it bends: an (x, y) each."""
+    bent = node.__dict__["bent"]
+    by = bent.by()
+    by._settle()
+    sheet, Mi = by._sheet(by._lies(bent.how)[1]), np.linalg.inv(bent.M)
+    out = []
+    for p, w in zip((points - bent.t) @ Mi.T, np.asarray(sheet.way.weights(points), float)):
+        x, y = (sum((float(w[k]) * sheet.values[k][a] for k in np.nonzero(np.abs(w) > 5e-4)[0]), 0.0) for a in (0, 1))
+        out.append((p[0] + Mi[0, 0] * x + Mi[0, 1] * y, p[1] + Mi[1, 0] * x + Mi[1, 1] * y))
+    return out
+
+
+def bring(root, node, what) -> None:
+    """Puts on the scene, where a node that a figure bends has its time, the values that `what` goes by and nothing drawn there does: how a
+    head is turned of which only the features are drawn, or show at the one frame that is written."""
     from palladion.timeline.presence import _reads_in_scene
 
-    there, todo = {id(n) for n in (*root.children, *top.children)}, [rest]
+    top = _keeper(node)
+    there, todo = {id(n) for n in (*root.children, *top.children)}, [what]
     while todo:
         for t in {id(r.node): r.node for r in _reads_in_scene(todo.pop(), ())}.values():
             if isinstance(t, Tracker) and id(t) not in there and t.parent in (None, root, top):
@@ -236,4 +255,4 @@ def in_reach(marks: Marks) -> list[np.ndarray]:
     return [np.eye(len(marks))[k][:, None] * (np.array(way) * marks.spread / 4) for k in range(len(marks)) for way in ((1, 0), (0, 1))]
 
 
-__all__ = ["Lying", "Nets", "Sheet", "Ways", "at_rest", "in_reach", "lying", "settle", "spread"]
+__all__ = ["Lying", "Nets", "Sheet", "Ways", "at_rest", "bring", "in_reach", "lying", "ride", "settle", "spread"]

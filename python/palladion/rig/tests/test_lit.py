@@ -186,6 +186,57 @@ def test_gradients_and_pictures_lie_on_what_bends_as_it_was_drawn() -> None:
     assert np.allclose(as_written(lit, scene=s), (box, middle))
 
 
+def _holding(**how) -> Rig:
+    """One in a coat, his head before it, and an arm with its hand before both."""
+    r = Rig(joints={"hips": (0, 0), "chest": (0, 1), "neck": (0, 1.5), "head": (0, 2), "shoulder": (.4, 1.3), "elbow": (.5, .6), "hand": (.55, 0)},
+            chains={"body": "hips chest neck head", "arm": "chest shoulder elbow hand"})
+    r.add(Limb(width=(.9, .8, .5), color=P.RED, key="coat"), on="body").add(P.Dot(radius=.02, key="button"), on="hips").add(P.Circle(.5, key="head", fill_opacity=1).move_to((0, 2, 0)), on="head")
+    r.add(Limb(width=(.26, .2), color=P.BLUE, key="sleeve"), on="arm").add(P.Dot(radius=.13, key="palm").move_to(r["hand"]), on="hand")
+    return r.set_light(P.Lamp((3, 3)), P.Lamp(direction=(-1, .5, .3)), **how)
+
+
+def _shaded(*figures) -> list[dict]:
+    """Of each what is shaded by what, by keys."""
+    def look() -> list[dict]:
+        at = lambda h: [(m.node.key, m.node.fill_paint.node) for m in h.get_family() if m.node is not None and isinstance(getattr(getattr(m.node, "fill_paint", None), "node", None), N.FormPaint)]  # noqa: E731
+        return [{key: {c.node.key for c in paint.casters} for key, paint in at(h)} for h in figures]
+
+    return as_written(look, *figures)
+
+
+def test_each_part_of_a_figure_takes_the_lamp_from_those_behind_it() -> None:
+    all_ = {"coat": {"head", "sleeve", "palm"}, "button": {"head", "sleeve", "palm"}, "head": {"sleeve", "palm"}, "sleeve": {"palm"}, "palm": set()}
+    r = _holding(shadow=.9)
+    assert _shaded(r, r.copy().shift(P.RIGHT)) == [all_, all_]
+    assert _shaded(_holding()) == [dict.fromkeys(all_, set())]
+    said = _holding(shadow=.9, casts=[])
+    assert _shaded(said) == [dict.fromkeys(all_, set())]
+    said.set_light(P.Lamp((3, 3)), shadow=.9, casts=said["hand"])
+    assert _shaded(said) == [{k: {"palm"} - {k} for k in all_}]
+
+
+def test_what_throws_a_shadow_bends_with_the_limb_and_lies_on_what_it_is_moved_before() -> None:
+    r = _holding(shadow=.9)
+    sleeve = next(m for m in r.get_family() if m.node is not None and m.node.key == "sleeve")
+    on = lying(sleeve)
+
+    def marks() -> np.ndarray:
+        casters = {c.node.key: c for m in r.get_family() if m.node is not None and m.node.key == "coat" for c in m.node.fill_paint.node.casters}
+        assert all(c.lies for c in casters.values())
+        return now([v for v in casters["sleeve"].form.components], "a mark").reshape(-1, 4)
+
+    s = P.Scene(fps=10)
+    s.add(r)
+    was = as_written(marks, scene=s)
+    points = was[:, :2] @ on.M.T + on.t
+    assert len(was) > 4 and np.allclose(was[:, 2], .4 * was[:, 3]) and (was[:, 3] < .16).all() and np.ptp(points[:, 1]) > .8
+    r.set_pose({"shoulder": 1.1, "elbow": 1.4})
+    there = on.by._posed(sleeve._bent.how, points, sleeve)
+    got = as_written(marks, scene=s)
+    assert np.allclose(got[:, :2] @ on.M.T + on.t, there, atol=2e-3) and np.abs(there - points).max() > .5
+    assert np.allclose(got[:, 2:], was[:, 2:])
+
+
 def evaluated(scene, k: int, pld_ir, tmp, **at) -> dict:  # noqa: F811
     """Frame `k` of a scene, or of its wire of one frame, as the engine evaluates it."""
     (tmp / "k.wire").write_bytes(scene.to_wire(**at))
@@ -215,6 +266,11 @@ def _figure():
     return [g], lambda s: s.play(g.animate.set_pose({"left elbow": 1.2}))
 
 
+def _shades():
+    r = _holding(shadow=.9)
+    return [r], lambda s: s.play(r.animate.set_pose({"shoulder": 1.2, "elbow": 1.4}), r.light.shadow.animate.set_value(.4))
+
+
 def _copy():
     a = P.VGroup(P.Circle(1, fill_opacity=1), P.Square(.5, fill_opacity=1)).set_light(P.Lamp((2, 3)))
     return [a], lambda s: (s.play(P.FadeIn(a.copy().shift(2 * P.RIGHT))), s.play(a.animate.scale(3)))
@@ -226,7 +282,7 @@ def _grows():
     return [a], lambda s: s.play(v.animate.set_value(2))
 
 
-@pytest.mark.parametrize("made", [_figure, _copy, _grows])
+@pytest.mark.parametrize("made", [_figure, _shades, _copy, _grows])
 def test_one_frame_of_what_is_lit_is_drawn_as_in_the_film(made, pld_ir, tmp_path) -> None:  # noqa: F811
     things, play = made()
     s = P.Scene(fps=10)

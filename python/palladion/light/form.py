@@ -19,6 +19,8 @@ DEPTH = .8
 FALL = 2.2
 #: How much a part's own swell adds to the whole's: for one at least .3 as high, none under .06.
 OWN, FULL, NONE = .45, .30, .06
+#: The most capsules that stand for one outline where it throws a shadow.
+LIMBS = 8
 
 
 # -- outlines ----------------------------------------------------------------------------------------------------------
@@ -92,28 +94,102 @@ class Grid:
         u, v = u - i, v - j
         return (f[j, i] * (1 - u) + f[j, i + 1] * u) * (1 - v) + (f[j + 1, i] * (1 - u) + f[j + 1, i + 1] * u) * v
 
+    def smooth(self, f: np.ndarray, x: np.ndarray, y: np.ndarray) -> np.ndarray:
+        """`seen` without a crease where cells meet: heights that go into finer cells are lit by how they lean."""
+        from scipy import ndimage
 
-def swelled(grid: Grid, inside: np.ndarray) -> np.ndarray:
+        v, u = np.meshgrid((self.y0 + self.size[1] - y) / self.cell - .5, (x - self.x0) / self.cell - .5, indexing="ij")
+        return ndimage.map_coordinates(f, [v, u], order=3, mode="nearest", prefilter=False)
+
+
+def _off(grid: Grid, outlines: list, near: np.ndarray) -> np.ndarray:
+    """How far the cells `near` an outline are inside of the shapes, each given by its lines and whether it fills by even and odd;
+    below 0 outside. In cells."""
+    out = np.where(near, -np.inf, 0.0)
+    x, y = grid.middles()
+    for lines, evenodd in outlines:
+        p = np.vstack(lines)
+        (x0, y0), (x1, y1), m = p.min(0), p.max(0), 4 * grid.cell
+        j, i = np.nonzero(near & (x > x0 - m) & (x < x1 + m) & (y > y0 - m)[:, None] & (y < y1 + m)[:, None])
+        if not len(i):
+            continue
+        a, d = p, np.vstack([np.roll(line, -1, 0) - line for line in lines])
+        least, per = np.full(len(i), np.inf), 1 / np.maximum((d * d).sum(1), 1e-300)
+        for k in range(0, len(a), 256):
+            u, v = x[i][:, None] - a[k:k + 256, 0], y[j][:, None] - a[k:k + 256, 1]
+            t = np.clip((u * d[k:k + 256, 0] + v * d[k:k + 256, 1]) * per[k:k + 256], 0, 1)
+            np.minimum(least, np.hypot(u - t * d[k:k + 256, 0], v - t * d[k:k + 256, 1]).min(1), out=least)
+        out[j, i] = np.maximum(out[j, i], np.where(grid.inside(lines, evenodd)[j, i], least, -least) / grid.cell)
+    return out
+
+
+def swelled(grid: Grid, inside: np.ndarray, outlines: list) -> np.ndarray:
     """The height of each cell: the root of the solution of `lap u = -4` with 0 on the outline, a ball for a disc; outside it
-    falls with the distance."""
+    falls with the distance. `inside` are the cells that the `outlines` hold (`_off`), whose lines run between the cells: as if
+    they ran along them, light that grazes the outline would show the cells."""
     from scipy import ndimage, sparse
     from scipy.sparse.linalg import spsolve
 
     row, col = np.nonzero(inside)
     if not len(row):
         return -FALL * grid.cell * np.ones(inside.shape)
+    away = ndimage.distance_transform_edt(~inside)
+    near = (away <= 3) & (ndimage.distance_transform_edt(np.pad(inside, 1))[1:-1, 1:-1] <= 2)
+    off = _off(grid, outlines, near)
     of = np.full(np.add(inside.shape, 2), -1)
     of[row + 1, col + 1] = np.arange(len(row))
-    i, j = [], []
+    beyond = np.pad(np.where(near & ~inside, np.minimum(off, 0), -1.0), 1, constant_values=-1.0)
+    i, j, own, here = [], [], np.zeros(len(row)), np.maximum(off[row, col], 0)
     for dy, dx in ((0, 1), (1, 0), (0, -1), (-1, 0)):
         by = of[row + 1 + dy, col + 1 + dx]
         i.append(np.nonzero(by >= 0)[0])
         j.append(by[by >= 0])
+        # Towards a cell outside, u is 0 on the outline between the two.
+        own += np.where(by >= 0, 1, 1 / np.clip(here / np.maximum(here - beyond[row + 1 + dy, col + 1 + dx], 1e-9), .05, 1))
     i, j = np.concatenate(i), np.concatenate(j)
-    lap = sparse.coo_matrix((np.full(len(i), -1.0), (i, j)), (len(row),) * 2).tocsc() + 4 * sparse.eye(len(row), format="csc")
-    out = -FALL * grid.cell * ndimage.distance_transform_edt(~inside)
+    lap = (sparse.coo_matrix((np.full(len(i), -1.0), (i, j)), (len(row),) * 2) + sparse.diags(own)).tocsc()
+    out = -FALL * grid.cell * np.where(near & np.isfinite(off), np.maximum(-off, 0), np.maximum(away - .5, 0))
     out[row, col] = np.sqrt(np.maximum(spsolve(lap, np.full(len(row), 4 * grid.cell ** 2)), 0))
     return ndimage.gaussian_filter(out, .8, mode="nearest")
+
+
+def limbs(grid: Grid, inside: np.ndarray) -> list[tuple]:
+    """Few capsules that fill an outline, the largest first, as (x, y, radius) at one end and at the other: what of a drawing
+    throws a shadow. They run between the largest balls the outline holds, and each is the one that fills the most of what is left."""
+    from scipy import ndimage
+
+    if not inside.any():
+        return []
+    x, y = np.meshgrid(*grid.middles())
+    room = np.maximum(ndimage.distance_transform_edt(inside) - .5, 0) * grid.cell
+    free, balls, least = room.copy(), [], max(.12 * room.max(), 1.5 * grid.cell)
+    while len(balls) < 40 and free.max() >= least:
+        k = free.argmax()
+        balls.append((x.flat[k], y.flat[k], room.flat[k]))
+        free[np.hypot(x - x.flat[k], y - y.flat[k]) < .6 * room.flat[k]] = 0
+    if not balls:  # thinner than the cells: its largest ball
+        k = room.argmax()
+        balls.append((x.flat[k], y.flat[k], max(room.flat[k], .5 * grid.cell)))
+    px, py, t = x[inside], y[inside], np.linspace(0, 1, 17)[:, None]
+    ways, fills = [], []
+    for i, a in enumerate(np.array(balls)):
+        for b in np.array(balls)[:i + 1]:
+            q = a + t * (b - a)
+            if (grid.seen(room, q[:, 0], q[:, 1]) < .85 * q[:, 2]).any():  # it leaves the outline
+                continue
+            d = b - a
+            s = np.clip(((px - a[0]) * d[0] + (py - a[1]) * d[1]) / max(d[0] ** 2 + d[1] ** 2, 1e-300), 0, 1)
+            ways.append((tuple(map(float, a)), tuple(map(float, b))))
+            fills.append(np.hypot(px - a[0] - s * d[0], py - a[1] - s * d[1]) < a[2] + s * d[2])
+    fills, left, out = np.array(fills), np.ones(len(px), bool), []
+    while len(out) < LIMBS and left.sum() > .03 * len(px):
+        more = (fills & left).sum(1)
+        k = int(more.argmax())
+        if out and more[k] < .015 * len(px):
+            break
+        out.append(ways[k])
+        left &= ~fills[k]
+    return out
 
 
 def share(own: float, whole: float) -> float:

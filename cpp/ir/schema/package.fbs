@@ -129,6 +129,7 @@ enum PropertyId : ushort {
   SampleTime = 61,    // 1: of a SampledField, the seconds along its samples, the first at 0. Unread where it has none
   Strength = 62,      // 1: of a Density, how much of it there is (Density says of what). Base 1; below 0 counts as 0
   Shade = 63,         // 3: of a FormPaint, sRGB-encoded: what the place that no light reaches keeps of its colour. Base 1, 1, 1
+  LightShadowed = 64, // 1: of a FormLight, how much of it its FormPaint's casters take, from 0 to 1. Base 0
 }
 
 /// A property's base value. A node's properties are sorted by id, unique.
@@ -741,7 +742,19 @@ table FormLamp {
 /// and the colour of a light that is `on_base`, E its lamp's FillColor in linear light, each channel by itself,
 ///   strength E^power (b + sheen s),
 /// both held to 1. Such a light takes its stops' alpha alone, lies on what is there as far as that covers, and leaves its
-/// alpha.
+/// alpha. After the last light, and not before, each channel is held to the alpha.
+///
+/// The casters' capsules take the lamp from it. P is then `shadow_lift` higher than the form is there; with strokes it lies
+/// `stroke_share` of the way to the stroke's middle, its height as far from the form's here to the form's there. Each capsule is met in its caster's space at the scale of the form's, heights over its `flat`, where it is round. A
+/// ball about C with the radius r there, A the point nearest to C on the way from P to the lamp, d = |A - C|, takes
+///   clamp((r - d) / w + 1/2, 0, 1) clamp(2 r / w, 0, 1) clamp(|A - P| / w, 0, 1) clamp((shadow_reach - way) / (0.6 shadow_reach), 0, 1)
+/// as the mean over the pixel, w = shadow_softness, 0 for a hard edge. `way`, a length of the form's across the picture's
+/// plane, goes from P to where the way to the lamp meets the ball: to A, less sqrt(max(r^2 - d^2, 0)) back along it. A
+/// `shadow_reach` of 0 has no end, and the last factor is 1. A lamp L that isn't far is let by what it touches, as by the hand
+/// that holds it: times clamp((|L - C|^2 / r^2 - 1) / 8, 0, 1), whole from three radii on. A capsule takes the most that three balls take: those at its two
+/// marks, and the one about the point of its axis that is nearest to the lamp's whole line, before P and past the lamp too,
+/// its radius the marks' mix there. That times how much of the caster is there, and the most of all of them; a light keeps
+/// 1 - LightShadowed times it.
 /// PaintUse.place takes the form and the lamp's place in the user on; its unit is User or Rest. A number that is not finite
 /// paints the surface that no light reaches. It is a definition as a gradient is.
 table FormPaint {
@@ -756,6 +769,26 @@ table FormPaint {
   /// rest only where this one is too.
   base:PaintUse (id: 4);
   shade_sheen:double (id: 5);
+  casters:[FormCaster] (id: 6);
+  shadow_reach:double (id: 7);
+  shadow_softness:double (id: 8);
+  shadow_lift:double (id: 9);
+  ground:uint = 4294967295 (id: 10);  // a Form as `form` is, over the same places: what a caster that `lies` lies on; none: `form`
+}
+
+/// What takes the lamp from the FormPaint that names it: the capsules of a Form, as far as they are there. The node says
+/// where they lie, and how much there is of them: its own Opacity and LayerOpacity, and those above it that aren't above the
+/// user too. A mask or a clip takes nothing from it. One that isn't Visible, has no area, or has a number that is not finite
+/// casts nothing; so does the user itself, and what casts with the Form that the user is lit by. It may lie in another layer,
+/// as a lamp may.
+/// One that `lies` goes over what it shades wherever it is moved: its marks' heights count from FormPaint.ground, which is 0
+/// where it is lower or none. Each capsule is lifted at both its marks by as much more as the ground stands over the line
+/// between the two of its heights there, so that one that lies on the rim at both ends does not go through the middle.
+table FormCaster {
+  node:uint = 4294967295 (id: 0);  // a node of 2D
+  form:uint = 4294967295 (id: 1);  // a Form in that node's coordinates; none: that of the fill that the node now draws
+  raise:double (id: 2);            // added to its marks' heights, in the units of the form that it casts on
+  lies:bool (id: 3);
 }
 
 /// A light of the FormPaint it lies under.
