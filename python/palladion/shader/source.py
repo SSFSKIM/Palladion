@@ -136,10 +136,26 @@ def _by_ffmpeg(program: str, data: bytes, what: str, ending: str | None) -> np.n
     return checked(np.frombuffer(rows, np.uint8).reshape(int(size[b"HEIGHT"]), int(size[b"WIDTH"]), 4), what)
 
 
+def table(got: np.ndarray, what: str) -> np.ndarray:
+    """An array that is no picture but a table of numbers, height by width by 1 to 4, as a texture holds it: floats of 16 bits as
+    they are, any other number as a float of 32."""
+    if got.dtype.kind not in "iuf" or got.ndim != 3 or not 1 <= got.shape[2] <= 4 or not got.size:
+        raise ValueError(f"{what}: a table is height by width by 1 to 4 numbers, not {got.shape} of {got.dtype}")
+    if max(got.shape[:2]) > LARGEST:
+        raise ValueError(f"{what}: {got.shape[1]} x {got.shape[0]} numbers; a side has at most {LARGEST}, so fold a longer one into rows")
+    with np.errstate(over="ignore"):
+        out = got if got.dtype == np.float16 else got.astype(np.float32)
+    if not np.isfinite(out).all():
+        raise ValueError(f"{what}: it holds a number that is none, or infinite, or too large for 32 bits")
+    if got.dtype.kind in "iu" and (out.astype(np.float64) != got).any():
+        raise ValueError(f"{what}: it holds whole numbers above 16,777,216, which a float of 32 bits rounds; split each in two")
+    return out
+
+
 def checked(got: np.ndarray, what: str) -> np.ndarray:
     if got.dtype != np.uint8 or got.ndim != 3 or got.shape[2] not in (3, 4) or not got.size:
         raise ValueError(f"{what}: a picture's array is height by width by 3 or 4 of uint8, not {got.shape} of {got.dtype}; "
-                         "a table of other numbers is a ShaderTexture's to make")
+                         "an array of floats is a table of numbers")
     if max(got.shape[:2]) > LARGEST:
         raise ValueError(f"{what}: {got.shape[1]} x {got.shape[0]} texels; a side has at most {LARGEST}")
     if got.shape[2] == 3:

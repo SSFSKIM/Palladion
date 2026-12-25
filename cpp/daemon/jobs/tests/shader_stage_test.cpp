@@ -215,6 +215,89 @@ TEST(ShaderStage, AFaultIsToldWhereItIs) {
   holds(refused(std::move(a)), "the logarithm of");
 }
 
+TEST(ShaderStage, AFaultThatOnlyTheMiddleOfAnAnimationHasIsFound) {
+  // As a film had it: at both ends of `melt` the bar is not drawn or its light is a number, and between them a power is taken of a
+  // light that is below 0 outside the bar. The change takes one second of a hundred.
+  const std::string text = R"(import palladion.shader;
+struct Bar : IFrameEffect {
+    struct Params { float melt; float t; };
+    static float4 eval(Params p, FramePoint at, float4 c, uint seed) {
+        if (p.melt >= 1.0) return c;
+        const float2 r = at.position / float2(4.0, 1.2);
+        const float clean = smoothstep(0.05, 0.6, p.melt);
+        const float lit = lerp(0.5, 0.62 + 0.25 * (1.0 - r.y * r.y), clean);
+        return float4(c.rgb + pow(lit, 5.0) * (1.0 + 0.1 * sin(p.t)) * smoothstep(1.2, 1.0, abs(r.y)), c.a);
+    }
+};
+)";
+  const auto of = [](const std::string& source) {
+    Film f;
+    et::Package& s = f.s;
+    const std::uint32_t bar = s.shader(At::FrameEffect, "Bar", source);
+    const std::uint32_t melt = s.shader_value(bar, "melt", {0});
+    const std::uint32_t t = s.shader_value(bar, "t", {0});
+    s.pkg->composition->nodes[t]->properties.clear();
+    s.base(t, P::ShaderElement, et::expr({s.b.time().id, s.b.constant(0.0).id, s.b.constant(0.0).id, s.b.constant(0.0).id}));
+    const std::uint32_t second = s.frames(24);
+    s.t().root = s.par({s.seq({s.frames(1010), second}), s.frames(2400)});
+    s.tween(melt, P::ShaderElement, second, et::constant({0, 0, 0, 0}), et::constant({1, 0, 0, 0}));
+    s.pkg->composition->effects = {bar};
+    return f;
+  };
+  const std::string told = refused(of(text));
+  EXPECT_NE(told.find("SHADER_SOURCE look.slang:9 \"Bar\" returns what is no number (NaN), from pow of a negative number"), told.npos) << told;
+  std::string mended = text;
+  mended.replace(mended.find("pow(lit"), 7, "pow(max(lit, 0.0)");
+  Film f = of(mended);
+  ir::Diagnostics d;
+  EXPECT_TRUE(build(f, d)) << said(d);
+}
+
+TEST(ShaderStage, ATableIsTriedWithItsOwnNumbers) {
+  // Times that grow by at least a tenth: a shader that divides by the way from one to the next is right with them, and would
+  // not be with any between their least and their greatest.
+  const std::string text = R"(import palladion.shader;
+struct Between : IFrameEffect {
+    struct Params { float t; Tex2D table; Sampler smp; };
+    static float4 eval(Params p, FramePoint at, float4 c, uint seed) {
+        const int k = clamp(int(at.uv.x * 299.0), 0, 298);
+        const float2 a = p.table.Load(int3(k, 0, 0)).xy, b = p.table.Load(int3(k + 1, 0, 0)).xy;
+        return float4(c.rgb * lerp(a.y, b.y, (at.uv.x - a.x) / sqrt(b.x - a.x)), c.a);
+    }
+};
+)";
+  const auto of = [](const std::string& source, std::vector<float> times, bool color = false, bool sampled = false) {
+    Film f;
+    et::Package& s = f.s;
+    std::vector<float> numbers;
+    for (const float t : times) numbers.push_back(t), numbers.push_back(std::sin(t));
+    const std::uint32_t grid = s.grid({et::axis(std::uint32_t(times.size()), 0, 1), et::axis(1, 0, 1)}, sampled ? 100 : 0);
+    s.grid_column(grid, "numbers", 2, sampled ? std::vector<std::uint8_t>{} : et::column_data(numbers));
+    if (sampled) s.grid_samples(grid, 1, {et::column_data(numbers)});
+    std::string marked = source;
+    if (color) marked.replace(marked.find("Tex2D table"), 5, "[Color] Tex2D");
+    const std::uint32_t e = s.shader(At::FrameEffect, "Between", marked);
+    s.shader_value(e, "t", {0.5});
+    s.shader_grid(e, "table", grid, 0);
+    s.pkg->composition->effects = {e};
+    return f;
+  };
+  std::vector<float> times;
+  for (int k = 0; k < 300; ++k) times.push_back(float(k) * 0.1f + (k % 3 ? 0.03f : 0));
+  Film f = of(text, times);
+  ir::Diagnostics d;
+  EXPECT_TRUE(build(f, d)) << said(d);
+  std::swap(times[150], times[151]);
+  for (int k = 120; k < 180; ++k) times[std::size_t(k)] = 1;
+  EXPECT_NE(refused(of(text, times)).find("look.slang:7 \"Between\" "), std::string::npos) << refused(of(text, times));
+  EXPECT_NE(refused(of(text, times, true)).find("marked [Color], a table of numbers"), std::string::npos) << refused(of(text, times, true));
+  EXPECT_NE(refused(of(text, times, false, true)).find("a Field2 reads those"), std::string::npos) << refused(of(text, times, false, true));
+  // A mean of floats of 32 bits, which some devices do not take.
+  std::string mean = text;
+  mean.replace(mean.find("p.table.Load(int3(k + 1, 0, 0))"), 31, "p.table.SampleLevel(p.smp, at.uv, 0.0)");
+  EXPECT_NE(refused(of(mean, times)).find("read them with Load"), std::string::npos) << refused(of(mean, times));
+}
+
 TEST(ShaderStage, WhatTwoBuildsAskAtOnceIsAnsweredOnce) {
   const std::string text = with("float2(1.0, 0.5)", "float2(0.75, 0.5)");
   const std::uint64_t before = jobs::detail::ShaderStage::asked();

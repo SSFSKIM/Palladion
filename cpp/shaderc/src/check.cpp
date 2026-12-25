@@ -256,8 +256,8 @@ class Shader {
           resources_[k++].texture = texture < moment.textures.size() ? grid(*moment.textures[texture], std::uint32_t(texture)) : image(std::uint32_t(texture));
         continue;
       } else {
-        const wire::CheckT* maker = texture < moment.textures.size() ? moment.textures[texture]->maker.get() : nullptr;
-        r.texture = maker ? made(*maker) : image(std::uint32_t(texture));
+        const wire::CheckTextureT* t = texture < moment.textures.size() ? moment.textures[texture].get() : nullptr;
+        r.texture = t && t->maker ? made(*t->maker) : t && t->table && t->table <= q_.tables.size() ? table(*q_.tables[t->table - 1], std::uint32_t(texture)) : image(std::uint32_t(texture));
         ++texture;
       }
       resources_[k++] = std::move(r);
@@ -396,6 +396,23 @@ class Shader {
               return o;
             }};
   }
+  // A table of the scene's: its own numbers, or any between its least and its greatest where it is too long to be here.
+  static RunTexture table(const wire::CheckTableT& t, std::uint32_t which) {
+    RunTexture r = {t.width, t.height, 1, nullptr};
+    r.single = t.single;
+    if (t.numbers.empty()) {
+      wire::CheckTextureT as;
+      as.width = t.width, as.height = t.height, as.least = t.least, as.greatest = t.greatest;
+      r.texel = [as, which](std::uint32_t l, std::uint32_t x, std::uint32_t y) { return grid(as, which).texel(l, x, y); };
+    } else {
+      r.texel = [&t](std::uint32_t, std::uint32_t x, std::uint32_t y) {
+        Bits o{0, 0, 0, bits(1.0f)};
+        for (std::size_t k = 0; k < t.parts; ++k) o[k] = bits(t.numbers[(std::size_t(y) * t.width + x) * t.parts + k]);
+        return o;
+      };
+    }
+    return r;
+  }
   // A texture another shader makes: that shader, where it is read, once for each texel. What its format lacks reads as 0,
   // and as 1 in alpha.
   RunTexture made(const wire::CheckT& q) {
@@ -491,18 +508,24 @@ class Check {
     }
     // The corners and the middle, then anywhere; each on another colour.
     std::vector<std::array<std::uint32_t, 2>> places = {{q_.width / 2, q_.height / 2}, {0, 0}, {q_.width - 1, q_.height - 1}, {q_.width - 1, 0}, {0, q_.height - 1}};
-    while (places.size() < 40) places.push_back({random_.below(q_.width), random_.below(q_.height)});
+    while (places.size() < 64) places.push_back({random_.below(q_.width), random_.below(q_.height)});
     if (on_surface(q_.point) || space())
       for (std::uint32_t k = 0; k < places.size(); ++k) places[k] = {k, 0};
     const bool any = std::any_of(q_.fields.begin(), q_.fields.end(), [](const auto& f) { return f->ranged; });
-    // Every moment at a few places before any at more, and the ranges have a part of the steps for themselves.
+    // Every moment at a few places before any at more, and the ranges have a part of the steps for themselves. The more moments,
+    // the fewer places each: they come with those first that differ most, and share the places among them.
     most_ = any ? kAllSteps / 4 * 3 : kAllSteps;
-    constexpr std::uint32_t kFirst = 5;
+    constexpr std::uint32_t kFirst = 5, kEach = 40, kTries = 320;
+    const std::uint32_t moments = std::uint32_t(q_.scene.size()), each = std::clamp(kTries / moments, kFirst, kEach);
     for (const std::uint32_t from : {0u, kFirst})
-      for (const auto& moment : q_.scene) {
-        shader_.give(*moment);
-        for (std::uint32_t k = from; k < (from ? places.size() : kFirst); ++k) one(moment->words, moment->reach, places[k], shader_.effect() ? k % 10 : 0, "");
-        if (!from && q_.point == kFrameFilter) reach(*moment);
+      for (std::uint32_t m = 0; m < moments; ++m) {
+        const auto& moment = *q_.scene[m];
+        shader_.give(moment);
+        for (std::uint32_t k = from; k < (from ? each : kFirst); ++k) {
+          const std::uint32_t p = m < kTries / kEach || !k ? k : (m * each + k) % std::uint32_t(places.size());
+          one(moment.words, moment.reach, places[p], shader_.effect() ? p % 10 : 0, "");
+        }
+        if (!from && q_.point == kFrameFilter) reach(moment);
       }
     most_ = kAllSteps;
     std::vector<std::uint32_t> words;
@@ -524,15 +547,16 @@ class Check {
   // that the passes before it did for it, so a share of the steps is held for each. Its count at each size a film is drawn at.
   void in_passes() {
     const bool any = std::any_of(q_.fields.begin(), q_.fields.end(), [](const auto& f) { return f->ranged; });
-    const std::uint32_t rounds = std::uint32_t(q_.scene.size()) + (any ? 16 : 0);
+    // Of many moments the first, which differ most: a round of it is dear.
+    const std::uint32_t moments = std::min(std::uint32_t(q_.scene.size()), 12u), rounds = moments + (any ? 16 : 0);
     static constexpr std::uint32_t kPictures[] = {6, 3, 7, 4, 8, 1};
     std::vector<std::uint32_t> words;
     for (std::uint32_t round = 0; round < rounds && out_->messages.size() < 8; ++round) {
-      const bool own = round < q_.scene.size();
+      const bool own = round < moments;
       const auto& moment = *q_.scene[round % q_.scene.size()];
       shader_.give(moment);
       words = moment.words;
-      const std::string with = own ? "" : ranged(words, std::uint32_t(round - q_.scene.size()));
+      const std::string with = own ? "" : ranged(words, round - moments);
       if (!counted(words, with)) continue;
       Fault why;
       const std::uint32_t colour = shader_.effect() ? kPictures[round % std::size(kPictures)] : 0;
