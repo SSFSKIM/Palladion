@@ -424,7 +424,7 @@ TEST_F(Materials, APictureLiesUpright) {
 
 TEST_F(Materials, NothingArrivesOfAPanelSeenFromBehind) {
   const auto lamps = [](eval::test::Package& s) -> std::vector<U> {
-    const U n = s.light(0, S::LightKind::Rectangle);  // above everything, and it shines up
+    const U n = s.light(0, schema::LightKind::Rectangle);  // above everything, and it shines up
     auto& panel = *s.pkg->composition->nodes[n]->kind.AsLight();
     panel.width = panel.height = 1, panel.casts_shadows = false;
     s.base(n, P::Power, constant({100})), s.base(n, P::LightColor, constant({1, 1, 1})), s.base(n, P::Translation, constant({0, 0, 50})), s.base(n, P::Rotation, constant({1, 0, 0, 0}));
