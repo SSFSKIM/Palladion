@@ -256,6 +256,7 @@ struct FrameContext {
   /// demand is compared with bit for bit (D19); empty, each is evaluated when needed.
   std::span<const EvaluatedScene> full;
   LayerRule* layers = nullptr;  // layered() will be asked for
+  StillCards* cards = nullptr;  // whose Card::still is said
   eval::FrameLayers* stand = nullptr;  // how the scene's layers stand in this frame; null in a package without any
   /// The instant the frame's shutter opens: its start. Where something that the frame reads there (eval::read_at_opening)
   /// is another at the first step, `opening` gives the scene there, up to date in what those reads need, to be read before
@@ -608,7 +609,7 @@ class Writer {
   struct Placed {  // a card's transform per step
     std::uint32_t node = 0;
     std::vector<Mat4> per_step;
-    bool still = false;  // Card::still, with FrameContext::layers
+    bool still = false;  // Card::still, with FrameContext::cards
   };
   std::vector<Placed> cards3_;  // parallel to scene3_'s cards
   std::vector<std::uint32_t> airs3_;  // the nodes of scene3_'s densities, whose poses are taken step by step
