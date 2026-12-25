@@ -76,7 +76,7 @@ A third agent saw two runs of eight neighbouring frames from each film, where it
 
 ![Rows: the fence, the stalks, the rims. Columns: as a finished 1080p video draws them; with eight plain steps of the shutter; at 4K, brought down](wide/1/thin.jpg)
 
-- *The fence* loses bars and gets dark streaks and bright flecks in a finished video, and has none of them with eight plain steps. So the shutter's own form, which draws two views and looks the moments between them up, picks a wrong bar there. 4K has fewer flecks, but has them.
+- *The fence* loses bars and gets dark streaks and bright flecks in a finished video, and has none of them with eight plain steps. So the shutter's own form, which draws two views and looks the moments between them up, picks a wrong bar there. 4K has fewer flecks, but has them. *Since found and mended for the 52nd* (incremental-animation): the lookup took two places up to 2 pixels apart for one, and now 1; the bars finer than a pixel stay for the edges by area.
 - *The stalks and the rims* are ladders either way: four samples a pixel are too few for what is thinner than a pixel. At 4K they nearly go away, and so do the window bars, of which 1080p lacks the ones across.
 
 These frames are drawn again with each landing: `animals_and_people` 279, `life_and_the_body` 163, `mathematics_in_space` 244, `history` 184.
