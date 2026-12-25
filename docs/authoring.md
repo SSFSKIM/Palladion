@@ -519,8 +519,8 @@ scene.play(probe.animate.move_to(axes.c2p(9, 4)), sheet.get_fill_color().animate
 P.run(scene)
 ```
 
-- **On any shape**, `P.Circle(fill_color=P.FieldPaint(heat), fill_opacity=1)`: the field fills the shape's box, `x=(2, 6)` a part of it does. One of a single axis is a band of colours.
-- `palette=` is a name, a list of colours, or of (colour, value) pairs; `color_range=(20, 80)` what its ends stand for; `steps=6` makes even steps. They are animated by the paint: `paint.animate.set(color_range=(0, 5))`.
+- **On any shape**, `P.Circle(fill_color=P.FieldPaint(heat), fill_opacity=1)`: the field fills the shape's box, `x=(2, 6)` a part of it does. One of a single axis is a band of colours, along x or up y as the axis is named.
+- `palette=` is a name, a list of colours, or of (colour, value) pairs; `color_range=(20, 80)` what its ends stand for; `steps=6` makes even steps. They are animated by the paint: `paint.animate.set(color_range=(0, 5))`. A colour that lets light through, `"#ff700000"`, does so in the picture.
 - **One that changes** is `P.Field.from_samples(fps, samples, y=…, x=…)`, moments first, and goes by its `field.time`.
 - **Places without a number** (a field takes no NaN) are a second column: `ok = np.isfinite(a)`, `f = P.Field(dict(heat=np.where(ok, a, 0), there=ok * 1.0), y=…, x=…)`, `P.FieldPaint(f["heat"], shown=f["there"])`; `missing="#888888"` gives them a colour.
 - The field is read in the script too: `heat(4, 2)` is the number there, and `heat(probe.x, 1)` follows.

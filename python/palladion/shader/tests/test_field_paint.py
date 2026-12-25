@@ -18,7 +18,11 @@ def test_a_field_fills_the_shape_from_its_lesser_places_to_its_greater() -> None
     round_ = P.FieldPaint(P.Field(HEAT, y=(0, 2), x=(0, 360), wrap="x"))
     assert round_.reaches()[0] == (0, 360)
     line = P.FieldPaint(P.Field(np.arange(5.), x=(400, 700)))
-    assert line.node.type_of == "FieldColours1" and line.reaches()[0] == (400, 700)
+    assert line.node.type_of == "FieldColours1" and line.reaches() == ((400, 700), None)
+    deep = P.FieldPaint(P.Field(np.arange(5.), y=(0, 10)), y=(0, 5))
+    assert deep.reaches() == (None, (0, 5)) and _given(deep, "upright") == (1,)
+    with pytest.raises(ValueError, match="no axis x"):
+        deep.set(x=(0, 1))
 
 
 def test_places_without_a_number_count_for_nothing() -> None:
@@ -46,10 +50,12 @@ def test_its_words_are_set_and_animated() -> None:
     paint = P.FieldPaint(gas, lines=2, line_color="#ff0000", line_opacity=1)
     plate = P.Rectangle(fill_color=paint, fill_opacity=1)
     paint.set(line_width=3, line_opacity=.25)
-    assert _given(paint, "ink") == (1, 0, 0, .25) and _given(paint, "width") == (.03,)
+    assert _given(paint, "ink") == (1, 0, 0, 1) and _given(paint, "ink_opacity") == (.25,) and _given(paint, "width") == (.03,)
     scene = P.Scene()
     scene.add(plate)
     scene.play(paint.animate.set(color_range=(0, 5), x=(0, .5)), gas.animate.set(time=.5), run_time=1)
+    assert paint.reaches() == ((0, .5), (0, 1))  # as the play leaves it
+    assert paint.copy()._on[0] is gas
     scene.to_wire()
     with pytest.raises(ValueError, match="whole film"):
         paint.set(palette="magma")
@@ -61,7 +67,18 @@ def test_a_plot_of_a_field_lies_where_the_axes_have_its_places() -> None:
     assert sheet.get_left()[0] == pytest.approx(axes.c2p(2, 0)[0]) and sheet.get_right()[0] == pytest.approx(axes.c2p(10, 0)[0])
     assert sheet.get_top()[1] == pytest.approx(axes.c2p(0, 5)[1])
     assert sheet.get_fill_color().reaches() == ((2, 10), (0, 5))
+    paint = P.FieldPaint(P.Field(HEAT, y=(0, 5), x=(0, 10)))
+    whole, part = axes.plot_field(paint), P.Axes([4, 6], [0, 5]).plot_field(paint)
+    assert whole.get_fill_color() is paint and paint.reaches() == ((0, 10), (0, 5))  # another plot of it crops its own
+    assert part.get_fill_color() is not paint
+    band = P.Axes([400, 700], [0, 100], x_length=6, y_length=3).plot_field(P.Field(np.arange(5.), x=(400, 700)))
+    assert band.height == pytest.approx(3)
     with pytest.raises(ValueError, match="show none"):
         axes.plot_field(P.Field(HEAT, y=(0, 5), x=(20, 30)))
     with pytest.raises(ValueError, match="turned"):
         axes.copy().rotate(.3).plot_field(P.Field(HEAT, y=(0, 5), x=(0, 10)))
+
+
+def test_a_palette_keeps_its_colours_opacity() -> None:
+    row = P.FieldPaint(P.Field(HEAT, y=(0, 1), x=(0, 1)), palette=["#ff000000", "#ff0000"]).node.textures["palette"]
+    assert row[0, 0].tolist() == [255, 0, 0, 0] and row[0, -1].tolist() == [255, 0, 0, 255] and abs(int(row[0, 512, 3]) - 128) < 2

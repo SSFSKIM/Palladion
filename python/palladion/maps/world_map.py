@@ -11,13 +11,12 @@ import numpy as np
 from palladion import expr as X
 from palladion.core import MappedPath, Tracker
 from palladion.expr import Expr
-from palladion.ir.diagnostics import DiagnosticError
 from palladion.mobject import Mobject, VGroup, VMobject, at_line
 from palladion.mobject.handle import is_view, settling
 from palladion.mobject.layer import Layer
 from palladion.mobject.values import fold
 from palladion.plot.functions import ParametricFunction
-from palladion.plot.regions import at_base
+from palladion.plot.regions import at_script
 from palladion.mobject.tracker import ValueTracker
 from palladion.paint import RadialGradient
 from palladion.theme.constants import UL
@@ -298,13 +297,7 @@ class Dots(MapPath):
 
     def _shown(self) -> float:
         """Which moment this line of the script has come to; where only the build knows, the last."""
-        from palladion.timeline.script_state import _ValueUnknown
-
-        now, state = self.time.value, at_line.script()
-        try:
-            return float(at_base(now, "") if state is None else at_base(now, "", state._left_at, state._when))
-        except (_ValueUnknown, DiagnosticError, NotImplementedError, ValueError):
-            return self.last
+        return float(at_script(self.time.value, self.last))
 
     def _reveal(self, start, end) -> list:
         from palladion.timeline.animation import Change

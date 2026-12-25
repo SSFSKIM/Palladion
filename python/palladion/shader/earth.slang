@@ -237,14 +237,15 @@ struct EarthNumbers : IPaint {
         float2 span;
         float steps, lines;
         [Color] float4 ink;
-        float width, holes;
+        float ink_opacity, width, holes;
         [Color] float4 missing;
         float nearest;
+        float2 x, y;  // the part of it that is shown, in degrees
     };
     static const uint reads = 0;
 
     static float4 eval(Params p, PaintPoint at, uint seed) {
-        const NumberColours c = { p.palette, p.s, p.span, p.steps, p.lines, p.ink, p.width, p.holes, p.missing, p.nearest };
+        const NumberColours c = { p.palette, p.s, p.span, p.steps, p.lines, p.ink, p.ink_opacity, p.width, p.holes, p.missing, p.nearest };
         const Footprint f = Footprint(EarthView(p.place, p.scale, p.leans, p.shares, p.lens), at);
         const float deg = 180.0 / kPi;
         const float2 cell = p.numbers.step;
@@ -255,9 +256,19 @@ struct EarthNumbers : IPaint {
         from.x -= turn * floor(from.x / turn + 0.5 * cell.x / turn);
         const float2 q = from / cell;
         const bool round_ = float(count.x) * abs(cell.x) > 359.9;
-        const Numbers2 n = { p.numbers, p.shown, round_ ? int(round(360.0 / abs(cell.x))) : 0 };
+        const Numbers2 n = { p.numbers, p.shown, round_ ? int(round(360.0 / abs(cell.x))) : 0, bool2(true) };
         // It goes half a cell beyond its outer samples.
         const bool off = q.y < -0.51 || q.y > float(count.y) - 0.49 || (!round_ && (q.x < -0.51 || q.x > float(count.x) - 0.49));
-        return c.at(n, q, f.x * deg / cell, f.y * deg / cell, off ? 0.0 : 1.0, length(at.positionX));
+        // The part of it that is asked for; an end that is the field's own is no end.
+        const float2 ends = p.numbers.first + cell * float2(count - 1), low = min(p.numbers.first, ends), high = max(p.numbers.first, ends), near = 0.01 * abs(cell);
+        const float2 place = f.at * deg, pixel = max(max(abs(f.x), abs(f.y)) * deg, float2(1e-7));
+        float there = off ? 0.0 : 1.0;
+        if (p.y.x > low.y + near.y) there *= saturate((place.y - p.y.x) / pixel.y + 0.5);
+        if (p.y.y < high.y - near.y) there *= saturate((p.y.y - place.y) / pixel.y + 0.5);
+        if (p.x.x > low.x + near.x || p.x.y < high.x - near.x) {
+            const float half_ = 0.5 * (p.x.y - p.x.x), aside = place.x - 0.5 * (p.x.x + p.x.y);
+            there *= saturate((half_ - abs(aside - 360.0 * round(aside / 360.0))) / pixel.x + 0.5);
+        }
+        return c.at(n, q, f.x * deg / cell, f.y * deg / cell, there, length(at.positionX));
     }
 };

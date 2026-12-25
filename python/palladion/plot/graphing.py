@@ -1050,7 +1050,7 @@ class GraphMethods:
 
     def plot_field(self, field, **colours):
         """The numbers of a `P.Field` in colours where the axes have their places, as far as the axes go: `axes.plot_field(heat, palette="magma")`.
-        It takes what `P.FieldPaint` takes, or one that is made. As a plot it is no part of the axes: add it before them, so
+        It takes what `P.FieldPaint` takes, or one that is made, which it then follows. As a plot it is no part of the axes: add it before them, so
         that they stand on it."""
         from palladion.geometry import Rectangle
         from palladion.shader import FieldPaint
@@ -1061,7 +1061,8 @@ class GraphMethods:
         if any(type(a.scaling) is not LinearBase for a in (self.get_x_axis(), self.get_y_axis())):
             raise ValueError("plot_field: a field's places are even, and an axis here isn't: give the axes even scales, or read the field on their own grid, "
                              "`P.Field(field(*np.meshgrid(xs, ys)), ...)`")
-        (a, b), (c, d) = ((float(v) for v in r) for r in paint.reaches())
+        part = paint.reaches()  # along an axis that the field hasn't, all of these axes
+        (a, b), (c, d) = (tuple(map(float, r[:2])) if own is None else own for own, r in zip(part, (self.x_range, self.y_range)))
         x0, x1, y0, y1 = max(a, self.x_range[0]), min(b, self.x_range[1]), max(c, self.y_range[0]), min(d, self.y_range[1])
         if x0 >= x1 or y0 >= y1:
             raise ValueError(f"plot_field: the field lies from {a:g} to {b:g} along x and from {c:g} to {d:g} along y, and the axes show none of that")
@@ -1071,7 +1072,9 @@ class GraphMethods:
         low, high, right = (np.asarray(p, float) for p in (low, high, right))
         if abs(right[1] - low[1]) > 1e-6 or abs(right[0] - high[0]) > 1e-6 or right[0] <= low[0] or high[1] <= right[1]:
             raise ValueError("plot_field: these axes are turned; make the plot before they are, and turn both as a group")
-        paint.set(x=(x0, x1), y=(y0, y1))
+        crop = {n: ends for n, own, ends in zip("xy", part, ((x0, x1), (y0, y1))) if own is not None and ends != own}
+        if crop:  # the paint that was given may lie on other shapes
+            paint = paint.with_view(paint.file, paint.node.type_of, crop) if paint is field else paint.set(**crop)
         box = Rectangle(width=high[0] - low[0], height=high[1] - low[1], fill_color=paint, fill_opacity=1, stroke_width=0)
         return self._drew(box.move_to((low + high) / 2))
 

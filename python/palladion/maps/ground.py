@@ -61,14 +61,14 @@ class _Numbers:
         axes = said.node_of().axes
         ends = [(min(a.first, a.first + a.step * (a.count - 1)), max(a.first, a.first + a.step * (a.count - 1))) for a in axes]
         if len(axes) != 2:
-            raise ValueError("ground=: a field on the Earth has two axes, y the latitude and x the longitude, in degrees: `P.Field(numbers, y=(90, -90), x=(-180, 180))`")
+            raise ValueError("ground=: a field on the Earth has two axes, y the latitude and x the longitude, in degrees: `P.Field(numbers, y=(90, -90), x=(-180, 180), wrap=\"x\")`")
         if ends[1][0] < -90.01 or ends[1][1] > 90.01 or ends[0][1] - ends[0][0] > 360.01:
             raise ValueError(f"ground=: the field's y, a latitude, goes from {ends[1][0]:g} to {ends[1][1]:g} and its x, a longitude, from {ends[0][0]:g} to {ends[0][1]:g}: degrees "
                              "between -90 and 90, and a whole turn at most. The axes are written in the order the array has them")
         self.said = said
 
     def paint(self, world, still: bool = False) -> ShaderPaint:
-        return self.said.with_view(_FILE, "EarthNumbers", view_of(world, still))
+        return self.said.with_view(_FILE, "EarthNumbers", view_of(world, still))  # its x and y too: the part of the Earth that it lies on
 
 
 class _Relief:
@@ -133,7 +133,7 @@ def ground_of(said):
         return said
     if isinstance(said, np.ndarray) and (said.ndim != 3 or said.dtype != np.uint8):
         raise TypeError("ground=: an array of numbers says where it lies on the Earth and how it is coloured: `P.FieldPaint(P.Field(numbers, y=(90, -90), "
-                        "x=(-180, 180)), palette=\"coolwarm\")`; a picture is height x width x 4 of uint8")
+                        "x=(-180, 180), wrap=\"x\"), palette=\"coolwarm\")`; a picture is height x width x 4 of uint8")
     if isinstance(said, (Field, FieldColumn)):
         said = FieldPaint(said)
     return _Numbers(said) if isinstance(said, FieldPaint) else GroundPicture(said)
