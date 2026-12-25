@@ -1119,6 +1119,8 @@ float covers(float2 d, float radius, float2 a, float2 b) {
     const float2 way = b - a;
     return saturate(radius + 0.5 - length(d - a - way * saturate(dot(d - a, way) / max(dot(way, way), 1e-6))));
 }
+// The area that a small disc (smallOf) covers which goes `way` px.
+float swept(float way, float2 small) { return way * (small.x < 0.5 ? (small.x + 0.5) * (small.x + 0.5) : 2.0 * small.x) + 1.0 / small.y; }
 void along(inout Layer layers[2u * kDeep], uint2 at, Come* come, uint j) {
     Refs* r = refs();
     Lens* p = lens();
@@ -1163,12 +1165,14 @@ void along(inout Layer layers[2u * kDeep], uint2 at, Come* come, uint j) {
             for (uint e = 0; e < 2u; ++e) if (e == 0u ? near : far) {
                 const float c = wholeOf(e == 0u ? discs.x : discs.y);
                 if (abs(c) >= kSoft) continue;
-                const float radius = smallOf(abs(c)).x, w = covers(float2(d), radius, from_, to_) / max(lerp(all.x, all.y, saturate((radius - least) / max(most - least, 1e-3))), 0.25);
+                const float2 small = smallOf(abs(c));
+                float w = covers(float2(d), small.x, from_, to_) / max(lerp(all.x, all.y, saturate((small.x - least) / max(most - least, 1e-3))), 0.25);
+                if (bend) w *= swept(length(way), small) / swept(length(to_ - from_), small);
                 if (w > 0.0) layers[layerOf(c, e)].add(c, e == 0u ? r->near.Load(q) : r->far.Load(q), e, w);
             }
         }
     }
-}  // `light`: with how much of it is in focus; `more`: how much is the soft share of what is nearer than the focus; `all`: with both shares
+}
 void focus<let ways : bool>(uint2 tile, uint thread, uint2 i) {
     Refs* r = refs();
     Lens* p = lens();
@@ -1231,6 +1235,7 @@ void focus<let ways : bool>(uint2 tile, uint thread, uint2 i) {
     Layer layers[2u * kDeep];
     for (uint k = 0; k < 2u * kDeep; ++k) layers[k] = {};
     float4 pane = 0.0;
+    float paneMore = 0.0;  // how much its soft share takes
     [loop] for (int y = -round; y <= round; ++y) [loop] for (int x = -round; x <= round; ++x) {
         const uint k = (i.y + kRound + uint(y)) * kBlock + i.x + kRound + uint(x);
         const float2 weights = unpackHalf2(blockWeights[k]), discs = unpackHalf2(blockDiscs[k]), d = float2(-x, -y);
@@ -1246,7 +1251,7 @@ void focus<let ways : bool>(uint2 tile, uint thread, uint2 i) {
             const float4 light = float4(unpackHalf2(blockPane[k].x), unpackHalf2(blockPane[k].y));
             if (light.a > 0.0) {
                 const float its = asfloat(blockPaneDisc[k]), soft = smoothstep(kSharp, kSoft, abs(its)), w = covers(d, smallOf(abs(its)).x, unpackHalf2(blockPaneWay[k]));
-                pane += light * (w * (1.0 - soft));
+                pane += light * (w * (1.0 - soft)); paneMore += light.a * w * soft;
             }
         }
     }
@@ -1281,7 +1286,7 @@ void focus<let ways : bool>(uint2 tile, uint thread, uint2 i) {
         left -= takes;
     }
     written()->focus.Store(at, light);
-    written()->focusMore.Store(at, float4(more, empty, 1.0 - left, 0.0));
+    written()->focusMore.Store(at, float4(more, empty, 1.0 - left, min(paneMore, 1.0)));
     if (panes) written()->focusPane.Store(at, float4(pane.rgb, min(pane.a, 1.0)));
 }
 [shader("compute")]
@@ -1369,17 +1374,20 @@ void csTogether(uint3 i : SV_DispatchThreadID) {
         }
         float4 sharp = 0.0, its = 0.0;  // csFocus's
         if (focus != 0u) { sharp = r->focus.Load(q); its = r->focusMore.Load(q); }
-        // Before what is in focus stands what is near, but for the soft share of the same things; and behind it, where it ends, what is far.
-        const float before = max(soft.near.a - its.x, 0.0), after = 1.0 - before, past = after * (1.0 - its.z);
-        const float back = soft.far.a > 1e-4 ? past : 0.0;
-        float4 pane = 0.0;     // what is transparent and in focus: it has dimmed what is in focus behind it, and does the same to what is soft
+        float4 pane = 0.0;     // what is transparent and in focus: it has dimmed what is in focus behind it
         if (focus != 0u && (r->panes & 1u) != 0u && r->paneCome[index].n != 0u) pane = r->focusPane.Load(q);
-        o = float4(soft.near.rgb + after * sharp.rgb, after * its.y);
-        if (back > 0.0) o += float4(soft.far.rgb, soft.none) * (back / soft.far.a) * (1.0 - pane.a);
-        const float all = soft.near.a + after * sharp.a + back;
+        else its.w = 0.0;
+        // Before what is in focus stands what is near, but for the soft share of the same things, which is in that too; and behind it, in all that is
+        // left of the pixel, what is far.
+        const float lets = max(1.0 - pane.a - its.w, 0.0), after = 1.0 - max(soft.near.a - its.x * lets - its.w, 0.0);
+        const float takes = after * (sharp.a * lets + pane.a), back = soft.far.a > 1e-4 ? max(1.0 - soft.near.a - takes, 0.0) : 0.0;
+        const float by = after * lets / max(1.0 - pane.a, 1e-3);
+        o = float4(soft.near.rgb + sharp.rgb * by + pane.rgb * after, its.y * after * lets);
+        if (back > 0.0) o += float4(soft.far.rgb, soft.none) * (back / soft.far.a);
+        const float all = soft.near.a + takes + back;
         if (all > 0.02) o /= all;
         else { const float4 light = copied(i.xy); o = float4(light.rgb, 1.0 - light.a); }
-        o.rgb += after * pane.rgb + more;
+        o.rgb += more;
     }
     if (p->trial != 0u) {
         const int3 v = int3(i.xy + p->margin, 0);
