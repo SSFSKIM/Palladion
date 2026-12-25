@@ -394,6 +394,7 @@ struct World {
               unit.graph.slots[s].kind != gpu::SlotKind::Bytes || inst.works[site.index].implementation != "cast")
             continue;
           const auto bytes = raw->readback(s);
+          if (bytes.empty()) continue;  // of a later segment
           if (site.component == 2) {
             ask->hits.resize(ask->rays.size());
             if (!ask->hits.empty()) std::memcpy(ask->hits.data(), bytes.data(), ask->hits.size() * sizeof(Hit));

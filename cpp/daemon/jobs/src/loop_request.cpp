@@ -210,7 +210,7 @@ Drawing& drawing_of(LoopGpu& g, const std::string& overlay, bool two_views, bool
                    render::coverage2d::kGroup + "\" is N5's, which unset is too, and \"" + ipc::kTodaysOverlay + "\" today's");
   source::Parts parts;
   parts.overlay = overlay;
-  parts.rays = g.device->facts().rays.enabled;
+  parts.rays = g.device->facts().rays.enabled, parts.clusters = g.device->facts().rays.clusters.enabled;
   if (loop_parts_edit()) loop_parts_edit()(parts);
   Drawing d;
   d.registry = source::make_registry(g.device->deviceClass(), parts);

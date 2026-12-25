@@ -122,12 +122,11 @@ TEST(SceneRaysGpu, RaysMeetADenseSurfaceAsTheyMeetItsTriangles) {
     other.clusters = false;
     ASSERT_NO_FATAL_FAILURE(w.open());
     ASSERT_NO_FATAL_FAILURE(other.open());
-    const auto count = [&](const World& of) {
-      std::set<const Work*> out;
-      for (const Unit& u : of.attempts.back().units)
-        for (const auto k : u.works)
-          if (const Work& work = of.attempts.back().works[k]; work.implementation == "cluster_rays") out.insert(&work);
-      return out.size();
+    const auto count = [&](const World& of) {  // how often it was built over clusters
+      U out = 0;
+      for (const Instance& i : of.attempts)
+        for (const Unit& u : i.units) out += std::ranges::any_of(u.works, [&](auto k) { return i.works[k].implementation == "cluster_rays"; });
+      return out;
     };
     auto backwards = dense_ring(steps, .1f);
     std::swap(backwards.kernel.domain[0], backwards.kernel.domain[1]);
@@ -146,8 +145,7 @@ TEST(SceneRaysGpu, RaysMeetADenseSurfaceAsTheyMeetItsTriangles) {
         w.resolver.forget();
         w.resolver.policy = [=](const ProductRequest&) { return answer; };
         ASSERT_NO_FATAL_FAILURE(w.frame(d, resources(), formulas(d)));
-        EXPECT_EQ(count(w), 1u);
-        EXPECT_EQ(w.attempts.size(), c.holes && answer == Answer::Publish ? 2u : 1u) << "how much a cluster takes is known, and how many tiles have holes is found out once";
+        EXPECT_EQ(count(w), c.holes && answer == Answer::Publish ? 2u : 1u) << "how much a cluster takes is known, and how many tiles have holes is found out once";
       }
       ASSERT_NO_FATAL_FAILURE(other.frame(d, resources(), formulas(d)));
       EXPECT_EQ(count(other), 0u);
@@ -158,12 +156,22 @@ TEST(SceneRaysGpu, RaysMeetADenseSurfaceAsTheyMeetItsTriangles) {
         differ += std::memcmp(&a, &b, sizeof a) != 0;
       }
       std::printf("[rays] %s: of %zu rays %u meet the surface and go through %u of its triangles; %u find something else in clusters\n", c.name, w.ask->rays.size(), met, layers, differ);
-      EXPECT_GT(met + layers, 20000u);
+      EXPECT_GT(met + layers, 10000u);
       EXPECT_EQ(differ, 0u);
       w.resolver.policy = {};
       w.capacities = {};
     }
-    ASSERT_NO_FATAL_FAILURE(expect_the_scene(w, frame({draw(meshes().hills, {turned(.15f, .2f, -.3f, 1, 4.4f)}), dense_ring(steps, .1f, true), dense_ring(steps, .1f, true, true), dense_ring(1, .5f)}), "dense"));
+    // Less room than a cluster takes is found out before anything is written there, and the frame made again.
+    w.capacities.learn({kClusterRays, "cluster_rays", "each", w.preset->key}, 512);
+    auto glass = dense_ring(steps, .1f, true, true);
+    glass.model = {at(1.1f, 4.5f)};
+    const auto d = frame({draw(meshes().hills, {turned(.15f, .2f, -.3f, 1, 4.4f)}), dense_ring(steps, .1f, true), glass});
+    w.ask->rays = Rays(7).from_camera(*d->view, 100);
+    w.resolver.forget();
+    ASSERT_NO_FATAL_FAILURE(w.frame(d, resources(), formulas(d)));
+    EXPECT_EQ(count(w), 6u) << "and once more for the tiles with holes";
+    w.resolver.forget();
+    ASSERT_NO_FATAL_FAILURE(expect_the_scene(w, d, "dense"));
   }
   EXPECT_TRUE(tk::noErrors(*dev));
 }

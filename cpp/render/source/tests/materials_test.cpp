@@ -174,7 +174,7 @@ class Materials : public ::testing::Test {
     ASSERT_TRUE(scene);
     const auto workers = std::make_shared<SceneWorkers>(scene);
     Parts parts;
-    parts.rays = device->facts().rays.enabled;
+    parts.rays = device->facts().rays.enabled, parts.clusters = device->facts().rays.clusters.enabled;
     auto registry = make_registry(device->deviceClass(), parts);
     if (workers->brought.shaders) registry = add_shaders(*registry, workers->brought.shaders);
     const auto preset = make_preset("preview", *registry, *device, [&](schema::PresetT& p) {

@@ -6,7 +6,7 @@
 //       no key view was lit, each node's milliseconds, the middle of theirs, and each pass's; and
 //       the middle of what the key views cost, where one was; the mean of all frames, and the slowest; and how many of each kind of
 //       structure and of key views were built in one; and each node by itself, where a frame has several of a kind; and what
-//       asked for a frame again, with how much; and what each node of the last frame reported. UNLIT=1: without shadows, as if the device had no rays.
+//       asked for a frame again, with how much; and what the frames before made that these only read; and what each node of the last frame reported. UNLIT=1: without shadows, as if the device had no rays.
 #include <chrono>
 #include <iostream>
 #include <map>
@@ -79,6 +79,7 @@ TEST(Package, Times) {
   std::map<std::string, U> why;
   std::map<std::string, std::vector<U>> said;
   std::size_t known = 0;
+  std::map<std::string, std::vector<double>> first;  // by node, of the frames before those that count
   std::map<std::string, U> built;  // what is kept from frame to frame, made in all of them
   for (U k = 0; k < frames.size(); ++k) {
     if (timing && k == first_timed + range) break;
@@ -109,10 +110,15 @@ TEST(Package, Times) {
       for (const Unit& u : made.instance->units)
         for (const U w : u.works)
           if (const auto& of = made.instance->works[w].nodes; counts && !of.empty())
-            if (const std::string& kind = of[0]->kind->id; kind == rays::kMeshRays || kind == rays::kSurfaceRays || kind == rays::kSceneRays || kind == kKeyLight) ++built[kind];
+            if (const std::string& kind = of[0]->kind->id; kind == rays::kMeshRays || kind == rays::kSurfaceRays || kind == rays::kClusterRays || kind == rays::kSceneRays || kind == kKeyLight) ++built[kind];
       ASSERT_NO_FATAL_FAILURE(run(*dev, *made.instance, ctx, capacities, bytes, again, &times, counts ? &why : nullptr, &said));
       if (again) continue;
-      if (!counts) break;  // the first builds what the others find
+      if (!counts) {  // the first builds what the others find
+        std::map<std::string, double> of;
+        for (const auto& [name, ns] : times) of[name.substr(0, name.find('#'))] += double(ns) / 1e6;
+        for (const auto& [name, ms] : of) first[name].push_back(ms);
+        break;
+      }
       std::map<std::string, double> of, one, own;
       double sum = 0;
       for (const auto& [name, ns] : times) {
@@ -144,7 +150,8 @@ TEST(Package, Times) {
   const auto slowest = std::ranges::max_element(every);
   std::printf(",\"slowest\":[%lld,%.3f]", static_cast<long long>(frames[1 + (slowest - every.begin())]), *slowest);
   for (const auto& [kind, n] : built) std::printf(",\"%s a frame\":%.3f", kind.c_str(), double(n) / double(frames.size() - 1));
-  say("nodes", nodes), say("with_a_key_view", keys), say("passes", passes), say("each", each);
+  std::erase_if(first, [&](const auto& of) { return nodes.contains(of.first) || keys.contains(of.first); });
+  say("once", first), say("nodes", nodes), say("with_a_key_view", keys), say("passes", passes), say("each", each);
   std::printf(",\"again\":{");
   for (bool first = true; const auto& [name, n] : why) std::printf("%s\"%s\":%u", std::exchange(first, false) ? "" : ",", name.c_str(), n);
   std::printf("},\"said\":{");

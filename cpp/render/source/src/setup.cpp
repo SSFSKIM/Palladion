@@ -82,7 +82,7 @@ std::shared_ptr<const graph::RegistrySnapshot> make_registry(gpu::DeviceClass cl
   if (parts.lit && cls == gpu::DeviceClass::VulkanCore) {
     view3d::register_surfaces_kind(r), view3d::register_surfaces(r);
     view3d::register_lit_kind(r), view3d::register_lit(r);
-    if (parts.rays) rays::register_rays(r), shadows::register_shadows(r), view3d::register_key_surfaces(r), sky::register_sky(r);
+    if (parts.rays) rays::register_rays(r, parts.clusters), shadows::register_shadows(r), view3d::register_key_surfaces(r), sky::register_sky(r);
   }
   if (parts.folds) {
     parts.folds(r);
@@ -200,7 +200,7 @@ loop::EngineJob make_job(gpu::Device& device, const ir::Hash& build, std::string
                          const std::function<void(schema::PresetT&)>& change, const Parts& parts) {
   loop::EngineJob job;
   Parts with = parts;
-  with.rays = device.facts().rays.enabled;
+  with.rays = device.facts().rays.enabled, with.clusters = device.facts().rays.clusters.enabled;
   job.registry = make_registry(device.deviceClass(), with);
   if (parts.shaders) job.registry = add_shaders(*job.registry, parts.shaders);
   job.preset = make_preset(preset, *job.registry, device, change);

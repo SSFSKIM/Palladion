@@ -100,8 +100,8 @@ struct TilesPush {
 };
 [[vk::push_constant]] ConstantBuffer<TilesPush> gTiles;
 
-// `told`: how many clusters are to be filled; for each step how its structure is put together, and where it goes; where each
-// cluster goes; and how each is filled.
+// `told`: how many clusters are to be filled; for each step how its structure is put together, and where it goes; the clusters
+// that are in it, of each step; where each cluster goes; and how each is filled. All up to the clusters is zero at first.
 static const uint kLists = 16;
 
 // `state`: what there was room for and what was needed (clusters.cpp, State).
@@ -118,12 +118,11 @@ void csTiles(uint3 id: SV_DispatchThreadID) {
     // Clusters that would take more than their room are not made at all: the frame is made again, and until it knows, this
     // step's structure is over one cluster of nothing.
     const bool fits = most <= gTiles.each && mostHoled <= gTiles.holed;
-    const uint64_t places = gTiles.told + kLists + 24 * steps, records = places + 8 * uint64_t(count) * steps;
+    const uint64_t row = 8 * uint64_t(count), among = gTiles.told + kLists + 24 * steps, places = among + row * steps, records = places + row * steps;
+    ClusterListRecord* list = (ClusterListRecord*)(gTiles.told + kLists) + gTiles.step;
     const uint first = fits ? count * gTiles.step : gTiles.step;
     if (k == 0) {
-        ClusterListRecord all;
-        all.count = fits ? count : 1, all.stride = 8, all.clusters = places + 8 * uint64_t(first);
-        ((ClusterListRecord*)(gTiles.told + kLists))[gTiles.step] = all;
+        list->stride = 8, list->clusters = among + row * gTiles.step;
         ((uint64_t*)(gTiles.told + kLists + 16 * steps))[gTiles.step] = own;
         if (gTiles.step == 0) {
             *(uint*)gTiles.told = fits ? count * steps : steps;
@@ -169,6 +168,13 @@ void csTiles(uint3 id: SV_DispatchThreadID) {
         }
     }
     r.from = gTiles.named[0] + uint64_t(from) * gTiles.eachTemplate;
+    // Of a tile without a single point nothing is there to be met. Left in, all such lie in one place, and a structure over
+    // thousands of clusters in one place is hundreds of times dearer to ask. The first is, so that no structure is over none.
+    if (kept != ~0u || k == 0) {
+        uint n;
+        InterlockedAdd(list->count, 1, n);
+        ((uint64_t*)(among + row * gTiles.step))[n] = place;
+    }
     ((uint64_t*)places)[first + k] = place;
     ((ClusterFillRecord*)records)[first + k] = r;
 }

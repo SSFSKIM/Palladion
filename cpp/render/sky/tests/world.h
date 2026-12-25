@@ -167,7 +167,7 @@ struct World {
     register_graph_tuning(r);
     view3d::register_surfaces_kind(r), view3d::register_surfaces(r);
     view3d::register_lit_kind(r);
-    rays::register_rays(r);
+    rays::register_rays(r, d.facts().rays.clusters.enabled);
     view3d::register_key_surfaces(r);
     register_sky(r);
     register_reader(r);

@@ -143,7 +143,7 @@ namespace tiles {
 
 // What a first frame has room for, of what only the card knows. How much a filled cluster takes is the driver's, which gives
 // beforehand a bound of nearly twice that; and how many tiles have holes is the formula's. A frame that needs more is drawn again.
-constexpr A kEach = 1920, kHoled = 4096, kHoles = 256;
+constexpr A kEach = 1920, kHoled = 3072, kHoles = 256;
 enum Capacity : U { Holes, Each, Holed };
 
 struct Way {
@@ -158,7 +158,8 @@ struct Way {
   // Of what tells the builds what to make (clusters.slang).
   A lists() const { return kLists; }
   A structures() const { return kLists + 16 * steps.size(); }
-  A places() const { return structures() + 8 * steps.size(); }
+  A head() const { return structures() + 8 * steps.size(); }
+  A places() const { return head() + 8 * steps.size() * tiles; }
   A records() const { return places() + 8 * steps.size() * tiles; }
   A told() const { return records() + 32 * steps.size() * tiles; }
 };
@@ -189,7 +190,7 @@ Way way(const gpu::Device* device, const void* frame, const Node& n, std::span<c
 }
 
 enum Slot : U { Named, Told, Corners, Counted, Scratch, Report };
-enum Pass : U { Clear, Name, Tell, Fill, Over, Say };
+enum Pass : U { Clear, ClearTold, Name, Tell, Fill, Over, Say };
 
 Fragment plan() {
   Fragment f;
@@ -199,9 +200,10 @@ Fragment plan() {
   const auto points = SlotRef::input(0), of = SlotRef::input(1, 0, 0), sizes = SlotRef::input(1, 0, 1), out = SlotRef::output();
   constexpr U copy = gpu::kStageCopy;
   f.passes = {pass("cluster_rays.clear", gpu::PassKind::Fill, {use(own(Counted), Write, copy)}),
+              pass("cluster_rays.clear", gpu::PassKind::Fill, {use(own(Told), Write, copy)}),
               pass("cluster_rays.name", kBuild, {use(own(Named), Read), use(of, Read), use(out, Write)}),
               pass("cluster_rays.tell", gpu::PassKind::Compute,
-                   {use(points, Read, kKernel), use(own(Named), Read, kKernel), use(sizes, Read, kKernel), use(own(Told), Write, kKernel), use(own(Corners), Write, kKernel),
+                   {use(points, Read, kKernel), use(own(Named), Read, kKernel), use(sizes, Read, kKernel), use(own(Told), ReadWrite, kKernel), use(own(Corners), Write, kKernel),
                     use(own(Counted), ReadWrite, kKernel)}),
               pass("cluster_rays.fill", kBuild,
                    {use(own(Told), Read, kTold), use(out, ReadWrite), use(own(Scratch), Write), use(of, Read), use(points, Read), use(own(Corners), Read)}),
@@ -231,6 +233,7 @@ std::vector<std::vector<std::uint64_t>> outputs(const SizeContext& c) {
 void record(RecordContext& c) {
   if (c.template_index == Clear) return void(c.list.fill(c.pass, 0, sizeof(State), 0));
   if (c.template_index == Say) return void(c.list.copy(c.pass, 0, 0, sizeof(State)));
+  if (c.template_index == ClearTold) return void(c.list.fill(c.pass, 0, kLists + 24 * moment_steps(c.nodes[0]->params[1].u, c.nodes[0]->params[2].u).size(), 0));
   const std::array<std::optional<std::uint64_t>, 3> laid{c.sizes.counts[Holes].total, c.sizes.counts[Each].total, c.sizes.counts[Holed].total};
   const Way w = way(&c.device, c.frame, *c.nodes[0], laid);
   gpu::PassEncoder* e = c.open();

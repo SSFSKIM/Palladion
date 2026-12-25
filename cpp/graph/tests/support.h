@@ -106,6 +106,7 @@ class CountingDevice : public gpu::Device {
     return d_->product(b, std::move(c), std::move(l), retryOf);
   }
   gpu::StructureSizes structureSizes(const gpu::StructureDesc& d) const override { return d_->structureSizes(d); }
+  gpu::ClusterSizes clusterSizes(const gpu::ClusterDesc& d) const override { return d_->clusterSizes(d); }
   std::shared_ptr<gpu::Pipeline> computePipeline(const gpu::ComputePipelineDesc& d) override {
     ++created;
     return d_->computePipeline(d);

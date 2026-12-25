@@ -36,6 +36,7 @@ struct Parts {
   // Whether the device has rays (gpu::RayFacts::enabled), for the nodes of the lamps' shadows. Without, such a source
   // refuses a frame with one, by name.
   bool rays = false;
+  bool clusters = false;  // and structures over clusters (gpu::ClusterFacts::enabled), for dense surfaces that change
   // And those that one with TodayRoots::cards asks for (Vulkan alone, with "coverage2d" and its layers).
   bool cards = false;
   // In place of the folds, and of the output kinds with their fused forms.

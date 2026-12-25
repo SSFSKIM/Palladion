@@ -221,7 +221,7 @@ struct World {
     view3d::register_surfaces_kind(r);
     view3d::register_surfaces(r);
     view3d::register_lit_kind(r);
-    rays::register_rays(r);
+    rays::register_rays(r, d.facts().rays.clusters.enabled);
     register_shadows(r);
     ASSERT_NO_FATAL_FAILURE(register_check(r, ask));
     std::string why;
