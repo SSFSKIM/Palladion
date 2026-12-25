@@ -52,7 +52,7 @@ struct SentLightOptions {
   unsigned threads = 0;
   std::uint32_t most_places = 64;
   std::uint32_t most_moments = 24;
-  std::uint32_t still = 8192, moving = 2048, rays = 16;  // the points of a scene that keeps still, those of each moment of another, and the rays of a point
+  std::uint32_t still = 16384, moving = 2048, rays = 16;  // the points of a scene that keeps still, those of each moment of another, and the rays of a point
   std::uint32_t check = 0;                               // rays of each of a few thousand other points, by which `times->against` is found
   /// Seconds that each part took, for who times a build.
   struct Times {
