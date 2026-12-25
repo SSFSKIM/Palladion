@@ -72,11 +72,13 @@ float4 fsMain(VOut i) : SV_Target0 { return gDraw.color; }
 """
 
 
-def gpu_compile(tmp_path: Path, text: str, name: str = "mod", ns: str = "palladion::gpu::test", no_contract=False):
+def gpu_compile(tmp_path: Path, text: str, name: str = "mod", ns: str = "palladion::gpu::test", no_contract=False,
+                as_written=False):
     src = tmp_path / f"{name}.slang"
     src.write_text(text)
     out = tmp_path / "out"
-    shaderc.compile_gpu_module(src, out, ns, [], SLANGC, SPIRV_VAL, str(tmp_path / f"{name}.d"), no_contract)
+    shaderc.compile_gpu_module(src, out, ns, [], SLANGC, SPIRV_VAL, str(tmp_path / f"{name}.d"), no_contract,
+                               as_written)
     return out, (out / f"{name}.gen.cpp").read_text()
 
 
@@ -181,6 +183,25 @@ def test_no_contract_decorates_every_float_arithmetic_result_and_pins_metal(tmp_
     out2, cpp2 = gpu_compile(tmp_path / "plain", KERNELS)
     assert "NoContraction" not in dis(out2 / "mod.spv")
     assert "fp contract" not in (out2 / "mod.metal").read_text() and "m->noContract = false;" in cpp2
+
+
+def test_as_written_keeps_every_operation_of_the_source(tmp_path):
+    # What rounding leaves of 1 - x: an optimizer that merges constants makes it 0, before the marks are set.
+    src = """
+struct P { float* a; };
+[[vk::push_constant]] ConstantBuffer<P> g;
+[shader("compute")] [numthreads(1, 1, 1)]
+void cs(uint3 t : SV_DispatchThreadID) { const float x = g.a[1], w = 1.0f - x; g.a[0] = (1.0f - w) - x; }
+"""
+    arithmetic = r"%(\w+) = OpF(?:Add|Sub|Mul|Negate) "
+    (tmp_path / "marked").mkdir()
+    marked, _ = gpu_compile(tmp_path / "marked", src, no_contract=True)
+    assert len(re.findall(arithmetic, dis(marked / "mod.spv"))) < 3
+    out, cpp = gpu_compile(tmp_path, src, as_written=True)
+    text = dis(out / "mod.spv")
+    made = re.findall(arithmetic, text)
+    assert len(made) == 3 and set(made) == set(re.findall(r"OpDecorate %(\w+) NoContraction", text))
+    assert "m->noContract = true;" in cpp and "#pragma METAL fp contract(off)" in cpp
 
 
 def test_no_contract_covers_remainder_and_modulo(tmp_path):

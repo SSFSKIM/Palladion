@@ -53,7 +53,7 @@ endfunction()
 
 # The GPU layer's modules (cpp/gpu, C12 N2; pld_shaderc.py's gpu mode, described at compile_gpu_module):
 #
-#   pld_gpu_shader_library(<target> NAMESPACE <c++ namespace> SOURCES <module.slang>... [NO_CONTRACT])
+#   pld_gpu_shader_library(<target> NAMESPACE <c++ namespace> SOURCES <module.slang>... [NO_CONTRACT | AS_WRITTEN])
 #
 # <target> is a static library linking pld_gpu (not pld_rhi), whose header <target>.h (include as
 # "palladion/shaders/<target>.h") declares `std::shared_ptr<const palladion::gpu::ShaderModule> <namespace>::<module>()`
@@ -61,18 +61,23 @@ endfunction()
 # contraction off in both and sets the modules' noContract mark. Every module whose numbers reach a picture has it: NVIDIA's
 # driver compiles a pipeline that runs often again in the background, and the second version of a kernel without it fuses
 # other products with their sums, so the same frame came out with other bytes some seconds after a process began
-# (EveryKernelOfAFrameRoundsEachOperationByItself holds the registry to it). `//! mutation-safe` in a module sets its mutationSafe
-# mark. shaders/gpu is on the include path (`import palladion.gpu.table;`), then each directory INCLUDES names.
+# (EveryKernelOfAFrameRoundsEachOperationByItself holds the registry to it). AS_WRITTEN is NO_CONTRACT with Slang's
+# optimizer kept from merging constants as well (pld_shaderc.py says when that matters). `//! mutation-safe` in a module
+# sets its mutationSafe mark. shaders/gpu is on the include path (`import palladion.gpu.table;`), then each directory
+# INCLUDES names.
 set(PLD_SHADERS_GPU "${CMAKE_SOURCE_DIR}/shaders/gpu" CACHE INTERNAL "")
 
 function(pld_gpu_shader_library target)
-  cmake_parse_arguments(A "NO_CONTRACT" "NAMESPACE" "SOURCES;INCLUDES" ${ARGN})
+  cmake_parse_arguments(A "NO_CONTRACT;AS_WRITTEN" "NAMESPACE" "SOURCES;INCLUDES" ${ARGN})
   set(out "${CMAKE_CURRENT_BINARY_DIR}/${target}")
   set(gen_sources "")
   set(names "")
   set(flags "")
   if(A_NO_CONTRACT)
     list(APPEND flags --no-contract)
+  endif()
+  if(A_AS_WRITTEN)
+    list(APPEND flags --as-written)
   endif()
   # INCLUDES: more directories an `import` resolves against, after shaders/gpu (a consumer's own modules, so
   # `import palladion.graph.forms;` finds <dir>/palladion/graph/forms.slang wherever the importing file is).

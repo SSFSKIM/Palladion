@@ -4,7 +4,7 @@
   pld_shaderc.py compile --src <module.slang> --out-dir <dir> --namespace <ns> [-I <dir>]...
                  [--slangc PATH] [--spirv-val PATH] [--spirv-cross PATH] [--depfile PATH]
   pld_shaderc.py header --out <file.h> --namespace <ns> <module name>...
-  pld_shaderc.py gpu --src <module.slang> --out-dir <dir> --namespace <ns> [-I <dir>]... [--no-contract] ...
+  pld_shaderc.py gpu --src <module.slang> --out-dir <dir> --namespace <ns> [-I <dir>]... [--no-contract | --as-written] ...
   pld_shaderc.py gpu-header --out <file.h> --namespace <ns> <module name>...
 
 The gpu mode (pld_gpu_shader_library, the GPU layer's modules: cpp/gpu, C12 N2) is described at `compile_gpu_module`;
@@ -884,6 +884,10 @@ def compile_module(src: Path, out_dir: Path, namespace: str, includes: list[str]
 # NO_CONTRACT and one in an unmarked one, and on Metal one in both. In the Metal text, the first line is
 # `#pragma METAL fp contract(off)` (MSL 4.1 section 1.6.3: MTLMathModeSafe still fuses a*b+c within a statement, and
 # Slang drops `precise` on Metal). The module value's `noContract` is set when, and only when, the library was built so.
+# The marks are set on what Slang's optimizer left, and it merges constants before that: 1 - (1 - x) is x by then, and
+# c - (x + d) is (c - d) - x. That rounds otherwise than the source says, though alike on every device.
+# AS_WRITTEN (--as-written): NO_CONTRACT, and the SPIR-V's optimizer keeps to every operation of the source too (Slang's
+# precise mode), for a kernel whose numbers have to be those of a C++ text of the same operations.
 
 MUTATION_SAFE_RE = re.compile(r"^//! mutation-safe\s*$", re.M)
 METAL_FILE_RE = re.compile(r"^//! metal (\S+)\s*$", re.M)
@@ -1298,7 +1302,7 @@ def emit_gpu_header(namespace: str, names: list[str], layouts: dict[str, dict] |
 
 
 def compile_gpu_module(src: Path, out_dir: Path, namespace: str, includes: list[str], slangc: str, spirv_val: str,
-                       depfile: str | None, no_contract: bool) -> None:
+                       depfile: str | None, no_contract: bool, as_written: bool = False) -> None:
     """The gpu mode: one module of the GPU layer to <out-dir>/<name>.gen.cpp (see the section's head)."""
     name = src.stem
     if not re.match(r"^[a-z_][a-z0-9_]*$", name):
@@ -1318,7 +1322,9 @@ def compile_gpu_module(src: Path, out_dir: Path, namespace: str, includes: list[
     if binding_patches:
         raise ShaderError(f"{name}: patch names {sorted(binding_patches)[0]}, a binding; a module of the GPU layer has "
                           f"none (only patches that name an entry point apply)")
-    run(common + ["-target", "spirv", "-o", str(spv), "-reflection-json", str(refl), "-depfile", str(dep)], base)
+    no_contract = no_contract or as_written
+    precise = ["-fp-mode", "precise"] if as_written else []
+    run(common + precise + ["-target", "spirv", "-o", str(spv), "-reflection-json", str(refl), "-depfile", str(dep)], base)
     if "metal" in targets:
         # With no capability named, Slang 2026.23.1 takes RayDesc for a type Metal has, and defines none.
         named = ["-capability", "metal"] if asks_rays(spirv_words(spv.read_bytes())) else []
@@ -1446,6 +1452,7 @@ def main(argv: list[str]) -> int:
     g.add_argument("--spirv-val", default=os.environ.get("SPIRV_VAL", "spirv-val"))
     g.add_argument("--depfile")
     g.add_argument("--no-contract", action="store_true")
+    g.add_argument("--as-written", action="store_true")
     gh = sub.add_parser("gpu-header")
     gh.add_argument("--out", required=True, type=Path)
     gh.add_argument("--namespace", required=True)
@@ -1454,9 +1461,9 @@ def main(argv: list[str]) -> int:
     a = ap.parse_args(argv)
     try:
         if a.cmd == "gpu":
-            stored(a, [a.slangc, a.spirv_val], ["gpu", a.namespace, a.no_contract],
+            stored(a, [a.slangc, a.spirv_val], ["gpu", a.namespace, a.no_contract, a.as_written],
                    lambda: compile_gpu_module(a.src, a.out_dir, a.namespace, a.includes, a.slangc, a.spirv_val,
-                                              a.depfile, a.no_contract))
+                                              a.depfile, a.no_contract, a.as_written))
         elif a.cmd == "gpu-header":
             layouts = {n: json.loads((a.layouts / f"{n}.push.json").read_text()) for n in a.names} if a.layouts else None
             text = emit_gpu_header(a.namespace, a.names, layouts)
