@@ -58,9 +58,10 @@
 # 62: what a film claims, and on what grounds: Composition.claims (Claim, ClaimSource, ClaimSubject, Grounds).
 # 63: a picture as the sky: Light.picture, unseen and caps, and pictures of linear light in 16-bit floats (ImageData.halves).
 # 64: the finish: FrameFinish with its ten properties (Bloom to Exposure), Composition.finish and a snapshot's finish.
-# 65 (the number is given at the merge): 3D light. A lamp at a place: LightKind.Ball with LampRadius, ConeAngle and ConeSoftness, and
+# 65: footage: Footage, ImagePaint.footage, a shader's texture that is one, SampleTime of it.
+# 66 (the number is given at the merge): 3D light. A lamp at a place: LightKind.Ball with LampRadius, ConeAngle and ConeSoftness, and
 #     Light.stands_in. What a lamp is for: Things, Light.lights and Light.casts. LightSpecular and LightDiffuse. A surface's Specular,
 #     Coat, CoatRoughness, Anisotropy, AnisotropyTurn, Sheen and SheenRoughness with their images, and Surface.strand and scale_tilt.
 #     What surfaces send on of the light: SentLight, Baked.sent_light and Surface.lights_others. In a snapshot the same.
-version = 65
+version = 66
 fingerprint = "0"

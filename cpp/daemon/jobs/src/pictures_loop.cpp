@@ -12,6 +12,7 @@
 #include "mixed.h"
 #include "palladion/daemon/ipc/frame_path.h"
 #include "palladion/ir/keys.h"
+#include "palladion/media/footage.h"
 #include "palladion/media/loop_sinks.h"
 #include "palladion/render/source/film.h"
 #include "picture_path.h"
@@ -26,7 +27,8 @@ using namespace std::chrono_literals;
 class LoopPictures final : public PicturePath {
  public:
   explicit LoopPictures(const PictureAsk& a)
-      : mixed_(a.mixed), entity_(a.entity), opening_(a.opening), measured_(a.measured), by_(a.q, a.job, a.settings, a.opening ? LoopRequest::For::Openings : LoopRequest::For::Pictures, a.laps) {
+      : mixed_(a.mixed), blobs_(a.q.roots.blobs), entity_(a.entity), opening_(a.opening), measured_(a.measured),
+        by_(a.q, a.job, a.settings, a.opening ? LoopRequest::For::Openings : LoopRequest::For::Pictures, a.laps) {
     if (entity_ && !mixed_.empty()) throw JobError(std::string(a.job) + ": a picture made of two has no entity ids");
     if (a.mixed.empty()) packages_.push_back({&a.package, {}, nullptr});
     for (const auto& p : a.packages) packages_.push_back({p.get(), {}, nullptr});
@@ -103,7 +105,11 @@ class LoopPictures final : public PicturePath {
   // Opened at the first call.
   const std::shared_ptr<source::SceneWorkers>& scene(std::uint32_t package = 0) {
     auto& [of, name, scene] = packages_[package];
-    if (!scene) scene = std::make_shared<source::SceneWorkers>(opened_scene(*of), source::Brought{}, name);
+    if (!scene) {
+      auto open = opened_scene(*of);
+      auto footage = media::openFootage(*open->container().package(), blobs_);
+      scene = std::make_shared<source::SceneWorkers>(std::move(open), source::Brought{}, name, source::SceneWorkers::Ahead{}, std::move(footage));
+    }
     return scene;
   }
 
@@ -295,6 +301,7 @@ class LoopPictures final : public PicturePath {
   };
   std::vector<Of> packages_;
   const std::span<const W::MixedFrame> mixed_;  // PictureAsk's
+  const std::filesystem::path blobs_;
   const bool entity_, opening_;
   const bool measured_;
   LoopRequest by_;

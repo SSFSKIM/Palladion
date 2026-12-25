@@ -234,7 +234,8 @@ def _no_reads_of(scene, root: Node, g: Node) -> None:
     the scene's nodes or the group hold. The SDK frames reads of camera content at the group
     itself (`_choose_frames`), after this."""
     reads = [("property", PropertyId.Scale, 0)]
-    if "_glass" in scene.__dict__:  # what a layer in the world is seen at (`mobject/world.py`)
+    # What a layer in the world is seen at (`mobject/world.py`), and a video that fills the frame (`mobject/picture.py`).
+    if "_glass" in scene.__dict__ or "filled" in vars(g):
         reads += [("property", PropertyId.Translation, 0), ("property", PropertyId.Translation, 1)]
 
     def named(o) -> bool:
@@ -347,10 +348,11 @@ def _holds(root: Node, fixed: list[Node]) -> None:
 
 
 def _elide(root: Node, g: Node) -> None:
-    """A still camera's group is not put in, so its one read, the zoom, is its value."""
+    """A still camera's group is not put in, so what is read of it, its zoom or its place, is its value."""
     def leaf(e):
         if e.op == ExprOp.Read and e.owner.node is g:
-            return X.const(float(g.base("scale")[0]))
+            o = e.owner
+            return X.const(float(g.base("translation" if o.property == PropertyId.Translation else "scale")[o.component]))
         return None
 
     replace_reads(root, leaf)

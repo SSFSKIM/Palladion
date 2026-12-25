@@ -21,6 +21,7 @@ std::string_view text(const flatbuffers::String* s) { return s ? s->string_view(
 
 std::optional<ShaderPlan> shader_plan(const EvalImpl& e, ir::Diagnostics& diagnostics) {
   ShaderPlan out;
+  out.nodes = e.nodes;
   const S::Composition& comp = *e.pkg->composition();
   const std::vector<std::uint32_t> nodes = eval::shaders_in_use(comp);
   const S::ShaderBuild* build = e.pkg->baked() ? e.pkg->baked()->shader_build() : nullptr;
@@ -77,8 +78,10 @@ std::optional<ShaderPlan> shader_plan(const EvalImpl& e, ir::Diagnostics& diagno
             c.textures.resize(c.textures.size() + kFieldTextures);
             p.made.resize(c.textures.size(), -1);
           } else if (text(t->field()) == name) {
+            const bool footage = !t->image() && e.nodes[t->node()].footage;
+            if (footage) p.footage.push_back({std::uint32_t(c.textures.size()), t->node()});
             c.textures.push_back({t->image() ? hash_of(t->image()) : Hash{}, nullptr});
-            p.made.push_back(t->image() ? -1 : std::int32_t(place(t->node())));
+            p.made.push_back(t->image() || footage ? -1 : std::int32_t(place(t->node())));
           }
       } else {
         const std::size_t first = p.values.size();
@@ -138,6 +141,10 @@ struct Calls {
     for (std::size_t t = 0; t < p.made.size(); ++t)
       if (p.made[t] >= 0) c->textures[t].made = (*this)(std::uint32_t(p.made[t])), finite = finite && c->textures[t].made->finite;
     for (const ShaderPrep::Grid& g : p.grids) finite = grid(*c, g) && finite;
+    for (const auto& [t, node] : p.footage) {
+      const ir::FootageClip& clip = plan.nodes[node].footage->clip;
+      c->textures[t].image = clip.picture(clip.frame_at(value(node, S::PropertyId::SampleTime, 0)));
+    }
     if (c->point == S::ShaderPoint::FrameFilter) {
       c->reach = float(value(p.node, S::PropertyId::ShaderReach, 0));
       finite = finite && std::isfinite(c->reach);

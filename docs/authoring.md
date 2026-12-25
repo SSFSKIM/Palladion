@@ -577,6 +577,23 @@ P.run(scene)
 - PNG, JPEG, WebP and GIF, or an array of numbers from 0 to 255, height by width, grey or with 3 or 4 colours. Transparent stays transparent. `height=` or `width=` sizes it; `pixelated=True` keeps its pixels square. A picture has its own colours: no `set_color` changes them. It turns into another with `P.FadeTransform`.
 - Give a picture you push in on more pixels than the frame has: at twice the size it needs twice as many.
 
+### A generated shot
+
+```python
+import palladion as P
+
+scene = P.Scene()
+title = P.Text("Why lakes freeze from the top").to_edge(P.DOWN)
+lake = scene.video("lake/dawn", "a still lake at dawn, the camera drifting forward", duration_s=6)
+scene.play(lake, P.Succession(P.Wait(1), P.FadeIn(title), P.Wait(3)))
+scene.play(P.FadeOut(title))
+P.run(scene)
+```
+
+- The clip fills the frame while it plays, wherever the camera is, over what is on screen then. What comes on after it lies over it, so it takes titles, arrows and formulas. Its sound plays with it.
+- **Until it is bought** a striped plate stands in for it, for as long, so nothing moves when the clip comes. `palladion-materializer run scene.py` buys a draft; `first=True` and `last=True` give the model the scene's frames before and after it, which join it to them without a jump.
+- Of a clip with another shape than the frame's the edges are cut away.
+
 ### A drawn picture as shapes
 
 ```python
@@ -891,6 +908,7 @@ scene.play(marble.animate.set(grain=.3))
 | bring in drawn artwork and move its parts | `fox = P.SVGMobject("fox.svg", height=3)`, `fox["arm"]`: [above](#artwork-from-an-svg-file) |
 | take a drawn or painted picture apart and move its parts | `fox = P.trace("fox.png", height=4)`, `fox.select(inside=shape)`: [above](#a-drawn-picture-as-shapes) |
 | show a photograph or a painted picture | `P.ImageMobject("lake.jpg", width=16)`: [above](#a-picture-from-a-file) |
+| fill the frame with a generated clip | `scene.play(scene.video("dawn", "a lake at dawn", duration_s=6))`: [above](#a-generated-shot) |
 | join, cut, grow or round shapes | `P.Union(a, b)`, `P.Difference(a, b)`, `P.Outset(a, .1)`, `a.round_corners(.2)`: [above](#shapes-from-shapes) |
 | let bright light bloom, add grain, grade the colours, fade all to black | `scene.camera.set(bloom=1, grain=1, contrast=1.1)`, `scene.camera.animate.set(exposure=-12)`: [above](#glow-colour-and-grain-of-the-whole-picture) |
 | brighten or darken a lit scene to the right amount | `python3 scene.py --at 4 --measure-exposure=clock` prints the `scene.camera.exposure` for it: [above](#glow-colour-and-grain-of-the-whole-picture) |

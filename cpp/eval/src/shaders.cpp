@@ -152,8 +152,9 @@ class Check {
           field(i, what + "a column of " + name_of(comp_, t->node()) + ", which is no SampledField");
           continue;
         }
+        if (t->node() < nodes_.size() && nodes_.Get(t->node())->kind_as_Footage()) continue;
         const S::Shader* from = t->node() < nodes_.size() ? nodes_.Get(t->node())->kind_as_Shader() : nullptr;
-        if (!from || from->point() != P::DataTexel) field(i, what + name_of(comp_, t->node()) + ", which makes no texture; only a DataTexel Shader does");
+        if (!from || from->point() != P::DataTexel) field(i, what + name_of(comp_, t->node()) + ", which makes no texture; only a DataTexel Shader and a Footage do");
       }
     if (s.samplers())
       for (const S::ShaderSampler* t : *s.samplers()) once(text(t->field()));
@@ -358,7 +359,8 @@ std::vector<std::uint32_t> fields_of(const S::Composition& comp, std::uint32_t n
   for (const std::uint32_t i : shaders_of(comp, node))
     if (const auto* textures = comp.nodes()->Get(i)->kind_as_Shader()->textures())
       for (const S::ShaderTexture* t : *textures)
-        if (t->node() < comp.nodes()->size() && comp.nodes()->Get(t->node())->kind_as_SampledField()) out.insert(t->node());
+        if (t->node() < comp.nodes()->size())
+          if (const S::Node& n = *comp.nodes()->Get(t->node()); n.kind_as_SampledField() || n.kind_as_Footage()) out.insert(t->node());
   return {out.begin(), out.end()};
 }
 

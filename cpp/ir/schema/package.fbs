@@ -127,7 +127,9 @@ enum PropertyId : ushort {
   LensShift = 58,     // 2: of a Camera, by how much its lens moves the picture, in units of the frame. Base 0
   EdgeSoftness = 59,  // 1: of an Edge, how wide it is, in its user's units; of an EdgePlace, a share of that. Below 0 counts as 0
   Grain = 60,        // 1: how far a grain breaks up an Edge, or the ways between a gradient's colours, from 0 to 1
-  SampleTime = 61,    // 1: of a SampledField, the seconds along its samples, the first at 0. Unread where it has none
+  SampleTime = 61,    // 1: of a SampledField, the seconds along its samples, the first at 0. Unread where it has none. Of a
+                      // Footage, the seconds along it, its first frame at 0; stated nowhere, of one that is a generated
+                      // clip's, its slot's own clock (table Footage)
   Strength = 62,      // 1: of a Density, how much of it there is (Density says of what). Base 1; below 0 counts as 0
   Shade = 63,         // 3: of a FormPaint, sRGB-encoded: what the place that no light reaches keeps of its colour. Base 1, 1, 1
   // Of a FrameFinish (which says what they are); every one but BloomFrom, ContrastAround and Exposure is held to 0 and more.
@@ -660,13 +662,15 @@ table SoftPicture {
 /// An image as a paint: it fills (0, 0) to (1, 1) of its own space upright, its first row along y = 1. PaintUse.place and
 /// unit act as on a gradient. Before them its own Translation, turn about z (Angle) and Scale act, x and y alone, so that
 /// it slides, turns and grows as anything else does. Its Rotation is not read, and a Skew but a constant 0 is refused.
+/// Its image is one of the package's, or the frame that a Footage stands at.
 table ImagePaint {
-  data:ResourceRef (id: 0);  // an ImageData
+  data:ResourceRef (id: 0);  // an ImageData; absent with a footage
   pixelated:bool (id: 1);    // its pixels are squares, not smoothed
   tinted:bool (id: 2);       // the user's own colour, times the image's alpha
   /// What lies past its edges across and along: its outermost pixels (Pad), itself again, or itself mirrored.
   wrap_u:Spread (id: 3);
   wrap_v:Spread (id: 4);
+  footage:uint = 4294967295 (id: 5);  // the Footage node, for a paint or a surface's image; a grain and strokes stand still
 }
 
 /// A paint by the distance from a border that several pictures give together: light drawn for several places of a lamp and
@@ -829,7 +833,8 @@ enum TextureWrap : ubyte { Clamp = 0, Repeat = 1, Mirror = 2 }
 enum ReachUnit : ubyte { Frame = 0, Pixel = 1 }
 
 /// The texture a field of a shader's Params reads: an image, or what a DataTexel Shader node makes; one of the two. Or, for a
-/// Field1, Field2 or Field3 of it, a column of the SampledField that `node` is.
+/// Field1, Field2 or Field3 of it, a column of the SampledField that `node` is. A texture may be the frame that a Footage
+/// stands at too, `node` being the Footage.
 /// Whether an image holds colours or numbers is the field's own mark, so it is in the source.
 table ShaderTexture {
   field:string (id: 0);
@@ -1427,6 +1432,22 @@ table Copies {
 table SubdivMesh {}
 table VolumeField {}
 table PointSplatCloud {}
+/// A picture that changes with time: a generated clip's, or a file's. A definition, as a Table is: it draws nothing itself, and
+/// an ImagePaint or a ShaderTexture names it where it would name an ImageData.
+///
+/// The frame shown is the source's nearest in time to SampleTime, ties to the earlier, and none is blended; before the start
+/// it is the first and after the end the last. SampleTime is read as the shutter opens, so the picture holds through it.
+/// Where a generated clip's states no SampleTime, the slot's clock counts: at output frame k of the slot the source's nearest
+/// to k frames' time; but a clip whose first and last frames were both conditioned, and whose last would not come so exactly
+/// in time for the slot's end, is spread over the slot whole, its first frame at the first and its last at the last.
+///
+/// Its colours are the file's (ClipFile), as sRGB-encoded values in BT.709 primaries; a generated clip's are matched to the
+/// pictures its ends were conditioned on, by one correction for the whole clip. It is opaque.
+table Footage {
+  clip:uint = 4294967295 (id: 0);  // an entry of Composition.generated that is bound
+  file:ClipFile (id: 1);           // or a file, whose blob's role is "footage" unless it has another here. One of the two
+}
+
 table ImplicitExpr {}
 table Sliced4D {}
 table SpaceDescriptor {}
@@ -1438,7 +1459,7 @@ union NodeKind {
   Tracker, Glyph, GradientStop, StopList, LinearGradient, RadialGradient, SoftPicture, ImagePaint,
   Shader, ShaderValue, Table, FieldPaint, FieldSet, Form, FormLamp, FormPaint, FormLight, RestMesh,
   Edge, EdgePlace, Copies, SampledField,
-  Density, FrameFinish,
+  Density, FrameFinish, Footage,
 }
 
 /// How 2D content sits in the frame. Inherit takes the parent's; a root that

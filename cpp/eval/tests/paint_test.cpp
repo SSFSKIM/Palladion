@@ -841,6 +841,31 @@ E read(Package& s, std::uint32_t node, C channel, std::uint32_t component) {
   return s.b.read(std::uint32_t(s.pkg->composition->reads.size() - 1));
 }
 
+TEST(Footage, WhatCannotBeShownIsRefusedByName) {
+  const auto says = [](const char* what, const std::function<void(Package&, std::uint32_t)>& make) {
+    const std::string said = said_of(make);
+    EXPECT_NE(said.find(what), std::string::npos) << what << "\nsaid: " << said;
+  };
+  const auto with = [&](const char* what, std::function<void(S::FootageT&)> change) {
+    says(what, [&](Package& s, std::uint32_t n) { s.paint_with(n, true, s.video_paint(s.footage(0, change))); });
+  };
+  EXPECT_EQ(said_of([](Package& s, std::uint32_t n) { s.paint_with(n, true, s.video_paint(s.footage())); }), "");
+  with("one of the two", [](S::FootageT& f) { f.clip = 0; });
+  with("there is no generated clip 0", [](S::FootageT& f) { f.file.reset(), f.clip = 0; });
+  with("its file has no frames", [](S::FootageT& f) { f.file->frames = 0; });
+  with("frame rate is not positive", [](S::FootageT& f) { f.file->rate = std::make_unique<S::Rational>(0, 1); });
+  with("colour is not specified", [](S::FootageT& f) { f.file->matrix = 2; });
+  with("1 to 16384 pixels a side", [](S::FootageT& f) { f.file->width = 20000; });
+  with("not in the package's blob table", [](S::FootageT& f) { f.file->blob = 7; });
+  says("which is no Footage", [](Package& s, std::uint32_t n) { s.paint_with(n, true, s.video_paint(n)); });
+  says("an image or a video, one of the two", [](Package& s, std::uint32_t n) {
+    const auto image = s.image_paint(image_data(1, 1, {1, 2, 3, 4}));
+    s.pkg->composition->nodes[image]->kind.AsImagePaint()->footage = s.footage();
+    s.paint_with(n, true, image);
+  });
+  says("is a SampledField's or a Footage's", [](Package& s, std::uint32_t n) { s.base(n, P::SampleTime, constant({1})); });
+}
+
 TEST(Paints, ADefinitionIsInTheBoxOfNothing) {
   const auto frame = [](bool defined) {
     Package s;
