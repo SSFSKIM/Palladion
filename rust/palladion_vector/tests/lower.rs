@@ -222,6 +222,77 @@ fn a_colour_matrix_goes_into_the_colours() {
     assert_eq!(paints, [gray(54), gray(255)]);
 }
 
+const RED_DOT: &str = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGP4z8DwHwAFAAH/iZk9HQAAAABJRU5ErkJggg==";
+
+/// The colour and alpha a picture of one pixel holds.
+fn pixel(p: &Pixels) -> Vec<u8> {
+    let mut decoder = png::Decoder::new(std::io::Cursor::new(&p.data[..]));
+    decoder.set_transformations(png::Transformations::normalize_to_color8());
+    let mut reader = decoder.read_info().unwrap();
+    let mut pixels = vec![0; reader.output_buffer_size().unwrap()];
+    let size = reader.next_frame(&mut pixels).unwrap().buffer_size();
+    pixels.truncate(size);
+    pixels
+}
+
+/// Illustrator's opacity mask: a picture turned to its negative, in a mask.
+#[test]
+fn a_colour_matrix_goes_into_an_image_in_a_mask() {
+    let negative = r#"<feColorMatrix color-interpolation-filters="sRGB" values="-1 0 0 0 1 0 -1 0 0 1 0 0 -1 0 1 0 0 0 1 0"/>"#;
+    let (doc, l) = read(&format!(
+        r##"<filter id="f">{negative}</filter>
+        <mask id="m"><g filter="url(#f)"><image width="50" height="50" href="data:image/png;base64,{RED_DOT}"/>
+        <rect x="60" width="9" height="9" fill="#336699"/></g></mask>
+        <g id="g" mask="url(#m)"><rect width="99" height="99"/></g>"##
+    ));
+    assert!(l.refused.is_empty() && l.altered.is_empty(), "{:?} {:?}", l.refused, l.altered);
+    let mask = group(&doc, &l, "g").mask.as_ref().unwrap();
+    let [image, shape] = draws(&mask.items)[..] else { panic!("{mask:?}") };
+    assert_eq!(pixel(pixels(image)), [0, 255, 255]);
+    assert_eq!(shape.paint, Ground::Color(Color { r: 204, g: 153, b: 102 }));
+}
+
+#[test]
+fn a_colour_matrix_that_makes_an_alpha_goes_where_nothing_mixes() {
+    let of = |matrix: &str, body: &str| {
+        let f = format!(r#"<filter id="f" x="0" y="0" width="1" height="1" color-interpolation-filters="sRGB"><feColorMatrix {matrix}/></filter>"#);
+        let (doc, l) = read(&format!(r#"{f}<g id="g" filter="url(#f)">{body}</g>"#));
+        let refused = l.refused.iter().map(|r| r.what.clone()).collect::<Vec<_>>();
+        (item(&doc, &l.items, "g").cloned(), refused)
+    };
+    let all = |item: Option<Item>| {
+        let Some(Item::Group(g)) = item else { panic!("{item:?}") };
+        draws(&g.items).into_iter().cloned().collect::<Vec<_>>()
+    };
+    let color = |r, g, b| Ground::Color(Color { r, g, b });
+    let light = r#"type="luminanceToAlpha""#;
+    // Apart: each has its own, and what is half clear its colour's.
+    let (made, refused) = of(light, r##"<rect width="9" height="9" fill="#fff" opacity=".5"/><rect x="20" width="9" height="9" fill="#0f0"/>"##);
+    let made = all(made);
+    assert!(refused.is_empty() && made.len() == 2);
+    assert!((made[0].opacity - 1.0).abs() < 1e-3 && (made[1].opacity - 0.7154).abs() < 1e-3, "{made:?}");
+    assert_eq!((&made[0].paint, &made[1].paint), (&color(0, 0, 0), &color(0, 0, 0)));
+    // One over another, all opaque: the top one's, by a mask of greys.
+    let (made, refused) = of(light, r##"<rect width="9" height="9" fill="#fff"/><rect width="5" height="9" fill="#0f0"/>"##);
+    let Some(Item::Group(g)) = &made else { panic!("{made:?} {refused:?}") };
+    let [Item::Group(g)] = &g.items[..] else { panic!("{g:?}") };
+    let mask = g.mask.as_ref().unwrap();
+    let greys: Vec<_> = draws(&mask.items).iter().map(|d| d.paint.clone()).collect();
+    assert_eq!((greys, mask.alpha), (vec![color(255, 255, 255), color(182, 182, 182)], false));
+    assert_eq!(draws(&g.items).iter().map(|d| d.paint.clone()).collect::<Vec<_>>(), [color(0, 0, 0)]);
+    // One over another, half clear: a pixel's lightness is no layer's.
+    let (made, refused) = of(light, r##"<rect width="9" height="9" fill="#fff" opacity=".5"/><rect width="5" height="9" fill="#0f0"/>"##);
+    assert!(made.is_none() && refused == ["feColorMatrix"]);
+    // A colour that takes from the alpha, and one that is there where nothing was.
+    let (made, _) = of(r#"values="1 0 0 1 0 0 1 0 0 0 0 0 1 0 0 0 0 0 1 0""#, r##"<rect width="9" height="9" fill="#003300" opacity=".5"/>"##);
+    assert_eq!((all(made.clone())[0].paint.clone(), all(made)[0].opacity), (color(128, 51, 0), 0.5));
+    let (made, _) = of(r#"values="1 0 0 0 0 0 1 0 0 0 0 0 1 0 1 0 0 0 0 1""#, r##"<rect width="9" height="9" fill="#f00"/>"##);
+    assert_eq!(all(made).iter().map(|d| d.paint.clone()).collect::<Vec<_>>(), [color(0, 0, 255), color(255, 0, 255)]);
+    // An image has its pixels' own.
+    let (made, _) = of(light, &format!(r#"<image width="9" height="9" opacity=".5" href="data:image/png;base64,{RED_DOT}"/>"#));
+    assert_eq!((pixel(pixels(&all(made.clone())[0])), all(made)[0].opacity), (vec![0, 0, 0, 54], 1.0));
+}
+
 #[test]
 fn a_pattern_is_one_draw_for_each_of_its_shapes() {
     let (doc, l) = read(
@@ -321,8 +392,7 @@ fn pixels(d: &Draw) -> &Pixels {
 
 #[test]
 fn an_image_is_a_paint_and_its_shadow_its_alpha() {
-    // One red pixel.
-    let png = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGP4z8DwHwAFAAH/iZk9HQAAAABJRU5ErkJggg==";
+    let png = RED_DOT;
     let (doc, l) = read(&format!(
         r##"<filter id="f" x="-1" y="-1" width="3" height="3" color-interpolation-filters="sRGB"><feDropShadow dx="3" dy="4" stdDeviation="2"/></filter>
         <image id="i" x="10" y="20" width="30" height="30" opacity="0.5" href="data:image/png;base64,{png}"/>

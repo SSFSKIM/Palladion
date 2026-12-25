@@ -14,26 +14,50 @@ enum Class {
     Mono,
 }
 
-/// The families of each class, and those that lend a character after Noto Sans: the ones the typesetting
-/// library sets text in, and its order (`fonts` in rust/palladion_typeset/src/text.rs).
-const SERIF: &str = "Noto Serif";
-const SANS: &str = "Noto Sans";
-const MONO: &str = "Noto Sans Mono";
-const LENDERS: [&str; 3] = ["Noto Sans Symbols 2", "Noto Sans Math", "Palladion Math"];
+/// The families of each class: as wide as those that browsers and drawing programs take where a file says no more
+/// than that. A label is placed by its width, so one in a wider face runs over its box or into its line.
+const SERIF: &str = "Liberation Serif";
+const SANS: &str = "Liberation Sans";
+const MONO: &str = "Liberation Mono";
+/// Of a family whose name says that it is narrow.
+const NARROW: &str = "Carlito";
 
-/// Families whose letters are exactly as wide as those of the most named ones, whose names begin so.
-const AS_WIDE: [(&str, &[&str]); 2] = [
+/// Those that lend a character, the first ones in the order of a scene's own text (`fonts` in
+/// rust/palladion_typeset/src/text.rs).
+const NOTO: &str = "Noto Sans";
+const NOTO_MONO: &str = "Noto Sans Mono";
+const LENDERS: [&str; 5] = ["Noto Sans Symbols 2", "Noto Sans Math", "Palladion Math", SANS, "DejaVu Sans"];
+
+/// Families here whose letters are exactly as wide as those of others, whose names begin so.
+const AS_WIDE: [(&str, &[&str]); 7] = [
     ("Liberation Sans", &["arial", "helvetica", "arimo", "nimbussans"]),
-    ("Liberation Serif", &["times", "tinos", "nimbusroman"]),
+    ("Liberation Serif", &["times", "tinos", "nimbusroman", "stixgeneral"]),
+    ("Liberation Mono", &["courier", "cousine", "nimbusmono", "andalemono"]),
+    ("Carlito", &["calibri"]),
+    ("Caladea", &["cambria"]),
+    ("DejaVu Sans", &["bitstreamverasans"]),
+    ("DejaVu Sans Mono", &["bitstreamverasansmono", "menlo"]),
+];
+/// And whose widths are only the nearest: summed over a line of English text, within 7% of those of the named (measured
+/// on macOS's and Office's), and rather below them.
+const NEAREST: [(&str, &[&str]); 7] = [
+    ("Liberation Sans", &["helveticaneue"]),
+    ("Liberation Serif", &["linuxlibertine", "libertine"]),
+    ("Carlito", &["gillsans", "twcen", "corbel", "candara", "dubai"]),
+    ("Caladea", &["georgia", "palatino", "bookantiqua", "constantia", "charter", "didot", "iowan", "hoefler", "stixtwo"]),
+    ("DejaVu Sans", &["verdana", "arialblack", "galvji", "msreferencesansserif", "lucidafax"]),
+    ("Noto Sans", &["opensans", "droidsans", "lucidasans", "lucidagrande", "avenirnext", "comicsans"]),
+    ("Noto Serif", &["droidserif", "bookman", "centuryschoolbook", "newcenturyschoolbook", "americantypewriter", "lucidabright", "bitstreamveraserif", "dejavuserif"]),
 ];
 
 /// Words, or how they begin, in names of families that have serifs, and of those with one width. Any other family
 /// is taken for a sans, as most in illustrations are.
-const SERIFS: [&str; 16] = [
+const SERIFS: [&str; 17] = [
     "serif", "times", "roman", "georgia", "garamond", "palatino", "bookman", "cambria", "schoolbook", "baskerville",
-    "caslon", "didot", "bodoni", "minion", "antiqua", "charter",
+    "caslon", "didot", "bodoni", "minion", "antiqua", "charter", "libertine",
 ];
 const MONOS: [&str; 8] = ["mono", "courier", "consol", "inconsolata", "menlo", "typewriter", "code", "terminal"];
+const NARROWS: [&str; 3] = ["narrow", "condensed", "compressed"];
 
 /// A name's words, in small letters: "DejaVuSansMono-Bold" has five, "PTSerif" two. What follows a hyphen names the
 /// style ("HelveticaNeue-Roman") and is the second part.
@@ -91,13 +115,22 @@ impl Class {
     }
 }
 
+/// What a family here is to the one that a text asks for.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Fits {
+    Itself,
+    AsWide,
+    Otherwise,
+}
+
 pub type File = Arc<dyn AsRef<[u8]> + Send + Sync>;
 
 /// The faces text is set in.
 ///
-/// A text takes the first of its families that is here, or that has one here whose letters are as wide; a generic
-/// one (`serif`, `sans-serif`, `monospace`) is Noto's. Where there is none, the first name says which of Noto's
-/// three to take, and whether bold or slanted (`DejaVuSans-Bold`). Without any of them here the first face's is taken.
+/// A text takes the first of its families that is here, or that has one here whose letters are as wide or nearly; a
+/// generic one (`serif`, `sans-serif`, `monospace`) is Liberation's. Where there is none, the first name says which of
+/// Liberation's three to take, and whether bold or slanted (`FrutigerLTStd-Bold`). Without any of them here the first
+/// face's is taken. A character that the face lacks comes from Noto's, whatever the script.
 #[derive(Debug)]
 pub struct Faces {
     db: Database,
@@ -123,36 +156,47 @@ impl Faces {
         self.db.faces().flat_map(|f| &f.families).map(|(n, _)| n.as_str()).find(|n| plain(n) == wanted)
     }
 
-    /// The family whose letters are as wide as those of the one that `name` begins with.
-    fn as_wide(&self, name: &str) -> Option<&str> {
+    /// The family here whose letters are as wide as those of the one that `name` begins with (true) or come nearest.
+    fn like(&self, name: &str) -> Option<(&str, bool)> {
         let name = plain(name);
-        let (wide, _) = AS_WIDE.iter().find(|(_, names)| names.iter().any(|n| name.starts_with(n)))?;
-        self.named(wide)
+        if NARROWS.iter().any(|n| name.contains(n)) {
+            return None;
+        }
+        // The longest beginning says most: "Helvetica Neue" is no Helvetica.
+        let rows = AS_WIDE.iter().map(|r| (r, true)).chain(NEAREST.iter().map(|r| (r, false)));
+        let begins = rows.flat_map(|((here, names), exact)| names.iter().map(move |n| (*n, *here, exact)));
+        let (_, here, exact) = begins.filter(|(n, ..)| name.starts_with(n)).max_by_key(|(n, ..)| n.len())?;
+        Some((self.named(here)?, exact))
     }
 
-    /// The first of a text's families that is here, or has one here that is as wide, and whether it is itself what
-    /// the text asks for: a generic family is that only where it stands first.
-    fn first_here(&self, families: &[FontFamily]) -> Option<(&str, bool)> {
+    /// The first of a text's families that is here, or has one here that is like it, and what that is to the one
+    /// the text asks for. A generic family is itself only where it stands first.
+    fn first_here(&self, families: &[FontFamily]) -> Option<(&str, Fits)> {
         families.iter().enumerate().find_map(|(i, f)| match f {
-            FontFamily::Named(name) => {
-                self.named(name).map(|n| (n, true)).or_else(|| Some((self.as_wide(name)?, false)))
-            }
-            generic => Some((self.named(Class::of(generic).family())?, i == 0)),
+            FontFamily::Named(name) => self.named(name).map(|n| (n, Fits::Itself)).or_else(|| {
+                let (n, exact) = self.like(name)?;
+                Some((n, if exact && i == 0 { Fits::AsWide } else { Fits::Otherwise }))
+            }),
+            generic => Some((self.named(Class::of(generic).family())?, if i == 0 { Fits::Itself } else { Fits::Otherwise })),
         })
     }
 
     /// The family that a text is set in when it has none of its own here.
     fn stand_in(&self, first: &FontFamily) -> Option<&str> {
-        self.named(Class::of(first).family())
+        let narrow = matches!(first, FontFamily::Named(n) if NARROWS.iter().any(|w| plain(n).contains(w)));
+        let class = Class::of(first);
+        let family = if narrow && class == Class::Sans { NARROW } else { class.family() };
+        self.named(family)
             .or_else(|| Some(self.db.face(*self.ids.first()?)?.families.first()?.0.as_str()))
     }
 
-    /// The family a text is set in, where that isn't one it asks for.
-    pub fn instead(&self, families: &[FontFamily]) -> Option<&str> {
+    /// The family a text is set in, where that isn't one it asks for, and whether the letters are exactly as wide as those
+    /// of the first it asks for.
+    pub fn instead(&self, families: &[FontFamily]) -> Option<(&str, bool)> {
         match self.first_here(families) {
-            Some((_, true)) => None,
-            Some((name, false)) => Some(name),
-            None => self.stand_in(families.first()?),
+            Some((_, Fits::Itself)) => None,
+            Some((name, fits)) => Some((name, fits == Fits::AsWide)),
+            None => self.stand_in(families.first()?).map(|name| (name, false)),
         }
     }
 
@@ -187,7 +231,7 @@ impl FontResolver for Faces {
     fn select_font(&self, font: &Font) -> Option<FontKey> {
         let families = font.families();
         let here = self.first_here(families);
-        if let Some((name, true)) = here {
+        if let Some((name, Fits::Itself)) = here {
             return self.key(self.select(name, font, false, false)?);
         }
         let first = families.first()?;
@@ -207,7 +251,9 @@ impl FontResolver for Faces {
         // Sans's italics have the hyphen's outline for the minus sign.
         let minus = slanted && c == '\u{2212}';
         let mono = minus || bold && ('\u{2200}'..='\u{22ff}').contains(&c);
-        let order = (!minus).then_some(&SANS).into_iter().chain(mono.then_some(&MONO)).chain(&LENDERS);
+        // Noto Sans Math has Arabic's letters as signs, which don't join.
+        let joined = ('\u{600}'..='\u{6ff}').contains(&c).then_some(&"DejaVu Sans");
+        let order = joined.into_iter().chain((!minus).then_some(&NOTO)).chain(mono.then_some(&NOTO_MONO)).chain(&LENDERS);
         let lent = order.filter_map(|name| self.select(self.named(name)?, font, bold, slanted));
         let fit = |id: &ID| !self.key(*id).is_some_and(|k| used.contains(&k)) && self.draws(*id, c);
         self.key(lent.chain(self.ids.iter().copied()).find(fit)?)
