@@ -7,7 +7,7 @@ File: 16 words (magic, W, H, K, N, solids, pictures, picture side, f, cx, cy, gr
 opening and at the close to the camera in the middle."""
 import sys, struct, os, numpy as np
 from pathlib import Path
-rng = np.random.default_rng; K = 17; TS = np.linspace(0, 1, K); OPEN = 1 / 48; SIDE = 128; F = np.float32
+rng = np.random.default_rng; K = 17; TS = np.linspace(0, 1, K); OPEN = 1 / 48; SIDE = 128; F = np.float32; FRAME = int(os.environ.get("FRAME", 0))      # FRAME=k: the shutter of k pictures later, as NAMEfk
 def unit(x): x = np.asarray(x, float); return x / np.maximum(np.linalg.norm(x, axis=-1, keepdims=True), 1e-12)
 def look(eye, at, up=(0, 0, 1)): z = unit(np.asarray(at, float) - eye); x = unit(np.cross(z, up)); return np.stack([x, np.cross(z, x), z])
 def spin(axis, a):     # (N,3), (N,) -> (N,3,3)
@@ -17,14 +17,15 @@ def noise(side, g, k=5, power=1.):
     """soft noise, 0 mean, about 1 large, periodic"""
     fx = np.fft.fftfreq(side) * side; r = np.hypot(*np.meshgrid(fx, fx)); a = np.where(r > .5, 1 / np.maximum(r, .5) ** (1 + power), 0) * (r < side / 3) * (r >= k * .3); n = np.fft.ifft2(np.fft.fft2(g.normal(size=(side, side))) * a).real; return n / n.std()
 def grid(side=SIDE): c = (np.arange(side) + .5) / side * 2 - 1; return np.meshgrid(c, c)
-def pic(alpha, rgb=(1, 1, 1)): a = np.clip(alpha, 0, 1)[..., None]; return np.concatenate([np.broadcast_to(rgb, a.shape[:2] + (3,)) * a, a], -1).astype(F)
+def pic(alpha, rgb=(1, 1, 1)): a = np.clip(alpha, 0, 1)[..., None]; return np.concatenate([np.broadcast_to(np.clip(rgb, 0, 1), a.shape[:2] + (3,)) * a, a], -1).astype(F)
 sm = lambda a, b, x: (lambda t: t * t * (3 - 2 * t))(np.clip((x - a) / (b - a), 0, 1))
 def write(out, name, W, f, cam, solids, copies, pics, ground=(0, 0, 0), H=None, keep_all=False):
     """cam(t) -> eye, rows; copies(t) -> centre, along, across, colour (world); solids(t) -> list of (corner, a, b, colour, colour2, cells a, cells b)"""
     H = H or W * 9 // 16; keys, sk = [], []; opacity, which, plus = copies.opacity, copies.which, copies.plus
-    for t in TS:
+    if FRAME: name += f"f{FRAME}"
+    for t in TS + 2 * FRAME:
         eye, R = cam(t); eye = np.asarray(eye, float); c, a, b, col = copies(t); keys.append(np.concatenate([a @ R.T, b @ R.T, (c - .5 * a - .5 * b - eye) @ R.T, np.broadcast_to(col, a.shape)], 1).astype(F)); s = solids(t); sk.append(np.array([np.concatenate([R @ np.asarray(q[1], float), R @ np.asarray(q[2], float), R @ (np.asarray(q[0], float) - eye), q[3]]) for q in s], F).reshape(-1, 12))
-    em, Rm = cam(.5); back = [np.concatenate([Rm @ cam(t)[1].T, (Rm @ (np.asarray(cam(t)[0], float) - em))[:, None]], 1) for t in (0., 1.)]
+    em, Rm = cam(.5 + 2 * FRAME); back = [np.concatenate([Rm @ cam(t + 2 * FRAME)[1].T, (Rm @ (np.asarray(cam(t + 2 * FRAME)[0], float) - em))[:, None]], 1) for t in (0., 1.)]
     keys, sk = np.array(keys), np.array(sk); k = keys[:, :, None, 6:9] + keys[:, :, None, 0:3] * np.array([0, 1, 0, 1])[:, None] + keys[:, :, None, 3:6] * np.array([0, 0, 1, 1])[:, None]; z = k[..., 2]
     near = z.min((0, 2)) > .06; X, Y = k[..., 0] / np.maximum(z, .01) * f + W / 2, k[..., 1] / np.maximum(z, .01) * f + H / 2; m = 2
     on = near & (X.max((0, 2)) > -m) & (X.min((0, 2)) < W + m) & (Y.max((0, 2)) > -m) & (Y.min((0, 2)) < H + m)
@@ -111,7 +112,7 @@ def bay(o, W, frame=84., name="bay", go=0., turn_=0.):
     cards = R["cards"].astype(float) / 255; lin = np.where(cards[..., :3] <= .04045, cards[..., :3] / 12.92, ((cards[..., :3] + .055) / 1.055) ** 2.4); al = cards[..., 3:]; P = np.concatenate([lin * al, al], -1)[:, :, :, :].repeat(2, 1).reshape(24, 128, 256, 4); P = .5 * (P[:, :, 0::2] + P[:, :, 1::2])   # 128 x 128
     which = np.concatenate([R[k + "which"] for k in ("land.", "leaf.", "pool.")]); n = len(which); e0, R0 = cam(.5); far = [(e0 + R0[2] * 4000 - R0[0] * 6000 + R0[1] * 4000, R0[0] * 12000, -R0[1] * 8000, (.34, .30, .36), (.30, .27, .34), 24, 16)]; write(o, name, W, W * cams[i][12], cam, lambda t: far, Copies(n, at, 1, which), P, (.3, .3, .35))
 def bayrun(o, W): bay(o, W, name="bayrun", go=.12, turn_=.010)      # the same with a camera that runs aside and turns: 20 to 60 pixels a shutter
-# ---- made after the form was settled, to test it with what it was not made on
+# ---- held back: written with the others, first drawn and judged when the form stood (commit of 2026-12-25 "the form settled before the three held-back scenes are looked at")
 def cells(o, W):      # a microscope's field: large clear discs with rims, drifting, dark on light
     g = rng(7); n = 900; p = np.concatenate([g.uniform((-4, 0, -2.4), (4, 1.2, 2.4), (n, 3))]) + [0, 5, 0]; size = .34 * np.exp(g.normal(0, .35, n)); v = g.normal(0, 1.2, (n, 3)) * [1, .1, 1] + [1.4, 0, .3]; roll, w = g.uniform(0, 6.28, n), g.normal(0, 3, n); x, y = grid(); P = []
     for k in range(5): q = np.hypot(x, y) * (1 + .05 * noise(SIDE, g, 2)); nuc = sm(.34, .26, np.hypot(x - .15, y + .1 * k / 4)); P.append(pic(.30 * sm(.93, .88, q) + .45 * sm(.93, .88, q) * sm(.72, .86, q) + .45 * nuc, (1 - .45 * nuc[..., None]) * np.ones(3)))

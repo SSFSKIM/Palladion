@@ -204,6 +204,13 @@ float4 raised(uint2 px) {       // the coarse picture at a pixel: of each coarse
     for (uint p = 0; p < 4; ++p) { const float d = mine[p]; float4 c = 0; float all = 0; for (uint k = 0; k < 4; ++k) { const float en = abs(log(d / span[k].x)), ef = abs(log(d / span[k].y)); const float v = w[k] / (0.02 + min(en, ef)); c += v * (en < ef ? N[k] : F[k]), all += v; } o += 0.25 * c / all; }
     return o;
 }
+// A second depth, for what lies behind: where the nearest is opaque, one that nothing passes, so the hardware leaves out whole blocks of what is hidden.
+[shader("fragment")]
+float shut_fs(F i) : SV_Depth { const int3 q = int3(int2(i.at.xy), 0); return T2[g.weight].Load(q).x > 0.996 ? 0.0 : T2[g.coarse].Load(q).x; }
+[shader("vertex")]
+F shutAll_vs(uint v : SV_VertexID) { F o; o.at = float4(v == 1 ? 3 : -1, v == 2 ? 3 : -1, 0, 1); return o; }      // the depth that nothing lies behind
+[shader("fragment")]
+void shutAll_fs(F i) { if (T2[g.from[0]].Load(int3(int2(i.at.xy), 0)).a > 1.0 / 512) discard; }
 // ---- the pixel put together: the solids, finished with their blur, and the crowd over them
 float3 place(float3 L, float w) { w = saturate(w); const float3 k = saturate(g.bg); return (1 - w) * g.bg + (1 - k) * developed(DEVELOP_FILM, L) + k * w * developed(DEVELOP_FILM, L / max(w, 1e-6)); }
 [shader("compute")] [numthreads(8, 8, 1)]

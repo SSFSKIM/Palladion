@@ -1,0 +1,6 @@
+"""python flicker.py CASE FRAMES FORM,...   what flickers: how the error against the exact picture changes from one frame to the next, RMS in steps of 255 over the pixels that a copy touches in either; an error that stands or rides along smoothly
+counts little, one that comes and goes counts whole. NAME-1920 is frame 0, NAMEf1-1920 the next."""
+import sys, struct, numpy as np; from pathlib import Path; from see import *
+R = Path(__file__).resolve().parent; n, F, forms = sys.argv[1], int(sys.argv[2]), sys.argv[3].split(","); w, h = 1920, 1080; name = lambda k: (n if k == 0 else f"{n}f{k}") + "-1920"; G = lambda p: enc(load(R / p, w, h)[..., :3]); ex = [G(f"truth/{name(k)}.w") for k in range(F)]; on = [np.abs(e - G(f"truth/{name(k)}.n")).max(-1) > 1 / 255 for k, e in enumerate(ex)]
+for f in ["today"] + forms:
+    e = [(G(f"truth/{name(k)}.t") if f == "today" else G(f"out/{name(k)}.{f}")) - ex[k] for k in range(F)]; d = [np.sqrt(((e[k + 1] - e[k])[on[k] | on[k + 1]] ** 2).mean()) * 255 for k in range(F - 1)]; s = [np.sqrt((e[k][on[k]] ** 2).mean()) * 255 for k in range(F)]; print(f"  {n} {f:<18} error in each frame {np.mean(s):6.2f} (from {min(s):.2f} to {max(s):.2f})   change from frame to frame {np.mean(d):6.2f}")

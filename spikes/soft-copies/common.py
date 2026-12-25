@@ -39,7 +39,9 @@ class Smi:
     def stop(s): s.p and s.p.terminate()
 def go(cmds, rows=None, tag="", echo=True):
     """runs the commands; every `time` line becomes a row {name, ms, least, n, passes, mhz, watt, tag, host, at}"""
-    build(); smi = Smi(); env = dict(os.environ); env["LD_LIBRARY_PATH"] = ":".join(glob.glob(str(Path.home() / ".local/share/palladion-deps/linux-x86_64/pkgs/vulkan-sdk-*/lib/VulkanLoader/lib")) + [env.get("LD_LIBRARY_PATH", "")]); p = subprocess.Popen([str(ROOT / "probe")], stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True, env=env, bufsize=1); out = []
+    build()
+    if os.environ.get("ONLYBUILD"): return []      # shaders and data made ready outside the queue
+    smi = Smi(); env = dict(os.environ); env["LD_LIBRARY_PATH"] = ":".join(glob.glob(str(Path.home() / ".local/share/palladion-deps/linux-x86_64/pkgs/vulkan-sdk-*/lib/VulkanLoader/lib")) + [env.get("LD_LIBRARY_PATH", "")]); p = subprocess.Popen([str(ROOT / "probe")], stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True, env=env, bufsize=1); out = []
     def feed():
         try: p.stdin.write("\n".join(cmds) + "\n"); p.stdin.close()
         except BrokenPipeError: pass
@@ -47,6 +49,7 @@ def go(cmds, rows=None, tag="", echo=True):
     for l in p.stdout:
         w = l.split()
         if len(w) > 4 and w[3].startswith("n") and w[-2].startswith("t"):
+            if w[0].startswith("warm:"): continue
             r = dict(name=w[0], ms=float(w[1]), least=float(w[2]), n=int(w[3][1:]), passes=summed(w[4:-2])); r.update(smi.over(float(w[-2][1:]), float(w[-1]))); r.update(tag=tag, host=HOST, at=time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())); out.append(r)
             if echo: print(f"{r['name']:<46}{r['ms']:9.3f} ms  {r.get('mhz', 0):5.0f} MHz {r.get('watt', 0):5.1f} W  " + " ".join(f"{k} {v:.3f}" for k, v in r["passes"].items()), flush=True)
         elif echo: print(l.rstrip(), flush=True)

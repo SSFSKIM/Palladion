@@ -1,5 +1,5 @@
 """The test scenes as an author would write them today: P.Copies of cards that wear a picture as opacity, lit by a colour of their own.   CASE=cases/snow-1920.case FRAMES=24 [COPIES=0] python engine_today.py --build --out o
-Every frame shows the case's one shutter over again (the camera's place differs by a hair, so that nothing is kept from frame to frame). What today's words can't say is left out and named: an opacity by row
+Every frame shows the case's one shutter over again (the camera drifts by 2 cm a second, so that nothing can be kept from frame to frame). What today's words can't say is left out and named: an opacity by row
 (smoke: all of a picture's copies have the mean one), light that is alone (sparks cover what is behind them). The solids stand as they do in the middle of the shutter and are one colour each."""
 import os, struct, numpy as np, palladion as P
 from palladion import expr as X
@@ -17,7 +17,7 @@ place, turn, n = c + .5 * a + .5 * b, quat(m), 2 * (K - 1)                     #
 order = np.minimum(np.arange(n), K - 1); mid = keys[K // 2, :, 9:12]
 enc = lambda q: np.where(q <= .0031308, 12.92 * q, 1.055 * np.maximum(q, 1e-9) ** (1 / 2.4) - .055)
 scene = P.Scene(fps=FPS, look="film", fill_light=0, background="#%02x%02x%02x" % tuple(int(v * 255 + .5) for v in enc(np.clip(np.array(h[11:14]), 0, 1))), camera=P.Camera(near=.02, far=9000.)); cam = scene.camera
-cam.set(look_at=(0, 10, 0), distance=10, azimuth=-P.PI / 2, elevation=0, fov=2 * float(np.arctan(H / 2 / f))); cam.node.translation = (1e-7 * X.time(), 0, 0)
+cam.set(look_at=(0, 10, 0), distance=10, azimuth=-P.PI / 2, elevation=0, fov=2 * float(np.arctan(H / 2 / f))); cam.node.translation = (float(os.environ.get('DRIFT', .02)) * X.time(), 0, 0)
 l = Light(kind="directional", casts_shadows=False); l.illuminance = 1e-3; scene.add(P.Mobject(l))
 def quad(p, a, b, col, **kw): q = P.Mesh([tuple(p), tuple(p + a), tuple(p + a + b), tuple(p + b)], [(0, 1, 2), (0, 2, 3)], color="#000000", double_sided=True, casts_shadows=False, **kw); q.node.base_color = (0, 0, 0); q.node.emission = tuple(float(v) for v in col); return q
 for i in range(ns): s = sk[K // 2, i]; scene.add(quad(to(s[6:9]), to(s[0:3]), to(s[3:6]), .5 * (s[9:12] + s2[i, :3])))
