@@ -311,4 +311,216 @@ class Stream:
     def look(self, t, W, H): return camera((1.2, -5.6, 1.75), (1.55, 0, .9), self.wide, W, H)
 
 
-SCENES = {c.name: c for c in (Hollow, Stream)}
+# ---- (c) a screen that moves past a face
+def bust():
+    if "bust" not in _kept:
+        def f(p):
+            q = p.copy()
+            q[..., 1] = np.abs(q[..., 1])  # the two sides alike; it looks along +x
+            head = blend(ellipsoid(p, (-.012, 0, .12), (.098, .076, .1)), ellipsoid(p, (.012, 0, .05), (.075, .058, .085)), k=.05)
+            jaw = ellipsoid(p, (.045, 0, -.012), (.045, .04, .035))
+            nose = blend(capsule(p, (.085, 0, .095), (.112, 0, .05), .009, .014), ellipsoid(q, (.093, .012, .044), (.014, .009, .009)), k=.012)
+            brow = capsule(q, (.082, .012, .108), (.068, .045, .106), .010, .009)
+            cheek = ellipsoid(q, (.062, .04, .052), (.026, .022, .02))
+            lips = blend(capsule(q, (.093, 0, .017), (.076, .024, .014), .0075, .004), capsule(q, (.09, 0, .004), (.075, .021, .008), .0085, .004), k=.004)
+            ear = np.maximum(ellipsoid(q, (-.01, .081, .075), (.022, .011, .034)), -ellipsoid(q, (-.004, .092, .077), (.012, .009, .02)))
+            neck = capsule(p, (-.025, 0, -.12), (-.02, 0, .03), .058, .054)
+            chest = blend(ellipsoid(p, (-.03, 0, -.26), (.12, .2, .12)), ellipsoid(q, (-.03, .17, -.2), (.065, .075, .07)), k=.06)
+            d = blend(head, jaw, neck, chest, k=.035)
+            d = blend(d, cheek, k=.025)
+            d = blend(d, brow, nose, k=.012)
+            eye = ellipsoid(q, (.082, .032, .082), (.016, .02, .013))
+            d = -blend(-d, eye, k=.012)
+            d = np.minimum(d, ellipsoid(q, (.066, .032, .082), (.0145, .0145, .0125)))
+            d = blend(d, lips, k=.006)
+            return np.maximum(blend(d, ear, k=.006), -.3 - p[..., 2])
+        _kept["bust"] = field(f, (-.17, -.27, -.31), (.14, .27, .24), .004)
+    return _kept["bust"]
+
+
+class Screen:
+    name, times, dt, exposure, wide = "screen", [.3, .8, 1.3, 1.9, 2.5, 3.1, 3.7], 1 / 24, 1.0, 30
+    N, M, w, h = 64, 36, .6, .3375
+
+    def place(self, t):
+        y = -.75 + .4 * t
+        turn = .55 * np.sin(t * .8 + .3)
+        c, s = np.cos(turn), np.sin(turn)
+        x, across, up = np.array([-c, -s, 0]), np.array([-s, c, 0]), np.array([0, 0, 1.0])  # it looks along x
+        return np.array([.52, y, 1.32 + .03 * np.sin(t * 2)]), x, across, up
+
+    def rest(self, t=0):
+        b = Build()
+        v, n, tr = bust()
+        b.add(v + np.float64((0, 0, 1.3)), n, tr, (.62, .5, .42))
+        b.quad((-3, -3, 0), (3, -3, 0), (3, 3, 0), (-3, 3, 0), (.3, .3, .32))
+        b.quad((-1.1, -3, 0), (-1.1, 3, 0), (-1.1, 3, 3), (-1.1, -3, 3), (.45, .45, .44))
+        b.box((-.25, -.3, 0), (.2, .3, .995), (.35, .28, .22))
+        b.box((-.7, .75, 0), (-.45, 1.0, 1.5), (.5, .42, .3), turn=.3)
+        at, x, u, z = self.place(t)
+        e = np.array([[i, j, k] for i in (.012, .03) for j in (-1, 1) for k in (-1, 1)])
+        p = np.array([at - x * i + u * j * (self.w / 2 + .01) + z * k * (self.h / 2 + .01) for i, j, k in e])
+        for q in ((0, 1, 3, 2), (4, 6, 7, 5), (0, 4, 5, 1), (2, 3, 7, 6), (0, 2, 6, 4), (1, 5, 7, 3)):
+            b.quad(*(p[k] for k in q), (.05, .05, .05))
+        return b.arrays()
+
+    def film(self, u, v, t):
+        """Its picture, linear: a sunset with a dark figure, cut at 2.2 s to a blue room with a red lamp."""
+        if t < 2.2:
+            c = np.stack([.9 - .5 * v, .25 + .15 * v - .1 * np.abs(v - .4), .08 + .5 * v ** 2], -1) * (.6 + .5 * noise(np.stack([u * 5 - t * .8, v * 9, np.full_like(u, t * .3)], -1), 1))[..., None]
+            c += np.exp(-(((u - .3 - .1 * t) * 1.78) ** 2 + (v - .45) ** 2) / .006)[..., None] * [6, 3.5, 1.2]
+            c *= np.where((np.abs(u - .75 + .12 * t) < .06) & (v < .7), .02, 1)[..., None]
+        else:
+            c = np.stack([.05 + 0 * u, .16 + .2 * v, .55 + .3 * v], -1) * (.7 + .6 * noise(np.stack([u * 7 + t, v * 5, np.full_like(u, t)], -1), 2))[..., None]
+            c += np.exp(-(((u - .2 - .2 * (t - 2.2)) * 1.78) ** 2 + (v - .3) ** 2) / .012)[..., None] * [5, .4, .15]
+        return np.maximum(c, 0) * 4
+
+    def body(self, t):
+        at, x, u, z = self.place(t)
+        a, b = np.linspace(-.5, .5, self.N + 1), np.linspace(-.5, .5, self.M + 1)
+        g, h = np.meshgrid(a, b, indexing="ij")
+        p = at + g[..., None] * u * self.w + h[..., None] * z * self.h
+        v, n, tr = grid(p)
+        q = v[tr]
+        c = np.cross(q[:, 1] - q[:, 0], q[:, 2] - q[:, 0])
+        if (c @ x).mean() < 0:
+            q = q[:, ::-1]
+        m = q.mean(1) - at
+        return q.reshape(-1, 9).astype(np.float32), self.film(.5 - (m @ u) / self.w, .5 + (m @ z) / self.h, t).astype(np.float32)
+
+    def look(self, t, W, H): return camera((1.55, -1.05, 1.52), (-.1, .1, 1.3), self.wide, W, H)
+
+
+# ---- (d) a neon sign on a car that drives past walls and posts
+def tube(p, r, sides=8):
+    p = np.asarray(p, np.float64)
+    d = np.gradient(p, axis=0)
+    d /= np.linalg.norm(d, axis=1, keepdims=True)
+    a = np.cross(d, [.13, 1, .07])
+    a /= np.linalg.norm(a, axis=1, keepdims=True)
+    b = np.cross(d, a)
+    k = np.linspace(0, 2 * np.pi, sides, endpoint=False)
+    g = p[:, None] + r * (np.cos(k)[None, :, None] * a[:, None] + np.sin(k)[None, :, None] * b[:, None])
+    v, n, t = grid(g, (False, True))
+    q = v[t]
+    m = np.repeat(p[:, None], sides, 1).reshape(-1, 3)[t].mean(1)
+    f = np.cross(q[:, 1] - q[:, 0], q[:, 2] - q[:, 0])
+    s = np.sum(f * (q.mean(1) - m), 1) < 0
+    q[s] = q[s][:, ::-1]
+    return q
+
+
+class Neon:
+    name, times, dt, exposure, wide = "neon", [.15, .4, .65, .9, 1.15, 1.4, 1.65], 1 / 24, 1.0, 48
+
+    def x(self, t): return -4.2 + 5.0 * t
+
+    def rest(self, t=0):
+        b = Build()
+        b.quad((-9, -7, 0), (9, -7, 0), (9, 3, 0), (-9, 3, 0), (.2, .2, .21))
+        b.quad((-9, 2.6, 0), (9, 2.6, 0), (9, 2.6, 5), (-9, 2.6, 5), (.48, .38, .32))
+        for x in np.arange(-7.5, 8, 2.5):
+            b.box((x, 2.3, 0), (x + .45, 2.6, 5), (.55, .5, .44))
+        b.box((-9, 1.6, 0), (9, 2.6, .14), (.4, .4, .4))
+        a = np.linspace(0, 2 * np.pi, 25)[:-1]
+        for x in np.arange(-6.6, 7, 2.2):
+            z = np.linspace(0, 3.4, 12)
+            b.grid(np.stack([x + .045 * np.cos(a)[None] + 0 * z[:, None], 1.75 - .045 * np.sin(a)[None] + 0 * z[:, None], np.repeat(z[:, None], 24, 1)], -1), (.5, .5, .5), (False, True))
+        X = self.x(t)
+        red = (.45, .08, .06)
+        b.box((X - 2.0, -.85, .28), (X + 2.0, .85, .8), red), b.box((X - 1.1, -.72, .8), (X + .75, .72, 1.32), (.08, .09, .1))
+        for dx in (-1.25, 1.3):
+            for y in (-.86, .72):
+                th = np.linspace(0, 2 * np.pi, 33)[:-1]
+                g = np.stack([np.stack([X + dx + r * np.cos(th), np.full(32, y + w), .31 + r * np.sin(th)], -1) for r, w in ((.01, 0), (.31, 0), (.31, .16), (.01, .16))])
+                b.grid(g, (.06, .06, .06), (False, True))
+        b.box((X - .75, -.02, 1.36), (X + .55, .02, 1.86), (.1, .1, .1))
+        for dx in (-.6, .4):
+            b.box((X + dx - .02, -.02, 1.3), (X + dx + .02, .02, 1.4), (.1, .1, .1))
+        return b.arrays()
+
+    def body(self, t):
+        X = self.x(t)
+        arc = lambda cx, cz, rx, rz, a, b, n=24: np.stack([cx + rx * np.cos(np.linspace(a, b, n)), np.zeros(n), cz + rz * np.sin(np.linspace(a, b, n))], 1)
+        line = lambda *p: np.concatenate([np.linspace((x0, 0, z0), (x1, 0, z1), 10, endpoint=False) for (x0, z0), (x1, z1) in zip(p[:-1], p[1:])] + [np.array([[p[-1][0], 0, p[-1][1]]])])
+        z = 1.61
+        pink = [arc(-.52, z, .11, .15, 0, 2 * np.pi, 33), line((-.33, z - .15), (-.33, z + .15)), arc(-.33, z + .075, .12, .075, np.pi / 2, -np.pi / 2), line((-.05, z - .15), (-.05, z + .15), (.1, z + .15)), line((-.05, z), (.07, z)), line((-.05, z - .15), (.1, z - .15)), line((.2, z - .15), (.2, z + .15), (.38, z - .15), (.38, z + .15))]
+        blue = [line((-.7, z - .21), (.5, z - .21)), line((-.7, z + .21), (.5, z + .21))]
+        out, light = [], []
+        for lines, c in ((pink, (150, 14, 40)), (blue, (8, 46, 150))):
+            for p in lines:
+                for y in (-.045, .045):
+                    q = tube(p + [X, y, 0], .0075)
+                    out.append(q.reshape(-1, 9)), light.append(np.tile(np.float32(c), (len(q), 1)))
+        return np.concatenate(out).astype(np.float32), np.concatenate(light).astype(np.float32)
+
+    def look(self, t, W, H): return camera((-1.2, -5.6, 1.75), (.35, .6, 1.2), self.wide, W, H)
+
+
+# ---- (e) a fire in a room: a density that shines and swallows a little
+class Fire:
+    name, times, dt, exposure, wide = "fire", [.2, .7, 1.2, 1.8, 2.4, 3.0, 3.7], 1 / 24, 1.0, 52
+
+    def rest(self, t=0):
+        b = Build()
+        plaster = (.55, .5, .44)
+        b.quad((-2.6, -2.2, 0), (2.6, -2.2, 0), (2.6, 2.4, 0), (-2.6, 2.4, 0), (.36, .27, .2))
+        b.quad((-2.6, 2.4, 0), (2.6, 2.4, 0), (2.6, 2.4, 2.6), (-2.6, 2.4, 2.6), plaster)
+        b.quad((-2.6, -2.2, 0), (-2.6, 2.4, 0), (-2.6, 2.4, 2.6), (-2.6, -2.2, 2.6), (.4, .48, .46))
+        b.quad((2.6, 2.4, 0), (2.6, -2.2, 0), (2.6, -2.2, 2.6), (2.6, 2.4, 2.6), plaster)
+        b.quad((-2.6, 2.4, 2.6), (2.6, 2.4, 2.6), (2.6, -2.2, 2.6), (-2.6, -2.2, 2.6), (.6, .58, .55))
+        a = np.linspace(0, 2 * np.pi, 21)[:-1]
+        for k in range(5):  # logs, laid together
+            d = 2 * np.pi * k / 5 + .3
+            p0, p1 = np.array([.36 * np.cos(d), .36 * np.sin(d), .05]), np.array([-.05 * np.cos(d), -.05 * np.sin(d), .2])
+            way = (p1 - p0) / np.linalg.norm(p1 - p0)
+            u = np.cross(way, [0, 0, 1]); u /= np.linalg.norm(u)
+            v = np.cross(way, u)
+            r = np.array([.004, .045, .045, .004])
+            c = np.stack([p0, p0, p1, p1])
+            b.grid(c[:, None] - r[:, None, None] * (np.cos(a)[None, :, None] * u - np.sin(a)[None, :, None] * v), (.16, .1, .07), (False, True))
+        for k in range(11):  # stones about it
+            d = 2 * np.pi * k / 11
+            v, n, tr = stone()
+            b.add(v * (1 + .2 * np.sin(k * 5)) + [.56 * np.cos(d), .56 * np.sin(d), .05], n, tr, (.4, .38, .36))
+        wood = (.42, .27, .16)
+        for cx, cy, turn in ((1.45, .55, .5), (-1.25, 1.0, 2.4)):  # chairs
+            c, s = np.cos(turn), np.sin(turn)
+            put = lambda l, h: b.box(np.add(l, (cx, cy, 0)), np.add(h, (cx, cy, 0)), wood, turn=turn, about=(cx, cy, 0))
+            for x in (-.2, .17):
+                for y in (-.2, .17):
+                    put((x, y, 0), (x + .035, y + .035, .95 if x > 0 else .43))
+            put((-.21, -.21, .43), (.21, .21, .465))
+            for z in (.55, .7, .85):
+                put((.175, -.2, z), (.2, .2, z + .07))
+        stand(b, man(), (-1.75, -.35, 0), .15, (.5, .46, .42))
+        b.box((1.7, 1.75, 0), (2.4, 2.25, 1.1), (.5, .44, .36))
+        return b.arrays()
+
+    def cells(self, t):
+        """Cells of 2.5 cm: low corner, side, light a metre by channel, what is swallowed a metre."""
+        h = .025
+        n = (44, 44, 60)
+        low = np.array([-.55, -.55, .04])
+        g = np.stack(np.meshgrid(*[np.arange(k) for k in n], indexing="ij"), -1) * h + low + h / 2
+        z = g[..., 2]
+        u = np.stack([g[..., 0], g[..., 1], z * .55 - t * 1.5, np.full_like(z, t * .9)], -1)
+        sway = .12 * z[..., None] * np.stack([noise(np.stack([z * 1.8 - t * 2.2, np.full_like(z, 3.5), np.full_like(z, t * .5)], -1), 11), noise(np.stack([z * 1.8 - t * 2.2, np.full_like(z, 9.5), np.full_like(z, t * .5)], -1), 12)], -1)
+        r = np.linalg.norm(g[..., :2] - sway, axis=-1)
+        n1, n2 = noise(u * [5, 5, 5, 1], 21), noise(u * [11, 11, 11, 1.6], 22)
+        d = .33 * np.exp(-z / .9) + .05 - r + (.10 + .16 * z) * n1 + .07 * n2 - .14 * np.maximum(z - .75, 0)
+        d = np.clip(d / .09, 0, 1) * np.clip((z - .05) / .1, 0, 1) * np.clip((1.45 - z) / .4, 0, 1)
+        hot = np.clip(1.1 - z * .55 + .5 * n2, .2, 1.4)
+        c = np.stack([hot, .36 * hot ** 1.9, .06 * hot ** 3], -1) * (95 * d ** 1.5 * hot)[..., None]
+        return low.astype(np.float32), h, c.astype(np.float32), (1.6 * d).astype(np.float32)
+
+    def look(self, t, W, H): return camera((.35, -3.6, 1.55), (-.02, .4, .85), self.wide, W, H)
+
+
+def stone():
+    if "stone" not in _kept:
+        _kept["stone"] = field(lambda p: ellipsoid(p, (0, 0, 0), (.085, .075, .06)) + .012 * noise(p * 22, 8), (-.11, -.11, -.09), (.11, .11, .09), .009)
+    return _kept["stone"]
+
+
+SCENES = {c.name: c for c in (Hollow, Stream, Screen, Neon, Fire)}

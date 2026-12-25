@@ -25,40 +25,46 @@ def library():
 
 
 L = library()
-SPOT = np.dtype([("at", _f, 3), ("g", _f, 3), ("n", _f, 3), ("v", _f, 3), ("albedo", _f, 3), ("rough", _f), ("metal", _f), ("id", np.int32)])
+SPOT = np.dtype([("at", _f, 3), ("g", _f, 3), ("n", _f, 3), ("v", _f, 3), ("albedo", _f, 3), ("rough", _f), ("metal", _f), ("id", np.int32), ("through", _f)])
 
 
 class Set(ctypes.Structure):
-    _fields_ = [(n, t) for n, t in (("open", ctypes.c_float), ("soft", ctypes.c_float), ("corners", ctypes.c_float), ("finest", ctypes.c_int), ("hidden", ctypes.c_int), ("rays", ctypes.c_int), ("own", ctypes.c_int), ("ratio", ctypes.c_int), ("reach", ctypes.c_float), ("least", ctypes.c_float), ("widest", ctypes.c_int), ("still", ctypes.c_int), ("frame", ctypes.c_uint32), ("filter", ctypes.c_int), ("groups", ctypes.c_int), ("settle", ctypes.c_int), ("few", ctypes.c_float), ("even", ctypes.c_float))]
+    _fields_ = [(n, t) for n, t in (("open", ctypes.c_float), ("soft", ctypes.c_float), ("corners", ctypes.c_float), ("finest", ctypes.c_int), ("rays", ctypes.c_int), ("own", ctypes.c_int), ("ratio", ctypes.c_int), ("reach", ctypes.c_float), ("least", ctypes.c_float), ("widest", ctypes.c_int), ("still", ctypes.c_int), ("frame", ctypes.c_uint32), ("filter", ctypes.c_int), ("groups", ctypes.c_int), ("classic", ctypes.c_int), ("settle", ctypes.c_int), ("few", ctypes.c_float), ("even", ctypes.c_float))]
 
 
-DEFAULT = dict(open=.35, soft=0., corners=0., finest=0, hidden=0, rays=4, own=32, ratio=1, reach=.5, least=3., widest=8, still=1, frame=0, filter=1, groups=1, settle=1, few=24., even=.1)
+DEFAULT = dict(open=.35, soft=0., corners=0., finest=0, rays=4, own=32, ratio=1, reach=.5, least=3., widest=8, still=1, frame=0, filter=1, groups=1, classic=0, settle=1, few=24., even=.1)
 
 
 class World:
-    def __init__(self, scene, W=480, H=270, crop=(0, 0, 1, 1), order=1, block=64, hides=0):
+    def __init__(self, scene, W=480, H=270, crop=(0, 0, 1, 1), order=1, block=64):
         self.scene, self.W, self.H, self.crop = scene, W, H, np.float32(crop)
-        v, n, t, m = scene.rest()
-        v, n, t, m = (np.ascontiguousarray(a, d) for a, d in ((v, _f), (n, _f), (t, np.uint32), (m, _f)))
-        self.w = ctypes.c_void_p(L.world_new(P(v), P(n), ctypes.c_size_t(len(v)), P(t), ctypes.c_size_t(len(t)), P(m)))
-        self.how = (order, block, hides)
+        self.w, self.how = None, (order, block)
+        self.moves = scene.rest.__code__.co_argcount > 1
 
     def at(self, t):
         self.t = t
-        if hasattr(self.scene, "move"):
-            raise NotImplementedError
-        c, e = (np.ascontiguousarray(x) for x in self.scene.body(t))
-        self.body, self.light = c, e
-        self.hold()
+        if self.w is None or self.moves:
+            if self.w is not None:
+                L.world_free(self.w)
+            v, n, tr, m = (np.ascontiguousarray(a, d) for a, d in zip(self.scene.rest(t) if self.moves else self.scene.rest(), (_f, _f, np.uint32, _f)))
+            self.w = ctypes.c_void_p(L.world_new(P(v), P(n), ctypes.c_size_t(len(v)), P(tr), ctypes.c_size_t(len(tr)), P(m)))
+        if hasattr(self.scene, "cells"):
+            low, side, c, takes = self.scene.cells(t)
+            self.cells = [np.ascontiguousarray(a, d) for a, d in ((low, _f), (c.shape[:3], np.int32), (c, _f), (takes, _f))]
+            low, n, c, takes = self.cells
+            L.body_cells(self.w, P(low), ctypes.c_float(side), P(n), P(c), P(takes), self.how[1])
+            self.body = c
+        else:
+            self.body, self.light = (np.ascontiguousarray(x) for x in self.scene.body(t))
+            self.hold()
         cam = self.scene.look(t, self.W, self.H)
         self.s, self.glow = np.zeros((self.H, self.W), SPOT), np.zeros((self.H, self.W, 3), _f)
         L.spots(self.w, P(cam), self.W, self.H, P(self.crop), P(self.s), P(self.glow))
         return self
 
-    def hold(self, order=None, block=None, hides=None):
-        o, b, h = (y if x is None else x for x, y in zip((order, block, hides), self.how))
-        self.how = (o, b, h)
-        L.body_set(self.w, P(self.body), P(self.light), ctypes.c_size_t(len(self.body)), o, b, h)
+    def hold(self, order=None, block=None):
+        self.how = tuple(y if x is None else x for x, y in zip((order, block), self.how))
+        L.body_set(self.w, P(self.body), P(self.light), ctypes.c_size_t(len(self.body)), *self.how)
 
     def zeros(self): return np.zeros((self.H, self.W, 3), _f)
 
@@ -92,14 +98,30 @@ class World:
         self.share = sh
         return (m, l) if lobes else m
 
+    def cells_make(self, finest=0, maps=2, rays=16):
+        n = L.cells_make(self.w, finest, maps, rays)
+        assert n >= 0
+        o = np.zeros(3)
+        L.cells_info(P(o))
+        self.cells_ = dict(zip(("cells", "maps", "finest"), o.astype(int)))
+
+    def places(self, finest=0, maps=2, maprays=16, **k):
+        """The form by cells that stand still."""
+        self.cells_make(finest, maps, maprays)
+        m, sh, st = self.zeros(), np.zeros((self.H, self.W), _f), np.zeros(8)
+        L.lit_cells(self.w, P(self.s), self.W, self.H, ctypes.byref(self.set(**k)), P(m), None, P(sh), P(st))
+        self.stats = dict(zip(("rays", "steps", "looked", "own", "need", "lit", "pieces"), st))
+        self.share = sh
+        return m
+
     def balls(self, count, n=64):
         m = self.zeros()
         L.balls(self.w, P(self.s), self.W, self.H, count, n, P(m))
         return m
 
     def picture(self, matte, lobe=None):
-        c = self.s["albedo"] * (1 - self.s["metal"][..., None]) * matte + self.glow
-        return c if lobe is None else c + lobe
+        c = self.s["albedo"] * (1 - self.s["metal"][..., None]) * matte
+        return (c if lobe is None else c + lobe) * self.s["through"][..., None] + self.glow
 
 
 def shown(c, exposure=1.0):

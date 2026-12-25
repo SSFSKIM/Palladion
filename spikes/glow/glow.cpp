@@ -57,10 +57,11 @@ struct Node {
     float area = 0;  // over which the emission is spread: light / area is the brightness
     float size = 0;  // the spread's square root, as a radius
     float bound = 0; // no part is further from the middle
+    V low{1e30f, 1e30f, 1e30f}, high{-1e30f, -1e30f, -1e30f};  // its box
+    float even = 0;  // the part of the weight that shines every way alike: a density's
     float bend = 1;  // sqrt(d nn d) counts too much where normals differ: 1 for a plane, .9 for a rod, .866 for a ball, and between by the squares' own square
 };
-struct Tri { V a, b, c, n, e; float area; };
-static const int kSelf = 8;  // directions a side, for what a block's own body lets out
+struct Tri { V a, b, c, n, e; float area; bool cell = false; };  // or a cell of a density: `a` its low corner, `area` its volume, `e` its light a metre
 
 struct Body {
     std::vector<Tri> tri;
@@ -68,7 +69,11 @@ struct Body {
     std::vector<double> cdf;
     int deep = 0, blockLevel = 0;
     size_t count = 0;             // triangles, before padding to a power of two
-    std::vector<float> self;      // by node down to blockLevel: kSelf^2 parts let out
+    int cells[3] = {0, 0, 0};     // of a density: its grid
+    V low;
+    float side = 0;
+    std::vector<V> shines;
+    std::vector<float> takes;     // a metre
     RTCScene rtc = nullptr;
     double total = 0;
 };
@@ -118,6 +123,8 @@ extern "C" World* world_new(const float* v, const float* vn, size_t nv, const ui
     w->rtc = mesh(v, nv, t, nt, true);
     return w;
 }
+// Takes all that rests out of the way: what is left is the body and what it hides of itself.
+extern "C" void world_open(World* w) { rtcReleaseScene(w->rtc); w->rtc = mesh(nullptr, 0, nullptr, 0, false); }
 extern "C" void world_free(World* w) { rtcReleaseScene(w->rtc); if (w->body.rtc) rtcReleaseScene(w->body.rtc); delete w; }
 
 static uint32_t spread10(uint32_t x) { x &= 1023; x = (x | x << 16) & 0x30000ff; x = (x | x << 8) & 0x300f00f; x = (x | x << 4) & 0x30c30c3; return (x | x << 2) & 0x9249249; }
@@ -125,18 +132,27 @@ static Node join(const Node& a, const Node& b) {
     Node o;
     o.light = a.light + b.light, o.w = a.w + b.w, o.area = a.area + b.area;
     if (o.w <= 0) { o.mid = a.mid; return o; }
+    o.low = {std::min(a.low.x, b.low.x), std::min(a.low.y, b.low.y), std::min(a.low.z, b.low.z)}, o.high = {std::max(a.high.x, b.high.x), std::max(a.high.y, b.high.y), std::max(a.high.z, b.high.z)};
     const float p = a.w / o.w, q = b.w / o.w;
     o.mid = a.mid * p + b.mid * q, o.n = a.n * p + b.n * q, o.nn = a.nn * p + b.nn * q;
-    o.bend = .8f + .2f * (o.nn.xx * o.nn.xx + o.nn.yy * o.nn.yy + o.nn.zz * o.nn.zz + 2 * (o.nn.xy * o.nn.xy + o.nn.xz * o.nn.xz + o.nn.yz * o.nn.yz));
+    o.even = a.even * p + b.even * q;
+    const float f = std::max(1 - o.even, 1e-6f);
+    o.bend = .8f + .2f / (f * f) * (o.nn.xx * o.nn.xx + o.nn.yy * o.nn.yy + o.nn.zz * o.nn.zz + 2 * (o.nn.xy * o.nn.xy + o.nn.xz * o.nn.xz + o.nn.yz * o.nn.yz));
     const V d = b.mid - a.mid;
     o.cov = a.cov * p + b.cov * q + outer(d, p * q);
     o.size = std::sqrt(std::max(o.cov.xx + o.cov.yy + o.cov.zz, 0.f));
     o.bound = std::max(a.w > 0 ? a.bound + len(a.mid - o.mid) : 0.f, b.w > 0 ? b.bound + len(b.mid - o.mid) : 0.f);
     return o;
 }
-static Node leaf(const Tri& t) {
+static Node leaf_(const Tri& t) {
     Node o;
+    if (t.cell) {
+        const float h = std::cbrt(t.area);
+        o.light = t.e * t.area, o.w = grey(o.light), o.mid = t.a + V{h, h, h} * .5f, o.even = 1, o.cov = {h * h / 12, h * h / 12, h * h / 12, 0, 0, 0}, o.size = h * .5f, o.bound = h * .866f, o.low = t.a, o.high = t.a + V{h, h, h};
+        return o;
+    }
     o.area = t.area, o.light = t.e * t.area, o.w = grey(o.light);
+    for (V p : {t.a, t.b, t.c}) o.low = {std::min(o.low.x, p.x), std::min(o.low.y, p.y), std::min(o.low.z, p.z)}, o.high = {std::max(o.high.x, p.x), std::max(o.high.y, p.y), std::max(o.high.z, p.z)};
     o.mid = (t.a + t.b + t.c) * (1 / 3.f);
     const V a = t.a - o.mid, b = t.b - o.mid, c = t.c - o.mid;
     o.cov = (outer(a, 1) + outer(b, 1) + outer(c, 1)) * (1 / 12.f);
@@ -144,28 +160,37 @@ static Node leaf(const Tri& t) {
     o.size = std::sqrt(o.cov.xx + o.cov.yy + o.cov.zz), o.bound = std::sqrt(std::max({dot(a, a), dot(b, b), dot(c, c)}));
     return o;
 }
-static V octa(float u, float v) { u = 2 * u - 1, v = 2 * v - 1; V o{u, v, 1 - std::abs(u) - std::abs(v)}; if (o.z < 0) { const float x = (1 - std::abs(o.y)) * (o.x < 0 ? -1 : 1), y = (1 - std::abs(o.x)) * (o.y < 0 ? -1 : 1); o.x = x, o.y = y; } return unit(o); }
-static void octaOf(V d, float& u, float& v) { const float s = 1 / (std::abs(d.x) + std::abs(d.y) + std::abs(d.z)); float x = d.x * s, y = d.y * s; if (d.z < 0) { const float a = (1 - std::abs(y)) * (x < 0 ? -1 : 1), b = (1 - std::abs(x)) * (y < 0 ? -1 : 1); x = a, y = b; } u = x * .5f + .5f, v = y * .5f + .5f; }
-
 // corners: 9 a triangle; light: 3 a triangle. order 0: as given (an engine's blocks by index); 1: along a curve through space.
-// rays: of each block, to see what of it its own body hides, over kSelf^2 directions; 0 for none.
-extern "C" void body_set(World* w, const float* corners, const float* light, size_t nt, int order, int blockTris, int rays) {
+static std::vector<uint32_t> along(const std::vector<V>& mid, int order) {
+    std::vector<uint32_t> at(mid.size()), key(mid.size());
+    for (size_t i = 0; i < at.size(); ++i) {  // by a grid that stands still in the world, 2 cm wide over 20 m
+        auto q = [](float x) { return uint32_t(std::clamp(x / .02f + 512.f, 0.f, 1023.f)); };
+        at[i] = i, key[i] = order ? spread10(q(mid[i].x)) | spread10(q(mid[i].y)) << 1 | spread10(q(mid[i].z)) << 2 : 0;
+    }
+    std::stable_sort(at.begin(), at.end(), [&](uint32_t x, uint32_t y) { return key[x] < key[y]; });
+    return at;
+}
+static void finish(Body& b, int blockTris) {
+    b.count = b.tri.size();
+    while ((size_t(1) << b.deep) < std::max<size_t>(b.count, 1)) ++b.deep;
+    const size_t n = size_t(1) << b.deep;
+    b.node.resize(2 * n);
+    for (size_t i = 0; i < b.count; ++i) b.node[n + i] = leaf_(b.tri[i]);
+    for (size_t i = n - 1; i >= 1; --i) b.node[i] = join(b.node[2 * i], b.node[2 * i + 1]);
+    int bl = 0;
+    while ((1 << bl) < blockTris) ++bl;
+    b.blockLevel = std::max(b.deep - bl, 0);
+    b.cdf.resize(b.count);
+    for (size_t i = 0; i < b.count; ++i) b.total += b.node[n + i].w, b.cdf[i] = b.total;
+}
+extern "C" void body_set(World* w, const float* corners, const float* light, size_t nt, int order, int blockTris) {
     Body& b = w->body;
     if (b.rtc) rtcReleaseScene(b.rtc);
     b = Body{};
-    std::vector<uint32_t> at(nt);
-    for (size_t i = 0; i < nt; ++i) at[i] = i;
     const V* c = (const V*)corners;
-    if (order == 1) {
-        std::vector<uint32_t> key(nt);
-        for (size_t i = 0; i < nt; ++i) {  // by a grid that stands still in the world, 2 cm wide over 20 m
-            const V m = (c[3 * i] + c[3 * i + 1] + c[3 * i + 2]) * (1 / 3.f);
-            auto q = [](float x) { return uint32_t(std::clamp(x / .02f + 512.f, 0.f, 1023.f)); };
-            key[i] = spread10(q(m.x)) | spread10(q(m.y)) << 1 | spread10(q(m.z)) << 2;
-        }
-        std::stable_sort(at.begin(), at.end(), [&](uint32_t x, uint32_t y) { return key[x] < key[y]; });
-    }
-    for (uint32_t i : at) {
+    std::vector<V> mid(nt), v;
+    for (size_t i = 0; i < nt; ++i) mid[i] = (c[3 * i] + c[3 * i + 1] + c[3 * i + 2]) * (1 / 3.f);
+    for (uint32_t i : along(mid, order)) {
         Tri t{c[3 * i], c[3 * i + 1], c[3 * i + 2], {}, ((const V*)light)[i], 0};
         const V n = cross(t.b - t.a, t.c - t.a);
         t.area = .5f * len(n);
@@ -173,62 +198,59 @@ extern "C" void body_set(World* w, const float* corners, const float* light, siz
         t.n = unit(n);
         b.tri.push_back(t);
     }
-    b.count = b.tri.size();
-    std::vector<V> v;
     std::vector<uint32_t> ix;
     for (auto& t : b.tri) v.push_back(t.a), v.push_back(t.b), v.push_back(t.c);
     for (size_t i = 0; i < v.size(); ++i) ix.push_back(i);
-    b.rtc = mesh((float*)v.data(), v.size(), ix.data(), b.count, false);
-    while ((size_t(1) << b.deep) < std::max<size_t>(b.count, 1)) ++b.deep;
-    const size_t n = size_t(1) << b.deep;
-    b.node.resize(2 * n);
-    for (size_t i = 0; i < b.count; ++i) b.node[n + i] = leaf(b.tri[i]);
-    for (size_t i = n - 1; i >= 1; --i) b.node[i] = join(b.node[2 * i], b.node[2 * i + 1]);
-    int bl = 0;
-    while ((1 << bl) < blockTris) ++bl;
-    b.blockLevel = std::max(b.deep - bl, 0);
-    b.cdf.resize(b.count);
-    for (size_t i = 0; i < b.count; ++i) b.total += b.node[n + i].w, b.cdf[i] = b.total;
-    if (rays) {
-        const size_t blocks = size_t(1) << b.blockLevel, per = n >> b.blockLevel;
-        const int dirs = kSelf * kSelf;
-        b.self.assign(2 * blocks * dirs, 1.f);
-        std::vector<float> asked(2 * blocks * dirs, 0.f), open(2 * blocks * dirs, 0.f);
-        rows(int(blocks), [&](int k) {
-            const size_t first = k * per, last = std::min(first + per, b.count);
-            if (first >= last) return;
-            const Node& no = b.node[blocks + k];
-            for (int d = 0; d < dirs; ++d) {
-                float a = 0, s = 0;
-                for (int r = 0; r < rays; ++r) {
-                    const uint32_t h = hash(d * 64 + r);
-                    const V to = octa((d % kSelf + ((r * .7549f + .5f) - std::floor(r * .7549f + .5f))) / kSelf, (d / kSelf + ((r * .5698f + .5f) - std::floor(r * .5698f + .5f))) / kSelf);
-                    // a triangle by its emission, a fixed one for each direction and ray
-                    float u = (h >> 8) * (1.f / 16777216.f);
-                    size_t i = blocks + k;
-                    while (i < n) { const float p = b.node[2 * i].w / std::max(b.node[i].w, 1e-30f); if (u < p) u /= p, i = 2 * i; else u = (u - p) / std::max(1 - p, 1e-9f), i = 2 * i + 1; }
-                    if (i - n >= b.count) continue;
-                    const Tri& t = b.tri[i - n];
-                    const float c = dot(t.n, to);
-                    if (c <= 0) continue;
-                    a += c;
-                    if (!blocked(b.rtc, (t.a + t.b + t.c) * (1 / 3.f) + t.n * 1e-4f, to, 1e-4f, 1e30f)) s += c;
-                }
-                asked[(blocks + k) * dirs + d] = a * no.w / rays, open[(blocks + k) * dirs + d] = s * no.w / rays;
-            }
-        });
-        for (size_t i = 2 * blocks - 1; i >= 1; --i)
-            for (int d = 0; d < dirs; ++d) {
-                const size_t j = i * dirs + d;
-                if (i < blocks) asked[j] = asked[2 * i * dirs + d] + asked[(2 * i + 1) * dirs + d], open[j] = open[2 * i * dirs + d] + open[(2 * i + 1) * dirs + d];
-                b.self[j] = asked[j] > 0 ? open[j] / asked[j] : 1.f;
-            }
+    b.rtc = mesh((float*)v.data(), v.size(), ix.data(), b.tri.size(), false);
+    finish(b, blockTris);
+}
+extern "C" void body_cells(World* w, const float* low, float side, const int* n, const float* light, const float* takes, int blockTris) {
+    Body& b = w->body;
+    if (b.rtc) rtcReleaseScene(b.rtc);
+    b = Body{};
+    b.rtc = mesh(nullptr, 0, nullptr, 0, false);
+    const size_t all = size_t(n[0]) * n[1] * n[2];
+    b.low = *(const V*)low, b.side = side, b.shines.assign((const V*)light, (const V*)light + all), b.takes.assign(takes, takes + all);
+    std::copy(n, n + 3, b.cells);
+    std::vector<Tri> t;
+    std::vector<V> mid;
+    for (int x = 0; x < n[0]; ++x) for (int y = 0; y < n[1]; ++y) for (int z = 0; z < n[2]; ++z) {
+        const V e = b.shines[(size_t(x) * n[1] + y) * n[2] + z];
+        if (grey(e) <= 1e-4f) continue;
+        Tri q;
+        q.a = b.low + V{float(x), float(y), float(z)} * side, q.e = e, q.area = side * side * side, q.cell = true;
+        t.push_back(q), mid.push_back(q.a + V{side, side, side} * .5f);
     }
+    for (uint32_t i : along(mid, 1)) b.tri.push_back(t[i]);
+    finish(b, blockTris);
+}
+// Along a way through the density: what it lets by, and what it sends.
+static float lets(const Body& b, V o, V d, float far, V* sends = nullptr) {
+    if (!b.side) return 1;
+    float t0 = 0, t1 = far;
+    const float p[3] = {o.x, o.y, o.z}, q[3] = {d.x, d.y, d.z}, l[3] = {b.low.x, b.low.y, b.low.z};
+    for (int k = 0; k < 3; ++k) {
+        const float a = (l[k] - p[k]) / (std::abs(q[k]) > 1e-9f ? q[k] : 1e-9f), c = (l[k] + b.cells[k] * b.side - p[k]) / (std::abs(q[k]) > 1e-9f ? q[k] : 1e-9f);
+        t0 = std::max(t0, std::min(a, c)), t1 = std::min(t1, std::max(a, c));
+    }
+    if (t1 <= t0) return 1;
+    const int n = int(std::ceil((t1 - t0) / (b.side * .7f)));
+    const float step = (t1 - t0) / n;
+    float open = 1;
+    for (int k = 0; k < n; ++k) {
+        const V at = (o + d * (t0 + (k + .5f) * step) - b.low) * (1 / b.side);
+        const int x = std::clamp(int(at.x), 0, b.cells[0] - 1), y = std::clamp(int(at.y), 0, b.cells[1] - 1), z = std::clamp(int(at.z), 0, b.cells[2] - 1);
+        const size_t i = (size_t(x) * b.cells[1] + y) * b.cells[2] + z;
+        const float part = std::exp(-b.takes[i] * step);
+        if (sends) *sends += b.shines[i] * (open * std::sqrt(part) * step);
+        open *= part;
+    }
+    return open;
 }
 extern "C" size_t body_info(World* w, double* o) { o[0] = w->body.total, o[1] = w->body.count, o[2] = 1 << w->body.blockLevel; return w->body.count; }
 
 // ---- What the camera sees.
-struct Spot { V at, g, n, v; Mat m; int id; };  // id: -1 nothing, -2 the body, else a surface's triangle
+struct Spot { V at, g, n, v; Mat m; int id; float through; };  // id: -1 nothing, -2 the body, else a surface's triangle
 struct Camera { V from, right, up, ahead; };    // right and up as long as half the picture at distance 1
 extern "C" void spots(World* w, const Camera* c, int W, int H, const float* crop, Spot* out, float* glow) {
     rows(H, [&](int y) {
@@ -241,7 +263,8 @@ extern "C" void spots(World* w, const Camera* c, int W, int H, const float* crop
             float bu, bv, tb = w->body.count ? meets(w->body.rtc, c->from, d, 1e-3f, t, &bp, &bu, &bv) : 1e30f;
             Spot& s = out[y * W + x];
             V& e = ((V*)glow)[y * W + x];
-            s = {}, e = {}, s.id = -1;
+            s = {}, e = {}, s.id = -1, s.through = 1;
+            if (w->body.side) s.through = lets(w->body, c->from, d, t, &e);
             if (tb < t) { s.id = -2, s.at = c->from + d * tb; const Tri& q = w->body.tri[bp]; if (dot(q.n, d) < 0) e = q.e; continue; }
             if (t > 1e29f) continue;
             const uint32_t* i = &w->t[3 * p];
@@ -288,7 +311,8 @@ extern "C" void exact(World* w, const Spot* s, int W, int H, int n, uint32_t see
                 V tx, ty;
                 basis(p.n, tx, ty);
                 const V o = p.at + p.g * 1e-4f;
-                const float na = n / 2, nc = shiny ? n / 4 : n / 2, nl = shiny ? n / 4 : 0;
+                const bool cells = b.side > 0;
+                const float na = cells ? n : n / 2, nc = cells ? 0 : shiny ? n / 4 : n / 2, nl = cells ? 0 : shiny ? n / 4 : 0;
                 auto add = [&](V d, const Tri& t, float far) {
                     const float c = -dot(t.n, d), nd = dot(p.n, d);
                     if (c <= 0 || nd <= 0) return;
@@ -303,6 +327,18 @@ extern "C" void exact(World* w, const Spot* s, int W, int H, int n, uint32_t see
                     const double u = (j + r.f()) / na * b.total;
                     const size_t k = std::min<size_t>(std::upper_bound(b.cdf.begin(), b.cdf.end(), u) - b.cdf.begin(), b.count - 1);
                     const Tri& t = b.tri[k];
+                    if (t.cell) {
+                        const V q = t.a + V{r.f(), r.f(), r.f()} * b.side - o;
+                        const float d2 = dot(q, q), far = std::sqrt(d2), nd = dot(q, p.n) / far;
+                        const V d = q * (1 / far);
+                        if (nd <= 0) continue;
+                        const V e = bent(d, p.g);
+                        if (blocked(w->rtc, o, e, 1e-4f, far)) continue;
+                        const float k = lets(b, o, e, far) * float(b.total) / (grey(t.e) * d2 * na);
+                        m += t.e * (nd / PI * k);
+                        if (shiny) l += lobe(lo, p, d) * t.e * k;
+                        continue;
+                    }
                     float a = r.f(), c = r.f();
                     if (a + c > 1) a = 1 - a, c = 1 - c;
                     const V q = t.a + (t.b - t.a) * a + (t.c - t.a) * c - o;  // from where the ray starts: else a slant face stands in its own way
@@ -363,6 +399,13 @@ extern "C" void thrown(World* w, const Spot* s, int W, int H, int n, int steps, 
                         auto weigh = [&](const Tri& tr, V l, float far) { const float cb = -dot(tr.n, l), nl = dot(nn, l); if (cb <= 0 || nl <= 0) return V{}; return tr.e * (nl / PI / (grey(tr.e) / b.total * far * far / cb + nl / PI)); };
                         const double z = r.f() * b.total;
                         const Tri& tr = b.tri[std::min<size_t>(std::upper_bound(b.cdf.begin(), b.cdf.end(), z) - b.cdf.begin(), b.count - 1)];
+                        if (tr.cell) {
+                            const V q = tr.a + V{r.f(), r.f(), r.f()} * b.side - o2;
+                            const float d2 = dot(q, q), far = std::sqrt(d2);
+                            const V l = q * (1 / far);
+                            if (dot(l, nn) > 0) { const V m = bent(l, g); if (!blocked(w->rtc, o2, m, 1e-4f, far)) sum += through * tr.e * (lets(b, o2, m, far) * dot(l, nn) / PI * float(b.total) / (grey(tr.e) * d2)); }
+                            continue;
+                        }
                         float e = r.f(), f = r.f();
                         if (e + f > 1) e = 1 - e, f = 1 - f;
                         const V to = tr.a + (tr.b - tr.a) * e + (tr.c - tr.a) * f - o2;
@@ -388,7 +431,6 @@ struct Set {
     float soft = .0f;      // and from this part less than that on it is mixed with its halves, so that nothing jumps
     float corners = 0;     // over this size to distance the finest piece is taken corner by corner, exactly; 0: never
     int finest = 0;        // 0: down to blocks, else levels below them
-    int self = 0;          // use what the body itself hides
     int rays = 4, own = 32;
     int ratio = 1;         // 1: closed form, put right by its rays, times the share; 2: not put right; 0: the rays' light alone, filtered the same (a light tree)
     float reach = .5f;     // the filter's half width, in widths of the edge
@@ -397,7 +439,8 @@ struct Set {
     int still = 1;         // 0: every frame other points
     uint32_t frame = 0;
     int filter = 1;
-    int groups = 1;
+    int groups = 1;        // shares of their own for so many parts of the body
+    int classic = 0;       // for a rival: pieces are picked from the top by power over distance squared and bounds of the angles, as light trees do
     int settle = 1;
     float few = 24;
     float even = .1f;      // what the closed form misses is even over this part of the distance to the body
@@ -407,6 +450,7 @@ struct Pieces { Piece p[1024]; int n = 0; V m, l; float c = 0; int looked = 0; S
 
 // The light of a triangle on a white surface, exactly, what is under the horizon cut off (Lambert's sum over its sides).
 static float cornersLight(const Tri& t, V at, V n) {
+    if (t.cell) { const float h = std::cbrt(t.area); const V d = t.a + V{h, h, h} * .5f - at; const float d2 = dot(d, d) + h * h * .25f; return std::max(dot(d, n), 0.f) * t.area / (d2 * std::sqrt(d2) * PI); }
     V p[4], q[3] = {t.a - at, t.b - at, t.c - at};
     if (dot(q[0], t.n) >= 0) return 0;
     int k = 0;
@@ -425,37 +469,42 @@ static float cornersLight(const Tri& t, V at, V n) {
     }
     return std::max(-sum, 0.f) / (2 * PI);  // seen from its front, corners run the other way round
 }
-static float selfOf(const Body& b, size_t i, V to) {
-    float u, v;
-    octaOf(to, u, v);
-    u = u * kSelf - .5f, v = v * kSelf - .5f;
-    const int x = int(std::floor(u)), y = int(std::floor(v));
-    const float fx = u - x, fy = v - y;
-    auto at = [&](int a, int c) {  // over the map's edge: turned about, as the map folds
-        if (a < 0) a = 0, c = kSelf - 1 - c; else if (a >= kSelf) a = kSelf - 1, c = kSelf - 1 - c;
-        if (c < 0) c = 0, a = kSelf - 1 - a; else if (c >= kSelf) c = kSelf - 1, a = kSelf - 1 - a;
-        return b.self[i * kSelf * kSelf + c * kSelf + a];
-    };
-    return (at(x, y) * (1 - fx) + at(x + 1, y) * fx) * (1 - fy) + (at(x, y + 1) * (1 - fx) + at(x + 1, y + 1) * fx) * fy;
-}
 // What a piece brings to a place, as if it were a spread of small faces about its middle: brightness times the solid angle of what faces the place, times the cosine of what stands over the horizon.
-static void bring(const Body& b, size_t i, const Spot& s, const Lobe* lo, const Set& set, V& m, V& l, V& to, float& far) {
-    const Node& q = b.node[i];
+// The part of its surface that a piece turns towards a place, `to` the way from there.
+static float facesOf(const Node& q, V to) {
+    const float all = q.bend * std::sqrt(std::max(form(q.nn, to) * (1 - q.even), 0.f));
+    return q.even + std::max(.5f * (all - dot(q.n, to)), q.bend < .9999f ? .01f * all : 0.f);
+}
+static void bringNode(const Node& q, const Spot& s, const Lobe* lo, V& m, V& l, V& to, float& far, const V* sends = nullptr) {
     const V d = q.mid - s.at;
     const float d2 = dot(d, d), dist = std::sqrt(std::max(d2, 1e-12f));
     to = d * (1 / dist), far = dist;
-    const float all = q.bend * std::sqrt(std::max(form(q.nn, to), 0.f)), faces = std::max(.5f * (all - dot(q.n, to)), q.bend < .9999f ? .01f * all : 0.f);
+    const float faces = facesOf(q, to);
     if (faces <= 0) { m = l = {}; return; }
-    // The height over the horizon, of a spread of height `sg`: its mean where cut at 0.
-    const float h = dot(d, s.n), sg = std::sqrt(std::max(form(q.cov, s.n), 0.f)) + 1e-9f, z = h / sg;
-    float up;
-    if (z > 3) up = h; else if (z < -3) up = 0; else up = h * .5f * std::erfc(-z * .70710678f) + sg * .39894228f * std::exp(-.5f * z * z);
-    float part = faces;
-    if (set.self && i < b.self.size() / (kSelf * kSelf)) part *= std::max(selfOf(b, i, to * -1), .02f);
+    // The height over the horizon, its mean where cut at 0: the spread taken as even between two heights, so that what lies wholly under the horizon brings nothing.
+    const float h = dot(d, s.n), sg = std::sqrt(std::max(form(q.cov, s.n), 0.f)) * 1.7320508f + 1e-9f;
+    const V half = (q.high - q.low) * .5f, middle = (q.high + q.low) * .5f - s.at;
+    const float reach = std::abs(s.n.x) * half.x + std::abs(s.n.y) * half.y + std::abs(s.n.z) * half.z, high = std::min(h + sg, dot(middle, s.n) + reach), low = std::max(h - sg, dot(middle, s.n) - reach);
+    const float up = low >= 0 ? h : high <= 0 ? 0.f : high * high / (2 * std::max(high - low, 1e-9f));
     // A disc of the same area seen face on: exact on its axis, and never more than half of all directions.
-    const float solid = part / (d2 + std::max(q.area * faces / PI, q.size * q.size));
-    m = q.light * (solid * up / dist / PI);
-    if (lo) l = lobe(*lo, s, to, .5f * q.size * q.size / d2) * q.light * solid;
+    float solid;
+    if (sends) {
+        // The mean of (n d) / r^3 over the spread, to the second order: spread evenly all ways it adds nothing.
+        const V cd{q.cov.xx * d.x + q.cov.xy * d.y + q.cov.xz * d.z, q.cov.xy * d.x + q.cov.yy * d.y + q.cov.yz * d.z, q.cov.xz * d.x + q.cov.yz * d.y + q.cov.zz * d.z};
+        const float tr = q.size * q.size, e = (7.5f * dot(d, cd) / d2 - 1.5f * tr) / d2 - (h > sg ? 3 * dot(s.n, cd) / (h * d2) : 0.f);
+        solid = faces / d2 * std::clamp(1 + e, .4f, 1.6f);
+    } else solid = faces / (d2 + std::max(q.area * faces / PI, q.size * q.size));
+    const V light = sends ? *sends * (1 / faces) : q.light;
+    m = light * (solid * up / dist / PI);
+    if (lo) l = lobe(*lo, s, to, .5f * q.size * q.size / d2) * light * solid;
+}
+static void bring(const Body& b, size_t i, const Spot& s, const Lobe* lo, const Set&, V& m, V& l, V& to, float& far) { bringNode(b.node[i], s, lo, m, l, to, far); }
+static float classicOf(const Node& q, const Spot& s) {
+    const V d = q.mid - s.at;
+    const float dist = std::max(len(d), q.size), nl = std::clamp(dot(d, s.n) / std::max(len(d), 1e-9f), -1.f, 1.f), k = len(q.n);
+    const float spread = std::asin(std::min(q.bound / dist, 1.f)), here = std::max(std::acos(nl) - spread, 0.f);
+    const float turn = k > .5f ? std::acos(std::min(k, 1.f)) * 1.4f : PI, there = k > .5f ? std::max(std::acos(std::clamp(-dot(q.n, d) / (k * std::max(len(d), 1e-9f)), -1.f, 1.f)) - turn - spread, 0.f) : 0.f;
+    return q.w * std::max(std::cos(std::min(here, PI / 2)), 0.f) * std::max(std::cos(std::min(there, PI / 2)), 0.f) / (dist * dist);
 }
 static void gather(const Body& b, const Spot& s, const Lobe* lo, const Set& set, Pieces& o) {
     o.n = 0, o.m = o.l = {}, o.c = 0, o.looked = 0;
@@ -547,6 +596,7 @@ static float choose(const Body& b, const Spot& s, const Lobe* lo, const Set& set
             V m, l, to;
             float far;
             v[h] = 0;
+            if (set.classic) { v[h] = b.node[2 * i + h].w > 0 ? classicOf(b.node[2 * i + h], s) + 1e-9f : 0; continue; }
             if (b.node[2 * i + h].w > 0) { bring(b, 2 * i + h, s, lo, set, m, l, to, far); v[h] = grey(m) * white + (lo ? grey(l) : 0) + 1e-3f * b.node[2 * i + h].w / std::max(b.node[i].w, 1e-30f) * q.c; }
         }
         ++steps;
@@ -557,6 +607,7 @@ static float choose(const Body& b, const Spot& s, const Lobe* lo, const Set& set
     tri = i - n;
     if (tri >= b.count) return 0;
     const Tri& t = b.tri[tri];
+    if (t.cell) { at = t.a + V{a, c, u} * b.side; return dens / t.area / std::max(q.mix, 1e-6f); }
     if (a + c > 1) a = 1 - a, c = 1 - c;
     at = t.a + (t.b - t.a) * a + (t.c - t.a) * c;
     return dens / t.area / std::max(q.mix, 1e-6f);  // where a piece is mixed with its halves, each brings its part
@@ -565,6 +616,9 @@ static float choose(const Body& b, const Spot& s, const Lobe* lo, const Set& set
 static float radical(uint32_t i) { i = (i << 16) | (i >> 16); i = ((i & 0x00ff00ffu) << 8) | ((i & 0xff00ff00u) >> 8); i = ((i & 0x0f0f0f0fu) << 4) | ((i & 0xf0f0f0f0u) >> 4); i = ((i & 0x33333333u) << 2) | ((i & 0xccccccccu) >> 2); i = ((i & 0x55555555u) << 1) | ((i & 0xaaaaaaaau) >> 1); return i * (1.f / 4294967296.f); }
 static uint32_t shareOf(int x, int y) { return (x & 1) | (y & 1) << 1 | (x >> 1 & 1) << 2 | (y >> 1 & 1) << 3 | (x >> 2 & 1) << 4 | (y >> 2 & 1) << 5; }
 
+// The same place in 64 x 64 pixels, and a second number that spreads evenly beside the first (Sobol's second row).
+static uint32_t longShare(int x, int y) { uint32_t o = 0; for (int k = 0; k < 6; ++k) o |= uint32_t(x >> k & 1) << (2 * k) | uint32_t(y >> k & 1) << (2 * k + 1); return o; }
+static float second(uint32_t i) { uint32_t o = 0; for (uint32_t v = 0x80000000u; i; i >>= 1, v ^= v >> 1) if (i & 1) o ^= v; return o * (1.f / 4294967296.f); }
 struct Told {  // sums over a place's rays, by channel
     V told, open;        // what its points bring where the body itself lets them, over how thickly they lie; and of that what nothing else stops
     V ltold, lopen;      // the same of the lobe
@@ -582,16 +636,17 @@ static void ask(World* w, const Spot& s, const Lobe* lo, const Set& set, const P
     const V o2 = s.at + s.g * 1e-4f, q = at - o2;  // from where the ray starts: else a slant face stands in its own way
     const float d2 = dot(q, q), far = std::sqrt(d2);
     const V d = q * (1 / far);
-    const float cb = -dot(t.n, d), nl = dot(s.n, d);
+    const float cb = t.cell ? 1 : -dot(t.n, d), nl = dot(s.n, d);
     if (cb <= 0 || nl <= 0) return;
     const float k = cb / d2 / dens;
-    const V m = t.e * (nl / PI * k), l = lo ? lobe(*lo, s, d) * t.e * k : V{};
+    V m = t.e * (nl / PI * k), l = lo ? lobe(*lo, s, d) * t.e * k : V{};
     const V e = bent(d, s.g);
     ++cast;
     const float hit = meets(w->rtc, o2, e, 1e-4f, far * .9999f);
     const bool stopped = hit < 1e29f;
     if (stopped) ++cast;
-    if (blocked(w->body.rtc, o2, e, 0, far * .9998f - 1e-5f)) return;
+    if (t.cell) { const float by = lets(w->body, o2, e, far); m = m * by, l = l * by; }
+    else if (blocked(w->body.rtc, o2, e, 0, far * .9998f - 1e-5f)) return;
     o.met += 1, o.stopped += stopped;
     o.told += m, o.ltold += l;
     if (!stopped) o.open += m, o.lopen += l;
@@ -734,6 +789,415 @@ extern "C" void lit(World* w, const Spot* s, int W, int H, const Set* set_, floa
         }
     });
     if (stats) { const double k = std::max<double>(lit, 1); stats[0] = cast / k, stats[1] = steps / k, stats[2] = looked / k, stats[3] = owned / k, stats[4] = needed / k, stats[5] = k, stats[6] = taken / k; }
+}
+
+// ---- The form by places: cells of space that stand still, so what a ray finds holds from frame to frame.
+//  - The body's triangles are summed into cells of a grid that rests in the world, and those by halves of space up to one.
+//  - What the body hides of itself, and what stands closer to a cell than its own size, is found once a frame for each cell of a middle size, by direction; nothing of it is asked again from the picture.
+//  - A lit place sums the cells by closed form, and asks by rays only what other things let by. Which cells it asks is settled by numbers that belong to the pixel and the cell: they hold while the body moves, and a ray is given up or added only where a cell's part has changed.
+static const int kKept = 8;
+static const int kWays = 8;  // directions of a map, a side
+struct Cell {
+    Node of;
+    int child[2] = {-1, -1};
+    uint32_t first = 0, count = 0, id = 0;
+    int map = -1;
+    bool leaf = false, mapped = false;  // mapped: the map is this very cell's
+};
+struct Cells {
+    std::vector<Cell> cell;     // parents first
+    std::vector<V> sends;       // by map and direction: the light that gets out there, past its own body and what lies against it
+    std::vector<V> hidden;      // and what more of it (one number) reaches a place that stands before the part of the body that hides it, and that times how far off that part is
+    float side = 0, near = 0;
+    std::vector<int> mapOf;     // the cell of a map
+    std::vector<V> points;      // some of these places themselves, kKept a direction
+    std::vector<uint8_t> npoints;
+    std::vector<V> middle, about;  // of the maps of the cells themselves (not of sums): by direction, the middle of the places whose light got out there and their spread along the axes; the picture's rays go there
+    int own = 0;
+    int maps = 0;
+};
+static Cells cells_;
+static float turned(uint32_t id) { return (hash(id) >> 8) * (1.f / 16777216.f); }
+static V octa(float u, float v) { u = 2 * u - 1, v = 2 * v - 1; V o{u, v, 1 - std::abs(u) - std::abs(v)}; if (o.z < 0) { const float x = (1 - std::abs(o.y)) * (o.x < 0 ? -1 : 1), y = (1 - std::abs(o.x)) * (o.y < 0 ? -1 : 1); o.x = x, o.y = y; } return unit(o); }
+static void octaOf(V d, float& u, float& v) { const float s = 1 / (std::abs(d.x) + std::abs(d.y) + std::abs(d.z)); float x = d.x * s, y = d.y * s; if (d.z < 0) { const float a = (1 - std::abs(y)) * (x < 0 ? -1 : 1), b = (1 - std::abs(x)) * (y < 0 ? -1 : 1); x = a, y = b; } u = x * .5f + .5f, v = y * .5f + .5f; }
+
+// finest, maps: sides of the finest cells and of those with a map, in steps of 2 cm by powers of two (0: 2 cm). rays: a direction.
+extern "C" int cells_make(World* w, int finest, int maps, int rays) {
+    const Body& b = w->body;
+    Cells& c = cells_;
+    c = Cells{};
+    c.side = .02f * (1 << finest), c.near = c.side;
+    if (!b.count) return 0;
+    std::vector<uint32_t> key(b.count);
+    for (size_t i = 0; i < b.count; ++i) {
+        const V m = b.node[(size_t(1) << b.deep) + i].mid;
+        auto q = [](float x) { return uint32_t(std::clamp(x / .02f + 512.f, 0.f, 1023.f)); };
+        key[i] = spread10(q(m.x)) | spread10(q(m.y)) << 1 | spread10(q(m.z)) << 2;
+        if (i && key[i] < key[i - 1]) return -1;  // the body must lie in the order of the curve
+    }
+    std::function<int(uint32_t, uint32_t, int, int)> make = [&](uint32_t lo, uint32_t hi, int bit, int map) -> int {
+        while (bit >= 3 * finest && (key[lo] >> bit) == (key[hi - 1] >> bit)) --bit;  // all on one side
+        const int me = int(c.cell.size());
+        c.cell.emplace_back();
+        const bool leaf = bit < 3 * finest;
+        const uint32_t shift = leaf ? 3 * finest : bit + 1;
+        const bool mapped = map < 0 && int(shift) <= 3 * maps;
+        if (mapped) map = c.maps++;
+        c.cell[me].first = lo, c.cell[me].count = hi - lo, c.cell[me].id = hash((key[lo] >> shift) * 32u + shift), c.cell[me].leaf = leaf, c.cell[me].map = map, c.cell[me].mapped = mapped;
+        if (leaf) {
+            Node n = leaf_(b.tri[lo]);
+            for (uint32_t i = lo + 1; i < hi; ++i) n = join(n, leaf_(b.tri[i]));
+            c.cell[me].of = n;
+        } else {
+            const uint32_t split = uint32_t(std::partition_point(key.begin() + lo, key.begin() + hi, [&](uint32_t k) { return !(k >> bit & 1); }) - key.begin());
+            const int l = make(lo, split, bit - 1, map), r = make(split, hi, bit - 1, map);
+            c.cell[me].child[0] = l, c.cell[me].child[1] = r;
+            c.cell[me].of = join(c.cell[l].of, c.cell[r].of);
+        }
+        return me;
+    };
+    make(0, uint32_t(b.count), 29, -1);
+    const int own = c.maps;
+    // maps of the cells above: sums of those below
+    for (auto& k : c.cell) if (k.map < 0) k.map = c.maps++, k.mapped = true;
+    c.mapOf.assign(c.maps, 0);
+    for (size_t i = 0; i < c.cell.size(); ++i) if (c.cell[i].mapped) c.mapOf[c.cell[i].map] = int(i);
+    const int dirs = kWays * kWays;
+    c.hidden.assign(size_t(c.maps) * dirs, V{}), c.sends.assign(size_t(c.maps) * dirs, V{});
+    std::vector<int> of(own, -1);
+    for (size_t i = 0; i < c.cell.size(); ++i) if (c.cell[i].map < own && of[c.cell[i].map] < 0) of[c.cell[i].map] = int(i);
+    c.own = own, c.points.assign(size_t(own) * dirs * kKept, V{}), c.npoints.assign(size_t(own) * dirs, 0), c.middle.assign(size_t(own) * dirs, V{}), c.about.assign(size_t(own) * dirs, V{});
+    rows(own, [&](int m) {
+        const Cell& k = c.cell[of[m]];
+        std::vector<float> cdf(k.count);
+        for (int d = 0; d < dirs; ++d) {
+            const V mid = octa((d % kWays + .5f) / kWays, (d / kWays + .5f) / kWays);
+            auto facing = [&](const Tri& t, V to) { return t.area * (t.cell ? 1.f : std::max(dot(t.n, to), 0.f)); };
+            V sum;
+            float all = 0;
+            for (uint32_t i = 0; i < k.count; ++i) { const Tri& t = b.tri[k.first + i]; const float f = facing(t, mid); sum += t.e * f, all += grey(t.e) * f, cdf[i] = all; }
+            V& out = c.sends[size_t(m) * dirs + d];
+            out = sum;
+            if (all <= 0 || rays <= 0) continue;
+            // Rays from triangles picked by what they send this way, along ways spread over the map's square.
+            float open = 0, back = 0, far = 0;
+            V got[64], behind[64];
+            int ngot = 0, nbehind = 0;
+            for (int r = 0; r < rays; ++r) {
+                const float g = r * .7548777f + radical(d), h = r * .5698403f + radical(hash(d));
+                V to = octa((d % kWays + g - std::floor(g)) / kWays, (d / kWays + h - std::floor(h)) / kWays);
+                const float u = (r + radical(hash(d) ^ 0x55u)) / rays * all;
+                const Tri& t = b.tri[k.first + std::min<size_t>(std::upper_bound(cdf.begin(), cdf.end(), u) - cdf.begin(), k.count - 1)];
+                if (!t.cell && dot(t.n, to) < .02f) to = mid;
+                const V o = t.cell ? t.a + V{b.side, b.side, b.side} * .5f : (t.a + t.b + t.c) * (1 / 3.f) + t.n * 1e-4f;
+                if (blocked(w->rtc, o, to, 1e-4f, c.near)) continue;
+                if (t.cell) { open += lets(b, o, to, 1e9f), got[ngot++ & 63] = o; continue; }
+                const float hit = meets(b.rtc, o, to, 1e-4f, 1e30f);
+                if (hit < 1e29f) back += 1, far += hit, behind[nbehind++ & 63] = o; else open += 1, got[ngot++ & 63] = o;
+            }
+            // The middle and the spread of the places whose light gets out; where there are none, of those that the body hides from afar.
+            const int n = std::min(ngot ? ngot : nbehind, 64);
+            const int keep = std::min(n, kKept);
+            for (int j = 0; j < keep; ++j) c.points[(size_t(m) * dirs + d) * kKept + j] = (ngot ? got : behind)[j * n / keep];
+            c.npoints[size_t(m) * dirs + d] = uint8_t(keep);
+            V m1, m2;
+            for (int j = 0; j < n; ++j) { const V p = (ngot ? got : behind)[j] - k.of.mid; m1 += p * (1.f / n), m2 += p * p * (1.f / n); }
+            m2 = m2 - m1 * m1;
+            c.middle[size_t(m) * dirs + d] = k.of.mid + m1, c.about[size_t(m) * dirs + d] = {std::sqrt(std::max(m2.x, 0.f)), std::sqrt(std::max(m2.y, 0.f)), std::sqrt(std::max(m2.z, 0.f))};
+            const float lum = grey(sum) / rays;
+            out = sum * (open / rays), c.hidden[size_t(m) * dirs + d] = {back * lum, far * lum, 0};
+        }
+    });
+    for (int i = int(c.cell.size()) - 1; i >= 0; --i) { const Cell& k = c.cell[i]; if (k.map >= own) for (int h = 0; h < 2; ++h) for (int d = 0; d < dirs; ++d) c.hidden[size_t(k.map) * dirs + d] += c.hidden[size_t(c.cell[k.child[h]].map) * dirs + d], c.sends[size_t(k.map) * dirs + d] += c.sends[size_t(c.cell[k.child[h]].map) * dirs + d]; }
+    return int(c.cell.size());
+}
+extern "C" void cells_info(double* o) { o[0] = cells_.cell.size(), o[1] = cells_.maps, o[2] = 0; for (auto& c : cells_.cell) o[2] += c.leaf; }
+
+// What the cells of a map send a way, to a place so far off.
+static V letsOut(const Cells& c, int map, V to, float far) {
+    float u, v;
+    octaOf(to, u, v);
+    u = u * kWays - .5f, v = v * kWays - .5f;
+    const int x = int(std::floor(u)), y = int(std::floor(v));
+    const float fx = u - x, fy = v - y;
+    V sent, hid;
+    for (int k = 0; k < 4; ++k) {
+        int a = x + (k & 1), e = y + (k >> 1);
+        if (a < 0) a = 0, e = kWays - 1 - e; else if (a >= kWays) a = kWays - 1, e = kWays - 1 - e;  // over the map's edge: turned about, as it folds
+        if (e < 0) e = 0, a = kWays - 1 - a; else if (e >= kWays) e = kWays - 1, a = kWays - 1 - a;
+        const float by = (k & 1 ? fx : 1 - fx) * (k >> 1 ? fy : 1 - fy);
+        const size_t i = size_t(map) * kWays * kWays + e * kWays + a;
+        sent += c.sends[i] * by, hid += c.hidden[i] * by;
+    }
+    if (hid.x <= 0) return sent;
+    const float t = std::clamp(1.5f - far * hid.x / hid.y * 1.5f, 0.f, 1.f), more = hid.x * t * t * (3 - 2 * t), have = grey(sent);
+    return more > 0 ? sent + (have > 0 ? sent * (more / have) : V{more, more, more}) : sent;
+}
+struct Part { int cell; float mix, c; V m, l; };
+struct Parts { Part p[1024]; int n = 0; V m, l; float c = 0, near = 0; int looked = 0; Sym ways; };
+static void sumCells(const Body& b, const Spot& s, const Lobe* lo, const Set& set, Parts& o) {
+    const Cells& cs = cells_;
+    o.n = 0, o.m = o.l = {}, o.c = o.near = 0, o.looked = 0, o.ways = {};
+    if (cs.cell.empty()) return;
+    struct { int i; float mix; } stack[256];
+    int top = 0;
+    stack[top++] = {0, 1};
+    const float white = std::max(grey(s.m.albedo) * (1 - s.m.metal), .02f);
+    V way;
+    float close = 0;
+    while (top) {
+        const auto e = stack[--top];
+        const Cell& k = cs.cell[e.i];
+        const Node& q = k.of;
+        if (q.w <= 0) continue;
+        ++o.looked;
+        const float ratio = q.size / std::max(len(q.mid - s.at), 1e-9f);
+        float mix = e.mix;
+        if (!k.leaf) {
+            const float part = std::clamp(set.soft > 0 ? (ratio / set.open - (1 - set.soft)) / set.soft : ratio > set.open ? 1.f : 0.f, 0.f, 1.f), t = part * part * (3 - 2 * part);
+            if (t > 0) stack[top++] = {k.child[0], e.mix * t}, stack[top++] = {k.child[1], e.mix * t};
+            mix = e.mix * (1 - t);
+            if (mix <= 0) continue;
+        }
+        if (o.n >= 1024) continue;
+        Part& p = o.p[o.n];
+        p.cell = e.i, p.mix = mix;
+        V to;
+        float far;
+        const V d0 = q.mid - s.at;
+        float out = mix;
+        V sends = letsOut(cs, k.map, unit(d0) * -1, len(d0));
+        if (!k.mapped) {  // a part of the map's cell: what this part turns towards the place, times how much of the whole gets out
+            const Node& u = cs.cell[cs.mapOf[k.map]].of;
+            out *= std::clamp(grey(sends) / std::max(u.w * facesOf(u, unit(d0)), 1e-20f), 0.f, 1.f);
+        }
+        bringNode(q, s, lo, p.m, p.l, to, far, k.mapped ? &sends : nullptr);
+        if (set.corners > 0 && k.leaf && ratio > set.corners) {
+            V sum;
+            for (uint32_t t = k.first; t < k.first + k.count; ++t) sum += b.tri[t].e * cornersLight(b.tri[t], s.at, s.n), ++o.looked;
+            const float z = std::min((ratio / set.corners - 1) * 2, 1.f);
+            p.m = p.m * (1 - z) + sum * z;
+        }
+        p.m = p.m * out, p.l = p.l * out;
+        p.c = grey(p.m) * white + grey(p.l);
+        if (p.c <= 0) continue;
+        o.m += p.m, o.l += p.l, o.c += p.c;
+        close += p.c / std::max(far - .5f * q.size, .1f * far), way += to * p.c, o.ways = o.ways + outer(to, p.c) + q.cov * (p.c / std::max(far * far, 1e-9f));
+        ++o.n;
+    }
+    if (o.c > 0) o.near = o.c / close, way = way * (1 / o.c), o.ways = o.ways * (1 / o.c) + outer(way, -1);
+}
+extern "C" void cells_unshadowed(World* w, const Spot* s, int W, int H, const Set* set, float* matte_, float* looked) {
+    rows(H, [&](int y) {
+        thread_local Parts p;
+        for (int x = 0; x < W; ++x) {
+            const int i = y * W + x;
+            p.m = {}, p.looked = p.n = 0;
+            if (s[i].id >= 0) sumCells(w->body, s[i], nullptr, *set, p);
+            ((V*)matte_)[i] = p.m, looked[2 * i] = p.looked, looked[2 * i + 1] = p.n;
+        }
+    });
+}
+// The place in a cell that a ray goes to: down to a finest cell by what each half brings to `x`, by a number that belongs to pixel and cell.
+static float bringsTo(const Cells& c, int i, V x, V n) {
+    const Cell& k = c.cell[i];
+    const V d = k.of.mid - x;
+    const float d2 = std::max(dot(d, d), 1e-8f), far = std::sqrt(d2);
+    const V to = d * (1 / far);
+    const float sends = k.mapped ? grey(letsOut(c, k.map, to * -1, far)) : k.of.w * facesOf(k.of, to);
+    return sends * (std::max(dot(to, n), 0.f) + .3f * k.of.size / far) / d2;
+}
+static int aim_ = 0;
+extern "C" void aim(int a) { aim_ = a; }
+static V placeIn(const Body& b, const Cells& c, int i, float u, V x, V n, uint32_t own) {
+    auto below = [&](int i) { return c.cell[i].map < c.own; };
+    if (below(i)) i = c.mapOf[c.cell[i].map];
+    while (!c.cell[i].leaf && !(c.cell[i].mapped && below(i))) {
+        const float a = bringsTo(c, c.cell[i].child[0], x, n), e = bringsTo(c, c.cell[i].child[1], x, n), f = a + e > 0 ? a / (a + e) : .5f;
+        if (u < f) u = u / f, i = c.cell[i].child[0]; else u = (u - f) / std::max(1 - f, 1e-9f), i = c.cell[i].child[1];
+        u = std::min(u, .999999f);
+    }
+    if (c.cell[i].mapped && below(i)) {
+        float p, q;
+        octaOf(unit(x - c.cell[i].of.mid), p, q);
+        const size_t at = size_t(c.cell[i].map) * kWays * kWays + std::min(int(q * kWays), kWays - 1) * kWays + std::min(int(p * kWays), kWays - 1);
+        if (!aim_) return c.npoints[at] ? c.points[at * kKept + std::min(int(u * c.npoints[at]), int(c.npoints[at]) - 1)] : c.cell[i].of.mid;
+        // a point about their middle that belongs to pixel and cell; it moves as the middle does
+        auto even = [&](uint32_t k) { const float t = radical(own * 4 + k) + turned(c.cell[i].id + k); return (t - std::floor(t)) * 2 - 1; };
+        return c.middle[at] + c.about[at] * V{even(1), even(2), even(3)} * 1.4f;
+    }
+    // On the finest cell's own faces that look this way.
+    const Cell& k = c.cell[i];
+    float all = 0;
+    auto part = [&](uint32_t t) { const Tri& q = b.tri[t]; const V d = q.a - x; return q.cell ? 1.f : grey(q.e) * std::max(-dot(q.n, d), 0.f) * q.area; };
+    for (uint32_t t = k.first; t < k.first + k.count; ++t) all += part(t);
+    if (all <= 0) return k.of.mid;
+    u *= all;
+    for (uint32_t t = k.first; t < k.first + k.count; ++t) { const float p = part(t); if (u < p || t + 1 == k.first + k.count) return b.node[(size_t(1) << b.deep) + t].mid; u -= p; }
+    return k.of.mid;
+}
+static const int kGroups = 8;
+struct Heard {  // by group of cells: what was asked, and of that what arrives; in units of the place's whole light
+    float asked[kGroups] = {}, seen[kGroups] = {}, whole[kGroups] = {};
+    V narrow;
+    float n = 0;
+    bool open = false, stopped = false;
+};
+extern "C" void lit_cells(World* w, const Spot* s, int W, int H, const Set* set_, float* matte_, float* lobe_, float* share_, double* stats) {
+    const Set set = *set_;
+    const Body& b = w->body;
+    const Cells& cs = cells_;
+    const int N = W * H;
+    struct Whole { V m, l; Sym ways; float near = 0, c = 0; };
+    std::vector<Whole> whole(N);
+    std::vector<Heard> heard(N);
+    std::vector<uint8_t> state(N, 0);
+    std::atomic<long long> cast{0}, looked{0}, lit{0}, owned{0}, needed{0}, taken{0};
+    // Groups: the body cut into a few, the same for the whole picture.
+    std::vector<int> group(cs.cell.size(), 0);
+    if (set.groups > 1 && !cs.cell.empty()) {
+        std::vector<int> at{0};
+        while (int(at.size()) < std::min(set.groups, kGroups)) {
+            int best = -1; float most = 0;
+            for (size_t k = 0; k < at.size(); ++k) { const Cell& q = cs.cell[at[k]]; const float v = q.leaf ? 0 : q.of.w * q.of.size * q.of.size; if (v > most) most = v, best = int(k); }
+            if (best < 0) break;
+            const int i = at[best];
+            at[best] = cs.cell[i].child[0], at.push_back(cs.cell[i].child[1]);
+        }
+        for (size_t k = 0; k < at.size(); ++k) group[at[k]] = int(k);
+        std::vector<uint8_t> set_(cs.cell.size(), 0);
+        for (int i : at) set_[i] = 1;
+        for (size_t i = 0; i < cs.cell.size(); ++i) if (!cs.cell[i].leaf && set_[i]) for (int h : cs.cell[i].child) group[h] = group[i], set_[h] = 1;
+    }
+    // Asks about `many` cells of the place's sum. A cell is asked where a number of the pixel's and the cell's own lies under its part: so asking more adds to what was asked.
+    auto ask = [&](int i, uint32_t share, const Parts& p, float many, float after, Heard& o, bool own, long long& rays) {
+        const Spot& q = s[i];
+        const V from = q.at + q.g * 1e-4f;
+        for (int k = 0; k < p.n; ++k) {
+            const Part& a = p.p[k];
+            const float want = many * a.c / p.c, had = after * a.c / p.c;
+            const uint32_t id = cs.cell[a.cell].id ^ (own ? 0x9e37u : 0u);
+            const float t = std::fmod(radical(share) + turned(id), 1.f);
+            const int g = group[a.cell];
+            for (int r = 0; r < 64 && r + t < want; ++r) {
+                if (r + t < had) continue;
+                const float u = std::fmod(second(share) + turned(id + 7) + r * .618034f, 1.f);
+                const V to = placeIn(b, cs, a.cell, u, q.at, q.n, share * 64 + r) - from;
+                const float far = len(to), weight = a.c / p.c / std::min(want, 1.f) / (want > 1 ? std::ceil(want - t) : 1.f);
+                const V d = to * (1 / far);
+                ++rays;
+                const float hit = dot(d, q.n) <= 0 ? 1e30f : meets(w->rtc, from, bent(d, q.g), 1e-4f, std::max(far - cs.near, 2e-4f));
+                const bool stopped = hit < 1e29f;
+                o.asked[g] += weight, o.n += 1;
+                if (stopped) o.stopped = true, o.narrow += V{1 / std::max(hit, 1e-4f) - 1 / far, 1, 0}; else o.open = true, o.seen[g] += weight;
+            }
+            if (!after) o.whole[g] += a.c / p.c;
+        }
+    };
+    const float first = set.settle ? 1.f : float(set.rays);
+    rows(H, [&](int y) {
+        thread_local Parts p;
+        long long r = 0;
+        for (int x = 0; x < W; ++x) {
+            const int i = y * W + x;
+            if (s[i].id < 0) continue;
+            const Lobe lo = lobeOf(s[i]);
+            sumCells(b, s[i], lobe_ ? &lo : nullptr, set, p);
+            whole[i] = {p.m, p.l, p.ways, p.near, p.c}, looked += p.looked, taken += p.n, ++lit;
+            if (p.c > 0) ask(i, longShare(x, y), p, first, 0, heard[i], false, r);
+        }
+        cast += r;
+    });
+    const int BW = (W + 3) / 4, BH = (H + 3) / 4;
+    if (set.settle) {
+        std::vector<uint8_t> say(BW * BH, 0);
+        for (int y = 0; y < H; ++y) for (int x = 0; x < W; ++x) { const Heard& t = heard[y * W + x]; say[y / 4 * BW + x / 4] |= (t.open ? 1 : 0) | (t.stopped ? 2 : 0); }
+        rows(H, [&](int y) {
+            thread_local Parts p;
+            long long r = 0;
+            for (int x = 0; x < W; ++x) {
+                const int i = y * W + x;
+                int all = 0;
+                for (int v = -2; v <= 2; ++v) for (int u = -2; u <= 2; ++u) { const int X = x / 4 + u, Y = y / 4 + v; if (X >= 0 && Y >= 0 && X < BW && Y < BH) all |= say[Y * BW + X]; }
+                state[i] = all == 1 ? 1 : all == 2 ? 2 : 0;
+                if (all != 3 || s[i].id < 0 || whole[i].c <= 0) continue;
+                const Lobe lo = lobeOf(s[i]);
+                sumCells(b, s[i], lobe_ ? &lo : nullptr, set, p);
+                Heard all_;
+                ask(i, longShare(x, y), p, float(set.rays), 0, all_, false, r);  // the first ray's among them
+                heard[i] = all_, ++needed;
+            }
+            cast += r;
+        });
+    }
+    std::vector<V> edge(BW * BH);
+    for (int y = 0; y < H; ++y) for (int x = 0; x < W; ++x) edge[y / 4 * BW + x / 4] += heard[y * W + x].narrow;
+    struct Window { float x = 1, y = 1, tol = 0; };
+    std::vector<Window> window(N);
+    auto over = [&](int x, int y, auto&& take) {
+        const int i = y * W + x, X = int(std::ceil(window[i].x)), Y = int(std::ceil(window[i].y));
+        for (int v = -Y; v <= Y; ++v) for (int u = -X; u <= X; ++u) {
+            const int j = (y + v) * W + x + u;
+            if (x + u < 0 || y + v < 0 || x + u >= W || y + v >= H || s[j].id < 0) continue;
+            const float k = std::max(1 - std::abs(u) / (window[i].x + 1), 0.f) * std::max(1 - std::abs(v) / (window[i].y + 1), 0.f);
+            if (k <= 0 || std::abs(dot(s[j].at - s[i].at, s[i].g)) > window[i].tol || dot(s[j].n, s[i].n) < .9f || whole[j].c <= 0) continue;
+            take(j, k);
+        }
+    };
+    std::vector<Heard> mine(N);
+    rows(H, [&](int y) {
+        thread_local Parts p;
+        long long r = 0;
+        for (int x = 0; x < W; ++x) {
+            const int i = y * W + x;
+            if (s[i].id < 0 || whole[i].c <= 0 || state[i]) continue;
+            V e;
+            for (int v = -1; v <= 1; ++v) for (int u = -1; u <= 1; ++u) { const int X = x / 4 + u, Y = y / 4 + v; if (X >= 0 && Y >= 0 && X < BW && Y < BH) e += edge[Y * BW + X]; }
+            const float fast = e.y > 0 ? e.x / e.y : 0;
+            auto side = [&](int dx, int dy) {
+                for (int k : {1, -1}) { const int X = x + k * dx, Y = y + k * dy; if (X < 0 || Y < 0 || X >= W || Y >= H) continue; const Spot& q = s[Y * W + X]; if (q.id < 0) continue; const V d = q.at - s[i].at; if (std::abs(dot(d, s[i].g)) < .35f * len(d) + 1e-5f) return d * float(k); }
+                return V{};
+            };
+            const V ax = side(1, 0), ay = side(0, 1);
+            auto wide = [&](V a) { const float l = len(a); if (l <= 0) return 0.f; return fast > 0 ? 3.46f * std::sqrt(std::max(form(whole[i].ways, a * (1 / l)), 1e-10f)) / fast / l : 1e9f; };
+            const float wx = wide(ax), wy = wide(ay);
+            Window& win = window[i];
+            win.tol = 1.5f * std::max(len(ax), len(ay)) + 1e-4f;
+            win.x = std::clamp(set.reach * wx, 1.f, float(set.widest)), win.y = std::clamp(set.reach * wy, 1.f, float(set.widest));
+            float n = 0;
+            over(x, y, [&](int j, float k) { n += k * heard[j].n; });
+            if ((std::min(wx, wy) >= set.least && n >= set.few) || set.own <= 0) continue;
+            const Lobe lo = lobeOf(s[i]);
+            sumCells(b, s[i], lobe_ ? &lo : nullptr, set, p);
+            ask(i, longShare(x, y), p, float(set.own), 0, mine[i], true, r);
+            ++owned;
+        }
+        cast += r;
+    });
+    for (int i = 0; i < N; ++i) if (mine[i].n > 0) heard[i] = mine[i];
+    rows(H, [&](int y) {
+        for (int x = 0; x < W; ++x) {
+            const int i = y * W + x;
+            const Whole& u = whole[i];
+            float part = 0;
+            if (s[i].id >= 0 && u.c > 0) {
+                if (state[i]) part = state[i] == 1 ? 1.f : 0.f;
+                else {
+                    float asked[kGroups] = {}, seen[kGroups] = {}, a = 0, q = 0;
+                    over(x, y, [&](int j, float k) { for (int g = 0; g < kGroups; ++g) asked[g] += k * heard[j].asked[g], seen[g] += k * heard[j].seen[g]; });
+                    for (int g = 0; g < kGroups; ++g) a += asked[g], q += seen[g];
+                    const float all = a > 0 ? q / a : 1;
+                    float sum = 0, by = 0;
+                    for (int g = 0; g < kGroups; ++g) by += heard[i].whole[g], sum += heard[i].whole[g] * (asked[g] > 0 ? seen[g] / asked[g] : all);
+                    part = by > 0 ? sum / by : all;
+                }
+            }
+            ((V*)matte_)[i] = u.m * part;
+            if (lobe_) ((V*)lobe_)[i] = u.l * part;
+            if (share_) share_[i] = part;
+        }
+    });
+    if (stats) { const double k = std::max<double>(lit, 1); stats[0] = cast / k, stats[1] = 0, stats[2] = looked / k, stats[3] = owned / k, stats[4] = needed / k, stats[5] = k, stats[6] = taken / k; }
 }
 
 // ---- A rival: some balls that follow the shape, each with its true shadow.

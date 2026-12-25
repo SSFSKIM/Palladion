@@ -3,14 +3,17 @@ compare.py scene [--times a,b] [--crop l,t,r,b] [--ways name,name] [--size WxH] 
 import argparse
 from glow import *
 
-BASE = dict(open=.25, corners=.35)
+BASE = dict(open=.25, corners=.35, reach=.2)
+PLACES = dict(finest=0, maps=2, maprays=16, open=.15, corners=.35, reach=.2, widest=24)
 WAYS = dict(
     form=BASE, soft=BASE | dict(open=.3, soft=.4), coarse=dict(open=.35, corners=.5), fine=dict(open=.15, corners=.25),
-    unmended=BASE | dict(ratio=2), all=BASE | dict(settle=0), r8=BASE | dict(rays=8), own64=BASE | dict(own=64),
-    reach3=BASE | dict(reach=.3), reach8=BASE | dict(reach=.8), even05=BASE | dict(even=.05), even2=BASE | dict(even=.2),
-    reach2=BASE | dict(reach=.2), r8reach3=BASE | dict(rays=8, reach=.3), r8reach2=BASE | dict(rays=8, reach=.2), least2=BASE | dict(reach=.3, least=2.), few40=BASE | dict(reach=.3, few=40.), wide12=BASE | dict(reach=.3, widest=12),
+    r8=BASE | dict(rays=8), rest=BASE | dict(settle=0),
+    reach15=BASE | dict(reach=.15), least2=BASE | dict(least=2.), few40=BASE | dict(few=40.), own64=BASE | dict(own=64), even2=BASE | dict(even=.2), wide12=BASE | dict(widest=12),
     raw=BASE | dict(filter=0, own=0, settle=0), own=BASE | dict(filter=0, own=64, settle=0),
-    tree=BASE | dict(ratio=0), treeall=BASE | dict(ratio=0, settle=0),
+    mine=BASE | dict(ratio=0), tree=BASE | dict(open=1e9, corners=0, ratio=0, classic=1, settle=0),
+    places=PLACES, p8=PLACES | dict(groups=8), pr8=PLACES | dict(rays=8), p8r8=PLACES | dict(rays=8, groups=8), pcoarse=PLACES | dict(open=.25), pfine=PLACES | dict(open=.1), psoft=PLACES | dict(open=.2, soft=.4),
+    w8=PLACES | dict(widest=8), pr8o64=PLACES | dict(rays=8, own=64), po64=PLACES | dict(own=64), pc5=PLACES | dict(corners=.5), pc2=PLACES | dict(corners=.2),
+    pnomap=PLACES | dict(maprays=0), pmap3=PLACES | dict(maps=3), pmaps8=PLACES | dict(maprays=8), pmap1=PLACES | dict(maps=1), pmore=PLACES | dict(maprays=64), pfinest1=PLACES | dict(finest=1), pown=PLACES | dict(settle=0, rays=64, own=0, reach=0.),
     balls17=17, balls64=64)
 
 
@@ -19,12 +22,12 @@ def way(w, name):
     if isinstance(k, int):
         w.stats = {}
         return w.balls(k)
-    return w.lit(**k)
+    return w.places(**k) if "finest" in k and "maprays" in k else w.lit(**k)
 
 
 if __name__ == "__main__":
     a = argparse.ArgumentParser()
-    a.add_argument("scene"), a.add_argument("--times"), a.add_argument("--crop", default="0,0,1,1"), a.add_argument("--ways", default="form,tree,soft,fine,r8,own64,reach3,even2,even05,own"), a.add_argument("--size", default="480x270"), a.add_argument("--big", help="a corner x,y of the 1080p picture (0 to .75): that quarter by quarter, pixel for pixel")
+    a.add_argument("scene"), a.add_argument("--times"), a.add_argument("--crop", default="0,0,1,1"), a.add_argument("--ways", default="places,pr8,pmap3,pmap1,pmaps8,pfine,pown"), a.add_argument("--size", default="480x270"), a.add_argument("--big", help="a corner x,y of the 1080p picture (0 to .75): that quarter by quarter, pixel for pixel")
     a.add_argument("--exact", type=int, default=16384), a.add_argument("--out", default=""), a.add_argument("--order", type=int, default=1), a.add_argument("--block", type=int, default=64), a.add_argument("--sheet", type=int, default=2)
     o = a.parse_args()
     s = scenes.SCENES[o.scene]()
@@ -40,7 +43,7 @@ if __name__ == "__main__":
         light = w.exact(o.exact)
         x = shown(w.picture(light), s.exposure)
         r = [(f"exact, t = {t}", x)]
-        on = w.s["id"] >= 0
+        on = (w.s["id"] >= 0) & (light.max(-1) > .002)
         again = shown(w.picture(w.exact(o.exact, seed=2)), s.exposure)
         for name in ["again"] + names:
             m = again if name == "again" else shown(w.picture(way(w, name)), s.exposure)
