@@ -295,7 +295,9 @@ RowHashes fold_row_cells(const RowCells& of, std::span<const std::byte> cells, s
   if (cells.size() < row_cells_bytes(of, width, height)) throw std::invalid_argument("fewer cells than the picture's");
   const Extent e = even_extent(width, height);
   const std::size_t across = groups(e.width, of.width), down = groups(e.height, of.height);
-  RowHashes out(groups(e.height, kRowBand));
+  // The trial's: behind the bands' hashes those of their places of 128 px, from the left.
+  const std::size_t bands = groups(e.height, kRowBand), places = groups(e.width, 128);
+  RowHashes out(bands * (1 + places));
   for (std::size_t y = 0; y < down; ++y) {
     // The halves add up apart, as in a cell: a band's hash is then the same however its blocks are shared out to cells.
     std::uint32_t sum[2] = {};
@@ -304,7 +306,14 @@ RowHashes fold_row_cells(const RowCells& of, std::span<const std::byte> cells, s
       std::memcpy(cell, cells.data() + 8 * (y * across + x), 8);
       sum[0] += cell[0], sum[1] += cell[1];
     }
-    std::uint64_t& band = out[y / (kRowBand / of.height)];
+    const std::size_t at = y / (kRowBand / of.height);
+    for (std::size_t x = 0; x < across; ++x) {
+      std::uint32_t cell[2];
+      std::memcpy(cell, cells.data() + 8 * (y * across + x), 8);
+      std::uint64_t& place = out[bands + at * places + x * of.width / 128];
+      place = std::uint64_t(std::uint32_t(place >> 32) + cell[1]) << 32 | std::uint32_t(std::uint32_t(place) + cell[0]);
+    }
+    std::uint64_t& band = out[at];
     band = std::uint64_t(std::uint32_t(band >> 32) + sum[1]) << 32 | std::uint32_t(std::uint32_t(band) + sum[0]);
   }
   return out;

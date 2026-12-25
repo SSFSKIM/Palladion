@@ -20,6 +20,8 @@
 #include <bit>
 #include <chrono>
 #include <condition_variable>
+#include <cstdio>
+#include <cstdlib>
 #include <cstring>
 #include <deque>
 #include <mutex>
@@ -777,6 +779,20 @@ public:
                 hold(q);
                 continue;
             }
+            if (static FILE* const dump = std::getenv("PLD_CELL_DUMP") ? std::fopen(std::getenv("PLD_CELL_DUMP"), "a") : nullptr) {
+                const size_t bands = (encoder_->format().height + 15) / 16, places = (encoder_->format().width + 127) / 128;
+                std::string line = std::to_string(uintptr_t(this) & 0xffffff) + " " + std::to_string(first) + " " + std::to_string(o.count) + " " + std::to_string(cut || !any_) + " ";
+                char hex[8];
+                for (size_t b = 0; b < bands; ++b) {
+                    uint32_t changed = 0;
+                    for (size_t x = 0; x < places; ++x)
+                        if (!o.rows || !shownRows_ || (*o.rows)[bands + b * places + x] != (*shownRows_)[bands + b * places + x]) changed |= 1u << x;
+                    std::snprintf(hex, sizeof hex, "%x,", changed);
+                    line += hex;
+                }
+                std::fprintf(dump, "%s\n", line.c_str());
+                std::fflush(dump);
+            }
             if (key) key_ = first;
             last_ = first;
             any_ = true;
@@ -785,7 +801,9 @@ public:
                 encode(q, key, false, 0);
                 continue;
             }
-            rule_->add(q, o.rows, key, q.ends, planned_);
+            auto bands = o.rows ? std::make_shared<render::loop::RowHashes>(*o.rows) : nullptr;
+            if (bands) bands->resize((encoder_->format().height + 15) / 16);
+            rule_->add(q, bands, key, q.ends, planned_);
             if (rule_->leans()) encoder_->openStripsSoon();
             encodePlanned();
         }
