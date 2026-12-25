@@ -281,7 +281,7 @@ class ReadChannel(object):
     # is while the camera moves. A WorldChoice that names no entry counts as 0 here. NaN only for a part that has no
     # size.
     PlaceIn = 5
-    # Number `component` of a Rig's program (RigProgram.outputs): a bone's place, turn and size in the figure's own space,
+    # Number `component` of a Rig's program (RigProgram.outputs, Rig.readings): a bone's place, turn and size in the figure's own space,
     # for a node that a hand holds or that stands at the eyes. It waits for the inputs of the rig that reach that number, and
     # for no other: who looks at the letter in her hand makes no circle. No frame.
     RigNumber = 6
@@ -6531,8 +6531,32 @@ class Rig(object):
             return obj
         return None
 
+    # Rig
+    def Readings(self, j):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(10))
+        if o != 0:
+            x = self._tab.Vector(o)
+            x += flatbuffers.number_types.UOffsetTFlags.py_type(j) * 4
+            x = self._tab.Indirect(x)
+            obj = RigReading()
+            obj.Init(self._tab.Bytes, x)
+            return obj
+        return None
+
+    # Rig
+    def ReadingsLength(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(10))
+        if o != 0:
+            return self._tab.VectorLen(o)
+        return 0
+
+    # Rig
+    def ReadingsIsNone(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(10))
+        return o == 0
+
 def RigStart(builder):
-    builder.StartObject(3)
+    builder.StartObject(4)
 
 def RigAddProgram(builder, program):
     builder.PrependStructSlot(0, flatbuffers.number_types.UOffsetTFlags.py_type(program), 0)
@@ -6546,7 +6570,97 @@ def RigStartInputsVector(builder, numElems):
 def RigAddValues(builder, values):
     builder.PrependUOffsetTRelativeSlot(2, flatbuffers.number_types.UOffsetTFlags.py_type(values), 0)
 
+def RigAddReadings(builder, readings):
+    builder.PrependUOffsetTRelativeSlot(3, flatbuffers.number_types.UOffsetTFlags.py_type(readings), 0)
+
+def RigStartReadingsVector(builder, numElems):
+    return builder.StartVector(4, numElems, 4)
+
 def RigEnd(builder):
+    return builder.EndObject()
+
+
+
+# Some of a rig's numbers that are read together: of a bone its place (3), its turn (a quaternion, w first) and its size (3).
+class RigReading(object):
+    __slots__ = ['_tab']
+
+    @classmethod
+    def GetRootAs(cls, buf, offset=0):
+        n = flatbuffers.encode.Get(flatbuffers.packer.uoffset, buf, offset)
+        x = RigReading()
+        x.Init(buf, n + offset)
+        return x
+
+    @classmethod
+    def GetRootAsRigReading(cls, buf, offset=0):
+        """This method is deprecated. Please switch to GetRootAs."""
+        return cls.GetRootAs(buf, offset)
+    @classmethod
+    def RigReadingBufferHasIdentifier(cls, buf, offset, size_prefixed=False):
+        return flatbuffers.util.BufferHasIdentifier(buf, offset, b"\x50\x4C\x49\x52", size_prefixed=size_prefixed)
+
+    # RigReading
+    def Init(self, buf, pos):
+        self._tab = flatbuffers.table.Table(buf, pos)
+
+    # RigReading
+    def Name(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(4))
+        if o != 0:
+            return self._tab.String(o + self._tab.Pos)
+        return None
+
+    # RigReading
+    def Count(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(6))
+        if o != 0:
+            return self._tab.Get(flatbuffers.number_types.Uint32Flags, o + self._tab.Pos)
+        return 0
+
+    # RigReading
+    def Waits(self, j):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(8))
+        if o != 0:
+            a = self._tab.Vector(o)
+            return self._tab.Get(flatbuffers.number_types.Uint32Flags, a + flatbuffers.number_types.UOffsetTFlags.py_type(j * 4))
+        return 0
+
+    # RigReading
+    def WaitsAsNumpy(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(8))
+        if o != 0:
+            return self._tab.GetVectorAsNumpy(flatbuffers.number_types.Uint32Flags, o)
+        return 0
+
+    # RigReading
+    def WaitsLength(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(8))
+        if o != 0:
+            return self._tab.VectorLen(o)
+        return 0
+
+    # RigReading
+    def WaitsIsNone(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(8))
+        return o == 0
+
+def RigReadingStart(builder):
+    builder.StartObject(3)
+
+def RigReadingAddName(builder, name):
+    builder.PrependUOffsetTRelativeSlot(0, flatbuffers.number_types.UOffsetTFlags.py_type(name), 0)
+
+def RigReadingAddCount(builder, count):
+    builder.PrependUint32Slot(1, count, 0)
+
+def RigReadingAddWaits(builder, waits):
+    builder.PrependUOffsetTRelativeSlot(2, flatbuffers.number_types.UOffsetTFlags.py_type(waits), 0)
+
+def RigReadingStartWaitsVector(builder, numElems):
+    return builder.StartVector(4, numElems, 4)
+
+def RigReadingEnd(builder):
     return builder.EndObject()
 
 
@@ -14542,28 +14656,8 @@ class RigProgram(object):
         return o == 0
 
     # RigProgram
-    def OutputNames(self, j):
-        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(16))
-        if o != 0:
-            a = self._tab.Vector(o)
-            return self._tab.String(a + flatbuffers.number_types.UOffsetTFlags.py_type(j * 4))
-        return ""
-
-    # RigProgram
-    def OutputNamesLength(self):
-        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(16))
-        if o != 0:
-            return self._tab.VectorLen(o)
-        return 0
-
-    # RigProgram
-    def OutputNamesIsNone(self):
-        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(16))
-        return o == 0
-
-    # RigProgram
     def Parts(self, j):
-        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(18))
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(16))
         if o != 0:
             x = self._tab.Vector(o)
             x += flatbuffers.number_types.UOffsetTFlags.py_type(j) * 4
@@ -14575,18 +14669,18 @@ class RigProgram(object):
 
     # RigProgram
     def PartsLength(self):
-        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(18))
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(16))
         if o != 0:
             return self._tab.VectorLen(o)
         return 0
 
     # RigProgram
     def PartsIsNone(self):
-        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(18))
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(16))
         return o == 0
 
 def RigProgramStart(builder):
-    builder.StartObject(8)
+    builder.StartObject(7)
 
 def RigProgramAddNumbers(builder, numbers):
     builder.PrependUOffsetTRelativeSlot(0, flatbuffers.number_types.UOffsetTFlags.py_type(numbers), 0)
@@ -14624,14 +14718,8 @@ def RigProgramAddOutputs(builder, outputs):
 def RigProgramStartOutputsVector(builder, numElems):
     return builder.StartVector(4, numElems, 4)
 
-def RigProgramAddOutputNames(builder, outputNames):
-    builder.PrependUOffsetTRelativeSlot(6, flatbuffers.number_types.UOffsetTFlags.py_type(outputNames), 0)
-
-def RigProgramStartOutputNamesVector(builder, numElems):
-    return builder.StartVector(4, numElems, 4)
-
 def RigProgramAddParts(builder, parts):
-    builder.PrependUOffsetTRelativeSlot(7, flatbuffers.number_types.UOffsetTFlags.py_type(parts), 0)
+    builder.PrependUOffsetTRelativeSlot(6, flatbuffers.number_types.UOffsetTFlags.py_type(parts), 0)
 
 def RigProgramStartPartsVector(builder, numElems):
     return builder.StartVector(4, numElems, 4)

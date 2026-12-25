@@ -250,8 +250,8 @@ bool check_rigs(const S::ScenePackage& pkg, ir::Diagnostics& d) {
   const S::Composition* comp = pkg.composition();
   const auto* nodes = comp ? comp->nodes() : nullptr;
   bool ok = true;
-  const auto refuse = [&](const char* code, std::uint32_t i, const std::string& what) {
-    ir::Diagnostic& x = d.add(ir::code(code), named(*comp, i) + " " + what);
+  const auto refuse = [&](decltype(ir::code("RIG_INVALID")) code, std::uint32_t i, const std::string& what) {
+    ir::Diagnostic& x = d.add(code, named(*comp, i) + " " + what);
     x.node_id = nodes->Get(i)->id();
     if (const auto* p = nodes->Get(i)->provenance()) {
       if (p->file()) x.file = p->file()->str();
@@ -267,41 +267,41 @@ bool check_rigs(const S::ScenePackage& pkg, ir::Diagnostics& d) {
   };
   for (std::uint32_t i = 0; nodes && i < nodes->size(); ++i) {
     if (const S::Rig* rig = rig_at(i)) {
-      if (!rig->program()) refuse("RIG_INVALID", i, "has no program");
+      if (!rig->program()) refuse(ir::code("RIG_INVALID"), i, "has no program");
       const std::size_t told = size_of(rig->inputs()), values = rig->values() ? size_of(rig->values()->outputs()) : 0;
-      if (told != values) refuse("RIG_INVALID", i, "is told " + std::to_string(values) + " values for " + std::to_string(told) + " inputs");
+      if (told != values) refuse(ir::code("RIG_INVALID"), i, "is told " + std::to_string(values) + " values for " + std::to_string(told) + " inputs");
       for (std::uint32_t k = 1; k < told; ++k)
         if (rig->inputs()->Get(k) <= rig->inputs()->Get(k - 1)) {
-          refuse("RIG_INVALID", i, "names its inputs out of order, or one twice");
+          refuse(ir::code("RIG_INVALID"), i, "names its inputs out of order, or one twice");
           break;
         }
       std::set<std::string_view> names;
       std::uint64_t numbers = 0;
       for (std::uint32_t k = 0; k < size_of(rig->readings()); ++k) {
         const S::RigReading& r = *rig->readings()->Get(k);
-        if (!r.name() || !r.name()->size() || !names.insert(r.name()->string_view()).second) refuse("RIG_INVALID", i, "has two readings of one name, or one without a name");
+        if (!r.name() || !r.name()->size() || !names.insert(r.name()->string_view()).second) refuse(ir::code("RIG_INVALID"), i, "has two readings of one name, or one without a name");
         numbers += r.count();
-        if (!r.count() || numbers > kMostRigNumbers || !below(r.waits(), told)) refuse("RIG_INVALID", i, "has a reading of no numbers, or one that waits for an input that is not told");
+        if (!r.count() || numbers > kMostRigNumbers || !below(r.waits(), told)) refuse(ir::code("RIG_INVALID"), i, "has a reading of no numbers, or one that waits for an input that is not told");
         if (!ok) break;
       }
-      if (copied(i)) refuse("NOT_DRAWN_YET", i, "is a rig below a Copies, and a figure is not copied yet");
+      if (copied(i)) refuse(ir::code("NOT_DRAWN_YET"), i, "is a rig below a Copies, and a figure is not copied yet");
     }
     const S::Surface* f = nodes->Get(i)->kind_as_Surface();
     if (const S::SkinnedMesh* s = f ? f->source_as_SkinnedMesh() : nullptr) {
-      if (!s->mesh() || !s->skin()) refuse("SURFACE_MESH_INVALID", i, "is a mesh that a rig bends and names no mesh or no skin");
-      if (!rig_at(s->rig())) refuse("SURFACE_MESH_INVALID", i, "is bent by node " + std::to_string(s->rig()) + ", which is no Rig");
-      if (copied(i)) refuse("NOT_DRAWN_YET", i, "is a mesh that a rig bends below a Copies, and only meshes that keep their shape can be copied yet");
+      if (!s->mesh() || !s->skin()) refuse(ir::code("SURFACE_MESH_INVALID"), i, "is a mesh that a rig bends and names no mesh or no skin");
+      if (!rig_at(s->rig())) refuse(ir::code("SURFACE_MESH_INVALID"), i, "is bent by node " + std::to_string(s->rig()) + ", which is no Rig");
+      if (copied(i)) refuse(ir::code("NOT_DRAWN_YET"), i, "is a mesh that a rig bends below a Copies, and only meshes that keep their shape can be copied yet");
       for (std::uint32_t k = 0; k < size_of(f->maps()); ++k)
         if (f->maps()->Get(k)->kind() == S::SurfaceMapKind::Normal)
-          refuse("NOT_DRAWN_YET", i, "is a mesh that a rig bends and has a Normal image, whose directions on it no renderer works out yet");
+          refuse(ir::code("NOT_DRAWN_YET"), i, "is a mesh that a rig bends and has a Normal image, whose directions on it no renderer works out yet");
     }
   }
   for (std::uint32_t r = 0; nodes && comp->reads() && r < comp->reads()->size(); ++r) {
     const S::Read& e = *comp->reads()->Get(r);
     if (e.channel() != S::ReadChannel::RigNumber || e.node() >= nodes->size()) continue;
     const S::Rig* rig = rig_at(e.node());
-    if (!rig) refuse("RIG_INVALID", e.node(), "is read as a rig (Composition.reads[" + std::to_string(r) + "]) and is none");
-    else if (!rig_inputs(*rig, e.component())) refuse("RIG_INVALID", e.node(), "has no number " + std::to_string(e.component()) + ", which Composition.reads[" + std::to_string(r) + "] asks for");
+    if (!rig) refuse(ir::code("RIG_INVALID"), e.node(), "is read as a rig (Composition.reads[" + std::to_string(r) + "]) and is none");
+    else if (!rig_inputs(*rig, e.component())) refuse(ir::code("RIG_INVALID"), e.node(), "has no number " + std::to_string(e.component()) + ", which Composition.reads[" + std::to_string(r) + "] asks for");
   }
   return ok;
 }
