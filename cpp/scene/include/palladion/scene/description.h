@@ -363,6 +363,7 @@ struct Shape {
   Hash mesh;                  // a ShapeMesh of the package's resources
   std::vector<Hash> samples;  // the blocks (ir/shape_block.h) it reads: their blobs' SHA-256, each once
   std::vector<At> at;         // per shutter step, or one
+  At middle;                  // of two steps, in the middle between them, for who shows it there (with_middle)
   float step = 0;             // seconds from one sample to the next
   bool carried = false;       // schema::ShapeBetween::Carried
   /// Of the mesh: how many there are of each.
