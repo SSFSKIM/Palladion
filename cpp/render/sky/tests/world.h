@@ -5,6 +5,7 @@
 #include <functional>
 
 #include "palladion/gpu/testkit.h"
+#include "palladion/render/rays/parts.h"
 #include "palladion/render/rays/rays.h"
 #include "palladion/render/sky/sky.h"
 #include "palladion/render/view3d/lit.h"
@@ -61,10 +62,11 @@ inline void register_reader(Registry& r) {
   i.forms = {kRow, "", {{view3d::kAroundForm}}};
   i.exec.modules = {check::read_back()};
   i.exec.pipelines = {gpu::ComputePipelineDesc{i.exec.modules[0], "csReadBack", "check.read_around"}};
-  i.exec.plan = [](std::span<const NodeShape>, const PlanContext&) {
+  i.exec.plan = [](std::span<const NodeShape>, const PlanContext& pc) {
     Fragment f;
     PassTemplate p;
     p.name = "read back";
+    if (rays::parts::held(pc.device_class)) p.cost = Cost{Cost::Fs::fs(20'000'000'000), {}, {}, 4096};  // not what it takes
     for (const U part : {view3d::AroundLightPart, view3d::AroundA, view3d::AroundB})
       p.uses.push_back({SlotRef::output(Port::Main, part), gpu::Access::Write, gpu::kStageCompute}), p.uses.push_back({SlotRef::input(0, 0, part), gpu::Access::Read, gpu::kStageCompute});
     f.passes.push_back(std::move(p));

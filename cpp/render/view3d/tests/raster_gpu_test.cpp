@@ -192,7 +192,7 @@ TEST(WholeLampsGpu, APanelFarOffIsASunAndADarkOneIsNothing) {
                         {"glass", {.hills = true, .glass = true, .matte = true}, false, TailSort::Parallel},
                         {"a pile", {.matte = true, .pile = 30}, false},
                         {"at another step", {.hills = true, .steps = 4, .matte = true}, false}};
-  const auto reg = registry(false, true, false, 64, true, true);
+  const auto reg = registry(false, true, false, {}, true);
   std::string why;
   const auto pl = Pipelines::warm(*reg, *dev, nullptr, &why);
   ASSERT_TRUE(pl) << why;
