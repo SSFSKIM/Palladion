@@ -556,7 +556,8 @@ Reading Reader::at(std::int64_t flicks, std::optional<std::int64_t> opening) {
       }
       case schema::NodeKind::Light: {
         const schema::Light& light = *node.kind_as_Light();
-        const Vec color = vec(e[PropertyId::LightColor]);
+        const auto of = [&](PropertyId id) { return lit_in(choices.primaries, vec(e[id])); };
+        const Vec color = of(PropertyId::LightColor);
         const double strength = e[PropertyId::Illuminance][0];
         Lamp lamp{.name = name, .color = color, .casts_shadows = light.casts_shadows()};
         switch (light.kind()) {
@@ -582,8 +583,8 @@ Reading Reader::at(std::int64_t flicks, std::optional<std::int64_t> opening) {
             break;
           case schema::LightKind::Sky:
             world.sky.overhead += color * strength;
-            world.sky.horizon += vec(e[PropertyId::HorizonColor]) * strength;
-            world.sky.ground += vec(e[PropertyId::GroundColor]) * strength;
+            world.sky.horizon += of(PropertyId::HorizonColor) * strength;
+            world.sky.ground += of(PropertyId::GroundColor) * strength;
             break;
           case schema::LightKind::Fill:
             if (light.automatic()) automatic = &light, automatic_node = i;
@@ -663,6 +664,7 @@ Reading Reader::at(std::int64_t flicks, std::optional<std::int64_t> opening) {
         using Kind = Density::Kind;
         Density air{.name = name, .place = place, .covers = d.covers(), .display_referred = e.domain == schema::RadiometricDomain::DisplayReferred,
                     .color = vec(e[PropertyId::LightColor]), .core = d.core(), .height = d.height()};
+        if (!air.display_referred) air.color = lit_in(choices.primaries, air.color);
         switch (d.kind()) {
           case schema::DensityKind::Ball: air.kind = Kind::Ball; break;
           case schema::DensityKind::Halo: air.kind = Kind::Halo; break;
@@ -792,14 +794,14 @@ Reading Reader::at(std::int64_t flicks, std::optional<std::int64_t> opening) {
   if (automatic && !housed.empty() && !choices.all_light) out.undrawn["automatic fill beside a lamp that is a ball: its measured form is to come"].push_back(name_of(*nodes.Get(std::uint32_t(automatic_node)), std::uint32_t(automatic_node)));
   if (automatic && !choices.all_light) {
     const Vec stated = world.fill.radiance;
-    world.fill = automatic_fill(world.lamps, {vec(automatic->mean_color()), automatic->area(), vec(automatic->middle()), automatic->reach()}, now.nodes[automatic_node][PropertyId::Illuminance][0],
-                                choices.fill_lean);
-    const double own = luminance(world.fill.radiance), all = own + luminance(stated);
+    world.fill = automatic_fill(world.lamps, {lit_in(choices.primaries, vec(automatic->mean_color())), automatic->area(), vec(automatic->middle()), automatic->reach()}, now.nodes[automatic_node][PropertyId::Illuminance][0],
+                                choices.fill_lean, choices.primaries);
+    const double own = luminance(world.fill.radiance, choices.primaries), all = own + luminance(stated, choices.primaries);
     world.fill.radiance += stated;
     if (all > 0) world.fill.lean = world.fill.lean * (own / all);
   }
-  world.all_light = choices.all_light;
-  if (!choices.all_light) send_on(world.sky, world.fill, choices.sky_sent_on);
+  world.all_light = choices.all_light, world.primaries = choices.primaries;
+  if (!choices.all_light) send_on(world.sky, world.fill, choices.sky_sent_on, choices.primaries);
   world.fill.reach = choices.fill_reach, world.fill.whole = choices.fill_whole, world.steps = choices.mirror_steps;
   return out;
 }

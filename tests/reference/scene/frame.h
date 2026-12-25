@@ -54,11 +54,13 @@ struct Ask {
   int threads = 1;
   std::size_t room = std::size_t(1) << 30;  // bytes for the sums of pixels that need many points; changes no picture
   bool covered = false;             // the radiance also of pixels that `over` covers whole
+  std::vector<const Look*> also;    // the same points seen through these looks too: Picture::others
   std::vector<const Over*> over;    // what lies over the view at each instant (one may serve several), or empty
 };
 
 struct Picture {
   int width = 0, height = 0;
+  std::vector<Picture> others;           // of Ask::also, in its order: what a look has a part in, down to look_bias_most
   std::vector<float> value;              // RGB, sRGB-encoded, 0 to 1; NaN where not asked for
   // RGB, the standard error of each in codes, and with it what the look of noisy means may leave and what no point met beside
   // an overlay. A light that comes by less of a pixel's points than about 3 of them may be missing from it.

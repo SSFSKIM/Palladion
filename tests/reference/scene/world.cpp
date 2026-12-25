@@ -23,7 +23,7 @@ double Lamp::cone(const Vec& at) const {
   return t * t * (3 - 2 * t);
 }
 
-Fill automatic_fill(const std::vector<Lamp>& lamps, const Surroundings& scene, double illuminance, double lean) {
+Fill automatic_fill(const std::vector<Lamp>& lamps, const Surroundings& scene, double illuminance, double lean, Primaries primaries) {
   Vec falls, way;
   double weights = 0;
   // Of a lumen of a panel, how much falls on a square metre of the scene: all of it on them where the panel stands among
@@ -38,27 +38,27 @@ Fill automatic_fill(const std::vector<Lamp>& lamps, const Surroundings& scene, d
   for (const Lamp& l : lamps) {
     const double falls_here = l.kind == Lamp::Kind::Sun ? l.lux / 4 : scene.area > 0 ? l.lumens * lands(l) : 0;
     if (!(falls_here > 0)) continue;
-    const double w = luminance(l.color) * falls_here;
+    const double w = luminance(l.color, primaries) * falls_here;
     falls += l.color * falls_here;
     weights += w;
     if (l.kind == Lamp::Kind::Sun) way += -l.to * w;
     else if (!l.two_sided) way += l.way * w;
   }
   const Vec sent = falls * scene.sends;
-  const double own = luminance(sent);
+  const double own = luminance(sent, primaries);
   const Vec kept = Vec{own, own, own} * 0.75 + sent * 0.25;
   return {.radiance = kept * (illuminance / kPi), .lean = weights > 0 ? way * (lean / weights) : Vec{}};
 }
 
-void send_on(Sky& sky, Fill& fill, double share) {
+void send_on(Sky& sky, Fill& fill, double share, Primaries primaries) {
   const Vec sent = ((sky.overhead + sky.horizon) * 0.5 + sky.ground) * (0.5 * share);
   for (Vec* part : {&sky.overhead, &sky.horizon, &sky.ground}) {
     const Vec less = *part - sent;
     *part = {std::max(less.x, 0.0), std::max(less.y, 0.0), std::max(less.z, 0.0)};
   }
-  const double own = luminance(fill.radiance);
+  const double own = luminance(fill.radiance, primaries);
   fill.radiance += sent;
-  if (const double all = luminance(fill.radiance); all > 0) fill.lean = fill.lean * (own / all);
+  if (const double all = luminance(fill.radiance, primaries); all > 0) fill.lean = fill.lean * (own / all);
 }
 
 namespace {
@@ -755,7 +755,7 @@ bool Stage::shown(const Met& m, const Ray& ray, const Vec& v, const Eye& eye, Sp
   opacity = std::min(paint.alpha, 1.0), display = card.display_referred;
   const Vec color = decode(held(paint.color / paint.alpha));
   if (display) s.color = color;
-  else s = spot(card, ray.from + ray.along * m.at, color, v), s.eye = eye;
+  else s = spot(card, ray.from + ray.along * m.at, lit_in(world_.primaries, color), v), s.eye = eye;
   return true;
 }
 
@@ -849,10 +849,10 @@ namespace {
 struct Hazed {
   Vec sends, leaves{1, 1, 1};
   Hazed() = default;
-  Hazed(const Air& air, double shown) {
-    for (const Air::Stretch& s : air.stretches()) sends += s.lit + s.shown * shown;
+  Hazed(const Air& air, double shown, Primaries primaries) {
+    for (const Air::Stretch& s : air.stretches()) sends += s.lit + lit_in(primaries, s.shown) * shown;
     const Vec glare = air.glare(), left = Vec{1, 1, 1} - glare;
-    sends = sends * left + glare * shown, leaves = left * air.through();
+    sends = sends * left + lit_in(primaries, glare) * shown, leaves = left * air.through();
   }
 };
 }  // namespace
@@ -871,7 +871,7 @@ Vec Stage::neighbours(const Spot& s, const Vec& along, double density, const Poi
   const auto through_air = [&](double at) {
     if (!airy) return Hazed{};
     air.to(at);
-    return Hazed(air, 1 / world_.camera.exposure());
+    return Hazed(air, 1 / world_.camera.exposure(), world_.primaries);
   };
   for (std::size_t i = 0; i < met.size() && left > 0; ++i) {
     double opacity;
@@ -880,7 +880,7 @@ Vec Stage::neighbours(const Spot& s, const Vec& along, double density, const Poi
     if (!shown(met[i], ray, -way, eye, y, opacity, display)) continue;
     const Hazed hazed = through_air(met[i].at);
     // What is not lit by the scene has white at 1 after the exposure.
-    light += (hazed.sends + hazed.leaves * (display ? y.color / world_.camera.exposure() : y.emission * (own_share(s, along, met[i], way, density) * (met[i].card ? 1 : own_glow(s, way, met[i].of))) + shade(y, point, k, {}, steps))) * (left * opacity);
+    light += (hazed.sends + hazed.leaves * (display ? lit_in(world_.primaries, y.color) / world_.camera.exposure() : y.emission * (own_share(s, along, met[i], way, density) * (met[i].card ? 1 : own_glow(s, way, met[i].of))) + shade(y, point, k, {}, steps))) * (left * opacity);
     left *= 1 - opacity, k += 4 + std::uint32_t(world_.lamps.size());
   }
   if (!(left > 0)) return {};
@@ -916,13 +916,13 @@ Vec Stage::gathered(const Spot& from, const Vec& along, double density, const Ve
     if (!world_.air.empty() && largest(glint) > 0) {  // seen in a mirror through the air, and by a matte surface without
       Air air(world_.air, {s.at, way});
       air.to(any ? at : world_.camera.far);
-      const Hazed hazed(air, 1 / world_.camera.exposure());
+      const Hazed hazed(air, 1 / world_.camera.exposure(), world_.primaries);
       light += glint * hazed.sends;
       const Vec less = glint * hazed.leaves;
       left = left - glint + less, glint = less;
     }
     if (!any) return light + left * world_.sky.from(s.frame.out(l));
-    if (display) return light + left * y.color / world_.camera.exposure();  // white at 1 after the exposure
+    if (display) return light + left * lit_in(world_.primaries, y.color) / world_.camera.exposure();  // white at 1 after the exposure
     light += (lamps ? glint : left) * y.emission * glows;
     if (!world_.lamps.empty()) {
       const Vec mirrored = y.lobe().direction(y.from, point.pair(k++));
@@ -1100,9 +1100,10 @@ Stage::Spot Stage::spot(const Meeting& hit, const Vec& v, const Eye& eye) const 
   const Body& body = world_.bodies[hit.body];
   const Shape& shape = *body.shape;
   Spot s;
+  const auto light = [&](const Vec& c) { return body.display_referred ? c : lit_in(world_.primaries, c); };
   if (hit.cutter >= 0) {  // what a cutter left: the body's roughness and metalness, a colour of its own, and no more
     s.g = dot(hit.normal, v) < 0 ? -hit.normal : hit.normal;
-    s.eye = eye, s.body = hit.body, s.at = hit.on + s.g * (1e-9 * (1 + largest(hit.on))), s.kept = lobes_[hit.body].get(), s.color = body.cut_color;
+    s.eye = eye, s.body = hit.body, s.at = hit.on + s.g * (1e-9 * (1 + largest(hit.on))), s.kept = lobes_[hit.body].get(), s.color = light(body.cut_color);
     if (!s.kept) s.own.emplace(std::clamp(body.roughness, 0.0, 1.0), *widths_);
     if (body.display_referred) s.color = held(s.color);
     else made_of(s, s.g, v, std::clamp(body.metalness, 0.0, 1.0));
@@ -1168,6 +1169,7 @@ Stage::Spot Stage::spot(const Meeting& hit, const Vec& v, const Eye& eye) const 
       s.color = (s.color * ((1 - ink) * own) + body.lines->color * ink) / (own + (1 - own) * ink);
     }
   // The matte part alone takes it as stated: brighter than white, or outside sRGB's primaries (made_of).
+  s.color = light(s.color), s.emission = light(s.emission);
   if (body.display_referred) s.color = held(s.color);
   s.emission = {std::max(s.emission.x, 0.0), std::max(s.emission.y, 0.0), std::max(s.emission.z, 0.0)};
   if (!body.display_referred) made_of(s, n, v, std::clamp(metalness, 0.0, 1.0));
@@ -1292,9 +1294,9 @@ Stage::Seen Stage::see(double x, double y, double aspect, const Point& point, co
     }
   }
   // A surface's light counts with the ray's whole cover, and that of the air in full, but for what shown things before it take.
-  for (std::size_t k = 0; k < of_surfaces; ++k) out.sent += out.scene * luminance(lit[k]);
+  for (std::size_t k = 0; k < of_surfaces; ++k) out.sent += out.scene * luminance(lit[k], world_.primaries);
   for (std::size_t k = of_surfaces; k < own.size(); ++k) {
-    const double much = luminance(lit[k]);
+    const double much = luminance(lit[k], world_.primaries);
     if (!(much > 0)) continue;
     Vec veil = glare + own[k].veil * 0.5;
     if (layered_)
@@ -1302,9 +1304,10 @@ Stage::Seen Stage::see(double x, double y, double aspect, const Point& point, co
         if (i != k && own[i].depth < own[k].depth) veil += own[i].veil;
     out.sent += (one - veil) * much;
   }
+  out.much = luminance(out.light, world_.primaries);
   if (layers) {
     if (largest(glare) > 0) layers->push_back({-1, glare, glare, 0});
-    for (std::size_t k = 0; k < own.size(); ++k) own[k].light = luminance(lit[k]), layers->push_back(own[k]);
+    for (std::size_t k = 0; k < own.size(); ++k) own[k].light = luminance(lit[k], world_.primaries), layers->push_back(own[k]);
   }
   return out;
 }

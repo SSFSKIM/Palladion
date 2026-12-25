@@ -1563,6 +1563,113 @@ TEST(ExactScene, WhatStandsBeforeTheLight) {
   }
 }
 
+TEST(ExactScene, LightInWiderPrimaries) {
+  // A colour over sRGB's primaries is the same over Rec. 2020's and back, white is white, and red, green and blue are what the
+  // two recommendations make of them.
+  const Vec red = to_rec2020({1, 0, 0}), mixed{0.2, 0.7, 0.05};
+  EXPECT_LT(largest(to_rec2020({1, 1, 1}) - Vec{1, 1, 1}), 1e-12);
+  EXPECT_LT(largest(from_rec2020(to_rec2020(mixed)) - mixed), 1e-14);
+  EXPECT_LT(largest(red - Vec{0.6274, 0.0691, 0.0164}), 1e-4);
+  EXPECT_NEAR(luminance(to_rec2020(mixed), Primaries::Rec2020), luminance(mixed), 2e-4);
+  // A painted floor, whose colour a corner's multiplies, under a coloured lamp and a coloured sky, by the page: the matte part is
+  // the whole colour's in those primaries. A written card, a written glow and the background stay what they are.
+  const Vec base{0.9, 0.1, 0.05}, lamp{1, 0.6, 0.2}, sky{0.2, 0.3, 0.9};
+  World w;
+  w.primaries = Primaries::Rec2020, w.surfaces = Surfaces::Matte, w.look = "none";
+  w.bodies = {floor_of({base, 0, 1})};
+  auto shape = std::make_shared<Shape>(*w.bodies[0].shape);
+  shape->colors.assign(4, {0.5, 1, 1}), w.bodies[0].shape = shape;
+  w.lamps = {{.color = to_rec2020(lamp), .to = {0, 0, 1}, .lux = 1.5}};
+  w.sky = {to_rec2020(sky), to_rec2020(sky), to_rec2020(sky)};
+  w.camera = looking({0, 0, 1}, 1e-6), w.camera.far = 10;
+  w.background = {0.3, 0.6, 0.1};
+  const Vec lit = to_rec2020(base * Vec{0.5, 1, 1}) * (to_rec2020(lamp) * (1.5 / kPi) + to_rec2020(sky));
+  const auto drawn = [&] {
+    const Picture p = draw(Stage(w, kThreads), Look("none", "", Primaries::Rec2020), {.width = 8, .height = 8, .tolerance = 0.1, .threads = kThreads});
+    Vec mean;
+    for (std::size_t i = 0; i < 64; ++i) mean += Vec{p.value[i * 3], p.value[i * 3 + 1], p.value[i * 3 + 2]} * (255.0 / 64);
+    return mean;
+  };
+  expect_code(drawn(), from_rec2020(lit), "a floor", 0.1);
+  w.bodies.clear();
+  expect_code(drawn(), w.background, "nothing");
+  const Vec glow{0.1, 0.2, 0.7};
+  w.air = {{.kind = Density::Kind::Ball, .place = {{1, 0, 0}, {0, 1, 0}, {0, 0, 1}, {0, 0, -3}}, .display_referred = true, .color = glow}};
+  expect_code(drawn(), w.background + (Vec{1, 1, 1} - w.background) * glow, "a written glow", 0.01);
+  // White metal mirrors a written pane as it is.
+  w.air.clear(), w.surfaces = Surfaces::Defined, w.steps = 1, w.lamps.clear();
+  w.bodies = {floor_of({{1, 1, 1}, 1, 0.3}), pane(2, {}, 1)};
+  w.bodies[1].display_referred = true, w.bodies[1].color = {0.7, 0.2, 0.1}, w.bodies[1].double_sided = true;
+  w.camera.place.at.z = 0.05;
+  expect_code(drawn(), w.bodies[1].color, "a written pane in a mirror", 0.3);
+}
+
+TEST(ExactScene, TheFilmThatKeepsAStrongColour) {
+  // C4's page "The look `film`, version 2": its table for an ordinary screen, in over Rec. 2020's primaries.
+  struct Row {
+    const char* what;
+    Vec in, out;
+  };
+  const Look film("film-2", "", Primaries::Rec2020), of_srgb("film-2", "");
+  for (const Row& r : std::initializer_list<Row>{
+           {"black", {0.00000000, 0.00000000, 0.00000000}, {0.000000, 0.000000, 0.000000}},
+           {"dark grey", {0.02000000, 0.02000000, 0.02000000}, {0.014427, 0.014427, 0.014427}},
+           {"grey card", {0.18000000, 0.18000000, 0.18000000}, {0.214848, 0.214848, 0.214848}},
+           {"white surface", {1.00000000, 1.00000000, 1.00000000}, {0.607044, 0.607044, 0.607044}},
+           {"white lamp", {16.00000000, 16.00000000, 16.00000000}, {0.953325, 0.953325, 0.953325}},
+           {"skin in daylight", {0.43369755, 0.31406517, 0.21404659}, {0.474041, 0.312825, 0.230431}},
+           {"face by a candle", {0.43766237, 0.20748695, 0.06597905}, {0.565853, 0.216158, 0.072478}},
+           {"scarlet", {0.62889340, 0.10472421, 0.03749605}, {0.827294, 0.055355, 0.028665}},
+           {"scarlet in shade", {0.06414415, 0.01061062, 0.00378239}, {0.145519, 0.000044, 0.000022}},
+           {"blood red, lit twice", {1.14007177, 0.15218858, 0.05005689}, {1.000000, 0.126313, 0.087598}},
+           {"sRGB red", {0.62740390, 0.06909729, 0.01639144}, {0.870920, 0.019973, 0.010362}},
+           {"orange", {0.70972466, 0.29898239, 0.03839477}, {0.734928, 0.209809, 0.015142}},
+           {"half-saturated yellow", {0.93458690, 0.89952422, 0.31950223}, {0.625305, 0.566109, 0.250205}},
+           {"yellow-green", {0.77279707, 0.96904473, 0.18904684}, {0.454216, 0.603986, 0.098201}},
+           {"sRGB green", {0.32928304, 0.91954040, 0.08801331}, {0.049555, 0.627340, 0.020938}},
+           {"cyan", {0.30673950, 0.74699463, 0.96600590}, {0.044401, 0.536218, 0.650752}},
+           {"sRGB blue", {0.04331307, 0.01136232, 0.89559525}, {0.000761, 0.032280, 0.924665}},
+           {"blue lamp", {0.47572477, 0.31711600, 7.18719653}, {0.361929, 0.473248, 1.000000}},
+           {"magenta", {0.65772304, 0.07705091, 0.64330812}, {0.765241, 0.039284, 0.549955}},
+           {"flame", {29.15583496, 13.82678210, 3.95080538}, {0.956442, 0.954320, 0.917230}},
+           {"red lamp", {38.34611290, 5.99628047, 2.05510820}, {0.964862, 0.852881, 0.828200}},
+           {"Rec. 2020 red", {1, 0, 0}, {1.000000, 0.039755, 0.050847}},
+           {"neon red, bright", {6, 0.06, 0.02}, {1.000000, 0.403249, 0.385025}},
+           {"Rec. 2020 green", {0, 1, 0}, {0.004545, 0.778562, 0.004545}},
+           {"teal wall, warm lamp", {0.05, 0.3, 0.16}, {0.000000, 0.369201, 0.174871}},
+           {"deep cyan", {0, 0.7, 0.9}, {0.000000, 0.609353, 0.707735}},
+           {"Rec. 2020 blue", {0, 0, 1}, {0.005236, 0.042066, 1.000000}},
+           {"a channel below 0", {-0.05, 0.4, 0.1}, {0.000000, 0.485921, 0.082967}},
+       }) {
+    EXPECT_LT(largest(film(r.in) - r.out), 2e-6) << r.what;
+    EXPECT_LT(largest(of_srgb(from_rec2020(r.in)) - r.out), 2e-6) << r.what;
+  }
+  EXPECT_NE(film.definition(), Look("vivid", "").definition());
+}
+
+TEST(ExactScene, SeveralLooksOfOnePicture) {
+  // Each look's picture of the same points is within what it states of what it is alone, and they go on until all are.
+  World w;
+  w.bodies = {floor_of({{0.7, 0.4, 0.2}, 0, 0.5}), quad("post", {0.3, 0, 0.5}, {0.1, 0, 0}, {0, 0, 0.5})};
+  w.lamps = {{.to = unit({1, 0.5, 1}), .lux = 9, .across = 0.3}};
+  w.sky = {{0.2, 0.3, 0.6}, {0.4, 0.4, 0.4}, {0.1, 0.1, 0.1}};
+  w.camera = looking(slanted(50), 2);
+  const Stage stage(w, kThreads);
+  const Look none("none", ""), vivid("vivid", "");
+  Ask ask{.width = 24, .height = 16, .tolerance = 0.4, .threads = kThreads};
+  const Picture a = draw(stage, none, ask), b = draw(stage, vivid, ask);
+  ask.also = {&vivid};
+  const Picture both = draw(stage, none, ask);
+  ASSERT_EQ(both.others.size(), 1u);
+  std::size_t above = 0;
+  for (const auto& [one, other] : {std::pair{&a, &both}, {&b, &both.others[0]}})
+    for (std::size_t i = 0; i < one->value.size(); ++i) {
+      EXPECT_NEAR(double(one->value[i]) * 255, double(other->value[i]) * 255, 6 * std::hypot(one->error[i], other->error[i]) + 0.01) << i;
+      above += other->error[i] > 0.4F;
+    }
+  EXPECT_LE(above, 12u);
+}
+
 TEST(ExactScene, HazeInAMirror) {
   // An even sky in an even haze, as far as the camera sees, in a white metal of any width of its lobe; a white wall has the sky
   // as if there were none. A small thing that glows reaches the metal through the haze, by both ways of finding it.
