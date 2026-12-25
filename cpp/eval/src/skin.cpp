@@ -27,7 +27,7 @@ F3 unit(F3 a) {
   const float l = std::sqrt(dot(a, a));
   return l > 0 ? a * (1 / l) : F3{};
 }
-float angle(F3 a, F3 b) { return std::acos(std::clamp(dot(a, b), -1.f, 1.f)); }  // of two of length 1
+float angle(F3 a, F3 b) { return float(std::acos(double(std::clamp(dot(a, b), -1.f, 1.f)))); }  // of two of length 1
 F3 turned(const float* m, F3 v) { return {m[0] * v.x + m[3] * v.y + m[6] * v.z, m[1] * v.x + m[4] * v.y + m[7] * v.z, m[2] * v.x + m[5] * v.y + m[8] * v.z}; }
 F3 moved(const float* m, F3 v) { return turned(m, v) + F3{m[9], m[10], m[11]}; }
 
