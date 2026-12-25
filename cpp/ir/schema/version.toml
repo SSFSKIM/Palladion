@@ -55,5 +55,6 @@
 # 60: light and mist in the air of a 3D scene: Density with its DensityKind, and Strength.
 # 61: a painted surface: ShaderPoint.PaintedSurface, Shader.lamps, BakedShader.lamps.
 # 62: what a shader draws in space: ShaderPoint.AlongRay, DensityKind.Shader, Density.shader, low, high and detail.
-version = 62
+# 63: clouds: DensityKind.Cloud, CloudWords and CloudKind.
+version = 63
 fingerprint = "d130be66fcee6042d95a0304d68e57de012bd7435d35098627b84e0a908e3549"

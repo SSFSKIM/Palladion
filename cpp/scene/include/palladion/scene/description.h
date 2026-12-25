@@ -565,7 +565,9 @@ struct Density {
   std::array<float, 2> shape{};
   std::vector<Pose> pose;  // per shutter step
   std::shared_ptr<const Cloud> cloud;
-  bool lit = false;  // of a Cloud: the frame's lamps, sky and fill light it, and `color` is what of the light on it goes on, 1 of a white one
+  /// Of a Cloud: whether the frame's lamps, sky and fill light it, and `color` is what goes on at a throw of the light in it, 1 of a
+  /// white one. shape[0] is how many pixels a line of sight stands for along a side, and shape[1] how much of its picture shows.
+  bool lit = false;
   /// Of a Shader: what draws it (ShaderPoint::AlongRay), and the box in its own space outside which it is nothing. shape[0] is
   /// how many pixels a line of sight stands for along a side, and `amount` how much of it there is, to 1.
   std::shared_ptr<const ShaderCall> shader;

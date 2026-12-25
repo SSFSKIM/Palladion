@@ -24,6 +24,7 @@
 #include "palladion/eval/curve_clip.h"
 #include "palladion/eval/lattice_lines.h"
 #include "palladion/eval/trail.h"
+#include "palladion/scene/clouds.h"
 #include "palladion/scene/compose.h"
 #include "palladion/scene/encoder.h"
 #include "palladion/scene/hashes.h"
@@ -3468,6 +3469,20 @@ std::optional<Density> Writer::density(const Scene& s0, std::uint32_t i) {
       return n.paints->shader[std::size_t(std::lower_bound(p.shader_values.begin(), p.shader_values.end(), v) - p.shader_values.begin())][x];
     });
     return a;
+  }
+  if (a.kind == Density::Kind::Cloud) {
+    const auto& [cloud, depth] = o_.clouds.at(i);
+    const Pose at = pose(s0, i);
+    const auto t = [&](std::size_t k) { return double(at.turn[k]); };
+    const double size = std::cbrt(std::fabs(t(0) * (t(5) * t(10) - t(9) * t(6)) - t(4) * (t(1) * t(10) - t(9) * t(2)) + t(8) * (t(1) * t(6) - t(5) * t(2))));
+    a.cloud = cloud, a.lit = a.domain == S::RadiometricDomain::SceneReferred;
+    a.shape = {float(p.density.divide), f32(opacity)}, a.amount = f32(std::max(n[P::Strength][0], 0.) * depth / std::max(size, 1e-30));
+    if (a.lit)  // what is left at each throw of what a thick piece sends back: the light page's formula, "Light inside things"
+      for (float& c : a.color) {
+        const double C = std::min(double(c), .999), s = 4.09712 + 4.20863 * C - std::sqrt(9.59217 + 41.6808 * C + 17.7126 * C * C);
+        c = f32((1 - s * s) / (1 - kCloudForward * s * s));
+      }
+    if (!(opacity > 0) || !(size > 0)) return std::nullopt;
   }
   if (!(a.amount > 0) || (!a.covers && a.color == Vec3{})) return std::nullopt;  // a NaN shows nothing
   return a;

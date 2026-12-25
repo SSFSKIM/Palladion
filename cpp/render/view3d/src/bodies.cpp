@@ -245,7 +245,7 @@ struct LightPush {
 static_assert(sizeof(LightPush) == shaders::push::cloud_light::g::size);
 enum LightEntry : U { Thick, Pairs, Reach, Coarse, Up, Down, Spread, Cross, First, Look };
 constexpr const char* kLightEntries[] = {"csThick", "csPairs", "csReach", "csCoarse", "csUp", "csDown", "csSpread", "csCross", "csFirst", "csLook"};
-enum LightSlot : U { LightStream, Work, DensityPairs, PictureA, PictureB };
+enum LightSlot : U { LightStream, Work, DensityPairs, PictureA };
 enum LightPart : U { LightPicture, ReachPicture };
 struct LightStep {
   const char* name;
@@ -266,7 +266,7 @@ const std::vector<LightStep>& light_steps() {
       if (!first) out.push_back({"clouds.cross", Cross, {}, {}});
       for (int k = 0; k < spreads; ++k) out.push_back({"clouds.spread", Spread, {}, {}, U(k & 1) + (first ? 2 : 0)});
     }
-    out.insert(out.end(), {{"clouds.first", First, {}, PictureA}, {"clouds.look", Look, PictureA, PictureB}, {"clouds.look", Look, PictureB, {}, 1}});
+    out.insert(out.end(), {{"clouds.first", First, {}, PictureA}, {"clouds.look", Look, PictureA, {}}});
     return out;
   }();
   return all;
@@ -282,8 +282,8 @@ Sizes light_sizes(const SizeContext& c) {
   }
   const CloudLights lights = cloud_lights(scene, cloud_atlas(scene), step);
   const std::array<U, 2> all{lights.width, lights.height()};
-  s.slots = {sizeof(LightHead) + lights.grids.size() * sizeof(CloudRecord), lights.floats * sizeof(float), 0, 0, 0};
-  s.extents = {{0, 0}, {0, 0}, all, all, all};
+  s.slots = {sizeof(LightHead) + lights.grids.size() * sizeof(CloudRecord), lights.floats * sizeof(float), 0, 0};
+  s.extents = {{0, 0}, {0, 0}, all, all};
   s.counts = {{"cells", lights.floats, std::nullopt}};
   return s;
 }
@@ -365,8 +365,7 @@ struct WalkHead {
   float least, per;
   U size[2];
   U walked, clouds_at;
-  float wide;
-  U pad;
+  float wide, shown;
 };
 static_assert(sizeof(WalkHead) == 112);
 struct WalkPush {
@@ -431,7 +430,7 @@ void walk_cpu(const CpuContext& c) {
   h.least = a.near, h.per = a.octaves();
   h.size[0] = a.width, h.size[1] = a.height, h.walked = a.walked;
   const auto clouds = clouds_of(scene, a.domain);
-  h.wide = float(2. * a.divide / f.width * std::hypot(e.across[0], e.across[1], e.across[2]));
+  h.wide = float(2. * a.divide / f.width * std::hypot(e.across[0], e.across[1], e.across[2])), h.shown = a.shown;
   h.clouds = U(clouds.size()), h.clouds_at = U((sizeof h + listed(a.list.size())) / sizeof(U));
   std::byte* to = c.stream[0].data();
   std::memcpy(to, &h, sizeof h), to += sizeof h;
@@ -446,7 +445,7 @@ void walk_cpu(const CpuContext& c) {
   for (const Density& d : scene.densities) {
     if (d.kind != Density::Kind::Cloud) continue;
     const auto& g = atlas.grids[atlas.of[at++]];
-    if (d.domain != a.domain) continue;
+    if (d.domain != a.domain || d.shape[1] != a.shown) continue;
     const auto own = std::ranges::find_if(lit.grids, [&](const auto& x) { return &scene.densities[x.density] == &d; });
     CloudRecord r = record_of(d, g, air_inverse(*f.source, d, step), lit, own == lit.grids.end() ? nullptr : &*own);
     const double shown = d.domain == schema::RadiometricDomain::DisplayReferred ? 1. : exposure;
@@ -693,7 +692,7 @@ void register_bodies(Registry& r) {
     Fragment f;
     f.cpu = true;
     const auto picture = [](const char* name, gpu::Format format) { return SlotTemplate{name, gpu::SlotKind::Texture, gpu::Memory::Scratch, format, gpu::kTexSampled | gpu::kTexStorage}; };
-    f.slots = {{"clouds", gpu::SlotKind::Bytes, gpu::Memory::Stream}, {"work"}, picture("density", gpu::Format::RG16Float), picture("light.a", gpu::Format::RGBA16Float), picture("light.b", gpu::Format::RGBA16Float)};
+    f.slots = {{"clouds", gpu::SlotKind::Bytes, gpu::Memory::Stream}, {"work"}, picture("density", gpu::Format::RG16Float), picture("light.first", gpu::Format::RGBA16Float)};
     for (const LightStep& s : light_steps()) {
       PassTemplate p;
       p.name = s.name, p.kind = gpu::PassKind::Compute;

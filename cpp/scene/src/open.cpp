@@ -16,6 +16,7 @@
 #include <utility>
 
 #include "palladion/ir/container.h"
+#include "palladion/scene/clouds.h"
 #include "palladion/scene/frame_program.h"
 #include "frame_layers.h"
 #include "palladion/scene/rest.h"
@@ -325,6 +326,16 @@ std::shared_ptr<const OpenedScene> OpenedScene::open(std::shared_ptr<const eval:
     if (p.card == std::int32_t(i)) o.card_roots.push_back(i);
     if (p.kind == schema::NodeKind::Light) o.lights.push_back(i);
     if (p.kind == schema::NodeKind::Density) o.densities.push_back(i);
+    if (p.kind == schema::NodeKind::Density && p.density.kind == schema::DensityKind::Cloud) {
+      const auto& w = p.density.cloud;
+      const auto same = std::ranges::find_if(o.clouds, [&](const auto& x) { return e.nodes[x.first].density.cloud == w; });
+      if (same != o.clouds.end()) {
+        o.clouds.emplace(i, same->second);
+      } else {
+        NamedCloud made = named_cloud({CloudWords::Kind(w.kind), 1, w.height, w.seed, {std::cos(w.wind), std::sin(w.wind)}});
+        o.clouds.emplace(i, std::pair{std::make_shared<const Cloud>(std::move(made.cloud)), made.amount});
+      }
+    }
   }
   const std::span<const char> varying = o.varies->nodes_varying();
   std::vector<char> drawn_varying(varying.begin(), varying.end());  // what is copied, with the rows that it is copied for

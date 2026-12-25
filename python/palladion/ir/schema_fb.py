@@ -503,13 +503,24 @@ class Projection(object):
 # Shader: what a shader of the package draws, for each line of sight between two distances. Its light is in cd/m2, or what is
 # shown where the domain is DisplayReferred; Strength times Opacity, up to 1, is how much of it there is. It covers by what the
 # shader lets through.
+# Cloud: mist in heads, billows and threads, a unit wide on z = 0 about the node's local +Z, which the composition's suns,
+# rectangles, sky and fill light and which shades itself, but casts no shadow yet. CloudWords says what it is like.
 class DensityKind(object):
     Ball = 0
     Halo = 1
     Haze = 2
     Cone = 3
     Shaft = 4
+    Cloud = 5
     Shader = 6
+
+
+# Fair: a fair-weather heap, wider than high, on a flat base. Towering: a mountain of turrets. Storm: a tower that goes through a
+# sheet of ice, which the wind draws out beyond the unit.
+class CloudKind(object):
+    Fair = 0
+    Towering = 1
+    Storm = 2
 
 
 # How the values of two samples of a Column mix, x the earlier's, y the later's and w the way between them, and what
@@ -7108,9 +7119,83 @@ def LightEnd(builder):
 
 
 
+# What a cloud is made from. The engine places its heads and noise by these (cpp/scene/src/clouds.cpp;
+# docs/doperpowers/specs/2026-12-24-c12-densities-design.md, "A cloud, exactly"): the same words, the same cloud.
+class CloudWords(object):
+    __slots__ = ['_tab']
+
+    @classmethod
+    def GetRootAs(cls, buf, offset=0):
+        n = flatbuffers.encode.Get(flatbuffers.packer.uoffset, buf, offset)
+        x = CloudWords()
+        x.Init(buf, n + offset)
+        return x
+
+    @classmethod
+    def GetRootAsCloudWords(cls, buf, offset=0):
+        """This method is deprecated. Please switch to GetRootAs."""
+        return cls.GetRootAs(buf, offset)
+    @classmethod
+    def CloudWordsBufferHasIdentifier(cls, buf, offset, size_prefixed=False):
+        return flatbuffers.util.BufferHasIdentifier(buf, offset, b"\x50\x4C\x49\x52", size_prefixed=size_prefixed)
+
+    # CloudWords
+    def Init(self, buf, pos):
+        self._tab = flatbuffers.table.Table(buf, pos)
+
+    # CloudWords
+    def Kind(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(4))
+        if o != 0:
+            return self._tab.Get(flatbuffers.number_types.Uint8Flags, o + self._tab.Pos)
+        return 0
+
+    # CloudWords
+    def Height(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(6))
+        if o != 0:
+            return self._tab.Get(flatbuffers.number_types.Float64Flags, o + self._tab.Pos)
+        return 0.45
+
+    # CloudWords
+    def Seed(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(8))
+        if o != 0:
+            return self._tab.Get(flatbuffers.number_types.Uint32Flags, o + self._tab.Pos)
+        return 1
+
+    # CloudWords
+    def Wind(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(10))
+        if o != 0:
+            return self._tab.Get(flatbuffers.number_types.Float64Flags, o + self._tab.Pos)
+        return 0.0
+
+def CloudWordsStart(builder):
+    builder.StartObject(4)
+
+def CloudWordsAddKind(builder, kind):
+    builder.PrependUint8Slot(0, kind, 0)
+
+def CloudWordsAddHeight(builder, height):
+    builder.PrependFloat64Slot(1, height, 0.45)
+
+def CloudWordsAddSeed(builder, seed):
+    builder.PrependUint32Slot(2, seed, 1)
+
+def CloudWordsAddWind(builder, wind):
+    builder.PrependFloat64Slot(3, wind, 0.0)
+
+def CloudWordsEnd(builder):
+    return builder.EndObject()
+
+
+
 # It is scene light, unless its domain is DisplayReferred: then its colour is what is shown. A light's colour, times
 # Strength times Opacity, is what a line of sight through its whole middle gets, across it where it goes one way; what is DisplayReferred adds as the blend
-# mode Screen does. A mist hides Opacity of what lies behind its whole middle where Strength is 1, and as much as if it
+# mode Screen does. A cloud's is what a thick piece of it sends back of even light, up to 1, and one that is DisplayReferred is
+# lit by nothing and has that colour. Strength is how many times as thick its mist is as its kind has it, and Opacity fades it as
+# one picture. Another mist hides Opacity of what lies behind its whole middle where Strength is 1, and as much as if it
 # were Strength times as thick; a Haze is Strength thick for each metre, times Opacity.
 # It casts no shadow, nothing casts one on it, and no 2D content is under it.
 class Density(object):
@@ -7199,8 +7284,18 @@ class Density(object):
             return self._tab.Get(flatbuffers.number_types.Float64Flags, o + self._tab.Pos)
         return 1.0
 
+    # Density
+    def Cloud(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(20))
+        if o != 0:
+            x = self._tab.Indirect(o + self._tab.Pos)
+            obj = CloudWords()
+            obj.Init(self._tab.Bytes, x)
+            return obj
+        return None
+
 def DensityStart(builder):
-    builder.StartObject(8)
+    builder.StartObject(9)
 
 def DensityAddKind(builder, kind):
     builder.PrependUint8Slot(0, kind, 0)
@@ -7225,6 +7320,9 @@ def DensityAddHigh(builder, high):
 
 def DensityAddDetail(builder, detail):
     builder.PrependFloat64Slot(7, detail, 1.0)
+
+def DensityAddCloud(builder, cloud):
+    builder.PrependUOffsetTRelativeSlot(8, flatbuffers.number_types.UOffsetTFlags.py_type(cloud), 0)
 
 def DensityEnd(builder):
     return builder.EndObject()
@@ -12332,7 +12430,8 @@ class BakedShader(object):
         return o == 0
 
     # The most one pixel or texel can take, each loop going round as often as the source allows: operations on one number,
-    # in additions, and reads of a texture. What a frame's cost is planned with; no pixel depends on it.
+    # in additions, and reads of a texture; of an AlongRay for as often as a line of sight asks it. What a frame's cost is planned
+    # with; no pixel depends on it.
     # BakedShader
     def Operations(self):
         o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(16))

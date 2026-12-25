@@ -688,6 +688,12 @@ struct NodePrep : SourcePrep {
     std::uint32_t divide = 1;  // of what a shader draws, the pixels to a line of sight along a side; and its box, if it has one
     bool boxed = false;
     std::array<float, 3> low{}, high{};
+    struct Cloud {
+      S::CloudKind kind = S::CloudKind::Fair;
+      float height = 0, wind = 0;
+      std::uint32_t seed = 0;
+      bool operator==(const Cloud&) const = default;
+    } cloud;  // a Cloud's
   } density;  // a Density's
 
   bool draws_2d() const {

@@ -14,7 +14,7 @@ struct WalkHead {
     uint walked;                 // of the list, the first; those after them are nothing
     uint cloudsAt;               // words from here, to the clouds and then the lamps
     float wide;                  // a texel, as wide as it is at the distance 1, or everywhere where lines of sight are parallel
-    uint pad0;
+    float shown;                 // how much of all this there is to see
 };
 struct Push {
     WalkHead* head;
@@ -171,5 +171,6 @@ void csWalkBodies(uint3 gid : SV_GroupID, uint3 tid : SV_GroupThreadID) {
     const float3 through = max(exp(-deep) - exp(-gone), 0.0) * behind * lamps->sky(toward);
     if (any(through > 0.0) && grown.a > 0.0)
         [ForceUnroll] for (int k = 0; k < 10; ++k) walk.place[k].grown.rgb += through * (walk.place[k].grown.a / grown.a);
+    [ForceUnroll] for (int k = 0; k < 10; ++k) walk.place[k].grown *= h->shown;
     g.whole.Store(texel, walk.end(h->range, g.places + bodyRecords(h->tiles) + (slot * (BODY_SIDE * BODY_SIDE) + tid.y * BODY_SIDE + tid.x) * BODY_RECORD));
 }

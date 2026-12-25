@@ -248,6 +248,7 @@ BodyArea area_of(const scene::FrameDescription& d, const AirPicture& p, U step, 
   BodyArea a;
   a.domain = of.front()->domain, a.divide = 4;
   if (of.front()->shader) a.shader = of.front();
+  else a.shown = of.front()->shape[1];
   for (const Density* c : of) a.divide = std::min(a.divide, std::clamp(U(c->shape[0]), 1u, 4u));
   a.width = (p.width + a.divide - 1) / a.divide, a.height = (p.height + a.divide - 1) / a.divide;
   a.across = (a.width + kBodySide - 1) / kBodySide, a.tiles = a.across * ((a.height + kBodySide - 1) / kBodySide);
@@ -323,14 +324,17 @@ std::array<std::array<double, 4>, 3> air_inverse(const scene::FrameDescription& 
 }
 
 namespace {
-/// The frame's bodies: its clouds that are light in the scene, those that are shown as they are, then each that a shader draws.
+/// The frame's bodies: its clouds that are light in the scene, those that are shown as they are, each by how much of them shows, then each that a shader draws.
 std::vector<std::vector<const Density*>> bodies_of(const scene::Scene3& s) {
   std::vector<std::vector<const Density*>> out;
   for (const auto domain : {schema::RadiometricDomain::SceneReferred, schema::RadiometricDomain::DisplayReferred}) {
-    std::vector<const Density*> all;
-    for (const Density& d : s.densities)
-      if (d.kind == Density::Kind::Cloud && d.domain == domain) all.push_back(&d);
-    if (!all.empty()) out.push_back(std::move(all));
+    const std::size_t first = out.size();  // those that show as much as another are walked with it, so that they lie in each other
+    for (const Density& d : s.densities) {
+      if (d.kind != Density::Kind::Cloud || d.domain != domain) continue;
+      const auto with = std::find_if(out.begin() + std::ptrdiff_t(first), out.end(), [&](const auto& x) { return x[0]->shape[1] == d.shape[1]; });
+      if (with == out.end()) out.push_back({&d});
+      else with->push_back(&d);
+    }
   }
   for (const Density& d : s.densities)
     if (d.kind == Density::Kind::Shader) out.push_back({&d});

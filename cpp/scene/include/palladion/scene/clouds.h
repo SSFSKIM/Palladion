@@ -7,6 +7,9 @@
 
 namespace palladion::scene {
 
+/// The mean cosine of a droplet's throw (cloud.slang, kThrown).
+inline constexpr double kCloudForward = .84087;
+
 struct CloudWords {
   enum class Kind : std::uint8_t {
     Fair,      // a fair-weather heap: wider than high, on a flat base
@@ -14,7 +17,7 @@ struct CloudWords {
     Storm,     // a tower that goes through a sheet of ice, which the wind draws out
   };
   Kind kind = Kind::Fair;
-  float width = 1200, height = 500;   // metres, of the heap or the tower; a storm's sheet goes on beyond
+  float width = 1, height = .45f;     // of the heap or the tower; a storm's sheet goes on beyond
   std::uint32_t seed = 1;             // another one, another cloud of its kind
   std::array<float, 2> wind{1, 0};    // where the wind blows to, level, a unit long
 };

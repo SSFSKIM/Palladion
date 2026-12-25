@@ -138,11 +138,11 @@ NamedCloud named_cloud(const CloudWords& w) {
   for (float& x : c.seed) x = b.lot(0, 1);
   // Of its width; and of a billow, an optical depth. The denser, the harder and whiter are the smallest heads: light goes in
   // for about six before it is thrown any way, and what is thinner than that it goes through.
-  float lump = .1f, depth = 25;
+  float lump = .1f, depth = 36;
   switch (w.kind) {
-    case CloudWords::Kind::Fair: fair(b, w.width, w.height), lump = .16f, depth = 32; break;
+    case CloudWords::Kind::Fair: fair(b, w.width, w.height), lump = .16f, depth = 48; break;
     case CloudWords::Kind::Towering: towering(b, w.width, w.height, {}, 1); break;
-    case CloudWords::Kind::Storm: storm(b, w.width, w.height, w.wind), depth = 20; break;
+    case CloudWords::Kind::Storm: storm(b, w.width, w.height, w.wind), depth = 28; break;
   }
   c.lump = lump * w.width, c.billow = c.lump / 5, out.amount = depth / c.billow;
   c.hash = cloud_hash(c);

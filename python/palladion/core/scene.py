@@ -1253,7 +1253,18 @@ class _Emitter:
         if isinstance(n, N.Density):
             if n.shader is not None and id(n.shader) not in self.node_index:
                 raise SceneInvalid(self._absent("the shader of a thing in space", n.shader), n.site)
+            cloud = None
+            if n.cloud is not None:
+                fb.CloudWordsStart(b)
+                fb.CloudWordsAddKind(b, N.CLOUD_KINDS[n.cloud["kind"]])
+                fb.CloudWordsAddHeight(b, float(n.cloud["height"]))
+                fb.CloudWordsAddSeed(b, int(n.cloud["seed"]))
+                fb.CloudWordsAddWind(b, float(n.cloud["wind"]))
+                cloud = fb.CloudWordsEnd(b)
             fb.DensityStart(b)
+            if cloud is not None:
+                fb.DensityAddCloud(b, cloud)
+                fb.DensityAddDetail(b, n.detail)
             if n.shader is not None:
                 fb.DensityAddShader(b, self.node_index[id(n.shader)])
                 fb.DensityAddDetail(b, n.detail)

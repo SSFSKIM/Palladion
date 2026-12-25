@@ -1216,11 +1216,28 @@ table Light {
 /// Shader: what a shader of the package draws, for each line of sight between two distances. Its light is in cd/m2, or what is
 /// shown where the domain is DisplayReferred; Strength times Opacity, up to 1, is how much of it there is. It covers by what the
 /// shader lets through.
-enum DensityKind : ubyte { Ball = 0, Halo = 1, Haze = 2, Cone = 3, Shaft = 4, Shader = 6 }
+/// Cloud: mist in heads, billows and threads, a unit wide on z = 0 about the node's local +Z, which the composition's suns,
+/// rectangles, sky and fill light and which shades itself, but casts no shadow yet. CloudWords says what it is like.
+enum DensityKind : ubyte { Ball = 0, Halo = 1, Haze = 2, Cone = 3, Shaft = 4, Cloud = 5, Shader = 6 }
+
+/// Fair: a fair-weather heap, wider than high, on a flat base. Towering: a mountain of turrets. Storm: a tower that goes through a
+/// sheet of ice, which the wind draws out beyond the unit.
+enum CloudKind : ubyte { Fair = 0, Towering = 1, Storm = 2 }
+
+/// What a cloud is made from. The engine places its heads and noise by these (cpp/scene/src/clouds.cpp;
+/// docs/doperpowers/specs/2026-12-24-c12-densities-design.md, "A cloud, exactly"): the same words, the same cloud.
+table CloudWords {
+  kind:CloudKind (id: 0);
+  height:double = 0.45 (id: 1);  // of its unit of width
+  seed:uint = 1 (id: 2);         // another one, another cloud of its kind
+  wind:double (id: 3);           // where the wind blows to: radians about the node's local +Z, from +X
+}
 
 /// It is scene light, unless its domain is DisplayReferred: then its colour is what is shown. A light's colour, times
 /// Strength times Opacity, is what a line of sight through its whole middle gets, across it where it goes one way; what is DisplayReferred adds as the blend
-/// mode Screen does. A mist hides Opacity of what lies behind its whole middle where Strength is 1, and as much as if it
+/// mode Screen does. A cloud's is what a thick piece of it sends back of even light, up to 1, and one that is DisplayReferred is
+/// lit by nothing and has that colour. Strength is how many times as thick its mist is as its kind has it, and Opacity fades it as
+/// one picture. Another mist hides Opacity of what lies behind its whole middle where Strength is 1, and as much as if it
 /// were Strength times as thick; a Haze is Strength thick for each metre, times Opacity.
 /// It casts no shadow, nothing casts one on it, and no 2D content is under it.
 table Density {
@@ -1233,7 +1250,8 @@ table Density {
   shader:uint = 4294967295 (id: 4);
   low:Vec3 (id: 5);
   high:Vec3 (id: 6);
-  detail:double = 1 (id: 7);
+  detail:double = 1 (id: 7);  // of a Cloud too
+  cloud:CloudWords (id: 8);    // of a Cloud, which has it
 }
 
 /// How the values of two samples of a Column mix, x the earlier's, y the later's and w the way between them, and what

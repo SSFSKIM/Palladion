@@ -10,7 +10,7 @@
 // leaves a cell for good or for another part of the cloud is what reaches the first air. An empty cell hands nothing on: it
 // would lead light round to the cloud's dark side. And what of a line is cut off counts as staying: a white cloud loses
 // nothing, so that a leak of a hundredth drains all of it.
-//   Then each cell of the grid itself looks round, along fourteen lines through the cloud to the sky, twice.
+//   Then each cell of the grid itself looks round, along fourteen lines through the cloud to the sky.
 #include "cloud.slang"
 
 struct LightHead { CloudLamps lamps; uint clouds, pad0, pad1, pad2; };  // the clouds follow it
@@ -401,13 +401,11 @@ void csLook(uint3 t : SV_DispatchThreadID) {
         g.to.Store(texel(c, t), float4(0));
         return;
     }
-    // Where no way leads to the air, the coarse light is as good.
-    const bool last = g.colour != 0u;
+    // What the suns send is left out: the walk has it by itself. Where no way leads to the air, the coarse light is as good.
     const uint3 n = coarse(c, 0u);
     if (all(coarseCells(c, 0u)[cell(n, min(t / 2u, n - 1u))].away <= 0.0)) {
         float3 all = g.from.Load(int3(int2(texel(c, t)), 0)).rgb;
-        if (last)
-            for (uint s = 0u; s < c.suns; ++s) all -= g.head->lamps.sunLight[s].rgb * exp(-reachOf(c, s)[i] * taken(c));
+        for (uint s = 0u; s < c.suns; ++s) all -= g.head->lamps.sunLight[s].rgb * exp(-reachOf(c, s)[i] * taken(c));
         g.to.Store(texel(c, t), float4(max(all, 0.0), 0.0));
         return;
     }
@@ -431,8 +429,6 @@ void csLook(uint3 t : SV_DispatchThreadID) {
         sum += got + left * skyAt(d);
     }
     sum *= 4.0 * 3.14159265 / float(kWays);
-    // The last time what the suns send is left out: the walk has it by itself.
-    if (!last) sum += direct(c, i);
-    else if (g.head->lamps.panels != 0u) { float* o = panelsOf(c) + 3u * i; sum += float3(o[0], o[1], o[2]); }
+    if (g.head->lamps.panels != 0u) { float* o = panelsOf(c) + 3u * i; sum += float3(o[0], o[1], o[2]); }
     g.to.Store(texel(c, t), float4(sum, 0.0));
 }

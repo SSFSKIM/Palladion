@@ -60,7 +60,7 @@ scene::Pose placed(D3 at, D3 s, double turn = 0) {
 }
 scene::Density density(Kind kind, bool covers, schema::RadiometricDomain domain, scene::Vec3 colour, float amount, scene::Pose pose, float a = 0) {
   scene::Density d;
-  d.kind = kind, d.covers = covers, d.domain = domain, d.color = colour, d.amount = amount, d.shape = {a, 0}, d.pose = {pose};
+  d.kind = kind, d.covers = covers, d.domain = domain, d.color = colour, d.amount = amount, d.shape = {a, kind == Kind::Cloud ? 1.f : 0.f}, d.pose = {pose};
   return d;
 }
 // Balls that add up to no more than one, for a kernel to walk through; `divide`: how many pixels a line of sight has, a side.

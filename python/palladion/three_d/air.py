@@ -1,4 +1,4 @@
-"""Light and mist in the air of a 3D scene (C12): a halo round a lamp, a haze over everything, fog that lies low.
+"""Light and mist in the air of a 3D scene (C12): a halo round a lamp, a haze over everything, fog that lies low, a cloud.
 
 Light has a `strength` and adds to what is seen through it; mist has an `opacity` and covers what is seen through it, in its
 own colour. Neither has a surface: solids, glass and signs stand in them, before them and behind them, and they may be moved,
@@ -26,10 +26,10 @@ from .solids import _between, _refuse, _size
 _LAMP = 0.08  # the radius of a halo's bright middle, of its own
 
 
-def _strength(value, what: str):
+def _strength(value, what: str, name: str = "strength"):
     v = fold(value)
     if not is_expr(v) and not (isinstance(v, float) and math.isfinite(v) and v >= 0):
-        _refuse(f"{what}(strength={value!r}): 0 for none, 1 as it is made, 2 for twice as bright, or what follows a value")
+        _refuse(f"{what}({name}={value!r}): 0 for none, 1 as it is made, 2 for twice as bright, or what follows a value")
     return v
 
 
@@ -212,6 +212,71 @@ class Haze(InTheAir):
 
     def _points(self) -> np.ndarray:
         return np.zeros((0, 3))
+
+
+class Cloud(InTheAir):
+    """A cloud. Its `kind` is "fair", the white heap of a fine day on its flat base; "towering", a mountain of turrets; or
+    "storm", a tower that goes through a sheet of ice, which `wind`, a direction, draws out beyond it. `at` is the middle of its
+    base and `width` how wide it is there; `height` is the kind's own unless it is stated. Another `seed` is another cloud of
+    the same kind.
+
+        sky = P.Group(*(P.Cloud("fair", at=(x, y, 900), width=900, seed=k) for k, (x, y) in enumerate(places)))
+        storm = P.Cloud("storm", at=(4000, 30000, 800), width=9000, wind=P.RIGHT)
+
+    The scene's sun, lamps, sky and fill light it, and it shades itself: give the scene a P.Sky and a sun from one side, for it is
+    the light that draws it. Its size counts for nothing in how it looks, so one of 3 metres over a stage looks as one of 3
+    kilometres. `color` is what a thick piece of it sends back of white light, white unless stated; `thickness=.3` makes thinner
+    mist of it, that more light comes through, and 3 thicker. `unlit=True` shows it flat, in its colour. It is moved, turned,
+    scaled and faded as solids are. It throws no shadow on other things yet."""
+
+    _HEIGHT = {"fair": .45, "towering": 1.0, "storm": 1.0}  # of its width
+
+    def __init__(self, kind: str = "fair", at=C.ORIGIN, width=6, height=None, color=WHITE, *, seed: int = 1, wind=C.RIGHT, thickness=1, detail: float = .5,
+                 opacity=None, unlit: bool = False, key: str | None = None):
+        what = type(self).__name__
+        if kind not in self._HEIGHT:
+            _refuse(f"{what}({kind!r}): it is one of {', '.join(map(repr, self._HEIGHT))}")
+        wide = _size(width, what, "width")
+        if height is None:
+            ratio = self._HEIGHT[kind]
+        else:
+            high = _size(height, what, "height")
+            ratio = fold(high / wide)
+            if is_expr(ratio):
+                _refuse(f"{what}(height={height!r}): how high it is of its width can't follow a value: it would be another cloud at each instant. Scale it instead")
+            if not .05 <= ratio <= 20:
+                _refuse(f"{what}(width={width!r}, height={height!r}): its height is from a twentieth of its width to 20 times that")
+        if isinstance(seed, bool) or not isinstance(seed, (int, np.integer)) or not 0 <= seed < 2**32:
+            _refuse(f"{what}(seed={seed!r}): a whole number of at least 0; each is another cloud")
+        way = as_point(wind, "wind")
+        if is_live(*way) or not np.any(way.astype(float)[:2]):
+            _refuse(f"{what}(wind={wind!r}): the level direction that the wind blows to, a number each, as P.RIGHT")
+        if detail not in (1, .5, .25):
+            _refuse(f"{what}(detail={detail!r}): 1, .5 or .25 of the picture's size")
+        node = Density(kind="cloud", cloud={"kind": kind, "height": float(ratio), "seed": int(seed), "wind": math.atan2(float(way[1]), float(way[0]))},
+                       detail=detail, key=key, type_name=what)
+        node.translation, node.scale = tuple(as_point(at, "at")), (wide, wide, wide)
+        node.strength = _strength(thickness, what, "thickness")
+        if opacity is not None:
+            node.opacity = _share(opacity, what, "opacity")
+        super().__init__(node, color, unlit=unlit)
+
+    @property
+    def thickness(self):
+        """How many times as thick its mist is as its kind has it: `cloud.animate.set(thickness=.2)` thins it out."""
+        return self._get_number("strength")
+
+    @thickness.setter
+    def thickness(self, value) -> None:
+        self._set_number("strength", _strength(value, type(getattr(self, "_real", self)).__name__, "thickness"))
+
+    def _points(self) -> np.ndarray:
+        words = self.node.cloud
+        points = np.array([(x, y, z) for x in (-.5, .5) for y in (-.5, .5) for z in (0., words["height"])])
+        if words["kind"] == "storm":  # its sheet
+            way = np.array([math.cos(words["wind"]), math.sin(words["wind"]), 0.])
+            points = np.concatenate([points, way * 1.6 + points[points[:, 2] > 0]])
+        return points
 
 
 # -- the glow of a solid (`P.Glow`, mobject/effects.py) --------------------------------------------------------------------
