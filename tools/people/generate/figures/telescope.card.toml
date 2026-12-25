@@ -1,0 +1,15 @@
+# A brass telescope on its tripod, from words by Z-Image-Turbo and Pixal3D; cut into parts by telescope.parts.toml.
+[body]
+hips = "base"
+chest = "turntable"
+neck = "tube"
+head = [["turntable", 0.0], ["tube", 1.0]]
+
+[places]
+eyepiece = ["tube", -0.095, -0.49, 1.28]
+"front lens" = ["tube", -0.045, 0.5, 1.53]
+handle = ["tube", -0.09, -0.38, 1.15]
+
+[own]
+round = ["turntable turn.z 1"]                   # radians to its left
+up = ["tube turn.x 1"]                           # its front lens goes up

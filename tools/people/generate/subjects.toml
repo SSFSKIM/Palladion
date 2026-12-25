@@ -1,0 +1,95 @@
+# What is asked for, in words. `pictures.py` makes the pictures from this file, `meshes.py` the shapes from the pictures.
+#
+# A person is two texts: `face` (who it is; goes into the picture of the head alone) and `wear` (what they have on;
+# only in the full figure; `near` is what of it shows round the face). `style` names one of [styles]. Things and animals have `is` alone.
+
+[frame]
+# These sentences serve the step from picture to mesh, not the looks: a gap between limbs keeps them from growing
+# together, even light keeps shadows out of the colour, and what the picture cuts off the mesh lacks.
+figure = "Full-length view of the whole figure from the top of the head to the soles of the shoes, centred, with empty space above the head and below the feet. Seen straight from the front at chest height. Standing upright and still in an A-pose: arms straight and held away from the body at about forty degrees, hands open with the fingers slightly apart, legs a little apart with a clear gap between them. Mouth closed, eyes open, looking into the camera."
+head = "Head and bare neck only, seen exactly from the front at eye height, the face filling two thirds of the height of the picture, centred. Neutral, relaxed expression, mouth closed, both eyes open, looking straight into the camera, both ears visible, hair away from the forehead. Bare neck and bare shoulders, no collar, no jewellery, no hat."
+close = "Very close portrait of the head and neck down to the collar, seen exactly from the front at eye height, the head upright and turned neither way, the face from chin to hairline filling sixty percent of the height of the picture, centred, the whole head in the picture with a little space above it. Neutral, relaxed face, lips closed and clearly visible, both eyes wide open with the whole iris showing, looking straight into the camera, no hair over the eyes, both ears visible."
+animal = "The whole animal is in the picture, centred, with empty space around it."
+thing = "The whole object is in the picture, centred, with empty space around it."
+ground = "Plain, empty, light grey studio background. Soft, even, shadowless light from all sides, no cast shadow, no rim light, no reflections. Sharp everywhere."
+
+[styles]
+real = "Realistic colour photograph with natural skin and fabric detail."
+thing = "Realistic colour photograph with fine detail of material and wear."
+beast = "Realistic wildlife photograph with fine detail of fur and feather."
+film = "Character from a high-end computer-animated feature film: stylised proportions with a slightly large head and expressive eyes, simplified but believable shapes, finely made materials, rendered in 3D."
+party = "Character design for a computer-animated comedy film set in 1890: elegant caricature with clear simple shapes, slightly exaggerated proportions, adult and witty, finely made cloth and skin, rendered in 3D."
+
+[subject.fisherman]
+kind = "person"
+style = "real"
+face = "an old fisherman of about seventy with a deeply weathered, sun-tanned, wrinkled face, pale blue eyes, bushy grey eyebrows, a broad nose, and a short, neatly trimmed white beard; short white hair combed back"
+wear = "a dark navy knitted wool cap, a yellow oilskin coat closed down the front and reaching to the knees, dark trousers and black rubber boots"
+near = "wearing a dark navy knitted wool cap that ends above the eyebrows, and the open collar of a yellow oilskin coat"
+
+[subject.girl]
+kind = "person"
+style = "film"
+face = "a seven-year-old girl with a round face, many freckles on the nose and cheeks, hazel eyes, a small upturned nose, and reddish hair parted in the middle in two braids that hang behind the shoulders"
+wear = "a red and white striped long-sleeved shirt, blue denim dungarees and brown lace-up shoes"
+near = "wearing a red and white striped shirt and the straps of blue denim dungarees"
+
+[subject.astronaut]
+kind = "person"
+style = "real"
+face = "a woman of about forty with a calm, intelligent face, brown eyes, light olive skin, fine lines round the eyes, and short dark hair brushed back from the forehead"
+wear = "a white space suit with grey seams, a metal neck ring without a helmet, white gloves and heavy white boots; no backpack; her head is bare"
+near = "wearing the metal neck ring of a white space suit, without a helmet"
+
+[subject.statue]
+kind = "bust"
+style = "thing"
+face = "a classical Greek marble sculpture of a woman's head, calm, with a straight nose, full closed lips, blank smooth eyes without pupils or irises, and wavy hair parted in the middle and tied back; weathered white marble with fine grey veins and small chips"
+figure = "The sculpture is a bust: head, neck and shoulders with a fold of drapery, ending in a clean cut below the shoulders. The whole bust is in the picture, centred, seen straight from the front, with empty space around it."
+
+[subject.stout]
+kind = "person"
+style = "party"
+face = "a stout gentleman of about forty-five with a round red-cheeked face, double chin, small bright eyes, thinning brown hair combed flat, and a large, well-groomed handlebar moustache"
+wear = "a cream and red striped boating blazer stretched over a big round belly, white shirt with a red bow tie, cream flannel trousers and white canvas shoes; no hat"
+near = "wearing the collar of a cream and red striped blazer, a white shirt collar and a red bow tie"
+
+[subject.lanky]
+kind = "person"
+style = "party"
+face = "a very thin gentleman of about forty with a long narrow face, high cheekbones, long thin nose, melancholy eyes, clean-shaven, dark hair with a precise side parting"
+wear = "a narrow dark green tweed Norfolk jacket and waistcoat, white shirt with a high collar and a black tie, tweed knickerbockers, long grey socks and brown leather shoes; very tall and long-limbed; no hat"
+near = "wearing a high white shirt collar, a black tie and the lapels of a dark green tweed jacket"
+
+[subject.young]
+kind = "person"
+style = "party"
+face = "a cheerful young man of about twenty with a fresh open face, a slightly snub nose, green eyes, clean-shaven, and thick curly chestnut hair"
+wear = "a white cricket jumper with a blue stripe at the V-neck over an open-collared white shirt, light blue striped trousers and white canvas shoes; slim and of middle height; no hat"
+near = "wearing an open white shirt collar and a white cricket jumper with a blue stripe at the V-neck"
+
+[subject.bear]
+kind = "animal"
+style = "beast"
+is = "A heavy adult brown bear with thick fur, standing on all four legs with the legs well apart from each other, head level and looking ahead, mouth closed, seen from its left side and a little from the front at the height of its shoulder, so that its whole flank and all four legs show"
+
+# What moves by itself is a thing of its own: a boat without oars and an oar are two pictures, two meshes, two figures.
+[subject.boat]
+kind = "thing"
+style = "thing"
+is = "An old wooden rowing boat, clinker-built, with worn blue paint outside and bare grey wood inside, three plank seats across, iron rowlocks on both sides, no oars, completely empty, on no water and on no stand, seen three quarters from the front and from above so that the whole inside shows"
+
+[subject.oar]
+kind = "thing"
+style = "thing"
+is = "One single long wooden oar with a slim blade, a leather collar and a worn round handle, lying diagonally across the picture, seen straight from above, nothing else"
+
+[subject.telescope]
+kind = "thing"
+style = "thing"
+is = "A brass refracting telescope of about 1850 with a long polished tube, focusing knob and eyepiece, mounted on a tall three-legged wooden tripod with brass fittings, its legs spread wide, seen three quarters from the front"
+
+[subject.heron]
+kind = "animal"
+style = "beast"
+is = "A grey heron standing upright on both legs, the legs slightly apart, neck in a gentle S, wings folded, beak closed, seen three quarters from the front"

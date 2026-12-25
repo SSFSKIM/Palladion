@@ -1,0 +1,14 @@
+# Read off the plans of telescope.glb at 1.6 m (bones.py): the head turns on the tripod, the tube nods on the head.
+[turntable]
+joint = [-0.07, -0.06, 1.14]
+holds = [{ box = [[-0.25, 0.12], [-0.2, 0.1], [1.15, 1.4]] }]
+
+[tube]
+under = "turntable"
+joint = [-0.07, -0.06, 1.275]
+holds = [
+  { rod = [[-0.095, -0.5, 1.285], [-0.045, 0.52, 1.535], 0.105] },   # the tube
+  { rod = [[-0.14, -0.4, 1.4], [-0.14, -0.14, 1.46], 0.04] },         # its finder
+  { box = [[-0.2, 0.05], [-0.14, 0.02], [1.235, 1.4]] },              # the block it is held by
+  { rod = [[-0.09, -0.1, 1.26], [-0.09, -0.42, 1.14], 0.035] },       # the handle
+]
