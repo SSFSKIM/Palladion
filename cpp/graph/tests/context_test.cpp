@@ -149,7 +149,7 @@ TEST(Contexts, ANodeReadsItsOwnButThroughAPortOfWholePictures) {
   const Graph two = w.both(a, 0, chain(*w.snapshot(), {{"t.tint", tint(.2f)}}), 1);
   GraphBuilder b(*w.snapshot());
   b.picture(b.graft(two));
-  refused(b, "wiring", "a grafted picture reads a node of another frame or context");
+  refused(b, "wiring", "a grafted picture reads a node of another context");
 }
 
 // Each work has its own context's data, a fused form's too; none is taken from one context into another.

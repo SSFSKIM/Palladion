@@ -83,7 +83,7 @@ class PlanAhead {
 
  private:
   using Clock = std::chrono::steady_clock;
-  // Frames to describe, one after another.
+  // Frames to describe, one after another: a part's, and those that they are made from (graph/neighbours.h).
   struct Stretch {
     std::uint32_t part = 0, package = 0;
     std::int64_t first = 0, count = 0;

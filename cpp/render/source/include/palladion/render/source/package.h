@@ -5,7 +5,9 @@
 #pragma once
 #include <array>
 #include <cstdint>
+#include <deque>
 #include <functional>
+#include <future>
 #include <map>
 #include <memory>
 #include <mutex>
@@ -73,9 +75,13 @@ struct Blur {
   std::array<std::uint32_t, 2> size{};
   bool lit = false;
   bool middle = false;
+  bool beside = false;  // a frame may share its light with those beside it (graph/neighbours.h)
   bool operator==(const Blur&) const = default;
 };
 bool has_3d(const scene::FrameDescription&);
+// Whether the frame's picture is made from those at graph::kRecordOffsets too. By its description alone, since a frame that
+// is, is named by what those show as well: where one is outside the scene, by itself in its place.
+bool reads_beside(const scene::FrameDescription&, const Blur&);
 bool keeps_layers(const graph::ResolvedPreset&);
 // How a job describes its frames; `two_views`: they may have two.
 Blur blur_of(const graph::ResolvedPreset&, const graph::RegistrySnapshot&, bool only_3d, Kept kept, bool two_views);
@@ -152,6 +158,8 @@ class FrameMaker final {
   std::shared_ptr<loop::Described> make(
       std::string name, const std::function<std::shared_ptr<const scene::FrameDescription>(ir::Diagnostics&)>& describe,
       regions::ResourceFn resources, const Brought& brought, bool alone = false) const;
+  // A frame it made that has a record, with the records of those beside it. `frames`: by graph::kRecordOffsets; null outside the scene.
+  std::shared_ptr<loop::Described> beside(const loop::Described& own, std::span<const std::shared_ptr<const loop::Described>> frames) const;
 
   const graph::TodayRoots& roots() const { return roots_; }
   const schema::PresetSettingsT& settings() const { return *preset_->table.settings; }
@@ -213,9 +221,16 @@ class PackageSource final : public loop::JobSource {
   const std::shared_ptr<coverage2d::OutlineStore>& outlines() const { return maker_.outlines(); }
 
  private:
+  // A frame without those beside it.
+  std::shared_ptr<const loop::Described> own(std::int64_t frame);
+  // The same, kept for the frames that read it: made once in a job whose frames follow one another.
+  std::shared_ptr<const loop::Described> kept(std::int64_t frame);
+
   const std::shared_ptr<SceneWorkers> workers_;
   const FrameMaker maker_;
   std::vector<scene::OpenedScene::Run> runs_;
+  std::mutex m_;
+  std::deque<std::pair<std::int64_t, std::shared_future<std::shared_ptr<const loop::Described>>>> kept_;  // the last asked for last
 };
 
 }  // namespace palladion::render::source
