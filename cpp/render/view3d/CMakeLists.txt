@@ -14,6 +14,8 @@ pld_test(pld_view3d_record_test SOURCES tests/record_test.cpp DEPS pld_view3d pl
 
 # What bloom and halation start from in a frame with 3D (glow.h).
 pld_library(pld_view3d_glow SOURCES src/glow.cpp PUBLIC_DEPS pld_view3d pld_loop_finish DEPS pld_loop_light_shaders)
+# A frame's light before a look, for who measures it (meter.h).
+pld_library(pld_view3d_meter SOURCES src/meter.cpp PUBLIC_DEPS pld_view3d DEPS pld_loop_meter_shaders pld_view3d_shaders)
 
 # A one-step frame of an opaque view, composed and coded from its raster (raster_outputs.h). On the trace device, which
 # frames take it; on a GPU, its bytes against those of the passes it replaces, for every output kind.
