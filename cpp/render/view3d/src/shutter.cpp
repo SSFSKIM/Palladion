@@ -813,8 +813,7 @@ void record(RecordContext& c, const Member& member, std::span<const Placed> orde
     case ShapesUnder: return record_shapes(c, c.pipelines[DrawShape], c.pipelines[DrawShapeCopies], 0, steps, width, height, false, 1);
     case BuildGlass:
       if (!glassy) {
-        const gpu::Attachment extent{.use = 10, .discard = true, .store = false};
-        if (auto* e = c.list.render(c.pass, {&extent, 1}, {})) e->end();
+        if (auto* e = c.list.render(c.pass, {&raster_step::kOverOpaque, 1}, {})) e->end();
         return;
       }
       return glass_step::record_build(c, images_step::of_draws(c.pipelines, GlassStep), c.pipelines[GlassStep + 1], view, part(view, steps).step, room, blends_films(c.frame));
