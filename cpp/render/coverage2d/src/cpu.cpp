@@ -297,6 +297,14 @@ struct Listed {
   }
 };
 
+// Where an edge is on a line across a tile: the pixel, and what is left over in parts of what a pixel is there.
+struct Place {
+  int64_t whole, rest;
+  void next(const Place& step, int64_t D) {
+    whole += step.whole, rest += step.rest;
+    if (rest >= D) rest -= D, ++whole;
+  }
+};
 // a tile's edged entry being computed
 struct EE {
   int rule;
@@ -715,33 +723,48 @@ struct CpuExecutor::Impl {
     }
     for (uint32_t ei = ee.e0; ei < ee.e1; ++ei) {
       const Edge& e = s.edges[ei];
-      const int64_t Dq = int64_t(kGrid) * (e.dy == 0 ? 1 : e.dy);
-      const double inv = 1.0 / double(Dq);
       const auto [rlo, rhi] = s.rr[ei - ee.e0];
+      if (rlo > rhi) continue;
+      const int64_t x0 = e.xt - L, y0 = e.yt - top, y1 = y0 + e.dy;
+      // An edge's places along the lines that it crosses differ by one step, so a long edge needs no division in each row.
+      const int64_t D = int64_t(kGrid) * (e.dy == 0 ? 1 : e.dy), run = int64_t(kGrid) * e.dx;
+      const double inv = 1.0 / double(D);
+      const auto cross = [&](int64_t P) {
+        const int64_t q = fdivr(P, D, inv);
+        return Place{q, P - q * D};
+      };
+      const auto end_at = [](int64_t x) { return Place{x >> kGridBits, x & (kGrid - 1)}; };
+      const Place end = end_at(x0 + e.dx);
+      Place at = end_at(x0), centre{}, step{};  // at the row's top, or where it begins; and on its centre line
+      if (e.dy != 0) {
+        const int64_t first = int64_t(rlo) * kGrid - y0;
+        step = cross(run);
+        if (first > 0) at = cross(x0 * e.dy + first * e.dx);
+        centre = cross((x0 - kHalf) * e.dy + (first + kHalf) * e.dx);
+      }
       for (int r = rlo; r <= rhi; ++r) {
-        const int64_t Yp0 = top + int64_t(r) * kGrid, Yp1 = Yp0 + kGrid;
-        XRange xr;
-        if (!x_in_band(e, Yp0, Yp1, xr)) continue;
-        const int64_t D = int64_t(kGrid) * xr.den;
-        const int64_t lo = xr.lo - L * xr.den, hi = xr.hi - L * xr.den;
+        const int64_t Yp0 = int64_t(r) * kGrid, Yp1 = Yp0 + kGrid;
+        Place to = end;  // at the row's bottom, or where it ends
+        if (Yp1 < y1) {
+          if (Yp0 > y0) to = at, to.next(step, D);
+          else to = cross(x0 * e.dy + (Yp1 - y0) * e.dx);
+        }
+        const Place &lo = e.dx < 0 ? to : at, &hi = e.dx < 0 ? at : to;
         RE& re = s.re[ee.rowend[r]++];
         re.e = ei;
-        re.clo = int16_t(std::clamp<int64_t>(-fdivr(-lo, D, inv) - 1, -1, 16));
-        re.chi = int16_t(std::clamp<int64_t>(fdivr(hi, D, inv), -1, 16));
+        re.clo = int16_t(std::clamp<int64_t>(lo.whole - (lo.rest == 0), -1, 16));
+        re.chi = int16_t(std::clamp<int64_t>(hi.whole, -1, 16));
+        at = to;
         {
           const int ca = std::max<int>(re.clo, 0), cb = std::min<int>(re.chi, 15);
           if (ca <= cb) tb[r] |= ((1u << (cb - ca + 1)) - 1) << ca;
         }
         re.ka = 0, re.kb = -1, re.cc = 17;
         if (e.dir != 0) {
-          const int64_t a = e.yt - Yp0, b = e.yt + e.dy - Yp0;
-          re.ka = lane_ge[std::clamp<int64_t>(a, 0, kGrid + 1)];
-          re.kb = int8_t(lane_ge[std::clamp<int64_t>(b, 0, kGrid + 1)] - 1);
-          const int64_t Y = Yp0 + kHalf;
-          if (in_rows(e, Y)) {
-            const int64_t P = (Y - e.yt) * e.dx - (L + kHalf - e.xt) * e.dy;
-            re.cc = int8_t(std::clamp<int64_t>(fdivr(P, Dq, inv) + 1, 0, 16));
-          }
+          re.ka = lane_ge[std::clamp<int64_t>(y0 - Yp0, 0, kGrid + 1)];
+          re.kb = int8_t(lane_ge[std::clamp<int64_t>(y1 - Yp0, 0, kGrid + 1)] - 1);
+          if (y0 <= Yp0 + kHalf && Yp0 + kHalf < y1) re.cc = int8_t(std::clamp<int64_t>(centre.whole + 1, 0, 16));
+          centre.next(step, D);
         }
       }
     }
@@ -1043,14 +1066,17 @@ struct CpuExecutor::Impl {
     return analytic;
   }
 
+  uint32_t simple_word(uint64_t M) const {  // a mask as the area and the four 3D samples of it
+    unsigned bits = 0;
+    for (int j = 0; j < 4; ++j) bits |= unsigned((M >> pos[j]) & 1) << j;
+    return (uint32_t(std::popcount(M)) * uint32_t(65536 / kLanes)) | (bits << 17);
+  }
   void append_mask(std::vector<uint32_t>& rec, bool cx, uint64_t M) const {
     if (cx) {
       rec.push_back(uint32_t(M));
       rec.push_back(uint32_t(M >> 32));
     } else {
-      unsigned bits = 0;
-      for (int j = 0; j < 4; ++j) bits |= unsigned((M >> pos[j]) & 1) << j;
-      rec.push_back((uint32_t(std::popcount(M)) * uint32_t(65536 / kLanes)) | (bits << 17));
+      rec.push_back(simple_word(M));
     }
   }
 
@@ -1217,19 +1243,20 @@ struct CpuExecutor::Impl {
     uint16_t cm[16] = {};
     for (int i = 0; i < int(rend - rb); ++i)
       for (int c = std::max<int>(rb[i].clo, 0), ce = std::min<int>(rb[i].chi, 15); c <= ce; ++c) cm[c] |= uint16_t(1u << i);
+    const size_t start = rec.size();
+    rec.resize(start + size_t(std::popcount(T)) + size_t(std::popcount(uint32_t(T & cxrow))));
+    uint32_t* to = rec.data() + start;
     uint16_t t = T;
     while (t) {
       const int c = std::countr_zero(t);
       t &= uint16_t(t - 1);
       const int64_t Xp0 = L + int64_t(c) * kGrid, Xp1 = Xp0 + kGrid;
-      const RE* touching[12];
-      int nt = 0;
-      for (uint32_t m = cm[c]; m; m &= m - 1) touching[nt++] = rb + std::countr_zero(m);
       const bool cx = (cxrow >> c) & 1;
       bool an = false;
-      if (!cx && nt <= kMaxShortcut) {
+      if (!cx && std::popcount(cm[c]) <= kMaxShortcut) {
         const Edge* in[kMaxShortcut];
-        for (int k = 0; k < nt; ++k) in[k] = &s.edges[touching[k]->e];
+        int nt = 0;
+        for (uint32_t m = cm[c]; m; m &= m - 1) in[nt++] = &s.edges[rb[std::countr_zero(m)].e];
         an = chain(in, nt, Xp0, Xp1, Yp0, Yp1);
       }
       if (an) {
@@ -1252,7 +1279,7 @@ struct CpuExecutor::Impl {
         unsigned bits = 0;
         for (int j = 0; j < 4; ++j)
           if (cover(wj[j], ee.rule)) bits |= 1u << j;
-        rec.push_back(cov_of(A, ee.rule) | (bits << 17));
+        *to++ = cov_of(A, ee.rule) | (bits << 17);
         continue;
       }
       if (!left) {
@@ -1284,7 +1311,8 @@ struct CpuExecutor::Impl {
         here.add(right[i][c] & lanes_of(p), e.dir);
       }
       const uint64_t M = here.covered(ee.rule);
-      append_mask(rec, cx, M);
+      if (cx) *to++ = uint32_t(M), *to++ = uint32_t(M >> 32);
+      else *to++ = simple_word(M);
     }
   }
 
