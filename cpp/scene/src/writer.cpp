@@ -1409,35 +1409,11 @@ void Writer::shape(std::uint32_t i, const Passed& from, const Scene& sc, bool of
 
 namespace {
 
-/// A row's map, x' y' and z' by x, y, z and 1: moved, turned by a unit quaternion or by an angle about z, and sized. The
-/// same as of a group that has the row's place as its Translation, its turn as its Rotation or its Angle, and its size as
-/// its Scale (scene.cpp local_transform).
-struct RowMap {
-  double m[3][4];
-
-  RowMap(const double* place, std::uint32_t place_width, const double* turn, std::uint32_t turn_width, const double* size, std::uint32_t size_width) {
-    double sx = 1, sy = 1, sz = 1;
-    if (size) sx = size[0], sy = size_width == 1 ? sx : size[1], sz = size_width == 1 ? sx : size_width == 3 ? size[2] : 1;
-    if (turn && turn_width == 4) {
-      const double x = turn[0], y = turn[1], z = turn[2], w = turn[3];
-      m[0][0] = (1 - 2 * (y * y + z * z)) * sx, m[0][1] = (2 * (x * y - z * w)) * sy, m[0][2] = (2 * (x * z + y * w)) * sz;
-      m[1][0] = (2 * (x * y + z * w)) * sx, m[1][1] = (1 - 2 * (x * x + z * z)) * sy, m[1][2] = (2 * (y * z - x * w)) * sz;
-      m[2][0] = (2 * (x * z - y * w)) * sx, m[2][1] = (2 * (y * z + x * w)) * sy, m[2][2] = (1 - 2 * (x * x + y * y)) * sz;
-    } else {
-      const eval::Turn t = turn ? eval::turn_of(*turn) : eval::Turn{1, 0};
-      m[0][0] = t.cos * sx, m[0][1] = -t.sin * sy, m[0][2] = 0;
-      m[1][0] = t.sin * sx, m[1][1] = t.cos * sy, m[1][2] = 0;
-      m[2][0] = 0, m[2][1] = 0, m[2][2] = sz;
-    }
-    m[0][3] = place ? place[0] : 0, m[1][3] = place ? place[1] : 0, m[2][3] = place && place_width == 3 ? place[2] : 0;
-  }
-};
-
 /// What takes the plane of a shape below a Copies to x and y above it: the Copies' own map after a row's.
 struct FlatMap {
   double x[4], y[4];
 
-  FlatMap(const eval::Mat4& above, const RowMap& row) {
+  FlatMap(const eval::Mat4& above, const eval::RowMap& row) {
     for (int k = 0; k < 4; ++k) {
       x[k] = above[0] * row.m[0][k] + above[4] * row.m[1][k] + above[8] * row.m[2][k];
       y[k] = above[1] * row.m[0][k] + above[5] * row.m[1][k] + above[9] * row.m[2][k];
@@ -1477,7 +1453,6 @@ void Writer::copies(std::uint32_t i, const Stands& at, const Passed& from, const
     const double* row(std::uint32_t r) const { return at ? at + std::size_t(r) * width : nullptr; }
   };
   const auto column = [&](std::uint32_t k) { return k == eval::kNone ? Column{} : Column{rows.values(k, worked), rows.width(k)}; };
-  const Column place = column(c.place), turn = column(c.turn), size = column(c.size), shown = column(c.shown), which = column(c.which), itself = column(c.itself);
   struct Own {
     const Shape* s;
     Column color, alpha;
@@ -1493,18 +1468,9 @@ void Writer::copies(std::uint32_t i, const Stands& at, const Passed& from, const
     return true;
   };
   const auto within = [&](const Affine2d& m) { return std::ranges::all_of(m, [&](double v) { return std::fabs(v) <= kReach; }); };
-  const std::uint32_t children = std::uint32_t(shapes_.of_child.size());
-  for (std::uint32_t r = 0; r < rows.rows(); ++r) {
-    // As the GPU draws those of surfaces (shaders engine.rows): a row that is not there, or that a column gives something
-    // that is no number, is not drawn.
-    if (itself.at && !std::isfinite(*itself.row(r))) continue;
-    if (shown.at && !(*shown.row(r) >= 0.5)) continue;
-    double child = 0;
-    if (which.at && !((child = std::floor(*which.row(r) + 0.5)) >= 0 && child < children)) continue;
-    const auto [first, last] = child < children ? shapes_.of_child[std::size_t(child)] : std::pair<std::uint32_t, std::uint32_t>{};
-    if (first == last) continue;
-    if ((place.at && !finite(place.row(r), place.width)) || (turn.at && !finite(turn.row(r), turn.width)) || (size.at && !finite(size.row(r), size.width))) continue;
-    const RowMap row(place.row(r), place.width, turn.row(r), turn.width, size.row(r), size.width);
+  const auto shows = [&](std::uint32_t child) { return child < shapes_.of_child.size() && shapes_.of_child[child].first < shapes_.of_child[child].second; };
+  eval::each_copy(c, worked, shows, [&](std::uint32_t r, std::uint32_t child, const eval::RowMap& row) {
+    const auto [first, last] = shapes_.of_child[child];
     const FlatMap map(at.map, row);
     std::optional<FlatMap> scene_map;
     if (at.scene_map) scene_map.emplace(*at.scene_map, row);
@@ -1537,7 +1503,7 @@ void Writer::copies(std::uint32_t i, const Stands& at, const Passed& from, const
       }
       if (alpha) d.color[3] = f32(double(d.color[3]) * clamp01(*alpha));
     }
-  }
+  });
 }
 
 template <class Drawn>

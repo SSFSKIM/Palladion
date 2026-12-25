@@ -2,6 +2,8 @@
 // (package.fbs Copies, scene_impl.h CopiesPrep), which the processor works out. The numbers are RowTables::value's, bit for
 // bit, in lanes of rows (formula_program.h), and what neither time nor a read changes is worked out once.
 #pragma once
+#include <array>
+#include <cmath>
 #include <cstdint>
 #include <memory>
 #include <span>
@@ -10,6 +12,7 @@
 #include <vector>
 
 #include "formula_program.h"
+#include "palladion/eval/properties.h"
 #include "palladion/eval/tables.h"
 
 namespace palladion::eval {
@@ -81,5 +84,55 @@ class RowColumns {
   std::vector<Formula> formulas_;  // by value of the plan
   std::uint32_t rows_ = 0;
 };
+
+/// A row's map, x' y' and z' by x, y, z and 1: moved, turned by a unit quaternion or by an angle about z, and sized. The
+/// same as of a group that has the row's place as its Translation, its turn as its Rotation or its Angle, and its size as
+/// its Scale (scene.cpp local_transform).
+struct RowMap {
+  double m[3][4];
+
+  RowMap(const double* place, std::uint32_t place_width, const double* turn, std::uint32_t turn_width, const double* size, std::uint32_t size_width) {
+    double sx = 1, sy = 1, sz = 1;
+    if (size) sx = size[0], sy = size_width == 1 ? sx : size[1], sz = size_width == 1 ? sx : size_width == 3 ? size[2] : 1;
+    if (turn && turn_width == 4) {
+      const double x = turn[0], y = turn[1], z = turn[2], w = turn[3];
+      m[0][0] = (1 - 2 * (y * y + z * z)) * sx, m[0][1] = (2 * (x * y - z * w)) * sy, m[0][2] = (2 * (x * z + y * w)) * sz;
+      m[1][0] = (2 * (x * y + z * w)) * sx, m[1][1] = (1 - 2 * (x * x + z * z)) * sy, m[1][2] = (2 * (y * z - x * w)) * sz;
+      m[2][0] = (2 * (x * z - y * w)) * sx, m[2][1] = (2 * (y * z + x * w)) * sy, m[2][2] = (1 - 2 * (x * x + y * y)) * sz;
+    } else {
+      const Turn t = turn ? turn_of(*turn) : Turn{1, 0};
+      m[0][0] = t.cos * sx, m[0][1] = -t.sin * sy, m[0][2] = 0;
+      m[1][0] = t.sin * sx, m[1][1] = t.cos * sy, m[1][2] = 0;
+      m[2][0] = 0, m[2][1] = 0, m[2][2] = sz;
+    }
+    m[0][3] = place ? place[0] : 0, m[1][3] = place ? place[1] : 0, m[2][3] = place && place_width == 3 ? place[2] : 0;
+  }
+};
+
+/// The copies of 2D nodes that a Copies draws at the instant of `kept`, by row: `f(row, child, map)`, `child` being which of
+/// its children the row shows, and only those that `shows(child)` holds of. `c`: a flat NodePrep::CopiesPrep. A row that is
+/// not there, or that a column gives something that is no number, is not drawn, as the GPU has it of surfaces.
+template <class Prep, class Shows, class F>
+void each_copy(const Prep& c, const RowColumns::Kept& kept, Shows&& shows, F&& f) {
+  const RowColumns& rows = *c.rows;
+  struct Column {
+    const double* at = nullptr;
+    std::uint32_t width = 0;
+    const double* row(std::uint32_t r) const { return at ? at + std::size_t(r) * width : nullptr; }
+    bool finite(std::uint32_t r) const {
+      double sum = 0;  // of 0 times each: 0, or not a number
+      for (std::uint32_t k = 0; at && k < width; ++k) sum += 0 * row(r)[k];
+      return sum == 0;
+    }
+  };
+  const auto column = [&](std::uint32_t k) { return k == kNone ? Column{} : Column{rows.values(k, kept), rows.width(k)}; };
+  const Column place = column(c.place), turn = column(c.turn), size = column(c.size), shown = column(c.shown), which = column(c.which), itself = column(c.itself);
+  for (std::uint32_t r = 0; r < rows.rows(); ++r) {
+    if (!itself.finite(r) || (shown.at && !(*shown.row(r) >= 0.5))) continue;
+    const double child = which.at ? std::floor(*which.row(r) + 0.5) : 0;
+    if (!(child >= 0 && child < 0x1p31) || !shows(std::uint32_t(child)) || !place.finite(r) || !turn.finite(r) || !size.finite(r)) continue;
+    f(r, std::uint32_t(child), RowMap(place.row(r), place.width, turn.row(r), turn.width, size.row(r), size.width));
+  }
+}
 
 }  // namespace palladion::eval

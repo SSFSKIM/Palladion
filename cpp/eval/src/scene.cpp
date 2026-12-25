@@ -748,6 +748,11 @@ bool Preparer::run() {
   e_.content = e_.children;
   for (auto& below : e_.content)
     std::erase_if(below, [&](std::uint32_t c) { return !takes_room(e_.nodes[c].part); });
+  if (copied) {
+    e_.uncopied = e_.content;
+    for (std::uint32_t i = 0; i < count; ++i)
+      if (e_.nodes[i].flat_copies()) e_.uncopied[i].clear();
+  }
   if (const auto* reads = comp_->reads())
     for (std::uint32_t r = 0; r < reads->size(); ++r) {
       const S::Read& e = *reads->Get(r);
@@ -1213,7 +1218,7 @@ bool Preparer::copies() {
       std::vector<std::pair<std::uint32_t, std::uint32_t>> wanted;
       const auto want = [&](std::uint32_t column) {
         if (column == kNone) return kNone;
-        wanted.push_back({made->table, column});
+        wanted.push_back({made->table, column}), made->columns.push_back(column);
         return std::uint32_t(wanted.size() - 1);
       };
       made->place = want(c.place()), made->turn = want(c.turn()), made->size = want(c.size()), made->shown = want(c.shown()), made->which = want(c.which());
@@ -1234,6 +1239,9 @@ bool Preparer::copies() {
           if (e_.nodes[k].copied == std::int32_t(i))
             if (const std::uint32_t column = e_.rows->own(k, id); column != kNone) columns.push_back(column), made->look_of.push_back({k, id});
       if (!columns.empty()) made->looks = std::make_shared<const RowAsk>(e_.rows->keeping(made->table, columns));
+      for (const std::uint32_t k : {c.place(), c.turn(), c.size(), c.shown(), c.which()})
+        if (k != kNone) columns.push_back(k);
+      made->columns = std::move(columns);
     }
     RowSources from = row_sources(*comp_, e_.graph, i);
     made->time = timed(from.outputs);
@@ -2522,8 +2530,8 @@ std::array<double, 6> SceneEvaluator::Impl::read_box(const ReadEntry& e, const S
   // (relative continues from its parent's, which this state holds).
   if (!box_masked.empty() && box_masked[e.node]) return {nan, nan, nan, nan, nan, nan};
   std::vector<double> grid;  // a formula surface's points, until the next node's
-  return subtree_box(
-      e.node, e.channel == S::ReadChannel::AnchorBox, scene, content,
+  const bool anchors = e.channel == S::ReadChannel::AnchorBox;
+  const std::function<std::optional<LocalPath>(std::uint32_t)> path =
       [&](std::uint32_t m) -> std::optional<LocalPath> {
         const NodeGeometry& g = scene.node(m).geometry;
         if (g.kind == NodeGeometry::Kind::Path && g.path)
@@ -2549,10 +2557,40 @@ std::array<double, 6> SceneEvaluator::Impl::read_box(const ReadEntry& e, const S
         // A redraw slot or a switch at the empty choice: no point, and never the bounds that stand in for one.
         if (nodes[m].slot || nodes[m].switches) return LocalPath{};
         return std::nullopt;
-      },
-      e.frame == kWorldFrame
-          ? std::function<const Mat4&(std::uint32_t)>{}
-          : [&](std::uint32_t m) -> const Mat4& { return relative(scene, m, e.frame, activation); });
+      };
+  const auto in_frame = e.frame == kWorldFrame
+                            ? std::function<const Mat4&(std::uint32_t)>{}
+                            : [&](std::uint32_t m) -> const Mat4& { return relative(scene, m, e.frame, activation); };
+  if (uncopied.empty()) return subtree_box(e.node, anchors, scene, content, path, in_frame);
+  // Of a Copies of 2D nodes, what it draws: each copy's box through its row's map. One without a point has none.
+  std::array<double, 6> out = subtree_box(e.node, anchors, scene, uncopied, path, in_frame);
+  const auto none = [](const std::array<double, 6>& b) { return std::ranges::all_of(b, [](double v) { return v == 0; }); };
+  std::vector<std::uint32_t> below{e.node};
+  while (!below.empty()) {
+    const std::uint32_t c = below.back();
+    below.pop_back();
+    below.insert(below.end(), uncopied[c].begin(), uncopied[c].end());
+    if (!nodes[c].flat_copies()) continue;
+    const NodePrep::CopiesPrep& p = *nodes[c].copies;
+    RowColumns::Kept kept;
+    p.rows->at({scene.time, scene.reads}, kept);
+    const Mat4 base = in_frame ? in_frame(c) : scene.node(c).world;
+    std::vector<std::uint32_t> of;  // by which child it is, the child
+    for (const std::uint32_t k : content[c])
+      if (nodes[k].child != kNone) of.resize(std::max<std::size_t>(of.size(), nodes[k].child + 1), kNone), of[nodes[k].child] = k;
+    each_copy(p, kept, [&](std::uint32_t child) { return child < of.size() && of[child] != kNone; }, [&](std::uint32_t, std::uint32_t child, const RowMap& row) {
+      Mat4 at = kIdentity, held;
+      for (int r = 0; r < 3; ++r)
+        for (int k = 0; k < 4; ++k) at[std::size_t(4 * k + r)] = row.m[r][k];
+      at = multiply(base, at);
+      const std::array<double, 6> one = subtree_box(of[child], anchors, scene, content, path,
+                                                    [&](std::uint32_t m) -> const Mat4& { return held = multiply(at, relative(scene, m, c, activation)); });
+      if (none(one)) return;
+      if (none(out)) out = one;
+      for (std::size_t k = 0; k < 3; ++k) out[k] = std::min(out[k], one[k]), out[3 + k] = std::max(out[3 + k], one[3 + k]);
+    });
+  }
+  return out;
 }
 
 bool SceneEvaluator::Impl::mark_query_framed_box(std::uint32_t node) const {
@@ -3645,6 +3683,17 @@ std::vector<double> SceneEvaluator::surface_inputs(std::uint32_t node, const Eva
 }
 
 bool SceneEvaluator::fades_as_one(std::uint32_t node) const { return impl_->nodes[node].fades; }
+
+ir::Hash SceneEvaluator::copied_rows(std::uint32_t node, const EvaluatedScene& scene) const {
+  const NodePrep& p = impl_->nodes[node];
+  if (!p.copies) return {};
+  std::vector<std::uint8_t> all;
+  const auto take = [&](const ir::Hash& h) { all.insert(all.end(), h.bytes.begin(), h.bytes.end()); };
+  const RowTables::Instant at{scene.time, scene.reads};
+  take(impl_->rows->rows_key(p.copies->table, at));
+  for (const std::uint32_t column : p.copies->columns) take(impl_->rows->key(p.copies->table, column, at));
+  return ir::blake3(all);
+}
 
 std::vector<double> leaf_values(const KernelInfo& k, std::int64_t time, std::span<const double> reads) {
   const double seconds = FrameGrid::seconds(time);
