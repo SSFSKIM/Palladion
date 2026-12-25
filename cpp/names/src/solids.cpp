@@ -136,6 +136,8 @@ Solid::Solid(std::span<const float> positions, std::span<const std::uint32_t> tr
   for (const Triangle& t : triangles_) {
     const Vec3 n = cross(wide(t.u), wide(t.v));
     sums_.push_back(sum += std::sqrt(dot(n, n)));
+    const Vec3 p = wide(t.corner);
+    volume_ += dot({p[0] - triangles_[0].corner[0], p[1] - triangles_[0].corner[1], p[2] - triangles_[0].corner[2]}, n) / 6;
   }
   low_ = wide(boxes_[0].low), high_ = wide(boxes_[0].high);
 }

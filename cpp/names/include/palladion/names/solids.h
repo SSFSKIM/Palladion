@@ -34,6 +34,8 @@ class Solid {
   int around(const Vec3& point) const;
 
   double area() const { return area_; }
+  /// What it encloses, its triangles' fronts outside; of one that doesn't close, nothing that means something.
+  double volume() const { return volume_; }
 
   /// `count` points spread evenly over its area, the same ones every time. The first few of them are spread too.
   std::vector<Vec3> strewn(std::size_t count) const;
@@ -57,7 +59,7 @@ class Solid {
   std::vector<Triangle> triangles_;
   std::vector<double> sums_;  // of each triangle and those before it, twice its area
   Vec3 low_{}, high_{};
-  double area_ = 0;
+  double area_ = 0, volume_ = 0;
 };
 
 /// Balls in a tree: about each of many copies of a solid.

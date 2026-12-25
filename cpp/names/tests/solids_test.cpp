@@ -37,6 +37,7 @@ TEST(Solid, ABallHidesWhatIsBehindIt) {
   EXPECT_NEAR(s.first({.1, -5, 0}, {.1, 5, 0}, &far), .6, .002) << "its near side was cut away";
   EXPECT_EQ(std::abs(s.around({.1, .2, .3})), 1);
   EXPECT_EQ(s.around({.9, .9, .3}), 0);
+  EXPECT_NEAR(std::fabs(s.volume()), 4 * M_PI / 3, .05);
 }
 
 TEST(Solid, TheTreeAnswersAsAllItsTriangles) {

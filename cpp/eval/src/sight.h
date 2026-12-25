@@ -68,6 +68,7 @@ class Seeing {
   Seeing(const SceneEvaluator& evaluator, const Each& each);
 
   struct Cut {  // a cutter that acts: into its own space, where it is a half space, a box, a ball or a cylinder
+    std::uint32_t node;
     schema::CutterShape shape;
     Mat4 inside;
   };
@@ -79,6 +80,12 @@ class Seeing {
     std::vector<Vec3> origin;      // where the row puts what is copied
     names::Crowd crowd;
   };
+  /// What bounds a body, each with the way into its own space.
+  using Bounds = std::vector<std::pair<std::shared_ptr<const names::Solid>, Mat4>>;
+  struct Inner {
+    Bounds bounds;
+    std::vector<Cut> cuts;
+  };
   struct Barrier {
     std::uint32_t surface = 0;
     double lets_by = 0;
@@ -86,7 +93,9 @@ class Seeing {
     Mat4 inside{};  // into its own space; of copies into their Copies' space
     std::shared_ptr<const Placed> copies;
     std::vector<Cut> cuts;
-    std::vector<std::pair<std::shared_ptr<const names::Solid>, Mat4>> bounds;  // of a cut body: all surfaces that bound it together
+    Bounds bounds;       // of a cut body: all surfaces that bound it together
+    double volume = 0;   // and what they hold, in the world
+    std::vector<std::shared_ptr<const Inner>> inner;  // the smaller cut bodies: where one of those lies, the face is its
   };
   /// A frame.
   struct Now {

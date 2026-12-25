@@ -88,11 +88,15 @@ std::pair<double, double> inside_of(S::CutterShape shape, const Vec3& a, const V
   return {lo, hi};
 }
 
-using Spans = std::vector<std::pair<double, double>>;
+struct Span {
+  double first, second;
+  std::uint32_t cutter;
+};
+using Spans = std::vector<Span>;
 Spans taken_of(const std::vector<Seeing::Cut>& cuts, const Vec3& from, const Vec3& to) {
   Spans out;
   for (const Seeing::Cut& c : cuts)
-    if (const auto s = inside_of(c.shape, through(c.inside, from), through(c.inside, to)); s.first < s.second) out.push_back(s);
+    if (const auto s = inside_of(c.shape, through(c.inside, from), through(c.inside, to)); s.first < s.second) out.push_back({s.first, s.second, c.node});
   return out;
 }
 bool lies_in(const Spans& spans, double t, std::size_t but) {
@@ -100,10 +104,17 @@ bool lies_in(const Spans& spans, double t, std::size_t but) {
     if (i != but && t > spans[i].first && t < spans[i].second) return true;
   return false;
 }
-bool in_body(const std::vector<std::pair<std::shared_ptr<const names::Solid>, Mat4>>& bounds, const Vec3& at) {
+bool in_body(const Seeing::Bounds& bounds, const Vec3& at) {
   int times = 0;
   for (const auto& [body, inside] : bounds) times += body->around(through(inside, at));
   return times > 0;
+}
+/// Whether a body has a face where a cutter's surface passes a point: it lies there, and no smaller one that is cut by it does.
+bool has_face(const Seeing::Barrier& b, std::uint32_t cutter, const Vec3& at) {
+  if (!in_body(b.bounds, at)) return false;
+  for (const auto& i : b.inner)
+    if (std::ranges::any_of(i->cuts, [&](const Seeing::Cut& c) { return c.node == cutter; }) && in_body(i->bounds, at)) return false;
+  return true;
 }
 
 /// Where a segment first meets what cutters leave of a surface: its skin outside of them, or of a body a face that it has
@@ -117,7 +128,7 @@ double first_of_cut(const Seeing::Barrier& b, const Vec3& from, const Vec3& to) 
   if (b.bounds.empty()) return found;
   for (std::size_t i = 0; i < gone.size(); ++i)
     for (const double t : {gone[i].first, gone[i].second})
-      if (t > 0 && t < found && !lies_in(gone, t, i) && in_body(b.bounds, between(from, to, t))) found = t;
+      if (t > 0 && t < found && !lies_in(gone, t, i) && has_face(b, gone[i].cutter, between(from, to, t))) found = t;
   return found;
 }
 
@@ -219,7 +230,7 @@ std::shared_ptr<const names::Solid> Seeing::solid(std::uint32_t k, const Evaluat
 std::vector<Seeing::Cut> Seeing::cuts(std::uint32_t node, const EvaluatedScene& scene) const {
   std::vector<Cut> out;
   for (const std::uint32_t c : e_.nodes[node].cut_by)
-    if (const Mat4 inside = inverse(scene.nodes[c].world); scene.nodes[c].visible && finite(inside)) out.push_back({e_.nodes[c].cutter, inside});
+    if (const Mat4 inside = inverse(scene.nodes[c].world); scene.nodes[c].visible && finite(inside)) out.push_back({c, e_.nodes[c].cutter, inside});
   return out;
 }
 
@@ -310,12 +321,23 @@ Seeing::Now Seeing::now(std::int64_t frame) const {
     if (over >= 0 && !(out.copies[k] = placed(k, out.scene))) continue;
     const EvaluatedNode& n = out.scene.nodes[t.node];
     if (!shows(n)) continue;
-    Barrier b{k, 1 - std::clamp(n.opacity, 0., 1.), solid(k, out.scene), inverse(out.scene.nodes[over >= 0 ? std::size_t(over) : t.node].world), out.copies[k], cuts(t.node, out.scene), {}};
+    Barrier b{k, 1 - std::clamp(n.opacity, 0., 1.), solid(k, out.scene), inverse(out.scene.nodes[over >= 0 ? std::size_t(over) : t.node].world), out.copies[k], cuts(t.node, out.scene), {}, 0, {}};
     if (b.body->empty() || !finite(b.inside)) continue;
     if (!b.cuts.empty())
-      for (const std::uint32_t o : t.bounds) b.bounds.push_back({solid(o, out.scene), inverse(out.scene.nodes[things_[o].node].world)});
+      for (const std::uint32_t o : t.bounds) {
+        const Mat4& world = out.scene.nodes[things_[o].node].world;
+        b.bounds.push_back({solid(o, out.scene), inverse(world)});
+        b.volume += b.bounds.back().first->volume() * std::pow(grown(world), 3);
+      }
     out.walls.push_back(std::move(b));
   }
+  std::vector<std::shared_ptr<const Inner>> bodies(out.walls.size());
+  for (std::size_t i = 0; i < out.walls.size(); ++i)
+    if (!out.walls[i].bounds.empty()) bodies[i] = std::make_shared<const Inner>(Inner{out.walls[i].bounds, out.walls[i].cuts});
+  for (std::size_t i = 0; i < bodies.size(); ++i)
+    for (std::size_t o = 0; o < bodies.size(); ++o)
+      if (bodies[i] && bodies[o] && o != i && (out.walls[o].volume < out.walls[i].volume || (out.walls[o].volume == out.walls[i].volume && o > i)))
+        out.walls[i].inner.push_back(bodies[o]);
   std::stable_sort(out.walls.begin(), out.walls.end(), [](const Barrier& a, const Barrier& b) { return a.lets_by < b.lets_by; });
   return out;
 }
@@ -457,7 +479,7 @@ std::vector<Spot> Seeing::on_faces(const Now& now, const std::vector<std::uint32
   for (const Barrier* b : cut) {
     // Ways through the body from one place on its skin to another: where they come into a cutter or out of it is a face.
     const std::uint32_t node = things_[b->surface].node;
-    const std::size_t want = count / cut.size() + 1, until = out.size() + want, ways = 8 * want;
+    const std::size_t want = count / cut.size() + 1, until = out.size() + want, ways = 40 * want;
     std::vector<Vec3> skin;
     for (const auto& [body, inside] : b->bounds) {
       const Mat4 out_of = inverse(inside);
@@ -468,7 +490,7 @@ std::vector<Spot> Seeing::on_faces(const Now& now, const std::vector<std::uint32
       const Spans gone = taken_of(b->cuts, p, q);
       for (std::size_t i = 0; i < gone.size(); ++i)
         for (const double t : {gone[i].first, gone[i].second})
-          if (t > 0 && t < 1 && !lies_in(gone, t, i) && in_body(b->bounds, between(p, q, t)))
+          if (t > 0 && t < 1 && !lies_in(gone, t, i) && has_face(*b, gone[i].cutter, between(p, q, t)))
             out.push_back({node, through(b->inside, between(p, q, t)), 0, -1, 0, true});
     }
   }
