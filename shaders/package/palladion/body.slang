@@ -117,6 +117,9 @@ struct BodyTexels {
         }
         return sum;
     }
+    // How much of it is seen there in all, by the nearest texel.
+    float seen(float2 place) { return bodySeen(whole(clamp(int2(floor(place * scale)), int2(0), last))); }
+    float4 whole(int2 p) { return body.whole.Load(int3(p, 0)); }
     // Two distances with so much of what is seen of it before them (air.slang's two places). By the nearest texel.
     float2 around(float2 place, float2 share) {
         const int2 p = clamp(int2(floor(place * scale)), int2(0), last);

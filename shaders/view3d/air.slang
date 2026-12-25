@@ -48,6 +48,52 @@ BodyTexels airBody(AirLayer l) {
     o.range.least = l.colour.x, o.range.per = l.colour.y, o.far = l.colour.z;
     return o;
 }
+// A step of the shutter may read the walk of another one (air.h, BodyArea::way): its places and distances to that one's.
+struct BodyWay {
+    float4 row[3];
+    float middle;  // how far away its middle is; 0: the walk is this step's own
+    __init(AirRow r) {
+        row[0] = float4(r.p, r.at), row[1] = float4(r.px, r.inv), row[2] = float4(r.py, r.pad0), middle = r.d.x;
+    }
+};
+// A line of sight of the view in such a walk: the place it reads, in px, and its distances there and back.
+struct BodySeen {
+    BodyTexels body;
+    float2 place;
+    float add, times;  // the walk's distance from the view's
+    float there(float s) { return add + times * s; }
+    float back(float s) { return times > 0.0 ? (s - add) / times : s; }
+    float4 before(float s) { return body.before(place, there(s)); }
+    float2 around(float2 share) {
+        const float2 at = body.around(place, share);
+        return float2(back(at.x), back(at.y));
+    }
+};
+BodySeen bodySeenFrom(AirHead* air, AirLayer l, AirRow r, float2 place, float2 q) {
+    BodySeen o;
+    o.body = airBody(l), o.place = place, o.add = 0.0, o.times = 1.0;
+    const BodyWay way = BodyWay(r);
+    if (!(way.middle > 0.0)) return o;
+    const bool deep = air->perspective != 0u;
+    // h = (s q, s, 1), or (q, s, 1) where the lines are parallel.
+    float3 per, rest;
+    [ForceUnroll] for (uint k = 0u; k < 3u; ++k) {
+        const float side = dot(way.row[k].xy, q);
+        per[k] = way.row[k].z + (deep ? side : 0.0), rest[k] = way.row[k].w + (deep ? 0.0 : side);
+    }
+    o.add = rest.z, o.times = per.z;
+    float s = way.middle;
+    for (uint k = 0u; k < 2u; ++k) {  // where most of it is seen, once that is known
+        const float3 h = rest + s * per;
+        const float2 to = deep ? h.xy / max(h.z, 1e-20) : h.xy;
+        o.place = (to - air->first) / air->scale;
+        if (k == 0u) {
+            const float2 all = o.body.around(o.place, float2(0.5 * o.body.seen(o.place)));
+            if (all.x < o.body.far) s = max(o.back(all.x), 1e-3 * way.middle);
+        }
+    }
+    return o;
+}
 float airDepthOf(float cover) { return min(-log(max(1.0 - cover, 1e-35)), 80.0); }
 
 // What a lit surface is seen through.
@@ -263,11 +309,11 @@ AirSum airSum(AirHead* air, float2 place, float s) {
             float2 at = float2(0);
             float3 sent;  // its light, and of what covers as much as that
             if ((l.kind & AIR_KIND) == AIR_BODY) {
-                const BodyTexels body = airBody(l);
-                const float4 grown = body.before(place, s);
+                const BodySeen body = bodySeenFrom(air, l, line, place, q);
+                const float4 grown = body.before(s);
                 if (!any(grown > 0.0)) continue;
                 gone = grown.a, sent = grown.rgb, amount = covers ? airDepthOf(gone) : 1.0;
-                if (asks) at = body.around(place, float2(0.2113249, 0.7886751) * bodySeen(grown));
+                if (asks) at = body.around(float2(0.2113249, 0.7886751) * bodySeen(grown));
             } else if ((l.kind & AIR_KIND) >= AIR_CONE) {
                 AirLight r;
                 if (!airLight(l, line, q, s, r)) continue;
@@ -288,8 +334,8 @@ AirSum airSum(AirHead* air, float2 place, float s) {
                     const uint j = 32u * v + firstbitlow(others);
                     float2 more;
                     if ((layer[j].kind & AIR_KIND) == AIR_BODY) {
-                        const BodyTexels body = airBody(layer[j]);
-                        more = float2(airDepthOf(body.before(place, min(at.x, s)).a), airDepthOf(body.before(place, min(at.y, s)).a));
+                        const BodySeen body = bodySeenFrom(air, layer[j], row[j], place, q);
+                        more = float2(airDepthOf(body.before(min(at.x, s)).a), airDepthOf(body.before(min(at.y, s)).a));
                     } else {
                         AirRun c;
                         if (!airRun(layer[j], row[j], q, s, half_, c)) continue;

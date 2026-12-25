@@ -119,7 +119,7 @@ void cpu(const CpuContext& c) {
   const view3d::BodyArea a = area_of(c);
   const scene::Density& of = *a.shader;
   const U step = n.params[Step].u;
-  const view3d::AirSight e = view3d::air_sight(*f.source, picture_of(f), step);
+  const view3d::AirSight e = view3d::walk_sight(*f.source, picture_of(f), a);
   Head h{};
   const auto put3 = [](float (&to)[3], const std::array<double, 3>& v) { std::ranges::transform(v, to, [](double x) { return float(x); }); };
   put3(h.eye, e.eye), put3(h.across, e.across), put3(h.up, e.up), put3(h.ahead, e.ahead);

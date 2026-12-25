@@ -98,6 +98,9 @@ struct TodayRoots {
   std::function<NodeRef(GraphBuilder&)> copies{};
   /// Adds what is walked through, clouds, as a step of the 3D section sees it (view3d::add_bodies), of a frame that has some.
   std::function<std::vector<NodeRef>(GraphBuilder&, std::uint32_t step)> bodies{};
+  /// And of a frame in which something is walked through: the step whose walk serves this one (view3d::walk_of), of those by
+  /// their order; each its own without.
+  std::function<std::uint32_t(std::uint32_t body, std::uint32_t step)> walk_of{};
   /// The cards that can be are read by the 3D view as pictures (view3d::card_pictures), kept or drawn for the frame, and
   /// not drawn from their paths there. The caller asks for them, and gives build_today what they are made by.
   bool cards = false;
