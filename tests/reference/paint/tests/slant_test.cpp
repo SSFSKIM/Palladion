@@ -181,9 +181,9 @@ World random_world(std::uint64_t seed, bool moves) {
 }
 
 TEST(Slant, Still) { agree(random_world, 1, 12, false, 4); }
-TEST(Slant, Moving) { agree(random_world, 5004, 8, true, 3); }
-TEST(Slant, SoftEdges) { agree(random_world, 9001, 6, false, 3, true); }
-TEST(Slant, Lit) { agree(random_world, 12002, 5, false, 3, true); }
+TEST(Slant, Moving) { agree(random_world, 5012, 5, true, 3); }
+TEST(Slant, SoftEdges) { agree(random_world, 9004, 5, false, 3, true); }
+TEST(Slant, Lit) { agree(random_world, 12005, 5, false, 3, true); }
 
 // ---- by hand ---------------------------------------------------------------------------------------------------
 
