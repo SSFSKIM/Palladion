@@ -393,7 +393,7 @@ void SceneEvaluator::Impl::stand_at(EvaluatedScene& scene, std::int64_t t, const
       for (const std::uint32_t r : domains[k].takes) s.has_read[r] = 0;
   }
   DomainState& own = scene.domains[d];
-  own.time = t, own.before = activation.before, own.self = activation.self, own.steps = activation.steps;
+  own.time = t, own.before = activation.before, own.self = activation.self, own.steps = activation.steps, own.as_of = activation.as_of;
   own.made = own.known = true;
   if (scene.views && scene.views.use_count() == 1)
     scene.views->clear();
@@ -449,7 +449,7 @@ const DomainState& SceneEvaluator::Impl::domain(EvaluatedScene& scene, std::uint
   DomainState& s = scene.domains[d];
   if (s.made) return s;
   const DomainState now = carried(scene.domains[scene.domain], scene.domain, d, *scene.views);
-  s.time = now.time, s.before = now.before, s.self = now.self, s.steps = now.steps;
+  s.time = now.time, s.before = now.before, s.self = now.self, s.steps = now.steps, s.as_of = now.as_of;
   s.known = now.known;
   s.made = true;
   return s;

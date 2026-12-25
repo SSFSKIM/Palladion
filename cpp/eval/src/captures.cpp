@@ -211,11 +211,10 @@ ClipGraph::ClipGraph(const S::ScenePackage& pkg, const Graph& graph, ReadGraph s
 
 void ClipGraph::layouts_needed(std::span<const std::uint32_t> reads, const Leave& leave, const Memo& reader,
                                std::vector<Memo>& needs) const {
-  const std::uint32_t reading = reader.of_layer() ? layers_[reader.track].node : tracks_[reader.track].node;
   std::set<std::int32_t> asked;
   for (std::uint32_t r : reads) asked.insert(read_layers_[r].begin(), read_layers_[r].end());
   for (std::int32_t k : asked) {
-    if (k < 0 || !at_one_time(reading, layers_[std::size_t(k)].node)) continue;
+    if (k < 0 || !at_one_time(reader, layers_[std::size_t(k)].node)) continue;
     const std::int32_t choice = choice_in(std::uint32_t(k), leave, &reader);
     for (std::uint32_t e = 0; e < layers_[std::size_t(k)].entries.size(); ++e)
       if (choice < 0 || choice == std::int32_t(e) + 1) needs.push_back({Memo::Kind::Layout, std::uint32_t(k), e});
@@ -288,7 +287,7 @@ std::optional<Memo> ClipGraph::later_layout(std::uint32_t track, std::uint32_t c
   for (std::uint32_t l : asked)
     for (std::uint32_t k = 0; k < layers_[l].entries.size(); ++k) {
       const Memo m{Memo::Kind::Layout, l, k};
-      if (at_one_time(tracks_[track].node, layers_[l].node) && !asked_early(l, k, c)) continue;
+      if (at_one_time({Memo::Kind::End, track}, layers_[l].node) && !asked_early(l, k, c)) continue;
       for (std::uint32_t s : closure(layout_steps(m)))
         if (const std::int32_t t = track_at(s); t >= 0 && std::any_of(tracks_[std::size_t(t)].clips.begin(), tracks_[std::size_t(t)].clips.end(),
                                                                       [](const Clip& x) { return x.kind == S::ClipContent::StepClip; }))
@@ -371,10 +370,9 @@ std::shared_ptr<const ClipGraph::Walk> ClipGraph::walk(std::vector<std::uint32_t
   key.insert(key.end(), steps.begin(), steps.end());
   key.push_back(-2);
   const std::size_t closure_size = key.size();  // what the reads take with every clip in force
-  const std::uint32_t reading = reader.of_layer() ? layers_[reader.track].node : tracks_[reader.track].node;
   key.insert(key.end(), {leave.at, leave.shows ? 2 : leave.steps ? 1 : 0, by_reader ? std::int64_t(reader.track) : -1,
                          by_reader ? std::int64_t(reader.clip) : -1,
-                         domain_of_.empty() ? 0 : std::int64_t(domain_of_[reading])});
+                         std::int64_t(domain_of(reader))});
   {
     std::lock_guard lock(walks_->mutex);
     if (auto it = walks_->by_key.find(key); it != walks_->by_key.end()) return it->second;
@@ -450,7 +448,7 @@ std::shared_ptr<const ClipGraph::Walk> ClipGraph::walk(std::vector<std::uint32_t
     // and the computations of what is in force in this one.
     out->steps = closure->steps;
     for (const auto& [s, t] : closure->tracked) {
-      if (!at_one_time(reading, tracks_[t].node)) continue;
+      if (!at_one_time(reader, tracks_[t].node)) continue;
       in.clear();
       in_force(t, leave, &reader, &out->needs, in, &out->ties);
       if (!layers_.empty()) taken.insert(taken.end(), in.begin(), in.end());
@@ -460,7 +458,7 @@ std::shared_ptr<const ClipGraph::Walk> ClipGraph::walk(std::vector<std::uint32_t
     // all it waits for.
     out->steps = traverse([&](std::uint32_t s, auto& queue) {
       const std::int32_t t = tracked(s);
-      if (t < 0 || !at_one_time(reading, tracks_[std::size_t(t)].node)) {
+      if (t < 0 || !at_one_time(reader, tracks_[std::size_t(t)].node)) {
         for (std::uint32_t w : steps_.waits[s]) queue.push(w);
         return;
       }
@@ -1067,15 +1065,16 @@ ReadsAhead::InForce SceneEvaluator::Impl::in_force_at(const ReadsAhead& ahead, s
   ReadsAhead::InForce out;
   ClipGraph::Leave shown;
   shown.at = frame, shown.shows = true;
-  const auto walk = clip_graph->walk_of(ahead.reads, shown, Memo{});
+  const Memo reader{Memo::Kind::Frame, ahead.domain};
+  const auto walk = clip_graph->walk_of(ahead.reads, shown, reader);
   // A layout may be asked for while one is made, which may need a curve that has cuts of its own to ask for.
   out.given = std::ranges::none_of(walk->needs, [](const Memo& m) { return m.of_layer(); });
   const ReadGraph& graph = clip_graph->steps();
   for (std::uint32_t at : *walk->steps) {
     const EvalStep& step = graph.order[at];
-    // What goes by a time of its own has other clips in force, at a time that the frame alone does not say.
+    // What goes by another time has other clips in force, at an instant that this one's frame alone does not say.
     out.given = out.given && (step.kind == EvalStep::Kind::Property || step.kind == EvalStep::Kind::Transform) &&
-                (domains.empty() || domain_of[step.node] == 0);
+                clip_graph->at_one_time(reader, step.node);
     if (order_of[at] >= 0) out.steps.push_back(std::uint32_t(order_of[at]));
     const auto running = [&](std::int64_t start, std::int64_t end) {
       out.since = std::max(out.since, start), out.until = std::min(out.until, end);
@@ -1165,7 +1164,7 @@ std::shared_ptr<const ReadsAhead::Run> SceneEvaluator::Impl::run_of(ReadsAhead& 
     Activation activation;
     activation.as_of = grid.frame_start(frame);
     for (int k = 0; k < 2; ++k) {
-      Lease lease(*this, ends[k], activation, 0);
+      Lease lease(*this, ends[k], activation, ahead.domain);
       const StepScene view(lease.scene());
       for (std::uint32_t s : in.steps) {
         lease.touch(order[s].node);

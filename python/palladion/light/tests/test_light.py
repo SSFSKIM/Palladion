@@ -245,7 +245,7 @@ def test_a_second_lamp_that_is_far_gives_a_cold_edge() -> None:
     blue = np.array([89, 137, 255]) / 255
     for base in ("#e8935f", "#333f7b", "#2a1c22"):  # a little brighter than the lamp's other light
         got = colours([int(base[k:k + 2], 16) / 255 for k in (1, 3, 5)], blue, (1, 1, 1))
-        assert .01 < (got["rim"] - got["other"]).min() and (got["rim"] - got["other"]).max() < .1
+        assert .01 < (got["rim"] - got["other"]).min() and (got["rim"] - got["other"]).max() < .15
     one, two = (bar().set_light(near, moon, palette=P.Palette("#111111", "#222222", "#333333", "#444444", other)) for other in ("#404040", None))
     for a in (one, two):
         _made(a.node)

@@ -864,25 +864,25 @@ bool Preparer::pictures_seen() {
 }
 
 /// Which curves are cut for runs of frames (SourcePrep::TimedCuts): those drawn in cubics. A value that is not baked yet
-/// has no later instant, and what goes by a time of its own has runs of its own, which are not kept.
+/// has no later instant.
 void Preparer::timed_curves() {
   const bool known = e_.unbaked.empty() && !e_.step_stage;
-  std::map<std::vector<std::uint32_t>, std::shared_ptr<ReadsAhead>> same;
+  std::map<std::pair<std::uint32_t, std::vector<std::uint32_t>>, std::shared_ptr<ReadsAhead>> same;
   std::optional<TimeChanges> times;
   std::vector<TimeChange> moves;
   const auto settle = [&](SourcePrep& p, const NodePrep& node) {
     if (!p.timed_curve) return;
     const std::vector<std::uint32_t>& reads = p.timed_curve->ahead->reads;
-    const bool own = !e_.domains.empty() && e_.domain_of[std::size_t(&node - e_.nodes.data())] != 0;
-    if (!known || own || curve_form(e_, node) != CurveForm::Cubics || !(reads.empty() || e_.clip_graph)) {
+    if (!known || curve_form(e_, node) != CurveForm::Cubics || !(reads.empty() || e_.clip_graph)) {
       p.timed_curve = nullptr;
       return;
     }
     if (reads.empty()) {
       p.timed_curve->ahead = nullptr;
     } else {
-      const auto [at, is_new] = same.try_emplace(reads, p.timed_curve->ahead);
-      if (is_new) e_.reads_ahead.push_back(at->second);
+      const std::uint32_t d = e_.domains.empty() ? 0 : e_.domain_of[std::size_t(&node - e_.nodes.data())];
+      const auto [at, is_new] = same.try_emplace({d, reads}, p.timed_curve->ahead);
+      if (is_new) e_.reads_ahead.push_back(at->second), at->second->domain = d;
       p.timed_curve->ahead = at->second;
     }
     if (p.curve_time) {

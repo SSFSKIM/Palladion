@@ -144,10 +144,10 @@ struct Activation {
 };
 
 /// A domain's instant as an activation, and the reverse.
-inline Activation activation_of(const DomainState& d) { return {d.before, d.self, d.steps}; }
+inline Activation activation_of(const DomainState& d) { return {d.before, d.self, d.steps, d.as_of}; }
 inline DomainState state_of(std::int64_t t, const Activation& a) {
   DomainState out;
-  out.time = t, out.before = a.before, out.self = a.self, out.steps = a.steps, out.made = true;
+  out.time = t, out.before = a.before, out.self = a.self, out.steps = a.steps, out.as_of = a.as_of, out.made = true;
   return out;
 }
 
@@ -352,6 +352,7 @@ struct ReadsAhead {
     std::shared_ptr<const Run> run;
   };
   std::vector<std::uint32_t> reads;  // Composition.reads, sorted
+  std::uint32_t domain = 0;          // the curves' (TimeDomain), whose own time all this is in
   std::mutex mutex;  // held while a run is made: the others with these reads wait for it
   std::uint64_t uses = 0;
   std::vector<InForce> in_force;
@@ -427,7 +428,7 @@ struct SourcePrep {
       std::shared_ptr<TimedCuts> cuts;
     };
     std::shared_ptr<ReadsAhead> ahead;  // none: it reads nothing, the time apart
-    /// The frames at which the scene's own time sets it going or lets it rest (time_changes.h), ascending: as with the clips,
+    /// The frames at which the time that it goes by sets it going or lets it rest (time_changes.h), ascending: as with the clips,
     /// its runs are counted from the last one.
     std::vector<std::int64_t> turns;
     bool chooses = false;               // curve_split->line's, by a value of the instant (Program::chooses)
