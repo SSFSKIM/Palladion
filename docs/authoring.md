@@ -844,8 +844,8 @@ struct Hatched : IPaintedSurface {
         const float3 along = float3(2.0 / p.gap);
         const float across = abs(frac(0.5 * dot(at.own, along)) * 2.0 - 1.0);
         const Amount from = Amount(across, float2(dot(at.ownX, along), dot(at.ownY, along)));  // how it changes to the next pixel
-        const float line = step(shade - from, 0.0, 0.05);
-        return shown(lerp(p.paper, p.ink, line));
+        const float line = step(shade - from, 0.0, 0.05), seen = resolved(2.0, from.change);  // finer than pixels, lines are a tone
+        return shown(lerp(p.paper, p.ink, lerp(shade.value, line, seen)));
     }
 };
 ```

@@ -89,8 +89,8 @@ class _Shader(Mobject):
         if not isinstance(type_name, str) or not type_name.isidentifier():
             raise TypeError(f"{cls}: the second argument is the name of a type of the Slang file, not {type_name!r}")
         for name in fields:
-            if hasattr(type(self), name) or name.startswith("_") or name in ("fields", "node"):
-                raise ValueError(f"{cls}: {name!r} is a name every object has, so give that field in "
+            if name.startswith("_") or name in ("fields", "node"):
+                raise ValueError(f"{cls}: {name!r} is a name of the object's own, so give that field in "
                                  f"values={{{name!r}: ...}}, and read it as value({name!r})")
         fields = {**(values or {}), **fields}
         site = call_site()[0]
@@ -150,7 +150,8 @@ class _Shader(Mobject):
         return super().__getattr__(name)
 
     def __setattr__(self, name: str, value) -> None:
-        if "fields" not in self.__dict__ or name.startswith("_") or name in self.__dict__ or hasattr(type(self), name):
+        if "fields" not in self.__dict__ or name.startswith("_") or name in self.__dict__ or (
+                name not in self.fields and hasattr(type(self), name)):  # a field goes before what every object has
             super().__setattr__(name, value)
         elif not at_line.plays(self, lambda: self.animate(run_time=0).set(**{name: value})):  # a field, or a name `set` refuses
             self.set(**{name: value})
@@ -221,8 +222,8 @@ class ShaderEffect(_Shader):
 
     Each field of the type's `Params` is given by its name: a number, a colour, a vector (up to 4 numbers), a matrix or an
     array (its rows), a picture (its path, or a height x width x 4 array of uint8), a `ShaderTexture` or a `ShaderSampler`.
-    One whose name every object has goes in `values={"width": 2}`. `grade.amount` reads one as it changes, for another
-    object's expression; one that holds numbers can move, a picture can't.
+    `grade.amount` reads one as it changes, for another object's expression, `grade.value("width")` one whose name every
+    object has; one that holds numbers can move, a picture can't.
 
     An IFrameFilter reads the pixels round its own, as far as its `reach`: in the frame's units, or with
     `reach_unit="pixels"` in pixels of whatever size is drawn. Leave an effect that does nothing for a while out of the

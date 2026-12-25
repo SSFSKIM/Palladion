@@ -122,7 +122,7 @@ struct Own : ISurfaceMaterial {
 
 def test_a_surface_keeps_its_colour_where_its_shader_reads_it_and_only_there(tmp_path):
     (tmp_path / "clay.slang").write_text(CLAY)
-    clay, own = pl.ShaderMaterial(tmp_path / "clay.slang", "Clay", values={"base": pl.RED}), pl.ShaderMaterial(tmp_path / "clay.slang", "Own", rough=.5)
+    clay, own = pl.ShaderMaterial(tmp_path / "clay.slang", "Clay", base=pl.RED), pl.ShaderMaterial(tmp_path / "clay.slang", "Own", rough=.5)
     assert np.allclose(pl.Sphere(material=clay).node.base_color, srgb_to_linear(pl.RED))
     ball = pl.Sphere(color=pl.GREEN, material=own)
     ball.set_color(pl.BLUE)
