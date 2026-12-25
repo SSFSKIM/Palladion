@@ -120,6 +120,7 @@ std::vector<Unread> unread_fields(const S::ShaderSource& source, std::string_vie
   struct Word {
     std::string_view text;
     std::uint32_t file, line;
+    bool directive;  // it stands in one, as in a #define
   };
   std::vector<Word> words;  // the names, and { } ; between them
   const auto letter = [](char c) { return c == '_' || (c >= '0' && c <= '9') || (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z'); };
@@ -127,44 +128,62 @@ std::vector<Unread> unread_fields(const S::ShaderSource& source, std::string_vie
     const std::string_view t = source.files()->Get(f)->text() ? source.files()->Get(f)->text()->string_view() : "";
     if (t.find("##") != t.npos) return {};  // a macro may put a field's name together
     std::uint32_t line = 1;
+    bool directive = false;
     for (std::size_t i = 0; i < t.size();) {
       const std::size_t from = i;
+      if (t[i] == '#') directive = true;
+      if (t[i] == '\n' && !t.substr(0, i).ends_with('\\') && !t.substr(0, i).ends_with("\\\r")) directive = false;
       if (t.substr(i, 2) == "//") i = std::min(t.find('\n', i), t.size());
       else if (t.substr(i, 2) == "/*") i = std::min(t.find("*/", i + 2), t.size() - 2) + 2;
-      else if (t[i] == '"') {
-        for (++i; i < t.size() && t[i] != '"'; ++i) i += t[i] == '\\';
-        i = std::min(i + 1, t.size());
+      else if (t[i] == '"' || t[i] == '\'') {
+        for (++i; i < t.size() && t[i] != t[from] && t[i] != '\n'; ++i) i += t[i] == '\\' && i + 1 < t.size() && t[i + 1] != '\n';
+        if (i < t.size() && t[i] == t[from]) ++i;
       } else if (letter(t[i])) {
         while (i < t.size() && letter(t[i])) ++i;
-        words.push_back({t.substr(from, i - from), f, line});
+        words.push_back({t.substr(from, i - from), f, line, directive});
       } else {
-        if (t[i] == '{' || t[i] == '}' || t[i] == ';') words.push_back({t.substr(i, 1), f, line});
+        if (t[i] == '{' || t[i] == '}' || t[i] == ';') words.push_back({t.substr(i, 1), f, line, directive});
         ++i;
       }
       line += std::uint32_t(std::count(t.begin() + std::ptrdiff_t(from), t.begin() + std::ptrdiff_t(i), '\n'));
     }
   }
-  // Another shader's type of the same text has fields of its own, by the same names perhaps. What it says counts
-  // only where it speaks of this one.
   struct Body {
-    std::size_t from, to;
+    std::size_t name, from, to;  // its name, and its { and }
+    bool has(std::size_t i) const { return i > from && i < to; }
   };
-  std::optional<Body> own;
+  const auto body = [&](std::size_t i) -> std::optional<Body> {  // of the struct that the word at `i` begins
+    if (i + 2 >= words.size() || words[i].text != "struct") return std::nullopt;
+    Body b{i + 1, i + 2, 0};
+    while (b.from < words.size() && words[b.from].text != "{" && words[b.from].text != ";") ++b.from;
+    if (b.from == words.size() || words[b.from].text == ";") return std::nullopt;
+    int depth = 1;
+    for (b.to = b.from + 1; b.to < words.size(); ++b.to)
+      if (depth += words[b.to].text == "{" ? 1 : words[b.to].text == "}" ? -1 : 0; !depth) return b;
+    return std::nullopt;
+  };
+  const auto says = [&](const Body& b, std::string_view w) {  // what it is made from included
+    return std::any_of(words.begin() + std::ptrdiff_t(b.name + 1), words.begin() + std::ptrdiff_t(b.to), [&](const Word& x) { return x.text == w; });
+  };
+  // Another shader's type of the same text has fields of its own, by the same names perhaps: its words are left out where
+  // neither of the two speaks of the other, by its name or by another name given to it.
+  std::optional<Body> own, stated;  // the type, and its own Params
   std::vector<Body> others;
-  for (std::size_t i = 0; i + 2 < words.size(); ++i) {
-    if (words[i].text != "struct") continue;
-    Body b{i, i + 2};
-    while (b.to < words.size() && words[b.to].text != "{" && words[b.to].text != ";") ++b.to;
-    if (b.to == words.size() || words[b.to].text == ";") continue;
-    for (int depth = 1; ++b.to < words.size();)
-      if (depth += words[b.to].text == "{" ? 1 : words[b.to].text == "}" ? -1 : 0; !depth) break;
-    const auto holds = [&](std::string_view w) {
-      return std::any_of(words.begin() + std::ptrdiff_t(i + 2), words.begin() + std::ptrdiff_t(b.to), [&](const Word& x) { return x.text == w; });
-    };
-    if (words[i + 1].text == type) own = b;
-    else if (holds("Params") && !holds(type)) others.push_back(b);
-    i = b.to;
+  for (std::size_t i = 0; i < words.size(); ++i) {
+    const auto b = body(i);
+    if (!b) continue;
+    (words[b->name].text == type ? own.emplace(*b) : others.emplace_back(*b));
+    i = b->to;
   }
+  if (own)
+    for (std::size_t i = own->from; i < own->to && !stated; ++i)
+      if (words[i].text == "struct" && words[i + 1].text == "Params") stated = body(i);
+  bool renamed = false;
+  for (std::size_t i = 0; i < words.size(); ++i) {
+    if (words[i].text != "typealias" && words[i].text != "typedef") continue;
+    for (; i < words.size() && words[i].text != ";"; ++i) renamed |= words[i].text == type;
+  }
+  std::erase_if(others, [&](const Body& b) { return !stated || renamed || !says(b, "Params") || says(b, type) || says(*own, words[b.name].text); });
   std::vector<Unread> all;
   for (const auto& f : fields) {
     // A sampler has a value without the scene's; a name that says so is there to fill a place.
@@ -172,9 +191,9 @@ std::vector<Unread> unread_fields(const S::ShaderSource& source, std::string_vie
     std::vector<std::size_t> at;
     for (std::size_t i = 0; i < words.size(); ++i)
       if (words[i].text == f->name) at.push_back(i);
-    const auto in = [](const Body& b, std::size_t i) { return i >= b.from && i < b.to; };
-    if (own && std::ranges::any_of(at, [&](std::size_t i) { return in(*own, i); }))  // stated there, and not in a type that several share
-      std::erase_if(at, [&](std::size_t i) { return std::ranges::any_of(others, [&](const Body& b) { return in(b, i); }); });
+    if (std::ranges::any_of(at, [&](std::size_t i) { return words[i].directive; })) continue;  // it may stand for more than itself
+    if (stated && std::ranges::any_of(at, [&](std::size_t i) { return stated->has(i); }))
+      std::erase_if(at, [&](std::size_t i) { return std::ranges::any_of(others, [&](const Body& b) { return b.has(i); }); });
     if (at.size() == 1) all.push_back({f->name, source.files()->Get(words[at[0]].file)->path()->str(), words[at[0]].line});
   }
   return all;

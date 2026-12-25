@@ -232,6 +232,34 @@ TEST(ShaderStage, AFieldThatNothingReadsIsTold) {
   EXPECT_EQ(told(smear("float speed;") + "float hurry(Smear.Params p) { return p.speed; }\n", "speed", {1}), "");
   EXPECT_EQ(told(smear("float speed;") + "struct Other { struct Params { int n; }; float hurry(Smear.Params p) { return p.speed; } };\n", "speed", {1}), "");
   EXPECT_EQ(told(smear("float unused;"), "unused", {1}), "");
+  // So may one that knows it by another name, and one that a macro writes.
+  std::string text = smear("float speed;");
+  const auto put = [&text](const std::string& from, const std::string& to) { text.replace(text.find(from), from.size(), to); };
+  put("struct Grade", "typealias SmearIn = Smear.Params;\nstruct Grade");
+  put("    static float4 eval(Params p, FramePoint at, float4 c, uint seed) {", "    static float hurry(SmearIn p) { return p.speed; }\n    static float4 eval(Params p, FramePoint at, float4 c, uint seed) {");
+  put("s / float(2 * n + 1)", "s * Grade.hurry(p) / float(2 * n + 1)");
+  EXPECT_EQ(told(text, "speed", {1}), "");
+  text = "#define MORE X(speed)\n" + with("struct Params { float radius; };", "#define X(n) float n;\n    struct Params { float radius; MORE };\n#undef X\n#define X(n) * p.n");
+  put("s / float(2 * n + 1)", "s MORE / float(2 * n + 1)");
+  EXPECT_EQ(told(text, "speed", {1}), "");
+  // A quote alone hides nothing that comes after it.
+  text = smear("float speed;\n#define QUOTE '\"'\n");
+  put("s / float(2 * n + 1)", "s * p.speed / float(2 * n + 1)");
+  EXPECT_EQ(told(text, "speed", {1}), "");
+}
+
+TEST(ShaderStage, AFieldOfParamsThatTwoTypesShareIsReadByEither) {
+  for (const std::string params : {"typealias Params = Smear.Params;", "typealias Params = Shared.Params;"}) {
+    std::string text = kLook + "struct Shared { struct Params { float radius; }; };\nstruct Wide : IFrameEffect {\n    " + params +
+                       "\n    static float4 eval(Params p, FramePoint at, float4 c, uint seed) { return c * p.radius; }\n};\n";
+    Film f = film(text);
+    const std::uint32_t wide = f.s.shader(At::FrameEffect, "Wide", text);
+    f.s.shader_value(wide, "radius", {0.5});
+    f.s.pkg->composition->effects.push_back(wide);
+    ir::Diagnostics d;
+    EXPECT_TRUE(build(f, d)) << said(d);
+    EXPECT_EQ(said(d), "");
+  }
 }
 
 TEST(ShaderStage, WhatTwoBuildsAskAtOnceIsAnsweredOnce) {
