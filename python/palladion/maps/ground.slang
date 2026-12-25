@@ -120,7 +120,34 @@ struct Footprint {
     }
 };
 
-// A picture that covers the Earth from 180 degrees west, or a part of it, `box`: west, south, east, north in radians.
+// How a pixel's footprint is gone through: looks along its longer side, `along`, each as wide as the shorter, `least`.
+struct Looks {
+    float2 along;
+    float least;
+    int n;
+    // `x`, `y`: the footprint's sides in texels.
+    __init(float2 x, float2 y) {
+        const bool wide = dot(x, x) > dot(y, y);
+        along = wide ? x : y;
+        const float most = max(length(along), 1e-6), area = abs(x.x * y.y - x.y * y.x);
+        least = max(area / most, most / 16.0);
+        n = clamp(int(ceil(most / max(least, 1.0))), 1, 16);
+    }
+    float2 at(int i) { return along * ((float(i) + 0.5) / float(n) - 0.5); }
+};
+
+// From the west and the north of `box` (west, south, east, north in radians), as shares of it.
+float2 in_box(float4 box, float2 at) {
+    const float2 size = max(box.zw - box.xy, float2(1e-6));
+    const float east = at.x - box.x;
+    return float2((east - 2.0 * kPi * floor(east / (2.0 * kPi))) / size.x, (box.w - at.y) / size.y);
+}
+float2 step_in_box(float4 box, float2 by) { return by / max(box.zw - box.xy, float2(1e-6)) * float2(1.0, -1.0); }
+
+// Between texels: neither a straight way, whose bends show as a grid, nor so smooth that each texel is a flat patch.
+float2 eased(float2 f) { return 0.5 * f * (1.0 + f * (3.0 - 2.0 * f)); }
+
+// A picture that covers the Earth from 180 degrees west, or a part of it, `box`.
 struct EarthPicture : IPaint {
     struct Params {
         float4 place, scale, leans, shares;  // EarthView's
@@ -129,37 +156,160 @@ struct EarthPicture : IPaint {
         Sampler s;
         float2 texels;
         float4 box;
-        float strength;
     };
     static const uint reads = 0;
 
-    // One look at it, smooth where a texel is larger than a pixel.
     static float4 look(Params p, float2 uv, float level) {
         if (level > 0.0) return p.picture.SampleLevel(p.s, uv, level);
-        const float2 t = uv * p.texels - 0.5, f = frac(t), i = floor(t) + 0.5;
-        const float2 a = f * f * (3.0 - 2.0 * f) * 0.5 + f * 0.5;  // between a straight way and a smooth one
-        return p.picture.SampleLevel(p.s, (i + a) / p.texels, 0.0);
+        const float2 t = uv * p.texels - 0.5;
+        return p.picture.SampleLevel(p.s, (floor(t) + 0.5 + eased(frac(t))) / p.texels, 0.0);
     }
 
     static float4 eval(Params p, PaintPoint at, uint seed) {
         const Footprint f = Footprint(EarthView(p.place, p.scale, p.leans, p.shares, p.lens), at);
-        const float2 size = max(p.box.zw - p.box.xy, float2(1e-6));
-        float2 from = f.at - p.box.xy;
-        from.x -= 2.0 * kPi * floor(from.x / (2.0 * kPi));
-        const float2 to_uv = float2(1.0, -1.0) / size, uv = float2(0.0, 1.0) + from * to_uv;
-        // The mean over the pixel's footprint: looks along its longer side, each as wide as the shorter.
-        const float2 x = f.x * to_uv * p.texels, y = f.y * to_uv * p.texels;
-        const bool wide = dot(x, x) > dot(y, y);
-        const float2 along = wide ? x : y;
-        const float most = max(length(along), 1e-6), area = abs(x.x * y.y - x.y * y.x), least = max(area / most, most / 16.0);
-        const int n = clamp(int(ceil(most / max(least, 1.0))), 1, 16);
-        const float level = log2(max(least, 1e-6));
+        const float2 uv = in_box(p.box, f.at);
+        const Looks l = Looks(step_in_box(p.box, f.x) * p.texels, step_in_box(p.box, f.y) * p.texels);
+        const float level = log2(max(l.least, 1e-6));
         float4 sum = 0.0;
-        for (int i = 0; i < clamp(n, 1, 16); ++i) sum += look(p, uv + along / p.texels * ((float(i) + 0.5) / float(n) - 0.5), level);
-        sum /= float(n);
+        for (int i = 0; i < clamp(l.n, 1, 16); ++i) sum += look(p, uv + l.at(i) / p.texels, level);
+        sum /= float(l.n);
+        const float alpha = all(uv >= 0.0) && all(uv <= 1.0) ? sum.a : 0.0;
+        return float4(sum.rgb * alpha, alpha);
+    }
+};
+
+// The light and the shade of mountains over whatever colours lie below. The picture's red, green and blue are its western, middle
+// and eastern third, each with `pad` texels of its neighbours at both sides, so that grey takes a third of the room.
+struct EarthRelief : IPaint {
+    struct Params {
+        float4 place, scale, leans, shares;
+        float2 lens;
+        Tex2D picture;
+        Sampler s;
+        float2 texels;    // of the whole, not of the thirds
+        float4 box;
+        float pad;
+        float level;      // the grey of flat land and the sea, where nothing is added
+        [Color] float3 shade, light;
+        float2 strength;  // of the two
+    };
+    static const uint reads = 0;
+
+    static float look(Params p, float2 t, float level) {  // `t` in texels of the whole
+        const int third = clamp(int(floor(3.0 * t.x / p.texels.x)), 0, 2);
+        const float wide = p.texels.x / 3.0;
+        float2 q = float2(t.x - float(third) * wide + p.pad, t.y) - 0.5;
+        if (level <= 0.0) q = floor(q) + eased(frac(q));
+        const float3 v = p.picture.SampleLevel(p.s, (q + 0.5) / float2(wide + 2.0 * p.pad, p.texels.y), clamp(level, 0.0, 4.0)).rgb;
+        return third == 0 ? v.r : third == 1 ? v.g : v.b;
+    }
+
+    static float4 eval(Params p, PaintPoint at, uint seed) {
+        const Footprint f = Footprint(EarthView(p.place, p.scale, p.leans, p.shares, p.lens), at);
+        const float2 uv = in_box(p.box, f.at);
+        const Looks l = Looks(step_in_box(p.box, f.x) * p.texels, step_in_box(p.box, f.y) * p.texels);
+        const float level = log2(max(l.least, 1e-6));
+        const bool round_ = p.box.z - p.box.x > 6.283;
+        float sum = 0.0;
+        for (int i = 0; i < clamp(l.n, 1, 16); ++i) {
+            float2 t = uv * p.texels + l.at(i);
+            if (round_) t.x -= p.texels.x * floor(t.x / p.texels.x);
+            sum += look(p, t, level);
+        }
+        const float raw = sum / float(l.n) - p.level, v = sign(raw) * max(abs(raw) - 0.01, 0.0);  // what is all but flat is flat
         const bool there = all(uv >= 0.0) && all(uv <= 1.0);
-        const float alpha = there ? sum.a : 0.0;
-        // `strength` below 1 brings it nearer to white, for one that multiplies what lies below.
-        return float4(lerp(float3(1.0), sum.rgb, p.strength) * alpha, alpha);
+        const float a = there ? saturate(v < 0.0 ? -v / p.level * p.strength.x : v / (1.0 - p.level) * p.strength.y) : 0.0;
+        return float4((v < 0.0 ? p.shade : p.light) * a, a);
+    }
+};
+
+// Numbers on a grid of meridians and parallels in the colours of a palette, smooth, in steps, or with lines of equal value.
+struct EarthNumbers : IPaint {
+    struct Params {
+        float4 place, scale, leans, shares;
+        float2 lens;
+        Field2<float2> numbers;  // the number, and 1 where there is one, by longitude and latitude in degrees
+        [Color] Tex2D palette;
+        Sampler s;
+        float2 span;             // what its first and its last colour stand for
+        float steps;             // so many colours, or smooth: 0
+        float lines;             // from one line to the next, or none: 0
+        [Color] float4 ink;
+        float width;             // of the lines, in the scene's units
+        float holes;             // 1 if there are places without a number
+    };
+    static const uint reads = 0;
+
+    // The numbers at a place and how they change over one cell, by the cubics through the samples round it.
+    static void cubic(Params p, float2 q, inout float2 v, inout float2 dx, inout float2 dy) {
+        const float2 low = floor(q), t = q - low;
+        const float2 t2 = t * t, t3 = t2 * t;
+        const float2 w[4] = { -0.5 * t3 + t2 - 0.5 * t, 1.5 * t3 - 2.5 * t2 + 1.0, -1.5 * t3 + 2.0 * t2 + 0.5 * t, 0.5 * t3 - 0.5 * t2 };
+        const float2 d[4] = { -1.5 * t2 + 2.0 * t - 0.5, 4.5 * t2 - 5.0 * t, -4.5 * t2 + 4.0 * t + 0.5, 1.5 * t2 - t };
+        v = dx = dy = 0.0;
+        for (int j = 0; j < 4; ++j)
+            for (int i = 0; i < 4; ++i) {
+                const float2 s = p.numbers.sample(int2(low) + int2(i - 1, j - 1));
+                v += s * (w[i].x * w[j].y);
+                dx += s * (d[i].x * w[j].y);
+                dy += s * (w[i].x * d[j].y);
+            }
+    }
+
+    static float4 eval(Params p, PaintPoint at, uint seed) {
+        const Footprint f = Footprint(EarthView(p.place, p.scale, p.leans, p.shares, p.lens), at);
+        const float deg = 180.0 / kPi;
+        const float2 cell = p.numbers.step, x = f.x * deg / cell, y = f.y * deg / cell;
+        float2 from = f.at * deg - p.numbers.first;
+        from.x -= 360.0 * floor(from.x / 360.0 + 0.5 * abs(cell.x) / 360.0);
+        const float2 q = from / cell;
+        float2 v, dx, dy;  // how it changes to the next pixel
+        const float far = max(dot(x, x), dot(y, y));
+        if (far < 1.0) {
+            float2 a, b;
+            cubic(p, q, v, a, b);
+            dx = a * x.x + b * x.y;
+            dy = a * y.x + b * y.y;
+        } else {
+            const int n = clamp(int(ceil(sqrt(far))), 2, 4);
+            v = dx = dy = 0.0;
+            for (int j = 0; j < clamp(n, 1, 4); ++j)
+                for (int i = 0; i < clamp(n, 1, 4); ++i) {
+                    const float2 o = (float2(i, j) + 0.5) / float(n) - 0.5;
+                    const float2 s = p.numbers.at((q + x * o.x + y * o.y) * cell + p.numbers.first);
+                    v += s;
+                    dx += s * o.x;
+                    dy += s * o.y;
+                }
+            const float m = float(n * n);
+            v /= m;
+            dx *= 12.0 / m;
+            dy *= 12.0 / m;
+        }
+        float there = 1.0;
+        const int2 count = p.numbers.count;
+        const bool round_ = float(count.x) * abs(cell.x) > 359.9;
+        if (p.holes > 0.0) {
+            there = saturate((v.y - 0.5) / max(length(float2(dx.y, dy.y)), 1e-4) + 0.5);
+            const float w = max(v.y, 0.05);
+            dx.x = (dx.x - v.x / w * dx.y) / w;
+            dy.x = (dy.x - v.x / w * dy.y) / w;
+            v.x /= w;
+        }
+        // It goes half a cell beyond its outer samples.
+        if (q.y < -0.51 || q.y > float(count.y) - 0.49 || (!round_ && (q.x < -0.51 || q.x > float(count.x) - 0.49))) there = 0.0;
+        const float change = max(length(float2(dx.x, dy.x)), 1e-9), wide = p.span.y - p.span.x;
+        float t = (v.x - p.span.x) / wide;
+        if (p.steps > 0.0) {  // the edge between two steps as wide as a pixel
+            const float s = t * p.steps, e = round(s), by = max(change / abs(wide) * p.steps, 1e-6);
+            t = (clamp(e - 0.5 + saturate((s - e) / by + 0.5), 0.5, p.steps - 0.5) - 0.5) / max(p.steps - 1.0, 1.0);
+        }
+        float3 c = p.palette.SampleLevel(p.s, float2((saturate(t) * 1023.0 + 0.5) / 1024.0, 0.5), 0.0).rgb;
+        if (p.lines > 0.0) {
+            const float off = abs(v.x - p.lines * round(v.x / p.lines)) / change, pixel = length(at.positionX), half_ = 0.5 * p.width / max(pixel, 1e-9);
+            // Where they lie closer than they are wide they fade into the mean.
+            c = lerp(c, p.ink.rgb, p.ink.a * saturate(half_ + 0.5 - off) * saturate(p.lines / change / 3.0 - 0.5));
+        }
+        return float4(c * there, there);
     }
 };

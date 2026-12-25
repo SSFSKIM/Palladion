@@ -267,6 +267,11 @@ def finest(views: list[dict], frame: tuple) -> np.ndarray:
     return np.minimum(np.minimum(np.roll(wide, 1, axis=1), np.roll(wide, -1, axis=1)), wide)
 
 
+def finest_seen(views: list[dict]) -> float:
+    """How much of the Earth, in radians, is as wide as a pixel of a frame 2160 high, in the nearest of these views."""
+    return 8 / 2160 / max(float(v["size"]) for v in views)
+
+
 def at_places(cells: np.ndarray, at: np.ndarray) -> np.ndarray:
     row = np.clip((np.degrees(at[:, 1]) + 90) / CELL, 0, _BANDS - 1).astype(int)
     return cells[row, np.floor((np.degrees(at[:, 0]) + 180) / CELL).astype(int) % (2 * _BANDS)]

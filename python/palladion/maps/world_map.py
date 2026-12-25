@@ -27,7 +27,7 @@ from . import atlas as at
 from . import looking, marks, outline
 from . import projection as pr
 from .atlas import Lines
-from .ground import GroundPicture
+from .ground import GroundField, GroundPicture, _Relief, ground_of
 from .coloring import Data
 from .looking import Aim, share
 from .marks import MapLabel, MapPoint, Way
@@ -153,11 +153,19 @@ class Country(MapPath):
         self.code, self.about = code, about
         self.node.label = about["name"]
 
-    def set_fill(self, color=None, opacity=None, **kw):
+    def set_fill(self, color=None, opacity=None, *a, **kw):
         """As any shape's. On a map with a `ground`, a land shows none of its own until it is given one, and the ground through it."""
-        if opacity is None and color is not None and self._on._ground is not None:
+        if opacity is None and color is not None and self._on._grounds:
             opacity = .6
-        return super().set_fill(color, opacity, **kw)
+        return super().set_fill(color, opacity, *a, **kw)
+
+    def set_stroke(self, color=None, width=None, opacity=None, *a, **kw):
+        """As any shape's: a land has no line of its own until it is given one, which is then there to see."""
+        if opacity is None and (width or color is not None) and self.get_stroke_opacity() == 0:
+            opacity = 1
+            if width is None and self.get_stroke_width() == 0:
+                width = 2
+        return super().set_stroke(color, width, opacity, *a, **kw)
 
     def _base_box(self, which: str):
         """Of its main land and what lies about it, not of islands far away."""
@@ -237,7 +245,7 @@ class WorldMap(Layer):
     def __init__(self, projection: str = "equal earth", *, look_at=None, zoom: float | None = None, tilt: float = 0, roll: float = 0,
                  turn=0, middle=None, radius: float | None = None, within=None, region=None, borders_by: str = "", color_by=None,
                  palette=DEFAULT_PALETTE, color_range=None, land=None, water=None, line=None, lakes: bool = True, graticule: bool = False,
-                 rivers: bool = False, ground=None, language: str = "en", key: str | None = None, **layer):
+                 rivers: bool = False, relief=False, ground=None, language: str = "en", key: str | None = None, **layer):
         by = borders_by
         if by and by not in at.text()["views"]:
             code = at.country(by)
@@ -274,12 +282,8 @@ class WorldMap(Layer):
         self.sea = MapPath("the sea", fill_color=c["water"], fill_opacity=0 if region is not None else 1, **quiet)
         self._rest = MapPath("the land", self, self._others, fill_color=c["land"], fill_opacity=1, **quiet)
         self.countries = VGroup()
-        self._ground = None
-        if ground is not None:
-            said = ground if isinstance(ground, GroundPicture) else GroundPicture(ground)
-            self._ground = MapPath("the ground", fill_color=said.paint(self), fill_opacity=1, **quiet)
-            self._rest.set_fill(opacity=0)
-            lakes = False  # the picture has its own
+        self._grounds: list[MapPath] = []
+        self._mountains = None
         self.lakes = MapPath("the lakes", self, lambda: at.water("lake", by, only), fill_color=c["water"], fill_opacity=1, **quiet)
         self.borders = MapPath("the borders", self, lines("borders"), stroke_color=c["line"], stroke_width=1.0, fill_opacity=0)
         self.disputed = MapPath("the disputed borders", self, lines("disputed"), stroke_color=c["line"], stroke_width=1.2, fill_opacity=0)
@@ -287,7 +291,7 @@ class WorldMap(Layer):
         self._filling = True  # its parts are in its own coordinates, wherever it is
         self._keep_in_room()
         # What lies beyond the horizon goes out over the edge of the disc, and is cut there.
-        self._earth = Layer(self.sea, self._rest, *([self._ground] if self._ground is not None else []), self.countries, *([self.lakes] if lakes else []), self.borders, self.disputed,
+        self._earth = Layer(self.sea, self._rest, self.countries, *([self.lakes] if lakes and ground is None else []), self.borders, self.disputed,
                             *([self._shade, self._rim] if region is None else []))
         self._edge = MapPath("the edge of the Earth", fill_color="#ffffff", fill_opacity=1, **quiet)
         self._earth.set_clip(self._edge)
@@ -298,6 +302,11 @@ class WorldMap(Layer):
             self.graticule  # noqa: B018
         if rivers:
             self.rivers  # noqa: B018
+        if ground is not None:
+            self.lay(ground)
+        if relief is not False and relief is not None:
+            self._mountains = _Relief(None if relief is True else relief)
+            self.relief  # noqa: B018
         if color_by is not None:
             self.set(color_by=color_by, palette=palette, color_range=color_range)
         else:
@@ -349,8 +358,8 @@ class WorldMap(Layer):
         raise ValueError(f"no land named {name!r} is known" + (f"; did you mean {' or '.join(map(repr, like))}?" if like else ""))
 
     def _others(self) -> Lines:
-        """The outlines of every land that nobody has asked for."""
-        rest = [c for c in self._drawn() if c not in self._of]
+        """The outlines of every land that nobody has asked for; under a ground, which may have holes, of all."""
+        rest = [c for c in self._drawn() if c not in self._of or self._grounds]
         if self.region is None:
             rest += [c for c in self.atlas._mine if c not in self.atlas.codes]
         return _joined([self.atlas.rings(c) for c in rest])
@@ -363,7 +372,7 @@ class WorldMap(Layer):
         if here is None:
             if self.region is not None and code not in self.region:
                 raise ValueError(f"{at.text()['countries'][code]['name']!r} is not in this map's region")
-            here = self._of[code] = Country(self, code, fill_color=self._colors["land"], fill_opacity=0 if self._ground is not None else 1, stroke_width=0, stroke_opacity=0)
+            here = self._of[code] = Country(self, code, fill_color=self._colors["land"], fill_opacity=0 if self._grounds else 1, stroke_width=0, stroke_opacity=0)
             with settling():
                 self.countries.add(here)
         return here
@@ -379,9 +388,21 @@ class WorldMap(Layer):
         here = self.__dict__.get(name)
         if here is None:
             here = self.__dict__[name] = make()
-            with settling():
-                self._earth.insert(self._earth._submobjects.index(before), here)
+            self._put_in(here, before)
         return here
+
+    def _put_in(self, part: MapPath, before) -> None:
+        """Makes `part` one of the map's, under `before`: from the first frame, or, after a play, from this line on."""
+        script = at_line.script()
+        late = script is not None and script.holds(self) is not None
+        with settling():
+            self._earth.insert(self._earth._submobjects.index(before), part)
+            if late:
+                part.node.visible, part.node.waits, part._visible = 0.0, True, False
+        if late:
+            comes = part.animate(run_time=0)
+            comes.visible = True
+            script._scene()._at_line(comes)
 
     @property
     def coast(self) -> MapPath:
@@ -394,6 +415,35 @@ class WorldMap(Layer):
         """The large rivers, once asked for."""
         return self._part("_rivers", lambda: MapPath("the rivers", self, lambda: at.water("river", self.atlas.by, self.region and frozenset(self.region)), stroke_color=self._colors["water"],
                                                      stroke_width=1.2, fill_opacity=0), self.borders)
+
+    def lay(self, ground) -> MapPath:
+        """Lays a picture of the Earth (its file, an array, `P.GroundPicture`) or numbers in colours (`P.GroundField`) under the borders and
+        names and over the land, and gives it as a part of the map, which comes and goes as any: `heat = world.lay(field)`,
+        `scene.play(FadeIn(heat))`. A country that has a colour of its own stays over it."""
+        said = ground_of(ground)
+        part = MapPath("the ground", fill_color=said.paint(self), fill_opacity=1, stroke_width=0, stroke_opacity=0)
+        with settling():
+            if not self._grounds:
+                for land in self._of.values():  # the same land is under the ground
+                    if land.get_fill_color() == color(self._colors["land"]):
+                        land.set_fill(opacity=0)
+        self._grounds.append(part)
+        self._put_in(part, self.countries)
+        return part
+
+    @property
+    def ground(self) -> MapPath | None:
+        """What was laid under its borders last."""
+        return self._grounds[-1] if self._grounds else None
+
+    @property
+    def relief(self) -> MapPath:
+        """The light and the shade of mountains, once asked for, over the colours of the land: `world.relief`, or `relief=True`. A picture of
+        your own in grey, finer for a part of the Earth, is `relief=P.GroundPicture("alps.png", box=(5, 43, 17, 49))`."""
+        if self._mountains is None:
+            self._mountains = _Relief()
+        return self._part("_relief", lambda: MapPath("the relief", fill_color=self._mountains.paint(self), fill_opacity=1, stroke_width=0, stroke_opacity=0),
+                          self.lakes if self.lakes in self._earth._submobjects else self.borders)
 
     @property
     def graticule(self) -> MapPath:
@@ -667,8 +717,11 @@ class WorldMap(Layer):
             if isinstance(part, MapPath) and part._lines is not None:
                 make.lines(part, part._lines())
         make.sea(self.sea), make.sea(self._edge)
-        if self._ground is not None:
-            make.sea(self._ground)
+        for part in self._grounds:
+            make.sea(part)
+        if (relief := self.__dict__.get("_relief")) is not None:
+            make.sea(relief)
+            self._mountains.ready(looking.finest_seen(self._shared.views))
         if self._clip is not None:
             v = {n: self.state[n].value for n in ("x", "y", "wide", "high")}
             whole = self.state["whole"].value  # the air round a whole globe goes on into what lies about the room
@@ -814,4 +867,4 @@ def settle(core) -> None:
             t.step("value", lambda s, values=values: values, during=core.timeline, hold=True)
 
 
-__all__ = ["Country", "Globe", "Place", "WorldMap"]
+__all__ = ["Country", "Globe", "GroundField", "GroundPicture", "Place", "WorldMap"]
