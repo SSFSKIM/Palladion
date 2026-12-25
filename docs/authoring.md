@@ -658,7 +658,7 @@ P.run(scene)
   scene.play(pores.animate.shift(P.UP), cell.camera.animate.orbit(40 * P.DEGREES))
   ```
 
-  Its things are played as any are. `cell.add(x)` puts one there from the first frame on. `P.View(cell, camera=other)` sees it from elsewhere, and of a flat one `P.View(window)` shows the part that a window lies on which stands there too.
+  Its things are played as any are, and `cell.add(x)` puts another there. `P.View(cell, camera=other)` sees it from elsewhere, and of a flat one `P.View(window)` shows the part that a window lies on which stands there too.
 - A view holds neither itself nor the scene's bloom, grain and effects, nor what `fix_in_frame()` holds.
 
 ### A generated shot

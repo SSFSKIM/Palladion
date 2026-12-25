@@ -35,7 +35,7 @@ class Stage(Owner):
         scene.play(pores.animate.shift(P.UP), cell.camera.animate.orbit(40 * P.DEGREES))
 
     What stands on it is an ordinary object: played, moved, lit and read as any is, on the scene's timeline. `cell.add(x)` puts a
-    thing there from the first frame on; to have it come, play its entrance. `sky=` and `background=` are as a scene's, and this
+    thing there, after a play from that line on, and `scene.play(P.FadeIn(x))` brings one in. `sky=` and `background=` are as a scene's, and this
     stage's alone; without a background it has the scene's.
 
     What is flat on it is drawn over it as a scene's words are, in the frame that a scene has. A window that stands on it,
@@ -65,6 +65,15 @@ class Stage(Owner):
                 raise ValueError(f"{self!r}: a stage stands beside the scene, on no other: show {m!r} there by a view of it, "
                                  "`cell.add(P.View(other))`")
         return super().add(*mobjects)
+
+    def _line_item(self, name: str, args=(), kwargs=None):
+        """After a play: what is put on it stands there from that line on."""
+        if name != "add":
+            return None
+        from palladion.animation import Add
+
+        self.add(*args)
+        return Add(*args, run_time=0)
 
     @property
     def camera(self):
