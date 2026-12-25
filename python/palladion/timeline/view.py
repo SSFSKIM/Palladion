@@ -308,7 +308,8 @@ def emit(scene, compiler=None) -> None:
     _camera_only(scene, g, compiler)
     _no_reads_of(scene, root, g)
     changed = moved(g)
-    if frames and (found := in_world(root)) is not None:
+    layers = any(n.world for n in _subtree(root))
+    if frames and (found := in_world(root, cameras=not layers)) is not None:
         raise DiagnosticError(
             "VIEW_UNSUPPORTED", f"P.View(window) enlarges a part of a drawn picture, and the scene holds {found[1]}, "
             f"{_name(found[0])}: look at it through a camera of its own, P.View(P.Camera(look_at=..., distance=...))", *frames[0].site[:2])
@@ -329,7 +330,7 @@ def emit(scene, compiler=None) -> None:
                          "the view group hangs directly from it")
     # What sees layers in the world is a camera beside the picture, not in it.
     stages = [*stage.spaces(root), *others]
-    cameras = [c for c in root.children if isinstance(c, Camera)] if any(n.world for n in _subtree(root)) else []
+    cameras = [c for c in root.children if isinstance(c, Camera)] if layers else []
     _screen_only(root, changed, cameras=not cameras)
     cameras += [c for c in root.children if c is scene.core.finish]  # nor is what is done to the whole of it
     g.stroke_scale = stroke_scale_of(g)

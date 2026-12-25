@@ -414,6 +414,7 @@ TEST_F(FilmTest, AShotThatShowsAViewIsMixedAsAnyIs) {
   p.pkg->composition->view_group = camera;
   p.path(camera, eval::test::unit_square());
   const auto inset = p.path(0, eval::test::unit_square());
+  p.base(inset, schema::PropertyId::FillOpacity, constant({1}));
   p.paint_with(inset, true, p.video_paint(p.view(schema::ViewT{})), schema::PaintUnit::Box);
   auto package = eval::test::build(p);
   ASSERT_TRUE(package);

@@ -118,3 +118,24 @@ def test_what_a_stage_is_refused_for():
     s.wait(1)
     with pytest.raises(DiagnosticError, match="is not on it"):
         s.to_wire()
+
+
+def test_what_takes_the_place_of_a_thing_on_a_stage_stands_on_it(pld_ir):
+    s = P.Scene(fps=60)
+    c, square, loose = P.Circle(), P.Square(), P.Circle(.3).shift(3 * P.LEFT)
+    flat = P.Stage(square, c)
+    s.add(loose, P.View(flat, width=5).to_corner(P.UR))
+    s.play(P.ReplacementTransform(c, P.Triangle().shift(2 * P.RIGHT)), P.Indicate(square), P.Transform(loose, P.Square(.3)))
+    s.play(P.Circumscribe(square), P.FadeOut(loose))
+    comp = composition(s)
+    (room, _), = spaces(comp).items()
+    paths = of_kind(comp, fb.NodeKind.Path2D)
+    beside = [i for i in paths if not under(comp, i, room)]
+    alone = P.Scene(fps=60)
+    alone.add(loose := P.Circle(.3), P.View(P.Stage(P.Square()), width=5))
+    alone.play(P.Transform(loose, P.Square(.3)))
+    alone.play(P.FadeOut(loose))
+    other = composition(alone)
+    assert len(beside) == len([i for i in of_kind(other, fb.NodeKind.Path2D) if not under(other, i, *spaces(other))])
+    assert len(paths) - len(beside) >= 4  # the circle, what it becomes, the square and what is drawn round it
+    Evaluated(pld_ir.exe, s, pld_ir.tmp)

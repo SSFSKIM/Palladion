@@ -111,6 +111,8 @@ def of(m) -> Stage | None:
         return None
     if isinstance(m, Stage):
         return m
+    if isinstance(m, Node):
+        return getattr(m, _OWNER, None)
     for n in family_nodes([m], "P.Stage"):
         while n is not None:
             if isinstance(owner := getattr(n, _OWNER, None), Stage):

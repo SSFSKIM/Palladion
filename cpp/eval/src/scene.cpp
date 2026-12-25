@@ -988,6 +988,8 @@ bool Preparer::node(std::uint32_t i) {
       if (clip) made->from = e_.grid.frame_start(clip->first), made->until = e_.grid.frame_start(clip->first + std::max<std::int64_t>(clip->cadence.slot, 1));
       p.base.set(std::size_t(S::PropertyId::SampleTime)).time = true;
       e_.active[std::size_t(S::PropertyId::SampleTime)] = true;  // stated nowhere, and it moves
+    } else if (made->view) {
+      p.base.set(std::size_t(S::PropertyId::SampleTime)).time = true;  // its picture goes by the frame's shutter too (cpp/scene, Varies)
     }
     p.footage = std::move(made);
   }

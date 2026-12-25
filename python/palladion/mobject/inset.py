@@ -313,6 +313,12 @@ def place(scene, compiler) -> tuple[list[Group], list[Group]]:
     frames, beside = [], []
     own = scene.__dict__.get("_camera_handle")
     _stage.hide(root)
+    for node in _stage.spaces(root):  # what takes the place of a thing on a stage stands on it too, and what is made about one
+        for n in _nodes(compiler, (_stage.of(node),), root, root):
+            if n.parent is root and n is not node:
+                root.children.remove(n)
+                n.parent = node
+                node.children.append(n)
     for n in views(root):
         s, shown = n.seeing, n.shown_by
         v = n.view = Seen()

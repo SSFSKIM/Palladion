@@ -129,6 +129,9 @@ struct Node {
   /// graphs then likely read it too.
   bool place_read = false;
   ir::Hash hash;
+  /// Of a grafted node its hash in the graph that it was grafted from, which is another where that is of another size; else
+  /// zeros. With `context` it finds what was kept for it by that hash.
+  ir::Hash was;
 };
 
 struct GraphError {
@@ -209,6 +212,7 @@ class GraphBuilder {
     std::uint32_t context = 0;
     std::array<std::uint32_t, 2> extent{};
     std::uint32_t graft = 0;  // which graph it came with, counted from 1
+    ir::Hash was;             // and its hash there
   };
   const RegistrySnapshot* registry_;
   std::vector<Added> added_;
