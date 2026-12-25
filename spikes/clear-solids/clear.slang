@@ -107,11 +107,15 @@ float3 lampThrough(Lamp l, Surface at, float2 u, uint instant) {
     return straightThrough(leaving(at, at.g), gl > 0.0 ? t.way : normalize(t.way - at.g * (gl - 1e-4)), t.reach * 0.9999, instant);
 }
 
+#ifndef CAUST  // 0: without the light that lamps send through clear things onto what is matte (thrown.slang lays it there)
+#define CAUST 1
+#endif
 // ---- the exact light that a surface sends to its viewer, by one path (as light.slang's pathFrom, with bodies in one another) ----------------------------------------
 Parts pathOf(Surface at, Inside in, uint slot, uint instant, uint moment, uint most, inout Rng rng) {
     Parts o = {};
     const Sky sky = S->skies[instant];
     float3 firstMatte = 1.0, firstMirrored = 1.0, through = 1.0;
+    bool caused = false;
     [loop] for (uint b = 0;; ++b) {
         float3 way, from;
         float density = 0.0;                    // over 0: a lamp that the ray meets was asked for by a ray of its own too
@@ -132,7 +136,7 @@ Parts pathOf(Surface at, Inside in, uint slot, uint instant, uint moment, uint m
             if (b == 0u) o.lampMatte += light * how.matte, o.lampMirrored += light * how.mirrored;
             else { const float3 c = through * light * how.all(); o.roundMatte += firstMatte * c, o.roundMirrored += firstMirrored * c; }
             const float which = rng.one();
-            way = directionFrom(at, which, rng.two());
+            way = directionFrom(at, which, rng.two()), caused = which >= at.s.gloss;
             const Answer a = answerOf(at, way);
             if (!(a.density > 0.0)) break;
             if (b == 0u) firstMatte = a.matte / a.density, firstMirrored = a.mirrored / a.density;
@@ -147,7 +151,7 @@ Parts pathOf(Surface at, Inside in, uint slot, uint instant, uint moment, uint m
         const Hit h = closest(S, slot, instant, moment, from, way, 0.0, 1e30, false, rng);
         [loop] for (uint k = 0; k < min(S->nlamps, kLamps); ++k) {
             Towards t;
-            if (!meetsLamp(S->lamps[instant * S->nlamps + k], from, way, t) || t.reach > h.t) continue;
+            if (!meetsLamp(S->lamps[instant * S->nlamps + k], from, way, t) || t.reach > h.t || (CAUST == 0 && caused && !asked)) continue;
             const float3 c = t.light * (asked ? density / (density + chanceOf(k, at, instant) * t.density) : 1.0);
             if (b == 0u) o.lampMatte += firstMatte * c, o.lampMirrored += firstMirrored * c;
             else o.roundMatte += firstMatte * through * c, o.roundMirrored += firstMirrored * through * c;

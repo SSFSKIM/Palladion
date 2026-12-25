@@ -194,6 +194,22 @@ def optics(s):
     s.lamp((-30, 10, 38), (0, 0, 0), 24, 30, (5.4, 5.8, 6.4)), s.lamp((26, -14, 34), (0, 0, 0), 4, 4, (110, 84, 56))
     def camera(t): a = -.1+.01*t; return (25*np.sin(a), -25*np.cos(a), 19), (.2, -.6, .8), .52, .45, None, 1
     return camera, ((.13, .15, .19), (.13, .14, .16), (.04, .04, .04), (.1, .1, .1))
+def frost(s):
+    """Frosted glass: an upright screen with pegs close behind it and far, a rough stopper, pebbles of sea glass, an etched thin pane over print, and a ball that is only a little dull."""
+    ink, dot = letters(TEXT, .62); ny, nx = ink.shape; W, H = 25., 23.; k = .06; x, y = np.meshgrid(np.arange(-W/2, W/2+k/2, k), np.arange(-H/2, H/2+k/2, k), indexing="ij"); u, v = (x+W/2-1.4)/dot, (H/2-1.3-y)/dot
+    q = np.where((u >= 0) & (u < nx-1) & (v >= 0) & (v < ny-1), ink[np.clip(v.astype(int), 0, ny-1), np.clip(u.astype(int), 0, nx-1)], 1.); c = q[..., None]*np.array([.83, .8, .72])+(1-q[..., None])*np.array([.03, .03, .05])
+    s.body("page", sheet(x, y, 0*x+.02), c.reshape(-1, 3), rough=.8); s.body("desk", box((-50, -40, -3), (50, 40, -.02)), base=(.1, .14, .13), rough=.5); s.body("wall", box((-60, 40, -5), (60, 41, 50)), base=(.45, .42, .38))
+    for j, (px, py) in enumerate([(-6.6, 3.0), (-5.1, 3.5), (-3.4, 4.6), (-1.6, 6.4), (.4, 9.0), (6.4, 5.0), (8.4, 8.0)]): s.body(f"peg{j}", lathe([line((0, 0), (.45, 0), 4), line((.45, 0), (.45, 4.4), 12), arc((.0, 4.4), .45, 0, pi/2, 12)], 48), pose=lambda t, px=px, py=py: np.concatenate([np.eye(3), [[px], [py], [0]]], 1), base=[(.7, .08, .05), (.8, .5, .06), (.1, .4, .12), (.08, .3, .55), (.35, .1, .4), (.75, .72, .66), (.6, .2, .06)][j], rough=.4)
+    s.body("screen", box((-4.4, -.14, 0), (4.4, .14, 5.6)), pose=lambda t: np.concatenate([turn((0, 0, 1), .04+.004*t), [[-3.2], [1.9], [.03]]], 1), clear=1, ior=1.5, rough=.38, absorbs=(.05, .02, .03))
+    prof = [line((0, 0), (1.25, 0), 8), line((1.25, 0), (1.05, 1.6), 12), line((1.05, 1.6), (.5, 2.0), 8), line((.5, 2.0), (.5, 2.5), 6), arc((0, 3.2), .86, -.95, pi/2, 40)]
+    s.body("stopper", lathe(prof, 160), pose=lambda t: np.concatenate([turn((0, 0, 1), .02*t), [[4.4], [-1.4], [.03]]], 1), clear=1, ior=1.5, rough=.3, absorbs=(.45, .06, .28))
+    r = np.random.default_rng(9)
+    for j, (px, py, R, a) in enumerate([(-5.2, -4.6, 1.0, (.9, .12, .2)), (-3.0, -5.4, .8, (.1, .3, 1.2)), (-1.4, -4.2, .7, (.05, .05, .06)), (-4.0, -7.2, .75, (1.0, .5, .08))]): s.body(f"sea{j}", moved(ball(R, k=72, squash=(1.2, .9, .5), bumps=rounds(40+j, 1.6, power=.12)), turn((0, 0, 1), 1.3*j), (px, py, .5*R+.02)), clear=1, ior=1.5, rough=.5, absorbs=a)
+    s.body("etched", box((-2.2, -.04, 0), (2.2, .04, 3.4)), pose=lambda t: np.concatenate([turn((0, 0, 1), -.4)@turn((1, 0, 0), -.95), [[8.0], [-6.6], [.35]]], 1), clear=1, ior=1.5, rough=.25)
+    s.body("ball", ball(1.3, k=128), pose=lambda t: np.concatenate([np.eye(3), [[1.4], [-6.8], [1.33]]], 1), clear=1, ior=1.5, rough=.14)
+    s.lamp((-30, 10, 38), (0, 0, 0), 24, 30, (5.4, 5.8, 6.4)), s.lamp((26, -14, 34), (0, 0, 0), 4, 4, (110, 84, 56))
+    def camera(t): a = -.06+.01*t; return (24*np.sin(a), -24*np.cos(a), 12.5), (.4, -.4, 1.3), .5, .35, None, 1
+    return camera, ((.13, .15, .19), (.13, .14, .16), (.04, .04, .04), (.1, .1, .1))
 def specimen(s):
     """A model of an eye, its front chamber filled, and an insect in amber."""
     g = np.linspace(-16, 16, 641); x, y = np.meshgrid(g, g, indexing="ij"); n = .5+.25*np.sin(2.1*x+1.7*np.sin(1.3*y))+.25*np.sin(3.7*y+1.1*np.sin(2.9*x)); s.body("slate", sheet(x, y, .02*n-.03), (np.array([.13, .14, .16])*(.6+.8*n)[..., None]).reshape(-1, 3), rough=.55); s.body("wall", box((-40, 18, -4), (40, 19, 40)), base=(.3, .22, .16))
@@ -241,6 +257,6 @@ def pond(s):
     s.sun((-.55, .35, .95), .53, (3.4, 3.2, 2.8))
     def camera(t): return (-.25+.012*t, -1.75, 1.18), (.08, -.02, -.1), .62, .012, None, 1.0
     return camera, ((.28, .42, .75), (.62, .68, .74), (.12, .1, .07), (.6, .68, .76))
-SCENES = dict(tumbler=tumbler, whisky=whisky, gems=gems, optics=optics, specimen=specimen, pond=pond)
+SCENES = dict(tumbler=tumbler, whisky=whisky, gems=gems, optics=optics, specimen=specimen, pond=pond, frost=frost)
 if __name__ == "__main__":
     name, out = sys.argv[1:3]; s = Stage(int(sys.argv[3]) if len(sys.argv) > 3 else 1 if name == "pond" else 8); camera, sky = SCENES[name](s); s.write(out, camera, sky)

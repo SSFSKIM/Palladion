@@ -127,7 +127,8 @@ struct Clear {
   }
   VkPipeline kernel(const std::string& entry, const std::string& defines = "") { return t.kernel(entry, defines, "clear"); }
 
-  // A kernel over the picture in bands and parts of `total`, none longer than about 0.12 s. Returns ms.
+  // A kernel over the picture in bands and parts of `total`, none longer than about 0.05 s: the card is shared, and a dispatch that holds it too long loses it for everybody. Returns ms.
+  double longest = 0;  // of all its dispatches, ms, while others share the card
   double pieces(VkPipeline k, Push p, U total, const std::function<void()>& after = {}) {
     double ms = 0;
     U each = 1, rows = std::max(1u, t.down() / 8);
@@ -143,8 +144,9 @@ struct Clear {
       }
       done += n;
       if (after) after();
-      if (most < 45) { if (rows < t.down()) rows = std::min(t.down(), rows * 2); else each *= 2; }
-      else if (most > 130) { if (each > 1) each /= 2; else rows = std::max(1u, rows / 2); }
+      longest = std::max(longest, most);
+      if (most < 12) { if (rows < t.down()) rows = std::min(t.down(), rows * 2); else each *= 2; }
+      else if (most > 35) { if (each > 1) each /= 2; else rows = std::max(1u, rows / 2); }
     }
     return ms;
   }
@@ -176,7 +178,7 @@ struct Clear {
       q.p[0] = sum.a, q.p[1] = shown.a, q.p[3] = share.a;
       g.once([&](VkCommandBuffer c) { t.run(c, kernel("csDevelop"), q, t.across(), t.down()); });
       put(name + ".f32", shown, t.pixels() * 12);
-      if (!blur) keep(name + ".sums", sum, bytes);
+      keep(name + ".sums", sum, bytes);
       put(name + ".share", share, t.pixels() * 4);
       std::printf("{\"exact\":\"%s\",\"frame\":%u,\"paths\":%u,\"s\":%.1f}\n", a[0].c_str(), f, more, ms / 1000), std::fflush(stdout);
     }
@@ -276,39 +278,40 @@ struct Clear {
 
   // The form's passes as the engine would run them (lean.slang).
   struct LeanRun {
-    struct Rec { Address lobes, vis, view, list, counts, light, missed, fills, saw; U faces; float least; U most; float stop, contrast; U places; float least_there, shared; Address settled, recs, mains; float apart; U pad; Address shows; };
+    struct Rec { Address lobes, vis, view, list, counts, light, missed, fills, saw; U faces; float least; U most; U places; float least_there, shared; Address settled, recs, soft, shows; };
+    static_assert(sizeof(Rec) == 128 && offsetof(Rec, settled) == 96);  // struct Lean of lean.slang says the same: a kernel that reads an address from the wrong place loses the card for everybody
     Clear& c;
     Tracer& t;
     Gpu& g;
     std::size_t px;
-    bool contrast, shared, apart;
-    Buffer vis, view, list, counts, light, missed, saw, recs, mains, shows, rec;
+    bool shared;
+    Buffer vis, view, list, counts, light, missed, saw, recs, soft, shows, rec;
     Push p{};
-    LeanRun(Clear& c_, U f, Buffer& settled, U faces, float least, float stop, float contrast_, U places, float least_there, float shared_, float apart_) : c(c_), t(c_.t), g(c_.g), px(t.pixels()), contrast(contrast_ > 0), shared(shared_ > 0), apart(apart_ > 0) {
+    LeanRun(Clear& c_, U f, Buffer& settled, U faces, float least, U places, float least_there, float shared_) : c(c_), t(c_.t), g(c_.g), px(t.pixels()), shared(shared_ > 0) {
       constexpr U most = 6000000;
-      vis = g.buffer(px * 80), view = g.buffer(px * 36), list = g.buffer(px * 24), counts = g.buffer(128), mains = g.buffer(px * 28), shows = g.buffer(px * 4), light = g.buffer(px * 72), missed = g.buffer(std::size_t(most) * 48), saw = g.buffer(px * 4), recs = g.buffer(t.stage.bodies.size() * 112);
-      rec = g.upload(std::vector<Rec>{{c.lobes.a, vis.a, view.a, list.a, counts.a, light.a, missed.a, c.fills.a, saw.a, faces, least, most, stop, contrast_, places, least_there, shared_, settled.a, recs.a, mains.a, apart_, 0, shows.a}});
+      vis = g.buffer(px * 80), view = g.buffer(px * 36), list = g.buffer(px * 24), counts = g.buffer(128), shows = g.buffer(px * 4), soft = g.buffer(px * 8 + 65536), light = g.buffer(px * 84), missed = g.buffer(std::size_t(most) * 48), saw = g.buffer(px * 4), recs = g.buffer(t.stage.bodies.size() * 112);
+      rec = g.upload(std::vector<Rec>{{c.lobes.a, vis.a, view.a, list.a, counts.a, light.a, missed.a, c.fills.a, saw.a, std::min(faces, 64u), least, most, std::min(places, 64u), least_there, shared_, settled.a, recs.a, soft.a, shows.a}});
       p.frame = f, p.moment = c.moment, p.p[7] = rec.a, p.x = U(px);
       g.once([&](VkCommandBuffer b) { t.run(b, lean("csRecs"), p, U(t.stage.bodies.size() + 63) / 64); });
       for (U k = 0; k < 5; ++k) { Push q = p; q.z = k; g.once([&](VkCommandBuffer b) { t.run(b, lean("csIds"), q, t.across(), t.down()); }); }
     }
-    ~LeanRun() { for (Buffer* b : {&vis, &view, &list, &counts, &light, &missed, &saw, &recs, &mains, &shows, &rec}) g.free(*b); }
+    ~LeanRun() { for (Buffer* b : {&vis, &view, &list, &counts, &light, &missed, &saw, &recs, &soft, &shows, &rec}) g.free(*b); }
     VkPipeline lean(const std::string& k, const std::string& d = "") { return t.kernel(k, d, "lean"); }
     void indirect(VkCommandBuffer b, VkPipeline k, Push q, U at) {
       q.s = t.scene.a;
       vkCmdBindPipeline(b, VK_PIPELINE_BIND_POINT_COMPUTE, k), vkCmdBindDescriptorSets(b, VK_PIPELINE_BIND_POINT_COMPUTE, g.pipes, 0, 1, &g.set, 0, nullptr);
       vkCmdPushConstants(b, g.pipes, VK_SHADER_STAGE_ALL, 0, sizeof q, &q), vkCmdDispatchIndirect(b, counts.b, at * 4);
     }
-    // The parts and their times. The list of pixels and their chains; with `apart` the pixels between them and their own chains; with `again` four places where neighbours saw other things.
+    // The parts and their times. The list of pixels and their chains; with `again` four places where neighbours saw other things.
     std::vector<std::pair<std::string, double>> frame(const std::string& v, bool again) {
       const bool duty = v.find("DUTY") != std::string::npos;
-      const VkPipeline chain = lean("csChain", v), listed = lean("csList"), groups = lean("csGroups"), misses = lean("csMissed"), between = lean("csBetween"), share = lean("csShare");
+      const VkPipeline chain = lean("csChain", v), listed = lean("csList"), groups = lean("csGroups"), misses = lean("csMissed"), share = lean("csShare");
       std::vector<std::string> names{"start"};
       const auto ms = g.marked([&](VkCommandBuffer b, const std::function<void()>& mark) {
         const auto part = [&](const std::string& n) { mark(), names.push_back(n); };
         vkCmdFillBuffer(b, counts.b, 0, VK_WHOLE_SIZE, 0), vkCmdFillBuffer(b, light.b, 0, VK_WHOLE_SIZE, 0), mark();
         const auto chains = [&](U k, const std::string& n) {
-          const U at = k < 2 ? k * 4 : 16;
+          const U at = k * 4;
           Push q = p, r = p;
           q.y = k, r.z = at + 3, r.y = at, r.n = 32, Gpu::barrier(b), t.run(b, groups, r, 1), part("list" + n);
           if (duty) t.run(b, chain, q, 2048); else indirect(b, chain, q, at);
@@ -318,12 +321,15 @@ struct Clear {
           Push r = p;
           Gpu::barrier(b), r.z = 11, r.y = 8, r.n = 32, t.run(b, groups, r, 1), Gpu::barrier(b), indirect(b, misses, p, 8), Gpu::barrier(b), vkCmdFillBuffer(b, counts.b, 44, 4, 0), Gpu::barrier(b);
         };
+        if (v.find("DULL") != std::string::npos) {
+          for (U k = 1; k < 8; ++k) { Push q = p; q.z = k, t.run(b, lean("csSoft"), q, ((t.rec.width >> k) + 8) / 8, ((t.rec.height >> k) + 8) / 8), Gpu::barrier(b); }
+          part("soft");
+        }
         t.run(b, listed, p, t.across(), t.down()), chains(0, "");
         shade();
         if (shared) t.run(b, share, p, t.across(), t.down()), Gpu::barrier(b);
-        if (apart) { part("shade"); Push q = p; q.y = 1, t.run(b, between, q, t.across(), t.down()), chains(1, " own"), shade(); }
-        if (again) { part(apart ? "shade own" : "shade"); Push q = p; q.y = 2, t.run(b, listed, q, t.across(), t.down()), chains(2, " places"), shade(); }
-        names.push_back(again ? "shade places" : apart ? "shade own" : "shade");
+        if (again) { part("shade"); Push q = p; q.y = 1, t.run(b, listed, q, t.across(), t.down()), chains(1, " places"), shade(); }
+        names.push_back(again ? "shade places" : "shade");
       });
       std::vector<std::pair<std::string, double>> o;
       for (std::size_t k = 1; k < ms.size(); ++k) o.emplace_back(names.at(k), ms[k]);
@@ -332,7 +338,7 @@ struct Clear {
   };
   // time:FRAME,key=value...  their times, each `times` times, after `warm` seconds
   void time(const std::vector<std::string>& a) {
-    std::map<std::string, std::string> o{{"faces", "24"}, {"least", "0.02"}, {"warm", "12"}, {"times", "100"}, {"paths", "32"}, {"form", ""}, {"stop", "0"}, {"contrast", "0"}, {"there", "24"}, {"least_there", "0.02"}, {"shared", "0"}, {"apart", "0"}};
+    std::map<std::string, std::string> o{{"faces", "24"}, {"least", "0.02"}, {"warm", "12"}, {"times", "100"}, {"paths", "32"}, {"form", ""}, {"there", "24"}, {"least_there", "0.02"}, {"shared", "0.2"}};
     for (std::size_t k = 1; k < a.size(); ++k) { const auto e = a[k].find('='); if (e == std::string::npos || !o.contains(a[k].substr(0, e))) fail("time does not take " + a[k]); o[a[k].substr(0, e)] = a[k].substr(e + 1); }
     const U f = U(std::stoul(a.at(0)));
     middle(f), fill(f);
@@ -344,7 +350,7 @@ struct Clear {
     const auto t0 = std::chrono::steady_clock::now();
     bool warm = false;
     for (const std::string& faces : split(o["faces"], '/')) for (const std::string& least : split(o["least"], '/')) {
-      LeanRun run(*this, f, settled, U(std::stoul(faces)), std::stof(least), std::stof(o["stop"]), std::stof(o["contrast"]), U(std::stoul(o["there"])), std::stof(o["least_there"]), std::stof(o["shared"]), std::stof(o["apart"]));
+      LeanRun run(*this, f, settled, U(std::stoul(faces)), std::stof(least), U(std::stoul(o["there"])), std::stof(o["least_there"]), std::stof(o["shared"]));
       while (!warm && std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count() < std::stod(o["warm"])) run.frame(o["form"], true);
       warm = true;
       for (const bool again : {false, true}) {
@@ -355,7 +361,7 @@ struct Clear {
         const U* u = static_cast<const U*>(c.p);
         const auto middle_ = [](std::vector<double> x) { std::sort(x.begin(), x.end()); return x[x.size() / 2]; };
         const double px = double(t.pixels());
-        std::printf("{\"time\":\"%s\",\"faces\":%s,\"apart\":%s,\"shared\":%s,\"chains\":%.4f,\"own\":%.4f,\"places\":%.4f", o["form"].c_str(), faces.c_str(), o["apart"].c_str(), o["shared"].c_str(), u[3] / px, u[7] / px, u[19] / px);
+        std::printf("{\"time\":\"%s\",\"faces\":%s,\"there\":%s,\"shared\":%s,\"chains\":%.4f,\"places\":%.4f", o["form"].c_str(), faces.c_str(), o["there"].c_str(), o["shared"].c_str(), u[3] / px, u[7] / px);
         double sum = 0;
         for (std::size_t j = 0; j < m.size(); ++j) { const double x = middle_(all[j]); sum += x, std::printf(",\"%s\":%.3f", m[j].first.c_str(), x); }
         std::printf(",\"ms\":%.3f}\n", sum), std::fflush(stdout), g.free(c);
@@ -364,9 +370,139 @@ struct Clear {
     g.free(settled), g.free(first);
   }
 
+  // thrown:NAME,FRAMES,kind=none|straight|cells|truth,key=...   the whole picture by the view and the lean form, with what lamps send through clear things by one of four forms (thrown.slang)
+  void thrown(const std::string& out, const std::vector<std::string>& a) {
+    const auto [from, to] = span_of(a.at(1));
+    std::map<std::string, std::string> o{{"kind", "cells"}, {"variant", ""}, {"cells", "32"}, {"parts", "2"}, {"spread", "0.6"}, {"most", "12"}, {"paths", "1024"}, {"rounds", "256"}, {"faces", "24"}, {"least", "0.02"}, {"times", "1"}};
+    for (std::size_t k = 2; k < a.size(); ++k) { const auto e = a[k].find('='); if (e == std::string::npos || !o.contains(a[k].substr(0, e))) fail("thrown does not take " + a[k]); o[a[k].substr(0, e)] = a[k].substr(e + 1); }
+    const auto num = [&](const char* k) { return U(std::stoul(o.at(k))); };
+    const bool truth = o["kind"] == "truth", cells = o["kind"] == "cells";
+    std::filesystem::create_directories(out + "/" + a[0]), std::filesystem::create_directories(out + "/calm");
+    struct Throw { float centre[3], radius; U body, lamp, cells, parts, seed, most; float spread; U pad; Address onto, counts; };
+    const std::size_t levels = t.pixels() * 3 / 2 + 65536;
+    Buffer onto = g.buffer(levels * 12), sum = g.buffer(t.pixels() * 12), light = g.buffer(t.pixels() * 64), counts = g.buffer(16);
+    for (U f = from; f <= to; ++f) {
+      const std::string number = std::to_string(t.stage.first + f), name = out + "/" + a[0] + "/" + number, calm = out + "/calm/" + number + ".view";
+      middle(f), fill(f);
+      Buffer first = g.upload(std::vector<Address>(16, lobes.a)), settled{};
+      if (!std::filesystem::exists(calm)) {
+        settled = g.buffer(t.pixels() * sizeof(Settled));
+        Push p{};
+        p.frame = f, p.moment = moment, p.p[0] = settled.a, p.p[7] = first.a;
+        g.once([&](VkCommandBuffer c) { vkCmdFillBuffer(c, settled.b, 0, VK_WHOLE_SIZE, 0); });
+        pieces(kernel("csSettle", "-DCAUST=0"), p, num("paths")), put(calm, settled, t.pixels() * sizeof(Settled));
+      } else settled = g.upload(read<Settled>(calm));
+      LeanRun run(*this, f, settled, num("faces"), std::stof(o["least"]), 24, .02f, .2f);
+      g.once([&](VkCommandBuffer c) { vkCmdFillBuffer(c, onto.b, 0, VK_WHOLE_SIZE, 0), vkCmdFillBuffer(c, sum.b, 0, VK_WHOLE_SIZE, 0), vkCmdFillBuffer(c, counts.b, 0, VK_WHOLE_SIZE, 0); });
+      const VkPipeline thrower = t.kernel("csThrow", "", "thrown"), together = t.kernel("csThrown", "", "thrown");
+      Push p = run.p;
+      p.p[1] = sum.a, p.y = truth ? 1 : 7, p.n = 16;
+      std::vector<Throw> all;
+      const std::size_t n = t.stage.bodies.size(), base = (std::size_t(f) * t.stage.moments + moment) * n;
+      for (std::size_t b = 0; b < n; ++b) {
+        const auto& m = t.stage.materials[f * n + t.stage.bodies[b].material];
+        if (!(m[12] > 0) || t.stage.wears[base + b] == ~0u) continue;
+        const auto x = placed(b, base + b);
+        // What stands wholly in another clear body never meets a lamp's ray first.
+        bool within = false;
+        for (std::size_t c = 0; c < n && !within; ++c) {
+          if (c == b || !(t.stage.materials[f * n + t.stage.bodies[c].material][12] > 0) || t.stage.wears[base + c] == ~0u) continue;
+          const auto y = placed(c, base + c);
+          within = true;
+          for (std::size_t k = 0; k < 3; ++k) within &= x[k] > y[k] && x[3 + k] < y[3 + k];
+        }
+        if (within) continue;
+        Throw w{{}, 0, U(b), 0, num("cells"), num("parts"), ~0u, num("most"), std::stof(o["spread"]), 0, onto.a, counts.a};
+        for (std::size_t k = 0; k < 3; ++k) w.centre[k] = 0.5f * (x[k] + x[3 + k]), w.radius += 0.25f * (x[3 + k] - x[k]) * (x[3 + k] - x[k]);
+        w.radius = std::sqrt(w.radius);
+        for (w.lamp = 0; w.lamp < t.stage.lamps; ++w.lamp) all.push_back(w);
+      }
+      double ms = 0;
+      if (truth) {
+        const U rounds = num("rounds");
+        for (Throw& w : all) for (U r = 0; r < rounds; ++r) {
+          waits();
+          w.seed = r, w.cells = 1024, w.parts = 1;
+          Buffer rec = g.upload(std::vector<Throw>{w});
+          Push q = p;
+          q.p[2] = rec.a, g.once([&](VkCommandBuffer c) { t.run(c, thrower, q, 1024 * 1024 / 64); }), g.free(rec);
+        }
+        // The rounds' sums to their mean: `spread` isn't read by chance, so the division is csThrown's push.
+        p.x = rounds;
+      }
+      if (cells) {
+        Buffer rec = g.upload(all);
+        std::vector<double> took;
+        for (U turn = 0; turn < num("times"); ++turn) {
+          g.once([&](VkCommandBuffer c) { vkCmdFillBuffer(c, onto.b, 0, VK_WHOLE_SIZE, 0), vkCmdFillBuffer(c, counts.b, 0, VK_WHOLE_SIZE, 0); });
+          took.push_back(g.timed([&](VkCommandBuffer c) {
+            for (std::size_t k = 0; k < all.size(); ++k) { Push q = p; q.p[2] = rec.a + k * sizeof(Throw); t.run(c, thrower, q, (all[k].cells * all[k].cells * all[k].parts * all[k].parts + 63) / 64); }
+            Gpu::barrier(c);
+            Push q = p;
+            q.p[2] = rec.a, t.run(c, together, q, t.across(), t.down());
+          }));
+        }
+        std::sort(took.begin(), took.end()), ms = took[took.size() / 2];
+        Buffer got = fetched(counts, 16);
+        const U* u = static_cast<const U*>(got.p);
+        std::printf("{\"thrown\":\"%s\",\"frame\":%u,\"pairs\":%zu,\"rays from lamps\":%zu,\"landed\":%u,\"laid on\":%u,\"ms\":%.3f}\n", a[0].c_str(), f, all.size(), all.size() * num("cells") * num("cells") * num("parts") * num("parts"), u[0], u[1], ms), std::fflush(stdout);
+        g.free(got), g.free(rec);
+      }
+      if (truth) { Buffer rec = g.upload(all); Push q = p; q.p[2] = rec.a, g.once([&](VkCommandBuffer c) { t.run(c, together, q, t.across(), t.down()); }), g.free(rec); }
+      if (o["kind"] == "straight") ms = g.timed([&](VkCommandBuffer c) { t.run(c, t.kernel("csStraight", "", "thrown"), p, t.across(), t.down()); });
+      g.once([&](VkCommandBuffer c) { t.run(c, t.kernel("csAdded", "", "thrown"), p, t.across(), t.down()); });
+      run.frame(o["variant"], true);
+      Push j = run.p;
+      j.p[0] = light.a, g.once([&](VkCommandBuffer c) { t.run(c, run.lean("csJoin"), j, t.across(), t.down()); });
+      j.p[1] = sum.a, g.once([&](VkCommandBuffer c) { t.run(c, t.kernel("csWhole", "", "thrown"), j, t.across(), t.down()); });
+      put(name + ".f32", sum, t.pixels() * 12);
+      g.free(settled), g.free(first);
+    }
+    g.free(onto), g.free(sum), g.free(light), g.free(counts);
+  }
+
+  // lens:NAME,FRAMES,mode=,paths=,exact=,view=   lens and shutter by true rays to the clear things; what is seen through them from one record a pixel of the sharp view (lens.slang)
+  void lens(const std::string& out, const std::vector<std::string>& a) {
+    const auto [from, to] = span_of(a.at(1));
+    std::map<std::string, std::string> o{{"exact", "blur"}, {"view", "view"}, {"mode", "2"}, {"paths", "256"}, {"faces", "24"}, {"least", "0.02"}};
+    for (std::size_t k = 2; k < a.size(); ++k) { const auto e = a[k].find('='); if (e == std::string::npos || !o.contains(a[k].substr(0, e))) fail("lens does not take " + a[k]); o[a[k].substr(0, e)] = a[k].substr(e + 1); }
+    std::filesystem::create_directories(out + "/" + a[0]);
+    Buffer light = g.buffer(t.pixels() * 64), shown = g.buffer(t.pixels() * 12), bent = g.buffer(t.pixels() * 128);
+    for (U f = from; f <= to; ++f) {
+      const std::string number = std::to_string(t.stage.first + f), name = out + "/" + a[0] + "/" + number;
+      middle(f), fill(f), t.forget();
+      std::vector<U> index;
+      const auto settled = read<Settled>(out + "/" + o["view"] + "/" + number + ".view");
+      Buffer sum = sums(out + "/" + o["exact"] + "/" + number + ".sums", index), v = g.upload(settled);
+      LeanRun run(*this, f, v, U(std::stoul(o["faces"])), std::stof(o["least"]), 24, .02f, .2f);
+      run.frame("-DFRONT=0", false);
+      struct Lens { Address lobes, bent; U mode, pad; };
+      Buffer rec = g.upload(std::vector<Lens>{{lobes.a, bent.a, U(std::stoul(o["mode"])), 0}});
+      g.once([&](VkCommandBuffer c) { vkCmdFillBuffer(c, light.b, 0, VK_WHOLE_SIZE, 0); });
+      Push p = run.p;
+      p.slot = t.top(f), p.p[0] = light.a, p.p[1] = rec.a;
+      g.once([&](VkCommandBuffer c) { t.run(c, t.kernel("csBent", "", "lens"), p, t.across(), t.down()); });
+      const double ms = pieces(t.kernel("csBlur", "", "lens"), p, U(std::stoul(o["paths"])));
+      Push m{};
+      m.p[0] = light.a, m.x = U(t.pixels() * 4);
+      g.once([&](VkCommandBuffer c2) { const U groups = (m.x + 63) / 64; t.run(c2, kernel("csOwn"), m, std::min(groups, 4096u), (groups + 4095) / 4096); });
+      Push q{};
+      q.p[0] = sum.a, q.p[1] = shown.a, q.p[2] = light.a, q.x = 4;
+      g.once([&](VkCommandBuffer c2) { t.run(c2, kernel("csDevelop"), q, t.across(), t.down()); });
+      Buffer s = fetched(shown, t.pixels() * 12);
+      auto picture = read<float>(out + "/" + o["exact"] + "/" + number + ".f32");
+      const float* own = static_cast<const float*>(s.p);
+      for (U i : index) for (int x = 0; x < 3; ++x) picture[i * 3 + U(x)] = own[i * 3 + U(x)];
+      write(name + ".f32", picture.data(), picture.size() * 4);
+      std::printf("{\"lens\":\"%s\",\"frame\":%u,\"s\":%.2f}\n", a[0].c_str(), f, ms / 1000), std::fflush(stdout);
+      g.free(s), g.free(sum), g.free(v), g.free(rec);
+    }
+    g.free(light), g.free(shown), g.free(bent);
+  }
+
   void form(const std::string& out, const std::vector<std::string>& a) {
     const auto [from, to] = span_of(a.at(1));
-    std::map<std::string, std::string> o{{"exact", "exact"}, {"view", "view"}, {"faces", "8"}, {"splits", "0"}, {"weaker", "1"}, {"ends", "1"}, {"places", "4"}, {"dull", "16"}, {"taps", "1"}, {"least", "0.002"}, {"slack", "0.01"}, {"cut", "0"}, {"paths", "64"}, {"again", "0"}, {"same", "0"}, {"lean", "0"}, {"stop", "0"}, {"contrast", "0"}, {"there", "24"}, {"least_there", "0.02"}, {"shared", "0"}, {"apart", "0"}};
+    std::map<std::string, std::string> o{{"exact", "exact"}, {"view", "view"}, {"faces", "24"}, {"splits", "0"}, {"weaker", "1"}, {"ends", "1"}, {"places", "4"}, {"dull", "16"}, {"taps", "1"}, {"least", "0.002"}, {"slack", "0.01"}, {"cut", "0"}, {"paths", "64"}, {"again", "0"}, {"same", "0"}, {"lean", "0"}, {"variant", ""}, {"there", "24"}, {"least_there", "0.02"}, {"shared", "0.2"}};
     for (std::size_t k = 2; k < a.size(); ++k) { const auto e = a[k].find('='); if (e == std::string::npos || !o.contains(a[k].substr(0, e))) fail("form does not take " + a[k]); o[a[k].substr(0, e)] = a[k].substr(e + 1); }
     const auto num = [&](const char* k) { return U(std::stoul(o.at(k))); };
     std::filesystem::create_directories(out + "/" + a[0]);
@@ -386,7 +522,7 @@ struct Clear {
       Buffer one{};
       if (num("same")) { one = g.buffer(t.pixels() * 16); g.once([&](VkCommandBuffer c) { vkCmdFillBuffer(c, one.b, 0, VK_WHOLE_SIZE, 0); }); }
       const auto by = [&](U places, U same) {
-        Buffer rec = g.upload(std::vector<Form>{{lobes.a, same ? one.a : 0, v.a, counts.a, num("faces"), num("splits"), num("weaker"), num("ends"), places, num("dull"), num("taps"), 0, std::stof(o["least"]), std::stof(o["slack"]), num("cut"), {around[0], around[1], around[2]}, fills.a}});
+        Buffer rec = g.upload(std::vector<Form>{{lobes.a, same ? one.a : 0, v.a, counts.a, std::min(num("faces"), 64u), num("splits"), num("weaker"), num("ends"), places, num("dull"), num("taps"), 0, std::stof(o["least"]), std::stof(o["slack"]), num("cut"), {around[0], around[1], around[2]}, fills.a}});
         const auto clear = [&] { g.once([&](VkCommandBuffer c) { vkCmdFillBuffer(c, light.b, 0, VK_WHOLE_SIZE, 0), vkCmdFillBuffer(c, counts.b, 0, VK_WHOLE_SIZE, 0); }); };
         clear();
         Push p{};
@@ -412,7 +548,8 @@ struct Clear {
             most = std::max(most, took), ms += took;
           }
           done += n, ++turns;
-          if (most < 45 && bands < t.down()) bands = std::min(t.down(), bands * 2); else if (most < 45 && turns > 2) part = std::min(part * 2, 64u);
+          longest = std::max(longest, most);
+          if (most < 12 && bands < t.down()) bands = std::min(t.down(), bands * 2); else if (most < 12 && turns > 2) part = std::min(part * 2, 64u);
         }
         // The turns' estimates to their mean, which csDevelop reads: every place was added to `turns` times.
         Push m{};
@@ -421,8 +558,8 @@ struct Clear {
         g.free(rec), rows += ms;
       };
       if (num("lean")) {  // 1: one place a pixel; 2: and four where the neighbours saw other things
-        LeanRun run(*this, f, v, num("faces"), std::stof(o["least"]), std::stof(o["stop"]), std::stof(o["contrast"]), U(std::stoul(o["there"])), std::stof(o["least_there"]), std::stof(o["shared"]), std::stof(o["apart"]));
-        run.frame("", num("lean") == 2);
+        LeanRun run(*this, f, v, num("faces"), std::stof(o["least"]), U(std::stoul(o["there"])), std::stof(o["least_there"]), std::stof(o["shared"]));
+        run.frame(o["variant"], num("lean") == 2);
         Push j = run.p;
         j.p[0] = light.a, g.once([&](VkCommandBuffer c) { t.run(c, run.lean("csJoin"), j, t.across(), t.down()); });
       } else {
@@ -467,8 +604,11 @@ int main(int argc, char** argv) try {
     else if (what == "view") c.view(argv[3], rest);
     else if (what == "form") c.form(argv[3], rest);
     else if (what == "time") c.time(rest);
+    else if (what == "lens") c.lens(argv[3], rest);
+    else if (what == "thrown") c.thrown(argv[3], rest);
     else fail("no such command: " + what);
   }
+  std::printf("longest dispatch %.1f ms\n", c.longest);
   return 0;
 } catch (const std::exception& e) {
   std::fprintf(stderr, "pld-clear-solids: %s\n", e.what());

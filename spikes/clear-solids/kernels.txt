@@ -19,6 +19,16 @@ lean csChain -DGLOSS=0 -DTWICE=1
 lean csChain -DVIEW=0 -DTWICE=1
 lean csRecs
 lean csShare
-lean csBetween
 lean csJoin
 lean csChain -DGLOSS=0
+lean csChain -DFRONT=0
+lens csBent
+lens csBlur
+clear csSettle -DCAUST=0
+thrown csThrow
+thrown csThrown
+thrown csStraight
+thrown csAdded
+thrown csWhole
+lean csSoft
+lean csChain -DDULL=1
