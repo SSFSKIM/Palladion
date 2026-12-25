@@ -184,8 +184,7 @@ def _reads_another(m) -> bool:
     if m.node.is_unplaced():
         return False
     exprs = _exprs(m.node)
-    return bool(exprs) and any(r.node is not m.node and not (isinstance(r.node, Tracker) and not any(map(is_expr, r.node.current("value"))))
-                               for r in _read_targets(exprs))
+    return bool(exprs) and any(r.node is not m.node and (not isinstance(r.node, Tracker) or "goes_with" in r.node.__dict__) for r in _read_targets(exprs))
 
 
 def _drawn_from_another(node) -> bool:
