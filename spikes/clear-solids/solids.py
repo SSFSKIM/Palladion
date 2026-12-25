@@ -149,6 +149,11 @@ def tumbler(s):
     s.lamp((-52, -12, 34), (0, 0, 6), 44, 52, (4.2, 4.6, 5.2)), s.lamp((34, 6, 46), (0, 0, 4), 5, 5, (120, 82, 46))
     def camera(t): a = -.12+.011*t; return (33*np.sin(a), -33*np.cos(a), 15.5+.05*t), (0, 0, 5.2), .5, .7, 31.5, 1
     return camera, ((.16, .19, .24), (.16, .17, .19), (.05, .045, .04), (.1, .1, .1))
+def turning(s):
+    """The glass of water while the camera turns past a window that is thirty times as bright as the room, until it has left the picture."""
+    tumbler(s); s.body("window", box((-23, 16, 1), (-10.5, 16.4, 21)), base=(.5, .5, .5), emits=(16, 15, 13))
+    def camera(t): x = -8.+1.6*t; return (.1*x, -34, 15.5), (x, 0, 5.2), .5, .5, 32., 1
+    return camera, ((.16, .19, .24), (.16, .17, .19), (.05, .045, .04), (.1, .1, .1))
 def whisky(s):
     """A cut glass with a thick floor, a coloured drink, two pieces of ice in it, one of them dull, and bubbles: four clear things in one another."""
     g = np.linspace(-45, 45, 901); x, y = np.meshgrid(g, g, indexing="ij"); grain = .5+.5*np.sin(1.1*(y+1.5*np.sin(x*.11)+.35*np.sin(x*.43+y*.2))*3.1); fine = .5+.5*np.sin(y*23+3*np.sin(x*.3)); c = (.62+.28*grain+.1*fine)[..., None]*np.array([.42, .2, .085]); c = np.where((np.abs((y+4) % 11-.05) < .05)[..., None], .02, c)
@@ -257,6 +262,6 @@ def pond(s):
     s.sun((-.55, .35, .95), .53, (3.4, 3.2, 2.8))
     def camera(t): return (-.25+.012*t, -1.75, 1.18), (.08, -.02, -.1), .62, .012, None, 1.0
     return camera, ((.28, .42, .75), (.62, .68, .74), (.12, .1, .07), (.6, .68, .76))
-SCENES = dict(tumbler=tumbler, whisky=whisky, gems=gems, optics=optics, specimen=specimen, pond=pond, frost=frost)
+SCENES = dict(tumbler=tumbler, whisky=whisky, gems=gems, optics=optics, specimen=specimen, pond=pond, frost=frost, turning=turning)
 if __name__ == "__main__":
     name, out = sys.argv[1:3]; s = Stage(int(sys.argv[3]) if len(sys.argv) > 3 else 1 if name == "pond" else 8); camera, sky = SCENES[name](s); s.write(out, camera, sky)

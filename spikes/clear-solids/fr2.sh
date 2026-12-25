@@ -1,0 +1,2 @@
+$CARD $CS stage/frost 960x540 out/frost form:r0,2-9,lean=2,there=24,variant=-DDULL=1 form:r1,2-9,lean=2,there=24,variant=-DDULL=1+-DRING=0.0+-DREST=1.0 form:r2,2-9,lean=2,there=24,variant=-DDULL=1+-DRING=1.2+-DREST=0.5 form:r3,2-9,lean=2,there=24,variant=-DDULL=1+-DRING=0.9+-DREST=0.6+-DCORE=1.0+-DSKIRT=1.0+-DPART=0.0 2>&1 | grep 'fail\|rror\|command'
+$PY src/score.py out/frost 960x540 exact d1 e3 r0 r1 r2 r3; bash src/seen.sh frost exact d0 d1 r0 r1 r2 r3 2>&1 | tail -6

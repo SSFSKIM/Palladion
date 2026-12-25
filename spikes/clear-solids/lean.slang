@@ -11,6 +11,15 @@
 #ifndef DULL  // 1: clear faces that aren't polished: a way carries how wide its lobe has grown, and reads the view that much softer
 #define DULL 0
 #endif
+#ifndef CORE   // a lobe of slopes (GGX) as two normal ones: how wide the core and the skirt are, in its width, and the skirt's part
+#define CORE 1.0
+#define SKIRT 3.5
+#define PART 0.4
+#endif
+#ifndef RING   // where on a dull first face's lobe the four ways lie, and how wide each then is, both in the lobe's width; 0: one way by its middle
+#define RING 0.9
+#define REST 0.6
+#endif
 #ifndef TWICE
 #define TWICE 0
 #endif
@@ -148,14 +157,14 @@ void csSoft(uint3 t : SV_DispatchThreadID) {
     const uint2 n = softSize(p.z);
     if (any(t.xy >= n)) return;
     float4 sum = 0.0;
-    // Four by four of the finer ones, 1 3 3 1: a cell's own light and its neighbours', so that nothing shows as squares.
-    [ForceUnroll] for (int y = 0; y < 4; ++y) [ForceUnroll] for (int x = 0; x < 4; ++x) sum += softCell(p.z - 1u, int2(t.xy) * 2 + int2(x, y) - 1) * ((x == 0 || x == 3 ? 0.125 : 0.375) * (y == 0 || y == 3 ? 0.125 : 0.375));
+    // Two by two of the finer ones; the reading between cells smooths them.
+    [ForceUnroll] for (int y = 0; y < 2; ++y) [ForceUnroll] for (int x = 0; x < 2; ++x) sum += 0.25 * softCell(p.z - 1u, int2(t.xy) * 2 + int2(x, y));
     L_.soft[softAt(p.z) + t.y * n.x + t.x] = sum;
 }
 // The view's light about a place, as a normal lobe of `r` pixels sees it.
 float4 softly(float2 q, float r) {
-    // A level's cells hold a spread of about 0.6 of their own size, and reading between them adds 0.4.
-    const float l = clamp(log2(max(r, 0.5) / 0.75), 0.0, float(kSoft - 1u));
+    // A cell and the reading between cells together hold a spread of half a cell's size.
+    const float l = clamp(log2(max(r, 0.5) / 0.5), 0.0, float(kSoft - 1u));
     const uint low = uint(l);
     float4 o = 0.0;
     [ForceUnroll] for (uint k = 0; k < 2u; ++k) {
@@ -279,7 +288,14 @@ struct Walk {
         u.v = v, u.g = s.g;
         Face f;
         f.eta = eta, f.thin = thin;
-        const Ways w = waysAt(u, f, s.n);
+        float3 h = s.n;
+#if DULL
+        // Four ways over a dull first face's lobe, on a ring of slopes; each of four neighbours follows one, for all of them.
+        const bool ring = first && r.width > 0.0 && L_.shared > 0.0 && RING > 0.0;
+        if (ring) { const Basis o = basisOf(s.n); const float2 q = float2((phase & 1u) != 0u ? 1.0 : -1.0, (phase >> 1) != 0u ? 1.0 : -1.0) * (0.7071 * RING * r.width); h = normalize(s.n + o.x * q.x + o.y * q.y); if (dot(h, v) < 0.02) h = s.n; through *= 0.25, tree |= kOwn, saw += pcg(which + 3u); }
+        const float width = ring ? REST * r.width : r.width;
+#endif
+        const Ways w = waysAt(u, f, h);
         const uint next = then.w;
         const float3 a = through * w.share, b = through * r.base * (1.0 - w.share);
 #else
@@ -295,14 +311,14 @@ struct Walk {
         const uint before = pcg(seen + pcg(which * 2u + uint(s.within) + s.facet));
 #if DULL
         const float into = f.thin ? 1.0 : f.eta, before_ = wide;
-        wide = sqrt(before_ * before_ + 4.0 * r.width * r.width);
+        wide = sqrt(before_ * before_ + 4.0 * width * width);
 #endif
         seen = pcg(before + 1u);
         const float least = p.y == 0u ? L_.least : L_.leastThere;
         if (first && FRONT == 0) {} else if (first || la > least) push(s.at, s.g, w.back, a, in_, (tree & kOwn) | (tree << 1 & 0x3fffffffu)); else add(a * fillAt(w.back));
 #if DULL
         // A slope of the face turns what goes through by 1 - eta of itself, and what came in spread out leaves spread by eta. A thin wall bends in and out again.
-        const float turn = f.thin ? 2.0 * abs(1.0 - 1.0 / r.ior) * r.width : abs(1.0 - into) * r.width;
+        const float turn = f.thin ? 2.0 * abs(1.0 - 1.0 / r.ior) * width : abs(1.0 - into) * width;
         wide = sqrt(before_ * before_ * into * into + turn * turn);
 #endif
         seen = pcg(before);
@@ -357,7 +373,7 @@ struct Walk {
         if (dull && inner == ~0u && !asked) [loop] for (uint k = 0; k < min(S->nlamps, kLamps); ++k) {
             const Lamp a = S->lamps[instant * S->nlamps + k];
             float reach;
-            const float on = lobeOnLamp(a, b.from, b.way, foot, wide, reach);
+            const float on = lerp(lobeOnLamp(a, b.from, b.way, foot * CORE, wide * CORE, reach), lobeOnLamp(a, b.from, b.way, foot * SKIRT, wide * SKIRT, reach), PART);
             if (on > 0.0 && reach <= x.t) add(b.through * (on * c.exposure) * (a.kind == 0.0 ? a.light / (kPi * pow(sin(max(a.size, 1e-3) * 0.5), 2.0)) : a.light));
         }
         foot += wide * min(x.t, 1e4);
@@ -376,7 +392,7 @@ struct Walk {
             if (r > 0.7) {
                 if (strength > main) main = strength, last = pcg(seen + 9u);    // what lies behind is soft: its edges are none of the pixel's
                 float4 v = 0.0;
-                if (at_.z > c.near && all(at_.xy > -r) && all(at_.xy < float2(S->width, S->height) + r)) v = softly(at_.xy, r);
+                if (at_.z > c.near && all(at_.xy > -r) && all(at_.xy < float2(S->width, S->height) + r)) v = lerp(softly(at_.xy, r * CORE), softly(at_.xy, r * SKIRT), PART);
                 add(b.through * (y.emitted * c.exposure + (v.w > 0.3 ? v.rgb / v.w : fillAt(b.way))));
                 return n > 0u;
             }
@@ -512,6 +528,9 @@ void csJoin(uint3 t : SV_DispatchThreadID) {
     float3 sum = 0.0, own[4], shared = float3(l[side], l[side + 1u], l[side + 2u]) * (4.0 / max(float(countbits(L_.shows[at] >> 1)), 1.0));
     float n = 0.0;
     const uint saw = L_.saw[at];
-    [ForceUnroll] for (uint k = 0; k < 4u; ++k) { const uint j = (at * 5u + k + 1u) * 3u; own[k] = float3(l[j], l[j + 1u], l[j + 2u]); if (any(own[k] > 0.0)) own[k] += shared, sum += own[k], n += 1.0; }
-    [ForceUnroll] for (uint k = 0; k < 4u; ++k) ((float4*)p.a)[at * 4u + k] = float4(n == 0.0 ? float3(l[at * 15u], l[at * 15u + 1u], l[at * 15u + 2u]) : any(own[k] > 0.0) ? own[k] : sum / n, saw != 0u ? 1.0 : 0.0);
+    const uint shows = L_.shows[at] >> 1;
+    bool ran = any(shared > 0.0);
+    [ForceUnroll] for (uint k = 0; k < 4u; ++k) { const uint j = (at * 5u + k + 1u) * 3u; own[k] = float3(l[j], l[j + 1u], l[j + 2u]); ran = ran || any(own[k] > 0.0); }
+    [ForceUnroll] for (uint k = 0; k < 4u; ++k) if ((shows >> k & 1u) != 0u) own[k] += shared, sum += own[k], n += 1.0;
+    [ForceUnroll] for (uint k = 0; k < 4u; ++k) ((float4*)p.a)[at * 4u + k] = float4(!ran ? float3(l[at * 15u], l[at * 15u + 1u], l[at * 15u + 2u]) : (shows >> k & 1u) != 0u ? own[k] : sum / max(n, 1.0), saw != 0u ? 1.0 : 0.0);
 }

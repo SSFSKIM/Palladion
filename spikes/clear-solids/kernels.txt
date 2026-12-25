@@ -32,3 +32,6 @@ thrown csAdded
 thrown csWhole
 lean csSoft
 lean csChain -DDULL=1
+lean csChain -DDULL=1 -DRING=0.0 -DREST=1.0
+lean csChain -DDULL=1 -DRING=1.2 -DREST=0.5
+lean csChain -DDULL=1 -DRING=0.9 -DREST=0.6 -DCORE=1.0 -DSKIRT=1.0 -DPART=0.0

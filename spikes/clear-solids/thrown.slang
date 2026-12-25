@@ -121,31 +121,34 @@ void csThrow(uint3 t : SV_DispatchThreadID) {
         T_.onto[o].add(add_.x), T_.onto[o + 1u].add(add_.y), T_.onto[o + 2u].add(add_.z);
     }
 }
-// b: out, float3 a pixel: all levels together; y: how many
+// z: the level that takes what the one above it holds, from the coarsest on; at 0 into b, float3 a pixel. x: by chance (n: 16, y: 1): how many rounds
 [shader("compute")]
 [numthreads(8, 8, 1)]
 void csThrown(uint3 t : SV_DispatchThreadID) {
-    if (any(t.xy >= uint2(S->width, S->height))) return;
-    const uint at = pixelOf(t.xy), body = L_.view[at].body;
+    const uint wide = S->width >> p.z, tall = S->height >> p.z;
+    if (t.x >= wide || t.y >= tall) return;
+    const uint2 px = min(uint2((float2(t.xy) + 0.5) * float(1u << p.z)), uint2(S->width, S->height) - 1u);
+    const uint body = L_.view[pixelOf(px)].body, o = (levelAt(p.z) + t.y * wide + t.x) * 3u;
     float* l = (float*)T_.onto;
-    float3 sum = 0.0;
-    if (body != ~0u) [loop] for (uint k = 0; k < p.y; ++k) {
-        const uint base = levelAt(k), wide = S->width >> k, tall = S->height >> k;
-        if (k == 0u) { const uint o = at * 3u; sum += float3(l[o], l[o + 1u], l[o + 2u]); continue; }
-        const float2 g = (float2(t.xy) + 0.5) / float(1u << k) - 0.5, f = frac(g);
+    float3 sum = float3(l[o], l[o + 1u], l[o + 2u]);
+    if (body != ~0u && p.z + 1u < p.y) {
+        const uint up = p.z + 1u, base = levelAt(up), across = S->width >> up;
+        const int2 size = int2(int(across), int(S->height >> up));
+        const float2 g = (float2(t.xy) + 0.5) * 0.5 - 0.5, f = frac(g);
         float3 s = 0.0;
         float n = 0.0;
         [ForceUnroll] for (uint m = 0; m < 4u; ++m) {
-            const int2 x = clamp(int2(floor(g)) + int2(int(m & 1u), int(m >> 1)), int2(0), int2(int(wide), int(tall)) - 1);
-            const uint2 px = min(uint2((float2(x) + 0.5) * float(1u << k)), uint2(S->width, S->height) - 1u);
-            if (L_.view[pixelOf(px)].body != body) continue;
+            const int2 x = clamp(int2(floor(g)) + int2(int(m & 1u), int(m >> 1)), int2(0), size - 1);
+            const uint2 at = min(uint2((float2(x) + 0.5) * float(1u << up)), uint2(S->width, S->height) - 1u);
+            if (L_.view[pixelOf(at)].body != body) continue;
             const float by = ((m & 1u) != 0u ? f.x : 1.0 - f.x) * ((m >> 1) != 0u ? f.y : 1.0 - f.y) + 1e-4;
-            const uint o = (base + uint(x.y) * wide + uint(x.x)) * 3u;
-            s += float3(l[o], l[o + 1u], l[o + 2u]) * by, n += by;
+            const uint i = (base + uint(x.y) * across + uint(x.x)) * 3u;
+            s += float3(l[i], l[i + 1u], l[i + 2u]) * by, n += by;
         }
         sum += s / max(n, 1e-4);
     }
-    ((float3*)p.b)[at] = sum / float(max(p.n == 16u && p.y == 1u ? p.x : 1u, 1u));
+    if (p.z == 0u) ((float3*)p.b)[pixelOf(t.xy)] = sum / float(p.y == 1u ? max(p.x, 1u) : 1u);
+    else l[o] = sum.x, l[o + 1u] = sum.y, l[o + 2u] = sum.z;
 }
 // b: out, added to: the lamps' light straight on through clear things, unbent. n points on each lamp
 [shader("compute")]

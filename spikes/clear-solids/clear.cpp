@@ -296,7 +296,7 @@ struct Clear {
       for (U k = 0; k < 5; ++k) { Push q = p; q.z = k; g.once([&](VkCommandBuffer b) { t.run(b, lean("csIds"), q, t.across(), t.down()); }); }
     }
     ~LeanRun() { for (Buffer* b : {&vis, &view, &list, &counts, &light, &missed, &saw, &recs, &soft, &shows, &rec}) g.free(*b); }
-    VkPipeline lean(const std::string& k, const std::string& d = "") { return t.kernel(k, d, "lean"); }
+    VkPipeline lean(const std::string& k, std::string d = "") { std::replace(d.begin(), d.end(), '+', ' '); return t.kernel(k, d, "lean"); }
     void indirect(VkCommandBuffer b, VkPipeline k, Push q, U at) {
       q.s = t.scene.a;
       vkCmdBindPipeline(b, VK_PIPELINE_BIND_POINT_COMPUTE, k), vkCmdBindDescriptorSets(b, VK_PIPELINE_BIND_POINT_COMPUTE, g.pipes, 0, 1, &g.set, 0, nullptr);
@@ -439,7 +439,8 @@ struct Clear {
             for (std::size_t k = 0; k < all.size(); ++k) { Push q = p; q.p[2] = rec.a + k * sizeof(Throw); t.run(c, thrower, q, (all[k].cells * all[k].cells * all[k].parts * all[k].parts + 63) / 64); }
             Gpu::barrier(c);
             Push q = p;
-            q.p[2] = rec.a, t.run(c, together, q, t.across(), t.down());
+            q.p[2] = rec.a;
+            for (U level = 6; level < 7; --level) q.z = level, t.run(c, together, q, ((t.rec.width >> level) + 7) / 8, ((t.rec.height >> level) + 7) / 8), Gpu::barrier(c);
           }));
         }
         std::sort(took.begin(), took.end()), ms = took[took.size() / 2];
@@ -473,6 +474,7 @@ struct Clear {
       middle(f), fill(f), t.forget();
       std::vector<U> index;
       const auto settled = read<Settled>(out + "/" + o["view"] + "/" + number + ".view");
+      if (settled.size() != t.pixels()) fail("a view of another format: " + number);
       Buffer sum = sums(out + "/" + o["exact"] + "/" + number + ".sums", index), v = g.upload(settled);
       LeanRun run(*this, f, v, U(std::stoul(o["faces"])), std::stof(o["least"]), 24, .02f, .2f);
       run.frame("-DFRONT=0", false);
@@ -516,6 +518,7 @@ struct Clear {
       if (num("cut") == 4 || num("lean")) fill(f);
       std::vector<U> index;
       const auto settled = read<Settled>(out + "/" + o["view"] + "/" + number + ".view");
+      if (settled.size() != t.pixels()) fail("a view of another format: " + number);
       Buffer sum = sums(out + "/" + o["exact"] + "/" + number + ".sums", index), v = g.upload(settled);
       float around[3] = {0, 0, 0};
       for (const Settled& x : settled) for (int k = 0; k < 3; ++k) around[k] += std::min(((x.lamps[k] + x.round[k]) * x.colour[k] + x.mirrored[k]) / std::max(x.n, 1.f), 4.f) / float(settled.size());
