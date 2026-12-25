@@ -213,8 +213,8 @@ class Shader {
           resources_[k++].texture = texture < moment.textures.size() ? grid(*moment.textures[texture], std::uint32_t(texture)) : image(std::uint32_t(texture));
         continue;
       } else {
-        const wire::CheckT* maker = texture < moment.textures.size() ? moment.textures[texture]->maker.get() : nullptr;
-        r.texture = maker ? made(*maker) : image(std::uint32_t(texture));
+        const wire::CheckTextureT* t = texture < moment.textures.size() ? moment.textures[texture].get() : nullptr;
+        r.texture = t && t->maker ? made(*t->maker) : t && t->table && t->table <= q_.tables.size() ? table(*q_.tables[t->table - 1], std::uint32_t(texture)) : image(std::uint32_t(texture));
         ++texture;
       }
       resources_[k++] = std::move(r);
@@ -348,6 +348,23 @@ class Shader {
               }
               return o;
             }};
+  }
+  // A table of the scene's: its own numbers, or any between its least and its greatest where it is too long to be here.
+  static RunTexture table(const wire::CheckTableT& t, std::uint32_t which) {
+    RunTexture r = {t.width, t.height, 1, nullptr};
+    r.single = t.single;
+    if (t.numbers.empty()) {
+      wire::CheckTextureT as;
+      as.width = t.width, as.height = t.height, as.least = t.least, as.greatest = t.greatest;
+      r.texel = [as, which](std::uint32_t l, std::uint32_t x, std::uint32_t y) { return grid(as, which).texel(l, x, y); };
+    } else {
+      r.texel = [&t](std::uint32_t, std::uint32_t x, std::uint32_t y) {
+        Bits o{0, 0, 0, bits(1.0f)};
+        for (std::size_t k = 0; k < t.parts; ++k) o[k] = bits(t.numbers[(std::size_t(y) * t.width + x) * t.parts + k]);
+        return o;
+      };
+    }
+    return r;
   }
   // A texture another shader makes: that shader, where it is read, once for each texel. What its format lacks reads as 0,
   // and as 1 in alpha.

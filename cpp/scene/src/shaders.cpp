@@ -82,10 +82,13 @@ std::optional<ShaderPlan> shader_plan(const EvalImpl& e, ir::Diagnostics& diagno
             p.grids.push_back({field_of(t->node()), t->column(), std::uint32_t(c.textures.size())});
             c.textures.resize(c.textures.size() + kFieldTextures);
             p.made.resize(c.textures.size(), -1);
+          } else if (text(t->field()) == name && t->column() != 0xFFFFFFFFu) {  // a table: the one sample there is of it
+            c.textures.push_back({{}, nullptr, field_of(t->node())->sample(t->column(), 0)});
+            p.made.push_back(-1);
           } else if (text(t->field()) == name) {
             const bool footage = !t->image() && e.nodes[t->node()].footage;
             if (footage) p.footage.push_back({std::uint32_t(c.textures.size()), t->node()});
-            c.textures.push_back({t->image() ? hash_of(t->image()) : Hash{}, nullptr});
+            c.textures.push_back({t->image() ? hash_of(t->image()) : Hash{}, nullptr, nullptr});
             p.made.push_back(t->image() || footage ? -1 : std::int32_t(place(t->node())));
           }
       } else {
@@ -407,21 +410,38 @@ std::optional<std::vector<std::shared_ptr<const ShaderCall>>> shader_calls(const
   return out;
 }
 
-std::vector<std::array<double, 2>> bounds(const FieldSample& s, const std::function<std::span<const std::uint8_t>(const Hash&)>& resource) {
-  std::vector<std::array<double, 2>> out(s.width, {std::numeric_limits<double>::infinity(), -std::numeric_limits<double>::infinity()});
+namespace {
+
+/// Each number of a field's sample to `take`, place after place and in one component after component.
+template <class F>
+void each_number(const FieldSample& s, const std::function<std::span<const std::uint8_t>(const Hash&)>& resource, F&& take) {
   const auto* data = flatbuffers::GetRoot<S::ColumnData>(resource(s.resource).data());
   const auto over = [&](const auto* v, auto&& number) {
-    const std::size_t places = std::size_t(s.count[0]) * s.count[1] * s.count[2];
-    std::size_t at = s.first;
-    for (std::size_t p = 0; p < places; ++p)
-      for (auto& [low, high] : out) {
-        const double x = number(v[at++]);
-        low = std::min(low, x), high = std::max(high, x);
-      }
+    const std::size_t n = std::size_t(s.count[0]) * s.count[1] * s.count[2] * s.width;
+    for (std::size_t k = 0; k < n; ++k) take(number(v[s.first + k]));
   };
   if (s.bits == 16) over(data->halves()->data(), [](std::uint16_t h) { return double(eval::half_value(h)); });
   else if (s.bits == 32) over(data->singles()->data(), [](float f) { return double(f); });
   else over(data->doubles()->data(), [](double d) { return d; });
+}
+
+}  // namespace
+
+std::vector<std::array<double, 2>> bounds(const FieldSample& s, const std::function<std::span<const std::uint8_t>(const Hash&)>& resource) {
+  std::vector<std::array<double, 2>> out(s.width, {std::numeric_limits<double>::infinity(), -std::numeric_limits<double>::infinity()});
+  std::size_t k = 0;
+  each_number(s, resource, [&](double x) {
+    auto& [low, high] = out[k];
+    low = std::min(low, x), high = std::max(high, x);
+    k = k + 1 == out.size() ? 0 : k + 1;
+  });
+  return out;
+}
+
+std::vector<float> numbers(const FieldSample& s, const std::function<std::span<const std::uint8_t>(const Hash&)>& resource) {
+  std::vector<float> out;
+  out.reserve(std::size_t(s.count[0]) * s.count[1] * s.count[2] * s.width);
+  each_number(s, resource, [&](double x) { out.push_back(float(x)); });
   return out;
 }
 

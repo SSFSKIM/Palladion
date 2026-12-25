@@ -841,6 +841,90 @@ TEST(PackageGpu, NumbersOnAGridAreWhatTheirDefinitionSays) {
   EXPECT_TRUE(tk::noErrors(*device));
 }
 
+// A table given to a Tex2D, and beside it a long one in Params: every bit of what each pixel reads.
+const std::string kTables = R"(import palladion.shader;
+float4 bytes(float v) { return float4(uint4(asuint(v) >> uint4(0u, 8u, 16u, 24u)) & 255u) / 256.0; }
+struct Single : IFrameEffect {
+    struct Params { Tex2D table; int part; };
+    static float4 eval(Params p, FramePoint at, float4 c, uint seed) {
+        const float4 v = p.table.Load(int3(at.pixel % int2(37, 23), 0));
+        return bytes(p.part == 0 ? v.x : v.y) + float4(v.zw - float2(0.0, 1.0), 0.0, 0.0);
+    }
+};
+struct Halves : IFrameEffect {
+    struct Params { Tex2D table; Sampler smp; };
+    static float4 eval(Params p, FramePoint at, float4 c, uint seed) {
+        return at.pixel.x < 48 ? p.table.Load(int3(at.pixel % int2(16, 9), 0)) : p.table.SampleLevel(p.smp, (float2(at.pixel % int2(16, 9)) + 0.5) / float2(16.0, 9.0), 0.0);
+    }
+};
+struct Rows : IFrameEffect {
+    struct Params { float x; float3 rows[250]; Tex2D table; bool flags[33]; float2x3 turns[20]; int whole[70]; };
+    static float4 eval(Params p, FramePoint at, float4 c, uint seed) {
+        const int k = at.pixel.x + 96 * at.pixel.y;
+        if (at.pixel.y % 3 == 0) return bytes(p.rows[k % 250][k % 3]);
+        return float4(p.turns[k % 20][k % 2][k % 3], float(p.whole[k % 70]), p.flags[k % 33] ? 1.0 : 0.0, p.x);
+    }
+};
+)";
+
+TEST(PackageGpu, ATableIsReadBitForBit) {
+  const std::vector<float> one = Grids::noise(37 * 23, 21, 1000), two = Grids::noise(37 * 23 * 2, 22, 1e-3f), rows = Grids::noise(750, 23, 1e6f);
+  std::vector<float> turns = Grids::noise(120, 24);
+  for (float& x : turns) x = std::floor(x * 1024) / 1024;  // what a half holds
+  std::vector<std::uint16_t> halves;
+  for (const float x : Grids::noise(16 * 9 * 4, 25)) halves.push_back(std::uint16_t(0x1c00 + int(x * 0x2000)));
+  const Film f(kFrameHeight, [&](et::Package& s) {
+    const auto table = [&](U effect, U width, U height, std::uint8_t parts, std::vector<std::uint8_t> data) {
+      const U t = s.grid({et::axis(width, 0, 1), et::axis(height, 0, 1)});
+      s.grid_column(t, "numbers", parts, std::move(data));
+      s.shader_grid(effect, "table", t, 0);
+    };
+    std::vector<U> effects;
+    for (const int k : {0, 1, 2}) {
+      effects.push_back(s.shader(At::FrameEffect, "Single", kTables));
+      s.shader_value(effects.back(), "part", {k == 2 ? 1.0 : 0.0});
+      if (k == 0) table(effects.back(), 37, 23, 1, et::column_data(one));
+      else table(effects.back(), 37, 23, 2, et::column_data(two));
+    }
+    effects.push_back(s.shader(At::FrameEffect, "Halves", kTables));
+    table(effects.back(), 16, 9, 4, et::column_data(halves));
+    const U e = s.shader(At::FrameEffect, "Rows", kTables);
+    effects.push_back(e);
+    s.shader_value(e, "x", {0.375});
+    for (U k = 0; k < 250; ++k) s.shader_value(e, "rows", {rows[3 * k], rows[3 * k + 1], rows[3 * k + 2]}, k);
+    table(e, 37, 23, 1, et::column_data(one));
+    for (U k = 0; k < 33; ++k) s.shader_value(e, "flags", {k % 5 == 1 ? 1.0 : 0.0}, k);
+    for (U k = 0; k < 40; ++k) s.shader_value(e, "turns", {turns[3 * k], turns[3 * k + 1], turns[3 * k + 2]}, k);
+    for (U k = 0; k < 70; ++k) s.shader_value(e, "whole", {double(k) - 30}, k);
+    s.pkg->composition->effects = effects;
+  });
+  ASSERT_TRUE(f.package) << f.error;
+  PLD_GPU_OPEN(device, tk::options());
+  Drawer drawer(*device, f.package);
+  const auto bytes = [](float v) {
+    const U b = std::bit_cast<U>(v);
+    return Pixel{float(b & 255) / 256, float(b >> 8 & 255) / 256, float(b >> 16 & 255) / 256, float(b >> 24) / 256};
+  };
+  for (std::size_t k = 0; k < 5; ++k) {
+    Drawer::Drawn now;
+    ASSERT_NO_FATAL_FAILURE(drawer.draw(k + 1, now, 0, f));
+    ASSERT_EQ(now.picture.size(), kWide * kHigh);
+    std::size_t wrong = 0;
+    for (U y = 0; y < kHigh; ++y)
+      for (U x = 0; x < kWide; ++x) {
+        const std::size_t at = y % 23 * 37 + x % 37, h = (y % 9 * 16 + x % 16) * 4, n = x + kWide * y;
+        const Pixel want = k == 0   ? bytes(one[at])
+                           : k < 3  ? bytes(two[2 * at + (k == 2 ? 1 : 0)])
+                           : k == 3 ? Pixel{eval::half_value(halves[h]), eval::half_value(halves[h + 1]), eval::half_value(halves[h + 2]), eval::half_value(halves[h + 3])}
+                           : y % 3 == 0 ? bytes(rows[3 * (n % 250) + n % 3])
+                                        : Pixel{turns[6 * (n % 20) + 3 * (n % 2) + n % 3], float(n % 70) - 30, n % 33 % 5 == 1 ? 1.0f : 0.0f, 0.375f};
+        wrong += now.picture[n] != want;
+      }
+    EXPECT_EQ(wrong, 0u) << "effect " << k;
+  }
+  EXPECT_TRUE(tk::noErrors(*device));
+}
+
 TEST(PackageGpu, APictureIsTheSameDrawnInParts) {
   const Film& f = film();
   ASSERT_TRUE(f.package) << f.error;
