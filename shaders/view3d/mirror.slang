@@ -919,7 +919,8 @@ void csOver(uint3 group : SV_GroupID, uint3 thread : SV_GroupThreadID) {
         const float pixel = v.perspective != 0.0 ? v.pixel * side.depth : v.pixel, lobe = g.frame->turns * own.y;
         const float3 at = placeOf(v, int2(p), side.depth), normal = fromOctahedral(side.normal, 16);
         float about, nearest;
-        offAbout(from, int2(p), side.draw, apart, about, nearest);
+        const float2 off2 = offAbout(from, int2(p), side.draw, apart, about, nearest);
+        const float grey = unpackHalf2(o.other.y).y, unsure = g.frame->trying.x * g.frame->trying.x * (off2.x + off2.y) + 1e-12;
         float4 other = 0.0;
         float2 near = 0.0;
         float sum = 0.0, squares = 0.0, errors = 0.0;
@@ -933,9 +934,14 @@ void csOver(uint3 group : SV_GroupID, uint3 thread : SV_GroupThreadID) {
                 if (s.draw != side.draw) continue;
                 const float3 way = placeOf(v, q, s.depth) - at, lean = fromOctahedral(s.normal, 16) - normal;
                 const float turned = dot(lean, lean), off = length(way) * nearest;
-                const float base = spread[abs(x)] * spread[abs(y)] * exp(-abs(dot(way, normal)) / (pixel * (.5 + .5 * float(apart)) + 1e-6) - (4.0 * turned + off * off) / (lobe * lobe));
-                if (base < 1e-4) continue;
                 const Kept k = from[j];
+                float unlike = (4.0 * turned + off * off) / (lobe * lobe);
+                if (g.frame->trying.x > 0.0) {
+                    const float d = unpackHalf2(k.other.y).y - grey;
+                    unlike = min(unlike, max(d * d / unsure, unlike * g.frame->trying.y));
+                }
+                const float base = spread[abs(x)] * spread[abs(y)] * exp(-abs(dot(way, normal)) / (pixel * (.5 + .5 * float(apart)) + 1e-6) - unlike);
+                if (base < 1e-4) continue;
                 const float count = unpackHalf2(k.off).y, e = unpackHalf2(k.off).x, w = base * count;
                 other += fromHalves(k.other) * w, near += unpackHalf2(k.near) * w;
                 errors += e * e * w * w, sum += w, squares += w * w / max(count, 1e-3);
