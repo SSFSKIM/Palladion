@@ -240,6 +240,8 @@ struct Look : IFrameEffect {
         float top;        // no wave is higher
         float haze;       // metres to 1/e
         float show;
+        float wind;       // which way it blows
+        float streaks;    // how far it draws old foam out
     };
 
     static float2 turned(float2 p, float a) { return float2(cos(a) * p.x + sin(a) * p.y, -sin(a) * p.x + cos(a) * p.y); }
@@ -357,7 +359,9 @@ struct Look : IFrameEffect {
                 const float v = a + w * (0.5 * (b - prev) + w * (prev - 2.5 * a + 2.0 * b - 0.5 * c + w * (1.5 * (a - b) + 0.5 * (c - prev))));
                 const float age = p.clock.x + (float(m) - 1.0 + w) * p.clock.y;
                 const float left = saturate(1.0 - age / (float(moments - 3) * p.clock.y)) * saturate(1.0 + age / (0.4 * p.clock.y));
-                all = max(all, smoothstep(p.foam.x + soft, p.foam.x - soft, v) * exp(-max(age, 0.0) / p.foam.z) * left);
+                // A strong fold throws up much foam, which stays long; a slight one a little, gone at once.
+                const float born = smoothstep(p.foam.x + soft, p.foam.x - 2.0 * soft, v);
+                all = max(all, born * exp(-max(age, 0.0) / (p.foam.z * (0.15 + 1.35 * born * born))) * left);
             }
             prev = a; a = b; b = c;
         }
@@ -449,11 +453,18 @@ struct Look : IFrameEffect {
 
             // Foam: what folded a while ago, seen through its own drawing.
             const float covered = foamed(p, x, max(narrow, 0.35 * width));
-            const float2 f = x / p.foam.w;
+            // Fresh foam is a sheet with small holes; as it thins the wind draws what is left into streaks.
+            const float2 wind = float2(cos(p.wind), sin(p.wind));
+            const float2 q2 = float2(dot(x, wind), dot(x, float2(-wind.y, wind.x)));
+            const float size = p.foam.w * 8.0;
             const float detail = saturate(1.0 - log2(max(narrow / p.foam.w * 60.0, 1.0)) / 5.0);
-            const float4 lace = p.lace.SampleLevel(p.smooth, f * 0.125, 0.0);
-            const float drawn = saturate(1.0 - 0.75 * lace.x - 0.45 * lace.y - 0.3 * lace.z + 0.35 * (lace.w - 0.5));
-            const float hard = smoothstep(1.0 - covered - 0.12, 1.0 - covered + 0.12, drawn);
+            const float4 round = p.lace.SampleLevel(p.smooth, q2 / size, 0.0), large = p.lace.SampleLevel(p.smooth, q2 / (size * 3.7) + 0.37, 0.0);
+            const float4 drawn_out = p.lace.SampleLevel(p.smooth, q2 / (size * float2(4.5, 1.3)) + 0.13, 0.0);
+            const float4 lace = lerp(lerp(drawn_out, round, 0.45), round, smoothstep(0.1, 0.5, covered));
+            const float rows = smoothstep(0.1, 0.75, 1.0 - drawn_out.x * 1.3) * smoothstep(0.0, 0.6, 1.1 - large.x);
+            const float there = covered * lerp(lerp(1.0, 0.25 + 1.5 * rows, p.streaks), 1.0, smoothstep(0.35, 0.8, covered));
+            const float drawn = saturate(1.02 - 0.75 * lace.x - 0.5 * lace.y - 0.3 * lace.z - 0.12 * large.x + 0.3 * (round.w - 0.5));
+            const float hard = smoothstep(1.0 - there - 0.18, 1.0 - there + 0.22, drawn) * (0.55 + 0.45 * smoothstep(0.1, 0.6, there));
             const float white = covered < 0.003 ? 0.0 : lerp(covered * covered, hard, detail);
             const float3 lit = 0.85 / 3.14159 * (p.sun_light * max(dot(normalize(n + 0.4 * float3(0.0, 0.0, 1.0)), p.sun), 0.0) + 3.14159 * skylight * 0.8);
             // milk under it: bubbles that the crest has taken down

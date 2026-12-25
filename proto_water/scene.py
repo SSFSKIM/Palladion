@@ -68,8 +68,8 @@ def build(name="north", seconds=4, **over):
     look = P.ShaderEffect(LOOK, "Look", tiles=sheet, past=past, lace=lace,
                           smooth=P.ShaderSampler(wrap="repeat"), lengths=tuple(Ls), turns=tuple(turns), under=left, left=tuple(ms), lost=tuple(W.squeeze_left(c, L, chop) for c, L in zip(cs, Ls)),
                           eye=o["eye"], opening=o.get("opening", .4), sun=tuple(sun), sun_light=o["sun_light"], zenith=o["zenith"], horizon=o["horizon"],
-                          water=o["water"], foam=(float(fold), .08, o.get("stays", 5.0), 1.6), clock=(t - moment * every, every), top=1.15 * hs, haze=o.get("haze", 2.5e4),
-                          show=o.get("show", 0), values={"look": o["look"]})
+                          water=o["water"], foam=(float(fold), .08, o.get("stays", 6.0), 1.6), clock=(t - moment * every, every), top=1.15 * hs, haze=o.get("haze", 2.5e4),
+                          show=o.get("show", 0), wind=o["way"], streaks=float(np.clip((o["U"] - 8) / 8, 0, 1)), values={"look": o["look"]})
     s.add(P.FullScreenRectangle(fill_color="#000000", fill_opacity=1, stroke_width=0))
     s.camera.add_effects(look)
     s.wait(seconds)
