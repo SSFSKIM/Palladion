@@ -6,6 +6,7 @@
 #include <chrono>
 #include <cmath>
 #include <cstdlib>
+#include <fstream>
 #include <functional>
 #include <numbers>
 #include <string>
@@ -301,6 +302,14 @@ class Materials : public ::testing::Test {
     for (const gpu::Incident& i : device->errors(errors).incidents) ADD_FAILURE() << i.codeName << ": " << i.text;
     if (refused) *refused = engine.failureText(1);
     else ASSERT_EQ(engine.failure(1), loop::Failure::None) << engine.failureText(1);
+    if (const char* to = std::getenv("PLD_KEEP"))  // the pictures, in the order they are drawn, to look at
+      for (const auto& picture : out) {
+        static int number = 0;
+        const std::string test = ::testing::UnitTest::GetInstance()->current_test_info()->name();
+        std::ofstream file(std::string(to) + "/" + test + "." + std::to_string(number++) + ".ppm", std::ios::binary);
+        file << "P6 " << kWide << " " << kHigh << " 255\n";
+        for (std::size_t k = 0, each = picture.size() / (kWide * kHigh); k + 2 < picture.size(); k += each) file.write(reinterpret_cast<const char*>(picture.data()) + k, 3);
+      }
   }
 
   static inline gpu::Device* device = nullptr;

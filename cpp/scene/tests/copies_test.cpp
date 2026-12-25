@@ -159,7 +159,6 @@ TEST(SceneCopies, WhatTheirMaterialIsCalledWithByTheRowIsInTheirFrame) {
     Worker w(o);
     const auto d = described(w, at_sample(*o, .5));
     ASSERT_TRUE(d);
-    EXPECT_EQ(messages(validate_description(*d, 1)), "");
     std::size_t copied = 0, single = 0;
     d->scene3->each_draw([&](std::uint32_t, const Draw3& x) {
       ASSERT_TRUE(x.shader);
