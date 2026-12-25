@@ -10,8 +10,11 @@ h=$(cat src/light.cpp src/gpu.h | md5sum | cut -c1-12); B=bin/pld-film-light.$h
 sums() { cat "$@" src/kernel.sh | md5sum | cut -c1-12; }; rest=$HOME/film-light/spv/$(sums $(ls src/*.slang | grep -v "/one.slang\|/engine_lamps.slang")); export KEPT=$HOME/film-light/spv/$(sums src/*.slang); mkdir -p $KEPT $rest
 while read -r f e d; do n=$e$(echo "$d" | tr ' =' '__').spv o=$KEPT/$n; [ $f = one ] || o=$rest/$n; [ -e $o ] || echo "$o $f $e${d:+ $d}"; done < src/kernels.txt | xargs -r -P 24 -L 1 bash src/kernel.sh || exit 1
 ln -sf $rest/*.spv $KEPT/
-[ $# = 0 ] && exit 0
 export FL=$HOME/film-light/$B
+# FREEZE=DIR: nothing runs; what is built and the sources as they are now lie there, and `bash DIR/run.sh COMMAND` runs it whenever its turn comes
+[ -z "$FREEZE" ] || { rm -rf $FREEZE; mkdir -p $FREEZE; cp -r src $FREEZE/src; mkdir $FREEZE/spv; cp -L $KEPT/*.spv $FREEZE/spv/; cp $B $FREEZE/program; ln -s $HOME/film-light/judge $FREEZE/judge
+  echo "cd ~/film-light; export FL=$FREEZE/program KEPT=$FREEZE/spv SHADERS=$FREEZE/src LOOK=$FREEZE/src/agx_film_contrast.spi1d SRC=$FREEZE/src; [ -e ~/.local/share/palladion/nvidia/env.sh ] && . ~/.local/share/palladion/nvidia/env.sh; eval \"\$1\"" > $FREEZE/run.sh; exit 0; }
+[ $# = 0 ] && exit 0
 all="$*"; while [ -n "$all" ]; do one=${all%% ++ *}; [ "$one" = "$all" ] && all= || all=${all#* ++ }
   for k in 1 2 3 4 5 6 7 8; do rc=0; $line $timed timeout ${LIMIT:-600} bash -c "bash src/clocked.sh; $one; kill \$(cat out/clocked.pid)" || rc=$?; [ $rc = 75 ] || break; sleep 10; done
   mid() { awk -F', ' -v k=$1 '$3 > 50 { print $k }' out/clocked | sort -n | awk '{ a[NR] = $1 } END { print NR ? a[int((NR + 1) / 2)] : "?" }'; }

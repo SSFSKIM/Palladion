@@ -355,7 +355,7 @@ void film(Tracer& t, const std::string& out, const std::vector<std::string>& a) 
   Gpu& g = t.g;
   const std::string name = a.at(0);
   const auto [from, to] = span_of(a.at(1));
-  std::map<std::string, std::string> o{{"raw", "0"}, {"one", ""}, {"rays", "1"}, {"follows", "4"}, {"still", "0"}, {"vrays", "64"}, {"look", "256"}, {"files", "0"}, {"held", "1"}, {"about", "2"}, {"sends", "0"}, {"ways", "16"}, {"lobes", "0.025"}, {"cones", "0"}, {"cone", "1"}, {"soft", "0"}, {"reads", "16"}, {"owns", "0"}, {"guides", "0"}, {"hard", "0"}, {"settle", "3"}, {"spreads", "0"}, {"evenly", "0.1"}, {"table", "24"}, {"blurs", "1"}, {"nears", "0"}, {"sendrays", "64"}, {"spots", "8"}, {"view", ""}, {"looks", "all"}, {"steps", ""}, {"key", "0"}, {"kpaths", "256"}, {"kscale", "1"}, {"cells", "0"}, {"rounds", "16/64/256"}, {"guide", "0"}, {"tile", "16"}, {"learn", "16"}, {"far", "2"}, {"wide", "0"}, {"blunt", "0"}, {"again", ""}, {"change", "0"}, {"csteps", ""}, {"cover", ""}, {"test", "0"}, {"differ", "0.02"}, {"kleast", "8"}, {"cellkey", "0"}, {"even", "0"}, {"fine", "0"}, {"mend", "0"}, {"bends", "0"}, {"aux", "0"}, {"follow", "1"}, {"samples", "0"}, {"most", "0"}, {"shine", "0"}, {"ssteps", ""}, {"calm", ""}, {"again_at", ""}, {"dim", "4"}, {"lobe", "0.35"}, {"near", "3"}, {"sharp", "0.02"}, {"lamps", "ask"}, {"error", "1.5"}, {"over", ""}, {"kover", ""}, {"reach", "0.3"}, {"apart", "4"}, {"ref", "8192"}, {"mirrored", "ref"}, {"slack", "2"}, {"seed", "0"}, {"closed", "0"}, {"carry", "0"}, {"blur", "1"}};
+  std::map<std::string, std::string> o{{"raw", "0"}, {"one", ""}, {"rays", "1"}, {"follows", "4"}, {"still", "0"}, {"vrays", "64"}, {"look", "256"}, {"files", "0"}, {"held", "1"}, {"about", "2"}, {"sends", "0"}, {"ways", "16"}, {"lobes", "0.025"}, {"cones", "0"}, {"cone", "1"}, {"soft", "0"}, {"reads", "16"}, {"owns", "0"}, {"guides", "0"}, {"hard", "0"}, {"settle", "3"}, {"spreads", "0"}, {"evenly", "0.1"}, {"table", "24"}, {"blurs", "1"}, {"nears", "1"}, {"clears", "2"}, {"behind", "1"}, {"sendrays", "64"}, {"spots", "8"}, {"view", ""}, {"looks", "all"}, {"steps", ""}, {"key", "0"}, {"kpaths", "256"}, {"kscale", "1"}, {"cells", "0"}, {"rounds", "16/64/256"}, {"guide", "0"}, {"tile", "16"}, {"learn", "16"}, {"far", "2"}, {"wide", "0"}, {"blunt", "0"}, {"again", ""}, {"change", "0"}, {"csteps", ""}, {"cover", ""}, {"test", "0"}, {"differ", "0.02"}, {"kleast", "8"}, {"cellkey", "0"}, {"even", "0"}, {"fine", "0"}, {"mend", "0"}, {"bends", "0"}, {"aux", "0"}, {"follow", "1"}, {"samples", "0"}, {"most", "0"}, {"shine", "0"}, {"ssteps", ""}, {"calm", ""}, {"again_at", ""}, {"dim", "4"}, {"lobe", "0.35"}, {"near", "3"}, {"sharp", "0.02"}, {"lamps", "ask"}, {"error", "1.5"}, {"over", ""}, {"kover", ""}, {"reach", "0.3"}, {"apart", "4"}, {"ref", "8192"}, {"mirrored", "ref"}, {"slack", "2"}, {"seed", "0"}, {"closed", "0"}, {"carry", "0"}, {"blur", "1"}, {"closes", "1"}};
   for (std::size_t k = 2; k < a.size(); ++k) { const auto e = a[k].find('='); if (e == std::string::npos || !o.contains(a[k].substr(0, e))) fail("film does not take " + a[k]); o[a[k].substr(0, e)] = a[k].substr(e + 1); }
   const auto num = [&](const char* k) { return U(std::stoul(o.at(k))); };
   const auto real = [&](const char* k) { return std::stod(o.at(k)); };
@@ -389,7 +389,7 @@ void film(Tracer& t, const std::string& out, const std::vector<std::string>& a) 
     return views[at] = v;
   };
   // The light kept in the scene.
-  struct Cells { Address keys, spots, filled, light, next, list, count, guide, seen; U mask; float size; U tile, across; float share, far; Address other; float mix, wide, blunt; U steps; Address lobes; float blurs; U pad; };
+  struct Cells { Address keys, spots, filled, light, next, list, count, guide, seen; U mask; float size; U tile, across; float share, far; Address other; float mix, wide, blunt; U steps; Address lobes; float blurs; U closes; };
   static_assert(sizeof(Cells) == 136);
   constexpr std::size_t kSlots = 1u << 21, kBins = 256;
   const float size = float(real("cells"));
@@ -477,7 +477,7 @@ void film(Tracer& t, const std::string& out, const std::vector<std::string>& a) 
     }
     return lobes.a;
   };
-  const auto closes = [&] { cells.lobes = num("closed") ? lobe_table() : 0, cells.blurs = float(real("blur")); };
+  const auto closes = [&] { cells.lobes = num("closed") ? lobe_table() : 0, cells.blurs = float(real("blur")), cells.closes = std::max(num("closes"), 1u); };
   const auto cells_for = [&](U f) {
     cells.lobes = 0;
     const U a0 = f / ckey * ckey, a1 = a0 + ckey;
@@ -788,7 +788,7 @@ void film(Tracer& t, const std::string& out, const std::vector<std::string>& a) 
     const View own = view(f, 1);
     if (const std::string how = o.at("one"); !how.empty()) {
       // One sharp view at the shutter's middle, and the picture that true rays through lens and shutter read from it.
-      struct One { Address lobes; U rays, steps, still; float unit; U held, places; float cones, soft; U owns; float blurs; U nears, guides, hard; float cone; Address gloss; };
+      struct One { Address lobes; U rays, steps, still; float unit; U held, places; float cones, soft; U owns; float blurs; U nears, guides, hard; float cone; U clears, pad2; Address gloss; };
       lobe_table();
       struct Glosses { Address keys, from, filled, light, opens, list, count; U mask; float size; U bins; float least; U looks; float even; };
       const std::size_t kSenders = std::size_t(1) << num("table");
@@ -798,11 +798,18 @@ void film(Tracer& t, const std::string& out, const std::vector<std::string>& a) 
         gloss_at = g.upload(std::vector<Glosses>{{b[0].a, b[1].a, b[2].a, b[3].a, b[4].a, b[5].a, b[6].a, U(kSenders - 1), float(real("sends")), num("ways"), float(real("lobes")), num("reads"), float(real("evenly"))}}), sent_count = b[6];
         g.once([&](VkCommandBuffer c) { for (int k : {0, 2, 3}) vkCmdFillBuffer(c, b[std::size_t(k)].b, 0, VK_WHOLE_SIZE, 0); });
       }
-      Buffer set = g.upload(std::vector<One>{{lobes.a, num("rays"), num("follows"), num("still"), float(t.rec.height) / t.down0, num("held"), std::max(num("spots"), 1u), float(real("cones")), float(real("soft")), num("owns"), float(real("blurs")), num("nears"), num("guides"), num("hard"), float(real("cone")), gloss_at.a}});
+      Buffer set = g.upload(std::vector<One>{{lobes.a, num("rays"), num("follows"), num("still"), float(t.rec.height) / t.down0, num("held"), std::max(num("spots"), 1u), float(real("cones")), float(real("soft")), num("owns"), float(real("blurs")), num("nears"), num("guides"), num("hard"), float(real("cone")), std::max(num("clears"), 1u), 0, gloss_at.a}});
       Buffer places = g.buffer(px * 16), parts = g.buffer(px * 80), planes = g.buffer(px * 128), sums = g.buffer(t.sums()), host = g.buffer(px * 128, true), missed = g.buffer(16), hard = g.buffer(px * 4);
       const auto one_push = [&](std::initializer_list<Address> a) { Push q = push(f, a); q.slot = t.top(f), q.p[7] = set.a; return q; };
       g.once([&](VkCommandBuffer c) { vkCmdFillBuffer(c, parts.b, 0, VK_WHOLE_SIZE, 0), vkCmdFillBuffer(c, sums.b, 0, VK_WHOLE_SIZE, 0), vkCmdFillBuffer(c, missed.b, 0, VK_WHOLE_SIZE, 0); });
       pass("stands", f, [&](VkCommandBuffer c) { t.run(c, t.kernel("csStands", "", "one"), one_push({places.a, hard.a}), t.across(), t.down()); });
+      if (num("behind")) {
+        Push q = one_push({places.a, hard.a, 0, 0, 0, missed.a});
+        q.x = num("behind") > 1 ? num("behind") : std::max(t.rec.height * 24 / 540, 1u);
+        pass("behind", f, [&](VkCommandBuffer c) { t.run(c, t.kernel("csBehind", "", "one"), q, t.across(), t.down()); });
+        g.once([&](VkCommandBuffer c) { VkBufferCopy r{0, 0, 16}; vkCmdCopyBuffer(c, missed.b, counted.b, 1, &r); });
+        times["pixels looked behind, 1000ths"].push_back(1000. * *static_cast<const U*>(counted.p) / double(px));
+      }
       const bool exact = how == "exact";
       Buffer bs{}, two[2]{}, shine_ = g.buffer(px * kLight);
       if (!exact) {
@@ -945,7 +952,7 @@ void film(Tracer& t, const std::string& out, const std::vector<std::string>& a) 
       double ms = 0, taken = samples;
       const U most = std::max(samples, num("most"));
       const auto take = [&](U done, U upto, std::size_t many) {
-        const U part = U(std::clamp<std::size_t>(8000000 / std::max<std::size_t>(many, 1), 1, 64));
+        const U part = U(std::clamp<std::size_t>((num("closed") ? 2000000 : 8000000) / std::max<std::size_t>(many, 1), 1, 64));
         for (; done < upto; done += part) {
           Push q = push(f, {sums.a, bright.a, rs.a, cells_at.a, listed.a, aux.a});
           q.slot = t.top(f), q.n = std::min(part, upto - done), q.seed = done, q.x = U(r.size()), q.y = U(many), q.z = most;

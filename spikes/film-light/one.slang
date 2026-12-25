@@ -37,6 +37,7 @@ struct One {
     uint guides;         // so many ways along a polished pixel's lobe are held against what is kept, and one of them gets the ray
     uint hard;           // 1: a pixel that shows more than one surface gets its light by each of the view's rays
     float cone;          // how much of a kept bin's width widens what its rays meet
+    uint clears, pad2;   // whole paths for each of the view's samples that falls on a clear thing
     Glosses* gloss;      // light kept by place and way; 0: none: a ray goes on as the tracer's (bringFrom)
 };
 One* one_() { return (One*)p.h; }
@@ -511,6 +512,24 @@ void csStands(uint3 t : SV_DispatchThreadID) {
     ((float4*)p.a)[pixelOf(t.xy)] = float4(c[0], c[63], cut, gap);
     if (p.b != nullptr) ((uint*)p.b)[pixelOf(t.xy)] = others > 1u ? 1u : 0u;
 }
+// Where the lens can look behind what a pixel shows: where something farther off is seen no farther away than the two are blurred apart, and a little more for what moves.
+// a: csStands'; b: csStands' other, to which 2 is added there; f: uint, added to: how many. x: the farthest that is looked, px
+[shader("compute")]
+[numthreads(8, 8, 1)]
+void csBehind(uint3 t : SV_DispatchThreadID) {
+    if (any(t.xy >= uint2(S->width, S->height))) return;
+    const uint i = pixelOf(t.xy);
+    float4* stands = (float4*)p.a;
+    const float own = stands[i].x;
+    if (stands[i].z >= -1e8) return;                 // two things in the pixel: it has its far part already
+    const int most = int(p.x), by = max(most / 12, 1);
+    [loop] for (int y = -most; y <= most; y += by) [loop] for (int x = -most; x <= most; x += by) {
+        const int2 xy = int2(t.xy) + int2(x, y);
+        if (any(xy < 0) || any(xy >= int2(S->width, S->height))) continue;
+        const float apart = own - stands[pixelOf(uint2(xy))].y;
+        if (apart > S->height / 1080.0 && length(float2(x, y)) <= apart + 3.0 + float(by)) { ((uint*)p.b)[i] |= 2u; InterlockedAdd(((uint*)p.f)[0], 1u); return; }
+    }
+}
 struct Part { float4 near, far, discs, mirror, paint; };  // paint: the near part's colours, for a denoiser
 // A place's light, exposed, and the mirrored part of it.
 float3 lightThere(Hit h, Eye e, float size, uint instant, uint k, uint2 px, inout Rng rng, bool shown, out float3 mirror, out float3 paint) {
@@ -530,12 +549,12 @@ float3 lightThere(Hit h, Eye e, float size, uint instant, uint k, uint2 px, inou
     const Cells cells = *(Cells*)p.d;
     if (q.clear > 0.0) {  // no one's form yet: whole paths
         float3 sum = 0.0;
-        [loop] for (uint j = 0; j < 16u; ++j) {
+        [loop] for (uint j = 0; j < one_().clears; ++j) {
             const Parts o = pathFrom(q, p.slot, instant, p.moment, S->bounces, rng);
             const float3 l = (q.emitted + o.lampMatte + o.lampMirrored + o.roundMatte + o.roundMirrored) * c.exposure;
             if (all(l < 1e9)) sum += l;
         }
-        return sum / 16.0;
+        return sum / float(one_().clears);
     }
     Vis v;
     v.body = h.body, v.prim = h.prim, v.bary = h.bary;
@@ -547,7 +566,7 @@ float3 lightThere(Hit h, Eye e, float size, uint instant, uint k, uint2 px, inou
     // The pixel's own light where it is of this thing; else what those about it have.
     const uint own = pixelOf(px);
     const Frame lit_ = ((Frame*)p.c)[1];
-    const bool hard = one_().hard != 0u && one_().gloss != nullptr && ((uint*)p.f)[own] != 0u;
+    const bool hard = one_().hard != 0u && one_().gloss != nullptr && (((uint*)p.f)[own] & 1u) != 0u;
     const bool mine = !hard && shown && lit_.geo[own].body == h.body && dot(octahedral(lit_.geo[own].normal), q.n) > 0.7;
     const Taken s = takenFrom(lit_, v, uint2(~0u), about, 2.0);
     float3 matte, mirrored;
@@ -614,7 +633,7 @@ void csView(uint3 t : SV_DispatchThreadID) {
         const Hit h = closest(S, p.slot, instant, p.moment, e.from, e.way / size, cam.near * size, 1e30, true, rng);
         const float c = discOf(cam, h.any() ? h.t / size : kAway);
         // What it meets, and now and then what lies behind that; one call for both, since all of it is compiled in line.
-        const bool looks = cut < -1e8 && h.any() && (at & 3u) == 0u;
+        const bool looks = cut < -1e8 && h.any() && (at & 3u) == 0u && (p.f == nullptr || (((uint*)p.f)[i] & 2u) != 0u);
         [loop] for (uint turn = 0u; turn < (looks ? 2u : 1u); ++turn) {
             Hit b = h;
             float d = c;

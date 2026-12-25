@@ -1,0 +1,6 @@
+# spot.sh NAME MINUTES COMMAND...: on-l4.sh's commands on palladion-l4-spot in the card's line (GB=8, CORES=4); sources and kernels are built before it waits. $JUDGE: the python that seen.py needs, $PY: numpy's
+here=$(cd "$(dirname "$0")" && pwd); h=palladion-l4-spot; n=$1 m=$2; shift 2
+REACH=1 . "$here/away.sh"
+reached $h ssh -o ConnectTimeout=60 $h mkdir -p film-light/src film-light/judge/perf film-light/out film-light/stage || exit
+reached $h rsync -a --timeout=60 "$here"/*.{slang,cpp,h,sh,txt,py} "$here"/../../cpp/render/frame/colour/agx_film_contrast.spi1d "$here"/../../perf/tools/mark.sh $h:film-light/src/ || exit
+bash "$here/away.sh" $h $n "export JUDGE=\$HOME/.local/share/palladion-c11-stretch/venv/bin/python PY=\$HOME/cin3d/venv/bin/python OIDN=\$HOME/cin3d/blender-5.2.6-linux-x64/lib/libOpenImageDenoise.so.2; FREEZE=\$HOME/film-light/frozen/$n bash src/on-l4.sh > log/$n.build 2>&1 || { grep -m5 error log/$n.build || tail -5 log/$n.build; exit 1; }; ~/bin/l4-run --name 'C12-film-light: $n' --limit $m --cores ${CORES:-4} --gb ${GB:-8} --gpu --ahead 6 -- timeout $((m * 60)) bash \$HOME/film-light/frozen/$n/run.sh $(printf '%q' "$*"); rc=\$?; rm -rf \$HOME/film-light/frozen/$n; exit \$rc"

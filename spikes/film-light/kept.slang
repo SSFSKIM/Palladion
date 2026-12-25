@@ -20,7 +20,7 @@ struct Cells {
     float blunt;                          // the same after a matte surface, as a width: what mirrored light it gets is blurred by so much
     uint steps;                           // so many rays follow what is mirrored, one after another; the light kept at the last thing met then stands for what it mirrors (0: as many as it takes)
     uint4* lobes;                         // the engine's table of lobes; not 0: csFilm's paths have the lamps in closed form (closed.slang)
-    float blurs; uint pad_;               // by how much of what a path stands for the lamps' images in what it meets are widened
+    float blurs; uint closes;               // by how much of what a path stands for the lamps' images in what it meets are widened
 };
 static const uint kBins = 16u;            // along each side of the square a sphere is laid out on
 
