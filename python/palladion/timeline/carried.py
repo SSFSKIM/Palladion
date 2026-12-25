@@ -19,6 +19,7 @@ from palladion.animation.attach import FIRST, AttachRefused, from_the_start, hol
 from palladion.animation.follows import Follows, From
 from palladion.core import Group, Node
 from palladion.core import timing as T
+from palladion.core.nodes import _Container
 from palladion.core.properties import PLACING
 from palladion.mobject.effects import cast_by, tie
 from palladion.mobject.frame import carried, inverse, is_live, matmul3
@@ -132,6 +133,8 @@ class Carriers:
             refuse(f"the {'first' if at else 'second'} is held in the frame (`fix_in_frame`), and the other is not")
         if any(x is by.node for x in _above(n)):
             refuse("it is a part of that, and goes with it as it is")
+        if isinstance(n.parent, _Container):
+            refuse("its layout says where it is. Have the whole layout go along, or a copy of it that is in none")
         if is_live(*(v for prop in PLACING for v in _components(n.base(prop)))) or id(n) in self._following:
             refuse("it follows something else in this film. Have a layer of it go along (`P.Layer(x).attach_to(y)`), in which that "
                    "goes on")

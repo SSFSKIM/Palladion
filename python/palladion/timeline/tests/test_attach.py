@@ -161,6 +161,12 @@ def in_a_row(s, hand, cup):
     s.play(P.VGroup(hand, cup).animate.arrange(RIGHT))
 
 
+def item_of_a_layout(s, hand, cup):
+    a, b = triangle("a", 0, 0), triangle("b", 0, 0)
+    s.add(P.Flex(a, b))
+    a.attach_to(hand)
+
+
 def swap(s, hand, cup):
     cup.attach_to(hand)
     s.play(P.Swap(hand, cup))
@@ -168,7 +174,8 @@ def swap(s, hand, cup):
 
 @pytest.mark.parametrize("what, why", [
     (follows, "it follows something else in this film"),
-    (round_and_round, "only one can go along with the other"), (in_a_row, "each by a way of its own"), (swap, "each by a way of its own")],
+    (round_and_round, "only one can go along with the other"), (in_a_row, "each by a way of its own"), (swap, "each by a way of its own"),
+    (item_of_a_layout, "its layout says where it is")],
     ids=lambda x: x.__name__ if callable(x) else "")
 def test_what_the_build_refuses(what, why, stage) -> None:
     s, hand, cup = stage
