@@ -107,7 +107,12 @@ class Films {
     // More than a first view of so few pixels is given, so that a surface in the lists is whole at once.
     ask.pools = {{"nodes", A(kWidth) * kHeight * 16}, {"tail32", 60'000}, {"lists", A(kWidth) * kHeight}};
     // Surfaces one behind another may ask for more, once.
-    for (std::size_t known = 0; known != ask.pools.size() && !::testing::Test::HasFatalFailure();) {
+    std::size_t known = 0;
+    for (int asked = 0; known != ask.pools.size() && !::testing::Test::HasFatalFailure(); ++asked) {
+      if (asked == 4) {
+        ADD_FAILURE() << "it asks for more every time: " << ask.pools.back().first << " " << ask.pools.back().second;
+        break;
+      }
       known = ask.pools.size();
       Frame f;
       [&] {
