@@ -1311,9 +1311,9 @@ class FormCaster:
 
 class FormPaint(_Paint):
     """`fill_color` under the lights of `form`, its FormLight children in order (package.fbs FormPaint). `strokes`: the use of
-    an ImagePaint whose colours are numbers, `reach` how far they lead, `share` how much of the light is a stroke's. `base`: the
-    use of a gradient, an ImagePaint or a FieldPaint that lies there in place of `fill_color`. Where no light is, `shade` and a
-    sheen of `shade_sheen` are what is left of its colour. `casters` take of its lights what each has `shadowed`; `shadow`: how
+    an ImagePaint whose colours are numbers, `reach` how far they lead, `share` how much of the light is a stroke's, `torn` how
+    much its borders end in whole ones. `base`: the use of a gradient, an ImagePaint or a FieldPaint that lies there in place of
+    `fill_color`. Where no light is, `shade` and a sheen of `shade_sheen` are what is left of its colour. `casters` take of its lights what each has `shadowed`; `shadow`: how
     far that reaches (0: without an end), how soft its edge is, and how far above the form it is read, lengths of the form's, and
     what its softness gains by each unit it has gone; `ground`: a Form that a caster lies on, None for `form`."""
 
@@ -1322,12 +1322,12 @@ class FormPaint(_Paint):
     fill_color = Prop(P.FillColor, 3)
     shade = Prop(P.Shade, 3)
 
-    def __init__(self, form: Form, *children: Node, strokes: PaintUse | None = None, reach: float = 0.0, share: float = 0.0,
+    def __init__(self, form: Form, *children: Node, strokes: PaintUse | None = None, reach: float = 0.0, share: float = 0.0, torn: float = 0.0,
                  base: PaintUse | None = None, shade_sheen: float = 0.0, casters: Iterable[FormCaster] = (),
                  shadow: tuple[float, float, float, float] = (0.0, 0.0, 0.0, 0.0), ground: Form | None = None, **kw):
         super().__init__(*children, **kw)
         self.casters, self.shadow, self.ground = tuple(casters), shadow, ground
-        self.form, self.strokes, self.reach, self.share = form, strokes, float(reach), float(share)
+        self.form, self.strokes, self.reach, self.share, self.torn = form, strokes, float(reach), float(share), float(torn)
         self.base_paint, self.shade_sheen = base, float(shade_sheen)
 
     def named(self) -> list[Node]:

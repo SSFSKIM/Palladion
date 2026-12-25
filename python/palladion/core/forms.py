@@ -76,6 +76,7 @@ def write(e, n: N.Node) -> tuple[int, int]:
             fb.FormPaintAddStrokes(b, strokes)
             fb.FormPaintAddStrokeReach(b, n.reach)
             fb.FormPaintAddStrokeShare(b, n.share)
+            fb.FormPaintAddTorn(b, n.torn)
         if base is not None:
             fb.FormPaintAddBase(b, base)
         fb.FormPaintAddShadeSheen(b, n.shade_sheen)
