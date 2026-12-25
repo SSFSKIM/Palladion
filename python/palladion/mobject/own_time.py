@@ -355,33 +355,39 @@ def _said(compiler) -> dict[int, dict]:
     return words
 
 
-def first_seen(compiler, node, flicks: int) -> int | None:
-    """The earliest moment of its own time that `node` is drawn at from the scene's Flick `flicks` on, in Flicks, or that Flick
-    where a value says that time. None where no layer around it has time of its own. Before `lower`."""
-    words, around = _said(compiler), []
-    while node is not None and words:
-        if said := {w: c for w, c in words.get(id(node), {}).items() if w != "frames_held"}:
-            around.append(said)
-        node = node.parent
-    if not around:
-        return None
+def first_seen(compiler, node, solved) -> int | None:
+    """The moment, in the time that the layers around `node` keep for it, at which it is first seen, in Flicks: None where none of
+    them keeps any, or it is never seen. A layer that is later (`delay=`) shows that moment for so long, and one that goes round
+    begins with its round. Before `lower`."""
+    from palladion.core import timing as T
     from palladion.core.reach import _at as at_time
     from palladion.timeline.moments import _Moments
+    from palladion.timeline.trails import entrance
 
-    film = _Film(compiler, _Moments(compiler))
-    times = [e for said in reversed(around) if (e := film.time(said)) is not None]
-    if not times:
+    words, around, n = _said(compiler), [], node  # (a layer, what it says, what of it holds `node`), the innermost first
+    while words and n.parent is not None:
+        said = {w: c for w, c in words.get(id(n.parent), {}).items() if w != "frames_held"}
+        if said and n.group_part == fb.Part.Content:  # a mask is at the time around the layer, as `lower` has it
+            around.append((n.parent, said, n))
+        n = n.parent
+    if not around or (seen := entrance(compiler, node, solved)) is None:
         return None
-    end = max(film.length * film.frame, flicks)
-    many = max(1, min((end - flicks) // film.frame, 5000))
-    first = math.inf
-    for k in range(many + 1):
-        t = (flicks + (end - flicks) * k / many) / FLICKS_PER_SECOND
-        for e in times:
-            if (t := at_time(e, t)) is None:
-                return flicks
-        first = min(first, t)
-    return round(first * FLICKS_PER_SECOND)
+    film, first = _Film(compiler, _Moments(compiler)), None
+    for k, (layer, said, _) in enumerate(reversed(around)):
+        came = entrance(compiler, layer, solved)[1] * film.frame
+        now = came if first is None else first
+        inner = around[-k - 2][0] if k + 1 < len(around) else node
+        by_itself = entrance(compiler, inner, solved)[1] * film.frame
+        if by_itself > came:  # a part that comes later does so in the layer's time (`_Film.come_and_go`)
+            first = by_itself
+            continue
+        if "loop" in said and _at(film._steps(said["loop"]), now):
+            first = 0
+            continue
+        e = film.time({w: c for w, c in said.items() if w not in ("delay", "loop", "drawings")})
+        got = None if e is None else at_time(e, now / T.FLICKS_PER_SECOND)
+        first = now if got is None else round(got * T.FLICKS_PER_SECOND)
+    return first
 
 
 def lower(compiler) -> None:
