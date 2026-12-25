@@ -55,7 +55,8 @@ struct FrontArrives : IArriving {
 }
 float3 litRadiance<let NL : int>(Look d, float3 world, float3 nIn, bool front) {
     float3 n = normalize(nIn);
-    if (front == (d.meta.y != 0u)) n = -n;
+    const bool back = front == (d.meta.y != 0u);
+    if (back) n = -n;
     const float3 toEye = gScene.step.camPos.w > 0.5 ? normalize(gScene.step.camPos.xyz - world) : gScene.step.camBack.xyz;
     const Scattering s = metalRough(d.base.rgb, d.params.x, d.emission.w, d.emission.rgb, world, n, toEye);
     Lit* lit = litOf(gScene.shaded);
@@ -66,8 +67,10 @@ float3 litRadiance<let NL : int>(Look d, float3 world, float3 nIn, bool front) {
         arriving.front = frontOf(lit);
         const TrianglesOf whose = { gScene.shaded };
         arriving.found = frontSurface(arriving.front->surfaces[arriving.side], lit->camera, whose, sPixel, sDraw, sSamples, world, arriving.at);
-        if (!arriving.found && d.params.w != 0.0 && frontOfSame(arriving.front->surfaces[arriving.side], whose, sPixel, sDraw, arriving.at)) {
-            arriving.far = true, arriving.takes = d.base.a, arriving.lamps = (Lamp*)(lit->camera + 1);
+        Surface before;
+        if (back && d.params.w != 0.0 && nearSideOf(arriving.front->surfaces[arriving.side], whose, sPixel, sDraw, before)) {
+            arriving.at = before, arriving.found = false, arriving.far = true;
+            arriving.takes = d.base.a, arriving.lamps = (Lamp*)(lit->camera + 1);
             arriving.near = surfacePoint(lit->camera, sPixel, arriving.at);
             arriving.apart = abs(dot(arriving.near - world, arriving.at.flat));
             arriving.alike = saturate(5.0 * dot(arriving.at.normal, n) - 4.0);
