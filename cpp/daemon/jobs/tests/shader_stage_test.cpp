@@ -167,6 +167,25 @@ TEST(ShaderStage, AShaderOfNoFieldsIsOne) {
   EXPECT_TRUE(build(f, d)) << said(d);
 }
 
+TEST(ShaderStage, APaintIsCompiledForTheShapesThatWearIt) {
+  const auto worn = [](const std::string& body, double x, S::PaintUnit unit = S::PaintUnit::User) {
+    Film f;
+    const std::uint32_t hatch = f.s.shader(At::Paint, "Hatch", "import palladion.shader;\nstruct Hatch : IPaint {\n struct Params { float x; };\n static const uint reads = 0;\n static float4 eval(Params p, PaintPoint at, uint seed) {\n  " + body + "\n }\n};\n");
+    f.s.shader_value(hatch, "x", {x});
+    const std::uint32_t n = f.s.path(0, et::unit_square());
+    f.s.paint_with(n, true, hatch, unit);
+    return f;
+  };
+  Film f = worn("return float4(at.box * p.x, 0.0, 1.0);", 0.5);
+  ir::Diagnostics d;
+  const auto built = build(f, d);
+  ASSERT_TRUE(built) << said(d);
+  const auto c = ir::parse_container(built->file, ir::Verify::Full, d);
+  ASSERT_TRUE(c && c->package()->baked()->shaders());
+  EXPECT_EQ(c->package()->baked()->shaders()->Get(0)->point(), At::Paint);
+  EXPECT_NE(refused(worn("return float4(at.box / p.x, 0.0, 1.0);", 0)).find("SHADER_SOURCE look.slang:6 \"Hatch\" returns what is no finite number, from a division"), std::string::npos);
+}
+
 TEST(ShaderStage, EachUseIsTriedWithItsOwnTextures) {
   // Paper of no cells divides by 0 only where the second effect reads it.
   const std::string both = with("return random(seed, 0, int3(int2(xy) / p.cells, 0)) * float2(1.0, 0.5);", "return float2(p.cells);");

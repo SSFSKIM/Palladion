@@ -119,7 +119,7 @@ std::shared_ptr<const PictureContent> silhouette(const std::shared_ptr<const Pic
     Draw2& d = draws[i];
     if (seen[i] != Seen::Shown || d.color[3] == 0) continue;
     if (d.form && d.form->base[3] == 0) continue;
-    if (d.field || (d.picture && d.picture->soft)) continue;
+    if (d.field || d.shader || (d.picture && d.picture->soft)) continue;
     float least = 1, most = 1;
     if (d.gradient) {
       const auto alpha = [](const GradientStop& s) { return s.color[3]; };
@@ -194,7 +194,7 @@ void paint_with(Draw2& d, const SoftPaint& paint, const Affine2d& place, const s
     const Vec3 c = paint.colour.value_or(Vec3{});
     d.color = {c[0], c[1], c[2], alpha};
   }
-  d.gradient = nullptr, d.field = nullptr, d.form = nullptr, d.rest = nullptr;
+  d.gradient = nullptr, d.field = nullptr, d.form = nullptr, d.shader = nullptr, d.rest = nullptr;
   d.picture = std::move(u);
 }
 

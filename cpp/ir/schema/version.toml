@@ -53,6 +53,8 @@
 #     ShaderFieldType.Field1 to Field3), and columns of 16-bit floats (ColumnData.halves).
 #     A formula reads one (ExprOp.Field).
 # 60: light and mist in the air of a 3D scene: Density with its DensityKind, and Strength.
-# 61: an outline whose points go through one formula of numbers they bring (MappedPath).
-version = 61
-fingerprint = "5c01e6f5ed8507844ad946f8977fdbe1ae0b0fc6f400638c99f79791aa0c311d"
+# 61: a painted surface: ShaderPoint.PaintedSurface, Shader.lamps, BakedShader.lamps.
+# 62: a fill or a stroke by a shader: ShaderPoint.Paint, a PaintUse of a Shader.
+# 63: an outline whose points go through one formula of numbers they bring (MappedPath).
+version = 63
+fingerprint = "0"

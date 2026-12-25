@@ -386,6 +386,9 @@ std::shared_ptr<loop::Described> FrameMaker::make(
       return refuse("a surface wears a shader of the package (ShaderMaterial), which this engine draws on Vulkan alone so far");
     roots.lit = true;
   }
+  const bool painted = !scene::paint_calls(*description).empty();
+  if (painted && !outlines_) return refuse("a shape is painted by a shader of the package (ShaderPaint), which this preset does not draw");
+  if (painted && !brought.shaders) return refuse("a shape is painted by a shader, and the package brought none");
   regions::Producers data;
   const auto failed = [&](const std::exception& e) {
     // The mesh's loader names the content. Add its package draw(s) to the
@@ -416,7 +419,8 @@ std::shared_ptr<loop::Described> FrameMaker::make(
     }
     if (layers) kept = coverage2d::read_layers(*description, int(settings.output_width), int(settings.output_height), resources, layers, paths_, soft_,
                                                  coverage2d::kMostLayerBytes, alone && !preset.group(coverage2d::kPartsKind).empty());
-    if (kept.layers) read = coverage2d::layered_steps(*kept.layers, kept.parts.get());
+    if (painted) read = coverage2d::shaded_steps(*description, kept.layers.get(), kept.parts.get(), int(settings.output_width), int(settings.output_height), resources);
+    else if (kept.layers) read = coverage2d::layered_steps(*kept.layers, kept.parts.get());
     // What draws and lights its two views as nodes of their own takes cards from their paths alone.
     const graph::Views views = graph::views_of(*description, roots);
     if (roots.cards && layers && !roots.lit && !roots.ids && !preset.group(coverage2d::kCardsKind).empty() && views != graph::Views::Each &&
@@ -439,7 +443,7 @@ std::shared_ptr<loop::Described> FrameMaker::make(
       for (const auto& w : rows::works_of(*k.seen->scene3))
         if (std::ranges::none_of(works, [&](const auto& x) { return x->hash == w->hash; })) works.push_back(w);
   try {
-    if ((worn || !description->effects.empty()) && shaders) also = package::pictures(*description, *shaders, resources);
+    if ((worn || painted || !description->effects.empty()) && shaders) also = package::pictures(*description, *shaders, resources);
     for (const auto& r : also) before_tables += r.contents.size();
     if (!works.empty()) {
       tables = std::make_shared<rows::Residents>(works, description);
@@ -528,7 +532,7 @@ std::shared_ptr<loop::Described> FrameMaker::make(
         const auto& m = data.view->mesh(draw);
         return rays::FrameData::Mesh{m, m.place};
       });
-    if (worn || !description->effects.empty())
+    if (worn || painted || !description->effects.empty())
       data.shaders = std::make_shared<const package::FrameData>(*description, shaders, first, data.view ? data.view->first_also() : 0, *store_,
                                                                 std::array{std::uint32_t(settings.output_width), std::uint32_t(settings.output_height)});
     if (worn) data.materials = std::make_shared<const materials::FrameData>(data.view, data.shaders);

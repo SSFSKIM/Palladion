@@ -146,11 +146,13 @@ def _drawn_gradient(gradient, handle):
         return gradient
     who = "this" if handle is None else repr(handle)
     if handle is not None and handle._material() and not isinstance(gradient, Gradient):  # a surface wears a picture
+        if _gradients.shaded(gradient):
+            raise TypeError(f"{gradient!r} given to {who}: a ShaderPaint is for a flat shape. A surface wears a ShaderMaterial, `material=`")
         if _IN_CALL and CALL.get() is not None:
             raise NotImplementedError(f"{who}: an updater does not give a surface {gradient!r}: give it before the timeline")
         return gradient
     raise NotImplementedError(
-        f"{gradient!r} given to {who}, which is painted with one colour: shapes made of paths take a gradient or a picture. " + (
+        f"{gradient!r} given to {who}, which is painted with one colour: shapes made of paths take a gradient, a picture or a ShaderPaint. " + (
             "Lay it on a rectangle and see that through the letters, `P.Layer(panel, mask=words)`" + (
                 "; to colour them one by one, `set_color_by_gradient(a, b)`" if isinstance(gradient, Gradient) else "")
             if hasattr(handle, "_glyphs") else
@@ -336,9 +338,11 @@ class StyleMixin:
     def _set_material(self, name: str, value) -> None:
         node = self.node
         if name == "fill_color" and node.shader is not None:
-            from palladion.three_d.materials import refuse_beside
+            from palladion.three_d.materials import refuse_color
 
-            refuse_beside(type(self).__name__, "color", node.shader)
+            if isinstance(value, Paint):
+                raise TypeError(f"{type(self).__name__}: the colour that its material reads is one colour, not {type(value).__name__}")
+            refuse_color(type(self).__name__, node)
         if isinstance(value, Paint):
             if name == "fill_color":
                 from palladion.three_d.images import wear

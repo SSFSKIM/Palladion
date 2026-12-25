@@ -59,6 +59,7 @@ void draw2_parts(Encoder& e, const Draw2& d) {
   }
   if (d.field) e.hash(d.field->hash);
   if (d.form) e.hash(d.form->hash);
+  if (d.shader) e.hash(d.shader->hash);
   if (d.edge) e.hash(d.edge->hash);
   if (d.rest) e.hash(d.rest->hash);
 }
@@ -234,6 +235,9 @@ Hash scene3_hash(const Scene3& s, Bytes* preimage) {
   for (const Lamp& l : s.lamps) e.f32s(l.value.at(0).direction).f32s(l.value.at(0).color).f32(l.value.at(0).strength);
   e.f32s(s.sky.at(0).overhead);
   e.raw(s.origin.data(), sizeof s.origin).hash(draws).hash(cards);
+  // Which lamps painted surfaces name, where they do.
+  for (std::size_t k = 0; k < s.lamps.size(); ++k)
+    if (s.lamps[k].named) e.u32(std::uint32_t(k)).u32(s.lamps[k].named);
   if (!usual_light(s)) {  // else the bytes from before the rest of it
     const std::size_t steps = light_steps(s).value_or(1);  // whoever takes light from outside asks this first
     e.u64(steps);
@@ -383,6 +387,10 @@ Hash shader_call_hash(const ShaderCall& c, Bytes* preimage) {
   for (const ShaderCall::Sampler& s : c.samplers) e.present(s.smooth).u8(std::uint8_t(s.u)).u8(std::uint8_t(s.v));
   if (c.point == schema::ShaderPoint::DataTexel) e.u8(std::uint8_t(c.format)).u32(c.width).u32(c.height);
   if (c.point == schema::ShaderPoint::FrameFilter) e.u8(std::uint8_t(c.reach_unit)).f32(c.reach);
+  if (c.point == schema::ShaderPoint::PaintedSurface) {
+    e.count(c.lamps);
+    for (const std::uint32_t l : c.lamps) e.u32(l);
+  }
   return e.done();
 }
 

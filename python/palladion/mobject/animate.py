@@ -67,7 +67,6 @@ from palladion.ir.diagnostics import DiagnosticError
 from palladion.ir.schema_fb import PropertyId
 from palladion.paint import node as _gradients
 from palladion.paint.gradients import Paint
-from palladion.paint.images import ImagePaint
 from palladion.theme import constants as C
 from palladion.theme.colors import _computed, srgb_to_linear
 from palladion.theme.colors import color as _color
@@ -1830,8 +1829,8 @@ class _View:
         if self._material() and isinstance(value, Paint):
             raise NotImplementedError(f"{real!r}.animate: the colour of a surface does not change into an image yet. Give it the image "
                                       "before the scene plays, or show another surface in its place: `P.FadeTransform(it, other)`")
-        pictured = name.endswith("color") and self._paints() and isinstance(
-            _gradients.given(real.node, _gradients.part_of(name)), ImagePaint)
+        pictured = name.endswith("color") and self._paints() and _gradients.fixed(
+            _gradients.given(real.node, _gradients.part_of(name)))
         if pictured and getattr(self._vs.builder, "_keeps_pictures", False):
             return
         if name.endswith("color") and self._paints() and (isinstance(value, Paint) or pictured):
@@ -1974,9 +1973,9 @@ class _View:
                 name = MATERIAL_PAINT[name]
                 if name == "base_color":
                     if self.node.shader is not None:
-                        from palladion.three_d.materials import refuse_beside
+                        from palladion.three_d.materials import refuse_color
 
-                        refuse_beside(type(self).__name__, "color", self.node.shader)
+                        refuse_color(type(self).__name__, self.node)
                     if any(m.kind == "color" for m in self.node.maps):
                         raise NotImplementedError("a surface's colour is an image, which does not change into one colour yet: "
                                                   "show another surface in its place (`P.FadeTransform`), or `.set_color(...)` at once")

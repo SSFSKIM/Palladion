@@ -1064,7 +1064,7 @@ UNITS = {"user": fb.PaintUnit.User, "box": fb.PaintUnit.Box}
 
 @dataclass(frozen=True)
 class PaintUse:
-    """A use of a gradient, a SoftPicture or an ImagePaint as a path's fill or stroke (package.fbs PaintUse): `node`
+    """A use of a gradient, a SoftPicture, an ImagePaint or a Shader that is a paint as a path's fill or stroke (package.fbs PaintUse): `node`
     lies in the user's box (`unit="box"`: (0, 0) to (1, 1), from its lowest x and y) or in its own coordinates, after
     `place`, six numbers as `Affine2d` has them, or a function of the user that gives them as the package is written."""
 
@@ -1073,8 +1073,8 @@ class PaintUse:
     unit: str = "user"
 
     def __post_init__(self):
-        if not isinstance(self.node, _Paint):
-            raise TypeError(f"a paint is a gradient, a SoftPicture, an ImagePaint or a FormPaint, not {type(self.node).__name__}")
+        if not isinstance(self.node, _Paint) and not getattr(self.node, "paint", False):
+            raise TypeError(f"a paint is a gradient, a SoftPicture, an ImagePaint, a FormPaint or a Shader that is one, not {type(self.node).__name__}")
         if self.unit not in UNITS:
             raise ValueError(f'unit is "user" or "box", not {self.unit!r}')
         if not (self.place is None or callable(self.place)):

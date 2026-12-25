@@ -33,7 +33,11 @@ struct PlacesPush {
 };
 static_assert(sizeof(PlacesPush) == 120);
 constexpr uint32_t kMostPlaces = 1 << 14;  // one pass writes: as many as thousands of blurred draws have
-graph::PassTemplate places_pass(gpu::DeviceClass, uint32_t paints, uint32_t places);
+// It names the pictures that the package's shaders make for the node too, its last port, whose addresses it writes.
+graph::PassTemplate places_pass(gpu::DeviceClass, uint32_t paints, uint32_t places, const graph::NodeShape& shape);
+// The uses of those pictures, by a pass that draws with them.
+void read_shaded(graph::PassTemplate&, const graph::NodeShape&);
+std::string shaded_error(const regions::FrameContext&, std::span<const graph::Node* const>);  // empty: the graph and the frame's data agree on them
 std::vector<uint64_t> front_slots(const bin::Upload&);  // the bytes that the front passes take for it, by buffer
 gpu::ComputePipelineDesc places_kernel(std::vector<std::shared_ptr<const gpu::ShaderModule>>& modules);
 inline uint64_t places_bytes(const PaintTable& t) { return std::max<uint64_t>(t.places.size() * sizeof t.places[0], 16); }
@@ -57,7 +61,7 @@ inline graph::Implementation member(const char* id) {
   i.kind = kKind;
   i.id = id;
   i.group = kGroup;
-  i.forms = {regions::kOverlayTiled, graph::kIds, {{kLayerForm}, {regions::kOverlayTiled}}};
+  i.forms = {regions::kOverlayTiled, graph::kIds, {{kLayerForm}, {regions::kOverlayTiled}, {regions::kShaderPaint}}};
   i.exec.outputs = [](const graph::SizeContext& c) {
     return std::vector<std::vector<uint64_t>>{
         {regions::overlay_pixel_bytes(c.width, c.height), regions::overlay_tile_bytes(c.width, c.height)}, {}};

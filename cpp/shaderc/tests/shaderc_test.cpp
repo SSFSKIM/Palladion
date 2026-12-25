@@ -217,7 +217,7 @@ TEST(Shaderc, AFaultIsToldAtTheAuthorsLine) {
   // Part 1: what the front end finds.
   EXPECT_EQ(compiled_says(effect("return c * q.x;")), "look.slang:5: undefined identifier 'q'\n");
   EXPECT_EQ(compiled_says("import palladion.shader;\nstruct E : IFrameEffect {\n struct Params {};\n static float4 eval(Params p, float4 c) { return c; }\n};\n"),
-            "look.slang:4: member 'eval' does not match interface requirement\n");
+            "look.slang:4: member 'eval' does not match interface requirement; IFrameEffect asks for `static float4 eval(Params p, FramePoint at, float4 colour, uint seed);`\n");
   EXPECT_EQ(compiled_says(effect("return c;"), "F"), "look.slang:0: has no type F; its types are E\n");
   EXPECT_EQ(compiled_says("import palladion.shader;\nstruct E { struct Params {}; };\n"), "look.slang:2: E is no IFrameEffect, IFrameFilter or IFramePasses, one of which an effect is\n");
   EXPECT_EQ(compiled_says(effect("float4 v; return v;")), "look.slang:5: use of uninitialized variable 'v'\n");
@@ -614,7 +614,7 @@ std::string surface_says(const std::string& text, std::vector<std::uint32_t> wor
   const auto r = surface(text);
   if (!r->compiled || r->compiled->codes.empty()) return "does not compile: " + (r->compiled ? said(r->compiled->messages) : "");
   auto q = check(*r->compiled, std::move(words));
-  q.check->reads = r->compiled->reads;
+  q.check->reads = r->compiled->reads, q.check->lamps = r->compiled->lamps;
   const auto c = client().ask(q);
   EXPECT_EQ(c->ended, wire::Ended::Well);
   EXPECT_GE(c->checked ? c->checked->runs : 0, 1u);
@@ -669,7 +669,7 @@ TEST(Shaderc, AMaterialIsHeldToWhatItSaysItReads) {
   EXPECT_EQ(why(material("return metalRough(0.5, 0.0, p.x).withNormal(at.tangentNormal(float3(0.1, 0.0, 0.9)));")), "look.slang:2: reads the point's uv, and its `reads` is without kReadsUv: it would be 0\n");
   EXPECT_EQ(why(material("return metalRough(at.uv2.xyx, 0.0, p.x);", "float x;", "kReadsUv")), "look.slang:2: reads the point's uv2, and its `reads` is without kReadsUv2: it would be 0\n");
   EXPECT_EQ(why(material("return metalRough(0.5, 0.0, p.x);", "float x;", "64u")), "look.slang:2: has a `reads` of 64; it is made of kReadsUv, kReadsUv2, kReadsColor and kReadsValue, or 0\n");
-  EXPECT_EQ(why(effect("return c;")), "look.slang:2: E is no ISurfaceMaterial, which a surface's material is\n");
+  EXPECT_EQ(why(effect("return c;")), "look.slang:2: E is no ISurfaceMaterial and no IPaintedSurface, one of which a surface wears\n");
   EXPECT_EQ(compiled_says(material("return metalRough(0.5, 0.0, p.x);")), "look.slang:2: E is no IFrameEffect, IFrameFilter or IFramePasses, one of which an effect is\n");
 }
 
@@ -682,6 +682,128 @@ TEST(Shaderc, AMaterialIsTriedOnPointsOfASurface) {
   EXPECT_TRUE(root.starts_with("look.slang:6: ") || root.starts_with("look.slang:7: ")) << root;
   EXPECT_NE(root.find("of a surface's own space"), root.npos) << root;
   const std::string ranged = surface_says(material("return metalRough(0.5, 0.0, sqrt(1.9 - p.x));", "[Range(0.0, 2.0)] float x;"));
+  EXPECT_NE(ranged.find("with x = 2"), ranged.npos) << ranged;
+}
+
+std::string painted(const std::string& body, const std::string& lamps = "1", const std::string& fields = "float x;", const std::string& reads = "0") {
+  return "import palladion.shader;\nstruct E : IPaintedSurface {\n    struct Params { " + fields + " };\n    static const uint reads = " + reads + ";\n    static const uint lamps = " + lamps +
+         ";\n    static Answer eval(Params p, MaterialPoint at, Arriving light) {\n" + body + "\n    }\n};\n";
+}
+
+TEST(Shaderc, APaintedSurfaceIsToldWhatArrives) {
+  constexpr std::uint32_t kUv = 1, kTogether = 1u << 16, kOpen = 1u << 17, kRest = 1u << 19;
+  const auto r = surface(painted("        const Amount s = 0.2 + 0.8 * light.lamps[0].lit - 0.3 * (1.0 - light.open);\n"
+                                 "        return shown(tones(s, 0.1, p.ink, at.base, 0.8, 1.2, float4(0.1, 0.4, 0.6, 0.9), p.x) + at.uv.x * light.rest);", "1", "float x; [Color] float3 ink;", "kReadsUv"), true);
+  ASSERT_TRUE(r->compiled);
+  const wire::CompiledT& c = *r->compiled;
+  ASSERT_EQ(said(c.messages), "");
+  EXPECT_EQ(c.point, 4);
+  EXPECT_EQ(c.lamps, 1);
+  EXPECT_EQ(c.reads, kUv | kOpen | kRest);  // and what of the light it looks at, by itself
+  EXPECT_EQ(c.kernel, "painted_surface.v1");
+  EXPECT_EQ(c.codes.size(), 2u);
+  EXPECT_EQ(surface(painted("return asLight(light.together.value);", "0"))->compiled->reads, kTogether);
+  EXPECT_EQ(surface(painted("return shown(step(light.shine, 1.0, 0.1));", "0"))->compiled->reads, 1u << 22);
+  const auto why = [](const std::string& text) { return said(surface(text)->compiled->messages); };
+  EXPECT_EQ(why(painted("return shown(light.lamps[1].arrives.value);")), "look.slang:2: reads more of light.lamps than its `lamps`, which is 1: the others would be dark\n");
+  EXPECT_EQ(why(painted("return shown(1.0);", "5")), "look.slang:2: has `lamps` of 5; a surface names 0 to 4, and the light of the others is in light.together and light.rest\n");
+  EXPECT_EQ(why(painted("return shown(at.uv.xyx);")), "look.slang:2: reads the point's uv, and its `reads` is without kReadsUv: it would be 0\n");
+}
+
+TEST(Shaderc, APlanetsNormalIsNoFault) {  // a surface has a point at its middle as good as never
+  EXPECT_EQ(surface_says(painted("return shown(0.5 + 0.5 * normalize(at.position) * normalize(at.own));", "0")), "");
+}
+
+TEST(Shaderc, TheBuildFindsWhichMaterialsLetLightThrough) {
+  constexpr std::uint32_t kLets = 1u << 24;
+  const auto of = [](const std::string& text) {
+    const auto r = surface(text);
+    EXPECT_EQ(said(r->compiled->messages), "") << text;
+    return r->compiled->reads & kLets;
+  };
+  EXPECT_EQ(of(painted("return shown(p.x);", "0")), 0u);
+  EXPECT_EQ(of(painted("Answer a = shown(p.x); if (at.front) a = asLight(light.together.value); return a;", "0")), 0u);
+  EXPECT_EQ(of(painted("Answer a = shown(0.0); for (uint k = 0u; k < 4u; ++k) if (at.own.x > float(k)) a = shown(p.x); return a;", "0")), 0u);
+  EXPECT_EQ(of(painted("return shown(p.x).withOpacity(p.x);", "0")), kLets);
+  EXPECT_EQ(of(painted("Answer a = shown(p.x); if (at.front) a = a.withOpacity(0.5); return a;", "0")), kLets);
+}
+
+TEST(Shaderc, APaintedSurfaceIsTriedInEveryLight) {
+  EXPECT_EQ(surface_says(painted("return shown(light.lamps[0].lit.held(0.0, 1.0).power(p.x).value * at.base);")), "");
+  // What only a dark place, or a place turned from the lamp, brings out.
+  const std::string dark = surface_says(painted("return shown(light.rest / max(light.rest.x, max(light.rest.y, light.rest.z)));", "0"));
+  EXPECT_NE(dark.find("division of 0 by 0"), dark.npos) << dark;
+  const std::string behind = surface_says(painted("return shown(sqrt(light.lamps[0].facing.value));"));
+  EXPECT_NE(behind.find("NaN"), behind.npos) << behind;
+}
+
+// ---- A shape's paint ----
+
+std::string paint(const std::string& body, const std::string& fields = "float x;", const std::string& reads = "0") {
+  return "import palladion.shader;\nstruct E : IPaint {\n    struct Params { " + fields + " };\n    static const uint reads = " + reads + ";\n    static float4 eval(Params p, PaintPoint at, uint seed) {\n" + body + "\n    }\n};\n";
+}
+std::unique_ptr<wire::ReplyT> on_shape(const std::string& text, bool metal = false) {
+  auto q = compile(text, "E", false, metal);
+  q.compile->paint = true;
+  return client().ask(q);
+}
+std::string paint_says(const std::string& text, std::vector<std::uint32_t> words = {bits(1)}) {
+  const auto r = on_shape(text);
+  if (!r->compiled || r->compiled->codes.empty()) return "does not compile: " + (r->compiled ? said(r->compiled->messages) : "");
+  const auto c = client().ask(check(*r->compiled, std::move(words)));
+  EXPECT_EQ(c->ended, wire::Ended::Well);
+  EXPECT_GE(c->checked ? c->checked->runs : 0, 1u);
+  return c->checked ? said(c->checked->messages) : "no answer";
+}
+
+TEST(Shaderc, APaintCompilesForBothTargets) {
+  const auto r = on_shape(paint("        const float2 q = at.position * 4.0;\n        const float line = lerp(0.5, step(0.5, frac(q.x)), resolved(0.25, at.step));\n"
+                                "        const float3 c = linear(at.sample(p.map, p.s).rgb) * p.ink * line * (0.9 + 0.1 * random(seed, 1u, int3(int2(floor(q)), 0)));\n"
+                                "        return float4(encoded(c), 1.0) * p.x + p.heat.at(at.box) * 0.01;",
+                                "float x; [Color] float3 ink; [Color] Tex2D map; Sampler s; Field2<float> heat;"),
+                          true);
+  ASSERT_TRUE(r->compiled);
+  const wire::CompiledT& c = *r->compiled;
+  ASSERT_EQ(said(c.messages), "");
+  EXPECT_EQ(c.point, 5);
+  EXPECT_EQ(c.reads, 0u);
+  EXPECT_EQ(c.kernel, "paint.v1");
+  ASSERT_EQ(c.codes.size(), 2u);
+  EXPECT_GT(c.operations, 30u);
+  EXPECT_GE(c.texture_reads, 1u);
+  const std::string path = ::testing::TempDir() + "pld_paint_" + std::to_string(::getpid()) + ".spv";
+  std::ofstream(path, std::ios::binary).write(reinterpret_cast<const char*>(c.codes[0]->code.data()), std::streamsize(c.codes[0]->code.size()));
+  EXPECT_EQ(std::system((std::string(PLD_SPIRV_VAL) + " --target-env vulkan1.3 " + path).c_str()), 0);
+  std::remove(path.c_str());
+  const std::string metal(c.codes[1]->code.begin(), c.codes[1]->code.end());
+  EXPECT_NE(metal.find("csPackage"), metal.npos);
+}
+
+TEST(Shaderc, WhatIsNoPaintIsRefused) {
+  const auto why = [](const std::string& text) { return said(on_shape(text)->compiled->messages); };
+  EXPECT_EQ(why(effect("return c;")), "look.slang:2: E is no IPaint, which a shape's paint is\n");
+  EXPECT_EQ(compiled_says(paint("return p.x;")), "look.slang:2: E is no IFrameEffect, IFrameFilter or IFramePasses, one of which an effect is\n");
+  EXPECT_EQ(why(paint("return at.across * p.x;", "float x;", "kReadsStroke")),
+            "look.slang:2: has a `reads` of kReadsStroke, and a paint is not told yet where along a stroke it is; static const uint reads = 0;\n");
+  EXPECT_EQ(why(paint("return p.x;", "float x;", "3")), "look.slang:2: has a `reads` of 3; a paint's is 0\n");
+  std::string fields = "float x;", sum = "p.x * 0.0";
+  for (int k = 0; k < 7; ++k) fields += " Tex2D t" + std::to_string(k) + ";", sum += " + p.t" + std::to_string(k) + ".Load(int3(0)) * 0.1";
+  const std::string many = why(paint("return " + sum + ";", fields));
+  EXPECT_NE(many.find("reads 7 textures"), many.npos) << many;
+}
+
+TEST(Shaderc, APaintIsTriedInItsShapeAndRoundIt) {
+  EXPECT_EQ(paint_says(paint("return float4(saturate(at.box), resolved(0.1, at.step), 1.0) * p.x;")), "");
+  EXPECT_EQ(paint_says(paint("return saturate(1.0 - length(at.position)) * p.x;")), "");
+  // What only a place outside the box, or a shape turned over, brings out, at its line.
+  const std::string outside = paint_says(paint("        const float r = sqrt(at.box.x * (1.0 - at.box.x));\n        return saturate(r) * p.x;"));
+  EXPECT_NE(outside.find("NaN"), outside.npos) << outside;
+  EXPECT_NE(outside.find("of the shape's box"), outside.npos) << outside;
+  const std::string turned = paint_says(paint("return saturate(sqrt(at.positionX.x)) * p.x;"));
+  EXPECT_NE(turned.find("NaN"), turned.npos) << turned;
+  const std::string alpha = paint_says(paint("return float4(0.5, 0.5, 0.5, 1.0 + p.x);"));
+  EXPECT_NE(alpha.find("returns an alpha of 2; it is 0 to 1"), alpha.npos) << alpha;
+  const std::string ranged = paint_says(paint("return sqrt(1.9 - p.x) / 2.0;", "[Range(0.0, 2.0)] float x;"));
   EXPECT_NE(ranged.find("with x = 2"), ranged.npos) << ranged;
 }
 

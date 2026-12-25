@@ -13,6 +13,7 @@ from palladion.core import ColorBy
 from palladion.expr import call_site
 from palladion.mobject import frame, stepping
 from palladion.mobject.handle import Mobject
+from palladion.paint.node import shaded
 from palladion.theme.colors import srgb_to_linear
 from palladion.theme.colors import color as _color
 from palladion.theme.palettes import DEFAULT_PALETTE, palette_stops
@@ -297,7 +298,7 @@ def surface_look(node, what: str, *, material, color, default, color_by=None, pa
               "occlusion": occlusion is not None}
     if (stated := [name for name, is_stated in beside.items() if is_stated]):
         refuse_beside(what, stated[0], material)
-    wear_material(node, what, material, (0.5, 0.5, 0.5))
+    wear_material(node, what, material, srgb_to_linear(_color(default)) if getattr(material, "_own", False) and default != "height" else (0.5, 0.5, 0.5))
     if color is not None:
         node.base_color = srgb_to_linear(_color(color))
 
@@ -312,6 +313,8 @@ def surface_color(node, what: str, *, color, default, color_by, palette, color_r
             color_by = "height"
         else:
             color = default
+    if shaded(color):
+        _refuse(f"{what}(color={color!r}): a ShaderPaint is for a flat shape. A surface wears a ShaderMaterial, `material=`")
     if isinstance(color, ImagePaint):
         node.base_color = (1.0, 1.0, 1.0)
         lay(node, what, color, "color", closes=closes)

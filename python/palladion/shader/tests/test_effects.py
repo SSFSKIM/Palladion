@@ -172,11 +172,12 @@ def test_a_copy_is_an_effect_of_its_own():
     assert [w.fields(i)["radius", 0] for i in w.effects] == [(.1,), (.4,)]
 
 
-def test_a_field_named_as_something_an_object_has_goes_through_values():
-    with pytest.raises(ValueError, match=r"values=\{'width'"):
-        smear(width=2)
-    e = smear(values={"width": 2})
-    e.set({"width": 3})
+@pytest.mark.parametrize("change", [lambda e: e.set({"width": 3}), lambda e: e.set(width=3), lambda e: setattr(e, "width", 3)])
+def test_a_field_may_be_named_as_something_every_object_has(change):
+    with pytest.raises(ValueError, match=r"values=\{'node'"):
+        smear(node=2)
+    e = smear(width=2)
+    change(e)
     s = pl.Scene()
     s.camera.add_effects(e)
     s.wait(1)
