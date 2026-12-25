@@ -1,25 +1,124 @@
-// The clouds of a frame (scene::Cloud) as a kernel has them: how thick each is by itself, in a grid of its own.
+// The clouds of a frame (scene::Cloud) as a kernel has them. What a cloud is made of stands in pictures, a grid's slices
+// beside each other, each texel with its own slice's two numbers and the next one's, so that one look finds a place's:
+//   grids   how far a place lies below the common surface of the cloud's balls, in cells, and how many cells it is at
+//           least to where it begins; of a cloud of soft balls the first number is how thick it is, 0 to 1
+//   noise   what eats billows into that and frays their edges (cloud_noise.slang), the same for all clouds
+//   light   what the cloud's own mist sends on of the light that has been thrown about in it (cloud_light.slang)
+//   reach   how much cloud lies between a place and each sun, as an optical depth
 #pragma once
 struct Cloud {
     float4 own[3];    // rows: from the view's world to its grid's cells, of which the first begins at 0
-    float3 colour;    // its light where nothing lights it but itself, exposed
+    float3 colour;    // what of the light that falls on it a throw leaves; of a cloud that no lamp lights, the light it sends
     float thick;      // what a metre of it takes, where it is thickest
     uint3 cells;
     uint perRow;      // slices beside each other in the picture that holds the grid
     uint2 at;         // where they begin there
-    float2 pad0;
+    float tile;       // tiles of the noise that a cell is long; 0: a cloud of soft balls
+    float wisp;       // 0: round heads, 1: torn threads
+    float3 seed;
+    float level;      // what light's 1 stands for; 0: no lamp lights it
+    uint3 lit;        // the cells of its light's grid, each two of its shape's a side
+    uint litPerRow;
+    uint2 litAt;
+    uint suns;        // reach: as many grids below each other, litRows apart
+    uint litRows;
 };
-// A grid's cells hold how thick it is there, 0 to 1, and how many cells it is at least to where it begins.
-struct CloudShapes {
-    float2 one;       // 1 / the picture's size
-    DescriptorHandle<Texture2D<float2>> grids;
-    DescriptorHandle<SamplerState> linear;
-    float2 at(Cloud c, float3 g) {
-        const float z = clamp(g.z - 0.5, 0.0, float(c.cells.z) - 1.0), k = min(floor(z), float(c.cells.z) - 2.0);
-        const float2 in = clamp(g.xy, 0.5, float2(c.cells.xy) - 0.5) + float2(c.at);
-        const uint a = uint(k), b = a + 1u;
-        const float2 cell = float2(c.cells.xy);
-        const float2 u = (in + cell * float2(float(a % c.perRow), float(a / c.perRow))) * one, v = (in + cell * float2(float(b % c.perRow), float(b / c.perRow))) * one;
-        return lerp(grids.SampleLevel(linear, u, 0.0), grids.SampleLevel(linear, v, 0.0), z - k);
+struct SliceGrid {
+    uint3 cells;
+    uint perRow;
+    uint2 at;
+    // Where the place g, in cells, is in the picture, in texels; and how far it is on to the next slice.
+    float2 place(float3 g, out float t) {
+        const float z = clamp(g.z - 0.5, 0.0, float(cells.z) - 1.0), k = floor(z);
+        const uint a = uint(k);
+        t = z - k;
+        return clamp(g.xy, 0.5, float2(cells.xy) - 0.5) + float2(at + cells.xy * uint2(a % perRow, a / perRow));
+    }
+    // The same for a picture whose texels have their own slice's numbers alone: the next one's place too.
+    float2 place(float3 g, out float t, out float2 next) {
+        const float2 p = place(g, t);
+        const uint a = uint(clamp(g.z - 0.5, 0.0, float(cells.z) - 1.0)), b = min(a + 1u, cells.z - 1u);
+        next = p + float2(float(b % perRow) - float(a % perRow), float(b / perRow) - float(a / perRow)) * float2(cells.xy);
+        return p;
     }
 };
+SliceGrid shapeGrid(Cloud c) { return {c.cells, c.perRow, c.at}; }
+SliceGrid lightGrid(Cloud c) { return {c.lit, c.litPerRow, c.litAt}; }
+float3 lightPlace(Cloud c, float3 g) { return 0.5 * (g + float3(c.lit)) - 0.25 * float3(c.cells); }  // both grids have one middle
+float3 cloudPlace(Cloud c, float3 world) { const float4 p = float4(world, 1.0); return float3(dot(c.own[0], p), dot(c.own[1], p), dot(c.own[2], p)); }
+float3 cloudWay(Cloud c, float3 way) { return float3(dot(c.own[0].xyz, way), dot(c.own[1].xyz, way), dot(c.own[2].xyz, way)); }
+
+// The noise: a tile of so many texels a side, its slices in rows, each with a rim of one texel for the mix across the tile's end.
+static const uint CLOUD_TILE = 128u, CLOUD_TILES_ACROSS = 16u, CLOUD_RIM = CLOUD_TILE + 2u;
+static const float2 kCloudNoiseTexel = 1.0 / float2(float(CLOUD_RIM * CLOUD_TILES_ACROSS), float(CLOUD_RIM * (CLOUD_TILE / CLOUD_TILES_ACROSS)));
+// In billows, of which a tile has four: how deep the large ones are eaten in, and the small ones after them; over what depth it
+// comes to its whole thickness; and how much finer the small ones are.
+static const float kEat = 0.8, kFray = 0.16, kSoft = 0.08, kFiner = 6.13;
+static const float kFrayMean = 0.39;   // of the small ones, where they aren't seen
+static const float kFrayWide = 0.0208; // and how much softer an edge is without them
+struct CloudShapes {
+    float2 one;       // 1 / the grids' size
+    DescriptorHandle<Texture2D<float4>> grids, noise;
+    DescriptorHandle<SamplerState> linear;
+    float2 grid(Cloud c, float3 g) {
+        float t;
+        const float2 p = shapeGrid(c).place(g, t);
+        const float4 v = grids.SampleLevel(linear, p * one, 0.0);
+        return lerp(v.xy, v.zw, t);
+    }
+    float2 billows(float3 p) {  // p in tiles
+        p = frac(p) * float(CLOUD_TILE);
+        const float z = p.z - 0.5, k = floor(z);
+        const uint a = uint(int(k) + int(CLOUD_TILE)) % CLOUD_TILE;
+        const float2 at = p.xy + 1.0 + float2(uint2(a % CLOUD_TILES_ACROSS, a / CLOUD_TILES_ACROSS) * CLOUD_RIM);
+        const float4 v = noise.SampleLevel(linear, at * kCloudNoiseTexel, 0.0);
+        return lerp(v.xy, v.zw, z - k);
+    }
+    // How thick it is at the place g, 0 to 1, where the grid says `under`; `fine`, 0 to 1: how much of the small billows is
+    // seen from as far as one looks.
+    float thick(Cloud c, float3 g, float under, float fine) {
+        if (c.tile == 0.0) return under;
+        const float q = under * c.tile * 4.0;
+        if (!(q > 0.0) || q > kEat + kFray + kSoft + kFrayWide) return q > 0.0 ? 1.0 : 0.0;
+        const float3 p = g * c.tile + c.seed;
+        const float2 a = billows(p);
+        float e = kEat * lerp(1.0 - a.x, a.y, c.wisp);
+        if (q <= e - kFrayWide) return 0.0;
+        if (fine > 0.0 && q < e + kFray + kSoft + kFrayWide) {
+            const float3 turned = float3(0.36 * p.x + 0.48 * p.y - 0.8 * p.z, -0.8 * p.x + 0.6 * p.y, 0.48 * p.x + 0.64 * p.y + 0.6 * p.z);
+            const float2 b = billows(turned * kFiner + float3(0.37, 0.11, 0.71));
+            e += kFray * lerp(kFrayMean, lerp(1.0 - b.x, b.y, c.wisp), fine);
+        } else {
+            e += kFray * kFrayMean;
+        }
+        const float wide = kFrayWide * (1.0 - fine);
+        return saturate((q - e + wide) / (kSoft + 2.0 * wide));
+    }
+    float thick(Cloud c, float3 g, float fine) { return thick(c, g, grid(c, g).x, fine); }
+};
+// Where the small billows are as small as what one sees of it, `cells` wide, they fade.
+float cloudFine(Cloud c, float cells) { return smoothstep(0.0, 1.0, (4.0 - cells * c.tile * kFiner * 32.0) / 3.0); }
+
+// What a droplet does with light: how it is thrown, by the moments of two lobes, a narrow one and a wide one with some of it
+// thrown back (Draine's). kThrown: its mean cosine.
+static const float kNarrow = 0.93, kWide = 0.58, kBack = 25.0, kThrown = 0.84087;
+float3 cloudTaken(Cloud c) { return 1.0 - c.colour * kThrown; }  // what a line loses for each optical depth, if what goes on nearly as it came isn't lost
+
+// The lamps, the sky and the fill as clouds have them, all in units of Cloud.level.
+struct CloudLamps {
+    float3 overhead; uint suns;
+    float3 horizon; uint panels;
+    float3 ground; uint pad0;
+    float3 fill; uint pad1;
+    float3 lean; uint pad2;       // of the fill: more from there
+    float4 sunAt[2];              // toward it
+    float4 sunLight[2];           // what falls on a surface that faces it
+    float4 panelAt[4];            // its middle; and its area over pi
+    float4 panelWay[4];           // where it faces; and 1 where it shines on both sides
+    float4 panelLight[4];         // what a surface at the distance 1 before it gets
+    float3 sky(float3 d) { return max((d.z > 0.0 ? lerp(horizon, overhead, d.z) : ground) + fill * (1.0 + 1.5 * dot(lean, d)), 0.0); }
+};
+// Where cloud_noise.slang's table has what a sun's light sends toward the eye: at an angle, by its cosine, and an optical depth.
+float2 cloudSentAt(float cosine, float depth) {
+    return (float2(sqrt(acos(clamp(cosine, -1.0, 1.0)) / 3.14159265) * 255.0, pow(min(depth, 150.0) / 150.0, 1.0 / 3.0) * 159.0) + 0.5) / float2(256.0, 160.0);
+}

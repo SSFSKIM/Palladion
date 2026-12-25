@@ -50,7 +50,7 @@ add_custom_command(OUTPUT ${_modules} ${_exact} "${_poison}" "${_poison_shade}"
 # Match the production compiler's contraction policy; no graph fusion of these modules but the opaque raster, which a
 # form may run as it is (graph::FusedForm).
 pld_gpu_shader_library(pld_view3d_shaders NAMESPACE palladion::render::view3d::shaders SOURCES ${_modules} tail_args.slang copies.slang
-  bodies.slang cloud_shape.slang  addresses.slang INCLUDES "${CMAKE_SOURCE_DIR}/shaders" "${CMAKE_SOURCE_DIR}/shaders/package" "${CMAKE_SOURCE_DIR}/shaders/graph")
+  bodies.slang cloud_shape.slang cloud_noise.slang cloud_light.slang addresses.slang INCLUDES "${CMAKE_SOURCE_DIR}/shaders" "${CMAKE_SOURCE_DIR}/shaders/package" "${CMAKE_SOURCE_DIR}/shaders/graph")
 pld_gpu_shader_library(pld_view3d_exact_shaders NAMESPACE palladion::render::view3d::shaders NO_CONTRACT SOURCES ${_exact})
 # The composite and an output kind in one pass over a view's triangle numbers (shaders/loop, raster_*): the same shading.
 get_directory_property(_views_gen DIRECTORY "${CMAKE_SOURCE_DIR}/shaders/regions" DEFINITION _gen)
