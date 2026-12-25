@@ -1885,6 +1885,18 @@ TEST(ExactScene, WhatAShaderAnswers) {
   const Vec light{0.2, 0.05, 0.4}, ground{0.1, 0.2, 0.3};
   expect_code(one_code(drawn({.base = {1, 1, 1}, .light = light, .alone = true}, true, true)), light, "light alone", 1e-4);
   expect_code(one_code(drawn({.base = {}, .light = light, .opacity = 0.5, .alone = true}, true, true, 0.8)), light * 0.4 + ground * 0.6, "seen through", 0.01);
+  // With all the light it is asked along each way as by the eye: what it sends out lights a floor under it, light alone or not,
+  // and a lit one's own light comes back from it.
+  const Paper floor{{0.6, 0.5, 0.3}, 0, 0.6};
+  for (const bool alone : {true, false}) {
+    World w;
+    w.all_light = true, w.camera = looking(v, 1e-6);
+    w.bodies = {floor_of(floor), quad("ceiling", {0, 0, 1}, {1e4, 0, 0}, {0, 1e4, 0})};
+    w.bodies[0].specular = 0, w.surfaces = Surfaces::Matte;
+    w.bodies[1].written = std::make_shared<Says>([=](const Told& t) { return Answered{.base = t.to_eye.z < 0 ? Vec{0.5, 0.5, 0.5} : Vec{}, .light = {0.1, 0.1, 0.1}, .alone = alone}; });
+    const auto comes = [&](double c) { return alone ? 0.1 * c : 0.1 * c / (1 - 0.5 * c); };
+    expect_everywhere(w, {comes(floor.color.x), comes(floor.color.y), comes(floor.color.z)}, alone ? "a ceiling of light alone" : "a ceiling that sends on too", 0.05);
+  }
   // Matte under a lamp the cosine to the normal is all there is: turned back in the plane of itself and the way to the eye.
   for (const Vec& n : {Vec{0.2, 0.1, 1}, Vec{-3, 4, -1}, v * -2.0 + Vec{0.1, 0, 0}, v * -1.0}) {
     World w = drawn({.base = {0.8, 0.3, 0.1}, .normal = n}, true, false);

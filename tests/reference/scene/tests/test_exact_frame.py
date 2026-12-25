@@ -636,5 +636,5 @@ P.run(scene)
     assert np.allclose(picture[1], encoded(np.array(want)), atol=2e-3), picture[1]
     assert record["shaders"]["types"] == "Stripes" and record["shaders"]["compiler"].startswith("slangc ") and len(record["shaders"]["module"]) == 64
     assert record["shaders"]["shared"] == ""
-    run, _, _ = drawn("--light", "all")
-    assert run.returncode == 3 and "shader" in run.stderr
+    _, all_, _ = drawn("--light", "all", "--tolerance", "0.3")  # nothing stands beside it that could light it
+    assert np.allclose(all_, picture, atol=6e-3)

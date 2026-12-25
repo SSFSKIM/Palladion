@@ -292,7 +292,8 @@ std::shared_ptr<const Written> written_by(const schema::ScenePackage& package, s
                                           Reading::Shaders& told) {
   const auto& all = *package.composition()->nodes();
   const schema::Shader& shader = *all.Get(node)->kind_as_Shader();
-  if (shader.point() != schema::ShaderPoint::SurfaceMaterial) throw Refused("a surface whose shader is painted");
+  const bool painted = shader.point() == schema::ShaderPoint::PaintedSurface;
+  if (!painted && shader.point() != schema::ShaderPoint::SurfaceMaterial) throw Refused("a surface whose shader is no material");
   const std::string type = shader.type_name()->str();
   const std::uint32_t source = shader.source()->index();
   const schema::Baked* baked = package.baked();
@@ -325,7 +326,7 @@ std::shared_ptr<const Written> written_by(const schema::ScenePackage& package, s
     std::vector<Code::File> texts;
     for (const schema::ShaderFile* f : files) texts.push_back({f->path()->str(), f->text()->str()});
     const auto module = held(*baked->shader_build()->module_());
-    code = std::make_shared<const Code>(flatbuffers::GetRoot<schema::ShaderSource>(module.data())->files()->Get(0)->text()->str(), texts, type, fields);
+    code = std::make_shared<const Code>(flatbuffers::GetRoot<schema::ShaderSource>(module.data())->files()->Get(0)->text()->str(), texts, type, fields, painted);
   }
   told.types.insert(type), told.module = ir::blake3(held(*baked->shader_build()->module_())).hex();
   for (const schema::ShaderFile* f : files)
@@ -799,10 +800,6 @@ Reading Reader::at(std::int64_t flicks, std::optional<std::int64_t> opening) {
           body.images.push_back(image_of(*surface.maps()->Get(k), m.paints->maps.at(k), [&](const ir::Hash& h) -> std::shared_ptr<const Image>& { return kept_->images[h]; }, evaluator));
         body.display_referred = e.domain == schema::RadiometricDomain::DisplayReferred;
         if (surface.shader() != UINT32_MAX) {
-          if (choices.all_light) {
-            refuse("surface whose material is a package's shader, by all the light");
-            break;
-          }
           try {
             body.written = written_by(*package.package(), surface.shader(), then, package, kept_->codes, kept_->images, out.shaders);
           } catch (const Refused& e) {
@@ -1036,6 +1033,13 @@ Reading Reader::at(std::int64_t flicks, std::optional<std::int64_t> opening) {
       if (among(world.cards[c].node)) out.cards.push_back(c);
     return out;
   };
+  for (std::size_t b = 0; b < world.bodies.size(); ++b)
+    if (Body& body = world.bodies[b]; body.written && body.written->painted())
+      if (const auto* named = nodes.Get(nodes.Get(of_node[b])->kind_as_Surface()->shader())->kind_as_Shader()->lamps())
+        for (const std::uint32_t node : *named) {
+          const auto at = std::find(lamps.begin(), lamps.end(), nodes.Get(node)->kind_as_Light());
+          body.told_of.push_back(at == lamps.end() ? ~0u : std::uint32_t(at - lamps.begin()));
+        }
   for (std::size_t k = 0; k < lamps.size(); ++k) {
     const schema::Light& light = *lamps[k];
     Lamp& lamp = world.lamps[k];

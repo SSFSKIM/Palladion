@@ -129,6 +129,7 @@ struct Body {
   /// Says what it is made of where it is seen, by the eye and in mirrors: then `metalness`, `roughness` and `emission` count for
   /// nothing, and `color` where light is thrown on evenly.
   std::shared_ptr<const Written> written;
+  std::vector<std::uint32_t> told_of;  // of a painted one: the lamps that it is told of apart, of World::lamps, or ~0 for one that gives no light
   double specular = 1;               // times the white gloss of what is no metal, or what a thread's outside mirrors
   double lights_others = 1;          // times its emission where that lights: whole in what is polished, not at all seen straight
   double anisotropy = 0, anisotropy_turn = 0;  // how far its gloss is drawn out, along its u turned by so many radians towards its v
@@ -390,6 +391,8 @@ class Stage {
   /// With `along` the lobe is drawn out along that way in the surface.
   void made_of(Spot& spot, const Vec& shading_normal, const Vec& v, double metalness, const Vec* along = nullptr) const;
   void made_of(Spot& spot, const Answered& answered, const Vec& shading_normal, const Vec& v) const;
+  /// What a painted surface shows of a place that is seen along -v, once what arrives there is known well enough for that.
+  Shown painted(const Meeting& meeting, const Vec& v, const Eye& eye) const;
   /// Lays the body's coat, with the normal `coat_normal`, and its sheen of the colour `sheen` over a spot that is made.
   void laid_over(Spot& spot, const Body& body, const Vec& coat_normal, const Vec& v, const Vec& sheen, double sheen_roughness) const;
   /// How opaque a body is where it is met.
@@ -409,6 +412,8 @@ class Stage {
   /// the world's bodies; and for the faces of those that are cut.
   template <class F>
   void walk(const Ray& ray, double reach, F&& met) const;
+  static std::uint64_t count();
+  const std::uint64_t id_ = count();  // no other has it, but a copy
   World world_;
   std::shared_ptr<const Tree> still_;
   std::vector<std::uint32_t> body_of_;  // by node
