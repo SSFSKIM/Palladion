@@ -1,7 +1,7 @@
 // The finish over a composed light from a file, by hand: its picture, and what each of its passes takes on the GPU.
 //
 //   pld-finish-run LIGHT WIDTH HEIGHT [out=FILE] [laps=N] [scale=K] [output=NAME] [exposure=1] [bloom=.28] [from=1.35] [halation=.16] [glare=1] [contrast=1.22] [pivot=.92]
-//                  [saturation=1.05] [shadows=r,g,b] [lights=r,g,b] [grain=.007] [frame=N]
+//                  [saturation=1.05] [shadows=r,g,b] [lights=r,g,b] [grain=.007] [frame=N] [half_height=.2]
 //
 // LIGHT: WIDTH x HEIGHT pixels of four halves (display-linear, white 1, exposure in it), row by row; `scale` makes a picture K
 // times as large of it. `out`: 8-bit RGBA. With `laps`, a line for each pass: least, median and p90 in microseconds, of a
@@ -33,6 +33,7 @@ int main(int argc, char** argv) try {
     if (const auto n = numbers.find(name); n != numbers.end()) *n->second = std::stof(value);
     else if (name == "shadows") three(f.shadows);
     else if (name == "lights") three(f.lights);
+    else if (name == "half_height") frame.half_height = std::stof(value);
     else if (name == "out") out = value;
     else if (name == "laps") laps = std::stoi(value);
     else if (name == "scale") scale = U(std::stoul(value));
