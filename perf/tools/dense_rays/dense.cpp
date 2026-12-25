@@ -151,7 +151,7 @@ Shape shape(U kind, U nx, U ny, Order order, U cw = 8, U ch = 8) {
   s.points12 = buffer(12ull * s.NP), s.points24 = buffer(24ull * s.NP), s.corners = buffer(36ull * s.NT), s.gathered = buffer(12ull * s.NQ), s.boxes = buffer(24ull * s.NC);
   return s;
 }
-bool g_holes = false;  // points here and there have no place: their first number is NaN
+int g_holes = 0;  // points without a place, their first number NaN: 1, here and there; 2, one alone
 // The shape's points at `amount`, how far it is from rest.
 void pose(const Shape& s, float amount, bool twelve, bool twenty_four) {
   p.nx = s.nx, p.ny = s.ny, p.shape = s.kind, p.amount = amount, p.extent_x = s.ex, p.extent_y = s.ey, p.fold = s.fold.at, p.tiles = s.tiles.at, p.bytes = s.bytes_.at, p.boxes = s.boxes.at;
@@ -161,7 +161,7 @@ void pose(const Shape& s, float amount, bool twelve, bool twenty_four) {
     for (U i = 0; i < s.nx; ++i) { const double turn = 2.3 * amount * std::cos(2 * M_PI * 4 * i / (s.nx - 1)), step = s.ex / (s.nx - 1); xs[i] = x, zs[i] = z, x += std::cos(turn) * step, z += std::sin(turn) * step; }
     const double mid = (xs.front() + xs.back()) / 2; for (U i = 0; i < s.nx; ++i) f[2 * i] = float(xs[i] - mid), f[2 * i + 1] = float(zs[i]);
   }
-  p.grid = s.grid.at, p.order = g_holes && amount != 0 ? 7 : 0;
+  p.grid = s.grid.at, p.order = g_holes && amount != 0 ? 6 + g_holes : 0;
   if (twelve) p.stride = 3, p.to = s.points12.at, run_all(kPose, s.NP);
   if (twenty_four) p.stride = 6, p.to = s.points24.at, run_all(kPose, s.NP);
 }
@@ -396,11 +396,12 @@ void study(Shape& s, std::vector<Form> forms, float rest, const std::vector<floa
     }
     while (now() < g_warm) for (const Form& f : forms) frame(s, f, amount);
     std::vector<std::array<std::vector<double>, 8>> t(forms.size()); for (int r = 0; r < rounds * g_more; ++r) for (std::size_t i = 0; i < forms.size(); ++i) frame(s, forms[i], amount, &t[i]);
-    std::printf("  %-44s %6s %6s %6s | %6s (%6s) %5s | %6s %6s %6s %6s | %6s %6s %6s %6s | %s\n", "ms, the least of the rounds", "ready", "make", "bottom", "all", "middle", "top", asks[0], asks[1], asks[2], asks[3], "MB", "used", "scrat.", "kept", "off: first (hit for miss; far; most, ppm), shadow, sky, fill");
+    std::printf("  %-44s %6s %6s %6s | %6s (%6s) %5s | %6s %6s %6s %6s | %6s %6s %6s %6s | %s\n", "ms, the least of the rounds", "ready", "make", "bottom", "all", "middle", "top", asks[0], asks[1], asks[2], asks[3], "MB", "used", "scrat.", "kept", "off: first (hit for miss; far; most, ppm), shadow, sky, fill | words that differ at all");
     for (std::size_t i = 0; i < forms.size(); ++i) {
       const Form& f = forms[i]; const auto& v = t[i]; std::vector<double> sum(v[0].size()); for (std::size_t r = 0; r < sum.size(); ++r) sum[r] = v[0][r] + v[1][r] + v[2][r];
       std::printf("  %-44s %6.3f %6.3f %6.3f | %6.3f (%6.3f) %5.3f | %6.3f %6.3f %6.3f %6.3f | %6.1f %6.1f %6.1f %6.1f |", f.name, least(v[0]), least(v[1]), least(v[2]), least(sum), middle(sum), least(v[3]), least(v[4]), least(v[5]), least(v[6]), least(v[7]), f.structure / 1e6, f.used / 1e6, f.scratch / 1e6, f.kept / 1e6);
       for (U k = 0; k < 4; ++k) if (k == 1 || k == 2) std::printf(" %u", wrong[i][k].other); else std::printf(" %u;%u;%u", wrong[i][k].other, wrong[i][k].far, wrong[i][k].most);
+      std::printf(" | %u", wrong[i][0].off + wrong[i][1].off + wrong[i][2].off + wrong[i][3].off);
       std::printf("%s\n", changes[i] ? "  NOT THE SAME TWICE" : "");
     }
     std::fflush(stdout);
@@ -538,9 +539,11 @@ int main(int argc, char** argv) {
       begin(), pose(flat, 0, true, false), barrier(), build(g, kTrace, flat.NT, nullptr, o, sc.at), barrier(), end(); g_beside = address(o);
       Shape s = shape(0, storm.nx, storm.ny, Tiles, 8, 4); study(s, {fresh, r24, cs}, 0, {1.5f}, 10); g_beside = 0;
     }
-    if (a == "holes") { g_holes = true; Shape s = shape(0, storm.nx, storm.ny, Tiles, 8, 4); study(s, {fresh, quick, ct, cs, co}, 0, {1.5f}, 10, "look-holes.pgm"); g_holes = false; }
+    if (a == "holes") { g_holes = 1; Shape s = shape(0, storm.nx, storm.ny, Tiles, 8, 4); study(s, {fresh, quick, ct, cs, co}, 0, {1.5f}, 10, "look-holes.pgm"); g_holes = 0; }
+    if (a == "one-hole") { g_holes = 2; Shape s = shape(0, storm.nx, storm.ny, Tiles, 8, 4); study(s, {fresh, cs}, 0, {1.5f}, 5); g_holes = 0; }
+    if (a == "exact") for (U k = 0; k < 4; ++k) { Shape s = shape(k, storm.nx, storm.ny, Tiles, 8, 4); study(s, {fresh, quick, today, r12, r24, cs}, 0, {k ? 1.f : 1.5f}, 2); release(base); }
     if (a == "holes-by-index") {  // the points stay as they are; a triangle that names one without a place names one point three times
-      g_holes = true; Shape s = shape(0, storm.nx, storm.ny, Tiles, 8, 4); begin(), pose(s, 1.5f, false, true), barrier(), end();
+      g_holes = 1; Shape s = shape(0, storm.nx, storm.ny, Tiles, 8, 4); begin(), pose(s, 1.5f, false, true), barrier(), end();
       std::vector<float> at(6ull * s.NP); std::memcpy(at.data(), s.points24.p, 24ull * s.NP); const auto placed = [&](U v) { return at[6ull * v] == at[6ull * v]; };
       U* t = (U*)s.shared.p; std::vector<U> tri(t, t + 3ull * s.most() * s.NC); U any = 0, dropped = 0, empty = 0; while (!placed(any)) ++any;
       for (U k = 0; k < s.NC; ++k) {
@@ -549,7 +552,7 @@ int main(int argc, char** argv) {
         for (U i = 0; i < s.most(); ++i) if (U* v = of + 3 * i; !placed(v[0]) || !placed(v[1]) || !placed(v[2])) v[0] = v[1] = v[2] = keep, ++dropped;
       }
       std::memcpy(t, tri.data(), 4 * tri.size()); std::printf("  %u of %u triangles left out, %u clusters of %u whole\n", dropped, s.NT, empty, s.NC);
-      study(s, {fresh, cbs, cs}, 0, {1.5f}, 10); g_holes = false;
+      study(s, {fresh, cbs, cs}, 0, {1.5f}, 10); g_holes = 0;
     }
     if (a == "steady-counts") for (Cells z : {Cells{4, 4}, Cells{8, 4}, Cells{8, 8}, Cells{16, 8}}) { Shape s = shape(0, storm.nx, storm.ny, Tiles, z.w, z.h); steady(s, {fresh, cs, cs12, cbs}, 0, 1.5f, .8); release(base); }
     if (a == "steady") {
