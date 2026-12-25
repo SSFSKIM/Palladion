@@ -15,9 +15,9 @@
 namespace {
 constexpr U kMid = 63;
 struct Exact { float solid[4], clear[4], shown[4]; };
-struct Settled { float matte[3], n, mirrored[3], z; U body, normal; };
-struct Form { Address view, counts; U faces, splits, weaker, ends, places, lobes, taps, pad; float least, slack; U cut; float around[3]; };
-static_assert(sizeof(Settled) == 40 && sizeof(Form) == 72);
+struct Settled { float lamps[3], n, mirrored[3], z; U body, normal; float round[3], colour[3], share; };
+struct Form { Address lobes, one, view, counts; U faces, splits, weaker, ends, places, dull, taps, pad; float least, slack; U cut; float around[3]; Address fills; };
+static_assert(sizeof(Settled) == 68 && sizeof(Form) == 96);
 
 void waits() { while (std::filesystem::exists(env("HOME") + "/clear-solids/pause")) std::this_thread::sleep_for(std::chrono::seconds(2)); }
 
@@ -27,7 +27,17 @@ struct Clear {
   Structure mid;
   U mid_of = ~0u, moment;
   double mid_ms = 0;
-  explicit Clear(Tracer& t_) : t(t_), g(t_.g), moment(t_.stage.moments / 2) { ranks(); }
+  Buffer lobes{};
+  explicit Clear(Tracer& t_) : t(t_), g(t_.g), moment(t_.stage.moments / 2) { ranks(), table(); }
+  void table() {
+    std::ifstream in(env("SHADERS", ".") + "/lobe_table.txt");
+    std::vector<std::uint16_t> v;
+    std::string word;
+    std::getline(in, word);
+    while (in >> word) v.push_back(std::uint16_t(std::stoul(word, nullptr, 16)));
+    if (v.size() != 8192) fail("the lobes' table");
+    lobes = g.upload(v);
+  }
 
   // The smaller body counts where two clear ones overlap.
   void ranks() {
@@ -48,6 +58,33 @@ struct Clear {
     }
     if (changed) { t.holds.push_back(g.upload(t.stage.materials)); t.set([&](SceneRec& r) { r.materials = t.holds.back().a; }); }
   }
+  // Whether a solid stands in a clear body: a twentieth of its box lies in the body's.
+  std::vector<std::array<float, 6>> boxes;  // by shape
+  std::array<float, 6> placed(std::size_t b, std::size_t at) {
+    if (boxes.empty()) {
+      const auto v = read<std::array<float, 8>>(t.stage.dir + "/vertices.bin");
+      for (const Shape& s : t.stage.shapes) { std::array<float, 6> o{1e30f, 1e30f, 1e30f, -1e30f, -1e30f, -1e30f}; for (U k = 0; k < s.vertices; ++k) for (std::size_t a = 0; a < 3; ++a) o[a] = std::min(o[a], v[s.first_vertex + k][a]), o[3 + a] = std::max(o[3 + a], v[s.first_vertex + k][a]); boxes.push_back(o); }
+    }
+    const auto& x = boxes[t.stage.wears[at]];
+    const auto& m = t.stage.poses[at];
+    (void)b;
+    std::array<float, 6> o{1e30f, 1e30f, 1e30f, -1e30f, -1e30f, -1e30f};
+    for (int k = 0; k < 8; ++k) for (std::size_t a = 0; a < 3; ++a) { const float p = m[4 * a] * x[k & 1 ? 3 : 0] + m[4 * a + 1] * x[k & 2 ? 4 : 1] + m[4 * a + 2] * x[k & 4 ? 5 : 2] + m[4 * a + 3]; o[a] = std::min(o[a], p), o[3 + a] = std::max(o[3 + a], p); }
+    return o;
+  }
+  bool inner(std::size_t b, std::size_t at) {
+    const std::size_t n = t.stage.bodies.size(), from = at - b, frame = at / n / t.stage.moments;
+    const auto x = placed(b, at);
+    const float whole = std::max(x[3] - x[0], 1e-4f) * std::max(x[4] - x[1], 1e-4f) * std::max(x[5] - x[2], 1e-4f);
+    for (std::size_t c = 0; c < n; ++c) {
+      if (c == b || !(t.stage.materials[frame * n + t.stage.bodies[c].material][12] > 0) || t.stage.wears[from + c] == ~0u) continue;
+      const auto y = placed(c, from + c);
+      float both = 1;
+      for (std::size_t a = 0; a < 3; ++a) both *= std::max(std::min(x[3 + a], y[3 + a]) - std::max(x[a], y[a]), 0.f);
+      if (both > 0.05f * whole) return true;
+    }
+    return false;
+  }
   // The scene at the shutter's middle, solids and clear bodies apart by mask.
   void middle(U frame) {
     if (mid_of == frame) return;
@@ -61,7 +98,7 @@ struct Clear {
       const U flags = t.stage.bodies[b].flags;
       VkAccelerationStructureInstanceKHR i{};
       std::memcpy(&i.transform, t.stage.poses[at].data(), 48);
-      i.instanceCustomIndex = U(b), i.mask = m[12] > 0 ? 0xbf : 0x7f;
+      i.instanceCustomIndex = U(b), i.mask = m[12] > 0 ? 0xbf : inner(b, at) ? 0x7f : 0x5f;
       i.flags = ((m[11] >= 1 && (flags & 6u) == 2u) ? VK_GEOMETRY_INSTANCE_FORCE_OPAQUE_BIT_KHR : VK_GEOMETRY_INSTANCE_FORCE_NO_OPAQUE_BIT_KHR) | VK_GEOMETRY_INSTANCE_TRIANGLE_FRONT_COUNTERCLOCKWISE_BIT_KHR | ((flags & 1u) ? VK_GEOMETRY_INSTANCE_TRIANGLE_FACING_CULL_DISABLE_BIT_KHR : 0);
       i.accelerationStructureReference = t.shapes[t.stage.wears[at]].a;
       all.push_back(i);
@@ -183,16 +220,46 @@ struct Clear {
     return g.upload(e);
   }
 
+  // The scene's fill about each clear body, by least squares over 4096 rays.
+  Buffer fills{};
+  U fills_of = ~0u;
+  void fill(U frame) {
+    if (fills_of == frame) return;
+    fills_of = frame, g.free(fills);
+    const std::size_t n = t.stage.bodies.size();
+    std::vector<float> o(n * 12, 0.f);
+    constexpr U rays = 4096;
+    Buffer came = g.buffer(rays * 24);
+    for (std::size_t b = 0; b < n; ++b) {
+      if (!(t.stage.materials[frame * n + t.stage.bodies[b].material][12] > 0)) continue;
+      Push p{};
+      p.frame = frame, p.moment = moment, p.x = U(b), p.p[0] = came.a, p.n = 1;
+      g.once([&](VkCommandBuffer c) { t.run(c, kernel("csFill"), p, rays / 64); });
+      Buffer back = fetched(came, rays * 24);
+      const auto* v = static_cast<const std::array<float, 6>*>(back.p);
+      double A[4][7] = {};
+      for (U k = 0; k < rays; ++k) {
+        const double d[4] = {1, v[k][0], v[k][1], v[k][2]};
+        for (int i = 0; i < 4; ++i) { for (int j = 0; j < 4; ++j) A[i][j] += d[i] * d[j]; for (int j = 0; j < 3; ++j) A[i][4 + j] += d[i] * std::min(double(v[k][std::size_t(3 + j)]), 8.0); }
+      }
+      for (int i = 1; i < 4; ++i) A[i][i] += 0.02 * rays;
+      for (int i = 0; i < 4; ++i) { const double d = A[i][i]; for (int j = 0; j < 7; ++j) A[i][j] /= d; for (int m = 0; m < 4; ++m) if (m != i) { const double f = A[m][i]; for (int j = 0; j < 7; ++j) A[m][j] -= f * A[i][j]; } }
+      for (int i = 0; i < 4; ++i) for (int j = 0; j < 3; ++j) o[b * 12 + std::size_t(i * 3 + j)] = float(A[i][4 + j]);
+      g.free(back);
+    }
+    g.free(came), fills = g.upload(o);
+  }
+
   void view(const std::string& out, const std::vector<std::string>& a) {
     const auto [from, to] = span_of(a.at(1));
     std::filesystem::create_directories(out + "/" + a[0]);
-    Buffer v = g.buffer(t.pixels() * sizeof(Settled));
+    Buffer v = g.buffer(t.pixels() * sizeof(Settled)), rec = g.upload(std::vector<Address>(16, lobes.a));
     for (U f = from; f <= to; ++f) {
       const std::string name = out + "/" + a[0] + "/" + std::to_string(t.stage.first + f) + ".view";
       if (std::filesystem::exists(name)) continue;
       middle(f);
       Push p{};
-      p.frame = f, p.moment = moment, p.p[0] = v.a;
+      p.frame = f, p.moment = moment, p.p[0] = v.a, p.p[7] = rec.a;
       g.once([&](VkCommandBuffer c) { vkCmdFillBuffer(c, v.b, 0, VK_WHOLE_SIZE, 0); });
       const double ms = pieces(kernel("csSettle"), p, U(std::stoul(a.at(2))));
       put(name, v, t.pixels() * sizeof(Settled));
@@ -201,9 +268,84 @@ struct Clear {
     g.free(v);
   }
 
+  // The form's passes as the engine would run them (lean.slang).
+  struct LeanRun {
+    struct Rec { Address lobes, vis, view, list, counts, light, missed, fills, saw; U faces; float least; U most, pad; Address settled; };
+    Clear& c;
+    Tracer& t;
+    Gpu& g;
+    std::size_t px;
+    Buffer vis, view, list, counts, light, missed, saw, rec;
+    Push p{};
+    LeanRun(Clear& c_, U f, Buffer& settled, U faces, float least) : c(c_), t(c_.t), g(c_.g), px(t.pixels()) {
+      constexpr U most = 6000000;
+      vis = g.buffer(px * 80), view = g.buffer(px * 32), list = g.buffer(px * 20), counts = g.buffer(64), light = g.buffer(px * 60), missed = g.buffer(std::size_t(most) * 48), saw = g.buffer(px * 4);
+      rec = g.upload(std::vector<Rec>{{c.lobes.a, vis.a, view.a, list.a, counts.a, light.a, missed.a, c.fills.a, saw.a, faces, least, most, 0, settled.a}});
+      p.frame = f, p.moment = c.moment, p.p[7] = rec.a, p.x = U(px);
+      for (U k = 0; k < 5; ++k) { Push q = p; q.z = k; g.once([&](VkCommandBuffer b) { t.run(b, lean("csIds"), q, t.across(), t.down()); }); }
+    }
+    ~LeanRun() { for (Buffer* b : {&vis, &view, &list, &counts, &light, &missed, &saw, &rec}) g.free(*b); }
+    VkPipeline lean(const std::string& k, const std::string& d = "") { return t.kernel(k, d, "lean"); }
+    void indirect(VkCommandBuffer b, VkPipeline k, Push q, U at) {
+      q.s = t.scene.a;
+      vkCmdBindPipeline(b, VK_PIPELINE_BIND_POINT_COMPUTE, k), vkCmdBindDescriptorSets(b, VK_PIPELINE_BIND_POINT_COMPUTE, g.pipes, 0, 1, &g.set, 0, nullptr);
+      vkCmdPushConstants(b, g.pipes, VK_SHADER_STAGE_ALL, 0, sizeof q, &q), vkCmdDispatchIndirect(b, counts.b, at * 4);
+    }
+    // ms: the start; the list, the chains, (again: the second list, its chains,) what is shaded anew
+    std::vector<double> frame(const std::string& v, bool again) {
+      const bool duty = v.find("DUTY") != std::string::npos;
+      const VkPipeline chain = lean("csChain", v), listed = lean("csList"), groups = lean("csGroups"), misses = lean("csMissed");
+      return g.marked([&](VkCommandBuffer b, const std::function<void()>& mark) {
+        vkCmdFillBuffer(b, counts.b, 0, VK_WHOLE_SIZE, 0), vkCmdFillBuffer(b, light.b, 0, VK_WHOLE_SIZE, 0), mark();
+        for (U k = 0; k < (again ? 2u : 1u); ++k) {
+          Push q = p;
+          q.y = k, t.run(b, listed, q, t.across(), t.down()), Gpu::barrier(b);
+          Push r = p;
+          r.z = k * 4 + 3, r.y = k * 4, r.n = 32, t.run(b, groups, r, 1), mark();
+          if (duty) t.run(b, chain, q, 2048); else indirect(b, chain, q, k * 4);
+          mark();
+        }
+        Push r = p;
+        r.z = 11, r.y = 8, r.n = 32, t.run(b, groups, r, 1), Gpu::barrier(b), indirect(b, misses, p, 8);
+      });
+    }
+  };
+  // time:FRAME,key=value...  their times, each `times` times, after `warm` seconds
+  void time(const std::vector<std::string>& a) {
+    std::map<std::string, std::string> o{{"faces", "24"}, {"least", "0.02"}, {"warm", "12"}, {"times", "100"}, {"paths", "32"}, {"form", ""}};
+    for (std::size_t k = 1; k < a.size(); ++k) { const auto e = a[k].find('='); if (e == std::string::npos || !o.contains(a[k].substr(0, e))) fail("time does not take " + a[k]); o[a[k].substr(0, e)] = a[k].substr(e + 1); }
+    const U f = U(std::stoul(a.at(0)));
+    middle(f), fill(f);
+    Buffer settled = g.buffer(t.pixels() * sizeof(Settled)), first = g.upload(std::vector<Address>(16, lobes.a));
+    Push p{};
+    p.frame = f, p.moment = moment, p.p[0] = settled.a, p.p[7] = first.a;
+    g.once([&](VkCommandBuffer c) { vkCmdFillBuffer(c, settled.b, 0, VK_WHOLE_SIZE, 0); });
+    pieces(kernel("csSettle"), p, U(std::stoul(o["paths"])));
+    const auto t0 = std::chrono::steady_clock::now();
+    bool warm = false;
+    for (const std::string& faces : split(o["faces"], '/')) for (const std::string& least : split(o["least"], '/')) {
+      LeanRun run(*this, f, settled, U(std::stoul(faces)), std::stof(least));
+      while (!warm && std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count() < std::stod(o["warm"])) run.frame(o["form"], true);
+      warm = true;
+      for (const bool again : {false, true}) {
+        std::vector<std::vector<double>> all;
+        for (U k = 0; k < U(std::stoul(o["times"])); ++k) { const auto m = run.frame(o["form"], again); all.resize(m.size()); for (std::size_t j = 0; j < m.size(); ++j) all[j].push_back(m[j]); }
+        Buffer c = fetched(run.counts, 64);
+        const U* u = static_cast<const U*>(c.p);
+        const auto middle_ = [](std::vector<double> x) { std::sort(x.begin(), x.end()); return x[x.size() / 2]; };
+        std::printf("{\"time\":\"%s\",\"faces\":%s,\"least\":%s,\"clear\":%.4f,\"again\":%.4f,\"anew\":%.4f", o["form"].c_str(), faces.c_str(), least.c_str(), u[3] / double(t.pixels()), u[7] / 4.0 / double(t.pixels()), u[11] / double(t.pixels()));
+        double sum = 0;
+        const std::vector<std::string> names = again ? std::vector<std::string>{"list", "chain", "list2", "chain2", "shade"} : std::vector<std::string>{"list", "chain", "shade"};
+        for (std::size_t j = 0; j < names.size(); ++j) { const double x = middle_(all[j + 1]); sum += x, std::printf(",\"ms %s\":%.3f", names[j].c_str(), x); }
+        std::printf(",\"ms\":%.3f}\n", sum), std::fflush(stdout), g.free(c);
+      }
+    }
+    g.free(settled), g.free(first);
+  }
+
   void form(const std::string& out, const std::vector<std::string>& a) {
     const auto [from, to] = span_of(a.at(1));
-    std::map<std::string, std::string> o{{"exact", "exact"}, {"view", "view"}, {"faces", "8"}, {"splits", "0"}, {"weaker", "1"}, {"ends", "1"}, {"places", "4"}, {"lobes", "16"}, {"taps", "1"}, {"least", "0.002"}, {"slack", "0.01"}, {"cut", "0"}, {"paths", "64"}, {"again", "0"}};
+    std::map<std::string, std::string> o{{"exact", "exact"}, {"view", "view"}, {"faces", "8"}, {"splits", "0"}, {"weaker", "1"}, {"ends", "1"}, {"places", "4"}, {"dull", "16"}, {"taps", "1"}, {"least", "0.002"}, {"slack", "0.01"}, {"cut", "0"}, {"paths", "64"}, {"again", "0"}, {"same", "0"}, {"lean", "0"}};
     for (std::size_t k = 2; k < a.size(); ++k) { const auto e = a[k].find('='); if (e == std::string::npos || !o.contains(a[k].substr(0, e))) fail("form does not take " + a[k]); o[a[k].substr(0, e)] = a[k].substr(e + 1); }
     const auto num = [&](const char* k) { return U(std::stoul(o.at(k))); };
     std::filesystem::create_directories(out + "/" + a[0]);
@@ -214,57 +356,76 @@ struct Clear {
       const std::string number = std::to_string(t.stage.first + f), name = out + "/" + a[0] + "/" + number;
       if (std::filesystem::exists(name + ".f32") && !num("again")) continue;
       middle(f);
+      if (num("cut") == 4 || num("lean")) fill(f);
       std::vector<U> index;
       const auto settled = read<Settled>(out + "/" + o["view"] + "/" + number + ".view");
       Buffer sum = sums(out + "/" + o["exact"] + "/" + number + ".sums", index), v = g.upload(settled);
       float around[3] = {0, 0, 0};
-      for (const Settled& x : settled) for (int k = 0; k < 3; ++k) around[k] += std::min((x.matte[k] + x.mirrored[k]) / std::max(x.n, 1.f), 4.f) / float(settled.size());
-      Buffer rec = g.upload(std::vector<Form>{{v.a, counts.a, num("faces"), num("splits"), num("weaker"), num("ends"), num("places"), num("lobes"), num("taps"), 0, std::stof(o["least"]), std::stof(o["slack"]), num("cut"), {around[0], around[1], around[2]}}});
-      g.once([&](VkCommandBuffer c) { vkCmdFillBuffer(c, light.b, 0, VK_WHOLE_SIZE, 0), vkCmdFillBuffer(c, counts.b, 0, VK_WHOLE_SIZE, 0); });
-      Push p{};
-      p.frame = f, p.moment = moment, p.p[0] = light.a, p.p[7] = rec.a, p.x = 1;
-      pieces(kernel("csForm"), p, 1);  // one path an end: what is met is counted
-      Buffer c = fetched(counts, 64);
-      for (U k = 0; k < 16; ++k) all[k] += static_cast<const float*>(c.p)[k];
-      g.free(c);
-      g.once([&](VkCommandBuffer c2) { vkCmdFillBuffer(c2, light.b, 0, VK_WHOLE_SIZE, 0); });
-      p.x = 0;
-      // Every dispatch adds a whole estimate: so many of them, each of up to 64 paths an end.
-      U part = 1, done = 0, turns = 0;
-      const U paths = num("paths");
-      double ms = 0;
-      U bands = std::max(1u, t.down() / 8);
-      while (done < paths) {
-        const U n = std::min(part, paths - done);
-        double most = 0;
-        for (U row = 0; row < t.down(); row += bands) {
-          waits();
-          Push q = p;
-          q.n = n, q.seed = done, q.z = row * 8;
-          const double took = g.timed([&](VkCommandBuffer c2) { t.run(c2, kernel("csForm"), q, t.across(), std::min(bands, t.down() - row)); });
-          most = std::max(most, took), ms += took;
+      for (const Settled& x : settled) for (int k = 0; k < 3; ++k) around[k] += std::min(((x.lamps[k] + x.round[k]) * x.colour[k] + x.mirrored[k]) / std::max(x.n, 1.f), 4.f) / float(settled.size());
+      Buffer one{};
+      if (num("same")) { one = g.buffer(t.pixels() * 16); g.once([&](VkCommandBuffer c) { vkCmdFillBuffer(c, one.b, 0, VK_WHOLE_SIZE, 0); }); }
+      const auto by = [&](U places, U same) {
+        Buffer rec = g.upload(std::vector<Form>{{lobes.a, same ? one.a : 0, v.a, counts.a, num("faces"), num("splits"), num("weaker"), num("ends"), places, num("dull"), num("taps"), 0, std::stof(o["least"]), std::stof(o["slack"]), num("cut"), {around[0], around[1], around[2]}, fills.a}});
+        const auto clear = [&] { g.once([&](VkCommandBuffer c) { vkCmdFillBuffer(c, light.b, 0, VK_WHOLE_SIZE, 0), vkCmdFillBuffer(c, counts.b, 0, VK_WHOLE_SIZE, 0); }); };
+        clear();
+        Push p{};
+        p.frame = f, p.moment = moment, p.p[0] = light.a, p.p[7] = rec.a, p.x = 1;
+        pieces(kernel("csForm"), p, 1);  // one path an end: what is met is counted
+        Buffer c = fetched(counts, 64);
+        for (U k = 0; k < 16; ++k) all[k] += static_cast<const float*>(c.p)[k];
+        g.free(c), clear();
+        p.x = 0;
+        // Every dispatch adds a whole estimate: so many of them, each of up to 64 paths an end.
+        U part = 1, done = 0, turns = 0;
+        const U paths = num("paths");
+        double ms = 0;
+        U bands = std::max(1u, t.down() / 8);
+        while (done < paths) {
+          const U n = std::min(part, paths - done);
+          double most = 0;
+          for (U row = 0; row < t.down(); row += bands) {
+            waits();
+            Push q = p;
+            q.n = n, q.seed = done, q.z = row * 8;
+            const double took = g.timed([&](VkCommandBuffer c2) { t.run(c2, kernel("csForm"), q, t.across(), std::min(bands, t.down() - row)); });
+            most = std::max(most, took), ms += took;
+          }
+          done += n, ++turns;
+          if (most < 45 && bands < t.down()) bands = std::min(t.down(), bands * 2); else if (most < 45 && turns > 2) part = std::min(part * 2, 64u);
         }
-        done += n, ++turns;
-        if (most < 45 && bands < t.down()) bands = std::min(t.down(), bands * 2); else if (most < 45 && turns > 2) part = std::min(part * 2, 64u);
+        // The turns' estimates to their mean, which csDevelop reads: every place was added to `turns` times.
+        Push m{};
+        m.p[0] = light.a, m.p[1] = same && places == 1 ? one.a : 0, m.x = U(t.pixels() * places);
+        g.once([&](VkCommandBuffer c2) { const U groups = (m.x + 63) / 64; t.run(c2, kernel("csOwn"), m, std::min(groups, 4096u), (groups + 4095) / 4096); });
+        g.free(rec), rows += ms;
+      };
+      if (num("lean")) {  // 1: one place a pixel; 2: and four where the neighbours saw other things
+        LeanRun run(*this, f, v, num("faces"), std::stof(o["least"]));
+        run.frame("", num("lean") == 2);
+        Push j = run.p;
+        j.p[0] = light.a, g.once([&](VkCommandBuffer c) { t.run(c, run.lean("csJoin"), j, t.across(), t.down()); });
+      } else {
+        if (num("same")) by(1, 1);
+        by(num("places"), num("same"));
       }
       Push q{};
       q.p[0] = sum.a, q.p[1] = shown.a, q.p[2] = light.a, q.x = num("places");
-      // The turns' estimates to their mean, which csDevelop reads: every place was added to `turns` times.
-      Push m{};
-      m.p[0] = light.a, m.x = U(t.pixels() * num("places"));
-      g.once([&](VkCommandBuffer c2) { const U groups = (m.x + 63) / 64; t.run(c2, kernel("csOwn"), m, std::min(groups, 4096u), (groups + 4095) / 4096), Gpu::barrier(c2), t.run(c2, kernel("csDevelop"), q, t.across(), t.down()); });
+      g.once([&](VkCommandBuffer c2) { t.run(c2, kernel("csDevelop"), q, t.across(), t.down()); });
+      g.free(one);
       // Pixels without anything clear are the exact picture's.
       Buffer s = fetched(shown, t.pixels() * 12);
       auto picture = read<float>(out + "/" + o["exact"] + "/" + number + ".f32");
       const float* own = static_cast<const float*>(s.p);
       for (U i : index) for (int x = 0; x < 3; ++x) picture[i * 3 + U(x)] = own[i * 3 + U(x)];
       write(name + ".f32", picture.data(), picture.size() * 4);
-      g.free(s), g.free(sum), g.free(v), g.free(rec), rows += ms;
+      g.free(s), g.free(sum), g.free(v);
     }
-    static const char* names[] = {"sky", "lamps", "seen", "off", "hidden", "cut", "left", "rays", "places", "", "ends", "turned"};
+    static const char* names[] = {"sky", "lamps", "seen", "off", "hidden", "cut", "left", "rays", "places", "", "ends", "turned", "shadows"};
     std::printf("{\"form\":\"%s\"", a[0].c_str());
+    const double pixels = double(t.pixels()) * (to - from + 1);
+    std::printf(",\"rays_a_pixel\":%.3f,\"shadows\":%.3f,\"places\":%.3f,\"asked_again\":%.3f", all[7] / pixels, all[12] / pixels, all[8] / pixels, all[9] / pixels);
     if (all[8] > 0) for (int k : {0, 2, 3, 4, 11, 5, 6, 7, 10}) std::printf(",\"%s\":%.4f", names[k], all[std::size_t(k)] / all[8]);
-    std::printf(",\"clear\":%.4f,\"s\":%.1f}\n", all[8] / double(t.pixels()) / num("places") / (to - from + 1), rows / 1000), std::fflush(stdout);
+    std::printf(",\"s\":%.1f}\n", rows / 1000), std::fflush(stdout);
     g.free(counts), g.free(light), g.free(shown);
   }
 };
@@ -284,6 +445,7 @@ int main(int argc, char** argv) try {
     if (what == "exact") c.exact(argv[3], rest);
     else if (what == "view") c.view(argv[3], rest);
     else if (what == "form") c.form(argv[3], rest);
+    else if (what == "time") c.time(rest);
     else fail("no such command: " + what);
   }
   return 0;

@@ -201,7 +201,7 @@ void csDevelop(uint3 t : SV_DispatchThreadID) {
 }
 
 // ---- the one view without the clear things: what the engine has when it comes to them. a: Settled, added to; n paths a pixel -----------------------------------------
-struct Settled { float3 matte; float n; float3 mirrored; float z; uint body, normal; };  // its light, exposed, the surface's own colour in it; what the pixel's middle sees
+struct Settled { float3 lamps; float n; float3 mirrored; float z; uint body, normal; float3 round, colour; float share; };  // exposed sums: what the lamps bring to its matte part and what comes from all round, the thing's own colour out; what it mirrors, the colour in; what the pixel's middle sees; how much of the lamps' light arrives there
 [shader("compute")]
 [numthreads(8, 8, 1)]
 void csSettle(uint3 t : SV_DispatchThreadID) {
@@ -216,7 +216,7 @@ void csSettle(uint3 t : SV_DispatchThreadID) {
     o.body = m.body, o.z = m.any() ? m.t / mids : 1e30;
     if (!m.any()) return;
     const Surface middle = surfaceOf(S, instant, m.body, m.prim, m.bary, -mid.way / mids);
-    o.normal = toOctahedral(middle.n);
+    o.normal = toOctahedral(middle.n), o.colour = middle.s.matte;
     const Inside in = holding(leaving(middle, middle.g), -mid.way / mids, m.t, instant);
     [loop] for (uint k = 0; k < p.n; ++k) {
         Rng rng = rngOf(px, p.seed + k, p.frame ^ 0x77u);
@@ -226,9 +226,16 @@ void csSettle(uint3 t : SV_DispatchThreadID) {
         const Hit h = castMid(kSolid, e.from, e.way / size, c.near * size, 1e30, true);
         if (h.body == m.body) { const Surface s = surfaceOf(S, instant, h.body, h.prim, h.bary, -e.way / size); if (dot(s.n, middle.n) > 0.7) at = s; }
         const Parts q = pathOf(at, in, kMid, instant, 0u, S->bounces, rng);
-        const float3 a = (at.emitted + q.lampMatte + q.roundMatte) * c.exposure, b = (q.lampMirrored + q.roundMirrored) * c.exposure;
-        if (all(a + b < 1e9)) o.matte += a, o.mirrored += b, o.n += 1.0;
+        const float3 l = without(q.lampMatte, at.s.matte) * c.exposure, m_ = without(q.roundMatte, at.s.matte) * c.exposure, b = (q.lampMirrored + q.roundMirrored) * c.exposure;
+        if (all(l + m_ + b < 1e9)) o.lamps += l, o.round += m_, o.mirrored += b, o.n += 1.0;
     }
+    Gives g;
+    Surface white = middle;
+    white.s.matte = 1.0;
+    lampsGive(white, 1.0, instant, g);
+    float all_ = 0.0;
+    [loop] for (uint k = 0; k < min(S->nlamps, kLamps); ++k) all_ += luminance(g.matte[k]);
+    o.share = all_ > 0.0 ? saturate(luminance(o.lamps) / max(o.n, 1.0) / (all_ * c.exposure)) : 0.0;
 }
 
 // ---- how a small change at the eye goes on through the faces (Igehy 1999) -----------------------------------------------------------------------------------------
@@ -260,30 +267,60 @@ Change bentThrough(Change c, float3 way, float3 on, float3 n, float3 dn, float e
     return c;
 }
 
+// ---- the scene's own fill about a clear body: what comes to its surface from outside, a + b . d for each colour, whatever the camera sees ---------------------------------
+// a: float4[4] out: what a ray brings for the least squares, by thread; x: the body
+struct Came { float3 way, light; };
+[shader("compute")]
+[numthreads(64, 1, 1)]
+void csFill(uint3 t : SV_DispatchThreadID) {
+    const uint instant = p.frame * S->moments + p.moment;
+    Rng rng = rngOf(uint2(t.x, p.x), p.seed, 0x91u);
+    const Shape sh = S->shapes[S->wears[instant * S->nbodies + p.x]];
+    const float2 u = rng.two();
+    const Surface q = surfaceOf(S, instant, p.x, min(uint(rng.one() * float(sh.triangles)), sh.triangles - 1u), u.x + u.y > 1.0 ? 1.0 - u : u, float3(0.0, 0.0, 1.0));
+    const float3 g = q.within ? -q.g : q.g;
+    const float z = rng.one(), a = 2.0 * kPi * rng.one();
+    const float3 way = basisOf(g).outOf(float3(sqrt(1.0 - z * z) * float2(cos(a), sin(a)), z));
+    const Hit h = castMid(kSolid, q.at + g * offsetSlack(q.at).x, way, 0.0, 1e30);
+    Came o;
+    o.way = way, o.light = skyFrom(S->skies[instant], way);
+    if (h.any()) {
+        const Surface y = surfaceOf(S, instant, h.body, h.prim, h.bary, -way);
+        o.light = 0.0;
+        [loop] for (uint k = 0; k < 16u; ++k) { const Parts w = pathOf(y, inNothing(), kMid, instant, 0u, S->bounces, rng); const float3 l = y.emitted + w.lampMatte + w.lampMirrored + w.roundMatte + w.roundMirrored; if (all(l < 1e9)) o.light += l / 16.0; }
+    }
+    o.light *= S->cameras[instant].exposure;
+    ((Came*)p.a)[t.x] = o;
+}
+
 // ---- the form ---------------------------------------------------------------------------------------------------------------------------------------------------
 struct Form {
+    uint4* lobes;           // first, as in One: the engine's table of lobes
+    float4* one;            // 0, or the light by one place a pixel, and what the pixel saw on the way: where its neighbours saw the same it stands for all places
     Settled* view;
     Atomic<float>* counts;  // see kSky and below
     uint faces;             // so many rays are followed for a place, all its branches together
     uint splits;            // at so many faces both ways are followed, the first counted
     uint weaker;            // what becomes of the way that isn't followed: 0 lost, 1 the stronger one stands for it, 2 the same but the lamps on it are asked for without a ray, 3 lost but for them, 4 the mean light of the picture
-    uint ends;              // 1: the light where a ray ends is the view's where that shows the place; 2: but of a thing that mostly mirrors; else, and with 0, by `p.n` paths
+    uint ends;              // 1: the light where a ray ends is the view's where that shows the place; 2: but of a thing that mostly mirrors; 3: the view's light on the matte part alone, the lamps in what it mirrors by the closed form and a ray, and an even light; 4: the same without the ray, by how much of all lamps' light the view says arrives; else, and with 0, by `p.n` paths
     uint places;            // of a pixel: 1, 4 or 16
-    uint lobes;             // rays for a rough face, a place
+    uint dull;              // rays for a rough face, a place
     uint taps;              // of the view, over what a place sees of it: 1 for its middle alone
     uint pad;
     float least;            // a way that brings less than this share isn't followed
     float slack;            // how far off in depth the view may be, as a share
-    uint cut;               // what stands for the ways left over at the end: 0 nothing, 1 the sky's mean, 2 the picture's, 3 what lies straight on, through all faces, from the strongest of them
+    uint cut;               // what stands for the ways left over at the end: 0 nothing, 1 the sky's mean, 2 the picture's, 4 the scene's own fill in the way's direction, 3 what lies straight on, through all faces, from the strongest of them
     float3 around;          // the mean light of the picture
+    float3* fills;          // by body: a, and b's three columns
 };
 #define F_ (*(Form*)p.h)
-static const uint kSky = 0u, kLampsMet = 1u, kSeen = 2u, kOff = 3u, kHidden = 4u, kCut = 5u, kLeft = 6u, kRays = 7u, kPlaces = 8u, kAway_ = 9u, kEnds = 10u, kTurned = 11u;
+static const uint kSky = 0u, kLampsMet = 1u, kSeen = 2u, kOff = 3u, kHidden = 4u, kCut = 5u, kLeft = 6u, kRays = 7u, kPlaces = 8u, kAway_ = 9u, kEnds = 10u, kTurned = 11u, kShadows = 12u;
 void count(uint which, float by) { if (p.x != 0u) F_.counts[which].add(by); }
-bool viewAt(Surface s, uint instant, float3 moved, out float3 light, out uint why) {
+struct Seen { float3 lamps, round, mirrored; float share; };
+bool viewAt(Surface s, uint instant, float3 moved, out Seen o, out uint why) {
     const Camera c = S->cameras[instant];
     const float3 q = pixelAndDepth(c, s.at + moved);
-    light = 0.0, why = kOff;
+    o.lamps = o.round = o.mirrored = 0.0, o.share = 0.0, why = kOff;
     if (q.z <= c.near || any(q.xy < 0.0) || any(q.xy >= float2(S->width, S->height))) return false;
     if (dot(s.g, c.origin - s.at - moved) <= 0.0) { why = kTurned; return false; }
     const float2 at = q.xy - 0.5, f = frac(at);
@@ -293,53 +330,58 @@ bool viewAt(Surface s, uint instant, float3 moved, out float3 light, out uint wh
         const int2 x = clamp(low + int2(int(k & 1u), int(k >> 1)), int2(0), int2(S->width, S->height) - 1);
         const Settled v = F_.view[pixelOf(uint2(x))];
         if (v.body != s.body || abs(v.z - q.z) > F_.slack * q.z || dot(octahedral(v.normal), s.n) < 0.6) continue;
-        const float w = ((k & 1u) != 0u ? f.x : 1.0 - f.x) * ((k >> 1) != 0u ? f.y : 1.0 - f.y) + 1e-4;
-        // What the thing mirrors of a light from all sides changes with where one looks from, and what is left for its matte part.
-        const float3 way = normalize(c.origin - whereOf(c, float2(x) + 0.5, v.z)), base = s.base;
-        const Material m = *materialOf(instant, s.body);
-        const Scattering then = scatteringOf(base, m.metal, m.rough, m.ior, max(dot(octahedral(v.normal), way), 1e-4));
-        light += w * (v.matte * min(s.s.matte / max(then.matte, 1e-4), 2.0) + v.mirrored * min(s.s.mirrored / max(then.mirrored, 1e-4), 2.0)) / max(v.n, 1.0), sum += w;
+        const float w = (((k & 1u) != 0u ? f.x : 1.0 - f.x) * ((k >> 1) != 0u ? f.y : 1.0 - f.y) + 1e-4), by = w / max(v.n, 1.0);
+        o.lamps += v.lamps * by, o.round += v.round * by, o.share += v.share * w, sum += w;
+        if (F_.ends < 3u) {
+            // What the thing mirrors of a light from all sides changes with where one looks from.
+            const float3 way = normalize(c.origin - whereOf(c, float2(x) + 0.5, v.z));
+            const Material m = *materialOf(instant, s.body);
+            o.mirrored += v.mirrored * by * min(s.s.mirrored / max(scatteringOf(s.base, m.metal, m.rough, m.ior, max(dot(octahedral(v.normal), way), 1e-4)).mirrored, 1e-4), 2.0);
+        }
     }
     why = kHidden;
     if (sum < 0.2) return false;
-    light /= sum, why = kSeen;
+    o.lamps /= sum, o.round /= sum, o.mirrored /= sum, o.share /= sum, why = kSeen;
     return true;
 }
 // The same over all that the place sees of it: taps evenly over the slanted square that a place's own square becomes there.
-bool viewOver(Surface s, uint instant, float3 dx, float3 dy, uint taps, uint salt, out float3 light, out uint why) {
+bool viewOver(Surface s, uint instant, float3 dx, float3 dy, uint taps, uint salt, out Seen o, out uint why) {
     const Camera c = S->cameras[instant];
     uint how;
-    if (taps <= 1u) return viewAt(s, instant, 0.0, light, why);
+    if (taps <= 1u) return viewAt(s, instant, 0.0, o, why);
     const float2 q = pixelAndDepth(c, s.at).xy;
     const float wide = max(length(pixelAndDepth(c, s.at + dx).xy - q), length(pixelAndDepth(c, s.at + dy).xy - q));
-    if (!(wide > 1.0) || wide > 1e4) return viewAt(s, instant, 0.0, light, why);
-    float3 sum = 0.0, l;
+    if (!(wide > 1.0) || wide > 1e4) return viewAt(s, instant, 0.0, o, why);
+    Seen sum = {}, l;
     float n = 0.0;
     why = kSeen;
     [loop] for (uint k = 0; k < taps; ++k) {
         const float2 u = evenly(k, salt) - 0.5;
-        if (viewAt(s, instant, dx * u.x + dy * u.y, l, how)) sum += l, n += 1.0;
+        if (viewAt(s, instant, dx * u.x + dy * u.y, l, how)) sum.lamps += l.lamps, sum.round += l.round, sum.mirrored += l.mirrored, sum.share += l.share, n += 1.0;
     }
-    light = sum / max(n, 1.0);
+    n = max(n, 1e-6);
+    o.lamps = sum.lamps / n, o.round = sum.round / n, o.mirrored = sum.mirrored / n, o.share = sum.share / n;
     if (n * 2.0 >= float(taps)) return true;
-    return viewAt(s, instant, 0.0, light, why);
+    return viewAt(s, instant, 0.0, o, why);
 }
-struct Branch { float3 from, way, through; Inside in; Change c[DIFFS]; };
+float3 fillFrom(uint body, float3 way) { float3* f = F_.fills + 4u * body; return max(f[0] + f[1] * way.x + f[2] * way.y + f[3] * way.z, 0.0); }
+struct Branch { float3 from, way, through; Inside in; uint seen; Change c[DIFFS]; };
 static const uint kBranches = 12u;
 struct Chain {
     Branch q[kBranches];
     uint n, splits;
     float3 light;
     float exposure;
-    uint instant;
-    uint seen;              // which faces the light goes through, as one number
+    uint instant, body;     // the body whose first face the eye meets
+    float3 restFrom(float3 way) { return F_.cut == 4u ? fillFrom(body, way) : F_.around; }
+    uint seen, saw;         // which faces a way comes over; which ends the strongest way and the lamps' ways had, as one number
     float3 lampsOn(float3 from, float3 way, float far) {
         float3 l = 0.0;
         [loop] for (uint k = 0; k < min(S->nlamps, kLamps); ++k) { Towards t; if (meetsLamp(S->lamps[instant * S->nlamps + k], from, way, t) && t.reach <= far) l += t.light; }
         return l * exposure;
     }
     [mutating] void push(float3 from, float3 way, float3 through, Inside in, Change c[DIFFS]) {
-        if (n < kBranches) { q[n].from = from, q[n].way = way, q[n].through = through, q[n].in = in, q[n].c = c, ++n; return; }
+        if (n < kBranches) { q[n].from = from, q[n].way = way, q[n].through = through, q[n].in = in, q[n].seen = seen, q[n].c = c, ++n; return; }
         count(kLeft, luminance(through));
     }
     [mutating] void met(Surface s, uint prim, Inside in, float3 through, float2 u, bool first, Change c[DIFFS]) {
@@ -351,6 +393,8 @@ struct Chain {
         Change cb[DIFFS], co[DIFFS];
         [ForceUnroll] for (uint k = 0; k < DIFFS; ++k) { const float3 dn = turnOf(bend, s.n, c[k].p); cb[k] = mirroredOff(c[k], -s.v, h, dn), co[k] = f.thin ? c[k] : bentThrough(c[k], -s.v, w.on, h, dn, f.eta); }
         const bool mirror = w.share >= 0.5;
+        const uint before = pcg(seen + pcg(s.body * 2u + uint(s.within) + (dot(bend.n1, bend.n1) + dot(bend.n2, bend.n2) < 1e-8 ? pcg(toOctahedral(s.g) & 0xfff8fff8u) : 0u)));
+        seen = pcg(before + uint(mirror));
         const float weak = mirror ? 1.0 - w.share : w.share;
         const float3 strong = through * (mirror ? float3(w.share) : (1.0 - w.share) * s.base), lesser = through * (mirror ? (1.0 - w.share) * s.base : float3(w.share));
         const float3 a = mirror ? w.back : w.on, b = mirror ? w.on : w.back;
@@ -358,14 +402,15 @@ struct Chain {
         Change ca[DIFFS], cc[DIFFS];
         [ForceUnroll] for (uint k = 0; k < DIFFS; ++k) { if (mirror) ca[k] = cb[k], cc[k] = co[k]; else ca[k] = co[k], cc[k] = cb[k]; }
         if (weak <= 0.0) { push(leaving(s, a), a, strong, ia, ca); return; }
-        if ((first || splits > 0u) && luminance(lesser) > F_.least) {
+        if (first || (splits > 0u && luminance(lesser) > F_.least)) {
             if (!first) --splits;
-            push(leaving(s, a), a, strong, ia, ca), push(leaving(s, b), b, lesser, ib, cc);
+            push(leaving(s, a), a, strong, ia, ca);
+            seen = pcg(before + uint(!mirror)), push(leaving(s, b), b, lesser, ib, cc);
             return;
         }
         count(kCut, luminance(lesser));
         push(leaving(s, a), a, (F_.weaker == 1u || F_.weaker == 2u) ? through * (mirror ? float3(1.0) : s.base) : strong, ia, ca);
-        if (F_.weaker == 4u) light += lesser * F_.around;
+        if (F_.weaker == 4u) { light += lesser * restFrom(b); if (all(ib.b == ~0u)) light += lesser * lampsOn(leaving(s, b), b, 1e30); }
         else if (F_.weaker >= 2u && all(ib.b == ~0u)) light += lesser * lampsOn(leaving(s, b), b, 1e30);
     }
 };
@@ -374,9 +419,19 @@ float3 endLight(Surface y, Branch b, uint instant, uint n, uint salt, inout Rng 
     const float exposure = S->cameras[instant].exposure;
     float3 l;
     uint why;
-    const bool shown = viewOver(y, instant, b.c[0].p, b.c[1].p, F_.taps, salt, l, why) && !(F_.ends == 2u && y.s.gloss > 0.5);
+    Seen v;
+    const bool shown = viewOver(y, instant, b.c[0].p, b.c[1].p, F_.taps, salt, v, why) && !(F_.ends >= 2u && y.s.gloss > 0.5);
     count(why, luminance(b.through)), count(kEnds, 1.0);
-    if (shown && F_.ends != 0u) return l;
+    if (shown && F_.ends >= 3u) {
+        // What it mirrors: each lamp by the closed form where a ray to its point nearest the lobe arrives; all else is the even light that comes to the place.
+        l = y.emitted * exposure + (v.lamps + v.round) * y.s.matte + v.round * y.s.mirrored;
+        Gives g;
+        lampsGive(y, y.s.width, instant, g);
+        const float3 way = reflect(-y.v, y.n);
+        [loop] for (uint k = 0; k < min(S->nlamps, kLamps); ++k) if (F_.ends == 4u) l += g.mirrored[k] * exposure * v.share; else if (luminance(g.mirrored[k]) > 1e-3 * g.whole) { count(kShadows, 1.0); const Lamp a = S->lamps[instant * S->nlamps + k]; l += g.mirrored[k] * exposure * seesLamp(a, y, nearestOf(a, y.at, way), kMid, instant, 0u); }
+        return l;
+    }
+    if (shown && F_.ends != 0u) return y.emitted * exposure + (v.lamps + v.round) * y.s.matte + v.mirrored;
     l = 0.0;
     [loop] for (uint m = 0; m < n; ++m) { const Parts w = pathOf(y, b.in, kMid, instant, 0u, S->bounces, rng); const float3 g = (w.lampMatte + w.lampMirrored + w.roundMatte + w.roundMirrored) * exposure; if (all(g < 1e9)) l += g; }
     return l / float(n) + y.emitted * exposure;
@@ -389,6 +444,7 @@ Ended follow(inout Chain a, uint n, uint salt, inout Rng rng) {
     [ForceUnroll] for (uint d = 0; d < DIFFS; ++d) e.c[d].p = 0.0, e.c[d].d = 0.0;
     const uint instant = a.instant;
     float3 rest = 0.0;
+    uint main = 0u;
     bool asked = false;
     [loop] for (uint j = 0; a.n > 0u; ++j) {
         uint best = 0u;
@@ -396,9 +452,10 @@ Ended follow(inout Chain a, uint n, uint salt, inout Rng rng) {
         Branch b = a.q[best];
         a.q[best] = a.q[a.n - 1u], --a.n;
         const float strength = luminance(b.through);
+        a.seen = b.seen;
         if (j >= F_.faces) {
             count(kLeft, strength);
-            if (F_.cut == 1u) a.light += b.through * luminance(S->skies[instant].horizon.rgb) * a.exposure; else if (F_.cut == 2u) a.light += b.through * F_.around;
+            if (F_.cut == 1u) a.light += b.through * luminance(S->skies[instant].horizon.rgb) * a.exposure; else if (F_.cut == 2u || F_.cut == 4u) a.light += b.through * a.restFrom(b.way);
             else if (F_.cut == 3u) {
                 if (!asked) {
                     asked = true;
@@ -417,22 +474,23 @@ Ended follow(inout Chain a, uint n, uint salt, inout Rng rng) {
         b.through *= x.any() ? exp(-absorbedIn(b.in, instant) * x.t) : float3(1.0);
         const float3 lamps = a.lampsOn(b.from, b.way, x.t);
         a.light += b.through * lamps;
-        if (any(lamps > 0.0)) count(kLampsMet, luminance(b.through * lamps));
+        if (luminance(b.through * lamps) > 0.02) a.saw += pcg(b.seen + 77u), count(kLampsMet, luminance(b.through * lamps));
         const bool ends = !x.any() || any(lamps > 0.0);
         if (!x.any()) a.light += b.through * skyFrom(S->skies[instant], b.way) * a.exposure, count(kSky, strength);
         if (ends) {
             float3 at = b.from + b.way * 1e4;
             [loop] for (uint k = 0; k < min(S->nlamps, kLamps); ++k) { Towards t; if (meetsLamp(S->lamps[instant * S->nlamps + k], b.from, b.way, t) && t.reach < length(at - b.from)) at = b.from + b.way * min(t.reach, 1e4); }
-            if (strength > e.weight) { e.weight = strength, e.at = at, e.body = ~0u; [ForceUnroll] for (uint d = 0; d < DIFFS; ++d) e.c[d] = arrived(b.c[d], b.way, length(at - b.from), -b.way); }
+            if (strength > e.weight) { e.weight = strength, e.at = at, e.body = ~0u, main = pcg(b.seen + 5u); [ForceUnroll] for (uint d = 0; d < DIFFS; ++d) e.c[d] = arrived(b.c[d], b.way, length(at - b.from), -b.way); }
             if (!x.any()) continue;
         }
         const Surface y = surfaceOf(S, instant, x.body, x.prim, x.bary, -b.way);
         a.light += b.through * y.emitted * a.exposure;
         [ForceUnroll] for (uint d = 0; d < DIFFS; ++d) b.c[d] = arrived(b.c[d], b.way, x.t, y.g);
         if (y.clear > 0.0) { a.met(y, x.prim, b.in, b.through, rng.two(), false, b.c); continue; }
-        if (strength > e.weight) { e.weight = strength, e.at = y.at, e.body = y.body; [ForceUnroll] for (uint d = 0; d < DIFFS; ++d) e.c[d] = b.c[d]; }
+        if (strength > e.weight) { e.weight = strength, e.at = y.at, e.body = y.body, main = pcg(b.seen + pcg(y.body + 9u)); [ForceUnroll] for (uint d = 0; d < DIFFS; ++d) e.c[d] = b.c[d]; }
         a.light += b.through * (endLight(y, b, instant, n, salt, rng) - y.emitted * a.exposure);
     }
+    a.saw += main;
     return e;
 }
 // a: float4 a place out, added to; h: Form; n: paths where a ray ends; x: 1: also count; z: the first row
@@ -443,6 +501,16 @@ void csForm(uint3 t : SV_DispatchThreadID) {
     if (any(px >= uint2(S->width, S->height))) return;
     const uint instant = p.frame * S->moments + p.moment;
     const Camera c = S->cameras[instant];
+    if (F_.one != nullptr && F_.places > 1u) {
+        const float4 own = F_.one[pixelOf(px)];
+        bool same = asuint(own.w) != 0u;
+        [loop] for (uint k = 0; k < 8u && same; ++k) {
+            const int2 q = int2(px) + int2[8](int2(1, 0), int2(-1, 0), int2(0, 1), int2(0, -1), int2(1, 1), int2(-1, -1), int2(1, -1), int2(-1, 1))[k];
+            if (all(q >= 0) && all(q < int2(S->width, S->height))) same = asuint(F_.one[pixelOf(uint2(q))].w) == asuint(own.w);
+        }
+        if (same) { [loop] for (uint k = 0; k < F_.places; ++k) ((float4*)p.a)[pixelOf(px) * F_.places + k] = float4(own.rgb, 1.0); return; }
+        count(kAway_, 1.0);
+    }
     [loop] for (uint k = 0; k < F_.places; ++k) {
         float4* o = (float4*)p.a + pixelOf(px) * F_.places + k;
         // The place is one of the raster's; where the clear thing covers only another part of this quarter, that.
@@ -464,7 +532,7 @@ void csForm(uint3 t : SV_DispatchThreadID) {
         if (!found_) continue;
         Rng rng = rngOf(px, p.seed + k, p.frame ^ 0x51u);
         count(kPlaces, 1.0);
-        const uint lobes = s.s.width > kSmooth ? F_.lobes : 1u;
+        const uint lobes = s.s.width > kSmooth ? F_.dull : 1u;
         // At the first face: a step of a place's own width, and one of the lens.
         Change first[DIFFS];
         const float part = F_.places == 1u ? 1.0 : F_.places == 4u ? 0.5 : 0.25;
@@ -474,14 +542,16 @@ void csForm(uint3 t : SV_DispatchThreadID) {
             if (d < 2u) first[d] = arrived(first[d], w, h.t, s.g);
         }
         float3 all_ = 0.0;
+        uint saw = 0u;
         [loop] for (uint r = 0; r < lobes; ++r) {
             Chain a;
-            a.n = 0u, a.splits = F_.splits, a.seen = 0u, a.light = 0.0, a.exposure = c.exposure, a.instant = instant;
-            a.met(s, h.prim, inNothing(), 1.0, evenly(alongZ(px) * F_.places * F_.lobes + k * F_.lobes + r, 0x33u), true, first);
+            a.n = 0u, a.splits = F_.splits, a.seen = a.saw = 0u, a.light = 0.0, a.exposure = c.exposure, a.instant = instant, a.body = s.body;
+            a.met(s, h.prim, inNothing(), 1.0, evenly(alongZ(px) * F_.places * F_.dull + k * F_.dull + r, 0x33u), true, first);
             follow(a, p.n, pcg(pixelOf(px) * 16u + k), rng);
-            all_ += a.light;
+            all_ += a.light, saw += lobes > 1u ? 1u : a.saw;
         }
         *o += float4(all_ / float(lobes), 1.0);
+        if (F_.one != nullptr && F_.places == 1u) F_.one[pixelOf(px)].w = asfloat(saw | 1u);
     }
 }
 // a: float4: sums to means. x of them
@@ -492,4 +562,5 @@ void csOwn(uint3 t : SV_DispatchThreadID) {
     if (i >= p.x) return;
     float4* o = (float4*)p.a + i;
     *o = float4((*o).rgb / max((*o).w, 1.0), min((*o).w, 1.0));
+    if (p.b != nullptr) ((float4*)p.b)[i].rgb = (*o).rgb;
 }

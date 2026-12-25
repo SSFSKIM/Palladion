@@ -3,3 +3,13 @@ clear csDevelop
 clear csSettle
 clear csForm
 clear csOwn
+clear csFill
+lean csIds
+lean csList
+lean csGroups
+lean csMissed
+lean csChain
+lean csChain -DDUTY=1
+lean csChain -DINNER=1
+lean csJoin
+lean csChain -DGLOSS=0
