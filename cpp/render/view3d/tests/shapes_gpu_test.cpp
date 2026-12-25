@@ -204,7 +204,7 @@ TEST(ShapesFilm, AShutterDrawsOutWhatItsPointsDo) {
       const std::vector<scene::Pose> once{frame};
       stands.model.assign(once.begin(), once.end());
       const std::size_t moved = apart(got, films.picture(s, {stands}, how), 8);
-      held ? EXPECT_LE(moved, want.size() / 100) : EXPECT_GT(moved, 1000u);
+      EXPECT_EQ(moved > 1000, !held) << moved;
     }
   EXPECT_TRUE(tk::noErrors(*dev));
 }
