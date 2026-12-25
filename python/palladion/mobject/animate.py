@@ -1972,9 +1972,9 @@ class _View:
                 name = MATERIAL_PAINT[name]
                 if name == "base_color":
                     if self.node.shader is not None:
-                        from palladion.three_d.materials import refuse_beside
+                        from palladion.three_d.materials import refuse_color
 
-                        refuse_beside(type(self).__name__, "color", self.node.shader)
+                        refuse_color(type(self).__name__, self.node)
                     if any(m.kind == "color" for m in self.node.maps):
                         raise NotImplementedError("a surface's colour is an image, which does not change into one colour yet: "
                                                   "show another surface in its place (`P.FadeTransform`), or `.set_color(...)` at once")
