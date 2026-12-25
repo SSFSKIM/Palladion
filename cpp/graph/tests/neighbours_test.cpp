@@ -55,7 +55,7 @@ struct Records : World {
   Graph among(const std::vector<Graph>& scene, std::int64_t at) const {
     std::vector<Neighbour> near;
     for (const std::int32_t o : kRecordOffsets) near.push_back({o, at + o >= 0 && at + o < std::int64_t(scene.size()) ? &scene[std::size_t(at + o)] : nullptr});
-    BuildResult out = beside(scene[std::size_t(at)], *snapshot(), near);
+    BuildResult out = beside(scene[std::size_t(at)], *snapshot(), near, at);
     EXPECT_TRUE(out.graph) << all(out);
     return std::move(*out.graph);
   }
@@ -77,7 +77,8 @@ std::vector<Read> read_by(const Graph& g) {
   return out;
 }
 
-TEST(Neighbours, EachBringsItsOwnContentAndEqualOnesFurtherSets) {
+// The set by the frame's own number, modulo five: so that what rests in five frames is seen under five, whatever else moves.
+TEST(Neighbours, EachBringsItsOwnContentUnderTheSetOfItsPlace) {
   const Records w;
   std::vector<Graph> moving, still, turns;
   for (int k = 0; k < 9; ++k) {
@@ -85,18 +86,18 @@ TEST(Neighbours, EachBringsItsOwnContentAndEqualOnesFurtherSets) {
     still.push_back(w.frame(.5f, float(k)));  // under a label that moves
     turns.push_back(w.frame(k % 2 ? .2f : .4f, 0));
   }
-  EXPECT_EQ(read_by(w.among(moving, 4)), (std::vector<Read>{{0, .4f, 0}, {-3, .1f, 0}, {-1, .3f, 0}, {1, .5f, 0}, {3, .7f, 0}}));
+  EXPECT_EQ(read_by(w.among(moving, 4)), (std::vector<Read>{{0, .4f, 4}, {-3, .1f, 1}, {-1, .3f, 3}, {1, .5f, 0}, {3, .7f, 2}}));
   const std::vector<Read> five{{0, .5f, 0}, {0, .5f, 1}, {0, .5f, 2}, {0, .5f, 3}, {0, .5f, 4}};
-  EXPECT_EQ(read_by(w.among(still, 4)), five);
+  for (const std::int64_t k : {3, 4, 5}) EXPECT_EQ(read_by(w.among(still, k)), five) << k;
   // One content on both sides of another.
-  EXPECT_EQ(read_by(w.among(turns, 4)), (std::vector<Read>{{0, .4f, 0}, {-3, .2f, 0}, {-1, .2f, 1}, {1, .2f, 2}, {3, .2f, 3}}));
+  EXPECT_EQ(read_by(w.among(turns, 4)), (std::vector<Read>{{0, .4f, 4}, {-3, .2f, 1}, {-1, .2f, 3}, {1, .2f, 0}, {3, .2f, 2}}));
 }
 
 TEST(Neighbours, OneOutsideTheSceneOrWithoutARecordCountsAsThisFrame) {
   const Records w;
   std::vector<Graph> scene;
   for (int k = 0; k < 3; ++k) scene.push_back(w.frame(.1f * float(k + 1), 0));
-  EXPECT_EQ(read_by(w.among(scene, 0)), (std::vector<Read>{{0, .1f, 0}, {0, .1f, 1}, {0, .1f, 2}, {0, .1f, 3}, {1, .2f, 0}}));
+  EXPECT_EQ(read_by(w.among(scene, 0)), (std::vector<Read>{{0, .1f, 0}, {0, .1f, 2}, {0, .1f, 3}, {0, .1f, 4}, {1, .2f, 1}}));
   scene[1] = w.frame(std::nullopt, 0);
   EXPECT_EQ(read_by(w.among(scene, 0)), (std::vector<Read>{{0, .1f, 0}, {0, .1f, 1}, {0, .1f, 2}, {0, .1f, 3}, {0, .1f, 4}}));
 }
@@ -130,9 +131,9 @@ TEST(Neighbours, ARecordHasOneHashInEveryGraph) {
   std::vector<Graph> scene;
   for (int k = 0; k < 9; ++k) scene.push_back(w.frame(.1f * float(k), 0));
   std::set<ir::Hash> own, all_of;
-  for (const Graph& g : scene)
-    for (const Node& n : g.nodes())
-      if (n.kind->id == kRecord) own.insert(n.hash);
+  for (std::int64_t k = 0; k < 9; ++k)
+    for (const Node& n : w.among(scene, k).nodes())
+      if (n.kind->id == kRecord && !n.frame && n.params[1].u == std::uint32_t(k % kRecordSets)) own.insert(n.hash);
   for (std::int64_t k = 3; k < 6; ++k)
     for (const Node& n : w.among(scene, k).nodes())
       if (n.kind->id == kRecord) all_of.insert(n.hash);
@@ -176,12 +177,12 @@ TEST(Neighbours, SeveralReadersReadTheSameRecords) {
 TEST(Neighbours, WhatHasNoRecordOrNoReaderIsRefused) {
   const Records w;
   EXPECT_FALSE(has_record(w.frame(std::nullopt, 0)));
-  EXPECT_THROW((void)beside(w.frame(std::nullopt, 0), *w.snapshot(), {}), std::invalid_argument);
+  EXPECT_THROW((void)beside(w.frame(std::nullopt, 0), *w.snapshot(), {}, 0), std::invalid_argument);
   GraphBuilder b(*w.snapshot());
   const NodeRef record = b.add(kRecord, {Value::f32s(std::array<float, 3>{1, 1, 1}), Value::u32(0)}, {{Input::of(b.add("t.fill", {Value::u32(1)}))}}, kRecordPlace);
   b.picture(b.add("t.offset", {Value::f32(1)}, {{Input::of(record)}}));
   const Graph g = built(b.build());
-  EXPECT_THROW((void)beside(g, *w.snapshot(), {}), std::invalid_argument);
+  EXPECT_THROW((void)beside(g, *w.snapshot(), {}, 0), std::invalid_argument);
 }
 
 }  // namespace
