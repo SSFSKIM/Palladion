@@ -30,6 +30,7 @@ struct Seen {
     Rect box{0,0,0,0};   // of the tiles where it is seen
     U tiles = 0, edges = 0, widest = 0;  // how many, how many of them can have an edge of it, and the longest run
     U pixels = 0;        // of those that an edge can touch, at most
+    U layers = 0, laid = 0;  // the tiles and the pixels that an edge can touch, of it or of a clip that narrows it
     U row = 0;           // of `rows`: that of its box's first row of tiles
   };
   std::vector<Of> of;    // by draw

@@ -85,7 +85,7 @@ uint4 recordOf(uint4 c, float4 keep) { return packY5(FOLDS != 0 ? uint4(c.xyz <<
 float baseKeep() { return FOLDS != 0 && cU(C_BASE+3) != 0u ? 0.0f : 1.0f; }
 // Whether all of a tile is opaque, whose shown entries begin with `solid`: a draw that covers it, or none.
 bool opaqueTile(uint draw, bool solid) {
-  return FOLDS != 0 && (cU(C_BASE+3) != 0u || (solid && (gDraws[draw*G2_DRAW_WORDS+10u]&2u) != 0u));
+  return FOLDS != 0 && cU(C_UNNAMED) == 0u && (cU(C_BASE+3) != 0u || (solid && (gDraws[draw*G2_DRAW_WORDS+10u]&2u) != 0u));
 }
 uint whatOf(uint db) { return PAINTS != 0 ? gDraws[db+10u]>>8 : 0u; }  // PAINT_WHAT's word
 // Four raw premultiplied channels. Add the rounding bit only after

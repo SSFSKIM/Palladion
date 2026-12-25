@@ -335,14 +335,14 @@ void put_steps(uint tile, uint first, Folding f) {
           gWork[list+2u*next+1u] = what&E_PATH_TILE;
           ++next;
         }
-      } else if ((what&E_OPAQUE) != 0u && taken == 0u) {
+      } else if ((what&E_OPAQUE) != 0u && taken == 0u && cU(C_UNNAMED) == 0u) {  // by which the composite names the tile too
         entry |= 1u<<30;
         if (i == 0u) opaque = true;
       }
     }
     gWork[to+i] = entry;
   }
-  gWork[word] = G2_HELD|(value ? G2_VALUE : 0u)|(opaque ? G2_OPAQUE : 0u)|tail;
+  gWork[word] = G2_HELD|(value ? G2_VALUE : 0u)|(opaque && cU(C_UNNAMED) == 0u ? G2_OPAQUE : 0u)|tail;
 }
 
 // A draw of the tile that has the place `rank` there.

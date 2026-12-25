@@ -53,7 +53,7 @@ bool covered(uint tile, out uint4 y5) {
     if (gWork[at(R_PT,G2_PT_WORDS,pt,0u)] != 0u) edge = max(edge,rank+1u);
     else if ((gDraws[d*G2_DRAW_WORDS+10u]&2u) != 0u) solid = max(solid,rank+1u);
   }
-  if (FOLDS != 0 && (solid != 0u || cU(C_BASE+3) != 0u)) y5.x = OVERLAY_OPAQUE;
+  if (FOLDS != 0 && cU(C_UNNAMED) == 0u && (solid != 0u || cU(C_BASE+3) != 0u)) y5.x = OVERLAY_OPAQUE;
   if (edge > solid) return false;
   uint4 colour = baseColor();
   float keep = baseKeep();

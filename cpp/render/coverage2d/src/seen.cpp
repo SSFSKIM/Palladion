@@ -98,19 +98,25 @@ struct Walk {
   std::vector<int32_t> step;  // by tile, by how much the winding changes from the one before
   struct Met {                // tiles that up to n segments can lie in
     int x, y, r, b;
-    U n, pixels;
+    U n;
+    float once, way;  // pixels(), and how far they go
+    int from_x, from_y;  // the tile that the piece before ends in, and with it this one begins: there both are one line
   };
   std::vector<Met> met;
-  std::vector<uint16_t> touched;  // by tile of the box
+  // By tile of the box, how many closed pixels the edges can touch there, by two ways to count them.
+  struct Touched {
+    float once = 0, way = 0;
+    U pixels() const { return U(std::min({once,way,255.f})+1); }
+  };
+  std::vector<Touched> touched;
+  int from_x = -1, from_y = -1;
 
   Walk(int across, int down, const View& v) : R(across), B(down), W((across+63)/64), view(v) {}
   size_t row(int y) const { return size_t(y-box.y)*size_t(W); }
 
-  // `way`: how far the segments go along both axes, together at most. A line without a break that goes that far meets
-  // 4 (way + 1) closed pixels at most (Summary::draw), and within a tile no way is longer than twice its side.
-  void meet(const Rect& r, U n, float way) {
+  void meet(const Rect& r, U n, float once, float way) {
     for (int y=r.y; y<r.b; ++y) for (int w=r.x>>6; w<=(r.r-1)>>6; ++w) edge[row(y)+size_t(w)] |= columns(r.x,r.r,w);
-    met.push_back({r.x,r.y,r.r,r.b,n,U(4*(std::min(way,64.f)+1))+1});
+    met.push_back({r.x,r.y,r.r,r.b,n,once,way,from_x,from_y});
   }
   // The winding of what lies in row y from column x on.
   void turn(int y, int x, bool down) {
@@ -119,33 +125,47 @@ struct Walk {
     step[size_t(y-box.y)*size_t(R)+size_t(x)] += down ? 1 : -1;
     turns[row(y)+size_t(x>>6)] |= Row(1) << (x&63);
   }
+  // The closed pixels of a tile that a line without a break can meet. In less than a pixel along both axes together it
+  // meets four, so on a way of that length 4 (way + 1), with whatever goes on where it ends (`touch`). One that never turns
+  // back along an axis meets four where it begins, and at each line of the pixels' grid it comes to two more, or four
+  // through a corner. So `once`: with the lines that lie within its extent and within the tile, 2 (dx + dy) + 8.
+  static constexpr float kSide = 16.5f;
+  static float once(float dx, float dy) { return 2*(std::min(dx,kSide)+std::min(dy,kSide))+8; }
+  static float way(float dx, float dy) { return std::min(dx,kSide)+std::min(dy,kSide); }
   static float middle(int y) { return 16.f*float(y)+8; }
   // A piece from a to b which lies within these px, with n chords at most. A tile that it doesn't meet lies on one side of
   // it all along, so its middle tells for all of it, and on which side of the middle the two ends lie is all that counts.
-  void piece(const Box& in, float margin, Point a, Point b, U n, float way) {
+  void piece(const Box& in, float margin, Point a, Point b, U n, float once, float way) {
     const Rect r = tiles(in,margin,box);
-    if (r.width() && r.height()) meet(r,n,way);
+    if (r.width() && r.height()) meet(r,n,once,way);
+    ends(b,margin);
     if (a.y == b.y) return;
     const float lo = std::min(a.y,b.y), hi = std::max(a.y,b.y);
     const int right = tile(in.x1+margin)+1;
     for (int y=std::max(box.y,above(lo-8)); y<box.b && middle(y) < hi; ++y) if (middle(y) >= lo) turn(y,right,b.y > a.y);
   }
+  // Where the next piece begins, if that is a tile for certain and not one beside it.
+  void ends(Point p, float margin) {
+    from_x = tile(p.x-margin), from_y = tile(p.y-margin);
+    if (from_x != tile(p.x+margin) || from_y != tile(p.y+margin)) from_x = -1;
+  }
   void line(Point p, Point q, const Measured& m) {
-    const float margin = m.margin;
+    const float margin = m.margin, dx = m.x1-m.x0, dy = m.y1-m.y0;
     const int from = std::max(tile(m.y0-margin),box.y), to = std::min(tile(m.y1+margin)+1,box.b);
-    if (from >= to) return;
-    if (to-from == 1 || tile(m.x0-margin) == tile(m.x1+margin) || m.depth || p.y == q.y) return piece({m.x0,m.y0,m.x1,m.y1},margin,p,q,1+4*m.depth,(m.x1-m.x0)+(m.y1-m.y0));
+    if (from >= to) return void(from_x = -1);
+    if (to-from == 1 || tile(m.x0-margin) == tile(m.x1+margin) || m.depth || p.y == q.y) return piece({m.x0,m.y0,m.x1,m.y1},margin,p,q,1+4*m.depth,once(dx,dy),way(dx,dy));
     // A long line meets few tiles of its box: row by row, as Summary::verb.
     const double slope = double(q.x-p.x)/(double(q.y)-p.y);
-    const float wide = float(margin*(2+2*std::abs(slope)));
+    const float wide = float(margin*(2+2*std::abs(slope))), here = std::min(dx,float(17*std::abs(slope)));  // of it in a row
     for (int y=from; y<to; ++y) {
       const double top = std::clamp(16.*y-margin,double(m.y0),double(m.y1)), end = std::clamp(16.*(y+1)+margin,double(m.y0),double(m.y1));
       const double a = p.x+(top-p.y)*slope, b = p.x+(end-p.y)*slope;
       const int l = tile(std::max(float(std::min(a,b))-wide,m.x0-margin)), r = tile(std::min(float(std::max(a,b))+wide,m.x1+margin))+1;
       const Rect in{std::max(l,box.x),y,std::min(r,box.r),y+1};
-      if (in.width()) meet(in,1,32);
+      if (in.width()) meet(in,1,once(here,dy),way(here,dy));
       if (middle(y) >= m.y0 && middle(y) < m.y1) turn(y,r,q.y > p.y);
     }
+    ends(q,margin);
   }
   // A curve meets few tiles of its box too: by halves, down to a sixteenth. A chord lies within its own extent of its ends,
   // which are off the curve by less than the tolerance, so within that of each part it has one in.
@@ -158,14 +178,15 @@ struct Walk {
     const Rect r = tiles(in,margin,box);
     if (r.size() <= 4 || depth == 4 || (m.chords >> depth) < 4 || m.depth) {
       const U part = depth ? std::min(m.chords,(m.chords >> depth)+2) : m.chords;
-      float way = 0;  // no longer than that of its points, one after another
+      float all = 0;  // no longer than that of its points, one after another
       bool turns_x = false, turns_y = false;
       for (int i=1; i<n; ++i) {
-        way += std::abs(p[i].x-p[i-1].x)+std::abs(p[i].y-p[i-1].y);
+        all += std::abs(p[i].x-p[i-1].x)+std::abs(p[i].y-p[i-1].y);
         turns_x |= (p[i].x-p[i-1].x)*(p[n-1].x-p[0].x) < 0, turns_y |= (p[i].y-p[i-1].y)*(p[n-1].y-p[0].y) < 0;
       }
-      // One that goes one way along both axes goes through a tile once.
-      return piece(in,margin,p[0],p[n-1],times(part,1+4*m.depth),!turns_x && !turns_y ? std::min(way,34.f) : way);
+      const float dx = std::abs(p[n-1].x-p[0].x), dy = std::abs(p[n-1].y-p[0].y);
+      const bool turns = turns_x || turns_y;
+      return piece(in,margin,p[0],p[n-1],times(part,1+4*m.depth),turns ? 4*(all+1) : once(dx,dy),turns ? all : way(dx,dy));
     }
     Point w[4], a[4], b[4];
     std::copy_n(p,n,w);
@@ -179,10 +200,25 @@ struct Walk {
     curve(b,n,m,wide,depth+1);
   }
 
+  size_t place(int x, int y) const { return size_t(y-box.y)*box.width()+size_t(x-box.x); }
+  // `touched`, from the last draw's `met`; and back to nothing.
+  void touch() {
+    if (touched.size() < box.size()) touched.resize(box.size());
+    for (const Met& m : met) for (int y=m.y; y<m.b; ++y) for (int x=m.x; x<m.r; ++x) {
+      Touched& p = touched[place(x,y)];
+      p.once += m.once, p.way += 4*(m.way+(x == m.from_x && y == m.from_y ? 0.f : 1.f));
+    }
+  }
+  void untouch() {
+    for (const Met& m : met) for (int y=m.y; y<m.b; ++y) for (int x=m.x; x<m.r; ++x) touched[place(x,y)] = {};
+  }
+
   Rect box_of(const Draw& d, const PathWords& p) const { return drawn_tiles(d,p,{0,0,R,B}); }
   void lie(const Draw& d, const PathWords& path) {
     const size_t h = box.height(), words = h*size_t(W);
     edge.assign(words,0), inside.assign(words,0), turns.assign(words,0), met.clear();
+    from_x = -1;
+    U ended = UINT32_MAX;  // the point that the verb before ends in
     if (step.size() < h*size_t(R)) step.resize(h*size_t(R));  // all of it zero between two draws
     const std::span<const U> w = path.words;
     const auto point = [&](U i) { return d.map.apply({real(w[w[1]+2*i]),real(w[w[1]+2*i+1])}); };
@@ -192,6 +228,8 @@ struct Walk {
       Point q[4]{point(v[1])};
       for (int j=1; j<n; ++j) q[j] = point(v[2]+U(j)-1);
       Measured m = measure(q,n,view);
+      if (v[1] != ended) from_x = -1;
+      ended = v[2]+U(n)-2;
       if (m.away) {  // one chord
         const Point ends[2] = {q[0],q[n-1]};
         line(ends[0],ends[1],measure(ends,2,view));
@@ -237,29 +275,47 @@ Seen see(std::span<const Draw> draws, std::span<const PathWords* const> paths, c
   const size_t W = size_t(walk.W), all = W*size_t(B), nt = size_t(R)*size_t(B);
   const auto masked = [&](U g) { return t.groups[g].mask != MaskKind::None; };
 
-  // The clips around the draws of a group, all of them: where none of them misses a tile, and where each holds all of it.
-  // Inside a mask no clip around it counts (Fold::run).
+  // The clips around the draws of a group: where none of them misses a tile, where each holds all of it, and how many
+  // pixels their edges can touch there. A clip that misses a tile drops all of its group. But inside a mask no clip around
+  // it narrows a draw (Fold::run), so there they begin anew.
   struct Clips {
     Map shows, holds;
+    Rect box;
+    std::vector<uint16_t> pixels;  // by tile of the box
+    U at(int x, int y) const { return pixels[size_t(y-box.y)*box.width()+size_t(x-box.x)]; }
   };
   constexpr U kNone = UINT32_MAX;
   std::vector<Clips> clips;
-  std::vector<U> of_group(t.groups.size(),kNone);  // of `clips`, those of its content
+  std::vector<U> shown_by(t.groups.size(),kNone), held_by(t.groups.size(),kNone);  // of `clips`, by group, for its content
   for (size_t g=0; g<t.groups.size(); ++g) {
     const Group& it = t.groups[g];
     const U up = t.parent[g];
-    const U around = up == kNoGroup || (masked(up) && it.first >= t.groups[up].mask_first) ? kNone : of_group[up];
-    of_group[g] = around;
+    const U shown = up == kNoGroup ? kNone : shown_by[up];
+    const U held = up == kNoGroup || (masked(up) && it.first >= t.groups[up].mask_first) ? kNone : held_by[up];
+    shown_by[g] = shown, held_by[g] = held;
     if (!it.clipped) continue;
-    Clips c{Map(all),Map(all)};
+    Clips c{Map(all),Map(all),{},{}};
     walk.box = walk.box_of(draws[it.first],*paths[it.first]);
     if (walk.box.size()) {
       walk.lie(draws[it.first],*paths[it.first]);
       const size_t from = size_t(walk.box.y)*W;
       for (size_t i=0; i<walk.edge.size(); ++i) c.shows[from+i] = walk.edge[i]|walk.inside[i], c.holds[from+i] = walk.inside[i];
+      c.box = walk.box;
+      walk.touch();
+      c.pixels.resize(walk.box.size());
+      for (size_t i=0; i<c.pixels.size(); ++i) c.pixels[i] = walk.touched[i].way > 0 ? uint16_t(walk.touched[i].pixels()) : 0;
+      walk.untouch();
     }
-    if (around != kNone) for (size_t i=0; i<all; ++i) c.shows[i] &= clips[around].shows[i], c.holds[i] &= clips[around].holds[i];
-    of_group[g] = U(clips.size());
+    if (shown != kNone) for (size_t i=0; i<all; ++i) c.shows[i] &= clips[shown].shows[i];
+    if (held != kNone) {
+      const Clips& o = clips[held];
+      for (size_t i=0; i<all; ++i) c.holds[i] &= o.holds[i];
+      for (int y=std::max(c.box.y,o.box.y); y<std::min(c.box.b,o.box.b); ++y) for (int x=std::max(c.box.x,o.box.x); x<std::min(c.box.r,o.box.r); ++x) {
+        uint16_t& p = c.pixels[size_t(y-c.box.y)*c.box.width()+size_t(x-c.box.x)];
+        p = uint16_t(std::min(256u,p+o.at(x,y)));
+      }
+    }
+    shown_by[g] = held_by[g] = U(clips.size());
     clips.push_back(std::move(c));
   }
 
@@ -308,8 +364,9 @@ Seen see(std::span<const Draw> draws, std::span<const PathWords* const> paths, c
     const Rect box = walk.box;
     if (!box.size()) continue;
     Map& hidden = covered.back();
-    const U around = g == kNoGroup || clip || (masked(g) && d >= t.groups[g].mask_first) ? kNone : of_group[g];
-    const Map* shows = around == kNone ? nullptr : &clips[around].shows;
+    const U shown = g == kNoGroup || clip ? kNone : shown_by[g];
+    const Map* shows = shown == kNone ? nullptr : &clips[shown].shows;
+    const Clips* held = g == kNoGroup || clip || (masked(g) && d >= t.groups[g].mask_first) || held_by[g] == kNone ? nullptr : &clips[held_by[g]];
     // Of a word of the frame's rows, where the draw can be seen, whatever its shape. A clip is needed where any of its
     // group is seen, also where it holds the whole tile: where it has no entry, folding takes the group to be missed.
     const auto may = [&](size_t at) { return (clip ? open.back().seen[at] : ~hidden[at]) & (shows ? (*shows)[at] : ~Row(0)); };
@@ -329,7 +386,7 @@ Seen see(std::span<const Draw> draws, std::span<const PathWords* const> paths, c
       for (int k=box.x>>6; k<=(box.r-1)>>6; ++k) {
         const size_t at = size_t(y)*W+size_t(k), own = walk.row(y)+size_t(k);
         const Row in = walk.inside[own], seen = (walk.edge[own]|in) & may(at), edges = seen & walk.edge[own];
-        if (hides) hidden[at] |= in & (around == kNone ? ~Row(0) : clips[around].holds[at]);
+        if (hides) hidden[at] |= in & (held ? held->holds[at] : ~Row(0));
         walk.edge[own] = seen;  // from here on
         if (!seen) continue;
         if (!open.empty() && !clip) open.back().seen[at] |= seen;
@@ -360,21 +417,25 @@ Seen see(std::span<const Draw> draws, std::span<const PathWords* const> paths, c
       of.box = {0,0,0,0};
       continue;
     }
-    walk.touched.resize(std::max(walk.touched.size(),size_t(box.size())));
-    const auto touched = [&](int x, int y) -> uint16_t& { return walk.touched[size_t(y-box.y)*box.width()+size_t(x-box.x)]; };
     for (const Walk::Met& m : walk.met) for (int y=m.y; y<m.b; ++y) {
       const Row* seen = walk.edge.data()+walk.row(y);
       U in = 0;
       for (int x=m.x; x<m.r; ++x) if (seen[x>>6] >> (x&63) & 1) {
         U& n = out.segments[size_t(y)*size_t(R)+size_t(x)];
         n = plus(n,m.n), ++in;
-        uint16_t& p = touched(x,y);
-        const U most = std::min(256u,p+m.pixels);
-        of.pixels += most-p, p = uint16_t(most);
       }
       out.incidences = plus(out.incidences,times(in,m.n));
     }
-    for (const Walk::Met& m : walk.met) for (int y=m.y; y<m.b; ++y) for (int x=m.x; x<m.r; ++x) touched(x,y) = 0;
+    walk.touch();
+    for (int y=of.box.y; y<of.box.b; ++y) for (int k=of.box.x>>6; k<=(of.box.r-1)>>6; ++k)
+      for (Row left=walk.edge[walk.row(y)+size_t(k)]; left; left&=left-1) {
+        const int x = 64*k+std::countr_zero(left);
+        const Walk::Touched& at = walk.touched[walk.place(x,y)];
+        const U own = at.way > 0 ? at.pixels() : 0;
+        const U clipped = held && !(held->holds[size_t(y)*W+size_t(k)]>>(x&63)&1) ? held->at(x,y) : 0;
+        of.pixels += own, of.layers += (own|clipped) != 0, of.laid += std::min(256u,own+clipped);
+      }
+    walk.untouch();
   }
   out.rows.push_back(U(out.runs.size()));
   return out;

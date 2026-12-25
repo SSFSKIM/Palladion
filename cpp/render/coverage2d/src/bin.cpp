@@ -415,13 +415,10 @@ struct Summary {
     clip = clips_group;
     const U before = b.incidences, cut = pieces;
     last = {};
-    bin(d,path,seen ? &seen->of[at] : nullptr);
-    if (seen) {
-      last.edges = seen->of[at].edges, last.pixels = seen->of[at].pixels;
-      return;
-    }
+    const Seen::Of* of = seen ? &seen->of[at] : nullptr;
+    bin(d,path,of);
     if (!last.box.size()) return;
-    const U met = b.incidences-before, all = last.box.size();
+    const U met = b.incidences-before, all = of ? of->edges : last.box.size();
     // A line without a break that goes less than a pixel, both axes together, meets no two lines of the grid one way, so
     // four closed pixels at most; so one that goes `way` meets 4 (way + 1), and of tiles likewise. The snap adds less
     // than 2^-9 a piece.
@@ -430,7 +427,7 @@ struct Summary {
                     + 0x1p-9f*float(pieces-cut);
     const auto most = [&](float size) { return times(4,plus(sat(Wide(std::min(way/size,4e9f))),plus(path.lines,1))); };
     last.edges = std::min({all,met,most(16)});
-    last.pixels = std::min(times(256,last.edges),most(1));
+    last.pixels = std::min(of ? of->pixels : times(256,last.edges),most(1));
   }
   void bin(const Draw& d, const PathWords& path, const Seen::Of* of) {
     const std::span<const U> w = path.words;
@@ -630,10 +627,10 @@ struct Summary {
       add(b.pixels,pixels,"P5 pixels");
       if (t.is_clip(d)) continue;
       const U g = t.of_draw[d];
-      const U edges = g == kNoGroup ? own : U(std::min<Wide>(all,own+in[g].edges));
+      const U edges = seen ? std::min(all,seen->of[d].layers) : g == kNoGroup ? own : U(std::min<Wide>(all,own+in[g].edges));
       add(entries,all,"P5 steps");
       add(layers,edges,"P5 layers");
-      add(masks,g == kNoGroup ? pixels : U(std::min<Wide>(256ull*edges,pixels+in[g].pixels)),"P5 masks");
+      add(masks,seen ? std::min(times(256,edges),seen->of[d].laid) : g == kNoGroup ? pixels : U(std::min<Wide>(256ull*edges,pixels+in[g].pixels)),"P5 masks");
     }
     b.held = held.back();
     // After a tile's steps, two words an edged one and two a clip.
@@ -949,7 +946,7 @@ Upload build(const scene::FrameDescription& frame, size_t step, int width, int h
   // With groups or paints, `members`: by shown draw its place in the step, its paint, and as a clip its group's end.
   size_t group = 0;
   U hidden = 0;  // draws before this one lie in a group that lets nothing through
-  bool plain = !s.base && !fold && look != See::Always;
+  bool plain = !s.base && !fold && look != See::Always, solids_only = !s.base && !fold;  // the second: and would be plain but for `look`
   if (s.base) std::ranges::copy(base_colour(*s.base,above),u.constants.begin()+C_BASE);
   if (above && !fold) throw std::invalid_argument("coverage2d: a step above white for the passes of plain ones");
   u.constants[C_ABOVE] = above ? ABOVE_BITS : 0;
@@ -986,7 +983,7 @@ Upload build(const scene::FrameDescription& frame, size_t step, int width, int h
                               : paint_draw(*d,to_pixels(*d,s.header,px,width,height),width,height,resources,*soft,drawn,s.over_scene,layers ? layers->of(*d) : nullptr);
     if (nothing) continue;
     light_paint(paint,drawn.gradients,d->brightness,above);
-    plain = plain && paint.plain();
+    plain = plain && paint.plain(), solids_only = solids_only && paint.plain();
     const auto& ref = d->geometry;
     const scene::Path32* src = ref.path.get();
     if (ref.kind == scene::GeometryRef::Kind::Generated && !src) throw std::invalid_argument("coverage2d: missing bin path");
@@ -1162,7 +1159,9 @@ Upload build(const scene::FrameDescription& frame, size_t step, int width, int h
     }
   }
   // The CPU's records tell such a step from one of solid draws by the same rule (Paints::plain).
-  u.folds = !plain || std::ranges::any_of(s.groups,[](const scene::DrawGroup& g) { return g.clipped || g.isolated(); });
+  const bool grouped = std::ranges::any_of(s.groups,[](const scene::DrawGroup& g) { return g.clipped || g.isolated(); });
+  u.folds = !plain || grouped;
+  u.constants[C_UNNAMED] = u.folds && !fold && solids_only && !grouped;
   const U nd = U(u.draws.size());
   if (u.folds) add_paints(groups,paints);
   u.rows = u.folds ? U(paints.size()) : nd;
