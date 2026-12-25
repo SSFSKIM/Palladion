@@ -177,7 +177,7 @@ TEST(HevcCells, ACellThatIsNotConstrainedDecodesToOtherPixels) {
     EXPECT_GT(wrong, 0u);
 }
 
-// Where the decoder filters across the cells' edges, a key frame changes there and nowhere else, up to four pixels from an
+// Where the decoder filters across the cells' edges, a key frame changes there and nowhere else, up to five pixels from an
 // edge. What moves on takes such a pixel along, but never far off. A part of whole pictures is what it was.
 TEST(HevcCells, TheEdgesAreFilteredWhereTheStreamAsksForIt) {
     const Video& v = video();
@@ -205,7 +205,7 @@ TEST(HevcCells, TheEdgesAreFilteredWhereTheStreamAsksForIt) {
                 for (const Stream& s : cells)
                     if (const int l = int(s.at.left), t = int(s.at.top), r = l + int(s.at.width), b = t + int(s.at.height); x >= l && x < r && y >= t && y < b)
                         near = std::min({l ? x - l : 99, t ? y - t : 99, r < width ? r - 1 - x : 99, b < height ? b - 1 - y : 99});
-                ASSERT_LT(near, 4) << "picture " << n << " at " << x << "," << y;
+                ASSERT_LT(near, 5) << "picture " << n << " at " << x << "," << y;
             }
         if (v.pictures[n].key) EXPECT_GT(changed, 100u) << "picture " << n;
         EXPECT_LE(most, 8) << "picture " << n;

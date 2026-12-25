@@ -8,7 +8,7 @@
 //
 // Two sessions code either side of an edge with other errors, and on soft light that shows as a line. So the stream may ask
 // the decoder to filter the edge like any other between two blocks (`across`). No session knows of it: its next picture
-// refers to pixels up to four from an edge that the decoder has changed since. The filter takes no more from them than the
+// refers to pixels up to five from an edge that the decoder has changed since. The filter takes no more from them than the
 // step it finds and a quantizer's own error allow, so what is off stays as small as the step was, until the next key frame.
 //
 // A picture is cut from top to bottom at most once, into two tiles, and each side into rows, a slice each. The cells may
