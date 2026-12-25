@@ -46,6 +46,7 @@ _RIM, _TURNED = (.62, .22, 1.0, 0.0, .62), (.36, .72)
 _PROFILE = ((0.0, 1.0), (.3, .784), (.7, .216), (1.0, 0.0))  # a smooth step, over _ENDS
 _ENDS = (-.3125, .3125)
 _GRAIN, _MARKS, _SHARE = 1.1, .8, .62
+_TEARS = .45  # by how much more of a mark's number counts where borders are torn whole
 #: How far the shadow of a part reaches, in thickest radii of what throws it; and as shares of that, how soft its edge is
 #: where it begins and how far over the form it is read, under which a part's own swell leaves specks. Then what the edge's
 #: softness gains by the way.
@@ -53,7 +54,7 @@ SHADOW_REACH, SHADOW_SOFT, SHADOW_LIFT, SHADOW_SPREAD = 3.0, .025, 1 / 24, .25
 #: How high over what it lies on a part reaches, in its own swell's; the middle of the least of it at this share of its radius.
 SHADOW_STANDS, SHADOW_LIES = 1.2, .2
 # Of an image of marks: as many pixels as the brush's size is long, but no more than a frame of 4K shows of it, and some even so.
-_PIXELS, _HAIRS, _LINES, _LEAST = 640, 1024, 2160, 16
+_PIXELS, _HAIRS, _LINES, _LEAST = 1400, 1024, 2160, 16
 
 
 class Lamp(Dot):
@@ -104,17 +105,21 @@ class Palette:
 
 
 class Stuff(NamedTuple):
-    """How light lies on something: how wide its borders are, how rough, and how much they go along brush marks. `hairs`: they break
-    up in fine hairs, and not in the marks of a brush."""
+    """How light lies on something: how wide its borders are, how rough, how much they go along brush marks, how much they end in
+    whole ones, and how wide the seam shows between shade and light. `hairs`: they break up in fine hairs, and not in the marks of a
+    brush."""
 
     edge: float = 1.0
     grain: float = .8
     brush: float = .7
+    torn: float = .6
+    seam: float = .22
     hairs: bool = False
 
 
-#: What a painter does on each, for `set_light(stuff=)`: calm wide borders on skin, and on cloth narrow ones, all in marks.
-STUFFS = {"skin": Stuff(1.25, .5, .25), "hair": Stuff(1.0, 1.0, .9), "cloth": Stuff(.85, 1.0, 1.0), "fur": Stuff(1.0, 1.0, .9, True)}
+#: What a painter does on each, for `set_light(stuff=)`: calm wide borders on skin, red in between, and on cloth narrow ones, all in marks.
+STUFFS = {"skin": Stuff(1.25, .5, .25, .4, .37), "hair": Stuff(1.0, 1.0, .9, .8), "cloth": Stuff(.85, 1.0, 1.0, .8),
+          "fur": Stuff(1.0, 1.0, .9, .8, hairs=True)}
 
 
 # -- forms said by hand ----------------------------------------------------------------------------------------------------
@@ -286,7 +291,7 @@ def _shapes(h) -> list:
     return [m for m in h.get_family() if m.node is not None and _paint.takes_gradients(m.node) and not isinstance(m, Lamp)]
 
 
-def lit(h, lamps: tuple, form, palette, shade, more, edge, grain, brush, stuff, shadow=0.0, casts=None) -> Light | None:
+def lit(h, lamps: tuple, form, palette, shade, more, edge, grain, brush, torn, stuff, shadow=0.0, casts=None) -> Light | None:
     from palladion.mobject.effects import _refuse
 
     shapes = _shapes(h)
@@ -304,12 +309,12 @@ def lit(h, lamps: tuple, form, palette, shade, more, edge, grain, brush, stuff, 
     said = {id(m.node): each for m, *each in zip(shapes, *said)}
     out = Light(lamps, ValueTracker(_number("more light", more, None)), ValueTracker(_number("a light's edge", edge)),
                 ValueTracker(_number("how much of the light a shadow takes", shadow)), tuple(_one_color("the shade", shade)))
-    grain, brush = (float(_number(what, v)) for what, v in (("a light's grain", grain), ("its brush", brush)))
+    grain, brush, torn = (float(_number(what, v)) for what, v in (("a light's grain", grain), ("its brush", brush), ("how torn its borders are", torn)))
     objects, others = _objects(h, shapes, casts)
     bodies = _as_drawn(shapes, objects)
     if odd := next((p for body in bodies for p in body.placed if not p.lines and said[id(p.node)][0] is None), None):
         raise NotImplementedError(f"{_paint._named(odd.node)} has no fixed outline to swell into a form: say its form, `set_light(lamp, form=P.Form(...))`")
-    light_bodies(bodies, said, out, grain, brush, others)
+    light_bodies(bodies, said, out, grain, brush, torn, others)
     return out
 
 
@@ -612,7 +617,7 @@ def _size(by, number: Callable) -> tuple[float, float]:
 @dataclass(eq=False)
 class Lit:
     """How a node is lit, written on it as `lit`: as part `k` of `body`, its form the swell of that or `form`, its colours those that
-    follow from its own or `palette`'s, `grain` and `brush` those of its `stuff` with what was said of them. `place` took its
+    follow from its own or `palette`'s, `grain`, `brush` and `torn` those of its `stuff` with what was said of them. `place` took its
     own coordinates to the drawing's when it was lit, and `verbs` and `points` were its outline then, None for one that a figure
     bent, which nothing edits. `figure`: the same for all that was lit at once, and another for that of a copy; `others`: what else
     throws its shadow on it, its node and how it lies. What is there for its shadow alone has a body and a place."""
@@ -629,6 +634,7 @@ class Lit:
     said: Light | None = None
     grain: float = 0.0
     brush: float = 0.0
+    torn: float = 0.0
     figure: object = None
     others: tuple = ()
 
@@ -678,7 +684,7 @@ def _outline(node) -> tuple:
     return (None, None) if node.__dict__.get("bent") else (getattr(node, "verbs", None), getattr(node, "points", None))
 
 
-def light_bodies(bodies: list[Body], said: dict, light: Light, grain: float, brush: float, others: Sequence[Lit] = ()) -> None:
+def light_bodies(bodies: list[Body], said: dict, light: Light, grain: float, brush: float, torn: float, others: Sequence[Lit] = ()) -> None:
     """Lights the shapes of some bodies, by what is `said` of each node, its form, palette and stuff. Without a form said by hand
     those of a body are one swelled from all their outlines. It is only written down: a shape may be moved, scaled, turned or copied
     after."""
@@ -688,7 +694,7 @@ def light_bodies(bodies: list[Body], said: dict, light: Light, grain: float, bru
     for body in bodies:
         for k, (node, place, *_) in enumerate(body.placed):
             form, palette, stuff = said[id(node)]
-            node.lit = Lit(body, k, place, *_outline(node), form, palette, stuff, light.lamps, light, stuff.grain * grain, stuff.brush * brush, figure, others)
+            node.lit = Lit(body, k, place, *_outline(node), form, palette, stuff, light.lamps, light, stuff.grain * grain, stuff.brush * brush, min(stuff.torn * torn, 1.0), figure, others)
 
 
 def _swelled(swell: tuple, inner: tuple) -> FormNode:
@@ -702,6 +708,8 @@ def _swelled(swell: tuple, inner: tuple) -> FormNode:
 
 def _light(lamp, name: str, border: tuple, lit: Lit, grain: float, turned: tuple = (0.0, 0.0)) -> FormLight:
     at, soft, gain, cut, cover = border
+    if name == "light":
+        at = _BORDERS["seam"][0] + lit.stuff.seam
     color = getattr(lit.palette, "other" if name == "rim" else name, None)
     if color is not None and name == "rim":  # a little brighter than the lamp's other light
         color = tuple(X.minimum(1.12 * v + .05, 1.0) if is_expr(v) else min(1.12 * v + .05, 1.0) for v in color[:3])
@@ -731,11 +739,12 @@ def _made(node) -> None:
         grid = body.grid
         strokes = PaintUse(drawn, _paint._through(inner, (grid.size[0], 0.0, 0.0, grid.size[1], grid.x0, grid.y0)), "user")
     key, *others = lit.lamps
-    grain = _GRAIN * lit.grain if strokes is not None else 0.0
+    torn = lit.torn if strokes is not None else 0.0
+    grain = _GRAIN * (1 + _TEARS * torn) * lit.grain if strokes is not None else 0.0
     node.add(paint := FormPaint(form, *(_light(lamp, "other", _OTHER, lit, grain) for lamp in others),
                                 *(_light(key, name, border, lit, grain) for name, border in _BORDERS.items()),
                                 *(_light(lamp, "rim", _RIM, lit, grain, _TURNED) for lamp in others if lamp.far),
-                                strokes=strokes, reach=_MARKS * max(lit.brush, 1e-4) * reach, share=_SHARE))
+                                strokes=strokes, reach=_MARKS * max(lit.brush, 1e-4) * reach, share=_SHARE, torn=torn))
     paint.by = lit
 
 
