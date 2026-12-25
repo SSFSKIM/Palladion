@@ -207,6 +207,8 @@ def _name(memo: dict) -> None:
                     setattr(n, name, replace(use, node=new) if isinstance(use, PaintUse) else new)
             if n.order_by:
                 n.order_by = tuple((memo.get(id(o), o), behind) for o, behind in n.order_by)
+            if (course := n.__dict__.get("course")) is not None:
+                course.copied(n, memo)
 
 
 def _prepare(handle, memo: dict, family=None):
