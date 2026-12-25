@@ -767,7 +767,7 @@ class Runner:
 
     def sheet(self, package: Path, out: Path, preset: str, size: tuple[int, int], *, cache: bool = True,
               frames: list[int] | None = None, first_cell: int = 1, run: tuple[int, int] | None = None) -> bool:
-        """Twelve even cells; with `run`, at most twelve even ones from its first frame to its last, or
+        """At most twelve even cells; with `run`, from its first frame to its last, or
         one for each of `frames`: these two captioned, and numbered from `first_cell`."""
         b = flatbuffers.Builder(256)
         sid, pkg, o = b.CreateString(_schema_id()), b.CreateString(str(package)), b.CreateString(str(out))

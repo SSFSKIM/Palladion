@@ -1045,8 +1045,7 @@ JobReply sheet_job(const JobRequest& q, std::optional<Painter> asked_for, bool a
     if (first < 0 || last < first || last >= open_now[0]->frame_count())
       throw JobError("frames " + std::to_string(first) + " to " + std::to_string(last) + " are not a run of the scene's " +
                      std::to_string(open_now[0]->frame_count()) + " frames");
-    const std::uint32_t even = std::max(1u, r.cells());
-    asked = named ? r.frames()->size() : ranged ? std::uint64_t(std::min<std::int64_t>(even, last - first + 1)) : even;
+    asked = named ? r.frames()->size() : std::uint64_t(std::min<std::int64_t>(std::max(1u, r.cells()), last - first + 1));
   }
   const std::uint32_t cw = std::max(8u, r.cell_width());
   if (asked > kSheetCells || cw > kSheetSide)
@@ -1545,7 +1544,7 @@ JobReply dump_job(const JobRequest& q) {
   require_frames(*pkg, "dump");
   const fs::path out = resolve(q, r.out(), "dump");
   const std::vector<std::int64_t> frames =
-      r.frames() && r.frames()->size() ? frames_of(r.frames(), *pkg) : spread(pkg->frame_count(), 12);
+      r.frames() && r.frames()->size() ? frames_of(r.frames(), *pkg) : spread(pkg->frame_count(), std::uint32_t(std::min<std::int64_t>(12, pkg->frame_count())));
   write_in_order(q, out, bytes_of(lint::layout_dump(pkg->container(), pkg->evaluator(), frames)));
   const auto oc = outcome(fbb, true, d);
   const auto o = fbb.CreateString(out.string());
