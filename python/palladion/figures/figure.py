@@ -248,7 +248,8 @@ class Figure:
 
     def _joint(self, out, part, turn, nod, tilt, by, n):
         if turn.any() or nod.any() or tilt.any():
-            self._turn(out, self.card.body[part], turned(turn, nod, tilt))
+            for bone, share in self.card.shares[part]:
+                self._turn(out, bone, turned(turn, nod, tilt, share))
         if by.any():
             self._shift(out, self.card.body[part], by)
 
@@ -580,13 +581,13 @@ class Figure:
     def _aim(self, out, side, eye, at, H, n):
         """Has an eye look at a place: by a control that it looks at, or by its own turn in the head."""
         e = self.card.eyes
-        if "bone" not in e and "aim" not in e:
+        if side not in self.card.balls and "aim" not in e:
             return None  # it looks by its shape keys
         if "aim" in e:
             return self._put(out, self.card.side(e["aim"], side), at, None, n)
         yaw, pitch = toward(np.einsum("nji,nj->ni", H, at - eye))
         m = e.get("moves", 1.0)  # drawn-like faces with flat eyes turn them by less
-        self._turn(out, self.card.side(e["bone"], side), turned(yaw * m, pitch * m, 0.0))
+        self._turn(out, self.card.balls[side], turned(yaw * m, pitch * m, 0.0))
 
     def eye(self, S, side):
         """The middle of an eye: its bone's place, or the one that the card gives."""
@@ -775,8 +776,12 @@ class Figure:
             limb = of.split(" ")[-1] in ("hand", "foot") and of.split(" ")[-1] in self.card.body
             if of in self.chains:
                 at = self._goes(S, self.card.limbs[of].bones[-1], self.chains[of].end)
+            elif limb or of in self.card.shares:
+                at = S.matrix(self.card.side(self.card.body[of.split(" ")[-1]], of.split(" ")[0]) if limb else self.card.shares[of][-1][0])[:, :3, 3]
+            elif of in self.own_places:
+                at = self.own_places[of](S)
             else:
-                at = S.matrix(self.card.side(self.card.body[of.split(" ")[-1]], of.split(" ")[0]))[:, :3, 3] if limb else self.own_places[of](S)
+                raise KeyError(f"{of!r} is nothing of {self.name!r} to look at: {', '.join(map(repr, ('face', 'body', *self.card.shares, *self.chains, *self.own_places)))}")
             wide = .28 if wide is None else wide
             return [draft.Eye(p + 4.6 * wide * way, p, wide) for p in at]
         if "head" not in self.card.body:
@@ -803,10 +808,15 @@ class Figure:
         if says is None:
             says = {n: {n: 1} for n in c.whole["face"]} | {f"{p}: {s}": {p: s} for p in ("eyes", "brows", "mouth") for s in list(c.shapes[p])[1:] if not c.lacks(p, s)} | {w: {w: 1} for w in c.words}
         poses = {n: self.pose(v) for n, v in says.items()}
+        looks = {n: p.get(("gaze", "at")) for n, p in poses.items()}
+        poses = {n: Pose({k: v for k, v in p.items() if k[0] != "gaze"} | ({("gaze", ("eyes", g[0])): 1.0} | ({} if g[1] is None else {("gaze", ("head", g[0], g[1])): 1.0}) if (g := looks[n]) is not None and g[0] is not None else {}), c) for n, p in poses.items()}
         self.on_goals(poses)
         poses = list(poses.values())
         keys = dict.fromkeys(k for p in poses for k in p)
-        values = {k: np.array([p.get(k, self.stands.get(k, c.value_at_rest(k))) for p in poses]) for k in keys if k[0] != "gaze"}
+        values = {k: np.array([p.get(k, self.stands.get(k, 0.0 if k[0] == "gaze" else c.value_at_rest(k))) for p in poses]) for k in keys}
+        for which, ahead in (("eyes", ("eyes", None)), ("head", ("head", None, 0.0))):  # who looks at nothing looks ahead
+            if shares := [v for k, v in values.items() if k[0] == "gaze" and k[1][0] == which]:
+                values["gaze", ahead] = 1.0 - sum(shares)
         S = self.rig(self.said(values, len(poses)), len(poses))
         page = sheet.page(sheet.shots(self.file, S, self.view(S, of, wide, aside, turns=True), size, size, hidden=self.card.hidden), list(says), columns)
         if path:

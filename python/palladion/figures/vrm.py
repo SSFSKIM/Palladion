@@ -13,6 +13,7 @@ import json
 import re
 import struct
 import subprocess
+import warnings
 from pathlib import Path
 
 import numpy as np
@@ -192,6 +193,8 @@ class Source:
         tris = (f.array(p["indices"]).astype(int) if "indices" in p else np.arange(len(P))).reshape(-1, 3)
         N = f.array(at["NORMAL"]).astype(float) if "NORMAL" in at else np.zeros_like(P)
         uv = f.array(at["TEXCOORD_0"]).astype(float) if "TEXCOORD_0" in at else np.zeros((len(P), 2))
+        if "COLOR_0" in at and np.ptp(f.array(at["COLOR_0"]).astype(float).reshape(len(P), -1)[:, :3], axis=0).max() > 0:
+            warnings.warn(f"{n.get('name', 'a mesh')!r} has colours by its points, which a figure doesn't show: give it them as a picture (bake them to a base colour texture)", stacklevel=2)
         keys = [f.array(t["POSITION"]).astype(float) if "POSITION" in t else np.zeros_like(P) for t in p.get("targets", ())]
         # To where the skin has the points while the bones stand as they do in the file.
         if "skin" in n:

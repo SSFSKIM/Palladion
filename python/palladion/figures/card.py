@@ -47,7 +47,23 @@ class Card:
                     self.face[name.replace("*", self.key_sides[s])] = [self._line(name + " 1", s)]
         self.breath = [r for x in data.get("breath", ()) for r in self._both(x)]
         self.always = {self._line(x, "left")[0]: self._line(x, "left")[2] for x in data.get("always", ())}
-        self.body, self.eyes = data.get("body", {}), data.get("eyes", {})
+        self.body, self.eyes = dict(data.get("body", {})), dict(data.get("eyes", {}))
+        #: What turns as each part of the trunk does, `[(bone, its share)]`; `body` has the last of them, which the part is.
+        self.shares = {}
+        for part in ("hips", "chest", "neck", "head"):
+            if part in self.body:
+                of = self.body[part]
+                rows = self.shares[part] = [(of, 1.0)] if isinstance(of, str) else [(b, float(v)) for b, v in of]
+                if part == "hips" and len(rows) > 1:
+                    raise ValueError("the card's [body]: the hips are one bone, which moves all of the figure")
+                for b, _ in rows:
+                    if b not in bones:
+                        raise KeyError(f"the card's [body] has {b!r} as its {part}: the rig has no such bone")
+                self.body[part] = rows if part == "head" else rows[-1][0]
+        if "bone" not in self.eyes and {"left", "right"} <= set(self.eyes) and self.eyes["left"][0] != self.eyes["right"][0]:
+            self.balls = {s: self.eyes[s][0] for s in ("left", "right")}  # each eye has a bone of its own, which turns
+        else:
+            self.balls = {s: self.side(self.eyes["bone"], s) for s in ("left", "right")} if "bone" in self.eyes else {}
         for limb, needs in (("hand", ("arm", "forearm", "chest")), ("foot", ("leg", "shin", "hips"))):
             without = [n for n in needs if n not in self.body] if limb in self.body else []
             if without == [needs[1]] and not self._hangs_from(self.body[limb], self.body[needs[0]]):

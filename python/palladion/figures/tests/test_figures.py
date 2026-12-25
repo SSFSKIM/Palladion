@@ -340,3 +340,33 @@ def test_a_wrist_bends_as_a_wrist_does_and_an_elbow_goes_round_for_it(figure):
         along = S.matrix("rightHand")[0, :3, :3] @ figure.rig.bones["rightHand"]["rest"][:3, :3].T @ figure.hand("right").along
         assert np.degrees(np.arccos(along @ (wrist - elbow) / np.linalg.norm(wrist - elbow))) < 100
         assert np.allclose(wrist, (-.15, -.3, 1.25), atol=1e-6)
+
+
+def test_a_card_shares_a_turn_and_says_eyes_that_are_bones(figure, tmp_path):
+    d = tmp_path / "small"
+    shutil.copytree(figure.file.folder, d)
+    card = d / "small.card.toml"
+    text = card.read_text()
+    a, b, e = text.index("[body]"), text.index("[eyes]"), text.index("[face]")
+    left, right = (figure.eye(figure.state(), s)[0] for s in ("left", "right"))
+    card.write_text(text[:a] + """[body]
+hips = "hips"
+chest = [["spine", 0.4], ["chest", 0.6]]
+head = "head"
+[eyes]
+left = ["leftHand", %r, %r, %r]
+right = ["rightHand", %r, %r, %r]
+""" % (*map(float, left), *map(float, right)) + text[e:].split("[stands]")[0])
+    it = Figure(str(d))
+    turn = lambda pose, b: np.degrees(np.arccos(np.clip((np.trace(it.state(pose).matrix(b)[0, :3, :3] @ it.state().matrix(b)[0, :3, :3].T) - 1) / 2, -1, 1)))  # noqa: E731
+    assert turn({"chest": {"nod": .5}}, "spine") == pytest.approx(np.degrees(.2), abs=1e-4) and turn({"chest": {"nod": .5}}, "chest") == pytest.approx(np.degrees(.5), abs=1e-4)
+    assert turn({"head": {"turn": .5}}, "head") == pytest.approx(np.degrees(.5), abs=1e-4)
+    assert turn({"gaze": {"at": (.4, -2, 1.6), "head": 0}}, "leftHand") > 3  # the bone that is its eye
+    with pytest.raises(KeyError, match="nothing of 'small' to look at: 'face', 'body', 'hips', 'chest', 'head'"):
+        it.sheet({"": {}}, of="heads")
+    it.sheet({"": {}}, of="head", size=30)
+
+
+def test_a_sheet_looks_where_its_poses_look(figure):
+    a, b = (figure.sheet({"": {"gaze": {"at": at, "head": 1}}}, of="body", size=60) for at in ((-1, -1, 1.5), (1, -1, 1.5)))
+    assert np.abs(a.astype(int) - b).max() > 20
