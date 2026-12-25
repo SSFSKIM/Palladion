@@ -519,6 +519,8 @@ struct Maker {
       out->lights.push_back(std::move(q));
     }
     out->shadow_reach = f.shadow_reach, out->shadow_softness = f.shadow_softness, out->shadow_lift = f.shadow_lift;
+    // Schema 62 says it anew (package.fbs FormPaint), and what is below draws what it was before.
+    if (!f.casters.empty()) refuse(i, "the shadow of one part on another");
     for (const auto& c : f.casters) {
       Paint::Form::Caster q;
       q.place = c.place, q.rise = c.rise, q.alpha = c.alpha;
