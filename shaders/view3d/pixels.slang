@@ -182,6 +182,26 @@ void csPixelsLimited(uint3 gid : SV_GroupID, uint3 at : SV_GroupThreadID, uint l
 
 #ifdef VIEW_AIR
 #include "seen.slang"
+// Puts a colour, times its opacity, into a pixel's list, unless there is no place for it.
+bool joins(int2 p, uint cell, uint cells, float4 v, float z, uint draw) {
+    const float alpha = max(v.a, max(v.r, max(v.g, v.b)) / 64.0);  // light that hides nothing needs some to be a colour of
+    const uint opacity = packOpacity(alpha), links = gRes.heads[cells + cell];
+    if (opacity == 0u) return true;
+    const uint4 words = uint4(draw << 16 | opacity | 15u, asuint(z), packSlopes(z, float2(0.0)), packLight(v.rgb / alpha));
+    if (links < kNear) {
+        *(uint4*)(gRes.nodes + seenNear(p, links)) = words;
+    } else {
+        BumpCounter* pool = (BumpCounter*)(uint64_t(gRes.report) - 16ull);
+        const uint base = bumpTakeGuarded(pool, 8u);
+        if (bumpRefused(base)) return false;
+        uint* node = seenPool() + base;
+        node[0] = gRes.heads[cell];
+        *(uint4*)(node + 4u) = words;
+        gRes.heads[cell] = base / 8u + 1u;
+    }
+    gRes.heads[cells + cell] = links + 1u;
+    return true;
+}
 // Before the resolve, and before the cards: where a pixel has a list, the lines stay under it if all of it lies before them,
 // as in most pixels. Else they join it, and leave their own picture.
 void joinLine(int2 p, uint cells, uint cell, uint which) {
@@ -209,24 +229,7 @@ void joinLine(int2 p, uint cells, uint cell, uint which) {
     }
 #endif
     if (!under) return;
-    const float4 v = lineAlone(which, l);
-    const float alpha = max(v.a, max(v.r, max(v.g, v.b)) / 64.0);  // light that hides nothing needs some to be a colour of
-    const uint opacity = packOpacity(alpha);
-    if (opacity != 0u) {
-        const uint4 words = uint4(viewAir()->own << 16 | opacity | 15u, asuint(l.z), packSlopes(l.z, float2(0.0)), packLight(v.rgb / alpha));
-        if (links < kNear) {
-            *(uint4*)(gRes.nodes + seenNear(p, links)) = words;
-        } else {
-            BumpCounter* pool = (BumpCounter*)(uint64_t(gRes.report) - 16ull);
-            const uint base = bumpTakeGuarded(pool, 8u);
-            if (bumpRefused(base)) return;  // the frame is drawn again with a pool for all of them
-            uint* node = seenPool() + base;
-            node[0] = gRes.heads[cell];
-            *(uint4*)(node + 4u) = words;
-            gRes.heads[cell] = base / 8u + 1u;
-        }
-        gRes.heads[cells + cell] = links + 1u;
-    }
+    if (!joins(p, cell, cells, lineAlone(which, l), l.z, viewAir()->own)) return;  // the frame is drawn again with a pool for all of them
     ((LinesSeen*)gRes.lines)->more[which].Store(p, float4(0.0));
 }
 [shader("compute")]

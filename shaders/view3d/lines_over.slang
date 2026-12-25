@@ -3,17 +3,24 @@
 // values that are developed one by one and then added by their areas (I4). So a bright line neither frays at rest nor
 // greys in motion.
 //
+// Where the picture is one of a shutter's steps the shares are of the whole shutter. A place that sees a line that moves in this
+// step alone shows here all that the line does to it, as much more as there are steps, and the steps' mean is right; of many
+// lines that pass a place one after another it is too bright. Before something lit, whose light the composite adds up over the
+// steps, a line that moves gives its own to that: its smear is even within a pixel.
+//
 // With gRes, viewAir() and developed().
 #pragma once
 struct LinesSeen {      // cpp's abi.h
     DescriptorHandle<RWTexture2D<float4>> light[2], more[2];  // of the lines that are light, and of those that are shown as they are
-    uint pictures, pad;  // a bit for each that there is
+    uint pictures, steps;  // a bit for each that there is; of the shutter
 };
 struct LineSpot {
     float3 light;  // of all that the pixel gets: light, or what is shown
     float cover;   // how much it hides of what lies behind, of the pixel and the time
     float area;    // of the pixel, for the time
     float share, most;  // of the time that the places it touches see it for, the mean and the largest
+    float moves;        // how much of it can stay light
+    float times;        // the most that a place shows of it here, which other steps then lack
     float z;       // the raster's depth
 };
 LineSpot lineAt(uint which, int2 p) {
@@ -26,6 +33,8 @@ LineSpot lineAt(uint which, int2 p) {
     const float over = 1.0 / max(m.a, 1.0);
     o.light = l.rgb * over, o.cover = min(l.a * over, 1.0), o.area = min(m.a, 1.0);
     o.share = clamp(m.x / m.a, 1e-3, 1.0), o.most = clamp(m.y / m.a, o.share, 1.0);
+    if (seen->steps > 1u) o.moves = saturate(m.y / m.a), o.most = o.share;
+    o.times = min(float(seen->steps), 1.0 / o.share);
     AirHead* air = viewAir();
     const float d = max(m.z / m.a, 1e-6);
     o.z = air->depth.x + (air->perspective != 0u ? air->depth.y / d : air->depth.y * d);
@@ -45,7 +54,10 @@ float3 lineMean(LineSpot l, float3 O, float W, float3 S, out float area) {
     float share = l.share, high = min(l.most / l.share, 2.0);  // a mean under half of the largest is a part of a ramp
     area = l.area / share;
     float3 L = l.light / l.area * share;
-    if (area > 1.0) L *= area, share = min(share * area, 1.0), high = lerp(1.0, high, 1.0 / area), area = 1.0;
+    if (area > l.times) {  // more than one of them there
+        const float many = area / l.times;
+        L *= many, share = min(share * many, 1.0), high = lerp(1.0, high, 1.0 / many), area = l.times;
+    }
     const float w = share * l.cover / l.area;
     const float ramps = saturate(2.0 * (1.0 - 1.0 / high));  // of what it touches, the share where it comes and goes; the rest sees the most of it
     if (ramps < 0.02) return linePlace(look, O, W, S, L, w);
@@ -63,9 +75,14 @@ void lineOver(uint which, LineSpot l, inout uint4 words[4]) {
             float3 O = float3(unpackHalf2(w.x), unpackHalf2(w.y).x), S = float3(unpackHalf2(w.z), unpackHalf2(w.w).x);
             float W = unpackHalf2(w.y).y;
             if (which == 0u) {
-                float area;
-                const float3 mean = lineMean(l, O, W, S, area);
-                O = (1.0 - area) * O + area * mean, W *= 1.0 - area, S *= 1.0 - area;
+                const float stays = l.moves * W, w = stays * l.cover;
+                if (stays < 1.0) {
+                    float area;
+                    const float3 mean = lineMean(l, O, W, S, area);
+                    area *= 1.0 - stays;
+                    O = (1.0 - area) * O + area * mean, W *= 1.0 - area, S *= 1.0 - area;
+                }
+                O *= 1.0 - w, W = W * (1.0 - w) + w, S = S * (1.0 - w) + stays * l.light;
             } else {
                 // One that hides nothing lies over the rest as `screen` does.
                 const float3 left = (1.0 - l.cover) * (1.0 - saturate(l.light - l.cover));

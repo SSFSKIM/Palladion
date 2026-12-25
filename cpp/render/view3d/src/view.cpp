@@ -1401,7 +1401,7 @@ Bytes put_lines(RecordContext& c, const gpu::PassEncoder& e) {
   const U first = U(std::ranges::find(c.tmpl.uses, SlotRef::own(line_slot(pictures, 0)), &UseTemplate::slot) - c.tmpl.uses.begin());
   abi::LinesSeen seen{};
   for (U k = 0; k < 2; ++k) seen.light[k] = e.handle(c.uses[first + 2 * k][0]), seen.more[k] = e.handle(c.uses[first + 2 * k + 1][0]);
-  seen.pictures = all ? U(all->light) | U(all->shown) << 1 : 0;
+  seen.pictures = all ? U(all->light) | U(all->shown) << 1 : 0, seen.steps = all ? all->head.steps : 1;
   std::memcpy(row.bytes.data(), &seen, sizeof seen);
   return row.address;
 }

@@ -219,7 +219,10 @@ void record(RecordContext& c) {
 
 }  // namespace
 
-std::uint64_t ViewLines::bytes() const { return 4 * (Bytes(words()) + Bytes(points()) * (abi::kLinePointWords + abi::kLineSlidWords + (head.ordered ? 1 : 0))); }
+std::uint64_t ViewLines::bytes() const {
+  const Bytes all = Bytes(words()) + Bytes(points()) * (abi::kLinePointWords + abi::kLineSlidWords + (head.ordered ? 1 : 0));
+  return (all + 3) / 4 * 16;  // the form's records
+}
 
 std::shared_ptr<const ViewLines> ViewLines::of(const scene::FrameDescription& d, U width, U height, U margin) {
   if (!has_lines(d)) return nullptr;

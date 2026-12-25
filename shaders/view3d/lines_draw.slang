@@ -166,9 +166,22 @@ float upto(uint kind, float x, float len, float r) {
     if (kind != 1u) return 2.0 * r * (kind == 0u ? clamp(x, 0.0, len) : clamp(x + r, 0.0, len + 2.0 * r));  // cut at its end, or as far past it as it is wide
     return x < 0.0 ? cap(x, r) + kHalfTurn * r * r : x < len ? kHalfTurn * r * r + 2.0 * r * x : kHalfTurn * r * r + 2.0 * r * len + cap(x - len, r);
 }
+// The share of the whole shutter that the places which a line touches see it for, the mean and the largest, as if it went on
+// as it goes in this step.
+void shares(Box b, float d, float v, float a, float va, float len, float r, uint kind, float thin, out float mean, out float most) {
+    const float steps = float(g.head->steps), from = 0.5 * steps - float(g.step) - 0.5;  // from this step's middle to the shutter's
+    const float all = abs(v) * steps, along = abs(va) * steps, reach = 0.5 * max(1.0, along);
+    a += va * from, d += v * from;
+    const float w = a < r + reach || len - a < r + reach ? (upto(kind, a + reach, len, r) - upto(kind, a - reach, len, r)) / (2.0 * reach) : 2.0 * r;
+    float touched = strip(b, d, r + 0.5 * all);
+    touched *= lerp(w / (2.0 * r), 1.0, smoothstep(0.25, 1.0, max(all, along)));  // at rest its end covers a part of the pixel, for all the time
+    mean = clamp(swept(b, d - 0.5 * all, d + 0.5 * all, 0.5 * w) * thin / max(touched, 1e-4), 1e-3, 1.0);
+    most = max(mean, min(min(1.0, (len + 2.0 * r) / max(along, 1e-3)), 2.0 * r / max(all, 1e-3)) * thin);
+    if (steps > 1.0) most = smoothstep(0.5, 2.0, w < 2.0 * r ? max(all, along) : all);
+}
 struct Cover {
-    float c;          // how much of the pixel and of the time
-    float mean, most; // the share of the time that the places it touches see it for: the mean, and the largest
+    float c;          // how much of the pixel and of the time of its step
+    float mean, most; // shares()', of light; of many steps the second is how far it goes in all of them: 1 for over two pixels
     float s;          // where along the piece
     float when;       // the middle of its passage, 0 to 1
     float thin;       // of its half width to that of a pixel, up to 1
@@ -206,27 +219,41 @@ Cover covers(Piece i, float2 x) {
     else if (e1 + R < 0.0) t1 = min(t1, (-R - e0) / (e1 - e0));
     if (t1 <= t0) return o;
     const float tm = 0.5 * (t0 + t1), am = lerp(a0, a1, tm), len = lerp(i.ends.x, i.ends.y, tm), reach = 0.5 * max(1.0, abs(a1 - a0) * (t1 - t0));
-    float w = 2.0 * r;
+    float w = 2.0 * r, share = 1.0, disc = -1.0, wide = 0.0;
     const uint kind = len < 1.0 ? 1u : i.flags >> LINE_CAP & 3u;  // a point is round
-    if (am < r + reach || len - am < r + reach) w = (upto(kind, am + reach, len, r) - upto(kind, am - reach, len, r)) / (2.0 * reach);
-    float lo, hi;
+    if (am < r + reach || len - am < r + reach) {
+        const float left = (upto(kind, am + reach, len, r) - upto(kind, am - reach, len, r)) / (4.0 * reach * r);
+        // Of a cut end the pixel has that much along the line. Of a thin round one the line is as much thinner there; a wide
+        // one that hardly moves is a disc past the line's end.
+        if (kind == 1u) {
+            const float past = am < 0.0 ? am : max(am - len, 0.0);  // which way, too
+            wide = smoothstep(1.0, 1.75, r) * (1.0 - smoothstep(0.25, 1.0, max(abs(a1 - a0), abs(d1 - d0)) * (t1 - t0)));
+            w *= past != 0.0 ? left : lerp(left, 1.0, wide);
+            if (past != 0.0 && wide > 0.0) {
+                const float2 to = float2(lerp(d0, d1, tm), past);
+                const float far = length(to);
+                const float2 n = normalize(i.l0.xy + i.l1.xy);
+                disc = area1(square((n * to.x + float2(n.y, -n.x) * to.y) / max(far, kTiny)), r - far);
+            }
+        } else {
+            share = left;
+        }
+    }
     if (abs(dm - 0.5 * (d0 + d1)) <= 0.06) {
         const float da = lerp(d0, d1, t0), db = lerp(d0, d1, t1);
-        lo = min(da, db), hi = max(da, db), o.c = swept(b, da, db, 0.5 * w) * (t1 - t0);
+        o.c = swept(b, da, db, 0.5 * w) * (t1 - t0);
     } else {  // in two halves, over the middle
         const float da = t0 < 0.5 ? lerp(d0, dm, 2.0 * t0) : lerp(dm, d1, 2.0 * t0 - 1.0), db = t1 < 0.5 ? lerp(d0, dm, 2.0 * t1) : lerp(dm, d1, 2.0 * t1 - 1.0);
-        lo = min(da, db), hi = max(da, db);
-        if (t0 < 0.5 && t1 > 0.5) o.c = swept(b, da, dm, 0.5 * w) * (0.5 - t0) + swept(b, dm, db, 0.5 * w) * (t1 - 0.5), lo = min(lo, dm), hi = max(hi, dm);
+        if (t0 < 0.5 && t1 > 0.5) o.c = swept(b, da, dm, 0.5 * w) * (0.5 - t0) + swept(b, dm, db, 0.5 * w) * (t1 - 0.5);
         else o.c = swept(b, da, db, 0.5 * w) * (t1 - t0);
     }
+    o.c = disc >= 0.0 ? lerp(o.c, disc * (t1 - t0), wide) : o.c * share;
     o.thin = hw / r;
     const float thin = o.thin * (len < 1.0 ? lerp(o.thin, 1.0, len) : 1.0);  // a point is small both ways
     o.c *= thin;
-    // The places of the pixel that it touches see it for unequal shares of the time. Handed on: their mean, and the largest.
-    const float vc = abs(d1 - d0), va = abs(a1 - a0), touched = strip(b, 0.5 * (lo + hi), r + 0.5 * (hi - lo));
-    const float pass = min(1.0, (max(i.ends.x, i.ends.y) + 2.0 * r) / max(va, 1e-3));
-    o.mean = clamp(o.c / max(touched, 1e-4), 1e-3, 1.0);
-    o.most = max(o.mean, min(min(pass, t1 - t0), 2.0 * r / max(vc, 1e-3)) * thin);
+    // The places of the pixel that it touches see it for unequal shares of the time: handed on are their mean and the largest.
+    o.mean = o.most = 1.0;
+    if (g.shown == 0u) shares(b, 0.5 * (d0 + d1), d1 - d0, 0.5 * (a0 + a1), a1 - a0, 0.5 * (i.ends.x + i.ends.y), r, kind, thin, o.mean, o.most);
     float p0 = t0, p1 = t1;
     if (abs(d1 - d0) > 1e-3) {
         const float q0 = (-R - d0) / (d1 - d0), q1 = (R - d0) / (d1 - d0);
@@ -283,6 +310,6 @@ Out fsLine(Piece i) {
     }
     Out o;
     o.light = float4(min(c.rgb * a, 65024.0), hides ? a : 0.0);
-    o.more = float4(k.mean * a, k.most * a, min(z, 65024.0) * a, a);
+    o.more = float4(max(k.mean * c.a, 1e-3) * a, (g.head->steps > 1u ? k.most : max(k.most * c.a, 1e-3)) * a, min(z, 65024.0) * a, a);  // one that lets light through is as much less at each place
     return o;
 }

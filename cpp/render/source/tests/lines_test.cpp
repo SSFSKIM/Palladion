@@ -49,7 +49,7 @@ double srgb(double l) { return l <= .0031308 ? 12.92 * l : 1.055 * std::pow(l, 1
 double linear(double e) { return e <= .04045 ? e / 12.92 : std::pow((e + .055) / 1.055, 2.4); }
 
 // ---- a scene: a camera that looks along -z from kEye, and what it sees
-constexpr double kEye = 9, kFov = .9;
+constexpr double kEye = 9, kFov = .9, kNear = .1;
 struct Shape {
   U width = 160, height = 90;
 };
@@ -71,6 +71,11 @@ struct Strand {
   std::vector<double> ids = {}, widths = {}, along = {};
   std::vector<D3> colours = {};  // of each row, linear, times `colour`
 };
+/// Where a Copies puts what it copies: turned about z, as large, and there.
+struct Copy {
+  D3 at;
+  double turn = 0, size = 1;
+};
 /// A flat parallelogram.
 struct Panel {
   D3 at, u, v;
@@ -84,6 +89,10 @@ struct Shot {
   D3 ground{.02, .03, .05};
   Shape shape = {};
   U steps = 1;
+  D3 camera{};                    // where it goes over the shutter
+  std::vector<Copy> copies = {};  // of the first strand
+  double mist = 0;                // how much of it a metre; it is light, and covers
+  D3 mist_colour{.5, .6, .8};
 };
 
 struct Drawing : eval::test::Rows {
@@ -92,7 +101,8 @@ struct Drawing : eval::test::Rows {
     pkg->composition->frame_size = std::make_unique<S::Vec2>(8.0 * s.shape.width / s.shape.height, 8.0);
     pkg->composition->background = std::make_unique<S::Vec3>(srgb(s.ground[0]), srgb(s.ground[1]), srgb(s.ground[2]));
     const U cam = camera();
-    base(cam, P::Translation, constant({0, 0, kEye}));
+    if (s.camera == D3{}) base(cam, P::Translation, constant({0, 0, kEye}));
+    else tween(cam, P::Translation, frames(1), constant({0, 0, kEye}), constant({s.camera[0], s.camera[1], kEye + s.camera[2]}));
     base(cam, P::VerticalFov, constant({kFov}));
     for (const Panel& p : s.panels) {
       const U n = mesh(0);
@@ -103,10 +113,30 @@ struct Drawing : eval::test::Rows {
       if (p.alpha < 1) base(n, P::Opacity, constant({p.alpha}));
       if (p.goes != D3{}) tween_linear(n, p.goes);
     }
-    for (const Strand& l : s.strands) strand(s, l);
+    if (s.mist > 0) {
+      const U n = density(S::DensityKind::Haze, true);
+      base(n, P::Strength, constant({s.mist}));
+      base(n, P::LightColor, constant({s.mist_colour[0], s.mist_colour[1], s.mist_colour[2]}));
+    }
+    for (const Strand& l : s.strands) strand(s, l, &l == s.strands.data() && !s.copies.empty() ? copied(s) : 0);
+  }
+  U copied(const Shot& s) {
+    const U rows = U(s.copies.size()), t = table(rows);
+    std::vector<float> at, turn, size;
+    for (const Copy& c : s.copies) {
+      for (const double x : c.at) at.push_back(float(x));
+      for (const double x : {0., 0., std::sin(c.turn / 2), std::cos(c.turn / 2)}) turn.push_back(float(x));
+      size.push_back(float(c.size));
+    }
+    constants(t, "at", Kind::Place, 3, at), constants(t, "turn", Kind::Turn, 4, turn), constants(t, "size", Kind::Number, 1, size);
+    S::CopiesT c;
+    c.table = t, c.place = 0, c.turn = 1, c.size = 2;
+    S::NodeKindUnion k;
+    k.Set(std::move(c));
+    return add(std::move(k), 0, "Copies");
   }
   void tween_linear(U n, D3 goes) { tween(n, P::Translation, frames(1), constant({0, 0, 0}), constant({goes[0], goes[1], goes[2]})); }
-  void strand(const Shot& s, const Strand& l) {
+  void strand(const Shot& s, const Strand& l, U parent) {
     const U rows = U(l.from.size()), t = table(rows);
     of(t).sample_step = frame;
     column(t, "at", Kind::Place, 3, S::ColumnSource::Sampled);
@@ -117,7 +147,7 @@ struct Drawing : eval::test::Rows {
     }
     const auto singles = [](const std::vector<double>& v) { return std::vector<float>(v.begin(), v.end()); };
     const auto next = [&] { return U(of(t).columns.size()); };
-    const U line = lines(t, 0);
+    const U line = lines(t, 0, parent);
     S::LinesT& k = of_lines(line);
     if (!l.ids.empty()) k.line = next(), constants(t, "id", Kind::Whole, 1, singles(l.ids));
     if (!l.widths.empty()) k.width = next(), constants(t, "w", Kind::Number, 1, singles(l.widths));
@@ -166,6 +196,7 @@ D3 film(D3 c) {
 struct Point {
   D3 at;     // px, px, and how far away
   double w;  // px
+  D3 world;
 };
 /// A straight piece between two rows, or a dot, in its line.
 struct Piece {
@@ -192,8 +223,24 @@ std::vector<Piece> pieces_of(const Shot& s) {
   return out;
 }
 constexpr U kPlaces = 100;
+/// Without copies: the copied strand once for each of them.
+Shot spread(const Shot& s) {
+  if (s.copies.empty()) return s;
+  Shot out = s;
+  out.copies.clear(), out.strands.clear();
+  for (const Copy& c : s.copies) {
+    Strand l = s.strands[0];
+    for (auto* v : {&l.from, &l.to})
+      for (D3& p : *v) p = c.at + c.size * D3{std::cos(c.turn) * p[0] - std::sin(c.turn) * p[1], std::sin(c.turn) * p[0] + std::cos(c.turn) * p[1], p[2]};
+    if (l.thick) l.px *= c.size;
+    out.strands.push_back(l);
+  }
+  out.strands.insert(out.strands.end(), s.strands.begin() + 1, s.strands.end());
+  return out;
+}
 /// Display-linear, as each pixel's places see it: all of them a pixel's area, not its four samples.
-std::vector<D3> exact(const Shot& s, double exposure, U instants) {
+std::vector<D3> exact(const Shot& shot, double exposure, U instants) {
+  const Shot s = spread(shot);
   const U W = s.shape.width, H = s.shape.height;
   const double f = H / 2. / std::tan(kFov / 2);
   const auto pieces = pieces_of(s);
@@ -206,14 +253,29 @@ std::vector<D3> exact(const Shot& s, double exposure, U instants) {
     const double t = s.steps == 1 ? 0 : (k + .5) / instants;
     for (const Strand& l : s.strands) {
       auto& rows = now[k].rows.emplace_back();
-      for (U i = 0; i < l.from.size(); ++i) {
-        const D3 p = l.to.empty() ? l.from[i] : mix(l.from[i], l.to[i], .5 + l.blur * (t - .5));
+      const auto seen = [&](U i, double when) {  // when: of the shutter
+        const D3 p = (l.to.empty() ? l.from[i] : mix(l.from[i], l.to[i], when)) - when * s.camera;
         const double z = kEye - p[2], q = std::max(z, 1e-3), w = l.px * (l.widths.empty() ? 1 : l.widths[i]);
-        rows.push_back({{W / 2. + f * p[0] / q, H / 2. - f * p[1] / q, z}, l.thick ? w * f / q : w});
+        return Point{{W / 2. + f * p[0] / q, H / 2. - f * p[1] / q, z}, l.thick ? w * f / q : w, p};
+      };
+      for (U i = 0; i < l.from.size(); ++i) {
+        double blur = l.blur;
+        if (l.most_smear > 0) {
+          const Point a = seen(i, .5 - blur / 2), b = seen(i, .5 + blur / 2), c = seen(l.dots ? i : i ? i - 1 : i, .5), e = seen(l.dots ? i : std::min<U>(i + 1, U(l.from.size()) - 1), .5);
+          const D2 way{b.at[0] - a.at[0], b.at[1] - a.at[1]}, u{e.at[0] - c.at[0], e.at[1] - c.at[1]};
+          const double n = std::hypot(u[0], u[1]), across = n > 1e-3 ? std::fabs(way[1] * u[0] - way[0] * u[1]) / n : std::hypot(way[0], way[1]);
+          blur *= std::min(1., l.most_smear * std::max(seen(i, .5).w, 1.) / std::max(across, 1e-9));
+        }
+        rows.push_back(seen(i, s.steps == 1 ? 0 : .5 + blur * (t - .5)));
       }
     }
-    for (const Panel& p : s.panels) now[k].shift.push_back(t * p.goes);
+    for (const Panel& p : s.panels) now[k].shift.push_back(t * (p.goes - s.camera));
   }
+  const auto cut = [&](const Point& a, const Point& b) {  // where the piece comes before the camera
+    const double t = (kNear - a.at[2]) / (b.at[2] - a.at[2]);
+    const D3 p = mix(a.world, b.world, t);
+    return Point{{W / 2. + f * p[0] / kNear, H / 2. - f * p[1] / kNear, kNear}, a.w + t * (b.w - a.w), p};
+  };
   std::vector<D2> places(kPlaces);
   for (U k = 0; k < kPlaces; ++k) places[k] = {std::fmod(.5 + k * .7548776662466927, 1.), std::fmod(.5 + k * .5698402909980532, 1.)};
   std::vector<D3> out(std::size_t(W) * H);
@@ -234,22 +296,29 @@ std::vector<D3> exact(const Shot& s, double exposure, U instants) {
       for (U j = 0; j < pieces.size(); ++j) {
         const auto &a = now[k].rows[pieces[j].strand][pieces[j].a], &b = now[k].rows[pieces[j].strand][pieces[j].b];
         const double r = std::max({a.w, b.w, 1.}) * .75;
-        if (a.at[2] < .1 && b.at[2] < .1) continue;
-        if (std::min(a.at[2], b.at[2]) < .1 || (std::min(a.at[1], b.at[1]) - r < y + 1 && std::max(a.at[1], b.at[1]) + r > y)) mine[k].push_back(j);
+        if (a.at[2] < kNear && b.at[2] < kNear) continue;
+        if (std::min(a.at[2], b.at[2]) < kNear || (std::min(a.at[1], b.at[1]) - r < y + 1 && std::max(a.at[1], b.at[1]) + r > y)) mine[k].push_back(j);
       }
     for (U x = 0; x < W; ++x) {
       D3 sum{};
       for (const D2& place : places) {
         const double X = x + place[0], Y = y + place[1];
         const D3 ray{(X - W / 2.) / f, -(Y - H / 2.) / f, -1};
-        D3 shown{}, light{}, open{1, 1, 1};
-        double cover = 0;  // of light
+        // What each surface that lets something through sends to the eye, and what the last one does, is developed by itself, with
+        // all that lies before it, as the view develops them.
+        struct Path {
+          double share = 0, cover = 0;  // how much of the place ends at it; how much of that light covers
+          D3 shown{}, light{}, open{1, 1, 1};
+        };
+        std::array<Path, 4> paths{};
         for (U k = 0; k < instants; ++k) {
           hits.clear();
           for (const U j : mine[k]) {
             const Piece& p = pieces[j];
             const Strand& l = s.strands[p.strand];
-            const Point &a = now[k].rows[p.strand][p.a], &b = now[k].rows[p.strand][p.b];
+            Point a = now[k].rows[p.strand][p.a], b = now[k].rows[p.strand][p.b];
+            if (a.at[2] < kNear) a = cut(a, b);
+            else if (b.at[2] < kNear) b = cut(b, a);
             const D2 d{b.at[0] - a.at[0], b.at[1] - a.at[1]}, e{X - a.at[0], Y - a.at[1]};
             const double q = d[0] * d[0] + d[1] * d[1], raw = q > 1e-12 ? (e[0] * d[0] + e[1] * d[1]) / q : 0;
             // Which part of the piece is there.
@@ -279,28 +348,52 @@ std::vector<D3> exact(const Shot& s, double exposure, U instants) {
             const Panel& p = s.panels[i];
             const D3 at = p.at + now[k].shift[i] - D3{0, 0, kEye}, n = cross(p.u, p.v);
             const double z = dot(at, n) / dot(ray, n);
-            if (!(z > .1)) continue;
+            if (!(z > kNear)) continue;
             const D3 in = z * ray - at;
             const double u = dot(cross(in, p.v), n) / dot(n, n), v = dot(cross(p.u, in), n) / dot(n, n);
             if (u >= 0 && u <= 1 && v >= 0 && v <= 1) hits.push_back({z, kPanel + i, nullptr, p.colour, p.alpha});
           }
           std::ranges::sort(hits, {}, &Hit::z);
-          double left = 1;
+          double left = 1, clear = 1. / instants, cover = 0;
+          D3 shown{}, light{}, open{1, 1, 1};
+          std::size_t n = 0;
+          const auto ends = [&](double a, D3 behind) {
+            Path& p = paths.at(n++);
+            const double w = clear * a;
+            p.share += w, p.cover += w * cover, p.light = p.light + w * light, p.shown = p.shown + w * (shown + left * behind);
+            for (int i = 0; i < 3; ++i) p.open[i] -= w * (1 - open[i]);
+            clear *= 1 - a;
+          };
+          double before = 0;
+          const auto mist = [&](double z) {  // up to there
+            const double part = left * (1 - std::exp(-s.mist * (z - before) * std::sqrt(dot(ray, ray))));
+            light = light + part * exposure * s.mist_colour, cover += part, left -= part, before = z;
+          };
           for (const Hit& h : hits) {
-            const bool adds = h.of && !h.of->covers;
-            if (h.of && h.of->light) light = light + (left * h.a / instants) * h.c, cover += adds ? 0 : left * h.a / instants;
+            if (clear <= 0) break;
+            if (s.mist > 0) mist(h.z);
+            if (!h.of) {
+              ends(h.a, h.c);
+              continue;
+            }
+            const bool adds = !h.of->covers;
+            if (h.of->light) light = light + (left * h.a) * h.c, cover += adds ? 0 : left * h.a;
             else if (adds)
-              for (int i = 0; i < 3; ++i) open[i] *= 1 - std::min(1., left * h.a * h.c[i] / instants);
-            else shown = shown + (left * h.a / instants) * h.c;
+              for (int i = 0; i < 3; ++i) open[i] *= 1 - std::min(1., left * h.a * h.c[i]);
+            else shown = shown + (left * h.a) * h.c;
             if (!adds) left *= 1 - h.a;
           }
-          shown = shown + (left / instants) * s.ground;
+          if (clear > 0) ends(1, s.ground);
         }
-        // Light over what is shown, by how bright that is (root I4).
-        const D3 black = film(light), white = cover > 1e-9 ? film((1 / cover) * light) : D3{};
-        for (int i = 0; i < 3; ++i) {
-          const double k = std::clamp(shown[i] / std::max(1 - cover, 1e-9), 0., 1.);
-          sum[i] += (1 - (1 - (shown[i] + (1 - k) * black[i] + k * cover * white[i])) * open[i]) / kPlaces;
+        for (const Path& p : paths) {
+          if (p.share <= 0) continue;
+          // Light over what is shown, by how bright that is (root I4).
+          const double cover = p.cover / p.share;
+          const D3 light = (1 / p.share) * p.light, black = film(light), white = cover > 1e-9 ? film((1 / cover) * light) : D3{};
+          for (int i = 0; i < 3; ++i) {
+            const double shown = p.shown[i] / p.share, k = std::clamp(shown / std::max(1 - cover, 1e-9), 0., 1.), open = 1 - (1 - p.open[i]) / p.share;
+            sum[i] += p.share * (1 - (1 - (shown + (1 - k) * black[i] + k * cover * white[i])) * open) / kPlaces;
+          }
         }
       }
       out[std::size_t(y) * W + x] = sum;
@@ -346,7 +439,7 @@ class LinesOnTheGpu : public ::testing::Test {
     Parts parts;
     parts.rays = device->facts().rays.enabled;
     auto registry = make_registry(device->deviceClass(), parts);
-    registry = add_rows(*registry, workers->brought.rows);
+    if (workers->brought.rows) registry = add_rows(*registry, workers->brought.rows);
     const auto preset = make_preset("preview", *registry, *device, [&](S::PresetT& p) {
       p.settings->output_width = s.shape.width, p.settings->output_height = s.shape.height;
       p.settings->shutter_steps = s.steps, p.settings->shutter_angle = 360;
@@ -385,22 +478,30 @@ class LinesOnTheGpu : public ::testing::Test {
     const U channels = U(got.size() / (std::size_t(s.shape.width) * s.shape.height));
     const auto want = exact(s, exposure, s.steps == 1 ? 1 : instants);
     Shot bare = s;
-    bare.strands.clear();
+    bare.strands.clear(), bare.copies.clear();
     const auto without = exact(bare, exposure, s.steps == 1 ? 1 : 8);
-    std::vector<std::uint8_t> a, b;
+    std::vector<std::uint8_t> a, b, plain;
+    draw(bare, plain);
+    if (::testing::Test::HasFatalFailure()) return o;
     double sum = 0, light = 0, off = 0;
     for (std::size_t i = 0; i < want.size(); ++i) {
-      double most = 0, touched = 0;
+      double most = 0, touched = 0, edge = 0;  // edge: how much the rest of the scene is off by itself, whose edges have four samples a pixel
       for (int c = 0; c < 3; ++c) {
         const double w = 255 * srgb(std::clamp(want[i][c], 0., 1.)), g = got[i * channels + c];
         most = std::max(most, std::fabs(w - g)), touched = std::max(touched, std::fabs(w - 255 * srgb(std::clamp(without[i][c], 0., 1.))));
+        edge = std::max(edge, std::fabs(255 * srgb(std::clamp(without[i][c], 0., 1.)) - plain[i * channels + c]));
         if (touched > 1) light += std::fabs(want[i][c] - without[i][c]);
-        off += linear(g / 255) - want[i][c];
+        off += linear(g / 255) - want[i][c] - (linear(plain[i * channels + c] / 255.) - without[i][c]);
         a.push_back(std::uint8_t(g)), b.push_back(std::uint8_t(std::lround(w)));
       }
-      if (touched > 1 || most > 4) sum += most, ++o.pixels, o.most = std::max(o.most, most), o.bad += most > 8;
+      if ((touched > 1 || most > 4) && edge < 3) sum += most, ++o.pixels, o.most = std::max(o.most, most), o.bad += most > 8;
     }
     o.mean = sum / double(std::max<std::size_t>(o.pixels, 1)), o.light = off / std::max(light, 1e-9);
+    if (std::getenv("PLD_LINES_MANY"))
+      for (const Strand& l : s.strands)
+        std::printf("  %s%s%s%s cap %u, %.1f px, colour %.2f %.2f %.2f, opacity %.2f, part %.2f to %.2f, blur %.2f, most %.1f, at %.0f %.0f %.1f, %zu rows%s%s%s\n", l.light ? "light" : "shown", l.covers ? "" : " adds", l.dots ? " dots" : "",
+                    l.closed ? " closed" : "", U(l.cap), l.px, l.colour[0], l.colour[1], l.colour[2], l.opacity, l.part[0], l.part[1], l.blur, l.most_smear, l.from[0][0], l.from[0][1], l.from[0][2], l.from.size(),
+                    l.to.empty() ? "" : ", moves", l.widths.empty() ? "" : ", widths", l.colours.empty() ? "" : ", colours");
     std::printf("%-28s most %5.1f  mean %5.2f  light %+.3f  bad %zu of %zu\n", name.c_str(), o.most, o.mean, o.light, o.bad, o.pixels);
     if (const char* dir = std::getenv("PLD_LINES_PICTURES"))
       for (const auto& [what, bytes] : {std::pair{"got", &a}, {"want", &b}}) {
@@ -562,6 +663,166 @@ TEST_F(LinesOnTheGpu, PartsOfThemAndTheirRows) {
   faint.opacity = .4;
   s.strands.push_back(faint);
   EXPECT_LT(against(s, "parts").mean, 4);
+}
+
+TEST_F(LinesOnTheGpu, WhatIsNearerLiesOverWhatIsFarther) {
+  Shot s;
+  Strand knot{.px = 5};
+  knot.closed = true;
+  for (U k = 0; k < 120; ++k) {
+    const double a = 2 * kPi * k / 120;
+    knot.from.push_back(seen_at(s.shape, 42 + 12 * (std::sin(a) + 2 * std::sin(2 * a)), 44 + 12 * (std::cos(a) - 2 * std::cos(2 * a)), 9 + 1.2 * std::sin(3 * a)));
+    knot.colours.push_back({.5 + .5 * std::sin(a), .5 + .5 * std::cos(a), .3});
+  }
+  s.strands.push_back(knot);
+  for (U ring = 0; ring < 2; ++ring) {  // two that hang in one another
+    Strand l{.px = 6, .colour = ring ? D3{.1, .4, .9} : D3{.9, .3, .1}};
+    l.closed = true;
+    for (U k = 0; k < 90; ++k) {
+      const double a = 2 * kPi * k / 90;
+      l.from.push_back(seen_at(s.shape, 106 + 26 * ring + 22 * std::cos(a), 44 + 22 * std::sin(a), 9 + (ring ? 1 : -1) * std::sin(a)));
+    }
+    s.strands.push_back(l);
+  }
+  const Off o = against(s, "over");
+  EXPECT_LT(o.mean, 4);
+  EXPECT_LT(o.bad, o.pixels / 20);
+}
+
+TEST_F(LinesOnTheGpu, PastTheCameraAndTheEdges) {
+  Shot s;
+  const auto line = [&](D3 a, D3 b, U rows, double px) {
+    Strand l{.px = px};
+    for (U k = 0; k < rows; ++k) l.from.push_back(mix(a, b, double(k) / (rows - 1)));
+    s.strands.push_back(l);
+  };
+  line({-1, -.6, 0}, {1.5, .8, 14}, 2, 1.5);    // one piece from before the camera to behind it
+  line({1, -.8, 2}, {-1.3, 1, 13}, 40, 1);      // and one of many
+  line({-60, 2.2, 0}, {60, 1.2, 0}, 2, 2);      // from far left to far right
+  line({-.4, -.9, 30}, {.3, -1, 12}, 5, 3);     // behind the camera
+  Strand near{.px = .01, .thick = true};        // a thread close by is wide
+  near.from = {{-.2, -.3, 8.6}, {.15, .05, 7}, {.3, .5, 2}};
+  s.strands.push_back(near);
+  EXPECT_LT(against(s, "edges").mean, 4);
+}
+
+TEST_F(LinesOnTheGpu, OfCopies) {
+  Shot s;
+  Strand l{.colour = {.9, .9, .5}};
+  for (U k = 0; k < 30; ++k) l.from.push_back({std::cos(.4 * k) * (.2 + .02 * k), std::sin(.4 * k) * (.2 + .02 * k), .03 * k});
+  l.px = 1.2;
+  s.strands.push_back(l);
+  s.strands[0].thick = true, s.strands[0].px = .05;
+
+  for (U k = 0; k < 9; ++k) s.copies.push_back({{-3.2 + .8 * k, 1.4 * std::sin(1.1 * k), -.4 * k}, .7 * k, .5 + .12 * k});
+  EXPECT_LT(against(s, "copies").mean, 4);
+}
+
+TEST_F(LinesOnTheGpu, ForAShareOfTheShutter) {
+  Shot s;
+  s.steps = 8;
+  for (U k = 0; k < 3; ++k) {
+    Strand l = curl(s.shape, 26 + 50 * k, 45, 20, 70, 1.2);
+    l.to = moved(l.from, [](D3 p) { return p + D3{.9, .5, 0}; });
+    if (k == 1) l.blur = .4;
+    if (k == 2) l.most_smear = 3;
+    s.strands.push_back(l);
+  }
+  const Off o = against(s, "shares");
+  EXPECT_LT(o.mean, 4);
+}
+
+TEST_F(LinesOnTheGpu, WhileTheCameraGoes) {
+  Shot s = crossing(false, 8);
+  for (Strand& l : s.strands) l.to.clear();
+  for (Panel& p : s.panels) p.goes = {};
+  s.camera = {.7, .3, -.4};
+  EXPECT_LT(against(s, "camera").mean, 6);
+}
+
+TEST_F(LinesOnTheGpu, OfLightInMotion) {
+  Shot s;
+  s.steps = 8;
+  for (U k = 0; k < 3; ++k) {
+    Strand l = curl(s.shape, 26 + 50 * k, 45, 20, 70, 1.5);
+    const D3 go = k == 0 ? D3{1.6, .5, 0} : k == 1 ? D3{.3, .1, 0} : D3{};
+    l.to = moved(l.from, [&](D3 p) { return p + go; });
+    l.light = true, l.colour = {6, 2.5, .8};
+    s.strands.push_back(l);
+  }
+  EXPECT_LT(against(s, "sparks").mean, 6);
+  // Many that pass a place one after another.
+  Shot crowd;
+  crowd.steps = 8;
+  std::mt19937 rng(5);
+  std::uniform_real_distribution<double> u(0, 1);
+  Strand l{.px = 1, .colour = {1.5, .9, .5}, .light = true};
+  for (U k = 0; k < 160; ++k)
+    for (U i = 0; i < 2; ++i) {
+      const double x = 170 * u(rng) - 10, y = 100 * u(rng) - 5;
+      if (i == 0) l.from.push_back(seen_at(crowd.shape, x, y, 9));
+      else l.from.push_back(l.from.back() + D3{.4 * u(rng), 1.5, 0});
+      l.ids.push_back(k);
+    }
+  l.to = moved(l.from, [](D3 p) { return p + D3{1.2, 0, 0}; });
+  crowd.strands.push_back(l);
+  EXPECT_LT(against(crowd, "crowd").mean, 12);
+}
+
+TEST_F(LinesOnTheGpu, InMist) {
+  Shot s = crossing(true, 1);
+  s.panels.resize(2);
+  s.panels.push_back({seen_at(s.shape, -20, 110, 12), seen_at(s.shape, 180, 110, 12) - seen_at(s.shape, -20, 110, 12), seen_at(s.shape, -20, -20, 12) - seen_at(s.shape, -20, 110, 12), {.05, .05, .08}});
+  s.mist = .09;
+  EXPECT_LT(against(s, "mist").mean, 6);
+}
+
+/// Scenes that nobody chose.
+Shot any(U seed) {
+  std::mt19937 rng(seed);
+  std::uniform_real_distribution<double> u(0, 1);
+  const auto in = [&](double a, double b) { return a + (b - a) * u(rng); };
+  const auto chance = [&](double p) { return u(rng) < p; };
+  Shot s;
+  s.steps = chance(.5) ? 8 : 1;
+  s.ground = chance(.3) ? D3{in(.3, .9), in(.3, .9), in(.3, .9)} : D3{in(0, .1), in(0, .1), in(0, .1)};
+  const U many = 2 + U(in(0, 6));
+  for (U k = 0; k < many; ++k) {
+    Strand l;
+    l.light = chance(.4), l.dots = chance(.2), l.closed = !l.dots && chance(.2), l.covers = !chance(.25);
+    l.cap = S::LineCap(U(in(0, 2.99)));
+    l.px = std::exp(in(std::log(.3), std::log(6)));
+    l.colour = l.light ? D3{in(0, 8), in(0, 8), in(0, 8)} : D3{in(0, 1), in(0, 1), in(0, 1)};
+    if (chance(.3)) l.opacity = in(.2, 1);
+    const U rows = l.dots ? 40 : 3 + U(in(0, 60));
+    const D3 mid{in(10, 150), in(10, 80), in(6, 13)}, a{in(5, 70), in(5, 40), in(0, 3)}, w{in(-6, 6), in(-6, 6), in(-6, 6)}, ph{in(0, 6), in(0, 6), in(0, 6)};
+    for (U i = 0; i < rows; ++i) {
+      const double t = double(i) / rows;
+      l.from.push_back(seen_at(s.shape, mid[0] + a[0] * std::sin(w[0] * t + ph[0]), mid[1] + a[1] * std::sin(w[1] * t + ph[1]), mid[2] + a[2] * std::sin(w[2] * t + ph[2])));
+    }
+    if (s.steps > 1 && chance(.8)) {
+      const D3 go{in(-1, 1), in(-1, 1), in(-1, 1)};
+      const double turn = in(-.3, .3);
+      l.to = moved(l.from, [&](D3 p) { return D3{std::cos(turn) * p[0] - std::sin(turn) * p[1], std::sin(turn) * p[0] + std::cos(turn) * p[1], p[2]} + go; });
+      if (chance(.3)) l.blur = in(0, 1);
+      if (chance(.3)) l.most_smear = in(1, 5);
+    }
+    if (!l.dots && chance(.3)) l.part = {in(0, .4), in(.5, 1)};
+    if (chance(.3))
+      for (U i = 0; i < rows; ++i) l.widths.push_back(in(.5, 1.5));
+    if (chance(.3))
+      for (U i = 0; i < rows; ++i) l.colours.push_back({in(0, 1), in(0, 1), in(0, 1)});
+    s.strands.push_back(l);
+  }
+  s.panels = stage(s.shape, s.steps > 1 && chance(.5));
+  if (chance(.5)) s.panels.pop_back();
+  if (s.steps > 1 && chance(.3)) s.camera = {in(-.5, .5), in(-.5, .5), in(-.5, .5)};
+  return s;
+}
+TEST_F(LinesOnTheGpu, OfAnyKind) {
+  U from = 1, to = 12;  // PLD_LINES_MANY=<first>-<last> for others
+  if (const char* many = std::getenv("PLD_LINES_MANY")) std::sscanf(many, "%u-%u", &from, &to);
+  for (U seed = from; seed <= to; ++seed) EXPECT_LT(against(any(seed), "any-" + std::to_string(seed)).mean, 8) << seed;
 }
 
 }  // namespace
