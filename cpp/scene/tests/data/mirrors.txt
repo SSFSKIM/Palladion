@@ -59,13 +59,8 @@
 frame_snapshot.cpp	5504fadcb8f6d557d532f1cf12388313
 # C7 (schema 65, varies.cpp written with it): a Footage's SampleTime is read as the shutter opens, as a shader's values are, and
 # by what shows it alone: an ImagePaint that shows one varies with its picture, in its slot where nothing sets its time.
-static_path.cpp	37e057fe09b147004a6b972eba05d861
-read_dependencies	91141994ac665c0e703df85f0e8bd462
-frame_snapshot.cpp	c048874b658f0f15d1b9167de1e6e41d
-static_path.cpp	90b9eb16f56e03073b801620eb7646b3
-frame_snapshot.cpp	c048874b658f0f15d1b9167de1e6e41d
-static_path.cpp	4e2c7c67c41c5da1efbcadf4a55035a7
-# PC read (schema 65): a read of a rig's number waits for the inputs that reach it (rig_waits), and a surface that a rig bends for all that
+static_path.cpp	7dc1336d384bcf2685f15937c075b105
+# PC read (schema 69): a read of a rig's number waits for the inputs that reach it (rig_waits), and a surface that a rig bends for all that
 # its rig is told; varies.cpp takes such a read as one that varies always.
 read_dependencies	8b3264c22cbe511821b6f9d093927125
 # The 47th: the read graph and what varies are flat lists, with #811's gradient steps in them; what a step waits
@@ -91,8 +86,7 @@ facts_through_reads	96f52c4618a2869465d7f670be122c69
 # has both).
 # C7 (schema 65, varies.cpp written with it): an ImagePaint waits for its Footage's SampleTime (kFootageProps, given_by), and a
 # shader that reads one does by the list of its fields'.
-read_graph	31ae853b24d33b1ea3d35cda3da15dbc
-read_graph	28eb2d5e18b889f3b9aa5c17ea19e1e8
+read_graph	d88257de16bf78a2087c047284f0b0fa
 point_frames	9627fd6f8811129b3784611e7effeac3
 subtree_box(EvaluatedScene)	1a33b383abfb847ead869417addcf422
 subtree_box(StepScene)	fb6c19dfc26c26fb87a05bdbcd939e1b
@@ -117,7 +111,7 @@ subtree_box(StepScene)	fb6c19dfc26c26fb87a05bdbcd939e1b
 run_geometry	0c5665f0e428a7769da03d1ffd7d93f1
 # C5 read (schema 62): a mesh whose points are given over time stands where its SampleTime says, a geometry property here as
 # there (program.h); it goes through no memo, and what a frame says of it is writer.cpp's shape_at.
-# PC read (schema 65): a mesh that a rig bends takes its numbers from the rig's row, which follows from what the rig is told alone; it goes
+# PC read (schema 69): a mesh that a rig bends takes its numbers from the rig's row, which follows from what the rig is told alone; it goes
 # through no memo, and what a frame says of it is writer.cpp's bent_at.
 run_geometry	d925dc9bb06d31cf9401cc62f37144bc
 run_step's geometry case	5bc637ad3a3ace8c49d2ee3a082cc9d2
