@@ -94,6 +94,12 @@ def _skins(file, name, levels):
     return _kept("skin", (_file(file), name, levels), make)
 
 
+def _numbered_as(goal: Goal) -> Goal:
+    out = Goal(_Numbered())
+    out.point = goal.point
+    return out
+
+
 class _Numbered:
     """What a goal's place is asked by, in a program that serves wherever the goal is."""
 
@@ -652,7 +658,7 @@ class Figure(Posable, SpaceHandle):
         """Values with the goals that lie in the scene, those of `more` too, at the places where they are at this line of the script, for the plain
         form; and what stands for each. `lies`: where things that its hands hold lie by themselves by then."""
         goals = [g for g in dict.fromkeys([*more, *_goals(values)]) if g is not None and not isinstance(g.at, str)]
-        over = {g: Goal(_Numbered()) for g in goals}
+        over = {g: _numbered_as(g) for g in goals}
         values = {_with(w, over): v for w, v in values.items()}
         if goals:
             A, b = self._stands_at()
@@ -819,8 +825,8 @@ class Figure(Posable, SpaceHandle):
                 speaks(told, line, own, self._controls.shapes["mouth"])
         # The program knows a goal by its number, so that one made for a scene serves wherever its goals are.
         told |= self._swung()
-        over = {g: Goal(_Numbered()) for g in goals}
-        names = {id(o.at): f"goal {i}" for i, o in enumerate(over.values())}
+        over = {g: _numbered_as(g) for g in goals}
+        names = {id(o.at): f"{'point' if o.point else 'goal'} {i}" for i, o in enumerate(over.values())}
         inputs = {_with(c, over): X.lift(v) for c, v in told.items()} | {("place", (over[g], i)): X.lift(v) for g, p in goals.items() for i, v in enumerate(p)}
         at = self._itself.node
         for n, w in {(n, w[:2]): None for n, w in inputs if isinstance(w, tuple) and w[0] == "half" and at is not None}:  # a thing's size along the figure's own ways

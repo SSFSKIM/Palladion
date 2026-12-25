@@ -323,7 +323,7 @@ class Figure:
             to = to / np.where(np.abs(total) > 1e-6, total, 1.0)[:, None]
             far = np.linalg.norm(to, axis=1) / long - .68
             by = .33 * long * np.clip(total, 0.0, 1.0) * (far + np.sqrt(far * far + .012))
-            by = (by / np.sqrt(1 + (by / .17) ** 2))[:, None] * T.unit(to + 1e-9 * hangs) + GOES * long * goes
+            by = (by / np.sqrt(1 + (by / .23) ** 2))[:, None] * T.unit(to + 1e-9 * hangs) + GOES * long * goes
             if "shoulder" in c:  # as an arm is raised the shoulder goes up with it, and forward as it goes out before the body
                 at = np.einsum("nji,nj->ni", B, goes + all_[:, None] * hangs)
                 out_ = np.minimum((at * at).sum(-1), 1.0)
@@ -391,7 +391,7 @@ class Figure:
             for (share, d, away), v in zip(places, _evenly_round(places)):
                 to, far = to + v[:, None] * d, far + share * away
             if ("gaze", ("hand sway", side, 0)) in values and kind == "hand":  # what is held up in the air is never quite still; what lies on something is
-                free = sum((share for (g, _), (share, _, _) in zip(goals, places) if not isinstance(g.at, str) and not any((limb, (k, g, 0)) in values for k in ("half", "held"))), 0.0 * np.ones(n))
+                free = sum((share for (g, _), (share, _, _) in zip(goals, places) if g.point and not any((limb, (k, g, 0)) in values for k in ("half", "held"))), 0.0 * np.ones(n))
                 sway = np.stack([np.broadcast_to(np.asarray(values["gaze", ("hand sway", side, k)], float), (n,)) for k in range(3)], 1)
                 long = float(np.linalg.norm(self.rig.bones[bone]["rest"][:3, 3] - self.rig.bones[top]["rest"][:3, 3]))
                 to = to + long * (free * np.clip(1.6 + 2.5 * to[:, 2] / long, 0.0, 1.0))[:, None] * sway
@@ -737,6 +737,11 @@ class Figure:
             side = hand.split(" ")[0]
             how = self._held(values, hand, n)
             if how and self.hand(side) is not None:
+                if ("gaze", ("finger unrest", side, 0)) in values:  # fingers that hold nothing and say nothing are never quite still
+                    loose = sum((np.asarray(values[c], float) for k in ("relaxed", "open", "flat") if (c := (hand, ("drawing", k))) in values), 0.0) * np.ones(n)
+                    for i, k in enumerate(_FOUR):
+                        if k in how:
+                            how[k] = how[k] + (np.clip(loose, 0.0, 1.0) * np.asarray(values["gaze", ("finger unrest", side, i)], float))[:, None] * np.asarray(HANDS["fist"][k])
                 for bone, R in self.hand(side).turns(how):
                     self._turn(out, bone, R)
 
@@ -1201,10 +1206,17 @@ def sways(t, seed):
     return [a * looks.sway(t, seed + k, f) for k, (a, f) in enumerate(((.012, 1.0), (.009, 1.2), (.010, .8)))]
 
 
+_FOUR = ("index", "middle", "ring", "pinky")
+
+
 def shifts(t, figure):
     """How the rest of it is never quite still: the chest turns, nods and tilts by it, a hand held up drifts by hundredths of an arm, and the brows go up and down, by the names of what does."""
     seed = figure.seed
     hands = {("gaze", ("hand sway", h.split(" ")[0], k)): a * looks.sway(t, seed + 23 + 3 * i + k, f) for i, h in enumerate(figure._controls.hands) for k, (a, f) in enumerate(((.016, .7), (.012, .6), (.020, .8)))}
+    for i, h in enumerate(figure._controls.hands):  # now and then the fingers lift, one after the other, and lie down again
+        for k in range(4):
+            lifts = np.minimum(np.maximum(looks.sway(t - .07 * (k if i else 3 - k), seed + 43 + i, 1.1) - .42, 0.0) / .3, 1.0)
+            hands["gaze", ("finger unrest", h.split(" ")[0], k)] = .035 * looks.sway(t, seed + 47 + 5 * i + k, .6) - .13 * lifts * lifts
     return hands | {("gaze", ("chest sway", k)): a * looks.sway(t, seed + 11 + k, f) for k, (a, f) in enumerate(((.010, .5), (.007, .6), (.009, .4)))} | {
         ("face", ("number", n)): a * looks.sway(t, seed + 17 + k, .7) for k, (n, a) in enumerate((("browInnerLiftLeft", .07), ("browInnerLiftRight", .06), ("browOuterUpLeft", .04), ("mouthPressLeft", .05))) if not figure._controls.lacks(n)}
 

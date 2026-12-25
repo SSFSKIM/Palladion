@@ -134,6 +134,8 @@ class Goal:
                 raise ValueError(f"a place is a point (x, y, z), a thing of the scene or a name of the figure's own, not {at!r}")
             at = Follows(at) if any(isinstance(v, Expr) for v in at) else tuple(float(v) for v in at)
         self.at = at
+        #: Whether it is a mere point of the scene: a hand up there drifts and beats time, one that is on a thing stays with that.
+        self.point = isinstance(at, tuple)
         #: The hand or foot on it. A thing that this hand holds is elsewhere for it than for a look or for the other hand (`holding.Held`).
         self.on = on if isinstance(at, Follows) else None
 

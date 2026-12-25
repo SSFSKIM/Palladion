@@ -80,14 +80,14 @@ def blink(t, at, close: float = .075, shut: float = .035, opens: float = .17):
 
 
 def blinks(seed: int, seconds: float, much: float = 1.0, but=(), apart: float = .8) -> list[float]:
-    """When somebody blinks by themselves: every three to five seconds, never evenly, now and then twice. None within `apart` seconds of the
+    """When somebody blinks by themselves: every three to five seconds, never evenly. None within `apart` seconds of the
     moments `but`, where something else has the lids."""
     rng, out = np.random.default_rng(seed), []
     t = float(rng.uniform(.9, 2.6))
     while t < seconds and much > 0:
         if all(abs(t - b) > apart for b in but):
             out.append(t)
-        t += .30 if rng.random() < .10 else float(rng.gamma(5.0, .72)) / max(much, .05) + .6
+        t += float(rng.gamma(5.0, .72)) / max(much, .05) + .6
     return out
 
 

@@ -549,3 +549,14 @@ def test_hands_keep_off_a_table_of_the_scene(file, pld_ir, tmp_path):  # noqa: F
     assert inside.max() < .021 and np.linalg.norm(p[-1] - at((-.2, -.45, 1.03))) < .03  # it lies on the table at the end
     with pytest.raises(TypeError, match="keep_off: a thing of the scene"):
         girl.keep_off((1, 2, 3))
+
+
+def test_a_hand_on_a_thing_stays_with_it_while_one_in_the_air_drifts(file, pld_ir, tmp_path):  # noqa: F811
+    s, girl = P.Scene(fps=FPS), P.Figure(file)
+    ball = P.Sphere(radius=.02).move_to((-.2, -.35, 1.45))
+    s.add(girl, ball)
+    girl["left hand"], girl["right hand"]
+    s.play(P.Act(girl, {0: {"right hand": {"at": ball, "with": "wrist", "by": (0, 0, .03)}, "left hand": {"at": (.2, -.35, 1.45), "with": "wrist"}}}), P.Wait(3))
+    rows = values(s, tmp_path, pld_ir)
+    right, left = (np.ptp(spots(rows, girl, n)[4:], axis=0).max() for n in ("right hand", "left hand"))
+    assert right < 1e-4 and left > .004
