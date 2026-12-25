@@ -27,6 +27,7 @@ from . import atlas as at
 from . import looking, marks, outline
 from . import projection as pr
 from .atlas import Lines
+from .ground import GroundPicture
 from .coloring import Data
 from .looking import Aim, share
 from .marks import MapLabel, MapPoint, Way
@@ -152,6 +153,12 @@ class Country(MapPath):
         self.code, self.about = code, about
         self.node.label = about["name"]
 
+    def set_fill(self, color=None, opacity=None, **kw):
+        """As any shape's. On a map with a `ground`, a land shows none of its own until it is given one, and the ground through it."""
+        if opacity is None and color is not None and self._on._ground is not None:
+            opacity = .6
+        return super().set_fill(color, opacity, **kw)
+
     def _base_box(self, which: str):
         """Of its main land and what lies about it, not of islands far away."""
         key = tuple(self._on._shared.last.values())
@@ -230,7 +237,7 @@ class WorldMap(Layer):
     def __init__(self, projection: str = "equal earth", *, look_at=None, zoom: float | None = None, tilt: float = 0, roll: float = 0,
                  turn=0, middle=None, radius: float | None = None, within=None, region=None, borders_by: str = "", color_by=None,
                  palette=DEFAULT_PALETTE, color_range=None, land=None, water=None, line=None, lakes: bool = True, graticule: bool = False,
-                 rivers: bool = False, language: str = "en", key: str | None = None, **layer):
+                 rivers: bool = False, ground=None, language: str = "en", key: str | None = None, **layer):
         by = borders_by
         if by and by not in at.text()["views"]:
             code = at.country(by)
@@ -242,9 +249,9 @@ class WorldMap(Layer):
         self.region = None if region is None else self._codes(region)
         self.language = language if at.tongue(language) >= 0 else "en"
         theme = current_theme()
-        ground = DARK if sum(theme.background.to_rgb()) < 1.5 else LIGHT
-        self._dark = ground is DARK
-        self._colors = {"land": land or ground["land"], "water": water or ground["water"], "line": line or ground["line"]}
+        tones = DARK if sum(theme.background.to_rgb()) < 1.5 else LIGHT
+        self._dark = tones is DARK
+        self._colors = {"land": land or tones["land"], "water": water or tones["water"], "line": line or tones["line"]}
         super().__init__(key=key, **layer)
         self.node.type_name = "WorldMap"
         self._shared = _Shared()
@@ -267,6 +274,12 @@ class WorldMap(Layer):
         self.sea = MapPath("the sea", fill_color=c["water"], fill_opacity=0 if region is not None else 1, **quiet)
         self._rest = MapPath("the land", self, self._others, fill_color=c["land"], fill_opacity=1, **quiet)
         self.countries = VGroup()
+        self._ground = None
+        if ground is not None:
+            said = ground if isinstance(ground, GroundPicture) else GroundPicture(ground)
+            self._ground = MapPath("the ground", fill_color=said.paint(self), fill_opacity=1, **quiet)
+            self._rest.set_fill(opacity=0)
+            lakes = False  # the picture has its own
         self.lakes = MapPath("the lakes", self, lambda: at.water("lake", by, only), fill_color=c["water"], fill_opacity=1, **quiet)
         self.borders = MapPath("the borders", self, lines("borders"), stroke_color=c["line"], stroke_width=1.0, fill_opacity=0)
         self.disputed = MapPath("the disputed borders", self, lines("disputed"), stroke_color=c["line"], stroke_width=1.2, fill_opacity=0)
@@ -274,7 +287,7 @@ class WorldMap(Layer):
         self._filling = True  # its parts are in its own coordinates, wherever it is
         self._keep_in_room()
         # What lies beyond the horizon goes out over the edge of the disc, and is cut there.
-        self._earth = Layer(self.sea, self._rest, self.countries, *([self.lakes] if lakes else []), self.borders, self.disputed,
+        self._earth = Layer(self.sea, self._rest, *([self._ground] if self._ground is not None else []), self.countries, *([self.lakes] if lakes else []), self.borders, self.disputed,
                             *([self._shade, self._rim] if region is None else []))
         self._edge = MapPath("the edge of the Earth", fill_color="#ffffff", fill_opacity=1, **quiet)
         self._earth.set_clip(self._edge)
@@ -350,7 +363,7 @@ class WorldMap(Layer):
         if here is None:
             if self.region is not None and code not in self.region:
                 raise ValueError(f"{at.text()['countries'][code]['name']!r} is not in this map's region")
-            here = self._of[code] = Country(self, code, fill_color=self._colors["land"], fill_opacity=1, stroke_width=0, stroke_opacity=0)
+            here = self._of[code] = Country(self, code, fill_color=self._colors["land"], fill_opacity=0 if self._ground is not None else 1, stroke_width=0, stroke_opacity=0)
             with settling():
                 self.countries.add(here)
         return here
@@ -654,6 +667,8 @@ class WorldMap(Layer):
             if isinstance(part, MapPath) and part._lines is not None:
                 make.lines(part, part._lines())
         make.sea(self.sea), make.sea(self._edge)
+        if self._ground is not None:
+            make.sea(self._ground)
         if self._clip is not None:
             v = {n: self.state[n].value for n in ("x", "y", "wide", "high")}
             whole = self.state["whole"].value  # the air round a whole globe goes on into what lies about the room
