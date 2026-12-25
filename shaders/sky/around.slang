@@ -587,7 +587,7 @@ bool copyThere(From* of, uint copy, CopiedThere* t, out float4 row[3]) {
     const CopiedPlace a = *copyAt(of->copies, of->places.now, copy);
     const uint number = a.word >> 2;
     if (number >= t->rows || t->which[number] != t->child) return false;
-    const float4* m = (float4*)(t->matrices + 12u * number);
+    float4* m = (float4*)(t->matrices + 12u * number);
     float3 b[4];  // its axes and origin there
     [ForceUnroll] for (uint j = 0; j < 4; ++j) {
         const float4 q = float4(t->below[0][j], t->below[1][j], t->below[2][j], j == 3u ? 1.0 : 0.0);
