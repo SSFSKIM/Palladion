@@ -93,7 +93,7 @@ struct TodayRoots {
   std::function<std::optional<NodeRef>(GraphBuilder&, NodeRef surfaces, std::uint32_t step, bool whole, float opacity, bool nearest, const FirstView* first)> around{};
   /// Of the light that `around` said it of, what a surface mirrors, by rays along its lobe (cpp/render/sky/mirror.h), for the
   /// opaque surfaces of a view alone. `formulas`: the scene's surfaces given as a formula; `shares`: what `shares` gave; `light`: the step whose light it is.
-  std::function<std::optional<NodeRef>(GraphBuilder&, const std::vector<Input>& formulas, NodeRef surfaces, const std::vector<Input>& shares, NodeRef around, std::uint32_t step, std::uint32_t light, bool whole)> mirrored{};
+  std::function<std::optional<NodeRef>(GraphBuilder&, const std::vector<Input>& formulas, NodeRef surfaces, const std::vector<Input>& shares, NodeRef around, const std::vector<Input>& materials, std::uint32_t step, std::uint32_t light, bool whole)> mirrored{};
   /// Where either is: they are asked again for the view's nearest transparent surfaces that are lit, an engine.surfaces.front
   /// of those that fade and one of those of glass, where the step has them.
   /// Adds the node that says which copies of its things the view shows (view3d::kCopies), of a frame that has some: every

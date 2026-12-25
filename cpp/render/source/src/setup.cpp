@@ -6,6 +6,7 @@
 #include <thread>
 #include <utility>
 
+#include "palladion/eval/shaders.h"
 #include "palladion/gpu/gpu.h"
 #include "palladion/graph/forms.h"
 #include "palladion/graph/key.h"
@@ -126,7 +127,8 @@ std::shared_ptr<const graph::RegistrySnapshot> add_shaders(const graph::Registry
                                                            std::shared_ptr<const package::Package> shaders) {
   graph::Registry r(base);
   package::add_shaders(r, shaders);
-  materials::add_materials(r, std::move(shaders));
+  materials::add_materials(r, shaders);
+  if (shaders && std::ranges::any_of(shaders->shaders(), [](const auto& s) { return eval::on_surface(s.point); })) sky::add_mirror_materials(r);
   return r.freeze();
 }
 

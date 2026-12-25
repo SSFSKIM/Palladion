@@ -16,7 +16,7 @@ namespace palladion::render::sky {
 
 /// In view3d::kMirrorForm, for engine.lit3d. Inputs: the frame's surfaces given as a formula, as engine.view3d has them; the
 /// view's surfaces; its lamps' shares and the kSkyLight of the same; the structure of all that is in the way; and those of what throws a lamp's
-/// shadow, what is opaque and what is not, where there are.
+/// shadow, what is opaque and what is not, where there are; and what a package's shaders make of these surfaces (view3d::kMaterialsForm), where some wear one.
 inline constexpr char kSkyMirror[] = "engine.sky_mirror";
 /// What it reads of the frame itself: what the rays of a view have heard, by the pixel. A frame that shares its light with those beside
 /// it has graph::kRecord in this one's place, which is told the same way.
@@ -35,5 +35,7 @@ std::string mirror_group(const MirrorQuality&);  // "1.4.1.4.100.30"
 
 /// After register_sky.
 void register_mirror(graph::Registry&);
+/// For a package that has shaders of surfaces, after materials::add_materials. Nothing where the registry has no lit view.
+void add_mirror_materials(graph::Registry&);
 
 }  // namespace palladion::render::sky

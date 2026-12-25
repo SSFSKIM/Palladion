@@ -539,11 +539,11 @@ std::shared_ptr<loop::Described> FrameMaker::make(
     roots.around = [&](graph::GraphBuilder& b, graph::NodeRef surfaces, std::uint32_t step, bool whole, float opacity, bool nearest,
                        const graph::TodayRoots::FirstView* first) { return lit->add(b, surfaces, step, whole, opacity, nearest, first, copied); };
     if (registry_->kind(sky::kSkyMirror))
-      roots.mirrored = [&](graph::GraphBuilder& b, const std::vector<graph::Input>& formulas, graph::NodeRef surfaces, const std::vector<graph::Input>& shares, graph::NodeRef around, std::uint32_t step,
-                           std::uint32_t light, bool whole) {
+      roots.mirrored = [&](graph::GraphBuilder& b, const std::vector<graph::Input>& formulas, graph::NodeRef surfaces, const std::vector<graph::Input>& shares, graph::NodeRef around,
+                           const std::vector<graph::Input>& materials, std::uint32_t step, std::uint32_t light, bool whole) {
         std::vector<std::array<std::optional<graph::NodeRef>, 2>> by_node;
         for (const shadows::CastScenes& s : cast_by(b)) by_node.push_back({s.opaque, s.translucent});
-        return lit->mirror(b, formulas, surfaces, shares, around, step, light, whole, by_node);
+        return lit->mirror(b, formulas, surfaces, shares, around, materials, step, light, whole, by_node);
       };
   }
   // Of a shutter's own two views each knows a draw from the others, and only those that kernels shade a copy from another.

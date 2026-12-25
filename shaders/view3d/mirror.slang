@@ -30,6 +30,7 @@
 #include "half16.slang"
 #define SHADED g.shaded
 #include "shade.slang"
+#define MATERIAL_OF table()
 #include "lit.slang"
 #define MET_WORDS words()
 #define MET_THINGS g.frame->things
@@ -89,6 +90,10 @@ struct MirrorTable {
     Record* record;      // what csTell writes
     DescriptorHandle<WTexture2D<float>> near;
     Record* of[5];       // what csFind reads
+    // What a package's shaders make of the surfaces that wear one, as Lit has it; with VIEW_MATERIALS.
+    uint4* materialRest;
+    DescriptorHandle<Texture2D<uint4>> materialFirst;
+    uint materialRoom, none;
 };
 struct Mirror {
     MirrorFrame* frame;
@@ -180,6 +185,9 @@ Asking askingOf(uint2 p, Surface f) {
     const Chunk chunk = chunkOf(SHADED, f.triangle);
     if (!hasImages(chunk.looks)) {
         const Look as = lookOf(chunk);
+#ifdef VIEW_MATERIALS
+        if (!wearsShader(as))
+#endif
         if (as.emission.w * as.emission.w >= (as.params.x > 0.0 ? kWide : kWidePlain)) return o;
     }
     Look d;
@@ -188,7 +196,11 @@ Asking askingOf(uint2 p, Surface f) {
     const LitRound at = { table()->roundRest, table()->part, table()->a, table()->b, table()->roundRoom, 0u };
     Round round = roundIn(at, int2(p), f, false, 0.0);  // which can't say that nothing stands in a narrow lobe's way
     Scattering s = scatteringOf(camera(), nullptr, f, int2(p), d, leans, open, alone);
+#ifdef VIEW_MATERIALS
+    if (alone) return o;
+#else
     if (wearsShader(d)) return o;  // what a package's shader makes of it is not known here
+#endif
     if (!leans && s.width < .1) {  // the record's normal is told to a thousandth, which steps in what a polished bent thing mirrors
         const Placed place = placeOf(chunk);
         const Corners c = cornersOf(f.triangle, chunk, place);

@@ -6,6 +6,9 @@
 import palladion.shader;
 #endif
 #include "lamps_of.slang"
+#ifndef MATERIAL_OF
+#define MATERIAL_OF lit  // what has the three words of Lit that say where the records of a package's materials are
+#endif
 
 struct ArrivesAt : IArriving {
     Lit* lit;
@@ -52,7 +55,7 @@ Scattering scatteringOf(SurfaceCamera* camera, Lit* lit, Surface f, int2 p, out 
     float spread = 0.0;
     if (wearsShader(d)) {
         // Past the room for the others the frame is drawn again.
-        const uint4 words = f.index == kFirstSurface ? lit->materialFirst.Load(int3(p, 0)) : f.index < lit->materialRoom ? lit->materialRest[f.index] : 0u;
+        const uint4 words = f.index == kFirstSurface ? MATERIAL_OF->materialFirst.Load(int3(p, 0)) : f.index < MATERIAL_OF->materialRoom ? MATERIAL_OF->materialRest[f.index] : 0u;
         const MaterialRecord r = unpackMaterial(words, normal);
         if (r.alone) {
             d.emission = float4(r.emitted, r.shown ? 0.0 : 1.0), alone = true;

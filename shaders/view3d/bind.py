@@ -420,9 +420,14 @@ void buildWrite(int2 p, uint key, float4 c, DepthPlane dp, uint m) {
         emit(f"view_{name}_tail_32", glass + fours)
         emit(f"view_{name}_tail_128", glass + middle)
         emit(f"view_{name}_lists", glass + "#define VIEW_RESOLVE\n" + replace(lists, '#include "pixels.slang"\n', '#include "resolve_pixel.slang"\n'))
-    # The rays along what surfaces mirror (mirror.slang): with glass in the way, and with images on what mirrors.
-    for name, first in (("mirror_images", "#define VIEW_IMAGES\n"), ("mirror_glass", "#define GLASS\n"), ("mirror_glass_images", "#define GLASS\n#define VIEW_IMAGES\n")):
-        emit(name, "//! targets spirv\n" + first + '#include "mirror.slang"\n')
+    # The rays along what surfaces mirror (mirror.slang): where some wear a package's shader, with glass in the way, and with
+    # images on what mirrors.
+    for materials in ("", "_materials"):
+        for glass in ("", "_glass"):
+            for images in ("", "_images"):
+                first = "".join(f"#define {on}\n" for at, on in ((materials, "VIEW_MATERIALS"), (glass, "GLASS"), (images, "VIEW_IMAGES")) if at)
+                if first:
+                    emit("mirror" + materials + glass + images, "//! targets spirv\n" + first + '#include "mirror.slang"\n')
     # What shades, once more for the surfaces with images (images.slang).
     for name in SHADES:
         (out / f"view_{name}_images.slang").write_text("#define VIEW_IMAGES\n" + (out / f"view_{name}.slang").read_text())
