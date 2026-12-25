@@ -1,5 +1,6 @@
 // A frame's light, taken a shutter step at a time from the evaluated scene: the one place that both writers of a frame
-// (frame_snapshot.cpp, cpp/scene's writer) make it.
+// (frame_snapshot.cpp, cpp/scene's writer) make it. A scene states colours as linear sRGB; what is made here is light, by its
+// own primaries (ir/light_colour.h).
 #pragma once
 #include <algorithm>
 #include <array>
@@ -10,6 +11,7 @@
 #include <vector>
 
 #include "palladion/ir/light.h"
+#include "palladion/ir/light_colour.h"
 #include "scene_impl.h"
 
 namespace palladion::eval {
@@ -38,13 +40,11 @@ inline constexpr double kFillLean = .5;
 /// frame with a fill is darkened (cpp/scene's lit_around).
 inline constexpr double kSkySentOn = .5;
 
-inline double luminance(const std::array<double, 3>& v) { return .2126 * v[0] + .7152 * v[1] + .0722 * v[2]; }
-
-/// What surfaces of a mean colour send on of the light that falls on them, as an automatic fill has it.
+/// What surfaces of a mean colour, as a scene states one, send on of the light that falls on them, as an automatic fill has it.
 inline std::array<double, 3> sent_on(const std::array<double, 3>& color, const std::array<double, 3>& falls) {
-  std::array<double, 3> sent{};
-  for (std::size_t k = 0; k < 3; ++k) sent[k] = color[k] * falls[k];
-  const double all = luminance(sent);
+  std::array<double, 3> sent = ir::to_light(color);
+  for (std::size_t k = 0; k < 3; ++k) sent[k] *= falls[k];
+  const double all = ir::light_luminance(sent);
   for (double& v : sent) v = all + (v - all) * kFillHue;
   return sent;
 }
@@ -97,7 +97,7 @@ class LightSteps {
       const EvaluatedNode& n = node(i);
       const NodePrep& p = e_.nodes[i];
       const bool sun = p.light == Kind::Directional;
-      const auto& color = n[P::LightColor];
+      const auto color = light_of(n, P::LightColor);
       const double strength = n[sun ? P::Illuminance : P::Power][0];
       ir::LampValue v;
       for (std::size_t k = 0; k < 3; ++k) v.color[k] = float(color[k]);
@@ -125,14 +125,15 @@ class LightSteps {
       const NodePrep& p = e_.nodes[i];
       const double scale = n[P::Illuminance][0];
       const auto add = [&](std::array<double, 3>& to, P property) {
-        for (std::size_t k = 0; k < 3; ++k) to[k] = to[k] + n[property][k] * scale;
+        const auto color = light_of(n, property);
+        for (std::size_t k = 0; k < 3; ++k) to[k] = to[k] + color[k] * scale;
       };
       if (p.light == Kind::Fill && p.surfaces.automatic) {
         // What the surfaces send on. A sun gives its lux to what faces it and a quarter of it to all sides evenly.
         std::array<double, 3> falls{}, way{};  // and the lamps' mean way, each by the light that it gives; shorter where they disagree
         double all = 0;
         for (const Way& w : ways) {
-          const double part = w.sun ? .25 : lands(p.surfaces, w.at, w.to, w.two_sided), much = luminance(w.much) * part;
+          const double part = w.sun ? .25 : lands(p.surfaces, w.at, w.to, w.two_sided), much = ir::light_luminance(w.much) * part;
           for (std::size_t k = 0; k < 3; ++k) falls[k] += w.much[k] * part, way[k] += w.two_sided ? 0 : w.to[k] * much;
           all += much;
         }
@@ -155,7 +156,7 @@ class LightSteps {
       fill[k] = fill[k] + sent[k];
     }
     // Only an automatic fill leans.
-    if (const double all = luminance(fill), of = luminance(automatic); of > 0 && of < all)
+    if (const double all = ir::light_luminance(fill), of = ir::light_luminance(automatic); of > 0 && of < all)
       for (double& v : lean) v *= of / all;
     const auto f32 = [](const std::array<double, 3>& v) { return std::array<float, 3>{float(v[0]), float(v[1]), float(v[2])}; };
     sky_.push_back({f32(even), f32(horizon), f32(ground)});
@@ -181,6 +182,8 @@ class LightSteps {
  private:
   using Kind = schema::LightKind;
   using P = schema::PropertyId;
+  /// What a light's colour is as light.
+  static std::array<double, 3> light_of(const EvaluatedNode& n, P property) { return ir::to_light(std::array<double, 3>{n[property][0], n[property][1], n[property][2]}); }
   const SceneEvaluator::Impl& e_;
   std::vector<std::pair<std::uint32_t, std::vector<ir::LampValue>>> lamps_;
   std::vector<std::uint32_t> around_;  // skies, environments and fills

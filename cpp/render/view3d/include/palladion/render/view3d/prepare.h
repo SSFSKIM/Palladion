@@ -35,6 +35,13 @@ inline bool says_more(const scene::Draw3& d) {
   return d.lines || d.vertex_colors || (d.color_by && d.color_by->value > schema::SurfaceValue::Z);
 }
 static_assert(kImageKindsFrom + std::uint32_t(schema::SurfaceMapKind::MAX) < 8);
+// Where the colours of a look that is lit become light: surface_image.slang, which has the same two questions of its flags.
+constexpr bool look_turns_at_pixel(std::uint32_t flags) {
+  return !(flags & kFlagDisplay) && flags & (kFlagMore | 1u << kImageKindsFrom << std::uint32_t(schema::SurfaceMapKind::Color));
+}
+constexpr bool emission_turns_at_pixel(std::uint32_t flags) {
+  return !(flags & kFlagDisplay) && flags & 1u << kImageKindsFrom << std::uint32_t(schema::SurfaceMapKind::Emission);
+}
 
 // Shader records. The band and pool fields not known until recording are zero.
 struct StepUniforms {
