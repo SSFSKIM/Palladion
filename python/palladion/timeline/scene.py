@@ -105,6 +105,8 @@ class Scene:
     # can still carry its author's own Python state between callbacks.
     _SETTINGS = ("plane_lines", "core", "lock_dir", "blob_store", "rehearse", "narrations", "generated")
 
+    _still = False  # whether it played and waited for nothing when it was last handed over (`_held_still`)
+
     def __setattr__(self, name, value):
         if name in self._SETTINGS:
             _guard_score(f"Scene.{name}")
@@ -929,7 +931,9 @@ class Scene:
         pictures of it and no video."""
         from .later import lasts
 
-        still = self.__dict__["_still"] = self._timeline is None and not lasts(self)
+        still = self._timeline is None and not lasts(self)
+        if still != self._still:
+            self._still = still
         if not still or self._sounds:  # a sound has no time to be heard in: the compile says so
             yield
             return
