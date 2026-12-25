@@ -396,9 +396,10 @@ TEST_P(Views, APackagesInsetShowsItsSceneThroughAFrameOfItsOwn) {
   }
 }
 
-// The same solids from another place, in a corner of the picture: what a scene with that camera alone draws at that size.
+// The same solids from another place, in a corner of the picture: what a scene with that camera alone draws at that size, under a
+// lamp and then with light from all round and something that both are kept from, whose nodes have data of their own.
 TEST_P(Views, APackagesInsetShowsItsSolidsThroughAnotherCamera) {
-  const auto scene = [&](int which) {  // 0: from the front, with the view; 1: from the side alone
+  const auto scene = [&](int which, bool all_round) {  // 0: from the front, with the view; 1: from the side alone
     eval::test::Package p;
     const U span = p.frames(2);
     p.t().root = span;
@@ -413,6 +414,10 @@ TEST_P(Views, APackagesInsetShowsItsSolidsThroughAnotherCamera) {
     const auto u = p.b.param(0), v = p.b.param(1);
     const U hills = p.surface(0, u * 7.0 - 3.5, v * 2.4 - 1.2, eval::sin(u * 9.0) * eval::sin(v * 5.0) * 0.5, 60);
     p.base(hills, P::BaseColor, constant({.8, .5, .3}));
+    if (all_round) {
+      p.light(0, schema::LightKind::Sky);
+      p.base(p.surface(0, u * 1.2 - 1.6, v * 1.2 - .4, 0. * u + 1.2, 8), P::BaseColor, constant({.3, .6, .8}));
+    }
     if (which == 0) {
       square(p, 0, {0, 3.4}, {4, .3}, {1, 1, 1});  // a caption of the first camera's
       const U second = p.camera();
@@ -424,17 +429,19 @@ TEST_P(Views, APackagesInsetShowsItsSolidsThroughAnotherCamera) {
     }
     return opened(p);
   };
-  const Workers with = scene(0), side = scene(1);
-  ASSERT_TRUE(with && side);
-  std::vector<Picture> own, shown;
-  ASSERT_NO_FATAL_FAILURE(draw({side}, {kWide / 2, kHigh / 2}, [&](const Blur& b) { return std::vector{described(side, 0, b)}; }, own));
-  ASSERT_NO_FATAL_FAILURE(draw({with}, {}, [&](const Blur& b) { return std::vector{described(with, 0, b)}; }, shown));
-  int most = 0;
-  for (U y = 0; y < kHigh / 2; ++y)
-    for (U x = 0; x < kWide / 2; ++x)
-      for (U c = 0; c < 3; ++c) most = std::max(most, std::abs(int(shown[0][4 * ((y + kHigh / 2) * kWide + x + kWide / 2) + c]) - int(own[0][4 * (y * kWide / 2 + x) + c])));
-  EXPECT_LE(most, 1);
-  EXPECT_GT(*std::ranges::max_element(own[0]) - int(own[0][0]), 60);
+  for (const bool all_round : {false, true}) {
+    const Workers with = scene(0, all_round), side = scene(1, all_round);
+    ASSERT_TRUE(with && side);
+    std::vector<Picture> own, shown;
+    ASSERT_NO_FATAL_FAILURE(draw({side}, {kWide / 2, kHigh / 2}, [&](const Blur& b) { return std::vector{described(side, 0, b)}; }, own));
+    ASSERT_NO_FATAL_FAILURE(draw({with}, {}, [&](const Blur& b) { return std::vector{described(with, 0, b)}; }, shown));
+    int most = 0;
+    for (U y = 0; y < kHigh / 2; ++y)
+      for (U x = 0; x < kWide / 2; ++x)
+        for (U c = 0; c < 3; ++c) most = std::max(most, std::abs(int(shown[0][4 * ((y + kHigh / 2) * kWide + x + kWide / 2) + c]) - int(own[0][4 * (y * kWide / 2 + x) + c])));
+    EXPECT_LE(most, 1) << all_round;
+    EXPECT_GT(*std::ranges::max_element(own[0]) - int(own[0][0]), 60);
+  }
 }
 
 INSTANTIATE_TEST_SUITE_P(Overlay, Views, ::testing::Values("coverage2d.front", "coverage2d.records"),

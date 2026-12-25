@@ -734,10 +734,13 @@ std::shared_ptr<loop::Described> FrameMaker::make(
     if (!views.empty()) {
       std::vector<std::shared_ptr<const loop::ResidentSet>> all{result->residents};
       for (const auto& v : views) {
+        const std::size_t first = result->contexts.size();
         for (const auto& c : v->contexts) {
           result->contexts.push_back(c->settings.shutter_steps == settings.shutter_steps ? c : through_shutter(c, settings));
         }
-        result->others.insert(v->others.begin(), v->others.end());
+        for (const auto& n : nodes)  // by the hashes that a view's nodes have here, which say its size
+          if (n.context >= first && n.context < result->contexts.size())
+            if (const auto it = v->others.find(n.was); it != v->others.end()) result->others.emplace(n.hash, it->second);
         all.push_back(v->residents);
       }
       result->residents = store_->join(all);

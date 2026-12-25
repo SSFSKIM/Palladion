@@ -253,6 +253,7 @@ NodeRef GraphBuilder::graft(const Graph& g, std::uint32_t context, std::array<st
     added[i] = add(n.kind->id, n.params, std::move(inputs), n.place, n.frame, context + n.context);
     added_.back().extent = n.extent[0] ? n.extent : extent;
     added_.back().graft = grafts_;
+    added_.back().was = n.hash;
   }
   return added.back();
 }
@@ -629,6 +630,7 @@ BuildResult GraphBuilder::build() const {
     n.frame = a.frame;
     n.context = a.context;
     n.extent = a.extent;
+    n.was = a.was;
     n.place_read = !a.place.empty() && read_places.count({a.place, a.context});
     for (const auto& port : a.inputs) {
       std::vector<Input> resolved;
@@ -647,7 +649,7 @@ BuildResult GraphBuilder::build() const {
       const auto far = [](const Node& x) {
         return std::tuple(x.frame < 0 ? -std::int64_t(x.frame) : x.frame, x.frame, x.context);
       };
-      if (far(n) < far(kept)) kept.frame = n.frame, kept.context = n.context;
+      if (far(n) < far(kept)) kept.frame = n.frame, kept.context = n.context, kept.was = n.was;
       kept.place_read |= n.place_read;
       continue;
     }

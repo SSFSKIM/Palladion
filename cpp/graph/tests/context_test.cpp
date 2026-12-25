@@ -159,7 +159,13 @@ TEST(Contexts, OnesOfAGraftedGraphFollowOn) {
   const BuildResult r = b.build();
   ASSERT_TRUE(r.graph) << all(r);
   std::map<std::uint32_t, std::set<std::uint32_t>> widths;
-  for (const Node& n : r.graph->nodes()) widths[n.context].insert(n.extent[0]);
+  std::map<std::uint32_t, std::set<ir::Hash>> were, are;  // of the grafted ones, in their own graph
+  for (const Node& n : two.nodes()) are[n.context].insert(n.hash);
+  for (const Node& n : r.graph->nodes()) {
+    widths[n.context].insert(n.extent[0]);
+    if (n.context) were[n.context - 1].insert(n.was), EXPECT_NE(n.was, n.hash) << "its size is in it";
+  }
+  EXPECT_EQ(were, are);
   EXPECT_EQ(widths, (std::map<std::uint32_t, std::set<std::uint32_t>>{{0, {0}}, {1, {64}}, {2, {64}}}));
 }
 
