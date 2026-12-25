@@ -42,8 +42,8 @@ void csFine(uint3 id : SV_DispatchThreadID) {
 RWStructuredBuffer<float4> plE, plB, plL, plF;  // light on places, and on groups after them; light that leaves places
 StructuredBuffer<uint2> kids;         // a group's members: first, count
 StructuredBuffer<uint> kid;
-StructuredBuffer<uint> rowI;          // P.b.x entries a place
-StructuredBuffer<float4> rowW;
+StructuredBuffer<uint2> rowP;         // P.b.x entries a place: whose light (24 bits), how much of it is from far (8); its weights (9, 9, 9, exponent 5)
+float3 weights(uint k) { return float3(k & 511, k >> 9 & 511, k >> 18 & 511) * exp2(float(k >> 27) - 24); }
 [shader("compute")][numthreads(64, 1, 1)]
 void csSpots(uint3 id : SV_DispatchThreadID) {
     uint i = id.x, S = uint(P.b.z); if (i >= uint(P.a.y)) return; float3 E = 0, A = 0;
@@ -59,8 +59,8 @@ void csGroups(uint3 id : SV_DispatchThreadID) {  // a.y: first group, a.z: group
     uint i = id.x; if (i >= uint(P.a.z)) return; i += uint(P.a.y); uint2 h = kids[i]; float4 s = 0; for (uint k = 0; k < h.y; ++k) { uint j = kid[h.x + k]; float a = asfloat(kid[h.x + h.y + k]); s += float4(plE[j].rgb, 1) * a; } plE[i] = float4(s.rgb / max(s.w, 1e-30), 1);
 }
 [shader("compute")][numthreads(64, 1, 1)]
-void csExchange(uint3 id : SV_DispatchThreadID) {  // rowW.w: how much of the entry comes from far
-    uint i = id.x, M = uint(P.b.x); if (i >= uint(P.a.y)) return; float3 s = 0, f = 0; for (uint k = 0; k < M; ++k) { uint j = rowI[i * M + k]; if (j == 0xffffffff) break; float4 w = rowW[i * M + k]; float3 e = w.rgb * plE[j].rgb; s += e; f += e * w.w; } float3 c = 1 / max(places[i].colour, 1e-3); plB[i] = float4((s - f) * c, 1); plF[i] = float4(f * c, 1);
+void csExchange(uint3 id : SV_DispatchThreadID) {  
+    uint i = id.x, M = uint(P.b.x); if (i >= uint(P.a.y)) return; float3 s = 0, f = 0; for (uint k = 0; k < M; ++k) { uint2 r = rowP[i * M + k]; if (r.x == 0xffffffff) break; float3 e = weights(r.y) * plE[r.x & 0xffffff].rgb; s += e; f += e * (float(r.x >> 24) / 254); } float3 c = 1 / max(places[i].colour, 1e-3); plB[i] = float4((s - f) * c, 1); plF[i] = float4(f * c, 1);
 }
 // Read at a surface: the light kept about it on its own side, by a smooth hat.
 StructuredBuffer<float4> sE;

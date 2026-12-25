@@ -6,6 +6,9 @@ import kept
 env = lambda k, d: type(d)(os.environ.get(k, d))
 
 
+def packed(i, w):
+    """Entries in 8 bytes: place or group (24 bits), how much of it comes from far (8); the three weights on one exponent (9, 9, 9, 5)."""
+    m = np.maximum(w[..., :3], 0); e = np.clip(np.floor(np.log2(np.maximum(m.max(-1), 1e-12))) + 1, -15, 16); q = np.minimum(np.round(m / 2.**(e - 9)[..., None]), 511).astype(np.uint32); out = np.empty((*i.shape, 2), np.uint32); out[..., 0] = np.where(i == 0xffffffff, 0xffffffff, (i & 0xffffff) | (np.round(np.clip(w[..., 3], 0, 1) * 254).astype(np.uint32) << 24)); out[..., 1] = q[..., 0] | q[..., 1] << 9 | q[..., 2] << 18 | (e + 15).astype(np.uint32) << 27; return out
 class Ways(Study):
     READ = 1.5; LEVELS = 7; patience = env('PATIENCE', 75.); born = time.time()  # a turn on the shared card is 2 minutes: rows not done by then are gone on with in the next
     BUILD_T = env('BUILD_T', -1.)  # the time whose shapes the ways inside are found in; -1: the time drawn
@@ -51,7 +54,7 @@ class Ways(Study):
                     s.d.wait_for_idle(); r = acc.to_numpy().view(np.uint32)[:min(B, k.n - b) * k.n * 3].reshape(-1, k.n, 3).astype(np.float32) / min(65536., 1.5e9 / W) / W; tot.append(r.sum(1)); kept.gather_groups(r, b, k, G); x, w = kept.thin(r, b, *T, s.M, W); ii.append(x); ww.append(w)
                 x, w = np.concatenate(ii), np.concatenate(ww); w0 = w; env('RAW', 0) and np.savez(k.path[:-4] + '.raw.npz', x=x, w=w0, W=W, **{f'G{l}': q for l, q in enumerate(G)}); w = w0 if not env('SMOOTH', 0) else kept.smooth_far(k, x, w0, G, W, kept.diffusion_length(k.colour.mean(0).clip(.02, .999), np.array(s.S.things[k.i].mfp))); print(f'  {s.S.name}/{s.S.things[k.i].name}: {k.n} places {k.d * 1e3:.2f} mm apart, groups {k.nlev[1:]}, {W} walks each {time.time() - T0:.1f}s, lost {(lost0 + int(lost.to_numpy().view(np.uint32)[0])) / k.n / W:.2%}, light out / colour {(np.concatenate(tot) / k.colour).mean(0).round(3)}, entries kept {(x >= 0).sum(1).mean():.0f}, told {w0.sum((0, 1)) / np.concatenate(tot).sum(0)}, smoothed {w.sum((0, 1)) / np.concatenate(tot).sum(0)}', flush=True); np.savez(k.path, x=x, w=w); os.path.exists(part) and os.remove(part)
             z = np.load(k.path); x, w = z['x'], z['w'].astype(np.float32); g = s.number(k, x); I.append(np.where(x < 0, 0xffffffff, g).astype(np.uint32)); c = np.concatenate(kept.centres(k)[0]); k.D = 1.5 * float(np.median(s.S.things[k.i].mfp)) + float(np.median(k.r[k.seen])); far = 1 - np.exp(-(((c[np.maximum(x, 0)] - k.P[:, None])**2).sum(2) / k.D**2)); Z.append(np.concatenate([w, far[..., None].astype(np.float32)], 2)); s.relief(k, a, w, far)
-        s.g['rowI'] = s.buf(np.concatenate(I), 4); s.g['rowW'] = s.buf(np.concatenate(Z), 16); s.I, s.W = I, Z; s.g['relief'] = s.buf(s.fac, 12)
+        s.g['rowP'] = s.buf(packed(np.concatenate(I), np.concatenate(Z)), 8); s.g['relief'] = s.buf(s.fac, 12)
     def relief(s, k, a, w, far, walks=env('FINE', 8192)):
         """How much more or less light comes out at each corner of the mesh than the places about it say, for light from near and from far: folds, rims, bones under the skin. Two numbers a colour, found by walks at build."""
         f = s.__dict__.setdefault('fac', np.ones((len(s.rest), 2, 3), np.float32)); T = s.S.things[k.i]; v = slice(s.nv[k.i], s.nv[k.i + 1]); path = k.path[:-4] + '.fine.npz'
@@ -73,7 +76,7 @@ class Ways(Study):
             T = kept.tree(k); x, w = [], []
             for b in range(0, k.n, 256): r = kept.by_formula(k.P, k.N, k.area, k.colour, np.array(s.S.things[k.i].mfp), b, min(256, k.n - b)); q = kept.thin(r, b, *T, s.M, 1 << 30); x.append(q[0]); w.append(q[1])
             x, w = np.concatenate(x), np.concatenate(w); I.append(np.where(x < 0, 0xffffffff, s.number(k, x)).astype(np.uint32)); Z.append(np.concatenate([w, np.zeros((*w.shape[:2], 1), np.float32)], 2))
-        return dict(rowI=s.buf(np.concatenate(I), 4), rowW=s.buf(np.concatenate(Z), 16))
+        return dict(rowP=s.buf(packed(np.concatenate(I), np.concatenate(Z)), 8))
     def mark(s, e, n):
         if getattr(s, 'clock', None) is not None: s.clock.append(n); e.write_timestamp(s.q, len(s.clock))
     def keptlight(s, e):
@@ -122,7 +125,7 @@ class Ways(Study):
         elif n == 'walk': e.clear_buffer(s.f['sB']); s.go(e, s.kernel('frame', 'csWalk'), (s.ns,), dict(n=int(how or 4), seed=77), sT=s.f['sB'])
         elif n == 'kept': s.keptlight(e)
         elif n == 'both': s.keptlight(e); s.detail(e)
-        elif n == 'formula': keep = {q: s.g[q] for q in ('rowI', 'rowW')}; s.g.update(s.formula if hasattr(s, 'formula') else s.__dict__.setdefault('formula', s.rows_by_formula())); s.keptlight(e); s.through(e); s.detail(e); s.g.update(keep)
+        elif n == 'formula': keep = {q: s.g[q] for q in ('rowP',)}; s.g.update(s.formula if hasattr(s, 'formula') else s.__dict__.setdefault('formula', s.rows_by_formula())); s.keptlight(e); s.through(e); s.detail(e); s.g.update(keep)
         elif n == 'found': s.keptlight(e); s.through(e); s.detail(e, None, 1.)
         elif n == 'bare': s.go(e, s.kernel('kept', 'csBare'), (s.ns,), {}, sOut=s.f['sB'], sDet=s.f['sD0']); s.through(e, int(how or 4), None, 1.); s.detail(e, None, 1.)
         elif n in ('fast', 'full'): s.keptlight(e); s.through(e, int(how or 4), False); s.quick(e, None, n == 'fast')
