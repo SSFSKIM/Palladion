@@ -482,6 +482,15 @@ struct Way {
     }
     float weight(int column) { return (integral(high - float(column)) - integral(low - float(column))) / (high - low); }
     float across(int column) { return row + slope * (clamp(float(column), low, high) - low); }
+    // Its texels one by one, two a column, and their weights.
+    uint texels() { return 2u * uint(last - first + 1); }
+    int3 texel(uint j, out float w) {
+        const int column = first + int(j >> 1u);
+        const float place = across(column), below = floor(place);
+        const int2 to = int2(column, int(below) + int(j & 1u));
+        w = weight(column) * ((j & 1u) != 0u ? place - below : 1.0 - (place - below));
+        return int3(clamp(steep ? to.yx : to, int2(0), int2(g.p->size) - 1), 0);
+    }
 };
 struct Filter { DescriptorHandle<SamplerState> between; };  // after the overlays' records
 // A view's light along such a way. `whole`: the finished picture, what is transparent with it, which is stored where such a tile
@@ -525,6 +534,29 @@ bool longWay(float2 way) { return dot(way, way) > kShortWay * kShortWay; }
 void lightWithin(ViewRef r, float2 at, float2 way, out float4 c, out float3 d) {
     if (longWay(way)) lightAlong<false>(r, at - 0.5 * way, at + 0.5 * way, c, d);
     else lightOf<false>(r, at, c, d);
+}
+// Whether a texel shows what goes by `motion`.
+bool goesBy(ViewRef r, int3 on, float2 motion) { return between(r.motion0.Load(on), motion) <= g.p->tolerance; }
+// Such a read at a thing's edge, of the texels alone that go by its `motion`. What is beside it gives nothing back at the
+// moments when that is found, so the thing would lose light to it.
+void lightOnly(ViewRef r, float2 at, float2 goes, float2 motion, out float4 c, out float3 d) {
+    const Way way = Way(at - 0.5 * goes, at + 0.5 * goes);
+    Read sum = reading();
+    float all_ = 0.0;
+    const uint reads = way.texels();
+    for (uint j = 0; j < reads; ++j) {
+        float w;
+        const int3 on = way.texel(j, w);
+        if (w == 0.0 || !goesBy(r, on, motion)) continue;
+        float4 a;
+        float3 b;
+        pixelOf(r, on, false, a, b);
+        add<kTwoLights>(sum, w, true, a, b);
+        all_ += w;
+    }
+    if (all_ < 0.125) return lightOf<false>(r, at, c, d);
+    sum.c /= all_, sum.d /= all_;
+    close<kTwoLights>(sum, c, d);
 }
 // The transparent layer about a place that has the surface as near as `near`. Where something solid is before it the layer
 // has nothing, though the surface goes on behind: such pixels are left out. `none`: all of them are.
@@ -897,33 +929,30 @@ void texelUnder(ViewRef r, int3 on, Over over, Layer layer, float near, out floa
     b = layer.through * b + layer.s;
 }
 // `goes`: the way that what is seen there goes within the moment, as lightWithin() has it. The texels are asked one by one
-// along it, two a column: what lies over each is its own.
-void lightUnder(ViewRef r, float2 at, float2 goes, Over over, Layer layer, float near, out float4 c, out float3 d) {
+// along it, two a column: what lies over each is its own. `only`: those alone that go by `motion`, as lightOnly().
+void lightUnder(ViewRef r, float2 at, float2 goes, bool only, float2 motion, Over over, Layer layer, float near, out float4 c, out float3 d) {
     const Cubic q = cubicAt(at);
     if (over == Over.Own)
         for (uint j = 0; j < 4u; ++j) near = max(near, solidNear(r, texel(q, 5u + (j & 1u) + 4u * (j >> 1u))));
     const bool along = longWay(goes);
     const Way way = Way(at - 0.5 * goes, at + 0.5 * goes);
-    const uint reads = along ? 2u * uint(way.last - way.first + 1) : 16u;
-    float ofColumn = 0.0, place = 0.0;
+    const uint reads = along ? way.texels() : 16u;
+    float all_ = 0.0;
     Read sum = reading();
     for (uint j = 0; j < reads; ++j) {
         int3 on;
         float w;
-        if (along) {
-            const int column = way.first + int(j >> 1u);
-            if ((j & 1u) == 0u) ofColumn = way.weight(column), place = way.across(column);
-            const float low = floor(place);
-            w = ofColumn * ((j & 1u) != 0u ? place - low : 1.0 - (place - low));
-            const int2 to = int2(column, int(low) + int(j & 1u));
-            on = int3(clamp(way.steep ? to.yx : to, int2(0), int2(g.p->size) - 1), 0);
-        } else on = texel(q, j), w = weight(q, j);
-        if (w == 0.0) continue;
+        if (along) on = way.texel(j, w);
+        else on = texel(q, j), w = weight(q, j);
+        // The one in the middle is asked in any case, so that something is.
+        if (w == 0.0 || (only && any(on.xy != int2(floor(at))) && !goesBy(r, on, motion))) continue;
+        all_ += w;
         float4 a;
         float3 b;
         texelUnder(r, on, over, layer, near, a, b);
         add<true>(sum, w, along || innermost(j), a, b);
     }
+    if (only) sum.c /= max(all_, 0.125), sum.d /= max(all_, 0.125);
     close<true>(sum, c, d);
 }
 #if defined(GIVEN) || defined(BARE)  // such a frame's cards are all in its views; and no tile that has some is bare
@@ -1096,15 +1125,6 @@ bool findAt<let kind : uint, let again : bool>(uint k, uint tile, float2 at, flo
     }
     return true;
 }
-// Whether what is seen at the ends of such a way goes with what was found in its middle: at a thing's edge the read would mix
-// in what is beside it, which gives nothing back at the moments when that is found, and the thing would lose light. What lies
-// under the nearest surfaces is stored about the places that were asked for alone (openAround).
-bool goesAlong(uint v, Found found, float2 goes) {
-    if (!longWay(goes)) return true;
-    if (v == 2u) return false;
-    const float2 a = motionAt<0>(g.views[v], found.at - 0.5 * goes), b = motionAt<0>(g.views[v], found.at + 0.5 * goes);
-    return max(between(a, found.motion), between(b, found.motion)) <= g.p->tolerance;
-}
 // A pixel's light then, in a moment that is `lasts` of the shutter.
 bool lightAt<let kind : uint, let again : bool>(uint k, uint tile, float2 at, float t, float lasts, inout Starts starts, inout bool moved, out float4 c, out float3 d) {
     const ViewRef r = g.views[k];
@@ -1113,7 +1133,7 @@ bool lightAt<let kind : uint, let again : bool>(uint k, uint tile, float2 at, fl
     if (kind == PLAIN || kind == ALONG_GLASS || (g.kinds[tile] & kOne) != 0u) {
         moved = moved || any(abs(starts.here) > kStill);
         const float2 place = at - past(r, t) * starts.here, goes = past(r, r.time.x + lasts) * starts.here;
-        if (kind == GLASS) lightUnder(r, place, goes, Over.Whole, {float4(0), float3(0), 1.0}, 0.0, c, d);
+        if (kind == GLASS) lightUnder(r, place, goes, false, float2(0), Over.Whole, {float4(0), float3(0), 1.0}, 0.0, c, d);
         else if (kind == ALONG_GLASS) lightOf<true>(r, place, c, d);
         else lightWithin(r, place, goes, c, d);
         return true;
@@ -1122,9 +1142,11 @@ bool lightAt<let kind : uint, let again : bool>(uint k, uint tile, float2 at, fl
     if (!findAt<kind, again>(k, tile, at, t, starts, moved, found)) return false;
     [loop] for (uint v = 0; v < (again ? 3u : 2u); ++v) {
         if (v != found.v) continue;
-        float2 goes = past(g.views[v], g.views[v].time.x + lasts) * found.motion;
-        if (!goesAlong(v, found, goes)) goes = float2(0);
-        if (kind == GLASS) lightUnder(g.views[v], found.at, goes, found.over, found.layer, found.near, c, d);
+        // What lies under the nearest surfaces is stored about the places alone that were asked for (openAround).
+        const float2 goes = v == 2u ? float2(0) : past(g.views[v], g.views[v].time.x + lasts) * found.motion;
+        const bool edge = longWay(goes) && !(goesBy(g.views[v], clamped(found.at - 0.5 * goes), found.motion) && goesBy(g.views[v], clamped(found.at + 0.5 * goes), found.motion));
+        if (kind == GLASS) lightUnder(g.views[v], found.at, goes, edge, found.motion, found.over, found.layer, found.near, c, d);
+        else if (edge) lightOnly(g.views[v], found.at, goes, found.motion, c, d);
         else lightWithin(g.views[v], found.at, goes, c, d);
     }
     return true;
