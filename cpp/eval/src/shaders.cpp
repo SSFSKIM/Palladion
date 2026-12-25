@@ -157,6 +157,15 @@ class Check {
       }
     if (s.samplers())
       for (const S::ShaderSampler* t : *s.samplers()) once(text(t->field()));
+    std::set<std::uint32_t> lamps;
+    if (s.lamps())
+      for (const std::uint32_t l : *s.lamps()) {
+        const S::Light* of = l < nodes_.size() ? nodes_.Get(l)->kind_as_Light() : nullptr;
+        if (!of || (of->kind() != S::LightKind::Directional && of->kind() != S::LightKind::Rectangle))
+          wrong(i, "names " + name_of(comp_, l) + " as a lamp, and it is no sun and no panel");
+        else if (!lamps.insert(l).second) wrong(i, "names " + name_of(comp_, l) + " twice among its lamps");
+      }
+    if (!lamps.empty() && !on_surface(s.point())) wrong(i, "names lamps, and is on no surface");
     std::set<std::pair<std::string_view, std::uint32_t>> given;
     for (const std::uint32_t v : values_[i]) {
       const S::ShaderValue& x = *nodes_.Get(v)->kind_as_ShaderValue();
@@ -170,8 +179,8 @@ class Check {
 
   void surface(std::uint32_t i, const S::Surface& s) {
     const S::Shader* of = s.shader() < nodes_.size() ? nodes_.Get(s.shader())->kind_as_Shader() : nullptr;
-    if (!of || of->point() != P::SurfaceMaterial)
-      wrong(i, "has the material of " + name_of(comp_, s.shader()) + (of ? ", whose type is not an ISurfaceMaterial's" : ", which is no Shader"));
+    if (!of || !on_surface(of->point()))
+      wrong(i, "has the material of " + name_of(comp_, s.shader()) + (of ? ", whose type is no ISurfaceMaterial and no IPaintedSurface" : ", which is no Shader"));
     const char* beside = s.color_by() ? "a colour by value" : s.maps() && s.maps()->size() ? "images" : s.lines() ? "lines of u and v" : nullptr;
     if (beside) wrong(i, std::string("has a shader's material and ") + beside + "; the shader alone gives a surface its colours: read a texture in it, or work the pattern out there");
   }
@@ -189,6 +198,10 @@ class Check {
   /// What the scene gives against what the type declares.
   void against(std::uint32_t i, const S::Shader& s, const S::BakedShader& b) {
     if (b.point() != s.point()) return wrong(i, std::string("is a ") + S::EnumNameShaderPoint(s.point()) + ", and was built as a " + S::EnumNameShaderPoint(b.point()));
+    if (const std::uint32_t names = s.lamps() ? s.lamps()->size() : 0; names != b.lamps())
+      wrong(i, "names " + std::to_string(names) + (names == 1 ? " lamp" : " lamps") +
+                   (b.point() == P::SurfaceMaterial ? ", and its type is an ISurfaceMaterial, which the engine lights: an IPaintedSurface is told of lamps"
+                                                    : ", and its type is told of " + std::to_string(b.lamps()) + " (`static const uint lamps`)"));
     // Whether an effect reads the pixels round its own is known once its type is read.
     if (const bool reach = states(i, S::PropertyId::ShaderReach); reach != (s.point() == P::FrameFilter && !b.passes()) && (s.point() == P::FrameEffect || s.point() == P::FrameFilter))
       wrong(i, reach ? b.passes() ? "states a reach, and its type is an IFramePasses, which may read the whole frame"
@@ -351,6 +364,11 @@ std::vector<std::uint32_t> shaders_in_use(const S::Composition& comp) {
   for (const S::Node* n : *comp.nodes())
     if (const std::uint32_t shader = material_of(*n); shader != kNoNode) from.push_back(shader);
   return led_to(comp, from);
+}
+
+std::vector<std::uint32_t> lamps_of(const S::Composition& comp, std::uint32_t node) {
+  const auto* lamps = comp.nodes()->Get(node)->kind_as_Shader()->lamps();
+  return lamps ? std::vector<std::uint32_t>(lamps->begin(), lamps->end()) : std::vector<std::uint32_t>();
 }
 
 std::vector<std::uint32_t> fields_of(const S::Composition& comp, std::uint32_t node) {

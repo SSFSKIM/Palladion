@@ -764,6 +764,7 @@ enum ShaderPoint : ubyte {
   FrameFilter = 2,  // IFrameFilter: the same from the pixels round it too, as far as its reach; or IFramePasses, from
                     // all of them, in several passes, which states no reach
   SurfaceMaterial = 3,  // ISurfaceMaterial: how each point of a surface scatters light and what it emits (Surface.shader)
+  PaintedSurface = 4,   // IPaintedSurface: what each point of a surface shows, from how much light arrives there (likewise)
 }
 
 /// What the texture of a DataTexel holds at each texel. Its Texel type is the one with as many components, of floats or
@@ -804,7 +805,8 @@ table ShaderSampler {
 ///
 /// Its values are those at the frame's own instant, whatever the shutter.
 table Shader {
-  /// On the wire an effect may be a FrameEffect though its type is another: the build reads the type.
+  /// On the wire an effect may be a FrameEffect though its type is another, and what a surface wears a SurfaceMaterial: the
+  /// build reads the type.
   point:ShaderPoint (id: 0);
   source:ResourceRef (id: 1);  // a ShaderSource
   type_name:string (id: 2);
@@ -815,6 +817,9 @@ table Shader {
   width:uint (id: 6);
   height:uint (id: 7);
   reach_unit:ReachUnit (id: 8);  // ShaderReach's
+  /// Of a PaintedSurface the Light nodes, each a Directional or a Rectangle one, of which it is told apart; as many as its type
+  /// says. Else none.
+  lamps:[uint] (id: 9);
 }
 
 /// The value of a field of a shader's Params, or of one element of a field that is a matrix or an array: `m[element]`, a
@@ -1113,8 +1118,9 @@ table Surface {
   casts_shadows:bool = true (id: 5);
   maps:[SurfaceMap] (id: 6);          // by kind, one at most of each; a Color not beside color_by
   cut:double (id: 7);                 // of a Cut map, over 0 and at most 1; else 0
-  /// A Shader node of point SurfaceMaterial, which gives the material at every point; else 0xFFFFFFFF. Metalness, Roughness
-  /// and Emission are then not read, and BaseColor is the one colour that a Fill sees. Not on display-referred
+  /// A Shader node of point SurfaceMaterial or PaintedSurface, which gives the look at every point; else 0xFFFFFFFF. Emission
+  /// is then not read, Metalness and Roughness only for the highlight that a PaintedSurface is told of, and BaseColor is the one
+  /// colour that a Fill sees. Not on display-referred
   /// content, nor beside color_by, maps or opacity below 1; a mesh has what the type `reads`.
   shader:uint = 4294967295 (id: 8);
 }
@@ -2132,7 +2138,8 @@ table BakedShader {
   type_name:string (id: 1);
   point:ShaderPoint (id: 2);
   fields:[ShaderField] (id: 3);  // as Params declares them
-  reads:uint (id: 4);            // the type's `reads`, where its point has it
+  reads:uint (id: 4);            // the type's `reads`, where its point has it; of a PaintedSurface from bit 16 on what of the
+                                 // light its code looks at: together, open, around, rest, highlight, shine
   codes:[ShaderCode] (id: 5);    // by kernel, then target, then engine
   /// The most one pixel or texel can take, each loop going round as often as the source allows: operations on one number,
   /// in additions, and reads of a texture. What a frame's cost is planned with; no pixel depends on it.
@@ -2142,6 +2149,7 @@ table BakedShader {
   /// `passes` and `size`, as SPIR-V that the engine runs itself to plan a frame (cpp/shaderc passes.h). How often it runs
   /// then follows from the source, the values and the size of what is made, and enters a frame key as those three do.
   passes:ResourceRef (id: 8);    // a ShaderBinary
+  lamps:ubyte (id: 9);           // of a PaintedSurface, how many lamps the type is told of apart, to 4
 }
 
 /// What compiled the package's shaders. `module` and `compiler` are in every frame key of a frame that a shader draws, as

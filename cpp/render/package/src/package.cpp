@@ -55,6 +55,7 @@ std::string_view text(const flatbuffers::String* s) { return s ? s->string_view(
 /// The kernel that holds the shader where it draws (cpp/shaderc/src/wrapper.h kernel_name).
 const char* kernel_of(S::ShaderPoint p, bool half, bool repeats) {
   if (p == S::ShaderPoint::SurfaceMaterial) return "surface_material.v1";
+  if (p == S::ShaderPoint::PaintedSurface) return "painted_surface.v1";
   if (repeats) return p != S::ShaderPoint::DataTexel ? "frame_passes" : half ? "data_passes.half" : "data_passes";
   return p == S::ShaderPoint::FrameEffect ? "frame_effect" : p == S::ShaderPoint::FrameFilter ? "frame_filter" : half ? "data_texel.half" : "data_texel";
 }
@@ -139,7 +140,7 @@ std::shared_ptr<const Package> Package::open(const ir::Container& container) {
       gpu::ShaderEntry e;
       e.name = entry;
       e.threads[0] = e.threads[1] = 8;
-      if (x.point == S::ShaderPoint::SurfaceMaterial) e.threads[0] = 64, e.threads[1] = 1;
+      if (eval::on_surface(x.point)) e.threads[0] = 64, e.threads[1] = 1;
       module->entries = {e};
       x.module = std::move(module);
       out->shaders_.push_back(std::move(x));

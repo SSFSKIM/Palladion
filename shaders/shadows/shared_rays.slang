@@ -311,10 +311,11 @@ void csClear(uint3 group : SV_GroupID, uint3 lane : SV_GroupThreadID, uint at : 
                 const CastPoint a = pointFor(f, j, spot, k0);
                 const float3 from = spot.start(a.pixel);
                 const CastLamp l = lampAt(f, j, a);
+                const float side = sideTo(l, spot);
                 float far, weight, hit = 0.0;
-                const float3 way = towards(l, from, a.lamp, spot.normal, far, weight);
+                const float3 way = towards(l, from, a.lamp, spot.normal * side, far, weight);
                 if (weight <= 0.0) continue;
-                by[j] = letByClear(g.glass, f, from + spot.lift, above(way, spot.flat), far - spot.off, f->mask, hit);
+                by[j] = letByClear(g.glass, f, from + spot.lift * side, above(way, spot.flat * side), far - spot.off, f->mask, hit);
                 if (light[j] > 0.0 && hit > 0.0) width[j] = edgeOf(l, hit, far);
                 light[j] *= by[j];
                 low[j] = min(low[j], light[j]), high[j] = max(high[j], light[j]);
@@ -357,8 +358,10 @@ static const uint kNeedHere = kNeed;
 #endif
 // A window of few pixels holds few points: 32 of two rays each, where an edge is some ten pixels wide, and what those are
 // uneven by shows as dots along it. Such a tile asks all four. In pixels, what weightAt lets into the window of one lamp's edge.
+// So does one with a surface that answers light by colours of its own: under the step between two of them what two rays leave
+// uneven flickers as the shadow slides.
 static const float kHoldsEnough = 40.0;
-groupshared uint groupMeets, groupFew;
+groupshared uint groupMeets, groupFew, groupAnswers;
 float windowOf(float width, float2 side, float2 part) {
     const float2 v = clamp(width * part * .5 / max(side, 1e-9), 1.0, 8.0);
     return v.x * v.y;
@@ -379,9 +382,11 @@ void restTile<let behind : bool>(uint3 group, uint3 lane, uint at) {
     if (here) x = pixelAt(p);
     uint rays = f->rays;
     if (rays < kEach) {
-        if (at == 0u) groupMeets = 0u, groupFew = 0u;
+        if (at == 0u) groupMeets = 0u, groupFew = 0u, groupAnswers = 0u;
         GroupMemoryBarrierWithGroupSync();
         if (x.count > 0u) {  // by the first surface's first rays
+            for (uint k = 0; f->answers != 0u && k < x.count; ++k)
+                if (answersLight(f, surfaceIn(x, p, k))) InterlockedOr(groupAnswers, 1u);
             const Surface s = surfaceIn(x, p, 0u);
             const float3 width = widthOf(read(width, p));
             if (s.lit && any(width > 0.0)) {
@@ -395,7 +400,7 @@ void restTile<let behind : bool>(uint3 group, uint3 lane, uint at) {
             }
         }
         GroupMemoryBarrierWithGroupSync();
-        if (2u * groupFew > groupMeets) rays = kEach;
+        if (2u * groupFew > groupMeets || groupAnswers != 0u) rays = kEach;
     }
     if (here) {
         const uint share = shareOf(id), first = firstOf(share, f->rays);
@@ -418,7 +423,8 @@ void restTile<let behind : bool>(uint3 group, uint3 lane, uint at) {
                     const CastPoint a = pointFor(f, j, spot, pointOf(share, first));
                     const Spot then = spotThen(f, spot, momentOf(a));
                     float far, weight;
-                    towards(lampAt(f, j, a), then.start(a.pixel), a.lamp, then.normal, far, weight);
+                    const CastLamp l = lampAt(f, j, a);
+                    towards(l, then.start(a.pixel), a.lamp, then.normal * sideTo(l, then), far, weight);
                     if (weight > 0.0) o.arrived = weight * (behind ? (light0[j] > 0.0 ? 1.0 : 0.0) : light0[j]), o.sent = weight, o.width = width0[j], o.met = width0[j] > 0.0 ? 1.0 : 0.0;
                 }
 #ifdef GLASS

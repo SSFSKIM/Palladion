@@ -7,7 +7,7 @@ import palladion.shader;
 #endif
 #include "lamps_of.slang"
 
-struct Arriving : IArriving {
+struct ArrivesAt : IArriving {
     LampShares shares;
     Surface at;
     int2 p;
@@ -20,7 +20,9 @@ struct Arriving : IArriving {
 
 // What the surface scatters at its point, by its draw and by what its images or its shader say there; whether one of them
 // leans it from its normal; and how much of the light from all round they let to it. Not of one that has its light already, which is d.base's colour.
-Scattering scatteringOf(Lit* lit, Surface f, int2 p, out Look d, out bool leans, out float open) {
+// `answered`: all that a package's shader has said of its surface, as surfaceLight gives it, or below 0 in alpha.
+Scattering scatteringOf(Lit* lit, Surface f, int2 p, out Look d, out bool leans, out float open, out float4 answered) {
+    answered = float4(0.0, 0.0, 0.0, -1.0);
     const Chunk chunk = chunkOf(SHADED, f.triangle);
     d = lookOf(chunk);
     leans = leansBy(chunk.looks);
@@ -49,6 +51,10 @@ Scattering scatteringOf(Lit* lit, Surface f, int2 p, out Look d, out bool leans,
         // Past the room for the others the frame is drawn again.
         const uint4 words = f.index == kFirstSurface ? lit->materialFirst.Load(int3(p, 0)) : f.index < lit->materialRoom ? lit->materialRest[f.index] : 0u;
         const MaterialRecord r = unpackMaterial(words, normal);
+        if (r.alone) {
+            answered = float4(r.emitted, r.shown ? 0.0 : 1.0);
+            return (Scattering)0;
+        }
         d.base.rgb = r.base, d.params.x = r.metal, d.emission = float4(r.emitted, r.roughness);
         open = r.open, spread = r.spread;
         if (r.bent) normal = towardsViewer(r.normal, toEye), leans = true;
@@ -66,9 +72,11 @@ float4 surfaceLight(Lit* lit, Surface f, int2 p) {
     Look d;
     bool leans;
     float open;
-    const Scattering s = scatteringOf(lit, f, p, d, leans, open);
+    float4 answered;
+    const Scattering s = scatteringOf(lit, f, p, d, leans, open, answered);
+    if (answered.a >= 0.0) return float4(roundHalf3(answered.rgb), answered.a);
     if (!f.lit) return float4(roundHalf3(d.base.rgb), 0.0);
-    const Arriving arriving = { lit->shares, f, p, leans };
+    const ArrivesAt arriving = { lit->shares, f, p, leans };
     return float4(roundHalf3(litLight(lit, s, SHADED->step[0].env.rgb, open, arriving)), 1.0);
 }
 
