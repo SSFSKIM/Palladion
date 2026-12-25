@@ -660,8 +660,8 @@ float2 passing(ViewRef r, float2 own, float gone, Moment moment, float2 fallback
     [loop] for (uint m = 0; m <= moment.n; ++m) {
         const float2 v = m == 0u ? moment.motion : moment.motions.v[m - 1u], p = m == 0u ? fallback : own - gone * v;
         const int3 on = clamped(p);
-        // Nearer than a sample is to the next: between bars that are a px or two apart, what comes from three quarters of a px
-        // beside is the next bar.
+        // A quarter of a px, which is a sample's way to the next: of bars a px or two apart, what comes from farther beside is
+        // the next one.
         if (any(abs(gone * (r.motion0.Load(on) - v)) >= 0.25)) continue;
         const float near = solidNear(r, on);
         if (near > nearest) nearest = near, at = p;
