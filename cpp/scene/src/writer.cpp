@@ -1447,12 +1447,13 @@ void Writer::copies(std::uint32_t i, const Stands& at, const Passed& from, const
   eval::RowColumns::Kept& worked = own ? own->rows : once;
   rows.at({sc.time, sc.reads}, worked);
   const eval::CopiedRows copied(c, worked);
-  const auto shapes = [&](std::uint32_t r) {
-    const std::uint32_t child = copied.child(r);
-    return child < shapes_.of_child.size() ? shapes_.of_child[child] : std::pair{0u, 0u};
-  };
   std::size_t most = 0;
-  for (std::uint32_t r = 0; r < copied.rows(); ++r) most += shapes(r).second - shapes(r).first;
+  shapes_.of_row.resize(copied.rows());
+  for (std::uint32_t r = 0; r < copied.rows(); ++r) {
+    const std::uint32_t child = copied.child(r);
+    const auto of = child < shapes_.of_child.size() ? shapes_.of_child[child] : std::pair{0u, 0u};
+    shapes_.of_row[r] = of, most += of.second - of.first;
+  }
   if (!most) return;
   struct Column {
     const double* at = nullptr;
@@ -1502,7 +1503,7 @@ void Writer::copies(std::uint32_t i, const Stands& at, const Passed& from, const
     return all;
   };
   for (std::uint32_t r = 0; r < copied.rows(); ++r) {
-    const auto [from, to] = shapes(r);
+    const auto [from, to] = shapes_.of_row[r];
     if (from == to) continue;
     const eval::RowMap row = copied.map(r);
     const FlatMap map(at.map, row);

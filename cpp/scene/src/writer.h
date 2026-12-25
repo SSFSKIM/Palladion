@@ -693,6 +693,7 @@ class Writer {
     std::vector<Shape> list;
     std::vector<std::uint32_t> fades;                                // columns, of one draw after another
     std::vector<std::pair<std::uint32_t, std::uint32_t>> of_child;   // the stretch of `list` that each child has
+    std::vector<std::pair<std::uint32_t, std::uint32_t>> of_row;     // and that each row shows
     std::vector<Draw2> drawn;
   } shapes_;
   /// Where a Copies stands: what its copies' maps go through, and the scene's own where the draws are Place::Own.
