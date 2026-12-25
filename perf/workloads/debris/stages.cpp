@@ -551,7 +551,7 @@ int main(int argc, char** argv) try {
     row.add("open_ms", ms(Clock::now() - t0));
     std::string why;
     for (const auto& item : diagnostics.items()) why += item.to_json() + "\n";
-    require(scene && !diagnostics.has_errors() && g.first + g.count < scene->duration(), "no such package or frames\n" + why);
+    require(scene && !diagnostics.has_errors() && g.first + (std::getenv("SAME") ? 1 : g.count) < scene->duration(), "no such package or frames\n" + why);
     if (g.mode == "cpu") return cpu(g, scene, row), row.print();
     if (ladder) frames_made(g, scene, row);
     open_device();

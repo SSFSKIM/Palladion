@@ -146,7 +146,7 @@ static std::shared_ptr<const scene::FrameDescription> trial_lens(std::shared_ptr
     for (std::size_t k = 0; k < n; ++k) {
       scene::CameraStep& c = seen->steps[k];
       // The points of all turns together are an even set, and those of one lie all over the lens in no order of time.
-      const double i = double((k * 37 % n) * 64 + mine), r = std::sqrt(std::fmod(.5 + i * .7548776662466927, 1.)), a = 2 * std::numbers::pi * std::fmod(.5 + i * .5698402909980532, 1.);
+      const double i = double((k * 37 % n) * 4096 + mine), r = std::sqrt(std::fmod(.5 + i * .7548776662466927, 1.)), a = 2 * std::numbers::pi * std::fmod(.5 + i * .5698402909980532, 1.);
       const double x = radius * r * std::cos(a), y = radius * r * std::sin(a), half = std::tan(double(c.vertical_fov) / 2);  // right and up
       // The matrix's rows are the camera's axes, by columns; the eye goes by (x, y) in the scene's units, so the view by as much of its own the other way.
       const double unit = std::sqrt(double(c.view_from_world[0]) * c.view_from_world[0] + double(c.view_from_world[4]) * c.view_from_world[4] + double(c.view_from_world[8]) * c.view_from_world[8]);
@@ -201,7 +201,7 @@ std::shared_ptr<const scene::FrameDescription> Describer::at_two(std::int64_t fr
 std::shared_ptr<const scene::FrameDescription> Describer::blurred(std::int64_t frame, const Blur& blur, ir::Diagnostics& diagnostics) {
   if (auto two = at_two(frame, blur)) return two;
   auto all = solids_alone(worker_.describe(frame, blur.shutter, diagnostics, keeps(blur)));
-  return blur.shutter.steps >= 16 && !diagnostics.has_errors() ? trial_lens(std::move(all), true) : all;
+  return blur.shutter.steps >= 8 && !diagnostics.has_errors() ? trial_lens(std::move(all), true) : all;
 }
 
 std::shared_ptr<const scene::FrameDescription> Describer::describe(std::int64_t frame, const Blur& blur, ir::Diagnostics& diagnostics) {
