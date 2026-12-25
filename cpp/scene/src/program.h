@@ -218,7 +218,8 @@ class Varies {
   using Frames = std::vector<std::pair<std::int64_t, std::int64_t>>;
   const Frames& present(std::uint32_t node) const { return present_[node]; }
   /// Per node, the frames at which its place in the paint order is read: where it is present, and where a node that
-  /// may be ordered by it is (eval::Ordered::reach), whose place stands where this one is hidden.
+  /// may be ordered by it is (eval::Ordered::reach), whose place stands where this one is hidden. A layer's too, and all that
+  /// it is within, where something that lies or stands on it is present: there how it stands is read as well.
   const Frames& placed(std::uint32_t node) const { return (placed_.empty() ? present_ : placed_)[node]; }
   /// Whether `node` is present at `frame` (always when off): where it is not, it is hidden at every instant of the frame,
   /// and nothing reads its visibility there (its paint step is not run for it).
