@@ -216,7 +216,7 @@ Per the Frontier rule, this root divides one level into seven children: Phases 1
 
 **A first slice of `P3` and of `PC` is built beside Phase 1** `[binding — the owner, 2026-12-25]`: asked whether 3D characters and simulation wait until Phase 1 closes or start now, they chose both now: "go build it, but if you're going to dispatch new thread do it on mac mini instead of macbook since local machine is overloading". It changes the order of 2026-12-12 and 13 for these two slices alone; both phases keep their full cut, and `PC`'s still waits for the hero proof.
 - *Characters:* one figure that an artist made, brought in whole (mesh, skeleton, weights, shape keys, and its drivers as our expressions, never as arrays baked elsewhere), posed, turned and made to act from code, with the words that drawn figures have ([the acting words](2026-12-23-c2-rigs-authoring.md)). `PC-characters-3d`.
-- *Simulation:* the bake job and its store ([what a bake leaves behind](2026-12-25-bakes.md)), cloth first, smoke second, splashing water last. `P3-simulation`.
+- *Simulation* ([design](2026-12-25-simulation-design.md)): the bake job and its store ([what a bake leaves behind](2026-12-25-bakes.md)), cloth first, smoke second, splashing water last. `P3-simulation`.
 - They meet Phase 1 in three records that it has or builds anyway: a mesh whose points are data over time ([shapes by samples](2026-12-25-shapes-by-samples.md)), a [sampled field](2026-12-24-sampled-field.md) and a [table of rows](2026-12-24-table-of-rows.md). They land on a line of their own after the numbered landings, never hold one up, and add nothing to Phase 1's acceptance.
 
 ### P1: Phase 1 — Studio Visual Core — `decomposing`
@@ -367,7 +367,7 @@ Crossings gate specific consumers, not phases: `PC`'s clothed, haired hero waits
 |---|---|---|---|
 | `P1` | `docs/doperpowers/specs/2026-12-05-phase1-studio-visual-core.md` | `in-flight` (Wave 0 dispatched 2026-12-06) | — |
 | `P2` | *(decomposing run at dispatch)* | `not-dispatched (deliberately late — blocked-by P1)` | — |
-| `P3` | first slice: `docs/doperpowers/specs/2026-12-25-bakes.md` and its lead's plan; the phase: *(decomposing run at dispatch)* | first slice `dispatched` 2026-12-25; the phase `not-dispatched (deliberately late — blocked-by P1)` | — |
+| `P3` | first slice: `docs/doperpowers/specs/2026-12-25-simulation-design.md`, on `docs/doperpowers/specs/2026-12-25-bakes.md`; the phase: *(decomposing run at dispatch)* | first slice `dispatched` 2026-12-25; the phase `not-dispatched (deliberately late — blocked-by P1)` | — |
 | `P4` | *(decomposing run at dispatch)* | `not-dispatched (deliberately late — blocked-by P2)` | — |
 | `P5` | *(decomposing run at dispatch)* | `not-dispatched (independent, not required to close the program)` | — |
 | `PC` | first slice: its lead's plan; the phase: *(decomposing run at dispatch, after the hero proof)* | first slice `dispatched` 2026-12-25; the phase `not-dispatched (deliberately late — blocked-by P1)` | — |

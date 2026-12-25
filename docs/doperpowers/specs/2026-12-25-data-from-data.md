@@ -28,8 +28,8 @@ Rows and fields go into drawings and never come back. So a film can't show the d
 ```
 // ColumnSource.Made = 3
 // Column:  maker:uint = 4294967295 (id: 7);   // Made: the Shader or the Gather that gives it
-//          output:uint (id: 8);               // which of its outputs
-//          least, greatest                    // what a Made column's values lie between, stated by its author: boxes, culling and shadows ask for it,
+//          output:uint;                       // which of its outputs, with DataRow
+//          least:[double], greatest:[double]  // what a Made column's values lie between, stated by its author: boxes, culling and shadows ask for it,
 //                                             // and nothing can read it out of a shader
 
 // a field's column may be made by a DataTexel whose size is the counts of the axes, in several passes too (a sum by FFT): step 1 needs no more
@@ -47,6 +47,11 @@ table Gather {
 // Reach, a property: how far a Density or a Nearest looks
 ```
 
+- **The first form** (`C5-water`, 2026-12-25): a field of one or two axes; `maker` a `DataTexel` whose width and height are the axes' counts and whose format has as many components as the column is wide; a Number, a Light or a Whole. Texel (i, j) is the place (i, j) of the grid, and nothing is turned over, whatever a picture's rows do. `least` and `greatest`, a number a component, are required of a Made column and refused elsewhere. No Sampled column's `flow` or `rate` names a Made one. `output` comes with `DataRow`.
+- **What an author states is held to.** A made value is kept between `least` and `greatest` as it is made, so a box that rests on them is never wrong and nothing is culled that should be seen. An author who stated too little sees a flat crest, and the trial of the shader says how often it came to that.
+- **Whether smaller copies are made isn't in the record.** It follows from who reads: where a reader asks for a mean they are there. Until that is worked out they are always made.
+- **In the shutter.** A field that is made at the middle of the shutter stands still within it. For what lies on the ground that is right; what it moves, a sea before a still camera, would lose its blur. A Made Number may name as its `rate` another Made column, its change per second at that moment, and is then read as the value plus the rate times the way from the middle; or the field is made at two moments. Which of the two, the first scene that shows it decides.
+- **What is drawn from it holds its name.** A surface's kernel names a made field by its place among the fields that it reads, so the kernel stays the same when the scene gets a node more; what the frame's key and a kept picture hold is the maker's name at that moment: its text, its values and what it reads by content.
 - **`run`** is what lets a call walk: a field line, a streamline, a ray of light through a lens writes its hundred points one after another, and `Lines` draws them. So field lines follow a charge that is dragged.
 - **How many there are is fixed** by the table, as everywhere, and a column says which are there. A surface out of a gas has no such number: it is drawn as a surface of the field and not made into a mesh.
 - **`Gather` is the engine's because many rows land in one place** there, and a sum of floats in the order in which a card happens to finish isn't the same bits twice. Its sums run in a fixed order or in whole numbers.
